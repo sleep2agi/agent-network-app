@@ -4,7 +4,7 @@
 // 三态必须分清 —— 不支持(404/501) ≠ 没权限(403) ≠ 真的空目录。
 // 把「不支持」渲染成空列表，就等于告诉用户「这个 Hub 没有技能」，
 // 而事实是这个 Hub 还没有这个接口；两者要修的机器完全不同。
-import type { HubNode, HubSkillRow, HubSkillsResult, NodeSkillRequestStatus, Session } from './api';
+import type { HubConfig, HubNode, HubSkillDetail, HubSkillRow, HubSkillsResult, NodeSkillRequestStatus, Session } from './api';
 import { isHostSupervisorNode } from './daemon-node';
 import type { SkillSummary } from './node-skills';
 
@@ -23,6 +23,85 @@ export const HUB_SKILLS_EMPTY_SEARCH = '没有找到匹配的技能';
 
 export const HUB_SKILL_SLUG_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const HUB_SKILL_MAX_CONTENT_BYTES = 256 * 1024;
+
+// ── 面板秒开缓存（≤100ms 先显示本地缓存再后台静默刷新，按账号+网络严格隔离）──
+const LIST_CACHE_MAX = 16;
+const DETAIL_CACHE_MAX = 64;
+const listCache = new Map<string, HubSkillsResult>();
+const detailCache = new Map<string, HubSkillDetail>();
+const lastNodeAliasByScope = new Map<string, string>();
+
+function shortTokenHash(raw: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16)}_${h2.toString(16)}`;
+}
+
+export function hubSkillsCacheKey(
+  cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'> & { profileId?: string },
+): string {
+  return `${cfg.profileId ?? ''}|${cfg.serverUrl.trim().replace(/\/+$/, '')}|${cfg.networkId ?? ''}|${shortTokenHash(cfg.token.trim())}`;
+}
+
+export function peekHubSkillsCache(key: string): HubSkillsResult | null {
+  const hit = listCache.get(key);
+  if (!hit) return null;
+  listCache.delete(key);
+  listCache.set(key, hit);
+  return hit;
+}
+
+export function putHubSkillsCache(key: string, result: HubSkillsResult): void {
+  if (!key || !result.ok) return;
+  listCache.delete(key);
+  listCache.set(key, result);
+  if (listCache.size > LIST_CACHE_MAX) {
+    const oldest = listCache.keys().next().value;
+    if (oldest !== undefined) listCache.delete(oldest);
+  }
+}
+
+export function peekHubSkillDetailCache(scopeKey: string, skillId: string): HubSkillDetail | null {
+  const k = `${scopeKey}|${skillId}`;
+  const hit = detailCache.get(k);
+  if (!hit) return null;
+  detailCache.delete(k);
+  detailCache.set(k, hit);
+  return hit;
+}
+
+export function putHubSkillDetailCache(scopeKey: string, detail: HubSkillDetail): void {
+  if (!scopeKey || !detail.skill_id) return;
+  const k = `${scopeKey}|${detail.skill_id}`;
+  detailCache.delete(k);
+  detailCache.set(k, detail);
+  if (detailCache.size > DETAIL_CACHE_MAX) {
+    const oldest = detailCache.keys().next().value;
+    if (oldest !== undefined) detailCache.delete(oldest);
+  }
+}
+
+export function rememberCurrentSkillNodeAlias(scopeKey: string, alias: string | null | undefined): void {
+  const a = alias?.trim();
+  if (!scopeKey || !a) return;
+  lastNodeAliasByScope.set(scopeKey, a);
+}
+
+export function peekCurrentSkillNodeAlias(scopeKey: string): string | null {
+  if (!scopeKey) return null;
+  return lastNodeAliasByScope.get(scopeKey) ?? null;
+}
+
+export function clearHubSkillsCache(): void {
+  listCache.clear();
+  detailCache.clear();
+  lastNodeAliasByScope.clear();
+}
 
 /** 把一次读取结果折成四态之一。`includePending` 只影响空态措辞：
  *  reviewer 打开了待审开关时，「空」的含义比默认更宽。 */
@@ -72,8 +151,8 @@ export function isAutoSyncEnabled(row: Pick<HubSkillRow, 'auto_sync_network'>): 
 
 /**
  * 判断当前 Hub 是否支持 #5990 技能控制面（详情/新建/审核/安装/全网同步）：
- * - 新 Hub 的 GET /api/skills 响应带 `pending_count`（数字）或行内带 `auto_sync_network` 字段；
- * - 老 Hub 只返回 `{ ok, reviewer, skills }` 元数据，无这些字段 ⇒ 首帧即静默降级为只读展示，零报错零闪屏。
+ * - 新 Hub 的 GET 列表响应带 `pending_count`（数字）或行内带 `auto_sync_network` 字段；
+ * - 老 Hub 只返回基础元数据，无这些字段 ⇒ 首帧即静默降级，零报错零闪屏。
  */
 export function hubSkillsSupportsWrite(result: HubSkillsResult | null): boolean {
   if (!result || !result.ok) return false;
@@ -112,7 +191,104 @@ export function hubSkillsTabEmptyText(tab: HubSkillsTab, query?: string, reviewe
   return HUB_SKILLS_EMPTY;
 }
 
-/** 校验「新建技能」表单字段，通过返回 null，否则返回简短中文提示。 */
+/** 查找与当前待审技能同名的「上一已发布版本」（供审核页展示改动对比）。 */
+export function findPreviousPublishedSkill(
+  allRows: readonly HubSkillRow[],
+  target: Pick<HubSkillRow, 'skill_id' | 'slug'>,
+): HubSkillRow | null {
+  const matches = allRows.filter(
+    r => r.status === 'published' && r.slug === target.slug && r.skill_id !== target.skill_id,
+  );
+  if (!matches.length) return null;
+  matches.sort((a, b) => String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')));
+  return matches[0] ?? null;
+}
+
+export interface SkillDiffLine {
+  kind: 'same' | 'add' | 'remove';
+  text: string;
+}
+
+export interface SkillTextDiff {
+  lines: SkillDiffLine[];
+  added: number;
+  removed: number;
+  unchanged: boolean;
+}
+
+/**
+ * 轻量逐行改动对比（LCS，单文件封顶 400 行以免超长文本卡顿）：
+ * 审核时把上一已发布版本与本次待审内容的逐行增删清晰呈现给管理员。
+ */
+export function buildSkillTextDiff(previousText: string, nextText: string): SkillTextDiff {
+  const prevLines = previousText.replace(/\r\n?/g, '\n').split('\n');
+  const nextLines = nextText.replace(/\r\n?/g, '\n').split('\n');
+  const m = prevLines.length;
+  const n = nextLines.length;
+
+  // 超长文档降级为头尾匹配 + 整段替换，确保 UI 恒在毫秒级内完成
+  if (m * n > 160_000) {
+    let prefix = 0;
+    while (prefix < m && prefix < n && prevLines[prefix] === nextLines[prefix]) prefix++;
+    let suffix = 0;
+    while (suffix < m - prefix && suffix < n - prefix && prevLines[m - 1 - suffix] === nextLines[n - 1 - suffix]) suffix++;
+    const lines: SkillDiffLine[] = [];
+    for (let i = 0; i < prefix; i++) lines.push({ kind: 'same', text: prevLines[i]! });
+    const removed = m - prefix - suffix;
+    const added = n - prefix - suffix;
+    for (let i = prefix; i < m - suffix; i++) lines.push({ kind: 'remove', text: prevLines[i]! });
+    for (let i = prefix; i < n - suffix; i++) lines.push({ kind: 'add', text: nextLines[i]! });
+    for (let i = m - suffix; i < m; i++) lines.push({ kind: 'same', text: prevLines[i]! });
+    return { lines, added, removed, unchanged: added === 0 && removed === 0 };
+  }
+
+  const dp: Uint16Array[] = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+  for (let i = m - 1; i >= 0; i--) {
+    const row = dp[i]!;
+    const below = dp[i + 1]!;
+    for (let j = n - 1; j >= 0; j--) {
+      if (prevLines[i] === nextLines[j]) {
+        row[j] = below[j + 1]! + 1;
+      } else {
+        row[j] = below[j]! >= row[j + 1]! ? below[j]! : row[j + 1]!;
+      }
+    }
+  }
+
+  const lines: SkillDiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  let added = 0;
+  let removed = 0;
+  while (i < m && j < n) {
+    if (prevLines[i] === nextLines[j]) {
+      lines.push({ kind: 'same', text: prevLines[i]! });
+      i++;
+      j++;
+    } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) {
+      lines.push({ kind: 'remove', text: prevLines[i]! });
+      removed++;
+      i++;
+    } else {
+      lines.push({ kind: 'add', text: nextLines[j]! });
+      added++;
+      j++;
+    }
+  }
+  while (i < m) {
+    lines.push({ kind: 'remove', text: prevLines[i]! });
+    removed++;
+    i++;
+  }
+  while (j < n) {
+    lines.push({ kind: 'add', text: nextLines[j]! });
+    added++;
+    j++;
+  }
+  return { lines, added, removed, unchanged: added === 0 && removed === 0 };
+}
+
+/** 校验「新建技能」表单字段，通过返回 null，否则返回自然中文提示（不含内部术语）。 */
 export function validateNewHubSkillForm(input: {
   name: string;
   slug: string;
@@ -120,17 +296,17 @@ export function validateNewHubSkillForm(input: {
   content: string;
 }): string | null {
   if (!input.name.trim()) return '请填写技能名称';
-  const slug = input.slug.trim();
-  if (!slug) return '请填写技能标识（slug）';
-  if (!HUB_SKILL_SLUG_RE.test(slug)) return '标识仅支持小写字母、数字和 . _ -，且需以字母或数字开头（最多 64 字）';
+  const id = input.slug.trim();
+  if (!id) return '请填写英文标识';
+  if (!HUB_SKILL_SLUG_RE.test(id)) return '英文标识仅支持小写字母、数字和 . _ -，且需以字母或数字开头（最多 64 字）';
   if (!input.version.trim()) return '请填写版本号，例如 1.0.0';
-  if (!input.content.trim()) return '请填写技能正文内容';
+  if (!input.content.trim()) return '请填写技能内容';
   const bytes = new TextEncoder().encode(input.content).length;
-  if (bytes > HUB_SKILL_MAX_CONTENT_BYTES) return '技能正文不能超过 256 KB';
+  if (bytes > HUB_SKILL_MAX_CONTENT_BYTES) return '技能内容不能超过 256 KB';
   return null;
 }
 
-/** 从英文名称顺手生成建议 slug（中文名称返回空串，交由用户手填）。 */
+/** 从英文名称顺手生成建议英文标识（中文名称返回空串，交由用户手填）。 */
 export function suggestSlugFromName(name: string): string {
   const s = name
     .trim()
@@ -150,7 +326,7 @@ export interface InstallableNodeOption {
 
 /**
  * 筛选本网可安装技能的在线节点：
- * - 必须有权威 `node_id`（来自 `/api/nodes`）；
+ * - 必须有权威 `node_id`；
  * - 排除 host_supervisor 守护节点；
  * - 仅保留当前在线（`status !== 'offline'`）会话，按 alias 排序。
  */
@@ -177,6 +353,30 @@ export function selectInstallableOnlineNodes(
   }
   out.sort((a, b) => a.alias.localeCompare(b.alias, 'zh-Hans-CN'));
   return out;
+}
+
+/** 选出默认安装的当前节点（优先匹配最近打开/选中的节点，否则回落第一个在线节点）。 */
+export function pickDefaultInstallNode(
+  options: readonly InstallableNodeOption[],
+  preferredAlias?: string | null,
+): InstallableNodeOption | null {
+  if (!options.length) return null;
+  const pref = preferredAlias?.trim();
+  if (pref) {
+    const hit = options.find(o => o.alias === pref);
+    if (hit) return hit;
+  }
+  return options[0] ?? null;
+}
+
+/** 统计全网同步会推送到的非守护节点总数（供开启全网同步二次确认提示「会推到 N 个节点」）。 */
+export function countNetworkSyncNodes(nodes: readonly HubNode[]): number {
+  const seen = new Set<string>();
+  for (const n of nodes) {
+    if (!n.node_id || isHostSupervisorNode(n)) continue;
+    seen.add(n.node_id);
+  }
+  return seen.size;
 }
 
 /** 按节点安装/卸载的轮询状态 → 自然人话提示。 */

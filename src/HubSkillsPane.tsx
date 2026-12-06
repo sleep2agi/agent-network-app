@@ -1,12 +1,13 @@
-// Hub 服务器管理 → 技能广场（#1473 / #909 / #5992）。
+// Hub 服务器管理 → 技能（#1473 / #909 / #5992）。
 //
 // 完整闭环：
-// 1. 全文预览（GET /api/skills/:skill_id + 复制正文）；
-// 2. 管理员在线审核（「待审核 (N)」页签、通过并发布 / 拒绝 + 备注）；
-// 3. 新建发布（POST /api/skills，管理员直接上线、成员进入待审）；
-// 4. 一键安装到节点（选择本网在线节点多选/单选 + 逐节点进度反馈）；
-// 5. 全网节点自动同步开关（PATCH /api/skills/:skill_id）。
-// 老 Hub 仅支持只读列表或返回 404/HTML 时，静默降级为只读展示并隐藏不可用写操作。
+// 1. 面板秒开（本地按账号+网络缓存先出，后台静默刷新，≤100ms）；
+// 2. 全文预览与复制；
+// 3. 管理员在线审核（「待审核 (N)」页签，必须先展示完整内容与相对上一已发布版本的逐行改动，下方再给「通过 / 拒绝」）；
+// 4. 新建技能（管理员直接发布，成员提交待审；全网同步藏进「更多选项」默认关闭）；
+// 5. 安装到节点（默认预选当前节点一键安装，支持展开选择其他节点）；
+// 6. 全网同步藏进「更多选项」且默认关闭，开启前二次确认明确告知「会推到 N 个节点」；
+// 7. 老 Hub 不支持时整块静默隐藏、零报错。
 import * as Clipboard from 'expo-clipboard';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -32,15 +33,25 @@ import {
 import MarkdownMessage from './MarkdownMessage';
 import { stripFrontmatter } from './node-skills';
 import {
+  buildSkillTextDiff,
+  countNetworkSyncNodes,
   filterHubSkills,
+  findPreviousPublishedSkill,
   hubSkillBadge,
   hubSkillSubtitle,
+  hubSkillsCacheKey,
   hubSkillsSupportsWrite,
   hubSkillsTabEmptyText,
   hubSkillsView,
   isAutoSyncEnabled,
   nodeSkillOpMessage,
+  peekCurrentSkillNodeAlias,
+  peekHubSkillDetailCache,
+  peekHubSkillsCache,
   pendingSkillsCount,
+  pickDefaultInstallNode,
+  putHubSkillDetailCache,
+  putHubSkillsCache,
   selectInstallableOnlineNodes,
   showPendingToggle,
   suggestSlugFromName,
@@ -55,6 +66,11 @@ const MONO = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
 type NodeInstallProgress = {
   status: NodeSkillRequestStatus | 'submitting';
   error?: string | null;
+};
+
+type PendingAutoSyncConfirm = {
+  row: HubSkillRow;
+  nodeCount: number;
 };
 
 const makeStyles = () => StyleSheet.create({
@@ -175,7 +191,7 @@ const makeStyles = () => StyleSheet.create({
     backgroundColor: colors.card,
   },
   rowTitle: { color: colors.text, fontSize: type.body, fontWeight: weight.strong, flexShrink: 1 },
-  slugTag: { color: colors.textMuted, fontSize: type.caption, fontFamily: MONO },
+  metaTag: { color: colors.textMuted, fontSize: type.caption, fontFamily: MONO },
   sub: { color: colors.textSecondary, fontSize: type.small },
   desc: { color: colors.textSecondary, fontSize: type.small, lineHeight: 19 },
   badge: { fontSize: type.caption, paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.mark, overflow: 'hidden' },
@@ -200,6 +216,14 @@ const makeStyles = () => StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: colors.border,
   },
+  morePanel: {
+    padding: spacing.sm,
+    borderRadius: radius.item,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.bg,
+    gap: spacing.xs,
+  },
   switchPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -209,7 +233,8 @@ const makeStyles = () => StyleSheet.create({
     borderRadius: radius.item,
     borderWidth: 1,
     borderColor: colors.border,
-    backgroundColor: colors.bg,
+    backgroundColor: colors.card,
+    alignSelf: 'flex-start',
   },
   switchPillOn: {
     borderColor: colors.accent,
@@ -239,6 +264,47 @@ const makeStyles = () => StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
+  diffBox: {
+    padding: spacing.sm,
+    borderRadius: radius.item,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.bg,
+    gap: 2,
+  },
+  diffHeader: {
+    color: colors.text,
+    fontSize: type.small,
+    fontWeight: weight.strong,
+    marginBottom: 4,
+  },
+  diffLine: {
+    fontFamily: MONO,
+    fontSize: type.caption,
+    lineHeight: 18,
+    paddingHorizontal: 6,
+    borderRadius: radius.mark,
+  },
+  diffLineAdd: {
+    color: colors.running,
+    backgroundColor: colors.subtleFill,
+  },
+  diffLineRemove: {
+    color: colors.failed,
+    backgroundColor: colors.subtleFill,
+  },
+  diffLineSame: {
+    color: colors.textSecondary,
+  },
+  reviewBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    flexWrap: 'wrap',
+    paddingTop: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
   reviewNoteInput: {
     flexGrow: 1,
     minWidth: 160,
@@ -247,7 +313,7 @@ const makeStyles = () => StyleSheet.create({
     borderRadius: radius.item,
     borderWidth: 1,
     borderColor: colors.border,
-    backgroundColor: colors.inputBg,
+    backgroundColor: colors.bg,
     color: colors.text,
     fontSize: type.small,
   },
@@ -299,10 +365,23 @@ const makeStyles = () => StyleSheet.create({
     borderColor: colors.accent,
     backgroundColor: colors.tonalBg,
   },
+  disclosureBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    alignSelf: 'flex-start',
+    paddingVertical: 4,
+  },
 });
 
 export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
-  const [result, setResult] = useState<HubSkillsResult | null>(null);
+  const cacheKey = useMemo(
+    () => hubSkillsCacheKey(cfg),
+    [cfg.serverUrl, cfg.token, cfg.networkId],
+  );
+
+  // 首帧优先用当前账号+网络本地缓存秒开（≤100ms），不闪 loading 转圈
+  const [result, setResult] = useState<HubSkillsResult | null>(() => peekHubSkillsCache(cacheKey));
   const [includePendingLegacy, setIncludePendingLegacy] = useState(false);
   const [tab, setTab] = useState<HubSkillsTab>('published');
   const [query, setQuery] = useState('');
@@ -310,29 +389,37 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
   const [writeDisabled, setWriteDisabled] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [moreOpenId, setMoreOpenId] = useState<string | null>(null);
   const [detailCache, setDetailCache] = useState<Record<string, HubSkillDetail>>({});
-  const [detailLoadingId, setDetailLoadingId] = useState<string | null>(null);
+  const [detailLoadingIds, setDetailLoadingIds] = useState<Record<string, boolean>>({});
   const [detailError, setDetailError] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const [busySkillId, setBusySkillId] = useState<string | null>(null);
 
+  // 开启全网同步前的节点数二次确认
+  const [autoSyncConfirm, setAutoSyncConfirm] = useState<PendingAutoSyncConfirm | null>(null);
+
   // 新建技能弹窗
   const [createOpen, setCreateOpen] = useState(false);
   const [formName, setFormName] = useState('');
-  const [formSlug, setFormSlug] = useState('');
-  const [slugTouched, setSlugTouched] = useState(false);
+  const [formId, setFormId] = useState('');
+  const [idTouched, setIdTouched] = useState(false);
   const [formVersion, setFormVersion] = useState('1.0.0');
   const [formDesc, setFormDesc] = useState('');
   const [formContent, setFormContent] = useState('');
+  const [formMoreOpen, setFormMoreOpen] = useState(false);
   const [formAutoSync, setFormAutoSync] = useState(false);
+  const [formNodeCount, setFormNodeCount] = useState<number | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
-  // 安装到节点弹窗
+  // 安装到节点弹窗（默认选当前节点，支持展开选择其他节点）
   const [installSkill, setInstallSkill] = useState<HubSkillRow | null>(null);
   const [nodesLoading, setNodesLoading] = useState(false);
   const [nodeOptions, setNodeOptions] = useState<InstallableNodeOption[]>([]);
+  const [defaultNodeId, setDefaultNodeId] = useState<string | null>(null);
+  const [showOtherNodes, setShowOtherNodes] = useState(false);
   const [nodesError, setNodesError] = useState<string | null>(null);
   const [selectedNodes, setSelectedNodes] = useState<string[]>([]);
   const [installProgress, setInstallProgress] = useState<Record<string, NodeInstallProgress>>({});
@@ -348,27 +435,42 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
   useEffect(() => onThemeChange(() => forceTheme(n => n + 1)), []);
   const styles = makeStyles();
 
-  // 切换服务器/账号/网络时重置能力探测与弹窗状态
+  // 切换服务器/账号/网络时立即切换为对应作用域的缓存并重置临时交互状态
   useEffect(() => {
+    setResult(peekHubSkillsCache(cacheKey));
     setWriteDisabled(false);
     setExpandedId(null);
+    setMoreOpenId(null);
     setDetailCache({});
+    setDetailLoadingIds({});
     setDetailError({});
     setNotice(null);
+    setAutoSyncConfirm(null);
     setTab('published');
-  }, [cfg.serverUrl, cfg.token, cfg.networkId]);
+  }, [cacheKey]);
 
   const effectiveIncludePending = !writeDisabled || includePendingLegacy;
 
   useEffect(() => {
     let cancel = false;
-    setResult(null);
+    const cached = peekHubSkillsCache(cacheKey);
+    if (!cached) {
+      setResult(null);
+    }
     void fetchHubSkills(cfg, { includePending: effectiveIncludePending }).then(r => {
       if (cancel) return;
-      setResult(r);
+      if (r.ok) {
+        putHubSkillsCache(cacheKey, r);
+        setResult(r);
+        return;
+      }
+      // 老 Hub 不支持时立即更新状态以隐藏整块；已有缓存且遇到偶发网络抖动则保留缓存避免闪错
+      if (r.unsupported || !cached) {
+        setResult(r);
+      }
     });
     return () => { cancel = true; };
-  }, [cfg.serverUrl, cfg.token, cfg.networkId, effectiveIncludePending, reloadKey]);
+  }, [cfg.serverUrl, cfg.token, cfg.networkId, cacheKey, effectiveIncludePending, reloadKey]);
 
   const retry = useCallback(() => setReloadKey(k => k + 1), []);
   const writeSupported = !writeDisabled && hubSkillsSupportsWrite(result);
@@ -383,6 +485,42 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
     return filterHubSkills(result.skills, activeTab, query);
   }, [result, writeSupported, isReviewer, tab, query]);
 
+  const ensureSkillDetail = useCallback(async (skillId: string): Promise<HubSkillDetail | null> => {
+    const localHit = detailCache[skillId] ?? peekHubSkillDetailCache(cacheKey, skillId);
+    if (localHit) {
+      if (!detailCache[skillId]) {
+        setDetailCache(prev => ({ ...prev, [skillId]: localHit }));
+      }
+      return localHit;
+    }
+    setDetailLoadingIds(prev => ({ ...prev, [skillId]: true }));
+    setDetailError(prev => {
+      if (!(skillId in prev)) return prev;
+      const next = { ...prev };
+      delete next[skillId];
+      return next;
+    });
+    const res = await fetchHubSkillDetail(cfg, skillId);
+    if (!mounted.current) return null;
+    setDetailLoadingIds(prev => {
+      const next = { ...prev };
+      delete next[skillId];
+      return next;
+    });
+    if (!res.ok) {
+      if (res.unsupported) {
+        setWriteDisabled(true);
+        setExpandedId(null);
+        return null;
+      }
+      setDetailError(prev => ({ ...prev, [skillId]: res.error }));
+      return null;
+    }
+    putHubSkillDetailCache(cacheKey, res.skill);
+    setDetailCache(prev => ({ ...prev, [skillId]: res.skill }));
+    return res.skill;
+  }, [cacheKey, cfg, detailCache]);
+
   const togglePreview = async (row: HubSkillRow) => {
     if (!writeSupported) return;
     if (expandedId === row.skill_id) {
@@ -390,27 +528,12 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
       return;
     }
     setExpandedId(row.skill_id);
-    if (detailCache[row.skill_id]) return;
-    setDetailLoadingId(row.skill_id);
-    setDetailError(prev => {
-      const next = { ...prev };
-      delete next[row.skill_id];
-      return next;
-    });
-    const res = await fetchHubSkillDetail(cfg, row.skill_id);
-    if (!mounted.current) return;
-    setDetailLoadingId(cur => (cur === row.skill_id ? null : cur));
-    if (!res.ok) {
-      if (res.unsupported) {
-        // 老 Hub 无详情接口：静默降级为只读视图，不弹报错
-        setWriteDisabled(true);
-        setExpandedId(null);
-        return;
-      }
-      setDetailError(prev => ({ ...prev, [row.skill_id]: res.error }));
-      return;
-    }
-    setDetailCache(prev => ({ ...prev, [row.skill_id]: res.skill }));
+    const prevPublished = row.status === 'pending' && result?.ok
+      ? findPreviousPublishedSkill(result.skills, row)
+      : null;
+    const tasks: Array<Promise<HubSkillDetail | null>> = [ensureSkillDetail(row.skill_id)];
+    if (prevPublished) tasks.push(ensureSkillDetail(prevPublished.skill_id));
+    await Promise.all(tasks);
   };
 
   const handleCopyContent = async (skillId: string, content: string) => {
@@ -444,6 +567,7 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
       return;
     }
     setNotice(decision === 'published' ? `已通过并发布「${row.name || row.slug}」` : `已拒绝「${row.name || row.slug}」`);
+    setExpandedId(cur => (cur === row.skill_id ? null : cur));
     setReviewNotes(prev => {
       const next = { ...prev };
       delete next[row.skill_id];
@@ -452,9 +576,8 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
     setReloadKey(k => k + 1);
   };
 
-  const handleToggleAutoSync = async (row: HubSkillRow) => {
+  const applyAutoSync = async (row: HubSkillRow, nextVal: boolean) => {
     if (busySkillId) return;
-    const nextVal = !isAutoSyncEnabled(row);
     setBusySkillId(row.skill_id);
     setNotice(null);
     const res = await updateHubSkill(cfg, row.skill_id, { auto_sync_network: nextVal });
@@ -470,31 +593,70 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
     }
     setResult(prev => {
       if (!prev || !prev.ok) return prev;
-      return {
+      const updated: HubSkillsResult = {
         ...prev,
         skills: prev.skills.map(s => (s.skill_id === row.skill_id ? { ...s, auto_sync_network: nextVal } : s)),
       };
+      putHubSkillsCache(cacheKey, updated);
+      return updated;
     });
-    setNotice(nextVal ? `已开启「${row.name || row.slug}」全网节点自动同步` : `已关闭「${row.name || row.slug}」全网节点自动同步`);
+    setNotice(nextVal ? `已开启「${row.name || row.slug}」全网同步` : `已关闭「${row.name || row.slug}」全网同步`);
+  };
+
+  const handleRequestAutoSyncToggle = async (row: HubSkillRow) => {
+    if (busySkillId) return;
+    const nextVal = !isAutoSyncEnabled(row);
+    if (!nextVal) {
+      await applyAutoSync(row, false);
+      return;
+    }
+    // 开启全网同步前统计本网节点数，弹出二次确认明确告知「会推到 N 个节点」
+    setBusySkillId(row.skill_id);
+    let nodeCount = 0;
+    try {
+      const hubNodes = await fetchHubNodes(cfg);
+      nodeCount = countNetworkSyncNodes(hubNodes.nodes ?? []);
+    } catch {
+      nodeCount = 0;
+    }
+    if (!mounted.current) return;
+    setBusySkillId(null);
+    setAutoSyncConfirm({ row, nodeCount });
   };
 
   const openCreateModal = () => {
     setFormName('');
-    setFormSlug('');
-    setSlugTouched(false);
+    setFormId('');
+    setIdTouched(false);
     setFormVersion('1.0.0');
     setFormDesc('');
     setFormContent('');
+    setFormMoreOpen(false);
     setFormAutoSync(false);
+    setFormNodeCount(null);
     setFormError(null);
     setCreateOpen(true);
+  };
+
+  const toggleCreateMore = () => {
+    setFormMoreOpen(prev => {
+      const next = !prev;
+      if (next && formNodeCount === null) {
+        void fetchHubNodes(cfg)
+          .then(hubNodes => {
+            if (mounted.current) setFormNodeCount(countNetworkSyncNodes(hubNodes.nodes ?? []));
+          })
+          .catch(() => {});
+      }
+      return next;
+    });
   };
 
   const handleCreateSubmit = async () => {
     if (creating) return;
     const err = validateNewHubSkillForm({
       name: formName,
-      slug: formSlug,
+      slug: formId,
       version: formVersion,
       content: formContent,
     });
@@ -506,7 +668,7 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
     setFormError(null);
     const res = await createHubSkill(cfg, {
       name: formName,
-      slug: formSlug,
+      slug: formId,
       version: formVersion,
       description: formDesc,
       content: formContent,
@@ -535,6 +697,8 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
   const openInstallModal = async (row: HubSkillRow) => {
     setInstallSkill(row);
     setNodeOptions([]);
+    setDefaultNodeId(null);
+    setShowOtherNodes(false);
     setSelectedNodes([]);
     setInstallProgress({});
     setNodesError(null);
@@ -543,10 +707,12 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
       const [hubNodes, status] = await Promise.all([fetchHubNodes(cfg), fetchStatus(cfg)]);
       if (!mounted.current) return;
       const options = selectInstallableOnlineNodes(hubNodes.nodes ?? [], status.sessions ?? []);
+      const defaultOpt = pickDefaultInstallNode(options, peekCurrentSkillNodeAlias(cacheKey));
       setNodeOptions(options);
-      if (options.length === 1) setSelectedNodes([options[0]!.node_id]);
+      setDefaultNodeId(defaultOpt?.node_id ?? null);
+      setSelectedNodes(defaultOpt ? [defaultOpt.node_id] : []);
     } catch {
-      if (mounted.current) setNodesError('暂时无法获取本网在线节点，请稍后重试');
+      if (mounted.current) setNodesError('暂时无法获取当前在线节点，请稍后重试');
     } finally {
       if (mounted.current) setNodesLoading(false);
     }
@@ -599,16 +765,26 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
     }
   };
 
+  // 老 Hub 不支持此功能时整块隐藏、零报错（与 0.2.656 兼容策略一致）
+  if (result && !result.ok && result.unsupported) {
+    return null;
+  }
+
+  const defaultInstallOption = nodeOptions.find(n => n.node_id === defaultNodeId) ?? nodeOptions[0] ?? null;
+  const otherInstallOptions = defaultInstallOption
+    ? nodeOptions.filter(n => n.node_id !== defaultInstallOption.node_id)
+    : [];
+
   return (
     <View testID="hub-skills-pane" style={styles.root}>
       <View style={styles.header}>
         <View style={styles.headerTop}>
           <View style={{ gap: 2, flexShrink: 1 }}>
-            <Text style={styles.title}>技能广场</Text>
+            <Text style={styles.title}>技能</Text>
             <Text style={styles.hint}>
               {writeSupported
-                ? '当前网络共享的技能库，点击技能可查看正文、审核或一键安装到节点。'
-                : 'Hub 上的技能目录。待审技能只有管理员能看到。'}
+                ? '当前网络共享的技能，点击可查看内容或安装到节点。'
+                : '当前网络的共享技能列表。'}
             </Text>
           </View>
           {writeSupported ? (
@@ -717,14 +893,25 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
           const badge = hubSkillBadge(row.status);
           const badgeStyle = badge.tone === 'ok' ? styles.badgeOk : badge.tone === 'warn' ? styles.badgeWarn : styles.badgeMuted;
           const expanded = writeSupported && expandedId === row.skill_id;
-          const detail = detailCache[row.skill_id];
-          const loadingDetail = detailLoadingId === row.skill_id;
+          const moreOpen = moreOpenId === row.skill_id;
+          const detail = detailCache[row.skill_id] ?? peekHubSkillDetailCache(cacheKey, row.skill_id) ?? undefined;
+          const loadingDetail = !!detailLoadingIds[row.skill_id];
           const errDetail = detailError[row.skill_id];
           const autoSync = isAutoSyncEnabled(row);
           const busy = busySkillId === row.skill_id;
           const canReviewRow = writeSupported && isReviewer && row.status === 'pending';
           const canInstallRow = writeSupported && row.status === 'published';
           const canAutoSyncRow = writeSupported && isReviewer && row.status === 'published';
+
+          // 待审技能：查找同名上一已发布版本用于改动对比，必须等全文和对比就绪后才展示通过/拒绝按钮
+          const prevPublished = canReviewRow ? findPreviousPublishedSkill(result.skills, row) : null;
+          const prevDetail = prevPublished
+            ? (detailCache[prevPublished.skill_id] ?? peekHubSkillDetailCache(cacheKey, prevPublished.skill_id) ?? undefined)
+            : undefined;
+          const loadingPrevDetail = prevPublished ? !!detailLoadingIds[prevPublished.skill_id] : false;
+          const prevErr = prevPublished ? detailError[prevPublished.skill_id] : undefined;
+          const reviewDiff = detail && prevDetail ? buildSkillTextDiff(prevDetail.content, detail.content) : null;
+          const reviewReady = Boolean(canReviewRow && expanded && detail && (!prevPublished || prevDetail || prevErr));
 
           return (
             <View key={row.skill_id} testID={`hub-skill-${row.slug}`} style={styles.row}>
@@ -736,17 +923,14 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
                 style={{ gap: spacing.xs }}
               >
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexShrink: 1, flexWrap: 'wrap' }}>
-                    <Text style={styles.rowTitle}>{row.name || row.slug}</Text>
-                    <Text style={styles.slugTag}>{row.slug}</Text>
-                  </View>
+                  <Text style={styles.rowTitle}>{row.name || row.slug}</Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
                     {autoSync && row.status === 'published' ? (
                       <Text testID={`hub-skill-autosync-badge-${row.slug}`} style={styles.syncPill}>全网同步</Text>
                     ) : null}
                     <Text style={[styles.badge, badgeStyle]}>{badge.text}</Text>
                     {writeSupported ? (
-                      <Text style={styles.sub}>{expanded ? '收起' : '查看全文'}</Text>
+                      <Text style={styles.sub}>{expanded ? '收起' : '查看内容'}</Text>
                     ) : null}
                   </View>
                 </View>
@@ -760,7 +944,7 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
               {expanded ? (
                 <View testID={`hub-skill-preview-${row.slug}`} style={styles.previewBox}>
                   <View style={styles.previewHeader}>
-                    <Text style={styles.sub}>SKILL.md 正文</Text>
+                    <Text style={styles.sub}>技能内容</Text>
                     {detail ? (
                       <Pressable
                         testID={`hub-skill-copy-${row.slug}`}
@@ -769,14 +953,14 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
                         style={({ pressed }) => [styles.ghostBtn, pressed && { opacity: 0.7 }]}
                       >
                         <Ionicons name="copy-outline" size={14} color={colors.text} />
-                        <Text style={styles.ghostBtnText}>{copiedId === row.skill_id ? '已复制' : '复制正文'}</Text>
+                        <Text style={styles.ghostBtnText}>{copiedId === row.skill_id ? '已复制' : '复制内容'}</Text>
                       </Pressable>
                     ) : null}
                   </View>
                   {loadingDetail ? (
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
                       <ActivityIndicator size="small" color={colors.accent} />
-                      <Text style={styles.sub}>正在加载技能正文…</Text>
+                      <Text style={styles.sub}>正在加载技能内容…</Text>
                     </View>
                   ) : null}
                   {errDetail ? (
@@ -785,45 +969,50 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
                   {detail ? (
                     <MarkdownMessage>{stripFrontmatter(detail.content)}</MarkdownMessage>
                   ) : null}
-                </View>
-              ) : null}
 
-              {canInstallRow || canAutoSyncRow || canReviewRow ? (
-                <View style={styles.actionRow}>
-                  {canInstallRow ? (
-                    <Pressable
-                      testID={`hub-skill-install-${row.slug}`}
-                      accessibilityRole="button"
-                      onPress={() => void openInstallModal(row)}
-                      style={({ pressed }) => [styles.ghostBtn, pressed && { opacity: 0.7 }]}
-                    >
-                      <Ionicons name="download-outline" size={14} color={colors.text} />
-                      <Text style={styles.ghostBtnText}>安装到节点</Text>
-                    </Pressable>
+                  {/* 待审核技能：先展示与上一已发布版本的逐行改动，再在最下方展示通过/拒绝 */}
+                  {canReviewRow && detail ? (
+                    <View testID={`hub-skill-diff-${row.slug}`} style={styles.diffBox}>
+                      {prevPublished ? (
+                        loadingPrevDetail ? (
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+                            <ActivityIndicator size="small" color={colors.accent} />
+                            <Text style={styles.sub}>正在加载上一版本改动对比…</Text>
+                          </View>
+                        ) : reviewDiff ? (
+                          <>
+                            <Text style={styles.diffHeader}>
+                              {reviewDiff.unchanged
+                                ? `相对 v${prevPublished.version} 无内容改动`
+                                : `相对 v${prevPublished.version} 的改动（+${reviewDiff.added} / -${reviewDiff.removed} 行）`}
+                            </Text>
+                            {!reviewDiff.unchanged ? reviewDiff.lines.slice(0, 120).map((line, idx) => (
+                              <Text
+                                key={`${idx}-${line.kind}`}
+                                style={[
+                                  styles.diffLine,
+                                  line.kind === 'add'
+                                    ? styles.diffLineAdd
+                                    : line.kind === 'remove'
+                                      ? styles.diffLineRemove
+                                      : styles.diffLineSame,
+                                ]}
+                              >
+                                {`${line.kind === 'add' ? '+' : line.kind === 'remove' ? '-' : ' '} ${line.text}`}
+                              </Text>
+                            )) : null}
+                          </>
+                        ) : (
+                          <Text style={styles.sub}>暂时无法读取上一版本内容，请先核对上方完整内容再决定。</Text>
+                        )
+                      ) : (
+                        <Text style={styles.sub}>首次发布，暂无上一版本对比，请核对上方完整内容后审核。</Text>
+                      )}
+                    </View>
                   ) : null}
 
-                  {canAutoSyncRow ? (
-                    <Pressable
-                      testID={`hub-skill-autosync-${row.slug}`}
-                      accessibilityRole="switch"
-                      accessibilityState={{ checked: autoSync, disabled: busy }}
-                      disabled={busy}
-                      onPress={() => void handleToggleAutoSync(row)}
-                      style={({ pressed }) => [
-                        styles.switchPill,
-                        autoSync && styles.switchPillOn,
-                        (pressed || busy) && { opacity: 0.7 },
-                      ]}
-                    >
-                      <View style={[styles.switchDot, autoSync && styles.switchDotOn]} />
-                      <Text style={{ color: autoSync ? colors.accent : colors.textSecondary, fontSize: type.small }}>
-                        全网节点同步
-                      </Text>
-                    </Pressable>
-                  ) : null}
-
-                  {canReviewRow ? (
-                    <>
+                  {reviewReady ? (
+                    <View testID={`hub-skill-review-actions-${row.slug}`} style={styles.reviewBar}>
                       <TextInput
                         testID={`hub-skill-review-note-${row.slug}`}
                         value={reviewNotes[row.skill_id] ?? ''}
@@ -839,7 +1028,7 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
                         onPress={() => void handleReview(row, 'published')}
                         style={({ pressed }) => [styles.primaryBtn, { height: 30 }, (pressed || busy) && { opacity: 0.7 }]}
                       >
-                        <Text style={styles.primaryBtnText}>{busy ? '处理中…' : '通过并发布'}</Text>
+                        <Text style={styles.primaryBtnText}>{busy ? '处理中…' : '通过'}</Text>
                       </Pressable>
                       <Pressable
                         testID={`hub-skill-reject-${row.slug}`}
@@ -850,14 +1039,118 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
                       >
                         <Text style={styles.dangerBtnText}>拒绝</Text>
                       </Pressable>
-                    </>
+                    </View>
                   ) : null}
+                </View>
+              ) : null}
+
+              {canInstallRow || canAutoSyncRow || (canReviewRow && !expanded) ? (
+                <View style={styles.actionRow}>
+                  {canInstallRow ? (
+                    <Pressable
+                      testID={`hub-skill-install-${row.slug}`}
+                      accessibilityRole="button"
+                      onPress={() => void openInstallModal(row)}
+                      style={({ pressed }) => [styles.primaryBtn, { height: 30 }, pressed && { opacity: 0.75 }]}
+                    >
+                      <Ionicons name="download-outline" size={14} color={colors.onAccent} />
+                      <Text style={styles.primaryBtnText}>安装</Text>
+                    </Pressable>
+                  ) : null}
+
+                  {canAutoSyncRow ? (
+                    <Pressable
+                      testID={`hub-skill-more-${row.slug}`}
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded: moreOpen }}
+                      onPress={() => setMoreOpenId(cur => (cur === row.skill_id ? null : row.skill_id))}
+                      style={({ pressed }) => [styles.ghostBtn, pressed && { opacity: 0.7 }]}
+                    >
+                      <Text style={styles.ghostBtnText}>更多选项</Text>
+                      <Ionicons name={moreOpen ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textSecondary} />
+                    </Pressable>
+                  ) : null}
+
+                  {canReviewRow && !expanded ? (
+                    <Pressable
+                      testID={`hub-skill-open-review-${row.slug}`}
+                      accessibilityRole="button"
+                      onPress={() => void togglePreview(row)}
+                      style={({ pressed }) => [styles.ghostBtn, pressed && { opacity: 0.7 }]}
+                    >
+                      <Ionicons name="document-text-outline" size={14} color={colors.text} />
+                      <Text style={styles.ghostBtnText}>查看内容并审核</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
+
+              {canAutoSyncRow && moreOpen ? (
+                <View testID={`hub-skill-more-panel-${row.slug}`} style={styles.morePanel}>
+                  <Pressable
+                    testID={`hub-skill-autosync-${row.slug}`}
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: autoSync, disabled: busy }}
+                    disabled={busy}
+                    onPress={() => void handleRequestAutoSyncToggle(row)}
+                    style={({ pressed }) => [
+                      styles.switchPill,
+                      autoSync && styles.switchPillOn,
+                      (pressed || busy) && { opacity: 0.7 },
+                    ]}
+                  >
+                    <View style={[styles.switchDot, autoSync && styles.switchDotOn]} />
+                    <Text style={{ color: autoSync ? colors.accent : colors.textSecondary, fontSize: type.small }}>
+                      全网同步
+                    </Text>
+                  </Pressable>
+                  <Text style={styles.hint}>默认关闭；开启后将推送到当前网络全部节点。</Text>
                 </View>
               ) : null}
             </View>
           );
         }) : null}
       </ScrollView>
+
+      {/* 开启全网同步前的节点数二次确认弹窗 */}
+      {autoSyncConfirm ? (
+        <DialogFrame
+          testID="hub-skill-autosync-confirm-modal"
+          title="开启全网同步"
+          closeLabel="关闭全网同步确认弹窗"
+          maxWidth={440}
+          onClose={() => { if (!busySkillId) setAutoSyncConfirm(null); }}
+          footer={(
+            <View style={styles.dialogFooterRow}>
+              <Pressable
+                accessibilityRole="button"
+                disabled={!!busySkillId}
+                onPress={() => setAutoSyncConfirm(null)}
+                style={styles.ghostBtn}
+              >
+                <Text style={styles.ghostBtnText}>取消</Text>
+              </Pressable>
+              <Pressable
+                testID="hub-skill-autosync-confirm-btn"
+                accessibilityRole="button"
+                disabled={!!busySkillId}
+                onPress={() => {
+                  const target = autoSyncConfirm.row;
+                  setAutoSyncConfirm(null);
+                  void applyAutoSync(target, true);
+                }}
+                style={({ pressed }) => [styles.primaryBtn, (pressed || !!busySkillId) && { opacity: 0.7 }]}
+              >
+                <Text style={styles.primaryBtnText}>确认开启</Text>
+              </Pressable>
+            </View>
+          )}
+        >
+          <Text testID="hub-skill-autosync-confirm-text" style={{ color: colors.text, fontSize: type.body, lineHeight: 22 }}>
+            {`开启后，技能「${autoSyncConfirm.row.name || autoSyncConfirm.row.slug}」会推到 ${autoSyncConfirm.nodeCount} 个节点，后续新加入的节点也会自动同步。确定开启吗？`}
+          </Text>
+        </DialogFrame>
+      ) : null}
 
       {/* 新建技能弹窗 */}
       {createOpen ? (
@@ -898,7 +1191,7 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
               value={formName}
               onChangeText={val => {
                 setFormName(val);
-                if (!slugTouched) setFormSlug(suggestSlugFromName(val));
+                if (!idTouched) setFormId(suggestSlugFromName(val));
               }}
               placeholder="例如：代码评审清单"
               placeholderTextColor={colors.textMuted}
@@ -907,11 +1200,11 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
           </View>
           <View style={{ flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' }}>
             <View style={{ flex: 2, minWidth: 160 }}>
-              <Text style={styles.fieldLabel}>标识（slug）</Text>
+              <Text style={styles.fieldLabel}>英文标识</Text>
               <TextInput
                 testID="hub-skill-form-slug"
-                value={formSlug}
-                onChangeText={val => { setSlugTouched(true); setFormSlug(val); }}
+                value={formId}
+                onChangeText={val => { setIdTouched(true); setFormId(val); }}
                 placeholder="例如：code-review"
                 placeholderTextColor={colors.textMuted}
                 autoCapitalize="none"
@@ -943,30 +1236,53 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
             />
           </View>
           <View>
-            <Text style={styles.fieldLabel}>技能正文（SKILL.md）</Text>
+            <Text style={styles.fieldLabel}>技能内容</Text>
             <TextInput
               testID="hub-skill-form-content"
               value={formContent}
               onChangeText={setFormContent}
-              placeholder={'---\nname: code-review\ndescription: 简要说明\n---\n\n# 使用步骤\n1. ...'}
+              placeholder={'# 使用步骤\n1. 先检查环境\n2. 按清单逐项核对'}
               placeholderTextColor={colors.textMuted}
               multiline
               style={styles.textArea}
             />
           </View>
           {isReviewer ? (
-            <Pressable
-              testID="hub-skill-form-autosync"
-              accessibilityRole="switch"
-              accessibilityState={{ checked: formAutoSync }}
-              onPress={() => setFormAutoSync(v => !v)}
-              style={[styles.switchPill, formAutoSync && styles.switchPillOn, { alignSelf: 'flex-start' }]}
-            >
-              <View style={[styles.switchDot, formAutoSync && styles.switchDotOn]} />
-              <Text style={{ color: formAutoSync ? colors.accent : colors.textSecondary, fontSize: type.small }}>
-                发布后自动同步到全网节点
-              </Text>
-            </Pressable>
+            <View style={{ gap: spacing.xs }}>
+              <Pressable
+                testID="hub-skill-form-more"
+                accessibilityRole="button"
+                accessibilityState={{ expanded: formMoreOpen }}
+                onPress={toggleCreateMore}
+                style={styles.disclosureBtn}
+              >
+                <Text style={styles.toggleText}>更多选项</Text>
+                <Ionicons name={formMoreOpen ? 'chevron-up' : 'chevron-down'} size={14} color={colors.accent} />
+              </Pressable>
+              {formMoreOpen ? (
+                <View style={styles.morePanel}>
+                  <Pressable
+                    testID="hub-skill-form-autosync"
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: formAutoSync }}
+                    onPress={() => setFormAutoSync(v => !v)}
+                    style={[styles.switchPill, formAutoSync && styles.switchPillOn]}
+                  >
+                    <View style={[styles.switchDot, formAutoSync && styles.switchDotOn]} />
+                    <Text style={{ color: formAutoSync ? colors.accent : colors.textSecondary, fontSize: type.small }}>
+                      发布后全网同步
+                    </Text>
+                  </Pressable>
+                  <Text style={styles.hint}>
+                    {formAutoSync
+                      ? (formNodeCount !== null
+                        ? `开启后发布即会推到 ${formNodeCount} 个节点，请确认需要全网下发。`
+                        : '开启后发布即会推到当前网络全部节点。')
+                      : '默认关闭，发布后可按需安装到指定节点。'}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
           ) : (
             <Text style={styles.hint}>提交后将进入待审核列表，管理员通过后全网可见。</Text>
           )}
@@ -976,12 +1292,12 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
         </DialogFrame>
       ) : null}
 
-      {/* 安装到节点弹窗 */}
+      {/* 安装到节点弹窗（默认安装到当前节点，支持展开选择其他节点） */}
       {installSkill ? (
         <DialogFrame
           testID="hub-skill-install-modal"
-          title={`安装「${installSkill.name || installSkill.slug}」到节点`}
-          closeLabel="关闭安装到节点弹窗"
+          title={`安装「${installSkill.name || installSkill.slug}」`}
+          closeLabel="关闭安装弹窗"
           maxWidth={540}
           onClose={() => { if (!installing) setInstallSkill(null); }}
           footer={(
@@ -1005,7 +1321,11 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
                 ]}
               >
                 <Text style={styles.primaryBtnText}>
-                  {installing ? '正在安装…' : `开始安装 (${selectedNodes.length})`}
+                  {installing
+                    ? '正在安装…'
+                    : selectedNodes.length === 1 && defaultInstallOption && selectedNodes[0] === defaultInstallOption.node_id
+                      ? '安装到当前节点'
+                      : `开始安装 (${selectedNodes.length})`}
                 </Text>
               </Pressable>
             </View>
@@ -1014,7 +1334,7 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
           {nodesLoading ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <ActivityIndicator size="small" color={colors.accent} />
-              <Text style={styles.sub}>正在加载本网在线节点…</Text>
+              <Text style={styles.sub}>正在加载在线节点…</Text>
             </View>
           ) : null}
           {nodesError ? (
@@ -1023,66 +1343,133 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
           {!nodesLoading && !nodesError && nodeOptions.length === 0 ? (
             <Text style={styles.sub}>当前网络没有可安装的在线节点。</Text>
           ) : null}
-          {!nodesLoading && nodeOptions.length > 0 ? (
-            <>
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <Text style={styles.sub}>{`选择目标在线节点（共 ${nodeOptions.length} 个）`}</Text>
-                <Pressable
-                  testID="hub-skill-install-select-all"
-                  accessibilityRole="button"
-                  disabled={installing}
-                  onPress={() => {
-                    if (selectedNodes.length === nodeOptions.length) setSelectedNodes([]);
-                    else setSelectedNodes(nodeOptions.map(n => n.node_id));
-                  }}
-                >
-                  <Text style={styles.toggleText}>
-                    {selectedNodes.length === nodeOptions.length ? '取消全选' : '全选在线节点'}
-                  </Text>
-                </Pressable>
-              </View>
-              <View style={{ gap: spacing.xs }}>
-                {nodeOptions.map(n => {
-                  const picked = selectedNodes.includes(n.node_id);
-                  const prog = installProgress[n.node_id];
-                  const msg = prog ? nodeSkillOpMessage(prog.status, 'install', prog.error) : null;
-                  return (
-                    <Pressable
-                      key={n.node_id}
-                      testID={`hub-skill-install-node-${n.alias}`}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: picked, disabled: installing }}
-                      disabled={installing}
-                      onPress={() => toggleNodeSelection(n.node_id)}
-                      style={[styles.nodeRow, picked && styles.nodeRowSelected]}
-                    >
-                      <Ionicons
-                        name={picked ? 'checkbox' : 'square-outline'}
-                        size={18}
-                        color={picked ? colors.accent : colors.textMuted}
-                      />
-                      <View style={{ flex: 1, minWidth: 0 }}>
+          {!nodesLoading && defaultInstallOption ? (
+            <View style={{ gap: spacing.sm }}>
+              <Text style={styles.sub}>默认安装到当前节点</Text>
+              {(() => {
+                const n = defaultInstallOption;
+                const picked = selectedNodes.includes(n.node_id);
+                const prog = installProgress[n.node_id];
+                const msg = prog ? nodeSkillOpMessage(prog.status, 'install', prog.error) : null;
+                return (
+                  <Pressable
+                    key={n.node_id}
+                    testID={`hub-skill-install-node-${n.alias}`}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: picked, disabled: installing }}
+                    disabled={installing}
+                    onPress={() => toggleNodeSelection(n.node_id)}
+                    style={[styles.nodeRow, picked && styles.nodeRowSelected]}
+                  >
+                    <Ionicons
+                      name={picked ? 'checkbox' : 'square-outline'}
+                      size={18}
+                      color={picked ? colors.accent : colors.textMuted}
+                    />
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flexWrap: 'wrap' }}>
                         <Text style={{ color: colors.text, fontSize: type.small, fontWeight: weight.strong }} numberOfLines={1}>
                           {n.alias}
                         </Text>
-                        {n.runtime ? <Text style={styles.slugTag}>{n.runtime}</Text> : null}
+                        <Text testID="hub-skill-install-default-badge" style={styles.syncPill}>当前节点</Text>
                       </View>
-                      {msg ? (
-                        <Text
-                          testID={`hub-skill-install-status-${n.alias}`}
-                          style={{
-                            fontSize: type.small,
-                            color: msg.tone === 'ok' ? colors.running : msg.tone === 'error' ? colors.failed : colors.textSecondary,
-                          }}
-                        >
-                          {msg.text}
-                        </Text>
-                      ) : null}
+                      {n.runtime ? <Text style={styles.metaTag}>{n.runtime}</Text> : null}
+                    </View>
+                    {msg ? (
+                      <Text
+                        testID={`hub-skill-install-status-${n.alias}`}
+                        style={{
+                          fontSize: type.small,
+                          color: msg.tone === 'ok' ? colors.running : msg.tone === 'error' ? colors.failed : colors.textSecondary,
+                        }}
+                      >
+                        {msg.text}
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                );
+              })()}
+
+              {otherInstallOptions.length > 0 ? (
+                <View style={{ gap: spacing.xs }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <Pressable
+                      testID="hub-skill-install-others-toggle"
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded: showOtherNodes }}
+                      onPress={() => setShowOtherNodes(v => !v)}
+                      style={styles.disclosureBtn}
+                    >
+                      <Text style={styles.toggleText}>
+                        {showOtherNodes ? '收起其他节点' : `同时安装到其他节点 (${otherInstallOptions.length})`}
+                      </Text>
+                      <Ionicons name={showOtherNodes ? 'chevron-up' : 'chevron-down'} size={14} color={colors.accent} />
                     </Pressable>
-                  );
-                })}
-              </View>
-            </>
+                    {showOtherNodes ? (
+                      <Pressable
+                        testID="hub-skill-install-select-all"
+                        accessibilityRole="button"
+                        disabled={installing}
+                        onPress={() => {
+                          if (selectedNodes.length === nodeOptions.length) {
+                            setSelectedNodes(defaultInstallOption ? [defaultInstallOption.node_id] : []);
+                          } else {
+                            setSelectedNodes(nodeOptions.map(n => n.node_id));
+                          }
+                        }}
+                      >
+                        <Text style={styles.toggleText}>
+                          {selectedNodes.length === nodeOptions.length ? '仅保留当前节点' : '全选在线节点'}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                  {showOtherNodes ? (
+                    <View style={{ gap: spacing.xs }}>
+                      {otherInstallOptions.map(n => {
+                        const picked = selectedNodes.includes(n.node_id);
+                        const prog = installProgress[n.node_id];
+                        const msg = prog ? nodeSkillOpMessage(prog.status, 'install', prog.error) : null;
+                        return (
+                          <Pressable
+                            key={n.node_id}
+                            testID={`hub-skill-install-node-${n.alias}`}
+                            accessibilityRole="checkbox"
+                            accessibilityState={{ checked: picked, disabled: installing }}
+                            disabled={installing}
+                            onPress={() => toggleNodeSelection(n.node_id)}
+                            style={[styles.nodeRow, picked && styles.nodeRowSelected]}
+                          >
+                            <Ionicons
+                              name={picked ? 'checkbox' : 'square-outline'}
+                              size={18}
+                              color={picked ? colors.accent : colors.textMuted}
+                            />
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                              <Text style={{ color: colors.text, fontSize: type.small, fontWeight: weight.strong }} numberOfLines={1}>
+                                {n.alias}
+                              </Text>
+                              {n.runtime ? <Text style={styles.metaTag}>{n.runtime}</Text> : null}
+                            </View>
+                            {msg ? (
+                              <Text
+                                testID={`hub-skill-install-status-${n.alias}`}
+                                style={{
+                                  fontSize: type.small,
+                                  color: msg.tone === 'ok' ? colors.running : msg.tone === 'error' ? colors.failed : colors.textSecondary,
+                                }}
+                              >
+                                {msg.text}
+                              </Text>
+                            ) : null}
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
           ) : null}
         </DialogFrame>
       ) : null}

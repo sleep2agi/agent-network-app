@@ -26,7 +26,13 @@ import {
 } from './api';
 import InfoTip from './InfoTip';
 import MarkdownMessage from './MarkdownMessage';
-import { hubSkillsSupportsWrite, isHubManagedNodeSkill, nodeSkillOpMessage } from './hub-skills';
+import {
+  hubSkillsCacheKey,
+  hubSkillsSupportsWrite,
+  isHubManagedNodeSkill,
+  nodeSkillOpMessage,
+  rememberCurrentSkillNodeAlias,
+} from './hub-skills';
 import { isTerminal, nextPollDelayMs, requestIdToFollow, resultProblem } from './node-rules';
 import { parseSkillDetail, parseSkillsPayload, skillBadge, skillsInfoText, skillsStatusMessage, skillsTarget, stripFrontmatter, type SkillDetail, type SkillSummary } from './node-skills';
 import { colors, radius, spacing, type, weight } from './theme';
@@ -77,6 +83,12 @@ function SkillsCard({ cfg, target, session, readOnly }: { cfg: HubConfig; target
   sessionRef.current = session;
   const key = `${target.node_id ?? ''}|${target.alias}`;
   const managedNodeId = !readOnly && target.node_id ? target.node_id : null;
+  const hubScopeKey = hubSkillsCacheKey(cfg);
+
+  // 记录用户最近查看的当前节点，便于在「技能」页点击安装时默认选中该节点
+  useEffect(() => {
+    rememberCurrentSkillNodeAlias(hubScopeKey, target.alias);
+  }, [hubScopeKey, target.alias]);
 
   const wait = (id: string) => waitForRulesFileResult(cfg, id, { nextDelayMs: nextPollDelayMs, isTerminal, isCancelled: () => cancelled.current });
 
@@ -242,7 +254,7 @@ function SkillsCard({ cfg, target, session, readOnly }: { cfg: HubConfig; target
 
   const toggle = async (name: string) => {
     if (open === name) { setOpen(null); setDetail(null); return; }
-    setOpen(name); setDetail(null); setDetailMsg('正在读取 SKILL.md…');
+    setOpen(name); setDetail(null); setDetailMsg('正在读取技能内容…');
     const enq = await readNodeSkill(cfg, target, name);
     if (cancelled.current) return;
     if (!enq.ok) {
@@ -289,7 +301,7 @@ function SkillsCard({ cfg, target, session, readOnly }: { cfg: HubConfig; target
               })}
             >
               <Ionicons name="add" size={14} color={colors.onAccent} />
-              <Text style={{ color: colors.onAccent, fontSize: type.small, fontWeight: weight.strong }}>从网络技能库安装</Text>
+              <Text style={{ color: colors.onAccent, fontSize: type.small, fontWeight: weight.strong }}>从技能库安装</Text>
             </Pressable>
           ) : null}
           <Pressable accessibilityRole="button" style={{ height: 30, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.item, borderWidth: 1, borderColor: colors.border, opacity: phase === 'loading' || refreshing ? 0.4 : 1 }} disabled={phase === 'loading' || refreshing} onPress={() => { setOpen(null); setDetail(null); void runList(); }}>
@@ -387,11 +399,11 @@ function SkillsCard({ cfg, target, session, readOnly }: { cfg: HubConfig; target
         ) : null}
       </View>
 
-      {/* 从网络技能库安装弹窗 */}
+      {/* 从技能库安装弹窗 */}
       {pickerOpen ? (
         <DialogFrame
           testID="node-skills-picker-modal"
-          title="从网络技能库安装"
+          title="从技能库安装"
           closeLabel="关闭技能库弹窗"
           maxWidth={520}
           onClose={() => { if (!busyInstallId) setPickerOpen(false); }}
@@ -416,7 +428,7 @@ function SkillsCard({ cfg, target, session, readOnly }: { cfg: HubConfig; target
           {pickerLoading ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <ActivityIndicator size="small" color={colors.accent} />
-              <Text style={{ color: colors.textSecondary, fontSize: type.small }}>正在加载网络技能库…</Text>
+              <Text style={{ color: colors.textSecondary, fontSize: type.small }}>正在加载技能列表…</Text>
             </View>
           ) : null}
           {!pickerLoading && filteredHubSkills.length === 0 ? (

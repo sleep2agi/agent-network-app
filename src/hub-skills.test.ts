@@ -1,5 +1,7 @@
 // Hub 级技能目录（#1473 / #909）—— 纯逻辑 + 一次真实 fetch 路径。
 // run: bun src/hub-skills.test.ts
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   createHubSkill,
   fetchHubSkillDetail,
@@ -15,16 +17,28 @@ import {
 } from './api';
 import {
   HUB_SKILL_MAX_CONTENT_BYTES,
+  buildSkillTextDiff,
+  clearHubSkillsCache,
+  countNetworkSyncNodes,
   filterHubSkills,
+  findPreviousPublishedSkill,
   hubSkillBadge,
   hubSkillSubtitle,
+  hubSkillsCacheKey,
   hubSkillsSupportsWrite,
   hubSkillsTabEmptyText,
   hubSkillsView,
   isAutoSyncEnabled,
   isHubManagedNodeSkill,
   nodeSkillOpMessage,
+  peekCurrentSkillNodeAlias,
+  peekHubSkillDetailCache,
+  peekHubSkillsCache,
   pendingSkillsCount,
+  pickDefaultInstallNode,
+  putHubSkillDetailCache,
+  putHubSkillsCache,
+  rememberCurrentSkillNodeAlias,
   selectInstallableOnlineNodes,
   showPendingToggle,
   suggestSlugFromName,
@@ -299,6 +313,110 @@ ck('失败时不显示', showPendingToggle({ ok: false, error: 'x' }) === false)
   } finally {
     (globalThis as any).fetch = original;
   }
+}
+
+// ── #5992 评审硬规：秒开缓存、逐行改动对比、默认当前节点、全网节点计数、零内部术语与老 Hub 隐藏 ──
+{
+  clearHubSkillsCache();
+  const kA = hubSkillsCacheKey({ serverUrl: 'https://hub.example/', token: 'utok_secret_a', networkId: 'net_1' });
+  const kB = hubSkillsCacheKey({ serverUrl: 'https://hub.example', token: 'utok_secret_b', networkId: 'net_1' });
+  const kNet2 = hubSkillsCacheKey({ serverUrl: 'https://hub.example', token: 'utok_secret_a', networkId: 'net_2' });
+  ck('hubSkillsCacheKey 按账号+网络严格隔离且不含明文 token',
+    kA !== kB && kA !== kNet2 && !kA.includes('utok_secret_a'));
+
+  const okRes: HubSkillsResult = {
+    ok: true,
+    reviewer: true,
+    pending_count: 1,
+    skills: [{ skill_id: 's1', slug: 'demo', name: '示例技能', description: '简介', version: '1.0.0', status: 'published' }],
+  };
+  putHubSkillsCache(kA, okRes);
+  ck('面板秒开缓存命中当前账号+网络，不串台到其他账号或网络',
+    peekHubSkillsCache(kA) === okRes && peekHubSkillsCache(kB) === null && peekHubSkillsCache(kNet2) === null);
+
+  putHubSkillDetailCache(kA, {
+    skill_id: 's1', slug: 'demo', name: '示例技能', description: '简介', version: '1.0.0', status: 'published', content: '# 正文',
+  });
+  ck('详情缓存同样按账号+网络隔离',
+    peekHubSkillDetailCache(kA, 's1')?.content === '# 正文' && peekHubSkillDetailCache(kB, 's1') === null);
+
+  rememberCurrentSkillNodeAlias(kA, '通信鸽3号');
+  ck('当前节点记忆按作用域隔离',
+    peekCurrentSkillNodeAlias(kA) === '通信鸽3号' && peekCurrentSkillNodeAlias(kB) === null);
+
+  const opts = [
+    { node_id: 'n1', alias: '节点甲', runtime: 'agent-node' },
+    { node_id: 'n2', alias: '通信鸽3号', runtime: 'codex' },
+  ];
+  ck('pickDefaultInstallNode 优先选当前节点，否则回落首个在线节点',
+    pickDefaultInstallNode(opts, '通信鸽3号')?.node_id === 'n2'
+    && pickDefaultInstallNode(opts, '不存在')?.node_id === 'n1'
+    && pickDefaultInstallNode([]) === null);
+
+  ck('countNetworkSyncNodes 统计非守护节点总数并去重',
+    countNetworkSyncNodes([
+      { node_id: 'n_daemon', alias: 'd1', role: 'host_supervisor', runtime: 'host_supervisor' } as any,
+      { node_id: 'n1', alias: '甲', runtime: 'agent-node' } as any,
+      { node_id: 'n2', alias: '乙', runtime: 'codex' } as any,
+      { node_id: 'n2', alias: '乙', runtime: 'codex' } as any,
+    ]) === 2);
+
+  const allForDiff = [
+    { skill_id: 's_v1', slug: 'deploy', name: '发布助手', description: '', version: '1.0.0', status: 'published', updated_at: '2026-12-01 10:00' },
+    { skill_id: 's_v2', slug: 'deploy', name: '发布助手', description: '', version: '1.2.0', status: 'published', updated_at: '2026-12-05 10:00' },
+    { skill_id: 's_v3', slug: 'deploy', name: '发布助手', description: '', version: '2.0.0', status: 'pending', updated_at: '2026-12-06 10:00' },
+    { skill_id: 's_new', slug: 'brand-new', name: '全新技能', description: '', version: '1.0.0', status: 'pending', updated_at: '2026-12-06 10:00' },
+  ] as any[];
+  ck('findPreviousPublishedSkill 找到同名最新已发布版本，首次发布返回 null',
+    findPreviousPublishedSkill(allForDiff, allForDiff[2])?.skill_id === 's_v2'
+    && findPreviousPublishedSkill(allForDiff, allForDiff[3]) === null);
+
+  const diff = buildSkillTextDiff('# 发布步骤\n1. 跑测试\n2. 推分支', '# 发布步骤\n1. 跑全量测试\n2. 推分支\n3. 通知审核');
+  ck('buildSkillTextDiff 准确标出增删行',
+    !diff.unchanged && diff.added === 2 && diff.removed === 1
+    && diff.lines.some(l => l.kind === 'remove' && l.text === '1. 跑测试')
+    && diff.lines.some(l => l.kind === 'add' && l.text === '3. 通知审核'));
+
+  const sameDiff = buildSkillTextDiff('相同内容\n第二行', '相同内容\n第二行');
+  ck('buildSkillTextDiff 相同文本标记 unchanged=true', sameDiff.unchanged && sameDiff.added === 0 && sameDiff.removed === 0);
+
+  // 校验表单提示不含内部词
+  const formMsgs = [
+    validateNewHubSkillForm({ name: '', slug: 'a', version: '1.0.0', content: 'x' }),
+    validateNewHubSkillForm({ name: 'A', slug: '', version: '1.0.0', content: 'x' }),
+    validateNewHubSkillForm({ name: 'A', slug: '../bad', version: '1.0.0', content: 'x' }),
+    validateNewHubSkillForm({ name: 'A', slug: 'ok', version: '1.0.0', content: '' }),
+  ].filter(Boolean).join(' ');
+  ck('表单校验文案说人话，不含 slug / sha / /api / SKILL.md',
+    !/slug|\bsha\b|\/api|SKILL\.md/i.test(formMsgs), formMsgs);
+
+  // 源码级守卫：确保硬规不被后续改动破坏
+  const paneSrc = readFileSync(join(import.meta.dir, 'HubSkillsPane.tsx'), 'utf8');
+  const paneJsx = paneSrc.slice(paneSrc.indexOf('return ('));
+  const textSnippets = [
+    ...[...paneJsx.matchAll(/<Text[^>]*>([^<{]+)<\/Text>/g)].map(m => m[1]!),
+    ...[...paneJsx.matchAll(/placeholder="([^"]+)"/g)].map(m => m[1]!),
+  ].join('\n');
+  ck('HubSkillsPane 标题统一为「技能」，不出现「技能广场」或内部词 slug/sha//api/SKILL.md',
+    paneJsx.includes('<Text style={styles.title}>技能</Text>')
+    && !paneJsx.includes('技能广场')
+    && !/\bslug\b|\bsha\b|\/api|SKILL\.md/i.test(textSnippets), textSnippets);
+  ck('HubSkillsPane 首帧用 peekHubSkillsCache 秒开且老 Hub unsupported 整块返回 null',
+    paneSrc.includes('useState<HubSkillsResult | null>(() => peekHubSkillsCache(cacheKey))')
+    && /if \(result && !result\.ok && result\.unsupported\)\s*\{\s*return null;/.test(paneSrc));
+  ck('HubSkillsPane 审核页必须先渲染全文和改动对比，reviewReady 后才渲染通过/拒绝按钮',
+    paneJsx.indexOf('hub-skill-preview-') < paneJsx.indexOf('hub-skill-diff-')
+    && paneJsx.indexOf('hub-skill-diff-') < paneJsx.indexOf('hub-skill-review-actions-')
+    && paneJsx.includes('{reviewReady ? ('));
+  ck('HubSkillsPane 全网同步藏进「更多选项」且开启确认弹窗明确提示「会推到 N 个节点」',
+    paneJsx.includes('hub-skill-more-')
+    && paneJsx.includes('hub-skill-form-more')
+    && paneJsx.includes('hub-skill-autosync-confirm-modal')
+    && paneJsx.includes('会推到 ${autoSyncConfirm.nodeCount} 个节点'));
+  ck('HubSkillsPane 安装默认选当前节点，其他节点折叠在「同时安装到其他节点」',
+    paneSrc.includes('pickDefaultInstallNode(')
+    && paneJsx.includes('当前节点')
+    && paneJsx.includes('hub-skill-install-others-toggle'));
 }
 
 console.log(`\n${pass}/${total} passed`);
