@@ -408,3 +408,100 @@ export function isHubManagedNodeSkill(
   if (publishedHubSlugs && publishedHubSlugs.has(skill.name) && skill.origin !== undefined) return true;
   return false;
 }
+
+export type RuntimeSkillScope = 'host_shared' | 'node_isolated';
+
+/** 将运行时标识映射为面向普通用户的自然名称（绝不暴露内部路径或环境变量名）。 */
+export function friendlySharedRuntimeName(runtime?: string | null): string | null {
+  const raw = (runtime ?? '').trim().toLowerCase();
+  if (!raw) return null;
+  if (raw === 'claude' || raw.includes('claude')) return 'Claude';
+  if (raw === 'grok' || raw.includes('grok')) return 'Grok';
+  if (raw === 'opencode' || raw.includes('opencode')) return 'OpenCode';
+  if (raw === 'agy' || raw === 'antigravity' || raw.includes('antigravity') || /^agy([-_]|$)/.test(raw)) return 'Antigravity';
+  if (raw === 'codex' || raw.includes('codex')) return 'Codex';
+  return null;
+}
+
+/** 构造整机共用运行时技能目录的大白话提示（零内部词、零路径）。 */
+export function formatHostSharedSkillHint(runtime?: string | null): string {
+  const label = friendlySharedRuntimeName(runtime);
+  return label ? `这台电脑上的 ${label} 都会用到` : '这台电脑上同一运行环境都会用到';
+}
+
+/**
+ * 安装前确认态 / 老回执缺字段时：已知整机共享技能目录的运行时集合
+ * （claude / grok / opencode / agy；codex 可能配置了独立目录，故仅在回执明确上报 host_shared 时提示）。
+ */
+export function isAlwaysHostSharedRuntime(runtime?: string | null): boolean {
+  const label = friendlySharedRuntimeName(runtime);
+  return label === 'Claude' || label === 'Grok' || label === 'OpenCode' || label === 'Antigravity';
+}
+
+/** 从安装回执（支持 JSON 字符串或对象）安全解析 runtime_skill_scope 与 shared_runtime。 */
+export function parseNodeSkillReceiptScope(payload: unknown): {
+  scope: RuntimeSkillScope | null;
+  sharedRuntime: string | null;
+} {
+  let obj: unknown = payload;
+  if (typeof obj === 'string') {
+    const trimmed = obj.trim();
+    if (!trimmed) return { scope: null, sharedRuntime: null };
+    try {
+      obj = JSON.parse(trimmed);
+    } catch {
+      return { scope: null, sharedRuntime: null };
+    }
+  }
+  if (!obj || typeof obj !== 'object') return { scope: null, sharedRuntime: null };
+  const rec = obj as Record<string, unknown>;
+  // 兼容外层包了一层 result_content / result 的情况
+  if (rec.runtime_skill_scope === undefined && rec.shared_runtime === undefined) {
+    if (rec.result_content !== undefined) return parseNodeSkillReceiptScope(rec.result_content);
+    if (rec.result !== undefined) return parseNodeSkillReceiptScope(rec.result);
+  }
+  const rawScope = rec.runtime_skill_scope;
+  const scope: RuntimeSkillScope | null =
+    rawScope === 'host_shared' || rawScope === 'node_isolated' ? rawScope : null;
+  const sharedRuntime = typeof rec.shared_runtime === 'string' && rec.shared_runtime.trim()
+    ? rec.shared_runtime.trim()
+    : null;
+  return { scope, sharedRuntime };
+}
+
+/**
+ * 决定是否渲染「这台电脑上的 X 都会用到」人话提示：
+ * 1. 回执明确返回 node_isolated ⇒ 绝不显示整机共用提示；
+ * 2. 回执明确返回 host_shared ⇒ 优先按回执 shared_runtime（退化到节点运行时）渲染；
+ * 3. 安装前确认态或旧回执缺少该字段 ⇒ 仅对 claude / grok / opencode / agy 温和提示。
+ */
+export function resolveSharedRuntimeInstallHint(opts: {
+  receipt?: unknown;
+  nodeRuntime?: string | null;
+}): string | null {
+  const parsed = parseNodeSkillReceiptScope(opts.receipt);
+  if (parsed.scope === 'node_isolated') return null;
+  if (parsed.scope === 'host_shared') {
+    return formatHostSharedSkillHint(parsed.sharedRuntime ?? opts.nodeRuntime);
+  }
+  if (isAlwaysHostSharedRuntime(opts.nodeRuntime)) {
+    return formatHostSharedSkillHint(opts.nodeRuntime);
+  }
+  return null;
+}
+
+/** 安装前汇总已选节点对应的去重整机共用提示（零重复、零噪音）。 */
+export function buildPreInstallSharedHints(
+  selectedNodes: readonly Pick<InstallableNodeOption, 'runtime'>[],
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const n of selectedNodes) {
+    const hint = resolveSharedRuntimeInstallHint({ nodeRuntime: n.runtime });
+    if (hint && !seen.has(hint)) {
+      seen.add(hint);
+      out.push(hint);
+    }
+  }
+  return out;
+}

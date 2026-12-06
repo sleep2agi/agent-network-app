@@ -17,20 +17,25 @@ import {
 } from './api';
 import {
   HUB_SKILL_MAX_CONTENT_BYTES,
+  buildPreInstallSharedHints,
   buildSkillTextDiff,
   clearHubSkillsCache,
   countNetworkSyncNodes,
   filterHubSkills,
   findPreviousPublishedSkill,
+  formatHostSharedSkillHint,
+  friendlySharedRuntimeName,
   hubSkillBadge,
   hubSkillSubtitle,
   hubSkillsCacheKey,
   hubSkillsSupportsWrite,
   hubSkillsTabEmptyText,
   hubSkillsView,
+  isAlwaysHostSharedRuntime,
   isAutoSyncEnabled,
   isHubManagedNodeSkill,
   nodeSkillOpMessage,
+  parseNodeSkillReceiptScope,
   peekCurrentSkillNodeAlias,
   peekHubSkillDetailCache,
   peekHubSkillsCache,
@@ -39,6 +44,7 @@ import {
   putHubSkillDetailCache,
   putHubSkillsCache,
   rememberCurrentSkillNodeAlias,
+  resolveSharedRuntimeInstallHint,
   selectInstallableOnlineNodes,
   showPendingToggle,
   suggestSlugFromName,
@@ -269,7 +275,12 @@ ck('失败时不显示', showPendingToggle({ ok: false, error: 'x' }) === false)
     if (url.includes('/api/nodes/n1/skills/uninstall') && method === 'POST') return json({ ok: true, request_id: 'req_u1', status: 'pending' });
     if (url.includes('/api/nodes/n1/skills/requests/req_i1')) {
       pollCount++;
-      return json({ ok: true, request_id: 'req_i1', status: pollCount >= 2 ? 'done' : 'in_progress' });
+      return json({
+        ok: true,
+        request_id: 'req_i1',
+        status: pollCount >= 2 ? 'done' : 'in_progress',
+        result_content: pollCount >= 2 ? JSON.stringify({ runtime_skill_scope: 'host_shared', shared_runtime: 'claude' }) : undefined,
+      });
     }
     return new Response('{}', { status: 404 });
   };
@@ -299,7 +310,9 @@ ck('失败时不显示', showPendingToggle({ ok: false, error: 'x' }) === false)
       && calls.at(-1)!.body.skill_id === 's1' && !('path' in calls.at(-1)!.body) && !('content' in calls.at(-1)!.body));
 
     const waited = await waitForNodeSkillRequest(cfg, 'n1', 'req_i1');
-    ck('waitForNodeSkillRequest 轮询至 done 终态', waited.ok === true && waited.status === 'done' && pollCount === 2);
+    ck('waitForNodeSkillRequest 轮询至 done 终态并透传 result_content',
+      waited.ok === true && waited.status === 'done' && pollCount === 2
+      && resolveSharedRuntimeInstallHint({ receipt: waited.result_content }) === '这台电脑上的 Claude 都会用到');
 
     const uninst = await uninstallNodeSkill(cfg, 'n1', 'my-skill');
     ck('uninstallNodeSkill POST /api/nodes/:id/skills/uninstall 只传合法 slug',
@@ -417,6 +430,76 @@ ck('失败时不显示', showPendingToggle({ ok: false, error: 'x' }) === false)
     paneSrc.includes('pickDefaultInstallNode(')
     && paneJsx.includes('当前节点')
     && paneJsx.includes('hub-skill-install-others-toggle'));
+}
+
+// ── #5992 补充：同机共享运行时技能目录的人话提示（兼容新老回执，严禁内部词）──
+{
+  ck('friendlySharedRuntimeName 覆盖 claude/grok/opencode/agy/codex 与未知运行时',
+    friendlySharedRuntimeName('claude') === 'Claude'
+    && friendlySharedRuntimeName('claude-code-cli') === 'Claude'
+    && friendlySharedRuntimeName('grok-build-acp') === 'Grok'
+    && friendlySharedRuntimeName('opencode-cli') === 'OpenCode'
+    && friendlySharedRuntimeName('agy') === 'Antigravity'
+    && friendlySharedRuntimeName('antigravity-acp') === 'Antigravity'
+    && friendlySharedRuntimeName('codex-app-server') === 'Codex'
+    && friendlySharedRuntimeName('custom-runtime') === null);
+
+  ck('formatHostSharedSkillHint 输出自然大白话且不含内部词',
+    formatHostSharedSkillHint('claude') === '这台电脑上的 Claude 都会用到'
+    && formatHostSharedSkillHint('grok') === '这台电脑上的 Grok 都会用到'
+    && formatHostSharedSkillHint('opencode') === '这台电脑上的 OpenCode 都会用到'
+    && formatHostSharedSkillHint('antigravity-acp') === '这台电脑上的 Antigravity 都会用到'
+    && formatHostSharedSkillHint('codex') === '这台电脑上的 Codex 都会用到'
+    && formatHostSharedSkillHint('mystery') === '这台电脑上同一运行环境都会用到');
+
+  ck('isAlwaysHostSharedRuntime 仅对 claude/grok/opencode/agy 为 true，不对 codex 误判',
+    isAlwaysHostSharedRuntime('claude-code-cli') === true
+    && isAlwaysHostSharedRuntime('grok-build-acp') === true
+    && isAlwaysHostSharedRuntime('opencode') === true
+    && isAlwaysHostSharedRuntime('antigravity-acp') === true
+    && isAlwaysHostSharedRuntime('codex-app-server') === false
+    && isAlwaysHostSharedRuntime('agent-node') === false);
+
+  ck('parseNodeSkillReceiptScope 兼容 JSON 字符串、对象与损坏 JSON',
+    parseNodeSkillReceiptScope('{"runtime_skill_scope":"host_shared","shared_runtime":"codex"}').scope === 'host_shared'
+    && parseNodeSkillReceiptScope({ runtime_skill_scope: 'node_isolated', shared_runtime: 'codex' }).scope === 'node_isolated'
+    && parseNodeSkillReceiptScope('not-json').scope === null);
+
+  ck('resolveSharedRuntimeInstallHint：host_shared 按回执展示、node_isolated 不展示、旧回执按运行时温和提示',
+    resolveSharedRuntimeInstallHint({
+      receipt: JSON.stringify({ runtime_skill_scope: 'host_shared', shared_runtime: 'codex' }),
+      nodeRuntime: 'codex-app-server',
+    }) === '这台电脑上的 Codex 都会用到'
+    && resolveSharedRuntimeInstallHint({
+      receipt: JSON.stringify({ runtime_skill_scope: 'host_shared', shared_runtime: 'unknown_rt' }),
+    }) === '这台电脑上同一运行环境都会用到'
+    && resolveSharedRuntimeInstallHint({
+      receipt: JSON.stringify({ runtime_skill_scope: 'node_isolated', shared_runtime: 'codex' }),
+      nodeRuntime: 'claude-code-cli',
+    }) === null
+    && resolveSharedRuntimeInstallHint({ receipt: undefined, nodeRuntime: 'claude-code-cli' }) === '这台电脑上的 Claude 都会用到'
+    && resolveSharedRuntimeInstallHint({ receipt: undefined, nodeRuntime: 'antigravity-acp' }) === '这台电脑上的 Antigravity 都会用到'
+    && resolveSharedRuntimeInstallHint({ receipt: undefined, nodeRuntime: 'codex-app-server' }) === null);
+
+  ck('buildPreInstallSharedHints 去重并过滤非整机共用运行时',
+    JSON.stringify(buildPreInstallSharedHints([
+      { runtime: 'claude-code-cli' },
+      { runtime: 'claude' },
+      { runtime: 'codex-app-server' },
+      { runtime: 'grok-build-acp' },
+    ])) === JSON.stringify(['这台电脑上的 Claude 都会用到', '这台电脑上的 Grok 都会用到']));
+
+  const paneSrc = readFileSync(join(import.meta.dir, 'HubSkillsPane.tsx'), 'utf8');
+  const nodeSrc = readFileSync(join(import.meta.dir, 'NodeSkillsSection.tsx'), 'utf8');
+  const allVisibleTexts = [paneSrc.slice(paneSrc.indexOf('return (')), nodeSrc.slice(nodeSrc.indexOf('return ('))]
+    .flatMap(jsx => [...jsx.matchAll(/<Text[^>]*>([^<{]+)<\/Text>/g)].map(m => m[1]!))
+    .join('\n');
+  ck('共享目录提示接线完整，界面可见文案零 CODEX_HOME / runtime_skill_scope / ~/.claude/skills',
+    paneSrc.includes('hub-skill-install-shared-hint')
+    && paneSrc.includes('hub-skill-install-shared-receipt-')
+    && nodeSrc.includes('node-skills-picker-shared-hint')
+    && !/CODEX_HOME|runtime_skill_scope|shared_runtime|~\/\.claude\/skills/i.test(allVisibleTexts),
+    allVisibleTexts);
 }
 
 console.log(`\n${pass}/${total} passed`);

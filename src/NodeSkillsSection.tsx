@@ -32,6 +32,7 @@ import {
   isHubManagedNodeSkill,
   nodeSkillOpMessage,
   rememberCurrentSkillNodeAlias,
+  resolveSharedRuntimeInstallHint,
 } from './hub-skills';
 import { isTerminal, nextPollDelayMs, requestIdToFollow, resultProblem } from './node-rules';
 import { parseSkillDetail, parseSkillsPayload, skillBadge, skillsInfoText, skillsStatusMessage, skillsTarget, stripFrontmatter, type SkillDetail, type SkillSummary } from './node-skills';
@@ -83,6 +84,8 @@ function SkillsCard({ cfg, target, session, readOnly }: { cfg: HubConfig; target
   sessionRef.current = session;
   const key = `${target.node_id ?? ''}|${target.alias}`;
   const managedNodeId = !readOnly && target.node_id ? target.node_id : null;
+  const nodeRuntime = target.runtime ?? session.agent ?? null;
+  const preInstallSharedHint = resolveSharedRuntimeInstallHint({ nodeRuntime });
   const hubScopeKey = hubSkillsCacheKey(cfg);
 
   // 记录用户最近查看的当前节点，便于在「技能」页点击安装时默认选中该节点
@@ -207,10 +210,16 @@ function SkillsCard({ cfg, target, session, readOnly }: { cfg: HubConfig; target
       return;
     }
     const msg = nodeSkillOpMessage(done.status, 'install', done.error);
-    setOpNotice(msg);
     if (done.status === 'done') {
+      const sharedHint = resolveSharedRuntimeInstallHint({
+        receipt: done.result_content ?? done.result,
+        nodeRuntime,
+      });
+      setOpNotice(sharedHint ? { text: `${msg.text}（${sharedHint}）`, tone: msg.tone } : msg);
       setPickerOpen(false);
       void runList({ background: true });
+    } else {
+      setOpNotice(msg);
     }
   };
 
@@ -425,6 +434,25 @@ function SkillsCard({ cfg, target, session, readOnly }: { cfg: HubConfig; target
               fontSize: type.small,
             }}
           />
+          {preInstallSharedHint ? (
+            <View
+              testID="node-skills-picker-shared-hint"
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: spacing.xs,
+                paddingHorizontal: spacing.md,
+                paddingVertical: spacing.xs,
+                borderRadius: radius.item,
+                backgroundColor: colors.subtleFill,
+              }}
+            >
+              <Ionicons name="information-circle-outline" size={15} color={colors.textSecondary} />
+              <Text style={{ color: colors.textSecondary, fontSize: type.small, flex: 1 }}>
+                {`安装后，${preInstallSharedHint}。`}
+              </Text>
+            </View>
+          ) : null}
           {pickerLoading ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <ActivityIndicator size="small" color={colors.accent} />

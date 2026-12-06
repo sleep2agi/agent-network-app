@@ -2609,7 +2609,7 @@ export type NodeSkillEnqueueResult =
   | { ok: false; error: string; unsupported?: boolean; forbidden?: boolean };
 export type NodeSkillRequestStatus = 'pending' | 'in_progress' | 'done' | 'failed' | 'timeout';
 export type NodeSkillRequestOutcome =
-  | { ok: true; request_id: string; status: NodeSkillRequestStatus; result?: unknown; error?: string | null }
+  | { ok: true; request_id: string; status: NodeSkillRequestStatus; result?: unknown; result_content?: unknown; error?: string | null }
   | { ok: false; error: string; unsupported?: boolean };
 
 // ── 节点密钥的排队/轮询（#1491 E2）──────────────────────────────────────
@@ -3763,7 +3763,8 @@ export const getNodeSkillRequestStatus = async (
       ok: true,
       request_id: rid,
       status,
-      result: body.result,
+      result: body.result ?? body.result_content,
+      result_content: body.result_content ?? body.content,
       error: typeof body.error === 'string' ? body.error : null,
     };
   } catch (e: any) {

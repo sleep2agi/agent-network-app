@@ -33,6 +33,7 @@ import {
 import MarkdownMessage from './MarkdownMessage';
 import { stripFrontmatter } from './node-skills';
 import {
+  buildPreInstallSharedHints,
   buildSkillTextDiff,
   countNetworkSyncNodes,
   filterHubSkills,
@@ -52,6 +53,7 @@ import {
   pickDefaultInstallNode,
   putHubSkillDetailCache,
   putHubSkillsCache,
+  resolveSharedRuntimeInstallHint,
   selectInstallableOnlineNodes,
   showPendingToggle,
   suggestSlugFromName,
@@ -66,6 +68,7 @@ const MONO = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
 type NodeInstallProgress = {
   status: NodeSkillRequestStatus | 'submitting';
   error?: string | null;
+  sharedHint?: string | null;
 };
 
 type PendingAutoSyncConfirm = {
@@ -727,6 +730,8 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
     if (!installSkill || installing || selectedNodes.length === 0) return;
     setInstalling(true);
     const targetIds = [...selectedNodes];
+    const runtimeByNodeId = new Map<string, string | null>();
+    for (const opt of nodeOptions) runtimeByNodeId.set(opt.node_id, opt.runtime);
     const initial: Record<string, NodeInstallProgress> = {};
     for (const id of targetIds) initial[id] = { status: 'submitting' };
     setInstallProgress(initial);
@@ -751,9 +756,15 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
           setInstallProgress(prev => ({ ...prev, [nodeId]: { status: 'failed', error: done.error } }));
           return;
         }
+        const sharedHint = done.status === 'done'
+          ? resolveSharedRuntimeInstallHint({
+              receipt: done.result_content ?? done.result,
+              nodeRuntime: runtimeByNodeId.get(nodeId) ?? null,
+            })
+          : null;
         setInstallProgress(prev => ({
           ...prev,
-          [nodeId]: { status: done.status, error: done.error },
+          [nodeId]: { status: done.status, error: done.error, sharedHint },
         }));
       }),
     );
@@ -773,6 +784,9 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
   const defaultInstallOption = nodeOptions.find(n => n.node_id === defaultNodeId) ?? nodeOptions[0] ?? null;
   const otherInstallOptions = defaultInstallOption
     ? nodeOptions.filter(n => n.node_id !== defaultInstallOption.node_id)
+    : [];
+  const preInstallSharedHints = Object.keys(installProgress).length === 0
+    ? buildPreInstallSharedHints(nodeOptions.filter(n => selectedNodes.includes(n.node_id)))
     : [];
 
   return (
@@ -1374,6 +1388,11 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
                         <Text testID="hub-skill-install-default-badge" style={styles.syncPill}>当前节点</Text>
                       </View>
                       {n.runtime ? <Text style={styles.metaTag}>{n.runtime}</Text> : null}
+                      {prog?.status === 'done' && prog.sharedHint ? (
+                        <Text testID={`hub-skill-install-shared-receipt-${n.alias}`} style={styles.hint}>
+                          {prog.sharedHint}
+                        </Text>
+                      ) : null}
                     </View>
                     {msg ? (
                       <Text
@@ -1450,6 +1469,11 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
                                 {n.alias}
                               </Text>
                               {n.runtime ? <Text style={styles.metaTag}>{n.runtime}</Text> : null}
+                              {prog?.status === 'done' && prog.sharedHint ? (
+                                <Text testID={`hub-skill-install-shared-receipt-${n.alias}`} style={styles.hint}>
+                                  {prog.sharedHint}
+                                </Text>
+                              ) : null}
                             </View>
                             {msg ? (
                               <Text
@@ -1467,6 +1491,13 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
                       })}
                     </View>
                   ) : null}
+                </View>
+              ) : null}
+
+              {preInstallSharedHints.length > 0 ? (
+                <View testID="hub-skill-install-shared-hint" style={styles.notice}>
+                  <Ionicons name="information-circle-outline" size={16} color={colors.textSecondary} />
+                  <Text style={styles.noticeText}>{`提示：${preInstallSharedHints.join('；')}。`}</Text>
                 </View>
               ) : null}
             </View>
