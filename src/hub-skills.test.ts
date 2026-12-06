@@ -21,9 +21,11 @@ import {
   buildSkillTextDiff,
   clearHubSkillsCache,
   countNetworkSyncNodes,
+  defaultSkillContentMode,
   filterHubSkills,
   findPreviousPublishedSkill,
   formatHostSharedSkillHint,
+  formatInstallNodeRuntime,
   friendlySharedRuntimeName,
   hubSkillBadge,
   hubSkillSubtitle,
@@ -500,6 +502,26 @@ ck('失败时不显示', showPendingToggle({ ok: false, error: 'x' }) === false)
     && nodeSrc.includes('node-skills-picker-shared-hint')
     && !/CODEX_HOME|runtime_skill_scope|shared_runtime|~\/\.claude\/skills/i.test(allVisibleTexts),
     allVisibleTexts);
+
+  // 审阅返修 2 处硬守卫：待审默认完整原文（含 frontmatter/HTML 注释/链接）+ 原文/预览切换；安装弹窗运行时友好名不裸露内部 ID
+  ck('defaultSkillContentMode 待审默认原文 raw，已发布默认预览 preview',
+    defaultSkillContentMode('pending') === 'raw'
+    && defaultSkillContentMode('published') === 'preview');
+  ck('formatInstallNodeRuntime 映射友好名且不裸露内部 runtime ID',
+    formatInstallNodeRuntime('claude-code-cli') === 'Claude'
+    && formatInstallNodeRuntime('grok-build-acp') === 'Grok'
+    && formatInstallNodeRuntime('opencode-cli') === 'OpenCode'
+    && formatInstallNodeRuntime('antigravity-acp') === 'Antigravity'
+    && formatInstallNodeRuntime('codex-app-server') === 'Codex'
+    && formatInstallNodeRuntime('agent-node') === null);
+  ck('HubSkillsPane 审核页默认走完整原文 detail.content（不剥 frontmatter），提供原文/预览切换，且安装弹窗统一走 formatInstallNodeRuntime',
+    paneSrc.includes('defaultSkillContentMode(row.status)')
+    && paneSrc.includes('hub-skill-raw-content-')
+    && paneSrc.includes('hub-skill-view-raw-')
+    && paneSrc.includes('hub-skill-view-preview-')
+    && paneSrc.includes('{detail.content}')
+    && paneSrc.includes('formatInstallNodeRuntime(n.runtime)')
+    && !paneSrc.includes('{n.runtime ? <Text style={styles.metaTag}>{n.runtime}</Text> : null}'));
 }
 
 console.log(`\n${pass}/${total} passed`);

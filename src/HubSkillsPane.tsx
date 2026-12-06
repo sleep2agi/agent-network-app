@@ -36,8 +36,10 @@ import {
   buildPreInstallSharedHints,
   buildSkillTextDiff,
   countNetworkSyncNodes,
+  defaultSkillContentMode,
   filterHubSkills,
   findPreviousPublishedSkill,
+  formatInstallNodeRuntime,
   hubSkillBadge,
   hubSkillSubtitle,
   hubSkillsCacheKey,
@@ -60,6 +62,7 @@ import {
   validateNewHubSkillForm,
   type HubSkillsTab,
   type InstallableNodeOption,
+  type SkillContentViewMode,
 } from './hub-skills';
 import { colors, onThemeChange, radius, spacing, type, weight } from './theme';
 
@@ -266,6 +269,40 @@ const makeStyles = () => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
+    flexWrap: 'wrap',
+  },
+  viewModeGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.item,
+    overflow: 'hidden',
+    backgroundColor: colors.bg,
+  },
+  viewModeBtn: {
+    paddingHorizontal: spacing.sm,
+    height: 28,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  viewModeBtnActive: {
+    backgroundColor: colors.tonalBg,
+  },
+  viewModeText: { color: colors.textSecondary, fontSize: type.caption },
+  viewModeTextActive: { color: colors.accent, fontWeight: weight.strong },
+  rawSourceBox: {
+    padding: spacing.sm,
+    borderRadius: radius.item,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.bg,
+  },
+  rawSourceText: {
+    color: colors.text,
+    fontFamily: MONO,
+    fontSize: type.caption,
+    lineHeight: 19,
   },
   diffBox: {
     padding: spacing.sm,
@@ -397,6 +434,7 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
   const [detailLoadingIds, setDetailLoadingIds] = useState<Record<string, boolean>>({});
   const [detailError, setDetailError] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [contentViewModes, setContentViewModes] = useState<Record<string, SkillContentViewMode>>({});
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const [busySkillId, setBusySkillId] = useState<string | null>(null);
 
@@ -447,6 +485,7 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
     setDetailCache({});
     setDetailLoadingIds({});
     setDetailError({});
+    setContentViewModes({});
     setNotice(null);
     setAutoSyncConfirm(null);
     setTab('published');
@@ -960,15 +999,42 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
                   <View style={styles.previewHeader}>
                     <Text style={styles.sub}>技能内容</Text>
                     {detail ? (
-                      <Pressable
-                        testID={`hub-skill-copy-${row.slug}`}
-                        accessibilityRole="button"
-                        onPress={() => void handleCopyContent(row.skill_id, detail.content)}
-                        style={({ pressed }) => [styles.ghostBtn, pressed && { opacity: 0.7 }]}
-                      >
-                        <Ionicons name="copy-outline" size={14} color={colors.text} />
-                        <Text style={styles.ghostBtnText}>{copiedId === row.skill_id ? '已复制' : '复制内容'}</Text>
-                      </Pressable>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
+                        {(() => {
+                          const activeMode = contentViewModes[row.skill_id] ?? defaultSkillContentMode(row.status);
+                          return (
+                            <View style={styles.viewModeGroup}>
+                              <Pressable
+                                testID={`hub-skill-view-raw-${row.slug}`}
+                                accessibilityRole="button"
+                                accessibilityState={{ selected: activeMode === 'raw' }}
+                                onPress={() => setContentViewModes(prev => ({ ...prev, [row.skill_id]: 'raw' }))}
+                                style={[styles.viewModeBtn, activeMode === 'raw' && styles.viewModeBtnActive]}
+                              >
+                                <Text style={[styles.viewModeText, activeMode === 'raw' && styles.viewModeTextActive]}>原文</Text>
+                              </Pressable>
+                              <Pressable
+                                testID={`hub-skill-view-preview-${row.slug}`}
+                                accessibilityRole="button"
+                                accessibilityState={{ selected: activeMode === 'preview' }}
+                                onPress={() => setContentViewModes(prev => ({ ...prev, [row.skill_id]: 'preview' }))}
+                                style={[styles.viewModeBtn, activeMode === 'preview' && styles.viewModeBtnActive]}
+                              >
+                                <Text style={[styles.viewModeText, activeMode === 'preview' && styles.viewModeTextActive]}>预览</Text>
+                              </Pressable>
+                            </View>
+                          );
+                        })()}
+                        <Pressable
+                          testID={`hub-skill-copy-${row.slug}`}
+                          accessibilityRole="button"
+                          onPress={() => void handleCopyContent(row.skill_id, detail.content)}
+                          style={({ pressed }) => [styles.ghostBtn, pressed && { opacity: 0.7 }]}
+                        >
+                          <Ionicons name="copy-outline" size={14} color={colors.text} />
+                          <Text style={styles.ghostBtnText}>{copiedId === row.skill_id ? '已复制' : '复制内容'}</Text>
+                        </Pressable>
+                      </View>
                     ) : null}
                   </View>
                   {loadingDetail ? (
@@ -981,7 +1047,23 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
                     <Text style={{ color: colors.failed, fontSize: type.small }}>{errDetail}</Text>
                   ) : null}
                   {detail ? (
-                    <MarkdownMessage>{stripFrontmatter(detail.content)}</MarkdownMessage>
+                    (contentViewModes[row.skill_id] ?? defaultSkillContentMode(row.status)) === 'raw' ? (
+                      <View testID={`hub-skill-raw-content-${row.slug}`} style={styles.rawSourceBox}>
+                        <Text
+                          selectable
+                          style={[
+                            styles.rawSourceText,
+                            Platform.OS === 'web' ? ({ whiteSpace: 'pre-wrap', wordBreak: 'break-word' } as any) : null,
+                          ]}
+                        >
+                          {detail.content}
+                        </Text>
+                      </View>
+                    ) : (
+                      <View testID={`hub-skill-markdown-content-${row.slug}`}>
+                        <MarkdownMessage>{stripFrontmatter(detail.content)}</MarkdownMessage>
+                      </View>
+                    )
                   ) : null}
 
                   {/* 待审核技能：先展示与上一已发布版本的逐行改动，再在最下方展示通过/拒绝 */}
@@ -1387,7 +1469,11 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
                         </Text>
                         <Text testID="hub-skill-install-default-badge" style={styles.syncPill}>当前节点</Text>
                       </View>
-                      {n.runtime ? <Text style={styles.metaTag}>{n.runtime}</Text> : null}
+                      {formatInstallNodeRuntime(n.runtime) ? (
+                        <Text testID={`hub-skill-install-runtime-${n.alias}`} style={styles.sub}>
+                          {formatInstallNodeRuntime(n.runtime)}
+                        </Text>
+                      ) : null}
                       {prog?.status === 'done' && prog.sharedHint ? (
                         <Text testID={`hub-skill-install-shared-receipt-${n.alias}`} style={styles.hint}>
                           {prog.sharedHint}
@@ -1468,7 +1554,11 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
                               <Text style={{ color: colors.text, fontSize: type.small, fontWeight: weight.strong }} numberOfLines={1}>
                                 {n.alias}
                               </Text>
-                              {n.runtime ? <Text style={styles.metaTag}>{n.runtime}</Text> : null}
+                              {formatInstallNodeRuntime(n.runtime) ? (
+                        <Text testID={`hub-skill-install-runtime-${n.alias}`} style={styles.sub}>
+                          {formatInstallNodeRuntime(n.runtime)}
+                        </Text>
+                      ) : null}
                               {prog?.status === 'done' && prog.sharedHint ? (
                                 <Text testID={`hub-skill-install-shared-receipt-${n.alias}`} style={styles.hint}>
                                   {prog.sharedHint}

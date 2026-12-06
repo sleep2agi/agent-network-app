@@ -490,6 +490,22 @@ export function resolveSharedRuntimeInstallHint(opts: {
   return null;
 }
 
+export type SkillContentViewMode = 'raw' | 'preview';
+
+/**
+ * 技能内容查看模式默认值：
+ * - 待审核技能（pending）默认展示完整原文（含 frontmatter、HTML 注释与原始链接），防止渲染隐藏触发条件或提示词注入；
+ * - 已发布技能默认展示渲染预览，按需可切「原文」。
+ */
+export function defaultSkillContentMode(status: string): SkillContentViewMode {
+  return status === 'pending' ? 'raw' : 'preview';
+}
+
+/** 安装弹窗内展示的运行时友好名称（绝不裸露 claude-code-cli 等内部 runtime ID）。 */
+export function formatInstallNodeRuntime(runtime?: string | null): string | null {
+  return friendlySharedRuntimeName(runtime);
+}
+
 /** 安装前汇总已选节点对应的去重整机共用提示（零重复、零噪音）。 */
 export function buildPreInstallSharedHints(
   selectedNodes: readonly Pick<InstallableNodeOption, 'runtime'>[],
