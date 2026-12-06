@@ -1,7 +1,35 @@
 // Hub 级技能目录（#1473 / #909）—— 纯逻辑 + 一次真实 fetch 路径。
 // run: bun src/hub-skills.test.ts
-import { fetchHubSkills, type HubConfig, type HubSkillsResult } from './api';
-import { hubSkillBadge, hubSkillSubtitle, hubSkillsView, showPendingToggle } from './hub-skills';
+import {
+  createHubSkill,
+  fetchHubSkillDetail,
+  fetchHubSkills,
+  getNodeSkillRequestStatus,
+  installNodeSkill,
+  reviewHubSkill,
+  uninstallNodeSkill,
+  updateHubSkill,
+  waitForNodeSkillRequest,
+  type HubConfig,
+  type HubSkillsResult,
+} from './api';
+import {
+  HUB_SKILL_MAX_CONTENT_BYTES,
+  filterHubSkills,
+  hubSkillBadge,
+  hubSkillSubtitle,
+  hubSkillsSupportsWrite,
+  hubSkillsTabEmptyText,
+  hubSkillsView,
+  isAutoSyncEnabled,
+  isHubManagedNodeSkill,
+  nodeSkillOpMessage,
+  pendingSkillsCount,
+  selectInstallableOnlineNodes,
+  showPendingToggle,
+  suggestSlugFromName,
+  validateNewHubSkillForm,
+} from './hub-skills';
 
 let pass = 0, total = 0;
 const ck = (name: string, cond: boolean, extra = '') => {
@@ -122,6 +150,155 @@ ck('失败时不显示', showPendingToggle({ ok: false, error: 'x' }) === false)
   (globalThis as any).fetch = original;
   ck('200 但返回 HTML → unsupported（不把 JSON 解析错误抛给用户）',
     r.ok === false && (r as any).unsupported === true, JSON.stringify(r));
+}
+
+// ── #5992 完整闭环纯逻辑：能力探测、待审计数、筛选、表单校验、节点筛选、状态文案 ──
+{
+  const oldHubRes: HubSkillsResult = {
+    ok: true,
+    reviewer: true,
+    skills: [{ skill_id: 's1', slug: 'a', name: 'A', description: '', version: '1.0.0', status: 'published' }],
+  };
+  const newHubRes: HubSkillsResult = {
+    ok: true,
+    reviewer: true,
+    pending_count: 2,
+    skills: [
+      { skill_id: 's1', slug: 'deploy-helper', name: '发布助手', description: '一键发版', version: '1.0.0', status: 'published', auto_sync_network: 1 },
+      { skill_id: 's2', slug: 'code-review', name: '代码评审', description: '评审清单', version: '1.0.0', status: 'pending', auto_sync_network: 0 },
+      { skill_id: 's3', slug: 'old-draft', name: '草稿', description: '', version: '0.1.0', status: 'pending', auto_sync_network: false },
+    ],
+  };
+  ck('老 Hub 无 pending_count 且无 auto_sync_network → hubSkillsSupportsWrite = false（首帧降级只读）',
+    hubSkillsSupportsWrite(oldHubRes) === false);
+  ck('新 Hub 带 pending_count / auto_sync_network → hubSkillsSupportsWrite = true',
+    hubSkillsSupportsWrite(newHubRes) === true);
+  ck('pendingSkillsCount 优先服务端 pending_count，普通成员恒为 0',
+    pendingSkillsCount(newHubRes) === 2
+    && pendingSkillsCount({ ok: true, reviewer: false, pending_count: 3, skills: [] }) === 0);
+  ck('isAutoSyncEnabled 兼容 boolean 与 SQLite 0/1',
+    isAutoSyncEnabled({ auto_sync_network: 1 }) === true
+    && isAutoSyncEnabled({ auto_sync_network: true }) === true
+    && isAutoSyncEnabled({ auto_sync_network: 0 }) === false
+    && isAutoSyncEnabled({ auto_sync_network: undefined }) === false);
+
+  ck('filterHubSkills 按 published / pending / all 与搜索关键字过滤',
+    filterHubSkills(newHubRes.skills, 'published').length === 1
+    && filterHubSkills(newHubRes.skills, 'pending').length === 2
+    && filterHubSkills(newHubRes.skills, 'all').length === 3
+    && filterHubSkills(newHubRes.skills, 'all', '评审').length === 1);
+  ck('hubSkillsTabEmptyText 各页签与搜索空态自然中文',
+    hubSkillsTabEmptyText('pending').includes('待审核')
+    && hubSkillsTabEmptyText('published', '不存在').includes('匹配'));
+
+  ck('validateNewHubSkillForm 合法表单通过，非法 slug / 超 256KB 被拒',
+    validateNewHubSkillForm({ name: '代码评审', slug: 'code-review', version: '1.0.0', content: '# OK' }) === null
+    && validateNewHubSkillForm({ name: 'A', slug: '../evil', version: '1.0.0', content: '# OK' }) !== null
+    && validateNewHubSkillForm({ name: 'A', slug: 'UpperBad', version: '1.0.0', content: '# OK' }) !== null
+    && validateNewHubSkillForm({ name: 'A', slug: 'big-one', version: '1.0.0', content: 'x'.repeat(HUB_SKILL_MAX_CONTENT_BYTES + 1) }) !== null);
+  ck('suggestSlugFromName 英文转合法 slug，中文返回空串',
+    suggestSlugFromName('Code Review v2') === 'code-review-v2'
+    && suggestSlugFromName('中文技能名') === '');
+
+  const onlineNodes = selectInstallableOnlineNodes(
+    [
+      { node_id: 'n_daemon', alias: 'daemon-mac', role: 'host_supervisor', runtime: 'host_supervisor' } as any,
+      { node_id: 'n_off', alias: '离线鸽', runtime: 'agent-node' } as any,
+      { node_id: 'n_b', alias: '节点乙', runtime: 'codex' } as any,
+      { node_id: 'n_a', alias: '节点甲', runtime: 'agent-node' } as any,
+    ],
+    [
+      { alias: '离线鸽', node_id: 'n_off', status: 'offline' } as any,
+      { alias: '节点乙', node_id: 'n_b', status: 'idle' } as any,
+      { alias: '节点甲', node_id: 'n_a', status: 'working' } as any,
+      { alias: 'daemon-mac', node_id: 'n_daemon', status: 'idle' } as any,
+    ],
+  );
+  ck('selectInstallableOnlineNodes 仅保留在线非守护节点',
+    onlineNodes.length === 2
+    && onlineNodes.some(n => n.node_id === 'n_a')
+    && onlineNodes.some(n => n.node_id === 'n_b')
+    && !onlineNodes.some(n => n.node_id === 'n_daemon' || n.node_id === 'n_off'));
+
+  ck('nodeSkillOpMessage 覆盖进行中/完成/超时/失败',
+    nodeSkillOpMessage('pending', 'install').text.includes('正在安装')
+    && nodeSkillOpMessage('done', 'install').tone === 'ok'
+    && nodeSkillOpMessage('timeout', 'uninstall').tone === 'error'
+    && nodeSkillOpMessage('failed', 'uninstall', '用户自建不可删').text === '用户自建不可删');
+
+  ck('isHubManagedNodeSkill 识别 hub / team / .anet/skills，不误伤用户本地技能',
+    isHubManagedNodeSkill({ name: 'a', origin: 'hub', path_rel: '~/.agents/skills/a/SKILL.md' }) === true
+    && isHubManagedNodeSkill({ name: 'b', origin: 'team', path_rel: '~/.agents/skills/b/SKILL.md' }) === true
+    && isHubManagedNodeSkill({ name: 'c', path_rel: '~/.anet/skills/c/SKILL.md' }) === true
+    && isHubManagedNodeSkill({ name: 'local-own', path_rel: '.claude/skills/local-own/SKILL.md' }) === false);
+}
+
+// ── #5992 新 HTTP 接口（详情/新建/审核/全网同步/按节点安装卸载轮询 + 老 Hub 降级）──
+{
+  const calls: Array<{ url: string; method: string; body?: any }> = [];
+  let pollCount = 0;
+  const original = globalThis.fetch;
+  (globalThis as any).fetch = async (input: any, init?: any) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    const body = init?.body ? JSON.parse(init.body) : undefined;
+    calls.push({ url, method, body });
+    const json = (o: unknown, status = 200) =>
+      new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
+
+    if (url.includes('/api/skills/s_old_404')) return new Response('<!doctype html>', { status: 200, headers: { 'content-type': 'text/html' } });
+    if (url.includes('/api/skills/s1/review') && method === 'POST') return json({ ok: true, skill: { skill_id: 's1', status: 'published' } });
+    if (url.includes('/api/skills/s1') && method === 'GET') return json({ ok: true, skill: { skill_id: 's1', slug: 'demo', name: 'Demo', description: 'd', version: '1.0.0', status: 'published', content: '# Demo\nhello' } });
+    if (url.includes('/api/skills/s1') && method === 'PATCH') return json({ ok: true, skill: { skill_id: 's1', auto_sync_network: true } });
+    if (url.includes('/api/skills') && method === 'POST') return json({ ok: true, skill: { skill_id: 's_new', slug: 'my-skill', status: 'published' } });
+    if (url.includes('/api/nodes/n1/skills/install') && method === 'POST') return json({ ok: true, request_id: 'req_i1', status: 'pending' });
+    if (url.includes('/api/nodes/n1/skills/uninstall') && method === 'POST') return json({ ok: true, request_id: 'req_u1', status: 'pending' });
+    if (url.includes('/api/nodes/n1/skills/requests/req_i1')) {
+      pollCount++;
+      return json({ ok: true, request_id: 'req_i1', status: pollCount >= 2 ? 'done' : 'in_progress' });
+    }
+    return new Response('{}', { status: 404 });
+  };
+  try {
+    const det = await fetchHubSkillDetail(cfg, 's1');
+    ck('fetchHubSkillDetail 返回正文并携带 network_id',
+      det.ok === true && det.skill.content === '# Demo\nhello' && calls.at(-1)!.url.includes('network_id=net_a'));
+
+    const detOld = await fetchHubSkillDetail(cfg, 's_old_404');
+    ck('老 Hub 详情返回 HTML → unsupported=true', !detOld.ok && detOld.unsupported === true);
+
+    const created = await createHubSkill(cfg, { name: 'My Skill', slug: 'my-skill', version: '1.0.0', content: '# Body', auto_sync_network: true });
+    ck('createHubSkill POST /api/skills 带完整载荷与 network_id',
+      created.ok === true && calls.at(-1)!.method === 'POST' && calls.at(-1)!.body.slug === 'my-skill' && calls.at(-1)!.body.network_id === 'net_a');
+
+    const rev = await reviewHubSkill(cfg, 's1', { decision: 'published', review_note: 'LGTM' });
+    ck('reviewHubSkill POST /api/skills/:id/review',
+      rev.ok === true && calls.at(-1)!.body.decision === 'published' && calls.at(-1)!.body.review_note === 'LGTM');
+
+    const upd = await updateHubSkill(cfg, 's1', { auto_sync_network: true });
+    ck('updateHubSkill PATCH /api/skills/:id { auto_sync_network }',
+      upd.ok === true && calls.at(-1)!.method === 'PATCH' && calls.at(-1)!.body.auto_sync_network === true);
+
+    const inst = await installNodeSkill(cfg, 'n1', 's1');
+    ck('installNodeSkill POST /api/nodes/:id/skills/install 只传 skill_id（绝不传路径或正文）',
+      inst.ok === true && inst.request_id === 'req_i1'
+      && calls.at(-1)!.body.skill_id === 's1' && !('path' in calls.at(-1)!.body) && !('content' in calls.at(-1)!.body));
+
+    const waited = await waitForNodeSkillRequest(cfg, 'n1', 'req_i1');
+    ck('waitForNodeSkillRequest 轮询至 done 终态', waited.ok === true && waited.status === 'done' && pollCount === 2);
+
+    const uninst = await uninstallNodeSkill(cfg, 'n1', 'my-skill');
+    ck('uninstallNodeSkill POST /api/nodes/:id/skills/uninstall 只传合法 slug',
+      uninst.ok === true && calls.at(-1)!.body.slug === 'my-skill');
+
+    const badUninst = await uninstallNodeSkill(cfg, 'n1', '../evil');
+    ck('uninstallNodeSkill 前端直接拦截非法 slug 不发请求', badUninst.ok === false);
+
+    const st404 = await getNodeSkillRequestStatus(cfg, 'n1', 'req_missing');
+    ck('老 Hub 轮询 404 → unsupported=true', !st404.ok && st404.unsupported === true);
+  } finally {
+    (globalThis as any).fetch = original;
+  }
 }
 
 console.log(`\n${pass}/${total} passed`);
