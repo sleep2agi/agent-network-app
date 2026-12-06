@@ -138,7 +138,8 @@ import { localizedChatHeader as formatChatHeader } from './i18n-chat-time';
 import { canShowPermissionSection } from './node-permission-model';
 import { descriptionForNode } from './node-description';
 import AvatarStatusRing from './AvatarStatusRing';
-import { chatInfoCaps, chatInfoGroups, chatInfoPresentation, hasAgyLoginCapability, isChatFindKey, normalizeAgyLoginState, type AgyLoginDisplayState, type ChatInfoCaps, type ChatInfoRow } from './chat-info-model';
+import { chatInfoCaps, chatInfoGroups, chatInfoPresentation, hasAgyLoginCapability, isChatFindKey, normalizeAgyLoginState, resolveChatInfoStatusTone, type AgyLoginDisplayState, type ChatInfoCaps, type ChatInfoRow } from './chat-info-model';
+import { friendlySharedRuntimeName } from './hub-skills';
 import { activeComposerModelValue, composerVariantLabel, composerVariantPillLabel, composerShowsVariantControl, reportedComposerModel, type ComposerModelSnapshot } from './composer-model-label';
 import type { HubNode } from './api';
 import ComposerModelPalette from './ComposerModelPalette';
@@ -3954,6 +3955,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const chatNetworkId = controlSession?.network_id ?? fallbackNetworkId ?? cfg.networkId ?? null;
   const chatOpencodeUsage = extractOpencodeUsage(controlSession)
     ?? (agyNodeMatchesAlias ? agyNodeInfo.opencodeUsage ?? null : null);
+  const chatInfoRuntimeName = friendlySharedRuntimeName(
+    nodeRuntimeMeta.runtime ?? reportedValue?.runtime ?? controlSession?.runtime ?? controlSession?.agent,
+  );
+  // 模型名只留「模型与运行时」一行右侧，头像下方只展示在线状态 + 运行时友好名，避免重复。
+  const chatInfoModelSummary = footerModel || null;
+  const chatInfoProfileMeta = chatInfoRuntimeName || null;
+  const chatInfoStatusTone = resolveChatInfoStatusTone(sessionStatus, processing, subtitle);
 
   const infoGroups = chatInfoGroups({
     alias,
@@ -3970,6 +3978,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     permissionsAllowed: deptInfo?.permissionsAllowed === true,
     department: deptInfo ? { label: deptInfo.label, editable: deptInfo.editable } : null,
     agyLogin: agyCapable ? { state: agyLoginState, detail: t(`chat.info.agyLoginState.${agyLoginState}`) } : null,
+    modelSummary: chatInfoModelSummary,
   });
   const onInfoRow = (row: ChatInfoRow) => {
     switch (row.key) {
@@ -5193,6 +5202,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         groups={infoGroups}
         alias={alias}
         subtitle={subtitle}
+        statusTone={chatInfoStatusTone}
+        profileMeta={chatInfoProfileMeta}
         paneWidth={paneWidth}
         headerHeight={headerHeight}
         agyQuota={agyQuota}
