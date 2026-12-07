@@ -76,6 +76,16 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   if (!process.argv.includes('--no-dates')) {
     try { Object.assign(dates, githubDates()); }
     catch (error) { console.warn(`note: release dates not refreshed (${String(error?.message ?? error).split('\n')[0]}); keeping ${Object.keys(dates).length} recorded`); }
+    // The release *list* endpoint flakes (it intermittently returns only old pages), which is how
+    // 0.2.6xx lost its dates while the file still said "282 dates". The tag endpoint is reliable,
+    // and the body only names a handful of recent versions, so ask for those individually.
+    for (const version of new Set([...body.matchAll(/What's new in (\d+\.\d+\.\d+):/g)].map((m) => m[1]))) {
+      if (dates[version]) continue;
+      try {
+        const at = execFileSync('gh', ['api', `repos/sleep2agi/agent-network-app/releases/tags/desktop-v${version}`, '--jq', '.published_at'], { encoding: 'utf8' }).trim();
+        if (at) dates[version] = at;
+      } catch { /* draft or not released yet: leave it dateless rather than guess */ }
+    }
   }
   writeFileSync(OUT, renderBundled(body, dates));
   console.log(`wrote ${OUT} (${body.split('\n').length} lines, ${Object.keys(dates).length} dates)`);
