@@ -21,14 +21,18 @@ import ChatProcessPanel from './ChatProcessPanel';
 import {
   activateChatProcessScope,
   buildRemoteProcessTurn,
+  clearRemoteTaskStageSteps,
   createEmptyProcessTurn,
   createProcessEventBatcher,
   describeProcessControlDegrade,
   finalizeProcessTurn,
   getProcessTurnHistory,
+  getRemoteTaskStageSteps,
+  recordRemoteTaskStageStep,
   reduceLocalIpcEvent,
   resolveProcessStopRoute,
   saveProcessTurnHistory,
+  stripInternalProcessJargon,
   type ChatProcessTurn,
 } from './chat-process';
 import {
@@ -155,6 +159,7 @@ import { onConversationReply, onConversationTaskStage } from './reply-wake';
 import {
   applyStageOverlaysToMessages,
   applyTaskStageToMessages,
+  isTerminalTaskStatus,
   nextSlowHintDelayMs,
   parseHubTimestampMs,
   recordStageOverlay,
@@ -467,6 +472,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   useTranslation();
   // #769: everything below is agent-scoped — use THIS agent's network, not the account's current one.
   const cfg = useMemo(() => cfgForAgent(accountCfg, alias, networkId), [accountCfg, alias, networkId]);
+  const localChatScope = useMemo(() => localNodeLogsScope(cfg), [cfg.profileId, cfg.username, cfg.serverUrl, cfg.token, cfg.networkId]);
+  const [remoteStepsVer, setRemoteStepsVer] = useState(0);
   // Android edge-to-edge draws the composer under the gesture bar (same
   // class of bug as the tg 802 tab bar) — pad by the real bottom inset.
   const insets = useSafeAreaInsets();
@@ -1055,16 +1062,19 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     return () => { live = false; off(); };
   }, [cfg, alias, rounds, readRound, foreground]);
 
-  // #5998 — 同条共享网络事件流上的 `task_stage` 推送：就地单调推进已送达 → 启动中 → 思考中，零额外轮询往返。
+  // #5998 / #6006 — 同条共享网络事件流上的 `task_stage` 推送：就地单调推进已送达 → 启动中 → 思考/工具/回复实时步骤，零额外轮询往返。
   useEffect(() => {
     if (!foreground) return;
     const off = onConversationTaskStage(cfg, alias, stage => {
       if (!mountedRef.current) return;
       recordStageOverlay(stageOverlayRef.current, stage);
+      if (recordRemoteTaskStageStep(localChatScope, stage.task_id, stage)) {
+        setRemoteStepsVer(v => v + 1);
+      }
       setMessages(prev => applyTaskStageToMessages(prev, stage));
     }, { isShownTask: id => shownTaskIds.current.has(id) });
     return off;
-  }, [cfg, alias, foreground]);
+  }, [cfg, alias, localChatScope, foreground]);
 
   // #5998 — 仅在有 < 5 秒等待消息时预约单次唤醒，跨过 5 秒阈值后自动停表（零空闲轮询）。
   useEffect(() => {
@@ -2667,7 +2677,6 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // A-B-A gets a fresh scope as well; no credentials enter a serialized key.
   const composerModelScope = useMemo(() => ({}), [cfg, alias]);
   const controlSession = controlState?.scope === composerModelScope ? controlState.session : null;
-  const localChatScope = useMemo(() => localNodeLogsScope(cfg), [cfg.profileId, cfg.username, cfg.serverUrl, cfg.token, cfg.networkId]);
   const localNodesSnap = useSyncExternalStore(subscribeLocalNodes, getLocalNodesSnapshot, getLocalNodesSnapshot);
   const resolvedLocalNodeId = controlSession?.node_id
     ?? findLocalNodeIdForScope(localChatScope, { alias }, localNodesSnap)
@@ -2703,6 +2712,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     setLocalIpcCaps({ interrupt: false, stop: false, steer: false });
     setProcessControlHint(null);
     setProcessHistoryVer(v => v + 1);
+    setRemoteStepsVer(v => v + 1);
   }, [localChatScope]);
 
   // #6003：独立弹出聊天窗仅挂载 ChatScreen（不挂 AgentsScreen），需自行触发轻量本机节点探测回填快照，
@@ -3336,13 +3346,37 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const activeRemoteProcess = useMemo(() => {
     if (!latestWaitingMsg || !latestWaitingState) return null;
     if (latestWaitingState.stage !== 'starting' && latestWaitingState.stage !== 'thinking') return null;
+    const taskId = latestWaitingMsg.task_id || msgKey(latestWaitingMsg);
+    const remoteSteps = latestWaitingMsg.task_id
+      ? getRemoteTaskStageSteps(localChatScope, latestWaitingMsg.task_id)
+      : [];
     return buildRemoteProcessTurn({
-      taskId: latestWaitingMsg.task_id || msgKey(latestWaitingMsg),
+      taskId,
       waiting: latestWaitingState,
       task: latestWaitingMsg,
+      remoteSteps,
       nowMs: processNowMs,
     });
-  }, [latestWaitingMsg, latestWaitingState, processNowMs]);
+  }, [latestWaitingMsg, latestWaitingState, localChatScope, remoteStepsVer, processNowMs]);
+
+  // #6006 P2 轮询兜底：当 SSE 不可用但轮询任务行携带最新 stage/detail 时，幂等单调补录远程步骤。
+  useEffect(() => {
+    const taskId = latestWaitingMsg?.task_id;
+    if (!taskId) return;
+    if (!latestWaitingMsg.stage && !latestWaitingMsg.detail) return;
+    if (recordRemoteTaskStageStep(localChatScope, taskId, latestWaitingMsg)) {
+      setRemoteStepsVer(v => v + 1);
+    }
+  }, [
+    localChatScope,
+    latestWaitingMsg?.task_id,
+    latestWaitingMsg?.stage,
+    latestWaitingMsg?.detail,
+    latestWaitingMsg?.step_count,
+    latestWaitingMsg?.stage_updated_at,
+    latestWaitingMsg?.runtime_submitted_at,
+    latestWaitingMsg?.consumed_at,
+  ]);
 
   useEffect(() => {
     if (activeRemoteProcess) {
@@ -3351,22 +3385,36 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   }, [activeRemoteProcess]);
 
   useEffect(() => {
-    const checkFinish = (turn: ChatProcessTurn | null, clear: () => void) => {
+    const savedByLocal = new Set<string>();
+    const checkFinish = (turn: ChatProcessTurn | null, clear: () => void, isLocal: boolean) => {
       if (!turn || !turn.taskId) return;
-      const replied = messages.find(m => m.task_id === turn.taskId && Boolean(m.result ?? m.reply));
-      if (!replied) return;
-      const doneTurn = finalizeProcessTurn(turn, 'completed', Date.now());
-      saveProcessTurnHistory(localChatScope, alias, doneTurn);
+      const settled = messages.find(
+        m => m.task_id === turn.taskId && (Boolean(m.result ?? m.reply) || isTerminalTaskStatus(m.status)),
+      );
+      if (!settled) return;
+      const hasReply = Boolean(settled.result ?? settled.reply);
+      if (hasReply && (isLocal || !savedByLocal.has(turn.taskId))) {
+        const doneTurn = finalizeProcessTurn(turn, 'completed', Date.now());
+        saveProcessTurnHistory(localChatScope, alias, doneTurn);
+        if (isLocal) savedByLocal.add(turn.taskId);
+      }
+      clearRemoteTaskStageSteps(localChatScope, turn.taskId);
       clear();
       setProcessHistoryVer(v => v + 1);
     };
     checkFinish(liveLocalProcessRef.current, () => {
       liveLocalProcessRef.current = null;
       setLiveLocalProcess(null);
-    });
+    }, true);
     checkFinish(remoteProcessRef.current, () => {
       remoteProcessRef.current = null;
-    });
+    }, false);
+    // #6006 P2：failed / timeout / expired / cancelled 等终态到达时一并清理残留远程步骤缓存
+    for (const m of messages) {
+      if (m.task_id && (Boolean(m.result ?? m.reply) || isTerminalTaskStatus(m.status))) {
+        clearRemoteTaskStageSteps(localChatScope, m.task_id);
+      }
+    }
   }, [messages, localChatScope, alias]);
 
   // 仅当有活跃过程运行中时每秒刷新耗时秒数（空闲态零定时器）
@@ -3389,7 +3437,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       Date.now() - new Date(`${m.created_at.replace(' ', 'T')}Z`).getTime() < 10 * 60 * 1000,
   );
   const subtitle = latestWaitingState?.stage === 'thinking'
-    ? t('chat.waiting.thinking')
+    ? (latestWaitingState.detail
+      ? stripInternalProcessJargon(latestWaitingState.detail, t('chat.waiting.thinking'))
+      : t('chat.waiting.thinking'))
     : latestWaitingState?.stage === 'starting'
       ? (latestWaitingState.runtimeName
         ? t('chat.waiting.subtitleStarting', { runtime: latestWaitingState.runtimeName })

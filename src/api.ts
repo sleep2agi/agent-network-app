@@ -106,6 +106,11 @@ export interface HubTask {
   consumed_at?: string;
   completed_at?: string;
   expires_at?: string;
+  /** #6006/#6007 远程实时执行阶段（Hub/节点可选扩展，老节点缺省静默降级）。 */
+  stage?: 'starting' | 'thinking' | 'tool' | 'responding' | null;
+  detail?: string | null;
+  step_count?: number | null;
+  stage_updated_at?: string | null;
   /** 迟到结果标记(Hub ≥ .213):只在「任务已终态后才回来的结果」上出现,平时不下发这个键。 */
   late?: boolean;
   /** Exact runtime context exposed by SideThread-capable Hubs. */

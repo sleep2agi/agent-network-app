@@ -164,16 +164,30 @@ const hasNoJargon = (s: string) => FORBIDDEN_JARGON.every(w => !s.toLowerCase().
     task: {
       created_at: '2026-12-06 16:00:00',
       delivered_at: '2026-12-06 16:00:00',
-      runtime_submitted_at: '2026-12-06 16:00:01',
     },
     nowMs: t0 + 6500,
   });
-  ck('远程 task_stage 无感映射为同一过程模型（含慢启动温和提示）',
+  ck('远程 task_stage 真冷启动无感映射为同一过程模型（含慢启动温和提示）',
     remoteTurn.source === 'remote_stage'
     && remoteTurn.headline === '正在启动 Antigravity'
     && remoteTurn.slowStartHint === true
     && remoteTurn.steps.length === 2
     && hasNoJargon(formatRunningSummary(remoteTurn, t0 + 6500)));
+
+  const submittedTurn = buildRemoteProcessTurn({
+    taskId: 't_remote_2',
+    waiting: { stage: 'thinking', runtimeName: 'Antigravity', showSlowHint: false, elapsedMs: 120_000 },
+    task: {
+      created_at: '2026-12-06 16:00:00',
+      delivered_at: '2026-12-06 16:00:00',
+      runtime_submitted_at: '2026-12-06 16:00:01',
+    },
+    nowMs: t0 + 120_000,
+  });
+  ck('runtime_submitted_at 已落盘时不再误显正在启动与慢启动提示',
+    submittedTurn.slowStartHint === false
+    && !submittedTurn.headline.includes('正在启动')
+    && hasNoJargon(formatRunningSummary(submittedTurn, t0 + 120_000)));
 }
 
 // 4. 60ms 帧节流合并器：高频 text_delta + stdout 合帧，turn_state 立即刷出

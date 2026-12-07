@@ -93,7 +93,7 @@ ck('parses SQLite UTC and ISO timestamps cleanly',
 }
 
 {
-  // ANet负责人 hard rule: runtime_submitted_at overrides stale pre-update status='delivered'
+  // #6006 根治假「正在启动」：runtime_submitted_at 已落盘表示冷启动已结束，哪怕老 .238 节点未写 consumed_at 也应切为 thinking 并关闭慢启动提示
   const r = resolveChatWaitingState({
     task: { status: 'delivered', created_at: T0_SQL, delivered_at: T0_SQL, runtime_submitted_at: T1_SQL },
     runtime: 'claude-code',
@@ -101,8 +101,8 @@ ck('parses SQLite UTC and ISO timestamps cleanly',
     isLatestWaiting: true,
     nowMs: T0 + 6000,
   });
-  ck('runtime_submitted_at overrides stale status=delivered → starting + slow hint after 5s',
-    r?.stage === 'starting' && r.runtimeName === 'Claude' && r.showSlowHint === true);
+  ck('runtime_submitted_at overrides stale status=delivered → thinking without slow hint (#6006)',
+    r?.stage === 'thinking' && r.runtimeName === 'Claude' && r.showSlowHint === false);
 }
 
 {
@@ -127,7 +127,7 @@ ck('parses SQLite UTC and ISO timestamps cleanly',
 }
 
 {
-  // ANet负责人 review: showSlowHint strictly limited to stage === 'starting'
+  // showSlowHint strictly limited to true cold-start stage === 'starting' (no runtime_submitted_at yet)
   const deliveredAfter5s = resolveChatWaitingState({
     task: { status: 'delivered', created_at: T0_SQL, delivered_at: T0_SQL },
     runtime: 'agy-acp',
@@ -136,7 +136,7 @@ ck('parses SQLite UTC and ISO timestamps cleanly',
     nowMs: T0 + 12000,
   });
   const startingAfter5s = resolveChatWaitingState({
-    task: { status: 'delivered', created_at: T0_SQL, runtime_submitted_at: T1_SQL },
+    task: { status: 'acked', created_at: T0_SQL, delivered_at: T0_SQL },
     runtime: 'agy-acp',
     sessionStatus: 'working',
     isLatestWaiting: true,
@@ -149,14 +149,14 @@ ck('parses SQLite UTC and ISO timestamps cleanly',
     isLatestWaiting: true,
     nowMs: T0 + 12000,
   });
-  ck('showSlowHint only appears in starting stage (>5s), hidden in delivered and thinking',
+  ck('showSlowHint only appears in true starting stage (>5s), hidden in delivered and thinking',
     deliveredAfter5s?.stage === 'delivered' && deliveredAfter5s.showSlowHint === false
     && startingAfter5s?.stage === 'starting' && startingAfter5s.showSlowHint === true
     && thinkingAfter5s?.stage === 'thinking' && thinkingAfter5s.showSlowHint === false);
 }
 
 {
-  // runtime_submitted_at + working session without consumed_at must stay in starting (no backwards jump)
+  // #6006: runtime_submitted_at + working without consumed_at (old .238 node) immediately enters thinking with no slow hint
   const r = resolveChatWaitingState({
     task: { status: 'running', created_at: T0_SQL, runtime_submitted_at: T1_SQL },
     runtime: 'agy-acp',
@@ -164,8 +164,8 @@ ck('parses SQLite UTC and ISO timestamps cleanly',
     isLatestWaiting: true,
     nowMs: T0 + 7000,
   });
-  ck('runtime_submitted_at + working without consumed_at stays starting',
-    r?.stage === 'starting' && r.showSlowHint === true);
+  ck('runtime_submitted_at + working without consumed_at switches to thinking (#6006 old node fix)',
+    r?.stage === 'thinking' && r.showSlowHint === false);
 }
 
 {
@@ -189,30 +189,30 @@ ck('parses SQLite UTC and ISO timestamps cleanly',
 }
 
 {
-  // Slow-start hint boundary: 4999ms false, 5000ms true, >=10m stale false, offline false
+  // Slow-start hint boundary (true cold-start before runtime_submitted_at): 4999ms false, 5000ms true, >=10m stale false, offline false
   const at4999 = resolveChatWaitingState({
-    task: { status: 'starting', created_at: T0_SQL, runtime_submitted_at: T1_SQL },
+    task: { status: 'acked', created_at: T0_SQL },
     runtime: 'agy',
     sessionStatus: 'working',
     isLatestWaiting: true,
     nowMs: T0 + SLOW_START_HINT_MS - 1,
   });
   const at5000 = resolveChatWaitingState({
-    task: { status: 'starting', created_at: T0_SQL, runtime_submitted_at: T1_SQL },
+    task: { status: 'acked', created_at: T0_SQL },
     runtime: 'agy',
     sessionStatus: 'working',
     isLatestWaiting: true,
     nowMs: T0 + SLOW_START_HINT_MS,
   });
   const stale = resolveChatWaitingState({
-    task: { status: 'running', created_at: T0_SQL, runtime_submitted_at: T1_SQL },
+    task: { status: 'running', created_at: T0_SQL },
     runtime: 'agy',
     sessionStatus: 'working',
     isLatestWaiting: true,
     nowMs: T0 + STALE_WAITING_MS + 1000,
   });
   const offline = resolveChatWaitingState({
-    task: { status: 'acked', created_at: T0_SQL, runtime_submitted_at: T1_SQL },
+    task: { status: 'acked', created_at: T0_SQL },
     runtime: 'agy',
     sessionStatus: 'offline',
     isLatestWaiting: true,
@@ -239,25 +239,30 @@ ck('parses SQLite UTC and ISO timestamps cleanly',
 // ── 3. Next slow-hint timer wake delay (zero idle polling) ──
 {
   const delay1 = nextSlowHintDelayMs(
-    [{ task_id: 't1', status: 'acked', created_at: T0_SQL, runtime_submitted_at: T1_SQL }],
+    [{ task_id: 't1', status: 'acked', created_at: T0_SQL }],
     T0 + 1200,
   );
   const delay2 = nextSlowHintDelayMs(
-    [{ task_id: 't1', status: 'acked', created_at: T0_SQL, runtime_submitted_at: T1_SQL }],
+    [{ task_id: 't1', status: 'acked', created_at: T0_SQL }],
     T0 + 5500,
   );
   const delay3 = nextSlowHintDelayMs(
     [{ task_id: 't1', status: 'replied', result: 'hi', created_at: T0_SQL }],
     T0 + 1000,
   );
+  const delaySubmitted = nextSlowHintDelayMs(
+    [{ task_id: 't1', status: 'acked', created_at: T0_SQL, runtime_submitted_at: T1_SQL }],
+    T0 + 1200,
+  );
   const delayThinking = nextSlowHintDelayMs(
     [{ task_id: 't1', status: 'running', created_at: T0_SQL, runtime_submitted_at: T1_SQL, consumed_at: T2_SQL }],
     T0 + 1200,
   );
-  ck('nextSlowHintDelayMs schedules single wakeup before 5s and skips thinking / >=5s / replied',
+  ck('nextSlowHintDelayMs schedules single wakeup before 5s and skips submitted / thinking / >=5s / replied',
     delay1 !== null && delay1 >= 3800 && delay1 <= 3900
     && delay2 === null
     && delay3 === null
+    && delaySubmitted === null
     && delayThinking === null);
 }
 

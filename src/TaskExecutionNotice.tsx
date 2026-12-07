@@ -7,6 +7,7 @@ import { useTranslation } from './i18n-react';
 import type { HubTask } from './api';
 import { taskExecutionState, type TaskDiagnostic } from './task-execution';
 import { resolveChatWaitingState } from './chat-waiting-stage';
+import { stripInternalProcessJargon } from './chat-process';
 import { colors, spacing } from './theme';
 
 /** Pure receipt view: chat/list reuse their existing poll, only detail reads diagnostic. */
@@ -39,7 +40,7 @@ export default function TaskExecutionNotice({
       : waiting.stage === 'starting'
         ? (waiting.runtimeName ? t('chat.waiting.starting', { runtime: waiting.runtimeName }) : t('chat.waiting.startingGeneric'))
         : waiting.stage === 'thinking'
-          ? t('chat.waiting.thinking')
+          ? (waiting.detail ? stripInternalProcessJargon(waiting.detail, t('chat.waiting.thinking')) : t('chat.waiting.thinking'))
           : waiting.stage === 'failed'
             ? t('execution.failed')
             : t('execution.ended');
@@ -49,6 +50,7 @@ export default function TaskExecutionNotice({
         style={{ alignItems: 'flex-end', marginTop: 3, gap: 2 }}
       >
         <Text
+          numberOfLines={2}
           style={{
             color: waiting.stage === 'failed' ? colors.failed : colors.textSecondary,
             fontSize: 11,
