@@ -3,7 +3,7 @@
 // 设置 → 关于 → 更新日志 shows these notes when the mirror / GitHub cannot be reached (src/changelog-source.ts).
 
 export const BUNDLED_RELEASE_BODY: string = [
-  "macOS (Apple Silicon) and Windows (x64) installers are attached; Ubuntu 24.04 (amd64) is included only when its installer is listed in this release. Signing status is version-specific — check it against the build itself, not against this paragraph.",
+  "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
   "What's new in 0.2.661:",
   "- 修复：远程节点已经收到任务并提交给运行时后，不再误显「正在启动 / 启动较慢」；老 .238 节点也会立即切到执行态。",
