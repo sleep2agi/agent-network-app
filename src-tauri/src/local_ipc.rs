@@ -2294,7 +2294,7 @@ mod tests {
 
         #[test]
         fn verify_discovery_allows_same_host_http_https_and_rejects_cross_host_or_wrong_network() {
-            let env = TestIpcEnv::new("n_samehost_6003");
+            let env = MockNodeEnv::new("n_samehost_6003");
             let (_listener, sock_meta) = env.bind_socket(0o600);
             env.write_discovery(
                 &sock_meta,
