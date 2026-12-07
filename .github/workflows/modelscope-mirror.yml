@@ -179,14 +179,21 @@ jobs:
             echo "attempt $attempt: could not list the published desktop releases (empty) — retrying"
             sleep 5
           done
-          if [ -z "$newest" ] && [ -n "${REQUESTED_TAG:-}" ]; then
+          if [ -z "$newest" ]; then
             # 仓库实测：releases 列表偶尔整段返回空（0.2.282、0.2.659 各一次）。
-            # 此时不要把「查不到」当成「不是最新」；REQUESTED_TAG 是调用方明确指定的版本，
-            # 单独按 tag 校验它确实是已发布（非 draft / 非 prerelease）就用它，仍然不猜。
-            published=$(gh api "repos/${{ github.repository }}/releases/tags/$REQUESTED_TAG" --jq 'if (.draft == false and .prerelease == false) then "yes" else "no" end' 2>/dev/null || true)
-            if [ "$published" = "yes" ]; then
-              newest="$REQUESTED_TAG"
-              echo "release listing stayed empty; using REQUESTED_TAG=$REQUESTED_TAG after verifying it is published"
+            # 退回 git refs 判断「最新 tag」——它和 releases 列表是两个接口，抖动不同源。
+            newest=$(gh api --paginate "repos/${{ github.repository }}/git/matching-refs/tags/desktop-v" \
+              --jq '.[].ref' | sed 's#^refs/tags/##' \
+              | grep -E '^desktop-v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1) || true
+            if [ -n "$newest" ]; then
+              # tag 存在不等于已发布（可能有同名 draft）。必须确认它是 published 才敢用。
+              state=$(gh api "repos/${{ github.repository }}/releases/tags/$newest" \
+                --jq 'if .draft then "draft" elif .prerelease then "prerelease" else "published" end' 2>/dev/null || echo "missing")
+              if [ "$state" != "published" ]; then
+                echo "::error::newest tag $newest is $state, not a published release — refusing to guess"
+                exit 1
+              fi
+              echo "release listing stayed empty; newest published tag from git refs = $newest"
             fi
           fi
           if [ -z "$newest" ]; then
