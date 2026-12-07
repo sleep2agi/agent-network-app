@@ -8,8 +8,15 @@ import { taskExecutionState } from './task-execution';
 import ModalKeyboardAvoider from './ModalKeyboardAvoider';
 import { PanResponder, ActivityIndicator, Alert, BackHandler, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StatusBar, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { isHarmonyShell, registerHarmonyBackHandler } from './harmony-bridge';
-import { canUseLocalDirectRead, getLocalNodesSnapshot, isLocalNodeForScope, subscribeLocalNodes } from './local-node-direct';
-import { localNodeLogsScope, peekNodeIdForAlias } from './local-node-logs';
+import {
+  activateLocalNodesScope,
+  canUseLocalDirectRead,
+  findLocalNodeIdForScope,
+  getLocalNodesSnapshot,
+  isLocalNodeForScope,
+  subscribeLocalNodes,
+} from './local-node-direct';
+import { ensureLocalNodesForScope, localNodeLogsScope, peekNodeIdForAlias } from './local-node-logs';
 import ChatProcessPanel from './ChatProcessPanel';
 import {
   activateChatProcessScope,
@@ -2662,13 +2669,17 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const controlSession = controlState?.scope === composerModelScope ? controlState.session : null;
   const localChatScope = useMemo(() => localNodeLogsScope(cfg), [cfg.profileId, cfg.username, cfg.serverUrl, cfg.token, cfg.networkId]);
   const localNodesSnap = useSyncExternalStore(subscribeLocalNodes, getLocalNodesSnapshot, getLocalNodesSnapshot);
+  const resolvedLocalNodeId = controlSession?.node_id
+    ?? findLocalNodeIdForScope(localChatScope, { alias }, localNodesSnap)
+    ?? peekNodeIdForAlias(localChatScope, alias)
+    ?? null;
   const isLocalChatNode = canUseLocalDirectRead() && isLocalNodeForScope(
     localChatScope,
-    { nodeId: controlSession?.node_id ?? peekNodeIdForAlias(localChatScope, alias), alias },
+    { nodeId: resolvedLocalNodeId, alias },
     localNodesSnap,
   );
   // #5996 PR-B — 聊天页统一「过程」状态（本机私有 IPC + 远程 task_stage 双数据源，按账号/会话严格隔离）
-  const localProcessNodeId = controlSession?.node_id ?? peekNodeIdForAlias(localChatScope, alias) ?? null;
+  const localProcessNodeId = resolvedLocalNodeId;
   const [localIpcConnected, setLocalIpcConnected] = useState(false);
   const [localIpcCaps, setLocalIpcCaps] = useState<LocalIpcCapabilities>({ interrupt: false, stop: false, steer: false });
   const [liveLocalProcess, setLiveLocalProcess] = useState<ChatProcessTurn | null>(null);
@@ -2682,6 +2693,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const targetRuntimeRef = useRef<string | null>(null);
 
   useEffect(() => {
+    activateLocalNodesScope(localChatScope);
     activateChatProcessScope(localChatScope);
     void activateLocalIpcScope(localChatScope);
     liveLocalProcessRef.current = null;
@@ -2692,6 +2704,22 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     setProcessControlHint(null);
     setProcessHistoryVer(v => v + 1);
   }, [localChatScope]);
+
+  // #6003：独立弹出聊天窗仅挂载 ChatScreen（不挂 AgentsScreen），需自行触发轻量本机节点探测回填快照，
+  // 保证「本机」标识与 local IPC 建连与主窗口完全一致，且已就绪命中时零额外 I/O。
+  useEffect(() => {
+    if (!foreground || !canUseLocalDirectRead()) return;
+    const snap = getLocalNodesSnapshot();
+    const knownNodeId = controlSession?.node_id ?? peekNodeIdForAlias(localChatScope, alias);
+    if (
+      snap.scope === localChatScope
+      && snap.hydrated
+      && isLocalNodeForScope(localChatScope, { nodeId: knownNodeId, alias }, snap)
+    ) {
+      return;
+    }
+    void ensureLocalNodesForScope(cfg, { alias, nodeId: knownNodeId });
+  }, [cfg, localChatScope, alias, controlSession?.node_id, foreground]);
 
   useEffect(() => {
     liveLocalProcessRef.current = null;

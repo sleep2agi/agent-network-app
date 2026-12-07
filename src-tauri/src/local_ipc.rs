@@ -310,6 +310,34 @@ pub(crate) fn extract_hub_url_origin(raw_url: &str) -> Option<String> {
     }
 }
 
+/// 从 Hub URL / origin 提取规范化的小写主机名（仅允许 http / https，且必须存在非空 host）。
+/// 用于在已通过 Hub 鉴权 + node_id + network_id + 0600 属主/inode + 同 UID 内核校验的前提下，
+/// 兼容同一 Hub 在反代 `https://<host>` 与直连 `http://<host>:<port>` 间的协议/端口差异；
+/// 跨主机（不同域名或 IP）及非法/非 http(s) scheme 一律拒绝。
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn extract_hub_url_host(raw_url: &str) -> Option<String> {
+    let origin = extract_hub_url_origin(raw_url)?;
+    let parsed = reqwest::Url::parse(&origin).ok()?;
+    let host = parsed.host_str()?.trim().to_ascii_lowercase();
+    if host.is_empty() {
+        None
+    } else {
+        Some(host)
+    }
+}
+
+/// 判断当前会话 Hub 地址与 `local-ipc.json` 中的 `hub_url_origin` 是否指向同一主机。
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn hub_origins_match_same_host(expected_origin: &str, record_origin: &str) -> bool {
+    let Some(expected_host) = extract_hub_url_host(expected_origin) else {
+        return false;
+    };
+    let Some(record_host) = extract_hub_url_host(record_origin) else {
+        return false;
+    };
+    expected_host == record_host
+}
+
 /// 计算与 `agent-node/local-ipc-server.ts#localIpcSocketPath` 1:1 一致的短文件名 `<sha256(node_id)[0..16]>.sock`。
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn expected_socket_filename(node_id: &str) -> String {
@@ -580,7 +608,7 @@ fn verify_discovery_and_socket(
         ));
     }
 
-    // 2. 强校验 hub_url_origin 与 network_id 与当前已登录会话一致
+    // 2. 强校验 hub_url_origin（同主机 http/https 反代与直连端口兼容，跨主机与非法 scheme 严格拒收）与 network_id 与当前已登录会话一致
     let Some(expected_origin) = extract_hub_url_origin(expected_server_url) else {
         return Err((
             "invalid_hub_origin",
@@ -588,7 +616,7 @@ fn verify_discovery_and_socket(
         ));
     };
     let rec_origin = record.hub_url_origin.trim();
-    if rec_origin.is_empty() || rec_origin != expected_origin {
+    if rec_origin.is_empty() || !hub_origins_match_same_host(&expected_origin, rec_origin) {
         return Err((
             "hub_origin_mismatch",
             "本机节点所属服务器与当前登录账号不一致，拒绝直连".to_owned(),
@@ -1687,6 +1715,52 @@ mod tests {
         );
         assert_eq!(extract_hub_url_origin("ftp://hub.example.com"), None);
         assert_eq!(extract_hub_url_origin("   "), None);
+
+        // #6003: 同主机 http:<port> 与 https 默认端口互通（大小写不敏感），跨主机与非法 scheme 严格拒绝
+        assert!(hub_origins_match_same_host(
+            "http://y.vansin.top:9300",
+            "https://y.vansin.top"
+        ));
+        assert!(hub_origins_match_same_host(
+            "https://Y.VANSIN.TOP",
+            "http://y.vansin.top:9300"
+        ));
+        assert!(hub_origins_match_same_host(
+            "http://127.0.0.1:9300",
+            "https://127.0.0.1"
+        ));
+        assert!(!hub_origins_match_same_host(
+            "http://y.vansin.top:9300",
+            "https://evil.test"
+        ));
+        assert!(!hub_origins_match_same_host(
+            "http://y.vansin.top:9300",
+            "https://sub.y.vansin.top"
+        ));
+        assert!(!hub_origins_match_same_host(
+            "http://y.vansin.top:9300",
+            "https://y.vansin.top.evil.test"
+        ));
+        assert!(!hub_origins_match_same_host(
+            "http://y.vansin.top:9300",
+            "ftp://y.vansin.top"
+        ));
+        assert!(!hub_origins_match_same_host(
+            "http://y.vansin.top:9300",
+            "   "
+        ));
+        assert!(!hub_origins_match_same_host(
+            "http://127.0.0.1:9300",
+            "http://127.0.0.2:9300"
+        ));
+        assert!(hub_origins_match_same_host(
+            "http://[::1]:9300",
+            "https://[::1]"
+        ));
+        assert!(!hub_origins_match_same_host(
+            "http://[::1]:9300",
+            "https://[::2]"
+        ));
     }
 
     #[test]
@@ -2224,6 +2298,72 @@ mod tests {
                 .err()
                 .expect("symlink socket must fail");
             assert_eq!(err.0, "unsafe_socket_path");
+        }
+
+        #[test]
+        fn verify_discovery_allows_same_host_http_https_and_rejects_cross_host_or_wrong_network() {
+            let env = MockNodeEnv::new("n_samehost_6003");
+            let (_listener, sock_meta) = env.bind_socket(0o600);
+            env.write_discovery(
+                &sock_meta,
+                Some(serde_json::json!({ "hub_url_origin": "https://y.vansin.top" })),
+            );
+            let uid = current_euid();
+
+            // 1. 同主机 http://y.vansin.top:9300 与 https://y.vansin.top + 同 network_id + 同 node_id → 通过
+            let verified = verify_discovery_and_socket(
+                &env.node_dir,
+                &env.home,
+                &env.node_id,
+                "http://y.vansin.top:9300",
+                Some(&env.network_id),
+                uid,
+            )
+            .expect("same-host http:9300 vs https must succeed");
+            assert_eq!(verified.node_id, env.node_id);
+
+            // 2. 跨主机 https://evil.test → 拒绝 hub_origin_mismatch
+            let err_host = verify_discovery_and_socket(
+                &env.node_dir,
+                &env.home,
+                &env.node_id,
+                "https://evil.test",
+                Some(&env.network_id),
+                uid,
+            )
+            .err()
+            .expect("cross-host origin must fail");
+            assert_eq!(err_host.0, "hub_origin_mismatch");
+
+            // 3. 同主机但 network_id 不一致 → 拒绝 network_id_mismatch
+            let err_net = verify_discovery_and_socket(
+                &env.node_dir,
+                &env.home,
+                &env.node_id,
+                "http://y.vansin.top:9300",
+                Some("net_wrong"),
+                uid,
+            )
+            .err()
+            .expect("network mismatch must fail");
+            assert_eq!(err_net.0, "network_id_mismatch");
+
+            // 4. local-ipc.json 写入非法 scheme（ftp://y.vansin.top）→ 拒绝 hub_origin_mismatch
+            env.write_discovery(
+                &sock_meta,
+                Some(serde_json::json!({ "hub_url_origin": "ftp://y.vansin.top" })),
+            );
+            let err_scheme = verify_discovery_and_socket(
+                &env.node_dir,
+                &env.home,
+                &env.node_id,
+                "http://y.vansin.top:9300",
+                Some(&env.network_id),
+                uid,
+            )
+            .err()
+            .expect("non-http(s) scheme must fail");
+            assert_eq!(err_scheme.0, "hub_origin_mismatch");
         }
     }
 }
