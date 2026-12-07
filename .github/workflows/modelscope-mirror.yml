@@ -179,6 +179,16 @@ jobs:
             echo "attempt $attempt: could not list the published desktop releases (empty) — retrying"
             sleep 5
           done
+          if [ -z "$newest" ] && [ -n "${REQUESTED_TAG:-}" ]; then
+            # 仓库实测：releases 列表偶尔整段返回空（0.2.282、0.2.659 各一次）。
+            # 此时不要把「查不到」当成「不是最新」；REQUESTED_TAG 是调用方明确指定的版本，
+            # 单独按 tag 校验它确实是已发布（非 draft / 非 prerelease）就用它，仍然不猜。
+            published=$(gh api "repos/${{ github.repository }}/releases/tags/$REQUESTED_TAG" --jq 'if (.draft == false and .prerelease == false) then "yes" else "no" end' 2>/dev/null || true)
+            if [ "$published" = "yes" ]; then
+              newest="$REQUESTED_TAG"
+              echo "release listing stayed empty; using REQUESTED_TAG=$REQUESTED_TAG after verifying it is published"
+            fi
+          fi
           if [ -z "$newest" ]; then
             echo "::error::could not determine the newest published desktop release (the listing stayed empty) — refusing to guess, and refusing to silently skip the iOS dispatch"
             exit 1
