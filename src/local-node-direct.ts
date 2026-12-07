@@ -42,6 +42,8 @@ export type LocalScopeConfig = Pick<HubConfig, 'serverUrl' | 'token' | 'networkI
 
 export interface LocalNodesSnapshot {
   scope: string;
+  /** 该作用域是否已完成至少一次本机节点探测/回填（用于独立弹出聊天窗避免重复刷盘）。 */
+  hydrated: boolean;
   nodes: readonly AuthorizedLocalNode[];
   nodeIds: ReadonlySet<string>;
   aliases: ReadonlySet<string>;
@@ -49,6 +51,7 @@ export interface LocalNodesSnapshot {
 
 const EMPTY_SNAPSHOT: LocalNodesSnapshot = {
   scope: '',
+  hydrated: false,
   nodes: [],
   nodeIds: new Set<string>(),
   aliases: new Set<string>(),
@@ -90,6 +93,7 @@ export function activateLocalNodesScope(scope: string): void {
   resourceCache.clear();
   activeSnapshot = {
     scope: next,
+    hydrated: false,
     nodes: [],
     nodeIds: new Set<string>(),
     aliases: new Set<string>(),
@@ -107,12 +111,13 @@ export function setLocalNodesForScope(scope: string, nodes: readonly AuthorizedL
     // 晚到的旧账号响应绝不覆盖新账号状态
     return;
   }
-  if (activeSnapshot.scope === targetScope && sameNodeList(activeSnapshot.nodes, nodes)) {
+  const copied = nodes.map(n => ({ nodeId: n.nodeId.trim(), alias: n.alias.trim() })).filter(n => n.nodeId && n.alias);
+  if (activeSnapshot.scope === targetScope && activeSnapshot.hydrated && sameNodeList(activeSnapshot.nodes, copied)) {
     return;
   }
-  const copied = nodes.map(n => ({ nodeId: n.nodeId.trim(), alias: n.alias.trim() })).filter(n => n.nodeId && n.alias);
   activeSnapshot = {
     scope: targetScope,
+    hydrated: true,
     nodes: copied,
     nodeIds: new Set(copied.map(n => n.nodeId)),
     aliases: new Set(copied.map(n => n.alias)),
@@ -143,6 +148,23 @@ export function isLocalNodeForScope(
   const alias = target.alias?.trim();
   if (alias && snap.aliases.has(alias)) return true;
   return false;
+}
+
+/** 从当前作用域的本机节点快照中按 nodeId 或 alias 解析出真实 nodeId（供独立聊天窗在 controlSession 到达前即刻建连本机 IPC）。 */
+export function findLocalNodeIdForScope(
+  scope: string,
+  target: { nodeId?: string | null; alias?: string | null },
+  snap: LocalNodesSnapshot = activeSnapshot,
+): string | null {
+  if (!scope || snap.scope !== scope || snap.nodes.length === 0) return null;
+  const id = target.nodeId?.trim();
+  if (id && snap.nodeIds.has(id)) return id;
+  const alias = target.alias?.trim();
+  if (alias) {
+    const hit = snap.nodes.find(n => n.alias === alias);
+    if (hit) return hit.nodeId;
+  }
+  return null;
 }
 
 // ── 2. 日志来源标签（ANet负责人 定稿：本机直连 / 经 Hub，绝不用强调色）──

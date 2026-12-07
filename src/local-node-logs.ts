@@ -9,7 +9,13 @@
 import type { HubConfig, Session } from './api';
 import { isTauriDesktop } from './desktop-download';
 import { logFileBase, normalizeLogKey, type LogLevel, type LogLevelFilter, type LogLine, type LogsTail } from './node-logs';
-import { clearLocalNodesStore, setLocalNodesForScope } from './local-node-direct';
+import {
+  activateLocalNodesScope,
+  clearLocalNodesStore,
+  getLocalNodesSnapshot,
+  isLocalNodeForScope,
+  setLocalNodesForScope,
+} from './local-node-direct';
 
 /** 首次尾部读取行数（单次只读尾部 256 KiB 分块，不读全文件）。 */
 export const LOCAL_LOGS_INITIAL_LINES = 500;
@@ -79,6 +85,7 @@ const nodeIdCache = new Map<string, string>();
 export const AUTH_SYNC_THROTTLE_MS = 10 * 60_000;
 const lastAuthSyncByScope = new Map<string, number>();
 const lastAuthNodeSetBySource = new Map<string, string>();
+const inflightEnsureByScope = new Map<string, Promise<AuthorizedLocalNode[]>>();
 
 export function nodeIdSetFingerprint(nodeIds: readonly (string | null | undefined)[]): string {
   const uniq = new Set<string>();
@@ -99,7 +106,7 @@ export function nodeIdSetFingerprint(nodeIds: readonly (string | null | undefine
 export function consumeAuthSyncSlot(
   scope: string,
   now: number,
-  opts?: { nodeIds?: readonly (string | null | undefined)[]; source?: 'sessions' | 'nodes' },
+  opts?: { nodeIds?: readonly (string | null | undefined)[]; source?: 'sessions' | 'nodes' | 'chat' },
 ): boolean {
   if (!scope) return false;
   const sourceKey = opts?.nodeIds !== undefined ? `${scope}|${opts.source ?? 'nodes'}` : null;
@@ -166,6 +173,7 @@ export function clearCachedLogTails(): void {
   nodeIdCache.clear();
   lastAuthSyncByScope.clear();
   lastAuthNodeSetBySource.clear();
+  inflightEnsureByScope.clear();
   clearLocalNodesStore();
 }
 
@@ -310,7 +318,18 @@ export function prependOlderLocalLines(existing: readonly LogLine[], olderPage: 
   return [...fresh, ...existing];
 }
 
+type LocalLogsInvoker = <T>(cmd: string, args: { req: Record<string, unknown> }) => Promise<T>;
+let testLogsInvoker: LocalLogsInvoker | null = null;
+
+/** 仅单测注入自定义 invoke，生产一律走 Tauri core invoke。 */
+export function setLocalNodeLogsInvokerForTest(fn: LocalLogsInvoker | null): void {
+  testLogsInvoker = fn;
+}
+
 async function invokeReadNodeLog<T>(req: Record<string, unknown>): Promise<T> {
+  if (testLogsInvoker) {
+    return testLogsInvoker<T>(LOCAL_LOGS_COMMAND, { req });
+  }
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<T>(LOCAL_LOGS_COMMAND, { req });
 }
@@ -324,7 +343,7 @@ export async function listAuthorizedLocalNodes(
   cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'> & { profileId?: string; username?: string },
   opts?: { refresh?: boolean },
 ): Promise<AuthorizedLocalNode[]> {
-  if (!canUseLocalNodeLogs() || !cfg.serverUrl.trim() || !cfg.token.trim()) {
+  if ((!testLogsInvoker && !canUseLocalNodeLogs()) || !cfg.serverUrl.trim() || !cfg.token.trim()) {
     return [];
   }
   const scope = localNodeLogsScope(cfg);
@@ -357,12 +376,64 @@ export async function listAuthorizedLocalNodes(
  */
 export async function syncAuthorizedLocalNodes(
   cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'> & { profileId?: string; username?: string },
-  opts?: { nodeIds?: readonly (string | null | undefined)[]; source?: 'sessions' | 'nodes'; now?: number },
+  opts?: { nodeIds?: readonly (string | null | undefined)[]; source?: 'sessions' | 'nodes' | 'chat'; now?: number },
 ): Promise<AuthorizedLocalNode[]> {
-  if (!canUseLocalNodeLogs() || !cfg.serverUrl.trim() || !cfg.token.trim()) return [];
+  if ((!testLogsInvoker && !canUseLocalNodeLogs()) || !cfg.serverUrl.trim() || !cfg.token.trim()) return [];
   const scope = localNodeLogsScope(cfg);
   if (!consumeAuthSyncSlot(scope, opts?.now ?? Date.now(), opts)) return [];
   return listAuthorizedLocalNodes(cfg, { refresh: true });
+}
+
+/**
+ * 确保当前作用域的本机节点快照已完成探测与回填（#6003）：
+ * - 独立弹出聊天窗仅挂载 ChatScreen（不挂 AgentsScreen）时，也能在 <5ms 内从 Rust 离线缓存加载本机节点，
+ *   并在缓存未命中目标节点时自动补一次 10 分钟节流的在线刷新；
+ * - 同作用域并发调用自动去重（共享同一个 in-flight Promise），已命中目标节点时零磁盘/Hub I/O。
+ */
+export async function ensureLocalNodesForScope(
+  cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'> & { profileId?: string; username?: string },
+  opts?: { alias?: string | null; nodeId?: string | null; now?: number },
+): Promise<AuthorizedLocalNode[]> {
+  if ((!testLogsInvoker && !canUseLocalNodeLogs()) || !cfg.serverUrl.trim() || !cfg.token.trim()) {
+    return [];
+  }
+  const scope = localNodeLogsScope(cfg);
+  activateLocalNodesScope(scope);
+
+  const hasTarget = !!(opts?.nodeId?.trim() || opts?.alias?.trim());
+  const snap = getLocalNodesSnapshot();
+  if (
+    snap.scope === scope
+    && snap.hydrated
+    && (!hasTarget || isLocalNodeForScope(scope, { nodeId: opts?.nodeId, alias: opts?.alias }, snap))
+  ) {
+    return [...snap.nodes];
+  }
+
+  const existing = inflightEnsureByScope.get(scope);
+  if (existing) return existing;
+
+  const task = (async (): Promise<AuthorizedLocalNode[]> => {
+    const cached = await listAuthorizedLocalNodes(cfg, { refresh: false });
+    const matchedCached = hasTarget
+      ? isLocalNodeForScope(scope, { nodeId: opts?.nodeId, alias: opts?.alias })
+      : cached.length > 0;
+    if (matchedCached) return cached;
+
+    const synced = await syncAuthorizedLocalNodes(cfg, {
+      nodeIds: opts?.nodeId?.trim() ? [opts.nodeId.trim()] : undefined,
+      source: 'chat',
+      now: opts?.now,
+    });
+    return synced.length > 0 ? synced : cached;
+  })().finally(() => {
+    if (inflightEnsureByScope.get(scope) === task) {
+      inflightEnsureByScope.delete(scope);
+    }
+  });
+
+  inflightEnsureByScope.set(scope, task);
+  return task;
 }
 
 /**
