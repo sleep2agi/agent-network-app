@@ -256,7 +256,33 @@ export const gate = async ({
   const { json } = client;
 
   // 1. 最新已发布 release
-  const release = selectNewestPublishedRelease(await listReleases(json, repo));
+  let release = selectNewestPublishedRelease(await listReleases(json, repo));
+  if (!release) {
+    // releases 列表偶发整段返回空（0.2.282 / 0.2.659 各一次），此时不要直接判红：
+    // 从 git tags 找出最大的 desktop-vX.Y.Z，再按 tag 取 release 并确认已发布。
+    try {
+      const refs = await json('GET', `/repos/${repo}/git/matching-refs/tags/desktop-v`);
+      const tags = (Array.isArray(refs) ? refs : [])
+        .map((r) => String(r?.ref ?? '').replace(/^refs\/tags\//, ''))
+        .filter((t) => /^desktop-v\d+\.\d+\.\d+$/.test(t))
+        .sort((a, b) => {
+          const pa = a.slice('desktop-v'.length).split('.').map(Number);
+          const pb = b.slice('desktop-v'.length).split('.').map(Number);
+          for (let i = 0; i < 3; i += 1) if (pa[i] !== pb[i]) return pa[i] - pb[i];
+          return 0;
+        });
+      const newest = tags[tags.length - 1];
+      if (newest) {
+        const candidate = await json('GET', `/repos/${repo}/releases/tags/${encodeURIComponent(newest)}`);
+        if (candidate && candidate.draft === false && candidate.prerelease === false) {
+          release = candidate;
+          say(`MIRROR-GATE: releases listing was empty; fell back to git tag ${newest} (verified published).`);
+        }
+      }
+    } catch (error) {
+      say(`MIRROR-GATE: releases listing empty and git-tag fallback failed (${error?.message ?? error}).`);
+    }
+  }
   if (!release) return { code: 1, lines: [`MIRROR-GATE: no published (non-draft, non-prerelease) desktop-vX.Y.Z release found in ${repo} — refusing to guess what "latest" means.`] };
   const tag = release.tag_name;
   const version = String(tag).slice('desktop-v'.length);
