@@ -327,6 +327,24 @@ jobs:
           application_id=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$RUNNER_TEMP/archive-profile.plist")
           test "$application_id" = "$APPLE_TEAM_ID.$BUNDLE_ID"
 
+          # #5966 / APNs: the app requests aps-environment as soon as the
+          # with-no-aps-environment plugin is gone. If the distribution profile
+          # does not carry the same entitlement, push dies silently — the build
+          # still ships and testers just never receive notifications. Fail on the
+          # mismatch instead of discovering it on a device.
+          app_aps=$(codesign -d --entitlements :- "$APP" 2>/dev/null \
+            | plutil -extract aps-environment raw -o - - 2>/dev/null || true)
+          profile_aps=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:aps-environment' \
+            "$RUNNER_TEMP/archive-profile.plist" 2>/dev/null || true)
+          echo "aps-environment: app=${app_aps:-<none>} profile=${profile_aps:-<none>}"
+          if [ -n "$app_aps" ] && [ -z "$profile_aps" ]; then
+            echo "::error::App requests aps-environment=$app_aps but the provisioning profile has no aps-environment entitlement — regenerate the App Store distribution profile with Push Notifications enabled (see handoff/ios-apns-prereq.md)"
+            exit 1
+          fi
+          if [ -z "$app_aps" ] && [ -n "$profile_aps" ]; then
+            echo "::warning::Profile allows push ($profile_aps) but the app declares no aps-environment entitlement"
+          fi
+
       # Export the archive to an App Store .ipa using the committed ExportOptions.
       - name: Export .ipa
         env:
