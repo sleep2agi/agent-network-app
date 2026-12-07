@@ -5,6 +5,11 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "macOS (Apple Silicon) and Windows (x64) installers are attached; Ubuntu 24.04 (amd64) is included only when its installer is listed in this release. Signing status is version-specific — check it against the build itself, not against this paragraph.",
   "",
+  "What's new in 0.2.660:",
+  "- 修复：独立弹出聊天窗不再丢失「本机」，可直接连本机 IPC 实时看到思考与工具输出。",
+  "- 修复：同一台主机上的 http / https 两种来源都能识别为本机（此前会被误判成远程节点）。",
+  "- 改进：本机节点日志读取与弹窗内的会话同步更稳（存储代际加固、聊天同步相互隔离）。",
+  "",
   "What's new in 0.2.659:",
   "- 修复：聊天里的裸文件引用不再显示成「文件 xxxx…」，自动补齐原文件名、类型/扩展名与大小；图片直接显示缩略图与「下载原图」。",
   "- 修复：计划运行结果里的附件也走同一套元数据解析，不再退化成无后缀文件名。",
