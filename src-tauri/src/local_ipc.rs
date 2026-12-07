@@ -1753,6 +1753,14 @@ mod tests {
             "http://127.0.0.1:9300",
             "http://127.0.0.2:9300"
         ));
+        assert!(hub_origins_match_same_host(
+            "http://[::1]:9300",
+            "https://[::1]"
+        ));
+        assert!(!hub_origins_match_same_host(
+            "http://[::1]:9300",
+            "https://[::2]"
+        ));
     }
 
     #[test]

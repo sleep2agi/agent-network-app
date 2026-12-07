@@ -58,7 +58,12 @@ const EMPTY_SNAPSHOT: LocalNodesSnapshot = {
 };
 
 let activeSnapshot: LocalNodesSnapshot = EMPTY_SNAPSHOT;
+let storeGeneration = 0;
 const listeners = new Set<() => void>();
+
+export function getLocalNodesGeneration(): number {
+  return storeGeneration;
+}
 
 function notifyListeners(): void {
   for (const fn of listeners) {
@@ -90,6 +95,7 @@ function sameNodeList(a: readonly AuthorizedLocalNode[], b: readonly AuthorizedL
 export function activateLocalNodesScope(scope: string): void {
   const next = scope.trim();
   if (activeSnapshot.scope === next) return;
+  storeGeneration += 1;
   resourceCache.clear();
   activeSnapshot = {
     scope: next,
@@ -102,11 +108,19 @@ export function activateLocalNodesScope(scope: string): void {
 }
 
 /**
- * 写入当前作用域探测到的本机已授权节点列表；若当前已切到其他作用域则丢弃晚到的旧结果。
+ * 写入当前作用域探测到的本机已授权节点列表；若当前已切到其他作用域或登出导致 generation 变化，则丢弃晚到的旧结果。
  */
-export function setLocalNodesForScope(scope: string, nodes: readonly AuthorizedLocalNode[]): void {
+export function setLocalNodesForScope(
+  scope: string,
+  nodes: readonly AuthorizedLocalNode[],
+  opts?: { expectedGeneration?: number },
+): void {
   const targetScope = scope.trim();
   if (!targetScope) return;
+  if (opts?.expectedGeneration !== undefined && opts.expectedGeneration !== storeGeneration) {
+    // 登出或切作用域后的晚到响应绝不回填 store
+    return;
+  }
   if (activeSnapshot.scope && activeSnapshot.scope !== targetScope) {
     // 晚到的旧账号响应绝不覆盖新账号状态
     return;
@@ -126,6 +140,7 @@ export function setLocalNodesForScope(scope: string, nodes: readonly AuthorizedL
 }
 
 export function clearLocalNodesStore(): void {
+  storeGeneration += 1;
   resourceCache.clear();
   if (activeSnapshot === EMPTY_SNAPSHOT) return;
   activeSnapshot = EMPTY_SNAPSHOT;

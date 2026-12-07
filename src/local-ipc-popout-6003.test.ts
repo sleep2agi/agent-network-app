@@ -5,6 +5,7 @@ import {
   activateLocalNodesScope,
   clearLocalNodesStore,
   findLocalNodeIdForScope,
+  getLocalNodesGeneration,
   getLocalNodesSnapshot,
   isLocalNodeForScope,
 } from './local-node-direct';
@@ -14,6 +15,7 @@ import {
   localNodeLogsScope,
   peekNodeIdForAlias,
   setLocalNodeLogsInvokerForTest,
+  syncAuthorizedLocalNodes,
 } from './local-node-logs';
 
 let pass = 0;
@@ -120,6 +122,79 @@ const scopeB = localNodeLogsScope(cfgB);
     && getLocalNodesSnapshot().hydrated === false
     && !isLocalNodeForScope(scopeB, { nodeId: 'n_apple_244', alias: '主苹果天启鸽' })
     && findLocalNodeIdForScope(scopeB, { alias: '主苹果天启鸽' }) === null);
+
+  setLocalNodeLogsInvokerForTest(null);
+  clearLocalNodesStore();
+  clearCachedLogTails();
+}
+
+// 3b. 复审加固 #1：登出 clearCachedLogTails() 后，在途慢响应晚到绝不回填 store（generation 拦截）
+{
+  clearLocalNodesStore();
+  clearCachedLogTails();
+  let resolveLate!: () => void;
+  const gate = new Promise<void>(r => { resolveLate = r; });
+
+  setLocalNodeLogsInvokerForTest(async () => {
+    await gate;
+    return { nodes: [{ node_id: 'n_apple_244', alias: '主苹果天启鸽' }] } as any;
+  });
+
+  const genBefore = getLocalNodesGeneration();
+  const inflight = ensureLocalNodesForScope(cfgA, { alias: '主苹果天启鸽', now: 30_000 });
+  // 请求仍在途时用户登出
+  clearCachedLogTails();
+  const genAfterLogout = getLocalNodesGeneration();
+  resolveLate();
+  await inflight;
+
+  ck('登出 clearCachedLogTails() 递增 generation 且在途晚到响应绝不回填 store',
+    genAfterLogout > genBefore
+    && getLocalNodesSnapshot().nodes.length === 0
+    && getLocalNodesSnapshot().hydrated === false
+    && !isLocalNodeForScope(scopeA, { nodeId: 'n_apple_244', alias: '主苹果天启鸽' })
+    && peekNodeIdForAlias(scopeA, '主苹果天启鸽') === null);
+
+  setLocalNodeLogsInvokerForTest(null);
+  clearLocalNodesStore();
+  clearCachedLogTails();
+}
+
+// 3c. 复审加固 #2：主窗 source=nodes 刚同步后，独立聊天窗未命中缓存仍可触发 refresh=true；且失败不锁死 10 分钟槽位
+{
+  clearLocalNodesStore();
+  clearCachedLogTails();
+  const calls: Array<{ refresh: boolean }> = [];
+  let failRefreshOnce = true;
+
+  setLocalNodeLogsInvokerForTest(async (_cmd, args) => {
+    const refresh = args.req.refresh === true;
+    calls.push({ refresh });
+    if (!refresh) {
+      return { nodes: [] } as any;
+    }
+    if (calls.length === 1) {
+      // 主窗首次同步（节点尚未上线）
+      return { nodes: [] } as any;
+    }
+    if (failRefreshOnce) {
+      failRefreshOnce = false;
+      throw new Error('temporary_hub_timeout');
+    }
+    return { nodes: [{ node_id: 'n_apple_244', alias: '主苹果天启鸽' }] } as any;
+  });
+
+  // 1) 主窗以 source='nodes' 刚刚同步过一次
+  await syncAuthorizedLocalNodes(cfgA, { nodeIds: ['n_other'], source: 'nodes', now: 50_000 });
+  // 2) 独立聊天窗 5 秒后打开，目标未命中离线缓存 → 必须放行 source='chat' 的 refresh=true（首次模拟超时失败）
+  await ensureLocalNodesForScope(cfgA, { alias: '主苹果天启鸽', now: 55_000 });
+  // 3) 10 秒后重试 → 因为上次 refresh=true 失败未锁死 10 分钟槽位，必须再次触发 refresh=true 并命中目标节点
+  const recovered = await ensureLocalNodesForScope(cfgA, { alias: '主苹果天启鸽', now: 65_000 });
+
+  ck('主窗刚同步后独立聊天窗未命中缓存仍触发 refresh=true，且失败不锁死 10 分钟槽位',
+    calls.filter(c => c.refresh).length === 3
+    && recovered.length === 1
+    && isLocalNodeForScope(scopeA, { nodeId: 'n_apple_244', alias: '主苹果天启鸽' }));
 
   setLocalNodeLogsInvokerForTest(null);
   clearLocalNodesStore();
