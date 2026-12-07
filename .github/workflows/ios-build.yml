@@ -332,8 +332,14 @@ jobs:
           # does not carry the same entitlement, push dies silently — the build
           # still ships and testers just never receive notifications. Fail on the
           # mismatch instead of discovering it on a device.
-          app_aps=$(codesign -d --entitlements :- "$APP" 2>/dev/null \
-            | plutil -extract aps-environment raw -o - - 2>/dev/null || true)
+          # plutil writes "Could not extract value" to *stdout* when the key is absent, so
+          # `plutil ... 2>/dev/null` turns a missing entitlement into a non-empty string and
+          # the guard fires on every build (0.2.662 iOS died exactly that way). Read the
+          # entitlements into a plist and ask PlistBuddy instead: it is silent on stdout when
+          # the key is missing and exits non-zero, which `|| true` turns into an empty value.
+          codesign -d --entitlements :- "$APP" > "$RUNNER_TEMP/archive-entitlements.plist" 2>/dev/null || true
+          app_aps=$(/usr/libexec/PlistBuddy -c 'Print :aps-environment' \
+            "$RUNNER_TEMP/archive-entitlements.plist" 2>/dev/null || true)
           profile_aps=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:aps-environment' \
             "$RUNNER_TEMP/archive-profile.plist" 2>/dev/null || true)
           echo "aps-environment: app=${app_aps:-<none>} profile=${profile_aps:-<none>}"
