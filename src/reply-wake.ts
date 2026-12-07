@@ -18,6 +18,31 @@ import type { HubConfig } from './api';
 import type { LogEvent } from './logs-buffer';
 import { openNetworkEventStream } from './logs-sse';
 
+export type RemoteTaskStageKind = 'starting' | 'thinking' | 'tool' | 'responding';
+
+const REMOTE_STAGE_KINDS = new Set<RemoteTaskStageKind>(['starting', 'thinking', 'tool', 'responding']);
+const MAX_REMOTE_STAGE_DETAIL_CHARS = 120;
+
+export function normalizeRemoteStageKind(raw: unknown): RemoteTaskStageKind | null {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim().toLowerCase() as RemoteTaskStageKind;
+  return REMOTE_STAGE_KINDS.has(s) ? s : null;
+}
+
+export function normalizeRemoteStageDetail(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const singleLine = raw.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  if (!singleLine) return null;
+  return singleLine.length > MAX_REMOTE_STAGE_DETAIL_CHARS
+    ? `${singleLine.slice(0, MAX_REMOTE_STAGE_DETAIL_CHARS - 1)}…`
+    : singleLine;
+}
+
+export function normalizeRemoteStepCount(raw: unknown): number | null {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) return null;
+  return Math.min(9999, Math.floor(raw));
+}
+
 export type HubTrafficEvent = {
   type?: unknown;
   from?: unknown;
@@ -26,6 +51,10 @@ export type HubTrafficEvent = {
   status?: unknown;
   runtime_submitted_at?: unknown;
   consumed_at?: unknown;
+  stage?: unknown;
+  detail?: unknown;
+  step_count?: unknown;
+  stage_updated_at?: unknown;
 };
 
 export interface TaskStageEvent {
@@ -36,9 +65,17 @@ export interface TaskStageEvent {
   status: string;
   runtime_submitted_at: string | null;
   consumed_at: string | null;
+  /** #6006/#6007 远程实时执行子阶段（可选，老 Hub / 老节点为 null）。 */
+  stage: RemoteTaskStageKind | null;
+  /** #6006/#6007 远程单行进度摘要（≤120 字，可选，老 Hub / 老节点为 null）。 */
+  detail: string | null;
+  /** #6006/#6007 远程累计步数（可选，老 Hub / 老节点为 null）。 */
+  step_count: number | null;
+  /** #6006/#6007 远程阶段更新时间（可选，老 Hub / 老节点为 null）。 */
+  stage_updated_at: string | null;
 }
 
-/** Parse Hub PR #4066 lightweight metadata-only `task_stage` SSE payload. */
+/** Parse Hub PR #4066 / #6007 lightweight metadata-only `task_stage` SSE payload. */
 export function parseTaskStageEvent(raw: unknown): TaskStageEvent | null {
   if (!raw || typeof raw !== 'object') return null;
   const e = raw as HubTrafficEvent;
@@ -55,6 +92,10 @@ export function parseTaskStageEvent(raw: unknown): TaskStageEvent | null {
     status,
     runtime_submitted_at: typeof e.runtime_submitted_at === 'string' && e.runtime_submitted_at.trim() ? e.runtime_submitted_at.trim() : null,
     consumed_at: typeof e.consumed_at === 'string' && e.consumed_at.trim() ? e.consumed_at.trim() : null,
+    stage: normalizeRemoteStageKind(e.stage),
+    detail: normalizeRemoteStageDetail(e.detail),
+    step_count: normalizeRemoteStepCount(e.step_count),
+    stage_updated_at: typeof e.stage_updated_at === 'string' && e.stage_updated_at.trim() ? e.stage_updated_at.trim() : null,
   };
 }
 

@@ -16,8 +16,15 @@ import {
   friendlyChatRuntimeName,
   parseHubTimestampMs,
   type ChatWaitingState,
+  type TaskStagePatch,
 } from './chat-waiting-stage';
 import type { LocalIpcEvent, LocalIpcPhase } from './local-ipc';
+import {
+  normalizeRemoteStageDetail,
+  normalizeRemoteStageKind,
+  normalizeRemoteStepCount,
+  type RemoteTaskStageKind,
+} from './reply-wake';
 
 export const PROCESS_FRAME_MS = 60;
 export const VISIBLE_RUNNING_STEPS = 3;
@@ -71,6 +78,8 @@ export interface ChatProcessTurn {
   slowStartHint: boolean;
   /** 本机 IPC 背压丢弃条数。 */
   droppedCount: number;
+  /** 远程节点累计上报步数（可选，优先于本地仅观察到的步数用于摘要计数）。 */
+  reportedStepCount?: number | null;
   /** 重启后仅存任务索引、无内存过程明细时为 true，UI 显示「过程记录未保留」。 */
   historyMissing?: boolean;
 }
@@ -595,60 +604,141 @@ export function finalizeProcessTurn(
   };
 }
 
-/** 从远程 `#5998` `task_stage` 等待态构造统一过程模型（与本机共用同一组件与人话文案）。 */
+function remoteStageFallbackLabel(stage: RemoteTaskStageKind | null | undefined): string {
+  switch (stage) {
+    case 'starting':
+      return '正在准备运行环境…';
+    case 'tool':
+      return '正在使用工具…';
+    case 'responding':
+      return '正在生成回复…';
+    case 'thinking':
+    default:
+      return '思考 / 执行中…';
+  }
+}
+
+function remoteStageToStepKind(stage: RemoteTaskStageKind | null | undefined): ChatProcessStepKind {
+  if (stage === 'thinking') return 'thinking';
+  if (stage === 'tool') return 'tool';
+  return 'stage';
+}
+
+function sanitizeRemoteStepLabel(detail: string | null | undefined, stage: RemoteTaskStageKind | null | undefined): string {
+  const normalized = normalizeRemoteStageDetail(detail);
+  const fallback = remoteStageFallbackLabel(stage);
+  if (!normalized) return fallback;
+  return stripInternalProcessJargon(normalized, fallback);
+}
+
+/** 从远程 `#5998` / `#6006` `task_stage` 等待态构造统一过程模型（与本机共用同一组件与人话文案）。 */
 export function buildRemoteProcessTurn(input: {
   taskId: string;
   waiting: ChatWaitingState;
-  task: Pick<HubTask, 'created_at' | 'delivered_at' | 'runtime_submitted_at' | 'consumed_at'>;
+  task: Pick<
+    HubTask,
+    | 'created_at'
+    | 'delivered_at'
+    | 'runtime_submitted_at'
+    | 'consumed_at'
+    | 'stage'
+    | 'detail'
+    | 'step_count'
+    | 'stage_updated_at'
+  >;
+  remoteSteps?: readonly ChatProcessStep[];
   nowMs?: number;
 }): ChatProcessTurn {
-  const { taskId, waiting, task } = input;
+  const { taskId, waiting, task, remoteSteps } = input;
   const nowMs = input.nowMs ?? Date.now();
   const createdMs = parseHubTimestampMs(task.delivered_at) ?? parseHubTimestampMs(task.created_at) ?? nowMs;
   const submittedMs = parseHubTimestampMs(task.runtime_submitted_at);
   const consumedMs = parseHubTimestampMs(task.consumed_at);
   const rt = waiting.runtimeName;
+  const remoteStage = waiting.remoteStage ?? normalizeRemoteStageKind(task.stage);
+  const remoteDetail = waiting.detail ?? normalizeRemoteStageDetail(task.detail);
+  const reportedStepCount = waiting.stepCount ?? normalizeRemoteStepCount(task.step_count);
+  const isRemoteExecuting = remoteStage === 'thinking' || remoteStage === 'tool' || remoteStage === 'responding';
+  // #6006 根治「假正在启动」：只要 runtime_submitted_at / consumed_at 已落盘或收到远程执行态，
+  // 绝不可再回显「正在启动」或慢启动提示（即使调用方误传 starting，也强制按已提交执行处理）。
+  const hasSubmitted = Boolean(submittedMs !== null || consumedMs !== null || waiting.stage === 'thinking' || isRemoteExecuting);
+  const effectiveStage = hasSubmitted ? 'thinking' : waiting.stage;
+  const slowStartHint = effectiveStage === 'starting' && !hasSubmitted && waiting.showSlowHint;
 
-  const steps: ChatProcessStep[] = [];
-  steps.push({
-    id: `${taskId}-delivered`,
-    kind: 'stage',
-    label: '消息已送达节点',
-    status: waiting.stage === 'delivered' ? 'running' : 'done',
-    startedAtMs: createdMs,
-    durationMs: submittedMs ? Math.max(0, submittedMs - createdMs) : null,
-  });
+  const liveRemoteSteps = remoteSteps && remoteSteps.length > 0 ? [...remoteSteps] : [];
+  let steps: ChatProcessStep[];
+  let headline: string;
 
-  if (waiting.stage === 'starting' || waiting.stage === 'thinking') {
+  if (effectiveStage === 'thinking' && liveRemoteSteps.length > 0) {
+    steps = liveRemoteSteps;
+    const latestStep = liveRemoteSteps[liveRemoteSteps.length - 1]!;
+    headline = latestStep.label || remoteStageFallbackLabel(remoteStage);
+  } else if (effectiveStage === 'thinking') {
+    const execStartMs = consumedMs ?? submittedMs ?? nowMs;
+    const execLabel = remoteDetail
+      ? sanitizeRemoteStepLabel(remoteDetail, remoteStage)
+      : remoteStageFallbackLabel(remoteStage);
+    steps = [
+      {
+        id: `${taskId}-delivered`,
+        kind: 'stage',
+        label: '消息已送达节点',
+        status: 'done',
+        startedAtMs: createdMs,
+        durationMs: submittedMs !== null ? Math.max(0, submittedMs - createdMs) : null,
+      },
+      {
+        id: `${taskId}-submitted`,
+        kind: 'stage',
+        label: rt ? `已提交给 ${rt}` : '已提交给 AI',
+        status: 'done',
+        startedAtMs: submittedMs ?? createdMs,
+        durationMs: consumedMs !== null && submittedMs !== null ? Math.max(0, consumedMs - submittedMs) : null,
+      },
+      {
+        id: `${taskId}-executing`,
+        kind: remoteStageToStepKind(remoteStage),
+        label: execLabel,
+        status: 'running',
+        startedAtMs: execStartMs,
+        durationMs: null,
+      },
+    ];
+    headline = execLabel;
+  } else if (effectiveStage === 'starting') {
     const startLabel = rt ? `正在启动 ${rt}` : '正在启动 AI';
-    const startAt = submittedMs ?? createdMs;
-    steps.push({
-      id: `${taskId}-starting`,
-      kind: 'stage',
-      label: waiting.stage === 'thinking' ? (rt ? `已启动 ${rt}` : '已启动 AI') : startLabel,
-      status: waiting.stage === 'starting' ? 'running' : 'done',
-      startedAtMs: startAt,
-      durationMs: consumedMs ? Math.max(0, consumedMs - startAt) : null,
-    });
+    steps = [
+      {
+        id: `${taskId}-delivered`,
+        kind: 'stage',
+        label: '消息已送达节点',
+        status: 'done',
+        startedAtMs: createdMs,
+        durationMs: null,
+      },
+      {
+        id: `${taskId}-starting`,
+        kind: 'stage',
+        label: startLabel,
+        status: 'running',
+        startedAtMs: createdMs,
+        durationMs: null,
+      },
+    ];
+    headline = startLabel;
+  } else {
+    steps = [
+      {
+        id: `${taskId}-delivered`,
+        kind: 'stage',
+        label: '消息已送达节点',
+        status: 'running',
+        startedAtMs: createdMs,
+        durationMs: null,
+      },
+    ];
+    headline = '已送达，等待响应';
   }
-
-  if (waiting.stage === 'thinking') {
-    steps.push({
-      id: `${taskId}-thinking`,
-      kind: 'stage',
-      label: '正在思考…',
-      status: 'running',
-      startedAtMs: consumedMs ?? nowMs,
-      durationMs: null,
-    });
-  }
-
-  const headline =
-    waiting.stage === 'thinking'
-      ? '正在思考…'
-      : waiting.stage === 'starting'
-        ? (rt ? `正在启动 ${rt}` : '正在启动 AI')
-        : '已送达，等待响应';
 
   return {
     taskId,
@@ -661,8 +751,9 @@ export function buildRemoteProcessTurn(input: {
     headline,
     steps,
     streamedText: '',
-    slowStartHint: waiting.showSlowHint,
+    slowStartHint,
     droppedCount: 0,
+    reportedStepCount,
   };
 }
 
@@ -686,8 +777,11 @@ export function formatStepDuration(ms: number | null | undefined): string | null
 /** 运行中头部一行：`正在思考… · 3 个步骤 · 12s`。 */
 export function formatRunningSummary(turn: ChatProcessTurn, nowMs = Date.now()): string {
   const elapsedMs = Math.max(0, nowMs - turn.startedAtMs);
-  const stepCount = Math.max(1, turn.steps.length);
-  const head = stripInternalProcessJargon(turn.headline, '正在思考…');
+  const reported = typeof turn.reportedStepCount === 'number' && Number.isFinite(turn.reportedStepCount) && turn.reportedStepCount > 0
+    ? Math.floor(turn.reportedStepCount)
+    : 0;
+  const stepCount = Math.max(1, turn.steps.length, reported);
+  const head = stripInternalProcessJargon(turn.headline, '思考 / 执行中…');
   return `${head} · ${stepCount} 个步骤 · ${formatDurationSeconds(elapsedMs)}`;
 }
 
@@ -695,7 +789,10 @@ export function formatRunningSummary(turn: ChatProcessTurn, nowMs = Date.now()):
 export function formatCompletedSummary(turn: ChatProcessTurn): string {
   if (turn.historyMissing) return PROCESS_MISSING_LABEL;
   const elapsedSec = Math.max(1, Math.round((turn.durationMs ?? 0) / 1000));
-  const stepCount = Math.max(1, turn.steps.length);
+  const reported = typeof turn.reportedStepCount === 'number' && Number.isFinite(turn.reportedStepCount) && turn.reportedStepCount > 0
+    ? Math.floor(turn.reportedStepCount)
+    : 0;
+  const stepCount = Math.max(1, turn.steps.length, reported);
   if (turn.status === 'interrupted') {
     return `已停止 · ${elapsedSec} 秒 · ${stepCount} 个步骤`;
   }
@@ -805,17 +902,100 @@ export function createProcessEventBatcher(
 
 let activeProcessScope = '';
 const memoryByScope = new Map<string, Map<string, Map<string, ChatProcessTurn>>>();
+const MAX_REMOTE_STEP_TASKS = 32;
+const remoteStepsByScope = new Map<string, Map<string, ChatProcessStep[]>>();
+let remoteStepSeq = 0;
 
 export function activateChatProcessScope(scope: string | null | undefined): void {
   const next = (scope ?? '').trim();
   if (next && next === activeProcessScope) return;
   activeProcessScope = next;
   memoryByScope.clear();
+  remoteStepsByScope.clear();
 }
 
 export function clearAllChatProcessHistory(): void {
   activeProcessScope = '';
   memoryByScope.clear();
+  remoteStepsByScope.clear();
+}
+
+/**
+ * #6006/#6007：记录远程 `task_stage` SSE 实时执行步骤（去重连续重复帧、自动收口上一步耗时、按作用域严格隔离）。
+ * 老 Hub / 老节点不含 `stage` / `detail` 时静默返回 `false`，零副作用。
+ */
+export function recordRemoteTaskStageStep(
+  scope: string,
+  taskId: string,
+  patch: Pick<TaskStagePatch, 'stage' | 'detail' | 'step_count' | 'stage_updated_at'>,
+  nowMs = Date.now(),
+): boolean {
+  const s = scope.trim();
+  const id = taskId.trim();
+  if (!s || !id) return false;
+  if (activeProcessScope && s !== activeProcessScope) return false;
+  if (!activeProcessScope) activeProcessScope = s;
+
+  const stage = normalizeRemoteStageKind(patch.stage);
+  const detail = normalizeRemoteStageDetail(patch.detail);
+  if (!stage && !detail) return false;
+  if (stage === 'starting' && !detail) return false;
+
+  const kind = remoteStageToStepKind(stage);
+  const label = sanitizeRemoteStepLabel(detail, stage);
+  const atMs = parseHubTimestampMs(patch.stage_updated_at) ?? nowMs;
+
+  let taskMap = remoteStepsByScope.get(s);
+  if (!taskMap) {
+    taskMap = new Map();
+    remoteStepsByScope.set(s, taskMap);
+  }
+  const prev = taskMap.get(id) ?? [];
+  const last = prev[prev.length - 1];
+  if (last && last.kind === kind && last.label === label) {
+    return false;
+  }
+
+  const closed = prev.map(step =>
+    step.status === 'running'
+      ? { ...step, status: 'done' as const, durationMs: Math.max(0, atMs - step.startedAtMs) }
+      : step,
+  );
+  remoteStepSeq += 1;
+  const next = enforceStepCap([
+    ...closed,
+    {
+      id: `remote-${id}-${remoteStepSeq}`,
+      kind,
+      label,
+      status: 'running',
+      startedAtMs: atMs,
+      durationMs: null,
+    },
+  ]);
+
+  taskMap.delete(id);
+  taskMap.set(id, next);
+  while (taskMap.size > MAX_REMOTE_STEP_TASKS) {
+    const oldest = taskMap.keys().next().value;
+    if (oldest) taskMap.delete(oldest);
+    else break;
+  }
+  return true;
+}
+
+export function getRemoteTaskStageSteps(scope: string, taskId: string): readonly ChatProcessStep[] {
+  const s = scope.trim();
+  const id = taskId.trim();
+  if (!s || !id) return [];
+  return remoteStepsByScope.get(s)?.get(id) ?? [];
+}
+
+export function clearRemoteTaskStageSteps(scope: string, taskId: string): void {
+  const s = scope.trim();
+  const id = taskId.trim();
+  if (!s || !id) return;
+  remoteStepsByScope.get(s)?.delete(id);
 }
 
 function historyIndexKey(scope: string, alias: string): string {

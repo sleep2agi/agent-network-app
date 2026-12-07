@@ -1,14 +1,21 @@
-// #5998 — 聊天等待态分阶段提示（已送达 → 节点已收到，正在启动 <AI>… → 正在思考… + 超 5 秒耗时说明）
+// #5998 / #6006 — 聊天等待态分阶段提示（已送达 → 正在启动 <AI>… → 思考 / 执行中… + 远程实时步骤）
 //
-// 关键口径（ANet负责人 2026-12-06 定版）：
-//   1. `runtime_submitted` / `consumed` 两种 `task_stage` SSE 推送里 `status` 可能是更新前的值，
-//      因此阶段判定**必须以 `consumed_at` / `runtime_submitted_at` 时间戳优先**，绝不依赖 `status`；
-//   2. 运行时名只映射为人话友好名（Antigravity / Claude / Codex / OpenCode / Grok），零内部 ID；
-//   3. 等待超过 5 秒仍未出正文时温和补充「这类 AI 启动较慢，通常 10–30 秒」；
-//   4. 合并 `task_stage` 与轮询快照时严格单调递增，杜绝阶段倒退闪烁。
+// 关键口径（2026-12-06 / 2026-12-07 定版）：
+//   1. 阶段判定以时间戳与远程实时 stage 优先，绝不依赖可能陈旧的 status；
+//   2. 只要 `runtime_submitted_at` 已落盘（节点已完成冷启动并把本轮提交给 runtime），哪怕老 .238 节点尚未
+//      回写 `consumed_at`，也立刻切为 `thinking` 并关闭「这类 AI 启动较慢，通常 10–30 秒」，彻底消灭「正在启动 8 分钟」；
+//   3. 仅在真正冷启动阶段（`!runtime_submitted_at && !consumed_at` 且 `acked`/`running`/节点 `working` 或远程 `stage === 'starting'`）
+//      显示「正在启动 <友好运行时名>…」及超 5 秒慢启动说明；
+//   4. 合并 `task_stage` 与轮询快照时严格单调递增，并保留可选远程进展字段（`stage`/`detail`/`step_count`/`stage_updated_at`）。
 
 import type { HubTask } from './api';
 import { friendlySharedRuntimeName } from './hub-skills';
+import {
+  normalizeRemoteStageDetail,
+  normalizeRemoteStageKind,
+  normalizeRemoteStepCount,
+  type RemoteTaskStageKind,
+} from './reply-wake';
 
 export type ChatWaitingStage = 'delivered' | 'starting' | 'thinking' | 'failed' | 'ended';
 
@@ -17,6 +24,10 @@ export interface ChatWaitingState {
   runtimeName: string | null;
   showSlowHint: boolean;
   elapsedMs: number | null;
+  remoteStage?: RemoteTaskStageKind | null;
+  detail?: string | null;
+  stepCount?: number | null;
+  stageUpdatedAt?: string | null;
 }
 
 export interface TaskStagePatch {
@@ -24,9 +35,13 @@ export interface TaskStagePatch {
   status: string;
   runtime_submitted_at: string | null;
   consumed_at: string | null;
+  stage?: RemoteTaskStageKind | null;
+  detail?: string | null;
+  step_count?: number | null;
+  stage_updated_at?: string | null;
 }
 
-/** 超过 5 秒未出正文时显示温和的慢启动说明。 */
+/** 超过 5 秒未完成冷启动时显示温和的慢启动说明。 */
 export const SLOW_START_HINT_MS = 5_000;
 
 /** 超过 10 分钟视为历史滞留消息，不再展示「通常 10–30 秒」或绑定节点当前 working 态。 */
@@ -48,6 +63,13 @@ const NON_TERMINAL_RANK: Record<string, number> = {
   running: 3,
   in_progress: 3,
   started: 3,
+};
+
+const REMOTE_STAGE_RANK: Record<RemoteTaskStageKind, number> = {
+  starting: 1,
+  thinking: 2,
+  tool: 2,
+  responding: 3,
 };
 
 const STAGE_OVERLAY_CAP = 64;
@@ -90,16 +112,35 @@ function taskElapsedMs(task: Pick<HubTask, 'created_at' | 'delivered_at'>, nowMs
   return Math.max(0, nowMs - origin);
 }
 
+function isRemoteExecutingStage(stage: RemoteTaskStageKind | null): boolean {
+  return stage === 'thinking' || stage === 'tool' || stage === 'responding';
+}
+
 /**
- * 解析聊天等待态阶段（时间戳优先，其次才是 status / 节点 working 态）：
+ * 解析聊天等待态阶段（时间戳与远程 stage 优先，其次才是 status / 节点 working 态）：
  *   1) 终态（replied/result → null；failed/timeout/expired → failed；cancelled → ended）
- *   2) `consumed_at` 已落盘 → `thinking`（无视陈旧 status）
- *   3) `runtime_submitted_at` 已落盘 → `starting`（无视陈旧 status，也不被 working 误提前为 thinking）
- *   4) `acked` / `running` / 最新一条近期消息且节点 `working` → `starting`
- *   5) 其余等待态 → `delivered`
+ *   2) 远程实时 `stage` 为 `thinking`/`tool`/`responding`，或 `consumed_at` / `runtime_submitted_at` 已落盘
+ *      → `thinking`（立即关闭「通常 10–30 秒」慢启动提示，老 .238 节点立刻生效）
+ *   3) 未落盘 `runtime_submitted_at` 且远程 `stage === 'starting'` 或 `acked`/`running`/最新近期消息且节点 `working`
+ *      → `starting`（真启动阶段，超 5 秒展示慢启动提示）
+ *   4) 其余等待态 → `delivered`
  */
 export function resolveChatWaitingState(input: {
-  task: Pick<HubTask, 'status' | 'created_at' | 'delivered_at' | 'started_at' | 'runtime_submitted_at' | 'consumed_at' | 'result' | 'reply'>;
+  task: Pick<
+    HubTask,
+    | 'status'
+    | 'created_at'
+    | 'delivered_at'
+    | 'started_at'
+    | 'runtime_submitted_at'
+    | 'consumed_at'
+    | 'result'
+    | 'reply'
+    | 'stage'
+    | 'detail'
+    | 'step_count'
+    | 'stage_updated_at'
+  >;
   runtime?: string | null;
   sessionStatus?: string | null;
   isLatestWaiting?: boolean;
@@ -122,13 +163,21 @@ export function resolveChatWaitingState(input: {
 
   const elapsedMs = taskElapsedMs(task, nowMs);
   const recent = elapsedMs === null || elapsedMs < STALE_WAITING_MS;
+  const remoteStage = normalizeRemoteStageKind(task.stage);
+  const detail = normalizeRemoteStageDetail(task.detail);
+  const stepCount = normalizeRemoteStepCount(task.step_count);
+  const stageUpdatedAt = stamped(task.stage_updated_at) ? task.stage_updated_at.trim() : null;
+  const hasSubmitted = stamped(task.consumed_at) || stamped(task.runtime_submitted_at);
 
   let stage: ChatWaitingStage;
-  if (stamped(task.consumed_at)) {
+  if (isRemoteExecutingStage(remoteStage) || hasSubmitted) {
     stage = 'thinking';
-  } else if (stamped(task.runtime_submitted_at)) {
-    stage = 'starting';
-  } else if (ACTIVE_ACKED.has(status) || ACTIVE_STARTED.has(status) || (isLatestWaiting && recent && isWorkingSession(sessionStatus))) {
+  } else if (
+    remoteStage === 'starting'
+    || ACTIVE_ACKED.has(status)
+    || ACTIVE_STARTED.has(status)
+    || (isLatestWaiting && recent && isWorkingSession(sessionStatus))
+  ) {
     stage = 'starting';
   } else {
     stage = 'delivered';
@@ -136,33 +185,114 @@ export function resolveChatWaitingState(input: {
 
   const showSlowHint =
     stage === 'starting'
+    && !hasSubmitted
     && elapsedMs !== null
     && elapsedMs >= SLOW_START_HINT_MS
     && elapsedMs < STALE_WAITING_MS
     && !isOfflineSession(sessionStatus);
 
-  return { stage, runtimeName, showSlowHint, elapsedMs };
+  return {
+    stage,
+    runtimeName,
+    showSlowHint,
+    elapsedMs,
+    remoteStage,
+    detail,
+    stepCount,
+    stageUpdatedAt,
+  };
 }
 
 /**
  * 计算下一次需要触发「超 5 秒补充提示」重绘的精确延迟（ms）。
- * 所有等待消息都已满 5 秒或已有回复时返回 null（零空闲定时器）。
+ * 已提交给 runtime（`runtime_submitted_at` / `consumed_at` / 远程执行态）或已满 5 秒 / 已回复时返回 null（零空闲定时器）。
  */
 export function nextSlowHintDelayMs(
-  tasks: ReadonlyArray<Pick<HubTask, 'status' | 'created_at' | 'delivered_at' | 'consumed_at' | 'result' | 'reply'> & { _localId?: string }>,
+  tasks: ReadonlyArray<
+    Pick<HubTask, 'status' | 'created_at' | 'delivered_at' | 'runtime_submitted_at' | 'consumed_at' | 'stage' | 'result' | 'reply'>
+    & { _localId?: string }
+  >,
   nowMs = Date.now(),
 ): number | null {
   let minDelay: number | null = null;
   for (const task of tasks) {
     if (task._localId) continue;
     if (stamped(task.result) || stamped(task.reply) || isTerminalTaskStatus(task.status)) continue;
-    if (stamped(task.consumed_at)) continue;
+    if (stamped(task.consumed_at) || stamped(task.runtime_submitted_at)) continue;
+    if (isRemoteExecutingStage(normalizeRemoteStageKind(task.stage))) continue;
     const elapsed = taskElapsedMs(task, nowMs);
     if (elapsed === null || elapsed >= SLOW_START_HINT_MS) continue;
     const remaining = SLOW_START_HINT_MS - elapsed + 40;
     if (minDelay === null || remaining < minDelay) minDelay = remaining;
   }
   return minDelay;
+}
+
+interface RemoteProgressFields {
+  stage?: RemoteTaskStageKind | null;
+  detail?: string | null;
+  step_count?: number | null;
+  stage_updated_at?: string | null;
+}
+
+function mergeRemoteProgress(
+  cur: RemoteProgressFields,
+  incoming: RemoteProgressFields,
+): RemoteProgressFields {
+  const curStage = normalizeRemoteStageKind(cur.stage);
+  const inStage = normalizeRemoteStageKind(incoming.stage);
+  const curDetail = normalizeRemoteStageDetail(cur.detail);
+  const inDetail = normalizeRemoteStageDetail(incoming.detail);
+  const curSteps = normalizeRemoteStepCount(cur.step_count);
+  const inSteps = normalizeRemoteStepCount(incoming.step_count);
+  const curUpdated = stamped(cur.stage_updated_at) ? cur.stage_updated_at.trim() : null;
+  const inUpdated = stamped(incoming.stage_updated_at) ? incoming.stage_updated_at.trim() : null;
+
+  const hasIncoming = inStage !== null || inDetail !== null || inSteps !== null || inUpdated !== null;
+  if (!hasIncoming) {
+    return {
+      stage: curStage,
+      detail: curDetail,
+      step_count: curSteps,
+      stage_updated_at: curUpdated,
+    };
+  }
+
+  const curMs = parseHubTimestampMs(curUpdated);
+  const inMs = parseHubTimestampMs(inUpdated);
+  let acceptIncoming = false;
+
+  if (curMs !== null && inMs !== null && inMs !== curMs) {
+    acceptIncoming = inMs > curMs;
+  } else if (curSteps !== null && inSteps !== null && inSteps !== curSteps) {
+    acceptIncoming = inSteps > curSteps;
+  } else if (curStage === null) {
+    acceptIncoming = true;
+  } else if (inStage !== null) {
+    acceptIncoming = REMOTE_STAGE_RANK[inStage] >= REMOTE_STAGE_RANK[curStage];
+  } else {
+    acceptIncoming = true;
+  }
+
+  const nextSteps = curSteps !== null && inSteps !== null
+    ? Math.max(curSteps, inSteps)
+    : (inSteps ?? curSteps);
+
+  if (!acceptIncoming) {
+    return {
+      stage: curStage,
+      detail: curDetail,
+      step_count: nextSteps,
+      stage_updated_at: curUpdated,
+    };
+  }
+
+  return {
+    stage: inStage ?? curStage,
+    detail: inDetail ?? (inStage && inStage !== curStage ? null : curDetail),
+    step_count: nextSteps,
+    stage_updated_at: inUpdated ?? curUpdated,
+  };
 }
 
 function mergeStageMonotonic<T extends HubTask>(row: T, patch: TaskStagePatch): T {
@@ -177,10 +307,20 @@ function mergeStageMonotonic<T extends HubTask>(row: T, patch: TaskStagePatch): 
   const patchRank = patchStatus in NON_TERMINAL_RANK ? NON_TERMINAL_RANK[patchStatus] : -1;
   const nextStatus = patchRank > curRank ? patch.status : row.status;
 
+  const progress = mergeRemoteProgress(row, patch);
+  const curStage = normalizeRemoteStageKind(row.stage);
+  const curDetail = normalizeRemoteStageDetail(row.detail);
+  const curSteps = normalizeRemoteStepCount(row.step_count);
+  const curUpdated = stamped(row.stage_updated_at) ? row.stage_updated_at.trim() : null;
+
   if (
     nextStatus === row.status
     && nextSubmitted === row.runtime_submitted_at
     && nextConsumed === row.consumed_at
+    && progress.stage === curStage
+    && progress.detail === curDetail
+    && progress.step_count === curSteps
+    && progress.stage_updated_at === curUpdated
   ) {
     return row;
   }
@@ -189,6 +329,10 @@ function mergeStageMonotonic<T extends HubTask>(row: T, patch: TaskStagePatch): 
     ...(nextStatus !== undefined ? { status: nextStatus } : {}),
     ...(nextSubmitted !== undefined ? { runtime_submitted_at: nextSubmitted } : {}),
     ...(nextConsumed !== undefined ? { consumed_at: nextConsumed } : {}),
+    ...(progress.stage !== null && progress.stage !== undefined ? { stage: progress.stage } : {}),
+    ...(progress.detail !== null && progress.detail !== undefined ? { detail: progress.detail } : {}),
+    ...(progress.step_count !== null && progress.step_count !== undefined ? { step_count: progress.step_count } : {}),
+    ...(progress.stage_updated_at !== null && progress.stage_updated_at !== undefined ? { stage_updated_at: progress.stage_updated_at } : {}),
   };
 }
 
@@ -196,7 +340,17 @@ function mergeStageMonotonic<T extends HubTask>(row: T, patch: TaskStagePatch): 
 export function recordStageOverlay(overlays: Map<string, TaskStagePatch>, patch: TaskStagePatch): void {
   const prev = overlays.get(patch.task_id);
   if (!prev) {
-    overlays.set(patch.task_id, { ...patch });
+    const progress = mergeRemoteProgress({}, patch);
+    overlays.set(patch.task_id, {
+      task_id: patch.task_id,
+      status: patch.status,
+      runtime_submitted_at: stamped(patch.runtime_submitted_at) ? patch.runtime_submitted_at : null,
+      consumed_at: stamped(patch.consumed_at) ? patch.consumed_at : null,
+      stage: progress.stage ?? null,
+      detail: progress.detail ?? null,
+      step_count: progress.step_count ?? null,
+      stage_updated_at: progress.stage_updated_at ?? null,
+    });
     if (overlays.size > STAGE_OVERLAY_CAP) {
       const oldest = overlays.keys().next().value;
       if (oldest) overlays.delete(oldest);
@@ -205,11 +359,16 @@ export function recordStageOverlay(overlays: Map<string, TaskStagePatch>, patch:
   }
   const prevRank = NON_TERMINAL_RANK[(prev.status ?? '').trim().toLowerCase()] ?? -1;
   const nextRank = NON_TERMINAL_RANK[(patch.status ?? '').trim().toLowerCase()] ?? -1;
+  const progress = mergeRemoteProgress(prev, patch);
   overlays.set(patch.task_id, {
     task_id: patch.task_id,
     status: nextRank > prevRank ? patch.status : prev.status,
     runtime_submitted_at: stamped(patch.runtime_submitted_at) ? patch.runtime_submitted_at : prev.runtime_submitted_at,
     consumed_at: stamped(patch.consumed_at) ? patch.consumed_at : prev.consumed_at,
+    stage: progress.stage ?? null,
+    detail: progress.detail ?? null,
+    step_count: progress.step_count ?? null,
+    stage_updated_at: progress.stage_updated_at ?? null,
   });
 }
 
