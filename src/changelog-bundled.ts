@@ -5,6 +5,11 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "macOS (Apple Silicon) and Windows (x64) installers are attached; Ubuntu 24.04 (amd64) is included only when its installer is listed in this release. Signing status is version-specific — check it against the build itself, not against this paragraph.",
   "",
+  "What's new in 0.2.661:",
+  "- 修复：远程节点已经收到任务并提交给运行时后，不再误显「正在启动 / 启动较慢」；老 .238 节点也会立即切到执行态。",
+  "- 新增：手机端与桌面端聊天「过程」区实时展示远程执行的思考、工具与回复步骤；老 Hub / 老节点没有新字段时静默降级。",
+  "- 改进：远程执行步骤按账号与网络严格隔离，乱序 / 重放 / 陈旧轮询不会倒灌，任务结束后及时清理。",
+  "",
   "What's new in 0.2.660:",
   "- 修复：独立弹出聊天窗不再丢失「本机」，可直接连本机 IPC 实时看到思考与工具输出。",
   "- 修复：同一台主机上的 http / https 两种来源都能识别为本机（此前会被误判成远程节点）。",
