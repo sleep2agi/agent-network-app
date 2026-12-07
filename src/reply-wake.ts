@@ -29,13 +29,40 @@ export function normalizeRemoteStageKind(raw: unknown): RemoteTaskStageKind | nu
   return REMOTE_STAGE_KINDS.has(s) ? s : null;
 }
 
+const URL_CRED_RE = /(https?:\/\/)([^\s/@:]+:[^\s/@]+@)/gi;
+const URL_SENSITIVE_QUERY_RE = /([?&](?:token|access_token|api_key|apikey|key|secret|password|passwd|auth|pat|sig|signature)=)[^&\s#]+/gi;
+const AUTH_SCHEME_RE = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi;
+const KNOWN_TOKEN_RE = /\b(?:ghp|gho|ghu|ghs|ghr|github_pat|sk|pk|xox[baprs]|utok|ntok|at|AIza)[_-]?[A-Za-z0-9._-]{8,}\b/g;
+const JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
+const KV_SECRET_RE = /\b((?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|passwd|pat|credential|private[_-]?key)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi;
+const UNIX_ABS_PATH_RE = /(^|[\s("'`=:,])\/(?:Users|home|var|tmp|etc|opt|private|Volumes|root)(?:\/[^\s"'`,;)}\]]+)+/g;
+const WIN_ABS_PATH_RE = /(^|[\s("'`=:,])[A-Za-z]:\\(?:[^\s"'`,;)}\]\\]+\\)+([^\s"'`,;)}\]\\]+)/g;
+
+function redactRemoteStageDetail(text: string): string {
+  return text
+    .replace(URL_CRED_RE, '$1***@')
+    .replace(URL_SENSITIVE_QUERY_RE, '$1***')
+    .replace(AUTH_SCHEME_RE, '$1 ***')
+    .replace(KV_SECRET_RE, '$1***')
+    .replace(JWT_RE, '***')
+    .replace(KNOWN_TOKEN_RE, '***')
+    .replace(UNIX_ABS_PATH_RE, (match, prefix: string) => {
+      const pathPart = match.slice(prefix.length);
+      const base = pathPart.replace(/\/+$/, '').split('/').pop()?.trim();
+      return base ? `${prefix}${base}` : `${prefix}***`;
+    })
+    .replace(WIN_ABS_PATH_RE, (_match, prefix: string, base: string) => `${prefix}${base}`);
+}
+
 export function normalizeRemoteStageDetail(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const singleLine = raw.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
   if (!singleLine) return null;
-  return singleLine.length > MAX_REMOTE_STAGE_DETAIL_CHARS
-    ? `${singleLine.slice(0, MAX_REMOTE_STAGE_DETAIL_CHARS - 1)}…`
-    : singleLine;
+  const safe = redactRemoteStageDetail(singleLine).replace(/\s{2,}/g, ' ').trim();
+  if (!safe) return null;
+  return safe.length > MAX_REMOTE_STAGE_DETAIL_CHARS
+    ? `${safe.slice(0, MAX_REMOTE_STAGE_DETAIL_CHARS - 1)}…`
+    : safe;
 }
 
 export function normalizeRemoteStepCount(raw: unknown): number | null {

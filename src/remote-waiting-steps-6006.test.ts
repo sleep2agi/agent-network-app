@@ -262,13 +262,168 @@ const T50_SQL = '2026-12-07 12:00:50';
   clearAllChatProcessHistory();
 }
 
-// 4. 源码接线与 Local IPC 优先守卫
+// 4. P1 乱序/SSE 重放单调保护：迟到或重放的 starting / 旧时间戳 / 低步数帧绝不倒灌
+{
+  clearAllChatProcessHistory();
+  activateChatProcessScope('scope_monotonic_6006');
+  const ok1 = recordRemoteTaskStageStep('scope_monotonic_6006', 't_ooo', {
+    status: 'running',
+    runtime_submitted_at: T10_SQL,
+    consumed_at: null,
+    stage: 'thinking',
+    detail: '正在分析日志…',
+    step_count: 2,
+    stage_updated_at: T20_SQL,
+  });
+  const ok2 = recordRemoteTaskStageStep('scope_monotonic_6006', 't_ooo', {
+    status: 'running',
+    runtime_submitted_at: T10_SQL,
+    consumed_at: null,
+    stage: 'responding',
+    detail: '正在整理结论…',
+    step_count: 5,
+    stage_updated_at: T50_SQL,
+  });
+  // 迟到/重放的 starting 帧（无论是否带时间戳或 step_count）必须被拦截
+  const lateStartWithTs = recordRemoteTaskStageStep('scope_monotonic_6006', 't_ooo', {
+    status: 'acked',
+    runtime_submitted_at: null,
+    consumed_at: null,
+    stage: 'starting',
+    detail: '正在启动 Antigravity',
+    step_count: 1,
+    stage_updated_at: T10_SQL,
+  });
+  const lateStartNoTs = recordRemoteTaskStageStep('scope_monotonic_6006', 't_ooo', {
+    status: 'acked',
+    runtime_submitted_at: null,
+    consumed_at: null,
+    stage: 'starting',
+    detail: '正在启动 Antigravity',
+    step_count: null,
+    stage_updated_at: null,
+  });
+  // 乱序早时间戳的 tool 帧必须被拦截
+  const lateOldTool = recordRemoteTaskStageStep('scope_monotonic_6006', 't_ooo', {
+    status: 'running',
+    runtime_submitted_at: T10_SQL,
+    consumed_at: null,
+    stage: 'tool',
+    detail: '调用工具: old_step',
+    step_count: 3,
+    stage_updated_at: T35_SQL,
+  });
+  // 无时间戳但低 step_count 的旧帧必须被拦截
+  const lateLowerStep = recordRemoteTaskStageStep('scope_monotonic_6006', 't_ooo', {
+    status: 'running',
+    runtime_submitted_at: T10_SQL,
+    consumed_at: null,
+    stage: 'tool',
+    detail: '调用工具: lower_step',
+    step_count: 4,
+    stage_updated_at: null,
+  });
+  // 已带 runtime_submitted_at 的 starting 帧一开始就必须被忽略
+  const submittedStart = recordRemoteTaskStageStep('scope_monotonic_6006', 't_ooo_fresh', {
+    status: 'running',
+    runtime_submitted_at: T10_SQL,
+    consumed_at: null,
+    stage: 'starting',
+    detail: '正在启动 Antigravity',
+    step_count: 1,
+    stage_updated_at: T10_SQL,
+  });
+
+  const steps = getRemoteTaskStageSteps('scope_monotonic_6006', 't_ooo');
+  const turn = buildRemoteProcessTurn({
+    taskId: 't_ooo',
+    waiting: {
+      stage: 'thinking',
+      runtimeName: 'Antigravity',
+      showSlowHint: false,
+      elapsedMs: 60_000,
+      remoteStage: 'responding',
+      detail: '正在整理结论…',
+      stepCount: 5,
+    },
+    task: {
+      created_at: T0_SQL,
+      delivered_at: T0_SQL,
+      runtime_submitted_at: T10_SQL,
+      stage: 'responding',
+      detail: '正在整理结论…',
+      step_count: 5,
+    },
+    remoteSteps: steps,
+    nowMs: T0 + 60_000,
+  });
+  ck('乱序/SSE 重放的 starting、旧时间戳与低步数帧全部被丢弃，绝不重新出现「正在启动」',
+    ok1 === true
+    && ok2 === true
+    && lateStartWithTs === false
+    && lateStartNoTs === false
+    && lateOldTool === false
+    && lateLowerStep === false
+    && submittedStart === false
+    && steps.length === 2
+    && turn.headline === '正在整理结论…'
+    && !turn.headline.includes('正在启动')
+    && turn.steps.every(s => !s.label.includes('正在启动')), { steps, turn });
+  clearAllChatProcessHistory();
+}
+
+// 5. P1 安全客户端兜底脱敏：凭据/Token/查询串密钥/本机绝对路径绝不直接外显
+{
+  const parsedSecret = parseTaskStageEvent({
+    type: 'task_stage',
+    task_id: 't_sec_1',
+    from: 'admin',
+    to: '远程鸽',
+    status: 'running',
+    runtime_submitted_at: T10_SQL,
+    consumed_at: null,
+    stage: 'tool',
+    detail: 'Bearer ghp_1234567890abcdefghij token=utok_secret998877 sk-proj-abc123456789012345 /Users/alice/private/src/ChatScreen.tsx',
+    step_count: 2,
+    stage_updated_at: T20_SQL,
+  })!;
+  ck('parseTaskStageEvent 客户端兜底脱敏凭据/Token 并将绝对路径收敛为文件名',
+    parsedSecret.detail !== null
+    && !parsedSecret.detail.includes('ghp_1234567890')
+    && !parsedSecret.detail.includes('utok_secret998877')
+    && !parsedSecret.detail.includes('sk-proj-abc')
+    && !parsedSecret.detail.includes('/Users/alice')
+    && parsedSecret.detail.includes('ChatScreen.tsx'), parsedSecret.detail);
+
+  const parsedWinAndUrl = parseTaskStageEvent({
+    type: 'task_stage',
+    task_id: 't_sec_2',
+    from: 'admin',
+    to: '远程鸽',
+    status: 'running',
+    runtime_submitted_at: T10_SQL,
+    consumed_at: null,
+    stage: 'tool',
+    detail: '读取 C:\\Users\\bob\\secrets\\config.json https://admin:pass123@hub.test/api?api_key=xyz987654',
+    step_count: 3,
+    stage_updated_at: T35_SQL,
+  })!;
+  ck('Windows 绝对路径与 URL 账号密码/查询串密钥也被客户端安全脱敏',
+    parsedWinAndUrl.detail !== null
+    && !parsedWinAndUrl.detail.includes('C:\\Users\\bob')
+    && !parsedWinAndUrl.detail.includes('pass123')
+    && !parsedWinAndUrl.detail.includes('xyz987654')
+    && parsedWinAndUrl.detail.includes('config.json'), parsedWinAndUrl.detail);
+}
+
+// 6. 源码接线、Local IPC 优先守卫、轮询兜底同步与终态清理（P2）
 {
   const root = join(import.meta.dir, '..');
   const chat = readFileSync(join(root, 'src/ChatScreen.tsx'), 'utf8');
-  ck('ChatScreen 接入 recordRemoteTaskStageStep / getRemoteTaskStageSteps 且 Local IPC 优先渲染不叠字',
+  ck('ChatScreen 接入 recordRemoteTaskStageStep / getRemoteTaskStageSteps、轮询兜底同步、终态清理及 Local IPC 优先守卫',
     chat.includes('recordRemoteTaskStageStep(')
     && chat.includes('getRemoteTaskStageSteps(')
+    && chat.includes('isTerminalTaskStatus(')
     && chat.includes('const activeProcessTurn = activeLocalTurn ?? (isLatestRow ? activeRemoteProcess : null);'));
 }
 

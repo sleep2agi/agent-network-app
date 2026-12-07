@@ -665,7 +665,10 @@ export function buildRemoteProcessTurn(input: {
   const effectiveStage = hasSubmitted ? 'thinking' : waiting.stage;
   const slowStartHint = effectiveStage === 'starting' && !hasSubmitted && waiting.showSlowHint;
 
-  const liveRemoteSteps = remoteSteps && remoteSteps.length > 0 ? [...remoteSteps] : [];
+  const rawLiveSteps = remoteSteps && remoteSteps.length > 0 ? [...remoteSteps] : [];
+  const liveRemoteSteps = hasSubmitted
+    ? rawLiveSteps.filter(step => !step.label.startsWith('正在启动'))
+    : rawLiveSteps;
   let steps: ChatProcessStep[];
   let headline: string;
 
@@ -900,10 +903,24 @@ export function createProcessEventBatcher(
 
 // ── 5. 按作用域隔离的有界过程缓存（内存保留明细；重启后仅靠 taskId 索引提示「过程记录未保留」，绝不落盘原文）──
 
+interface RemoteStepTaskState {
+  steps: ChatProcessStep[];
+  lastUpdatedAtMs: number | null;
+  lastStepCount: number | null;
+  maxStageRank: number;
+}
+
+const REMOTE_STEP_STAGE_RANK: Record<RemoteTaskStageKind, number> = {
+  starting: 1,
+  thinking: 2,
+  tool: 2,
+  responding: 3,
+};
+
 let activeProcessScope = '';
 const memoryByScope = new Map<string, Map<string, Map<string, ChatProcessTurn>>>();
 const MAX_REMOTE_STEP_TASKS = 32;
-const remoteStepsByScope = new Map<string, Map<string, ChatProcessStep[]>>();
+const remoteStepsByScope = new Map<string, Map<string, RemoteStepTaskState>>();
 let remoteStepSeq = 0;
 
 export function activateChatProcessScope(scope: string | null | undefined): void {
@@ -921,13 +938,19 @@ export function clearAllChatProcessHistory(): void {
 }
 
 /**
- * #6006/#6007：记录远程 `task_stage` SSE 实时执行步骤（去重连续重复帧、自动收口上一步耗时、按作用域严格隔离）。
+ * #6006/#6007：记录远程 `task_stage` SSE / 轮询兜底的实时执行步骤（严格单调防乱序/SSE 重放倒灌、
+ * 去重连续重复帧、自动收口上一步耗时、按作用域严格隔离）。
  * 老 Hub / 老节点不含 `stage` / `detail` 时静默返回 `false`，零副作用。
  */
 export function recordRemoteTaskStageStep(
   scope: string,
   taskId: string,
-  patch: Pick<TaskStagePatch, 'stage' | 'detail' | 'step_count' | 'stage_updated_at'>,
+  patch: Partial<
+    Pick<
+      TaskStagePatch,
+      'status' | 'runtime_submitted_at' | 'consumed_at' | 'stage' | 'detail' | 'step_count' | 'stage_updated_at'
+    >
+  >,
   nowMs = Date.now(),
 ): boolean {
   const s = scope.trim();
@@ -939,30 +962,72 @@ export function recordRemoteTaskStageStep(
   const stage = normalizeRemoteStageKind(patch.stage);
   const detail = normalizeRemoteStageDetail(patch.detail);
   if (!stage && !detail) return false;
-  if (stage === 'starting' && !detail) return false;
 
-  const kind = remoteStageToStepKind(stage);
-  const label = sanitizeRemoteStepLabel(detail, stage);
-  const atMs = parseHubTimestampMs(patch.stage_updated_at) ?? nowMs;
+  const hasSubmitted = Boolean(
+    (typeof patch.runtime_submitted_at === 'string' && patch.runtime_submitted_at.trim())
+    || (typeof patch.consumed_at === 'string' && patch.consumed_at.trim()),
+  );
+  if (stage === 'starting' && (hasSubmitted || !detail)) return false;
 
   let taskMap = remoteStepsByScope.get(s);
   if (!taskMap) {
     taskMap = new Map();
     remoteStepsByScope.set(s, taskMap);
   }
-  const prev = taskMap.get(id) ?? [];
-  const last = prev[prev.length - 1];
+  const existing = taskMap.get(id);
+  const inUpdatedAtMs = parseHubTimestampMs(patch.stage_updated_at);
+  const inStepCount = normalizeRemoteStepCount(patch.step_count);
+  const inRank = stage ? REMOTE_STEP_STAGE_RANK[stage] : 2;
+
+  if (existing) {
+    // 一旦已进入执行期（thinking/tool/responding），任何迟到或 SSE 重连重放的 starting 帧一律丢弃。
+    if (stage === 'starting' && existing.maxStageRank >= 2) return false;
+    // 严格单调时间戳保护：更早的 stage_updated_at 一律丢弃。
+    if (inUpdatedAtMs !== null && existing.lastUpdatedAtMs !== null && inUpdatedAtMs < existing.lastUpdatedAtMs) {
+      return false;
+    }
+    const strictlyNewerTs = inUpdatedAtMs !== null && existing.lastUpdatedAtMs !== null && inUpdatedAtMs > existing.lastUpdatedAtMs;
+    const strictlyHigherSteps = inStepCount !== null && existing.lastStepCount !== null && inStepCount > existing.lastStepCount;
+    // 时间戳未证明更新时，更低的 step_count 视为乱序旧帧丢弃。
+    if (!strictlyNewerTs && inStepCount !== null && existing.lastStepCount !== null && inStepCount < existing.lastStepCount) {
+      return false;
+    }
+    // 阶段倒退（如 responding 后收到无更新证据的旧帧）一律丢弃。
+    if (inRank < existing.maxStageRank && !strictlyNewerTs && !strictlyHigherSteps) {
+      return false;
+    }
+  }
+
+  const kind = remoteStageToStepKind(stage);
+  const label = sanitizeRemoteStepLabel(detail, stage);
+  const atMs = inUpdatedAtMs ?? nowMs;
+  const prevSteps = existing?.steps ?? [];
+  const last = prevSteps[prevSteps.length - 1];
+
+  const nextUpdatedAtMs = existing?.lastUpdatedAtMs !== null && existing?.lastUpdatedAtMs !== undefined
+    ? (inUpdatedAtMs !== null ? Math.max(existing.lastUpdatedAtMs, inUpdatedAtMs) : existing.lastUpdatedAtMs)
+    : inUpdatedAtMs;
+  const nextStepCount = existing?.lastStepCount !== null && existing?.lastStepCount !== undefined
+    ? (inStepCount !== null ? Math.max(existing.lastStepCount, inStepCount) : existing.lastStepCount)
+    : inStepCount;
+  const nextMaxRank = Math.max(existing?.maxStageRank ?? 0, hasSubmitted ? Math.max(2, inRank) : inRank);
+
   if (last && last.kind === kind && last.label === label) {
+    if (existing) {
+      existing.lastUpdatedAtMs = nextUpdatedAtMs;
+      existing.lastStepCount = nextStepCount;
+      existing.maxStageRank = nextMaxRank;
+    }
     return false;
   }
 
-  const closed = prev.map(step =>
+  const closed = prevSteps.map(step =>
     step.status === 'running'
       ? { ...step, status: 'done' as const, durationMs: Math.max(0, atMs - step.startedAtMs) }
       : step,
   );
   remoteStepSeq += 1;
-  const next = enforceStepCap([
+  const nextSteps = enforceStepCap([
     ...closed,
     {
       id: `remote-${id}-${remoteStepSeq}`,
@@ -975,7 +1040,12 @@ export function recordRemoteTaskStageStep(
   ]);
 
   taskMap.delete(id);
-  taskMap.set(id, next);
+  taskMap.set(id, {
+    steps: nextSteps,
+    lastUpdatedAtMs: nextUpdatedAtMs,
+    lastStepCount: nextStepCount,
+    maxStageRank: nextMaxRank,
+  });
   while (taskMap.size > MAX_REMOTE_STEP_TASKS) {
     const oldest = taskMap.keys().next().value;
     if (oldest) taskMap.delete(oldest);
@@ -988,7 +1058,7 @@ export function getRemoteTaskStageSteps(scope: string, taskId: string): readonly
   const s = scope.trim();
   const id = taskId.trim();
   if (!s || !id) return [];
-  return remoteStepsByScope.get(s)?.get(id) ?? [];
+  return remoteStepsByScope.get(s)?.get(id)?.steps ?? [];
 }
 
 export function clearRemoteTaskStageSteps(scope: string, taskId: string): void {

@@ -159,6 +159,7 @@ import { onConversationReply, onConversationTaskStage } from './reply-wake';
 import {
   applyStageOverlaysToMessages,
   applyTaskStageToMessages,
+  isTerminalTaskStatus,
   nextSlowHintDelayMs,
   parseHubTimestampMs,
   recordStageOverlay,
@@ -3358,6 +3359,25 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     });
   }, [latestWaitingMsg, latestWaitingState, localChatScope, remoteStepsVer, processNowMs]);
 
+  // #6006 P2 轮询兜底：当 SSE 不可用但轮询任务行携带最新 stage/detail 时，幂等单调补录远程步骤。
+  useEffect(() => {
+    const taskId = latestWaitingMsg?.task_id;
+    if (!taskId) return;
+    if (!latestWaitingMsg.stage && !latestWaitingMsg.detail) return;
+    if (recordRemoteTaskStageStep(localChatScope, taskId, latestWaitingMsg)) {
+      setRemoteStepsVer(v => v + 1);
+    }
+  }, [
+    localChatScope,
+    latestWaitingMsg?.task_id,
+    latestWaitingMsg?.stage,
+    latestWaitingMsg?.detail,
+    latestWaitingMsg?.step_count,
+    latestWaitingMsg?.stage_updated_at,
+    latestWaitingMsg?.runtime_submitted_at,
+    latestWaitingMsg?.consumed_at,
+  ]);
+
   useEffect(() => {
     if (activeRemoteProcess) {
       remoteProcessRef.current = activeRemoteProcess;
@@ -3368,9 +3388,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     const savedByLocal = new Set<string>();
     const checkFinish = (turn: ChatProcessTurn | null, clear: () => void, isLocal: boolean) => {
       if (!turn || !turn.taskId) return;
-      const replied = messages.find(m => m.task_id === turn.taskId && Boolean(m.result ?? m.reply));
-      if (!replied) return;
-      if (isLocal || !savedByLocal.has(turn.taskId)) {
+      const settled = messages.find(
+        m => m.task_id === turn.taskId && (Boolean(m.result ?? m.reply) || isTerminalTaskStatus(m.status)),
+      );
+      if (!settled) return;
+      const hasReply = Boolean(settled.result ?? settled.reply);
+      if (hasReply && (isLocal || !savedByLocal.has(turn.taskId))) {
         const doneTurn = finalizeProcessTurn(turn, 'completed', Date.now());
         saveProcessTurnHistory(localChatScope, alias, doneTurn);
         if (isLocal) savedByLocal.add(turn.taskId);
@@ -3386,6 +3409,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     checkFinish(remoteProcessRef.current, () => {
       remoteProcessRef.current = null;
     }, false);
+    // #6006 P2：failed / timeout / expired / cancelled 等终态到达时一并清理残留远程步骤缓存
+    for (const m of messages) {
+      if (m.task_id && (Boolean(m.result ?? m.reply) || isTerminalTaskStatus(m.status))) {
+        clearRemoteTaskStageSteps(localChatScope, m.task_id);
+      }
+    }
   }, [messages, localChatScope, alias]);
 
   // 仅当有活跃过程运行中时每秒刷新耗时秒数（空闲态零定时器）
