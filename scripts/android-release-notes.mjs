@@ -84,7 +84,7 @@ export function stripDesktopPackagingHeader(body) {
 }
 
 /** 开头段（桌面安装包清单）的两种写法：2026-11-12 之前 / 之后。 */
-const DESKTOP_PACKAGING_PREFIX = /^(macOS \(Apple Silicon\) and Windows \(x64\) installers\b|Signed and notarized update for macOS\b)/i;
+const DESKTOP_PACKAGING_PREFIX = /^(ANet 桌面版有 macOS|macOS \(Apple Silicon\) and Windows \(x64\) installers\b|Signed and notarized update for macOS\b)/i;
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const [file, version, option] = process.argv.slice(2);

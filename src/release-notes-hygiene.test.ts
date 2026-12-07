@@ -56,11 +56,13 @@ const internalInstructions: Array<[string, RegExp]> = [
 ];
 
 const userFacingContent: Array<[string, RegExp]> = [
-  ['names the update as signed', /\bsigned\b/i],
+  // 用户不需要知道「这一版有没有签名」——那是我们自己的发布纪律,写进说明只会让更新弹窗
+  // 变成一段免责声明(0.2.661 就出现过 "Signing status is version-specific ... not
+  // against this paragraph")。平台覆盖仍然要说,因为用户要靠它判断自己该不该装。
   ['names macOS', /\bmacOS\b/],
   ['names Windows', /\bWindows\b/],
   ['names Ubuntu', /\bUbuntu\b/],
-  ['describes an update', /\bupdates?\b/i],
+  ['describes an update', /\bupdates?\b|更新/i],
 ];
 
 const checks: Array<[string, boolean]> = [
