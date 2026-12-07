@@ -268,7 +268,7 @@ async function run({ phone }) {
     // The running version carries a 当前版本 badge between version and date.
     // Neighbors may be unpublished and have no date; compare dated cards instead.
     const gap = (h) => h.date.x - h.ver.x - h.ver.w;
-    let dated = heads.slice(1).filter(h => h.date);
+    let dated = heads.slice(1).filter(h => h.date && Math.abs(cy(h.date) - cy(h.ver)) <= 1);
     if (dated.length < 2) {
       for (const v of NOTE_VERSIONS) {
         if (v === APP_VERSION || !KNOWN_DATES.has(v) || dated.some(h => h.v === v)) continue;
@@ -279,7 +279,7 @@ async function run({ phone }) {
         const ver = await box(page, tid(`changelog-version-${v}`));
         const dateText = await paintedText(page, tid(`changelog-date-${v}`));
         const date = painted(dateText) ? await box(page, tid(`changelog-date-${v}`)) : null;
-        if (ver && date) dated.push({ v, ver, date });
+        if (ver && date && Math.abs(cy(date) - cy(ver)) <= 1) dated.push({ v, ver, date });
         if (dated.length === 2) break;
       }
     }
