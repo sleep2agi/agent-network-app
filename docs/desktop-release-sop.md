@@ -494,6 +494,38 @@ updated. The only remedies are to point `latest.json` back at the previous
 version (which stops further upgrades but does not downgrade anyone) or to ship
 a higher version. This is why the audit in section 5 is the real gate.
 
+### Rolling back a published release: what the pointer can and cannot do
+
+**A pointer rollback is not a downgrade.** Moving `latest.json` (and the mirror's
+`desktop/latest/`) back to the previous version only stops users who have *not*
+updated yet from getting the bad build. Anyone who already installed it stays on
+it: the Tauri updater does not downgrade, and the installers refuse a lower
+version over a higher one. There are exactly two ways to get those users back:
+
+1. **Manually install the older package** — the release history keeps every
+   version's assets, so hand the user `ANet_<ver>_aarch64.dmg` /
+   `ANet_<ver>_x64-setup.exe` (Windows requires uninstalling the newer build
+   first; the per-user NSIS installer will not overwrite a higher version), or
+2. **Ship a higher version** with the fix — the only remedy that reaches
+   everyone without asking them to act.
+
+**Who may move the pointers, and the one step before doing it:** the client
+release owner (`通信客户端欧`) or the client implementer (`通信欧`). Tell
+`ANet负责人` first — a pointer rollback is visible to every user who checks for
+updates, and it interacts with the mirror cron:
+
+```bash
+# 1) stop the cron from undoing the rollback within 30 minutes
+gh workflow disable modelscope-mirror.yml --repo sleep2agi/agent-network-app
+# 2) point the dynamic endpoint back (agent-network repo, docs-site fallback.json)
+#    and commit the previous release's desktop/latest/ files to the ModelScope dataset
+# 3) verify what users actually get, then re-enable once a higher version ships
+gh workflow enable modelscope-mirror.yml --repo sleep2agi/agent-network-app
+```
+
+Record the rollback reason and the target version in the release notes of the
+replacement build, so the next person does not re-ship the same regression.
+
 Never, under any circumstance:
 
 - overwrite or replace an asset of a published release, including re-uploading
