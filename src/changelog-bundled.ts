@@ -5,6 +5,11 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.668:",
+  "- 新增：Agent 卡片上可以看到 agy 的「周额度」和「5 小时额度」，快用完时提前知道（#1895）。",
+  "- 改进：本机文件直传的共享密钥校验与编辑器备份规则更严格（#1892）。",
+  "- 补记：本机直传自 0.2.666 起已随桌面端提供，需要本机节点升级到下一版才真正生效。",
+  "",
   "What's new in 0.2.667:",
   "- 新增：和本机节点之间直接收发文件（需要本机节点升级到下一版，升级前照常走云端）。",
   "- 安全：为了安全，可执行文件和脚本（.exe / .bat / .ps1 / .sh / .command / .lnk / .jar 等）只能在文件夹中查看，不能直接打开。",
@@ -2690,6 +2695,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.667": "2026-12-08T14:13:35Z",
   "0.2.665": "2026-12-08T10:22:10Z",
   "0.2.664": "2026-12-08T05:53:23Z",
   "0.2.663": "2026-12-08T03:57:32Z",
