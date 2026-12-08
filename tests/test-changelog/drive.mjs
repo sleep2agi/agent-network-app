@@ -147,6 +147,8 @@ const tid = (id) => `[data-testid="${id}"]`;
 const r1 = (n) => Math.round(n * 10) / 10;
 const box = async (page, sel) => { const b = await page.locator(sel).first().boundingBox(); return b && { x: r1(b.x), y: r1(b.y), w: r1(b.width), h: r1(b.height) }; };
 const cy = (b) => b.y + b.h / 2;
+// boundingBox() 会等元素出现;badge 只在当前版本/可回滚时存在,缺了会等满 30s 再抛 TimeoutError。
+const boxMaybe = async (page, sel) => (await page.locator(sel).count()) ? box(page, sel) : null;
 
 const open = async ({ phone, offline, body = BODY }) => {
   const ctx = await browser.newContext(phone
@@ -245,7 +247,7 @@ async function run({ phone }) {
     const check = phone ? null : await box(page, tid(`changelog-check-${v}`));
     // 当前版本 / 可回滚 会插一个 badge 在版本与日期之间,所以间距要从 badge 右边缘量,
     // 否则「有 badge 的卡 72px、没 badge 的卡 8px」会被当成不一致(0.2.662 补日期时就撞上)。
-    const badge = phone ? null : await box(page, tid(`changelog-badge-${v}`));
+    const badge = phone ? null : await boxMaybe(page, tid(`changelog-badge-${v}`));
     heads.push({ v, card, ver, date, copy, check, badge });
     console.log(`| ${v} | ${check ? `${check.x},${check.y} ${check.w}×${check.h}` : '—'} | ${ver.x},${ver.y} ${ver.w}×${ver.h} | ${date ? `${date.x},${date.y} ${date.w}×${date.h}` : 'unknown'} | ${copy.x},${copy.y} ${copy.w}×${copy.h} | ${card.x} |`);
   }
@@ -282,7 +284,7 @@ async function run({ phone }) {
         const ver = await box(page, tid(`changelog-version-${v}`));
         const dateText = await paintedText(page, tid(`changelog-date-${v}`));
         const date = painted(dateText) ? await box(page, tid(`changelog-date-${v}`)) : null;
-        const badge = await box(page, tid(`changelog-badge-${v}`));
+        const badge = await boxMaybe(page, tid(`changelog-badge-${v}`));
         if (ver && date && Math.abs(cy(date) - cy(ver)) <= 1) dated.push({ v, ver, date, badge });
         if (dated.length === 2) break;
       }
