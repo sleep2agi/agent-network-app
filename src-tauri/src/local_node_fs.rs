@@ -319,8 +319,73 @@ const SECRET_DIRS: &[&str] = &[
 ];
 /// 仅列出但不允许进入的目录（不算凭据）。
 const SKIPPED_DIRS: &[&str] = &["node_modules"];
-/// 与 `agent-node/src/runtime/node-files.ts` 1:1 对齐的精确凭据文件名清单。
-const SECRET_EXACT: &[&str] = &["auth.json", ".npmrc", ".netrc", ".git-credentials"];
+/// 与 `agent-node/src/runtime/node-files.ts` 1:1 对齐的精确凭据基名清单（大小写不敏感）。
+const SECRET_EXACT: &[&str] = &[
+    "auth.json",
+    "token.json",
+    "tokens.json",
+    ".token",
+    "credentials",
+    ".npmrc",
+    ".netrc",
+    ".pypirc",
+    ".pgpass",
+    ".git-credentials",
+    "passwd",
+];
+/// 安全环境变量模板白名单（大小写不敏感），与 `agent-node/src/runtime/node-files.ts` 1:1 对齐。
+const SAFE_ENV_TEMPLATES: &[&str] = &[
+    ".env.example",
+    ".env.sample",
+    ".env.template",
+    ".envrc.example",
+    ".envrc.sample",
+    ".envrc.template",
+];
+/// 仅在无扩展名或最终扩展名属于凭据/数据/配置/备份集合时启用词段完整匹配（明确排除 `.ts`/`.tsx`/`.js`/`.jsx`/`.mjs`/`.cjs`/`.rs`/`.py`/`.go`/`.md` 等源码与文档）。
+const CREDENTIAL_DATA_EXTS: &[&str] = &[
+    ".env",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".ini",
+    ".cfg",
+    ".conf",
+    ".properties",
+    ".txt",
+    ".csv",
+    ".tsv",
+    ".xml",
+    ".bak",
+    ".old",
+    ".backup",
+    ".orig",
+    ".save",
+    ".swp",
+    ".swo",
+];
+/// 剥离后可重新判定的常见备份扩展名（覆盖 `auth.json.backup` / `server.pem.orig` / `.npmrc.bak` 等）。
+const BACKUP_STRIP_EXTS: &[&str] = &[".bak", ".old", ".backup", ".orig", ".save"];
+/// 凭据/数据/无扩展名文件的完整词段凭据关键字（按非字母数字拆分，同时识别相邻 `api`+`key(s)` 与 `private|priv`+`key(s)`，绝不做宽泛子串匹配）。
+const CREDENTIAL_WORD_TOKENS: &[&str] = &[
+    "secret",
+    "secrets",
+    "credential",
+    "credentials",
+    "token",
+    "tokens",
+    "password",
+    "passwords",
+    "passwd",
+    "passwds",
+    "apikey",
+    "apikeys",
+    "privatekey",
+    "privatekeys",
+    "privkey",
+    "privkeys",
+];
 /// 节点目录（`.anet/` 下）里与 config.json 并列的私有文件：节点 token、节点密钥、vault 授权、
 /// 本机 IPC token（#5995）。按前缀匹配，备份/临时副本同样隐藏。与 agent-node node-files.ts 一致。
 const ANET_PRIVATE_FILES: [&str; 4] = ["config.json", "secrets.env", "vault-grants.json", "local-ipc.json"];
@@ -343,10 +408,177 @@ fn rel_posix_from_root(canonical_root: &Path, canonical_target: &Path) -> String
     }
 }
 
-/// 1:1 对齐 `agent-node/src/runtime/node-files.ts#secretReasonFor`，并保留原 Rust 侧更严规则（绝不比 Hub 路径宽松）。
+fn is_hex_str(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// 剥离 `.anet/local-attachments/` 暂存文件名的 `<uuid>_<orig>` 前缀（兼容 32 位无横线与 36 位带横线 UUID）。
+fn strip_staged_uuid_prefix(base: &str) -> Option<&str> {
+    if let Some(rest) = base.get(33..) {
+        if base.as_bytes().get(32) == Some(&b'_') && is_hex_str(&base[..32]) && !rest.is_empty() {
+            return Some(rest);
+        }
+    }
+    if let Some(rest) = base.get(37..) {
+        if base.as_bytes().get(36) == Some(&b'_') && !rest.is_empty() {
+            let prefix = &base[..36];
+            let bytes = prefix.as_bytes();
+            if bytes[8] == b'-'
+                && bytes[13] == b'-'
+                && bytes[18] == b'-'
+                && bytes[23] == b'-'
+                && is_hex_str(&prefix[0..8])
+                && is_hex_str(&prefix[9..13])
+                && is_hex_str(&prefix[14..18])
+                && is_hex_str(&prefix[19..23])
+                && is_hex_str(&prefix[24..36])
+            {
+                return Some(rest);
+            }
+        }
+    }
+    None
+}
+
+fn is_inside_local_attachments(root_segs: &[String], parent_segs: &[String]) -> bool {
+    let mut all = root_segs.iter().chain(parent_segs.iter());
+    while let Some(seg) = all.next() {
+        if seg == ".anet" {
+            if let Some(next) = all.next() {
+                if next == LOCAL_ATTACHMENTS_DIR {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn split_stem_and_ext(base: &str) -> (&str, Option<&str>) {
+    match base.rfind('.') {
+        Some(dot) if dot > 0 && dot + 1 < base.len() => (&base[..dot], Some(&base[dot..])),
+        _ => (base, None),
+    }
+}
+
+fn matches_credential_data_file(base: &str) -> bool {
+    let (stem, ext) = split_stem_and_ext(base);
+    if let Some(e) = ext {
+        if !CREDENTIAL_DATA_EXTS.contains(&e) {
+            return false;
+        }
+    }
+    let words: Vec<&str> = stem
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    for (idx, word) in words.iter().enumerate() {
+        if CREDENTIAL_WORD_TOKENS.contains(word) {
+            return true;
+        }
+        let next = words.get(idx + 1).copied();
+        if *word == "api" && matches!(next, Some("key" | "keys")) {
+            return true;
+        }
+        if matches!(*word, "private" | "priv") && matches!(next, Some("key" | "keys")) {
+            return true;
+        }
+    }
+    false
+}
+
+fn matches_secret_basename_core(base: &str, parent_has_anet: bool) -> bool {
+    if SAFE_ENV_TEMPLATES.contains(&base) {
+        return false;
+    }
+    if base == ".env"
+        || base.starts_with(".env.")
+        || base == ".envrc"
+        || base.starts_with(".envrc.")
+        || base.ends_with(".env")
+    {
+        return true;
+    }
+    if SECRET_EXACT.contains(&base) {
+        return true;
+    }
+    if base.ends_with(".secret") || base.ends_with(".secrets") || base.ends_with(".token") {
+        return true;
+    }
+    if base.ends_with(".npmrc") || base.ends_with(".netrc") {
+        return true;
+    }
+    if base.starts_with("id_") {
+        return true;
+    }
+    if base.ends_with(".pem")
+        || base.ends_with(".key")
+        || base.ends_with(".p12")
+        || base.ends_with(".pfx")
+        || base.ends_with(".jks")
+        || base.ends_with(".keystore")
+    {
+        return true;
+    }
+    if parent_has_anet && ANET_PRIVATE_FILES.iter().any(|name| base.starts_with(name)) {
+        return true;
+    }
+    matches_credential_data_file(base)
+}
+
+/// 剥离常见编辑器自动保存/备份/交换文件包装（如 `#.env#`、`.#.env`、`.env~`、`..env.swp`、`auth.json.backup`），返回待复判的候选基名。
+fn unwrap_editor_backup_basenames(base: &str) -> Vec<&str> {
+    let mut candidates: Vec<&str> = Vec::new();
+    let mut cur = base;
+    if cur.len() > 2 && cur.starts_with('#') && cur.ends_with('#') {
+        cur = &cur[1..cur.len() - 1];
+        candidates.push(cur);
+    }
+    if cur.len() > 2 && cur.starts_with(".#") {
+        cur = &cur[2..];
+        candidates.push(cur);
+    }
+    if cur.len() > 1 && cur.ends_with('~') {
+        cur = cur.trim_end_matches('~');
+        if !cur.is_empty() {
+            candidates.push(cur);
+        }
+    }
+    if let Some(without_swap) = cur.strip_suffix(".swp").or_else(|| cur.strip_suffix(".swo")) {
+        if !without_swap.is_empty() {
+            candidates.push(without_swap);
+            if let Some(no_dot) = without_swap.strip_prefix('.') {
+                if !no_dot.is_empty() {
+                    candidates.push(no_dot);
+                }
+            }
+            cur = without_swap;
+        }
+    }
+    for ext in BACKUP_STRIP_EXTS {
+        if let Some(stripped) = cur.strip_suffix(ext) {
+            if !stripped.is_empty() {
+                candidates.push(stripped);
+                break;
+            }
+        }
+    }
+    candidates
+}
+
+fn matches_secret_basename(base: &str, parent_has_anet: bool) -> bool {
+    if matches_secret_basename_core(base, parent_has_anet) {
+        return true;
+    }
+    unwrap_editor_backup_basenames(base)
+        .into_iter()
+        .any(|cand| matches_secret_basename_core(cand, parent_has_anet))
+}
+
+/// 1:1 对齐 `agent-node/src/runtime/node-files.ts#secretReasonFor`（精确基名/模式匹配，绝不误杀正常源码文件）：
 /// - `root_abs` 仅作为祖先目录段参与判定（如工作目录位于 `.claude/`、`.ssh/` 下时内部一切均标 `secret`；位于 `.anet/` 下时 `config.json*` / `secrets.env*` / `vault-grants.json*` / `local-ipc.json*` 标 `secret`）；
 /// - `rel_posix` 任一段（含末段）命中 `SECRET_DIRS` → `Some("secret")`；
-/// - 末段按文件名规则（大小写不敏感）命中凭据模式 → `Some("secret")`。
+/// - 末段按明确文件名/模式（大小写不敏感）匹配凭据规则；位于 `.anet/local-attachments/` 下时同步剥离 `<uuid>_` 前缀再复检。
 pub(crate) fn secret_reason_for(rel_posix: &str, root_abs: &str) -> Option<&'static str> {
     let root_segs = split_segs_lower(root_abs);
     let lower = split_segs_lower(rel_posix);
@@ -359,46 +591,19 @@ pub(crate) fn secret_reason_for(rel_posix: &str, root_abs: &str) -> Option<&'sta
     if lower.iter().any(|s| SECRET_DIRS.contains(&s.as_str())) {
         return Some("secret");
     }
+    let parent_segs = &lower[..lower.len().saturating_sub(1)];
+    let parent_has_anet = root_segs.iter().any(|s| s == ".anet")
+        || parent_segs.iter().any(|s| s == ".anet");
     let base = lower.last().map(|s| s.as_str()).unwrap_or("");
-    if base.starts_with(".env") || base.ends_with(".env") {
+    if matches_secret_basename(base, parent_has_anet) {
         return Some("secret");
     }
-    if SECRET_EXACT.contains(&base) || base == ".pypirc" {
-        return Some("secret");
-    }
-    if base.ends_with(".npmrc") || base.ends_with(".netrc") {
-        return Some("secret");
-    }
-    if base.starts_with("id_") {
-        return Some("secret");
-    }
-    if base.starts_with("credentials") {
-        return Some("secret");
-    }
-    if base.ends_with(".pem")
-        || base.ends_with(".key")
-        || base.ends_with(".p12")
-        || base.ends_with(".pfx")
-        || base.ends_with(".jks")
-        || base.ends_with(".keystore")
-    {
-        return Some("secret");
-    }
-    if ANET_PRIVATE_FILES.iter().any(|name| base.starts_with(name)) {
-        let parent_has_anet = root_segs.iter().any(|s| s == ".anet")
-            || lower[..lower.len().saturating_sub(1)]
-                .iter()
-                .any(|s| s == ".anet");
-        if parent_has_anet {
-            return Some("secret");
+    if is_inside_local_attachments(&root_segs, parent_segs) {
+        if let Some(orig) = strip_staged_uuid_prefix(base) {
+            if matches_secret_basename(orig, parent_has_anet) {
+                return Some("secret");
+            }
         }
-    }
-    if base.contains("secret")
-        || base.contains("token")
-        || base.contains("passwd")
-        || base.contains("password")
-    {
-        return Some("secret");
     }
     None
 }
@@ -3081,7 +3286,7 @@ mod tests {
         let raw = include_str!("../../src/node-files-secret-fixtures.json");
         let cases: Vec<SecretFixtureCase> =
             serde_json::from_str(raw).expect("valid node-files-secret-fixtures.json");
-        assert!(cases.len() >= 40, "expected >= 40 shared fixture cases");
+        assert_eq!(cases.len(), 134, "expected 134 shared fixture cases aligned with #4096");
         for c in &cases {
             assert_eq!(
                 secret_reason_for(&c.rel_posix, &c.root_abs),
@@ -3100,19 +3305,67 @@ mod tests {
                 c.rel_posix
             );
         }
-        // 保留 Rust 侧更严规则（只允许比 Hub 路径更严、绝不允许比 Hub 路径宽松）
-        for stricter in [
-            "api_token.txt",
-            "db_password.yaml",
+        // 精确凭据规则正例（含数据/文本扩展名词段完整匹配与 .anet/local-attachments/<date>/<uuid>_<orig> 剥离前缀复检）
+        for blocked in [
+            ".env",
             "secrets.env",
+            "secrets.yaml",
+            "app.secret",
+            "prod.secrets",
+            "token.json",
+            "tokens.json",
+            "api_token.json",
+            "token.txt",
+            "db_password.txt",
+            "user_passwd.csv",
+            "service-api-key.yaml",
+            "apikey.toml",
+            ".token",
+            "api.token",
             ".pypirc",
+            ".pgpass",
+            "passwd",
+            "credentials",
+            "credentials.json",
+            "id_ed25519",
             "certs/store.jks",
             "certs/app.keystore",
+            ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_token.json",
+            ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_api_token.json",
+            ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_db_password.txt",
+            ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_user_passwd.csv",
+            ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_secrets.yaml",
+            ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_.env",
         ] {
             assert_eq!(
-                secret_reason_for(stricter, "/work/proj"),
+                secret_reason_for(blocked, "/work/proj"),
                 Some("secret"),
-                "expected stricter Rust secret rule to block {stricter}"
+                "expected exact secret rule to block {blocked}"
+            );
+        }
+        // 反例：绝不误杀正常源码、测试与安全模板文件（含 .anet/local-attachments/ 暂存路径）
+        for allowed in [
+            "tokenizer.json",
+            "src/TokenService.ts",
+            "src/password-reset.tsx",
+            "src/credentials.test.ts",
+            "src/secrets.test.ts",
+            "docs/secret-guide.md",
+            "src/my-tokens-demo.ts",
+            ".env.example",
+            ".env.sample",
+            ".env.template",
+            ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_tokenizer.json",
+            ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_TokenService.ts",
+            ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_password-reset.tsx",
+            ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_credentials.test.ts",
+            ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_secrets.test.ts",
+            ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_.env.example",
+        ] {
+            assert_eq!(
+                secret_reason_for(allowed, "/work/proj"),
+                None,
+                "expected normal source/template file to be allowed: {allowed}"
             );
         }
     }

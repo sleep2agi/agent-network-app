@@ -50,6 +50,211 @@ export const FILES_MIN_HUB = '0.9.0-preview.59';
 
 export const SECRET_FILE_MESSAGE = '凭据文件，不显示内容';
 
+/** 与 `agent-node/src/runtime/node-files.ts` 及 Rust `local_node_fs.rs` 1:1 对齐的敏感目录清单（大小写不敏感）。 */
+export const SECRET_DIRS = new Set([
+  '.git',
+  'codex-home',
+  '.codex',
+  '.grok',
+  '.claude',
+  '.ssh',
+  '.gnupg',
+  '.aws',
+]);
+export const SKIPPED_DIRS = new Set(['node_modules']);
+/** 精确凭据基名清单（移除宽泛子串匹配，避免误杀 tokenizer.json / TokenService.ts / password-reset.tsx）。 */
+export const SECRET_EXACT = new Set([
+  'auth.json',
+  'token.json',
+  'tokens.json',
+  '.token',
+  'credentials',
+  '.npmrc',
+  '.netrc',
+  '.pypirc',
+  '.pgpass',
+  '.git-credentials',
+  'passwd',
+]);
+export const SAFE_ENV_TEMPLATES = new Set([
+  '.env.example',
+  '.env.sample',
+  '.env.template',
+  '.envrc.example',
+  '.envrc.sample',
+  '.envrc.template',
+]);
+/** 凭据/数据/配置/备份扩展名（明确排除 .ts/.tsx/.js/.jsx/.mjs/.cjs/.rs/.py/.go/.md 等源码与文档扩展名），与 #4096 1:1 对齐。 */
+export const CREDENTIAL_DATA_EXTS = new Set([
+  '.env',
+  '.json',
+  '.yaml',
+  '.yml',
+  '.toml',
+  '.ini',
+  '.cfg',
+  '.conf',
+  '.properties',
+  '.txt',
+  '.csv',
+  '.tsv',
+  '.xml',
+  '.bak',
+  '.old',
+  '.backup',
+  '.orig',
+  '.save',
+  '.swp',
+  '.swo',
+]);
+export const SECRET_DATA_EXTS = CREDENTIAL_DATA_EXTS;
+/** 剥离后可重新判定的常见备份扩展名（覆盖 auth.json.backup / server.pem.orig / .npmrc.bak 等）。 */
+export const BACKUP_STRIP_EXTS = ['.bak', '.old', '.backup', '.orig', '.save'] as const;
+/** 凭据/数据文件或无扩展名文件的完整词段关键词（同时识别相邻 `api`+`key(s)` 与 `private|priv`+`key(s)`）。 */
+export const CREDENTIAL_WORD_TOKENS = new Set([
+  'secret',
+  'secrets',
+  'credential',
+  'credentials',
+  'token',
+  'tokens',
+  'password',
+  'passwords',
+  'passwd',
+  'passwds',
+  'apikey',
+  'apikeys',
+  'privatekey',
+  'privatekeys',
+  'privkey',
+  'privkeys',
+]);
+export const SECRET_WORD_SEGMENTS = CREDENTIAL_WORD_TOKENS;
+export const ANET_PRIVATE_FILES = ['config.json', 'secrets.env', 'vault-grants.json', 'local-ipc.json'] as const;
+
+const STAGED_UUID_PREFIX_RE = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})_(.+)$/i;
+
+function splitSegsLower(p: string): string[] {
+  return p.split(/[\\/]/).filter(s => s !== '' && s !== '.').map(s => s.toLowerCase());
+}
+
+function isInsideLocalAttachments(rootSegs: readonly string[], parentSegs: readonly string[]): boolean {
+  const all = [...rootSegs, ...parentSegs];
+  for (let i = 0; i + 1 < all.length; i++) {
+    if (all[i] === '.anet' && all[i + 1] === 'local-attachments') return true;
+  }
+  return false;
+}
+
+function splitStemAndExt(base: string): { stem: string; ext: string | null } {
+  const dot = base.lastIndexOf('.');
+  if (dot > 0 && dot + 1 < base.length) {
+    return { stem: base.slice(0, dot), ext: base.slice(dot) };
+  }
+  return { stem: base, ext: null };
+}
+
+function matchesCredentialDataFile(base: string): boolean {
+  const { stem, ext } = splitStemAndExt(base);
+  if (ext !== null && !CREDENTIAL_DATA_EXTS.has(ext)) return false;
+  const words = stem.split(/[^a-z0-9]+/).filter(Boolean);
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!;
+    if (CREDENTIAL_WORD_TOKENS.has(w)) return true;
+    const next = words[i + 1];
+    if (w === 'api' && (next === 'key' || next === 'keys')) return true;
+    if ((w === 'private' || w === 'priv') && (next === 'key' || next === 'keys')) return true;
+  }
+  return false;
+}
+
+function matchesSecretBasenameCore(base: string, parentHasAnet: boolean): boolean {
+  if (SAFE_ENV_TEMPLATES.has(base)) return false;
+  if (
+    base === '.env'
+    || base.startsWith('.env.')
+    || base === '.envrc'
+    || base.startsWith('.envrc.')
+    || base.endsWith('.env')
+  ) return true;
+  if (SECRET_EXACT.has(base)) return true;
+  if (base.endsWith('.secret') || base.endsWith('.secrets') || base.endsWith('.token')) return true;
+  if (base.endsWith('.npmrc') || base.endsWith('.netrc')) return true;
+  if (base.startsWith('id_')) return true;
+  if (/\.(pem|key|p12|pfx|jks|keystore)$/.test(base)) return true;
+  if (parentHasAnet && ANET_PRIVATE_FILES.some(n => base.startsWith(n))) return true;
+  return matchesCredentialDataFile(base);
+}
+
+/** 剥离常见编辑器自动保存/备份/交换文件包装（如 `#.env#`、`.#.env`、`.env~`、`..env.swp`、`auth.json.backup`），返回待复判的候选基名。 */
+export function unwrapEditorBackupBasenames(base: string): string[] {
+  const candidates: string[] = [];
+  let cur = base;
+  if (cur.length > 2 && cur.startsWith('#') && cur.endsWith('#')) {
+    cur = cur.slice(1, -1);
+    candidates.push(cur);
+  }
+  if (cur.length > 2 && cur.startsWith('.#')) {
+    cur = cur.slice(2);
+    candidates.push(cur);
+  }
+  if (cur.length > 1 && cur.endsWith('~')) {
+    cur = cur.replace(/~+$/, '');
+    if (cur.length > 0) candidates.push(cur);
+  }
+  if (cur.endsWith('.swp') || cur.endsWith('.swo')) {
+    const withoutSwap = cur.slice(0, -4);
+    if (withoutSwap.length > 0) {
+      candidates.push(withoutSwap);
+      if (withoutSwap.startsWith('.') && withoutSwap.length > 1) {
+        candidates.push(withoutSwap.slice(1));
+      }
+      cur = withoutSwap;
+    }
+  }
+  for (const ext of BACKUP_STRIP_EXTS) {
+    if (cur.endsWith(ext) && cur.length > ext.length) {
+      const stripped = cur.slice(0, -ext.length);
+      candidates.push(stripped);
+      cur = stripped;
+      break;
+    }
+  }
+  return candidates;
+}
+
+function matchesSecretBasename(base: string, parentHasAnet: boolean): boolean {
+  if (matchesSecretBasenameCore(base, parentHasAnet)) return true;
+  for (const cand of unwrapEditorBackupBasenames(base)) {
+    if (matchesSecretBasenameCore(cand, parentHasAnet)) return true;
+  }
+  return false;
+}
+
+/** 1:1 对齐 Rust `local_node_fs.rs#secret_reason_for` 与 `agent-node/src/runtime/node-files.ts#secretReasonFor`。 */
+export function secretReasonFor(relPosix: string, rootAbs = ''): 'secret' | null {
+  const rootSegs = splitSegsLower(rootAbs);
+  const lower = splitSegsLower(relPosix);
+  for (const s of rootSegs) if (SECRET_DIRS.has(s)) return 'secret';
+  if (lower.length === 0) return null;
+  for (const s of lower) if (SECRET_DIRS.has(s)) return 'secret';
+  const parentSegs = lower.slice(0, -1);
+  const parentHasAnet = rootSegs.includes('.anet') || parentSegs.includes('.anet');
+  const base = lower[lower.length - 1]!;
+  if (matchesSecretBasename(base, parentHasAnet)) return 'secret';
+  if (isInsideLocalAttachments(rootSegs, parentSegs)) {
+    const m = STAGED_UUID_PREFIX_RE.exec(base);
+    if (m?.[1] && matchesSecretBasename(m[1], parentHasAnet)) return 'secret';
+  }
+  return null;
+}
+
+export function noDescendReasonFor(relPosix: string, rootAbs = ''): HiddenReason | null {
+  if (secretReasonFor(relPosix, rootAbs)) return 'secret';
+  for (const s of splitSegsLower(relPosix)) if (SKIPPED_DIRS.has(s)) return 'skipped';
+  return null;
+}
+
 /**
  * 发请求**之前**判断节点能不能答 —— 答不了就当场说清楚要升级什么,不转 60 秒圈(同 app#347)。
  * 没有「猜它会答」的兜底:这项能力和 files_capable 同一版上线,没上报就是答不了。
