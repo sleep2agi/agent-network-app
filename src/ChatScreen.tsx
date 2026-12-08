@@ -4910,7 +4910,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             }).catch(() => {});
             void fetchNodeStatus(cfg, alias).then(data => {
               const s = (data.sessions ?? []).find(x => x.alias === alias);
-              if (s) setControlSession(s);
+              if (s) setControlState(prev => (prev ? { ...prev, session: s } : prev));
             }).catch(() => {});
           }}
         />
