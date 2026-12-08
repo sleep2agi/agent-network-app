@@ -5,7 +5,7 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
-  "What's new in 0.2.666:",
+  "What's new in 0.2.667:",
   "- 新增：和本机节点之间直接收发文件（需要本机节点升级到下一版，升级前照常走云端）。",
   "- 安全：为了安全，可执行文件和脚本（.exe / .bat / .ps1 / .sh / .command / .lnk / .jar 等）只能在文件夹中查看，不能直接打开。",
   "- 改进：本机文件、图片可以「用系统应用打开」或在文件夹中定位；聊天里的文件卡片与右侧文件面板都支持。",
