@@ -1125,6 +1125,7 @@ pub fn run() {
             local_node_fs::read_local_node_binary,
             local_node_fs::open_local_node_file,
             local_node_fs::reveal_local_node_file,
+            local_node_fs::read_local_node_reply_attachments,
             local_ipc::local_ipc_command,
         ])
         .run(tauri::generate_context!())

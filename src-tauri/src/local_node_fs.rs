@@ -259,9 +259,11 @@ fn is_valid_skill_name(name: &str) -> bool {
 }
 
 pub(crate) fn normalize_rel_path(raw: &str) -> Option<String> {
+    if raw.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return None;
+    }
     let trimmed = raw.trim();
-    if raw.contains('\0')
-        || raw.contains('\\')
+    if raw.contains('\\')
         || trimmed.starts_with("//")
         || trimmed.starts_with('/')
         || trimmed.starts_with('~')
@@ -1401,15 +1403,87 @@ fn has_unix_executable_bit(_meta: &fs::Metadata) -> bool {
     false
 }
 
-#[cfg(unix)]
-fn has_multiple_hardlinks(meta: &fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    meta.is_file() && meta.nlink() > 1
+#[cfg(windows)]
+mod win_hardlink {
+    use std::ffi::c_void;
+    use std::fs::File;
+    use std::mem::MaybeUninit;
+    use std::os::windows::io::AsRawHandle;
+    use std::path::Path;
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct FileTime {
+        dw_low_date_time: u32,
+        dw_high_date_time: u32,
+    }
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct ByHandleFileInformation {
+        dw_file_attributes: u32,
+        ft_creation_time: FileTime,
+        ft_last_access_time: FileTime,
+        ft_last_write_time: FileTime,
+        dw_volume_serial_number: u32,
+        n_file_size_high: u32,
+        n_file_size_low: u32,
+        n_number_of_links: u32,
+        n_file_index_high: u32,
+        n_file_index_low: u32,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetFileInformationByHandle(
+            h_file: *mut c_void,
+            lp_file_information: *mut ByHandleFileInformation,
+        ) -> i32;
+    }
+
+    /// Fail-closed：查询成功返回 `Ok(nNumberOfLinks > 1)`；打开或 API 调用失败返回 `Err(())` 直接拒绝。
+    pub(crate) fn file_has_multiple_hardlinks(path: &Path) -> Result<bool, ()> {
+        let file = File::open(path).map_err(|_| ())?;
+        let mut info = MaybeUninit::<ByHandleFileInformation>::zeroed();
+        let ok = unsafe {
+            GetFileInformationByHandle(file.as_raw_handle() as *mut c_void, info.as_mut_ptr())
+        };
+        if ok == 0 {
+            return Err(());
+        }
+        let info = unsafe { info.assume_init() };
+        Ok(info.n_number_of_links > 1)
+    }
 }
 
-#[cfg(not(unix))]
-fn has_multiple_hardlinks(_meta: &fs::Metadata) -> bool {
-    false
+/// 跨平台硬链接校验：Unix 查 `meta.nlink() > 1`，Windows 调 `GetFileInformationByHandle` 查
+/// `nNumberOfLinks > 1`；查询失败或非支持平台一律 fail-closed 拒绝。
+fn check_not_hardlinked(path: &Path, meta: &fs::Metadata) -> Result<(), &'static str> {
+    if !meta.is_file() {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        let _ = path;
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() > 1 {
+            return Err("hardlink");
+        }
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        match win_hardlink::file_has_multiple_hardlinks(path) {
+            Ok(false) => Ok(()),
+            Ok(true) => Err("hardlink"),
+            Err(()) => Err("hardlink_check_failed"),
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        Err("hardlink_check_unsupported")
+    }
 }
 
 /// 拒绝 `\\server\...` 与 `//server/...`（含 `\\?\UNC\...`）网络共享 UNC 路径，防止触发远程 SMB 凭据泄露。
@@ -1424,7 +1498,9 @@ fn verify_staged_temp_file_safe(path: &Path) -> bool {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return false;
     };
-    !meta.file_type().is_symlink() && meta.is_file() && !has_multiple_hardlinks(&meta)
+    !meta.file_type().is_symlink()
+        && meta.is_file()
+        && check_not_hardlinked(path, &meta).is_ok()
 }
 
 /// 校验 `open_local_node_file` 目标：除常规沙箱/凭据/无软链检查外，一律拦截可执行与脚本类文件
@@ -1711,8 +1787,8 @@ fn resolve_authorized_local_file(
     if meta.file_type().is_symlink() {
         return Err(("forbidden", "已拦截符号链接文件".to_owned()));
     }
-    if has_multiple_hardlinks(&meta) {
-        return Err(("forbidden", "已拦截硬链接文件，不允许本机直读或打开".to_owned()));
+    if check_not_hardlinked(&target, &meta).is_err() {
+        return Err(("forbidden", "已拦截硬链接文件或无法确认链接数，不允许本机直读或打开".to_owned()));
     }
     if !allow_dir && !meta.is_file() {
         return Err(("forbidden", "目标不是可打开的普通文件".to_owned()));
@@ -2413,6 +2489,343 @@ pub async fn reveal_local_node_file(
     }
 }
 
+const LOCAL_REPLY_INDEX_FILENAME: &str = "reply-index.json";
+const MAX_LOCAL_REPLY_INDEX_BYTES: u64 = 512 * 1024;
+const MAX_LOCAL_REPLY_INDEX_TASKS: usize = 200;
+const MAX_LOCAL_REPLY_INDEX_ATTACHMENTS_PER_TASK: usize = 20;
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ReadLocalReplyIndexRequest {
+    pub node_id: String,
+    pub server_url: String,
+    pub token: String,
+    pub network_id: Option<String>,
+    #[serde(default)]
+    pub task_ids: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LocalReplyAttachmentEntry {
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<String>,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    pub local_rel_path: String,
+    pub local_node_id: String,
+    pub local_only: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ReadLocalReplyIndexResponse {
+    pub matched: bool,
+    pub ok: bool,
+    pub tasks: HashMap<String, Vec<LocalReplyAttachmentEntry>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+fn is_valid_hub_file_id(raw: &str) -> bool {
+    let s = raw.trim();
+    s.len() >= 8
+        && s.len() <= 64
+        && !s.starts_with("local_")
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+fn reply_index_err(matched: bool, msg: impl Into<String>) -> ReadLocalReplyIndexResponse {
+    ReadLocalReplyIndexResponse {
+        matched,
+        ok: false,
+        tasks: HashMap::new(),
+        error: Some(msg.into()),
+    }
+}
+
+fn read_local_node_reply_attachments_inner(
+    verified: &VerifiedNode,
+    expected_node_id: &str,
+    task_ids: Option<&[String]>,
+) -> ReadLocalReplyIndexResponse {
+    let Some(ref workdir) = verified.workdir else {
+        return ReadLocalReplyIndexResponse {
+            matched: false,
+            ok: false,
+            tasks: HashMap::new(),
+            error: None,
+        };
+    };
+    if is_unc_path(workdir) {
+        return reply_index_err(true, "已拦截 UNC 网络共享工作目录");
+    }
+    let expected_nid = expected_node_id.trim();
+    if expected_nid.is_empty() {
+        return reply_index_err(false, "节点标识无效");
+    }
+
+    // 逐段校验 `.anet` -> `local-attachments` -> `reply-index.json`：零软链、文件不存在静默返回空映射
+    let chain = [".anet", LOCAL_ATTACHMENTS_DIR, LOCAL_REPLY_INDEX_FILENAME];
+    let mut probe = workdir.to_path_buf();
+    let mut final_meta: Option<fs::Metadata> = None;
+    for (idx, seg) in chain.iter().enumerate() {
+        probe.push(seg);
+        match fs::symlink_metadata(&probe) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return reply_index_err(true, "本机回复附件索引路径存在符号链接，已拒绝读取");
+                }
+                if idx + 1 < chain.len() {
+                    if !meta.is_dir() {
+                        return reply_index_err(true, "本机附件索引父目录异常，已拒绝读取");
+                    }
+                } else {
+                    if !meta.is_file() {
+                        return reply_index_err(true, "本机回复附件索引不是普通文件，已拒绝读取");
+                    }
+                    final_meta = Some(meta);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return ReadLocalReplyIndexResponse {
+                    matched: true,
+                    ok: true,
+                    tasks: HashMap::new(),
+                    error: None,
+                };
+            }
+            Err(_) => {
+                return reply_index_err(true, "无法检查本机回复附件索引权限");
+            }
+        }
+    }
+
+    let Some(meta) = final_meta else {
+        return ReadLocalReplyIndexResponse {
+            matched: true,
+            ok: true,
+            tasks: HashMap::new(),
+            error: None,
+        };
+    };
+    if meta.len() > MAX_LOCAL_REPLY_INDEX_BYTES {
+        return reply_index_err(true, "本机回复附件索引超过 512 KiB 上限，已拒绝读取");
+    }
+    let Ok(canon) = fs::canonicalize(&probe) else {
+        return reply_index_err(true, "无法定位本机回复附件索引");
+    };
+    if !canon.starts_with(workdir) || is_unc_path(&canon) {
+        return reply_index_err(true, "本机回复附件索引超出节点工作目录安全边界");
+    }
+    if check_not_hardlinked(&canon, &meta).is_err() {
+        return reply_index_err(true, "本机回复附件索引存在硬链接或无法确认链接数，已拒绝读取");
+    }
+
+    let Ok(f) = File::open(&canon) else {
+        return reply_index_err(true, "无法打开本机回复附件索引");
+    };
+    let mut buf = Vec::new();
+    if f.take(MAX_LOCAL_REPLY_INDEX_BYTES + 1)
+        .read_to_end(&mut buf)
+        .is_err()
+    {
+        return reply_index_err(true, "读取本机回复附件索引失败");
+    }
+    if buf.len() as u64 > MAX_LOCAL_REPLY_INDEX_BYTES {
+        return reply_index_err(true, "本机回复附件索引超过 512 KiB 上限，已拒绝读取");
+    }
+
+    let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&buf) else {
+        return reply_index_err(true, "本机回复附件索引 JSON 格式无效");
+    };
+    if parsed.get("version").and_then(|v| v.as_u64()) != Some(1) {
+        return reply_index_err(true, "本机回复附件索引版本不受支持");
+    }
+    if parsed
+        .get("node_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        != Some(expected_nid)
+    {
+        return reply_index_err(true, "本机回复附件索引 node_id 与目标节点不匹配");
+    }
+
+    let filter: Option<HashSet<&str>> = task_ids.and_then(|ids| {
+        let s: HashSet<&str> = ids
+            .iter()
+            .map(|id| id.trim())
+            .filter(|id| !id.is_empty())
+            .collect();
+        if s.is_empty() {
+            None
+        } else {
+            Some(s)
+        }
+    });
+
+    let root_abs = path_to_posix(workdir);
+    let mut out: HashMap<String, Vec<LocalReplyAttachmentEntry>> = HashMap::new();
+    let Some(tasks_obj) = parsed.get("tasks").and_then(|v| v.as_object()) else {
+        return ReadLocalReplyIndexResponse {
+            matched: true,
+            ok: true,
+            tasks: out,
+            error: None,
+        };
+    };
+
+    for (raw_tid, task_val) in tasks_obj {
+        if out.len() >= MAX_LOCAL_REPLY_INDEX_TASKS {
+            break;
+        }
+        let tid = raw_tid.trim();
+        if tid.is_empty() {
+            continue;
+        }
+        if let Some(ref wanted) = filter {
+            if !wanted.contains(tid) {
+                continue;
+            }
+        }
+        let Some(atts_arr) = task_val.get("attachments").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        let mut valid_entries = Vec::new();
+        let mut seen_rel = HashSet::new();
+        for item in atts_arr
+            .iter()
+            .take(MAX_LOCAL_REPLY_INDEX_ATTACHMENTS_PER_TASK)
+        {
+            let Some(obj) = item.as_object() else {
+                continue;
+            };
+            let item_nid = obj
+                .get("local_node_id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            if item_nid != expected_nid {
+                continue;
+            }
+            let Some(raw_rel) = obj.get("local_rel_path").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let Some(norm_rel) = normalize_rel_path(raw_rel).filter(|p| !p.is_empty()) else {
+                continue;
+            };
+            if secret_reason_for(&norm_rel, &root_abs).is_some()
+                || no_descend_reason_for(&norm_rel, &root_abs).is_some()
+            {
+                continue;
+            }
+            if !seen_rel.insert(norm_rel.clone()) {
+                continue;
+            }
+            let file_id = obj
+                .get("file_id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| is_valid_hub_file_id(s))
+                .map(str::to_owned);
+            let fallback_name = norm_rel.rsplit('/').next().unwrap_or("attachment");
+            let name = obj
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.bytes().any(|b| b < 0x20 || b == 0x7f))
+                .unwrap_or(fallback_name)
+                .to_owned();
+            let mime = obj
+                .get("mime")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.len() <= 100 && !s.bytes().any(|b| b < 0x20 || b == 0x7f))
+                .map(str::to_owned);
+            let size = obj.get("size").and_then(|v| v.as_u64());
+            let local_only = obj
+                .get("local_only")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(file_id.is_none());
+            valid_entries.push(LocalReplyAttachmentEntry {
+                kind: "file".to_owned(),
+                file_id,
+                name,
+                mime,
+                size,
+                local_rel_path: norm_rel,
+                local_node_id: expected_nid.to_owned(),
+                local_only,
+            });
+        }
+        if !valid_entries.is_empty() {
+            out.insert(tid.to_owned(), valid_entries);
+        }
+    }
+
+    ReadLocalReplyIndexResponse {
+        matched: true,
+        ok: true,
+        tasks: out,
+        error: None,
+    }
+}
+
+/// #6012：受控直读本机节点 `<project_dir>/.anet/local-attachments/reply-index.json`（前端绝不传路径）。
+#[tauri::command]
+pub async fn read_local_node_reply_attachments(
+    req: ReadLocalReplyIndexRequest,
+) -> Result<ReadLocalReplyIndexResponse, String> {
+    if validate_node_id(&req.node_id).is_err()
+        || req.token.trim().is_empty()
+        || req.server_url.trim().is_empty()
+    {
+        return Ok(ReadLocalReplyIndexResponse {
+            matched: false,
+            ok: false,
+            tasks: HashMap::new(),
+            error: None,
+        });
+    }
+    let home = home_dir();
+    let Some(hub_config_path) = ensure_hub_authorized(
+        &req.server_url,
+        &req.token,
+        req.network_id.as_deref(),
+        &req.node_id,
+        home.as_deref(),
+    )
+    .await
+    else {
+        return Ok(ReadLocalReplyIndexResponse {
+            matched: false,
+            ok: false,
+            tasks: HashMap::new(),
+            error: None,
+        });
+    };
+    let Some(verified) =
+        resolve_local_node_by_id(&req.node_id, hub_config_path.as_deref(), home.as_deref())
+    else {
+        return Ok(ReadLocalReplyIndexResponse {
+            matched: false,
+            ok: false,
+            tasks: HashMap::new(),
+            error: None,
+        });
+    };
+    let node_id = req.node_id.clone();
+    let task_ids = req.task_ids.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        read_local_node_reply_attachments_inner(&verified, &node_id, task_ids.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3031,18 +3444,23 @@ mod tests {
 
     #[test]
     fn unc_paths_and_unix_hardlinks_are_rejected() {
-        // 1) //server 与 \\server（含 \\?\UNC\... 与带前导空白）一律拦截
+        // 1) //server 与 \\server（含 \\?\UNC\... 与带前导空白）以及 ASCII 控制字符 [\x00-\x1f\x7f] 一律拦截
         assert!(normalize_rel_path("//server/share/a.txt").is_none());
         assert!(normalize_rel_path("  //server/share/a.txt").is_none());
         assert!(normalize_rel_path(r"\\server\share\a.txt").is_none());
+        assert!(normalize_rel_path("docs/a\nb.txt").is_none());
+        assert!(normalize_rel_path("docs/a\rb.txt").is_none());
+        assert!(normalize_rel_path("docs/a\tb.txt").is_none());
+        assert!(normalize_rel_path("docs/a\x1fb.txt").is_none());
+        assert!(normalize_rel_path("docs/a\x7fb.txt").is_none());
         assert!(is_unc_path(Path::new("//server/share/a.txt")));
         assert!(is_unc_path(Path::new(r"\\server\share\a.txt")));
         assert!(is_unc_path(Path::new(r"\\?\UNC\server\share\a.txt")));
         assert!(!is_unc_path(Path::new(r"\\?\F:\anet_tmwork\README.md")));
         assert!(!is_unc_path(Path::new("/home/alice/project/README.md")));
 
-        // 2) Unix 平台对硬链接（nlink > 1）一律拦截 read / open / reveal / stage temp
-        #[cfg(unix)]
+        // 2) Unix 与 Windows 平台均拦截硬链接（nlink > 1）：read / open / reveal / stage temp
+        #[cfg(any(unix, windows))]
         {
             let (_tmp, verified) = setup_node_workspace_at("antigravity-acp", "project_hardlink_guard");
             let wd = verified.workdir.as_ref().unwrap().clone();
@@ -3060,6 +3478,143 @@ mod tests {
             let normal = wd.join("normal_single_link.txt");
             fs::write(&normal, "safe").unwrap();
             assert!(verify_staged_temp_file_safe(&normal));
+        }
+    }
+
+    #[test]
+    fn read_local_node_reply_attachments_validates_schema_node_id_secrets_and_links() {
+        let (_tmp, verified) = setup_node_workspace_at("antigravity-acp", "project_reply_index");
+        let wd = verified.workdir.as_ref().unwrap().clone();
+
+        // 1) 索引尚未建立时静默返回 ok=true、tasks 为空
+        let empty = read_local_node_reply_attachments_inner(&verified, "n_local_1", None);
+        assert!(empty.matched && empty.ok && empty.tasks.is_empty());
+
+        // 2) 合法索引 + 过滤非法条目（错 node_id、..、控制字符、.env 凭据）
+        let idx_dir = wd.join(".anet").join(LOCAL_ATTACHMENTS_DIR);
+        fs::create_dir_all(&idx_dir).unwrap();
+        let idx_path = idx_dir.join(LOCAL_REPLY_INDEX_FILENAME);
+        let payload = serde_json::json!({
+            "version": 1,
+            "node_id": "n_local_1",
+            "tasks": {
+                "t_1": {
+                    "updated_at": "2026-12-08T08:00:00Z",
+                    "attachments": [
+                        {
+                            "type": "file",
+                            "file_id": "f_real_hub_1234",
+                            "name": "report.pdf",
+                            "mime": "application/pdf",
+                            "size": 4096,
+                            "local_rel_path": "outputs/report.pdf",
+                            "local_node_id": "n_local_1",
+                            "local_only": false
+                        },
+                        {
+                            "type": "file",
+                            "name": "big.bin",
+                            "mime": "application/octet-stream",
+                            "size": 31457280,
+                            "local_rel_path": "outputs/big.bin",
+                            "local_node_id": "n_local_1",
+                            "local_only": true
+                        },
+                        {
+                            "type": "file",
+                            "name": "wrong_node.png",
+                            "local_rel_path": "outputs/wrong.png",
+                            "local_node_id": "n_other",
+                            "local_only": true
+                        },
+                        {
+                            "type": "file",
+                            "name": "escape.txt",
+                            "local_rel_path": "../secret.txt",
+                            "local_node_id": "n_local_1",
+                            "local_only": true
+                        },
+                        {
+                            "type": "file",
+                            "name": "ctrl.txt",
+                            "local_rel_path": "outputs/bad\nname.txt",
+                            "local_node_id": "n_local_1",
+                            "local_only": true
+                        },
+                        {
+                            "type": "file",
+                            "name": ".env",
+                            "local_rel_path": ".env",
+                            "local_node_id": "n_local_1",
+                            "local_only": true
+                        }
+                    ]
+                },
+                "t_2": {
+                    "updated_at": "2026-12-08T08:01:00Z",
+                    "attachments": [
+                        {
+                            "type": "file",
+                            "name": "chart.png",
+                            "mime": "image/png",
+                            "size": 1024,
+                            "local_rel_path": "outputs/chart.png",
+                            "local_node_id": "n_local_1",
+                            "local_only": true
+                        }
+                    ]
+                }
+            }
+        });
+        fs::write(&idx_path, serde_json::to_vec(&payload).unwrap()).unwrap();
+
+        let res_all = read_local_node_reply_attachments_inner(&verified, "n_local_1", None);
+        assert!(res_all.matched && res_all.ok);
+        assert_eq!(res_all.tasks.len(), 2);
+        let t1 = res_all.tasks.get("t_1").unwrap();
+        assert_eq!(t1.len(), 2);
+        assert_eq!(t1[0].file_id.as_deref(), Some("f_real_hub_1234"));
+        assert_eq!(t1[0].local_rel_path, "outputs/report.pdf");
+        assert_eq!(t1[1].file_id, None);
+        assert!(t1[1].local_only);
+
+        // 按 task_ids 过滤
+        let only_t2 = vec!["t_2".to_owned()];
+        let res_filtered = read_local_node_reply_attachments_inner(&verified, "n_local_1", Some(&only_t2));
+        assert!(res_filtered.matched && res_filtered.ok);
+        assert_eq!(res_filtered.tasks.len(), 1);
+        assert!(res_filtered.tasks.contains_key("t_2"));
+
+        // 顶层 node_id 不匹配 → 拒绝
+        let mismatch = read_local_node_reply_attachments_inner(&verified, "n_other", None);
+        assert!(mismatch.matched && !mismatch.ok && mismatch.tasks.is_empty());
+
+        // 超过 512 KiB → 拒绝
+        let huge = vec![b' '; (MAX_LOCAL_REPLY_INDEX_BYTES as usize) + 64];
+        fs::write(&idx_path, &huge).unwrap();
+        let res_huge = read_local_node_reply_attachments_inner(&verified, "n_local_1", None);
+        assert!(res_huge.matched && !res_huge.ok);
+
+        // 硬链接（Unix + Windows）→ 拒绝
+        #[cfg(any(unix, windows))]
+        {
+            let outside_idx = _tmp.path().join("outside_reply_index.json");
+            fs::write(&outside_idx, serde_json::to_vec(&payload).unwrap()).unwrap();
+            fs::remove_file(&idx_path).unwrap();
+            fs::hard_link(&outside_idx, &idx_path).unwrap();
+            let res_hl = read_local_node_reply_attachments_inner(&verified, "n_local_1", None);
+            assert!(res_hl.matched && !res_hl.ok && res_hl.tasks.is_empty());
+        }
+
+        // 软链（Unix）→ 拒绝
+        #[cfg(unix)]
+        {
+            let outside_idx = _tmp.path().join("outside_symlink_index.json");
+            fs::write(&outside_idx, serde_json::to_vec(&payload).unwrap()).unwrap();
+            let _ = fs::remove_file(&idx_path);
+            std::os::unix::fs::symlink(&outside_idx, &idx_path).unwrap();
+            let res_sym = read_local_node_reply_attachments_inner(&verified, "n_local_1", None);
+            assert!(res_sym.matched && !res_sym.ok && res_sym.tasks.is_empty());
         }
     }
 }

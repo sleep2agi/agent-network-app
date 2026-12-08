@@ -2,17 +2,21 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  activateLocalIpcReplyAttachmentsScope,
   buildLocalCompatRetryPayload,
   buildSyntheticLocalFileId,
   buildTaskAttachment,
   canUseLocalAttachmentForNode,
   extractLocalIpcTaskCompletedAttachments,
+  getLocalIpcReplyAttachments,
   isLocalAttachmentCompatError,
+  isLocalAttachmentsCapableVersion,
   isLocalOpenBlockedByName,
   isSyntheticLocalFileId,
   LOCAL_BINARY_COMMAND,
   LOCAL_OPEN_BLOCKED_MESSAGE,
   LOCAL_OPEN_COMMAND,
+  LOCAL_REPLY_INDEX_COMMAND,
   LOCAL_REVEAL_COMMAND,
   LOCAL_STAGE_CHUNK_BYTES,
   LOCAL_STAGE_COMMAND,
@@ -23,6 +27,8 @@ import {
   openLocalNodeFile,
   planLocalAttachmentSend,
   readLocalNodeBinary,
+  readLocalNodeReplyAttachments,
+  recordLocalIpcReplyAttachments,
   resolveLocalOnlyImageOpenAction,
   revealLocalNodeFile,
   setLocalAttachmentInvokerForTest,
@@ -100,6 +106,28 @@ const CFG = {
     && supportsLocalAttachments(null, { localAttachments: true }) === true
     && supportsLocalAttachments({ local_attachments_capable: false }, { localAttachments: false }) === false);
 
+  // P0 #2：Windows 无本机 IPC 时按节点 semver 版本激活 local_first
+  const win247 = planLocalAttachmentSend({
+    isTauriDesktop: true,
+    isLocalNode: true,
+    localNodeId: 'n_win_247',
+    nodeCapable: supportsLocalAttachments({ version: '2.5.0-preview.247' }, { localAttachments: false }),
+    fileSize: 3 * 1024 * 1024,
+  });
+  ck('P0 #2：isLocalAttachmentsCapableVersion 精确判定 semver 阈值（Windows 无需 IPC 激活 local_first）',
+    isLocalAttachmentsCapableVersion(undefined) === false
+    && isLocalAttachmentsCapableVersion('2.3.15') === false
+    && isLocalAttachmentsCapableVersion('2.5.0-preview.238') === false
+    && isLocalAttachmentsCapableVersion('2.5.0-preview.246') === false
+    && isLocalAttachmentsCapableVersion('2.5.0-preview.247') === true
+    && isLocalAttachmentsCapableVersion('v2.5.0-preview.248') === true
+    && isLocalAttachmentsCapableVersion('2.5.0') === true
+    && isLocalAttachmentsCapableVersion('2.5.1') === true
+    && isLocalAttachmentsCapableVersion('2.6.0-preview.1') === true
+    && win247.mode === 'local_first'
+    && supportsLocalAttachments({ version: '2.5.0-preview.238' }, { localAttachments: true }) === true
+    && supportsLocalAttachments({ version: '2.5.0-preview.246' }, { localAttachments: false }) === false);
+
   const oldNodeSmall = planLocalAttachmentSend({
     isTauriDesktop: true,
     isLocalNode: true,
@@ -133,11 +161,15 @@ const CFG = {
 
 // 3. 路径校验、跨节点隔离与合成 file_id
 {
-  ck('normalizeLocalRelPath 拒绝绝对路径、Windows 盘符、反斜杠与 .. 逃逸',
+  ck('normalizeLocalRelPath 拒绝绝对路径、Windows 盘符、反斜杠、控制字符与 .. 逃逸',
     normalizeLocalRelPath('.anet/local-attachments/20261208/a_README.md') === '.anet/local-attachments/20261208/a_README.md'
     && normalizeLocalRelPath('../secret.txt') === null
     && normalizeLocalRelPath('F:\\anet_tmwork\\README.md') === null
     && normalizeLocalRelPath('/Users/alice/a.png') === null
+    && normalizeLocalRelPath('//server/share/a.png') === null
+    && normalizeLocalRelPath('docs/a\nb.txt') === null
+    && normalizeLocalRelPath('docs/a\tb.txt') === null
+    && normalizeLocalRelPath('docs/a\x7fb.txt') === null
     && normalizeLocalRelPath('') === null);
 
   const synId = buildSyntheticLocalFileId('a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2');
@@ -177,7 +209,10 @@ const CFG = {
   const badAttErr = new SendTaskError('HTTP 400 on /api/task (bad_attachments)', 400, 'bad_attachments', 'net_1');
   const retryPlan = buildLocalCompatRetryPayload([localOnlyAtt, uploadedAtt]);
   const metaLocal = normalizeMetaLocalAttachments(retryPlan.metaLocalAttachments);
-  ck('Blocker #1/#3：local_only 无合成 file_id，400 bad_attachments 触发 compat retry 剥离无 file_id 条目并保留 meta.local_attachments',
+  const metaRemoteOnly = normalizeMetaLocalAttachments([
+    { type: 'file', file_id: 'f_remote_only_1234', name: 'remote.png', mime: 'image/png', size: 100 },
+  ]);
+  ck('Blocker #1/#3 + P0 #1：local_only 无合成 file_id，已上传项在 meta.local_attachments 保留真实 file_id 供节点去重，纯远程不写 meta.local_attachments',
     localOnlyAtt.file_id === undefined
     && !('file_id' in localOnlyAtt)
     && uploadedAtt.file_id === 'f_hub_real_1234'
@@ -187,10 +222,13 @@ const CFG = {
     && retryPlan.compatAttachments?.length === 1
     && retryPlan.compatAttachments[0]!.file_id === 'f_hub_real_1234'
     && metaLocal.length === 2
+    && metaLocal[0]!.file_id === undefined
     && metaLocal[0]!.local_rel_path === '.anet/local-attachments/20261208/aaaa_dataset_30m.zip'
     && metaLocal[0]!.local_node_id === 'n_local_1'
     && metaLocal[0]!.local_only === true
-    && metaLocal[1]!.local_only === false);
+    && metaLocal[1]!.file_id === 'f_hub_real_1234'
+    && metaLocal[1]!.local_only === false
+    && metaRemoteOnly.length === 0);
 
   // Blocker #4：消费本机 IPC task_completed 事件并强校验 local_node_id
   const ipcExtracted = extractLocalIpcTaskCompletedAttachments(
@@ -311,6 +349,32 @@ const CFG = {
     if (cmd === LOCAL_REVEAL_COMMAND) {
       return { matched: true, ok: true, exists: true } as any;
     }
+    if (cmd === LOCAL_REPLY_INDEX_COMMAND) {
+      return {
+        matched: true,
+        ok: true,
+        tasks: {
+          t_win_1: [
+            {
+              type: 'file',
+              name: 'output_30m.zip',
+              mime: 'application/zip',
+              size: 31457280,
+              local_rel_path: 'outputs/output_30m.zip',
+              local_node_id: req.node_id,
+              local_only: true,
+            },
+            {
+              type: 'file',
+              name: 'spoof.txt',
+              local_rel_path: 'outputs/spoof.txt',
+              local_node_id: 'n_wrong',
+              local_only: true,
+            },
+          ],
+        },
+      } as any;
+    }
     return { matched: false } as any;
   });
 
@@ -359,6 +423,29 @@ const CFG = {
   const openBlockedExec = await openLocalNodeFile(CFG, 'n_local_1', 'runme_no_ext');
   const openBlockedCmd = await openLocalNodeFile(CFG, 'n_local_1', 'run.command');
   const revRes = await revealLocalNodeFile(CFG, 'n_local_1', 'runme_no_ext');
+  calls.length = 0;
+  const idxRes = await readLocalNodeReplyAttachments(CFG, 'n_local_1', ['t_win_1']);
+  activateLocalIpcReplyAttachmentsScope('scope_reply_idx');
+  if (idxRes.matched && idxRes.ok) {
+    for (const [tid, refs] of Object.entries(idxRes.tasks)) {
+      recordLocalIpcReplyAttachments('scope_reply_idx', tid, refs);
+      // 重复写入应去重
+      recordLocalIpcReplyAttachments('scope_reply_idx', tid, refs);
+    }
+  }
+  const mergedReply = getLocalIpcReplyAttachments('t_win_1');
+  activateLocalIpcReplyAttachmentsScope('scope_other_account');
+  const clearedReply = getLocalIpcReplyAttachments('t_win_1');
+  ck('P0 #3：readLocalNodeReplyAttachments 零路径直读 reply-index.json，按 node_id 过滤、去重合并且切账号即清空',
+    idxRes.matched && idxRes.ok
+    && calls.length === 1
+    && calls[0]!.cmd === LOCAL_REPLY_INDEX_COMMAND
+    && calls[0]!.req.path === undefined
+    && idxRes.tasks.t_win_1?.length === 1
+    && idxRes.tasks.t_win_1[0]!.localRelPath === 'outputs/output_30m.zip'
+    && mergedReply.length === 1
+    && clearedReply.length === 0);
+
   ck('readLocalNodeBinary / open / reveal 正常执行，且 open 拦截可执行与无扩展名 +x（仅保留 reveal）',
     binOk.matched && binOk.ok && new TextDecoder().decode(binOk.bytes) === 'PNG!'
     && binMissing.matched && !binMissing.ok && binMissing.exists === false
@@ -486,14 +573,18 @@ const CFG = {
   const thumbTsx = readFileSync(join(root, 'src/AuthedWebThumb.tsx'), 'utf8');
   const nodeFilesTsx = readFileSync(join(root, 'src/NodeFilesSection.tsx'), 'utf8');
 
-  ck('Tauri lib.rs 注册全部 4 条 #6012 受控本机文件命令，local_node_fs.rs 含 UNC //server 与 Unix nlink>1 拦截，local_ipc.rs 放行 task_completed + localAttachments',
+  ck('Tauri lib.rs 注册全部 5 条 #6012 受控本机文件命令，local_node_fs.rs 含 reply-index.json + Windows GetFileInformationByHandle 硬链接与 //server UNC 拦截，local_ipc.rs 放行 task_completed + localAttachments',
     libRs.includes('local_node_fs::stage_local_node_attachment')
     && libRs.includes('local_node_fs::read_local_node_binary')
     && libRs.includes('local_node_fs::open_local_node_file')
     && libRs.includes('local_node_fs::reveal_local_node_file')
+    && libRs.includes('local_node_fs::read_local_node_reply_attachments')
     && fsRs.includes('strip_windows_verbatim_prefix')
     && fsRs.includes('is_unc_path')
-    && fsRs.includes('has_multiple_hardlinks')
+    && fsRs.includes('GetFileInformationByHandle')
+    && fsRs.includes('n_number_of_links')
+    && fsRs.includes('check_not_hardlinked')
+    && fsRs.includes('read_local_node_reply_attachments_validates_schema_node_id_secrets_and_links')
     && fsRs.includes('unc_paths_and_unix_hardlinks_are_rejected')
     && ipcRs.includes('"task_completed"')
     && ipcRs.includes('localAttachments'));
@@ -523,6 +614,7 @@ const CFG = {
     chatTsx.includes('stageLocalNodeAttachment(')
     && chatTsx.includes('planLocalAttachmentSend(')
     && chatTsx.includes('extractLocalIpcTaskCompletedAttachments(')
+    && chatTsx.includes('readLocalNodeReplyAttachments(')
     && chatTsx.includes('buildLocalCompatRetryPayload(')
     && chatTsx.includes('resolveLocalOnlyImageOpenAction(')
     && fileDeskTsx.includes('openLocalNodeFile(')

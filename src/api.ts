@@ -1327,6 +1327,8 @@ export interface TaskAttachment {
 
 /** #6012 — 写入 `meta.local_attachments` 透传给节点的规范本机附件项（兼容老 Hub .319 原样透传）。 */
 export interface LocalAttachmentMeta {
+  /** 已上传 Hub 的附件保留真实 `file_id`，供节点侧按 `file_id` 精确去重合并，避免模型收到两份附件。 */
+  file_id?: string;
   name: string;
   mime: string;
   size: number;
@@ -1336,13 +1338,15 @@ export interface LocalAttachmentMeta {
 }
 
 const MAX_META_LOCAL_ATTACHMENTS = 20;
+const REAL_HUB_FILE_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const SYNTHETIC_LOCAL_FILE_ID_PREFIX = /^local_[A-Za-z0-9_-]{8,58}$/;
 
 function normalizeSafePosixLocalRel(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
+  if (/[\x00-\x1f\x7f]/.test(raw)) return null;
   const trimmed = raw.trim();
   if (
     !trimmed
-    || trimmed.includes('\0')
     || trimmed.includes('\\')
     || trimmed.startsWith('/')
     || trimmed.startsWith('~')
@@ -1359,7 +1363,7 @@ function normalizeSafePosixLocalRel(raw: unknown): string | null {
   return segs.length ? segs.join('/') : null;
 }
 
-/** 规范化 `meta.local_attachments`（最多 20 条，每条强制带安全 `local_rel_path` 与非空 `local_node_id`）。 */
+/** 规范化 `meta.local_attachments`（最多 20 条，每条强制带安全 `local_rel_path` 与非空 `local_node_id`；保留真实 `file_id` 供节点侧去重）。 */
 export function normalizeMetaLocalAttachments(
   attachments?: readonly Partial<TaskAttachment>[] | null,
 ): LocalAttachmentMeta[] {
@@ -1374,6 +1378,12 @@ export function normalizeMetaLocalAttachments(
     const dedupeKey = `${nodeId}\u0000${rel}`;
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
+    const rawFileId = typeof item?.file_id === 'string' ? item.file_id.trim() : '';
+    const realFileId = !item?.local_only
+      && REAL_HUB_FILE_ID_RE.test(rawFileId)
+      && !SYNTHETIC_LOCAL_FILE_ID_PREFIX.test(rawFileId)
+      ? rawFileId
+      : undefined;
     const name = typeof item?.name === 'string' && item.name.trim()
       ? item.name.trim()
       : (rel.split('/').pop() || 'attachment.bin');
@@ -1384,12 +1394,13 @@ export function normalizeMetaLocalAttachments(
       ? Math.floor(item.size)
       : 0;
     out.push({
+      ...(realFileId ? { file_id: realFileId } : {}),
       name,
       mime,
       size,
       local_rel_path: rel,
       local_node_id: nodeId,
-      local_only: item?.local_only === true || !item?.file_id,
+      local_only: item?.local_only === true || !realFileId,
     });
   }
   return out;

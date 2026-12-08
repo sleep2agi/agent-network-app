@@ -29,6 +29,7 @@ import {
   MAX_LOCAL_STAGE_BYTES,
   openLocalNodeFile,
   planLocalAttachmentSend,
+  readLocalNodeReplyAttachments,
   recordLocalIpcReplyAttachments,
   resolveLocalOnlyImageOpenAction,
   stageLocalNodeAttachment,
@@ -450,6 +451,13 @@ const replyAttachmentViews = (item: ChatItem, serverUrl: string): AttachmentView
       if (a.localRelPath && a.localNodeId) {
         const byRel = out.find(v => v.localRelPath === a.localRelPath && v.localNodeId === a.localNodeId);
         if (byRel) continue;
+        const byFileId = !isSyntheticLocalFileId(a.fileId) ? out.find(v => v.key === a.fileId) : undefined;
+        if (byFileId) {
+          byFileId.localRelPath = a.localRelPath;
+          byFileId.localNodeId = a.localNodeId;
+          if (a.localOnly) byFileId.localOnly = true;
+          continue;
+        }
         const byName = out.find(v => !v.localRelPath && v.name === a.name);
         if (byName) {
           byName.localRelPath = a.localRelPath;
@@ -2979,6 +2987,39 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }
     void ensureLocalNodesForScope(cfg, { alias, nodeId: knownNodeId });
   }, [cfg, localChatScope, alias, controlSession?.node_id, foreground]);
+
+  // #6012：本机节点进入会话、刷新消息或新回复落地时受控直读 `<project_dir>/.anet/local-attachments/reply-index.json`，
+  // 让老 Hub .319 + Windows（无本机 IPC）+ 刷新/重启后的 node→desktop 回复本机附件 100% 直显直开。
+  const localReplyTaskIdsKey = useMemo(() => {
+    if (!isLocalChatNode || !localProcessNodeId) return '';
+    const ids: string[] = [];
+    for (const item of messages) {
+      if (ids.length >= 100) break;
+      const tid = typeof item.task_id === 'string' ? item.task_id.trim() : '';
+      if (!tid) continue;
+      if (item.result || item.reply || item._proactive) {
+        ids.push(tid);
+      }
+    }
+    return ids.join(',');
+  }, [isLocalChatNode, localProcessNodeId, messages]);
+
+  useEffect(() => {
+    if (!foreground || !isLocalChatNode || !localProcessNodeId || !canUseLocalDirectRead()) return;
+    let cancelled = false;
+    const taskIds = localReplyTaskIdsKey ? localReplyTaskIdsKey.split(',').filter(Boolean) : undefined;
+    void readLocalNodeReplyAttachments(cfg, localProcessNodeId, taskIds).then(res => {
+      if (cancelled || !mountedRef.current || !res.matched || !res.ok) return;
+      let changed = false;
+      for (const [taskId, refs] of Object.entries(res.tasks)) {
+        if (!refs.length) continue;
+        recordLocalIpcReplyAttachments(localChatScope, taskId, refs);
+        changed = true;
+      }
+      if (changed) setIpcReplyAttachmentsVer(v => v + 1);
+    });
+    return () => { cancelled = true; };
+  }, [cfg, localChatScope, alias, isLocalChatNode, localProcessNodeId, foreground, localReplyTaskIdsKey]);
 
   useEffect(() => {
     liveLocalProcessRef.current = null;

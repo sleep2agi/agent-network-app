@@ -25,6 +25,7 @@ export const LOCAL_STAGE_COMMAND = 'stage_local_node_attachment';
 export const LOCAL_BINARY_COMMAND = 'read_local_node_binary';
 export const LOCAL_OPEN_COMMAND = 'open_local_node_file';
 export const LOCAL_REVEAL_COMMAND = 'reveal_local_node_file';
+export const LOCAL_REPLY_INDEX_COMMAND = 'read_local_node_reply_attachments';
 
 /** 本机直传单文件上限（200 MiB），防 OOM 与磁盘滥用，彻底突破 Hub 12 MiB 限制。 */
 export const MAX_LOCAL_STAGE_BYTES = 200 * 1024 * 1024;
@@ -161,6 +162,7 @@ function sanitizeLocalAttachmentError(raw: unknown, fallback: string): string {
 
 export function normalizeLocalRelPath(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
+  if (/[\x00-\x1f\x7f]/.test(raw)) return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
   const norm = normalizeRelPath(trimmed);
@@ -177,11 +179,44 @@ export function buildSyntheticLocalFileId(sha256: string): string {
   return `local_${suffix}`;
 }
 
+/**
+ * 判断节点 semver 版本是否已内置 `#6012` 本机直传支持（用于 Windows 等不启本机 IPC 的平台激活 `local_first`）：
+ * - `>= 2.5.0-preview.247`
+ * - `>= 2.5.0` 正式版（含 `2.5.1+`）
+ * - `>= 2.6.0`（含其 preview 版本）
+ * 老版本如 `2.5.0-preview.238`、`2.5.0-preview.246`、`2.3.x` 返回 `false`。
+ */
+export function isLocalAttachmentsCapableVersion(version?: string | null): boolean {
+  if (typeof version !== 'string') return false;
+  const clean = version.trim().replace(/^v/i, '').split('+')[0] ?? '';
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(clean);
+  if (!m) return false;
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  const patch = Number(m[3]);
+  const prerelease = m[4];
+  if (major > 2) return true;
+  if (major < 2) return false;
+  if (minor > 5) return true;
+  if (minor < 5) return false;
+  if (patch > 0) return true;
+  if (!prerelease) return true; // 2.5.0 正式版
+  const preview = /^preview\.(\d+)$/i.exec(prerelease);
+  if (preview) {
+    return Number(preview[1]) >= 247;
+  }
+  return false;
+}
+
 export function supportsLocalAttachments(
-  session?: Pick<Session, 'local_attachments_capable'> | null,
+  session?: Pick<Session, 'local_attachments_capable' | 'version'> | null,
   localIpcCaps?: Pick<LocalIpcCapabilities, 'localAttachments'> | null,
 ): boolean {
-  return Boolean(localIpcCaps?.localAttachments) || session?.local_attachments_capable === true;
+  return (
+    Boolean(localIpcCaps?.localAttachments)
+    || session?.local_attachments_capable === true
+    || isLocalAttachmentsCapableVersion(session?.version)
+  );
 }
 
 export const nodeSupportsLocalAttachments = supportsLocalAttachments;
@@ -403,7 +438,7 @@ export function activateLocalIpcReplyAttachmentsScope(scope: string): void {
   ipcReplyAttachmentsStore.clear();
 }
 
-/** 写入经同机认证 IPC `task_completed` 校验通过的回复附件，按 `task_id` 绑定（有界 ≤ 50 条）。 */
+/** 写入或合并经同机认证 IPC `task_completed` / `reply-index.json` 校验通过的回复附件，按 `task_id` 绑定（有界 ≤ 50 条）。 */
 export function recordLocalIpcReplyAttachments(
   scope: string,
   taskId: string,
@@ -416,12 +451,85 @@ export function recordLocalIpcReplyAttachments(
     activeIpcReplyScope = cleanScope;
     ipcReplyAttachmentsStore.clear();
   }
+  const existing = ipcReplyAttachmentsStore.get(cleanTaskId) ?? [];
+  const merged: ParsedAttachmentRef[] = [...existing];
+  for (const ref of refs) {
+    const dup = merged.some(
+      m =>
+        (ref.localRelPath && m.localRelPath === ref.localRelPath && m.localNodeId === ref.localNodeId)
+        || (!isSyntheticLocalFileId(ref.fileId) && m.fileId === ref.fileId),
+    );
+    if (!dup) merged.push(ref);
+  }
   ipcReplyAttachmentsStore.delete(cleanTaskId);
-  ipcReplyAttachmentsStore.set(cleanTaskId, [...refs]);
+  ipcReplyAttachmentsStore.set(cleanTaskId, merged);
   while (ipcReplyAttachmentsStore.size > MAX_IPC_REPLY_TASKS_PER_SCOPE) {
     const oldest = ipcReplyAttachmentsStore.keys().next().value;
     if (oldest === undefined) break;
     ipcReplyAttachmentsStore.delete(oldest);
+  }
+}
+
+export type ReadLocalReplyIndexResult =
+  | { matched: false }
+  | { matched: true; ok: true; tasks: Record<string, ParsedAttachmentRef[]> }
+  | { matched: true; ok: false; message: string };
+
+/**
+ * 5) 受控直读本机节点 `<project_dir>/.anet/local-attachments/reply-index.json`（前端绝不传路径）：
+ *    解决老 Hub `.319` + Windows（无本机 IPC）+ 刷新/重启后 node→desktop 回复本机附件不丢失。
+ */
+export async function readLocalNodeReplyAttachments(
+  cfg: LocalScopeConfig,
+  nodeId: string | null | undefined,
+  taskIds?: readonly string[],
+): Promise<ReadLocalReplyIndexResult> {
+  if (!canInvokeLocalAttachment(cfg, nodeId)) return { matched: false };
+  const cleanNodeId = nodeId.trim();
+  const cleanTaskIds = taskIds
+    ?.map(id => id.trim())
+    .filter(Boolean)
+    .slice(0, 200);
+  try {
+    const raw = await invokeLocalAttachment<Record<string, unknown>>(LOCAL_REPLY_INDEX_COMMAND, {
+      node_id: cleanNodeId,
+      server_url: cfg.serverUrl,
+      token: cfg.token,
+      network_id: cfg.networkId ?? null,
+      ...(cleanTaskIds?.length ? { task_ids: cleanTaskIds } : {}),
+    });
+    if (!raw || raw.matched !== true) return { matched: false };
+    if (raw.ok !== true) {
+      return {
+        matched: true,
+        ok: false,
+        message: sanitizeLocalAttachmentError(raw.error, '无法读取本机回复附件索引'),
+      };
+    }
+    const rawTasks = raw.tasks && typeof raw.tasks === 'object' && !Array.isArray(raw.tasks)
+      ? (raw.tasks as Record<string, unknown>)
+      : {};
+    const tasks: Record<string, ParsedAttachmentRef[]> = {};
+    for (const [taskId, entries] of Object.entries(rawTasks)) {
+      const tid = taskId.trim();
+      if (!tid || !Array.isArray(entries)) continue;
+      const parsed = extractLocalIpcTaskCompletedAttachments(
+        {
+          seq: 0,
+          ts: '',
+          taskId: tid,
+          kind: 'task_completed',
+          data: { reply_attachments: entries },
+        },
+        cleanNodeId,
+      );
+      if (parsed?.attachments.length) {
+        tasks[tid] = parsed.attachments;
+      }
+    }
+    return { matched: true, ok: true, tasks };
+  } catch {
+    return { matched: false };
   }
 }
 

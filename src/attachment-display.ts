@@ -110,8 +110,9 @@ export const parseMetaAttachmentRefs = (raw: unknown): ParsedAttachmentRef[] => 
 
 const normalizeSafePosixRel = (raw: unknown): string | undefined => {
   if (typeof raw !== 'string') return undefined;
+  if (/[\x00-\x1f\x7f]/.test(raw)) return undefined;
   const s = raw.trim();
-  if (!s || s.includes('\0') || s.includes('\\') || s.startsWith('/') || s.startsWith('~') || /^[A-Za-z]:/.test(s)) {
+  if (!s || s.includes('\\') || s.startsWith('/') || s.startsWith('~') || /^[A-Za-z]:/.test(s)) {
     return undefined;
   }
   const segs: string[] = [];
@@ -169,8 +170,18 @@ const parseMetaRefs = (raw: unknown, key: 'attachments' | 'reply_attachments'): 
         if (!localRelPath || !localNodeId) continue;
         const name = attachmentDisplayName(value.name, value.mime);
         const size = typeof value.size === 'number' ? value.size : undefined;
+        const rawFileId = typeof value.file_id === 'string' && VALID_FILE_ID.test(value.file_id)
+          ? value.file_id
+          : null;
         const existingByRel = out.find(v => v.localRelPath === localRelPath && v.localNodeId === localNodeId);
         if (existingByRel) continue;
+        const existingById = rawFileId ? out.find(v => v.fileId === rawFileId) : undefined;
+        if (existingById) {
+          existingById.localRelPath = localRelPath;
+          existingById.localNodeId = localNodeId;
+          if (value.local_only === true) existingById.localOnly = true;
+          continue;
+        }
         const existingByName = out.find(
           v => !v.localRelPath && v.name === name && (size === undefined || v.size === undefined || v.size === size),
         );
