@@ -5,6 +5,11 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.665:",
+  "- 新增：聊天与节点页显示 agy 登录状态，可一键完成 agy ACP 登录（#1833）。",
+  "- 改进：桌面端右下角的毛玻璃卡片与底部角落衔接更柔和，不再有明显的硬边（#1840）。",
+  "- 补记：旧插件接入的会话现在也能看到当前模型（只读），0.2.664 起已生效。",
+  "",
   "What's new in 0.2.664:",
   "- 新增：Agent 列表每行直接给出「消息」「管理」快捷按钮，不用再进详情页（#1847）。",
   "- 改进：节点页顶部换成清晰的 AI 品牌标识，运行时信息不再挤成一枚文字胶囊（#1858）。",
@@ -2680,6 +2685,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.664": "2026-12-08T05:53:23Z",
   "0.2.663": "2026-12-08T03:57:32Z",
   "0.2.662": "2026-12-07T21:26:23Z",
   "0.2.661": "2026-12-07T15:14:44Z",
