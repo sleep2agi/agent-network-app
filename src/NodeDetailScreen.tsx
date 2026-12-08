@@ -96,6 +96,8 @@ import NodeRulesSection from './NodeRulesSection';
 import { rulesFileTarget } from './node-rules';
 import NodeModelSection from './NodeModelSection';
 import AgyLoginCard from './AgyLoginCard';
+import AgyQuotaCard from './AgyQuotaCard';
+import { extractAgyQuota, pickFresherAgyQuota } from './agy-quota-model';
 import NodeCodexExecutionSection from './NodeCodexExecutionSection';
 import NodeCodexReasoningSection from './NodeCodexReasoningSection';
 import { NodeCodexProviderSection } from './CodexProviderFields';
@@ -902,6 +904,7 @@ export default function NodeDetailScreen({
 
   const content = (() => {
     const promptPending = node && node.alias === alias ? promptPendingFromNode(node) : null;
+    const agyQuota = pickFresherAgyQuota(extractAgyQuota(node), extractAgyQuota(s));
     if (section === 'overview') return (
       <View style={{ gap: spacing.xl }}>
         {/* #5841 —— 「CLI 正在等选项」（第一期：只读可观测；null 或缺字段即收起，绝不留旧 kind）。 */}
@@ -931,6 +934,8 @@ export default function NodeDetailScreen({
             </View>
           ) : null}
         </View>
+        {/* #6022 —— Antigravity 周额度与 5 小时剩余额度可视化（仅有效 agy_quota 时展示；老节点/非 agy 静默不占位）。 */}
+        <AgyQuotaCard quota={agyQuota} testID="node-overview-agy-quota" />
         {/* board #694 —— 重启 / 停止放在主人看的地方:概览。置灰也画出来,底下一句原因 + 下一步(收编 / 没有 daemon)。
             只读页(聊天里的「节点信息」)也在:重启 / 停止是主人在这里要的;删除 / 启动仍只在节点详情的「危险操作」里。 */}
         {backgroundTarget ? <NodeSessionControl key={JSON.stringify([cfg.serverUrl, cfg.token, backgroundTarget])} cfg={cfg} target={backgroundTarget} /> : null}
@@ -1069,6 +1074,8 @@ export default function NodeDetailScreen({
             onDone={() => { void load(); }}
           />
         ) : null}
+        {/* #6022 —— 与 AgyLoginCard 相邻展示 Antigravity 周/5 小时剩余额度。 */}
+        <AgyQuotaCard quota={agyQuota} testID="node-model-agy-quota" />
         {node && daemonProviderNodeRuntime(node.runtime) ? (
           <NodeDaemonProviderSection cfg={cfg} node={node} onManageBinding={() => setActiveSection('overview')} />
         ) : null}

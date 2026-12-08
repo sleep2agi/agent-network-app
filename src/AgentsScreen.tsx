@@ -59,6 +59,13 @@ import { useAgentDirectory } from './agent-directory-hook';
 import { registeredAgentRows, sessionIdentities } from './registered-agents';
 import { colors, onThemeChange, radius, spacing, statusColor, themeMode, type, weight } from './theme';
 import { fullTextTitleRef } from './full-text-title';
+import { AgyQuotaBadge } from './AgyQuotaCard';
+import {
+  agyQuotaIndexFromNodes,
+  mergeSessionsPreservingAgyQuota,
+  resolveSessionAgyQuota,
+  type AgyQuotaIndex,
+} from './agy-quota-model';
 import { mobileGlowActive } from './glow-mode';
 import { useGlassChrome } from './glass-chrome';
 import { shadowOnly } from './elevation';
@@ -315,6 +322,10 @@ export default function AgentsScreen({
   /** alias → 节点职责/签名单行摘要（Hub nodes.description，#5501）。无摘要时不占位。 */
   const [descByAlias, setDescByAlias] = useState<Map<string, string>>(new Map());
   const [creatorByAlias, setCreatorByAlias] = useState<Map<string, string>>(new Map());
+  /** #6022 — /api/nodes 投影的 Antigravity 额度索引；配合 ?light=1 会话合并不丢失已有额度。 */
+  const [agyQuotaIndex, setAgyQuotaIndex] = useState<AgyQuotaIndex>(() => ({ byNodeId: new Map(), byAlias: new Map() }));
+  const sessionsRef = useRef<Session[]>(sessions);
+  sessionsRef.current = sessions;
   /** 刚被「不显示该对话」的那条 + 撤销条(误点一次就消失,用户会以为丢了)。 */
   const [lastHidden, setLastHidden] = useState<{ alias: string; at: number } | null>(null);
   // 群会话(RFC-042):和私信同一次 /api/dm/threads 拿到。null = 这个 Hub 没有群(没有 group_threads 字段)→ 区块不画。
@@ -557,8 +568,8 @@ export default function AgentsScreen({
     inboxRead.catch(() => {});
     try {
       const data = await statusRead;
-      const next = data.sessions ?? [];
-      setSessions(next);
+      const next = mergeSessionsPreservingAgyQuota(sessionsRef.current, data.sessions ?? []);
+      setSessions(prev => mergeSessionsPreservingAgyQuota(prev, next));
       rememberLiveSessions(queryScope, next);
       rememberAgentNetworks(cfg, next);
       setFailed(false);
@@ -739,20 +750,26 @@ export default function AgentsScreen({
   const groupsShown = groupsCollapsed ? [] : groupsMatched;
   const groupsHeaderHRef = useRef<number | null>(null);
   const groupsSectionHRef = useRef<number | null>(null);
-  // 节点职责/签名摘要（#5501）与创建谱系（#5975）：复用 /api/nodes，不依赖是否配置了组织部门。
+  // 节点职责/签名摘要（#5501）、创建谱系（#5975）与 Antigravity 额度（#6022）：复用 /api/nodes，不依赖是否配置了组织部门。
   const hasSessions = sessions.length > 0;
   useEffect(() => {
+    if (preview) return;
     let alive = true;
-    void fetchHubNodes(cfg)
-      .then(hub => {
-        if (!alive) return;
-        const list = hub.nodes ?? [];
-        setDescByAlias(descriptionByAlias(list));
-        setCreatorByAlias(creatorBadgeByAlias(list));
-      })
-      .catch(() => { /* keep previous map */ });
-    return () => { alive = false; };
-  }, [cfg, hasSessions]);
+    const refreshNodes = () => {
+      void fetchHubNodes(cfg)
+        .then(hub => {
+          if (!alive) return;
+          const list = hub.nodes ?? [];
+          setDescByAlias(descriptionByAlias(list));
+          setCreatorByAlias(creatorBadgeByAlias(list));
+          setAgyQuotaIndex(agyQuotaIndexFromNodes(list));
+        })
+        .catch(() => { /* keep previous map */ });
+    };
+    refreshNodes();
+    const timer = setInterval(refreshNodes, 60_000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [cfg, hasSessions, preview]);
 
   // 部门归属:优先用节点自己的部门(nodes.department_id,/api/nodes 一次拿全),分组标题是部门路径。
   // admin 2026-11-10「组织架构在列表里没看见,还是前缀的样子」—— 旧做法按「负责人所在部门」查,
@@ -921,6 +938,7 @@ export default function AgentsScreen({
     const rowDraft = draftFor({ kind: 'node', alias: item.alias }, selectedAlias === item.alias);
     const rowDesc = descByAlias.get(item.alias) ?? '';
     const rowCreator = creatorByAlias.get(item.alias) ?? '';
+    const rowQuota = resolveSessionAgyQuota(item, agyQuotaIndex);
     return (
     <Pressable
       testID={`agent-row-${item.alias}`}
@@ -976,6 +994,7 @@ export default function AgentsScreen({
               本机
             </Text>
           ) : null}
+          <AgyQuotaBadge quota={rowQuota} compact size="xs" testID={`agent-quota-${item.alias}`} />
           {machineLineFor(item) ? (
             <Text dense selectable={false} numberOfLines={1} style={[styles.machineChip, compact && { fontSize: 10 }]} testID={`agent-machine-${item.alias}`}>
               {machineLineFor(item)}
@@ -1163,6 +1182,7 @@ export default function AgentsScreen({
     const rowDraft = draftFor({ kind: 'node', alias: item.alias }, selected);
     const rowDesc = descByAlias.get(item.alias) ?? '';
     const rowCreator = creatorByAlias.get(item.alias) ?? '';
+    const rowQuota = resolveSessionAgyQuota(item, agyQuotaIndex);
     // 手机上整窗渐变时行底色让出来（选中/按下仍给一档，否则光被一行行盖掉）。
     const rowBg = selected ? colors.rowActive : mobileGlowActive() ? 'transparent' : colors.bg;
     const badge = rowBadge(item.alias);
@@ -1206,6 +1226,7 @@ export default function AgentsScreen({
             {!isNarrow && mutedAliases.includes(item.alias) ? <Ionicons name="notifications-off-outline" size={12} color={colors.textMuted} accessibilityLabel="消息免打扰" style={rowStyles.pin} testID={`agent-muted-${item.alias}`} /> : null}
             {/* #460 降级徽标(Hub 会拒收新任务);不知道时不画。 */}
             {!isNarrow ? <DegradedBadge info={nodeDegraded(item)} testID={`agent-degraded-${item.alias}`} /> : null}
+            <AgyQuotaBadge quota={rowQuota} compact={isNarrow} size="xs" testID={`agent-quota-${item.alias}`} />
             {!isNarrow && machineLineFor(item) ? (
               <Text dense selectable={false} numberOfLines={1} style={[rowStyles.machine, { color: colors.textMuted }]} testID={`agent-machine-${item.alias}`}>
                 {machineLineFor(item)}

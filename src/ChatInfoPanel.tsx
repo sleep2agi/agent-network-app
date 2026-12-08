@@ -5,7 +5,7 @@ import { AppSwitch } from './AppSwitch';
 //            Esc(web)、点左侧遮罩、安卓返回键关闭。
 //   page   — 手机单栏:推进来的一整页(Modal,自己的窗口 ⇒ useModalSafePadding),‹ / 系统返回关闭;
 //            web 导出里再压一条 history,让浏览器「后退」也只关这一页。
-import { useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { BackHandler, Modal, Platform, Pressable, ScrollView, StyleSheet,  View } from 'react-native';
 import { isHarmonyShell, registerHarmonyBackHandler } from './harmony-bridge';
 import { useEdgeSwipeBackBlock } from './edge-swipe-back-store';
@@ -18,6 +18,8 @@ import { useModalSafePadding } from './safe-area-runtime';
 import { colors, spacing } from './theme';
 import { ds } from './ui-scale';
 import { chatInfoDrawerWidth, type ChatInfoPresentation, type ChatInfoRow, type ChatInfoRowKey } from './chat-info-model';
+import AgyQuotaCard from './AgyQuotaCard';
+import type { AgyQuotaSnapshot } from './api';
 import { elevated } from './elevation';
 
 /** 行高下限:手指目标 48 dp,界面密度调大时跟着变高。 */
@@ -35,6 +37,8 @@ export default function ChatInfoPanel({
   headerHeight,
   onClose,
   onRow,
+  agyQuota,
+  onOpenAgyLogin,
   identity,
 }: {
   visible: boolean;
@@ -47,6 +51,9 @@ export default function ChatInfoPanel({
   headerHeight?: number;
   onClose: () => void;
   onRow: (row: ChatInfoRow) => void;
+  /** #6022 — optional Antigravity quota snapshot shown adjacent to the top node/agyLogin group. */
+  agyQuota?: AgyQuotaSnapshot | null;
+  onOpenAgyLogin?: () => void;
   /** Sender profile mode: omit conversation actions entirely. Labels are localized by the caller. */
   identity?: {
     avatar: ReactNode;
@@ -147,16 +154,33 @@ export default function ChatInfoPanel({
             </View>
           ) : null}
         </>
-      ) : groups.map((rows, gi) => (
-        <View key={rows[0]?.key ?? gi} style={styles.group}>
-          {rows.map((row, ri) => (
-            <View key={row.key}>
-              {ri > 0 ? <View style={row.kind === 'profile' ? null : styles.divider} /> : null}
-              <Row row={row} alias={alias} subtitle={subtitle} styles={styles} onRow={onRow} />
-            </View>
-          ))}
-        </View>
-      ))}
+      ) : groups.length ? groups.map((rows, gi) => (
+        <Fragment key={rows[0]?.key ?? gi}>
+          <View style={styles.group}>
+            {rows.map((row, ri) => (
+              <View key={row.key}>
+                {ri > 0 ? <View style={row.kind === 'profile' ? null : styles.divider} /> : null}
+                <Row row={row} alias={alias} subtitle={subtitle} styles={styles} onRow={onRow} />
+              </View>
+            ))}
+          </View>
+          {gi === 0 ? (
+            <AgyQuotaCard
+              quota={agyQuota}
+              variant="panel"
+              onOpenLogin={onOpenAgyLogin}
+              testID="chat-info-agy-quota"
+            />
+          ) : null}
+        </Fragment>
+      )) : (
+        <AgyQuotaCard
+          quota={agyQuota}
+          variant="panel"
+          onOpenLogin={onOpenAgyLogin}
+          testID="chat-info-agy-quota"
+        />
+      )}
     </ScrollView>
   );
 
