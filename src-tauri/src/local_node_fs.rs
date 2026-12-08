@@ -335,6 +335,36 @@ const SECRET_EXACT: &[&str] = &[
 ];
 /// 安全环境变量模板白名单（大小写不敏感）。
 const SAFE_ENV_TEMPLATES: &[&str] = &[".env.example", ".env.sample", ".env.template"];
+/// 仅在无扩展名或最终扩展名属于数据/配置/文本凭据集合时启用词段完整匹配（明确排除 `.ts`/`.tsx`/`.js`/`.rs`/`.md` 等源码与文档）。
+const SECRET_DATA_EXTS: &[&str] = &[
+    ".env",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".ini",
+    ".cfg",
+    ".conf",
+    ".properties",
+    ".txt",
+    ".csv",
+    ".tsv",
+    ".xml",
+    ".bak",
+    ".old",
+];
+/// 数据/配置/无扩展名文件的完整词段凭据关键字（按非字母数字拆分，绝不做宽泛子串匹配）。
+const SECRET_WORD_SEGMENTS: &[&str] = &[
+    "secret",
+    "secrets",
+    "credential",
+    "credentials",
+    "token",
+    "tokens",
+    "password",
+    "passwd",
+    "apikey",
+];
 /// 节点目录（`.anet/` 下）里与 config.json 并列的私有文件：节点 token、节点密钥、vault 授权、
 /// 本机 IPC token（#5995）。按前缀匹配，备份/临时副本同样隐藏。与 agent-node node-files.ts 一致。
 const ANET_PRIVATE_FILES: [&str; 4] = ["config.json", "secrets.env", "vault-grants.json", "local-ipc.json"];
@@ -403,6 +433,35 @@ fn is_inside_local_attachments(root_segs: &[String], parent_segs: &[String]) -> 
     false
 }
 
+fn split_stem_and_ext(base: &str) -> (&str, Option<&str>) {
+    match base.rfind('.') {
+        Some(dot) if dot > 0 && dot + 1 < base.len() => (&base[..dot], Some(&base[dot..])),
+        _ => (base, None),
+    }
+}
+
+fn matches_secret_data_word_segments(base: &str) -> bool {
+    let (stem, ext) = split_stem_and_ext(base);
+    if let Some(e) = ext {
+        if !SECRET_DATA_EXTS.contains(&e) {
+            return false;
+        }
+    }
+    let words: Vec<&str> = stem
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    for (idx, word) in words.iter().enumerate() {
+        if SECRET_WORD_SEGMENTS.contains(word) {
+            return true;
+        }
+        if *word == "api" && words.get(idx + 1) == Some(&"key") {
+            return true;
+        }
+    }
+    false
+}
+
 fn matches_secret_basename(base: &str, parent_has_anet: bool) -> bool {
     if SAFE_ENV_TEMPLATES.contains(&base) {
         return false;
@@ -413,22 +472,13 @@ fn matches_secret_basename(base: &str, parent_has_anet: bool) -> bool {
     if SECRET_EXACT.contains(&base) {
         return true;
     }
-    if base.starts_with("secrets.") || base.ends_with(".secret") || base.ends_with(".secrets") {
-        return true;
-    }
-    if base.ends_with(".token") {
+    if base.ends_with(".secret") || base.ends_with(".secrets") || base.ends_with(".token") {
         return true;
     }
     if base.ends_with(".npmrc") || base.ends_with(".netrc") {
         return true;
     }
     if base.starts_with("id_") {
-        return true;
-    }
-    if base.starts_with("credentials.")
-        || base.starts_with("credentials_")
-        || base.starts_with("credentials-")
-    {
         return true;
     }
     if base.ends_with(".pem")
@@ -443,7 +493,7 @@ fn matches_secret_basename(base: &str, parent_has_anet: bool) -> bool {
     if parent_has_anet && ANET_PRIVATE_FILES.iter().any(|name| base.starts_with(name)) {
         return true;
     }
-    false
+    matches_secret_data_word_segments(base)
 }
 
 /// 1:1 对齐 `agent-node/src/runtime/node-files.ts#secretReasonFor`（精确基名/模式匹配，绝不误杀正常源码文件）：
@@ -3176,7 +3226,7 @@ mod tests {
                 c.rel_posix
             );
         }
-        // 精确凭据规则正例（含 .anet/local-attachments/<date>/<uuid>_<orig> 剥离前缀复检）
+        // 精确凭据规则正例（含数据/文本扩展名词段完整匹配与 .anet/local-attachments/<date>/<uuid>_<orig> 剥离前缀复检）
         for blocked in [
             ".env",
             "secrets.env",
@@ -3185,15 +3235,26 @@ mod tests {
             "prod.secrets",
             "token.json",
             "tokens.json",
+            "api_token.json",
+            "token.txt",
+            "db_password.txt",
+            "user_passwd.csv",
+            "service-api-key.yaml",
+            "apikey.toml",
             ".token",
             "api.token",
             ".pypirc",
             ".pgpass",
             "passwd",
+            "credentials",
+            "credentials.json",
             "id_ed25519",
             "certs/store.jks",
             "certs/app.keystore",
             ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_token.json",
+            ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_api_token.json",
+            ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_db_password.txt",
+            ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_user_passwd.csv",
             ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_secrets.yaml",
             ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_.env",
         ] {
@@ -3203,11 +3264,13 @@ mod tests {
                 "expected exact secret rule to block {blocked}"
             );
         }
-        // 反例：绝不误杀正常源码与安全模板文件（含 .anet/local-attachments/ 暂存路径）
+        // 反例：绝不误杀正常源码、测试与安全模板文件（含 .anet/local-attachments/ 暂存路径）
         for allowed in [
             "tokenizer.json",
             "src/TokenService.ts",
             "src/password-reset.tsx",
+            "src/credentials.test.ts",
+            "src/secrets.test.ts",
             "docs/secret-guide.md",
             "src/my-tokens-demo.ts",
             ".env.example",
@@ -3216,6 +3279,8 @@ mod tests {
             ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_tokenizer.json",
             ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_TokenService.ts",
             ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_password-reset.tsx",
+            ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_credentials.test.ts",
+            ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_secrets.test.ts",
             ".anet/local-attachments/20261208/0123456789abcdef0123456789abcdef_.env.example",
         ] {
             assert_eq!(

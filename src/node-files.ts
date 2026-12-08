@@ -77,6 +77,34 @@ export const SECRET_EXACT = new Set([
   'passwd',
 ]);
 export const SAFE_ENV_TEMPLATES = new Set(['.env.example', '.env.sample', '.env.template']);
+export const SECRET_DATA_EXTS = new Set([
+  '.env',
+  '.json',
+  '.yaml',
+  '.yml',
+  '.toml',
+  '.ini',
+  '.cfg',
+  '.conf',
+  '.properties',
+  '.txt',
+  '.csv',
+  '.tsv',
+  '.xml',
+  '.bak',
+  '.old',
+]);
+export const SECRET_WORD_SEGMENTS = new Set([
+  'secret',
+  'secrets',
+  'credential',
+  'credentials',
+  'token',
+  'tokens',
+  'password',
+  'passwd',
+  'apikey',
+]);
 export const ANET_PRIVATE_FILES = ['config.json', 'secrets.env', 'vault-grants.json', 'local-ipc.json'] as const;
 
 const STAGED_UUID_PREFIX_RE = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})_(.+)$/i;
@@ -93,18 +121,36 @@ function isInsideLocalAttachments(rootSegs: readonly string[], parentSegs: reado
   return false;
 }
 
+function splitStemAndExt(base: string): { stem: string; ext: string | null } {
+  const dot = base.lastIndexOf('.');
+  if (dot > 0 && dot + 1 < base.length) {
+    return { stem: base.slice(0, dot), ext: base.slice(dot) };
+  }
+  return { stem: base, ext: null };
+}
+
+function matchesSecretDataWordSegments(base: string): boolean {
+  const { stem, ext } = splitStemAndExt(base);
+  if (ext !== null && !SECRET_DATA_EXTS.has(ext)) return false;
+  const words = stem.split(/[^a-z0-9]+/).filter(Boolean);
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!;
+    if (SECRET_WORD_SEGMENTS.has(w)) return true;
+    if (w === 'api' && words[i + 1] === 'key') return true;
+  }
+  return false;
+}
+
 function matchesSecretBasename(base: string, parentHasAnet: boolean): boolean {
   if (SAFE_ENV_TEMPLATES.has(base)) return false;
   if (base === '.env' || base.startsWith('.env.') || base === '.envrc' || base.endsWith('.env')) return true;
   if (SECRET_EXACT.has(base)) return true;
-  if (base.startsWith('secrets.') || base.endsWith('.secret') || base.endsWith('.secrets')) return true;
-  if (base.endsWith('.token')) return true;
+  if (base.endsWith('.secret') || base.endsWith('.secrets') || base.endsWith('.token')) return true;
   if (base.endsWith('.npmrc') || base.endsWith('.netrc')) return true;
   if (base.startsWith('id_')) return true;
-  if (base.startsWith('credentials.') || base.startsWith('credentials_') || base.startsWith('credentials-')) return true;
   if (/\.(pem|key|p12|pfx|jks|keystore)$/.test(base)) return true;
   if (parentHasAnet && ANET_PRIVATE_FILES.some(n => base.startsWith(n))) return true;
-  return false;
+  return matchesSecretDataWordSegments(base);
 }
 
 /** 1:1 对齐 Rust `local_node_fs.rs#secret_reason_for` 与 `agent-node/src/runtime/node-files.ts#secretReasonFor`。 */

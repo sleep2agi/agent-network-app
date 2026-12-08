@@ -231,11 +231,14 @@ console.log('local-node-direct (#5994 本机可见性 + 多账号隔离 + 零 Hu
     && rustFs.includes('file_type().is_symlink()')
     && rustFs.includes('auth_scope_fingerprint')
     && rustFs.includes('redact_multiline'));
-  ck('Rust 侧 1:1 移植精确凭据规则（移除宽泛子串匹配、支持暂存 UUID 前缀剥离与 .env 模板白名单）并消费共享 JSON fixture',
+  ck('Rust 侧 1:1 移植精确凭据规则（数据扩展名词段完整匹配、移除宽泛子串与前缀一刀切、支持暂存 UUID 前缀剥离与 .env 模板白名单）并消费共享 JSON fixture',
     rustFs.includes('SECRET_DIRS')
     && rustFs.includes('SKIPPED_DIRS')
     && rustFs.includes('SECRET_EXACT')
     && rustFs.includes('SAFE_ENV_TEMPLATES')
+    && rustFs.includes('SECRET_DATA_EXTS')
+    && rustFs.includes('SECRET_WORD_SEGMENTS')
+    && rustFs.includes('matches_secret_data_word_segments')
     && rustFs.includes('strip_staged_uuid_prefix')
     && rustFs.includes('fn secret_reason_for(')
     && rustFs.includes('fn no_descend_reason_for(')
@@ -243,6 +246,8 @@ console.log('local-node-direct (#5994 本机可见性 + 多账号隔离 + 零 Hu
     && !rustFs.includes('base.contains("password")')
     && !rustFs.includes('base.contains("secret")')
     && !rustFs.includes('base.contains("passwd")')
+    && !rustFs.includes('base.starts_with("secrets.")')
+    && !rustFs.includes('base.starts_with("credentials.")')
     && rustFs.includes('no_descend_reason_for(&norm_path, &root_abs)')
     && rustFs.includes('no_descend_reason_for(&rel_real, &root_abs)')
     && rustFs.includes('include_str!("../../src/node-files-secret-fixtures.json")'));
