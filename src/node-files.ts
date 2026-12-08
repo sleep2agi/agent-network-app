@@ -76,8 +76,16 @@ export const SECRET_EXACT = new Set([
   '.git-credentials',
   'passwd',
 ]);
-export const SAFE_ENV_TEMPLATES = new Set(['.env.example', '.env.sample', '.env.template']);
-export const SECRET_DATA_EXTS = new Set([
+export const SAFE_ENV_TEMPLATES = new Set([
+  '.env.example',
+  '.env.sample',
+  '.env.template',
+  '.envrc.example',
+  '.envrc.sample',
+  '.envrc.template',
+]);
+/** 凭据/数据/配置/备份扩展名（明确排除 .ts/.tsx/.js/.jsx/.mjs/.cjs/.rs/.py/.go/.md 等源码与文档扩展名），与 #4096 1:1 对齐。 */
+export const CREDENTIAL_DATA_EXTS = new Set([
   '.env',
   '.json',
   '.yaml',
@@ -93,8 +101,17 @@ export const SECRET_DATA_EXTS = new Set([
   '.xml',
   '.bak',
   '.old',
+  '.backup',
+  '.orig',
+  '.save',
+  '.swp',
+  '.swo',
 ]);
-export const SECRET_WORD_SEGMENTS = new Set([
+export const SECRET_DATA_EXTS = CREDENTIAL_DATA_EXTS;
+/** 剥离后可重新判定的常见备份扩展名（覆盖 auth.json.backup / server.pem.orig / .npmrc.bak 等）。 */
+export const BACKUP_STRIP_EXTS = ['.bak', '.old', '.backup', '.orig', '.save'] as const;
+/** 凭据/数据文件或无扩展名文件的完整词段关键词（同时识别相邻 `api`+`key(s)` 与 `private|priv`+`key(s)`）。 */
+export const CREDENTIAL_WORD_TOKENS = new Set([
   'secret',
   'secrets',
   'credential',
@@ -102,9 +119,17 @@ export const SECRET_WORD_SEGMENTS = new Set([
   'token',
   'tokens',
   'password',
+  'passwords',
   'passwd',
+  'passwds',
   'apikey',
+  'apikeys',
+  'privatekey',
+  'privatekeys',
+  'privkey',
+  'privkeys',
 ]);
+export const SECRET_WORD_SEGMENTS = CREDENTIAL_WORD_TOKENS;
 export const ANET_PRIVATE_FILES = ['config.json', 'secrets.env', 'vault-grants.json', 'local-ipc.json'] as const;
 
 const STAGED_UUID_PREFIX_RE = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})_(.+)$/i;
@@ -129,28 +154,81 @@ function splitStemAndExt(base: string): { stem: string; ext: string | null } {
   return { stem: base, ext: null };
 }
 
-function matchesSecretDataWordSegments(base: string): boolean {
+function matchesCredentialDataFile(base: string): boolean {
   const { stem, ext } = splitStemAndExt(base);
-  if (ext !== null && !SECRET_DATA_EXTS.has(ext)) return false;
+  if (ext !== null && !CREDENTIAL_DATA_EXTS.has(ext)) return false;
   const words = stem.split(/[^a-z0-9]+/).filter(Boolean);
   for (let i = 0; i < words.length; i++) {
     const w = words[i]!;
-    if (SECRET_WORD_SEGMENTS.has(w)) return true;
-    if (w === 'api' && words[i + 1] === 'key') return true;
+    if (CREDENTIAL_WORD_TOKENS.has(w)) return true;
+    const next = words[i + 1];
+    if (w === 'api' && (next === 'key' || next === 'keys')) return true;
+    if ((w === 'private' || w === 'priv') && (next === 'key' || next === 'keys')) return true;
   }
   return false;
 }
 
-function matchesSecretBasename(base: string, parentHasAnet: boolean): boolean {
+function matchesSecretBasenameCore(base: string, parentHasAnet: boolean): boolean {
   if (SAFE_ENV_TEMPLATES.has(base)) return false;
-  if (base === '.env' || base.startsWith('.env.') || base === '.envrc' || base.endsWith('.env')) return true;
+  if (
+    base === '.env'
+    || base.startsWith('.env.')
+    || base === '.envrc'
+    || base.startsWith('.envrc.')
+    || base.endsWith('.env')
+  ) return true;
   if (SECRET_EXACT.has(base)) return true;
   if (base.endsWith('.secret') || base.endsWith('.secrets') || base.endsWith('.token')) return true;
   if (base.endsWith('.npmrc') || base.endsWith('.netrc')) return true;
   if (base.startsWith('id_')) return true;
   if (/\.(pem|key|p12|pfx|jks|keystore)$/.test(base)) return true;
   if (parentHasAnet && ANET_PRIVATE_FILES.some(n => base.startsWith(n))) return true;
-  return matchesSecretDataWordSegments(base);
+  return matchesCredentialDataFile(base);
+}
+
+/** 剥离常见编辑器自动保存/备份/交换文件包装（如 `#.env#`、`.#.env`、`.env~`、`..env.swp`、`auth.json.backup`），返回待复判的候选基名。 */
+export function unwrapEditorBackupBasenames(base: string): string[] {
+  const candidates: string[] = [];
+  let cur = base;
+  if (cur.length > 2 && cur.startsWith('#') && cur.endsWith('#')) {
+    cur = cur.slice(1, -1);
+    candidates.push(cur);
+  }
+  if (cur.length > 2 && cur.startsWith('.#')) {
+    cur = cur.slice(2);
+    candidates.push(cur);
+  }
+  if (cur.length > 1 && cur.endsWith('~')) {
+    cur = cur.replace(/~+$/, '');
+    if (cur.length > 0) candidates.push(cur);
+  }
+  if (cur.endsWith('.swp') || cur.endsWith('.swo')) {
+    const withoutSwap = cur.slice(0, -4);
+    if (withoutSwap.length > 0) {
+      candidates.push(withoutSwap);
+      if (withoutSwap.startsWith('.') && withoutSwap.length > 1) {
+        candidates.push(withoutSwap.slice(1));
+      }
+      cur = withoutSwap;
+    }
+  }
+  for (const ext of BACKUP_STRIP_EXTS) {
+    if (cur.endsWith(ext) && cur.length > ext.length) {
+      const stripped = cur.slice(0, -ext.length);
+      candidates.push(stripped);
+      cur = stripped;
+      break;
+    }
+  }
+  return candidates;
+}
+
+function matchesSecretBasename(base: string, parentHasAnet: boolean): boolean {
+  if (matchesSecretBasenameCore(base, parentHasAnet)) return true;
+  for (const cand of unwrapEditorBackupBasenames(base)) {
+    if (matchesSecretBasenameCore(cand, parentHasAnet)) return true;
+  }
+  return false;
 }
 
 /** 1:1 对齐 Rust `local_node_fs.rs#secret_reason_for` 与 `agent-node/src/runtime/node-files.ts#secretReasonFor`。 */

@@ -333,10 +333,17 @@ const SECRET_EXACT: &[&str] = &[
     ".git-credentials",
     "passwd",
 ];
-/// 安全环境变量模板白名单（大小写不敏感）。
-const SAFE_ENV_TEMPLATES: &[&str] = &[".env.example", ".env.sample", ".env.template"];
-/// 仅在无扩展名或最终扩展名属于数据/配置/文本凭据集合时启用词段完整匹配（明确排除 `.ts`/`.tsx`/`.js`/`.rs`/`.md` 等源码与文档）。
-const SECRET_DATA_EXTS: &[&str] = &[
+/// 安全环境变量模板白名单（大小写不敏感），与 `agent-node/src/runtime/node-files.ts` 1:1 对齐。
+const SAFE_ENV_TEMPLATES: &[&str] = &[
+    ".env.example",
+    ".env.sample",
+    ".env.template",
+    ".envrc.example",
+    ".envrc.sample",
+    ".envrc.template",
+];
+/// 仅在无扩展名或最终扩展名属于凭据/数据/配置/备份集合时启用词段完整匹配（明确排除 `.ts`/`.tsx`/`.js`/`.jsx`/`.mjs`/`.cjs`/`.rs`/`.py`/`.go`/`.md` 等源码与文档）。
+const CREDENTIAL_DATA_EXTS: &[&str] = &[
     ".env",
     ".json",
     ".yaml",
@@ -352,9 +359,16 @@ const SECRET_DATA_EXTS: &[&str] = &[
     ".xml",
     ".bak",
     ".old",
+    ".backup",
+    ".orig",
+    ".save",
+    ".swp",
+    ".swo",
 ];
-/// 数据/配置/无扩展名文件的完整词段凭据关键字（按非字母数字拆分，绝不做宽泛子串匹配）。
-const SECRET_WORD_SEGMENTS: &[&str] = &[
+/// 剥离后可重新判定的常见备份扩展名（覆盖 `auth.json.backup` / `server.pem.orig` / `.npmrc.bak` 等）。
+const BACKUP_STRIP_EXTS: &[&str] = &[".bak", ".old", ".backup", ".orig", ".save"];
+/// 凭据/数据/无扩展名文件的完整词段凭据关键字（按非字母数字拆分，同时识别相邻 `api`+`key(s)` 与 `private|priv`+`key(s)`，绝不做宽泛子串匹配）。
+const CREDENTIAL_WORD_TOKENS: &[&str] = &[
     "secret",
     "secrets",
     "credential",
@@ -362,8 +376,15 @@ const SECRET_WORD_SEGMENTS: &[&str] = &[
     "token",
     "tokens",
     "password",
+    "passwords",
     "passwd",
+    "passwds",
     "apikey",
+    "apikeys",
+    "privatekey",
+    "privatekeys",
+    "privkey",
+    "privkeys",
 ];
 /// 节点目录（`.anet/` 下）里与 config.json 并列的私有文件：节点 token、节点密钥、vault 授权、
 /// 本机 IPC token（#5995）。按前缀匹配，备份/临时副本同样隐藏。与 agent-node node-files.ts 一致。
@@ -440,10 +461,10 @@ fn split_stem_and_ext(base: &str) -> (&str, Option<&str>) {
     }
 }
 
-fn matches_secret_data_word_segments(base: &str) -> bool {
+fn matches_credential_data_file(base: &str) -> bool {
     let (stem, ext) = split_stem_and_ext(base);
     if let Some(e) = ext {
-        if !SECRET_DATA_EXTS.contains(&e) {
+        if !CREDENTIAL_DATA_EXTS.contains(&e) {
             return false;
         }
     }
@@ -452,21 +473,30 @@ fn matches_secret_data_word_segments(base: &str) -> bool {
         .filter(|w| !w.is_empty())
         .collect();
     for (idx, word) in words.iter().enumerate() {
-        if SECRET_WORD_SEGMENTS.contains(word) {
+        if CREDENTIAL_WORD_TOKENS.contains(word) {
             return true;
         }
-        if *word == "api" && words.get(idx + 1) == Some(&"key") {
+        let next = words.get(idx + 1).copied();
+        if *word == "api" && matches!(next, Some("key" | "keys")) {
+            return true;
+        }
+        if matches!(*word, "private" | "priv") && matches!(next, Some("key" | "keys")) {
             return true;
         }
     }
     false
 }
 
-fn matches_secret_basename(base: &str, parent_has_anet: bool) -> bool {
+fn matches_secret_basename_core(base: &str, parent_has_anet: bool) -> bool {
     if SAFE_ENV_TEMPLATES.contains(&base) {
         return false;
     }
-    if base == ".env" || base.starts_with(".env.") || base == ".envrc" || base.ends_with(".env") {
+    if base == ".env"
+        || base.starts_with(".env.")
+        || base == ".envrc"
+        || base.starts_with(".envrc.")
+        || base.ends_with(".env")
+    {
         return true;
     }
     if SECRET_EXACT.contains(&base) {
@@ -493,7 +523,56 @@ fn matches_secret_basename(base: &str, parent_has_anet: bool) -> bool {
     if parent_has_anet && ANET_PRIVATE_FILES.iter().any(|name| base.starts_with(name)) {
         return true;
     }
-    matches_secret_data_word_segments(base)
+    matches_credential_data_file(base)
+}
+
+/// 剥离常见编辑器自动保存/备份/交换文件包装（如 `#.env#`、`.#.env`、`.env~`、`..env.swp`、`auth.json.backup`），返回待复判的候选基名。
+fn unwrap_editor_backup_basenames(base: &str) -> Vec<&str> {
+    let mut candidates: Vec<&str> = Vec::new();
+    let mut cur = base;
+    if cur.len() > 2 && cur.starts_with('#') && cur.ends_with('#') {
+        cur = &cur[1..cur.len() - 1];
+        candidates.push(cur);
+    }
+    if cur.len() > 2 && cur.starts_with(".#") {
+        cur = &cur[2..];
+        candidates.push(cur);
+    }
+    if cur.len() > 1 && cur.ends_with('~') {
+        cur = cur.trim_end_matches('~');
+        if !cur.is_empty() {
+            candidates.push(cur);
+        }
+    }
+    if let Some(without_swap) = cur.strip_suffix(".swp").or_else(|| cur.strip_suffix(".swo")) {
+        if !without_swap.is_empty() {
+            candidates.push(without_swap);
+            if let Some(no_dot) = without_swap.strip_prefix('.') {
+                if !no_dot.is_empty() {
+                    candidates.push(no_dot);
+                }
+            }
+            cur = without_swap;
+        }
+    }
+    for ext in BACKUP_STRIP_EXTS {
+        if let Some(stripped) = cur.strip_suffix(ext) {
+            if !stripped.is_empty() {
+                candidates.push(stripped);
+                break;
+            }
+        }
+    }
+    candidates
+}
+
+fn matches_secret_basename(base: &str, parent_has_anet: bool) -> bool {
+    if matches_secret_basename_core(base, parent_has_anet) {
+        return true;
+    }
+    unwrap_editor_backup_basenames(base)
+        .into_iter()
+        .any(|cand| matches_secret_basename_core(cand, parent_has_anet))
 }
 
 /// 1:1 对齐 `agent-node/src/runtime/node-files.ts#secretReasonFor`（精确基名/模式匹配，绝不误杀正常源码文件）：
@@ -3207,7 +3286,7 @@ mod tests {
         let raw = include_str!("../../src/node-files-secret-fixtures.json");
         let cases: Vec<SecretFixtureCase> =
             serde_json::from_str(raw).expect("valid node-files-secret-fixtures.json");
-        assert!(cases.len() >= 40, "expected >= 40 shared fixture cases");
+        assert_eq!(cases.len(), 134, "expected 134 shared fixture cases aligned with #4096");
         for c in &cases {
             assert_eq!(
                 secret_reason_for(&c.rel_posix, &c.root_abs),

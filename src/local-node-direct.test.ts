@@ -236,9 +236,11 @@ console.log('local-node-direct (#5994 本机可见性 + 多账号隔离 + 零 Hu
     && rustFs.includes('SKIPPED_DIRS')
     && rustFs.includes('SECRET_EXACT')
     && rustFs.includes('SAFE_ENV_TEMPLATES')
-    && rustFs.includes('SECRET_DATA_EXTS')
-    && rustFs.includes('SECRET_WORD_SEGMENTS')
-    && rustFs.includes('matches_secret_data_word_segments')
+    && rustFs.includes('CREDENTIAL_DATA_EXTS')
+    && rustFs.includes('CREDENTIAL_WORD_TOKENS')
+    && rustFs.includes('BACKUP_STRIP_EXTS')
+    && rustFs.includes('unwrap_editor_backup_basenames')
+    && rustFs.includes('matches_credential_data_file')
     && rustFs.includes('strip_staged_uuid_prefix')
     && rustFs.includes('fn secret_reason_for(')
     && rustFs.includes('fn no_descend_reason_for(')
@@ -275,7 +277,7 @@ console.log('local-node-direct (#5994 本机可见性 + 多账号隔离 + 零 Hu
     }
   }
   ck(`共享凭据/no_descend JSON fixture 全量通过（${fixtures.length} 条正反用例）`,
-    fixtures.length >= 70 && mismatches.length === 0, mismatches);
+    fixtures.length === 134 && mismatches.length === 0, mismatches);
 }
 
 console.log(`${pass}/${total} passed`);
