@@ -5,6 +5,12 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.664:",
+  "- 新增：Agent 列表每行直接给出「消息」「管理」快捷按钮，不用再进详情页（#1847）。",
+  "- 改进：节点页顶部换成清晰的 AI 品牌标识，运行时信息不再挤成一枚文字胶囊（#1858）。",
+  "- 改进：聊天里的密钥授权卡重新梳理层级，密钥徽标与保险库入口更醒目（#1842）。",
+  "- 修复：浅色模式下手机资料卡头像不可见；现在使用真实头像与透明光晕头部（#1844）。",
+  "",
   "What's new in 0.2.663:",
   "- 修复：「设置 → 关于 → 更新日志」在离线时也能显示每个版本的发布日期（此前 0.2.310 之后的版本都没有日期）。",
   "",
@@ -2674,6 +2680,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.663": "2026-12-08T03:57:32Z",
   "0.2.662": "2026-12-07T21:26:23Z",
   "0.2.661": "2026-12-07T15:14:44Z",
   "0.2.660": "2026-12-07T13:46:36Z",
