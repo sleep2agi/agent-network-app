@@ -36,7 +36,7 @@ export function imagesForResend(
       imgs.push({ uri: a.uri, fileName: a.fileName, mimeType: a.mimeType, fileSize: a.fileSize, width: a.width, height: a.height });
       return;
     }
-    if (a.uploaded) {
+    if (a.uploaded?.up.file_id) {
       const id = a.uploaded.up.file_id;
       imgs.push({ uri: `${serverUrl}/api/files/${id}`, fileName: a.uploaded.name, mimeType: a.uploaded.mime, fileSize: a.uploaded.up.size, hubFileId: id });
       return;

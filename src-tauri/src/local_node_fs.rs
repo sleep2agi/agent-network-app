@@ -259,16 +259,20 @@ fn is_valid_skill_name(name: &str) -> bool {
 }
 
 pub(crate) fn normalize_rel_path(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
     if raw.contains('\0')
         || raw.contains('\\')
-        || raw.starts_with('/')
-        || raw.starts_with('~')
-        || (raw.len() >= 2 && raw.as_bytes()[0].is_ascii_alphabetic() && raw.as_bytes()[1] == b':')
+        || trimmed.starts_with("//")
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('~')
+        || (trimmed.len() >= 2
+            && trimmed.as_bytes()[0].is_ascii_alphabetic()
+            && trimmed.as_bytes()[1] == b':')
     {
         return None;
     }
     let mut segs: Vec<&str> = Vec::new();
-    for seg in raw.split('/') {
+    for seg in trimmed.split('/') {
         if seg.is_empty() || seg == "." {
             continue;
         }
@@ -1397,6 +1401,32 @@ fn has_unix_executable_bit(_meta: &fs::Metadata) -> bool {
     false
 }
 
+#[cfg(unix)]
+fn has_multiple_hardlinks(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    meta.is_file() && meta.nlink() > 1
+}
+
+#[cfg(not(unix))]
+fn has_multiple_hardlinks(_meta: &fs::Metadata) -> bool {
+    false
+}
+
+/// 拒绝 `\\server\...` 与 `//server/...`（含 `\\?\UNC\...`）网络共享 UNC 路径，防止触发远程 SMB 凭据泄露。
+pub(crate) fn is_unc_path(path: &Path) -> bool {
+    let clean = strip_windows_verbatim_prefix(path);
+    let raw = clean.to_string_lossy();
+    let trimmed = raw.trim();
+    trimmed.starts_with(r"\\") || trimmed.starts_with("//")
+}
+
+fn verify_staged_temp_file_safe(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    !meta.file_type().is_symlink() && meta.is_file() && !has_multiple_hardlinks(&meta)
+}
+
 /// 校验 `open_local_node_file` 目标：除常规沙箱/凭据/无软链检查外，一律拦截可执行与脚本类文件
 /// （三端扩展名黑名单 + `.app` 等包目录 + Unix 执行位），被拦文件只允许「在文件夹中显示」。
 pub(crate) fn validate_open_local_file_target(
@@ -1630,6 +1660,9 @@ fn resolve_authorized_local_file(
     let Some(ref workdir) = verified.workdir else {
         return Err(("unmatched", String::new()));
     };
+    if is_unc_path(workdir) {
+        return Err(("forbidden", "已拦截 UNC 网络共享路径，禁止本机直读或打开".to_owned()));
+    }
     let Some(norm_path) = normalize_rel_path(rel_path).filter(|p| !p.is_empty() || allow_dir) else {
         return Err(("invalid_path", "文件路径不合法，仅允许访问节点工作目录以内的相对路径".to_owned()));
     };
@@ -1663,6 +1696,9 @@ fn resolve_authorized_local_file(
     let Some(target) = resolve_confined_rel_path(workdir, &norm_path) else {
         return Err(("forbidden", "文件路径超出节点工作目录安全边界（符号链接已拦截）".to_owned()));
     };
+    if is_unc_path(&target) {
+        return Err(("forbidden", "已拦截 UNC 网络共享路径，禁止本机直读或打开".to_owned()));
+    }
     let rel_real = rel_posix_from_root(workdir, &target);
     if secret_reason_for(&rel_real, &root_abs).is_some() {
         return Err(("secret", "该文件属于敏感凭据，已禁止本机直读或打开".to_owned()));
@@ -1674,6 +1710,9 @@ fn resolve_authorized_local_file(
         .map_err(|_| ("not_found", "本机文件已不可访问".to_owned()))?;
     if meta.file_type().is_symlink() {
         return Err(("forbidden", "已拦截符号链接文件".to_owned()));
+    }
+    if has_multiple_hardlinks(&meta) {
+        return Err(("forbidden", "已拦截硬链接文件，不允许本机直读或打开".to_owned()));
     }
     if !allow_dir && !meta.is_file() {
         return Err(("forbidden", "目标不是可打开的普通文件".to_owned()));
@@ -1714,6 +1753,9 @@ fn stage_local_attachment_inner(
             error: None,
         };
     };
+    if is_unc_path(workdir) {
+        return stage_err(true, "已拦截 UNC 网络共享工作目录，禁止本机直传");
+    }
 
     let safe_name = sanitize_attachment_filename(&req.file_name);
     let root_abs = path_to_posix(workdir);
@@ -1800,6 +1842,10 @@ fn stage_local_attachment_inner(
                 format!("文件超过本机直传 {}MB 上限", MAX_LOCAL_STAGE_BYTES / (1024 * 1024)),
             );
         }
+        if !verify_staged_temp_file_safe(&entry.temp_path) {
+            let _ = fs::remove_file(&entry.temp_path);
+            return stage_err(true, "本机附件临时文件存在硬链接或符号链接异常，已中止写入");
+        }
         if !chunk_bytes.is_empty() {
             let write_res = OpenOptions::new()
                 .append(true)
@@ -1830,6 +1876,10 @@ fn stage_local_attachment_inner(
         }
 
         drop(guard);
+        if !verify_staged_temp_file_safe(&entry.temp_path) {
+            let _ = fs::remove_file(&entry.temp_path);
+            return stage_err(true, "本机附件临时文件存在硬链接或符号链接异常，已拒绝落盘");
+        }
         if fs::rename(&entry.temp_path, &entry.final_path).is_err() {
             let _ = fs::remove_file(&entry.temp_path);
             return stage_err(true, "完成本机附件落盘失败，请重试");
@@ -1892,6 +1942,10 @@ fn stage_local_attachment_inner(
         return stage_err(true, "缺少待落盘的附件数据");
     };
 
+    if !verify_staged_temp_file_safe(&temp_path) {
+        let _ = fs::remove_file(&temp_path);
+        return stage_err(true, "本机附件临时文件存在硬链接或符号链接异常，已拒绝落盘");
+    }
     if fs::rename(&temp_path, &final_path).is_err() {
         let _ = fs::remove_file(&temp_path);
         return stage_err(true, "完成本机附件落盘失败，请重试");
@@ -2972,6 +3026,40 @@ mod tests {
                 .expect_err("expected extensionless executable file to be blocked");
             assert_eq!(err.0, "blocked_executable");
             assert_eq!(err.1, OPEN_BLOCKED_SAFETY_MSG);
+        }
+    }
+
+    #[test]
+    fn unc_paths_and_unix_hardlinks_are_rejected() {
+        // 1) //server 与 \\server（含 \\?\UNC\... 与带前导空白）一律拦截
+        assert!(normalize_rel_path("//server/share/a.txt").is_none());
+        assert!(normalize_rel_path("  //server/share/a.txt").is_none());
+        assert!(normalize_rel_path(r"\\server\share\a.txt").is_none());
+        assert!(is_unc_path(Path::new("//server/share/a.txt")));
+        assert!(is_unc_path(Path::new(r"\\server\share\a.txt")));
+        assert!(is_unc_path(Path::new(r"\\?\UNC\server\share\a.txt")));
+        assert!(!is_unc_path(Path::new(r"\\?\F:\anet_tmwork\README.md")));
+        assert!(!is_unc_path(Path::new("/home/alice/project/README.md")));
+
+        // 2) Unix 平台对硬链接（nlink > 1）一律拦截 read / open / reveal / stage temp
+        #[cfg(unix)]
+        {
+            let (_tmp, verified) = setup_node_workspace_at("antigravity-acp", "project_hardlink_guard");
+            let wd = verified.workdir.as_ref().unwrap().clone();
+            let outside = _tmp.path().join("outside_hardlink_source.txt");
+            fs::write(&outside, "secret-outside-hardlink").unwrap();
+            let linked = wd.join("hardlinked.txt");
+            fs::hard_link(&outside, &linked).unwrap();
+
+            let read_res = read_local_node_binary_inner(&verified, "hardlinked.txt", None);
+            assert!(read_res.matched && !read_res.ok && read_res.bytes_base64.is_none());
+            assert!(validate_open_local_file_target(&verified, "hardlinked.txt").is_err());
+            assert!(resolve_authorized_local_file(&verified, "hardlinked.txt", true).is_err());
+            assert!(!verify_staged_temp_file_safe(&linked));
+
+            let normal = wd.join("normal_single_link.txt");
+            fs::write(&normal, "safe").unwrap();
+            assert!(verify_staged_temp_file_safe(&normal));
         }
     }
 }

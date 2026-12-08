@@ -12,11 +12,14 @@
 // 3. 大文件（> 4MB）在 WebView 中自动按 4MB 分片流式写入 Rust，避免 JS Base64 峰值 OOM。
 // 纯逻辑，不 import react-native。
 
-import type { Session } from './api';
+import type { Session, TaskAttachment } from './api';
+import { attachmentDisplayName, type ParsedAttachmentRef } from './attachment-display';
 import { bytesToBase64, isTauriDesktop } from './desktop-download';
 import { MAX_UPLOAD_BYTES } from './image-draft';
+import type { LocalIpcCapabilities, LocalIpcEvent } from './local-ipc';
 import type { LocalScopeConfig } from './local-node-direct';
 import { normalizeRelPath } from './node-files';
+import { SendTaskError } from './send-failure-reason';
 
 export const LOCAL_STAGE_COMMAND = 'stage_local_node_attachment';
 export const LOCAL_BINARY_COMMAND = 'read_local_node_binary';
@@ -47,8 +50,6 @@ export type LocalAttachmentSendMode =
 export interface LocalAttachmentSendPlan {
   mode: LocalAttachmentSendMode;
   maxBytes: number;
-  /** 仅 `local_first` 模式且 ≤ 12MB 时是否允许后台非阻塞补传 Hub 供手机端回看。 */
-  allowBackgroundHubSync: boolean;
 }
 
 export type StageLocalAttachmentResult =
@@ -176,16 +177,19 @@ export function buildSyntheticLocalFileId(sha256: string): string {
   return `local_${suffix}`;
 }
 
-export function nodeSupportsLocalAttachments(
+export function supportsLocalAttachments(
   session?: Pick<Session, 'local_attachments_capable'> | null,
+  localIpcCaps?: Pick<LocalIpcCapabilities, 'localAttachments'> | null,
 ): boolean {
-  return session?.local_attachments_capable === true;
+  return Boolean(localIpcCaps?.localAttachments) || session?.local_attachments_capable === true;
 }
+
+export const nodeSupportsLocalAttachments = supportsLocalAttachments;
 
 /**
  * 决策某条附件在本机/远程、新/老节点场景下的发送路径：
  * - 非 Tauri / 非本机节点：`hub_only`（完全沿用 12MB Hub/S3 路径）；
- * - 本机且节点已声明支持 `local_rel_path`：`local_first`（毫秒级本机直落盘即发，零阻塞 S3；≤12MB 可后台非阻塞补传）；
+ * - 本机且节点已声明支持本机直传（IPC `hello.capabilities.localAttachments` 或 `session.local_attachments_capable`）：`local_first`（毫秒级本机直落盘即发，零阻塞 S3，不发孤儿后台上传）；
  * - 本机但节点尚未升级（如 .238）：
  *   * >12MB：`local_only_large`（突破 12MB 限制，纯本机直落盘 + 相对路径提示）；
  *   * ≤12MB：`local_stage_with_hub_compat`（先本机直落盘供桌面直开 + 保底附带 Hub `file_id` 避免打挂老节点）。
@@ -196,13 +200,11 @@ export function planLocalAttachmentSend(input: {
   localNodeId: string | null | undefined;
   nodeCapable: boolean;
   fileSize?: number;
-  backgroundHubSync?: boolean;
 }): LocalAttachmentSendPlan {
   if (!input.isTauriDesktop || !input.isLocalNode || !input.localNodeId?.trim()) {
     return {
       mode: 'hub_only',
       maxBytes: MAX_UPLOAD_BYTES,
-      allowBackgroundHubSync: false,
     };
   }
   const size = typeof input.fileSize === 'number' && Number.isFinite(input.fileSize) ? input.fileSize : 0;
@@ -210,24 +212,45 @@ export function planLocalAttachmentSend(input: {
     return {
       mode: 'local_first',
       maxBytes: MAX_LOCAL_STAGE_BYTES,
-      allowBackgroundHubSync: Boolean(input.backgroundHubSync) && size > 0 && size <= MAX_UPLOAD_BYTES,
     };
   }
   if (size > MAX_UPLOAD_BYTES) {
     return {
       mode: 'local_only_large',
       maxBytes: MAX_LOCAL_STAGE_BYTES,
-      allowBackgroundHubSync: false,
     };
   }
   return {
     mode: 'local_stage_with_hub_compat',
     maxBytes: MAX_LOCAL_STAGE_BYTES,
-    allowBackgroundHubSync: false,
   };
 }
 
-/** 校验某条附件的 `local_rel_path` 是否可安全绑定到当前本机节点。 */
+/** 构造 POST `/api/task` 的 `TaskAttachment`：`local_only` 纯本机附件绝不填合成 `file_id`。 */
+export function buildTaskAttachment(
+  img: { fileName: string },
+  up: {
+    file_id?: string;
+    mime: string;
+    size: number;
+    local_rel_path?: string;
+    local_only?: boolean;
+    local_node_id?: string;
+  },
+): TaskAttachment {
+  return {
+    type: 'file',
+    ...(!up.local_only && up.file_id ? { file_id: up.file_id } : {}),
+    name: img.fileName,
+    mime: up.mime,
+    size: up.size,
+    ...(up.local_rel_path ? { local_rel_path: up.local_rel_path } : {}),
+    ...(up.local_only ? { local_only: true } : {}),
+    ...(up.local_node_id ? { local_node_id: up.local_node_id } : {}),
+  };
+}
+
+/** 校验某条附件的 `local_rel_path` 是否可安全绑定到当前本机节点（严禁 fail-open：缺失 `local_node_id` 一律拒绝）。 */
 export function canUseLocalAttachmentForNode(
   ref: { localRelPath?: string | null; localNodeId?: string | null },
   activeLocalNodeId: string | null | undefined,
@@ -236,8 +259,202 @@ export function canUseLocalAttachmentForNode(
   if (!isLocalNode || !activeLocalNodeId?.trim()) return false;
   if (!normalizeLocalRelPath(ref.localRelPath)) return false;
   const bound = ref.localNodeId?.trim();
-  if (bound && bound !== activeLocalNodeId.trim()) return false;
+  if (!bound || bound !== activeLocalNodeId.trim()) return false;
   return true;
+}
+
+/** 判断 `/api/task` 失败是否属于老 Hub `.319` 拒绝 `local_only` / 无 `file_id` / 超 12MB 附件的 400 `bad_attachments`。 */
+export function isLocalAttachmentCompatError(err: unknown): boolean {
+  const status = err instanceof SendTaskError
+    ? err.status
+    : typeof (err as any)?.status === 'number'
+      ? (err as any).status
+      : undefined;
+  const code = err instanceof SendTaskError
+    ? err.code
+    : typeof (err as any)?.code === 'string'
+      ? (err as any).code
+      : undefined;
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  if (code === 'bad_attachments') return true;
+  if (status === 400) {
+    if (!code || /bad_attachments|attachment|file_id|size|too[_ ]?large|max/i.test(code)) {
+      return true;
+    }
+    if (/bad_attachments|attachment|file_id|size|too[_ ]?large|max/i.test(msg)) {
+      return true;
+    }
+  }
+  return /\bbad_attachments\b/i.test(msg)
+    || (/HTTP\s*400\b/i.test(msg) && /attachment|file_id|size|too[_ ]?large|max/i.test(msg));
+}
+
+/**
+ * 老 Hub `.319` 对 `meta.attachments` 返回 400 `bad_attachments` 时构造兼容重试载荷：
+ * - 将所有无真实 Hub `file_id`（即 `local_only`）的条目移出顶层 `attachments`（保留已有 Hub `file_id` 的条目）；
+ * - 完整保留全部本机条目在 `metaLocalAttachments` 中，随 `meta.local_attachments` 原样透传给节点。
+ */
+export function buildLocalCompatRetryPayload(attachments?: readonly TaskAttachment[]): {
+  shouldRetry: boolean;
+  compatAttachments: TaskAttachment[] | undefined;
+  metaLocalAttachments: TaskAttachment[];
+} {
+  if (!attachments?.length) {
+    return { shouldRetry: false, compatAttachments: undefined, metaLocalAttachments: [] };
+  }
+  const hasLocalOnlyOrNoFileId = attachments.some(a => a.local_only === true || !a.file_id);
+  if (!hasLocalOnlyOrNoFileId) {
+    return { shouldRetry: false, compatAttachments: undefined, metaLocalAttachments: [] };
+  }
+  const keptHubAttachments = attachments
+    .filter(a => Boolean(a.file_id) && !a.local_only && !isSyntheticLocalFileId(a.file_id))
+    .map(a => ({
+      type: 'file' as const,
+      file_id: a.file_id!,
+      ...(a.name ? { name: a.name } : {}),
+      ...(a.mime ? { mime: a.mime } : {}),
+      ...(typeof a.size === 'number' && a.size <= MAX_UPLOAD_BYTES ? { size: a.size } : {}),
+    }));
+  const metaLocalAttachments = attachments.filter(a => Boolean(a.local_rel_path && a.local_node_id));
+  return {
+    shouldRetry: true,
+    compatAttachments: keptHubAttachments.length ? keptHubAttachments : undefined,
+    metaLocalAttachments,
+  };
+}
+
+const VALID_HUB_FILE_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+
+function syntheticUiKeyForLocalRel(rel: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < rel.length; i++) {
+    hash ^= rel.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `local_${(hash >>> 0).toString(16).padStart(8, '0')}_${rel.length}`;
+}
+
+/**
+ * 消费经同 UID / 0600 认证的本机 IPC `task_completed` 事件，提取并强校验回复本机附件：
+ * - 仅接受 `event.kind === 'task_completed'`；
+ * - 每条必须具备安全 POSIX `local_rel_path` 且 `local_node_id` 严格等于当前认证连接的 `authenticatedNodeId`（严禁 fail-open）。
+ */
+export function extractLocalIpcTaskCompletedAttachments(
+  event: LocalIpcEvent,
+  authenticatedNodeId: string | null | undefined,
+): { taskId: string; attachments: ParsedAttachmentRef[] } | null {
+  if (event.kind !== 'task_completed') return null;
+  const authNodeId = typeof authenticatedNodeId === 'string' ? authenticatedNodeId.trim() : '';
+  if (!authNodeId) return null;
+  const taskId = (event.taskId || (typeof event.data.task_id === 'string' ? event.data.task_id : '')).trim();
+  if (!taskId) return null;
+  const rawList = Array.isArray(event.data.reply_attachments)
+    ? event.data.reply_attachments
+    : Array.isArray(event.data.attachments)
+      ? event.data.attachments
+      : [];
+  if (!rawList.length) return null;
+
+  const out: ParsedAttachmentRef[] = [];
+  const seenRel = new Set<string>();
+  for (const raw of rawList.slice(0, 20)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const obj = raw as Record<string, unknown>;
+    const localRelPath = normalizeLocalRelPath(obj.local_rel_path);
+    const localNodeId = typeof obj.local_node_id === 'string' ? obj.local_node_id.trim() : '';
+    if (!localRelPath || !localNodeId || localNodeId !== authNodeId) continue;
+    if (seenRel.has(localRelPath)) continue;
+    seenRel.add(localRelPath);
+
+    const rawFileId = typeof obj.file_id === 'string' ? obj.file_id.trim() : '';
+    const validFileId = VALID_HUB_FILE_ID_RE.test(rawFileId) && !isSyntheticLocalFileId(rawFileId)
+      ? rawFileId
+      : null;
+    const mime = typeof obj.mime === 'string' && obj.mime.trim() ? obj.mime.trim() : undefined;
+    const size = typeof obj.size === 'number' && Number.isFinite(obj.size) && obj.size >= 0
+      ? Math.floor(obj.size)
+      : undefined;
+    const localOnly = obj.local_only === true || !validFileId ? true : undefined;
+    const rawName = typeof obj.name === 'string' && obj.name.trim()
+      ? obj.name.trim()
+      : (localRelPath.split('/').pop() || 'attachment');
+    out.push({
+      fileId: validFileId ?? syntheticUiKeyForLocalRel(localRelPath),
+      name: attachmentDisplayName(rawName, mime),
+      ...(mime ? { mime } : {}),
+      ...(size !== undefined ? { size } : {}),
+      localRelPath,
+      localNodeId,
+      ...(localOnly ? { localOnly } : {}),
+    });
+  }
+  return out.length ? { taskId, attachments: out } : null;
+}
+
+const MAX_IPC_REPLY_TASKS_PER_SCOPE = 50;
+let activeIpcReplyScope = '';
+const ipcReplyAttachmentsStore = new Map<string, ParsedAttachmentRef[]>();
+
+/** 切换账号/网络作用域时立即清空本机 IPC `task_completed` 回复附件缓存，杜绝跨账号串台。 */
+export function activateLocalIpcReplyAttachmentsScope(scope: string): void {
+  const next = scope.trim();
+  if (next === activeIpcReplyScope) return;
+  activeIpcReplyScope = next;
+  ipcReplyAttachmentsStore.clear();
+}
+
+/** 写入经同机认证 IPC `task_completed` 校验通过的回复附件，按 `task_id` 绑定（有界 ≤ 50 条）。 */
+export function recordLocalIpcReplyAttachments(
+  scope: string,
+  taskId: string,
+  refs: readonly ParsedAttachmentRef[],
+): void {
+  const cleanScope = scope.trim();
+  const cleanTaskId = taskId.trim();
+  if (!cleanScope || !cleanTaskId || !refs.length) return;
+  if (cleanScope !== activeIpcReplyScope) {
+    activeIpcReplyScope = cleanScope;
+    ipcReplyAttachmentsStore.clear();
+  }
+  ipcReplyAttachmentsStore.delete(cleanTaskId);
+  ipcReplyAttachmentsStore.set(cleanTaskId, [...refs]);
+  while (ipcReplyAttachmentsStore.size > MAX_IPC_REPLY_TASKS_PER_SCOPE) {
+    const oldest = ipcReplyAttachmentsStore.keys().next().value;
+    if (oldest === undefined) break;
+    ipcReplyAttachmentsStore.delete(oldest);
+  }
+}
+
+/** 读取当前作用域下指定 `task_id` 经本机 IPC 收到的回复附件。 */
+export function getLocalIpcReplyAttachments(taskId: string | null | undefined): readonly ParsedAttachmentRef[] {
+  const clean = typeof taskId === 'string' ? taskId.trim() : '';
+  if (!clean) return [];
+  return ipcReplyAttachmentsStore.get(clean) ?? [];
+}
+
+/** 决定点击 `local_only` 图片时的打开行为：绝不弹出空白 viewer。 */
+export function resolveLocalOnlyImageOpenAction(input: {
+  key: string;
+  name: string;
+  mime?: string;
+  resolvedUri?: string;
+  hasLocalFile: boolean;
+}): { kind: 'in_app_viewer'; image: { key: string; name: string; uri: string; mime?: string } } | { kind: 'open_local_file' } | { kind: 'noop' } {
+  if (input.resolvedUri && input.resolvedUri.trim()) {
+    return {
+      kind: 'in_app_viewer',
+      image: {
+        key: input.key,
+        name: input.name,
+        uri: input.resolvedUri.trim(),
+        ...(input.mime ? { mime: input.mime } : {}),
+      },
+    };
+  }
+  if (input.hasLocalFile) {
+    return { kind: 'open_local_file' };
+  }
+  return { kind: 'noop' };
 }
 
 /** 纯本机直传（`local_only: true`）发给节点的规范相对路径提示（绝不含绝对路径与假 /api/files URL）。 */
@@ -494,11 +711,4 @@ export async function revealLocalNodeFile(
   } catch {
     return { matched: false };
   }
-}
-
-/** 非阻塞后台补传（供 `local_first` 模式下 ≤12MB 附件跨端回看；失败静默忽略，绝不影响本机主流程）。 */
-export function runBackgroundLocalHubSync(task: () => Promise<unknown>): void {
-  void Promise.resolve()
-    .then(task)
-    .catch(() => { /* best-effort background sync only */ });
 }

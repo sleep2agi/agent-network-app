@@ -136,8 +136,9 @@ const parseMetaRefs = (raw: unknown, key: 'attachments' | 'reply_attachments'): 
   if (!raw) return [];
   try {
     const meta = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    if (!meta || typeof meta !== 'object' || !Array.isArray((meta as any)[key])) return [];
-    return (meta as any)[key].flatMap((value: any) => {
+    if (!meta || typeof meta !== 'object') return [];
+    const list = Array.isArray((meta as any)[key]) ? (meta as any)[key] : [];
+    const out: ParsedAttachmentRef[] = list.flatMap((value: any) => {
       if (!value || value.type !== 'file') return [];
       const localRelPath = normalizeSafePosixRel(value.local_rel_path);
       const localOnly = value.local_only === true ? true : undefined;
@@ -147,49 +148,53 @@ const parseMetaRefs = (raw: unknown, key: 'attachments' | 'reply_attachments'): 
       const validFileId = typeof value.file_id === 'string' && VALID_FILE_ID.test(value.file_id)
         ? value.file_id
         : null;
-      if (!validFileId && !(localOnly && localRelPath)) return [];
+      if (!validFileId && !(localOnly && localRelPath && localNodeId)) return [];
       return [{
         fileId: validFileId ?? syntheticKeyForLocalRel(localRelPath!),
         name: attachmentDisplayName(value.name, value.mime),
         mime: typeof value.mime === 'string' ? value.mime : undefined,
         size: typeof value.size === 'number' ? value.size : undefined,
-        ...(localRelPath ? { localRelPath } : {}),
+        ...(localRelPath && localNodeId ? { localRelPath, localNodeId } : {}),
         ...(localOnly ? { localOnly } : {}),
-        ...(localNodeId ? { localNodeId } : {}),
       }];
     });
+    // #6012：老 Hub .319 会剥离 meta.attachments 扩展字段或拒绝无 file_id 条目，但原样保留 meta.local_attachments
+    if (key === 'attachments' && Array.isArray((meta as any).local_attachments)) {
+      for (const value of (meta as any).local_attachments.slice(0, 20)) {
+        if (!value || typeof value !== 'object') continue;
+        const localRelPath = normalizeSafePosixRel(value.local_rel_path);
+        const localNodeId = typeof value.local_node_id === 'string' && value.local_node_id.trim()
+          ? value.local_node_id.trim()
+          : undefined;
+        if (!localRelPath || !localNodeId) continue;
+        const name = attachmentDisplayName(value.name, value.mime);
+        const size = typeof value.size === 'number' ? value.size : undefined;
+        const existingByRel = out.find(v => v.localRelPath === localRelPath && v.localNodeId === localNodeId);
+        if (existingByRel) continue;
+        const existingByName = out.find(
+          v => !v.localRelPath && v.name === name && (size === undefined || v.size === undefined || v.size === size),
+        );
+        if (existingByName) {
+          existingByName.localRelPath = localRelPath;
+          existingByName.localNodeId = localNodeId;
+          if (value.local_only === true) existingByName.localOnly = true;
+          continue;
+        }
+        out.push({
+          fileId: syntheticKeyForLocalRel(localRelPath),
+          name,
+          mime: typeof value.mime === 'string' ? value.mime : undefined,
+          size,
+          localRelPath,
+          localNodeId,
+          localOnly: value.local_only !== false ? true : undefined,
+        });
+      }
+    }
+    return out;
   } catch {
     return [];
   }
-};
-
-/** #6012：从文本提示中提取规范化的 `本机相对路径: <rel>`（兼容未升级 meta 字段的旧 Hub）。 */
-export const parseLocalAttachmentRefsFromText = (text: string): ParsedAttachmentRef[] => {
-  const out: ParsedAttachmentRef[] = [];
-  const seen = new Set<string>();
-  const lines = text.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const m = /^\s*本机相对路径\s*[:：]\s*(.+?)\s*$/.exec(lines[i] ?? '');
-    if (!m) continue;
-    const rel = normalizeSafePosixRel(m[1]);
-    if (!rel || seen.has(rel)) continue;
-    seen.add(rel);
-    const prevLine = lines[i - 1] ?? '';
-    const header = /^\s*📎\s*附件\s+(.+?)(?:\s*[（(]([^)）]+)[)）])?\s*$/.exec(prevLine);
-    const rawMeta = header?.[2] ?? '';
-    const mimeMatch = /^([a-z0-9.+-]+\/[a-z0-9.+*-]+)/i.exec(rawMeta.trim());
-    const baseName = rel.split('/').pop()?.replace(/^[0-9a-f]{32}_/i, '') || rel;
-    const name = header?.[1]?.trim() || baseName;
-    out.push({
-      fileId: syntheticKeyForLocalRel(rel),
-      name,
-      ...(mimeMatch ? { mime: mimeMatch[1] } : {}),
-      fromText: true,
-      localRelPath: rel,
-      localOnly: /本机直传/.test(rawMeta) ? true : undefined,
-    });
-  }
-  return out;
 };
 
 /** #296 —— 主动消息只有附件时,气泡正文用「[图片]」/「[文件]」占位(否则那条消息连气泡都不存在);

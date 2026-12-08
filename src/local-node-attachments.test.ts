@@ -2,8 +2,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  buildLocalCompatRetryPayload,
   buildSyntheticLocalFileId,
+  buildTaskAttachment,
   canUseLocalAttachmentForNode,
+  extractLocalIpcTaskCompletedAttachments,
+  isLocalAttachmentCompatError,
   isLocalOpenBlockedByName,
   isSyntheticLocalFileId,
   LOCAL_BINARY_COMMAND,
@@ -19,16 +23,18 @@ import {
   openLocalNodeFile,
   planLocalAttachmentSend,
   readLocalNodeBinary,
+  resolveLocalOnlyImageOpenAction,
   revealLocalNodeFile,
   setLocalAttachmentInvokerForTest,
   stageLocalNodeAttachment,
+  supportsLocalAttachments,
 } from './local-node-attachments';
 import {
   cleanAttachmentDebugText,
-  parseLocalAttachmentRefsFromText,
   parseMetaAttachmentRefs,
   parseMetaReplyAttachmentRefs,
 } from './attachment-display';
+import { normalizeMetaLocalAttachments, SendTaskError } from './api';
 import { MAX_UPLOAD_BYTES, oversizeMessage, sendBlocker } from './image-draft';
 
 let pass = 0;
@@ -77,30 +83,28 @@ const CFG = {
     isTauriDesktop: true,
     isLocalNode: true,
     localNodeId: 'n_local',
-    nodeCapable: true,
+    nodeCapable: supportsLocalAttachments({ local_attachments_capable: undefined }, { localAttachments: true }),
     fileSize: 3 * 1024 * 1024,
-    backgroundHubSync: true,
   });
   const capableBig = planLocalAttachmentSend({
     isTauriDesktop: true,
     isLocalNode: true,
     localNodeId: 'n_local',
-    nodeCapable: true,
+    nodeCapable: supportsLocalAttachments({ local_attachments_capable: true }, { localAttachments: false }),
     fileSize: 40 * 1024 * 1024,
-    backgroundHubSync: true,
   });
-  ck('本机新版节点走 local_first（突破 12MB 至 200MB；≤12MB 可后台补传，>12MB 纯本机）',
+  ck('IPC hello.capabilities.localAttachments=true（无需 Hub DB 字段）即激活 local_first 且突破 12MB 至 200MB',
     capableSmall.mode === 'local_first'
     && capableSmall.maxBytes === MAX_LOCAL_STAGE_BYTES
-    && capableSmall.allowBackgroundHubSync === true
     && capableBig.mode === 'local_first'
-    && capableBig.allowBackgroundHubSync === false);
+    && supportsLocalAttachments(null, { localAttachments: true }) === true
+    && supportsLocalAttachments({ local_attachments_capable: false }, { localAttachments: false }) === false);
 
   const oldNodeSmall = planLocalAttachmentSend({
     isTauriDesktop: true,
     isLocalNode: true,
     localNodeId: 'n_old238',
-    nodeCapable: nodeSupportsLocalAttachments({ local_attachments_capable: undefined }),
+    nodeCapable: nodeSupportsLocalAttachments({ local_attachments_capable: undefined }, { localAttachments: false }),
     fileSize: 2 * 1024 * 1024,
   });
   const oldNodeLarge = planLocalAttachmentSend({
@@ -141,11 +145,121 @@ const CFG = {
     isSyntheticLocalFileId(synId)
     && !isSyntheticLocalFileId('f1e2d3c4b5a69788'));
 
-  ck('canUseLocalAttachmentForNode 严格校验同机节点匹配与 local_node_id 防混用',
+  ck('canUseLocalAttachmentForNode 严格校验非空 local_node_id 等于当前节点（严禁 fail-open）',
     canUseLocalAttachmentForNode({ localRelPath: 'README.md', localNodeId: 'n_a' }, 'n_a', true) === true
     && canUseLocalAttachmentForNode({ localRelPath: 'README.md', localNodeId: 'n_b' }, 'n_a', true) === false
-    && canUseLocalAttachmentForNode({ localRelPath: 'README.md' }, 'n_a', false) === false
+    && canUseLocalAttachmentForNode({ localRelPath: 'README.md', localNodeId: undefined }, 'n_a', true) === false
+    && canUseLocalAttachmentForNode({ localRelPath: 'README.md', localNodeId: '   ' }, 'n_a', true) === false
+    && canUseLocalAttachmentForNode({ localRelPath: 'README.md', localNodeId: 'n_a' }, 'n_a', false) === false
     && canUseLocalAttachmentForNode({ localRelPath: '../escape.md', localNodeId: 'n_a' }, 'n_a', true) === false);
+
+  // Blocker #1 & #3：local_only 绝不填合成 file_id + meta.local_attachments 规范化 + 400 bad_attachments compat retry
+  const localOnlyAtt = buildTaskAttachment(
+    { fileName: 'dataset_30m.zip' },
+    {
+      size: 30 * 1024 * 1024,
+      mime: 'application/zip',
+      local_rel_path: '.anet/local-attachments/20261208/aaaa_dataset_30m.zip',
+      local_only: true,
+      local_node_id: 'n_local_1',
+    },
+  );
+  const uploadedAtt = buildTaskAttachment(
+    { fileName: 'note.pdf' },
+    {
+      file_id: 'f_hub_real_1234',
+      size: 1024,
+      mime: 'application/pdf',
+      local_rel_path: '.anet/local-attachments/20261208/bbbb_note.pdf',
+      local_node_id: 'n_local_1',
+    },
+  );
+  const badAttErr = new SendTaskError('HTTP 400 on /api/task (bad_attachments)', 400, 'bad_attachments', 'net_1');
+  const retryPlan = buildLocalCompatRetryPayload([localOnlyAtt, uploadedAtt]);
+  const metaLocal = normalizeMetaLocalAttachments(retryPlan.metaLocalAttachments);
+  ck('Blocker #1/#3：local_only 无合成 file_id，400 bad_attachments 触发 compat retry 剥离无 file_id 条目并保留 meta.local_attachments',
+    localOnlyAtt.file_id === undefined
+    && !('file_id' in localOnlyAtt)
+    && uploadedAtt.file_id === 'f_hub_real_1234'
+    && isLocalAttachmentCompatError(badAttErr) === true
+    && isLocalAttachmentCompatError(new SendTaskError('HTTP 500 on /api/task', 500, 'internal')) === false
+    && retryPlan.shouldRetry === true
+    && retryPlan.compatAttachments?.length === 1
+    && retryPlan.compatAttachments[0]!.file_id === 'f_hub_real_1234'
+    && metaLocal.length === 2
+    && metaLocal[0]!.local_rel_path === '.anet/local-attachments/20261208/aaaa_dataset_30m.zip'
+    && metaLocal[0]!.local_node_id === 'n_local_1'
+    && metaLocal[0]!.local_only === true
+    && metaLocal[1]!.local_only === false);
+
+  // Blocker #4：消费本机 IPC task_completed 事件并强校验 local_node_id
+  const ipcExtracted = extractLocalIpcTaskCompletedAttachments(
+    {
+      seq: 21,
+      ts: '2026-12-08T08:00:00Z',
+      taskId: 't_reply_99',
+      kind: 'task_completed',
+      data: {
+        reply_attachments: [
+          {
+            type: 'file',
+            name: 'chart.png',
+            mime: 'image/png',
+            size: 12345,
+            local_rel_path: 'outputs/chart.png',
+            local_only: true,
+            local_node_id: 'n_auth_1',
+          },
+          {
+            type: 'file',
+            name: 'spoofed_other_node.png',
+            local_rel_path: 'outputs/spoof.png',
+            local_only: true,
+            local_node_id: 'n_other',
+          },
+          {
+            type: 'file',
+            name: 'missing_node_id.png',
+            local_rel_path: 'outputs/no_node.png',
+            local_only: true,
+          },
+          {
+            type: 'file',
+            name: 'escape.png',
+            local_rel_path: '../secret.png',
+            local_only: true,
+            local_node_id: 'n_auth_1',
+          },
+        ],
+      },
+    },
+    'n_auth_1',
+  );
+  ck('Blocker #4/#9：task_completed 仅放行 local_node_id === 认证节点且路径安全的附件',
+    ipcExtracted !== null
+    && ipcExtracted.taskId === 't_reply_99'
+    && ipcExtracted.attachments.length === 1
+    && ipcExtracted.attachments[0]!.localRelPath === 'outputs/chart.png'
+    && ipcExtracted.attachments[0]!.localNodeId === 'n_auth_1'
+    && ipcExtracted.attachments[0]!.localOnly === true);
+
+  // 非阻塞 #6：local_only 图片点击预览绝不弹空白 viewer
+  const imgActionBlob = resolveLocalOnlyImageOpenAction({
+    key: 'local_abc12345',
+    name: 'preview.png',
+    mime: 'image/png',
+    resolvedUri: 'blob:http://tauri.localhost/123',
+    hasLocalFile: true,
+  });
+  const imgActionFallback = resolveLocalOnlyImageOpenAction({
+    key: 'local_abc12345',
+    name: 'preview.png',
+    hasLocalFile: true,
+  });
+  ck('local_only 图片点击：有 blob objectUrl 直接进应用内 viewer（非空白），无则回退本机直开',
+    imgActionBlob.kind === 'in_app_viewer'
+    && imgActionBlob.image.uri === 'blob:http://tauri.localhost/123'
+    && imgActionFallback.kind === 'open_local_file');
 }
 
 // 4. stageLocalNodeAttachment（仅受控字节与大 Blob 4MB 分片，不接受 source_path）+ 读/开/可执行拦截/定位命令
@@ -309,13 +423,52 @@ const CFG = {
     && replyRefs[0]!.localRelPath === 'outputs/output.png'
     && replyRefs[0]!.localNodeId === 'n_shen');
 
+  const oldHubMetaJson = JSON.stringify({
+    attachments: [
+      {
+        type: 'file',
+        file_id: 'f1e2d3c4b5a69788',
+        name: 'README.md',
+        mime: 'text/markdown',
+        size: 4096,
+      },
+    ],
+    local_attachments: [
+      {
+        name: 'README.md',
+        mime: 'text/markdown',
+        size: 4096,
+        local_rel_path: '.anet/local-attachments/20261208/1234_README.md',
+        local_node_id: 'n_shen',
+        local_only: false,
+      },
+      {
+        name: 'big_model.gguf',
+        mime: 'application/octet-stream',
+        size: 50_000_000,
+        local_rel_path: '.anet/local-attachments/20261208/5678_big_model.gguf',
+        local_node_id: 'n_shen',
+        local_only: true,
+      },
+      {
+        name: 'no_node.txt',
+        mime: 'text/plain',
+        size: 12,
+        local_rel_path: 'outputs/no_node.txt',
+        local_only: true,
+      },
+    ],
+  });
+  const oldHubSent = parseMetaAttachmentRefs(oldHubMetaJson);
   const hint = `请看附件${localAttachmentTextHint('report.pdf', 'application/pdf', '.anet/local-attachments/20261208/abc_report.pdf', 18 * 1024 * 1024)}`;
-  const textRefs = parseLocalAttachmentRefsFromText(hint);
   const cleaned = cleanAttachmentDebugText(hint);
-  ck('旧 Hub 文本提示可回填 local_rel_path，且 cleanAttachmentDebugText 清洗掉「本机相对路径」不污染气泡',
-    textRefs.length === 1
-    && textRefs[0]!.localRelPath === '.anet/local-attachments/20261208/abc_report.pdf'
-    && textRefs[0]!.localOnly === true
+  ck('老 Hub .319 的 meta.local_attachments 完整回填（缺 local_node_id 拒收），且 cleanAttachmentDebugText 清洗调试文本',
+    oldHubSent.length === 2
+    && oldHubSent[0]!.fileId === 'f1e2d3c4b5a69788'
+    && oldHubSent[0]!.localRelPath === '.anet/local-attachments/20261208/1234_README.md'
+    && oldHubSent[0]!.localNodeId === 'n_shen'
+    && oldHubSent[1]!.localOnly === true
+    && oldHubSent[1]!.localNodeId === 'n_shen'
     && !cleaned.includes('本机相对路径'));
 }
 
@@ -324,25 +477,37 @@ const CFG = {
   const root = join(import.meta.dir, '..');
   const libRs = readFileSync(join(root, 'src-tauri/src/lib.rs'), 'utf8');
   const fsRs = readFileSync(join(root, 'src-tauri/src/local_node_fs.rs'), 'utf8');
+  const ipcRs = readFileSync(join(root, 'src-tauri/src/local_ipc.rs'), 'utf8');
   const attachTs = readFileSync(join(root, 'src/attach.ts'), 'utf8');
+  const displayTs = readFileSync(join(root, 'src/attachment-display.ts'), 'utf8');
   const localAttTs = readFileSync(join(root, 'src/local-node-attachments.ts'), 'utf8');
   const chatTsx = readFileSync(join(root, 'src/ChatScreen.tsx'), 'utf8');
   const fileDeskTsx = readFileSync(join(root, 'src/AttachmentFileDesktop.tsx'), 'utf8');
   const thumbTsx = readFileSync(join(root, 'src/AuthedWebThumb.tsx'), 'utf8');
   const nodeFilesTsx = readFileSync(join(root, 'src/NodeFilesSection.tsx'), 'utf8');
 
-  ck('Tauri lib.rs 注册全部 4 条 #6012 受控本机文件命令且 local_node_fs.rs 含 Windows \\\\?\\ 前缀清理',
+  ck('Tauri lib.rs 注册全部 4 条 #6012 受控本机文件命令，local_node_fs.rs 含 UNC //server 与 Unix nlink>1 拦截，local_ipc.rs 放行 task_completed + localAttachments',
     libRs.includes('local_node_fs::stage_local_node_attachment')
     && libRs.includes('local_node_fs::read_local_node_binary')
     && libRs.includes('local_node_fs::open_local_node_file')
     && libRs.includes('local_node_fs::reveal_local_node_file')
-    && fsRs.includes('strip_windows_verbatim_prefix'));
+    && fsRs.includes('strip_windows_verbatim_prefix')
+    && fsRs.includes('is_unc_path')
+    && fsRs.includes('has_multiple_hardlinks')
+    && fsRs.includes('unc_paths_and_unix_hardlinks_are_rejected')
+    && ipcRs.includes('"task_completed"')
+    && ipcRs.includes('localAttachments'));
 
-  ck('安全收口：彻底移除网页层 source_path，Rust 与 UI 双层拦截可执行/脚本直接打开',
+  ck('安全收口：无 source_path、无纯文本盲解析、无孤儿后台上传，且音频播放分支优先于通用本机文件分支',
     !fsRs.includes('source_path')
     && !fsRs.includes('validate_stage_source_path')
     && !localAttTs.includes('source_path')
     && !localAttTs.includes('sourcePath')
+    && !localAttTs.includes('runBackgroundLocalHubSync')
+    && !chatTsx.includes('runBackgroundLocalHubSync')
+    && !chatTsx.includes('buildSyntheticLocalFileId')
+    && !displayTs.includes('parseLocalAttachmentRefsFromText')
+    && !chatTsx.includes('parseLocalAttachmentRefsFromText')
     && !attachTs.includes('localSourcePath')
     && fsRs.includes('validate_open_local_file_target')
     && fsRs.includes('has_unix_executable_bit')
@@ -351,11 +516,15 @@ const CFG = {
     && fileDeskTsx.includes('isLocalOpenBlockedByName(')
     && fileDeskTsx.includes("blockedReason === 'executable'")
     && nodeFilesTsx.includes('isLocalOpenBlockedByName(')
-    && nodeFilesTsx.includes("blockedReason === 'executable'"));
+    && nodeFilesTsx.includes("blockedReason === 'executable'")
+    && chatTsx.indexOf('<AttachmentAudioDesktop') < chatTsx.indexOf('<AttachmentFileDesktop'));
 
-  ck('ChatScreen / AttachmentFileDesktop / AuthedWebThumb / NodeFilesSection 完整接入本机直传、直显、直开与定位',
+  ck('ChatScreen / AttachmentFileDesktop / AuthedWebThumb / NodeFilesSection 完整接入本机直传、直显、直开、IPC task_completed 与定位',
     chatTsx.includes('stageLocalNodeAttachment(')
     && chatTsx.includes('planLocalAttachmentSend(')
+    && chatTsx.includes('extractLocalIpcTaskCompletedAttachments(')
+    && chatTsx.includes('buildLocalCompatRetryPayload(')
+    && chatTsx.includes('resolveLocalOnlyImageOpenAction(')
     && fileDeskTsx.includes('openLocalNodeFile(')
     && fileDeskTsx.includes('revealLocalNodeFile(')
     && thumbTsx.includes('readLocalNodeBinary(')

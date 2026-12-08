@@ -17,16 +17,22 @@ import {
   subscribeLocalNodes,
 } from './local-node-direct';
 import {
+  activateLocalIpcReplyAttachmentsScope,
   appendLocalRelPathHint,
-  buildSyntheticLocalFileId,
+  buildLocalCompatRetryPayload,
   canUseLocalAttachmentForNode,
+  extractLocalIpcTaskCompletedAttachments,
+  getLocalIpcReplyAttachments,
+  isLocalAttachmentCompatError,
   isSyntheticLocalFileId,
   localAttachmentTextHint,
   MAX_LOCAL_STAGE_BYTES,
-  nodeSupportsLocalAttachments,
+  openLocalNodeFile,
   planLocalAttachmentSend,
-  runBackgroundLocalHubSync,
+  recordLocalIpcReplyAttachments,
+  resolveLocalOnlyImageOpenAction,
   stageLocalNodeAttachment,
+  supportsLocalAttachments,
   type LocalNodeFileRef,
 } from './local-node-attachments';
 import { ensureLocalNodesForScope, localNodeLogsScope, peekNodeIdForAlias } from './local-node-logs';
@@ -197,7 +203,7 @@ import { openGallery, viewerImageFor, type ViewerImage, type ViewerState } from 
 import { conversationGallery, imagePreviewSurface, imageWindowPayload } from './image-window-model';
 import { closeImageWindowFor, openImageWindow } from './image-window';
 import { selectedTextWithin } from './message-plain-text';
-import { cleanAttachmentDebugText, hideGridImageLines, parseAttachmentRefs, parseLocalAttachmentRefsFromText, parseMetaAttachmentRefs, parseMetaReplyAttachmentRefs, stripAttachmentPlaceholder } from './attachment-display';
+import { cleanAttachmentDebugText, hideGridImageLines, parseAttachmentRefs, parseMetaAttachmentRefs, parseMetaReplyAttachmentRefs, stripAttachmentPlaceholder } from './attachment-display';
 import {
   applyAttachmentMetadata,
   attachmentMetadataScope,
@@ -392,25 +398,9 @@ const pushTextRefs = (
     bareRef?: boolean,
     localMeta?: { localRelPath?: string; localOnly?: boolean; localNodeId?: string },
   ) => void,
-  out: AttachmentView[],
 ) => {
   for (const ref of parseAttachmentRefs(text, serverUrl)) {
     push(ref.fileId, ref.name, ref.mime, ref.size, ref.fromText ?? true, ref.bareRef);
-  }
-  for (const lref of parseLocalAttachmentRefsFromText(text)) {
-    // 若已有同名结构化附件（旧 Hub 剥掉了 meta.local_rel_path），把本机相对路径补挂到那条上，不重复画两张卡
-    const byName = out.find(v => !v.localRelPath && v.name === lref.name);
-    if (byName && lref.localRelPath) {
-      byName.localRelPath = lref.localRelPath;
-      if (lref.localOnly) byName.localOnly = true;
-      continue;
-    }
-    if (out.some(v => v.localRelPath && v.localRelPath === lref.localRelPath)) continue;
-    push(lref.fileId, lref.name, lref.mime, lref.size, true, false, {
-      localRelPath: lref.localRelPath,
-      localOnly: lref.localOnly,
-      localNodeId: lref.localNodeId,
-    });
   }
 };
 
@@ -438,7 +428,7 @@ const sentAttachmentViews = (item: ChatItem, serverUrl: string): AttachmentView[
   const out: AttachmentView[] = [];
   const push = makePusher(serverUrl, out);
   for (const a of parseMetaAttachmentRefs((item as any).meta_json)) push(a.fileId, a.name, a.mime, a.size, undefined, undefined, a);
-  pushTextRefs(item.content ?? '', serverUrl, push, out);
+  pushTextRefs(item.content ?? '', serverUrl, push);
   return out;
 };
 
@@ -453,7 +443,25 @@ const replyAttachmentViews = (item: ChatItem, serverUrl: string): AttachmentView
   }
   // #1823 —— hub ≥ 0.9.0-preview.50 把回复附件放在 meta_json.reply_attachments
   for (const a of parseMetaReplyAttachmentRefs((item as any).meta_json)) push(a.fileId, a.name, a.mime, a.size, undefined, undefined, a);
-  pushTextRefs(item.result ?? (item as any).reply ?? '', serverUrl, push, out);
+  // #6012 —— 同机认证 IPC `task_completed` 事件携带的本机回复附件（兼容老 Hub .319 秒级直显直开）
+  const ipcRefs = getLocalIpcReplyAttachments(item.task_id);
+  if (ipcRefs.length) {
+    for (const a of ipcRefs) {
+      if (a.localRelPath && a.localNodeId) {
+        const byRel = out.find(v => v.localRelPath === a.localRelPath && v.localNodeId === a.localNodeId);
+        if (byRel) continue;
+        const byName = out.find(v => !v.localRelPath && v.name === a.name);
+        if (byName) {
+          byName.localRelPath = a.localRelPath;
+          byName.localNodeId = a.localNodeId;
+          if (a.localOnly) byName.localOnly = true;
+          continue;
+        }
+      }
+      push(a.fileId, a.name, a.mime, a.size, undefined, undefined, a);
+    }
+  }
+  pushTextRefs(item.result ?? (item as any).reply ?? '', serverUrl, push);
   return out;
 };
 
@@ -1462,6 +1470,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     void attachmentMetaVersion;
     return applyAttachmentMetadata(views, attachmentMetaScope);
   };
+  const [ipcReplyAttachmentsVer, setIpcReplyAttachmentsVer] = useState(0);
+  void ipcReplyAttachmentsVer;
   const [viewer, setViewer] = useState<ViewerState | null>(null);
   const viewerEnv = { os: Platform.OS, tauri: !!(globalThis as any).__TAURI_INTERNALS__ };
   const galleryOf = (views: AttachmentView[]): ViewerImage[] =>
@@ -1469,6 +1479,30 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // 2026-09-27 Vincent:桌面端点图不再盖住整个主窗口,开独立的「图片预览」窗口(image-window.ts),
   // ←/→ 走整个会话的图片;手机端和纯网页仍是上面的全屏 ImageViewer。开窗失败 → 退回 ImageViewer。
   const openViewer = (gallery: ViewerImage[], key: string, resolvedUri?: string) => {
+    if (!gallery.some(g => g.key === key)) {
+      const matched = messages
+        .flatMap(item => [
+          ...(item._proactive ? [] : sentAttachmentViews(item, cfg.serverUrl)),
+          ...replyAttachmentViews(item, cfg.serverUrl),
+        ])
+        .find(v => v.key === key);
+      const localFile = matched ? localFileRefFor(matched) : undefined;
+      const action = resolveLocalOnlyImageOpenAction({
+        key,
+        name: matched?.name ?? 'image',
+        mime: matched?.mime,
+        resolvedUri,
+        hasLocalFile: Boolean(localFile),
+      });
+      if (action.kind === 'in_app_viewer') {
+        setViewer({ images: [action.image], index: 0 });
+        return;
+      }
+      if (action.kind === 'open_local_file' && localFile) {
+        void openLocalNodeFile(localFile.cfg, localFile.nodeId, localFile.relPath).catch(() => undefined);
+        return;
+      }
+    }
     const inApp = openGallery(gallery, key, resolvedUri);
     if (imagePreviewSurface(viewerEnv) !== 'window') { setViewer(inApp); return; }
     const payload = imageWindowPayload({
@@ -2202,6 +2236,15 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         serverUrl={cfg.serverUrl}
         token={cfg.token}
       />
+    ) : a.isAudio && a.needsAuth && a.uri && Platform.OS === 'web' ? (
+      <AttachmentAudioDesktop
+        key={`${attachmentCacheScope(cfg.serverUrl, cfg.token)}-${a.key}`}
+        uri={a.uri}
+        name={a.name}
+        mime={a.mime}
+        token={cfg.token}
+        size={a.size}
+      />
     ) : !a.isImage && localFile && Platform.OS === 'web' && !!(globalThis as any).__TAURI_INTERNALS__ ? (
       <AttachmentFileDesktop
         key={`${attachmentCacheScope(cfg.serverUrl, cfg.token)}-${a.key}`}
@@ -2213,15 +2256,6 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         localFile={localFile}
         localOnly={a.localOnly}
         hasHubCopy={hasHubCopy}
-      />
-    ) : a.isAudio && a.needsAuth && a.uri && Platform.OS === 'web' ? (
-      <AttachmentAudioDesktop
-        key={`${attachmentCacheScope(cfg.serverUrl, cfg.token)}-${a.key}`}
-        uri={a.uri}
-        name={a.name}
-        mime={a.mime}
-        token={cfg.token}
-        size={a.size}
       />
     ) : a.needsAuth && Platform.OS !== 'web' ? (
       <AttachmentFile
@@ -2416,7 +2450,6 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               localNodeId: localEnv.nodeId,
               nodeCapable: localEnv.nodeCapable,
               fileSize: prepared.fileSize ?? prepared.webFile?.size,
-              backgroundHubSync: true,
             });
             const tooBig = oversizeMessage(prepared, sendPlan.maxBytes);
             if (tooBig) throw new Error(tooBig);
@@ -2429,12 +2462,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               });
               if (staged.matched && staged.ok) {
                 if (sendPlan.mode === 'local_first' || sendPlan.mode === 'local_only_large') {
-                  // #6012：本机毫秒级直落盘，零等待 Hub/S3 上传，彻底突破 12MB！
-                  if (sendPlan.allowBackgroundHubSync) {
-                    runBackgroundLocalHubSync(() => uploadImage(cfg, prepared));
-                  }
+                  // #6012：本机毫秒级直落盘，零等待 Hub/S3 上传，彻底突破 12MB（绝不写入合成 file_id，不发孤儿后台上传）
                   const localUp: UploadedFile = {
-                    file_id: buildSyntheticLocalFileId(staged.sha256),
                     path: staged.localRelPath,
                     url: '',
                     size: staged.size,
@@ -2445,7 +2474,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                   };
                   return { img: { ...prepared, fileName: staged.name, mimeType: staged.mime, fileSize: staged.size }, up: localUp };
                 }
-                // 本机老节点（未报 local_attachments_capable）≤12MB：本机已落盘（供桌面零重下直开），
+                // 本机老节点（未报 localAttachments/local_attachments_capable）≤12MB：本机已落盘（供桌面零重下直开），
                 // 同时保底带 Hub file_id 避免打挂未升级的老节点；若 Hub 临时失败仍可回退纯本机交付。
                 try {
                   const hubUp = await uploadImage(cfg, prepared);
@@ -2459,7 +2488,6 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                   };
                 } catch {
                   const localFallbackUp: UploadedFile = {
-                    file_id: buildSyntheticLocalFileId(staged.sha256),
                     path: staged.localRelPath,
                     url: '',
                     size: staged.size,
@@ -2513,18 +2541,19 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         try {
           return await sendTask(cfg, alias, outgoing, attachments, priority, dashboardRequestIdForLocalId(localId));
         } catch (err) {
-          // 兼容尚未升级 >12MB local_only 校验的旧 Hub：若因 size 超 12MB 被 400 拒绝，去掉超限 size 重试一次
-          const msg = err instanceof Error ? err.message : String(err);
-          const hasOversizeLocalOnly = Boolean(
-            attachments?.some(a => a.local_only && typeof a.size === 'number' && a.size > MAX_UPLOAD_BYTES),
-          );
-          if (hasOversizeLocalOnly && /size|too large|max/i.test(msg)) {
-            const compatAttachments = attachments!.map(a =>
-              a.local_only && typeof a.size === 'number' && a.size > MAX_UPLOAD_BYTES
-                ? { ...a, size: undefined }
-                : a,
+          // 兼容老 Hub .319：若因无 file_id 的 local_only 或 >12MB 被 HTTP 400 (bad_attachments) 拒绝，
+          // 将无 file_id 条目移出顶层 attachments（保留已上传项）并完整保留 meta.local_attachments 重发成功。
+          const retryPlan = buildLocalCompatRetryPayload(attachments);
+          if (retryPlan.shouldRetry && isLocalAttachmentCompatError(err)) {
+            return sendTask(
+              cfg,
+              alias,
+              outgoing,
+              retryPlan.compatAttachments,
+              priority,
+              dashboardRequestIdForLocalId(localId),
+              { localAttachments: retryPlan.metaLocalAttachments },
             );
-            return sendTask(cfg, alias, outgoing, compatAttachments, priority, dashboardRequestIdForLocalId(localId));
           }
           throw err;
         }
@@ -2902,13 +2931,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   );
   // #5996 PR-B — 聊天页统一「过程」状态（本机私有 IPC + 远程 task_stage 双数据源，按账号/会话严格隔离）
   const localProcessNodeId = resolvedLocalNodeId;
+  const [localIpcConnected, setLocalIpcConnected] = useState(false);
+  const [localIpcCaps, setLocalIpcCaps] = useState<LocalIpcCapabilities>({ interrupt: false, stop: false, steer: false, localAttachments: false });
   localAttachmentEnvRef.current = {
     isLocal: isLocalChatNode,
     nodeId: localProcessNodeId,
-    nodeCapable: nodeSupportsLocalAttachments(controlSession),
+    nodeCapable: supportsLocalAttachments(controlSession, localIpcCaps),
   };
-  const [localIpcConnected, setLocalIpcConnected] = useState(false);
-  const [localIpcCaps, setLocalIpcCaps] = useState<LocalIpcCapabilities>({ interrupt: false, stop: false, steer: false });
   const [liveLocalProcess, setLiveLocalProcess] = useState<ChatProcessTurn | null>(null);
   const liveLocalProcessRef = useRef<ChatProcessTurn | null>(null);
   const remoteProcessRef = useRef<ChatProcessTurn | null>(null);
@@ -2922,12 +2951,14 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   useEffect(() => {
     activateLocalNodesScope(localChatScope);
     activateChatProcessScope(localChatScope);
+    activateLocalIpcReplyAttachmentsScope(localChatScope);
     void activateLocalIpcScope(localChatScope);
     liveLocalProcessRef.current = null;
     remoteProcessRef.current = null;
     setLiveLocalProcess(null);
     setLocalIpcConnected(false);
-    setLocalIpcCaps({ interrupt: false, stop: false, steer: false });
+    setLocalIpcCaps({ interrupt: false, stop: false, steer: false, localAttachments: false });
+    setIpcReplyAttachmentsVer(v => v + 1);
     setProcessControlHint(null);
     setProcessHistoryVer(v => v + 1);
     setRemoteStepsVer(v => v + 1);
@@ -2955,7 +2986,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     setLiveLocalProcess(null);
     setProcessControlHint(null);
     setLocalIpcConnected(false);
-    setLocalIpcCaps({ interrupt: false, stop: false, steer: false });
+    setLocalIpcCaps({ interrupt: false, stop: false, steer: false, localAttachments: false });
     if (!foreground || !isLocalChatNode || !localProcessNodeId || !canUseLocalIpc()) return;
 
     let cancelled = false;
@@ -3015,7 +3046,17 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         nodeId: conn.nodeId,
         scope: conn.scope,
         connId: conn.connId,
-        onEvent: ev => batcher.push(ev),
+        onEvent: (ev, meta) => {
+          if (ev.kind === 'task_completed') {
+            const extracted = extractLocalIpcTaskCompletedAttachments(ev, meta.nodeId);
+            if (extracted) {
+              recordLocalIpcReplyAttachments(localChatScope, extracted.taskId, extracted.attachments);
+              setIpcReplyAttachmentsVer(v => v + 1);
+            }
+            return;
+          }
+          batcher.push(ev);
+        },
         onState: st => {
           if (cancelled || !mountedRef.current) return;
           if (st.state === 'disconnected') {

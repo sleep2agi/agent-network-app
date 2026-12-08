@@ -1312,7 +1312,8 @@ export const fetchNetworkId = async (cfg: HubConfig): Promise<string | undefined
 
 export interface TaskAttachment {
   type: 'file';
-  file_id: string;
+  /** 仅已上传 Hub 的附件存在真实 `file_id`；`local_only` 纯本机附件必须省略 `file_id`。 */
+  file_id?: string;
   name?: string;
   mime?: string;
   size?: number;
@@ -1322,6 +1323,76 @@ export interface TaskAttachment {
   local_only?: boolean;
   /** #6012 — 归属节点 ID，防止多节点混用相对路径。 */
   local_node_id?: string;
+}
+
+/** #6012 — 写入 `meta.local_attachments` 透传给节点的规范本机附件项（兼容老 Hub .319 原样透传）。 */
+export interface LocalAttachmentMeta {
+  name: string;
+  mime: string;
+  size: number;
+  local_rel_path: string;
+  local_node_id: string;
+  local_only: boolean;
+}
+
+const MAX_META_LOCAL_ATTACHMENTS = 20;
+
+function normalizeSafePosixLocalRel(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (
+    !trimmed
+    || trimmed.includes('\0')
+    || trimmed.includes('\\')
+    || trimmed.startsWith('/')
+    || trimmed.startsWith('~')
+    || /^[A-Za-z]:/.test(trimmed)
+  ) {
+    return null;
+  }
+  const segs: string[] = [];
+  for (const seg of trimmed.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') return null;
+    segs.push(seg);
+  }
+  return segs.length ? segs.join('/') : null;
+}
+
+/** 规范化 `meta.local_attachments`（最多 20 条，每条强制带安全 `local_rel_path` 与非空 `local_node_id`）。 */
+export function normalizeMetaLocalAttachments(
+  attachments?: readonly Partial<TaskAttachment>[] | null,
+): LocalAttachmentMeta[] {
+  if (!attachments?.length) return [];
+  const out: LocalAttachmentMeta[] = [];
+  const seen = new Set<string>();
+  for (const item of attachments) {
+    if (out.length >= MAX_META_LOCAL_ATTACHMENTS) break;
+    const rel = normalizeSafePosixLocalRel(item?.local_rel_path);
+    const nodeId = typeof item?.local_node_id === 'string' ? item.local_node_id.trim() : '';
+    if (!rel || !nodeId) continue;
+    const dedupeKey = `${nodeId}\u0000${rel}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    const name = typeof item?.name === 'string' && item.name.trim()
+      ? item.name.trim()
+      : (rel.split('/').pop() || 'attachment.bin');
+    const mime = typeof item?.mime === 'string' && item.mime.trim()
+      ? item.mime.trim()
+      : 'application/octet-stream';
+    const size = typeof item?.size === 'number' && Number.isFinite(item.size) && item.size >= 0
+      ? Math.floor(item.size)
+      : 0;
+    out.push({
+      name,
+      mime,
+      size,
+      local_rel_path: rel,
+      local_node_id: nodeId,
+      local_only: item?.local_only === true || !item?.file_id,
+    });
+  }
+  return out;
 }
 
 export type TaskPriority = 'high' | 'normal' | 'low';
@@ -1422,6 +1493,7 @@ export const sendTask = async (
   attachments?: TaskAttachment[],
   priority: TaskPriority = 'normal',
   clientRequestId = createDashboardRequestId(),
+  extraMeta?: { localAttachments?: readonly Partial<TaskAttachment>[] },
 ): Promise<SendTaskResponse> => {
   // #1968 私信发不出去(admin 2026-10-21 截图:tang → tang02 404 alias_not_found):
   // 列表是跨网络的(cfg.networkId 落在用户自己的个人网络),发送却钉死这一个网络。
@@ -1431,7 +1503,7 @@ export const sendTask = async (
   // 没记住(第一次发、还没拉过列表)就走下面的重试那条路:那里才允许多读一次。
   const targetNetwork = aliasNetworkFor(aliasNetworkCache, to);
   try {
-    return await sendTaskOnce(cfg, to, content, attachments, priority, clientRequestId, targetNetwork);
+    return await sendTaskOnce(cfg, to, content, attachments, priority, clientRequestId, targetNetwork, extraMeta);
   } catch (err) {
     if (!isNetworkScopedSendFailure(err)) throw err;
     sendIdentityCache.delete(sendIdentityKey(cfg));
@@ -1447,7 +1519,7 @@ export const sendTask = async (
     let lastError: unknown = err;
     for (const networkId of candidates.slice(0, 2)) {
       try {
-        const response = await sendTaskOnce(cfg, to, content, attachments, priority, clientRequestId, networkId);
+        const response = await sendTaskOnce(cfg, to, content, attachments, priority, clientRequestId, networkId, extraMeta);
         const prevNetworkId = cfg.networkId;
         if (prevNetworkId && prevNetworkId !== networkId) {
           stopScopeWork({ ...cfg, networkId: prevNetworkId });
@@ -1473,6 +1545,7 @@ const sendTaskOnce = async (
   clientRequestId: string,
   /** 这一次发送用的网络(目标 alias 所在网络)。给了就用它,不动 cfg.networkId。 */
   networkOverride?: string,
+  extraMeta?: { localAttachments?: readonly Partial<TaskAttachment>[] },
 ): Promise<SendTaskResponse> => {
   const started = Date.now();
   const dreqAt = dreqCreatedAt(clientRequestId);
@@ -1527,6 +1600,9 @@ const sendTaskOnce = async (
   try {
     got = await withDeadline(
       (async () => {
+        const metaLocalAttachments = normalizeMetaLocalAttachments(
+          extraMeta?.localAttachments ?? attachments,
+        );
         const res = await appFetch(`${cfg.serverUrl}/api/task`, {
           method: 'POST',
           headers: headers(cfg),
@@ -1540,6 +1616,7 @@ const sendTaskOnce = async (
             meta: {
               source: 'dashboard-chat',
               client_request_id: clientRequestId,
+              ...(metaLocalAttachments.length ? { local_attachments: metaLocalAttachments } : {}),
             },
             ...(attachments?.length ? { attachments } : {}),
           }),

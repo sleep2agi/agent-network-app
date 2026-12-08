@@ -82,6 +82,7 @@ const ALLOWED_EVENT_KINDS: &[&str] = &[
     "stdout",
     "turn_state",
     "dropped",
+    "task_completed",
 ];
 
 // ── 凭据封装：编译期阻断 Debug / Display 泄露明文 token ──
@@ -167,6 +168,8 @@ pub struct LocalIpcCapabilities {
     pub stop: bool,
     #[serde(default)]
     pub steer: bool,
+    #[serde(default, rename = "localAttachments", alias = "local_attachments")]
+    pub local_attachments: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -393,6 +396,119 @@ fn scrub_json_value(val: &serde_json::Value, secrets: &[&str]) -> serde_json::Va
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
+fn sanitize_task_completed_attachments(
+    raw: &serde_json::Value,
+    secrets: &[&str],
+) -> Vec<serde_json::Value> {
+    let Some(arr) = raw.as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in arr.iter().take(20) {
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
+        let mut clean = serde_json::Map::new();
+        clean.insert(
+            "type".to_owned(),
+            serde_json::Value::String(
+                obj.get("type")
+                    .and_then(|v| v.as_str())
+                    .map(|s| scrub_ipc_text(s, secrets))
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "file".to_owned()),
+            ),
+        );
+        if let Some(fid) = obj
+            .get("file_id")
+            .and_then(|v| v.as_str())
+            .map(|s| scrub_ipc_text(s, secrets))
+            .filter(|s| !s.is_empty())
+        {
+            clean.insert("file_id".to_owned(), serde_json::Value::String(fid));
+        }
+        if let Some(name) = obj
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(|s| scrub_ipc_text(s, secrets))
+            .filter(|s| !s.is_empty())
+        {
+            clean.insert("name".to_owned(), serde_json::Value::String(name));
+        }
+        if let Some(mime) = obj
+            .get("mime")
+            .and_then(|v| v.as_str())
+            .map(|s| scrub_ipc_text(s, secrets))
+            .filter(|s| !s.is_empty())
+        {
+            clean.insert("mime".to_owned(), serde_json::Value::String(mime));
+        }
+        if let Some(size) = obj.get("size").and_then(|v| v.as_u64()) {
+            clean.insert("size".to_owned(), serde_json::Value::Number(size.into()));
+        }
+        if let Some(raw_rel) = obj.get("local_rel_path").and_then(|v| v.as_str()) {
+            if let Some(norm_rel) = crate::local_node_fs::normalize_rel_path(raw_rel) {
+                if !norm_rel.is_empty() {
+                    clean.insert(
+                        "local_rel_path".to_owned(),
+                        serde_json::Value::String(scrub_ipc_text(&norm_rel, secrets)),
+                    );
+                }
+            }
+        }
+        if let Some(local_only) = obj.get("local_only").and_then(|v| v.as_bool()) {
+            clean.insert(
+                "local_only".to_owned(),
+                serde_json::Value::Bool(local_only),
+            );
+        }
+        if let Some(local_nid) = obj
+            .get("local_node_id")
+            .and_then(|v| v.as_str())
+            .map(|s| scrub_ipc_text(s, secrets))
+            .filter(|s| !s.is_empty())
+        {
+            clean.insert(
+                "local_node_id".to_owned(),
+                serde_json::Value::String(local_nid),
+            );
+        }
+        if clean.contains_key("local_rel_path") || clean.contains_key("file_id") {
+            out.push(serde_json::Value::Object(clean));
+        }
+    }
+    out
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+fn sanitize_task_completed_data(
+    val: &serde_json::Value,
+    secrets: &[&str],
+) -> serde_json::Value {
+    let mut next = serde_json::Map::new();
+    if let Some(obj) = val.as_object() {
+        for key in ["task_id", "status", "ok"] {
+            if let Some(v) = obj.get(key) {
+                next.insert(key.to_owned(), scrub_json_value(v, secrets));
+            }
+        }
+        if let Some(att) = obj.get("reply_attachments") {
+            next.insert(
+                "reply_attachments".to_owned(),
+                serde_json::Value::Array(sanitize_task_completed_attachments(att, secrets)),
+            );
+        }
+        if let Some(att) = obj.get("attachments") {
+            next.insert(
+                "attachments".to_owned(),
+                serde_json::Value::Array(sanitize_task_completed_attachments(att, secrets)),
+            );
+        }
+    }
+    serde_json::Value::Object(next)
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
 fn parse_forwarded_event(
     val: &serde_json::Value,
     secrets: &[&str],
@@ -414,11 +530,17 @@ fn parse_forwarded_event(
         .get("task_id")
         .and_then(|v| v.as_str())
         .map(|s| scrub_ipc_text(s, secrets));
-    let data = val
-        .get("data")
-        .filter(|v| v.is_object())
-        .map(|v| scrub_json_value(v, secrets))
-        .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
+    let data = if kind == "task_completed" {
+        val.get("data")
+            .filter(|v| v.is_object())
+            .map(|v| sanitize_task_completed_data(v, secrets))
+            .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()))
+    } else {
+        val.get("data")
+            .filter(|v| v.is_object())
+            .map(|v| scrub_json_value(v, secrets))
+            .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()))
+    };
     Some(LocalIpcForwardedEvent {
         seq,
         ts,
@@ -1144,6 +1266,11 @@ fn connect_and_authenticate(
             interrupt: c.get("interrupt")?.as_bool()?,
             stop: c.get("stop")?.as_bool()?,
             steer: c.get("steer").and_then(|v| v.as_bool()).unwrap_or(false),
+            local_attachments: c
+                .get("localAttachments")
+                .or_else(|| c.get("local_attachments"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
         })
     });
 
@@ -1810,6 +1937,81 @@ mod tests {
     }
 
     #[test]
+    fn task_completed_event_sanitizes_attachments_and_local_attachments_cap_serializes() {
+        let caps = LocalIpcCapabilities {
+            interrupt: true,
+            stop: true,
+            steer: false,
+            local_attachments: true,
+        };
+        let cap_json = serde_json::to_value(&caps).unwrap();
+        assert_eq!(cap_json["localAttachments"], serde_json::json!(true));
+
+        let secret = "ipc_tok_secret_value_998877";
+        let raw_ev = serde_json::json!({
+            "type": "event",
+            "seq": 19,
+            "ts": "2026-12-08T08:00:00Z",
+            "task_id": "t_done_1",
+            "kind": "task_completed",
+            "data": {
+                "task_id": "t_done_1",
+                "status": "completed",
+                "secret_dump": format!("must drop {secret}"),
+                "reply_attachments": [
+                    {
+                        "type": "file",
+                        "file_id": "f_abc12345",
+                        "name": "output.png",
+                        "mime": "image/png",
+                        "size": 20480,
+                        "local_rel_path": "outputs/output.png",
+                        "local_only": false,
+                        "local_node_id": "n_local_1",
+                        "abs_path": "/Users/alice/secret/output.png"
+                    },
+                    {
+                        "type": "file",
+                        "name": "big.bin",
+                        "mime": "application/octet-stream",
+                        "size": 31457280,
+                        "local_rel_path": "outputs/big.bin",
+                        "local_only": true,
+                        "local_node_id": "n_local_1"
+                    },
+                    {
+                        "type": "file",
+                        "name": "evil.txt",
+                        "local_rel_path": "../../etc/passwd",
+                        "local_only": true,
+                        "local_node_id": "n_local_1"
+                    },
+                    {
+                        "type": "file",
+                        "name": "unc.txt",
+                        "local_rel_path": "//server/share/unc.txt",
+                        "local_only": true,
+                        "local_node_id": "n_local_1"
+                    }
+                ]
+            }
+        });
+        let ev = parse_forwarded_event(&raw_ev, &[secret]).expect("task_completed must pass allowlist");
+        assert_eq!(ev.kind, "task_completed");
+        assert_eq!(ev.task_id.as_deref(), Some("t_done_1"));
+        assert!(ev.data.get("secret_dump").is_none());
+        let atts = ev.data["reply_attachments"].as_array().unwrap();
+        assert_eq!(atts.len(), 2);
+        assert_eq!(atts[0]["local_rel_path"], "outputs/output.png");
+        assert_eq!(atts[0]["local_node_id"], "n_local_1");
+        assert_eq!(atts[0]["file_id"], "f_abc12345");
+        assert!(atts[0].get("abs_path").is_none());
+        assert_eq!(atts[1]["local_rel_path"], "outputs/big.bin");
+        assert_eq!(atts[1]["local_only"], true);
+        assert!(atts[1].get("file_id").is_none());
+    }
+
+    #[test]
     fn expected_socket_filename_is_16_hex_sha256_prefix() {
         let name = expected_socket_filename("node_abc_123");
         assert!(name.ends_with(".sock"));
@@ -1953,7 +2155,7 @@ mod tests {
                         "version": 1,
                         "node_id": expected_nid,
                         "runtime": "antigravity-acp",
-                        "capabilities": { "interrupt": true, "stop": true, "steer": false }
+                        "capabilities": { "interrupt": true, "stop": true, "steer": false, "localAttachments": true }
                     }),
                 )
                 .unwrap();
@@ -2082,6 +2284,7 @@ mod tests {
                     interrupt: true,
                     stop: true,
                     steer: false,
+                    local_attachments: true,
                 })
             );
             // token 绝不出现在响应中

@@ -14,6 +14,8 @@ import { computeSha256Hex, HUB_LOCAL_FALLBACK_MAX_BYTES, tryDirectUploadBytes, t
 import { isTauriDesktop } from './desktop-download';
 import { isHarmonyShell } from './harmony-bridge';
 import { t } from './i18n';
+import { buildTaskAttachment } from './local-node-attachments';
+import type { TaskAttachment } from './api';
 
 // Image/file attachments (#220 roadmap ③) — fully wired end to end:
 // pick → upload → attach (see uploadImage below). The hub's
@@ -236,7 +238,8 @@ import { HubConfig, fetchNetworkId } from './api';
 // → { ok, file_id, path, url, size, mime }; errors carry { ok:false,
 // error, message } with 400/401/411/413/415/429/500 statuses.
 export interface UploadedFile {
-  file_id: string;
+  /** 仅已上传 Hub 的附件存在真实 `file_id`；`local_only` 纯本机直传绝不填合成 `file_id`。 */
+  file_id?: string;
   /** Absolute path on the hub host — agents on that machine can Read it. */
   path: string;
   url: string;
@@ -265,7 +268,7 @@ let uploadDeadlineMs = UPLOAD_DEADLINE_MS;
 export function __setUploadDeadlineForTest(ms: number = UPLOAD_DEADLINE_MS): void { uploadDeadlineMs = ms; }
 const uploadTimeoutMessage = () => `上传 ${Math.round(uploadDeadlineMs / 1000)} 秒内没有完成`;
 
-export const uploadImage = async (cfg: HubConfig, img: PickedImage, opts: UploadOptions = {}): Promise<UploadedFile> => {
+export const uploadImage = async (cfg: HubConfig, img: PickedImage, opts: UploadOptions = {}): Promise<UploadedFile & { file_id: string }> => {
   // Accounts in 2+ networks get 400 network_id_required without it (fiona, 10-04): always attribute the
   // upload to the network this app is using — same resolution as sendTask (cfg first, then /api/auth/me).
   const networkId = await resolveUploadNetworkId(opts, cfg.networkId, () => fetchNetworkId(cfg));
@@ -438,13 +441,5 @@ export const attachmentTextHint = (img: PickedImage, up: UploadedFile): string =
   `\n\n📎 附件 ${img.fileName}（${up.mime}）\n服务器路径: ${up.path}\nAPI: GET ${up.url}`;
 
 /** Attachment entry for POST /api/task (validateAttachments schema). */
-export const toTaskAttachment = (img: PickedImage, up: UploadedFile) => ({
-  type: 'file' as const,
-  file_id: up.file_id,
-  name: img.fileName,
-  mime: up.mime,
-  size: up.size,
-  ...(up.local_rel_path ? { local_rel_path: up.local_rel_path } : {}),
-  ...(up.local_only ? { local_only: true } : {}),
-  ...(up.local_node_id ? { local_node_id: up.local_node_id } : {}),
-});
+export const toTaskAttachment = (img: PickedImage, up: UploadedFile): TaskAttachment =>
+  buildTaskAttachment(img, up);

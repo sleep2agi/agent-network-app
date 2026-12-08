@@ -25,6 +25,7 @@ export const LOCAL_IPC_ALLOWED_EVENT_KINDS = [
   'stdout',
   'turn_state',
   'dropped',
+  'task_completed',
 ] as const;
 
 export type LocalIpcEventKind = (typeof LOCAL_IPC_ALLOWED_EVENT_KINDS)[number];
@@ -59,6 +60,7 @@ export interface LocalIpcCapabilities {
   interrupt: boolean;
   stop: boolean;
   steer: boolean;
+  localAttachments: boolean;
 }
 
 export interface LocalIpcEvent {
@@ -353,13 +355,14 @@ function hasValidSession(cfg: LocalIpcSessionConfig | null | undefined): cfg is 
 
 function normalizeCapabilities(raw: unknown): LocalIpcCapabilities {
   if (!raw || typeof raw !== 'object') {
-    return { interrupt: false, stop: false, steer: false };
+    return { interrupt: false, stop: false, steer: false, localAttachments: false };
   }
   const obj = raw as Record<string, unknown>;
   return {
     interrupt: Boolean(obj.interrupt),
     stop: Boolean(obj.stop),
     steer: Boolean(obj.steer),
+    localAttachments: Boolean(obj.localAttachments ?? obj.local_attachments),
   };
 }
 
