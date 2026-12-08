@@ -105,5 +105,15 @@ await check('upload success wires the same helper inside the existing signing jo
   assert(checkout.includes('path: ios-distribution-tools'));
   assert(recovery.includes('node ios-distribution-tools/scripts/ios-distribute-internal.mjs "$BUILD_NUMBER"'));
 });
+await check('missing internal group names the recoverable entrypoint and build number', async () => {
+  await assert.rejects(fixture({ noGroups: true }).run(), (error) => {
+    assert.match(error.message, /^No internal TestFlight group exists/);
+    assert(error.message.includes('ios-testflight-status'), 'points at the existing dispatch entrypoint');
+    assert(error.message.includes('build_number=128'), 'carries the build number that is already used');
+    assert(error.message.includes('distribute_to_groups=all-internal'), 'shows the exact input to set');
+    assert(!/this workflow/.test(error.message), 'ios-build reaches this error too, so no per-workflow wording');
+    return true;
+  });
+});
 console.log(`${passed}/${total} passed`);
 process.exit(passed === total ? 0 : 1);
