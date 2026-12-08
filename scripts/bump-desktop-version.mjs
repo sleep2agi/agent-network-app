@@ -15,6 +15,7 @@
 //   · --notes-file 必填（拒绝生成空的 What's new 段）；
 //   · Cargo.toml / Cargo.lock 按 **根包名**（从 Cargo.toml 的 [package].name 读出）锚定，不用「第一个匹配」；
 //   · 新段与其后段落之间保留**一个空行**（与历史格式一致）。
+import { trimReleaseBody } from './release-body-budget.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
@@ -152,7 +153,17 @@ const rootName = (() => {
   const indent = anchor[2];
   const body = notes.split('\n').map((line) => (line.trim() ? `${indent}${line}` : '')).join('\n');
   const insertion = `\n${indent}What's new in ${args.to}:\n${body}${NOTES_BLANK_AFTER ? '\n' : ''}`;
-  edit('.github/workflows/release-desktop-auto-update.yml', raw, raw.replace(anchor[0], `${insertion}${anchor[0]}`), `插入 What's new in ${args.to}（缩进 ${indent.length} 空格，段后空行）`);
+  const withNotes = raw.replace(anchor[0], `${insertion}${anchor[0]}`);
+  // GitHub rejects a release body over 125k chars; the block is the user-facing note and
+  // grows every release, so drop the oldest versions once it passes the budget.
+  const { text: trimmed, dropped } = trimReleaseBody(withNotes);
+  edit(
+    '.github/workflows/release-desktop-auto-update.yml',
+    raw,
+    trimmed,
+    `插入 What's new in ${args.to}（缩进 ${indent.length} 空格，段后空行）`
+      + (dropped.length ? `；正文超预算，移除最旧 ${dropped.length} 段（${dropped[dropped.length - 1]} … ${dropped[0]}）` : ''),
+  );
 }
 
 console.log(`${args.apply ? 'apply' : 'dry-run'}: ${current} → ${args.to}（versionCode ${wantCode}，根包 ${rootName}）`);
