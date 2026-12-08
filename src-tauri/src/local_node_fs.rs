@@ -25,7 +25,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
     time::UNIX_EPOCH,
 };
@@ -1149,9 +1149,6 @@ pub struct StageLocalAttachmentRequest {
     /// 单次提交（中小文件或剪贴板截图）。
     #[serde(default)]
     pub bytes_base64: Option<String>,
-    /// 大文件流式本机拷贝源路径（经系统文件选择框获得，防 JS OOM；逐项做非软链与凭据拦截）。
-    #[serde(default)]
-    pub source_path: Option<String>,
     /// WebView 拖放/选中的大文件分片流式落盘会话 ID（配合 `chunk_base64` + `finish`）。
     #[serde(default)]
     pub stage_session_id: Option<String>,
@@ -1215,7 +1212,209 @@ pub struct LocalNodeFileActionResponse {
     pub ok: bool,
     pub exists: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+pub(crate) const OPEN_BLOCKED_SAFETY_MSG: &str = "为了安全，这类文件不能直接打开，可以在文件夹中查看";
+
+/// macOS 可执行文件、脚本与应用包扩展名（大小写不敏感）。
+const EXEC_EXTS_MACOS: &[&str] = &[
+    "command",
+    "app",
+    "workflow",
+    "action",
+    "scpt",
+    "scptd",
+    "applescript",
+    "osascript",
+    "pkg",
+    "mpkg",
+    "dmg",
+    "tool",
+    "terminal",
+    "inetloc",
+    "webloc",
+    "macho",
+    "dylib",
+    "bundle",
+    "prefpane",
+    "kext",
+    "plugin",
+];
+
+/// Windows 可执行文件、批处理、脚本与快捷方式扩展名（大小写不敏感）。
+const EXEC_EXTS_WINDOWS: &[&str] = &[
+    "exe",
+    "msi",
+    "msp",
+    "msu",
+    "bat",
+    "cmd",
+    "com",
+    "scr",
+    "pif",
+    "ps1",
+    "psm1",
+    "psd1",
+    "ps1xml",
+    "vbs",
+    "vbe",
+    "js",
+    "jse",
+    "wsf",
+    "wsh",
+    "msc",
+    "lnk",
+    "url",
+    "hta",
+    "cpl",
+    "inf",
+    "ins",
+    "isp",
+    "reg",
+    "dll",
+    "ocx",
+    "sys",
+    "drv",
+    "scf",
+    "sct",
+    "shb",
+    "shs",
+    "chm",
+    "application",
+    "gadget",
+    "appref-ms",
+    "diagcab",
+    "settingcontent-ms",
+    "library-ms",
+];
+
+/// Linux 与跨平台脚本/可执行包扩展名（大小写不敏感）。
+const EXEC_EXTS_LINUX: &[&str] = &[
+    "sh",
+    "bash",
+    "zsh",
+    "csh",
+    "tcsh",
+    "ksh",
+    "fish",
+    "dash",
+    "desktop",
+    "appimage",
+    "run",
+    "bin",
+    "elf",
+    "out",
+    "so",
+    "deb",
+    "rpm",
+    "flatpak",
+    "snap",
+    "jar",
+    "jnlp",
+    "war",
+    "ear",
+    "py",
+    "pyc",
+    "pyo",
+    "pyw",
+    "rb",
+    "pl",
+    "pm",
+    "php",
+    "lua",
+    "tcl",
+    "awk",
+    "sed",
+    "mjs",
+    "cjs",
+    "ts",
+    "tsx",
+    "jsx",
+];
+
+/// 目录型应用包后缀（任一路径段命中即禁止系统直接打开，如 `Evil.app` 或 `Evil.app/Contents/...`）。
+const BUNDLE_DIR_EXTS: &[&str] = &[
+    "app",
+    "workflow",
+    "action",
+    "scptd",
+    "bundle",
+    "pkg",
+    "mpkg",
+    "prefpane",
+    "kext",
+    "plugin",
+];
+
+fn extension_lower(name: &str) -> Option<String> {
+    let trimmed = name.trim().trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+    let dot = trimmed.rfind('.')?;
+    if dot == 0 || dot + 1 >= trimmed.len() {
+        return None;
+    }
+    Some(trimmed[dot + 1..].to_ascii_lowercase())
+}
+
+pub(crate) fn is_blocked_open_rel_path(rel_posix: &str) -> bool {
+    let segs: Vec<&str> = rel_posix
+        .split(['/', '\\'])
+        .filter(|s| !s.is_empty() && *s != ".")
+        .collect();
+    if segs.is_empty() {
+        return false;
+    }
+    for seg in &segs {
+        if let Some(ext) = extension_lower(seg) {
+            if BUNDLE_DIR_EXTS.contains(&ext.as_str()) {
+                return true;
+            }
+        }
+    }
+    let last = segs[segs.len() - 1];
+    if let Some(ext) = extension_lower(last) {
+        let e = ext.as_str();
+        if EXEC_EXTS_MACOS.contains(&e)
+            || EXEC_EXTS_WINDOWS.contains(&e)
+            || EXEC_EXTS_LINUX.contains(&e)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(unix)]
+fn has_unix_executable_bit(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    (meta.permissions().mode() & 0o111) != 0
+}
+
+#[cfg(not(unix))]
+fn has_unix_executable_bit(_meta: &fs::Metadata) -> bool {
+    false
+}
+
+/// 校验 `open_local_node_file` 目标：除常规沙箱/凭据/无软链检查外，一律拦截可执行与脚本类文件
+/// （三端扩展名黑名单 + `.app` 等包目录 + Unix 执行位），被拦文件只允许「在文件夹中显示」。
+pub(crate) fn validate_open_local_file_target(
+    verified: &VerifiedNode,
+    rel_path: &str,
+) -> Result<PathBuf, (&'static str, String)> {
+    // 先允许目录解析，以便 `.app` 目录明确返回 `blocked_executable` 安全提示而非泛化错误
+    let (target, rel_real, meta) = resolve_authorized_local_file(verified, rel_path, true)?;
+    if is_blocked_open_rel_path(&rel_real) {
+        return Err(("blocked_executable", OPEN_BLOCKED_SAFETY_MSG.to_owned()));
+    }
+    if !meta.is_file() {
+        return Err(("forbidden", "目标不是可打开的普通文件".to_owned()));
+    }
+    if has_unix_executable_bit(&meta) {
+        return Err(("blocked_executable", OPEN_BLOCKED_SAFETY_MSG.to_owned()));
+    }
+    Ok(target)
 }
 
 struct StageSessionEntry {
@@ -1419,42 +1618,6 @@ fn ensure_confined_dir_chain(canonical_root: &Path, segs: &[&str]) -> Result<Pat
     let canon = fs::canonicalize(&cur).map_err(|_| "无法定位本机附件受控目录".to_owned())?;
     if !canon.starts_with(canonical_root) {
         return Err("本机附件目录超出节点工作目录安全边界，已拒绝写入".to_owned());
-    }
-    Ok(canon)
-}
-
-fn validate_stage_source_path(raw: &str) -> Result<PathBuf, String> {
-    let s = raw.trim();
-    if s.is_empty() || s.contains('\0') {
-        return Err("源文件路径为空或包含非法字符".to_owned());
-    }
-    if s.starts_with(r"\\") {
-        return Err("不支持从网络共享路径直接拷贝，请先保存到本机磁盘".to_owned());
-    }
-    let path = PathBuf::from(s);
-    for comp in path.components() {
-        if matches!(comp, Component::ParentDir) {
-            return Err("源文件路径不允许包含上级目录跳转".to_owned());
-        }
-    }
-    let meta = fs::symlink_metadata(&path).map_err(|_| "所选源文件不存在或无权读取".to_owned())?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err("仅支持直接发送普通本机文件（已拦截符号链接与目录）".to_owned());
-    }
-    let raw_posix = path_to_posix(&path);
-    if secret_reason_for(&raw_posix, "").is_some() {
-        return Err("所选文件命中凭据安全规则，已拒绝本机直传".to_owned());
-    }
-    let canon = fs::canonicalize(&path).map_err(|_| "无法定位所选源文件".to_owned())?;
-    let canon_posix = path_to_posix(&canon);
-    if secret_reason_for(&canon_posix, "").is_some() {
-        return Err("所选文件命中凭据安全规则，已拒绝本机直传".to_owned());
-    }
-    if meta.len() > MAX_LOCAL_STAGE_BYTES {
-        return Err(format!(
-            "文件超过本机直传 {}MB 上限",
-            MAX_LOCAL_STAGE_BYTES / (1024 * 1024)
-        ));
     }
     Ok(canon)
 }
@@ -1685,7 +1848,7 @@ fn stage_local_attachment_inner(
         };
     }
 
-    // 单次直写模式（source_path 磁盘流式拷贝 或 bytes_base64）
+    // 单次直写模式（仅接收受控 bytes_base64，绝不接受网页层传来的磁盘绝对路径）
     let day = Local::now().format("%Y%m%d").to_string();
     let day_dir = match ensure_confined_dir_chain(workdir, &[".anet", LOCAL_ATTACHMENTS_DIR, &day]) {
         Ok(d) => d,
@@ -1702,50 +1865,7 @@ fn stage_local_attachment_inner(
     let temp_path = day_dir.join(format!(".{id}.part"));
     let final_path = day_dir.join(&final_name);
 
-    let (written_size, sha256) = if let Some(ref src_raw) = req.source_path {
-        let src = match validate_stage_source_path(src_raw) {
-            Ok(p) => p,
-            Err(e) => return stage_err(true, e),
-        };
-        let Ok(mut reader) = File::open(&src) else {
-            return stage_err(true, "无法打开所选源文件，请检查读取权限");
-        };
-        let Ok(mut writer) = create_private_file(&temp_path) else {
-            return stage_err(true, "无法创建本机附件临时文件，请检查目录权限");
-        };
-        let mut hasher = Sha256::new();
-        let mut buf = [0u8; 64 * 1024];
-        let mut total: u64 = 0;
-        loop {
-            match reader.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    total = total.saturating_add(n as u64);
-                    if total > MAX_LOCAL_STAGE_BYTES {
-                        drop(writer);
-                        let _ = fs::remove_file(&temp_path);
-                        return stage_err(
-                            true,
-                            format!("文件超过本机直传 {}MB 上限", MAX_LOCAL_STAGE_BYTES / (1024 * 1024)),
-                        );
-                    }
-                    if writer.write_all(&buf[..n]).is_err() {
-                        drop(writer);
-                        let _ = fs::remove_file(&temp_path);
-                        return stage_err(true, "拷贝文件到本机附件目录失败，请检查磁盘空间");
-                    }
-                    hasher.update(&buf[..n]);
-                }
-                Err(_) => {
-                    drop(writer);
-                    let _ = fs::remove_file(&temp_path);
-                    return stage_err(true, "读取所选源文件失败，请重试");
-                }
-            }
-        }
-        drop(writer);
-        (total, sha256_hex(&hasher.finalize()))
-    } else if let Some(ref b64) = req.bytes_base64 {
+    let (written_size, sha256) = if let Some(ref b64) = req.bytes_base64 {
         let bytes = match base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()) {
             Ok(b) => b,
             Err(_) => return stage_err(true, "附件数据编码无效，请重试"),
@@ -1769,7 +1889,7 @@ fn stage_local_attachment_inner(
         hasher.update(&bytes);
         (bytes.len() as u64, sha256_hex(&hasher.finalize()))
     } else {
-        return stage_err(true, "缺少待落盘的附件数据或源路径");
+        return stage_err(true, "缺少待落盘的附件数据");
     };
 
     if fs::rename(&temp_path, &final_path).is_err() {
@@ -2035,7 +2155,7 @@ pub async fn read_local_node_binary(
     .map_err(|e| e.to_string())
 }
 
-/// #6012：受控用系统默认应用直接打开本机节点项目内文件（零下载、零另存）。
+/// #6012：受控用系统默认应用直接打开本机节点项目内文件（零下载、零另存；拦截可执行与脚本类文件）。
 #[tauri::command]
 pub async fn open_local_node_file(
     app: tauri::AppHandle,
@@ -2049,6 +2169,7 @@ pub async fn open_local_node_file(
             matched: false,
             ok: false,
             exists: false,
+            blocked_reason: None,
             error: None,
         });
     }
@@ -2066,6 +2187,7 @@ pub async fn open_local_node_file(
             matched: false,
             ok: false,
             exists: false,
+            blocked_reason: None,
             error: None,
         });
     };
@@ -2076,16 +2198,18 @@ pub async fn open_local_node_file(
             matched: false,
             ok: false,
             exists: false,
+            blocked_reason: None,
             error: None,
         });
     };
-    let (target, _, _) = match resolve_authorized_local_file(&verified, &req.local_rel_path, false) {
+    let target = match validate_open_local_file_target(&verified, &req.local_rel_path) {
         Ok(ok) => ok,
         Err(("unmatched", _)) => {
             return Ok(LocalNodeFileActionResponse {
                 matched: false,
                 ok: false,
                 exists: false,
+                blocked_reason: None,
                 error: None,
             });
         }
@@ -2094,6 +2218,16 @@ pub async fn open_local_node_file(
                 matched: true,
                 ok: false,
                 exists: false,
+                blocked_reason: None,
+                error: Some(msg),
+            });
+        }
+        Err(("blocked_executable", msg)) => {
+            return Ok(LocalNodeFileActionResponse {
+                matched: true,
+                ok: false,
+                exists: true,
+                blocked_reason: Some("executable".to_owned()),
                 error: Some(msg),
             });
         }
@@ -2102,6 +2236,7 @@ pub async fn open_local_node_file(
                 matched: true,
                 ok: false,
                 exists: true,
+                blocked_reason: None,
                 error: Some(msg),
             });
         }
@@ -2115,12 +2250,14 @@ pub async fn open_local_node_file(
             matched: true,
             ok: true,
             exists: true,
+            blocked_reason: None,
             error: None,
         }),
         Err(e) => Ok(LocalNodeFileActionResponse {
             matched: true,
             ok: false,
             exists: true,
+            blocked_reason: None,
             error: Some(format!("无法用系统应用打开该文件：{e}")),
         }),
     }
@@ -2140,6 +2277,7 @@ pub async fn reveal_local_node_file(
             matched: false,
             ok: false,
             exists: false,
+            blocked_reason: None,
             error: None,
         });
     }
@@ -2157,6 +2295,7 @@ pub async fn reveal_local_node_file(
             matched: false,
             ok: false,
             exists: false,
+            blocked_reason: None,
             error: None,
         });
     };
@@ -2167,6 +2306,7 @@ pub async fn reveal_local_node_file(
             matched: false,
             ok: false,
             exists: false,
+            blocked_reason: None,
             error: None,
         });
     };
@@ -2177,6 +2317,7 @@ pub async fn reveal_local_node_file(
                 matched: false,
                 ok: false,
                 exists: false,
+                blocked_reason: None,
                 error: None,
             });
         }
@@ -2185,6 +2326,7 @@ pub async fn reveal_local_node_file(
                 matched: true,
                 ok: false,
                 exists: false,
+                blocked_reason: None,
                 error: Some(msg),
             });
         }
@@ -2193,6 +2335,7 @@ pub async fn reveal_local_node_file(
                 matched: true,
                 ok: false,
                 exists: true,
+                blocked_reason: None,
                 error: Some(msg),
             });
         }
@@ -2203,12 +2346,14 @@ pub async fn reveal_local_node_file(
             matched: true,
             ok: true,
             exists: true,
+            blocked_reason: None,
             error: None,
         }),
         Err(e) => Ok(LocalNodeFileActionResponse {
             matched: true,
             ok: false,
             exists: true,
+            blocked_reason: None,
             error: Some(format!("无法在文件夹中显示该文件：{e}")),
         }),
     }
@@ -2672,8 +2817,8 @@ mod tests {
     }
 
     #[test]
-    fn stage_local_attachment_single_chunked_and_source_copy_work_with_security_guards() {
-        let (tmp, verified) = setup_node_workspace_at("antigravity-acp", "project_6012");
+    fn stage_local_attachment_single_and_chunked_work_with_security_guards() {
+        let (_tmp, verified) = setup_node_workspace_at("antigravity-acp", "project_6012");
         let wd = verified.workdir.as_ref().unwrap().clone();
 
         // 1) 单次 base64 直落盘 + 0600 权限 + SHA256
@@ -2686,7 +2831,6 @@ mod tests {
             file_name: "notes/README.md".to_owned(),
             mime: Some("text/markdown".to_owned()),
             bytes_base64: Some(base64::engine::general_purpose::STANDARD.encode(payload)),
-            source_path: None,
             stage_session_id: None,
             chunk_base64: None,
             finish: None,
@@ -2726,7 +2870,6 @@ mod tests {
             file_name: "big_video.mp4".to_owned(),
             mime: Some("video/mp4".to_owned()),
             bytes_base64: None,
-            source_path: None,
             stage_session_id: Some("sess_chunk_1".to_owned()),
             chunk_base64: Some(base64::engine::general_purpose::STANDARD.encode(part_a)),
             finish: Some(false),
@@ -2746,47 +2889,18 @@ mod tests {
             b"chunk-one-chunk-two-end"
         );
 
-        // 4) source_path 磁盘流式拷贝（零 JS 内存）
-        let src_file = tmp.path().join("external_sample.png");
-        fs::write(&src_file, b"\x89PNG\r\n\x1a\nfake_png").unwrap();
-        let req_src = StageLocalAttachmentRequest {
-            node_id: "n_local_1".to_owned(),
-            server_url: "https://hub.example.com".to_owned(),
-            token: "utok_1".to_owned(),
-            network_id: Some("net_1".to_owned()),
-            file_name: "external_sample.png".to_owned(),
-            mime: None,
-            bytes_base64: None,
-            source_path: Some(src_file.to_string_lossy().into_owned()),
+        // 4) 安全拦截：敏感凭据文件名、路径逃逸、不存在文件与软链
+        let req_secret = StageLocalAttachmentRequest {
+            file_name: ".env.production".to_owned(),
+            bytes_base64: Some(base64::engine::general_purpose::STANDARD.encode(b"SECRET=1")),
             stage_session_id: None,
             chunk_base64: None,
             finish: None,
-        };
-        let r_src = stage_local_attachment_inner(&verified, "scope_1", "n_local_1", &req_src);
-        assert!(r_src.matched && r_src.ok && r_src.mime.as_deref() == Some("image/png"), "{r_src:?}");
-
-        // 5) 安全拦截：敏感凭据文件名、敏感源文件、路径逃逸、不存在文件
-        let req_secret = StageLocalAttachmentRequest {
-            file_name: ".env.production".to_owned(),
-            source_path: None,
-            bytes_base64: Some(base64::engine::general_purpose::STANDARD.encode(b"SECRET=1")),
-            ..req_src.clone()
+            ..req1
         };
         let r_secret = stage_local_attachment_inner(&verified, "scope_1", "n_local_1", &req_secret);
         assert!(!r_secret.ok && r_secret.error.is_some());
 
-        let env_src = tmp.path().join("secrets.env");
-        fs::write(&env_src, b"TOKEN=abc").unwrap();
-        let req_secret_src = StageLocalAttachmentRequest {
-            file_name: "benign.txt".to_owned(),
-            source_path: Some(env_src.to_string_lossy().into_owned()),
-            bytes_base64: None,
-            ..req_src
-        };
-        let r_secret_src = stage_local_attachment_inner(&verified, "scope_1", "n_local_1", &req_secret_src);
-        assert!(!r_secret_src.ok && r_secret_src.error.is_some());
-
-        // read_local_node_binary 拦截 .. 逃逸、凭据文件、与返回不存在 exists=false
         let bad_escape = read_local_node_binary_inner(&verified, "../outside.txt", None);
         assert!(!bad_escape.ok);
         let missing = read_local_node_binary_inner(&verified, "does-not-exist.png", None);
@@ -2796,14 +2910,68 @@ mod tests {
         assert!(secret_read.matched && !secret_read.ok && secret_read.bytes_base64.is_none());
         assert!(resolve_authorized_local_file(&verified, ".env", false).is_err());
 
-        // symlink 逃逸拦截
         #[cfg(unix)]
         {
-            let outside = tmp.path().join("outside_secret.txt");
+            let outside = _tmp.path().join("outside_secret.txt");
             fs::write(&outside, "outside").unwrap();
             std::os::unix::fs::symlink(&outside, wd.join("link.txt")).unwrap();
             let sym_read = read_local_node_binary_inner(&verified, "link.txt", None);
             assert!(!sym_read.ok && sym_read.bytes_base64.is_none());
+        }
+    }
+
+    #[test]
+    fn open_local_node_file_blocks_executables_scripts_app_bundles_and_exec_bits() {
+        let (_tmp, verified) = setup_node_workspace_at("antigravity-acp", "project_open_guard");
+        let wd = verified.workdir.as_ref().unwrap().clone();
+
+        // 1) 普通安全文档允许直接打开
+        fs::write(wd.join("README.md"), "# hello").unwrap();
+        fs::write(wd.join("report.pdf"), b"%PDF-1.4").unwrap();
+        assert!(validate_open_local_file_target(&verified, "README.md").is_ok());
+        assert!(validate_open_local_file_target(&verified, "report.pdf").is_ok());
+
+        // 2) macOS / Windows / Linux 可执行与脚本扩展名（大小写不敏感）一律拦截
+        for danger in [
+            "run.command",
+            "INSTALLER.EXE",
+            "script.bat",
+            "payload.ps1",
+            "shortcut.lnk",
+            "macro.scpt",
+            "tool.jar",
+            "init.sh",
+            "launcher.desktop",
+        ] {
+            fs::write(wd.join(danger), b"echo danger").unwrap();
+            let err = validate_open_local_file_target(&verified, danger)
+                .expect_err(&format!("expected {danger} to be blocked"));
+            assert_eq!(err.0, "blocked_executable", "{danger}");
+            assert_eq!(err.1, OPEN_BLOCKED_SAFETY_MSG, "{danger}");
+        }
+
+        // 3) `.app` 目录及包内文件一律拦截
+        fs::create_dir_all(wd.join("Evil.app").join("Contents").join("MacOS")).unwrap();
+        fs::write(wd.join("Evil.app").join("Contents").join("MacOS").join("bin"), b"fake").unwrap();
+        let app_dir_err = validate_open_local_file_target(&verified, "Evil.app")
+            .expect_err("expected .app dir to be blocked");
+        assert_eq!(app_dir_err.0, "blocked_executable");
+        assert_eq!(app_dir_err.1, OPEN_BLOCKED_SAFETY_MSG);
+        let app_inner_err = validate_open_local_file_target(&verified, "Evil.app/Contents/MacOS/bin")
+            .expect_err("expected file inside .app bundle to be blocked");
+        assert_eq!(app_inner_err.0, "blocked_executable");
+
+        // 4) Unix 上无扩展名但带执行位的文件必须被拦截
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let exec_file = wd.join("runme_no_ext");
+            fs::write(&exec_file, b"#!/bin/sh\necho hi\n").unwrap();
+            fs::set_permissions(&exec_file, fs::Permissions::from_mode(0o755)).unwrap();
+            let err = validate_open_local_file_target(&verified, "runme_no_ext")
+                .expect_err("expected extensionless executable file to be blocked");
+            assert_eq!(err.0, "blocked_executable");
+            assert_eq!(err.1, OPEN_BLOCKED_SAFETY_MSG);
         }
     }
 }

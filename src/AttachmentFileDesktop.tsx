@@ -7,7 +7,7 @@ import { isTextPreviewable } from './attachment-file-model';
 import { appFetch } from './app-fetch';
 import { chooseSavePath, displayDownloadPath, downloadAuthedBytes, isTauriDesktop, revealInFolder, saveBrowserDownload, saveToDownloads } from './desktop-download';
 import { harmonyDownloadFile, harmonyOpenLocalFile, hasHarmonyFileBridge } from './harmony-bridge';
-import { openLocalNodeFile, revealLocalNodeFile, type LocalNodeFileRef } from './local-node-attachments';
+import { isLocalOpenBlockedByName, openLocalNodeFile, revealLocalNodeFile, type LocalNodeFileRef } from './local-node-attachments';
 import { colors } from './theme';
 import { downloadEta, formatEta } from './download-eta';
 import { useBubbleInk } from './bubble-ink';
@@ -43,7 +43,15 @@ export default function AttachmentFileDesktop({
   const busy = useRef(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [localFallback, setLocalFallback] = useState(false);
+  const [runtimeBlockedRelPath, setRuntimeBlockedRelPath] = useState<string | null>(null);
   const activeLocal = localFile && !localFallback ? localFile : undefined;
+  const openBlocked = Boolean(
+    activeLocal && (
+      runtimeBlockedRelPath === activeLocal.relPath
+      || isLocalOpenBlockedByName(name)
+      || isLocalOpenBlockedByName(activeLocal.relPath)
+    ),
+  );
   const previewable = isTextPreviewable(name, mime, size) && (Boolean(activeLocal) || hasHubCopy);
   // 下载任务挂在模块级任务表里(download-jobs.ts):切会话卸载这张卡,下载照样跑完,回来还能看到进度/结果。
   const jobKey = `desktop|${attachmentCacheScope(uri || name, token)}`;
@@ -58,7 +66,7 @@ export default function AttachmentFileDesktop({
             : { kind: 'ready', ...note };
 
   const openLocalDirect = async () => {
-    if (!activeLocal || busy.current) return;
+    if (!activeLocal || busy.current || openBlocked) return;
     busy.current = true;
     setNote(null);
     try {
@@ -72,6 +80,10 @@ export default function AttachmentFileDesktop({
         return;
       }
       if (!res.ok) {
+        if (res.blockedReason === 'executable') {
+          setRuntimeBlockedRelPath(activeLocal.relPath);
+          return;
+        }
         setNote({ messageKey: 'chat.file.localOpenFailed', message: res.message });
       }
     } catch (error) {
@@ -113,18 +125,26 @@ export default function AttachmentFileDesktop({
           mime={mime}
           size={size}
           status={note?.messageKey ? 'error' : 'ready'}
-          detail={note?.messageKey ? t(note.messageKey, { error: note.message ?? '' }) : t(localOnly ? 'chat.file.localDirectHint' : 'chat.file.localHint')}
-          onPress={() => { void openLocalDirect(); }}
+          detail={
+            note?.messageKey
+              ? t(note.messageKey, { error: note.message ?? '' })
+              : openBlocked
+                ? t('chat.file.localOpenBlocked')
+                : t(localOnly ? 'chat.file.localDirectHint' : 'chat.file.localHint')
+          }
+          onPress={() => { void (openBlocked ? revealLocalDirect() : openLocalDirect()); }}
         />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16, paddingVertical: 8 }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${t('chat.file.localOpen')} ${name}`}
-            testID="attachment-file-local-open"
-            onPress={() => { void openLocalDirect(); }}
-          >
-            <Text style={[{ color: colors.accent, fontSize: 12 }, linkInk]}>{t('chat.file.localOpen')}</Text>
-          </Pressable>
+          {!openBlocked ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${t('chat.file.localOpen')} ${name}`}
+              testID="attachment-file-local-open"
+              onPress={() => { void openLocalDirect(); }}
+            >
+              <Text style={[{ color: colors.accent, fontSize: 12 }, linkInk]}>{t('chat.file.localOpen')}</Text>
+            </Pressable>
+          ) : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`${t('chat.file.reveal')} ${name}`}

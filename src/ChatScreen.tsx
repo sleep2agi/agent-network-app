@@ -2426,7 +2426,6 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                 fileName: prepared.fileName,
                 mime: prepared.mimeType,
                 blob: prepared.webFile,
-                sourcePath: prepared.localSourcePath,
               });
               if (staged.matched && staged.ok) {
                 if (sendPlan.mode === 'local_first' || sendPlan.mode === 'local_only_large') {

@@ -90,6 +90,7 @@ export const chatTranslations = {
   'chat.file.localOpen': ['打开', 'Open'],
   'chat.file.localOnlyRemote': ['此文件仅存于节点本机，请在同机桌面端查看', 'Stored only on the node machine — view on the same-machine desktop app'],
   'chat.file.localOpenFailed': ['无法打开本机文件：{error}', 'Could not open local file: {error}'],
+  'chat.file.localOpenBlocked': ['为了安全，这类文件不能直接打开，可以在文件夹中查看', 'For security, this file type cannot be opened directly; you can view it in folder'],
   'chat.file.localImageOpen': ['打开原图', 'Open original'],
   'chat.file.localImageMissing': ['此文件仅存于节点本机，原路径已不可访问', 'Stored only on the node machine and no longer found at its path'],
   'chat.file.openInSystem': ['用系统打开', 'Open with system app'],

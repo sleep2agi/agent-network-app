@@ -29,7 +29,7 @@ import { NODE_PAGE_CONTENT_MAX_WIDTH } from './node-page-model';
 import { isTerminal, nextPollDelayMs, requestIdToFollow, resultProblem } from './node-rules';
 import { colors, radius, spacing, type } from './theme';
 import { listLocalNodeFiles, readLocalNodeFile } from './local-node-direct';
-import { openLocalNodeFile, revealLocalNodeFile } from './local-node-attachments';
+import { isLocalOpenBlockedByName, LOCAL_OPEN_BLOCKED_MESSAGE, openLocalNodeFile, revealLocalNodeFile } from './local-node-attachments';
 import { localNodeLogsScope, peekNodeIdForAlias } from './local-node-logs';
 
 const MONO = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
@@ -77,6 +77,7 @@ function FilesBrowser({ cfg, target, treeMode, session }: { cfg: HubConfig; targ
   const [fileMsg, setFileMsg] = useState('');
   const [note, setNote] = useState('');
   const [localDirectActive, setLocalDirectActive] = useState(false);
+  const [blockedOpenPaths, setBlockedOpenPaths] = useState<Record<string, boolean>>({});
   const [tree, setTree] = useState<FilesTreeState>(() => dropInFlight(treeCache.get(key)));
   const [drawer, setDrawer] = useState(false);
   const [treeWidth, setTreeWidth] = useState(readTreeWidth);
@@ -86,7 +87,7 @@ function FilesBrowser({ cfg, target, treeMode, session }: { cfg: HubConfig; targ
   const chain = useRef<Promise<unknown>>(Promise.resolve());
   const inflight = useRef(new Map<string, Promise<DirResult | null>>());
   useEffect(() => () => { cancelled.current = true; }, []);
-  useEffect(() => { setLocalDirectActive(false); }, [key]);
+  useEffect(() => { setLocalDirectActive(false); setBlockedOpenPaths({}); }, [key]);
   // 失败文案要用节点上报的版本;放 ref,不进 useCallback 依赖(session 每轮轮询都是新对象)。
   const sessionRef = useRef(session);
   sessionRef.current = session;
@@ -98,6 +99,11 @@ function FilesBrowser({ cfg, target, treeMode, session }: { cfg: HubConfig; targ
     const res = await openLocalNodeFile(cfg, activeDirectNodeId, relPath);
     if (cancelled.current) return;
     if (!res.matched || !res.ok) {
+      if (res.matched && res.blockedReason === 'executable') {
+        setBlockedOpenPaths(prev => ({ ...prev, [relPath]: true }));
+        setNote(LOCAL_OPEN_BLOCKED_MESSAGE);
+        return;
+      }
       setNote(res.matched ? res.message : '当前节点不支持本机直接打开');
     }
   }, [cfg, activeDirectNodeId]);
@@ -329,6 +335,7 @@ function FilesBrowser({ cfg, target, treeMode, session }: { cfg: HubConfig; targ
           message={fileMsg}
           name={open.name}
           onBack={() => { seq.current++; void loadDir(dir); }}
+          openBlocked={Boolean(blockedOpenPaths[open.path] || isLocalOpenBlockedByName(open.path))}
           onOpenNative={localDirectActive && activeDirectNodeId ? () => { void openNativeFile(open.path); } : undefined}
           onRevealNative={localDirectActive && activeDirectNodeId ? () => { void revealNativePath(open.path); } : undefined}
         />
@@ -343,6 +350,7 @@ function FilesBrowser({ cfg, target, treeMode, session }: { cfg: HubConfig; targ
           dim={listPhase === 'loading'}
           onEntry={onEntry}
           onUp={() => void loadDir(parentPath(dir))}
+          blockedOpenPaths={blockedOpenPaths}
           onOpenNative={localDirectActive && activeDirectNodeId ? (relPath) => { void openNativeFile(relPath); } : undefined}
           onRevealNative={localDirectActive && activeDirectNodeId ? (relPath) => { void revealNativePath(relPath); } : undefined}
         />
@@ -366,12 +374,13 @@ function FilesBrowser({ cfg, target, treeMode, session }: { cfg: HubConfig; targ
   );
 }
 
-function DirList({ listing, dir, dim, onEntry, onUp, onOpenNative, onRevealNative }: {
+function DirList({ listing, dir, dim, onEntry, onUp, blockedOpenPaths, onOpenNative, onRevealNative }: {
   listing: NodeFilesListing;
   dir: string;
   dim: boolean;
   onEntry: (e: NodeFileEntry) => void;
   onUp: () => void;
+  blockedOpenPaths?: Record<string, boolean>;
   onOpenNative?: (relPath: string) => void;
   onRevealNative?: (relPath: string) => void;
 }) {
@@ -389,6 +398,7 @@ function DirList({ listing, dir, dim, onEntry, onUp, onOpenNative, onRevealNativ
         const isDir = e.type === 'dir' || (e.type === 'symlink' && e.link_type === 'dir');
         const relPath = dir ? `${dir}/${e.name}` : e.name;
         const canNativeFile = e.type === 'file' && !e.hidden_reason;
+        const openBlocked = Boolean(blockedOpenPaths?.[relPath] || isLocalOpenBlockedByName(relPath));
         return (
           <Row
             key={e.name}
@@ -401,7 +411,7 @@ function DirList({ listing, dir, dim, onEntry, onUp, onOpenNative, onRevealNativ
             size={e.type === 'file' && !e.hidden_reason ? formatSize(e.size) : ''}
             time={relativeTime(e.mtime, now)}
             chevron={a.kind === 'descend'}
-            onOpenNative={canNativeFile && onOpenNative ? () => onOpenNative(relPath) : undefined}
+            onOpenNative={canNativeFile && !openBlocked && onOpenNative ? () => onOpenNative(relPath) : undefined}
             onRevealNative={canNativeFile && onRevealNative ? () => onRevealNative(relPath) : undefined}
           />
         );
@@ -461,12 +471,13 @@ function Row({ onPress, icon, iconColor, name, label, tag, size, time, muted, ch
   );
 }
 
-function FileViewer({ file, phase, message, name, onBack, onOpenNative, onRevealNative }: {
+function FileViewer({ file, phase, message, name, onBack, openBlocked = false, onOpenNative, onRevealNative }: {
   file: NodeFileContent | null;
   phase: Phase;
   message: string;
   name: string;
   onBack: () => void;
+  openBlocked?: boolean;
   onOpenNative?: () => void;
   onRevealNative?: () => void;
 }) {
@@ -474,7 +485,7 @@ function FileViewer({ file, phase, message, name, onBack, onOpenNative, onReveal
   const header = (
     <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm }}>
       <SmallBtn label="← 返回目录" onPress={onBack} />
-      {canNative && onOpenNative ? <SmallBtn label="用系统打开" testID="node-files-open-system" onPress={onOpenNative} /> : null}
+      {canNative && !openBlocked && onOpenNative ? <SmallBtn label="用系统打开" testID="node-files-open-system" onPress={onOpenNative} /> : null}
       {canNative && onRevealNative ? <SmallBtn label="在文件夹中显示" testID="node-files-reveal-folder" onPress={onRevealNative} /> : null}
       <View style={{ flex: 1 }} />
       {file && file.kind !== 'secret' && typeof file.size === 'number' ? <Text style={{ color: colors.textMuted, fontSize: 12 }}>{formatSize(file.size)}</Text> : null}
@@ -497,10 +508,10 @@ function FileViewer({ file, phase, message, name, onBack, onOpenNative, onReveal
         {header}
         <View style={{ alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xl, backgroundColor: colors.inputBg, borderRadius: radius.control }}>
           <Ionicons name={icon as any} size={26} color={colors.textMuted} />
-          <Text style={{ color: colors.textSecondary, fontSize: 13 }}>{file.kind === 'secret' ? SECRET_FILE_MESSAGE : notice}</Text>
+          <Text style={{ color: colors.textSecondary, fontSize: 13 }}>{file.kind === 'secret' ? SECRET_FILE_MESSAGE : openBlocked ? LOCAL_OPEN_BLOCKED_MESSAGE : notice}</Text>
           {canNative ? (
             <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs }}>
-              {onOpenNative ? <SmallBtn label="用系统打开" testID="node-files-notice-open" onPress={onOpenNative} /> : null}
+              {!openBlocked && onOpenNative ? <SmallBtn label="用系统打开" testID="node-files-notice-open" onPress={onOpenNative} /> : null}
               {onRevealNative ? <SmallBtn label="在文件夹中显示" testID="node-files-notice-reveal" onPress={onRevealNative} /> : null}
             </View>
           ) : null}

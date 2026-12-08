@@ -35,8 +35,6 @@ export interface PickedImage {
   /** Browser/Tauri clipboard and picker payload. Keeping the original Blob
    * lets FormData upload the bytes instead of serializing a blob: URL. */
   webFile?: Blob;
-  /** Optional desktop native source file path for zero-RAM streaming local copy (#6012). */
-  localSourcePath?: string;
 }
 
 /** Any file (≤12MB server cap). Same shape as images — the upload and

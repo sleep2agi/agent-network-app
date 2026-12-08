@@ -4,8 +4,10 @@ import { join } from 'node:path';
 import {
   buildSyntheticLocalFileId,
   canUseLocalAttachmentForNode,
+  isLocalOpenBlockedByName,
   isSyntheticLocalFileId,
   LOCAL_BINARY_COMMAND,
+  LOCAL_OPEN_BLOCKED_MESSAGE,
   LOCAL_OPEN_COMMAND,
   LOCAL_REVEAL_COMMAND,
   LOCAL_STAGE_CHUNK_BYTES,
@@ -146,7 +148,7 @@ const CFG = {
     && canUseLocalAttachmentForNode({ localRelPath: '../escape.md', localNodeId: 'n_a' }, 'n_a', true) === false);
 }
 
-// 4. stageLocalNodeAttachment（单次、sourcePath 拷贝、大 Blob 4MB 分片流式写入）+ 读/开/定位命令
+// 4. stageLocalNodeAttachment（仅受控字节与大 Blob 4MB 分片，不接受 source_path）+ 读/开/可执行拦截/定位命令
 {
   const calls: Array<{ cmd: string; req: Record<string, unknown> }> = [];
   setLocalAttachmentInvokerForTest(async (cmd, { req }) => {
@@ -180,29 +182,32 @@ const CFG = {
         bytes_base64: btoa('PNG!'),
       } as any;
     }
-    if (cmd === LOCAL_OPEN_COMMAND || cmd === LOCAL_REVEAL_COMMAND) {
+    if (cmd === LOCAL_OPEN_COMMAND) {
+      if (req.local_rel_path === 'runme_no_ext' || isLocalOpenBlockedByName(String(req.local_rel_path ?? ''))) {
+        return {
+          matched: true,
+          ok: false,
+          exists: true,
+          blocked_reason: 'executable',
+          error: LOCAL_OPEN_BLOCKED_MESSAGE,
+        } as any;
+      }
+      return { matched: true, ok: true, exists: true } as any;
+    }
+    if (cmd === LOCAL_REVEAL_COMMAND) {
       return { matched: true, ok: true, exists: true } as any;
     }
     return { matched: false } as any;
   });
 
-  // 单次字节直落盘
+  // 单次字节直落盘（不含 source_path）
   const st1 = await stageLocalNodeAttachment(CFG, 'n_local_1', {
     fileName: 'README.md',
     mime: 'text/markdown',
     bytes: new TextEncoder().encode('# hi'),
   });
-  ck('stageLocalNodeAttachment 单次小文件调用受控命令并返回 local_rel_path',
-    st1.matched && st1.ok && st1.localRelPath.startsWith('.anet/local-attachments/'));
-
-  // sourcePath 流式拷贝（不传 bytes_base64）
-  calls.length = 0;
-  const stSrc = await stageLocalNodeAttachment(CFG, 'n_local_1', {
-    fileName: 'archive.zip',
-    sourcePath: 'F:\\Downloads\\archive.zip',
-  });
-  ck('stageLocalNodeAttachment 传 sourcePath 时直接走磁盘流式拷贝，零 bytes_base64',
-    stSrc.matched && stSrc.ok && calls.length === 1 && calls[0]!.req.source_path === 'F:\\Downloads\\archive.zip' && calls[0]!.req.bytes_base64 === undefined);
+  ck('stageLocalNodeAttachment 单次小文件调用受控命令、不传 source_path 并返回 local_rel_path',
+    st1.matched && st1.ok && st1.localRelPath.startsWith('.anet/local-attachments/') && calls[0]!.req.source_path === undefined);
 
   // > 4MB Blob 自动分片流式写入
   calls.length = 0;
@@ -212,25 +217,41 @@ const CFG = {
     mime: 'video/mp4',
     blob: bigBlob,
   });
-  ck('大于 4MB 的 Blob 自动按 4MB 分片流式落盘（3 片，末片 finish=true）',
+  ck('大于 4MB 的 Blob 自动按 4MB 分片流式落盘（3 片，末片 finish=true，绝无 source_path）',
     stChunked.matched && stChunked.ok
     && calls.length === 3
     && calls[0]!.req.finish === false
     && calls[1]!.req.finish === false
     && calls[2]!.req.finish === true
+    && calls.every(c => c.req.source_path === undefined)
     && calls[0]!.req.stage_session_id === calls[2]!.req.stage_session_id);
+
+  // 可执行/脚本/应用包拦截守卫（三端扩展名大小写不敏感 + .app 包目录 + Rust 运行期无扩展名 +x 拦截）
+  const blockedNames = [
+    'run.command', 'INSTALLER.EXE', 'script.bat', 'payload.ps1',
+    'shortcut.lnk', 'macro.scpt', 'tool.jar', 'init.sh', 'launcher.desktop',
+    'Evil.app', 'Evil.app/Contents/MacOS/bin', 'auto.workflow/Contents/document.wflow',
+  ];
+  const allowedNames = ['README.md', 'report.pdf', 'chart.png', 'data.csv', 'notes.txt'];
+  ck('isLocalOpenBlockedByName 拦截三端可执行/脚本/.app 应用包并放行普通文档',
+    blockedNames.every(n => isLocalOpenBlockedByName(n))
+    && allowedNames.every(n => !isLocalOpenBlockedByName(n)));
 
   // readLocalNodeBinary / openLocalNodeFile / revealLocalNodeFile
   const binOk = await readLocalNodeBinary(CFG, 'n_local_1', 'docs/chart.png');
   const binMissing = await readLocalNodeBinary(CFG, 'n_local_1', 'missing.png');
   const binBad = await readLocalNodeBinary(CFG, 'n_local_1', '../etc/passwd');
   const openRes = await openLocalNodeFile(CFG, 'n_local_1', 'README.md');
-  const revRes = await revealLocalNodeFile(CFG, 'n_local_1', 'README.md');
-  ck('readLocalNodeBinary / open / reveal 正常执行且客户端前置拦截 .. 逃逸与返回 exists=false',
+  const openBlockedExec = await openLocalNodeFile(CFG, 'n_local_1', 'runme_no_ext');
+  const openBlockedCmd = await openLocalNodeFile(CFG, 'n_local_1', 'run.command');
+  const revRes = await revealLocalNodeFile(CFG, 'n_local_1', 'runme_no_ext');
+  ck('readLocalNodeBinary / open / reveal 正常执行，且 open 拦截可执行与无扩展名 +x（仅保留 reveal）',
     binOk.matched && binOk.ok && new TextDecoder().decode(binOk.bytes) === 'PNG!'
     && binMissing.matched && !binMissing.ok && binMissing.exists === false
     && binBad.matched && !binBad.ok
     && openRes.matched && openRes.ok
+    && openBlockedExec.matched && !openBlockedExec.ok && openBlockedExec.blockedReason === 'executable' && openBlockedExec.message === LOCAL_OPEN_BLOCKED_MESSAGE
+    && openBlockedCmd.matched && !openBlockedCmd.ok && openBlockedCmd.blockedReason === 'executable'
     && revRes.matched && revRes.ok);
 
   setLocalAttachmentInvokerForTest(null);
@@ -303,6 +324,8 @@ const CFG = {
   const root = join(import.meta.dir, '..');
   const libRs = readFileSync(join(root, 'src-tauri/src/lib.rs'), 'utf8');
   const fsRs = readFileSync(join(root, 'src-tauri/src/local_node_fs.rs'), 'utf8');
+  const attachTs = readFileSync(join(root, 'src/attach.ts'), 'utf8');
+  const localAttTs = readFileSync(join(root, 'src/local-node-attachments.ts'), 'utf8');
   const chatTsx = readFileSync(join(root, 'src/ChatScreen.tsx'), 'utf8');
   const fileDeskTsx = readFileSync(join(root, 'src/AttachmentFileDesktop.tsx'), 'utf8');
   const thumbTsx = readFileSync(join(root, 'src/AuthedWebThumb.tsx'), 'utf8');
@@ -314,6 +337,21 @@ const CFG = {
     && libRs.includes('local_node_fs::open_local_node_file')
     && libRs.includes('local_node_fs::reveal_local_node_file')
     && fsRs.includes('strip_windows_verbatim_prefix'));
+
+  ck('安全收口：彻底移除网页层 source_path，Rust 与 UI 双层拦截可执行/脚本直接打开',
+    !fsRs.includes('source_path')
+    && !fsRs.includes('validate_stage_source_path')
+    && !localAttTs.includes('source_path')
+    && !localAttTs.includes('sourcePath')
+    && !attachTs.includes('localSourcePath')
+    && fsRs.includes('validate_open_local_file_target')
+    && fsRs.includes('has_unix_executable_bit')
+    && fsRs.includes('OPEN_BLOCKED_SAFETY_MSG')
+    && fsRs.includes('open_local_node_file_blocks_executables_scripts_app_bundles_and_exec_bits')
+    && fileDeskTsx.includes('isLocalOpenBlockedByName(')
+    && fileDeskTsx.includes("blockedReason === 'executable'")
+    && nodeFilesTsx.includes('isLocalOpenBlockedByName(')
+    && nodeFilesTsx.includes("blockedReason === 'executable'"));
 
   ck('ChatScreen / AttachmentFileDesktop / AuthedWebThumb / NodeFilesSection 完整接入本机直传、直显、直开与定位',
     chatTsx.includes('stageLocalNodeAttachment(')

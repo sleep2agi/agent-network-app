@@ -81,7 +81,52 @@ export type ReadLocalBinaryResult =
 export type LocalFileActionResult =
   | { matched: false }
   | { matched: true; ok: true; exists: true }
-  | { matched: true; ok: false; exists: boolean; message: string };
+  | { matched: true; ok: false; exists: boolean; blockedReason?: string; message: string };
+
+export const LOCAL_OPEN_BLOCKED_MESSAGE = '为了安全，这类文件不能直接打开，可以在文件夹中查看';
+
+/** 与 Rust 侧三端可执行/脚本黑名单严格对齐（大小写不敏感），前端提前切为仅「在文件夹中显示」。 */
+const BLOCKED_OPEN_EXTS = new Set([
+  // macOS
+  'command', 'app', 'workflow', 'action', 'scpt', 'scptd', 'applescript', 'osascript',
+  'pkg', 'mpkg', 'dmg', 'tool', 'terminal', 'inetloc', 'webloc', 'macho', 'dylib',
+  'bundle', 'prefpane', 'kext', 'plugin',
+  // Windows
+  'exe', 'msi', 'msp', 'msu', 'bat', 'cmd', 'com', 'scr', 'pif',
+  'ps1', 'psm1', 'psd1', 'ps1xml', 'vbs', 'vbe', 'js', 'jse', 'wsf', 'wsh',
+  'msc', 'lnk', 'url', 'hta', 'cpl', 'inf', 'ins', 'isp', 'reg',
+  'dll', 'ocx', 'sys', 'drv', 'scf', 'sct', 'shb', 'shs', 'chm',
+  'application', 'gadget', 'appref-ms', 'diagcab', 'settingcontent-ms', 'library-ms',
+  // Linux & cross-platform scripts/binaries
+  'sh', 'bash', 'zsh', 'csh', 'tcsh', 'ksh', 'fish', 'dash',
+  'desktop', 'appimage', 'run', 'bin', 'elf', 'out', 'so', 'deb', 'rpm', 'flatpak', 'snap',
+  'jar', 'jnlp', 'war', 'ear', 'py', 'pyc', 'pyo', 'pyw', 'rb', 'pl', 'pm', 'php',
+  'lua', 'tcl', 'awk', 'sed', 'mjs', 'cjs', 'ts', 'tsx', 'jsx',
+]);
+
+const BLOCKED_BUNDLE_DIR_EXTS = new Set([
+  'app', 'workflow', 'action', 'scptd', 'bundle', 'pkg', 'mpkg', 'prefpane', 'kext', 'plugin',
+]);
+
+function lowerExtensionOf(seg: string): string | null {
+  const trimmed = seg.trim().replace(/[\s.]+$/, '');
+  const dot = trimmed.lastIndexOf('.');
+  if (dot <= 0 || dot + 1 >= trimmed.length) return null;
+  return trimmed.slice(dot + 1).toLowerCase();
+}
+
+/** 判定文件名或相对路径是否属于禁止直接「打开」的可执行/脚本/应用包（大小写不敏感）。 */
+export function isLocalOpenBlockedByName(nameOrRelPath: string | null | undefined): boolean {
+  if (typeof nameOrRelPath !== 'string' || !nameOrRelPath.trim()) return false;
+  const segs = nameOrRelPath.split(/[\\/]/).filter(s => s && s !== '.');
+  if (segs.length === 0) return false;
+  for (const seg of segs) {
+    const ext = lowerExtensionOf(seg);
+    if (ext && BLOCKED_BUNDLE_DIR_EXTS.has(ext)) return true;
+  }
+  const lastExt = lowerExtensionOf(segs[segs.length - 1]!);
+  return Boolean(lastExt && BLOCKED_OPEN_EXTS.has(lastExt));
+}
 
 type LocalAttachmentInvoker = <T>(cmd: string, args: { req: Record<string, unknown> }) => Promise<T>;
 let testInvokerOverride: LocalAttachmentInvoker | null = null;
@@ -229,7 +274,7 @@ function createStageSessionId(): string {
 
 /**
  * 1) 本机直落盘：写入 `<project_dir>/.anet/local-attachments/<YYYYMMDD>/<uuid>_<safe_name>`。
- *    - 若传入 `sourcePath`：Rust 侧 64KiB 流式磁盘拷贝（零 JS 内存）；
+ *    - 绝不向 Rust 传网页层磁盘路径（仅传受控字节/分片）；
  *    - 若传入 `blob` 且体积 > 4MiB：按 4MiB 切片流式写入 Rust（避免 JS OOM）；
  *    - 其余小文件 / `bytes`：单次提交，毫秒级完成。
  */
@@ -241,7 +286,6 @@ export async function stageLocalNodeAttachment(
     mime?: string;
     bytes?: Uint8Array;
     blob?: Blob;
-    sourcePath?: string;
   },
 ): Promise<StageLocalAttachmentResult> {
   if (!canInvokeLocalAttachment(cfg, nodeId)) return { matched: false };
@@ -257,12 +301,7 @@ export async function stageLocalNodeAttachment(
 
   try {
     let raw: Record<string, unknown>;
-    if (input.sourcePath && input.sourcePath.trim()) {
-      raw = await invokeLocalAttachment<Record<string, unknown>>(LOCAL_STAGE_COMMAND, {
-        ...baseReq,
-        source_path: input.sourcePath.trim(),
-      });
-    } else if (input.blob && input.blob.size > LOCAL_STAGE_CHUNK_BYTES) {
+    if (input.blob && input.blob.size > LOCAL_STAGE_CHUNK_BYTES) {
       if (input.blob.size > MAX_LOCAL_STAGE_BYTES) {
         return {
           matched: true,
@@ -408,11 +447,17 @@ export async function openLocalNodeFile(
     });
     if (!raw || raw.matched !== true) return { matched: false };
     if (raw.ok === true) return { matched: true, ok: true, exists: true };
+    const blockedReason = typeof raw.blocked_reason === 'string' && raw.blocked_reason.trim()
+      ? raw.blocked_reason.trim()
+      : undefined;
     return {
       matched: true,
       ok: false,
       exists: raw.exists === true,
-      message: sanitizeLocalAttachmentError(raw.error, '无法用系统默认应用打开该文件'),
+      ...(blockedReason ? { blockedReason } : {}),
+      message: blockedReason === 'executable'
+        ? LOCAL_OPEN_BLOCKED_MESSAGE
+        : sanitizeLocalAttachmentError(raw.error, '无法用系统默认应用打开该文件'),
     };
   } catch {
     return { matched: false };
