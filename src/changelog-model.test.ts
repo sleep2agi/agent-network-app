@@ -162,7 +162,9 @@ const online = (calls: string[]): typeof fetch => (async (url: any) => {
   const store = memStorage();
   const r = await refreshChangelog({ fetchImpl: online(calls), storage: store });
   ck('source: mirror newer than the bundle → its version on top', r.online && r.entries[0].version === '9.9.9' && r.entries[0].date === '2027-01-01T00:00:00.000Z', r.entries[0]?.version);
-  ck('source: bundled history still merged in (dedupe)', r.entries.filter(e => e.version === '0.2.165').length === 1 && r.entries.some(e => e.version === '0.2.100'));
+  ck('source: bundled history still merged in (dedupe)',
+    r.entries.filter(e => e.version === APP_VERSION).length === 1 && r.entries.length > 200,
+    `${r.entries.length} entries`);
   ck('source: one manifest, not one fetch per version', calls.length === 3, calls.join(' '));
   ck(`source: writes the cache (${CHANGELOG_CACHE_KEY})`, store.writes.length === 1 && parseChangelogCache(store.value())[0].version === '9.9.9');
   const cachedOnly = await loadCachedChangelog(store);
