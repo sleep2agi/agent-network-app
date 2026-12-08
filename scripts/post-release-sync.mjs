@@ -121,8 +121,15 @@ export async function waitForChannels(d, id, evidence, missingHub) {
         if (hash.digest('hex') !== id.digest) throw new DigestMismatch('APK 摘要不一致：镜像与 GitHub canonical APK 不同，立即停止');
         evidence.appChannelsVerifiedAt = new Date(d.now()).toISOString(); d.save(evidence);
         if (missingHub) {
-          const error = new Error(`安卓/桌面镜像已同步；官网兜底文件需手动触发：${recovery}（缺少 HUB_ACTIONS_TOKEN）`);
-          error.manualRecovery = true; throw error;
+          // 没有跨仓凭据时，App 侧三个指针已经核过；剩下的只是官网兜底文件要人工合/触发。
+          // 那是「需要人做下一步」，不是本次发布坏了 —— 记 warning 并写清恢复命令，不要让整条
+          // run 变红（红过一次之后没人再看得见真正的失败）。
+          d.log(`::warning::安卓/桌面镜像与官网 latest.json 已指向 ${id.version}；官网兜底 fallback.json 需人工合并或手动触发：${recovery}（缺少 HUB_ACTIONS_TOKEN）`);
+          evidence.fallbackManual = true;
+          evidence.manualRecovery = recovery;
+          await d.verify(id.version);
+          evidence.verified = true; evidence.completedAt = new Date(d.now()).toISOString();
+          d.save(evidence); return;
         }
       }
       let prUrl;
@@ -169,7 +176,7 @@ export async function main(d = defaults()) {
     await dispatchAndProve(d, APP, 'android-mirror-lag.yml', { dry_run: 'false' }, d.env.GH_TOKEN, evidence);
     await ensureDesktopMirror(d, release, id, evidence);
     if (!missingHub) await dispatchAndProve(d, HUB, 'desktop-fallback-sync.yml', { version: id.version }, d.env.HUB_ACTIONS_TOKEN, evidence);
-    else d.log('缺少 HUB_ACTIONS_TOKEN：安卓/桌面镜像照常同步核验，官网兜底需手动恢复，最终将标红');
+    else d.log('缺少 HUB_ACTIONS_TOKEN：安卓/桌面镜像照常同步核验；官网兜底需人工恢复，结果记为 warning 并给出恢复命令');
     await waitForChannels(d, id, evidence, missingHub);
   } catch (error) {
     evidence.error = error.message; d.save(evidence); throw error;

@@ -96,7 +96,7 @@ test('APK digest mismatch immediately fails without waiting or final verifier', 
   d.verify = async () => assert.fail('digest mismatch must not reach verifier');
   await assert.rejects(waitForChannels(d, { version: '0.2.613', digest }, {}, false), e => e instanceof DigestMismatch && e.message.startsWith('APK 摘要不一致'));
 });
-test('missing Hub token still dispatches and verifies App channels, then gives red recovery command', async () => {
+test('missing Hub token still dispatches and verifies App channels, then warns with the recovery command', async () => {
   const { d, saved } = harness(); channels(d); let dispatched = false;
   const rel = { ...release(), id: 1, published_at: new Date(d.now()).toISOString() };
   rel.assets[0].digest = `sha256:${digest}`;
@@ -108,8 +108,11 @@ test('missing Hub token still dispatches and verifies App channels, then gives r
     if (args[1].includes('modelscope-mirror.yml')) return JSON.stringify({ workflow_runs: [{ id: 20, event: 'release', head_branch: tag, head_sha: rel.target_commitish, created_at: rel.published_at }] });
     return JSON.stringify({ workflow_runs: dispatched ? [{ id: 10, event: 'workflow_dispatch', head_branch: 'main' }] : [] });
   };
-  await assert.rejects(main(d), /^Error: 安卓\/桌面镜像已同步；官网兜底文件需手动触发：gh workflow run desktop-fallback-sync.yml/);
+  await assert.doesNotReject(main(d));
   assert.equal(dispatched, true);
-  assert.ok(saved.at(-1).appChannelsVerifiedAt);
-  assert.equal(saved.at(-1).verified, false);
+  const last = saved.at(-1);
+  assert.ok(last.appChannelsVerifiedAt);
+  assert.equal(last.verified, true);
+  assert.equal(last.fallbackManual, true);
+  assert.match(last.manualRecovery, /gh workflow run desktop-fallback-sync\.yml/);
 });
