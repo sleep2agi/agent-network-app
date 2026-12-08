@@ -123,7 +123,7 @@ async function main(): Promise<void> {
             scope: 'sha256_scope_a',
             node_id: 'n_1',
             runtime: 'antigravity-acp',
-            capabilities: { interrupt: true, stop: true, steer: false },
+            capabilities: { interrupt: true, stop: true, steer: false, localAttachments: true },
             subscribed: true,
             replay_from_seq: 1,
             latest_seq: 5,
@@ -179,7 +179,7 @@ async function main(): Promise<void> {
       assert.equal(conn.connId, 'ipc-conn-1');
       assert.equal(conn.scope, 'sha256_scope_a');
       assert.equal(conn.runtime, 'antigravity-acp');
-      assert.deepEqual(conn.capabilities, { interrupt: true, stop: true, steer: false });
+      assert.deepEqual(conn.capabilities, { interrupt: true, stop: true, steer: false, localAttachments: true });
       assert.equal(conn.replayFromSeq, 1);
       assert.equal(conn.latestSeq, 5);
     }
@@ -341,7 +341,8 @@ async function main(): Promise<void> {
     assert.equal(safeTok.includes('utok_'), false);
   });
 
-  await test('parseLocalIpcNotification 放行全部 8 种白名单事件并拒绝未知字段', () => {
+  await test('parseLocalIpcNotification 放行全部白名单事件（含 task_completed）并拒绝未知字段', () => {
+    assert.equal(LOCAL_IPC_ALLOWED_EVENT_KINDS.includes('task_completed'), true);
     for (const kind of LOCAL_IPC_ALLOWED_EVENT_KINDS) {
       const parsed = parseLocalIpcNotification({
         kind: 'event',

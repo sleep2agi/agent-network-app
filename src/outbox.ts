@@ -38,11 +38,14 @@ export interface OutboxEntry {
 }
 
 export interface OutboxUploaded {
-  file_id: string;
+  file_id?: string;
   path: string;
   url: string;
   size: number;
   mime: string;
+  local_rel_path?: string;
+  local_only?: boolean;
+  local_node_id?: string;
 }
 
 export interface OutboxAttachment {
@@ -174,8 +177,18 @@ export function outboxRecordUpload(id: string, index: number, name: string, mime
   const e = entries[id];
   const list = e?.attachments;
   if (!e || !list || index < 0 || index >= list.length) return;
-  const { file_id, path, url, size } = up;
-  const next = list.map((a, i) => (i === index ? { ...a, uploaded: { name, mime, up: { file_id, path, url, size, mime: up.mime } } } : a));
+  const { file_id, path, url, size, local_rel_path, local_only, local_node_id } = up;
+  const savedUp: OutboxUploaded = {
+    ...(file_id ? { file_id } : {}),
+    path,
+    url,
+    size,
+    mime: up.mime,
+    ...(local_rel_path ? { local_rel_path } : {}),
+    ...(local_only ? { local_only: true } : {}),
+    ...(local_node_id ? { local_node_id } : {}),
+  };
+  const next = list.map((a, i) => (i === index ? { ...a, uploaded: { name, mime, up: savedUp } } : a));
   entries[id] = { ...e, attachments: next };
   flush();
 }

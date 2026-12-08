@@ -14,6 +14,12 @@ export type ParsedAttachmentRef = {
   fromText?: boolean;
   /** True when parsed from a bare `/api/files/<id>` reference without a user-supplied filename. */
   bareRef?: boolean;
+  /** #6012 — 相对本机节点 project_dir 的规范化 POSIX 相对路径（仅同机桌面端直读/直开使用）。 */
+  localRelPath?: string;
+  /** #6012 — true 表示仅存于节点本机、未上传 Hub。 */
+  localOnly?: boolean;
+  /** #6012 — 归属本机节点 ID（防跨节点错用）。 */
+  localNodeId?: string;
 };
 
 /** hub 没给 `name` 时的兜底标题(#296 边界:以前退回 32 位 file_id,卡片上就是一串 hex)。
@@ -102,21 +108,101 @@ export const parseMetaReplyAttachmentRefs = (raw: unknown): ParsedAttachmentRef[
 
 export const parseMetaAttachmentRefs = (raw: unknown): ParsedAttachmentRef[] => parseMetaRefs(raw, 'attachments');
 
+const normalizeSafePosixRel = (raw: unknown): string | undefined => {
+  if (typeof raw !== 'string') return undefined;
+  if (/[\x00-\x1f\x7f]/.test(raw)) return undefined;
+  const s = raw.trim();
+  if (!s || s.includes('\\') || s.startsWith('/') || s.startsWith('~') || /^[A-Za-z]:/.test(s)) {
+    return undefined;
+  }
+  const segs: string[] = [];
+  for (const seg of s.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') return undefined;
+    segs.push(seg);
+  }
+  return segs.length ? segs.join('/') : undefined;
+};
+
+const syntheticKeyForLocalRel = (rel: string): string => {
+  let hash = 2166136261;
+  for (let i = 0; i < rel.length; i++) {
+    hash ^= rel.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `local_${(hash >>> 0).toString(16).padStart(8, '0')}_${rel.length}`;
+};
+
 const parseMetaRefs = (raw: unknown, key: 'attachments' | 'reply_attachments'): ParsedAttachmentRef[] => {
   if (!raw) return [];
   try {
     const meta = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    if (!meta || typeof meta !== 'object' || !Array.isArray((meta as any)[key])) return [];
-    return (meta as any)[key].flatMap((value: any) => {
-      if (!value || value.type !== 'file' || typeof value.file_id !== 'string'
-        || !VALID_FILE_ID.test(value.file_id)) return [];
+    if (!meta || typeof meta !== 'object') return [];
+    const list = Array.isArray((meta as any)[key]) ? (meta as any)[key] : [];
+    const out: ParsedAttachmentRef[] = list.flatMap((value: any) => {
+      if (!value || value.type !== 'file') return [];
+      const localRelPath = normalizeSafePosixRel(value.local_rel_path);
+      const localOnly = value.local_only === true ? true : undefined;
+      const localNodeId = typeof value.local_node_id === 'string' && value.local_node_id.trim()
+        ? value.local_node_id.trim()
+        : undefined;
+      const validFileId = typeof value.file_id === 'string' && VALID_FILE_ID.test(value.file_id)
+        ? value.file_id
+        : null;
+      if (!validFileId && !(localOnly && localRelPath && localNodeId)) return [];
       return [{
-        fileId: value.file_id,
+        fileId: validFileId ?? syntheticKeyForLocalRel(localRelPath!),
         name: attachmentDisplayName(value.name, value.mime),
         mime: typeof value.mime === 'string' ? value.mime : undefined,
         size: typeof value.size === 'number' ? value.size : undefined,
+        ...(localRelPath && localNodeId ? { localRelPath, localNodeId } : {}),
+        ...(localOnly ? { localOnly } : {}),
       }];
     });
+    // #6012：老 Hub .319 会剥离 meta.attachments 扩展字段或拒绝无 file_id 条目，但原样保留 meta.local_attachments
+    if (key === 'attachments' && Array.isArray((meta as any).local_attachments)) {
+      for (const value of (meta as any).local_attachments.slice(0, 20)) {
+        if (!value || typeof value !== 'object') continue;
+        const localRelPath = normalizeSafePosixRel(value.local_rel_path);
+        const localNodeId = typeof value.local_node_id === 'string' && value.local_node_id.trim()
+          ? value.local_node_id.trim()
+          : undefined;
+        if (!localRelPath || !localNodeId) continue;
+        const name = attachmentDisplayName(value.name, value.mime);
+        const size = typeof value.size === 'number' ? value.size : undefined;
+        const rawFileId = typeof value.file_id === 'string' && VALID_FILE_ID.test(value.file_id)
+          ? value.file_id
+          : null;
+        const existingByRel = out.find(v => v.localRelPath === localRelPath && v.localNodeId === localNodeId);
+        if (existingByRel) continue;
+        const existingById = rawFileId ? out.find(v => v.fileId === rawFileId) : undefined;
+        if (existingById) {
+          existingById.localRelPath = localRelPath;
+          existingById.localNodeId = localNodeId;
+          if (value.local_only === true) existingById.localOnly = true;
+          continue;
+        }
+        const existingByName = out.find(
+          v => !v.localRelPath && v.name === name && (size === undefined || v.size === undefined || v.size === size),
+        );
+        if (existingByName) {
+          existingByName.localRelPath = localRelPath;
+          existingByName.localNodeId = localNodeId;
+          if (value.local_only === true) existingByName.localOnly = true;
+          continue;
+        }
+        out.push({
+          fileId: syntheticKeyForLocalRel(localRelPath),
+          name,
+          mime: typeof value.mime === 'string' ? value.mime : undefined,
+          size,
+          localRelPath,
+          localNodeId,
+          localOnly: value.local_only !== false ? true : undefined,
+        });
+      }
+    }
+    return out;
   } catch {
     return [];
   }
@@ -317,6 +403,7 @@ export const cleanAttachmentDebugText = (text: string) =>
     .replace(/\[([^\]]+)\]\([^()\s]*\/api\/files\/[A-Za-z0-9_-]{8,64}\)/g, '$1')
     .replace(new RegExp(`^(?:\\s*(?:🖼️?\\s*)?)?(?:图片|图像|image)\\s+file[_ -]?id\\s*[:：]\\s*${FILE_ID}(?:\\s+[^\\r\\n]+)?(?:\\r?\\n|$)`, 'gim'), '')
     .replace(/^服务器路径\s*:\s*.*(?:\r?\n|$)/gim, '')
+    .replace(/^本机相对路径\s*[:：]\s*.*(?:\r?\n|$)/gim, '')
     .replace(new RegExp(`^(?:API|取回)\\s*[:：]\\s*GET\\s+\\S*\\/api\\/files\\/${FILE_ID}(?:\\s*\\([^\\r\\n]*\\))?\\s*(?:\\r?\\n|$)`, 'gim'), '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();

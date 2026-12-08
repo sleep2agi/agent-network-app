@@ -7,6 +7,9 @@ import { useBubbleInk } from './bubble-ink';
 import { downloadImageObjectUrl, saveImageObjectUrl } from './web-image-download';
 import { chooseSavePath, isTauriDesktop, revealInFolder, saveToDownloads, displayDownloadPath } from './desktop-download';
 import { harmonyDownloadFile, harmonyOpenLocalFile, harmonySaveBytes, hasHarmonyFileBridge, hasHarmonySaveBytesBridge } from './harmony-bridge';
+import { openLocalNodeFile, readLocalNodeBinary, revealLocalNodeFile, type LocalNodeFileRef } from './local-node-attachments';
+import { useTranslation } from './i18n-react';
+import './i18n-chat';
 
 /** Tauri 的 WebView 里 <a download> 不落盘(Vincent 2026-09-07):走 Rust 写进「下载」目录;
  *  鸿蒙 ArkWeb 里 <a download> 也不落盘:走原生 DocumentViewPicker 另存为;
@@ -32,6 +35,9 @@ export default function AuthedWebThumb({
   token,
   onPress,
   compact = false,
+  localFile,
+  localOnly = false,
+  hasHubCopy = true,
 }: {
   uri: string;
   name: string;
@@ -40,9 +46,15 @@ export default function AuthedWebThumb({
   onPress: (objectUrl: string) => void;
   /** 多图气泡的方格:84×84 cover,不带「下载原图」行(点开预览里下载)。 */
   compact?: boolean;
+  /** #6012 — 本机节点图片直读：优先走 Rust `read_local_node_binary`，零走 Hub/S3。 */
+  localFile?: LocalNodeFileRef;
+  localOnly?: boolean;
+  hasHubCopy?: boolean;
 }) {
+  const { t } = useTranslation();
   const ink = useBubbleInk('link');
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const [loadedLocally, setLoadedLocally] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [savedPath, setSavedPath] = useState<string | null>(null);
@@ -66,23 +78,43 @@ export default function AuthedWebThumb({
     // A profile/Hub switch must blank the old authenticated pixels before the
     // new request resolves; otherwise one render can expose the prior profile.
     setObjectUrl(null);
+    setLoadedLocally(false);
     setError(null);
-    downloadImageObjectUrl(appFetch, uri, token, name, undefined, mime)
-      .then(url => {
-        allocated = url;
-        if (live) setObjectUrl(url);
-        else URL.revokeObjectURL(url);
-      })
-      .catch(reason => {
+
+    (async () => {
+      if (localFile) {
+        const direct = await readLocalNodeBinary(localFile.cfg, localFile.nodeId, localFile.relPath);
         if (!live) return;
-        const detail = reason instanceof Error ? reason.message : String(reason ?? '');
-        setError(detail ? `图片加载失败（${detail}）` : '图片加载失败');
-      });
+        if (direct.matched && direct.ok) {
+          const blobUrl = URL.createObjectURL(new Blob([new Uint8Array(direct.bytes)], { type: direct.mime || mime || 'image/png' }));
+          allocated = blobUrl;
+          setLoadedLocally(true);
+          setObjectUrl(blobUrl);
+          return;
+        }
+        if (localOnly && !hasHubCopy) {
+          setError(direct.matched ? direct.message : t('chat.file.localImageMissing'));
+          return;
+        }
+      }
+      if (!hasHubCopy || !uri) {
+        if (live) setError(t('chat.file.localOnlyRemote'));
+        return;
+      }
+      const url = await downloadImageObjectUrl(appFetch, uri, token, name, undefined, mime);
+      allocated = url;
+      if (live) setObjectUrl(url);
+      else URL.revokeObjectURL(url);
+    })().catch(reason => {
+      if (!live) return;
+      const detail = reason instanceof Error ? reason.message : String(reason ?? '');
+      setError(detail ? `图片加载失败（${detail}）` : '图片加载失败');
+    });
     return () => {
       live = false;
       if (allocated) URL.revokeObjectURL(allocated);
     };
-  }, [uri, token, name, mime, attempt]);
+  }, [uri, token, name, mime, attempt, localFile?.nodeId, localFile?.relPath, localOnly, hasHubCopy]);
 
   if (error) {
     return (
@@ -106,6 +138,35 @@ export default function AuthedWebThumb({
       <Pressable accessibilityRole="button" accessibilityLabel={`预览 ${name}`} onPress={() => onPress(objectUrl)}>
         <Image source={{ uri: objectUrl }} style={styles.compact} resizeMode="cover" />
       </Pressable>
+    );
+  }
+  if (loadedLocally && localFile) {
+    return (
+      <View style={styles.imageCard} testID={`authed-web-thumb-local-${name}`}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`预览 ${name}`} onPress={() => onPress(objectUrl)}>
+          <Image source={{ uri: objectUrl }} style={styles.thumb} resizeMode="contain" />
+        </Pressable>
+        <View style={{ flexDirection: 'row', gap: 14, marginTop: spacing.xs }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${t('chat.file.localImageOpen')} ${name}`}
+            testID="authed-web-thumb-local-open"
+            hitSlop={6}
+            onPress={() => { void openLocalNodeFile(localFile.cfg, localFile.nodeId, localFile.relPath).catch(() => undefined); }}
+          >
+            <Text style={[styles.download, { marginTop: 0 }, ink]}>{t('chat.file.localImageOpen')}</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${t('chat.file.reveal')} ${name}`}
+            testID="authed-web-thumb-local-reveal"
+            hitSlop={6}
+            onPress={() => { void revealLocalNodeFile(localFile.cfg, localFile.nodeId, localFile.relPath).catch(() => undefined); }}
+          >
+            <Text style={[styles.download, { marginTop: 0 }, ink]}>{t('chat.file.reveal')}</Text>
+          </Pressable>
+        </View>
+      </View>
     );
   }
   return (

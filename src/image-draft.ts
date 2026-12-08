@@ -88,10 +88,13 @@ export const draftCountLabel = (draft: readonly PickedImage[]): string => {
 
 export const formatMb = (bytes: number): string => `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
 
-/** 超过 Hub 12MB 上限时的报错;不超(或体积未知)返回 null。 */
-export const oversizeMessage = (img: Pick<PickedImage, 'fileName' | 'fileSize'>): string | null =>
-  typeof img.fileSize === 'number' && img.fileSize > MAX_UPLOAD_BYTES
-    ? `「${img.fileName}」${formatMb(img.fileSize)}，超过 12MB 上限`
+/** 超过上限（默认 Hub 12MB；本机直传可放宽至 200MB）时的报错;不超(或体积未知)返回 null。 */
+export const oversizeMessage = (
+  img: Pick<PickedImage, 'fileName' | 'fileSize'>,
+  maxBytes: number = MAX_UPLOAD_BYTES,
+): string | null =>
+  typeof img.fileSize === 'number' && img.fileSize > maxBytes
+    ? `「${img.fileName}」${formatMb(img.fileSize)}，超过 ${Math.round(maxBytes / (1024 * 1024))}MB 上限`
     : null;
 
 export type CompressPlan =
@@ -162,12 +165,13 @@ export const compressedFileName = (fileName: string): string => {
 export const sendBlocker = (
   draft: readonly PickedImage[],
   willCompressLater: (img: PickedImage) => boolean,
+  maxBytes: number = MAX_UPLOAD_BYTES,
 ): string | null => {
   if (draftImageCount(draft) > MAX_DRAFT_IMAGES) return `最多选择 ${MAX_DRAFT_IMAGES} 张图片`;
   if (draft.length > MAX_DRAFT_ATTACHMENTS) return `一条消息最多 ${MAX_DRAFT_ATTACHMENTS} 个附件`;
   const oversized = draft
     .filter(img => !willCompressLater(img))
-    .map(oversizeMessage)
+    .map(img => oversizeMessage(img, maxBytes))
     .filter((m): m is string => !!m);
   if (!oversized.length) return null;
   return `${oversized.join('；')}。请移除后再发送`;
