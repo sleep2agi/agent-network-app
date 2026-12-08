@@ -32,7 +32,11 @@ export function splitReleaseBody(text) {
  * Drop the oldest "What's new in x.y.z:" sections until the body fits the budget.
  * Returns the rewritten workflow text and what was dropped.
  */
-export function trimReleaseBody(workflowText, budget = RELEASE_BODY_BUDGET) {
+export function trimReleaseBody(source, budget = RELEASE_BODY_BUDGET) {
+  // A Windows checkout hands us CRLF; parse on LF and restore the original endings so a
+  // trim never rewrites the whole file's line endings.
+  const eol = /\r\n/.test(source) ? '\r\n' : '\n';
+  const workflowText = source.replace(/\r\n/g, '\n');
   const open = /^([ \t]*)releaseBody:[ \t]*[|>][-+]?[ \t]*$/m.exec(workflowText);
   if (!open) throw new Error('releaseBody block not found');
   const keyIndent = open[1].length;
@@ -68,10 +72,10 @@ export function trimReleaseBody(workflowText, budget = RELEASE_BODY_BUDGET) {
     used += cost;
   }
   const dropped = sections.slice(kept.length).map(s => s.version.trim());
-  if (!dropped.length) return { text: workflowText, dropped };
+  if (!dropped.length) return { text: source, dropped };
 
   const body = [preambleText, ...kept].filter(Boolean).join('\n\n').replace(/\s+$/, '');
   const reindented = body.split('\n').map(l => (l ? ' '.repeat(contentIndent) + l : '')).join('\n');
   const text = workflowText.slice(0, afterKey) + reindented + '\n' + tail;
-  return { text, dropped };
+  return { text: eol === '\n' ? text : text.replace(/\n/g, eol), dropped };
 }

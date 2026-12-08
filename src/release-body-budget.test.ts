@@ -66,6 +66,15 @@ check('trimming preserves the preamble and every other workflow key', () => {
   assert(text.endsWith('\n'), 'file keeps its trailing newline');
 });
 
+check('a CRLF checkout is trimmed without rewriting its line endings', () => {
+  const raw = workflow(sections(50, 100)).replace(/\n/g, '\r\n');
+  const { text, dropped } = trimReleaseBody(raw, 2_000);
+  assert(dropped.length > 0);
+  assert(text.includes('\r\n'), 'CRLF is preserved');
+  assert(!/[^\r]\n/.test(text), 'no bare LF introduced into a CRLF file');
+  assert(liveBody(text).length <= 2_000);
+});
+
 check('trimming stays stable if applied twice', () => {
   const raw = workflow(sections(50, 100));
   const once = trimReleaseBody(raw, 2_000).text;
@@ -74,7 +83,8 @@ check('trimming stays stable if applied twice', () => {
 });
 
 function liveBody(text) {
-  const body = /releaseBody: \|-\n([\s\S]*?)\n {10}\S/.exec(text)[1];
+  // Windows checkouts are CRLF; the assertions care about content, not line endings.
+  const body = /releaseBody: \|-\n([\s\S]*?)\n {10}\S/.exec(text.replace(/\r\n/g, '\n'))[1];
   return body.split('\n').map(l => l.trim()).join('\n').trim();
 }
 
