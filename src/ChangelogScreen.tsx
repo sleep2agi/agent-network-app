@@ -236,8 +236,8 @@ export function ChangelogDesktop({ entries, online }: { entries: ChangelogEntry[
                 <Check on={on} />
               </Pressable>
               <Text style={styles.version} testID={`changelog-version-${e.version}`}>v{e.version}</Text>
-              {e.version === APP_VERSION ? <View style={styles.badge}><Text style={styles.badgeText}>{tr('changelog.current')}</Text></View> : null}
-              {rollbackTo && e.version === rollbackTo ? <View style={styles.badge}><Text style={styles.badgeText}>{tr('changelog.rollback')}</Text></View> : null}
+              {e.version === APP_VERSION ? <View style={styles.badge} testID={`changelog-badge-${e.version}`}><Text style={styles.badgeText}>{tr('changelog.current')}</Text></View> : null}
+              {rollbackTo && e.version === rollbackTo ? <View style={styles.badge} testID={`changelog-badge-${e.version}`}><Text style={styles.badgeText}>{tr('changelog.rollback')}</Text></View> : null}
               <Text style={styles.date} testID={`changelog-date-${e.version}`}>{dateOf(e)}</Text>
               <Pressable accessibilityRole="button" accessibilityLabel={tr('changelog.copyVersion', { v: e.version })} testID={`changelog-copy-${e.version}`} onPress={() => pk.setPreview({ versions: [e.version] })} style={({ pressed, hovered }: any) => [styles.copyBtn, (pressed || hovered) && styles.hover]}>
                 <Ionicons name="copy-outline" size={13} color={colors.accent} />
@@ -336,8 +336,8 @@ export function ChangelogPhone({ entries, online }: { entries: ChangelogEntry[];
                 <View style={styles.titleBox} testID={`changelog-titlestack-${e.version}`}>
                   <View style={styles.titleLine}>
                     <Text style={styles.versionPhone} testID={`changelog-version-${e.version}`}>v{e.version}</Text>
-                    {e.version === APP_VERSION ? <View style={styles.badge}><Text style={styles.badgeText}>{tr('changelog.current')}</Text></View> : null}
-                    {rollbackTo && e.version === rollbackTo ? <View style={styles.badge}><Text style={styles.badgeText}>{tr('changelog.rollback')}</Text></View> : null}
+                    {e.version === APP_VERSION ? <View style={styles.badge} testID={`changelog-badge-${e.version}`}><Text style={styles.badgeText}>{tr('changelog.current')}</Text></View> : null}
+                    {rollbackTo && e.version === rollbackTo ? <View style={styles.badge} testID={`changelog-badge-${e.version}`}><Text style={styles.badgeText}>{tr('changelog.rollback')}</Text></View> : null}
                   </View>
                   {dateOf(e) ? <Text style={styles.date} testID={`changelog-date-${e.version}`}>{dateOf(e)}</Text> : null}
                 </View>
