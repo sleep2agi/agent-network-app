@@ -7,6 +7,8 @@ import {
   planMirror,
   rewriteManifestForMirror,
   selectNewestDesktopRelease,
+  isAheadOfMirror,
+  mirrorCurrentVersion,
   sha256sums,
 } from '../scripts/modelscope-mirror.mjs';
 import { androidReleaseNotes, extractReleaseBody, stripDesktopPackagingHeader, versionItems } from '../scripts/android-release-notes.mjs';
@@ -200,6 +202,18 @@ check('android publish: refuses to move android/latest/VERSION backwards', andro
 const releaseWorkflow = readFileSync(new URL('../.github/workflows/release-desktop-auto-update.yml', import.meta.url), 'utf8');
 const pkgVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version as string;
 const bodyOf = extractReleaseBody(releaseWorkflow) ?? '';
+// 0.2.663 / 0.2.664 / 0.2.665 三个发布 run 的日志里都是
+// "(newest is undefined; desktop/latest/ untouched)" —— 列表端点空响应时保守跳过指针,
+// 结果镜像一直停在上一版。回退到 tag 判断时必须带护栏:只认更高版本,绝不把指针往回翻。
+check('empty listing: a tag ahead of the mirror may take over desktop/latest', isAheadOfMirror('0.2.665', '0.2.664'));
+check('empty listing: an older tag never moves the pointer back', !isAheadOfMirror('0.2.664', '0.2.665'));
+check('empty listing: the same version is not "newer"', !isAheadOfMirror('0.2.665', '0.2.665'));
+check('empty listing: unparseable versions are rejected', !isAheadOfMirror('nope', '0.2.664') && !isAheadOfMirror('0.2.665', 'nope'));
+const readVersion = (body: string, ok = true) => mirrorCurrentVersion('https://mirror', async () => ({ ok, text: async () => body }));
+check('mirror current version is read from desktop/latest/VERSION', (await readVersion('0.2.664\n')) === '0.2.664');
+check('mirror current version tolerates a non-200 response', (await readVersion('0.2.664', false)) === null);
+check('mirror current version rejects garbage', (await readVersion('latest')) === null);
+
 check('notes: releaseBody extracted from the real release workflow, indentation stripped',
   bodyOf.startsWith('ANet 桌面版有 macOS') && bodyOf.includes(`What's new in ${pkgVersion}:`) && !/^\s/.test(bodyOf.split('\n')[2] ?? ''));
 check('notes: the current version has items (the bump PR wrote them)', versionItems(bodyOf, pkgVersion).length > 0);

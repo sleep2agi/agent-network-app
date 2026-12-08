@@ -80,6 +80,26 @@ export const compareDesktopVersions = (left, right) => {
   return 0;
 };
 
+// When the releases listing comes back empty, fall back to the tag we were asked to mirror —
+// but only if it is strictly ahead of what the mirror already serves. Never move the pointer back.
+export const isAheadOfMirror = (version, mirrorVersion) => {
+  const left = parseDesktopTag(`desktop-v${version}`);
+  const right = parseDesktopTag(`desktop-v${mirrorVersion}`);
+  return Boolean(left && right) && compareDesktopVersions(left, right) > 0;
+};
+
+/** The version desktop/latest/VERSION currently serves, or null when it cannot be read. */
+export const mirrorCurrentVersion = async (baseUrl, fetchImpl = fetch) => {
+  try {
+    const response = await fetchImpl(`${baseUrl}/desktop/latest/VERSION`, { cache: 'no-store' });
+    if (!response?.ok) return null;
+    const text = String(await response.text()).trim();
+    return parseDesktopTag(`desktop-v${text}`) ? text : null;
+  } catch {
+    return null;
+  }
+};
+
 export const selectNewestDesktopRelease = (releases) => releases
   .filter((release) => !release.draft)
   .map((release) => ({ release, version: parseDesktopTag(release.tag_name) }))
@@ -299,7 +319,20 @@ async function prepare(args) {
   if (release.draft) throw new Error(`${tag} is a draft`);
 
   const version = parseDesktopTag(tag).text;
-  const isNewest = assumeNewest ? true : newest?.tag_name === tag;
+  let isNewest = assumeNewest ? true : newest?.tag_name === tag;
+  if (!assumeNewest && !newest) {
+    // GitHub 的 releases 列表偶尔整段返回空数组(0.2.663/664/665 三个 run 各遇到一次)。
+    // 这时不要保守地跳过 desktop/latest/ —— 用镜像当前版本当护栏:只有本版**更高**才翻指针。
+    const mirrorVersion = await mirrorCurrentVersion(baseUrl);
+    if (mirrorVersion && isAheadOfMirror(version, mirrorVersion)) {
+      console.log(`releases listing empty; ${tag} (${version}) is ahead of the mirror (${mirrorVersion}) — treating it as newest`);
+      isNewest = true;
+    } else if (mirrorVersion) {
+      console.log(`::warning::releases listing empty and ${tag} (${version}) is not ahead of the mirror (${mirrorVersion}); desktop/latest/ left untouched`);
+    } else {
+      console.log('::warning::releases listing empty and the mirror version is unreadable; desktop/latest/ left untouched');
+    }
+  }
   const manifestAsset = release.assets.find((asset) => asset.name === 'latest.json');
   if (!manifestAsset) throw new Error(`${tag} has no latest.json`);
 
