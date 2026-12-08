@@ -13,6 +13,14 @@ on:
         description: Exact 40-character main commit to build
         required: true
         type: string
+      # Google Play 只收 AAB，不收 APK。默认 false，保证发版走的 APK 路径完全不变；
+      # 勾上就额外产出一个 bundleRelease AAB（debug 签名，仅供结构/体积预检与 Play 上架演练，
+      # 真正上传 Play 必须换成 admin 提供的正式 upload key）。
+      bundle_release:
+        description: Also build an .aab (bundleRelease) for Play submission dry-runs
+        required: false
+        type: boolean
+        default: false
   # 版本号 PR 合入时自动出 APK：`release-desktop-auto-update` 的 attach-android-apk 只等
   # 「这个 commit 的 android-build」，没人触发就等于没有 APK。
   # 0.2.292 就是这么缺的（草稿只有 10 个资产），只能事后手工补派 + 重跑 attach。
@@ -202,4 +210,41 @@ jobs:
         with:
           name: agent-network-android-apk
           path: ${{ steps.apk.outputs.path }}
+          if-no-files-found: error
+
+      # ── Play 预检（默认不跑）───────────────────────────────────────────────
+      # 这一版只为回答一个问题：「同一份代码能不能产出 Play 收得下的 AAB」。
+      # 它用 Expo 模板自带的 debug 签名，**不能**上传 Play（Play 要正式 upload key），
+      # 也不参与发版；产物名带 -debug-signed 以免被误当成可发布件。
+      - name: Build release AAB (Play dry-run, debug-signed)
+        if: ${{ inputs.bundle_release }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd android
+          ./gradlew bundleRelease --no-daemon
+
+      - name: Locate and describe AAB
+        if: ${{ inputs.bundle_release }}
+        id: aab
+        shell: bash
+        run: |
+          set -euo pipefail
+          f=$(find android/app/build/outputs/bundle/release -name '*.aab' | head -1)
+          [ -n "$f" ] || { echo "::error::no .aab produced"; exit 1; }
+          echo "path=$f" >> "$GITHUB_OUTPUT"
+          size=$(stat -c %s "$f")
+          echo "AAB: $f ($size bytes)"
+          if command -v bundletool >/dev/null 2>&1; then
+            bundletool dump manifest --bundle="$f" | head -40
+          else
+            echo "note: bundletool not installed — skipping manifest dump"
+          fi
+
+      - name: Upload AAB artifact
+        if: ${{ inputs.bundle_release }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-network-android-aab-debug-signed
+          path: ${{ steps.aab.outputs.path }}
           if-no-files-found: error
