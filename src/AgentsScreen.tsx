@@ -1226,7 +1226,7 @@ export default function AgentsScreen({
             {!isNarrow && mutedAliases.includes(item.alias) ? <Ionicons name="notifications-off-outline" size={12} color={colors.textMuted} accessibilityLabel="消息免打扰" style={rowStyles.pin} testID={`agent-muted-${item.alias}`} /> : null}
             {/* #460 降级徽标(Hub 会拒收新任务);不知道时不画。 */}
             {!isNarrow ? <DegradedBadge info={nodeDegraded(item)} testID={`agent-degraded-${item.alias}`} /> : null}
-            {!isNarrow ? <AgyQuotaBadge quota={rowQuota} size="xs" testID={`agent-quota-${item.alias}`} /> : null}
+            <AgyQuotaBadge quota={rowQuota} compact={isNarrow} size="xs" testID={`agent-quota-${item.alias}`} />
             {!isNarrow && machineLineFor(item) ? (
               <Text dense selectable={false} numberOfLines={1} style={[rowStyles.machine, { color: colors.textMuted }]} testID={`agent-machine-${item.alias}`}>
                 {machineLineFor(item)}

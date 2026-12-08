@@ -182,19 +182,23 @@ const sampleOk: AgyQuotaSnapshot = {
 // 5. Compact badge formatting — ONLY when status==='ok' && weekly_remaining_pct !== null
 {
   const badgeZh = formatAgyQuotaBadge(sampleOk, { lang: 'zh', nowMs: NOW_MS });
-  const badgeCompact = formatAgyQuotaBadge(sampleOk, { compact: true, lang: 'zh', nowMs: NOW_MS });
+  const badgeCompactZh = formatAgyQuotaBadge(sampleOk, { compact: true, lang: 'zh', nowMs: NOW_MS });
+  const badgeCompactEn = formatAgyQuotaBadge(sampleOk, { compact: true, lang: 'en', nowMs: NOW_MS });
   const badgeEn = formatAgyQuotaBadge(sampleOk, { lang: 'en', nowMs: NOW_MS });
   const badgeWarn = formatAgyQuotaBadge({ ...sampleOk, weekly_remaining_pct: 18 }, { lang: 'zh', nowMs: NOW_MS });
   const badgeCrit = formatAgyQuotaBadge({ ...sampleOk, weekly_remaining_pct: 4 }, { lang: 'zh', nowMs: NOW_MS });
 
-  ck('badge renders weekly pct + 5h tooltip for status=ok',
+  ck('badge renders weekly pct + 5h tooltip for status=ok (compact keeps 周余/Wk semantics, never bare %)',
     badgeZh !== null
     && badgeZh.text === '周余 64%'
     && badgeZh.tone === 'healthy'
     && badgeZh.tooltip.includes('周余 64%')
     && badgeZh.tooltip.includes('5 小时余 82%')
-    && badgeCompact?.text === '64%'
-    && badgeEn?.text === 'Wk 64%'
+    && badgeCompactZh?.text === '周余 64%'
+    && badgeCompactZh?.text !== '64%'
+    && badgeCompactEn?.text === 'Wk 64%'
+    && badgeCompactEn?.text !== '64%'
+    && badgeEn?.text === 'Weekly 64%'
     && badgeWarn?.tone === 'warning'
     && badgeCrit?.tone === 'critical');
 
@@ -294,10 +298,14 @@ const sampleOk: AgyQuotaSnapshot = {
     && chatSrc.includes('chat-header-agy-quota')
     && chatSrc.includes('agyQuota={agyQuota}'));
 
-  ck('AgentsScreen preserves agy_quota across ?light=1 merges and renders row badge',
+  const agentsBadgeMatches = agentsSrc.match(/<AgyQuotaBadge\b[^>]*>/g) ?? [];
+  ck('AgentsScreen preserves agy_quota across ?light=1 merges and renders row badge on BOTH desktop and narrow/mobile rows (never gated behind !isNarrow)',
     agentsSrc.includes('mergeSessionsPreservingAgyQuota')
     && agentsSrc.includes('agyQuotaIndexFromNodes')
-    && agentsSrc.includes('agent-quota-${item.alias}'));
+    && agentsBadgeMatches.length >= 2
+    && !/!isNarrow\s*\?\s*<AgyQuotaBadge/.test(agentsSrc)
+    && agentsSrc.includes('<AgyQuotaBadge quota={rowQuota} compact={isNarrow} size="xs" testID={`agent-quota-${item.alias}`} />')
+    && agentsSrc.includes('nameNarrow: { flex: 1, minWidth: 0'));
 }
 
 console.log(`${passed}/${total} passed`);

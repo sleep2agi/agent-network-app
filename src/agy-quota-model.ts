@@ -415,8 +415,8 @@ export function formatAgyQuotaBadge(
   const weeklyPct = Math.round(parsed.weekly_remaining_pct);
   const tone = agyQuotaTone(weeklyPct);
   const text = opts?.compact
-    ? `${weeklyPct}%`
-    : (lang === 'en' ? `Wk ${weeklyPct}%` : `周余 ${weeklyPct}%`);
+    ? (lang === 'en' ? `Wk ${weeklyPct}%` : `周余 ${weeklyPct}%`)
+    : (lang === 'en' ? `Weekly ${weeklyPct}%` : `周余 ${weeklyPct}%`);
 
   const weeklyReset = formatAgyQuotaReset(parsed.weekly_reset_at, nowMs, lang);
   const parts: string[] = [];
