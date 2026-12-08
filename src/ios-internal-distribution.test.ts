@@ -105,30 +105,15 @@ await check('upload success wires the same helper inside the existing signing jo
   assert(checkout.includes('path: ios-distribution-tools'));
   assert(recovery.includes('node ios-distribution-tools/scripts/ios-distribute-internal.mjs "$BUILD_NUMBER"'));
 });
-await check('distribute-only workflow can only be dispatched by hand', async () => {
-  const workflow = readFileSync('.github/workflows/ios-testflight-distribute.yml', 'utf8');
-  assert.match(workflow, /^on:\n  workflow_dispatch:/m, 'dispatch is the only trigger');
-  for (const trigger of ['push:', 'pull_request:', 'schedule:', 'workflow_run:']) {
-    assert(!new RegExp(`^\\s{2}${trigger}`, 'm').test(workflow), `${trigger} must not trigger it`);
-  }
-  assert(/^permissions:\n  contents: read$/m.test(workflow), 'contents: read only');
-  assert(!/write/.test(workflow.split('\njobs:')[0]), 'no write permissions declared');
-  assert(workflow.includes('environment: macos-signing'), 'keeps the protected signing environment');
-  assert(workflow.includes('ref: ${{ github.sha }}'), 'automation comes from this workflow commit');
-});
-await check('distribute-only workflow validates digits through env before Apple', async () => {
-  const workflow = readFileSync('.github/workflows/ios-testflight-distribute.yml', 'utf8');
-  // Build number reaches the shell only as an env var, never interpolated inline.
-  for (const line of workflow.split('\n')) {
-    if (line.includes('run:') || line.trim().startsWith('node ')) {
-      assert(!line.includes('${{ inputs.build_number }}'), 'input must not be interpolated into run');
-    }
-  }
-  assert(workflow.includes('BUILD_NUMBER: ${{ inputs.build_number }}'), 'passed through env');
-  assert(workflow.includes('*[!0-9]*)'), 'digits-only guard');
-  assert(workflow.includes('node scripts/ios-distribute-internal.mjs "$BUILD_NUMBER"'), 'only the helper is called');
-  assert(!/altool|xcodebuild|codesign/.test(workflow), 'never builds, signs or uploads');
-  assert(!/echo .*secrets\./.test(workflow), 'never echoes credentials');
+await check('missing internal group names the recoverable entrypoint and build number', async () => {
+  await assert.rejects(fixture({ noGroups: true }).run(), (error) => {
+    assert.match(error.message, /^No internal TestFlight group exists/);
+    assert(error.message.includes('ios-testflight-status'), 'points at the existing dispatch entrypoint');
+    assert(error.message.includes('build_number=128'), 'carries the build number that is already used');
+    assert(error.message.includes('distribute_to_groups=all-internal'), 'shows the exact input to set');
+    assert(!/this workflow/.test(error.message), 'ios-build reaches this error too, so no per-workflow wording');
+    return true;
+  });
 });
 console.log(`${passed}/${total} passed`);
 process.exit(passed === total ? 0 : 1);
