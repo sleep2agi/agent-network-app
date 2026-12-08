@@ -50,6 +50,87 @@ export const FILES_MIN_HUB = '0.9.0-preview.59';
 
 export const SECRET_FILE_MESSAGE = '凭据文件，不显示内容';
 
+/** 与 `agent-node/src/runtime/node-files.ts` 及 Rust `local_node_fs.rs` 1:1 对齐的敏感目录清单（大小写不敏感）。 */
+export const SECRET_DIRS = new Set([
+  '.git',
+  'codex-home',
+  '.codex',
+  '.grok',
+  '.claude',
+  '.ssh',
+  '.gnupg',
+  '.aws',
+]);
+export const SKIPPED_DIRS = new Set(['node_modules']);
+/** 精确凭据基名清单（移除宽泛子串匹配，避免误杀 tokenizer.json / TokenService.ts / password-reset.tsx）。 */
+export const SECRET_EXACT = new Set([
+  'auth.json',
+  'token.json',
+  'tokens.json',
+  '.token',
+  'credentials',
+  '.npmrc',
+  '.netrc',
+  '.pypirc',
+  '.pgpass',
+  '.git-credentials',
+  'passwd',
+]);
+export const SAFE_ENV_TEMPLATES = new Set(['.env.example', '.env.sample', '.env.template']);
+export const ANET_PRIVATE_FILES = ['config.json', 'secrets.env', 'vault-grants.json', 'local-ipc.json'] as const;
+
+const STAGED_UUID_PREFIX_RE = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})_(.+)$/i;
+
+function splitSegsLower(p: string): string[] {
+  return p.split(/[\\/]/).filter(s => s !== '' && s !== '.').map(s => s.toLowerCase());
+}
+
+function isInsideLocalAttachments(rootSegs: readonly string[], parentSegs: readonly string[]): boolean {
+  const all = [...rootSegs, ...parentSegs];
+  for (let i = 0; i + 1 < all.length; i++) {
+    if (all[i] === '.anet' && all[i + 1] === 'local-attachments') return true;
+  }
+  return false;
+}
+
+function matchesSecretBasename(base: string, parentHasAnet: boolean): boolean {
+  if (SAFE_ENV_TEMPLATES.has(base)) return false;
+  if (base === '.env' || base.startsWith('.env.') || base === '.envrc' || base.endsWith('.env')) return true;
+  if (SECRET_EXACT.has(base)) return true;
+  if (base.startsWith('secrets.') || base.endsWith('.secret') || base.endsWith('.secrets')) return true;
+  if (base.endsWith('.token')) return true;
+  if (base.endsWith('.npmrc') || base.endsWith('.netrc')) return true;
+  if (base.startsWith('id_')) return true;
+  if (base.startsWith('credentials.') || base.startsWith('credentials_') || base.startsWith('credentials-')) return true;
+  if (/\.(pem|key|p12|pfx|jks|keystore)$/.test(base)) return true;
+  if (parentHasAnet && ANET_PRIVATE_FILES.some(n => base.startsWith(n))) return true;
+  return false;
+}
+
+/** 1:1 对齐 Rust `local_node_fs.rs#secret_reason_for` 与 `agent-node/src/runtime/node-files.ts#secretReasonFor`。 */
+export function secretReasonFor(relPosix: string, rootAbs = ''): 'secret' | null {
+  const rootSegs = splitSegsLower(rootAbs);
+  const lower = splitSegsLower(relPosix);
+  for (const s of rootSegs) if (SECRET_DIRS.has(s)) return 'secret';
+  if (lower.length === 0) return null;
+  for (const s of lower) if (SECRET_DIRS.has(s)) return 'secret';
+  const parentSegs = lower.slice(0, -1);
+  const parentHasAnet = rootSegs.includes('.anet') || parentSegs.includes('.anet');
+  const base = lower[lower.length - 1]!;
+  if (matchesSecretBasename(base, parentHasAnet)) return 'secret';
+  if (isInsideLocalAttachments(rootSegs, parentSegs)) {
+    const m = STAGED_UUID_PREFIX_RE.exec(base);
+    if (m?.[1] && matchesSecretBasename(m[1], parentHasAnet)) return 'secret';
+  }
+  return null;
+}
+
+export function noDescendReasonFor(relPosix: string, rootAbs = ''): HiddenReason | null {
+  if (secretReasonFor(relPosix, rootAbs)) return 'secret';
+  for (const s of splitSegsLower(relPosix)) if (SKIPPED_DIRS.has(s)) return 'skipped';
+  return null;
+}
+
 /**
  * 发请求**之前**判断节点能不能答 —— 答不了就当场说清楚要升级什么,不转 60 秒圈(同 app#347)。
  * 没有「猜它会答」的兜底:这项能力和 files_capable 同一版上线,没上报就是答不了。
