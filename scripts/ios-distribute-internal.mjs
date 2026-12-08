@@ -90,7 +90,10 @@ export async function distributeInternalBuild({
   }
   const groups = (await list(`betaGroups?filter[app]=${appId}&limit=200`))
     .filter(group => group.attributes?.isInternalGroup === true);
-  if (!groups.length) throw new Error('No internal TestFlight group exists');
+  if (!groups.length) {
+    throw new Error('No internal TestFlight group exists — add testers in App Store Connect → TestFlight → '
+      + 'Internal Testing, then re-run this workflow (do not rebuild: the build number is already used)');
+  }
   const result = [];
   for (const group of groups) {
     const automatic = group.attributes.hasAccessToAllBuilds;
