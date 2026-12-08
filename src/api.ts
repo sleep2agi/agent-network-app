@@ -54,6 +54,8 @@ export interface Session extends TurnCapabilityReport {
   /** agy（antigravity-acp）远程 `agy acp --login` 能力位与登录状态投影。 */
   agy_login_capable?: boolean | null;
   agy_login_state?: 'logged_in' | 'needs_login' | 'not_logged_in' | 'unknown' | null;
+  /** #6022 (Hub #4098) — agy 周额度与 5 小时剩余额度快照；`?light=1` 省略该键，旧节点/非 agy 为 null/undefined。 */
+  agy_quota?: AgyQuotaSnapshot | null;
   /** #460 — hub ≥ #460: failing health layers, present only when the node's fresh health says a layer is down
    *  (light and full projections). Older hubs omit it; node-degraded.ts then reads `health` (full projection). */
   degraded?: Array<{ layer: string; label: string; reason: string }> | null;
@@ -89,6 +91,33 @@ export interface Session extends TurnCapabilityReport {
   direct_storage_capable?: boolean;
   /** #6012 — node supports direct `.anet/local-attachments/` relative-path attachment reading. */
   local_attachments_capable?: boolean;
+}
+
+export type AgyQuotaWindow = 'weekly' | '5h';
+export type AgyQuotaStatus = 'ok' | 'needs_login' | 'unavailable';
+
+export interface AgyQuotaBucket {
+  id: string;
+  window: AgyQuotaWindow;
+  remaining_pct: number;
+  remaining_fraction: number;
+  reset_at: string | null;
+}
+
+export interface AgyQuotaGroup {
+  name: string;
+  buckets: AgyQuotaBucket[];
+}
+
+export interface AgyQuotaSnapshot {
+  status: AgyQuotaStatus;
+  observed_at: string;
+  groups: AgyQuotaGroup[];
+  active_group: string | null;
+  weekly_remaining_pct: number | null;
+  weekly_reset_at: string | null;
+  five_hour_remaining_pct: number | null;
+  five_hour_reset_at: string | null;
 }
 
 export interface HubTask {
@@ -377,6 +406,7 @@ export interface HubNode extends TurnCapabilityReport {
     turn_steer_capable?: boolean | null;
     agy_login_capable?: boolean | null;
     agy_login_state?: 'logged_in' | 'needs_login' | 'not_logged_in' | 'unknown' | null;
+    agy_quota?: AgyQuotaSnapshot | null;
     model?: string | null;
     role?: string | null;
     channels?: unknown[];
@@ -400,6 +430,8 @@ export interface HubNode extends TurnCapabilityReport {
   agy_models?: string[] | null;
   /** #5321（Hub #3774）—— agy 登录态（logged_in / needs_login / unknown；兼容旧字段 not_logged_in）。 */
   agy_login_state?: 'logged_in' | 'needs_login' | 'not_logged_in' | 'unknown' | null;
+  /** #6022 (Hub #4098) —— agy 周额度与 5 小时剩余额度快照；旧节点或非 agy 节点为 null/undefined。 */
+  agy_quota?: AgyQuotaSnapshot | null;
   /** agy 节点是否支持远程触发 `agy acp --login` 登录 / 切换账号。 */
   agy_login_capable?: boolean | null;
   /** agy 节点是否支持纯改模型热切换（不重启、不丢进程内会话）。 */
