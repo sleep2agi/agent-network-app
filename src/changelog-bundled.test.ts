@@ -6,16 +6,19 @@ import { APP_VERSION } from './version';
 // @ts-ignore — plain .mjs helper shared with the release workflow
 import { extractReleaseBody } from '../scripts/android-release-notes.mjs';
 // @ts-ignore
-import { existingDates, renderBundled } from '../scripts/changelog-bundle.mjs';
+import { combinedReleaseBody, existingDates, renderBundled } from '../scripts/changelog-bundle.mjs';
 
 let p = 0, t = 0;
 const ck = (name: string, ok: boolean, extra = '') => { t++; if (ok) { p++; console.log(`PASS: ${name}`); } else console.log(`FAIL: ${name}${extra ? ` — ${extra}` : ''}`); };
 const FIX = 'FIX: run `node scripts/changelog-bundle.mjs` and commit src/changelog-bundled.ts';
 
 const workflow = readFileSync(new URL('../.github/workflows/release-desktop-auto-update.yml', import.meta.url), 'utf8');
-const body = extractReleaseBody(workflow);
+// 发版正文封顶 60k（GitHub 上限 125k），被裁掉的旧段在 docs/changelog-archive.md 里，
+// 两者合起来才是应用内置的完整历史。
+const archive = readFileSync(new URL('../docs/changelog-archive.md', import.meta.url), 'utf8');
+const body = combinedReleaseBody(extractReleaseBody(workflow), archive);
 ck('workflow has a releaseBody', typeof body === 'string' && body.length > 0);
-ck('bundled notes == releaseBody of the release workflow', BUNDLED_RELEASE_BODY === body, FIX);
+ck('bundled notes == releaseBody + archive', BUNDLED_RELEASE_BODY === body, FIX);
 ck(`bundled notes cover the running version ${APP_VERSION}`, BUNDLED_RELEASE_BODY.includes(`What's new in ${APP_VERSION}:`), FIX);
 // Windows 检出(autocrlf)里这个文件是 CRLF,生成器永远写 LF —— 比内容不比换行符(windows-latest 曾因此红)。
 const file = readFileSync(new URL('./changelog-bundled.ts', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
