@@ -84,6 +84,8 @@ export interface Session extends TurnCapabilityReport {
   logs_capable?: boolean;
   /** External storage direct upload/download capability advertised by node/hub. */
   direct_storage_capable?: boolean;
+  /** #6012 — node supports direct `.anet/local-attachments/` relative-path attachment reading. */
+  local_attachments_capable?: boolean;
 }
 
 export interface HubTask {
@@ -1314,6 +1316,12 @@ export interface TaskAttachment {
   name?: string;
   mime?: string;
   size?: number;
+  /** #6012 — 相对节点 project_dir 的规范化 POSIX 相对路径（绝不放绝对路径）。 */
+  local_rel_path?: string;
+  /** #6012 — true 表示未上传 Hub（如 >12MB 大文件或纯本机直传）。 */
+  local_only?: boolean;
+  /** #6012 — 归属节点 ID，防止多节点混用相对路径。 */
+  local_node_id?: string;
 }
 
 export type TaskPriority = 'high' | 'normal' | 'low';

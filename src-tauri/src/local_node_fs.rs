@@ -17,19 +17,29 @@ use crate::local_logs::{
     home_dir, now_epoch_secs, read_bounded_utf8, resolve_local_node_by_id, validate_node_id,
     LocalLogRedactor, VerifiedNode,
 };
+use base64::Engine as _;
+use chrono::Local;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
-    fs::{self, File},
-    io::Read,
-    path::{Path, PathBuf},
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::{Component, Path, PathBuf},
     sync::{LazyLock, Mutex},
     time::UNIX_EPOCH,
 };
+use tauri_plugin_opener::OpenerExt;
+use uuid::Uuid;
 
 const MAX_RULES_BYTES: u64 = 512 * 1024;
 const MAX_SKILL_BYTES: u64 = 512 * 1024;
 const MAX_FILE_PREVIEW_BYTES: u64 = 256 * 1024;
+const MAX_LOCAL_STAGE_BYTES: u64 = 200 * 1024 * 1024;
+const MAX_LOCAL_BINARY_READ_BYTES: u64 = 25 * 1024 * 1024;
+const MAX_ACTIVE_STAGE_SESSIONS: usize = 16;
+const STAGE_SESSION_TTL_SECS: u64 = 600;
+const LOCAL_ATTACHMENTS_DIR: &str = "local-attachments";
 const MAX_DIR_ENTRIES: usize = 500;
 const MAX_SKILLS_PER_ROOT: usize = 200;
 const RESOURCE_CACHE_TTL_SECS: u64 = 5;
@@ -1125,6 +1135,1085 @@ pub async fn read_local_node_resource(
     Ok(res)
 }
 
+// ── 4. #6012 本机节点文件双向直传与本机直开（零 Hub/S3 绕行 + 突破 12MB）──
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct StageLocalAttachmentRequest {
+    pub node_id: String,
+    pub server_url: String,
+    pub token: String,
+    pub network_id: Option<String>,
+    pub file_name: String,
+    #[serde(default)]
+    pub mime: Option<String>,
+    /// 单次提交（中小文件或剪贴板截图）。
+    #[serde(default)]
+    pub bytes_base64: Option<String>,
+    /// 大文件流式本机拷贝源路径（经系统文件选择框获得，防 JS OOM；逐项做非软链与凭据拦截）。
+    #[serde(default)]
+    pub source_path: Option<String>,
+    /// WebView 拖放/选中的大文件分片流式落盘会话 ID（配合 `chunk_base64` + `finish`）。
+    #[serde(default)]
+    pub stage_session_id: Option<String>,
+    #[serde(default)]
+    pub chunk_base64: Option<String>,
+    #[serde(default)]
+    pub finish: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct StageLocalAttachmentResponse {
+    pub matched: bool,
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local_rel_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local_node_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct LocalNodeFilePathRequest {
+    pub node_id: String,
+    pub server_url: String,
+    pub token: String,
+    pub network_id: Option<String>,
+    pub local_rel_path: String,
+    #[serde(default)]
+    pub max_bytes: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LocalNodeBinaryResponse {
+    pub matched: bool,
+    pub ok: bool,
+    pub exists: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bytes_base64: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LocalNodeFileActionResponse {
+    pub matched: bool,
+    pub ok: bool,
+    pub exists: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+struct StageSessionEntry {
+    temp_path: PathBuf,
+    final_path: PathBuf,
+    local_rel_path: String,
+    safe_name: String,
+    mime: String,
+    written_bytes: u64,
+    hasher: Sha256,
+    created_at: u64,
+}
+
+static STAGE_SESSIONS: LazyLock<Mutex<HashMap<String, StageSessionEntry>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn sha256_hex(digest: &[u8]) -> String {
+    let mut out = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+fn is_valid_stage_session_id(id: &str) -> bool {
+    let s = id.trim();
+    !s.is_empty()
+        && s.len() <= 64
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn guess_mime_from_name(name: &str) -> &'static str {
+    let lower = name.to_ascii_lowercase();
+    let ext = lower.rsplit('.').next().unwrap_or("");
+    match ext {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        "heic" => "image/heic",
+        "heif" => "image/heif",
+        "avif" => "image/avif",
+        "pdf" => "application/pdf",
+        "md" | "markdown" => "text/markdown",
+        "txt" | "log" => "text/plain",
+        "json" => "application/json",
+        "csv" => "text/csv",
+        "html" | "htm" => "text/html",
+        "xml" => "application/xml",
+        "yaml" | "yml" => "text/yaml",
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "mkv" => "video/x-matroska",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "zip" => "application/zip",
+        "gz" => "application/gzip",
+        "tar" => "application/x-tar",
+        "7z" => "application/x-7z-compressed",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        _ => "application/octet-stream",
+    }
+}
+
+/// 去除 Windows `fs::canonicalize()` 产生的 `\\?\` 扩展路径前缀（保留常规盘符如 `F:\anet_tmwork\README.md`），
+/// 避免 Windows Explorer `/select,` 与部分默认应用不认 `\\?\` 前缀。
+pub(crate) fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        // 仅转换常规盘符路径 `\\?\F:\...`；UNC 路径保持原样（后续路径守卫不放行 UNC）。
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return PathBuf::from(rest);
+        }
+    }
+    path.to_path_buf()
+}
+
+fn is_windows_reserved_stem(stem: &str) -> bool {
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+pub(crate) fn sanitize_attachment_filename(raw: &str) -> String {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or("").trim();
+    let cleaned: String = base
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_end_matches(['.', ' ']);
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        return "attachment.bin".to_owned();
+    }
+    // 拆分 stem / ext，保留扩展名并将总字符数收口在 96 以内
+    let (stem_raw, ext_raw) = match trimmed.rfind('.') {
+        Some(idx) if idx > 0 && trimmed.len() - idx <= 16 => (&trimmed[..idx], &trimmed[idx..]),
+        _ => (trimmed, ""),
+    };
+    let stem_safe = if is_windows_reserved_stem(stem_raw) {
+        format!("_{stem_raw}")
+    } else {
+        stem_raw.to_owned()
+    };
+    let max_stem_chars = 96usize.saturating_sub(ext_raw.chars().count()).max(8);
+    let stem_clamped: String = stem_safe.chars().take(max_stem_chars).collect();
+    let out = format!("{stem_clamped}{ext_raw}");
+    if out.is_empty() || out == "." || out == ".." {
+        "attachment.bin".to_owned()
+    } else {
+        out
+    }
+}
+
+#[cfg(unix)]
+fn set_private_dir_mode(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+}
+
+#[cfg(not(unix))]
+fn set_private_dir_mode(_path: &Path) {}
+
+fn create_private_file(path: &Path) -> std::io::Result<File> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+}
+
+/// 在 `canonical_root` 下逐段确保受控目录存在：每一段都拒绝 symlink，且最终 `canonicalize` 必须严格落在 `canonical_root` 之内。
+fn ensure_confined_dir_chain(canonical_root: &Path, segs: &[&str]) -> Result<PathBuf, String> {
+    let mut cur = canonical_root.to_path_buf();
+    for (idx, seg) in segs.iter().enumerate() {
+        if seg.is_empty() || *seg == "." || *seg == ".." || seg.contains('/') || seg.contains('\\') {
+            return Err("受控目录段不合法".to_owned());
+        }
+        cur.push(seg);
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() || !meta.is_dir() {
+                    return Err("本机附件目录存在符号链接或同名文件冲突，已拒绝写入".to_owned());
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&cur).map_err(|_| "无法创建本机附件受控目录，请检查目录权限".to_owned())?;
+                if idx >= 1 {
+                    set_private_dir_mode(&cur);
+                }
+            }
+            Err(_) => {
+                return Err("无法检查本机附件受控目录，请检查目录权限".to_owned());
+            }
+        }
+    }
+    let canon = fs::canonicalize(&cur).map_err(|_| "无法定位本机附件受控目录".to_owned())?;
+    if !canon.starts_with(canonical_root) {
+        return Err("本机附件目录超出节点工作目录安全边界，已拒绝写入".to_owned());
+    }
+    Ok(canon)
+}
+
+fn validate_stage_source_path(raw: &str) -> Result<PathBuf, String> {
+    let s = raw.trim();
+    if s.is_empty() || s.contains('\0') {
+        return Err("源文件路径为空或包含非法字符".to_owned());
+    }
+    if s.starts_with(r"\\") {
+        return Err("不支持从网络共享路径直接拷贝，请先保存到本机磁盘".to_owned());
+    }
+    let path = PathBuf::from(s);
+    for comp in path.components() {
+        if matches!(comp, Component::ParentDir) {
+            return Err("源文件路径不允许包含上级目录跳转".to_owned());
+        }
+    }
+    let meta = fs::symlink_metadata(&path).map_err(|_| "所选源文件不存在或无权读取".to_owned())?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("仅支持直接发送普通本机文件（已拦截符号链接与目录）".to_owned());
+    }
+    let raw_posix = path_to_posix(&path);
+    if secret_reason_for(&raw_posix, "").is_some() {
+        return Err("所选文件命中凭据安全规则，已拒绝本机直传".to_owned());
+    }
+    let canon = fs::canonicalize(&path).map_err(|_| "无法定位所选源文件".to_owned())?;
+    let canon_posix = path_to_posix(&canon);
+    if secret_reason_for(&canon_posix, "").is_some() {
+        return Err("所选文件命中凭据安全规则，已拒绝本机直传".to_owned());
+    }
+    if meta.len() > MAX_LOCAL_STAGE_BYTES {
+        return Err(format!(
+            "文件超过本机直传 {}MB 上限",
+            MAX_LOCAL_STAGE_BYTES / (1024 * 1024)
+        ));
+    }
+    Ok(canon)
+}
+
+fn resolve_authorized_local_file(
+    verified: &VerifiedNode,
+    rel_path: &str,
+    allow_dir: bool,
+) -> Result<(PathBuf, String, fs::Metadata), (&'static str, String)> {
+    let Some(ref workdir) = verified.workdir else {
+        return Err(("unmatched", String::new()));
+    };
+    let Some(norm_path) = normalize_rel_path(rel_path).filter(|p| !p.is_empty() || allow_dir) else {
+        return Err(("invalid_path", "文件路径不合法，仅允许访问节点工作目录以内的相对路径".to_owned()));
+    };
+    let root_abs = path_to_posix(workdir);
+    if secret_reason_for(&norm_path, &root_abs).is_some() {
+        return Err(("secret", "该文件属于敏感凭据，已禁止本机直读或打开".to_owned()));
+    }
+    if no_descend_reason_for(&norm_path, &root_abs).is_some() {
+        return Err(("forbidden", "该文件位于受限目录内，不允许直接访问".to_owned()));
+    }
+    // 先区分 NotFound 与符号链接/越界
+    let mut probe = workdir.to_path_buf();
+    if !norm_path.is_empty() {
+        for seg in norm_path.split('/') {
+            probe.push(seg);
+            match fs::symlink_metadata(&probe) {
+                Ok(meta) => {
+                    if meta.file_type().is_symlink() {
+                        return Err(("forbidden", "已拦截指向受控目录外部的符号链接".to_owned()));
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(("not_found", "本机工作目录中未找到该文件，可能已被移动或删除".to_owned()));
+                }
+                Err(_) => {
+                    return Err(("forbidden", "无法读取该文件的本机权限信息".to_owned()));
+                }
+            }
+        }
+    }
+    let Some(target) = resolve_confined_rel_path(workdir, &norm_path) else {
+        return Err(("forbidden", "文件路径超出节点工作目录安全边界（符号链接已拦截）".to_owned()));
+    };
+    let rel_real = rel_posix_from_root(workdir, &target);
+    if secret_reason_for(&rel_real, &root_abs).is_some() {
+        return Err(("secret", "该文件属于敏感凭据，已禁止本机直读或打开".to_owned()));
+    }
+    if no_descend_reason_for(&rel_real, &root_abs).is_some() {
+        return Err(("forbidden", "该文件位于受限目录内，不允许直接访问".to_owned()));
+    }
+    let meta = fs::symlink_metadata(&target)
+        .map_err(|_| ("not_found", "本机文件已不可访问".to_owned()))?;
+    if meta.file_type().is_symlink() {
+        return Err(("forbidden", "已拦截符号链接文件".to_owned()));
+    }
+    if !allow_dir && !meta.is_file() {
+        return Err(("forbidden", "目标不是可打开的普通文件".to_owned()));
+    }
+    Ok((target, rel_real, meta))
+}
+
+fn stage_err(matched: bool, msg: impl Into<String>) -> StageLocalAttachmentResponse {
+    StageLocalAttachmentResponse {
+        matched,
+        ok: false,
+        local_rel_path: None,
+        local_node_id: None,
+        name: None,
+        mime: None,
+        size: None,
+        sha256: None,
+        error: Some(msg.into()),
+    }
+}
+
+fn stage_local_attachment_inner(
+    verified: &VerifiedNode,
+    scope: &str,
+    node_id: &str,
+    req: &StageLocalAttachmentRequest,
+) -> StageLocalAttachmentResponse {
+    let Some(ref workdir) = verified.workdir else {
+        return StageLocalAttachmentResponse {
+            matched: false,
+            ok: false,
+            local_rel_path: None,
+            local_node_id: None,
+            name: None,
+            mime: None,
+            size: None,
+            sha256: None,
+            error: None,
+        };
+    };
+
+    let safe_name = sanitize_attachment_filename(&req.file_name);
+    let root_abs = path_to_posix(workdir);
+    let resolved_mime = req
+        .mime
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty() && m.len() <= 100)
+        .unwrap_or_else(|| guess_mime_from_name(&safe_name))
+        .to_owned();
+
+    // 分片流式落盘模式（供 WebView 拖放/选中的 >4MB 大文件，防 JS 内存峰值过大）
+    if let Some(ref raw_sid) = req.stage_session_id {
+        if !is_valid_stage_session_id(raw_sid) {
+            return stage_err(true, "本机直传分片会话标识不合法");
+        }
+        let session_key = format!("{scope}|{node_id}|{}", raw_sid.trim());
+        let chunk_bytes = match req.chunk_base64.as_deref() {
+            Some(b64) if !b64.is_empty() => match base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()) {
+                Ok(b) => b,
+                Err(_) => return stage_err(true, "附件分片编码无效，请重试"),
+            },
+            _ => Vec::new(),
+        };
+        let finish = req.finish.unwrap_or(false);
+        let now = now_epoch_secs();
+
+        let mut guard = STAGE_SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
+        // 清理超时临时会话
+        let expired_keys: Vec<String> = guard
+            .iter()
+            .filter(|(_, entry)| now.saturating_sub(entry.created_at) > STAGE_SESSION_TTL_SECS)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in expired_keys {
+            if let Some(stale) = guard.remove(&k) {
+                let _ = fs::remove_file(&stale.temp_path);
+            }
+        }
+
+        if !guard.contains_key(&session_key) {
+            if guard.len() >= MAX_ACTIVE_STAGE_SESSIONS {
+                return stage_err(true, "当前并发本机直传任务过多，请稍后重试");
+            }
+            let day = Local::now().format("%Y%m%d").to_string();
+            let day_dir = match ensure_confined_dir_chain(workdir, &[".anet", LOCAL_ATTACHMENTS_DIR, &day]) {
+                Ok(d) => d,
+                Err(e) => return stage_err(true, e),
+            };
+            let id = Uuid::new_v4().simple().to_string();
+            let final_name = format!("{id}_{safe_name}");
+            let local_rel_path = format!(".anet/{LOCAL_ATTACHMENTS_DIR}/{day}/{final_name}");
+            if secret_reason_for(&safe_name, &root_abs).is_some()
+                || secret_reason_for(&local_rel_path, &root_abs).is_some()
+            {
+                return stage_err(true, "涉及敏感凭据文件名，已拒绝本机直传");
+            }
+            let temp_path = day_dir.join(format!(".{id}.part"));
+            let final_path = day_dir.join(&final_name);
+            if create_private_file(&temp_path).is_err() {
+                return stage_err(true, "无法在本机附件目录创建临时文件，请检查目录权限");
+            }
+            guard.insert(
+                session_key.clone(),
+                StageSessionEntry {
+                    temp_path,
+                    final_path,
+                    local_rel_path,
+                    safe_name: safe_name.clone(),
+                    mime: resolved_mime.clone(),
+                    written_bytes: 0,
+                    hasher: Sha256::new(),
+                    created_at: now,
+                },
+            );
+        }
+
+        let mut entry = guard.remove(&session_key).unwrap();
+        let next_total = entry.written_bytes.saturating_add(chunk_bytes.len() as u64);
+        if next_total > MAX_LOCAL_STAGE_BYTES {
+            let _ = fs::remove_file(&entry.temp_path);
+            return stage_err(
+                true,
+                format!("文件超过本机直传 {}MB 上限", MAX_LOCAL_STAGE_BYTES / (1024 * 1024)),
+            );
+        }
+        if !chunk_bytes.is_empty() {
+            let write_res = OpenOptions::new()
+                .append(true)
+                .open(&entry.temp_path)
+                .and_then(|mut f| f.write_all(&chunk_bytes));
+            if write_res.is_err() {
+                let _ = fs::remove_file(&entry.temp_path);
+                return stage_err(true, "写入本机附件分片失败，请检查磁盘空间与权限");
+            }
+            entry.hasher.update(&chunk_bytes);
+            entry.written_bytes = next_total;
+        }
+
+        if !finish {
+            let written = entry.written_bytes;
+            guard.insert(session_key, entry);
+            return StageLocalAttachmentResponse {
+                matched: true,
+                ok: true,
+                local_rel_path: None,
+                local_node_id: Some(node_id.to_owned()),
+                name: Some(safe_name),
+                mime: Some(resolved_mime),
+                size: Some(written),
+                sha256: None,
+                error: None,
+            };
+        }
+
+        drop(guard);
+        if fs::rename(&entry.temp_path, &entry.final_path).is_err() {
+            let _ = fs::remove_file(&entry.temp_path);
+            return stage_err(true, "完成本机附件落盘失败，请重试");
+        }
+        let digest = sha256_hex(&entry.hasher.finalize());
+        return StageLocalAttachmentResponse {
+            matched: true,
+            ok: true,
+            local_rel_path: Some(entry.local_rel_path),
+            local_node_id: Some(node_id.to_owned()),
+            name: Some(entry.safe_name),
+            mime: Some(entry.mime),
+            size: Some(entry.written_bytes),
+            sha256: Some(digest),
+            error: None,
+        };
+    }
+
+    // 单次直写模式（source_path 磁盘流式拷贝 或 bytes_base64）
+    let day = Local::now().format("%Y%m%d").to_string();
+    let day_dir = match ensure_confined_dir_chain(workdir, &[".anet", LOCAL_ATTACHMENTS_DIR, &day]) {
+        Ok(d) => d,
+        Err(e) => return stage_err(true, e),
+    };
+    let id = Uuid::new_v4().simple().to_string();
+    let final_name = format!("{id}_{safe_name}");
+    let local_rel_path = format!(".anet/{LOCAL_ATTACHMENTS_DIR}/{day}/{final_name}");
+    if secret_reason_for(&safe_name, &root_abs).is_some()
+        || secret_reason_for(&local_rel_path, &root_abs).is_some()
+    {
+        return stage_err(true, "涉及敏感凭据文件名，已拒绝本机直传");
+    }
+    let temp_path = day_dir.join(format!(".{id}.part"));
+    let final_path = day_dir.join(&final_name);
+
+    let (written_size, sha256) = if let Some(ref src_raw) = req.source_path {
+        let src = match validate_stage_source_path(src_raw) {
+            Ok(p) => p,
+            Err(e) => return stage_err(true, e),
+        };
+        let Ok(mut reader) = File::open(&src) else {
+            return stage_err(true, "无法打开所选源文件，请检查读取权限");
+        };
+        let Ok(mut writer) = create_private_file(&temp_path) else {
+            return stage_err(true, "无法创建本机附件临时文件，请检查目录权限");
+        };
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; 64 * 1024];
+        let mut total: u64 = 0;
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    total = total.saturating_add(n as u64);
+                    if total > MAX_LOCAL_STAGE_BYTES {
+                        drop(writer);
+                        let _ = fs::remove_file(&temp_path);
+                        return stage_err(
+                            true,
+                            format!("文件超过本机直传 {}MB 上限", MAX_LOCAL_STAGE_BYTES / (1024 * 1024)),
+                        );
+                    }
+                    if writer.write_all(&buf[..n]).is_err() {
+                        drop(writer);
+                        let _ = fs::remove_file(&temp_path);
+                        return stage_err(true, "拷贝文件到本机附件目录失败，请检查磁盘空间");
+                    }
+                    hasher.update(&buf[..n]);
+                }
+                Err(_) => {
+                    drop(writer);
+                    let _ = fs::remove_file(&temp_path);
+                    return stage_err(true, "读取所选源文件失败，请重试");
+                }
+            }
+        }
+        drop(writer);
+        (total, sha256_hex(&hasher.finalize()))
+    } else if let Some(ref b64) = req.bytes_base64 {
+        let bytes = match base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()) {
+            Ok(b) => b,
+            Err(_) => return stage_err(true, "附件数据编码无效，请重试"),
+        };
+        if bytes.len() as u64 > MAX_LOCAL_STAGE_BYTES {
+            return stage_err(
+                true,
+                format!("文件超过本机直传 {}MB 上限", MAX_LOCAL_STAGE_BYTES / (1024 * 1024)),
+            );
+        }
+        let Ok(mut writer) = create_private_file(&temp_path) else {
+            return stage_err(true, "无法创建本机附件临时文件，请检查目录权限");
+        };
+        if writer.write_all(&bytes).is_err() {
+            drop(writer);
+            let _ = fs::remove_file(&temp_path);
+            return stage_err(true, "写入本机附件失败，请检查磁盘空间");
+        }
+        drop(writer);
+        let mut hasher = Sha256::new();
+        hasher.update(&bytes);
+        (bytes.len() as u64, sha256_hex(&hasher.finalize()))
+    } else {
+        return stage_err(true, "缺少待落盘的附件数据或源路径");
+    };
+
+    if fs::rename(&temp_path, &final_path).is_err() {
+        let _ = fs::remove_file(&temp_path);
+        return stage_err(true, "完成本机附件落盘失败，请重试");
+    }
+
+    StageLocalAttachmentResponse {
+        matched: true,
+        ok: true,
+        local_rel_path: Some(local_rel_path),
+        local_node_id: Some(node_id.to_owned()),
+        name: Some(safe_name),
+        mime: Some(resolved_mime),
+        size: Some(written_size),
+        sha256: Some(sha256),
+        error: None,
+    }
+}
+
+fn read_local_node_binary_inner(
+    verified: &VerifiedNode,
+    rel_path: &str,
+    max_bytes: Option<u64>,
+) -> LocalNodeBinaryResponse {
+    let cap = max_bytes
+        .unwrap_or(MAX_LOCAL_BINARY_READ_BYTES)
+        .min(MAX_LOCAL_BINARY_READ_BYTES);
+    let (target, rel_real, meta) = match resolve_authorized_local_file(verified, rel_path, false) {
+        Ok(ok) => ok,
+        Err(("unmatched", _)) => {
+            return LocalNodeBinaryResponse {
+                matched: false,
+                ok: false,
+                exists: false,
+                name: None,
+                mime: None,
+                size: None,
+                bytes_base64: None,
+                error: None,
+            };
+        }
+        Err(("not_found", msg)) => {
+            return LocalNodeBinaryResponse {
+                matched: true,
+                ok: false,
+                exists: false,
+                name: None,
+                mime: None,
+                size: None,
+                bytes_base64: None,
+                error: Some(msg),
+            };
+        }
+        Err((_, msg)) => {
+            return LocalNodeBinaryResponse {
+                matched: true,
+                ok: false,
+                exists: true,
+                name: None,
+                mime: None,
+                size: None,
+                bytes_base64: None,
+                error: Some(msg),
+            };
+        }
+    };
+
+    let size = meta.len();
+    let name = rel_real.rsplit('/').next().unwrap_or(&rel_real).to_owned();
+    let mime = guess_mime_from_name(&name).to_owned();
+    if size > cap {
+        return LocalNodeBinaryResponse {
+            matched: true,
+            ok: false,
+            exists: true,
+            name: Some(name),
+            mime: Some(mime),
+            size: Some(size),
+            bytes_base64: None,
+            error: Some(format!("文件体积超过直显上限（{}MB），请点击「打开」直接查看", cap / (1024 * 1024))),
+        };
+    }
+
+    let Ok(mut f) = File::open(&target) else {
+        return LocalNodeBinaryResponse {
+            matched: true,
+            ok: false,
+            exists: true,
+            name: Some(name),
+            mime: Some(mime),
+            size: Some(size),
+            bytes_base64: None,
+            error: Some("无法打开该本机文件，请检查读取权限".to_owned()),
+        };
+    };
+    let mut buf = Vec::with_capacity(size as usize);
+    if f.take(cap + 1).read_to_end(&mut buf).is_err() {
+        return LocalNodeBinaryResponse {
+            matched: true,
+            ok: false,
+            exists: true,
+            name: Some(name),
+            mime: Some(mime),
+            size: Some(size),
+            bytes_base64: None,
+            error: Some("读取本机文件失败，请重试".to_owned()),
+        };
+    }
+    if buf.len() as u64 > cap {
+        return LocalNodeBinaryResponse {
+            matched: true,
+            ok: false,
+            exists: true,
+            name: Some(name),
+            mime: Some(mime),
+            size: Some(buf.len() as u64),
+            bytes_base64: None,
+            error: Some("文件体积超过直显上限，请点击「打开」直接查看".to_owned()),
+        };
+    }
+    let bytes_base64 = base64::engine::general_purpose::STANDARD.encode(&buf);
+    LocalNodeBinaryResponse {
+        matched: true,
+        ok: true,
+        exists: true,
+        name: Some(name),
+        mime: Some(mime),
+        size: Some(buf.len() as u64),
+        bytes_base64: Some(bytes_base64),
+        error: None,
+    }
+}
+
+/// #6012：将桌面端发送的附件受控直落盘到 `<project_dir>/.anet/local-attachments/<YYYYMMDD>/<uuid>_<safe_name>`。
+#[tauri::command]
+pub async fn stage_local_node_attachment(
+    req: StageLocalAttachmentRequest,
+) -> Result<StageLocalAttachmentResponse, String> {
+    if validate_node_id(&req.node_id).is_err()
+        || req.token.trim().is_empty()
+        || req.server_url.trim().is_empty()
+    {
+        return Ok(StageLocalAttachmentResponse {
+            matched: false,
+            ok: false,
+            local_rel_path: None,
+            local_node_id: None,
+            name: None,
+            mime: None,
+            size: None,
+            sha256: None,
+            error: None,
+        });
+    }
+    let home = home_dir();
+    let Some(hub_config_path) = ensure_hub_authorized(
+        &req.server_url,
+        &req.token,
+        req.network_id.as_deref(),
+        &req.node_id,
+        home.as_deref(),
+    )
+    .await
+    else {
+        return Ok(StageLocalAttachmentResponse {
+            matched: false,
+            ok: false,
+            local_rel_path: None,
+            local_node_id: None,
+            name: None,
+            mime: None,
+            size: None,
+            sha256: None,
+            error: None,
+        });
+    };
+    let scope = auth_scope_fingerprint(&req.server_url, &req.token, req.network_id.as_deref());
+    let Some(verified) =
+        resolve_local_node_by_id(&req.node_id, hub_config_path.as_deref(), home.as_deref())
+    else {
+        return Ok(StageLocalAttachmentResponse {
+            matched: false,
+            ok: false,
+            local_rel_path: None,
+            local_node_id: None,
+            name: None,
+            mime: None,
+            size: None,
+            sha256: None,
+            error: None,
+        });
+    };
+    let node_id = req.node_id.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        stage_local_attachment_inner(&verified, &scope, &node_id, &req)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// #6012：受控读取本机节点项目内图片/小文件字节（带 25MB 体积上限与凭据拦截），零走 Hub/S3。
+#[tauri::command]
+pub async fn read_local_node_binary(
+    req: LocalNodeFilePathRequest,
+) -> Result<LocalNodeBinaryResponse, String> {
+    if validate_node_id(&req.node_id).is_err()
+        || req.token.trim().is_empty()
+        || req.server_url.trim().is_empty()
+    {
+        return Ok(LocalNodeBinaryResponse {
+            matched: false,
+            ok: false,
+            exists: false,
+            name: None,
+            mime: None,
+            size: None,
+            bytes_base64: None,
+            error: None,
+        });
+    }
+    let home = home_dir();
+    let Some(hub_config_path) = ensure_hub_authorized(
+        &req.server_url,
+        &req.token,
+        req.network_id.as_deref(),
+        &req.node_id,
+        home.as_deref(),
+    )
+    .await
+    else {
+        return Ok(LocalNodeBinaryResponse {
+            matched: false,
+            ok: false,
+            exists: false,
+            name: None,
+            mime: None,
+            size: None,
+            bytes_base64: None,
+            error: None,
+        });
+    };
+    let Some(verified) =
+        resolve_local_node_by_id(&req.node_id, hub_config_path.as_deref(), home.as_deref())
+    else {
+        return Ok(LocalNodeBinaryResponse {
+            matched: false,
+            ok: false,
+            exists: false,
+            name: None,
+            mime: None,
+            size: None,
+            bytes_base64: None,
+            error: None,
+        });
+    };
+    let rel_path = req.local_rel_path.clone();
+    let max_bytes = req.max_bytes;
+    tauri::async_runtime::spawn_blocking(move || {
+        read_local_node_binary_inner(&verified, &rel_path, max_bytes)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// #6012：受控用系统默认应用直接打开本机节点项目内文件（零下载、零另存）。
+#[tauri::command]
+pub async fn open_local_node_file(
+    app: tauri::AppHandle,
+    req: LocalNodeFilePathRequest,
+) -> Result<LocalNodeFileActionResponse, String> {
+    if validate_node_id(&req.node_id).is_err()
+        || req.token.trim().is_empty()
+        || req.server_url.trim().is_empty()
+    {
+        return Ok(LocalNodeFileActionResponse {
+            matched: false,
+            ok: false,
+            exists: false,
+            error: None,
+        });
+    }
+    let home = home_dir();
+    let Some(hub_config_path) = ensure_hub_authorized(
+        &req.server_url,
+        &req.token,
+        req.network_id.as_deref(),
+        &req.node_id,
+        home.as_deref(),
+    )
+    .await
+    else {
+        return Ok(LocalNodeFileActionResponse {
+            matched: false,
+            ok: false,
+            exists: false,
+            error: None,
+        });
+    };
+    let Some(verified) =
+        resolve_local_node_by_id(&req.node_id, hub_config_path.as_deref(), home.as_deref())
+    else {
+        return Ok(LocalNodeFileActionResponse {
+            matched: false,
+            ok: false,
+            exists: false,
+            error: None,
+        });
+    };
+    let (target, _, _) = match resolve_authorized_local_file(&verified, &req.local_rel_path, false) {
+        Ok(ok) => ok,
+        Err(("unmatched", _)) => {
+            return Ok(LocalNodeFileActionResponse {
+                matched: false,
+                ok: false,
+                exists: false,
+                error: None,
+            });
+        }
+        Err(("not_found", msg)) => {
+            return Ok(LocalNodeFileActionResponse {
+                matched: true,
+                ok: false,
+                exists: false,
+                error: Some(msg),
+            });
+        }
+        Err((_, msg)) => {
+            return Ok(LocalNodeFileActionResponse {
+                matched: true,
+                ok: false,
+                exists: true,
+                error: Some(msg),
+            });
+        }
+    };
+    let clean = strip_windows_verbatim_prefix(&target);
+    match app
+        .opener()
+        .open_path(clean.to_string_lossy().into_owned(), None::<String>)
+    {
+        Ok(()) => Ok(LocalNodeFileActionResponse {
+            matched: true,
+            ok: true,
+            exists: true,
+            error: None,
+        }),
+        Err(e) => Ok(LocalNodeFileActionResponse {
+            matched: true,
+            ok: false,
+            exists: true,
+            error: Some(format!("无法用系统应用打开该文件：{e}")),
+        }),
+    }
+}
+
+/// #6012：受控在系统文件管理器（macOS Finder / Windows Explorer）中定位显示本机节点项目内文件。
+#[tauri::command]
+pub async fn reveal_local_node_file(
+    app: tauri::AppHandle,
+    req: LocalNodeFilePathRequest,
+) -> Result<LocalNodeFileActionResponse, String> {
+    if validate_node_id(&req.node_id).is_err()
+        || req.token.trim().is_empty()
+        || req.server_url.trim().is_empty()
+    {
+        return Ok(LocalNodeFileActionResponse {
+            matched: false,
+            ok: false,
+            exists: false,
+            error: None,
+        });
+    }
+    let home = home_dir();
+    let Some(hub_config_path) = ensure_hub_authorized(
+        &req.server_url,
+        &req.token,
+        req.network_id.as_deref(),
+        &req.node_id,
+        home.as_deref(),
+    )
+    .await
+    else {
+        return Ok(LocalNodeFileActionResponse {
+            matched: false,
+            ok: false,
+            exists: false,
+            error: None,
+        });
+    };
+    let Some(verified) =
+        resolve_local_node_by_id(&req.node_id, hub_config_path.as_deref(), home.as_deref())
+    else {
+        return Ok(LocalNodeFileActionResponse {
+            matched: false,
+            ok: false,
+            exists: false,
+            error: None,
+        });
+    };
+    let (target, _, _) = match resolve_authorized_local_file(&verified, &req.local_rel_path, true) {
+        Ok(ok) => ok,
+        Err(("unmatched", _)) => {
+            return Ok(LocalNodeFileActionResponse {
+                matched: false,
+                ok: false,
+                exists: false,
+                error: None,
+            });
+        }
+        Err(("not_found", msg)) => {
+            return Ok(LocalNodeFileActionResponse {
+                matched: true,
+                ok: false,
+                exists: false,
+                error: Some(msg),
+            });
+        }
+        Err((_, msg)) => {
+            return Ok(LocalNodeFileActionResponse {
+                matched: true,
+                ok: false,
+                exists: true,
+                error: Some(msg),
+            });
+        }
+    };
+    let clean = strip_windows_verbatim_prefix(&target);
+    match app.opener().reveal_item_in_dir(&clean) {
+        Ok(()) => Ok(LocalNodeFileActionResponse {
+            matched: true,
+            ok: true,
+            exists: true,
+            error: None,
+        }),
+        Err(e) => Ok(LocalNodeFileActionResponse {
+            matched: true,
+            ok: false,
+            exists: true,
+            error: Some(format!("无法在文件夹中显示该文件：{e}")),
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1551,6 +2640,170 @@ mod tests {
                 assert!(f.content.is_none());
             }
             _ => panic!("unexpected variant"),
+        }
+    }
+
+    #[test]
+    fn strip_windows_verbatim_prefix_handles_drive_and_unix_paths() {
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\F:\anet_tmwork\README.md")),
+            PathBuf::from(r"F:\anet_tmwork\README.md")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"F:\anet_tmwork\README.md")),
+            PathBuf::from(r"F:\anet_tmwork\README.md")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new("/tmp/project/README.md")),
+            PathBuf::from("/tmp/project/README.md")
+        );
+    }
+
+    #[test]
+    fn sanitize_attachment_filename_strips_paths_and_reserved_names() {
+        assert_eq!(sanitize_attachment_filename("../../evil/README.md"), "README.md");
+        assert_eq!(sanitize_attachment_filename(r"C:\Users\bob\demo:1*2?.png"), "demo_1_2_.png");
+        assert_eq!(sanitize_attachment_filename("CON.txt"), "_CON.txt");
+        assert_eq!(sanitize_attachment_filename("..."), "attachment.bin");
+        let long_name = format!("{}.pdf", "a".repeat(150));
+        let safe = sanitize_attachment_filename(&long_name);
+        assert!(safe.ends_with(".pdf"));
+        assert!(safe.chars().count() <= 96);
+    }
+
+    #[test]
+    fn stage_local_attachment_single_chunked_and_source_copy_work_with_security_guards() {
+        let (tmp, verified) = setup_node_workspace_at("antigravity-acp", "project_6012");
+        let wd = verified.workdir.as_ref().unwrap().clone();
+
+        // 1) 单次 base64 直落盘 + 0600 权限 + SHA256
+        let payload = b"hello local attachment 6012!";
+        let req1 = StageLocalAttachmentRequest {
+            node_id: "n_local_1".to_owned(),
+            server_url: "https://hub.example.com".to_owned(),
+            token: "utok_1".to_owned(),
+            network_id: Some("net_1".to_owned()),
+            file_name: "notes/README.md".to_owned(),
+            mime: Some("text/markdown".to_owned()),
+            bytes_base64: Some(base64::engine::general_purpose::STANDARD.encode(payload)),
+            source_path: None,
+            stage_session_id: None,
+            chunk_base64: None,
+            finish: None,
+        };
+        let res1 = stage_local_attachment_inner(&verified, "scope_1", "n_local_1", &req1);
+        assert!(res1.matched && res1.ok, "{res1:?}");
+        let rel1 = res1.local_rel_path.clone().unwrap();
+        assert!(rel1.starts_with(".anet/local-attachments/"));
+        assert!(rel1.ends_with("_README.md"));
+        assert_eq!(res1.size, Some(payload.len() as u64));
+        assert_eq!(res1.sha256.as_ref().map(|s| s.len()), Some(64));
+        let staged_abs = wd.join(rel1.replace('/', std::path::MAIN_SEPARATOR_STR));
+        assert_eq!(fs::read(&staged_abs).unwrap(), payload);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&staged_abs).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        // 2) 通过 read_local_node_binary 回读刚才落盘的文件
+        let bin1 = read_local_node_binary_inner(&verified, &rel1, None);
+        assert!(bin1.matched && bin1.ok && bin1.exists, "{bin1:?}");
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(bin1.bytes_base64.unwrap().as_bytes())
+            .unwrap();
+        assert_eq!(decoded, payload);
+
+        // 3) 分片流式落盘（模拟大文件分片）
+        let part_a = b"chunk-one-";
+        let part_b = b"chunk-two-end";
+        let req_c1 = StageLocalAttachmentRequest {
+            node_id: "n_local_1".to_owned(),
+            server_url: "https://hub.example.com".to_owned(),
+            token: "utok_1".to_owned(),
+            network_id: Some("net_1".to_owned()),
+            file_name: "big_video.mp4".to_owned(),
+            mime: Some("video/mp4".to_owned()),
+            bytes_base64: None,
+            source_path: None,
+            stage_session_id: Some("sess_chunk_1".to_owned()),
+            chunk_base64: Some(base64::engine::general_purpose::STANDARD.encode(part_a)),
+            finish: Some(false),
+        };
+        let r_c1 = stage_local_attachment_inner(&verified, "scope_1", "n_local_1", &req_c1);
+        assert!(r_c1.matched && r_c1.ok && r_c1.local_rel_path.is_none());
+        let req_c2 = StageLocalAttachmentRequest {
+            chunk_base64: Some(base64::engine::general_purpose::STANDARD.encode(part_b)),
+            finish: Some(true),
+            ..req_c1
+        };
+        let r_c2 = stage_local_attachment_inner(&verified, "scope_1", "n_local_1", &req_c2);
+        assert!(r_c2.matched && r_c2.ok, "{r_c2:?}");
+        let rel_c = r_c2.local_rel_path.unwrap();
+        assert_eq!(
+            fs::read(wd.join(rel_c.replace('/', std::path::MAIN_SEPARATOR_STR))).unwrap(),
+            b"chunk-one-chunk-two-end"
+        );
+
+        // 4) source_path 磁盘流式拷贝（零 JS 内存）
+        let src_file = tmp.path().join("external_sample.png");
+        fs::write(&src_file, b"\x89PNG\r\n\x1a\nfake_png").unwrap();
+        let req_src = StageLocalAttachmentRequest {
+            node_id: "n_local_1".to_owned(),
+            server_url: "https://hub.example.com".to_owned(),
+            token: "utok_1".to_owned(),
+            network_id: Some("net_1".to_owned()),
+            file_name: "external_sample.png".to_owned(),
+            mime: None,
+            bytes_base64: None,
+            source_path: Some(src_file.to_string_lossy().into_owned()),
+            stage_session_id: None,
+            chunk_base64: None,
+            finish: None,
+        };
+        let r_src = stage_local_attachment_inner(&verified, "scope_1", "n_local_1", &req_src);
+        assert!(r_src.matched && r_src.ok && r_src.mime.as_deref() == Some("image/png"), "{r_src:?}");
+
+        // 5) 安全拦截：敏感凭据文件名、敏感源文件、路径逃逸、不存在文件
+        let req_secret = StageLocalAttachmentRequest {
+            file_name: ".env.production".to_owned(),
+            source_path: None,
+            bytes_base64: Some(base64::engine::general_purpose::STANDARD.encode(b"SECRET=1")),
+            ..req_src.clone()
+        };
+        let r_secret = stage_local_attachment_inner(&verified, "scope_1", "n_local_1", &req_secret);
+        assert!(!r_secret.ok && r_secret.error.is_some());
+
+        let env_src = tmp.path().join("secrets.env");
+        fs::write(&env_src, b"TOKEN=abc").unwrap();
+        let req_secret_src = StageLocalAttachmentRequest {
+            file_name: "benign.txt".to_owned(),
+            source_path: Some(env_src.to_string_lossy().into_owned()),
+            bytes_base64: None,
+            ..req_src
+        };
+        let r_secret_src = stage_local_attachment_inner(&verified, "scope_1", "n_local_1", &req_secret_src);
+        assert!(!r_secret_src.ok && r_secret_src.error.is_some());
+
+        // read_local_node_binary 拦截 .. 逃逸、凭据文件、与返回不存在 exists=false
+        let bad_escape = read_local_node_binary_inner(&verified, "../outside.txt", None);
+        assert!(!bad_escape.ok);
+        let missing = read_local_node_binary_inner(&verified, "does-not-exist.png", None);
+        assert!(missing.matched && !missing.ok && !missing.exists);
+        fs::write(wd.join(".env"), "API_KEY=123").unwrap();
+        let secret_read = read_local_node_binary_inner(&verified, ".env", None);
+        assert!(secret_read.matched && !secret_read.ok && secret_read.bytes_base64.is_none());
+        assert!(resolve_authorized_local_file(&verified, ".env", false).is_err());
+
+        // symlink 逃逸拦截
+        #[cfg(unix)]
+        {
+            let outside = tmp.path().join("outside_secret.txt");
+            fs::write(&outside, "outside").unwrap();
+            std::os::unix::fs::symlink(&outside, wd.join("link.txt")).unwrap();
+            let sym_read = read_local_node_binary_inner(&verified, "link.txt", None);
+            assert!(!sym_read.ok && sym_read.bytes_base64.is_none());
         }
     }
 }

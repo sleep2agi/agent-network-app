@@ -7,6 +7,7 @@ import { isTextPreviewable } from './attachment-file-model';
 import { appFetch } from './app-fetch';
 import { chooseSavePath, displayDownloadPath, downloadAuthedBytes, isTauriDesktop, revealInFolder, saveBrowserDownload, saveToDownloads } from './desktop-download';
 import { harmonyDownloadFile, harmonyOpenLocalFile, hasHarmonyFileBridge } from './harmony-bridge';
+import { openLocalNodeFile, revealLocalNodeFile, type LocalNodeFileRef } from './local-node-attachments';
 import { colors } from './theme';
 import { downloadEta, formatEta } from './download-eta';
 import { useBubbleInk } from './bubble-ink';
@@ -17,14 +18,35 @@ import { useTranslation } from './i18n-react';
 import './i18n-chat';
 
 // Also handles plain web: credentials stay in the fetch header, never in an anchor.
-export default function AttachmentFileDesktop({ uri, name, token, size, mime }: { uri: string; name: string; token: string; size?: number; mime?: string }) {
+export default function AttachmentFileDesktop({
+  uri,
+  name,
+  token,
+  size,
+  mime,
+  localFile,
+  localOnly = false,
+  hasHubCopy = true,
+}: {
+  uri: string;
+  name: string;
+  token: string;
+  size?: number;
+  mime?: string;
+  /** #6012 — 本机节点有效相对路径：优先系统默认应用直开 / 定位文件夹，零下载绕行。 */
+  localFile?: LocalNodeFileRef;
+  localOnly?: boolean;
+  hasHubCopy?: boolean;
+}) {
   const { t } = useTranslation();
   const linkInk = useBubbleInk('link');
   const busy = useRef(false);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const previewable = isTextPreviewable(name, mime, size);
+  const [localFallback, setLocalFallback] = useState(false);
+  const activeLocal = localFile && !localFallback ? localFile : undefined;
+  const previewable = isTextPreviewable(name, mime, size) && (Boolean(activeLocal) || hasHubCopy);
   // 下载任务挂在模块级任务表里(download-jobs.ts):切会话卸载这张卡,下载照样跑完,回来还能看到进度/结果。
-  const jobKey = `desktop|${attachmentCacheScope(uri, token)}`;
+  const jobKey = `desktop|${attachmentCacheScope(uri || name, token)}`;
   const job = useDownloadJob(jobKey);
   const harmony = hasHarmonyFileBridge();
   const [note, setNote] = useState<{ message?: string; messageKey?: string } | null>(null);
@@ -34,6 +56,113 @@ export default function AttachmentFileDesktop({ uri, name, token, size, mime }: 
         : job?.kind === 'done' && job.result ? { kind: 'saved', path: job.result, ...note }
           : job?.kind === 'done' && !harmony ? { kind: 'ready', messageKey: 'chat.file.browserHandedOff' }
             : { kind: 'ready', ...note };
+
+  const openLocalDirect = async () => {
+    if (!activeLocal || busy.current) return;
+    busy.current = true;
+    setNote(null);
+    try {
+      const res = await openLocalNodeFile(activeLocal.cfg, activeLocal.nodeId, activeLocal.relPath);
+      if (!res.matched || (!res.ok && !res.exists)) {
+        if (hasHubCopy && uri) {
+          setLocalFallback(true);
+          return;
+        }
+        setNote({ messageKey: 'chat.file.localOpenFailed', message: res.matched ? res.message : t('chat.file.localOnlyRemote') });
+        return;
+      }
+      if (!res.ok) {
+        setNote({ messageKey: 'chat.file.localOpenFailed', message: res.message });
+      }
+    } catch (error) {
+      setNote({ messageKey: 'chat.file.localOpenFailed', message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      busy.current = false;
+    }
+  };
+
+  const revealLocalDirect = async () => {
+    if (!activeLocal || busy.current) return;
+    busy.current = true;
+    setNote(null);
+    try {
+      const res = await revealLocalNodeFile(activeLocal.cfg, activeLocal.nodeId, activeLocal.relPath);
+      if (!res.matched || (!res.ok && !res.exists)) {
+        if (hasHubCopy && uri) {
+          setLocalFallback(true);
+          return;
+        }
+        setNote({ messageKey: 'chat.file.revealFailed', message: res.matched ? res.message : t('chat.file.localOnlyRemote') });
+        return;
+      }
+      if (!res.ok) {
+        setNote({ messageKey: 'chat.file.revealFailed', message: res.message });
+      }
+    } catch (error) {
+      setNote({ messageKey: 'chat.file.revealFailed', message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      busy.current = false;
+    }
+  };
+
+  if (activeLocal) {
+    return (
+      <View style={{ maxWidth: '100%' }} testID={`attachment-file-local-${name}`}>
+        <AttachmentFileCard
+          name={name}
+          mime={mime}
+          size={size}
+          status={note?.messageKey ? 'error' : 'ready'}
+          detail={note?.messageKey ? t(note.messageKey, { error: note.message ?? '' }) : t(localOnly ? 'chat.file.localDirectHint' : 'chat.file.localHint')}
+          onPress={() => { void openLocalDirect(); }}
+        />
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16, paddingVertical: 8 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${t('chat.file.localOpen')} ${name}`}
+            testID="attachment-file-local-open"
+            onPress={() => { void openLocalDirect(); }}
+          >
+            <Text style={[{ color: colors.accent, fontSize: 12 }, linkInk]}>{t('chat.file.localOpen')}</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${t('chat.file.reveal')} ${name}`}
+            testID="attachment-file-local-reveal"
+            onPress={() => { void revealLocalDirect(); }}
+          >
+            <Text style={[{ color: colors.accent, fontSize: 12 }, linkInk]}>{t('chat.file.reveal')}</Text>
+          </Pressable>
+          {previewable ? <TextPreviewLink name={name} onPress={() => setPreviewOpen(true)} /> : null}
+        </View>
+        {previewOpen ? (
+          <AttachmentTextPreview
+            url={hasHubCopy ? uri : ''}
+            token={token}
+            name={name}
+            mime={mime}
+            localFile={activeLocal}
+            onClose={() => setPreviewOpen(false)}
+          />
+        ) : null}
+      </View>
+    );
+  }
+
+  if (localOnly && !hasHubCopy) {
+    return (
+      <View style={{ maxWidth: '100%' }} testID={`attachment-file-local-only-${name}`}>
+        <AttachmentFileCard
+          name={name}
+          mime={mime}
+          size={size}
+          status="ready"
+          detail={t('chat.file.localOnlyRemote')}
+        />
+      </View>
+    );
+  }
+
   const download = async (direct: boolean, harmonyMode: 'open' | 'save' = 'open') => {
     if (busy.current || job?.kind === 'downloading') return;
     busy.current = true;

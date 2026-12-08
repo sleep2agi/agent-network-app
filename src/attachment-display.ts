@@ -14,6 +14,12 @@ export type ParsedAttachmentRef = {
   fromText?: boolean;
   /** True when parsed from a bare `/api/files/<id>` reference without a user-supplied filename. */
   bareRef?: boolean;
+  /** #6012 — 相对本机节点 project_dir 的规范化 POSIX 相对路径（仅同机桌面端直读/直开使用）。 */
+  localRelPath?: string;
+  /** #6012 — true 表示仅存于节点本机、未上传 Hub。 */
+  localOnly?: boolean;
+  /** #6012 — 归属本机节点 ID（防跨节点错用）。 */
+  localNodeId?: string;
 };
 
 /** hub 没给 `name` 时的兜底标题(#296 边界:以前退回 32 位 file_id,卡片上就是一串 hex)。
@@ -102,24 +108,88 @@ export const parseMetaReplyAttachmentRefs = (raw: unknown): ParsedAttachmentRef[
 
 export const parseMetaAttachmentRefs = (raw: unknown): ParsedAttachmentRef[] => parseMetaRefs(raw, 'attachments');
 
+const normalizeSafePosixRel = (raw: unknown): string | undefined => {
+  if (typeof raw !== 'string') return undefined;
+  const s = raw.trim();
+  if (!s || s.includes('\0') || s.includes('\\') || s.startsWith('/') || s.startsWith('~') || /^[A-Za-z]:/.test(s)) {
+    return undefined;
+  }
+  const segs: string[] = [];
+  for (const seg of s.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') return undefined;
+    segs.push(seg);
+  }
+  return segs.length ? segs.join('/') : undefined;
+};
+
+const syntheticKeyForLocalRel = (rel: string): string => {
+  let hash = 2166136261;
+  for (let i = 0; i < rel.length; i++) {
+    hash ^= rel.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `local_${(hash >>> 0).toString(16).padStart(8, '0')}_${rel.length}`;
+};
+
 const parseMetaRefs = (raw: unknown, key: 'attachments' | 'reply_attachments'): ParsedAttachmentRef[] => {
   if (!raw) return [];
   try {
     const meta = typeof raw === 'string' ? JSON.parse(raw) : raw;
     if (!meta || typeof meta !== 'object' || !Array.isArray((meta as any)[key])) return [];
     return (meta as any)[key].flatMap((value: any) => {
-      if (!value || value.type !== 'file' || typeof value.file_id !== 'string'
-        || !VALID_FILE_ID.test(value.file_id)) return [];
+      if (!value || value.type !== 'file') return [];
+      const localRelPath = normalizeSafePosixRel(value.local_rel_path);
+      const localOnly = value.local_only === true ? true : undefined;
+      const localNodeId = typeof value.local_node_id === 'string' && value.local_node_id.trim()
+        ? value.local_node_id.trim()
+        : undefined;
+      const validFileId = typeof value.file_id === 'string' && VALID_FILE_ID.test(value.file_id)
+        ? value.file_id
+        : null;
+      if (!validFileId && !(localOnly && localRelPath)) return [];
       return [{
-        fileId: value.file_id,
+        fileId: validFileId ?? syntheticKeyForLocalRel(localRelPath!),
         name: attachmentDisplayName(value.name, value.mime),
         mime: typeof value.mime === 'string' ? value.mime : undefined,
         size: typeof value.size === 'number' ? value.size : undefined,
+        ...(localRelPath ? { localRelPath } : {}),
+        ...(localOnly ? { localOnly } : {}),
+        ...(localNodeId ? { localNodeId } : {}),
       }];
     });
   } catch {
     return [];
   }
+};
+
+/** #6012：从文本提示中提取规范化的 `本机相对路径: <rel>`（兼容未升级 meta 字段的旧 Hub）。 */
+export const parseLocalAttachmentRefsFromText = (text: string): ParsedAttachmentRef[] => {
+  const out: ParsedAttachmentRef[] = [];
+  const seen = new Set<string>();
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^\s*本机相对路径\s*[:：]\s*(.+?)\s*$/.exec(lines[i] ?? '');
+    if (!m) continue;
+    const rel = normalizeSafePosixRel(m[1]);
+    if (!rel || seen.has(rel)) continue;
+    seen.add(rel);
+    const prevLine = lines[i - 1] ?? '';
+    const header = /^\s*📎\s*附件\s+(.+?)(?:\s*[（(]([^)）]+)[)）])?\s*$/.exec(prevLine);
+    const rawMeta = header?.[2] ?? '';
+    const mimeMatch = /^([a-z0-9.+-]+\/[a-z0-9.+*-]+)/i.exec(rawMeta.trim());
+    const baseName = rel.split('/').pop()?.replace(/^[0-9a-f]{32}_/i, '') || rel;
+    const name = header?.[1]?.trim() || baseName;
+    out.push({
+      fileId: syntheticKeyForLocalRel(rel),
+      name,
+      ...(mimeMatch ? { mime: mimeMatch[1] } : {}),
+      fromText: true,
+      localRelPath: rel,
+      localOnly: /本机直传/.test(rawMeta) ? true : undefined,
+    });
+  }
+  return out;
 };
 
 /** #296 —— 主动消息只有附件时,气泡正文用「[图片]」/「[文件]」占位(否则那条消息连气泡都不存在);
@@ -317,6 +387,7 @@ export const cleanAttachmentDebugText = (text: string) =>
     .replace(/\[([^\]]+)\]\([^()\s]*\/api\/files\/[A-Za-z0-9_-]{8,64}\)/g, '$1')
     .replace(new RegExp(`^(?:\\s*(?:🖼️?\\s*)?)?(?:图片|图像|image)\\s+file[_ -]?id\\s*[:：]\\s*${FILE_ID}(?:\\s+[^\\r\\n]+)?(?:\\r?\\n|$)`, 'gim'), '')
     .replace(/^服务器路径\s*:\s*.*(?:\r?\n|$)/gim, '')
+    .replace(/^本机相对路径\s*[:：]\s*.*(?:\r?\n|$)/gim, '')
     .replace(new RegExp(`^(?:API|取回)\\s*[:：]\\s*GET\\s+\\S*\\/api\\/files\\/${FILE_ID}(?:\\s*\\([^\\r\\n]*\\))?\\s*(?:\\r?\\n|$)`, 'gim'), '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();

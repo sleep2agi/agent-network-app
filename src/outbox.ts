@@ -43,6 +43,9 @@ export interface OutboxUploaded {
   url: string;
   size: number;
   mime: string;
+  local_rel_path?: string;
+  local_only?: boolean;
+  local_node_id?: string;
 }
 
 export interface OutboxAttachment {

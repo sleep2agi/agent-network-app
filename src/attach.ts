@@ -35,6 +35,8 @@ export interface PickedImage {
   /** Browser/Tauri clipboard and picker payload. Keeping the original Blob
    * lets FormData upload the bytes instead of serializing a blob: URL. */
   webFile?: Blob;
+  /** Optional desktop native source file path for zero-RAM streaming local copy (#6012). */
+  localSourcePath?: string;
 }
 
 /** Any file (≤12MB server cap). Same shape as images — the upload and
@@ -242,6 +244,12 @@ export interface UploadedFile {
   url: string;
   size: number;
   mime: string;
+  /** #6012 — 相对节点 project_dir 的本机受控相对路径。 */
+  local_rel_path?: string;
+  /** #6012 — true 表示仅本机直传、未上传 Hub。 */
+  local_only?: boolean;
+  /** #6012 — 归属本机节点 ID。 */
+  local_node_id?: string;
 }
 
 const UPLOAD_ERROR_HINTS: Record<string, string> = {
@@ -438,4 +446,7 @@ export const toTaskAttachment = (img: PickedImage, up: UploadedFile) => ({
   name: img.fileName,
   mime: up.mime,
   size: up.size,
+  ...(up.local_rel_path ? { local_rel_path: up.local_rel_path } : {}),
+  ...(up.local_only ? { local_only: true } : {}),
+  ...(up.local_node_id ? { local_node_id: up.local_node_id } : {}),
 });

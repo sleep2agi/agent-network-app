@@ -16,6 +16,19 @@ import {
   isLocalNodeForScope,
   subscribeLocalNodes,
 } from './local-node-direct';
+import {
+  appendLocalRelPathHint,
+  buildSyntheticLocalFileId,
+  canUseLocalAttachmentForNode,
+  isSyntheticLocalFileId,
+  localAttachmentTextHint,
+  MAX_LOCAL_STAGE_BYTES,
+  nodeSupportsLocalAttachments,
+  planLocalAttachmentSend,
+  runBackgroundLocalHubSync,
+  stageLocalNodeAttachment,
+  type LocalNodeFileRef,
+} from './local-node-attachments';
 import { ensureLocalNodesForScope, localNodeLogsScope, peekNodeIdForAlias } from './local-node-logs';
 import ChatProcessPanel from './ChatProcessPanel';
 import {
@@ -101,7 +114,7 @@ import { attachmentsFromClipboard, isTauriDesktop, releaseClipboardAttachment } 
 import { conversationDraftKey, stashDraftAttachments, takeDraftAttachments, useComposerDraft } from './composer-drafts';
 import { pointerUi } from './pointer-ui';
 import { attachmentsFromFiles, filesFromTransfer, plusPressAction, transferHasFiles } from './desktop-file-intake';
-import { addToDraft, draftCountLabel, draftImageCount, isDraftImage, MAX_DRAFT_IMAGES, oversizeMessage, remainingImageSlots, removeFromDraft, sendBlocker, willCompressBeforeUpload } from './image-draft';
+import { addToDraft, draftCountLabel, draftImageCount, isDraftImage, MAX_DRAFT_IMAGES, MAX_UPLOAD_BYTES, oversizeMessage, remainingImageSlots, removeFromDraft, sendBlocker, willCompressBeforeUpload } from './image-draft';
 import { createUploadMemo, removeAttachmentAt, UPLOAD_CONCURRENCY, withUploadState, type UploadState } from './upload-queue';
 import type { UploadedFile } from './attach';
 import { colors, onThemeChange, radius, spacing, themeMode, type as typeScale, weight } from './theme';
@@ -184,7 +197,7 @@ import { openGallery, viewerImageFor, type ViewerImage, type ViewerState } from 
 import { conversationGallery, imagePreviewSurface, imageWindowPayload } from './image-window-model';
 import { closeImageWindowFor, openImageWindow } from './image-window';
 import { selectedTextWithin } from './message-plain-text';
-import { cleanAttachmentDebugText, hideGridImageLines, parseAttachmentRefs, parseMetaAttachmentRefs, parseMetaReplyAttachmentRefs, stripAttachmentPlaceholder } from './attachment-display';
+import { cleanAttachmentDebugText, hideGridImageLines, parseAttachmentRefs, parseLocalAttachmentRefsFromText, parseMetaAttachmentRefs, parseMetaReplyAttachmentRefs, stripAttachmentPlaceholder } from './attachment-display';
 import {
   applyAttachmentMetadata,
   attachmentMetadataScope,
@@ -300,6 +313,12 @@ interface AttachmentView {
   bareRef?: boolean;
   /** Local echo only: index into the item's _imgs (upload state lookup). */
   localIndex?: number;
+  /** #6012 — 本机节点项目内受控相对路径（仅同机桌面端直读/直开）。 */
+  localRelPath?: string;
+  /** #6012 — true 表示仅存于节点本机、未上传 Hub。 */
+  localOnly?: boolean;
+  /** #6012 — 归属本机节点 ID。 */
+  localNodeId?: string;
 }
 
 // 重试不重传:已传上去的那几张按 (hub, uri, 原图档) 记住。
@@ -311,10 +330,31 @@ const isImageLike = (name?: string, mime?: string) =>
 const isVideoLike = (_name?: string, mime?: string) => (mime ?? '').startsWith('video/');
 
 const makePusher = (serverUrl: string, out: AttachmentView[]) => {
-  const seen = new Set<string>();
-  return (fileId: string, name: string, mime?: string, size?: number, fromText?: boolean, bareRef?: boolean) => {
-    if (seen.has(fileId)) return;
-    seen.add(fileId);
+  const seen = new Map<string, number>();
+  return (
+    fileId: string,
+    name: string,
+    mime?: string,
+    size?: number,
+    fromText?: boolean,
+    bareRef?: boolean,
+    localMeta?: { localRelPath?: string; localOnly?: boolean; localNodeId?: string },
+  ) => {
+    const existingIdx = seen.get(fileId);
+    if (existingIdx !== undefined) {
+      const existing = out[existingIdx]!;
+      if (localMeta?.localRelPath && !existing.localRelPath) {
+        out[existingIdx] = {
+          ...existing,
+          localRelPath: localMeta.localRelPath,
+          ...(localMeta.localOnly ? { localOnly: true } : {}),
+          ...(localMeta.localNodeId ? { localNodeId: localMeta.localNodeId } : {}),
+        };
+      }
+      return;
+    }
+    const syntheticLocal = isSyntheticLocalFileId(fileId);
+    seen.set(fileId, out.length);
     // text refs carry no mime — derive it from the extension so the
     // share sheet can pick a player (Vincent tg 791)
     const resolved = mime ?? mimeFromName(name);
@@ -324,12 +364,15 @@ const makePusher = (serverUrl: string, out: AttachmentView[]) => {
       isImage: isImageLike(name, resolved),
       isVideo: isVideoLike(name, resolved),
       isAudio: isPlayableAudio(name, resolved),
-      uri: `${serverUrl}/api/files/${fileId}`,
+      uri: syntheticLocal ? undefined : `${serverUrl}/api/files/${fileId}`,
       needsAuth: true,
       mime: resolved,
       size,
       fromText,
       bareRef,
+      ...(localMeta?.localRelPath ? { localRelPath: localMeta.localRelPath } : {}),
+      ...(localMeta?.localOnly ? { localOnly: true } : {}),
+      ...(localMeta?.localNodeId ? { localNodeId: localMeta.localNodeId } : {}),
     });
   };
 };
@@ -340,10 +383,34 @@ const makePusher = (serverUrl: string, out: AttachmentView[]) => {
 const pushTextRefs = (
   text: string,
   serverUrl: string,
-  push: (id: string, name: string, mime?: string, size?: number, fromText?: boolean, bareRef?: boolean) => void,
+  push: (
+    id: string,
+    name: string,
+    mime?: string,
+    size?: number,
+    fromText?: boolean,
+    bareRef?: boolean,
+    localMeta?: { localRelPath?: string; localOnly?: boolean; localNodeId?: string },
+  ) => void,
+  out: AttachmentView[],
 ) => {
   for (const ref of parseAttachmentRefs(text, serverUrl)) {
     push(ref.fileId, ref.name, ref.mime, ref.size, ref.fromText ?? true, ref.bareRef);
+  }
+  for (const lref of parseLocalAttachmentRefsFromText(text)) {
+    // 若已有同名结构化附件（旧 Hub 剥掉了 meta.local_rel_path），把本机相对路径补挂到那条上，不重复画两张卡
+    const byName = out.find(v => !v.localRelPath && v.name === lref.name);
+    if (byName && lref.localRelPath) {
+      byName.localRelPath = lref.localRelPath;
+      if (lref.localOnly) byName.localOnly = true;
+      continue;
+    }
+    if (out.some(v => v.localRelPath && v.localRelPath === lref.localRelPath)) continue;
+    push(lref.fileId, lref.name, lref.mime, lref.size, true, false, {
+      localRelPath: lref.localRelPath,
+      localOnly: lref.localOnly,
+      localNodeId: lref.localNodeId,
+    });
   }
 };
 
@@ -370,11 +437,8 @@ const sentAttachmentViews = (item: ChatItem, serverUrl: string): AttachmentView[
   }
   const out: AttachmentView[] = [];
   const push = makePusher(serverUrl, out);
-
-  for (const a of parseMetaAttachmentRefs((item as any).meta_json)) {
-    push(a.fileId, a.name, a.mime, a.size);
-  }
-  pushTextRefs(item.content ?? '', serverUrl, push);
+  for (const a of parseMetaAttachmentRefs((item as any).meta_json)) push(a.fileId, a.name, a.mime, a.size, undefined, undefined, a);
+  pushTextRefs(item.content ?? '', serverUrl, push, out);
   return out;
 };
 
@@ -384,16 +448,12 @@ const sentAttachmentViews = (item: ChatItem, serverUrl: string): AttachmentView[
 const replyAttachmentViews = (item: ChatItem, serverUrl: string): AttachmentView[] => {
   const out: AttachmentView[] = [];
   const push = makePusher(serverUrl, out);
-  // #296 —— 主动消息(app#160,来自 hub user_inbox)没有「提问者」那一半,它带的
-  // meta.attachments 就是 agent 自己的附件:画在回复侧。普通任务里的 meta.attachments
-  // 仍属提问者(见下面 #1823 的说明),不能用这条。
   if ((item as any)._proactive) {
-    for (const a of parseMetaAttachmentRefs((item as any).meta_json)) push(a.fileId, a.name, a.mime, a.size);
+    for (const a of parseMetaAttachmentRefs((item as any).meta_json)) push(a.fileId, a.name, a.mime, a.size, undefined, undefined, a);
   }
-  // #1823 —— hub ≥ 0.9.0-preview.50 把回复附件放在 meta_json.reply_attachments;
-  // 旧 hub 把它们并进 attachments(会画到提问者气泡),这里不去猜,只认新键。
-  for (const a of parseMetaReplyAttachmentRefs((item as any).meta_json)) push(a.fileId, a.name, a.mime, a.size);
-  pushTextRefs(item.result ?? (item as any).reply ?? '', serverUrl, push);
+  // #1823 —— hub ≥ 0.9.0-preview.50 把回复附件放在 meta_json.reply_attachments
+  for (const a of parseMetaReplyAttachmentRefs((item as any).meta_json)) push(a.fileId, a.name, a.mime, a.size, undefined, undefined, a);
+  pushTextRefs(item.result ?? (item as any).reply ?? '', serverUrl, push, out);
   return out;
 };
 
@@ -474,6 +534,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const cfg = useMemo(() => cfgForAgent(accountCfg, alias, networkId), [accountCfg, alias, networkId]);
   const localChatScope = useMemo(() => localNodeLogsScope(cfg), [cfg.profileId, cfg.username, cfg.serverUrl, cfg.token, cfg.networkId]);
   const [remoteStepsVer, setRemoteStepsVer] = useState(0);
+  const localAttachmentEnvRef = useRef<{ isLocal: boolean; nodeId: string | null; nodeCapable: boolean }>({
+    isLocal: false,
+    nodeId: null,
+    nodeCapable: false,
+  });
   // Android edge-to-edge draws the composer under the gesture bar (same
   // class of bug as the tg 802 tab bar) — pad by the real bottom inset.
   const insets = useSafeAreaInsets();
@@ -1446,7 +1511,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         ...replyAttachmentViews(item, cfg.serverUrl),
       ];
       for (const v of views) {
-        if (needsAttachmentMetadata(v)) {
+        if (!v.localOnly && !isSyntheticLocalFileId(v.key) && needsAttachmentMetadata(v)) {
           targets.push({ fileId: v.key, sourceUrl: v.uri });
         }
       }
@@ -2058,20 +2123,44 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }
   }, [alias, conversationReady, showJump]);
 
+  const localFileRefFor = (a: AttachmentView): LocalNodeFileRef | undefined => {
+    const env = localAttachmentEnvRef.current;
+    if (!canUseLocalAttachmentForNode(a, env.nodeId, env.isLocal)) return undefined;
+    return { cfg, nodeId: env.nodeId!, relPath: a.localRelPath! };
+  };
+
   // shared by the sent bubble and the reply bubble (tg 771)
   // mine:画在「我发出的」实底气泡里(#545)—— 直接画在底色上的「📎 文件名」/ 上传状态改用 onBubbleMine。
-  const renderAttachment = (a: AttachmentView, gallery: ViewerImage[] = galleryOf([a]), mine = false) =>
-    a.isImage && a.uri && !a.needsAuth ? (
+  const renderAttachment = (a: AttachmentView, gallery: ViewerImage[] = galleryOf([a]), mine = false) => {
+    const localFile = localFileRefFor(a);
+    const hasHubCopy = Boolean(a.uri && !isSyntheticLocalFileId(a.key));
+    if (a.localOnly && !hasHubCopy && !localFile) {
+      return (
+        <AttachmentFileCard
+          key={a.key}
+          name={a.name}
+          mime={a.mime}
+          size={a.size}
+          status="ready"
+          detail={t('chat.file.localOnlyRemote')}
+          testID={`attachment-local-only-${a.name}`}
+        />
+      );
+    }
+    return a.isImage && a.uri && !a.needsAuth ? (
       <Pressable key={a.key} onPress={() => openViewer(gallery, a.key, a.uri)}>
         <Image source={{ uri: a.uri }} style={styles.thumb} resizeMode="contain" />
       </Pressable>
     ) : a.isImage && a.needsAuth && Platform.OS === 'web' ? (
       <AuthedWebThumb
         key={`${attachmentCacheScope(cfg.serverUrl, cfg.token)}-${a.key}`}
-        uri={a.uri!}
+        uri={a.uri ?? ''}
         name={a.name}
         mime={a.mime}
         token={cfg.token}
+        localFile={localFile}
+        localOnly={a.localOnly}
+        hasHubCopy={hasHubCopy}
         onPress={objectUrl => openViewer(gallery, a.key, objectUrl)}
       />
     ) : a.isImage && a.needsAuth && Platform.OS !== 'web' ? (
@@ -2113,6 +2202,18 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         serverUrl={cfg.serverUrl}
         token={cfg.token}
       />
+    ) : !a.isImage && localFile && Platform.OS === 'web' && !!(globalThis as any).__TAURI_INTERNALS__ ? (
+      <AttachmentFileDesktop
+        key={`${attachmentCacheScope(cfg.serverUrl, cfg.token)}-${a.key}`}
+        uri={a.uri ?? ''}
+        name={a.name}
+        token={cfg.token}
+        size={a.size}
+        mime={a.mime}
+        localFile={localFile}
+        localOnly={a.localOnly}
+        hasHubCopy={hasHubCopy}
+      />
     ) : a.isAudio && a.needsAuth && a.uri && Platform.OS === 'web' ? (
       <AttachmentAudioDesktop
         key={`${attachmentCacheScope(cfg.serverUrl, cfg.token)}-${a.key}`}
@@ -2141,6 +2242,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         token={cfg.token}
         size={a.size}
         mime={a.mime}
+        localFile={localFile}
+        localOnly={a.localOnly}
+        hasHubCopy={hasHubCopy}
       />
     ) : a.needsAuth && a.uri && Platform.OS === 'web' ? (
       <AttachmentFileDesktop
@@ -2154,20 +2258,33 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         📎 {a.name}
       </Text>
     );
+  };
 
   // 多图(≥2 张能画缩略图的图)= 微信式 3 列方格;单图/文件/视频仍走 renderAttachment,不改原样子。
   const gridRenderable = (a: AttachmentView) =>
-    a.isImage && !!a.uri;
+    (a.isImage && !!localFileRefFor(a)) || a.isImage && !!a.uri;
   const renderGridCell = (a: AttachmentView, item: ChatItem | undefined, gallery: ViewerImage[]) => {
     const state = a.localIndex !== undefined ? item?._uploads?.[a.localIndex] : undefined;
     const failed = state?.status === 'failed';
     const cellKey = `${attachmentCacheScope(cfg.serverUrl, cfg.token)}-${a.key}`;
+    const localFile = localFileRefFor(a);
+    const hasHubCopy = Boolean(a.uri && !isSyntheticLocalFileId(a.key));
     const inner = !a.needsAuth ? (
       <Pressable onPress={() => openViewer(gallery, a.key, a.uri)} accessibilityLabel={t('chat.previewName', { name: a.name })}>
         <Image source={{ uri: a.uri }} style={styles.gridImage} resizeMode="cover" />
       </Pressable>
     ) : Platform.OS === 'web' ? (
-      <AuthedWebThumb uri={a.uri!} name={a.name} mime={a.mime} token={cfg.token} compact onPress={objectUrl => openViewer(gallery, a.key, objectUrl)} />
+      <AuthedWebThumb
+        uri={a.uri ?? ''}
+        name={a.name}
+        mime={a.mime}
+        token={cfg.token}
+        localFile={localFile}
+        localOnly={a.localOnly}
+        hasHubCopy={hasHubCopy}
+        compact
+        onPress={objectUrl => openViewer(gallery, a.key, objectUrl)}
+      />
     ) : (
       <AuthedThumb fileId={a.key} name={a.name} mime={a.mime} serverUrl={cfg.serverUrl} token={cfg.token} compact onPress={localUri => openViewer(gallery, a.key, localUri)} />
     );
@@ -2292,8 +2409,77 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           imgs,
           upload: async img => {
             const prepared = await prepareForUpload(img, original);
-            const tooBig = oversizeMessage(prepared);
+            const localEnv = localAttachmentEnvRef.current;
+            const sendPlan = planLocalAttachmentSend({
+              isTauriDesktop: isTauriDesktop(),
+              isLocalNode: localEnv.isLocal,
+              localNodeId: localEnv.nodeId,
+              nodeCapable: localEnv.nodeCapable,
+              fileSize: prepared.fileSize ?? prepared.webFile?.size,
+              backgroundHubSync: true,
+            });
+            const tooBig = oversizeMessage(prepared, sendPlan.maxBytes);
             if (tooBig) throw new Error(tooBig);
+
+            if (sendPlan.mode !== 'hub_only' && localEnv.nodeId) {
+              const staged = await stageLocalNodeAttachment(cfg, localEnv.nodeId, {
+                fileName: prepared.fileName,
+                mime: prepared.mimeType,
+                blob: prepared.webFile,
+                sourcePath: prepared.localSourcePath,
+              });
+              if (staged.matched && staged.ok) {
+                if (sendPlan.mode === 'local_first' || sendPlan.mode === 'local_only_large') {
+                  // #6012：本机毫秒级直落盘，零等待 Hub/S3 上传，彻底突破 12MB！
+                  if (sendPlan.allowBackgroundHubSync) {
+                    runBackgroundLocalHubSync(() => uploadImage(cfg, prepared));
+                  }
+                  const localUp: UploadedFile = {
+                    file_id: buildSyntheticLocalFileId(staged.sha256),
+                    path: staged.localRelPath,
+                    url: '',
+                    size: staged.size,
+                    mime: staged.mime,
+                    local_rel_path: staged.localRelPath,
+                    local_only: true,
+                    local_node_id: staged.localNodeId,
+                  };
+                  return { img: { ...prepared, fileName: staged.name, mimeType: staged.mime, fileSize: staged.size }, up: localUp };
+                }
+                // 本机老节点（未报 local_attachments_capable）≤12MB：本机已落盘（供桌面零重下直开），
+                // 同时保底带 Hub file_id 避免打挂未升级的老节点；若 Hub 临时失败仍可回退纯本机交付。
+                try {
+                  const hubUp = await uploadImage(cfg, prepared);
+                  return {
+                    img: prepared,
+                    up: {
+                      ...hubUp,
+                      local_rel_path: staged.localRelPath,
+                      local_node_id: staged.localNodeId,
+                    },
+                  };
+                } catch {
+                  const localFallbackUp: UploadedFile = {
+                    file_id: buildSyntheticLocalFileId(staged.sha256),
+                    path: staged.localRelPath,
+                    url: '',
+                    size: staged.size,
+                    mime: staged.mime,
+                    local_rel_path: staged.localRelPath,
+                    local_only: true,
+                    local_node_id: staged.localNodeId,
+                  };
+                  return { img: { ...prepared, fileName: staged.name, mimeType: staged.mime, fileSize: staged.size }, up: localFallbackUp };
+                }
+              }
+              // 本机落盘未命中或失败：>12MB 给出明确错误，≤12MB 无缝回退原有 Hub 上传逻辑
+              if (sendPlan.mode === 'local_only_large') {
+                throw new Error(staged.matched ? staged.message : t('chat.attachmentFailed'));
+              }
+            }
+
+            const hubTooBig = oversizeMessage(prepared);
+            if (hubTooBig) throw new Error(hubTooBig);
             return { img: prepared, up: await uploadImage(cfg, prepared) };
           },
           memo: {
@@ -2316,10 +2502,36 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         }
         const uploaded = run.uploaded;
         attachments = uploaded.map(({ img, up }) => toTaskAttachment(img, up));
-        outgoing = `${content}${uploaded.map(({ img, up }) => attachmentTextHint(img, up)).join('')}`;
+        outgoing = `${content}${uploaded.map(({ img, up }) => {
+          if (up.local_only && up.local_rel_path) {
+            return localAttachmentTextHint(img.fileName, up.mime, up.local_rel_path, up.size);
+          }
+          const baseHint = attachmentTextHint(img, up);
+          return appendLocalRelPathHint(baseHint, up.local_rel_path);
+        }).join('')}`;
       }
+      const sendTaskWithLocalCompat = async () => {
+        try {
+          return await sendTask(cfg, alias, outgoing, attachments, priority, dashboardRequestIdForLocalId(localId));
+        } catch (err) {
+          // 兼容尚未升级 >12MB local_only 校验的旧 Hub：若因 size 超 12MB 被 400 拒绝，去掉超限 size 重试一次
+          const msg = err instanceof Error ? err.message : String(err);
+          const hasOversizeLocalOnly = Boolean(
+            attachments?.some(a => a.local_only && typeof a.size === 'number' && a.size > MAX_UPLOAD_BYTES),
+          );
+          if (hasOversizeLocalOnly && /size|too large|max/i.test(msg)) {
+            const compatAttachments = attachments!.map(a =>
+              a.local_only && typeof a.size === 'number' && a.size > MAX_UPLOAD_BYTES
+                ? { ...a, size: undefined }
+                : a,
+            );
+            return sendTask(cfg, alias, outgoing, compatAttachments, priority, dashboardRequestIdForLocalId(localId));
+          }
+          throw err;
+        }
+      };
       const response = await runWithSendAutoRetry(
-        () => sendTask(cfg, alias, outgoing, attachments, priority, dashboardRequestIdForLocalId(localId)),
+        sendTaskWithLocalCompat,
         {
           shouldStop: () => !outboxEntry(localId),
           onRetry: () => {
@@ -2419,7 +2631,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     // i18n-allow: outgoing attachment fallback is message content, not interface copy.
     const body = parsed.content.trim() || (attached.length ? `[附件] ${attached.map(item => item.fileName).join('、')}` : '');
     if ((!body && !attached.length) || sending) return;
-    const blocked = sendBlocker(attached, willCompressLater);
+    const blocked = isTauriDesktop() && localAttachmentEnvRef.current.isLocal && localAttachmentEnvRef.current.nodeId
+      ? sendBlocker(attached, willCompressLater, MAX_LOCAL_STAGE_BYTES)
+      : sendBlocker(attached, willCompressLater);
     if (blocked) {
       setComposerNotice(blocked); // 草稿原样保留,用户移除超限的那张再发
       return;
@@ -2689,6 +2903,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   );
   // #5996 PR-B — 聊天页统一「过程」状态（本机私有 IPC + 远程 task_stage 双数据源，按账号/会话严格隔离）
   const localProcessNodeId = resolvedLocalNodeId;
+  localAttachmentEnvRef.current = {
+    isLocal: isLocalChatNode,
+    nodeId: localProcessNodeId,
+    nodeCapable: nodeSupportsLocalAttachments(controlSession),
+  };
   const [localIpcConnected, setLocalIpcConnected] = useState(false);
   const [localIpcCaps, setLocalIpcCaps] = useState<LocalIpcCapabilities>({ interrupt: false, stop: false, steer: false });
   const [liveLocalProcess, setLiveLocalProcess] = useState<ChatProcessTurn | null>(null);
@@ -4278,7 +4497,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.draftStripRow}>
             {attached.map((item, index) => {
-              const tooBig = !willCompressLater(item) && !!oversizeMessage(item);
+              const draftMaxBytes = isTauriDesktop() && isLocalChatNode && localProcessNodeId ? MAX_LOCAL_STAGE_BYTES : MAX_UPLOAD_BYTES;
+              const tooBig = !willCompressLater(item) && !!oversizeMessage(item, draftMaxBytes);
               return isDraftImage(item) ? (
                 <View key={item.uri} style={[styles.draftThumbWrap, tooBig && styles.draftThumbTooBig]} testID="composer-draft-thumb">
                   <Pressable onPress={() => openViewer(attached.filter(isDraftImage).map(d => ({ key: d.uri, name: d.fileName, uri: d.uri })), item.uri)} accessibilityLabel={t('chat.previewName', { name: item.fileName })}>

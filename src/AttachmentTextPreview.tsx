@@ -8,6 +8,7 @@ import { Ionicons } from './icons';
 import MarkdownMessage from './MarkdownMessage';
 import { appFetch } from './app-fetch';
 import { downloadAuthedBytes } from './desktop-download';
+import { readLocalNodeBinary, type LocalNodeFileRef } from './local-node-attachments';
 import { decodePreviewText, isMarkdownFile } from './attachment-file-model';
 import { colors, radius, onThemeChange } from './theme';
 import { useTranslation } from './i18n-react';
@@ -23,8 +24,8 @@ export function TextPreviewLink({ onPress, name }: { onPress: () => void; name: 
   );
 }
 
-export default function AttachmentTextPreview({ url, token, name, mime, onClose }: {
-  url: string; token: string; name: string; mime?: string; onClose: () => void;
+export default function AttachmentTextPreview({ url, token, name, mime, localFile, onClose }: {
+  url: string; token: string; name: string; mime?: string; localFile?: LocalNodeFileRef; onClose: () => void;
 }) {
   const { t } = useTranslation();
   const safe = useModalSafePadding('overlay');
@@ -32,14 +33,24 @@ export default function AttachmentTextPreview({ url, token, name, mime, onClose 
   const [raw, setRaw] = useState(false);
   useEffect(() => {
     let live = true;
-    downloadAuthedBytes(appFetch, url, token).then(bytes => {
+    const loadBytes = async (): Promise<Uint8Array> => {
+      if (localFile) {
+        const direct = await readLocalNodeBinary(localFile.cfg, localFile.nodeId, localFile.relPath, 1024 * 1024);
+        if (direct.matched) {
+          if (direct.ok) return direct.bytes;
+          if (!url || direct.exists) throw new Error(direct.message);
+        }
+      }
+      return downloadAuthedBytes(appFetch, url, token);
+    };
+    loadBytes().then(bytes => {
       if (!live) return;
       const decoded = decodePreviewText(bytes);
       setState(decoded.ok ? { kind: 'ready', text: decoded.text, truncated: decoded.truncated }
         : { kind: 'error', message: t(decoded.reason === 'binary' ? 'chat.file.previewBinary' : 'chat.file.previewTooLarge') });
     }).catch(error => { if (live) setState({ kind: 'error', message: error instanceof Error ? error.message : String(error) }); });
     return () => { live = false; };
-  }, [url, token]);
+  }, [url, token, localFile?.nodeId, localFile?.relPath]);
   const markdown = isMarkdownFile(name, mime);
   return (
     <Modal transparent animationType="fade" visible onRequestClose={onClose}>

@@ -1121,6 +1121,10 @@ pub fn run() {
             hub_http::pooled_fetch,
             local_logs::read_node_log,
             local_node_fs::read_local_node_resource,
+            local_node_fs::stage_local_node_attachment,
+            local_node_fs::read_local_node_binary,
+            local_node_fs::open_local_node_file,
+            local_node_fs::reveal_local_node_file,
             local_ipc::local_ipc_command,
         ])
         .run(tauri::generate_context!())

@@ -29,6 +29,7 @@ import { NODE_PAGE_CONTENT_MAX_WIDTH } from './node-page-model';
 import { isTerminal, nextPollDelayMs, requestIdToFollow, resultProblem } from './node-rules';
 import { colors, radius, spacing, type } from './theme';
 import { listLocalNodeFiles, readLocalNodeFile } from './local-node-direct';
+import { openLocalNodeFile, revealLocalNodeFile } from './local-node-attachments';
 import { localNodeLogsScope, peekNodeIdForAlias } from './local-node-logs';
 
 const MONO = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
@@ -75,6 +76,7 @@ function FilesBrowser({ cfg, target, treeMode, session }: { cfg: HubConfig; targ
   const [filePhase, setFilePhase] = useState<Phase>('ready');
   const [fileMsg, setFileMsg] = useState('');
   const [note, setNote] = useState('');
+  const [localDirectActive, setLocalDirectActive] = useState(false);
   const [tree, setTree] = useState<FilesTreeState>(() => dropInFlight(treeCache.get(key)));
   const [drawer, setDrawer] = useState(false);
   const [treeWidth, setTreeWidth] = useState(readTreeWidth);
@@ -84,9 +86,31 @@ function FilesBrowser({ cfg, target, treeMode, session }: { cfg: HubConfig; targ
   const chain = useRef<Promise<unknown>>(Promise.resolve());
   const inflight = useRef(new Map<string, Promise<DirResult | null>>());
   useEffect(() => () => { cancelled.current = true; }, []);
+  useEffect(() => { setLocalDirectActive(false); }, [key]);
   // 失败文案要用节点上报的版本;放 ref,不进 useCallback 依赖(session 每轮轮询都是新对象)。
   const sessionRef = useRef(session);
   sessionRef.current = session;
+  const activeDirectNodeId = (target.node_id ?? session.node_id ?? peekNodeIdForAlias(localNodeLogsScope(cfg), target.alias ?? '') ?? '').trim() || null;
+
+  const openNativeFile = useCallback(async (relPath: string) => {
+    if (!activeDirectNodeId) return;
+    setNote('');
+    const res = await openLocalNodeFile(cfg, activeDirectNodeId, relPath);
+    if (cancelled.current) return;
+    if (!res.matched || !res.ok) {
+      setNote(res.matched ? res.message : '当前节点不支持本机直接打开');
+    }
+  }, [cfg, activeDirectNodeId]);
+
+  const revealNativePath = useCallback(async (relPath: string) => {
+    if (!activeDirectNodeId) return;
+    setNote('');
+    const res = await revealLocalNodeFile(cfg, activeDirectNodeId, relPath);
+    if (cancelled.current) return;
+    if (!res.matched || !res.ok) {
+      setNote(res.matched ? res.message : '当前节点不支持在文件夹中显示');
+    }
+  }, [cfg, activeDirectNodeId]);
 
   const updateTree = useCallback((fn: (s: FilesTreeState) => FilesTreeState) => {
     const next = fn(treeRef.current);
@@ -127,6 +151,7 @@ function FilesBrowser({ cfg, target, treeMode, session }: { cfg: HubConfig; targ
         const direct = await listLocalNodeFiles(cfg, directNodeId, d);
         if (cancelled.current) return null;
         if (direct.matched) {
+          setLocalDirectActive(true);
           const out: DirResult = direct.ok
             ? { ok: true, listing: direct.listing }
             : { ok: false, message: direct.message };
@@ -182,6 +207,7 @@ function FilesBrowser({ cfg, target, treeMode, session }: { cfg: HubConfig; targ
       const direct = await readLocalNodeFile(cfg, directNodeId, path);
       if (cancelled.current || my !== seq.current) return;
       if (direct.matched) {
+        setLocalDirectActive(true);
         if (!direct.ok) { setFilePhase('error'); setFileMsg(direct.message); return; }
         setFile(direct.file); setFilePhase('ready'); setFileMsg('');
         return;
@@ -297,13 +323,29 @@ function FilesBrowser({ cfg, target, treeMode, session }: { cfg: HubConfig; targ
       />
       {note ? <Text style={{ color: colors.textMuted, fontSize: 12 }}>{note}</Text> : null}
       {open ? (
-        <FileViewer file={file} phase={filePhase} message={fileMsg} name={open.name} onBack={() => { seq.current++; void loadDir(dir); }} />
+        <FileViewer
+          file={file}
+          phase={filePhase}
+          message={fileMsg}
+          name={open.name}
+          onBack={() => { seq.current++; void loadDir(dir); }}
+          onOpenNative={localDirectActive && activeDirectNodeId ? () => { void openNativeFile(open.path); } : undefined}
+          onRevealNative={localDirectActive && activeDirectNodeId ? () => { void revealNativePath(open.path); } : undefined}
+        />
       ) : listPhase === 'loading' && !listing ? (
         <Text style={{ color: colors.textMuted, fontSize: type.small }}>{listMsg}</Text>
       ) : listPhase === 'error' ? (
         <Text style={{ color: colors.failed, fontSize: type.small, lineHeight: 18 }}>{listMsg}</Text>
       ) : listing ? (
-        <DirList listing={listing} dir={dir} dim={listPhase === 'loading'} onEntry={onEntry} onUp={() => void loadDir(parentPath(dir))} />
+        <DirList
+          listing={listing}
+          dir={dir}
+          dim={listPhase === 'loading'}
+          onEntry={onEntry}
+          onUp={() => void loadDir(parentPath(dir))}
+          onOpenNative={localDirectActive && activeDirectNodeId ? (relPath) => { void openNativeFile(relPath); } : undefined}
+          onRevealNative={localDirectActive && activeDirectNodeId ? (relPath) => { void revealNativePath(relPath); } : undefined}
+        />
       ) : null}
     </Card>
   );
@@ -324,7 +366,15 @@ function FilesBrowser({ cfg, target, treeMode, session }: { cfg: HubConfig; targ
   );
 }
 
-function DirList({ listing, dir, dim, onEntry, onUp }: { listing: NodeFilesListing; dir: string; dim: boolean; onEntry: (e: NodeFileEntry) => void; onUp: () => void }) {
+function DirList({ listing, dir, dim, onEntry, onUp, onOpenNative, onRevealNative }: {
+  listing: NodeFilesListing;
+  dir: string;
+  dim: boolean;
+  onEntry: (e: NodeFileEntry) => void;
+  onUp: () => void;
+  onOpenNative?: (relPath: string) => void;
+  onRevealNative?: (relPath: string) => void;
+}) {
   const now = Date.now();
   return (
     <View style={{ borderTopWidth: 1, borderTopColor: colors.border, opacity: dim ? 0.5 : 1 }} testID="node-files-list">
@@ -337,10 +387,23 @@ function DirList({ listing, dir, dim, onEntry, onUp }: { listing: NodeFilesListi
         const a = entryAction(dir, e);
         const tag = e.hidden_reason === 'secret' ? '凭据' : e.hidden_reason === 'skipped' ? '不展开' : e.type === 'symlink' && e.link_type === null ? '外部链接' : e.type === 'symlink' ? '链接' : '';
         const isDir = e.type === 'dir' || (e.type === 'symlink' && e.link_type === 'dir');
+        const relPath = dir ? `${dir}/${e.name}` : e.name;
+        const canNativeFile = e.type === 'file' && !e.hidden_reason;
         return (
-          <Row key={e.name} onPress={() => onEntry(e)} icon={entryIcon(e)} iconColor={isDir && a.kind === 'descend' ? colors.accent : colors.textMuted}
-            name={e.name} tag={tag} muted={a.kind === 'none'}
-            size={e.type === 'file' && !e.hidden_reason ? formatSize(e.size) : ''} time={relativeTime(e.mtime, now)} chevron={a.kind === 'descend'} />
+          <Row
+            key={e.name}
+            onPress={() => onEntry(e)}
+            icon={entryIcon(e)}
+            iconColor={isDir && a.kind === 'descend' ? colors.accent : colors.textMuted}
+            name={e.name}
+            tag={tag}
+            muted={a.kind === 'none'}
+            size={e.type === 'file' && !e.hidden_reason ? formatSize(e.size) : ''}
+            time={relativeTime(e.mtime, now)}
+            chevron={a.kind === 'descend'}
+            onOpenNative={canNativeFile && onOpenNative ? () => onOpenNative(relPath) : undefined}
+            onRevealNative={canNativeFile && onRevealNative ? () => onRevealNative(relPath) : undefined}
+          />
         );
       })}
       {listing.truncated ? (
@@ -350,8 +413,9 @@ function DirList({ listing, dir, dim, onEntry, onUp }: { listing: NodeFilesListi
   );
 }
 
-function Row({ onPress, icon, iconColor, name, label, tag, size, time, muted, chevron }: {
+function Row({ onPress, icon, iconColor, name, label, tag, size, time, muted, chevron, onOpenNative, onRevealNative }: {
   onPress: () => void; icon: string; iconColor: string; name: string; label?: string; tag?: string; size?: string; time?: string; muted?: boolean; chevron?: boolean;
+  onOpenNative?: () => void; onRevealNative?: () => void;
 }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label ?? name} onPress={onPress}
@@ -368,15 +432,50 @@ function Row({ onPress, icon, iconColor, name, label, tag, size, time, muted, ch
       ) : null}
       {size ? <Text style={{ color: colors.textMuted, fontSize: 11, textAlign: 'right', flexShrink: 0, fontVariant: ['tabular-nums'] }}>{size}</Text> : null}
       {time ? <Text style={{ color: colors.textMuted, fontSize: 11, textAlign: 'right', flexShrink: 0 }}>{time}</Text> : null}
+      {onOpenNative ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`用系统打开 ${name}`}
+          testID="node-files-row-open"
+          hitSlop={4}
+          onPress={(e: any) => { e?.stopPropagation?.(); onOpenNative(); }}
+          style={(st: any) => [{ padding: 4, borderRadius: radius.mark }, st.hovered ? { backgroundColor: colors.subtleFill } : null]}
+        >
+          <Ionicons name="open-outline" size={14} color={colors.accent} />
+        </Pressable>
+      ) : null}
+      {onRevealNative ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`在文件夹中显示 ${name}`}
+          testID="node-files-row-reveal"
+          hitSlop={4}
+          onPress={(e: any) => { e?.stopPropagation?.(); onRevealNative(); }}
+          style={(st: any) => [{ padding: 4, borderRadius: radius.mark }, st.hovered ? { backgroundColor: colors.subtleFill } : null]}
+        >
+          <Ionicons name="folder-open-outline" size={14} color={colors.textSecondary} />
+        </Pressable>
+      ) : null}
       {chevron ? <Ionicons name="chevron-forward" size={13} color={colors.textMuted} /> : null}
     </Pressable>
   );
 }
 
-function FileViewer({ file, phase, message, name, onBack }: { file: NodeFileContent | null; phase: Phase; message: string; name: string; onBack: () => void }) {
+function FileViewer({ file, phase, message, name, onBack, onOpenNative, onRevealNative }: {
+  file: NodeFileContent | null;
+  phase: Phase;
+  message: string;
+  name: string;
+  onBack: () => void;
+  onOpenNative?: () => void;
+  onRevealNative?: () => void;
+}) {
+  const canNative = Boolean(file && file.kind !== 'secret' && (onOpenNative || onRevealNative));
   const header = (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm }}>
       <SmallBtn label="← 返回目录" onPress={onBack} />
+      {canNative && onOpenNative ? <SmallBtn label="用系统打开" testID="node-files-open-system" onPress={onOpenNative} /> : null}
+      {canNative && onRevealNative ? <SmallBtn label="在文件夹中显示" testID="node-files-reveal-folder" onPress={onRevealNative} /> : null}
       <View style={{ flex: 1 }} />
       {file && file.kind !== 'secret' && typeof file.size === 'number' ? <Text style={{ color: colors.textMuted, fontSize: 12 }}>{formatSize(file.size)}</Text> : null}
       {file?.mtime ? <Text style={{ color: colors.textMuted, fontSize: 12 }}>{relativeTime(file.mtime)}修改</Text> : null}
@@ -399,6 +498,12 @@ function FileViewer({ file, phase, message, name, onBack }: { file: NodeFileCont
         <View style={{ alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xl, backgroundColor: colors.inputBg, borderRadius: radius.control }}>
           <Ionicons name={icon as any} size={26} color={colors.textMuted} />
           <Text style={{ color: colors.textSecondary, fontSize: 13 }}>{file.kind === 'secret' ? SECRET_FILE_MESSAGE : notice}</Text>
+          {canNative ? (
+            <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs }}>
+              {onOpenNative ? <SmallBtn label="用系统打开" testID="node-files-notice-open" onPress={onOpenNative} /> : null}
+              {onRevealNative ? <SmallBtn label="在文件夹中显示" testID="node-files-notice-reveal" onPress={onRevealNative} /> : null}
+            </View>
+          ) : null}
         </View>
       </View>
     );
@@ -453,9 +558,9 @@ function Toolbar({ crumbs, right }: { crumbs: ReactNode; right?: ReactNode }) {
   );
 }
 
-function SmallBtn({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
+function SmallBtn({ label, onPress, disabled, testID }: { label: string; onPress: () => void; disabled?: boolean; testID?: string }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} disabled={disabled}
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} disabled={disabled}
       style={(st: any) => [{ height: 30, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.item, borderWidth: 1, borderColor: colors.border, opacity: disabled ? 0.4 : 1 },
         st.hovered ? { backgroundColor: colors.rowHover } : null,
         st.focused ? ({ outlineStyle: 'solid', outlineWidth: 2, outlineColor: colors.accent, outlineOffset: 1 } as any) : null]}>
