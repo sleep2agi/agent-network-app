@@ -19,6 +19,18 @@ import { extractReleaseBody } from './android-release-notes.mjs';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const WORKFLOW = join(root, '.github/workflows/release-desktop-auto-update.yml');
 const OUT = join(root, 'src/changelog-bundled.ts');
+// Historical sections that the 60k release-body budget dropped. They are still shipped to the app so
+// 设置 → 关于 → 更新日志 keeps the whole history offline; only the workflow's `releaseBody` shrinks.
+const ARCHIVE = join(root, 'docs/changelog-archive.md');
+
+/** releaseBody + archived older sections, in newest-first order. */
+export function combinedReleaseBody(releaseBody, archive) {
+  const clean = (text) => String(text ?? '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/^# .*\n(?:>.*\n|\n)*/, '') // drop the archive's markdown header
+    .trim();
+  return [clean(releaseBody), clean(archive)].filter(Boolean).join('\n\n');
+}
 
 /** The file's text for a body + dates (exported for the drift test). */
 export function renderBundled(body, dates) {
@@ -65,11 +77,13 @@ function githubDates() {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const body = extractReleaseBody(readFileSync(WORKFLOW, 'utf8'));
-  if (!body) {
+  const releaseBody = extractReleaseBody(readFileSync(WORKFLOW, 'utf8'));
+  if (!releaseBody) {
     console.error('::error::no releaseBody block in the release workflow');
     process.exit(1);
   }
+  const archive = existsSync(ARCHIVE) ? readFileSync(ARCHIVE, 'utf8') : '';
+  const body = combinedReleaseBody(releaseBody, archive);
   const dates = existingDates(existsSync(OUT) ? readFileSync(OUT, 'utf8') : '');
   // Dates are refreshed on every run now (they had stopped at 0.2.165 because the bump PR ran this without --dates,
   // so the offline 更新日志 showed no date for 0.2.166–0.2.186). No gh / no auth / offline → keep the recorded ones.
