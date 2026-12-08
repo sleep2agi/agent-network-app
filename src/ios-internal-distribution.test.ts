@@ -37,6 +37,7 @@ function fixture(options = {}) {
     }
     if (path === 'betaGroups') {
       if (options.noGroups) return { data: [] };
+      if (options.emptyThenGroups && !options.groupsSeen) { options.groupsSeen = true; return { data: [] }; }
       if (!url.searchParams.has('cursor')) return { data: [{ id: 'public', attributes: { isInternalGroup: false } }],
         links: { next: `${ascUrl('betaGroups')}?cursor=2` } };
       return { data: [
@@ -49,7 +50,8 @@ function fixture(options = {}) {
     throw new Error(`unexpected request ${path}`);
   };
   return { writes, run: buildNumber => distributeInternalBuild({ request, buildNumber: buildNumber ?? '128',
-    waitMs: 50, pollMs: 10, now: () => clock, sleep: async ms => { clock += ms; }, log: () => {} }) };
+    waitMs: 200, pollMs: 10, now: () => clock, sleep: async ms => { clock += ms; }, log: () => {},
+    groupRetries: options.groupRetries ?? 0, groupRetryMs: options.groupRetryMs ?? 1 }) };
 }
 
 await check('wait for visible VALID build, paginate groups, attach Internal only and read back', async () => {
@@ -71,6 +73,12 @@ for (const [name, options, pattern] of [
   ['missing readback', { lostReadback: true }, /timed out/],
 ]) await check(`${name} cannot report successful distribution`, async () => {
   await assert.rejects(fixture(options).run(), pattern);
+});
+await check('an empty beta group page is re-read instead of being called 「no group」', async () => {
+  const f = fixture({ emptyThenGroups: true, groupRetries: 2 });
+  const result = await f.run();
+  assert.deepEqual(result.groups.map(g => g.mode), ['automatic', 'attached']);
+  assert.deepEqual(f.writes, ['betaGroups/internal/relationships/builds']);
 });
 await check('invalid input and foreign pagination cannot reach Apple', async () => {
   await assert.rejects(fixture().run('128;other'), /numeric/);

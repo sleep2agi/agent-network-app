@@ -44,6 +44,10 @@ export async function distributeInternalBuild({
   request, buildNumber, bundleId = 'top.vansin.agentnetwork',
   waitMs = 15 * 60_000, pollMs = 10_000, now = Date.now,
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), log = console.log,
+  // App Store Connect occasionally answers `betaGroups` with a valid but empty list (seen on
+  // 2026-12-08 16:20Z, while both groups existed before and after with the same ids). Empty is
+  // therefore retried a couple of times before we claim the app has no internal group.
+  groupRetries = 2, groupRetryMs = 30_000,
 }) {
   if (!/^\d+$/.test(buildNumber)) throw new Error('build number must be numeric');
   const deadline = now() + waitMs;
@@ -88,10 +92,17 @@ export async function distributeInternalBuild({
     log(`Waiting for TestFlight build ${buildNumber}: ${state ?? 'not visible'}`);
     await pause();
   }
-  const groups = (await list(`betaGroups?filter[app]=${appId}&limit=200`))
+  const internalGroups = async () => (await list(`betaGroups?filter[app]=${appId}&limit=200`))
     .filter(group => group.attributes?.isInternalGroup === true);
+  let groups = await internalGroups();
+  for (let attempt = 0; !groups.length && attempt < groupRetries; attempt++) {
+    log(`No internal TestFlight group in the list; re-reading in ${Math.round(groupRetryMs / 1000)}s `
+      + `(attempt ${attempt + 1}/${groupRetries}) — an empty page is not proof the group is gone`);
+    await sleep(Math.min(groupRetryMs, remaining()));
+    groups = await internalGroups();
+  }
   if (!groups.length) {
-    throw new Error(`No internal TestFlight group exists — add testers in App Store Connect → TestFlight → `
+    throw new Error(`No internal TestFlight group exists (re-read ${groupRetries} times, still empty) — add testers in App Store Connect → TestFlight → `
       + `Internal Testing, then run ios-testflight-status with build_number=${buildNumber} `
       + `distribute_to_groups=all-internal (do not rebuild: the build number is already used)`);
   }
