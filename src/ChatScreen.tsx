@@ -4908,10 +4908,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                 });
               }
             }).catch(() => {});
-            void fetchNodeStatus(cfg, alias).then(data => {
-              const s = (data.sessions ?? []).find(x => x.alias === alias);
-              if (s) setControlSession(s);
-            }).catch(() => {});
+            setControlAttempt(n => n + 1);
           }}
         />
       ) : null}
