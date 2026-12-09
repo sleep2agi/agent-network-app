@@ -10,6 +10,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import { colors, onThemeChange, radius, spacing, themeMode, type as typeScale, weight } from './theme';
+import { ds } from './ui-scale';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
 import { fullTextTitleRef } from './full-text-title';
@@ -22,10 +23,14 @@ import {
   formatAgyQuotaObservedAge,
   parseAgyQuotaSnapshot,
   partitionAgyQuotaGroups,
+  shortenAgyGroupName,
   type AgyQuotaBucket,
   type AgyQuotaSnapshot,
   type AgyQuotaTone,
 } from './agy-quota-model';
+
+/** Matches ChatInfoPanel's native WeChat row height (≥ 48dp touch target). */
+const PANEL_ROW_MIN = Math.max(48, ds(48));
 
 /** Restrained Apple/WeChat semantic fills: low-saturation mint-teal / amber / coral red. */
 function quotaToneColor(tone: AgyQuotaTone): string {
@@ -122,18 +127,22 @@ function MetricRow({
 export default function AgyQuotaCard({
   quota,
   variant = 'card',
+  compactSummary = false,
   onOpenLogin,
   testID = 'agy-quota-card',
 }: {
   quota: AgyQuotaSnapshot | null | undefined;
-  /** 'card' for NodeDetailScreen; 'panel' for ChatInfoPanel grouped surface. */
+  /** 'card' for NodeDetailScreen; 'panel' for ChatInfoPanel native WeChat full-bleed collapsible row (#6048). */
   variant?: 'card' | 'panel';
+  /** In ultra-narrow drawers (< 340px), condense panel summary to weekly pct only. */
+  compactSummary?: boolean;
   /** Optional sign-in trigger rendered when `status === 'needs_login'`. */
   onOpenLogin?: () => void;
   testID?: string;
 }) {
   const { t, language } = useTranslation();
   const [, setThemeTick] = useState(0);
+  const [panelExpanded, setPanelExpanded] = useState(false);
   const [expandedSecondary, setExpandedSecondary] = useState<Record<string, boolean>>({});
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
 
@@ -172,12 +181,219 @@ export default function AgyQuotaCard({
     setExpandedSecondary(prev => ({ ...prev, [name]: !prev[name] }));
   };
 
+  const primaryLabel = primary ? shortenAgyGroupName(primary.name) : null;
+
+  const okDetailContent = primary ? (
+    <View style={styles.groupsWrap} testID={`${testID}-groups`}>
+      <View testID={`${testID}-group-0`}>
+        <MetricRow
+          buckets={primary.buckets}
+          language={language}
+          testIDPrefix={`${testID}-g0`}
+        />
+      </View>
+      {secondary.map((group, sIdx) => {
+        const groupIndex = sIdx + 1;
+        const isOpen = expandedSecondary[group.name] === true;
+        const collapsed = formatAgyQuotaCollapsedGroup(group, language);
+        const warnColor = collapsed.tone === 'healthy' ? colors.textMuted : quotaToneColor(collapsed.tone);
+        return (
+          <View
+            key={group.name}
+            style={[styles.secondaryBlock, { borderTopColor: colors.border }]}
+            testID={`${testID}-group-${groupIndex}`}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: isOpen }}
+              accessibilityLabel={t('agy.quota.toggleGroup', { group: group.name })}
+              onPress={() => toggleSecondary(group.name)}
+              hitSlop={4}
+              testID={`${testID}-group-${groupIndex}-toggle`}
+              style={({ pressed }) => [styles.secondaryRow, pressed && { opacity: 0.7 }]}
+            >
+              <Text
+                style={[
+                  styles.secondarySummary,
+                  { color: collapsed.tone === 'healthy' ? colors.textMuted : warnColor },
+                ]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                testID={`${testID}-group-${groupIndex}-summary`}
+              >
+                {collapsed.label}
+              </Text>
+              <Ionicons
+                name={isOpen ? 'chevron-up' : 'chevron-down'}
+                size={12}
+                color={colors.textMuted}
+              />
+            </Pressable>
+            {isOpen ? (
+              <View style={styles.secondaryDetail} testID={`${testID}-group-${groupIndex}-detail`}>
+                <MetricRow
+                  buckets={group.buckets}
+                  language={language}
+                  testIDPrefix={`${testID}-g${groupIndex}`}
+                />
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
+    </View>
+  ) : fallbackBuckets.length > 0 ? (
+    <View testID={`${testID}-fallback`}>
+      <MetricRow
+        buckets={fallbackBuckets}
+        language={language}
+        testIDPrefix={`${testID}-fb`}
+      />
+    </View>
+  ) : (
+    <Text style={[styles.noticeText, { color: colors.textMuted }]} testID={`${testID}-empty`}>
+      {t('agy.quota.emptyBuckets')}
+    </Text>
+  );
+
+  // #6048 — ChatInfoPanel native WeChat full-bleed single collapsible row (zero horizontal margin, zero borderRadius).
+  if (variant === 'panel') {
+    if (parsed.status === 'needs_login') {
+      const rightText = onOpenLogin ? t('agy.quota.statusLoginAction') : t('agy.quota.statusNeedsLogin');
+      const rowInner = (
+        <>
+          <Text style={[styles.panelLabel, { color: colors.text }]} numberOfLines={1}>
+            {t('agy.quota.title')}
+          </Text>
+          <View style={styles.panelRight}>
+            <View style={[styles.panelDot, { backgroundColor: colors.blocked }]} />
+            <Text style={[styles.panelSummary, { color: colors.blocked }]} numberOfLines={1}>
+              {rightText}
+            </Text>
+            {onOpenLogin ? <Ionicons name="chevron-forward" size={16} color={colors.textMuted} /> : null}
+          </View>
+        </>
+      );
+      return (
+        <View
+          testID={testID}
+          style={[styles.panelGroup, { backgroundColor: colors.card, borderColor: colors.border }]}
+        >
+          {onOpenLogin ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t('agy.quota.openLogin')}
+              onPress={onOpenLogin}
+              testID={`${testID}-login-btn`}
+              style={({ pressed }) => [styles.panelRow, pressed && { backgroundColor: colors.rowHover }]}
+            >
+              {rowInner}
+            </Pressable>
+          ) : (
+            <View style={styles.panelRow} testID={`${testID}-needs-login`}>
+              {rowInner}
+            </View>
+          )}
+        </View>
+      );
+    }
+
+    if (parsed.status === 'unavailable') {
+      return (
+        <View
+          testID={testID}
+          style={[styles.panelGroup, { backgroundColor: colors.card, borderColor: colors.border }]}
+        >
+          <View style={styles.panelRow} testID={`${testID}-unavailable`}>
+            <Text style={[styles.panelLabel, { color: colors.text }]} numberOfLines={1}>
+              {t('agy.quota.title')}
+            </Text>
+            <Text style={[styles.panelSummary, { color: colors.textMuted }]} numberOfLines={1}>
+              {t('agy.quota.statusUnavailable')}
+            </Text>
+          </View>
+        </View>
+      );
+    }
+
+    const panelSummary = compactSummary
+      ? formatAgyQuotaBadge(parsed, { compact: true, lang: language })
+      : (formatAgyQuotaHeaderSummary(parsed, { lang: language })
+        ?? formatAgyQuotaBadge(parsed, { compact: true, lang: language }));
+    const dotColor = panelSummary ? quotaToneColor(panelSummary.tone) : null;
+    const summaryTextColor = panelSummary && panelSummary.tone !== 'healthy'
+      ? quotaToneColor(panelSummary.tone)
+      : colors.textSecondary;
+
+    return (
+      <View
+        testID={testID}
+        style={[styles.panelGroup, { backgroundColor: colors.card, borderColor: colors.border }]}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: panelExpanded }}
+          accessibilityLabel={t('agy.quota.togglePanel')}
+          onPress={() => setPanelExpanded(v => !v)}
+          testID={`${testID}-panel-toggle`}
+          style={({ pressed }) => [styles.panelRow, pressed && { backgroundColor: colors.rowHover }]}
+        >
+          <Text style={[styles.panelLabel, { color: colors.text }]} numberOfLines={1}>
+            {t('agy.quota.title')}
+          </Text>
+          <View style={styles.panelRight}>
+            {panelSummary ? (
+              <>
+                {dotColor ? <View style={[styles.panelDot, { backgroundColor: dotColor }]} /> : null}
+                <Text
+                  style={[styles.panelSummary, { color: summaryTextColor }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  testID={`${testID}-panel-summary`}
+                >
+                  {panelSummary.text}
+                </Text>
+              </>
+            ) : null}
+            <Ionicons
+              name={panelExpanded ? 'chevron-up' : 'chevron-down'}
+              size={16}
+              color={colors.textMuted}
+            />
+          </View>
+        </Pressable>
+        {panelExpanded ? (
+          <View testID={`${testID}-panel-body`}>
+            <View style={[styles.panelDivider, { backgroundColor: colors.border }]} />
+            <View style={styles.panelBody}>
+              {primaryLabel || observedAge ? (
+                <View style={styles.panelMetaRow}>
+                  {primaryLabel ? (
+                    <Text style={[styles.groupCaption, { color: colors.textMuted }]} numberOfLines={1} testID={`${testID}-primary-name`}>
+                      {primaryLabel}
+                    </Text>
+                  ) : <View />}
+                  {observedAge ? (
+                    <Text style={[styles.observed, { color: colors.textMuted }]} numberOfLines={1} testID={`${testID}-observed`}>
+                      {observedAge}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
+              {okDetailContent}
+            </View>
+          </View>
+        ) : null}
+      </View>
+    );
+  }
+
   return (
     <View
       testID={testID}
       style={[
         styles.card,
-        variant === 'panel' ? styles.cardPanel : styles.cardStandalone,
+        styles.cardStandalone,
         {
           backgroundColor: colors.card,
           borderColor: colors.border,
@@ -189,9 +405,9 @@ export default function AgyQuotaCard({
           <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
             {t('agy.quota.title')}
           </Text>
-          {primary ? (
+          {primaryLabel ? (
             <Text style={[styles.groupCaption, { color: colors.textMuted }]} numberOfLines={1} ellipsizeMode="tail" testID={`${testID}-primary-name`}>
-              {primary.name}
+              {primaryLabel}
             </Text>
           ) : null}
         </View>
@@ -240,80 +456,7 @@ export default function AgyQuotaCard({
         </View>
       ) : null}
 
-      {parsed.status === 'ok' ? (
-        primary ? (
-          <View style={styles.groupsWrap} testID={`${testID}-groups`}>
-            <View testID={`${testID}-group-0`}>
-              <MetricRow
-                buckets={primary.buckets}
-                language={language}
-                testIDPrefix={`${testID}-g0`}
-              />
-            </View>
-            {secondary.map((group, sIdx) => {
-              const groupIndex = sIdx + 1;
-              const isOpen = expandedSecondary[group.name] === true;
-              const collapsed = formatAgyQuotaCollapsedGroup(group, language);
-              const warnColor = collapsed.tone === 'healthy' ? colors.textMuted : quotaToneColor(collapsed.tone);
-              return (
-                <View
-                  key={group.name}
-                  style={[styles.secondaryBlock, { borderTopColor: colors.border }]}
-                  testID={`${testID}-group-${groupIndex}`}
-                >
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityState={{ expanded: isOpen }}
-                    accessibilityLabel={t('agy.quota.toggleGroup', { group: group.name })}
-                    onPress={() => toggleSecondary(group.name)}
-                    hitSlop={4}
-                    testID={`${testID}-group-${groupIndex}-toggle`}
-                    style={({ pressed }) => [styles.secondaryRow, pressed && { opacity: 0.7 }]}
-                  >
-                    <Text
-                      style={[
-                        styles.secondarySummary,
-                        { color: collapsed.tone === 'healthy' ? colors.textMuted : warnColor },
-                      ]}
-                      numberOfLines={1}
-                      ellipsizeMode="tail"
-                      testID={`${testID}-group-${groupIndex}-summary`}
-                    >
-                      {collapsed.label}
-                    </Text>
-                    <Ionicons
-                      name={isOpen ? 'chevron-up' : 'chevron-down'}
-                      size={12}
-                      color={colors.textMuted}
-                    />
-                  </Pressable>
-                  {isOpen ? (
-                    <View style={styles.secondaryDetail} testID={`${testID}-group-${groupIndex}-detail`}>
-                      <MetricRow
-                        buckets={group.buckets}
-                        language={language}
-                        testIDPrefix={`${testID}-g${groupIndex}`}
-                      />
-                    </View>
-                  ) : null}
-                </View>
-              );
-            })}
-          </View>
-        ) : fallbackBuckets.length > 0 ? (
-          <View testID={`${testID}-fallback`}>
-            <MetricRow
-              buckets={fallbackBuckets}
-              language={language}
-              testIDPrefix={`${testID}-fb`}
-            />
-          </View>
-        ) : (
-          <Text style={[styles.noticeText, { color: colors.textMuted }]} testID={`${testID}-empty`}>
-            {t('agy.quota.emptyBuckets')}
-          </Text>
-        )
-      ) : null}
+      {parsed.status === 'ok' ? okDetailContent : null}
     </View>
   );
 }
@@ -427,9 +570,57 @@ const makeStyles = () => StyleSheet.create({
   cardStandalone: {
     marginTop: 0,
   },
-  cardPanel: {
+  // #6048 — Native WeChat full-bleed group matching ChatInfoPanel.styles.group/row pixel-for-pixel.
+  panelGroup: {
     marginTop: spacing.md,
-    marginHorizontal: spacing.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  panelRow: {
+    minHeight: PANEL_ROW_MIN,
+    paddingHorizontal: spacing.lg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  panelLabel: {
+    fontSize: 16,
+    flexShrink: 0,
+  },
+  panelRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  panelDot: {
+    width: 6,
+    height: 6,
+    borderRadius: radius.pill,
+    flexShrink: 0,
+  },
+  panelSummary: {
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+  },
+  panelDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: spacing.lg,
+  },
+  panelBody: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm + 2,
+    paddingBottom: spacing.md,
+    gap: spacing.sm,
+  },
+  panelMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
   },
   header: {
     flexDirection: 'row',

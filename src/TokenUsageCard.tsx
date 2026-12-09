@@ -6,7 +6,9 @@
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
+import { Ionicons } from './icons';
 import { colors, onThemeChange, radius, spacing, themeMode, type as typeScale, weight } from './theme';
+import { ds } from './ui-scale';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
 import { fullTextTitleRef } from './full-text-title';
@@ -38,22 +40,27 @@ function badgeDotColor(): string {
   return themeMode() === 'dark' ? '#63B3A1' : '#3E9E7A';
 }
 
+const PANEL_ROW_MIN = Math.max(48, ds(48));
+
 export default function TokenUsageCard({
   usage,
   opencodeUsage,
   agyQuota,
   variant = 'card',
+  compactSummary = false,
   testID = 'token-usage-card',
 }: {
   usage: NodeTokenUsageSummary | null | undefined;
   opencodeUsage?: OpencodeUsageSnapshot | null;
   agyQuota?: AgyQuotaSnapshot | null;
-  /** 'card' for NodeDetailScreen; 'panel' for ChatInfoPanel grouped surface. */
+  /** 'card' for NodeDetailScreen; 'panel' for ChatInfoPanel native WeChat full-bleed collapsible row (#6048). */
   variant?: 'card' | 'panel';
+  compactSummary?: boolean;
   testID?: string;
 }) {
   const { t, language } = useTranslation();
   const [, setThemeTick] = useState(0);
+  const [panelExpanded, setPanelExpanded] = useState(false);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
 
   const defaultWin: TokenUsageWindowKey = (usage?.h24?.total_tokens ?? 0) > 0
@@ -78,53 +85,41 @@ export default function TokenUsageCard({
     setWindowKey(next);
   };
 
-  return (
-    <View
-      testID={testID}
-      style={[
-        styles.card,
-        variant === 'panel' ? styles.cardPanel : styles.cardStandalone,
-        { backgroundColor: colors.card, borderColor: colors.border },
-      ]}
-    >
-      <View style={styles.header}>
-        <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
-          {t('token.usage.title')}
-        </Text>
-        {usage && (usage.h24 || usage.d7) ? (
-          <View style={[styles.segWrap, { backgroundColor: colors.subtleFill }]} testID={`${testID}-window-switch`}>
-            {(['24h', '7d'] as const).map(k => {
-              const active = windowKey === k;
-              return (
-                <Pressable
-                  key={k}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => selectWindow(k)}
-                  testID={`${testID}-tab-${k}`}
-                  style={[
-                    styles.segBtn,
-                    active && [styles.segBtnActive, { backgroundColor: colors.card, borderColor: colors.border }],
-                  ]}
-                >
-                  <Text
-                    selectable={false}
-                    numberOfLines={1}
-                    style={[
-                      styles.segText,
-                      { color: active ? colors.text : colors.textMuted },
-                      active && styles.segTextActive,
-                    ]}
-                  >
-                    {k}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        ) : null}
-      </View>
+  const windowSwitcher = usage && (usage.h24 || usage.d7) ? (
+    <View style={[styles.segWrap, { backgroundColor: colors.subtleFill }]} testID={`${testID}-window-switch`}>
+      {(['24h', '7d'] as const).map(k => {
+        const active = windowKey === k;
+        return (
+          <Pressable
+            key={k}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+            onPress={() => selectWindow(k)}
+            testID={`${testID}-tab-${k}`}
+            style={[
+              styles.segBtn,
+              active && [styles.segBtnActive, { backgroundColor: colors.card, borderColor: colors.border }],
+            ]}
+          >
+            <Text
+              selectable={false}
+              numberOfLines={1}
+              style={[
+                styles.segText,
+                { color: active ? colors.text : colors.textMuted },
+                active && styles.segTextActive,
+              ]}
+            >
+              {k}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  ) : null;
 
+  const detailContent = (
+    <>
       {ctx ? (
         <View style={styles.contextBlock} testID={`${testID}-context`}>
           <View style={styles.contextTop}>
@@ -177,6 +172,81 @@ export default function TokenUsageCard({
           {t('token.usage.emptyWindow')}
         </Text>
       ) : null}
+    </>
+  );
+
+  // Native WeChat full-bleed single collapsible row in ChatInfoPanel (aligned with #6048 AgyQuotaCard panel spec).
+  if (variant === 'panel') {
+    const summaryBadge = formatTokenUsageBadge(usage, { compact: compactSummary, agyQuota, lang: language });
+    const summaryText = summaryBadge?.text ?? ctx?.label ?? null;
+    const summaryDot = summaryBadge ? badgeDotColor() : (ctx ? contextToneColor(ctx.tone) : null);
+
+    return (
+      <View
+        testID={testID}
+        style={[styles.panelGroup, { backgroundColor: colors.card, borderColor: colors.border }]}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: panelExpanded }}
+          accessibilityLabel={t('token.usage.togglePanel')}
+          onPress={() => setPanelExpanded(v => !v)}
+          testID={`${testID}-panel-toggle`}
+          style={({ pressed }) => [styles.panelRow, pressed && { backgroundColor: colors.rowHover }]}
+        >
+          <Text style={[styles.panelLabel, { color: colors.text }]} numberOfLines={1}>
+            {t('token.usage.title')}
+          </Text>
+          <View style={styles.panelRight}>
+            {summaryText ? (
+              <>
+                {summaryDot ? <View style={[styles.panelDot, { backgroundColor: summaryDot }]} /> : null}
+                <Text
+                  style={[styles.panelSummary, { color: colors.textSecondary }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  testID={`${testID}-panel-summary`}
+                >
+                  {summaryText}
+                </Text>
+              </>
+            ) : null}
+            <Ionicons
+              name={panelExpanded ? 'chevron-up' : 'chevron-down'}
+              size={16}
+              color={colors.textMuted}
+            />
+          </View>
+        </Pressable>
+        {panelExpanded ? (
+          <View testID={`${testID}-panel-body`}>
+            <View style={[styles.panelDivider, { backgroundColor: colors.border }]} />
+            <View style={styles.panelBody}>
+              {windowSwitcher ? <View style={styles.panelSwitchRow}>{windowSwitcher}</View> : null}
+              {detailContent}
+            </View>
+          </View>
+        ) : null}
+      </View>
+    );
+  }
+
+  return (
+    <View
+      testID={testID}
+      style={[
+        styles.card,
+        styles.cardStandalone,
+        { backgroundColor: colors.card, borderColor: colors.border },
+      ]}
+    >
+      <View style={styles.header}>
+        <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
+          {t('token.usage.title')}
+        </Text>
+        {windowSwitcher}
+      </View>
+      {detailContent}
     </View>
   );
 }
@@ -245,9 +315,54 @@ const makeStyles = () => StyleSheet.create({
   cardStandalone: {
     marginTop: 0,
   },
-  cardPanel: {
+  panelGroup: {
     marginTop: spacing.md,
-    marginHorizontal: spacing.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  panelRow: {
+    minHeight: PANEL_ROW_MIN,
+    paddingHorizontal: spacing.lg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  panelLabel: {
+    fontSize: 16,
+    flexShrink: 0,
+  },
+  panelRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  panelDot: {
+    width: 6,
+    height: 6,
+    borderRadius: radius.pill,
+    flexShrink: 0,
+  },
+  panelSummary: {
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+  },
+  panelDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: spacing.lg,
+  },
+  panelBody: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm + 2,
+    paddingBottom: spacing.md,
+    gap: spacing.sm,
+  },
+  panelSwitchRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
   },
   header: {
     flexDirection: 'row',

@@ -422,6 +422,35 @@ const sampleOk: AgyQuotaSnapshot = {
     && overviewCardIdx > 0
     && overviewFactsIdx > 0
     && overviewCardIdx < overviewFactsIdx);
+
+  // 10. #6048 Native WeChat full-bleed collapsible row in ChatInfoPanel
+  const i18nSrc = readFileSync(new URL('./i18n-chat.ts', import.meta.url), 'utf8');
+  const chatInfoSrc = readFileSync(new URL('./ChatInfoPanel.tsx', import.meta.url), 'utf8');
+  const panelStyleBlock = cardSrc.match(/panelGroup:\s*\{[\s\S]*?\}/)?.[0] ?? '';
+
+  ck('#6048 AgyQuotaCard panel variant uses WeChat full-bleed group style (no horizontal margin/radius/side borders)',
+    panelStyleBlock.includes('borderTopWidth: StyleSheet.hairlineWidth')
+    && panelStyleBlock.includes('borderBottomWidth: StyleSheet.hairlineWidth')
+    && !panelStyleBlock.includes('marginHorizontal')
+    && !panelStyleBlock.includes('borderRadius')
+    && !cardSrc.includes('marginHorizontal: spacing.md'));
+
+  ck('#6048 AgyQuotaCard panel variant defaults to single collapsible 16px row and expands on press (ok / needs_login / unavailable)',
+    cardSrc.includes('const [panelExpanded, setPanelExpanded] = useState(false)')
+    && cardSrc.includes('testID={`${testID}-panel-toggle`}')
+    && cardSrc.includes('testID={`${testID}-panel-body`}')
+    && cardSrc.includes("panelExpanded ? 'chevron-up' : 'chevron-down'")
+    && cardSrc.includes('paddingHorizontal: spacing.lg')
+    && cardSrc.includes('fontSize: 16')
+    && cardSrc.includes('shortenAgyGroupName(primary.name)')
+    && cardSrc.includes("t('agy.quota.statusNeedsLogin')")
+    && cardSrc.includes("t('agy.quota.statusUnavailable')")
+    && chatInfoSrc.includes('compactSummary={paneWidth > 0 && paneWidth < 340}'));
+
+  ck('#6048 Chinese reset time copy keeps clean spacing before 重置',
+    i18nSrc.includes("'agy.quota.resetsAt': ['{time} 重置', 'Resets {time}']")
+    && !formatAgyQuotaBadge(sampleOk, { lang: 'zh', nowMs: NOW_MS })!.tooltip.includes('后重置')
+    && formatAgyQuotaBadge(sampleOk, { lang: 'zh', nowMs: NOW_MS })!.tooltip.includes(' 重置'));
 }
 
 console.log(`${passed}/${total} passed`);

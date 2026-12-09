@@ -176,6 +176,7 @@ export default function ChatInfoPanel({
               <AgyQuotaCard
                 quota={agyQuota}
                 variant="panel"
+                compactSummary={paneWidth > 0 && paneWidth < 340}
                 onOpenLogin={onOpenAgyLogin}
                 testID="chat-info-agy-quota"
               />
@@ -184,6 +185,7 @@ export default function ChatInfoPanel({
                 opencodeUsage={opencodeUsage}
                 agyQuota={agyQuota}
                 variant="panel"
+                compactSummary={paneWidth > 0 && paneWidth < 340}
                 testID="chat-info-token-usage"
               />
             </>
@@ -194,6 +196,7 @@ export default function ChatInfoPanel({
           <AgyQuotaCard
             quota={agyQuota}
             variant="panel"
+            compactSummary={paneWidth > 0 && paneWidth < 340}
             onOpenLogin={onOpenAgyLogin}
             testID="chat-info-agy-quota"
           />
@@ -202,6 +205,7 @@ export default function ChatInfoPanel({
             opencodeUsage={opencodeUsage}
             agyQuota={agyQuota}
             variant="panel"
+            compactSummary={paneWidth > 0 && paneWidth < 340}
             testID="chat-info-token-usage"
           />
         </>
