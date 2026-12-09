@@ -156,6 +156,7 @@ import ChatInfoPanel from './ChatInfoPanel';
 import AgyLoginCard from './AgyLoginCard';
 import { AgyQuotaBadge } from './AgyQuotaCard';
 import { TokenUsageBadge } from './TokenUsageCard';
+import ChatContextPopover, { ChatContextRingButton } from './ChatContextPopover';
 import { useTokenUsageIndex } from './token-usage-store';
 import { extractOpencodeUsage, resolveSessionTokenUsage, type OpencodeUsageSnapshot } from './token-usage-model';
 import { extractAgyQuota, pickFresherAgyQuota, type AgyQuotaSnapshot } from './agy-quota-model';
@@ -883,6 +884,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const { height: plusWindowHeight, width: windowWidth } = useWindowDimensions();
   // 聊天信息(chat-info-model.ts):页头右侧只剩「⋯」,搜索 / 置顶 / 免打扰 / 窗口置顶 / 节点设置都在里面。
   const [infoOpen, setInfoOpen] = useState(false);
+  const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
+  useEffect(() => { setContextPopoverOpen(false); }, [alias]);
   // #4863 —— 聊天信息里的「所属部门」：值 + 节点/组织上下文（点开直接改，未归属也显示）。
   const [deptInfo, setDeptInfo] = useState<{ label: string; nodeId: string | null; departmentId: string | null; org: OrgLike; editable: boolean; permissionsAllowed: boolean } | null>(null);
   const [deptPickerOpen, setDeptPickerOpen] = useState(false);
@@ -1816,7 +1819,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   }, [searchOpen]);
   // #5969 iOS 左边缘右滑返回：上层打开搜索/加号面板/聊天信息/图片预览/弹窗时避让，不穿透误退会话。
   useEdgeSwipeBackBlock(
-    searchOpen || plusMenuOpen || infoOpen || !!viewer || !!menuFor || !!expandFor || !!forwardFor || deptPickerOpen || !!forkOpenScope,
+    searchOpen || plusMenuOpen || infoOpen || contextPopoverOpen || !!viewer || !!menuFor || !!expandFor || !!forwardFor || deptPickerOpen || !!forkOpenScope,
   );
   // 桌面 Ctrl/⌘+F:直接打开「查找聊天内容」(已开就把光标放回搜索框)。登记在 设置 → 快捷键
   // (shortcuts-model.ts FIXED_SHORTCUTS 'chatFind')。只在会话页挂着时生效(节点页的规则文件有自己的 Ctrl/⌘+F)。
@@ -3926,6 +3929,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     tokenUsageIndex,
     cfg.networkId,
   );
+  const chatNodeId = controlSession?.node_id ?? (agyNodeMatchesAlias ? agyNodeInfo.nodeId : null) ?? chatTokenUsage?.node_id ?? null;
+  const chatNetworkId = controlSession?.network_id ?? fallbackNetworkId ?? cfg.networkId ?? null;
   const chatOpencodeUsage = extractOpencodeUsage(controlSession)
     ?? (agyNodeMatchesAlias ? agyNodeInfo.opencodeUsage ?? null : null);
 
@@ -4161,6 +4166,14 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             </Pressable>
           );
         })()}
+        <ChatContextRingButton
+          opencodeUsage={chatOpencodeUsage}
+          tokenUsage={chatTokenUsage}
+          agyQuota={agyQuota}
+          runtime={targetRuntime}
+          onPress={() => setContextPopoverOpen(true)}
+          testID="chat-header-context-ring"
+        />
         {!moreInToolRail ? (
           <Pressable
             accessibilityRole="button"
@@ -5161,9 +5174,25 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         agyQuota={agyQuota}
         tokenUsage={chatTokenUsage}
         opencodeUsage={chatOpencodeUsage}
+        cfg={cfg}
+        nodeId={chatNodeId}
+        networkId={chatNetworkId}
         onOpenAgyLogin={agyCapable ? () => { setInfoOpen(false); setAgyLoginOpen(true); } : undefined}
         onClose={() => setInfoOpen(false)}
         onRow={onInfoRow}
+      />
+      <ChatContextPopover
+        visible={contextPopoverOpen}
+        cfg={cfg}
+        nodeId={chatNodeId}
+        networkId={chatNetworkId}
+        alias={alias}
+        opencodeUsage={chatOpencodeUsage}
+        tokenUsage={chatTokenUsage}
+        headerHeight={headerHeight}
+        desktop={desktop}
+        onClose={() => setContextPopoverOpen(false)}
+        testID="chat-context-popover"
       />
       {senderProfile ? <MessageSenderInfo
         cfg={cfg} networkId={cfg.networkId || controlSession?.network_id || fallbackNetworkId || ''} author={senderProfile} currentAlias={alias}

@@ -12,7 +12,7 @@ import { ds } from './ui-scale';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
 import { fullTextTitleRef } from './full-text-title';
-import type { AgyQuotaSnapshot } from './api';
+import type { AgyQuotaSnapshot, HubConfig } from './api';
 import {
   formatCostUsd,
   formatOpencodeContext,
@@ -24,6 +24,8 @@ import {
   type OpencodeUsageSnapshot,
   type TokenUsageWindowKey,
 } from './token-usage-model';
+import { useNodeTokenUsageSeries } from './token-usage-store';
+import { TokenUsageVizPanel } from './TokenUsageCharts';
 
 function contextToneColor(tone: ContextUsageTone): string {
   const dark = themeMode() === 'dark';
@@ -46,6 +48,9 @@ export default function TokenUsageCard({
   usage,
   opencodeUsage,
   agyQuota,
+  cfg,
+  nodeId,
+  networkId,
   variant = 'card',
   compactSummary = false,
   testID = 'token-usage-card',
@@ -53,6 +58,10 @@ export default function TokenUsageCard({
   usage: NodeTokenUsageSummary | null | undefined;
   opencodeUsage?: OpencodeUsageSnapshot | null;
   agyQuota?: AgyQuotaSnapshot | null;
+  /** Optional Hub config & node scope for on-demand #6054 24h curve / 30d heatmap visualization. */
+  cfg?: HubConfig | null;
+  nodeId?: string | null;
+  networkId?: string | null;
   /** 'card' for NodeDetailScreen; 'panel' for ChatInfoPanel native WeChat full-bleed collapsible row (#6048). */
   variant?: 'card' | 'panel';
   compactSummary?: boolean;
@@ -62,6 +71,12 @@ export default function TokenUsageCard({
   const [, setThemeTick] = useState(0);
   const [panelExpanded, setPanelExpanded] = useState(false);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
+
+  const renderable = hasRenderableTokenUsage(usage, opencodeUsage, agyQuota);
+  const resolvedNodeId = nodeId ?? usage?.node_id ?? null;
+  const resolvedNetworkId = networkId ?? usage?.network_id ?? cfg?.networkId ?? null;
+  const seriesEnabled = renderable && (variant === 'panel' ? panelExpanded : true);
+  const series = useNodeTokenUsageSeries(cfg, resolvedNodeId, resolvedNetworkId, seriesEnabled, usage?.alias ?? null);
 
   const defaultWin: TokenUsageWindowKey = (usage?.h24?.total_tokens ?? 0) > 0
     ? '24h'
@@ -74,7 +89,7 @@ export default function TokenUsageCard({
     if (!userPicked) setWindowKey(defaultWin);
   }, [defaultWin, userPicked]);
 
-  if (!hasRenderableTokenUsage(usage, opencodeUsage, agyQuota)) return null;
+  if (!renderable) return null;
 
   const activeWindow = windowKey === '24h' ? usage?.h24 ?? null : usage?.d7 ?? null;
   const activeWindowReady = windowKey === '24h' ? usage?.h24Ready !== false : usage?.d7Ready !== false;
@@ -195,6 +210,8 @@ export default function TokenUsageCard({
           </View>
         </View>
       ) : null}
+
+      <TokenUsageVizPanel series={series} testID={`${testID}-viz`} />
     </>
   );
 

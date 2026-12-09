@@ -936,8 +936,8 @@ export default function NodeDetailScreen({
         ) : null}
         {/* #6022 / #6027 —— Antigravity 极简双列额度卡片前移至概览首屏可见位置（老节点/非 agy 静默不占位）。 */}
         <AgyQuotaCard quota={agyQuota} testID="node-overview-agy-quota" />
-        {/* #6045 —— OpenCode V2 / 通用 Token 用量卡片（与 agyQuota 互斥，无数据时静默不占位）。 */}
-        <TokenUsageCard usage={nodeTokenUsage} opencodeUsage={nodeOpencodeUsage} agyQuota={agyQuota} testID="node-overview-token-usage" />
+        {/* #6045 / #6054 —— OpenCode V2 / 通用 Token 用量卡片（含 24h 曲线与 30d 热力格子，无数据时静默不占位）。 */}
+        <TokenUsageCard usage={nodeTokenUsage} opencodeUsage={nodeOpencodeUsage} agyQuota={agyQuota} cfg={cfg} nodeId={node?.node_id ?? s?.node_id ?? null} networkId={s?.network_id ?? cfg.networkId ?? null} testID="node-overview-token-usage" />
         <View>
           <SectionTitle title="概览" />
           <View style={[card, { flexDirection: 'row', flexWrap: 'wrap' }]}>
@@ -1096,8 +1096,8 @@ export default function NodeDetailScreen({
         ) : null}
         {/* #6022 —— 与 AgyLoginCard 相邻展示 Antigravity 周/5 小时剩余额度。 */}
         <AgyQuotaCard quota={agyQuota} testID="node-model-agy-quota" />
-        {/* #6045 —— 模型与运行时 Tab 复用极简 Token 用量卡片。 */}
-        <TokenUsageCard usage={nodeTokenUsage} opencodeUsage={nodeOpencodeUsage} agyQuota={agyQuota} testID="node-model-token-usage" />
+        {/* #6045 / #6054 —— 模型与运行时 Tab 复用极简 Token 用量卡片与微图表。 */}
+        <TokenUsageCard usage={nodeTokenUsage} opencodeUsage={nodeOpencodeUsage} agyQuota={agyQuota} cfg={cfg} nodeId={node?.node_id ?? s?.node_id ?? null} networkId={s?.network_id ?? cfg.networkId ?? null} testID="node-model-token-usage" />
         {node && daemonProviderNodeRuntime(node.runtime) ? (
           <NodeDaemonProviderSection cfg={cfg} node={node} onManageBinding={() => setActiveSection('overview')} />
         ) : null}

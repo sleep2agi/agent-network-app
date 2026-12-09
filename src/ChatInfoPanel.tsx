@@ -20,7 +20,7 @@ import { ds } from './ui-scale';
 import { chatInfoDrawerWidth, type ChatInfoPresentation, type ChatInfoRow, type ChatInfoRowKey } from './chat-info-model';
 import AgyQuotaCard from './AgyQuotaCard';
 import TokenUsageCard from './TokenUsageCard';
-import type { AgyQuotaSnapshot } from './api';
+import type { AgyQuotaSnapshot, HubConfig } from './api';
 import type { NodeTokenUsageSummary, OpencodeUsageSnapshot } from './token-usage-model';
 import { elevated } from './elevation';
 
@@ -42,6 +42,9 @@ export default function ChatInfoPanel({
   agyQuota,
   tokenUsage,
   opencodeUsage,
+  cfg,
+  nodeId,
+  networkId,
   onOpenAgyLogin,
   identity,
 }: {
@@ -60,6 +63,9 @@ export default function ChatInfoPanel({
   /** #6045 — optional Hub token usage & OpenCode V2 context snapshot (hidden when agyQuota is active). */
   tokenUsage?: NodeTokenUsageSummary | null;
   opencodeUsage?: OpencodeUsageSnapshot | null;
+  cfg?: HubConfig | null;
+  nodeId?: string | null;
+  networkId?: string | null;
   onOpenAgyLogin?: () => void;
   /** Sender profile mode: omit conversation actions entirely. Labels are localized by the caller. */
   identity?: {
@@ -184,6 +190,9 @@ export default function ChatInfoPanel({
                 usage={tokenUsage}
                 opencodeUsage={opencodeUsage}
                 agyQuota={agyQuota}
+                cfg={cfg}
+                nodeId={nodeId}
+                networkId={networkId}
                 variant="panel"
                 compactSummary={paneWidth > 0 && paneWidth < 340}
                 testID="chat-info-token-usage"
@@ -204,6 +213,9 @@ export default function ChatInfoPanel({
             usage={tokenUsage}
             opencodeUsage={opencodeUsage}
             agyQuota={agyQuota}
+            cfg={cfg}
+            nodeId={nodeId}
+            networkId={networkId}
             variant="panel"
             compactSummary={paneWidth > 0 && paneWidth < 340}
             testID="chat-info-token-usage"
