@@ -119,8 +119,65 @@ export default function TokenUsageCard({
     </View>
   ) : null;
 
-  const detailContent = (
+  const statItems = activeWindow
+    ? [
+        { key: 'input', testId: `${testID}-input`, label: t('token.usage.input'), value: formatTokenCount(activeWindow.input_tokens), secondary: false },
+        { key: 'output', testId: `${testID}-output`, label: t('token.usage.output'), value: formatTokenCount(activeWindow.output_tokens), secondary: false },
+        { key: 'cache', testId: `${testID}-cache`, label: t('token.usage.cacheRead'), value: formatTokenCount(activeWindow.cache_read_tokens), secondary: true },
+        ...(costText ? [{ key: 'cost', testId: `${testID}-cost`, label: t('token.usage.cost'), value: costText, secondary: false }] : []),
+      ]
+    : [];
+
+  const renderHeroTotal = () => (
+    activeWindow ? (
+      <View style={styles.heroWrap} testID={`${testID}-total`}>
+        <Text style={[styles.heroValue, { color: colors.text }]} numberOfLines={1} testID={`${testID}-total-value`}>
+          {formatTokenCount(activeWindow.total_tokens)}
+        </Text>
+        <Text style={[styles.heroUnit, { color: colors.textMuted }]} numberOfLines={1}>
+          {t('token.usage.unit')}
+        </Text>
+      </View>
+    ) : usage && (usage.h24 || usage.d7) ? (
+      <Text style={[styles.emptyWindow, { color: colors.textMuted }]} numberOfLines={1} testID={`${testID}-empty-window`}>
+        {activeWindowReady ? t('token.usage.emptyWindow') : t('token.usage.windowUnavailable')}
+      </Text>
+    ) : null
+  );
+
+  const renderDetails = (withInlineSwitcher: boolean) => (
     <>
+      {withInlineSwitcher ? (
+        <View style={styles.overviewRow} testID={`${testID}-overview`}>
+          {renderHeroTotal()}
+          {windowSwitcher}
+        </View>
+      ) : (
+        renderHeroTotal()
+      )}
+
+      {statItems.length > 0 ? (
+        <View style={styles.statStrip} testID={`${testID}-metrics`}>
+          {statItems.map((item, idx) => (
+            <View key={item.key} style={styles.statSlot}>
+              {idx > 0 ? <View style={[styles.statDivider, { backgroundColor: colors.border }]} /> : null}
+              <View style={[styles.statCol, idx > 0 && styles.statColIndented]} testID={item.testId}>
+                <Text style={[styles.statLabel, { color: colors.textMuted }]} numberOfLines={1}>
+                  {item.label}
+                </Text>
+                <Text
+                  style={[styles.statValue, { color: item.secondary ? colors.textSecondary : colors.text }]}
+                  numberOfLines={1}
+                  testID={`${item.testId}-value`}
+                >
+                  {item.value}
+                </Text>
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : null}
+
       {ctx ? (
         <View style={styles.contextBlock} testID={`${testID}-context`}>
           <View style={styles.contextTop}>
@@ -137,41 +194,6 @@ export default function TokenUsageCard({
             />
           </View>
         </View>
-      ) : null}
-
-      {activeWindow ? (
-        <View style={styles.metricRow} testID={`${testID}-metrics`}>
-          <View style={[styles.metricCell, { backgroundColor: colors.subtleFill }]} testID={`${testID}-total`}>
-            <Text style={[styles.metricLabel, { color: colors.textSecondary }]} numberOfLines={1}>
-              {t('token.usage.total')}
-            </Text>
-            <Text style={[styles.metricValue, { color: colors.text }]} numberOfLines={1} testID={`${testID}-total-value`}>
-              {formatTokenCount(activeWindow.total_tokens)}
-            </Text>
-            <Text style={[styles.metricSub, { color: colors.textMuted }]} numberOfLines={1} ellipsizeMode="tail" testID={`${testID}-io`}>
-              {t('token.usage.ioLine', {
-                input: formatTokenCount(activeWindow.input_tokens),
-                output: formatTokenCount(activeWindow.output_tokens),
-              })}
-            </Text>
-          </View>
-
-          <View style={[styles.metricCell, { backgroundColor: colors.subtleFill }]} testID={`${testID}-cache`}>
-            <Text style={[styles.metricLabel, { color: colors.textSecondary }]} numberOfLines={1}>
-              {t('token.usage.cacheRead')}
-            </Text>
-            <Text style={[styles.metricValue, { color: colors.textSecondary }]} numberOfLines={1} testID={`${testID}-cache-value`}>
-              {formatTokenCount(activeWindow.cache_read_tokens)}
-            </Text>
-            <Text style={[styles.metricSub, { color: colors.textMuted }]} numberOfLines={1} ellipsizeMode="tail" testID={`${testID}-cost`}>
-              {costText ? t('token.usage.costLine', { cost: costText }) : t('token.usage.cacheNote')}
-            </Text>
-          </View>
-        </View>
-      ) : usage && (usage.h24 || usage.d7) ? (
-        <Text style={[styles.emptyWindow, { color: colors.textMuted }]} testID={`${testID}-empty-window`}>
-          {activeWindowReady ? t('token.usage.emptyWindow') : t('token.usage.windowUnavailable')}
-        </Text>
       ) : null}
     </>
   );
@@ -220,12 +242,8 @@ export default function TokenUsageCard({
           </View>
         </Pressable>
         {panelExpanded ? (
-          <View testID={`${testID}-panel-body`}>
-            <View style={[styles.panelDivider, { backgroundColor: colors.border }]} />
-            <View style={styles.panelBody}>
-              {windowSwitcher ? <View style={styles.panelSwitchRow}>{windowSwitcher}</View> : null}
-              {detailContent}
-            </View>
+          <View style={styles.panelBody} testID={`${testID}-panel-body`}>
+            {renderDetails(true)}
           </View>
         ) : null}
       </View>
@@ -247,7 +265,7 @@ export default function TokenUsageCard({
         </Text>
         {windowSwitcher}
       </View>
-      {detailContent}
+      {renderDetails(false)}
     </View>
   );
 }
@@ -351,19 +369,34 @@ const makeStyles = () => StyleSheet.create({
     fontVariant: ['tabular-nums'],
     flexShrink: 1,
   },
-  panelDivider: {
-    height: StyleSheet.hairlineWidth,
-    marginLeft: spacing.lg,
-  },
   panelBody: {
     paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm + 2,
+    paddingTop: 2,
     paddingBottom: spacing.md,
+    gap: spacing.sm + 2,
+  },
+  overviewRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     gap: spacing.sm,
   },
-  panelSwitchRow: {
+  heroWrap: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
+    alignItems: 'baseline',
+    gap: 5,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  heroValue: {
+    fontSize: 22,
+    lineHeight: 26,
+    fontWeight: weight.strong,
+    fontVariant: ['tabular-nums'],
+  },
+  heroUnit: {
+    fontSize: 12,
+    lineHeight: 16,
   },
   header: {
     flexDirection: 'row',
@@ -382,10 +415,11 @@ const makeStyles = () => StyleSheet.create({
     padding: 2,
     borderRadius: radius.pill,
     gap: 2,
+    flexShrink: 0,
   },
   segBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingHorizontal: 9,
+    paddingVertical: 2.5,
     borderRadius: radius.pill,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'transparent',
@@ -400,6 +434,40 @@ const makeStyles = () => StyleSheet.create({
   segTextActive: {
     fontWeight: weight.strong,
   },
+  statStrip: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+  },
+  statSlot: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'stretch',
+  },
+  statDivider: {
+    width: StyleSheet.hairlineWidth,
+    marginVertical: 2,
+    opacity: 0.75,
+  },
+  statCol: {
+    flex: 1,
+    minWidth: 0,
+    paddingRight: spacing.sm,
+    gap: 2,
+  },
+  statColIndented: {
+    paddingLeft: spacing.sm + 2,
+  },
+  statLabel: {
+    fontSize: 11,
+    lineHeight: 14,
+  },
+  statValue: {
+    fontSize: 14,
+    lineHeight: 18,
+    fontWeight: weight.strong,
+    fontVariant: ['tabular-nums'],
+  },
   contextBlock: {
     gap: 5,
   },
@@ -413,7 +481,7 @@ const makeStyles = () => StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   track: {
-    height: 4,
+    height: 3,
     borderRadius: radius.pill,
     overflow: 'hidden',
   },
@@ -421,36 +489,10 @@ const makeStyles = () => StyleSheet.create({
     height: '100%',
     borderRadius: radius.pill,
   },
-  metricRow: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
-    gap: spacing.sm,
-  },
-  metricCell: {
-    flex: 1,
-    minWidth: 0,
-    borderRadius: radius.md,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    gap: 4,
-  },
-  metricLabel: {
-    fontSize: 11,
-  },
-  metricValue: {
-    fontSize: 17,
-    lineHeight: 20,
-    fontWeight: weight.strong,
-    fontVariant: ['tabular-nums'],
-  },
-  metricSub: {
-    fontSize: 10.5,
-    lineHeight: 14,
-    fontVariant: ['tabular-nums'],
-  },
   emptyWindow: {
     fontSize: 12,
     paddingVertical: 2,
+    flexShrink: 1,
   },
   pill: {
     flexDirection: 'row',

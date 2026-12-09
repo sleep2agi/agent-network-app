@@ -48,10 +48,14 @@ function MetricCell({
   bucket,
   language,
   testIDPrefix,
+  flat = false,
+  indented = false,
 }: {
   bucket: AgyQuotaBucket;
   language: 'zh' | 'en';
   testIDPrefix: string;
+  flat?: boolean;
+  indented?: boolean;
 }) {
   const { t } = useTranslation();
   const pct = Math.round(bucket.remaining_pct);
@@ -63,7 +67,7 @@ function MetricCell({
 
   return (
     <View
-      style={[styles.metricCell, { backgroundColor: colors.subtleFill }]}
+      style={flat ? [styles.metricCellFlat, indented && styles.metricCellFlatIndented] : [styles.metricCell, { backgroundColor: colors.subtleFill }]}
       testID={`${testIDPrefix}-${bucket.window}`}
     >
       <View style={styles.metricTop}>
@@ -105,20 +109,26 @@ function MetricRow({
   buckets,
   language,
   testIDPrefix,
+  flat = false,
 }: {
   buckets: readonly AgyQuotaBucket[];
   language: 'zh' | 'en';
   testIDPrefix: string;
+  flat?: boolean;
 }) {
   return (
-    <View style={styles.metricRow}>
-      {buckets.map(bucket => (
-        <MetricCell
-          key={bucket.id}
-          bucket={bucket}
-          language={language}
-          testIDPrefix={testIDPrefix}
-        />
+    <View style={flat ? styles.metricRowFlat : styles.metricRow}>
+      {buckets.map((bucket, idx) => (
+        <View key={bucket.id} style={styles.metricSlot}>
+          {flat && idx > 0 ? <View style={[styles.metricColDivider, { backgroundColor: colors.border }]} /> : null}
+          <MetricCell
+            bucket={bucket}
+            language={language}
+            testIDPrefix={testIDPrefix}
+            flat={flat}
+            indented={flat && idx > 0}
+          />
+        </View>
       ))}
     </View>
   );
@@ -183,13 +193,14 @@ export default function AgyQuotaCard({
 
   const primaryLabel = primary ? shortenAgyGroupName(primary.name) : null;
 
-  const okDetailContent = primary ? (
+  const renderOkDetailContent = (flat: boolean) => (primary ? (
     <View style={styles.groupsWrap} testID={`${testID}-groups`}>
       <View testID={`${testID}-group-0`}>
         <MetricRow
           buckets={primary.buckets}
           language={language}
           testIDPrefix={`${testID}-g0`}
+          flat={flat}
         />
       </View>
       {secondary.map((group, sIdx) => {
@@ -235,6 +246,7 @@ export default function AgyQuotaCard({
                   buckets={group.buckets}
                   language={language}
                   testIDPrefix={`${testID}-g${groupIndex}`}
+                  flat={flat}
                 />
               </View>
             ) : null}
@@ -248,13 +260,14 @@ export default function AgyQuotaCard({
         buckets={fallbackBuckets}
         language={language}
         testIDPrefix={`${testID}-fb`}
+        flat={flat}
       />
     </View>
   ) : (
     <Text style={[styles.noticeText, { color: colors.textMuted }]} testID={`${testID}-empty`}>
       {t('agy.quota.emptyBuckets')}
     </Text>
-  );
+  ));
 
   // #6048 — ChatInfoPanel native WeChat full-bleed single collapsible row (zero horizontal margin, zero borderRadius).
   if (variant === 'panel') {
@@ -363,25 +376,22 @@ export default function AgyQuotaCard({
           </View>
         </Pressable>
         {panelExpanded ? (
-          <View testID={`${testID}-panel-body`}>
-            <View style={[styles.panelDivider, { backgroundColor: colors.border }]} />
-            <View style={styles.panelBody}>
-              {primaryLabel || observedAge ? (
-                <View style={styles.panelMetaRow}>
-                  {primaryLabel ? (
-                    <Text style={[styles.groupCaption, { color: colors.textMuted }]} numberOfLines={1} testID={`${testID}-primary-name`}>
-                      {primaryLabel}
-                    </Text>
-                  ) : <View />}
-                  {observedAge ? (
-                    <Text style={[styles.observed, { color: colors.textMuted }]} numberOfLines={1} testID={`${testID}-observed`}>
-                      {observedAge}
-                    </Text>
-                  ) : null}
-                </View>
-              ) : null}
-              {okDetailContent}
-            </View>
+          <View style={styles.panelBody} testID={`${testID}-panel-body`}>
+            {primaryLabel || observedAge ? (
+              <View style={styles.panelMetaRow}>
+                {primaryLabel ? (
+                  <Text style={[styles.groupCaption, { color: colors.textMuted }]} numberOfLines={1} testID={`${testID}-primary-name`}>
+                    {primaryLabel}
+                  </Text>
+                ) : <View />}
+                {observedAge ? (
+                  <Text style={[styles.observed, { color: colors.textMuted }]} numberOfLines={1} testID={`${testID}-observed`}>
+                    {observedAge}
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
+            {renderOkDetailContent(true)}
           </View>
         ) : null}
       </View>
@@ -456,7 +466,7 @@ export default function AgyQuotaCard({
         </View>
       ) : null}
 
-      {parsed.status === 'ok' ? okDetailContent : null}
+      {parsed.status === 'ok' ? renderOkDetailContent(false) : null}
     </View>
   );
 }
@@ -606,13 +616,9 @@ const makeStyles = () => StyleSheet.create({
     fontVariant: ['tabular-nums'],
     flexShrink: 1,
   },
-  panelDivider: {
-    height: StyleSheet.hairlineWidth,
-    marginLeft: spacing.lg,
-  },
   panelBody: {
     paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm + 2,
+    paddingTop: 2,
     paddingBottom: spacing.md,
     gap: spacing.sm,
   },
@@ -657,6 +663,21 @@ const makeStyles = () => StyleSheet.create({
     alignItems: 'stretch',
     gap: spacing.sm,
   },
+  metricRowFlat: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+  },
+  metricSlot: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'stretch',
+  },
+  metricColDivider: {
+    width: StyleSheet.hairlineWidth,
+    marginVertical: 2,
+    opacity: 0.75,
+  },
   metricCell: {
     flex: 1,
     minWidth: 0,
@@ -664,6 +685,17 @@ const makeStyles = () => StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8,
     gap: 5,
+  },
+  metricCellFlat: {
+    flex: 1,
+    minWidth: 0,
+    paddingRight: spacing.md,
+    paddingVertical: 2,
+    gap: 5,
+  },
+  metricCellFlatIndented: {
+    paddingLeft: spacing.md,
+    paddingRight: 0,
   },
   metricTop: {
     flexDirection: 'row',
