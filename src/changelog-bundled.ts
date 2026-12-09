@@ -5,6 +5,11 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.671:",
+  "- 新增：聊天里的「搜索会话内容」升级为四个 Tab——消息 / 文件 / 图片视频 / 链接，切 Tab 就能分别看（#6038）。",
+  "- 新增：文件 Tab 支持按类型（PPT / Word / PDF / 表格 / 文档与代码）、发送方（我 / 对方）、时间（近 7 天 / 近 30 天）筛选，文件名带彩色图标（#6038）。",
+  "- 改进：不输关键词直接打开文件 Tab，会按时间倒序列出这个会话的全部文件（#6038）。",
+  "",
   "What's new in 0.2.670:",
   "- 改进：Antigravity 额度卡片改版——左右双列（周额度 / 5 小时）、4px 细进度条、低额度自动变色；非活跃分组折叠成一行，点开可看明细（#6027）。",
   "- 改进：节点详情首屏直接看到额度胶囊，不用再翻（#6027）。",
@@ -2704,6 +2709,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.670": "2026-12-09T02:01:02Z",
   "0.2.669": "2026-12-08T20:31:58Z",
   "0.2.668": "2026-12-08T15:47:17Z",
   "0.2.667": "2026-12-08T14:13:35Z",

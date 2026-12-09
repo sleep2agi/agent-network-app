@@ -21,7 +21,7 @@ dependencies = [
 
 [[package]]
 name = "agent-network-desktop"
-version = "0.2.670"
+version = "0.2.671"
 dependencies = [
  "atomicwrites",
  "base64 0.22.1",
