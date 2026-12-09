@@ -134,7 +134,10 @@ jobs:
           # Play 要求 targetSdk 不低于当年的最低值（2026 年是 35）。Expo SDK 升级时这条会变，
           # 一旦往回掉，Play 会直接拒收整包 —— 所以在打包时就断言，而不是等到上传那天。
           target_sdk=$(sed -n "s/^targetSdkVersion:'\([0-9]*\)'.*/\1/p" <<<"$badging")
-          min_sdk=$(sed -n "s/^sdkVersion:'\([0-9]*\)'.*/\1/p" <<<"$badging")
+          # aapt2 在不同版本里把最低版本写成 `sdkVersion:'24'` 或 `minSdkVersion:'24'`（偶有前导空白）。
+          # 两种都认；仍解析不到就写 unknown —— 这一项只用于展示，不参与断言（断言只看 targetSdk）。
+          min_sdk=$(sed -n "s/^[[:space:]]*\(sdkVersion\|minSdkVersion\):'\([0-9]*\)'.*/\2/p" <<<"$badging" | head -1)
+          [ -n "$min_sdk" ] || min_sdk=unknown
           echo "minSdk=$min_sdk targetSdk=$target_sdk (Play 要求 targetSdk >= 35)"
           if ! [[ "$target_sdk" =~ ^[0-9]+$ ]] || [ "$target_sdk" -lt 35 ]; then
             echo "::error::targetSdkVersion is '$target_sdk', Play requires >= 35"
