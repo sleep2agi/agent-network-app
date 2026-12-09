@@ -131,6 +131,15 @@ jobs:
           badging=$("$BT/aapt2" dump badging "$APK")
           code=$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" <<<"$badging")
           name=$(sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" <<<"$badging")
+          # Play 要求 targetSdk 不低于当年的最低值（2026 年是 35）。Expo SDK 升级时这条会变，
+          # 一旦往回掉，Play 会直接拒收整包 —— 所以在打包时就断言，而不是等到上传那天。
+          target_sdk=$(sed -n "s/^targetSdkVersion:'\([0-9]*\)'.*/\1/p" <<<"$badging")
+          min_sdk=$(sed -n "s/^sdkVersion:'\([0-9]*\)'.*/\1/p" <<<"$badging")
+          echo "minSdk=$min_sdk targetSdk=$target_sdk (Play 要求 targetSdk >= 35)"
+          if ! [[ "$target_sdk" =~ ^[0-9]+$ ]] || [ "$target_sdk" -lt 35 ]; then
+            echo "::error::targetSdkVersion is '$target_sdk', Play requires >= 35"
+            exit 1
+          fi
           echo "versionCode=$code versionName=$name (expected versionCode $expected_code)"
           if [ "$code" != "$expected_code" ]; then echo "::error::versionCode is '$code', expected $expected_code"; exit 1; fi
           # here-string, not `printf | grep -q`: under pipefail grep -q exiting early SIGPIPEs printf (141).
