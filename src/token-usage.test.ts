@@ -221,13 +221,21 @@ const sampleAgyQuota: AgyQuotaSnapshot = {
   setLanguagePreference('zh');
   const zhTitle = t('token.usage.title');
   const zhCache = t('token.usage.cacheRead');
+  const zhInput = t('token.usage.input');
+  const zhOutput = t('token.usage.output');
+  const zhCost = t('token.usage.cost');
   setLanguagePreference('en');
   const enTitle = t('token.usage.title');
   const enCache = t('token.usage.cacheRead');
+  const enInput = t('token.usage.input');
+  const enOutput = t('token.usage.output');
+  const enCost = t('token.usage.cost');
   setLanguagePreference('zh');
-  ck('bilingual i18n keys exist for TokenUsageCard',
-    zhTitle === 'Token 用量' && zhCache === '缓存命中'
-    && enTitle === 'Token usage' && enCache === 'Cache read');
+  const i18nSrc = readFileSync(join(import.meta.dir, 'i18n-chat.ts'), 'utf8');
+  ck('bilingual i18n keys exist for TokenUsageCard and engineer jargon cacheNote is removed',
+    zhTitle === 'Token 用量' && zhCache === '缓存命中' && zhInput === '输入' && zhOutput === '输出' && zhCost === '费用'
+    && enTitle === 'Token usage' && enCache === 'Cache read' && enInput === 'Input' && enOutput === 'Output' && enCost === 'Cost'
+    && !i18nSrc.includes('单列，不计入总用量'));
 
   const root = join(import.meta.dir, '..');
   const cardSrc = readFileSync(join(root, 'src/TokenUsageCard.tsx'), 'utf8');
@@ -237,12 +245,18 @@ const sampleAgyQuota: AgyQuotaSnapshot = {
   const infoSrc = readFileSync(join(root, 'src/ChatInfoPanel.tsx'), 'utf8');
   const nodeSrc = readFileSync(join(root, 'src/NodeDetailScreen.tsx'), 'utf8');
 
-  ck('TokenUsageCard supports 24h/7d toggle, isolated cache cell, optional cost & 4px context bar',
+  ck('TokenUsageCard supports 24h/7d toggle, brick-free hairline stat strip, optional cost & 3px context bar',
     cardSrc.includes('`${testID}-window-switch`')
     && cardSrc.includes('`${testID}-context`')
-    && cardSrc.includes('height: 4')
+    && cardSrc.includes('height: 3')
     && cardSrc.includes('formatCostUsd')
-    && cardSrc.includes('export function TokenUsageBadge'));
+    && cardSrc.includes('export function TokenUsageBadge')
+    && !cardSrc.includes('token.usage.cacheNote')
+    && !cardSrc.includes('panelDivider')
+    && !cardSrc.includes('panelSwitchRow')
+    && !cardSrc.includes('metricCell')
+    && cardSrc.includes('statDivider')
+    && cardSrc.includes('overviewRow'));
 
   const tokenPanelStyle = cardSrc.match(/panelGroup:\s*\{[\s\S]*?\}/)?.[0] ?? '';
   ck('TokenUsageCard panel variant matches #6048 WeChat full-bleed single collapsible row spec',

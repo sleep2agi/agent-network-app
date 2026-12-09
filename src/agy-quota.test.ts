@@ -451,6 +451,13 @@ const sampleOk: AgyQuotaSnapshot = {
     i18nSrc.includes("'agy.quota.resetsAt': ['{time} 重置', 'Resets {time}']")
     && !formatAgyQuotaBadge(sampleOk, { lang: 'zh', nowMs: NOW_MS })!.tooltip.includes('后重置')
     && formatAgyQuotaBadge(sampleOk, { lang: 'zh', nowMs: NOW_MS })!.tooltip.includes(' 重置'));
+
+  // 11. #6052 Minimalist brick-free panel expansion aligned with TokenUsageCard
+  ck('#6052 AgyQuotaCard panel expanded state removes hard full-width divider and grey bricks (uses flat white columns + hairline divider + 4px thin bar)',
+    !cardSrc.includes('panelDivider')
+    && cardSrc.includes('renderOkDetailContent(true)')
+    && cardSrc.includes('metricCellFlat')
+    && cardSrc.includes('metricColDivider'));
 }
 
 console.log(`${passed}/${total} passed`);
