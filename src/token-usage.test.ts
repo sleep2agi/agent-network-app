@@ -1,0 +1,258 @@
+// #6045 (parent #5338, PR1) — Token usage model, cache isolation, Agy exclusivity,
+// opencode_usage parsing & UI component wiring unit tests.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { AgyQuotaSnapshot } from './agy-quota-model';
+import {
+  buildTokenUsageIndex,
+  extractOpencodeUsage,
+  formatCostUsd,
+  formatOpencodeContext,
+  formatTokenCount,
+  formatTokenUsageBadge,
+  hasActiveAgyQuota,
+  hasRenderableTokenUsage,
+  normalizeTokenWindow,
+  parseOpencodeUsage,
+  resolveNodeTokenUsage,
+} from './token-usage-model';
+import { setLanguagePreference, t } from './i18n';
+import './i18n-chat';
+
+let passed = 0;
+let total = 0;
+const ck = (name: string, cond: boolean, detail?: unknown) => {
+  total++;
+  if (cond) {
+    passed++;
+    console.log(`PASS: ${name}`);
+  } else {
+    console.error(`FAIL: ${name}`, detail ?? '');
+  }
+};
+
+const sampleAgyQuota: AgyQuotaSnapshot = {
+  status: 'ok',
+  observed_at: '2026-12-09T10:00:00.000Z',
+  active_group: 'Gemini Models',
+  weekly_remaining_pct: 62,
+  weekly_reset_at: '2026-12-13T05:58:00.000Z',
+  five_hour_remaining_pct: 96,
+  five_hour_reset_at: '2026-12-09T14:58:00.000Z',
+  groups: [
+    {
+      name: 'Gemini Models',
+      buckets: [
+        { id: 'w', window: 'weekly', remaining_pct: 62, remaining_fraction: 0.62, reset_at: '2026-12-13T05:58:00.000Z' },
+        { id: 'h', window: '5h', remaining_pct: 96, remaining_fraction: 0.96, reset_at: '2026-12-09T14:58:00.000Z' },
+      ],
+    },
+  ],
+};
+
+// 1. K / M / B formatting & rounding boundaries
+{
+  ck('formatTokenCount formats sub-1K integers and sanitizes negatives/NaN',
+    formatTokenCount(0) === '0'
+    && formatTokenCount(-50) === '0'
+    && formatTokenCount(Number.NaN) === '0'
+    && formatTokenCount(850) === '850');
+
+  ck('formatTokenCount formats K, M, B scales cleanly with boundary rollover',
+    formatTokenCount(1_200) === '1.2K'
+    && formatTokenCount(64_000) === '64K'
+    && formatTokenCount(128_400) === '128K'
+    && formatTokenCount(999_600) === '1M'
+    && formatTokenCount(1_200_000) === '1.2M'
+    && formatTokenCount(7_300_000) === '7.3M'
+    && formatTokenCount(245_000_000) === '245M'
+    && formatTokenCount(1_500_000_000) === '1.5B');
+
+  ck('formatCostUsd hides zero/negative costs and formats positive USD',
+    formatCostUsd(0) === null
+    && formatCostUsd(-1) === null
+    && formatCostUsd(null) === null
+    && formatCostUsd(0.003) === '<$0.01'
+    && formatCostUsd(2.456) === '$2.46'
+    && formatCostUsd(128.4) === '$128');
+}
+
+// 2. Strict cache_read_tokens isolation (total_tokens === input + output ALWAYS)
+{
+  const win = normalizeTokenWindow({
+    input_tokens: 900_000,
+    output_tokens: 300_000,
+    // Even if an upstream payload inflated total_tokens with cache_read_tokens,
+    // normalizeTokenWindow recomputes total_tokens strictly from input + output.
+    total_tokens: 181_200_000,
+    cache_read_tokens: 180_000_000,
+    turns: 42,
+    cost_usd: 1.85,
+    models: 2,
+  });
+  ck('normalizeTokenWindow enforces total_tokens = input + output and isolates cache_read_tokens',
+    win !== null
+    && win.total_tokens === 1_200_000
+    && win.cache_read_tokens === 180_000_000
+    && win.input_tokens === 900_000
+    && win.output_tokens === 300_000
+    && win.cost_usd === 1.85);
+
+  ck('normalizeTokenWindow returns null for all-zero or malformed rows',
+    normalizeTokenWindow(null) === null
+    && normalizeTokenWindow({ input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, turns: 0, cost_usd: 0 }) === null);
+}
+
+// 3. Index building across dual-window responses & future combined windows.h24 / windows.d7
+{
+  const dualIndex = buildTokenUsageIndex(
+    {
+      ok: true,
+      nodes: [
+        { node_id: 'n_oc1', alias: 'opencode-dev', input_tokens: 800_000, output_tokens: 400_000, cache_read_tokens: 95_000_000, turns: 20, cost_usd: 0 },
+      ],
+    },
+    {
+      ok: true,
+      nodes: [
+        { node_id: 'n_oc1', alias: 'opencode-dev', input_tokens: 5_000_000, output_tokens: 2_300_000, cache_read_tokens: 610_000_000, turns: 120, cost_usd: 4.5 },
+        { node_id: 'n_oc2', alias: 'opencode-idle24', input_tokens: 3_100_000, output_tokens: 900_000, cache_read_tokens: 50_000_000, turns: 55, cost_usd: 0 },
+      ],
+    },
+  );
+
+  const oc1ById = resolveNodeTokenUsage({ node_id: 'n_oc1', alias: 'other' }, dualIndex);
+  const oc1ByAlias = resolveNodeTokenUsage({ node_id: null, alias: 'opencode-dev' }, dualIndex);
+  const oc2 = resolveNodeTokenUsage({ node_id: 'n_oc2', alias: 'opencode-idle24' }, dualIndex);
+
+  ck('buildTokenUsageIndex merges 24h and 7d windows and resolves by node_id or alias',
+    oc1ById !== null
+    && oc1ById === oc1ByAlias
+    && oc1ById.h24?.total_tokens === 1_200_000
+    && oc1ById.d7?.total_tokens === 7_300_000
+    && oc2?.h24 === null
+    && oc2?.d7?.total_tokens === 4_000_000);
+
+  const combinedIndex = buildTokenUsageIndex({
+    ok: true,
+    windows: {
+      h24: { nodes: [{ node_id: 'n_fut', alias: 'future-node', input_tokens: 150_000, output_tokens: 50_000, cache_read_tokens: 12_000_000 }] },
+      d7: { nodes: [{ node_id: 'n_fut', alias: 'future-node', input_tokens: 1_500_000, output_tokens: 500_000, cache_read_tokens: 88_000_000 }] },
+    },
+  });
+  const fut = resolveNodeTokenUsage({ node_id: 'n_fut' }, combinedIndex);
+  ck('buildTokenUsageIndex supports future Hub combined windows.h24 / windows.d7 format',
+    fut !== null && fut.h24?.total_tokens === 200_000 && fut.d7?.total_tokens === 2_000_000);
+
+  // 4. Badge formatting: wide vs compact, 24h=0 fallback, cache-only silence, Agy exclusivity
+  const wideBoth = formatTokenUsageBadge(oc1ById, { compact: false, lang: 'zh' });
+  const compactBoth = formatTokenUsageBadge(oc1ById, { compact: true, lang: 'zh' });
+  const wideOnly7d = formatTokenUsageBadge(oc2, { compact: false, lang: 'zh' });
+  const compactOnly24h = formatTokenUsageBadge(
+    { node_id: 'n_24', alias: 'only24', h24: oc1ById!.h24, d7: null },
+    { compact: true, lang: 'en' },
+  );
+  const agySuppressed = formatTokenUsageBadge(oc1ById, { compact: false, agyQuota: sampleAgyQuota });
+  const emptySuppressed = formatTokenUsageBadge(null);
+  const cacheOnlySuppressed = formatTokenUsageBadge({
+    node_id: 'n_cache_only',
+    alias: 'cache-only',
+    h24: normalizeTokenWindow({ input_tokens: 0, output_tokens: 0, cache_read_tokens: 5_000_000 }),
+    d7: null,
+  });
+
+  ck('formatTokenUsageBadge renders "24h 1.2M · 7d 7.3M" on wide and "7d 7.3M" on compact',
+    wideBoth?.text === '24h 1.2M · 7d 7.3M'
+    && wideBoth.tooltip.includes('缓存命中 610M')
+    && compactBoth?.text === '7d 7.3M');
+
+  ck('formatTokenUsageBadge shows only 7d when 24h is 0, and falls back to 24h when 7d is absent',
+    wideOnly7d?.text === '7d 4M'
+    && compactOnly24h?.text === '24h 1.2M');
+
+  ck('formatTokenUsageBadge silently suppresses when agy_quota is active, data is empty, or input+output is 0',
+    hasActiveAgyQuota(sampleAgyQuota) === true
+    && agySuppressed === null
+    && emptySuppressed === null
+    && cacheOnlySuppressed === null);
+}
+
+// 5. Optional opencode_usage snapshot & context progress bar parsing
+{
+  const parsed = parseOpencodeUsage({
+    observed_at: '2026-12-09T10:05:00Z',
+    context_tokens: 64_000,
+    context_limit: 200_000,
+    session_input: 120_000,
+    session_output: 18_000,
+    session_cache_read: 9_000_000,
+    cost_usd: 0.42,
+  });
+  const ctxZh = formatOpencodeContext(parsed, 'zh');
+  const ctxEn = formatOpencodeContext(parsed, 'en');
+  const ctxWarn = formatOpencodeContext({ ...parsed!, context_tokens: 140_000 }, 'zh');
+  const ctxCrit = formatOpencodeContext({ ...parsed!, context_tokens: 180_000 }, 'zh');
+
+  ck('parseOpencodeUsage & formatOpencodeContext compute 32% healthy, warning & critical context bars',
+    parsed !== null
+    && ctxZh?.label === '上下文 64K / 200K · 32%' && ctxZh.pct === 32 && ctxZh.tone === 'healthy'
+    && ctxEn?.label === 'Context 64K / 200K · 32%'
+    && ctxWarn?.tone === 'warning'
+    && ctxCrit?.tone === 'critical');
+
+  ck('extractOpencodeUsage reads config_snapshot fallback and hides cleanly when absent or limit=0',
+    extractOpencodeUsage({ config_snapshot: { opencode_usage: { context_tokens: 10_000, context_limit: 100_000 } } })?.context_tokens === 10_000
+    && formatOpencodeContext(parseOpencodeUsage({ context_tokens: 10_000, context_limit: 0 })) === null
+    && parseOpencodeUsage(null) === null
+    && parseOpencodeUsage({}) === null);
+
+  ck('hasRenderableTokenUsage respects Agy exclusivity and allows context-only OpenCode cards',
+    hasRenderableTokenUsage(null, parsed, null) === true
+    && hasRenderableTokenUsage(null, parsed, sampleAgyQuota) === false
+    && hasRenderableTokenUsage(null, null, null) === false);
+}
+
+// 6. Bilingual i18n & screen/component wiring guards
+{
+  setLanguagePreference('zh');
+  const zhTitle = t('token.usage.title');
+  const zhCache = t('token.usage.cacheRead');
+  setLanguagePreference('en');
+  const enTitle = t('token.usage.title');
+  const enCache = t('token.usage.cacheRead');
+  setLanguagePreference('zh');
+  ck('bilingual i18n keys exist for TokenUsageCard',
+    zhTitle === 'Token 用量' && zhCache === '缓存命中'
+    && enTitle === 'Token usage' && enCache === 'Cache read');
+
+  const root = join(import.meta.dir, '..');
+  const cardSrc = readFileSync(join(root, 'src/TokenUsageCard.tsx'), 'utf8');
+  const storeSrc = readFileSync(join(root, 'src/token-usage-store.ts'), 'utf8');
+  const agentsSrc = readFileSync(join(root, 'src/AgentsScreen.tsx'), 'utf8');
+  const chatSrc = readFileSync(join(root, 'src/ChatScreen.tsx'), 'utf8');
+  const infoSrc = readFileSync(join(root, 'src/ChatInfoPanel.tsx'), 'utf8');
+  const nodeSrc = readFileSync(join(root, 'src/NodeDetailScreen.tsx'), 'utf8');
+
+  ck('TokenUsageCard supports 24h/7d toggle, isolated cache cell, optional cost & 4px context bar',
+    cardSrc.includes('`${testID}-window-switch`')
+    && cardSrc.includes('`${testID}-context`')
+    && cardSrc.includes('height: 4')
+    && cardSrc.includes('formatCostUsd')
+    && cardSrc.includes('export function TokenUsageBadge'));
+
+  ck('token-usage-store queries /api/token-usage for 24h & 168h with silent error handling',
+    storeSrc.includes('/api/token-usage')
+    && storeSrc.includes('fetchWindowJson(cfg, 24)')
+    && storeSrc.includes('fetchWindowJson(cfg, 168)'));
+
+  ck('AgentsScreen, ChatScreen, ChatInfoPanel & NodeDetailScreen wire TokenUsageBadge and TokenUsageCard alongside AgyQuota',
+    agentsSrc.includes('testID={`agent-token-usage-${item.alias}`}')
+    && chatSrc.includes('testID="chat-header-token-usage"')
+    && infoSrc.includes('testID="chat-info-token-usage"')
+    && nodeSrc.includes('testID="node-header-token-usage"')
+    && nodeSrc.includes('testID="node-overview-token-usage"')
+    && nodeSrc.includes('testID="node-model-token-usage"'));
+}
+
+console.log(`${passed}/${total} passed`);
+process.exit(passed === total ? 0 : 1);

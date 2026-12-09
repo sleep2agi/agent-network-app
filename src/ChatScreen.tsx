@@ -154,6 +154,9 @@ import { useGlassChrome } from './glass-chrome';
 import ChatInfoPanel from './ChatInfoPanel';
 import AgyLoginCard from './AgyLoginCard';
 import { AgyQuotaBadge } from './AgyQuotaCard';
+import { TokenUsageBadge } from './TokenUsageCard';
+import { useTokenUsageIndex } from './token-usage-store';
+import { extractOpencodeUsage, resolveNodeTokenUsage, type OpencodeUsageSnapshot } from './token-usage-model';
 import { extractAgyQuota, pickFresherAgyQuota, type AgyQuotaSnapshot } from './agy-quota-model';
 import MessageSenderInfo from './MessageSenderInfo';
 import { messageAvatarAuthor } from './message-avatar-target';
@@ -883,7 +886,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const [deptInfo, setDeptInfo] = useState<{ label: string; nodeId: string | null; departmentId: string | null; org: OrgLike; editable: boolean; permissionsAllowed: boolean } | null>(null);
   const [deptPickerOpen, setDeptPickerOpen] = useState(false);
   const [agyLoginOpen, setAgyLoginOpen] = useState(false);
-  const [agyNodeInfo, setAgyNodeInfo] = useState<{ alias: string; capable: boolean; state: AgyLoginDisplayState; nodeId: string | null; quota: AgyQuotaSnapshot | null }>({ alias: '', capable: false, state: 'unknown', nodeId: null, quota: null });
+  const [agyNodeInfo, setAgyNodeInfo] = useState<{ alias: string; capable: boolean; state: AgyLoginDisplayState; nodeId: string | null; quota: AgyQuotaSnapshot | null; opencodeUsage?: OpencodeUsageSnapshot | null }>({ alias: '', capable: false, state: 'unknown', nodeId: null, quota: null, opencodeUsage: null });
+  const tokenUsageIndex = useTokenUsageIndex(cfg);
   const [forkOpenScope, setForkOpenScope] = useState<object | null>(null);
   // 右侧边栏(ChatToolRail)停靠:root 的 paddingRight 让出它的宽度,气泡区随之变窄。
   // root 的 onLayout 量到的是含 padding 的外宽,paneWidth 要扣掉侧栏才是聊天区真实宽度。
@@ -3577,6 +3581,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             state: normalizeAgyLoginState(matched?.agy_login_state ?? matched?.config_snapshot?.agy_login_state),
             nodeId: matched?.node_id ?? null,
             quota: extractAgyQuota(matched),
+            opencodeUsage: extractOpencodeUsage(matched),
           });
         })
         .catch(() => { /* keep previous on transient network error */ });
@@ -3667,6 +3672,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         state: normalizeAgyLoginState(node?.agy_login_state ?? node?.config_snapshot?.agy_login_state),
         nodeId: node?.node_id ?? null,
         quota: extractAgyQuota(node),
+        opencodeUsage: extractOpencodeUsage(node),
       });
     })();
     return () => { live = false; };
@@ -3871,6 +3877,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     agyNodeMatchesAlias ? agyNodeInfo.quota : null,
     extractAgyQuota(controlSession),
   );
+  const chatTokenUsage = resolveNodeTokenUsage(
+    { node_id: controlSession?.node_id ?? (agyNodeMatchesAlias ? agyNodeInfo.nodeId : null), alias },
+    tokenUsageIndex,
+  );
+  const chatOpencodeUsage = extractOpencodeUsage(controlSession)
+    ?? (agyNodeMatchesAlias ? agyNodeInfo.opencodeUsage ?? null : null);
 
   const infoGroups = chatInfoGroups({
     alias,
@@ -4035,6 +4047,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                     </Text>
                   ) : null}
                   <AgyQuotaBadge quota={agyQuota} compact={!desktop} size="sm" testID="chat-header-agy-quota" />
+                  <TokenUsageBadge usage={chatTokenUsage} agyQuota={agyQuota} compact={!desktop} size="sm" testID="chat-header-token-usage" />
                   {/* admin 2026-11-21「没看到在这个节点里面怎么去切换部门」：头像+名字本来就能点
                       （打开同一个「聊天信息」面板），但之前完全没有可点的视觉信号，和普通静态文字
                       没区别——加一个小箭头，别让人靠「下意识点一下试试」才发现。 */}
@@ -5112,6 +5125,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         paneWidth={paneWidth}
         headerHeight={headerHeight}
         agyQuota={agyQuota}
+        tokenUsage={chatTokenUsage}
+        opencodeUsage={chatOpencodeUsage}
         onOpenAgyLogin={agyCapable ? () => { setInfoOpen(false); setAgyLoginOpen(true); } : undefined}
         onClose={() => setInfoOpen(false)}
         onRow={onInfoRow}

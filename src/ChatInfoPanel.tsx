@@ -19,7 +19,9 @@ import { colors, spacing } from './theme';
 import { ds } from './ui-scale';
 import { chatInfoDrawerWidth, type ChatInfoPresentation, type ChatInfoRow, type ChatInfoRowKey } from './chat-info-model';
 import AgyQuotaCard from './AgyQuotaCard';
+import TokenUsageCard from './TokenUsageCard';
 import type { AgyQuotaSnapshot } from './api';
+import type { NodeTokenUsageSummary, OpencodeUsageSnapshot } from './token-usage-model';
 import { elevated } from './elevation';
 
 /** 行高下限:手指目标 48 dp,界面密度调大时跟着变高。 */
@@ -38,6 +40,8 @@ export default function ChatInfoPanel({
   onClose,
   onRow,
   agyQuota,
+  tokenUsage,
+  opencodeUsage,
   onOpenAgyLogin,
   identity,
 }: {
@@ -53,6 +57,9 @@ export default function ChatInfoPanel({
   onRow: (row: ChatInfoRow) => void;
   /** #6022 — optional Antigravity quota snapshot shown adjacent to the top node/agyLogin group. */
   agyQuota?: AgyQuotaSnapshot | null;
+  /** #6045 — optional Hub token usage & OpenCode V2 context snapshot (hidden when agyQuota is active). */
+  tokenUsage?: NodeTokenUsageSummary | null;
+  opencodeUsage?: OpencodeUsageSnapshot | null;
   onOpenAgyLogin?: () => void;
   /** Sender profile mode: omit conversation actions entirely. Labels are localized by the caller. */
   identity?: {
@@ -165,21 +172,39 @@ export default function ChatInfoPanel({
             ))}
           </View>
           {gi === 0 ? (
-            <AgyQuotaCard
-              quota={agyQuota}
-              variant="panel"
-              onOpenLogin={onOpenAgyLogin}
-              testID="chat-info-agy-quota"
-            />
+            <>
+              <AgyQuotaCard
+                quota={agyQuota}
+                variant="panel"
+                onOpenLogin={onOpenAgyLogin}
+                testID="chat-info-agy-quota"
+              />
+              <TokenUsageCard
+                usage={tokenUsage}
+                opencodeUsage={opencodeUsage}
+                agyQuota={agyQuota}
+                variant="panel"
+                testID="chat-info-token-usage"
+              />
+            </>
           ) : null}
         </Fragment>
       )) : (
-        <AgyQuotaCard
-          quota={agyQuota}
-          variant="panel"
-          onOpenLogin={onOpenAgyLogin}
-          testID="chat-info-agy-quota"
-        />
+        <>
+          <AgyQuotaCard
+            quota={agyQuota}
+            variant="panel"
+            onOpenLogin={onOpenAgyLogin}
+            testID="chat-info-agy-quota"
+          />
+          <TokenUsageCard
+            usage={tokenUsage}
+            opencodeUsage={opencodeUsage}
+            agyQuota={agyQuota}
+            variant="panel"
+            testID="chat-info-token-usage"
+          />
+        </>
       )}
     </ScrollView>
   );
