@@ -13,6 +13,7 @@ import {
   mergeMultiNetworkTokenUsageIndexes,
   type TokenUsageIndex,
 } from './token-usage-model';
+import { parseNodeTokenUsageSeries, type NodeTokenUsageSeries } from './token-usage-viz-model';
 
 const CACHE_TTL_MS = 60_000;
 const POLL_INTERVAL_MS = 120_000;
@@ -163,4 +164,122 @@ export function useTokenUsageIndex(
     const indexes = targets.map(nid => getEntry(scopeKeyFor(cfg, nid)).index);
     return mergeMultiNetworkTokenUsageIndexes(indexes);
   }, [validCfg, cfg?.serverUrl, cfg?.token, netSig, tick]);
+}
+
+// ── #6054 On-demand per-node series cache (`include_series=1`) ──────────────────
+
+interface SeriesCacheEntry {
+  series: NodeTokenUsageSeries | null;
+  fetchedAt: number;
+  inFlight: Promise<NodeTokenUsageSeries | null> | null;
+  listeners: Set<() => void>;
+}
+
+const seriesCache = new Map<string, SeriesCacheEntry>();
+
+function seriesKeyFor(cfg: HubConfig, networkId: string, nodeId: string): string {
+  const base = cfg.serverUrl.replace(/\/+$/, '');
+  const tail = cfg.token.slice(-12);
+  return `${base}|${tail}|${networkId}|${nodeId}`;
+}
+
+function getSeriesEntry(key: string): SeriesCacheEntry {
+  let entry = seriesCache.get(key);
+  if (!entry) {
+    entry = { series: null, fetchedAt: 0, inFlight: null, listeners: new Set() };
+    seriesCache.set(key, entry);
+  }
+  return entry;
+}
+
+/**
+ * On-demand per-node `/api/token-usage?...&include_windows=1&include_series=1` fetcher (#6054).
+ * Silently degrades on legacy Hubs (returns `hourly_24h: null, daily_30d: null`) and network errors.
+ */
+export async function fetchNodeTokenUsageSeries(
+  cfg: HubConfig,
+  nodeId: string,
+  networkIdOverride?: string | null,
+  alias?: string | null,
+  force = false,
+): Promise<NodeTokenUsageSeries | null> {
+  const nid = nodeId.trim();
+  if (!nid) return null;
+  const networkId = (networkIdOverride ?? cfg.networkId ?? '').trim();
+  const key = seriesKeyFor(cfg, networkId, nid);
+  const entry = getSeriesEntry(key);
+  if (!force && entry.fetchedAt > 0 && Date.now() - entry.fetchedAt < CACHE_TTL_MS) {
+    return entry.series;
+  }
+  if (entry.inFlight) return entry.inFlight;
+
+  entry.inFlight = (async () => {
+    const base = cfg.serverUrl.replace(/\/+$/, '');
+    const qs = new URLSearchParams({ since_hours: '24' });
+    if (networkId) qs.set('network_id', networkId);
+    qs.set('node_id', nid);
+    qs.set('include_windows', '1');
+    qs.set('include_series', '1');
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+    try {
+      const res = await appFetch(`${base}/api/token-usage?${qs.toString()}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${cfg.token}` },
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return entry.series;
+      const json = await res.json();
+      const parsed = parseNodeTokenUsageSeries(json, {
+        nodeId: nid,
+        alias: alias ?? null,
+        networkId: networkId || null,
+        fetchedAt: Date.now(),
+      });
+      entry.fetchedAt = Date.now();
+      if (parsed) {
+        entry.series = parsed;
+        for (const cb of entry.listeners) cb();
+      }
+      return entry.series;
+    } catch {
+      return entry.series;
+    } finally {
+      clearTimeout(timer);
+      entry.inFlight = null;
+    }
+  })();
+
+  return entry.inFlight;
+}
+
+export function useNodeTokenUsageSeries(
+  cfg: HubConfig | null | undefined,
+  nodeId: string | null | undefined,
+  networkIdOverride?: string | null,
+  enabled = false,
+  alias?: string | null,
+): NodeTokenUsageSeries | null {
+  const nid = (nodeId ?? '').trim();
+  const net = (networkIdOverride ?? cfg?.networkId ?? '').trim();
+  const active = !!(enabled && cfg && cfg.serverUrl && cfg.token && nid);
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    if (!active || !cfg) return;
+    const key = seriesKeyFor(cfg, net, nid);
+    const entry = getSeriesEntry(key);
+    const notify = () => setTick(v => v + 1);
+    entry.listeners.add(notify);
+    void fetchNodeTokenUsageSeries(cfg, nid, net, alias, false);
+    return () => {
+      entry.listeners.delete(notify);
+    };
+  }, [active, cfg?.serverUrl, cfg?.token, net, nid, alias]);
+
+  return useMemo(() => {
+    void tick;
+    if (!active || !cfg) return null;
+    return getSeriesEntry(seriesKeyFor(cfg, net, nid)).series;
+  }, [active, cfg?.serverUrl, cfg?.token, net, nid, tick]);
 }

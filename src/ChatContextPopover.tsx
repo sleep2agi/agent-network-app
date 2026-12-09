@@ -1,0 +1,312 @@
+// #6054 — Chat header context ring button & lightweight Apple/WeChat popover:
+//   - ChatContextRingButton: minimalist 24-28px SVG ring placed left of `⋯` in ChatScreen header
+//   - ChatContextPopover: top turn-context ring (with honest dashed fallback "—"),
+//     on-demand 24h smooth curve & 30d GitHub heatmap, and clean brick-free bottom stats strip
+import { useEffect, useState } from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Text } from './ui-text';
+import { Ionicons } from './icons';
+import { colors, onThemeChange, radius, spacing, type as typeScale, weight } from './theme';
+import { elevated } from './elevation';
+import { ds } from './ui-scale';
+import { useModalSafePadding } from './safe-area-runtime';
+import { useTranslation } from './i18n-react';
+import './i18n-chat';
+import type { AgyQuotaSnapshot, HubConfig } from './api';
+import { formatTokenCount, type NodeTokenUsageSummary, type OpencodeUsageSnapshot } from './token-usage-model';
+import { useNodeTokenUsageSeries } from './token-usage-store';
+import { computeContextRingState, shouldShowContextRing } from './token-usage-viz-model';
+import { ContextRingSvg, TokenUsageVizPanel } from './TokenUsageCharts';
+
+export function ChatContextRingButton({
+  opencodeUsage,
+  tokenUsage,
+  agyQuota,
+  runtime,
+  onPress,
+  testID = 'chat-header-context-ring',
+}: {
+  opencodeUsage?: OpencodeUsageSnapshot | null;
+  tokenUsage?: NodeTokenUsageSummary | null;
+  agyQuota?: AgyQuotaSnapshot | null;
+  runtime?: string | null;
+  onPress: () => void;
+  testID?: string;
+}) {
+  const { t } = useTranslation();
+  const [, setTick] = useState(0);
+  useEffect(() => onThemeChange(() => setTick(v => v + 1)), []);
+
+  if (!shouldShowContextRing({ opencodeUsage, tokenUsage, agyQuota, runtime })) return null;
+  const ring = computeContextRingState(opencodeUsage);
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={ring.hasData ? `${t('token.context.button')} · ${ring.compactText}` : t('token.context.button')}
+      onPress={onPress}
+      hitSlop={8}
+      testID={testID}
+      style={({ pressed, hovered }: any) => [
+        styles.ringBtn,
+        { backgroundColor: pressed ? colors.rowActive : hovered ? colors.rowHover : 'transparent' },
+      ]}
+    >
+      <ContextRingSvg state={ring} size={22} strokeWidth={2.2} testID={`${testID}-svg`} />
+    </Pressable>
+  );
+}
+
+export default function ChatContextPopover({
+  visible,
+  cfg,
+  nodeId,
+  networkId,
+  alias,
+  opencodeUsage,
+  tokenUsage,
+  headerHeight = 56,
+  desktop = false,
+  onClose,
+  testID = 'chat-context-popover',
+}: {
+  visible: boolean;
+  cfg: HubConfig;
+  nodeId: string | null;
+  networkId: string | null;
+  alias: string;
+  opencodeUsage?: OpencodeUsageSnapshot | null;
+  tokenUsage?: NodeTokenUsageSummary | null;
+  headerHeight?: number;
+  desktop?: boolean;
+  onClose: () => void;
+  testID?: string;
+}) {
+  const { t } = useTranslation();
+  const safe = useModalSafePadding('fullScreen');
+  const [, setTick] = useState(0);
+  useEffect(() => onThemeChange(() => setTick(v => v + 1)), []);
+
+  const series = useNodeTokenUsageSeries(cfg, nodeId, networkId, visible, alias);
+  const ring = computeContextRingState(opencodeUsage);
+  const win = series?.h24 ?? tokenUsage?.h24 ?? series?.d7 ?? tokenUsage?.d7 ?? null;
+
+  const stats = win
+    ? [
+        { key: 'total', label: t('token.viz.total'), value: formatTokenCount(win.total_tokens), secondary: false },
+        { key: 'input', label: t('token.viz.input'), value: formatTokenCount(win.input_tokens), secondary: false },
+        { key: 'output', label: t('token.viz.output'), value: formatTokenCount(win.output_tokens), secondary: false },
+        { key: 'cache', label: t('token.viz.cache'), value: formatTokenCount(win.cache_read_tokens), secondary: true },
+      ]
+    : [];
+
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View
+        style={[
+          styles.backdrop,
+          {
+            paddingTop: safe.paddingTop + Math.max(44, headerHeight) + 6,
+            paddingBottom: safe.paddingBottom + spacing.lg,
+            paddingLeft: safe.paddingLeft + spacing.md,
+            paddingRight: safe.paddingRight + spacing.md,
+            alignItems: desktop ? 'flex-end' : 'center',
+          },
+        ]}
+      >
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel={t('token.context.close')}
+          testID={`${testID}-scrim`}
+        />
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+          testID={testID}
+        >
+          <View style={styles.cardHeader}>
+            <Text style={[styles.cardTitle, { color: colors.text }]} numberOfLines={1}>
+              {t('token.context.popoverTitle')}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t('token.context.close')}
+              onPress={onClose}
+              hitSlop={8}
+              testID={`${testID}-close`}
+              style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.6 }]}
+            >
+              <Ionicons name="close" size={16} color={colors.textMuted} />
+            </Pressable>
+          </View>
+
+          <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+            {/* Top block: Turn context ring */}
+            <View style={styles.contextSection} testID={`${testID}-context`}>
+              <ContextRingSvg state={ring} size={52} strokeWidth={4.5} showCenterText testID={`${testID}-ring`} />
+              <View style={styles.contextCopy}>
+                <Text style={[styles.sectionLabel, { color: colors.textSecondary }]} numberOfLines={1}>
+                  {t('token.context.title')}
+                </Text>
+                {ring.hasData ? (
+                  <Text style={[styles.contextMetric, { color: colors.text }]} numberOfLines={1} testID={`${testID}-context-value`}>
+                    {ring.compactText}
+                  </Text>
+                ) : (
+                  <Text style={[styles.contextUnreported, { color: colors.textMuted }]} testID={`${testID}-context-unreported`}>
+                    {t('token.context.unreported')}
+                  </Text>
+                )}
+              </View>
+            </View>
+
+            {/* Middle block: On-demand 24h smooth curve & 30d GitHub heatmap (auto-hidden on legacy Hub) */}
+            <TokenUsageVizPanel series={series} testID={`${testID}-viz`} />
+
+            {/* Bottom block: Brick-free hairline stats strip */}
+            {stats.length > 0 ? (
+              <View style={[styles.statsWrap, { borderTopColor: colors.border }]} testID={`${testID}-stats`}>
+                {stats.map((item, idx) => (
+                  <View key={item.key} style={styles.statSlot}>
+                    {idx > 0 ? <View style={[styles.statDivider, { backgroundColor: colors.border }]} /> : null}
+                    <View style={[styles.statCol, idx > 0 && styles.statColIndented]}>
+                      <Text style={[styles.statLabel, { color: colors.textMuted }]} numberOfLines={1}>
+                        {item.label}
+                      </Text>
+                      <Text
+                        style={[styles.statValue, { color: item.secondary ? colors.textSecondary : colors.text }]}
+                        numberOfLines={1}
+                      >
+                        {item.value}
+                      </Text>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const makeStyles = () => StyleSheet.create({
+  ringBtn: {
+    width: ds(32),
+    height: ds(32),
+    borderRadius: radius.item,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  backdrop: {
+    flex: 1,
+    justifyContent: 'flex-start',
+  },
+  card: {
+    width: '100%',
+    maxWidth: 340,
+    maxHeight: '82%',
+    borderRadius: radius.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+    ...elevated('floating'),
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.md + 2,
+    paddingTop: spacing.sm + 4,
+    paddingBottom: spacing.xs + 2,
+  },
+  cardTitle: {
+    fontSize: typeScale.body,
+    fontWeight: weight.strong,
+    flexShrink: 1,
+  },
+  closeBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scroll: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  scrollContent: {
+    paddingHorizontal: spacing.md + 2,
+    paddingTop: spacing.xs,
+    paddingBottom: spacing.md,
+    gap: spacing.md,
+  },
+  contextSection: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  contextCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  sectionLabel: {
+    fontSize: 12,
+    fontWeight: weight.medium,
+  },
+  contextMetric: {
+    fontSize: 15,
+    fontWeight: weight.strong,
+    fontVariant: ['tabular-nums'],
+  },
+  contextUnreported: {
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  statsWrap: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: spacing.sm + 2,
+  },
+  statSlot: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'stretch',
+  },
+  statDivider: {
+    width: StyleSheet.hairlineWidth,
+    marginVertical: 2,
+    opacity: 0.75,
+  },
+  statCol: {
+    flex: 1,
+    minWidth: 0,
+    paddingRight: 6,
+    gap: 2,
+  },
+  statColIndented: {
+    paddingLeft: 8,
+  },
+  statLabel: {
+    fontSize: 10.5,
+    lineHeight: 14,
+  },
+  statValue: {
+    fontSize: 13.5,
+    lineHeight: 17,
+    fontWeight: weight.strong,
+    fontVariant: ['tabular-nums'],
+  },
+});
+
+let styles = makeStyles();
+onThemeChange(() => { styles = makeStyles(); });
