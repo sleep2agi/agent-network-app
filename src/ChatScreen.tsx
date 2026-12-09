@@ -193,6 +193,8 @@ import {
 import { fetchAuthMe } from './user-admin-api';
 import { recallConversation, rememberConversation } from './swr-cache';
 import { chatSearchState, isHighlighted, isStaleSearch, matchCountLabel, searchItems, shouldLoadOlderForSearch, stepHit, type SearchHit } from './chat-search';
+import { extractChatSearchIndex, type ChatSearchSourceMessage, type ChatSearchTab } from './chat-search-media';
+import ChatSearchPanel from './ChatSearchPanel';
 import { retryUnreadPersistFromPoll } from './conversation-unread-persist';
 import { conversationOpened } from './conversation-flags';
 import { dispatchUnread, hubHasAgentUnread, markAgentRepliesSeen, markAgentServerUnreadCleared, recordChatLatestActivity, unackedIdsForAgent } from './unread-store';
@@ -931,6 +933,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // app#166 —— 微信式「聊天记录搜索」:范围永远是当前会话;结果只认开始搜索时的会话 key。
   const SEARCH_MAX_OLDER_PAGES = 5;
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchTab, setSearchTab] = useState<ChatSearchTab>('messages');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
   const [searchCurrent, setSearchCurrent] = useState(-1);
@@ -1687,7 +1690,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     createdAt: m.created_at,
   }));
   useEffect(() => {
-    if (!searchOpen) return;
+    if (!searchOpen || searchTab !== 'messages') return;
     const startedKey = conversationKeyFor;
     const hits = searchItems(searchable, searchQuery);
     setSearchHits(hits);
@@ -1712,17 +1715,19 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchOpen, searchQuery, messages, hasOlder, conversationKeyFor]);
+  }, [searchOpen, searchTab, searchQuery, messages, hasOlder, conversationKeyFor]);
 
-  const openSearch = () => {
+  const openSearch = (initialTab: ChatSearchTab = 'messages') => {
     savedOffsetRef.current = lastOffsetRef.current;
     searchPagesRef.current = 0;
     setSearchFailed(false);
+    setSearchTab(initialTab);
     setSearchOpen(true);
     setTimeout(() => searchInputRef.current?.focus(), 50);
   };
   const closeSearch = () => {
     setSearchOpen(false);
+    setSearchTab('messages');
     setSearchQuery(''); setSearchHits([]); setSearchCurrent(-1); setSearchLoading(false); setSearchFailed(false);
     // 关闭搜索回到同一会话、同一滚动位置。
     const saved = savedOffsetRef.current;
@@ -1731,6 +1736,36 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       savedOffsetRef.current = null;
     }
   };
+  const locateSearchMediaMessage = (key: string) => {
+    savedOffsetRef.current = null;
+    if (!desktop) setSearchOpen(false);
+    locateKey(key);
+  };
+  const searchMediaIndex = useMemo(() => {
+    if (!searchOpen) return { files: [], media: [], links: [], senders: [] };
+    void attachmentMetaVersion;
+    void ipcReplyAttachmentsVer;
+    const source: ChatSearchSourceMessage[] = messages.map(m => {
+      const sender = resolveSender(m, currentUsername);
+      const replyOutgoing = isOutgoingRow(m, alias) && !m._proactive;
+      return {
+        key: msgKey(m),
+        sentText: m.content,
+        replyText: m.result ?? m.reply,
+        metaJson: (m as any).meta_json,
+        sentAttachments: enrichAttachments(sentAttachmentViews(m, cfg.serverUrl)),
+        replyAttachments: enrichAttachments(replyAttachmentViews(m, cfg.serverUrl)),
+        sentSenderName: sender.isCurrentUser ? t('chat.me') : sender.alias,
+        sentIsCurrentUser: sender.isCurrentUser,
+        replySenderName: replyOutgoing ? outgoingReplyAuthor(m, alias) : alias,
+        createdAt: m.created_at,
+        replyCreatedAt: m.completed_at ?? m.created_at,
+        recalled: isRecalledTask(m),
+      };
+    });
+    return extractChatSearchIndex({ messages: source, serverUrl: cfg.serverUrl, peerAlias: alias });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchOpen, messages, cfg.serverUrl, alias, currentUsername, attachmentMetaVersion, ipcReplyAttachmentsVer, attachmentMetaScope]);
   const retrySearchOlder = () => {
     setSearchFailed(false);
     searchPagesRef.current = Math.max(0, searchPagesRef.current - 1);
@@ -2171,7 +2206,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }
   }, [alias, conversationReady, showJump]);
 
-  const localFileRefFor = (a: AttachmentView): LocalNodeFileRef | undefined => {
+  const localFileRefFor = (a: Pick<AttachmentView, 'localRelPath' | 'localNodeId' | 'localOnly'>): LocalNodeFileRef | undefined => {
     const env = localAttachmentEnvRef.current;
     if (!canUseLocalAttachmentForNode(a, env.nodeId, env.isLocal)) return undefined;
     return { cfg, nodeId: env.nodeId!, relPath: a.localRelPath! };
@@ -3843,6 +3878,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     pin: onTogglePin ? { value: pinned } : null,
     mute: onToggleMute ? { value: muted } : null,
     windowPin: desktop && windowPin.available ? { value: windowPin.pinned } : null,
+    searchFiles: true,
     btw: SHOW_BTW_ENTRY,
     fork: true,
     hasRulesTarget: sessionCaps.rules,
@@ -3858,6 +3894,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       case 'mute': onToggleMute?.(); return;
       case 'windowPin': windowPin.toggle(); return;
       case 'search': setInfoOpen(false); openSearch(); return;
+      case 'searchFiles': setInfoOpen(false); openSearch('files'); return;
       case 'btw': setInfoOpen(false); runPlusItem('btw'); return;
       case 'fork': setInfoOpen(false); setForkOpenScope(composerModelScope); return;
       case 'agyLogin':
@@ -4079,139 +4116,36 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       {backgroundTarget ? <NodeSessionControl key={JSON.stringify([cfg.serverUrl, cfg.token, backgroundTarget])} cfg={cfg} target={backgroundTarget} /> : null}
       <PromptPendingCard promptPending={promptPending} compact testID="chat-prompt-pending" />
       {searchOpen ? (
-
-        <View style={styles.searchPanel}>
-
-          <View style={styles.searchBar}>
-
-            <Ionicons name="search-outline" size={16} color={colors.textMuted} />
-
-            <TextInput
-
-              ref={searchInputRef}
-
-              value={searchQuery}
-
-              onChangeText={setSearchQuery}
-
-              placeholder={t('chat.search')}
-
-              placeholderTextColor={colors.textMuted}
-
-              style={styles.searchInput}
-
-              autoCapitalize="none"
-
-              autoCorrect={false}
-
-              returnKeyType="search"
-
-              onSubmitEditing={() => stepSearch('older')}
-
-              onKeyPress={(e: any) => {
-
-                const k = e?.nativeEvent?.key;
-
-                if (k === 'Escape') closeSearch();
-
-                else if (k === 'Enter' && e?.nativeEvent?.shiftKey) { e.preventDefault?.(); stepSearch('newer'); }
-
-              }}
-
-              accessibilityLabel={t('chat.searchInput')}
-
-            />
-
-            <Text style={styles.searchCount}>{searchHits.length ? matchCountLabel(searchCurrent, searchHits.length) : t('chat.noMatchesCount')}</Text>
-
-            <Pressable onPress={() => stepSearch('newer')} hitSlop={8} accessibilityLabel={t('chat.newer')} disabled={searchHits.length === 0} style={({ pressed }) => [styles.searchNav, pressed && { opacity: 0.6 }]}>
-
-              <Ionicons name="chevron-down-outline" size={18} color={searchHits.length ? colors.text : colors.textMuted} />
-
-            </Pressable>
-
-            <Pressable onPress={() => stepSearch('older')} hitSlop={8} accessibilityLabel={t('chat.older')} disabled={searchHits.length === 0} style={({ pressed }) => [styles.searchNav, pressed && { opacity: 0.6 }]}>
-
-              <Ionicons name="chevron-up-outline" size={18} color={searchHits.length ? colors.text : colors.textMuted} />
-
-            </Pressable>
-
-            <Pressable onPress={closeSearch} hitSlop={8} accessibilityLabel={t('chat.closeSearch')} style={({ pressed }) => [styles.searchNav, pressed && { opacity: 0.6 }]}>
-
-              <Text style={styles.searchClose}>{t('chat.cancel')}</Text>
-
-            </Pressable>
-
-          </View>
-
-          {searchState === 'idle' ? (
-
-            <Text style={styles.searchHint}>{t('chat.searchHint', { alias })}</Text>
-
-          ) : searchState === 'failed' ? (
-
-            <View style={styles.searchStateRow}>
-
-              <Text style={styles.searchHint}>{t('chat.historyFailed')}</Text>
-
-              <Pressable onPress={retrySearchOlder} hitSlop={8}><Text style={styles.searchAction}>{t('chat.retry')}</Text></Pressable>
-
-            </View>
-
-          ) : searchState === 'loading' ? (
-
-            <View style={styles.searchStateRow}>
-
-              <ActivityIndicator color={colors.textMuted} />
-
-              <Text style={styles.searchHint}>{t('chat.searchOlder')}</Text>
-
-            </View>
-
-          ) : searchState === 'empty' ? (
-
-            <Text style={styles.searchHint}>{hasOlder && searchPagesRef.current >= SEARCH_MAX_OLDER_PAGES ? t('chat.searchLimit', { count: limitRef.current, gesture: pointer ? t('chat.scrollUp') : t('chat.swipeUp') }) : t('chat.notFound')}</Text>
-
-          ) : (
-
-            <FlatList
-
-              data={searchHits}
-
-              keyExtractor={h => h.key}
-
-              style={styles.searchResults}
-
-              keyboardShouldPersistTaps="handled"
-
-              renderItem={({ item: h, index: i }) => (
-
-                <Pressable onPress={() => locateHit(i)} style={({ pressed }) => [styles.resultRow, i === searchCurrent && styles.resultRowCurrent, pressed && { opacity: 0.7 }]}>
-
-                  <View style={{ flex: 1 }}>
-
-                    <ChatMetaLine name={h.sender ?? '—'} time={h.createdAt ? formatChatHeader(h.createdAt) : ''} textStyle={styles.resultMeta} style={styles.resultMetaRow} />
-
-                    <Text style={styles.resultSnippet} numberOfLines={2}>{h.snippet}</Text>
-
-                  </View>
-
-                  <Pressable onPress={() => locateHit(i)} hitSlop={8} accessibilityLabel={t('chat.locateChat')}>
-
-                    <Text style={styles.searchAction}>{t('chat.locate')}</Text>
-
-                  </Pressable>
-
-                </Pressable>
-
-              )}
-
-            />
-
+        <ChatSearchPanel
+          cfg={cfg}
+          alias={alias}
+          desktop={desktop}
+          pointer={pointer}
+          activeTab={searchTab}
+          onChangeTab={setSearchTab}
+          query={searchQuery}
+          onChangeQuery={setSearchQuery}
+          inputRef={searchInputRef}
+          onClose={closeSearch}
+          searchState={searchState}
+          searchHits={searchHits}
+          searchCurrent={searchCurrent}
+          onStepSearch={stepSearch}
+          onLocateHit={locateHit}
+          onRetrySearchOlder={retrySearchOlder}
+          hasOlder={hasOlder}
+          loadingOlder={loadingOlder}
+          onLoadOlder={() => { void loadOlder(); }}
+          reachedSearchLimit={hasOlder && searchPagesRef.current >= SEARCH_MAX_OLDER_PAGES}
+          loadedCount={limitRef.current}
+          mediaIndex={searchMediaIndex}
+          resolveLocalFile={localFileRefFor}
+          onLocateMessage={locateSearchMediaMessage}
+          onOpenImageViewer={openViewer}
+          renderSearchHitMeta={h => (
+            <ChatMetaLine name={h.sender ?? '—'} time={h.createdAt ? formatChatHeader(h.createdAt) : ''} textStyle={styles.resultMeta} style={styles.resultMetaRow} />
           )}
-
-        </View>
-
+        />
       ) : null}
 
 

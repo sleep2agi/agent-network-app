@@ -32,6 +32,7 @@ export type ChatInfoRowKey =
   | 'department'
   | 'agyLogin'
   | 'search'
+  | 'searchFiles'
   | 'btw'
   | 'fork'
   | 'pin'
@@ -62,6 +63,8 @@ export interface ChatInfoInput {
   mute?: { value: boolean } | null;
   /** 桌面(Tauri)窗口置顶 —— 以前是窗口右上角悬浮的 📌(DesktopWindowPin)。 */
   windowPin?: { value: boolean } | null;
+  /** #6038 — direct entry into the in-chat search panel on the 「文件」 tab. */
+  searchFiles?: boolean;
   /** BTW 旁路入口(chat-entry-flags.ts SHOW_BTW_ENTRY,当前隐藏)。 */
   btw?: boolean;
   fork?: boolean;
@@ -99,6 +102,7 @@ export function chatInfoGroups(input: ChatInfoInput): ChatInfoRow[][] {
   }
 
   const tools: ChatInfoRow[] = [{ key: 'search', kind: 'link', label: '查找聊天内容' }];
+  if (input.searchFiles) tools.push({ key: 'searchFiles', kind: 'link', label: '查找聊天文件' });
   if (input.btw) tools.push({ key: 'btw', kind: 'link', label: 'BTW 旁路提问' });
   if (input.fork) tools.push({ key: 'fork', kind: 'link', label: 'Fork 当前节点' });
   groups.push(tools);

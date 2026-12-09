@@ -115,6 +115,24 @@ export const prepareNativeShareUri = (
     { serverUrl, token, fileId, name, mime },
   );
 
+/** #6038 — Shared native download + system Open With trigger reused by ChatSearchPanel file cards. */
+export async function downloadAndShareNativeAttachment(opts: {
+  serverUrl: string;
+  token: string;
+  fileId: string;
+  name: string;
+  mime?: string;
+  size?: number;
+}): Promise<void> {
+  const resolvedMime = opts.mime || mimeFromName(opts.name);
+  const local = await runNativeDownload(opts.serverUrl, opts.token, opts.fileId, opts.name, resolvedMime, opts.size, etaLabel);
+  const shareUri = await prepareNativeShareUri(local, opts.serverUrl, opts.token, opts.fileId, opts.name, resolvedMime);
+  await Sharing.shareAsync(shareUri, {
+    mimeType: resolvedMime || 'application/octet-stream',
+    dialogTitle: opts.name,
+  });
+}
+
 
 /** 任意文件附件：点 📎 → 鉴权下载到缓存 → 系统「打开方式」(视频/Excel/PDF…)
  *  (Vincent tg 760)。 */
