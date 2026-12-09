@@ -34,6 +34,19 @@ export interface AgyQuotaResetDisplay {
   text: string;
 }
 
+export interface AgyQuotaCompactResetDisplay {
+  started: boolean;
+  isDue: boolean;
+  /** Minimalist clock label without year (e.g. `12/13 05:58 重置` / `08:58 重置` / `未开始计时`). */
+  text: string;
+}
+
+export interface AgyQuotaCollapsedGroupSummary {
+  label: string;
+  tone: AgyQuotaTone;
+  consumed: boolean;
+}
+
 export interface AgyQuotaBadgeModel {
   pct: number;
   tone: AgyQuotaTone;
@@ -321,6 +334,62 @@ export function orderAgyQuotaGroups(
   ];
 }
 
+/**
+ * Splits ordered groups into the primary (active) group shown in 2-column detail
+ * and secondary groups collapsed by default into a single-line summary row (#6027).
+ */
+export function partitionAgyQuotaGroups(
+  groups: readonly AgyQuotaGroup[],
+  activeGroup: string | null,
+): { primary: AgyQuotaGroup | null; secondary: AgyQuotaGroup[] } {
+  const ordered = orderAgyQuotaGroups(groups, activeGroup);
+  return {
+    primary: ordered[0] ?? null,
+    secondary: ordered.slice(1),
+  };
+}
+
+/** Shortens verbose vendor group names for compact single-line summary rows (#6027). */
+export function shortenAgyGroupName(name: string): string {
+  const trimmed = name.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === 'claude and gpt models') return 'Claude & GPT';
+  if (lower === 'gemini models') return 'Gemini';
+  return trimmed;
+}
+
+/** Returns true if any bucket in the group has been consumed (<100%) or started timing. */
+export function isAgyGroupConsumed(group: AgyQuotaGroup): boolean {
+  return group.buckets.some(b => b.remaining_pct < 100 || b.reset_at !== null);
+}
+
+/** Formats an inactive group into a compact single-line muted footer summary (#6027). */
+export function formatAgyQuotaCollapsedGroup(
+  group: AgyQuotaGroup,
+  lang: AgyQuotaLang = 'zh',
+): AgyQuotaCollapsedGroupSummary {
+  const shortName = shortenAgyGroupName(group.name);
+  const weekly = group.buckets.find(b => b.window === 'weekly');
+  const fiveHour = group.buckets.find(b => b.window === '5h');
+  const parts: string[] = [shortName];
+  if (weekly) {
+    const pct = Math.round(weekly.remaining_pct);
+    parts.push(lang === 'en' ? `Wk ${pct}%` : `周 ${pct}%`);
+  }
+  if (fiveHour) {
+    const pct = Math.round(fiveHour.remaining_pct);
+    parts.push(`5h ${pct}%`);
+  }
+  const minPct = group.buckets.length
+    ? Math.min(...group.buckets.map(b => b.remaining_pct))
+    : 100;
+  return {
+    label: parts.join(' · '),
+    tone: agyQuotaTone(minPct),
+    consumed: isAgyGroupConsumed(group),
+  };
+}
+
 function pad2(n: number): string {
   return n < 10 ? `0${n}` : `${n}`;
 }
@@ -381,20 +450,64 @@ export function formatAgyQuotaReset(
   return { started: true, isDue: false, shortText, text };
 }
 
+/**
+ * Formats a compact, year-free reset clock for minimalist 2-column metric cards (#6027):
+ * - Same day: `08:58 重置` / `Resets 08:58`
+ * - Different day: `12/13 05:58 重置` / `Resets 12/13 05:58` (strictly no `YYYY/` year prefix)
+ * - Unstarted / null / 1970: `未开始计时` / `Not started`
+ */
+export function formatAgyQuotaCompactReset(
+  resetAt: string | null | undefined,
+  nowMs: number = Date.now(),
+  lang: AgyQuotaLang = 'zh',
+): AgyQuotaCompactResetDisplay {
+  const resetMs = parseValidIsoMs(resetAt);
+  if (resetMs === null) {
+    return { started: false, isDue: false, text: lang === 'en' ? 'Not started' : '未开始计时' };
+  }
+  const diffMs = resetMs - nowMs;
+  if (diffMs <= 60_000) {
+    return { started: true, isDue: true, text: lang === 'en' ? 'Resetting soon' : '即将重置' };
+  }
+  const nowDate = new Date(nowMs);
+  const resetDate = new Date(resetMs);
+  const sameDay = nowDate.getFullYear() === resetDate.getFullYear()
+    && nowDate.getMonth() === resetDate.getMonth()
+    && nowDate.getDate() === resetDate.getDate();
+  const clock = formatShortLocalTime(resetMs, !sameDay);
+  return {
+    started: true,
+    isDue: false,
+    text: lang === 'en' ? `Resets ${clock}` : `${clock} 重置`,
+  };
+}
+
 export function formatAgyQuotaObservedAge(
   observedAt: string | null | undefined,
   nowMs: number = Date.now(),
   lang: AgyQuotaLang = 'zh',
+  opts?: { compact?: boolean },
 ): string {
   const ms = parseValidIsoMs(observedAt);
   if (ms === null) return '';
   const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000));
-  if (diffSec < 60) return lang === 'en' ? 'Updated just now' : '刚刚更新';
+  const compact = opts?.compact === true;
+  if (diffSec < 60) {
+    if (compact) return lang === 'en' ? 'Just now' : '刚刚';
+    return lang === 'en' ? 'Updated just now' : '刚刚更新';
+  }
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return lang === 'en' ? `Updated ${diffMin}m ago` : `${diffMin} 分钟前更新`;
+  if (diffMin < 60) {
+    if (compact) return lang === 'en' ? `${diffMin}m ago` : `${diffMin} 分钟前`;
+    return lang === 'en' ? `Updated ${diffMin}m ago` : `${diffMin} 分钟前更新`;
+  }
   const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return lang === 'en' ? `Updated ${diffHours}h ago` : `${diffHours} 小时前更新`;
+  if (diffHours < 24) {
+    if (compact) return lang === 'en' ? `${diffHours}h ago` : `${diffHours} 小时前`;
+    return lang === 'en' ? `Updated ${diffHours}h ago` : `${diffHours} 小时前更新`;
+  }
   const diffDays = Math.floor(diffHours / 24);
+  if (compact) return lang === 'en' ? `${diffDays}d ago` : `${diffDays} 天前`;
   return lang === 'en' ? `Updated ${diffDays}d ago` : `${diffDays} 天前更新`;
 }
 
@@ -445,5 +558,32 @@ export function formatAgyQuotaBadge(
     tone,
     text,
     tooltip: parts.join(' · '),
+  };
+}
+
+/**
+ * Formats the first-screen summary pill for NodeDetailScreen's top meta bar (#6027),
+ * e.g. `周余 61% · 5h 94%` / `Wk 61% · 5h 94%`. Returns `null` when unavailable/non-ok.
+ */
+export function formatAgyQuotaHeaderSummary(
+  snapshot: AgyQuotaSnapshot | null | undefined,
+  opts?: { lang?: AgyQuotaLang; nowMs?: number },
+): AgyQuotaBadgeModel | null {
+  const base = formatAgyQuotaBadge(snapshot, { compact: true, lang: opts?.lang, nowMs: opts?.nowMs });
+  const parsed = parseAgyQuotaSnapshot(snapshot);
+  if (!base || !parsed || parsed.status !== 'ok' || parsed.weekly_remaining_pct === null) return null;
+
+  const lang: AgyQuotaLang = opts?.lang === 'en' ? 'en' : 'zh';
+  const weeklyPct = Math.round(parsed.weekly_remaining_pct);
+  const fivePct = parsed.five_hour_remaining_pct !== null ? Math.round(parsed.five_hour_remaining_pct) : null;
+  const worstPct = fivePct !== null ? Math.min(weeklyPct, fivePct) : weeklyPct;
+  const weeklyText = lang === 'en' ? `Wk ${weeklyPct}%` : `周余 ${weeklyPct}%`;
+  const text = fivePct !== null ? `${weeklyText} · 5h ${fivePct}%` : weeklyText;
+
+  return {
+    pct: weeklyPct,
+    tone: agyQuotaTone(worstPct),
+    text,
+    tooltip: base.tooltip,
   };
 }

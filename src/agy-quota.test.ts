@@ -4,14 +4,20 @@ import {
   agyQuotaTone,
   extractAgyQuota,
   formatAgyQuotaBadge,
+  formatAgyQuotaCollapsedGroup,
+  formatAgyQuotaCompactReset,
+  formatAgyQuotaHeaderSummary,
   formatAgyQuotaObservedAge,
   formatAgyQuotaReset,
+  isAgyGroupConsumed,
   isAgyRuntime,
   mergeSessionsPreservingAgyQuota,
   orderAgyQuotaGroups,
   parseAgyQuotaSnapshot,
+  partitionAgyQuotaGroups,
   pickFresherAgyQuota,
   resolveSessionAgyQuota,
+  shortenAgyGroupName,
   shouldShowAgyQuotaCard,
   type AgyQuotaSnapshot,
 } from './agy-quota-model';
@@ -306,6 +312,116 @@ const sampleOk: AgyQuotaSnapshot = {
     && !/!isNarrow\s*\?\s*<AgyQuotaBadge/.test(agentsSrc)
     && agentsSrc.includes('<AgyQuotaBadge quota={rowQuota} compact={isNarrow} size="xs" testID={`agent-quota-${item.alias}`} />')
     && agentsSrc.includes('nameNarrow: { flex: 1, minWidth: 0'));
+}
+
+// 9. #6027 Minimalist Apple/WeChat card redesign & NodeDetailScreen first-screen header pill
+{
+  // Compact reset time: strips year (never 2026/), same day shows HH:mm only, null/1970 shows not-started
+  const multiDayZh = formatAgyQuotaCompactReset('2026-12-13T05:58:00.000Z', NOW_MS, 'zh');
+  const multiDayEn = formatAgyQuotaCompactReset('2026-12-13T05:58:00.000Z', NOW_MS, 'en');
+  const sameDayZh = formatAgyQuotaCompactReset('2026-12-08T15:30:00.000Z', NOW_MS, 'zh');
+  const unstarted = formatAgyQuotaCompactReset(null, NOW_MS, 'zh');
+  const epochZero = formatAgyQuotaCompactReset('1970-01-01T00:00:00.000Z', NOW_MS, 'zh');
+  const dueSoon = formatAgyQuotaCompactReset('2026-12-08T12:00:20.000Z', NOW_MS, 'zh');
+
+  ck('#6027 compact reset strips year (no 2026/), omits date on same day, and protects against null/1970',
+    multiDayZh.started
+    && multiDayZh.text.endsWith('重置')
+    && /\d{2}\/\d{2} \d{2}:\d{2} 重置/.test(multiDayZh.text)
+    && !multiDayZh.text.includes('2026')
+    && multiDayEn.started
+    && multiDayEn.text.startsWith('Resets ')
+    && !multiDayEn.text.includes('2026')
+    && sameDayZh.started
+    && /^\d{2}:\d{2} 重置$/.test(sameDayZh.text)
+    && !unstarted.started && unstarted.text === '未开始计时'
+    && !epochZero.started && !epochZero.text.includes('1970')
+    && dueSoon.isDue && dueSoon.text === '即将重置');
+
+  // Compact observed age (刚刚 / 5 分钟前 / Just now / 2h ago)
+  ck('#6027 compact observed age omits redundant 更新/Updated prefix',
+    formatAgyQuotaObservedAge('2026-12-08T11:59:30.000Z', NOW_MS, 'zh', { compact: true }) === '刚刚'
+    && formatAgyQuotaObservedAge('2026-12-08T11:55:00.000Z', NOW_MS, 'zh', { compact: true }) === '5 分钟前'
+    && formatAgyQuotaObservedAge('2026-12-08T11:59:30.000Z', NOW_MS, 'en', { compact: true }) === 'Just now'
+    && formatAgyQuotaObservedAge('2026-12-08T10:00:00.000Z', NOW_MS, 'en', { compact: true }) === '2h ago');
+
+  // Partition active vs inactive groups + collapsed single-line summary
+  const untouchedGroup = {
+    name: 'Claude and GPT models',
+    buckets: [
+      { id: '3p-weekly', window: 'weekly' as const, remaining_pct: 100, remaining_fraction: 1, reset_at: null },
+      { id: '3p-5h', window: '5h' as const, remaining_pct: 100, remaining_fraction: 1, reset_at: null },
+    ],
+  };
+  const consumedInactive = {
+    name: 'Claude and GPT models',
+    buckets: [
+      { id: '3p-weekly', window: 'weekly' as const, remaining_pct: 18, remaining_fraction: 0.18, reset_at: '2026-12-13T05:58:00.000Z' },
+      { id: '3p-5h', window: '5h' as const, remaining_pct: 85, remaining_fraction: 0.85, reset_at: '2026-12-08T15:30:00.000Z' },
+    ],
+  };
+  const parts = partitionAgyQuotaGroups([untouchedGroup, sampleOk.groups[0]], 'Gemini Models');
+  const collapsedUntouchedZh = formatAgyQuotaCollapsedGroup(untouchedGroup, 'zh');
+  const collapsedUntouchedEn = formatAgyQuotaCollapsedGroup(untouchedGroup, 'en');
+  const collapsedConsumedZh = formatAgyQuotaCollapsedGroup(consumedInactive, 'zh');
+
+  ck('#6027 partitions active group as primary and inactive groups as collapsed single-line summaries',
+    shortenAgyGroupName('Claude and GPT models') === 'Claude & GPT'
+    && shortenAgyGroupName('Gemini Models') === 'Gemini'
+    && parts.primary?.name === 'Gemini Models'
+    && parts.secondary.length === 1
+    && parts.secondary[0].name === 'Claude and GPT models'
+    && !isAgyGroupConsumed(untouchedGroup)
+    && isAgyGroupConsumed(consumedInactive)
+    && collapsedUntouchedZh.label === 'Claude & GPT · 周 100% · 5h 100%'
+    && collapsedUntouchedZh.tone === 'healthy'
+    && collapsedUntouchedZh.consumed === false
+    && collapsedUntouchedEn.label === 'Claude & GPT · Wk 100% · 5h 100%'
+    && collapsedConsumedZh.label === 'Claude & GPT · 周 18% · 5h 85%'
+    && collapsedConsumedZh.tone === 'warning'
+    && collapsedConsumedZh.consumed === true);
+
+  // NodeDetailScreen top header summary pill (周余 61% · 5h 94%)
+  const headerZh = formatAgyQuotaHeaderSummary(sampleOk, { lang: 'zh', nowMs: NOW_MS });
+  const headerEn = formatAgyQuotaHeaderSummary(sampleOk, { lang: 'en', nowMs: NOW_MS });
+  const header5hLow = formatAgyQuotaHeaderSummary(
+    { ...sampleOk, weekly_remaining_pct: 70, five_hour_remaining_pct: 4 },
+    { lang: 'zh', nowMs: NOW_MS },
+  );
+  const headerWeeklyOnly = formatAgyQuotaHeaderSummary(
+    { ...sampleOk, five_hour_remaining_pct: null },
+    { lang: 'zh', nowMs: NOW_MS },
+  );
+  ck('#6027 header summary pill formats 周余/5h, uses worst tone, and hides cleanly when missing/non-ok',
+    headerZh?.text === '周余 64% · 5h 82%'
+    && headerZh?.tone === 'healthy'
+    && headerEn?.text === 'Wk 64% · 5h 82%'
+    && header5hLow?.text === '周余 70% · 5h 4%'
+    && header5hLow?.tone === 'critical'
+    && headerWeeklyOnly?.text === '周余 64%'
+    && formatAgyQuotaHeaderSummary(null) === null
+    && formatAgyQuotaHeaderSummary({ ...sampleOk, status: 'needs_login', weekly_remaining_pct: null }) === null);
+
+  // Component structure & NodeDetailScreen first-screen placement guards
+  const cardSrc = readFileSync(new URL('./AgyQuotaCard.tsx', import.meta.url), 'utf8');
+  const nodeDetailSrc = readFileSync(new URL('./NodeDetailScreen.tsx', import.meta.url), 'utf8');
+  const overviewCardIdx = nodeDetailSrc.indexOf('testID="node-overview-agy-quota"');
+  const overviewFactsIdx = nodeDetailSrc.indexOf('<SectionTitle title="概览" />');
+
+  ck('#6027 AgyQuotaCard removes speedometer icon, uses 4px thin bar, 2-col active layout & collapsible inactive footer',
+    !cardSrc.includes('speedometer-outline')
+    && cardSrc.includes('height: 4')
+    && cardSrc.includes('partitionAgyQuotaGroups')
+    && cardSrc.includes('formatAgyQuotaCollapsedGroup')
+    && cardSrc.includes('formatAgyQuotaCompactReset')
+    && cardSrc.includes('export function AgyQuotaSummaryPill'));
+
+  ck('#6027 NodeDetailScreen shows top header summary pill and moves overview AgyQuotaCard above 概览 facts card',
+    nodeDetailSrc.includes('AgyQuotaSummaryPill')
+    && nodeDetailSrc.includes('testID="node-header-agy-quota"')
+    && overviewCardIdx > 0
+    && overviewFactsIdx > 0
+    && overviewCardIdx < overviewFactsIdx);
 }
 
 console.log(`${passed}/${total} passed`);
