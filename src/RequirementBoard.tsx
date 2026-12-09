@@ -47,7 +47,7 @@ import { applyChanges, checklistCounts, cursorAfterList, hasFullText, mergeListR
 import { enterTaskScope, noteTagsUsed, patchTaskBoard, setCreatingProject, setManagingProjects, setManagingTags, setSideMenu, type ManagerOps, setTaskFilter, setTaskSearch, setTaskSection, taskBoardState, taskScopeKey, updateTaskItems, useTaskBoard, type TaskSection } from './task-board-store';
 import { recallBoard, rememberBoard } from './swr-cache';
 import { PRIORITY_CODE, priorityChoices, priorityLabel, supportsLowest } from './task-priority';
-import { BOARD_RADIUS, CONTROL_H, cardBg, CardActivityLine, CardMeta, ChecklistCompact, ChecklistProgress, Chip, QuickChip, ParticipantStack, ProjectChip, DueChip, OwnerBadge, PriorityDot, Segmented, STATUS_TONE, useTaskStyles, type TaskStyles, a11yState } from './TaskBoardParts';
+import { BOARD_RADIUS, CONTROL_H, cardBg, CardActivityLine, CardMeta, CardSeqBadge, ChecklistCompact, ChecklistProgress, Chip, QuickChip, ParticipantStack, DueChip, OwnerBadge, PriorityDot, Segmented, STATUS_TONE, useTaskStyles, type TaskStyles, a11yState } from './TaskBoardParts';
 import TaskCreateDialog from './TaskCreateDialog';
 import TaskDetailPanel from './TaskDetailPanel';
 import TaskDrawer, { useDrawerWidth } from './TaskDrawer';
@@ -945,6 +945,7 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
         <QuickChip
           key={q.key}
           s={s}
+          compact={narrow}
           label={q.label}
           icon={q.icon}
           on={quickFilterOn(filter, q.key, meId)}
@@ -956,51 +957,55 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
       <View ref={(r: any) => { chipRefs.current.owner = r; }} collapsable={false}>
         <Chip
           s={s}
+          compact={narrow}
           label={ownerChipLabel}
           on={filter.owners.length > 0}
           onPress={() => openFilter('owner')}
           testID="task-filter-owner"
           accessibilityLabel={tr('tasks.copy.33', { v0: filter.owners.length ? ownerChipLabel : tr('tasks.copy.34') })}
-          leading={filter.owners.length ? <AvatarStack keys={filter.owners} owners={owners} /> : <Ionicons name="people-outline" size={14} color={colors.textMuted} />}
+          leading={filter.owners.length ? <AvatarStack keys={filter.owners} owners={owners} /> : <Ionicons name="people-outline" size={narrow ? 13 : 14} color={colors.textMuted} />}
         />
       </View>
       <View ref={(r: any) => { chipRefs.current.priority = r; }} collapsable={false}>
         <Chip
           s={s}
+          compact={narrow}
           label={priorityChipLabel}
           on={filter.priorities.length > 0}
           onPress={() => openFilter('priority')}
           testID="task-filter-priority"
           accessibilityLabel={tr('tasks.copy.35', { v0: filter.priorities.length ? priorityChipLabel : tr('tasks.copy.34') })}
-          leading={filter.priorities.length === 1 ? <PriorityDot p={filter.priorities[0]} s={s} /> : <Ionicons name="flag-outline" size={14} color={colors.textMuted} />}
+          leading={filter.priorities.length === 1 ? <PriorityDot p={filter.priorities[0]} s={s} /> : <Ionicons name="flag-outline" size={narrow ? 13 : 14} color={colors.textMuted} />}
         />
       </View>
       {subCaps ? (
         // 只看顶层 / 全部:列表和看板一起生效。
-        <Segmented s={s} items={[{ key: 'all', label: tr('tasks.copy.34') }, { key: 'top', label: tr('tasks.copy.36') }]} value={filter.topLevel ? 'top' : 'all'} onChange={k => setTaskFilter({ ...filter, topLevel: k === 'top' })} testID="task-scope" />
+        <Segmented s={s} compact={narrow} items={[{ key: 'all', label: tr('tasks.copy.34') }, { key: 'top', label: tr('tasks.copy.36') }]} value={filter.topLevel ? 'top' : 'all'} onChange={k => setTaskFilter({ ...filter, topLevel: k === 'top' })} testID="task-scope" />
       ) : null}
       {projects ? (
         <View ref={(r: any) => { chipRefs.current.project = r; }} collapsable={false}>
           <Chip
             s={s}
+            compact={narrow}
             label={projectChipLabel}
             on={!!filter.project}
             onPress={() => openFilter('project')}
             testID="task-filter-project"
             accessibilityLabel={tr('tasks.copy.37', { v0: filter.project ? projectChipLabel : tr('tasks.copy.34') })}
-            leading={selectedProject ? <View style={{ width: 8, height: 8, borderRadius: radius.pill, backgroundColor: selectedProject.color }} /> : <Ionicons name="folder-outline" size={14} color={colors.textMuted} />}
+            leading={selectedProject ? <View style={{ width: 8, height: 8, borderRadius: radius.pill, backgroundColor: selectedProject.color }} /> : <Ionicons name="folder-outline" size={narrow ? 13 : 14} color={colors.textMuted} />}
           />
         </View>
       ) : null}
       <View ref={(r: any) => { chipRefs.current.status = r; }} collapsable={false}>
         <Chip
           s={s}
+          compact={narrow}
           label={statusChipLabel}
           on={statuses.length > 0}
           onPress={() => openFilter('status')}
           testID="task-filter-status"
           accessibilityLabel={tr('tasks.filterStatusA11y', { v0: statuses.length ? statusChipLabel : tr('tasks.copy.34') })}
-          leading={statuses.length === 1 ? <View style={[s.columnDot, { backgroundColor: STATUS_TONE[statuses[0]]() }]} /> : <Ionicons name="ellipse-outline" size={14} color={colors.textMuted} />}
+          leading={statuses.length === 1 ? <View style={[s.columnDot, { backgroundColor: STATUS_TONE[statuses[0]]() }]} /> : <Ionicons name="ellipse-outline" size={narrow ? 13 : 14} color={colors.textMuted} />}
         />
       </View>
       {filterActive(filter) ? (
@@ -1076,8 +1081,8 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
         </View>
       )}
       {/* 视图多到一行放不下(加了「动态」之后手机上 7 个):横向滑,不把页面撑出横向滚动条。 */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.sm }} testID="tasks-view-scroll">
-        <Segmented s={s} items={sections} value={section} onChange={setTaskSection} testID="tasks-view" />
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: 6 }} testID="tasks-view-scroll">
+        <Segmented s={s} compact items={sections} value={section} onChange={setTaskSection} testID="tasks-view" />
       </ScrollView>
       {filters ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.filterRowPhone} contentContainerStyle={s.filterRowPhoneContent}>{filters}</ScrollView>
@@ -1124,18 +1129,19 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
         // 改不了状态的卡不带 taskFrom:task-board-dom 只从带 data-task-from 的卡开始拖(参与人的卡能拖)。
         {...({ dataSet: canEditTaskField(item, 'column') ? { taskCard: item.id, taskFrom: item.column } : { taskCard: item.id } } as object)}
       >
-        {projects && item.projectId ? <ProjectChip project={projectById.get(item.projectId)} s={s} small /> : null}
-        <Text style={[s.cardTitle, isClosedColumn(item.column) && s.cardDone]} numberOfLines={2}>{highlight(titleText(item), terms)}</Text>
+        <View style={s.cardTitleRow}>
+          <Text style={[s.cardTitle, narrow && s.cardTitlePhone, isClosedColumn(item.column) && s.cardDone]} numberOfLines={2}>{highlight(titleText(item), terms)}</Text>
+          <CardSeqBadge item={item} s={s} />
+        </View>
         {item.archived ? <ArchivedTag /> : null}
         {item.readOnly ? <ReadOnlyTag editFields={item.editFields} /> : null}
         <ParentLine item={item} items={items} />
-        <CardMeta item={item} people={people} today={today} s={s} compact={compactCards} />
+        <CardMeta item={item} people={people} today={today} s={s} compact={compactCards} project={projects && item.projectId ? projectById.get(item.projectId) : undefined} />
         <CardFooter item={item} people={people} s={s} touch={!pointer} onParticipants={onParticipants(item)} canAssign={canAssignPeople(item)} meId={meId} />
-        {/* 最近动静(#506):最下面一行弱化的小字;卡片 gap 10 对它收到 6,只多一行 16 高。 */}
-        <View style={{ marginTop: -4 }}><CardActivityLine item={item} people={people} s={s} preview={!!desktop} /></View>
+        <CardActivityLine item={item} people={people} s={s} preview={!!desktop} />
         {moveErrors[item.id] ? <Text style={s.err} numberOfLines={1}>{moveErrors[item.id]}</Text> : null}
       </Pressable>
-    ), { borderRadius: BOARD_RADIUS.card }, cardBg());
+    ), { borderRadius: BOARD_RADIUS.control }, cardBg());
   };
 
   const kanban = () => {
@@ -1148,7 +1154,7 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
       return next;
     });
     const renderColumn = (col: (typeof columns)[number]) => {
-      if (collapsedCols.has(col.column)) {
+      if (!narrow && collapsedCols.has(col.column)) {
         return (
           <Pressable key={col.column} accessibilityRole="button" accessibilityLabel={`${col.column} ${col.items.length}`}
             onPress={() => toggleColumn(col.column)} testID={`req-col-collapsed-${col.column}`}
@@ -1165,6 +1171,41 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
       const isOver = over === col.column;
       const at = isOver && draggingItem ? dropIndex(col.items, draggingItem, col.column) : -1;
       const quick = quickAdd?.column === col.column ? quickAdd : null;
+      const quickAddNode = (
+        <>{col.column === 'abandoned' ? null : quick ? (
+          <TextInput
+            autoFocus
+            value={quick.name}
+            onChangeText={name => setQuickAdd({ column: col.column, name })}
+            onSubmitEditing={() => {
+              const name = quick.name.trim();
+              if (!name) { setQuickAdd(null); return; }
+              const d = { ...draftFor(col.column), name };
+              setQuickAdd({ column: col.column, name: '' });
+              void create(d).then(failed => { if (failed) { setBanner(failed); setQuickAdd({ column: col.column, name }); } });
+            }}
+            onBlur={() => { if (!quick.name.trim()) setQuickAdd(null); }}
+            onKeyPress={e => { if ((e.nativeEvent as { key?: string }).key === 'Escape') setQuickAdd(null); }}
+            placeholder={tr('tasks.copy.47')}
+            placeholderTextColor={colors.textMuted}
+            style={s.quickAddInput}
+            testID={`req-quick-input-${col.column}`}
+            accessibilityLabel={tr('tasks.copy.48', { v0: taskText(REQ_COLUMN_LABEL[col.column]) })}
+          />
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={tr('tasks.copy.48', { v0: taskText(REQ_COLUMN_LABEL[col.column]) })}
+            onPress={() => (pointer && !narrow ? setQuickAdd({ column: col.column, name: '' }) : setDraft(draftFor(col.column)))}
+            style={state => [s.quickAdd, layout.mode === 'paged' && s.quickAddPaged, ((state as { hovered?: boolean }).hovered || state.pressed) && { backgroundColor: colors.rowHover }]}
+            testID={`req-quick-add-${col.column}`}
+          >
+            <Ionicons name="add" size={16} color={colors.textSecondary} />
+            <Text style={s.quickAddText}>{tr('tasks.copy.49')}</Text>
+          </Pressable>
+        )}</>
+      );
+      const quickAddControl = col.column === 'abandoned' ? null : quickAddNode;
       return (
         <View
           key={col.column}
@@ -1172,33 +1213,35 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
           testID={`req-col-${col.column}`}
           {...({ dataSet: { taskColumn: col.column } } as object)}
         >
-          <View style={s.columnHead}>
-            <View style={[s.columnDot, { backgroundColor: STATUS_TONE[col.column]() }]} />
-            <Text style={[s.columnName, statusCapsuleText(col.column, col.column === 'abandoned' ? colors.textMuted : colors.text)]}>{taskText(REQ_COLUMN_LABEL[col.column])}</Text>
-            <View style={s.countPill} testID={`req-count-${col.column}`}><Text style={s.countText}>{col.items.length}</Text></View>
-            <Pressable accessibilityRole="button" accessibilityLabel={`${col.column} collapse`} hitSlop={6}
-              onPress={() => toggleColumn(col.column)} testID={`req-col-collapse-${col.column}`} style={{ marginLeft: 'auto', paddingHorizontal: 4 }}>
-              <Ionicons name="chevron-back" size={13} color={colors.textMuted} />
-            </Pressable>
-            {col.column === 'abandoned' && filter.showAbandoned && !statuses.includes('abandoned') ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={tr('abandoned.collapse')}
-                onPress={() => setShowAbandoned(false)}
-                hitSlop={6}
-                style={state => [s.abandonedCollapse, ((state as { hovered?: boolean }).hovered || state.pressed) && { backgroundColor: colors.rowHover }]}
-                testID="req-abandoned-collapse"
-              >
-                <Ionicons name={layout.mode === 'paged' ? 'eye-off-outline' : 'chevron-forward'} size={14} color={colors.textMuted} />
+          {layout.mode === 'paged' ? null : (
+            <View style={s.columnHead}>
+              <View style={[s.columnDot, { backgroundColor: STATUS_TONE[col.column]() }]} />
+              <Text style={[s.columnName, statusCapsuleText(col.column, col.column === 'abandoned' ? colors.textMuted : colors.text)]}>{taskText(REQ_COLUMN_LABEL[col.column])}</Text>
+              <View style={s.countPill} testID={`req-count-${col.column}`}><Text style={s.countText}>{col.items.length}</Text></View>
+              <Pressable accessibilityRole="button" accessibilityLabel={`${col.column} collapse`} hitSlop={6}
+                onPress={() => toggleColumn(col.column)} testID={`req-col-collapse-${col.column}`} style={{ marginLeft: 'auto', paddingHorizontal: 4 }}>
+                <Ionicons name="chevron-back" size={13} color={colors.textMuted} />
               </Pressable>
-            ) : null}
-          </View>
+              {col.column === 'abandoned' && filter.showAbandoned && !statuses.includes('abandoned') ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={tr('abandoned.collapse')}
+                  onPress={() => setShowAbandoned(false)}
+                  hitSlop={6}
+                  style={state => [s.abandonedCollapse, ((state as { hovered?: boolean }).hovered || state.pressed) && { backgroundColor: colors.rowHover }]}
+                  testID="req-abandoned-collapse"
+                >
+                  <Ionicons name="chevron-forward" size={14} color={colors.textMuted} />
+                </Pressable>
+              ) : null}
+            </View>
+          )}
           {Platform.OS === 'android' ? (
             <FlatList
               data={col.items}
               keyExtractor={item => item.id}
               style={s.columnBody}
-              contentContainerStyle={s.columnBodyContent}
+              contentContainerStyle={layout.mode === 'paged' ? s.columnBodyContentPaged : s.columnBodyContent}
               nestedScrollEnabled
               initialNumToRender={10}
               maxToRenderPerBatch={8}
@@ -1209,10 +1252,11 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
                   <Text style={s.columnEmptyText}>{filterActive(filter) ? tr('tasks.copy.46') : tr('tasks.copy.8')}</Text>
                 </View>
               ) : null}
+              ListFooterComponent={layout.mode === 'paged' ? quickAddControl : null}
               renderItem={({ item }) => <View>{card(item)}</View>}
             />
           ) : (
-            <ScrollView style={s.columnBody} contentContainerStyle={s.columnBodyContent}>
+            <ScrollView style={s.columnBody} contentContainerStyle={layout.mode === 'paged' ? s.columnBodyContentPaged : s.columnBodyContent}>
               {col.items.length === 0 && at < 0 ? (
                 <View style={s.columnEmpty} testID={`req-empty-${col.column}`}>
                   <Text style={s.columnEmptyText}>{pointer ? tr('tasks.copy.45') : filterActive(filter) ? tr('tasks.copy.46') : tr('tasks.copy.8')}</Text>
@@ -1225,40 +1269,10 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
                 </View>
               ))}
               {at >= 0 && at >= col.items.length ? <View style={s.dropLine} testID="req-drop-indicator" /> : null}
+              {layout.mode === 'paged' ? quickAddControl : null}
             </ScrollView>
           )}
-          {col.column === 'abandoned' ? null : quick ? (
-            <TextInput
-              autoFocus
-              value={quick.name}
-              onChangeText={name => setQuickAdd({ column: col.column, name })}
-              onSubmitEditing={() => {
-                const name = quick.name.trim();
-                if (!name) { setQuickAdd(null); return; }
-                const d = { ...draftFor(col.column), name };
-                setQuickAdd({ column: col.column, name: '' });
-                void create(d).then(failed => { if (failed) { setBanner(failed); setQuickAdd({ column: col.column, name }); } });
-              }}
-              onBlur={() => { if (!quick.name.trim()) setQuickAdd(null); }}
-              onKeyPress={e => { if ((e.nativeEvent as { key?: string }).key === 'Escape') setQuickAdd(null); }}
-              placeholder={tr('tasks.copy.47')}
-              placeholderTextColor={colors.textMuted}
-              style={s.quickAddInput}
-              testID={`req-quick-input-${col.column}`}
-              accessibilityLabel={tr('tasks.copy.48', { v0: taskText(REQ_COLUMN_LABEL[col.column]) })}
-            />
-          ) : (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={tr('tasks.copy.48', { v0: taskText(REQ_COLUMN_LABEL[col.column]) })}
-              onPress={() => (pointer && !narrow ? setQuickAdd({ column: col.column, name: '' }) : setDraft(draftFor(col.column)))}
-              style={state => [s.quickAdd, ((state as { hovered?: boolean }).hovered || state.pressed) && { backgroundColor: colors.rowHover }]}
-              testID={`req-quick-add-${col.column}`}
-            >
-              <Ionicons name="add" size={16} color={colors.textSecondary} />
-              <Text style={s.quickAddText}>{tr('tasks.copy.49')}</Text>
-            </Pressable>
-          )}
+          {layout.mode === 'paged' ? null : quickAddControl}
         </View>
       );
     };
@@ -1272,12 +1286,27 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={[s.pager, { flexGrow: 1 }]} accessibilityRole="tablist" testID="req-pager">
             {columns.map((col, i) => {
               const on = i === page;
+              const canHideAbandoned = col.column === 'abandoned' && filter.showAbandoned && !statuses.includes('abandoned');
               return (
-                <Pressable key={col.column} accessibilityRole="tab" {...a11yState({ selected: on })} onPress={() => goTo(i)} style={[s.pagerTab, on && s.pagerTabOn, { flexShrink: 0 }]} testID={`req-page-tab-${col.column}`}>
-                  <View style={[s.columnDot, { backgroundColor: STATUS_TONE[col.column]() }]} />
-                  <Text style={[s.pagerText, on && col.column !== 'abandoned' && s.pagerTextOn, statusCapsuleText(col.column, col.column === 'abandoned' ? colors.textMuted : (on ? colors.text : colors.textSecondary))]} numberOfLines={1}>{taskText(REQ_COLUMN_LABEL[col.column])}</Text>
-                  <Text style={s.countText}>{col.items.length}</Text>
-                </Pressable>
+                <View key={col.column} style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 0 }}>
+                  <Pressable accessibilityRole="tab" {...a11yState({ selected: on })} onPress={() => goTo(i)} style={[s.pagerTab, on && s.pagerTabOn, { flexShrink: 0 }]} testID={`req-page-tab-${col.column}`}>
+                    <View style={[s.columnDot, { backgroundColor: STATUS_TONE[col.column]() }]} />
+                    <Text style={[s.pagerText, on && col.column !== 'abandoned' && s.pagerTextOn, statusCapsuleText(col.column, col.column === 'abandoned' ? colors.textMuted : (on ? colors.text : colors.textSecondary))]} numberOfLines={1}>{taskText(REQ_COLUMN_LABEL[col.column])}</Text>
+                    <Text style={s.countText} testID={`req-count-${col.column}`}>{col.items.length}</Text>
+                  </Pressable>
+                  {canHideAbandoned ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={tr('abandoned.collapse')}
+                      onPress={() => setShowAbandoned(false)}
+                      hitSlop={6}
+                      style={state => [s.abandonedCollapse, { marginLeft: 2 }, ((state as { hovered?: boolean }).hovered || state.pressed) && { backgroundColor: colors.rowHover }]}
+                      testID="req-abandoned-collapse"
+                    >
+                      <Ionicons name="eye-off-outline" size={14} color={colors.textMuted} />
+                    </Pressable>
+                  ) : null}
+                </View>
               );
             })}
             {abandonedOk && abandonedHidden > 0 ? (
@@ -1376,11 +1405,13 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
                       onLongPress={pointer ? undefined : e => openMenuAt(item, e.nativeEvent.pageX, e.nativeEvent.pageY)}
                       style={state => [s.phoneRow, i === col.items.length - 1 && { borderBottomWidth: 0 }, state.pressed && { backgroundColor: colors.rowHover }]}
                     >
-                      {projects && item.projectId ? <ProjectChip project={projectById.get(item.projectId)} s={s} small /> : null}
-                      <Text style={[s.cardTitle, isClosedColumn(item.column) && s.cardDone]} numberOfLines={2}>{highlight(titleText(item), terms)}</Text>
-        {item.archived ? <ArchivedTag /> : null}
+                      <View style={s.cardTitleRow}>
+                        <Text style={[s.cardTitle, s.cardTitlePhone, isClosedColumn(item.column) && s.cardDone]} numberOfLines={2}>{highlight(titleText(item), terms)}</Text>
+                        <CardSeqBadge item={item} s={s} />
+                      </View>
+                      {item.archived ? <ArchivedTag /> : null}
                       <ParentLine item={item} items={items} />
-                      <CardMeta item={item} people={people} today={today} s={s} />
+                      <CardMeta item={item} people={people} today={today} s={s} project={projects && item.projectId ? projectById.get(item.projectId) : undefined} />
                       <CardFooter item={item} people={people} s={s} touch={!pointer} onParticipants={onParticipants(item)} canAssign={canAssignPeople(item)} meId={meId} compact />
                       <CardActivityLine item={item} people={people} s={s} />
                     </Pressable>

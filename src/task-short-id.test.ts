@@ -56,9 +56,9 @@ ck('board reads the capability and passes it to the list', board.includes('st.ca
 ck('list hides the ID column without the capability', table.includes("(seqCapable || f.id !== 'seq')"));
 ck('field config hides the ID row without the capability', fields.includes("(seqCapable || f.id !== 'seq')") && table.includes('seqCapable={seqCapable}'));
 ck('ID column is sortable (not in the unsortable set)', /const sortable = id !== 'participants' && id !== 'issues' && id !== 'tags';/.test(table));
-ck('kanban / phone card shows #N only when the card has one', /\{shortIdLabel\(item\) \? <Text testID=\{`req-card-seq-/.test(parts));
-ck('card #N is subtle: muted, right-aligned, does not shrink', /req-card-seq-[^\n]*metaMuted[^\n]*marginLeft: item\.due \? 0 : 'auto'[^\n]*flexShrink: 0/.test(parts));
-ck('only one auto margin per meta row: the due chip keeps its own, #N follows it', /due: \{ marginLeft: 'auto'/.test(parts));
+ck('kanban / phone card shows #N only when the card has one', /shortIdLabel\(item\) \? <Text testID=\{`req-card-seq-/.test(parts));
+ck('card #N is subtle: muted, top-right on title row, tabular-nums, does not shrink', /req-card-seq-[^\n]*metaMuted[^\n]*cardSeq/.test(parts) && /cardSeq: \{[^\n]*flexShrink: 0[^\n]*tabular-nums/.test(parts));
+ck('due chip flows inline inside the compact wrapped meta row', /due: \{ flexDirection: 'row', alignItems: 'center'/.test(parts) && /meta: \{ flexDirection: 'row', flexWrap: 'wrap'/.test(parts));
 ck('detail header mounts the ID chip', detail.includes('<TaskIdChip item={item} pointer={pointer} />'));
 ck('chip: tap copies #N, old hub copies the full id', chip.includes("copy(short ? 'short' : 'full')") && chip.includes("which === 'short' && short ? short : item.id"));
 ck('chip: phone long-press = copy full id, gated to touch', chip.includes("onLongPress={!pointer ? () => { if (short) void copy('full'); } : undefined}"));

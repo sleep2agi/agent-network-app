@@ -42,7 +42,8 @@ export const BOARD_RADIUS = {
 } as const;
 /** 头部一行里所有控件的高度:同高 + alignItems center ⇒ 一条中线。 */
 export const CONTROL_H = 32;
-export const CARD_PAD = 14;
+export const CONTROL_H_PHONE = 28;
+export const CARD_PAD = 12;
 
 /** 柔和阴影:浅色主题靠阴影浮起,深色主题阴影看不见,改用一条发丝边。 */
 // 几何与 #495 原版一致:浅色只有阴影(不加边框,分段选中块和卡片尺寸不变),深色一条发丝边。
@@ -64,15 +65,18 @@ export const dueBg = (tone: DueTone): string => (tone === 'overdue' ? colors.fai
 export const makeTaskStyles = (glass = false) => StyleSheet.create({
   // 头部
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.xl, paddingVertical: spacing.md, minHeight: CONTROL_H + spacing.md * 2 },
-  headerPhone: { paddingHorizontal: spacing.lg, gap: spacing.sm },
+  headerPhone: { paddingHorizontal: spacing.lg, paddingVertical: spacing.xs + 2, minHeight: CONTROL_H + 12, gap: spacing.sm },
   pageTitle: { color: colors.text, fontSize: typeScale.heading, fontWeight: weight.strong, lineHeight: CONTROL_H },
   spacer: { flex: 1 },
   segment: { flexDirection: 'row', height: CONTROL_H, padding: 3, borderRadius: BOARD_RADIUS.control, backgroundColor: glass && themeMode() === 'light' ? 'rgba(29, 32, 38, 0.045)' : colors.subtleFill, alignItems: 'center' },
+  segmentPhone: { height: CONTROL_H_PHONE, padding: 2 },
   segmentItem: { height: CONTROL_H - 6, paddingHorizontal: spacing.md, borderRadius: radius.item, alignItems: 'center', justifyContent: 'center' },
+  segmentItemPhone: { height: CONTROL_H_PHONE - 4, paddingHorizontal: 10 },
   segmentItemOn: { backgroundColor: cardBg(), ...softShadow() },
   segmentText: { color: colors.textSecondary, fontSize: typeScale.small, fontWeight: weight.medium },
   segmentTextOn: { color: colors.text, fontWeight: weight.strong },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, height: CONTROL_H, paddingHorizontal: spacing.md, borderRadius: BOARD_RADIUS.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: cardBg() },
+  chipPhone: { height: CONTROL_H_PHONE, paddingHorizontal: 9, gap: 4 },
   chipOn: { borderColor: colors.accent, backgroundColor: colors.accent + '14' },
   chipText: { color: colors.textSecondary, fontSize: typeScale.small, fontWeight: weight.medium },
   chipTextOn: { color: colors.accent },
@@ -80,18 +84,18 @@ export const makeTaskStyles = (glass = false) => StyleSheet.create({
   primaryText: { color: colors.onAccent, fontSize: typeScale.small + 1, fontWeight: weight.strong },
   iconButton: { width: CONTROL_H, height: CONTROL_H, borderRadius: BOARD_RADIUS.control, alignItems: 'center', justifyContent: 'center' },
   filterRowPhone: { flexGrow: 0 },
-  filterRowPhoneContent: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
+  filterRowPhoneContent: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: spacing.lg, paddingBottom: 6 },
   // 看板
   board: { flex: 1, flexDirection: 'row', gap: spacing.lg, paddingHorizontal: spacing.xl, paddingBottom: spacing.xl, paddingTop: spacing.xs },
   boardNarrow: { gap: spacing.md, paddingHorizontal: spacing.lg },
   column: { flex: 1, flexBasis: 0, minWidth: 0, borderRadius: BOARD_RADIUS.card, backgroundColor: columnBg(glass), borderWidth: 2, borderColor: 'transparent', overflow: 'hidden' },
   // 手机分页看板:一页一列,页宽 / 列宽由 task-board-layout 算成数值。横向 ScrollView 里不写 flex / flexBasis /
   // 百分比 —— 原生 Yoga 上 flex: 1 + flexBasis: 'auto' 的基准是 0,列会塌成 4px(0.2.143 真机)。
-  // flexGrow 只作用在页内的竖直主轴(撑满页高)。
-  columnPaged: { flexGrow: 1, borderRadius: BOARD_RADIUS.card, backgroundColor: columnBg(glass), borderWidth: 2, borderColor: 'transparent', overflow: 'hidden' },
-  boardPaged: { flexDirection: 'row', paddingTop: spacing.xs, paddingBottom: spacing.lg },
+  // #6051:去套娃 —— 手机单列不再套外层灰框与描边,卡片直接落在通透暖光底色上。
+  columnPaged: { flexGrow: 1, backgroundColor: 'transparent' },
+  boardPaged: { flexDirection: 'row', paddingTop: 2, paddingBottom: spacing.sm },
   pager: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs, paddingHorizontal: spacing.lg, paddingBottom: spacing.xs },
-  pagerTab: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 30, paddingHorizontal: spacing.md, borderRadius: BOARD_RADIUS.pill },
+  pagerTab: { flexDirection: 'row', alignItems: 'center', gap: 5, height: CONTROL_H_PHONE, paddingHorizontal: 10, borderRadius: BOARD_RADIUS.pill },
   pagerTabOn: { backgroundColor: cardBg(), ...softShadow() },
   pagerText: { color: colors.textSecondary, fontSize: typeScale.small, fontWeight: weight.medium },
   pagerTextOn: { color: colors.text, fontWeight: weight.strong },
@@ -109,30 +113,35 @@ export const makeTaskStyles = (glass = false) => StyleSheet.create({
   countText: { color: colors.textSecondary, fontSize: typeScale.caption, fontWeight: weight.strong },
   columnBody: { flex: 1 },
   columnBodyContent: { paddingHorizontal: spacing.sm + 2, paddingBottom: spacing.sm, gap: spacing.sm },
+  columnBodyContentPaged: { paddingHorizontal: 0, paddingTop: 2, paddingBottom: spacing.lg, gap: spacing.sm },
   columnEmpty: { alignItems: 'center', justifyContent: 'center', paddingVertical: spacing.xl, borderRadius: radius.control, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.border },
   columnEmptyText: { color: colors.textMuted, fontSize: typeScale.small },
   dropLine: { height: 3, borderRadius: radius.pill, backgroundColor: colors.accent, marginVertical: -1 },
   quickAdd: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 36, marginHorizontal: spacing.sm + 2, marginBottom: spacing.sm + 2, paddingHorizontal: spacing.sm, borderRadius: BOARD_RADIUS.control },
+  quickAddPaged: { height: 34, marginHorizontal: 0, marginTop: spacing.xs, marginBottom: 0, justifyContent: 'center' },
   quickAddText: { color: colors.textSecondary, fontSize: typeScale.small + 1, fontWeight: weight.medium },
   quickAddInput: { marginHorizontal: spacing.sm + 2, marginBottom: spacing.sm + 2, minHeight: 40, paddingHorizontal: spacing.md, borderRadius: BOARD_RADIUS.control, backgroundColor: cardBg(), borderWidth: 1, borderColor: colors.accent, color: colors.text, fontSize: typeScale.body },
-  // 卡片
-  card: { padding: CARD_PAD, borderRadius: BOARD_RADIUS.card, backgroundColor: cardBg(), gap: 10, ...softShadow() },
+  // 卡片(#6051:极简高密度,padding 12/10,gap 6,圆角 12)
+  card: { paddingHorizontal: CARD_PAD, paddingVertical: 10, borderRadius: BOARD_RADIUS.control, backgroundColor: cardBg(), gap: 6, ...softShadow() },
   // 桌面多选:描边画在盒子里面(outlineOffset 负值),不改盒子尺寸、不挤内边距。
   cardSelected: { outlineStyle: 'solid', outlineWidth: 2, outlineColor: colors.accent, outlineOffset: -2, backgroundColor: colors.accent + '0f' } as object,
   cardHover: { backgroundColor: themeMode() === 'dark' ? colors.groupedRowPressed : colors.rowHover },
   cardDragging: { opacity: 0.35 },
-  cardTitle: { color: colors.text, fontSize: typeScale.body, fontWeight: weight.medium, lineHeight: 20 },
+  cardTitleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
+  cardTitle: { flex: 1, minWidth: 0, color: colors.text, fontSize: typeScale.body, fontWeight: weight.medium, lineHeight: 20 },
+  cardTitlePhone: { fontSize: 14.5, lineHeight: 20 },
+  cardSeq: { fontSize: 11, lineHeight: 20, flexShrink: 0, fontVariant: ['tabular-nums'] },
   cardDone: { color: colors.textMuted, textDecorationLine: 'line-through' },
-  meta: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 20 },
+  meta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 6, rowGap: 4, minHeight: 18 },
   metaText: { color: colors.textSecondary, fontSize: typeScale.small, flexShrink: 1 },
   metaMuted: { color: colors.textMuted, fontSize: typeScale.small },
   prioDot: { width: 8, height: 8, borderRadius: radius.pill },
-  // 卡片 / 列表里的「P0」徽标:高 20,和期限胶囊同高,一行里中线对齐。
-  prioBadge: { height: 20, minWidth: 26, paddingHorizontal: 6, borderRadius: BOARD_RADIUS.pill, borderWidth: 1, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
-  prioBadgeText: { fontSize: typeScale.caption, fontWeight: weight.strong, lineHeight: 14 },
-  owner: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, minWidth: 0 },
-  due: { marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 4, height: 20, paddingHorizontal: 7, borderRadius: BOARD_RADIUS.pill },
-  dueText: { fontSize: typeScale.caption, fontWeight: weight.medium },
+  // 卡片 / 列表里的「P0」徽标:高 18,和期限 / 项目 / 标签微标同高,一行里中线对齐。
+  prioBadge: { height: 18, minWidth: 24, paddingHorizontal: 5, borderRadius: BOARD_RADIUS.pill, borderWidth: 1, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  prioBadgeText: { fontSize: 10.5, fontWeight: weight.strong, lineHeight: 13 },
+  owner: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, minWidth: 0 },
+  due: { flexDirection: 'row', alignItems: 'center', gap: 3, height: 18, paddingHorizontal: 6, borderRadius: BOARD_RADIUS.pill },
+  dueText: { fontSize: typeScale.caption, fontWeight: weight.medium, lineHeight: 14 },
   ghost: { position: 'absolute', zIndex: 50, ...liftedShadow() },
   // 列表(桌面表格)
   table: { flex: 1, marginHorizontal: spacing.xl, marginBottom: spacing.xl, borderRadius: BOARD_RADIUS.card, backgroundColor: cardBg(), overflow: 'hidden', ...softShadow() },
@@ -154,7 +163,7 @@ export const makeTaskStyles = (glass = false) => StyleSheet.create({
   // 列表(手机分组)
   groupHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.sm },
   groupList: { marginHorizontal: spacing.lg, borderRadius: BOARD_RADIUS.card, backgroundColor: cardBg(), overflow: 'hidden', ...softShadow() },
-  phoneRow: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+  phoneRow: { paddingHorizontal: spacing.md + 2, paddingVertical: 10, gap: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   // 状态 / 空
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl, gap: spacing.sm },
   muted: { color: colors.textMuted, fontSize: typeScale.small },
@@ -238,33 +247,37 @@ export function OwnerBadge({ item, people, s, size = 18, avatarOnly = false }: {
   );
 }
 
+/** 卡片右上角轻量 #N 短号（仅新 Hub 有 seq 时显示）。 */
+export function CardSeqBadge({ item, s }: { item: Pick<Requirement, 'id' | 'seq'>; s: TaskStyles }) {
+  return shortIdLabel(item) ? <Text testID={`req-card-seq-${item.id}`} style={[s.metaMuted, s.cardSeq]} numberOfLines={1}>{shortIdLabel(item)}</Text> : null;
+}
+
 /** compact:列窄(< 260)时负责人只显示头像 —— 名字截成「d..」比不显示更难读。 */
-export function CardMeta({ item, people, today, s, compact = false }: { item: Requirement; people: readonly RequirementPerson[]; today: string; s: TaskStyles; compact?: boolean }) {
+export function CardMeta({ item, people, today, s, compact = false, project }: { item: Requirement; people: readonly RequirementPerson[]; today: string; s: TaskStyles; compact?: boolean; project?: RequirementProject }) {
   useTranslation();
   return (
-    <View style={{ gap: 6 }}><View style={s.meta}>
+    <View style={s.meta} testID="task-card-meta">
       {/* 优先级徽标不缩(prioBadge flexShrink 0):窄列里让负责人名字去截断。 */}
       <PriorityBadge p={item.priority} s={s} />
-      <OwnerBadge item={item} people={people} s={s} avatarOnly={compact} />
+      <OwnerBadge item={item} people={people} s={s} size={16} avatarOnly={compact} />
       <DueChip item={item} today={today} s={s} />
       <TaskIssueCount item={item} />
-      {/* 短号靠右、弱化:只在有 seq 的 Hub 上出现(旧 Hub 的卡片一个像素不变)。有期限时期限已经靠右(s.due 的 marginLeft auto),
-          短号紧跟在它后面;两个都 auto 会把剩余空间对半分,期限被挤到卡片中间。 */}
-      {shortIdLabel(item) ? <Text testID={`req-card-seq-${item.id}`} style={[s.metaMuted, { marginLeft: item.due ? 0 : 'auto', flexShrink: 0, fontVariant: ['tabular-nums'] }]} numberOfLines={1}>{shortIdLabel(item)}</Text> : null}
-    </View><TaskTagChips tags={item.tags} /></View>
+      {project ? <ProjectChip project={project} s={s} small /> : null}
+      <TaskTagChips tags={item.tags} />
+    </View>
   );
 }
 
-export function Segmented<K extends string>({ items, value, onChange, s, testID }: {
-  items: readonly { key: K; label: string }[]; value: K; onChange: (k: K) => void; s: TaskStyles; testID?: string;
+export function Segmented<K extends string>({ items, value, onChange, s, testID, compact = false }: {
+  items: readonly { key: K; label: string }[]; value: K; onChange: (k: K) => void; s: TaskStyles; testID?: string; compact?: boolean;
 }) {
   useTranslation();
   return (
-    <View style={s.segment} accessibilityRole="tablist" testID={testID}>
+    <View style={[s.segment, compact && s.segmentPhone]} accessibilityRole="tablist" testID={testID}>
       {items.map(it => {
         const on = it.key === value;
         return (
-          <Pressable key={it.key} accessibilityRole="tab" {...a11yState({ selected: on })} onPress={() => onChange(it.key)} style={[s.segmentItem, on && s.segmentItemOn]} testID={`${testID}-${it.key}`}>
+          <Pressable key={it.key} accessibilityRole="tab" {...a11yState({ selected: on })} onPress={() => onChange(it.key)} style={[s.segmentItem, compact && s.segmentItemPhone, on && s.segmentItemOn]} testID={`${testID}-${it.key}`}>
             <Text style={[s.segmentText, on && s.segmentTextOn]}>{it.label}</Text>
           </Pressable>
         );
@@ -273,27 +286,27 @@ export function Segmented<K extends string>({ items, value, onChange, s, testID 
   );
 }
 
-export function Chip({ label, on, onPress, s, testID, leading, accessibilityLabel }: {
-  label: string; on: boolean; onPress: () => void; s: TaskStyles; testID?: string; leading?: ReactNode; accessibilityLabel?: string;
+export function Chip({ label, on, onPress, s, testID, leading, accessibilityLabel, compact = false }: {
+  label: string; on: boolean; onPress: () => void; s: TaskStyles; testID?: string; leading?: ReactNode; accessibilityLabel?: string; compact?: boolean;
 }) {
   useTranslation();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel || label} {...a11yState({ selected: on })} onPress={onPress} style={[s.chip, on && s.chipOn]} testID={testID}>
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel || label} {...a11yState({ selected: on })} onPress={onPress} style={[s.chip, compact && s.chipPhone, on && s.chipOn]} testID={testID}>
       {leading}
       <Text style={[s.chipText, on && s.chipTextOn]} numberOfLines={1}>{label}</Text>
-      <Ionicons name="chevron-down" size={12} color={on ? colors.accent : colors.textMuted} />
+      <Ionicons name="chevron-down" size={compact ? 11 : 12} color={on ? colors.accent : colors.textMuted} />
     </Pressable>
   );
 }
 
 /** 快捷筛选的开关胶囊(#493 我负责 / 我参与 / 已逾期):与 Chip 同高同形,但没有下拉箭头 —— 点一下就开 / 关。 */
-export function QuickChip({ label, on, onPress, s, testID, icon, accessibilityLabel }: {
-  label: string; on: boolean; onPress: () => void; s: TaskStyles; testID?: string; icon?: keyof typeof Ionicons.glyphMap; accessibilityLabel?: string;
+export function QuickChip({ label, on, onPress, s, testID, icon, accessibilityLabel, compact = false }: {
+  label: string; on: boolean; onPress: () => void; s: TaskStyles; testID?: string; icon?: keyof typeof Ionicons.glyphMap; accessibilityLabel?: string; compact?: boolean;
 }) {
   useTranslation();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel || label} {...a11yState({ selected: on })} onPress={onPress} style={[s.chip, on && s.chipOn]} testID={testID}>
-      {icon ? <Ionicons name={icon} size={14} color={on ? colors.accent : colors.textMuted} /> : null}
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel || label} {...a11yState({ selected: on })} onPress={onPress} style={[s.chip, compact && s.chipPhone, on && s.chipOn]} testID={testID}>
+      {icon ? <Ionicons name={icon} size={compact ? 13 : 14} color={on ? colors.accent : colors.textMuted} /> : null}
       <Text style={[s.chipText, on && s.chipTextOn]} numberOfLines={1}>{label}</Text>
     </Pressable>
   );
@@ -356,11 +369,11 @@ export function CardActivityLine({ item, people, s, preview = false }: { item: P
   const now = useMinuteNow();
   const a = cardActivity(item, people, now);
   if (!a) return null;
-  const text = [s.metaMuted, { fontSize: 11, lineHeight: 16 }];
+  const text = [s.metaMuted, { fontSize: 11, lineHeight: 14 }];
   const showPreview = preview && !!a.preview;
   const dataSet = { actor: a.actor ? (a.actor.agent ? 'agent' : 'user') : 'none', verb: a.verb, source: a.source, field: a.field ?? '' };
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 16, minWidth: 0 }} testID="task-card-activity" accessibilityLabel={a.a11y} {...({ dataSet } as object)}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 14, minWidth: 0 }} testID="task-card-activity" accessibilityLabel={a.a11y} {...({ dataSet } as object)}>
       {a.actor ? <>
         <Text style={[text, { flexShrink: 0 }]} numberOfLines={1} testID="task-card-activity-ago">{a.ago}{' ·\u00a0'}</Text>
         {a.actor.agent ? <Ionicons name="hardware-chip-outline" size={11} color={colors.textMuted} style={{ marginRight: 2 }} testID="task-card-activity-agent" /> : null}
@@ -380,8 +393,8 @@ export function ProjectChip({ project, s, small = false }: { project: Requiremen
   useTranslation();
   if (!project) return null;
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start', maxWidth: '100%', height: small ? 18 : 22, paddingHorizontal: small ? 6 : 8, borderRadius: radius.pill, backgroundColor: project.color + '1f' }} testID="task-project-chip" accessibilityLabel={tr('tasks.copy.86', { v0: project.name })}>
-      <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: project.color }} />
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: small ? 4 : 5, alignSelf: 'flex-start', maxWidth: small ? 140 : '100%', height: small ? 18 : 22, paddingHorizontal: small ? 6 : 8, borderRadius: radius.pill, backgroundColor: project.color + '1f' }} testID="task-project-chip" accessibilityLabel={tr('tasks.copy.86', { v0: project.name })}>
+      <View style={{ width: small ? 6 : 7, height: small ? 6 : 7, borderRadius: radius.pill, backgroundColor: project.color }} />
       <Text style={[s.metaText, { fontSize: small ? 11 : 12, color: project.archived ? colors.textMuted : colors.text }]} numberOfLines={1}>{project.name}</Text>
     </View>
   );
