@@ -96,8 +96,8 @@ import NodeRulesSection from './NodeRulesSection';
 import { rulesFileTarget } from './node-rules';
 import NodeModelSection from './NodeModelSection';
 import AgyLoginCard from './AgyLoginCard';
-import AgyQuotaCard from './AgyQuotaCard';
-import { extractAgyQuota, pickFresherAgyQuota } from './agy-quota-model';
+import AgyQuotaCard, { AgyQuotaSummaryPill } from './AgyQuotaCard';
+import { extractAgyQuota, formatAgyQuotaHeaderSummary, pickFresherAgyQuota } from './agy-quota-model';
 import NodeCodexExecutionSection from './NodeCodexExecutionSection';
 import NodeCodexReasoningSection from './NodeCodexReasoningSection';
 import { NodeCodexProviderSection } from './CodexProviderFields';
@@ -691,6 +691,8 @@ export default function NodeDetailScreen({
 
   const canOpenChat = !!onOpenChat && !(node ? isHostSupervisorNode(node) : false);
   const openNodeChat = () => onOpenChat?.(s.alias, s.network_id ?? cfg.networkId);
+  const agyQuota = pickFresherAgyQuota(extractAgyQuota(node), extractAgyQuota(s));
+  const hasHeaderQuotaPill = formatAgyQuotaHeaderSummary(agyQuota) !== null;
 
   // 头部卡片:头像 + 名字 + 在线状态 + 运行时/模型/版本/主机小标签。常驻,切分区不动。
   const headerCard = (
@@ -821,7 +823,7 @@ export default function NodeDetailScreen({
           {/* #460 降级:原因 + 修法在提示条里(悬停 / 点按)。 */}
           <DegradedBadge info={nodeDegraded(s)} testID="node-degraded" size="header" />
         </View>
-        {chips.length ? (
+        {chips.length || hasHeaderQuotaPill ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs }}>
             {chips.map(chip => {
               const brand = chip.kind === 'engine' ? resolveRuntimeBrand(chip.value) : null;
@@ -846,6 +848,8 @@ export default function NodeDetailScreen({
                 </View>
               );
             })}
+            {/* #6027 —— 「节点信息」顶部胶囊行露出 Antigravity 额度，首屏 0 滚动可见（老节点/非 agy 静默不占位）。 */}
+            <AgyQuotaSummaryPill quota={agyQuota} testID="node-header-agy-quota" />
           </View>
         ) : null}
       </View>
@@ -904,7 +908,6 @@ export default function NodeDetailScreen({
 
   const content = (() => {
     const promptPending = node && node.alias === alias ? promptPendingFromNode(node) : null;
-    const agyQuota = pickFresherAgyQuota(extractAgyQuota(node), extractAgyQuota(s));
     if (section === 'overview') return (
       <View style={{ gap: spacing.xl }}>
         {/* #5841 —— 「CLI 正在等选项」（第一期：只读可观测；null 或缺字段即收起，绝不留旧 kind）。 */}
@@ -916,6 +919,8 @@ export default function NodeDetailScreen({
             onSaved={(description, attrsRevision) => setNode(prev => prev ? { ...prev, description, attrs_revision: attrsRevision } : prev)}
             onConflict={() => { void load(); }} />
         ) : null}
+        {/* #6022 / #6027 —— Antigravity 极简双列额度卡片前移至概览首屏可见位置（老节点/非 agy 静默不占位）。 */}
+        <AgyQuotaCard quota={agyQuota} testID="node-overview-agy-quota" />
         <View>
           <SectionTitle title="概览" />
           <View style={[card, { flexDirection: 'row', flexWrap: 'wrap' }]}>
@@ -934,8 +939,6 @@ export default function NodeDetailScreen({
             </View>
           ) : null}
         </View>
-        {/* #6022 —— Antigravity 周额度与 5 小时剩余额度可视化（仅有效 agy_quota 时展示；老节点/非 agy 静默不占位）。 */}
-        <AgyQuotaCard quota={agyQuota} testID="node-overview-agy-quota" />
         {/* board #694 —— 重启 / 停止放在主人看的地方:概览。置灰也画出来,底下一句原因 + 下一步(收编 / 没有 daemon)。
             只读页(聊天里的「节点信息」)也在:重启 / 停止是主人在这里要的;删除 / 启动仍只在节点详情的「危险操作」里。 */}
         {backgroundTarget ? <NodeSessionControl key={JSON.stringify([cfg.serverUrl, cfg.token, backgroundTarget])} cfg={cfg} target={backgroundTarget} /> : null}

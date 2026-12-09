@@ -1,36 +1,45 @@
-// #6022 — Antigravity (`agy`) 周额度与 5 小时剩余额度可视化卡片 + 轻量角标。
+// #6022 / #6027 — Antigravity (`agy`) 周额度与 5 小时剩余额度极简可视化卡片 + 轻量胶囊。
 //
-// 设计原则：
-//   - 克制、低噪音、明暗主题自动适配（走 theme.ts 语义色 token）。
+// 设计原则（方案 A：苹果 / 微信极简风）：
+//   - 克制、留白清晰、明暗主题自动适配；高度压缩约 60%，移动端不再吃掉半屏。
+//   - 去掉厚重图标与工业深绿条：4px 超细圆角进度条 + 低饱和薄荷绿 / 琥珀黄 / 珊瑚红语义色。
+//   - 当前活跃分组左右双列展示（周额度 + 5 小时）；非活跃分组默认折叠为底部单行弱提示，点击可展开明细。
 //   - 仅当存在有效 `agy_quota` 快照时渲染；老节点 / 非 agy 节点静默返回 null，不占位不闪烁。
-//   - 低额度预警色：<= 5% 红（colors.failed）、<= 20% 琥珀（colors.blocked）、正常绿（colors.running）。
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
-import { colors, onThemeChange, radius, spacing, type as typeScale, weight } from './theme';
+import { colors, onThemeChange, radius, spacing, themeMode, type as typeScale, weight } from './theme';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
 import { fullTextTitleRef } from './full-text-title';
 import {
   agyQuotaTone,
   formatAgyQuotaBadge,
+  formatAgyQuotaCollapsedGroup,
+  formatAgyQuotaCompactReset,
+  formatAgyQuotaHeaderSummary,
   formatAgyQuotaObservedAge,
-  formatAgyQuotaReset,
-  orderAgyQuotaGroups,
   parseAgyQuotaSnapshot,
+  partitionAgyQuotaGroups,
   type AgyQuotaBucket,
   type AgyQuotaSnapshot,
   type AgyQuotaTone,
 } from './agy-quota-model';
 
-function toneColor(tone: AgyQuotaTone): string {
-  if (tone === 'critical') return colors.failed;
-  if (tone === 'warning') return colors.blocked;
-  return colors.running;
+/** Restrained Apple/WeChat semantic fills: low-saturation mint-teal / amber / coral red. */
+function quotaToneColor(tone: AgyQuotaTone): string {
+  const dark = themeMode() === 'dark';
+  if (tone === 'critical') return dark ? '#E36B6B' : '#D94B4B';
+  if (tone === 'warning') return dark ? '#E0A44B' : '#D48A1F';
+  return dark ? '#5BBF98' : '#3E9E7A';
 }
 
-function BucketRow({
+function quotaTrackColor(): string {
+  return themeMode() === 'dark' ? 'rgba(255,255,255,0.09)' : 'rgba(15,23,42,0.07)';
+}
+
+function MetricCell({
   bucket,
   language,
   testIDPrefix,
@@ -42,28 +51,29 @@ function BucketRow({
   const { t } = useTranslation();
   const pct = Math.round(bucket.remaining_pct);
   const tone = agyQuotaTone(pct);
-  const barColor = toneColor(tone);
-  const reset = formatAgyQuotaReset(bucket.reset_at, Date.now(), language);
-  const resetLine = reset.started
-    ? (reset.isDue ? reset.text : t('agy.quota.resetsAt', { time: reset.text }))
-    : t('agy.quota.notStarted');
+  const barColor = quotaToneColor(tone);
+  const reset = formatAgyQuotaCompactReset(bucket.reset_at, Date.now(), language);
   const pctColor = tone === 'healthy' ? colors.text : barColor;
+  const labelKey = bucket.window === 'weekly' ? 'agy.quota.window.weekly' : 'agy.quota.window.5hShort';
 
   return (
-    <View style={styles.bucketRow} testID={`${testIDPrefix}-${bucket.window}`}>
-      <View style={styles.bucketHeader}>
-        <Text style={[styles.bucketLabel, { color: colors.textSecondary }]} numberOfLines={1}>
-          {t(bucket.window === 'weekly' ? 'agy.quota.window.weekly' : 'agy.quota.window.5h')}
+    <View
+      style={[styles.metricCell, { backgroundColor: colors.subtleFill }]}
+      testID={`${testIDPrefix}-${bucket.window}`}
+    >
+      <View style={styles.metricTop}>
+        <Text style={[styles.metricLabel, { color: colors.textSecondary }]} numberOfLines={1}>
+          {t(labelKey)}
         </Text>
         <Text
-          style={[styles.bucketPct, { color: pctColor }]}
+          style={[styles.metricPct, { color: pctColor }]}
           numberOfLines={1}
           testID={`${testIDPrefix}-${bucket.window}-pct`}
         >
           {`${pct}%`}
         </Text>
       </View>
-      <View style={[styles.track, { backgroundColor: colors.subtleFill }]}>
+      <View style={[styles.track, { backgroundColor: quotaTrackColor() }]}>
         <View
           style={[
             styles.fill,
@@ -77,10 +87,34 @@ function BucketRow({
       <Text
         style={[styles.resetText, { color: colors.textMuted }]}
         numberOfLines={1}
+        ellipsizeMode="tail"
         testID={`${testIDPrefix}-${bucket.window}-reset`}
       >
-        {resetLine}
+        {reset.text}
       </Text>
+    </View>
+  );
+}
+
+function MetricRow({
+  buckets,
+  language,
+  testIDPrefix,
+}: {
+  buckets: readonly AgyQuotaBucket[];
+  language: 'zh' | 'en';
+  testIDPrefix: string;
+}) {
+  return (
+    <View style={styles.metricRow}>
+      {buckets.map(bucket => (
+        <MetricCell
+          key={bucket.id}
+          bucket={bucket}
+          language={language}
+          testIDPrefix={testIDPrefix}
+        />
+      ))}
     </View>
   );
 }
@@ -100,19 +134,20 @@ export default function AgyQuotaCard({
 }) {
   const { t, language } = useTranslation();
   const [, setThemeTick] = useState(0);
+  const [expandedSecondary, setExpandedSecondary] = useState<Record<string, boolean>>({});
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
 
   const parsed = parseAgyQuotaSnapshot(quota);
   if (!parsed) return null;
 
-  const observedAge = formatAgyQuotaObservedAge(parsed.observed_at, Date.now(), language);
-  const orderedGroups = parsed.status === 'ok'
-    ? orderAgyQuotaGroups(parsed.groups, parsed.active_group)
-    : [];
+  const observedAge = formatAgyQuotaObservedAge(parsed.observed_at, Date.now(), language, { compact: true });
+  const { primary, secondary } = parsed.status === 'ok'
+    ? partitionAgyQuotaGroups(parsed.groups, parsed.active_group)
+    : { primary: null, secondary: [] };
 
   // Fallback synthetic buckets if Hub reported top-level percentages without detailed groups.
   const fallbackBuckets: AgyQuotaBucket[] = [];
-  if (parsed.status === 'ok' && !orderedGroups.length) {
+  if (parsed.status === 'ok' && !primary) {
     if (parsed.weekly_remaining_pct !== null) {
       fallbackBuckets.push({
         id: 'weekly',
@@ -133,6 +168,10 @@ export default function AgyQuotaCard({
     }
   }
 
+  const toggleSecondary = (name: string) => {
+    setExpandedSecondary(prev => ({ ...prev, [name]: !prev[name] }));
+  };
+
   return (
     <View
       testID={testID}
@@ -147,10 +186,14 @@ export default function AgyQuotaCard({
     >
       <View style={styles.header}>
         <View style={styles.headerLeft}>
-          <Ionicons name="speedometer-outline" size={15} color={colors.accent} />
           <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
             {t('agy.quota.title')}
           </Text>
+          {primary ? (
+            <Text style={[styles.groupCaption, { color: colors.textMuted }]} numberOfLines={1} ellipsizeMode="tail" testID={`${testID}-primary-name`}>
+              {primary.name}
+            </Text>
+          ) : null}
         </View>
         {observedAge ? (
           <Text style={[styles.observed, { color: colors.textMuted }]} numberOfLines={1} testID={`${testID}-observed`}>
@@ -162,7 +205,7 @@ export default function AgyQuotaCard({
       {parsed.status === 'needs_login' ? (
         <View style={styles.noticeWrap} testID={`${testID}-needs-login`}>
           <View style={styles.noticeRow}>
-            <Ionicons name="log-in-outline" size={16} color={colors.blocked} style={styles.noticeIcon} />
+            <Ionicons name="log-in-outline" size={15} color={colors.blocked} style={styles.noticeIcon} />
             <Text style={[styles.noticeText, { color: colors.textSecondary }]}>
               {t('agy.quota.needsLogin')}
             </Text>
@@ -190,7 +233,7 @@ export default function AgyQuotaCard({
 
       {parsed.status === 'unavailable' ? (
         <View style={styles.noticeRow} testID={`${testID}-unavailable`}>
-          <Ionicons name="cloud-offline-outline" size={16} color={colors.textMuted} style={styles.noticeIcon} />
+          <Ionicons name="cloud-offline-outline" size={15} color={colors.textMuted} style={styles.noticeIcon} />
           <Text style={[styles.noticeText, { color: colors.textMuted }]}>
             {t('agy.quota.unavailable')}
           </Text>
@@ -198,55 +241,72 @@ export default function AgyQuotaCard({
       ) : null}
 
       {parsed.status === 'ok' ? (
-        orderedGroups.length > 0 ? (
+        primary ? (
           <View style={styles.groupsWrap} testID={`${testID}-groups`}>
-            {orderedGroups.map((group, idx) => {
-              const isActive = parsed.active_group !== null && group.name === parsed.active_group;
+            <View testID={`${testID}-group-0`}>
+              <MetricRow
+                buckets={primary.buckets}
+                language={language}
+                testIDPrefix={`${testID}-g0`}
+              />
+            </View>
+            {secondary.map((group, sIdx) => {
+              const groupIndex = sIdx + 1;
+              const isOpen = expandedSecondary[group.name] === true;
+              const collapsed = formatAgyQuotaCollapsedGroup(group, language);
+              const warnColor = collapsed.tone === 'healthy' ? colors.textMuted : quotaToneColor(collapsed.tone);
               return (
                 <View
                   key={group.name}
-                  style={[
-                    styles.groupBlock,
-                    idx > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingTop: spacing.md },
-                  ]}
-                  testID={`${testID}-group-${idx}`}
+                  style={[styles.secondaryBlock, { borderTopColor: colors.border }]}
+                  testID={`${testID}-group-${groupIndex}`}
                 >
-                  <View style={styles.groupHeader}>
-                    <Text style={[styles.groupName, { color: colors.text }]} numberOfLines={1}>
-                      {group.name}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: isOpen }}
+                    accessibilityLabel={t('agy.quota.toggleGroup', { group: group.name })}
+                    onPress={() => toggleSecondary(group.name)}
+                    hitSlop={4}
+                    testID={`${testID}-group-${groupIndex}-toggle`}
+                    style={({ pressed }) => [styles.secondaryRow, pressed && { opacity: 0.7 }]}
+                  >
+                    <Text
+                      style={[
+                        styles.secondarySummary,
+                        { color: collapsed.tone === 'healthy' ? colors.textMuted : warnColor },
+                      ]}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                      testID={`${testID}-group-${groupIndex}-summary`}
+                    >
+                      {collapsed.label}
                     </Text>
-                    {isActive ? (
-                      <View style={[styles.activeTag, { backgroundColor: colors.tonalBg }]} testID={`${testID}-active-tag`}>
-                        <Text style={[styles.activeTagText, { color: colors.accent }]} numberOfLines={1}>
-                          {t('agy.quota.activeGroup')}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-                  <View style={styles.bucketsWrap}>
-                    {group.buckets.map(bucket => (
-                      <BucketRow
-                        key={bucket.id}
-                        bucket={bucket}
+                    <Ionicons
+                      name={isOpen ? 'chevron-up' : 'chevron-down'}
+                      size={12}
+                      color={colors.textMuted}
+                    />
+                  </Pressable>
+                  {isOpen ? (
+                    <View style={styles.secondaryDetail} testID={`${testID}-group-${groupIndex}-detail`}>
+                      <MetricRow
+                        buckets={group.buckets}
                         language={language}
-                        testIDPrefix={`${testID}-g${idx}`}
+                        testIDPrefix={`${testID}-g${groupIndex}`}
                       />
-                    ))}
-                  </View>
+                    </View>
+                  ) : null}
                 </View>
               );
             })}
           </View>
         ) : fallbackBuckets.length > 0 ? (
-          <View style={styles.bucketsWrap} testID={`${testID}-fallback`}>
-            {fallbackBuckets.map(bucket => (
-              <BucketRow
-                key={bucket.id}
-                bucket={bucket}
-                language={language}
-                testIDPrefix={`${testID}-fb`}
-              />
-            ))}
+          <View testID={`${testID}-fallback`}>
+            <MetricRow
+              buckets={fallbackBuckets}
+              language={language}
+              testIDPrefix={`${testID}-fb`}
+            />
           </View>
         ) : (
           <Text style={[styles.noticeText, { color: colors.textMuted }]} testID={`${testID}-empty`}>
@@ -280,7 +340,7 @@ export function AgyQuotaBadge({
   const badge = formatAgyQuotaBadge(quota, { compact, lang: language });
   if (!badge) return null;
 
-  const dotColor = toneColor(badge.tone);
+  const dotColor = quotaToneColor(badge.tone);
   const bg = badge.tone === 'healthy' ? colors.subtleFill : `${dotColor}18`;
   const border = badge.tone === 'healthy' ? colors.border : `${dotColor}55`;
   const textColor = badge.tone === 'healthy' ? colors.textSecondary : dotColor;
@@ -314,28 +374,72 @@ export function AgyQuotaBadge({
   );
 }
 
+/**
+ * First-screen summary pill for NodeDetailScreen's top meta pill bar (#6027),
+ * e.g. `● 周余 61% · 5h 94%`. Silently returns null for non-agy / legacy nodes.
+ */
+export function AgyQuotaSummaryPill({
+  quota,
+  testID = 'node-header-agy-quota',
+}: {
+  quota: AgyQuotaSnapshot | null | undefined;
+  testID?: string;
+}) {
+  const { language } = useTranslation();
+  const [, setThemeTick] = useState(0);
+  useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
+
+  const summary = formatAgyQuotaHeaderSummary(quota, { lang: language });
+  if (!summary) return null;
+
+  const dotColor = quotaToneColor(summary.tone);
+  const bg = summary.tone === 'healthy' ? colors.subtleFill : `${dotColor}16`;
+  const textColor = summary.tone === 'healthy' ? colors.textSecondary : dotColor;
+
+  return (
+    <View
+      testID={testID}
+      accessibilityLabel={summary.tooltip}
+      ref={fullTextTitleRef(summary.tooltip) as any}
+      style={[styles.headerSummaryPill, { backgroundColor: bg }]}
+    >
+      <View style={[styles.headerSummaryDot, { backgroundColor: dotColor }]} />
+      <Text
+        selectable={false}
+        numberOfLines={1}
+        ref={fullTextTitleRef(summary.tooltip) as any}
+        style={[styles.headerSummaryText, { color: textColor }]}
+      >
+        {summary.text}
+      </Text>
+    </View>
+  );
+}
+
 const makeStyles = () => StyleSheet.create({
   card: {
-    borderRadius: radius.md,
+    borderRadius: radius.surface,
     borderWidth: StyleSheet.hairlineWidth,
-    padding: spacing.md,
-    gap: spacing.md,
+    paddingHorizontal: spacing.md + 2,
+    paddingVertical: spacing.sm + 4,
+    gap: spacing.sm + 2,
   },
   cardStandalone: {
-    marginTop: spacing.md,
+    marginTop: 0,
   },
   cardPanel: {
-    marginBottom: spacing.md,
+    marginTop: spacing.md,
+    marginHorizontal: spacing.md,
   },
   header: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'baseline',
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
   headerLeft: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'baseline',
     gap: 6,
     flexShrink: 1,
     minWidth: 0,
@@ -343,64 +447,52 @@ const makeStyles = () => StyleSheet.create({
   title: {
     fontSize: typeScale.small,
     fontWeight: weight.strong,
-    flexShrink: 1,
-  },
-  observed: {
-    fontSize: typeScale.caption,
     flexShrink: 0,
   },
-  groupsWrap: {
-    gap: spacing.md,
-  },
-  groupBlock: {
-    gap: spacing.sm,
-  },
-  groupHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.xs,
-  },
-  groupName: {
-    fontSize: typeScale.small,
-    fontWeight: weight.strong,
+  groupCaption: {
+    fontSize: 11,
     flexShrink: 1,
     minWidth: 0,
   },
-  activeTag: {
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-    borderRadius: radius.sm,
+  observed: {
+    fontSize: 11,
     flexShrink: 0,
   },
-  activeTagText: {
-    fontSize: 10.5,
-    fontWeight: weight.strong,
-  },
-  bucketsWrap: {
+  groupsWrap: {
     gap: spacing.sm,
   },
-  bucketRow: {
+  metricRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: spacing.sm,
+  },
+  metricCell: {
+    flex: 1,
+    minWidth: 0,
+    borderRadius: radius.md,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 5,
+  },
+  metricTop: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
     gap: 4,
   },
-  bucketHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  bucketLabel: {
-    fontSize: typeScale.caption,
+  metricLabel: {
+    fontSize: 11,
     flexShrink: 1,
   },
-  bucketPct: {
-    fontSize: typeScale.small,
+  metricPct: {
+    fontSize: 17,
+    lineHeight: 20,
     fontWeight: weight.strong,
     fontVariant: ['tabular-nums'],
     flexShrink: 0,
   },
   track: {
-    height: 6,
+    height: 4,
     borderRadius: radius.pill,
     overflow: 'hidden',
   },
@@ -409,7 +501,29 @@ const makeStyles = () => StyleSheet.create({
     borderRadius: radius.pill,
   },
   resetText: {
-    fontSize: 11,
+    fontSize: 10.5,
+    lineHeight: 14,
+  },
+  secondaryBlock: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 7,
+    gap: spacing.sm,
+  },
+  secondaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.xs,
+    paddingVertical: 1,
+  },
+  secondarySummary: {
+    fontSize: 11.5,
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  secondaryDetail: {
+    paddingTop: 1,
   },
   noticeWrap: {
     gap: spacing.sm,
@@ -431,7 +545,7 @@ const makeStyles = () => StyleSheet.create({
   actionBtn: {
     alignSelf: 'flex-start',
     paddingHorizontal: spacing.md,
-    paddingVertical: 6,
+    paddingVertical: 5,
     borderRadius: radius.sm,
     borderWidth: StyleSheet.hairlineWidth,
   },
@@ -467,6 +581,25 @@ const makeStyles = () => StyleSheet.create({
   },
   pillTextXs: {
     fontSize: 10,
+  },
+  headerSummaryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+    flexShrink: 0,
+  },
+  headerSummaryDot: {
+    width: 6,
+    height: 6,
+    borderRadius: radius.pill,
+    flexShrink: 0,
+  },
+  headerSummaryText: {
+    fontSize: typeScale.small,
+    fontVariant: ['tabular-nums'],
   },
 });
 let styles = makeStyles();

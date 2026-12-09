@@ -282,6 +282,8 @@ export const chatTranslations = {
   'agy.quota.activeGroup': ['当前', 'Active'],
   'agy.quota.window.weekly': ['周额度', 'Weekly'],
   'agy.quota.window.5h': ['5 小时额度', '5-hour'],
+  'agy.quota.window.5hShort': ['5 小时', '5h'],
+  'agy.quota.toggleGroup': ['展开或收起 {group} 额度详情', 'Toggle {group} quota details'],
   'agy.quota.resetsAt': ['{time}重置', 'Resets {time}'],
   'agy.quota.notStarted': ['未开始计时', 'Not started'],
   'agy.quota.needsLogin': ['Antigravity 当前未登录，无法读取额度。请重新登录后查看。', 'Antigravity is not signed in. Sign in to view quota.'],
