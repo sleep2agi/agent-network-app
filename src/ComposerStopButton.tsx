@@ -1,8 +1,8 @@
-// #4591 —— 聊天页「停止当前回合」按钮。
+// #4591 / #6049 —— 聊天页「停止当前回合」极简胶囊按钮（苹果 / 微信克制质感）。
 //
-// 只负责画紧凑高辨识度胶囊按钮：什么时候能点由 ChatScreen 用 interruptable(sessionStatus) 决定，
+// 只负责画精致轻盈的语义胶囊：什么时候能点由 ChatScreen 用 interruptable(sessionStatus) 决定，
 // 详细超时/失败解释走输入框上方的 composerNotice 轻提示，不再把一长串灰字焊在工具栏里。
-import { ActivityIndicator, Pressable } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
 import { Text } from './ui-text';
 
 import { Ionicons } from './icons';
@@ -30,14 +30,23 @@ export default function ComposerStopButton(props: {
         : label;
   const actionable = enabled && !busy && state.phase !== 'interrupted';
   const isDark = themeMode() === 'dark';
-  const accent = view.tone === 'success' ? colors.running : view.tone === 'muted' ? colors.textMuted : colors.failed;
+  // Soft restrained coral-red / mint-teal palette aligned with AgyQuotaCard & TokenUsageCard.
+  const accent = view.tone === 'success'
+    ? (isDark ? '#5BBF98' : '#3E9E7A')
+    : view.tone === 'muted'
+      ? colors.textMuted
+      : (isDark ? '#E36B6B' : '#D94B4B');
   const pillBg = view.tone === 'muted'
     ? colors.subtleFill
-    : `${accent}${isDark ? '22' : '14'}`;
+    : view.tone === 'success'
+      ? (isDark ? 'rgba(91,191,152,0.14)' : 'rgba(62,158,122,0.09)')
+      : (isDark ? 'rgba(227,107,107,0.14)' : 'rgba(217,75,75,0.08)');
   const pillBorder = view.tone === 'muted'
     ? colors.border
-    : `${accent}${isDark ? '52' : '38'}`;
-  const iconSize = desktop ? 11 : 10;
+    : view.tone === 'success'
+      ? (isDark ? 'rgba(91,191,152,0.30)' : 'rgba(62,158,122,0.24)')
+      : (isDark ? 'rgba(227,107,107,0.32)' : 'rgba(217,75,75,0.22)');
+  const iconSize = desktop ? 10 : 9;
 
   return (
     <Pressable
@@ -54,28 +63,29 @@ export default function ComposerStopButton(props: {
           alignItems: 'center',
           justifyContent: 'center',
           gap: ds(4),
-          height: desktop ? ds(30) : ds(26),
-          paddingHorizontal: desktop ? spacing.md : spacing.sm,
+          height: desktop ? ds(28) : ds(24),
+          paddingHorizontal: desktop ? spacing.sm + 4 : spacing.sm + 1,
           borderRadius: radius.pill,
-          borderWidth: 1,
+          borderWidth: StyleSheet.hairlineWidth,
           backgroundColor: pillBg,
           borderColor: pillBorder,
+          flexShrink: 0,
         },
-        !actionable && !busy && view.tone !== 'success' && { opacity: 0.5 },
+        !actionable && !busy && view.tone !== 'success' && { opacity: 0.48 },
         pressed && actionable && { opacity: 0.72 },
       ]}
     >
       {view.kind === 'spinner' ? (
-        <ActivityIndicator size="small" color={accent} style={{ transform: [{ scale: 0.72 }] }} />
+        <ActivityIndicator size="small" color={accent} style={{ transform: [{ scale: 0.68 }] }} />
       ) : view.kind === 'check' ? (
-        <Ionicons name="checkmark" size={desktop ? 13 : 12} color={accent} />
+        <Ionicons name="checkmark" size={desktop ? 12 : 11} color={accent} />
       ) : view.kind === 'retry' ? (
-        <Ionicons name="refresh" size={desktop ? 12 : 11} color={accent} />
+        <Ionicons name="refresh" size={desktop ? 11 : 10} color={accent} />
       ) : (
         <Ionicons name="stop" size={iconSize} color={accent} />
       )}
       <Text
-        style={{ fontSize: desktop ? 12 : 11, fontWeight: weight.strong, color: accent }}
+        style={{ fontSize: desktop ? 12 : 11, lineHeight: desktop ? 15 : 14, fontWeight: weight.strong, color: accent }}
         numberOfLines={1}
         testID="composer-stop-label"
       >

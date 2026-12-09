@@ -35,7 +35,7 @@ ck('found the mobile model row', rowAt > 0 && row.includes('composer-variant-ent
 ck('model row sits above the input row', rowAt > 0 && rowAt < chat.indexOf('<View style={[styles.inputRow,'));
 ck('input row carries the bottom safe-area inset', inputRow.includes('paddingBottom: spacing.sm + (plusMenuOpen ? 0 : composerInset)'));
 ck('model row no longer carries the inset', !row.includes('composerInset'));
-ck('footer is inset to the text-box column', row.includes('paddingLeft: modelRowInset.left') && row.includes('paddingRight: modelRowInset.right'));
+ck('footer aligns cleanly with composer horizontal edges (no stepped inset mismatch)', !row.includes('paddingLeft: modelRowInset.left') && chat.includes('composerModelRow: { flexDirection: \'row\', alignItems: \'center\', gap: spacing.xs, paddingHorizontal: spacing.md'));
 ck('long model names truncate to one line', /numberOfLines=\{1\} ellipsizeMode="middle" testID="composer-model"/.test(row));
 ck('mobile pill shows the placeholder label', row.includes('{composerVariantPillLabel(footerVariant)}'));
 ck('a11y label keeps the explicit unknown', row.includes("t('chat.modelPicker.variantA11y', { value: composerVariantLabel(footerVariant) })"));

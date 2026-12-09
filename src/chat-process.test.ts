@@ -21,6 +21,7 @@ import {
   resolveProcessStopRoute,
   saveProcessTurnHistory,
   selectVisibleRunningSteps,
+  shouldShowProcessInlineStop,
   sliceStdoutTail,
   stripInternalProcessJargon,
 } from './chat-process';
@@ -304,12 +305,17 @@ const hasNoJargon = (s: string) => FORBIDDEN_JARGON.every(w => !s.toLowerCase().
     && resolveProcessStopRoute({ source: 'local_ipc', localIpcConnected: false, canHubInterrupt: true }) === 'remote_hub'
     && resolveProcessStopRoute({ source: 'local_ipc', localIpcConnected: false, canHubInterrupt: false }) === 'none');
 
-  ck('ChatScreen 过程面板停止按钮在远程节点上复用 pressInterrupt 与 interrupt 状态（与输入栏停止同一通道）',
+  ck('ChatScreen 过程面板停止按钮与输入栏单屏去重（输入栏已显示停止时不重复挂第二个红停止按钮）',
     chat.includes('resolveProcessStopRoute(')
+    && chat.includes('shouldShowProcessInlineStop(')
     && chat.includes("stopRoute === 'remote_hub'")
     && chat.includes('? pressInterrupt')
     && chat.includes('stopState={processStopState}')
-    && chat.includes('stopEnabled={processStopEnabled}'));
+    && chat.includes('stopEnabled={processStopEnabled}')
+    && shouldShowProcessInlineStop({ stopRoute: 'remote_hub', composerShowsStop: true }) === false
+    && shouldShowProcessInlineStop({ stopRoute: 'local_ipc', composerShowsStop: true }) === false
+    && shouldShowProcessInlineStop({ stopRoute: 'local_ipc', composerShowsStop: false }) === true
+    && shouldShowProcessInlineStop({ stopRoute: 'none', composerShowsStop: false }) === false);
 
   ck('ChatProcessPanel 运行中停止按钮与 ComposerStopButton 保持同一视觉与状态语义（stopButtonPresentation + stop 图标 + 语义色）',
     panel.includes('stopButtonPresentation(')

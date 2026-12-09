@@ -261,6 +261,26 @@ export function hasFreshInterruptReply(
   });
 }
 
+export type ComposerTurnBarMode = 'none' | 'inline' | 'stacked';
+
+/**
+ * #6049 — 移动/平板端输入栏上方运行态控制条排布：
+ * - 无动作 → 'none'；
+ * - 窄屏（paneWidth < 430）且满载 3 动作（停止 + 打断并发送 + 插话）→ 'stacked'（与模型行齐左折行，保住模型胶囊 ≥ 60dp）；
+ * - 其余所有常态（空草稿仅停止 / 1–2 动作 / 折叠屏与平板宽屏）→ 'inline'（单一整齐工具栏，彻底消除阶梯错位）。
+ */
+export function composerTurnBarLayout(input: {
+  hasStop: boolean;
+  hasInterruptSend: boolean;
+  hasInject: boolean;
+  paneWidth: number;
+}): ComposerTurnBarMode {
+  if (!input.hasStop && !input.hasInterruptSend && !input.hasInject) return 'none';
+  const count = (input.hasStop ? 1 : 0) + (input.hasInterruptSend ? 1 : 0) + (input.hasInject ? 1 : 0);
+  if (count >= 3 && input.paneWidth > 0 && input.paneWidth < 430) return 'stacked';
+  return 'inline';
+}
+
 /** 会话状态从「在飞」翻走后算不算截断证据。只在**我们自己刚发过停止**时用，
  *  否则「回合自然结束」也会被当成停止成功。 */
 export function statusFlipProvesInterrupted(previous: string | null | undefined, next: string | null | undefined): boolean {
