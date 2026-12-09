@@ -62,7 +62,7 @@ import { fullTextTitleRef } from './full-text-title';
 import { AgyQuotaBadge } from './AgyQuotaCard';
 import { TokenUsageBadge } from './TokenUsageCard';
 import { useTokenUsageIndex } from './token-usage-store';
-import { resolveNodeTokenUsage } from './token-usage-model';
+import { resolveSessionTokenUsage } from './token-usage-model';
 import {
   agyQuotaIndexFromNodes,
   mergeSessionsPreservingAgyQuota,
@@ -327,8 +327,9 @@ export default function AgentsScreen({
   const [creatorByAlias, setCreatorByAlias] = useState<Map<string, string>>(new Map());
   /** #6022 — /api/nodes 投影的 Antigravity 额度索引；配合 ?light=1 会话合并不丢失已有额度。 */
   const [agyQuotaIndex, setAgyQuotaIndex] = useState<AgyQuotaIndex>(() => ({ byNodeId: new Map(), byAlias: new Map() }));
-  /** #6045 — Hub /api/token-usage 24h & 7d 用量索引（非 Agy 节点展示紧凑胶囊，失败静默）。 */
-  const tokenUsageIndex = useTokenUsageIndex(cfg, !preview);
+  /** #6045 — Hub /api/token-usage 24h & 7d 用量索引（按列表实际出现的多网络去重拉取并严格隔离，失败静默）。 */
+  const sessionNetworkIds = useMemo(() => sessions.map(s => s.network_id), [sessions]);
+  const tokenUsageIndex = useTokenUsageIndex(cfg, !preview, sessionNetworkIds);
   const sessionsRef = useRef<Session[]>(sessions);
   sessionsRef.current = sessions;
   /** 刚被「不显示该对话」的那条 + 撤销条(误点一次就消失,用户会以为丢了)。 */
@@ -944,7 +945,7 @@ export default function AgentsScreen({
     const rowDesc = descByAlias.get(item.alias) ?? '';
     const rowCreator = creatorByAlias.get(item.alias) ?? '';
     const rowQuota = resolveSessionAgyQuota(item, agyQuotaIndex);
-    const rowTokenUsage = resolveNodeTokenUsage(item, tokenUsageIndex);
+    const rowTokenUsage = resolveSessionTokenUsage(item, tokenUsageIndex, cfg.networkId);
     return (
     <Pressable
       testID={`agent-row-${item.alias}`}
@@ -1190,7 +1191,7 @@ export default function AgentsScreen({
     const rowDesc = descByAlias.get(item.alias) ?? '';
     const rowCreator = creatorByAlias.get(item.alias) ?? '';
     const rowQuota = resolveSessionAgyQuota(item, agyQuotaIndex);
-    const rowTokenUsage = resolveNodeTokenUsage(item, tokenUsageIndex);
+    const rowTokenUsage = resolveSessionTokenUsage(item, tokenUsageIndex, cfg.networkId);
     // 手机上整窗渐变时行底色让出来（选中/按下仍给一档，否则光被一行行盖掉）。
     const rowBg = selected ? colors.rowActive : mobileGlowActive() ? 'transparent' : colors.bg;
     const badge = rowBadge(item.alias);

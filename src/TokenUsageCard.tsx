@@ -77,6 +77,7 @@ export default function TokenUsageCard({
   if (!hasRenderableTokenUsage(usage, opencodeUsage, agyQuota)) return null;
 
   const activeWindow = windowKey === '24h' ? usage?.h24 ?? null : usage?.d7 ?? null;
+  const activeWindowReady = windowKey === '24h' ? usage?.h24Ready !== false : usage?.d7Ready !== false;
   const ctx = formatOpencodeContext(opencodeUsage, language);
   const costText = formatCostUsd(activeWindow?.cost_usd);
 
@@ -169,7 +170,7 @@ export default function TokenUsageCard({
         </View>
       ) : usage && (usage.h24 || usage.d7) ? (
         <Text style={[styles.emptyWindow, { color: colors.textMuted }]} testID={`${testID}-empty-window`}>
-          {t('token.usage.emptyWindow')}
+          {activeWindowReady ? t('token.usage.emptyWindow') : t('token.usage.windowUnavailable')}
         </Text>
       ) : null}
     </>

@@ -303,6 +303,7 @@ export const chatTranslations = {
   'token.usage.cacheNote': ['单列，不计入总用量', 'Separate from total'],
   'token.usage.costLine': ['费用 {cost}', 'Cost {cost}'],
   'token.usage.emptyWindow': ['该时间窗口暂无用量', 'No usage in this window'],
+  'token.usage.windowUnavailable': ['该时间窗口暂未获取到数据', 'Window data unavailable'],
   'chat.info.search': ['查找聊天内容', 'Search chat'],
   'chat.info.btw': ['BTW 旁路提问', 'BTW side question'],
   'chat.info.pin': ['置顶聊天', 'Pin chat'],

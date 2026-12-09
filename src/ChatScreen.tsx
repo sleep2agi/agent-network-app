@@ -156,7 +156,7 @@ import AgyLoginCard from './AgyLoginCard';
 import { AgyQuotaBadge } from './AgyQuotaCard';
 import { TokenUsageBadge } from './TokenUsageCard';
 import { useTokenUsageIndex } from './token-usage-store';
-import { extractOpencodeUsage, resolveNodeTokenUsage, type OpencodeUsageSnapshot } from './token-usage-model';
+import { extractOpencodeUsage, resolveSessionTokenUsage, type OpencodeUsageSnapshot } from './token-usage-model';
 import { extractAgyQuota, pickFresherAgyQuota, type AgyQuotaSnapshot } from './agy-quota-model';
 import MessageSenderInfo from './MessageSenderInfo';
 import { messageAvatarAuthor } from './message-avatar-target';
@@ -887,7 +887,6 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const [deptPickerOpen, setDeptPickerOpen] = useState(false);
   const [agyLoginOpen, setAgyLoginOpen] = useState(false);
   const [agyNodeInfo, setAgyNodeInfo] = useState<{ alias: string; capable: boolean; state: AgyLoginDisplayState; nodeId: string | null; quota: AgyQuotaSnapshot | null; opencodeUsage?: OpencodeUsageSnapshot | null }>({ alias: '', capable: false, state: 'unknown', nodeId: null, quota: null, opencodeUsage: null });
-  const tokenUsageIndex = useTokenUsageIndex(cfg);
   const [forkOpenScope, setForkOpenScope] = useState<object | null>(null);
   // 右侧边栏(ChatToolRail)停靠:root 的 paddingRight 让出它的宽度,气泡区随之变窄。
   // root 的 onLayout 量到的是含 padding 的外宽,paneWidth 要扣掉侧栏才是聊天区真实宽度。
@@ -2972,6 +2971,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // A-B-A gets a fresh scope as well; no credentials enter a serialized key.
   const composerModelScope = useMemo(() => ({}), [cfg, alias]);
   const controlSession = controlState?.scope === composerModelScope ? controlState.session : null;
+  const tokenUsageIndex = useTokenUsageIndex(cfg, true, [controlSession?.network_id, fallbackNetworkId]);
   const localNodesSnap = useSyncExternalStore(subscribeLocalNodes, getLocalNodesSnapshot, getLocalNodesSnapshot);
   const resolvedLocalNodeId = controlSession?.node_id
     ?? findLocalNodeIdForScope(localChatScope, { alias }, localNodesSnap)
@@ -3877,9 +3877,14 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     agyNodeMatchesAlias ? agyNodeInfo.quota : null,
     extractAgyQuota(controlSession),
   );
-  const chatTokenUsage = resolveNodeTokenUsage(
-    { node_id: controlSession?.node_id ?? (agyNodeMatchesAlias ? agyNodeInfo.nodeId : null), alias },
+  const chatTokenUsage = resolveSessionTokenUsage(
+    {
+      node_id: controlSession?.node_id ?? (agyNodeMatchesAlias ? agyNodeInfo.nodeId : null),
+      alias,
+      network_id: controlSession?.network_id ?? fallbackNetworkId,
+    },
     tokenUsageIndex,
+    cfg.networkId,
   );
   const chatOpencodeUsage = extractOpencodeUsage(controlSession)
     ?? (agyNodeMatchesAlias ? agyNodeInfo.opencodeUsage ?? null : null);
