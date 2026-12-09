@@ -112,7 +112,7 @@ export function TaskTagChips({ tags }: { tags?: readonly string[] }) {
   const colorsOf = useTaskBoard(s => s.tagCatalog?.colors);
   if (!tags?.length) return null;
   return <View testID="task-tag-chips" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4, maxWidth: '100%' }}>
-    {tags.map(tag => <View key={tag} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, height: 18, backgroundColor: colors.subtleFill, borderRadius: radius.item, paddingHorizontal: 6, maxWidth: '100%' }}>{colorsOf?.[tag] ? <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: colorsOf[tag] }} /> : null}<Text numberOfLines={1} style={{ flexShrink: 1, color: colors.textSecondary, fontSize: 11 }}>{tag}</Text></View>)}
+    {tags.map(tag => <View key={tag} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, height: 20, backgroundColor: colors.subtleFill, borderRadius: radius.item, paddingHorizontal: 6, maxWidth: '100%' }}>{colorsOf?.[tag] ? <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: colorsOf[tag] }} /> : null}<Text numberOfLines={1} style={{ flexShrink: 1, color: colors.textSecondary, fontSize: 11 }}>{tag}</Text></View>)}
   </View>;
 }
 

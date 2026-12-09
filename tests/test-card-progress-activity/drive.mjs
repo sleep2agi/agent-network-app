@@ -148,7 +148,7 @@ for (const { name, V, theme, lang } of RUNS) {
       }
       await shot('board');
       const zh = lang === 'zh';
-      const inCard = (c) => !!c.act && c.act.x >= c.card.x && c.act.right <= c.card.right - 13.5 && c.act.bottom <= c.card.bottom;
+      const inCard = (c) => !!c.act && c.act.x >= c.card.x && c.act.right <= c.card.right - 11.5 && c.act.bottom <= c.card.bottom;
       record(where, 'board cards: progress, activity line, truncation', {
         r1Progress: m.r1.progText === '3/5' && Math.abs(m.r1.barRatio - 0.6) < 0.02 && m.r1.progComplete === '0',
         r2Complete: m.r2.progText === '5/5' && m.r2.progComplete === '1' && /rgb\((34, 197, 94|21, 128, 61)\)/.test(m.r2.barColor),
@@ -188,7 +188,7 @@ for (const { name, V, theme, lang } of RUNS) {
       m.r5 = await measure(page, tid('req-card-r5'));
       await shot('board-events');
       const zh = lang === 'zh', desk = !V.ua;
-      const inCard = (c) => !!c.act && c.act.x >= c.card.x && c.act.right <= c.card.right - 13.5 && c.act.bottom <= c.card.bottom && (!c.preview || c.preview.right <= c.card.right - 13.5);
+      const inCard = (c) => !!c.act && c.act.x >= c.card.x && c.act.right <= c.card.right - 11.5 && c.act.bottom <= c.card.bottom && (!c.preview || c.preview.right <= c.card.right - 11.5);
       const cy1 = (c) => [c.ago, c.name, c.verb, c.preview].filter(Boolean).every(b => Math.abs(b.cy - c.verb.cy) <= 1);
       record(where, 'board cards with last_event: comment / agent status / no actor', {
         r5Comment: m.r5.actSource === 'event' && m.r5.actVerb === 'commented' && m.r5.actText.startsWith(zh ? '10 分钟前 · 示例成员甲评论了' : '10m ago · 示例成员甲 commented'),

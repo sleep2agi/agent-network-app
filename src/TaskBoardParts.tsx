@@ -132,15 +132,15 @@ export const makeTaskStyles = (glass = false) => StyleSheet.create({
   cardTitlePhone: { fontSize: 14.5, lineHeight: 20 },
   cardSeq: { fontSize: 11, lineHeight: 20, flexShrink: 0, fontVariant: ['tabular-nums'] },
   cardDone: { color: colors.textMuted, textDecorationLine: 'line-through' },
-  meta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 6, rowGap: 4, minHeight: 18 },
+  meta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 6, rowGap: 4, minHeight: 20 },
   metaText: { color: colors.textSecondary, fontSize: typeScale.small, flexShrink: 1 },
   metaMuted: { color: colors.textMuted, fontSize: typeScale.small },
   prioDot: { width: 8, height: 8, borderRadius: radius.pill },
-  // 卡片 / 列表里的「P0」徽标:高 18,和期限 / 项目 / 标签微标同高,一行里中线对齐。
-  prioBadge: { height: 18, minWidth: 24, paddingHorizontal: 5, borderRadius: BOARD_RADIUS.pill, borderWidth: 1, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
-  prioBadgeText: { fontSize: 10.5, fontWeight: weight.strong, lineHeight: 13 },
+  // 卡片 / 列表里的「P0」徽标:高 20,和期限 / 项目 / 标签 / 进度胶囊同高,一行里中线对齐。
+  prioBadge: { height: 20, minWidth: 26, paddingHorizontal: 6, borderRadius: BOARD_RADIUS.pill, borderWidth: 1, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  prioBadgeText: { fontSize: typeScale.caption, fontWeight: weight.strong, lineHeight: 14 },
   owner: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, minWidth: 0 },
-  due: { flexDirection: 'row', alignItems: 'center', gap: 3, height: 18, paddingHorizontal: 6, borderRadius: BOARD_RADIUS.pill },
+  due: { flexDirection: 'row', alignItems: 'center', gap: 3, height: 20, paddingHorizontal: 6, borderRadius: BOARD_RADIUS.pill },
   dueText: { fontSize: typeScale.caption, fontWeight: weight.medium, lineHeight: 14 },
   ghost: { position: 'absolute', zIndex: 50, ...liftedShadow() },
   // 列表(桌面表格)
@@ -393,7 +393,7 @@ export function ProjectChip({ project, s, small = false }: { project: Requiremen
   useTranslation();
   if (!project) return null;
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: small ? 4 : 5, alignSelf: 'flex-start', maxWidth: small ? 140 : '100%', height: small ? 18 : 22, paddingHorizontal: small ? 6 : 8, borderRadius: radius.pill, backgroundColor: project.color + '1f' }} testID="task-project-chip" accessibilityLabel={tr('tasks.copy.86', { v0: project.name })}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: small ? 4 : 5, alignSelf: 'flex-start', maxWidth: small ? 140 : '100%', height: small ? 20 : 22, paddingHorizontal: small ? 6 : 8, borderRadius: radius.pill, backgroundColor: project.color + '1f' }} testID="task-project-chip" accessibilityLabel={tr('tasks.copy.86', { v0: project.name })}>
       <View style={{ width: small ? 6 : 7, height: small ? 6 : 7, borderRadius: radius.pill, backgroundColor: project.color }} />
       <Text style={[s.metaText, { fontSize: small ? 11 : 12, color: project.archived ? colors.textMuted : colors.text }]} numberOfLines={1}>{project.name}</Text>
     </View>
