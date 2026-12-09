@@ -544,11 +544,11 @@ export function formatAgyQuotaBadge(
     if (parsed.active_group) parts.push(`Active: ${parsed.active_group}`);
   } else {
     parts.push(`Antigravity 额度`);
-    parts.push(`周余 ${weeklyPct}%（${weeklyReset.started ? `${weeklyReset.text}重置` : weeklyReset.text}）`);
+    parts.push(`周余 ${weeklyPct}%（${weeklyReset.started ? `${weeklyReset.text} 重置` : weeklyReset.text}）`);
     if (parsed.five_hour_remaining_pct !== null) {
       const fivePct = Math.round(parsed.five_hour_remaining_pct);
       const fiveReset = formatAgyQuotaReset(parsed.five_hour_reset_at, nowMs, lang);
-      parts.push(`5 小时余 ${fivePct}%（${fiveReset.started ? `${fiveReset.text}重置` : fiveReset.text}）`);
+      parts.push(`5 小时余 ${fivePct}%（${fiveReset.started ? `${fiveReset.text} 重置` : fiveReset.text}）`);
     }
     if (parsed.active_group) parts.push(`当前组：${parsed.active_group}`);
   }
