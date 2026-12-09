@@ -240,6 +240,18 @@ const sampleAgyQuota: AgyQuotaSnapshot = {
     && cardSrc.includes('formatCostUsd')
     && cardSrc.includes('export function TokenUsageBadge'));
 
+  const tokenPanelStyle = cardSrc.match(/panelGroup:\s*\{[\s\S]*?\}/)?.[0] ?? '';
+  ck('TokenUsageCard panel variant matches #6048 WeChat full-bleed single collapsible row spec',
+    tokenPanelStyle.includes('borderTopWidth: StyleSheet.hairlineWidth')
+    && tokenPanelStyle.includes('borderBottomWidth: StyleSheet.hairlineWidth')
+    && !tokenPanelStyle.includes('marginHorizontal')
+    && !tokenPanelStyle.includes('borderRadius')
+    && !cardSrc.includes('marginHorizontal: spacing.md')
+    && cardSrc.includes('const [panelExpanded, setPanelExpanded] = useState(false)')
+    && cardSrc.includes('testID={`${testID}-panel-toggle`}')
+    && cardSrc.includes('testID={`${testID}-panel-body`}')
+    && cardSrc.includes('fontSize: 16'));
+
   ck('token-usage-store queries /api/token-usage for 24h & 168h with silent error handling',
     storeSrc.includes('/api/token-usage')
     && storeSrc.includes('fetchWindowJson(cfg, 24)')

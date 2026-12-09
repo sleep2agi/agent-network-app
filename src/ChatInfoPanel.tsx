@@ -185,6 +185,7 @@ export default function ChatInfoPanel({
                 opencodeUsage={opencodeUsage}
                 agyQuota={agyQuota}
                 variant="panel"
+                compactSummary={paneWidth > 0 && paneWidth < 340}
                 testID="chat-info-token-usage"
               />
             </>
@@ -204,6 +205,7 @@ export default function ChatInfoPanel({
             opencodeUsage={opencodeUsage}
             agyQuota={agyQuota}
             variant="panel"
+            compactSummary={paneWidth > 0 && paneWidth < 340}
             testID="chat-info-token-usage"
           />
         </>

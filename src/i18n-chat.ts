@@ -296,6 +296,7 @@ export const chatTranslations = {
   'agy.quota.unavailable': ['暂时无法获取额度（本机或 CLI 未就绪，或 agy 版本较旧）。', 'Quota temporarily unavailable (CLI not ready or older agy version).'],
   'agy.quota.emptyBuckets': ['已连接，暂未上报分组额度详情。', 'Connected; no quota bucket details reported yet.'],
   'token.usage.title': ['Token 用量', 'Token usage'],
+  'token.usage.togglePanel': ['展开或收起 Token 用量详情', 'Toggle Token usage details'],
   'token.usage.total': ['总用量', 'Total'],
   'token.usage.ioLine': ['输入 {input} · 输出 {output}', 'In {input} · Out {output}'],
   'token.usage.cacheRead': ['缓存命中', 'Cache read'],
