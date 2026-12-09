@@ -29,12 +29,23 @@ try {
       await page.goto(web.url);
       await page.locator('[data-agent-alias="示例-A"]').first().click({ timeout: 30000 });
       await page.getByTestId('chat-header-title').waitFor();
-      // Inject deliberately hides for an empty draft, independently of runtime support.
-      await page.locator('textarea').last().fill('能力门控测试草稿');
       // Wait for the full capability read, not just the first fail-closed frame.
       await page.waitForFunction(() => (window.__turnStatusReady === true));
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      // #6049 — Empty draft hides disabled interrupt-and-send & inject buttons; mobile shows single aligned bar.
       const ids = ['composer-stop-entry', 'composer-interrupt-send', 'composer-inject'];
+      assert.equal(await page.getByTestId('composer-stop-entry').count(), expected[0], `${mobile ? 'mobile' : 'desktop'} ${name} empty-draft stop`);
+      assert.equal(await page.getByTestId('composer-interrupt-send').count(), 0, `${mobile ? 'mobile' : 'desktop'} ${name} empty-draft hides interrupt-send`);
+      assert.equal(await page.getByTestId('composer-inject').count(), 0, `${mobile ? 'mobile' : 'desktop'} ${name} empty-draft hides inject`);
+      if (mobile && expected[0] === 1) {
+        const emptyModelRow = await page.getByTestId('composer-model-row').boundingBox();
+        const emptyStop = await page.getByTestId('composer-stop-entry').boundingBox();
+        assert.ok(emptyModelRow && emptyStop, 'mobile empty-draft inline bar should render');
+        assert.ok(Math.abs(emptyStop.y - emptyModelRow.y) <= 10, 'mobile empty-draft stop button shares single row with model pill');
+      }
+      // Once user types a draft, interrupt-and-send & inject appear per capability gate.
+      await page.locator('textarea').last().fill('能力门控测试草稿');
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       for (let i = 0; i < ids.length; i++) assert.equal(await page.getByTestId(ids[i]).count(), expected[i], `${mobile ? 'mobile' : 'desktop'} ${name} ${ids[i]}`);
       if (mobile && name === 'both') {
         const modelRow = await page.getByTestId('composer-model-row').boundingBox();

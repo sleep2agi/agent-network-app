@@ -13,6 +13,7 @@ import {
   POST_STOP_SUPPRESS_MS,
   ackProvesInterrupted,
   activeInterruptTaskId,
+  composerTurnBarLayout,
   effectiveTurnStatus,
   hasActiveInboundTurn,
   hasFreshInterruptReply,
@@ -116,13 +117,24 @@ ck('empty status is not a flip', !statusFlipProvesInterrupted('working', ''));
     screen.includes('hasActiveInboundTurn(messages, alias)') && screen.includes('refreshSessionStatus'));
   ck('post-stop stale working status is suppressed and synced to prevent button rebound',
     screen.includes('isStopSuppressed(postStopSuppress') && screen.includes('POST_STOP_SUPPRESS_MS'));
-  ck('mobile turn controls render in their own composer-turn-row without squashing the model pill',
-    screen.includes('testID="composer-turn-row"') && !screen.slice(screen.indexOf('testID="composer-model-row"'), screen.indexOf('testID="composer-turn-row"')).includes('ComposerStopButton'));
+  ck('mobile turn controls use composerTurnBarLayout (inline single bar by default, aligned stacked only for 3 actions on narrow phones)',
+    screen.includes('composerTurnBarLayout(')
+    && screen.includes('testID="composer-turn-row"')
+    && composerTurnBarLayout({ hasStop: false, hasInterruptSend: false, hasInject: false, paneWidth: 390 }) === 'none'
+    && composerTurnBarLayout({ hasStop: true, hasInterruptSend: false, hasInject: false, paneWidth: 390 }) === 'inline'
+    && composerTurnBarLayout({ hasStop: true, hasInterruptSend: true, hasInject: false, paneWidth: 390 }) === 'inline'
+    && composerTurnBarLayout({ hasStop: true, hasInterruptSend: true, hasInject: true, paneWidth: 390 }) === 'stacked'
+    && composerTurnBarLayout({ hasStop: true, hasInterruptSend: true, hasInject: true, paneWidth: 680 }) === 'inline');
+  ck('#6049 hides disabled interrupt-and-send button when draft is empty (both desktop & mobile)',
+    !screen.includes("(!canSend(draft, attached.length > 0, sending) || interruptSending) && { opacity: 0.45 }")
+    && screen.includes('const showInterruptSend = turnCaps.interrupt && interruptable(turnStatus) && canSend(draft, attached.length > 0, sending);'));
   ck('unconfirmed/failed detail moves into composerNotice instead of bloating the stop button',
     screen.includes("setComposerNotice(t('chat.interrupt.unconfirmed'))"));
   const btn = readFileSync(new URL('./ComposerStopButton.tsx', import.meta.url), 'utf8');
-  ck('stop button renders a compact pill via stopButtonPresentation (never verbose unconfirmed text in label)',
-    btn.includes('stopButtonPresentation(state.phase)') && btn.includes('borderRadius: radius.pill'));
+  ck('stop button renders a compact refined minimalist pill via stopButtonPresentation (hairline border, soft coral palette)',
+    btn.includes('stopButtonPresentation(state.phase)')
+    && btn.includes('borderRadius: radius.pill')
+    && btn.includes('StyleSheet.hairlineWidth'));
 }
 
 // ── 按钮紧凑展示 + 活跃任务终态凭据 ────────────────────────────────────────

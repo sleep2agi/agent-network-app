@@ -52,6 +52,7 @@ import {
   reduceLocalIpcEvent,
   resolveProcessStopRoute,
   saveProcessTurnHistory,
+  shouldShowProcessInlineStop,
   stripInternalProcessJargon,
   type ChatProcessTurn,
 } from './chat-process';
@@ -137,12 +138,12 @@ import { canShowPermissionSection } from './node-permission-model';
 import { descriptionForNode } from './node-description';
 import AvatarStatusRing from './AvatarStatusRing';
 import { chatInfoCaps, chatInfoGroups, chatInfoPresentation, hasAgyLoginCapability, isChatFindKey, normalizeAgyLoginState, type AgyLoginDisplayState, type ChatInfoCaps, type ChatInfoRow } from './chat-info-model';
-import { activeComposerModelValue, composerVariantLabel, composerVariantPillLabel, composerShowsVariantControl, composerModelRowInset, reportedComposerModel, type ComposerModelSnapshot } from './composer-model-label';
+import { activeComposerModelValue, composerVariantLabel, composerVariantPillLabel, composerShowsVariantControl, reportedComposerModel, type ComposerModelSnapshot } from './composer-model-label';
 import type { HubNode } from './api';
 import ComposerModelPalette from './ComposerModelPalette';
 import ComposerStopButton from './ComposerStopButton';
 import ComposerInjectButton from './ComposerInjectButton';
-import { idleInterrupt, interruptable, interruptAfterSend, replyProvesInterrupted, hasFreshInterruptReply, statusFlipProvesInterrupted, ackProvesInterrupted, activeInterruptTaskId, taskSettledProvesInterrupted, hasActiveInboundTurn, isStopSuppressed, effectiveTurnStatus, INTERRUPT_CONFIRM_MS, INTERRUPT_EXIT_GRACE_MS, INTERRUPT_POLL_MS, INTERRUPT_CLEAR_MS, LATE_EVIDENCE_MS, POST_STOP_SUPPRESS_MS, type InterruptState, type StopSuppression } from './turn-interrupt';
+import { idleInterrupt, interruptable, interruptAfterSend, replyProvesInterrupted, hasFreshInterruptReply, statusFlipProvesInterrupted, ackProvesInterrupted, activeInterruptTaskId, taskSettledProvesInterrupted, hasActiveInboundTurn, isStopSuppressed, effectiveTurnStatus, composerTurnBarLayout, INTERRUPT_CONFIRM_MS, INTERRUPT_EXIT_GRACE_MS, INTERRUPT_POLL_MS, INTERRUPT_CLEAR_MS, LATE_EVIDENCE_MS, POST_STOP_SUPPRESS_MS, type InterruptState, type StopSuppression } from './turn-interrupt';
 import { interruptThenConfirm, shouldInterruptBeforeSend } from './turn-steer';
 import { agentSentRow, firstPaintRows, isOutgoingRow, mergeConversationSides, outgoingReplyAuthor, cachedOutgoing, type OutgoingCache } from './chat-outgoing';
 import { canSteer, steerThenConfirm, STEER_ACK_WINDOW_MS } from './steer-delivery';
@@ -3858,7 +3859,46 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // Mobile row, right of the input: ＋ always; 「发送」 next to it once there is something to send.
   const rightSlot = composerRightSlot({ draft, attachmentCount: attached.length, voiceMode });
   const showExpand = !desktop && shouldShowExpand(inputLines, voiceMode);
-  const modelRowInset = composerModelRowInset(voice.available || showExpand, composerControlSize(uiScale().densityFactor), spacing.md, spacing.sm);
+  // #6049 — 输入栏在飞态动作显隐与布局：空草稿隐藏「打断并发送 / 插话」避免灰字废按钮，并作为过程面板单屏停止去重真源。
+  const showComposerStop = turnCaps.interrupt && (interruptable(turnStatus) || interrupt.phase !== 'idle');
+  const showInterruptSend = turnCaps.interrupt && interruptable(turnStatus) && canSend(draft, attached.length > 0, sending);
+  const showInject = turnCaps.steer && canSteer(turnStatus) && canSend(draft, attached.length > 0, sending) && attached.length === 0;
+  const mobileTurnBarMode = composerTurnBarLayout({
+    hasStop: showComposerStop,
+    hasInterruptSend: showInterruptSend,
+    hasInject: showInject,
+    paneWidth,
+  });
+  const mobileTurnActions = (
+    <>
+      {showInterruptSend ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t('chat.steer.action')}
+          accessibilityHint={t('chat.steer.actionHint')}
+          testID="composer-interrupt-send"
+          onPress={() => void submit({ interruptFirst: true })}
+          disabled={interruptSending}
+          hitSlop={{ top: 6, bottom: 6 }}
+          style={({ pressed }) => [
+            styles.composerTurnAction,
+            interruptSending && { opacity: 0.5 },
+            pressed && { opacity: 0.7 },
+          ]}
+        >
+          <Ionicons name="flash-outline" size={12} color={colors.textSecondary} />
+          <Text style={styles.composerTurnActionText} numberOfLines={1}>{t('chat.steer.action')}</Text>
+        </Pressable>
+      ) : null}
+      {showInject ? (
+        <ComposerInjectButton
+          enabled
+          onPress={() => void submit({ inject: true })}
+        />
+      ) : null}
+      {showComposerStop ? <ComposerStopButton state={interrupt} enabled={interruptable(turnStatus)} onPress={pressInterrupt} /> : null}
+    </>
+  );
 
   const exactSideThreadTask = messages.find(message => message.thread_id && message.turn_id);
   const sideThreadScope = exactSideThreadTask?.thread_id && exactSideThreadTask.turn_id
@@ -4442,6 +4482,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                         : stopRoute === 'remote_hub'
                           ? pressInterrupt
                           : undefined;
+                      // #6049 — 当输入栏已提供固定顺手的停止按钮时，过程行尾部不再重复画第二个红「停止」。
+                      const showProcessInlineStop = shouldShowProcessInlineStop({
+                        stopRoute,
+                        composerShowsStop: showComposerStop,
+                      });
                       const processStopState: InterruptState | undefined = stopRoute === 'remote_hub'
                         ? interrupt
                         : undefined;
@@ -4456,7 +4501,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                             <ChatProcessPanel
                               turn={activeProcessTurn}
                               nowMs={processNowMs}
-                              onInterrupt={processStopHandler}
+                              onInterrupt={showProcessInlineStop ? processStopHandler : undefined}
                               interrupting={stopRoute === 'remote_hub' ? interruptBusy : processInterrupting}
                               stopState={processStopState}
                               stopEnabled={processStopEnabled}
@@ -4853,30 +4898,30 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                   <Text style={[styles.priorityButtonText, sendPriority === 'high' && styles.priorityButtonTextActive]}>{t('chat.priority')}</Text>
                 </Pressable>
               ) : null}
-              {/* 「停止」只在节点在跑、或打断还在进行 / 刚有结果时出现；空闲时一直挂着一个灰按钮只是噪音。 */}
-              {turnCaps.interrupt && (interruptable(turnStatus) || interrupt.phase !== 'idle') ? <ComposerStopButton state={interrupt} enabled={interruptable(turnStatus)} desktop onPress={pressInterrupt} /> : null}
-              {turnCaps.interrupt && interruptable(turnStatus) ? (
+              {/* 「停止」只在节点在跑、或打断还在进行 / 刚有结果时出现；空草稿隐藏「打断并发送 / 插话」不挂灰字废按钮（#6049）。 */}
+              {showComposerStop ? <ComposerStopButton state={interrupt} enabled={interruptable(turnStatus)} desktop onPress={pressInterrupt} /> : null}
+              {showInterruptSend ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={t('chat.steer.action')}
                   accessibilityHint={t('chat.steer.actionHint')}
                   testID="composer-interrupt-send"
                   onPress={() => void submit({ interruptFirst: true })}
-                  disabled={!canSend(draft, attached.length > 0, sending) || interruptSending}
+                  disabled={interruptSending}
                   hitSlop={{ top: 6, bottom: 6 }}
                   style={({ pressed }) => [
                     styles.composerTurnAction,
-                    (!canSend(draft, attached.length > 0, sending) || interruptSending) && { opacity: 0.45 },
+                    interruptSending && { opacity: 0.5 },
                     pressed && { opacity: 0.7 },
                   ]}
                 >
-                  <Ionicons name="flash-outline" size={12} color={colors.textMuted} />
+                  <Ionicons name="flash-outline" size={12} color={colors.textSecondary} />
                   <Text style={styles.composerTurnActionText} numberOfLines={1}>{t('chat.steer.action')}</Text>
                 </Pressable>
               ) : null}
-              {turnCaps.steer && canSteer(turnStatus) ? (
+              {showInject ? (
                 <ComposerInjectButton
-                  enabled={canSend(draft, attached.length > 0, sending) && attached.length === 0}
+                  enabled
                   desktop
                   onPress={() => void submit({ inject: true })}
                 />
@@ -4941,70 +4986,49 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         </View>
       ) : null}
       {modelPaletteOverlay}
-      {/* admin 2026-11-10：模型 / 思考档位放在输入行**上面**。原来在「按住 说话」下面、贴着屏幕底边，
-          切语音 / 键盘时很容易误触。底部安全区改由输入行垫。 */}
-      <View style={[styles.composerModelRow, { paddingLeft: modelRowInset.left, paddingRight: modelRowInset.right, paddingTop: spacing.xs }]} testID="composer-model-row">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t('chat.modelSheetOpen')}
-          onPress={() => setModelSheetOpen(v => !v)}
-          hitSlop={{ top: 6, bottom: 6 }}
-          style={({ pressed }) => [styles.composerModelPill, pressed && { opacity: 0.6 }]}
-          testID="composer-model-entry"
-        >
-          <Ionicons name="cube-outline" size={12} color={colors.textMuted} />
-          <Text style={styles.composerModelPillText} numberOfLines={1} ellipsizeMode="middle" testID="composer-model">
-            {footerModel || (modelFixedByNode ? t('chat.modelFixed') : t('chat.modelSelect'))}
-          </Text>
-          <Ionicons name="chevron-down" size={10} color={colors.textMuted} />
-        </Pressable>
-        {showVariantControl ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t('chat.modelPicker.variantA11y', { value: composerVariantLabel(footerVariant) })}
-          onPress={() => setModelSheetOpen(true)}
-          hitSlop={{ top: 6, bottom: 6 }}
-          style={({ pressed }) => [styles.composerVariantPill, pressed && { opacity: 0.6 }]}
-          testID="composer-variant-entry"
-        >
-          <Text style={[styles.composerVariantPillText, footerVariant === undefined && styles.composerPillPlaceholder]} numberOfLines={1} testID="composer-variant">
-            {composerVariantPillLabel(footerVariant)}
-          </Text>
-          <Ionicons name="chevron-down" size={10} color={colors.textMuted} />
-        </Pressable>
+      {/* #6049 — 移动/平板端输入栏上方统一单行工具栏：左对齐模型/思考档位，右对齐在飞态动作（与输入栏左右边缘对齐，
+          彻底消灭两排阶梯错位）；仅当窄屏同时满载 3 颗动作（停止 + 打断并发送 + 插话）时才齐左优雅折至第二行。 */}
+      <View style={styles.composerModelRow} testID="composer-model-row">
+        <View style={styles.composerModelLeft}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t('chat.modelSheetOpen')}
+            onPress={() => setModelSheetOpen(v => !v)}
+            hitSlop={{ top: 6, bottom: 6 }}
+            style={({ pressed }) => [styles.composerModelPill, pressed && { opacity: 0.6 }]}
+            testID="composer-model-entry"
+          >
+            <Ionicons name="cube-outline" size={12} color={colors.textMuted} />
+            <Text style={styles.composerModelPillText} numberOfLines={1} ellipsizeMode="middle" testID="composer-model">
+              {footerModel || (modelFixedByNode ? t('chat.modelFixed') : t('chat.modelSelect'))}
+            </Text>
+            <Ionicons name="chevron-down" size={10} color={colors.textMuted} />
+          </Pressable>
+          {showVariantControl ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t('chat.modelPicker.variantA11y', { value: composerVariantLabel(footerVariant) })}
+            onPress={() => setModelSheetOpen(true)}
+            hitSlop={{ top: 6, bottom: 6 }}
+            style={({ pressed }) => [styles.composerVariantPill, pressed && { opacity: 0.6 }]}
+            testID="composer-variant-entry"
+          >
+            <Text style={[styles.composerVariantPillText, footerVariant === undefined && styles.composerPillPlaceholder]} numberOfLines={1} testID="composer-variant">
+              {composerVariantPillLabel(footerVariant)}
+            </Text>
+            <Ionicons name="chevron-down" size={10} color={colors.textMuted} />
+          </Pressable>
+          ) : null}
+        </View>
+        {mobileTurnBarMode === 'inline' ? (
+          <View style={styles.composerTurnInline} testID="composer-turn-row">
+            {mobileTurnActions}
+          </View>
         ) : null}
       </View>
-      {/* 手机窄屏在飞态：把「停止 / 打断并发送 / 插话」放到独立动作行（不挤占模型胶囊所在行，也避开左右 60dp 缩进），
-          避免 OpenCode V2 满载五控件时把最左侧模型选择胶囊压成空白圆角条；空闲时不渲染，零高度增量。 */}
-      {((turnCaps.interrupt && (interruptable(turnStatus) || interrupt.phase !== 'idle'))
-        || (turnCaps.steer && canSteer(turnStatus) && canSend(draft, attached.length > 0, sending) && attached.length === 0)) ? (
+      {mobileTurnBarMode === 'stacked' ? (
         <View style={styles.composerTurnRow} testID="composer-turn-row">
-          {turnCaps.interrupt && (interruptable(turnStatus) || interrupt.phase !== 'idle') ? <ComposerStopButton state={interrupt} enabled={interruptable(turnStatus)} onPress={pressInterrupt} /> : null}
-          {turnCaps.interrupt && interruptable(turnStatus) ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t('chat.steer.action')}
-              accessibilityHint={t('chat.steer.actionHint')}
-              testID="composer-interrupt-send"
-              onPress={() => void submit({ interruptFirst: true })}
-              disabled={!canSend(draft, attached.length > 0, sending) || interruptSending}
-              hitSlop={{ top: 6, bottom: 6 }}
-              style={({ pressed }) => [
-                styles.composerTurnAction,
-                (!canSend(draft, attached.length > 0, sending) || interruptSending) && { opacity: 0.45 },
-                pressed && { opacity: 0.7 },
-              ]}
-            >
-              <Ionicons name="flash-outline" size={12} color={colors.textMuted} />
-              <Text style={styles.composerTurnActionText} numberOfLines={1}>{t('chat.steer.action')}</Text>
-            </Pressable>
-          ) : null}
-          {turnCaps.steer && canSteer(turnStatus) ? (
-            <ComposerInjectButton
-              enabled={canSend(draft, attached.length > 0, sending) && attached.length === 0}
-              onPress={() => void submit({ inject: true })}
-            />
-          ) : null}
+          {mobileTurnActions}
         </View>
       ) : null}
       <View style={[styles.inputRow, { alignItems: composerRowAlign(inputLines, voiceMode), paddingBottom: spacing.sm + (plusMenuOpen ? 0 : composerInset) }]} onLayout={event => setInputRowLocalTop(event.nativeEvent.layout.y)}>
@@ -5266,11 +5290,13 @@ const makeStyles = (B = bubbleLayout()) =>
   // 手机：输入行下面一行「模型 + 思考档位」控件；未知就写未知，不摆默认值。
   // Build/agent 下拉没有可信数据源（catalog 不含 agent 列表），按需求不显示，不造假。
   // 左右内边距在渲染时按输入框所在列算（composerModelRowInset），底部带 Android 手势条安全区。
-  // 模型胶囊可收缩（长名中间省略），档位胶囊不收缩，两者同高同底色。
-  composerModelRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  composerTurnRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: spacing.xs },
-  composerTurnAction: { flexDirection: 'row', alignItems: 'center', gap: ds(3), paddingHorizontal: ds(2), flexShrink: 0 },
-  composerTurnActionText: { fontSize: 11, color: colors.textMuted },
+  // #6049 — 移动/平板端模型胶囊与在飞态控制栏：左右与输入行外缘齐平，常态合为单行消除阶梯错位。
+  composerModelRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.md, paddingTop: spacing.xs },
+  composerModelLeft: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  composerTurnInline: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flexShrink: 0 },
+  composerTurnRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.md, paddingTop: spacing.xs },
+  composerTurnAction: { flexDirection: 'row', alignItems: 'center', gap: ds(3), height: ds(24), paddingHorizontal: spacing.sm, borderRadius: radius.pill, backgroundColor: colors.subtleFill, flexShrink: 0 },
+  composerTurnActionText: { fontSize: 11, lineHeight: 14, color: colors.textSecondary },
   composerModelPill: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, minWidth: 0, height: 24, paddingHorizontal: 8, borderRadius: radius.pill, backgroundColor: colors.inputBg },
   composerModelPillText: { fontSize: ds(11), lineHeight: 14, color: colors.textSecondary, flexShrink: 1, minWidth: 0 },
   composerVariantPill: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0, height: 24, paddingHorizontal: 8, borderRadius: radius.pill, backgroundColor: colors.inputBg },

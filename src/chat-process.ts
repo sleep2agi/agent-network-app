@@ -1198,3 +1198,16 @@ export function resolveProcessStopRoute(params: {
   if (params.canHubInterrupt) return 'remote_hub';
   return 'none';
 }
+
+/**
+ * #6049 — 单屏唯一「停止」入口判定：
+ * 当输入栏已展示 ComposerStopButton 时，ChatProcessPanel 不再重复挂第二个红「停止」按钮；
+ * 仅在输入栏未展示停止入口且存在可用通道（如本机 IPC 独占/只读态）时保留行内停止。
+ */
+export function shouldShowProcessInlineStop(params: {
+  stopRoute: ProcessStopRoute;
+  composerShowsStop: boolean;
+}): boolean {
+  if (params.stopRoute === 'none') return false;
+  return !params.composerShowsStop;
+}

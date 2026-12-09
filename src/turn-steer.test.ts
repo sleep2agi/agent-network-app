@@ -180,9 +180,10 @@ const deps = (over: Partial<Parameters<typeof interruptThenConfirm>[0]> = {}) =>
   ck('plain send keeps the one-request contract (interrupt needs the explicit opt-in)',
     screen.includes("opts?.interruptFirst === true && shouldInterruptBeforeSend(turnStatus)")
     && /if \(shouldInterruptBeforeSend\((?:sessionStatus|turnStatus)\)\) \{/.test(screen) === false);
-  // 空闲时两条路都不打断：按钮只在在飞时渲染，submit 的打断分支也要在飞才成立。
-  ck('idle shows no interrupt action and never interrupts',
-    (screen.match(/\{turnCaps\.interrupt && interruptable\(turnStatus\) \? \(/g) ?? []).length === 2
+  // 空闲与空草稿时都不渲染打断发送按钮：只在在飞且有有效草稿时渲染，submit 的打断分支也要在飞才成立（#6049）。
+  ck('idle or empty draft shows no interrupt-and-send action and never interrupts',
+    screen.includes('const showInterruptSend = turnCaps.interrupt && interruptable(turnStatus) && canSend(draft, attached.length > 0, sending);')
+    && (screen.match(/\{showInterruptSend \? \(/g) ?? []).length === 2
     && !shouldInterruptBeforeSend('idle'));
   ck('no send when the interrupt is unconfirmed',
     /verdict !== 'confirmed'[\s\S]{0,400}return;/.test(screen));
