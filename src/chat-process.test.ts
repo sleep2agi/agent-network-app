@@ -12,13 +12,16 @@ import {
   formatCompletedSummary,
   formatRunningSummary,
   getProcessTurnHistory,
+  getRemoteTaskStageSteps,
   humanizeProcessPhase,
   humanizeToolLabel,
   MAX_STEPS_PER_TURN,
   PROCESS_FRAME_MS,
   PROCESS_MISSING_LABEL,
+  recordRemoteTaskStageStep,
   reduceLocalIpcEvent,
   resolveProcessStopRoute,
+  resolveRowProcessTurn,
   saveProcessTurnHistory,
   selectVisibleRunningSteps,
   shouldShowProcessInlineStop,
@@ -330,6 +333,96 @@ const hasNoJargon = (s: string) => FORBIDDEN_JARGON.every(w => !s.toLowerCase().
     && agents.includes('activateChatProcessScope(localScope)')
     && settings.includes('activateLocalIpcScope(null)')
     && settings.includes('clearAllChatProcessHistory()'));
+
+  // #6056: 排队消息不顶掉正在执行消息的详细 ChatProcessPanel，并合并 Hub stage_steps 历史步骤
+  activateChatProcessScope('scope-6056');
+  const t1 = 'task_exec_6056';
+  const t2 = 'task_queue_6056';
+  recordRemoteTaskStageStep('scope-6056', t1, { stage: 'thinking', detail: '分析改动范围', step_count: 1, stage_updated_at: '2026-12-09T13:29:05Z', runtime_submitted_at: '2026-12-09T13:29:02Z' });
+  recordRemoteTaskStageStep('scope-6056', t1, { stage: 'tool', detail: '正在运行单元测试', step_count: 2, stage_updated_at: '2026-12-09T13:29:15Z', runtime_submitted_at: '2026-12-09T13:29:02Z' });
+  const remoteTurnA = buildRemoteProcessTurn({
+    taskId: t1,
+    waiting: {
+      stage: 'thinking',
+      runtimeName: 'OpenCode',
+      showSlowHint: false,
+      elapsedMs: 30_000,
+      remoteStage: 'tool',
+      detail: '正在运行单元测试',
+      stepCount: 2,
+    },
+    task: {
+      created_at: '2026-12-09T13:29:00Z',
+      delivered_at: '2026-12-09T13:29:00Z',
+      started_at: '2026-12-09T13:29:01Z',
+      runtime_submitted_at: '2026-12-09T13:29:02Z',
+      stage: 'tool',
+      detail: '正在运行单元测试',
+      step_count: 2,
+      stage_steps: [
+        { stage: 'thinking', detail: '阅读需求文档', started_at: '2026-12-09T13:29:02Z', duration_ms: 3000 },
+        { stage: 'thinking', detail: '分析改动范围', started_at: '2026-12-09T13:29:05Z', duration_ms: 10_000 },
+      ],
+    },
+    remoteSteps: getRemoteTaskStageSteps('scope-6056', t1),
+    nowMs: Date.parse('2026-12-09T13:29:31Z'),
+  });
+
+  const rowForExecuting = resolveRowProcessTurn({
+    rowKey: `id:${t1}`,
+    rowTaskId: t1,
+    executingKey: `id:${t1}`,
+    executingTaskId: t1,
+    executingStage: 'thinking',
+    liveLocalProcess: null,
+    activeRemoteProcess: remoteTurnA,
+  });
+  const rowForQueued = resolveRowProcessTurn({
+    rowKey: `id:${t2}`,
+    rowTaskId: t2,
+    executingKey: `id:${t1}`,
+    executingTaskId: t1,
+    executingStage: 'thinking',
+    liveLocalProcess: null,
+    activeRemoteProcess: remoteTurnA,
+  });
+
+  ck('#6056 正在执行的第 1 条消息持续完整渲染 ChatProcessPanel 及合并后的详细步骤，第 2 条排队消息不顶掉它',
+    rowForExecuting !== null
+    && rowForExecuting.taskId === t1
+    && rowForExecuting.steps.length === 3
+    && rowForExecuting.steps[0]?.label === '阅读需求文档'
+    && rowForExecuting.steps[1]?.label === '分析改动范围'
+    && rowForExecuting.steps[2]?.label === '正在运行单元测试'
+    && rowForQueued === null);
+
+  const localTurnA = createEmptyProcessTurn({ taskId: t1, source: 'local_ipc', runtime: 'opencode-cli' });
+  const localHitA = resolveRowProcessTurn({
+    rowKey: `id:${t1}`,
+    rowTaskId: t1,
+    executingKey: `id:${t1}`,
+    executingTaskId: t1,
+    executingStage: 'thinking',
+    liveLocalProcess: localTurnA,
+    activeRemoteProcess: remoteTurnA,
+  });
+  const localMissB = resolveRowProcessTurn({
+    rowKey: `id:${t2}`,
+    rowTaskId: t2,
+    executingKey: `id:${t1}`,
+    executingTaskId: t1,
+    executingStage: 'thinking',
+    liveLocalProcess: localTurnA,
+    activeRemoteProcess: remoteTurnA,
+  });
+  ck('#6056 本机 IPC 过程优先绑定到正在执行消息，绝不错挂到后续排队消息',
+    localHitA?.source === 'local_ipc' && localMissB === null);
+
+  ck('#6056 ChatScreen 解耦 activeExecutingMsg 与排队消息，并按 task_id/msgKey 绑定过程面板及全量补录轮询步骤',
+    chat.includes('selectActiveExecutingMessage(')
+    && chat.includes('resolveRowProcessTurn(')
+    && chat.includes('activeExecutingMsg')
+    && !chat.includes('isLatestRow ? activeRemoteProcess : null'));
 }
 
 console.log(`${pass}/${total} passed`);

@@ -6,10 +6,13 @@ import {
   applyStageOverlaysToMessages,
   applyTaskStageToMessages,
   friendlyChatRuntimeName,
+  hasEarlierActiveTaskInMessages,
+  isExecutingWaitingTask,
   nextSlowHintDelayMs,
   parseHubTimestampMs,
   recordStageOverlay,
   resolveChatWaitingState,
+  selectActiveExecutingMessage,
 } from './chat-waiting-stage';
 import {
   onConversationTaskStage,
@@ -377,6 +380,88 @@ ck('parses SQLite UTC and ISO timestamps cleanly',
     && i18nChat.includes("'chat.waiting.thinking'")
     && i18nChat.includes("'chat.waiting.slowHint'")
     && i18nChat.includes('这类 AI 启动较慢，通常 10–30 秒'));
+}
+
+// ── 6. #6056 解耦「正在执行消息」与「最新排队消息」 ──
+{
+  const msgA = {
+    task_id: 't_exec_1',
+    status: 'running',
+    created_at: T0_SQL,
+    delivered_at: T0_SQL,
+    started_at: T0_SQL,
+    runtime_submitted_at: T1_SQL,
+    consumed_at: T2_SQL,
+    stage: 'tool' as const,
+    detail: '正在检查构建产物',
+    step_count: 6,
+  };
+  const msgB = {
+    task_id: 't_queue_2',
+    status: 'delivered',
+    created_at: T2_SQL,
+    delivered_at: T2_SQL,
+    started_at: undefined,
+    runtime_submitted_at: undefined,
+    consumed_at: undefined,
+    stage: null,
+    detail: null,
+    step_count: null,
+  };
+  const msgFailedNewer = {
+    task_id: 't_failed_3',
+    status: 'failed',
+    created_at: T2_SQL,
+    delivered_at: T2_SQL,
+  };
+
+  // Messages are ordered newest-first in ChatScreen
+  const picked = selectActiveExecutingMessage([msgB, msgA]);
+  ck('#6056 selectActiveExecutingMessage locks onto running msgA even when newer msgB is queued ahead in array',
+    isExecutingWaitingTask(msgA) === true
+    && isExecutingWaitingTask(msgB) === false
+    && picked?.task_id === 't_exec_1');
+
+  const pickedOverTerminal = selectActiveExecutingMessage([msgFailedNewer, msgB, msgA]);
+  ck('#6056 selectActiveExecutingMessage ignores newer terminal failed/cancelled rows and keeps running msgA',
+    pickedOverTerminal?.task_id === 't_exec_1');
+
+  const msgA2 = {
+    task_id: 't_exec_2',
+    status: 'running',
+    created_at: T1_SQL,
+    delivered_at: T1_SQL,
+    started_at: T1_SQL,
+    runtime_submitted_at: T2_SQL,
+  };
+  ck('#6056 when multiple tasks are executing, selectActiveExecutingMessage picks the earliest started one',
+    selectActiveExecutingMessage([msgA2, msgA])?.task_id === 't_exec_1');
+
+  const msgQ1 = { task_id: 't_q1', status: 'delivered', created_at: T0_SQL, delivered_at: T0_SQL };
+  const msgQ2 = { task_id: 't_q2', status: 'delivered', created_at: T1_SQL, delivered_at: T1_SQL };
+  ck('#6056 when no task has started yet, selectActiveExecutingMessage falls back to latest waiting message',
+    selectActiveExecutingMessage([msgQ2, msgQ1])?.task_id === 't_q2');
+
+  const nowMs = T0 + 20_000;
+  const stateA = resolveChatWaitingState({
+    task: msgA,
+    runtime: 'opencode-cli',
+    sessionStatus: 'working',
+    isLatestWaiting: true,
+    hasEarlierActiveTask: hasEarlierActiveTaskInMessages([msgB, msgA], msgA, nowMs),
+    nowMs,
+  });
+  const stateB = resolveChatWaitingState({
+    task: msgB,
+    runtime: 'opencode-cli',
+    sessionStatus: 'working',
+    isLatestWaiting: true,
+    hasEarlierActiveTask: hasEarlierActiveTaskInMessages([msgB, msgA], msgB, nowMs),
+    nowMs,
+  });
+  ck('#6056 msgA resolves to thinking with detail while msgB independently resolves to queued',
+    stateA?.stage === 'thinking' && stateA.detail === '正在检查构建产物'
+    && stateB?.stage === 'queued' && stateB.showSlowHint === false);
 }
 
 console.log(`\n${passed}/${total} passed`);

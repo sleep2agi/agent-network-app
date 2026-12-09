@@ -161,6 +161,9 @@ export interface HubTask {
   detail?: string | null;
   step_count?: number | null;
   stage_updated_at?: string | null;
+  /** #6056/#6057 可选历史步骤摘要数组（Hub 尚未支持时缺省，老版本静默无副作用）。 */
+  stage_steps?: ReadonlyArray<HubTaskStageStepSummary> | null;
+  steps?: ReadonlyArray<HubTaskStageStepSummary> | null;
   /** 迟到结果标记(Hub ≥ .213):只在「任务已终态后才回来的结果」上出现,平时不下发这个键。 */
   late?: boolean;
   /** Exact runtime context exposed by SideThread-capable Hubs. */
@@ -169,6 +172,19 @@ export interface HubTask {
   /** Task meta as stored by the hub (JSON). Dashboard sends carry meta.client_request_id — the
    *  optimistic bubble's id — which is how ChatScreen matches its echo to this row (chat-echo.ts). */
   meta_json?: string | null;
+}
+
+export interface HubTaskStageStepSummary {
+  id?: string | null;
+  kind?: string | null;
+  stage?: string | null;
+  label?: string | null;
+  detail?: string | null;
+  status?: string | null;
+  started_at?: string | null;
+  at?: string | null;
+  ts?: string | null;
+  duration_ms?: number | null;
 }
 
 export interface HubConfig {

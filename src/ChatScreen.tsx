@@ -51,6 +51,7 @@ import {
   recordRemoteTaskStageStep,
   reduceLocalIpcEvent,
   resolveProcessStopRoute,
+  resolveRowProcessTurn,
   saveProcessTurnHistory,
   shouldShowProcessInlineStop,
   stripInternalProcessJargon,
@@ -192,6 +193,7 @@ import {
   parseHubTimestampMs,
   recordStageOverlay,
   resolveChatWaitingState,
+  selectActiveExecutingMessage,
   type TaskStagePatch,
 } from './chat-waiting-stage';
 import { fetchAuthMe } from './user-admin-api';
@@ -3687,8 +3689,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // status instead. `created_at` is the hub's space-separated UTC string,
   // so swap space→T and append Z before parsing (cf. time.ts).
   const targetRuntime = nodeRuntimeMeta.runtime ?? reportedValue?.runtime ?? controlSession?.runtime ?? controlSession?.agent ?? null;
-  const latestWaitingMsg = useMemo(() => {
-    return messages.find(
+  const waitingUserMsgs = useMemo(() => {
+    return messages.filter(
       m =>
         !m._pending
         && !m._failed
@@ -3696,8 +3698,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         && !(m.result ?? m.reply)
         && !isRecalledTask(m)
         && resolveSender(m, currentUsername).isCurrentUser,
-    ) ?? null;
+    );
   }, [messages, currentUsername]);
+  const latestWaitingMsg = waitingUserMsgs[0] ?? null;
   const latestWaitingKey = latestWaitingMsg ? msgKey(latestWaitingMsg) : null;
   const latestHasEarlierActive = latestWaitingMsg
     ? hasEarlierActiveTaskInMessages(messages, latestWaitingMsg, waitingNowMs)
@@ -3712,44 +3715,61 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       nowMs: waitingNowMs,
     })
     : null;
-  latestWaitingTaskIdRef.current = latestWaitingMsg?.task_id ?? null;
+  // #6056 — 解耦「当前正在执行消息」与「最新排队消息」：后续补发排队消息绝不顶掉正在执行消息的详细过程面板。
+  const activeExecutingMsg = useMemo(
+    () => selectActiveExecutingMessage(waitingUserMsgs),
+    [waitingUserMsgs],
+  );
+  const activeExecutingKey = activeExecutingMsg ? msgKey(activeExecutingMsg) : null;
+  const executingHasEarlierActive = activeExecutingMsg
+    ? hasEarlierActiveTaskInMessages(messages, activeExecutingMsg, waitingNowMs)
+    : false;
+  const executingWaitingState = activeExecutingMsg
+    ? resolveChatWaitingState({
+      task: activeExecutingMsg,
+      runtime: targetRuntime,
+      sessionStatus,
+      isLatestWaiting: true,
+      hasEarlierActiveTask: executingHasEarlierActive,
+      nowMs: waitingNowMs,
+    })
+    : null;
+  latestWaitingTaskIdRef.current = activeExecutingMsg?.task_id ?? latestWaitingMsg?.task_id ?? null;
   targetRuntimeRef.current = targetRuntime;
 
   // 同步记录远程等待态过程，并在收到回复时自动收口存档（触发「运行中 → 已思考 N 秒」自动收起）
   const activeRemoteProcess = useMemo(() => {
-    if (!latestWaitingMsg || !latestWaitingState) return null;
-    if (latestWaitingState.stage !== 'starting' && latestWaitingState.stage !== 'thinking') return null;
-    const taskId = latestWaitingMsg.task_id || msgKey(latestWaitingMsg);
-    const remoteSteps = latestWaitingMsg.task_id
-      ? getRemoteTaskStageSteps(localChatScope, latestWaitingMsg.task_id)
+    if (!activeExecutingMsg || !executingWaitingState) return null;
+    if (executingWaitingState.stage !== 'starting' && executingWaitingState.stage !== 'thinking') return null;
+    const taskId = activeExecutingMsg.task_id || msgKey(activeExecutingMsg);
+    const remoteSteps = activeExecutingMsg.task_id
+      ? getRemoteTaskStageSteps(localChatScope, activeExecutingMsg.task_id)
       : [];
     return buildRemoteProcessTurn({
       taskId,
-      waiting: latestWaitingState,
-      task: latestWaitingMsg,
+      waiting: executingWaitingState,
+      task: activeExecutingMsg,
       remoteSteps,
       nowMs: processNowMs,
     });
-  }, [latestWaitingMsg, latestWaitingState, localChatScope, remoteStepsVer, processNowMs]);
+  }, [activeExecutingMsg, executingWaitingState, localChatScope, remoteStepsVer, processNowMs]);
 
-  // #6006 P2 轮询兜底：当 SSE 不可用但轮询任务行携带最新 stage/detail 时，幂等单调补录远程步骤。
+  // #6006/#6056 轮询兜底：对所有未回复等待态消息（不局限于最新一条）幂等单调补录远程步骤。
+  const waitingStageSig = waitingUserMsgs
+    .map(m => `${m.task_id ?? ''}|${m.status ?? ''}|${m.stage ?? ''}|${m.detail ?? ''}|${m.step_count ?? ''}|${m.stage_updated_at ?? ''}|${m.runtime_submitted_at ?? ''}|${m.consumed_at ?? ''}`)
+    .join('\n');
   useEffect(() => {
-    const taskId = latestWaitingMsg?.task_id;
-    if (!taskId) return;
-    if (!latestWaitingMsg.stage && !latestWaitingMsg.detail) return;
-    if (recordRemoteTaskStageStep(localChatScope, taskId, latestWaitingMsg)) {
-      setRemoteStepsVer(v => v + 1);
+    let changed = false;
+    for (const m of waitingUserMsgs) {
+      const taskId = m.task_id;
+      if (!taskId || isTerminalTaskStatus(m.status)) continue;
+      if (!m.stage && !m.detail) continue;
+      if (recordRemoteTaskStageStep(localChatScope, taskId, m)) {
+        changed = true;
+      }
     }
-  }, [
-    localChatScope,
-    latestWaitingMsg?.task_id,
-    latestWaitingMsg?.stage,
-    latestWaitingMsg?.detail,
-    latestWaitingMsg?.step_count,
-    latestWaitingMsg?.stage_updated_at,
-    latestWaitingMsg?.runtime_submitted_at,
-    latestWaitingMsg?.consumed_at,
-  ]);
+    if (changed) setRemoteStepsVer(v => v + 1);
+  }, [localChatScope, waitingStageSig]);
 
   useEffect(() => {
     if (activeRemoteProcess) {
@@ -3809,15 +3829,16 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       m.created_at &&
       Date.now() - new Date(`${m.created_at.replace(' ', 'T')}Z`).getTime() < 10 * 60 * 1000,
   );
-  const subtitle = latestWaitingState?.stage === 'thinking'
-    ? (latestWaitingState.detail
-      ? stripInternalProcessJargon(latestWaitingState.detail, t('chat.waiting.thinking'))
+  const subtitleWaitingState = executingWaitingState ?? latestWaitingState;
+  const subtitle = subtitleWaitingState?.stage === 'thinking'
+    ? (subtitleWaitingState.detail
+      ? stripInternalProcessJargon(subtitleWaitingState.detail, t('chat.waiting.thinking'))
       : t('chat.waiting.thinking'))
-    : latestWaitingState?.stage === 'starting'
-      ? (latestWaitingState.runtimeName
-        ? t('chat.waiting.subtitleStarting', { runtime: latestWaitingState.runtimeName })
+    : subtitleWaitingState?.stage === 'starting'
+      ? (subtitleWaitingState.runtimeName
+        ? t('chat.waiting.subtitleStarting', { runtime: subtitleWaitingState.runtimeName })
         : t('chat.waiting.subtitleStartingGeneric'))
-      : latestWaitingState?.stage === 'queued'
+      : subtitleWaitingState?.stage === 'queued'
         ? t('chat.waiting.subtitleQueued')
         : processing
           ? t('chat.processing')
@@ -4466,15 +4487,18 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                   )
                 ) : sender.isCurrentUser && !(item.result ?? item.reply) && !isRecalledTask(item) ? (
                   (() => {
-                    const isLatestRow = msgKey(item) === latestWaitingKey;
+                    const rowKey = msgKey(item);
+                    const isLatestRow = rowKey === latestWaitingKey;
                     const rowHasEarlierActive = hasEarlierActiveTaskInMessages(messages, item, waitingNowMs);
-                    const matchesLocalTaskId = Boolean(liveLocalProcess?.taskId && item.task_id && liveLocalProcess.taskId === item.task_id);
-                    const activeLocalTurn = liveLocalProcess
-                      && (matchesLocalTaskId
-                        || (isLatestRow && (!liveLocalProcess.taskId || !item.task_id) && latestWaitingState?.stage !== 'queued'))
-                      ? liveLocalProcess
-                      : null;
-                    const activeProcessTurn = activeLocalTurn ?? (isLatestRow ? activeRemoteProcess : null);
+                    const activeProcessTurn = resolveRowProcessTurn({
+                      rowKey,
+                      rowTaskId: item.task_id ?? null,
+                      executingKey: activeExecutingKey,
+                      executingTaskId: activeExecutingMsg?.task_id ?? null,
+                      executingStage: executingWaitingState?.stage ?? null,
+                      liveLocalProcess,
+                      activeRemoteProcess,
+                    });
                     if (activeProcessTurn) {
                       const canHubInterrupt = turnCaps.interrupt && (interruptable(turnStatus) || interrupt.phase !== 'idle');
                       const stopRoute = resolveProcessStopRoute({
@@ -4525,7 +4549,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                     // 后者红字带重试。服务器行(无 _localId 标志)= hub 已收 = 已送达。
                     // #5998: 统一展示分阶段等待提示（已送达 → 节点已收到，正在启动 <AI>… → 正在思考… + 超 5 秒温和说明）。
                     return (
-                      <TaskExecutionNotice task={item} chatMode runtime={targetRuntime} sessionStatus={sessionStatus} isLatestWaiting={isLatestRow} hasEarlierActiveTask={rowHasEarlierActive} nowMs={waitingNowMs} />
+                      <TaskExecutionNotice task={item} chatMode runtime={targetRuntime} sessionStatus={sessionStatus} isLatestWaiting={rowKey === activeExecutingKey || isLatestRow} hasEarlierActiveTask={rowHasEarlierActive} nowMs={waitingNowMs} />
                     );
                   })()
                 ) : null}
