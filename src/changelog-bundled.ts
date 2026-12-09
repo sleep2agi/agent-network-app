@@ -5,6 +5,10 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.677:",
+  "- 新增：聊天页头部加了一个上下文用量圆环，点开能看到 token 用量图表（#6054）。",
+  "- 修复：过程面板现在只绑定到正在执行的那条消息，翻聊天记录时不再显示别人的过程（#6056）。",
+  "",
   "What's new in 0.2.676:",
   "- 改进：手机端任务看板卡片更紧凑，去掉了嵌套页面外框，翻起来更顺（#6051）。",
   "- 改进：聊天信息页的 Token 用量与额度展开态改成极简样式，不再有格子感（#6052）。",
@@ -2730,6 +2734,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.676": "2026-12-09T15:04:54Z",
   "0.2.675": "2026-12-09T13:42:30Z",
   "0.2.674": "2026-12-09T12:21:37Z",
   "0.2.672": "2026-12-09T07:52:36Z",
