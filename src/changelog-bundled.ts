@@ -5,6 +5,11 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.670:",
+  "- 改进：Antigravity 额度卡片改版——左右双列（周额度 / 5 小时）、4px 细进度条、低额度自动变色；非活跃分组折叠成一行，点开可看明细（#6027）。",
+  "- 改进：节点详情首屏直接看到额度胶囊，不用再翻（#6027）。",
+  "- 修复：节点正忙时长任务排队的新消息，不再被误报成「正在启动」；「排队中」和「启动中」分开显示（#6025）。",
+  "",
   "What's new in 0.2.669:",
   "- 修复：离线状态下「设置 → 关于 → 更新日志」会缺较早版本；现在恢复完整历史（0.2.43 起）。",
   "",
@@ -2699,6 +2704,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.669": "2026-12-08T20:31:58Z",
   "0.2.668": "2026-12-08T15:47:17Z",
   "0.2.667": "2026-12-08T14:13:35Z",
   "0.2.665": "2026-12-08T10:22:10Z",
