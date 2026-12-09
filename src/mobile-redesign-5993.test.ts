@@ -64,6 +64,7 @@ function contrastRatio(hexA: string, hexB: string): number {
     && chatInfoGroupTitleKey(groups[3]!) === 'chat.info.group.node');
   ck('chatInfoRowVisual 为全部条目提供线性图标与淡彩语义',
     chatInfoRowVisual('search').icon === 'search-outline'
+    && chatInfoRowVisual('searchFiles').icon === 'folder-open-outline'
     && chatInfoRowVisual('fork').icon === 'git-branch-outline'
     && chatInfoRowVisual('pin').icon === 'pin-outline'
     && chatInfoRowVisual('section:model').icon === 'hardware-chip-outline'

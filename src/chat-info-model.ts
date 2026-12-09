@@ -187,6 +187,7 @@ export function chatInfoRowVisual(key: ChatInfoRowKey): ChatInfoRowVisual {
   switch (key) {
     case 'department': return { icon: 'business-outline', tone: 'accent' };
     case 'search': return { icon: 'search-outline', tone: 'accent' };
+    case 'searchFiles': return { icon: 'folder-open-outline', tone: 'accent' };
     case 'btw': return { icon: 'chatbubbles-outline', tone: 'accent' };
     case 'fork': return { icon: 'git-branch-outline', tone: 'accent' };
     case 'pin': return { icon: 'pin-outline', tone: 'neutral' };
