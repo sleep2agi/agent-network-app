@@ -155,6 +155,75 @@ function hasTaskStartedExecution(
     || ACTIVE_ACKED.has(status);
 }
 
+export type WaitingTaskCandidate = Pick<
+  HubTask,
+  | 'task_id'
+  | 'status'
+  | 'created_at'
+  | 'delivered_at'
+  | 'started_at'
+  | 'runtime_submitted_at'
+  | 'consumed_at'
+  | 'stage'
+  | 'result'
+  | 'reply'
+>;
+
+/**
+ * #6056 — 判断一条未回复消息是否已真正进入节点执行/启动期（而非仅在队列等待）。
+ * 终态或已有回复的消息一律返回 false。
+ */
+export function isExecutingWaitingTask(task: WaitingTaskCandidate | null | undefined): boolean {
+  if (!task) return false;
+  if (stamped(task.result) || stamped(task.reply) || isTerminalTaskStatus(task.status)) return false;
+  const status = (task.status ?? '').trim().toLowerCase();
+  const remoteStage = normalizeRemoteStageKind(task.stage);
+  return hasTaskStartedExecution(task, status, remoteStage)
+    || stamped(task.runtime_submitted_at)
+    || stamped(task.consumed_at)
+    || isRemoteExecutingStage(remoteStage);
+}
+
+function executingStartOrderMs(task: WaitingTaskCandidate): number {
+  return parseHubTimestampMs(task.started_at)
+    ?? parseHubTimestampMs(task.runtime_submitted_at)
+    ?? parseHubTimestampMs(task.consumed_at)
+    ?? parseHubTimestampMs(task.created_at)
+    ?? parseHubTimestampMs(task.delivered_at)
+    ?? Number.POSITIVE_INFINITY;
+}
+
+/**
+ * #6056 — 从同会话未回复用户消息列表中选出「当前正在执行的消息」：
+ *   1) 跳过终态（failed / timeout / expired / cancelled / replied）；
+ *   2) 优先选真正进入执行/启动期的消息（`isExecutingWaitingTask`）；若多条同时在跑，取最早开始的那条；
+ *   3) 若全部尚未开始执行，回退到最新一条非终态等待消息（或数组首项）。
+ */
+export function selectActiveExecutingMessage<T extends WaitingTaskCandidate>(
+  waitingMessages: ReadonlyArray<T>,
+): T | null {
+  if (waitingMessages.length === 0) return null;
+  let picked: T | null = null;
+  let pickedOrderMs = Number.POSITIVE_INFINITY;
+  let pickedIdx = -1;
+  let firstNonTerminal: T | null = null;
+
+  for (let i = 0; i < waitingMessages.length; i += 1) {
+    const m = waitingMessages[i]!;
+    if (stamped(m.result) || stamped(m.reply) || isTerminalTaskStatus(m.status)) continue;
+    if (!firstNonTerminal) firstNonTerminal = m;
+    if (!isExecutingWaitingTask(m)) continue;
+    const orderMs = executingStartOrderMs(m);
+    // waitingMessages 按最新在前排列：时间戳更早优先；同时间戳时下标更大（更老消息）优先
+    if (!picked || orderMs < pickedOrderMs || (orderMs === pickedOrderMs && i > pickedIdx)) {
+      picked = m;
+      pickedOrderMs = orderMs;
+      pickedIdx = i;
+    }
+  }
+  return picked ?? firstNonTerminal ?? waitingMessages[0] ?? null;
+}
+
 /**
  * 判断同一会话消息列表中，目标消息前方是否已有尚未结束的在跑/排队任务。
  * 兼容旧版 Hub（无 `queue_ahead` 字段时也能感知同会话内的前方长任务）。

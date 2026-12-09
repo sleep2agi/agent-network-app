@@ -633,7 +633,100 @@ function sanitizeRemoteStepLabel(detail: string | null | undefined, stage: Remot
   return stripInternalProcessJargon(normalized, fallback);
 }
 
-/** 从远程 `#5998` / `#6006` / `#6025` `task_stage` 等待态构造统一过程模型（与本机共用同一组件与人话文案）。 */
+function extractTaskHistoricalSteps(
+  task: Pick<HubTask, 'stage_steps' | 'steps'>,
+  taskId: string,
+  hasSubmitted: boolean,
+  fallbackMs: number,
+): ChatProcessStep[] {
+  const raw = Array.isArray(task.stage_steps) && task.stage_steps.length > 0
+    ? task.stage_steps
+    : (Array.isArray(task.steps) ? task.steps : []);
+  if (raw.length === 0) return [];
+  const out: ChatProcessStep[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const entry = raw[i];
+    if (!entry || typeof entry !== 'object') continue;
+    const stage = normalizeRemoteStageKind(entry.stage);
+    const rawDetail = typeof entry.detail === 'string'
+      ? entry.detail
+      : (typeof entry.label === 'string' ? entry.label : null);
+    const normalizedDetail = normalizeRemoteStageDetail(rawDetail);
+    if (!stage && !normalizedDetail) continue;
+    if (stage === 'starting' && (hasSubmitted || !normalizedDetail)) continue;
+    const kind: ChatProcessStepKind =
+      entry.kind === 'thinking' || entry.kind === 'tool' || entry.kind === 'stage'
+        ? entry.kind
+        : remoteStageToStepKind(stage);
+    const label = sanitizeRemoteStepLabel(rawDetail, stage);
+    if (hasSubmitted && label.startsWith('正在启动')) continue;
+    const startedAtMs = parseHubTimestampMs(entry.started_at)
+      ?? parseHubTimestampMs(entry.at)
+      ?? parseHubTimestampMs(entry.ts)
+      ?? fallbackMs;
+    const durationMs = typeof entry.duration_ms === 'number' && Number.isFinite(entry.duration_ms) && entry.duration_ms >= 0
+      ? Math.round(entry.duration_ms)
+      : null;
+    const id = typeof entry.id === 'string' && entry.id.trim()
+      ? entry.id.trim()
+      : `${taskId}-hist-${i}`;
+    const prev = out[out.length - 1];
+    if (prev && prev.kind === kind && prev.label === label) continue;
+    out.push({
+      id,
+      kind,
+      label,
+      status: entry.status === 'running' ? 'running' : 'done',
+      startedAtMs,
+      durationMs,
+    });
+  }
+  return out;
+}
+
+function mergeRemoteProcessSteps(
+  historicalSteps: readonly ChatProcessStep[],
+  liveSteps: readonly ChatProcessStep[],
+): ChatProcessStep[] {
+  if (historicalSteps.length === 0 && liveSteps.length === 0) return [];
+  let overlap = 0;
+  const maxOverlap = Math.min(historicalSteps.length, liveSteps.length);
+  for (let len = maxOverlap; len >= 1; len -= 1) {
+    let matches = true;
+    for (let k = 0; k < len; k += 1) {
+      const h = historicalSteps[historicalSteps.length - len + k]!;
+      const l = liveSteps[k]!;
+      if (h.kind !== l.kind || h.label !== l.label) {
+        matches = false;
+        break;
+      }
+    }
+    if (matches) {
+      overlap = len;
+      break;
+    }
+  }
+  const combined: ChatProcessStep[] = [];
+  for (const step of [...historicalSteps.slice(0, historicalSteps.length - overlap), ...liveSteps]) {
+    const prev = combined[combined.length - 1];
+    if (prev && prev.kind === step.kind && prev.label === step.label) continue;
+    combined.push(step);
+  }
+  const capped = enforceStepCap(combined);
+  return capped.map((step, idx) => {
+    const isLast = idx === capped.length - 1;
+    if (isLast) {
+      return { ...step, status: 'running', durationMs: null };
+    }
+    const next = capped[idx + 1]!;
+    const durationMs = step.durationMs !== null
+      ? step.durationMs
+      : (next.startedAtMs >= step.startedAtMs ? Math.max(0, next.startedAtMs - step.startedAtMs) : null);
+    return { ...step, status: 'done', durationMs };
+  });
+}
+
+/** 从远程 `#5998` / `#6006` / `#6025` / `#6056` `task_stage` 等待态构造统一过程模型（与本机共用同一组件与人话文案）。 */
 export function buildRemoteProcessTurn(input: {
   taskId: string;
   waiting: ChatWaitingState;
@@ -649,6 +742,8 @@ export function buildRemoteProcessTurn(input: {
     | 'detail'
     | 'step_count'
     | 'stage_updated_at'
+    | 'stage_steps'
+    | 'steps'
   >;
   remoteSteps?: readonly ChatProcessStep[];
   nowMs?: number;
@@ -675,9 +770,11 @@ export function buildRemoteProcessTurn(input: {
     : createdMs;
 
   const rawLiveSteps = remoteSteps && remoteSteps.length > 0 ? [...remoteSteps] : [];
-  const liveRemoteSteps = hasSubmitted
+  const filteredLiveSteps = hasSubmitted
     ? rawLiveSteps.filter(step => !step.label.startsWith('正在启动'))
     : rawLiveSteps;
+  const historicalSteps = extractTaskHistoricalSteps(task, taskId, hasSubmitted, runOriginMs);
+  const liveRemoteSteps = mergeRemoteProcessSteps(historicalSteps, filteredLiveSteps);
   let steps: ChatProcessStep[];
   let headline: string;
 
@@ -1210,4 +1307,48 @@ export function shouldShowProcessInlineStop(params: {
 }): boolean {
   if (params.stopRoute === 'none') return false;
   return !params.composerShowsStop;
+}
+
+/**
+ * #6056 — 按 `task_id` / `executingKey` 精确决定某条消息行是否挂载正在运行的 `ChatProcessPanel`：
+ *   1) 优先匹配 `liveLocalProcess`（`taskId` 相同，或双方缺 `taskId` 且本行即 `executingKey` 且非排队态）；
+ *   2) 其次匹配 `activeRemoteProcess`（`taskId` 相同，或双方缺 `taskId` 且本行即 `executingKey`）；
+ *   3) 其余排队/非执行行一律返回 `null`，绝不顶掉正在执行消息的详细过程卡片。
+ */
+export function resolveRowProcessTurn(params: {
+  rowKey: string;
+  rowTaskId?: string | null;
+  executingKey: string | null;
+  executingTaskId?: string | null;
+  executingStage?: ChatWaitingState['stage'] | null;
+  liveLocalProcess: ChatProcessTurn | null;
+  activeRemoteProcess: ChatProcessTurn | null;
+}): ChatProcessTurn | null {
+  const {
+    rowKey,
+    rowTaskId,
+    executingKey,
+    executingTaskId,
+    executingStage,
+    liveLocalProcess,
+    activeRemoteProcess,
+  } = params;
+  const isExecutingRow = Boolean(
+    (executingTaskId && rowTaskId && executingTaskId === rowTaskId)
+    || (executingKey && rowKey === executingKey),
+  );
+  if (liveLocalProcess) {
+    const localTaskMatch = Boolean(liveLocalProcess.taskId && rowTaskId && liveLocalProcess.taskId === rowTaskId);
+    const localFallbackMatch = isExecutingRow
+      && (!liveLocalProcess.taskId || !rowTaskId)
+      && executingStage !== 'queued';
+    if (localTaskMatch || localFallbackMatch) return liveLocalProcess;
+  }
+  if (activeRemoteProcess) {
+    const remoteTaskMatch = Boolean(activeRemoteProcess.taskId && rowTaskId && activeRemoteProcess.taskId === rowTaskId);
+    const remoteFallbackMatch = isExecutingRow
+      && (!activeRemoteProcess.taskId || !rowTaskId || activeRemoteProcess.taskId === rowKey);
+    if (remoteTaskMatch || remoteFallbackMatch) return activeRemoteProcess;
+  }
+  return null;
 }

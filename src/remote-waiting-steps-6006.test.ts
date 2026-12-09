@@ -424,7 +424,7 @@ const T50_SQL = '2026-12-07 12:00:50';
     chat.includes('recordRemoteTaskStageStep(')
     && chat.includes('getRemoteTaskStageSteps(')
     && chat.includes('isTerminalTaskStatus(')
-    && chat.includes('const activeProcessTurn = activeLocalTurn ?? (isLatestRow ? activeRemoteProcess : null);'));
+    && chat.includes('const activeProcessTurn = resolveRowProcessTurn({'));
 }
 
 console.log(`${pass}/${total} passed`);
