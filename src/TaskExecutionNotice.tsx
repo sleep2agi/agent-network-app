@@ -19,6 +19,7 @@ export default function TaskExecutionNotice({
   runtime,
   sessionStatus,
   isLatestWaiting = false,
+  hasEarlierActiveTask = false,
   nowMs,
 }: {
   task: HubTask;
@@ -28,22 +29,25 @@ export default function TaskExecutionNotice({
   runtime?: string | null;
   sessionStatus?: string | null;
   isLatestWaiting?: boolean;
+  hasEarlierActiveTask?: boolean;
   nowMs?: number;
 }) {
   useTranslation();
 
   if (chatMode) {
-    const waiting = resolveChatWaitingState({ task, runtime, sessionStatus, isLatestWaiting, nowMs });
+    const waiting = resolveChatWaitingState({ task, runtime, sessionStatus, isLatestWaiting, hasEarlierActiveTask, nowMs });
     if (!waiting) return null;
     const label = waiting.stage === 'delivered'
       ? t('chat.waiting.delivered')
-      : waiting.stage === 'starting'
-        ? (waiting.runtimeName ? t('chat.waiting.starting', { runtime: waiting.runtimeName }) : t('chat.waiting.startingGeneric'))
-        : waiting.stage === 'thinking'
-          ? (waiting.detail ? stripInternalProcessJargon(waiting.detail, t('chat.waiting.thinking')) : t('chat.waiting.thinking'))
-          : waiting.stage === 'failed'
-            ? t('execution.failed')
-            : t('execution.ended');
+      : waiting.stage === 'queued'
+        ? t('chat.waiting.queued')
+        : waiting.stage === 'starting'
+          ? (waiting.runtimeName ? t('chat.waiting.starting', { runtime: waiting.runtimeName }) : t('chat.waiting.startingGeneric'))
+          : waiting.stage === 'thinking'
+            ? (waiting.detail ? stripInternalProcessJargon(waiting.detail, t('chat.waiting.thinking')) : t('chat.waiting.thinking'))
+            : waiting.stage === 'failed'
+              ? t('execution.failed')
+              : t('execution.ended');
     return (
       <View
         testID={`chat-waiting-stage-${waiting.stage}`}

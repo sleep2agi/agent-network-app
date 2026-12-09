@@ -11,6 +11,7 @@ import { ActivityIndicator, Animated, Pressable, StyleSheet, View } from 'react-
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import { t } from './i18n';
+import './i18n-chat';
 import {
   formatCompletedSummary,
   formatRunningSummary,
@@ -312,7 +313,7 @@ function ChatProcessPanelInner({
 
       {isRunning && turn.slowStartHint ? (
         <Text style={styles.slowHint} testID="chat-process-slow-hint">
-          这类 AI 启动较慢，通常 10–30 秒
+          {t('chat.waiting.slowHint')}
         </Text>
       ) : null}
 

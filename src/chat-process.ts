@@ -12,6 +12,8 @@
 // 纯逻辑，不 import react-native。
 
 import type { HubTask } from './api';
+import { t } from './i18n';
+import './i18n-chat';
 import {
   friendlyChatRuntimeName,
   parseHubTimestampMs,
@@ -631,7 +633,7 @@ function sanitizeRemoteStepLabel(detail: string | null | undefined, stage: Remot
   return stripInternalProcessJargon(normalized, fallback);
 }
 
-/** 从远程 `#5998` / `#6006` `task_stage` 等待态构造统一过程模型（与本机共用同一组件与人话文案）。 */
+/** 从远程 `#5998` / `#6006` / `#6025` `task_stage` 等待态构造统一过程模型（与本机共用同一组件与人话文案）。 */
 export function buildRemoteProcessTurn(input: {
   taskId: string;
   waiting: ChatWaitingState;
@@ -639,6 +641,8 @@ export function buildRemoteProcessTurn(input: {
     HubTask,
     | 'created_at'
     | 'delivered_at'
+    | 'started_at'
+    | 'queue_ahead'
     | 'runtime_submitted_at'
     | 'consumed_at'
     | 'stage'
@@ -652,6 +656,7 @@ export function buildRemoteProcessTurn(input: {
   const { taskId, waiting, task, remoteSteps } = input;
   const nowMs = input.nowMs ?? Date.now();
   const createdMs = parseHubTimestampMs(task.delivered_at) ?? parseHubTimestampMs(task.created_at) ?? nowMs;
+  const startedMs = parseHubTimestampMs(task.started_at);
   const submittedMs = parseHubTimestampMs(task.runtime_submitted_at);
   const consumedMs = parseHubTimestampMs(task.consumed_at);
   const rt = waiting.runtimeName;
@@ -664,6 +669,10 @@ export function buildRemoteProcessTurn(input: {
   const hasSubmitted = Boolean(submittedMs !== null || consumedMs !== null || waiting.stage === 'thinking' || isRemoteExecuting);
   const effectiveStage = hasSubmitted ? 'thinking' : waiting.stage;
   const slowStartHint = effectiveStage === 'starting' && !hasSubmitted && waiting.showSlowHint;
+  // #6025: 一旦任务真正进入执行（带 started_at），计时起点锚定在 started_at，不把排队等待时间算进启动/思考耗时。
+  const runOriginMs = effectiveStage === 'starting' || effectiveStage === 'thinking'
+    ? (startedMs ?? createdMs)
+    : createdMs;
 
   const rawLiveSteps = remoteSteps && remoteSteps.length > 0 ? [...remoteSteps] : [];
   const liveRemoteSteps = hasSubmitted
@@ -688,14 +697,14 @@ export function buildRemoteProcessTurn(input: {
         label: '消息已送达节点',
         status: 'done',
         startedAtMs: createdMs,
-        durationMs: submittedMs !== null ? Math.max(0, submittedMs - createdMs) : null,
+        durationMs: submittedMs !== null ? Math.max(0, submittedMs - runOriginMs) : null,
       },
       {
         id: `${taskId}-submitted`,
         kind: 'stage',
         label: rt ? `已提交给 ${rt}` : '已提交给 AI',
         status: 'done',
-        startedAtMs: submittedMs ?? createdMs,
+        startedAtMs: submittedMs ?? runOriginMs,
         durationMs: consumedMs !== null && submittedMs !== null ? Math.max(0, consumedMs - submittedMs) : null,
       },
       {
@@ -724,11 +733,24 @@ export function buildRemoteProcessTurn(input: {
         kind: 'stage',
         label: startLabel,
         status: 'running',
-        startedAtMs: createdMs,
+        startedAtMs: runOriginMs,
         durationMs: null,
       },
     ];
     headline = startLabel;
+  } else if (effectiveStage === 'queued') {
+    const queuedLabel = t('chat.waiting.queued');
+    steps = [
+      {
+        id: `${taskId}-queued`,
+        kind: 'stage',
+        label: queuedLabel,
+        status: 'running',
+        startedAtMs: createdMs,
+        durationMs: null,
+      },
+    ];
+    headline = queuedLabel;
   } else {
     steps = [
       {
@@ -748,7 +770,7 @@ export function buildRemoteProcessTurn(input: {
     source: 'remote_stage',
     status: 'running',
     runtimeName: rt,
-    startedAtMs: createdMs,
+    startedAtMs: runOriginMs,
     endedAtMs: null,
     durationMs: null,
     headline,
