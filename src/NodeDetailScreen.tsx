@@ -97,7 +97,10 @@ import { rulesFileTarget } from './node-rules';
 import NodeModelSection from './NodeModelSection';
 import AgyLoginCard from './AgyLoginCard';
 import AgyQuotaCard, { AgyQuotaSummaryPill } from './AgyQuotaCard';
+import TokenUsageCard, { TokenUsageBadge } from './TokenUsageCard';
 import { extractAgyQuota, formatAgyQuotaHeaderSummary, pickFresherAgyQuota } from './agy-quota-model';
+import { extractOpencodeUsage, formatTokenUsageBadge, resolveNodeTokenUsage } from './token-usage-model';
+import { useTokenUsageIndex } from './token-usage-store';
 import NodeCodexExecutionSection from './NodeCodexExecutionSection';
 import NodeCodexReasoningSection from './NodeCodexReasoningSection';
 import { NodeCodexProviderSection } from './CodexProviderFields';
@@ -293,6 +296,7 @@ export default function NodeDetailScreen({
 }) {
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
   const [node, setNode] = useState<HubNode | null>(null);
+  const tokenUsageIndex = useTokenUsageIndex(cfg);
   /** #4863 这个节点所在部门的完整路径「A / B / C」；未归属/读不到 = 「未归属」（这一行不再隐藏）。 */
   const [department, setDepartment] = useState<string | null>(null);
   const [orgTree, setOrgTree] = useState<OrgLike>(null);
@@ -692,7 +696,10 @@ export default function NodeDetailScreen({
   const canOpenChat = !!onOpenChat && !(node ? isHostSupervisorNode(node) : false);
   const openNodeChat = () => onOpenChat?.(s.alias, s.network_id ?? cfg.networkId);
   const agyQuota = pickFresherAgyQuota(extractAgyQuota(node), extractAgyQuota(s));
-  const hasHeaderQuotaPill = formatAgyQuotaHeaderSummary(agyQuota) !== null;
+  const nodeTokenUsage = resolveNodeTokenUsage({ node_id: node?.node_id ?? s.node_id, alias: s.alias }, tokenUsageIndex);
+  const nodeOpencodeUsage = extractOpencodeUsage(node) ?? extractOpencodeUsage(s);
+  const hasHeaderQuotaPill = formatAgyQuotaHeaderSummary(agyQuota) !== null
+    || formatTokenUsageBadge(nodeTokenUsage, { compact: false, agyQuota }) !== null;
 
   // 头部卡片:头像 + 名字 + 在线状态 + 运行时/模型/版本/主机小标签。常驻,切分区不动。
   const headerCard = (
@@ -850,6 +857,8 @@ export default function NodeDetailScreen({
             })}
             {/* #6027 —— 「节点信息」顶部胶囊行露出 Antigravity 额度，首屏 0 滚动可见（老节点/非 agy 静默不占位）。 */}
             <AgyQuotaSummaryPill quota={agyQuota} testID="node-header-agy-quota" />
+            {/* #6045 —— 非 agy 节点（如 OpenCode V2）顶部胶囊露出 Token 用量，无数据时静默不占位。 */}
+            <TokenUsageBadge usage={nodeTokenUsage} agyQuota={agyQuota} compact={compact} size="sm" testID="node-header-token-usage" />
           </View>
         ) : null}
       </View>
@@ -921,6 +930,8 @@ export default function NodeDetailScreen({
         ) : null}
         {/* #6022 / #6027 —— Antigravity 极简双列额度卡片前移至概览首屏可见位置（老节点/非 agy 静默不占位）。 */}
         <AgyQuotaCard quota={agyQuota} testID="node-overview-agy-quota" />
+        {/* #6045 —— OpenCode V2 / 通用 Token 用量卡片（与 agyQuota 互斥，无数据时静默不占位）。 */}
+        <TokenUsageCard usage={nodeTokenUsage} opencodeUsage={nodeOpencodeUsage} agyQuota={agyQuota} testID="node-overview-token-usage" />
         <View>
           <SectionTitle title="概览" />
           <View style={[card, { flexDirection: 'row', flexWrap: 'wrap' }]}>
@@ -1079,6 +1090,8 @@ export default function NodeDetailScreen({
         ) : null}
         {/* #6022 —— 与 AgyLoginCard 相邻展示 Antigravity 周/5 小时剩余额度。 */}
         <AgyQuotaCard quota={agyQuota} testID="node-model-agy-quota" />
+        {/* #6045 —— 模型与运行时 Tab 复用极简 Token 用量卡片。 */}
+        <TokenUsageCard usage={nodeTokenUsage} opencodeUsage={nodeOpencodeUsage} agyQuota={agyQuota} testID="node-model-token-usage" />
         {node && daemonProviderNodeRuntime(node.runtime) ? (
           <NodeDaemonProviderSection cfg={cfg} node={node} onManageBinding={() => setActiveSection('overview')} />
         ) : null}

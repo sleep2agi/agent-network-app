@@ -1,0 +1,371 @@
+// #6045 (parent #5338, PR1) — Minimalist Apple/WeChat-style Token Usage card & compact badge
+// for OpenCode V2 (and any runtime reporting Hub `/api/token-usage` counters).
+//
+// Visually mirrors `AgyQuotaCard` / `AgyQuotaBadge` while staying strictly mutually exclusive
+// with active `agy_quota` snapshots so Antigravity nodes keep their exact existing UI.
+import { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './ui-text';
+import { colors, onThemeChange, radius, spacing, themeMode, type as typeScale, weight } from './theme';
+import { useTranslation } from './i18n-react';
+import './i18n-chat';
+import { fullTextTitleRef } from './full-text-title';
+import type { AgyQuotaSnapshot } from './api';
+import {
+  formatCostUsd,
+  formatOpencodeContext,
+  formatTokenCount,
+  formatTokenUsageBadge,
+  hasRenderableTokenUsage,
+  type ContextUsageTone,
+  type NodeTokenUsageSummary,
+  type OpencodeUsageSnapshot,
+  type TokenUsageWindowKey,
+} from './token-usage-model';
+
+function contextToneColor(tone: ContextUsageTone): string {
+  const dark = themeMode() === 'dark';
+  if (tone === 'critical') return dark ? '#E36B6B' : '#D94B4B';
+  if (tone === 'warning') return dark ? '#E0A44B' : '#D48A1F';
+  return dark ? '#5BBF98' : '#3E9E7A';
+}
+
+function trackColor(): string {
+  return themeMode() === 'dark' ? 'rgba(255,255,255,0.09)' : 'rgba(15,23,42,0.07)';
+}
+
+function badgeDotColor(): string {
+  return themeMode() === 'dark' ? '#63B3A1' : '#3E9E7A';
+}
+
+export default function TokenUsageCard({
+  usage,
+  opencodeUsage,
+  agyQuota,
+  variant = 'card',
+  testID = 'token-usage-card',
+}: {
+  usage: NodeTokenUsageSummary | null | undefined;
+  opencodeUsage?: OpencodeUsageSnapshot | null;
+  agyQuota?: AgyQuotaSnapshot | null;
+  /** 'card' for NodeDetailScreen; 'panel' for ChatInfoPanel grouped surface. */
+  variant?: 'card' | 'panel';
+  testID?: string;
+}) {
+  const { t, language } = useTranslation();
+  const [, setThemeTick] = useState(0);
+  useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
+
+  const defaultWin: TokenUsageWindowKey = (usage?.h24?.total_tokens ?? 0) > 0
+    ? '24h'
+    : (usage?.d7?.total_tokens ?? 0) > 0 ? '7d' : '24h';
+  const [windowKey, setWindowKey] = useState<TokenUsageWindowKey>(defaultWin);
+
+  // If 24h has no data when first arriving while 7d does, pick 7d automatically once.
+  const [userPicked, setUserPicked] = useState(false);
+  useEffect(() => {
+    if (!userPicked) setWindowKey(defaultWin);
+  }, [defaultWin, userPicked]);
+
+  if (!hasRenderableTokenUsage(usage, opencodeUsage, agyQuota)) return null;
+
+  const activeWindow = windowKey === '24h' ? usage?.h24 ?? null : usage?.d7 ?? null;
+  const ctx = formatOpencodeContext(opencodeUsage, language);
+  const costText = formatCostUsd(activeWindow?.cost_usd);
+
+  const selectWindow = (next: TokenUsageWindowKey) => {
+    setUserPicked(true);
+    setWindowKey(next);
+  };
+
+  return (
+    <View
+      testID={testID}
+      style={[
+        styles.card,
+        variant === 'panel' ? styles.cardPanel : styles.cardStandalone,
+        { backgroundColor: colors.card, borderColor: colors.border },
+      ]}
+    >
+      <View style={styles.header}>
+        <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
+          {t('token.usage.title')}
+        </Text>
+        {usage && (usage.h24 || usage.d7) ? (
+          <View style={[styles.segWrap, { backgroundColor: colors.subtleFill }]} testID={`${testID}-window-switch`}>
+            {(['24h', '7d'] as const).map(k => {
+              const active = windowKey === k;
+              return (
+                <Pressable
+                  key={k}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => selectWindow(k)}
+                  testID={`${testID}-tab-${k}`}
+                  style={[
+                    styles.segBtn,
+                    active && [styles.segBtnActive, { backgroundColor: colors.card, borderColor: colors.border }],
+                  ]}
+                >
+                  <Text
+                    selectable={false}
+                    numberOfLines={1}
+                    style={[
+                      styles.segText,
+                      { color: active ? colors.text : colors.textMuted },
+                      active && styles.segTextActive,
+                    ]}
+                  >
+                    {k}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
+      </View>
+
+      {ctx ? (
+        <View style={styles.contextBlock} testID={`${testID}-context`}>
+          <View style={styles.contextTop}>
+            <Text style={[styles.contextLabel, { color: colors.textSecondary }]} numberOfLines={1} testID={`${testID}-context-label`}>
+              {ctx.label}
+            </Text>
+          </View>
+          <View style={[styles.track, { backgroundColor: trackColor() }]}>
+            <View
+              style={[
+                styles.fill,
+                { width: `${ctx.pct}%`, backgroundColor: contextToneColor(ctx.tone) },
+              ]}
+            />
+          </View>
+        </View>
+      ) : null}
+
+      {activeWindow ? (
+        <View style={styles.metricRow} testID={`${testID}-metrics`}>
+          <View style={[styles.metricCell, { backgroundColor: colors.subtleFill }]} testID={`${testID}-total`}>
+            <Text style={[styles.metricLabel, { color: colors.textSecondary }]} numberOfLines={1}>
+              {t('token.usage.total')}
+            </Text>
+            <Text style={[styles.metricValue, { color: colors.text }]} numberOfLines={1} testID={`${testID}-total-value`}>
+              {formatTokenCount(activeWindow.total_tokens)}
+            </Text>
+            <Text style={[styles.metricSub, { color: colors.textMuted }]} numberOfLines={1} ellipsizeMode="tail" testID={`${testID}-io`}>
+              {t('token.usage.ioLine', {
+                input: formatTokenCount(activeWindow.input_tokens),
+                output: formatTokenCount(activeWindow.output_tokens),
+              })}
+            </Text>
+          </View>
+
+          <View style={[styles.metricCell, { backgroundColor: colors.subtleFill }]} testID={`${testID}-cache`}>
+            <Text style={[styles.metricLabel, { color: colors.textSecondary }]} numberOfLines={1}>
+              {t('token.usage.cacheRead')}
+            </Text>
+            <Text style={[styles.metricValue, { color: colors.textSecondary }]} numberOfLines={1} testID={`${testID}-cache-value`}>
+              {formatTokenCount(activeWindow.cache_read_tokens)}
+            </Text>
+            <Text style={[styles.metricSub, { color: colors.textMuted }]} numberOfLines={1} ellipsizeMode="tail" testID={`${testID}-cost`}>
+              {costText ? t('token.usage.costLine', { cost: costText }) : t('token.usage.cacheNote')}
+            </Text>
+          </View>
+        </View>
+      ) : usage && (usage.h24 || usage.d7) ? (
+        <Text style={[styles.emptyWindow, { color: colors.textMuted }]} testID={`${testID}-empty-window`}>
+          {t('token.usage.emptyWindow')}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * Compact Token usage pill for Agents list rows, Chat header & NodeDetail header.
+ * Silently returns null when `agyQuota` is active or when token usage is empty.
+ */
+export function TokenUsageBadge({
+  usage,
+  agyQuota,
+  compact = false,
+  size = 'sm',
+  testID,
+}: {
+  usage: NodeTokenUsageSummary | null | undefined;
+  agyQuota?: AgyQuotaSnapshot | null;
+  compact?: boolean;
+  size?: 'sm' | 'xs';
+  testID?: string;
+}) {
+  const { language } = useTranslation();
+  const [, setThemeTick] = useState(0);
+  useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
+
+  const badge = formatTokenUsageBadge(usage, { compact, agyQuota, lang: language });
+  if (!badge) return null;
+
+  return (
+    <View
+      testID={testID}
+      accessibilityLabel={badge.tooltip}
+      ref={fullTextTitleRef(badge.tooltip) as any}
+      style={[
+        styles.pill,
+        size === 'xs' && styles.pillXs,
+        { backgroundColor: colors.subtleFill, borderColor: colors.border },
+      ]}
+    >
+      <View style={[styles.pillDot, { backgroundColor: badgeDotColor() }]} />
+      <Text
+        dense
+        selectable={false}
+        numberOfLines={1}
+        ref={fullTextTitleRef(badge.tooltip) as any}
+        style={[
+          styles.pillText,
+          size === 'xs' && styles.pillTextXs,
+          { color: colors.textSecondary },
+        ]}
+      >
+        {badge.text}
+      </Text>
+    </View>
+  );
+}
+
+const makeStyles = () => StyleSheet.create({
+  card: {
+    borderRadius: radius.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: spacing.md + 2,
+    paddingVertical: spacing.sm + 4,
+    gap: spacing.sm + 2,
+  },
+  cardStandalone: {
+    marginTop: 0,
+  },
+  cardPanel: {
+    marginTop: spacing.md,
+    marginHorizontal: spacing.md,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  title: {
+    fontSize: typeScale.small,
+    fontWeight: weight.strong,
+    flexShrink: 0,
+  },
+  segWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 2,
+    borderRadius: radius.pill,
+    gap: 2,
+  },
+  segBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'transparent',
+  },
+  segBtnActive: {
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  segText: {
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+  },
+  segTextActive: {
+    fontWeight: weight.strong,
+  },
+  contextBlock: {
+    gap: 5,
+  },
+  contextTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  contextLabel: {
+    fontSize: 11.5,
+    fontVariant: ['tabular-nums'],
+  },
+  track: {
+    height: 4,
+    borderRadius: radius.pill,
+    overflow: 'hidden',
+  },
+  fill: {
+    height: '100%',
+    borderRadius: radius.pill,
+  },
+  metricRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: spacing.sm,
+  },
+  metricCell: {
+    flex: 1,
+    minWidth: 0,
+    borderRadius: radius.md,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 4,
+  },
+  metricLabel: {
+    fontSize: 11,
+  },
+  metricValue: {
+    fontSize: 17,
+    lineHeight: 20,
+    fontWeight: weight.strong,
+    fontVariant: ['tabular-nums'],
+  },
+  metricSub: {
+    fontSize: 10.5,
+    lineHeight: 14,
+    fontVariant: ['tabular-nums'],
+  },
+  emptyWindow: {
+    fontSize: 12,
+    paddingVertical: 2,
+  },
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    flexShrink: 0,
+  },
+  pillXs: {
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    gap: 3,
+  },
+  pillDot: {
+    width: 5,
+    height: 5,
+    borderRadius: radius.pill,
+    flexShrink: 0,
+  },
+  pillText: {
+    fontSize: 11,
+    fontWeight: weight.strong,
+    fontVariant: ['tabular-nums'],
+  },
+  pillTextXs: {
+    fontSize: 10,
+  },
+});
+
+let styles = makeStyles();
+onThemeChange(() => { styles = makeStyles(); });
