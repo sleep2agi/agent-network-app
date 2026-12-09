@@ -494,7 +494,14 @@ export default function DmChatScreen({ cfg, networkId, peer: peerProp, group, on
       onLayout={e => setPaneWidth(e.nativeEvent.layout.width)}
     >
       {iosKeyboard.probe}
-      <View style={styles.header} testID="dm-header">
+      <View
+        style={[
+          styles.header,
+          (desktop || glass || mobileGlowActive()) && styles.headerOverGlow,
+          mobileGlowActive() && styles.headerBorderOverGlow,
+        ]}
+        testID="dm-header"
+      >
         {!desktop && !hideBack ? (
           <Pressable
             onPress={onBack}
@@ -762,6 +769,8 @@ const makeStyles = (B = bubbleLayout()) => StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.card },
+  headerOverGlow: { backgroundColor: 'transparent' },
+  headerBorderOverGlow: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border + '66' },
   backBtn: { width: 32, height: 32, borderRadius: radius.item, alignItems: 'center', justifyContent: 'center' },
   title: { color: colors.text, fontSize: 16, fontWeight: '600' },
   subtitle: { color: colors.textMuted, fontSize: 11, marginTop: 1 },
