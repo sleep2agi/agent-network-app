@@ -813,7 +813,7 @@ export default function ChatSearchPanel({
                           localFile={localFile}
                           localOnly={item.localOnly}
                           hasHubCopy={hasHubCopy}
-                          compact
+                          fill
                           onPress={objectUrl => onOpenImageViewer(mediaGallery, item.fileId, objectUrl)}
                         />
                       ) : (
@@ -823,7 +823,7 @@ export default function ChatSearchPanel({
                           mime={item.mime}
                           serverUrl={cfg.serverUrl}
                           token={cfg.token}
-                          compact
+                          fill
                           onPress={localUri => onOpenImageViewer(mediaGallery, item.fileId, localUri)}
                         />
                       )}
@@ -1180,6 +1180,8 @@ const makeStyles = () => StyleSheet.create({
   },
   mediaTile: {
     flex: 1,
+    width: '100%',
+    height: '100%',
     borderRadius: radius.md,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',

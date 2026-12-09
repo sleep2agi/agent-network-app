@@ -350,6 +350,8 @@ const sampleMessages: ChatSearchSourceMessage[] = [
   const root = join(import.meta.dir, '..');
   const chatSrc = readFileSync(join(root, 'src/ChatScreen.tsx'), 'utf8');
   const panelSrc = readFileSync(join(root, 'src/ChatSearchPanel.tsx'), 'utf8');
+  const webThumbSrc = readFileSync(join(root, 'src/AuthedWebThumb.tsx'), 'utf8');
+  const nativeThumbSrc = readFileSync(join(root, 'src/AuthedThumb.tsx'), 'utf8');
   ck('ChatScreen wires ChatSearchPanel, searchFiles ChatInfo shortcut, and openSearch tab handoff',
     chatSrc.includes('<ChatSearchPanel')
     && chatSrc.includes('searchFiles: true')
@@ -359,6 +361,36 @@ const sampleMessages: ChatSearchSourceMessage[] = [
     && panelSrc.includes("'media'")
     && panelSrc.includes("'links'")
     && panelSrc.includes('chat-search-file-card'));
+
+  // #6038 polish 1: Media grid thumbnails fill the square cell with cover cropping (not fixed 84x84 compact)
+  const webThumbCall = panelSrc.match(/<AuthedWebThumb[\s\S]*?\/>/)?.[0] ?? '';
+  const nativeThumbCall = panelSrc.match(/<AuthedThumb[\s\S]*?\/>/)?.[0] ?? '';
+  ck('media grid passes fill (not compact 84x84) to AuthedWebThumb and AuthedThumb with 100% cover styles',
+    /\bfill\b/.test(webThumbCall) && !/\bcompact\b/.test(webThumbCall)
+    && /\bfill\b/.test(nativeThumbCall) && !/\bcompact\b/.test(nativeThumbCall)
+    && webThumbSrc.includes('fill?: boolean')
+    && webThumbSrc.includes("width: '100%'")
+    && webThumbSrc.includes("height: '100%'")
+    && webThumbSrc.includes('resizeMode="cover"')
+    && webThumbSrc.includes('compact: { width: 84, height: 84')
+    && nativeThumbSrc.includes('fill?: boolean')
+    && nativeThumbSrc.includes("width: '100%'")
+    && nativeThumbSrc.includes("height: '100%'")
+    && nativeThumbSrc.includes('compactThumb: { width: 84, height: 84'),
+    { webThumbCall, nativeThumbCall });
+
+  // #6038 polish 2: Non-message tabs auto-close search panel on locate (desktop + mobile) without resetting scroll, while Messages tab keeps panel open
+  const locateMediaFn = chatSrc.match(/const locateSearchMediaMessage = \(key: string\) => \{[\s\S]*?\};/)?.[0] ?? '';
+  const locateHitFn = chatSrc.match(/const locateHit = \(i: number\) => \{[\s\S]*?\};/)?.[0] ?? '';
+  ck('locateSearchMediaMessage clears savedOffsetRef, auto-closes search on all platforms, and locates target without breaking Messages tab stepping',
+    locateMediaFn.includes('savedOffsetRef.current = null')
+    && locateMediaFn.includes('closeSearch()')
+    && !locateMediaFn.includes('if (!desktop)')
+    && locateMediaFn.indexOf('savedOffsetRef.current = null') < locateMediaFn.indexOf('closeSearch()')
+    && locateMediaFn.includes('locateKey(key)')
+    && locateHitFn.includes('locateKey(hit.key)')
+    && !locateHitFn.includes('closeSearch()'),
+    { locateMediaFn, locateHitFn });
 }
 
 console.log(`${pass}/${total} passed`);

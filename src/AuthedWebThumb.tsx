@@ -35,6 +35,7 @@ export default function AuthedWebThumb({
   token,
   onPress,
   compact = false,
+  fill = false,
   localFile,
   localOnly = false,
   hasHubCopy = true,
@@ -46,6 +47,8 @@ export default function AuthedWebThumb({
   onPress: (objectUrl: string) => void;
   /** 多图气泡的方格:84×84 cover,不带「下载原图」行(点开预览里下载)。 */
   compact?: boolean;
+  /** 撑满父容器方格(width/height 100%, cover 居中裁切),用于聊天搜索「图片/视频」网格。 */
+  fill?: boolean;
   /** #6012 — 本机节点图片直读：优先走 Rust `read_local_node_binary`，零走 Hub/S3。 */
   localFile?: LocalNodeFileRef;
   localOnly?: boolean;
@@ -116,27 +119,34 @@ export default function AuthedWebThumb({
     };
   }, [uri, token, name, mime, attempt, localFile?.nodeId, localFile?.relPath, localOnly, hasHubCopy]);
 
+  const compactChrome = compact || fill;
+
   if (error) {
     return (
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${name} 加载失败，点击重试`}
-        style={compact ? styles.compact : styles.failed}
+        style={fill ? styles.fill : compact ? styles.compact : styles.failed}
         onPress={() => { setError(null); setAttempt(value => value + 1); }}
       >
         <Text style={styles.failedIcon}>↻</Text>
-        {compact ? null : <Text style={styles.name} numberOfLines={1}>{name}</Text>}
-        <Text style={styles.failedText}>{compact ? '点击重试' : `${error} · 点击重试`}</Text>
+        {compactChrome ? null : <Text style={styles.name} numberOfLines={1}>{name}</Text>}
+        <Text style={styles.failedText}>{compactChrome ? '点击重试' : `${error} · 点击重试`}</Text>
       </Pressable>
     );
   }
   if (!objectUrl) {
-    return <View style={compact ? styles.compact : styles.thumb}><ActivityIndicator size="small" color={colors.textMuted} /></View>;
+    return <View style={fill ? styles.fill : compact ? styles.compact : styles.thumb}><ActivityIndicator size="small" color={colors.textMuted} /></View>;
   }
-  if (compact) {
+  if (compactChrome) {
     return (
-      <Pressable accessibilityRole="button" accessibilityLabel={`预览 ${name}`} onPress={() => onPress(objectUrl)}>
-        <Image source={{ uri: objectUrl }} style={styles.compact} resizeMode="cover" />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`预览 ${name}`}
+        style={fill ? styles.fill : undefined}
+        onPress={() => onPress(objectUrl)}
+      >
+        <Image source={{ uri: objectUrl }} style={fill ? styles.fillImg : styles.compact} resizeMode="cover" />
       </Pressable>
     );
   }
@@ -203,6 +213,8 @@ export default function AuthedWebThumb({
 const makeStyles = () => StyleSheet.create({
   imageCard: { alignItems: 'flex-start' },
   compact: { width: 84, height: 84, backgroundColor: colors.inputBg, alignItems: 'center', justifyContent: 'center' },
+  fill: { flex: 1, width: '100%', height: '100%', backgroundColor: colors.inputBg, alignItems: 'center', justifyContent: 'center' },
+  fillImg: { flex: 1, width: '100%', height: '100%', backgroundColor: colors.inputBg },
   thumb: {
     width: 180,
     height: 180,

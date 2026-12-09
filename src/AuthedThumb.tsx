@@ -291,6 +291,7 @@ export default function AuthedThumb({
   token,
   onPress,
   compact = false,
+  fill = false,
 }: {
   fileId: string;
   name: string;
@@ -300,6 +301,8 @@ export default function AuthedThumb({
   onPress: (localUri: string) => void;
   /** 多图气泡的方格(84×84,cover,无外边距)。 */
   compact?: boolean;
+  /** 撑满父容器方格(width/height 100%,cover 居中裁切),用于聊天搜索「图片/视频」网格。 */
+  fill?: boolean;
 }) {
   const [uri, setUri] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -319,36 +322,38 @@ export default function AuthedThumb({
     };
   }, [fileId, name, mime, serverUrl, token, attempt]);
 
+  const compactChrome = compact || fill;
+
   if (error) {
     return (
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${name} 加载失败，点击重试`}
-        style={compact ? styles.compactFailed : styles.failedThumb}
+        style={fill ? styles.fillFailed : compact ? styles.compactFailed : styles.failedThumb}
         onPress={() => {
           setError(null);
           setAttempt(value => value + 1);
         }}
       >
         <Text style={styles.failedIcon}>↻</Text>
-        {compact ? null : <Text style={styles.failedTitle} numberOfLines={1}>{name}</Text>}
-        <Text style={styles.failedHint} numberOfLines={compact ? 2 : undefined}>{compact ? '点击重试' : `${error} · 点击重试`}</Text>
+        {compactChrome ? null : <Text style={styles.failedTitle} numberOfLines={1}>{name}</Text>}
+        <Text style={styles.failedHint} numberOfLines={compactChrome ? 2 : undefined}>{compactChrome ? '点击重试' : `${error} · 点击重试`}</Text>
       </Pressable>
     );
   }
   if (!uri) {
     return (
-      <View style={[compact ? styles.compactThumb : styles.thumb, styles.loading]}>
+      <View style={[fill ? styles.fillThumb : compact ? styles.compactThumb : styles.thumb, styles.loading]}>
         <ActivityIndicator size="small" color={colors.textMuted} />
       </View>
     );
   }
   return (
-    <Pressable onPress={() => onPress(uri)} accessibilityLabel={`预览 ${name}`}>
+    <Pressable onPress={() => onPress(uri)} accessibilityLabel={`预览 ${name}`} style={fill ? styles.fillPress : undefined}>
       <Image
         source={{ uri }}
-        style={compact ? styles.compactThumb : styles.thumb}
-        resizeMode={compact ? 'cover' : 'contain'}
+        style={fill ? styles.fillThumb : compact ? styles.compactThumb : styles.thumb}
+        resizeMode={compactChrome ? 'cover' : 'contain'}
         resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
       />
     </Pressable>
@@ -367,6 +372,9 @@ const makeStyles = () =>
   loading: { alignItems: 'center', justifyContent: 'center' },
   compactThumb: { width: 84, height: 84, backgroundColor: colors.inputBg },
   compactFailed: { width: 84, height: 84, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.inputBg },
+  fillPress: { flex: 1, width: '100%', height: '100%' },
+  fillThumb: { flex: 1, width: '100%', height: '100%', backgroundColor: colors.inputBg },
+  fillFailed: { flex: 1, width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center', backgroundColor: colors.inputBg },
   failedThumb: {
     width: 180,
     height: 112,
