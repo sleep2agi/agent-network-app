@@ -160,7 +160,7 @@ for (const L of LAYOUTS) {
       check(tag, 'drawer title bar ends on the chat header line (±1px)', Math.abs(bottoms[0] - bottoms[1]) <= 1, bottoms.map(r1).join(' / '));
     }
     const ids = pm.rows.map(r => r.id);
-    const expected = ['chat-info-row-node', 'chat-info-row-department', 'chat-info-row-search', 'chat-info-row-fork', 'chat-info-row-pin', 'chat-info-row-mute', ...(L.name === 'desktop' ? ['chat-info-row-windowPin'] : []),
+    const expected = ['chat-info-row-node', 'chat-info-row-department', 'chat-info-row-search', 'chat-info-row-searchFiles', 'chat-info-row-fork', 'chat-info-row-pin', 'chat-info-row-mute', ...(L.name === 'desktop' ? ['chat-info-row-windowPin'] : []),
       'chat-info-row-section-model', 'chat-info-row-section-rules', 'chat-info-row-section-skills', 'chat-info-row-section-files', 'chat-info-row-section-tasks', 'chat-info-row-section-schedules',
       'chat-info-row-section-logs'];  // 运行日志 (#493)
     check(tag, 'rows in order', JSON.stringify(ids) === JSON.stringify(expected), ids.join(','));
@@ -225,11 +225,20 @@ for (const L of LAYOUTS) {
       await page.waitForTimeout(500);
     }
 
-    // 5. 查找聊天内容
+    // 5. 查找聊天内容 & 查找聊天文件 (#6038)
     await openPanel();
     await page.locator(tid('chat-info-row-search')).click();
     await page.waitForTimeout(500);
     check(tag, '查找聊天内容 closes the panel and opens the in-chat search', !(await panelOpen()) && (await page.locator('[aria-label="关闭搜索"]').count()) === 1);
+    await page.locator('[aria-label="关闭搜索"]').click();
+    await page.waitForTimeout(300);
+    await openPanel();
+    await page.locator(tid('chat-info-row-searchFiles')).click();
+    await page.waitForTimeout(500);
+    check(tag, '查找聊天文件 closes the panel and opens search directly on the Files tab',
+      !(await panelOpen())
+      && (await page.locator(tid('chat-search-tab-files')).count()) === 1
+      && (await page.locator(tid('chat-search-filter-type')).count()) === 1);
     await page.locator('[aria-label="关闭搜索"]').click();
     await page.waitForTimeout(300);
 
