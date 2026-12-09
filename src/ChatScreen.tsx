@@ -4000,7 +4000,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       {iosKeyboard.probe}
       <View
         {...({ dataSet: headerChrome.dataSet } as any)}
-        style={[styles.header, desktop && styles.headerOverGlow, headerChrome.style]}
+        style={[
+          styles.header,
+          (desktop || glass || mobileGlowActive()) && styles.headerOverGlow,
+          mobileGlowActive() && styles.headerBorderOverGlow,
+          headerChrome.style,
+        ]}
         onLayout={(event) => { const h = Math.round(event.nativeEvent.layout.height); setHeaderHeight(c => (c === h ? c : h)); }}
         testID="chat-header"
       >
@@ -5246,8 +5251,9 @@ const makeStyles = (B = bubbleLayout()) =>
     borderBottomColor: colors.border,
     backgroundColor: colors.card,
   },
-  // 桌面聊天页底色带角落光斑（chat-glow.ts）：头部和输入区外围透明，让光透出来；卡片本身仍是实底。
+  // 桌面与移动整窗暖光（chat-glow.ts / MobileWindowGlow）：头部和输入区外围透明，让光透出来；卡片本身仍是实底。
   headerOverGlow: { backgroundColor: 'transparent' },
+  headerBorderOverGlow: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border + '66' },
   backBtn: { width: 32, height: 32, borderRadius: radius.item, alignItems: 'center', justifyContent: 'center' },
   title: { color: colors.text, fontSize: 16, fontWeight: '600' },
   subtitle: { color: colors.running, fontSize: 11, marginTop: 1 },

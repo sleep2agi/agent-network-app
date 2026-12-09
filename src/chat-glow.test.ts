@@ -38,10 +38,16 @@ assert.match(app, /content: \{ flex: 1, minWidth: 0, backgroundColor: 'transpare
 // 嵌在主窗口里的聊天 / 私信 / 列表让出底色；独立弹出的聊天窗仍自带光斑。
 const chat = readFileSync(new URL('./ChatScreen.tsx', import.meta.url), 'utf8');
 assert.match(chat, /glass \|\| mobileGlowActive\(\) \? \{ backgroundColor: 'transparent' \} : desktop && chatCornerGlow\(colors\.bg, themeMode\(\)\)/);
-assert.match(chat, /desktop && styles\.headerOverGlow/);
+// #6050：折叠屏 / 平板 / 手机端（mobileGlowActive）与玻璃态（glass）下页头同样透出整窗暖光，避免状态栏下悬空实白条与左栏直角断层。
+assert.match(chat, /\(desktop \|\| glass \|\| mobileGlowActive\(\)\) && styles\.headerOverGlow/, 'ChatScreen chat-header stays transparent over desktop/glass/mobile window glow');
+assert.match(chat, /mobileGlowActive\(\) && styles\.headerBorderOverGlow/, 'ChatScreen chat-header softens bottom divider over mobile window glow');
 assert.match(chat, /composerDivider: \{[\s\S]{0,300}backgroundColor: 'transparent'/);
 const dm = readFileSync(new URL('./DmChatScreen.tsx', import.meta.url), 'utf8');
 assert.match(dm, /\(glass \|\| mobileGlowActive\(\)\) && \{ backgroundColor: 'transparent' \}/);
+assert.match(dm, /\(desktop \|\| glass \|\| mobileGlowActive\(\)\) && styles\.headerOverGlow/, 'DmChatScreen dm-header stays transparent over desktop/glass/mobile window glow');
+assert.match(dm, /mobileGlowActive\(\) && styles\.headerBorderOverGlow/, 'DmChatScreen dm-header softens bottom divider over mobile window glow');
+const daemon = readFileSync(new URL('./DaemonManagementScreen.tsx', import.meta.url), 'utf8');
+assert.match(daemon, /\(glass \|\| mobileGlowActive\(\)\) && screenStyles\.mobileHeaderOverGlow/, 'DaemonManagementScreen mobileHeader stays transparent over glass/mobile window glow');
 const list = readFileSync(new URL('./AgentsScreen.tsx', import.meta.url), 'utf8');
 assert.match(list, /const listChromeBg = glass \|\| mobileGlowActive\(\) \? 'transparent'/);
 const session = readFileSync(new URL('./NodeSessionControl.tsx', import.meta.url), 'utf8');

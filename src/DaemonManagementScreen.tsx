@@ -10,6 +10,8 @@ import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import { t } from './i18n';
 import { useTranslation } from './i18n-react';
+import { useGlassChrome } from './glass-chrome';
+import { mobileGlowActive } from './glow-mode';
 import './i18n-chat';
 import './i18n-daemon';
 import './i18n-backend-pending';
@@ -136,6 +138,7 @@ export default function DaemonManagementScreen({
   onCreate?: (daemon: HostSupervisorDaemon) => void;
 }) {
   useTranslation();
+  const glass = useGlassChrome();
   const pointer = pointerUi(desktop);
   const [width, setWidth] = useState(0);
   const layout = daemonMgmtLayout(width || (desktop ? DAEMON_WIDE : DAEMON_NARROW));
@@ -250,7 +253,7 @@ export default function DaemonManagementScreen({
   };
 
   const header = desktopHeaderActions ? (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, borderBottomWidth: mobileGlowActive() ? StyleSheet.hairlineWidth : 1, borderBottomColor: mobileGlowActive() ? colors.border + '66' : colors.border }}>
       {showBack ? (
         <Pressable
           testID={PANE_BACK_TEST_ID}
@@ -333,7 +336,13 @@ export default function DaemonManagementScreen({
       ) : null}
     </View>
   ) : (
-    <View testID="daemon-mobile-header" style={screenStyles.mobileHeader}>
+    <View
+      testID="daemon-mobile-header"
+      style={[
+        screenStyles.mobileHeader,
+        (glass || mobileGlowActive()) && screenStyles.mobileHeaderOverGlow,
+      ]}
+    >
       {mobileInSection ? (
         <Pressable
           testID="daemon-section-menu-back"
@@ -776,12 +785,16 @@ export default function DaemonManagementScreen({
   ) : null;
 
   return (
-    <View testID="daemon-management" style={{ flex: 1, backgroundColor: layout === 'stack' && menuOpen ? colors.groupedBg : colors.bg }} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
+    <View
+      testID="daemon-management"
+      style={{ flex: 1, backgroundColor: glass || mobileGlowActive() ? 'transparent' : layout === 'stack' && menuOpen ? colors.groupedBg : colors.bg }}
+      onLayout={event => setWidth(event.nativeEvent.layout.width)}
+    >
       {header}
       {stackShowsMenu(layout, menuOpen) ? (
         <ScrollView
           testID="daemon-section-menu"
-          style={{ flex: 1, backgroundColor: colors.groupedBg }}
+          style={{ flex: 1, backgroundColor: glass || mobileGlowActive() ? 'transparent' : colors.groupedBg }}
           contentContainerStyle={screenStyles.mobileMenuContent}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
         >
@@ -1066,6 +1079,10 @@ const makeScreenStyles = () =>
       backgroundColor: colors.card,
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: colors.border,
+    },
+    mobileHeaderOverGlow: {
+      backgroundColor: 'transparent',
+      borderBottomColor: colors.border + '66',
     },
     mobileHeaderBtn: {
       width: 34,
