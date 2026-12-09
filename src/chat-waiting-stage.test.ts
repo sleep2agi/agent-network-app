@@ -169,7 +169,7 @@ ck('parses SQLite UTC and ISO timestamps cleanly',
 }
 
 {
-  // Node working state lifts ONLY the latest recent waiting task, never an old unanswered task
+  // #6025: Node working while this message is still delivered + started_at=null means the message is queued, NOT starting
   const latest = resolveChatWaitingState({
     task: { status: 'delivered', created_at: T0_SQL },
     runtime: 'codex-cli',
@@ -184,8 +184,8 @@ ck('parses SQLite UTC and ISO timestamps cleanly',
     isLatestWaiting: false,
     nowMs: T0 + 2000,
   });
-  ck('sessionStatus=working lifts latest recent delivered task to starting, leaves older tasks delivered',
-    latest?.stage === 'starting' && latest.runtimeName === 'Codex' && older?.stage === 'delivered');
+  ck('sessionStatus=working marks latest unstarted delivered task as queued (never starting), leaves older tasks delivered (#6025)',
+    latest?.stage === 'queued' && latest.showSlowHint === false && latest.runtimeName === 'Codex' && older?.stage === 'delivered');
 }
 
 {

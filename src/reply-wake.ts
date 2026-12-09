@@ -76,6 +76,8 @@ export type HubTrafficEvent = {
   to?: unknown;
   task_id?: unknown;
   status?: unknown;
+  started_at?: unknown;
+  queue_ahead?: unknown;
   runtime_submitted_at?: unknown;
   consumed_at?: unknown;
   stage?: unknown;
@@ -90,6 +92,10 @@ export interface TaskStageEvent {
   from: string;
   to: string;
   status: string;
+  /** #6025 — task execution start timestamp when present (optional; older Hub/node returns null). */
+  started_at?: string | null;
+  /** #6025 — optional queue depth ahead of this task (older Hub/node returns null). */
+  queue_ahead?: number | null;
   runtime_submitted_at: string | null;
   consumed_at: string | null;
   /** #6006/#6007 远程实时执行子阶段（可选，老 Hub / 老节点为 null）。 */
@@ -111,12 +117,17 @@ export function parseTaskStageEvent(raw: unknown): TaskStageEvent | null {
   const to = typeof e.to === 'string' ? e.to.trim() : '';
   const status = typeof e.status === 'string' ? e.status.trim() : '';
   if (!taskId || !to || !status) return null;
+  const queueAhead = typeof e.queue_ahead === 'number' && Number.isFinite(e.queue_ahead) && e.queue_ahead >= 0
+    ? Math.floor(e.queue_ahead)
+    : null;
   return {
     type: 'task_stage',
     task_id: taskId,
     from: typeof e.from === 'string' ? e.from.trim() : '',
     to,
     status,
+    started_at: typeof e.started_at === 'string' && e.started_at.trim() ? e.started_at.trim() : null,
+    queue_ahead: queueAhead,
     runtime_submitted_at: typeof e.runtime_submitted_at === 'string' && e.runtime_submitted_at.trim() ? e.runtime_submitted_at.trim() : null,
     consumed_at: typeof e.consumed_at === 'string' && e.consumed_at.trim() ? e.consumed_at.trim() : null,
     stage: normalizeRemoteStageKind(e.stage),

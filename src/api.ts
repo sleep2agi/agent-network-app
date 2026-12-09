@@ -89,6 +89,8 @@ export interface Session extends TurnCapabilityReport {
   logs_capable?: boolean;
   /** External storage direct upload/download capability advertised by node/hub. */
   direct_storage_capable?: boolean;
+  /** #6025 — open task queue depth reported on `/api/status` (omitted by older Hubs). */
+  queue_depth?: number | null;
   /** #6012 — node supports direct `.anet/local-attachments/` relative-path attachment reading. */
   local_attachments_capable?: boolean;
 }
@@ -136,6 +138,8 @@ export interface HubTask {
   updated_at?: string;
   delivered_at?: string;
   started_at?: string;
+  /** #6025 — optional count of earlier tasks queued ahead on the target node (omitted by older Hubs). */
+  queue_ahead?: number | null;
   runtime_submitted_at?: string;
   consumed_at?: string;
   completed_at?: string;

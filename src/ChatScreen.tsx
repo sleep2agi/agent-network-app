@@ -182,6 +182,7 @@ import { onConversationReply, onConversationTaskStage } from './reply-wake';
 import {
   applyStageOverlaysToMessages,
   applyTaskStageToMessages,
+  hasEarlierActiveTaskInMessages,
   isTerminalTaskStatus,
   nextSlowHintDelayMs,
   parseHubTimestampMs,
@@ -3656,12 +3657,16 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     ) ?? null;
   }, [messages, currentUsername]);
   const latestWaitingKey = latestWaitingMsg ? msgKey(latestWaitingMsg) : null;
+  const latestHasEarlierActive = latestWaitingMsg
+    ? hasEarlierActiveTaskInMessages(messages, latestWaitingMsg, waitingNowMs)
+    : false;
   const latestWaitingState = latestWaitingMsg
     ? resolveChatWaitingState({
       task: latestWaitingMsg,
       runtime: targetRuntime,
       sessionStatus,
       isLatestWaiting: true,
+      hasEarlierActiveTask: latestHasEarlierActive,
       nowMs: waitingNowMs,
     })
     : null;
@@ -3770,11 +3775,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       ? (latestWaitingState.runtimeName
         ? t('chat.waiting.subtitleStarting', { runtime: latestWaitingState.runtimeName })
         : t('chat.waiting.subtitleStartingGeneric'))
-      : processing
-        ? t('chat.processing')
-        : sessionStatus
-          ? t(sessionStatus === 'working' || sessionStatus === 'running' ? 'chat.statusWorking' : sessionStatus === 'offline' ? 'chat.statusOffline' : 'chat.statusOnline')
-          : '';
+      : latestWaitingState?.stage === 'queued'
+        ? t('chat.waiting.subtitleQueued')
+        : processing
+          ? t('chat.processing')
+          : sessionStatus
+            ? t(sessionStatus === 'working' || sessionStatus === 'running' ? 'chat.statusWorking' : sessionStatus === 'offline' ? 'chat.statusOffline' : 'chat.statusOnline')
+            : '';
   const backgroundTarget = sessionControlTarget(cfg, controlSession, alias);
 
   // One tap = one action (no intermediate 「发送附件」 Alert any more). Picked items go
@@ -4463,9 +4470,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                 ) : sender.isCurrentUser && !(item.result ?? item.reply) && !isRecalledTask(item) ? (
                   (() => {
                     const isLatestRow = msgKey(item) === latestWaitingKey;
-                    const activeLocalTurn = isLatestRow
-                      && liveLocalProcess
-                      && (!liveLocalProcess.taskId || !item.task_id || liveLocalProcess.taskId === item.task_id)
+                    const rowHasEarlierActive = hasEarlierActiveTaskInMessages(messages, item, waitingNowMs);
+                    const matchesLocalTaskId = Boolean(liveLocalProcess?.taskId && item.task_id && liveLocalProcess.taskId === item.task_id);
+                    const activeLocalTurn = liveLocalProcess
+                      && (matchesLocalTaskId
+                        || (isLatestRow && (!liveLocalProcess.taskId || !item.task_id) && latestWaitingState?.stage !== 'queued'))
                       ? liveLocalProcess
                       : null;
                     const activeProcessTurn = activeLocalTurn ?? (isLatestRow ? activeRemoteProcess : null);
@@ -4514,7 +4523,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                     // 后者红字带重试。服务器行(无 _localId 标志)= hub 已收 = 已送达。
                     // #5998: 统一展示分阶段等待提示（已送达 → 节点已收到，正在启动 <AI>… → 正在思考… + 超 5 秒温和说明）。
                     return (
-                      <TaskExecutionNotice task={item} chatMode runtime={targetRuntime} sessionStatus={sessionStatus} isLatestWaiting={isLatestRow} nowMs={waitingNowMs} />
+                      <TaskExecutionNotice task={item} chatMode runtime={targetRuntime} sessionStatus={sessionStatus} isLatestWaiting={isLatestRow} hasEarlierActiveTask={rowHasEarlierActive} nowMs={waitingNowMs} />
                     );
                   })()
                 ) : null}
