@@ -72,5 +72,19 @@ for (const name of ['columnPaged', 'boardPaged']) {
   ck(`${name} has no flex / flexBasis / % width`, body !== null && !/\bflex\s*:/.test(body) && !/flexBasis/.test(body) && !/%/.test(body));
 }
 
+// ── #6051: 移动端去套娃 + 高密度苹果/飞书极简卡片 + 收紧顶部筛选条 ──
+const tagsSrc = norm('./TaskTags.tsx');
+const colPagedBody = style('columnPaged') ?? '';
+ck('#6051 columnPaged is transparent with no nested grey box or border', /backgroundColor:\s*'transparent'/.test(colPagedBody) && !/columnBg/.test(colPagedBody) && !/borderWidth/.test(colPagedBody));
+ck('#6051 paged mode hides duplicate columnHead and collapse button', /layout\.mode === 'paged' \? null : \(\s*<View style=\{s\.columnHead\}>/.test(board));
+ck('#6051 paged pager tabs carry req-count-${col.column}', /testID=\{`req-count-\$\{col\.column\}`\}/.test(board.slice(board.indexOf('testID="req-pager"'), a)));
+ck('#6051 paged mode moves quickAdd to list tail (not fixed bottom bar)', board.includes('ListFooterComponent={layout.mode === \'paged\' ? quickAddControl : null}') && board.includes("{layout.mode === 'paged' ? quickAddControl : null}"));
+ck('#6051 single card uses compact padding (12/10), gap 6, radius 12', /export const CARD_PAD = 12;/.test(parts) && /card: \{ paddingHorizontal: CARD_PAD, paddingVertical: 10, borderRadius: BOARD_RADIUS\.control, backgroundColor: cardBg\(\), gap: 6, \.\.\.softShadow\(\) \}/.test(parts));
+ck('#6051 card title row places title and #seq inline (no standalone ProjectChip row above title)', !/\{projects && item\.projectId \? <ProjectChip/.test(board) && /<View style=\{s\.cardTitleRow\}>[\s\S]{0,220}<CardSeqBadge item=\{item\} s=\{s\} \/>/.test(board));
+ck('#6051 CardMeta unifies priority, owner, due, project, and tags in one wrap row', /meta: \{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center'/.test(parts) && /\{project \? <ProjectChip project=\{project\} s=\{s\} small \/> : null\}\s*<TaskTagChips tags=\{item\.tags\} \/>/.test(parts));
+ck('#6051 TaskTagChips returns null when tags are empty (zero phantom gap)', /export function TaskTagChips\([\s\S]{0,240}if \(!tags\?\.length\) return null;/.test(tagsSrc));
+ck('#6051 CardActivityLine has no phantom wrapper View', !/<View style=\{\{ marginTop: -4 \}\}><CardActivityLine/.test(board));
+ck('#6051 mobile filter bar uses compact 28px chips and compact TaskTagFilter', /export const CONTROL_H_PHONE = 28;/.test(parts) && !/testID="task-tags-filter"[^\n]*minHeight: 44/.test(tagsSrc));
+
 console.log(`\n${p}/${t} passed`);
 if (p !== t) process.exit(1);

@@ -87,16 +87,21 @@ export function TaskTagFilter() {
       ) : null}
     </View>;
   }
+  const tagActive = !!(filter.tag || filter.untagged);
   return <View style={{ maxWidth: 260 }}>
-    <Pressable testID="task-tags-filter" accessibilityRole="button" onPress={() => setOpen(!open)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }}><Text numberOfLines={1} style={{ color: filter.tag || filter.untagged ? colors.accent : colors.textMuted }}>{filter.untagged ? t('tagStats.untagged') : filter.tag || t('tags.title')}</Text></Pressable>
+    <Pressable testID="task-tags-filter" accessibilityRole="button" hitSlop={6} onPress={() => setOpen(!open)} style={{ height: 28, paddingHorizontal: 9, borderRadius: radius.pill, borderWidth: 1, borderColor: tagActive ? colors.accent : colors.border, backgroundColor: tagActive ? colors.accent + '14' : colors.card, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+      <Ionicons name="pricetag-outline" size={12} color={tagActive ? colors.accent : colors.textMuted} />
+      <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '500', color: tagActive ? colors.accent : colors.textSecondary }}>{filter.untagged ? t('tagStats.untagged') : filter.tag || t('tags.title')}</Text>
+      <Ionicons name="chevron-down" size={11} color={tagActive ? colors.accent : colors.textMuted} />
+    </Pressable>
     {open ? (
       // 标签可以有几十个:把「管理标签」钉在滚动的标签条外面,否则它永远在列表最右端、
       // 折叠屏上要横滑很久才看得到(admin 2026-10-24:「没有管理标签的功能,有管理项目那个功能」)。
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-        <ScrollView horizontal style={{ maxHeight: 52, flexShrink: 1 }} contentContainerStyle={{ gap: 6 }}>{['', ...tags].map(tag => <Pressable key={tag} testID={`task-tags-pick-${tag || 'all'}`} accessibilityRole="button" onPress={() => { setTaskFilter(tagFilterAfterPick(filter, tag, tagParents)); setOpen(false); }} onLongPress={!pointerUi() ? (tag && manage ? e => { setOpen(false); setSideMenu({ kind: 'tag', key: tag, x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, touch: true }); } : undefined) : undefined} style={{ minHeight: 44, paddingHorizontal: 10, justifyContent: 'center', backgroundColor: colors.subtleFill, borderRadius: radius.control }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>{tag && colorsOf?.[tag] ? <View style={{ width: 8, height: 8, borderRadius: radius.pill, backgroundColor: colorsOf[tag] }} /> : null}<Text style={{ color: colors.text }}>{tag || t('tags.all')}</Text></View></Pressable>)}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
+        <ScrollView horizontal style={{ maxHeight: 34, flexShrink: 1 }} contentContainerStyle={{ gap: 6 }}>{['', ...tags].map(tag => <Pressable key={tag} testID={`task-tags-pick-${tag || 'all'}`} accessibilityRole="button" hitSlop={4} onPress={() => { setTaskFilter(tagFilterAfterPick(filter, tag, tagParents)); setOpen(false); }} onLongPress={!pointerUi() ? (tag && manage ? e => { setOpen(false); setSideMenu({ kind: 'tag', key: tag, x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, touch: true }); } : undefined) : undefined} style={{ height: 28, paddingHorizontal: 9, justifyContent: 'center', backgroundColor: colors.subtleFill, borderRadius: radius.control }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>{tag && colorsOf?.[tag] ? <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: colorsOf[tag] }} /> : null}<Text style={{ color: colors.text, fontSize: 12 }}>{tag || t('tags.all')}</Text></View></Pressable>)}
         </ScrollView>
-        {manage ? <Pressable testID="task-tags-create" accessibilityRole="button" onPress={() => { setOpen(false); setCreatingTag(null); }} style={{ minHeight: 44, paddingHorizontal: 8, justifyContent: 'center' }}><Text style={{ color: colors.accent }}>{t('tags.create')}</Text></Pressable> : null}
-        {manage ? <Pressable testID="task-tags-manage" accessibilityRole="button" onPress={() => { setOpen(false); setManagingTags(true); }} style={{ minHeight: 44, paddingHorizontal: 10, justifyContent: 'center' }}><Text style={{ color: colors.accent }}>{t('tags.manage')}</Text></Pressable> : null}
+        {manage ? <Pressable testID="task-tags-create" accessibilityRole="button" hitSlop={4} onPress={() => { setOpen(false); setCreatingTag(null); }} style={{ height: 28, paddingHorizontal: 8, justifyContent: 'center' }}><Text style={{ color: colors.accent, fontSize: 12 }}>{t('tags.create')}</Text></Pressable> : null}
+        {manage ? <Pressable testID="task-tags-manage" accessibilityRole="button" hitSlop={4} onPress={() => { setOpen(false); setManagingTags(true); }} style={{ height: 28, paddingHorizontal: 8, justifyContent: 'center' }}><Text style={{ color: colors.accent, fontSize: 12 }}>{t('tags.manage')}</Text></Pressable> : null}
       </View>
     ) : null}
   </View>;
@@ -105,8 +110,9 @@ export function TaskTagFilter() {
 export function TaskTagChips({ tags }: { tags?: readonly string[] }) {
   // 设过颜色的标签带一个同色小点(颜色来自 Hub 的标签目录;没设 / 旧 Hub = 与原来一样的灰底)。
   const colorsOf = useTaskBoard(s => s.tagCatalog?.colors);
+  if (!tags?.length) return null;
   return <View testID="task-tag-chips" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4, maxWidth: '100%' }}>
-    {tags?.map(tag => <View key={tag} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.subtleFill, borderRadius: radius.control, paddingHorizontal: 7, paddingVertical: 3, maxWidth: '100%' }}>{colorsOf?.[tag] ? <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: colorsOf[tag] }} /> : null}<Text numberOfLines={1} style={{ flexShrink: 1, color: colors.textSecondary, fontSize: 11 }}>{tag}</Text></View>)}
+    {tags.map(tag => <View key={tag} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, height: 20, backgroundColor: colors.subtleFill, borderRadius: radius.item, paddingHorizontal: 6, maxWidth: '100%' }}>{colorsOf?.[tag] ? <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: colorsOf[tag] }} /> : null}<Text numberOfLines={1} style={{ flexShrink: 1, color: colors.textSecondary, fontSize: 11 }}>{tag}</Text></View>)}
   </View>;
 }
 
