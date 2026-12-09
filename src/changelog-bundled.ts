@@ -5,6 +5,10 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.672:",
+  "- 修复：Windows 上「搜索会话内容 → 图片/视频」的缩略图现在铺满方格、不再留边或变形（#6038）。",
+  "- 改进：在文件 / 图片视频 / 链接 Tab 点结果定位后，搜索面板自动收起，并滚动高亮到目标消息（#6038）。",
+  "",
   "What's new in 0.2.671:",
   "- 新增：聊天里的「搜索会话内容」升级为四个 Tab——消息 / 文件 / 图片视频 / 链接，切 Tab 就能分别看（#6038）。",
   "- 新增：文件 Tab 支持按类型（PPT / Word / PDF / 表格 / 文档与代码）、发送方（我 / 对方）、时间（近 7 天 / 近 30 天）筛选，文件名带彩色图标（#6038）。",
@@ -2709,6 +2713,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.671": "2026-12-09T04:55:11Z",
   "0.2.670": "2026-12-09T02:01:02Z",
   "0.2.669": "2026-12-08T20:31:58Z",
   "0.2.668": "2026-12-08T15:47:17Z",
