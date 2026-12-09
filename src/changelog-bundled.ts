@@ -5,6 +5,10 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.675:",
+  "- 改进：聊天输入区的运行态控制栏统一了样式，去掉了重复的停止按钮（#6049）。",
+  "- 修复：折叠屏与手机上，聊天/私信页头部在窗口光晕上不再出现悬空白条（#6050）。",
+  "",
   "What's new in 0.2.674:",
   "- 新增：OpenCode V2 会话可看 token 用量——聊天信息页有用量卡片，节点/会话处有轻量徽标（#6045）。",
   "- 改进：「聊天信息」页额度区块改成与微信一致的整行通栏折叠样式，不再缩进割裂，点开看明细（#6048）。",
@@ -2722,6 +2726,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.674": "2026-12-09T12:21:37Z",
   "0.2.672": "2026-12-09T07:52:36Z",
   "0.2.671": "2026-12-09T04:55:11Z",
   "0.2.670": "2026-12-09T02:01:02Z",
