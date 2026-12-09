@@ -1738,7 +1738,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   };
   const locateSearchMediaMessage = (key: string) => {
     savedOffsetRef.current = null;
-    if (!desktop) setSearchOpen(false);
+    closeSearch();
     locateKey(key);
   };
   const searchMediaIndex = useMemo(() => {
