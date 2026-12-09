@@ -1,17 +1,23 @@
-// #6045 — Lightweight per-account/network cached poller for Hub `GET /api/token-usage`.
-// Silent on errors (401/403/400/500/offline): never blocks first paint or shows error alerts.
-import { useEffect, useState } from 'react';
+// #6045 (B1 + B3) — Per-account, per-network cached poller for Hub `GET /api/token-usage`.
+// - B1: Prefers single combined `include_windows=1` request; on fallback dual requests, merges
+//       each window independently so partial or full failure NEVER wipes cached data.
+// - B3: Supports querying multiple distinct `network_id`s (e.g. AgentsScreen cross-network list)
+//       with strict `(network_id, node_id)` / `(network_id, alias)` isolation.
+// - Silent on errors (401/403/400/500/offline): never blocks first paint or shows error alerts.
+import { useEffect, useMemo, useState } from 'react';
 import type { HubConfig } from './api';
 import { appFetch } from './app-fetch';
 import {
-  buildTokenUsageIndex,
   emptyTokenUsageIndex,
+  fetchAndMergeTokenUsage,
+  mergeMultiNetworkTokenUsageIndexes,
   type TokenUsageIndex,
 } from './token-usage-model';
 
 const CACHE_TTL_MS = 60_000;
 const POLL_INTERVAL_MS = 120_000;
 const FETCH_TIMEOUT_MS = 10_000;
+const MAX_NETWORKS_PER_HOOK = 12;
 
 interface CacheEntry {
   index: TokenUsageIndex;
@@ -21,10 +27,10 @@ interface CacheEntry {
 
 const cache = new Map<string, CacheEntry>();
 
-function scopeKeyFor(cfg: HubConfig): string {
+function scopeKeyFor(cfg: HubConfig, networkId: string): string {
   const base = cfg.serverUrl.replace(/\/+$/, '');
   const tail = cfg.token.slice(-12);
-  return `${base}|${tail}|${cfg.networkId ?? ''}`;
+  return `${base}|${tail}|${networkId}`;
 }
 
 function getEntry(key: string): CacheEntry {
@@ -36,10 +42,16 @@ function getEntry(key: string): CacheEntry {
   return entry;
 }
 
-async function fetchWindowJson(cfg: HubConfig, sinceHours: number): Promise<unknown | null> {
+async function fetchWindowJson(
+  cfg: HubConfig,
+  networkId: string,
+  sinceHours: number,
+  includeWindows: boolean,
+): Promise<unknown | null> {
   const base = cfg.serverUrl.replace(/\/+$/, '');
   const qs = new URLSearchParams({ since_hours: String(sinceHours) });
-  if (cfg.networkId) qs.set('network_id', cfg.networkId);
+  if (networkId) qs.set('network_id', networkId);
+  if (includeWindows) qs.set('include_windows', '1');
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
   try {
@@ -59,8 +71,15 @@ async function fetchWindowJson(cfg: HubConfig, sinceHours: number): Promise<unkn
   }
 }
 
-export async function refreshTokenUsageIndex(cfg: HubConfig, force = false): Promise<TokenUsageIndex> {
-  const key = scopeKeyFor(cfg);
+export { fetchAndMergeTokenUsage };
+
+export async function refreshTokenUsageIndex(
+  cfg: HubConfig,
+  force = false,
+  networkIdOverride?: string | null,
+): Promise<TokenUsageIndex> {
+  const networkId = (networkIdOverride ?? cfg.networkId ?? '').trim();
+  const key = scopeKeyFor(cfg, networkId);
   const entry = getEntry(key);
   if (!force && entry.index.fetchedAt > 0 && Date.now() - entry.index.fetchedAt < CACHE_TTL_MS) {
     return entry.index;
@@ -69,12 +88,14 @@ export async function refreshTokenUsageIndex(cfg: HubConfig, force = false): Pro
 
   entry.inFlight = (async () => {
     try {
-      const [h24, d7] = await Promise.all([
-        fetchWindowJson(cfg, 24),
-        fetchWindowJson(cfg, 168),
-      ]);
-      if (h24 !== null || d7 !== null) {
-        entry.index = buildTokenUsageIndex(h24, d7, Date.now());
+      const { index, changed } = await fetchAndMergeTokenUsage(
+        entry.index,
+        (hours, includeWin) => fetchWindowJson(cfg, networkId, hours, includeWin),
+        networkId || null,
+        Date.now(),
+      );
+      if (changed) {
+        entry.index = index;
         for (const cb of entry.listeners) cb();
       }
     } catch {
@@ -88,25 +109,58 @@ export async function refreshTokenUsageIndex(cfg: HubConfig, force = false): Pro
   return entry.inFlight;
 }
 
-export function useTokenUsageIndex(cfg: HubConfig | null | undefined, enabled = true): TokenUsageIndex {
-  const key = cfg && cfg.serverUrl && cfg.token ? scopeKeyFor(cfg) : '';
-  const [, setTick] = useState(0);
+function normalizeNetworkIds(
+  cfg: HubConfig | null | undefined,
+  extra?: readonly (string | null | undefined)[],
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (raw: string | null | undefined) => {
+    const t = typeof raw === 'string' ? raw.trim() : '';
+    if (!t || seen.has(t) || out.length >= MAX_NETWORKS_PER_HOOK) return;
+    seen.add(t);
+    out.push(t);
+  };
+  add(cfg?.networkId);
+  if (extra) {
+    for (const id of extra) add(id);
+  }
+  // Legacy single-network profile without explicit networkId: still allow one unscoped fetch.
+  if (out.length === 0) out.push('');
+  return out;
+}
+
+export function useTokenUsageIndex(
+  cfg: HubConfig | null | undefined,
+  enabled = true,
+  networkIds?: readonly (string | null | undefined)[],
+): TokenUsageIndex {
+  const netList = normalizeNetworkIds(cfg, networkIds);
+  const netSig = netList.join('\0');
+  const validCfg = !!(enabled && cfg && cfg.serverUrl && cfg.token);
+  const [tick, setTick] = useState(0);
 
   useEffect(() => {
-    if (!enabled || !cfg || !key) return;
-    const entry = getEntry(key);
+    if (!validCfg || !cfg) return;
+    const targets = netSig.split('\0');
     const notify = () => setTick(v => v + 1);
-    entry.listeners.add(notify);
-    void refreshTokenUsageIndex(cfg, false);
+    const entries = targets.map(nid => getEntry(scopeKeyFor(cfg, nid)));
+    for (const entry of entries) entry.listeners.add(notify);
+    for (const nid of targets) void refreshTokenUsageIndex(cfg, false, nid);
     const timer = setInterval(() => {
-      void refreshTokenUsageIndex(cfg, true);
+      for (const nid of targets) void refreshTokenUsageIndex(cfg, true, nid);
     }, POLL_INTERVAL_MS);
     return () => {
       clearInterval(timer);
-      entry.listeners.delete(notify);
+      for (const entry of entries) entry.listeners.delete(notify);
     };
-  }, [enabled, key, cfg?.serverUrl, cfg?.token, cfg?.networkId]);
+  }, [validCfg, cfg?.serverUrl, cfg?.token, netSig]);
 
-  if (!enabled || !key) return emptyTokenUsageIndex(0);
-  return getEntry(key).index;
+  return useMemo(() => {
+    void tick;
+    if (!validCfg || !cfg) return emptyTokenUsageIndex(0);
+    const targets = netSig.split('\0');
+    const indexes = targets.map(nid => getEntry(scopeKeyFor(cfg, nid)).index);
+    return mergeMultiNetworkTokenUsageIndexes(indexes);
+  }, [validCfg, cfg?.serverUrl, cfg?.token, netSig, tick]);
 }

@@ -5,16 +5,20 @@ import { join } from 'node:path';
 import type { AgyQuotaSnapshot } from './agy-quota-model';
 import {
   buildTokenUsageIndex,
+  emptyTokenUsageIndex,
   extractOpencodeUsage,
+  fetchAndMergeTokenUsage,
   formatCostUsd,
   formatOpencodeContext,
   formatTokenCount,
   formatTokenUsageBadge,
   hasActiveAgyQuota,
   hasRenderableTokenUsage,
+  mergeMultiNetworkTokenUsageIndexes,
   normalizeTokenWindow,
   parseOpencodeUsage,
   resolveNodeTokenUsage,
+  resolveSessionTokenUsage,
 } from './token-usage-model';
 import { setLanguagePreference, t } from './i18n';
 import './i18n-chat';
@@ -252,18 +256,147 @@ const sampleAgyQuota: AgyQuotaSnapshot = {
     && cardSrc.includes('testID={`${testID}-panel-body`}')
     && cardSrc.includes('fontSize: 16'));
 
-  ck('token-usage-store queries /api/token-usage for 24h & 168h with silent error handling',
+  ck('token-usage-store queries /api/token-usage with include_windows=1 fallback and multi-network scoping',
     storeSrc.includes('/api/token-usage')
-    && storeSrc.includes('fetchWindowJson(cfg, 24)')
-    && storeSrc.includes('fetchWindowJson(cfg, 168)'));
+    && storeSrc.includes("qs.set('include_windows', '1')")
+    && storeSrc.includes('fetchAndMergeTokenUsage')
+    && storeSrc.includes('mergeMultiNetworkTokenUsageIndexes'));
 
-  ck('AgentsScreen, ChatScreen, ChatInfoPanel & NodeDetailScreen wire TokenUsageBadge and TokenUsageCard alongside AgyQuota',
+  ck('AgentsScreen, ChatScreen, ChatInfoPanel & NodeDetailScreen wire network-scoped TokenUsageBadge and TokenUsageCard',
     agentsSrc.includes('testID={`agent-token-usage-${item.alias}`}')
+    && agentsSrc.includes('resolveSessionTokenUsage(item, tokenUsageIndex, cfg.networkId)')
+    && agentsSrc.includes('sessionNetworkIds')
     && chatSrc.includes('testID="chat-header-token-usage"')
+    && chatSrc.includes('resolveSessionTokenUsage(')
     && infoSrc.includes('testID="chat-info-token-usage"')
     && nodeSrc.includes('testID="node-header-token-usage"')
     && nodeSrc.includes('testID="node-overview-token-usage"')
-    && nodeSrc.includes('testID="node-model-token-usage"'));
+    && nodeSrc.includes('testID="node-model-token-usage"')
+    && nodeSrc.includes('resolveSessionTokenUsage('));
+}
+
+// 7. #6045 B1 follow-up: partial window failures & dual failures never wipe cached data or show false-empty
+await (async () => {
+  // 7a. Combined include_windows=1 response finishes in a single round-trip
+  let calls = 0;
+  const combinedRes = await fetchAndMergeTokenUsage(
+    emptyTokenUsageIndex(0),
+    async (hours, includeWin) => {
+      calls++;
+      if (hours === 24 && includeWin) {
+        return {
+          ok: true,
+          network_id: 'net_A',
+          windows: {
+            h24: { nodes: [{ node_id: 'n_1', alias: 'alpha', input_tokens: 400_000, output_tokens: 100_000, cache_read_tokens: 20_000_000 }] },
+            d7: { nodes: [{ node_id: 'n_1', alias: 'alpha', input_tokens: 2_000_000, output_tokens: 500_000, cache_read_tokens: 90_000_000 }] },
+          },
+        };
+      }
+      return null;
+    },
+    'net_A',
+    1000,
+  );
+  const alphaInit = resolveSessionTokenUsage({ node_id: 'n_1', alias: 'alpha', network_id: 'net_A' }, combinedRes.index);
+  ck('B1: include_windows=1 populates both 24h & 7d in 1 request',
+    calls === 1
+    && combinedRes.changed
+    && alphaInit?.h24?.total_tokens === 500_000
+    && alphaInit?.d7?.total_tokens === 2_500_000
+    && alphaInit?.h24Ready === true
+    && alphaInit?.d7Ready === true);
+
+  // 7b. 24h succeeds + 168h fails -> updates 24h AND preserves cached 7d without wiping it
+  const h24OnlyUpdate = await fetchAndMergeTokenUsage(
+    combinedRes.index,
+    async (hours) => (hours === 24
+      ? { ok: true, network_id: 'net_A', nodes: [{ node_id: 'n_1', alias: 'alpha', input_tokens: 600_000, output_tokens: 200_000 }] }
+      : null),
+    'net_A',
+    2000,
+  );
+  const alphaAfterH24 = resolveSessionTokenUsage({ node_id: 'n_1', alias: 'alpha', network_id: 'net_A' }, h24OnlyUpdate.index);
+  ck('B1: 24h success + 168h failure updates 24h while preserving cached 7d',
+    h24OnlyUpdate.changed
+    && alphaAfterH24?.h24?.total_tokens === 800_000
+    && alphaAfterH24?.d7?.total_tokens === 2_500_000);
+
+  // 7c. 24h fails + 168h succeeds -> updates 7d AND preserves cached 24h without wiping it
+  const d7OnlyUpdate = await fetchAndMergeTokenUsage(
+    h24OnlyUpdate.index,
+    async (hours) => (hours === 168
+      ? { ok: true, network_id: 'net_A', nodes: [{ node_id: 'n_1', alias: 'alpha', input_tokens: 3_000_000, output_tokens: 1_000_000 }] }
+      : null),
+    'net_A',
+    3000,
+  );
+  const alphaAfterD7 = resolveSessionTokenUsage({ node_id: 'n_1', alias: 'alpha', network_id: 'net_A' }, d7OnlyUpdate.index);
+  ck('B1: 24h failure + 168h success updates 7d while preserving cached 24h',
+    d7OnlyUpdate.changed
+    && alphaAfterD7?.h24?.total_tokens === 800_000
+    && alphaAfterD7?.d7?.total_tokens === 4_000_000);
+
+  // 7d. Both windows fail -> keeps existing cached index untouched
+  const bothFailed = await fetchAndMergeTokenUsage(
+    d7OnlyUpdate.index,
+    async () => null,
+    'net_A',
+    4000,
+  );
+  ck('B1: dual window failure preserves existing cached index untouched',
+    bothFailed.changed === false
+    && bothFailed.index === d7OnlyUpdate.index
+    && resolveSessionTokenUsage({ node_id: 'n_1', network_id: 'net_A' }, bothFailed.index)?.d7?.total_tokens === 4_000_000);
+
+  // 7e. Cold start with 24h success + 168h failure marks d7Ready=false (no false-empty copy)
+  const coldPartial = await fetchAndMergeTokenUsage(
+    emptyTokenUsageIndex(0),
+    async (hours) => (hours === 24
+      ? { ok: true, network_id: 'net_A', nodes: [{ node_id: 'n_cold', alias: 'cold', input_tokens: 100_000, output_tokens: 50_000 }] }
+      : null),
+    'net_A',
+    5000,
+  );
+  const coldEntry = resolveSessionTokenUsage({ node_id: 'n_cold', network_id: 'net_A' }, coldPartial.index);
+  const cardSrc = readFileSync(join(import.meta.dir, 'TokenUsageCard.tsx'), 'utf8');
+  ck('B1: cold partial failure marks missing window unready so TokenUsageCard avoids false-empty copy',
+    coldEntry?.h24?.total_tokens === 150_000
+    && coldEntry?.d7 === null
+    && coldEntry?.h24Ready === true
+    && coldEntry?.d7Ready === false
+    && cardSrc.includes("t('token.usage.windowUnavailable')"));
+})();
+
+// 8. #6045 B3 follow-up: multi-network isolation & zero cross-network alias bleeding
+{
+  const netA = buildTokenUsageIndex(
+    { ok: true, network_id: 'net_A', nodes: [{ node_id: 'n_a1', alias: 'assistant', input_tokens: 900_000, output_tokens: 300_000 }] },
+    { ok: true, network_id: 'net_A', nodes: [{ node_id: 'n_a1', alias: 'assistant', input_tokens: 5_000_000, output_tokens: 2_300_000 }] },
+    1000,
+    'net_A',
+  );
+  const netB = buildTokenUsageIndex(
+    { ok: true, network_id: 'net_B', nodes: [{ node_id: 'n_b1', alias: 'assistant', input_tokens: 150_000, output_tokens: 50_000 }] },
+    { ok: true, network_id: 'net_B', nodes: [{ node_id: 'n_b1', alias: 'assistant', input_tokens: 700_000, output_tokens: 200_000 }] },
+    1000,
+    'net_B',
+  );
+  const multi = mergeMultiNetworkTokenUsageIndexes([netA, netB]);
+
+  const hitA = resolveSessionTokenUsage({ alias: 'assistant', network_id: 'net_A' }, multi);
+  const hitB = resolveSessionTokenUsage({ alias: 'assistant', network_id: 'net_B' }, multi);
+  const missC = resolveSessionTokenUsage({ alias: 'assistant', network_id: 'net_C' }, multi);
+  const wrongNetNodeId = resolveSessionTokenUsage({ node_id: 'n_a1', alias: 'assistant', network_id: 'net_B' }, multi);
+  const unscopedAmbiguous = resolveSessionTokenUsage({ alias: 'assistant' }, multi);
+
+  ck('B3: multi-network index resolves each network independently and NEVER leaks same-alias stats across networks',
+    hitA?.h24?.total_tokens === 1_200_000 && hitA?.d7?.total_tokens === 7_300_000
+    && hitB?.h24?.total_tokens === 200_000 && hitB?.d7?.total_tokens === 900_000
+    && missC === null
+    && wrongNetNodeId === null
+    && unscopedAmbiguous === null,
+    { hitA, hitB, missC, wrongNetNodeId, unscopedAmbiguous });
 }
 
 console.log(`${passed}/${total} passed`);

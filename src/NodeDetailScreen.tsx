@@ -99,7 +99,7 @@ import AgyLoginCard from './AgyLoginCard';
 import AgyQuotaCard, { AgyQuotaSummaryPill } from './AgyQuotaCard';
 import TokenUsageCard, { TokenUsageBadge } from './TokenUsageCard';
 import { extractAgyQuota, formatAgyQuotaHeaderSummary, pickFresherAgyQuota } from './agy-quota-model';
-import { extractOpencodeUsage, formatTokenUsageBadge, resolveNodeTokenUsage } from './token-usage-model';
+import { extractOpencodeUsage, formatTokenUsageBadge, resolveSessionTokenUsage } from './token-usage-model';
 import { useTokenUsageIndex } from './token-usage-store';
 import NodeCodexExecutionSection from './NodeCodexExecutionSection';
 import NodeCodexReasoningSection from './NodeCodexReasoningSection';
@@ -296,7 +296,9 @@ export default function NodeDetailScreen({
 }) {
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
   const [node, setNode] = useState<HubNode | null>(null);
-  const tokenUsageIndex = useTokenUsageIndex(cfg);
+  const tokenUsageIndex = useTokenUsageIndex(cfg, true, [
+    state.kind === 'ready' ? state.session.network_id : null,
+  ]);
   /** #4863 这个节点所在部门的完整路径「A / B / C」；未归属/读不到 = 「未归属」（这一行不再隐藏）。 */
   const [department, setDepartment] = useState<string | null>(null);
   const [orgTree, setOrgTree] = useState<OrgLike>(null);
@@ -696,7 +698,11 @@ export default function NodeDetailScreen({
   const canOpenChat = !!onOpenChat && !(node ? isHostSupervisorNode(node) : false);
   const openNodeChat = () => onOpenChat?.(s.alias, s.network_id ?? cfg.networkId);
   const agyQuota = pickFresherAgyQuota(extractAgyQuota(node), extractAgyQuota(s));
-  const nodeTokenUsage = resolveNodeTokenUsage({ node_id: node?.node_id ?? s.node_id, alias: s.alias }, tokenUsageIndex);
+  const nodeTokenUsage = resolveSessionTokenUsage(
+    { node_id: node?.node_id ?? s.node_id, alias: s.alias, network_id: s.network_id },
+    tokenUsageIndex,
+    cfg.networkId,
+  );
   const nodeOpencodeUsage = extractOpencodeUsage(node) ?? extractOpencodeUsage(s);
   const hasHeaderQuotaPill = formatAgyQuotaHeaderSummary(agyQuota) !== null
     || formatTokenUsageBadge(nodeTokenUsage, { compact: false, agyQuota }) !== null;
