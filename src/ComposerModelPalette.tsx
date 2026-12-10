@@ -52,6 +52,7 @@ import {
   type PaletteCatalogSnapshot,
   type PaletteRow,
 } from './composer-model-palette';
+import { OpenCodeV2ProviderModal } from './OpenCodeV2ProviderPanel';
 
 interface Props {
   cfg: HubConfig;
@@ -67,6 +68,7 @@ interface Props {
   onReadback: (value: NodeConfigRead | null) => void;
   onClose: () => void;
   onOpenModelSettings?: () => void;
+  onProviderChanged?: () => void;
 }
 
 const CATALOG_POLL_MS = 1000;
@@ -98,10 +100,11 @@ const VARIANT_CONFIRM_MAX_MS = 60 * 60 * 1000;
 
 const INTERNAL_AGENTS = new Set(['compaction', 'title', 'summary']);
 
-export default function ComposerModelPalette({ cfg, node, targetError, onRetryTarget, currentModel, currentVariant, onReadback, onClose, onOpenModelSettings }: Props) {
+export default function ComposerModelPalette({ cfg, node, targetError, onRetryTarget, currentModel, currentVariant, onReadback, onClose, onOpenModelSettings, onProviderChanged }: Props) {
   const styles = makeStyles();
   const { height: windowHeight } = useWindowDimensions();
   const [query, setQuery] = useState('');
+  const [providerModalOpen, setProviderModalOpen] = useState(false);
   // 清单不是这台节点自己的（来自同类节点）时的说明；null = 来源就是这台节点。
   const [catalogNote, setCatalogNote] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<{ snapshot: PaletteCatalogSnapshot | null; loading: boolean; error: string | null }>({
@@ -1083,6 +1086,19 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
         <Text style={styles.source} testID="model-palette-source">{catalogNote ?? t('chat.modelPicker.catalogSource')}</Text>
       ) : null}
 
+      {v2 && node ? (
+        <Pressable
+          testID="model-palette-opencode-provider"
+          accessibilityRole="button"
+          onPress={() => setProviderModalOpen(true)}
+          style={({ pressed }) => [styles.providerShortcut, pressed && { opacity: 0.75 }]}
+        >
+          <Ionicons name="key-outline" size={14} color={colors.accent} />
+          <Text style={styles.providerShortcutText}>{t('opencodeV2.provider.openFromPalette')}</Text>
+          <Ionicons name="chevron-forward" size={14} color={colors.textMuted} style={{ marginLeft: 'auto' }} />
+        </Pressable>
+      ) : null}
+
       {notice ? <Text style={styles.notice} testID="model-palette-applied">{notice}</Text> : null}
 
       {config !== undefined ? (
@@ -1190,6 +1206,20 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
           {errorDetail ? <Text style={styles.errorDetail} testID="model-palette-error-detail">{errorDetail}</Text> : null}
         </View>
       ) : null}
+
+      {v2 && node ? (
+        <OpenCodeV2ProviderModal
+          visible={providerModalOpen}
+          cfg={cfg}
+          node={node}
+          onClose={() => setProviderModalOpen(false)}
+          onCatalogChanged={snap => {
+            if (snap) setCatalog({ snapshot: snap, loading: false, error: null });
+            setCatalogAttempt(n => n + 1);
+            onProviderChanged?.();
+          }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -1261,6 +1291,18 @@ const makeStyles = () => ({
   emptyTitle: { fontSize: ds(13), color: colors.text },
   emptyHint: { fontSize: ds(12), color: colors.textMuted, lineHeight: 18 },
   source: { fontSize: ds(11), color: colors.textMuted, paddingHorizontal: 10, paddingTop: 8, paddingBottom: 2 },
+  providerShortcut: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 6,
+    marginHorizontal: 10,
+    marginTop: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: radius.control,
+    backgroundColor: colors.subtleFill,
+  },
+  providerShortcutText: { fontSize: ds(12), fontWeight: '600' as const, color: colors.accent },
   variantRow: { flexDirection: 'row' as const, alignItems: 'center' as const, flexWrap: 'wrap' as const, gap: 6, paddingHorizontal: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: colors.border, marginTop: 6 },
   variantTitle: { fontSize: ds(11), color: colors.textMuted, marginRight: 2 },
   variantChip: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border },
