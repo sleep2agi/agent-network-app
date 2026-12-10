@@ -501,5 +501,7 @@ export const chatTranslations = {
   'token.viz.input': ['输入', 'Input'],
   'token.viz.output': ['输出', 'Output'],
   'token.viz.cache': ['缓存命中', 'Cache read'],
+  // #6076 —— 聊天模型面板快捷入口：配置 OpenCode V2 Provider / 添加 Key
+  'opencodeV2.provider.openFromPalette': ['配置 Provider / 添加 Key', 'Configure Provider / Add Key'],
 } satisfies Record<string, readonly [string, string]>;
 registerTranslations(chatTranslations);

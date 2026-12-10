@@ -105,6 +105,8 @@ import NodeCodexExecutionSection from './NodeCodexExecutionSection';
 import NodeCodexReasoningSection from './NodeCodexReasoningSection';
 import { NodeCodexProviderSection } from './CodexProviderFields';
 import NodeDaemonProviderSection from './NodeDaemonProviderSection';
+import { OpenCodeV2ProviderPanel } from './OpenCodeV2ProviderPanel';
+import { isOpenCodeV2Node } from './opencode-v2-model-list';
 import { daemonProviderNodeRuntime } from './node-provider-target';
 import { isCodexRuntime } from './provider-create-options';
 import NodeSkillsSection from './NodeSkillsSection';
@@ -1100,6 +1102,12 @@ export default function NodeDetailScreen({
         <TokenUsageCard usage={nodeTokenUsage} opencodeUsage={nodeOpencodeUsage} agyQuota={agyQuota} cfg={cfg} nodeId={node?.node_id ?? s?.node_id ?? null} networkId={s?.network_id ?? cfg.networkId ?? null} testID="node-model-token-usage" />
         {node && daemonProviderNodeRuntime(node.runtime) ? (
           <NodeDaemonProviderSection cfg={cfg} node={node} onManageBinding={() => setActiveSection('overview')} />
+        ) : null}
+        {!readOnly && node && isOpenCodeV2Node(node) ? (
+          <View testID="node-detail-opencode-v2-provider" style={{ marginTop: spacing.lg, gap: spacing.xs }}>
+            <Text style={{ color: colors.text, fontSize: typeScale.body, fontWeight: weight.strong }}>OpenCode V2 Provider</Text>
+            <OpenCodeV2ProviderPanel cfg={cfg} node={node} embedded onCatalogChanged={() => { void load(); }} />
+          </View>
         ) : null}
         {node && (node.runtime === 'codex-app-server' || node.runtime === 'codex-sdk') ? (
           <>

@@ -6,12 +6,22 @@ import { readManagedProviders } from './daemon-provider-management-api';
 import { PROVIDER_VERIFIED_VERSIONS, type ProviderRead } from './daemon-provider-management';
 import DaemonProviderSelection from './DaemonProviderSelection';
 import { nodeProviderDaemon } from './node-provider-target';
+import { isOpenCodeV2Node } from './opencode-v2-model-list';
+import { OpenCodeV2ProviderPanel } from './OpenCodeV2ProviderPanel';
 import { colors, spacing } from './theme';
 
 /** Node detail uses the same daemon catalog/application receipt as management. */
-export default function NodeDaemonProviderSection({ cfg, node, onManageBinding }: {
-  cfg: HubConfig; node: HubNode; onManageBinding: () => void;
+export default function NodeDaemonProviderSection({ cfg, node, onManageBinding, onCatalogChanged }: {
+  cfg: HubConfig; node: HubNode; onManageBinding: () => void; onCatalogChanged?: () => void;
 }) {
+  if (isOpenCodeV2Node(node)) {
+    return (
+      <View testID="node-opencode-v2-provider" style={{ gap: spacing.sm, marginTop: spacing.lg }}>
+        <Text style={{ color: colors.text, fontWeight: '600' }}>OpenCode V2 Provider 与多账号</Text>
+        <OpenCodeV2ProviderPanel cfg={cfg} node={node} embedded onCatalogChanged={() => onCatalogChanged?.()} />
+      </View>
+    );
+  }
   const daemonId = nodeProviderDaemon(node);
   const [tick, refresh] = useState(0);
   const identity = JSON.stringify([cfg.serverUrl, cfg.networkId, cfg.token, daemonId, node.node_id, tick]);

@@ -4026,6 +4026,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           setControlAttempt(n => n + 1);
         }}
         onClose={() => setModelSheetOpen(false)}
+        onProviderChanged={() => setControlAttempt(n => n + 1)}
         onOpenModelSettings={onOpenNodeSettings ? () => {
           setModelSheetOpen(false);
           requestNodeSection(nodeInfoSectionKey(cfg.profileId ?? cfg.serverUrl, alias), 'model');
