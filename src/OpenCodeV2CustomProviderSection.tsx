@@ -90,6 +90,11 @@ export function OpenCodeV2CustomProviderSection({
   onCountRef.current = onCountChanged;
   const onCatalogRef = useRef(onCatalogChanged);
   onCatalogRef.current = onCatalogChanged;
+  const vaultScope = `${cfg.serverUrl}|${cfg.token}|${cfg.networkId ?? ''}`;
+  const vaultLoadedScopeRef = useRef<string | null>(null);
+  const vaultCfgRef = useRef(cfg);
+  vaultCfgRef.current = cfg;
+  const vaultActive = draft?.credentialSource === 'vault';
 
   useEffect(() => {
     mountedRef.current = true;
@@ -133,23 +138,39 @@ export function OpenCodeV2CustomProviderSection({
 
   useEffect(() => { void loadData(); }, [loadData]);
 
-  // Lazy-load Hub Vault key names when user switches to Vault mode inside the custom form
   useEffect(() => {
-    if (!draft || draft.credentialSource !== 'vault' || vaultSecrets !== null || vaultLoading) return;
+    setVaultSecrets(null);
+    setVaultError(null);
+    setVaultLoading(false);
+    vaultLoadedScopeRef.current = null;
+  }, [vaultScope]);
+
+  // Lazy-load Hub Vault key names when user switches to Vault mode inside the custom form.
+  // Intentionally exclude `vaultLoading` from deps so setVaultLoading(true) never triggers cleanup.
+  useEffect(() => {
+    if (!vaultActive || vaultLoadedScopeRef.current === vaultScope) return;
     let alive = true;
     setVaultLoading(true);
     setVaultError(null);
-    void fetchHubSecrets(cfg).then(res => {
-      if (!alive) return;
-      setVaultLoading(false);
-      if (res.ok) setVaultSecrets(res.keys);
-      else {
+    void fetchHubSecrets(vaultCfgRef.current)
+      .then(res => {
+        if (!alive) return;
+        vaultLoadedScopeRef.current = vaultScope;
+        setVaultLoading(false);
+        if (res.ok) setVaultSecrets(res.keys);
+        else {
+          setVaultSecrets([]);
+          setVaultError(res.error);
+        }
+      })
+      .catch(err => {
+        if (!alive) return;
+        setVaultLoading(false);
         setVaultSecrets([]);
-        setVaultError(res.error);
-      }
-    });
+        setVaultError(err instanceof Error ? err.message : '无法读取网络密钥清单');
+      });
     return () => { alive = false; };
-  }, [draft?.credentialSource, vaultSecrets, vaultLoading, cfg]);
+  }, [vaultActive, vaultScope]);
 
   const closeForm = () => {
     setDraft(null);
@@ -271,25 +292,8 @@ export function OpenCodeV2CustomProviderSection({
     const filteredVault = (vaultSecrets ?? []).filter(k =>
       !vaultQuery.trim() || k.key.toLowerCase().includes(vaultQuery.trim().toLowerCase()),
     );
-    return (
-      <View style={[styles.root, embedded && styles.rootEmbedded]} testID="opencode-v2-custom-form">
-        <View style={styles.detailHeader}>
-          <Pressable
-            onPress={closeForm}
-            accessibilityRole="button"
-            testID="opencode-v2-custom-form-back"
-            hitSlop={8}
-            style={styles.backBtn}
-          >
-            <Ionicons name="chevron-back" size={18} color={colors.accent} />
-            <Text style={styles.linkText}>返回列表</Text>
-          </Pressable>
-          <Text style={styles.cardTitle}>
-            {draft.editing ? `编辑 ${draft.id}` : '新建自定义 Provider'}
-          </Text>
-        </View>
-
-        <ScrollView style={embedded ? { maxHeight: 520 } : styles.scrollArea} contentContainerStyle={styles.formBody} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
+    const formFieldsBody = (
+      <>
           <View style={styles.fieldGroup}>
             <Text style={styles.fieldLabel}>Provider ID *</Text>
             <TextInput
@@ -672,19 +676,40 @@ export function OpenCodeV2CustomProviderSection({
             {saving ? <ActivityIndicator size="small" color={colors.onAccent} /> : null}
             <Text style={styles.primaryBtnText}>{saving ? '正在写入私有 0600 配置…' : '保存自定义 Provider'}</Text>
           </Pressable>
-        </ScrollView>
+      </>
+    );
+
+    return (
+      <View style={[styles.rootBase, embedded ? styles.rootEmbedded : styles.rootModal]} testID="opencode-v2-custom-form">
+        <View style={styles.detailHeader}>
+          <Pressable
+            onPress={closeForm}
+            accessibilityRole="button"
+            testID="opencode-v2-custom-form-back"
+            hitSlop={8}
+            style={styles.backBtn}
+          >
+            <Ionicons name="chevron-back" size={18} color={colors.accent} />
+            <Text style={styles.linkText}>返回列表</Text>
+          </Pressable>
+          <Text style={styles.cardTitle}>
+            {draft.editing ? `编辑 ${draft.id}` : '新建自定义 Provider'}
+          </Text>
+        </View>
+
+        {embedded ? (
+          <View style={styles.formBody}>{formFieldsBody}</View>
+        ) : (
+          <ScrollView style={styles.scrollArea} contentContainerStyle={styles.formBody} keyboardShouldPersistTaps="handled">
+            {formFieldsBody}
+          </ScrollView>
+        )}
       </View>
     );
   }
 
-  return (
-    <ScrollView
-      style={embedded ? { maxHeight: 540 } : styles.scrollArea}
-      contentContainerStyle={styles.listContent}
-      keyboardShouldPersistTaps="handled"
-      nestedScrollEnabled
-      testID="opencode-v2-custom-tab"
-    >
+  const mainContent = (
+    <>
       {applyHint ? (
         <View style={styles.applyBanner} testID="opencode-v2-apply-hint-banner">
           <View style={styles.inlineRow}>
@@ -881,19 +906,40 @@ export function OpenCodeV2CustomProviderSection({
           })
         )}
       </View>
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <View style={[styles.rootEmbedded, styles.listContent]} testID="opencode-v2-custom-tab">
+        {mainContent}
+      </View>
+    );
+  }
+
+  return (
+    <ScrollView
+      style={styles.scrollArea}
+      contentContainerStyle={styles.listContent}
+      keyboardShouldPersistTaps="handled"
+      testID="opencode-v2-custom-tab"
+    >
+      {mainContent}
     </ScrollView>
   );
 }
 
 const makeStyles = () => StyleSheet.create({
-  root: {
+  rootBase: {
+    gap: spacing.sm,
+  },
+  rootModal: {
     flex: 1,
     minHeight: 0,
-    gap: spacing.sm,
   },
   rootEmbedded: {
     flexGrow: 0,
-    flexShrink: 1,
+    flexShrink: 0,
   },
   scrollArea: {
     flex: 1,

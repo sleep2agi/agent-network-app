@@ -152,6 +152,10 @@ export function OpenCodeV2ProviderPanel({
   const abortRef = useRef<AbortController | null>(null);
   const onCatalogChangedRef = useRef(onCatalogChanged);
   onCatalogChangedRef.current = onCatalogChanged;
+  const vaultScope = `${cfg.serverUrl}|${cfg.token}|${cfg.networkId ?? ''}`;
+  const vaultLoadedScopeRef = useRef<string | null>(null);
+  const vaultCfgRef = useRef(cfg);
+  vaultCfgRef.current = cfg;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -206,23 +210,39 @@ export function OpenCodeV2ProviderPanel({
 
   useEffect(() => { void loadAll(); }, [loadAll]);
 
-  // Load Hub Vault secret metadata lazily when user switches to Vault mode
   useEffect(() => {
-    if (keySource !== 'vault' || vaultSecrets !== null || vaultLoading) return;
+    setVaultSecrets(null);
+    setVaultError(null);
+    setVaultLoading(false);
+    vaultLoadedScopeRef.current = null;
+  }, [vaultScope]);
+
+  // Load Hub Vault secret metadata lazily when user switches to Vault mode.
+  // Intentionally exclude `vaultLoading` from deps so setVaultLoading(true) never triggers cleanup.
+  useEffect(() => {
+    if (keySource !== 'vault' || vaultLoadedScopeRef.current === vaultScope) return;
     let alive = true;
     setVaultLoading(true);
     setVaultError(null);
-    void fetchHubSecrets(cfg).then(res => {
-      if (!alive) return;
-      setVaultLoading(false);
-      if (res.ok) setVaultSecrets(res.keys);
-      else {
+    void fetchHubSecrets(vaultCfgRef.current)
+      .then(res => {
+        if (!alive) return;
+        vaultLoadedScopeRef.current = vaultScope;
+        setVaultLoading(false);
+        if (res.ok) setVaultSecrets(res.keys);
+        else {
+          setVaultSecrets([]);
+          setVaultError(res.error);
+        }
+      })
+      .catch(err => {
+        if (!alive) return;
+        setVaultLoading(false);
         setVaultSecrets([]);
-        setVaultError(res.error);
-      }
-    });
+        setVaultError(err instanceof Error ? err.message : '无法读取网络密钥清单');
+      });
     return () => { alive = false; };
-  }, [keySource, vaultSecrets, vaultLoading, cfg]);
+  }, [keySource, vaultScope]);
 
   const connectedGroups = useMemo(
     () => connectedIntegrationsWithCredentials(integrations, credentials),
@@ -664,9 +684,11 @@ export function OpenCodeV2ProviderPanel({
     );
   };
 
+  const rootStyle = [styles.rootBase, embedded ? styles.rootEmbedded : styles.rootModal];
+
   if (loading) {
     return (
-      <View style={[styles.root, embedded && styles.rootEmbedded]} testID="opencode-v2-provider-loading">
+      <View style={rootStyle} testID="opencode-v2-provider-loading">
         <View style={styles.centerBox}>
           <ActivityIndicator color={colors.accent} />
           <Text style={styles.mutedText}>正在读取 OpenCode V2 Provider 目录…</Text>
@@ -677,7 +699,7 @@ export function OpenCodeV2ProviderPanel({
 
   if (unsupportedMsg) {
     return (
-      <View style={[styles.root, embedded && styles.rootEmbedded]} testID="opencode-v2-provider-unsupported">
+      <View style={rootStyle} testID="opencode-v2-provider-unsupported">
         <View style={styles.noticeCard}>
           <Ionicons name="information-circle-outline" size={20} color={colors.textSecondary} />
           <View style={{ flex: 1, gap: 6 }}>
@@ -694,7 +716,7 @@ export function OpenCodeV2ProviderPanel({
 
   if (loadError) {
     return (
-      <View style={[styles.root, embedded && styles.rootEmbedded]} testID="opencode-v2-provider-error">
+      <View style={rootStyle} testID="opencode-v2-provider-error">
         <View style={styles.noticeCard}>
           <Ionicons name="alert-circle-outline" size={20} color={colors.failed} />
           <View style={{ flex: 1, gap: 6 }}>
@@ -717,26 +739,8 @@ export function OpenCodeV2ProviderPanel({
     );
     const countdown = formatCountdown(authFlow.remainingSec);
 
-    return (
-      <View style={[styles.root, embedded && styles.rootEmbedded]} testID="opencode-v2-provider-detail">
-        <View style={styles.detailHeader}>
-          <Pressable
-            onPress={closeProviderDetail}
-            accessibilityRole="button"
-            testID="opencode-v2-provider-back"
-            hitSlop={8}
-            style={styles.backBtn}
-          >
-            <Ionicons name="chevron-back" size={18} color={colors.accent} />
-            <Text style={styles.linkText}>返回列表</Text>
-          </Pressable>
-          <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-end' }}>
-            <Text style={styles.detailTitle} numberOfLines={1}>{selected.name}</Text>
-            <Text style={styles.detailId} numberOfLines={1}>{selected.id}</Text>
-          </View>
-        </View>
-
-        <ScrollView style={embedded ? undefined : styles.scrollArea} contentContainerStyle={styles.detailContent} keyboardShouldPersistTaps="handled">
+    const detailBody = (
+      <>
           {detailLoading ? (
             <View style={styles.inlineRow}>
               <ActivityIndicator size="small" color={colors.textMuted} />
@@ -1039,14 +1043,187 @@ export function OpenCodeV2ProviderPanel({
               </Text>
             </View>
           )}
-        </ScrollView>
+      </>
+    );
+
+    return (
+      <View style={rootStyle} testID="opencode-v2-provider-detail">
+        <View style={styles.detailHeader}>
+          <Pressable
+            onPress={closeProviderDetail}
+            accessibilityRole="button"
+            testID="opencode-v2-provider-back"
+            hitSlop={8}
+            style={styles.backBtn}
+          >
+            <Ionicons name="chevron-back" size={18} color={colors.accent} />
+            <Text style={styles.linkText}>返回列表</Text>
+          </Pressable>
+          <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-end' }}>
+            <Text style={styles.detailTitle} numberOfLines={1}>{selected.name}</Text>
+            <Text style={styles.detailId} numberOfLines={1}>{selected.id}</Text>
+          </View>
+        </View>
+        {embedded ? (
+          <View style={styles.detailContent}>{detailBody}</View>
+        ) : (
+          <ScrollView style={styles.scrollArea} contentContainerStyle={styles.detailContent} keyboardShouldPersistTaps="handled">
+            {detailBody}
+          </ScrollView>
+        )}
       </View>
     );
   }
 
+  const connectedBody = connectedGroups.length === 0 ? (
+    <View style={styles.emptyCard} testID="opencode-v2-connected-empty">
+      <Text style={styles.cardTitle}>还没有配置任何 Provider</Text>
+      <Text style={styles.mutedText}>支持 OpenCode V2 内置 332+ 模型服务商，可手动输 Key、引用 Hub 密钥库或 OAuth 登录。</Text>
+      <Pressable
+        accessibilityRole="button"
+        testID="opencode-v2-add-first"
+        onPress={() => setTab('all')}
+        style={styles.primaryBtn}
+      >
+        <Text style={styles.primaryBtnText}>去选择 Provider ›</Text>
+      </Pressable>
+    </View>
+  ) : (
+    connectedGroups.map(group => (
+      <View key={group.integrationID} style={styles.groupCard} testID={`opencode-v2-group-${group.integrationID}`}>
+        <View style={styles.groupHeader}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.groupTitle} numberOfLines={1}>{group.name}</Text>
+            <Text style={styles.detailId} numberOfLines={1}>
+              {group.integrationID}{group.modelCount ? ` · ${group.modelCount} 个模型` : ''}
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            testID={`opencode-v2-add-account-${group.integrationID}`}
+            onPress={() => openProviderDetail(group.integration ?? { id: group.integrationID, name: group.name, methods: [{ type: 'key' }] })}
+            style={styles.smallBtn}
+          >
+            <Ionicons name="add" size={14} color={colors.accent} />
+            <Text style={styles.linkText}>添加账号</Text>
+          </Pressable>
+        </View>
+
+        {group.credentials.map((cred, idx) => {
+          const busy = busyCredId === cred.id;
+          const renaming = renamingCredId === cred.id;
+          const confirmingDel = confirmDeleteId === cred.id;
+          return (
+            <View
+              key={cred.id}
+              style={[styles.credRow, idx > 0 && styles.credDivider]}
+              testID={`opencode-v2-cred-${cred.id}`}
+            >
+              {renaming ? (
+                <View style={styles.renameRow}>
+                  <TextInput
+                    value={renameDraft}
+                    onChangeText={setRenameDraft}
+                    placeholder="账号名称"
+                    placeholderTextColor={colors.textMuted}
+                    autoFocus
+                    style={[styles.input, { flex: 1 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={busy}
+                    onPress={() => void handleRenameSubmit(cred)}
+                    style={styles.smallPrimaryBtn}
+                  >
+                    <Text style={styles.smallPrimaryBtnText}>保存</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => { setRenamingCredId(null); setRenameDraft(''); }}
+                    style={styles.smallBtn}
+                  >
+                    <Text style={styles.mutedText}>取消</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <>
+                  <View style={styles.credMeta}>
+                    <View style={[styles.statusDot, { backgroundColor: cred.active ? colors.running : colors.border }]} />
+                    <Text style={styles.credLabel} numberOfLines={1}>{cred.label}</Text>
+                    <View style={styles.methodTag}>
+                      <Text style={styles.methodTagText}>{methodBadgeLabel(cred.methodType)}</Text>
+                    </View>
+                    {cred.active ? (
+                      <View style={styles.activeTag}>
+                        <Text style={styles.activeTagText}>当前活跃</Text>
+                      </View>
+                    ) : null}
+                  </View>
+
+                  <View style={styles.credActions}>
+                    {!cred.active ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        testID={`opencode-v2-activate-${cred.id}`}
+                        disabled={busy}
+                        onPress={() => void handleActivate(cred)}
+                        style={styles.smallBtn}
+                      >
+                        <Text style={styles.linkText}>{busy ? '切换中…' : '设为活跃'}</Text>
+                      </Pressable>
+                    ) : null}
+                    <Pressable
+                      accessibilityRole="button"
+                      testID={`opencode-v2-rename-${cred.id}`}
+                      disabled={busy}
+                      onPress={() => { setRenamingCredId(cred.id); setRenameDraft(cred.label); setConfirmDeleteId(null); }}
+                      style={styles.smallBtn}
+                    >
+                      <Text style={styles.mutedText}>重命名</Text>
+                    </Pressable>
+                    {confirmingDel ? (
+                      <>
+                        <Pressable
+                          accessibilityRole="button"
+                          testID={`opencode-v2-delete-confirm-${cred.id}`}
+                          disabled={busy}
+                          onPress={() => void handleDeleteConfirm(cred)}
+                          style={styles.smallDangerBtn}
+                        >
+                          <Text style={styles.dangerText}>{busy ? '解绑中…' : '确认解绑'}</Text>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => setConfirmDeleteId(null)}
+                          style={styles.smallBtn}
+                        >
+                          <Text style={styles.mutedText}>取消</Text>
+                        </Pressable>
+                      </>
+                    ) : (
+                      <Pressable
+                        accessibilityRole="button"
+                        testID={`opencode-v2-delete-${cred.id}`}
+                        disabled={busy}
+                        onPress={() => setConfirmDeleteId(cred.id)}
+                        style={styles.smallBtn}
+                      >
+                        <Text style={styles.dangerText}>解绑</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                </>
+              )}
+            </View>
+          );
+        })}
+      </View>
+    ))
+  );
+
   // ── Main list view: 「已连接」 & 「全部 Provider (332+)」 ──
   return (
-    <View style={[styles.root, embedded && styles.rootEmbedded]} testID="opencode-v2-provider-panel">
+    <View style={rootStyle} testID="opencode-v2-provider-panel">
       <View style={styles.topBar}>
         <View style={[styles.segBar, { flex: 1 }]}>
           <Pressable
@@ -1113,155 +1290,15 @@ export function OpenCodeV2ProviderPanel({
           }}
         />
       ) : tab === 'connected' ? (
-        <ScrollView style={embedded ? undefined : styles.scrollArea} contentContainerStyle={styles.listContent} keyboardShouldPersistTaps="handled">
-          {connectedGroups.length === 0 ? (
-            <View style={styles.emptyCard} testID="opencode-v2-connected-empty">
-              <Text style={styles.cardTitle}>还没有配置任何 Provider</Text>
-              <Text style={styles.mutedText}>支持 OpenCode V2 内置 332+ 模型服务商，可手动输 Key、引用 Hub 密钥库或 OAuth 登录。</Text>
-              <Pressable
-                accessibilityRole="button"
-                testID="opencode-v2-add-first"
-                onPress={() => setTab('all')}
-                style={styles.primaryBtn}
-              >
-                <Text style={styles.primaryBtnText}>去选择 Provider ›</Text>
-              </Pressable>
-            </View>
-          ) : (
-            connectedGroups.map(group => (
-              <View key={group.integrationID} style={styles.groupCard} testID={`opencode-v2-group-${group.integrationID}`}>
-                <View style={styles.groupHeader}>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={styles.groupTitle} numberOfLines={1}>{group.name}</Text>
-                    <Text style={styles.detailId} numberOfLines={1}>
-                      {group.integrationID}{group.modelCount ? ` · ${group.modelCount} 个模型` : ''}
-                    </Text>
-                  </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    testID={`opencode-v2-add-account-${group.integrationID}`}
-                    onPress={() => openProviderDetail(group.integration ?? { id: group.integrationID, name: group.name, methods: [{ type: 'key' }] })}
-                    style={styles.smallBtn}
-                  >
-                    <Ionicons name="add" size={14} color={colors.accent} />
-                    <Text style={styles.linkText}>添加账号</Text>
-                  </Pressable>
-                </View>
-
-                {group.credentials.map((cred, idx) => {
-                  const busy = busyCredId === cred.id;
-                  const renaming = renamingCredId === cred.id;
-                  const confirmingDel = confirmDeleteId === cred.id;
-                  return (
-                    <View
-                      key={cred.id}
-                      style={[styles.credRow, idx > 0 && styles.credDivider]}
-                      testID={`opencode-v2-cred-${cred.id}`}
-                    >
-                      {renaming ? (
-                        <View style={styles.renameRow}>
-                          <TextInput
-                            value={renameDraft}
-                            onChangeText={setRenameDraft}
-                            placeholder="账号名称"
-                            placeholderTextColor={colors.textMuted}
-                            autoFocus
-                            style={[styles.input, { flex: 1 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
-                          />
-                          <Pressable
-                            accessibilityRole="button"
-                            disabled={busy}
-                            onPress={() => void handleRenameSubmit(cred)}
-                            style={styles.smallPrimaryBtn}
-                          >
-                            <Text style={styles.smallPrimaryBtnText}>保存</Text>
-                          </Pressable>
-                          <Pressable
-                            accessibilityRole="button"
-                            onPress={() => { setRenamingCredId(null); setRenameDraft(''); }}
-                            style={styles.smallBtn}
-                          >
-                            <Text style={styles.mutedText}>取消</Text>
-                          </Pressable>
-                        </View>
-                      ) : (
-                        <>
-                          <View style={styles.credMeta}>
-                            <View style={[styles.statusDot, { backgroundColor: cred.active ? colors.running : colors.border }]} />
-                            <Text style={styles.credLabel} numberOfLines={1}>{cred.label}</Text>
-                            <View style={styles.methodTag}>
-                              <Text style={styles.methodTagText}>{methodBadgeLabel(cred.methodType)}</Text>
-                            </View>
-                            {cred.active ? (
-                              <View style={styles.activeTag}>
-                                <Text style={styles.activeTagText}>当前活跃</Text>
-                              </View>
-                            ) : null}
-                          </View>
-
-                          <View style={styles.credActions}>
-                            {!cred.active ? (
-                              <Pressable
-                                accessibilityRole="button"
-                                testID={`opencode-v2-activate-${cred.id}`}
-                                disabled={busy}
-                                onPress={() => void handleActivate(cred)}
-                                style={styles.smallBtn}
-                              >
-                                <Text style={styles.linkText}>{busy ? '切换中…' : '设为活跃'}</Text>
-                              </Pressable>
-                            ) : null}
-                            <Pressable
-                              accessibilityRole="button"
-                              testID={`opencode-v2-rename-${cred.id}`}
-                              disabled={busy}
-                              onPress={() => { setRenamingCredId(cred.id); setRenameDraft(cred.label); setConfirmDeleteId(null); }}
-                              style={styles.smallBtn}
-                            >
-                              <Text style={styles.mutedText}>重命名</Text>
-                            </Pressable>
-                            {confirmingDel ? (
-                              <>
-                                <Pressable
-                                  accessibilityRole="button"
-                                  testID={`opencode-v2-delete-confirm-${cred.id}`}
-                                  disabled={busy}
-                                  onPress={() => void handleDeleteConfirm(cred)}
-                                  style={styles.smallDangerBtn}
-                                >
-                                  <Text style={styles.dangerText}>{busy ? '解绑中…' : '确认解绑'}</Text>
-                                </Pressable>
-                                <Pressable
-                                  accessibilityRole="button"
-                                  onPress={() => setConfirmDeleteId(null)}
-                                  style={styles.smallBtn}
-                                >
-                                  <Text style={styles.mutedText}>取消</Text>
-                                </Pressable>
-                              </>
-                            ) : (
-                              <Pressable
-                                accessibilityRole="button"
-                                testID={`opencode-v2-delete-${cred.id}`}
-                                disabled={busy}
-                                onPress={() => setConfirmDeleteId(cred.id)}
-                                style={styles.smallBtn}
-                              >
-                                <Text style={styles.dangerText}>解绑</Text>
-                              </Pressable>
-                            )}
-                          </View>
-                        </>
-                      )}
-                    </View>
-                  );
-                })}
-              </View>
-            ))
-          )}
-        </ScrollView>
+        embedded ? (
+          <View style={styles.listContent}>{connectedBody}</View>
+        ) : (
+          <ScrollView style={styles.scrollArea} contentContainerStyle={styles.listContent} keyboardShouldPersistTaps="handled">
+            {connectedBody}
+          </ScrollView>
+        )
       ) : (
-        <View style={{ flex: embedded ? undefined : 1, minHeight: 0, gap: spacing.sm }}>
+        <View style={[styles.allTabBase, embedded ? styles.allTabEmbedded : styles.allTabModal]}>
           <View style={styles.searchWrap}>
             <Ionicons name="search-outline" size={16} color={colors.textMuted} />
             <TextInput
@@ -1298,7 +1335,7 @@ export function OpenCodeV2ProviderPanel({
           ) : null}
 
           <ScrollView
-            style={embedded ? { maxHeight: 420 } : styles.scrollArea}
+            style={embedded ? styles.embeddedListScroll : styles.scrollArea}
             contentContainerStyle={styles.listContent}
             keyboardShouldPersistTaps="handled"
             nestedScrollEnabled
@@ -1396,15 +1433,33 @@ export function OpenCodeV2ProviderModal({
 }
 
 const makeStyles = () => StyleSheet.create({
-  root: {
+  rootBase: {
+    gap: spacing.sm + 2,
+  },
+  rootModal: {
     flex: 1,
     minHeight: 0,
-    gap: spacing.sm + 2,
   },
   rootEmbedded: {
     flexGrow: 0,
-    flexShrink: 1,
+    flexShrink: 0,
     marginTop: spacing.md,
+  },
+  allTabBase: {
+    gap: spacing.sm,
+  },
+  allTabModal: {
+    flex: 1,
+    minHeight: 0,
+  },
+  allTabEmbedded: {
+    flexGrow: 0,
+    flexShrink: 0,
+  },
+  embeddedListScroll: {
+    maxHeight: 420,
+    flexGrow: 0,
+    flexShrink: 0,
   },
   scrollArea: {
     flex: 1,
