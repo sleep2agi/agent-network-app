@@ -8,7 +8,7 @@
 // 形态:贴右侧边缘的竖直图标条(常驻);点开面板停靠在条左侧。0.2.563 起聊天页按
 // chatToolRailReserve() 给自己留右边距,侧栏占自己的列宽,不再压住气泡(0.2.368 隐藏它的原因)。
 // 展开状态、当前工具、面板宽度都按设备记忆(localStorage)。
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Platform, Pressable, ScrollView, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
@@ -31,9 +31,10 @@ import {
   subscribeLocalNodes,
 } from './local-node-direct';
 import { localNodeLogsScope, peekNodeIdForAlias, type NodeLogSourceMode } from './local-node-logs';
+import { nextKeepAliveTools, type ChatToolKey } from './tool-rail-swr';
 
 const KEY = 'anet_chat_toolrail_v1';
-type Tool = 'tasks' | 'schedules' | 'rules' | 'skills' | 'files' | 'logs';
+type Tool = ChatToolKey;
 export type ChatToolRailState = { open: boolean; tool: Tool; width: number };
 
 /** needSession 的工具要拿到该会话的 Session(聊天页的 controlSession)才能发请求,没有就置灰。 */
@@ -103,8 +104,48 @@ export default function ChatToolRail({ cfg, alias, session, state, setState, doc
   const scheduleNodeId = (realSession as { node_id?: string | null } | null)?.node_id ?? null;
   const [scheduleCreateSeq, setScheduleCreateSeq] = useState(0);
   const [logSource, setLogSource] = useState<NodeLogSourceMode | null>(null);
-  useEffect(() => { setLogSource(null); }, [alias, active]);
+  // #6071 — 同会话（同一 alias 且面板打开期间）保活已点开过的 Tab，用 display:'none' 隐藏非当前页签，
+  // 来回切换 0ms 瞬切并保留各自滚动与展开态；切换 alias 或关闭侧栏时干净卸载重置。
+  const prevAliasRef = useRef(alias);
+  const [mountedTools, setMountedTools] = useState<Tool[]>(() => (state.open && active ? [active] : []));
+  useEffect(() => {
+    const aliasChanged = prevAliasRef.current !== alias;
+    prevAliasRef.current = alias;
+    if (aliasChanged || !state.open) setLogSource(null);
+    setMountedTools(prev => nextKeepAliveTools(prev, { open: state.open, active, aliasChanged }));
+  }, [alias, state.open, active]);
+  const keepAliveTools = state.open
+    ? (active && !mountedTools.includes(active) ? [...mountedTools, active] : mountedTools)
+    : [];
   const logSourceLabel = active === 'logs' ? logSourceBadgeLabel(logSource) : null;
+  const renderToolContent = (toolKey: Tool) => {
+    switch (toolKey) {
+      case 'tasks':
+        return <RailTasksPanel cfg={cfg} alias={alias} nodeId={(realSession as { node_id?: string | null } | null)?.node_id ?? null} isActive={active === 'tasks'} onJumpToTask={onJumpToTask} onOpenTask={onOpenTask} />;
+      case 'schedules':
+        return scheduleNodeId
+          ? <NodeSchedulesSection cfg={cfg} nodeId={scheduleNodeId} editable createSeq={scheduleCreateSeq} emptyCreate={false} isActive={active === 'schedules'} />
+          : <Text style={{ color: colors.textMuted, fontSize: typeScale.small, lineHeight: 18 }} testID="chat-tool-schedules-no-node">
+              这个会话还没上报节点 id（或节点离线），暂时不能给它建定时任务；可以到左侧「定时任务」页新建。
+            </Text>;
+      case 'rules':
+        return directTarget ? <NodeRulesSection cfg={cfg} node={directTarget} session={effectiveSession ?? stubSession} /> : null;
+      case 'skills':
+        return <NodeSkillsSection cfg={cfg} alias={alias} node={isLocalDirect ? directTarget : null} session={effectiveSession ?? stubSession} />;
+      case 'files':
+        return effectiveSession
+          ? <NodeFilesSection cfg={cfg} alias={alias} node={isLocalDirect ? directTarget : null} session={effectiveSession} />
+          : <Text style={{ color: colors.textMuted, fontSize: typeScale.small, lineHeight: 18 }} testID="chat-tool-need-session">
+              这个会话还没有节点状态（或节点已离线），拿不到文件。
+            </Text>;
+      case 'logs':
+        return effectiveSession
+          ? <NodeLogsSection cfg={cfg} alias={alias} node={isLocalDirect ? directTarget : null} nodeId={effectiveSession.node_id ?? resolvedLocalNodeId} session={effectiveSession} pointer isActive={active === 'logs'} onSourceChange={setLogSource} />
+          : <Text style={{ color: colors.textMuted, fontSize: typeScale.small, lineHeight: 18 }} testID="chat-tool-need-session">
+              这个会话还没有节点状态（或节点已离线），拿不到日志。
+            </Text>;
+    }
+  };
   return (
     <>
       {state.open ? (
@@ -135,25 +176,22 @@ export default function ChatToolRail({ cfg, alias, session, state, setState, doc
               <Ionicons name="close" size={16} color={colors.textMuted} />
             </Pressable>
           </View>
-          <ScrollView contentContainerStyle={{ padding: spacing.md }} testID="chat-tool-body">
-            {active === 'tasks' ? <RailTasksPanel cfg={cfg} alias={alias} nodeId={(realSession as { node_id?: string | null } | null)?.node_id ?? null} onJumpToTask={onJumpToTask} onOpenTask={onOpenTask} /> : null}
-            {active === 'schedules' ? (
-              scheduleNodeId
-                ? <NodeSchedulesSection cfg={cfg} nodeId={scheduleNodeId} editable createSeq={scheduleCreateSeq} emptyCreate={false} />
-                : <Text style={{ color: colors.textMuted, fontSize: typeScale.small, lineHeight: 18 }} testID="chat-tool-schedules-no-node">
-                    这个会话还没上报节点 id（或节点离线），暂时不能给它建定时任务；可以到左侧「定时任务」页新建。
-                  </Text>
-            ) : null}
-            {active === 'rules' && directTarget ? <NodeRulesSection cfg={cfg} node={directTarget} session={effectiveSession ?? stubSession} /> : null}
-            {active === 'skills' ? <NodeSkillsSection cfg={cfg} alias={alias} node={isLocalDirect ? directTarget : null} session={effectiveSession ?? stubSession} /> : null}
-            {active === 'files' && effectiveSession ? <NodeFilesSection cfg={cfg} alias={alias} node={isLocalDirect ? directTarget : null} session={effectiveSession} /> : null}
-            {active === 'logs' && effectiveSession ? <NodeLogsSection cfg={cfg} alias={alias} node={isLocalDirect ? directTarget : null} nodeId={effectiveSession.node_id ?? resolvedLocalNodeId} session={effectiveSession} pointer onSourceChange={setLogSource} /> : null}
-            {(active === 'files' || active === 'logs') && !effectiveSession ? (
-              <Text style={{ color: colors.textMuted, fontSize: typeScale.small, lineHeight: 18 }} testID="chat-tool-need-session">
-                这个会话还没有节点状态（或节点已离线），拿不到{active === 'files' ? '文件' : '日志'}。
-              </Text>
-            ) : null}
-          </ScrollView>
+          <View style={{ flex: 1, minHeight: 0 }}>
+            {keepAliveTools.map(toolKey => {
+              const isCurrent = active === toolKey;
+              return (
+                <View
+                  key={`${alias}:${toolKey}`}
+                  style={{ flex: 1, display: isCurrent ? 'flex' : 'none' }}
+                  testID={`chat-tool-slot-${toolKey}`}
+                >
+                  <ScrollView contentContainerStyle={{ padding: spacing.md }} testID={isCurrent ? 'chat-tool-body' : `chat-tool-body-${toolKey}`}>
+                    {renderToolContent(toolKey)}
+                  </ScrollView>
+                </View>
+              );
+            })}
+          </View>
         </View>
       ) : null}
       {/*

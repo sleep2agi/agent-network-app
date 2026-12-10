@@ -31,6 +31,7 @@ import { editorLineHeightPx, editorScrollTopForLine, RULES_EDITOR_FONT_SIZE, RUL
 import { effectiveRulesMode, findModeFor, initialRulesMode, rulesModeTabs, rulesSplitAvailable, rulesWideLayout, SPLIT_PREVIEW_DEBOUNCE_MS, SPLIT_RATIO_DEFAULT, clampSplitRatio, splitPaneWidths, syncedScrollTop, type SyncAnchor } from './rules-split';
 import { loadRulesEditorPrefs, saveRulesMode, saveRulesOutlineOpen, saveRulesScrollSync, saveRulesSplitRatio } from './rules-editor-prefs';
 import { EDITOR_BTN_HEIGHT, EditorHeaderButton, FocusRing, ModeToggle, prefersReducedMotion, SplitDivider, useDebounced } from './SplitEditorParts';
+import { applyRulesRefreshToEditor, peekNodeRules, rememberNodeRules } from './tool-rail-swr';
 
 type Phase = 'loading' | 'ready' | 'saving' | 'unavailable';
 
@@ -39,12 +40,18 @@ export default function NodeRulesSection({ cfg, node, session, onDirtyChange }: 
   /** 草稿和节点上的不一样了 / 又一样了。节点页用它在切分区、返回之前先问一句(草稿只活在这个组件里)。 */
   onDirtyChange?: (dirty: boolean) => void;
 }) {
-  const [phase, setPhase] = useState<Phase>('loading');
-  const [fileName, setFileName] = useState<string>(() => predictedRulesFileName(session, node));
-  const [onNode, setOnNode] = useState<string | null>(null);
-  const [editor, setEditor] = useState('');
+  const readKey = rulesReadKey(cfg, node);
+  const initialCached = peekNodeRules(readKey);
+  const [phase, setPhase] = useState<Phase>(() => (initialCached ? 'ready' : 'loading'));
+  const [fileName, setFileName] = useState<string>(() => initialCached?.fileName ?? predictedRulesFileName(session, node));
+  const [onNode, setOnNode] = useState<string | null>(() => initialCached?.onNode ?? null);
+  const [editor, setEditor] = useState(() => initialCached?.onNode ?? '');
   const [message, setMessage] = useState('');
   const [messageTone, setMessageTone] = useState<'muted' | 'ok' | 'error'>('muted');
+  const editorValRef = useRef(editor);
+  editorValRef.current = editor;
+  const onNodeValRef = useRef(onNode);
+  onNodeValRef.current = onNode;
   // 模式:用户选过的(本机偏好)优先;没选过按布局给默认 —— 宽布局「左右」,手机「阅读」(rules-split.ts)。
   // 选过「左右」但此刻放不下(窗口缩窄、折叠屏合上)时画「编辑」,偏好不动。
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -107,7 +114,8 @@ export default function NodeRulesSection({ cfg, node, session, onDirtyChange }: 
   // 版本明确太旧就不发请求 —— 当场说清楚要升到哪一版,而不是转 60 秒圈再报超时。
   const support = rulesSupport(session);
 
-  const runRead = useCallback(async () => {
+  const runRead = useCallback(async (opts?: { background?: boolean }) => {
+    const background = !!opts?.background;
     const gen = ++readGen.current;
     const stale = () => !mounted.current || gen !== readGen.current;
     clearWatchdog();
@@ -117,44 +125,70 @@ export default function NodeRulesSection({ cfg, node, session, onDirtyChange }: 
       if (stale()) return;
       if (direct.matched) {
         if (!direct.ok) {
+          if (background) return;
           setPhase('unavailable');
           say(direct.message, 'error');
           return;
         }
+        const merged = background
+          ? applyRulesRefreshToEditor({ editor: editorValRef.current, onNode: onNodeValRef.current }, { content: direct.content, exists: direct.exists })
+          : { nextOnNode: direct.exists ? direct.content : '', nextEditor: direct.content, preservedDraft: false };
+        rememberNodeRules(readKey, { fileName: direct.fileName, onNode: merged.nextOnNode, exists: direct.exists });
         setFileName(direct.fileName);
-        setOnNode(direct.exists ? direct.content : '');
-        setEditor(direct.content);
+        setOnNode(merged.nextOnNode);
+        if (!merged.preservedDraft) setEditor(merged.nextEditor);
         setPhase('ready');
-        say(direct.exists ? '' : '工作目录下还没有规则文件，可编辑后点击保存创建', 'muted');
+        if (!merged.preservedDraft) say(direct.exists ? '' : '工作目录下还没有规则文件，可编辑后点击保存创建', 'muted');
         return;
       }
     }
-    if (support.kind === 'unsupported') { setPhase('unavailable'); say(rulesUnsupportedMessage(support), 'error'); return; }
-    setPhase('loading');
-    say(`正在向节点读取 ${predictedRulesFileName(session, node)}…`);
+    if (support.kind === 'unsupported') {
+      if (background) return;
+      setPhase('unavailable');
+      say(rulesUnsupportedMessage(support), 'error');
+      return;
+    }
+    if (!background) {
+      setPhase('loading');
+      say(`正在向节点读取 ${predictedRulesFileName(session, node)}…`);
+    }
     // 兜底:不管下面的 await 链卡在哪一步,RULES_MAX_WAIT_MS 后一定退出加载态、让「重新读取」可点。
     watchdog.current = setTimeout(() => {
       if (stale()) return;
       readGen.current++; // 放弃这一次:它之后就算回来了也不再改界面
-      setPhase('unavailable');
-      say(rulesMaxWaitMessage(), 'error');
+      if (!background) {
+        setPhase('unavailable');
+        say(rulesMaxWaitMessage(), 'error');
+      }
     }, RULES_MAX_WAIT_MS);
     try {
-      const enq = await readNodeRulesFile(cfg, node);
-      if (stale()) return;
+      const enq = background
+        ? await readNodeRulesFile(cfg, node).catch(() => null)
+        : await readNodeRulesFile(cfg, node);
+      if (stale() || !enq) return;
       // 单飞被拒(request_in_flight)时 hub 带回正在跑的那条,接着等它,不报错。
       const follow = requestIdToFollow(enq);
-      if (!follow) { setPhase('unavailable'); say(enq.ok ? 'Hub 返回空响应' : enq.error, 'error'); return; }
+      if (!follow) {
+        if (!background) { setPhase('unavailable'); say(enq.ok ? 'Hub 返回空响应' : enq.error, 'error'); }
+        return;
+      }
       const res = await waitForRulesFileResult(cfg, follow, { nextDelayMs: nextPollDelayMs, isTerminal, isCancelled: stale });
       if (stale()) return;
       const out = rulesReadOutcome(res, support, session);
       if (out.fileName) setFileName(out.fileName);
       // 过期(content_purged)、找不到、认不出的状态、失败、超时:退出加载态、说原因,绝不当成空文件放进编辑器。
-      if (out.kind === 'problem') { setPhase('unavailable'); say(out.message || '读取没有完成，请点「重新读取」', 'error'); return; }
-      setOnNode(out.exists === false ? '' : out.content);
-      setEditor(out.content);
+      if (out.kind === 'problem') {
+        if (!background) { setPhase('unavailable'); say(out.message || '读取没有完成，请点「重新读取」', 'error'); }
+        return;
+      }
+      const merged = background
+        ? applyRulesRefreshToEditor({ editor: editorValRef.current, onNode: onNodeValRef.current }, { content: out.content, exists: out.exists })
+        : { nextOnNode: out.exists === false ? '' : out.content, nextEditor: out.content, preservedDraft: false };
+      rememberNodeRules(readKey, { fileName: out.fileName ?? predictedRulesFileName(session, node), onNode: merged.nextOnNode, exists: out.exists });
+      setOnNode(merged.nextOnNode);
+      if (!merged.preservedDraft) setEditor(merged.nextEditor);
       setPhase('ready');
-      say(out.message, 'muted');
+      if (!merged.preservedDraft) say(out.message, 'muted');
     } catch (e) {
       if (stale()) return;
       setPhase('unavailable');
@@ -162,14 +196,25 @@ export default function NodeRulesSection({ cfg, node, session, onDirtyChange }: 
     } finally {
       if (gen === readGen.current) clearWatchdog();
     }
-  }, [cfg, node, session, support.kind]);
+  }, [cfg, node, session, support.kind, readKey]);
 
   // 只在「读哪个文件」变了时重读(rulesReadKey):节点页每次刷新都新造 node/session 对象,
   // 挂在 runRead 身份上会一刷新就重读、把没保存的草稿冲掉。手动重读走「重新读取」按钮。
-  const readKey = rulesReadKey(cfg, node);
   const runReadRef = useRef(runRead);
   runReadRef.current = runRead;
-  useEffect(() => { void runReadRef.current(); }, [readKey]);
+  useEffect(() => {
+    const cached = peekNodeRules(readKey);
+    if (cached) {
+      setFileName(cached.fileName);
+      setOnNode(cached.onNode);
+      setEditor(cached.onNode);
+      setPhase('ready');
+      setMessage('');
+      void runReadRef.current({ background: true });
+    } else {
+      void runReadRef.current({ background: false });
+    }
+  }, [readKey]);
 
   const runSave = async () => {
     if (phase !== 'ready') return;
@@ -189,9 +234,11 @@ export default function NodeRulesSection({ cfg, node, session, onDirtyChange }: 
       if (gone()) return;
       setPhase('ready');
       if (!res.ok) { say(rulesErrorMessage(res.error), 'error'); return; }
+      const savedName = res.file_name || fileName;
       if (res.file_name) setFileName(res.file_name);
       if (res.status !== 'done') { say(rulesStatusMessage(res, support, session), 'error'); return; }
       setOnNode(editor);
+      rememberNodeRules(readKey, { fileName: savedName, onNode: editor, exists: true });
       say(rulesStatusMessage(res, support), 'ok');
     } catch (e) {
       if (gone()) return;

@@ -21,6 +21,7 @@ import { groupNodeTasks, type NodeTaskGroups } from './node-task-groups';
 import { colors, onThemeChange, radius, spacing, type as typeScale, weight } from './theme';
 import { usePoll } from './usePoll';
 import TaskExecutionNotice from './TaskExecutionNotice';
+import { nodeTasksSwrKey, peekNodeTasks, rememberNodeTasks } from './tool-rail-swr';
 
 const POLL_MS = 10_000;
 const LIMIT = 100;
@@ -160,23 +161,34 @@ function Group({ title, count, children, collapsible, defaultOpen = true, hint, 
   );
 }
 
-export default function NodeTasksSection({ cfg, alias, embedded = false, onJumpToTask }: { cfg: HubConfig; alias: string; embedded?: boolean; onJumpToTask?: (taskId: string) => void }) {
-  const [state, setState] = useState<Load>({ kind: 'loading' });
+export default function NodeTasksSection({ cfg, alias, embedded = false, isActive, onJumpToTask }: { cfg: HubConfig; alias: string; embedded?: boolean; isActive?: boolean; onJumpToTask?: (taskId: string) => void }) {
+  const swrKey = nodeTasksSwrKey(cfg, alias);
+  const [state, setState] = useState<Load>(() => {
+    const cached = peekNodeTasks(swrKey);
+    return cached ? { kind: 'ready', groups: cached.groups, fetchedAt: cached.fetchedAt } : { kind: 'loading' };
+  });
   const [, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(t => t + 1)), []);
+
+  useEffect(() => {
+    const cached = peekNodeTasks(swrKey);
+    setState(cached ? { kind: 'ready', groups: cached.groups, fetchedAt: cached.fetchedAt } : { kind: 'loading' });
+  }, [swrKey]);
 
   const load = useCallback(async () => {
     try {
       const data = await fetchTasks(cfg, { to_name: alias, limit: LIMIT });
-      setState({ kind: 'ready', groups: groupNodeTasks(data.tasks, alias), fetchedAt: Date.now() });
+      const groups = groupNodeTasks(data.tasks, alias);
+      const fetchedAt = Date.now();
+      rememberNodeTasks(swrKey, groups, fetchedAt);
+      setState({ kind: 'ready', groups, fetchedAt });
     } catch (error) {
       // 拉取失败保留上一份分组(和节点页其余区块同一策略),只把错误写在旁边。
       setState(prev => ({ kind: 'error', message: String((error as Error)?.message ?? error), groups: prev.kind === 'ready' ? prev.groups : prev.kind === 'error' ? prev.groups : undefined }));
     }
-  }, [cfg, alias]);
+  }, [cfg, alias, swrKey]);
 
-  useEffect(() => { void load(); }, [load]);
-  usePoll(load, POLL_MS, [load]);
+  usePoll(load, POLL_MS, [load], isActive);
 
   const g = state.kind === 'loading' ? null : state.groups ?? null;
   const now = new Date();

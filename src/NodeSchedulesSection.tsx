@@ -38,6 +38,7 @@ import type { StatusTone } from './scheduled-view-model';
 import { colors, onThemeChange, radius, spacing, type as typeScale, weight } from './theme';
 import { usePoll } from './usePoll';
 import { buttonStyle, buttonTextStyle } from './elevation';
+import { nodeSchedulesSwrKey, peekNodeSchedules, rememberNodeSchedules } from './tool-rail-swr';
 
 const POLL_MS = 10_000;
 
@@ -55,7 +56,7 @@ type Load =
 
 type LastRun = { key: string; run: HubScheduledRun | null; task?: HubTask | null };
 
-export default function NodeSchedulesSection({ cfg, nodeId, editable, createSeq = 0, onOpenNodePlan, emptyCreate = true }: {
+export default function NodeSchedulesSection({ cfg, nodeId, editable, createSeq = 0, onOpenNodePlan, emptyCreate = true, isActive }: {
   cfg: HubConfig;
   /** 权威 node_id(nodes 行,没有再用会话上报的);null = 这个节点不能当执行节点。 */
   nodeId: string | null;
@@ -67,15 +68,19 @@ export default function NodeSchedulesSection({ cfg, nodeId, editable, createSeq 
   onOpenNodePlan?: (request: ScheduleOpenRequest) => void;
   /** 空态里画「新建」按钮。外面标题上已经有「＋ 新建」时传 false,别一屏两个新建(admin 2026-11-19 截图)。 */
   emptyCreate?: boolean;
+  /** ChatToolRail 保活隐藏时传 false，暂停后台轮询避免空转。 */
+  isActive?: boolean;
 }) {
   const [, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(t => t + 1)), []);
-  const [state, setState] = useState<Load>({ kind: 'loading' });
-  const [hub, setHub] = useState<HubScheduledTask[]>([]);
-  const [external, setExternal] = useState<HubNodeExternalSchedules[]>([]);
-  const [lastRuns, setLastRuns] = useState<Record<string, LastRun>>({});
-  const [openIntents, setOpenIntents] = useState<Record<string, HubExternalScheduleEditIntent>>({});
-  const [ownerDenied, setOwnerDenied] = useState(false);
+  const swrKey = nodeId ? nodeSchedulesSwrKey(cfg, nodeId) : '';
+  const initialSnap = swrKey ? peekNodeSchedules(swrKey) : null;
+  const [state, setState] = useState<Load>(() => (initialSnap || !nodeId ? { kind: 'ready' } : { kind: 'loading' }));
+  const [hub, setHub] = useState<HubScheduledTask[]>(() => initialSnap?.hub ?? []);
+  const [external, setExternal] = useState<HubNodeExternalSchedules[]>(() => initialSnap?.external ?? []);
+  const [lastRuns, setLastRuns] = useState<Record<string, LastRun>>(() => initialSnap?.lastRuns ?? {});
+  const [openIntents, setOpenIntents] = useState<Record<string, HubExternalScheduleEditIntent>>(() => initialSnap?.openIntents ?? {});
+  const [ownerDenied, setOwnerDenied] = useState(() => initialSnap?.ownerDenied ?? false);
   // 本页刚提交、Hub 已受理的意向(键 `${node_id}:${schedule_id}`)。commhub-server 0.9.0-preview.61 的意向记录
   // 把 INTEGER 时间列过 parseHubTimestamp(只认字符串)⇒ expires_at 恒为 null,selectOpenIntents 认不出在途;
   // 在节点快照变到要的值(或 revision 变了)之前,按这里的记录画成在途。
@@ -83,7 +88,7 @@ export default function NodeSchedulesSection({ cfg, nodeId, editable, createSeq 
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState('');
   // 读成功过一次:之后失败保留上一份结果、只在旁边说错误(与节点页其余区块同一策略)。
-  const loadedRef = useRef(false);
+  const loadedRef = useRef(!!initialSnap);
   // 就地编辑器:开着的是哪一条(打开那一刻的行,不跟 10 秒轮询换)。
   const [editor, setEditor] = useState<ScheduleEditorState | null>(null);
   // 删除(真删):Hub /health 报了 scheduled_task_purge 才出现垃圾桶;旧 Hub 不显示,不猜。
@@ -97,6 +102,14 @@ export default function NodeSchedulesSection({ cfg, nodeId, editable, createSeq 
   const [deleting, setDeleting] = useState(false);
   const lastRunsRef = useRef(lastRuns);
   lastRunsRef.current = lastRuns;
+  const hubRef = useRef(hub);
+  hubRef.current = hub;
+  const externalRef = useRef(external);
+  externalRef.current = external;
+  const openIntentsRef = useRef(openIntents);
+  openIntentsRef.current = openIntents;
+  const ownerDeniedRef = useRef(ownerDenied);
+  ownerDeniedRef.current = ownerDenied;
 
   // 最近一次执行:计划被执行过(lastRunKey 变了)或上次读到的还没结束才重读;没结束的顺带读任务分出「执行中」。
   const refreshLastRuns = useCallback(async (rows: HubScheduledTask[]) => {
@@ -117,9 +130,18 @@ export default function NodeSchedulesSection({ cfg, nodeId, editable, createSeq 
     setLastRuns(prev => {
       const next = { ...prev };
       for (const hit of fetched) if (hit) next[hit[0]] = hit[1];
+      if (swrKey) {
+        rememberNodeSchedules(swrKey, {
+          hub: hubRef.current,
+          external: externalRef.current,
+          lastRuns: next,
+          openIntents: openIntentsRef.current,
+          ownerDenied: ownerDeniedRef.current,
+        });
+      }
       return next;
     });
-  }, [cfg]);
+  }, [cfg, swrKey]);
 
   const load = useCallback(async () => {
     if (!nodeId) { setState({ kind: 'ready' }); return; }
@@ -130,23 +152,49 @@ export default function NodeSchedulesSection({ cfg, nodeId, editable, createSeq 
       setExternal(externalRows);
       setState({ kind: 'ready' });
       loadedRef.current = true;
-      void refreshLastRuns(mine);
+      let nextOpenIntents = openIntentsRef.current;
+      let nextOwnerDenied = ownerDeniedRef.current;
       // 只有带托管条目时才读意向记录(与定时任务页相同);403 = 不是节点 owner,开关提前置灰说明。
       const ext = externalSchedulesForNode(externalRows, nodeId);
       if (ext?.schedules.some(x => x.editable === true)) {
         try {
-          setOpenIntents(selectOpenIntents((await fetchExternalScheduleEdits(cfg, nodeId)).edits || [], Date.now()));
+          nextOpenIntents = selectOpenIntents((await fetchExternalScheduleEdits(cfg, nodeId)).edits || [], Date.now());
+          nextOwnerDenied = false;
+          setOpenIntents(nextOpenIntents);
           setOwnerDenied(false);
         } catch (e) {
-          if (/\bHTTP 403\b/.test(String((e as Error)?.message ?? e))) setOwnerDenied(true);
+          if (/\bHTTP 403\b/.test(String((e as Error)?.message ?? e))) {
+            nextOwnerDenied = true;
+            setOwnerDenied(true);
+          }
         }
       }
+      if (swrKey) {
+        rememberNodeSchedules(swrKey, {
+          hub: mine,
+          external: externalRows,
+          lastRuns: lastRunsRef.current,
+          openIntents: nextOpenIntents,
+          ownerDenied: nextOwnerDenied,
+        });
+      }
+      void refreshLastRuns(mine);
     } catch (e) {
       setState({ kind: 'error', message: e instanceof Error ? e.message : String(e), stale: loadedRef.current });
     }
-  }, [cfg, nodeId, refreshLastRuns]);
+  }, [cfg, nodeId, swrKey, refreshLastRuns]);
 
-  useEffect(() => { loadedRef.current = false; setState({ kind: 'loading' }); setHub([]); setExternal([]); setLastRuns({}); setEditor(null); }, [nodeId]);
+  useEffect(() => {
+    const snap = swrKey ? peekNodeSchedules(swrKey) : null;
+    loadedRef.current = !!snap;
+    setState(snap || !nodeId ? { kind: 'ready' } : { kind: 'loading' });
+    setHub(snap?.hub ?? []);
+    setExternal(snap?.external ?? []);
+    setLastRuns(snap?.lastRuns ?? {});
+    setOpenIntents(snap?.openIntents ?? {});
+    setOwnerDenied(snap?.ownerDenied ?? false);
+    setEditor(null);
+  }, [swrKey, nodeId]);
   // 分区标题上的「＋ 新建」(NodeDetailScreen 画):执行节点预填为这个节点。
   // 只认挂载之后的新按动:切走再切回来(分区重新挂载)不会把上一次的「新建」再打开一遍。
   const seenCreateSeq = useRef(createSeq);
@@ -163,7 +211,7 @@ export default function NodeSchedulesSection({ cfg, nodeId, editable, createSeq 
     else if (click.kind === 'navigate') onOpenNodePlan?.(click.request);
   };
   const rowOpenable = (row: NodeScheduleRow) => editable && (row.source === 'hub' || !!onOpenNodePlan);
-  usePoll(load, POLL_MS, [load]);
+  usePoll(load, POLL_MS, [load], isActive);
 
   const toggle = async (row: NodeScheduleRow) => {
     if (!nodeId) return;
