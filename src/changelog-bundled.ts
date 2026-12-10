@@ -5,6 +5,9 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.681:",
+  "- 修复：OpenCode V2 的 Vault 列表一直转圈载入不出来；内嵌 Provider 面板高度为 0 看不到内容（#6077 补丁）。",
+  "",
   "What's new in 0.2.680:",
   "- 新增：OpenCode V2 自定义 Provider 与 Hub Provider 一键下发，支持三协议、私有配置、自定义模型/Headers 与全入口配置（#6077）。",
   "",
