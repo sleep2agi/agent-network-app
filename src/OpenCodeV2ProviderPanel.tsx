@@ -45,6 +45,7 @@ import {
   extractMethodFormFields,
   filterAndSortIntegrations,
   formatCountdown,
+  formatDegradedNotice,
   initialFormValues,
   normalizeFormOption,
   POPULAR_OPENCODE_PROVIDERS,
@@ -101,7 +102,7 @@ export function OpenCodeV2ProviderPanel({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [integrations, setIntegrations] = useState<OpenCodeV2IntegrationSummary[]>([]);
   const [credentials, setCredentials] = useState<OpenCodeV2CredentialSummary[]>([]);
-  const [degraded, setDegraded] = useState(false);
+  const [degradedNotice, setDegradedNotice] = useState<string | null>(null);
 
   // Search & selected provider detail view
   const [query, setQuery] = useState('');
@@ -189,7 +190,7 @@ export function OpenCodeV2ProviderPanel({
     const creds = credRes.ok && Array.isArray(credRes.result?.credentials) ? credRes.result.credentials : [];
     setIntegrations(list);
     setCredentials(creds);
-    setDegraded(intRes.result?.degraded === true);
+    setDegradedNotice(formatDegradedNotice(intRes.result?.degraded));
     if (!opts?.silent && creds.length === 0 && !list.some(i => (i.connections?.length ?? 0) > 0)) {
       setTab('all');
     }
@@ -401,6 +402,13 @@ export function OpenCodeV2ProviderPanel({
       setAuthKind(kind);
       setAuthAttempt(res.result.attempt);
       setNowMs(Date.now());
+      setFormValues(prev => {
+        const next = { ...prev };
+        for (const f of activeFormFields) {
+          if (f.secret || f.sensitive) next[f.name] = '';
+        }
+        return next;
+      });
     } finally {
       if (mountedRef.current) setAuthBusy(false);
     }
@@ -1068,8 +1076,8 @@ export function OpenCodeV2ProviderPanel({
         </Pressable>
       </View>
 
-      {degraded ? (
-        <Text style={styles.fieldHint}>目录处于降级模式，仅显示部分已缓存 Provider。</Text>
+      {degradedNotice ? (
+        <Text style={styles.fieldHint} testID="opencode-v2-degraded-notice">{degradedNotice}</Text>
       ) : null}
       {actionError ? <Text style={styles.errorBanner}>{actionError}</Text> : null}
       {actionNotice ? <Text style={styles.noticeBanner}>{actionNotice}</Text> : null}

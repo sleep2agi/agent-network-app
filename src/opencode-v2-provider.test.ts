@@ -31,6 +31,7 @@ import {
   extractMethodFormFields,
   filterAndSortIntegrations,
   formatCountdown,
+  formatDegradedNotice,
   initialFormValues,
   validateAndBuildFormAnswer,
 } from './opencode-v2-provider-model';
@@ -49,7 +50,7 @@ const ck = (name: string, cond: boolean, detail?: unknown) => {
 
 const CFG = { serverUrl: 'https://hub.example', token: 'utok_test', networkId: 'net_1' };
 
-// ── 1. REST API client: POST + pending long-poll continuation + 404 graceful degrade ──
+// ── 1. REST API client: POST + pending/in_progress/pulled long-poll continuation + 404 graceful degrade ──
 {
   const calls: { url: string; method: string; body?: string }[] = [];
   let getCount = 0;
@@ -60,6 +61,9 @@ const CFG = { serverUrl: 'https://hub.example', token: 'utok_test', networkId: '
     }
     getCount++;
     if (getCount === 1) {
+      return new Response(JSON.stringify({ ok: true, request_id: 'req_lp_1', status: 'in_progress' }), { status: 200 });
+    }
+    if (getCount === 2) {
       return new Response(JSON.stringify({ ok: true, request_id: 'req_lp_1', status: 'pulled' }), { status: 200 });
     }
     return new Response(JSON.stringify({
@@ -75,15 +79,16 @@ const CFG = { serverUrl: 'https://hub.example', token: 'utok_test', networkId: '
     fetchImpl: mockFetch,
     sleep: async () => {},
   });
-  ck('POST pending/pulled auto-continues GET long-poll until succeeded',
+  ck('POST pending/in_progress/pulled auto-continues GET long-poll until succeeded',
     res.ok
     && res.status === 'succeeded'
     && res.result.integrations.length === 1
-    && calls.length === 3
+    && calls.length === 4
     && calls[0]!.url.includes('/api/nodes/n_v2/opencode-v2/provider?')
     && calls[0]!.url.includes('wait_ms=10000')
     && calls[0]!.url.includes('network_id=net_1')
-    && calls[1]!.url.includes('/api/nodes/n_v2/opencode-v2/provider/req_lp_1?'));
+    && calls[1]!.url.includes('/api/nodes/n_v2/opencode-v2/provider/req_lp_1?')
+    && calls[2]!.url.includes('/api/nodes/n_v2/opencode-v2/provider/req_lp_1?'));
 }
 
 {
@@ -173,21 +178,36 @@ const CFG = { serverUrl: 'https://hub.example', token: 'utok_test', networkId: '
     && kimiSearch.some(p => p.id === 'moonshotai'));
 }
 
-// ── 3. Dynamic Form.Fields validation + API Key / secretKeyRef mutual exclusion ──
+// ── 3. Dynamic Form.Fields (OpenCodeV2FormSpec) validation + OpenCodeV2AnswerMap scalar check + Key/Vault mutual exclusion ──
 {
   const fields = extractMethodFormFields({
     type: 'key',
-    form: [
-      { name: 'resourceName', label: 'Resource Name', type: 'string', required: true, placeholder: 'my-azure' },
-      { name: 'timeoutSec', label: 'Timeout', type: 'integer', default: 30 },
-      { name: 'temperature', label: 'Scale', type: 'number', default: 1.5 },
-      { name: 'useGov', label: 'Gov Cloud', type: 'boolean', default: false },
-      { name: 'region', label: 'Region', type: 'select', required: true, options: ['us-east', 'eu-west'] },
-      { name: 'scopes', label: 'Scopes', type: 'multiselect', required: true, options: [{ value: 'chat', label: 'Chat' }, { value: 'embed', label: 'Embed' }] },
-    ],
+    form: {
+      fields: [
+        { name: 'resourceName', label: 'Resource Name', type: 'string', required: true, placeholder: 'my-azure', defaultValue: 'default-azure' },
+        { name: 'timeoutSec', label: 'Timeout', type: 'integer', defaultValue: 30 },
+        { name: 'temperature', label: 'Scale', type: 'number', defaultValue: 1.5 },
+        { name: 'useGov', label: 'Gov Cloud', type: 'boolean', defaultValue: true },
+        { name: 'region', label: 'Region', type: 'select', required: true, options: [{ value: 'us-east', label: 'US East' }, { value: 'eu-west', label: 'EU West' }] },
+        { name: 'scopes', label: 'Scopes', type: 'multiselect', required: true, defaultValue: 'chat', options: [{ value: 'chat', label: 'Chat' }, { value: 'embed', label: 'Embed' }] },
+        { key: 'legacySecret', title: 'Legacy Secret', secret: true, default: 'seed' } as any,
+      ],
+    },
   });
   const initVals = initialFormValues(fields);
-  const bad = validateAndBuildFormAnswer(fields, initVals);
+  ck('OpenCodeV2FormSpec object wrapper extracts fields, normalizes key/title aliases, secret flag & backfills defaultValue',
+    fields.length === 7
+    && initVals.resourceName === 'default-azure'
+    && initVals.timeoutSec === '30'
+    && initVals.temperature === '1.5'
+    && initVals.useGov === true
+    && JSON.stringify(initVals.scopes) === JSON.stringify(['chat'])
+    && fields[6]!.name === 'legacySecret'
+    && fields[6]!.label === 'Legacy Secret'
+    && fields[6]!.secret === true
+    && initVals.legacySecret === 'seed');
+
+  const bad = validateAndBuildFormAnswer(fields, { ...initVals, resourceName: '', scopes: [] });
   const good = validateAndBuildFormAnswer(fields, {
     ...initVals,
     resourceName: 'acme-openai',
@@ -204,17 +224,19 @@ const CFG = { serverUrl: 'https://hub.example', token: 'utok_test', networkId: '
     region: 'us-east',
     scopes: ['chat'],
   });
-  ck('dynamic Form.Fields validates required/string/integer/number/boolean/select/multiselect accurately',
-    fields.length === 6
-    && !bad.ok && Boolean(bad.errors.resourceName) && Boolean(bad.errors.region) && Boolean(bad.errors.scopes)
+  const allScalars = good.ok
+    && Object.values(good.answer).every(v => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean');
+  ck('dynamic Form.Fields validates all types and serializes multiselect to scalar string matching OpenCodeV2AnswerMap',
+    !bad.ok && Boolean(bad.errors.resourceName) && Boolean(bad.errors.region) && Boolean(bad.errors.scopes)
     && !badInt.ok && Boolean(badInt.errors.timeoutSec)
     && good.ok
+    && allScalars
     && good.answer.resourceName === 'acme-openai'
     && good.answer.timeoutSec === 45
     && good.answer.temperature === 1.25
     && good.answer.useGov === true
     && good.answer.region === 'us-east'
-    && JSON.stringify(good.answer.scopes) === JSON.stringify(['chat', 'embed']));
+    && good.answer.scopes === 'chat,embed');
 
   const manualPayload = buildConnectKeyPayload({
     integrationID: 'azure',
@@ -279,6 +301,16 @@ const CFG = { serverUrl: 'https://hub.example', token: 'utok_test', networkId: '
     && groups[0]!.credentials.length === 2
     && !('secret' in (groups[0]!.credentials[0] as Record<string, unknown>))
     && snap !== null && snap.models?.length === 1);
+
+  const degArr = formatDegradedNotice(['provider', 'model']);
+  const degEmpty = formatDegradedNotice([]);
+  const degBool = formatDegradedNotice(true);
+  const degFalse = formatDegradedNotice(false);
+  ck('formatDegradedNotice renders specific degraded scopes for non-empty array and supports legacy boolean',
+    degArr !== null && degArr.includes('Provider 目录') && degArr.includes('模型目录')
+    && degEmpty === null
+    && degBool !== null
+    && degFalse === null);
 }
 
 // ── 6. Dual-entry UI & security wiring guards ──

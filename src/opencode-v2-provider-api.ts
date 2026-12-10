@@ -15,22 +15,38 @@ export const OPENCODE_V2_PROVIDER_MAX_WAIT_MS = 65_000;
 
 export type OpenCodeV2FormFieldType = 'string' | 'number' | 'integer' | 'boolean' | 'select' | 'multiselect';
 
-export interface OpenCodeV2FormOption {
+export type OpenCodeV2AnswerValue = string | number | boolean;
+export type OpenCodeV2AnswerMap = Record<string, OpenCodeV2AnswerValue>;
+
+export interface OpenCodeV2FormFieldOption {
   value: string;
   label?: string;
 }
 
+export type OpenCodeV2FormOption = OpenCodeV2FormFieldOption;
+
 export interface OpenCodeV2FormField {
   name: string;
+  /** Legacy alias tolerated defensively when projecting form specs */
+  key?: string;
   label?: string;
-  type: OpenCodeV2FormFieldType | string;
-  required?: boolean;
-  placeholder?: string;
+  /** Legacy alias tolerated defensively when projecting form specs */
+  title?: string;
   description?: string;
-  default?: unknown;
-  options?: ReadonlyArray<string | OpenCodeV2FormOption>;
+  placeholder?: string;
+  type?: OpenCodeV2FormFieldType | string;
+  required?: boolean;
   secret?: boolean;
+  /** Legacy alias tolerated defensively */
   sensitive?: boolean;
+  defaultValue?: OpenCodeV2AnswerValue;
+  /** Legacy alias tolerated defensively */
+  default?: unknown;
+  options?: ReadonlyArray<string | OpenCodeV2FormFieldOption>;
+}
+
+export interface OpenCodeV2FormSpec {
+  fields: ReadonlyArray<OpenCodeV2FormField>;
 }
 
 export interface OpenCodeV2IntegrationMethod {
@@ -38,7 +54,7 @@ export interface OpenCodeV2IntegrationMethod {
   id?: string;
   label?: string;
   description?: string;
-  form?: ReadonlyArray<OpenCodeV2FormField> | { fields?: ReadonlyArray<OpenCodeV2FormField> } | null;
+  form?: OpenCodeV2FormSpec | ReadonlyArray<OpenCodeV2FormField> | null;
   names?: readonly string[];
 }
 
@@ -92,14 +108,14 @@ export type OpenCodeV2ConnectKeyRequest =
       op: 'connect_key';
       integrationID: string;
       key: string;
-      answer?: Record<string, unknown>;
+      answer?: OpenCodeV2AnswerMap;
       label?: string;
     }
   | {
       op: 'connect_key';
       integrationID: string;
       secretKeyRef: string;
-      answer?: Record<string, unknown>;
+      answer?: OpenCodeV2AnswerMap;
       label?: string;
     };
 
@@ -107,11 +123,11 @@ export type OpenCodeV2ProviderOpRequest =
   | { op: 'list_integrations' }
   | { op: 'get_integration'; integrationID: string }
   | OpenCodeV2ConnectKeyRequest
-  | { op: 'oauth_start'; integrationID: string; methodID?: string; label?: string; answer?: Record<string, unknown> }
+  | { op: 'oauth_start'; integrationID: string; methodID?: string; label?: string; answer?: OpenCodeV2AnswerMap }
   | { op: 'oauth_status'; integrationID: string; attemptID: string }
-  | { op: 'oauth_complete'; integrationID: string; attemptID: string; code?: string; callbackURL?: string; label?: string; answer?: Record<string, unknown> }
+  | { op: 'oauth_complete'; integrationID: string; attemptID: string; code?: string; callbackURL?: string; label?: string; answer?: OpenCodeV2AnswerMap }
   | { op: 'oauth_cancel'; integrationID: string; attemptID: string }
-  | { op: 'command_start'; integrationID: string; methodID?: string; label?: string; answer?: Record<string, unknown> }
+  | { op: 'command_start'; integrationID: string; methodID?: string; label?: string; answer?: OpenCodeV2AnswerMap }
   | { op: 'command_status'; integrationID: string; attemptID: string }
   | { op: 'command_cancel'; integrationID: string; attemptID: string }
   | { op: 'list_credentials' }
@@ -122,7 +138,7 @@ export type OpenCodeV2ProviderOpRequest =
 export interface OpenCodeV2ProviderRpcEnvelope<T = unknown> {
   ok: true;
   request_id: string;
-  status: 'pending' | 'pulled' | 'succeeded' | 'failed' | 'expired' | string;
+  status: 'pending' | 'in_progress' | 'pulled' | 'succeeded' | 'failed' | 'expired' | string;
   executor_node_id?: string | null;
   result?: T;
   error?: string | null;
@@ -340,8 +356,8 @@ export async function callOpenCodeV2Provider<T = unknown>(
         message: env.message || env.error || (env.status === 'expired' ? '请求已过期，请重试。' : '操作失败'),
       };
     }
-    // pending / pulled -> continue GET long-poll
-    if (env.status === 'pending' || env.status === 'pulled') {
+    // pending / in_progress / pulled -> continue GET long-poll
+    if (env.status === 'pending' || env.status === 'in_progress' || env.status === 'pulled') {
       if (now() - attemptStart < 150) {
         await sleep(250);
       }
@@ -358,9 +374,11 @@ export async function callOpenCodeV2Provider<T = unknown>(
 
 // ── 14 controlled typed operation helpers ──
 
+export type OpenCodeV2DegradedScope = 'provider' | 'credential' | 'model' | string;
+
 export interface ListIntegrationsResult {
   integrations: OpenCodeV2IntegrationSummary[];
-  degraded?: boolean;
+  degraded?: ReadonlyArray<OpenCodeV2DegradedScope> | boolean;
 }
 
 export interface GetIntegrationResult {
@@ -418,8 +436,8 @@ export const connectOpenCodeV2Key = (
   cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'>,
   nodeId: string,
   params:
-    | { integrationID: string; key: string; answer?: Record<string, unknown>; label?: string }
-    | { integrationID: string; secretKeyRef: string; answer?: Record<string, unknown>; label?: string },
+    | { integrationID: string; key: string; answer?: OpenCodeV2AnswerMap; label?: string }
+    | { integrationID: string; secretKeyRef: string; answer?: OpenCodeV2AnswerMap; label?: string },
   opts?: OpenCodeV2CallOptions,
 ) => {
   const req: OpenCodeV2ConnectKeyRequest = 'secretKeyRef' in params
@@ -443,7 +461,7 @@ export const connectOpenCodeV2Key = (
 export const startOpenCodeV2OAuth = (
   cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'>,
   nodeId: string,
-  params: { integrationID: string; methodID?: string; label?: string; answer?: Record<string, unknown> },
+  params: { integrationID: string; methodID?: string; label?: string; answer?: OpenCodeV2AnswerMap },
   opts?: OpenCodeV2CallOptions,
 ) => callOpenCodeV2Provider<AuthAttemptResult>(cfg, nodeId, { op: 'oauth_start', ...params }, opts);
 
@@ -457,7 +475,7 @@ export const pollOpenCodeV2OAuthStatus = (
 export const completeOpenCodeV2OAuth = (
   cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'>,
   nodeId: string,
-  params: { integrationID: string; attemptID: string; code?: string; callbackURL?: string; label?: string; answer?: Record<string, unknown> },
+  params: { integrationID: string; attemptID: string; code?: string; callbackURL?: string; label?: string; answer?: OpenCodeV2AnswerMap },
   opts?: OpenCodeV2CallOptions,
 ) => callOpenCodeV2Provider<OAuthCompleteResult>(cfg, nodeId, { op: 'oauth_complete', ...params }, opts);
 
@@ -471,7 +489,7 @@ export const cancelOpenCodeV2OAuth = (
 export const startOpenCodeV2Command = (
   cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'>,
   nodeId: string,
-  params: { integrationID: string; methodID?: string; label?: string; answer?: Record<string, unknown> },
+  params: { integrationID: string; methodID?: string; label?: string; answer?: OpenCodeV2AnswerMap },
   opts?: OpenCodeV2CallOptions,
 ) => callOpenCodeV2Provider<AuthAttemptResult>(cfg, nodeId, { op: 'command_start', ...params }, opts);
 

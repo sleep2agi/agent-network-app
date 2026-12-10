@@ -4,11 +4,13 @@
 // Zero React Native imports so all rules are fast and directly unit-testable.
 import type { PaletteCatalogSnapshot } from './composer-model-palette';
 import type {
+  OpenCodeV2AnswerMap,
+  OpenCodeV2AnswerValue,
   OpenCodeV2AuthAttempt,
   OpenCodeV2ConnectKeyRequest,
   OpenCodeV2CredentialSummary,
   OpenCodeV2FormField,
-  OpenCodeV2FormOption,
+  OpenCodeV2FormFieldOption,
   OpenCodeV2IntegrationMethod,
   OpenCodeV2IntegrationSummary,
 } from './opencode-v2-provider-api';
@@ -100,18 +102,49 @@ export function filterAndSortIntegrations(
 
 // ── Dynamic Form.Fields ──
 
-export function normalizeFormOption(opt: string | OpenCodeV2FormOption): { value: string; label: string } {
+export function normalizeFormOption(opt: string | OpenCodeV2FormFieldOption): { value: string; label: string } {
   if (typeof opt === 'string') return { value: opt, label: opt };
   return { value: String(opt.value), label: String(opt.label ?? opt.value) };
+}
+
+function isScalarAnswerValue(v: unknown): v is OpenCodeV2AnswerValue {
+  return typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
 }
 
 export function extractMethodFormFields(method: OpenCodeV2IntegrationMethod | null | undefined): OpenCodeV2FormField[] {
   const form = method?.form;
   if (!form) return [];
-  const raw: readonly OpenCodeV2FormField[] = Array.isArray(form)
+  const raw: ReadonlyArray<unknown> = Array.isArray(form)
     ? form
     : ('fields' in form && Array.isArray(form.fields) ? form.fields : []);
-  return raw.filter((f): f is OpenCodeV2FormField => Boolean(f && typeof f === 'object' && typeof f.name === 'string' && f.name.trim().length > 0));
+  const out: OpenCodeV2FormField[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const f = item as Partial<OpenCodeV2FormField>;
+    const name = typeof f.name === 'string' && f.name.trim()
+      ? f.name.trim()
+      : (typeof f.key === 'string' ? f.key.trim() : '');
+    if (!name) continue;
+    const label = typeof f.label === 'string' && f.label.trim()
+      ? f.label
+      : (typeof f.title === 'string' && f.title.trim() ? f.title : undefined);
+    const type = typeof f.type === 'string' && f.type.trim() ? f.type.trim() : 'string';
+    const rawDefault = f.defaultValue !== undefined ? f.defaultValue : f.default;
+    const defaultValue = isScalarAnswerValue(rawDefault) ? rawDefault : undefined;
+    out.push({
+      name,
+      label,
+      description: f.description,
+      placeholder: f.placeholder,
+      type,
+      required: f.required,
+      secret: Boolean(f.secret || f.sensitive),
+      ...(defaultValue !== undefined ? { defaultValue } : {}),
+      ...(rawDefault !== undefined && defaultValue === undefined ? { default: rawDefault } : {}),
+      ...(Array.isArray(f.options) ? { options: f.options } : {}),
+    });
+  }
+  return out;
 }
 
 export type DynamicFormValues = Record<string, string | boolean | string[]>;
@@ -119,12 +152,19 @@ export type DynamicFormValues = Record<string, string | boolean | string[]>;
 export function initialFormValues(fields: readonly OpenCodeV2FormField[]): DynamicFormValues {
   const out: DynamicFormValues = {};
   for (const field of fields) {
+    const def = field.defaultValue !== undefined ? field.defaultValue : field.default;
     if (field.type === 'boolean') {
-      out[field.name] = typeof field.default === 'boolean' ? field.default : false;
+      out[field.name] = typeof def === 'boolean' ? def : (def === 'true');
     } else if (field.type === 'multiselect') {
-      out[field.name] = Array.isArray(field.default) ? field.default.map(String) : [];
-    } else if (field.default !== undefined && field.default !== null) {
-      out[field.name] = String(field.default);
+      if (Array.isArray(def)) {
+        out[field.name] = def.map(v => String(v).trim()).filter(Boolean);
+      } else if (typeof def === 'string' && def.trim()) {
+        out[field.name] = def.split(',').map(s => s.trim()).filter(Boolean);
+      } else {
+        out[field.name] = [];
+      }
+    } else if (def !== undefined && def !== null) {
+      out[field.name] = String(def);
     } else {
       out[field.name] = '';
     }
@@ -135,8 +175,8 @@ export function initialFormValues(fields: readonly OpenCodeV2FormField[]): Dynam
 export function validateAndBuildFormAnswer(
   fields: readonly OpenCodeV2FormField[],
   values: DynamicFormValues,
-): { ok: true; answer: Record<string, unknown> } | { ok: false; errors: Record<string, string> } {
-  const answer: Record<string, unknown> = {};
+): { ok: true; answer: OpenCodeV2AnswerMap } | { ok: false; errors: Record<string, string> } {
+  const answer: OpenCodeV2AnswerMap = {};
   const errors: Record<string, string> = {};
 
   for (const field of fields) {
@@ -149,12 +189,22 @@ export function validateAndBuildFormAnswer(
     }
 
     if (field.type === 'multiselect') {
-      const list = Array.isArray(raw) ? raw.map(v => String(v).trim()).filter(Boolean) : [];
+      const list = Array.isArray(raw)
+        ? raw.map(v => String(v).trim()).filter(Boolean)
+        : (typeof raw === 'string' ? raw.split(',').map(v => v.trim()).filter(Boolean) : []);
       if (field.required && list.length === 0) {
         errors[field.name] = `请至少选择一项 ${displayName}`;
         continue;
       }
-      if (list.length > 0) answer[field.name] = list;
+      if (list.length > 0 && Array.isArray(field.options) && field.options.length > 0) {
+        const allowed = new Set(field.options.map(o => normalizeFormOption(o).value));
+        if (list.some(item => !allowed.has(item))) {
+          errors[field.name] = `请从可选项中选择 ${displayName}`;
+          continue;
+        }
+      }
+      // Hub OpenCodeV2AnswerMap only accepts scalar `string | number | boolean` (never string[]).
+      if (list.length > 0) answer[field.name] = list.join(',');
       continue;
     }
 
@@ -411,6 +461,31 @@ export function catalogSnapshotFromProviderResult(catalog: unknown): PaletteCata
   const obj = catalog as Record<string, unknown>;
   if (Array.isArray(obj.models) && obj.models.length > 0) {
     return obj as unknown as PaletteCatalogSnapshot;
+  }
+  return null;
+}
+
+const DEGRADED_SCOPE_LABELS: Record<string, string> = {
+  provider: 'Provider 目录',
+  credential: '凭据列表',
+  model: '模型目录',
+};
+
+/**
+ * Formats `list_integrations` `degraded` scopes (`Array<"provider" | "credential" | "model">`
+ * or legacy boolean) into a user-facing banner notice, or `null` when healthy.
+ */
+export function formatDegradedNotice(
+  degraded: ReadonlyArray<string> | boolean | null | undefined,
+): string | null {
+  if (Array.isArray(degraded)) {
+    const unique = Array.from(new Set(degraded.map(s => String(s).trim()).filter(Boolean)));
+    if (unique.length === 0) return null;
+    const labels = unique.map(s => DEGRADED_SCOPE_LABELS[s.toLowerCase()] ?? s);
+    return `部分数据处于降级状态（${labels.join('、')}），结果可能不完整，请稍后刷新重试。`;
+  }
+  if (degraded === true) {
+    return '目录处于降级模式，仅显示部分已缓存数据，请稍后刷新重试。';
   }
   return null;
 }
