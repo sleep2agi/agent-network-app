@@ -4,12 +4,12 @@
 
 # ANet App (`agent-network-app`)
 
-**[Agent Network (ANet)](https://github.com/sleep2agi/agent-network) 官方全端原生客户端 —— 用 macOS、Windows、Linux、iOS 与 Android 随时随地指挥你的 AI Agent 军团。**
+**[Agent Network (ANet)](https://github.com/sleep2agi/agent-network) 官方全端原生客户端 —— 用 macOS（Apple Silicon）、Windows、Android 与 iOS 随时随地指挥你的 AI Agent 军团。**
 
 [English](README.md) | 简体中文
 
 [![Latest Release](https://img.shields.io/github/v/release/sleep2agi/agent-network-app?include_prereleases&style=flat-square&label=Release&color=2563eb)](https://github.com/sleep2agi/agent-network-app/releases)
-[![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android-0ea5e9?style=flat-square)](https://www.anet.sh/download)
+[![Platforms](https://img.shields.io/badge/Platforms-macOS%20(arm64)%20%7C%20Windows%20(x64)%20%7C%20Android%20%7C%20iOS-0ea5e9?style=flat-square)](https://www.anet.sh/download)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e?style=flat-square)](LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/sleep2agi/agent-network-app?style=flat-square&color=f59e0b)](https://github.com/sleep2agi/agent-network-app/stargazers)
 
@@ -30,7 +30,7 @@
 ### 核心能力亮点（`v0.2.681`）
 
 - **全端原生覆盖，一套代码多端交付**
-  - **macOS（Apple Silicon / Intel）**、**Windows（x64）**、**Linux（`.deb`）** 桌面端基于 **Tauri 2** 构建，具备原生系统托盘、系统通知、静默自动更新与系统钥匙串存储。
+  - **macOS（Apple Silicon / arm64）** 与 **Windows（x64）** 桌面端基于 **Tauri 2** 构建并提供官方安装包（原生系统托盘、系统通知、静默自动更新与系统钥匙串存储）；Linux 与 macOS Intel（`x64`）目前仅支持源码构建，暂无预构建发布包。
   - **iOS** 与 **Android** 移动端基于 **React Native / Expo** 构建，外出也能随时收发任务、审阅结果与查看进度。
 - **开箱即用零配置 —— 内置本地 Hub + 一键 Local Daemon**
   - 桌面端内置钉住版本的本地 **CommHub Sidecar**（`local_hub.rs`）与 **一键 Local Daemon**（`local_daemon.rs`）。
@@ -54,9 +54,9 @@
 
 | 平台 | 技术栈 | 分发方式 | 内置本地 Hub & 一键 Daemon |
 |---|---|---|---|
-| **macOS**（arm64 / x64） | Tauri 2 + React Native Web | 签名公证 `.dmg` / 自动更新 | 支持 |
+| **macOS**（Apple Silicon / arm64） | Tauri 2 + React Native Web | 签名公证 `.dmg` / 自动更新 | 支持 |
 | **Windows**（x64） | Tauri 2 + React Native Web | `.exe` / `.msi` 安装包 / 自动更新 | 支持 |
-| **Linux**（x64） | Tauri 2 + React Native Web | `.deb` 安装包 | 支持 |
+| **Linux / macOS Intel**（x64） | Tauri 2 + React Native Web | 仅支持源码构建（未发布安装包） | 源码构建 |
 | **iOS** | React Native / Expo | TestFlight / App Store 构建 | 连接远程 / 局域网 Hub |
 | **Android** | React Native / Expo | `.apk` 直装包 | 连接远程 / 局域网 Hub |
 

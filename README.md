@@ -4,12 +4,12 @@
 
 # ANet App (`agent-network-app`)
 
-**The native desktop & mobile client for [Agent Network (ANet)](https://github.com/sleep2agi/agent-network) — command your entire AI agent fleet from macOS, Windows, Linux, iOS, and Android.**
+**The native desktop & mobile client for [Agent Network (ANet)](https://github.com/sleep2agi/agent-network) — command your entire AI agent fleet from macOS (Apple Silicon), Windows, Android, and iOS.**
 
 English | [简体中文](README.zh-CN.md)
 
 [![Latest Release](https://img.shields.io/github/v/release/sleep2agi/agent-network-app?include_prereleases&style=flat-square&label=Release&color=2563eb)](https://github.com/sleep2agi/agent-network-app/releases)
-[![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android-0ea5e9?style=flat-square)](https://www.anet.sh/download)
+[![Platforms](https://img.shields.io/badge/Platforms-macOS%20(arm64)%20%7C%20Windows%20(x64)%20%7C%20Android%20%7C%20iOS-0ea5e9?style=flat-square)](https://www.anet.sh/download)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e?style=flat-square)](LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/sleep2agi/agent-network-app?style=flat-square&color=f59e0b)](https://github.com/sleep2agi/agent-network-app/stargazers)
 
@@ -30,7 +30,7 @@ English | [简体中文](README.zh-CN.md)
 ### Highlights
 
 - **Native Desktop & Mobile From One Codebase**
-  - **macOS (Apple Silicon & Intel)**, **Windows (x64)**, and **Linux (`.deb`)** native desktop packages built with **Tauri 2** (system tray, native notifications, auto-updater, OS keychain).
+  - **macOS (Apple Silicon / arm64)** and **Windows (x64)** native desktop installers built with **Tauri 2** (system tray, native notifications, auto-updater, OS keychain); Linux & macOS Intel (`x64`) are build-from-source only (no prebuilt release yet).
   - **iOS** and **Android** native mobile apps built with **React Native / Expo** for checking in on running agents from anywhere.
 - **Zero-Config Out of the Box — Bundled Local Hub & 1-Click Local Daemon**
   - Desktop ships with an embedded, loopback-bound **CommHub sidecar** (`local_hub.rs`) and **1-Click Local Daemon** (`local_daemon.rs`).
@@ -54,10 +54,10 @@ English | [简体中文](README.zh-CN.md)
 
 | Platform | Runtime Stack | Distribution | Bundled Local Hub & 1-Click Daemon |
 |---|---|---|---|
-| **macOS** (arm64 / x64) | Tauri 2 + React Native Web | Signed & notarized `.dmg` / auto-update | Supported |
+| **macOS** (Apple Silicon / arm64) | Tauri 2 + React Native Web | Signed & notarized `.dmg` / auto-update | Supported |
 | **Windows** (x64) | Tauri 2 + React Native Web | `.exe` / `.msi` installer / auto-update | Supported |
-| **Linux** (x64) | Tauri 2 + React Native Web | `.deb` package | Supported |
-| **iOS** | React Native / Expo | TestFlight / App Store build | Connects to remote/LAN Hub |
+| **Linux / macOS Intel** (x64) | Tauri 2 + React Native Web | Build from source only *(not published)* | Source build |
+| **iOS** | React Native / Expo | Source build / TestFlight | Connects to remote/LAN Hub |
 | **Android** | React Native / Expo | `.apk` direct install | Connects to remote/LAN Hub |
 
 > **Ready to install?** Grab the latest prebuilt installers for desktop and mobile at **[anet.sh/download](https://www.anet.sh/download)** or from [GitHub Releases](https://github.com/sleep2agi/agent-network-app/releases).
