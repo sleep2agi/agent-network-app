@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
-import type { HubConfig } from './api';
+import { fetchHubNodes, type HubConfig, type HubNode } from './api';
 import { readManagedProviders, providerWriteTransportAllowed, providerHttpWarning } from './daemon-provider-management-api';
+import { OpenCodeV2ProviderPanel } from './OpenCodeV2ProviderPanel';
+import { filterOpenCodeV2Nodes } from './opencode-v2-provider-model';
 import { providerConfiguredCounts, providerKeyWrite, providerEnabledWrite, scopedProviderSave, EMPTY_PROVIDER_KEY_FORM, type ProviderKeyForm, type ProviderRead, type ProviderSaveState } from './daemon-provider-management';
 import { PendingCardTitle, PendingPanelCard } from './backend-pending-ui';
 import { buttonStyle, buttonTextStyle } from './elevation';
@@ -24,6 +26,8 @@ export default function DaemonProvidersPane({ cfg, daemonId, alias, daemonVersio
   // Identity includes the credential, but stays in memory and never enters logs/DOM/storage.
   const identity = JSON.stringify([cfg.serverUrl, cfg.networkId, cfg.token, daemonId, offline, tick]);
   const [result, setResult] = useState<{ identity: string; value: ProviderRead } | null>(null);
+  const [v2NodesState, setV2NodesState] = useState<{ identity: string; nodes: HubNode[] } | null>(null);
+  const [expandedV2NodeId, setExpandedV2NodeId] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ identity: string; form: ProviderKeyForm } | null>(null);
   const [saveState, setSaveState] = useState<ProviderSaveState | null>(null);
   const [toggleRequest, setToggleRequest] = useState<{ scope: string; providerId: string } | null>(null);
@@ -41,8 +45,23 @@ export default function DaemonProvidersPane({ cfg, daemonId, alias, daemonVersio
     });
     return () => { ctrl.abort(); writeController.current?.abort(); };
   }, [identity]);
+  useEffect(() => {
+    setExpandedV2NodeId(null);
+    if (!daemonId || !cfg.networkId || offline) return;
+    let alive = true;
+    void fetchHubNodes(cfg)
+      .then(res => {
+        if (!alive) return;
+        setV2NodesState({ identity, nodes: filterOpenCodeV2Nodes(res.nodes, daemonId) });
+      })
+      .catch(() => {
+        if (alive) setV2NodesState({ identity, nodes: [] });
+      });
+    return () => { alive = false; };
+  }, [identity]);
   // Render-time scope barrier: even the first frame after changing daemon cannot show old data.
   const value = result?.identity === identity ? result.value : null;
+  const openCodeV2Nodes = v2NodesState?.identity === identity ? v2NodesState.nodes : null;
   const snapshot = value?.kind === 'ready' && !offline ? value.snapshot : null;
   const counts = snapshot ? providerConfiguredCounts(snapshot) : null;
   const reason = !daemonId || !cfg.networkId ? 'noTarget' : offline ? 'offline' : value?.kind ?? 'loading';
@@ -87,6 +106,51 @@ export default function DaemonProvidersPane({ cfg, daemonId, alias, daemonVersio
         style={buttonStyle('secondary')}><Text style={buttonTextStyle('secondary')}>{t('providerManagement.refresh')}</Text></Pressable>
     </PendingPanelCard>
     {saveNote ? <Text testID="daemon-provider-save-status" style={{ color: colors.textSecondary }}>{t(`providerManagement.${saveNote}`)}</Text> : null}
+    {!offline && daemonId ? (
+      <PendingPanelCard testID="daemon-opencode-v2-providers">
+        <PendingCardTitle title={t('providerManagement.opencodeV2Title')} />
+        <Text style={{ color: colors.textSecondary }}>{t('providerManagement.opencodeV2Hint')}</Text>
+        {openCodeV2Nodes === null ? (
+          <ActivityIndicator color={colors.accent} />
+        ) : openCodeV2Nodes.length === 0 ? (
+          <Text style={{ color: colors.textSecondary }}>{t('providerManagement.opencodeV2Empty')}</Text>
+        ) : (
+          openCodeV2Nodes.map(n => {
+            const open = expandedV2NodeId === n.node_id;
+            return (
+              <View key={n.node_id} style={{ gap: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
+                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <Text style={{ color: colors.text, fontWeight: '600' }} numberOfLines={1}>{n.alias}</Text>
+                    <Text style={{ color: colors.textSecondary, fontSize: type.small }} numberOfLines={1}>
+                      {n.lifecycle_state ?? 'unknown'}{n.model ? ` · ${n.model}` : ''}
+                    </Text>
+                  </View>
+                  <Pressable
+                    testID={`daemon-opencode-v2-manage-${n.node_id}`}
+                    accessibilityRole="button"
+                    onPress={() => setExpandedV2NodeId(open ? null : n.node_id)}
+                    style={buttonStyle(open ? 'secondary' : 'primary')}
+                  >
+                    <Text style={buttonTextStyle(open ? 'secondary' : 'primary')}>
+                      {t(open ? 'providerManagement.opencodeV2Collapse' : 'providerManagement.opencodeV2Manage')}
+                    </Text>
+                  </Pressable>
+                </View>
+                {open ? (
+                  <OpenCodeV2ProviderPanel
+                    cfg={cfg}
+                    node={n}
+                    embedded
+                    onCatalogChanged={() => refresh(k => k + 1)}
+                  />
+                ) : null}
+              </View>
+            );
+          })
+        )}
+      </PendingPanelCard>
+    ) : null}
     {snapshot ? <PendingPanelCard testID="daemon-codex-inventory">
       <PendingCardTitle title={t('providerManagement.inventoryTitle')} />
       <Text style={{ color: colors.textSecondary }}>{t('providerManagement.inventoryBoundary')}</Text>

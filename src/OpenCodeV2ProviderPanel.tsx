@@ -13,6 +13,10 @@ import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import { AppSwitch } from './AppSwitch';
 import DialogFrame from './DialogFrame';
+import {
+  OpenCodeV2CustomProviderSection,
+  type OpenCodeV2CustomNodeRef,
+} from './OpenCodeV2CustomProviderSection';
 import { fetchHubSecrets, type HubConfig, type HubNode, type HubSecretKey } from './api';
 import type { PaletteCatalogSnapshot } from './composer-model-palette';
 import { colors, onThemeChange, radius, spacing, type as typeScale, weight } from './theme';
@@ -80,9 +84,11 @@ function methodBadgeLabel(methodType: string): string {
 
 export interface OpenCodeV2ProviderPanelProps {
   cfg: HubConfig;
-  node: Pick<HubNode, 'node_id' | 'alias' | 'runtime' | 'model'>;
+  node: OpenCodeV2CustomNodeRef;
   /** Embedded inside NodeDetailScreen vs DialogFrame modal. */
   embedded?: boolean;
+  /** Optional initial tab when opening directly into custom/hub apply view. */
+  initialTab?: 'connected' | 'all' | 'custom';
   /** Called immediately after connect / OAuth complete / activate / delete so model lists refresh. */
   onCatalogChanged?: (snapshot: PaletteCatalogSnapshot | null) => void;
 }
@@ -91,12 +97,14 @@ export function OpenCodeV2ProviderPanel({
   cfg,
   node,
   embedded = false,
+  initialTab = 'connected',
   onCatalogChanged,
 }: OpenCodeV2ProviderPanelProps) {
   const [, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
 
-  const [tab, setTab] = useState<'connected' | 'all'>('connected');
+  const [tab, setTab] = useState<'connected' | 'all' | 'custom'>(initialTab);
+  const [customCount, setCustomCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [unsupportedMsg, setUnsupportedMsg] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -1059,8 +1067,19 @@ export function OpenCodeV2ProviderPanel({
             onPress={() => setTab('all')}
             style={[styles.segBtn, tab === 'all' && styles.segBtnOn]}
           >
-            <Text style={[styles.segText, tab === 'all' && styles.segTextOn]}>
-              全部 Provider{integrations.length > 0 ? ` (${integrations.length})` : ''}
+            <Text style={[styles.segText, tab === 'all' && styles.segTextOn]} numberOfLines={1}>
+              内置{integrations.length > 0 ? ` (${integrations.length})` : ''}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ selected: tab === 'custom' }}
+            testID="opencode-v2-tab-custom"
+            onPress={() => setTab('custom')}
+            style={[styles.segBtn, tab === 'custom' && styles.segBtnOn]}
+          >
+            <Text style={[styles.segText, tab === 'custom' && styles.segTextOn]} numberOfLines={1}>
+              自定义/Hub{customCount > 0 ? ` (${customCount})` : ''}
             </Text>
           </Pressable>
         </View>
@@ -1082,7 +1101,18 @@ export function OpenCodeV2ProviderPanel({
       {actionError ? <Text style={styles.errorBanner}>{actionError}</Text> : null}
       {actionNotice ? <Text style={styles.noticeBanner}>{actionNotice}</Text> : null}
 
-      {tab === 'connected' ? (
+      {tab === 'custom' ? (
+        <OpenCodeV2CustomProviderSection
+          cfg={cfg}
+          node={node}
+          embedded={embedded}
+          onCountChanged={setCustomCount}
+          onCatalogChanged={() => {
+            void loadAll({ silent: true });
+            onCatalogChangedRef.current?.(null);
+          }}
+        />
+      ) : tab === 'connected' ? (
         <ScrollView style={embedded ? undefined : styles.scrollArea} contentContainerStyle={styles.listContent} keyboardShouldPersistTaps="handled">
           {connectedGroups.length === 0 ? (
             <View style={styles.emptyCard} testID="opencode-v2-connected-empty">
@@ -1329,12 +1359,14 @@ export function OpenCodeV2ProviderModal({
   visible,
   cfg,
   node,
+  initialTab,
   onClose,
   onCatalogChanged,
 }: {
   visible: boolean;
   cfg: HubConfig;
-  node: Pick<HubNode, 'node_id' | 'alias' | 'runtime' | 'model'> | null;
+  node: OpenCodeV2CustomNodeRef | null;
+  initialTab?: 'connected' | 'all' | 'custom';
   onClose: () => void;
   onCatalogChanged?: (snapshot: PaletteCatalogSnapshot | null) => void;
 }) {
@@ -1355,6 +1387,7 @@ export function OpenCodeV2ProviderModal({
         <OpenCodeV2ProviderPanel
           cfg={cfg}
           node={node}
+          initialTab={initialTab}
           onCatalogChanged={onCatalogChanged}
         />
       </View>

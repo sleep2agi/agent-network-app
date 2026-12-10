@@ -2,7 +2,8 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
-import { createNode, CreateNodeRequest, fetchHubHealthCapabilities, fetchNodeStatus, HostSupervisorDaemon, HubConfig, Session, fetchCreateRequestStatus } from './api';
+import { createNode, CreateNodeRequest, fetchHubHealthCapabilities, fetchHubNodes, fetchNodeStatus, HostSupervisorDaemon, HubConfig, HubNode, Session, fetchCreateRequestStatus } from './api';
+import { filterOpenCodeV2Nodes } from './opencode-v2-provider-model';
 import { fetchAuthMe } from './user-admin-api';
 import { fetchOrg } from './org-api';
 import { CREATE_NODE_DEPARTMENT_CAPABILITY, defaultDepartment, departmentChoices, departmentLabel, deptScopeFor, type DeptChoice } from './create-node-department';
@@ -153,6 +154,8 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
   const [budget, setBudget] = useState('');
   const [opencodeGeneration, setOpenCodeGeneration] = useState<OpenCodeGeneration>('v1');
   const [opencodeUnsafeTools, setOpenCodeUnsafeTools] = useState(false);
+  const [hostOpenCodeV2Nodes, setHostOpenCodeV2Nodes] = useState<HubNode[]>([]);
+  const [providerRefreshTick, setProviderRefreshTick] = useState(0);
   const [codexAutoExecute, setCodexAutoExecute] = useState(true);
   const [providerForm, setProviderForm] = useState<ProviderFormValue>(EMPTY_PROVIDER_FORM);
   const [providerResetHint, setProviderResetHint] = useState('');
@@ -214,7 +217,23 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
       if (result.kind === 'ok') setDaemonProviderRows(result.rows);
     });
     return () => { alive = false; };
-  }, [cfg.serverUrl, cfg.token, cfg.networkId]);
+  }, [cfg.serverUrl, cfg.token, cfg.networkId, providerRefreshTick]);
+
+  // #6077 —— 选择 OpenCode V2 时读取目标主机已有 V2 节点，支持向导内直接打开 Provider 配置弹窗。
+  useEffect(() => {
+    if (runtimeId !== 'opencode-cli' || opencodeGeneration !== 'v2') {
+      setHostOpenCodeV2Nodes([]);
+      return;
+    }
+    let alive = true;
+    void fetchHubNodes(cfg)
+      .then(res => {
+        if (!alive) return;
+        setHostOpenCodeV2Nodes(filterOpenCodeV2Nodes(res.nodes, daemon.daemon_node_id));
+      })
+      .catch(() => { if (alive) setHostOpenCodeV2Nodes([]); });
+    return () => { alive = false; };
+  }, [cfg.serverUrl, cfg.token, cfg.networkId, daemon.daemon_node_id, runtimeId, opencodeGeneration, providerRefreshTick]);
 
   // Stop polling on unmount + on screen exit
   useEffect(() => {
@@ -779,7 +798,14 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
                 ))}
               </View>
             ))}
-            {surface.kind === 'opencode-native' ? <OpenCodeProviderNote /> : null}
+            {surface.kind === 'opencode-native' ? (
+              <OpenCodeProviderNote
+                cfg={cfg}
+                generation={opencodeGeneration}
+                hostNodes={hostOpenCodeV2Nodes}
+                onProviderChanged={() => setProviderRefreshTick(n => n + 1)}
+              />
+            ) : null}
             {runtimeId === 'opencode-cli' && opencodeGeneration === 'v2' ? (
               <View style={styles.section}>
                 <Text style={styles.label}>目标机器已配置的 provider/model</Text>
@@ -794,7 +820,7 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
                 <TextInput testID="opencode-v2-model" value={model} onChangeText={setModel}
                   autoCapitalize="none" autoCorrect={false} placeholder="provider/model" style={styles.input} />
                 <Text testID="opencode-v2-model-hint" style={[styles.hint, !!openCodeError && styles.hintErr]}>
-                  {openCodeError ?? '点选这台机器已上报的模型。没有列表时再手填 provider/model。这里不收集密钥。'}
+                  {openCodeError ?? '点选目标机器已上报的模型，或手填 provider/model；创建后也可在对话模型栏或节点设置随时配置 332+ Provider / Key / OAuth / 自定义 Provider。'}
                 </Text>
               </View>
             ) : null}
