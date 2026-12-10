@@ -642,6 +642,9 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.680:
+            - 新增：OpenCode V2 自定义 Provider 与 Hub Provider 一键下发，支持三协议、私有配置、自定义模型/Headers 与全入口配置（#6077）。
+
             What's new in 0.2.679:
             - 聊天页工具轨改为 SWR 长轮询刷新，切页回来不再空白（#6071）。
             - 节点设置里的文件/日志/规则/计划/任务分区同步改为长轮询，减少手动刷新（#6071）。
