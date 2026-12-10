@@ -25,6 +25,7 @@
     }
   },
   "bundle": {
+    "publisher": "ANet",
     "active": true,
     "createUpdaterArtifacts": true,
     "externalBin": [
