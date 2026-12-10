@@ -377,6 +377,47 @@ const CFG = { serverUrl: 'https://hub.example', token: 'utok_test', networkId: '
     && wizSrc.includes('<OpenCodeProviderNote')
     && wizSrc.includes('opencode-v2-consent')
     && wizSrc.includes('opencodeUnsafeTools'));
+
+  // ── 6. #6077 macOS P1 regression guards: Vault loading effect & embedded natural height ──
+  const extractVaultEffectDeps = (src: string): string => {
+    const idx = src.indexOf('fetchHubSecrets(');
+    if (idx < 0) return '';
+    const tail = src.slice(idx, idx + 650);
+    const m = tail.match(/\}\s*,\s*\[([^\]]*)\]\s*\)/);
+    return m ? m[1]! : '';
+  };
+  const panelVaultDeps = extractVaultEffectDeps(panelSrc);
+  const customVaultDeps = extractVaultEffectDeps(customSrc);
+  ck('Vault lazy-load useEffect in both components excludes vaultLoading from deps so 200 response clears loading and renders secrets',
+    panelVaultDeps.length > 0
+    && !panelVaultDeps.includes('vaultLoading')
+    && !/\bcfg\b/.test(panelVaultDeps)
+    && panelVaultDeps.includes('vaultScope')
+    && customVaultDeps.length > 0
+    && !customVaultDeps.includes('vaultLoading')
+    && !/\bcfg\b/.test(customVaultDeps)
+    && customVaultDeps.includes('vaultScope'));
+
+  // Verify embedded mode never inherits flex: 1 / flexBasis: 0% from root style (prevents 0px height collapse in outer ScrollView)
+  const panelRootBaseBlock = panelSrc.slice(panelSrc.indexOf('rootBase:'), panelSrc.indexOf('rootModal:'));
+  const customRootBaseBlock = customSrc.slice(customSrc.indexOf('rootBase:'), customSrc.indexOf('rootModal:'));
+  const panelRootEmbeddedBlock = panelSrc.slice(panelSrc.indexOf('rootEmbedded:'), panelSrc.indexOf('rootEmbedded:') + 160);
+  const customRootEmbeddedBlock = customSrc.slice(customSrc.indexOf('rootEmbedded:'), customSrc.indexOf('rootEmbedded:') + 160);
+  ck('embedded OpenCodeV2ProviderPanel & OpenCodeV2CustomProviderSection isolate flex:1 to modal-only and avoid flex:0 / flexBasis:0 collapse',
+    !panelSrc.includes('[styles.root, embedded && styles.rootEmbedded]')
+    && !customSrc.includes('[styles.root, embedded && styles.rootEmbedded]')
+    && panelSrc.includes('embedded ? styles.rootEmbedded : styles.rootModal')
+    && customSrc.includes('embedded ? styles.rootEmbedded : styles.rootModal')
+    && !panelRootBaseBlock.includes('flex:')
+    && !customRootBaseBlock.includes('flex:')
+    && panelRootEmbeddedBlock.includes('flexGrow: 0')
+    && panelRootEmbeddedBlock.includes('flexShrink: 0')
+    && customRootEmbeddedBlock.includes('flexGrow: 0')
+    && customRootEmbeddedBlock.includes('flexShrink: 0')
+    && !panelRootEmbeddedBlock.includes('flex: 0')
+    && !customRootEmbeddedBlock.includes('flex: 0')
+    && !panelRootEmbeddedBlock.includes('flexBasis: 0')
+    && !customRootEmbeddedBlock.includes('flexBasis: 0'));
 }
 
 console.log(`\n${passed}/${total} passed`);
