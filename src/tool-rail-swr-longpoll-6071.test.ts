@@ -19,6 +19,7 @@ import {
 } from './tool-rail-swr';
 import {
   RULES_LONG_POLL_WAIT_MS,
+  classifyRulesLongPollResponse,
   isRulesLongPollUnsupported,
   isTerminal,
   nextPollDelayMs,
@@ -245,6 +246,18 @@ const fakeClock = () => { let t = 0; return { now: () => t, sleep: async (ms: nu
   });
   ck('long-poll aborts in-flight AbortSignal promptly when isCancelled flips true',
     !r.ok && (r as TestRes).error === 'cancelled' && aborted === true);
+
+  const okReal = classifyRulesLongPollResponse(200, JSON.stringify({ ok: true, request_id: 'rf_1', op: 'read', status: 'done', file_name: 'AGENTS.md', exists: true, content: '# hi', error: null, age_ms: 5 }));
+  const bareOk = classifyRulesLongPollResponse(200, JSON.stringify({ ok: true }));
+  const spaHtml = classifyRulesLongPollResponse(200, '<!doctype html><html></html>');
+  const legacy404 = classifyRulesLongPollResponse(404, 'Cannot GET /api/rules-file-results/rf_1');
+  const domain404 = classifyRulesLongPollResponse(404, JSON.stringify({ ok: false, error: 'request_not_found' }));
+  ck('classifyRulesLongPollResponse accepts real Hub payload, falls back on 404/HTML/bare {ok:true}, and preserves domain request_not_found',
+    okReal.kind === 'result' && okReal.value.ok === true && okReal.value.status === 'done'
+    && bareOk.kind === 'unsupported'
+    && spaHtml.kind === 'unsupported'
+    && legacy404.kind === 'unsupported'
+    && domain404.kind === 'result' && domain404.value.ok === false && domain404.value.error === 'request_not_found');
 }
 
 // ── 6. Component & API wiring guards ──

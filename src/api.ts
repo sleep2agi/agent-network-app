@@ -12,7 +12,7 @@ import type { NodePermissionReport } from './node-permission-model';
 import { withDeadline } from './deadline';
 import { INTERRUPT_MESSAGE } from './turn-interrupt';
 import { clockOffsetFrom, dreqCreatedAt, recordSendTiming, type SendTiming } from './send-timing';
-import { pollUntilTerminal, RULES_LONG_POLL_WAIT_MS, waitRulesFileWithLongPoll, type LongPollFetchResult } from './node-rules';
+import { classifyRulesLongPollResponse, pollUntilTerminal, RULES_LONG_POLL_WAIT_MS, waitRulesFileWithLongPoll, type LongPollFetchResult } from './node-rules';
 import { interpretCloneReply, isCloneToolMissing, type CloneNodeArgs } from './node-clone';
 import { stopScopeWork } from './swr-cache';
 
@@ -4056,37 +4056,7 @@ async function fetchRulesFileResultLongPoll(
     return { kind: 'transient', error: e instanceof Error ? e.message : String(e) };
   }
   const text = await res.text().catch(() => '');
-  let parsed: Record<string, unknown> | null = null;
-  if (text) {
-    try {
-      const v = JSON.parse(text);
-      if (v && typeof v === 'object') parsed = v as Record<string, unknown>;
-    } catch { /* non-JSON 404/error body */ }
-  }
-  if (res.status === 404) {
-    // Only treat explicit domain `request_not_found` JSON as a real result on a new Hub;
-    // any other 404 (missing route on legacy Hubs) marks serverUrl unsupported & falls back to MCP.
-    if (parsed && parsed.ok === false && parsed.error === 'request_not_found') {
-      return { kind: 'result', value: { ok: false, error: 'request_not_found' } };
-    }
-    return { kind: 'unsupported' };
-  }
-  if (res.status === 401 || res.status === 403) {
-    return {
-      kind: 'result',
-      value: { ok: false, error: typeof parsed?.error === 'string' ? parsed.error : `HTTP ${res.status}` },
-    };
-  }
-  if (res.status >= 500 || res.status === 429) {
-    return { kind: 'transient', error: `HTTP ${res.status}` };
-  }
-  if (!parsed) {
-    return { kind: 'transient', error: `HTTP ${res.status}` };
-  }
-  if (parsed.ok !== true) {
-    return { kind: 'result', value: { ok: false, error: String(parsed.error ?? `HTTP ${res.status}`) } };
-  }
-  return { kind: 'result', value: parsed as unknown as RulesFileResult };
+  return classifyRulesLongPollResponse(res.status, text);
 }
 
 /** 轮询到终态（done / failed / timeout / 认不出的状态）或本地上限；`isCancelled` 让组件卸载时停下。

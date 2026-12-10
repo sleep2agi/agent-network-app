@@ -235,6 +235,58 @@ export type LongPollFetchResult<R> =
   | { kind: 'transient'; error: string };
 
 /**
+ * #6071 — 解析 `GET /api/rules-file-results/:requestId?wait_ms=...` 响应：
+ * - 新 Hub 返回含 `ok: true` + `request_id` + `status` 的真实 `RulesFileResult` → `result`；
+ * - 新 Hub 返回显式领域错误 `404 { ok: false, error: 'request_not_found' }` → `result`（不误判老 Hub）；
+ * - 老 Hub 404 / 405 / 501，或反向代理/占位响应返回 200 HTML 或缺 `status`/`request_id` 的空 `{ ok: true }` → `unsupported`（记忆 serverUrl 并立即回退 MCP 轮询）；
+ * - 5xx / 429 → `transient`（按退避重试）。
+ */
+export function classifyRulesLongPollResponse(
+  httpStatus: number,
+  bodyText: string,
+): LongPollFetchResult<RulesFileResult | { ok: false; error: string }> {
+  let parsed: Record<string, unknown> | null = null;
+  if (bodyText) {
+    try {
+      const v = JSON.parse(bodyText);
+      if (v && typeof v === 'object' && !Array.isArray(v)) parsed = v as Record<string, unknown>;
+    } catch { /* non-JSON body */ }
+  }
+  if (httpStatus === 404) {
+    if (parsed && parsed.ok === false && parsed.error === 'request_not_found') {
+      return { kind: 'result', value: { ok: false, error: 'request_not_found' } };
+    }
+    return { kind: 'unsupported' };
+  }
+  if (httpStatus === 405 || httpStatus === 501) {
+    return { kind: 'unsupported' };
+  }
+  if (httpStatus === 401 || httpStatus === 403) {
+    return {
+      kind: 'result',
+      value: { ok: false, error: typeof parsed?.error === 'string' ? parsed.error : `HTTP ${httpStatus}` },
+    };
+  }
+  if (httpStatus >= 500 || httpStatus === 429) {
+    return { kind: 'transient', error: `HTTP ${httpStatus}` };
+  }
+  if (httpStatus >= 200 && httpStatus < 300) {
+    if (!parsed) return { kind: 'unsupported' };
+    if (parsed.ok === true) {
+      if (typeof parsed.status !== 'string' || typeof parsed.request_id !== 'string') {
+        return { kind: 'unsupported' };
+      }
+      return { kind: 'result', value: parsed as unknown as RulesFileResult };
+    }
+    if (parsed.ok === false) {
+      return { kind: 'result', value: { ok: false, error: String(parsed.error ?? `HTTP ${httpStatus}`) } };
+    }
+    return { kind: 'unsupported' };
+  }
+  return { kind: 'transient', error: `HTTP ${httpStatus}` };
+}
+
+/**
  * #6071 — 门铃结果长轮询优先 + 老 Hub 404 按 serverUrl 记忆并静默回退 MCP 轮询：
  * - 新 Hub（#6070）：请求 `GET /api/rules-file-results/:requestId?wait_ms=10000`，节点交卷即毫秒级唤醒返回；
  * - 老 Hub 返回 404：记录该 `serverUrl` 不支持并立刻切入 `fallbackPoll`（带收紧后的 `nextPollDelayMs`），后续免再发 404；
