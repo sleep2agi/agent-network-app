@@ -14,7 +14,11 @@ import {
   type OpenCodeV2AuthAttempt,
   type OpenCodeV2ConnectKeyRequest,
   type OpenCodeV2CredentialSummary,
-  type OpenCodeV2CustomModelSummary,
+  type OpenCodeV2CustomModelCapabilities,
+  type OpenCodeV2CustomModelCost,
+  type OpenCodeV2CustomModelEntry,
+  type OpenCodeV2CustomModelIO,
+  type OpenCodeV2CustomModelVariantsMap,
   type OpenCodeV2CustomProviderPackage,
   type OpenCodeV2CustomProviderSettings,
   type OpenCodeV2CustomProviderSummary,
@@ -576,11 +580,20 @@ export interface CustomProviderModelDraft {
   name: string;
   variantsCsv: string;
   contextLimit: string;
+  inputLimit: string;
   outputLimit: string;
   reasoning: boolean;
-  vision: boolean;
-  toolCall: boolean;
+  imageInput: boolean;
+  toolcall: boolean;
   disabled: boolean;
+  /** Preserved backend capabilities/cost fields from Summary so editing never drops them. */
+  preservedCapabilities?: {
+    temperature?: boolean;
+    attachment?: boolean;
+    input?: OpenCodeV2CustomModelIO;
+    output?: OpenCodeV2CustomModelIO;
+  };
+  preservedCost?: OpenCodeV2CustomModelCost;
 }
 
 export interface CustomProviderHeaderDraft {
@@ -598,9 +611,13 @@ export interface CustomProviderFormDraft {
   apiKey: string;
   secretKeyRef: string;
   apiKeyEnvName: string;
+  /** Positive integer milliseconds as string, empty for default, or `'false'` to disable timeout. */
   timeout: string;
   headerTimeout: string;
   chunkTimeout: string;
+  transport?: OpenCodeV2CustomProviderSettings['transport'];
+  /** Env var names array (`env?: string[]`), aligned with backend contract. */
+  env?: string[];
   headers: CustomProviderHeaderDraft[];
   models: CustomProviderModelDraft[];
   existingCredentialPresent?: boolean;
@@ -613,10 +630,11 @@ export function createEmptyCustomModelDraft(): CustomProviderModelDraft {
     name: '',
     variantsCsv: '',
     contextLimit: '',
+    inputLimit: '',
     outputLimit: '',
     reasoning: false,
-    vision: false,
-    toolCall: true,
+    imageInput: false,
+    toolcall: true,
     disabled: false,
   };
 }
@@ -644,17 +662,36 @@ export function customProviderDraftFromSummary(summary: OpenCodeV2CustomProvider
   const pkg = OPENCODE_V2_CUSTOM_PROVIDER_PACKAGES.includes(summary.package as OpenCodeV2CustomProviderPackage)
     ? (summary.package as OpenCodeV2CustomProviderPackage)
     : '@opencode/ai/providers/openai-compatible';
-  const models: CustomProviderModelDraft[] = (summary.models ?? []).map(m => ({
-    modelID: m.modelID,
-    name: m.name || m.modelID,
-    variantsCsv: (m.variants ?? []).join(', '),
-    contextLimit: m.limit?.context !== undefined ? String(m.limit.context) : '',
-    outputLimit: m.limit?.output !== undefined ? String(m.limit.output) : '',
-    reasoning: m.capabilities?.reasoning === true,
-    vision: m.capabilities?.vision === true || m.capabilities?.image === true,
-    toolCall: m.capabilities?.toolCall !== false,
-    disabled: m.disabled === true,
-  }));
+  const models: CustomProviderModelDraft[] = (summary.models ?? []).map(m => {
+    const caps = m.capabilities;
+    const preservedCaps: CustomProviderModelDraft['preservedCapabilities'] = caps
+      ? {
+          ...(caps.temperature !== undefined ? { temperature: caps.temperature } : {}),
+          ...(caps.attachment !== undefined ? { attachment: caps.attachment } : {}),
+          ...(caps.input ? { input: { ...caps.input } } : {}),
+          ...(caps.output ? { output: { ...caps.output } } : {}),
+        }
+      : undefined;
+    return {
+      modelID: m.modelID,
+      name: m.name || m.modelID,
+      variantsCsv: (m.variants ?? []).join(', '),
+      contextLimit: m.limit?.context !== undefined ? String(m.limit.context) : '',
+      inputLimit: m.limit?.input !== undefined ? String(m.limit.input) : '',
+      outputLimit: m.limit?.output !== undefined ? String(m.limit.output) : '',
+      reasoning: caps?.reasoning === true,
+      imageInput: caps?.input?.image === true,
+      toolcall: caps?.toolcall !== false,
+      disabled: m.disabled === true,
+      ...(preservedCaps && Object.keys(preservedCaps).length > 0 ? { preservedCapabilities: preservedCaps } : {}),
+      ...(m.cost ? { preservedCost: { ...m.cost } } : {}),
+    };
+  });
+  const rawTimeout = summary.settings?.timeout;
+  const timeoutStr = rawTimeout === false
+    ? 'false'
+    : (typeof rawTimeout === 'number' ? String(rawTimeout) : '');
+  const envNames = Array.isArray(summary.envNames) ? summary.envNames.filter(Boolean) : [];
   return {
     editing: true,
     id: summary.id,
@@ -664,10 +701,12 @@ export function customProviderDraftFromSummary(summary: OpenCodeV2CustomProvider
     credentialSource: 'manual',
     apiKey: '',
     secretKeyRef: '',
-    apiKeyEnvName: summary.envNames?.[0] ?? '',
-    timeout: summary.settings?.timeout !== undefined ? String(summary.settings.timeout) : '',
+    apiKeyEnvName: envNames[0] ?? '',
+    timeout: timeoutStr,
     headerTimeout: summary.settings?.headerTimeout !== undefined ? String(summary.settings.headerTimeout) : '',
     chunkTimeout: summary.settings?.chunkTimeout !== undefined ? String(summary.settings.chunkTimeout) : '',
+    ...(summary.settings?.transport ? { transport: summary.settings.transport } : {}),
+    ...(envNames.length > 0 ? { env: [...envNames] } : {}),
     headers: [],
     models: models.length > 0 ? models : [createEmptyCustomModelDraft()],
     existingCredentialPresent: summary.credentialPresent,
@@ -684,6 +723,20 @@ function parsePositiveIntField(raw: string, label: string): { ok: true; value?: 
   return { ok: true, value: n };
 }
 
+function parseTimeoutField(raw: string): { ok: true; value?: number | false } | { ok: false; error: string } {
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return { ok: true };
+  if (trimmed === 'false') return { ok: true, value: false };
+  return parsePositiveIntField(raw, '请求超时');
+}
+
+const VALID_TRANSPORTS = new Set<NonNullable<OpenCodeV2CustomProviderSettings['transport']>>([
+  'http',
+  'sse',
+  'websocket',
+  'auto',
+]);
+
 export function buildUpsertCustomProviderPayload(
   draft: CustomProviderFormDraft,
 ): { ok: true; payload: OpenCodeV2UpsertCustomProviderRequest } | { ok: false; error: string } {
@@ -699,7 +752,7 @@ export function buildUpsertCustomProviderPayload(
     return { ok: false, error: 'baseURL 仅支持 https:// 或本机 loopback http://（不含凭据与查询参数）' };
   }
 
-  const timeoutCheck = parsePositiveIntField(draft.timeout, '请求超时');
+  const timeoutCheck = parseTimeoutField(draft.timeout);
   if (!timeoutCheck.ok) return timeoutCheck;
   const headerTimeoutCheck = parsePositiveIntField(draft.headerTimeout, '响应头超时');
   if (!headerTimeoutCheck.ok) return headerTimeoutCheck;
@@ -711,16 +764,20 @@ export function buildUpsertCustomProviderPayload(
     ...(timeoutCheck.value !== undefined ? { timeout: timeoutCheck.value } : {}),
     ...(headerTimeoutCheck.value !== undefined ? { headerTimeout: headerTimeoutCheck.value } : {}),
     ...(chunkTimeoutCheck.value !== undefined ? { chunkTimeout: chunkTimeoutCheck.value } : {}),
+    ...(draft.transport && VALID_TRANSPORTS.has(draft.transport) ? { transport: draft.transport } : {}),
   };
 
-  // Validate models
-  const models: OpenCodeV2CustomModelSummary[] = [];
+  // Validate models (strictly aligned with backend OpenCodeV2CustomModelSpec whitelist)
+  const models: OpenCodeV2CustomModelEntry[] = [];
   const seenModels = new Set<string>();
   for (const row of draft.models) {
     const modelID = row.modelID.trim();
     const rowName = row.name.trim();
-    const variants = parseVariantsCsv(row.variantsCsv);
-    const hasAny = Boolean(modelID || rowName || variants.length || row.contextLimit.trim() || row.outputLimit.trim());
+    const variantNames = parseVariantsCsv(row.variantsCsv);
+    const hasAny = Boolean(
+      modelID || rowName || variantNames.length
+      || row.contextLimit.trim() || row.inputLimit.trim() || row.outputLimit.trim(),
+    );
     if (!hasAny) continue;
     if (!modelID || /\s/.test(modelID)) {
       return { ok: false, error: '模型 ID 不能为空且不能包含空格' };
@@ -731,25 +788,46 @@ export function buildUpsertCustomProviderPayload(
     seenModels.add(modelID);
     const ctxCheck = parsePositiveIntField(row.contextLimit, `模型 ${modelID} 上下文上限`);
     if (!ctxCheck.ok) return ctxCheck;
+    const inCheck = parsePositiveIntField(row.inputLimit, `模型 ${modelID} 输入上限`);
+    if (!inCheck.ok) return inCheck;
     const outCheck = parsePositiveIntField(row.outputLimit, `模型 ${modelID} 输出上限`);
     if (!outCheck.ok) return outCheck;
-    const limit = ctxCheck.value !== undefined || outCheck.value !== undefined
+    const limit = ctxCheck.value !== undefined || inCheck.value !== undefined || outCheck.value !== undefined
       ? {
           ...(ctxCheck.value !== undefined ? { context: ctxCheck.value } : {}),
+          ...(inCheck.value !== undefined ? { input: inCheck.value } : {}),
           ...(outCheck.value !== undefined ? { output: outCheck.value } : {}),
         }
       : undefined;
+
+    const variants: OpenCodeV2CustomModelVariantsMap | undefined = variantNames.length > 0
+      ? Object.fromEntries(variantNames.map(v => [v, {}]))
+      : undefined;
+
+    const preserved = row.preservedCapabilities;
+    const nextInput: OpenCodeV2CustomModelIO = { ...(preserved?.input ?? {}) };
+    if (row.imageInput) {
+      nextInput.image = true;
+    } else if (preserved?.input?.image !== undefined) {
+      nextInput.image = false;
+    }
+    const capabilities: OpenCodeV2CustomModelCapabilities = {
+      ...(preserved?.temperature !== undefined ? { temperature: preserved.temperature } : {}),
+      reasoning: row.reasoning,
+      ...(preserved?.attachment !== undefined ? { attachment: preserved.attachment } : {}),
+      toolcall: row.toolcall,
+      ...(Object.keys(nextInput).length > 0 ? { input: nextInput } : {}),
+      ...(preserved?.output && Object.keys(preserved.output).length > 0 ? { output: { ...preserved.output } } : {}),
+    };
+
     models.push({
       modelID,
       name: rowName || modelID,
       ...(row.disabled ? { disabled: true } : {}),
-      ...(variants.length > 0 ? { variants } : {}),
-      capabilities: {
-        reasoning: row.reasoning,
-        vision: row.vision,
-        toolCall: row.toolCall,
-      },
+      ...(variants ? { variants } : {}),
+      capabilities,
       ...(limit ? { limit } : {}),
+      ...(row.preservedCost && Object.keys(row.preservedCost).length > 0 ? { cost: { ...row.preservedCost } } : {}),
     });
   }
 
@@ -773,6 +851,15 @@ export function buildUpsertCustomProviderPayload(
     return { ok: false, error: '环境变量名需为大写字母开头的字母/数字/下划线组合（如 MY_API_KEY）' };
   }
 
+  const envList = Array.isArray(draft.env)
+    ? Array.from(new Set(draft.env.map(s => s.trim()).filter(Boolean)))
+    : [];
+  for (const envName of envList) {
+    if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(envName)) {
+      return { ok: false, error: `环境变量名「${envName}」格式不合法` };
+    }
+  }
+
   const name = draft.name.trim() || id;
   const base = {
     op: 'upsert_custom_provider' as const,
@@ -782,6 +869,7 @@ export function buildUpsertCustomProviderPayload(
     settings,
     ...(Object.keys(headers).length > 0 ? { headers } : {}),
     ...(models.length > 0 ? { models } : {}),
+    ...(envList.length > 0 ? { env: envList } : {}),
     ...(apiKeyEnvName ? { apiKeyEnvName } : {}),
   };
 

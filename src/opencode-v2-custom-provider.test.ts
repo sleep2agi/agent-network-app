@@ -72,10 +72,17 @@ const CFG = { serverUrl: 'https://hub.example', token: 'utok_test', networkId: '
     id: 'my-gw',
     name: 'My GW',
     package: '@opencode/ai/providers/openai-compatible',
-    settings: { baseURL: 'https://gw.example.com/v1', timeout: 30000 },
+    settings: { baseURL: 'https://gw.example.com/v1', timeout: false, transport: 'sse' },
     apiKey: 'sk-custom-123',
     headers: { 'X-Org': 'acme' },
-    models: [{ modelID: 'gpt-5.4', name: 'GPT 5.4', variants: ['low', 'high'] }],
+    env: ['MY_GW_KEY'],
+    models: [{
+      modelID: 'gpt-5.4',
+      name: 'GPT 5.4',
+      variants: { low: {}, high: {} },
+      capabilities: { reasoning: true, toolcall: true, input: { image: true } },
+      limit: { context: 128000, input: 100000, output: 16384 },
+    }],
   }, { fetchImpl: mockFetch });
   await upsertOpenCodeV2CustomProvider(CFG, 'n_v2', {
     id: 'vault-gw',
@@ -90,7 +97,11 @@ const CFG = { serverUrl: 'https://hub.example', token: 'utok_test', networkId: '
   ck('4 new controlled ops serialize exact contract payloads & apply_hub_provider sends only hubProviderId',
     sent.length === 5
     && sent[0]?.op === 'list_custom_providers'
-    && sent[1]?.op === 'upsert_custom_provider' && sent[1]?.apiKey === 'sk-custom-123' && !('secretKeyRef' in sent[1]!)
+    && sent[1]?.op === 'upsert_custom_provider'
+    && sent[1]?.apiKey === 'sk-custom-123'
+    && !('secretKeyRef' in sent[1]!)
+    && Array.isArray(sent[1]?.env) && JSON.stringify(sent[1]?.env) === JSON.stringify(['MY_GW_KEY'])
+    && (sent[1]?.settings as any)?.timeout === false
     && sent[2]?.op === 'upsert_custom_provider' && sent[2]?.secretKeyRef === 'ANTHROPIC_GW_KEY' && !('apiKey' in sent[2]!)
     && sent[3]?.op === 'delete_custom_provider' && sent[3]?.providerID === 'my-gw'
     && applyBody.op === 'apply_hub_provider'
@@ -157,15 +168,17 @@ const CFG = { serverUrl: 'https://hub.example', token: 'utok_test', networkId: '
   draft.headerTimeout = '5000';
   draft.chunkTimeout = '15000';
   draft.headers = [{ key: 'X-Tenant-Id', value: 'team-a' }];
+  draft.env = ['CORP_GW_KEY'];
   draft.models = [{
     modelID: 'gpt-5.4',
     name: 'GPT 5.4',
     variantsCsv: 'low, medium, high',
     contextLimit: '128000',
+    inputLimit: '100000',
     outputLimit: '16384',
     reasoning: true,
-    vision: true,
-    toolCall: true,
+    imageInput: true,
+    toolcall: true,
     disabled: false,
   }];
 
@@ -188,17 +201,31 @@ const CFG = { serverUrl: 'https://hub.example', token: 'utok_test', networkId: '
     models: [{ ...createEmptyCustomProviderDraft().models[0]!, modelID: 'qwen3:32b' }],
   });
 
-  ck('buildUpsertCustomProviderPayload validates fields, variants, headers, timeouts & strict apiKey/secretKeyRef exclusion',
+  const CAP_WHITELIST = new Set(['temperature', 'reasoning', 'attachment', 'toolcall', 'input', 'output']);
+  const firstModel = builtManual.ok && Array.isArray(builtManual.payload.models) ? builtManual.payload.models[0] : undefined;
+  const firstCaps = firstModel?.capabilities as Record<string, unknown> | undefined;
+  ck('buildUpsertCustomProviderPayload emits exact backend whitelist capabilities, variant map, env array & strict key/Vault exclusion',
     OPENCODE_V2_CUSTOM_PROVIDER_PACKAGES.length === 6
     && builtManual.ok
     && builtManual.payload.apiKey === 'sk-corp-secret'
     && !('secretKeyRef' in builtManual.payload)
+    && Array.isArray(builtManual.payload.env) && JSON.stringify(builtManual.payload.env) === JSON.stringify(['CORP_GW_KEY'])
     && builtManual.payload.settings.timeout === 30000
     && builtManual.payload.settings.headerTimeout === 5000
     && builtManual.payload.settings.chunkTimeout === 15000
     && builtManual.payload.headers?.['X-Tenant-Id'] === 'team-a'
-    && JSON.stringify(builtManual.payload.models?.[0]?.variants) === JSON.stringify(['low', 'medium', 'high'])
-    && builtManual.payload.models?.[0]?.limit?.context === 128000
+    && firstModel !== undefined
+    && !Array.isArray(firstModel.variants)
+    && JSON.stringify(firstModel.variants) === JSON.stringify({ low: {}, medium: {}, high: {} })
+    && firstModel.limit?.context === 128000
+    && firstModel.limit?.input === 100000
+    && firstModel.limit?.output === 16384
+    && firstCaps !== undefined
+    && Object.keys(firstCaps).every(k => CAP_WHITELIST.has(k))
+    && !('vision' in firstCaps) && !('toolCall' in firstCaps)
+    && firstCaps.reasoning === true
+    && firstCaps.toolcall === true
+    && (firstCaps.input as any)?.image === true
     && builtVault.ok
     && builtVault.payload.secretKeyRef === 'CORP_GW_KEY'
     && !('apiKey' in builtVault.payload)
@@ -208,28 +235,70 @@ const CFG = { serverUrl: 'https://hub.example', token: 'utok_test', networkId: '
     && !badPkg.ok
     && loopbackNoKey.ok && !('apiKey' in loopbackNoKey.payload));
 
-  // Edit mode prefill from summary preserves non-sensitive fields and allows blank key to keep stored credential
+  // Edit mode round-trip preserves timeout: false, transport, env[], limit.input, cost, disabled & extra capabilities without field loss
   const summary: OpenCodeV2CustomProviderSummary = {
     id: 'corp-gw',
     name: 'Corp Gateway',
     package: '@opencode/ai/providers/anthropic',
-    settings: { baseURL: 'https://anth.corp.example/v1', timeout: 45000 },
+    settings: { baseURL: 'https://anth.corp.example/v1', timeout: false, transport: 'websocket' },
     headerKeys: ['X-Tenant-Id'],
-    envNames: ['CORP_ANTH_KEY'],
+    envNames: ['CORP_ANTH_KEY', 'EXTRA_ENV'],
     credentialPresent: true,
-    models: [{ modelID: 'claude-sonnet-4', name: 'Claude Sonnet 4', variants: ['low', 'high'], limit: { context: 200000 } }],
+    models: [{
+      modelID: 'claude-sonnet-4',
+      name: 'Claude Sonnet 4',
+      disabled: true,
+      variants: ['low', 'high'],
+      capabilities: {
+        temperature: true,
+        reasoning: true,
+        attachment: true,
+        toolcall: false,
+        input: { text: true, image: true, pdf: true },
+        output: { text: true, audio: false },
+      },
+      limit: { context: 200000, input: 180000, output: 16384 },
+      cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+    }],
   };
   const editDraft = customProviderDraftFromSummary(summary);
   const editBuilt = buildUpsertCustomProviderPayload(editDraft);
-  ck('customProviderDraftFromSummary prefills non-sensitive fields, clears key/headers & permits blank key on edit',
+  const rtModel = editBuilt.ok && Array.isArray(editBuilt.payload.models) ? editBuilt.payload.models[0] : undefined;
+  ck('customProviderDraftFromSummary round-trips timeout:false, transport, env[], capabilities, limit.input, cost & disabled with zero loss',
     editDraft.editing === true
     && editDraft.id === 'corp-gw'
     && editDraft.apiKey === ''
     && editDraft.headers.length === 0
+    && editDraft.timeout === 'false'
     && editDraft.existingCredentialPresent === true
     && JSON.stringify(editDraft.existingHeaderKeys) === JSON.stringify(['X-Tenant-Id'])
     && editDraft.models[0]?.variantsCsv === 'low, high'
-    && editBuilt.ok && !('apiKey' in editBuilt.payload) && !('secretKeyRef' in editBuilt.payload));
+    && editDraft.models[0]?.toolcall === false
+    && editDraft.models[0]?.imageInput === true
+    && editBuilt.ok
+    && !('apiKey' in editBuilt.payload) && !('secretKeyRef' in editBuilt.payload)
+    && editBuilt.payload.settings.timeout === false
+    && editBuilt.payload.settings.transport === 'websocket'
+    && JSON.stringify(editBuilt.payload.env) === JSON.stringify(['CORP_ANTH_KEY', 'EXTRA_ENV'])
+    && rtModel !== undefined
+    && rtModel.disabled === true
+    && JSON.stringify(rtModel.variants) === JSON.stringify({ low: {}, high: {} })
+    && rtModel.capabilities?.temperature === true
+    && rtModel.capabilities?.reasoning === true
+    && rtModel.capabilities?.attachment === true
+    && rtModel.capabilities?.toolcall === false
+    && rtModel.capabilities?.input?.text === true
+    && rtModel.capabilities?.input?.image === true
+    && rtModel.capabilities?.input?.pdf === true
+    && rtModel.capabilities?.output?.text === true
+    && rtModel.capabilities?.output?.audio === false
+    && !('vision' in (rtModel.capabilities as Record<string, unknown>))
+    && !('toolCall' in (rtModel.capabilities as Record<string, unknown>))
+    && rtModel.limit?.context === 200000
+    && rtModel.limit?.input === 180000
+    && rtModel.limit?.output === 16384
+    && rtModel.cost?.cacheRead === 0.3
+    && rtModel.cost?.cacheWrite === 3.75);
 }
 
 // ── 4. Hub Provider 3-protocol support, node filter & parseHubProvider backward compatibility ──

@@ -521,12 +521,21 @@ export function OpenCodeV2CustomProviderSection({
                   autoCorrect={false}
                   style={[styles.input, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
                 />
-                <View style={styles.row2}>
+                <View style={styles.row3}>
                   <TextInput
                     value={m.contextLimit}
                     editable={!saving}
                     onChangeText={t => updateModelRow(idx, { contextLimit: t })}
-                    placeholder="上下文上限 (可选)"
+                    placeholder="上下文上限"
+                    placeholderTextColor={colors.textMuted}
+                    keyboardType="numeric"
+                    style={[styles.input, { flex: 1 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
+                  />
+                  <TextInput
+                    value={m.inputLimit}
+                    editable={!saving}
+                    onChangeText={t => updateModelRow(idx, { inputLimit: t })}
+                    placeholder="输入上限"
                     placeholderTextColor={colors.textMuted}
                     keyboardType="numeric"
                     style={[styles.input, { flex: 1 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
@@ -535,7 +544,7 @@ export function OpenCodeV2CustomProviderSection({
                     value={m.outputLimit}
                     editable={!saving}
                     onChangeText={t => updateModelRow(idx, { outputLimit: t })}
-                    placeholder="输出上限 (可选)"
+                    placeholder="输出上限"
                     placeholderTextColor={colors.textMuted}
                     keyboardType="numeric"
                     style={[styles.input, { flex: 1 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
@@ -547,12 +556,12 @@ export function OpenCodeV2CustomProviderSection({
                     <AppSwitch value={m.reasoning} onValueChange={v => updateModelRow(idx, { reasoning: v })} />
                   </View>
                   <View style={styles.capToggle}>
-                    <Text style={styles.fieldHint}>视觉</Text>
-                    <AppSwitch value={m.vision} onValueChange={v => updateModelRow(idx, { vision: v })} />
+                    <Text style={styles.fieldHint}>视觉/图片</Text>
+                    <AppSwitch value={m.imageInput} onValueChange={v => updateModelRow(idx, { imageInput: v })} />
                   </View>
                   <View style={styles.capToggle}>
                     <Text style={styles.fieldHint}>工具调用</Text>
-                    <AppSwitch value={m.toolCall} onValueChange={v => updateModelRow(idx, { toolCall: v })} />
+                    <AppSwitch value={m.toolcall} onValueChange={v => updateModelRow(idx, { toolcall: v })} />
                   </View>
                 </View>
               </View>
@@ -618,15 +627,16 @@ export function OpenCodeV2CustomProviderSection({
 
           {/* Timeout settings */}
           <View style={styles.subCard}>
-            <Text style={styles.cardTitle}>超时设置（毫秒，可选）</Text>
+            <Text style={styles.cardTitle}>超时设置（毫秒，timeout 可填 false 关闭）</Text>
             <View style={styles.row3}>
               <TextInput
                 value={draft.timeout}
                 editable={!saving}
                 onChangeText={t => setDraft(p => p ? { ...p, timeout: t } : p)}
-                placeholder="timeout"
+                placeholder="timeout / false"
                 placeholderTextColor={colors.textMuted}
-                keyboardType="numeric"
+                autoCapitalize="none"
+                autoCorrect={false}
                 style={[styles.input, { flex: 1 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
               />
               <TextInput

@@ -33,26 +33,54 @@ export interface OpenCodeV2ApplyHint {
 
 export interface OpenCodeV2CustomProviderSettings {
   baseURL?: string;
-  timeout?: number;
+  timeout?: number | false;
   headerTimeout?: number;
   chunkTimeout?: number;
-  transport?: string;
+  transport?: 'http' | 'sse' | 'websocket' | 'auto';
+}
+
+export interface OpenCodeV2CustomModelIO {
+  text?: boolean;
+  audio?: boolean;
+  image?: boolean;
+  video?: boolean;
+  pdf?: boolean;
 }
 
 export interface OpenCodeV2CustomModelCapabilities {
+  temperature?: boolean;
   reasoning?: boolean;
-  vision?: boolean;
-  toolCall?: boolean;
-  image?: boolean;
-  audio?: boolean;
   attachment?: boolean;
-  [k: string]: boolean | undefined;
+  toolcall?: boolean;
+  input?: OpenCodeV2CustomModelIO;
+  output?: OpenCodeV2CustomModelIO;
 }
 
 export interface OpenCodeV2CustomModelLimit {
   context?: number;
+  input?: number;
   output?: number;
 }
+
+export interface OpenCodeV2CustomModelCost {
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+}
+
+export type OpenCodeV2CustomModelVariantsMap = Record<string, Record<string, string | number | boolean>>;
+
+export interface OpenCodeV2CustomModelSpec {
+  name?: string;
+  disabled?: boolean;
+  capabilities?: OpenCodeV2CustomModelCapabilities;
+  variants?: OpenCodeV2CustomModelVariantsMap;
+  limit?: OpenCodeV2CustomModelLimit;
+  cost?: OpenCodeV2CustomModelCost;
+}
+
+export type OpenCodeV2CustomModelEntry = { modelID: string } & OpenCodeV2CustomModelSpec;
 
 export interface OpenCodeV2CustomModelSummary {
   modelID: string;
@@ -61,7 +89,7 @@ export interface OpenCodeV2CustomModelSummary {
   capabilities?: OpenCodeV2CustomModelCapabilities;
   variants?: string[];
   limit?: OpenCodeV2CustomModelLimit;
-  cost?: Record<string, number>;
+  cost?: OpenCodeV2CustomModelCost;
 }
 
 export interface OpenCodeV2CustomProviderSummary {
@@ -188,8 +216,8 @@ export type OpenCodeV2UpsertCustomProviderBase = {
   package: OpenCodeV2CustomProviderPackage | string;
   settings: OpenCodeV2CustomProviderSettings & { baseURL: string };
   headers?: Record<string, string>;
-  models?: OpenCodeV2CustomModelSummary[];
-  env?: Record<string, string>;
+  models?: Record<string, OpenCodeV2CustomModelSpec> | OpenCodeV2CustomModelEntry[];
+  env?: string[];
   apiKeyEnvName?: string;
 };
 
@@ -657,6 +685,9 @@ export const upsertOpenCodeV2CustomProvider = (
   params: Omit<OpenCodeV2UpsertCustomProviderRequest, 'op'>,
   opts?: OpenCodeV2CallOptions,
 ) => {
+  const hasModels = Array.isArray(params.models)
+    ? params.models.length > 0
+    : Boolean(params.models && Object.keys(params.models).length > 0);
   const base: OpenCodeV2UpsertCustomProviderBase = {
     op: 'upsert_custom_provider',
     id: params.id,
@@ -664,8 +695,8 @@ export const upsertOpenCodeV2CustomProvider = (
     settings: params.settings,
     ...(params.name?.trim() ? { name: params.name.trim() } : {}),
     ...(params.headers && Object.keys(params.headers).length ? { headers: params.headers } : {}),
-    ...(params.models && params.models.length ? { models: params.models } : {}),
-    ...(params.env && Object.keys(params.env).length ? { env: params.env } : {}),
+    ...(hasModels ? { models: params.models } : {}),
+    ...(Array.isArray(params.env) && params.env.length > 0 ? { env: params.env } : {}),
     ...(params.apiKeyEnvName?.trim() ? { apiKeyEnvName: params.apiKeyEnvName.trim() } : {}),
   };
   let req: OpenCodeV2UpsertCustomProviderRequest;
