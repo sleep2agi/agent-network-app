@@ -2,6 +2,7 @@
 // 按「哪个 Hub 账号 × 哪个节点」记住上一次的清单：再打开时先秒出旧清单，后台再向节点刷新。
 // 纯内存（不落盘），只在本次运行内有效；纯函数模块，便于测试。
 import type { SkillSummary } from './node-skills';
+import { registerClearMemoryCacheHook } from './swr-cache';
 
 export type CachedSkills = { skills: SkillSummary[]; roots: string[] | null; warnings: string[]; at: number };
 
@@ -23,3 +24,5 @@ export function putCachedSkills(key: string, v: Omit<CachedSkills, 'at'>, now = 
 }
 
 export function clearSkillsCache(): void { cache.clear(); }
+
+registerClearMemoryCacheHook(clearSkillsCache);

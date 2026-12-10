@@ -47,9 +47,11 @@ export type NodeLogsSectionProps = {
   pointer: boolean;
   /** 通知外层标题栏当前走的是「本机直连」还是「经 Hub」（#5994）。 */
   onSourceChange?: (source: NodeLogSourceMode | null) => void;
+  /** ChatToolRail 保活隐藏时传 false，暂停实时跟随与增量订阅。 */
+  isActive?: boolean;
 };
 
-export function NodeLogsSection({ cfg, alias, node, nodeId, session, pointer, onSourceChange }: NodeLogsSectionProps) {
+export function NodeLogsSection({ cfg, alias, node, nodeId, session, pointer, onSourceChange, isActive = true }: NodeLogsSectionProps) {
   const s = { ...session, alias: session.alias || alias || '' };
   const support = logsSupport(s);
   const target = support.kind === 'capable' ? logsTarget({ node: node ?? null, session: s }) : null;
@@ -57,10 +59,10 @@ export function NodeLogsSection({ cfg, alias, node, nodeId, session, pointer, on
   const desktopDirectCapable = canUseLocalNodeLogs() && !!resolvedNodeId;
 
   useEffect(() => {
-    if (!desktopDirectCapable && (support.kind !== 'capable' || !target)) {
+    if (isActive && !desktopDirectCapable && (support.kind !== 'capable' || !target)) {
       onSourceChange?.(null);
     }
-  }, [desktopDirectCapable, support.kind, target, onSourceChange]);
+  }, [isActive, desktopDirectCapable, support.kind, target, onSourceChange]);
 
   if (!desktopDirectCapable && (support.kind !== 'capable' || !target)) {
     return (
@@ -79,6 +81,7 @@ export function NodeLogsSection({ cfg, alias, node, nodeId, session, pointer, on
       resolvedNodeId={resolvedNodeId}
       unsupportedMessage={support.kind === 'unsupported' ? support.message : '找不到可以发请求的节点'}
       onSourceChange={onSourceChange}
+      isActive={isActive}
     />
   );
 }
@@ -111,6 +114,7 @@ function LogsViewer({
   resolvedNodeId,
   unsupportedMessage,
   onSourceChange,
+  isActive = true,
 }: {
   cfg: HubConfig;
   target: RulesTarget | null;
@@ -120,6 +124,7 @@ function LogsViewer({
   resolvedNodeId: string | null;
   unsupportedMessage: string;
   onSourceChange?: (source: NodeLogSourceMode | null) => void;
+  isActive?: boolean;
 }) {
   // 节点页每 10 秒轮询一次,父组件每次都给出新的 target / cfg 对象。按内容固定下来 —— 否则 fetchTail 换身份,
   // 整页重读每 10 秒触发一次,跟随关掉了日志照样在刷(measure.mjs「stops when off」量出来的)。
@@ -156,7 +161,8 @@ function LogsViewer({
       : { files: 0, truncated: false, matched: 0, nodeNow: null, hasMore: false, nextCursor: null }
   ));
   const [notice, setNotice] = useState('');
-  const foreground = useForeground();
+  const appForeground = useForeground();
+  const foreground = appForeground && isActive;
   const cancelled = useRef(false);
   const seq = useRef(0);
   const busy = useRef(false);
@@ -169,10 +175,10 @@ function LogsViewer({
   const onSourceChangeRef = useRef(onSourceChange);
   onSourceChangeRef.current = onSourceChange;
   useEffect(() => {
-    if (phase === 'ready' || phase === 'error' || initialCached) {
+    if (isActive && (phase === 'ready' || phase === 'error' || initialCached)) {
       onSourceChangeRef.current?.(source);
     }
-  }, [phase, source, initialCached]);
+  }, [isActive, phase, source, initialCached]);
   useEffect(() => () => { onSourceChangeRef.current?.(null); }, []);
   const searchRef = useRef<any>(null);
   const scrollRef = useRef<any>(null);
@@ -297,7 +303,7 @@ function LogsViewer({
     return () => clearTimeout(t);
   }, [search, applied]);
 
-  // 实时跟随（远程模式）:打开、页面在前台、首轮已读完时,每 5 秒要一次 since_ts 之后的行;关掉 / 切走 / 卸载就停。
+  // 实时跟随（远程模式）:打开、页面在前台、当前页签可见、首轮已读完时,每 5 秒要一次 since_ts 之后的行;关掉 / 切走 / 卸载就停。
   useEffect(() => {
     if (!follow || !foreground || phase !== 'ready') return;
     if (source !== 'remote') return;

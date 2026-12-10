@@ -10,6 +10,7 @@
 import type { HubNode, RulesTarget, Session } from './api';
 import { withDeadline } from './deadline';
 import { unknownOpMessage } from './node-op-unsupported';
+import { registerClearMemoryCacheHook } from './swr-cache';
 
 /**
  * app#225 follow-up —— 规则文件区块显示给谁、请求发给谁。
@@ -185,12 +186,223 @@ export async function pollUntilTerminal<R extends { ok: boolean; status?: string
   }
 }
 
-/** 轮询节奏：前几秒密一点（节点在线时 1–2s 内就回），之后放缓；总上限由 hub 的
- *  60s timeout 兜底，这里只决定「下一次什么时候问」。 */
+/** 轮询节奏（老 Hub MCP 轮询兜底路径）：#6071 收紧首拍 200ms → 350ms → 600ms → 1200ms → 3000ms，
+ *  大幅减少节点已交卷后的白等延迟；总上限由 hub 的 60s timeout 兜底。 */
 export function nextPollDelayMs(elapsedMs: number): number {
-  if (elapsedMs < 5_000) return 700;
-  if (elapsedMs < 20_000) return 1_500;
+  if (elapsedMs < 1_000) return 200;
+  if (elapsedMs < 2_500) return 350;
+  if (elapsedMs < 5_000) return 600;
+  if (elapsedMs < 20_000) return 1_200;
   return 3_000;
+}
+
+/** #6070/#6071 — Hub 门铃结果长轮询默认单次挂起上限（ms）。 */
+export const RULES_LONG_POLL_WAIT_MS = 10_000;
+
+const MAX_LONG_POLL_SERVERS = 32;
+const longPollUnsupportedServers = new Set<string>();
+
+function normalizeLongPollServerKey(serverUrl: string): string {
+  return serverUrl.trim().replace(/\/+$/, '').toLowerCase();
+}
+
+export function isRulesLongPollUnsupported(serverUrl: string): boolean {
+  const k = normalizeLongPollServerKey(serverUrl);
+  return k ? longPollUnsupportedServers.has(k) : false;
+}
+
+export function markRulesLongPollUnsupported(serverUrl: string): void {
+  const k = normalizeLongPollServerKey(serverUrl);
+  if (!k) return;
+  longPollUnsupportedServers.delete(k);
+  longPollUnsupportedServers.add(k);
+  while (longPollUnsupportedServers.size > MAX_LONG_POLL_SERVERS) {
+    const oldest = longPollUnsupportedServers.values().next().value;
+    if (oldest !== undefined) longPollUnsupportedServers.delete(oldest);
+    else break;
+  }
+}
+
+export function resetRulesLongPollSupportCache(): void {
+  longPollUnsupportedServers.clear();
+}
+
+registerClearMemoryCacheHook(resetRulesLongPollSupportCache);
+
+export type LongPollFetchResult<R> =
+  | { kind: 'result'; value: R }
+  | { kind: 'unsupported' }
+  | { kind: 'transient'; error: string };
+
+/**
+ * #6071 — 解析 `GET /api/rules-file-results/:requestId?wait_ms=...` 响应：
+ * - 新 Hub 返回含 `ok: true` + `request_id` + `status` 的真实 `RulesFileResult` → `result`；
+ * - 新 Hub 返回显式领域错误 `404 { ok: false, error: 'request_not_found' }` → `result`（不误判老 Hub）；
+ * - 老 Hub 404 / 405 / 501，或反向代理/占位响应返回 200 HTML 或缺 `status`/`request_id` 的空 `{ ok: true }` → `unsupported`（记忆 serverUrl 并立即回退 MCP 轮询）；
+ * - 5xx / 429 → `transient`（按退避重试）。
+ */
+export function classifyRulesLongPollResponse(
+  httpStatus: number,
+  bodyText: string,
+): LongPollFetchResult<RulesFileResult | { ok: false; error: string }> {
+  let parsed: Record<string, unknown> | null = null;
+  if (bodyText) {
+    try {
+      const v = JSON.parse(bodyText);
+      if (v && typeof v === 'object' && !Array.isArray(v)) parsed = v as Record<string, unknown>;
+    } catch { /* non-JSON body */ }
+  }
+  if (httpStatus === 404) {
+    if (parsed && parsed.ok === false && parsed.error === 'request_not_found') {
+      return { kind: 'result', value: { ok: false, error: 'request_not_found' } };
+    }
+    return { kind: 'unsupported' };
+  }
+  if (httpStatus === 405 || httpStatus === 501) {
+    return { kind: 'unsupported' };
+  }
+  if (httpStatus === 401 || httpStatus === 403) {
+    return {
+      kind: 'result',
+      value: { ok: false, error: typeof parsed?.error === 'string' ? parsed.error : `HTTP ${httpStatus}` },
+    };
+  }
+  if (httpStatus >= 500 || httpStatus === 429) {
+    return { kind: 'transient', error: `HTTP ${httpStatus}` };
+  }
+  if (httpStatus >= 200 && httpStatus < 300) {
+    if (!parsed) return { kind: 'unsupported' };
+    if (parsed.ok === true) {
+      if (typeof parsed.status !== 'string' || typeof parsed.request_id !== 'string') {
+        return { kind: 'unsupported' };
+      }
+      return { kind: 'result', value: parsed as unknown as RulesFileResult };
+    }
+    if (parsed.ok === false) {
+      return { kind: 'result', value: { ok: false, error: String(parsed.error ?? `HTTP ${httpStatus}`) } };
+    }
+    return { kind: 'unsupported' };
+  }
+  return { kind: 'transient', error: `HTTP ${httpStatus}` };
+}
+
+/**
+ * #6071 — 门铃结果长轮询优先 + 老 Hub 404 按 serverUrl 记忆并静默回退 MCP 轮询：
+ * - 新 Hub（#6070）：请求 `GET /api/rules-file-results/:requestId?wait_ms=10000`，节点交卷即毫秒级唤醒返回；
+ * - 老 Hub 返回 404：记录该 `serverUrl` 不支持并立刻切入 `fallbackPoll`（带收紧后的 `nextPollDelayMs`），后续免再发 404；
+ * - 组件卸载/取消时通过 `AbortController` 立刻中断在途长轮询。
+ */
+export async function waitRulesFileWithLongPoll<
+  R extends { ok: boolean; status?: string; transient?: boolean; error?: string | null },
+>(opts: {
+  serverUrl: string;
+  longPoll: (waitMs: number, signal?: AbortSignal) => Promise<LongPollFetchResult<R>>;
+  fallbackPoll: () => Promise<R>;
+  nextDelayMs: (elapsedMs: number) => number;
+  isTerminal: (s: string) => boolean;
+  isCancelled?: () => boolean;
+  maxWaitMs?: number;
+  waitMs?: number;
+  callDeadlineMs?: number;
+  cancelPollMs?: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  runFallback?: (remainingMaxWaitMs: number) => Promise<R | { ok: false; error: string }>;
+}): Promise<R | { ok: false; error: string }> {
+  const now = opts.now ?? Date.now;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  const maxWait = opts.maxWaitMs ?? RULES_POLL_MAX_WAIT_MS;
+  const waitMs = opts.waitMs ?? RULES_LONG_POLL_WAIT_MS;
+  const cancelPollMs = opts.cancelPollMs ?? 200;
+  const started = now();
+
+  const runFallback = (remainingMs: number) => {
+    if (opts.runFallback) return opts.runFallback(remainingMs);
+    return pollUntilTerminal<R>(opts.fallbackPoll, {
+      nextDelayMs: opts.nextDelayMs,
+      isTerminal: opts.isTerminal,
+      isCancelled: opts.isCancelled,
+      maxWaitMs: Math.max(0, remainingMs),
+      callDeadlineMs: opts.callDeadlineMs,
+      now,
+      sleep,
+    });
+  };
+
+  if (isRulesLongPollUnsupported(opts.serverUrl)) {
+    return runFallback(maxWait);
+  }
+
+  let lastProblem = '';
+  for (;;) {
+    if (opts.isCancelled?.()) return { ok: false, error: 'cancelled' };
+    const elapsedBefore = now() - started;
+    if (elapsedBefore > maxWait) {
+      return { ok: false, error: lastProblem ? `等待节点响应超时（最后一次：${lastProblem}）` : '等待节点响应超时' };
+    }
+    const reqWaitMs = Math.max(1_000, Math.min(waitMs, Math.ceil(maxWait - elapsedBefore)));
+    const reqDeadlineMs = Math.max(opts.callDeadlineMs ?? 15_000, reqWaitMs + 5_000);
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const cancelTimer = controller && opts.isCancelled
+      ? setInterval(() => { if (opts.isCancelled?.()) controller.abort(); }, cancelPollMs)
+      : null;
+    const deadlineTimer = controller
+      ? setTimeout(() => controller.abort(), reqDeadlineMs)
+      : null;
+
+    let res: LongPollFetchResult<R>;
+    const attemptStart = now();
+    try {
+      res = await withDeadline(
+        opts.longPoll(reqWaitMs, controller?.signal),
+        reqDeadlineMs,
+        (): LongPollFetchResult<R> => ({ kind: 'transient', error: `Hub ${Math.round(reqDeadlineMs / 1000)} 秒内没有响应` }),
+      );
+    } catch (e) {
+      res = { kind: 'transient', error: e instanceof Error ? e.message : String(e) };
+    } finally {
+      if (cancelTimer) clearInterval(cancelTimer);
+      if (deadlineTimer) clearTimeout(deadlineTimer);
+    }
+
+    if (opts.isCancelled?.()) return { ok: false, error: 'cancelled' };
+
+    if (res.kind === 'unsupported') {
+      markRulesLongPollUnsupported(opts.serverUrl);
+      const remaining = Math.max(0, maxWait - (now() - started));
+      return runFallback(remaining);
+    }
+
+    if (res.kind === 'result') {
+      const val = res.value;
+      if (!val.ok) {
+        if (!val.transient) return val;
+        lastProblem = val.error ?? '';
+      } else if (opts.isTerminal(String(val.status))) {
+        return val;
+      } else {
+        // Still pending/in_progress after server wait_ms return: if server returned near-instantly
+        // (e.g. proxy ignored wait_ms), throttle with nextDelayMs to prevent busy-spinning.
+        const attemptElapsed = now() - attemptStart;
+        const elapsed = now() - started;
+        if (elapsed > maxWait) {
+          return { ok: false, error: lastProblem ? `等待节点响应超时（最后一次：${lastProblem}）` : '等待节点响应超时' };
+        }
+        if (attemptElapsed < 200) {
+          await sleep(opts.nextDelayMs(elapsed));
+        }
+        continue;
+      }
+    } else {
+      lastProblem = res.error;
+    }
+
+    const elapsed = now() - started;
+    if (elapsed > maxWait) {
+      return { ok: false, error: lastProblem ? `等待节点响应超时（最后一次：${lastProblem}）` : '等待节点响应超时' };
+    }
+    await sleep(opts.nextDelayMs(elapsed));
+  }
 }
 
 /** 把 hub 的终态翻成给人看的一句话。空串表示「不用说什么」。 */

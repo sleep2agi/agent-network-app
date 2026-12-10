@@ -12,7 +12,7 @@ import type { NodePermissionReport } from './node-permission-model';
 import { withDeadline } from './deadline';
 import { INTERRUPT_MESSAGE } from './turn-interrupt';
 import { clockOffsetFrom, dreqCreatedAt, recordSendTiming, type SendTiming } from './send-timing';
-import { pollUntilTerminal } from './node-rules';
+import { classifyRulesLongPollResponse, pollUntilTerminal, RULES_LONG_POLL_WAIT_MS, waitRulesFileWithLongPoll, type LongPollFetchResult } from './node-rules';
 import { interpretCloneReply, isCloneToolMissing, type CloneNodeArgs } from './node-clone';
 import { stopScopeWork } from './swr-cache';
 
@@ -4038,16 +4038,51 @@ export const getRulesFileResult = async (cfg: HubConfig, requestId: string): Pro
   return p as RulesFileResult;
 };
 
+async function fetchRulesFileResultLongPoll(
+  cfg: HubConfig,
+  requestId: string,
+  waitMs: number,
+  signal?: AbortSignal,
+): Promise<LongPollFetchResult<RulesFileOutcome>> {
+  const networkId = cfg.networkId ?? (await fetchNetworkId(cfg));
+  const qs = new URLSearchParams({ wait_ms: String(waitMs) });
+  if (networkId) qs.set('network_id', networkId);
+  const base = cfg.serverUrl.replace(/\/+$/, '');
+  const url = `${base}/api/rules-file-results/${encodeURIComponent(requestId)}?${qs.toString()}`;
+  let res: Response;
+  try {
+    res = await appFetch(url, { headers: headers(cfg), signal });
+  } catch (e) {
+    return { kind: 'transient', error: e instanceof Error ? e.message : String(e) };
+  }
+  const text = await res.text().catch(() => '');
+  return classifyRulesLongPollResponse(res.status, text);
+}
+
 /** 轮询到终态（done / failed / timeout / 认不出的状态）或本地上限；`isCancelled` 让组件卸载时停下。
- *  循环本体在 node-rules.ts 的 pollUntilTerminal(纯函数,有单测);这里只接上真实的 hub 调用。 */
+ *  #6071：优先消费 Hub `#6070` 长轮询 `GET /api/rules-file-results/:requestId?wait_ms=10000`，
+ *  老 Hub 返回 404 时按 serverUrl 缓存并静默回退现有 MCP `get_rules_file_result` 轮询。 */
 export const waitForRulesFileResult = async (
   cfg: HubConfig,
   requestId: string,
-  options: { nextDelayMs: (elapsedMs: number) => number; isTerminal: (s: string) => boolean; isCancelled?: () => boolean; maxWaitMs?: number } ,
+  options: { nextDelayMs: (elapsedMs: number) => number; isTerminal: (s: string) => boolean; isCancelled?: () => boolean; maxWaitMs?: number },
 ): Promise<RulesFileOutcome> =>
-  pollUntilTerminal<RulesFileOutcome>(() => getRulesFileResult(cfg, requestId), {
-    ...options,
+  waitRulesFileWithLongPoll<RulesFileOutcome>({
+    serverUrl: cfg.serverUrl,
+    longPoll: (waitMs, signal) => fetchRulesFileResultLongPoll(cfg, requestId, waitMs, signal),
+    fallbackPoll: () => getRulesFileResult(cfg, requestId),
+    nextDelayMs: options.nextDelayMs,
+    isTerminal: options.isTerminal,
+    isCancelled: options.isCancelled,
+    maxWaitMs: options.maxWaitMs,
+    waitMs: RULES_LONG_POLL_WAIT_MS,
     callDeadlineMs: HUB_TOOL_DEADLINE_MS + 3_000,
+    runFallback: (remainingMaxWaitMs) =>
+      pollUntilTerminal<RulesFileOutcome>(() => getRulesFileResult(cfg, requestId), {
+        ...options,
+        maxWaitMs: remainingMaxWaitMs,
+        callDeadlineMs: HUB_TOOL_DEADLINE_MS + 3_000,
+      }),
   });
 
 /** 读一条 create_node 请求的结果(daemon 回的 status/error)。老 hub 没有这个接口 → 404 → null(向导退回只等注册)。 */

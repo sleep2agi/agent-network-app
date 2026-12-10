@@ -21,13 +21,18 @@ import { dueBg, dueColor, priorityColor, softShadow, STATUS_TONE } from './TaskB
 import { dueInfo } from './i18n-task-presentation';
 import { localToday } from './task-board-model';
 import { useGlassChrome } from './glass-chrome';
+import { recallBoard } from './swr-cache';
+import { taskBoardState, taskScopeKey } from './task-board-store';
+import { peekRailRequirements, railTasksSwrKey, rememberRailRequirements } from './tool-rail-swr';
 
 const POLL_MS = 60_000;
 
-export default function RailTasksPanel({ cfg, alias, nodeId, onJumpToTask, onOpenTask }: {
+export default function RailTasksPanel({ cfg, alias, nodeId, isActive, onJumpToTask, onOpenTask }: {
   cfg: HubConfig;
   alias: string;
   nodeId?: string | null;
+  /** ChatToolRail 保活隐藏时传 false，暂停后台轮询避免空转。 */
+  isActive?: boolean;
   onJumpToTask?: (taskId: string) => void;
   onOpenTask?: (requirementId: string, networkId: string | null) => void;
 }) {
@@ -35,17 +40,44 @@ export default function RailTasksPanel({ cfg, alias, nodeId, onJumpToTask, onOpe
   const [, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(t => t + 1)), []);
 
+  const swrKey = railTasksSwrKey(cfg);
+  const initialRows = (): Requirement[] | null => {
+    const mem = peekRailRequirements(swrKey);
+    if (mem) return mem;
+    const board = taskBoardState();
+    if (board.scope === taskScopeKey(cfg) && board.items.length > 0) return board.items;
+    return null;
+  };
+
   const [tab, setTab] = useState<'sent' | 'board' | null>(null);
-  const [rows, setRows] = useState<Requirement[] | null>(null);
+  const [rows, setRows] = useState<Requirement[] | null>(initialRows);
   const [error, setError] = useState('');
+
+  // 切网络/切账号时同步读内存 SWR 或磁盘看板缓存，避免空白转圈。
+  useEffect(() => {
+    const mem = initialRows();
+    if (mem) {
+      setRows(mem);
+      return;
+    }
+    let alive = true;
+    void recallBoard(cfg.profileId, cfg.networkId).then(snap => {
+      if (!alive || !snap?.items?.length) return;
+      rememberRailRequirements(swrKey, snap.items as Requirement[]);
+      setRows(prev => prev ?? (snap.items as Requirement[]));
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [swrKey]);
+
   const load = useCallback(async () => {
     try {
       const r = await listRequirementsFull(cfg, { summary: true });
+      rememberRailRequirements(swrKey, r.rows);
       setRows(r.rows); setError('');
     } catch (e) { setError(String((e as Error)?.message ?? e).slice(0, 120)); }
-  }, [cfg]);
-  useEffect(() => { void load(); }, [load]);
-  usePoll(load, POLL_MS, [load]);
+  }, [cfg, swrKey]);
+  usePoll(load, POLL_MS, [load], isActive);
   const mine = useMemo(() => (rows ? requirementsForAgent(rows, { alias, nodeId: nodeId ?? null }) : null), [rows, alias, nodeId]);
   const boardCount = mine ? mine.doing.length + mine.pool.length : 0;
   // 默认：有进行中 / 待开始的项管卡就先给项管，否则派给它的。用户点过就听用户的。
@@ -83,7 +115,7 @@ export default function RailTasksPanel({ cfg, alias, nodeId, onJumpToTask, onOpe
         {tabBtn('sent', '派给它的')}
         {tabBtn('board', '项管', mine ? boardCount : undefined)}
       </View>
-      {current === 'sent' ? <NodeTasksSection cfg={cfg} alias={alias} embedded onJumpToTask={onJumpToTask} /> : (
+      {current === 'sent' ? <NodeTasksSection cfg={cfg} alias={alias} embedded isActive={isActive === false ? false : isActive} onJumpToTask={onJumpToTask} /> : (
         <View style={{ gap: spacing.lg }} testID="rail-tasks-board">
           {!rows && !error ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>

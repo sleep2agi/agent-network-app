@@ -215,6 +215,7 @@ export class FilesTreeCache {
     while (this.m.size > this.cap) this.m.delete(this.m.keys().next().value as string);
   }
   has(key: string): boolean { return this.m.has(key); }
+  clear(): void { this.m.clear(); }
   get size(): number { return this.m.size; }
 }
 

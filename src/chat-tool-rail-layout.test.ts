@@ -46,7 +46,7 @@ console.log('chat-tool-rail-layout: ok');
   const { readFileSync } = await import('node:fs');
   const rail = readFileSync(new URL('./ChatToolRail.tsx', import.meta.url), 'utf8');
   assert.match(rail, /\{ key: 'schedules', label: '定时任务', icon: 'time-outline' \}/);
-  assert.match(rail, /<NodeSchedulesSection cfg=\{cfg\} nodeId=\{scheduleNodeId\} editable createSeq=\{scheduleCreateSeq\} emptyCreate=\{false\} \/>/);
+  assert.match(rail, /<NodeSchedulesSection cfg=\{cfg\} nodeId=\{scheduleNodeId\} editable createSeq=\{scheduleCreateSeq\} emptyCreate=\{false\}(?: isActive=\{[^}]+\})? \/>/);
   assert.match(rail, /testID="chat-tool-schedule-create"/);
   assert.match(rail, /testID="chat-tool-schedules-no-node"/);
   // admin 2026-11-24 Windows 分离聊天窗截图：右上角 – □ × 压住右侧工具条首个图标。

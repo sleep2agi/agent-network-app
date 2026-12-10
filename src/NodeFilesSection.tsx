@@ -31,6 +31,7 @@ import { colors, radius, spacing, type } from './theme';
 import { listLocalNodeFiles, readLocalNodeFile } from './local-node-direct';
 import { isLocalOpenBlockedByName, LOCAL_OPEN_BLOCKED_MESSAGE, openLocalNodeFile, revealLocalNodeFile } from './local-node-attachments';
 import { localNodeLogsScope, peekNodeIdForAlias } from './local-node-logs';
+import { registerClearMemoryCacheHook } from './swr-cache';
 
 const MONO = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
 const WEB = Platform.OS === 'web';
@@ -64,12 +65,15 @@ type DirResult = { ok: true; listing: NodeFilesListing } | { ok: false; message:
 
 // 树的状态按节点存在模块里:离开分区再回来(组件重建)不重新列(node-files-tree.ts FilesTreeCache)。
 const treeCache = new FilesTreeCache();
+registerClearMemoryCacheHook(() => treeCache.clear());
 
 function FilesBrowser({ cfg, target, treeMode, session }: { cfg: HubConfig; target: RulesTarget; treeMode: FilesTreeMode; session: Session }) {
-  const key = `${cfg.profileId ?? cfg.serverUrl}|${target.node_id ?? ''}|${target.alias}`;
+  const key = `${cfg.profileId ?? cfg.serverUrl}|${cfg.networkId ?? ''}|${target.node_id ?? ''}|${target.alias}`;
+  const initialTree = dropInFlight(treeCache.get(key));
+  const initialRoot = initialTree.listings[''] ?? null;
   const [dir, setDir] = useState('');
-  const [listing, setListing] = useState<NodeFilesListing | null>(null);
-  const [listPhase, setListPhase] = useState<Phase>('loading');
+  const [listing, setListing] = useState<NodeFilesListing | null>(() => initialRoot);
+  const [listPhase, setListPhase] = useState<Phase>(() => (initialRoot ? 'ready' : 'loading'));
   const [listMsg, setListMsg] = useState('');
   const [open, setOpen] = useState<Open>(null);
   const [file, setFile] = useState<NodeFileContent | null>(null);
@@ -78,7 +82,7 @@ function FilesBrowser({ cfg, target, treeMode, session }: { cfg: HubConfig; targ
   const [note, setNote] = useState('');
   const [localDirectActive, setLocalDirectActive] = useState(false);
   const [blockedOpenPaths, setBlockedOpenPaths] = useState<Record<string, boolean>>({});
-  const [tree, setTree] = useState<FilesTreeState>(() => dropInFlight(treeCache.get(key)));
+  const [tree, setTree] = useState<FilesTreeState>(() => initialTree);
   const [drawer, setDrawer] = useState(false);
   const [treeWidth, setTreeWidth] = useState(readTreeWidth);
   const treeRef = useRef(tree);
@@ -87,7 +91,13 @@ function FilesBrowser({ cfg, target, treeMode, session }: { cfg: HubConfig; targ
   const chain = useRef<Promise<unknown>>(Promise.resolve());
   const inflight = useRef(new Map<string, Promise<DirResult | null>>());
   useEffect(() => () => { cancelled.current = true; }, []);
-  useEffect(() => { setLocalDirectActive(false); setBlockedOpenPaths({}); }, [key]);
+  useEffect(() => {
+    const nextTree = dropInFlight(treeCache.get(key));
+    treeRef.current = nextTree;
+    setTree(nextTree);
+    setLocalDirectActive(false);
+    setBlockedOpenPaths({});
+  }, [key]);
   // 失败文案要用节点上报的版本;放 ref,不进 useCallback 依赖(session 每轮轮询都是新对象)。
   const sessionRef = useRef(session);
   sessionRef.current = session;

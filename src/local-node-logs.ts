@@ -8,6 +8,7 @@
 
 import type { HubConfig, Session } from './api';
 import { isTauriDesktop } from './desktop-download';
+import { registerClearMemoryCacheHook } from './swr-cache';
 import { logFileBase, normalizeLogKey, type LogLevel, type LogLevelFilter, type LogLine, type LogsTail } from './node-logs';
 import {
   activateLocalNodesScope,
@@ -182,6 +183,8 @@ export function clearCachedLogTails(): void {
   inflightEnsureByScope.clear();
   clearLocalNodesStore();
 }
+
+registerClearMemoryCacheHook(clearCachedLogTails);
 
 export function rememberNodeIdForAlias(cfgScope: string, alias: string, nodeId: string | null | undefined): void {
   const id = nodeId?.trim();
