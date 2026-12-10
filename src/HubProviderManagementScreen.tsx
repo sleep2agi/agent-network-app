@@ -1,8 +1,15 @@
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from './ui-text';
-import { fetchHostSupervisors, type HubConfig, type HostSupervisorDaemon } from './api';
+import { fetchHostSupervisors, fetchHubNodes, type HubConfig, type HubNode, type HostSupervisorDaemon } from './api';
 import { readHubProviderCatalogInfo, saveHubProviderConfig, bindHubProviderConfig } from './hub-provider-management-api';
+import { applyHubProviderToOpenCodeV2 } from './opencode-v2-provider-api';
+import {
+  filterOpenCodeV2Nodes,
+  formatApplyHintMessage,
+  formatOpenCodeV2ProviderError,
+  isHubProviderApplicableToOpenCodeV2,
+} from './opencode-v2-provider-model';
 import { confusableSecretGroups, isInConfusableGroup } from './secret-name-hints';
 import { readHubTokenNames } from './hub-token-management-api';
 import { EMPTY_HUB_PROVIDER, hubProviderInput, type HubProvider, type HubProviderForm } from './hub-provider-management';
@@ -23,6 +30,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const wide = useWindowDimensions().width >= 1000;
   const [rows, setRows] = useState<HubProvider[] | null>(null);
   const [daemons, setDaemons] = useState<HostSupervisorDaemon[] | null>(null);
+  const [v2Nodes, setV2Nodes] = useState<HubNode[] | null>(null);
+  const [v2ApplyingId, setV2ApplyingId] = useState<string | null>(null);
+  const [v2Receipts, setV2Receipts] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [form, setForm] = useState<HubProviderForm>({ ...EMPTY_HUB_PROVIDER });
   const [credentialMode, setCredentialMode] = useState<'key' | 'reference'>('key');
   const [secretReferences, setSecretReferences] = useState(false);
@@ -42,16 +52,23 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const provider = rows?.find(p => p.id === chosen);
   const selectedDaemons = daemons?.filter(d => targets.includes(d.daemon_node_id)) ?? [];
   const canBind = !!provider?.enabled && provider.credential_present && provider.protocol === 'openai-responses' && secure;
+  const canApplyV2 = !!provider && isHubProviderApplicableToOpenCodeV2(provider) && secure;
   const load = async () => {
     if (locked.current) return;
     reading.current?.abort();
     const ctrl = new AbortController(); reading.current = ctrl;
-    setLoading(true); setRows(null); setDaemons(null); choose(null); setTargets([]); setConfirm(false); setReceipts({});
-    const [catalog, hosts, names] = await Promise.all([readHubProviderCatalogInfo(cfg, ctrl.signal), fetchHostSupervisors(cfg), readHubTokenNames(cfg, ctrl.signal)]);
+    setLoading(true); setRows(null); setDaemons(null); setV2Nodes(null); choose(null); setTargets([]); setConfirm(false); setReceipts({}); setV2Receipts({});
+    const [catalog, hosts, names, nodeList] = await Promise.all([
+      readHubProviderCatalogInfo(cfg, ctrl.signal),
+      fetchHostSupervisors(cfg),
+      readHubTokenNames(cfg, ctrl.signal),
+      fetchHubNodes(cfg).catch(() => null),
+    ]);
     if (ctrl.signal.aborted || !live.current) return;
     setRows(catalog?.providers ?? null);
     setSecretReferences(catalog?.secretReferences === true); setSecretNames(names);
     setDaemons(hosts.ok ? hosts.daemons.filter(d => d.online === true && typeof d.daemon_node_id === 'string') : null);
+    setV2Nodes(nodeList ? filterOpenCodeV2Nodes(nodeList.nodes) : []);
     setLoading(false); setNote(catalog === null ? 'hubProvider.unconfirmed' : '');
   };
   useEffect(() => {
@@ -94,6 +111,21 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       if (live.current && !ctrl.signal.aborted) setNote('hubProvider.distributionFinished');
     } finally { locked.current = false; if (live.current) setBusy(false); }
   };
+  const applyToOpenCodeV2 = async (targetNode: HubNode) => {
+    if (locked.current || v2ApplyingId || !provider || !canApplyV2) return;
+    setV2ApplyingId(targetNode.node_id);
+    try {
+      const res = await applyHubProviderToOpenCodeV2(cfg, targetNode.node_id, { hubProviderId: provider.id });
+      if (!live.current) return;
+      if (res.ok) {
+        setV2Receipts(old => ({ ...old, [targetNode.node_id]: { ok: true, text: formatApplyHintMessage(res.result.apply) } }));
+      } else {
+        setV2Receipts(old => ({ ...old, [targetNode.node_id]: { ok: false, text: formatOpenCodeV2ProviderError(res.error, res.message) } }));
+      }
+    } finally {
+      if (live.current) setV2ApplyingId(null);
+    }
+  };
   const button = (label: string, onPress: () => void, disabled = false, primary = false, testID?: string) =>
     <Pressable testID={testID} accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
       style={[buttonStyle(primary ? 'primary' : 'secondary'), disabled && { opacity: 0.45 }]}>
@@ -126,7 +158,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             <Text style={{ color: colors.textMuted }}>{t('hubProvider.source', { revision: p.revision })}</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
               {button('hubProvider.edit', () => { setCredentialMode(p.secret_key_ref ? 'reference' : 'key'); setForm({ ...p, models: p.models.join(', '), key: '', ...(p.secret_key_ref ? { secretKeyRef: p.secret_key_ref } : {}) }); }, busy)}
-              {button('hubProvider.choose', () => { choose(p.id); setTargets([]); setConfirm(false); setReceipts({}); }, busy, false, `hub-provider-choose-${p.id}`)}
+              {button('hubProvider.choose', () => { choose(p.id); setTargets([]); setConfirm(false); setReceipts({}); setV2Receipts({}); }, busy, false, `hub-provider-choose-${p.id}`)}
             </View>
           </View>)}
         </View>
@@ -157,6 +189,50 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           </View>}
           {!confirm ? button('hubProvider.distribute', () => setConfirm(true), busy || !canBind || !targets.length, false, 'hub-provider-review-distribution')
             : button('hubProvider.confirm', () => void distribute(), busy || !canBind || !targets.length, true, 'hub-provider-confirm-distribution')}
+        </View>
+        <View style={card} testID="hub-provider-opencode-v2-apply">
+          {heading('hubProvider.opencodeV2Title')}
+          <Text style={{ color: colors.textSecondary }}>
+            {provider ? `${provider.label} · ${provider.protocol}` : t('hubProvider.opencodeV2ChooseFirst')}
+          </Text>
+          <Text style={{ color: colors.textMuted }}>{t('hubProvider.opencodeV2Hint')}</Text>
+          {provider && !canApplyV2 ? (
+            <Text testID="hub-provider-opencode-v2-disabled" style={{ color: colors.failed }}>{t('hubProvider.opencodeV2Disabled')}</Text>
+          ) : null}
+          {!loading && (!v2Nodes || v2Nodes.length === 0) ? (
+            <Text style={{ color: colors.textSecondary }}>{t('hubProvider.opencodeV2NoNodes')}</Text>
+          ) : null}
+          {v2Nodes?.map(n => {
+            const applying = v2ApplyingId === n.node_id;
+            const receipt = v2Receipts[n.node_id];
+            return (
+              <View key={n.node_id} style={{ gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.inputBg }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
+                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <Text style={{ color: colors.text, fontWeight: '600' }} numberOfLines={1}>{n.alias}</Text>
+                    <Text style={{ color: colors.textMuted, fontSize: 12 }} numberOfLines={1}>
+                      {n.lifecycle_state ?? 'unknown'}{n.model ? ` · ${n.model}` : ''}
+                    </Text>
+                  </View>
+                  {button(
+                    applying ? 'hubProvider.opencodeV2Applying' : 'hubProvider.opencodeV2Apply',
+                    () => void applyToOpenCodeV2(n),
+                    busy || !canApplyV2 || Boolean(v2ApplyingId),
+                    true,
+                    `hub-provider-apply-opencode-${n.node_id}`,
+                  )}
+                </View>
+                {receipt ? (
+                  <Text
+                    testID={`hub-provider-opencode-receipt-${n.node_id}`}
+                    style={{ color: receipt.ok ? colors.running : colors.failed, fontSize: 12 }}
+                  >
+                    {receipt.text}
+                  </Text>
+                ) : null}
+              </View>
+            );
+          })}
         </View>
       </View>
       <View style={[card, { flex: 1 }]}>

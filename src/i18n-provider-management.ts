@@ -115,4 +115,9 @@ registerTranslations({
   'providerManagement.keyStored': ['Daemon 已存密钥，不回显；尚未验证连接。', 'Daemon has a stored key, never displayed. Connection is not verified.'],
   'providerManagement.loginUnverified': ['登录状态未验证，不能视为已登录账号。', 'Login is not verified. This is not evidence of a signed-in account.'],
   'providerManagement.notApplied': ['尚未应用到节点 · 模型可用性未验证', 'Not applied to a node · Model availability unverified'],
+  'providerManagement.opencodeV2Title': ['OpenCode V2 Provider 管理', 'OpenCode V2 provider management'],
+  'providerManagement.opencodeV2Hint': ['此主机托管的 OpenCode V2 节点支持直接管理 332+ 内置 Provider、API Key / 密钥库、OAuth 登录、自定义 Provider 与 Hub Provider 一键下发。', 'Manage 332+ built-in providers, API keys/Vault, OAuth login, custom providers, and Hub Provider one-click apply directly for OpenCode V2 nodes on this host.'],
+  'providerManagement.opencodeV2Empty': ['此主机当前暂无 OpenCode V2 节点；创建 OpenCode V2 节点后即可在此展开配置。', 'No OpenCode V2 nodes on this host yet. Once created, you can configure their providers here.'],
+  'providerManagement.opencodeV2Manage': ['管理 Provider', 'Manage providers'],
+  'providerManagement.opencodeV2Collapse': ['收起', 'Collapse'],
 });

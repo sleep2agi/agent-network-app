@@ -13,6 +13,96 @@ import type { HubConfig } from './api';
 export const OPENCODE_V2_PROVIDER_WAIT_MS = 10_000;
 export const OPENCODE_V2_PROVIDER_MAX_WAIT_MS = 65_000;
 
+export const OPENCODE_V2_CUSTOM_PROVIDER_PACKAGES = [
+  '@opencode/ai/providers/openai-compatible',
+  '@opencode/ai/providers/openai-compatible/responses',
+  '@opencode/ai/providers/openai',
+  '@opencode/ai/providers/openai/chat',
+  '@opencode/ai/providers/openai/responses',
+  '@opencode/ai/providers/anthropic',
+] as const;
+
+export type OpenCodeV2CustomProviderPackage = (typeof OPENCODE_V2_CUSTOM_PROVIDER_PACKAGES)[number];
+
+export interface OpenCodeV2ApplyHint {
+  strategy: 'controlled_restart' | string;
+  requiresRestart: boolean;
+  reason?: string;
+  refreshAction?: string;
+}
+
+export interface OpenCodeV2CustomProviderSettings {
+  baseURL?: string;
+  timeout?: number | false;
+  headerTimeout?: number;
+  chunkTimeout?: number;
+  transport?: 'http' | 'sse' | 'websocket' | 'auto';
+}
+
+export interface OpenCodeV2CustomModelIO {
+  text?: boolean;
+  audio?: boolean;
+  image?: boolean;
+  video?: boolean;
+  pdf?: boolean;
+}
+
+export interface OpenCodeV2CustomModelCapabilities {
+  temperature?: boolean;
+  reasoning?: boolean;
+  attachment?: boolean;
+  toolcall?: boolean;
+  input?: OpenCodeV2CustomModelIO;
+  output?: OpenCodeV2CustomModelIO;
+}
+
+export interface OpenCodeV2CustomModelLimit {
+  context?: number;
+  input?: number;
+  output?: number;
+}
+
+export interface OpenCodeV2CustomModelCost {
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+}
+
+export type OpenCodeV2CustomModelVariantsMap = Record<string, Record<string, string | number | boolean>>;
+
+export interface OpenCodeV2CustomModelSpec {
+  name?: string;
+  disabled?: boolean;
+  capabilities?: OpenCodeV2CustomModelCapabilities;
+  variants?: OpenCodeV2CustomModelVariantsMap;
+  limit?: OpenCodeV2CustomModelLimit;
+  cost?: OpenCodeV2CustomModelCost;
+}
+
+export type OpenCodeV2CustomModelEntry = { modelID: string } & OpenCodeV2CustomModelSpec;
+
+export interface OpenCodeV2CustomModelSummary {
+  modelID: string;
+  name: string;
+  disabled?: boolean;
+  capabilities?: OpenCodeV2CustomModelCapabilities;
+  variants?: string[];
+  limit?: OpenCodeV2CustomModelLimit;
+  cost?: OpenCodeV2CustomModelCost;
+}
+
+export interface OpenCodeV2CustomProviderSummary {
+  id: string;
+  name: string;
+  package?: string;
+  settings?: OpenCodeV2CustomProviderSettings;
+  headerKeys: string[];
+  envNames: string[];
+  credentialPresent: boolean;
+  models: OpenCodeV2CustomModelSummary[];
+}
+
 export type OpenCodeV2FormFieldType = 'string' | 'number' | 'integer' | 'boolean' | 'select' | 'multiselect';
 
 export type OpenCodeV2AnswerValue = string | number | boolean;
@@ -119,6 +209,23 @@ export type OpenCodeV2ConnectKeyRequest =
       label?: string;
     };
 
+export type OpenCodeV2UpsertCustomProviderBase = {
+  op: 'upsert_custom_provider';
+  id: string;
+  name?: string;
+  package: OpenCodeV2CustomProviderPackage | string;
+  settings: OpenCodeV2CustomProviderSettings & { baseURL: string };
+  headers?: Record<string, string>;
+  models?: Record<string, OpenCodeV2CustomModelSpec> | OpenCodeV2CustomModelEntry[];
+  env?: string[];
+  apiKeyEnvName?: string;
+};
+
+export type OpenCodeV2UpsertCustomProviderRequest =
+  | (OpenCodeV2UpsertCustomProviderBase & { apiKey: string; secretKeyRef?: never })
+  | (OpenCodeV2UpsertCustomProviderBase & { secretKeyRef: string; apiKey?: never })
+  | (OpenCodeV2UpsertCustomProviderBase & { apiKey?: undefined; secretKeyRef?: undefined });
+
 export type OpenCodeV2ProviderOpRequest =
   | { op: 'list_integrations' }
   | { op: 'get_integration'; integrationID: string }
@@ -133,7 +240,11 @@ export type OpenCodeV2ProviderOpRequest =
   | { op: 'list_credentials' }
   | { op: 'rename_credential'; credentialID: string; label: string }
   | { op: 'activate_credential'; credentialID: string }
-  | { op: 'delete_credential'; credentialID: string };
+  | { op: 'delete_credential'; credentialID: string }
+  | { op: 'list_custom_providers' }
+  | OpenCodeV2UpsertCustomProviderRequest
+  | { op: 'delete_custom_provider'; providerID: string }
+  | { op: 'apply_hub_provider'; hubProviderId: string };
 
 export interface OpenCodeV2ProviderRpcEnvelope<T = unknown> {
   ok: true;
@@ -419,6 +530,32 @@ export interface CredentialMutationResult {
   deleted?: boolean;
 }
 
+export interface ListCustomProvidersResult {
+  providers: OpenCodeV2CustomProviderSummary[];
+}
+
+export interface UpsertCustomProviderResult {
+  provider: OpenCodeV2CustomProviderSummary;
+  created: boolean;
+  envWritten?: string;
+  apply: OpenCodeV2ApplyHint;
+}
+
+export interface DeleteCustomProviderResult {
+  providerID: string;
+  deleted: boolean;
+  removedEnvNames: string[];
+  apply: OpenCodeV2ApplyHint;
+}
+
+export interface ApplyHubProviderResult {
+  hubProviderId: string;
+  provider: OpenCodeV2CustomProviderSummary;
+  created: boolean;
+  envWritten?: string;
+  apply: OpenCodeV2ApplyHint;
+}
+
 export const listOpenCodeV2Integrations = (
   cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'>,
   nodeId: string,
@@ -533,3 +670,60 @@ export const deleteOpenCodeV2Credential = (
   params: { credentialID: string },
   opts?: OpenCodeV2CallOptions,
 ) => callOpenCodeV2Provider<CredentialMutationResult>(cfg, nodeId, { op: 'delete_credential', ...params }, opts);
+
+// ── 4 controlled custom provider & Hub Provider apply ops (#6077 / PR #4144) ──
+
+export const listOpenCodeV2CustomProviders = (
+  cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'>,
+  nodeId: string,
+  opts?: OpenCodeV2CallOptions,
+) => callOpenCodeV2Provider<ListCustomProvidersResult>(cfg, nodeId, { op: 'list_custom_providers' }, opts);
+
+export const upsertOpenCodeV2CustomProvider = (
+  cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'>,
+  nodeId: string,
+  params: Omit<OpenCodeV2UpsertCustomProviderRequest, 'op'>,
+  opts?: OpenCodeV2CallOptions,
+) => {
+  const hasModels = Array.isArray(params.models)
+    ? params.models.length > 0
+    : Boolean(params.models && Object.keys(params.models).length > 0);
+  const base: OpenCodeV2UpsertCustomProviderBase = {
+    op: 'upsert_custom_provider',
+    id: params.id,
+    package: params.package,
+    settings: params.settings,
+    ...(params.name?.trim() ? { name: params.name.trim() } : {}),
+    ...(params.headers && Object.keys(params.headers).length ? { headers: params.headers } : {}),
+    ...(hasModels ? { models: params.models } : {}),
+    ...(Array.isArray(params.env) && params.env.length > 0 ? { env: params.env } : {}),
+    ...(params.apiKeyEnvName?.trim() ? { apiKeyEnvName: params.apiKeyEnvName.trim() } : {}),
+  };
+  let req: OpenCodeV2UpsertCustomProviderRequest;
+  if ('secretKeyRef' in params && typeof params.secretKeyRef === 'string' && params.secretKeyRef.trim()) {
+    req = { ...base, secretKeyRef: params.secretKeyRef.trim() };
+  } else if ('apiKey' in params && typeof params.apiKey === 'string' && params.apiKey.trim()) {
+    req = { ...base, apiKey: params.apiKey.trim() };
+  } else {
+    req = base;
+  }
+  return callOpenCodeV2Provider<UpsertCustomProviderResult>(cfg, nodeId, req, opts);
+};
+
+export const deleteOpenCodeV2CustomProvider = (
+  cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'>,
+  nodeId: string,
+  params: { providerID: string },
+  opts?: OpenCodeV2CallOptions,
+) => callOpenCodeV2Provider<DeleteCustomProviderResult>(cfg, nodeId, { op: 'delete_custom_provider', providerID: params.providerID }, opts);
+
+/**
+ * Applies an enabled Hub Provider (all 3 protocols: openai-responses / openai-chat-completions / anthropic-messages)
+ * to an OpenCode V2 node via Hub encrypted relay. Never sends apiKey, hubProvider, or secretKeyRef.
+ */
+export const applyHubProviderToOpenCodeV2 = (
+  cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'>,
+  nodeId: string,
+  params: { hubProviderId: string },
+  opts?: OpenCodeV2CallOptions,
+) => callOpenCodeV2Provider<ApplyHubProviderResult>(cfg, nodeId, { op: 'apply_hub_provider', hubProviderId: params.hubProviderId }, opts);
