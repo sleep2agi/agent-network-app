@@ -642,6 +642,11 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.683:
+            - 改进：桌面「有新版本」提示可以关掉，关闭后本会话内不再反复弹出（#6101）。
+            - 新增：Hub Provider 支持连通性测试与诊断视图（含漂移对照、批量同步），粘贴的 Key 会自动去掉首尾空白（#6103）。
+            - 修复：Hub Provider 的测试结果与绑定契约对齐——未测试、主机不在白名单、空别名、Claude Agent SDK、已发现模型这些情形不再误报（#6107）。
+
             What's new in 0.2.682:
             - 新增：Hub Provider 新建时顶部可直接套用 9 个预设（OpenAI / Anthropic / DeepSeek / OpenRouter / 阿里百炼 / Kimi / MiniMax / 智谱 GLM / 自定义）；切换预设不会丢掉已填的凭据与启用状态（#6100）。
             - 改进：模型 ID 支持带命名空间的斜杠写法（如 anthropic/claude-sonnet-4-5），同时拦截首尾斜杠、连续斜杠、`..` 与超长等非法写法（#6100）。
