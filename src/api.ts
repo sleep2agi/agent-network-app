@@ -116,6 +116,8 @@ export interface AgyQuotaGroup {
 export interface AgyQuotaSnapshot {
   status: AgyQuotaStatus;
   observed_at: string;
+  /** #6115 — Masked Antigravity signed-in account (e.g. `van***hu@gmail.com`); null or omitted when absent. */
+  account?: string | null;
   groups: AgyQuotaGroup[];
   active_group: string | null;
   weekly_remaining_pct: number | null;

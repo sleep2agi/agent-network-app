@@ -98,7 +98,7 @@ import NodeModelSection from './NodeModelSection';
 import AgyLoginCard from './AgyLoginCard';
 import AgyQuotaCard, { AgyQuotaSummaryPill } from './AgyQuotaCard';
 import TokenUsageCard, { TokenUsageBadge } from './TokenUsageCard';
-import { extractAgyQuota, formatAgyQuotaHeaderSummary, pickFresherAgyQuota } from './agy-quota-model';
+import { extractAgyQuota, formatAgyQuotaHeaderSummary, isAgyRuntime, pickFresherAgyQuota } from './agy-quota-model';
 import { extractOpencodeUsage, formatTokenUsageBadge, resolveSessionTokenUsage } from './token-usage-model';
 import { useTokenUsageIndex } from './token-usage-store';
 import NodeCodexExecutionSection from './NodeCodexExecutionSection';
@@ -319,6 +319,8 @@ export default function NodeDetailScreen({
   const [department, setDepartment] = useState<string | null>(null);
   const [orgTree, setOrgTree] = useState<OrgLike>(null);
   const [deptPickerOpen, setDeptPickerOpen] = useState(false);
+  const [agyLoginOpen, setAgyLoginOpen] = useState(false);
+  useEffect(() => { setAgyLoginOpen(false); }, [alias]);
   const [deptNote, setDeptNote] = useState<string | null>(null);
   const [nodeListState, setNodeListState] = useState<'loading' | 'loaded' | 'failed'>('loading');
   const [pendingAction, setPendingAction] = useState<NodeLifecycleAction | null>(null);
@@ -738,6 +740,10 @@ export default function NodeDetailScreen({
   const canOpenChat = !!onOpenChat && !(node ? isHostSupervisorNode(node) : false);
   const openNodeChat = () => onOpenChat?.(s.alias, s.network_id ?? cfg.networkId);
   const agyQuota = pickFresherAgyQuota(extractAgyQuota(node), extractAgyQuota(s));
+  const canAgyRelogin = isAgyRuntime(node?.runtime ?? s.runtime) && agyLoginCapable(node, s);
+  const agyLoginState = node?.agy_login_state === 'logged_in' || s.agy_login_state === 'logged_in'
+    ? 'logged_in'
+    : (node?.agy_login_state === 'needs_login' || node?.agy_login_state === 'not_logged_in' || s.agy_login_state === 'needs_login' || s.agy_login_state === 'not_logged_in' ? 'needs_login' : 'unknown');
   const nodeTokenUsage = resolveSessionTokenUsage(
     { node_id: node?.node_id ?? s.node_id, alias: s.alias, network_id: s.network_id },
     tokenUsageIndex,
@@ -974,8 +980,8 @@ export default function NodeDetailScreen({
             onSaved={(description, attrsRevision) => setNode(prev => prev ? { ...prev, description, attrs_revision: attrsRevision } : prev)}
             onConflict={() => { void load(); }} />
         ) : null}
-        {/* #6022 / #6027 —— Antigravity 极简双列额度卡片前移至概览首屏可见位置（老节点/非 agy 静默不占位）。 */}
-        <AgyQuotaCard quota={agyQuota} testID="node-overview-agy-quota" />
+        {/* #6022 / #6027 / #6115 —— Antigravity 极简双列额度卡片前移至概览首屏可见位置（展示脱敏账号并透传一键切号/重登）。 */}
+        <AgyQuotaCard quota={agyQuota} testID="node-overview-agy-quota" onRelogin={canAgyRelogin ? () => setAgyLoginOpen(true) : undefined} />
         {/* #6045 / #6054 —— OpenCode V2 / 通用 Token 用量卡片（含 24h 曲线与 30d 热力格子，无数据时静默不占位）。 */}
         <TokenUsageCard usage={nodeTokenUsage} opencodeUsage={nodeOpencodeUsage} agyQuota={agyQuota} cfg={cfg} nodeId={node?.node_id ?? s?.node_id ?? null} networkId={s?.network_id ?? cfg.networkId ?? null} testID="node-overview-token-usage" />
         <View>
@@ -1124,18 +1130,32 @@ export default function NodeDetailScreen({
         ) : null}
         {/* RFC-024 —— 不经 LLM 直接改模型;需要权威 node_id。 */}
         {node && !daemonProviderNodeRuntime(node.runtime) ? <NodeModelSection cfg={cfg} node={node} runtimeVersion={s.version} /> : null}
-        {/* 2026-11-20 — agy 登录：只在节点上报 agy_login_capable 时出现；否则继续用概览页的「复制命令」卡片。 */}
-        {(node?.runtime === 'antigravity-acp' || node?.runtime === 'antigravity-sdk' || node?.runtime === 'antigravity') && agyLoginCapable(node, s) ? (
-          <AgyLoginCard
-            cfg={cfg}
-            nodeId={node?.node_id ?? s.node_id ?? undefined}
-            alias={s.alias}
-            loginState={node?.agy_login_state === 'logged_in' || s.agy_login_state === 'logged_in' ? 'logged_in' : (node?.agy_login_state === 'needs_login' || node?.agy_login_state === 'not_logged_in' || s.agy_login_state === 'needs_login' || s.agy_login_state === 'not_logged_in' ? 'needs_login' : 'unknown')}
-            onDone={() => { void load(); }}
-          />
+        {/* 2026-11-20 / #6115 — agy 登录弹层统一挂载在 NodeDetailScreen 层级，避免重复 Modal；
+            当节点尚未上报 agy_quota 时仍保留轻量入口按钮，有额度卡时直接由 AgyQuotaCard 右上角触发。 */}
+        {canAgyRelogin && !agyQuota ? (
+          <Pressable
+            testID="agy-login-open"
+            accessibilityRole="button"
+            onPress={() => setAgyLoginOpen(true)}
+            style={({ pressed }) => [
+              {
+                marginTop: spacing.sm,
+                alignSelf: 'flex-start',
+                paddingHorizontal: spacing.md,
+                paddingVertical: 8,
+                borderRadius: radius.control,
+                backgroundColor: colors.subtleFill,
+              },
+              pressed && { opacity: 0.75 },
+            ]}
+          >
+            <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600' }}>
+              {t(agyLoginState === 'logged_in' ? 'agy.login.switchOpen' : 'agy.login.open')}
+            </Text>
+          </Pressable>
         ) : null}
-        {/* #6022 —— 与 AgyLoginCard 相邻展示 Antigravity 周/5 小时剩余额度。 */}
-        <AgyQuotaCard quota={agyQuota} testID="node-model-agy-quota" />
+        {/* #6022 / #6115 —— 展示 Antigravity 周/5 小时剩余额度、脱敏账号与一键重新登录/切换账号。 */}
+        <AgyQuotaCard quota={agyQuota} testID="node-model-agy-quota" onRelogin={canAgyRelogin ? () => setAgyLoginOpen(true) : undefined} />
         {/* #6045 / #6054 —— 模型与运行时 Tab 复用极简 Token 用量卡片与微图表。 */}
         <TokenUsageCard usage={nodeTokenUsage} opencodeUsage={nodeOpencodeUsage} agyQuota={agyQuota} cfg={cfg} nodeId={node?.node_id ?? s?.node_id ?? null} networkId={s?.network_id ?? cfg.networkId ?? null} testID="node-model-token-usage" />
         {node && daemonProviderNodeRuntime(node.runtime) ? (
@@ -1434,6 +1454,18 @@ export default function NodeDetailScreen({
           onDone={outcome => {
             setCloneNotice({ demo: outcome.demo, pending: outcome.pending, text: cloneNoticeMessage(outcome, t) });
           }}
+        />
+      ) : null}
+      {canAgyRelogin ? (
+        <AgyLoginCard
+          cfg={effectiveCfg}
+          nodeId={effectiveNodeId ?? undefined}
+          alias={s.alias}
+          loginState={agyLoginState}
+          hideTrigger
+          open={agyLoginOpen}
+          onClose={() => setAgyLoginOpen(false)}
+          onDone={() => { void load(); }}
         />
       ) : null}
     </KeyboardAvoidingView>
