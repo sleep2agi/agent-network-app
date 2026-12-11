@@ -101,6 +101,44 @@ function sanitizeIso(raw: unknown): string | null {
   return parseValidIsoMs(trimmed) !== null ? trimmed : null;
 }
 
+const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/g;
+const MAX_AGY_ACCOUNT_LEN = 128;
+
+/**
+ * Third-layer frontend defensive masking for `agy_quota.account` (#6115).
+ *
+ * - Preserves already-masked accounts containing `***` (e.g. `van***hu@gmail.com`, `al***@gmail.com`).
+ * - If an unmasked email (`local@domain` without `***`) ever slips through, masks local part
+ *   with the same rule as `agent-node` & Hub:
+ *     - len <= 2: first 1 + `***`
+ *     - 3..5:     first 2 + `***`
+ *     - >= 6:     first 3 + `***` + last 2
+ *   followed by `@domain`, ensuring UI never renders a plaintext email.
+ */
+export function maskAgyAccount(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.replace(CONTROL_CHARS_RE, '').trim();
+  if (!cleaned) return null;
+  const atIdx = cleaned.lastIndexOf('@');
+  if (atIdx > 0 && atIdx < cleaned.length - 1) {
+    const local = cleaned.slice(0, atIdx).trim();
+    const domain = cleaned.slice(atIdx + 1).trim();
+    if (!local || !domain) return null;
+    if (local.includes('***')) {
+      return `${local}@${domain}`.slice(0, MAX_AGY_ACCOUNT_LEN);
+    }
+    const chars = Array.from(local);
+    const len = chars.length;
+    const maskedLocal = len <= 2
+      ? `${chars[0]}***`
+      : len <= 5
+        ? `${chars.slice(0, 2).join('')}***`
+        : `${chars.slice(0, 3).join('')}***${chars.slice(-2).join('')}`;
+    return `${maskedLocal}@${domain}`.slice(0, MAX_AGY_ACCOUNT_LEN);
+  }
+  return cleaned.slice(0, MAX_AGY_ACCOUNT_LEN);
+}
+
 export function isAgyRuntime(runtime?: string | null): boolean {
   if (typeof runtime !== 'string') return false;
   const normalized = runtime.trim().toLowerCase();
@@ -140,17 +178,19 @@ function parseGroup(raw: unknown): AgyQuotaGroup | null {
  * Defensively parses an untrusted `agy_quota` payload from Hub `/api/nodes` or `/api/status`.
  * Returns `null` on missing, non-object, unknown status, or malformed timestamps — never throws.
  */
-export function parseAgyQuotaSnapshot(raw: unknown): AgyQuotaSnapshot | null {
+export function parseAgyQuotaSnapshot(raw: unknown): (AgyQuotaSnapshot & { account: string | null }) | null {
   if (!isRecord(raw)) return null;
   const status = raw.status as AgyQuotaStatus;
   if (!VALID_STATUSES.has(status)) return null;
   const observedAt = sanitizeIso(raw.observed_at);
   if (!observedAt) return null;
+  const account = maskAgyAccount(raw.account);
 
   if (status !== 'ok') {
     return {
       status,
       observed_at: observedAt,
+      account,
       groups: [],
       active_group: null,
       weekly_remaining_pct: null,
@@ -174,6 +214,7 @@ export function parseAgyQuotaSnapshot(raw: unknown): AgyQuotaSnapshot | null {
   return {
     status: 'ok',
     observed_at: observedAt,
+    account,
     groups,
     active_group: activeGroup,
     weekly_remaining_pct: parsePct(raw.weekly_remaining_pct),
@@ -205,7 +246,9 @@ export function pickFresherAgyQuota(
   if (!pb) return pa;
   const msA = parseValidIsoMs(pa.observed_at) ?? 0;
   const msB = parseValidIsoMs(pb.observed_at) ?? 0;
-  return msB >= msA ? pb : pa;
+  if (msB > msA) return pb;
+  if (msA > msB) return pa;
+  return pb.account ? pb : (pa.account ? pa : pb);
 }
 
 function sessionQuotaFallbackKey(session: Pick<Session, 'alias' | 'network_id'>): string {

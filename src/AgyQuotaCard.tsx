@@ -139,6 +139,8 @@ export default function AgyQuotaCard({
   variant = 'card',
   compactSummary = false,
   onOpenLogin,
+  onRelogin,
+  reloginLabel,
   testID = 'agy-quota-card',
 }: {
   quota: AgyQuotaSnapshot | null | undefined;
@@ -148,6 +150,10 @@ export default function AgyQuotaCard({
   compactSummary?: boolean;
   /** Optional sign-in trigger rendered when `status === 'needs_login'`. */
   onOpenLogin?: () => void;
+  /** #6115 — Optional one-click relogin / switch-account action rendered cleanly in card header & needs_login state. */
+  onRelogin?: () => void;
+  /** Optional custom label override for the relogin / switch-account button. */
+  reloginLabel?: string;
   testID?: string;
 }) {
   const { t, language } = useTranslation();
@@ -192,6 +198,9 @@ export default function AgyQuotaCard({
   };
 
   const primaryLabel = primary ? shortenAgyGroupName(primary.name) : null;
+  const loginAction = onRelogin ?? onOpenLogin;
+  const headerReloginLabel = reloginLabel ?? t(parsed.status === 'needs_login' ? 'agy.quota.relogin' : 'agy.quota.switchAccount');
+  const needsLoginActionLabel = reloginLabel ?? t(onRelogin ? 'agy.quota.relogin' : 'agy.quota.openLogin');
 
   const renderOkDetailContent = (flat: boolean) => (primary ? (
     <View style={styles.groupsWrap} testID={`${testID}-groups`}>
@@ -272,7 +281,7 @@ export default function AgyQuotaCard({
   // #6048 — ChatInfoPanel native WeChat full-bleed single collapsible row (zero horizontal margin, zero borderRadius).
   if (variant === 'panel') {
     if (parsed.status === 'needs_login') {
-      const rightText = onOpenLogin ? t('agy.quota.statusLoginAction') : t('agy.quota.statusNeedsLogin');
+      const rightText = loginAction ? t('agy.quota.statusLoginAction') : t('agy.quota.statusNeedsLogin');
       const rowInner = (
         <>
           <Text style={[styles.panelLabel, { color: colors.text }]} numberOfLines={1}>
@@ -283,7 +292,7 @@ export default function AgyQuotaCard({
             <Text style={[styles.panelSummary, { color: colors.blocked }]} numberOfLines={1}>
               {rightText}
             </Text>
-            {onOpenLogin ? <Ionicons name="chevron-forward" size={16} color={colors.textMuted} /> : null}
+            {loginAction ? <Ionicons name="chevron-forward" size={16} color={colors.textMuted} /> : null}
           </View>
         </>
       );
@@ -292,11 +301,11 @@ export default function AgyQuotaCard({
           testID={testID}
           style={[styles.panelGroup, { backgroundColor: colors.card, borderColor: colors.border }]}
         >
-          {onOpenLogin ? (
+          {loginAction ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={t('agy.quota.openLogin')}
-              onPress={onOpenLogin}
+              accessibilityLabel={needsLoginActionLabel}
+              onPress={loginAction}
               testID={`${testID}-login-btn`}
               style={({ pressed }) => [styles.panelRow, pressed && { backgroundColor: colors.rowHover }]}
             >
@@ -377,18 +386,50 @@ export default function AgyQuotaCard({
         </Pressable>
         {panelExpanded ? (
           <View style={styles.panelBody} testID={`${testID}-panel-body`}>
-            {primaryLabel || observedAge ? (
+            {primaryLabel || observedAge || onRelogin ? (
               <View style={styles.panelMetaRow}>
                 {primaryLabel ? (
                   <Text style={[styles.groupCaption, { color: colors.textMuted }]} numberOfLines={1} testID={`${testID}-primary-name`}>
                     {primaryLabel}
                   </Text>
                 ) : <View />}
-                {observedAge ? (
-                  <Text style={[styles.observed, { color: colors.textMuted }]} numberOfLines={1} testID={`${testID}-observed`}>
-                    {observedAge}
-                  </Text>
-                ) : null}
+                <View style={styles.headerRight}>
+                  {observedAge ? (
+                    <Text style={[styles.observed, { color: colors.textMuted }]} numberOfLines={1} testID={`${testID}-observed`}>
+                      {observedAge}
+                    </Text>
+                  ) : null}
+                  {onRelogin ? (
+                    <Pressable
+                      testID={`${testID}-relogin-btn`}
+                      accessibilityRole="button"
+                      hitSlop={6}
+                      onPress={onRelogin}
+                      style={({ pressed }) => [
+                        styles.reloginBtn,
+                        { backgroundColor: colors.subtleFill },
+                        pressed && { opacity: 0.7 },
+                      ]}
+                    >
+                      <Text style={[styles.reloginBtnText, { color: colors.accent }]} numberOfLines={1}>
+                        {headerReloginLabel}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+            ) : null}
+            {parsed.account ? (
+              <View style={styles.accountRow}>
+                <Ionicons name="person-circle-outline" size={12} color={colors.textMuted} style={styles.accountIcon} />
+                <Text
+                  style={[styles.accountText, { color: colors.textSecondary }]}
+                  numberOfLines={1}
+                  ellipsizeMode="middle"
+                  testID={`${testID}-account`}
+                >
+                  {parsed.account}
+                </Text>
               </View>
             ) : null}
             {renderOkDetailContent(true)}
@@ -421,12 +462,47 @@ export default function AgyQuotaCard({
             </Text>
           ) : null}
         </View>
-        {observedAge ? (
-          <Text style={[styles.observed, { color: colors.textMuted }]} numberOfLines={1} testID={`${testID}-observed`}>
-            {observedAge}
-          </Text>
+        {observedAge || (onRelogin && parsed.status !== 'needs_login') ? (
+          <View style={styles.headerRight}>
+            {observedAge ? (
+              <Text style={[styles.observed, { color: colors.textMuted }]} numberOfLines={1} testID={`${testID}-observed`}>
+                {observedAge}
+              </Text>
+            ) : null}
+            {onRelogin && parsed.status !== 'needs_login' ? (
+              <Pressable
+                testID={`${testID}-relogin-btn`}
+                accessibilityRole="button"
+                hitSlop={6}
+                onPress={onRelogin}
+                style={({ pressed }) => [
+                  styles.reloginBtn,
+                  { backgroundColor: colors.subtleFill },
+                  pressed && { opacity: 0.7 },
+                ]}
+              >
+                <Text style={[styles.reloginBtnText, { color: colors.accent }]} numberOfLines={1}>
+                  {headerReloginLabel}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
         ) : null}
       </View>
+
+      {parsed.account ? (
+        <View style={styles.accountRow}>
+          <Ionicons name="person-circle-outline" size={12} color={colors.textMuted} style={styles.accountIcon} />
+          <Text
+            style={[styles.accountText, { color: colors.textSecondary }]}
+            numberOfLines={1}
+            ellipsizeMode="middle"
+            testID={`${testID}-account`}
+          >
+            {parsed.account}
+          </Text>
+        </View>
+      ) : null}
 
       {parsed.status === 'needs_login' ? (
         <View style={styles.noticeWrap} testID={`${testID}-needs-login`}>
@@ -436,11 +512,11 @@ export default function AgyQuotaCard({
               {t('agy.quota.needsLogin')}
             </Text>
           </View>
-          {onOpenLogin ? (
+          {loginAction ? (
             <Pressable
               testID={`${testID}-login-btn`}
               accessibilityRole="button"
-              onPress={onOpenLogin}
+              onPress={loginAction}
               style={({ pressed }) => [
                 styles.actionBtn,
                 {
@@ -450,7 +526,7 @@ export default function AgyQuotaCard({
               ]}
             >
               <Text style={[styles.actionBtnText, { color: colors.blocked }]}>
-                {t('agy.quota.openLogin')}
+                {needsLoginActionLabel}
               </Text>
             </Pressable>
           ) : null}
@@ -630,7 +706,7 @@ const makeStyles = () => StyleSheet.create({
   },
   header: {
     flexDirection: 'row',
-    alignItems: 'baseline',
+    alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
@@ -638,6 +714,38 @@ const makeStyles = () => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'baseline',
     gap: 6,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
+  },
+  reloginBtn: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: radius.sm,
+    flexShrink: 0,
+  },
+  reloginBtnText: {
+    fontSize: 11,
+    fontWeight: weight.strong,
+  },
+  accountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minWidth: 0,
+    marginTop: -4,
+  },
+  accountIcon: {
+    flexShrink: 0,
+  },
+  accountText: {
+    fontSize: 11.5,
+    lineHeight: 15,
     flexShrink: 1,
     minWidth: 0,
   },

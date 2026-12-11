@@ -293,6 +293,8 @@ export const chatTranslations = {
   'agy.quota.statusUnavailable': ['暂不可用', 'Unavailable'],
   'agy.quota.needsLogin': ['Antigravity 当前未登录，无法读取额度。请重新登录后查看。', 'Antigravity is not signed in. Sign in to view quota.'],
   'agy.quota.openLogin': ['去登录 Antigravity', 'Sign in to Antigravity'],
+  'agy.quota.relogin': ['重新登录', 'Sign in again'],
+  'agy.quota.switchAccount': ['切换账号', 'Switch account'],
   'agy.quota.unavailable': ['暂时无法获取额度（本机或 CLI 未就绪，或 agy 版本较旧）。', 'Quota temporarily unavailable (CLI not ready or older agy version).'],
   'agy.quota.emptyBuckets': ['已连接，暂未上报分组额度详情。', 'Connected; no quota bucket details reported yet.'],
   'token.usage.title': ['Token 用量', 'Token usage'],

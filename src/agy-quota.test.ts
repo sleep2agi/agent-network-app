@@ -11,6 +11,7 @@ import {
   formatAgyQuotaReset,
   isAgyGroupConsumed,
   isAgyRuntime,
+  maskAgyAccount,
   mergeSessionsPreservingAgyQuota,
   orderAgyQuotaGroups,
   parseAgyQuotaSnapshot,
@@ -458,6 +459,57 @@ const sampleOk: AgyQuotaSnapshot = {
     && cardSrc.includes('renderOkDetailContent(true)')
     && cardSrc.includes('metricCellFlat')
     && cardSrc.includes('metricColDivider'));
+
+  // 12. #6115 Masked account display (3rd-layer frontend safeguard) + one-click relogin/switch account
+  ck('#6115 maskAgyAccount preserves already-masked accounts and forces masking on unmasked emails by local-part length',
+    maskAgyAccount('van***hu@gmail.com') === 'van***hu@gmail.com'
+    && maskAgyAccount('al***@gmail.com') === 'al***@gmail.com'
+    && maskAgyAccount('a@gmail.com') === 'a***@gmail.com'
+    && maskAgyAccount('ab@gmail.com') === 'a***@gmail.com'
+    && maskAgyAccount('abc@gmail.com') === 'ab***@gmail.com'
+    && maskAgyAccount('alice@gmail.com') === 'al***@gmail.com'
+    && maskAgyAccount('abcdef@gmail.com') === 'abc***ef@gmail.com'
+    && maskAgyAccount('vansinzhu@gmail.com') === 'van***hu@gmail.com'
+    && maskAgyAccount('  vansinzhu@gmail.com  ') === 'van***hu@gmail.com'
+    && maskAgyAccount(null) === null
+    && maskAgyAccount(undefined) === null
+    && maskAgyAccount('   ') === null);
+
+  const parsedMasked = parseAgyQuotaSnapshot({ ...sampleOk, account: 'van***hu@gmail.com' });
+  const parsedRawEmail = parseAgyQuotaSnapshot({ ...sampleOk, account: 'vansinzhu@gmail.com' });
+  const parsedNoAccount = parseAgyQuotaSnapshot({ ...sampleOk });
+  const parsedNeedsLoginNoAccount = parseAgyQuotaSnapshot({ status: 'needs_login', observed_at: sampleOk.observed_at });
+  const tiePicked = pickFresherAgyQuota(
+    { ...sampleOk, account: 'van***hu@gmail.com' },
+    { ...sampleOk, account: null },
+  );
+  ck('#6115 parseAgyQuotaSnapshot normalizes account to masked string or null (never plaintext email)',
+    parsedMasked?.account === 'van***hu@gmail.com'
+    && parsedRawEmail?.account === 'van***hu@gmail.com'
+    && !String(parsedRawEmail?.account ?? '').includes('vansinzhu')
+    && parsedNoAccount?.account === null
+    && parsedNeedsLoginNoAccount?.account === null
+    && tiePicked?.account === 'van***hu@gmail.com');
+
+  const agyLoginCardMatches = nodeDetailSrc.match(/<AgyLoginCard\b/g) ?? [];
+  ck('#6115 AgyQuotaCard renders masked account with middle ellipsis (zero placeholder when null) and compact relogin/switch action via i18n',
+    cardSrc.includes('onRelogin?: () => void')
+    && cardSrc.includes('reloginLabel?: string')
+    && cardSrc.includes('testID={`${testID}-account`}')
+    && cardSrc.includes('ellipsizeMode="middle"')
+    && cardSrc.includes('testID={`${testID}-relogin-btn`}')
+    && cardSrc.includes("'agy.quota.switchAccount'")
+    && cardSrc.includes("'agy.quota.relogin'")
+    && i18nSrc.includes("'agy.quota.switchAccount':")
+    && i18nSrc.includes("'agy.quota.relogin':"));
+
+  ck('#6115 NodeDetailScreen mounts a single controlled AgyLoginCard (using effectiveCfg/effectiveNodeId) and wires gated onRelogin to both overview and model AgyQuotaCard',
+    agyLoginCardMatches.length === 1
+    && nodeDetailSrc.includes('const [agyLoginOpen, setAgyLoginOpen] = useState(false)')
+    && /<AgyLoginCard[\s\S]*?cfg=\{effectiveCfg\}[\s\S]*?nodeId=\{effectiveNodeId[\s\S]*?hideTrigger[\s\S]*?open=\{agyLoginOpen\}[\s\S]*?onClose=\{\(\) => setAgyLoginOpen\(false\)\}[\s\S]*?onDone=\{\(\) => \{ void load\(\); \}\}/.test(nodeDetailSrc)
+    && /<AgyQuotaCard[^>]*testID="node-overview-agy-quota"[^>]*onRelogin=/.test(nodeDetailSrc)
+    && /<AgyQuotaCard[^>]*testID="node-model-agy-quota"[^>]*onRelogin=/.test(nodeDetailSrc)
+    && /isAgyRuntime\([^)]*\)\s*&&\s*agyLoginCapable\(node,\s*s\)/.test(nodeDetailSrc));
 }
 
 console.log(`${passed}/${total} passed`);
