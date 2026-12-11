@@ -101,3 +101,53 @@ console.log('chat attachment display: 16 checks passed');
   if (!fn.includes('parseMetaReplyAttachmentRefs((item as any).meta_json)')) throw new Error('reply bubble must read meta_json.reply_attachments');
   console.log('PASS: reply attachments read from meta_json.reply_attachments (#1823)');
 }
+
+// #6110 — 净化已渲染附件/图片气泡内多余的 [附件] xxx 与 📎 附件 xxx（image/...）机器占位文案
+{
+  const { stripRenderedAttachmentBoilerplate } = await import('./attachment-display');
+  // 1. 纯单图发送：[附件] image.png + 📎 附件 image.png（image/png）→ 全部隐藏为 ''
+  const singleImgOnly = cleanAttachmentDebugText([
+    '[附件] image.png',
+    '',
+    '📎 附件 image.png（image/png）',
+    '服务器路径: /uploads/image.png',
+    'API: GET /api/files/7e8452185da44440bdcd1284f9063e07',
+  ].join('\n'));
+  if (stripRenderedAttachmentBoilerplate(singleImgOnly, ['image.png']) !== '') {
+    throw new Error(`single image-only boilerplate not stripped: ${JSON.stringify(stripRenderedAttachmentBoilerplate(singleImgOnly, ['image.png']))}`);
+  }
+  // 2. 带文案单图发送：保留用户文案，仅隐藏重复的 📎 附件 行
+  const singleImgWithCaption = cleanAttachmentDebugText([
+    '这些地方号难看啊哥',
+    '',
+    '📎 附件 image.png（image/png）',
+    'API: GET /api/files/7e8452185da44440bdcd1284f9063e07',
+  ].join('\n'));
+  if (stripRenderedAttachmentBoilerplate(singleImgWithCaption, ['image.png']) !== '这些地方号难看啊哥') {
+    throw new Error(`caption with single image not preserved cleanly: ${JSON.stringify(stripRenderedAttachmentBoilerplate(singleImgWithCaption, ['image.png']))}`);
+  }
+  // 3. 多图 / 文件纯发 & 本机直传附注行
+  const multiOnly = [
+    '[附件] a.jpg、b.pdf',
+    '',
+    '📎 附件 a.jpg（image/jpeg · 120 KB · 本机直传）',
+    '📎 附件 b.pdf（application/pdf）',
+  ].join('\n');
+  if (stripRenderedAttachmentBoilerplate(multiOnly, ['a.jpg', 'b.pdf']) !== '') {
+    throw new Error(`multi attachment-only boilerplate not stripped: ${JSON.stringify(stripRenderedAttachmentBoilerplate(multiOnly, ['a.jpg', 'b.pdf']))}`);
+  }
+  // 4. 未渲染为卡片的附件名 & 用户手写的 "[附件] 说明一下" 绝不误删
+  if (stripRenderedAttachmentBoilerplate(singleImgOnly, []) !== singleImgOnly) {
+    throw new Error('empty renderedNames must keep fallback text untouched');
+  }
+  const userTyped = '[附件] 说明一下\n📎 附件 other.pdf（application/pdf）';
+  if (stripRenderedAttachmentBoilerplate(userTyped, ['image.png']) !== userTyped) {
+    throw new Error(`user-written text or unrendered attachment was wrongly stripped: ${stripRenderedAttachmentBoilerplate(userTyped, ['image.png'])}`);
+  }
+  // 5. ChatScreen wiring guard
+  const chat = readFileSync(new URL('./ChatScreen.tsx', import.meta.url), 'utf8');
+  if (!chat.includes('stripRenderedAttachmentBoilerplate(') || !chat.includes('styles.attachOnlyTop')) {
+    throw new Error('ChatScreen must wire stripRenderedAttachmentBoilerplate and attachOnlyTop');
+  }
+  console.log('PASS: #6110 chat attachment bubble boilerplate stripped cleanly (6 checks)');
+}

@@ -398,6 +398,43 @@ export const hideGridImageLines = (text: string, gridNames: readonly string[]) =
     .trim();
 };
 
+/**
+ * #6110 — When the chat bubble already renders real attachment cards/thumbnails
+ * (`renderedNames.length > 0`), strip redundant machine-generated boilerplate lines
+ * while preserving 100% of user-written caption text:
+ *   1) `📎 附件 <name>（<mime / size / 本机直传>）` whose `<name>` is rendered below
+ *   2) synthetic attachment-only fallback line `[附件] <name1>、<name2>...` (from
+ *      ChatScreen empty-caption sends) when every listed name is rendered below,
+ *      as well as bare `[图片]` / `[文件]` placeholders.
+ * When `renderedNames` is empty, return `text` untouched as a safe fallback.
+ */
+export const stripRenderedAttachmentBoilerplate = (
+  text: string,
+  renderedNames: readonly string[],
+): string => {
+  if (!text || renderedNames.length === 0) return text;
+  const names = new Set(renderedNames.map(n => n.trim()).filter(Boolean));
+  if (names.size === 0) return text;
+  const kept = text
+    .split('\n')
+    .filter(line => {
+      const trimmed = line.trim();
+      if (!trimmed) return true;
+      const hintMatch = /^📎\s*附件\s+(.+?)\s*[（(][^()（）]+[)）]$/.exec(trimmed);
+      if (hintMatch && names.has(hintMatch[1].trim())) return false;
+      const placeholderMatch = /^\[附件\]\s+(.+)$/.exec(trimmed);
+      if (placeholderMatch) {
+        const listed = placeholderMatch[1].split(/[、,，]/).map(s => s.trim()).filter(Boolean);
+        if (listed.length > 0 && listed.every(n => names.has(n))) return false;
+      }
+      return true;
+    })
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return stripAttachmentPlaceholder(kept, true);
+};
+
 export const cleanAttachmentDebugText = (text: string) =>
   text
     .replace(/\[([^\]]+)\]\([^()\s]*\/api\/files\/[A-Za-z0-9_-]{8,64}\)/g, '$1')
