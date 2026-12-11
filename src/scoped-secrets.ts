@@ -52,7 +52,8 @@ export type SecretWrite =
   | { action: 'reload'; key?: string };
 // Only known release versions preflight here; custom/unknown builds still use Hub capability readback.
 export function nodeSecretsNeedsUpgrade(version?: string | null): boolean {
-  const match = /^(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?$/.exec(version ?? '');
+  const normalized = (version ?? '').trim().replace(/^v(?=\d)/i, '');
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?$/.exec(normalized);
   if (!match) return false;
   const [major, minor, patch] = match.slice(1, 4).map(Number);
   if (major !== 2) return major < 2;

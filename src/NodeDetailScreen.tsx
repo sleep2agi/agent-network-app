@@ -45,7 +45,7 @@
 // "field absent" apart from "screen broken" (lead 71ee862d
 // verification bullet).
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { machineAliasLabel } from './machine-alias';
 import { machineAliasFor, subscribeMachineAliases } from './machine-alias-store';
 import ModalKeyboardAvoider from './ModalKeyboardAvoider';
@@ -135,6 +135,7 @@ import { useScreenKeyboardInset } from './screen-keyboard-inset';
 import { filesTreeMode, nodePageColumnMaxWidth } from './node-files-tree';
 import NodeDepartmentPicker from './NodeDepartmentPicker';
 import { DEPARTMENT_ROW_TESTID, canEditDepartments, departmentDisplayLabel, type OrgLike } from './node-department-edit';
+import { resolveNodeDetailScope } from './node-detail-scope';
 import { NODE_PAGE_COMPACT_WIDTH, NODE_SECTIONS, factText, headerChipItems, leaveNeedsConfirm, modelSectionFacts, nodePageChrome, nodePageContentWidth, nodePageScrolls, overviewFactColumns, resolveActiveSection, splitOverviewFacts, visibleNodeSections, type NodeSectionKey } from './node-page-model';
 import { resolveRuntimeBrand, runtimeBrandTooltip } from './runtime-brand';
 import RuntimeLogo from './RuntimeLogo';
@@ -298,8 +299,21 @@ export default function NodeDetailScreen({
 }) {
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
   const [node, setNode] = useState<HubNode | null>(null);
-  const tokenUsageIndex = useTokenUsageIndex(cfg, true, [
-    state.kind === 'ready' ? state.session.network_id : null,
+  // #6112 —— 统一派生 effectiveNetworkId / effectiveCfg / effectiveNodeId：profile 缺 networkId 或
+  // /api/nodes 尚未返回节点行时兜底使用会话上的 network_id 与 node_id，贯通密钥/组织/节点列表/部门编辑。
+  const readySession = state.kind === 'ready' ? state.session : null;
+  const resolvedScope = useMemo(
+    () => resolveNodeDetailScope({ cfg, node, session: readySession }),
+    [cfg, node, readySession],
+  );
+  const effectiveNetworkId = resolvedScope.networkId;
+  const effectiveCfg = useMemo(
+    () => (effectiveNetworkId && effectiveNetworkId !== cfg.networkId ? { ...cfg, networkId: effectiveNetworkId } : cfg),
+    [cfg, effectiveNetworkId],
+  );
+  const effectiveNodeId = resolvedScope.nodeId;
+  const tokenUsageIndex = useTokenUsageIndex(effectiveCfg, true, [
+    effectiveNetworkId ?? null,
   ]);
   /** #4863 这个节点所在部门的完整路径「A / B / C」；未归属/读不到 = 「未归属」（这一行不再隐藏）。 */
   const [department, setDepartment] = useState<string | null>(null);
@@ -392,18 +406,23 @@ export default function NodeDetailScreen({
   const { t } = useTranslation();
   useEffect(() => onThemeChange(() => setThemeTick(t => t + 1)), []);
 
+  const effectiveCfgRef = useRef(effectiveCfg);
+  effectiveCfgRef.current = effectiveCfg;
+
   const load = useCallback(async () => {
     // 节点行和状态行互不依赖:一起发,别等状态回来再发节点(跨太平洋多一个往返)。
     // 拉取失败时**保留上一次的 node**:否则一次超时就让操作区/规则区整块消失,
     // 文案还会说「没有权威节点 ID」,和上面显示的 ID 自相矛盾(Vincent 09-03 截图)。
-    void fetchHubNodes(cfg)
+    const nodesCfg = effectiveCfgRef.current;
+    void (nodesCfg === cfg ? fetchHubNodes(cfg) : fetchHubNodes(nodesCfg))
       .then(result => {
         const list = result.nodes ?? [];
-        setNode(list.find(candidate => candidate.alias === alias) ?? null);
+        const matched = list.find(candidate => candidate.alias === alias) ?? null;
+        setNode(prev => (matched || nodesCfg === effectiveCfgRef.current ? matched : prev));
         setKnownNames(list.flatMap(item => [item.alias, item.node_name ?? ''].map(value => value.trim()).filter(Boolean)));
         setNodeListState('loaded');
         if (canUseLocalNodeLogs()) {
-          void syncAuthorizedLocalNodes(cfg, { nodeIds: list.map(item => item.node_id), source: 'nodes' });
+          void syncAuthorizedLocalNodes(nodesCfg, { nodeIds: list.map(item => item.node_id), source: 'nodes' });
         }
       })
       .catch(() => setNodeListState('failed'));
@@ -428,6 +447,25 @@ export default function NodeDetailScreen({
   // once at mount, so no separate mount effect (that one fetched everything twice).
   usePoll(load, POLL_MS, [load]);
 
+  // #6112 —— 初始 cfg.networkId 缺失或与 session.network_id 不一致时，拿到 effectiveNetworkId 后用 effectiveCfg 补拉节点列表。
+  useEffect(() => {
+    if (!effectiveNetworkId || effectiveNetworkId === (cfg.networkId ?? '').trim()) return;
+    let live = true;
+    void fetchHubNodes(effectiveCfg)
+      .then(result => {
+        if (!live) return;
+        const list = result.nodes ?? [];
+        setNode(list.find(candidate => candidate.alias === alias) ?? null);
+        setKnownNames(list.flatMap(item => [item.alias, item.node_name ?? ''].map(value => value.trim()).filter(Boolean)));
+        setNodeListState('loaded');
+        if (canUseLocalNodeLogs()) {
+          void syncAuthorizedLocalNodes(effectiveCfg, { nodeIds: list.map(item => item.node_id), source: 'nodes' });
+        }
+      })
+      .catch(() => { if (live) setNodeListState('failed'); });
+    return () => { live = false; };
+  }, [alias, cfg.networkId, effectiveCfg, effectiveNetworkId]);
+
   // board #586 —— 手动启动的节点(lifecycle_controllable=false)重启不需要 daemon:节点上报了
   // config_update_capable 就会自己 exit 75 重启。这个能力只在 GET /api/nodes/:id/config 里有
   // (/api/nodes 的列表把 config_snapshot 去掉了),所以进「危险操作」时单独读一次。
@@ -440,11 +478,11 @@ export default function NodeDetailScreen({
     setConfigUpdateCapable(undefined);
     if (!handStartedNodeId || !onDangerTab) return;
     let live = true;
-    fetchNodeConfig(cfg, handStartedNodeId)
+    fetchNodeConfig(effectiveCfg, handStartedNodeId)
       .then(c => { if (live) setConfigUpdateCapable(c ? c.config_update_capable : null); })
       .catch(() => { if (live) setConfigUpdateCapable(null); });
     return () => { live = false; };
-  }, [cfg, handStartedNodeId, onDangerTab]);
+  }, [effectiveCfg, handStartedNodeId, onDangerTab]);
 
   // board #694 —— 手动启动的节点:这台机器上有没有能收编它的 daemon(决定「交给守护进程管理」还是「还没有守护进程」)。
   // undefined = 读取中 / 读失败 ⇒ 卡片不下结论。只在概览、且节点是手动启动时读一次。
@@ -459,11 +497,11 @@ export default function NodeDetailScreen({
     setHostDaemons(undefined);
     if (!handStartedNodeId || !onOverviewTab) return;
     let live = true;
-    fetchHostSupervisors(cfg)
+    fetchHostSupervisors(effectiveCfg)
       .then(r => { if (live) setHostDaemons(r.ok ? r.daemons : undefined); })
       .catch(() => { if (live) setHostDaemons(undefined); });
     return () => { live = false; };
-  }, [cfg, handStartedNodeId, onOverviewTab]);
+  }, [effectiveCfg, handStartedNodeId, onOverviewTab]);
 
   // 只认节点显式归属 nodes.department_id(/api/nodes 已带)。不再按负责人推断:admin 名下的节点
   // 会被一律标成 admin 所在部门,反而误导。没归属 ⇒「未分配」;旧 Hub / 没有部门表 ⇒ 这一行不出现。
@@ -475,7 +513,7 @@ export default function NodeDetailScreen({
     let live = true;
     setDepartment(null);
     void (async () => {
-      const org = await fetchOrg(cfg, cfg.networkId ?? '').catch(() => null);
+      const org = await fetchOrg(effectiveCfg, effectiveNetworkId ?? '').catch(() => null);
       if (!live) return;
       setHasDepartments(!!org && org.departments.length > 0);
       setOrgTree(org);
@@ -483,7 +521,7 @@ export default function NodeDetailScreen({
       setDepartment(departmentDisplayLabel(org, explicitDepartmentId));
     })();
     return () => { live = false; };
-  }, [cfg, explicitDepartmentId]);
+  }, [effectiveCfg, effectiveNetworkId, explicitDepartmentId]);
 
   // board #585 —— 启动请求提交后:节点上线 / daemon 报失败 / 2 分钟没动静,各说一句。
   const watchOnline = state.kind === 'ready' && state.session.status !== 'offline';
@@ -642,14 +680,14 @@ export default function NodeDetailScreen({
   const rulesTarget = rulesFileTarget({ readOnly, node, session: s });
   const online = s.status !== 'offline';
   const danger = dangerActions({ lifecycleControllable: node?.lifecycle_controllable, online, configUpdateCapable, lifecycleState: node?.lifecycle_state, alias });
-  const control = node ? nodeControlView({ node, danger, online, hostname: node.hostname ?? s.hostname, daemons: hostDaemons, networkId: cfg.networkId }) : null;
+  const control = node ? nodeControlView({ node, danger, online, hostname: node.hostname ?? s.hostname, daemons: hostDaemons, networkId: effectiveNetworkId }) : null;
   const backgroundTarget = sessionControlTarget(cfg, s, alias);
   const chipColor = statusColor(s.status, online);
   const executeLifecycle = async () => {
     if (!pendingAction || !node || actionBusy) return;
     setActionBusy(true);
     setActionMessage('');
-    const result = await runNodeLifecycleAction(cfg, pendingAction, node);
+    const result = await runNodeLifecycleAction(effectiveCfg, pendingAction, node);
     setActionBusy(false);
     if (!result.ok) {
       setActionMessage(result.error === 'node_busy_in_flight'
@@ -1129,11 +1167,11 @@ export default function NodeDetailScreen({
       <View>
         <SectionTitle title="密钥" />
         <ScopedSecretsSection
-          cfg={cfg}
-          daemonId={node?.lifecycle_daemon_node_id}
-          nodeId={node?.node_id}
+          cfg={effectiveCfg}
+          daemonId={resolvedScope.daemonId}
+          nodeId={effectiveNodeId}
           nodeRuntimeVersion={s.version}
-          nodeSecretsCapable={s.node_secrets_capable === true}
+          nodeSecretsCapable={resolvedScope.nodeSecretsCapable}
           secretsHotCapable={s.secrets_hot_capable === true}
           secretGrantsCapable={node?.secret_grants_capable}
           alias={alias}
@@ -1361,18 +1399,18 @@ export default function NodeDetailScreen({
 
       {sourceForkOpen && node && s?.session_id ? (
         <SourceForkDialog
-          cfg={cfg}
+          cfg={effectiveCfg}
           sourceNodeId={node.node_id}
-          networkId={cfg.networkId ?? null}
+          networkId={effectiveNetworkId ?? null}
           sessionId={s.session_id}
           onClose={() => setSourceForkOpen(false)}
         />
       ) : null}
       {deptPickerOpen ? (
         <NodeDepartmentPicker
-          cfg={cfg}
-          networkId={cfg.networkId ?? ''}
-          nodeId={node?.node_id ?? null}
+          cfg={effectiveCfg}
+          networkId={effectiveNetworkId ?? ''}
+          nodeId={effectiveNodeId ?? null}
           org={orgTree}
           departmentId={explicitDepartmentId}
           onClose={() => setDeptPickerOpen(false)}
@@ -1389,7 +1427,7 @@ export default function NodeDetailScreen({
       ) : null}
       {cloneOpen && cloneSource ? (
         <CloneNodeDialog
-          cfg={cfg}
+          cfg={effectiveCfg}
           source={cloneSource}
           takenNames={knownNames}
           onClose={() => setCloneOpen(false)}
