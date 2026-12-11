@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
-import { fetchHubNodes, fetchStatus, type HubConfig, type HubNode } from './api';
+import { fetchHubNodes, fetchScopedStatus, type HubConfig, type HubNode } from './api';
 import { readManagedProviders, providerWriteTransportAllowed, providerHttpWarning } from './daemon-provider-management-api';
 import { OpenCodeV2ProviderPanel } from './OpenCodeV2ProviderPanel';
 import { filterOpenCodeV2Nodes } from './opencode-v2-provider-model';
@@ -51,7 +51,7 @@ export default function DaemonProvidersPane({ cfg, daemonId, alias, daemonVersio
     setExpandedV2NodeId(null);
     if (!daemonId || !cfg.networkId || offline) return;
     let alive = true;
-    void Promise.all([fetchHubNodes(cfg), fetchStatus(cfg).catch(() => null)])
+    void Promise.all([fetchHubNodes(cfg), fetchScopedStatus(cfg).catch(() => null)])
       .then(([res, statusRes]) => {
         if (!alive) return;
         setV2NodesState({

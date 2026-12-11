@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from './ui-text';
-import { fetchHostSupervisors, fetchHubNodes, fetchStatus, type HubConfig, type HubNode, type HostSupervisorDaemon } from './api';
+import { fetchHostSupervisors, fetchHubNodes, fetchScopedStatus, type HubConfig, type HubNode, type HostSupervisorDaemon } from './api';
 import { readHubProviderCatalogInfo, saveHubProviderConfig, bindHubProviderConfig } from './hub-provider-management-api';
 import { applyHubProviderToOpenCodeV2 } from './opencode-v2-provider-api';
 import {
@@ -73,7 +73,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       fetchHostSupervisors(cfg),
       readHubTokenNames(cfg, ctrl.signal),
       fetchHubNodes(cfg).catch(() => null),
-      fetchStatus(cfg).catch(() => null),
+      fetchScopedStatus(cfg).catch(() => null),
     ]);
     if (ctrl.signal.aborted || !live.current) return;
     setRows(catalog?.providers ?? null);

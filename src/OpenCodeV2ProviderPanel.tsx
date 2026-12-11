@@ -17,7 +17,7 @@ import {
   OpenCodeV2CustomProviderSection,
   type OpenCodeV2CustomNodeRef,
 } from './OpenCodeV2CustomProviderSection';
-import { fetchHubSecrets, fetchStatus, type HubConfig, type HubNode, type HubSecretKey } from './api';
+import { fetchHubSecrets, fetchScopedStatus, type HubConfig, type HubNode, type HubSecretKey } from './api';
 import { useTranslation } from './i18n-react';
 import './i18n-hub-provider-management';
 import { checkOpenCodeV2NodeVersion, enrichNodesWithStatusVersions } from './opencode-v2-version-gate';
@@ -204,7 +204,7 @@ export function OpenCodeV2ProviderPanel({
     }
     if (!opts?.silent) setLoading(true);
     if (!currentVersion) {
-      const statusRes = await fetchStatus(cfg).catch(() => null);
+      const statusRes = await fetchScopedStatus(cfg).catch(() => null);
       if (!mountedRef.current || ctrl.signal.aborted) return;
       const enriched = enrichNodesWithStatusVersions([node], statusRes?.sessions)[0];
       currentVersion = enriched?.version?.trim() || node.version?.trim() || null;

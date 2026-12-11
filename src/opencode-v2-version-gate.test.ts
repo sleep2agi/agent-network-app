@@ -124,7 +124,14 @@ for (const v of [null, undefined, '', '   ', 'dev', 'dev-abc123', 'local', 'main
   const panelSrc = readFileSync(join(root, 'src/OpenCodeV2ProviderPanel.tsx'), 'utf8');
   const customSrc = readFileSync(join(root, 'src/OpenCodeV2CustomProviderSection.tsx'), 'utf8');
   const detailSrc = readFileSync(join(root, 'src/NodeDetailScreen.tsx'), 'utf8');
+  const daemonPaneSrc = readFileSync(join(root, 'src/DaemonProvidersPane.tsx'), 'utf8');
 
+  ck(
+    'HubProviderManagementScreen, OpenCodeV2ProviderPanel & DaemonProvidersPane use network-scoped fetchScopedStatus',
+    hubSrc.includes('fetchScopedStatus') && !hubSrc.includes('fetchStatus(')
+      && panelSrc.includes('fetchScopedStatus') && !panelSrc.includes('fetchStatus(')
+      && daemonPaneSrc.includes('fetchScopedStatus') && !daemonPaneSrc.includes('fetchStatus('),
+  );
   ck(
     'HubProviderManagementScreen enriches V2 node versions, renders version gate banner and disables Apply',
     hubSrc.includes('checkOpenCodeV2NodeVersion')
