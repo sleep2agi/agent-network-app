@@ -31,8 +31,8 @@ const ck = (name: string, ok: boolean, detail = '') => {
   console.log(`PASS: ${name}`);
 };
 
-// ── 1. All 14 probe.reason values map to actionable human-readable zh/en guidance ──
-ck('exactly 14 documented probe.reason codes exist', HUB_PROVIDER_PROBE_REASONS.length === 14);
+// ── 1. All 15 probe.reason values map to actionable human-readable zh/en guidance ──
+ck('exactly 15 documented probe.reason codes exist (incl. host_not_allowlisted)', HUB_PROVIDER_PROBE_REASONS.length === 15 && HUB_PROVIDER_PROBE_REASONS.includes('host_not_allowlisted'));
 
 for (const reason of HUB_PROVIDER_PROBE_REASONS) {
   const key = probeReasonI18nKey(reason);
@@ -70,12 +70,16 @@ for (const reason of HUB_PROVIDER_PROBE_REASONS) {
   const authDiag = formatProbeDiagnostic({ reachable: false, endpoint: '/models', http_status: 401, reason: 'auth_fail' }, t);
   const notFoundDiag = formatProbeDiagnostic({ reachable: false, endpoint: '/models', http_status: 404, reason: 'endpoint_not_found' }, t);
   const ssrfDiag = formatProbeDiagnostic({ reachable: false, endpoint: '/models', http_status: null, reason: 'ssrf_blocked' }, t);
+  const allowlistDiag = formatProbeDiagnostic({ reachable: false, endpoint: '/models', http_status: null, reason: 'host_not_allowlisted' }, t);
   ck(
-    'auth_fail / endpoint_not_found / ssrf_blocked include concrete remediation hints',
+    'auth_fail / endpoint_not_found / ssrf_blocked / host_not_allowlisted include concrete remediation hints',
     (authDiag.advice.includes('Key') || authDiag.advice.includes('密钥'))
       && notFoundDiag.advice.includes('/v1')
-      && (ssrfDiag.advice.includes('内网') || ssrfDiag.advice.includes('SSRF') || ssrfDiag.advice.includes('安全')),
-    JSON.stringify({ authDiag, notFoundDiag, ssrfDiag }),
+      && (ssrfDiag.advice.includes('内网') || ssrfDiag.advice.includes('SSRF') || ssrfDiag.advice.includes('安全'))
+      && allowlistDiag.tone === 'warn'
+      && allowlistDiag.advice.includes('白名单')
+      && allowlistDiag.advice.includes('目标节点'),
+    JSON.stringify({ authDiag, notFoundDiag, ssrfDiag, allowlistDiag }),
   );
 }
 

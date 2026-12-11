@@ -17,6 +17,7 @@ export const HUB_PROVIDER_PROBE_REASONS = [
   'tls_error',
   'network_error',
   'ssrf_blocked',
+  'host_not_allowlisted',
   'provider_key_missing',
 ] as const;
 
@@ -132,7 +133,7 @@ export function formatProbeDiagnostic(
 ): ProbeDiagnosticDisplay {
   const reason = typeof probe.reason === 'string' ? probe.reason.trim() : '';
   const isOk = probe.reachable === true || reason === 'ok' || reason === 'ok_fallback';
-  const isWarn = !isOk && (reason === 'rate_limit' || reason === 'timeout');
+  const isWarn = !isOk && (reason === 'rate_limit' || reason === 'timeout' || reason === 'host_not_allowlisted');
   const tone: 'ok' | 'warn' | 'failed' = isOk ? 'ok' : isWarn ? 'warn' : 'failed';
   const key = probeReasonI18nKey(reason);
   const translated = translate(key, {
