@@ -1,7 +1,7 @@
 // #6103 (parent #6097) — Pure diagnostics, parsers & drift helpers for Hub Global Provider
 // connectivity test (/test), cross-runtime bindings (/bindings) and batch sync (/sync).
 // Zero React Native imports so all rules are fast and directly unit-testable.
-import { parseHubProvider, type HubProvider, type HubProviderVerification } from './hub-provider-management';
+import { isValidHubProviderModelId, parseHubProvider, type HubProvider, type HubProviderVerification } from './hub-provider-management';
 
 export const HUB_PROVIDER_PROBE_REASONS = [
   'ok',
@@ -16,6 +16,7 @@ export const HUB_PROVIDER_PROBE_REASONS = [
   'timeout',
   'tls_error',
   'network_error',
+  'host_not_allowlisted',
   'ssrf_blocked',
   'provider_key_missing',
 ] as const;
@@ -33,12 +34,13 @@ export interface HubProviderTestResult {
   ok: boolean;
   network_id: string;
   provider_id: string;
-  verification: 'verified' | 'failed';
+  verification: HubProviderVerification;
   verified_at: number;
   verification_message: string;
   verification_latency_ms: number;
   probe: HubProviderTestProbe;
   provider: HubProvider | null;
+  discovered_models?: string[];
 }
 
 export type HubProviderDriftState = 'in_sync' | 'outdated' | 'disabled_upstream';
@@ -132,7 +134,8 @@ export function formatProbeDiagnostic(
 ): ProbeDiagnosticDisplay {
   const reason = typeof probe.reason === 'string' ? probe.reason.trim() : '';
   const isOk = probe.reachable === true || reason === 'ok' || reason === 'ok_fallback';
-  const isWarn = !isOk && (reason === 'rate_limit' || reason === 'timeout');
+  const isNotChecked = !isOk && reason === 'host_not_allowlisted';
+  const isWarn = !isOk && (reason === 'rate_limit' || reason === 'timeout' || reason === 'host_not_allowlisted');
   const tone: 'ok' | 'warn' | 'failed' = isOk ? 'ok' : isWarn ? 'warn' : 'failed';
   const key = probeReasonI18nKey(reason);
   const translated = translate(key, {
@@ -146,7 +149,9 @@ export function formatProbeDiagnostic(
     ? (typeof latencyMs === 'number' && Number.isFinite(latencyMs)
       ? translate('hubProvider.verification.verifiedWithLatency', { ms: Math.round(latencyMs) })
       : translate('hubProvider.verification.verified'))
-    : translate('hubProvider.verification.failed');
+    : isNotChecked
+      ? translate('hubProvider.verification.not_checked')
+      : translate('hubProvider.verification.failed');
   const metaParts: string[] = [];
   if (typeof probe.http_status === 'number' && Number.isFinite(probe.http_status)) {
     metaParts.push(`HTTP ${probe.http_status}`);
@@ -183,6 +188,21 @@ function isObject(v: unknown): v is Record<string, any> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
 }
 
+function sanitizeDiscoveredModels(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed) || !isValidHubProviderModelId(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= 200) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 export function parseHubProviderTestResult(
   value: unknown,
   expectedNetworkId: string,
@@ -192,7 +212,7 @@ export function parseHubProviderTestResult(
     || typeof value.ok !== 'boolean'
     || value.network_id !== expectedNetworkId
     || value.provider_id !== expectedProviderId
-    || (value.verification !== 'verified' && value.verification !== 'failed')
+    || (value.verification !== 'verified' && value.verification !== 'failed' && value.verification !== 'not_checked')
     || typeof value.verified_at !== 'number' || !Number.isFinite(value.verified_at)
     || typeof value.verification_message !== 'string'
     || typeof value.verification_latency_ms !== 'number' || !Number.isFinite(value.verification_latency_ms)
@@ -204,6 +224,8 @@ export function parseHubProviderTestResult(
     return null;
   }
   const provider = value.provider !== undefined && value.provider !== null ? parseHubProvider(value.provider) : null;
+  const discoveredModels = sanitizeDiscoveredModels(value.discovered_models)
+    ?? sanitizeDiscoveredModels(value.probe.discovered_models);
   return {
     ok: value.ok,
     network_id: value.network_id,
@@ -219,7 +241,24 @@ export function parseHubProviderTestResult(
       reason: value.probe.reason,
     },
     provider,
+    ...(discoveredModels ? { discovered_models: discoveredModels } : {}),
   };
+}
+
+/** Map a binding row's runtime + target_kind to a localized human-readable runtime label. */
+export function bindingRuntimeLabel(
+  runtime: string,
+  targetKind: 'daemon' | 'node',
+  translate: (key: string) => string,
+): string {
+  const normalized = typeof runtime === 'string' ? runtime.trim().toLowerCase() : '';
+  if (normalized === 'claude-agent-sdk') return translate('hubProvider.runtime.claudeAgentSdk');
+  if (normalized === 'opencode-v2') return translate('hubProvider.runtime.opencodeV2');
+  if (normalized === 'codex-tui' || normalized === 'codex') {
+    return translate(targetKind === 'daemon' ? 'hubProvider.targetKind.daemon' : 'hubProvider.runtime.codex');
+  }
+  if (normalized) return runtime.trim();
+  return translate(targetKind === 'daemon' ? 'hubProvider.targetKind.daemon' : 'hubProvider.targetKind.node');
 }
 
 export function summarizeProviderBindings(bindings: readonly Pick<HubProviderBindingRow, 'drift'>[]): HubProviderBindingsSummary {
@@ -266,18 +305,19 @@ export function parseHubProviderBindings(
       || typeof raw.target_id !== 'string' || !raw.target_id
       || (raw.target_kind !== 'daemon' && raw.target_kind !== 'node')
       || typeof raw.runtime !== 'string'
-      || typeof raw.alias !== 'string'
+      || (raw.alias !== null && raw.alias !== undefined && typeof raw.alias !== 'string')
       || typeof raw.online !== 'boolean'
       || !Number.isSafeInteger(raw.provider_revision)
       || (raw.applied_revision !== null && raw.applied_revision !== undefined && !Number.isSafeInteger(raw.applied_revision))
       || (raw.drift !== 'in_sync' && raw.drift !== 'outdated' && raw.drift !== 'disabled_upstream')) {
       return null;
     }
+    const cleanAlias = typeof raw.alias === 'string' ? raw.alias.trim() : '';
     bindings.push({
       target_id: raw.target_id,
       target_kind: raw.target_kind,
       runtime: raw.runtime,
-      alias: raw.alias || raw.target_id,
+      alias: cleanAlias || raw.target_id,
       online: raw.online,
       provider_revision: raw.provider_revision,
       applied_revision: typeof raw.applied_revision === 'number' ? raw.applied_revision : null,
