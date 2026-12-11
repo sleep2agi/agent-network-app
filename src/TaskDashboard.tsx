@@ -27,7 +27,7 @@ import { usePoll } from './usePoll';
 import { Segmented, a11yState, cardBg, softShadow, type TaskStyles } from './TaskBoardParts';
 import { shortIdLabel } from './task-short-id';
 import {
-  DASH_DAYS, DASH_PERIODS, DASH_RECENT, agentShare, busiestDay, deltaPct, fromHubStats, fromItems, heatCells, localTimeZone, newlyCompleted,
+  DASH_DAYS, DASH_PERIODS, DASH_RECENT, agentShare, busiestDay, deltaPct, fromHubStats, fromItems, heatCells, heroSparkWidth, localTimeZone, newlyCompleted,
   parseHubStats, periodStart, relativeTime, streaks, ymd, type DashCompletion, type DashData, type DashPeriod,
 } from './task-dashboard-model';
 import { SHARE_W, renderShareCardPng, shareCardLayout, shareFileName, specOf, type ShareOptions, type ShareSize, type ShareTheme } from './task-share-card';
@@ -193,6 +193,7 @@ function Delta({ cur, prev, label, c }: { cur: number; prev: number; label: stri
 /** 数字 + 「↑33% 较上周同期」至少要这么宽,剩下的才给趋势柱(#5423)。 */
 const HERO_MAIN_MIN = 150;
 const HERO_SPARK_MAX = 110;
+const PHONE_HERO_SPARK_MAX = 120;
 /** 柱图窄于这个就不画:十几根柱子挤成一条线没有意义。 */
 const HERO_SPARK_MIN = 56;
 
@@ -200,7 +201,7 @@ function Hero({ label, value, suffix, dot, foot, c, featured, testID, spark }: {
   const shown = useCountUp(value);
   // 趋势柱只是陪衬:数字和对比文案先占地方(至少 HERO_MAIN_MIN),剩下的才给柱图,太窄就不画。
   const [bodyW, setBodyW] = useState(0);
-  const sparkW = spark && bodyW ? Math.min(HERO_SPARK_MAX, bodyW - HERO_MAIN_MIN - spacing.md) : 0;
+  const sparkW = spark ? heroSparkWidth(bodyW, { mainMin: HERO_MAIN_MIN, sparkMin: HERO_SPARK_MIN, sparkMax: HERO_SPARK_MAX, gap: spacing.md }) : 0;
   return (
     <View style={[c.card, c.hero, featured && c.heroFeatured]} testID={testID}>
       <View style={c.heroLabelRow}><View style={[c.dot, { backgroundColor: dot }]} /><Text style={c.heroLabel} numberOfLines={1}>{label}</Text></View>
@@ -211,7 +212,7 @@ function Hero({ label, value, suffix, dot, foot, c, featured, testID, spark }: {
           <Text style={c.heroValue} testID={`${testID}-value`} numberOfLines={1}>{shown}{suffix ? <Text style={c.heroSuffix}>{suffix}</Text> : null}</Text>
           {foot}
         </View>
-        {spark && sparkW >= HERO_SPARK_MIN ? <View style={c.heroSpark} testID={`${testID}-spark`}><MiniBars values={spark} color={dot} height={36} width={sparkW} /></View> : null}
+        {spark && sparkW > 0 ? <View style={c.heroSpark} testID={`${testID}-spark`}><MiniBars values={spark} color={dot} height={36} width={sparkW} /></View> : null}
       </View>
     </View>
   );
@@ -469,8 +470,15 @@ function DashDesktop(props: ViewProps & { periodSeg: React.ReactNode }) {
 function DashPhone(props: ViewProps & { periodSeg: React.ReactNode }) {
   const { data, c, period } = props;
   const [expanded, setExpanded] = useState(false);
+  const [heroBodyW, setHeroBodyW] = useState(0);
   const today = useCountUp(data.todayDone);
   const d = deltaPct(data.todayDone, data.yesterdayDone);
+  const phoneSparkW = heroSparkWidth(heroBodyW, {
+    mainMin: HERO_MAIN_MIN,
+    sparkMin: HERO_SPARK_MIN,
+    sparkMax: PHONE_HERO_SPARK_MAX,
+    gap: spacing.md,
+  });
   return (
     <View style={{ flex: 1 }}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={c.phoneBody} testID="dash-phone">
@@ -478,12 +486,21 @@ function DashPhone(props: ViewProps & { periodSeg: React.ReactNode }) {
         <DashboardProject {...props} />
         <View style={c.phoneHero} testID="dash-hero-today">
           <Text style={c.phoneHeroLabel}>{tr('dash.todayDone')}</Text>
-          <Text style={c.phoneHeroValue} testID="dash-hero-today-value">{today}</Text>
-          <View style={c.footRow}>
-            {d !== null ? <View style={c.phoneHeroDelta}><Text style={c.phoneHeroDeltaText}>{`${d >= 0 ? '↑' : '↓'} ${Math.abs(d)}%`}</Text></View> : null}
-            <Text style={c.phoneHeroSub} numberOfLines={1}>{d === null ? tr('dash.yesterdayN', { n: data.yesterdayDone }) : tr('dash.vsYesterday')}</Text>
+          {/* #5423: 手机大卡同步改为左右双列 flex + 宽度让位，避免窄屏/英文/大字号下绝对定位柱图压住同比文案 */}
+          <View style={c.phoneHeroBody} onLayout={e => setHeroBodyW(e.nativeEvent.layout.width)}>
+            <View style={c.phoneHeroMain}>
+              <Text style={c.phoneHeroValue} testID="dash-hero-today-value" numberOfLines={1}>{today}</Text>
+              <View style={c.footRow}>
+                {d !== null ? <View style={c.phoneHeroDelta}><Text style={c.phoneHeroDeltaText}>{`${d >= 0 ? '↑' : '↓'} ${Math.abs(d)}%`}</Text></View> : null}
+                <Text style={c.phoneHeroSub} numberOfLines={1}>{d === null ? tr('dash.yesterdayN', { n: data.yesterdayDone }) : tr('dash.vsYesterday')}</Text>
+              </View>
+            </View>
+            {phoneSparkW > 0 ? (
+              <View style={c.phoneHeroSpark} testID="dash-hero-today-spark">
+                <MiniBars values={data.daily.slice(-14).map(x => x.n)} color="#7ff5e0" height={44} width={phoneSparkW} />
+              </View>
+            ) : null}
           </View>
-          <View style={c.phoneHeroSpark}><MiniBars values={data.daily.slice(-14).map(x => x.n)} color="#7ff5e0" height={44} width={120} /></View>
         </View>
         <View style={c.card} testID="dash-recent-card">
           <CardHead c={c} title={tr('dash.recent')} sub={tr(PERIOD_KEY[period])} />
@@ -775,7 +792,9 @@ const makeDashStyles = () => {
     phoneHeroSub: { color: 'rgba(255,255,255,0.85)', fontSize: typeScale.small, flexShrink: 1 },
     phoneHeroDelta: { backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: radius.pill, paddingHorizontal: 8, paddingVertical: 1 },
     phoneHeroDeltaText: { color: '#ffffff', fontSize: typeScale.small, fontWeight: weight.strong },
-    phoneHeroSpark: { position: 'absolute', right: 14, bottom: 16 },
+    phoneHeroBody: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing.md },
+    phoneHeroMain: { flex: 1, minWidth: 0 },
+    phoneHeroSpark: { flexShrink: 0, marginBottom: 2 },
     phoneKpis: { flexDirection: 'row', gap: spacing.sm },
     phoneKpi: { flex: 1, padding: spacing.md },
     phoneKpiValue: { color: colors.text, fontSize: 22, fontWeight: weight.strong, marginTop: 2, fontVariant: ['tabular-nums'] },

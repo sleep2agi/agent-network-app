@@ -3,7 +3,7 @@
 process.env.TZ = 'Asia/Shanghai';
 import { readFileSync } from 'node:fs';
 import {
-  agentShare, busiestDay, completionOf, dayList, deltaPct, fromHubStats, fromItems, heatCells, newlyCompleted, parseHubStats, periodStart, relativeTime, streaks, ymd,
+  agentShare, busiestDay, completionOf, dayList, deltaPct, fromHubStats, fromItems, heatCells, heroSparkWidth, newlyCompleted, parseHubStats, periodStart, relativeTime, streaks, ymd,
 } from './task-dashboard-model';
 import { fitText, SHARE_H, SHARE_W, shareFileName } from './task-share-card';
 import { listAllRequirementsForDashboard, requirementFromHub } from './requirements-hub';
@@ -159,6 +159,24 @@ ck('TaskSection 有 dashboard', /TaskSection = [^;]*'dashboard'/.test(src('./tas
 ck('仪表盘不显示筛选 / 新建 / 搜索', /section === 'dispatch' \|\| section === 'dashboard' \? null/.test(board) && /canSearch = section !== 'dispatch' && section !== 'dashboard'/.test(board));
 ck('点最近完成里不在看板上的卡:按 id 读来开详情', /getRequirementOnHub\(cfg, id\)/.test(board));
 ck('Hub 有 stats 才问 /stats', /statsCapable=\{statsCapable\}/.test(board) && /includes\('stats'\)/.test(board));
+
+console.log('\nKPI 趋势柱零重叠(#5423)');
+const deskSpec = { mainMin: 150, sparkMin: 56, sparkMax: 110, gap: 12 };
+const phoneSpec = { mainMin: 150, sparkMin: 56, sparkMax: 120, gap: 12 };
+ck('桌面宽卡(300px):柱图给满上限 110px 且左侧仍留 >=150px', heroSparkWidth(300, deskSpec) === 110);
+ck('折叠屏 4 列窄卡(210px):剩余 48px < 56px 自动隐藏柱图，绝不压字', heroSparkWidth(210, deskSpec) === 0);
+ck('标准手机卡(322px):柱图 120px 且与数字/同比文案零重叠', heroSparkWidth(322, phoneSpec) === 120);
+ck('窄手机卡(252px):柱图收缩至 90px，左侧数字/同比文案保有 >=150px', heroSparkWidth(252, phoneSpec) === 90);
+ck('极窄手机/大字态(200px):剩余 38px < 56px 自动隐藏柱图，零重叠', heroSparkWidth(200, phoneSpec) === 0);
+ck('未布局完成(0px):返回 0 不闪现压字', heroSparkWidth(0, phoneSpec) === 0);
+
+const dashSrc = src('./TaskDashboard.tsx');
+ck('TaskDashboard 桌面 Hero 使用 heroSparkWidth 且无绝对定位压字',
+  dashSrc.includes('heroSparkWidth(') && !/heroSpark:\s*\{[^}]*position:\s*['"]absolute['"]/.test(dashSrc));
+ck('TaskDashboard 手机端 phoneHeroSpark 不使用 position: absolute 压字',
+  !/phoneHeroSpark:\s*\{[^}]*position:\s*['"]absolute['"]/.test(dashSrc));
+ck('TaskDashboard 手机端 phoneHero 通过 flex 双列(phoneHeroBody/phoneHeroMain)与 heroSparkWidth 隔离趋势柱',
+  dashSrc.includes('c.phoneHeroBody') && dashSrc.includes('c.phoneHeroMain') && dashSrc.includes('dash-hero-today-spark'));
 
 console.log(`\n${p}/${tt} passed`);
 if (p !== tt) process.exit(1);
