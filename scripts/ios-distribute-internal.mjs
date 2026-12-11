@@ -131,7 +131,17 @@ export async function distributeInternalBuild({
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const result = await distributeInternalBuild({ request: createAscRequest(), buildNumber: process.argv[2] ?? '' });
+    // Optional third argument: how long to wait for Apple to expose the build, in minutes.
+    // The workflow retries this step a few times with a shorter budget each, so Apple's
+    // processing lag (2026-12-11: three releases timed out at 15 minutes) is absorbed
+    // instead of turning a perfectly valid .ipa into a red run.
+    const waitMinutes = process.argv[3] === undefined ? 15 : Number(process.argv[3]);
+    if (!Number.isFinite(waitMinutes) || waitMinutes <= 0) throw new Error('wait minutes must be a positive number');
+    const result = await distributeInternalBuild({
+      request: createAscRequest(),
+      buildNumber: process.argv[2] ?? '',
+      waitMs: waitMinutes * 60_000,
+    });
     console.log(JSON.stringify(result));
   } catch (error) {
     console.error(error.message);

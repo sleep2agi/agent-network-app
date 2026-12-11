@@ -419,13 +419,35 @@ jobs:
           sparse-checkout: scripts/ios-distribute-internal.mjs
           sparse-checkout-cone-mode: false
 
+      # Apple sometimes takes longer than the old single 15-minute wait to expose a freshly
+      # uploaded build (2026-12-11: 0.2.685/686/687 — builds 562/563/564 — each timed out here
+      # while the .ipa was already VALID and grant-builds attached it minutes later).
+      # Three shorter attempts beat one long one: the build usually shows up while we are
+      # between attempts, and a real failure still ends red (we never report a build as
+      # distributed unless it is confirmed in the group).
       - name: Distribute uploaded build to all internal TestFlight groups
         if: ${{ inputs.upload_testflight }}
-        timeout-minutes: 16
+        timeout-minutes: 26
         env:
           ASC_KEY_ID: ${{ secrets.APPLE_API_KEY }}
           ASC_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER }}
-        run: node ios-distribution-tools/scripts/ios-distribute-internal.mjs "$IOS_BUILD_NUMBER"
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3; do
+            echo "::group::distribution attempt $attempt/3 (wait budget 6m)"
+            if node ios-distribution-tools/scripts/ios-distribute-internal.mjs "$IOS_BUILD_NUMBER" 6; then
+              echo "::endgroup::"
+              echo "distributed on attempt $attempt"
+              exit 0
+            fi
+            echo "::endgroup::"
+            if [ "$attempt" -lt 3 ]; then
+              echo "::warning::distribution attempt $attempt did not confirm the build; Apple processing may still be catching up — retrying in 60s"
+              sleep 60
+            fi
+          done
+          echo "::error::TestFlight distribution did not confirm build $IOS_BUILD_NUMBER after 3 attempts (~20m). The .ipa is uploaded and likely VALID; attach it with the ios-testflight-internal-tester workflow (mode=grant-builds) or re-run this job."
+          exit 1
 
       - name: Remove local signing material; revoke remote assets only after an unsuccessful upload
         if: ${{ always() }}
