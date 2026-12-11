@@ -218,7 +218,7 @@ import { openGallery, viewerImageFor, type ViewerImage, type ViewerState } from 
 import { conversationGallery, imagePreviewSurface, imageWindowPayload } from './image-window-model';
 import { closeImageWindowFor, openImageWindow } from './image-window';
 import { selectedTextWithin } from './message-plain-text';
-import { cleanAttachmentDebugText, hideGridImageLines, parseAttachmentRefs, parseMetaAttachmentRefs, parseMetaReplyAttachmentRefs, stripAttachmentPlaceholder } from './attachment-display';
+import { cleanAttachmentDebugText, hideGridImageLines, parseAttachmentRefs, parseMetaAttachmentRefs, parseMetaReplyAttachmentRefs, stripAttachmentPlaceholder, stripRenderedAttachmentBoilerplate } from './attachment-display';
 import {
   applyAttachmentMetadata,
   attachmentMetadataScope,
@@ -4373,10 +4373,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             const replyOutgoing = outgoing && !item._proactive;
             // 微信式引用条:开头的「@作者: 文本」不进气泡,渲染成气泡下方的灰条
             const sentQuoted = parseQuoted(item.content);
-            const sentGridNames = enrichAttachments(sentAttachmentViews(item, cfg.serverUrl)).filter(gridRenderable).map(a => a.name);
+            const sentEnriched = enrichAttachments(sentAttachmentViews(item, cfg.serverUrl));
+            const sentGridNames = sentEnriched.filter(gridRenderable).map(a => a.name);
+            const sentRenderedNames = sentEnriched.map(a => a.name);
             const replyQuoted = parseQuoted(item.result ?? item.reply ?? '');
             // #296 —— 主动消息的附件画在回复侧;先算出来,正文占位才有东西可压。
             const replyViews = replyAttachmentViews(item, cfg.serverUrl);
+            const replyRenderedNames = enrichAttachments(replyViews).map(a => a.name);
             // admin 2026-11-24 —— AI 调 request_secret 回的那条：画成密钥卡，代替兜底文字。
             const secretCard = chatSecretRequestFromMeta((item as any).meta_json);
             // 2026-09-17 Vincent:「Agent 节点回复人类也要这个引用啊」—— 回复没自带引用行时,
@@ -4427,14 +4430,14 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                     >
                       {/* admin 2026-11-17「UI/UX 更好一点」：本 agent 发给别的节点的长消息也用实底蓝，整屏一片蓝，
                           而且看着像是你自己说的。实底蓝只留给你本人发的；agent 发出的用浅色底 + 正常字色，位置仍在发送侧。 */}
-                      {(() => { const agentSent = agentSentRow(sender.isCurrentUser, outgoing); const sentBody = hideGridImageLines(cleanAttachmentDebugText(sentQuoted.body || (sentQuoted.quote ? '' : '—')), sentGridNames) || (sentQuoted.quote ? '' : '—'); return (
+                      {(() => { const agentSent = agentSentRow(sender.isCurrentUser, outgoing); const sentBody = stripRenderedAttachmentBoilerplate(hideGridImageLines(cleanAttachmentDebugText(sentQuoted.body || (sentQuoted.quote ? '' : '—')), sentGridNames), sentRenderedNames) || (sentQuoted.quote || sentRenderedNames.length > 0 ? '' : '—'); return (
                       <View style={[styles.bubble, agentSent && styles.agentSentBubble]} ref={bubbleRef(`${msgKey(item)}:sent`)}>
                         <MineBubble value={!agentSent}>
                         {pointer && hoverKey === `${msgKey(item)}:sent` && item.content ? (
                           <MessageHoverActions side="sent" styles={styles} onCopy={() => void copyMessage(item.content ?? '')} onMore={at => openMenuAt(at, { item, text: item.content ?? '', author: sender.alias, kind: 'sent' })} />
                         ) : null}
-                        {agentSent ? <MarkdownMessage foldLong>{sentBody}</MarkdownMessage> : <MarkdownMessage tone="mine">{sentBody}</MarkdownMessage>}
-                        {renderAttachments(sentAttachmentViews(item, cfg.serverUrl), item, !agentSent)}
+                        {sentBody ? (agentSent ? <MarkdownMessage foldLong>{sentBody}</MarkdownMessage> : <MarkdownMessage tone="mine">{sentBody}</MarkdownMessage>) : null}
+                        {(() => { const att = renderAttachments(sentAttachmentViews(item, cfg.serverUrl), item, !agentSent); return !sentBody && sentRenderedNames.length > 0 ? <View style={styles.attachOnlyTop}>{att}</View> : att; })()}
                         </MineBubble>
                       </View>
                       ); })()}
@@ -4464,13 +4467,15 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                       delayLongPress={300}
                       style={styles.replyPressable}
                     >
+                      {(() => { const foreignBody = stripRenderedAttachmentBoilerplate(hideGridImageLines(cleanAttachmentDebugText(sentQuoted.body || (sentQuoted.quote ? '' : '—')), sentGridNames), sentRenderedNames) || (sentQuoted.quote || sentRenderedNames.length > 0 ? '' : '—'); return (
                       <View style={[styles.bubble, styles.replyBubble, desktop && styles.replyBubbleDesktop]} ref={bubbleRef(`${msgKey(item)}:sent`)}>
                         {pointer && hoverKey === `${msgKey(item)}:sent` && item.content ? (
                           <MessageHoverActions side="reply" styles={styles} onCopy={() => void copyMessage(item.content ?? '')} onMore={at => openMenuAt(at, { item, text: item.content ?? '', author: sender.alias })} />
                         ) : null}
-                        <MarkdownMessage foldLong>{hideGridImageLines(cleanAttachmentDebugText(sentQuoted.body || (sentQuoted.quote ? '' : '—')), sentGridNames) || (sentQuoted.quote ? '' : '—')}</MarkdownMessage>
-                        {renderAttachments(sentAttachmentViews(item, cfg.serverUrl), item)}
+                        {foreignBody ? <MarkdownMessage foldLong>{foreignBody}</MarkdownMessage> : null}
+                        {(() => { const att = renderAttachments(sentAttachmentViews(item, cfg.serverUrl), item); return !foreignBody && sentRenderedNames.length > 0 ? <View style={styles.attachOnlyTop}>{att}</View> : att; })()}
                       </View>
+                      ); })()}
                       {sentQuoted.quote ? (
                         <View style={[styles.quoteChip, styles.quoteChipReply]} accessibilityLabel={t('chat.quote')}>
                           <Text style={styles.quoteChipText} numberOfLines={1}>{quoteLabel(sentQuoted.quote)}</Text>
@@ -4508,13 +4513,21 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                           {pointer && hoverKey === `${msgKey(item)}:reply` ? (
                             <MessageHoverActions side="reply" styles={styles} onCopy={() => void copyMessage(item.result ?? item.reply ?? '')} onMore={at => openMenuAt(at, { item, text: item.result ?? item.reply ?? '', author: alias })} />
                           ) : null}
-                          {secretCard ? (
-                            <ChatSecretCard cfg={cfg} alias={alias} request={secretCard} alreadySaved={secretSavedAfter(secretConfirmRows, secretCard.key, item.completed_at ?? item.created_at)} onSaved={sendPlainText} />
-                          ) : (
-                          <MarkdownMessage foldLong contentWidth={Math.max(1, replyCap.maxWidth - 2 * spacing.lg - (item.late ? spacing.sm + 3 : 0))}
-                            mouse={pointer || (Platform.OS === 'web' && globalThis.matchMedia?.('(pointer: fine)').matches)}>{stripAttachmentPlaceholder(cleanAttachmentDebugText(replyQuoted.body), replyViews.length > 0)}</MarkdownMessage>
-                          )}
-                          {renderAttachments(replyViews)}
+                          {(() => {
+                            const replyBody = stripRenderedAttachmentBoilerplate(stripAttachmentPlaceholder(cleanAttachmentDebugText(replyQuoted.body), replyViews.length > 0), replyRenderedNames);
+                            const att = renderAttachments(replyViews);
+                            return (
+                              <>
+                                {secretCard ? (
+                                  <ChatSecretCard cfg={cfg} alias={alias} request={secretCard} alreadySaved={secretSavedAfter(secretConfirmRows, secretCard.key, item.completed_at ?? item.created_at)} onSaved={sendPlainText} />
+                                ) : replyBody ? (
+                                  <MarkdownMessage foldLong contentWidth={Math.max(1, replyCap.maxWidth - 2 * spacing.lg - (item.late ? spacing.sm + 3 : 0))}
+                                    mouse={pointer || (Platform.OS === 'web' && globalThis.matchMedia?.('(pointer: fine)').matches)}>{replyBody}</MarkdownMessage>
+                                ) : null}
+                                {!secretCard && !replyBody && replyRenderedNames.length > 0 ? <View style={styles.attachOnlyTop}>{att}</View> : att}
+                              </>
+                            );
+                          })()}
                           {item._taskNotice && onOpenTask ? (
                             <Pressable
                               accessibilityRole="link"
@@ -5535,6 +5548,7 @@ const makeStyles = (B = bubbleLayout()) =>
   },
   typingText: { color: colors.textMuted, fontSize: 12 },
   attachmentLine: { color: colors.accent, fontSize: 12, marginTop: spacing.xs },
+  attachOnlyTop: { marginTop: -spacing.sm },
   attachmentImage: { alignItems: 'flex-start' },
   thumb: {
     width: 180,
