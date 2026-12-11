@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { EMPTY_HUB_PROVIDER, hubProviderInput, isValidHubProviderModelId, parseHubProvider, parseHubProviderCatalog, sanitizeHubProviderKey } from './hub-provider-management';
+import {
+  EMPTY_HUB_PROVIDER,
+  hubProviderInput,
+  isValidHubProviderModelId,
+  parseHubProvider,
+  parseHubProviderCatalog,
+  parseHubProviderModelsInput,
+  sanitizeHubProviderKey,
+  toggleHubProviderModel,
+} from './hub-provider-management';
 import {
   HUB_PROVIDER_PRESETS,
   applyHubProviderPreset,
@@ -37,6 +46,14 @@ test('catalog pins network, metadata, revision and adapter capabilities', () => 
   assert(verifiedRow && verifiedRow.verification === 'verified' && verifiedRow.verification_latency_ms === 240 && verifiedRow.verified_at === 1700000001000);
   const failedRow = parseHubProvider({ ...row(), verification: 'failed', verification_message: 'Authentication failed' });
   assert(failedRow && failedRow.verification === 'failed' && failedRow.verification_message === 'Authentication failed');
+  const notCheckedRow = parseHubProvider({
+    ...row(),
+    verification: 'not_checked',
+    verified_at: 1700000002000,
+    verification_message: 'Custom host is not in the Hub probe allowlist; save succeeds, verify on target node instead',
+    verification_latency_ms: 3,
+  });
+  assert(notCheckedRow && notCheckedRow.verification === 'not_checked' && notCheckedRow.verification_message?.includes('allowlist'));
   assert(parseHubProvider({ ...row(), protocol: 'anthropic-messages', compatible_runtimes: [] }));
 });
 test('key input paste safety trims edge spaces, newlines and invisible chars while rejecting embedded whitespace', () => {
@@ -169,4 +186,19 @@ test('9 provider presets prefill valid editable forms and preserve credentials /
   assert.equal(editedCustom.revision, 3);
   assert.equal(editedCustom.baseUrl, 'https://old.example/v1');
 });
-console.log(`${passed}/7 core tests passed`);
+test('discovered model toggle helper adds/removes slash models cleanly while ignoring invalid IDs', () => {
+  assert.deepEqual(parseHubProviderModelsInput('anthropic/claude-sonnet-4-5，deepseek/deepseek-chat\nanthropic/claude-sonnet-4-5'), [
+    'anthropic/claude-sonnet-4-5',
+    'deepseek/deepseek-chat',
+  ]);
+  const added = toggleHubProviderModel('', 'anthropic/claude-sonnet-4-5');
+  assert.equal(added, 'anthropic/claude-sonnet-4-5');
+  const addedSecond = toggleHubProviderModel(added, 'deepseek/deepseek-chat');
+  assert.equal(addedSecond, 'anthropic/claude-sonnet-4-5, deepseek/deepseek-chat');
+  const removedFirst = toggleHubProviderModel(addedSecond, 'anthropic/claude-sonnet-4-5');
+  assert.equal(removedFirst, 'deepseek/deepseek-chat');
+  assert.equal(toggleHubProviderModel(removedFirst, '../escape'), removedFirst);
+  assert.equal(toggleHubProviderModel(removedFirst, 'bad//model'), removedFirst);
+  assert.equal(toggleHubProviderModel(removedFirst, 'has space'), removedFirst);
+});
+console.log(`${passed}/8 core tests passed`);

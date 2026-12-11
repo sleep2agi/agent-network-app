@@ -13,6 +13,7 @@ import {
   type HubProviderBindingsOutcome,
 } from './hub-provider-management-api';
 import {
+  bindingRuntimeLabel,
   formatProbeDiagnostic,
   outdatedBindingTargetIds,
   verificationBadgeInfo,
@@ -34,7 +35,15 @@ import {
 } from './hub-provider-presets';
 import { confusableSecretGroups, isInConfusableGroup } from './secret-name-hints';
 import { readHubTokenNames } from './hub-token-management-api';
-import { EMPTY_HUB_PROVIDER, hubProviderInput, sanitizeHubProviderKey, type HubProvider, type HubProviderForm } from './hub-provider-management';
+import {
+  EMPTY_HUB_PROVIDER,
+  hubProviderInput,
+  parseHubProviderModelsInput,
+  sanitizeHubProviderKey,
+  toggleHubProviderModel,
+  type HubProvider,
+  type HubProviderForm,
+} from './hub-provider-management';
 import { providerWriteTransportAllowed, providerHttpWarning } from './daemon-provider-management-api';
 import { buttonStyle, buttonTextStyle } from './elevation';
 import { useTranslation } from './i18n-react';
@@ -71,6 +80,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const [busy, setBusy] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testOutcomes, setTestOutcomes] = useState<Record<string, HubProviderTestOutcome>>({});
+  const [discoveredModelsById, setDiscoveredModelsById] = useState<Record<string, string[]>>({});
   const [bindingsLoading, setBindingsLoading] = useState(false);
   const [bindingsOutcome, setBindingsOutcome] = useState<HubProviderBindingsOutcome | null>(null);
   const [syncSelection, setSyncSelection] = useState<string[]>([]);
@@ -94,7 +104,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     reading.current?.abort();
     const ctrl = new AbortController(); reading.current = ctrl;
     setLoading(true); setRows(null); setDaemons(null); setV2Nodes(null); choose(null); setTargets([]); setConfirm(false); setReceipts({}); setV2Receipts({});
-    setTestOutcomes({}); setBindingsOutcome(null); setSyncSelection([]); setSyncSummaryNote(null); setSyncReceipts({});
+    setTestOutcomes({}); setDiscoveredModelsById({}); setBindingsOutcome(null); setSyncSelection([]); setSyncSummaryNote(null); setSyncReceipts({});
     const [catalog, hosts, names, nodeList, statusRes] = await Promise.all([
       readHubProviderCatalogInfo(cfg, ctrl.signal),
       fetchHostSupervisors(cfg),
@@ -143,10 +153,30 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   // 只差大小写/下划线的密钥名（TM_PAT 与 TMPAT）在这里是「选错就换了一把钥匙」：标出来。
   const confusableGroups = useMemo(() => confusableSecretGroups(secretNames ?? []), [secretNames]);
   const activePreset = selectedPreset ?? detectHubProviderPresetId(form);
+  const formModelsList = useMemo(() => parseHubProviderModelsInput(form.models), [form.models]);
+  const formDiscoveredModels = form.id ? (discoveredModelsById[form.id] ?? []) : [];
   const field = (name: keyof HubProviderForm, value: string) => {
     setSelectedPreset(null);
     const nextValue = name === 'key' ? sanitizeHubProviderKey(value) : value;
     setForm(f => ({ ...f, [name]: nextValue }));
+  };
+  const toggleFormDiscoveredModel = (modelId: string) => {
+    setSelectedPreset(null);
+    setForm(f => ({ ...f, models: toggleHubProviderModel(f.models, modelId) }));
+  };
+  const toggleCardDiscoveredModel = (targetProvider: HubProvider, modelId: string) => {
+    setSelectedPreset(null);
+    if (form.id === targetProvider.id && form.revision === targetProvider.revision) {
+      setForm(f => ({ ...f, models: toggleHubProviderModel(f.models, modelId) }));
+      return;
+    }
+    setCredentialMode(targetProvider.secret_key_ref ? 'reference' : 'key');
+    setForm({
+      ...targetProvider,
+      models: toggleHubProviderModel(targetProvider.models.join(', '), modelId),
+      key: '',
+      ...(targetProvider.secret_key_ref ? { secretKeyRef: targetProvider.secret_key_ref } : {}),
+    });
   };
   const choosePreset = (presetId: HubProviderPresetId, localizedLabel?: string) => {
     setSelectedPreset(presetId);
@@ -163,6 +193,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       if (!live.current || ctrl.signal.aborted) return;
       setTestOutcomes(old => ({ ...old, [targetProvider.id]: outcome }));
       if (outcome.kind === 'ok') {
+        if (outcome.result.discovered_models && outcome.result.discovered_models.length > 0) {
+          setDiscoveredModelsById(old => ({ ...old, [targetProvider.id]: outcome.result.discovered_models! }));
+        }
         setRows(old => (old ?? []).map(item => {
           if (item.id !== targetProvider.id) return item;
           if (outcome.result.provider) return outcome.result.provider;
@@ -364,6 +397,42 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                       {liveDiag.meta ? <Text style={{ color: colors.textMuted, fontSize: 11 }}>{liveDiag.meta}</Text> : null}
                     </View>
                     <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>{liveDiag.advice}</Text>
+                    {liveTest?.kind === 'ok' && liveTest.result.discovered_models && liveTest.result.discovered_models.length > 0 ? (
+                      <View testID={`hub-provider-card-discovered-${p.id}`} style={{ gap: spacing.xs, marginTop: 4 }}>
+                        <Text style={{ color: colors.textMuted, fontSize: 11 }}>
+                          {t('hubProvider.discoveredModelsCardHint', { count: liveTest.result.discovered_models.length })}
+                        </Text>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
+                          {liveTest.result.discovered_models.slice(0, 24).map(modelId => {
+                            const activeModels = form.id === p.id ? formModelsList : p.models;
+                            const included = activeModels.includes(modelId);
+                            return (
+                              <Pressable
+                                key={modelId}
+                                testID={`hub-provider-card-discovered-model-${p.id}-${modelId}`}
+                                accessibilityRole="checkbox"
+                                accessibilityState={{ checked: included, disabled: busy }}
+                                disabled={busy}
+                                onPress={() => toggleCardDiscoveredModel(p, modelId)}
+                                style={({ pressed }) => ({
+                                  paddingHorizontal: spacing.sm,
+                                  paddingVertical: 4,
+                                  borderRadius: radius.pill,
+                                  backgroundColor: included ? colors.tonalBg : colors.inputBg,
+                                  borderWidth: 1,
+                                  borderColor: included ? colors.accent : colors.border,
+                                  opacity: busy ? 0.5 : pressed ? 0.78 : 1,
+                                })}
+                              >
+                                <Text style={{ color: included ? colors.accent : colors.textSecondary, fontSize: 11, fontWeight: included ? '600' : '500' }}>
+                                  {included ? '✓ ' : '+ '}{modelId}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    ) : null}
                   </View>
                 ) : liveTest ? (
                   <Text
@@ -386,6 +455,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                   </Text>
                 ) : badge.status === 'failed' && badge.message ? (
                   <Text style={{ color: colors.failed, fontSize: 12, lineHeight: 17 }}>{badge.message}</Text>
+                ) : badge.status === 'not_checked' && badge.message ? (
+                  <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>{badge.message}</Text>
                 ) : null}
               </View>
             );
@@ -482,6 +553,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                   {bData.bindings.map(b => {
                     const checked = syncSelection.includes(b.target_id);
                     const driftColor = b.drift === 'in_sync' ? colors.running : b.drift === 'outdated' ? colors.blocked : colors.failed;
+                    const runtimeLabel = bindingRuntimeLabel(b.runtime, b.target_kind, t);
                     const receipt = syncReceipts[b.target_id];
                     return (
                       <View
@@ -501,14 +573,26 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                           onPress={() => setSyncSelection(old => old.includes(b.target_id) ? old.filter(id => id !== b.target_id) : [...old, b.target_id])}
                           style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}
                         >
-                          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                            <Text style={{ color: colors.text, fontWeight: '600' }} numberOfLines={1}>
-                              {checked ? '✓ ' : '○ '}{b.alias}
-                            </Text>
+                          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.xs }}>
+                              <Text style={{ color: colors.text, fontWeight: '600', flexShrink: 1 }} numberOfLines={1}>
+                                {checked ? '✓ ' : '○ '}{b.alias}
+                              </Text>
+                              <View
+                                testID={`hub-provider-binding-runtime-${b.target_id}`}
+                                style={{
+                                  paddingHorizontal: spacing.sm,
+                                  paddingVertical: 2,
+                                  borderRadius: radius.pill,
+                                  backgroundColor: colors.card,
+                                  borderWidth: 1,
+                                  borderColor: colors.border,
+                                }}
+                              >
+                                <Text style={{ color: colors.textSecondary, fontSize: 11, fontWeight: '500' }}>{runtimeLabel}</Text>
+                              </View>
+                            </View>
                             <Text style={{ color: colors.textMuted, fontSize: 12 }} numberOfLines={1}>
-                              {t(b.target_kind === 'daemon' ? 'hubProvider.targetKind.daemon' : 'hubProvider.targetKind.node')}
-                              {b.runtime ? ` · ${b.runtime}` : ''}
-                              {' · '}
                               {t(b.online ? 'hubProvider.targetOnline' : 'hubProvider.targetOffline')}
                               {' · '}
                               {b.applied_revision !== null
@@ -735,6 +819,39 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           <TextInput testID={`hub-provider-field-${name}`} accessibilityLabel={t(`providerManagement.field.${name}`)} value={form[name]} editable={!busy && !(name === 'id' && form.revision > 0)}
             onChangeText={value => field(name, value)} autoCapitalize="none" autoCorrect={false} secureTextEntry={name === 'key'}
             style={{ color: colors.text, backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md }} />
+          {name === 'models' && formDiscoveredModels.length > 0 ? (
+            <View testID="hub-provider-discovered-models" style={{ gap: spacing.xs }}>
+              <Text style={{ color: colors.textMuted, fontSize: 12 }}>{t('hubProvider.discoveredModelsTitle')}</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
+                {formDiscoveredModels.slice(0, 40).map(modelId => {
+                  const included = formModelsList.includes(modelId);
+                  return (
+                    <Pressable
+                      key={modelId}
+                      testID={`hub-provider-discovered-model-${modelId}`}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: included, disabled: busy }}
+                      disabled={busy}
+                      onPress={() => toggleFormDiscoveredModel(modelId)}
+                      style={({ pressed }) => ({
+                        paddingHorizontal: spacing.sm + 2,
+                        paddingVertical: 5,
+                        borderRadius: radius.pill,
+                        backgroundColor: included ? colors.tonalBg : colors.inputBg,
+                        borderWidth: 1,
+                        borderColor: included ? colors.accent : colors.border,
+                        opacity: busy ? 0.5 : pressed ? 0.78 : 1,
+                      })}
+                    >
+                      <Text style={{ color: included ? colors.accent : colors.text, fontSize: 12, fontWeight: included ? '600' : '500' }}>
+                        {included ? '✓ ' : '+ '}{modelId}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
           {name === 'key' ? <Text style={{ color: colors.textMuted, fontSize: 12 }}>{t('hubProvider.keyPasteHint')}</Text> : null}
         </View>)}
         {providerHttpWarning(form.baseUrl) && <Text testID="hub-provider-endpoint-advisory" style={{ color: colors.textSecondary }}>{t('providerManagement.httpEndpointWarning')}</Text>}

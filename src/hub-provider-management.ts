@@ -24,6 +24,31 @@ export function isValidHubProviderModelId(model: string): boolean {
     && HUB_PROVIDER_MODEL_RE.test(model);
 }
 
+/** Parse comma/newline-separated model text into a deduplicated ordered list. */
+export function parseHubProviderModelsInput(raw: string): string[] {
+  if (typeof raw !== 'string') return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(/[,，\n]/)) {
+    const trimmed = part.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+/** Toggle a valid model ID inside a comma-separated form models string while preserving existing order. */
+export function toggleHubProviderModel(rawModels: string, modelId: string): string {
+  const clean = typeof modelId === 'string' ? modelId.trim() : '';
+  if (!isValidHubProviderModelId(clean)) return rawModels;
+  const current = parseHubProviderModelsInput(rawModels);
+  const next = current.includes(clean)
+    ? current.filter(m => m !== clean)
+    : [...current, clean];
+  return next.join(', ');
+}
+
 export function hubProviderInput(form: HubProviderForm) {
   const models = form.models.split(/[,，\n]/).map(m => m.trim()).filter(Boolean);
   const cleanKey = sanitizeHubProviderKey(form.key);
