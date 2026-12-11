@@ -2,7 +2,22 @@ import { useEffect, useRef, useState, useMemo } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from './ui-text';
 import { fetchHostSupervisors, fetchHubNodes, fetchScopedStatus, type HubConfig, type HubNode, type HostSupervisorDaemon } from './api';
-import { readHubProviderCatalogInfo, saveHubProviderConfig, bindHubProviderConfig } from './hub-provider-management-api';
+import {
+  readHubProviderCatalogInfo,
+  saveHubProviderConfig,
+  bindHubProviderConfig,
+  testHubProviderConfig,
+  readHubProviderBindings,
+  syncHubProviderBindings,
+  type HubProviderTestOutcome,
+  type HubProviderBindingsOutcome,
+} from './hub-provider-management-api';
+import {
+  formatProbeDiagnostic,
+  outdatedBindingTargetIds,
+  verificationBadgeInfo,
+  type HubProviderSyncItemResult,
+} from './hub-provider-diagnostics';
 import { applyHubProviderToOpenCodeV2 } from './opencode-v2-provider-api';
 import {
   filterOpenCodeV2Nodes,
@@ -19,7 +34,7 @@ import {
 } from './hub-provider-presets';
 import { confusableSecretGroups, isInConfusableGroup } from './secret-name-hints';
 import { readHubTokenNames } from './hub-token-management-api';
-import { EMPTY_HUB_PROVIDER, hubProviderInput, type HubProvider, type HubProviderForm } from './hub-provider-management';
+import { EMPTY_HUB_PROVIDER, hubProviderInput, sanitizeHubProviderKey, type HubProvider, type HubProviderForm } from './hub-provider-management';
 import { providerWriteTransportAllowed, providerHttpWarning } from './daemon-provider-management-api';
 import { buttonStyle, buttonTextStyle } from './elevation';
 import { useTranslation } from './i18n-react';
@@ -54,8 +69,19 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const [loading, setLoading] = useState(true);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [testingId, setTestingId] = useState<string | null>(null);
+  const [testOutcomes, setTestOutcomes] = useState<Record<string, HubProviderTestOutcome>>({});
+  const [bindingsLoading, setBindingsLoading] = useState(false);
+  const [bindingsOutcome, setBindingsOutcome] = useState<HubProviderBindingsOutcome | null>(null);
+  const [syncSelection, setSyncSelection] = useState<string[]>([]);
+  const [syncing, setSyncing] = useState(false);
+  const [syncSummaryNote, setSyncSummaryNote] = useState<{ tone: 'ok' | 'warn' | 'failed'; text: string } | null>(null);
+  const [syncReceipts, setSyncReceipts] = useState<Record<string, HubProviderSyncItemResult>>({});
   const controller = useRef<AbortController | null>(null);
   const reading = useRef<AbortController | null>(null);
+  const bindingsReading = useRef<AbortController | null>(null);
+  const testingCtrl = useRef<AbortController | null>(null);
+  const syncingCtrl = useRef<AbortController | null>(null);
   const locked = useRef(false);
   const live = useRef(true);
   const secure = providerWriteTransportAllowed(cfg.serverUrl);
@@ -68,6 +94,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     reading.current?.abort();
     const ctrl = new AbortController(); reading.current = ctrl;
     setLoading(true); setRows(null); setDaemons(null); setV2Nodes(null); choose(null); setTargets([]); setConfirm(false); setReceipts({}); setV2Receipts({});
+    setTestOutcomes({}); setBindingsOutcome(null); setSyncSelection([]); setSyncSummaryNote(null); setSyncReceipts({});
     const [catalog, hosts, names, nodeList, statusRes] = await Promise.all([
       readHubProviderCatalogInfo(cfg, ctrl.signal),
       fetchHostSupervisors(cfg),
@@ -84,18 +111,107 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   };
   useEffect(() => {
     live.current = true; void load();
-    return () => { live.current = false; reading.current?.abort(); controller.current?.abort(); };
+    return () => {
+      live.current = false;
+      reading.current?.abort();
+      controller.current?.abort();
+      bindingsReading.current?.abort();
+      testingCtrl.current?.abort();
+      syncingCtrl.current?.abort();
+    };
   }, []);
+  const refreshBindings = async (providerId: string) => {
+    bindingsReading.current?.abort();
+    const ctrl = new AbortController();
+    bindingsReading.current = ctrl;
+    setBindingsLoading(true);
+    const outcome = await readHubProviderBindings(cfg, providerId, ctrl.signal);
+    if (ctrl.signal.aborted || !live.current) return;
+    setBindingsOutcome(outcome);
+    setBindingsLoading(false);
+  };
+  useEffect(() => {
+    bindingsReading.current?.abort();
+    setBindingsOutcome(null);
+    setBindingsLoading(false);
+    setSyncSelection([]);
+    setSyncSummaryNote(null);
+    setSyncReceipts({});
+    if (!chosen) return;
+    void refreshBindings(chosen);
+  }, [chosen]);
   // 只差大小写/下划线的密钥名（TM_PAT 与 TMPAT）在这里是「选错就换了一把钥匙」：标出来。
   const confusableGroups = useMemo(() => confusableSecretGroups(secretNames ?? []), [secretNames]);
   const activePreset = selectedPreset ?? detectHubProviderPresetId(form);
   const field = (name: keyof HubProviderForm, value: string) => {
     setSelectedPreset(null);
-    setForm(f => ({ ...f, [name]: value }));
+    const nextValue = name === 'key' ? sanitizeHubProviderKey(value) : value;
+    setForm(f => ({ ...f, [name]: nextValue }));
   };
   const choosePreset = (presetId: HubProviderPresetId, localizedLabel?: string) => {
     setSelectedPreset(presetId);
     setForm(prev => applyHubProviderPreset(prev, presetId, presetId === 'custom' ? undefined : { label: localizedLabel }));
+  };
+  const runConnectivityTest = async (targetProvider: HubProvider) => {
+    if (testingId || busy || !secure) return;
+    testingCtrl.current?.abort();
+    const ctrl = new AbortController();
+    testingCtrl.current = ctrl;
+    setTestingId(targetProvider.id);
+    try {
+      const outcome = await testHubProviderConfig(cfg, targetProvider.id, ctrl.signal);
+      if (!live.current || ctrl.signal.aborted) return;
+      setTestOutcomes(old => ({ ...old, [targetProvider.id]: outcome }));
+      if (outcome.kind === 'ok') {
+        setRows(old => (old ?? []).map(item => {
+          if (item.id !== targetProvider.id) return item;
+          if (outcome.result.provider) return outcome.result.provider;
+          return {
+            ...item,
+            verification: outcome.result.verification,
+            verified_at: outcome.result.verified_at,
+            verification_message: outcome.result.verification_message,
+            verification_latency_ms: outcome.result.verification_latency_ms,
+          };
+        }));
+      }
+    } finally {
+      if (live.current) setTestingId(null);
+    }
+  };
+  const runBatchSync = async (targetIds?: string[]) => {
+    if (syncing || busy || !provider || !provider.enabled || !secure) return;
+    syncingCtrl.current?.abort();
+    const ctrl = new AbortController();
+    syncingCtrl.current = ctrl;
+    setSyncing(true);
+    setSyncSummaryNote(null);
+    try {
+      const outcome = await syncHubProviderBindings(cfg, provider.id, targetIds && targetIds.length > 0 ? { targetIds } : {}, ctrl.signal);
+      if (!live.current || ctrl.signal.aborted) return;
+      if (outcome.kind === 'ok') {
+        const nextReceipts: Record<string, HubProviderSyncItemResult> = {};
+        for (const item of outcome.data.results) nextReceipts[item.targetId] = item;
+        setSyncReceipts(nextReceipts);
+        setSyncSelection([]);
+        const s = outcome.data.summary;
+        setSyncSummaryNote({
+          tone: s.failed > 0 ? 'warn' : 'ok',
+          text: t('hubProvider.syncSummary', { succeeded: s.succeeded, queued: s.queued, failed: s.failed }),
+        });
+        await refreshBindings(provider.id);
+      } else if (outcome.kind === 'disabled') {
+        setSyncSummaryNote({ tone: 'failed', text: t('hubProvider.syncDisabledHint') });
+      } else if (outcome.kind === 'forbidden') {
+        setSyncSummaryNote({ tone: 'failed', text: t('hubProvider.syncForbidden') });
+      } else if (outcome.kind === 'unsupported') {
+        setBindingsOutcome({ kind: 'unsupported' });
+      } else {
+        setSyncSummaryNote({ tone: 'failed', text: t('hubProvider.syncError') });
+      }
+    } finally {
+      if (live.current) setSyncing(false);
+    }
   };
   const save = async () => {
     if (locked.current || !secure || rows === null || !hubProviderInput(form)
@@ -109,6 +225,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       setNote(saved ? 'hubProvider.saved' : 'hubProvider.unconfirmed');
       if (saved) {
         setRows(old => [...(old ?? []).filter(p => p.id !== saved.id), saved]);
+        setTestOutcomes(old => { const next = { ...old }; delete next[saved.id]; return next; });
         setForm({ ...saved, models: saved.models.join(', '), key: '', ...(saved.secret_key_ref ? { secretKeyRef: saved.secret_key_ref } : {}) });
         choose(null); setTargets([]); setConfirm(false); setReceipts({});
       }
@@ -127,7 +244,10 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           if (live.current && !ctrl.signal.aborted) setReceipts(old => ({ ...old, [id]: ok }));
         }));
       }
-      if (live.current && !ctrl.signal.aborted) setNote('hubProvider.distributionFinished');
+      if (live.current && !ctrl.signal.aborted) {
+        setNote('hubProvider.distributionFinished');
+        if (bindingsOutcome?.kind === 'ok') void refreshBindings(provider.id);
+      }
     } finally { locked.current = false; if (live.current) setBusy(false); }
   };
   const applyToOpenCodeV2 = async (targetNode: HubNode) => {
@@ -139,6 +259,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       if (!live.current) return;
       if (res.ok) {
         setV2Receipts(old => ({ ...old, [targetNode.node_id]: { ok: true, text: formatApplyHintMessage(res.result.apply) } }));
+        if (bindingsOutcome?.kind === 'ok') void refreshBindings(provider.id);
       } else {
         setV2Receipts(old => ({ ...old, [targetNode.node_id]: { ok: false, text: formatOpenCodeV2ProviderError(res.error, res.message) } }));
       }
@@ -171,17 +292,272 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         <View style={card}>
           {heading('hubProvider.catalog')}
           {loading ? <ActivityIndicator color={colors.accent} /> : rows?.length === 0 ? <Text style={{ color: colors.textSecondary }}>{t('hubProvider.empty')}</Text> : null}
-          {rows?.map(p => <View key={p.id} testID={`hub-provider-row-${p.id}`} style={{ gap: spacing.sm, padding: spacing.md, borderRadius: radius.md,
-            backgroundColor: chosen === p.id ? colors.tonalBg : colors.inputBg }}>
-            <Text style={{ color: colors.text, fontWeight: '600' }}>{p.label}</Text>
-            <Text style={{ color: colors.textSecondary }}>{p.protocol} · {p.models.length} {t('hubProvider.models')}</Text>
-            <Text style={{ color: colors.textMuted }}>{t('hubProvider.source', { revision: p.revision })}</Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-              {button('hubProvider.edit', () => { setSelectedPreset(null); setCredentialMode(p.secret_key_ref ? 'reference' : 'key'); setForm({ ...p, models: p.models.join(', '), key: '', ...(p.secret_key_ref ? { secretKeyRef: p.secret_key_ref } : {}) }); }, busy)}
-              {button('hubProvider.choose', () => { choose(p.id); setTargets([]); setConfirm(false); setReceipts({}); setV2Receipts({}); }, busy, false, `hub-provider-choose-${p.id}`)}
-            </View>
-          </View>)}
+          {rows?.map(p => {
+            const badge = verificationBadgeInfo(p);
+            const badgeColor = badge.status === 'verified' ? colors.running : badge.status === 'failed' ? colors.failed : colors.textMuted;
+            const badgeText = badge.status === 'verified'
+              ? (badge.latencyMs !== null
+                ? t('hubProvider.verification.verifiedWithLatency', { ms: badge.latencyMs })
+                : t('hubProvider.verification.verified'))
+              : badge.status === 'failed'
+                ? t('hubProvider.verification.failed')
+                : t('hubProvider.verification.not_checked');
+            const liveTest = testOutcomes[p.id];
+            const isTesting = testingId === p.id;
+            const liveDiag = liveTest?.kind === 'ok'
+              ? formatProbeDiagnostic(liveTest.result.probe, t, liveTest.result.verification_message, liveTest.result.verification_latency_ms)
+              : null;
+            return (
+              <View key={p.id} testID={`hub-provider-row-${p.id}`} style={{ gap: spacing.sm, padding: spacing.md, borderRadius: radius.md,
+                backgroundColor: chosen === p.id ? colors.tonalBg : colors.inputBg }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xs }}>
+                  <Text style={{ color: colors.text, fontWeight: '600', flexShrink: 1 }}>{p.label}</Text>
+                  <View
+                    testID={`hub-provider-verification-${p.id}`}
+                    style={{
+                      paddingHorizontal: spacing.sm,
+                      paddingVertical: 3,
+                      borderRadius: radius.pill,
+                      borderWidth: 1,
+                      borderColor: badgeColor,
+                      backgroundColor: colors.card,
+                    }}
+                  >
+                    <Text style={{ color: badgeColor, fontSize: 11, fontWeight: '600' }}>
+                      {badge.status === 'verified' ? '✓ ' : badge.status === 'failed' ? '✕ ' : ''}{badgeText}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={{ color: colors.textSecondary }}>{p.protocol} · {p.models.length} {t('hubProvider.models')}</Text>
+                <Text style={{ color: colors.textMuted }}>
+                  {badge.status === 'not_checked'
+                    ? t('hubProvider.source', { revision: p.revision })
+                    : t('hubProvider.sourceRevision', { revision: p.revision })}
+                </Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+                  {button('hubProvider.edit', () => { setSelectedPreset(null); setCredentialMode(p.secret_key_ref ? 'reference' : 'key'); setForm({ ...p, models: p.models.join(', '), key: '', ...(p.secret_key_ref ? { secretKeyRef: p.secret_key_ref } : {}) }); }, busy)}
+                  {button('hubProvider.choose', () => { choose(p.id); setTargets([]); setConfirm(false); setReceipts({}); setV2Receipts({}); }, busy, false, `hub-provider-choose-${p.id}`)}
+                  {button(
+                    isTesting ? 'hubProvider.testing' : 'hubProvider.test',
+                    () => void runConnectivityTest(p),
+                    busy || Boolean(testingId) || !secure,
+                    false,
+                    `hub-provider-test-${p.id}`,
+                  )}
+                </View>
+                {liveDiag ? (
+                  <View
+                    testID={`hub-provider-test-result-${p.id}`}
+                    style={{
+                      gap: 4,
+                      padding: spacing.sm + 2,
+                      borderRadius: radius.sm,
+                      backgroundColor: colors.card,
+                      borderWidth: 1,
+                      borderColor: liveDiag.tone === 'ok' ? colors.running : liveDiag.tone === 'warn' ? colors.blocked : colors.failed,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xs }}>
+                      <Text style={{ color: liveDiag.tone === 'ok' ? colors.running : liveDiag.tone === 'warn' ? colors.blocked : colors.failed, fontSize: 12, fontWeight: '600' }}>
+                        {liveDiag.title}
+                      </Text>
+                      {liveDiag.meta ? <Text style={{ color: colors.textMuted, fontSize: 11 }}>{liveDiag.meta}</Text> : null}
+                    </View>
+                    <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>{liveDiag.advice}</Text>
+                  </View>
+                ) : liveTest ? (
+                  <Text
+                    testID={`hub-provider-test-result-${p.id}`}
+                    style={{
+                      color: liveTest.kind === 'unsupported' ? colors.textSecondary : colors.failed,
+                      fontSize: 12,
+                      lineHeight: 17,
+                    }}
+                  >
+                    {t(
+                      liveTest.kind === 'unsupported'
+                        ? 'hubProvider.testUnsupported'
+                        : liveTest.kind === 'forbidden'
+                          ? 'hubProvider.testForbidden'
+                          : liveTest.kind === 'not_found'
+                            ? 'hubProvider.testNotFound'
+                            : 'hubProvider.testError',
+                    )}
+                  </Text>
+                ) : badge.status === 'failed' && badge.message ? (
+                  <Text style={{ color: colors.failed, fontSize: 12, lineHeight: 17 }}>{badge.message}</Text>
+                ) : null}
+              </View>
+            );
+          })}
         </View>
+        {provider && bindingsOutcome?.kind === 'ok' ? (() => {
+          const bData = bindingsOutcome.data;
+          const outdatedIds = outdatedBindingTargetIds(bData.bindings);
+          const effectiveSyncIds = syncSelection.length > 0 ? syncSelection : outdatedIds;
+          const canSync = provider.enabled && secure && !syncing && !busy && effectiveSyncIds.length > 0;
+          const summaryText = bData.summary.disabled_upstream > 0
+            ? t('hubProvider.bindingsSummaryDisabled', {
+                total: bData.summary.total,
+                inSync: bData.summary.in_sync,
+                outdated: bData.summary.outdated,
+                disabled: bData.summary.disabled_upstream,
+              })
+            : t('hubProvider.bindingsSummary', {
+                total: bData.summary.total,
+                inSync: bData.summary.in_sync,
+                outdated: bData.summary.outdated,
+              });
+          return (
+            <View style={card} testID="hub-provider-bindings-card">
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xs }}>
+                {heading('hubProvider.bindingsTitle')}
+                <Text testID="hub-provider-bindings-summary" style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '600' }}>
+                  {summaryText}
+                </Text>
+              </View>
+              {bindingsLoading ? <ActivityIndicator color={colors.accent} /> : null}
+              {!provider.enabled ? (
+                <Text testID="hub-provider-sync-disabled" style={{ color: colors.failed, fontSize: 12, lineHeight: 17 }}>
+                  {t('hubProvider.syncDisabledHint')}
+                </Text>
+              ) : null}
+              {bData.bindings.length === 0 ? (
+                <Text style={{ color: colors.textSecondary }}>{t('hubProvider.bindingsEmpty')}</Text>
+              ) : (
+                <>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+                    <Pressable
+                      testID="hub-provider-sync-outdated"
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: !canSync }}
+                      disabled={!canSync}
+                      onPress={() => void runBatchSync(effectiveSyncIds)}
+                      style={[buttonStyle('primary'), !canSync && { opacity: 0.45 }]}
+                    >
+                      <Text style={buttonTextStyle('primary')}>
+                        {syncing
+                          ? t('hubProvider.batchSyncing')
+                          : syncSelection.length > 0
+                            ? t('hubProvider.syncSelected', { count: syncSelection.length })
+                            : outdatedIds.length > 0
+                              ? t('hubProvider.syncOutdated', { count: outdatedIds.length })
+                              : t('hubProvider.syncAllUpToDate')}
+                      </Text>
+                    </Pressable>
+                    {outdatedIds.length > 0 && syncSelection.length === 0 ? (
+                      <Pressable
+                        testID="hub-provider-select-outdated"
+                        accessibilityRole="button"
+                        disabled={syncing || !provider.enabled}
+                        onPress={() => setSyncSelection(outdatedIds)}
+                        style={[buttonStyle('secondary'), (syncing || !provider.enabled) && { opacity: 0.45 }]}
+                      >
+                        <Text style={buttonTextStyle('secondary')}>{t('hubProvider.selectOutdated')}</Text>
+                      </Pressable>
+                    ) : syncSelection.length > 0 ? (
+                      <Pressable
+                        testID="hub-provider-clear-sync-selection"
+                        accessibilityRole="button"
+                        disabled={syncing}
+                        onPress={() => setSyncSelection([])}
+                        style={[buttonStyle('secondary'), syncing && { opacity: 0.45 }]}
+                      >
+                        <Text style={buttonTextStyle('secondary')}>{t('hubProvider.clearSelection')}</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                  {syncSummaryNote ? (
+                    <Text
+                      testID="hub-provider-sync-summary"
+                      style={{
+                        color: syncSummaryNote.tone === 'ok' ? colors.running : syncSummaryNote.tone === 'warn' ? colors.blocked : colors.failed,
+                        fontSize: 12,
+                        fontWeight: '600',
+                      }}
+                    >
+                      {syncSummaryNote.text}
+                    </Text>
+                  ) : null}
+                  {bData.bindings.map(b => {
+                    const checked = syncSelection.includes(b.target_id);
+                    const driftColor = b.drift === 'in_sync' ? colors.running : b.drift === 'outdated' ? colors.blocked : colors.failed;
+                    const receipt = syncReceipts[b.target_id];
+                    return (
+                      <View
+                        key={`${b.target_kind}:${b.target_id}:${b.runtime}`}
+                        testID={`hub-provider-binding-${b.target_id}`}
+                        style={{
+                          gap: spacing.xs,
+                          padding: spacing.md,
+                          borderRadius: radius.md,
+                          backgroundColor: checked ? colors.tonalBg : colors.inputBg,
+                        }}
+                      >
+                        <Pressable
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked, disabled: syncing || !provider.enabled }}
+                          disabled={syncing || !provider.enabled}
+                          onPress={() => setSyncSelection(old => old.includes(b.target_id) ? old.filter(id => id !== b.target_id) : [...old, b.target_id])}
+                          style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}
+                        >
+                          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                            <Text style={{ color: colors.text, fontWeight: '600' }} numberOfLines={1}>
+                              {checked ? '✓ ' : '○ '}{b.alias}
+                            </Text>
+                            <Text style={{ color: colors.textMuted, fontSize: 12 }} numberOfLines={1}>
+                              {t(b.target_kind === 'daemon' ? 'hubProvider.targetKind.daemon' : 'hubProvider.targetKind.node')}
+                              {b.runtime ? ` · ${b.runtime}` : ''}
+                              {' · '}
+                              {t(b.online ? 'hubProvider.targetOnline' : 'hubProvider.targetOffline')}
+                              {' · '}
+                              {b.applied_revision !== null
+                                ? t('hubProvider.revisionProgress', { applied: b.applied_revision, current: b.provider_revision })
+                                : t('hubProvider.revisionUnapplied', { current: b.provider_revision })}
+                            </Text>
+                          </View>
+                          <View
+                            testID={`hub-provider-drift-${b.target_id}`}
+                            style={{
+                              paddingHorizontal: spacing.sm,
+                              paddingVertical: 3,
+                              borderRadius: radius.pill,
+                              borderWidth: 1,
+                              borderColor: driftColor,
+                              backgroundColor: colors.card,
+                            }}
+                          >
+                            <Text style={{ color: driftColor, fontSize: 11, fontWeight: '600' }}>
+                              {t(`hubProvider.drift.${b.drift}`)}
+                            </Text>
+                          </View>
+                        </Pressable>
+                        {b.last_error ? (
+                          <Text style={{ color: colors.failed, fontSize: 12 }}>{b.last_error}</Text>
+                        ) : null}
+                        {receipt ? (
+                          <Text
+                            testID={`hub-provider-sync-receipt-${b.target_id}`}
+                            style={{
+                              color: !receipt.ok ? colors.failed : receipt.status === 'queued' || receipt.status === 'pending' ? colors.blocked : colors.running,
+                              fontSize: 12,
+                            }}
+                          >
+                            {!receipt.ok
+                              ? t('hubProvider.syncReceipt.failed', { error: receipt.error || 'unknown' })
+                              : receipt.status === 'queued' || receipt.status === 'pending'
+                                ? t('hubProvider.syncReceipt.queued')
+                                : t('hubProvider.syncReceipt.succeeded', { revision: receipt.appliedRevision ?? b.provider_revision })}
+                          </Text>
+                        ) : null}
+                      </View>
+                    );
+                  })}
+                </>
+              )}
+            </View>
+          );
+        })() : null}
         <View style={card}>
           {heading('hubProvider.distribute')}
           <Text style={{ color: colors.textSecondary }}>{provider?.label ?? t('hubProvider.choose')}</Text>
@@ -359,6 +735,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           <TextInput testID={`hub-provider-field-${name}`} accessibilityLabel={t(`providerManagement.field.${name}`)} value={form[name]} editable={!busy && !(name === 'id' && form.revision > 0)}
             onChangeText={value => field(name, value)} autoCapitalize="none" autoCorrect={false} secureTextEntry={name === 'key'}
             style={{ color: colors.text, backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md }} />
+          {name === 'key' ? <Text style={{ color: colors.textMuted, fontSize: 12 }}>{t('hubProvider.keyPasteHint')}</Text> : null}
         </View>)}
         {providerHttpWarning(form.baseUrl) && <Text testID="hub-provider-endpoint-advisory" style={{ color: colors.textSecondary }}>{t('providerManagement.httpEndpointWarning')}</Text>}
         <Text style={{ color: colors.textSecondary }}>{t('hubProvider.protocol')}</Text>

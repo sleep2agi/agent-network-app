@@ -2,6 +2,14 @@ import type { HubConfig } from './api';
 import { parseProviderRpc, loadProviderSnapshot } from './daemon-provider-management';
 import { providerFetch, providerWriteTransportAllowed, readManagedProviders } from './daemon-provider-management-api';
 import { hubProviderInput, parseHubProvider, parseHubProviderCatalog, type HubProvider, type HubProviderForm } from './hub-provider-management';
+import {
+  parseHubProviderBindings,
+  parseHubProviderSyncResult,
+  parseHubProviderTestResult,
+  type HubProviderBindingsResponse,
+  type HubProviderSyncResponse,
+  type HubProviderTestResult,
+} from './hub-provider-diagnostics';
 async function rpc(cfg: HubConfig, name: string, args: Record<string, unknown>, signal: AbortSignal, secret = false) {
   if (secret && !providerWriteTransportAllowed(cfg.serverUrl)) return { kind: 'error' as const };
   const ctrl = new AbortController();
@@ -69,4 +77,195 @@ export async function bindHubProviderConfig(cfg: HubConfig, provider: HubProvide
   const auth = saved?.runtimes.find(r => r.runtime === 'codex-tui')?.auth.find(a => a.id === 'hub_key');
   return !!saved?.enabled && saved.label === `Hub · ${provider.label}`.slice(0, 100) && auth?.kind === 'api_key'
     && auth.credential_present && auth.baseUrl === provider.baseUrl && JSON.stringify(auth.models) === JSON.stringify(provider.models);
+}
+
+function providerRestUrl(cfg: HubConfig, path: string): string {
+  const base = cfg.serverUrl.replace(/\/$/, '');
+  const q = cfg.networkId ? `?network_id=${encodeURIComponent(cfg.networkId)}` : '';
+  return `${base}${path}${q}`;
+}
+
+function tryParseJson(text: string): Record<string, any> | null {
+  if (!text) return null;
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function isLegacyUnsupportedResponse(status: number, contentType: string, text: string, parsed: Record<string, any> | null): boolean {
+  if (status === 405 || status === 501) return true;
+  if (contentType.toLowerCase().includes('text/html') || text.trim().startsWith('<')) return true;
+  if (status === 404) {
+    const err = typeof parsed?.error === 'string' ? parsed.error : '';
+    if (err === 'hub_provider_not_found' || err === 'provider_not_found') return false;
+    return true;
+  }
+  return false;
+}
+
+async function boundedProviderRestFetch(
+  cfg: HubConfig,
+  path: string,
+  init: { method: 'GET' | 'POST'; body?: string },
+  signal: AbortSignal,
+  timeoutMs: number,
+): Promise<{ status: number; contentType: string; text: string } | null> {
+  if (!providerWriteTransportAllowed(cfg.serverUrl)) return null;
+  const ctrl = new AbortController();
+  const cancel = () => ctrl.abort();
+  signal.addEventListener('abort', cancel, { once: true });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stopped = new Promise<never>((_, reject) => {
+    ctrl.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    timer = setTimeout(cancel, timeoutMs);
+    if (signal.aborted) cancel();
+  });
+  try {
+    return await Promise.race([
+      stopped,
+      (async () => {
+        const headers: Record<string, string> = {
+          Authorization: `Bearer ${cfg.token}`,
+          Accept: 'application/json',
+        };
+        if (init.body !== undefined) headers['Content-Type'] = 'application/json';
+        const response = await providerFetch(providerRestUrl(cfg, path), {
+          method: init.method,
+          signal: ctrl.signal,
+          headers,
+          ...(init.body !== undefined ? { body: init.body } : {}),
+        }, false);
+        const contentType = response.headers?.get?.('content-type') ?? '';
+        const text = await response.text().catch(() => '');
+        return { status: response.status, contentType, text };
+      })(),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', cancel);
+    ctrl.abort();
+  }
+}
+
+export type HubProviderTestOutcome =
+  | { kind: 'ok'; result: HubProviderTestResult }
+  | { kind: 'unsupported' }
+  | { kind: 'forbidden' }
+  | { kind: 'not_found' }
+  | { kind: 'error'; error?: string };
+
+/** Run Hub-side live connectivity probe (`POST /api/providers/:id/test`). Never sends plaintext keys from client. */
+export async function testHubProviderConfig(
+  cfg: HubConfig,
+  providerId: string,
+  signal: AbortSignal,
+): Promise<HubProviderTestOutcome> {
+  const res = await boundedProviderRestFetch(
+    cfg,
+    `/api/providers/${encodeURIComponent(providerId)}/test`,
+    { method: 'POST', body: '{}' },
+    signal,
+    20_000,
+  );
+  if (!res) return { kind: 'error' };
+  const parsed = tryParseJson(res.text);
+  if (isLegacyUnsupportedResponse(res.status, res.contentType, res.text, parsed)) {
+    return { kind: 'unsupported' };
+  }
+  if (res.status === 403) return { kind: 'forbidden' };
+  if (res.status === 404) return { kind: 'not_found' };
+  const result = parseHubProviderTestResult(parsed, cfg.networkId ?? '', providerId);
+  if (!result) {
+    if (res.status >= 200 && res.status < 300 && parsed && !('probe' in parsed)) {
+      return { kind: 'unsupported' };
+    }
+    return { kind: 'error', error: typeof parsed?.error === 'string' ? parsed.error : undefined };
+  }
+  return { kind: 'ok', result };
+}
+
+export type HubProviderBindingsOutcome =
+  | { kind: 'ok'; data: HubProviderBindingsResponse }
+  | { kind: 'unsupported' }
+  | { kind: 'forbidden' }
+  | { kind: 'error' };
+
+/** Read unified cross-runtime bindings & drift state (`GET /api/providers/:id/bindings`). */
+export async function readHubProviderBindings(
+  cfg: HubConfig,
+  providerId: string,
+  signal: AbortSignal,
+): Promise<HubProviderBindingsOutcome> {
+  const res = await boundedProviderRestFetch(
+    cfg,
+    `/api/providers/${encodeURIComponent(providerId)}/bindings`,
+    { method: 'GET' },
+    signal,
+    15_000,
+  );
+  if (!res) return { kind: 'error' };
+  const parsed = tryParseJson(res.text);
+  if (isLegacyUnsupportedResponse(res.status, res.contentType, res.text, parsed)) {
+    return { kind: 'unsupported' };
+  }
+  if (res.status === 403) return { kind: 'forbidden' };
+  const data = parseHubProviderBindings(parsed, cfg.networkId ?? '', providerId);
+  if (!data) {
+    if (res.status >= 200 && res.status < 300 && parsed && !('bindings' in parsed)) {
+      return { kind: 'unsupported' };
+    }
+    return { kind: 'error' };
+  }
+  return { kind: 'ok', data };
+}
+
+export type HubProviderSyncOutcome =
+  | { kind: 'ok'; data: HubProviderSyncResponse }
+  | { kind: 'disabled' }
+  | { kind: 'unsupported' }
+  | { kind: 'forbidden' }
+  | { kind: 'error'; error?: string };
+
+/** Batch-sync bound daemons and OpenCode V2 nodes (`POST /api/providers/:id/sync`). */
+export async function syncHubProviderBindings(
+  cfg: HubConfig,
+  providerId: string,
+  options: { targetIds?: string[]; force?: boolean; waitMs?: number },
+  signal: AbortSignal,
+): Promise<HubProviderSyncOutcome> {
+  const bodyObj: Record<string, unknown> = {};
+  if (options.targetIds && options.targetIds.length > 0) bodyObj.targetIds = options.targetIds;
+  if (options.force === true) bodyObj.force = true;
+  if (typeof options.waitMs === 'number' && Number.isFinite(options.waitMs) && options.waitMs > 0) {
+    bodyObj.waitMs = Math.round(options.waitMs);
+  }
+  const res = await boundedProviderRestFetch(
+    cfg,
+    `/api/providers/${encodeURIComponent(providerId)}/sync`,
+    { method: 'POST', body: JSON.stringify(bodyObj) },
+    signal,
+    35_000,
+  );
+  if (!res) return { kind: 'error' };
+  const parsed = tryParseJson(res.text);
+  if (isLegacyUnsupportedResponse(res.status, res.contentType, res.text, parsed)) {
+    return { kind: 'unsupported' };
+  }
+  if (res.status === 409 && parsed?.error === 'hub_provider_disabled') {
+    return { kind: 'disabled' };
+  }
+  if (res.status === 403) return { kind: 'forbidden' };
+  const data = parseHubProviderSyncResult(parsed, cfg.networkId ?? '', providerId);
+  if (!data) {
+    if (res.status >= 200 && res.status < 300 && parsed && !('results' in parsed)) {
+      return { kind: 'unsupported' };
+    }
+    return { kind: 'error', error: typeof parsed?.error === 'string' ? parsed.error : undefined };
+  }
+  return { kind: 'ok', data };
 }
