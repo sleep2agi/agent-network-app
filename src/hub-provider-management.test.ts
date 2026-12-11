@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { EMPTY_HUB_PROVIDER, hubProviderInput, isValidHubProviderModelId, parseHubProvider, parseHubProviderCatalog } from './hub-provider-management';
+import { EMPTY_HUB_PROVIDER, hubProviderInput, isValidHubProviderModelId, parseHubProvider, parseHubProviderCatalog, sanitizeHubProviderKey } from './hub-provider-management';
 import {
   HUB_PROVIDER_PRESETS,
   applyHubProviderPreset,
@@ -26,8 +26,26 @@ test('catalog pins network, metadata, revision and adapter capabilities', () => 
   catalog.providers[0].label = 'changed'; assert.equal(rows[0].label, 'Shared');
   assert.equal(parseHubProviderCatalog(catalog, 'net-b'), null);
   assert.equal(parseHubProviderCatalog({ ...catalog, providers: [row(), row()] }, 'net-a'), null);
-  for (const patch of [{ key: 'TEST-ONLY-key' }, { revision: 0 }, { verification: 'verified' }, { id: null }, { label: null }, { compatible_runtimes: ['opencode-v2'] }]) assert.equal(parseHubProvider({ ...row(), ...patch }), null);
+  for (const patch of [{ key: 'TEST-ONLY-key' }, { revision: 0 }, { verification: 'unknown_status' }, { verified_at: -1 }, { verification_latency_ms: -5 }, { id: null }, { label: null }, { compatible_runtimes: ['opencode-v2'] }]) assert.equal(parseHubProvider({ ...row(), ...patch }), null);
+  const verifiedRow = parseHubProvider({
+    ...row(),
+    verification: 'verified',
+    verified_at: 1700000001000,
+    verification_message: 'Connected via /models',
+    verification_latency_ms: 240,
+  });
+  assert(verifiedRow && verifiedRow.verification === 'verified' && verifiedRow.verification_latency_ms === 240 && verifiedRow.verified_at === 1700000001000);
+  const failedRow = parseHubProvider({ ...row(), verification: 'failed', verification_message: 'Authentication failed' });
+  assert(failedRow && failedRow.verification === 'failed' && failedRow.verification_message === 'Authentication failed');
   assert(parseHubProvider({ ...row(), protocol: 'anthropic-messages', compatible_runtimes: [] }));
+});
+test('key input paste safety trims edge spaces, newlines and invisible chars while rejecting embedded whitespace', () => {
+  assert.equal(sanitizeHubProviderKey('  \n\t\uFEFF\u200BTEST-ONLY-key\r\n \u200B '), 'TEST-ONLY-key');
+  const form = { ...EMPTY_HUB_PROVIDER, id: 'shared', label: 'Shared', baseUrl: 'https://api.example.test/v1', models: 'model-a', key: ' \n\uFEFFTEST-ONLY-key\r\n ' };
+  assert.equal(hubProviderInput(form)?.key, 'TEST-ONLY-key');
+  assert.equal(hubProviderInput({ ...form, key: '   \n\t  ' }), null);
+  assert.equal(hubProviderInput({ ...form, key: 'TEST ONLY key' }), null);
+  assert.equal(hubProviderInput({ ...form, key: 'TEST\nONLY' }), null);
 });
 test('saved-key references accept only names, never a mixed plaintext key', () => {
   const form = { ...EMPTY_HUB_PROVIDER, id: 'shared', label: 'Shared', baseUrl: 'https://api.example.test/v1', models: 'model-a', secretKeyRef: 'SHARED_API_KEY' };
@@ -151,4 +169,4 @@ test('9 provider presets prefill valid editable forms and preserve credentials /
   assert.equal(editedCustom.revision, 3);
   assert.equal(editedCustom.baseUrl, 'https://old.example/v1');
 });
-console.log(`${passed}/6 core tests passed`);
+console.log(`${passed}/7 core tests passed`);
