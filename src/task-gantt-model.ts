@@ -261,3 +261,72 @@ export function shiftedDue(due: string, days: number, clock: Clock = systemClock
   const date = plusDays(local.date, days);
   return normalizeDue(dueFromLocal(date, local.time, clock));
 }
+
+// ── 初始视口定位(#5424) ──
+
+/**
+ * Compute horizontal scroll offset placing `today` at ~30% from the left edge of the timeline viewport.
+ * Clamped safely to `[0, max(0, totalW - viewW)]` so short ranges or unmeasured viewports never produce negative offsets.
+ */
+export function initialGanttScrollX(
+  range: GanttRange,
+  today: string,
+  dayPx: number,
+  viewW: number,
+): number {
+  if (!Number.isFinite(viewW) || viewW <= 0 || !Number.isFinite(dayPx) || dayPx <= 0) return 0;
+  const tx = todayX(range, today, dayPx);
+  if (tx === null) return 0;
+  const maxX = Math.max(0, range.days * dayPx - viewW);
+  return Math.max(0, Math.min(maxX, tx - viewW * 0.3));
+}
+
+export type GanttLine =
+  | { kind: 'group'; group: GanttGroup }
+  | { kind: 'bar'; bar: GanttBar };
+
+/**
+ * Compute initial vertical scroll offset (`#5424`):
+ * - If any bar already visible in the top viewport overlaps the visible horizontal date window around `today`,
+ *   keep scroll at `0` so the top of the chart is undisturbed.
+ * - Otherwise (e.g. top rows are all older/historical tasks whose bars sit off-screen to the left),
+ *   scroll down to the first bar overlapping the visible horizontal window (anchored to its preceding group header when adjacent).
+ */
+export function initialGanttScrollY(
+  lines: readonly GanttLine[],
+  range: GanttRange,
+  dayPx: number,
+  scrollX: number,
+  viewW: number,
+  opts: { groupH: number; rowH: number; viewportH: number },
+): number {
+  if (!lines.length || !Number.isFinite(viewW) || viewW <= 0 || !Number.isFinite(dayPx) || dayPx <= 0) return 0;
+  const winStart = scrollX;
+  const winEnd = scrollX + viewW;
+  const overlapsViewportX = (bar: GanttBar) => {
+    const geo = barGeometry(bar, range, dayPx);
+    return geo.x + geo.w > winStart && geo.x < winEnd;
+  };
+
+  let y = 0;
+  let lastGroupY = 0;
+  let firstActiveY: number | null = null;
+  for (const line of lines) {
+    if (line.kind === 'group') {
+      lastGroupY = y;
+      y += opts.groupH;
+      continue;
+    }
+    const barTop = y;
+    const barBottom = y + opts.rowH;
+    if (overlapsViewportX(line.bar)) {
+      if (barBottom <= opts.viewportH) return 0;
+      if (firstActiveY === null) {
+        // Show the group header right above if this bar is the first row of its group.
+        firstActiveY = barTop === lastGroupY + opts.groupH ? lastGroupY : Math.max(0, barTop - opts.groupH);
+      }
+    }
+    y += opts.rowH;
+  }
+  return firstActiveY ?? 0;
+}
