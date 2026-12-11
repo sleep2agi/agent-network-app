@@ -28,6 +28,16 @@ import DaemonRuntimeProviders from './DaemonRuntimeProviders';
 import DaemonCreateProvider from './DaemonCreateProvider';
 import type { CreateProviderReference } from './daemon-provider-create';
 import OpenCodeProviderNote from './OpenCodeProviderNote';
+import WizardHubProviderPicker from './WizardHubProviderPicker';
+import {
+  applyWizardHubProviderToCreatedNode,
+  ensureCodexWizardHubProviderBinding,
+  loadWizardHubProviders,
+  shouldShowWizardHubProviders,
+  wizardHubProviderApplyMode,
+  type WizardHubProviderItem,
+  type WizardHubProviderOption,
+} from './wizard-hub-providers';
 import { readListProviders } from './daemon-provider-read';
 import { displayDaemonProviders, type TaggedProvider } from './daemon-runtime-providers';
 import { useTranslation } from './i18n-react';
@@ -126,12 +136,14 @@ export interface CreateNodeWizardScreenProps {
   daemon: HostSupervisorDaemon;
   onBack: () => void;       // back to picker
   onExit: () => void;       // close wizard entirely (after done or cancel)
+  /** #6105 — jump straight to Global Hub Provider management from the wizard picker. */
+  onOpenHubProviders?: () => void;
   /** Tauri desktop workspace: the server sidebar selects this page — no phone back in the header
    *  (pane-header.ts). The footer's 「返回服务器」 step button stays: it is part of the flow. */
   desktop?: boolean;
 }
 
-export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, desktop = false }: CreateNodeWizardScreenProps) {
+export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, onOpenHubProviders, desktop = false }: CreateNodeWizardScreenProps) {
   // ── All hooks FIRST (no conditional-hook regressions) ──────────────
   const { t } = useTranslation();
   const [step, setStep] = useState<WizardStepKey>('name');
@@ -159,6 +171,9 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
   const [codexAutoExecute, setCodexAutoExecute] = useState(true);
   const [providerForm, setProviderForm] = useState<ProviderFormValue>(EMPTY_PROVIDER_FORM);
   const [providerResetHint, setProviderResetHint] = useState('');
+  const [wizardHubProviders, setWizardHubProviders] = useState<WizardHubProviderItem[] | null>(null);
+  const [wizardHubProvidersLoading, setWizardHubProvidersLoading] = useState(true);
+  const [selectedHubProviderId, setSelectedHubProviderId] = useState<string | null>(null);
   const [daemonProviderRows, setDaemonProviderRows] = useState<TaggedProvider[]>([]);
   const [daemonProviderRead, setDaemonProviderRead] = useState<'pending' | 'ok' | 'unsupported' | 'error'>('pending');
   const managedIdentity = JSON.stringify([cfg.serverUrl, cfg.token, cfg.networkId, daemon.daemon_node_id, runtimeId]);
@@ -205,7 +220,9 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
   // and showing an "unconfirmed" message — matches dashboard wizard.
   const [childUp, setChildUp] = useState(false);
   const [requestId, setRequestId] = useState<string | null>(null);
+  const [providerApplyNote, setProviderApplyNote] = useState<{ ok: boolean; text: string } | null>(null);
   const submittedSpec = useRef<CreateNodeRequest['node_spec'] | null>(null);
+  const pendingHubProviderRef = useRef<{ provider: WizardHubProviderItem } | null>(null);
   const pollAlive = useRef(true);
 
   // #906 —— list_providers 只补 daemon 没带上的、且标了 runtime 的行。响应体不进日志。
@@ -217,6 +234,18 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
       if (result.kind === 'ok') setDaemonProviderRows(result.rows);
     });
     return () => { alive = false; };
+  }, [cfg.serverUrl, cfg.token, cfg.networkId, providerRefreshTick]);
+
+  // #6105 —— 读取当前网络全局 Provider（兼容旧 Hub 无 verification 字段），供向导顶部一选即用。
+  useEffect(() => {
+    const ctrl = new AbortController();
+    setWizardHubProvidersLoading(true);
+    void loadWizardHubProviders(cfg, ctrl.signal).then(items => {
+      if (ctrl.signal.aborted) return;
+      setWizardHubProviders(items);
+      setWizardHubProvidersLoading(false);
+    });
+    return () => ctrl.abort();
   }, [cfg.serverUrl, cfg.token, cfg.networkId, providerRefreshTick]);
 
   // #6077 —— 选择 OpenCode V2 时读取目标主机已有 V2 节点，支持向导内直接打开 Provider 配置弹窗。
@@ -247,6 +276,7 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
     if (phase !== 'awaiting_register' || childUp) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
+    let applyCtrl: AbortController | null = null;
     const alive = () => active && pollAlive.current;
     const want = normalizeNodeName(name);
     let lastVerdict: CreateRequestVerdict = { kind: 'unknown' };
@@ -294,6 +324,25 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
             // an older Hub might silently omit. V1 has no V2 launch proof.
             requireLaunchVerification: submittedSpec.current?.flags?.opencodeGeneration === 'v2',
           }, list)) {
+            clearTimeout(deadlineTimer);
+            const pendingHubProvider = pendingHubProviderRef.current;
+            if (pendingHubProvider && latest?.child_node_id) {
+              pendingHubProviderRef.current = null;
+              setMsg(t('wizardHubProvider.applyingAfterCreate', { label: pendingHubProvider.provider.label }));
+              applyCtrl = new AbortController();
+              const applied = await applyWizardHubProviderToCreatedNode(
+                cfg,
+                latest.child_node_id,
+                pendingHubProvider.provider,
+                applyCtrl.signal,
+              );
+              if (!alive()) return;
+              setProviderApplyNote(
+                applied.ok
+                  ? { ok: true, text: t('wizardHubProvider.appliedAfterCreate', { label: pendingHubProvider.provider.label }) }
+                  : { ok: false, text: t('wizardHubProvider.applyAfterCreateFailed', { label: pendingHubProvider.provider.label, error: applied.error }) },
+              );
+            }
             setChildUp(true);
             setPhase('done');
             return;
@@ -306,7 +355,7 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
       }
     };
     timer = setTimeout(tick, 1200);
-    return () => { active = false; clearTimeout(timer); clearTimeout(deadlineTimer); };
+    return () => { active = false; clearTimeout(timer); clearTimeout(deadlineTimer); applyCtrl?.abort(); };
   }, [phase, childUp, cfg, name, requestId, runtimeId]);
 
   // Derived: runtime details + nav gates
@@ -399,6 +448,7 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
             if (allowed) {
               const nextForm = reconcileProviderForm(runtimeId, r.id, providerForm);
               setRuntimeId(r.id);
+              setSelectedHubProviderId(null);
               setManagedModeState(''); setManagedSelectionState(null);
               setOpenCodeGeneration('v1');
               setOpenCodeUnsafeTools(false);
@@ -455,6 +505,23 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
       </Fragment>
     );
   };
+  const selectedHubProvider = shouldShowWizardHubProviders(runtimeId, opencodeGeneration) && selectedHubProviderId
+    ? (wizardHubProviders ?? []).find(p => p.id === selectedHubProviderId) ?? null
+    : null;
+  const handleSelectWizardHubProvider = (opt: WizardHubProviderOption) => {
+    if (selectedHubProviderId === opt.id) {
+      setSelectedHubProviderId(null);
+      return;
+    }
+    setSelectedHubProviderId(opt.id);
+    if (opt.defaultModel) setModel(opt.defaultModel);
+    if (runtimeId === 'codex-app-server') {
+      setManagedModeState('');
+      setManagedSelectionState(null);
+      setProviderForm(EMPTY_PROVIDER_FORM);
+      setProviderResetHint('');
+    }
+  };
   const handleSubmit = async () => {
     if (!canSubmit || busy) return;
     const gate = codexSubmitGate({
@@ -471,13 +538,42 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
     }
     setPhase('creating');
     setMsg('');
+    setProviderApplyNote(null);
+    pendingHubProviderRef.current = null;
+
+    const applyMode = selectedHubProvider
+      ? wizardHubProviderApplyMode(runtimeId, opencodeGeneration)
+      : 'none';
+    let effectiveDaemonProvider = managedSelection;
+    if (selectedHubProvider && applyMode === 'codex_daemon_bind') {
+      setMsg(t('wizardHubProvider.bindingCodex', { label: selectedHubProvider.label }));
+      const bindCtrl = new AbortController();
+      const bound = await ensureCodexWizardHubProviderBinding(
+        cfg,
+        daemon.daemon_node_id,
+        selectedHubProvider,
+        model,
+        bindCtrl.signal,
+      );
+      if (!pollAlive.current) return;
+      if (!bound.ok) {
+        setPhase('error');
+        setMsg(t('wizardHubProvider.bindCodexFailed', { label: selectedHubProvider.label, error: bound.error }));
+        return;
+      }
+      effectiveDaemonProvider = bound.daemonProvider;
+      setMsg('');
+    } else if (selectedHubProvider && applyMode === 'post_create_apply_hub_provider') {
+      pendingHubProviderRef.current = { provider: selectedHubProvider };
+    }
+
     // flags.copresence:true 只给「Codex（TUI 共存）」(codex-app-server),见 create-node-request.ts。
     const node_spec: CreateNodeRequest['node_spec'] = buildCreateNodeSpec({
       name, runtimeId, model, runtimeModels: runtime.models,
       permissionMode, maxTurns, budget,
       opencodeGeneration, opencodeUnsafeTools,
       codexAutoExecute,
-      ...(managedSelection ? { daemonProvider: managedSelection } : {}),
+      ...(effectiveDaemonProvider ? { daemonProvider: effectiveDaemonProvider } : {}),
       workdirField: workdirForRequest(workdirRoot, workdir),
     });
     submittedSpec.current = node_spec;
@@ -492,9 +588,11 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
       setPhase('awaiting_register');
       setMsg('创建请求已下发，正在监测子节点注册…');
     } else if (res.unconfirmed) {
+      pendingHubProviderRef.current = null;
       setPhase('error');
       setMsg(scrubSecret(`服务器未就绪：${res.error}`, providerForm.apiKey));
     } else {
+      pendingHubProviderRef.current = null;
       setPhase('error');
       setMsg(scrubSecret(`创建失败：${describeProviderCreateError(res) ?? describeOpenCodeCreateError(res) ?? describeNodeNameRejection(res.error, name, 'hub') ?? describeCopresenceError({ error: res.error, field: res.field, runtime: runtimeId }) ?? describeWorkdirError(res.error) ?? res.error}`, providerForm.apiKey));
     }
@@ -580,13 +678,25 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
           phase === 'error' && styles.statusErr,
         ]}>
           {phase === 'creating'
-            ? '正在下发创建请求…'
+            ? (msg || '正在下发创建请求…')
             : phase === 'awaiting_register'
               ? `正在确认 ${normalizeNodeName(name)} 启动…（约 45s）${msg ? `\n${msg}` : ''}`
               : phase === 'done' && childUp
                 ? `✓ ${normalizeNodeName(name)} 已上线`
                 : msg}
         </Text>
+        {phase === 'done' && childUp && providerApplyNote ? (
+          <Text
+            testID="wizard-hub-provider-apply-note"
+            style={[
+              styles.hint,
+              { textAlign: 'center' },
+              providerApplyNote.ok ? styles.statusOk : styles.statusErr,
+            ]}
+          >
+            {providerApplyNote.text}
+          </Text>
+        ) : null}
       </View>
     ) : (
       <>
@@ -695,7 +805,7 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
                   <Pressable key={g} testID={`opencode-generation-${g}`} accessibilityRole="radio"
                     accessibilityState={{ checked: opencodeGeneration === g }}
                     aria-checked={opencodeGeneration === g}
-                    onPress={() => { setOpenCodeGeneration(g); setOpenCodeUnsafeTools(false); }}
+                    onPress={() => { setOpenCodeGeneration(g); setOpenCodeUnsafeTools(false); setSelectedHubProviderId(null); }}
                     style={[styles.choiceRow, opencodeGeneration === g && styles.choiceRowSelected]}>
                     <Text style={styles.choiceText}>{OPENCODE_GENERATION_LABELS[g]}</Text>
                   </Pressable>
@@ -716,6 +826,17 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
               </View>
             ) : null}
             {providerResetHint ? <Text testID="provider-reset-hint" style={styles.hint}>{providerResetHint}</Text> : null}
+            {runtimeId !== 'opencode-cli' ? (
+              <WizardHubProviderPicker
+                providers={wizardHubProviders}
+                loading={wizardHubProvidersLoading}
+                runtimeId={runtimeId}
+                opencodeGeneration={opencodeGeneration}
+                selectedProviderId={selectedHubProviderId}
+                onSelect={handleSelectWizardHubProvider}
+                onOpenHubProviders={onOpenHubProviders}
+              />
+            ) : null}
             {surface.kind === 'codex' ? (
               <>
                 <View testID="codex-auto-execute-options" style={styles.section}>
@@ -738,7 +859,7 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
                 </View>
                 {runtimeId === 'codex-app-server' ? <DaemonCreateProvider key={managedIdentity} cfg={cfg}
                   daemonId={daemon.daemon_node_id} identity={managedIdentity} enabled={managedMode}
-                  onMode={enabled => { setManagedModeState(enabled ? managedIdentity : ''); setManagedSelectionState(null); setProviderForm(EMPTY_PROVIDER_FORM); }}
+                  onMode={enabled => { setManagedModeState(enabled ? managedIdentity : ''); setManagedSelectionState(null); setProviderForm(EMPTY_PROVIDER_FORM); if (enabled) setSelectedHubProviderId(null); }}
                   onSelection={value => setManagedSelectionState(value ? { identity: managedIdentity, value } : null)} /> : null}
                 {!managedMode ? <CodexProviderFields
                   runtimeId={runtimeId}
@@ -746,7 +867,7 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
                   issues={providerIssues}
                   transportOk={transportOk}
                   hubBlocked={providerForm.choice !== 'none' && providerIssues.length === 0}
-                  onChange={next => { setProviderForm(next); setProviderResetHint(''); }}
+                  onChange={next => { setProviderForm(next); setProviderResetHint(''); if (next.choice !== 'none') setSelectedHubProviderId(null); }}
                 /> : null}
               </>
             ) : null}
@@ -764,6 +885,15 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
 
         {cur === 'model' && (
           <View style={styles.section}>
+            <WizardHubProviderPicker
+              providers={wizardHubProviders}
+              loading={wizardHubProvidersLoading}
+              runtimeId={runtimeId}
+              opencodeGeneration={opencodeGeneration}
+              selectedProviderId={selectedHubProviderId}
+              onSelect={handleSelectWizardHubProvider}
+              onOpenHubProviders={onOpenHubProviders}
+            />
             {/* #614 —— 只有 ≥ 2 个可选模型时才有这一步;0 个(跟随宿主登录)/ 1 个写在确认页那一行里。
                 版式与模型命令面板一致:搜索 + provider 分组(带计数) + 当前项 ✓。 */}
             <PaletteSearch
@@ -923,6 +1053,17 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, de
               <SummaryRow k="模型" v={managedSelection?.model || model || runtime.models[0] || '跟随宿主登录'} />
               {managedSelection ? <><Divider /><SummaryRow k={t('providerManagement.create.summary')}
                 v={`${managedSelection.provider_id} · ${managedSelection.auth_id} · r${managedSelection.revision}`} /></> : null}
+              {selectedHubProvider ? (
+                <>
+                  <Divider />
+                  <SummaryRow
+                    k={t('wizardHubProvider.summaryLabel')}
+                    v={wizardHubProviderApplyMode(runtimeId, opencodeGeneration) === 'codex_daemon_bind'
+                      ? t('wizardHubProvider.summaryCodex', { label: selectedHubProvider.label })
+                      : t('wizardHubProvider.summaryPostCreate', { label: selectedHubProvider.label })}
+                  />
+                </>
+              ) : null}
               {surface.kind === 'codex' && providerForm.choice !== 'none' ? (
                 <>
                   <Divider />

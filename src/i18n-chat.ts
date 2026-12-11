@@ -503,5 +503,18 @@ export const chatTranslations = {
   'token.viz.cache': ['缓存命中', 'Cache read'],
   // #6076 —— 聊天模型面板快捷入口：配置 OpenCode V2 Provider / 添加 Key
   'opencodeV2.provider.openFromPalette': ['配置 Provider / 添加 Key', 'Configure Provider / Add Key'],
+  // #6105 —— 聊天鉴权 / Provider 报错直达「切换 / 检查 Provider」
+  'chat.providerError.action': ['切换 / 检查 Provider', 'Switch / Check Provider'],
+  'chat.providerError.openGlobal': ['全局 Provider ›', 'Global Providers ›'],
+  'chat.providerError.auth_invalid.title': ['Provider 鉴权失败（API Key 无效或已失效）', 'Provider authentication failed (invalid or expired key)'],
+  'chat.providerError.auth_invalid.hint': ['请检查该节点的 API Key 是否有效、是否已轮换，或切换至其他已验证 Provider。', 'Check whether this node’s API key is valid/rotated, or switch to another verified provider.'],
+  'chat.providerError.key_missing.title': ['节点缺少可用 API Key', 'Provider API key is missing'],
+  'chat.providerError.key_missing.hint': ['请为该节点补齐 API Key、关联 Hub 密钥库，或一键下发已验证的全局 Provider。', 'Add an API key, bind a Hub Vault secret, or apply a verified global provider to this node.'],
+  'chat.providerError.quota_exceeded.title': ['Provider 账户余额或额度不足', 'Provider quota or credit balance exhausted'],
+  'chat.providerError.quota_exceeded.hint': ['当前服务商配额已用尽，可立即切换到备用 Provider/模型继续对话。', 'The current provider quota is exhausted; switch to a backup provider or model to continue.'],
+  'chat.providerError.rate_limit.title': ['触发上游服务商限流（HTTP 429）', 'Upstream provider rate limit reached (HTTP 429)'],
+  'chat.providerError.rate_limit.hint': ['请求频率触发限流，可稍后重试或临时切换至其他已验证 Provider。', 'Requests are currently rate-limited; retry shortly or switch to another verified provider.'],
+  'chat.providerError.provider_unavailable.title': ['当前 Provider 或模型不可用', 'Provider or model unavailable'],
+  'chat.providerError.provider_unavailable.hint': ['所选配置可能已停用或接口地址有误，建议检查 Provider 状态或切换模型。', 'The configured provider may be disabled or misconfigured; inspect provider status or switch models.'],
 } satisfies Record<string, readonly [string, string]>;
 registerTranslations(chatTranslations);
