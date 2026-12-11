@@ -642,6 +642,9 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.688:
+            - 修复：macOS 安装包的最低系统版本声明更正为 11.0（此前声明 10.13，但包为 Apple Silicon 专用，10.x 上会装完打不开）。
+
             What's new in 0.2.687:
             - 改进：agy 额度卡片显示当前登录账号（已脱敏），并提供一键重新登录 / 切换账号；节点详情页同步这段状态（#6115）。
 
