@@ -3251,7 +3251,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     return () => clearTimeout(timer);
   }, [effectiveModel]);
   // 缺 node_id 或 scope 不匹配 → 立即不显示旧 target（同一个 render 内判定，不依赖后续 effect）。
-  const targetNode = wantedNodeId && resolvedTarget && resolvedTarget.scope === scopeToken ? resolvedTarget.node : null;
+  const targetNode = useMemo(() => {
+    const base = wantedNodeId && resolvedTarget && resolvedTarget.scope === scopeToken ? resolvedTarget.node : null;
+    if (!base) return null;
+    const reportedVersion = (controlSession as (Session & { version?: string | null }) | null)?.version ?? null;
+    return base.version || !reportedVersion ? base : { ...base, version: reportedVersion };
+  }, [wantedNodeId, resolvedTarget, scopeToken, controlSession]);
   const [switchState, setSwitchState] = useState<{ kind: 'idle' | 'unsupported' | 'error'; message?: string }>({ kind: 'idle' });
   // footer 的模型/档位：同 scope 未过期的受权 config 优先，否则只信定向会话上报；都没有就是未知。
   // 分开展示（模型 / 档位两个控件），未知就是未知，不拿默认值冒充。

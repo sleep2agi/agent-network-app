@@ -1106,7 +1106,12 @@ export default function NodeDetailScreen({
         {!readOnly && node && isOpenCodeV2Node(node) ? (
           <View testID="node-detail-opencode-v2-provider" style={{ marginTop: spacing.lg, gap: spacing.xs }}>
             <Text style={{ color: colors.text, fontSize: typeScale.body, fontWeight: weight.strong }}>OpenCode V2 Provider</Text>
-            <OpenCodeV2ProviderPanel cfg={cfg} node={node} embedded onCatalogChanged={() => { void load(); }} />
+            <OpenCodeV2ProviderPanel
+              cfg={cfg}
+              node={{ ...node, version: node.version ?? (s as Session & { version?: string | null }).version ?? null }}
+              embedded
+              onCatalogChanged={() => { void load(); }}
+            />
           </View>
         ) : null}
         {node && (node.runtime === 'codex-app-server' || node.runtime === 'codex-sdk') ? (

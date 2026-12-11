@@ -17,7 +17,10 @@ import {
   OpenCodeV2CustomProviderSection,
   type OpenCodeV2CustomNodeRef,
 } from './OpenCodeV2CustomProviderSection';
-import { fetchHubSecrets, type HubConfig, type HubNode, type HubSecretKey } from './api';
+import { fetchHubSecrets, fetchStatus, type HubConfig, type HubNode, type HubSecretKey } from './api';
+import { useTranslation } from './i18n-react';
+import './i18n-hub-provider-management';
+import { checkOpenCodeV2NodeVersion, enrichNodesWithStatusVersions } from './opencode-v2-version-gate';
 import type { PaletteCatalogSnapshot } from './composer-model-palette';
 import { colors, onThemeChange, radius, spacing, type as typeScale, weight } from './theme';
 import {
@@ -100,12 +103,23 @@ export function OpenCodeV2ProviderPanel({
   initialTab = 'connected',
   onCatalogChanged,
 }: OpenCodeV2ProviderPanelProps) {
+  const { t } = useTranslation();
   const [, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
 
+  const [resolvedVersion, setResolvedVersion] = useState<string | null>(() => node.version ?? null);
+  useEffect(() => {
+    setResolvedVersion(node.version ?? null);
+  }, [node.node_id, node.version]);
+  const versionGate = useMemo(() => checkOpenCodeV2NodeVersion(resolvedVersion), [resolvedVersion]);
+  const effectiveNode = useMemo(
+    () => (resolvedVersion && resolvedVersion !== node.version ? { ...node, version: resolvedVersion } : node),
+    [node, resolvedVersion],
+  );
+
   const [tab, setTab] = useState<'connected' | 'all' | 'custom'>(initialTab);
   const [customCount, setCustomCount] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !checkOpenCodeV2NodeVersion(node.version).blocked);
   const [unsupportedMsg, setUnsupportedMsg] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [integrations, setIntegrations] = useState<OpenCodeV2IntegrationSummary[]>([]);
@@ -177,13 +191,29 @@ export function OpenCodeV2ProviderPanel({
     setFieldErrors({});
   }, []);
 
-  const loadAll = useCallback(async (opts?: { silent?: boolean }) => {
+  const loadAll = useCallback(async (opts?: { silent?: boolean; recheckVersion?: boolean }) => {
     abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
-    if (!opts?.silent) setLoading(true);
     setLoadError(null);
     setUnsupportedMsg(null);
+    let currentVersion: string | null = opts?.recheckVersion ? null : (node.version?.trim() || null);
+    if (currentVersion && checkOpenCodeV2NodeVersion(currentVersion).blocked) {
+      setLoading(false);
+      return;
+    }
+    if (!opts?.silent) setLoading(true);
+    if (!currentVersion) {
+      const statusRes = await fetchStatus(cfg).catch(() => null);
+      if (!mountedRef.current || ctrl.signal.aborted) return;
+      const enriched = enrichNodesWithStatusVersions([node], statusRes?.sessions)[0];
+      currentVersion = enriched?.version?.trim() || node.version?.trim() || null;
+      setResolvedVersion(currentVersion);
+    }
+    if (checkOpenCodeV2NodeVersion(currentVersion).blocked) {
+      setLoading(false);
+      return;
+    }
     const [intRes, credRes] = await Promise.all([
       listOpenCodeV2Integrations(cfg, node.node_id, { signal: ctrl.signal }),
       listOpenCodeV2Credentials(cfg, node.node_id, { signal: ctrl.signal }),
@@ -206,7 +236,7 @@ export function OpenCodeV2ProviderPanel({
     if (!opts?.silent && creds.length === 0 && !list.some(i => (i.connections?.length ?? 0) > 0)) {
       setTab('all');
     }
-  }, [cfg.serverUrl, cfg.token, cfg.networkId, node.node_id]);
+  }, [cfg.serverUrl, cfg.token, cfg.networkId, node.node_id, node.version]);
 
   useEffect(() => { void loadAll(); }, [loadAll]);
 
@@ -692,6 +722,50 @@ export function OpenCodeV2ProviderPanel({
         <View style={styles.centerBox}>
           <ActivityIndicator color={colors.accent} />
           <Text style={styles.mutedText}>正在读取 OpenCode V2 Provider 目录…</Text>
+        </View>
+      </View>
+    );
+  }
+
+  if (versionGate.blocked && versionGate.currentVersion) {
+    return (
+      <View style={rootStyle} testID="opencode-v2-version-gate">
+        <View style={[styles.noticeCard, { borderColor: colors.blocked }]}>
+          <Ionicons name="alert-circle-outline" size={20} color={colors.blocked} />
+          <View style={{ flex: 1, gap: 6 }}>
+            <Text style={styles.cardTitle}>{t('hubProvider.opencodeV2VersionTitle')}</Text>
+            <Text style={{ color: colors.blocked, fontSize: 13, fontWeight: '600' }}>
+              {t('hubProvider.opencodeV2VersionLine', {
+                current: versionGate.currentVersion,
+                required: versionGate.requiredVersion,
+              })}
+            </Text>
+            <Text style={styles.mutedText}>
+              {t('hubProvider.opencodeV2VersionHint', {
+                current: versionGate.currentVersion,
+                required: versionGate.requiredVersion,
+              })}
+            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm, marginTop: 2 }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ disabled: true }}
+                disabled
+                testID="opencode-v2-version-blocked-action"
+                style={[styles.smallBtn, { opacity: 0.45 }]}
+              >
+                <Text style={styles.mutedText}>{t('hubProvider.opencodeV2VersionBlockedAction')}</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void loadAll({ recheckVersion: true })}
+                accessibilityRole="button"
+                testID="opencode-v2-version-recheck"
+                style={styles.inlineLink}
+              >
+                <Text style={styles.linkText}>{t('hubProvider.opencodeV2VersionRecheck')}</Text>
+              </Pressable>
+            </View>
+          </View>
         </View>
       </View>
     );
@@ -1281,7 +1355,7 @@ export function OpenCodeV2ProviderPanel({
       {tab === 'custom' ? (
         <OpenCodeV2CustomProviderSection
           cfg={cfg}
-          node={node}
+          node={effectiveNode}
           embedded={embedded}
           onCountChanged={setCustomCount}
           onCatalogChanged={() => {

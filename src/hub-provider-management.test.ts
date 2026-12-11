@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { EMPTY_HUB_PROVIDER, hubProviderInput, parseHubProvider, parseHubProviderCatalog } from './hub-provider-management';
+import { EMPTY_HUB_PROVIDER, hubProviderInput, isValidHubProviderModelId, parseHubProvider, parseHubProviderCatalog } from './hub-provider-management';
+import {
+  HUB_PROVIDER_PRESETS,
+  applyHubProviderPreset,
+  detectHubProviderPresetId,
+} from './hub-provider-presets';
 let passed = 0;
 const test = (name: string, fn: () => void) => { fn(); passed++; console.log(`PASS ${name}`); };
 const row = () => ({ id: 'shared', label: 'Shared', enabled: true, protocol: 'openai-responses', baseUrl: 'https://api.example.test/v1',
@@ -41,5 +46,109 @@ test('both live routes select the real scoped page, not demo storage', () => {
   const screen = readFileSync(new URL('./HubProviderManagementScreen.tsx', import.meta.url), 'utf8');
   assert(!/demo|localStorage|AsyncStorage|simulateProvider/.test(screen));
   assert(screen.includes('key={JSON.stringify([cfg.serverUrl, cfg.networkId, cfg.token])}'));
+  assert(screen.includes('hub-provider-presets'));
+  assert(screen.includes('applyHubProviderPreset'));
 });
-console.log(`${passed}/4 core tests passed`);
+test('slash-namespaced model IDs are accepted while unsafe slash/traversal/control inputs are rejected', () => {
+  for (const valid of [
+    'gpt-4.1',
+    'deepseek-chat',
+    'anthropic/claude-sonnet-4-5',
+    'deepseek/deepseek-chat',
+    'meta-llama/llama-3.3-70b-instruct:free',
+    'openai/gpt-4.1-mini',
+    'org/family/model-v1.2',
+  ]) {
+    assert.equal(isValidHubProviderModelId(valid), true, `expected valid: ${valid}`);
+  }
+  for (const invalid of [
+    '',
+    '/anthropic/claude-sonnet-4-5',
+    'anthropic/claude-sonnet-4-5/',
+    'anthropic//claude-sonnet-4-5',
+    '../claude',
+    'anthropic/..',
+    'anthropic/../openai',
+    'a..b',
+    'anthropic/.hidden',
+    'anthropic/claude\x00',
+    'anthropic/claude\n',
+    'anthropic/ claude',
+    'a'.repeat(101),
+  ]) {
+    assert.equal(isValidHubProviderModelId(invalid), false, `expected invalid: ${JSON.stringify(invalid)}`);
+  }
+  const f = {
+    ...EMPTY_HUB_PROVIDER,
+    id: 'openrouter',
+    label: 'OpenRouter',
+    protocol: 'openai-chat-completions' as const,
+    baseUrl: 'https://openrouter.ai/api/v1',
+    models: 'anthropic/claude-sonnet-4-5, deepseek/deepseek-chat',
+    secretKeyRef: 'OPENROUTER_API_KEY',
+  };
+  assert.deepEqual(hubProviderInput(f)?.models, ['anthropic/claude-sonnet-4-5', 'deepseek/deepseek-chat']);
+  assert.equal(hubProviderInput({ ...f, models: '/bad-leading' }), null);
+  assert.equal(hubProviderInput({ ...f, models: 'bad-trailing/' }), null);
+  assert.equal(hubProviderInput({ ...f, models: 'bad//double' }), null);
+  assert.equal(hubProviderInput({ ...f, models: 'bad/../traversal' }), null);
+  assert(parseHubProvider({
+    ...row(),
+    protocol: 'openai-chat-completions',
+    compatible_runtimes: [],
+    models: ['anthropic/claude-sonnet-4-5', 'deepseek/deepseek-chat'],
+  }));
+});
+test('9 provider presets prefill valid editable forms and preserve credentials / locked edit ID', () => {
+  assert.equal(HUB_PROVIDER_PRESETS.length, 9);
+  assert.deepEqual(
+    HUB_PROVIDER_PRESETS.map(p => p.presetId),
+    ['openai', 'anthropic', 'deepseek', 'openrouter', 'dashscope', 'kimi', 'minimax', 'zhipu', 'custom'],
+  );
+  const expected: Record<string, { protocol: string; baseUrl: string }> = {
+    openai: { protocol: 'openai-responses', baseUrl: 'https://api.openai.com/v1' },
+    anthropic: { protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com' },
+    deepseek: { protocol: 'openai-chat-completions', baseUrl: 'https://api.deepseek.com/v1' },
+    openrouter: { protocol: 'openai-chat-completions', baseUrl: 'https://openrouter.ai/api/v1' },
+    dashscope: { protocol: 'openai-chat-completions', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+    kimi: { protocol: 'openai-chat-completions', baseUrl: 'https://api.moonshot.cn/v1' },
+    minimax: { protocol: 'anthropic-messages', baseUrl: 'https://api.minimaxi.com/anthropic' },
+    zhipu: { protocol: 'openai-chat-completions', baseUrl: 'https://open.bigmodel.cn/api/paas/v4' },
+  };
+  for (const [presetId, spec] of Object.entries(expected)) {
+    const applied = applyHubProviderPreset(
+      { ...EMPTY_HUB_PROVIDER, secretKeyRef: 'MY_VAULT_KEY' },
+      presetId as any,
+    );
+    assert.equal(applied.protocol, spec.protocol, presetId);
+    assert.equal(applied.baseUrl, spec.baseUrl, presetId);
+    assert.equal(applied.secretKeyRef, 'MY_VAULT_KEY', `${presetId} preserves secretKeyRef`);
+    assert(hubProviderInput(applied) !== null, `${presetId} produces valid hubProviderInput with Vault key`);
+    assert(hubProviderInput({ ...applied, secretKeyRef: undefined, key: 'TEST-ONLY-key' }) !== null, `${presetId} produces valid hubProviderInput with API key`);
+    assert.equal(detectHubProviderPresetId(applied), presetId);
+  }
+  const deepseek = applyHubProviderPreset(EMPTY_HUB_PROVIDER, 'deepseek');
+  assert(deepseek.models.includes('deepseek-chat') && deepseek.models.includes('deepseek-reasoner'));
+  const openrouter = applyHubProviderPreset(EMPTY_HUB_PROVIDER, 'openrouter');
+  assert(openrouter.models.includes('/'));
+
+  // Custom preset clears template fields on new form while preserving credentials
+  const cleared = applyHubProviderPreset({ ...deepseek, key: 'TEST-ONLY-key' }, 'custom');
+  assert.equal(cleared.id, '');
+  assert.equal(cleared.label, '');
+  assert.equal(cleared.baseUrl, '');
+  assert.equal(cleared.models, '');
+  assert.equal(cleared.key, 'TEST-ONLY-key');
+
+  // Editing an existing provider (revision > 0) preserves locked id and revision
+  const editing = { ...EMPTY_HUB_PROVIDER, id: 'my-existing-id', label: 'Old', baseUrl: 'https://old.example/v1', models: 'm1', revision: 3 };
+  const editedPreset = applyHubProviderPreset(editing, 'deepseek');
+  assert.equal(editedPreset.id, 'my-existing-id');
+  assert.equal(editedPreset.revision, 3);
+  assert.equal(editedPreset.baseUrl, 'https://api.deepseek.com/v1');
+  const editedCustom = applyHubProviderPreset(editing, 'custom');
+  assert.equal(editedCustom.id, 'my-existing-id');
+  assert.equal(editedCustom.revision, 3);
+  assert.equal(editedCustom.baseUrl, 'https://old.example/v1');
+});
+console.log(`${passed}/6 core tests passed`);
