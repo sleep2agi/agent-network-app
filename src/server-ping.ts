@@ -34,8 +34,10 @@ export async function probeHealth(cfg: HubConfig, now: () => number = defaultNow
 /** `/health` 正文里的 `version`;不是 JSON / 没有这个字段 ⇒ undefined。纯函数,单测用。 */
 export function healthVersion(body: string): string | undefined {
   try {
-    const v = (JSON.parse(body) as { version?: unknown })?.version;
-    return typeof v === 'string' && /^\d+\.\d+\.\d+/.test(v) ? v : undefined;
+    const raw = (JSON.parse(body) as { version?: unknown })?.version;
+    if (typeof raw !== 'string') return undefined;
+    const v = raw.trim().replace(/^v(?=\d)/i, '');
+    return /^\d+\.\d+\.\d+/.test(v) ? v : undefined;
   } catch { return undefined; }
 }
 

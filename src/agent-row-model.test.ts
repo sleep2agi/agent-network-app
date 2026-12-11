@@ -6,7 +6,7 @@
 
 import {
   AGENT_ROW_AVATAR, AGENT_ROW_DOT, AGENT_ROW_GAP, AGENT_ROW_HEIGHT, AGENT_ROW_PAD_X, AGENT_ROW_SEPARATOR_INSET,
-  agentRowModel, chatLatestKey, formatRowTime, latestChatMessage, latestForAgentRow, latestMessageByAgent, previewText, rowActivity, rowStatus,
+  agentRowModel, chatLatestKey, formatRowTime, latestChatMessage, latestForAgentRow, latestMessageByAgent, previewText, rowActivity, rowStatus, stripDuplicateAliasPrefix,
 } from './agent-row-model';
 import { latestMessageAtByAgent } from './agent-unread-counts';
 
@@ -171,6 +171,41 @@ const resolvedOther = latestForAgentRow(baseByAgent, scopedChatLatest, '另一�
 ck('newer server user_inbox message still beats older chatLatest in the same network',
   resolvedOther?.at === Date.parse('2026-11-22T15:55:00Z') && resolvedOther?.text === '更新的推送',
   JSON.stringify(resolvedOther));
+
+// ── #5429: strip redundant leading [Agent名] / 【Agent名】 self-prefix from row previews ──
+ck('#5429 stripDuplicateAliasPrefix strips [alias] and 【alias】 self-prefixes (with optional colon)',
+  stripDuplicateAliasPrefix('[通信欧] 已审合并入 PR #473', '通信欧') === '已审合并入 PR #473'
+  && stripDuplicateAliasPrefix('[通信欧]：已完成复核', '通信欧') === '已完成复核'
+  && stripDuplicateAliasPrefix('[通信欧]: Done', '通信欧') === 'Done'
+  && stripDuplicateAliasPrefix('【通信鸽3号】收到，马上跟进', '通信鸽3号') === '收到，马上跟进'
+  && stripDuplicateAliasPrefix('【通信鸽3号】：测试全绿', '通信鸽3号') === '测试全绿');
+
+ck('#5429 stripDuplicateAliasPrefix keeps other-agent prefixes and prefix-only text intact',
+  stripDuplicateAliasPrefix('[通信鸽] 转交任务', '通信欧') === '[通信鸽] 转交任务'
+  && stripDuplicateAliasPrefix('[通信欧]', '通信欧') === '[通信欧]'
+  && stripDuplicateAliasPrefix('[通信欧] [附件] report.pdf', '通信欧') === '[附件] report.pdf');
+
+const strippedMdSelf = previewText('[通信欧] **已审合** PR `#1948`\n```text\nCI 21/21\n```', 80, '通信欧');
+ck('#5429 previewText strips both Markdown markers and self [alias] prefix together',
+  strippedMdSelf === '已审合 PR #1948 CI 21/21',
+  JSON.stringify(strippedMdSelf));
+
+const byAgentSelf = latestMessageByAgent({
+  serverBody: { messages: [
+    { from_session: '通信欧', created_at: '2026-11-22 16:00:00', content: '[通信欧] **已合入** main' },
+  ] },
+});
+ck('#5429 latestMessageByAgent strips self [alias] prefix automatically',
+  byAgentSelf['通信欧']?.text === '已合入 main',
+  JSON.stringify(byAgentSelf['通信欧']));
+
+const rowWithSelfPrefix = agentRowModel(
+  { alias: '通信欧', status: 'idle', task: null },
+  { latest: { at: Date.parse('2026-11-22T16:00:00Z'), text: '[通信欧] 收到任务' } },
+);
+ck('#5429 agentRowModel strips duplicate [alias] prefix even from pre-built LatestMessage',
+  rowWithSelfPrefix.preview === '收到任务',
+  JSON.stringify(rowWithSelfPrefix.preview));
 
 console.log(`${p}/${t} passed`);
 process.exit(p === t ? 0 : 1);

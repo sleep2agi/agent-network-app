@@ -645,7 +645,8 @@ function HostRow({ host: h, wide, first, onPress }: { host: HostLevel; wide: boo
             <View key={m.key} style={styles.meterLinePhone}>
               <Text style={styles.meterLabelPhone}>{m.label}</Text>
               <MeterBar meter={h[m.key]} stale={h.stale} grow testID={`server-host-bar-${m.key}-${h.hostname}`} />
-              <Text style={styles.meterValuePhone} numberOfLines={1}>
+              {/* #5429: 手机单列窄屏同样允许折两行，避免「load 33.16 / 16 核」截断丢掉「核」字。 */}
+              <Text style={styles.meterValuePhone} numberOfLines={2}>
                 <Text style={[styles.meterPct, { color: pctColor(h[m.key]) }]}>{h[m.key].value}</Text>
                 {h[m.key].detail !== '—' ? <Text style={styles.meterDetailInline}>{`  ${h[m.key].detail}`}</Text> : null}
               </Text>
