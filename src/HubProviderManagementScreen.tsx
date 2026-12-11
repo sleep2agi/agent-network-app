@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from './ui-text';
-import { fetchHostSupervisors, fetchHubNodes, type HubConfig, type HubNode, type HostSupervisorDaemon } from './api';
+import { fetchHostSupervisors, fetchHubNodes, fetchScopedStatus, type HubConfig, type HubNode, type HostSupervisorDaemon } from './api';
 import { readHubProviderCatalogInfo, saveHubProviderConfig, bindHubProviderConfig } from './hub-provider-management-api';
 import { applyHubProviderToOpenCodeV2 } from './opencode-v2-provider-api';
 import {
@@ -10,6 +10,13 @@ import {
   formatOpenCodeV2ProviderError,
   isHubProviderApplicableToOpenCodeV2,
 } from './opencode-v2-provider-model';
+import { checkOpenCodeV2NodeVersion, enrichNodesWithStatusVersions } from './opencode-v2-version-gate';
+import {
+  HUB_PROVIDER_PRESETS,
+  applyHubProviderPreset,
+  detectHubProviderPresetId,
+  type HubProviderPresetId,
+} from './hub-provider-presets';
 import { confusableSecretGroups, isInConfusableGroup } from './secret-name-hints';
 import { readHubTokenNames } from './hub-token-management-api';
 import { EMPTY_HUB_PROVIDER, hubProviderInput, type HubProvider, type HubProviderForm } from './hub-provider-management';
@@ -18,7 +25,7 @@ import { buttonStyle, buttonTextStyle } from './elevation';
 import { useTranslation } from './i18n-react';
 import './i18n-hub-provider-management';
 import './i18n-provider-management';
-import { colors, spacing, radius, type } from './theme';
+import { colors, onThemeChange, spacing, radius, type } from './theme';
 
 export default function HubProviderManagementScreen({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void }) {
   // Remount on identity changes: no frame of another network's catalog or key.
@@ -27,6 +34,8 @@ export default function HubProviderManagementScreen({ cfg, onBack }: { cfg: HubC
 
 function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void }) {
   const { t } = useTranslation();
+  const [, setThemeTick] = useState(0);
+  useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
   const wide = useWindowDimensions().width >= 1000;
   const [rows, setRows] = useState<HubProvider[] | null>(null);
   const [daemons, setDaemons] = useState<HostSupervisorDaemon[] | null>(null);
@@ -34,6 +43,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const [v2ApplyingId, setV2ApplyingId] = useState<string | null>(null);
   const [v2Receipts, setV2Receipts] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [form, setForm] = useState<HubProviderForm>({ ...EMPTY_HUB_PROVIDER });
+  const [selectedPreset, setSelectedPreset] = useState<HubProviderPresetId | null>(null);
   const [credentialMode, setCredentialMode] = useState<'key' | 'reference'>('key');
   const [secretReferences, setSecretReferences] = useState(false);
   const [secretNames, setSecretNames] = useState<string[] | null>(null);
@@ -58,17 +68,18 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     reading.current?.abort();
     const ctrl = new AbortController(); reading.current = ctrl;
     setLoading(true); setRows(null); setDaemons(null); setV2Nodes(null); choose(null); setTargets([]); setConfirm(false); setReceipts({}); setV2Receipts({});
-    const [catalog, hosts, names, nodeList] = await Promise.all([
+    const [catalog, hosts, names, nodeList, statusRes] = await Promise.all([
       readHubProviderCatalogInfo(cfg, ctrl.signal),
       fetchHostSupervisors(cfg),
       readHubTokenNames(cfg, ctrl.signal),
       fetchHubNodes(cfg).catch(() => null),
+      fetchScopedStatus(cfg).catch(() => null),
     ]);
     if (ctrl.signal.aborted || !live.current) return;
     setRows(catalog?.providers ?? null);
     setSecretReferences(catalog?.secretReferences === true); setSecretNames(names);
     setDaemons(hosts.ok ? hosts.daemons.filter(d => d.online === true && typeof d.daemon_node_id === 'string') : null);
-    setV2Nodes(nodeList ? filterOpenCodeV2Nodes(nodeList.nodes) : []);
+    setV2Nodes(nodeList ? enrichNodesWithStatusVersions(filterOpenCodeV2Nodes(nodeList.nodes), statusRes?.sessions) : []);
     setLoading(false); setNote(catalog === null ? 'hubProvider.unconfirmed' : '');
   };
   useEffect(() => {
@@ -77,7 +88,15 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   }, []);
   // 只差大小写/下划线的密钥名（TM_PAT 与 TMPAT）在这里是「选错就换了一把钥匙」：标出来。
   const confusableGroups = useMemo(() => confusableSecretGroups(secretNames ?? []), [secretNames]);
-  const field = (name: keyof HubProviderForm, value: string) => setForm(f => ({ ...f, [name]: value }));
+  const activePreset = selectedPreset ?? detectHubProviderPresetId(form);
+  const field = (name: keyof HubProviderForm, value: string) => {
+    setSelectedPreset(null);
+    setForm(f => ({ ...f, [name]: value }));
+  };
+  const choosePreset = (presetId: HubProviderPresetId, localizedLabel?: string) => {
+    setSelectedPreset(presetId);
+    setForm(prev => applyHubProviderPreset(prev, presetId, presetId === 'custom' ? undefined : { label: localizedLabel }));
+  };
   const save = async () => {
     if (locked.current || !secure || rows === null || !hubProviderInput(form)
       || (credentialMode === 'reference' && (!secretReferences || !form.secretKeyRef || !secretNames?.includes(form.secretKeyRef)))) return;
@@ -113,6 +132,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   };
   const applyToOpenCodeV2 = async (targetNode: HubNode) => {
     if (locked.current || v2ApplyingId || !provider || !canApplyV2) return;
+    if (checkOpenCodeV2NodeVersion(targetNode.version).blocked) return;
     setV2ApplyingId(targetNode.node_id);
     try {
       const res = await applyHubProviderToOpenCodeV2(cfg, targetNode.node_id, { hubProviderId: provider.id });
@@ -157,7 +177,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             <Text style={{ color: colors.textSecondary }}>{p.protocol} · {p.models.length} {t('hubProvider.models')}</Text>
             <Text style={{ color: colors.textMuted }}>{t('hubProvider.source', { revision: p.revision })}</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-              {button('hubProvider.edit', () => { setCredentialMode(p.secret_key_ref ? 'reference' : 'key'); setForm({ ...p, models: p.models.join(', '), key: '', ...(p.secret_key_ref ? { secretKeyRef: p.secret_key_ref } : {}) }); }, busy)}
+              {button('hubProvider.edit', () => { setSelectedPreset(null); setCredentialMode(p.secret_key_ref ? 'reference' : 'key'); setForm({ ...p, models: p.models.join(', '), key: '', ...(p.secret_key_ref ? { secretKeyRef: p.secret_key_ref } : {}) }); }, busy)}
               {button('hubProvider.choose', () => { choose(p.id); setTargets([]); setConfirm(false); setReceipts({}); setV2Receipts({}); }, busy, false, `hub-provider-choose-${p.id}`)}
             </View>
           </View>)}
@@ -205,23 +225,55 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           {v2Nodes?.map(n => {
             const applying = v2ApplyingId === n.node_id;
             const receipt = v2Receipts[n.node_id];
+            const versionGate = checkOpenCodeV2NodeVersion(n.version);
+            const versionLabel = versionGate.displayVersion;
             return (
               <View key={n.node_id} style={{ gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.inputBg }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
                   <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                     <Text style={{ color: colors.text, fontWeight: '600' }} numberOfLines={1}>{n.alias}</Text>
                     <Text style={{ color: colors.textMuted, fontSize: 12 }} numberOfLines={1}>
-                      {n.lifecycle_state ?? 'unknown'}{n.model ? ` · ${n.model}` : ''}
+                      {n.lifecycle_state ?? 'unknown'}{versionLabel ? ` · ${versionLabel}` : ''}{n.model ? ` · ${n.model}` : ''}
                     </Text>
                   </View>
                   {button(
-                    applying ? 'hubProvider.opencodeV2Applying' : 'hubProvider.opencodeV2Apply',
+                    versionGate.blocked
+                      ? 'hubProvider.opencodeV2VersionBlockedAction'
+                      : applying
+                        ? 'hubProvider.opencodeV2Applying'
+                        : 'hubProvider.opencodeV2Apply',
                     () => void applyToOpenCodeV2(n),
-                    busy || !canApplyV2 || Boolean(v2ApplyingId),
-                    true,
+                    busy || !canApplyV2 || Boolean(v2ApplyingId) || versionGate.blocked,
+                    !versionGate.blocked,
                     `hub-provider-apply-opencode-${n.node_id}`,
                   )}
                 </View>
+                {versionGate.blocked && versionGate.currentVersion ? (
+                  <View
+                    testID={`hub-provider-opencode-version-gate-${n.node_id}`}
+                    style={{
+                      gap: 4,
+                      padding: spacing.sm + 2,
+                      borderRadius: radius.sm,
+                      backgroundColor: colors.tonalBg,
+                      borderWidth: 1,
+                      borderColor: colors.blocked,
+                    }}
+                  >
+                    <Text style={{ color: colors.blocked, fontSize: 12, fontWeight: '600' }}>
+                      {t('hubProvider.opencodeV2VersionLine', {
+                        current: versionGate.currentVersion,
+                        required: versionGate.requiredVersion,
+                      })}
+                    </Text>
+                    <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
+                      {t('hubProvider.opencodeV2VersionHint', {
+                        current: versionGate.currentVersion,
+                        required: versionGate.requiredVersion,
+                      })}
+                    </Text>
+                  </View>
+                ) : null}
                 {receipt ? (
                   <Text
                     testID={`hub-provider-opencode-receipt-${n.node_id}`}
@@ -238,7 +290,40 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       <View style={[card, { flex: 1 }]}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: spacing.sm }}>
           {heading('hubProvider.form')}
-          {button('hubProvider.new', () => { setCredentialMode('key'); setForm({ ...EMPTY_HUB_PROVIDER }); }, busy)}
+          {button('hubProvider.new', () => { setSelectedPreset(null); setCredentialMode('key'); setForm({ ...EMPTY_HUB_PROVIDER }); }, busy)}
+        </View>
+        <View style={{ gap: spacing.xs }} testID="hub-provider-presets">
+          <Text style={{ color: colors.textSecondary, fontWeight: '600' }}>{t('hubProvider.presets')}</Text>
+          <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>{t('hubProvider.presetsHint')}</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs + 2, marginTop: 2 }}>
+            {HUB_PROVIDER_PRESETS.map(preset => {
+              const selected = activePreset === preset.presetId;
+              const chipLabel = t(preset.nameKey);
+              return (
+                <Pressable
+                  key={preset.presetId}
+                  testID={`hub-provider-preset-${preset.presetId}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected, disabled: busy }}
+                  disabled={busy}
+                  onPress={() => choosePreset(preset.presetId, chipLabel)}
+                  style={({ pressed }) => ({
+                    paddingHorizontal: spacing.sm + 4,
+                    paddingVertical: 7,
+                    borderRadius: radius.pill,
+                    backgroundColor: selected ? colors.tonalBg : colors.inputBg,
+                    borderWidth: 1,
+                    borderColor: selected ? colors.accent : colors.border,
+                    opacity: busy ? 0.5 : pressed ? 0.78 : 1,
+                  })}
+                >
+                  <Text style={{ color: selected ? colors.accent : colors.text, fontSize: 12, fontWeight: selected ? '600' : '500' }}>
+                    {chipLabel}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
         <Text style={{ color: colors.textSecondary }}>{t('hubProvider.credentialSource')}</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>

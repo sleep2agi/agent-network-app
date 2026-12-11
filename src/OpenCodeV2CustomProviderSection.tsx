@@ -1,10 +1,12 @@
 // #6077 (parent #6072 PR5) — OpenCode V2 Custom Provider (`opencode.json` `providers`)
 // CRUD form + Hub Provider one-click apply (`apply_hub_provider`) + ApplyHint restart banner.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import { AppSwitch } from './AppSwitch';
+import { useTranslation } from './i18n-react';
+import './i18n-hub-provider-management';
 import {
   fetchHubSecrets,
   runNodeLifecycleAction,
@@ -15,6 +17,7 @@ import {
 import { readHubProviderCatalog } from './hub-provider-management-api';
 import type { HubProvider } from './hub-provider-management';
 import { colors, onThemeChange, radius, spacing, type as typeScale, weight } from './theme';
+import { checkOpenCodeV2NodeVersion } from './opencode-v2-version-gate';
 import {
   applyHubProviderToOpenCodeV2,
   deleteOpenCodeV2CustomProvider,
@@ -38,7 +41,7 @@ import {
 } from './opencode-v2-provider-model';
 
 export type OpenCodeV2CustomNodeRef = Pick<HubNode, 'node_id' | 'alias' | 'runtime' | 'model'>
-  & Partial<Pick<HubNode, 'lifecycle_controllable' | 'lifecycle_daemon_node_id' | 'managed' | 'adoption'>>;
+  & Partial<Pick<HubNode, 'version' | 'lifecycle_controllable' | 'lifecycle_daemon_node_id' | 'managed' | 'adoption'>>;
 
 export interface OpenCodeV2CustomProviderSectionProps {
   cfg: HubConfig;
@@ -55,16 +58,18 @@ export function OpenCodeV2CustomProviderSection({
   onCountChanged,
   onCatalogChanged,
 }: OpenCodeV2CustomProviderSectionProps) {
+  const { t } = useTranslation();
   const [, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
+  const versionGate = useMemo(() => checkOpenCodeV2NodeVersion(node.version), [node.version]);
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !checkOpenCodeV2NodeVersion(node.version).blocked);
   const [customProviders, setCustomProviders] = useState<OpenCodeV2CustomProviderSummary[]>([]);
   const [customUnsupported, setCustomUnsupported] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [hubProviders, setHubProviders] = useState<HubProvider[] | null>(null);
-  const [hubLoading, setHubLoading] = useState(true);
+  const [hubLoading, setHubLoading] = useState(() => !checkOpenCodeV2NodeVersion(node.version).blocked);
   const [applyingHubId, setApplyingHubId] = useState<string | null>(null);
 
   const [draft, setDraft] = useState<CustomProviderFormDraft | null>(null);
@@ -107,6 +112,13 @@ export function OpenCodeV2CustomProviderSection({
 
   const loadData = useCallback(async (opts?: { silent?: boolean }) => {
     abortRef.current?.abort();
+    if (checkOpenCodeV2NodeVersion(node.version).blocked) {
+      setLoading(false);
+      setHubLoading(false);
+      setLoadError(null);
+      setCustomUnsupported(null);
+      return;
+    }
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     if (!opts?.silent) {
@@ -134,7 +146,7 @@ export function OpenCodeV2CustomProviderSection({
     const list = Array.isArray(customRes.result?.providers) ? customRes.result.providers : [];
     setCustomProviders(list);
     onCountRef.current?.(list.length);
-  }, [cfg.serverUrl, cfg.token, cfg.networkId, node.node_id]);
+  }, [cfg.serverUrl, cfg.token, cfg.networkId, node.node_id, node.version]);
 
   useEffect(() => { void loadData(); }, [loadData]);
 
@@ -179,7 +191,7 @@ export function OpenCodeV2CustomProviderSection({
   };
 
   const handleSaveCustom = async () => {
-    if (!draft || saving) return;
+    if (!draft || saving || versionGate.blocked) return;
     setActionError(null);
     setActionNotice(null);
     const built = buildUpsertCustomProviderPayload(draft);
@@ -213,7 +225,7 @@ export function OpenCodeV2CustomProviderSection({
   };
 
   const handleDeleteCustom = async (providerID: string) => {
-    if (deletingId) return;
+    if (deletingId || versionGate.blocked) return;
     setDeletingId(providerID);
     setActionError(null);
     setActionNotice(null);
@@ -236,7 +248,7 @@ export function OpenCodeV2CustomProviderSection({
   };
 
   const handleApplyHubProvider = async (hp: HubProvider) => {
-    if (applyingHubId) return;
+    if (applyingHubId || versionGate.blocked) return;
     setApplyingHubId(hp.id);
     setActionError(null);
     setActionNotice(null);
@@ -286,6 +298,34 @@ export function OpenCodeV2CustomProviderSection({
       return { ...prev, models: next };
     });
   };
+
+  if (versionGate.blocked && versionGate.currentVersion) {
+    return (
+      <View
+        style={[styles.rootBase, embedded ? styles.rootEmbedded : styles.rootModal]}
+        testID="opencode-v2-custom-version-gate"
+      >
+        <View style={[styles.applyBanner, { borderColor: colors.blocked }]}>
+          <View style={styles.inlineRow}>
+            <Ionicons name="alert-circle-outline" size={18} color={colors.blocked} />
+            <Text style={styles.cardTitle}>{t('hubProvider.opencodeV2VersionTitle')}</Text>
+          </View>
+          <Text style={[styles.rowTitle, { color: colors.blocked }]}>
+            {t('hubProvider.opencodeV2VersionLine', {
+              current: versionGate.currentVersion,
+              required: versionGate.requiredVersion,
+            })}
+          </Text>
+          <Text style={styles.mutedText}>
+            {t('hubProvider.opencodeV2VersionHint', {
+              current: versionGate.currentVersion,
+              required: versionGate.requiredVersion,
+            })}
+          </Text>
+        </View>
+      </View>
+    );
+  }
 
   // ── Create / Edit Custom Provider Form ──
   if (draft) {

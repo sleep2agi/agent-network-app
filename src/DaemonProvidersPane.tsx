@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
-import { fetchHubNodes, type HubConfig, type HubNode } from './api';
+import { fetchHubNodes, fetchScopedStatus, type HubConfig, type HubNode } from './api';
 import { readManagedProviders, providerWriteTransportAllowed, providerHttpWarning } from './daemon-provider-management-api';
 import { OpenCodeV2ProviderPanel } from './OpenCodeV2ProviderPanel';
 import { filterOpenCodeV2Nodes } from './opencode-v2-provider-model';
+import { checkOpenCodeV2NodeVersion, enrichNodesWithStatusVersions } from './opencode-v2-version-gate';
 import { providerConfiguredCounts, providerKeyWrite, providerEnabledWrite, scopedProviderSave, EMPTY_PROVIDER_KEY_FORM, type ProviderKeyForm, type ProviderRead, type ProviderSaveState } from './daemon-provider-management';
 import { PendingCardTitle, PendingPanelCard } from './backend-pending-ui';
 import { buttonStyle, buttonTextStyle } from './elevation';
 import { useTranslation } from './i18n-react';
+import './i18n-hub-provider-management';
 import './i18n-provider-management';
 import { colors, spacing, type, radius } from './theme';
 import DaemonProviderSelection from './DaemonProviderSelection';
@@ -49,10 +51,13 @@ export default function DaemonProvidersPane({ cfg, daemonId, alias, daemonVersio
     setExpandedV2NodeId(null);
     if (!daemonId || !cfg.networkId || offline) return;
     let alive = true;
-    void fetchHubNodes(cfg)
-      .then(res => {
+    void Promise.all([fetchHubNodes(cfg), fetchScopedStatus(cfg).catch(() => null)])
+      .then(([res, statusRes]) => {
         if (!alive) return;
-        setV2NodesState({ identity, nodes: filterOpenCodeV2Nodes(res.nodes, daemonId) });
+        setV2NodesState({
+          identity,
+          nodes: enrichNodesWithStatusVersions(filterOpenCodeV2Nodes(res.nodes, daemonId), statusRes?.sessions),
+        });
       })
       .catch(() => {
         if (alive) setV2NodesState({ identity, nodes: [] });
@@ -117,14 +122,23 @@ export default function DaemonProvidersPane({ cfg, daemonId, alias, daemonVersio
         ) : (
           openCodeV2Nodes.map(n => {
             const open = expandedV2NodeId === n.node_id;
+            const versionGate = checkOpenCodeV2NodeVersion(n.version);
             return (
               <View key={n.node_id} style={{ gap: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
                   <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                     <Text style={{ color: colors.text, fontWeight: '600' }} numberOfLines={1}>{n.alias}</Text>
                     <Text style={{ color: colors.textSecondary, fontSize: type.small }} numberOfLines={1}>
-                      {n.lifecycle_state ?? 'unknown'}{n.model ? ` · ${n.model}` : ''}
+                      {n.lifecycle_state ?? 'unknown'}{versionGate.displayVersion ? ` · ${versionGate.displayVersion}` : ''}{n.model ? ` · ${n.model}` : ''}
                     </Text>
+                    {versionGate.blocked && versionGate.currentVersion ? (
+                      <Text testID={`daemon-opencode-v2-version-badge-${n.node_id}`} style={{ color: colors.blocked, fontSize: type.small, fontWeight: '600' }}>
+                        {t('hubProvider.opencodeV2VersionBadge', {
+                          current: versionGate.currentVersion,
+                          required: versionGate.requiredVersion,
+                        })}
+                      </Text>
+                    ) : null}
                   </View>
                   <Pressable
                     testID={`daemon-opencode-v2-manage-${n.node_id}`}

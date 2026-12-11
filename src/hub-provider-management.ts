@@ -2,11 +2,23 @@ export type HubProvider = { id: string; label: string; enabled: boolean; protoco
   revision: number; updated_at: number; source: 'hub'; credential_present: boolean; verification: 'not_checked'; compatible_runtimes: string[]; secret_key_ref?: string };
 export type HubProviderForm = { id: string; label: string; enabled: boolean; protocol: HubProvider['protocol']; baseUrl: string; models: string; key: string; revision: number; secretKeyRef?: string };
 export const EMPTY_HUB_PROVIDER: HubProviderForm = { id: '', label: '', enabled: true, protocol: 'openai-responses', baseUrl: '', models: '', key: '', revision: 0 };
+const HUB_PROVIDER_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]*(?:\/[A-Za-z0-9][A-Za-z0-9._:-]*)*$/;
+
+/** Validate a Hub Provider model ID (supports slash namespaces like `anthropic/claude-sonnet-4-5` while blocking leading/trailing `/`, `//`, `..`, whitespace and control chars). */
+export function isValidHubProviderModelId(model: string): boolean {
+  return typeof model === 'string'
+    && model.length > 0
+    && model.length <= 100
+    && !model.includes('..')
+    && !/[\x00-\x1f\x7f\s]/.test(model)
+    && HUB_PROVIDER_MODEL_RE.test(model);
+}
+
 export function hubProviderInput(form: HubProviderForm) {
   const models = form.models.split(/[,，\n]/).map(m => m.trim()).filter(Boolean);
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(form.id) || !form.label.trim() || form.label.length > 100
     || /[\x00-\x1f\x7f]/.test(form.label) || !models.length || models.length > 200 || new Set(models).size !== models.length
-    || models.some(m => !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/.test(m))
+    || models.some(m => !isValidHubProviderModelId(m))
     || !['openai-responses', 'openai-chat-completions', 'anthropic-messages'].includes(form.protocol)
     || !Number.isSafeInteger(form.revision) || form.revision < 0 || (!form.revision && !form.key && !form.secretKeyRef)
     || (form.secretKeyRef !== undefined && (!/^[A-Z][A-Z0-9_]{0,63}$/.test(form.secretKeyRef) || !!form.key))
