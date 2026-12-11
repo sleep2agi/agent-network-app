@@ -5,7 +5,8 @@ import { fixedOffsetClock } from './due-time';
 import {
   GANTT_DAY_PX, GANTT_MAX_BACK_DAYS, GANTT_START_SOURCE, NO_AGENT_GROUP, NO_PROJECT_GROUP,
   agentOf, barGeometry, barOverdue, dayDiff, firstCurrentWeek, ganttBar, ganttEnd, ganttGroups, ganttRange, ganttStart, ganttTicks, ganttWeeks,
-  mondayOf, plusDays, todayX, weekStrip, weekdayOf, clampDragDays, dragDays, shiftedDue, pinnedMonth,
+  initialGanttScrollX, initialGanttScrollY, mondayOf, plusDays, todayX, weekStrip, weekdayOf, clampDragDays, dragDays, shiftedDue, pinnedMonth,
+  type GanttLine,
 } from './task-gantt-model';
 import { requirementFromHub } from './requirements-hub';
 import type { Requirement, RequirementProject } from './requirements-model';
@@ -164,6 +165,50 @@ for (const lang of ['zh', 'en'] as const) {
 }
 setLanguagePreference('zh');
 ck('中文分段名就是「甘特图」', t('gantt.view') === '甘特图');
+
+console.log('\n视口定位与 Android 防裁切(#5424)');
+ck('initialGanttScrollX: 正常定位今天在可视区左 30%', (() => {
+  const sx = initialGanttScrollX(range, today, 32, 600);
+  const txVal = todayX(range, today, 32)!;
+  return sx === Math.max(0, Math.min(range.days * 32 - 600, txVal - 180));
+})());
+ck('initialGanttScrollX: 范围短于视口或未量宽时返回 0（不出现负偏移）',
+  initialGanttScrollX({ start: '2026-09-28', days: 7 }, today, 32, 800) === 0
+  && initialGanttScrollX(range, today, 32, 0) === 0
+  && initialGanttScrollX({ start: '2026-01-05', days: 7 }, today, 32, 600) === 0);
+
+const oldBar = ganttBar(R('old', { createdAt: '2026-07-01T00:00:00Z', due: '2026-07-10' }), cst)!;
+const activeBar = ganttBar(R('act', { createdAt: '2026-09-28T00:00:00Z', due: '2026-10-03' }), cst)!;
+const activeRange = ganttRange([oldBar, activeBar], today);
+const activeScrollX = initialGanttScrollX(activeRange, today, 32, 600);
+const topActiveLines: GanttLine[] = [
+  { kind: 'group', group: { key: 'g1', kind: 'none', bars: [activeBar] } },
+  { kind: 'bar', bar: activeBar },
+];
+ck('initialGanttScrollY: 首屏顶部已有今天附近活跃任务时不滚动(返回 0)',
+  initialGanttScrollY(topActiveLines, activeRange, 32, activeScrollX, 600, { groupH: 34, rowH: 36, viewportH: 360 }) === 0);
+
+const buriedActiveLines: GanttLine[] = [
+  { kind: 'group', group: { key: 'g1', kind: 'none', bars: Array.from({ length: 12 }, () => oldBar) } },
+  ...Array.from({ length: 12 }, () => ({ kind: 'bar' as const, bar: oldBar })),
+  { kind: 'group', group: { key: 'g2', kind: 'none', bars: [activeBar] } },
+  { kind: 'bar', bar: activeBar },
+];
+const expectedGroup2Y = 34 + 12 * 36;
+ck('initialGanttScrollY: 顶部全是历史离线任务时，默认定位到今天附近活跃任务所在分组',
+  initialGanttScrollY(buriedActiveLines, activeRange, 32, activeScrollX, 600, { groupH: 34, rowH: 36, viewportH: 360 }) === expectedGroup2Y);
+
+ck('TaskGantt 顶部日期刻度不用 scrollEnabled={false} 的 ScrollView，且 gantt-head-strip 显式定高与 minWidth: 0',
+  !gantt.includes('scrollEnabled={false}')
+  && /testID="gantt-head-strip"/.test(gantt)
+  && /minWidth:\s*0,\s*height:\s*HEAD_H/.test(gantt));
+ck('TaskGantt 任务条直接挂载在定高画布下（用 Fragment 而非 0 高度 View 包裹，防 Android 裁切与丢点击）',
+  /<Fragment key=\{`b-\$\{bar\.item\.id\}`\}>/.test(gantt)
+  && !/<View key=\{`b-\$\{bar\.item\.id\}`\}>/.test(gantt));
+ck('TaskGantt 横向滚动监听 onContentSizeChange 并通过 initialGanttScrollX 同步表头与正文',
+  gantt.includes('onContentSizeChange') && gantt.includes('initialGanttScrollX('));
+ck('TaskGantt 纵向滚动接入 initialGanttScrollY 默认定位今天附近活跃任务',
+  gantt.includes('initialGanttScrollY('));
 
 console.log(`\n${p}/${tt} passed`);
 if (p !== tt) process.exit(1);

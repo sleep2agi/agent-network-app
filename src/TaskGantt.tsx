@@ -14,7 +14,7 @@ import { ownerLabel, personName } from './i18n-task-presentation';
 //   按周列表把「这周要交什么」放在第一眼,名字完整,跨度用「开始 → 期限」文字 + 七格条表达。
 //
 // 🔴 没设开始(或 Hub 还没有开始字段)时,开始 = 创建时间,工具栏上写明。
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import AliasAvatar from './AliasAvatar';
@@ -24,7 +24,7 @@ import type { RequirementPerson } from './requirement-people';
 import { PriorityDot, ProjectChip, Segmented, STATUS_TONE, a11yState, cardBg, softShadow, type TaskStyles } from './TaskBoardParts';
 import { highlight } from './TaskSearch';
 import {
-  GANTT_DAY_PX, pinnedMonth, barGeometry, clampDragDays, dragDays, shiftedDue, barOverdue, dayDiff, firstCurrentWeek, ganttGroups, ganttRange, ganttTicks, ganttWeeks, plusDays, todayX, weekStrip,
+  GANTT_DAY_PX, pinnedMonth, barGeometry, clampDragDays, dragDays, shiftedDue, barOverdue, dayDiff, firstCurrentWeek, ganttGroups, ganttRange, ganttTicks, ganttWeeks, initialGanttScrollX, initialGanttScrollY, plusDays, todayX, weekStrip,
   type GanttBar, type GanttGroup, type GanttRange, type GanttGroupBy, type GanttScale,
 } from './task-gantt-model';
 
@@ -129,7 +129,11 @@ function GanttChart({ items, projects, people, today, s, onOpen, selectedId, sta
   // 「不可滚动的 ScrollView 还能被 scrollTo」这件事,也给它一个固定高度。
   const headX = useRef(new Animated.Value(0)).current;
   const bodyRef = useRef<ScrollView>(null);
+  const verticalRef = useRef<ScrollView>(null);
   const [viewW, setViewW] = useState(0);
+  const [viewH, setViewH] = useState(0);
+  const [contentW, setContentW] = useState(0);
+  const didInitY = useRef(false);
   const scrollX = useRef(0);
   // 钉住的月份只让它自己重画(PinnedMonth 订阅滚动),不因为滚动重画整张图。
   const scrollSubs = useRef(new Set<(x: number) => void>());
@@ -137,13 +141,31 @@ function GanttChart({ items, projects, people, today, s, onOpen, selectedId, sta
   const subscribeScroll = useCallback((f: (x: number) => void) => { scrollSubs.current.add(f); f(scrollX.current); return () => { scrollSubs.current.delete(f); }; }, []);
   const goToday = (animated: boolean) => {
     if (tx === null) return;
-    const x = Math.max(0, Math.min(totalW - viewW, tx - viewW * 0.3));
+    const x = initialGanttScrollX(range, today, px, viewW);
     emitScroll(x);
     bodyRef.current?.scrollTo({ x, animated });
   };
-  // 打开 / 换刻度 / 范围变了:把今天放在可视区左边三分之一处。
+  // 打开 / 换刻度 / 范围变了 / Android 内容宽度就绪:把今天放在可视区左边三分之一处。
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (viewW > 0) { const t = setTimeout(() => goToday(false), 0); return () => clearTimeout(t); } return undefined; }, [viewW > 0, scale, range.start, range.days]);
+  useEffect(() => { if (viewW > 0) { const t = setTimeout(() => goToday(false), 0); return () => clearTimeout(t); } return undefined; }, [viewW > 0, contentW >= totalW - 1, scale, range.start, range.days]);
+  // 默认纵向定位(#5424):若首屏顶部全是历史离线任务，自动滚到今天附近第一个活跃任务，避免视口内看似空白。
+  useEffect(() => { didInitY.current = false; }, [effectiveGroupBy, scale]);
+  useEffect(() => {
+    if (didInitY.current || viewW <= 0 || viewH <= 0 || lines.length === 0) return;
+    didInitY.current = true;
+    const sx = initialGanttScrollX(range, today, px, viewW);
+    const y = initialGanttScrollY(lines, range, px, sx, viewW, {
+      groupH: GROUP_H,
+      rowH: ROW_H,
+      viewportH: Math.max(ROW_H * 4, viewH - HEAD_H),
+    });
+    if (y > 0) {
+      const t = setTimeout(() => verticalRef.current?.scrollTo({ y, animated: false }), 0);
+      return () => clearTimeout(t);
+    }
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewW > 0, viewH > 0, lines.length, effectiveGroupBy, scale]);
 
   const groupLabel = (gr: GanttGroup) => (gr.kind === 'project' ? gr.project?.name ?? tr('tasks.copy.31')
     : gr.kind === 'agent' && gr.agent ? nameOf(gr.agent)
@@ -171,7 +193,7 @@ function GanttChart({ items, projects, people, today, s, onOpen, selectedId, sta
         {/* 图上画的数 + 没画的(未设期限),和左栏的总数对得上。 */}
         {undated.length ? <Text style={s.muted} numberOfLines={1} testID="gantt-head-undated">{tr('gantt.undatedCount', { n: undated.length })}</Text> : null}
       </View>
-      <View style={{ flex: 1, height: HEAD_H, overflow: 'hidden' }} testID="gantt-head-strip">
+      <View style={{ flex: 1, minWidth: 0, height: HEAD_H, overflow: 'hidden' }} testID="gantt-head-strip">
         <Animated.View style={{ width: totalW, height: HEAD_H, transform: [{ translateX: headX }] }}>
           {/* 每月 1 日写一次月份;最左边那个月由 PinnedMonth 钉住。 */}
           {ticks.filter(t => t.monthStart && t.x > 0).map(t => (
@@ -224,6 +246,7 @@ function GanttChart({ items, projects, people, today, s, onOpen, selectedId, sta
       horizontal
       style={{ flex: 1 }}
       onLayout={e => setViewW(e.nativeEvent.layout.width)}
+      onContentSizeChange={w => setContentW(w)}
       onScroll={e => emitScroll(e.nativeEvent.contentOffset.x)}
       scrollEventThrottle={16}
       testID="gantt-timeline"
@@ -246,7 +269,7 @@ function GanttChart({ items, projects, people, today, s, onOpen, selectedId, sta
             const w = geo.w + moving * px;
             const endX = geo.x + w;
             return (
-              <View key={`b-${bar.item.id}`}>
+              <Fragment key={`b-${bar.item.id}`}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={tr('gantt.barA11y', { name: bar.item.name, start: monthDay(bar.start), end: monthDay(bar.end) })}
@@ -279,7 +302,7 @@ function GanttChart({ items, projects, people, today, s, onOpen, selectedId, sta
                   <Text style={g.dragLabelText} numberOfLines={1}>{tr('gantt.dragTo', { date: monthDay(plusDays(bar.end, moving)) })}</Text>
                 </View>
               ) : null}
-              </View>
+              </Fragment>
             );
           });
         })()}
@@ -292,7 +315,7 @@ function GanttChart({ items, projects, people, today, s, onOpen, selectedId, sta
     <View style={{ flex: 1 }} testID="gantt">
       {toolbar}
       <View style={g.frame}>
-        <ScrollView style={{ flex: 1 }} stickyHeaderIndices={[0]} testID="gantt-scroll">
+        <ScrollView ref={verticalRef} style={{ flex: 1 }} stickyHeaderIndices={[0]} onLayout={e => setViewH(e.nativeEvent.layout.height)} testID="gantt-scroll">
           {header}
           {lines.length ? (
             <View style={{ flexDirection: 'row' }}>
