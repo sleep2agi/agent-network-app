@@ -67,11 +67,17 @@ let checkInFlight: Promise<DesktopUpdateState> | undefined;
 // 当前这份结果是不是用户手动点出来的(设置窗的弹窗只认这种,见 update-prompt-model desktopPromptMode)。
 // 手动点击撞上正在跑的自动检查时,那次检查也算手动 —— 用户点了,结果就该看得见。
 let fromManualCheck = false;
+let dismissed = false;
+let dismissedVersion: string | undefined;
 const listeners = new Set<() => void>();
+
+const notify = () => {
+  listeners.forEach(listener => listener());
+};
 
 const publish = (next: DesktopUpdateState) => {
   state = next;
-  listeners.forEach(listener => listener());
+  notify();
   return next;
 };
 
@@ -79,10 +85,20 @@ export const desktopUpdateSnapshot = () => state;
 /** 上一次检查**结束**的时间(成功或失败都算);设置页用它显示「刚刚检查 / N 分钟前检查」。 */
 export const desktopUpdateLastCheckedAt = () => lastCheckedAt;
 export const desktopUpdateFromManualCheck = () => fromManualCheck;
+export const desktopUpdatePromptDismissed = () => dismissed;
 export const subscribeDesktopUpdates = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
 };
+
+/** 关掉本次更新弹窗(暂不更新)。下载/安装进行中不许关，避免误中断更新。 */
+export function dismissDesktopUpdatePrompt(): void {
+  if (state.kind === 'downloading') return;
+  if (state.kind === 'available') dismissedVersion = state.version;
+  if (dismissed) return;
+  dismissed = true;
+  notify();
+}
 
 type UpdateCheck = (options: { timeout: number }) => Promise<any>;
 
@@ -95,11 +111,29 @@ export async function checkDesktopUpdate(
   opts: { manual?: boolean; minVisibleMs?: number; sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<DesktopUpdateState> {
   if (!(globalThis as any).__TAURI_INTERNALS__) return publish({ kind: 'unsupported' });
+  if (state.kind === 'downloading') {
+    if (opts.manual) {
+      fromManualCheck = true;
+      dismissed = false;
+      dismissedVersion = undefined;
+      notify();
+    }
+    return state;
+  }
   if (checkInFlight) {
-    if (opts.manual) fromManualCheck = true;
+    if (opts.manual) {
+      fromManualCheck = true;
+      dismissed = false;
+      dismissedVersion = undefined;
+      notify();
+    }
     return checkInFlight;
   }
   fromManualCheck = !!opts.manual;
+  if (opts.manual) {
+    dismissed = false;
+    dismissedVersion = undefined;
+  }
   checkInFlight = (async () => {
     publish({ kind: 'checking' });
     pendingUpdate = undefined;
@@ -114,6 +148,10 @@ export async function checkDesktopUpdate(
         : await found;
       lastCheckedAt = Date.now();
       if (!pendingUpdate) return publish({ kind: 'up-to-date' });
+      if (fromManualCheck || (dismissed && pendingUpdate.version !== dismissedVersion)) {
+        dismissed = false;
+        dismissedVersion = undefined;
+      }
       return publish({
         kind: 'available',
         version: pendingUpdate.version,
@@ -134,6 +172,8 @@ export async function checkDesktopUpdate(
 
 export async function installDesktopUpdate(): Promise<void> {
   if (!pendingUpdate) throw new Error('没有待安装的更新');
+  dismissed = false;
+  dismissedVersion = undefined;
   const version = pendingUpdate.version as string;
   const from = state.kind === 'available' ? { currentVersion: state.currentVersion, source: state.source } : {};
   let downloaded = 0;
@@ -169,5 +209,19 @@ export async function installDesktopUpdate(): Promise<void> {
 
 /** web 验收夹具用(UpdatePromptFixtureScreen):直接摆出一个状态来截图。生产代码不调用。 */
 export function __showDesktopUpdateForFixture(next: DesktopUpdateState) {
+  dismissed = false;
+  dismissedVersion = undefined;
   publish(next);
+}
+
+/** 测试用:把模块状态复位。 */
+export function __resetDesktopUpdaterForTest() {
+  state = { kind: 'idle' };
+  pendingUpdate = undefined;
+  lastCheckedAt = undefined;
+  checkInFlight = undefined;
+  fromManualCheck = false;
+  dismissed = false;
+  dismissedVersion = undefined;
+  notify();
 }

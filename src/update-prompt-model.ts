@@ -148,8 +148,12 @@ export function desktopPromptMode(win: { tauri: boolean; chat: boolean; workspac
   return 'auto';
 }
 
-/** 弹窗开不开:有新版本/下载中才开;manual 模式另要求这次结果来自用户手动点的检查。 */
-export function desktopPromptVisible(state: DesktopUpdateState, opts: { mode: Exclude<DesktopPromptMode, null>; fromManualCheck: boolean }): boolean {
+/** 弹窗开不开:有新版本/下载中才开;用户点关(dismissed)在非下载中时隐藏;manual 模式另要求这次结果来自用户手动点的检查。 */
+export function desktopPromptVisible(
+  state: DesktopUpdateState,
+  opts: { mode: Exclude<DesktopPromptMode, null>; fromManualCheck: boolean; dismissed?: boolean },
+): boolean {
   if (state.kind !== 'available' && state.kind !== 'downloading') return false;
+  if (opts.dismissed && state.kind !== 'downloading') return false;
   return opts.mode === 'auto' || opts.fromManualCheck;
 }

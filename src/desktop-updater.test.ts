@@ -21,6 +21,21 @@ const checks: Array<[string, boolean]> = [
   ['loading state swaps the label and shows a spinner', prompt.includes("installing ? '更新中…' : '立即更新并重启'") && prompt.includes('installing ? <ActivityIndicator')],
   ['loading state sets accessibility busy and dims the button', prompt.includes('accessibilityState={{ disabled: installing, busy: installing }}') && prompt.includes('installing && { opacity: 0.6 }')],
   ['install click sets installing before the async call and clears it on settle', prompt.includes('setInstalling(true)') && prompt.includes('installDesktopUpdate().finally(() => setInstalling(false))')],
+  ['close button exists at top-right with >=32x32 touch target and close icon (#6101)',
+    prompt.includes('testID="desktop-update-close"')
+    && prompt.includes('accessibilityLabel="关闭"')
+    && prompt.includes('<Ionicons name="close"')
+    && /closeButton:\s*\{[\s\S]*?position:\s*'absolute'[\s\S]*?width:\s*32[\s\S]*?height:\s*32/.test(prompt)],
+  ['close button and modal onRequestClose are disabled while downloading or installing (#6101)',
+    prompt.includes("const canClose = !installing && update.kind !== 'downloading';")
+    && prompt.includes('disabled={!canClose}')
+    && prompt.includes('onPress={handleClose}')
+    && prompt.includes('onRequestClose={handleClose}')
+    && prompt.includes('listenEscapeClose')],
+  ['desktop-updater exposes dismiss state guarded against active downloads (#6101)',
+    source.includes('export const desktopUpdatePromptDismissed = () => dismissed;')
+    && source.includes('export function dismissDesktopUpdatePrompt(): void')
+    && /export function dismissDesktopUpdatePrompt\(\): void \{\s*if \(state\.kind === 'downloading'\) return;/.test(source)],
   ['startup check is delayed and non-blocking', prompt.includes('setTimeout') && prompt.includes('checkDesktopUpdate')],
   ['manual settings check exists', settings.includes('checkDesktopUpdate')],
   ['download and install reports progress', source.includes('downloadAndInstall') && source.includes("kind: 'downloading'")],

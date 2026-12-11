@@ -83,9 +83,9 @@ for (const f of ['ChatScreen.tsx', 'ImageViewer.tsx', 'MessageSelectOverlay.tsx'
   check(tagsByFile.has(f), `collect: chat overlay file ${f} is in the scanned set`);
 }
 
-// Desktop-only (Tauri) update prompt: not reachable on Android. Listed so the
-// exemption is explicit; if it disappears the allowlist must shrink with it.
-const ALLOW_NO_CLOSE = new Set(['DesktopUpdatePrompt.tsx']);
+// Every `<Modal>` under src/ must answer back/close (DesktopUpdatePrompt gained
+// its close button + onRequestClose in #6101, so no Modal is exempt anymore).
+const ALLOW_NO_CLOSE = new Set<string>();
 for (const f of ALLOW_NO_CLOSE) check(tagsByFile.has(f), `allowlist entry ${f} still has a Modal (stale allowlist otherwise)`);
 
 // ── judge: every Modal answers back ────────────────────────────────────────
@@ -150,6 +150,14 @@ check(rulesTags.length >= 1 && rulesTags.every(t => closeHandler(t) === 'onClose
 // Inline (non-Modal) overlays: a BackHandler subscription while open that consumes back.
 check(/if \(!plusMenuOpen \|\| desktop \|\| Platform\.OS !== 'android'\) return;\s*const sub = BackHandler\.addEventListener\('hardwareBackPress', \(\) => plusEvent\('back'\)\);\s*return \(\) => sub\.remove\(\);/.test(chat), '+ panel (inline): back closes it first, unsubscribes on close');
 check(/if \(!searchOpen \|\| Platform\.OS !== 'android'\) return;\s*const sub = BackHandler\.addEventListener\('hardwareBackPress', \(\) => \{ closeSearch\(\); return true; \}\);\s*return \(\) => sub\.remove\(\);/.test(chat), 'search bar (inline): back closes it first, unsubscribes on close');
+
+// Desktop update prompt (#6101): closable via ×, onRequestClose, and Esc unless downloading/installing.
+const desktopUpdate = read('DesktopUpdatePrompt.tsx');
+const desktopUpdateTags = modalTags(desktopUpdate);
+check(desktopUpdateTags.length === 1 && closeHandler(desktopUpdateTags[0]) === 'handleClose', 'desktop update prompt: onRequestClose={handleClose}');
+check(/const canClose = !installing && update\.kind !== 'downloading';/.test(desktopUpdate), 'desktop update prompt: blocks close while installing or downloading');
+check(/const handleClose = \(\) => \{\s*if \(!canClose\) return;\s*dismissDesktopUpdatePrompt\(\);\s*\};/.test(desktopUpdate), 'desktop update prompt: handleClose dismisses when closable');
+check(/listenEscapeClose\(\(\) => \{\s*if \(canClose\) dismissDesktopUpdatePrompt\(\);\s*\}\)/.test(desktopUpdate), 'desktop update prompt: Esc closes via listenEscapeClose when closable');
 
 // Desktop keys on the preview: arrows via the model; Esc through onRequestClose (RNW).
 check(/viewerKeyAction\(event\.key\)/.test(viewer) && /action === 'prev' \|\| action === 'next'/.test(viewer), 'preview: ←/→ handled via viewerKeyAction');

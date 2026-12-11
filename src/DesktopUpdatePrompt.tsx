@@ -1,8 +1,16 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Modal, Platform, Pressable, type PressableStateCallbackType, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
-import { checkDesktopUpdate, desktopUpdateFromManualCheck, desktopUpdateSnapshot, installDesktopUpdate, subscribeDesktopUpdates } from './desktop-updater';
+import {
+  checkDesktopUpdate,
+  desktopUpdateFromManualCheck,
+  desktopUpdatePromptDismissed,
+  desktopUpdateSnapshot,
+  dismissDesktopUpdatePrompt,
+  installDesktopUpdate,
+  subscribeDesktopUpdates,
+} from './desktop-updater';
 import { colors, onThemeChange, spacing, themeMode, radius } from './theme';
 import { desktopPromptView, desktopPromptVisible } from './update-prompt-model';
 import { parseReleaseNotes } from './release-notes';
@@ -11,6 +19,7 @@ import { useModalSafePadding } from './safe-area-runtime';
 import { withBasePadding } from './modal-safe-area';
 import { elevated, buttonStyle, buttonTextStyle } from './elevation';
 import { heroBackground, ReleaseNoteGroups, tint, UpdateBrandMark } from './update-screen-parts';
+import { listenEscapeClose } from './escape-close';
 
 // 下载中的状态不带说明;记住最近一次「有新版本」的那一份,点了更新之后说明不消失、卡片不跳。
 // 在模块级订阅:状态可能在弹窗还没渲染时就从 available 走到 downloading。
@@ -29,6 +38,7 @@ subscribeDesktopUpdates(() => {
 export default function DesktopUpdatePrompt({ manualOnly = false }: { manualOnly?: boolean }) {
   const [installing, setInstalling] = useState(false);
   const update = useSyncExternalStore(subscribeDesktopUpdates, desktopUpdateSnapshot, desktopUpdateSnapshot);
+  const dismissed = useSyncExternalStore(subscribeDesktopUpdates, desktopUpdatePromptDismissed, desktopUpdatePromptDismissed);
   // 挂在 AppRoot 的 key={theme} 重挂树外面:弹窗开着时系统配色一变(跟随系统),模块级 styles
   // 已重建,但不订阅就不重画 —— 半边新主题半边旧主题。
   useSyncExternalStore(onThemeChange, themeMode, themeMode);
@@ -38,7 +48,19 @@ export default function DesktopUpdatePrompt({ manualOnly = false }: { manualOnly
     return () => clearTimeout(timer);
   }, [manualOnly]);
 
-  const visible = desktopPromptVisible(update, { mode: manualOnly ? 'manual' : 'auto', fromManualCheck: desktopUpdateFromManualCheck() });
+  const canClose = !installing && update.kind !== 'downloading';
+  const baseVisible = desktopPromptVisible(update, { mode: manualOnly ? 'manual' : 'auto', fromManualCheck: desktopUpdateFromManualCheck() });
+  const visible = baseVisible && (!dismissed || !canClose);
+  const handleClose = () => {
+    if (!canClose) return;
+    dismissDesktopUpdatePrompt();
+  };
+  useEffect(() => {
+    if (!visible || Platform.OS !== 'web') return;
+    return listenEscapeClose(() => {
+      if (canClose) dismissDesktopUpdatePrompt();
+    });
+  }, [visible, canClose]);
   // 当前版本 → 新版本、下载进度与大小。
   const view = desktopPromptView(update, APP_VERSION);
   const current = ('currentVersion' in update && update.currentVersion) || APP_VERSION;
@@ -48,7 +70,7 @@ export default function DesktopUpdatePrompt({ manualOnly = false }: { manualOnly
   const safe = useModalSafePadding('fullScreen'); // 0 on desktop; the rule is uniform (modal-safe-area.ts)
   const progress = view?.progress;
   return (
-    <Modal visible={visible} transparent animationType="fade">
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={handleClose}>
       <View style={[styles.backdrop, withBasePadding(safe, 24)]}>
         <View style={styles.card} testID="desktop-update-card">
           <View style={[styles.hero, heroBackground(colors.floatingBg)]} testID="desktop-update-hero">
@@ -61,6 +83,23 @@ export default function DesktopUpdatePrompt({ manualOnly = false }: { manualOnly
               {view?.released ? <Text style={styles.meta} testID="desktop-update-released">{view.released}</Text> : null}
             </View>
           </View>
+          <Pressable
+            testID="desktop-update-close"
+            accessibilityRole="button"
+            accessibilityLabel="关闭"
+            accessibilityState={{ disabled: !canClose }}
+            disabled={!canClose}
+            hitSlop={6}
+            onPress={handleClose}
+            style={({ pressed, hovered }: PressableStateCallbackType & { hovered?: boolean }) => [
+              styles.closeButton,
+              hovered && canClose && styles.closeButtonHover,
+              pressed && canClose && styles.closeButtonPressed,
+              !canClose && styles.closeButtonDisabled,
+            ]}
+          >
+            <Ionicons name="close" size={18} color={colors.text} />
+          </Pressable>
           {groups.length ? (
             // 说明单独滚动、能收缩;按钮行在滚动区外面,永远看得见。
             <ScrollView style={[styles.notesScroll, styles.noFocusRing]} contentContainerStyle={styles.notesContent} testID="desktop-update-notes">
@@ -109,7 +148,30 @@ const makeStyles = () =>
   StyleSheet.create({
     backdrop: { flex: 1, backgroundColor: '#0009', alignItems: 'center', justifyContent: 'center', padding: 24 },
     card: { width: '100%', maxWidth: 560, maxHeight: '88%', borderRadius: radius.surface, backgroundColor: colors.card, overflow: 'hidden', ...elevated('floating') },
-    hero: { flexDirection: 'row', alignItems: 'center', gap: 18, paddingHorizontal: 28, paddingTop: 28, paddingBottom: 22 },
+    hero: { flexDirection: 'row', alignItems: 'center', gap: 18, paddingLeft: 28, paddingRight: 56, paddingTop: 28, paddingBottom: 22 },
+    closeButton: {
+      position: 'absolute',
+      top: 14,
+      right: 14,
+      zIndex: 2,
+      width: 32,
+      height: 32,
+      borderRadius: radius.pill,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: themeMode() === 'dark' ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)',
+      ...(Platform.OS === 'web' ? ({ outlineStyle: 'none', cursor: 'pointer' } as object) : null),
+    },
+    closeButtonHover: {
+      backgroundColor: themeMode() === 'dark' ? 'rgba(255, 255, 255, 0.16)' : 'rgba(0, 0, 0, 0.10)',
+    },
+    closeButtonPressed: {
+      backgroundColor: themeMode() === 'dark' ? 'rgba(255, 255, 255, 0.22)' : 'rgba(0, 0, 0, 0.15)',
+    },
+    closeButtonDisabled: {
+      opacity: 0.35,
+      ...(Platform.OS === 'web' ? ({ cursor: 'not-allowed' } as object) : null),
+    },
     heroText: { flex: 1 },
     kicker: { color: colors.textSecondary, fontSize: 13, lineHeight: 18 },
     version: { color: colors.text, fontSize: 28, lineHeight: 34, fontWeight: '600', letterSpacing: 0.3 },
