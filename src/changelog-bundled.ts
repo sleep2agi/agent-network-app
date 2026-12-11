@@ -5,6 +5,9 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.687:",
+  "- 改进：agy 额度卡片显示当前登录账号（已脱敏），并提供一键重新登录 / 切换账号；节点详情页同步这段状态（#6115）。",
+  "",
   "What's new in 0.2.686:",
   "- 改进：本地节点日志的读取改为由桌面端从受信任的配置存储里取 Hub 认证，页面不再直接持有凭据，减少凭据暴露面（#5988）。",
   "",
