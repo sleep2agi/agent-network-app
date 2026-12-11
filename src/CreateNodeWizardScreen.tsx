@@ -355,7 +355,7 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
       }
     };
     timer = setTimeout(tick, 1200);
-    return () => { active = false; applyCtrl?.abort(); clearTimeout(timer); clearTimeout(deadlineTimer); };
+    return () => { active = false; clearTimeout(timer); clearTimeout(deadlineTimer); applyCtrl?.abort(); };
   }, [phase, childUp, cfg, name, requestId, runtimeId]);
 
   // Derived: runtime details + nav gates
