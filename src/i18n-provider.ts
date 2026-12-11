@@ -66,4 +66,12 @@ registerTranslations({
   'wizardHubProvider.noneVerifiedHint': ['当前网络暂未有已验证通过的全局 Provider，以下按平滑兼容模式展示可用配置。', 'No verified global providers yet; showing available network providers below.'],
   'wizardHubProvider.empty': ['当前网络尚未配置全局 Provider，可先前往「全局 Provider 管理」添加并测通，或直接使用下方选项。', 'No global providers configured yet. Add and verify one in Global Providers, or use the options below.'],
   'wizardHubProvider.openGlobal': ['全局 Provider 管理 ›', 'Global Providers ›'],
+  'wizardHubProvider.summaryLabel': ['全局 Provider', 'Global provider'],
+  'wizardHubProvider.summaryCodex': ['{label}（创建时自动绑定到主机）', '{label} (bound to host on create)'],
+  'wizardHubProvider.summaryPostCreate': ['{label}（节点上线后自动下发）', '{label} (applied automatically after launch)'],
+  'wizardHubProvider.bindingCodex': ['正在为目标主机绑定全局 Provider「{label}」…', 'Binding global provider "{label}" to host…'],
+  'wizardHubProvider.bindCodexFailed': ['绑定全局 Provider「{label}」失败（{error}），未创建节点。请确认网络所有者权限与主机在线状态，或改选其他 Provider。', 'Failed to bind global provider "{label}" ({error}); node was not created. Check network owner permissions and host status, or choose another provider.'],
+  'wizardHubProvider.applyingAfterCreate': ['节点已上线，正在自动下发全局 Provider「{label}」…', 'Node is online. Applying global provider "{label}"…'],
+  'wizardHubProvider.appliedAfterCreate': ['已自动应用全局 Provider「{label}」', 'Applied global provider "{label}" automatically'],
+  'wizardHubProvider.applyAfterCreateFailed': ['节点已上线，但自动下发全局 Provider「{label}」失败：{error}。请前往全局 Provider 或节点设置重新下发。', 'Node is online, but applying global provider "{label}" failed: {error}. Retry from Global Providers or node settings.'],
 });
