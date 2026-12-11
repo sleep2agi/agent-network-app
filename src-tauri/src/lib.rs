@@ -857,6 +857,100 @@ fn load_active_desktop_profile() -> Result<Option<String>, String> {
     Ok(Some(saved))
 }
 
+/// Rust 侧从桌面端可信本地登录配置（`~/.anet/app/profiles/index.json` + OS 钥匙串）解析出的 Hub 核验凭据（#5988）。
+/// 绝不接受渲染层传入的 `server_url` / `token`，且 `Debug` 强制脱敏避免 token 意外输出。
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct TrustedDesktopHubAuth {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) profile_id: String,
+    pub(crate) server_url: String,
+    pub(crate) token: String,
+    pub(crate) network_id: Option<String>,
+}
+
+impl std::fmt::Debug for TrustedDesktopHubAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TrustedDesktopHubAuth")
+            .field("profile_id", &self.profile_id)
+            .field("server_url", &self.server_url)
+            .field("token", &"[REDACTED]")
+            .field("network_id", &self.network_id)
+            .finish()
+    }
+}
+
+fn resolve_trusted_profile_auth_with<F>(
+    index: &ProfileIndex,
+    requested_profile_id: Option<&str>,
+    requested_network_id: Option<&str>,
+    read_secret: F,
+) -> Option<TrustedDesktopHubAuth>
+where
+    F: FnOnce(&str) -> Result<String, String>,
+{
+    let req_pid = requested_profile_id.map(str::trim).filter(|s| !s.is_empty());
+    let profile = match req_pid {
+        // 显式指定 profile_id 时必须精确命中；未知或已登出 profile 一律 fail-closed，绝不回退到 active_profile_id 造成跨账号串权。
+        Some(pid) => index.profiles.iter().find(|p| p.profile_id == pid)?,
+        // 未指定 profile_id 时读取当前激活账号。
+        None => {
+            let active_id = index
+                .active_profile_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?;
+            index.profiles.iter().find(|p| p.profile_id == active_id)?
+        }
+    };
+    if profile.requires_reauth {
+        return None;
+    }
+    let server_url = profile.server_url.trim().trim_end_matches('/').to_owned();
+    if !(server_url.starts_with("http://") || server_url.starts_with("https://")) {
+        return None;
+    }
+    let token = read_secret(&profile.profile_id).ok()?;
+    let token = token.trim().to_owned();
+    if token.is_empty() {
+        return None;
+    }
+    let network_id = requested_network_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            profile
+                .network_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .map(ToOwned::to_owned);
+    Some(TrustedDesktopHubAuth {
+        profile_id: profile.profile_id.clone(),
+        server_url,
+        token,
+        network_id,
+    })
+}
+
+pub(crate) fn resolve_desktop_hub_auth(
+    requested_profile_id: Option<&str>,
+    requested_network_id: Option<&str>,
+) -> Option<TrustedDesktopHubAuth> {
+    let _guard = PROFILE_STORE.lock().ok()?;
+    let index = read_profile_index().ok()?;
+    resolve_trusted_profile_auth_with(
+        &index,
+        requested_profile_id,
+        requested_network_id,
+        |profile_id| {
+            profile_entry(profile_id)?
+                .get_password()
+                .map_err(|error| error.to_string())
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1037,6 +1131,145 @@ mod tests {
         assert_eq!(index.profiles[1].display_name, None);
         assert!(apply_profile_edit(&mut index, "profile-b", "ftp://x", None, 11).is_err());
         assert!(apply_profile_edit(&mut index, "missing", "https://x.example", None, 11).is_err());
+    }
+
+    #[test]
+    fn trusted_desktop_hub_auth_resolves_active_and_explicit_profile_with_network_override() {
+        let make_profile = |profile_id: &str, url: &str, net: Option<&str>| ProfileMetadata {
+            profile_id: profile_id.into(),
+            server_url: url.into(),
+            username: format!("user-{profile_id}"),
+            network_id: net.map(ToOwned::to_owned),
+            display_name: None,
+            requires_reauth: false,
+            created_at: 1,
+            updated_at: 1,
+        };
+        let index = ProfileIndex {
+            schema_version: 1,
+            active_profile_id: Some("prof-a".into()),
+            profiles: vec![
+                make_profile("prof-a", "https://hub-a.example/", Some("net_a1")),
+                make_profile("prof-b", "https://hub-b.example", Some("net_b1")),
+            ],
+        };
+        let secret_for = |pid: &str| match pid {
+            "prof-a" => Ok("utok_secret_alpha_123".to_owned()),
+            "prof-b" => Ok("utok_secret_beta_456".to_owned()),
+            _ => Err("no entry".to_owned()),
+        };
+
+        // 1. 缺省 profile_id → 读当前激活账号及默认 network_id
+        let active = resolve_trusted_profile_auth_with(&index, None, None, secret_for)
+            .expect("active profile must resolve");
+        assert_eq!(active.profile_id, "prof-a");
+        assert_eq!(active.server_url, "https://hub-a.example");
+        assert_eq!(active.token, "utok_secret_alpha_123");
+        assert_eq!(active.network_id.as_deref(), Some("net_a1"));
+        assert!(!format!("{active:?}").contains("utok_secret_alpha_123"));
+
+        // 2. 多窗口借用账号：显式 profile_id 精确命中对应账号，不串读 active
+        let borrowed = resolve_trusted_profile_auth_with(&index, Some("prof-b"), None, secret_for)
+            .expect("explicit borrowed profile must resolve");
+        assert_eq!(borrowed.profile_id, "prof-b");
+        assert_eq!(borrowed.server_url, "https://hub-b.example");
+        assert_eq!(borrowed.token, "utok_secret_beta_456");
+        assert_eq!(borrowed.network_id.as_deref(), Some("net_b1"));
+
+        // 3. 同账号切网络：保留本地可信 server_url / token，仅切换 network_id 作用域
+        let switched_net =
+            resolve_trusted_profile_auth_with(&index, Some("prof-a"), Some("net_a2"), secret_for)
+                .expect("network override must resolve");
+        assert_eq!(switched_net.server_url, "https://hub-a.example");
+        assert_eq!(switched_net.token, "utok_secret_alpha_123");
+        assert_eq!(switched_net.network_id.as_deref(), Some("net_a2"));
+    }
+
+    #[test]
+    fn trusted_desktop_hub_auth_fails_closed_on_missing_revoked_or_unknown_profile() {
+        let index = ProfileIndex {
+            schema_version: 1,
+            active_profile_id: Some("prof-a".into()),
+            profiles: vec![
+                ProfileMetadata {
+                    profile_id: "prof-a".into(),
+                    server_url: "https://hub-a.example".into(),
+                    username: "alice".into(),
+                    network_id: Some("net_a".into()),
+                    display_name: None,
+                    requires_reauth: false,
+                    created_at: 1,
+                    updated_at: 1,
+                },
+                ProfileMetadata {
+                    profile_id: "prof-revoked".into(),
+                    server_url: "https://hub-b.example".into(),
+                    username: "bob".into(),
+                    network_id: Some("net_b".into()),
+                    display_name: None,
+                    requires_reauth: true,
+                    created_at: 1,
+                    updated_at: 1,
+                },
+                ProfileMetadata {
+                    profile_id: "prof-bad-url".into(),
+                    server_url: "file:///etc/passwd".into(),
+                    username: "mallory".into(),
+                    network_id: None,
+                    display_name: None,
+                    requires_reauth: false,
+                    created_at: 1,
+                    updated_at: 1,
+                },
+            ],
+        };
+
+        // 未知/已登出 profile_id 绝不静默回退到 active_profile_id
+        assert!(resolve_trusted_profile_auth_with(
+            &index,
+            Some("prof-deleted"),
+            None,
+            |_| Ok("utok_any".to_owned()),
+        )
+        .is_none());
+
+        // requires_reauth 账号必须拒绝
+        assert!(resolve_trusted_profile_auth_with(
+            &index,
+            Some("prof-revoked"),
+            None,
+            |_| Ok("utok_revoked".to_owned()),
+        )
+        .is_none());
+
+        // 非 http(s) 地址必须拒绝
+        assert!(resolve_trusted_profile_auth_with(
+            &index,
+            Some("prof-bad-url"),
+            None,
+            |_| Ok("utok_bad".to_owned()),
+        )
+        .is_none());
+
+        // 钥匙串缺项或空 token 必须拒绝
+        assert!(resolve_trusted_profile_auth_with(
+            &index,
+            Some("prof-a"),
+            None,
+            |_| Err("no matching entry".to_owned()),
+        )
+        .is_none());
+        assert!(resolve_trusted_profile_auth_with(
+            &index,
+            Some("prof-a"),
+            None,
+            |_| Ok("   ".to_owned()),
+        )
+        .is_none());
+
+        // 无激活账号且未传 profile_id 时必须拒绝
+        let empty = ProfileIndex::default();
+        assert!(resolve_trusted_profile_auth_with(&empty, None, None, |_| Ok("utok_x".to_owned())).is_none());
     }
 }
 
