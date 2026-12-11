@@ -60,7 +60,7 @@ import { dndAccessGranted, mobileNotificationsSupported, notificationPermission,
 import NotifyDiagnosticsPanel from './NotifyDiagnosticsPanel';
 import { getNotifyDiagnostics, subscribeNotifyDiagnostics } from './notify-diagnostics';
 import { keepAliveAvailable, keepAliveLastError, keepAliveRunning, subscribeKeepAlive } from './keep-alive';
-import { refreshNotifyDiagnostics, sendTestNotification } from './notifier-runtime';
+import { refreshNotifyDiagnostics, sendTestNotification, syncPushDeviceNow } from './notifier-runtime';
 import { useEdgeSwipeBackBlock, useEdgeSwipeBackOverride } from './edge-swipe-back-store';
 import XiaomiGuideModal from './XiaomiGuideModal';
 import VoiceSettingsSection from './VoiceSettingsSection';
@@ -244,6 +244,7 @@ export default function SettingsScreen({
     if (action === 'open-settings') { await openAppNotificationSettings(); refreshPermission(); return false; }
     const status = await requestNotificationPermission();
     refreshPermission();
+    if (status === 'granted') void syncPushDeviceNow().catch(() => {});
     return status === 'granted';
   };
   const [quietStart, setQuietStart] = useState(notify.quiet.start);
@@ -739,6 +740,7 @@ export default function SettingsScreen({
     },
     onSoundChange: value => { saveNotifySettings({ ...notify, soundEnabled: value }); if (value) playChime(); },
     notifyPreview: !!notifyPreview,
+    showPreviewDiagnostics: !!notifyPreview?.showDiagnostics,
     quietStart,
     quietEnd,
     setQuietStart,
@@ -1347,7 +1349,7 @@ export default function SettingsScreen({
                   上全是「未运行 / 从未」的红字误报 ⇒ 桌面不显示;手机上默认收起成一行结论(NotifyDiagnosticsPanel)。 */}
               {show('notifications', 'diagnostics') && Platform.OS !== 'web' ? (
                 <SettingsGroup title={tr('settings.copy.73')} caption={tr('settings.copy.74')} testID="notify-diagnostics-group">
-                  {notifyPreview ? null : <SettingsCardContent><NotifyDiagnosticsPanel /></SettingsCardContent>}
+                  {notifyPreview && !notifyPreview.showDiagnostics ? null : <SettingsCardContent><NotifyDiagnosticsPanel preview={!!notifyPreview} /></SettingsCardContent>}
                 </SettingsGroup>
               ) : null}
             </View>
@@ -1608,6 +1610,7 @@ export type NotifySettingsPreview = {
   permission: { status: PermissionStatus; canAskAgain: boolean };
   keepAlive: KeepAliveSnapshot;
   guideOpen?: boolean;
+  showDiagnostics?: boolean;
 };
 let keepAliveCache: KeepAliveSnapshot = { available: false, running: false, error: null };
 /** useSyncExternalStore 要同一个对象才算「没变」。 */
