@@ -1241,6 +1241,7 @@ function AppRoot() {
                         onToggleListPane={onToggleListPane}
                         estimatedPaneWidth={paneAreaWidth - paneListWidth}
                         onOpenNodeSettings={() => setScreen(nodeInfoFromChat(screen))}
+                        onOpenHubProviders={() => setScreen({ name: 'hubProviders' })}
                         onOpenVoiceSettings={() => { rememberSettingsCategory('voice'); setScreen({ name: 'settings' }); }}
                         onCreateNode={daemon => setScreen({ name: 'wizard', daemon, back: { name: 'chat', alias: screen.alias, networkId: screen.networkId, daemonMgmt: screen.daemonMgmt } })}
                         onOpenManagedChat={managedAlias => setScreen({ name: 'chat', alias: managedAlias, networkId: screen.networkId })}
@@ -1285,6 +1286,7 @@ function AppRoot() {
                   daemonMgmt={screen.daemonMgmt}
                   onBack={() => setScreen({ name: 'agents' })}
                   onOpenNodeSettings={() => setScreen(nodeInfoFromChat(screen))}
+                  onOpenHubProviders={() => setScreen({ name: 'hubProviders' })}
                   onOpenVoiceSettings={() => { rememberSettingsCategory('voice'); setScreen({ name: 'settings' }); }}
                   onCreateNode={daemon => setScreen({ name: 'wizard', daemon, back: { name: 'chat', alias: screen.alias, networkId: screen.networkId, daemonMgmt: screen.daemonMgmt } })}
                   onOpenManagedChat={managedAlias => setScreen({ name: 'chat', alias: managedAlias, networkId: screen.networkId })}
@@ -1335,6 +1337,7 @@ function AppRoot() {
                   daemon={screen.daemon}
                   onBack={() => setScreen(screen.back ?? { name: 'picker' })}
                   onExit={() => setScreen(screen.back ?? { name: 'agents' })}
+                  onOpenHubProviders={() => setScreen({ name: 'hubProviders' })}
                 />
               ) : screen.name === 'taskDetail' ? (
                 // Task detail — full-screen (no tab bar), matches the mobile
@@ -1629,6 +1632,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
       daemonMgmt={screen.daemonMgmt}
       onBack={() => setScreen({ name: 'agents' })}
       onOpenNodeSettings={() => setScreen(nodeInfoFromChat(screen))}
+      onOpenHubProviders={() => setScreen({ name: 'hubProviders' })}
       onCreateNode={daemon => setScreen({ name: 'wizard', daemon, back: { name: 'chat', alias: screen.alias, networkId: screen.networkId, daemonMgmt: screen.daemonMgmt } })}
       onOpenManagedChat={managedAlias => setScreen({ name: 'chat', alias: managedAlias, networkId: screen.networkId })}
       onOpenSenderChat={target => setScreen({ name: 'chat', alias: target.alias, networkId: target.networkId })}
@@ -1682,7 +1686,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
       onOpenWizard={daemon => setScreen({ name: 'wizard', daemon, back: { name: 'quickCreate' } })}
     />
   )
-  : screen.name === 'wizard' ? <CreateNodeWizardScreen cfg={cfg} daemon={screen.daemon} onBack={() => setScreen(screen.back ?? { name: 'picker' })} onExit={() => setScreen(screen.back ?? { name: 'serverNodes' })} desktop />
+  : screen.name === 'wizard' ? <CreateNodeWizardScreen cfg={cfg} daemon={screen.daemon} onBack={() => setScreen(screen.back ?? { name: 'picker' })} onExit={() => setScreen(screen.back ?? { name: 'serverNodes' })} onOpenHubProviders={() => setScreen({ name: 'hubProviders' })} desktop />
   : screen.name === 'hubSkills' ? <HubSkillsPane cfg={cfg} />
   : screen.name === 'hubEnv' ? <HubSecretsPane cfg={cfg} onOpenTokens={() => setScreen({ name: 'hubTokens' })} />
   : screen.name === 'hubProviders' ? <HubProviderManagementScreen cfg={cfg} />

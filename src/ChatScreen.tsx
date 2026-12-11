@@ -259,6 +259,11 @@ import { elevated } from './elevation';
 import { CHAT_PAGE, mergeNewestPage, mergeOlderPage, newestPageParams, olderPageHasMore, olderPageParams } from './chat-history-pages';
 import { cfgForAgent } from './agent-network';
 import { loadChatSources, mergeChatSource, type ChatSource } from './chat-source-load';
+import {
+  classifyChatProviderError,
+  detectChatItemProviderError,
+  type ChatProviderErrorDiagnosis,
+} from './chat-provider-error';
 
 // Chat with one agent. Open with the newest PAGE messages; scrolling toward
 // older history fetches the next older PAGE by cursor (chat-history-pages.ts, #745).
@@ -528,6 +533,8 @@ interface Props {
   networkId?: string;
   /** Hub 概览点机器进守护进程管理:角色尚未从 /api/nodes 确认时也显示管理页与设置入口。 */
   daemonMgmt?: boolean;
+  /** #6105 — jump straight to Global Hub Provider management from auth/provider error actions. */
+  onOpenHubProviders?: () => void;
 }
 
 // Module level on purpose: the cache has to outlive a screen unmount, or
@@ -558,7 +565,7 @@ export const trimChatConversationCache = (keepConversations = 6): void => {
   }
 };
 
-export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, desktop = false, onOpenNodeSettings, pinned = false, onTogglePin, muted = false, onToggleMute, hideBack = false, listPaneCollapsed = false, onToggleListPane, estimatedPaneWidth, onOpenVoiceSettings, focusTaskId, focusSilent = false, windowChrome = null, onOpenTask, onCreateNode, onOpenManagedChat, onOpenSenderChat, daemonMgmt = false }: Props) {
+export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, desktop = false, onOpenNodeSettings, pinned = false, onTogglePin, muted = false, onToggleMute, hideBack = false, listPaneCollapsed = false, onToggleListPane, estimatedPaneWidth, onOpenVoiceSettings, focusTaskId, focusSilent = false, windowChrome = null, onOpenTask, onCreateNode, onOpenManagedChat, onOpenSenderChat, daemonMgmt = false, onOpenHubProviders }: Props) {
   useTranslation();
   // #769: everything below is agent-scoped — use THIS agent's network, not the account's current one.
   const cfg = useMemo(() => cfgForAgent(accountCfg, alias, networkId), [accountCfg, alias, networkId]);
@@ -4011,6 +4018,48 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }
   };
 
+  const openProviderSwitchOrCheck = useCallback(() => {
+    if (controlSession?.node_id || targetNode) {
+      setModelSheetOpen(true);
+      return;
+    }
+    if (onOpenHubProviders) {
+      onOpenHubProviders();
+      return;
+    }
+    onOpenNodeSettings?.();
+  }, [controlSession?.node_id, targetNode, setModelSheetOpen, onOpenHubProviders, onOpenNodeSettings]);
+
+  const renderProviderErrorBar = (diag: ChatProviderErrorDiagnosis, keySuffix: string) => (
+    <View
+      testID={`chat-provider-error-${keySuffix}`}
+      style={styles.providerErrorCard}
+    >
+      <Text style={styles.providerErrorTitle}>{t(diag.titleKey)}</Text>
+      <Text style={styles.providerErrorHint}>{t(diag.hintKey)}</Text>
+      <View style={styles.providerErrorActions}>
+        <Pressable
+          accessibilityRole="button"
+          testID="chat-provider-error-action"
+          onPress={openProviderSwitchOrCheck}
+          style={({ pressed }) => [styles.providerErrorPrimaryBtn, pressed && { opacity: 0.78 }]}
+        >
+          <Text style={styles.providerErrorPrimaryText}>{t('chat.providerError.action')}</Text>
+        </Pressable>
+        {onOpenHubProviders ? (
+          <Pressable
+            accessibilityRole="button"
+            testID="chat-provider-error-hub-link"
+            onPress={onOpenHubProviders}
+            style={({ pressed }) => [styles.providerErrorSecondaryBtn, pressed && { opacity: 0.72 }]}
+          >
+            <Text style={styles.providerErrorSecondaryText}>{t('chat.providerError.openGlobal')}</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    </View>
+  );
+
   // 浮层只挂一次：桌面挂在输入卡片上方，手机挂在输入行 + 模型行上方（bottom:100%），
   // 两种布局都贴着 composer，不盖住聊天记录的最新一条。
   // 桌面:浮层底边 = 工具栏顶边(盖住输入区,紧挨着打开它的模型按钮);量到之前退回卡片上方。
@@ -4489,6 +4538,10 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                           </Pressable>
                         ) : null}
                       </Pressable>
+                      {(() => {
+                        const diag = !replyOutgoing ? detectChatItemProviderError(item) : null;
+                        return diag ? renderProviderErrorBar(diag, `reply-${msgKey(item)}`) : null;
+                      })()}
                     </View>
                   </View>
                 ) : null}
@@ -4576,8 +4629,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                     // PR3 要求2:「送达了但对方没回」≠「未送达」——前者灰字不可点(不用重试),
                     // 后者红字带重试。服务器行(无 _localId 标志)= hub 已收 = 已送达。
                     // #5998: 统一展示分阶段等待提示（已送达 → 节点已收到，正在启动 <AI>… → 正在思考… + 超 5 秒温和说明）。
+                    const failedTaskDiag = detectChatItemProviderError(item);
                     return (
-                      <TaskExecutionNotice task={item} chatMode runtime={targetRuntime} sessionStatus={sessionStatus} isLatestWaiting={rowKey === activeExecutingKey || isLatestRow} hasEarlierActiveTask={rowHasEarlierActive} nowMs={waitingNowMs} />
+                      <>
+                        <TaskExecutionNotice task={item} chatMode runtime={targetRuntime} sessionStatus={sessionStatus} isLatestWaiting={rowKey === activeExecutingKey || isLatestRow} hasEarlierActiveTask={rowHasEarlierActive} nowMs={waitingNowMs} />
+                        {failedTaskDiag ? renderProviderErrorBar(failedTaskDiag, `task-${rowKey}`) : null}
+                      </>
                     );
                   })()
                 ) : null}
@@ -4715,11 +4772,20 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           </ScrollView>
         </View>
       ) : null}
-      {composerNotice ? (
-        <View style={styles.composerNotice} pointerEvents="none" accessibilityLiveRegion="polite" testID="composer-notice">
-          <Text style={styles.composerNoticeText}>{desktop ? desktopVoiceNotice(composerNotice) : composerNotice}</Text>
-        </View>
-      ) : null}
+      {composerNotice ? (() => {
+        const noticeDiag = classifyChatProviderError({ source: 'banner', text: composerNotice });
+        return (
+          <View
+            style={styles.composerNotice}
+            pointerEvents={noticeDiag ? 'box-none' : 'none'}
+            accessibilityLiveRegion="polite"
+            testID="composer-notice"
+          >
+            <Text style={styles.composerNoticeText}>{desktop ? desktopVoiceNotice(composerNotice) : composerNotice}</Text>
+            {noticeDiag ? renderProviderErrorBar(noticeDiag, 'banner') : null}
+          </View>
+        );
+      })() : null}
       <VoiceSettingsPrompt voice={voice} onOpenSettings={onOpenVoiceSettings} />
       {sendNotice ? (
         <ActualRecipientNotice notice={sendNotice} onDismiss={() => setSendConfirmation(null)} />
@@ -5590,6 +5656,14 @@ const makeStyles = (B = bubbleLayout()) =>
   originProbe: { position: 'absolute', left: 0, top: 0, width: 0, height: 0 },
   composerNotice: { alignSelf: 'center', marginVertical: 4, paddingVertical: 5, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.card, maxWidth: '92%', ...elevated('floating') },
   composerNoticeText: { color: colors.text, fontSize: 12 },
+  providerErrorCard: { marginTop: spacing.xs + 2, padding: spacing.sm + 2, borderRadius: radius.md, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.failed, gap: 4 },
+  providerErrorTitle: { color: colors.failed, fontSize: 12, fontWeight: '600' },
+  providerErrorHint: { color: colors.textSecondary, fontSize: 12, lineHeight: 17 },
+  providerErrorActions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.xs + 2, marginTop: 4 },
+  providerErrorPrimaryBtn: { paddingHorizontal: spacing.sm + 4, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: colors.accent },
+  providerErrorPrimaryText: { color: colors.onAccent, fontSize: 12, fontWeight: '600' },
+  providerErrorSecondaryBtn: { paddingHorizontal: spacing.sm + 2, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: colors.subtleFill, borderWidth: 1, borderColor: colors.border },
+  providerErrorSecondaryText: { color: colors.accent, fontSize: 12, fontWeight: '600' },
   // 多图气泡:3 列方格(微信式),每格 84,间距 4
   imageGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: spacing.sm, maxWidth: 3 * 84 + 2 * 4 },
   gridCell: { width: 84, height: 84, borderRadius: radius.thumb, overflow: 'hidden', backgroundColor: colors.inputBg },
