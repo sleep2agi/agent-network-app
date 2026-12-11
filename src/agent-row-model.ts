@@ -136,15 +136,32 @@ export function formatRowTime(ms: number, nowMs: number = Date.now()): string {
 
 export interface LatestMessage { at: number; text: string }
 
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Strip a redundant leading `[alias]` / `【alias】` self-prefix from a row preview when it
+ * duplicates the row's own agent name (`#5429`). Preserves other agents' tags and never
+ * empties a message consisting solely of the prefix.
+ */
+export function stripDuplicateAliasPrefix(preview: string, alias?: string | null): string {
+  const name = typeof alias === 'string' ? alias.trim() : '';
+  if (!preview || !name) return preview;
+  const escaped = escapeRegExp(name);
+  const re = new RegExp(`^(?:\\[${escaped}\\](?:\\s*[:：]\\s*|\\s+)|【${escaped}】(?:\\s*[:：]\\s*|\\s*))(.+)$`);
+  const m = re.exec(preview);
+  return m ? m[1].trim() : preview;
+}
+
 /** One preview line: Markdown rendered to the words the bubble shows, whitespace collapsed.
  *  0.2.618(#5429):以前只合并空白,列表预览里露出 `**加粗**`、```` ```text ```` 这些记号(安卓真机报告 BUG-08)。
  *  只解析开头一段(PREVIEW_PARSE_CHARS):列表每行都调,长消息整段解析不划算。 */
 const PREVIEW_PARSE_CHARS = 600;
-export const previewText = (raw: unknown, max = 80): string => {
+export const previewText = (raw: unknown, max = 80, selfAlias?: string | null): string => {
   if (typeof raw !== 'string') return '';
   let plain = raw;
   try { plain = markdownToPlainText(raw.slice(0, PREVIEW_PARSE_CHARS)); } catch { /* 解析失败就用原文 */ }
-  const one = plain.replace(/\s+/g, ' ').trim();
+  const collapsed = plain.replace(/\s+/g, ' ').trim();
+  const one = selfAlias ? stripDuplicateAliasPrefix(collapsed, selfAlias) : collapsed;
   return one.length > max ? one.slice(0, max) : one;
 };
 
@@ -207,7 +224,7 @@ export function latestForAgentRow(
   const base = byAlias[alias];
   const scoped = chatLatest?.[chatLatestKey(alias, networkId)];
   if (!scoped || !Number.isFinite(scoped.at) || scoped.at <= 0) return base;
-  const text = previewText(scoped.text);
+  const text = previewText(scoped.text, 80, alias);
   if (!base || scoped.at > base.at || (scoped.at === base.at && !!text)) {
     return { at: scoped.at, text };
   }
@@ -230,7 +247,7 @@ export function latestMessageByAgent(snap: {
     if (typeof alias !== 'string' || !alias) return;
     const ms = hubTimeMs(at);
     if (!ms || ms <= (out[alias]?.at ?? 0)) return;
-    out[alias] = { at: ms, text: previewText(text) };
+    out[alias] = { at: ms, text: previewText(text, 80, alias) };
   };
   const body = snap.serverBody as { messages?: HubUserMessage[] } | null;
   for (const m of Array.isArray(body?.messages) ? body!.messages! : []) bump(m?.from_session, m?.created_at, m?.content || m?.title);
@@ -300,7 +317,7 @@ export function agentRowModel(
   return {
     alias: session.alias,
     status: rowStatus(session.status),
-    preview: act.preview,
+    preview: stripDuplicateAliasPrefix(act.preview, session.alias),
     time: act.at ? formatRowTime(act.at, opts.nowMs) : '',
     source: act.source,
     showingTask: act.source === 'task' || (!opts.latest?.text && !!previewText(session.task)),
