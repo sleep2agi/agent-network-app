@@ -313,3 +313,19 @@ export function newlyCompleted(prev: readonly string[] | null, next: readonly Da
   const seen = new Set(prev);
   return next.filter(x => !seen.has(x.id)).map(x => x.id);
 }
+
+/**
+ * Compute non-overlapping sparkline bar width inside a KPI hero card (`#5423`).
+ * Reserves at least `mainMin` + `gap` for the big figure & comparison row so bars
+ * never cover "vs yesterday / 较昨天 / 较上周同期" on foldable 4-col or narrow phones.
+ * Returns `0` when the remaining slot is narrower than `sparkMin` (hide instead of squeezing).
+ */
+export function heroSparkWidth(
+  bodyWidth: number,
+  opts: { mainMin: number; sparkMin: number; sparkMax: number; gap: number },
+): number {
+  if (!Number.isFinite(bodyWidth) || bodyWidth <= 0) return 0;
+  const available = bodyWidth - opts.mainMin - opts.gap;
+  if (available < opts.sparkMin) return 0;
+  return Math.min(opts.sparkMax, Math.floor(available));
+}
