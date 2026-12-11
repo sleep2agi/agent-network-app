@@ -24,6 +24,7 @@ import {
   rememberNodeIdForAlias,
   replaceAuthorizedNodeIdsForScope,
   resolveAuthorizedNodeIdForAlias,
+  setLocalNodeLogsInvokerForTest,
   watchLocalNodeLogs,
 } from './local-node-logs';
 import type { Session } from './api';
@@ -233,6 +234,76 @@ const ck = (name: string, cond: boolean, extra = '') => {
     Array.isArray(fixtures)
     && fixtures.length >= 8
     && fixtures.every(f => typeof f.input === 'string' && typeof f.expected === 'string' && (f.name === 'ordinary_log_unchanged' || f.expected.includes('[REDACTED]'))));
+
+  // 5. #5988 凭据边界：前端绝不向 read_node_log 传 server_url / token，Rust 直读本地登录配置
+  const captured: Array<{ cmd: string; req: Record<string, unknown> }> = [];
+  setLocalNodeLogsInvokerForTest(async (cmd, args) => {
+    captured.push({ cmd, req: args.req });
+    if (args.req.op === 'list_authorized') {
+      return { op: 'authorized_nodes', nodes: [{ node_id: 'n_local_1', alias: '本机甲' }] } as any;
+    }
+    return {
+      op: 'read',
+      matched: true,
+      files: ['2026-12-11.log'],
+      lines: [{ ts: 1000, level: 'info', text: 'ok', key: '2026-12-11.log:0' }],
+      truncated: false,
+      matched_count: 1,
+      has_more: false,
+      next_cursor: null,
+      now_ts: 1000,
+    } as any;
+  });
+  try {
+    await listAuthorizedLocalNodes(
+      { serverUrl: 'https://hub-a.example', token: 'utok_secret_a', profileId: 'prof-a', networkId: 'net_a' },
+      { refresh: true },
+    );
+    const readRes = await readNodeLogDirect({
+      nodeId: 'n_local_1',
+      cfg: { serverUrl: 'https://hub-b.example', token: 'utok_secret_b', profileId: 'prof-b', networkId: 'net_b' },
+      lines: 200,
+    });
+    const listReq = captured[0]?.req ?? {};
+    const readReq = captured[1]?.req ?? {};
+    ck('#5988 list_authorized 仅传 profile_id / network_id，绝不传 server_url 或 token',
+      captured.length === 2
+      && listReq.op === 'list_authorized'
+      && listReq.profile_id === 'prof-a'
+      && listReq.network_id === 'net_a'
+      && !('server_url' in listReq)
+      && !('token' in listReq));
+    ck('#5988 read 仅传 node_id / profile_id / network_id，绝不传 server_url 或 token',
+      readRes.ok
+      && readRes.page.matched === true
+      && readReq.op === 'read'
+      && readReq.node_id === 'n_local_1'
+      && readReq.profile_id === 'prof-b'
+      && readReq.network_id === 'net_b'
+      && !('server_url' in readReq)
+      && !('token' in readReq));
+  } finally {
+    setLocalNodeLogsInvokerForTest(null);
+    clearCachedLogTails();
+  }
+
+  ck('#5988 前端 local-node-logs.ts 全量移除 server_url / token 入参（含 watch_start）',
+    !bridge.includes('server_url:')
+    && !bridge.includes('token:')
+    && bridge.includes('profile_id:'));
+
+  const reqEnumStart = rustLogs.indexOf('pub enum ReadNodeLogRequest');
+  const reqEnumEnd = rustLogs.indexOf('pub struct AuthorizedLocalNode');
+  const reqEnumBody = reqEnumStart >= 0 && reqEnumEnd > reqEnumStart ? rustLogs.slice(reqEnumStart, reqEnumEnd) : '';
+  ck('#5988 Rust ReadNodeLogRequest 禁止未知字段且不含 server_url / token，改由 crate::resolve_desktop_hub_auth 直读本地配置',
+    reqEnumBody.includes('profile_id')
+    && !reqEnumBody.includes('server_url')
+    && !reqEnumBody.includes('token')
+    && rustLogs.includes('deny_unknown_fields')
+    && rustLogs.includes('crate::resolve_desktop_hub_auth(')
+    && rustLib.includes('pub(crate) struct TrustedDesktopHubAuth')
+    && rustLib.includes('pub(crate) fn resolve_desktop_hub_auth(')
+    && rustLib.includes('fn resolve_trusted_profile_auth_with'));
 }
 
 console.log(`\nlocal node logs: ${pass}/${total} checks passed`);

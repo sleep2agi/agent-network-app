@@ -4,9 +4,11 @@
 //! 1. **单一专用命令，前端零路径参数**：仅暴露 `read_node_log(req)`，前端严禁传路径。
 //!    Rust 侧仅在受控 anet 节点根目录下按 `node_id` 推导目标目录，且 `canonicalize` 后必须仍位于该根目录内
 //!    （彻底阻断 `../` 路径穿越与软链逃逸）。
-//! 2. **同机双重核验**：本机节点目录存在匹配 `node_id` 的 `config.json` **且**该 `node_id` 在 Hub 返回的
-//!    当前登录用户可见节点列表中；看不到的节点即使本机有日志也绝不返回。断网时仅允许当前登录用户此前经 Hub
-//!    核验过的节点使用受限本地授权缓存（按 `sha256(server_url|token|network_id)` 严格隔离）。
+//! 2. **同机双重核验（#5988 可信本地配置）**：Hub 可见性核验所需的 `server_url` / `token` 严格由 Rust 侧从桌面端
+//!    本地登录配置（`~/.anet/app/profiles/index.json` + OS 钥匙串）直接读取，命令入参绝不接受渲染层传入的
+//!    `server_url` / `token`（最多接受可选 `profile_id` / `network_id` 标识）；本机节点目录存在匹配 `node_id` 的
+//!    `config.json` **且**该 `node_id` 在 Hub 返回的当前登录用户可见节点列表中；看不到的节点即使本机有日志也绝不返回。
+//!    断网时仅允许当前登录用户此前经 Hub 核验过的节点使用受限本地授权缓存（按 `sha256(server_url|token|network_id)` 严格隔离）。
 //! 3. **Rust 侧统一脱敏**：复用 `agent-node`（`credential-redaction.ts` + `node-logs.ts`）同口径凭据脱敏规则，
 //!    读出字节即脱敏，`level` / `grep` 过滤严格在脱敏后执行。
 //! 4. **尾部按块分页 + OS 原生零轮询监听**：大日志只读尾部 256 KiB 分块，向上翻页按字节游标 `cursor` 增量前翻，
@@ -114,36 +116,46 @@ pub struct LocalLogLine {
     pub key: String,
 }
 
-/// 单一专用命令 `read_node_log` 的入参：严格不含任何文件路径字段。
+/// 单一专用命令 `read_node_log` 的入参：严格不含任何文件路径字段，也不接受前端传入的 `server_url` / `token`（#5988）。
 #[derive(Clone, Debug, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReadNodeLogRequest {
     Read {
         node_id: String,
-        server_url: String,
-        token: String,
+        #[serde(default)]
+        profile_id: Option<String>,
+        #[serde(default)]
         network_id: Option<String>,
+        #[serde(default)]
         lines: Option<usize>,
+        #[serde(default)]
         cursor: Option<u64>,
+        #[serde(default)]
         level: Option<String>,
+        #[serde(default)]
         grep: Option<String>,
+        #[serde(default)]
         since_ts: Option<i64>,
     },
     WatchStart {
         watch_id: String,
         node_id: String,
-        server_url: String,
-        token: String,
+        #[serde(default)]
+        profile_id: Option<String>,
+        #[serde(default)]
         network_id: Option<String>,
+        #[serde(default)]
         level: Option<String>,
+        #[serde(default)]
         grep: Option<String>,
     },
     WatchStop {
         watch_id: String,
     },
     ListAuthorized {
-        server_url: String,
-        token: String,
+        #[serde(default)]
+        profile_id: Option<String>,
+        #[serde(default)]
         network_id: Option<String>,
         #[serde(default)]
         refresh: Option<bool>,
@@ -1794,6 +1806,112 @@ fn put_discovery_cache(scope: &str, now: u64, nodes: &[AuthorizedLocalNode]) {
     );
 }
 
+fn unmatched_read_response() -> ReadNodeLogResponse {
+    ReadNodeLogResponse::Read {
+        matched: false,
+        files: Vec::new(),
+        lines: Vec::new(),
+        truncated: false,
+        matched_count: 0,
+        has_more: false,
+        next_cursor: None,
+        now_ts: now_epoch_ms(),
+    }
+}
+
+async fn list_authorized_with_auth(
+    auth: Option<crate::TrustedDesktopHubAuth>,
+    refresh: bool,
+    home: Option<&Path>,
+) -> Vec<AuthorizedLocalNode> {
+    let Some(auth) = auth else {
+        return Vec::new();
+    };
+    let scope = auth_scope_fingerprint(&auth.server_url, &auth.token, auth.network_id.as_deref());
+    if refresh {
+        let outcome =
+            query_hub_visible_nodes(&auth.server_url, &auth.token, auth.network_id.as_deref()).await;
+        return with_grant_cache(home, |grants, _| {
+            let now = now_epoch_secs();
+            sync_grants_with_hub_list(grants, &scope, now, outcome);
+            let found = list_authorized_local_nodes_in_grants(grants, &scope, now, home);
+            put_discovery_cache(&scope, now, &found);
+            found
+        });
+    }
+    let now = now_epoch_secs();
+    if let Some(cached) = peek_discovery_cache(&scope, now) {
+        return cached;
+    }
+    let mut guard = GRANT_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let grants = guard.get_or_insert_with(|| {
+        grant_cache_path(home)
+            .as_deref()
+            .map(load_grants_from_disk)
+            .unwrap_or_default()
+    });
+    let found = list_authorized_local_nodes_in_grants(grants, &scope, now, home);
+    put_discovery_cache(&scope, now, &found);
+    found
+}
+
+async fn read_local_node_with_auth(
+    auth: Option<crate::TrustedDesktopHubAuth>,
+    node_id: &str,
+    filter: &LocalLogFilter,
+    cursor: Option<u64>,
+    home: Option<&Path>,
+) -> ReadNodeLogResponse {
+    let Some(auth) = auth else {
+        return unmatched_read_response();
+    };
+    // 先做 Hub 可见性双重核验（同时拿 Hub 亲口上报的 config_path，前端零路径与零凭据入参）。
+    let Some(hub_config_path) = ensure_hub_authorized(
+        &auth.server_url,
+        &auth.token,
+        auth.network_id.as_deref(),
+        node_id,
+        home,
+    )
+    .await
+    else {
+        return unmatched_read_response();
+    };
+    let Some(verified) = resolve_local_node_by_id(node_id, hub_config_path.as_deref(), home) else {
+        return unmatched_read_response();
+    };
+    let res = read_verified_node_chunked(&verified, filter, cursor);
+    ReadNodeLogResponse::Read {
+        matched: true,
+        files: res.files,
+        lines: res.lines,
+        truncated: res.truncated,
+        matched_count: res.matched_count,
+        has_more: res.has_more,
+        next_cursor: res.next_cursor,
+        now_ts: now_epoch_ms(),
+    }
+}
+
+async fn verify_watch_with_auth(
+    auth: Option<crate::TrustedDesktopHubAuth>,
+    node_id: &str,
+    home: Option<&Path>,
+) -> Result<VerifiedNode, String> {
+    let auth = auth.ok_or_else(|| "local_node_not_verified".to_owned())?;
+    let hub_config_path = ensure_hub_authorized(
+        &auth.server_url,
+        &auth.token,
+        auth.network_id.as_deref(),
+        node_id,
+        home,
+    )
+    .await
+    .ok_or_else(|| "local_node_not_verified".to_owned())?;
+    resolve_local_node_by_id(node_id, hub_config_path.as_deref(), home)
+        .ok_or_else(|| "local_node_not_verified".to_owned())
+}
+
 #[tauri::command]
 pub async fn read_node_log(
     app: tauri::AppHandle,
@@ -1806,48 +1924,21 @@ pub async fn read_node_log(
             Ok(ReadNodeLogResponse::WatchStopped { watch_id })
         }
         ReadNodeLogRequest::ListAuthorized {
-            server_url,
-            token,
+            profile_id,
             network_id,
             refresh,
         } => {
-            if token.trim().is_empty() || server_url.trim().is_empty() {
-                return Ok(ReadNodeLogResponse::AuthorizedNodes { nodes: Vec::new() });
-            }
-            let scope = auth_scope_fingerprint(&server_url, &token, network_id.as_deref());
-            if refresh == Some(true) {
-                let outcome = query_hub_visible_nodes(&server_url, &token, network_id.as_deref()).await;
-                let nodes = with_grant_cache(home.as_deref(), |grants, _| {
-                    let now = now_epoch_secs();
-                    sync_grants_with_hub_list(grants, &scope, now, outcome);
-                    let found = list_authorized_local_nodes_in_grants(grants, &scope, now, home.as_deref());
-                    put_discovery_cache(&scope, now, &found);
-                    found
-                });
-                return Ok(ReadNodeLogResponse::AuthorizedNodes { nodes });
-            }
-            let now = now_epoch_secs();
-            if let Some(cached) = peek_discovery_cache(&scope, now) {
-                return Ok(ReadNodeLogResponse::AuthorizedNodes { nodes: cached });
-            }
-            let nodes = {
-                let mut guard = GRANT_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-                let grants = guard.get_or_insert_with(|| {
-                    grant_cache_path(home.as_deref())
-                        .as_deref()
-                        .map(load_grants_from_disk)
-                        .unwrap_or_default()
-                });
-                let found = list_authorized_local_nodes_in_grants(grants, &scope, now, home.as_deref());
-                put_discovery_cache(&scope, now, &found);
-                found
-            };
+            let auth = crate::resolve_desktop_hub_auth(
+                profile_id.as_deref(),
+                network_id.as_deref(),
+            );
+            let nodes =
+                list_authorized_with_auth(auth, refresh == Some(true), home.as_deref()).await;
             Ok(ReadNodeLogResponse::AuthorizedNodes { nodes })
         }
         ReadNodeLogRequest::Read {
             node_id,
-            server_url,
-            token,
+            profile_id,
             network_id,
             lines,
             cursor,
@@ -1855,62 +1946,26 @@ pub async fn read_node_log(
             grep,
             since_ts,
         } => {
-            // 先做 Hub 可见性双重核验（同时拿 Hub 亲口上报的 config_path，前端零路径入参）。
-            let Some(hub_config_path) =
-                ensure_hub_authorized(&server_url, &token, network_id.as_deref(), &node_id, home.as_deref()).await
-            else {
-                return Ok(ReadNodeLogResponse::Read {
-                    matched: false,
-                    files: Vec::new(),
-                    lines: Vec::new(),
-                    truncated: false,
-                    matched_count: 0,
-                    has_more: false,
-                    next_cursor: None,
-                    now_ts: now_epoch_ms(),
-                });
-            };
-            let Some(verified) = resolve_local_node_by_id(&node_id, hub_config_path.as_deref(), home.as_deref()) else {
-                return Ok(ReadNodeLogResponse::Read {
-                    matched: false,
-                    files: Vec::new(),
-                    lines: Vec::new(),
-                    truncated: false,
-                    matched_count: 0,
-                    has_more: false,
-                    next_cursor: None,
-                    now_ts: now_epoch_ms(),
-                });
-            };
+            let auth = crate::resolve_desktop_hub_auth(
+                profile_id.as_deref(),
+                network_id.as_deref(),
+            );
             let filter = LocalLogFilter::from_raw(lines, level, grep, since_ts);
-            let res = read_verified_node_chunked(&verified, &filter, cursor);
-            Ok(ReadNodeLogResponse::Read {
-                matched: true,
-                files: res.files,
-                lines: res.lines,
-                truncated: res.truncated,
-                matched_count: res.matched_count,
-                has_more: res.has_more,
-                next_cursor: res.next_cursor,
-                now_ts: now_epoch_ms(),
-            })
+            Ok(read_local_node_with_auth(auth, &node_id, &filter, cursor, home.as_deref()).await)
         }
         ReadNodeLogRequest::WatchStart {
             watch_id,
             node_id,
-            server_url,
-            token,
+            profile_id,
             network_id,
             level,
             grep,
         } => {
-            let Some(hub_config_path) =
-                ensure_hub_authorized(&server_url, &token, network_id.as_deref(), &node_id, home.as_deref()).await
-            else {
-                return Err("local_node_not_verified".to_owned());
-            };
-            let verified = resolve_local_node_by_id(&node_id, hub_config_path.as_deref(), home.as_deref())
-                .ok_or_else(|| "local_node_not_verified".to_owned())?;
+            let auth = crate::resolve_desktop_hub_auth(
+                profile_id.as_deref(),
+                network_id.as_deref(),
+            );
+            let verified = verify_watch_with_auth(auth, &node_id, home.as_deref()).await?;
             let filter = LocalLogFilter::from_raw(Some(LOCAL_LOGS_MAX_LINES), level, grep, None);
             let wid = watch_id.clone();
             let wid_err = watch_id.clone();
@@ -2488,5 +2543,308 @@ mod tests {
         let mut unauth_grants = reloaded;
         sync_grants_with_hub_list(&mut unauth_grants, &scope_user_a, t0 + 1000, HubNodesListOutcome::Unauthorized);
         assert!(list_authorized_local_nodes_in_grants(&unauth_grants, &scope_user_a, t0 + 1010, Some(home.path())).is_empty());
+    }
+
+    #[test]
+    fn request_deserialization_accepts_profile_scope_and_rejects_renderer_credentials() {
+        // 合法入参（带或不带可选 profile_id / network_id）正常反序列化
+        let read_req: ReadNodeLogRequest = serde_json::from_value(serde_json::json!({
+            "op": "read",
+            "node_id": "n_1",
+            "profile_id": "prof-a",
+            "network_id": "net_1",
+            "lines": 100
+        }))
+        .expect("valid read request must deserialize");
+        assert!(matches!(
+            read_req,
+            ReadNodeLogRequest::Read {
+                ref node_id,
+                ref profile_id,
+                ref network_id,
+                ..
+            } if node_id == "n_1" && profile_id.as_deref() == Some("prof-a") && network_id.as_deref() == Some("net_1")
+        ));
+
+        let watch_req: ReadNodeLogRequest = serde_json::from_value(serde_json::json!({
+            "op": "watch_start",
+            "watch_id": "w_1",
+            "node_id": "n_1"
+        }))
+        .expect("minimal watch_start request must deserialize");
+        assert!(matches!(
+            watch_req,
+            ReadNodeLogRequest::WatchStart {
+                ref profile_id,
+                ref network_id,
+                ..
+            } if profile_id.is_none() && network_id.is_none()
+        ));
+
+        let list_req: ReadNodeLogRequest = serde_json::from_value(serde_json::json!({
+            "op": "list_authorized",
+            "profile_id": "prof-a",
+            "network_id": "net_1",
+            "refresh": true
+        }))
+        .expect("list_authorized request must deserialize");
+        assert!(matches!(
+            list_req,
+            ReadNodeLogRequest::ListAuthorized {
+                refresh: Some(true),
+                ..
+            }
+        ));
+
+        // 严禁前端传入 server_url / token / config_path（deny_unknown_fields 立即拒绝）
+        for forged in [
+            serde_json::json!({ "op": "read", "node_id": "n_1", "server_url": "http://127.0.0.1:9999" }),
+            serde_json::json!({ "op": "read", "node_id": "n_1", "token": "utok_forged" }),
+            serde_json::json!({ "op": "read", "node_id": "n_1", "config_path": "/etc/passwd" }),
+            serde_json::json!({ "op": "watch_start", "watch_id": "w_1", "node_id": "n_1", "server_url": "http://127.0.0.1:9999" }),
+            serde_json::json!({ "op": "watch_start", "watch_id": "w_1", "node_id": "n_1", "token": "utok_forged" }),
+            serde_json::json!({ "op": "list_authorized", "server_url": "http://127.0.0.1:9999", "token": "utok_forged" }),
+        ] {
+            assert!(
+                serde_json::from_value::<ReadNodeLogRequest>(forged.clone()).is_err(),
+                "must reject forged renderer field: {forged}"
+            );
+        }
+    }
+
+    #[test]
+    fn trusted_auth_fails_closed_when_missing_and_isolates_accounts_and_networks_online_and_offline() {
+        use std::net::{TcpListener, TcpStream};
+
+        let home = tempdir().unwrap();
+        let (_cfg, logs) = write_home_node(home.path(), "alpha-5988", "n_5988_a", "ntok_5988_secret_val");
+        fs::write(
+            logs.join("2026-12-11.log"),
+            "[10:00:00] [INFO ] [alpha-5988] hello 5988 token=ntok_5988_secret_val\n",
+        )
+        .unwrap();
+
+        let filter = LocalLogFilter::from_raw(Some(50), None, None, None);
+
+        // 1. 缺凭据（None）一律 fail-closed，绝不读取本机日志或暴露已授权节点
+        let empty_nodes = tauri::async_runtime::block_on(list_authorized_with_auth(
+            None,
+            true,
+            Some(home.path()),
+        ));
+        assert!(empty_nodes.is_empty());
+        let missing_read = tauri::async_runtime::block_on(read_local_node_with_auth(
+            None,
+            "n_5988_a",
+            &filter,
+            None,
+            Some(home.path()),
+        ));
+        assert!(matches!(missing_read, ReadNodeLogResponse::Read { matched: false, .. }));
+        assert!(tauri::async_runtime::block_on(verify_watch_with_auth(
+            None,
+            "n_5988_a",
+            Some(home.path()),
+        ))
+        .is_err());
+
+        // 2. 启动受控 loopback Hub，仅向 token_a + net_1 放行 n_5988_a
+        let token_a = format!("utok_5988_a_{}", uuid::Uuid::new_v4().simple());
+        let token_b = format!("utok_5988_b_{}", uuid::Uuid::new_v4().simple());
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind loopback mock hub");
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = Arc::clone(&stop);
+        let expected_auth_header = format!("authorization: bearer {token_a}").to_ascii_lowercase();
+        let server_thread = thread::spawn(move || {
+            for incoming in listener.incoming() {
+                if stop_srv.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = incoming else {
+                    break;
+                };
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 1024];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") && buf.len() < 8192 {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let req_text = String::from_utf8_lossy(&buf);
+                let first_line = req_text.lines().next().unwrap_or("");
+                let lower = req_text.to_ascii_lowercase();
+                let (status_line, body) = if !lower.contains(&expected_auth_header) {
+                    ("HTTP/1.1 401 Unauthorized", r#"{"error":"unauthorized"}"#)
+                } else if first_line.contains("network_id=net_1") {
+                    (
+                        "HTTP/1.1 200 OK",
+                        r#"{"nodes":[{"node_id":"n_5988_a","alias":"alpha-5988"}]}"#,
+                    )
+                } else {
+                    ("HTTP/1.1 200 OK", r#"{"nodes":[]}"#)
+                };
+                let resp = format!(
+                    "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+
+        let server_url = format!("http://{addr}");
+        let auth_a_net1 = crate::TrustedDesktopHubAuth {
+            profile_id: "prof-a".into(),
+            server_url: server_url.clone(),
+            token: token_a.clone(),
+            network_id: Some("net_1".into()),
+        };
+        let auth_a_net2 = crate::TrustedDesktopHubAuth {
+            profile_id: "prof-a".into(),
+            server_url: server_url.clone(),
+            token: token_a,
+            network_id: Some("net_2".into()),
+        };
+        let auth_b_net1 = crate::TrustedDesktopHubAuth {
+            profile_id: "prof-b".into(),
+            server_url,
+            token: token_b,
+            network_id: Some("net_1".into()),
+        };
+
+        // 在线核验：账号 A + net_1 放行并脱敏日志
+        let online_list = tauri::async_runtime::block_on(list_authorized_with_auth(
+            Some(auth_a_net1.clone()),
+            true,
+            Some(home.path()),
+        ));
+        assert_eq!(
+            online_list,
+            vec![AuthorizedLocalNode {
+                node_id: "n_5988_a".into(),
+                alias: "alpha-5988".into()
+            }]
+        );
+        let online_read = tauri::async_runtime::block_on(read_local_node_with_auth(
+            Some(auth_a_net1.clone()),
+            "n_5988_a",
+            &filter,
+            None,
+            Some(home.path()),
+        ));
+        match online_read {
+            ReadNodeLogResponse::Read { matched, lines, .. } => {
+                assert!(matched);
+                assert_eq!(lines.len(), 1);
+                assert!(lines[0].text.contains("hello 5988"));
+                assert!(!lines[0].text.contains("ntok_5988_secret_val"));
+                assert!(lines[0].text.contains("[REDACTED]"));
+            }
+            other => panic!("expected Read response, got {other:?}"),
+        }
+        assert!(tauri::async_runtime::block_on(verify_watch_with_auth(
+            Some(auth_a_net1.clone()),
+            "n_5988_a",
+            Some(home.path()),
+        ))
+        .is_ok());
+
+        // 账号 B（401）与账号 A 切到 net_2（不在该网络）在线一律拒绝
+        assert!(tauri::async_runtime::block_on(list_authorized_with_auth(
+            Some(auth_b_net1.clone()),
+            true,
+            Some(home.path()),
+        ))
+        .is_empty());
+        assert!(matches!(
+            tauri::async_runtime::block_on(read_local_node_with_auth(
+                Some(auth_b_net1.clone()),
+                "n_5988_a",
+                &filter,
+                None,
+                Some(home.path()),
+            )),
+            ReadNodeLogResponse::Read { matched: false, .. }
+        ));
+        assert!(matches!(
+            tauri::async_runtime::block_on(read_local_node_with_auth(
+                Some(auth_a_net2.clone()),
+                "n_5988_a",
+                &filter,
+                None,
+                Some(home.path()),
+            )),
+            ReadNodeLogResponse::Read { matched: false, .. }
+        ));
+
+        // 3. 关闭 mock Hub 模拟断网，并将 auth_a_net1 授权时间戳回拨超过在线 TTL，强制走离线缓存回退
+        stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(addr);
+        server_thread.join().expect("mock hub server must stop cleanly");
+
+        let scope_a_net1 = auth_scope_fingerprint(
+            &auth_a_net1.server_url,
+            &auth_a_net1.token,
+            auth_a_net1.network_id.as_deref(),
+        );
+        {
+            let mut guard = GRANT_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(grants) = guard.as_mut() {
+                if let Some(entry) = grants
+                    .scopes
+                    .get_mut(&scope_a_net1)
+                    .and_then(|m| m.get_mut("n_5988_a"))
+                {
+                    entry.verified_at = entry.verified_at.saturating_sub(ONLINE_VERIFY_TTL_SECS + 30);
+                }
+            }
+        }
+
+        // 断网后：账号 A + net_1 仍命中离线授权缓存；账号 B 与账号 A + net_2 严格隔离拒绝
+        let offline_list = tauri::async_runtime::block_on(list_authorized_with_auth(
+            Some(auth_a_net1.clone()),
+            false,
+            Some(home.path()),
+        ));
+        assert_eq!(offline_list.len(), 1);
+        assert!(matches!(
+            tauri::async_runtime::block_on(read_local_node_with_auth(
+                Some(auth_a_net1),
+                "n_5988_a",
+                &filter,
+                None,
+                Some(home.path()),
+            )),
+            ReadNodeLogResponse::Read { matched: true, .. }
+        ));
+        assert!(tauri::async_runtime::block_on(list_authorized_with_auth(
+            Some(auth_b_net1.clone()),
+            false,
+            Some(home.path()),
+        ))
+        .is_empty());
+        assert!(matches!(
+            tauri::async_runtime::block_on(read_local_node_with_auth(
+                Some(auth_b_net1),
+                "n_5988_a",
+                &filter,
+                None,
+                Some(home.path()),
+            )),
+            ReadNodeLogResponse::Read { matched: false, .. }
+        ));
+        assert!(matches!(
+            tauri::async_runtime::block_on(read_local_node_with_auth(
+                Some(auth_a_net2),
+                "n_5988_a",
+                &filter,
+                None,
+                Some(home.path()),
+            )),
+            ReadNodeLogResponse::Read { matched: false, .. }
+        ));
     }
 }

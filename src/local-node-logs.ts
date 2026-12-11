@@ -1,7 +1,7 @@
 // 桌面端同机节点日志直连桥接（#5987）。
 //
 // 硬约束：
-// 1. Tauri 侧仅调用单一专用命令 `read_node_log`，前端绝不传任何路径参数（仅传 node_id + 游标/过滤 + 当前登录凭据供 Rust 双重核验）。
+// 1. Tauri 侧仅调用单一专用命令 `read_node_log`，前端绝不传路径，也绝不传 `server_url` / `token`（#5988 仅传可选 `profile_id` / `network_id`，由 Rust 直读桌面端本地登录配置与钥匙串）。
 // 2. 非 Tauri / Web / iOS / Android 一律返回 matched=false，静默回退现有远程链路。
 // 3. 内存 LRU 缓存上次尾部结果（按账号/网络/节点/筛选隔离），面板再次打开 <100ms 先呈现缓存尾部再后台刷新。
 // 纯逻辑，不 import react-native。
@@ -45,7 +45,7 @@ export interface LocalLogsPage {
 
 export interface LocalNodeLogReadParams {
   nodeId: string;
-  cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'>;
+  cfg: Pick<HubConfig, 'networkId'> & Partial<Pick<HubConfig, 'profileId' | 'serverUrl' | 'token'>>;
   lines?: number;
   cursor?: number | null;
   level?: LogLevelFilter;
@@ -55,7 +55,7 @@ export interface LocalNodeLogReadParams {
 
 export interface LocalNodeLogWatchOptions {
   nodeId: string;
-  cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'>;
+  cfg: Pick<HubConfig, 'networkId'> & Partial<Pick<HubConfig, 'profileId' | 'serverUrl' | 'token'>>;
   level?: LogLevelFilter;
   grep?: string;
   onLines: (lines: LogLine[], files: string[], nowTs: number | null) => void;
@@ -360,9 +360,8 @@ async function fetchAuthorizedLocalNodes(
   try {
     const raw = await invokeReadNodeLog<unknown>({
       op: 'list_authorized',
-      server_url: cfg.serverUrl,
-      token: cfg.token,
-      network_id: cfg.networkId ?? null,
+      profile_id: cfg.profileId?.trim() || null,
+      network_id: cfg.networkId?.trim() || null,
       refresh,
     });
     if (getLocalNodesGeneration() !== startGen) {
@@ -494,7 +493,7 @@ export async function resolveAuthorizedNodeIdForAlias(
 export async function readNodeLogDirect(
   p: LocalNodeLogReadParams,
 ): Promise<{ ok: true; page: LocalLogsPage } | { ok: false; message: string }> {
-  if (!canUseLocalNodeLogs() || !p.nodeId.trim()) {
+  if ((!testLogsInvoker && !canUseLocalNodeLogs()) || !p.nodeId.trim()) {
     return {
       ok: true,
       page: {
@@ -509,9 +508,8 @@ export async function readNodeLogDirect(
     const raw = await invokeReadNodeLog<unknown>({
       op: 'read',
       node_id: p.nodeId.trim(),
-      server_url: p.cfg.serverUrl,
-      token: p.cfg.token,
-      network_id: p.cfg.networkId ?? null,
+      profile_id: p.cfg.profileId?.trim() || null,
+      network_id: p.cfg.networkId?.trim() || null,
       lines: p.lines ?? LOCAL_LOGS_INITIAL_LINES,
       cursor: typeof p.cursor === 'number' && p.cursor >= 0 ? p.cursor : null,
       level: p.level && p.level !== 'all' ? p.level : null,
@@ -576,9 +574,8 @@ export function watchLocalNodeLogs(opts: LocalNodeLogWatchOptions): () => void {
           op: 'watch_start',
           watch_id: watchId,
           node_id: opts.nodeId.trim(),
-          server_url: opts.cfg.serverUrl,
-          token: opts.cfg.token,
-          network_id: opts.cfg.networkId ?? null,
+          profile_id: opts.cfg.profileId?.trim() || null,
+          network_id: opts.cfg.networkId?.trim() || null,
           level: opts.level && opts.level !== 'all' ? opts.level : null,
           grep: opts.grep?.trim() ? opts.grep.trim() : null,
         },
