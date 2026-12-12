@@ -351,7 +351,7 @@ function reconcileUncertainStartStop(
       }
       return { status: 'still_uncertain' };
     }
-    if (ls === 'start_failed') {
+    if (ls === 'start_failed' && (cur.sawInFlight || prev !== 'start_failed')) {
       const message = adoptionError('start_failed');
       clearAdoptOp(scopeKey, cur.opId, { kind: 'start', status: 'failed', message, at: Date.now() });
       return { status: 'failed', message };
@@ -377,7 +377,7 @@ function reconcileUncertainStartStop(
     }
     return { status: 'still_uncertain' };
   }
-  if (ls === 'stop_failed') {
+  if (ls === 'stop_failed' && (cur.sawInFlight || prev !== 'stop_failed')) {
     const message = adoptionError('stop_failed');
     clearAdoptOp(scopeKey, cur.opId, { kind: 'stop', status: 'failed', message, at: Date.now() });
     return { status: 'failed', message };

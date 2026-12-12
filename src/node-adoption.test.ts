@@ -464,6 +464,72 @@ ck('NodeDetailScreen passes node/session hostname to both NodeAdoptionControls s
       });
       ck('#6152 DoD3f: receipt-less stop unlocks cleanly once Hub confirms stopped',
         confirmStopped.status === 'success' && getAdoptOp(scope) === null && stopCalls === 1);
+
+      // #87924: Retrying start from prior `start_failed` with dropped receipt must stay locked on unchanged `start_failed`
+      resetAdoptOpStoreForTest();
+      const priorStartFailed: HubNode = { ...stoppedAdopted, lifecycle_state: 'start_failed' };
+      let retryStartCalls = 0;
+      const retryStartDrop = await submitAdoptOperation(scopeCfg, priorStartFailed, { kind: 'start' }, {
+        runNodeLifecycleAction: async () => { retryStartCalls++; return { ok: true }; },
+      });
+      syncAdoptOpFromNode(scope, priorStartFailed);
+      const refreshSameStartFailed = await recheckUncertainAdoptOp(scopeCfg, targetNode.node_id, {
+        fetchHubNodes: async () => ({ ok: true, nodes: [priorStartFailed] } as any),
+      });
+      const dupRetryStart = await submitAdoptOperation(scopeCfg, priorStartFailed, { kind: 'start' }, {
+        runNodeLifecycleAction: async () => { retryStartCalls++; return { ok: true, request_id: 'dup-retry-start' }; },
+      });
+      ck('#6152 DoD3f: start_failed retry with dropped receipt stays uncertain on unchanged start_failed (count=1)',
+        retryStartDrop.status === 'uncertain'
+        && refreshSameStartFailed.status === 'still_uncertain'
+        && getAdoptOp(scope)?.phase === 'uncertain'
+        && dupRetryStart.status === 'locked'
+        && retryStartCalls === 1);
+      // After observing in-flight `starting`, a subsequent `start_failed` confirms this new request failed and unlocks
+      const seenStarting = await recheckUncertainAdoptOp(scopeCfg, targetNode.node_id, {
+        fetchHubNodes: async () => ({ ok: true, nodes: [{ ...priorStartFailed, lifecycle_state: 'starting' }] } as any),
+      });
+      const confirmedNewStartFailed = await recheckUncertainAdoptOp(scopeCfg, targetNode.node_id, {
+        fetchHubNodes: async () => ({ ok: true, nodes: [priorStartFailed] } as any),
+      });
+      ck('#6152 DoD3f: start_failed retry unlocks after observing starting -> start_failed (count=1)',
+        seenStarting.status === 'still_uncertain'
+        && confirmedNewStartFailed.status === 'failed'
+        && getAdoptOp(scope) === null
+        && retryStartCalls === 1);
+
+      // #87924: Retrying stop from prior `stop_failed` with dropped receipt must stay locked on unchanged `stop_failed`
+      resetAdoptOpStoreForTest();
+      const priorStopFailed: HubNode = { ...stoppedAdopted, lifecycle_state: 'stop_failed' };
+      let retryStopCalls = 0;
+      const retryStopDrop = await submitAdoptOperation(scopeCfg, priorStopFailed, { kind: 'stop' }, {
+        runNodeLifecycleAction: async () => { retryStopCalls++; return { ok: false, error: 'HTTP 502', uncertain: true }; },
+      });
+      syncAdoptOpFromNode(scope, priorStopFailed);
+      const refreshSameStopFailed = await recheckUncertainAdoptOp(scopeCfg, targetNode.node_id, {
+        fetchHubNodes: async () => ({ ok: true, nodes: [priorStopFailed] } as any),
+      });
+      const dupRetryStop = await submitAdoptOperation(scopeCfg, priorStopFailed, { kind: 'stop' }, {
+        runNodeLifecycleAction: async () => { retryStopCalls++; return { ok: true, request_id: 'dup-retry-stop' }; },
+      });
+      ck('#6152 DoD3f: stop_failed retry with dropped receipt stays uncertain on unchanged stop_failed (count=1)',
+        retryStopDrop.status === 'uncertain'
+        && refreshSameStopFailed.status === 'still_uncertain'
+        && getAdoptOp(scope)?.phase === 'uncertain'
+        && dupRetryStop.status === 'locked'
+        && retryStopCalls === 1);
+      // After observing in-flight `stopping`, a subsequent `stop_failed` confirms this new request failed and unlocks
+      const seenStopping = await recheckUncertainAdoptOp(scopeCfg, targetNode.node_id, {
+        fetchHubNodes: async () => ({ ok: true, nodes: [{ ...priorStopFailed, lifecycle_state: 'stopping' }] } as any),
+      });
+      const confirmedNewStopFailed = await recheckUncertainAdoptOp(scopeCfg, targetNode.node_id, {
+        fetchHubNodes: async () => ({ ok: true, nodes: [priorStopFailed] } as any),
+      });
+      ck('#6152 DoD3f: stop_failed retry unlocks after observing stopping -> stop_failed (count=1)',
+        seenStopping.status === 'still_uncertain'
+        && confirmedNewStopFailed.status === 'failed'
+        && getAdoptOp(scope) === null
+        && retryStopCalls === 1);
       resetAdoptOpStoreForTest();
     }
   }
