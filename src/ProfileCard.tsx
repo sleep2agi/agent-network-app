@@ -75,10 +75,13 @@ export function ProfileCard({
   view,
   actions,
   compact,
+  showMessage = true,
 }: {
   view: ProfileCardView;
   actions: ProfileCardActions;
   compact: boolean;
+  /** 浮层宿主会把「发消息」放在 ScrollView 之外（弹窗规则：按钮行在正文之后、之外），此时传 false。 */
+  showMessage?: boolean;
 }) {
   const [openDuties, setOpenDuties] = useState(false);
   const [openOkrs, setOpenOkrs] = useState(false);
@@ -247,8 +250,8 @@ export function ProfileCard({
         </Pressable>
       ) : null}
 
-      {/* 底部「发消息」 */}
-      {actions.onMessage ? (
+      {/* 底部「发消息」（宿主模式下由 ProfileCardModal 放在 ScrollView 之外） */}
+      {showMessage && actions.onMessage ? (
         <Pressable onPress={() => actions.onMessage?.(view.alias)} style={styles.primaryBtn} accessibilityRole="button">
           <Ionicons name="chatbubble-ellipses-outline" size={15} color="#fff" />
           <Text style={styles.primaryBtnText}>{t('profileCard.message')}</Text>
@@ -289,8 +292,16 @@ export function ProfileCardModal({
           onPress={(e) => e.stopPropagation()}
         >
           <ScrollView style={styles.scroll} contentContainerStyle={{ paddingBottom: spacing.sm }} showsVerticalScrollIndicator={false}>
-            <ProfileCard view={view} actions={actions} compact={compact} />
+            <ProfileCard view={view} actions={actions} compact={compact} showMessage={false} />
           </ScrollView>
+          {actions.onMessage ? (
+            <View style={styles.footer}>
+              <Pressable onPress={() => actions.onMessage?.(view.alias)} style={styles.primaryBtn} accessibilityRole="button">
+                <Ionicons name="chatbubble-ellipses-outline" size={15} color="#fff" />
+                <Text style={styles.primaryBtnText}>{t('profileCard.message')}</Text>
+              </Pressable>
+            </View>
+          ) : null}
         </Pressable>
       </Pressable>
     </Modal>
@@ -340,6 +351,7 @@ const makeStyles = () => StyleSheet.create({
   dutyValue: { fontSize: 12, color: colors.text, marginTop: 1 },
   okr: { fontSize: 12, color: colors.text, marginTop: 4 },
   rulesLink: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: spacing.sm },
+  footer: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   primaryBtn: {
     marginTop: spacing.md, backgroundColor: colors.accent, borderRadius: radius.control,
     paddingVertical: 10, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6,
