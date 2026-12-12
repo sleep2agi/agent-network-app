@@ -23,7 +23,7 @@ export default function LocalDaemonSetupCard({ cfg, onInstalled }: { cfg: HubCon
     const errors: { sessions?: string; nodes?: string; supervisors?: string } = {};
     const [sessions, nodes, supervisors] = await Promise.all([
       fetchStatus(cfg).then(r => r.sessions ?? []).catch(e => { errors.sessions = String(e); return null; }),
-      fetchHubNodes(cfg).then(r => r.nodes ?? []).catch(e => { errors.nodes = String(e); return null; }),
+      fetchHubNodes(cfg, { light: true }).then(r => r.nodes ?? []).catch(e => { errors.nodes = String(e); return null; }),
       fetchHostSupervisors(cfg).then(r => (r.ok ? r.daemons : [])).catch(e => { errors.supervisors = String(e); return null; }),
     ]);
     setHubView(hubDaemonView({ nodeId, alias, sessions, nodes: nodes as any, supervisors: supervisors as any, errors }));

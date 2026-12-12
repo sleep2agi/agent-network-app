@@ -36,7 +36,7 @@ export default function AvatarEditSection({ cfg, alias }: { cfg: HubConfig; alia
       return;
     }
     setLocalAvatarEcho(alias, value); // immediate local echo → preview updates now
-    fetchHubNodes(cfg).then((x) => hydrateHubAvatars(x.nodes)).catch(() => {}); // re-pull hub truth
+    fetchHubNodes(cfg, { light: true }).then((x) => hydrateHubAvatars(x.nodes)).catch(() => {}); // re-pull hub truth
     setBusy(false);
     setMsg({ ok: true, text: '已保存，跨设备同步' });
   };

@@ -126,12 +126,27 @@ const CATALOG_MISSING_WORDS = ['missing', '未上报', '没上报', '缺清单',
 const CATALOG_REPORTED_WORDS = ['reported', '已上报', '有清单'];
 
 export function matchesCatalog(
-  session: { opencode_catalog?: readonly string[] | null },
+  session: {
+    opencode_catalog?: readonly string[] | null;
+    opencode_catalog_state?: 'reported' | 'reported_empty' | 'not_reported' | 'unreported' | 'unsupported_runtime' | string | null;
+  },
   query: string,
 ): boolean {
   const q = (query ?? '').trim().toLowerCase();
   if (!q) return false;
-  const reported = Array.isArray(session.opencode_catalog) && session.opencode_catalog.length > 0;
+  const state = typeof session.opencode_catalog_state === 'string'
+    ? session.opencode_catalog_state.trim().toLowerCase()
+    : '';
+  // #5367 — 新 Hub `/api/nodes?light=1` 省略 opencode_catalog 数组、保留 opencode_catalog_state；
+  // 老 Hub（如 0.9.3）无该标量字段时无缝回退读原数组。
+  let reported: boolean;
+  if (state === 'reported') {
+    reported = true;
+  } else if (state === 'reported_empty' || state === 'not_reported' || state === 'unreported' || state === 'unsupported_runtime') {
+    reported = false;
+  } else {
+    reported = Array.isArray(session.opencode_catalog) && session.opencode_catalog.length > 0;
+  }
   if (CATALOG_MISSING_WORDS.includes(q)) return !reported;
   if (CATALOG_REPORTED_WORDS.includes(q)) return reported;
   return false;
@@ -292,7 +307,7 @@ export function buildSections(
   // 搜索除了别名,也认 node_id(2026-11-02):「复制节点诊断」给出的就是 `node_id=n_xxx`,
   // 拿到那串只能靠别名回忆是谁。命中 node_id 也算匹配,空/缺字段不参与。
   const filtered = q
-    ? sessions.filter(s => match(s.alias, q) || matchesNodeId(s, q, match) || matchesModel(s, q, match) || matchesRuntime(s, q, match) || matchesStatus(s, q) || matchesCatalog(s as { opencode_catalog?: readonly string[] | null }, q) || matchesNetwork(s, q) || matchesAgentVersion(s, q))
+    ? sessions.filter(s => match(s.alias, q) || matchesNodeId(s, q, match) || matchesModel(s, q, match) || matchesRuntime(s, q, match) || matchesStatus(s, q) || matchesCatalog(s as { opencode_catalog?: readonly string[] | null; opencode_catalog_state?: string | null }, q) || matchesNetwork(s, q) || matchesAgentVersion(s, q))
     : sessions.slice();
   // 「新消息」组:有未读的会话整体上浮到最顶(在「置顶」之上),**搬走**而不是复制;
   // 读完(未读→0)下一次计算时自然回到原来的组。搜索时不浮动,保持搜索结果原有的顺序。

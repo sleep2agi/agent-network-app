@@ -869,12 +869,12 @@ function AppRoot() {
     if (!cfg) return;
     let alive = true;
     // #692:同一份 /api/nodes 也告诉我们谁是守护节点(host_supervisor)—— 会话页换掉输入框、列表不画红点。
-    fetchHubNodes(cfg).then(r => { if (alive) { hydrateHubAvatars(r.nodes); hydrateNodeRoles(r.nodes); } }).catch(() => {});
+    fetchHubNodes(cfg, { light: true }).then(r => { if (alive) { hydrateHubAvatars(r.nodes); hydrateNodeRoles(r.nodes); } }).catch(() => {});
     return () => { alive = false; };
   }, [cfg]);
   usePoll(() => {
     if (cfg) {
-      fetchHubNodes(cfg).then(r => { hydrateHubAvatars(r.nodes); hydrateNodeRoles(r.nodes); }).catch(() => {});
+      fetchHubNodes(cfg, { light: true }).then(r => { hydrateHubAvatars(r.nodes); hydrateNodeRoles(r.nodes); }).catch(() => {});
       void refreshHubVoiceConfig(cfg);
       void refreshHubStorageConfig(cfg);
     }

@@ -656,7 +656,7 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
     setBusySkillId(row.skill_id);
     let nodeCount = 0;
     try {
-      const hubNodes = await fetchHubNodes(cfg);
+      const hubNodes = await fetchHubNodes(cfg, { light: true });
       nodeCount = countNetworkSyncNodes(hubNodes.nodes ?? []);
     } catch {
       nodeCount = 0;
@@ -684,7 +684,7 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
     setFormMoreOpen(prev => {
       const next = !prev;
       if (next && formNodeCount === null) {
-        void fetchHubNodes(cfg)
+        void fetchHubNodes(cfg, { light: true })
           .then(hubNodes => {
             if (mounted.current) setFormNodeCount(countNetworkSyncNodes(hubNodes.nodes ?? []));
           })
@@ -746,7 +746,7 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
     setNodesError(null);
     setNodesLoading(true);
     try {
-      const [hubNodes, status] = await Promise.all([fetchHubNodes(cfg), fetchStatus(cfg)]);
+      const [hubNodes, status] = await Promise.all([fetchHubNodes(cfg, { light: true }), fetchStatus(cfg)]);
       if (!mounted.current) return;
       const options = selectInstallableOnlineNodes(hubNodes.nodes ?? [], status.sessions ?? []);
       const defaultOpt = pickDefaultInstallNode(options, peekCurrentSkillNodeAlias(cacheKey));

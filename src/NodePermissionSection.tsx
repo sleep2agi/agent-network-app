@@ -98,7 +98,7 @@ export default function NodePermissionSection({ cfg, node, compact, onChanged }:
   useEffect(() => { setMode(normalizeMode(node.permission_mode)); }, [node.node_id, node.permission_mode]);
   useEffect(() => {
     let alive = true;
-    void fetchHubNodes(cfg)
+    void fetchHubNodes(cfg, { light: true })
       .then(r => { if (alive) setChoices(nodeChoices(r.nodes ?? [], node)); })
       .catch(() => { if (alive) setChoices([]); });
     void fetchHubHealthCapabilities(cfg).then(caps => {

@@ -123,7 +123,7 @@ export async function runForkToNewFolder(cfg: HubConfig, input: {
   const workdirPolicy = input.workdirPolicy ?? 'new_empty';
   const carry: ForkCarryOptions = { ...DEFAULT_FORK_CARRY, ...input.carry };
   input.onStep({ kind: 'submitting', workdirPolicy });
-  const nodes = await fetchHubNodes(cfg);
+  const nodes = await fetchHubNodes(cfg, { light: true });
   const source = nodes.nodes.find((node: HubNode) => node.node_id === input.sourceNodeId);
   const daemon = source ? nodeProviderDaemon(source) : null;
   if (!daemon) return { ok: false, error: '源节点不归任何 daemon 管（未创建自 daemon，也未被收编），不能 fork' };
@@ -150,7 +150,7 @@ export async function runForkToNewFolder(cfg: HubConfig, input: {
   input.onStep({ kind: 'waiting_online', alias });
   for (;;) {
     if (!input.live()) return { ok: true, alias, handoff: false };
-    const found = (await fetchHubNodes(cfg).catch(() => ({ nodes: [] as HubNode[] }))).nodes.some(node => node.alias === alias);
+    const found = (await fetchHubNodes(cfg, { light: true }).catch(() => ({ nodes: [] as HubNode[] }))).nodes.some(node => node.alias === alias);
     if (found) break;
     if (Date.now() >= deadline) return { ok: false, error: `「${alias}」3 分钟内没有上线；daemon 日志里搜 clone-node 看原因` };
     await sleep(input.pollMs ?? 4000);

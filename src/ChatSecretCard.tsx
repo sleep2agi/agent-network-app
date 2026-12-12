@@ -102,7 +102,7 @@ export default function ChatSecretCard({ cfg, alias, request, alreadySaved, onSa
     setPhase('saving'); setError(undefined); setVaultNote(null);
     let daemonId: string | null = null;
     try {
-      const { nodes } = await fetchHubNodes(cfg);
+      const { nodes } = await fetchHubNodes(cfg, { light: true });
       const hit = (nodes ?? []).find(n => n.node_id === request.nodeId);
       daemonId = hit?.lifecycle_daemon_node_id ?? null;
     } catch { /* fallback to independent node scope */ }

@@ -769,7 +769,7 @@ export default function AgentsScreen({
     if (preview) return;
     let alive = true;
     const refreshNodes = () => {
-      void fetchHubNodes(cfg)
+      void fetchHubNodes(cfg, { light: true })
         .then(hub => {
           if (!alive) return;
           const list = hub.nodes ?? [];
@@ -791,7 +791,7 @@ export default function AgentsScreen({
     if (!org || !org.departments.length) { setDeptByAlias(new Map()); return; }
     let alive = true;
     void (async () => {
-      const hub = await fetchHubNodes(cfg).catch(() => null);
+      const hub = await fetchHubNodes(cfg, { light: true }).catch(() => null);
       const explicit = hub ? departmentLabelsByAlias(org, hub.nodes ?? []) : null;
       if (explicit) { if (alive) setDeptByAlias(explicit); return; }
       // 每个部门一次 nodes 查询(部门通常 <20 个,并发即可;任一失败就少一组,不阻塞列表)。

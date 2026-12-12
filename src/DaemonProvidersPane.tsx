@@ -51,7 +51,7 @@ export default function DaemonProvidersPane({ cfg, daemonId, alias, daemonVersio
     setExpandedV2NodeId(null);
     if (!daemonId || !cfg.networkId || offline) return;
     let alive = true;
-    void Promise.all([fetchHubNodes(cfg), fetchScopedStatus(cfg).catch(() => null)])
+    void Promise.all([fetchHubNodes(cfg, { light: true }), fetchScopedStatus(cfg).catch(() => null)])
       .then(([res, statusRes]) => {
         if (!alive) return;
         setV2NodesState({

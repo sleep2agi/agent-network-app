@@ -57,7 +57,7 @@ const base = {
   ck('不可编辑时不弹选择器（避免点一个只会 403 的项）',
     /case 'department':[\s\S]{0,220}if \(deptInfo\?\.editable\)/.test(screen) && /不可编辑时\*\*不弹选择器/.test(screen));
   ck('渲染 NodeDepartmentPicker（复用同一组件）', /<NodeDepartmentPicker/.test(screen));
-  ck('保存成功后重新取归属（不靠本地猜）', /void fetchHubNodes\(cfg\)\.then\(r =>/.test(screen));
+  ck('保存成功后重新取归属（不靠本地猜）', /void fetchHubNodes\(cfg(?:,\s*\{\s*light:\s*true\s*\})?\)\.then\(r =>/.test(screen));
   ck('失败时带出 Hub 原文', /Hub：\$\{detail\}/.test(screen));
 
   const panel = readFileSync(new URL('./ChatInfoPanel.tsx', import.meta.url), 'utf8');

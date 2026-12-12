@@ -63,7 +63,7 @@ export function useMemberEditor(cfg: HubConfig, me: AuthMe | null, networkId: st
   useEffect(() => {
     if (!needGrants) { setAgents([]); return; }
     let live = true;
-    void Promise.all([fetchHubNodes({ ...cfg, networkId }), fetchAgentGrants(cfg, networkId, member.user_id)])
+    void Promise.all([fetchHubNodes({ ...cfg, networkId }, { light: true }), fetchAgentGrants(cfg, networkId, member.user_id)])
       .then(([nodes, grants]) => {
         if (!live) return;
         setAgents((nodes.nodes ?? []).map(n => ({ node_id: n.node_id, alias: n.alias, display_name: (n as any).display_name ?? null, role: n.role ?? null, hostname: n.hostname ?? null, runtime: n.runtime ?? null })));

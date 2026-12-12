@@ -222,7 +222,7 @@ const withTimeout = (run: (signal: AbortSignal) => Promise<Response>, timeoutMs 
 // 其他非 2xx(401/403/404…)说明服务器是连得上的,不算"连不上"(readStatusCountsAsFailure)。
 // 只挂在 get()(全部轮询读)上;写路径有各自显式失败 UI,不进此口径。
 import { readEpoch, readStatusCountsAsFailure, reportReadFailure, reportReadSuccess } from './connectivity';
-import { conditionalHeaders, readConditionalText } from './conditional-get';
+import { conditionalHeaders, getConditionalParsed, readConditionalText, setConditionalParsed } from './conditional-get';
 import { classifyLoginFailure, type LoginFailureKind } from './login-flow';
 import { isTokenExpiredBody } from './login-sessions';
 import { LEGACY_SESSION_ID } from './session-registry';
@@ -273,7 +273,7 @@ export function parseJsonOrFriendly<T>(text: string, status: number, contentType
   );
 }
 
-async function get<T>(cfg: HubConfig, path: string): Promise<T> {
+async function get<T>(cfg: HubConfig, path: string, opts?: { reuseParsed?: (cached: T) => T }): Promise<T> {
   const started = Date.now();
   const epoch = readEpoch();
   const ctrl = new AbortController();
@@ -281,13 +281,25 @@ async function get<T>(cfg: HubConfig, path: string): Promise<T> {
   try {
     const got = await withDeadline(
       (async () => {
-        // #467 —— hub 回过 ETag 的读(/api/status、/api/requirements)带 If-None-Match;304 用上次的原文(conditional-get.ts)。
+        // #467 / #5367 —— hub 回过 ETag 的读(/api/status、/api/nodes、/api/requirements)带 If-None-Match;
+        // 304 用上次的原文或已解析缓存(conditional-get.ts)。
         const res = await appFetch(`${cfg.serverUrl}${path}`, { headers: { ...headers(cfg), ...conditionalHeaders(cfg, path) }, signal: ctrl.signal });
         // 401 的正文区分「登录已过期」(hub 闲置过期,error=token_expired)和别的失效。
         const expired = res.status === 401 && isTokenExpiredBody(await res.json().catch(() => null));
         reportProfileAuthResponse(res.status, authProfileId(cfg), expired ? 'token_expired' : undefined, cfg.token);
         const text = res.ok || res.status === 304 ? await readConditionalText(cfg, path, res) : null;
-        return { res, ok: text !== null, data: text !== null ? parseJsonOrFriendly<T>(text, res.status, res.headers?.get?.('content-type') ?? null) : undefined };
+        let data: T | undefined;
+        if (text !== null) {
+          if (res.status === 304 && opts?.reuseParsed) {
+            const cached = getConditionalParsed<T>(cfg, path);
+            if (cached !== undefined) data = opts.reuseParsed(cached);
+          }
+          if (data === undefined) {
+            data = parseJsonOrFriendly<T>(text, res.status, res.headers?.get?.('content-type') ?? null);
+            if (opts?.reuseParsed) setConditionalParsed(cfg, path, data);
+          }
+        }
+        return { res, ok: text !== null, data };
       })(),
       readDeadlineMs,
       () => null,
@@ -505,10 +517,38 @@ export interface HubNode extends TurnCapabilityReport {
  *  session-only. Network-scoped like the rest; older hubs without the column
  *  simply omit `avatar_url` (→ alias falls through to the pool), so it's safe
  *  regardless of server version. */
-export const fetchHubNodes = (cfg: HubConfig): Promise<{ nodes: HubNode[] }> => {
-  const q = cfg.networkId ? `?network_id=${encodeURIComponent(cfg.networkId)}` : '';
-  return get<{ nodes: HubNode[] }>(cfg, `/api/nodes${q}`);
-};
+export interface FetchHubNodesOptions {
+  /**
+   * #5367 — 列表 / 组织 / 搜索 / 侧栏等批量拉取场景传 `light: true`（`GET /api/nodes?light=1`）：
+   * 新 Hub（#4170）省略 4 个大模型目录数组并保留 `opencode_catalog_state` 及全部列表字段，
+   * 配合 ETag 304 直接复用内存解析缓存（零 JSON.parse）。
+   * 节点详情页、模型选择器与目录读取保持默认全量（不传 `light` 或传 `nodeId` / `alias`）。
+   */
+  light?: boolean;
+  /** 可选单节点过滤（Hub 对单节点查询始终返回全量详情）。 */
+  nodeId?: string;
+  alias?: string;
+}
+
+export function hubNodesPath(cfg: Pick<HubConfig, 'networkId'>, opts?: FetchHubNodesOptions): string {
+  const params = new URLSearchParams();
+  const nodeId = opts?.nodeId?.trim();
+  const alias = opts?.alias?.trim();
+  if (opts?.light && !nodeId && !alias) params.set('light', '1');
+  if (cfg.networkId) params.set('network_id', cfg.networkId);
+  if (nodeId) params.set('node_id', nodeId);
+  if (alias) params.set('alias', alias);
+  const qs = params.toString();
+  return qs ? `/api/nodes?${qs}` : '/api/nodes';
+}
+
+const reuseNodesSnapshot = (cached: { nodes: HubNode[] }): { nodes: HubNode[] } => ({
+  ...cached,
+  nodes: Array.isArray(cached.nodes) ? cached.nodes.slice() : [],
+});
+
+export const fetchHubNodes = (cfg: HubConfig, opts?: FetchHubNodesOptions): Promise<{ nodes: HubNode[] }> =>
+  get<{ nodes: HubNode[] }>(cfg, hubNodesPath(cfg, opts), { reuseParsed: reuseNodesSnapshot });
 
 export type HubScheduleSpec =
   | { type: 'once'; run_at: string }
@@ -2013,7 +2053,7 @@ export const runNodeLifecycleAction = async (
   if (action === 'restart_node' && (node.managed === undefined || node.adoption === undefined)) {
     try {
       if (!networkId) throw new Error('missing network');
-      const full = await withDeadline(fetchHubNodes({ ...cfg, networkId }), 15000, () => null);
+      const full = await withDeadline(fetchHubNodes({ ...cfg, networkId }, { light: true }), 15000, () => null);
       const target = full?.nodes?.find(n => n.node_id === node.node_id);
       if (!target) return { ok: false, error: 'lifecycle_identity_unavailable' };
       if (target.managed === 'adopted' || target.adoption?.status === 'active') return { ok: false, error: 'adopted_restart_requires_daemon' };
