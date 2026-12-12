@@ -45,7 +45,9 @@ export default function NodeSourceLauncher({ cfg, daemonNodeId, daemonLabel, onC
       </Pressable>
     </View>
     <Text style={styles.headerSub}>用 {server} 上的一个 OpenCode V2 节点读取目录，再选已有项目、已有会话或新会话。</Text>
-    <PaletteSearch value={query} onChangeText={setQuery} placeholder="搜索节点名、文件夹或模型" accessibilityLabel="搜索来源节点" testID="create-source-search" />
+    {(pick?.sources.length ?? 0) >= 5 ? (
+      <PaletteSearch value={query} onChangeText={setQuery} placeholder="搜索节点名、文件夹或模型" accessibilityLabel="搜索来源节点" testID="create-source-search" />
+    ) : null}
     {error ? <PaletteError text={error} testID="create-source-error" />
       : !pick ? <PaletteLoading testID="create-source-loading" text="读取来源节点…" />
       : !filtered?.length ? <PaletteEmpty testID="create-source-empty" title={emptyTitle} hint={emptyHint} />
