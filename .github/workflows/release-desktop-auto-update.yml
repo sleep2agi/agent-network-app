@@ -642,6 +642,9 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.696:
+            - 新增：聊天支持「只看与我相关」过滤开关，按账号记住状态（#6143）。
+
             What's new in 0.2.695:
             - 新增：外观支持多主题，默认中性（Neutral），可选「暖光」主题（#6142）。
             - 新增：Git worktree 向导开关、详情卡片与安全删除选项（#6141）。
