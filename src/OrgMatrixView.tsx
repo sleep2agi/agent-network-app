@@ -1,14 +1,15 @@
 /**
- * #6120 — 桌面端「组织 → 架构图」产品线 × 岗位职能矩阵视图（全局大图 + 分产品线聚焦）。
+ * #6120 / #6121 — 桌面端「组织 → 架构图」产品线 × 岗位职能矩阵视图（全局大图 + 分产品线聚焦 + 真实实时协作流）。
  *
- * 硬约束：
- * - 零额外网络请求：100% 消费父页已加载的 `data` / `placed` / `statusByAlias`，首帧秒开；
- * - 纯 React Native + CSS 渲染（零 WebGL/Three.js），延续苹果极简与低饱和大地色系（DEPT_HUES），
- *   自动适配浅色 / 深色 / 毛玻璃主题；
- * - 不含 `/api/org/live-flow` 轮询或飘动动效（留给后续 PR 3 `#6121`）。
+ * 性能与真实性硬护栏：
+ * - 首屏矩阵零额外网络请求：100% 消费父页已加载的 `data` / `placed` / `statusByAlias`；
+ * - 实时协作流仅在挂载 + 页面可见（visibilitychange）+ 窗口聚焦（focus/blur）时运行增量轮询（支持 ETag 304 与老 Hub 404 优雅降级）；
+ *   切页、失焦或卸载立即清定时器、AbortController 中断在途请求并停动效，0 后台负载；
+ * - 活跃泡泡硬上限 ≤ 5（高频边折叠 ×N）、真实交付物飘动硬上限 ≤ 6（纯 CSS GPU transform/opacity，绝不触发 layout reflow），
+ *   支持一键「暂停动效」并自动尊重 prefers-reduced-motion；点击按需拉取单条任务详情。
  */
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import AliasAvatar from './AliasAvatar';
@@ -16,6 +17,7 @@ import { colors, onThemeChange, radius, spacing, themeMode, type as typeScale, w
 import { mobileGlowActive } from './glow-mode';
 import { useTranslation } from './i18n-react';
 import './i18n-agent-org';
+import { fetchTaskDetail, type HubConfig, type HubTask } from './api';
 import type { AgentOrgData, PlacedAgent } from './agent-org-model';
 import {
   buildOrgMatrix,
@@ -25,13 +27,62 @@ import {
   type OrgProductLine,
   type OrgRoleKey,
 } from './org-matrix-model';
+import {
+  fetchOrgLiveFlow,
+  ORG_LIVE_FLOW_POLL_MS,
+  parseTaskAttachments,
+  selectFlyingDeliverables,
+  selectVisibleBubbles,
+  shouldPollOrgLiveFlow,
+  type OrgFlyingDeliverable,
+  type OrgLiveFlowSnapshot,
+  type OrgVisibleBubble,
+} from './org-live-flow';
 
 const alpha = (hex: string, a: number) => `${hex}${Math.round(a * 255).toString(16).padStart(2, '0')}`;
+const FLOW_STYLE_ID = 'anet-org-live-flow-keyframes';
+
+function ensureFlowKeyframes(): void {
+  if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+  if (document.getElementById(FLOW_STYLE_ID)) return;
+  const el = document.createElement('style');
+  el.id = FLOW_STYLE_ID;
+  el.textContent = `
+    @keyframes anet-org-deliverable-glide {
+      0% { transform: translate3d(-3px, 0, 0); opacity: 0.65; }
+      50% { transform: translate3d(4px, 0, 0); opacity: 1; }
+      100% { transform: translate3d(-3px, 0, 0); opacity: 0.65; }
+    }
+    @keyframes anet-org-bubble-pulse {
+      0% { transform: translate3d(-1px, 0, 0); opacity: 0.72; }
+      50% { transform: translate3d(2px, 0, 0); opacity: 1; }
+      100% { transform: translate3d(-1px, 0, 0); opacity: 0.72; }
+    }
+  `;
+  document.head?.appendChild(el);
+}
+
+function deliverableIconName(kind: OrgFlyingDeliverable['kind']): 'attach-outline' | 'git-pull-request-outline' | 'clipboard-outline' | 'document-text-outline' {
+  if (kind === 'file') return 'attach-outline';
+  if (kind === 'pr') return 'git-pull-request-outline';
+  if (kind === 'requirement') return 'clipboard-outline';
+  return 'document-text-outline';
+}
+
+type DetailSelection = {
+  taskId: string;
+  fromName: string;
+  toName: string;
+  preview: string;
+  status: string;
+};
 
 export default function OrgMatrixView(p: {
+  cfg?: HubConfig;
   data: AgentOrgData;
   placed: PlacedAgent[];
   statusByAlias?: ReadonlyMap<string, string> | null;
+  onStatusUpdate?: (status: ReadonlyMap<string, string>) => void;
   onOpenAgent?: (alias: string) => void;
   onOpenChat?: (alias: string) => void;
   onOpenDept?: (deptId: string | null) => void;
@@ -43,6 +94,100 @@ export default function OrgMatrixView(p: {
 
   const [selectedLineId, setSelectedLineId] = useState<string | null>(null);
   const [selectedRole, setSelectedRole] = useState<OrgRoleKey | null>(null);
+  const [flow, setFlow] = useState<OrgLiveFlowSnapshot | null>(null);
+  const flowRef = useRef<OrgLiveFlowSnapshot | null>(null);
+
+  const [pageVisible, setPageVisible] = useState(() =>
+    typeof document === 'undefined' ? true : document.visibilityState === 'visible');
+  const [windowFocused, setWindowFocused] = useState(() =>
+    typeof document === 'undefined' ? true : (typeof document.hasFocus === 'function' ? document.hasFocus() : true));
+  const [reducedMotion, setReducedMotion] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
+  const [motionPaused, setMotionPaused] = useState(false);
+
+  const [detailTarget, setDetailTarget] = useState<DetailSelection | null>(null);
+  const [detailState, setDetailState] = useState<{ loading: boolean; task: HubTask | null; failed: boolean }>({
+    loading: false,
+    task: null,
+    failed: false,
+  });
+
+  // 注入 GPU 合成动画 keyframes（仅 transform + opacity，无 layout reflow）
+  useEffect(() => { ensureFlowKeyframes(); }, []);
+
+  // 监听页面可见性、窗口焦点与系统减弱动效偏好
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    const onVis = () => setPageVisible(document.visibilityState === 'visible');
+    const onFocus = () => setWindowFocused(true);
+    const onBlur = () => setWindowFocused(false);
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
+    const mq = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+    const onMotionPref = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
+    mq?.addEventListener?.('change', onMotionPref);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
+      mq?.removeEventListener?.('change', onMotionPref);
+    };
+  }, []);
+
+  const pollingActive = !!p.cfg && shouldPollOrgLiveFlow({ mounted: true, pageVisible, windowFocused });
+  const motionActive = pollingActive && !motionPaused && !reducedMotion;
+
+  // 仅在挂载 + 页面可见 + 窗口聚焦时运行增量轮询；切页/失焦/卸载立即清定时器并中止在途请求
+  useEffect(() => {
+    if (!pollingActive || !p.cfg) return;
+    let alive = true;
+    let inflight: AbortController | null = null;
+    const tick = async () => {
+      inflight?.abort();
+      const ctrl = new AbortController();
+      inflight = ctrl;
+      try {
+        const res = await fetchOrgLiveFlow(p.cfg!, { prev: flowRef.current, signal: ctrl.signal });
+        if (!alive || ctrl.signal.aborted) return;
+        if (res.kind === 'not_modified') return;
+        flowRef.current = res.snapshot;
+        setFlow(res.snapshot);
+        if (res.statusByAlias) p.onStatusUpdate?.(res.statusByAlias);
+      } catch {
+        // 静默忽略网络抖动或中断，绝不影响矩阵正常使用
+      }
+    };
+    void tick();
+    const timer = setInterval(() => { void tick(); }, ORG_LIVE_FLOW_POLL_MS);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      inflight?.abort();
+    };
+  }, [p.cfg, pollingActive]);
+
+  // 点击泡泡或交付物时按需拉取单条完整任务详情（GET /api/tasks?task_id=...&limit=1）
+  useEffect(() => {
+    if (!detailTarget || !p.cfg) {
+      setDetailState({ loading: false, task: null, failed: false });
+      return;
+    }
+    let alive = true;
+    setDetailState({ loading: true, task: null, failed: false });
+    void fetchTaskDetail(p.cfg, detailTarget.taskId)
+      .then(task => {
+        if (!alive) return;
+        setDetailState({ loading: false, task, failed: !task });
+      })
+      .catch(() => {
+        if (!alive) return;
+        setDetailState({ loading: false, task: null, failed: true });
+      });
+    return () => { alive = false; };
+  }, [detailTarget, p.cfg]);
 
   const matrix = useMemo(
     () => buildOrgMatrix({
@@ -63,6 +208,39 @@ export default function OrgMatrixView(p: {
     }
   }, [selectedLineId, matrix.activeProductLine]);
 
+  // 产品线聚焦态仅展示与该产品线内 Agent 相关的真实协作泡泡与交付物
+  const allowedAliases = useMemo(() => {
+    if (!matrix.activeProductLine) return null;
+    const set = new Set<string>();
+    for (const role of matrix.visibleRoles) {
+      for (const item of matrix.activeProductLine.cells[role.key].agents) {
+        set.add(item.agent.alias);
+      }
+    }
+    return set;
+  }, [matrix.activeProductLine, matrix.visibleRoles]);
+
+  const hueByAlias = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const row of matrix.allRows) {
+      for (const role of Object.keys(row.cells) as OrgRoleKey[]) {
+        for (const item of row.cells[role].agents) {
+          map.set(item.agent.alias, row.hue);
+        }
+      }
+    }
+    return map;
+  }, [matrix.allRows]);
+
+  const visibleBubbles = useMemo(
+    () => selectVisibleBubbles(flow, { allowedAliases }),
+    [flow, allowedAliases],
+  );
+  const flyingDeliverables = useMemo(
+    () => selectFlyingDeliverables(flow, { allowedAliases }),
+    [flow, allowedAliases],
+  );
+
   const dark = themeMode() === 'dark';
   const glass = mobileGlowActive();
   const surfaceBg = glass ? colors.card + (dark ? 'cc' : 'dd') : colors.card;
@@ -71,6 +249,26 @@ export default function OrgMatrixView(p: {
   const focusLine = (lineId: string | null, role: OrgRoleKey | null = null) => {
     setSelectedLineId(lineId);
     setSelectedRole(lineId ? role : null);
+  };
+
+  const openBubbleDetail = (b: OrgVisibleBubble) => {
+    setDetailTarget({
+      taskId: b.latestTaskId,
+      fromName: b.fromName,
+      toName: b.toName,
+      preview: b.preview,
+      status: b.status,
+    });
+  };
+
+  const openDeliverableDetail = (d: OrgFlyingDeliverable) => {
+    setDetailTarget({
+      taskId: d.taskId,
+      fromName: d.toAlias,
+      toName: d.fromAlias,
+      preview: d.label,
+      status: 'replied',
+    });
   };
 
   const renderCell = (line: OrgProductLine, cell: OrgMatrixCell) => {
@@ -192,9 +390,13 @@ export default function OrgMatrixView(p: {
       : matrix.visibleRoles)
     : [];
 
+  const detailAttachments = parseTaskAttachments(detailState.task?.meta_json);
+  const detailMessage = detailState.task?.content?.trim() || detailTarget?.preview || '';
+  const detailReply = (detailState.task?.result ?? detailState.task?.reply ?? '').trim();
+
   return (
     <View style={styles.root} testID="org-matrix-view">
-      {/* 顶栏：简洁标题 + 实时计数 + 矩阵/星图切换 */}
+      {/* 顶栏：简洁标题 + 实时计数 + 暂停动效 + 矩阵/星图切换 */}
       <View style={styles.topBar}>
         <View style={styles.titleBlock}>
           <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
@@ -208,7 +410,31 @@ export default function OrgMatrixView(p: {
             })}
           </Text>
         </View>
-        {p.modeToggle ? <View style={styles.toggleSlot}>{p.modeToggle}</View> : null}
+        <View style={styles.topActions}>
+          {p.cfg ? (
+            <Pressable
+              testID="org-matrix-motion-toggle"
+              accessibilityRole="button"
+              accessibilityState={{ selected: motionPaused || reducedMotion }}
+              onPress={() => setMotionPaused(v => !v)}
+              style={({ pressed }) => [
+                styles.motionBtn,
+                { backgroundColor: colors.subtleFill, borderColor: colors.border },
+                pressed && { opacity: 0.72 },
+              ]}
+            >
+              <Ionicons
+                name={motionActive ? 'pause-circle-outline' : 'play-circle-outline'}
+                size={14}
+                color={motionActive ? colors.textSecondary : colors.textMuted}
+              />
+              <Text style={[styles.motionBtnText, { color: colors.textSecondary }]} numberOfLines={1}>
+                {t(motionActive ? 'agentOrg.matrix.pauseMotion' : 'agentOrg.matrix.resumeMotion')}
+              </Text>
+            </Pressable>
+          ) : null}
+          {p.modeToggle ? <View style={styles.toggleSlot}>{p.modeToggle}</View> : null}
+        </View>
       </View>
 
       {/* 产品线快速筛选胶囊：全部大图 + 各真实产品线 */}
@@ -262,6 +488,119 @@ export default function OrgMatrixView(p: {
           );
         })}
       </ScrollView>
+
+      {/* 真实实时协作流与交付物飘动层（仅存在真实 15 分钟内协作记录时渲染，零伪造数据） */}
+      {visibleBubbles.length > 0 || flyingDeliverables.length > 0 ? (
+        <View
+          testID="org-matrix-live-flow"
+          style={[styles.flowStrip, { backgroundColor: surfaceBg, borderColor: colors.border }]}
+        >
+          {visibleBubbles.length > 0 ? (
+            <View style={styles.flowSection}>
+              <View style={styles.flowSectionHead}>
+                <View style={[styles.dot, { backgroundColor: motionActive ? colors.running : colors.textMuted }]} />
+                <Text style={[styles.flowLabel, { color: colors.textSecondary }]}>
+                  {t('agentOrg.matrix.liveFlowTitle')}
+                </Text>
+              </View>
+              <View style={styles.bubbleRow}>
+                {visibleBubbles.map((b, idx) => {
+                  const hue = hueByAlias.get(b.fromName) ?? colors.accent;
+                  const arcAnimStyle = Platform.OS === 'web' && motionActive
+                    ? { animation: `anet-org-bubble-pulse 2.6s ease-in-out ${idx * 0.25}s infinite`, willChange: 'transform, opacity' }
+                    : undefined;
+                  return (
+                    <Pressable
+                      key={b.edgeKey}
+                      testID={`org-matrix-bubble-${b.latestTaskId}`}
+                      accessibilityRole="button"
+                      onPress={() => openBubbleDetail(b)}
+                      style={({ pressed, hovered }: any) => [
+                        styles.bubbleCard,
+                        {
+                          backgroundColor: alpha(hue, dark ? 0.14 : 0.07),
+                          borderColor: hovered ? hue : alpha(hue, dark ? 0.36 : 0.24),
+                        },
+                        pressed && { opacity: 0.78 },
+                      ]}
+                    >
+                      <View style={styles.bubbleHead}>
+                        <AliasAvatar alias={b.fromName} size={18} />
+                        <Text style={[styles.bubblePeer, { color: colors.text }]} numberOfLines={1}>
+                          {b.fromName}
+                        </Text>
+                        {Platform.OS === 'web' ? (
+                          <svg width="20" height="10" viewBox="0 0 20 10" style={{ flexShrink: 0, overflow: 'visible', ...arcAnimStyle }}>
+                            <path d="M 1 7 Q 10 1 18 6" fill="none" stroke={hue} strokeWidth="1.5" strokeLinecap="round" />
+                            <path d="M 15 3.5 L 18.5 6 L 15 8.2" fill="none" stroke={hue} strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+                          </svg>
+                        ) : (
+                          <Ionicons name="arrow-forward" size={11} color={hue} />
+                        )}
+                        <Text style={[styles.bubblePeer, { color: colors.text }]} numberOfLines={1}>
+                          {b.toName}
+                        </Text>
+                        {b.count > 1 ? (
+                          <View style={[styles.countBadge, { backgroundColor: alpha(hue, dark ? 0.3 : 0.18) }]}>
+                            <Text style={[styles.countBadgeText, { color: colors.text }]}>{`×${b.count}`}</Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      {b.preview ? (
+                        <Text style={[styles.bubblePreview, { color: colors.textSecondary }]} numberOfLines={1}>
+                          {b.preview}
+                        </Text>
+                      ) : null}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
+
+          {flyingDeliverables.length > 0 ? (
+            <View style={styles.flowSection}>
+              <Text style={[styles.flowLabel, { color: colors.textMuted }]}>
+                {t('agentOrg.matrix.deliverablesTitle')}
+              </Text>
+              <View style={styles.deliverableRow}>
+                {flyingDeliverables.map((d, idx) => {
+                  const hue = hueByAlias.get(d.fromAlias) ?? colors.running;
+                  const glideStyle = Platform.OS === 'web' && motionActive
+                    ? ({ animation: `anet-org-deliverable-glide 2.8s ease-in-out ${idx * 0.3}s infinite`, willChange: 'transform, opacity' } as any)
+                    : undefined;
+                  return (
+                    <Pressable
+                      key={d.id}
+                      testID={`org-matrix-deliverable-${d.taskId}`}
+                      accessibilityRole="button"
+                      onPress={() => openDeliverableDetail(d)}
+                      style={({ pressed, hovered }: any) => [
+                        styles.deliverablePill,
+                        {
+                          backgroundColor: alpha(hue, dark ? 0.18 : 0.1),
+                          borderColor: hovered ? hue : alpha(hue, dark ? 0.42 : 0.28),
+                        },
+                        pressed && { opacity: 0.78 },
+                      ]}
+                    >
+                      <View style={[styles.deliverableIconTrack, glideStyle]}>
+                        <Ionicons name={deliverableIconName(d.kind)} size={12} color={hue} />
+                      </View>
+                      <Text style={[styles.deliverableLabel, { color: colors.text }]} numberOfLines={1}>
+                        {d.label}
+                      </Text>
+                      <Text style={[styles.deliverableRoute, { color: colors.textMuted }]} numberOfLines={1}>
+                        {`${d.fromAlias} → ${d.toAlias}`}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
 
       {/* 主体：全部大图（紧凑矩阵表）或 单产品线聚焦（按岗位职能分栏展开真实 Agent 卡） */}
       {totalAll === 0 ? (
@@ -386,22 +725,156 @@ export default function OrgMatrixView(p: {
           </View>
         </ScrollView>
       )}
+
+      {/* 按需任务详情轻抽屉（点泡泡/交付物才触发单条 fetchTaskDetail） */}
+      {detailTarget ? (
+        <View
+          testID="org-matrix-detail-drawer"
+          style={[styles.detailDrawer, { backgroundColor: colors.card, borderColor: colors.border }]}
+        >
+          <View style={[styles.detailHead, { borderBottomColor: colors.border }]}>
+            <View style={styles.detailTitleWrap}>
+              <Text style={[styles.detailTitle, { color: colors.text }]} numberOfLines={1}>
+                {`${detailTarget.fromName} → ${detailTarget.toName}`}
+              </Text>
+              <Text style={[styles.detailSub, { color: colors.textMuted }]} numberOfLines={1}>
+                {`${t('agentOrg.matrix.detailTitle')} · ${detailTarget.status}`}
+              </Text>
+            </View>
+            <Pressable
+              testID="org-matrix-detail-close"
+              accessibilityRole="button"
+              accessibilityLabel={t('agentOrg.close')}
+              hitSlop={8}
+              onPress={() => setDetailTarget(null)}
+              style={({ pressed }) => [styles.detailCloseBtn, pressed && { opacity: 0.7 }]}
+            >
+              <Ionicons name="close" size={16} color={colors.textMuted} />
+            </Pressable>
+          </View>
+          <ScrollView style={styles.detailBody} contentContainerStyle={styles.detailBodyContent}>
+            {detailState.loading ? (
+              <Text style={[styles.detailMetaText, { color: colors.textMuted }]}>
+                {t('agentOrg.matrix.detailLoading')}
+              </Text>
+            ) : detailState.failed ? (
+              <Text style={[styles.detailMetaText, { color: colors.textMuted }]}>
+                {t('agentOrg.matrix.detailFailed')}
+              </Text>
+            ) : null}
+            <View style={styles.detailBlock}>
+              <Text style={[styles.detailBlockLabel, { color: colors.textMuted }]}>
+                {t('agentOrg.matrix.detailMessage')}
+              </Text>
+              <Text style={[styles.detailText, { color: colors.text }]} selectable>
+                {detailMessage}
+              </Text>
+            </View>
+            <View style={styles.detailBlock}>
+              <Text style={[styles.detailBlockLabel, { color: colors.textMuted }]}>
+                {t('agentOrg.matrix.detailReply')}
+              </Text>
+              <Text style={[styles.detailText, { color: detailReply ? colors.text : colors.textMuted }]} selectable>
+                {detailReply || t('agentOrg.matrix.detailNoReply')}
+              </Text>
+            </View>
+            {detailAttachments.length > 0 ? (
+              <View style={styles.detailBlock}>
+                <Text style={[styles.detailBlockLabel, { color: colors.textMuted }]}>
+                  {t('agentOrg.matrix.detailAttachments')}
+                </Text>
+                <View style={styles.attachmentList}>
+                  {detailAttachments.map(att => (
+                    <View key={att.name} style={[styles.attachmentChip, { backgroundColor: colors.subtleFill, borderColor: colors.border }]}>
+                      <Ionicons name="attach-outline" size={13} color={colors.textSecondary} />
+                      <Text style={[styles.detailMetaText, { color: colors.text }]} numberOfLines={1}>
+                        {att.name}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            ) : null}
+          </ScrollView>
+          <View style={[styles.detailFooter, { borderTopColor: colors.border }]}>
+            {p.onOpenChat ? (
+              <Pressable
+                testID="org-matrix-detail-open-chat"
+                accessibilityRole="button"
+                onPress={() => {
+                  const target = detailTarget.toName;
+                  setDetailTarget(null);
+                  p.onOpenChat?.(target);
+                }}
+                style={({ pressed }) => [
+                  styles.detailActionPrimary,
+                  { backgroundColor: colors.accent },
+                  pressed && { opacity: 0.78 },
+                ]}
+              >
+                <Text style={[styles.detailActionPrimaryText, { color: colors.onAccent }]}>
+                  {t('agentOrg.matrix.detailOpenChat')}
+                </Text>
+              </Pressable>
+            ) : null}
+            {p.onOpenAgent ? (
+              <Pressable
+                testID="org-matrix-detail-open-node"
+                accessibilityRole="button"
+                onPress={() => {
+                  const target = detailTarget.toName;
+                  setDetailTarget(null);
+                  p.onOpenAgent?.(target);
+                }}
+                style={({ pressed }) => [
+                  styles.detailActionSecondary,
+                  { backgroundColor: colors.subtleFill, borderColor: colors.border },
+                  pressed && { opacity: 0.78 },
+                ]}
+              >
+                <Text style={[styles.detailActionSecondaryText, { color: colors.text }]}>
+                  {t('agentOrg.matrix.detailOpenNode')}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }
 
 const makeStyles = () => StyleSheet.create({
-  root: { flex: 1, minHeight: 0, paddingHorizontal: spacing.lg, paddingTop: spacing.md, gap: spacing.sm },
+  root: { flex: 1, minHeight: 0, paddingHorizontal: spacing.lg, paddingTop: spacing.md, gap: spacing.sm, position: 'relative' },
   topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md, flexWrap: 'wrap' },
   titleBlock: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.md, flexWrap: 'wrap', flex: 1, minWidth: 0 },
   title: { fontSize: 20, fontWeight: weight.strong },
   summary: { fontSize: typeScale.small, fontVariant: ['tabular-nums'] },
+  topActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flexShrink: 0 },
+  motionBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, paddingVertical: 5, borderRadius: radius.control, borderWidth: StyleSheet.hairlineWidth },
+  motionBtnText: { fontSize: typeScale.small, fontWeight: weight.strong },
   toggleSlot: { flexShrink: 0 },
   filterScroll: { flexGrow: 0 },
   filterRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingVertical: 2 },
   pill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth },
   pillDot: { width: 7, height: 7, borderRadius: radius.pill },
   pillText: { fontSize: typeScale.small, fontWeight: weight.strong, fontVariant: ['tabular-nums'] },
+  flowStrip: { borderRadius: radius.surface, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, gap: spacing.xs },
+  flowSection: { gap: 6 },
+  flowSectionHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  flowLabel: { fontSize: 11, fontWeight: weight.strong },
+  bubbleRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  bubbleCard: { maxWidth: 268, minWidth: 168, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 9, paddingVertical: 6, gap: 3 },
+  bubbleHead: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  bubblePeer: { fontSize: 11.5, fontWeight: weight.strong, flexShrink: 1 },
+  countBadge: { paddingHorizontal: 5, paddingVertical: 1, borderRadius: radius.pill, marginLeft: 'auto' },
+  countBadgeText: { fontSize: 10.5, fontWeight: weight.strong, fontVariant: ['tabular-nums'] },
+  bubblePreview: { fontSize: 11.5, lineHeight: 15 },
+  deliverableRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  deliverablePill: { maxWidth: 280, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, paddingVertical: 4, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth },
+  deliverableIconTrack: { width: 16, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  deliverableLabel: { fontSize: 11.5, fontWeight: weight.strong, flexShrink: 1 },
+  deliverableRoute: { fontSize: 10.5, flexShrink: 1 },
   emptyBox: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl },
   bodyScroll: { flex: 1, minHeight: 0 },
   bodyContent: { paddingBottom: spacing.xl },
@@ -448,6 +921,25 @@ const makeStyles = () => StyleSheet.create({
   agentName: { fontSize: typeScale.small, fontWeight: weight.strong },
   agentSub: { fontSize: 11 },
   chatIconBtn: { padding: 4, flexShrink: 0 },
+  detailDrawer: { position: 'absolute', right: spacing.lg, bottom: spacing.lg, width: 360, maxWidth: '92%', maxHeight: '70%', borderRadius: radius.surface, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden', zIndex: 20 },
+  detailHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, gap: spacing.sm },
+  detailTitleWrap: { flex: 1, minWidth: 0, gap: 2 },
+  detailTitle: { fontSize: typeScale.body, fontWeight: weight.strong },
+  detailSub: { fontSize: 11 },
+  detailCloseBtn: { padding: 4 },
+  detailBody: { maxHeight: 280 },
+  detailBodyContent: { padding: spacing.md, gap: spacing.sm },
+  detailBlock: { gap: 4 },
+  detailBlockLabel: { fontSize: 11, fontWeight: weight.strong },
+  detailText: { fontSize: typeScale.small, lineHeight: 18 },
+  detailMetaText: { fontSize: 11.5 },
+  attachmentList: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  attachmentChip: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: radius.sm, borderWidth: StyleSheet.hairlineWidth },
+  detailFooter: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth },
+  detailActionPrimary: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.control },
+  detailActionPrimaryText: { fontSize: typeScale.small, fontWeight: weight.strong },
+  detailActionSecondary: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.control, borderWidth: StyleSheet.hairlineWidth },
+  detailActionSecondaryText: { fontSize: typeScale.small, fontWeight: weight.strong },
 });
 let styles = makeStyles();
 onThemeChange(() => { styles = makeStyles(); });

@@ -360,9 +360,11 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
                       if (chartMode === 'matrix') {
                         return (
                           <OrgMatrixView
+                            cfg={p.cfg}
                             data={data}
                             placed={placed}
                             statusByAlias={statusByAlias}
+                            onStatusUpdate={setStatusByAlias}
                             onOpenAgent={p.onOpenAgent}
                             onOpenChat={p.onOpenChat}
                             onOpenDept={focusDept}
