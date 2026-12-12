@@ -44,7 +44,9 @@ type Props = { cfg: HubConfig; networkId?: string; phone: boolean; canManageStru
   /** 一级栏整页:有权管成员时,侧栏多一项「成员与权限」,右侧画这个(代替原来的两个页签)。 */
   renderMembers?: () => ReactNode;
   /** 一级栏整页:部门详情的「成员」页签画什么(人在这个部门里的管理;管理员 2026-11-15「这个 UI/UX 体验非常不好」)。 */
-  renderPeople?: (deptId: string | null, onSelect: (id: string | null) => void) => ReactNode };
+  renderPeople?: (deptId: string | null, onSelect: (id: string | null) => void) => ReactNode;
+  /** #6128 — 手机端单列外层 ScrollView 回顶回调（切换部门/返回列表时复位外层滚动位置）。 */
+  onScrollTop?: () => void };
 
 export default function AgentOrgScreen(p: Props) {
   const [, refreshTheme] = useState(0);
@@ -52,7 +54,7 @@ export default function AgentOrgScreen(p: Props) {
   return (
     <View testID="agent-org-page" style={[styles.page, p.fullWidth && styles.pageFill, p.phone && styles.pagePhone]}>
       {p.networkId
-        ? <OrgBody key={JSON.stringify([p.cfg.serverUrl, p.cfg.token, p.networkId])} cfg={p.cfg} networkId={p.networkId} phone={p.phone} canManageStructure={!!p.canManageStructure} fill={!!p.fullWidth && !p.phone} onOpenAgent={p.onOpenAgent} onOpenChat={p.onOpenChat} title={p.title} renderMembers={p.renderMembers} renderPeople={p.renderPeople} />
+        ? <OrgBody key={JSON.stringify([p.cfg.serverUrl, p.cfg.token, p.networkId])} cfg={p.cfg} networkId={p.networkId} phone={p.phone} canManageStructure={!!p.canManageStructure} fill={!!p.fullWidth && !p.phone} onOpenAgent={p.onOpenAgent} onOpenChat={p.onOpenChat} onScrollTop={p.onScrollTop} title={p.title} renderMembers={p.renderMembers} renderPeople={p.renderPeople} />
         : <NoNetwork />}
     </View>
   );
@@ -80,7 +82,7 @@ function writeCollapsed(ids: ReadonlySet<string>) {
   try { (globalThis as { localStorage?: Storage }).localStorage?.setItem(TREE_COLLAPSED_KEY, JSON.stringify([...ids])); } catch { /* 存不了就只在本次有效 */ }
 }
 
-function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canManageStructure: boolean; fill?: boolean; onOpenAgent?: (alias: string) => void; onOpenChat?: (alias: string) => void; title?: string; renderMembers?: () => ReactNode; renderPeople?: (deptId: string | null, onSelect: (id: string | null) => void) => ReactNode }) {
+function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canManageStructure: boolean; fill?: boolean; onOpenAgent?: (alias: string) => void; onOpenChat?: (alias: string) => void; onScrollTop?: () => void; title?: string; renderMembers?: () => ReactNode; renderPeople?: (deptId: string | null, onSelect: (id: string | null) => void) => ReactNode }) {
   const { t } = useTranslation();
   const win = useWindowDimensions();
   const narrowFill = !!p.fill && win.width < 920;
@@ -113,6 +115,10 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
   // 部门详情页签:Agent / 成员(人)。换部门时保持在同一个页签。
   const [deptTab, setDeptTab] = useState<'agents' | 'people'>('agents');
   const focusDept = (id: string | null) => { setView('dept'); setFocus(id); };
+  // #6128 — 手机端外层单列滚动，切换部门或切页（列表 ↔ 部门详情 ↔ 架构图）时将外层 ScrollView 滚回顶。
+  useEffect(() => {
+    if (p.phone) p.onScrollTop?.();
+  }, [p.phone, focus, view]);
   // 整页:「已保存到 Hub」这类结果用底部小条提示几秒就消失,不再占一行常驻(以前上下各一条)。
   const toast = p.fill ? (deptNote || adjustNote) : '';
   const toastOk = !['saveForbidden', 'saveNoDepartment', 'saveNoNode', 'saveUnsupported', 'saveFailed', 'bulkNone', 'demoNeedPick'].some(k => toast === t(`agentOrg.${k}`));
@@ -836,7 +842,6 @@ function DepartmentDetail(p: { data: AgentOrgData; placed: PlacedAgent[]; focus:
   fill?: boolean; note?: string; onMove?: (nodeId: string, departmentId: string | null) => void; moveBusy?: boolean; onOpenAgent?: (alias: string) => void; onOpenChat?: (alias: string) => void;
   tab?: 'agents' | 'people'; onTab?: (tab: 'agents' | 'people') => void; people?: ReactNode }) {
   const { t } = useTranslation();
-  const win = useWindowDimensions();
   const [query, setQuery] = useState('');
   const [moving, setMoving] = useState<PlacedAgent | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -969,30 +974,48 @@ function DepartmentDetail(p: { data: AgentOrgData; placed: PlacedAgent[]; focus:
         <Ionicons name="search-outline" size={17} color={colors.textMuted} />
         <TextInput testID="agent-org-member-search" value={query} onChangeText={setQuery} placeholder={t('agentOrg.searchAgents')} accessibilityLabel={t('agentOrg.searchAgents')} placeholderTextColor={colors.textMuted} style={styles.searchInput} />
       </View>
-      <ScrollView ref={memberScroll} testID="agent-org-member-list" style={[styles.memberList, p.phone && { maxHeight: Math.max(400, Math.round(win.height - 280)) }]} contentContainerStyle={{ paddingBottom: spacing.sm }} keyboardShouldPersistTaps="handled">
-      {children.map(child => p.phone ? (
-        <Pressable key={child.id} testID={`agent-org-child-${child.id}`} accessibilityRole="button" onPress={() => p.onFocus(child.id)}
-          style={({ pressed }) => [styles.agentRow, pressed && { backgroundColor: colors.rowHover }]}>
-          <View style={styles.folderBadge}><Ionicons name="folder-outline" size={18} color={colors.textSecondary} /></View>
-          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: colors.text, fontSize: typeScale.body, fontWeight: '500' }}>{child.name}</Text>
-          <Text style={styles.note}>{t('agentOrg.agentsCount', { count: agentCount(p.placed, p.data, child.id) })}</Text>
-          <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-        </Pressable>
-      ) : (
-        <SettingsRow
-          key={child.id}
-          testID={`agent-org-child-${child.id}`}
-          label={child.name}
-          value={t('agentOrg.agentsCount', { count: agentCount(p.placed, p.data, child.id) })}
-          onPress={() => p.onFocus(child.id)}
-        />
-      ))}
-        {filtered.length ? shown.map(agent => <AgentLine key={agent.nodeId} agent={agent} onOpen={p.onOpenAgent ? () => p.onOpenAgent!(agent.alias) : undefined} onChat={p.onOpenChat ? () => p.onOpenChat!(agent.alias) : undefined} />) : children.length ? null : <View testID={agents.length ? 'agent-org-no-results' : 'agent-org-no-agents'} style={styles.empty}>
-          <Ionicons name={agents.length ? 'search-outline' : 'people-outline'} size={30} color={colors.textMuted} />
-          <Text style={styles.note}>{t(agents.length ? 'agentOrg.noResults' : 'agentOrg.noAgents')}</Text>
-        </View>}
-        {hidden > 0 ? <Text testID="agent-org-more" style={[styles.note, { paddingVertical: spacing.md }]}>{t('agentOrg.moreAgents', { count: hidden })}</Text> : null}
-      </ScrollView>
+      {(() => {
+        const listBody = (
+          <>
+            {children.map(child => p.phone ? (
+              <Pressable key={child.id} testID={`agent-org-child-${child.id}`} accessibilityRole="button" onPress={() => p.onFocus(child.id)}
+                style={({ pressed }) => [styles.agentRow, pressed && { backgroundColor: colors.rowHover }]}>
+                <View style={styles.folderBadge}><Ionicons name="folder-outline" size={18} color={colors.textSecondary} /></View>
+                <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: colors.text, fontSize: typeScale.body, fontWeight: '500' }}>{child.name}</Text>
+                <Text style={styles.note}>{t('agentOrg.agentsCount', { count: agentCount(p.placed, p.data, child.id) })}</Text>
+                <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+              </Pressable>
+            ) : (
+              <SettingsRow
+                key={child.id}
+                testID={`agent-org-child-${child.id}`}
+                label={child.name}
+                value={t('agentOrg.agentsCount', { count: agentCount(p.placed, p.data, child.id) })}
+                onPress={() => p.onFocus(child.id)}
+              />
+            ))}
+            {filtered.length ? shown.map(agent => <AgentLine key={agent.nodeId} agent={agent} onOpen={p.onOpenAgent ? () => p.onOpenAgent!(agent.alias) : undefined} onChat={p.onOpenChat ? () => p.onOpenChat!(agent.alias) : undefined} />) : children.length ? null : <View testID={agents.length ? 'agent-org-no-results' : 'agent-org-no-agents'} style={styles.empty}>
+              <Ionicons name={agents.length ? 'search-outline' : 'people-outline'} size={30} color={colors.textMuted} />
+              <Text style={styles.note}>{t(agents.length ? 'agentOrg.noResults' : 'agentOrg.noAgents')}</Text>
+            </View>}
+            {hidden > 0 ? <Text testID="agent-org-more" style={[styles.note, { paddingVertical: spacing.md }]}>{t('agentOrg.moreAgents', { count: hidden })}</Text> : null}
+          </>
+        );
+        // #6128 — 手机端外层 OrgWorkspace / 设置页已承担单列整页滚动，不再嵌套带固定 maxHeight 的内层 ScrollView，
+        // 避免双层垂直滚动抢占导致子部门超过 ~7 行后后半区与直属 Agent 滚不出来。
+        if (p.phone) {
+          return (
+            <View testID="agent-org-member-list" style={styles.memberListPhone}>
+              {listBody}
+            </View>
+          );
+        }
+        return (
+          <ScrollView ref={memberScroll} testID="agent-org-member-list" style={styles.memberList} contentContainerStyle={{ paddingBottom: spacing.sm }} keyboardShouldPersistTaps="handled">
+            {listBody}
+          </ScrollView>
+        );
+      })()}
     </View>
   );
 }
@@ -1323,6 +1346,7 @@ const makeStyles = () => StyleSheet.create({
   memberTitle: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', flexGrow: 1, flexShrink: 1, gap: spacing.sm, maxWidth: '100%' },
   bulkAction: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm, maxWidth: '100%' },
   memberList: { maxHeight: 400, flexGrow: 0, minHeight: 0 },
+  memberListPhone: { paddingBottom: spacing.sm },
   title: { color: colors.text, fontSize: typeScale.heading, fontWeight: '600' },
   note: { color: colors.textMuted, fontSize: typeScale.small, lineHeight: 20 },
   info: { marginHorizontal: spacing.md, marginTop: spacing.sm, paddingHorizontal: spacing.sm },

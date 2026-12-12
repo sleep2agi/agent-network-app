@@ -1,7 +1,7 @@
 // 桌面左侧一级栏「组织」(管理员 2026-11-15「移到一级啊」):把设置里的「组织与权限」整页搬到主窗口,
 // 占满右侧(不要会话侧栏)。内容就是设置里那一页(OrgAccessPage:部门与 Agent / 成员与权限),
 // 身份(/api/auth/me)自己读一次,权限判断与设置页同一套(canManageUsers)。
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons } from './icons';
 import NodeDetailScreen from './NodeDetailScreen';
@@ -26,6 +26,8 @@ export default function OrgWorkspace({ cfg, phone = false, onOpenScheduled, onOp
   const [openAlias, setOpenAlias] = useState<string | null>(null);
   const [authMe, setAuthMe] = useState<AuthMe | null>(null);
   const [networkId, setNetworkId] = useState<string | undefined>(cfg.networkId);
+  const phoneScroll = useRef<ScrollView>(null);
+  const scrollPhoneTop = () => { phoneScroll.current?.scrollTo({ y: 0, animated: false }); };
   useEffect(() => {
     let alive = true;
     void fetchAuthMe(cfg).then((d: any) => {
@@ -46,10 +48,10 @@ export default function OrgWorkspace({ cfg, phone = false, onOpenScheduled, onOp
       <View style={[styles.root, openAlias ? styles.hidden : null, mobileGlowActive() && { backgroundColor: 'transparent' }]}>
         {phone ? (
           // 手机底栏「组织」(管理员 2026-11-16):单列,整页滚;成员与权限仍在「设置 → 组织与权限」。
-          <ScrollView testID="org-workspace-phone" style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: spacing.md }} keyboardShouldPersistTaps="handled">
+          <ScrollView ref={phoneScroll} testID="org-workspace-phone" style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: spacing.md }} keyboardShouldPersistTaps="handled">
             {/* 和「任务」「定时任务」一样:左上一个大标题,卡片里不再重复「组织管理」。 */}
             <Text testID="org-workspace-phone-title" style={styles.phoneTitle} accessibilityRole="header">{t('nav.org')}</Text>
-            <AgentOrgScreen cfg={cfg} networkId={networkId} phone canManageStructure={canManage} onOpenAgent={setOpenAlias} onOpenChat={openChat} title={t('nav.org')} />
+            <AgentOrgScreen cfg={cfg} networkId={networkId} phone canManageStructure={canManage} onOpenAgent={setOpenAlias} onOpenChat={openChat} onScrollTop={scrollPhoneTop} title={t('nav.org')} />
           </ScrollView>
         ) : (
         <AgentOrgScreen cfg={cfg} networkId={networkId} phone={false} canManageStructure={canManage} fullWidth onOpenAgent={setOpenAlias} onOpenChat={openChat}
