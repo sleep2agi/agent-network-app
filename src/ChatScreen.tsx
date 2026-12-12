@@ -1633,6 +1633,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // 鼠标 + 键盘(pointer-ui.ts):Tauri 壳里任何窗口宽度都是。右键 / 悬停「⋯」开锚定菜单,
   // 不挂长按 —— 桌面上按住鼠标是在拖选文字,不该冒出手机的底部 action sheet。
   const pointer = pointerUi(desktop);
+  // #6140：头像点击 → 数字员工名片（与「发送者信息」面板同源取作者）。
+  // 长按 = 原「发送者信息」面板，只在触屏上绑（桌面按住是拖选文字，见 phone-only-ui 门禁）。
+  const openSenderCard = (author: { nodeId?: string; label?: string }, fallback: string) => {
+    const target = author.label ?? author.nodeId ?? fallback;
+    if (target) requestProfileCard(target, author.nodeId);
+  };
   // 分离聊天窗:页头 = 标题栏(整行拖动 + 给红黄绿灯 / – □ × 让位);其余场景是空对象,页头不变。
   const headerChrome = popoutHeaderChrome(windowChrome, spacing.lg);
   // macOS 分离聊天窗:红黄绿灯在左上角,把头像+名字居中到页头正中,并按左右占用差补齐对称留白。
@@ -4503,9 +4509,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                       ) : null}
                     </Pressable>
                   </View>
-                  <Pressable accessibilityRole="button" accessibilityLabel={sender.alias} testID="chat-sender-avatar-mine"
-                  onPress={() => { const a = messageAvatarAuthor({ part: 'sent', outgoing, currentAlias: alias, currentUserId, row: item }); { const t0 = a.label ?? a.nodeId; if (t0) requestProfileCard(t0, a.nodeId); } }}
-                  onLongPress={() => setSenderProfile(messageAvatarAuthor({ part: 'sent', outgoing, currentAlias: alias, currentUserId, row: item }))}>
+                  <Pressable accessibilityRole="button" accessibilityLabel={sender.alias} testID="chat-sender-avatar-mine" onPress={() => openSenderCard(messageAvatarAuthor({ part: 'sent', outgoing, currentAlias: alias, currentUserId, row: item }), sender.alias)} onLongPress={pointer ? undefined : () => setSenderProfile(messageAvatarAuthor({ part: 'sent', outgoing, currentAlias: alias, currentUserId, row: item }))}>
                     <AliasAvatar alias={sender.alias} size={36} />
                   </Pressable>
                 </View>
@@ -4513,9 +4517,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                 // 0.2.72 Vincent:别的节点派给这个 agent 的任务不是「我」说的 ——
                 // 放在收到侧,头像用发送方,作者行写「发送方 → 本 agent」。
                 <View style={[styles.messageRow, styles.foreignRow]}>
-                  <Pressable accessibilityRole="button" accessibilityLabel={sender.alias} testID="chat-sender-avatar-foreign"
-                  onPress={() => { const a = messageAvatarAuthor({ part: 'sent', outgoing, currentAlias: alias, currentUserId, row: item }); { const t0 = a.label ?? a.nodeId; if (t0) requestProfileCard(t0, a.nodeId); } }}
-                  onLongPress={() => setSenderProfile(messageAvatarAuthor({ part: 'sent', outgoing, currentAlias: alias, currentUserId, row: item }))}>
+                  <Pressable accessibilityRole="button" accessibilityLabel={sender.alias} testID="chat-sender-avatar-foreign" onPress={() => openSenderCard(messageAvatarAuthor({ part: 'sent', outgoing, currentAlias: alias, currentUserId, row: item }), sender.alias)} onLongPress={pointer ? undefined : () => setSenderProfile(messageAvatarAuthor({ part: 'sent', outgoing, currentAlias: alias, currentUserId, row: item }))}>
                     <AliasAvatar alias={sender.alias} size={36} />
                   </Pressable>
                   <View style={[styles.messageContent, bubbleCap]}>
@@ -4548,9 +4550,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                 )}
                 {item.result || item.reply ? (
                   <View style={[styles.messageRow, styles.replyRow]}>
-                    <Pressable accessibilityRole="button" accessibilityLabel={replyOutgoing ? outgoingReplyAuthor(item, alias) : alias} testID="chat-sender-avatar-reply"
-                  onPress={() => { const a = messageAvatarAuthor({ part: 'reply', outgoing: replyOutgoing, currentAlias: alias, currentUserId, row: item }); { const t0 = a.label ?? a.nodeId; if (t0) requestProfileCard(t0, a.nodeId); } }}
-                  onLongPress={() => setSenderProfile(messageAvatarAuthor({ part: 'reply', outgoing: replyOutgoing, currentAlias: alias, currentUserId, row: item }))}>
+                    <Pressable accessibilityRole="button" accessibilityLabel={replyOutgoing ? outgoingReplyAuthor(item, alias) : alias} testID="chat-sender-avatar-reply" onPress={() => openSenderCard(messageAvatarAuthor({ part: 'reply', outgoing: replyOutgoing, currentAlias: alias, currentUserId, row: item }), (replyOutgoing ? outgoingReplyAuthor(item, alias) : alias))} onLongPress={pointer ? undefined : () => setSenderProfile(messageAvatarAuthor({ part: 'reply', outgoing: replyOutgoing, currentAlias: alias, currentUserId, row: item }))}>
                       <AliasAvatar alias={replyOutgoing ? outgoingReplyAuthor(item, alias) : alias} size={36} />
                     </Pressable>
                     <View style={[styles.messageContent, replyCap, item.late ? { borderLeftWidth: 3, borderLeftColor: colors.textMuted, paddingLeft: spacing.sm } : null]}>

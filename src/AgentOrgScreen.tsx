@@ -22,6 +22,7 @@ import { SettingsButton, SettingsChoiceRow, SettingsGroup, SettingsRow } from '.
 import { buttonStyle, buttonTextStyle } from './elevation';
 import { useTranslation } from './i18n-react';
 import './i18n-agent-org';
+import './i18n-profile-card';
 import OrgShowcase from './OrgShowcase';
 import OrgMatrixView from './OrgMatrixView';
 import LiveOrgMap from './LiveOrgMap';
