@@ -51,7 +51,13 @@ import { readListProviders } from './daemon-provider-read';
 import { displayDaemonProviders, type TaggedProvider } from './daemon-runtime-providers';
 import { useTranslation } from './i18n-react';
 import './i18n-node-source';
-import { pickSourceNodes, sourceEntryState } from './node-source-launcher-model';
+import {
+  getSourceProbeState,
+  loadSourceProbe,
+  sourceEntryState,
+  sourceScopeKey,
+  subscribeSourceProbe,
+} from './node-source-launcher-model';
 import './i18n-provider';
 import {
   EMPTY_PROVIDER_FORM,
@@ -172,23 +178,46 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
   // 选择步骤的搜索口径(与模型命令面板一致:大小写不敏感,只看当前步骤的可选项)。
   const [choiceQuery, setChoiceQuery] = useState('');
   const [sourceOpen, setSourceOpen] = useState(false);
-  // #6151 A：入口副标题随目标机器真实状态变化。切机器（daemon_node_id 变）立即丢弃旧响应。
-  const [sourceProbe, setSourceProbe] = useState<{ loading: boolean; failed: boolean; active: number; total: number }>({ loading: true, failed: false, active: 0, total: 0 });
+  const nameInputRef = useRef<any>(null);
+  const sourceEntryRef = useRef<any>(null);
+  // #6151 A：入口与 NodeSourceLauncher 共用按 (network, daemon) 分键的探测缓存；切机器丢弃旧响应，失败点击真实重试。
+  const sourceKey = sourceScopeKey(cfg, daemon.daemon_node_id);
+  const [, setSourceProbeRev] = useState(0);
+  useEffect(() => subscribeSourceProbe(sourceKey, () => setSourceProbeRev(n => n + 1)), [sourceKey]);
   useEffect(() => {
     let live = true;
-    setSourceProbe({ loading: true, failed: false, active: 0, total: 0 });
-    void fetchHubNodes(cfg, { light: true }).then(result => {
+    void loadSourceProbe(cfg, daemon.daemon_node_id).then(() => {
       if (!live) return;
-      const pick = pickSourceNodes(result.nodes, daemon.daemon_node_id);
-      setSourceProbe({ loading: false, failed: false, active: pick.sources.filter(c => c.active).length, total: pick.sources.length });
-    }).catch(() => { if (live) setSourceProbe({ loading: false, failed: true, active: 0, total: 0 }); });
+    });
     return () => { live = false; };
-  }, [cfg, daemon.daemon_node_id]);
-  const sourceSubtitle = t('sourceEntry.' + sourceEntryState({
-    loading: sourceProbe.loading,
-    failed: sourceProbe.failed,
-    sources: Array.from({ length: sourceProbe.total }, (_, i) => ({ active: i < sourceProbe.active })),
-  }));
+  }, [cfg.serverUrl, cfg.token, cfg.networkId, daemon.daemon_node_id]);
+  const sharedSourceProbe = getSourceProbeState(sourceKey);
+  const currentSourceEntryState = sourceEntryState({
+    loading: sharedSourceProbe.status === 'idle' || sharedSourceProbe.status === 'loading',
+    failed: sharedSourceProbe.status === 'failed',
+    sources: sharedSourceProbe.pick?.sources ?? [],
+  });
+  const sourceSubtitle = t('sourceEntry.' + currentSourceEntryState);
+  const handleSourceEntryPress = () => {
+    if (currentSourceEntryState === 'failed') {
+      void loadSourceProbe(cfg, daemon.daemon_node_id, { force: true });
+      return;
+    }
+    setSourceOpen(true);
+  };
+  const handleSourceClose = () => {
+    setSourceOpen(false);
+    setTimeout(() => {
+      sourceEntryRef.current?.focus?.();
+    }, 0);
+  };
+  const handleReturnDirectCreate = () => {
+    setSourceOpen(false);
+    setStep('name');
+    setTimeout(() => {
+      nameInputRef.current?.focus?.();
+    }, 0);
+  };
   const [permissionMode, setPermissionMode] = useState('default');
   const [maxTurns, setMaxTurns] = useState('');
   const [budget, setBudget] = useState('');
@@ -742,6 +771,7 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
           <View style={styles.section}>
             <Text style={styles.label}>节点名字</Text>
             <TextInput
+              ref={nameInputRef}
               autoFocus
               value={name}
               onChangeText={setName}
@@ -1305,7 +1335,7 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
   // header 42px below the status-bar inset and failed the app-wide layout sweep (case
   // "wizard", column b). It belongs in the body: the header must stay at the top.
   const sourceEntry = phase === 'form' ? (
-    <Pressable testID="create-source-open" accessibilityRole="button" accessibilityLabel="从已有项目或会话创建（OpenCode V2）" onPress={() => setSourceOpen(true)}
+    <Pressable ref={sourceEntryRef} testID="create-source-open" accessibilityRole="button" accessibilityLabel="从已有项目或会话创建（OpenCode V2）" onPress={handleSourceEntryPress}
       style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginHorizontal: spacing.md, marginTop: spacing.md,
         paddingVertical: spacing.md, paddingHorizontal: spacing.md, borderRadius: radius.surface, borderWidth: 1, borderColor: colors.border,
         backgroundColor: colors.card, opacity: pressed ? 0.7 : 1 })}>
@@ -1314,9 +1344,9 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Text style={{ color: colors.text, fontSize: typeScale.body, fontWeight: '600' }} numberOfLines={1}>从已有项目或会话创建</Text>
-        <Text style={{ color: colors.textMuted, fontSize: typeScale.small }} numberOfLines={2} testID="create-source-subtitle">{sourceSubtitle}</Text>
+        <Text style={{ color: colors.textSecondary, fontSize: typeScale.small }} numberOfLines={2} testID="create-source-subtitle">{sourceSubtitle}</Text>
       </View>
-      <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+      <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
     </Pressable>
   ) : null;
 
@@ -1326,7 +1356,16 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       {/* Header */}
-      {sourceOpen ? <NodeSourceLauncher cfg={cfg} daemonNodeId={daemon.daemon_node_id} daemonLabel={daemon.alias} onClose={() => setSourceOpen(false)} /> : null}
+      {sourceOpen ? (
+        <NodeSourceLauncher
+          cfg={cfg}
+          daemonNodeId={daemon.daemon_node_id}
+          daemonLabel={daemon.alias}
+          daemonOnline={daemon.online !== false}
+          onClose={handleSourceClose}
+          onReturnDirectCreate={handleReturnDirectCreate}
+        />
+      ) : null}
       {paneShowsBack(desktop) ? (
         <View style={styles.header} testID="screen-header">
           <Pressable
