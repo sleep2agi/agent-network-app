@@ -642,6 +642,9 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.692:
+            - 修复：聊天窗整窗暖桃洗色移除，浅色回到 #f6f7f9 底 + 白卡片，强调色只用 #375ada；手机端同步停用烘焙图（#6127）。
+
             What's new in 0.2.691:
             - 改进：节点/人员列表改用轻量接口（light=1）并启用 ETag 条件请求，命中 304 时不再重复下载；老 Hub 自动回退到原接口（#5367）。
 
