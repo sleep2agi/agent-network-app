@@ -42,6 +42,39 @@ const fixture = () => {
     if (p === `/api/networks/${NET}/humans`) return { ok: true, humans: [{ user_id: 'u_me', username: 'admin' }] };
     if (p === '/api/requirements/people/directory') return { ok: true, people: [{ user_id: 'u_me', username: 'admin', agents: nodes.map(n => ({ node_id: n.node_id, alias: n.alias, updated_at: now, lifecycle_state: n.lifecycle_state, department_id: n.department_id })) }], agents_without_owner: [], has_more: false, next_offset: null, agent_department_supported: true };
     if (p === '/api/requirements/people') return { ok: true, people: [] };
+    if (p === '/api/nodes/n_100/profile-card') return {
+      ok: true,
+      node_id: 'n_100',
+      alias: '通信欧',
+      status: 'idle',
+      avatar_url: null,
+      department_id: 'd_a',
+      department_path: 'TMWork',
+      has_managed_profile: true,
+      profile_source: 'snapshot',
+      governance: {
+        rev: '1',
+        employee_id: 'DE-TM-0001',
+        standard_name: '客户端发版负责人',
+        category: 'DE',
+        category_label: '数字员工',
+        grade: 'D3',
+        grade_line: 'D3 组负责人',
+        asset_id: null,
+        human_sponsor: 'admin',
+        supervisor_emp_id: null,
+        supervisor_alias: null,
+        supervisor_node_id: null,
+        mission: '保障 App 端稳定发版与体验闭环',
+        dos: ['双端验收'],
+        donts: ['不越权合并'],
+        contract: '测试全绿再交付',
+        redline: '严禁泄漏凭据',
+        okrs: [{ id: 'O1', text: '全端名片零漏口' }],
+      },
+      performance: null,
+      raw_rules_available: false,
+    };
     return undefined;
   };
 };
@@ -93,6 +126,24 @@ for (const theme of ['light', 'dark']) {
   record(`${theme} ③ 下级部门行 + Agent 行可点`, await page.locator('[data-testid="agent-org-child-d_b"]').isVisible() && (await page.locator('[data-testid="agent-org-agent-n_101"]').getAttribute('role')) === 'button', null);
   record(`${theme} ③ 部门页不显示「长按部门…」说明`, !(await page.locator('[data-testid="agent-org-departments-edit-hint"]').isVisible().catch(() => false)), null);
   record(`${theme} ③ 不横向溢出(部门)`, await noOverflow(page), null);
+  // #6140: < 860px 窄屏部门钻取详情 AgentRow 头像（size=36, !fill）点击弹名片且拦截冒泡（不误跳节点页/聊天）。
+  const avatarBtn = page.locator('[data-testid="agent-org-avatar-n_100"]');
+  await avatarBtn.waitFor({ state: 'visible', timeout: 5000 });
+  const avatarBox = await avatarBtn.boundingBox();
+  record(`${theme} ③b 部门详情 AgentRow 头像为可点按钮且热区 ≥ 44×44`,
+    (await avatarBtn.getAttribute('role')) === 'button' && !!avatarBox && avatarBox.width >= 43.5 && avatarBox.height >= 43.5, avatarBox);
+  await avatarBtn.click();
+  await page.getByText('DE-TM-0001', { exact: true }).waitFor({ state: 'visible', timeout: 5000 });
+  await page.waitForTimeout(320);
+  await page.screenshot({ path: `${OUT}/${theme}-2b-profile-card.png` });
+  record(`${theme} ③c 点部门详情头像弹出个人名片且不触发行跳转`,
+    (await page.getByText('DE-TM-0001', { exact: true }).isVisible())
+    && !(await page.locator('[data-testid="org-agent-detail"]').isVisible().catch(() => false)), null);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('[aria-label="关闭"]'), null, { timeout: 5000 });
+  record(`${theme} ③d Esc 关闭名片后仍停留在部门详情页`,
+    await page.locator('[data-testid="agent-org-detail-card"]').isVisible()
+    && !(await page.locator('[data-testid="org-agent-detail"]').isVisible().catch(() => false)), null);
   await page.locator('[data-testid="agent-org-agent-n_100"]').click();
   await page.locator('[data-testid="org-agent-detail"]').waitFor();
   await page.waitForTimeout(500);

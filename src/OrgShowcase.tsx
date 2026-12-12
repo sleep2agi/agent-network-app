@@ -10,13 +10,15 @@
 //   每栏主题色是低饱和的大地色系(org-showcase-model.ts DEPT_HUES)。
 // 数据只用组织页已有的那份,不多读接口。
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View, type PressableStateCallbackType } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import AliasAvatar from './AliasAvatar';
+import { requestProfileCard } from './profile-card-bus';
 import { BrandMark } from './brand-mark';
 import { colors, onThemeChange, radius, spacing, type as typeScale } from './theme';
 import { useTranslation } from './i18n-react';
+import './i18n-profile-card';
 import type { AgentOrgData, PlacedAgent } from './agent-org-model';
 import { staleDays } from './agent-org-model';
 import { deptTrail, isAgentLive, pickAvatars, scopedPlaced, showcaseColumns, showcaseStats, type ShowcaseColumn } from './org-showcase-model';
@@ -252,8 +254,21 @@ function AgentWall(p: { agents: PlacedAgent[]; statusByAlias?: ReadonlyMap<strin
       <Pressable key={agent.nodeId} testID={`org-showcase-agent-${agent.nodeId}`} accessibilityRole="button" disabled={!p.onOpenAgent} onPress={() => p.onOpenAgent?.(agent.alias)}
         style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => [styles.agentCard, (hovered || pressed) && p.onOpenAgent && { borderColor: colors.textMuted }]}>
         <View style={staleDays(agent) !== null ? { opacity: 0.45 } : undefined}>
-          <AliasAvatar alias={agent.alias} size={44} />
-          {agent.lifecycleState != null ? <View style={[styles.agentDot, { backgroundColor: live(agent) ? colors.running : colors.rest }]} /> : null}
+          <Pressable
+            testID={`org-showcase-avatar-${agent.nodeId}`}
+            accessibilityRole="button"
+            accessibilityLabel={t('profileCard.open', { name: agent.alias })}
+            hitSlop={4}
+            onPress={e => { e.stopPropagation?.(); requestProfileCard(agent.alias, agent.nodeId); }}
+            style={({ focused, pressed }: PressableStateCallbackType & { focused?: boolean }) => [
+              styles.agentAvatarHit,
+              focused && styles.agentAvatarFocused,
+              pressed && { opacity: 0.72 },
+            ]}
+          >
+            <AliasAvatar alias={agent.alias} size={44} />
+          </Pressable>
+          {agent.lifecycleState != null ? <View pointerEvents="none" style={[styles.agentDot, { backgroundColor: live(agent) ? colors.running : colors.rest }]} /> : null}
         </View>
         <Text numberOfLines={1} style={styles.agentName}>{agent.alias}</Text>
         <Text numberOfLines={1} style={styles.deptMeta}>{staleDays(agent) !== null ? t('agentOrg.staleDays', { days: staleDays(agent)! }) : agent.ownerName ?? t('agentOrg.noOwner')}</Text>
@@ -323,6 +338,8 @@ const makeStyles = () => StyleSheet.create({
   wall: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, paddingHorizontal: spacing.lg, paddingBottom: spacing.lg },
   wallEmpty: { alignItems: 'center', justifyContent: 'center', gap: spacing.sm, paddingVertical: spacing.xl * 2 },
   agentCard: { width: 148, alignItems: 'center', gap: 4, paddingVertical: spacing.md, paddingHorizontal: spacing.sm, borderRadius: radius.control, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
+  agentAvatarHit: { borderRadius: radius.pill, borderWidth: 2, borderColor: 'transparent', margin: -2 },
+  agentAvatarFocused: { borderColor: colors.accent },
   agentDot: { position: 'absolute', right: 0, bottom: 0, width: 12, height: 12, borderRadius: radius.pill, borderWidth: 2, borderColor: colors.card },
   agentName: { color: colors.text, fontSize: typeScale.body, fontWeight: '600', marginTop: spacing.xs, maxWidth: '100%' },
   footer: { color: colors.textMuted, fontSize: typeScale.small, textAlign: 'center' },
