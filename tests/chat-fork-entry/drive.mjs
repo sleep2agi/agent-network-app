@@ -10,7 +10,7 @@ const browser = await chromium.launch({ headless: true, executablePath: process.
 let checks = 0;
 const ck = (name, result) => { assert.ok(result, name); checks++; console.log(`PASS ${name}`); };
 function fixture() {
-  window.__chatFork = { mode: 'fail', missing: false, unmanaged: false, adoptCapable: true, hostMissing: false, adoptMode: 'ok', adoptCalls: 0, calls: [], directory: 0, creates: 0, gets: 0 };
+  window.__chatFork = { mode: 'fail', missing: false, unmanaged: false, prevRefused: false, adoptCapable: true, hostMissing: false, adoptMode: 'ok', adoptCalls: 0, calls: [], directory: 0, creates: 0, gets: 0 };
   window.__routeOverride = (url, raw, method) => {
     const p = new URL(url).pathname;
     const fx = window.__chatFork;
@@ -21,7 +21,14 @@ function fixture() {
     if (p === '/api/nodes') return { ok: true, nodes: ['A', 'B'].map(alias => ({ alias, node_id: `n_${alias}`,
       runtime: 'opencode-cli', opencode_generation: 'v2', lifecycle_daemon_node_id: 'd_fixture',
       ...(fx.hostMissing ? {} : { hostname: 'host-a' }),
-      ...(fx.unmanaged ? { managed: 'none', adoption: { status: 'none' } } : { managed: 'adopted', adoption: { status: 'active' } }) })) };
+      ...(fx.unmanaged
+        ? {
+            managed: 'none',
+            adoption: fx.prevRefused
+              ? { request_id: 'adopt_req_prev_A', daemon_node_id: 'd_fixture', status: 'refused', error: 'daemon_offline' }
+              : { status: 'none' },
+          }
+        : { managed: 'adopted', adoption: { request_id: 'adopt_req_B', daemon_node_id: 'd_fixture', status: 'active', error: null } }) })) };
     // 2026-11-27 / #6152：手动启动的源（managed:'none'）—— fork 弹窗里就地启用托管。
     if (p === '/api/host-supervisors') return { ok: true, daemons: [{ daemon_node_id: 'd_fixture', alias: '示例守护', hostname: 'host-a', online: true, adopt_capable: fx.adoptCapable }] };
     if (p === '/mcp' && method === 'POST') {
@@ -176,9 +183,9 @@ try {
       && await page.getByTestId('adopt-confirm').count() === 0);
     await page.getByTestId('source-fork-frame-close').click();
 
-    // #6152 DoD 3: 丢回执进入 uncertain 锁定态；原窗与关窗重开均仅发出 1 次提交；确认已托管后回到 Fork 步骤且绝不自动 Fork。
+    // #6152 DoD 3 (#87909): 先存在旧拒绝 A，提交 B 丢回执进入 uncertain 锁定态；原窗、关窗重开与刷新均仍读到 A 的旧拒绝，绝不提前解锁且严格 1 次提交；Hub 确认 B 已托管后回到 Fork 步骤且绝不自动 Fork。
     const forkCallsBeforeAdopt = await page.evaluate(() => window.__chatFork.calls.length);
-    await page.evaluate(() => { window.__chatFork.hostMissing = false; window.__chatFork.adoptCapable = true; window.__chatFork.adoptMode = 'drop_receipt'; });
+    await page.evaluate(() => { window.__chatFork.hostMissing = false; window.__chatFork.adoptCapable = true; window.__chatFork.prevRefused = true; window.__chatFork.adoptMode = 'drop_receipt'; });
     await open(page);
     await page.getByTestId('adopt-confirm').waitFor();
     await page.getByTestId('adopt-confirm').click();
@@ -192,11 +199,18 @@ try {
     await open(page);
     await page.getByTestId('adopt-refresh-status').waitFor();
     const uncertainMsg2 = await page.getByTestId('adopt-message').innerText();
-    ck(`${name}: close and reopen preserves uncertain lock without duplicate submit`,
+    ck(`${name}: close and reopen with stale refused A preserves uncertain lock without duplicate submit`,
       uncertainMsg2.includes('尚未确认结果，请先刷新状态')
       && await page.getByTestId('adopt-confirm').count() === 0
       && await page.evaluate(() => window.__chatFork.adoptCalls === 1));
-    await page.evaluate(() => { window.__chatFork.unmanaged = false; });
+    // Refresh while Hub still returns stale refused A -> MUST stay locked in uncertain
+    await page.getByTestId('adopt-refresh-status').click();
+    await page.waitForTimeout(150);
+    ck(`${name}: refresh still returning stale refused A keeps uncertain lock and submit count 1`,
+      await page.getByTestId('adopt-refresh-status').count() === 1
+      && await page.getByTestId('adopt-confirm').count() === 0
+      && await page.evaluate(() => window.__chatFork.adoptCalls === 1));
+    await page.evaluate(() => { window.__chatFork.unmanaged = false; window.__chatFork.prevRefused = false; });
     await page.getByTestId('adopt-refresh-status').click();
     await page.getByTestId('source-fork-submit').waitFor();
     ck(`${name}: confirmed hosting returns to Fork confirmation without auto-forking`,

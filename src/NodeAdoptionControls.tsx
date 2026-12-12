@@ -283,7 +283,7 @@ export default function NodeAdoptionControls({
   useEffect(() => subscribeAdoptOp(scopeKey, () => setOpRev(n => n + 1)), [scopeKey]);
   useEffect(() => {
     syncAdoptOpFromNode(scopeKey, node);
-  }, [scopeKey, node.managed, node.adoption?.status, node.adoption?.request_id, node.adoption?.error]);
+  }, [scopeKey, node.managed, node.lifecycle_state, node.adoption?.status, node.adoption?.request_id, node.adoption?.error]);
 
   const op = getAdoptOp(scopeKey);
   const lastOutcome = getLastAdoptOutcome(scopeKey);
@@ -447,7 +447,7 @@ export default function NodeAdoptionControls({
     try {
       const res = await recheckUncertainAdoptOp(cfg, node.node_id);
       if (!alive.current) return;
-      if (res.status === 'success' || res.status === 'failed' || res.status === 'cleared') {
+      if (res.status === 'success' || res.status === 'failed') {
         refresh.current();
       }
     } finally {

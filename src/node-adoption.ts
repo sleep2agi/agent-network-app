@@ -135,6 +135,15 @@ export function adoptEmptyMessage(list: Extract<AdoptDaemonList, { kind: 'ready'
 
 export type AdoptOperationKind = NodeLifecycleRequest['kind'];
 
+export interface AdoptOpBaseline {
+  /** Pre-submit adoption request_id (if any) so stale refused/pending rows from a prior request A never unlock B. */
+  prevAdoptionRequestId: string | null;
+  /** Pre-submit adoption status (if any). */
+  prevAdoptionStatus: string | null;
+  /** Pre-submit node.lifecycle_state (if any) so receipt-less start/stop only unlocks on confirmed target terminal state. */
+  prevLifecycleState: string | null;
+}
+
 export type AdoptOpRecord =
   | {
       phase: 'submitting';
@@ -142,6 +151,8 @@ export type AdoptOpRecord =
       opId: string;
       requestId: null;
       startedAt: number;
+      baseline: AdoptOpBaseline;
+      sawInFlight: boolean;
     }
   | {
       phase: 'pending';
@@ -149,6 +160,8 @@ export type AdoptOpRecord =
       opId: string;
       requestId: string;
       startedAt: number;
+      baseline: AdoptOpBaseline;
+      sawInFlight: boolean;
     }
   | {
       phase: 'uncertain';
@@ -156,6 +169,8 @@ export type AdoptOpRecord =
       opId: string;
       requestId: string | null;
       startedAt: number;
+      baseline: AdoptOpBaseline;
+      sawInFlight: boolean;
     };
 
 export interface AdoptTerminalOutcome {
@@ -163,6 +178,41 @@ export interface AdoptTerminalOutcome {
   status: 'success' | 'failed';
   message: string;
   at: number;
+}
+
+const EMPTY_BASELINE: AdoptOpBaseline = {
+  prevAdoptionRequestId: null,
+  prevAdoptionStatus: null,
+  prevLifecycleState: null,
+};
+
+function captureAdoptBaseline(node?: Partial<HubNode> | null): AdoptOpBaseline {
+  if (!node) return { ...EMPTY_BASELINE };
+  return {
+    prevAdoptionRequestId: node.adoption?.request_id?.trim() || null,
+    prevAdoptionStatus: (node.adoption?.status as string | undefined) ?? null,
+    prevLifecycleState: node.lifecycle_state?.trim() || null,
+  };
+}
+
+const RUNNING_LIFECYCLE_STATES = new Set(['active', 'running', 'online']);
+const STOPPED_LIFECYCLE_STATES = new Set(['stopped', 'offline']);
+
+/**
+ * Only treat a `refused` adoption row on Hub as confirming the current `uncertain` operation when:
+ * - If current op B has a `requestId`: the row's `request_id` strictly equals `cur.requestId`.
+ * - If current op B dropped its receipt (`requestId === null`): the row carries a non-empty `request_id`
+ *   distinct from the pre-submit `prevAdoptionRequestId` (so stale refusal A never prematurely unlocks B).
+ */
+function isConfirmedRefusalForOp(
+  cur: Extract<AdoptOpRecord, { phase: 'uncertain' }>,
+  adoption: HubNode['adoption'],
+): boolean {
+  if (!adoption || adoption.status !== 'refused') return false;
+  const reqId = adoption.request_id?.trim() || null;
+  if (!reqId) return false;
+  if (cur.requestId) return reqId === cur.requestId;
+  return reqId !== cur.baseline.prevAdoptionRequestId;
 }
 
 const opStore = new Map<string, AdoptOpRecord>();
@@ -213,7 +263,11 @@ export function subscribeAdoptOp(scopeKey: string, listener: () => void): () => 
  * Atomically acquire the operation lock for `(serverUrl, token, network_id, node_id)`.
  * Returns `null` if an operation is already submitting, pending, or uncertain in this scope.
  */
-export function beginAdoptOp(scopeKey: string, kind: AdoptOperationKind): AdoptOpRecord | null {
+export function beginAdoptOp(
+  scopeKey: string,
+  kind: AdoptOperationKind,
+  baselineNode?: Partial<HubNode> | null,
+): AdoptOpRecord | null {
   if (opStore.has(scopeKey)) return null;
   const record: AdoptOpRecord = {
     phase: 'submitting',
@@ -221,6 +275,8 @@ export function beginAdoptOp(scopeKey: string, kind: AdoptOperationKind): AdoptO
     opId: `op-${++opSeq}`,
     requestId: null,
     startedAt: Date.now(),
+    baseline: captureAdoptBaseline(baselineNode),
+    sawInFlight: false,
   };
   opStore.set(scopeKey, record);
   lastOutcomeStore.delete(scopeKey);
@@ -237,6 +293,8 @@ export function markAdoptOpPending(scopeKey: string, opId: string, requestId: st
     opId: cur.opId,
     requestId,
     startedAt: cur.startedAt,
+    baseline: cur.baseline,
+    sawInFlight: cur.sawInFlight,
   });
   emitScope(scopeKey);
   return true;
@@ -251,6 +309,8 @@ export function markAdoptOpUncertain(scopeKey: string, opId: string, requestId?:
     opId: cur.opId,
     requestId: requestId !== undefined ? requestId : cur.requestId,
     startedAt: cur.startedAt,
+    baseline: cur.baseline,
+    sawInFlight: cur.sawInFlight,
   });
   emitScope(scopeKey);
   return true;
@@ -267,42 +327,132 @@ export function clearAdoptOp(scopeKey: string, opId?: string, outcome?: AdoptTer
 }
 
 /**
+ * Reconcile a receipt-less (`requestId === null`) `start` or `stop` operation in `uncertain` phase
+ * against the latest Hub node lifecycle state.
+ * - Never unlocks when Hub still reports the unchanged pre-submit state or an in-flight transition.
+ * - Unlocks only when Hub confirms the target terminal state (or explicit failure after in-flight).
+ */
+function reconcileUncertainStartStop(
+  scopeKey: string,
+  cur: Extract<AdoptOpRecord, { phase: 'uncertain' }>,
+  liveNode: HubNode,
+):
+  | { status: 'success'; message: string }
+  | { status: 'failed'; message: string }
+  | { status: 'still_uncertain' } {
+  const ls = (liveNode.lifecycle_state ?? '').trim();
+  const prev = cur.baseline.prevLifecycleState;
+
+  if (cur.kind === 'start') {
+    if (ls === 'starting') {
+      if (!cur.sawInFlight) {
+        opStore.set(scopeKey, { ...cur, sawInFlight: true });
+        emitScope(scopeKey);
+      }
+      return { status: 'still_uncertain' };
+    }
+    if (ls === 'start_failed') {
+      const message = adoptionError('start_failed');
+      clearAdoptOp(scopeKey, cur.opId, { kind: 'start', status: 'failed', message, at: Date.now() });
+      return { status: 'failed', message };
+    }
+    if (RUNNING_LIFECYCLE_STATES.has(ls) && (cur.sawInFlight || !prev || !RUNNING_LIFECYCLE_STATES.has(prev))) {
+      const message = t('adopt.success');
+      clearAdoptOp(scopeKey, cur.opId, { kind: 'start', status: 'success', message, at: Date.now() });
+      return { status: 'success', message };
+    }
+    if (cur.sawInFlight && STOPPED_LIFECYCLE_STATES.has(ls)) {
+      const message = adoptionError('start_failed');
+      clearAdoptOp(scopeKey, cur.opId, { kind: 'start', status: 'failed', message, at: Date.now() });
+      return { status: 'failed', message };
+    }
+    return { status: 'still_uncertain' };
+  }
+
+  // cur.kind === 'stop'
+  if (ls === 'stopping') {
+    if (!cur.sawInFlight) {
+      opStore.set(scopeKey, { ...cur, sawInFlight: true });
+      emitScope(scopeKey);
+    }
+    return { status: 'still_uncertain' };
+  }
+  if (ls === 'stop_failed') {
+    const message = adoptionError('stop_failed');
+    clearAdoptOp(scopeKey, cur.opId, { kind: 'stop', status: 'failed', message, at: Date.now() });
+    return { status: 'failed', message };
+  }
+  if (STOPPED_LIFECYCLE_STATES.has(ls) && (cur.sawInFlight || !prev || !STOPPED_LIFECYCLE_STATES.has(prev))) {
+    const message = t('adopt.success');
+    clearAdoptOp(scopeKey, cur.opId, { kind: 'stop', status: 'success', message, at: Date.now() });
+    return { status: 'success', message };
+  }
+  if (cur.sawInFlight && RUNNING_LIFECYCLE_STATES.has(ls)) {
+    const message = adoptionError('stop_failed');
+    clearAdoptOp(scopeKey, cur.opId, { kind: 'stop', status: 'failed', message, at: Date.now() });
+    return { status: 'failed', message };
+  }
+  return { status: 'still_uncertain' };
+}
+
+/**
  * Reconcile authoritative Hub node state into the scoped operation store (on mount/reopen or refresh).
- * - Never drops an active `submitting` or `uncertain` lock unless Hub reports a definitive state.
+ * - Never drops an active `submitting` or `uncertain` lock on stale/unchanged Hub state.
+ * - For `adopt`, only clears `uncertain` on confirmed adoption (`isAdopted`) or a `refused` row
+ *   whose `request_id` matches the current op (or differs from pre-submit refusal baseline).
+ * - For receipt-less `start`/`stop`, only clears `uncertain` on confirmed target terminal lifecycle state.
  */
 export function syncAdoptOpFromNode(scopeKey: string, node: HubNode): AdoptOpRecord | null {
   const cur = opStore.get(scopeKey) ?? null;
   if (node.adoption?.status === 'pending' && node.adoption.request_id) {
     if (cur && cur.phase === 'pending' && cur.requestId === node.adoption.request_id) return cur;
-    const next: AdoptOpRecord = {
-      phase: 'pending',
-      kind: 'adopt',
-      opId: cur?.opId ?? `op-${++opSeq}`,
-      requestId: node.adoption.request_id,
-      startedAt: cur?.startedAt ?? Date.now(),
-    };
-    opStore.set(scopeKey, next);
-    emitScope(scopeKey);
-    return next;
-  }
-  if (cur && cur.phase === 'uncertain' && cur.kind === 'adopt') {
-    if (isAdopted(node)) {
-      clearAdoptOp(scopeKey, cur.opId, {
+    const canAttachPending =
+      !cur ||
+      (cur.kind === 'adopt' &&
+        (cur.requestId !== null
+          ? node.adoption.request_id === cur.requestId
+          : node.adoption.request_id !== cur.baseline.prevAdoptionRequestId));
+    if (canAttachPending) {
+      const next: AdoptOpRecord = {
+        phase: 'pending',
         kind: 'adopt',
-        status: 'success',
-        message: t('adopt.adoptSuccess'),
-        at: Date.now(),
-      });
-      return null;
+        opId: cur?.opId ?? `op-${++opSeq}`,
+        requestId: node.adoption.request_id,
+        startedAt: cur?.startedAt ?? Date.now(),
+        baseline: cur?.baseline ?? captureAdoptBaseline(node),
+        sawInFlight: cur?.sawInFlight ?? false,
+      };
+      opStore.set(scopeKey, next);
+      emitScope(scopeKey);
+      return next;
     }
-    if (node.adoption?.status === 'refused') {
-      clearAdoptOp(scopeKey, cur.opId, {
-        kind: 'adopt',
-        status: 'failed',
-        message: adoptionError(node.adoption.error),
-        at: Date.now(),
-      });
-      return null;
+  }
+  if (cur && cur.phase === 'uncertain') {
+    if (cur.kind === 'adopt') {
+      if (isAdopted(node)) {
+        clearAdoptOp(scopeKey, cur.opId, {
+          kind: 'adopt',
+          status: 'success',
+          message: t('adopt.adoptSuccess'),
+          at: Date.now(),
+        });
+        return null;
+      }
+      if (isConfirmedRefusalForOp(cur, node.adoption)) {
+        clearAdoptOp(scopeKey, cur.opId, {
+          kind: 'adopt',
+          status: 'failed',
+          message: adoptionError(node.adoption?.error),
+          at: Date.now(),
+        });
+        return null;
+      }
+      return cur;
+    }
+    if (!cur.requestId) {
+      const outcome = reconcileUncertainStartStop(scopeKey, cur, node);
+      if (outcome.status === 'success' || outcome.status === 'failed') return null;
+      return opStore.get(scopeKey) ?? null;
     }
   }
   return cur;
@@ -323,6 +473,7 @@ export interface AdoptSubmitDeps {
 /**
  * Execute an adoption/lifecycle submission bound to the module-level scoped store.
  * - Survives modal close between request and receipt (keeps lock in `submitting` → `pending` / `uncertain`).
+ * - Records pre-submit baseline so stale refused rows or unchanged lifecycle states never unlock prematurely.
  * - Blocks duplicate clicks and reopen resubmissions while `submitting`, `pending`, or `uncertain`.
  */
 export async function submitAdoptOperation(
@@ -342,7 +493,7 @@ export async function submitAdoptOperation(
     return { status: 'locked' };
   }
   const scopeKey = adoptScopeKey(cfg, node.node_id);
-  const op = beginAdoptOp(scopeKey, input.kind);
+  const op = beginAdoptOp(scopeKey, input.kind, node);
   if (!op) return { status: 'locked' };
 
   const callAdopt = deps?.adoptKnownNode ?? adoptKnownNode;
@@ -384,9 +535,9 @@ export interface AdoptRecheckDeps {
 
 /**
  * Authoritatively re-check an `uncertain` operation on Hub before releasing the lock.
- * - Never releases the lock on network/read failure.
- * - Re-enters `pending` if Hub reports the request is still in flight.
- * - Releases the lock only when Hub confirms a terminal outcome or confirms no active/pending request.
+ * - Never releases the lock on network/read failure, stale pre-submit refusal, or unchanged lifecycle state.
+ * - Re-enters `pending` if Hub reports the current request is still in flight.
+ * - Releases the lock only when Hub confirms a terminal outcome for THIS operation.
  */
 export async function recheckUncertainAdoptOp(
   cfg: HubConfig,
@@ -397,7 +548,6 @@ export async function recheckUncertainAdoptOp(
   | { status: 'pending'; requestId: string }
   | { status: 'success'; message: string }
   | { status: 'failed'; message: string }
-  | { status: 'cleared' }
   | { status: 'still_uncertain' }
 > {
   const scopeKey = adoptScopeKey(cfg, nodeId);
@@ -435,31 +585,29 @@ export async function recheckUncertainAdoptOp(
     const res = await getNodes(cfg, { light: true });
     const liveNode = (res.nodes ?? []).find(n => n.node_id === nodeId);
     if (!liveNode) return { status: 'still_uncertain' };
-    if (liveNode.adoption?.status === 'pending' && liveNode.adoption.request_id) {
-      markAdoptOpPending(scopeKey, cur.opId, liveNode.adoption.request_id);
-      return { status: 'pending', requestId: liveNode.adoption.request_id };
-    }
+
     if (cur.kind === 'adopt') {
+      if (liveNode.adoption?.status === 'pending' && liveNode.adoption.request_id) {
+        if (liveNode.adoption.request_id !== cur.baseline.prevAdoptionRequestId) {
+          markAdoptOpPending(scopeKey, cur.opId, liveNode.adoption.request_id);
+          return { status: 'pending', requestId: liveNode.adoption.request_id };
+        }
+        return { status: 'still_uncertain' };
+      }
       if (isAdopted(liveNode)) {
         const message = t('adopt.adoptSuccess');
         clearAdoptOp(scopeKey, cur.opId, { kind: 'adopt', status: 'success', message, at: Date.now() });
         return { status: 'success', message };
       }
-      if (liveNode.adoption?.status === 'refused') {
-        const message = adoptionError(liveNode.adoption.error);
+      if (isConfirmedRefusalForOp(cur, liveNode.adoption)) {
+        const message = adoptionError(liveNode.adoption?.error);
         clearAdoptOp(scopeKey, cur.opId, { kind: 'adopt', status: 'failed', message, at: Date.now() });
         return { status: 'failed', message };
       }
-      const adoptionStatus = liveNode.adoption?.status as string | undefined;
-      if (liveNode.managed === 'none' && (!adoptionStatus || adoptionStatus === 'none' || adoptionStatus === 'revoked')) {
-        clearAdoptOp(scopeKey, cur.opId);
-        return { status: 'cleared' };
-      }
       return { status: 'still_uncertain' };
     }
-    // start/stop without requestId: Hub node read succeeded, release lock and let caller refresh UI state.
-    clearAdoptOp(scopeKey, cur.opId);
-    return { status: 'cleared' };
+
+    return reconcileUncertainStartStop(scopeKey, cur, liveNode);
   } catch {
     return { status: 'still_uncertain' };
   }

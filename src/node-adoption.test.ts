@@ -339,6 +339,133 @@ ck('NodeDetailScreen passes node/session hostname to both NodeAdoptionControls s
       globalThis.fetch = prevFetch;
       resetAdoptOpStoreForTest();
     }
+
+    // 3e (#87909 Point A): Stale refused record A NEVER unlocks uncertain B (both with requestId and dropped receipt).
+    {
+      resetAdoptOpStoreForTest();
+      const staleRefusedA: HubNode = {
+        ...targetNode,
+        adoption: { request_id: 'req-A', daemon_node_id: 'd1', status: 'refused', error: 'daemon_offline' },
+      };
+      let callsA1 = 0;
+      const b1 = await submitAdoptOperation(scopeCfg, staleRefusedA, { kind: 'adopt', daemonNodeId: 'd1', workdir: '/work' }, {
+        adoptKnownNode: async () => { callsA1++; return { ok: true, request_id: 'req-B1' }; },
+      });
+      ck('#6152 DoD3e: B1 submits once with req-B1 over prior refused A', b1.status === 'pending' && callsA1 === 1);
+      markAdoptOpUncertain(scope, b1.status === 'pending' ? b1.opId : '', 'req-B1');
+      // Reopen reads stale A refusal -> MUST stay uncertain; resubmit blocked (calls stay 1)
+      syncAdoptOpFromNode(scope, staleRefusedA);
+      const dupDuringStaleA1 = await submitAdoptOperation(scopeCfg, staleRefusedA, { kind: 'adopt', daemonNodeId: 'd1', workdir: '/work' }, {
+        adoptKnownNode: async () => { callsA1++; return { ok: true, request_id: 'req-dup' }; },
+      });
+      const viewStaleA1 = resolveAdoptSetupView({ embedded: true, expanded: true, opPhase: getAdoptOp(scope)?.phase ?? null, list: singleList, selectedDaemonId: 'd1', path: '/work', busy: false });
+      ck('#6152 DoD3e: stale refused A does not unlock uncertain B1 (known request_id); submit count stays 1',
+        getAdoptOp(scope)?.phase === 'uncertain'
+        && dupDuringStaleA1.status === 'locked'
+        && callsA1 === 1
+        && !viewStaleA1.showSubmitButton
+        && viewStaleA1.showRefreshStatusButton);
+      // Confirmed refusal of B1 itself (matching req-B1) unlocks cleanly
+      syncAdoptOpFromNode(scope, { ...targetNode, adoption: { request_id: 'req-B1', daemon_node_id: 'd1', status: 'refused', error: 'workdir_not_found' } });
+      ck('#6152 DoD3e: matching req-B1 refusal cleanly unlocks B1', getAdoptOp(scope) === null);
+
+      // Receipt-less B2 over prior refused A
+      resetAdoptOpStoreForTest();
+      let callsA2 = 0;
+      const b2 = await submitAdoptOperation(scopeCfg, staleRefusedA, { kind: 'adopt', daemonNodeId: 'd1', workdir: '/work' }, {
+        adoptKnownNode: async () => { callsA2++; return { ok: true }; },
+      });
+      syncAdoptOpFromNode(scope, staleRefusedA);
+      const refreshStaleA2 = await recheckUncertainAdoptOp(scopeCfg, targetNode.node_id, {
+        fetchHubNodes: async () => ({ ok: true, nodes: [staleRefusedA] } as any),
+      });
+      const dupDuringStaleA2 = await submitAdoptOperation(scopeCfg, staleRefusedA, { kind: 'adopt', daemonNodeId: 'd1', workdir: '/work' }, {
+        adoptKnownNode: async () => { callsA2++; return { ok: true, request_id: 'req-dup2' }; },
+      });
+      ck('#6152 DoD3e: stale refused A does not unlock receipt-less B2 on reopen or refresh; submit count stays 1',
+        b2.status === 'uncertain'
+        && refreshStaleA2.status === 'still_uncertain'
+        && getAdoptOp(scope)?.phase === 'uncertain'
+        && dupDuringStaleA2.status === 'locked'
+        && callsA2 === 1);
+      // Confirmed B2 active unlocks cleanly
+      const confirmB2 = await recheckUncertainAdoptOp(scopeCfg, targetNode.node_id, {
+        fetchHubNodes: async () => ({
+          ok: true,
+          nodes: [{ ...targetNode, managed: 'adopted', adoption: { request_id: 'req-B2', daemon_node_id: 'd1', status: 'active', error: null } }],
+        } as any),
+      });
+      ck('#6152 DoD3e: confirmed B2 active unlocks cleanly with submit count still 1',
+        confirmB2.status === 'success' && getAdoptOp(scope) === null && callsA2 === 1);
+    }
+
+    // 3f (#87909 Point B): Receipt-less start/stop NEVER unlocks on unchanged old state; unlocks only on confirmed target terminal state.
+    {
+      resetAdoptOpStoreForTest();
+      const stoppedAdopted: HubNode = {
+        ...targetNode,
+        managed: 'adopted',
+        lifecycle_state: 'stopped',
+        adoption: { request_id: 'req-active', daemon_node_id: 'd1', status: 'active', error: null },
+      };
+      let startCalls = 0;
+      const startDrop = await submitAdoptOperation(scopeCfg, stoppedAdopted, { kind: 'start' }, {
+        runNodeLifecycleAction: async () => { startCalls++; return { ok: true }; },
+      });
+      syncAdoptOpFromNode(scope, stoppedAdopted);
+      const refreshOldStopped = await recheckUncertainAdoptOp(scopeCfg, targetNode.node_id, {
+        fetchHubNodes: async () => ({ ok: true, nodes: [stoppedAdopted] } as any),
+      });
+      const refreshStarting = await recheckUncertainAdoptOp(scopeCfg, targetNode.node_id, {
+        fetchHubNodes: async () => ({ ok: true, nodes: [{ ...stoppedAdopted, lifecycle_state: 'starting' }] } as any),
+      });
+      const dupStart = await submitAdoptOperation(scopeCfg, stoppedAdopted, { kind: 'start' }, {
+        runNodeLifecycleAction: async () => { startCalls++; return { ok: true, request_id: 'dup-start' }; },
+      });
+      ck('#6152 DoD3f: receipt-less start stays uncertain on stopped/starting and blocks duplicate submit',
+        startDrop.status === 'uncertain'
+        && refreshOldStopped.status === 'still_uncertain'
+        && refreshStarting.status === 'still_uncertain'
+        && getAdoptOp(scope)?.phase === 'uncertain'
+        && dupStart.status === 'locked'
+        && startCalls === 1);
+      const confirmStarted = await recheckUncertainAdoptOp(scopeCfg, targetNode.node_id, {
+        fetchHubNodes: async () => ({ ok: true, nodes: [{ ...stoppedAdopted, lifecycle_state: 'active' }] } as any),
+      });
+      ck('#6152 DoD3f: receipt-less start unlocks cleanly once Hub confirms active',
+        confirmStarted.status === 'success' && getAdoptOp(scope) === null && startCalls === 1);
+
+      // Receipt-less stop over active node
+      resetAdoptOpStoreForTest();
+      const runningAdopted: HubNode = { ...stoppedAdopted, lifecycle_state: 'active' };
+      let stopCalls = 0;
+      const stopDrop = await submitAdoptOperation(scopeCfg, runningAdopted, { kind: 'stop' }, {
+        runNodeLifecycleAction: async () => { stopCalls++; return { ok: false, error: 'HTTP 502', uncertain: true }; },
+      });
+      syncAdoptOpFromNode(scope, runningAdopted);
+      const refreshOldActive = await recheckUncertainAdoptOp(scopeCfg, targetNode.node_id, {
+        fetchHubNodes: async () => ({ ok: true, nodes: [runningAdopted] } as any),
+      });
+      const refreshStopping = await recheckUncertainAdoptOp(scopeCfg, targetNode.node_id, {
+        fetchHubNodes: async () => ({ ok: true, nodes: [{ ...runningAdopted, lifecycle_state: 'stopping' }] } as any),
+      });
+      const dupStop = await submitAdoptOperation(scopeCfg, runningAdopted, { kind: 'stop' }, {
+        runNodeLifecycleAction: async () => { stopCalls++; return { ok: true, request_id: 'dup-stop' }; },
+      });
+      ck('#6152 DoD3f: receipt-less stop stays uncertain on active/stopping and blocks duplicate submit',
+        stopDrop.status === 'uncertain'
+        && refreshOldActive.status === 'still_uncertain'
+        && refreshStopping.status === 'still_uncertain'
+        && getAdoptOp(scope)?.phase === 'uncertain'
+        && dupStop.status === 'locked'
+        && stopCalls === 1);
+      const confirmStopped = await recheckUncertainAdoptOp(scopeCfg, targetNode.node_id, {
+        fetchHubNodes: async () => ({ ok: true, nodes: [{ ...runningAdopted, lifecycle_state: 'stopped' }] } as any),
+      });
+      ck('#6152 DoD3f: receipt-less stop unlocks cleanly once Hub confirms stopped',
+        confirmStopped.status === 'success' && getAdoptOp(scope) === null && stopCalls === 1);
+      resetAdoptOpStoreForTest();
+    }
   }
 
   // DoD 4: Standalone detail collapsed/expanded + adopted start/stop + zh/en copy
