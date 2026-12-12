@@ -572,9 +572,17 @@ async function inspectFilterBar(page) {
     await page.evaluate(() => {
       window.__ny.mode = 'cleared_failed';
       window.dispatchEvent(new Event('blur'));
+    });
+    await page.waitForTimeout(100);
+    await page.evaluate(() => {
       window.dispatchEvent(new Event('focus'));
     });
-    await page.waitForTimeout(600);
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="needs-you-filter-all"]')?.getAttribute('aria-selected') === 'true',
+      null,
+      { timeout: 5000 },
+    );
+    await page.waitForTimeout(150);
     const clearedInfo = await page.evaluate(() => ({
       allSelected: document.querySelector('[data-testid="needs-you-filter-all"]')?.getAttribute('aria-selected'),
       failedTabCount: document.querySelectorAll('[data-testid="needs-you-filter-failed_task"]').length,
@@ -592,9 +600,16 @@ async function inspectFilterBar(page) {
     await page.evaluate(() => {
       window.__ny.mode = 'total_zero';
       window.dispatchEvent(new Event('blur'));
+    });
+    await page.waitForTimeout(100);
+    await page.evaluate(() => {
       window.dispatchEvent(new Event('focus'));
     });
-    await page.waitForTimeout(600);
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-testid="needs-you-bar"]').length === 0,
+      null,
+      { timeout: 5000 },
+    );
     const barAfterZero = await page.locator(tid('needs-you-bar')).count();
     ck('DoD 4 总数归零时整块 return null 零占位', barAfterZero === 0, `barCount=${barAfterZero}`);
     ck('DoD 4 老 Hub 与归零流程 0 页面异常', pageErrors.length === 0, pageErrors.join(' | '));
