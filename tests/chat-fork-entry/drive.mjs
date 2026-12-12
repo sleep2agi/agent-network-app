@@ -10,7 +10,7 @@ const browser = await chromium.launch({ headless: true, executablePath: process.
 let checks = 0;
 const ck = (name, result) => { assert.ok(result, name); checks++; console.log(`PASS ${name}`); };
 function fixture() {
-  window.__chatFork = { mode: 'fail', missing: false, unmanaged: false, calls: [], directory: 0, creates: 0, gets: 0 };
+  window.__chatFork = { mode: 'fail', missing: false, unmanaged: false, prevRefused: false, adoptCapable: true, hostMissing: false, adoptMode: 'ok', adoptCalls: 0, calls: [], directory: 0, creates: 0, gets: 0 };
   window.__routeOverride = (url, raw, method) => {
     const p = new URL(url).pathname;
     const fx = window.__chatFork;
@@ -20,9 +20,27 @@ function fixture() {
     })) };
     if (p === '/api/nodes') return { ok: true, nodes: ['A', 'B'].map(alias => ({ alias, node_id: `n_${alias}`,
       runtime: 'opencode-cli', opencode_generation: 'v2', lifecycle_daemon_node_id: 'd_fixture',
-      ...(fx.unmanaged ? { managed: 'none', adoption: { status: 'none' } } : {}) })) };
-    // 2026-11-27：手动启动的源（managed:'none'）—— fork 弹窗里就地收编要列出这台机器上能收编的守护进程。
-    if (p === '/api/host-supervisors') return { ok: true, daemons: [{ daemon_node_id: 'd_fixture', alias: '示例守护', hostname: 'host-a', online: true, adopt_capable: true }] };
+      ...(fx.hostMissing ? {} : { hostname: 'host-a' }),
+      ...(fx.unmanaged
+        ? {
+            managed: 'none',
+            adoption: fx.prevRefused
+              ? { request_id: 'adopt_req_prev_A', daemon_node_id: 'd_fixture', status: 'refused', error: 'daemon_offline' }
+              : { status: 'none' },
+          }
+        : { managed: 'adopted', adoption: { request_id: 'adopt_req_B', daemon_node_id: 'd_fixture', status: 'active', error: null } }) })) };
+    // 2026-11-27 / #6152：手动启动的源（managed:'none'）—— fork 弹窗里就地启用托管。
+    if (p === '/api/host-supervisors') return { ok: true, daemons: [{ daemon_node_id: 'd_fixture', alias: '示例守护', hostname: 'host-a', online: true, adopt_capable: fx.adoptCapable }] };
+    if (p === '/mcp' && method === 'POST') {
+      const parsed = JSON.parse(raw || '{}');
+      if (parsed?.params?.name === 'request_adopt_node') {
+        fx.adoptCalls++;
+        if (fx.adoptMode === 'drop_receipt') {
+          return { result: { content: [{ text: JSON.stringify({ ok: true }) }] } };
+        }
+        return { result: { content: [{ text: JSON.stringify({ ok: true, request_id: 'adopt_req_1' }) }] } };
+      }
+    }
     if (p.includes('/source/directory')) { fx.directory++; return { ok: false, error: 'directory_must_not_be_called' }; }
     if (p.includes('/source/project-create')) { fx.creates++; return { ok: false, error: 'create_must_not_be_called' }; }
     if (p === '/api/node-session-control/source' && method === 'POST') {
@@ -114,25 +132,89 @@ try {
       && await page.getByTestId('source-fork-submit').count() === 0
       && await page.locator('[data-testid$="-check"]').count() === 0);
     await page.getByTestId('source-fork-frame-close').click();
-    // admin 2026-11-27 截图：手动启动的节点 fork 被拒后是死路。现在原因下面直接给收编入口，不用去节点信息里找。
-    await page.evaluate(() => { window.__chatFork.missing = false; window.__chatFork.unmanaged = true; });
+    // #6152：手动启动的节点 fork 时直接就地启用托管：普通说明文字（非红框）、无重复入口/取消按钮、单候选免选。
+    await page.evaluate(() => { window.__chatFork.missing = false; window.__chatFork.unmanaged = true; window.__chatFork.adoptCapable = true; });
     await open(page);
-    await page.getByTestId('chat-fork-source-error').waitFor();
     await page.getByTestId('chat-fork-adopt-hint').waitFor();
+    await page.getByTestId('adopt-confirm').waitFor();
     const unmanagedText = await page.getByTestId('source-fork-frame').innerText();
-    ck(`${name}: unmanaged source explains why and offers adoption in place`,
-      unmanagedText.includes('还没交给守护进程管理') && !unmanagedText.includes('节点信息里')
+    ck(`${name}: unmanaged source explains plainly and offers single-close embedded hosting`,
+      unmanagedText.includes('这个节点是手动启动的，需要先启用托管才能从它创建副本。')
+      && await page.getByTestId('chat-fork-source-error').count() === 0
+      && await page.getByTestId('source-palette-cancel').count() === 0
+      && await page.getByTestId('adopt-cancel').count() === 0
+      && await page.getByTestId('adopt-open').count() === 0
+      && await page.getByTestId('adopt-daemon-readonly').count() === 1
       && !unmanagedText.includes('当前 Hub 版本不提供该能力')
       && !unmanagedText.includes('没有可选的节点来源')
       && await page.getByTestId('chat-fork-source-action').count() === 1);
     await bounds(page, viewport);
-    // 手机上收编控件比浮层高：「确认收编」要能滚到并且落在浮层里面。
     await page.getByTestId('adopt-confirm').scrollIntoViewIfNeeded().catch(() => {});
     const frame = await page.getByTestId('source-fork-frame').boundingBox();
     const confirm = await page.getByTestId('adopt-confirm').boundingBox().catch(() => null);
     ck(`${name}: adopt confirm is reachable inside the palette`, !!confirm && !!frame && confirm.y >= frame.y && confirm.y + confirm.height <= frame.y + frame.height + 1);
     ck(`${name}: single daemon + reported folder ⇒ confirm is enabled without typing`, await page.getByTestId('adopt-confirm').getAttribute('aria-disabled') !== 'true');
     await page.screenshot({ path: `${out}/${name}-unmanaged-adopt.png` });
+    await page.getByTestId('source-fork-frame-close').click();
+
+    // #6152 DoD 1/2 (11746 reproduction): 同机服务未开放托管时零目录框、零灰置提交、零底部取消，仅给「重新检查」。
+    await page.evaluate(() => { window.__chatFork.adoptCapable = false; });
+    await open(page);
+    await page.getByTestId('adopt-daemons-empty').waitFor();
+    ck(`${name}: unsupported host hides workdir input and submit button, keeps only recheck + header close`,
+      await page.getByTestId('adopt-daemons-retry').count() === 1
+      && await page.getByTestId('adopt-workdir').count() === 0
+      && await page.getByTestId('adopt-confirm').count() === 0
+      && await page.getByTestId('adopt-cancel').count() === 0
+      && await page.getByTestId('source-palette-cancel').count() === 0
+      && await page.getByTestId('adopt-open').count() === 0);
+    await page.screenshot({ path: `${out}/${name}-unmanaged-empty.png` });
+    await page.getByTestId('source-fork-frame-close').click();
+
+    // #6152 DoD 2: 缺失主机名 + 存在外机服务时返回 host_unknown，绝不自动选中外机服务、零输入框/提交按钮。
+    await page.evaluate(() => { window.__chatFork.adoptCapable = true; window.__chatFork.hostMissing = true; });
+    await open(page);
+    await page.getByTestId('adopt-daemons-empty').waitFor();
+    const unknownText = await page.getByTestId('adopt-daemons-empty').innerText();
+    ck(`${name}: missing hostname rejects foreign daemon with host_unknown and zero form`,
+      unknownText.includes('无法确认节点所在机器，请刷新')
+      && await page.getByTestId('adopt-daemon-readonly').count() === 0
+      && await page.getByTestId('adopt-workdir').count() === 0
+      && await page.getByTestId('adopt-confirm').count() === 0);
+    await page.getByTestId('source-fork-frame-close').click();
+
+    // #6152 DoD 3 (#87909): 先存在旧拒绝 A，提交 B 丢回执进入 uncertain 锁定态；原窗、关窗重开与刷新均仍读到 A 的旧拒绝，绝不提前解锁且严格 1 次提交；Hub 确认 B 已托管后回到 Fork 步骤且绝不自动 Fork。
+    const forkCallsBeforeAdopt = await page.evaluate(() => window.__chatFork.calls.length);
+    await page.evaluate(() => { window.__chatFork.hostMissing = false; window.__chatFork.adoptCapable = true; window.__chatFork.prevRefused = true; window.__chatFork.adoptMode = 'drop_receipt'; });
+    await open(page);
+    await page.getByTestId('adopt-confirm').waitFor();
+    await page.getByTestId('adopt-confirm').click();
+    await page.getByTestId('adopt-refresh-status').waitFor();
+    const uncertainMsg1 = await page.getByTestId('adopt-message').innerText();
+    ck(`${name}: dropped receipt enters uncertain lock and hides submit`,
+      uncertainMsg1.includes('尚未确认结果，请先刷新状态')
+      && await page.getByTestId('adopt-confirm').count() === 0
+      && await page.evaluate(() => window.__chatFork.adoptCalls === 1));
+    await page.getByTestId('source-fork-frame-close').click();
+    await open(page);
+    await page.getByTestId('adopt-refresh-status').waitFor();
+    const uncertainMsg2 = await page.getByTestId('adopt-message').innerText();
+    ck(`${name}: close and reopen with stale refused A preserves uncertain lock without duplicate submit`,
+      uncertainMsg2.includes('尚未确认结果，请先刷新状态')
+      && await page.getByTestId('adopt-confirm').count() === 0
+      && await page.evaluate(() => window.__chatFork.adoptCalls === 1));
+    // Refresh while Hub still returns stale refused A -> MUST stay locked in uncertain
+    await page.getByTestId('adopt-refresh-status').click();
+    await page.waitForTimeout(150);
+    ck(`${name}: refresh still returning stale refused A keeps uncertain lock and submit count 1`,
+      await page.getByTestId('adopt-refresh-status').count() === 1
+      && await page.getByTestId('adopt-confirm').count() === 0
+      && await page.evaluate(() => window.__chatFork.adoptCalls === 1));
+    await page.evaluate(() => { window.__chatFork.unmanaged = false; window.__chatFork.prevRefused = false; });
+    await page.getByTestId('adopt-refresh-status').click();
+    await page.getByTestId('source-fork-submit').waitFor();
+    ck(`${name}: confirmed hosting returns to Fork confirmation without auto-forking`,
+      await page.evaluate((before) => window.__chatFork.calls.length === before && window.__chatFork.adoptCalls === 1, forkCallsBeforeAdopt));
     ck(`${name}: no JS errors`, errors.length === 0);
     await ctx.close();
   }

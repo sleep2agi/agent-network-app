@@ -2057,14 +2057,15 @@ export async function fetchNodeLifecycleRequest(cfg: HubConfig, kind: NodeLifecy
 export async function adoptKnownNode(cfg: HubConfig, nodeId: string, daemonId: string, workdir: string): Promise<NodeLifecycleResult> {
   if (!cfg.networkId || !nodeId || !daemonId || !workdir.trim()) return { ok: false, error: 'invalid_workdir' };
   const r = await callHubTool(cfg, 'request_adopt_node', { node_id: nodeId, daemon_node_id: daemonId, workdir: workdir.trim(), network_id: cfg.networkId });
-  if (r.kind !== 'payload') return { ok: false, error: 'lifecycle_error' };
+  if (r.kind === 'unsupported') return { ok: false, unsupported: true, error: r.error };
+  if (r.kind !== 'payload') return { ok: false, error: r.error || 'lifecycle_error', uncertain: true };
   if (r.payload?.ok !== true) return { ok: false, error: r.payload?.error ?? 'lifecycle_error' };
-  return typeof r.payload.request_id === 'string' ? { ok: true, request_id: r.payload.request_id } : { ok: false, error: 'lifecycle_error' };
+  return typeof r.payload.request_id === 'string' ? { ok: true, request_id: r.payload.request_id } : { ok: true };
 }
 
 export type NodeLifecycleResult =
   | { ok: true; request_id?: string; update_id?: string; lifecycle_state?: string }
-  | { ok: false; error: string; in_flight_count?: number; unsupported?: true };
+  | { ok: false; error: string; in_flight_count?: number; unsupported?: true; uncertain?: true };
 
 /** Invoke only the public, audited CommHub lifecycle tools. The desktop app
  * deliberately uses the same MCP contract as anet/dashboard; there is no
@@ -2118,7 +2119,7 @@ export const runNodeLifecycleAction = async (
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: action, arguments: args } }),
     }));
     if (res.status === 404 || res.status === 501) return { ok: false, unsupported: true, error: '当前 Hub 不支持节点生命周期操作，请先升级 Hub' };
-    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}`, ...(res.status >= 500 ? { uncertain: true } : {}) };
     const parsed = parseMcpToolResponse(await res.text());
     if (parsed.kind === 'malformed') return { ok: false, unsupported: true, error: '当前 Hub 未返回兼容的节点生命周期响应' };
     if (parsed.kind === 'jsonRpcError') return { ok: false, error: parsed.message };
@@ -2126,7 +2127,7 @@ export const runNodeLifecycleAction = async (
     if (!payload || payload.ok === false) return payload ?? { ok: false, error: 'Hub 返回空响应' };
     return payload;
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    return { ok: false, error: error instanceof Error ? error.message : String(error), uncertain: true };
   }
 };
 

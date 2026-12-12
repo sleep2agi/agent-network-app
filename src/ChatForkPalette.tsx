@@ -6,17 +6,18 @@ import { chatForkSource, describeForkSourceError } from './chat-fork-source';
 import NodeSourcePalette from './NodeSourcePalette';
 import NodeAdoptionControls from './NodeAdoptionControls';
 import { PaletteLoading, PaletteOverlay } from './palette-kit';
-import { t } from './i18n';
-import { colors } from './theme';
+import { useTranslation } from './i18n-react';
+import { colors, spacing, type as typeScale } from './theme';
 import './i18n-node-source';
 
 /**
- * 2026-11-27（admin 截图）：手动启动的节点 fork 被拒时，原来只给一句「请先在节点信息里收编」——
- * 用户得自己关掉弹窗、找节点信息、再找收编入口，绕一大圈。现在源节点「没有 daemon 管理」时，
- * 在原因下面直接放收编控件（同节点信息里那套，含守护进程选择与失败原因）；收编成功后自动重查 fork 源，
- * 通过就直接进入 fork 确认，不用关弹窗重来。
+ * 2026-11-27 / #6152：手动启动、尚未托管的节点在 Fork 弹窗内直接就地启用托管：
+ * - 宿主仅显示唯一一句普通说明文字（不用红色错误条）；
+ * - 内嵌 NodeAdoptionControls(embedded) 无外框、不重复标题/入口/取消按钮；
+ * - 确认绑定成功并刷新后自动回到 Fork 选择步骤，创建副本仍由用户确认。
  */
 export default function ChatForkPalette({ cfg, alias, onClose }: { cfg: HubConfig; alias: string; onClose: () => void }) {
+  const { t } = useTranslation();
   const [result, setResult] = useState<ReturnType<typeof chatForkSource> | null>(null);
   const [sourceNode, setSourceNode] = useState<HubNode | null>(null);
   const [online, setOnline] = useState(false);
@@ -41,11 +42,19 @@ export default function ChatForkPalette({ cfg, alias, onClose }: { cfg: HubConfi
   if (!result) return <PaletteOverlay testID="chat-fork-loading-frame" onClose={onClose}><PaletteLoading testID="chat-fork-loading" text={t('chat.forkLoading')} /></PaletteOverlay>;
   const notManaged = !result.ok && result.error === 'fork_source_not_managed' && sourceNode;
   const adoptAction = notManaged ? (
-    <View style={{ gap: 8, paddingHorizontal: 16, paddingBottom: 8 }}>
-      <Text style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 18 }} testID="chat-fork-adopt-hint">{t('chat.forkAdoptHint')}</Text>
-      <NodeAdoptionControls key={`fork-adopt:${sourceNode!.node_id}`} cfg={cfg} node={sourceNode!} online={online}
+    <View style={{ gap: spacing.md, paddingHorizontal: spacing.lg, paddingTop: spacing.xs, paddingBottom: spacing.lg }}>
+      <Text style={{ color: colors.textSecondary, fontSize: typeScale.body, lineHeight: 20 }} testID="chat-fork-adopt-hint">{t('chat.forkAdoptHint')}</Text>
+      <NodeAdoptionControls
+        key={JSON.stringify(['fork-adopt', cfg.serverUrl, cfg.token, cfg.networkId, sourceNode!.node_id])}
+        cfg={cfg}
+        node={sourceNode!}
+        online={online}
         hostname={sourceNode!.hostname ?? sessionHostname}
-        onRefresh={() => setAttempt(a => a + 1)} initialDialog="adopt" initialPath={projectDir} />
+        onRefresh={() => setAttempt(a => a + 1)}
+        initialDialog="adopt"
+        initialPath={projectDir}
+        embedded
+      />
     </View>
   ) : null;
   return <NodeSourcePalette cfg={cfg} title={t('chat.info.fork')} forkOnly
@@ -58,5 +67,5 @@ export default function ChatForkPalette({ cfg, alias, onClose }: { cfg: HubConfi
       path: result.path,
       ...('forkMode' in result ? { forkMode: result.forkMode } : {}),
     }] : []}
-    forkSourceError={result.ok ? null : describeForkSourceError(result.error)} forkSourceAction={adoptAction} onClose={onClose} />;
+    forkSourceError={notManaged ? null : result.ok ? null : describeForkSourceError(result.error)} forkSourceAction={adoptAction} onClose={onClose} />;
 }

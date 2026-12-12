@@ -568,18 +568,19 @@ export default function NodeSourcePalette({ cfg, sourceNodeId, networkId, sessio
    const canSubmit = !!selectedRow && !selectedRow.disabledReason && !nameIssue && !busy && !projectUnresolved && !scopeMissing && !(target === 'fork' && receipt);
   const forkOutcome = receipt ? classifyStatus(receipt.status) : null;
   const servers = snapshot?.servers ?? [];
+  const inlineForkAction = !!(forkOnly && forkSourceAction);
 
   return (
     <PaletteOverlay testID="source-fork-frame" onClose={onClose} onKey={handleKey}>
       <View style={styles.header}>
         <Text style={styles.headerTitle} numberOfLines={1} testID="source-palette-title">{title ?? t('sourcePalette.title')}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel={t('sourcePalette.close')} onPress={onClose} hitSlop={8} style={styles.closeBtn} testID="source-fork-frame-close">
+        <Pressable accessibilityRole="button" accessibilityLabel={t('sourcePalette.close')} onPress={onClose} style={[styles.closeBtn, { minWidth: 44, minHeight: 44 }]} testID="source-fork-frame-close">
           <Ionicons name="close" size={18} color={colors.textSecondary} />
         </Pressable>
       </View>
       {/* 2026-11-27（admin 截图，同 #1759）：fork 源本身不可用时读不到 daemon 能力是这个原因造成的，不是 Hub 版本旧。
           agy 等 clone 模式走 clone_node，不依赖 OpenCode V2 source capability，也不应误弹「Hub 版本旧」。 */}
-      {caps.hubNoticeKey && !(forkOnly && (forkSourceError || selectedRow?.forkMode === 'clone')) ? (
+      {caps.hubNoticeKey && !(forkOnly && (forkSourceError || inlineForkAction || selectedRow?.forkMode === 'clone')) ? (
         <Text style={[styles.headerSub, { color: colors.textSecondary }]} numberOfLines={2} testID="source-capability-hub-notice">{t(caps.hubNoticeKey)}</Text>
       ) : null}
       {/* Fork 当前节点（admin 11-11「有点丑」）：不摆 network / node id、mode= 这类内部字段，改成一句人话；
@@ -605,14 +606,14 @@ export default function NodeSourcePalette({ cfg, sourceNodeId, networkId, sessio
       />}
 
       {busy && !forkOnly ? <PaletteLoading text={t('sourcePalette.submitting')} testID="source-palette-busy" /> : null}
-      {forkOnly && forkSourceError ? <PaletteError text={forkSourceError} testID="chat-fork-source-error" /> : null}
-      {/* 手机上收编控件比浮层高：放进可滚动区域，确认按钮一定点得到。 */}
-      {forkOnly && forkSourceError && forkSourceAction ? <ScrollView testID="chat-fork-source-action" style={{ flexShrink: 1, minHeight: 0 }} keyboardShouldPersistTaps="handled">{forkSourceAction}</ScrollView> : null}
+      {forkOnly && forkSourceError && !inlineForkAction ? <PaletteError text={forkSourceError} testID="chat-fork-source-error" /> : null}
+      {/* 手机上托管控件比浮层高：放进可滚动区域，主按钮一定点得到；内嵌态不展示外层底部取消栏。 */}
+      {inlineForkAction ? <ScrollView testID="chat-fork-source-action" style={{ flexShrink: 1, minHeight: 0 }} keyboardShouldPersistTaps="handled">{forkSourceAction}</ScrollView> : null}
 
       <View testID="source-directory-section" style={{ flexShrink: 1, minHeight: 0 }}>
         {view.status === 'loading' ? <PaletteLoading text={t('sourcePalette.loading')} testID="source-palette-loading" /> : null}
         {view.status === 'error' ? <PaletteError text={view.errorText ?? ''} testID="source-palette-error" /> : null}
-        {view.status === 'ready' && view.total === 0 && !(forkOnly && forkSourceError) ? (
+        {view.status === 'ready' && view.total === 0 && !(forkOnly && (forkSourceError || inlineForkAction)) ? (
           view.catalogTotal === 0 ? (
             <PaletteEmpty
               title={t('sourcePalette.catalogEmpty')}
@@ -692,6 +693,7 @@ export default function NodeSourcePalette({ cfg, sourceNodeId, networkId, sessio
       ) : null}
 
       {forkOnly ? (
+        inlineForkAction ? null : (
         <View style={[styles.confirm, { gap: spacing.sm, paddingHorizontal: 6, paddingTop: spacing.md }]} testID="source-palette-confirm">
           {target === 'fork' && selectedRow ? (
             <>
@@ -910,6 +912,7 @@ export default function NodeSourcePalette({ cfg, sourceNodeId, networkId, sessio
             )}
           </View>
         </View>
+        )
       ) : (
       <View style={styles.confirm} testID="source-palette-confirm">
         <View style={styles.confirmHead}>
