@@ -1,4 +1,6 @@
-import { adoptionSupported, isAdopted, adoptionOutcome, adoptionError, adoptDaemonList, adoptEmptyMessage } from './node-adoption';
+import { adoptionSupported, isAdopted, adoptionOutcome, adoptionError, adoptDaemonList, adoptEmptyMessage, resolveAdoptSetupView, reconcileSelectedDaemon } from './node-adoption';
+import { t as tr } from './i18n';
+import './i18n-node-source';
 import { adoptKnownNode, fetchNodeLifecycleRequest, runNodeLifecycleAction, type HubConfig, type HubNode } from './api';
 import { readFileSync } from 'node:fs';
 import { nodeIsDown } from './node-danger-actions';
@@ -111,4 +113,103 @@ ck('ChatForkPalette passes node/session hostname to NodeAdoptionControls',
   forkSrc.includes('hostname={sourceNode!.hostname ?? sessionHostname}'));
 ck('NodeDetailScreen passes node/session hostname to both NodeAdoptionControls slots',
   (source.match(/<NodeAdoptionControls\b[^>]*hostname=\{node\.hostname \?\? s\.hostname\}/g) ?? []).length === 2);
+
+// ── #6152 DoD 1–5: Fork embedded & Node detail standalone visual/interaction redesign ──
+{
+  const paletteSrc = readFileSync(new URL('./NodeSourcePalette.tsx', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
+  const codeOnly = (raw: string) => raw.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+
+  // DoD 1: Reproduce 11746 embedded state — zero #1b65db / hardcoded hex/rgba, single close, no dup entry/cancel/input
+  const adoptCode = codeOnly(src);
+  const forkCode = codeOnly(forkSrc);
+  ck('#6152 DoD1: NodeAdoptionControls and ChatForkPalette have zero #1b65db or hardcoded hex/rgba colors',
+    !adoptCode.includes('#1b65db')
+    && !/#[0-9a-fA-F]{3,8}\b/.test(adoptCode)
+    && !/rgba?\(/i.test(adoptCode)
+    && !/#[0-9a-fA-F]{3,8}\b/.test(forkCode)
+    && !/rgba?\(/i.test(forkCode));
+  ck('#6152 DoD1: ChatForkPalette renders plain forkAdoptHint (not red error) and passes embedded + scoped key',
+    forkSrc.includes('forkSourceError={notManaged ? null :')
+    && forkSrc.includes('embedded')
+    && forkSrc.includes("JSON.stringify(['fork-adopt', cfg.serverUrl, cfg.token, cfg.networkId, sourceNode!.node_id])"));
+  ck('#6152 DoD1: NodeSourcePalette omits bottom cancel bar when inlineForkAction is active and keeps >=44x44 header close',
+    paletteSrc.includes('const inlineForkAction = !!(forkOnly && forkSourceAction);')
+    && paletteSrc.includes('inlineForkAction ? null : (')
+    && paletteSrc.includes("minWidth: 44, minHeight: 44")
+    && paletteSrc.includes("accessibilityLabel={t('sourcePalette.close')}"));
+
+  // DoD 2: Loading / Failed / Empty (no_daemon_on_host, offline, not_capable, unknown) — zero path input & zero submit button
+  const checkingView = resolveAdoptSetupView({ embedded: true, expanded: true, hasPending: false, list: { kind: 'loading' }, selectedDaemonId: '', path: '', busy: false });
+  const failedView = resolveAdoptSetupView({ embedded: true, expanded: true, hasPending: false, list: { kind: 'failed', error: 'timeout' }, selectedDaemonId: '', path: '', busy: false });
+  const emptyView = resolveAdoptSetupView({ embedded: true, expanded: true, hasPending: false, list: { kind: 'ready', daemons: [], emptyReason: 'host_daemon_not_capable', hostname: 'h1' }, selectedDaemonId: '', path: '', busy: false });
+  ck('#6152 DoD2: embedded checking/failed/empty hide path input, submit, entry, and inner cancel',
+    checkingView.phase === 'checking' && !checkingView.showPathInput && !checkingView.showSubmitButton && !checkingView.showEntryButton && !checkingView.showCollapseButton && !checkingView.showRecheckButton
+    && failedView.phase === 'failed' && !failedView.showPathInput && !failedView.showSubmitButton && failedView.showRecheckButton && !failedView.showCollapseButton
+    && emptyView.phase === 'empty' && !emptyView.showPathInput && !emptyView.showSubmitButton && emptyView.showRecheckButton && !emptyView.showCollapseButton);
+
+  // Single vs multi candidate reconciliation & selection
+  const d1 = { daemon_node_id: 'd1', alias: 'svc-one', hostname: 'host-a', online: true, adopt_capable: true } as any;
+  const d2 = { daemon_node_id: 'd2', alias: 'svc-two', hostname: 'host-a', online: true, adopt_capable: true } as any;
+  const singleList = { kind: 'ready' as const, daemons: [d1] };
+  const multiList = { kind: 'ready' as const, daemons: [d1, d2] };
+  ck('#6152 DoD2: single candidate auto-selects and renders readonly; multi renders picker; stale id cleared',
+    reconcileSelectedDaemon('', singleList) === 'd1'
+    && reconcileSelectedDaemon('stale', singleList) === 'd1'
+    && reconcileSelectedDaemon('', multiList) === ''
+    && reconcileSelectedDaemon('stale', multiList) === ''
+    && reconcileSelectedDaemon('d2', multiList) === 'd2');
+  const singleReadyView = resolveAdoptSetupView({ embedded: true, expanded: true, hasPending: false, list: singleList, selectedDaemonId: 'd1', path: '/work', busy: false });
+  const multiReadyView = resolveAdoptSetupView({ embedded: true, expanded: true, hasPending: false, list: multiList, selectedDaemonId: '', path: '/work', busy: false });
+  ck('#6152 DoD2: single ready shows readonly service; multi ready shows service picker',
+    singleReadyView.phase === 'ready' && singleReadyView.showReadonlyService && !singleReadyView.showServicePicker && singleReadyView.canSubmit
+    && multiReadyView.phase === 'ready' && !multiReadyView.showReadonlyService && multiReadyView.showServicePicker && !multiReadyView.canSubmit);
+
+  // DoD 3: Path required, busy/pending lock, uncertain timeout copy, no auto-fork
+  const blankPathView = resolveAdoptSetupView({ embedded: true, expanded: true, hasPending: false, list: singleList, selectedDaemonId: 'd1', path: '   ', busy: false });
+  const busyView = resolveAdoptSetupView({ embedded: true, expanded: true, hasPending: false, list: singleList, selectedDaemonId: 'd1', path: '/work', busy: true });
+  const pendingView = resolveAdoptSetupView({ embedded: true, expanded: true, hasPending: true, list: singleList, selectedDaemonId: 'd1', path: '/work', busy: false });
+  ck('#6152 DoD3: empty path and busy block submit; pending locks controls until Hub confirmation',
+    !blankPathView.canSubmit && !busyView.canSubmit
+    && pendingView.phase === 'pending' && !pendingView.showSubmitButton && !pendingView.showPathInput && !pendingView.showEntryButton);
+  ck('#6152 DoD3: NodeAdoptionControls keeps request lock, reopen pending sync, and uncertain refresh button',
+    src.includes('if (!kind || lock.current || pending) return;')
+    && src.includes("node.adoption?.status === 'pending'")
+    && src.includes('adopt-refresh-status')
+    && src.includes("t('adopt.uncertain')"));
+
+  // DoD 4: Standalone detail collapsed/expanded + adopted start/stop + zh/en copy
+  const standaloneCollapsed = resolveAdoptSetupView({ embedded: false, expanded: false, hasPending: false, list: singleList, selectedDaemonId: 'd1', path: '/work', busy: false });
+  const standaloneExpanded = resolveAdoptSetupView({ embedded: false, expanded: true, hasPending: false, list: singleList, selectedDaemonId: 'd1', path: '/work', busy: false });
+  ck('#6152 DoD4: standalone toggles cleanly between entry and expanded form with single collapse button',
+    standaloneCollapsed.phase === 'collapsed' && standaloneCollapsed.showEntryButton && !standaloneCollapsed.showPathInput && !standaloneCollapsed.showCollapseButton
+    && standaloneExpanded.phase === 'ready' && !standaloneExpanded.showEntryButton && standaloneExpanded.showPathInput && standaloneExpanded.showCollapseButton);
+
+  setLanguagePreference('zh');
+  ck('#6152 DoD4: zh copy uses plain hosting terms per spec #87853',
+    tr('chat.forkAdoptHint') === '这个节点是手动启动的，需要先启用托管才能从它创建副本。'
+    && tr('adopt.title') === '节点托管'
+    && tr('adopt.entry') === '设置托管'
+    && tr('adopt.confirm') === '启用托管'
+    && tr('adopt.explain') === '只登记当前节点，不会重启进程。'
+    && tr('adopt.loadingDaemons') === '正在检查这台机器能否托管…'
+    && tr('adopt.uncertain') === '尚未确认结果，请先刷新状态');
+  setLanguagePreference('en');
+  ck('#6152 DoD4: en copy is paired and non-empty across all redesigned keys',
+    tr('chat.forkAdoptHint').includes('Enable hosting')
+    && tr('adopt.title') === 'Node hosting'
+    && tr('adopt.confirm') === 'Enable hosting'
+    && tr('adopt.uncertain').includes('refresh status'));
+  setLanguagePreference('zh');
+
+  // DoD 5: Theme tokens, >=44x44 touch targets, focus ring, live region, ellipsis for long hostnames
+  ck('#6152 DoD5: dynamic onThemeChange styles, hairline card border, >=44x44 buttons, focusRing, live region, ellipsis',
+    src.includes('onThemeChange(')
+    && src.includes('StyleSheet.hairlineWidth')
+    && src.includes('borderRadius: radius.surface')
+    && src.includes('minHeight: 44')
+    && src.includes('minWidth: 44')
+    && src.includes('focused && s.focusRing')
+    && src.includes('accessibilityLiveRegion="polite"')
+    && src.includes('ellipsizeMode="middle"'));
+}
 console.log(`${p}/${t}`);

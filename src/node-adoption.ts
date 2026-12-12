@@ -2,34 +2,43 @@ import type { HostSupervisorDaemon, HubNode, NodeLifecycleRequest } from './api'
 import { registerTranslations, t } from './i18n';
 import { ADOPT_REFUSAL_COPY } from './adopt-refusal-copy';
 registerTranslations({
-  'adopt.title': ['daemon 管理', 'Daemon management'],
-  'adopt.entry': ['交给 daemon 管理', 'Manage with a daemon'],
-  'adopt.explain': ['进程不会重启。确认收编后，可以在这里停止和启动节点。请选择已知的 daemon，并填写该节点在其机器上的工作目录。', 'The process will not restart. After adoption, you can stop and start it here. Select the known daemon and enter the node workspace on that machine.'],
-  'adopt.path': ['节点工作目录（绝对路径）', 'Node workspace (absolute path)'],
-  'adopt.confirm': ['确认收编', 'Confirm adoption'],
+  'adopt.title': ['节点托管', 'Node hosting'],
+  'adopt.entry': ['设置托管', 'Set up hosting'],
+  'adopt.managedBadge': ['已托管', 'Hosted'],
+  'adopt.serviceLabel': ['托管服务', 'Hosting service'],
+  'adopt.chooseService': ['选择托管服务', 'Choose hosting service'],
+  'adopt.explain': ['只登记当前节点，不会重启进程。', 'This only registers the current node and will not restart its process.'],
+  'adopt.path': ['节点工作目录', 'Node working directory'],
+  'adopt.pathPlaceholder': ['输入节点所在机器上的完整工作目录', 'Enter the full working directory on the node machine'],
+  'adopt.confirm': ['启用托管', 'Enable hosting'],
+  'adopt.submitting': ['正在提交托管请求…', 'Submitting hosting request…'],
+  'adopt.submittingAction': ['正在提交操作…', 'Submitting action…'],
   'adopt.cancel': ['取消', 'Cancel'],
+  'adopt.collapse': ['收起', 'Collapse'],
   'adopt.start': ['启动', 'Start'], 'adopt.stop': ['停止', 'Stop'],
   'adopt.restart': ['重启', 'Restart'],
   'adopt.restartHint': ['收编节点请先停止再启动。', 'Stop then start an adopted node.'],
   'adopt.confirmStop': ['停止会中断节点进程，但保留配置。确认停止？', 'Stopping interrupts the node process but preserves configuration. Stop now?'],
   'adopt.confirmStart': ['按已验证的原启动方式启动此节点？', 'Start this node using its verified original launch method?'],
-  'adopt.pending': ['请求已提交，等待 daemon 确认…', 'Request submitted. Waiting for daemon confirmation…'],
+  'adopt.pending': ['正在等待托管服务确认…', 'Waiting for hosting service confirmation…'],
   'adopt.success': ['操作已完成', 'Operation completed'],
-  'adopt.uncertain': ['暂时无法确认结果。请刷新节点状态，勿重复提交。', 'Result is not confirmed. Refresh node status before retrying.'],
-  'adopt.empty': ['没有报告支持收编的在线 daemon。', 'No online daemon reports adoption support.'],
-  'adopt.emptyNoHostDaemon': ['这台机器（{host}）上还没有 daemon，无法收编。请先在该机器上安装并启动 anet daemon。', 'No daemon is registered on this host ({host}). Install and start anet daemon on this machine first.'],
-  'adopt.emptyHostOffline': ['这台机器（{host}）上的 daemon 当前离线，请先启动 daemon 后再收编。', 'The daemon on this host ({host}) is currently offline. Start it before adopting.'],
-  'adopt.emptyHostUnsupported': ['这台机器（{host}）上的 daemon 暂不支持收编（请升级 anet 或配置允许收编的工作目录）。', 'The daemon on this host ({host}) does not report adoption support yet (upgrade anet or configure adoption roots).'],
-  'adopt.loadingDaemons': ['正在读取 daemon 列表…', 'Loading daemons…'],
-  'adopt.listFailed': ['读取 daemon 列表失败：{error}。这不代表没有可用 daemon，请重试。', 'Could not load daemons: {error}. This does not mean none are available; retry.'],
-  'adopt.retry': ['重试', 'Retry'],
-  'adopt.failed': ['操作未完成，请检查 daemon 状态或联系管理员。', 'Operation did not complete. Check the daemon or contact an administrator.'],
-  'adopt.failedCode': ['操作未完成（{code}），请检查 daemon 状态或联系管理员。', 'Operation did not complete ({code}). Check the daemon or contact an administrator.'],
+  'adopt.adoptSuccess': ['已启用托管', 'Hosting enabled'],
+  'adopt.uncertain': ['尚未确认结果，请先刷新状态', 'Result is not confirmed yet. Please refresh status first.'],
+  'adopt.refreshStatus': ['刷新状态', 'Refresh status'],
+  'adopt.empty': ['目前没有可用的托管服务', 'No hosting service is currently available.'],
+  'adopt.emptyNoHostDaemon': ['这台机器（{host}）上未找到托管服务，请联系管理员检查安装情况', 'No hosting service was found on this machine ({host}). Contact an administrator to check the installation.'],
+  'adopt.emptyHostOffline': ['这台机器（{host}）上的托管服务当前离线，请先在这台机器上启动服务', 'The hosting service on this machine ({host}) is currently offline. Start the service on this machine first.'],
+  'adopt.emptyHostUnsupported': ['这台机器（{host}）上的当前服务未开放托管，请管理员检查版本和允许托管的目录', 'The service on this machine ({host}) has not enabled hosting yet. Ask an administrator to check the version and allowed directories.'],
+  'adopt.loadingDaemons': ['正在检查这台机器能否托管…', 'Checking whether this machine can host the node…'],
+  'adopt.listFailed': ['没能读取托管状态（{error}）', 'Could not read hosting status ({error})'],
+  'adopt.retry': ['重新检查', 'Check again'],
+  'adopt.failed': ['操作未完成，请检查托管服务状态或联系管理员。', 'Operation did not complete. Check the hosting service or contact an administrator.'],
+  'adopt.failedCode': ['操作未完成（{code}），请检查托管服务状态或联系管理员。', 'Operation did not complete ({code}). Check the hosting service or contact an administrator.'],
   'adopt.socket': ['需要验证过的私有 tmux socket；默认 socket 不允许远程启动。', 'A verified private tmux socket is required; the default socket cannot be started remotely.'],
   'adopt.evidence': ['缺少可靠的进程或启动证据，已拒绝操作。请在节点机器上检查。', 'Process or launch evidence is missing. Operation refused; check the node machine.'],
-  'adopt.binding': ['收编绑定缺失或已撤销，请重新收编。', 'Adoption binding is missing or revoked. Adopt the node again.'],
+  'adopt.binding': ['托管绑定缺失或已撤销，请重新启用托管。', 'Hosting binding is missing or revoked. Enable hosting again.'],
   'adopt.denied': ['没有操作权限，或目标不在当前网络。', 'Permission denied or target is outside this network.'],
-  'adopt.pathError': ['请填写 daemon 允许收编范围内的绝对工作目录。', 'Enter an absolute workspace within the daemon adoption roots.'],
+  'adopt.pathError': ['请填写允许托管范围内的绝对工作目录。', 'Enter an absolute working directory within the allowed hosting roots.'],
 });
 export const adoptionSupported = (node: HubNode) =>
   (node.managed === 'none' || node.managed === 'adopted' || node.managed === 'created') && node.adoption !== undefined;
@@ -107,4 +116,119 @@ export function adoptEmptyMessage(list: Extract<AdoptDaemonList, { kind: 'ready'
     case 'host_daemon_not_capable': return t('adopt.emptyHostUnsupported', { host });
     default: return t('adopt.empty');
   }
+}
+
+/**
+ * #6152 — Pure UI phase resolver for NodeAdoptionControls (embedded Fork modal & standalone detail).
+ * Enforces: never render directory input or submit button while checking, failed, or empty;
+ * never render duplicate entry button while expanded; never render inner cancel when embedded.
+ */
+export type AdoptSetupPhase = 'collapsed' | 'pending' | 'checking' | 'failed' | 'empty' | 'ready';
+
+export interface AdoptViewSpec {
+  phase: AdoptSetupPhase;
+  showEntryButton: boolean;
+  showPathInput: boolean;
+  showSubmitButton: boolean;
+  showRecheckButton: boolean;
+  showCollapseButton: boolean;
+  showServicePicker: boolean;
+  showReadonlyService: boolean;
+  canSubmit: boolean;
+}
+
+export function resolveAdoptSetupView(input: {
+  embedded: boolean;
+  expanded: boolean;
+  hasPending: boolean;
+  list: AdoptDaemonList;
+  selectedDaemonId: string;
+  path: string;
+  busy: boolean;
+}): AdoptViewSpec {
+  const { embedded, expanded, hasPending, list, selectedDaemonId, path, busy } = input;
+  if (hasPending) {
+    return {
+      phase: 'pending',
+      showEntryButton: false,
+      showPathInput: false,
+      showSubmitButton: false,
+      showRecheckButton: false,
+      showCollapseButton: false,
+      showServicePicker: false,
+      showReadonlyService: false,
+      canSubmit: false,
+    };
+  }
+  if (!embedded && !expanded) {
+    return {
+      phase: 'collapsed',
+      showEntryButton: true,
+      showPathInput: false,
+      showSubmitButton: false,
+      showRecheckButton: false,
+      showCollapseButton: false,
+      showServicePicker: false,
+      showReadonlyService: false,
+      canSubmit: false,
+    };
+  }
+  if (list.kind === 'loading') {
+    return {
+      phase: 'checking',
+      showEntryButton: false,
+      showPathInput: false,
+      showSubmitButton: false,
+      showRecheckButton: false,
+      showCollapseButton: !embedded,
+      showServicePicker: false,
+      showReadonlyService: false,
+      canSubmit: false,
+    };
+  }
+  if (list.kind === 'failed') {
+    return {
+      phase: 'failed',
+      showEntryButton: false,
+      showPathInput: false,
+      showSubmitButton: false,
+      showRecheckButton: true,
+      showCollapseButton: !embedded,
+      showServicePicker: false,
+      showReadonlyService: false,
+      canSubmit: false,
+    };
+  }
+  if (list.daemons.length === 0) {
+    return {
+      phase: 'empty',
+      showEntryButton: false,
+      showPathInput: false,
+      showSubmitButton: false,
+      showRecheckButton: true,
+      showCollapseButton: !embedded,
+      showServicePicker: false,
+      showReadonlyService: false,
+      canSubmit: false,
+    };
+  }
+  const hasValidDaemon = !!selectedDaemonId && list.daemons.some(d => d.daemon_node_id === selectedDaemonId);
+  return {
+    phase: 'ready',
+    showEntryButton: false,
+    showPathInput: true,
+    showSubmitButton: true,
+    showRecheckButton: false,
+    showCollapseButton: !embedded,
+    showServicePicker: list.daemons.length > 1,
+    showReadonlyService: list.daemons.length === 1,
+    canSubmit: !busy && hasValidDaemon && path.trim().length > 0,
+  };
+}
+
+/** Auto-select when exactly 1 candidate exists; clear stale choice when candidate list changes. */
+export function reconcileSelectedDaemon(current: string, list: AdoptDaemonList): string {
+  if (list.kind !== 'ready') return current;
+  if (current && list.daemons.some(d => d.daemon_node_id === current)) return current;
+  return list.daemons.length === 1 ? list.daemons[0].daemon_node_id : '';
 }
