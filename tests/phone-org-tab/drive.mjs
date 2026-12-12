@@ -272,7 +272,7 @@ for (const theme of ['light', 'dark']) {
     const list = document.querySelector('[data-testid="agent-org-member-list"]');
     const cs = list ? getComputedStyle(list) : null;
     const childCount = document.querySelectorAll('[data-testid^="agent-org-child-d_sub_"]').length;
-    const directCount = document.querySelectorAll('[data-testid^="agent-org-agent-n_dir_"]').length;
+    const directCount = document.querySelectorAll('[data-testid^="agent-org-agent-n_dir_"]:not([data-testid$="-label"])').length;
     const hasZeroTeam = !!document.querySelector('[data-testid="agent-org-child-d_sub_9"]');
     const hasLastTeam = !!document.querySelector('[data-testid="agent-org-child-d_sub_13"]');
     if (outer) outer.scrollTop = outer.scrollHeight;
