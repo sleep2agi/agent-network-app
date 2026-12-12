@@ -5,6 +5,13 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.698:",
+  "数字员工名片：「查看原始 AGENTS.md」直达规则区（#6140 / PR #1983）",
+  "",
+  "- 名片里点「查看原始 AGENTS.md」不再只是链接：直接打开该节点的详情并定位到规则区，",
+  "  复用现有的 read_node_rules_file 只读渲染。",
+  "- 依赖节点上报的规则能力；老 Hub / 未上报时不显示该链接，不产生死链。",
+  "",
   "What's new in 0.2.697:",
   "数字员工名片入口接线（#6140 part 2 / PR #1981）",
   "",
