@@ -50,6 +50,7 @@ import {
 import { readListProviders } from './daemon-provider-read';
 import { displayDaemonProviders, type TaggedProvider } from './daemon-runtime-providers';
 import { useTranslation } from './i18n-react';
+import './i18n-node-source';
 import './i18n-provider';
 import {
   EMPTY_PROVIDER_FORM,
