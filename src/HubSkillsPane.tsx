@@ -414,7 +414,7 @@ const makeStyles = () => StyleSheet.create({
   },
 });
 
-export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
+export default function HubSkillsPane({ cfg, initialTab = 'published', onBack }: { cfg: HubConfig; initialTab?: HubSkillsTab; onBack?: () => void }) {
   const cacheKey = useMemo(
     () => hubSkillsCacheKey(cfg),
     [cfg.serverUrl, cfg.token, cfg.networkId],
@@ -423,7 +423,7 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
   // 首帧优先用当前账号+网络本地缓存秒开（≤100ms），不闪 loading 转圈
   const [result, setResult] = useState<HubSkillsResult | null>(() => peekHubSkillsCache(cacheKey));
   const [includePendingLegacy, setIncludePendingLegacy] = useState(false);
-  const [tab, setTab] = useState<HubSkillsTab>('published');
+  const [tab, setTab] = useState<HubSkillsTab>(initialTab);
   const [query, setQuery] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const [writeDisabled, setWriteDisabled] = useState(false);
@@ -833,6 +833,18 @@ export default function HubSkillsPane({ cfg }: { cfg: HubConfig }) {
       <View style={styles.header}>
         <View style={styles.headerTop}>
           <View style={{ gap: 2, flexShrink: 1 }}>
+            {onBack ? (
+              <Pressable
+                testID="hub-skills-back"
+                accessibilityRole="button"
+                onPress={onBack}
+                hitSlop={8}
+                style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 2, marginBottom: 4, alignSelf: 'flex-start' }, pressed && { opacity: 0.7 }]}
+              >
+                <Ionicons name="chevron-back" size={16} color={colors.accent} />
+                <Text style={{ color: colors.accent, fontSize: type.small, fontWeight: weight.strong }}>返回</Text>
+              </Pressable>
+            ) : null}
             <Text style={styles.title}>技能</Text>
             <Text style={styles.hint}>
               {writeSupported

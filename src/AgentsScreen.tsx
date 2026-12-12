@@ -145,6 +145,7 @@ import { agentQueryScope } from './nav-chrome';
 import { descriptionByAlias } from './node-description';
 import { getSharedTaskTimeResolver, recallAgentQuery, recallAgentScroll, recallLiveSessions, rememberAgentQuery, rememberAgentScroll, rememberLiveSessions, shouldApplyDiskSessionsCache } from './warm-resume-state';
 import { agentListInitialRenderCount, shouldPersistAgentScroll } from './edge-swipe-back-model';
+import NeedsYouBar from './NeedsYouBar';
 
 // 受限成员的空态文案比「还没有 agent」长,窄屏会折行:居中并留出与列表同宽的边距。
 const restrictedEmptyCopy = () => ({ textAlign: 'center' as const, paddingHorizontal: spacing.xl });
@@ -155,6 +156,7 @@ export default function AgentsScreen({
   onOpenChat,
   onOpenPicker,
   onOpenNodeDetail,
+  onOpenSkillReview,
   onOpenPerson,
   selectedPerson,
   onOpenGroup,
@@ -179,6 +181,8 @@ export default function AgentsScreen({
    *  没有 onTogglePin 的列表(桌面「服务器 → 节点」)没有菜单,长按仍直接进节点详情。
    *  `onPress` remains the high-frequency path to chat and is NOT changed (通信龙 red-line 71ee862d). */
   onOpenNodeDetail: (alias: string) => void;
+  /** #6134 — 点击「需要你」待审技能条目直达 SkillHub 审核入口。 */
+  onOpenSkillReview?: () => void;
   /** 人员区块(同网络的其他人,私信)。不传 = 不画(比如「服务器 → 节点」那个列表)。 */
   onOpenPerson?: (person: Human) => void;
   /** 当前打开的私信对象(用户名),行高亮。 */
@@ -1471,6 +1475,19 @@ export default function AgentsScreen({
             <Ionicons name="close-circle" size={16} color={colors.textMuted} />
           </Pressable>
         </View>
+      ) : null}
+      {!preview && !isNarrow && onOpenPerson ? (
+        <NeedsYouBar
+          cfg={cfg}
+          compact={compact}
+          onOpenChat={onOpenChat}
+          onOpenNodeDetail={onOpenNodeDetail}
+          onOpenDm={username => {
+            const matched = people.find(p => p.username === username);
+            onOpenPerson(matched ?? { user_id: '', username, display_name: null });
+          }}
+          onOpenSkillReview={onOpenSkillReview}
+        />
       ) : null}
       </View>
       <SectionList
