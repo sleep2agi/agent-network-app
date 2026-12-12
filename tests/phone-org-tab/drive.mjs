@@ -219,6 +219,90 @@ for (const theme of ['light', 'dark']) {
   record('⑩ 读不到:居中说明 + 原因 + 重试按钮;点重试恢复', reason.includes('原因') && !!btn && Math.abs(btn.x + btn.width / 2 - 195) < 12 && recovered, { reason, btn, recovered });
   await ctx.close();
 }
+// ⑪ #6128（admin 2026-12-12 手机截图反馈）：多子团队部门（14 个子团队含 0 人空部门 + 14 个直属 Agent）
+// 不套固定 maxHeight 内层 ScrollView，外层 org-workspace-phone 一镜到底滚动可看到后半区子团队与直属 Agent。
+{
+  const longFixture = () => {
+    const NET = 'net-org';
+    const now = new Date().toISOString();
+    const subNames = [
+      'TMWork', 'TM智能体空间', 'TMWork云+TMBot团队', 'TM门户', 'TM知识库', 'TM基建', 'TMAI网关团队',
+      'OODA', 'TM安全团队', 'TM法律合同', 'TM云盘', 'TM数字化', '部署', '知识库军团样板间',
+    ];
+    const departments = [
+      { id: 'd_tmai', name: 'TMAI', parent_id: null, leader_user_id: null, sort: 0, viewer_can: { manage: true, create_child: true }, member_count: 0 },
+      ...subNames.map((name, i) => ({ id: `d_sub_${i}`, name, parent_id: 'd_tmai', leader_user_id: null, sort: i, viewer_can: { manage: true, create_child: true }, member_count: 0 })),
+    ];
+    // TM法律合同（index 9）刻意 0 人，验证空子团队也完整渲染；第 14 个「知识库军团样板间」+ 14 个直属 Agent 均在后半区。
+    const nodes = [
+      ...subNames.flatMap((name, i) => (i === 9 ? [] : [{
+        node_id: `n_sub_${i}`, alias: `${name}助手`, owner_user_id: 'u_me', department_id: `d_sub_${i}`, lifecycle_state: 'active', attrs_revision: 0,
+      }])),
+      ...Array.from({ length: 14 }, (_, i) => ({
+        node_id: `n_dir_${i}`, alias: `TMAI直属-${i + 1}`, owner_user_id: 'u_me', department_id: 'd_tmai', lifecycle_state: 'active', attrs_revision: 0,
+      })),
+    ];
+    window.__routeOverride = (u) => {
+      const p = u.pathname;
+      if (p === '/api/auth/me') return { ok: true, user: { user_id: 'u_me', username: 'admin', role: 'admin' }, current_network: NET, networks: [{ network_id: NET, network_name: '网络', member_role: 'owner' }] };
+      if (p === '/api/dm/threads') return { ok: true, threads: [] };
+      if (p === '/api/status') return { ok: true, sessions: nodes.map(n => ({ alias: n.alias, status: 'idle', agent: 'claude-code', runtime: 'agent-node', node_id: n.node_id, updated_at: now })) };
+      if (p === '/api/nodes') return { ok: true, nodes };
+      if (p === `/api/networks/${NET}/departments`) return { ok: true, departments, members: [] };
+      if (p === `/api/networks/${NET}/humans`) return { ok: true, humans: [{ user_id: 'u_me', username: 'admin' }] };
+      if (p === '/api/requirements/people/directory') return { ok: true, people: [{ user_id: 'u_me', username: 'admin', agents: nodes.map(n => ({ node_id: n.node_id, alias: n.alias, updated_at: now, lifecycle_state: n.lifecycle_state, department_id: n.department_id })) }], agents_without_owner: [], has_more: false, next_offset: null, agent_department_supported: true };
+      if (p === '/api/requirements/people') return { ok: true, people: [] };
+      return undefined;
+    };
+  };
+  const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 }, colorScheme: 'light', isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(15000);
+  await page.addInitScript(initScript, { theme: 'light' });
+  await page.addInitScript(longFixture);
+  await page.goto(`${web.url}?safeAreaSim=0,0,0,0`);
+  await page.locator('[data-testid="mobile-tab-bar"]').waitFor();
+  await page.locator('[data-testid="mobile-tab-org"]').click();
+  await page.locator('[data-testid="agent-org-dept-d_tmai"]').waitFor();
+  await page.locator('[data-testid="agent-org-dept-d_tmai"]').click();
+  await page.locator('[data-testid="agent-org-member-list"]').waitFor();
+  await page.waitForTimeout(300);
+  const scrollMetrics = await page.evaluate(() => {
+    const outer = document.querySelector('[data-testid="org-workspace-phone"]');
+    const list = document.querySelector('[data-testid="agent-org-member-list"]');
+    const cs = list ? getComputedStyle(list) : null;
+    const childCount = document.querySelectorAll('[data-testid^="agent-org-child-d_sub_"]').length;
+    const directCount = document.querySelectorAll('[data-testid^="agent-org-agent-n_dir_"]:not([data-testid$="-label"])').length;
+    const hasZeroTeam = !!document.querySelector('[data-testid="agent-org-child-d_sub_9"]');
+    const hasLastTeam = !!document.querySelector('[data-testid="agent-org-child-d_sub_13"]');
+    if (outer) outer.scrollTop = outer.scrollHeight;
+    const lastAgent = document.querySelector('[data-testid="agent-org-agent-n_dir_13"]');
+    const lastBox = lastAgent?.getBoundingClientRect();
+    const outerBox = outer?.getBoundingClientRect();
+    return {
+      maxHeight: cs?.maxHeight,
+      overflowY: cs?.overflowY,
+      childCount,
+      directCount,
+      hasZeroTeam,
+      hasLastTeam,
+      outerScrolls: !!outer && outer.scrollHeight > outer.clientHeight + 200,
+      lastAgentInView: !!lastBox && !!outerBox && lastBox.bottom <= outerBox.bottom + 2 && lastBox.top >= outerBox.top - 2,
+    };
+  });
+  record('⑪ #6128 手机部门页无 maxHeight/双层 ScrollView 截断，14 子团队（含 0 人空部门）与 14 直属 Agent 全部渲染并可由外层滚到底',
+    scrollMetrics.maxHeight === 'none'
+    && scrollMetrics.overflowY !== 'auto'
+    && scrollMetrics.overflowY !== 'scroll'
+    && scrollMetrics.childCount === 14
+    && scrollMetrics.directCount === 14
+    && scrollMetrics.hasZeroTeam
+    && scrollMetrics.hasLastTeam
+    && scrollMetrics.outerScrolls
+    && scrollMetrics.lastAgentInView,
+    scrollMetrics);
+  await ctx.close();
+}
 await browser.close();
 web.close?.();
 const passed = results.filter(Boolean).length;

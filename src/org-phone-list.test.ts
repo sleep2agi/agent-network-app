@@ -1,7 +1,8 @@
 // admin 2026-11-17「这个里面真的是有点太丑了……要有那种很舒适的感觉」—— 手机「组织」页每行的数据与布局约束。
 import { readFileSync } from 'node:fs';
 import { attentionAgents, needsAttention, phoneDeptFacts, phoneLevel, phoneRowAction, phoneSearch, PHONE_SEARCH_CAP } from './org-phone-list';
-import type { AgentOrgData, PlacedAgent } from './agent-org-model';
+import { agentsDirectlyIn, orgTree, type AgentOrgData, type PlacedAgent } from './agent-org-model';
+import { childrenOf } from './org-model';
 
 let pass = 0;
 const fails: string[] = [];
@@ -75,6 +76,47 @@ ck('phone hides the 调整结构 block in every view, not just chart', /!p\.fill
   const liveRoot = phoneDeptFacts(placed, data, 'root', 3, liveMap);
   ck('#5427: phoneDeptFacts uses live statusByAlias when available (alpha working + gamma idle, beta offline excluded)', liveRoot.running === 2 && liveRoot.avatars.slice(0, 2).join() === 'alpha,gamma');
   ck('#5427: PhoneChartCard and PhoneDepartmentList pass statusByAlias into live counts', screen.includes('<PhoneChartCard data={data} placed={placed} statusByAlias={statusByAlias}') && screen.includes('phoneDeptFacts(p.placed, p.data, row.dept.id, PHONE_AVATAR_STACK, p.statusByAlias)'));
+}
+
+// #6128（admin 2026-12-12 手机截图反馈）：手机端进入多子团队部门（如 TMAI 14 个子团队 + 14 个直属 Agent）
+// 不得在 OrgWorkspace 外层 ScrollView 里再嵌套带 maxHeight 的内层 ScrollView，且全部子团队（含 0 人空团队与新建团队）不截断。
+{
+  const subNames = [
+    'TMWork', 'TM智能体空间', 'TMWork云+TMBot团队', 'TM门户', 'TM知识库', 'TM基建', 'TMAI网关团队',
+    'OODA', 'TM安全团队', 'TM法律合同', 'TM云盘', 'TM数字化', '部署', '知识库军团样板间',
+  ];
+  const tmaiData = {
+    departments: [
+      { id: 'd_tmai', name: 'TMAI', parent_id: null, sort: 0 },
+      ...subNames.map((name, idx) => ({ id: `d_sub_${idx}`, name, parent_id: 'd_tmai', sort: idx })),
+    ],
+  } as unknown as AgentOrgData;
+  // TM法律合同（index 9）0 人、知识库军团样板间（index 13）新建 1 人，TMAI 直属 14 人
+  const tmaiPlaced: PlacedAgent[] = [
+    ...subNames.flatMap((name, idx) => (idx === 9 ? [] : [agent(`${name}-agent`, `d_sub_${idx}`, idx % 2 === 0)])),
+    ...Array.from({ length: 14 }, (_, idx) => agent(`TMAI直属-${idx + 1}`, 'd_tmai', idx < 4)),
+  ];
+  const kids = childrenOf(orgTree(tmaiData), 'd_tmai');
+  const direct = agentsDirectlyIn(tmaiPlaced, 'd_tmai');
+  ck('#6128: TMAI 14 个子团队（含 0 人 TM法律合同与第 14 个知识库军团样板间）及 14 个直属 Agent 全量不截断',
+    kids.length === 14
+    && kids[9]?.name === 'TM法律合同'
+    && kids[13]?.name === '知识库军团样板间'
+    && direct.length === 14);
+
+  const detailSrc = screen.slice(screen.indexOf('function DepartmentDetail'), screen.indexOf('function AgentLine'));
+  const workspaceSrc = readFileSync(new URL('./OrgWorkspace.tsx', import.meta.url), 'utf8');
+  ck('#6128: 手机端 DepartmentDetail 使用自然撑开的 View（无嵌套 ScrollView、无 maxHeight 截断）',
+    detailSrc.includes('if (p.phone)')
+    && detailSrc.includes('<View testID="agent-org-member-list" style={styles.memberListPhone}>')
+    && !detailSrc.includes('win.height - 280')
+    && screen.includes('memberListPhone: { paddingBottom: spacing.sm }'));
+  ck('#6128: 桌面/设置非 phone 态保留内层 ScrollView 与 memberScroll 安全回顶',
+    detailSrc.includes('<ScrollView ref={memberScroll} testID="agent-org-member-list" style={styles.memberList}')
+    && detailSrc.includes('memberScroll.current?.scrollTo({ y: 0, animated: false })'));
+  ck('#6128: OrgWorkspace 手机外层 ScrollView 支持切部门回顶（onScrollTop）',
+    workspaceSrc.includes('ref={phoneScroll} testID="org-workspace-phone"')
+    && workspaceSrc.includes('onScrollTop={scrollPhoneTop}'));
 }
 
 console.log(`org-phone-list: ${pass}/${pass + fails.length}`);
