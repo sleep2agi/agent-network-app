@@ -1,40 +1,45 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { chatCornerGlowGradient } from './chat-glow-gradient';
+import { chatCornerGlowGradient, GLOW_WARM } from './chat-glow-gradient';
 
-// 2026-12-12（v6）：admin 判定「配色还是丑」——脏色来自整窗暖桃洗色，不是中性灰 token。
-// 这一版把整窗渐变整体移除：浅色回到 #f6f7f9 底 + 白卡片，强调色只留 #375ada。
-// 因此本测试的重点从「渐变长什么样」变成「**任何暖色/渐变都不许回来**」。
+// #6142（在 #6127 基础上演进）：
+// - 默认 `neutral`（极简中性）永远不铺暖桃/任何整窗渐变，100% 保留 #f6f7f9 / #111113 纯净底色；
+// - 原暖黄/暖桃窗体氛围发光作为设置里的正式可选主题 `warm-glow` 回归；
+// - `mist` / `sage` / `dusk` 各自提供克制低饱和轻氛围层。
 
-assert.equal(chatCornerGlowGradient('light'), null, '浅色不再铺整窗渐变');
-assert.equal(chatCornerGlowGradient('dark'), null, '深色同样不铺');
+assert.equal(chatCornerGlowGradient('light'), null, '默认（neutral）浅色不铺整窗渐变');
+assert.equal(chatCornerGlowGradient('dark'), null, '默认（neutral）深色不铺整窗渐变');
+assert.equal(chatCornerGlowGradient('light', 'neutral'), null, '显式 neutral 浅色零渐变');
+assert.equal(chatCornerGlowGradient('dark', 'neutral'), null, '显式 neutral 深色零渐变');
 
-const gradientSrc = readFileSync(new URL('./chat-glow-gradient.ts', import.meta.url), 'utf8');
-for (const banned of ['248, 218, 184', '255, 190, 130', 'radial-gradient']) {
-  assert.ok(!gradientSrc.includes(banned), `不允许再出现暖桃洗色/渐变：${banned}`);
+const warmLight = chatCornerGlowGradient('light', 'warm-glow');
+const warmDark = chatCornerGlowGradient('dark', 'warm-glow');
+assert.ok(warmLight && warmLight.includes('radial-gradient') && warmLight.includes(GLOW_WARM.light), 'warm-glow 浅色恢复暖光氛围渐变');
+assert.ok(warmDark && warmDark.includes('radial-gradient') && warmDark.includes(GLOW_WARM.dark), 'warm-glow 深色恢复低透明暖光氛围渐变');
+
+for (const style of ['mist', 'sage', 'dusk'] as const) {
+  for (const mode of ['light', 'dark'] as const) {
+    const g = chatCornerGlowGradient(mode, style);
+    assert.ok(g && g.includes('radial-gradient') && !g.includes(GLOW_WARM.light) && !g.includes(GLOW_WARM.dark),
+      `${style} (${mode}) 使用自身低饱和冷/森/暮色轻氛围，不混入暖桃色`);
+  }
 }
 
-// chat-glow.ts 只返回底色，不写 backgroundImage
-const glowSrc = readFileSync(new URL('./chat-glow.ts', import.meta.url), 'utf8');
-assert.ok(!glowSrc.includes('backgroundImage'), 'chat-glow 不再设置 backgroundImage');
-assert.ok(!glowSrc.includes('experimental_backgroundImage'), '原生也不设置 experimental_backgroundImage');
-
-// 手机端不再铺烘焙图
-const mobileSrc = readFileSync(new URL('./MobileWindowGlow.tsx', import.meta.url), 'utf8');
-for (const banned of ['glow-full-light.png', 'glow-full-dark.png', 'Image']) {
-  assert.ok(!mobileSrc.includes(banned), `手机整窗不应再铺烘焙图：${banned}`);
-}
-
-// 主题底色与强调色保持不变：浅色 #f6f7f9 / 白卡片 / 强调 #375ada
+// 主题默认底色与强调色保持不变：浅色 #f6f7f9 / 白卡片 / 强调 #375ada
 const themeSrc = readFileSync(new URL('./theme.ts', import.meta.url), 'utf8');
-assert.ok(themeSrc.includes("bg: '#f6f7f9'"), '浅色底仍是 #f6f7f9');
-assert.ok(themeSrc.includes("card: '#ffffff'"), '浅色卡片仍是白色');
-assert.ok(themeSrc.includes('#375ada'), '强调色仍是 #375ada');
+assert.ok(themeSrc.includes("bg: '#f6f7f9'"), '默认浅色底仍是 #f6f7f9');
+assert.ok(themeSrc.includes("card: '#ffffff'"), '默认浅色卡片仍是白色');
+assert.ok(themeSrc.includes('#375ada'), '默认强调色仍是 #375ada');
 
-// 根容器仍是同一结构（拖动带/标题栏/内容共享父容器），只是改铺中性底色
+// 根容器保持同一结构：neutral 走纯底色，非 neutral 才走 chatCornerGlow
 const rootSrc = readFileSync(new URL('./window-glow-root.tsx', import.meta.url), 'utf8');
 assert.ok(rootSrc.includes('testID="window-glow-root"'), '根容器保留 testID');
-assert.ok(rootSrc.includes('backgroundColor: colors.bg'), '根容器铺中性底色');
-assert.ok(!rootSrc.includes('chatCornerGlow('), 'web 分支不再调用渐变');
+assert.ok(rootSrc.includes("if (style === 'neutral')"), 'neutral 短路不铺渐变');
+assert.ok(rootSrc.includes('backgroundColor: colors.bg'), 'neutral 铺纯中性底色');
+
+// 手机端：仅 warm-glow 按需渲染烘焙图且带 Android resizeMethod 下采样；neutral 零图片
+const mobileSrc = readFileSync(new URL('./MobileWindowGlow.tsx', import.meta.url), 'utf8');
+assert.ok(mobileSrc.includes("if (snap.style === 'warm-glow')"), '手机端仅 warm-glow 才挂烘焙光斑图');
+assert.ok(mobileSrc.includes("Platform.OS === 'android' ? 'resize' : undefined"), '手机端 warm-glow 图片带 Android 下采样');
 
 console.log('chat-glow: all assertions passed');

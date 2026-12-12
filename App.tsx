@@ -72,14 +72,15 @@ import LastCrashChip from './src/LastCrashChip';
 import WeakPasswordBanner from './src/WeakPasswordBanner';
 import { weakPasswordFlags } from './src/weak-password-flag';
 import type { HostSupervisorDaemon } from './src/api';
-import { clearConfig, listHubProfiles, loadConfig, loadHubProfile, loadLocalAvatars, loadOutbox, loadForwardOperations, saveForwardOperations, loadThemeMode, loadUiScalePrefs, markHubProfileRequiresReauth, onDesktopThemeStorageChange, persistProfileNetworkId, onDesktopUiScaleStorageChange, removeHubProfile, saveConfig, saveLocalAvatars, saveOutbox, sessionIdOf, switchHubProfile, type HubProfile } from './src/storage';
+import { clearConfig, listHubProfiles, loadConfig, loadHubProfile, loadLocalAvatars, loadOutbox, loadForwardOperations, saveForwardOperations, loadThemeMode, loadThemeStyle, loadUiScalePrefs, markHubProfileRequiresReauth, onDesktopThemeStorageChange, onDesktopThemeStyleStorageChange, persistProfileNetworkId, onDesktopUiScaleStorageChange, removeHubProfile, saveConfig, saveLocalAvatars, saveOutbox, sessionIdOf, switchHubProfile, type HubProfile } from './src/storage';
 import { clearProfileUnauthorized, isCurrentProfileCredential, onProfileUnauthorized, profileUnauthorizedReason } from './src/profile-auth-state';
 import { initOutbox } from './src/outbox';
 import { createForwardPersistence, initForwardController } from './src/forward-controller';
 import { loadDesktopThemeMode } from './src/desktop-theme-storage';
+import { loadDesktopThemeStyle } from './src/desktop-theme-storage';
 import { loadDesktopUiScale } from './src/desktop-theme-storage';
 import { onUiScaleChange, parseStoredUiScale, parseUiScaleSim, setOsFontScale, setUiScaleLayoutWide, setUiScaleLegacySim, setUiScalePrefs, ds, uiScale, uiScaleKey } from './src/ui-scale';
-import { colors, onThemeChange, parseStoredThemePreference, setThemeMode, setThemePreference, spacing, themeMode, appIconRadius, radius } from './src/theme';
+import { colors, onThemeChange, parseStoredThemePreference, parseStoredThemeStyle, setThemeMode, setThemePreference, setThemeStyle, spacing, themeMode, themeVisualKey, appIconRadius, radius } from './src/theme';
 import { installSystemThemeFollower } from './src/system-color-scheme';
 import { installWebScrollbarTheme } from './src/web-scrollbar';
 import MacTitleStrip from './src/mac-title-strip';
@@ -237,6 +238,8 @@ export default function App() {
   {
     const early = loadDesktopThemeMode();
     if (early !== undefined) setThemePreference(parseStoredThemePreference(early));
+    const earlyStyle = loadDesktopThemeStyle();
+    if (earlyStyle !== undefined) setThemeStyle(parseStoredThemeStyle(earlyStyle));
     // 字体大小 / 界面密度: same sync read on desktop, so the first frame is already at the saved scale.
     const earlyScale = loadDesktopUiScale();
     if (earlyScale !== undefined) setUiScalePrefs(parseStoredUiScale(earlyScale));
@@ -487,7 +490,7 @@ function AppRoot() {
   const borrowedProfile = initialWorkspaceProfile ?? initialChatProfile;
   // Keyed remount on theme switch: module-level styles were already
   // rebuilt by the onThemeChange listeners, the new key re-renders the tree.
-  const [theme, setTheme] = useState(themeMode());
+  const [theme, setTheme] = useState(themeVisualKey());
   // 字体大小 / 界面密度 (src/ui-scale.ts): part of the same keyed remount. The module-level styles were
   // already rebuilt by ui-scale's restyleAll() when this key changes.
   const scaleKey = useSyncExternalStore(onUiScaleChange, uiScaleKey, uiScaleKey);
@@ -501,7 +504,7 @@ function AppRoot() {
       installHarmonyBackHandlerShim(BackHandler);
     }
     return onThemeChange((m) => {
-      setTheme(m);
+      setTheme(themeVisualKey());
       void applyWindowBackground(m);
       if (Platform.OS === 'web') syncHarmonyTheme(m);
     });
@@ -513,6 +516,9 @@ function AppRoot() {
   // 否则在主窗选「跟随系统」,分离聊天窗不跟。
   useEffect(() => onDesktopThemeStorageChange(mode => {
     setThemePreference(parseStoredThemePreference(mode));
+  }), []);
+  useEffect(() => onDesktopThemeStyleStorageChange(style => {
+    setThemeStyle(parseStoredThemeStyle(style));
   }), []);
   useEffect(() => onDesktopUiScaleStorageChange(raw => setUiScalePrefs(parseStoredUiScale(raw))), []);
   // Mobile has no sync store: load the saved scale once (desktop already did it above, before the first frame).
@@ -827,15 +833,16 @@ function AppRoot() {
   // path now reports the error visibly.
   useEffect(() => {
     // 分离聊天窗 / 工作区窗都按窗口借用账号(以前聊天窗用 switchHubProfile,会把主窗口的「当前账号」一起切走)。
-    Promise.all([borrowedProfile ? loadHubProfile(borrowedProfile).catch(() => loadConfig()) : loadConfig(), loadThemeMode()]).then(async ([stored, mode]) => {
+    Promise.all([borrowedProfile ? loadHubProfile(borrowedProfile).catch(() => loadConfig()) : loadConfig(), loadThemeMode(), loadThemeStyle()]).then(async ([stored, mode, style]) => {
       let saved = stored;
       if (tauriDesktop && stored?.profileId === LOCAL_HUB_PROFILE_ID) {
         const local = await startLocalHub();
         if (!local.session) throw new Error(local.error || '本地工作区启动后没有返回会话');
         saved = local.session;
       }
-      // 移动端偏好在这里才读到(SecureStore 是异步的);null = 新装 → 跟随系统。
+      // 移动端偏好在这里才读到(SecureStore 是异步的);null = 新装 → 跟随系统 / 默认极简中性。
       setThemePreference(parseStoredThemePreference(mode));
+      setThemeStyle(parseStoredThemeStyle(style));
       // R2 avatar: seed the per-device local echo layer + wire its writer, so
       // session-only aliases keep their user-set avatar across restarts.
       await hydrateProfileLocalState(saved);
@@ -1016,7 +1023,7 @@ function AppRoot() {
     const windowChrome = popoutChatChrome(Platform.OS);
     return (
       <SafeAreaView key={workspaceKey} edges={rootSafeEdges} style={[styles.root, rootInset, mobileGlowActive() && { backgroundColor: 'transparent' }]} testID="dedicated-chat-window">
-        <StatusBar barStyle={theme === 'light' ? 'dark-content' : 'light-content'} backgroundColor={colors.bg} />
+        <StatusBar barStyle={themeMode() === 'light' ? 'dark-content' : 'light-content'} backgroundColor={colors.bg} />
         {screen.name === 'chat' ? (
           <ChatScreen
             cfg={cfg}
@@ -1056,7 +1063,7 @@ function AppRoot() {
       // colors.listBg 的根容器也挖透明,渐变才能从最外层透上来;分组卡片(colors.card /
       // colors.groupedRow)不受影响,看着还是清楚的卡片。
       <SafeAreaView key={workspaceKey} edges={rootSafeEdges} style={[styles.root, rootInset, { backgroundColor: 'transparent' }]} testID="dedicated-settings-window">
-        <StatusBar barStyle={theme === 'light' ? 'dark-content' : 'light-content'} backgroundColor={colors.bg} />
+        <StatusBar barStyle={themeMode() === 'light' ? 'dark-content' : 'light-content'} backgroundColor={colors.bg} />
         <GlassContent style={{ flex: 1 }}>
           <SettingsScreen
             key={settingsViewKey}
@@ -1079,7 +1086,7 @@ function AppRoot() {
     return (
       // 桌面主窗口这层让出底色：最外层的整窗渐变（window-glow-root.tsx）才能从窗口最顶上（含 macOS 红黄绿灯那条）透出来。
       <SafeAreaView key={workspaceKey} edges={rootSafeEdges} style={[styles.root, rootInset, { backgroundColor: 'transparent' }]}>
-        <StatusBar barStyle={theme === 'light' ? 'dark-content' : 'light-content'} backgroundColor={colors.bg} />
+        <StatusBar barStyle={themeMode() === 'light' ? 'dark-content' : 'light-content'} backgroundColor={colors.bg} />
         <DesktopWorkspace cfg={cfg} screen={screen} setScreen={setScreen} onSelectAgentsTab={() => onNavPress('agents')} onLogout={removeActiveProfile} onLocalDataDeleted={finishLocalDataDeletion} onAddAccount={() => { setReauthProfile(null); setScreen({ name: 'login' }); }} onSwitchProfile={activateProfile} onReauthProfile={requestProfileReauth} onProfileEdited={reloadEditedProfile} />
         <DesktopMessageListener cfg={cfg} onOpenTask={id => openTaskNotice(id, cfg, setScreen)} />
         {trayWindow ? <DesktopNotifier onOpenChat={(alias, messageId) => setScreen({ name: 'chat', alias, ...(messageId ? { focusTaskId: messageId, focusSilent: true } : {}) })} onOpenTask={(id, net) => openTaskRef(id, net, cfg, setScreen)} profileKey={notifyProfileKey(cfg)} /> : null}
@@ -1091,7 +1098,7 @@ function AppRoot() {
   return (
     <SafeAreaView key={workspaceKey} edges={rootSafeEdges} style={[styles.root, rootInset, mobileGlowActive() && { backgroundColor: 'transparent' }]}>
       <StatusBar
-        barStyle={theme === 'light' ? 'dark-content' : 'light-content'}
+        barStyle={themeMode() === 'light' ? 'dark-content' : 'light-content'}
         backgroundColor={colors.bg}
       />
       {screen.name !== 'login' && cfg ? <DesktopMessageListener cfg={cfg} onOpenTask={id => openTaskNotice(id, cfg, setScreen)} /> : null}

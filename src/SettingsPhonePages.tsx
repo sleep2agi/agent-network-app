@@ -18,6 +18,7 @@ import { localizedThemeSummary, localizedScaleSummary } from './i18n-settings-pr
 //    不许从 react-native 拿 Switch —— 一律经 settings-kit。
 import type { ReactNode } from 'react';
 import LanguageSettings from './LanguageSettings';
+import ThemeStylePicker from './ThemeStylePicker';
 import UserAvatarEditor from './UserAvatarEditor';
 import './i18n-changelog';
 import './i18n-fatal';
@@ -389,6 +390,13 @@ function AppearancePage({ ctx }: { ctx: PhonePagesCtx }) {
               }}
             />
           ))}
+        </SettingsGroup>
+      ) : null}
+      {ctx.show('appearance', 'theme') ? (
+        <SettingsGroup>
+          <SettingsCardContent>
+            <ThemeStylePicker compact />
+          </SettingsCardContent>
         </SettingsGroup>
       ) : null}
       {ctx.show('appearance', 'language') ? <LanguageSettings /> : null}
