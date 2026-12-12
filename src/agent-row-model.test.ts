@@ -207,5 +207,50 @@ ck('#5429 agentRowModel strips duplicate [alias] prefix even from pre-built Late
   rowWithSelfPrefix.preview === '收到任务',
   JSON.stringify(rowWithSelfPrefix.preview));
 
+ck('#5429 stripDuplicateAliasPrefix strips [alias] without space and preserves whitespace-only prefix',
+  stripDuplicateAliasPrefix('[通信欧]已审合并入 main', '通信欧') === '已审合并入 main'
+  && stripDuplicateAliasPrefix('[通信欧]   ', '通信欧') === '[通信欧]   ');
+
+ck('#5429 previewText strips self-prefix before Markdown fences/headings so raw markers never leak',
+  previewText('【通信欧】```text\n第一行日志\n```', 80, '通信欧') === '第一行日志'
+  && previewText('[通信欧]```text\n第一行日志\n```', 80, '通信欧') === '第一行日志'
+  && previewText('[通信欧] ### 巡检完成\n- 项 1', 80, '通信欧') === '巡检完成 • 项 1'
+  && previewText('**[通信欧]** ### 巡检完成', 80, '通信欧') === '巡检完成',
+  JSON.stringify([
+    previewText('【通信欧】```text\n第一行日志\n```', 80, '通信欧'),
+    previewText('[通信欧]```text\n第一行日志\n```', 80, '通信欧'),
+    previewText('[通信欧] ### 巡检完成\n- 项 1', 80, '通信欧'),
+    previewText('**[通信欧]** ### 巡检完成', 80, '通信欧'),
+  ]));
+
+const longBoldPreview = previewText(`**这是一段很长的加粗正文${'字'.repeat(600)}**`, 80, '通信欧');
+const longCodePreview = previewText(`请执行 \`git rebase origin/main ${'a'.repeat(600)}\``, 80, '通信欧');
+ck('#5429 previewText strips GFM strikethrough, inline fences, multiline bold & truncated markers',
+  previewText('~~旧方案~~ **新方案**', 80, '通信欧') === '旧方案 新方案'
+  && previewText('日志如下：```text\nCI 21/21\n```', 80, '通信欧') === '日志如下： CI 21/21'
+  && previewText('**第一行\n第二行**', 80, '通信欧') === '第一行 第二行'
+  && longBoldPreview.startsWith('这是一段很长的加粗正文') && !longBoldPreview.includes('**')
+  && longCodePreview.startsWith('请执行 git rebase origin/main') && !longCodePreview.includes('`'),
+  JSON.stringify({ longBoldPreview, longCodePreview }));
+
+ck('#5429 previewText preserves normal math, power operator, snake_case and other-agent tags',
+  previewText('2 * 3 * 4 = 24', 80, '通信欧') === '2 * 3 * 4 = 24'
+  && previewText('2 ** 3 = 8', 80, '通信欧') === '2 ** 3 = 8'
+  && previewText('foo_bar_baz 正常保留', 80, '通信欧') === 'foo_bar_baz 正常保留'
+  && previewText('[通信鸽] **已完成** 任务', 80, '通信欧') === '[通信鸽] 已完成 任务');
+
+const chatFenceLatest = latestChatMessage([
+  { created_at: '2026-11-22 16:00:00', result: '【通信欧】```text\n构建通过\n```', completed_at: '2026-11-22 16:00:05' },
+]);
+const resolvedFence = latestForAgentRow(
+  {},
+  chatFenceLatest ? { [chatLatestKey('通信欧', 'net_A')]: chatFenceLatest } : undefined,
+  '通信欧',
+  'net_A',
+);
+ck('#5429 latestChatMessage → latestForAgentRow strips self-prefix + fence without raw backticks',
+  resolvedFence?.text === '构建通过',
+  JSON.stringify(resolvedFence));
+
 console.log(`${p}/${t} passed`);
 process.exit(p === t ? 0 : 1);

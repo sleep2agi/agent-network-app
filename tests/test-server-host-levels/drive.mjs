@@ -51,7 +51,7 @@ const ck = (name, ok, extra = '') => {
 };
 
 // 页内夹具:全量 /api/status 带 host 对象 + 平铺字段(与 Hub 同形);light 只给 8 个字段(没有 host)。
-const fixtureScript = ({ manyHosts }) => {
+const fixtureScript = ({ manyHosts, hotLoad }) => {
   const now = Date.now();
   const iso = (minAgo) => new Date(now - minAgo * 60000).toISOString().replace('T', ' ').slice(0, 19);
   const host = (hostname, o = {}) => ({ hostname, ip: '192.0.2.1', cpu_load_1min: 3, cpu_cores: 16, mem_total_gb: 62.6, mem_used_gb: 20, mem_avail_gb: 42.6, disk_total_gb: 500, disk_used_gb: 120, disk_avail_gb: 380, ...o });
@@ -73,6 +73,7 @@ const fixtureScript = ({ manyHosts }) => {
   for (let i = 1; i <= 2; i++) add(`示例-G${i}`, 'offline', 9 * 24 * 60, host('host-gone'));
   rows.push({ alias: '示例-X', status: 'idle', agent: 'codex', node_id: 'n_x', updated_at: iso(1), hostname: null, host: { hostname: null } });
   if (manyHosts) for (let i = 1; i <= 6; i++) add(`示例-M${i}`, 'idle', 1, host(`host-m${i}`));
+  if (hotLoad) add('示例-Hot', 'working', 1, host('host-hot', { cpu_load_1min: 33.16, cpu_cores: 16, mem_used_gb: 50.2, mem_avail_gb: 12.4 }));
   const daemons = [{ daemon_node_id: 'd_sweep_alpha', alias: 'daemon-alpha', hostname: 'host-a', online: true, last_seen_at: iso(0), runtimes_supported: ['claude-code'] }];
   const daemonNodes = [
     { node_id: 'd_sweep_alpha', alias: 'daemon-alpha', role: 'host_supervisor', hostname: 'host-a', lifecycle_state: 'running', lifecycle_controllable: true },
@@ -81,6 +82,7 @@ const fixtureScript = ({ manyHosts }) => {
     })),
   ];
   window.__routeOverride = (u) => {
+    if (u.pathname === '/health') return { ok: true, status: 'ok', version: '0.9.4' };
     if (u.pathname === '/api/host-supervisors') return { ok: true, count: daemons.length, daemons };
     if (u.pathname === '/api/nodes') return { ok: true, nodes: daemonNodes, count: daemonNodes.length };
     if (u.pathname !== '/api/status') return undefined;
@@ -106,7 +108,7 @@ const COLORS = Object.fromEntries(Object.entries(TOKENS).map(([k, T]) => [k, {
   failed: mixRgb(T.failed, T.card, SOFTEN), blocked: mixRgb(T.blocked, T.card, SOFTEN), muted: rgb(T.muted), rowHover: rgb(T.rowHover),
 }]));
 
-async function open({ layout, theme, manyHosts = false }) {
+async function open({ layout, theme, manyHosts = false, hotLoad = false }) {
   const phone = layout === 'phone';
   const ctx = await browser.newContext({
     viewport: phone ? { width: 390, height: 844 } : { width: 1200, height: 850 },
@@ -119,7 +121,7 @@ async function open({ layout, theme, manyHosts = false }) {
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   await page.addInitScript(initScript, { theme });
-  await page.addInitScript(fixtureScript, { manyHosts });
+  await page.addInitScript(fixtureScript, { manyHosts, hotLoad });
   await page.goto(`${web.url}?safeAreaSim=0,0,0,0`);
   await page.waitForFunction(() => !!window.__anetLayoutSweep, null, { timeout: 20000 });
   await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'server' }));
@@ -148,6 +150,11 @@ for (const layout of ['desktop', 'phone']) {
     if (BASELINE) { console.log(`baseline ${tag}: 机器分区 ${hasPanel ? '有' : '没有'}`); await ctx.close(); continue; }
 
     ck(`${tag}: 「机器」分区出现`, hasPanel);
+    // #5429: Hub 连接卡片版本与延迟不再恒显示「—」
+    const hubVer = await page.locator('[data-testid="server-version"]').textContent({ timeout: 3000 }).catch(() => null);
+    const hubLat = await page.locator('[data-testid="server-latency"]').textContent({ timeout: 3000 }).catch(() => null);
+    ck(`${tag}: #5429 Hub 版本显示 v0.9.4`, hubVer === 'v0.9.4', String(hubVer));
+    ck(`${tag}: #5429 Hub 延迟显示真实 RTT (非 —)`, !!hubLat && /^\d+\s*ms$|^\d+\.\d+\s*s$/.test(hubLat.trim()), String(hubLat));
     if (layout === 'desktop' && theme === 'light') {
       const hubInt = await page.locator('[data-testid="server-integrations-label"]').textContent({ timeout: 3000 }).catch(() => null);
       ck(`${tag}: Hub 侧栏集成分组「Hub 域集成」`, hubInt === 'Hub 域集成', String(hubInt));
@@ -364,6 +371,48 @@ if (!BASELINE) {
   await page.waitForTimeout(200);
   ck('more: 点开后 11 行', (await page.locator('[data-testid^="server-host-name-"]').count()) === 11);
   await ctx.close();
+
+  // #5429: 高负载「load 33.16 / 16 核」在桌面 1200px 与手机 390px 均完整展示末尾「核」字且无裁切
+  for (const layout of ['desktop', 'phone']) {
+    const { ctx: hCtx, page: hPage } = await open({ layout, theme: 'light', hotLoad: true });
+    await hPage.locator('[data-testid="server-host-detail-cpu-host-hot"]').waitFor({ timeout: 15000 }).catch(() => {});
+    await hPage.locator('[data-testid="server-hostrow-host-hot"]').scrollIntoViewIfNeeded().catch(() => {});
+    await hPage.waitForTimeout(250);
+    const detailCheck = await hPage.evaluate(() => {
+      const el = document.querySelector('[data-testid="server-host-detail-cpu-host-hot"]');
+      if (!el) return { found: false };
+      const text = (el.textContent || '').trim();
+      const rect = el.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const glyph = range.getBoundingClientRect();
+      return {
+        found: true,
+        text,
+        scrollW: el.scrollWidth,
+        clientW: el.clientWidth,
+        scrollH: el.scrollHeight,
+        clientH: el.clientHeight,
+        glyphRight: Math.round(glyph.right * 10) / 10,
+        elRight: Math.round(rect.right * 10) / 10,
+        glyphBottom: Math.round(glyph.bottom * 10) / 10,
+        elBottom: Math.round(rect.bottom * 10) / 10,
+        docScrollW: document.documentElement.scrollWidth,
+        vw: window.innerWidth,
+      };
+    });
+    const okLoad = !!detailCheck.found
+      && detailCheck.text.includes('load 33.16 / 16 核')
+      && detailCheck.text.endsWith('核')
+      && detailCheck.scrollW <= detailCheck.clientW + 1
+      && detailCheck.scrollH <= detailCheck.clientH + 1
+      && detailCheck.glyphRight <= detailCheck.elRight + 1
+      && detailCheck.glyphBottom <= detailCheck.elBottom + 1
+      && detailCheck.docScrollW <= detailCheck.vw;
+    ck(`#5429 ${layout}: load 33.16 / 16 核完整展示「核」且无裁切`, okLoad, JSON.stringify(detailCheck));
+    if (OUT) await hPage.screenshot({ path: `${OUT}/5429-load-${layout}.png` });
+    await hCtx.close();
+  }
 }
 
 await browser.close();

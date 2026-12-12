@@ -158,6 +158,8 @@ async function gateChecks() {
   ck('事件:预览换成新消息,同一发信人沿用 Hub 给的显示名', groupSubtitle(next.find(r => r.group_id === 'g_t')!, opts) === 'Alice: 新的一条');
   const ev2 = parseGroupEvent({ type: 'group_message', group_id: 'g_t', message_id: 'gm_10', seq: 10, from: 'carol', from_user_id: 'u_c', created_at: '2026-10-03 10:01:00', unread: 2, message: '', meta: { attachments: [{ file_id: 'f1' }, { file_id: 'f2' }] } })!;
   ck('事件:别人发的只有附件 →「carol: [附件] 2」', groupSubtitle(applyGroupEvent(next, ev2)!.find(r => r.group_id === 'g_t')!, opts) === 'carol: [附件] 2');
+  const mdPrev = previewOf({ text: '**重要** 请看 `PR #5429` ~~旧版~~\n```text\nOK\n```', attachment_count: 0, sender_user_id: 'u_a', sender_name: 'Alice' });
+  ck('#5429 群预览剥离原始 Markdown 符号', mdPrev?.text === '重要 请看 PR #5429 旧版 OK');
 
   // 成员名:成员行自带 → 用它;没有 → /humans;再没有 → user_id
   const people = [{ user_id: 'u_a', username: 'alice_humans', display_name: '从人员表' }, { user_id: 'u_b', username: 'bob' }];

@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import * as Clipboard from 'expo-clipboard';
 import { fetchHostSupervisors, fetchNodeStatus, fetchServerVersion, fetchStatus, HubConfig, Session, type HostSupervisorDaemon } from './api';
 import { hostLevels, HOSTS_COLLAPSED, type HostLevel, type LevelTone, type Meter } from './host-levels';
-import { probeHealth } from './server-ping';
+import { probeHealth, resolveHubMetrics } from './server-ping';
 import { displayHubAddress, maskHubAddress } from './mask-hub-address';
 import { PANE_BACK_TEST_ID } from './pane-header';
 import {
@@ -103,6 +103,14 @@ export default function ServerScreen({
   // #649:地址默认打码。只放在本屏的 state 里:离开这一屏(组件卸载)就回到打码;切服务器也收回。
   const [revealHost, setRevealHost] = useState(false);
   useEffect(() => { setRevealHost(false); }, [cfg.serverUrl]);
+  const versionRef = useRef<string | undefined>(undefined);
+  const loadSeqRef = useRef(0);
+  useEffect(() => {
+    loadSeqRef.current += 1;
+    versionRef.current = undefined;
+    setVersion(undefined);
+    setLatency(null);
+  }, [cfg.serverUrl]);
   const [profiles, setProfiles] = useState<HubProfile[]>([]);
   const [, setTick] = useState(0);
   // #618:全量 /api/status(带 host 遥测)。null = 还没读到 / 这个连接读不了(没有 network_id)。
@@ -114,15 +122,34 @@ export default function ServerScreen({
   const [daemons, setDaemons] = useState<HostSupervisorDaemon[]>([]);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
+    const statusStarted = Date.now();
+    // #5429: 与 /api/status 并行探测 /health，确保「已连接 刚刚」首帧即带上真实版本与 RTT，不闪「—」。
+    const probePromise = probeHealth(cfg);
     let ok = false;
+    let statusRttMs: number | null = null;
     try {
       const data = await fetchStatus(cfg);
+      statusRttMs = Math.max(0, Date.now() - statusStarted);
+      if (seq !== loadSeqRef.current) return;
       setSessions(data.sessions ?? []);
       setFailure(null);
       ok = true;
     } catch (e) {
+      if (seq !== loadSeqRef.current) return;
       setFailure(describeFailure(e));
     }
+    const probe = ok ? await probePromise : { ms: null, version: undefined };
+    if (seq !== loadSeqRef.current) return;
+    const metrics = resolveHubMetrics({
+      ok,
+      probe,
+      statusRttMs,
+      prevVersion: versionRef.current,
+    });
+    versionRef.current = metrics.version;
+    setVersion(metrics.version);
+    setLatency(metrics.latency);
     const next = nextConnectedSince(connectedSinceByServer.get(cfg.serverUrl) ?? null, ok, Date.now());
     connectedSinceByServer.set(cfg.serverUrl, next);
     setSince(next);
@@ -130,10 +157,13 @@ export default function ServerScreen({
     setLoaded(true);
     setRefreshing(false);
     setRetrying(false);
-    // 版本先从 /health 拿(现在的 Hub 都有);拿不到再试旧的 /api/version(很老的 Hub)。
-    const probe = ok ? await probeHealth(cfg) : { ms: null, version: undefined };
-    setVersion(probe.version ?? await fetchServerVersion(cfg));
-    setLatency(probe.ms);
+    if (metrics.needLegacyVersion) {
+      const legacy = await fetchServerVersion(cfg);
+      if (seq === loadSeqRef.current && legacy) {
+        versionRef.current = legacy;
+        setVersion(legacy);
+      }
+    }
   }, [cfg]);
 
   usePoll(load, 10000, [load]);
@@ -360,7 +390,7 @@ export default function ServerScreen({
           revealed={revealHost}
           onToggleReveal={() => setRevealHost(v => !v)}
         />
-        <InfoRow icon="pricetag-outline" label="版本" value={version ? `v${version}` : '—'} />
+        <InfoRow icon="pricetag-outline" label="版本" value={version ? `v${version}` : '—'} testID="server-version" />
         <InfoRow
           icon="git-network-outline"
           label="网络"
@@ -635,7 +665,7 @@ function HostRow({ host: h, wide, first, onPress }: { host: HostLevel; wide: boo
               </View>
               <MeterBar meter={h[m.key]} stale={h.stale} testID={`server-host-bar-${m.key}-${h.hostname}`} />
               {/* #5429:宽屏一行三列,「load 33.16 / 16 核」放不下时以前截成「16...」丢了单位;允许折到第二行。 */}
-              <Text style={styles.meterDetail} numberOfLines={2}>{h[m.key].detail}</Text>
+              <Text style={styles.meterDetail} numberOfLines={2} testID={`server-host-detail-${m.key}-${h.hostname}`}>{h[m.key].detail}</Text>
             </View>
           ))}
         </View>
@@ -646,7 +676,7 @@ function HostRow({ host: h, wide, first, onPress }: { host: HostLevel; wide: boo
               <Text style={styles.meterLabelPhone}>{m.label}</Text>
               <MeterBar meter={h[m.key]} stale={h.stale} grow testID={`server-host-bar-${m.key}-${h.hostname}`} />
               {/* #5429: 手机单列窄屏同样允许折两行，避免「load 33.16 / 16 核」截断丢掉「核」字。 */}
-              <Text style={styles.meterValuePhone} numberOfLines={2}>
+              <Text style={styles.meterValuePhone} numberOfLines={2} testID={`server-host-detail-${m.key}-${h.hostname}`}>
                 <Text style={[styles.meterPct, { color: pctColor(h[m.key]) }]}>{h[m.key].value}</Text>
                 {h[m.key].detail !== '—' ? <Text style={styles.meterDetailInline}>{`  ${h[m.key].detail}`}</Text> : null}
               </Text>
@@ -814,7 +844,7 @@ const makeStyles = () =>
     hostMetersPhone: { gap: 6 },
     meterLinePhone: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 20 },
     meterLabelPhone: { color: colors.textSecondary, fontSize: type.small, width: 32 },
-    meterValuePhone: { width: 148, textAlign: 'right', fontVariant: ['tabular-nums'] },
+    meterValuePhone: { width: 156, textAlign: 'right', fontVariant: ['tabular-nums'] },
     meterDetailInline: { color: colors.textMuted, fontSize: type.caption, fontWeight: weight.regular },
     linkText: { color: colors.accent, fontSize: type.small, fontWeight: weight.medium },
 
