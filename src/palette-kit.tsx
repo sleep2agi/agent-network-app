@@ -30,6 +30,11 @@ export const makePaletteStyles = () => ({
   scrim: { position: 'absolute' as const, top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.35)' },
   centerWrap: { flex: 1, width: '100%' as const, alignItems: 'center' as const, justifyContent: 'center' as const, padding: spacing.lg },
   topWrap: { flex: 1, width: '100%' as const, alignItems: 'center' as const, justifyContent: 'flex-start' as const, paddingHorizontal: spacing.md, paddingTop: 8 },
+  // 手机端底部 Sheet（#6151）：贴安全区底部、顶角圆角 20、内边距 16、最高 85%。
+  // 桌面端仍走 centerWrap（居中命令面板），复用方（模型选择器/会话 fork）零变化。
+  sheetWrap: { flex: 1, width: '100%' as const, alignItems: 'stretch' as const, justifyContent: 'flex-end' as const },
+  sheet: { maxWidth: '100%' as const, borderBottomLeftRadius: radius.none, borderBottomRightRadius: radius.none, borderTopLeftRadius: radius.surface, borderTopRightRadius: radius.surface, padding: 16 },
+  sheetHandle: { alignSelf: 'center' as const, width: 36, height: 4, borderRadius: radius.pill, backgroundColor: colors.border, marginBottom: 8 },
   card: {
     width: '100%' as const,
     maxWidth: PALETTE_MAX_WIDTH,
@@ -168,8 +173,13 @@ export function PaletteOverlay({ children, onClose, onKey, testID }: {
   return (
     <View style={styles.overlay} testID={`${testID}-backdrop`}>
       <Pressable style={styles.scrim} onPress={onClose} accessibilityRole="button" accessibilityLabel="close" testID={`${testID}-scrim`} />
-      <View style={phone ? styles.topWrap : styles.centerWrap}>
-        <View style={[styles.card, { maxHeight: Math.round((height || 800) * 0.9) }]} testID={testID} accessibilityViewIsModal>
+      <View style={phone ? styles.sheetWrap : styles.centerWrap}>
+        <View
+          style={[styles.card, phone ? styles.sheet : null, { maxHeight: Math.round((height || 800) * (phone ? 0.85 : 0.8)) }]}
+          testID={testID}
+          accessibilityViewIsModal
+        >
+          {phone ? <View style={styles.sheetHandle} testID={`${testID}-handle`} /> : null}
           {children}
         </View>
       </View>
@@ -218,7 +228,6 @@ export function PaletteSearch({ value, onChangeText, placeholder, accessibilityL
         autoCorrect={false}
         autoFocus={autoFocus}
       />
-      <Ionicons name="options-outline" size={16} color={colors.textMuted} />
     </View>
   );
 }
