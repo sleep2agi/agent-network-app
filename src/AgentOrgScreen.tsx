@@ -691,7 +691,13 @@ function PhoneDepartmentList(p: { data: AgentOrgData; placed: PlacedAgent[]; onF
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={t('profileCard.open', { name: a.alias })}
+        hitSlop={6}
         onPress={e => { e.stopPropagation?.(); requestProfileCard(a.alias, a.nodeId); }}
+        style={({ focused, pressed }: PressableStateCallbackType & { focused?: boolean }) => [
+          styles.phoneAgentAvatarHit,
+          focused && styles.agentAvatarFocused,
+          pressed && { opacity: 0.72 },
+        ]}
       >
         <View style={styles.phoneAgentAvatar}><AliasAvatar alias={a.alias} size={32} fixedSize /></View>
       </Pressable>
@@ -1046,13 +1052,20 @@ function AgentLine(p: { agent: PlacedAgent; fill?: boolean; onMove?: () => void;
       {({ hovered }: PressableStateCallbackType & { hovered?: boolean }) => <>
         <View style={stale !== null ? { opacity: 0.45 } : undefined}>
           <Pressable
+            testID={`agent-org-avatar-${agent.nodeId}`}
             accessibilityRole="button"
             accessibilityLabel={t('profileCard.open', { name: agent.alias })}
+            hitSlop={7}
             onPress={e => { e.stopPropagation?.(); requestProfileCard(agent.alias, agent.nodeId); }}
+            style={({ focused, pressed }: PressableStateCallbackType & { focused?: boolean }) => [
+              styles.agentAvatarFillHit,
+              focused && styles.agentAvatarFocused,
+              pressed && { opacity: 0.72 },
+            ]}
           >
             <AliasAvatar alias={agent.alias} size={30} />
           </Pressable>
-          {live !== null ? <View accessibilityLabel={t(live ? 'agentOrg.lifecycleActive' : 'agentOrg.lifecycleIdle')} style={[styles.liveDot, { backgroundColor: live ? colors.running : colors.rest }]} /> : null}
+          {live !== null ? <View pointerEvents="none" accessibilityLabel={t(live ? 'agentOrg.lifecycleActive' : 'agentOrg.lifecycleIdle')} style={[styles.liveDot, { backgroundColor: live ? colors.running : colors.rest }]} /> : null}
         </View>
         <Text testID={`agent-org-agent-${agent.nodeId}-label`} numberOfLines={1} style={{ flex: 1, minWidth: 0, color: stale !== null ? colors.textMuted : colors.text, fontSize: typeScale.body, fontWeight: '500' }}>{agent.alias}{stale !== null ? <Text style={{ color: colors.textMuted, fontSize: typeScale.small, fontWeight: '400' }}>{`  ${t('agentOrg.staleDays', { days: stale })}`}</Text> : null}</Text>
         <Text numberOfLines={1} style={[styles.ownerCol, !agent.ownerName && { fontStyle: 'italic' }]}>{agent.ownerName ?? t('agentOrg.noOwner')}</Text>
@@ -1078,7 +1091,21 @@ function AgentLine(p: { agent: PlacedAgent; fill?: boolean; onMove?: () => void;
   }
   const hasQuickActions = !!(p.onChat || p.onOpen);
   const body = <>
-    <View style={stale !== null ? { opacity: 0.45 } : undefined}><AliasAvatar alias={agent.alias} size={36} /></View>
+    <Pressable
+      testID={`agent-org-avatar-${agent.nodeId}`}
+      accessibilityRole="button"
+      accessibilityLabel={t('profileCard.open', { name: agent.alias })}
+      hitSlop={4}
+      onPress={e => { e.stopPropagation?.(); requestProfileCard(agent.alias, agent.nodeId); }}
+      style={({ focused, pressed }: PressableStateCallbackType & { focused?: boolean }) => [
+        styles.agentAvatarHit,
+        stale !== null && { opacity: 0.45 },
+        focused && styles.agentAvatarFocused,
+        pressed && { opacity: 0.72 },
+      ]}
+    >
+      <AliasAvatar alias={agent.alias} size={36} />
+    </Pressable>
     <View style={{ flex: 1, minWidth: 0, gap: spacing.xs }}>
       <Text testID={`agent-org-agent-${agent.nodeId}-label`} numberOfLines={1} style={{ color: colors.text, fontSize: typeScale.body, fontWeight: '500' }}>{agent.alias}</Text>
       <Text numberOfLines={1} style={styles.note}>{subtitle}</Text>
@@ -1346,6 +1373,10 @@ const makeStyles = () => StyleSheet.create({
   phoneSearch: { marginHorizontal: spacing.md, marginTop: spacing.sm, minHeight: 40, paddingHorizontal: spacing.md, borderRadius: radius.control, backgroundColor: colors.card, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   phoneSearchInput: { flex: 1, minWidth: 0, color: colors.text, fontSize: typeScale.body, paddingVertical: spacing.sm, ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : {}) },
   phoneAgentAvatar: { width: PHONE_STACK_WIDTH, alignItems: 'flex-start' },
+  phoneAgentAvatarHit: { borderRadius: radius.item, borderWidth: 2, borderColor: 'transparent', margin: -2 },
+  agentAvatarHit: { width: 44, height: 44, marginVertical: -4, marginLeft: -4, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent' },
+  agentAvatarFillHit: { borderRadius: radius.pill, borderWidth: 2, borderColor: 'transparent', margin: -2 },
+  agentAvatarFocused: { borderColor: colors.accent },
   phoneAttentionIcon: { width: PHONE_STACK_WIDTH, alignItems: 'flex-start', paddingLeft: 4 },
   phoneHint: { color: colors.textMuted, fontSize: typeScale.small, textAlign: 'center', marginTop: spacing.lg, paddingHorizontal: spacing.lg },
   columns: { flexDirection: 'row', minHeight: 440 },
