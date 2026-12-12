@@ -116,7 +116,9 @@ function round2(n: number): number {
 
 /**
  * Compute context ring state from `opencode_usage`.
- * Honest fallback invariant: missing tokens or limit <= 0 NEVER fakes 0%.
+ * Honest fallback invariant (#6054 / #6149):
+ *   - Missing tokens, negative tokens, NaN/Infinity, or limit <= 0 NEVER fakes 0%.
+ *   - Genuine `context_tokens === 0` with `context_limit > 0` IS a credible 0% reading (`hasData: true, pct: 0, pctText: '0%'`).
  * Thresholds per #6054: <=75% healthy mint, >75% amber warning, >90% coral critical.
  */
 export function computeContextRingState(
@@ -124,8 +126,11 @@ export function computeContextRingState(
 ): ContextRingState {
   if (
     !opencodeUsage
-    || opencodeUsage.context_tokens === null
-    || opencodeUsage.context_limit === null
+    || typeof opencodeUsage.context_tokens !== 'number'
+    || !Number.isFinite(opencodeUsage.context_tokens)
+    || opencodeUsage.context_tokens < 0
+    || typeof opencodeUsage.context_limit !== 'number'
+    || !Number.isFinite(opencodeUsage.context_limit)
     || opencodeUsage.context_limit <= 0
   ) {
     return {
@@ -178,10 +183,35 @@ export function isUsageCapableRuntime(runtime: string | null | undefined): boole
   return lower.includes('opencode') || lower.includes('claude') || lower.includes('codex');
 }
 
+export type ContextReadingStatus =
+  | { kind: 'ready'; ring: Extract<ContextRingState, { hasData: true }> }
+  | { kind: 'empty' }
+  | { kind: 'unsupported' };
+
 /**
- * Show header context ring button when the node has context data, token usage,
- * or runs a usage-capable runtime (OpenCode / Claude / Codex).
- * Suppresses on pure Antigravity nodes that have active `agy_quota` and no `opencode_usage`.
+ * #6149 — Classify turn-context availability for ChatInfoPanel & ChatContextPopover:
+ *   - `'ready'`: credible `context_tokens / context_limit` ratio (including real 0%)
+ *   - `'empty'`: capable or unknown runtime without a valid reading yet ("暂无上下文读数")
+ *   - `'unsupported'`: runtime known not to report turn-context ratio (e.g. Antigravity / Grok) ("不支持")
+ * 7-day token usage and AGY quota NEVER impersonate turn-context ratio.
+ */
+export function resolveContextReadingStatus(params: {
+  opencodeUsage?: OpencodeUsageSnapshot | null;
+  agyQuota?: AgyQuotaSnapshot | null;
+  runtime?: string | null;
+}): ContextReadingStatus {
+  const ring = computeContextRingState(params.opencodeUsage);
+  if (ring.hasData) return { kind: 'ready', ring };
+  const rt = typeof params.runtime === 'string' ? params.runtime.trim() : '';
+  if (rt && !isUsageCapableRuntime(rt)) return { kind: 'unsupported' };
+  if (!rt && hasActiveAgyQuota(params.agyQuota)) return { kind: 'unsupported' };
+  return { kind: 'empty' };
+}
+
+/**
+ * #6149 — Show header context ring button ONLY when a credible context ratio exists
+ * (including genuine 0%). Missing data, invalid denominator, unsupported runtime,
+ * 7-day token totals, and AGY quota NEVER render an empty/dashed placeholder ring.
  */
 export function shouldShowContextRing(params: {
   opencodeUsage?: OpencodeUsageSnapshot | null;
@@ -189,11 +219,7 @@ export function shouldShowContextRing(params: {
   agyQuota?: AgyQuotaSnapshot | null;
   runtime?: string | null;
 }): boolean {
-  const ctx = computeContextRingState(params.opencodeUsage);
-  if (ctx.hasData) return true;
-  if (hasActiveAgyQuota(params.agyQuota)) return false;
-  if (params.tokenUsage && (params.tokenUsage.h24 || params.tokenUsage.d7)) return true;
-  return isUsageCapableRuntime(params.runtime);
+  return computeContextRingState(params.opencodeUsage).hasData;
 }
 
 /**

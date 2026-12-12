@@ -1,6 +1,7 @@
-// #6054 — Chat header context ring button & lightweight Apple/WeChat popover:
-//   - ChatContextRingButton: minimalist 24-28px SVG ring placed left of `⋯` in ChatScreen header
-//   - ChatContextPopover: top turn-context ring (with honest dashed fallback "—"),
+// #6054 / #6149 — Chat header context ring button & lightweight Apple/WeChat popover:
+//   - ChatContextRingButton: static solid ring + percentage text ONLY when a credible context ratio exists
+//     (never renders an empty dashed placeholder circle or lets 7d/AGY telemetry impersonate context)
+//   - ChatContextPopover: top turn-context reading (solid ring when valid, clean text when missing/unsupported),
 //     on-demand 24h smooth curve & 30d GitHub heatmap, and clean brick-free bottom stats strip
 import { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -15,7 +16,7 @@ import './i18n-chat';
 import type { AgyQuotaSnapshot, HubConfig } from './api';
 import { formatTokenCount, type NodeTokenUsageSummary, type OpencodeUsageSnapshot } from './token-usage-model';
 import { useNodeTokenUsageSeries } from './token-usage-store';
-import { computeContextRingState, shouldShowContextRing } from './token-usage-viz-model';
+import { computeContextRingState, resolveContextReadingStatus, shouldShowContextRing } from './token-usage-viz-model';
 import { ContextRingSvg, TokenUsageVizPanel } from './TokenUsageCharts';
 
 export function ChatContextRingButton({
@@ -39,20 +40,32 @@ export function ChatContextRingButton({
 
   if (!shouldShowContextRing({ opencodeUsage, tokenUsage, agyQuota, runtime })) return null;
   const ring = computeContextRingState(opencodeUsage);
+  if (!ring.hasData) return null;
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={ring.hasData ? `${t('token.context.button')} · ${ring.compactText}` : t('token.context.button')}
+      accessibilityLabel={`${t('token.context.button')} · ${ring.pctText} · ${ring.compactText}`}
       onPress={onPress}
-      hitSlop={8}
+      hitSlop={6}
       testID={testID}
-      style={({ pressed, hovered }: any) => [
+      style={({ pressed, hovered, focused }: any) => [
         styles.ringBtn,
-        { backgroundColor: pressed ? colors.rowActive : hovered ? colors.rowHover : 'transparent' },
+        {
+          backgroundColor: pressed ? colors.rowActive : hovered ? colors.rowHover : 'transparent',
+          borderColor: focused ? colors.accent : 'transparent',
+        },
       ]}
     >
-      <ContextRingSvg state={ring} size={22} strokeWidth={2.2} testID={`${testID}-svg`} />
+      <ContextRingSvg state={ring} size={18} strokeWidth={2.2} testID={`${testID}-svg`} />
+      <Text
+        selectable={false}
+        numberOfLines={1}
+        testID={`${testID}-pct`}
+        style={[styles.ringBtnText, { color: colors.textSecondary }]}
+      >
+        {ring.pctText}
+      </Text>
     </Pressable>
   );
 }
@@ -65,6 +78,8 @@ export default function ChatContextPopover({
   alias,
   opencodeUsage,
   tokenUsage,
+  agyQuota,
+  runtime,
   headerHeight = 56,
   desktop = false,
   onClose,
@@ -77,6 +92,8 @@ export default function ChatContextPopover({
   alias: string;
   opencodeUsage?: OpencodeUsageSnapshot | null;
   tokenUsage?: NodeTokenUsageSummary | null;
+  agyQuota?: AgyQuotaSnapshot | null;
+  runtime?: string | null;
   headerHeight?: number;
   desktop?: boolean;
   onClose: () => void;
@@ -88,7 +105,7 @@ export default function ChatContextPopover({
   useEffect(() => onThemeChange(() => setTick(v => v + 1)), []);
 
   const series = useNodeTokenUsageSeries(cfg, nodeId, networkId, visible, alias);
-  const ring = computeContextRingState(opencodeUsage);
+  const contextStatus = resolveContextReadingStatus({ opencodeUsage, agyQuota, runtime });
   const win = series?.h24 ?? tokenUsage?.h24 ?? series?.d7 ?? tokenUsage?.d7 ?? null;
 
   const stats = win
@@ -138,27 +155,33 @@ export default function ChatContextPopover({
               onPress={onClose}
               hitSlop={8}
               testID={`${testID}-close`}
-              style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.6 }]}
+              style={({ pressed, focused }: any) => [
+                styles.closeBtn,
+                focused && { borderWidth: 1.5, borderColor: colors.accent },
+                pressed && { opacity: 0.6 },
+              ]}
             >
               <Ionicons name="close" size={16} color={colors.textMuted} />
             </Pressable>
           </View>
 
           <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-            {/* Top block: Turn context ring */}
+            {/* Top block: Turn context reading (solid ring when credible; clean copy with no dashed spinner when absent/unsupported) */}
             <View style={styles.contextSection} testID={`${testID}-context`}>
-              <ContextRingSvg state={ring} size={52} strokeWidth={4.5} showCenterText testID={`${testID}-ring`} />
+              {contextStatus.kind === 'ready' ? (
+                <ContextRingSvg state={contextStatus.ring} size={52} strokeWidth={4.5} showCenterText testID={`${testID}-ring`} />
+              ) : null}
               <View style={styles.contextCopy}>
                 <Text style={[styles.sectionLabel, { color: colors.textSecondary }]} numberOfLines={1}>
                   {t('token.context.title')}
                 </Text>
-                {ring.hasData ? (
+                {contextStatus.kind === 'ready' ? (
                   <Text style={[styles.contextMetric, { color: colors.text }]} numberOfLines={1} testID={`${testID}-context-value`}>
-                    {ring.compactText}
+                    {contextStatus.ring.compactText}
                   </Text>
                 ) : (
                   <Text style={[styles.contextUnreported, { color: colors.textMuted }]} testID={`${testID}-context-unreported`}>
-                    {t('token.context.unreported')}
+                    {t(contextStatus.kind === 'unsupported' ? 'token.context.unsupportedShort' : 'token.context.noReading')}
                   </Text>
                 )}
               </View>
@@ -197,12 +220,21 @@ export default function ChatContextPopover({
 
 const makeStyles = () => StyleSheet.create({
   ringBtn: {
-    width: ds(32),
-    height: ds(32),
-    borderRadius: radius.item,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 5,
+    minWidth: ds(32),
+    height: ds(32),
+    paddingHorizontal: spacing.xs + 2,
+    borderRadius: radius.item,
+    borderWidth: 1.5,
     flexShrink: 0,
+  },
+  ringBtnText: {
+    fontSize: typeScale.caption,
+    fontWeight: weight.strong,
+    fontVariant: ['tabular-nums'],
   },
   backdrop: {
     flex: 1,

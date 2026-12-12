@@ -166,13 +166,21 @@ const ctxTang: OnlyMeFilterContext = {
   setLanguagePreference('zh');
   const zhBody = t('chat.onlyMe.emptyBody', { count: 12 });
   const zhLabel = t('chat.onlyMe.label');
+  const zhA11yOn = t('chat.onlyMe.a11yOn');
+  const zhA11yOff = t('chat.onlyMe.a11yOff');
   setLanguagePreference('en');
   const enBody = t('chat.onlyMe.emptyBody', { count: 12 });
   const enLabel = t('chat.onlyMe.label');
+  const enA11yOn = t('chat.onlyMe.a11yOn');
+  const enA11yOff = t('chat.onlyMe.a11yOff');
   setLanguagePreference('zh');
-  ck('中英双语文案完整且 {count} 正常插值无残余花括号',
+  ck('中英双语文案与开/关读屏标签完整且 {count} 正常插值无残余花括号',
     zhLabel === '只看与我相关'
+    && zhA11yOn === '只看与我相关，开'
+    && zhA11yOff === '只看与我相关，关'
     && enLabel === 'Only me'
+    && enA11yOn === 'Only me, on'
+    && enA11yOff === 'Only me, off'
     && zhBody.includes('12') && !zhBody.includes('{')
     && enBody.includes('12') && !enBody.includes('{'));
 }
@@ -193,8 +201,14 @@ const ctxTang: OnlyMeFilterContext = {
     && chatSrc.includes('loadChatOnlyMe(onlyMeScope)')
     && chatSrc.includes('saveChatOnlyMe(onlyMeScope, next)'));
 
-  ck('ChatOnlyMeControl 具备 switch 角色、一键显示全部按钮且无裸 Modal',
+  ck('ChatOnlyMeControl 具备 switch 角色、iconOnly 44×44 带勾人像 + tonalBg 非纯色区分、读屏开关态、一键显示全部按钮且无裸 Modal',
     ctrlSrc.includes('testID="chat-only-me-toggle"')
+    && ctrlSrc.includes('iconOnly = false')
+    && ctrlSrc.includes('testID="chat-only-me-icon-off"')
+    && ctrlSrc.includes('testID="chat-only-me-icon-on"')
+    && ctrlSrc.includes('testID="chat-only-me-check-badge"')
+    && ctrlSrc.includes("t(enabled ? 'chat.onlyMe.a11yOn' : 'chat.onlyMe.a11yOff')")
+    && ctrlSrc.includes('Math.max(44, ds(44))')
     && ctrlSrc.includes('testID="chat-only-me-empty"')
     && ctrlSrc.includes('testID="chat-only-me-show-all"')
     && !/<Modal[\s>]/.test(ctrlSrc));
