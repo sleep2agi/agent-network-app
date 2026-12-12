@@ -3,8 +3,10 @@
 process.env.TZ = 'Asia/Shanghai';
 import { readFileSync } from 'node:fs';
 import {
-  agentShare, busiestDay, completionOf, dailyChartMetrics, dayList, deltaPct, desktopGridMode, fromHubStats, fromItems, heatCells, heatmapMonthLabels, heroSparkWidth, newlyCompleted, parseHubStats, periodHeroSpec, periodStart, relativeTime, shouldCollapsePeriodControl, streaks, ymd,
+  agentShare, buildAccessibleHeatPalette, busiestDay, completionOf, contrastRatio, dailyChartMetrics, dayList, dayStepperAvailability, deltaPct, desktopGridMode, fromHubStats, fromItems, heatCells, heatmapMonthLabels, heroSparkWidth, newlyCompleted, parseHubStats, periodHeroSpec, periodStart, relativeTime, shouldCollapsePeriodControl, stepDaySelection, streaks, ymd,
 } from './task-dashboard-model';
+import { ACCENT } from './theme';
+import { THEME_STYLE_IDS, THEME_STYLE_OVERRIDES } from './theme-styles';
 import { fitText, SHARE_H, SHARE_W, shareFileName } from './task-share-card';
 import { listAllRequirementsForDashboard, requirementFromHub } from './requirements-hub';
 import type { Requirement } from './requirements-model';
@@ -281,7 +283,62 @@ console.log('\n#6146 仪表盘重塑：四档周期 + 双项目切换 + 边界�
     !dashSrc.includes('#0c1a3a') && !dashSrc.includes('#7ff5e0') && hexMatches.length === 0 && rgbaMatches.length === 0,
     [...hexMatches, ...rgbaMatches].join(', '));
   ck('TaskDashboard.tsx 保留周期联动、减动效与主题动态重取',
-    dashSrc.includes('periodHeroSpec(') && dashSrc.includes('useReduceMotion') && dashSrc.includes('onThemeChange(') && dashSrc.includes('mixHex('));
+    dashSrc.includes('periodHeroSpec(') && dashSrc.includes('useReduceMotion') && dashSrc.includes('onThemeChange(') && dashSrc.includes('buildAccessibleHeatPalette('));
+
+  // DoD 5: 全部 5 套外观主题 × 浅/深色（10 组合）热图非零档（level 1..4）相对 cardBg() 对比度 ≥ 3.0:1
+  console.log('\n#6146 DoD 5：五主题 × 浅/深 10 组合热图非零档对比度（≥ 3.0:1 vs cardBg）');
+  const NEUTRAL_BASE = {
+    light: { card: '#ffffff', rowActive: '#e9ebee', subtleFill: '#f0f1f3', text: '#1d2026', accent: ACCENT.light.accent },
+    dark: { card: '#18181b', rowActive: '#222227', subtleFill: '#1e1e22', text: '#ededef', accent: ACCENT.dark.accent },
+  };
+  for (const styleId of THEME_STYLE_IDS) {
+    for (const mode of ['light', 'dark'] as const) {
+      const pal = styleId === 'neutral' ? NEUTRAL_BASE[mode] : THEME_STYLE_OVERRIDES[styleId][mode];
+      const surface = mode === 'dark' ? pal.rowActive : pal.card;
+      const heat = buildAccessibleHeatPalette(surface, pal.subtleFill, pal.accent, pal.text);
+      const ratios = heat.map(hex => contrastRatio(hex, surface));
+      const allNonZeroPass = ratios.slice(1).every(r => r >= 3.0);
+      const monotonic = ratios[0] < ratios[1] && ratios[1] < ratios[2] && ratios[2] < ratios[3] && ratios[3] < ratios[4];
+      const clearZeroGap = ratios[1] - ratios[0] >= 1.8;
+      ck(
+        `热图对比度 ${styleId}/${mode} vs ${surface}: L0=${ratios[0].toFixed(2)} L1=${ratios[1].toFixed(2)} L2=${ratios[2].toFixed(2)} L3=${ratios[3].toFixed(2)} L4=${ratios[4].toFixed(2)}`,
+        allNonZeroPass && monotonic && clearZeroGap,
+        heat.join(', '),
+      );
+    }
+  }
+  const fallbackHeat = buildAccessibleHeatPalette('', '', '', '');
+  ck('buildAccessibleHeatPalette 在空 mock 主题下安全降级不产 NaN', fallbackHeat.length === 5);
+
+  // DoD 7: 热图与 30 天趋势 ≥44×44 无重叠按日步进读数控件
+  console.log('\n#6146 DoD 7：按日步进读数控件（相邻日切换 / 首尾边界 / ≥44×44 / 键盘聚焦）');
+  ck('空列表步进返回 null 且前后均禁用',
+    stepDaySelection(null, -1, 0) === null
+    && !dayStepperAvailability(null, 0).canPrev
+    && !dayStepperAvailability(null, 0).canNext);
+  ck('未选中态点击「前一日」选中最新日，此时「后一日」禁用、「前一日」可用',
+    stepDaySelection(null, -1, 30) === 29
+    && dayStepperAvailability(null, 30).canPrev === true
+    && dayStepperAvailability(null, 30).canNext === false
+    && dayStepperAvailability(29, 30).canPrev === true
+    && dayStepperAvailability(29, 30).canNext === false);
+  ck('相邻日步进精确前移/后移且首尾夹紧不越界',
+    stepDaySelection(29, -1, 30) === 28
+    && stepDaySelection(28, 1, 30) === 29
+    && stepDaySelection(29, 1, 30) === 29
+    && stepDaySelection(0, -1, 30) === 0
+    && dayStepperAvailability(0, 30).canPrev === false
+    && dayStepperAvailability(0, 30).canNext === true);
+  ck('TaskDashboard.tsx 在 30 天趋势与热力图均接入 DayStepperBar（44×44 无重叠 hitSlop + focusRing + disabled a11y）',
+    dashSrc.includes('prevTestID="dash-daily-prev"')
+    && dashSrc.includes('nextTestID="dash-daily-next"')
+    && dashSrc.includes('prevTestID="dash-heat-prev"')
+    && dashSrc.includes('nextTestID="dash-heat-next"')
+    && /stepperBtn:\s*\{[^}]*width:\s*44,[^}]*height:\s*44,/.test(dashSrc)
+    && !dashCodeOnly.includes('hitSlop')
+    && dashSrc.includes('focused && c.focusRing')
+    && dashSrc.includes('a11yState({ disabled: !canPrev })')
+    && dashSrc.includes('a11yState({ disabled: !canNext })'));
 }
 
 console.log(`\n${p}/${tt} passed`);

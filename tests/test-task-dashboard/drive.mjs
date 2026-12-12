@@ -126,6 +126,44 @@ async function open(page, phone) {
   await page.waitForTimeout(1500); // count-up 0.9 s
 }
 
+async function verifyDayStepper(page, vp, kind, keyboard) {
+  const prevSel = tid(`dash-${kind}-prev`);
+  const nextSel = tid(`dash-${kind}-next`);
+  const outSel = tid(`dash-${kind}-selected`);
+  await page.locator(prevSel).first().scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  const prevB = await box(page, prevSel);
+  const nextB = await box(page, nextSel);
+  const touchSized = !!prevB && !!nextB && prevB.w >= 44 && prevB.h >= 44 && nextB.w >= 44 && nextB.h >= 44;
+  const noOverlap = !!prevB && !!nextB && prevB.r <= nextB.x - 1;
+  await page.locator(prevSel).first().click();
+  await page.waitForTimeout(120);
+  const dayLast = (await page.locator(outSel).first().innerText()).trim();
+  const nextDisabledAtEnd = await page.locator(nextSel).first().getAttribute('aria-disabled');
+  await page.locator(prevSel).first().click();
+  await page.waitForTimeout(120);
+  const dayPrev = (await page.locator(outSel).first().innerText()).trim();
+  await page.locator(nextSel).first().click();
+  await page.waitForTimeout(120);
+  const dayBack = (await page.locator(outSel).first().innerText()).trim();
+  let kbOk = true;
+  if (keyboard) {
+    await page.locator(prevSel).first().focus();
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(120);
+    const dayKb = (await page.locator(outSel).first().innerText()).trim();
+    kbOk = dayKb === dayPrev;
+  }
+  record(vp, `stepper-${kind}`, {
+    touchSized,
+    noOverlap,
+    steppedToAdjacent: !!dayLast && !!dayPrev && dayPrev !== dayLast,
+    returnedToLatest: dayBack === dayLast,
+    nextDisabledAtEnd: nextDisabledAtEnd === 'true',
+    kbOk,
+  }, { prev: prevB && `${r1(prevB.w)}x${r1(prevB.h)}`, next: nextB && `${r1(nextB.w)}x${r1(nextB.h)}`, dayLast, dayPrev });
+}
+
 for (const theme of ['light', 'dark']) {
   for (const mode of ['hub', 'old']) {
     // ── desktop ──
@@ -213,6 +251,10 @@ for (const theme of ['light', 'dark']) {
     if (await closeBtn.count()) await closeBtn.first().click().catch(() => {});
 
     if (mode === 'hub') {
+      await verifyDayStepper(page, vp, 'daily', true);
+      await verifyDayStepper(page, vp, 'heat', true);
+      await page.evaluate(() => { const el = document.querySelector('[data-testid="dash-daily"]'); for (let a = el; a; a = a.parentElement) if (a.scrollTop > 0) a.scrollTop = 0; });
+      await page.waitForTimeout(200);
       // live: a completion lands on the hub → next poll (15 s) slides it into the top of the timeline
       const beforeCount = Number(await page.evaluate(() => document.querySelector('[data-testid="dash-hero-primary-value"]')?.textContent ?? '0'));
       const newId = await page.evaluate(() => {
@@ -266,15 +308,64 @@ for (const theme of ['light', 'dark']) {
       noShareCta: cta === null,
       noOverflow: pOverflow <= 0,
     }, { tab: tab && `${r1(tab.x)}..${r1(tab.r)}`, summaryB: summaryB && `${r1(summaryB.y)}..${r1(summaryB.b)}`, firstRowB: firstRowB && r1(firstRowB.b), three, expanded, gap: summaryB && rc && r1(rc.y - summaryB.b) });
+    if (mode === 'hub') {
+      await verifyDayStepper(pp, pvp, 'daily', false);
+      await verifyDayStepper(pp, pvp, 'heat', false);
+    }
     if (OUT) {
       await pp.locator(tid('dash-recent-expand')).first().click().catch(() => {});
       await pp.waitForTimeout(200);
-      await pp.evaluate(() => { const sc = [...document.querySelectorAll('div')].find(d => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY !== 'visible'); sc?.scrollBy(0, 760); });
+      await pp.evaluate(() => { const sc = [...document.querySelectorAll('div')].find(d => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY !== 'visible'); if (sc) sc.scrollTop = 760; });
       await pp.waitForTimeout(300);
       await pp.screenshot({ path: join(OUT, `phone-scrolled-${theme}-${mode}.png`) });
     }
     await pctx.close();
   }
+}
+
+// ── warm-glow theme visual verification (desktop 1440x900 & phone 390x844, light & dark) ──
+for (const theme of ['light', 'dark']) {
+  const wvp = `desktop 1440x900 warm-glow ${theme}`;
+  const wctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: theme, deviceScaleFactor: 1, timezoneId: 'Asia/Shanghai', locale: 'zh-CN' });
+  const wp = await wctx.newPage();
+  await wp.clock.install({ time: FIXED_NOW });
+  await wp.addInitScript(fixture, 'hub');
+  await wp.addInitScript(initScript, { theme });
+  await wp.addInitScript(() => { try { localStorage.setItem('theme_style_v1', 'warm-glow'); } catch {} });
+  try {
+    await open(wp, false);
+    if (OUT) await wp.screenshot({ path: join(OUT, `desktop-warm-glow-${theme}.png`) });
+    await wp.evaluate(() => { const el = document.querySelector('[data-testid="dash-daily"]'); for (let a = el; a; a = a.parentElement) if (a.scrollHeight > a.clientHeight + 10 && getComputedStyle(a).overflowY !== 'visible') { a.scrollTop = a.scrollHeight; break; } });
+    await wp.waitForTimeout(300);
+    const heat = await box(wp, tid('dash-heat'));
+    const ov = await wp.evaluate(() => document.scrollingElement.scrollWidth - window.innerWidth);
+    if (OUT) await wp.screenshot({ path: join(OUT, `desktop-scrolled-warm-glow-${theme}.png`) });
+    record(wvp, 'warm-glow', { heatPainted: !!heat && heat.w > 500 && heat.h > 60, noOverflow: ov <= 0 });
+  } catch (e) {
+    record(wvp, 'open', { opened: false }, { error: String(e).split('\n')[0] });
+  }
+  await wctx.close();
+
+  const pwvp = `phone 390x844 warm-glow ${theme}`;
+  const pwctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: theme, deviceScaleFactor: 2, timezoneId: 'Asia/Shanghai', locale: 'zh-CN', userAgent: ANDROID_UA, hasTouch: true });
+  const pwp = await pwctx.newPage();
+  await pwp.clock.install({ time: FIXED_NOW });
+  await pwp.addInitScript(fixture, 'hub');
+  await pwp.addInitScript(initScript, { theme });
+  await pwp.addInitScript(() => { try { localStorage.setItem('theme_style_v1', 'warm-glow'); } catch {} });
+  try {
+    await open(pwp, true);
+    if (OUT) await pwp.screenshot({ path: join(OUT, `phone-warm-glow-${theme}.png`) });
+    await pwp.evaluate(() => { const sc = [...document.querySelectorAll('div')].find(d => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY !== 'visible'); sc?.scrollBy(0, 820); });
+    await pwp.waitForTimeout(300);
+    const heat = await box(pwp, tid('dash-heat'));
+    const ov = await pwp.evaluate(() => document.scrollingElement.scrollWidth - window.innerWidth);
+    if (OUT) await pwp.screenshot({ path: join(OUT, `phone-scrolled-warm-glow-${theme}.png`) });
+    record(pwvp, 'warm-glow', { heatPainted: !!heat && heat.w > 200 && heat.h > 60, noOverflow: ov <= 0 });
+  } catch (e) {
+    record(pwvp, 'open', { opened: false }, { error: String(e).split('\n')[0] });
+  }
+  await pwctx.close();
 }
 await browser.close();
 close();

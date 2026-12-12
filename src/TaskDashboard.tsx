@@ -13,7 +13,7 @@ import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import AliasAvatar from './AliasAvatar';
 import type { HubConfig } from './api';
-import { colors, mixHex, onThemeChange, radius, spacing, themeMode, type as typeScale, weight } from './theme';
+import { colors, onThemeChange, radius, spacing, themeMode, type as typeScale, weight } from './theme';
 import { titleText, type ReqColumn, type Requirement, type RequirementProject } from './requirements-model';
 import type { RequirementPerson } from './requirement-people';
 import { fetchRequirementStats, listAllRequirementsForDashboard } from './requirements-hub';
@@ -25,8 +25,10 @@ import {
   DASH_PERIODS,
   DASH_RECENT,
   agentShare,
+  buildAccessibleHeatPalette,
   busiestDay,
   dailyChartMetrics,
+  dayStepperAvailability,
   desktopGridMode,
   fromHubStats,
   fromItems,
@@ -40,6 +42,7 @@ import {
   periodStart,
   relativeTime,
   shouldCollapsePeriodControl,
+  stepDaySelection,
   streaks,
   type DashCompletion,
   type DashData,
@@ -852,7 +855,73 @@ function TimelineRow({
   );
 }
 
-// ── 近 30 天完成趋势（固定 30 天观察窗；标件数、首尾及每周日期；点柱读日期和数量） ──
+// ── ≥ 44×44 无重叠按日步进读数控件（DoD #7：密集图表等价触控与键盘访问） ──
+
+function DayStepperBar({
+  readout,
+  readoutTestID,
+  prevTestID,
+  nextTestID,
+  canPrev,
+  canNext,
+  onPrev,
+  onNext,
+  c,
+}: {
+  readout: string;
+  readoutTestID: string;
+  prevTestID: string;
+  nextTestID: string;
+  canPrev: boolean;
+  canNext: boolean;
+  onPrev: () => void;
+  onNext: () => void;
+  c: DashStyles;
+}) {
+  return (
+    <View style={c.stepperRow}>
+      <Text style={c.stepperReadout} numberOfLines={1} testID={readoutTestID}>
+        {readout}
+      </Text>
+      <View style={c.stepperBtns}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={tr('dash.prevDay')}
+          {...a11yState({ disabled: !canPrev })}
+          disabled={!canPrev}
+          onPress={onPrev}
+          testID={prevTestID}
+          style={({ pressed, focused }: any) => [
+            c.stepperBtn,
+            pressed && canPrev && c.pressFill,
+            focused && c.focusRing,
+            !canPrev && c.stepperBtnDisabled,
+          ]}
+        >
+          <Ionicons name="chevron-back" size={16} color={canPrev ? colors.text : colors.textMuted} />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={tr('dash.nextDay')}
+          {...a11yState({ disabled: !canNext })}
+          disabled={!canNext}
+          onPress={onNext}
+          testID={nextTestID}
+          style={({ pressed, focused }: any) => [
+            c.stepperBtn,
+            pressed && canNext && c.pressFill,
+            focused && c.focusRing,
+            !canNext && c.stepperBtnDisabled,
+          ]}
+        >
+          <Ionicons name="chevron-forward" size={16} color={canNext ? colors.text : colors.textMuted} />
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+// ── 近 30 天完成趋势（固定 30 天观察窗；标件数、首尾及每周日期；支持点柱或 ≥44×44 前后日步进读数） ──
 
 function DailyChart({
   data,
@@ -865,97 +934,113 @@ function DailyChart({
 }) {
   const m = useMemo(() => dailyChartMetrics(data.daily), [data.daily]);
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
-  const selected = selectedIdx !== null ? m.days[selectedIdx] : null;
+  const clampedIdx = selectedIdx !== null && selectedIdx < m.days.length ? selectedIdx : null;
+  const selected = clampedIdx !== null ? m.days[clampedIdx] : null;
   const lastIdx = m.days.length - 1;
+  const { canPrev, canNext } = dayStepperAvailability(clampedIdx, m.days.length);
 
   if (!m.days.length) {
     return <Text style={c.emptyText}>{tr('dash.periodEmpty')}</Text>;
   }
 
   return (
-    <View testID="dash-daily">
-      <View style={c.chartMetaRow}>
-        <Text style={c.axisUnit} numberOfLines={1}>
-          {tr('dash.unitItems')}
-        </Text>
-        <Text style={c.chartReadout} numberOfLines={1} testID="dash-daily-selected">
-          {selected
-            ? tr('dash.barReading', { date: md(selected.date), n: selected.n })
-            : `${tr('dash.avg', { n: m.avg.toFixed(1) })} · ${tr('dash.total', { n: m.sum })}`}
-        </Text>
-      </View>
-
-      <View style={{ height: plotHeight, flexDirection: 'row' }}>
-        <View style={c.axis}>
-          {m.axisTicks.map((v, idx) => (
-            <Text key={`${idx}-${v}`} style={c.axisText} numberOfLines={1}>{v}</Text>
-          ))}
+    <>
+      <View testID="dash-daily">
+        <View style={c.chartMetaRow}>
+          <Text style={c.axisUnit} numberOfLines={1}>
+            {tr('dash.unitItems')}
+          </Text>
+          <Text style={c.chartReadout} numberOfLines={1}>
+            {`${tr('dash.avg', { n: m.avg.toFixed(1) })} · ${tr('dash.total', { n: m.sum })}`}
+          </Text>
         </View>
-        <View style={c.plot}>
-          {m.avg > 0 ? (
-            <View
-              style={[c.avgLine, { bottom: `${Math.min(100, (m.avg / m.axisMax) * 100)}%` as any }]}
-              pointerEvents="none"
-            />
-          ) : null}
+
+        <View style={{ height: plotHeight, flexDirection: 'row' }}>
+          <View style={c.axis}>
+            {m.axisTicks.map((v, idx) => (
+              <Text key={`${idx}-${v}`} style={c.axisText} numberOfLines={1}>{v}</Text>
+            ))}
+          </View>
+          <View style={c.plot}>
+            {m.avg > 0 ? (
+              <View
+                style={[c.avgLine, { bottom: `${Math.min(100, (m.avg / m.axisMax) * 100)}%` as any }]}
+                pointerEvents="none"
+              />
+            ) : null}
+            {m.days.map((d, i) => {
+              const isLast = i === lastIdx;
+              const isSelected = i === clampedIdx;
+              const pctH = d.n > 0 ? Math.max(4, (d.n / m.axisMax) * 100) : 0;
+              const fill = d.n <= 0 ? 'transparent' : (isLast || isSelected) ? c.todayBar : c.histBar;
+              return (
+                <Pressable
+                  key={d.date}
+                  accessibilityRole="button"
+                  accessibilityLabel={tr('dash.barReading', { date: md(d.date), n: d.n })}
+                  {...a11yState({ selected: isSelected })}
+                  onPress={() => setSelectedIdx(cur => (cur === i ? null : i))}
+                  style={({ focused }: any) => [c.barSlot, focused && c.barSlotFocus]}
+                  testID={isLast ? 'dash-bar-slot-today' : `dash-bar-slot-${i}`}
+                >
+                  {d.n > 0 ? (
+                    <View
+                      style={[
+                        c.bar,
+                        { height: `${pctH}%` as any, backgroundColor: fill },
+                        isSelected && c.barSelected,
+                      ]}
+                      testID={isLast ? 'dash-bar-today' : `dash-bar-${i}`}
+                    />
+                  ) : (
+                    <View style={c.barZeroDot} />
+                  )}
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={c.xAxis}>
           {m.days.map((d, i) => {
+            const isFirst = i === 0;
             const isLast = i === lastIdx;
-            const isSelected = i === selectedIdx;
-            const pctH = d.n > 0 ? Math.max(4, (d.n / m.axisMax) * 100) : 0;
-            const fill = d.n <= 0 ? 'transparent' : (isLast || isSelected) ? c.todayBar : c.histBar;
+            const show = m.tickIndices.has(i);
+            const label = !show ? '' : isLast ? tr('dash.today') : shortMd(d.date);
             return (
-              <Pressable
-                key={d.date}
-                accessibilityRole="button"
-                accessibilityLabel={tr('dash.barReading', { date: md(d.date), n: d.n })}
-                {...a11yState({ selected: isSelected })}
-                onPress={() => setSelectedIdx(cur => (cur === i ? null : i))}
-                style={({ focused }: any) => [c.barSlot, focused && c.barSlotFocus]}
-                testID={isLast ? 'dash-bar-slot-today' : `dash-bar-slot-${i}`}
-              >
-                {d.n > 0 ? (
-                  <View
+              <View key={d.date} style={c.xTickSlot}>
+                {label ? (
+                  <Text
                     style={[
-                      c.bar,
-                      { height: `${pctH}%` as any, backgroundColor: fill },
-                      isSelected && c.barSelected,
+                      c.axisText,
+                      c.tick,
+                      isFirst ? c.tickFirst : isLast ? c.tickLast : c.tickCenter,
                     ]}
-                    testID={isLast ? 'dash-bar-today' : `dash-bar-${i}`}
-                  />
-                ) : (
-                  <View style={c.barZeroDot} />
-                )}
-              </Pressable>
+                    testID="dash-tick"
+                  >
+                    {label}
+                  </Text>
+                ) : null}
+              </View>
             );
           })}
         </View>
       </View>
 
-      <View style={c.xAxis}>
-        {m.days.map((d, i) => {
-          const isFirst = i === 0;
-          const isLast = i === lastIdx;
-          const show = m.tickIndices.has(i);
-          const label = !show ? '' : isLast ? tr('dash.today') : shortMd(d.date);
-          return (
-            <View key={d.date} style={c.xTickSlot}>
-              {label ? (
-                <Text
-                  style={[
-                    c.axisText,
-                    c.tick,
-                    isFirst ? c.tickFirst : isLast ? c.tickLast : c.tickCenter,
-                  ]}
-                  testID="dash-tick"
-                >
-                  {label}
-                </Text>
-              ) : null}
-            </View>
-          );
-        })}
-      </View>
-    </View>
+      <DayStepperBar
+        readout={selected
+          ? tr('dash.barReading', { date: md(selected.date), n: selected.n })
+          : tr('dash.tapBarHint')}
+        readoutTestID="dash-daily-selected"
+        prevTestID="dash-daily-prev"
+        nextTestID="dash-daily-next"
+        canPrev={canPrev}
+        canNext={canNext}
+        onPrev={() => setSelectedIdx(cur => stepDaySelection(cur, -1, m.days.length))}
+        onNext={() => setSelectedIdx(cur => stepDaySelection(cur, 1, m.days.length))}
+        c={c}
+      />
+    </>
   );
 }
 
@@ -1053,7 +1138,7 @@ function Projects({ data, projects, c }: ViewProps) {
   );
 }
 
-// ── 活跃热力图（月份标签 + 少—多图例 + 点击读日期/件数） ──
+// ── 活跃热力图（月份标签 + 少—多图例 + 点格或 ≥44×44 前后日步进读数） ──
 
 function Heatmap({
   data,
@@ -1067,8 +1152,10 @@ function Heatmap({
   c: DashStyles;
 }) {
   const cells = useMemo(() => heatCells(data.daily, weeks), [data.daily, weeks]);
-  const [selectedDate, setSelectedDate] = useState<string | null>(null);
-  const selected = selectedDate ? cells.find(x => x.date === selectedDate) : null;
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+  const clampedIdx = selectedIdx !== null && selectedIdx < cells.length ? selectedIdx : null;
+  const selected = clampedIdx !== null ? cells[clampedIdx] : null;
+  const { canPrev, canNext } = dayStepperAvailability(clampedIdx, cells.length);
   const cols = Math.max(1, ...cells.map(x => x.col + 1));
   const months = useMemo(() => heatmapMonthLabels(cells, weeks <= 14 ? 2 : 4), [cells, weeks]);
   const levels = c.heat;
@@ -1093,14 +1180,15 @@ function Heatmap({
         style={{ width: cols * cell, height: 7 * cell }}
         testID="dash-heat"
       >
-        {cells.map(x => {
-          const isSel = x.date === selectedDate;
+        {cells.map((x, idx) => {
+          const isSel = idx === clampedIdx;
           return (
             <Pressable
               key={x.date}
               accessibilityRole="button"
               accessibilityLabel={tr('dash.barReading', { date: x.date, n: x.n })}
-              onPress={() => setSelectedDate(cur => (cur === x.date ? null : x.date))}
+              {...a11yState({ selected: isSel })}
+              onPress={() => setSelectedIdx(cur => (cur === idx ? null : idx))}
               style={({ focused }: any) => [
                 {
                   position: 'absolute',
@@ -1118,12 +1206,7 @@ function Heatmap({
         })}
       </View>
 
-      <View style={c.heatFoot}>
-        <Text style={c.heatReadout} numberOfLines={1} testID="dash-heat-selected">
-          {selected
-            ? tr('dash.barReading', { date: selected.date, n: selected.n })
-            : tr('dash.tapCellHint')}
-        </Text>
+      <View style={c.heatLegendRow}>
         <View style={c.heatLegend} testID="dash-heat-legend">
           <Text style={c.axisText}>{tr('dash.less')}</Text>
           {levels.map((bg, idx) => (
@@ -1132,6 +1215,20 @@ function Heatmap({
           <Text style={c.axisText}>{tr('dash.more')}</Text>
         </View>
       </View>
+
+      <DayStepperBar
+        readout={selected
+          ? tr('dash.barReading', { date: selected.date, n: selected.n })
+          : tr('dash.tapCellHint')}
+        readoutTestID="dash-heat-selected"
+        prevTestID="dash-heat-prev"
+        nextTestID="dash-heat-next"
+        canPrev={canPrev}
+        canNext={canNext}
+        onPrev={() => setSelectedIdx(cur => stepDaySelection(cur, -1, cells.length))}
+        onNext={() => setSelectedIdx(cur => stepDaySelection(cur, 1, cells.length))}
+        c={c}
+      />
     </View>
   );
 }
@@ -1335,14 +1432,8 @@ const makeDashStyles = () => {
   const dark = themeMode() === 'dark';
   const surface = cardBg();
   const baseCell = colors.subtleFill;
-  const histBar = mixHex(baseCell, colors.accent, 0.72);
-  const heat: readonly [string, string, string, string, string] = [
-    baseCell,
-    mixHex(baseCell, colors.accent, 0.35),
-    mixHex(baseCell, colors.accent, 0.58),
-    mixHex(baseCell, colors.accent, 0.8),
-    colors.accent,
-  ];
+  const heat = buildAccessibleHeatPalette(surface, baseCell, colors.accent, colors.text);
+  const histBar = heat[2];
   const st = StyleSheet.create({
     root: { flex: 1 },
     center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl },
@@ -1845,16 +1936,50 @@ const makeDashStyles = () => {
     heatMonths: { height: 16, position: 'relative' },
     heatMonthLabel: { position: 'absolute', top: 0 },
     heatCellActive: { borderWidth: 1.5, borderColor: colors.text },
-    heatFoot: {
+    heatLegendRow: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      alignItems: 'center',
+      marginTop: spacing.xs,
+    },
+    heatLegend: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0 },
+    heatSwatch: { width: 10, height: 10, borderRadius: radius.inline },
+
+    // Accessible >=44x44 day stepper (no overlapping hitSlop)
+    stepperRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      marginTop: spacing.xs,
+      marginTop: spacing.sm,
       gap: spacing.sm,
+      minHeight: 44,
     },
-    heatReadout: { color: colors.textSecondary, fontSize: typeScale.small, flexShrink: 1, fontVariant: ['tabular-nums'] },
-    heatLegend: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0 },
-    heatSwatch: { width: 10, height: 10, borderRadius: radius.inline },
+    stepperReadout: {
+      color: colors.textSecondary,
+      fontSize: typeScale.small,
+      flex: 1,
+      minWidth: 0,
+      fontVariant: ['tabular-nums'],
+    },
+    stepperBtns: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      flexShrink: 0,
+    },
+    stepperBtn: {
+      width: 44,
+      height: 44,
+      borderRadius: radius.control,
+      backgroundColor: colors.subtleFill,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1.5,
+      borderColor: 'transparent',
+    },
+    stepperBtnDisabled: {
+      opacity: 0.38,
+    },
 
     // Streaks
     foot: { color: colors.textMuted, fontSize: typeScale.small, flexShrink: 1 },

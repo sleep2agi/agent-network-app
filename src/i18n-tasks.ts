@@ -528,6 +528,8 @@ registerTranslations({
   'dash.barReading': ['{date} · {n} 件', '{date} · {n} tasks'],
   'dash.tapBarHint': ['点击柱子查看当日数量', 'Tap a bar for daily count'],
   'dash.tapCellHint': ['点击格子查看当日数量', 'Tap a cell for daily count'],
+  'dash.prevDay': ['查看前一日', 'Previous day'],
+  'dash.nextDay': ['查看后一日', 'Next day'],
   'dash.heatTitleWeeks': ['近 {weeks} 周活跃', 'Past {weeks} weeks activity'],
   'dash.monthShort': ['{m}月', 'M{m}'],
   'dash.projectDist': ['项目分布', 'By project'],

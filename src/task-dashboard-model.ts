@@ -523,3 +523,105 @@ export function desktopGridMode(contentWidth: number): DashDesktopLayout {
   if (contentWidth >= 640) return 'medium';
   return 'narrow';
 }
+
+const HEX6_RE = /^#[0-9a-fA-F]{6}$/;
+
+function parseHexRgb(hex: string): [number, number, number] | null {
+  if (typeof hex !== 'string' || !HEX6_RE.test(hex)) return null;
+  return [
+    Number.parseInt(hex.slice(1, 3), 16),
+    Number.parseInt(hex.slice(3, 5), 16),
+    Number.parseInt(hex.slice(5, 7), 16),
+  ];
+}
+
+function blendHex6(a: string, b: string, t: number): string {
+  const ra = parseHexRgb(a);
+  const rb = parseHexRgb(b);
+  if (!ra || !rb) return b || a;
+  const k = Math.max(0, Math.min(1, t));
+  return '#' + [0, 1, 2]
+    .map(i => Math.round(ra[i] + (rb[i] - ra[i]) * k).toString(16).padStart(2, '0'))
+    .join('');
+}
+
+/** WCAG 2.1 sRGB relative luminance for a `#rrggbb` color. */
+export function relativeLuminance(hex: string): number {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return 0;
+  const toLin = (c: number) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * toLin(rgb[0]) + 0.7152 * toLin(rgb[1]) + 0.0722 * toLin(rgb[2]);
+}
+
+/** WCAG 2.1 contrast ratio between two `#rrggbb` colors (`1.0` to `21.0`). */
+export function contrastRatio(hexA: string, hexB: string): number {
+  const la = relativeLuminance(hexA);
+  const lb = relativeLuminance(hexB);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+/**
+ * #6146 DoD #5 — Calibrate 5-level heatmap palette against the actual `cardBg()` surface.
+ * - Level 0 stays `zeroCellHex` (empty cell, clearly separated from active cells).
+ * - Level 1..4 are guaranteed ≥ `minNonZeroContrast` (default `3.12:1`, safely above WCAG 3.0:1)
+ *   against `surfaceHex` across all 5 appearance themes × light/dark without hardcoding colors.
+ */
+export function buildAccessibleHeatPalette(
+  surfaceHex: string,
+  zeroCellHex: string,
+  accentHex: string,
+  textHex: string,
+  minNonZeroContrast = 3.12,
+): readonly [string, string, string, string, string] {
+  if (
+    !parseHexRgb(surfaceHex)
+    || !parseHexRgb(zeroCellHex)
+    || !parseHexRgb(accentHex)
+    || !parseHexRgb(textHex)
+  ) {
+    return [zeroCellHex, accentHex, accentHex, accentHex, accentHex];
+  }
+
+  const peak = blendHex6(accentHex, textHex, 0.28);
+  const target = Math.max(3.05, minNonZeroContrast);
+  // If accent itself already meets target, search [zeroCellHex -> accentHex]; else search [zeroCellHex -> peak].
+  const anchor = contrastRatio(accentHex, surfaceHex) >= target ? accentHex : peak;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2;
+    if (contrastRatio(blendHex6(zeroCellHex, anchor, mid), surfaceHex) >= target) hi = mid;
+    else lo = mid;
+  }
+  const t1 = hi;
+  const level1 = blendHex6(zeroCellHex, anchor, t1);
+  const level2 = blendHex6(zeroCellHex, anchor, t1 + (1 - t1) * 0.48);
+  const level3 = anchor;
+  const level4 = anchor === peak ? blendHex6(accentHex, textHex, 0.48) : peak;
+  return [zeroCellHex, level1, level2, level3, level4];
+}
+
+/**
+ * #6146 DoD #7 — Accessible day-by-day stepper index transition for dense charts (30-day trend & heatmap).
+ * - From idle (`null`), stepping backward (`-1`) selects the latest day (`length - 1`),
+ *   and stepping forward (`+1`) selects the earliest day (`0`).
+ * - Strictly clamps within `[0, length - 1]`.
+ */
+export function stepDaySelection(current: number | null, delta: -1 | 1, length: number): number | null {
+  if (length <= 0) return null;
+  if (current === null) return delta < 0 ? length - 1 : 0;
+  return Math.max(0, Math.min(length - 1, current + delta));
+}
+
+/** #6146 DoD #7 — Enabled/disabled boundary states for prev/next day stepper controls. */
+export function dayStepperAvailability(current: number | null, length: number): { canPrev: boolean; canNext: boolean } {
+  if (length <= 0) return { canPrev: false, canNext: false };
+  if (current === null) return { canPrev: true, canNext: false };
+  return {
+    canPrev: current > 0,
+    canNext: current < length - 1,
+  };
+}
