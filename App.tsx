@@ -159,7 +159,7 @@ type Screen =
   | { name: 'group'; alias: string; groupName?: string }  // 群聊(RFC-042,Hub ≥ .93);alias = group_id
   | { name: 'nodeInfo'; alias: string; daemonMgmt?: boolean }
   | { name: 'taskDetail'; taskId: string }   // full-screen (no tab bar) — hardware back returns to /tasks list
-  | { name: 'nodeDetail'; alias: string }  // issue #8 row 4 (V1) — 会话行菜单「节点详情」(以前是直接长按); back returns to agents
+  | { name: 'nodeDetail'; alias: string; focusCodexLogin?: boolean }  // issue #8 row 4 (V1) — 会话行菜单「节点详情」(以前是直接长按); back returns to agents
   | { name: 'logs' }                        // row 6 — network event stream leaf reached from Server tab; back returns to server
   | { name: 'hubSkills'; tab?: 'published' | 'pending' }                   // 服务器管理侧栏 · Hub SKILLS（真实 GET /api/skills）
   | { name: 'hubTokens'; back?: 'hubEnv' }                   // 服务器管理侧栏 · Hub API 密钥库
@@ -1221,6 +1221,7 @@ function AppRoot() {
                       selectedGroup={screen.name === 'group' ? screen.alias : undefined}
                       onOpenPicker={() => setScreen({ name: 'picker' })}
                       onOpenNodeDetail={alias => setScreen({ name: 'nodeDetail', alias })}
+                      onOpenCodexLoginNode={alias => setScreen({ name: 'nodeDetail', alias, focusCodexLogin: true })}
                       onOpenSkillReview={() => setScreen({ name: 'hubSkills', tab: 'pending' })}
                       pinnedAliases={mobilePins}
                       onTogglePin={toggleMobilePin}
@@ -1262,7 +1263,7 @@ function AppRoot() {
                     ) : screen.name === 'nodeInfo' ? (
                       <NodeDetailScreen key={`nodeInfo:${screen.alias}`} cfg={cfg} alias={screen.alias} onBack={() => setScreen(chatBackFromNodeInfo(screen))} readOnly layoutWidth={paneAreaWidth - paneListWidth} touch onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} />
                     ) : screen.name === 'nodeDetail' ? (
-                      <NodeDetailScreen key={`nodeDetail:${screen.alias}`} cfg={cfg} alias={screen.alias} onBack={() => setScreen({ name: 'agents' })} layoutWidth={paneAreaWidth - paneListWidth} touch onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenChat={(a, net) => setScreen({ name: 'chat', alias: a, networkId: net })} />
+                      <NodeDetailScreen key={`nodeDetail:${screen.alias}`} cfg={cfg} alias={screen.alias} highlightCodexLogin={screen.focusCodexLogin} onBack={() => setScreen({ name: 'agents' })} layoutWidth={paneAreaWidth - paneListWidth} touch onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenChat={(a, net) => setScreen({ name: 'chat', alias: a, networkId: net })} />
                     ) : (
                       <View style={styles.twoPaneEmpty}>
                         <Ionicons name="chatbubbles-outline" size={52} color={colors.textMuted} />
@@ -1314,6 +1315,7 @@ function AppRoot() {
                 <NodeDetailScreen
                   cfg={cfg}
                   alias={screen.alias}
+                  highlightCodexLogin={screen.focusCodexLogin}
                   onBack={() => setScreen({ name: 'agents' })}
                   onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })}
                   onOpenChat={(a, net) => setScreen({ name: 'chat', alias: a, networkId: net })}
@@ -1424,6 +1426,7 @@ function AppRoot() {
                       onOpenGroup={g => setScreen(groupScreenFor(g))}
                       onOpenPicker={() => setScreen({ name: 'picker' })}
                       onOpenNodeDetail={alias => setScreen({ name: 'nodeDetail', alias })}
+                      onOpenCodexLoginNode={alias => setScreen({ name: 'nodeDetail', alias, focusCodexLogin: true })}
                       onOpenSkillReview={() => setScreen({ name: 'hubSkills', tab: 'pending' })}
                       pinnedAliases={mobilePins}
                       onTogglePin={toggleMobilePin}
@@ -1678,7 +1681,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
   : screen.name === 'serverNodeDetail' ? <NodeDetailScreen cfg={cfg} alias={screen.alias} onBack={() => setScreen({ name: 'serverNodes' })} desktop onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenChat={(a, net) => setScreen({ name: 'chat', alias: a, networkId: net })} />
   : screen.name === 'settings' ? <SettingsScreen cfg={cfg} onLogout={onLogout} onLocalDataDeleted={onLocalDataDeleted} onAddAccount={onAddAccount} onSwitchProfile={onSwitchProfile} onReauthProfile={onReauthProfile} onProfileEdited={onProfileEdited} />
   : screen.name === 'taskDetail' ? <TaskDetailScreen cfg={cfg} taskId={screen.taskId} onBack={() => setScreen({ name: 'tasks' })} desktop onOpenChat={alias => setScreen({ name: 'chat', alias })} />
-  : screen.name === 'nodeDetail' ? <NodeDetailScreen cfg={cfg} alias={screen.alias} onBack={() => setScreen({ name: 'agents' })} desktop onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenChat={(a, net) => setScreen({ name: 'chat', alias: a, networkId: net })} />
+  : screen.name === 'nodeDetail' ? <NodeDetailScreen cfg={cfg} alias={screen.alias} highlightCodexLogin={screen.focusCodexLogin} onBack={() => setScreen({ name: 'agents' })} desktop onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenChat={(a, net) => setScreen({ name: 'chat', alias: a, networkId: net })} />
   : screen.name === 'nodeInfo' ? <NodeDetailScreen cfg={cfg} alias={screen.alias} onBack={() => setScreen(chatBackFromNodeInfo(screen))} readOnly desktop onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} />
   : screen.name === 'logs' ? <LogsScreen cfg={cfg} onBack={() => setScreen({ name: 'server' })} onOpenChat={(alias, focusTaskId) => setScreen({ name: 'chat', alias, focusTaskId })} onOpenTask={taskId => setScreen({ name: 'taskDetail', taskId })} desktop />
   : screen.name === 'picker' ? <HostSupervisorPickerScreen cfg={cfg} onBack={() => setScreen({ name: 'server' })} onPicked={d => setScreen({ name: 'wizard', daemon: d })} desktop />
@@ -1767,7 +1770,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
             }
           }} />
         ) : (
-          <AgentsScreen cfg={cfg} compact selectedAlias={screen.name === 'chat' || screen.name === 'nodeInfo' ? screen.alias : undefined} pinnedAliases={pinnedAliases} onTogglePin={togglePin} mutedAliases={mutedAliases} onToggleMute={toggleMute} onOpenChatWindow={alias => { void openRememberedChatWindow(alias, cfg.profileId, cfg.username || maskedHubHost(cfg.serverUrl)); }} onOpenChat={(alias, networkId) => setScreen({ name: 'chat', alias, networkId })} onOpenPerson={p => setScreen(dmScreenFor(p))} selectedPerson={screen.name === 'dm' ? screen.alias : undefined} onOpenGroup={g => setScreen(groupScreenFor(g))} selectedGroup={screen.name === 'group' ? screen.alias : undefined} onOpenPicker={() => setScreen({ name: 'quickCreate' })} onOpenNodeDetail={alias => setScreen({ name: 'nodeDetail', alias })} onOpenSkillReview={() => setScreen({ name: 'hubSkills', tab: 'pending' })} />
+          <AgentsScreen cfg={cfg} compact selectedAlias={screen.name === 'chat' || screen.name === 'nodeInfo' ? screen.alias : undefined} pinnedAliases={pinnedAliases} onTogglePin={togglePin} mutedAliases={mutedAliases} onToggleMute={toggleMute} onOpenChatWindow={alias => { void openRememberedChatWindow(alias, cfg.profileId, cfg.username || maskedHubHost(cfg.serverUrl)); }} onOpenChat={(alias, networkId) => setScreen({ name: 'chat', alias, networkId })} onOpenPerson={p => setScreen(dmScreenFor(p))} selectedPerson={screen.name === 'dm' ? screen.alias : undefined} onOpenGroup={g => setScreen(groupScreenFor(g))} selectedGroup={screen.name === 'group' ? screen.alias : undefined} onOpenPicker={() => setScreen({ name: 'quickCreate' })} onOpenNodeDetail={alias => setScreen({ name: 'nodeDetail', alias })} onOpenCodexLoginNode={alias => setScreen({ name: 'nodeDetail', alias, focusCodexLogin: true })} onOpenSkillReview={() => setScreen({ name: 'hubSkills', tab: 'pending' })} />
         )}
       </View> : null}
       <GlassContent style={desktopStyles.content}>

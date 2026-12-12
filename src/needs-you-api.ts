@@ -28,10 +28,12 @@ export const NEEDS_YOU_KIND_ORDER: readonly NeedsYouKind[] = [
   'failed_task',
 ];
 
+export type NeedsYouNodeAlertReason = 'status' | 'agy_login' | 'codex_login' | 'missing_secrets';
+
 export type NeedsYouActionTarget =
   | { kind: 'chat'; alias: string; node_id: string | null; message_id?: string; task_id?: string }
   | { kind: 'human_dm'; username: string; message_id: string }
-  | { kind: 'node'; alias: string; node_id: string | null; reason: 'status' | 'agy_login' | 'missing_secrets' }
+  | { kind: 'node'; alias: string; node_id: string | null; reason: NeedsYouNodeAlertReason }
   | { kind: 'skill_review'; skill_id: string; slug: string; version: string };
 
 export interface NeedsYouItem {
@@ -66,7 +68,7 @@ export type NeedsYouFetchResult =
 export type NeedsYouRoute =
   | { kind: 'chat'; alias: string; networkId?: string }
   | { kind: 'dm'; username: string }
-  | { kind: 'node'; alias: string }
+  | { kind: 'node'; alias: string; reason?: NeedsYouNodeAlertReason }
   | { kind: 'skill_review'; skillId?: string };
 
 const unsupportedHubUrls = new Set<string>();
@@ -132,7 +134,10 @@ function normalizeActionTarget(raw: unknown): NeedsYouActionTarget | string | nu
     };
   }
   if (kind === 'node' && typeof rec.alias === 'string' && rec.alias.trim()) {
-    const reason = rec.reason === 'agy_login' || rec.reason === 'missing_secrets' ? rec.reason : 'status';
+    const reason: NeedsYouNodeAlertReason =
+      rec.reason === 'agy_login' || rec.reason === 'codex_login' || rec.reason === 'missing_secrets'
+        ? rec.reason
+        : 'status';
     return {
       kind: 'node',
       alias: rec.alias.trim(),
@@ -288,7 +293,7 @@ export function resolveNeedsYouRoute(
       return { kind: 'dm', username: target.username };
     }
     if (target.kind === 'node' && target.alias) {
-      return { kind: 'node', alias: target.alias };
+      return { kind: 'node', alias: target.alias, reason: target.reason };
     }
     if (target.kind === 'skill_review') {
       return { kind: 'skill_review', skillId: target.skill_id || undefined };

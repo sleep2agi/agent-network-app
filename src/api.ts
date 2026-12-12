@@ -54,6 +54,10 @@ export interface Session extends TurnCapabilityReport {
   /** agy（antigravity-acp）远程 `agy acp --login` 能力位与登录状态投影。 */
   agy_login_capable?: boolean | null;
   agy_login_state?: 'logged_in' | 'needs_login' | 'not_logged_in' | 'unknown' | null;
+  /** #6131 / #6135 — Codex 单节点 Device Code 登录能力位、登录状态与脱敏账号投影。 */
+  codex_login_capable?: boolean | null;
+  codex_login_state?: 'logged_in' | 'expired' | 'needs_login' | null;
+  codex_account?: string | null;
   /** #6022 (Hub #4098) — agy 周额度与 5 小时剩余额度快照；`?light=1` 省略该键，旧节点/非 agy 为 null/undefined。 */
   agy_quota?: AgyQuotaSnapshot | null;
   /** #6045 — optional OpenCode V2 live session context / usage snapshot (omitted by older nodes/Hubs). */
@@ -452,6 +456,9 @@ export interface HubNode extends TurnCapabilityReport {
     turn_steer_capable?: boolean | null;
     agy_login_capable?: boolean | null;
     agy_login_state?: 'logged_in' | 'needs_login' | 'not_logged_in' | 'unknown' | null;
+    codex_login_capable?: boolean | null;
+    codex_login_state?: 'logged_in' | 'expired' | 'needs_login' | null;
+    codex_account?: string | null;
     agy_quota?: AgyQuotaSnapshot | null;
     opencode_usage?: OpencodeUsageSnapshot | null;
     model?: string | null;
@@ -485,6 +492,10 @@ export interface HubNode extends TurnCapabilityReport {
   agy_login_capable?: boolean | null;
   /** agy 节点是否支持纯改模型热切换（不重启、不丢进程内会话）。 */
   agy_hot_model_capable?: boolean | null;
+  /** #6131 / #6135 — Codex 单节点 Device Code 登录能力位、登录状态与双层脱敏账号（full & light=1 均投影）。 */
+  codex_login_capable?: boolean | null;
+  codex_login_state?: 'logged_in' | 'expired' | 'needs_login' | null;
+  codex_account?: string | null;
   /**
    * #4976（Hub ≥ 0.9.0-preview.287 / #3641）—— 服务端把「目录会不会有」这件事显式投影出来，
    * 客户端不用再靠 runtime + catalog 猜：
@@ -2127,6 +2138,10 @@ export interface NodeConfigRead {
   opencode_variant_config_capable?: boolean;
   /** agy 节点是否显式声明支持纯改模型热切（不重启）。 */
   agy_hot_model_capable?: boolean;
+  /** #6131 / #6135 — Codex 单节点 Device Code 登录能力位、登录状态与脱敏账号投影。 */
+  codex_login_capable?: boolean;
+  codex_login_state?: 'logged_in' | 'expired' | 'needs_login' | null;
+  codex_account?: string | null;
   /** #4099：最近一次下发终局（null = 从未下发）。res.ok 只是 pending，不是 ack。 */
   last_update?: {
     update_id?: string | null;

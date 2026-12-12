@@ -156,6 +156,7 @@ export default function AgentsScreen({
   onOpenChat,
   onOpenPicker,
   onOpenNodeDetail,
+  onOpenCodexLoginNode,
   onOpenSkillReview,
   onOpenPerson,
   selectedPerson,
@@ -181,6 +182,8 @@ export default function AgentsScreen({
    *  没有 onTogglePin 的列表(桌面「服务器 → 节点」)没有菜单,长按仍直接进节点详情。
    *  `onPress` remains the high-frequency path to chat and is NOT changed (通信龙 red-line 71ee862d). */
   onOpenNodeDetail: (alias: string) => void;
+  /** #6138 — 点击「需要你」Codex 登录过期告警直达节点详情并高亮 Codex 登录卡。 */
+  onOpenCodexLoginNode?: (alias: string) => void;
   /** #6134 — 点击「需要你」待审技能条目直达 SkillHub 审核入口。 */
   onOpenSkillReview?: () => void;
   /** 人员区块(同网络的其他人,私信)。不传 = 不画(比如「服务器 → 节点」那个列表)。 */
@@ -1482,6 +1485,7 @@ export default function AgentsScreen({
           compact={compact}
           onOpenChat={onOpenChat}
           onOpenNodeDetail={onOpenNodeDetail}
+          onOpenCodexLoginNode={onOpenCodexLoginNode}
           onOpenDm={username => {
             const matched = people.find(p => p.username === username);
             onOpenPerson(matched ?? { user_id: '', username, display_name: null });
