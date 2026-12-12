@@ -1019,7 +1019,9 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
           readbackRef.current(after);
         }
         setAcpDraft('');
-        setAcpNotice(expectHot ? `已切换为 ${label}（下回合直接生效）` : `已下发 ${label}，节点正在重启应用`);
+        setAcpNotice(expectHot
+          ? t('chat.modelPicker.codexHotApplied', { value: label })
+          : t('chat.modelPicker.codexRestartApplied', { value: label }));
       } catch (e: unknown) {
         setAcpError(t('chat.modelPicker.failed', { message: e instanceof Error ? e.message : String(e) }));
       } finally {
@@ -1035,7 +1037,7 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
             testID="model-palette-codex-search"
             value={query}
             onChangeText={setQuery}
-            placeholder="搜索 Codex 模型…"
+            placeholder={t('chat.modelPicker.codexSearch')}
             placeholderTextColor={colors.textMuted}
             autoCapitalize="none"
             autoCorrect={false}
@@ -1069,7 +1071,7 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
         >
           {filteredModels.length === 0 ? (
             <Text style={styles.source} testID="model-palette-codex-empty">
-              {allModels.length === 0 ? '节点尚未上报 Codex 模型列表，可在下方手动输入模型 ID。' : '没有匹配的模型。'}
+              {allModels.length === 0 ? t('chat.modelPicker.codexEmptyCatalog') : t('chat.modelPicker.codexNoMatch')}
             </Text>
           ) : filteredModels.map(id => {
             const active = id === activeCodexModel;
@@ -1096,7 +1098,7 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
 
         <View style={{ paddingHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: spacing.xs, gap: spacing.xs }} testID="model-palette-codex-effort">
           <Text style={[styles.source, { paddingHorizontal: 0, paddingVertical: 0 }]}>
-            思考程度（当前：{CODEX_REASONING_EFFORT_LABELS[activeCodexEffort]}）
+            {t('chat.modelPicker.codexEffortTitle', { value: CODEX_REASONING_EFFORT_LABELS[activeCodexEffort] })}
           </Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
             {effortChoices.map(effort => {
@@ -1109,7 +1111,12 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
                   accessibilityState={{ selected: active, disabled: acpSaving || !codexAvailability.enabled }}
                   disabled={acpSaving || !codexAvailability.enabled}
                   onPress={() => {
-                    if (!active) void saveCodexPatch({ flags: { modelReasoningEffort: effort } }, `思考程度 ${CODEX_REASONING_EFFORT_LABELS[effort]}`);
+                    if (!active) {
+                      void saveCodexPatch(
+                        { flags: { modelReasoningEffort: effort } },
+                        t('chat.modelPicker.codexEffortLabel', { value: CODEX_REASONING_EFFORT_LABELS[effort] }),
+                      );
+                    }
                   }}
                   style={[styles.acpChip, active && { borderColor: colors.accent, backgroundColor: colors.tonalBg }]}
                 >
@@ -1123,7 +1130,7 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
         </View>
 
         <Text style={styles.source} testID="model-palette-source">
-          {`${reportedModels?.length ? `来自节点实时目录（${reportedModels.length} 个）` : '等待节点上报模型目录'} · ${codexHotCapable ? '热生效（不重启）' : '修改后重启生效'}`}
+          {`${reportedModels?.length ? t('chat.modelPicker.codexSourceReported', { count: reportedModels.length }) : t('chat.modelPicker.codexSourceWaiting')} · ${codexHotCapable ? t('chat.modelPicker.codexModeHot') : t('chat.modelPicker.codexModeRestart')}`}
         </Text>
         {!codexAvailability.enabled ? (
           <Text style={styles.source} testID="model-palette-codex-unavailable">{codexAvailability.hint}</Text>
