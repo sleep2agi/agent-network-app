@@ -1,0 +1,41 @@
+import { registerTranslations } from './i18n';
+
+// #6141 (父卡 #6136 PR 3) — 新建节点一键 Git Worktree 开关、节点详情只读标识与安全删除复选框中英双语文案。
+export const gitWorktreeTranslations = {
+  'gitWorktree.wizard.title': ['使用独立 Git Worktree 隔离工作区', 'Isolate workspace with Git Worktree'],
+  'gitWorktree.wizard.subtitle': ['基于工作目录所在的 Git 仓库自动创建独立分支与工作目录，不污染主仓', 'Create an isolated branch and directory from the Git repo without touching the main checkout'],
+  'gitWorktree.wizard.off': ['已关闭', 'Off'],
+  'gitWorktree.wizard.on': ['已开启', 'On'],
+  'gitWorktree.wizard.branchLabel': ['新分支名（可选）', 'New branch name (optional)'],
+  'gitWorktree.wizard.branchPlaceholder': ['留空由 Daemon 自动生成，如 agent/worker-1', 'Leave blank to auto-generate, e.g. agent/worker-1'],
+  'gitWorktree.wizard.baseLabel': ['基准分支（可选）', 'Base branch (optional)'],
+  'gitWorktree.wizard.basePlaceholder': ['留空默认从当前 HEAD 分出，如 main', 'Leave blank to branch from HEAD, e.g. main'],
+  'gitWorktree.wizard.advancedShow': ['高级：自定义 Worktree 目录', 'Advanced: custom worktree directory'],
+  'gitWorktree.wizard.advancedHide': ['收起自定义 Worktree 目录', 'Hide custom worktree directory'],
+  'gitWorktree.wizard.pathLabel': ['Worktree 目标路径（可选）', 'Worktree target path (optional)'],
+  'gitWorktree.wizard.pathPlaceholder': ['留空自动落在源仓同级外部目录', 'Leave blank to place alongside source repo'],
+  'gitWorktree.wizard.pathHint': ['必须为源仓库外部的绝对路径（如 /…、~/… 或 C:\\…），不含 .. 穿越', 'Must be an absolute path outside the source repo (/…, ~/…, or C:\\…) without .. segments'],
+  'gitWorktree.card.title': ['Git Worktree 隔离工作区', 'Git Worktree'],
+  'gitWorktree.card.branch': ['分支', 'Branch'],
+  'gitWorktree.card.baseBranch': ['基准分支', 'Base'],
+  'gitWorktree.card.sourceRepo': ['源仓库', 'Source repo'],
+  'gitWorktree.delete.checkbox': ['同时移除 Git Worktree 工作目录（仅工作区干净时生效）', 'Also remove Git Worktree directory (clean workspace only)'],
+  'gitWorktree.delete.hint': ['默认保留代码目录；若工作区存在未提交改动，Daemon 会安全拒绝删除目录以防丢代码。', 'Preserved by default. If uncommitted changes exist, the daemon safely refuses to remove the directory.'],
+  'gitWorktree.error.git_worktree_invalid': ['Git Worktree 参数格式无效，请检查后重试', 'Invalid Git Worktree options. Please check your inputs and try again'],
+  'gitWorktree.error.git_worktree_git_unavailable': ['目标机器未安装 git 或不在 PATH 中，无法创建 Worktree', 'git is not available on the target machine PATH'],
+  'gitWorktree.error.git_worktree_not_a_repo': ['所选工作目录不是有效的 Git 仓库，无法开启 Worktree 隔离', 'Selected working directory is not a valid Git repository'],
+  'gitWorktree.error.git_worktree_invalid_branch': ['分支名格式不合法：不能以 - 开头，不能包含空格、..、控制字符或保留名 HEAD', 'Invalid branch name: cannot start with -, contain spaces, .., control chars, or be HEAD'],
+  'gitWorktree.error.git_worktree_branch_exists': ['目标分支已存在或已被其他 Worktree 检出，请换一个分支名', 'Branch already exists or is checked out by another worktree'],
+  'gitWorktree.error.git_worktree_invalid_base': ['基准分支格式不合法：不能以 - 开头，不能包含空格、.. 或控制字符', 'Invalid base branch: cannot start with -, contain spaces, .., or control chars'],
+  'gitWorktree.error.git_worktree_base_not_found': ['源仓库中找不到指定的基准分支或提交，请确认分支名', 'Base branch or commit was not found in the source repository'],
+  'gitWorktree.error.git_worktree_invalid_path': ['Worktree 路径不合法：须为绝对路径且不能包含 .. 穿越或非法字符', 'Invalid worktree path: must be absolute without .. traversal or forbidden characters'],
+  'gitWorktree.error.git_worktree_path_exists': ['Worktree 目标目录已存在或与其他 Worktree 重叠，请更换路径或留空自动分配', 'Worktree target directory already exists or overlaps another worktree'],
+  'gitWorktree.error.git_worktree_path_inside_repo': ['Worktree 目录不能建在源 Git 仓库内部，请留空自动分配或指定源仓外部路径', 'Worktree directory cannot be nested inside the source repository'],
+  'gitWorktree.error.git_worktree_add_failed': ['创建 Git Worktree 失败，请检查源仓库状态与目录权限', 'Failed to create Git Worktree. Check repository status and permissions'],
+  'gitWorktree.error.git_worktree_not_registered': ['该目录未注册为源仓库的 Git Worktree，已安全保留目录未删除', 'Directory is not a registered Git Worktree; preserved safely without deletion'],
+  'gitWorktree.error.git_worktree_in_use': ['该 Worktree 仍有其他节点正在使用，已安全保留目录未删除', 'Worktree is still in use by another node; preserved safely without deletion'],
+  'gitWorktree.error.git_worktree_dirty': ['工作区存在未提交改动，已安全保留代码目录、未强制删除；清理或提交改动后再移除即可', 'Uncommitted changes detected — code directory was safely preserved and not force-deleted'],
+  'gitWorktree.error.git_worktree_remove_failed': ['移除 Git Worktree 目录失败，代码目录可能仍保留在宿主机上', 'Failed to remove Git Worktree directory; files may still remain on the host'],
+} as const;
+
+registerTranslations(gitWorktreeTranslations);

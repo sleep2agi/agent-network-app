@@ -2,6 +2,7 @@
 // 老 Hub 404/缺少身份或启动证据 → 尚未确认,不能用同名节点冒充本次创建成功。
 // 纯函数:把 daemon 回的 status/error 变成向导该显示的话。
 import { describeWorkdirError } from './create-node-workdir';
+import { describeGitWorktreeError } from './git-worktree';
 import { describeCopresenceError } from './create-node-request';
 import { describeNodeNameRejection } from './node-name';
 import { describeOpenCodeCreateError } from './opencode-create-options';
@@ -46,6 +47,8 @@ export function createRequestVerdict(row: CreateRequestRow | null | undefined, n
     const head = status === 'runtime_capability_check_failed'
       ? `daemon 说它不支持 ${row.runtime ?? '这个'} runtime`
       : status === 'rejected' ? 'daemon 拒绝了这次创建' : 'daemon 启动子节点失败';
+    const wt = describeGitWorktreeError(why);
+    if (wt) return { kind: 'failed', text: `${wt}（${why}）` };
     // 工作目录被 daemon 拒(是家目录 / 系统目录 / 已有别的节点…):给一句人话,原始码留在括号里便于排查。
     const wd = describeWorkdirError(why);
     if (wd) return { kind: 'failed', text: `${head}:${wd}(${why})` };

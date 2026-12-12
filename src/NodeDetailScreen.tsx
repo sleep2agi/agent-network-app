@@ -78,7 +78,7 @@ import NodeDescriptionCard from './NodeDescriptionCard';
 import PromptPendingCard from './PromptPendingCard';
 import { promptPendingFromNode } from './prompt-pending';
 import { useEdgeSwipeBackOverride } from './edge-swipe-back-store';
-import { fetchHostSupervisors, fetchHubNodes, fetchNodeConfig, fetchNodeStatus, runNodeLifecycleAction, type HostSupervisorDaemon, type HubConfig, type HubNode, type NodeLifecycleAction, type Session } from './api';
+import { fetchHostSupervisors, fetchHubNodes, fetchNodeConfig, fetchNodeLifecycleRequest, fetchNodeStatus, runNodeLifecycleAction, type HostSupervisorDaemon, type HubConfig, type HubNode, type NodeLifecycleAction, type Session } from './api';
 import { styles } from './app-styles';
 import { colors, onThemeChange, radius, spacing, statusColor, type as typeScale, weight } from './theme';
 import { popoutHeaderChrome, type PopoutChrome } from './window-shell';
@@ -99,6 +99,8 @@ import AgyLoginCard from './AgyLoginCard';
 import AgyQuotaCard, { AgyQuotaSummaryPill } from './AgyQuotaCard';
 import CodexLoginCard, { CodexLoginModal } from './CodexLoginCard';
 import { extractCodexLoginProjection } from './codex-login-api';
+import NodeWorktreeCard, { DeleteNodeWorktreeCheckbox } from './NodeWorktreeCard';
+import { describeGitWorktreeError, extractWorktreeMetadata } from './git-worktree';
 import TokenUsageCard, { TokenUsageBadge } from './TokenUsageCard';
 import { extractAgyQuota, formatAgyQuotaHeaderSummary, isAgyRuntime, pickFresherAgyQuota } from './agy-quota-model';
 import { extractOpencodeUsage, formatTokenUsageBadge, resolveSessionTokenUsage } from './token-usage-model';
@@ -332,6 +334,39 @@ export default function NodeDetailScreen({
   const [nodeListState, setNodeListState] = useState<'loading' | 'loaded' | 'failed'>('loading');
   const [pendingAction, setPendingAction] = useState<NodeLifecycleAction | null>(null);
   const [confirmAlias, setConfirmAlias] = useState('');
+  const [removeWorktree, setRemoveWorktree] = useState(false);
+  const [deleteWatch, setDeleteWatch] = useState<{ requestId: string; deadline: number } | null>(null);
+  useEffect(() => { setRemoveWorktree(false); setDeleteWatch(null); }, [alias]);
+  useEffect(() => {
+    if (!deleteWatch) return;
+    let alive = true;
+    const poll = async () => {
+      if (!alive) return;
+      if (Date.now() >= deleteWatch.deadline) {
+        setDeleteWatch(null);
+        return;
+      }
+      try {
+        const req = await fetchNodeLifecycleRequest(effectiveCfg, 'delete', deleteWatch.requestId);
+        if (!alive) return;
+        if (!req || req.status === 'stopped') {
+          setDeleteWatch(null);
+          return;
+        }
+        if (req.status === 'stop_failed') {
+          const wtMsg = describeGitWorktreeError(req.error);
+          setActionMessage(wtMsg ?? req.error ?? '删除未能完成');
+          setDeleteWatch(null);
+          return;
+        }
+      } catch {
+        // 老 Hub 或临时网络抖动：静默继续直到截止时间
+      }
+    };
+    const timer = setInterval(() => { void poll(); }, 1_500);
+    void poll();
+    return () => { alive = false; clearInterval(timer); };
+  }, [deleteWatch, effectiveCfg]);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionMessage, setActionMessage] = useState('');
   // board #585 —— 提交启动后等节点上线(只看页面本来就在轮询的节点 / 会话状态,不另起轮询)。
@@ -692,23 +727,34 @@ export default function NodeDetailScreen({
   const control = node ? nodeControlView({ node, danger, online, hostname: node.hostname ?? s.hostname, daemons: hostDaemons, networkId: effectiveNetworkId }) : null;
   const backgroundTarget = sessionControlTarget(cfg, s, alias);
   const chipColor = statusColor(s.status, online);
+  const worktreeMeta = extractWorktreeMetadata(node, s);
   const executeLifecycle = async () => {
     if (!pendingAction || !node || actionBusy) return;
     setActionBusy(true);
     setActionMessage('');
-    const result = await runNodeLifecycleAction(effectiveCfg, pendingAction, node);
+    const shouldRemoveWorktree = pendingAction === 'delete_node' && !!worktreeMeta && removeWorktree;
+    const result = await runNodeLifecycleAction(
+      effectiveCfg,
+      pendingAction,
+      node,
+      shouldRemoveWorktree ? { removeWorktree: true } : {},
+    );
     setActionBusy(false);
     if (!result.ok) {
-      setActionMessage(result.error === 'node_busy_in_flight'
-        ? `节点仍有 ${result.in_flight_count ?? 1} 个处理中任务，未强制操作`
-        : ['adopted_restart_requires_daemon', 'lifecycle_identity_unavailable'].includes(result.error) ? adoptionError(result.error)
-        : pendingAction === 'start_node' ? startErrorMessage(result.error) : result.error);
+      const wtErr = describeGitWorktreeError(result.error);
+      setActionMessage(wtErr
+        ?? (result.error === 'node_busy_in_flight'
+          ? `节点仍有 ${result.in_flight_count ?? 1} 个处理中任务，未强制操作`
+          : ['adopted_restart_requires_daemon', 'lifecycle_identity_unavailable'].includes(result.error) ? adoptionError(result.error)
+          : pendingAction === 'start_node' ? startErrorMessage(result.error) : result.error));
       return;
     }
     setStartWatch(pendingAction === 'start_node' ? { deadline: Date.now() + START_WAIT_MS, sawStarting: false } : null);
+    setDeleteWatch(shouldRemoveWorktree && result.request_id ? { requestId: result.request_id, deadline: Date.now() + 15_000 } : null);
     setActionMessage(pendingAction === 'start_node' ? START_SUBMITTED_MESSAGE : pendingAction === 'restart_node' ? '重启请求已提交' : pendingAction === 'stop_node' ? '停止请求已提交' : '删除请求已提交');
     setPendingAction(null);
     setConfirmAlias('');
+    setRemoveWorktree(false);
     void load();
   };
 
@@ -999,6 +1045,8 @@ export default function NodeDetailScreen({
           highlighted={highlightCodexLogin}
           testID="node-overview-codex-login"
         />
+        {/* #6141 —— Git Worktree 只读元数据标识（无 worktree 元数据时完全不占位）。 */}
+        <NodeWorktreeCard metadata={worktreeMeta} testID="node-overview-worktree" />
         {/* #6045 / #6054 —— OpenCode V2 / 通用 Token 用量卡片（含 24h 曲线与 30d 热力格子，无数据时静默不占位）。 */}
         <TokenUsageCard usage={nodeTokenUsage} opencodeUsage={nodeOpencodeUsage} agyQuota={agyQuota} cfg={cfg} nodeId={node?.node_id ?? s?.node_id ?? null} networkId={s?.network_id ?? cfg.networkId ?? null} testID="node-overview-token-usage" />
         <View>
@@ -1321,7 +1369,7 @@ export default function NodeDetailScreen({
                 ) : null}
                 <NodeActionButton label="重启节点" tone="neutral" disabled={!danger.restart.enabled} disabledHint={danger.restart.reason} onPress={() => setPendingAction('restart_node')} />
                 <NodeActionButton label="停止节点" tone="caution" disabled={!danger.stop.enabled} disabledHint={danger.stop.reason} onPress={() => setPendingAction('stop_node')} />
-                <NodeActionButton label="删除节点" tone="danger" disabled={!danger.stopDelete.enabled} disabledHint={danger.stopDelete.reason} onPress={() => setPendingAction('delete_node')} />
+                <NodeActionButton label="删除节点" tone="danger" disabled={!danger.stopDelete.enabled} disabledHint={danger.stopDelete.reason} onPress={() => { setRemoveWorktree(false); setPendingAction('delete_node'); }} />
               </View>
               {danger.start.reason || danger.restart.reason || danger.stop.reason || danger.stopDelete.reason ? (
                 <View style={{ gap: spacing.xs }} testID="node-danger-reasons">
@@ -1414,7 +1462,7 @@ export default function NodeDetailScreen({
         </View>
       </Modal>
 
-      <Modal transparent visible={!!pendingAction && (!readOnly || OVERVIEW_ACTIONS.includes(pendingAction))} onRequestClose={() => setPendingAction(null)} animationType="fade">
+      <Modal transparent visible={!!pendingAction && (!readOnly || OVERVIEW_ACTIONS.includes(pendingAction))} onRequestClose={() => { setPendingAction(null); setRemoveWorktree(false); }} animationType="fade">
         <ModalKeyboardAvoider scrim="rgba(0,0,0,0.55)">
         <View style={[{ flex: 1, alignItems: 'center', justifyContent: 'center' }, withBasePadding(dialogSafe, spacing.xl)]}>
           <View style={{ width: '100%', maxWidth: 420, borderRadius: radius.surface, backgroundColor: colors.card, padding: spacing.xl, gap: spacing.md, ...elevated('floating') }}>
@@ -1427,8 +1475,14 @@ export default function NodeDetailScreen({
             {pendingAction === 'delete_node' ? (
               <TextInput value={confirmAlias} onChangeText={setConfirmAlias} autoCapitalize="none" placeholder={alias} placeholderTextColor={colors.textMuted} style={{ color: colors.text, borderWidth: 1, borderColor: colors.border, borderRadius: radius.control, padding: spacing.md }} />
             ) : null}
+            {pendingAction === 'delete_node' && worktreeMeta ? (
+              <DeleteNodeWorktreeCheckbox
+                checked={removeWorktree}
+                onToggle={() => setRemoveWorktree(v => !v)}
+              />
+            ) : null}
             <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm }}>
-              <Pressable style={styles.retryBtn} onPress={() => { setPendingAction(null); setConfirmAlias(''); }}><Text style={styles.retryBtnText}>返回</Text></Pressable>
+              <Pressable style={styles.retryBtn} onPress={() => { setPendingAction(null); setConfirmAlias(''); setRemoveWorktree(false); }}><Text style={styles.retryBtnText}>返回</Text></Pressable>
               <Pressable
                 style={[styles.retryBtn, pendingAction === 'delete_node' && { backgroundColor: colors.card, borderColor: colors.failed, borderWidth: 1 }, (actionBusy || (pendingAction === 'delete_node' && confirmAlias !== alias)) && { opacity: 0.4 }]}
                 disabled={actionBusy || (pendingAction === 'delete_node' && confirmAlias !== alias)}

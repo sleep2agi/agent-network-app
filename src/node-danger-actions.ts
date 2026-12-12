@@ -146,6 +146,6 @@ export function startErrorMessage(error: string): string {
 /** 操作结果那一行的颜色:成功绿、还在等/超时黄、出错红。 */
 export function actionMessageTone(message: string): 'ok' | 'warn' | 'error' {
   if (message.includes('已提交') || message.includes('已上线')) return 'ok';
-  if (message.includes('还没上线')) return 'warn';
+  if (message.includes('还没上线') || message.includes('已安全保留代码目录') || message.includes('safely preserved')) return 'warn';
   return 'error';
 }
