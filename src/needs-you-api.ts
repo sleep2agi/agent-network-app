@@ -1,10 +1,11 @@
 /**
- * #6134 (父卡 #6130 PR 2) — 全局「Needs You（需要你）」待拍板收件箱数据层（零 react-native 依赖）。
+ * #6134 / #6158 — 全局「Needs You（需要你）」待拍板收件箱数据层（零 react-native 依赖）。
  *
- * 与 Hub PR #4174（`server/src/needs-you.ts`）`GET /api/needs-you?network_id=<net>&limit=30` 精确对齐：
+ * 与 Hub `GET /api/needs-you?network_id=<net>&limit=30[&kind=reply|alert|approval|failed_task]` 对齐：
  * - 复用 `conditional-get.ts`（按 `profileId | serverUrl | token | networkId | path` 严格隔离 ETag 304 零 JSON.parse 缓存）；
- * - 老 Hub（如 0.9.3）返回 404 / 501 / 403 / 非 JSON / 缺少 counts/items 结构时，记住该 Hub 并静默隐藏（0 报错、0 红条、0 重复请求）；
- * - 离屏 / 失焦停轮询纯判定 `shouldPollNeedsYou`，以及 4 类待办的确定性路由解析 `resolveNeedsYouRoute`。
+ * - 老 Hub（0.9.3 等）返回 404 / 501 / 403 / 非 JSON / 缺少 counts/items 结构时，记住该 Hub 并静默隐藏（0 报错、0 重复请求）；
+ * - 老 Hub 忽略或不支持 `?kind=`（返回 400 或返回混合分类）时自动降级到默认快照按类过滤，并区分「计数 > 0 但列表 0 匹配」兜底态；
+ * - 提供纯函数 `computeFilterGroups`（按实测宽度整项分组，无半项裁切）与 `resolveNeedsYouPanelState`（加载/错误/6-0兜底/正常列表）。
  */
 import { appFetch } from './app-fetch';
 import type { HubConfig } from './api';
@@ -20,6 +21,7 @@ export const NEEDS_YOU_DEFAULT_LIMIT = 30;
 export const NEEDS_YOU_PREVIEW_CAP = 8;
 
 export type NeedsYouKind = 'reply' | 'alert' | 'approval' | 'failed_task';
+export type NeedsYouFilter = 'all' | NeedsYouKind;
 
 export const NEEDS_YOU_KIND_ORDER: readonly NeedsYouKind[] = [
   'reply',
@@ -61,8 +63,9 @@ export interface NeedsYouSnapshot {
 }
 
 export type NeedsYouFetchResult =
-  | { kind: 'ok'; snapshot: NeedsYouSnapshot }
-  | { kind: 'not_modified'; snapshot: NeedsYouSnapshot }
+  | { kind: 'ok'; snapshot: NeedsYouSnapshot; legacyFiltered?: boolean }
+  | { kind: 'not_modified'; snapshot: NeedsYouSnapshot; legacyFiltered?: boolean }
+  | { kind: 'kind_unsupported' }
   | { kind: 'unsupported' };
 
 export type NeedsYouRoute =
@@ -72,6 +75,7 @@ export type NeedsYouRoute =
   | { kind: 'skill_review'; skillId?: string };
 
 const unsupportedHubUrls = new Set<string>();
+const kindUnsupportedHubUrls = new Set<string>();
 
 function normalizeBaseUrl(serverUrl: string): string {
   return serverUrl.trim().replace(/\/+$/, '');
@@ -81,18 +85,40 @@ export function isNeedsYouUnsupportedHub(serverUrl: string): boolean {
   return unsupportedHubUrls.has(normalizeBaseUrl(serverUrl));
 }
 
+export function isNeedsYouKindUnsupportedHub(serverUrl: string): boolean {
+  return kindUnsupportedHubUrls.has(normalizeBaseUrl(serverUrl));
+}
+
 export function resetNeedsYouSupportForTest(): void {
   unsupportedHubUrls.clear();
+  kindUnsupportedHubUrls.clear();
+}
+
+export function needsYouScopeKey(
+  cfg: Pick<HubConfig, 'profileId' | 'serverUrl' | 'token' | 'networkId'>,
+): string {
+  return JSON.stringify([
+    cfg.profileId ?? '',
+    normalizeBaseUrl(cfg.serverUrl),
+    cfg.token,
+    cfg.networkId ?? '',
+  ]);
+}
+
+export function needsYouKindCacheKey(scopeKey: string, kind: NeedsYouKind): string {
+  return `${scopeKey}::${kind}`;
 }
 
 export function needsYouPath(
   cfg: Pick<HubConfig, 'networkId'>,
   limit: number = NEEDS_YOU_DEFAULT_LIMIT,
+  kind?: NeedsYouKind | null,
 ): string {
   const params = new URLSearchParams();
   const net = cfg.networkId?.trim();
   if (net) params.set('network_id', net);
   params.set('limit', String(Math.min(50, Math.max(1, Math.floor(limit)))));
+  if (kind) params.set('kind', kind);
   return `/api/needs-you?${params.toString()}`;
 }
 
@@ -221,6 +247,7 @@ export async function fetchNeedsYou(
   cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId' | 'profileId'>,
   opts: {
     limit?: number;
+    kind?: NeedsYouKind | null;
     signal?: AbortSignal;
     fetchImpl?: typeof appFetch;
   } = {},
@@ -229,7 +256,12 @@ export async function fetchNeedsYou(
   if (!base || !cfg.token?.trim()) return { kind: 'unsupported' };
   if (unsupportedHubUrls.has(base)) return { kind: 'unsupported' };
 
-  const path = needsYouPath(cfg, opts.limit ?? NEEDS_YOU_DEFAULT_LIMIT);
+  const requestedKind = opts.kind ?? null;
+  if (requestedKind && kindUnsupportedHubUrls.has(base)) {
+    return { kind: 'kind_unsupported' };
+  }
+
+  const path = needsYouPath(cfg, opts.limit ?? NEEDS_YOU_DEFAULT_LIMIT, requestedKind);
   const doFetch = opts.fetchImpl ?? appFetch;
   const res = await doFetch(`${base}${path}`, {
     method: 'GET',
@@ -246,6 +278,11 @@ export async function fetchNeedsYou(
     unsupportedHubUrls.add(base);
     return { kind: 'unsupported' };
   }
+  // 老 Hub 拒绝 `?kind=` 参数（400 Bad Request）：只标记该 Hub 不支持按类过滤，不把整个 needs-you 标为不可用。
+  if (requestedKind && res.status === 400) {
+    kindUnsupportedHubUrls.add(base);
+    return { kind: 'kind_unsupported' };
+  }
   if (!res.ok && res.status !== 304) {
     throw new Error(`HTTP ${res.status}`);
   }
@@ -257,25 +294,55 @@ export async function fetchNeedsYou(
 
   if (res.status === 304) {
     const cached = getConditionalParsed<NeedsYouSnapshot>(cfg, path);
-    if (cached) return { kind: 'not_modified', snapshot: cloneSnapshot(cached) };
+    if (cached) {
+      if (requestedKind) {
+        const hasOther = cached.items.some(i => i.kind !== requestedKind);
+        const filtered = hasOther
+          ? { ...cloneSnapshot(cached), items: cached.items.filter(i => i.kind === requestedKind) }
+          : cloneSnapshot(cached);
+        return { kind: 'not_modified', snapshot: filtered, ...(hasOther ? { legacyFiltered: true } : {}) };
+      }
+      return { kind: 'not_modified', snapshot: cloneSnapshot(cached) };
+    }
   }
 
   let parsedRaw: unknown;
   try {
     parsedRaw = JSON.parse(text);
   } catch {
-    // 非 JSON（如老 Hub HTML 404 页或网关降级页）视为暂不支持并静默隐藏
+    if (requestedKind) {
+      kindUnsupportedHubUrls.add(base);
+      return { kind: 'kind_unsupported' };
+    }
     unsupportedHubUrls.add(base);
     return { kind: 'unsupported' };
   }
 
   const snapshot = parseNeedsYouPayload(parsedRaw);
   if (!snapshot) {
+    if (requestedKind) {
+      kindUnsupportedHubUrls.add(base);
+      return { kind: 'kind_unsupported' };
+    }
     unsupportedHubUrls.add(base);
     return { kind: 'unsupported' };
   }
 
   setConditionalParsed(cfg, path, snapshot);
+
+  if (requestedKind) {
+    // 老 Hub 忽略 `?kind=` 返回全量混合列表时，前端按类过滤并标注 legacyFiltered
+    const hasOther = snapshot.items.some(i => i.kind !== requestedKind);
+    const filtered = hasOther
+      ? { ...cloneSnapshot(snapshot), items: snapshot.items.filter(i => i.kind === requestedKind) }
+      : cloneSnapshot(snapshot);
+    return {
+      kind: res.status === 304 ? 'not_modified' : 'ok',
+      snapshot: filtered,
+      ...(hasOther ? { legacyFiltered: true } : {}),
+    };
+  }
+
   return { kind: res.status === 304 ? 'not_modified' : 'ok', snapshot: cloneSnapshot(snapshot) };
 }
 
@@ -327,7 +394,7 @@ export function countForKind(counts: NeedsYouCounts, kind: NeedsYouKind): number
 
 export function filterNeedsYouItems(
   items: readonly NeedsYouItem[],
-  filter: 'all' | NeedsYouKind,
+  filter: NeedsYouFilter,
   showAll: boolean,
   cap: number = NEEDS_YOU_PREVIEW_CAP,
 ): { visible: NeedsYouItem[]; filteredTotal: number; hasMore: boolean } {
@@ -337,5 +404,131 @@ export function filterNeedsYouItems(
     visible,
     filteredTotal: filtered.length,
     hasMore: filtered.length > visible.length,
+  };
+}
+
+/**
+ * #6158 DoD 2：按实测宽度将完整筛选项分组，确保首组、中组与末组均无半项裁切。
+ * - 若所有项总宽 + 左右内距 <= containerWidth，返回 overflows=false，单组平铺；
+ * - 若溢出，按 maxGroupWidth 贪心打成完整整组（单个超宽项独占一组，绝不裁切或拆行）。
+ */
+export function computeFilterGroups(
+  itemWidths: readonly number[],
+  containerWidth: number,
+  options: { edgePadding?: number; gap?: number; arrowSlotWidth?: number } = {},
+): { overflows: boolean; groups: number[][] } {
+  const n = itemWidths.length;
+  if (n === 0) return { overflows: false, groups: [] };
+  const edgePad = options.edgePadding ?? 12;
+  const gap = options.gap ?? 4;
+  const arrowSlot = options.arrowSlotWidth ?? 44;
+
+  const totalInline = itemWidths.reduce((sum, w) => sum + Math.max(0, w), 0) + Math.max(0, n - 1) * gap;
+  if (containerWidth <= 0 || totalInline + edgePad * 2 <= containerWidth) {
+    return { overflows: false, groups: [Array.from({ length: n }, (_, i) => i)] };
+  }
+
+  // 预留双向箭头位与左右内距（≥ 12px），确保任意一组停靠时左右都不盖字、无半项且末项右余量 ≥ 12px
+  const maxGroupWidth = Math.max(80, containerWidth - arrowSlot * 2 - edgePad * 2);
+  const groups: number[][] = [];
+  let current: number[] = [];
+  let currentW = 0;
+
+  for (let i = 0; i < n; i++) {
+    const w = Math.max(0, itemWidths[i]);
+    const nextW = current.length === 0 ? w : currentW + gap + w;
+    if (current.length > 0 && nextW > maxGroupWidth) {
+      groups.push(current);
+      current = [i];
+      currentW = w;
+    } else {
+      current.push(i);
+      currentW = nextW;
+    }
+  }
+  if (current.length > 0) groups.push(current);
+
+  // 若两段组且实际只需单向箭头（首组仅右箭头、末组仅左箭头），可检查是否其实恰好放得下
+  return { overflows: groups.length > 1, groups };
+}
+
+export type NeedsYouPanelState =
+  | {
+      kind: 'rows';
+      visible: NeedsYouItem[];
+      filteredTotal: number;
+      hasMore: boolean;
+      refreshing: boolean;
+      staleError: boolean;
+    }
+  | { kind: 'loading'; filter: NeedsYouKind }
+  | { kind: 'error'; filter: NeedsYouKind }
+  | { kind: 'legacy_missing'; filter: NeedsYouKind; expectedCount: number };
+
+/**
+ * #6158 状态机（纯函数）：
+ * - 「全部」直接使用默认无 kind 快照；
+ * - 单分类优先使用同分类缓存/结果（严格按 item.kind === filter 过滤，防错类污染）；
+ * - 无同类缓存且加载中 → loading（「正在加载…」）；
+ * - 无同类缓存且请求失败 → error（「加载失败，请重试」+ 真实重试）；
+ * - 老 Hub 忽略/不支持 kind 导致 count > 0 但 0 条匹配 → legacy_missing（「有 N 项…，最近返回的列表里没有这些记录。」+ 重新加载/查看全部），绝不空白！
+ */
+export function resolveNeedsYouPanelState(input: {
+  snapshot: NeedsYouSnapshot;
+  filter: NeedsYouFilter;
+  showAll: boolean;
+  kindCacheItems: readonly NeedsYouItem[] | undefined;
+  kindLoading: boolean;
+  kindError: boolean;
+  cap?: number;
+}): NeedsYouPanelState {
+  const cap = input.cap ?? NEEDS_YOU_PREVIEW_CAP;
+  if (input.filter === 'all') {
+    const { visible, filteredTotal, hasMore } = filterNeedsYouItems(input.snapshot.items, 'all', input.showAll, cap);
+    return {
+      kind: 'rows',
+      visible,
+      filteredTotal,
+      hasMore,
+      refreshing: false,
+      staleError: false,
+    };
+  }
+
+  const filterKind = input.filter;
+  const expectedCount = countForKind(input.snapshot.counts, filterKind);
+  // 同类条目来源：优先该类独立缓存；若尚无独立缓存，仅用默认快照里已有的同类条目作缓存（绝不混入异类）
+  const baseItems = input.kindCacheItems !== undefined
+    ? input.kindCacheItems.filter(i => i.kind === filterKind)
+    : input.snapshot.items.filter(i => i.kind === filterKind);
+
+  if (baseItems.length > 0) {
+    const { visible, filteredTotal, hasMore } = filterNeedsYouItems(baseItems, filterKind, input.showAll, cap);
+    return {
+      kind: 'rows',
+      visible,
+      filteredTotal,
+      hasMore,
+      refreshing: input.kindLoading,
+      staleError: input.kindError,
+    };
+  }
+
+  if (input.kindLoading) {
+    return { kind: 'loading', filter: filterKind };
+  }
+  if (input.kindError) {
+    return { kind: 'error', filter: filterKind };
+  }
+  if (expectedCount > 0) {
+    return { kind: 'legacy_missing', filter: filterKind, expectedCount };
+  }
+  return {
+    kind: 'rows',
+    visible: [],
+    filteredTotal: 0,
+    hasMore: false,
+    refreshing: false,
+    staleError: false,
   };
 }

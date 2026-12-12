@@ -1488,6 +1488,8 @@ export default function AgentsScreen({
         <NeedsYouBar
           cfg={cfg}
           compact={compact}
+          horizontalInset={compact ? spacing.sm + spacing.md : rowGeom().padX}
+          belowTabs={showTabs}
           onOpenChat={onOpenChat}
           onOpenNodeDetail={onOpenNodeDetail}
           onOpenCodexLoginNode={onOpenCodexLoginNode}

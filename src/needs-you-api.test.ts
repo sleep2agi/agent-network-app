@@ -4,18 +4,23 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  computeFilterGroups,
   fetchNeedsYou,
   filterNeedsYouItems,
+  isNeedsYouKindUnsupportedHub,
   isNeedsYouUnsupportedHub,
   NEEDS_YOU_PREVIEW_CAP,
   needsYouPath,
   parseNeedsYouPayload,
   resetNeedsYouSupportForTest,
+  resolveNeedsYouPanelState,
   resolveNeedsYouRoute,
   shouldPollNeedsYou,
   type NeedsYouItem,
+  type NeedsYouSnapshot,
 } from './needs-you-api';
 import { clearConditionalReads } from './conditional-get';
+import { resolvePalette, THEME_STYLE_IDS } from './theme';
 import type { HubConfig } from './api';
 
 let pass = 0;
@@ -30,13 +35,17 @@ const ck = (name: string, cond: boolean, detail?: unknown) => {
   }
 };
 
-// 1. 路径构造与 limit 钳制
+// 1. 路径构造、limit 钳制与 ?kind= 参数透传
 {
-  ck('needsYouPath 附带 network_id 与默认 limit=30，缺 networkId 时省略参数',
+  ck('needsYouPath 附带 network_id 与默认 limit=30，支持 ?kind= 且缺 networkId 时省略参数',
     needsYouPath({ networkId: 'net_1' }) === '/api/needs-you?network_id=net_1&limit=30'
     && needsYouPath({}) === '/api/needs-you?limit=30'
     && needsYouPath({ networkId: 'net_1' }, 999) === '/api/needs-you?network_id=net_1&limit=50'
-    && needsYouPath({ networkId: 'net_1' }, 0) === '/api/needs-you?network_id=net_1&limit=1');
+    && needsYouPath({ networkId: 'net_1' }, 0) === '/api/needs-you?network_id=net_1&limit=1'
+    && needsYouPath({ networkId: 'net_1' }, 30, 'failed_task') === '/api/needs-you?network_id=net_1&limit=30&kind=failed_task'
+    && needsYouPath({}, 30, 'reply') === '/api/needs-you?limit=30&kind=reply'
+    && needsYouPath({ networkId: 'net_1' }, 30, 'alert') === '/api/needs-you?network_id=net_1&limit=30&kind=alert'
+    && needsYouPath({ networkId: 'net_1' }, 30, 'approval') === '/api/needs-you?network_id=net_1&limit=30&kind=approval');
 }
 
 // 2. 200 → ETag 304 零 JSON.parse 缓存复用 + 跨账号/网络/token 隔离
@@ -246,11 +255,19 @@ const ck = (name: string, cond: boolean, detail?: unknown) => {
   const agentsSrc = readFileSync(join(import.meta.dir, 'AgentsScreen.tsx'), 'utf8');
   const appSrc = readFileSync(join(import.meta.dir, '..', 'App.tsx'), 'utf8');
 
-  ck('NeedsYouBar 在 total <= 0 或不支持时 return null 零占位，并具备可见性/焦点/AppState/AbortController 护栏',
+  ck('NeedsYouBar 在 total <= 0 或不支持时 return null 零占位，并具备可见性/焦点/AppState/AbortController/Esc回焦/无障碍护栏',
     barSrc.includes('if (!snapshot || snapshot.total <= 0) return null;')
+    && !barSrc.includes('needs-you-badge-')
     && barSrc.includes('visibilitychange')
     && barSrc.includes('AbortController')
     && barSrc.includes('AppState')
+    && barSrc.includes('Escape')
+    && barSrc.includes('toggleRef.current?.focus')
+    && barSrc.includes('needs-you-live-region')
+    && barSrc.includes('radius.control')
+    && barSrc.includes('minHeight: 48')
+    && barSrc.includes('minHeight: 44')
+    && barSrc.includes('minHeight: 56')
     && barSrc.includes('testID="needs-you-bar"')
     && barSrc.includes('testID="needs-you-toggle"')
     && barSrc.includes('testID="needs-you-panel"'));
@@ -260,6 +277,218 @@ const ck = (name: string, cond: boolean, detail?: unknown) => {
     && agentsSrc.includes('onOpenSkillReview')
     && (appSrc.match(/onOpenSkillReview=\{\(\) => setScreen\(\{ name: 'hubSkills', tab: 'pending' \}\)\}/g) ?? []).length === 3
     && appSrc.includes("screen.name === 'hubSkills'"));
+}
+
+// 7. #6158 DoD 3/4 — ?kind= 服务端按类筛选、ETag 隔离、老 Hub 400 kind_unsupported、老 Hub 忽略 kind 兜底
+{
+  resetNeedsYouSupportForTest();
+  clearConditionalReads();
+  const cfgNew: HubConfig = { serverUrl: 'http://hub-kind-new.invalid', token: 'tok', networkId: 'net_1', profileId: 'p1' };
+  const requested: string[] = [];
+  const makeItem = (kind: NeedsYouItem['kind'], idx: number): NeedsYouItem => ({
+    kind,
+    id: `${kind}_${idx}`,
+    title: `${kind} 标题 ${idx}`,
+    preview: `${kind} 摘要 ${idx}`,
+    alias: `节点${idx}`,
+    node_id: `n_${idx}`,
+    action_target: kind === 'approval'
+      ? { kind: 'skill_review', skill_id: `sk_${idx}`, slug: `slug-${idx}`, version: '1.0.0' }
+      : kind === 'alert'
+        ? { kind: 'node', alias: `节点${idx}`, node_id: `n_${idx}`, reason: 'status' }
+        : { kind: 'chat', alias: `节点${idx}`, node_id: `n_${idx}`, task_id: `t_${idx}` },
+    at: '2026-12-12 08:30:00',
+  });
+  const default30: NeedsYouItem[] = [
+    ...Array.from({ length: 20 }, (_, i) => makeItem('reply', i)),
+    ...Array.from({ length: 10 }, (_, i) => makeItem('alert', i)),
+  ];
+  const failed6: NeedsYouItem[] = Array.from({ length: 6 }, (_, i) => makeItem('failed_task', i));
+  const counts49 = { replies: 20, alerts: 13, approvals: 10, failed_tasks: 6 };
+
+  const newHubFetch = (async (url: string, init?: RequestInit) => {
+    const u = new URL(url);
+    const kind = u.searchParams.get('kind');
+    requested.push(`${u.pathname}${u.search}`);
+    const etag = kind ? `"ny-kind-${kind}-v1"` : '"ny-all-v1"';
+    const inm = new Headers(init?.headers).get('if-none-match');
+    if (inm === etag) return new Response(null, { status: 304, headers: { etag } });
+    const items = kind === 'failed_task' ? failed6 : default30;
+    return new Response(JSON.stringify({ ok: true, total: 49, counts: counts49, items }), {
+      status: 200,
+      headers: { 'content-type': 'application/json', etag },
+    });
+  }) as unknown as typeof fetch;
+
+  const allRes = await fetchNeedsYou(cfgNew, { fetchImpl: newHubFetch });
+  const failRes1 = await fetchNeedsYou(cfgNew, { kind: 'failed_task', fetchImpl: newHubFetch });
+  const failRes2 = await fetchNeedsYou(cfgNew, { kind: 'failed_task', fetchImpl: newHubFetch });
+  ck('新 Hub 默认 30 条含 0 条失败任务；切 failed_task 发 ?kind=failed_task 返回完整 6 条并独立命中 ETag 304',
+    allRes.kind === 'ok' && allRes.snapshot.items.length === 30
+    && allRes.snapshot.items.filter(i => i.kind === 'failed_task').length === 0
+    && failRes1.kind === 'ok' && !failRes1.legacyFiltered
+    && failRes1.snapshot.items.length === 6 && failRes1.snapshot.items.every(i => i.kind === 'failed_task')
+    && failRes2.kind === 'not_modified' && failRes2.snapshot.items.length === 6
+    && requested.some(r => r.includes('kind=failed_task')));
+
+  // 老 Hub 对 ?kind= 返回 400：仅记住 kind_unsupported，不封杀整个 /api/needs-you
+  const cfgOld400: HubConfig = { serverUrl: 'http://hub-old-400.invalid', token: 'tok', networkId: 'net_1' };
+  let hits400 = 0;
+  const old400Fetch = (async (url: string) => {
+    const u = new URL(url);
+    if (u.searchParams.get('kind')) {
+      hits400++;
+      return new Response('{"error":"invalid_param"}', { status: 400, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({ ok: true, total: 49, counts: counts49, items: default30 }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }) as unknown as typeof fetch;
+
+  const baseOld = await fetchNeedsYou(cfgOld400, { fetchImpl: old400Fetch });
+  const k1 = await fetchNeedsYou(cfgOld400, { kind: 'failed_task', fetchImpl: old400Fetch });
+  const k2 = await fetchNeedsYou(cfgOld400, { kind: 'failed_task', fetchImpl: old400Fetch });
+  ck('老 Hub 对 ?kind= 返回 400 仅记住 kind_unsupported（二次 0 网络请求），整接口仍保持可用',
+    baseOld.kind === 'ok'
+    && k1.kind === 'kind_unsupported' && k2.kind === 'kind_unsupported' && hits400 === 1
+    && isNeedsYouKindUnsupportedHub(cfgOld400.serverUrl)
+    && !isNeedsYouUnsupportedHub(cfgOld400.serverUrl));
+
+  // 老 Hub 忽略 ?kind= 返回混合 30 条（0 条 failed_task）：客户端严格按目标 kind 过滤并标记 legacyFiltered，零错类泄露
+  const cfgOldIgnore: HubConfig = { serverUrl: 'http://hub-old-ignore.invalid', token: 'tok', networkId: 'net_1' };
+  const oldIgnoreFetch = (async () => new Response(
+    JSON.stringify({ ok: true, total: 49, counts: counts49, items: default30 }),
+    { status: 200, headers: { 'content-type': 'application/json' } },
+  )) as unknown as typeof fetch;
+  const igRes = await fetchNeedsYou(cfgOldIgnore, { kind: 'failed_task', fetchImpl: oldIgnoreFetch });
+  ck('老 Hub 忽略 ?kind= 返回混合切片时，严格滤出目标类（0 条错类）并标记 legacyFiltered=true',
+    igRes.kind === 'ok' && igRes.legacyFiltered === true && igRes.snapshot.items.length === 0);
+
+  clearConditionalReads();
+}
+
+// 8. #6158 DoD 2 — 水平整项分组算法（首组、末组、放大字号 0 半项截断，末项距右边界 ≥ 12）
+{
+  const widths5 = [68, 72, 84, 84, 78]; // 全部 49 / 待回复 20 / 节点异常 13 / 待审技能 10 / 失败任务 6
+  const wide = computeFilterGroups(widths5, 560, { edgePadding: 12, gap: 4, arrowSlotWidth: 44 });
+  ck('宽容器（560px）全部 5 项平铺不溢出（overflows=false，1 组含 0..4）',
+    !wide.overflows && wide.groups.length === 1 && wide.groups[0].join(',') === '0,1,2,3,4');
+
+  const phone = computeFilterGroups(widths5, 358, { edgePadding: 12, gap: 4, arrowSlotWidth: 44 });
+  const phoneInner = 358 - 88 - 24;
+  const phoneFits = phone.groups.every(g => {
+    const used = g.reduce((acc, idx) => acc + widths5[idx], 0) + Math.max(0, g.length - 1) * 4;
+    return used <= phoneInner;
+  });
+  ck('窄屏（358px）整项分组：无重复漏项、每组严格 ≤ (width - 88 - 24)、末组完整含 failed_task(4)',
+    phone.overflows
+    && phone.groups.flat().join(',') === '0,1,2,3,4'
+    && phoneFits
+    && phone.groups[phone.groups.length - 1].includes(4));
+
+  const largeWidths = widths5.map(w => Math.ceil(w * 1.35));
+  const enlarged = computeFilterGroups(largeWidths, 358, { edgePadding: 12, gap: 4, arrowSlotWidth: 44 });
+  const enlargedFits = enlarged.groups.every(g => {
+    const used = g.reduce((acc, idx) => acc + largeWidths[idx], 0) + Math.max(0, g.length - 1) * 4;
+    return used <= phoneInner || g.length === 1;
+  });
+  ck('放大字号（1.35×）整项分组仍 0 半项截断且不丢项',
+    enlarged.overflows
+    && enlarged.groups.flat().join(',') === '0,1,2,3,4'
+    && enlargedFits);
+}
+
+// 9. #6158 DoD 4 — 面板状态机（loading / updating / error / legacy_missing 6/0 兜底 / rows）
+{
+  const snap49: NeedsYouSnapshot = {
+    total: 49,
+    counts: { replies: 20, alerts: 13, approvals: 10, failed_tasks: 6 },
+    items: Array.from({ length: 10 }, (_, i) => ({
+      kind: 'reply' as const,
+      id: `r_${i}`,
+      title: `回复 ${i}`,
+      preview: 'ok',
+      alias: `A${i}`,
+      node_id: `n_${i}`,
+      action_target: { kind: 'chat' as const, alias: `A${i}`, node_id: `n_${i}` },
+      at: '2026-12-12 08:00:00',
+    })),
+  };
+  const stLoading = resolveNeedsYouPanelState({ snapshot: snap49, filter: 'failed_task', showAll: false, kindCacheItems: undefined, kindLoading: true, kindError: false });
+  const stError = resolveNeedsYouPanelState({ snapshot: snap49, filter: 'failed_task', showAll: false, kindCacheItems: undefined, kindLoading: false, kindError: true });
+  const stLegacy = resolveNeedsYouPanelState({ snapshot: snap49, filter: 'failed_task', showAll: false, kindCacheItems: [], kindLoading: false, kindError: false });
+  const cachedFail: NeedsYouItem[] = [{ kind: 'failed_task', id: 'f_1', title: '失败 1', preview: 'err', alias: 'A1', node_id: 'n_1', action_target: { kind: 'chat', alias: 'A1', node_id: 'n_1' }, at: '2026-12-12 08:01:00' }];
+  const stUpdating = resolveNeedsYouPanelState({ snapshot: snap49, filter: 'failed_task', showAll: false, kindCacheItems: cachedFail, kindLoading: true, kindError: false });
+  const stRows = resolveNeedsYouPanelState({ snapshot: snap49, filter: 'failed_task', showAll: false, kindCacheItems: cachedFail, kindLoading: false, kindError: false });
+
+  ck('面板状态机：loading / error / 老 Hub 6/0 legacy_missing / 有缓存静默更新 / 正常行全部精准分离、0 空白态',
+    stLoading.kind === 'loading'
+    && stError.kind === 'error'
+    && stLegacy.kind === 'legacy_missing' && stLegacy.expectedCount === 6
+    && stUpdating.kind === 'rows' && stUpdating.refreshing === true && stUpdating.visible.length === 1
+    && stRows.kind === 'rows' && stRows.refreshing === false && stRows.visible.length === 1);
+}
+
+// 10. #6158 DoD 5 — 5 套主题 × 浅/深色（10 组合）WCAG 2.1 对比度核验
+{
+  const parseRgb = (c: string): [number, number, number, number] => {
+    if (c.startsWith('#')) {
+      const h = c.slice(1);
+      const full = h.length === 3 ? h.split('').map(x => x + x).join('') : h;
+      return [parseInt(full.slice(0, 2), 16), parseInt(full.slice(2, 4), 16), parseInt(full.slice(4, 6), 16), 1];
+    }
+    const m = /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/.exec(c);
+    if (!m) throw new Error(`unsupported color: ${c}`);
+    return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+  };
+  const blend = (fg: string, bg: string): [number, number, number] => {
+    const [r1, g1, b1, a] = parseRgb(fg);
+    const [r2, g2, b2] = parseRgb(bg);
+    return [r1 * a + r2 * (1 - a), g1 * a + g2 * (1 - a), b1 * a + b2 * (1 - a)];
+  };
+  const lum = ([r, g, b]: [number, number, number]): number => {
+    const f = (v: number) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+  };
+  const ratio = (fg: string, bg: string): number => {
+    const l1 = lum(blend(fg, bg));
+    const l2 = lum(blend(bg, bg));
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  };
+  const failures: string[] = [];
+  for (const style of THEME_STYLE_IDS) {
+    for (const mode of ['light', 'dark'] as const) {
+      const p = resolvePalette(mode, style);
+      const hoverOnCard = `rgb(${blend(p.rowHover, p.card).map(v => Math.round(v)).join(',')})`;
+      const textPairs: Array<[string, number]> = [
+        ['text/bg', ratio(p.text, p.bg)],
+        ['textSecondary/bg', ratio(p.textSecondary, p.bg)],
+        ['text/card', ratio(p.text, p.card)],
+        ['textSecondary/card', ratio(p.textSecondary, p.card)],
+        ['text/rowHover', ratio(p.text, hoverOnCard)],
+        ['textSecondary/rowHover', ratio(p.textSecondary, hoverOnCard)],
+        ['failed/card', ratio(p.failed, p.card)],
+        ['accent/card', ratio(p.accent, p.card)],
+      ];
+      for (const [label, r] of textPairs) {
+        if (r < 4.5) failures.push(`${style}/${mode} ${label}=${r.toFixed(2)} (<4.5)`);
+      }
+      const uiPairs: Array<[string, number]> = [
+        ['accent/bg(focusRing)', ratio(p.accent, p.bg)],
+        ['failed/rowHover(icon)', ratio(p.failed, hoverOnCard)],
+      ];
+      for (const [label, r] of uiPairs) {
+        if (r < 3.0) failures.push(`${style}/${mode} ${label}=${r.toFixed(2)} (<3.0)`);
+      }
+    }
+  }
+  ck('5 套主题 × 浅/深色（10 组合）WCAG 2.1 对比度全达标（正文/状态字 ≥ 4.5:1，图标/下划线/焦点环 ≥ 3.0:1）',
+    THEME_STYLE_IDS.length === 5 && failures.length === 0,
+    failures.join('; '));
 }
 
 console.log(`\nneeds-you-api: ${pass}/${total} passed`);
