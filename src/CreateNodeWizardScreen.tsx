@@ -179,6 +179,7 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
   const [choiceQuery, setChoiceQuery] = useState('');
   const [sourceOpen, setSourceOpen] = useState(false);
   const nameInputRef = useRef<any>(null);
+  const sourceEntryRef = useRef<any>(null);
   // #6151 A：入口与 NodeSourceLauncher 共用按 (network, daemon) 分键的探测缓存；切机器丢弃旧响应，失败点击真实重试。
   const sourceKey = sourceScopeKey(cfg, daemon.daemon_node_id);
   const [, setSourceProbeRev] = useState(0);
@@ -203,6 +204,12 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
       return;
     }
     setSourceOpen(true);
+  };
+  const handleSourceClose = () => {
+    setSourceOpen(false);
+    setTimeout(() => {
+      sourceEntryRef.current?.focus?.();
+    }, 0);
   };
   const handleReturnDirectCreate = () => {
     setSourceOpen(false);
@@ -1328,7 +1335,7 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
   // header 42px below the status-bar inset and failed the app-wide layout sweep (case
   // "wizard", column b). It belongs in the body: the header must stay at the top.
   const sourceEntry = phase === 'form' ? (
-    <Pressable testID="create-source-open" accessibilityRole="button" accessibilityLabel="从已有项目或会话创建（OpenCode V2）" onPress={handleSourceEntryPress}
+    <Pressable ref={sourceEntryRef} testID="create-source-open" accessibilityRole="button" accessibilityLabel="从已有项目或会话创建（OpenCode V2）" onPress={handleSourceEntryPress}
       style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginHorizontal: spacing.md, marginTop: spacing.md,
         paddingVertical: spacing.md, paddingHorizontal: spacing.md, borderRadius: radius.surface, borderWidth: 1, borderColor: colors.border,
         backgroundColor: colors.card, opacity: pressed ? 0.7 : 1 })}>
@@ -1355,7 +1362,7 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
           daemonNodeId={daemon.daemon_node_id}
           daemonLabel={daemon.alias}
           daemonOnline={daemon.online !== false}
-          onClose={() => setSourceOpen(false)}
+          onClose={handleSourceClose}
           onReturnDirectCreate={handleReturnDirectCreate}
         />
       ) : null}

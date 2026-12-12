@@ -20,7 +20,7 @@ import { mkdirSync } from 'node:fs';
 import { serveExport, initScript, ANDROID_UA, TEST_LOCALE } from '../test-layout-sweep/harness.mjs';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const OUT = process.env.SHOT_DIR || '/tmp/opencode/fork-palette-shots';
+const OUT = process.env.OUT || process.env.SHOT_DIR || '/tmp/opencode/fork-palette-shots';
 mkdirSync(OUT, { recursive: true });
 if (!process.env.WEB_DIR) throw new Error('need WEB_DIR (expo web export)');
 const web = await serveExport(process.env.WEB_DIR);
@@ -36,7 +36,7 @@ const SERVER = 'osrv_00000000-0000-0000-0000-000000000001';
 // 页面内执行：常量必须随参数传进去（addInitScript 不共享外部作用域）。
 const fixture = (arg) => {
   const { mode, scoped: SCOPED, server: SERVER } = arg;
-  window.__fp = { mode, failNodes: false, stoppedRunning: false, calls: { project: [], fork: [], directory: 0, directorySelect: 0, starts: 0, creates: 0 } };
+  window.__fp = { mode, failNodes: false, stoppedRunning: false, timeoutNodeState: 'stopped', timeoutReqStatus: 'pending', calls: { project: [], fork: [], directory: 0, directorySelect: 0, starts: 0, timeoutStarts: 0, creates: 0 } };
   const mcpOk = (payload = { ok: true }) => ({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } });
   window.__routeOverride = (u, bodyText, method) => {
     const p = new URL(u).pathname;
@@ -53,6 +53,11 @@ const fixture = (arg) => {
     }
     if (p === '/api/nodes') {
       if (window.__fp.failNodes) return null;
+      const toNode = {
+        node_id: 'n_to1', alias: '小苹果超时欧', runtime: 'opencode-sdk', opencode_generation: 'v2',
+        lifecycle_daemon_node_id: 'd_timeout', lifecycle_controllable: true, managed: 'created', hostname: 'mac-to',
+        ...(window.__fp.timeoutNodeState === '__missing__' ? {} : { lifecycle_state: window.__fp.timeoutNodeState }),
+      };
       return {
         ok: true,
         nodes: [
@@ -60,6 +65,9 @@ const fixture = (arg) => {
           // #6151 M1/M2: 全停夹具（11743.jpg）
           { node_id: 'd_stop', alias: 'mac-mini', runtime: 'daemon', hostname: 'mac-mini' },
           { node_id: 'n_stop1', alias: '小苹果营销欧', lifecycle_state: window.__fp.stoppedRunning ? 'active' : 'stopped', runtime: 'opencode-sdk', opencode_generation: 'v2', lifecycle_daemon_node_id: 'd_stop', lifecycle_controllable: true, managed: 'created', hostname: 'mac-mini' },
+          // #6151 #87966: 手动启动超时夹具（pending + starting / 缺状态直到超时）
+          { node_id: 'd_timeout', alias: 'mac-to', runtime: 'daemon', hostname: 'mac-to' },
+          toNode,
           // #6151 M3: 同机未绑定夹具
           { node_id: 'd_unb', alias: 'host-unb', runtime: 'daemon', hostname: 'host-unb' },
           { node_id: 'n_unb1', alias: '手动未绑节点', lifecycle_state: 'running', runtime: 'opencode-sdk', opencode_generation: 'v2', hostname: 'host-unb' },
@@ -71,7 +79,8 @@ const fixture = (arg) => {
     if (p === '/api/node-session-control/source/directory' && method !== 'GET') {
       const okDefault = body.daemon_node_id === 'd_a' && body.source_node_id === 'n_a';
       const okStarted = body.daemon_node_id === 'd_stop' && body.source_node_id === 'n_stop1' && window.__fp.stoppedRunning;
-      if (!okDefault && !okStarted) throw new Error('wrong_source_or_daemon');
+      const okTimeoutRecovered = body.daemon_node_id === 'd_timeout' && body.source_node_id === 'n_to1' && window.__fp.timeoutNodeState === 'active';
+      if (!okDefault && !okStarted && !okTimeoutRecovered) throw new Error('wrong_source_or_daemon');
       window.__fp.calls.directory += 1;
       if (mode === 'directory-closed') return { ok: false, error: 'source_directory_unavailable' };
       if (body && body.server_id) {
@@ -81,6 +90,10 @@ const fixture = (arg) => {
       return { ok: true, request_id: 'srcdir_00000000-0000-0000-0000-000000000002', status: 'pending' };
     }
     if (p === '/api/nodes/lifecycle-request') {
+      const reqId = new URL(u).searchParams.get('request_id');
+      if (reqId === 'req_start_to') {
+        return { ok: true, request: { kind: 'start', request_id: 'req_start_to', node_id: 'n_to1', status: window.__fp.timeoutReqStatus, error: null } };
+      }
       return { ok: true, request: { kind: 'start', request_id: 'req_start_1', node_id: 'n_stop1', status: window.__fp.stoppedRunning ? 'started' : 'pending', error: null } };
     }
     if (/^\/api\/node-session-control\/source\/directory\/[^/]+$/.test(p)) {
@@ -120,6 +133,12 @@ const fixture = (arg) => {
     if (p === '/mcp') {
       const toolName = body?.params?.name;
       if (toolName === 'start_node') {
+        const nid = body?.params?.arguments?.node_id;
+        if (nid === 'n_to1') {
+          window.__fp.calls.timeoutStarts += 1;
+          window.__fp.timeoutNodeState = 'starting';
+          return mcpOk({ ok: true, request_id: 'req_start_to' });
+        }
         window.__fp.calls.starts += 1;
         window.__fp.stoppedRunning = true;
         return mcpOk({ ok: true, request_id: 'req_start_1' });
@@ -434,8 +453,21 @@ try {
       && !!directBox && directBox.height >= 44
       && !!closeBox && closeBox.width >= 44 && closeBox.height >= 44);
     await page.screenshot({ path: `${OUT}/phone-all-stopped.png` });
+    // 普通关闭（×）回焦原触发入口 create-source-open
+    await page.getByTestId('create-source-close').click();
+    await page.getByTestId('create-source-launcher').waitFor({ state: 'detached' });
+    await page.waitForTimeout(50);
+    const activeAfterClose = await page.evaluate(() => document.activeElement?.getAttribute?.('data-testid') || document.activeElement?.tagName || '');
+    ck('#6151 focus: normal close restores activeElement to create-source-open', activeAfterClose === 'create-source-open', `activeElement=${activeAfterClose}`);
+
+    // 重新打开 → 点「返回直接新建」回焦 create-name-input、保表单、零启动/创建
+    await page.getByTestId('create-source-open').click();
+    await page.getByTestId('create-source-empty-all-stopped').waitFor();
     await page.getByTestId('create-source-direct-create').click();
     await page.getByTestId('create-source-launcher').waitFor({ state: 'detached' });
+    await page.waitForTimeout(50);
+    const activeAfterDirect = await page.evaluate(() => document.activeElement?.getAttribute?.('data-testid') || document.activeElement?.tagName || '');
+    ck('#6151 focus: direct-create restores activeElement to create-name-input', activeAfterDirect === 'create-name-input', `activeElement=${activeAfterDirect}`);
     ck('#6151 phone all-stopped: direct create keeps typed name and never starts/creates',
       (await page.getByTestId('create-name-input').inputValue()) === 'keep-my-name'
       && await page.evaluate(() => window.__fp.calls.creates === 0 && window.__fp.calls.starts === 0));
@@ -446,6 +478,38 @@ try {
     await page.getByTestId('project-create-pick-oprj_1').waitFor({ timeout: 15000 });
     ck('#6151 phone all-stopped: manual start confirms running and opens projects directly',
       await page.evaluate(() => window.__fp.calls.starts === 1));
+    await page.getByTestId('source-fork-frame-close').click();
+
+    // #6151 DoD 2 (#87966): manual start stays pending + starting/missing until timeout -> stays unconfirmed (no auto-browse, starts=1, creates=0); refresh after confirmed running enters browse
+    await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'wizard', daemon: {
+      daemon_node_id: 'd_timeout', alias: 'mac-to', hostname: 'mac-to', online: true,
+      runtimes_supported: ['opencode-cli'], can_create_nodes: true,
+    } }));
+    await page.waitForFunction(() => (document.querySelector('[data-testid="create-source-subtitle"]')?.textContent || '').includes('启动一个已有节点后即可查看'));
+    await page.getByTestId('create-source-open').click();
+    await page.getByTestId('create-source-start-node').waitFor();
+    await page.getByTestId('create-source-start-node').click();
+    await page.getByTestId('create-source-start-unconfirmed').waitFor({ timeout: 25000 });
+    await page.screenshot({ path: `${OUT}/phone-start-unconfirmed.png` });
+    ck('#6151 #87966 timeout (pending+starting): shows unconfirmed + refresh/direct-create, never auto-enters browse, starts=1, creates=0',
+      await count(page, '[data-testid="create-source-start-refresh"]') === 1
+      && await count(page, '[data-testid="create-source-direct-create"]') === 1
+      && await count(page, '[data-testid="project-create-pick-oprj_1"]') === 0
+      && await page.evaluate(() => window.__fp.calls.timeoutStarts === 1 && window.__fp.calls.creates === 0));
+    // Refresh while lifecycle_state is missing and request still pending -> still unconfirmed!
+    await page.evaluate(() => { window.__fp.timeoutNodeState = '__missing__'; });
+    await page.getByTestId('create-source-start-refresh').click();
+    await page.waitForTimeout(200);
+    ck('#6151 #87966 refresh (pending+missing lifecycle): stays unconfirmed, never auto-enters browse, starts=1',
+      await count(page, '[data-testid="create-source-start-unconfirmed"]') === 1
+      && await count(page, '[data-testid="project-create-pick-oprj_1"]') === 0
+      && await page.evaluate(() => window.__fp.calls.timeoutStarts === 1 && window.__fp.calls.creates === 0));
+    // Now Hub confirms node active -> click refresh -> directly enters projects browse!
+    await page.evaluate(() => { window.__fp.timeoutNodeState = 'active'; window.__fp.timeoutReqStatus = 'started'; });
+    await page.getByTestId('create-source-start-refresh').click();
+    await page.getByTestId('project-create-pick-oprj_1').waitFor({ timeout: 15000 });
+    ck('#6151 #87966 refresh after confirmed running enters browse cleanly (starts=1, creates=0)',
+      await page.evaluate(() => window.__fp.calls.timeoutStarts === 1 && window.__fp.calls.creates === 0));
     await page.getByTestId('source-fork-frame-close').click();
 
     // Unbound on host empty state
@@ -488,6 +552,51 @@ try {
       await count(page, '[data-testid="create-source-launcher"]') === 0);
     ck('#6151 phone wizard fixtures: no page errors', errs.length === 0, errs.join(' | '));
     await ctx.close();
+  }
+
+  // ── N #6151 DoD 5: warm-glow 浅/深双端真实画面归档（面板实色 floatingBg，暖光在面板外，零白条断层）──
+  for (const theme of ['light', 'dark']) {
+    for (const [vpName, viewport] of [['desktop', { width: 1280, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
+      const ctx = await browser.newContext({
+        locale: TEST_LOCALE,
+        colorScheme: theme,
+        viewport,
+        ...(viewport.width < 600 ? { userAgent: ANDROID_UA, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}),
+      });
+      const page = await ctx.newPage();
+      const errs = [];
+      page.on('pageerror', e => errs.push(String(e)));
+      await page.addInitScript(initScript, { theme });
+      await page.addInitScript(() => { try { localStorage.setItem('theme_style_v1', 'warm-glow'); } catch {} });
+      await page.addInitScript(fixture, { mode: 'ok', scoped: SCOPED, server: SERVER });
+      await page.goto(`${web.url}?safeAreaSim=0,0,0,0&glowSim=native`);
+      await page.waitForFunction(() => !!window.__anetLayoutSweep);
+      await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'wizard', daemon: {
+        daemon_node_id: 'd_a', alias: 'fixture', hostname: 'fixture', online: true,
+        runtimes_supported: ['opencode-cli'], can_create_nodes: true,
+      } }));
+      await page.waitForFunction(() => (document.querySelector('[data-testid="create-source-subtitle"]')?.textContent || '').includes('查看这台机器上的项目和会话'));
+      await page.getByTestId('create-source-open').click();
+      await page.getByTestId('project-create-pick-oprj_1').waitFor({ timeout: 15000 });
+      const cardBg = await page.evaluate(() => {
+        const el = document.querySelector('[data-testid="source-fork-frame"]');
+        const ov = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+        return { bg: el ? getComputedStyle(el).backgroundColor : '', ov };
+      });
+      ck(`#6151 warm-glow ${vpName}/${theme}: solid floatingBg panel & zero horizontal overflow`,
+        !!cardBg.bg && cardBg.bg !== 'rgba(0, 0, 0, 0)' && cardBg.ov === 0 && errs.length === 0,
+        JSON.stringify(cardBg));
+      await page.screenshot({ path: `${OUT}/${vpName}-warm-glow-${theme}.png` });
+      // Desktop Esc close restores activeElement to create-source-open
+      if (vpName === 'desktop' && theme === 'light') {
+        await page.keyboard.press('Escape');
+        await page.getByTestId('source-fork-frame').waitFor({ state: 'detached' });
+        await page.waitForTimeout(50);
+        const activeAfterEsc = await page.evaluate(() => document.activeElement?.getAttribute?.('data-testid') || document.activeElement?.tagName || '');
+        ck('#6151 focus: desktop Esc restores activeElement to create-source-open', activeAfterEsc === 'create-source-open', `activeElement=${activeAfterEsc}`);
+      }
+      await ctx.close();
+    }
   }
   {
     const { ctx: c7, page: p7 } = await mount({ width: 1280, height: 900 });

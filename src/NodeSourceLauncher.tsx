@@ -1,14 +1,15 @@
 // #6151 — 新建节点「从已有项目或会话创建」一步直达 + 优先级排序 + 五组人话空态与「返回直接新建」。
 //
-// 契约：
+// 契约（#87850 / #87966）：
 //   - 仅从 pickSourceNodes 的真实绑定 OpenCode V2 候选中选，绝不把 daemon 自己当来源，绝不静默 fallback 创建。
 //   - 有可用来源时一步直达 NodeSourcePalette 浏览「已有项目 / 已有会话」，绝不自动触发启动或创建；
 //     仅当多个可用源时在标题下展示「通过 <alias> 浏览 · 切换」，切换时立即以新 key 重挂清除旧列表与选择。
 //   - 全部停止 / 同机未绑定 / 无兼容节点 / 读取失败各自给出人话说明与「返回直接新建」（回焦名称、保留表单）；
-//     全停仅在有权限且有能力时提供手动「启动 <alias>」，确认运行后自动重新读取并直达浏览。
+//     全停仅在有权限且有能力时提供手动「启动 <alias>」：轮询超时（仍 pending + starting/缺状态）严格留在
+//     未确认状态并仅给「刷新状态 / 返回直接新建」，绝不误入 browse 或重复启动；确认运行后刷新直达列表。
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, View } from 'react-native';
-import { fetchHubNodes, fetchNodeLifecycleRequest, runNodeLifecycleAction, type HubConfig, type HubNode } from './api';
+import { type HubConfig, type HubNode } from './api';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-node-source';
@@ -16,7 +17,7 @@ import {
   canStartStoppedSource,
   getSourceProbeState,
   loadSourceProbe,
-  pickSourceNodes,
+  recheckUnconfirmedSourceStart,
   recordSourceReadSuccess,
   resolveLauncherMode,
   selectDefaultSource,
@@ -24,9 +25,9 @@ import {
   sourceDetail,
   sourceMatches,
   sourceScopeKey,
+  startStoppedSourceAndConfirm,
   subscribeSourceProbe,
 } from './node-source-launcher-model';
-import { startErrorMessage } from './node-danger-actions';
 import NodeSourcePalette from './NodeSourcePalette';
 import {
   PaletteEmpty,
@@ -41,10 +42,6 @@ import {
 } from './palette-kit';
 import { colors, onThemeChange } from './theme';
 import { Text } from './ui-text';
-
-const START_POLL_MS = 1500;
-const START_POLL_DEADLINE_MS = 45000;
-const RUNNING_STATES = new Set(['active', 'running', 'online']);
 
 export interface NodeSourceLauncherProps {
   cfg: HubConfig;
@@ -86,21 +83,21 @@ export default function NodeSourceLauncher({
   const [skipRestoreFocus, setSkipRestoreFocus] = useState(false);
 
   // 全停手动启动状态（仅用户主动点击触发，绝不自动启动）
-  const [startingNodeId, setStartingNodeId] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
+  const [refreshingStart, setRefreshingStart] = useState(false);
   const aliveRef = useRef(true);
   useEffect(() => {
     aliveRef.current = true;
     return () => { aliveRef.current = false; };
   }, []);
 
-  // 切机器时立即清掉上一台机器的选中源、搜索词与启动状态，绝不残留旧结果。
+  // 切机器时立即清掉上一台机器的选中源、搜索词与错误状态，绝不残留旧结果。
   useEffect(() => {
     setActiveSourceId(null);
     setSwitching(false);
     setQuery('');
-    setStartingNodeId(null);
     setStartError(null);
+    setRefreshingStart(false);
   }, [scopeKey]);
 
   const pick = probe.pick;
@@ -115,6 +112,7 @@ export default function NodeSourceLauncher({
     return defaultSource;
   }, [activeSourceId, selectableSources, defaultSource]);
 
+  const unconfirmed = probe.unconfirmedStart;
   const mode = resolveLauncherMode({
     probe,
     activeSourceId: effectiveSource?.node.node_id ?? null,
@@ -133,66 +131,41 @@ export default function NodeSourceLauncher({
   };
 
   const handleStartStopped = async (target: HubNode) => {
-    if (startingNodeId) return;
-    setStartingNodeId(target.node_id);
+    if (unconfirmed) return;
     setStartError(null);
-    const alias = target.alias || target.node_id;
+    const res = await startStoppedSourceAndConfirm(cfg, daemonNodeId, target);
+    if (!aliveRef.current) return;
+    if (res.status === 'confirmed') {
+      setActiveSourceId(res.nodeId);
+      setSwitching(false);
+      setStartError(null);
+      return;
+    }
+    if (res.status === 'failed') {
+      setStartError(res.error);
+    }
+    // timed_out: probe.unconfirmedStart === { status: 'timed_out' }, stays on all_stopped with refresh/direct-create!
+  };
+
+  const handleRefreshStartStatus = async () => {
+    if (refreshingStart || !unconfirmed || unconfirmed.status === 'starting') return;
+    setRefreshingStart(true);
+    setStartError(null);
     try {
-      const res = await runNodeLifecycleAction(cfg, 'start_node', target);
+      const res = await recheckUnconfirmedSourceStart(cfg, daemonNodeId);
       if (!aliveRef.current) return;
-      if (!res.ok) {
-        setStartError(startErrorMessage(res.error));
-        setStartingNodeId(null);
-        return;
-      }
-      const deadline = Date.now() + START_POLL_DEADLINE_MS;
-      const reqId = res.request_id ?? null;
-      while (aliveRef.current && Date.now() < deadline) {
-        if (reqId) {
-          const req = await fetchNodeLifecycleRequest(cfg, 'start', reqId).catch(() => null);
-          if (!aliveRef.current) return;
-          if (req && req.node_id === target.node_id) {
-            if (req.status === 'started') break;
-            if (req.status !== 'pending' && req.status !== 'delivered') {
-              setStartError(startErrorMessage(req.error || req.status));
-              setStartingNodeId(null);
-              return;
-            }
-          }
-        }
-        const refreshed = await fetchHubNodes(cfg, { light: true }).catch(() => null);
-        if (!aliveRef.current) return;
-        if (refreshed) {
-          const freshPick = pickSourceNodes(refreshed.nodes ?? [], daemonNodeId);
-          const freshRow = freshPick.sources.find(s => s.node.node_id === target.node_id);
-          if (freshRow && RUNNING_STATES.has((freshRow.node.lifecycle_state ?? '').trim())) break;
-          if (freshRow && (freshRow.node.lifecycle_state ?? '').trim() === 'start_failed') {
-            setStartError(startErrorMessage('start_failed'));
-            setStartingNodeId(null);
-            return;
-          }
-        }
-        await new Promise<void>(resolve => setTimeout(resolve, START_POLL_MS));
-      }
-      if (!aliveRef.current) return;
-      const finalProbe = await loadSourceProbe(cfg, daemonNodeId, { force: true });
-      if (!aliveRef.current) return;
-      const liveTarget = finalProbe.pick?.sources.find(s => s.node.node_id === target.node_id && s.active);
-      if (liveTarget) {
-        setActiveSourceId(liveTarget.node.node_id);
+      if (res.status === 'confirmed') {
+        setActiveSourceId(res.nodeId);
         setSwitching(false);
-        setStartError(null);
-      } else {
-        setStartError(t('sourceLauncher.startTimeout', { alias }));
+      } else if (res.status === 'failed') {
+        setStartError(res.error);
       }
-    } catch (e: unknown) {
-      if (aliveRef.current) setStartError(e instanceof Error ? e.message : String(e));
     } finally {
-      if (aliveRef.current) setStartingNodeId(null);
+      if (aliveRef.current) setRefreshingStart(false);
     }
   };
 
-  // ── 一步直达浏览：有可用来源时在同一浮层直接加载「已有项目 / 已有会话」 ──
+  // ── 一步直达浏览：有可用来源且无未确认启动时在同一浮层直接加载「已有项目 / 已有会话」 ──
   if (mode === 'browse' && effectiveSource) {
     const sourceAlias = effectiveSource.node.alias || effectiveSource.node.node_id;
     const multiSource = selectableSources.length > 1;
@@ -238,9 +211,10 @@ export default function NodeSourceLauncher({
     );
   }
 
-  // ── 其余状态：加载 / 探测失败 / 全停 / 同机未绑定 / 无兼容 / 手动切换来源 ──
+  // ── 其余状态：加载 / 探测失败 / 全停（含启动中与超时未确认）/ 同机未绑定 / 无兼容 / 手动切换来源 ──
   const primaryStopped = sources[0]?.node ?? null;
-  const primaryStoppedAlias = primaryStopped ? (primaryStopped.alias || primaryStopped.node_id) : (daemonLabel || daemonNodeId);
+  const primaryStoppedAlias = unconfirmed?.alias
+    || (primaryStopped ? (primaryStopped.alias || primaryStopped.node_id) : (daemonLabel || daemonNodeId));
   const canStartPrimary = primaryStopped ? canStartStoppedSource(primaryStopped, daemonOnline) : false;
 
   const filteredSources = sources.filter(c => sourceMatches(c, query));
@@ -312,13 +286,15 @@ export default function NodeSourceLauncher({
         />
       ) : null}
 
-      {mode === 'all_stopped' && primaryStopped ? (
+      {mode === 'all_stopped' ? (
         <PaletteEmpty
           testID="create-source-empty-all-stopped"
           title={t('sourceLauncher.allStoppedTitle')}
-          hint={sources.length === 1
-            ? t('sourceLauncher.allStoppedBodySingle', { alias: primaryStoppedAlias })
-            : t('sourceLauncher.allStoppedBodyMulti', { count: String(sources.length), alias: primaryStoppedAlias })}
+          hint={unconfirmed?.status === 'timed_out'
+            ? t('sourceLauncher.startTimeout', { alias: primaryStoppedAlias })
+            : sources.length <= 1
+              ? t('sourceLauncher.allStoppedBodySingle', { alias: primaryStoppedAlias })
+              : t('sourceLauncher.allStoppedBodyMulti', { count: String(sources.length), alias: primaryStoppedAlias })}
           actions={(
             <>
               <Pressable
@@ -329,28 +305,37 @@ export default function NodeSourceLauncher({
               >
                 <Text style={styles.primaryBtnText}>{t('sourceLauncher.directCreate')}</Text>
               </Pressable>
-              {canStartPrimary ? (
+              {unconfirmed?.status === 'timed_out' ? (
+                <Pressable
+                  testID="create-source-start-refresh"
+                  accessibilityRole="button"
+                  disabled={refreshingStart}
+                  accessibilityState={{ disabled: refreshingStart }}
+                  aria-disabled={refreshingStart}
+                  onPress={() => void handleRefreshStartStatus()}
+                  style={[styles.secondaryBtn, refreshingStart && { opacity: 0.6 }]}
+                >
+                  <Text style={styles.secondaryBtnText}>
+                    {refreshingStart ? t('sourceLauncher.refreshingStartStatus') : t('sourceLauncher.refreshStartStatus')}
+                  </Text>
+                </Pressable>
+              ) : unconfirmed?.status === 'starting' ? (
+                <View style={[styles.secondaryBtn, { opacity: 0.75, flexDirection: 'row', gap: 6 }]} testID="create-source-starting">
+                  <ActivityIndicator size="small" color={colors.accent} />
+                  <Text style={styles.secondaryBtnText}>{t('sourceLauncher.startingNode', { alias: primaryStoppedAlias })}</Text>
+                </View>
+              ) : primaryStopped && canStartPrimary ? (
                 <Pressable
                   testID="create-source-start-node"
                   accessibilityRole="button"
-                  disabled={!!startingNodeId}
-                  accessibilityState={{ disabled: !!startingNodeId }}
-                  aria-disabled={!!startingNodeId}
                   onPress={() => void handleStartStopped(primaryStopped)}
-                  style={[styles.secondaryBtn, !!startingNodeId && { opacity: 0.6 }]}
+                  style={styles.secondaryBtn}
                 >
-                  {startingNodeId ? (
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }} testID="create-source-starting">
-                      <ActivityIndicator size="small" color={colors.accent} />
-                      <Text style={styles.secondaryBtnText}>{t('sourceLauncher.startingNode', { alias: primaryStoppedAlias })}</Text>
-                    </View>
-                  ) : (
-                    <Text style={styles.secondaryBtnText}>
-                      {startError ? t('sourceLauncher.retryStart') : t('sourceLauncher.startNode', { alias: primaryStoppedAlias })}
-                    </Text>
-                  )}
+                  <Text style={styles.secondaryBtnText}>
+                    {startError ? t('sourceLauncher.retryStart') : t('sourceLauncher.startNode', { alias: primaryStoppedAlias })}
+                  </Text>
                 </Pressable>
-              ) : onOpenNode ? (
+              ) : primaryStopped && onOpenNode ? (
                 <Pressable
                   testID="create-source-open-node"
                   accessibilityRole="button"
@@ -363,6 +348,12 @@ export default function NodeSourceLauncher({
             </>
           )}
         />
+      ) : null}
+
+      {mode === 'all_stopped' && unconfirmed?.status === 'timed_out' ? (
+        <View testID="create-source-start-unconfirmed" style={{ paddingHorizontal: 12, paddingBottom: 4 }}>
+          <Text style={styles.errorDetail}>{t('sourceLauncher.startTimeout', { alias: primaryStoppedAlias })}</Text>
+        </View>
       ) : null}
 
       {mode === 'all_stopped' && startError ? (

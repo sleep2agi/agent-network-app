@@ -10,6 +10,7 @@ import {
   loadSourceProbe,
   nodeWorkdir,
   pickSourceNodes,
+  recheckUnconfirmedSourceStart,
   recordSourceReadSuccess,
   resetSourceProbeStoreForTest,
   resolveLauncherMode,
@@ -19,6 +20,7 @@ import {
   sourceEntryState,
   sourceMatches,
   sourceScopeKey,
+  startStoppedSourceAndConfirm,
 } from './node-source-launcher-model';
 
 let p = 0, t = 0;
@@ -215,6 +217,77 @@ ck('C1 能按文件夹 / 模型 / 名字搜', sourceMatches(a, 'client-5x') && s
     && canStartStoppedSource({ lifecycle_controllable: true, managed: 'none', adoption: null }, true) === false
     && canStartStoppedSource({ lifecycle_controllable: true, managed: 'created' }, false) === false);
 
+  // #87966 DoD2j: lifecycle_state === 'starting' 绝不算 active，不自动进 browse
+  {
+    const startingPick = pickSourceNodes([
+      n({ node_id: 'd_st', alias: 'daemon-st', runtime: 'daemon', hostname: 'h-st' }),
+      n({ node_id: 'n_st', alias: '启动中节点', runtime: 'opencode-sdk', opencode_generation: 'v2', lifecycle_daemon_node_id: 'd_st', lifecycle_state: 'starting', hostname: 'h-st' }),
+    ], 'd_st');
+    ck('DoD2j (#87966): starting 节点 availability=starting 且 active=false，默认选择返回 null',
+      startingPick.sources[0]?.availability === 'starting'
+      && startingPick.sources[0]?.active === false
+      && selectDefaultSource(startingPick.sources) === null);
+  }
+
+  // #87966 DoD2k: 手动启动后回执一直 pending + starting/缺状态直到超时 -> 绝不误入 browse，启动=1、创建=0；确认运行后刷新直达
+  {
+    resetSourceProbeStoreForTest();
+    const dTo = 'd_start_to';
+    const target = n({ node_id: 'n_stopped_one', alias: '小苹果营销欧', runtime: 'opencode-sdk', opencode_generation: 'v2', lifecycle_daemon_node_id: dTo, lifecycle_state: 'stopped', lifecycle_controllable: true, managed: 'created', hostname: 'h-to' });
+    const daemonRow = n({ node_id: dTo, alias: 'daemon-to', runtime: 'daemon', hostname: 'h-to' });
+    const kTo = sourceScopeKey(cfg, dTo);
+    await loadSourceProbe(cfg, dTo, { force: true, fetchNodes: async () => ({ nodes: [daemonRow, target] }) });
+
+    let startCalls = 0;
+    let fakeClock = 0;
+    const timeoutRes = await startStoppedSourceAndConfirm(cfg, dTo, target, {
+      runNodeLifecycleAction: async () => { startCalls++; return { ok: true, request_id: 'req_to_1' }; },
+      fetchNodeLifecycleRequest: async () => ({ kind: 'start', request_id: 'req_to_1', node_id: target.node_id, status: 'pending', error: null }),
+      fetchNodes: async () => ({ nodes: [daemonRow, { ...target, lifecycle_state: 'starting' }] }),
+      now: () => fakeClock,
+      sleep: async ms => { fakeClock += ms; },
+      pollMs: 20,
+      deadlineMs: 60,
+    });
+    const stAfterTimeout = getSourceProbeState(kTo);
+    const dupStart = await startStoppedSourceAndConfirm(cfg, dTo, target, {
+      runNodeLifecycleAction: async () => { startCalls++; return { ok: true, request_id: 'req_dup' }; },
+    });
+    ck('DoD2k1 (#87966): pending + starting 超时停留在 timed_out 与 all_stopped，绝不进 browse，启动计数严格为 1',
+      timeoutRes.status === 'timed_out'
+      && stAfterTimeout.unconfirmedStart?.status === 'timed_out'
+      && resolveLauncherMode({ probe: stAfterTimeout, activeSourceId: null, switching: false }) === 'all_stopped'
+      && selectDefaultSource(stAfterTimeout.pick?.sources ?? []) === null
+      && dupStart.status === 'locked'
+      && startCalls === 1);
+
+    // 刷新时节点缺 lifecycle_state（undefined）且回执仍 pending：绝不能当初次未知只读探测放行！
+    const recheckMissing = await recheckUnconfirmedSourceStart(cfg, dTo, {
+      fetchNodeLifecycleRequest: async () => ({ kind: 'start', request_id: 'req_to_1', node_id: target.node_id, status: 'pending', error: null }),
+      fetchNodes: async () => ({ nodes: [daemonRow, { ...target, lifecycle_state: undefined }] }),
+    });
+    const stAfterMissing = getSourceProbeState(kTo);
+    ck('DoD2k2 (#87966): 未确认期间刷新遇到缺 lifecycle_state + pending 仍严格锁定，绝不误入 browse',
+      recheckMissing.status === 'still_unconfirmed'
+      && stAfterMissing.unconfirmedStart?.status === 'timed_out'
+      && resolveLauncherMode({ probe: stAfterMissing, activeSourceId: null, switching: false }) === 'all_stopped'
+      && selectDefaultSource(stAfterMissing.pick?.sources ?? []) === null
+      && startCalls === 1);
+
+    // Hub 确认节点已运行（active）后点刷新 -> 解除锁定并直达 browse
+    const recheckConfirmed = await recheckUnconfirmedSourceStart(cfg, dTo, {
+      fetchNodeLifecycleRequest: async () => ({ kind: 'start', request_id: 'req_to_1', node_id: target.node_id, status: 'started', error: null }),
+      fetchNodes: async () => ({ nodes: [daemonRow, { ...target, lifecycle_state: 'active' }] }),
+    });
+    const stAfterConfirmed = getSourceProbeState(kTo);
+    ck('DoD2k3 (#87966): 确认运行后刷新解锁并直达 browse，启动计数保持 1',
+      recheckConfirmed.status === 'confirmed'
+      && stAfterConfirmed.unconfirmedStart === null
+      && resolveLauncherMode({ probe: stAfterConfirmed, activeSourceId: target.node_id, switching: false }) === 'browse'
+      && selectDefaultSource(stAfterConfirmed.pick?.sources ?? [])?.node.node_id === target.node_id
+      && startCalls === 1);
+  }
+
   resetSourceProbeStoreForTest();
 }
 
@@ -236,8 +309,11 @@ ck('C1 能按文件夹 / 模型 / 名字搜', sourceMatches(a, 'client-5x') && s
 const launcher = read('src/NodeSourceLauncher.tsx');
 const palette = read('src/NodeSourcePalette.tsx');
 ck('D1 🔴 面板不再写死 runtime === \'opencode-cli\'', !launcher.includes("'opencode-cli'") && !palette.includes("node.runtime === 'opencode-cli'"));
-ck('D2 面板走共享探测模型与 pickSourceNodes；切换列表中停止行不可点',
-  launcher.includes('pickSourceNodes(') && launcher.includes('loadSourceProbe(') && /disabled=\{!c\.active\}/.test(launcher));
+ck('D2 面板走共享探测模型与未确认启动守卫；切换列表中停止行不可点',
+  launcher.includes('loadSourceProbe(')
+  && launcher.includes('startStoppedSourceAndConfirm(')
+  && launcher.includes('recheckUnconfirmedSourceStart(')
+  && /disabled=\{!c\.active\}/.test(launcher));
 ck('D3 NodeSourcePalette 接入 shouldShowPaletteSearch、0 匹配一键清空与多源切换恢复',
   palette.includes('shouldShowPaletteSearch(')
   && palette.includes('testID="source-palette-clear-search"')
