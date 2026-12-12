@@ -185,16 +185,44 @@ export function ganttTicks(range: GanttRange, scale: GanttScale): GanttTick[] {
 }
 
 /**
- * 日期头最左边钉住的月份:滚动偏移 x(px)处那一天所在的月,以及下个月 1 日离可视区左边还有多远(px)——
+ * 日期头最左边钉住的月份:滚动偏移 x(px)处对应的月份,以及下一个滚动月份标签离可视区左边还有多远(px)——
  * 下个月的标签快到左边时把钉住的这个推出去,两个不叠在一起。
- * (Owner 09-30:月份只在 1 日上写,左边 9 月 24–29 日头上只看得到「2026年10月」。)
+ * - 日刻度:滚动月份标签写在每月 1 日,切换点即下个月 1 日。
+ * - 周刻度(#5424):滚动月份标签写在每月第一个周一(ganttTicks monthStart),切换点必须与该周一对齐,
+ *   否则当左边界落在 1 日与该月首个周一之间时,钉住标签与滚动标签会同时画同一个月造成重叠(如「102026年10月」)。
  */
-export function pinnedMonth(range: GanttRange, x: number, dayPx: number): { year: number; month: number; nextIn: number } {
-  const i = Math.min(range.days - 1, Math.max(0, Math.floor((Number.isFinite(x) ? x : 0) / dayPx)));
+export function pinnedMonth(
+  range: GanttRange,
+  x: number,
+  dayPx: number,
+  scale: GanttScale = 'day',
+): { year: number; month: number; nextIn: number } {
+  const safeX = Number.isFinite(x) ? x : 0;
+  const maxX = Math.max(0, range.days * dayPx - 1);
+  const clampedX = Math.min(maxX, Math.max(0, safeX));
+  if (scale === 'week') {
+    const starts = ganttTicks(range, 'week').filter(t => t.monthStart);
+    if (starts.length > 0) {
+      let cur = starts[0];
+      let next: GanttTick | null = null;
+      for (const t of starts) {
+        if (t.x <= clampedX + 0.001) {
+          cur = t;
+        } else {
+          next = t;
+          break;
+        }
+      }
+      if (next) return { year: cur.year, month: cur.month, nextIn: next.x - safeX };
+      const after = cur.month === 12 ? `${cur.year + 1}-01-01` : `${cur.year}-${pad(cur.month + 1)}-01`;
+      return { year: cur.year, month: cur.month, nextIn: dayDiff(range.start, after) * dayPx - safeX };
+    }
+  }
+  const i = Math.min(range.days - 1, Math.max(0, Math.floor(safeX / dayPx)));
   const date = plusDays(range.start, i);
   const [year, month] = date.split('-').map(Number);
   const next = month === 12 ? `${year + 1}-01-01` : `${year}-${pad(month + 1)}-01`;
-  return { year, month, nextIn: dayDiff(range.start, next) * dayPx - x };
+  return { year, month, nextIn: dayDiff(range.start, next) * dayPx - safeX };
 }
 
 // ── 手机:按周分组的列表 ──
