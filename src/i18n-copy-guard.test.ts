@@ -90,6 +90,7 @@ migrated.push('src/CodexLoginCard.tsx');
 migrated.push('src/GitWorktreeWizardSection.tsx', 'src/NodeWorktreeCard.tsx');
 migrated.push('src/ThemeStylePicker.tsx');
 migrated.push('src/ChatOnlyMeControl.tsx');
+migrated.push('src/DraftVideoTile.tsx');
 function untranslated(file: string, raw: string): string[] {
   const source = raw.replace(/\r\n?/g, '\n');
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);

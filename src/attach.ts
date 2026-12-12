@@ -6,6 +6,7 @@ import { appFetch } from './app-fetch';
 import { withDeadline } from './deadline';
 import { ImageManipulator, SaveFormat, type ImageRef } from 'expo-image-manipulator';
 import { compressedFileName, isDraftImage, PICKER_QUALITY, planCompression } from './image-draft';
+import { normalizePickedGalleryAsset } from './media-picker-model';
 import { createSerialQueue, resizeForUpload } from './native-resize';
 import { attachmentFromFile } from './desktop-file-intake';
 import { resolveUploadNetworkId, uploadUrlFor, type UploadOptions } from './upload-url';
@@ -34,6 +35,8 @@ export interface PickedImage {
   /** Pixel size when the picker reports it (multi-image compression decision). */
   width?: number;
   height?: number;
+  /** Video duration in milliseconds when reported by the media picker (#6144). */
+  durationMs?: number;
   /** Browser/Tauri clipboard and picker payload. Keeping the original Blob
    * lets FormData upload the bytes instead of serializing a blob: URL. */
   webFile?: Blob;
@@ -231,6 +234,43 @@ export const pickCameraPhoto = async (): Promise<PickedImage | null> => {
   };
 };
 
+/** 聊天输入框「相册」多选（#6144）：同时支持从系统图库选择图片与视频（iOS PHPicker / Android Photo Picker）。
+ *  - iOS: `videoExportPreset: Passthrough` + `shouldDownloadFromNetwork: true` 保留 `.mov` / `.mp4` 原文件并兼容 iCloud 图库；
+ *  - 通过 `normalizePickedGalleryAsset` 归一化缺失的 `fileName` / `mimeType` 与时长，避免视频误落入图片分支或 `application/octet-stream`；
+ *  - 原生端若 picker 未回传 `fileSize`，补查一次本地文件大小以支撑发送前体积拦截。 */
+export const pickGalleryMedia = async (limit: number): Promise<PickedImage[]> => {
+  if (limit <= 0) return [];
+  const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+  if (!perm.granted) return [];
+  const result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: ['images', 'videos'],
+    allowsMultipleSelection: true,
+    selectionLimit: limit,
+    orderedSelection: true,
+    quality: PICKER_QUALITY,
+    allowsEditing: false,
+    videoExportPreset: ImagePicker.VideoExportPreset.Passthrough,
+    shouldDownloadFromNetwork: true,
+  });
+  if (result.canceled || !result.assets?.length) return [];
+  const normalized = result.assets.map((a, index) => normalizePickedGalleryAsset(a, index));
+  if (Platform.OS === 'web') return normalized;
+  return Promise.all(
+    normalized.map(async item => {
+      if (typeof item.fileSize === 'number' && item.fileSize > 0) return item;
+      try {
+        const info = await FileSystem.getInfoAsync(item.uri);
+        if (info.exists && typeof (info as any).size === 'number' && (info as any).size > 0) {
+          return { ...item, fileSize: (info as any).size as number };
+        }
+      } catch {
+        // Best-effort size probe; upload pipeline still validates size on disk before sending.
+      }
+      return item;
+    }),
+  );
+};
+
 import { HubConfig, fetchNetworkId } from './api';
 
 // Frozen contract from sleep2agi/agent-network#221 (commit 72fc790):
@@ -254,7 +294,7 @@ export interface UploadedFile {
 }
 
 const UPLOAD_ERROR_HINTS: Record<string, string> = {
-  payload_too_large: '图片超过 12MB 上限',
+  payload_too_large: '文件超过 12MB 上限',
   rate_limited: '上传太频繁，稍后再试',
   unauthorized: '登录已失效，请重新登录',
 };

@@ -112,18 +112,21 @@ import {
   pickCameraPhoto,
   pickDocument,
   pickFiles,
-  pickImages,
+  pickGalleryMedia,
   pickerErrorMessage,
   prepareForUpload,
   uploadImage,
   toTaskAttachment,
   PickedImage,
 } from './attach';
+import DraftVideoTile from './DraftVideoTile';
+import { getHubStorageSnapshot } from './hub-storage';
+import { checkPickedOversize, effectiveHubUploadMaxBytes, VIDEO_EXT_RE } from './media-picker-model';
 import { attachmentsFromClipboard, isTauriDesktop, releaseClipboardAttachment } from './clipboard-attachment';
 import { conversationDraftKey, stashDraftAttachments, takeDraftAttachments, useComposerDraft } from './composer-drafts';
 import { pointerUi } from './pointer-ui';
 import { attachmentsFromFiles, filesFromTransfer, plusPressAction, transferHasFiles } from './desktop-file-intake';
-import { addToDraft, draftCountLabel, draftImageCount, isDraftImage, MAX_DRAFT_IMAGES, MAX_UPLOAD_BYTES, oversizeMessage, remainingImageSlots, removeFromDraft, sendBlocker, willCompressBeforeUpload } from './image-draft';
+import { addToDraft, draftCountLabel, draftImageCount, isDraftImage, isDraftVideo, MAX_DRAFT_IMAGES, MAX_UPLOAD_BYTES, oversizeMessage, remainingImageSlots, removeFromDraft, sendBlocker, willCompressBeforeUpload } from './image-draft';
 import { createUploadMemo, removeAttachmentAt, UPLOAD_CONCURRENCY, withUploadState, type UploadState } from './upload-queue';
 import type { UploadedFile } from './attach';
 import { colors, onThemeChange, radius, spacing, themeMode, type as typeScale, weight } from './theme';
@@ -356,7 +359,8 @@ const uploadMemo = createUploadMemo<{ img: PickedImage; up: UploadedFile }>();
 const isImageLike = (name?: string, mime?: string) =>
   (mime ?? '').startsWith('image/') || /\.(png|jpe?g|gif|webp|heic)$/i.test(name ?? '');
 
-const isVideoLike = (_name?: string, mime?: string) => (mime ?? '').startsWith('video/');
+const isVideoLike = (name?: string, mime?: string) =>
+  (mime ?? '').toLowerCase().startsWith('video/') || VIDEO_EXT_RE.test(name ?? '');
 
 const makePusher = (serverUrl: string, out: AttachmentView[]) => {
   const seen = new Map<string, number>();
@@ -1276,6 +1280,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const [attached, setAttached] = useState<PickedImage[]>([]);
   // 「原图」开关(微信式,默认关)。web/桌面在发送前按它压缩;原生端在选图时按它决定 picker quality。
   const [sendOriginal, setSendOriginal] = useState(false);
+  const sendOriginalRef = useRef(sendOriginal);
+  sendOriginalRef.current = sendOriginal;
   // 草稿区的轻提示(超过 9 张、超过 12MB…),2.5s 自动消失。
   const [composerNotice, setComposerNotice] = useState<string | null>(null);
   useEffect(() => {
@@ -1447,9 +1453,31 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     result.rejected.forEach(releaseClipboardAttachment);
     attachedRef.current = result.next;
     setAttached(result.next);
-    // 超 12MB 的图不在这里弹:原图开关到发送时才定,缩略图上的「超 12MB」和发送拦截会按当时的开关判断。
-    if (result.notice) setComposerNotice(result.notice);
-  }, []);
+    // 超限的图片在发送前仍可按原图开关压缩，不在此预拦截；视频/文件等不可压缩附件直接前置提示（#6144）。
+    const maxBytes = isTauriDesktop() && localAttachmentEnvRef.current.isLocal && localAttachmentEnvRef.current.nodeId
+      ? MAX_LOCAL_STAGE_BYTES
+      : effectiveHubUploadMaxBytes(getHubStorageSnapshot());
+    const oversize = checkPickedOversize(
+      result.accepted,
+      maxBytes,
+      img => willCompressBeforeUpload(img, { original: sendOriginalRef.current, platform: Platform.OS }),
+    );
+    const oversizeMsg = oversize.first
+      ? t(oversize.first.isVideo ? 'chat.videoOversizeNotice' : 'chat.oversizeNotice', {
+          name: oversize.first.fileName,
+          size: oversize.first.sizeMb,
+          limit: oversize.first.limitMb,
+        })
+      : null;
+    if (oversizeMsg) {
+      setComposerNotice(result.notice ? `${result.notice} · ${oversizeMsg}` : oversizeMsg);
+      if (!desktop && oversize.first?.isVideo) {
+        Alert.alert(t('chat.videoOversizeTitle'), oversizeMsg);
+      }
+    } else if (result.notice) {
+      setComposerNotice(result.notice);
+    }
+  }, [desktop]);
   const appendAttachment = useCallback((next: PickedImage) => appendAttachments([next]), [appendAttachments]);
   const removeAttachment = useCallback((uri: string) => {
     const { next, removed } = removeFromDraft(attachedRef.current, uri);
@@ -2545,7 +2573,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               nodeCapable: localEnv.nodeCapable,
               fileSize: prepared.fileSize ?? prepared.webFile?.size,
             });
-            const tooBig = oversizeMessage(prepared, sendPlan.maxBytes);
+            const hubMaxBytes = effectiveHubUploadMaxBytes(getHubStorageSnapshot());
+            const effectivePlanMax = sendPlan.mode === 'hub_only' ? hubMaxBytes : Math.max(sendPlan.maxBytes, hubMaxBytes);
+            const tooBig = oversizeMessage(prepared, effectivePlanMax);
             if (tooBig) throw new Error(tooBig);
 
             if (sendPlan.mode !== 'hub_only' && localEnv.nodeId) {
@@ -2599,7 +2629,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               }
             }
 
-            const hubTooBig = oversizeMessage(prepared);
+            const hubTooBig = hubMaxBytes > MAX_UPLOAD_BYTES ? oversizeMessage(prepared, hubMaxBytes) : oversizeMessage(prepared);
             if (hubTooBig) throw new Error(hubTooBig);
             return { img: prepared, up: await uploadImage(cfg, prepared) };
           },
@@ -2753,9 +2783,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     // i18n-allow: outgoing attachment fallback is message content, not interface copy.
     const body = parsed.content.trim() || (attached.length ? `[附件] ${attached.map(item => item.fileName).join('、')}` : '');
     if ((!body && !attached.length) || sending) return;
+    const hubMaxBytes = effectiveHubUploadMaxBytes(getHubStorageSnapshot());
     const blocked = isTauriDesktop() && localAttachmentEnvRef.current.isLocal && localAttachmentEnvRef.current.nodeId
       ? sendBlocker(attached, willCompressLater, MAX_LOCAL_STAGE_BYTES)
-      : sendBlocker(attached, willCompressLater);
+      : hubMaxBytes > MAX_UPLOAD_BYTES
+        ? sendBlocker(attached, willCompressLater, hubMaxBytes)
+        : sendBlocker(attached, willCompressLater);
     if (blocked) {
       setComposerNotice(blocked); // 草稿原样保留,用户移除超限的那张再发
       return;
@@ -3905,7 +3938,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         setComposerNotice(t('chat.maxImages', { count: MAX_DRAFT_IMAGES }));
         return;
       }
-      pickImages(slots)
+      pickGalleryMedia(slots)
         .then(appendAttachments)
         .catch(error => Alert.alert(t('chat.cannotOpen'), pickerErrorMessage(error)));
     }
@@ -4802,22 +4835,41 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.draftStripRow}>
             {attached.map((item, index) => {
-              const draftMaxBytes = isTauriDesktop() && isLocalChatNode && localProcessNodeId ? MAX_LOCAL_STAGE_BYTES : MAX_UPLOAD_BYTES;
+              const draftMaxBytes = isTauriDesktop() && isLocalChatNode && localProcessNodeId
+                ? MAX_LOCAL_STAGE_BYTES
+                : effectiveHubUploadMaxBytes(getHubStorageSnapshot());
+              const draftLimitMb = Math.max(1, Math.round(draftMaxBytes / (1024 * 1024)));
               const tooBig = !willCompressLater(item) && !!oversizeMessage(item, draftMaxBytes);
-              return isDraftImage(item) ? (
-                <View key={item.uri} style={[styles.draftThumbWrap, tooBig && styles.draftThumbTooBig]} testID="composer-draft-thumb">
-                  <Pressable onPress={() => openViewer(attached.filter(isDraftImage).map(d => ({ key: d.uri, name: d.fileName, uri: d.uri })), item.uri)} accessibilityLabel={t('chat.previewName', { name: item.fileName })}>
-                    <Image source={{ uri: item.uri }} style={styles.draftThumb} resizeMode="cover" resizeMethod="resize" />
-                  </Pressable>
-                  <View style={styles.draftIndex} pointerEvents="none"><Text style={styles.draftIndexText}>{index + 1}</Text></View>
-                  {tooBig ? <View style={styles.draftTooBigTag} pointerEvents="none"><Text style={styles.draftTooBigText}>{t('chat.tooLarge')}</Text></View> : null}
-                  <Pressable onPress={() => removeAttachment(item.uri)} hitSlop={8} style={styles.draftRemove} accessibilityLabel={t('chat.removeName', { name: item.fileName })}>
-                    <Text style={styles.draftRemoveText}>✕</Text>
-                  </Pressable>
-                </View>
-              ) : (
+              if (isDraftImage(item)) {
+                return (
+                  <View key={item.uri} style={[styles.draftThumbWrap, tooBig && styles.draftThumbTooBig]} testID="composer-draft-thumb">
+                    <Pressable onPress={() => openViewer(attached.filter(isDraftImage).map(d => ({ key: d.uri, name: d.fileName, uri: d.uri })), item.uri)} accessibilityLabel={t('chat.previewName', { name: item.fileName })}>
+                      <Image source={{ uri: item.uri }} style={styles.draftThumb} resizeMode="cover" resizeMethod="resize" />
+                    </Pressable>
+                    <View style={styles.draftIndex} pointerEvents="none"><Text style={styles.draftIndexText}>{index + 1}</Text></View>
+                    {tooBig ? <View style={styles.draftTooBigTag} pointerEvents="none"><Text style={styles.draftTooBigText}>{t('chat.tooLargeMb', { mb: draftLimitMb })}</Text></View> : null}
+                    <Pressable onPress={() => removeAttachment(item.uri)} hitSlop={8} style={styles.draftRemove} accessibilityLabel={t('chat.removeName', { name: item.fileName })}>
+                      <Text style={styles.draftRemoveText}>✕</Text>
+                    </Pressable>
+                  </View>
+                );
+              }
+              if (isDraftVideo(item)) {
+                return (
+                  <DraftVideoTile
+                    key={item.uri}
+                    item={item}
+                    tooBig={tooBig}
+                    limitMb={draftLimitMb}
+                    onRemove={() => removeAttachment(item.uri)}
+                    testID="composer-draft-video"
+                  />
+                );
+              }
+              return (
                 <View key={item.uri} style={[styles.draftFileChip, tooBig && styles.draftThumbTooBig]} testID="composer-draft-file">
                   <Text style={styles.attachName} numberOfLines={2}>📎 {item.fileName}</Text>
+                  {tooBig ? <Text style={styles.draftTooBigText} numberOfLines={1}>{t('chat.tooLargeMb', { mb: draftLimitMb })}</Text> : null}
                   <Pressable onPress={() => removeAttachment(item.uri)} hitSlop={8} style={styles.draftRemove} accessibilityLabel={t('chat.removeName', { name: item.fileName })}>
                     <Text style={styles.draftRemoveText}>✕</Text>
                   </Pressable>

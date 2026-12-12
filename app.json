@@ -13,7 +13,7 @@
       "buildNumber": "1",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "NSPhotoLibraryAddUsageDescription": "允许把图片保存到相册",
+        "NSPhotoLibraryAddUsageDescription": "允许把图片和视频保存到相册",
         "LSApplicationQueriesSchemes": [
           "itms-beta"
         ]
@@ -37,7 +37,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "允许访问相册以发送图片给 agent",
+          "photosPermission": "允许访问相册以发送图片和视频给 agent",
           "cameraPermission": "允许使用相机拍照发送给 agent"
         }
       ],
