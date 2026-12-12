@@ -5,6 +5,9 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.691:",
+  "- 改进：节点/人员列表改用轻量接口（light=1）并启用 ETag 条件请求，命中 304 时不再重复下载；老 Hub 自动回退到原接口（#5367）。",
+  "",
   "What's new in 0.2.690:",
   "- 新增：组织「架构图」接入实时协作泡泡、真实交付物飘动动效、按需任务详情抽屉，并加离屏停摆性能护栏；Hub 侧未升级时自动降级（#6121）。",
   "",
