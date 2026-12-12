@@ -78,6 +78,7 @@ const AUDIT: Record<string, { count: number; kinds: Kind[]; input?: boolean; key
   'TaskTimeCell.tsx': { count: 1, kinds: ['menu'], note: '一行提示' },
   'AppSelect.tsx': { count: 2, kinds: ['menu', 'sheet'], note: '设置的下拉选择(无输入框):桌面浮层 pos.maxHeight ≤ 320 + ScrollView flexGrow:0;手机动作面板 70%,选项 ScrollView 可收缩,「取消」是它后面的兄弟' },
   'ChangelogScreen.tsx': { count: 1, kinds: ['fullscreen'], keyboard: 'n/a: 搜索框在桌面工具栏,不在复制预览 Modal 里', input: true, note: '手机复制预览整屏页:预览 ScrollView flex:1,复制 / 分享按钮条是它后面的兄弟;桌面预览走 DialogFrame' },
+  'ProfileCard.tsx': { count: 1, kinds: ['dialog', 'sheet'], note: '#6140 数字员工名片:桌面居中卡片(宽 380, maxHeight 76%) / 手机底部面板(maxHeight 82%),正文在 ScrollView flexShrink 里;「发消息」按钮行由 ProfileCardModal 放在 ScrollView 之后、之外;无文本输入框,不涉及键盘避让' },
   'XiaomiGuideModal.tsx': { count: 1, kinds: ['dialog'], note: '卡片 90%,正文 flexGrow:0 直接子节点,按钮在外' },
 };
 
