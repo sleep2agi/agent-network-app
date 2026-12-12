@@ -88,6 +88,16 @@ try {
     await background.click();
     await panel.locator('[data-testid="session-control-notice"]').getByText(phone ? /未自动重试/ : /was not retried/).waitFor();
     ck(`${language} unknown blocks another mutation`, await background.isDisabled());
+    const unknownVisual = await page.evaluate(() => {
+      const icon = document.querySelector('[data-testid="chat-info-panel"] [data-testid="session-control-unknown-icon"]');
+      const notice = document.querySelector('[data-testid="chat-info-panel"] [data-testid="session-control-notice"]');
+      return {
+        hasIcon: !!icon,
+        noticeColor: notice ? getComputedStyle(notice).color : '',
+      };
+    });
+    ck(`${language} unknown notice uses high-contrast text (not amber) + auxiliary alert icon`,
+      unknownVisual.hasIcon && unknownVisual.noticeColor !== 'rgb(217, 119, 6)');
 
     // #6149 DoD #4: Closing and reopening ChatInfoPanel MUST NOT bypass the unknown-outcome lock.
     await closeInfo();

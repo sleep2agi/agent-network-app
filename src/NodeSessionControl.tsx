@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
+import { Ionicons } from './icons';
 import type { HubConfig } from './api';
 import { colors, onThemeChange, radius, spacing, themeMode, type as typeScale, weight } from './theme';
 import { shadowOnly } from './elevation';
@@ -164,13 +165,28 @@ export default function NodeSessionControl({
           </Pressable>
         </View>
         {line ? (
-          <Text
-            testID="session-control-notice"
-            accessibilityLiveRegion="polite"
-            style={[styles.panelNotice, { color: unknown ? colors.blocked : colors.textSecondary }]}
-          >
-            {line}
-          </Text>
+          <View style={styles.panelNoticeRow}>
+            {unknown ? (
+              <Ionicons
+                name="alert-circle"
+                size={14}
+                color={colors.blocked}
+                style={styles.noticeIcon}
+                testID="session-control-unknown-icon"
+              />
+            ) : null}
+            <Text
+              testID="session-control-notice"
+              accessibilityLiveRegion="polite"
+              style={[
+                styles.panelNotice,
+                { color: unknown ? colors.text : colors.textSecondary },
+                unknown && styles.noticeUnknown,
+              ]}
+            >
+              {line}
+            </Text>
+          </View>
         ) : null}
       </View>
     );
@@ -223,13 +239,28 @@ export default function NodeSessionControl({
         {action(touch ? t('sessionControl.backgroundShort') : t('sessionControl.background'), () => run(true), !enabled, 'session-control-background')}
       </View>
       {line ? (
-        <Text
-          testID="session-control-notice"
-          accessibilityLiveRegion="polite"
-          style={[styles.stripNotice, { color: unknown ? colors.blocked : colors.textMuted }]}
-        >
-          {line}
-        </Text>
+        <View style={styles.stripNoticeRow}>
+          {unknown ? (
+            <Ionicons
+              name="alert-circle"
+              size={13}
+              color={colors.blocked}
+              style={styles.noticeIcon}
+              testID="session-control-unknown-icon"
+            />
+          ) : null}
+          <Text
+            testID="session-control-notice"
+            accessibilityLiveRegion="polite"
+            style={[
+              styles.stripNotice,
+              { color: unknown ? colors.text : colors.textMuted },
+              unknown && styles.noticeUnknown,
+            ]}
+          >
+            {line}
+          </Text>
+        </View>
       ) : null}
     </View>
   );
@@ -294,7 +325,26 @@ const makeStyles = () => StyleSheet.create({
     fontSize: typeScale.small,
     fontWeight: weight.strong,
   },
+  panelNoticeRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+  },
+  stripNoticeRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 5,
+  },
+  noticeIcon: {
+    marginTop: 1,
+    flexShrink: 0,
+  },
+  noticeUnknown: {
+    fontWeight: weight.medium,
+  },
   panelNotice: {
+    flex: 1,
+    minWidth: 0,
     fontSize: typeScale.caption,
     lineHeight: 16,
   },
@@ -322,6 +372,8 @@ const makeStyles = () => StyleSheet.create({
     borderWidth: 1,
   },
   stripNotice: {
+    flex: 1,
+    minWidth: 0,
     fontSize: 11,
     lineHeight: 15,
   },

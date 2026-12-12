@@ -3,7 +3,7 @@
 //     (never renders an empty dashed placeholder circle or lets 7d/AGY telemetry impersonate context)
 //   - ChatContextPopover: top turn-context reading (solid ring when valid, clean text when missing/unsupported),
 //     on-demand 24h smooth curve & 30d GitHub heatmap, and clean brick-free bottom stats strip
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
@@ -83,6 +83,7 @@ export default function ChatContextPopover({
   headerHeight = 56,
   desktop = false,
   onClose,
+  onDismiss,
   testID = 'chat-context-popover',
 }: {
   visible: boolean;
@@ -97,12 +98,30 @@ export default function ChatContextPopover({
   headerHeight?: number;
   desktop?: boolean;
   onClose: () => void;
+  onDismiss?: () => void;
   testID?: string;
 }) {
   const { t } = useTranslation();
   const safe = useModalSafePadding('fullScreen');
   const [, setTick] = useState(0);
   useEffect(() => onThemeChange(() => setTick(v => v + 1)), []);
+
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    if (!visible) return;
+    const doc = (globalThis as any).document;
+    if (!doc?.addEventListener) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation?.();
+        onCloseRef.current();
+      }
+    };
+    doc.addEventListener('keydown', onKey, true);
+    return () => doc.removeEventListener('keydown', onKey, true);
+  }, [visible]);
 
   const series = useNodeTokenUsageSeries(cfg, nodeId, networkId, visible, alias);
   const contextStatus = resolveContextReadingStatus({ opencodeUsage, agyQuota, runtime });
@@ -118,7 +137,7 @@ export default function ChatContextPopover({
     : [];
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} onDismiss={onDismiss}>
       <View
         style={[
           styles.backdrop,

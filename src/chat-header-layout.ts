@@ -113,3 +113,132 @@ export function estimatePhoneHeaderTitleWidth(
   const identityWidth = viewportWidth - PHONE_HEADER_PAD_X * 2 - fixedSlots * touch - totalGaps;
   return Math.max(0, identityWidth - avatar - PHONE_HEADER_IDENTITY_GAP);
 }
+
+/**
+ * #6149 DoD #5 — Return-focus handoff state machine for the two-step overlay flow
+ * (`chat-header-identity` / `chat-header-more` → `ChatInfoPanel` → `ChatContextPopover` → `Esc`)
+ * and direct desktop entry (`chat-header-context-ring` → `ChatContextPopover` → `Esc`).
+ *
+ * Pure and DOM-agnostic so Bun unit tests verify every transition directly.
+ */
+export interface FocusTargetLike {
+  focus?: () => void;
+  isConnected?: boolean;
+}
+
+export interface OverlayFocusHandoffState<T extends FocusTargetLike = FocusTargetLike> {
+  infoReturn: T | null;
+  contextReturn: T | null;
+  pendingInfoRestore: T | null;
+  pendingContextRestore: T | null;
+}
+
+export function createOverlayFocusHandoffState<T extends FocusTargetLike = FocusTargetLike>(): OverlayFocusHandoffState<T> {
+  return {
+    infoReturn: null,
+    contextReturn: null,
+    pendingInfoRestore: null,
+    pendingContextRestore: null,
+  };
+}
+
+/** Record the trigger that opened ChatInfoPanel (`infoOpen: false -> true`). */
+export function recordInfoOpenFocus<T extends FocusTargetLike>(
+  state: OverlayFocusHandoffState<T>,
+  activeElement: T | null,
+): void {
+  state.infoReturn = activeElement;
+  state.pendingInfoRestore = null;
+}
+
+/**
+ * Hand off ChatInfoPanel's original trigger to ChatContextPopover BEFORE calling
+ * `setInfoOpen(false); setContextPopoverOpen(true);`, so ChatInfoPanel's close effect
+ * never drops the original trigger before ChatContextPopover adopts it.
+ */
+export function handoffInfoFocusToContext<T extends FocusTargetLike>(
+  state: OverlayFocusHandoffState<T>,
+  fallbackActive: T | null = null,
+): T | null {
+  const target = state.infoReturn ?? fallbackActive;
+  state.contextReturn = target;
+  state.infoReturn = null;
+  state.pendingInfoRestore = null;
+  state.pendingContextRestore = null;
+  return target;
+}
+
+/**
+ * Record the trigger for ChatContextPopover (`contextPopoverOpen: false -> true` or direct ring press).
+ * Preserves any already-handed-off target from `handoffInfoFocusToContext`.
+ */
+export function recordContextOpenFocus<T extends FocusTargetLike>(
+  state: OverlayFocusHandoffState<T>,
+  activeElement: T | null,
+): T | null {
+  if (!state.contextReturn) {
+    state.contextReturn = state.infoReturn ?? activeElement;
+  }
+  state.pendingContextRestore = null;
+  return state.contextReturn;
+}
+
+/**
+ * Consume ChatInfoPanel's stored trigger when closing (`infoOpen: true -> false`).
+ * When suppressed (e.g. handing off to ChatContextPopover / search / login), returns null
+ * and leaves `contextReturn` intact.
+ */
+export function consumeInfoCloseFocus<T extends FocusTargetLike>(
+  state: OverlayFocusHandoffState<T>,
+  suppressRestore: boolean,
+): T | null {
+  const target = state.infoReturn;
+  state.infoReturn = null;
+  if (suppressRestore || !target) {
+    state.pendingInfoRestore = null;
+    return null;
+  }
+  state.pendingInfoRestore = target;
+  return target;
+}
+
+/**
+ * Consume ChatContextPopover's stored trigger when closing (`contextPopoverOpen: true -> false`),
+ * staging it in `pendingContextRestore` so Modal `onDismiss` restores focus cleanly AFTER
+ * react-native-web's ModalFocusTrap finishes unmounting.
+ */
+export function consumeContextCloseFocus<T extends FocusTargetLike>(
+  state: OverlayFocusHandoffState<T>,
+  suppressRestore: boolean,
+): T | null {
+  const target = state.contextReturn;
+  state.contextReturn = null;
+  if (suppressRestore || !target) {
+    state.pendingContextRestore = null;
+    return null;
+  }
+  state.pendingContextRestore = target;
+  return target;
+}
+
+/** Flush staged focus restore once ChatContextPopover's Modal finishes dismissing. */
+export function flushPendingContextFocus<T extends FocusTargetLike>(
+  state: OverlayFocusHandoffState<T>,
+  stillOpen: boolean,
+): T | null {
+  const target = state.pendingContextRestore;
+  state.pendingContextRestore = null;
+  if (stillOpen) return null;
+  return target;
+}
+
+/** Flush staged focus restore once ChatInfoPanel's phone Modal finishes dismissing. */
+export function flushPendingInfoFocus<T extends FocusTargetLike>(
+  state: OverlayFocusHandoffState<T>,
+  stillOpen: boolean,
+): T | null {
+  const target = state.pendingInfoRestore;
+  state.pendingInfoRestore = null;
+  if (stillOpen) return null;
+  return target;
+}

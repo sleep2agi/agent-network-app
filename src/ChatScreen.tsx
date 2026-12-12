@@ -147,6 +147,14 @@ import {
   PHONE_HEADER_TITLE_LINE_HEIGHT,
   PHONE_HEADER_TITLE_SIZE,
   PHONE_HEADER_TOUCH_MIN,
+  consumeContextCloseFocus,
+  consumeInfoCloseFocus,
+  createOverlayFocusHandoffState,
+  flushPendingContextFocus,
+  flushPendingInfoFocus,
+  handoffInfoFocusToContext,
+  recordContextOpenFocus,
+  recordInfoOpenFocus,
   resolveChatHeaderLayout,
 } from './chat-header-layout';
 import { ds, uiScale } from './ui-scale';
@@ -4062,20 +4070,75 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const headerLayout = resolveChatHeaderLayout({ desktop, windowChrome, paneWidth, windowWidth });
   const scrollFadeGradId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
 
-  // #6149 DoD #5 — Restore keyboard focus to the original trigger when ChatInfoPanel / ChatContextPopover closes.
+  // #6149 DoD #5 — Restore keyboard focus to the original trigger when ChatInfoPanel / ChatContextPopover closes,
+  // including the two-step handoff (identity / more → ChatInfoPanel → ChatContextPopover → Esc) and direct desktop ring entry.
   const prevInfoOpenRef = useRef(false);
-  const infoReturnFocusRef = useRef<any>(null);
   const prevContextOpenRef = useRef(false);
-  const contextReturnFocusRef = useRef<any>(null);
+  const infoOpenRef = useRef(infoOpen);
+  infoOpenRef.current = infoOpen;
+  const contextPopoverOpenRef = useRef(contextPopoverOpen);
+  contextPopoverOpenRef.current = contextPopoverOpen;
+  const focusHandoffRef = useRef(createOverlayFocusHandoffState<any>());
+
+  const activeNonBody = (doc: any) => {
+    const active = doc?.activeElement ?? null;
+    if (!active || active === doc?.body || active === doc?.documentElement) return null;
+    return active;
+  };
+  const restoreFocusTarget = (target: any) => {
+    if (!target || typeof target.focus !== 'function' || target.isConnected === false) return;
+    try { target.focus(); } catch {}
+  };
+  const flushInfoReturnFocus = () => {
+    const target = flushPendingInfoFocus(
+      focusHandoffRef.current,
+      infoOpenRef.current || contextPopoverOpenRef.current || agyLoginOpen || searchOpen,
+    );
+    if (!target) return;
+    restoreFocusTarget(target);
+    queueMicrotask(() => {
+      if (!infoOpenRef.current && !contextPopoverOpenRef.current) restoreFocusTarget(target);
+    });
+  };
+  const flushContextReturnFocus = () => {
+    const target = flushPendingContextFocus(
+      focusHandoffRef.current,
+      infoOpenRef.current || contextPopoverOpenRef.current,
+    );
+    if (!target) return;
+    restoreFocusTarget(target);
+    queueMicrotask(() => {
+      if (!infoOpenRef.current && !contextPopoverOpenRef.current) restoreFocusTarget(target);
+    });
+  };
+  const openContextDetailsFromInfo = () => {
+    const doc = (globalThis as any).document;
+    // Hand off ChatInfoPanel's original trigger BEFORE closing ChatInfoPanel so its close effect
+    // cannot clear the trigger before ChatContextPopover adopts it.
+    handoffInfoFocusToContext(focusHandoffRef.current, activeNonBody(doc));
+    setInfoOpen(false);
+    setContextPopoverOpen(true);
+  };
+  const openContextDetailsDirect = () => {
+    const doc = (globalThis as any).document;
+    const ringEl = doc?.querySelector?.('[data-testid="chat-header-context-ring"]') ?? null;
+    recordContextOpenFocus(focusHandoffRef.current, activeNonBody(doc) ?? ringEl);
+    setContextPopoverOpen(true);
+  };
+
   useLayoutEffect(() => {
     const doc = (globalThis as any).document;
     if (infoOpen && !prevInfoOpenRef.current) {
-      infoReturnFocusRef.current = doc?.activeElement ?? null;
+      recordInfoOpenFocus(focusHandoffRef.current, activeNonBody(doc));
     } else if (!infoOpen && prevInfoOpenRef.current) {
-      const target = infoReturnFocusRef.current;
-      infoReturnFocusRef.current = null;
-      if (!contextPopoverOpen && !agyLoginOpen && !searchOpen && target && typeof target.focus === 'function' && target.isConnected !== false) {
-        queueMicrotask(() => { try { target.focus(); } catch {} });
+      const target = consumeInfoCloseFocus(
+        focusHandoffRef.current,
+        contextPopoverOpen || agyLoginOpen || searchOpen,
+      );
+      if (target) {
+        queueMicrotask(() => {
+          if (!infoOpenRef.current && !contextPopoverOpenRef.current) restoreFocusTarget(target);
+        });
       }
     }
     prevInfoOpenRef.current = infoOpen;
@@ -4083,12 +4146,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   useLayoutEffect(() => {
     const doc = (globalThis as any).document;
     if (contextPopoverOpen && !prevContextOpenRef.current) {
-      contextReturnFocusRef.current = infoReturnFocusRef.current ?? doc?.activeElement ?? null;
+      recordContextOpenFocus(focusHandoffRef.current, activeNonBody(doc));
     } else if (!contextPopoverOpen && prevContextOpenRef.current) {
-      const target = contextReturnFocusRef.current;
-      contextReturnFocusRef.current = null;
-      if (!infoOpen && target && typeof target.focus === 'function' && target.isConnected !== false) {
-        queueMicrotask(() => { try { target.focus(); } catch {} });
+      const target = consumeContextCloseFocus(focusHandoffRef.current, infoOpen);
+      if (target) {
+        queueMicrotask(() => {
+          if (!infoOpenRef.current && !contextPopoverOpenRef.current) restoreFocusTarget(target);
+        });
       }
     }
     prevContextOpenRef.current = contextPopoverOpen;
@@ -4388,7 +4452,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             tokenUsage={chatTokenUsage}
             agyQuota={agyQuota}
             runtime={targetRuntime}
-            onPress={() => setContextPopoverOpen(true)}
+            onPress={openContextDetailsDirect}
             testID="chat-header-context-ring"
           />
         ) : null}
@@ -5508,8 +5572,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         networkId={chatNetworkId}
         sessionControlTarget={backgroundTarget}
         onOpenAgyLogin={agyCapable ? () => { setInfoOpen(false); setAgyLoginOpen(true); } : undefined}
-        onOpenContextDetails={() => { setInfoOpen(false); setContextPopoverOpen(true); }}
+        onOpenContextDetails={openContextDetailsFromInfo}
         onClose={() => setInfoOpen(false)}
+        onDismiss={flushInfoReturnFocus}
         onRow={onInfoRow}
       />
       <ChatContextPopover
@@ -5525,6 +5590,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         headerHeight={headerHeight}
         desktop={desktop}
         onClose={() => setContextPopoverOpen(false)}
+        onDismiss={flushContextReturnFocus}
         testID="chat-context-popover"
       />
       {senderProfile ? <MessageSenderInfo

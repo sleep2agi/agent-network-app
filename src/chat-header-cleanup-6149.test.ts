@@ -22,7 +22,15 @@ import {
   PHONE_HEADER_TITLE_LINE_HEIGHT,
   PHONE_HEADER_TITLE_SIZE,
   PHONE_HEADER_TOUCH_MIN,
+  consumeContextCloseFocus,
+  consumeInfoCloseFocus,
+  createOverlayFocusHandoffState,
   estimatePhoneHeaderTitleWidth,
+  flushPendingContextFocus,
+  flushPendingInfoFocus,
+  handoffInfoFocusToContext,
+  recordContextOpenFocus,
+  recordInfoOpenFocus,
   resolveChatHeaderLayout,
 } from './chat-header-layout';
 import {
@@ -175,13 +183,24 @@ function contrast(a: string, b: string): number {
   setLanguagePreference('zh');
 }
 
-// ── 3. 五主题 × 浅深色 WCAG 对比度验证（DoD #5） ──
+// ── 3. 五主题 × 浅深色 WCAG 对比度验证（DoD #5 + #87880 阻断 1 闭环） ──
 {
   const failures: string[] = [];
+  const unknownReadings: string[] = [];
   for (const style of THEME_STYLE_IDS) {
     for (const mode of ['light', 'dark'] as const) {
       setThemeStyle(style);
       setThemeMode(mode);
+      // 实际警示正文（unknown notice）：NodeSessionControl panel/strip 使用 colors.text on colors.card（≥4.5:1），
+      // 常规说明文字使用 colors.textSecondary on colors.card（≥4.5:1），橙色 colors.blocked 仅作辅助图标（≥3.0:1）。
+      const unknownTextRatio = contrast(colors.text, colors.card);
+      const normalNoticeRatio = contrast(colors.textSecondary, colors.card);
+      const unknownIconRatio = contrast(colors.blocked, colors.card);
+      unknownReadings.push(
+        `${style}/${mode}: unknownText(${colors.text}/${colors.card})=${unknownTextRatio.toFixed(2)}:1, `
+        + `normalNotice(${colors.textSecondary}/${colors.card})=${normalNoticeRatio.toFixed(2)}:1, `
+        + `unknownIcon(${colors.blocked}/${colors.card})=${unknownIconRatio.toFixed(2)}:1`,
+      );
       const textPairs: Array<[string, string, string, number]> = [
         ['title(text/bg)', colors.text, colors.bg, 4.5],
         ['status(running/bg)', colors.running, colors.bg, 4.5],
@@ -189,6 +208,8 @@ function contrast(a: string, b: string): number {
         ['status(textMuted/bg)', colors.textMuted, colors.bg, 4.5],
         ['cardText(text/card)', colors.text, colors.card, 4.5],
         ['cardSub(textSecondary/card)', colors.textSecondary, colors.card, 4.5],
+        ['sessionUnknownNotice(text/card)', colors.text, colors.card, 4.5],
+        ['sessionUnknownIcon(blocked/card)', colors.blocked, colors.card, 3.0],
         ['onlyMeOn(accent/tonalBg)', colors.accent, colors.tonalBg, 4.5],
         ['iconOff(textSecondary/bg)', colors.textSecondary, colors.bg, 3.0],
         ['iconBack(text/bg)', colors.text, colors.bg, 3.0],
@@ -201,11 +222,81 @@ function contrast(a: string, b: string): number {
   }
   setThemeStyle('neutral');
   setThemeMode('light');
-  ck(`5 套主题 × 浅深色（10 组）全部满足正文/状态 ≥4.5:1、功能图标 ≥3:1（${THEME_STYLE_IDS.join('/')}）`,
-    failures.length === 0, failures.join('; '));
+  console.log('NodeSessionControl unknown 警示 10 组对比度实测:\n  ' + unknownReadings.join('\n  '));
+  ck(`5 套主题 × 浅深色（10 组）全部满足正文/状态/原会话未知警示字 ≥4.5:1、功能图标与辅助警示图标 ≥3:1（${THEME_STYLE_IDS.join('/')}）`,
+    failures.length === 0 && unknownReadings.length === 10, failures.join('; '));
 }
 
-// ── 4. 源码结构与接线守卫（DoD #1-#5 + 87843 顶栏衔接） ──
+// ── 4. 键盘焦点回原入口状态机（DoD #5 + #87880 阻断 2 闭环） ──
+{
+  const mkEl = (id: string) => {
+    let focused = 0;
+    return { id, isConnected: true, focus: () => { focused++; }, get focused() { return focused; } };
+  };
+
+  // Path 1: 身份区 → ChatInfoPanel → 上下文详情（关闭面板同时打开弹层）→ Esc → 精准回到身份区
+  {
+    const s = createOverlayFocusHandoffState<ReturnType<typeof mkEl>>();
+    const identity = mkEl('chat-header-identity');
+    const detailsRow = mkEl('chat-info-context-details');
+    recordInfoOpenFocus(s, identity);
+    // 在 setInfoOpen(false); setContextPopoverOpen(true) 之前移交原触发元素
+    handoffInfoFocusToContext(s, detailsRow);
+    // 模拟同一提交中 useLayoutEffect #1 (infoOpen: true→false) 先跑，再跑 useLayoutEffect #2 (contextOpen: false→true)
+    const infoClosed = consumeInfoCloseFocus(s, true);
+    const ctxAdopted = recordContextOpenFocus(s, detailsRow);
+    const ctxClosed = consumeContextCloseFocus(s, false);
+    const ctxDismissed = flushPendingContextFocus(s, false);
+    ck('两步移交（身份区 → 信息面板 → 上下文详情 → Esc）不丢失原焦点，准确回落 chat-header-identity',
+      infoClosed === null && ctxAdopted === identity && ctxClosed === identity && ctxDismissed === identity,
+      { infoClosed, ctxAdopted: ctxAdopted?.id, ctxClosed: ctxClosed?.id, ctxDismissed: ctxDismissed?.id });
+  }
+
+  // Path 2: 更多按钮 → ChatInfoPanel → 上下文详情 → Esc → 精准回到更多按钮
+  {
+    const s = createOverlayFocusHandoffState<ReturnType<typeof mkEl>>();
+    const more = mkEl('chat-header-more');
+    const detailsRow = mkEl('chat-info-context-details');
+    recordInfoOpenFocus(s, more);
+    handoffInfoFocusToContext(s, detailsRow);
+    consumeInfoCloseFocus(s, true);
+    recordContextOpenFocus(s, detailsRow);
+    const ctxClosed = consumeContextCloseFocus(s, false);
+    const ctxDismissed = flushPendingContextFocus(s, false);
+    ck('两步移交（更多 → 信息面板 → 上下文详情 → Esc）准确回落 chat-header-more',
+      ctxClosed === more && ctxDismissed === more,
+      { ctxClosed: ctxClosed?.id, ctxDismissed: ctxDismissed?.id });
+  }
+
+  // Path 3: 桌面直接点/键盘激活上下文环 → ChatContextPopover → Esc → 回到上下文环
+  {
+    const s = createOverlayFocusHandoffState<ReturnType<typeof mkEl>>();
+    const ring = mkEl('chat-header-context-ring');
+    recordContextOpenFocus(s, ring);
+    recordContextOpenFocus(s, null);
+    const ctxClosed = consumeContextCloseFocus(s, false);
+    const ctxDismissed = flushPendingContextFocus(s, false);
+    ck('桌面直接进入上下文环 → 关闭弹层准确回落 chat-header-context-ring',
+      ctxClosed === ring && ctxDismissed === ring,
+      { ctxClosed: ctxClosed?.id, ctxDismissed: ctxDismissed?.id });
+  }
+
+  // Path 4 & 5: 直接开关 ChatInfoPanel 归还焦点；在 onDismiss 前重新打开时取消陈旧归还
+  {
+    const s = createOverlayFocusHandoffState<ReturnType<typeof mkEl>>();
+    const identity = mkEl('chat-header-identity');
+    recordInfoOpenFocus(s, identity);
+    const closed = consumeInfoCloseFocus(s, false);
+    const dismissed = flushPendingInfoFocus(s, false);
+    recordContextOpenFocus(s, identity);
+    consumeContextCloseFocus(s, false);
+    const cancelledBecauseReopened = flushPendingContextFocus(s, true);
+    ck('直接开关信息面板归还原焦点；弹层重开时 onDismiss 不抢新弹层焦点',
+      closed === identity && dismissed === identity && cancelledBecauseReopened === null);
+  }
+}
+
+// ── 5. 源码结构与接线守卫（DoD #1-#5 + 87843 顶栏衔接 + #87880 双阻断） ──
 {
   const dir = import.meta.dir;
   const read = (f: string) => readFileSync(join(dir, f), 'utf8').replace(/\r\n?/g, '\n');
@@ -215,7 +306,7 @@ function contrast(a: string, b: string): number {
   const popover = read('ChatContextPopover.tsx');
   const sessionCtrl = read('NodeSessionControl.tsx');
 
-  ck('ChatScreen 顶栏：无 NodeSessionControl 通栏、无独立右箭头、沿用壳层背景 colors.bg + 暖光透明、含滚动底边柔和过渡与焦点回原入口',
+  ck('ChatScreen 顶栏：无 NodeSessionControl 通栏、无独立右箭头、沿用壳层背景 colors.bg + 暖光透明、含滚动底边柔和过渡与焦点移交归还',
     !chat.includes('<NodeSessionControl')
     && !chat.includes('import NodeSessionControl')
     && chat.includes('resolveChatHeaderLayout({ desktop, windowChrome, paneWidth, windowWidth })')
@@ -225,31 +316,42 @@ function contrast(a: string, b: string): number {
     && !chat.includes('<Ionicons name="chevron-forward" size={14} color={colors.textMuted} />')
     && chat.includes('backgroundColor: colors.bg')
     && chat.includes('testID="chat-header-scroll-fade"')
-    && chat.includes('infoReturnFocusRef')
-    && chat.includes('onOpenContextDetails={() => { setInfoOpen(false); setContextPopoverOpen(true); }}')
+    && chat.includes('handoffInfoFocusToContext(')
+    && chat.includes('onOpenContextDetails={openContextDetailsFromInfo}')
+    && chat.includes('onPress={openContextDetailsDirect}')
+    && chat.includes('onDismiss={flushContextReturnFocus}')
+    && chat.includes('onDismiss={flushInfoReturnFocus}')
     && chat.includes('sessionControlTarget={backgroundTarget}'));
 
-  ck('ChatInfoPanel：在首个分组后、其余设置前放置额度/用量、上下文详情入口与内缩圆角原会话卡',
+  ck('ChatInfoPanel：在首个分组后、其余设置前放置额度/用量、上下文详情入口与内缩圆角原会话卡，并透传 onDismiss',
     info.includes('testID="chat-info-agy-quota"')
     && info.includes('testID="chat-info-token-usage"')
     && info.includes('testID="chat-info-context-details"')
     && info.includes('<NodeSessionControl')
     && info.includes('variant="panel"')
+    && info.includes('onDismiss={onDismiss}')
     && info.indexOf('testID="chat-info-agy-quota"') < info.indexOf('testID="chat-info-context-details"')
     && info.indexOf('testID="chat-info-context-details"') < info.indexOf('<NodeSessionControl'));
 
-  ck('TokenUsageCharts & ChatContextPopover：彻底清除空态虚线圈，桌面按钮展示实线环 + 百分比文本',
+  ck('TokenUsageCharts & ChatContextPopover：彻底清除空态虚线圈，支持 Web Esc 关闭与 onDismiss 归还焦点',
     charts.includes('if (!state.hasData) return null;')
     && !charts.includes('dashPattern')
     && popover.includes('testID={`${testID}-pct`}')
+    && popover.includes("e.key === 'Escape'")
+    && popover.includes('onDismiss={onDismiss}')
     && popover.includes("t(contextStatus.kind === 'unsupported' ? 'token.context.unsupportedShort' : 'token.context.noReading')"));
 
-  ck('NodeSessionControl panel 变体：内缩圆角 groupCard 对齐、使用 scoped store、响应 onThemeChange',
+  ck('NodeSessionControl：unknown 警示正文使用高对比 colors.text（严禁 colors.blocked 作小字）、橙色仅作辅助警示图标，响应 onThemeChange',
     sessionCtrl.includes('executeSessionControl')
     && sessionCtrl.includes('subscribeSessionControl')
     && sessionCtrl.includes('onThemeChange')
     && sessionCtrl.includes('marginHorizontal: spacing.lg')
-    && sessionCtrl.includes('borderRadius: radius.surface'));
+    && sessionCtrl.includes('borderRadius: radius.surface')
+    && !sessionCtrl.includes('color: unknown ? colors.blocked')
+    && sessionCtrl.includes('color: unknown ? colors.text : colors.textSecondary')
+    && sessionCtrl.includes('color: unknown ? colors.text : colors.textMuted')
+    && sessionCtrl.includes('testID="session-control-unknown-icon"')
+    && sessionCtrl.includes('color={colors.blocked}'));
 }
 
 console.log(`\nSUMMARY: ${pass}/${total} passed`);

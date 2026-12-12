@@ -59,6 +59,7 @@ export default function ChatInfoPanel({
   paneWidth,
   headerHeight,
   onClose,
+  onDismiss,
   onRow,
   agyQuota,
   tokenUsage,
@@ -84,6 +85,7 @@ export default function ChatInfoPanel({
   /** Drawer: the chat header's height, so the drawer's title bar ends on the same line. */
   headerHeight?: number;
   onClose: () => void;
+  onDismiss?: () => void;
   onRow: (row: ChatInfoRow) => void;
   /** #6022 — optional Antigravity quota snapshot shown adjacent to the top node/agyLogin group. */
   agyQuota?: AgyQuotaSnapshot | null;
@@ -360,7 +362,7 @@ export default function ChatInfoPanel({
   );
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onDismiss={onDismiss} statusBarTranslucent>
       {mobileGlowActive() ? (
         <MobileWindowGlow>{pageChrome}</MobileWindowGlow>
       ) : (
