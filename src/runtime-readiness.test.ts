@@ -122,14 +122,13 @@ check('chips: one per runtime of the mixed daemon', readinessChips(mixed)!.lengt
 // ── 两个屏幕确实走这张映射(源码级接线守卫)──
 const wiz = readFileSync(new URL('./CreateNodeWizardScreen.tsx', import.meta.url), 'utf8');
 const picker = readFileSync(new URL('./HostSupervisorPickerScreen.tsx', import.meta.url), 'utf8');
+const pickerModel = readFileSync(new URL('./host-supervisor-picker-model.ts', import.meta.url), 'utf8');
 check('wizard: imports readinessFor from ./runtime-readiness', /import \{[^}]*readinessFor[^}]*\} from '\.\/runtime-readiness'/.test(wiz));
 check('wizard: a runtime row is disabled by readiness (allowed includes .selectable)', /const allowed = [^;\n]*\.selectable/.test(wiz));
 check('wizard: 下一步 on the runtime step is gated by readiness too', /isRuntimeAllowed[\s\S]{0,400}readinessSelectable\(daemon/.test(wiz));
-check('picker: imports readinessChips', /import \{[^}]*readinessChips[^}]*\} from '\.\/runtime-readiness'/.test(picker));
-check('picker: card chips go through splitReadinessChips', /const \{ shown, hidden \} = splitReadinessChips\(chips\)/.test(picker));
-check('picker: hidden runtimes collapse behind the +N toggle', picker.includes('testID="readiness-more"') && picker.includes('`+${hidden.length}`'));
-check('picker: the whole card is the radio target', /accessibilityRole="radio"[\s\S]{0,200}accessibilityState=\{\{ selected, checked: selected \}\}\s*aria-checked=\{selected\}/.test(picker) && picker.includes('selected && styles.cardSelected'));
-check('picker: disabled 下一步 is a solid neutral, not a pale tonal bar', /primaryBtnDisabled: \{ backgroundColor: colors\.border \}/.test(picker));
+check('picker model: consumes hasReadiness & readinessChips from ./runtime-readiness', /import \{[^}]*readinessChips[^}]*\} from '\.\/runtime-readiness'/.test(pickerModel));
+check('picker: delegates compact readiness summary to host-supervisor-picker-model (#6160)', picker.includes("from './host-supervisor-picker-model'"));
+check('picker: no radio circles, chip stacks, or bottom footer (#6160)', !picker.includes('daemon-radio') && !picker.includes('readiness-more') && !picker.includes('picker-next'));
 
 console.log(`\n${passed}/${total} passed`);
 process.exit(passed === total ? 0 : 1);

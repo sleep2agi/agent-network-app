@@ -664,6 +664,10 @@
     "needs-you-bar/drive.mjs": {
       "kind": "stub",
       "secs": 50
+    },
+    "test-host-supervisor-picker-6160/drive.mjs": {
+      "kind": "stub",
+      "secs": 45
     }
   }
 }
