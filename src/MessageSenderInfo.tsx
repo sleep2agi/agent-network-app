@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react';
 import type { HubConfig } from './api';
 import AliasAvatar from './AliasAvatar';
 import ChatInfoPanel from './ChatInfoPanel';
+import { ProfileCard } from './ProfileCard';
+import { fetchProfileCard, resultToView } from './profile-card-api';
+import type { ProfileCardView } from './profile-card-model';
 import { fetchMessageAvatarData } from './message-avatar-data';
 import { messageAvatarTarget, type MessageAvatarTarget } from './message-avatar-target';
 import type { ChatInfoPresentation } from './chat-info-model';
@@ -24,6 +27,8 @@ export default function MessageSenderInfo({ cfg, networkId, author, currentAlias
   onMessage?: (target: { alias: string; networkId: string }) => void;
 }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  // #6140：托管名片。老 Hub 404 / 无托管块 → card 保持 null，面板退化成原来的基本信息（0 报错）。
+  const [card, setCard] = useState<ProfileCardView | null>(null);
   const { t } = useTranslation();
   const [failed, setFailed] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
@@ -60,6 +65,21 @@ export default function MessageSenderInfo({ cfg, networkId, author, currentAlias
     return () => { active = false; };
   }, [cfg.serverUrl, cfg.token, cfg.profileId, networkId, author.nodeId, author.userId, author.label, retryTick, t]);
 
+  const nodeTarget = loaded?.target?.kind === 'node' ? loaded.target : null;
+  useEffect(() => {
+    if (!nodeTarget) { setCard(null); return; }
+    let active = true;
+    void fetchProfileCard(
+      { serverUrl: cfg.serverUrl, token: cfg.token, networkId: nodeTarget.networkId },
+      nodeTarget.nodeId,
+    ).then(result => {
+      if (!active) return;
+      const view = resultToView(result, nodeTarget.alias);
+      setCard(view.kind === 'managed' ? view : null);
+    }).catch(() => { if (active) setCard(null); });
+    return () => { active = false; };
+  }, [cfg.serverUrl, cfg.token, nodeTarget?.nodeId, nodeTarget?.networkId, nodeTarget?.alias]);
+
   const target = loaded?.target;
   const message = target?.kind === 'node' && target.alias !== currentAlias && onMessage
     ? { label: t('chat.sender.message'), onPress: () => { onClose(); onMessage({ alias: target.alias, networkId: target.networkId }); } }
@@ -76,5 +96,6 @@ export default function MessageSenderInfo({ cfg, networkId, author, currentAlias
     paneWidth={paneWidth} headerHeight={headerHeight} onClose={onClose} onRow={() => {}}
     identity={{ avatar: <AliasAvatar alias={avatarAlias} size={48} />, name,
       details: loaded?.details || [t(failed ? 'chat.sender.unavailable' : 'chat.sender.loading')], message, retry }}
+    cardSlot={card ? <ProfileCard view={card} compact={false} showMessage={false} actions={{ onClose, onMessage: alias => onMessage?.({ alias, networkId: nodeTarget?.networkId || networkId }) }} /> : null}
   />;
 }

@@ -64,6 +64,7 @@ export default function ChatInfoPanel({
   networkId,
   onOpenAgyLogin,
   identity,
+  cardSlot,
 }: {
   visible: boolean;
   presentation: ChatInfoPresentation;
@@ -94,6 +95,8 @@ export default function ChatInfoPanel({
     message?: { label: string; onPress: () => void };
     retry?: { label: string; onPress: () => void };
   };
+  /** 发送者面板里追加的一块内容（#6140 数字员工名片）；不传 = 不画。 */
+  cardSlot?: ReactNode;
 }) {
   const safe = useModalSafePadding('fullScreen');
   const { t } = useTranslation();
@@ -194,6 +197,7 @@ export default function ChatInfoPanel({
               </Pressable>
             </View>
           ) : null}
+          {cardSlot}
         </>
       ) : groups.length ? groups.map((rows, gi) => {
         const titleKey = chatInfoGroupTitleKey(rows);
