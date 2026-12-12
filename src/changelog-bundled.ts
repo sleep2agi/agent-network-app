@@ -5,6 +5,11 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.695:",
+  "- 新增：外观支持多主题，默认中性（Neutral），可选「暖光」主题（#6142）。",
+  "- 新增：Git worktree 向导开关、详情卡片与安全删除选项（#6141）。",
+  "- 修复：组织矩阵子团队数量文案的单花括号插值，并给全部 i18n 表加守卫（#6129）。",
+  "",
   "What's new in 0.2.694:",
   "- 新增：桌面与移动端「需要你」零噪音提醒条，把待你处理的事项集中到一处（#6134）。",
   "- 新增：Codex 登录改为单节点 Device Code 弹窗，并显示脱敏账号卡片（#6138）。",
