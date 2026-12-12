@@ -6,6 +6,7 @@
 // 生产 Hub 在 .93 之前两条都不成立,所以这一整套界面在那里完全不出现。
 
 import { hubMs, type DmMessage } from './human-dm';
+import { previewText } from './agent-row-model';
 
 export const GROUP_MESSAGE_EVENT = 'group_message';
 export const GROUP_READ_EVENT = 'group_read';
@@ -50,7 +51,7 @@ export function groupRows(threads: readonly GroupThread[] | null | undefined): G
 /** last_message → 预览;null / 不是对象 / 既没字也没附件 → null(行上回落成只写时间)。 */
 export function previewOf(m: LastMessage | null | undefined): GroupPreview | null {
   if (!m || typeof m !== 'object') return null;
-  const text = typeof m.text === 'string' ? m.text.replace(/\s+/g, ' ').trim() : '';
+  const text = typeof m.text === 'string' ? previewText(m.text, 120) : '';
   const attachmentCount = count(m.attachment_count);
   if (!text && !attachmentCount) return null;
   const senderUserId = typeof m.sender_user_id === 'string' && m.sender_user_id ? m.sender_user_id : null;

@@ -141,15 +141,37 @@ const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /**
  * Strip a redundant leading `[alias]` / `【alias】` self-prefix from a row preview when it
  * duplicates the row's own agent name (`#5429`). Preserves other agents' tags and never
- * empties a message consisting solely of the prefix.
+ * empties a message consisting solely of the prefix. Multiline-safe so it can run before
+ * Markdown block parsing (e.g. `【alias】```text\n...` or `[alias] ### heading`).
  */
 export function stripDuplicateAliasPrefix(preview: string, alias?: string | null): string {
   const name = typeof alias === 'string' ? alias.trim() : '';
   if (!preview || !name) return preview;
+  const trimmed = preview.trimStart();
   const escaped = escapeRegExp(name);
-  const re = new RegExp(`^(?:\\[${escaped}\\](?:\\s*[:：]\\s*|\\s+)|【${escaped}】(?:\\s*[:：]\\s*|\\s*))(.+)$`);
-  const m = re.exec(preview);
+  const re = new RegExp(`^(?:\\[${escaped}\\]|【${escaped}】)(?:\\s*[:：]\\s*|\\s*)([\\s\\S]*\\S[\\s\\S]*)$`);
+  const m = re.exec(trimmed);
   return m ? m[1].trim() : preview;
+}
+
+/**
+ * Strip residual Markdown tokens that can survive `markdownToPlainText` in a single-line
+ * list preview (`#5429`): GFM strikethrough (`~~...~~`), inline/mid-line code fences
+ * (```` ```text ```` / `~~~`), bold/code spans split across newlines, or orphaned leading
+ * `**` / `` ` `` severed by the `PREVIEW_PARSE_CHARS` prefix slice.
+ */
+function stripResidualPreviewMarkdown(text: string): string {
+  let s = text;
+  s = s.replace(/~~([^~]+?)~~/g, '$1');
+  s = s.replace(/(?:`{3,}|~{3,})[A-Za-z0-9_+.-]*/g, ' ');
+  s = s.replace(/\*\*([^*]+?)\*\*/g, '$1');
+  s = s.replace(/`([^`]+?)`/g, '$1');
+  s = s.replace(/(^|[\s:：([（【])\*\*(?=\S)/g, '$1');
+  s = s.replace(/(\S)\*\*(?=[\s.,;:!?，。；：！？)\]}）】]|$)/g, '$1');
+  if ((s.match(/`/g)?.length ?? 0) % 2 === 1) {
+    s = s.replace(/(^|[\s:：([（【])`(?=\S)/g, '$1');
+  }
+  return s.replace(/\s+/g, ' ').trim();
 }
 
 /** One preview line: Markdown rendered to the words the bubble shows, whitespace collapsed.
@@ -158,10 +180,15 @@ export function stripDuplicateAliasPrefix(preview: string, alias?: string | null
 const PREVIEW_PARSE_CHARS = 600;
 export const previewText = (raw: unknown, max = 80, selfAlias?: string | null): string => {
   if (typeof raw !== 'string') return '';
-  let plain = raw;
-  try { plain = markdownToPlainText(raw.slice(0, PREVIEW_PARSE_CHARS)); } catch { /* 解析失败就用原文 */ }
-  const collapsed = plain.replace(/\s+/g, ' ').trim();
-  const one = selfAlias ? stripDuplicateAliasPrefix(collapsed, selfAlias) : collapsed;
+  const sliced = raw.slice(0, PREVIEW_PARSE_CHARS);
+  const preStripped = selfAlias ? stripDuplicateAliasPrefix(sliced, selfAlias) : sliced;
+  let plain = preStripped;
+  try { plain = markdownToPlainText(preStripped); } catch { /* 解析失败就用原文 */ }
+  const collapsed = stripResidualPreviewMarkdown(plain.replace(/\s+/g, ' ').trim());
+  let one = selfAlias ? stripDuplicateAliasPrefix(collapsed, selfAlias) : collapsed;
+  if (one !== collapsed) {
+    one = one.replace(/^(?:#{1,6}\s+|>\s+)/, '').trim();
+  }
   return one.length > max ? one.slice(0, max) : one;
 };
 
