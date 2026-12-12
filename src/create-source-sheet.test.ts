@@ -30,3 +30,22 @@ for (const [name, ok] of checks) {
 }
 console.log(`create source sheet: ${checks.length - failed}/${checks.length} passed`);
 if (failed) process.exit(1);
+
+// #6151 A：入口副标题随目标机器真实状态变化（纯函数，不依赖渲染）。
+import { sourceEntryState } from './node-source-launcher-model';
+
+const states: Array<[string, ReturnType<typeof sourceEntryState>, Parameters<typeof sourceEntryState>[0]]> = [
+  ['读取失败优先于检查中', 'failed', { loading: true, failed: true, sources: [] }],
+  ['检查中', 'checking', { loading: true, failed: false, sources: [] }],
+  ['有可用源', 'available', { loading: false, failed: false, sources: [{ active: false }, { active: true }] }],
+  ['全部停止', 'allStopped', { loading: false, failed: false, sources: [{ active: false }, { active: false }] }],
+  ['没有兼容源', 'none', { loading: false, failed: false, sources: [] }],
+];
+let sf = 0;
+for (const [name, expect, input] of states) {
+  const got = sourceEntryState(input);
+  if (got === expect) console.log(`PASS: ${name}`);
+  else { sf++; console.log(`FAIL: ${name} got=${got}`); }
+}
+console.log(`source entry state: ${states.length - sf}/${states.length} passed`);
+if (sf) process.exit(1);

@@ -57,3 +57,18 @@ export function sourceDetail(c: SourceCandidate): string {
   const dir = c.workdir ? c.workdir.split('/').filter(Boolean).pop() ?? c.workdir : null;
   return [dir, c.node.model, c.active ? null : '已停止'].filter(Boolean).join(' · ');
 }
+
+/** 入口副标题的五种状态（#6151 A）。纯函数：给一组来源候选，返回该显示哪一句。 */
+export type SourceEntryState = 'checking' | 'available' | 'allStopped' | 'none' | 'failed';
+
+export function sourceEntryState(input: {
+  loading: boolean;
+  failed: boolean;
+  sources: readonly { active: boolean }[];
+}): SourceEntryState {
+  if (input.failed) return 'failed';
+  if (input.loading) return 'checking';
+  if (!input.sources.length) return 'none';
+  if (input.sources.every(s => !s.active)) return 'allStopped';
+  return 'available';
+}
