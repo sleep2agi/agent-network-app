@@ -18,11 +18,20 @@ export const COMPRESS_QUALITY = 0.8;
 export const COMPRESS_SKIP_BYTES = 1.5 * 1024 * 1024;
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|heic|heif|bmp)$/i;
+const VIDEO_EXT = /\.(mp4|mov|qt|m4v|webm|mkv|avi|3gp|3gpp|mpeg|mpg|ogv)$/i;
 
-export const isDraftImage = (a: Pick<PickedImage, 'fileName' | 'mimeType'>): boolean =>
-  (a.mimeType ?? '').startsWith('image/') || IMAGE_EXT.test(a.fileName ?? '');
+export const isDraftVideo = (a: Pick<PickedImage, 'fileName' | 'mimeType'>): boolean =>
+  (a.mimeType ?? '').toLowerCase().startsWith('video/') || VIDEO_EXT.test(a.fileName ?? '');
+
+export const isDraftImage = (a: Pick<PickedImage, 'fileName' | 'mimeType'>): boolean => {
+  const mime = (a.mimeType ?? '').toLowerCase();
+  if (mime.startsWith('video/')) return false;
+  return mime.startsWith('image/') || IMAGE_EXT.test(a.fileName ?? '');
+};
 
 export const draftImageCount = (draft: readonly PickedImage[]): number => draft.filter(isDraftImage).length;
+export const draftVideoCount = (draft: readonly PickedImage[]): number =>
+  draft.filter(item => !isDraftImage(item) && isDraftVideo(item)).length;
 
 /** 「相册」这次最多还能选几张(传给系统选图器的 selectionLimit)。0 = 已满,不要打开选图器。 */
 export const remainingImageSlots = (draft: readonly PickedImage[]): number =>
@@ -76,12 +85,14 @@ export const removeFromDraft = (draft: readonly PickedImage[], uri: string) => {
   return { next: [...draft.slice(0, index), ...draft.slice(index + 1)], removed: draft[index] };
 };
 
-/** 缩略图条上的计数,如「3/9 张图片」「2/9 张图片 · 1 个文件」。 */
+/** 缩略图条上的计数,如「3/9 张图片」「2/9 张图片 · 1 个视频」「2/9 张图片 · 1 个文件」。 */
 export const draftCountLabel = (draft: readonly PickedImage[]): string => {
   const images = draftImageCount(draft);
-  const files = draft.length - images;
+  const videos = draftVideoCount(draft);
+  const files = draft.length - images - videos;
   const parts: string[] = [];
   if (images) parts.push(`${images}/${MAX_DRAFT_IMAGES} 张图片`);
+  if (videos) parts.push(`${videos} 个视频`);
   if (files) parts.push(`${files} 个文件`);
   return parts.join(' · ');
 };

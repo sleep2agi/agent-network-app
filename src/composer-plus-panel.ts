@@ -44,7 +44,7 @@ export function cameraAvailable(os: string): boolean {
 export function plusPanelItems(env: PlusItemEnv): PlusItem[] {
   const items: PlusItem[] = [];
   if (env.attachEnabled) {
-    items.push({ key: 'album', label: '相册', icon: 'image-outline', a11y: '从相册选择图片' });
+    items.push({ key: 'album', label: '相册', icon: 'image-outline', a11y: '从相册选择图片或视频' });
     items.push({ key: 'file', label: '文件', icon: 'document-outline', a11y: '选择文件' });
   }
   if (env.btwEntry ?? SHOW_BTW_ENTRY) {

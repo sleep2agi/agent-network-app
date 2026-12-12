@@ -16,7 +16,7 @@ import { Ionicons } from './icons';
 import AliasAvatar from './AliasAvatar';
 import HumanAvatar from './HumanAvatar';
 import GroupAvatar from './GroupAvatar';
-import AuthedThumb, { AttachmentFile } from './AuthedThumb';
+import AuthedThumb, { AttachmentFile, AuthedVideo } from './AuthedThumb';
 import AuthedAudio from './AuthedAudio';
 import AuthedWebThumb from './AuthedWebThumb';
 import AttachmentFileDesktop from './AttachmentFileDesktop';
@@ -26,12 +26,15 @@ import { isPlayableAudio } from './attachment-audio-model';
 import { localFileStatus } from './attachment-file-model';
 import ImageViewer from './ImageViewer';
 import { ackUserMessages, type HubConfig } from './api';
-import { ATTACH_ENABLED, pickCameraPhoto, pickDocument, pickFiles, pickImages, pickerErrorMessage, prepareForUpload, uploadImage, type PickedImage } from './attach';
+import { ATTACH_ENABLED, pickCameraPhoto, pickDocument, pickFiles, pickGalleryMedia, pickerErrorMessage, prepareForUpload, uploadImage, type PickedImage } from './attach';
+import DraftVideoTile from './DraftVideoTile';
+import { getHubStorageSnapshot } from './hub-storage';
+import { checkPickedOversize, effectiveHubUploadMaxBytes } from './media-picker-model';
 import { attachmentCacheScope } from './attach-download';
 import { attachmentsFromClipboard, isTauriDesktop, releaseClipboardAttachment } from './clipboard-attachment';
 import { conversationDraftKey, stashDraftAttachments, takeDraftAttachments, useComposerDraft } from './composer-drafts';
 import { attachmentsFromFiles, filesFromTransfer, plusPressAction, transferHasFiles } from './desktop-file-intake';
-import { addToDraft, draftCountLabel, draftImageCount, isDraftImage, MAX_DRAFT_IMAGES, oversizeMessage, remainingImageSlots, removeFromDraft, sendBlocker, willCompressBeforeUpload } from './image-draft';
+import { addToDraft, draftCountLabel, draftImageCount, isDraftImage, isDraftVideo, MAX_DRAFT_IMAGES, MAX_UPLOAD_BYTES, oversizeMessage, remainingImageSlots, removeFromDraft, sendBlocker, willCompressBeforeUpload } from './image-draft';
 import { createUploadMemo, runUploadQueue, UPLOAD_CONCURRENCY, uploadFailureSummary, withUploadState, type UploadState } from './upload-queue';
 import { nextPlusPanel, plusPanelHeight, plusPanelItems, type PlusItemKey, type PlusPanelEvent } from './composer-plus-panel';
 import { openGallery, viewerImageFor, type ViewerImage, type ViewerState } from './image-viewer-model';
@@ -198,6 +201,8 @@ export default function DmChatScreen({ cfg, networkId, peer: peerProp, group, on
     return () => stashDraftAttachments(composerDraftKey, attachedRef.current);
   }, [composerDraftKey]);
   const [sendOriginal, setSendOriginal] = useState(false);
+  const sendOriginalRef = useRef(sendOriginal);
+  sendOriginalRef.current = sendOriginal;
   const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => {
     if (!notice) return;
@@ -210,8 +215,28 @@ export default function DmChatScreen({ cfg, networkId, peer: peerProp, group, on
     result.rejected.forEach(releaseClipboardAttachment);
     attachedRef.current = result.next;
     setAttached(result.next);
-    if (result.notice) setNotice(result.notice);
-  }, []);
+    const maxBytes = effectiveHubUploadMaxBytes(getHubStorageSnapshot());
+    const oversize = checkPickedOversize(
+      result.accepted,
+      maxBytes,
+      img => willCompressBeforeUpload(img, { original: sendOriginalRef.current, platform: Platform.OS }),
+    );
+    const oversizeMsg = oversize.first
+      ? t(oversize.first.isVideo ? 'chat.videoOversizeNotice' : 'chat.oversizeNotice', {
+          name: oversize.first.fileName,
+          size: oversize.first.sizeMb,
+          limit: oversize.first.limitMb,
+        })
+      : null;
+    if (oversizeMsg) {
+      setNotice(result.notice ? `${result.notice} · ${oversizeMsg}` : oversizeMsg);
+      if (!desktop && oversize.first?.isVideo) {
+        Alert.alert(t('chat.videoOversizeTitle'), oversizeMsg);
+      }
+    } else if (result.notice) {
+      setNotice(result.notice);
+    }
+  }, [desktop]);
   const removeAttachment = (uri: string) => {
     const { next, removed } = removeFromDraft(attachedRef.current, uri);
     releaseClipboardAttachment(removed);
@@ -303,7 +328,7 @@ export default function DmChatScreen({ cfg, networkId, peer: peerProp, group, on
     if (key === 'album') {
       const slots = remainingImageSlots(attachedRef.current);
       if (slots <= 0) { setNotice(t('chat.maxImages', { count: MAX_DRAFT_IMAGES })); return; }
-      pickImages(slots).then(appendAttachments).catch(cannotOpen);
+      pickGalleryMedia(slots).then(appendAttachments).catch(cannotOpen);
     } else if (key === 'file') {
       pickDocument().then(item => { if (item) appendAttachments([item]); }).catch(cannotOpen);
     } else if (key === 'camera') {
@@ -325,7 +350,8 @@ export default function DmChatScreen({ cfg, networkId, peer: peerProp, group, on
         const hit = uploadMemo.get(cfg.serverUrl, img.uri, original);
         if (hit) return hit;
         const prepared = await prepareForUpload(img, original);
-        const tooBig = oversizeMessage(prepared);
+        const hubMaxBytes = effectiveHubUploadMaxBytes(getHubStorageSnapshot());
+        const tooBig = hubMaxBytes > MAX_UPLOAD_BYTES ? oversizeMessage(prepared, hubMaxBytes) : oversizeMessage(prepared);
         if (tooBig) throw new Error(tooBig);
         const up = await uploadImage(cfg, prepared, { networkId, purpose: 'dm' });
         const done: DmAttachment = { type: 'file', file_id: up.file_id, name: prepared.fileName, mime: up.mime, size: up.size };
@@ -359,7 +385,10 @@ export default function DmChatScreen({ cfg, networkId, peer: peerProp, group, on
   };
   const submit = async () => {
     if (!canSend(draft, attached.length > 0, sending)) return;
-    const blocked = sendBlocker(attached, willCompressLater);
+    const hubMaxBytes = effectiveHubUploadMaxBytes(getHubStorageSnapshot());
+    const blocked = hubMaxBytes > MAX_UPLOAD_BYTES
+      ? sendBlocker(attached, willCompressLater, hubMaxBytes)
+      : sendBlocker(attached, willCompressLater);
     if (blocked) { setNotice(blocked); return; }
     const text = draft.trim();
     const files = attached;
@@ -443,6 +472,9 @@ export default function DmChatScreen({ cfg, networkId, peer: peerProp, group, on
     if (a.needsAuth && isPlayableAudio(a.name, a.mime)) {
       if (Platform.OS !== 'web') return <AuthedAudio key={scope} fileId={a.key} name={a.name} mime={a.mime} size={a.size} serverUrl={cfg.serverUrl} token={cfg.token} />;
       return <AttachmentAudioDesktop key={scope} uri={a.uri} name={a.name} mime={a.mime} token={cfg.token} size={a.size} />;
+    }
+    if (a.needsAuth && Platform.OS !== 'web' && isDraftVideo({ fileName: a.name, mimeType: a.mime ?? '' })) {
+      return <AuthedVideo key={scope} fileId={a.key} name={a.name} mime={a.mime} size={a.size} serverUrl={cfg.serverUrl} token={cfg.token} />;
     }
     if (a.needsAuth && tauriWeb) return <AttachmentFileDesktop key={scope} uri={a.uri} name={a.name} mime={a.mime} token={cfg.token} size={a.size} />;
     if (a.needsAuth && Platform.OS !== 'web') return <AttachmentFile key={scope} fileId={a.key} name={a.name} mime={a.mime} size={a.size} serverUrl={cfg.serverUrl} token={cfg.token} />;
@@ -626,21 +658,39 @@ export default function DmChatScreen({ cfg, networkId, peer: peerProp, group, on
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.draftStripRow}>
             {attached.map((item, index) => {
-              const tooBig = !willCompressLater(item) && !!oversizeMessage(item);
-              return isDraftImage(item) ? (
-                <View key={item.uri} style={[styles.draftThumbWrap, tooBig && styles.draftThumbTooBig]} testID="dm-draft-thumb">
-                  <Pressable onPress={() => openViewer(attached.filter(isDraftImage).map(d => ({ key: d.uri, name: d.fileName, uri: d.uri })), item.uri)} accessibilityLabel={t('chat.previewName', { name: item.fileName })}>
-                    <Image source={{ uri: item.uri }} style={styles.draftThumb} resizeMode="cover" resizeMethod="resize" />
-                  </Pressable>
-                  <View style={styles.draftIndex} pointerEvents="none"><Text style={styles.draftIndexText}>{index + 1}</Text></View>
-                  {tooBig ? <View style={styles.draftTooBigTag} pointerEvents="none"><Text style={styles.draftTooBigText}>{t('chat.tooLarge')}</Text></View> : null}
-                  <Pressable onPress={() => removeAttachment(item.uri)} hitSlop={8} style={styles.draftRemove} accessibilityLabel={t('chat.removeName', { name: item.fileName })}>
-                    <Text style={styles.draftRemoveText}>✕</Text>
-                  </Pressable>
-                </View>
-              ) : (
+              const draftMaxBytes = effectiveHubUploadMaxBytes(getHubStorageSnapshot());
+              const draftLimitMb = Math.max(1, Math.round(draftMaxBytes / (1024 * 1024)));
+              const tooBig = !willCompressLater(item) && !!oversizeMessage(item, draftMaxBytes);
+              if (isDraftImage(item)) {
+                return (
+                  <View key={item.uri} style={[styles.draftThumbWrap, tooBig && styles.draftThumbTooBig]} testID="dm-draft-thumb">
+                    <Pressable onPress={() => openViewer(attached.filter(isDraftImage).map(d => ({ key: d.uri, name: d.fileName, uri: d.uri })), item.uri)} accessibilityLabel={t('chat.previewName', { name: item.fileName })}>
+                      <Image source={{ uri: item.uri }} style={styles.draftThumb} resizeMode="cover" resizeMethod="resize" />
+                    </Pressable>
+                    <View style={styles.draftIndex} pointerEvents="none"><Text style={styles.draftIndexText}>{index + 1}</Text></View>
+                    {tooBig ? <View style={styles.draftTooBigTag} pointerEvents="none"><Text style={styles.draftTooBigText}>{t('chat.tooLargeMb', { mb: draftLimitMb })}</Text></View> : null}
+                    <Pressable onPress={() => removeAttachment(item.uri)} hitSlop={8} style={styles.draftRemove} accessibilityLabel={t('chat.removeName', { name: item.fileName })}>
+                      <Text style={styles.draftRemoveText}>✕</Text>
+                    </Pressable>
+                  </View>
+                );
+              }
+              if (isDraftVideo(item)) {
+                return (
+                  <DraftVideoTile
+                    key={item.uri}
+                    item={item}
+                    tooBig={tooBig}
+                    limitMb={draftLimitMb}
+                    onRemove={() => removeAttachment(item.uri)}
+                    testID="dm-draft-video"
+                  />
+                );
+              }
+              return (
                 <View key={item.uri} style={[styles.draftFileChip, tooBig && styles.draftThumbTooBig]} testID="dm-draft-file">
                   <Text style={styles.draftName} numberOfLines={2}>📎 {item.fileName}</Text>
+                  {tooBig ? <Text style={styles.draftTooBigText} numberOfLines={1}>{t('chat.tooLargeMb', { mb: draftLimitMb })}</Text> : null}
                   <Pressable onPress={() => removeAttachment(item.uri)} hitSlop={8} style={styles.draftRemove} accessibilityLabel={t('chat.removeName', { name: item.fileName })}>
                     <Text style={styles.draftRemoveText}>✕</Text>
                   </Pressable>

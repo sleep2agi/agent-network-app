@@ -58,7 +58,7 @@ const ck = (name: string, ok: boolean) => { n++; if (ok) { p++; console.log(`  �
   const src = readFileSync(new URL('./DmChatScreen.tsx', import.meta.url), 'utf8');
   ck('paste: window paste listener feeds attachmentsFromClipboard', /addEventListener\('paste'/.test(src) && src.includes('attachmentsFromClipboard('));
   ck('drop: listens for drop scoped to the dm pane', /addEventListener\('drop'/.test(src) && src.includes('[data-testid="dm-pane"]'));
-  ck('phone ＋ opens the WeChat panel (album / file / camera)', src.includes('plusPanelItems(') && src.includes('pickImages(') && src.includes('pickCameraPhoto('));
+  ck('phone ＋ opens the WeChat panel (album / file / camera)', src.includes('plusPanelItems(') && src.includes('pickGalleryMedia(') && src.includes('pickCameraPhoto('));
   ck('uploads go through the shared queue with the network id', src.includes('runUploadQueue(') && /uploadImage\(cfg, prepared, \{ networkId, purpose: 'dm' \}\)/.test(src));
   ck('send is blocked on oversize / too many (sendBlocker)', src.includes('sendBlocker('));
   ck('tapping an image opens the viewer', src.includes('<ImageViewer') && !src.includes('onPress={() => {}}'));
