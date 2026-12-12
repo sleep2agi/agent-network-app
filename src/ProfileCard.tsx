@@ -11,7 +11,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } f
 import * as Clipboard from 'expo-clipboard';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
-import { colors, radius, spacing } from './theme';
+import { colors, onThemeChange, radius, spacing } from './theme';
 import { elevated } from './elevation';
 import { useModalSafePadding } from './safe-area-runtime';
 import { hasDuties, hasPerformanceDetails, type ProfileCardView, type ProfileSupervisor } from './profile-card-model';
@@ -297,10 +297,10 @@ export function ProfileCardModal({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = () => StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(16,24,40,0.28)', justifyContent: 'center', alignItems: 'center' },
   sheet: { ...elevated('raised'), backgroundColor: colors.card, borderRadius: radius.surface, overflow: 'hidden' },
-  sheetBottom: { position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '82%', borderBottomLeftRadius: 0, borderBottomRightRadius: 0 },
+  sheetBottom: { position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '82%', borderBottomLeftRadius: radius.inline, borderBottomRightRadius: radius.inline },
   sheetCenter: { width: 380, maxHeight: '76%' },
   scroll: { paddingHorizontal: spacing.md },
   card: { paddingTop: spacing.md },
@@ -347,3 +347,7 @@ const styles = StyleSheet.create({
   primaryBtnText: { color: '#fff', fontSize: 14, fontWeight: '600' },
   degraded: { fontSize: 11, color: colors.textMuted, marginTop: spacing.sm, textAlign: 'center' },
 });
+
+// 主题切换后重建：模块级 StyleSheet 只求值一次，不重建会把切换前的颜色冻住（theme-frozen-styles 门禁）。
+let styles = makeStyles();
+onThemeChange(() => { styles = makeStyles(); });
