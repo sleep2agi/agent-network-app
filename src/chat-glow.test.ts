@@ -1,73 +1,40 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { chatCornerGlowGradient, GLOW_WARM } from './chat-glow-gradient';
+import { chatCornerGlowGradient } from './chat-glow-gradient';
 
-// admin 2026-11-19：光斑 → 「太丑」→「左侧也需要一样的」「学学这个配色」。
-// admin 2026-11-20：「右下角还是有点丑，算了，统一用左上角这个暖黄色吧」→ v5 两角同色,只去掉了冷蓝。
-const light = chatCornerGlowGradient('light');
-const dark = chatCornerGlowGradient('dark');
-assert.ok(light.includes(GLOW_WARM.light), 'light: warm peach in both washes');
-assert.match(light, /at 8% 10%/, 'warm wash anchored top-left');
-assert.match(light, /at 94% 92%/, 'second warm wash anchored bottom-right (same hue, no more cool blue)');
-// Each wash() repeats its rgb triplet 3× (0% / 40% / 72% stops); two washes ⇒ 6, not a second color's triplets mixed in.
-assert.equal(light.split(GLOW_WARM.light).length - 1, 6, 'both corners use the warm rgb triplet, not a second color');
-assert.match(light, /ellipse 75% 80%/, 'large soft washes, not small corner spots');
-assert.ok(!light.includes('255, 214, 10'), 'no saturated yellow (v1/v2 looked muddy)');
-assert.ok(dark.includes(GLOW_WARM.dark));
-assert.ok(!dark.includes('255, 255, 255'));
+// 2026-12-12（v6）：admin 判定「配色还是丑」——脏色来自整窗暖桃洗色，不是中性灰 token。
+// 这一版把整窗渐变整体移除：浅色回到 #f6f7f9 底 + 白卡片，强调色只留 #375ada。
+// 因此本测试的重点从「渐变长什么样」变成「**任何暖色/渐变都不许回来**」。
 
-// 整窗一层：桌面 shell 带渐变并打开 glass；侧栏 / 列表 / 内容区透明。
-const app = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
-assert.match(app, /<GlassChromeProvider value=\{true\}>/);
-assert.match(app, /<WindowGlowRoot>[\s\S]{0,80}<MacTitleStrip \/>/, 'glow sits on the outermost root, so it starts under the macOS traffic lights');
-assert.match(app, /style=\{\[desktopStyles\.shell, \{ backgroundColor: 'transparent' \}\]\}/);
-const root = readFileSync(new URL('./window-glow-root.tsx', import.meta.url), 'utf8');
-assert.match(root, /useSyncExternalStore\(onThemeChange, themeMode, themeMode\)/, 'root follows theme changes');
-// 0.2.575：原生（安卓/iOS）改走预生成 PNG 的 MobileWindowGlow；web 仍用 CSS 渐变。
-assert.match(root, /mobileGlowActive\(\)/, 'root 用统一判定决定原生/网页分支');
-assert.match(root, /return <MobileWindowGlow>/, '原生用 MobileWindowGlow');
-assert.match(root, /chatCornerGlow\(colors\.bg, mode\)/, 'web 分支仍是 CSS 渐变');
-const strip = readFileSync(new URL('./mac-title-strip.tsx', import.meta.url), 'utf8');
-assert.match(strip, /height: MAC_TITLE_STRIP_HEIGHT, backgroundColor: 'transparent'/, 'macOS drag strip no longer paints a white band');
-const winBar = readFileSync(new URL('./win-title-bar.tsx', import.meta.url), 'utf8');
-assert.match(winBar, /height: WINDOWS_TITLE_BAR_HEIGHT,[\s\S]*?backgroundColor: 'transparent'/, 'Windows title bar lets the warm window glow start at y=0 (matching macOS)');
-assert.match(app, /rail: \{ width: ds\(64\), backgroundColor: 'transparent'/);
-assert.match(app, /conversations: \{[^}]*backgroundColor: 'transparent' \}/);
-assert.match(app, /content: \{ flex: 1, minWidth: 0, backgroundColor: 'transparent' \}/);
+assert.equal(chatCornerGlowGradient('light'), null, '浅色不再铺整窗渐变');
+assert.equal(chatCornerGlowGradient('dark'), null, '深色同样不铺');
 
-// 嵌在主窗口里的聊天 / 私信 / 列表让出底色；独立弹出的聊天窗仍自带光斑。
-const chat = readFileSync(new URL('./ChatScreen.tsx', import.meta.url), 'utf8');
-assert.match(chat, /glass \|\| mobileGlowActive\(\) \? \{ backgroundColor: 'transparent' \} : desktop && chatCornerGlow\(colors\.bg, themeMode\(\)\)/);
-// #6050：折叠屏 / 平板 / 手机端（mobileGlowActive）与玻璃态（glass）下页头同样透出整窗暖光，避免状态栏下悬空实白条与左栏直角断层。
-assert.match(chat, /\(desktop \|\| glass \|\| mobileGlowActive\(\)\) && styles\.headerOverGlow/, 'ChatScreen chat-header stays transparent over desktop/glass/mobile window glow');
-assert.match(chat, /mobileGlowActive\(\) && styles\.headerBorderOverGlow/, 'ChatScreen chat-header softens bottom divider over mobile window glow');
-assert.match(chat, /composerDivider: \{[\s\S]{0,300}backgroundColor: 'transparent'/);
-const dm = readFileSync(new URL('./DmChatScreen.tsx', import.meta.url), 'utf8');
-assert.match(dm, /\(glass \|\| mobileGlowActive\(\)\) && \{ backgroundColor: 'transparent' \}/);
-assert.match(dm, /\(desktop \|\| glass \|\| mobileGlowActive\(\)\) && styles\.headerOverGlow/, 'DmChatScreen dm-header stays transparent over desktop/glass/mobile window glow');
-assert.match(dm, /mobileGlowActive\(\) && styles\.headerBorderOverGlow/, 'DmChatScreen dm-header softens bottom divider over mobile window glow');
-const daemon = readFileSync(new URL('./DaemonManagementScreen.tsx', import.meta.url), 'utf8');
-assert.match(daemon, /\(glass \|\| mobileGlowActive\(\)\) && screenStyles\.mobileHeaderOverGlow/, 'DaemonManagementScreen mobileHeader stays transparent over glass/mobile window glow');
-const list = readFileSync(new URL('./AgentsScreen.tsx', import.meta.url), 'utf8');
-assert.match(list, /const listChromeBg = glass \|\| mobileGlowActive\(\) \? 'transparent'/);
-const session = readFileSync(new URL('./NodeSessionControl.tsx', import.meta.url), 'utf8');
-assert.match(session, /backgroundColor: touch \? colors\.card : 'transparent'/);
-const rail = readFileSync(new URL('./ChatToolRail.tsx', import.meta.url), 'utf8');
-assert.match(rail, /backgroundColor: glass \? 'transparent' : colors\.bg/, 'right tool rail lets the window glow through');
-assert.match(app, /if \(desktop && cfg && screen\.name !== 'login'\) \{[\s\S]{0,300}style=\{\[styles\.root, rootInset, \{ backgroundColor: 'transparent' \}\]\}/, 'desktop main window root does not cover the window glow');
-// admin 2026-11-24：设置窗口（含独立设置窗）不能盖死暖黄整窗渐变，左右两栏都透出同一层光。
-const settings = readFileSync(new URL('./SettingsScreen.tsx', import.meta.url), 'utf8');
-assert.ok(!settings.includes('glassOpaque'), 'SettingsScreen does not opt out of GlassContent (would cut the warm glow at the macOS title strip)');
-assert.match(settings, /sidebar:\s*\{[^}]*backgroundColor:\s*'transparent'/, 'SettingsScreen sidebar lets the warm window glow through');
-// admin 2026-11-25 截图「这个配色不对」：任务页左栏（TaskFilterSidebar）和服务器左栏（ServerSidebar）
-// 挂在 GlassContent 外侧的 desktop-workspace-sidebar，不能铺实底把左上角暖光切成白块；
-// 看板列在浅色整窗渐变下用微透底与暖光融合。
-const taskSide = readFileSync(new URL('./TaskFilterSidebar.tsx', import.meta.url), 'utf8');
-assert.match(taskSide, /useGlassChrome\(\)/, 'TaskFilterSidebar subscribes to GlassChrome');
-assert.match(taskSide, /glass \|\| mobileGlowActive\(\) \? 'transparent' : colors\.listBg/, 'TaskFilterSidebar yields transparent background over window glow');
-const serverSide = readFileSync(new URL('./ServerSidebar.tsx', import.meta.url), 'utf8');
-assert.match(serverSide, /useGlassChrome\(\)/, 'ServerSidebar subscribes to GlassChrome');
-assert.match(serverSide, /\(glass \|\| mobileGlowActive\(\)\) && \{ backgroundColor: 'transparent' \}/, 'ServerSidebar yields transparent background over window glow');
-const taskParts = readFileSync(new URL('./TaskBoardParts.tsx', import.meta.url), 'utf8');
-assert.match(taskParts, /useGlassChrome\(\)/, 'TaskBoardParts adapts board columns to GlassChrome');
-console.log('chat-glow: ok');
+const gradientSrc = readFileSync(new URL('./chat-glow-gradient.ts', import.meta.url), 'utf8');
+for (const banned of ['248, 218, 184', '255, 190, 130', 'radial-gradient']) {
+  assert.ok(!gradientSrc.includes(banned), `不允许再出现暖桃洗色/渐变：${banned}`);
+}
+
+// chat-glow.ts 只返回底色，不写 backgroundImage
+const glowSrc = readFileSync(new URL('./chat-glow.ts', import.meta.url), 'utf8');
+assert.ok(!glowSrc.includes('backgroundImage'), 'chat-glow 不再设置 backgroundImage');
+assert.ok(!glowSrc.includes('experimental_backgroundImage'), '原生也不设置 experimental_backgroundImage');
+
+// 手机端不再铺烘焙图
+const mobileSrc = readFileSync(new URL('./MobileWindowGlow.tsx', import.meta.url), 'utf8');
+for (const banned of ['glow-full-light.png', 'glow-full-dark.png', 'Image']) {
+  assert.ok(!mobileSrc.includes(banned), `手机整窗不应再铺烘焙图：${banned}`);
+}
+
+// 主题底色与强调色保持不变：浅色 #f6f7f9 / 白卡片 / 强调 #375ada
+const themeSrc = readFileSync(new URL('./theme.ts', import.meta.url), 'utf8');
+assert.ok(themeSrc.includes("bg: '#f6f7f9'"), '浅色底仍是 #f6f7f9');
+assert.ok(themeSrc.includes("card: '#ffffff'"), '浅色卡片仍是白色');
+assert.ok(themeSrc.includes('#375ada'), '强调色仍是 #375ada');
+
+// 根容器仍是同一结构（拖动带/标题栏/内容共享父容器），只是改铺中性底色
+const rootSrc = readFileSync(new URL('./window-glow-root.tsx', import.meta.url), 'utf8');
+assert.ok(rootSrc.includes('testID="window-glow-root"'), '根容器保留 testID');
+assert.ok(rootSrc.includes('backgroundColor: colors.bg'), '根容器铺中性底色');
+assert.ok(!rootSrc.includes('chatCornerGlow('), 'web 分支不再调用渐变');
+
+console.log('chat-glow: all assertions passed');
