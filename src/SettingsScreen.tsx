@@ -68,6 +68,7 @@ import { HubStorageSettingsCard } from './HubStorageSettingsCard';
 import { getHubVoiceSnapshot, subscribeHubVoice } from './hub-voice';
 import UiScaleSettings from './UiScaleSettings';
 import LanguageSettings from './LanguageSettings';
+import ThemeStylePicker from './ThemeStylePicker';
 import ShortcutsSettings from './ShortcutsSettings';
 import { ds } from './ui-scale';
 import { playChime } from './chime';
@@ -1176,6 +1177,11 @@ export default function SettingsScreen({
                       })}
                     </View>
                   </SettingsControlRow>
+                ) : null}
+                {show('appearance', 'theme') ? (
+                  <SettingsCardContent>
+                    <ThemeStylePicker compact={compact} />
+                  </SettingsCardContent>
                 ) : null}
               </SettingsGroup>
               {/* 语言本身就是一组积木卡片(LanguageSettings):放在两张卡中间,不套进卡里。 */}

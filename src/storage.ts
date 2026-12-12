@@ -3,8 +3,8 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 import { HubConfig, Session } from './api';
 import { LEGACY_SESSION_ID, accountScopedFile as scopedFile, createSessionStore, type SessionKv } from './session-registry';
-import { loadDesktopThemeMode, loadDesktopUiScale, saveDesktopThemeMode, saveDesktopUiScale } from './desktop-theme-storage';
-export { onDesktopThemeStorageChange, onDesktopUiScaleStorageChange } from './desktop-theme-storage';
+import { loadDesktopThemeMode, loadDesktopThemeStyle, loadDesktopUiScale, saveDesktopThemeMode, saveDesktopThemeStyle, saveDesktopUiScale } from './desktop-theme-storage';
+export { onDesktopThemeStorageChange, onDesktopThemeStyleStorageChange, onDesktopUiScaleStorageChange } from './desktop-theme-storage';
 import { UI_SCALE_STORAGE_KEY, parseStoredUiScale, serializeUiScale, type UiScalePrefs } from './ui-scale';
 import { acceptProfileCredential, serializeCredentialWrite, profileAuthRevision } from './profile-auth-state';
 import { harmonyKv, isHarmonyShell } from './harmony-bridge';
@@ -275,6 +275,34 @@ export const loadThemeMode = async (): Promise<string | null> => {
     const desktop = loadDesktopThemeMode();
     if (desktop !== undefined) return desktop;
     return await SecureStore.getItemAsync(THEME_KEY);
+  } catch {
+    return null;
+  }
+};
+
+const THEME_STYLE_KEY = 'theme_style_v1';
+
+export const saveThemeStyle = async (style: string): Promise<void> => {
+  try {
+    if (saveDesktopThemeStyle(style)) return;
+    if (Platform.OS === 'web' && typeof localStorage !== 'undefined') {
+      localStorage.setItem(THEME_STYLE_KEY, style);
+      return;
+    }
+    await SecureStore.setItemAsync(THEME_STYLE_KEY, style);
+  } catch {
+    /* theme style preference is best-effort */
+  }
+};
+
+export const loadThemeStyle = async (): Promise<string | null> => {
+  try {
+    const desktop = loadDesktopThemeStyle();
+    if (desktop !== undefined) return desktop;
+    if (Platform.OS === 'web' && typeof localStorage !== 'undefined') {
+      return localStorage.getItem(THEME_STYLE_KEY);
+    }
+    return await SecureStore.getItemAsync(THEME_STYLE_KEY);
   } catch {
     return null;
   }

@@ -10,7 +10,7 @@
 //     运行时主题一翻就把窗口底色同步过去(下面 applyWindowBackground)。
 //
 // 这个文件只放**纯**的那一半(哪个主题对应哪个底色)+ 一个守卫过的副作用;不 import react-native。
-import { type ThemeMode } from './theme';
+import { resolvePalette, themeStyle, type ThemeMode, type ThemeStyleId } from './theme';
 
 /** 与 theme.ts 的 DARK.bg / LIGHT.bg 逐字相同——测试钉住,改调色板要一起改。 */
 export const WINDOW_BACKGROUND: Readonly<Record<ThemeMode, string>> = {
@@ -18,7 +18,10 @@ export const WINDOW_BACKGROUND: Readonly<Record<ThemeMode, string>> = {
   light: '#f6f7f9',
 };
 
-export const windowBackgroundFor = (mode: ThemeMode): string => WINDOW_BACKGROUND[mode] ?? WINDOW_BACKGROUND.dark;
+export const windowBackgroundFor = (mode: ThemeMode, style: ThemeStyleId = themeStyle()): string => {
+  if (style === 'neutral') return WINDOW_BACKGROUND[mode] ?? WINDOW_BACKGROUND.dark;
+  return resolvePalette(mode, style).bg ?? WINDOW_BACKGROUND[mode] ?? WINDOW_BACKGROUND.dark;
+};
 
 /** `#rrggbb` → [r,g,b];非法输入回落到深色地面(宁可黑也不要白)。 */
 export function hexToRgb(hex: string): [number, number, number] {

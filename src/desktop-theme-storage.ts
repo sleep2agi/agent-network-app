@@ -54,3 +54,29 @@ export function onDesktopUiScaleStorageChange(listener: (raw: string | null) => 
   addEventListener('storage', handleStorage);
   return () => removeEventListener('storage', handleStorage);
 }
+
+// #6142 — 外观主题风格（neutral / warm-glow / mist / sage / dusk）：与浅色/深色独立持久化，
+// 桌面端首帧同步可读并支持多窗口 storage 事件实时联动。
+const THEME_STYLE_KEY = 'theme_style_v1';
+
+export function saveDesktopThemeStyle(style: string): boolean {
+  const desktop = storage();
+  if (!desktop) return false;
+  desktop.setItem(THEME_STYLE_KEY, style);
+  return true;
+}
+
+/** undefined = not a Tauri desktop window; null = nothing saved yet. */
+export function loadDesktopThemeStyle(): string | null | undefined {
+  const desktop = storage();
+  return desktop ? desktop.getItem(THEME_STYLE_KEY) : undefined;
+}
+
+export function onDesktopThemeStyleStorageChange(listener: (style: string) => void): () => void {
+  if (!storage() || typeof addEventListener === 'undefined') return () => {};
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === THEME_STYLE_KEY && event.newValue) listener(event.newValue);
+  };
+  addEventListener('storage', handleStorage);
+  return () => removeEventListener('storage', handleStorage);
+}
