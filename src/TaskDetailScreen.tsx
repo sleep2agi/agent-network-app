@@ -6,6 +6,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'reac
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import AliasAvatar from './AliasAvatar';
+import MarkdownMessage from './MarkdownMessage';
 import {
   fetchTaskInspection,
   fetchTaskEvents,
@@ -128,7 +129,7 @@ export default function TaskDetailScreen({
         ) : (
           <Text style={styles.paneTitle}>{tr('tasks.copy.145')}</Text>
         )}
-        <Text style={styles.taskIdChip} numberOfLines={1}>
+        <Text style={styles.taskIdChip} numberOfLines={1} ellipsizeMode="middle">
           {taskId}
         </Text>
       </View>
@@ -243,9 +244,18 @@ export default function TaskDetailScreen({
 
           {/* Block 3 — CONTENT */}
           <Section title={tr('tasks.copy.157')} testID="task-detail-block-content">
-            <Text style={styles.bodyText} selectable>
-              {task.content || tr('tasks.copy.158')}
-            </Text>
+            {/* #6150：Hub 里存的是 Markdown，按字节原样显示会露出 ** / ` / - 列表符号。
+                非空走聊天同一套渲染（加粗/行内码/代码块/列表/标题/表格/引用/链接，跟随主题与字号）；
+                空态**保持**原来的占位文案与样式，判据不变。 */}
+            {task.content ? (
+              <View style={styles.bodyMarkdown}>
+                <MarkdownMessage>{task.content}</MarkdownMessage>
+              </View>
+            ) : (
+              <Text style={styles.bodyText} selectable>
+                {tr('tasks.copy.158')}
+              </Text>
+            )}
           </Section>
 
           {/* Block 4 — RESULT (only if the task actually has a reply). Absence
@@ -254,12 +264,15 @@ export default function TaskDetailScreen({
               silently, per the /messages parity discipline that "empty" and
               "not wired" must look different. */}
           <Section title={tr('tasks.copy.159')} testID="task-detail-block-result">
-            <Text
-              style={[styles.bodyText, !task.result ? styles.bodyMuted : null]}
-              selectable
-            >
-              {task.result || tr('tasks.copy.160')}
-            </Text>
+            {task.result ? (
+              <View style={styles.bodyMarkdown}>
+                <MarkdownMessage>{task.result}</MarkdownMessage>
+              </View>
+            ) : (
+              <Text style={[styles.bodyText, styles.bodyMuted]} selectable>
+                {tr('tasks.copy.160')}
+              </Text>
+            )}
           </Section>
 
           {/* Block 5 — EVENTS FEED — 4-state render, never silently omitted.
@@ -408,6 +421,8 @@ const makeStyles = () =>
     paneTitle: { color: colors.text, fontSize: 17, fontWeight: '600', paddingVertical: spacing.xs },
     taskIdChip: {
       flex: 1,
+      flexShrink: 1,
+      minWidth: 0,
       color: colors.textMuted,
       fontSize: 12,
       fontFamily: 'monospace',
@@ -445,6 +460,8 @@ const makeStyles = () =>
     aliasInline: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     bodyText: { color: colors.text, fontSize: 14, lineHeight: 20 },
     bodyMuted: { color: colors.textMuted, fontStyle: 'italic' },
+    // Markdown 渲染块的外边距：与 bodyText 的视觉起点对齐。
+    bodyMarkdown: { marginTop: 2 },
     notWiredBanner: {
       padding: spacing.md,
       backgroundColor: colors.blocked + '15',
