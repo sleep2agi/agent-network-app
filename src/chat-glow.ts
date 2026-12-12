@@ -1,13 +1,12 @@
-import { Platform, type ViewStyle } from 'react-native';
+import type { ViewStyle } from 'react-native';
 import type { ThemeMode } from './theme';
 import { chatCornerGlowGradient } from './chat-glow-gradient';
 
-// 写法与 update-screen-parts 的 heroBackground 一样：web 认 backgroundImage，
-// 原生（新架构）认 experimental_backgroundImage；都不认时退回纯底色。
-export function chatCornerGlow(ground: string, mode: ThemeMode): ViewStyle {
-  const gradient = chatCornerGlowGradient(mode);
+// v6（2026-12-12）：整窗暖桃渐变已移除。这里只返回纯底色，
+// 让「浅色 #f6f7f9 + 白卡片」直接透出来，不再被一层暖洗色盖住。
+export function chatCornerGlow(ground: string, _mode: ThemeMode): ViewStyle {
+  const gradient = chatCornerGlowGradient(_mode);
   const base: ViewStyle = { backgroundColor: ground };
-  return Platform.OS === 'web'
-    ? ({ ...base, backgroundImage: gradient } as ViewStyle)
-    : ({ ...base, experimental_backgroundImage: gradient } as ViewStyle);
+  if (!gradient) return base;
+  return base;
 }

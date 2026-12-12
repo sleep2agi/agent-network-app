@@ -15,7 +15,6 @@ import './i18n-chat';
 import { Ionicons } from './icons';
 import AliasAvatar from './AliasAvatar';
 import MobileWindowGlow from './MobileWindowGlow';
-import { chatCornerGlow } from './chat-glow';
 import { mobileGlowActive } from './glow-mode';
 import { useModalSafePadding } from './safe-area-runtime';
 import { colors, radius, spacing, themeMode, type, weight } from './theme';
@@ -319,7 +318,7 @@ export default function ChatInfoPanel({
       {mobileGlowActive() ? (
         <MobileWindowGlow>{pageChrome}</MobileWindowGlow>
       ) : (
-        <View style={[styles.webGlowShell, chatCornerGlow(colors.bg, themeMode())]}>
+        <View style={[styles.webGlowShell, { backgroundColor: colors.bg }]}>
           {pageChrome}
         </View>
       )}

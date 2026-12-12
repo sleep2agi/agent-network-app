@@ -196,7 +196,9 @@ ck('LiveOrgMapNative drops 60Hz Animated.loop addListener and uses foreground-ga
   && liveOrg.includes('AppState.addEventListener')
   && liveOrg.includes('staticClustersAndDots'));
 
-for (const file of ['./AliasAvatar.tsx', './HumanAvatar.tsx', './UserAvatarImage.tsx', './AuthedThumb.tsx', './MobileWindowGlow.tsx']) {
+// 2026-12-12 v6：MobileWindowGlow 不再渲染图片（整窗暖桃烘焙图已移除），
+// 因此它不再需要 Android 的 resizeMethod 下采样断言，从这一组里移出。
+for (const file of ['./AliasAvatar.tsx', './HumanAvatar.tsx', './UserAvatarImage.tsx', './AuthedThumb.tsx']) {
   ck(`${file} enables Android resizeMethod="resize" downsampling`, read(file).includes("Platform.OS === 'android' ? 'resize'"));
 }
 
