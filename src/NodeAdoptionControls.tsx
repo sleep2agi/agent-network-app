@@ -1,40 +1,44 @@
 // #6152 — Cross-platform Node Adoption / Hosting Controls (standalone detail card & embedded Fork flow).
 //
-// Design invariants (per spec #87853):
+// Design invariants (per spec #87853 & review #87874):
 //   - Zero hardcoded colors: dynamically rebuilt on `onThemeChange` across all 5 appearance themes × light/dark.
 //   - Progressive state disclosure: never renders directory input or greyed-out submit button while
-//     checking, failed, or when no eligible same-host hosting service is available.
+//     checking, failed, empty, host_unknown, submitting, pending, or uncertain.
+//   - Fail-closed host isolation: unknown/blank hostname never lists or auto-selects foreign-host services.
+//   - Scoped persistent operation lock store (`adoptScopeKey` by serverUrl/token/networkId/nodeId):
+//     submitting, pending, and uncertain states survive modal close & reopen; uncertain locks all
+//     submissions and exposes only status refresh until Hub confirms the actual state.
 //   - Clear button hierarchy: solid accent/onAccent primary, soft subtleFill/text secondary, ≥ 44×44 touch targets,
-//     keyboard focus ring, live-region status updates for screen readers.
-//   - Embedded mode (`embedded={true}`): borderless inline step inside Fork modal — no repeated title,
-//     no repeated entry button, no inner cancel button (single close button lives in modal header).
-//   - Standalone mode: calm `colors.card` + hairline `colors.border` + `radius.surface`, collapsed entry replaced
-//     in-place on expand with a single secondary "Collapse" action.
-//   - Request lock & reopen isolation: parent keys by Hub/account/network/node; closing never cancels an
-//     in-flight request; reopening resumes polling existing `pending`/`request_id`; timeout/missing receipt
-//     shows uncertain status without treating as success or auto-retrying.
+//     keyboard focus ring, live-region status updates for screen readers, WCAG AA ≥ 4.5:1 text & ≥ 3:1 icon contrast.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
 import {
-  adoptKnownNode,
   fetchHostSupervisors,
   fetchNodeLifecycleRequest,
-  runNodeLifecycleAction,
   type HostSupervisorDaemon,
   type HubConfig,
   type HubNode,
-  type NodeLifecycleRequest,
 } from './api';
 import {
   adoptDaemonList,
   adoptEmptyMessage,
+  adoptScopeKey,
   adoptionError,
   adoptionOutcome,
   adoptionSupported,
+  clearAdoptOp,
+  clearLastAdoptOutcome,
+  getAdoptOp,
+  getLastAdoptOutcome,
   isAdopted,
+  markAdoptOpUncertain,
+  recheckUncertainAdoptOp,
   reconcileSelectedDaemon,
   resolveAdoptSetupView,
+  submitAdoptOperation,
+  subscribeAdoptOp,
+  syncAdoptOpFromNode,
   type AdoptDaemonList,
 } from './node-adoption';
 import { useTranslation } from './i18n-react';
@@ -213,6 +217,9 @@ const makeAdoptStyles = () => StyleSheet.create({
     borderColor: colors.border,
     gap: spacing.sm,
   },
+  statusBoxError: {
+    backgroundColor: colors.card,
+  },
   statusRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -269,7 +276,18 @@ export default function NodeAdoptionControls({
 }) {
   const { t } = useTranslation();
   const s = useAdoptStyles();
+  const scopeKey = adoptScopeKey(cfg, node.node_id);
   const targetHostname = hostname ?? node.hostname ?? null;
+
+  const [, setOpRev] = useState(0);
+  useEffect(() => subscribeAdoptOp(scopeKey, () => setOpRev(n => n + 1)), [scopeKey]);
+  useEffect(() => {
+    syncAdoptOpFromNode(scopeKey, node);
+  }, [scopeKey, node.managed, node.adoption?.status, node.adoption?.request_id, node.adoption?.error]);
+
+  const op = getAdoptOp(scopeKey);
+  const lastOutcome = getLastAdoptOutcome(scopeKey);
+
   const [dialog, setDialog] = useState<'adopt' | 'start' | 'stop' | null>(initialDialog ?? (embedded ? 'adopt' : null));
   const [list, setList] = useState<AdoptDaemonList>({ kind: 'loading' });
   const [listAttempt, setListAttempt] = useState(0);
@@ -278,7 +296,7 @@ export default function NodeAdoptionControls({
   const [path, setPath] = useState(initialPath ?? '');
   const pathTouched = useRef(false);
   const [pathFocused, setPathFocused] = useState(false);
-  const [notice, setNotice] = useState<{ text: string; tone: 'neutral' | 'error' | 'uncertain' } | null>(null);
+  const [rechecking, setRechecking] = useState(false);
 
   useEffect(() => {
     if (!pathTouched.current && initialPath && !path) {
@@ -291,17 +309,6 @@ export default function NodeAdoptionControls({
     if (next !== daemon) setDaemon(next);
   }, [list, daemon]);
 
-  const [pending, setPending] = useState<{ kind: NodeLifecycleRequest['kind']; id: string } | null>(
-    node.adoption?.status === 'pending' ? { kind: 'adopt', id: node.adoption.request_id } : null,
-  );
-  useEffect(() => {
-    if (node.adoption?.status === 'pending' && node.adoption.request_id) {
-      setPending(cur => cur ?? { kind: 'adopt', id: node.adoption!.request_id });
-    }
-  }, [node.adoption?.status, node.adoption?.request_id]);
-
-  const [busy, setBusy] = useState(false);
-  const lock = useRef(false);
   const alive = useRef(true);
   const refresh = useRef(onRefresh);
   refresh.current = onRefresh;
@@ -312,7 +319,7 @@ export default function NodeAdoptionControls({
 
   const adoptExpanded = embedded || dialog === 'adopt';
   useEffect(() => {
-    if (!adoptExpanded || isAdopted(node) || pending) return;
+    if (!adoptExpanded || isAdopted(node) || op) return;
     let cancelled = false;
     setList({ kind: 'loading' });
     void fetchHostSupervisors(cfg)
@@ -323,27 +330,32 @@ export default function NodeAdoptionControls({
         if (!cancelled) setList({ kind: 'failed', error: e instanceof Error ? e.message : String(e) });
       });
     return () => { cancelled = true; };
-  }, [adoptExpanded, listAttempt, cfg.serverUrl, cfg.token, cfg.networkId, targetHostname, node.managed, node.adoption?.status, !!pending]);
+  }, [adoptExpanded, listAttempt, cfg.serverUrl, cfg.token, cfg.networkId, targetHostname, node.managed, node.adoption?.status, !!op]);
 
+  // Poll Hub lifecycle request while the scoped operation is in `pending` phase.
+  const pendingOpId = op?.phase === 'pending' ? op.opId : null;
+  const pendingKind = op?.phase === 'pending' ? op.kind : null;
+  const pendingReqId = op?.phase === 'pending' ? op.requestId : null;
   useEffect(() => {
-    if (!pending) return;
+    if (!pendingOpId || !pendingKind || !pendingReqId) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     const deadline = Date.now() + 120000;
     const poll = async () => {
       try {
-        const r = await fetchNodeLifecycleRequest(cfg, pending.kind, pending.id);
+        const r = await fetchNodeLifecycleRequest(cfg, pendingKind, pendingReqId);
         if (cancelled) return;
         if (!r || r.node_id !== node.node_id) throw new Error('unconfirmed');
-        const outcome = adoptionOutcome(pending.kind, r.status);
+        const outcome = adoptionOutcome(pendingKind, r.status);
         if (outcome !== 'pending') {
-          setNotice(
-            outcome === 'success'
-              ? { text: t(pending.kind === 'adopt' ? 'adopt.adoptSuccess' : 'adopt.success'), tone: 'neutral' }
-              : { text: adoptionError(r.error), tone: 'error' },
-          );
-          setPending(null);
-          lock.current = false;
+          clearAdoptOp(scopeKey, pendingOpId, {
+            kind: pendingKind,
+            status: outcome,
+            message: outcome === 'success'
+              ? t(pendingKind === 'adopt' ? 'adopt.adoptSuccess' : 'adopt.success')
+              : adoptionError(r.error),
+            at: Date.now(),
+          });
           refresh.current();
           return;
         }
@@ -351,9 +363,8 @@ export default function NodeAdoptionControls({
         timer = setTimeout(poll, 1500);
       } catch {
         if (!cancelled) {
-          setNotice({ text: t('adopt.uncertain'), tone: 'uncertain' });
-          setPending(null);
-          lock.current = false;
+          // Keep lock held in `uncertain` phase until explicit status refresh confirms outcome.
+          markAdoptOpUncertain(scopeKey, pendingOpId, pendingReqId);
         }
       }
     };
@@ -362,12 +373,14 @@ export default function NodeAdoptionControls({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [pending, cfg.serverUrl, cfg.token, cfg.networkId, node.node_id, t]);
+  }, [scopeKey, pendingOpId, pendingKind, pendingReqId, cfg.serverUrl, cfg.token, cfg.networkId, node.node_id, t]);
 
   if (!adoptionSupported(node) || node.managed === 'created' || !cfg.networkId) return null;
 
   const adopted = isAdopted(node);
-  const disabled = busy || !!pending;
+  const opLocked = !!op;
+  const busy = op?.phase === 'submitting' || rechecking;
+  const disabled = opLocked || rechecking;
   const down = nodeIsDown(online, node.lifecycle_state);
 
   const button = (
@@ -415,47 +428,59 @@ export default function NodeAdoptionControls({
 
   const submit = async () => {
     const kind = dialog ?? (embedded ? 'adopt' : null);
-    if (!kind || lock.current || pending) return;
-    if (kind === 'adopt' && (!daemon || !path.trim())) return;
-    lock.current = true;
-    setBusy(true);
-    setNotice(null);
-    try {
-      const r = kind === 'adopt'
-        ? await adoptKnownNode(cfg, node.node_id, daemon, path.trim())
-        : await runNodeLifecycleAction(cfg, kind === 'start' ? 'start_node' : 'stop_node', node);
-      if (!alive.current) return;
-      if (!r.ok) {
-        setNotice({ text: adoptionError(r.error), tone: 'error' });
-        lock.current = false;
-        return;
-      }
+    if (!kind || opLocked || rechecking) return;
+    clearLastAdoptOutcome(scopeKey);
+    const res = await submitAdoptOperation(
+      cfg,
+      node,
+      kind === 'adopt' ? { kind: 'adopt', daemonNodeId: daemon, workdir: path } : { kind },
+    );
+    if (!alive.current) return;
+    if (res.status === 'pending' || res.status === 'uncertain') {
       if (!embedded) setDialog(null);
-      if (!r.request_id) {
-        setNotice({ text: t('adopt.uncertain'), tone: 'uncertain' });
-        lock.current = false;
-        return;
-      }
-      setPending({ kind, id: r.request_id });
-    } catch {
-      if (alive.current) {
-        setNotice({ text: t('adopt.uncertain'), tone: 'uncertain' });
-        lock.current = false;
+    }
+  };
+
+  const handleRecheckUncertain = async () => {
+    if (rechecking) return;
+    setRechecking(true);
+    try {
+      const res = await recheckUncertainAdoptOp(cfg, node.node_id);
+      if (!alive.current) return;
+      if (res.status === 'success' || res.status === 'failed' || res.status === 'cleared') {
+        refresh.current();
       }
     } finally {
-      if (alive.current) setBusy(false);
+      if (alive.current) setRechecking(false);
     }
+  };
+
+  const handleRecheckHosts = () => {
+    if (list.kind === 'ready' && list.emptyReason === 'host_unknown') {
+      refresh.current();
+    }
+    setListAttempt(n => n + 1);
   };
 
   const view = resolveAdoptSetupView({
     embedded,
     expanded: dialog === 'adopt',
-    hasPending: !!pending,
+    opPhase: op?.phase ?? null,
     list,
     selectedDaemonId: daemon,
     path,
     busy,
   });
+
+  const showStatusBox = !!op || !!lastOutcome;
+  const statusIsError = !op && lastOutcome?.status === 'failed';
+  const statusText = op
+    ? (op.phase === 'submitting'
+      ? t(op.kind === 'adopt' ? 'adopt.submitting' : 'adopt.submittingAction')
+      : op.phase === 'pending'
+        ? t('adopt.pending')
+        : t('adopt.uncertain'))
+    : (lastOutcome?.message ?? '');
 
   return (
     <View testID="node-adoption-controls" style={embedded ? s.embeddedWrap : s.standaloneCard}>
@@ -478,12 +503,12 @@ export default function NodeAdoptionControls({
             {button('adopt-restart', t('adopt.restart'), () => {}, true, 'secondary')}
           </View>
           <Text style={s.secondaryText}>{t('adopt.restartHint')}</Text>
-          {(dialog === 'start' || dialog === 'stop') ? (
+          {(dialog === 'start' || dialog === 'stop') && !opLocked ? (
             <View testID="adopt-confirm-panel" accessibilityRole="alert" style={s.confirmPanel}>
               <Text style={s.bodyText}>{t(dialog === 'stop' ? 'adopt.confirmStop' : 'adopt.confirmStart')}</Text>
               <View style={s.actionsRow}>
-                {button('adopt-confirm', busy ? t('adopt.submittingAction') : t(`adopt.${dialog}`), () => void submit(), busy, 'primary')}
-                {button('adopt-cancel', t('adopt.cancel'), () => setDialog(null), busy, 'secondary')}
+                {button('adopt-confirm', busy ? t('adopt.submittingAction') : t(`adopt.${dialog}`), () => void submit(), disabled, 'primary')}
+                {button('adopt-cancel', t('adopt.cancel'), () => setDialog(null), disabled, 'secondary')}
               </View>
             </View>
           ) : null}
@@ -504,7 +529,7 @@ export default function NodeAdoptionControls({
               </View>
               {view.showCollapseButton ? (
                 <View style={s.actionsRow}>
-                  {button('adopt-cancel', t('adopt.collapse'), () => setDialog(null), busy, 'secondary')}
+                  {button('adopt-cancel', t('adopt.collapse'), () => setDialog(null), disabled, 'secondary')}
                 </View>
               ) : null}
             </View>
@@ -514,8 +539,8 @@ export default function NodeAdoptionControls({
             <View testID="adopt-confirm-panel" style={s.confirmPanel}>
               <Text testID="adopt-daemons-failed" style={s.bodyText}>{t('adopt.listFailed', { error: list.error })}</Text>
               <View style={s.actionsRow}>
-                {button('adopt-daemons-retry', t('adopt.retry'), () => setListAttempt(n => n + 1), busy, 'secondary')}
-                {view.showCollapseButton ? button('adopt-cancel', t('adopt.collapse'), () => setDialog(null), busy, 'secondary') : null}
+                {button('adopt-daemons-retry', t('adopt.retry'), handleRecheckHosts, disabled, 'secondary')}
+                {view.showCollapseButton ? button('adopt-cancel', t('adopt.collapse'), () => setDialog(null), disabled, 'secondary') : null}
               </View>
             </View>
           ) : null}
@@ -524,8 +549,14 @@ export default function NodeAdoptionControls({
             <View testID="adopt-confirm-panel" style={s.confirmPanel}>
               <Text testID="adopt-daemons-empty" style={s.bodyText}>{adoptEmptyMessage(list)}</Text>
               <View style={s.actionsRow}>
-                {button('adopt-daemons-retry', t('adopt.retry'), () => setListAttempt(n => n + 1), busy, 'secondary')}
-                {view.showCollapseButton ? button('adopt-cancel', t('adopt.collapse'), () => setDialog(null), busy, 'secondary') : null}
+                {button(
+                  'adopt-daemons-retry',
+                  list.emptyReason === 'host_unknown' ? t('adopt.refreshStatus') : t('adopt.retry'),
+                  handleRecheckHosts,
+                  disabled,
+                  'secondary',
+                )}
+                {view.showCollapseButton ? button('adopt-cancel', t('adopt.collapse'), () => setDialog(null), disabled, 'secondary') : null}
               </View>
             </View>
           ) : null}
@@ -557,7 +588,7 @@ export default function NodeAdoptionControls({
                         `adopt-daemon-${d.daemon_node_id}`,
                         d.alias,
                         () => setDaemon(d.daemon_node_id),
-                        busy,
+                        disabled,
                         'choice',
                         daemon === d.daemon_node_id,
                       ),
@@ -578,7 +609,7 @@ export default function NodeAdoptionControls({
                     onChangeText={next => { pathTouched.current = true; setPath(next); }}
                     onFocus={() => setPathFocused(true)}
                     onBlur={() => setPathFocused(false)}
-                    editable={!busy}
+                    editable={!disabled}
                     autoCapitalize="none"
                     autoCorrect={false}
                     style={[s.input, pathFocused && s.inputFocused]}
@@ -596,27 +627,29 @@ export default function NodeAdoptionControls({
                   !view.canSubmit,
                   'primary',
                 )}
-                {view.showCollapseButton ? button('adopt-cancel', t('adopt.collapse'), () => setDialog(null), busy, 'secondary') : null}
+                {view.showCollapseButton ? button('adopt-cancel', t('adopt.collapse'), () => setDialog(null), disabled, 'secondary') : null}
               </View>
             </View>
           ) : null}
         </>
       )}
 
-      {(pending || notice) ? (
-        <View style={s.statusBox} accessibilityLiveRegion="polite">
+      {showStatusBox ? (
+        <View style={[s.statusBox, statusIsError && s.statusBoxError]} accessibilityLiveRegion="polite">
           <View style={s.statusRow}>
-            {pending ? <ActivityIndicator size="small" color={colors.accent} /> : null}
+            {(op?.phase === 'submitting' || op?.phase === 'pending' || rechecking) ? (
+              <ActivityIndicator size="small" color={colors.accent} />
+            ) : null}
             <Text
               testID="adopt-message"
-              style={[s.statusText, !pending && notice?.tone === 'error' && s.statusErrorText]}
+              style={[s.statusText, statusIsError && s.statusErrorText]}
             >
-              {pending ? t('adopt.pending') : notice?.text}
+              {statusText}
             </Text>
           </View>
-          {!pending && notice?.tone === 'uncertain' ? (
+          {op?.phase === 'uncertain' ? (
             <View style={s.actionsRow}>
-              {button('adopt-refresh-status', t('adopt.refreshStatus'), () => refresh.current(), busy, 'secondary')}
+              {button('adopt-refresh-status', t('adopt.refreshStatus'), () => void handleRecheckUncertain(), rechecking, 'secondary')}
             </View>
           ) : null}
         </View>

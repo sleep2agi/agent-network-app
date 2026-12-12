@@ -1,4 +1,24 @@
-import { adoptionSupported, isAdopted, adoptionOutcome, adoptionError, adoptDaemonList, adoptEmptyMessage, resolveAdoptSetupView, reconcileSelectedDaemon } from './node-adoption';
+import {
+  adoptionSupported,
+  isAdopted,
+  adoptionOutcome,
+  adoptionError,
+  adoptDaemonList,
+  adoptEmptyMessage,
+  adoptScopeKey,
+  daemonsOnHost,
+  getAdoptOp,
+  markAdoptOpUncertain,
+  recheckUncertainAdoptOp,
+  reconcileSelectedDaemon,
+  resetAdoptOpStoreForTest,
+  resolveAdoptSetupView,
+  submitAdoptOperation,
+  syncAdoptOpFromNode,
+} from './node-adoption';
+import { ACCENT } from './theme';
+import { THEME_STYLE_IDS, THEME_STYLE_OVERRIDES } from './theme-styles';
+import { contrastRatio } from './task-dashboard-model';
 import { t as tr } from './i18n';
 import './i18n-node-source';
 import { adoptKnownNode, fetchNodeLifecycleRequest, runNodeLifecycleAction, type HubConfig, type HubNode } from './api';
@@ -64,9 +84,9 @@ ck('public adopt contract',args.name==='request_adopt_node'&&args.arguments.node
 const failedList=adoptDaemonList({ok:false,error:'The operation was aborted.'});
 ck('list failure is not empty',failedList.kind==='failed'&&failedList.error.includes('aborted'));
 ck('list failure without text still failed',adoptDaemonList({ok:false}).kind==='failed');
-const ready=adoptDaemonList({ok:true,daemons:[{daemon_node_id:'d1',alias:'a',hostname:'h',adopt_capable:true} as any,{daemon_node_id:'d2',alias:'b',hostname:'h',adopt_capable:false} as any,{daemon_node_id:'d3',alias:'c',hostname:'h'} as any]});
+const ready=adoptDaemonList({ok:true,daemons:[{daemon_node_id:'d1',alias:'a',hostname:'h',adopt_capable:true} as any,{daemon_node_id:'d2',alias:'b',hostname:'h',adopt_capable:false} as any,{daemon_node_id:'d3',alias:'c',hostname:'h'} as any]},'h');
 ck('ready keeps only adopt_capable daemons',ready.kind==='ready'&&ready.daemons.map(d=>d.daemon_node_id).join()==='d1');
-ck('empty ready list is a real empty',(()=>{const r=adoptDaemonList({ok:true,daemons:[]});return r.kind==='ready'&&r.daemons.length===0;})());
+ck('empty ready list is a real empty',(()=>{const r=adoptDaemonList({ok:true,daemons:[]},'h');return r.kind==='ready'&&r.daemons.length===0&&r.emptyReason==='no_daemon_on_host';})());
 
 // admin 2026-11-29 截图：收编只应列出当前节点所在机器且在线的支持收编 daemon，不该倒出跨机或离线 daemon。
 {
@@ -92,15 +112,36 @@ ck('empty ready list is a real empty',(()=>{const r=adoptDaemonList({ok:true,dae
   ck('offline daemon on same host excluded → host_daemon_offline',
     hostOffline.kind === 'ready' && hostOffline.daemons.length === 0 && hostOffline.emptyReason === 'host_daemon_offline' && adoptEmptyMessage(hostOffline).includes('离线'));
 
-  const unknownHost = adoptDaemonList({ ok: true, daemons: fleet }, null);
-  ck('without hostname, offline daemons are still excluded',
-    unknownHost.kind === 'ready' && unknownHost.daemons.map(d => d.daemon_node_id).join() === 'd-aws,d-dev');
+  // #6152 DoD 2: 缺主机名/空白主机名时严禁冒认外机服务（单外机与多外机均返回 host_unknown 且零选择/零路径/零提交）
+  const singleForeign = adoptDaemonList({ ok: true, daemons: [fleet[0]] }, null);
+  const blankHostMulti = adoptDaemonList({ ok: true, daemons: fleet }, '   ');
+  const nullHostMulti = adoptDaemonList({ ok: true, daemons: fleet }, null);
+  ck('#6152 DoD2: missing hostname + 1 foreign daemon → host_unknown, zero candidates, zero auto-select',
+    daemonsOnHost([fleet[0]], null).length === 0
+    && singleForeign.kind === 'ready'
+    && singleForeign.daemons.length === 0
+    && singleForeign.emptyReason === 'host_unknown'
+    && adoptEmptyMessage(singleForeign) === '无法确认节点所在机器，请刷新'
+    && reconcileSelectedDaemon('', singleForeign) === '');
+  ck('#6152 DoD2: missing/blank hostname + multiple foreign daemons → host_unknown, zero candidates',
+    daemonsOnHost(fleet, '  ').length === 0
+    && blankHostMulti.kind === 'ready' && blankHostMulti.daemons.length === 0 && blankHostMulti.emptyReason === 'host_unknown'
+    && nullHostMulti.kind === 'ready' && nullHostMulti.daemons.length === 0 && nullHostMulti.emptyReason === 'host_unknown');
+  const unknownHostView = resolveAdoptSetupView({ embedded: true, expanded: true, opPhase: null, list: singleForeign, selectedDaemonId: '', path: '/work', busy: false });
+  ck('#6152 DoD2: host_unknown view hides service picker/readonly, path input, and submit button',
+    unknownHostView.phase === 'empty'
+    && !unknownHostView.showServicePicker
+    && !unknownHostView.showReadonlyService
+    && !unknownHostView.showPathInput
+    && !unknownHostView.showSubmitButton
+    && unknownHostView.showRecheckButton);
 
   setLanguagePreference('en');
-  ck('en empty messages include host',
+  ck('en empty messages include host and host_unknown copy',
     adoptEmptyMessage(noHostDaemon as any).includes('MY-LAPTOP')
     && adoptEmptyMessage(hostOffline as any).includes('offline')
-    && adoptEmptyMessage(winUnsupported as any).includes('T03G2601136719'));
+    && adoptEmptyMessage(winUnsupported as any).includes('T03G2601136719')
+    && adoptEmptyMessage(singleForeign as any).includes('refresh'));
   setLanguagePreference('zh');
 }
 
@@ -171,11 +212,134 @@ ck('NodeDetailScreen passes node/session hostname to both NodeAdoptionControls s
   ck('#6152 DoD3: empty path and busy block submit; pending locks controls until Hub confirmation',
     !blankPathView.canSubmit && !busyView.canSubmit
     && pendingView.phase === 'pending' && !pendingView.showSubmitButton && !pendingView.showPathInput && !pendingView.showEntryButton);
-  ck('#6152 DoD3: NodeAdoptionControls keeps request lock, reopen pending sync, and uncertain refresh button',
-    src.includes('if (!kind || lock.current || pending) return;')
-    && src.includes("node.adoption?.status === 'pending'")
+  ck('#6152 DoD3: NodeAdoptionControls keeps persistent scoped lock, uncertain lock, and refresh status button',
+    src.includes('submitAdoptOperation(')
+    && src.includes('recheckUncertainAdoptOp(')
+    && src.includes('syncAdoptOpFromNode(')
     && src.includes('adopt-refresh-status')
     && src.includes("t('adopt.uncertain')"));
+
+  // #6152 DoD 3: Delayed receipt + dropped receipt + transport error + close/reopen lock + scope isolation
+  resetAdoptOpStoreForTest();
+  {
+    const scopeCfg: HubConfig = { serverUrl: 'https://hub-a.invalid', token: 'tok-a', networkId: 'net-1' };
+    const otherNetCfg: HubConfig = { serverUrl: 'https://hub-a.invalid', token: 'tok-a', networkId: 'net-2' };
+    const otherAccCfg: HubConfig = { serverUrl: 'https://hub-a.invalid', token: 'tok-b', networkId: 'net-1' };
+    const targetNode: HubNode = { node_id: 'n-lock-1', alias: 'n1', managed: 'none', adoption: null };
+    const otherNode: HubNode = { node_id: 'n-lock-2', alias: 'n2', managed: 'none', adoption: null };
+    const scope = adoptScopeKey(scopeCfg, targetNode.node_id);
+
+    // 3a. Delayed submit: double-click in original window AND close/reopen mid-flight both locked → strictly 1 submit
+    let submitCalls = 0;
+    let resolveDelayed!: (v: { ok: boolean; request_id?: string; error?: string }) => void;
+    const delayedPromise = submitAdoptOperation(
+      scopeCfg,
+      targetNode,
+      { kind: 'adopt', daemonNodeId: 'd1', workdir: '/work' },
+      {
+        adoptKnownNode: () => {
+          submitCalls++;
+          return new Promise(r => { resolveDelayed = r; });
+        },
+      },
+    );
+    ck('#6152 DoD3a: in-flight submit enters submitting phase in scoped store', getAdoptOp(scope)?.phase === 'submitting');
+    const dupSameWin = await submitAdoptOperation(scopeCfg, targetNode, { kind: 'adopt', daemonNodeId: 'd1', workdir: '/work' }, { adoptKnownNode: async () => { submitCalls++; return { ok: true, request_id: 'dup' }; } });
+    // Simulated close & reopen: new component reads scoped store via getAdoptOp(scope)
+    const reopenedViewMidFlight = resolveAdoptSetupView({ embedded: true, expanded: true, opPhase: getAdoptOp(scope)?.phase ?? null, list: singleList, selectedDaemonId: 'd1', path: '/work', busy: false });
+    const dupAfterReopen = await submitAdoptOperation(scopeCfg, targetNode, { kind: 'adopt', daemonNodeId: 'd1', workdir: '/work' }, { adoptKnownNode: async () => { submitCalls++; return { ok: true, request_id: 'dup2' }; } });
+    ck('#6152 DoD3a: duplicate click and close+reopen mid-flight stay locked with strictly 1 submit',
+      dupSameWin.status === 'locked' && dupAfterReopen.status === 'locked' && submitCalls === 1
+      && reopenedViewMidFlight.phase === 'pending' && !reopenedViewMidFlight.showSubmitButton && !reopenedViewMidFlight.showPathInput);
+
+    // Scope isolation: another network / account / node is unaffected
+    ck('#6152 DoD3a: lock is isolated by (serverUrl, token, network_id, node_id)',
+      getAdoptOp(adoptScopeKey(otherNetCfg, targetNode.node_id)) === null
+      && getAdoptOp(adoptScopeKey(otherAccCfg, targetNode.node_id)) === null
+      && getAdoptOp(adoptScopeKey(scopeCfg, otherNode.node_id)) === null);
+
+    // Delayed receipt arrives after modal closed → transitions cleanly to pending with request_id
+    resolveDelayed({ ok: true, request_id: 'req-delayed-1' });
+    const delayedRes = await delayedPromise;
+    const opAfterReceipt = getAdoptOp(scope);
+    ck('#6152 DoD3a: late receipt transitions store to pending for reopened modal to resume polling',
+      delayedRes.status === 'pending' && opAfterReceipt?.phase === 'pending' && opAfterReceipt.requestId === 'req-delayed-1');
+
+    // Polling failure / timeout transitions pending -> uncertain WITHOUT releasing lock
+    markAdoptOpUncertain(scope, opAfterReceipt!.opId, opAfterReceipt!.requestId);
+    const uncertainView = resolveAdoptSetupView({ embedded: true, expanded: true, opPhase: getAdoptOp(scope)?.phase ?? null, list: singleList, selectedDaemonId: 'd1', path: '/work', busy: false });
+    const dupDuringUncertain = await submitAdoptOperation(scopeCfg, targetNode, { kind: 'adopt', daemonNodeId: 'd1', workdir: '/work' }, { adoptKnownNode: async () => { submitCalls++; return { ok: true, request_id: 'dup3' }; } });
+    ck('#6152 DoD3b: uncertain keeps lock held, hides submit/input, exposes only refresh status',
+      getAdoptOp(scope)?.phase === 'uncertain'
+      && uncertainView.phase === 'uncertain' && !uncertainView.showSubmitButton && !uncertainView.showPathInput && uncertainView.showRefreshStatusButton && !uncertainView.canSubmit
+      && dupDuringUncertain.status === 'locked' && submitCalls === 1);
+
+    // Refresh while still offline -> stays uncertain (lock NOT released)
+    const stillUnconfirmed = await recheckUncertainAdoptOp(scopeCfg, targetNode.node_id, {
+      fetchNodeLifecycleRequest: async () => { throw new Error('network_down'); },
+    });
+    ck('#6152 DoD3b: failed status refresh keeps uncertain lock held',
+      stillUnconfirmed.status === 'still_uncertain' && getAdoptOp(scope)?.phase === 'uncertain');
+
+    // Refresh confirms active -> clears lock and reports success
+    const confirmedActive = await recheckUncertainAdoptOp(scopeCfg, targetNode.node_id, {
+      fetchNodeLifecycleRequest: async () => ({ kind: 'adopt', request_id: 'req-delayed-1', node_id: targetNode.node_id, status: 'active', error: null }),
+    });
+    ck('#6152 DoD3b: confirmed active clears uncertain lock cleanly',
+      confirmedActive.status === 'success' && getAdoptOp(scope) === null);
+
+    // 3c. Dropped receipt (no request_id) -> uncertain, persists across reopen, refresh recovers pending or clears on confirmed none
+    let dropCalls = 0;
+    const dropped = await submitAdoptOperation(scopeCfg, targetNode, { kind: 'adopt', daemonNodeId: 'd1', workdir: '/work' }, {
+      adoptKnownNode: async () => { dropCalls++; return { ok: true }; },
+    });
+    const dupAfterDrop = await submitAdoptOperation(scopeCfg, targetNode, { kind: 'adopt', daemonNodeId: 'd1', workdir: '/work' }, {
+      adoptKnownNode: async () => { dropCalls++; return { ok: true, request_id: 'bad' }; },
+    });
+    ck('#6152 DoD3c: dropped receipt locks in uncertain across reopen with strictly 1 submit',
+      dropped.status === 'uncertain' && dupAfterDrop.status === 'locked' && dropCalls === 1 && getAdoptOp(scope)?.phase === 'uncertain');
+
+    const recoveredPending = await recheckUncertainAdoptOp(scopeCfg, targetNode.node_id, {
+      fetchHubNodes: async () => ({
+        ok: true,
+        nodes: [{ ...targetNode, adoption: { request_id: 'req-hub-found', daemon_node_id: 'd1', status: 'pending', error: null } }],
+      } as any),
+    });
+    ck('#6152 DoD3c: status refresh recovers Hub pending request_id and resumes polling',
+      recoveredPending.status === 'pending' && getAdoptOp(scope)?.phase === 'pending' && getAdoptOp(scope)?.requestId === 'req-hub-found');
+
+    // Reopen with node.adoption.status === 'pending' syncs cleanly into store
+    resetAdoptOpStoreForTest();
+    const synced = syncAdoptOpFromNode(scope, { ...targetNode, adoption: { request_id: 'req-reopen', daemon_node_id: 'd1', status: 'pending', error: null } });
+    ck('#6152 DoD3c: reopen with Hub pending node syncs pending lock', synced?.phase === 'pending' && synced.requestId === 'req-reopen');
+
+    // 3d. Real adoptKnownNode transport/5xx/missing-receipt -> uncertain (never releases lock); explicit refusal -> refused (releases lock)
+    const prevFetch = globalThis.fetch;
+    try {
+      resetAdoptOpStoreForTest();
+      globalThis.fetch = async () => { throw new Error('network reset'); };
+      const netErr = await submitAdoptOperation(scopeCfg, targetNode, { kind: 'adopt', daemonNodeId: 'd1', workdir: '/work' });
+      ck('#6152 DoD3d: real adoptKnownNode network error enters uncertain lock', netErr.status === 'uncertain' && getAdoptOp(scope)?.phase === 'uncertain');
+
+      resetAdoptOpStoreForTest();
+      globalThis.fetch = async () => new Response('Bad Gateway', { status: 502 });
+      const http502 = await submitAdoptOperation(scopeCfg, targetNode, { kind: 'adopt', daemonNodeId: 'd1', workdir: '/work' });
+      ck('#6152 DoD3d: real adoptKnownNode HTTP 502 enters uncertain lock', http502.status === 'uncertain' && getAdoptOp(scope)?.phase === 'uncertain');
+
+      resetAdoptOpStoreForTest();
+      globalThis.fetch = async () => new Response(JSON.stringify({ result: { content: [{ text: JSON.stringify({ ok: true }) }] } }));
+      const noReqId = await submitAdoptOperation(scopeCfg, targetNode, { kind: 'adopt', daemonNodeId: 'd1', workdir: '/work' });
+      ck('#6152 DoD3d: real adoptKnownNode missing request_id enters uncertain lock', noReqId.status === 'uncertain' && getAdoptOp(scope)?.phase === 'uncertain');
+
+      resetAdoptOpStoreForTest();
+      globalThis.fetch = async () => new Response(JSON.stringify({ result: { content: [{ text: JSON.stringify({ ok: false, error: 'daemon_offline' }) }] } }));
+      const explicitRefusal = await submitAdoptOperation(scopeCfg, targetNode, { kind: 'adopt', daemonNodeId: 'd1', workdir: '/work' });
+      ck('#6152 DoD3d: real adoptKnownNode explicit Hub refusal releases lock', explicitRefusal.status === 'refused' && getAdoptOp(scope) === null);
+    } finally {
+      globalThis.fetch = prevFetch;
+      resetAdoptOpStoreForTest();
+    }
+  }
 
   // DoD 4: Standalone detail collapsed/expanded + adopted start/stop + zh/en copy
   const standaloneCollapsed = resolveAdoptSetupView({ embedded: false, expanded: false, hasPending: false, list: singleList, selectedDaemonId: 'd1', path: '/work', busy: false });
@@ -201,7 +365,7 @@ ck('NodeDetailScreen passes node/session hostname to both NodeAdoptionControls s
     && tr('adopt.uncertain').includes('refresh status'));
   setLanguagePreference('zh');
 
-  // DoD 5: Theme tokens, >=44x44 touch targets, focus ring, live region, ellipsis for long hostnames
+  // DoD 5: Theme tokens, >=44x44 touch targets, focus ring, live region, ellipsis + 5 themes × light/dark WCAG contrast
   ck('#6152 DoD5: dynamic onThemeChange styles, hairline card border, >=44x44 buttons, focusRing, live region, ellipsis',
     src.includes('onThemeChange(')
     && src.includes('StyleSheet.hairlineWidth')
@@ -211,5 +375,27 @@ ck('NodeDetailScreen passes node/session hostname to both NodeAdoptionControls s
     && src.includes('focused && s.focusRing')
     && src.includes('accessibilityLiveRegion="polite"')
     && src.includes('ellipsizeMode="middle"'));
+
+  const NEUTRAL_BASE = {
+    light: { bg: '#f6f7f9', card: '#ffffff', subtleFill: '#f0f1f3', text: '#1d2026', textSecondary: '#5d6470', failed: '#dc2626', accent: ACCENT.light.accent, onAccent: ACCENT.light.onAccent, tonalBg: ACCENT.light.tonalBg },
+    dark: { bg: '#111113', card: '#18181b', subtleFill: '#1e1e22', text: '#ededef', textSecondary: '#a1a1aa', failed: '#ef4444', accent: ACCENT.dark.accent, onAccent: ACCENT.dark.onAccent, tonalBg: ACCENT.dark.tonalBg },
+  };
+  for (const styleId of THEME_STYLE_IDS) {
+    for (const mode of ['light', 'dark'] as const) {
+      const pal = styleId === 'neutral' ? NEUTRAL_BASE[mode] : { ...NEUTRAL_BASE[mode], ...THEME_STYLE_OVERRIDES[styleId][mode] };
+      const bodyOnCard = contrastRatio(pal.text, pal.card);
+      const secOnCard = contrastRatio(pal.textSecondary, pal.card);
+      const secOnBg = contrastRatio(pal.textSecondary, pal.bg);
+      const priBtn = contrastRatio(pal.onAccent, pal.accent);
+      const secBtn = contrastRatio(pal.text, pal.subtleFill);
+      const choiceSel = contrastRatio(pal.accent, pal.tonalBg);
+      const errOnCard = contrastRatio(pal.failed, pal.card);
+      const closeIcon = contrastRatio(pal.textSecondary, pal.card);
+      ck(
+        `#6152 DoD5 WCAG ${styleId}/${mode}: body=${bodyOnCard.toFixed(2)} sec=${secOnCard.toFixed(2)} pri=${priBtn.toFixed(2)} secBtn=${secBtn.toFixed(2)} choice=${choiceSel.toFixed(2)} err=${errOnCard.toFixed(2)} icon=${closeIcon.toFixed(2)}`,
+        bodyOnCard >= 4.5 && secOnCard >= 4.5 && secOnBg >= 4.5 && priBtn >= 4.5 && secBtn >= 4.5 && choiceSel >= 4.5 && errOnCard >= 4.5 && closeIcon >= 3.0,
+      );
+    }
+  }
 }
 console.log(`${p}/${t}`);

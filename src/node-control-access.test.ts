@@ -45,7 +45,7 @@ ck('daemon 列表还没读到 → 不下结论', view(hand, undefined).next === 
 ck('同机 daemon 不支持收编 → 说要升级,不说「没有」', view(hand, [daemon({ adopt_capable: false })]).next === 'daemon_cannot_adopt');
 ck('Hub 太旧(没有 adoption 投影) → 不给收编入口', view({ ...base, lifecycle_controllable: false }, [daemon()]).next === 'daemon_cannot_adopt');
 ck('没有明确网络 → 不给收编入口', view(hand, [daemon()], false, true, null).next === 'daemon_cannot_adopt');
-ck('节点没报主机名 → 不按机器筛', daemonsOnHost([daemon({ hostname: 'x' })], null).length === 1 && !sameHost('', ''));
+ck('节点没报主机名 → 不冒认外机 daemon（返回空）', daemonsOnHost([daemon({ hostname: 'x' })], null).length === 0 && !sameHost('', ''));
 const selfRestart = view(hand, [], true);
 ck('手动启动但报了 config_update_capable → 重启照样可点(board #586),停止仍灰', selfRestart.restart.enabled && !selfRestart.stop.enabled && selfRestart.notice.includes('不能在这里停止'));
 const adopted = view({ ...hand, managed: 'adopted' }, [daemon()]);

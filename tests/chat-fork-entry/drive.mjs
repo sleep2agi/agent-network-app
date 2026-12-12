@@ -10,7 +10,7 @@ const browser = await chromium.launch({ headless: true, executablePath: process.
 let checks = 0;
 const ck = (name, result) => { assert.ok(result, name); checks++; console.log(`PASS ${name}`); };
 function fixture() {
-  window.__chatFork = { mode: 'fail', missing: false, unmanaged: false, adoptCapable: true, calls: [], directory: 0, creates: 0, gets: 0 };
+  window.__chatFork = { mode: 'fail', missing: false, unmanaged: false, adoptCapable: true, hostMissing: false, adoptMode: 'ok', adoptCalls: 0, calls: [], directory: 0, creates: 0, gets: 0 };
   window.__routeOverride = (url, raw, method) => {
     const p = new URL(url).pathname;
     const fx = window.__chatFork;
@@ -19,10 +19,21 @@ function fixture() {
       session_id: fx.missing ? undefined : `ses_${alias}123`, project_dir: '/work/current-project',
     })) };
     if (p === '/api/nodes') return { ok: true, nodes: ['A', 'B'].map(alias => ({ alias, node_id: `n_${alias}`,
-      runtime: 'opencode-cli', opencode_generation: 'v2', lifecycle_daemon_node_id: 'd_fixture', hostname: 'host-a',
-      ...(fx.unmanaged ? { managed: 'none', adoption: { status: 'none' } } : {}) })) };
+      runtime: 'opencode-cli', opencode_generation: 'v2', lifecycle_daemon_node_id: 'd_fixture',
+      ...(fx.hostMissing ? {} : { hostname: 'host-a' }),
+      ...(fx.unmanaged ? { managed: 'none', adoption: { status: 'none' } } : { managed: 'adopted', adoption: { status: 'active' } }) })) };
     // 2026-11-27 / #6152：手动启动的源（managed:'none'）—— fork 弹窗里就地启用托管。
     if (p === '/api/host-supervisors') return { ok: true, daemons: [{ daemon_node_id: 'd_fixture', alias: '示例守护', hostname: 'host-a', online: true, adopt_capable: fx.adoptCapable }] };
+    if (p === '/mcp' && method === 'POST') {
+      const parsed = JSON.parse(raw || '{}');
+      if (parsed?.params?.name === 'request_adopt_node') {
+        fx.adoptCalls++;
+        if (fx.adoptMode === 'drop_receipt') {
+          return { result: { content: [{ text: JSON.stringify({ ok: true }) }] } };
+        }
+        return { result: { content: [{ text: JSON.stringify({ ok: true, request_id: 'adopt_req_1' }) }] } };
+      }
+    }
     if (p.includes('/source/directory')) { fx.directory++; return { ok: false, error: 'directory_must_not_be_called' }; }
     if (p.includes('/source/project-create')) { fx.creates++; return { ok: false, error: 'create_must_not_be_called' }; }
     if (p === '/api/node-session-control/source' && method === 'POST') {
@@ -151,6 +162,45 @@ try {
       && await page.getByTestId('source-palette-cancel').count() === 0
       && await page.getByTestId('adopt-open').count() === 0);
     await page.screenshot({ path: `${out}/${name}-unmanaged-empty.png` });
+    await page.getByTestId('source-fork-frame-close').click();
+
+    // #6152 DoD 2: 缺失主机名 + 存在外机服务时返回 host_unknown，绝不自动选中外机服务、零输入框/提交按钮。
+    await page.evaluate(() => { window.__chatFork.adoptCapable = true; window.__chatFork.hostMissing = true; });
+    await open(page);
+    await page.getByTestId('adopt-daemons-empty').waitFor();
+    const unknownText = await page.getByTestId('adopt-daemons-empty').innerText();
+    ck(`${name}: missing hostname rejects foreign daemon with host_unknown and zero form`,
+      unknownText.includes('无法确认节点所在机器，请刷新')
+      && await page.getByTestId('adopt-daemon-readonly').count() === 0
+      && await page.getByTestId('adopt-workdir').count() === 0
+      && await page.getByTestId('adopt-confirm').count() === 0);
+    await page.getByTestId('source-fork-frame-close').click();
+
+    // #6152 DoD 3: 丢回执进入 uncertain 锁定态；原窗与关窗重开均仅发出 1 次提交；确认已托管后回到 Fork 步骤且绝不自动 Fork。
+    const forkCallsBeforeAdopt = await page.evaluate(() => window.__chatFork.calls.length);
+    await page.evaluate(() => { window.__chatFork.hostMissing = false; window.__chatFork.adoptCapable = true; window.__chatFork.adoptMode = 'drop_receipt'; });
+    await open(page);
+    await page.getByTestId('adopt-confirm').waitFor();
+    await page.getByTestId('adopt-confirm').click();
+    await page.getByTestId('adopt-refresh-status').waitFor();
+    const uncertainMsg1 = await page.getByTestId('adopt-message').innerText();
+    ck(`${name}: dropped receipt enters uncertain lock and hides submit`,
+      uncertainMsg1.includes('尚未确认结果，请先刷新状态')
+      && await page.getByTestId('adopt-confirm').count() === 0
+      && await page.evaluate(() => window.__chatFork.adoptCalls === 1));
+    await page.getByTestId('source-fork-frame-close').click();
+    await open(page);
+    await page.getByTestId('adopt-refresh-status').waitFor();
+    const uncertainMsg2 = await page.getByTestId('adopt-message').innerText();
+    ck(`${name}: close and reopen preserves uncertain lock without duplicate submit`,
+      uncertainMsg2.includes('尚未确认结果，请先刷新状态')
+      && await page.getByTestId('adopt-confirm').count() === 0
+      && await page.evaluate(() => window.__chatFork.adoptCalls === 1));
+    await page.evaluate(() => { window.__chatFork.unmanaged = false; });
+    await page.getByTestId('adopt-refresh-status').click();
+    await page.getByTestId('source-fork-submit').waitFor();
+    ck(`${name}: confirmed hosting returns to Fork confirmation without auto-forking`,
+      await page.evaluate((before) => window.__chatFork.calls.length === before && window.__chatFork.adoptCalls === 1, forkCallsBeforeAdopt));
     ck(`${name}: no JS errors`, errors.length === 0);
     await ctx.close();
   }
