@@ -6,6 +6,7 @@ import { buildStatusByAlias, DEPT_HUES, liveAgentsFromPlaced } from './org-showc
 import {
   buildOrgMatrix,
   classifyAgentRole,
+  directRowIdFor,
   ORG_ROLE_ORDER,
   UNASSIGNED_LINE_ID,
   type OrgMatrixAgentMeta,
@@ -174,7 +175,110 @@ const metaByNodeId = new Map<string, OrgMatrixAgentMeta>([
     noUnassigned.allRows.every(r => !r.isUnassigned) && noUnassigned.allRows.length === 2);
 }
 
-// 4. 性能守卫：500 个真实形态节点构建矩阵 < 50ms（纯内存计算零网络请求）
+// 3b. #6129 多级子团队默认展开、折叠/展开、0 人空子团队保留、直属行不漏算与三级下钻面包屑
+{
+  const multiData: AgentOrgData = {
+    directory: true,
+    departmentsApi: true,
+    agentDepartmentSupported: true,
+    departments: [
+      { id: 'd_tmai', name: 'TMAI', parent_id: null, sort: 0 },
+      { id: 'd_tmwork', name: 'TMWork', parent_id: 'd_tmai', sort: 0 },
+      { id: 'd_law', name: 'TM法律合同', parent_id: 'd_tmai', sort: 1 }, // 0 人空团队
+      { id: 'd_kb', name: '知识库军团样板间', parent_id: 'd_tmai', sort: 2 },
+      { id: 'd_kb_1', name: '一纵·摄取治理组', parent_id: 'd_kb', sort: 0 },
+      { id: 'd_kb_2', name: '二纵·知识引擎组', parent_id: 'd_kb', sort: 1 },
+      { id: 'd_kb_3', name: '三纵·质量评测组', parent_id: 'd_kb', sort: 2 },
+      { id: 'd_kb_4', name: '四纵·产品交付组', parent_id: 'd_kb', sort: 3 },
+      { id: 'd_other', name: '其他', parent_id: null, sort: 1 },
+      { id: 'd_a', name: 'A 站', parent_id: 'd_other', sort: 0 },
+      { id: 'd_wenxing', name: '闻星团队', parent_id: 'd_other', sort: 1 },
+    ],
+    owners: [
+      {
+        userId: 'u_admin',
+        username: 'admin',
+        displayName: '管理员',
+        departmentId: 'd_tmai',
+        agents: [
+          { nodeId: 'm_dir_1', alias: 'TMAI统筹', departmentId: 'd_tmai', lifecycleState: 'active' },
+          { nodeId: 'm_dir_2', alias: 'TMAI研发', departmentId: 'd_tmai', lifecycleState: 'active' },
+          { nodeId: 'm_w_1', alias: 'TMWork客户端', departmentId: 'd_tmwork', lifecycleState: 'active' },
+          { nodeId: 'm_kb_1', alias: '摄取引擎', departmentId: 'd_kb_1', lifecycleState: 'active' },
+          { nodeId: 'm_kb_2', alias: '知识核心', departmentId: 'd_kb_2', lifecycleState: 'active' },
+          { nodeId: 'm_kb_3', alias: '评测QA', departmentId: 'd_kb_3', lifecycleState: 'active' },
+          { nodeId: 'm_kb_4', alias: '产品经理', departmentId: 'd_kb_4', lifecycleState: 'active' },
+          { nodeId: 'm_a_1', alias: 'A站运维', departmentId: 'd_a', lifecycleState: 'active' },
+          { nodeId: 'm_wx_1', alias: '闻星设计', departmentId: 'd_wenxing', lifecycleState: 'active' },
+        ],
+      },
+    ],
+    unowned: [],
+  };
+  const multiPlaced = placeAgents(multiData, []);
+  const multiStatus = buildStatusByAlias([
+    { alias: 'TMAI统筹', status: 'working' },
+    { alias: '摄取引擎', status: 'idle' },
+  ]);
+
+  const overview = buildOrgMatrix({ data: multiData, placed: multiPlaced, statusByAlias: multiStatus });
+  const tmaiRoot = overview.allRows.find(r => r.id === 'd_tmai')!;
+  const tmaiSubRows = overview.displayRows.filter(r => r.parentId === 'd_tmai');
+  const tmaiSubSum = tmaiSubRows.reduce((s, r) => s + r.total, 0);
+  ck('#6129 全局大图默认展开一级根部门直接子团队行（含 0 人空团队 TM法律合同 与 本级直属行），且子行之和严格等于父总数',
+    overview.viewMode === 'overview'
+    && tmaiSubRows.map(r => r.id).join(',') === `d_tmwork,d_law,d_kb,${directRowIdFor('d_tmai')}`
+    && tmaiSubRows.find(r => r.id === 'd_law')?.total === 0
+    && tmaiSubRows.find(r => r.id === 'd_kb')?.total === 4
+    && tmaiSubRows.find(r => r.id === directRowIdFor('d_tmai'))?.total === 2
+    && tmaiSubSum === tmaiRoot.total
+    && overview.displayRows.some(r => r.id === 'd_a' && r.parentId === 'd_other')
+    && overview.displayRows.some(r => r.id === 'd_wenxing' && r.parentId === 'd_other'));
+
+  const collapsed = buildOrgMatrix({
+    data: multiData,
+    placed: multiPlaced,
+    statusByAlias: multiStatus,
+    collapsedIds: new Set(['d_tmai']),
+  });
+  ck('#6129 折叠 TMAI 后仅隐藏 TMAI 子行，不影响其他根部门展开行',
+    !collapsed.displayRows.some(r => r.parentId === 'd_tmai')
+    && collapsed.displayRows.some(r => r.id === 'd_tmai')
+    && collapsed.displayRows.some(r => r.parentId === 'd_other'));
+
+  const lvl1 = buildOrgMatrix({ data: multiData, placed: multiPlaced, statusByAlias: multiStatus, selectedProductLineId: 'd_tmai' });
+  ck('#6129 二级下钻 TMAI：进入 drilldown 矩阵，展示全部子团队（含 0 人空团队）+ 直属行及完整面包屑',
+    lvl1.viewMode === 'drilldown'
+    && lvl1.breadcrumbs.map(c => c.name).join(' / ') === '全部组织 / TMAI'
+    && lvl1.displayRows.map(r => r.id).join(',') === `d_tmwork,d_law,d_kb,${directRowIdFor('d_tmai')}`
+    && lvl1.totalAgents === 7);
+
+  const lvl2 = buildOrgMatrix({ data: multiData, placed: multiPlaced, statusByAlias: multiStatus, selectedProductLineId: 'd_kb' });
+  ck('#6129 三级下钻 TMAI → 知识库军团样板间：展开一纵/二纵/三纵/四纵子团队矩阵且无多余空直属行',
+    lvl2.viewMode === 'drilldown'
+    && lvl2.breadcrumbs.map(c => c.name).join(' / ') === '全部组织 / TMAI / 知识库军团样板间'
+    && lvl2.displayRows.map(r => r.id).join(',') === 'd_kb_1,d_kb_2,d_kb_3,d_kb_4'
+    && lvl2.totalAgents === 4);
+
+  const lvl3 = buildOrgMatrix({ data: multiData, placed: multiPlaced, statusByAlias: multiStatus, selectedProductLineId: 'd_kb_1' });
+  ck('#6129 叶子聚焦 一纵·摄取治理组：进入 leaf 视图并给出 4 级面包屑',
+    lvl3.viewMode === 'leaf'
+    && lvl3.breadcrumbs.map(c => c.name).join(' / ') === '全部组织 / TMAI / 知识库军团样板间 / 一纵·摄取治理组'
+    && lvl3.totalAgents === 1);
+
+  const directLeaf = buildOrgMatrix({
+    data: multiData,
+    placed: multiPlaced,
+    statusByAlias: multiStatus,
+    selectedProductLineId: directRowIdFor('d_tmai'),
+  });
+  ck('#6129 直属行聚焦：仅展示 TMAI 本级 2 个直属 Agent，面包屑为 全部组织 / TMAI / 直属',
+    directLeaf.viewMode === 'leaf'
+    && directLeaf.breadcrumbs.map(c => c.name).join(' / ') === '全部组织 / TMAI / 直属'
+    && directLeaf.totalAgents === 2);
+}
+
+// 4. 性能守卫：500 个真实形态节点构建多级展开矩阵 < 10ms（纯内存 O(N+D) 计算零网络请求）
 {
   const bigDepts = Array.from({ length: 10 }, (_, i) => ({ id: `root_${i}`, name: `产品线${i}`, parent_id: null as string | null }))
     .concat(Array.from({ length: 20 }, (_, i) => ({
@@ -197,11 +301,13 @@ const metaByNodeId = new Map<string, OrgMatrixAgentMeta>([
     unowned: [],
   };
   const bigPlaced = placeAgents(bigData, []);
+  // 预热一次 JIT 后测量纯内存计算耗时
+  buildOrgMatrix({ data: bigData, placed: bigPlaced, statusByAlias: new Map() });
   const t0 = performance.now();
   const res = buildOrgMatrix({ data: bigData, placed: bigPlaced, statusByAlias: new Map() });
   const elapsed = performance.now() - t0;
-  ck(`500 节点矩阵计算首帧耗时 < 50ms（实测 ${elapsed.toFixed(2)}ms）`,
-    res.totalAgents === 500 && elapsed < 50);
+  ck(`500 节点多级矩阵计算耗时 < 10ms（实测 ${elapsed.toFixed(2)}ms）`,
+    res.totalAgents === 500 && res.displayRows.length > 10 && elapsed < 10);
 }
 
 // 5. 视图与接线契约守卫（零额外网络请求、零 WebGL/Three.js、不破坏 LiveOrgMap / LiveOrgMapNative）
@@ -221,7 +327,7 @@ const metaByNodeId = new Map<string, OrgMatrixAgentMeta>([
     && matrixModelCode.includes('DEPT_HUES')
     && matrixModelCode.includes('liveAgentsFromPlaced'));
 
-  ck('OrgMatrixView.tsx 零 WebGL/Three.js，支持全局大图与单产品线聚焦，并经 org-live-flow 接入可见性受控实时流',
+  ck('OrgMatrixView.tsx 零 WebGL/Three.js，支持多级展开/折叠、下钻面包屑与可见性受控实时流',
     !matrixViewCode.includes('appFetch')
     && !matrixViewCode.includes('three')
     && !matrixViewCode.includes('WebGL')
@@ -229,8 +335,13 @@ const metaByNodeId = new Map<string, OrgMatrixAgentMeta>([
     && matrixViewCode.includes('testID="org-matrix-view"')
     && matrixViewCode.includes('testID="org-matrix-grid"')
     && matrixViewCode.includes('testID="org-matrix-focus"')
+    && matrixViewCode.includes('testID="org-matrix-drill-grid"')
+    && matrixViewCode.includes('testID="org-matrix-breadcrumbs"')
+    && matrixViewCode.includes('org-matrix-toggle-')
     && matrixViewCode.includes('AliasAvatar')
-    && matrixViewCode.includes('onThemeChange'));
+    && matrixViewCode.includes('onThemeChange')
+    && i18nSrc.includes("'agentOrg.matrix.directRow':")
+    && i18nSrc.includes("'agentOrg.matrix.allOrg':"));
 
   ck('AgentOrgScreen.tsx 桌面端默认矩阵视图并提供矩阵/星图切换，保留 LiveOrgMap 与 LiveOrgMapNative',
     orgScreenSrc.includes("useState<'matrix' | 'star'>('matrix')")

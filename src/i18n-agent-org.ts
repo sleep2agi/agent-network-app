@@ -188,6 +188,12 @@ export const agentOrgTranslations = {
   'agentOrg.matrix.detailOpenChat': ['打开会话', 'Open chat'],
   'agentOrg.matrix.detailOpenNode': ['查看节点', 'Node details'],
   'agentOrg.matrix.detailNoReply': ['等待执行回复…', 'Waiting for reply…'],
+  // #6129 — 组织架构矩阵多级子团队展开与逐层下钻
+  'agentOrg.matrix.allOrg': ['全部组织', 'All org'],
+  'agentOrg.matrix.directRow': ['直属', 'Direct'],
+  'agentOrg.matrix.subteamsCount': ['{{count}} 组', '{{count}} teams'],
+  'agentOrg.matrix.expandTeam': ['展开子团队', 'Expand sub-teams'],
+  'agentOrg.matrix.collapseTeam': ['收起子团队', 'Collapse sub-teams'],
 } as const;
 
 registerTranslations(agentOrgTranslations);

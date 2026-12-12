@@ -21,6 +21,7 @@ import { fetchTaskDetail, type HubConfig, type HubTask } from './api';
 import type { AgentOrgData, PlacedAgent } from './agent-org-model';
 import {
   buildOrgMatrix,
+  parseDirectRowParentId,
   UNASSIGNED_LINE_ID,
   type OrgMatrixAgent,
   type OrgMatrixCell,
@@ -94,6 +95,7 @@ export default function OrgMatrixView(p: {
 
   const [selectedLineId, setSelectedLineId] = useState<string | null>(null);
   const [selectedRole, setSelectedRole] = useState<OrgRoleKey | null>(null);
+  const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [flow, setFlow] = useState<OrgLiveFlowSnapshot | null>(null);
   const flowRef = useRef<OrgLiveFlowSnapshot | null>(null);
 
@@ -195,9 +197,12 @@ export default function OrgMatrixView(p: {
       placed: p.placed,
       statusByAlias: p.statusByAlias,
       selectedProductLineId: selectedLineId,
+      collapsedIds,
       unassignedLabel: t('agentOrg.unowned'),
+      directLabel: t('agentOrg.matrix.directRow'),
+      allOrgLabel: t('agentOrg.matrix.allOrg'),
     }),
-    [p.data, p.placed, p.statusByAlias, selectedLineId, t],
+    [p.data, p.placed, p.statusByAlias, selectedLineId, collapsedIds, t],
   );
 
   // 若选中的产品线被删除或切换网络不存在，自动复位回全局大图。
@@ -249,6 +254,15 @@ export default function OrgMatrixView(p: {
   const focusLine = (lineId: string | null, role: OrgRoleKey | null = null) => {
     setSelectedLineId(lineId);
     setSelectedRole(lineId ? role : null);
+  };
+
+  const toggleCollapse = (deptId: string) => {
+    setCollapsedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(deptId)) next.delete(deptId);
+      else next.add(deptId);
+      return next;
+    });
   };
 
   const openBubbleDetail = (b: OrgVisibleBubble) => {
@@ -384,11 +398,118 @@ export default function OrgMatrixView(p: {
   };
 
   const active = matrix.activeProductLine;
+  const activeRootId = matrix.breadcrumbs[1]?.id ?? null;
+  const showDrillMatrix = !!active && matrix.viewMode === 'drilldown' && !selectedRole;
   const focusRoles = active
     ? (selectedRole
       ? matrix.visibleRoles.filter(r => r.key === selectedRole)
       : matrix.visibleRoles)
     : [];
+
+  const renderMatrixTable = (rows: readonly OrgProductLine[], allowToggle: boolean) => (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+      <View style={styles.table}>
+        <View style={[styles.tableRow, styles.headerRow, { borderBottomColor: colors.border }]}>
+          <View style={styles.lineColHeader}>
+            <Text style={[styles.colHeaderLabel, { color: colors.textMuted }]}>
+              {t('agentOrg.matrix.productLine')}
+            </Text>
+          </View>
+          {matrix.visibleRoles.map(role => (
+            <View key={role.key} style={styles.roleColHeader} testID={`org-matrix-col-${role.key}`}>
+              <Text style={[styles.colHeaderLabel, { color: colors.text }]} numberOfLines={1}>
+                {t(role.labelKey as any)}
+              </Text>
+              <Text style={[styles.colHeaderMeta, { color: colors.textMuted }]} numberOfLines={1}>
+                {role.online > 0 ? `${role.online}/${role.count}` : String(role.count)}
+              </Text>
+            </View>
+          ))}
+        </View>
+
+        {rows.map(line => {
+          const isChildRow = line.depth > 0;
+          const canToggle = allowToggle && !isChildRow && line.hasChildren && !line.isUnassigned;
+          const isCollapsed = canToggle && collapsedIds.has(line.id);
+          const countSummary = line.online > 0 ? `${line.online}/${line.total}` : String(line.total);
+          const subMeta = line.hasChildren && (isChildRow || !allowToggle)
+            ? `${countSummary} · ${t('agentOrg.matrix.subteamsCount', { count: line.directChildCount })}`
+            : countSummary;
+          return (
+            <View
+              key={line.id}
+              testID={`org-matrix-row-${line.id}`}
+              style={[
+                styles.tableRow,
+                isChildRow ? styles.subDataRow : styles.dataRow,
+                { borderBottomColor: colors.border },
+              ]}
+            >
+              <View
+                style={[
+                  styles.lineCell,
+                  isChildRow && styles.lineCellChild,
+                  {
+                    backgroundColor: isChildRow ? colors.subtleFill : surfaceBg,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                {canToggle ? (
+                  <Pressable
+                    testID={`org-matrix-toggle-${line.id}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={t(isCollapsed ? 'agentOrg.matrix.expandTeam' : 'agentOrg.matrix.collapseTeam')}
+                    accessibilityState={{ expanded: !isCollapsed }}
+                    hitSlop={6}
+                    onPress={() => toggleCollapse(line.id)}
+                    style={({ pressed }) => [styles.toggleBtn, pressed && { opacity: 0.65 }]}
+                  >
+                    <Ionicons
+                      name={isCollapsed ? 'chevron-forward' : 'chevron-down'}
+                      size={13}
+                      color={colors.textMuted}
+                    />
+                  </Pressable>
+                ) : isChildRow ? (
+                  <View style={[styles.subConnector, { backgroundColor: alpha(line.hue, 0.55) }]} />
+                ) : (
+                  <View style={[styles.lineAccent, { backgroundColor: line.hue }]} />
+                )}
+                <Pressable
+                  testID={`org-matrix-row-open-${line.id}`}
+                  accessibilityRole="button"
+                  onPress={() => focusLine(line.id)}
+                  style={({ pressed, hovered }: any) => [
+                    styles.lineOpenBtn,
+                    hovered && { opacity: 0.85 },
+                    pressed && { opacity: 0.72 },
+                  ]}
+                >
+                  <View style={styles.lineMeta}>
+                    <Text
+                      style={[
+                        isChildRow ? styles.lineNameChild : styles.lineName,
+                        { color: line.isDirectRow ? colors.textSecondary : colors.text },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {line.name}
+                    </Text>
+                    <Text style={[styles.lineCount, { color: colors.textMuted }]} numberOfLines={1}>
+                      {subMeta}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={13} color={colors.textMuted} />
+                </Pressable>
+              </View>
+              {matrix.visibleRoles.map(role => renderCell(line, line.cells[role.key]))}
+            </View>
+          );
+        })}
+      </View>
+    </ScrollView>
+  );
 
   const detailAttachments = parseTaskAttachments(detailState.task?.meta_json);
   const detailMessage = detailState.task?.content?.trim() || detailTarget?.preview || '';
@@ -463,14 +584,14 @@ export default function OrgMatrixView(p: {
           </Text>
         </Pressable>
         {matrix.allRows.map(line => {
-          const isSelected = active?.id === line.id;
+          const isSelected = activeRootId === line.id;
           return (
             <Pressable
               key={line.id}
               testID={`org-matrix-filter-${line.id}`}
               accessibilityRole="button"
               accessibilityState={{ selected: isSelected }}
-              onPress={() => focusLine(isSelected ? null : line.id)}
+              onPress={() => focusLine(active?.id === line.id ? null : line.id)}
               style={({ pressed }) => [
                 styles.pill,
                 {
@@ -602,64 +723,14 @@ export default function OrgMatrixView(p: {
         </View>
       ) : null}
 
-      {/* 主体：全部大图（紧凑矩阵表）或 单产品线聚焦（按岗位职能分栏展开真实 Agent 卡） */}
-      {totalAll === 0 ? (
+      {/* 主体：全部大图（含默认展开的一级子团队行）或 下钻子团队矩阵 / 叶子团队 Agent 卡片 */}
+      {totalAll === 0 && matrix.displayRows.length === 0 ? (
         <View style={styles.emptyBox}>
           <Text style={[styles.summary, { color: colors.textMuted }]}>{t('agentOrg.matrix.empty')}</Text>
         </View>
       ) : !active ? (
         <ScrollView style={styles.bodyScroll} contentContainerStyle={styles.bodyContent} testID="org-matrix-grid">
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <View style={styles.table}>
-              <View style={[styles.tableRow, styles.headerRow, { borderBottomColor: colors.border }]}>
-                <View style={styles.lineColHeader}>
-                  <Text style={[styles.colHeaderLabel, { color: colors.textMuted }]}>
-                    {t('agentOrg.matrix.productLine')}
-                  </Text>
-                </View>
-                {matrix.visibleRoles.map(role => (
-                  <View key={role.key} style={styles.roleColHeader} testID={`org-matrix-col-${role.key}`}>
-                    <Text style={[styles.colHeaderLabel, { color: colors.text }]} numberOfLines={1}>
-                      {t(role.labelKey as any)}
-                    </Text>
-                    <Text style={[styles.colHeaderMeta, { color: colors.textMuted }]} numberOfLines={1}>
-                      {role.online > 0 ? `${role.online}/${role.count}` : String(role.count)}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-
-              {matrix.allRows.map(line => (
-                <View
-                  key={line.id}
-                  testID={`org-matrix-row-${line.id}`}
-                  style={[styles.tableRow, styles.dataRow, { borderBottomColor: colors.border }]}
-                >
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => focusLine(line.id)}
-                    style={({ pressed, hovered }: any) => [
-                      styles.lineCell,
-                      { backgroundColor: hovered ? colors.subtleFill : surfaceBg, borderColor: colors.border },
-                      pressed && { opacity: 0.78 },
-                    ]}
-                  >
-                    <View style={[styles.lineAccent, { backgroundColor: line.hue }]} />
-                    <View style={styles.lineMeta}>
-                      <Text style={[styles.lineName, { color: colors.text }]} numberOfLines={1}>
-                        {line.name}
-                      </Text>
-                      <Text style={[styles.lineCount, { color: colors.textMuted }]} numberOfLines={1}>
-                        {line.online > 0 ? `${line.online}/${line.total}` : String(line.total)}
-                      </Text>
-                    </View>
-                    <Ionicons name="chevron-forward" size={13} color={colors.textMuted} />
-                  </Pressable>
-                  {matrix.visibleRoles.map(role => renderCell(line, line.cells[role.key]))}
-                </View>
-              ))}
-            </View>
-          </ScrollView>
+          {renderMatrixTable(matrix.displayRows, true)}
         </ScrollView>
       ) : (
         <ScrollView style={styles.bodyScroll} contentContainerStyle={styles.focusContent} testID="org-matrix-focus">
@@ -673,8 +744,36 @@ export default function OrgMatrixView(p: {
               <Ionicons name="chevron-back" size={14} color={colors.accent} />
               <Text style={[styles.backBtnText, { color: colors.accent }]}>{t('agentOrg.matrix.backToAll')}</Text>
             </Pressable>
+            <View style={styles.breadcrumbs} testID="org-matrix-breadcrumbs">
+              {matrix.breadcrumbs.map((crumb, idx) => {
+                const isLast = idx === matrix.breadcrumbs.length - 1;
+                const crumbTestId = crumb.id === null ? 'org-matrix-crumb-root' : `org-matrix-crumb-${crumb.id}`;
+                return (
+                  <View key={crumb.id ?? '__root__'} style={styles.crumbItem}>
+                    {idx > 0 ? <Text style={[styles.crumbSep, { color: colors.textMuted }]}>/</Text> : null}
+                    {isLast ? (
+                      <Text testID={crumbTestId} style={[styles.crumbCurrent, { color: colors.text }]} numberOfLines={1}>
+                        {crumb.name}
+                      </Text>
+                    ) : (
+                      <Pressable
+                        testID={crumbTestId}
+                        accessibilityRole="button"
+                        onPress={() => focusLine(crumb.id)}
+                        style={({ pressed }) => [styles.crumbBtn, pressed && { opacity: 0.65 }]}
+                      >
+                        <Text style={[styles.crumbLink, { color: colors.accent }]} numberOfLines={1}>
+                          {crumb.name}
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+                );
+              })}
+            </View>
             {selectedRole ? (
               <Pressable
+                testID="org-matrix-clear-role"
                 accessibilityRole="button"
                 onPress={() => setSelectedRole(null)}
                 style={({ pressed }) => [styles.backBtn, { backgroundColor: colors.subtleFill }, pressed && { opacity: 0.7 }]}
@@ -687,7 +786,10 @@ export default function OrgMatrixView(p: {
             {p.onOpenDept ? (
               <Pressable
                 accessibilityRole="button"
-                onPress={() => p.onOpenDept?.(active.id === UNASSIGNED_LINE_ID ? null : active.id)}
+                onPress={() => {
+                  const directParent = parseDirectRowParentId(active.id);
+                  p.onOpenDept?.(directParent ?? (active.id === UNASSIGNED_LINE_ID ? null : active.id));
+                }}
                 style={({ pressed }) => [styles.openListBtn, pressed && { opacity: 0.7 }]}
               >
                 <Text style={[styles.backBtnText, { color: colors.textSecondary }]}>{t('agentOrg.matrix.openList')}</Text>
@@ -696,33 +798,43 @@ export default function OrgMatrixView(p: {
             ) : null}
           </View>
 
-          <View style={styles.roleSections}>
-            {focusRoles.map(role => {
-              const cell = active.cells[role.key];
-              return (
-                <View
-                  key={role.key}
-                  testID={`org-matrix-focus-role-${role.key}`}
-                  style={[styles.roleSection, { backgroundColor: surfaceBg, borderColor: colors.border }]}
-                >
-                  <View style={styles.roleSectionHead}>
-                    <View style={[styles.roleDot, { backgroundColor: active.hue }]} />
-                    <Text style={[styles.roleSectionTitle, { color: colors.text }]}>
-                      {t(role.labelKey as any)}
-                    </Text>
-                    <Text style={[styles.roleSectionMeta, { color: colors.textMuted }]}>
-                      {cell.online > 0
-                        ? `${cell.total} · ${t('agentOrg.matrix.cellOnline', { online: cell.online })}`
-                        : String(cell.total)}
-                    </Text>
+          {showDrillMatrix ? (
+            <View testID="org-matrix-drill-grid">
+              {renderMatrixTable(matrix.displayRows, false)}
+            </View>
+          ) : focusRoles.length === 0 ? (
+            <View style={styles.emptyBox} testID="org-matrix-focus-empty">
+              <Text style={[styles.summary, { color: colors.textMuted }]}>{t('agentOrg.noAgents')}</Text>
+            </View>
+          ) : (
+            <View style={styles.roleSections}>
+              {focusRoles.map(role => {
+                const cell = active.cells[role.key];
+                return (
+                  <View
+                    key={role.key}
+                    testID={`org-matrix-focus-role-${role.key}`}
+                    style={[styles.roleSection, { backgroundColor: surfaceBg, borderColor: colors.border }]}
+                  >
+                    <View style={styles.roleSectionHead}>
+                      <View style={[styles.roleDot, { backgroundColor: active.hue }]} />
+                      <Text style={[styles.roleSectionTitle, { color: colors.text }]}>
+                        {t(role.labelKey as any)}
+                      </Text>
+                      <Text style={[styles.roleSectionMeta, { color: colors.textMuted }]}>
+                        {cell.online > 0
+                          ? `${cell.total} · ${t('agentOrg.matrix.cellOnline', { online: cell.online })}`
+                          : String(cell.total)}
+                      </Text>
+                    </View>
+                    <View style={styles.agentGrid}>
+                      {cell.agents.map(item => renderAgentCard(item, active))}
+                    </View>
                   </View>
-                  <View style={styles.agentGrid}>
-                    {cell.agents.map(item => renderAgentCard(item, active))}
-                  </View>
-                </View>
-              );
-            })}
-          </View>
+                );
+              })}
+            </View>
+          )}
         </ScrollView>
       )}
 
@@ -882,14 +994,20 @@ const makeStyles = () => StyleSheet.create({
   tableRow: { flexDirection: 'row', alignItems: 'stretch', gap: 8 },
   headerRow: { paddingBottom: 6, borderBottomWidth: StyleSheet.hairlineWidth, marginBottom: 2 },
   dataRow: { paddingVertical: 3 },
-  lineColHeader: { width: 156, justifyContent: 'center', paddingHorizontal: 8 },
+  subDataRow: { paddingVertical: 2 },
+  lineColHeader: { width: 176, justifyContent: 'center', paddingHorizontal: 8 },
   roleColHeader: { width: 112, paddingHorizontal: 8, gap: 1 },
   colHeaderLabel: { fontSize: typeScale.small, fontWeight: weight.strong },
   colHeaderMeta: { fontSize: 11, fontVariant: ['tabular-nums'] },
-  lineCell: { width: 156, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, paddingHorizontal: 10, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth },
+  lineCell: { width: 176, flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 7, paddingHorizontal: 8, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth },
+  lineCellChild: { paddingLeft: 18 },
+  toggleBtn: { width: 20, height: 24, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  subConnector: { width: 2, height: 18, borderRadius: radius.pill, flexShrink: 0 },
+  lineOpenBtn: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 },
   lineAccent: { width: 3, alignSelf: 'stretch', borderRadius: radius.pill },
   lineMeta: { flex: 1, minWidth: 0, gap: 2 },
   lineName: { fontSize: typeScale.small, fontWeight: weight.strong },
+  lineNameChild: { fontSize: 12, fontWeight: weight.regular },
   lineCount: { fontSize: 11, fontVariant: ['tabular-nums'] },
   cell: { width: 112, minHeight: 54, borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 9, paddingVertical: 7, justifyContent: 'space-between', gap: 6 },
   cellEmpty: { alignItems: 'center', justifyContent: 'center', opacity: 0.45 },
@@ -904,6 +1022,12 @@ const makeStyles = () => StyleSheet.create({
   moreText: { fontSize: 10.5, marginLeft: 4, fontVariant: ['tabular-nums'] },
   focusContent: { gap: spacing.md, paddingBottom: spacing.xl },
   focusHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },
+  breadcrumbs: { flexDirection: 'row', alignItems: 'center', gap: 4, flexWrap: 'wrap' },
+  crumbItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  crumbSep: { fontSize: typeScale.small },
+  crumbBtn: { paddingHorizontal: 4, paddingVertical: 2 },
+  crumbLink: { fontSize: typeScale.small, fontWeight: weight.strong },
+  crumbCurrent: { fontSize: typeScale.small, fontWeight: weight.strong, paddingHorizontal: 2 },
   backBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill },
   backBtnText: { fontSize: typeScale.small, fontWeight: weight.strong },
   openListBtn: { marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 6, paddingVertical: 4 },
