@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions, type PressableStateCallbackType } from 'react-native';
 import { Text, TextInput } from './ui-text';
-import { colors, onThemeChange, spacing, type as typeScale, radius } from './theme';
+import { colors, onThemeChange, spacing, type as typeScale, radius, weight } from './theme';
 import { Ionicons } from './icons';
 import AliasAvatar from './AliasAvatar';
 import DialogFrame from './DialogFrame';
@@ -22,6 +22,7 @@ import { buttonStyle, buttonTextStyle } from './elevation';
 import { useTranslation } from './i18n-react';
 import './i18n-agent-org';
 import OrgShowcase from './OrgShowcase';
+import OrgMatrixView from './OrgMatrixView';
 import LiveOrgMap from './LiveOrgMap';
 import LiveOrgMapNative, { nativeOrgMapActive } from './LiveOrgMapNative';
 import { attentionAgents, needsAttention, PHONE_AVATAR_STACK, phoneDeptFacts, phoneLevel, phoneSearch } from './org-phone-list';
@@ -107,6 +108,8 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
   const bulkPending = useRef(false);
   // 整页:右侧是部门详情还是「成员与权限」(管理员 2026-11-15「做的更好一下」:左边做成一整条侧栏,页签收进侧栏)。
   const [view, setView] = useState<'dept' | 'members' | 'chart'>('dept');
+  // #6120 — 桌面端「架构图」默认落在产品线×职能矩阵视图，可一键切回原有星图（LiveOrgMap）。
+  const [chartMode, setChartMode] = useState<'matrix' | 'star'>('matrix');
   // 部门详情页签:Agent / 成员(人)。换部门时保持在同一个页签。
   const [deptTab, setDeptTab] = useState<'agents' | 'people'>('agents');
   const focusDept = (id: string | null) => { setView('dept'); setFocus(id); };
@@ -323,13 +326,59 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
                   <Text style={styles.phoneBackText}>{t('agentOrg.back')}</Text>
                 </Pressable>
               ) : null}
-              {/* admin 2026-11-19「这个感觉很 normal」「组织架构还没改版上线」：桌面（web）换成活的组织图。
-                  admin 2026-11-20「安卓端跟折叠屏也要跟电脑同步」：安卓用 react-native-svg 版（同一套几何/数据），
-                  iOS 单独评估，暂不切；手机在 chart 视图里看到的就是这个图。 */}
+              {/* #6120 — 桌面（web）架构图默认呈现产品线×职能矩阵，顶部可切回原有星图（LiveOrgMap）；
+                  安卓/折叠屏保持原生 LiveOrgMapNative，手机 iOS 保持 OrgShowcase。 */}
               {nativeOrgMapActive()
                 ? <LiveOrgMapNative cfg={p.cfg} data={data} placed={placed} initialStatus={p.phone ? statusByAlias : undefined} onStatusUpdate={p.phone ? setStatusByAlias : undefined} onOpenAgent={p.onOpenAgent} besideSidebar={!!p.fill} />
                 : (!p.phone && Platform.OS === 'web'
-                  ? <LiveOrgMap cfg={p.cfg} data={data} placed={placed} initialStatus={statusByAlias} onStatusUpdate={setStatusByAlias} onOpenAgent={p.onOpenAgent} />
+                  ? (() => {
+                      const modeToggle = (
+                        <View style={{ flexDirection: 'row', backgroundColor: colors.subtleFill, borderRadius: radius.control, padding: 2, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border }}>
+                          {(['matrix', 'star'] as const).map(mode => {
+                            const active = chartMode === mode;
+                            return (
+                              <Pressable
+                                key={mode}
+                                testID={mode === 'matrix' ? 'org-chart-mode-matrix' : 'org-chart-mode-star'}
+                                accessibilityRole="tab"
+                                accessibilityState={{ selected: active }}
+                                onPress={() => setChartMode(mode)}
+                                style={({ pressed }) => [
+                                  { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.sm },
+                                  active && { backgroundColor: colors.card },
+                                  pressed && { opacity: 0.78 },
+                                ]}
+                              >
+                                <Text style={{ fontSize: typeScale.small, fontWeight: active ? weight.strong : weight.regular, color: active ? colors.text : colors.textMuted }}>
+                                  {t(mode === 'matrix' ? 'agentOrg.matrix.modeMatrix' : 'agentOrg.matrix.modeStar')}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      );
+                      if (chartMode === 'matrix') {
+                        return (
+                          <OrgMatrixView
+                            data={data}
+                            placed={placed}
+                            statusByAlias={statusByAlias}
+                            onOpenAgent={p.onOpenAgent}
+                            onOpenChat={p.onOpenChat}
+                            onOpenDept={focusDept}
+                            modeToggle={modeToggle}
+                          />
+                        );
+                      }
+                      return (
+                        <View style={{ flex: 1, minHeight: 0 }}>
+                          <View style={{ flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: spacing.lg, paddingTop: spacing.sm }}>
+                            {modeToggle}
+                          </View>
+                          <LiveOrgMap cfg={p.cfg} data={data} placed={placed} initialStatus={statusByAlias} onStatusUpdate={setStatusByAlias} onOpenAgent={p.onOpenAgent} />
+                        </View>
+                      );
+                    })()
                   : <OrgShowcase compact={!!p.phone} data={data} placed={placed} statusByAlias={p.phone ? statusByAlias : undefined} title={p.title ?? t('agentOrg.workspaceTitle')} onOpenDept={focusDept} onOpenAgent={p.onOpenAgent} />)}
             </View>
           ) : p.fill && view === 'members' && p.renderMembers ? (

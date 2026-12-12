@@ -163,7 +163,18 @@ const open = async (theme, ctx0) => {
   await page.waitForTimeout(300);
   record('⑦「← 组织」回来,还停在 TM基建', await page.locator('[data-testid="agent-org-dept-d_k5"]').getAttribute('aria-selected') === 'true' && await page.locator('[data-testid="org-agent-detail"]').count() === 0, null);
   await page.locator('[data-testid="agent-org-nav-chart"]').click();
-  // 2026-11-19 桌面架构图换成「活的组织图」(LiveOrgMap,#1563):部门是簇、agent 是点、近 10 分钟派活是线。
+  // #6120 桌面架构图默认先呈现「产品线×职能矩阵」（零额外网络请求首帧秒开），可一键切回「星图」(LiveOrgMap)。
+  await page.locator('[data-testid="org-matrix-view"]').waitFor();
+  await page.locator('[data-testid="org-matrix-grid"]').waitFor();
+  const hasMatrixLines = (await page.locator('[data-testid="org-matrix-row-d_tmai"]').isVisible())
+    && (await page.locator('[data-testid="org-matrix-row-__unassigned__"]').isVisible());
+  await page.locator('[data-testid="org-matrix-filter-d_tmai"]').click();
+  await page.locator('[data-testid="org-matrix-focus"]').waitFor();
+  await page.locator('[data-testid="org-matrix-focus-back"]').click();
+  await page.locator('[data-testid="org-matrix-grid"]').waitFor();
+  record('⑧a 架构图默认矩阵视图:展示产品线×职能大图并支持单产品线聚焦与返回', hasMatrixLines, null);
+  await page.locator('[data-testid="org-chart-mode-star"]').click();
+  // 2026-11-19 桌面架构图「活的组织图」(LiveOrgMap,#1563):部门是簇、agent 是点、近 10 分钟派活是线。
   await page.locator('[data-testid="live-org-map"]').waitFor();
   await page.locator('[data-cluster]').first().waitFor({ timeout: 10000 });
   await page.waitForTimeout(500);
@@ -223,6 +234,8 @@ const open = async (theme, ctx0) => {
   await page.waitForTimeout(300);
   await page.screenshot({ path: `${OUT}/org-dark.png` });
   await page.locator('[data-testid="agent-org-nav-chart"]').click();
+  await page.locator('[data-testid="org-matrix-view"]').waitFor();
+  await page.locator('[data-testid="org-chart-mode-star"]').click();
   await page.locator('[data-testid="live-org-map"]').waitFor();
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${OUT}/org-chart-dark.png` });
