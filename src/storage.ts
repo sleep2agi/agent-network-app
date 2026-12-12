@@ -6,6 +6,7 @@ import { LEGACY_SESSION_ID, accountScopedFile as scopedFile, createSessionStore,
 import { loadDesktopThemeMode, loadDesktopThemeStyle, loadDesktopUiScale, saveDesktopThemeMode, saveDesktopThemeStyle, saveDesktopUiScale } from './desktop-theme-storage';
 export { onDesktopThemeStorageChange, onDesktopThemeStyleStorageChange, onDesktopUiScaleStorageChange } from './desktop-theme-storage';
 import { UI_SCALE_STORAGE_KEY, parseStoredUiScale, serializeUiScale, type UiScalePrefs } from './ui-scale';
+import { hydrateOnlyMe, persistOnlyMe } from './chat-only-me-filter';
 import { acceptProfileCredential, serializeCredentialWrite, profileAuthRevision } from './profile-auth-state';
 import { harmonyKv, isHarmonyShell } from './harmony-bridge';
 
@@ -306,6 +307,22 @@ export const loadThemeStyle = async (): Promise<string | null> => {
   } catch {
     return null;
   }
+};
+
+// #6143 — 聊天消息「只看与我相关」过滤开关：按账号作用域持久化（桌面/Web 走 localStorage，移动端走 SecureStore）。
+const nativeOnlyMeStore = Platform.OS === 'web'
+  ? undefined
+  : {
+      getItem: (key: string) => SecureStore.getItemAsync(key),
+      setItem: (key: string, value: string) => SecureStore.setItemAsync(key, value),
+    };
+
+export const saveChatOnlyMe = async (scope: string, enabled: boolean): Promise<void> => {
+  await persistOnlyMe(scope, enabled, nativeOnlyMeStore);
+};
+
+export const loadChatOnlyMe = async (scope: string): Promise<boolean> => {
+  return hydrateOnlyMe(scope, nativeOnlyMeStore);
 };
 
 // 字体大小 / 界面密度 — per device, next to the theme (localStorage on desktop, SecureStore on mobile).

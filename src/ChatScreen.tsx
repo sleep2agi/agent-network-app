@@ -101,7 +101,7 @@ import { beginSend, endSend, orphanedPendingIds, settleEchoes } from './send-lif
 import { recordSendBubble } from './send-timing';
 import { mayApplySendResult, reconcileOutboxForSend, shouldExposeSendFailure } from './send-reconciliation';
 import { conversationKey, conversationScope, createConversationRequestGate, createConversationStore } from './conversation-store';
-import { resolveSender } from './chat-sender';
+import { IDENTITY_PENDING_LABEL, resolveSender } from './chat-sender';
 import { keyboardAvoidEnabled, useKeyboardVisible } from './keyboard-visibility';
 import { useScreenKeyboardInset } from './screen-keyboard-inset';
 import { nextIdentityRetryDelay } from './identity-retry';
@@ -202,6 +202,10 @@ import { recallConversation, rememberConversation } from './swr-cache';
 import { chatSearchState, isHighlighted, isStaleSearch, matchCountLabel, searchItems, shouldLoadOlderForSearch, stepHit, type SearchHit } from './chat-search';
 import { extractChatSearchIndex, type ChatSearchSourceMessage, type ChatSearchTab } from './chat-search-media';
 import ChatSearchPanel from './ChatSearchPanel';
+import { ChatOnlyMeEmptyState, ChatOnlyMeToggle } from './ChatOnlyMeControl';
+import { filterOnlyMeMessages, onlyMeAccountScope, readOnlyMeSync } from './chat-only-me-filter';
+import { loadChatOnlyMe, saveChatOnlyMe } from './storage';
+import './i18n-chat-only-me';
 import { retryUnreadPersistFromPoll } from './conversation-unread-persist';
 import { conversationOpened } from './conversation-flags';
 import { dispatchUnread, hubHasAgentUnread, markAgentRepliesSeen, markAgentServerUnreadCleared, recordChatLatestActivity, unackedIdsForAgent } from './unread-store';
@@ -590,6 +594,31 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // i18n-allow: legacy sender fallback participates in quote/forward identity, not translatable UI.
   const [currentUsername, setCurrentUsername] = useState('我');
   const [currentUserId, setCurrentUserId] = useState<string | undefined>();
+  // #6143 — 聊天消息「只看与我相关」过滤开关（按账号作用域隔离与持久化，默认关闭）。
+  const onlyMeScope = useMemo(
+    () => onlyMeAccountScope({ profileId: cfg.profileId, serverUrl: cfg.serverUrl, username: cfg.username }),
+    [cfg.profileId, cfg.serverUrl, cfg.username],
+  );
+  const [onlyMe, setOnlyMe] = useState<boolean>(() => readOnlyMeSync(onlyMeScope));
+  useEffect(() => {
+    setOnlyMe(readOnlyMeSync(onlyMeScope));
+    let alive = true;
+    void loadChatOnlyMe(onlyMeScope).then(val => {
+      if (alive) setOnlyMe(val);
+    });
+    return () => { alive = false; };
+  }, [onlyMeScope]);
+  const toggleOnlyMe = useCallback((next: boolean) => {
+    setOnlyMe(next);
+    void saveChatOnlyMe(onlyMeScope, next);
+  }, [onlyMeScope]);
+  const effectiveOnlyMeUsername = currentUsername !== IDENTITY_PENDING_LABEL ? currentUsername : (cfg.username?.trim() || currentUsername);
+  const visibleMessages = useMemo(
+    () => (onlyMe
+      ? filterOnlyMeMessages(messages, { alias, currentUsername: effectiveOnlyMeUsername, currentUserId })
+      : messages),
+    [onlyMe, messages, alias, effectiveOnlyMeUsername, currentUserId],
+  );
   // 旧登录档案缺 cfg.networkId（或从推送通知无 networkId 进入会话）时，用 /api/auth/me 补齐，
   // 避免消息头像身份卡 / 部门选择器直接拿空字符串报错「无法确认发送方身份」。
   const [fallbackNetworkId, setFallbackNetworkId] = useState<string | undefined>();
@@ -1699,7 +1728,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   }, [conversationKeyFor]);
 
   // app#166 —— 搜索:先在已加载历史里找;没命中就向 hub 要更早的页(有上限),结果只认当前会话。
-  const searchable = messages.map(m => ({
+  const searchable = visibleMessages.map(m => ({
     key: msgKey(m),
     text: [m.content, m.result ?? m.reply].filter(Boolean).join('\n'),
     sender: resolveSender(m, currentUsername).alias,
@@ -1731,7 +1760,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchOpen, searchTab, searchQuery, messages, hasOlder, conversationKeyFor]);
+  }, [searchOpen, searchTab, searchQuery, visibleMessages, hasOlder, conversationKeyFor]);
 
   const openSearch = (initialTab: ChatSearchTab = 'messages') => {
     savedOffsetRef.current = lastOffsetRef.current;
@@ -1761,7 +1790,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     if (!searchOpen) return { files: [], media: [], links: [], senders: [] };
     void attachmentMetaVersion;
     void ipcReplyAttachmentsVer;
-    const source: ChatSearchSourceMessage[] = messages.map(m => {
+    const source: ChatSearchSourceMessage[] = visibleMessages.map(m => {
       const sender = resolveSender(m, currentUsername);
       const replyOutgoing = isOutgoingRow(m, alias) && !m._proactive;
       return {
@@ -1781,7 +1810,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     });
     return extractChatSearchIndex({ messages: source, serverUrl: cfg.serverUrl, peerAlias: alias });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchOpen, messages, cfg.serverUrl, alias, currentUsername, attachmentMetaVersion, ipcReplyAttachmentsVer, attachmentMetaScope]);
+  }, [searchOpen, visibleMessages, cfg.serverUrl, alias, currentUsername, attachmentMetaVersion, ipcReplyAttachmentsVer, attachmentMetaScope]);
   const retrySearchOlder = () => {
     setSearchFailed(false);
     searchPagesRef.current = Math.max(0, searchPagesRef.current - 1);
@@ -1794,7 +1823,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // 开头推到屏幕外面。列表是 inverted 的,viewPosition 1 = 视觉上的顶边。搜索 / 引用条仍居中。
   const locateViewPosRef = useRef(0.5);
   const locateKey = (key: string, align: 'center' | 'top' = 'center') => {
-    const index = messages.findIndex(m => msgKey(m) === key);
+    const index = visibleMessages.findIndex(m => msgKey(m) === key);
     if (index < 0) return;
     const viewPosition = locateViewPosRef.current = align === 'top' ? 1 : 0.5;
     listRef.current?.scrollToIndex({ index, animated: true, viewPosition });
@@ -4250,6 +4279,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             </Pressable>
           );
         })()}
+        <ChatOnlyMeToggle
+          enabled={onlyMe}
+          compact={!desktop}
+          onToggle={() => toggleOnlyMe(!onlyMe)}
+        />
         <ChatContextRingButton
           opencodeUsage={chatOpencodeUsage}
           tokenUsage={chatTokenUsage}
@@ -4326,6 +4360,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             </Pressable>
           ) : null}
         </View>
+      ) : onlyMe && messages.length > 0 && visibleMessages.length === 0 ? (
+        <ChatOnlyMeEmptyState hiddenCount={messages.length} onShowAll={() => toggleOnlyMe(false)} />
       ) : (
         <FlatList
           ref={listRef}
@@ -4334,7 +4370,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           inverted
           {...CHAT_LIST_PERF}
           keyboardShouldPersistTaps="handled"
-          data={messages}
+          data={visibleMessages}
           // 高亮(定位 / 搜索)只改 state 不改 data:不传 extraData,列表不重画格子,高亮根本画不出来(#463 量到的)。
           extraData={highlightExtra}
           keyExtractor={(m, i) => m._localId ?? m.task_id ?? String(i)}
@@ -4349,14 +4385,14 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           ListFooterComponent={
             loadingOlder ? (
               <ActivityIndicator color={colors.textMuted} style={{ marginVertical: spacing.md, alignSelf: 'center' }} testID="chat-loading-older" />
-            ) : !hasOlder && messages.length > 0 ? (
+            ) : !hasOlder && visibleMessages.length > 0 ? (
               <Text style={styles.beginning}>{t('chat.historyStart')}</Text>
             ) : null
           }
           renderItem={({ item, index }) => {
             // 更像微信·时间分组:仅在与上一条(更早)间隔 >5min 时显示居中时间头,
             // 不再每条气泡都盖时间。inverted 列表下,更早的邻居在 index+1。
-            const showHeader = shouldShowTimeHeader(item.created_at, messages[index + 1]?.created_at);
+            const showHeader = shouldShowTimeHeader(item.created_at, visibleMessages[index + 1]?.created_at);
             // 会话是按收件人拉的(to_name=alias),发件人是谁得读 from_name ——
             // 网络里任何节点都能派单给这个 alias,一律记成本人会把别人的指令
             // 显示成自己说过的话。
