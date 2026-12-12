@@ -174,6 +174,20 @@ export const agentOrgTranslations = {
   'agentOrg.matrix.role.sec': ['安全 / 密钥', 'Security'],
   'agentOrg.matrix.role.design': ['设计 / 内容', 'Design / Content'],
   'agentOrg.matrix.role.general': ['综合', 'General'],
+  // #6121 — 组织架构矩阵实时协作泡泡、交付物飘动与按需详情抽屉
+  'agentOrg.matrix.pauseMotion': ['暂停动效', 'Pause motion'],
+  'agentOrg.matrix.resumeMotion': ['开启协作动效', 'Resume motion'],
+  'agentOrg.matrix.liveFlowTitle': ['近 15 分钟真实协作', 'Live collaboration (15m)'],
+  'agentOrg.matrix.deliverablesTitle': ['实时交付流', 'Deliverables'],
+  'agentOrg.matrix.detailTitle': ['协作详情', 'Collaboration detail'],
+  'agentOrg.matrix.detailLoading': ['正在加载完整记录…', 'Loading full message…'],
+  'agentOrg.matrix.detailFailed': ['暂未拉取到完整详情，以下为实时摘要', 'Full detail unavailable; showing live summary'],
+  'agentOrg.matrix.detailMessage': ['发起消息', 'Message'],
+  'agentOrg.matrix.detailReply': ['执行回复', 'Reply'],
+  'agentOrg.matrix.detailAttachments': ['附件清单', 'Attachments'],
+  'agentOrg.matrix.detailOpenChat': ['打开会话', 'Open chat'],
+  'agentOrg.matrix.detailOpenNode': ['查看节点', 'Node details'],
+  'agentOrg.matrix.detailNoReply': ['等待执行回复…', 'Waiting for reply…'],
 } as const;
 
 registerTranslations(agentOrgTranslations);

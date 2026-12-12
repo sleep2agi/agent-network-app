@@ -221,11 +221,11 @@ const metaByNodeId = new Map<string, OrgMatrixAgentMeta>([
     && matrixModelCode.includes('DEPT_HUES')
     && matrixModelCode.includes('liveAgentsFromPlaced'));
 
-  ck('OrgMatrixView.tsx 零网络请求、零 live-flow 轮询、零 WebGL/Three.js，支持全局大图与单产品线聚焦',
-    !matrixViewCode.includes('live-flow')
-    && !matrixViewCode.includes('appFetch')
+  ck('OrgMatrixView.tsx 零 WebGL/Three.js，支持全局大图与单产品线聚焦，并经 org-live-flow 接入可见性受控实时流',
+    !matrixViewCode.includes('appFetch')
     && !matrixViewCode.includes('three')
     && !matrixViewCode.includes('WebGL')
+    && matrixViewCode.includes('fetchOrgLiveFlow')
     && matrixViewCode.includes('testID="org-matrix-view"')
     && matrixViewCode.includes('testID="org-matrix-grid"')
     && matrixViewCode.includes('testID="org-matrix-focus"')

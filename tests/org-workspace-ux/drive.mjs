@@ -51,6 +51,59 @@ const fixture = () => {
     if (/\/nodes\/[^/]+\/department$/.test(p) && method === 'PUT') { window.__puts.push({ p, body }); return { ok: true }; }
     if (p === '/api/requirements/people/directory') return { ok: true, people: [{ user_id: 'u_me', username: 'admin', agents: [...mine, ...assigned] }], agents_without_owner: [agent('神明', 2, null), agent('实习开源运营牛', 5, null)], has_more: false, next_offset: null, agent_department_supported: true };
     if (p === '/api/requirements/people') return { ok: true, people: [] };
+    if (p === '/api/org/live-flow') {
+      return {
+        ok: true,
+        window_minutes: 15,
+        cursor: 'cur_flow_1',
+        events: [
+          {
+            task_id: 't_flow_1',
+            from_name: '通信欧',
+            from_node_id: 'n_8',
+            to_name: '基建甲',
+            to_node_id: 'n_100',
+            status: 'replied',
+            created_at: now,
+            completed_at: now,
+            message_preview: '请核查集群健康并回报',
+            reply_preview: '已完成巡检并提交 PR #1960',
+            deliverables: [{ kind: 'pr', label: 'PR #1960' }],
+          },
+        ],
+        edges: [
+          {
+            from_name: '通信欧',
+            to_name: '基建甲',
+            count: 3,
+            replied_count: 2,
+            deliverable_count: 1,
+            latest_task_id: 't_flow_1',
+            latest_at: now,
+            latest_preview: '请核查集群健康并回报',
+            latest_status: 'replied',
+          },
+        ],
+      };
+    }
+    if (p === '/api/tasks' && u.searchParams.get('task_id') === 't_flow_1') {
+      return {
+        ok: true,
+        tasks: [
+          {
+            task_id: 't_flow_1',
+            from_name: '通信欧',
+            to_name: '基建甲',
+            status: 'replied',
+            content: '请核查集群健康并回报完整日志',
+            result: '已完成巡检并提交 PR #1960，所有指标绿色',
+            meta_json: JSON.stringify({ attachments: [{ name: 'health-report.md' }] }),
+            created_at: now,
+            completed_at: now,
+          },
+        ],
+      };
+    }
     return undefined;
   };
 };
@@ -173,6 +226,19 @@ const open = async (theme, ctx0) => {
   await page.locator('[data-testid="org-matrix-focus-back"]').click();
   await page.locator('[data-testid="org-matrix-grid"]').waitFor();
   record('⑧a 架构图默认矩阵视图:展示产品线×职能大图并支持单产品线聚焦与返回', hasMatrixLines, null);
+  // #6121 真实消息泡泡、交付物飘动、暂停动效开关与按需详情抽屉
+  await page.locator('[data-testid="org-matrix-live-flow"]').waitFor({ timeout: 5000 });
+  const hasFlowBubble = await page.locator('[data-testid="org-matrix-bubble-t_flow_1"]').isVisible();
+  const hasDeliverable = await page.locator('[data-testid="org-matrix-deliverable-t_flow_1"]').isVisible();
+  await page.locator('[data-testid="org-matrix-bubble-t_flow_1"]').click();
+  await page.locator('[data-testid="org-matrix-detail-drawer"]').waitFor({ timeout: 5000 });
+  await page.waitForTimeout(200);
+  const drawerText = await page.locator('[data-testid="org-matrix-detail-drawer"]').innerText();
+  await page.locator('[data-testid="org-matrix-detail-close"]').click();
+  await page.locator('[data-testid="org-matrix-motion-toggle"]').click();
+  record('⑧b 实时协作流:渲染真实消息泡泡/交付物胶囊，点击按需拉取单条详情与附件并支持暂停动效',
+    hasFlowBubble && hasDeliverable && drawerText.includes('请核查集群健康并回报完整日志') && drawerText.includes('health-report.md'),
+    drawerText.slice(0, 100));
   await page.locator('[data-testid="org-chart-mode-star"]').click();
   // 2026-11-19 桌面架构图「活的组织图」(LiveOrgMap,#1563):部门是簇、agent 是点、近 10 分钟派活是线。
   await page.locator('[data-testid="live-org-map"]').waitFor();
