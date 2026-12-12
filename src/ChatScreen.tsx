@@ -4279,11 +4279,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             </Pressable>
           );
         })()}
-        <ChatOnlyMeToggle
-          enabled={onlyMe}
-          compact={!desktop}
-          onToggle={() => toggleOnlyMe(!onlyMe)}
-        />
+        {!windowChrome ? (
+          <ChatOnlyMeToggle
+            enabled={onlyMe}
+            compact={!desktop}
+            onToggle={() => toggleOnlyMe(!onlyMe)}
+          />
+        ) : null}
         <ChatContextRingButton
           opencodeUsage={chatOpencodeUsage}
           tokenUsage={chatTokenUsage}
@@ -4307,6 +4309,23 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         ) : null}
       </View>
 
+      {windowChrome ? (
+        <View
+          style={{
+            flexDirection: 'row',
+            justifyContent: 'flex-end',
+            paddingHorizontal: spacing.md,
+            paddingTop: spacing.xs,
+          }}
+          testID="chat-only-me-popout-bar"
+        >
+          <ChatOnlyMeToggle
+            enabled={onlyMe}
+            compact
+            onToggle={() => toggleOnlyMe(!onlyMe)}
+          />
+        </View>
+      ) : null}
       {backgroundTarget ? <NodeSessionControl key={JSON.stringify([cfg.serverUrl, cfg.token, backgroundTarget])} cfg={cfg} target={backgroundTarget} /> : null}
       <PromptPendingCard promptPending={promptPending} compact testID="chat-prompt-pending" />
       {searchOpen ? (

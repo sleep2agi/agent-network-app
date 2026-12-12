@@ -183,8 +183,9 @@ const ctxTang: OnlyMeFilterContext = {
   const ctrlSrc = readFileSync(join(import.meta.dir, 'ChatOnlyMeControl.tsx'), 'utf8');
   const dmSrc = readFileSync(join(import.meta.dir, 'DmChatScreen.tsx'), 'utf8');
 
-  ck('ChatScreen 接入 ChatOnlyMeToggle、ChatOnlyMeEmptyState、visibleMessages、按账号持久化与时间分组/搜索对齐',
-    chatSrc.includes('<ChatOnlyMeToggle')
+  ck('ChatScreen 接入 ChatOnlyMeToggle、ChatOnlyMeEmptyState、visibleMessages、按账号持久化与时间分组/搜索对齐，且分离窗不破坏标题栏拖动/居中',
+    chatSrc.includes('{!windowChrome ? (\n          <ChatOnlyMeToggle')
+    && chatSrc.includes('testID="chat-only-me-popout-bar"')
     && chatSrc.includes('<ChatOnlyMeEmptyState hiddenCount={messages.length} onShowAll={() => toggleOnlyMe(false)} />')
     && chatSrc.includes('data={visibleMessages}')
     && chatSrc.includes('visibleMessages[index + 1]?.created_at')
