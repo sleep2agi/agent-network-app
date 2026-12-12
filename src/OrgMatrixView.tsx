@@ -49,14 +49,14 @@ function ensureFlowKeyframes(): void {
   el.id = FLOW_STYLE_ID;
   el.textContent = `
     @keyframes anet-org-deliverable-glide {
-      0% { transform: translate3d(-8px, 0, 0); opacity: 0.6; }
-      50% { transform: translate3d(8px, -1px, 0); opacity: 1; }
-      100% { transform: translate3d(-8px, 0, 0); opacity: 0.6; }
+      0% { transform: translate3d(-3px, 0, 0); opacity: 0.65; }
+      50% { transform: translate3d(4px, 0, 0); opacity: 1; }
+      100% { transform: translate3d(-3px, 0, 0); opacity: 0.65; }
     }
     @keyframes anet-org-bubble-pulse {
-      0% { transform: translate3d(0, 0, 0); opacity: 0.92; }
-      50% { transform: translate3d(0, -1px, 0); opacity: 1; }
-      100% { transform: translate3d(0, 0, 0); opacity: 0.92; }
+      0% { transform: translate3d(-1px, 0, 0); opacity: 0.72; }
+      50% { transform: translate3d(2px, 0, 0); opacity: 1; }
+      100% { transform: translate3d(-1px, 0, 0); opacity: 0.72; }
     }
   `;
   document.head?.appendChild(el);
@@ -506,8 +506,8 @@ export default function OrgMatrixView(p: {
               <View style={styles.bubbleRow}>
                 {visibleBubbles.map((b, idx) => {
                   const hue = hueByAlias.get(b.fromName) ?? colors.accent;
-                  const animStyle = Platform.OS === 'web' && motionActive
-                    ? ({ animation: `anet-org-bubble-pulse 3.6s ease-in-out ${idx * 0.25}s infinite`, willChange: 'transform, opacity' } as any)
+                  const arcAnimStyle = Platform.OS === 'web' && motionActive
+                    ? { animation: `anet-org-bubble-pulse 2.6s ease-in-out ${idx * 0.25}s infinite`, willChange: 'transform, opacity' }
                     : undefined;
                   return (
                     <Pressable
@@ -517,7 +517,6 @@ export default function OrgMatrixView(p: {
                       onPress={() => openBubbleDetail(b)}
                       style={({ pressed, hovered }: any) => [
                         styles.bubbleCard,
-                        animStyle,
                         {
                           backgroundColor: alpha(hue, dark ? 0.14 : 0.07),
                           borderColor: hovered ? hue : alpha(hue, dark ? 0.36 : 0.24),
@@ -531,7 +530,7 @@ export default function OrgMatrixView(p: {
                           {b.fromName}
                         </Text>
                         {Platform.OS === 'web' ? (
-                          <svg width="20" height="10" viewBox="0 0 20 10" style={{ flexShrink: 0, overflow: 'visible' }}>
+                          <svg width="20" height="10" viewBox="0 0 20 10" style={{ flexShrink: 0, overflow: 'visible', ...arcAnimStyle }}>
                             <path d="M 1 7 Q 10 1 18 6" fill="none" stroke={hue} strokeWidth="1.5" strokeLinecap="round" />
                             <path d="M 15 3.5 L 18.5 6 L 15 8.2" fill="none" stroke={hue} strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
                           </svg>
@@ -568,7 +567,7 @@ export default function OrgMatrixView(p: {
                 {flyingDeliverables.map((d, idx) => {
                   const hue = hueByAlias.get(d.fromAlias) ?? colors.running;
                   const glideStyle = Platform.OS === 'web' && motionActive
-                    ? ({ animation: `anet-org-deliverable-glide 3.2s ease-in-out ${idx * 0.3}s infinite`, willChange: 'transform, opacity' } as any)
+                    ? ({ animation: `anet-org-deliverable-glide 2.8s ease-in-out ${idx * 0.3}s infinite`, willChange: 'transform, opacity' } as any)
                     : undefined;
                   return (
                     <Pressable
@@ -578,7 +577,6 @@ export default function OrgMatrixView(p: {
                       onPress={() => openDeliverableDetail(d)}
                       style={({ pressed, hovered }: any) => [
                         styles.deliverablePill,
-                        glideStyle,
                         {
                           backgroundColor: alpha(hue, dark ? 0.18 : 0.1),
                           borderColor: hovered ? hue : alpha(hue, dark ? 0.42 : 0.28),
@@ -586,7 +584,9 @@ export default function OrgMatrixView(p: {
                         pressed && { opacity: 0.78 },
                       ]}
                     >
-                      <Ionicons name={deliverableIconName(d.kind)} size={12} color={hue} />
+                      <View style={[styles.deliverableIconTrack, glideStyle]}>
+                        <Ionicons name={deliverableIconName(d.kind)} size={12} color={hue} />
+                      </View>
                       <Text style={[styles.deliverableLabel, { color: colors.text }]} numberOfLines={1}>
                         {d.label}
                       </Text>
@@ -872,6 +872,7 @@ const makeStyles = () => StyleSheet.create({
   bubblePreview: { fontSize: 11.5, lineHeight: 15 },
   deliverableRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   deliverablePill: { maxWidth: 280, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, paddingVertical: 4, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth },
+  deliverableIconTrack: { width: 16, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   deliverableLabel: { fontSize: 11.5, fontWeight: weight.strong, flexShrink: 1 },
   deliverableRoute: { fontSize: 10.5, flexShrink: 1 },
   emptyBox: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl },

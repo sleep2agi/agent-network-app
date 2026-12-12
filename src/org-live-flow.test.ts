@@ -291,6 +291,12 @@ const NOW_MS = Date.parse(NOW_ISO);
   ck('LiveOrgMap 通过 fetchScopedStatus 走 /api/status?light=1 轻载荷',
     liveMapCode.includes('fetchScopedStatus(p.cfg)')
     && apiCode.includes('`/api/status?light=1${cfg.networkId'));
+
+  ck('可点击泡泡与交付物容器自身保持空间稳定（仅内部指示元素做 GPU translate3d 动效，不晃动点击热区）',
+    !viewCode.includes('styles.bubbleCard,\n                        animStyle')
+    && !viewCode.includes('styles.deliverablePill,\n                        glideStyle')
+    && viewCode.includes('styles.deliverableIconTrack, glideStyle')
+    && viewCode.includes('...arcAnimStyle'));
 }
 
 console.log(`\norg-live-flow: ${pass}/${total} passed`);

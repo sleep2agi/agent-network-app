@@ -235,6 +235,9 @@ const open = async (theme, ctx0) => {
   await page.waitForTimeout(200);
   const drawerText = await page.locator('[data-testid="org-matrix-detail-drawer"]').innerText();
   await page.locator('[data-testid="org-matrix-detail-close"]').click();
+  await page.locator('[data-testid="org-matrix-deliverable-t_flow_1"]').click();
+  await page.locator('[data-testid="org-matrix-detail-drawer"]').waitFor({ timeout: 5000 });
+  await page.locator('[data-testid="org-matrix-detail-close"]').click();
   await page.locator('[data-testid="org-matrix-motion-toggle"]').click();
   record('⑧b 实时协作流:渲染真实消息泡泡/交付物胶囊，点击按需拉取单条详情与附件并支持暂停动效',
     hasFlowBubble && hasDeliverable && drawerText.includes('请核查集群健康并回报完整日志') && drawerText.includes('health-report.md'),
