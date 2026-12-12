@@ -155,6 +155,25 @@ export const agentOrgTranslations = {
   'agentOrg.departmentHierarchyInvalid': ['不能移到自己或下级部门下面，且部门最多 10 层。', 'A department cannot be moved under itself or its descendants. The maximum depth is 10.'],
   'agentOrg.departmentRefreshFailed': ['Hub 已确认保存，但刷新失败。请重试刷新，不会重复提交。', 'The Hub confirmed the save, but refresh failed. Retry refresh; the change will not be submitted again.'],
   'agentOrg.retryRefresh': ['重试刷新', 'Retry refresh'],
+  // #6120 — 组织架构「产品线 × 岗位职能」矩阵视图
+  'agentOrg.matrix.modeMatrix': ['矩阵', 'Matrix'],
+  'agentOrg.matrix.modeStar': ['星图', 'Star map'],
+  'agentOrg.matrix.title': ['产品线 × 职能矩阵', 'Product × Role Matrix'],
+  'agentOrg.matrix.summary': ['{online} 在跑 · {agents} 个 Agent · {lines} 条产品线', '{online} online · {agents} agents · {lines} lines'],
+  'agentOrg.matrix.allLines': ['全部大图', 'All lines'],
+  'agentOrg.matrix.productLine': ['产品线', 'Product line'],
+  'agentOrg.matrix.backToAll': ['全部大图', 'All lines'],
+  'agentOrg.matrix.openList': ['在列表查看', 'Open list'],
+  'agentOrg.matrix.empty': ['当前暂无 Agent 数据', 'No agents available yet'],
+  'agentOrg.matrix.cellOnline': ['{online} 在线', '{online} live'],
+  'agentOrg.matrix.role.pm': ['统筹 / 产品', 'Product / PM'],
+  'agentOrg.matrix.role.eng': ['研发 / 工程', 'Engineering'],
+  'agentOrg.matrix.role.client': ['客户端 / 前端', 'Client / UI'],
+  'agentOrg.matrix.role.qa': ['测试 / QA', 'QA / Test'],
+  'agentOrg.matrix.role.ops': ['运维 / 基建', 'Ops / Infra'],
+  'agentOrg.matrix.role.sec': ['安全 / 密钥', 'Security'],
+  'agentOrg.matrix.role.design': ['设计 / 内容', 'Design / Content'],
+  'agentOrg.matrix.role.general': ['综合', 'General'],
 } as const;
 
 registerTranslations(agentOrgTranslations);
