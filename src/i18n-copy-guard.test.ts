@@ -1,7 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
-import { t as translate } from './i18n';
+import { setLanguagePreference, t as translate } from './i18n';
 import './i18n-chat';
 import './i18n-composer-agent';
 import './i18n-daemon';
@@ -133,5 +133,38 @@ for (const file of migrated) {
   visit(tree);
 }
 ck(`all literal translation keys exist${missing.length ? '\n' + missing.join('\n') : ''}`, missing.length === 0);
+
+// Guard against accidental i18next-style double-brace placeholders (`{{count}}`)
+// in this repo's single-brace (`{count}`) interpolation engine.
+function doubleBracePlaceholders(file: string, raw: string): string[] {
+  const source = raw.replace(/\r\n?/g, '\n');
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const hits: string[] = [];
+  const visit = (node: ts.Node) => {
+    if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && /\{\{\s*[A-Za-z0-9_]+\s*\}\}/.test(node.text)) {
+      const line = tree.getLineAndCharacterOfPosition(node.getStart(tree)).line;
+      hits.push(`${file}:${line + 1} ${node.text.trim().slice(0, 60)}`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
+  return hits;
+}
+ck('reject double-brace interpolation typo', doubleBracePlaceholders('x.ts', "const t = { k: ['{{count}} 组', '{{count}} teams'] };").length === 2);
+ck('accept single-brace interpolation', doubleBracePlaceholders('x.ts', "const t = { k: ['{count} 组', '{count} teams'] };").length === 0);
+const i18nFiles = readdirSync(new URL('.', import.meta.url))
+  .filter(name => /^i18n(?:-[a-z0-9-]+)?\.ts$/.test(name))
+  .sort();
+const doubleBraceHits = i18nFiles.flatMap(name =>
+  doubleBracePlaceholders(`src/${name}`, readFileSync(new URL(`./${name}`, import.meta.url), 'utf8')),
+);
+ck(`all i18n translation tables use single-brace interpolation (${i18nFiles.length} files)${doubleBraceHits.length ? '\n' + doubleBraceHits.join('\n') : ''}`, doubleBraceHits.length === 0);
+setLanguagePreference('zh');
+const subteamsZh = translate('agentOrg.matrix.subteamsCount', { count: 2 });
+setLanguagePreference('en');
+const subteamsEn = translate('agentOrg.matrix.subteamsCount', { count: 2 });
+setLanguagePreference('zh');
+ck('agentOrg.matrix.subteamsCount interpolates cleanly without stray braces', subteamsZh === '2 组' && subteamsEn === '2 teams');
+
 console.log(`${p}/${t} passed`);
 process.exit(p === t ? 0 : 1);
