@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { serveExport, initScript } from '../test-layout-sweep/harness.mjs';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const out = process.env.SHOT_DIR || '/tmp/opencode/composer-agent-shots';
+const out = process.env.OUT || process.env.SHOT_DIR || '/tmp/opencode/composer-agent-shots';
 mkdirSync(out, { recursive: true });
 const web = await serveExport(process.env.WEB_DIR);
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
@@ -49,6 +49,8 @@ async function mount(viewport, mode = 'present') {
   await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'chat', alias: 'A' }));
   await page.getByTestId('composer-model-entry').click();
   await page.getByTestId('model-palette-row-fixture/model').waitFor();
+  // #6159: Agent section is tucked under secondary「更多设置」; expand it here to verify agent switching.
+  await page.getByTestId('model-palette-more-toggle').click();
   return { page, errors };
 }
 const check = page => page.locator('[data-testid^="composer-agent-check-"]');

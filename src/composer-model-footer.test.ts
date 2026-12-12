@@ -4,7 +4,16 @@
 // shows the control's name while the accessibility label still says unknown.
 import { strict as assert } from 'node:assert';
 import fs from 'node:fs';
-import { composerModelRowInset, composerShowsVariantControl, composerVariantLabel, composerVariantPillLabel } from './composer-model-label';
+import {
+  composerModelRowInset,
+  composerModelShortLabel,
+  composerShowsVariantControl,
+  composerVariantLabel,
+  composerVariantPillA11y,
+  composerVariantPillHasChevron,
+  composerVariantPillLabel,
+  composerVariantPillText,
+} from './composer-model-label';
 import { setLanguagePreference } from './i18n';
 
 let n = 0;
@@ -15,13 +24,40 @@ const ck = (name: string, cond: boolean, extra = '') => {
 };
 
 setLanguagePreference('zh');
-ck('unknown variant pill names the control', composerVariantPillLabel(undefined) === '思考档位');
-ck('unknown variant pill never shows a level', !['默认', '未知', 'high'].includes(composerVariantPillLabel(undefined)));
+ck('unknown variant pill uses fixed prefix + 未获取', composerVariantPillLabel(undefined) === '思考 · 未获取');
+ck('unknown variant pill never shows a level', !['默认', '未知', 'high', '思考 · 默认'].includes(composerVariantPillLabel(undefined)));
 ck('a11y value for unknown stays explicit', composerVariantLabel(undefined) === '未知');
-ck('explicit default pill', composerVariantPillLabel(null) === '默认');
-ck('selected pill', composerVariantPillLabel('high') === 'high');
+ck('explicit default pill uses fixed prefix + 默认', composerVariantPillLabel(null) === '思考 · 默认');
+ck('selected high pill uses fixed prefix + 高', composerVariantPillLabel('high') === '思考 · 高');
+ck('all six levels + unknown enum map accurately',
+  composerVariantPillText({ kind: 'loading' }) === '思考 · 读取中'
+  && composerVariantPillText({ kind: 'value', value: 'none' }) === '思考 · 无'
+  && composerVariantPillText({ kind: 'value', value: 'low' }) === '思考 · 低'
+  && composerVariantPillText({ kind: 'value', value: 'medium' }) === '思考 · 中'
+  && composerVariantPillText({ kind: 'value', value: 'high' }) === '思考 · 高'
+  && composerVariantPillText({ kind: 'value', value: 'xhigh' }) === '思考 · 超高'
+  && composerVariantPillText({ kind: 'value', value: 'max' }) === '思考 · 极高'
+  && composerVariantPillText({ kind: 'value', value: 'turbo_x' }) === '思考 · turbo_x'
+  && composerVariantPillText({ kind: 'unfetched' }) === '思考 · 未获取'
+  && composerVariantPillText({ kind: 'unavailable' }) === '思考 · 不可用');
+ck('unavailable hides chevron while other states show chevron',
+  !composerVariantPillHasChevron({ kind: 'unavailable' })
+  && composerVariantPillHasChevron({ kind: 'unfetched' })
+  && composerVariantPillHasChevron({ kind: 'value', value: null }));
+ck('short model label strips only recognized first provider segment',
+  composerModelShortLabel('openai/gpt-6.3-astra') === 'gpt-6.3-astra'
+  && composerModelShortLabel('openrouter/anthropic/claude-sonnet-4.5:free') === 'anthropic/claude-sonnet-4.5:free'
+  && composerModelShortLabel('custom-org/v2/my-model') === 'custom-org/v2/my-model'
+  && composerModelShortLabel('custom-org/v2/my-model', new Set(['custom-org'])) === 'v2/my-model');
+ck('a11y text carries readOnly / pending / stale / unfetched / unavailable semantics',
+  composerVariantPillA11y({ kind: 'value', value: 'high', pending: true }).includes('等待节点确认')
+  && composerVariantPillA11y({ kind: 'value', value: null, readOnly: true }).includes('只读')
+  && composerVariantPillA11y({ kind: 'value', value: 'high', stale: true }).includes('上次读取')
+  && composerVariantPillA11y({ kind: 'unfetched' }).includes('未获取')
+  && composerVariantPillA11y({ kind: 'unavailable' }).includes('不可用'));
 setLanguagePreference('en');
-ck('english unknown pill', composerVariantPillLabel(undefined) === 'Thinking');
+ck('english unknown pill', composerVariantPillLabel(undefined) === 'Thinking · Not loaded');
+ck('english default pill', composerVariantPillLabel(null) === 'Thinking · Default');
 setLanguagePreference('zh');
 
 ck('inset with left column lines up with the text box', JSON.stringify(composerModelRowInset(true, 40, 12, 8)) === JSON.stringify({ left: 60, right: 60 }));
@@ -35,13 +71,20 @@ ck('found the mobile model row', rowAt > 0 && row.includes('composer-variant-ent
 ck('model row sits above the input row', rowAt > 0 && rowAt < chat.indexOf('<View style={[styles.inputRow,'));
 ck('input row carries the bottom safe-area inset', inputRow.includes('paddingBottom: spacing.sm + (plusMenuOpen ? 0 : composerInset)'));
 ck('model row no longer carries the inset', !row.includes('composerInset'));
-ck('footer aligns cleanly with composer horizontal edges (no stepped inset mismatch)', !row.includes('paddingLeft: modelRowInset.left') && chat.includes('composerModelRow: { flexDirection: \'row\', alignItems: \'center\', gap: spacing.xs, paddingHorizontal: spacing.md'));
+ck('footer aligns cleanly with 12px horizontal padding and 8px gap (#6159)',
+  !row.includes('paddingLeft: modelRowInset.left')
+  && chat.includes("composerModelRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, marginTop: spacing.xs, marginBottom: spacing.sm }"));
 ck('long model names truncate to one line', /numberOfLines=\{1\} ellipsizeMode="middle" testID="composer-model"/.test(row));
-ck('mobile pill shows the placeholder label', row.includes('{composerVariantPillLabel(footerVariant)}'));
-ck('a11y label keeps the explicit unknown', row.includes("t('chat.modelPicker.variantA11y', { value: composerVariantLabel(footerVariant) })"));
-ck('behavior unchanged: model pill toggles, variant pill opens', row.includes('onPress={() => setModelSheetOpen(v => !v)}') && row.includes('onPress={() => setModelSheetOpen(true)}'));
-const styles = chat.slice(chat.indexOf('  composerModelPill: {'), chat.indexOf('  headerIdentity: {'));
-ck('model pill shrinks, variant pill does not', /composerModelPill: \{[^}]*flexShrink: 1, minWidth: 0/.test(styles) && /composerVariantPill: \{[^}]*flexShrink: 0/.test(styles));
+ck('mobile variant pill renders fixed-prefix variant state', row.includes('{composerVariantPillText(variantPillState)}'));
+ck('a11y label uses composerVariantPillA11y', row.includes('composerVariantPillA11y(variantPillState)'));
+ck('model pill toggles model palette and variant pill opens standalone variant picker',
+  row.includes('onPress={toggleModelPalette}') && row.includes('onPress={openVariantPicker}'));
+const styles = chat.slice(chat.indexOf('  composerModelTouch: {'), chat.indexOf('  headerIdentity: {'));
+ck('model pill shrinks, variant pill does not, outer touch targets >=44x44',
+  /composerModelTouch: \{[^}]*minHeight: 44, minWidth: 44[^}]*flexShrink: 1/.test(styles)
+  && /composerVariantTouch: \{[^}]*minHeight: 44, minWidth: 44[^}]*flexShrink: 0/.test(styles)
+  && /composerModelPill: \{[^}]*flexShrink: 1, minWidth: 0/.test(styles)
+  && /composerVariantPill: \{[^}]*flexShrink: 0/.test(styles));
 
 // 思考档位按钮只在支持独立 modelVariant 的 runtime（OpenCode V2）下展示；
 // antigravity-sdk/acp（模型 ID 自带 -low/-medium/-high/-xhigh）、grok-build-acp、claude-code 等隐藏，避免冲突。

@@ -16,7 +16,7 @@ import { mkdirSync } from 'node:fs';
 import { serveExport, initScript } from '../test-layout-sweep/harness.mjs';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const OUT = process.env.SHOT_DIR || '/tmp/opencode/model-picker-shots';
+const OUT = process.env.OUT || process.env.SHOT_DIR || '/tmp/opencode/model-picker-shots';
 mkdirSync(OUT, { recursive: true });
 const web = await serveExport(process.env.WEB_DIR);
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
@@ -106,10 +106,11 @@ async function mount(viewport, alias = 'A') {
 }
 
 const footerModel = page => page.locator('[data-testid="composer-model"]').innerText();
+const footerModelA11y = page => page.locator('[data-testid="composer-model-entry"]').getAttribute('aria-label');
 const footerVariant = page => page.locator('[data-testid="composer-variant"]').innerText();
-// Unknown = the pill names the control (思考档位) and its accessibility label says 未知; never a level.
-const footerVariantUnknown = async page => (await footerVariant(page)).trim() === '思考档位'
-  && ((await page.locator('[data-testid="composer-variant-entry"]').getAttribute('aria-label')) || '').includes('未知');
+// Unknown = the pill says 思考 · 未获取 and its accessibility label says 未获取; never a level.
+const footerVariantUnknown = async page => (await footerVariant(page)).trim() === '思考 · 未获取'
+  && ((await page.locator('[data-testid="composer-variant-entry"]').getAttribute('aria-label')) || '').includes('未获取');
 const open = page => page.getByTestId('composer-model-entry').click();
 const waitModel = (page, text) => page.waitForFunction(t => (document.querySelector('[data-testid="composer-model"]')?.textContent || '').includes(t), text);
 const checksCount = page => page.locator('[data-testid^="model-palette-check-"]').count();
@@ -117,9 +118,11 @@ const checksCount = page => page.locator('[data-testid^="model-palette-check-"]'
 try {
   const { page, errors } = await mount({ width: 1280, height: 900 });
 
-  // 1) Reported model is visible; missing variant is unknown, never "default".
-  await waitModel(page, 'tianma/MiniMax-M3.1-Flash');
-  ck('footer variant stays unknown before any config readback', (await footerVariantUnknown(page)) && !(await footerVariant(page)).includes('默认'));
+  // 1) Reported model short label is visible and full ID is in a11y; missing variant is 未获取, never "默认".
+  await waitModel(page, 'MiniMax-M3.1-Flash');
+  await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').includes('未获取'));
+  ck('footer model a11y preserves full provider/model ID', ((await footerModelA11y(page)) || '').includes('tianma/MiniMax-M3.1-Flash'));
+  ck('footer variant stays unfetched when config omits modelVariant', (await footerVariantUnknown(page)) && !(await footerVariant(page)).includes('默认'));
 
   // 2) Open the floating palette above the composer.
   await open(page);
@@ -164,7 +167,7 @@ try {
   await page.getByTestId('model-palette-search').fill('');
   await page.getByTestId('model-palette-row-deepseek/deepseek-v4-flash').click();
   await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached' });
-  await waitModel(page, 'deepseek/deepseek-v4-flash');
+  await waitModel(page, 'deepseek-v4-flash');
   const writes1 = await page.evaluate(() => window.__mpWrites.length);
   ck('confirmed switch wrote once', writes1 === 1);
   ck('write used the catalog key as model', await page.evaluate(() => window.__mpWrites[0].patch.model === 'deepseek/deepseek-v4-flash'));
@@ -180,37 +183,39 @@ try {
   await page.evaluate(() => { window.__mpMode = 'wrong-id'; });
   await page.getByTestId('model-palette-row-tianma/MiniMax-M3').click();
   await page.getByText('失败:已接受，但生效模型未确认', { exact: true }).waitFor();
-  ck('wrong update id keeps the old footer model', (await footerModel(page)).includes('deepseek/deepseek-v4-flash'));
+  ck('wrong update id keeps the old footer model', (await footerModel(page)).includes('deepseek-v4-flash'));
   ck('wrong update id renders the real reason', (await page.getByTestId('model-palette-error-detail').innerText()).length > 0);
   await page.evaluate(() => { window.__mpMode = 'nonterminal'; });
   await page.getByTestId('model-palette-row-deepseek/deepseek-flash').click();
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="model-palette-error-detail"]').length > 0);
-  ck('nonterminal ACK keeps the old footer model', (await footerModel(page)).includes('deepseek/deepseek-v4-flash'));
+  ck('nonterminal ACK keeps the old footer model', (await footerModel(page)).includes('deepseek-v4-flash'));
 
   // 9) Same-turn double click is single-flight.
   await page.evaluate(() => { window.__mpMode = 'applied'; window.__mpDelay = 700; });
   const before = await page.evaluate(() => window.__mpWrites.length);
   const row = page.getByTestId('model-palette-row-tianma/MiniMax-M3');
   await Promise.all([row.click().catch(() => {}), row.click().catch(() => {})]);
-  await waitModel(page, 'tianma/MiniMax-M3');
+  await waitModel(page, 'MiniMax-M3');
   ck('double click produced one write', (await page.evaluate(() => window.__mpWrites.length)) === before + 1);
   await page.evaluate(() => { window.__mpDelay = 0; });
 
   // 10) Footer/panel consistency after the confirmed switch.
   await open(page);
   await page.waitForFunction(() => (document.querySelector('[data-testid="model-palette-check-tianma/MiniMax-M3"]') ? 1 : 0) === 1);
-  ck('footer and checked row agree', (await footerModel(page)).includes('tianma/MiniMax-M3') && (await checksCount(page)) === 1);
+  ck('footer and checked row agree', (await footerModel(page)).includes('MiniMax-M3') && (await checksCount(page)) === 1);
   await page.screenshot({ path: `${OUT}/desktop-palette-phone-like.png` });
   if (errors.length) console.log('PAGE ERRORS', JSON.stringify(errors));
   ck('desktop run has no page errors', errors.length === 0);
   await page.close();
 
-  // 11) Phone viewport: same floating shape above the composer, same data.
+  // 11) Phone viewport: same floating shape above the composer, same data, NO autoFocus on open.
   const phone = await mount({ width: 390, height: 844 });
-  await waitModel(phone.page, 'tianma/MiniMax-M3.1-Flash');
+  await waitModel(phone.page, 'MiniMax-M3.1-Flash');
   await open(phone.page);
   await phone.page.getByTestId('composer-model-sheet').waitFor();
   await phone.page.waitForFunction(() => !!document.querySelector('[data-testid="model-palette-group-tianma"]'));
+  const phoneActiveTag = await phone.page.evaluate(() => document.activeElement?.tagName || '');
+  ck('phone palette does not auto-focus search input on open', phoneActiveTag !== 'INPUT' && phoneActiveTag !== 'TEXTAREA');
   const pBox = await phone.page.getByTestId('composer-model-sheet').boundingBox();
   const pFooter = await phone.page.getByTestId('composer-model-entry').boundingBox();
   ck('phone palette sits above the composer footer', !!pBox && !!pFooter && pBox.y + pBox.height <= pFooter.y + 1);

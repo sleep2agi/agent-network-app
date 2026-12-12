@@ -1,156 +1,561 @@
-// Mounted production ChatScreen + NodeModelSection, using the existing synthetic
-// layout-sweep IPC fixture. No real Hub, daemon, account, or native acceptance.
+// #6159 Mounted production ChatScreen + ComposerVariantPicker + ComposerModelPalette.
+// Synthetic layout-sweep IPC fixture only: no real Hub, daemon, account, or native runtime.
+// Covers all 5 DoD criteria from #88021 on both 390x844 (mobile) and 1280x900 (desktop),
+// writing all required PNGs directly to process.env.OUT so CI drives-shard-* packs them.
 import assert from 'node:assert/strict';
-import { serveExport, initScript } from '../test-layout-sweep/harness.mjs';
+import { mkdirSync } from 'node:fs';
+import { serveExport, initScript, ANDROID_UA } from '../test-layout-sweep/harness.mjs';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const OUT = process.env.OUT || process.env.SHOT_DIR || '';
+if (OUT) mkdirSync(OUT, { recursive: true });
+
 const web = await serveExport(process.env.WEB_DIR);
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
+
 let checks = 0;
-const ck = (name, ok) => { assert.ok(ok, name); checks++; console.log(`PASS ${name}`); };
-try {
-  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1280, height: 900 } });
+const ck = (name, ok, extra = '') => {
+  assert.ok(ok, `${name}${extra ? ` (${extra})` : ''}`);
+  checks += 1;
+  console.log(`PASS ${name}${extra ? ` (${extra})` : ''}`);
+};
+const shot = async (page, filename) => {
+  if (!OUT) return;
+  await page.screenshot({ path: `${OUT}/${filename}` });
+  console.log(`SHOT ${filename}`);
+};
+
+function fixtureScript() {
+  // Build an 81-model catalog matching real OpenCode V2 scale (DoD #3).
+  const catalog81 = [
+    { providerId: 'openai', id: 'gpt-6.3-astra', variants: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] },
+    { providerId: 'openai', id: 'gpt-6.3-mini', variants: ['none', 'low', 'medium', 'high'] },
+    { providerId: 'anthropic', id: 'claude-sonnet-4.5', variants: ['low', 'medium', 'high'] },
+    { providerId: 'deepseek', id: 'deepseek-v4-flash', variants: ['none', 'high'] },
+  ];
+  for (let i = 1; i <= 77; i += 1) {
+    const providerId = i % 3 === 0 ? 'openai' : i % 3 === 1 ? 'anthropic' : 'deepseek';
+    catalog81.push({ providerId, id: `model-${String(i).padStart(2, '0')}`, variants: ['low', 'medium', 'high'] });
+  }
+  const catalogKeys = catalog81.map(m => `${m.providerId}/${m.id}`);
+  const catalogVariants = ['openai/gpt-6.3-astra=none,low,medium,high,xhigh,max'];
+
+  const makeNode = (alias, id, extra = {}) => ({
+    alias,
+    node_id: id,
+    network_id: 'net-sweep',
+    runtime: 'opencode-sdk',
+    opencode_generation: 'v2',
+    lifecycle_daemon_node_id: 'n_fixture_daemon',
+    status: 'idle',
+    version: '2.5.0-preview.321',
+    config_revision: 1,
+    config_update_capable: true,
+    opencode_variant_config_capable: true,
+    opencode_catalog: catalogKeys,
+    opencode_catalog_variants: catalogVariants,
+    model: 'openai/gpt-6.3-astra',
+    model_effective: 'openai/gpt-6.3-astra',
+    modelVariant: null,
+    ...extra,
+  });
+
+  window.__vNodes = {
+    Dash: makeNode('通信Dash欧', 'n_dash'),
+    B: makeNode('通信B', 'n_B', { modelVariant: 'low' }),
+    Missing: makeNode('通信缺档', 'n_missing', (() => {
+      const o = { modelVariant: undefined };
+      delete o.modelVariant;
+      return o;
+    })()),
+    Unavail: makeNode('通信旧版', 'n_unavail', {
+      opencode_generation: 'v1',
+      opencode_variant_config_capable: false,
+      opencode_catalog_variants: [],
+      modelVariant: undefined,
+    }),
+  };
+  delete window.__vNodes.Missing.modelVariant;
+  delete window.__vNodes.Unavail.modelVariant;
+
+  window.__vMode = 'applied'; // applied | failure | ack-only | wrong-id | nonterminal
+  window.__vConfirmDelayMs = 0;
+  window.__vConfirmReadyAt = 0;
+  window.__vPendingApply = null;
+  window.__vWrites = [];
+  window.__vConfigReads = 0;
+  window.__vCatalogReads = 0;
+
+  const mcp = value => ({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify(value) }] } });
+
+  window.__routeOverride = (url, body) => {
+    if (url.pathname === '/api/status') {
+      return {
+        ok: true,
+        sessions: Object.values(window.__vNodes).map(n => ({
+          alias: n.alias,
+          node_id: n.node_id,
+          network_id: n.network_id,
+          runtime: n.runtime,
+          opencode_generation: n.opencode_generation,
+          status: 'idle',
+          model: n.model_effective,
+          version: n.version,
+        })),
+      };
+    }
+    if (url.pathname === '/api/nodes') {
+      return { ok: true, nodes: Object.values(window.__vNodes) };
+    }
+    const cfgMatch = /^\/api\/nodes\/(n_[^/]+)\/config$/.exec(url.pathname);
+    if (cfgMatch) {
+      window.__vConfigReads += 1;
+      const n = Object.values(window.__vNodes).find(x => x.node_id === cfgMatch[1]);
+      if (!n) return null;
+      // Apply delayed confirmation once delay window has elapsed.
+      if (window.__vPendingApply && window.__vPendingApply.node_id === n.node_id && Date.now() >= window.__vConfirmReadyAt) {
+        const p = window.__vPendingApply;
+        window.__vPendingApply = null;
+        if (p.mode === 'applied') {
+          n.modelVariant = p.variant;
+          n.last_update = { update_id: p.update_id, status: 'applied', terminal: true, requested_model: n.model_effective };
+        }
+      }
+      return { ...n };
+    }
+    if (url.pathname !== '/mcp') return undefined;
+    const { name, arguments: args } = JSON.parse(body).params;
+    if (name === 'read_opencode_catalog') {
+      window.__vCatalogReads += 1;
+      return mcp({ ok: true, request_id: 'fixture_catalog_81' });
+    }
+    if (name === 'get_opencode_catalog') {
+      return mcp({
+        ok: true,
+        status: 'ready',
+        snapshot: {
+          providers: [
+            { id: 'openai', activation: 'enabled' },
+            { id: 'anthropic', activation: 'enabled' },
+            { id: 'deepseek', activation: 'enabled' },
+          ],
+          models: catalog81,
+        },
+      });
+    }
+    if (name === 'update_node_config') {
+      window.__vWrites.push(args);
+      const n = Object.values(window.__vNodes).find(x => x.node_id === args.node_id);
+      const update_id = `u_${window.__vWrites.length}`;
+      if (window.__vMode === 'failure') {
+        return mcp({ ok: false, error: 'synthetic_refusal' });
+      }
+      n.config_revision += 1;
+      if (args.patch.model) {
+        n.model = args.patch.model;
+        n.model_effective = args.patch.model;
+        n.last_update = { update_id, status: 'applied', terminal: true, requested_model: args.patch.model };
+        return mcp({ ok: true, update_id, apply_mode: 'hot' });
+      }
+      const nextVar = args.patch.modelVariant;
+      if (window.__vMode === 'wrong-id') {
+        n.last_update = { update_id: 'unrelated_id', status: 'applied', terminal: true, requested_model: n.model_effective };
+        return mcp({ ok: true, update_id, apply_mode: 'hot' });
+      }
+      if (window.__vMode === 'nonterminal') {
+        n.last_update = { update_id, status: 'pending', terminal: false, requested_model: n.model_effective };
+        return mcp({ ok: true, update_id, apply_mode: 'hot' });
+      }
+      if (window.__vMode === 'ack-only') {
+        // ACK applied, but node has not echoed back modelVariant yet (stays null until late receipt).
+        n.last_update = { update_id, status: 'applied', terminal: true, requested_model: n.model_effective };
+        return mcp({ ok: true, update_id, apply_mode: 'hot' });
+      }
+      if (window.__vConfirmDelayMs > 0) {
+        n.last_update = { update_id, status: 'pending', terminal: false, requested_model: n.model_effective };
+        window.__vConfirmReadyAt = Date.now() + window.__vConfirmDelayMs;
+        window.__vPendingApply = { node_id: n.node_id, update_id, variant: nextVar, mode: 'applied' };
+        return mcp({ ok: true, update_id, apply_mode: 'hot' });
+      }
+      n.modelVariant = nextVar;
+      n.last_update = { update_id, status: 'applied', terminal: true, requested_model: n.model_effective };
+      return mcp({ ok: true, update_id, apply_mode: 'hot' });
+    }
+    return undefined;
+  };
+
+  // Optional hold hook for late out-of-order config response check (DoD #1).
+  const ipc = window.__TAURI_INTERNALS__.invoke;
+  const urls = new Map();
+  window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+    const out = await ipc(cmd, args);
+    if (cmd === 'plugin:http|fetch') urls.set(out, args.clientConfig.url);
+    if (cmd === 'plugin:http|fetch_send' && window.__holdConfig && /\/nodes\/n_dash\/config(?:\?|$)/.test(urls.get(args.rid) || '')) {
+      window.__holdConfig = false;
+      await new Promise(resolve => { window.__releaseConfig = resolve; });
+    }
+    return out;
+  };
+}
+
+async function openChat({ mobile, alias = '通信Dash欧', reducedMotion = 'no-preference' }) {
+  const viewport = mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 };
+  const ctx = await browser.newContext({
+    viewport,
+    deviceScaleFactor: 1,
+    locale: 'zh-CN',
+    colorScheme: 'light',
+    reducedMotion,
+    ...(mobile ? { userAgent: ANDROID_UA } : {}),
+  });
+  const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   await page.addInitScript(initScript, { theme: 'light' });
-  await page.addInitScript(() => {
-    const node = (alias) => ({ alias, node_id: `n_${alias}`, network_id: 'net-sweep', runtime: 'opencode-cli',
-      opencode_generation: 'v2', lifecycle_daemon_node_id: 'n_fixture_daemon', status: 'idle',
-      version: '2.5.0-preview.174', config_revision: 1, config_update_capable: true,
-      opencode_variant_config_capable: true, model: 'stub/selected-not-effective', model_effective: 'stub/effective', modelVariant: null });
-    window.__variantNodes = { A: node('A'), B: node('B') };
-    window.__variantMode = 'applied';
-    window.__variantWrites = [];
-    const mcp = value => ({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify(value) }] } });
-    window.__routeOverride = (url, body) => {
-      if (url.pathname === '/api/status') return { ok: true, sessions: Object.values(window.__variantNodes).map(n => ({ ...n, model: 'stub/status-old' })) };
-      if (url.pathname === '/api/nodes') return { ok: true, nodes: Object.values(window.__variantNodes) };
-      const match = /^\/api\/nodes\/n_([AB])\/config$/.exec(url.pathname);
-      if (match) return window.__variantNodes[match[1]];
-      if (url.pathname !== '/mcp') return undefined;
-      const { name, arguments: args } = JSON.parse(body).params;
-      if (name === 'read_opencode_catalog') return mcp({ ok: true, request_id: 'fixture_catalog' });
-      if (name === 'get_opencode_catalog') return mcp({ ok: true, status: 'ready', snapshot: { models: [
-        { providerId: 'stub', id: 'effective', variants: ['high', 'low'] },
-      ] } });
-      if (name === 'update_node_config') {
-        window.__variantWrites.push(args);
-        const n = Object.values(window.__variantNodes).find(n => n.node_id === args.node_id);
-        const update_id = `u_${window.__variantWrites.length}`;
-        if (window.__variantMode === 'failure') return mcp({ ok: false, error: 'synthetic refusal' });
-        n.modelVariant = args.patch.modelVariant;
-        // #4823 —— 换档位是最小补丁（不带 model）⇒ 真实 daemon 会作用在**当前模型**上，
-        // 回执里的 requested_model 也应是当前模型。stub 照这个行为回，别回 undefined。
-        n.last_update = { update_id, status: 'applied', terminal: true, requested_model: args.patch.model ?? n.model_effective };
-        if (window.__variantMode === 'wrong-id') n.last_update.update_id = 'unrelated';
-        if (window.__variantMode === 'nonterminal') n.last_update.terminal = false;
-        return mcp({ ok: true, update_id, apply_mode: 'hot' });
-      }
-      return undefined;
-    };
-    // Hold a fully captured config response, then release after changing chat.
-    const ipc = window.__TAURI_INTERNALS__.invoke;
-    const urls = new Map();
-    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
-      const out = await ipc(cmd, args);
-      if (cmd === 'plugin:http|fetch') urls.set(out, args.clientConfig.url);
-      if (cmd === 'plugin:http|fetch_send' && window.__holdConfig && /\/config(?:\?|$)/.test(urls.get(args.rid) || '')) {
-        window.__holdConfig = false;
-        await new Promise(resolve => { window.__releaseConfig = resolve; });
-      }
-      return out;
-    };
-  });
+  await page.addInitScript(fixtureScript);
   await page.goto(`${web.url}?safeAreaSim=0,0,0,0`);
-  await page.waitForFunction(() => !!window.__anetLayoutSweep);
-  const chat = alias => page.evaluate(alias => window.__anetLayoutSweep.setScreen({ name: 'chat', alias }), alias);
-  const footer = page.getByTestId('composer-model-entry');
-  // Footer now has two controls (model + variant), so read both: the old single
-  // composer-model entry only carries the model name.
-  const text = () => page.evaluate(() => ['composer-model', 'composer-variant']
-    .map(id => document.querySelector(`[data-testid="${id}"]`)?.textContent || '')
-    .join(' '));
-  const waitFooter = value => page.waitForFunction(v => ['composer-model', 'composer-variant']
-    .map(id => document.querySelector(`[data-testid="${id}"]`)?.textContent || '')
-    .join(' ').includes(v), value);
-  const open = () => footer.click();
-  await chat('A');
-  await footer.waitFor();
-  ck('initial footer does not guess default', !(await text()).includes('默认'));
-  await open();
-  await page.getByTestId('node-variant-chip-high').waitFor();
-  await waitFooter('默认');
-  ck('initial config uses effective model, never selected/status mixture', (await text()).includes('stub/effective') && !(await text()).includes('selected') && !(await text()).includes('status-old'));
-  await page.getByTestId('node-variant-chip-high').evaluate(el => { el.click(); el.click(); });
-  await waitFooter('high');
-  ck('same-model change reaches footer after ack readback', (await text()).includes('high'));
-  ck('same-turn double press is singleflight', await page.evaluate(() => window.__variantWrites.length === 1));
-  // #4823 —— 换档位是**最小补丁**：不带 model key。
-  //   daemon 侧 writeStock 判 `patch.model !== undefined`（key 存在与否，不看值变没变），
-  //   固定带当前 model 会让单改档位在旧 agent-node 上被判成「组合写」而拒绝。
-  ck('variant write carries no model key (minimal patch)', await page.evaluate(() => {
-    const p = window.__variantWrites[0].patch;
-    return !('model' in p) && p.modelVariant === 'high';
-  }));
-  await page.getByTestId('node-variant-clear').click();
-  await waitFooter('默认');
-  ck('explicit clear reaches footer after matching ack', (await text()).includes('默认'));
-  await open();
-  await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached' });
-  await page.evaluate(() => {
-    window.__realNow = Date.now;
-    Date.now = () => window.__realNow() + 36_000;
-  });
-  // Re-render from the draft, not by reopening the panel: a legitimate new
-  // config response would otherwise refresh its TTL during this assertion.
-  await page.locator('[data-testid="desktop-composer-card"] textarea').fill('synthetic expiry probe');
-  await page.waitForFunction(() => {
-    const text = ['composer-model', 'composer-variant']
-      .map(id => document.querySelector(`[data-testid="${id}"]`)?.textContent || '').join(' ');
-    return !text.includes('默认') && !text.includes('high');
-  });
-  ck('expired snapshot is unknown even with suspended expiry timers', !(await text()).includes('默认') && !(await text()).includes('high'));
-  await page.evaluate(() => { Date.now = window.__realNow; });
-  await page.locator('[data-testid="desktop-composer-card"] textarea').fill('');
-  await open();
-  await page.getByTestId('node-variant-chip-high').waitFor();
-  await waitFooter('默认');
-  await page.evaluate(() => { window.__variantMode = 'failure'; });
-  await page.getByTestId('node-variant-chip-high').click();
-  await page.getByText('失败:synthetic refusal', { exact: true }).waitFor();
-  ck('failed write does not claim requested high', !(await text()).includes('high'));
-  await page.evaluate(() => { window.__variantMode = 'wrong-id'; });
-  await page.getByTestId('node-variant-chip-high').click();
-  await page.getByText('失败:已接受，但当前档位未确认', { exact: true }).waitFor();
-  ck('wrong update_id readback does not publish high', !(await text()).includes('high'));
-  await page.evaluate(() => { window.__variantMode = 'nonterminal'; });
-  await page.getByTestId('node-variant-chip-low').click();
-  await page.waitForFunction(() => window.__variantWrites.length === 5);
-  await page.getByText('失败:已接受，但当前档位未确认', { exact: true }).waitFor();
-  ck('nonterminal readback does not publish low', !(await text()).includes('low'));
-  // Close/reopen to fetch a held old-A response, then switch to B before release.
-  await open();
-  await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached' });
-  await page.evaluate(() => { window.__holdConfig = true; });
-  await open();
-  await page.waitForFunction(() => !!window.__releaseConfig);
-  await chat('B');
-  await page.waitForFunction(() => document.querySelector('[data-testid="desktop-composer-card"] textarea')?.getAttribute('placeholder')?.includes('B'));
-  await page.evaluate(() => window.__releaseConfig());
-  await waitFooter('默认');
-  ck('late A config cannot populate B footer', !(await text()).includes('low') && !(await text()).includes('high'));
-  if (await page.getByTestId('composer-model-sheet').isVisible()) await open();
-  await page.evaluate(() => { delete window.__variantNodes.B.modelVariant; });
-  await open();
-  await page.waitForFunction(() => {
-    const text = ['composer-model', 'composer-variant']
-      .map(id => document.querySelector(`[data-testid="${id}"]`)?.textContent || '').join(' ');
-    return text.includes('stub/effective') && text.includes('思考档位')
-      && (document.querySelector('[data-testid="composer-variant-entry"]')?.getAttribute('aria-label') || '').includes('未知');
-  });
-  ck('missing variant on older config is unknown, not explicit default', !(await text()).includes('默认'));
-  ck('no page errors', errors.length === 0);
-  console.log(`${checks}/${checks} mounted composer variant checks passed`);
+  await page.waitForFunction(() => !!window.__anetLayoutSweep, null, { timeout: 20000 });
+  await page.evaluate(a => window.__anetLayoutSweep.setScreen({ name: 'chat', alias: a }), alias);
+  await page.getByTestId('composer-model-entry').waitFor({ timeout: 15000 });
+  return { ctx, page, errors, viewport };
+}
+
+const modelText = page => page.locator('[data-testid="composer-model"]').innerText();
+const variantText = page => page.locator('[data-testid="composer-variant"]').innerText();
+const activeFocusInfo = page => page.evaluate(() => {
+  const el = document.activeElement;
+  return { tag: el?.tagName || 'NONE', testid: el?.getAttribute?.('data-testid') || null };
+});
+
+try {
+  // =========================================================================
+  // 1) MOBILE 390x844 — DoD #1, #2, #3, #4 (1.5s delay, refusal, focus log, 81 models)
+  // =========================================================================
+  {
+    const { ctx, page, errors } = await openChat({ mobile: true });
+    // DoD #1: Without opening any panel, first paint reads real config & shows short model + 思考 · 默认.
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 默认', null, { timeout: 10000 });
+    ck('390 first-paint shows short model gpt-6.3-astra without openai/ prefix', (await modelText()).trim() === 'gpt-6.3-astra', await modelText());
+    ck('390 first-paint model a11y preserves full openai/gpt-6.3-astra ID',
+      ((await page.getByTestId('composer-model-entry').getAttribute('aria-label')) || '').includes('openai/gpt-6.3-astra'));
+    ck('390 first-paint immediately shows 思考 · 默认 without opening panel', (await variantText()).trim() === '思考 · 默认', await variantText());
+    ck('390 first-paint does NOT preload 81-model daemon catalog', await page.evaluate(() => window.__vCatalogReads === 0));
+
+    // DoD #2: Layout, touch targets >=44x44, no overlap with voice/input row, zero horizontal overflow.
+    const geom390 = await page.evaluate(() => {
+      const m = document.querySelector('[data-testid="composer-model-entry"]')?.getBoundingClientRect();
+      const v = document.querySelector('[data-testid="composer-variant-entry"]')?.getBoundingClientRect();
+      const input = document.querySelector('[data-testid="composer-model-row"]')?.nextElementSibling?.getBoundingClientRect();
+      return {
+        m: m ? { x: m.x, y: m.y, w: m.width, h: m.height, right: m.right, bottom: m.bottom } : null,
+        v: v ? { x: v.x, y: v.y, w: v.width, h: v.height, right: v.right, bottom: v.bottom } : null,
+        inputTop: input ? input.top : null,
+        docW: document.documentElement.scrollWidth,
+        vw: window.innerWidth,
+      };
+    });
+    ck('390 no horizontal overflow', geom390.docW <= geom390.vw, JSON.stringify(geom390));
+    ck('390 model & variant outer buttons >= 44x44 and non-overlapping',
+      !!geom390.m && !!geom390.v
+      && geom390.m.w >= 44 && geom390.m.h >= 44
+      && geom390.v.w >= 44 && geom390.v.h >= 44
+      && geom390.v.x >= geom390.m.right + 7,
+      JSON.stringify(geom390));
+    ck('390 pills sit >= 8px above input/voice row (zero overlap)',
+      !!geom390.v && geom390.inputTop !== null && geom390.inputTop - geom390.v.bottom >= 7.5,
+      JSON.stringify(geom390));
+    await shot(page, 'mobile-390-initial.png');
+
+    // Type a draft before opening pickers (DoD #3: closing preserves draft).
+    const mobileInput = page.locator('textarea').last();
+    await mobileInput.fill('保留草稿内容 6159');
+
+    // DoD #2 & #3: Open standalone Variant Picker on mobile -> Bottom Action Sheet, 0 model rows, 0 inputs, NO keyboard focus.
+    await page.getByTestId('composer-variant-entry').click();
+    await page.getByTestId('composer-variant-picker').waitFor({ timeout: 5000 });
+    const variantFocus390 = await activeFocusInfo(page);
+    console.log('FOCUS_LOG 390_variant_open:', JSON.stringify(variantFocus390));
+    ck('390 variant picker opens with 0 model rows & 0 text inputs',
+      (await page.locator('[data-testid^="model-palette-row-"]').count()) === 0
+      && (await page.locator('[data-testid="composer-variant-picker"] input, [data-testid="composer-variant-picker"] textarea').count()) === 0);
+    ck('390 variant picker does NOT focus any input/textarea on open',
+      variantFocus390.tag !== 'INPUT' && variantFocus390.tag !== 'TEXTAREA', JSON.stringify(variantFocus390));
+    const sheetGeom = await page.evaluate(() => {
+      const close = document.querySelector('[data-testid="variant-picker-close"]')?.getBoundingClientRect();
+      const optDef = document.querySelector('[data-testid="variant-picker-option-default"]')?.getBoundingClientRect();
+      const optHigh = document.querySelector('[data-testid="variant-picker-option-high"]')?.getBoundingClientRect();
+      return {
+        close: close ? { w: close.width, h: close.height } : null,
+        optDef: optDef ? { w: optDef.width, h: optDef.height, selected: document.querySelector('[data-testid="variant-picker-option-default"]')?.getAttribute('aria-selected') } : null,
+        optHigh: optHigh ? { w: optHigh.width, h: optHigh.height } : null,
+      };
+    });
+    ck('390 sheet close >= 44x44, options >= 48px high, selected option has aria-selected=true',
+      !!sheetGeom.close && sheetGeom.close.w >= 44 && sheetGeom.close.h >= 44
+      && !!sheetGeom.optDef && sheetGeom.optDef.h >= 48 && sheetGeom.optDef.selected === 'true'
+      && !!sheetGeom.optHigh && sheetGeom.optHigh.h >= 48,
+      JSON.stringify(sheetGeom));
+    await shot(page, 'mobile-390-variant-open.png');
+
+    // Re-selecting current value (default) -> 0 writes, closes picker.
+    await page.getByTestId('variant-picker-option-default').click();
+    await page.getByTestId('composer-variant-picker').waitFor({ state: 'detached', timeout: 2000 });
+    ck('390 re-selecting current default triggers 0 writes', await page.evaluate(() => window.__vWrites.length === 0));
+
+    // DoD #4: Inject 1.5s delay -> pick high -> within 100ms see 思考 · 高 + 等待节点确认, within 250ms closed!
+    await page.evaluate(() => { window.__vConfirmDelayMs = 1500; });
+    await page.getByTestId('composer-variant-entry').click();
+    await page.getByTestId('variant-picker-option-high').waitFor();
+    const t0 = Date.now();
+    await page.getByTestId('variant-picker-option-high').click();
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 高'
+      && (document.querySelector('[data-testid="composer-variant-status"]')?.textContent || '').includes('等待节点确认'), null, { timeout: 2000 });
+    const seenPendingMs = Date.now() - t0;
+    await page.getByTestId('composer-variant-picker').waitFor({ state: 'detached', timeout: 1000 });
+    const closedMs = Date.now() - t0;
+    ck('390 optimistic update visible quickly & sheet closes <= 250ms', seenPendingMs <= 250 && closedMs <= 250, `seen=${seenPendingMs}ms closed=${closedMs}ms`);
+    ck('390 pending status has aria-live=polite', (await page.getByTestId('composer-variant-status').getAttribute('aria-live')) === 'polite');
+    await shot(page, 'mobile-390-variant-pending.png');
+
+    // Reopen while pending -> still 1 write total (singleflight / mutex).
+    await page.getByTestId('composer-variant-entry').click();
+    await page.getByTestId('variant-picker-pending').waitFor({ timeout: 2000 });
+    await page.getByTestId('variant-picker-close').click();
+    await page.getByTestId('composer-variant-picker').waitFor({ state: 'detached' });
+    ck('390 reopen during pending triggers 0 extra writes (1 write total)', await page.evaluate(() => window.__vWrites.length === 1));
+    ck('390 variant patch is minimal (modelVariant only, no model key)', await page.evaluate(() => {
+      const p = window.__vWrites[0].patch;
+      return !('model' in p) && p.modelVariant === 'high';
+    }));
+
+    // Wait for 1.5s confirmation to settle.
+    await page.waitForFunction(() => !document.querySelector('[data-testid="composer-variant-status"]')
+      && (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 高', null, { timeout: 8000 });
+    ck('390 1.5s delayed write confirms and clears waiting note', (await variantText()).trim() === '思考 · 高');
+    await shot(page, 'mobile-390-variant-confirmed.png');
+
+    // DoD #1: Close picker and advance clock +36s and +60s -> real variant STILL shown (NOT cleared!).
+    await page.evaluate(() => {
+      window.__realNow = Date.now;
+      Date.now = () => window.__realNow() + 36_000;
+    });
+    await mobileInput.fill('保留草稿内容 36s');
+    await page.waitForTimeout(120);
+    ck('390 after 36s confirmed variant 思考 · 高 persists (never cleared)', (await variantText()).trim() === '思考 · 高');
+    await page.evaluate(() => { Date.now = () => window.__realNow() + 60_000; });
+    await mobileInput.fill('保留草稿内容 60s');
+    await page.waitForTimeout(120);
+    ck('390 after 60s confirmed variant 思考 · 高 still persists', (await variantText()).trim() === '思考 · 高');
+    await page.evaluate(() => { Date.now = window.__realNow; });
+
+    // Background / unfocused -> 0 extra config polls.
+    const readsBeforeBg = await page.evaluate(() => window.__vConfigReads);
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('blur'));
+    });
+    await page.waitForTimeout(500);
+    const readsAfterBg = await page.evaluate(() => window.__vConfigReads);
+    ck('390 background/unfocused triggers 0 new config polls', readsAfterBg === readsBeforeBg, `before=${readsBeforeBg} after=${readsAfterBg}`);
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    // DoD #4: Explicit refusal -> reverts to confirmed value + light notice 未切换，仍为高.
+    await page.evaluate(() => { window.__vConfirmDelayMs = 0; window.__vMode = 'failure'; });
+    await page.getByTestId('composer-variant-entry').click();
+    await page.getByTestId('variant-picker-option-low').click();
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant-status"]')?.textContent || '').includes('未切换，仍为高'), null, { timeout: 5000 });
+    ck('390 explicit refusal restores previous confirmed variant 思考 · 高 with notice',
+      (await variantText()).trim() === '思考 · 高'
+      && (await page.getByTestId('composer-variant-status').innerText()).includes('未切换，仍为高'));
+    await shot(page, 'mobile-390-variant-rejected.png');
+
+    // DoD #3: Open slimmed Model Palette on 390 -> NO autoFocus (focus log), 81 models searchable, model-only patch, draft preserved!
+    await page.evaluate(() => { window.__vMode = 'applied'; });
+    await page.getByTestId('composer-model-entry').click();
+    await page.getByTestId('composer-model-sheet').waitFor({ timeout: 5000 });
+    await page.getByTestId('model-palette-row-openai/gpt-6.3-astra').waitFor({ timeout: 5000 });
+    const modelFocus390 = await activeFocusInfo(page);
+    console.log('FOCUS_LOG 390_model_open:', JSON.stringify(modelFocus390));
+    ck('390 model palette does NOT auto-focus search input on first open',
+      modelFocus390.tag !== 'INPUT' && modelFocus390.tag !== 'TEXTAREA', JSON.stringify(modelFocus390));
+    ck('390 model palette removes inline variant chips & renders all 81 models',
+      (await page.locator('[data-testid="node-variant-row"]').count()) === 0
+      && (await page.locator('[data-testid^="model-palette-row-"]').count()) === 81);
+    await shot(page, 'mobile-390-model-palette.png');
+
+    // Search among 81 models and switch to deepseek/deepseek-v4-flash (model-only patch, omits modelVariant).
+    await page.getByTestId('model-palette-search').click();
+    await page.getByTestId('model-palette-search').fill('deepseek-v4-flash');
+    await page.getByTestId('model-palette-row-deepseek/deepseek-v4-flash').click();
+    await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 5000 });
+    ck('390 switching model sends model-only patch (omits modelVariant)', await page.evaluate(() => {
+      const last = window.__vWrites[window.__vWrites.length - 1].patch;
+      return last.model === 'deepseek/deepseek-v4-flash' && !('modelVariant' in last);
+    }));
+    ck('390 chat draft preserved after closing pickers', (await mobileInput.inputValue()) === '保留草稿内容 60s');
+    ck('390 run has no page errors', errors.length === 0, errors.join(' | '));
+    await ctx.close();
+  }
+
+  // =========================================================================
+  // 2) DESKTOP 1280x900 — DoD #1, #2, #3, #4 (6s delay, timeout + late receipt), #5 (kbd + reduced motion)
+  // =========================================================================
+  {
+    const { ctx, page, errors } = await openChat({ mobile: false, reducedMotion: 'reduce' });
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 默认', null, { timeout: 10000 });
+    ck('1280 first-paint shows gpt-6.3-astra & 思考 · 默认 without opening panel',
+      (await modelText()).trim() === 'gpt-6.3-astra' && (await variantText()).trim() === '思考 · 默认');
+    const geom1280 = await page.evaluate(() => {
+      const m = document.querySelector('[data-testid="composer-model-entry"]')?.getBoundingClientRect();
+      const v = document.querySelector('[data-testid="composer-variant-entry"]')?.getBoundingClientRect();
+      return {
+        m: m ? { w: m.width, h: m.height, right: m.right } : null,
+        v: v ? { x: v.x, w: v.width, h: v.height } : null,
+        docW: document.documentElement.scrollWidth,
+        vw: window.innerWidth,
+      };
+    });
+    ck('1280 outer buttons >= 44x44 and no overflow',
+      !!geom1280.m && !!geom1280.v && geom1280.m.h >= 44 && geom1280.v.h >= 44
+      && geom1280.v.x >= geom1280.m.right + 7 && geom1280.docW <= geom1280.vw,
+      JSON.stringify(geom1280));
+    await shot(page, 'desktop-1280-initial.png');
+
+    // DoD #2 & #5: Open desktop Popover anchored 8px above trigger, width 256, >=12px from edges, keyboard ArrowDown/Esc restores focus!
+    await page.getByTestId('composer-variant-entry').focus();
+    await page.getByTestId('composer-variant-entry').click();
+    await page.getByTestId('composer-variant-picker').waitFor({ timeout: 5000 });
+    const popGeom = await page.evaluate(() => {
+      const pop = document.querySelector('[data-testid="composer-variant-picker"]')?.getBoundingClientRect();
+      const trig = document.querySelector('[data-testid="composer-variant-entry"]')?.getBoundingClientRect();
+      const close = document.querySelector('[data-testid="variant-picker-close"]')?.getBoundingClientRect();
+      const reduced = document.querySelector('[data-testid="composer-variant-picker"]')?.getAttribute('data-reduced-motion');
+      return {
+        pop: pop ? { x: pop.x, y: pop.y, w: pop.width, h: pop.height, bottom: pop.bottom, right: pop.right } : null,
+        trig: trig ? { x: trig.x, y: trig.y } : null,
+        close: close ? { w: close.width, h: close.height } : null,
+        reduced,
+      };
+    });
+    ck('1280 popover width=256, sits 8px above trigger, >=12px from edges, reduced-motion=1',
+      !!popGeom.pop && !!popGeom.trig && Math.abs(popGeom.pop.w - 256) <= 2
+      && popGeom.pop.x >= 12 && popGeom.pop.right <= 1280 - 12 && popGeom.pop.y >= 12
+      && popGeom.trig.y - popGeom.pop.bottom >= 6 && popGeom.trig.y - popGeom.pop.bottom <= 12
+      && !!popGeom.close && popGeom.close.w >= 44 && popGeom.close.h >= 44
+      && popGeom.reduced === '1',
+      JSON.stringify(popGeom));
+    await shot(page, 'desktop-1280-variant-open.png');
+
+    // Keyboard ArrowDown moves focus to next option (none), Esc closes and restores focus to trigger!
+    await page.keyboard.press('ArrowDown');
+    const afterDown = await activeFocusInfo(page);
+    console.log('FOCUS_LOG 1280_arrow_down:', JSON.stringify(afterDown));
+    ck('1280 ArrowDown moves focus to next variant option', afterDown.testid === 'variant-picker-option-none', JSON.stringify(afterDown));
+    await page.keyboard.press('Escape');
+    await page.getByTestId('composer-variant-picker').waitFor({ state: 'detached', timeout: 1000 });
+    const afterEsc = await activeFocusInfo(page);
+    console.log('FOCUS_LOG 1280_after_esc:', JSON.stringify(afterEsc));
+    ck('1280 Escape closes picker immediately and restores focus to trigger', afterEsc.testid === 'composer-variant-entry', JSON.stringify(afterEsc));
+
+    // DoD #4 (6s delay) + DoD #5 (Enter to select): select 'high' with 6s confirmation delay!
+    await page.evaluate(() => { window.__vConfirmDelayMs = 6000; window.__vMode = 'applied'; });
+    await page.getByTestId('composer-variant-entry').click();
+    await page.getByTestId('variant-picker-option-high').waitFor();
+    await page.keyboard.press('ArrowDown'); // none
+    await page.keyboard.press('ArrowDown'); // low
+    await page.keyboard.press('ArrowDown'); // medium
+    await page.keyboard.press('ArrowDown'); // high
+    const tDesktop = Date.now();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 高'
+      && (document.querySelector('[data-testid="composer-variant-status"]')?.textContent || '').includes('等待节点确认'), null, { timeout: 2000 });
+    await page.getByTestId('composer-variant-picker').waitFor({ state: 'detached', timeout: 1000 });
+    ck('1280 Enter selects focused option, closes <= 250ms & shows pending state', Date.now() - tDesktop <= 250);
+    await shot(page, 'desktop-1280-variant-pending.png');
+
+    // Wait for 6s delayed confirmation to arrive & clear waiting state.
+    await page.waitForFunction(() => !document.querySelector('[data-testid="composer-variant-status"]')
+      && (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 高', null, { timeout: 12000 });
+    ck('1280 6s delayed write confirms to 思考 · 高', (await variantText()).trim() === '思考 · 高');
+    await shot(page, 'desktop-1280-variant-confirmed.png');
+
+    // Verify all remaining standard levels (none/low/medium/xhigh/max + default null) quickly.
+    await page.evaluate(() => { window.__vConfirmDelayMs = 0; });
+    for (const [opt, label, expectedPatch] of [
+      ['none', '思考 · 无', 'none'],
+      ['low', '思考 · 低', 'low'],
+      ['medium', '思考 · 中', 'medium'],
+      ['xhigh', '思考 · 超高', 'xhigh'],
+      ['max', '思考 · 极高', 'max'],
+      ['default', '思考 · 默认', null],
+    ]) {
+      await page.getByTestId('composer-variant-entry').click();
+      await page.getByTestId(`variant-picker-option-${opt}`).click();
+      await page.waitForFunction(want => (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === want
+        && !document.querySelector('[data-testid="composer-variant-status"]'), label, { timeout: 6000 });
+      const sent = await page.evaluate(() => window.__vWrites[window.__vWrites.length - 1].patch.modelVariant);
+      ck(`1280 level ${opt} → ${label} (patch=${JSON.stringify(expectedPatch)})`, sent === expectedPatch);
+    }
+
+    // DoD #4: Explicit refusal from 默认 → 未切换，仍为默认.
+    await page.evaluate(() => { window.__vMode = 'failure'; });
+    await page.getByTestId('composer-variant-entry').click();
+    await page.getByTestId('variant-picker-option-high').click();
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant-status"]')?.textContent || '').includes('未切换，仍为默认'), null, { timeout: 5000 });
+    ck('1280 explicit refusal restores 思考 · 默认 with exact copy 未切换，仍为默认', (await variantText()).trim() === '思考 · 默认');
+    await shot(page, 'desktop-1280-variant-rejected.png');
+
+    // DoD #4: ACK-only timeout → 尚未确认 · 刷新状态 (read-only refresh confirms late receipt with 0 extra writes!).
+    await page.evaluate(() => { window.__vMode = 'ack-only'; });
+    const writesBeforeAckOnly = await page.evaluate(() => window.__vWrites.length);
+    await page.getByTestId('composer-variant-entry').click();
+    await page.getByTestId('variant-picker-option-high').click();
+    await page.getByTestId('composer-variant-refresh').waitFor({ timeout: 20000 });
+    ck('1280 ACK-only timeout shows 尚未确认 · 刷新状态 without falsely claiming confirmed',
+      (await page.getByTestId('composer-variant-refresh').innerText()).includes('尚未确认 · 刷新状态')
+      && (await variantText()).trim() === '思考 · 默认');
+    // Simulate late receipt arriving on node, then click 刷新状态 -> 0 new writes, confirms 思考 · 高!
+    await page.evaluate(() => { window.__vNodes.Dash.modelVariant = 'high'; });
+    await page.getByTestId('composer-variant-refresh').click();
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 高'
+      && !document.querySelector('[data-testid="composer-variant-refresh"]'), null, { timeout: 5000 });
+    ck('1280 late receipt confirmed via read-only refresh with 0 extra writes',
+      (await page.evaluate(() => window.__vWrites.length)) === writesBeforeAckOnly + 1);
+
+    // DoD #1: Out-of-order late response across node switch cannot leak into node B; missing & unavailable states.
+    await page.evaluate(() => { window.__holdConfig = true; });
+    await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'chat', alias: '通信B' }));
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 低', null, { timeout: 10000 });
+    await page.evaluate(() => { if (window.__releaseConfig) window.__releaseConfig(); });
+    await page.waitForTimeout(150);
+    ck('1280 late node-A config cannot overwrite node-B 思考 · 低', (await variantText()).trim() === '思考 · 低');
+
+    await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'chat', alias: '通信缺档' }));
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 未获取', null, { timeout: 10000 });
+    ck('1280 missing modelVariant renders 思考 · 未获取 (never infers default)', (await variantText()).trim() === '思考 · 未获取');
+
+    await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'chat', alias: '通信旧版' }));
+    await page.waitForTimeout(300);
+    ck('1280 v1 unsupported node hides or marks variant unavailable without write entry',
+      (await page.getByTestId('composer-variant-entry').count()) === 0
+      || (await variantText()).trim() === '思考 · 不可用');
+
+    // Switch back to 通信Dash欧 and capture desktop 81-model palette screenshot.
+    await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'chat', alias: '通信Dash欧' }));
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 高', null, { timeout: 10000 });
+    await page.getByTestId('composer-model-entry').click();
+    await page.getByTestId('model-palette-row-openai/gpt-6.3-astra').waitFor({ timeout: 5000 });
+    await shot(page, 'desktop-1280-model-palette.png');
+
+    ck('1280 run has no page errors', errors.length === 0, errors.join(' | '));
+    await ctx.close();
+  }
+
+  console.log(`${checks}/${checks} mounted #6159 composer variant checks passed`);
 } finally {
   await browser.close();
   web.close();
