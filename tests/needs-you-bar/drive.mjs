@@ -593,7 +593,7 @@ async function inspectFilterBar(page) {
       clearedInfo.allSelected === 'true'
       && clearedInfo.failedTabCount === 0
       && clearedInfo.ariaLive === 'polite'
-      && clearedInfo.liveRegionText.includes('失败任务已处理完成'),
+      && clearedInfo.liveRegionText.includes('失败任务已全部处理，已切换回全部'),
       JSON.stringify(clearedInfo));
 
     // 总数归零 → 整块消失零占位
