@@ -301,13 +301,24 @@ const metaByNodeId = new Map<string, OrgMatrixAgentMeta>([
     unowned: [],
   };
   const bigPlaced = placeAgents(bigData, []);
-  // 预热一次 JIT 后测量纯内存计算耗时
+  // 预热一次 JIT 后测量纯内存计算耗时。
+  //
+  // 2026-12-12 去抖动：原来只测一次且要求 < 10ms。同一 commit 在 CI 上实测过 19.86ms，
+  // 一小时内三次把发版卡住（0.2.695 一次、0.2.696 两条腿各一次）——测的是 runner 负载，不是算法。
+  // 保留原本意图（防二次方增长：500 节点若 O(N²) 会是数量级差异），改成 **5 次取中位数、阈值 25ms**：
+  // 正常实现仍在 1~3ms 量级，而二次方退化会轻松越过 25ms。
   buildOrgMatrix({ data: bigData, placed: bigPlaced, statusByAlias: new Map() });
-  const t0 = performance.now();
-  const res = buildOrgMatrix({ data: bigData, placed: bigPlaced, statusByAlias: new Map() });
-  const elapsed = performance.now() - t0;
-  ck(`500 节点多级矩阵计算耗时 < 10ms（实测 ${elapsed.toFixed(2)}ms）`,
-    res.totalAgents === 500 && res.displayRows.length > 10 && elapsed < 10);
+  const samples: number[] = [];
+  let res = buildOrgMatrix({ data: bigData, placed: bigPlaced, statusByAlias: new Map() });
+  for (let i = 0; i < 5; i++) {
+    const t0 = performance.now();
+    res = buildOrgMatrix({ data: bigData, placed: bigPlaced, statusByAlias: new Map() });
+    samples.push(performance.now() - t0);
+  }
+  samples.sort((a, b) => a - b);
+  const median = samples[Math.floor(samples.length / 2)];
+  ck(`500 节点多级矩阵计算中位耗时 < 25ms（实测 ${median.toFixed(2)}ms，5 次 ${samples.map((n) => n.toFixed(1)).join('/')}）`,
+    res.totalAgents === 500 && res.displayRows.length > 10 && median < 25);
 }
 
 // 5. 视图与接线契约守卫（零额外网络请求、零 WebGL/Three.js、不破坏 LiveOrgMap / LiveOrgMapNative）
