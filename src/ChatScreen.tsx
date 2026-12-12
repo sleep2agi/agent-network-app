@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop } from 'react-native-svg';
 import { t } from './i18n';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
@@ -134,9 +135,20 @@ import type { UploadedFile } from './attach';
 import { colors, onThemeChange, radius, spacing, themeMode, type as typeScale, weight } from './theme';
 import { bubbleInk, MineBubble } from './bubble-ink';
 import { popoutHeaderCenterBalanceRight, popoutHeaderCentersIdentity, popoutHeaderChrome, type PopoutChrome } from './window-shell';
-import NodeSessionControl from './NodeSessionControl';
 import ChatForkPalette from './ChatForkPalette';
 import { sessionControlTarget } from './node-session-control';
+import {
+  PHONE_HEADER_GAP,
+  PHONE_HEADER_IDENTITY_GAP,
+  PHONE_HEADER_MIN_HEIGHT,
+  PHONE_HEADER_PAD_X,
+  PHONE_HEADER_SUBTITLE_LINE_HEIGHT,
+  PHONE_HEADER_SUBTITLE_SIZE,
+  PHONE_HEADER_TITLE_LINE_HEIGHT,
+  PHONE_HEADER_TITLE_SIZE,
+  PHONE_HEADER_TOUCH_MIN,
+  resolveChatHeaderLayout,
+} from './chat-header-layout';
 import { ds, uiScale } from './ui-scale';
 import { shouldShowTimeHeader } from './time';
 import { localizedChatHeader as formatChatHeader } from './i18n-chat-time';
@@ -4047,6 +4059,40 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const chatInfoModelSummary = footerModel || null;
   const chatInfoProfileMeta = chatInfoRuntimeName || null;
   const chatInfoStatusTone = resolveChatInfoStatusTone(sessionStatus, processing, subtitle);
+  const headerLayout = resolveChatHeaderLayout({ desktop, windowChrome, paneWidth, windowWidth });
+  const scrollFadeGradId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+
+  // #6149 DoD #5 — Restore keyboard focus to the original trigger when ChatInfoPanel / ChatContextPopover closes.
+  const prevInfoOpenRef = useRef(false);
+  const infoReturnFocusRef = useRef<any>(null);
+  const prevContextOpenRef = useRef(false);
+  const contextReturnFocusRef = useRef<any>(null);
+  useLayoutEffect(() => {
+    const doc = (globalThis as any).document;
+    if (infoOpen && !prevInfoOpenRef.current) {
+      infoReturnFocusRef.current = doc?.activeElement ?? null;
+    } else if (!infoOpen && prevInfoOpenRef.current) {
+      const target = infoReturnFocusRef.current;
+      infoReturnFocusRef.current = null;
+      if (!contextPopoverOpen && !agyLoginOpen && !searchOpen && target && typeof target.focus === 'function' && target.isConnected !== false) {
+        queueMicrotask(() => { try { target.focus(); } catch {} });
+      }
+    }
+    prevInfoOpenRef.current = infoOpen;
+  }, [infoOpen, contextPopoverOpen, agyLoginOpen, searchOpen]);
+  useLayoutEffect(() => {
+    const doc = (globalThis as any).document;
+    if (contextPopoverOpen && !prevContextOpenRef.current) {
+      contextReturnFocusRef.current = infoReturnFocusRef.current ?? doc?.activeElement ?? null;
+    } else if (!contextPopoverOpen && prevContextOpenRef.current) {
+      const target = contextReturnFocusRef.current;
+      contextReturnFocusRef.current = null;
+      if (!infoOpen && target && typeof target.focus === 'function' && target.isConnected !== false) {
+        queueMicrotask(() => { try { target.focus(); } catch {} });
+      }
+    }
+    prevContextOpenRef.current = contextPopoverOpen;
+  }, [contextPopoverOpen, infoOpen]);
 
   const infoGroups = chatInfoGroups({
     alias,
@@ -4205,6 +4251,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         {...({ dataSet: headerChrome.dataSet } as any)}
         style={[
           styles.header,
+          headerLayout.isPhone && styles.headerMobile,
           (desktop || glass || mobileGlowActive()) && styles.headerOverGlow,
           mobileGlowActive() && styles.headerBorderOverGlow,
           headerChrome.style,
@@ -4215,13 +4262,15 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         {!desktop && !hideBack ? (
           <Pressable
             onPress={onBack}
-            hitSlop={8}
+            hitSlop={desktop ? 8 : undefined}
             accessibilityRole="button"
             accessibilityLabel={t('chat.back')}
             testID="chat-header-back"
-            style={({ pressed, hovered }: any) => [
+            style={({ pressed, hovered, focused }: any) => [
               styles.backBtn,
+              headerLayout.isPhone && styles.backBtnMobile,
               { backgroundColor: pressed ? colors.rowActive : hovered ? colors.rowHover : 'transparent' },
+              focused && styles.headerFocused,
             ]}
           >
             <Ionicons name="chevron-back" size={20} color={colors.text} />
@@ -4234,24 +4283,18 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             onPress={onToggleListPane}
           />
         ) : null}
-        {/* admin 2026-11-21「点击节点进去就能快速调整组织」：「所属部门」早就是聊天信息面板打开后
-            的第一行（#4863），但那一行藏在 ⋯ 里，admin 下意识点的是头像/名字本身——两边都指向
-            同一个已有面板，不新开一条路径，也不违反「页头右侧只剩 ⋯」的既有克制（没往右边加按钮，
-            只是把本来就该看起来能点的头像+名字变成真的能点）。 */}
-        {/* 分离聊天窗里这一行就是标题栏（data-tauri-drag-region="deep"）：Tauri 会跳过
-            role=button 的元素，包成 Pressable 会让「按名字拖窗口 / 双击最大化」失效
-            （test-popout-titlebar 的 win-chat 两条因此红过）。所以只在**非**标题栏
-            （主窗）里挂可点行为；分离窗保持原有拖动语义，信息面板仍走右侧 ⋯。 */}
+        {/* #6149 — 头像与名称作为一个整体点击区打开聊天信息，去掉独立右箭头；
+            390px 手机端仅保留单行节点名（17/22）+ 在线/工作状态（12/16），将额度/用量与上下文收进 ChatInfoPanel。
+            分离聊天窗里这一行仍是 Tauri 拖动标题栏，不包 Pressable。 */}
         {(() => {
           const identity = (
             <>
               <AvatarStatusRing status={sessionStatus} processing={processing} size={ds(32)} testID="chat-header-ring">
                 <AliasAvatar alias={alias} size={32} />
               </AvatarStatusRing>
-              {/* The name column is the only flexible child; the ⋯ is the header's single action. */}
               <View style={centerHeaderIdentity ? styles.headerTitleColCentered : styles.headerTitleCol} testID="chat-header-title">
                 <View style={styles.headerTitleLine}>
-                  <Text style={[styles.title, { flexShrink: 1, minWidth: 0 }]} numberOfLines={1} ellipsizeMode="tail" ref={fullTextTitleRef(alias) as any}>
+                  <Text style={[styles.title, headerLayout.isPhone && styles.titleMobile, { flexShrink: 1, minWidth: 0 }]} numberOfLines={1} ellipsizeMode="tail" ref={fullTextTitleRef(alias) as any}>
                     {alias}
                   </Text>
                   {isLocalChatNode ? (
@@ -4259,29 +4302,31 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                       {t('chat.tabLocal')}
                     </Text>
                   ) : null}
-                  <AgyQuotaBadge quota={agyQuota} compact={!desktop} size="sm" testID="chat-header-agy-quota" />
-                  <TokenUsageBadge usage={chatTokenUsage} agyQuota={agyQuota} compact={!desktop} size="sm" testID="chat-header-token-usage" />
-                  {/* admin 2026-11-21「没看到在这个节点里面怎么去切换部门」：头像+名字本来就能点
-                      （打开同一个「聊天信息」面板），但之前完全没有可点的视觉信号，和普通静态文字
-                      没区别——加一个小箭头，别让人靠「下意识点一下试试」才发现。 */}
-                  {!windowChrome && onOpenNodeSettings ? <Ionicons name="chevron-forward" size={14} color={colors.textMuted} /> : null}
+                  {headerLayout.showTelemetryBadges ? (
+                    <>
+                      <AgyQuotaBadge quota={agyQuota} compact={!desktop} size="sm" testID="chat-header-agy-quota" />
+                      <TokenUsageBadge usage={chatTokenUsage} agyQuota={agyQuota} compact={!desktop} size="sm" testID="chat-header-token-usage" />
+                    </>
+                  ) : null}
                 </View>
-                {subtitle || nodeDescription ? (
-                  <View style={styles.subtitleRow}>
+                {subtitle || (headerLayout.showSubtitleDescription && nodeDescription) ? (
+                  <View style={[styles.subtitleRow, headerLayout.isPhone && styles.subtitleRowMobile]}>
                     {subtitle ? (
                       <Text
                         style={[
                           styles.subtitle,
-                          { marginTop: 0, flexShrink: 0 },
+                          headerLayout.isPhone && styles.subtitleMobile,
+                          { marginTop: 0, flexShrink: headerLayout.isPhone ? 1 : 0 },
                           processing && { color: colors.accent },
                           sessionStatus === 'offline' && !processing && { color: colors.textMuted },
                         ]}
                         numberOfLines={1}
+                        ellipsizeMode="tail"
                       >
                         {subtitle}
                       </Text>
                     ) : null}
-                    {nodeDescription ? (
+                    {headerLayout.showSubtitleDescription && nodeDescription ? (
                       <Text
                         style={[centerHeaderIdentity ? styles.subtitleDescCentered : styles.subtitleDesc, { color: colors.textMuted }]}
                         numberOfLines={1}
@@ -4302,6 +4347,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               <View
                 style={[
                   styles.headerIdentity,
+                  headerLayout.isPhone && styles.headerIdentityMobile,
                   centerHeaderIdentity && styles.headerIdentityCentered,
                   centerHeaderBalance > 0 ? { paddingRight: centerHeaderBalance } : null,
                 ]}
@@ -4317,7 +4363,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               disabled={!onOpenNodeSettings}
               accessibilityRole={onOpenNodeSettings ? 'button' : undefined}
               accessibilityLabel={onOpenNodeSettings ? t('chat.info') : undefined}
-              style={styles.headerIdentity}
+              style={({ focused }: any) => [
+                styles.headerIdentity,
+                headerLayout.isPhone && styles.headerIdentityMobile,
+                focused && styles.headerFocused,
+              ]}
               testID="chat-header-identity"
             >
               {identity}
@@ -4327,26 +4377,35 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         {!windowChrome ? (
           <ChatOnlyMeToggle
             enabled={onlyMe}
-            compact={!desktop}
+            iconOnly={headerLayout.onlyMeMode === 'icon'}
+            compact={headerLayout.onlyMeMode === 'compact'}
             onToggle={() => toggleOnlyMe(!onlyMe)}
           />
         ) : null}
-        <ChatContextRingButton
-          opencodeUsage={chatOpencodeUsage}
-          tokenUsage={chatTokenUsage}
-          agyQuota={agyQuota}
-          runtime={targetRuntime}
-          onPress={() => setContextPopoverOpen(true)}
-          testID="chat-header-context-ring"
-        />
+        {headerLayout.showContextRing ? (
+          <ChatContextRingButton
+            opencodeUsage={chatOpencodeUsage}
+            tokenUsage={chatTokenUsage}
+            agyQuota={agyQuota}
+            runtime={targetRuntime}
+            onPress={() => setContextPopoverOpen(true)}
+            testID="chat-header-context-ring"
+          />
+        ) : null}
         {!moreInToolRail ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t('chat.info')}
             accessibilityHint={t('chat.infoHint')}
             onPress={() => setInfoOpen(true)}
-            hitSlop={10}
-            style={({ pressed }) => [styles.headerMore, pressed && { opacity: 0.6 }]}
+            hitSlop={desktop ? 10 : undefined}
+            style={({ pressed, hovered, focused }: any) => [
+              styles.headerMore,
+              headerLayout.isPhone && styles.headerMoreMobile,
+              { backgroundColor: pressed ? colors.rowActive : hovered ? colors.rowHover : 'transparent' },
+              focused && styles.headerFocused,
+              pressed && { opacity: 0.72 },
+            ]}
             testID="chat-header-more"
           >
             <Ionicons name="ellipsis-horizontal" size={20} color={colors.textSecondary} testID="chat-header-more-icon" />
@@ -4371,7 +4430,6 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           />
         </View>
       ) : null}
-      {backgroundTarget ? <NodeSessionControl key={JSON.stringify([cfg.serverUrl, cfg.token, backgroundTarget])} cfg={cfg} target={backgroundTarget} /> : null}
       <PromptPendingCard promptPending={promptPending} compact testID="chat-prompt-pending" />
       {searchOpen ? (
         <ChatSearchPanel
@@ -4427,6 +4485,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       ) : onlyMe && messages.length > 0 && visibleMessages.length === 0 ? (
         <ChatOnlyMeEmptyState hiddenCount={messages.length} onShowAll={() => toggleOnlyMe(false)} />
       ) : (
+        <View style={styles.listViewport}>
         <FlatList
           ref={listRef}
           onScroll={onScroll}
@@ -4754,6 +4813,20 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             );
           }}
         />
+        {/* #6149 (87843) — 顶栏底边与滚动消息区的柔和过渡遮罩，避免白气泡在状态副标题正下方被生硬腰斩，同时保持暖光连续。 */}
+        <View pointerEvents="none" style={styles.headerScrollFade} testID="chat-header-scroll-fade">
+          <Svg width="100%" height={10} preserveAspectRatio="none" viewBox="0 0 10 10">
+            <Defs>
+              <SvgLinearGradient id={`chatHeaderFade_${scrollFadeGradId}`} x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0%" stopColor={colors.bg} stopOpacity={mobileGlowActive() || desktop || glass ? '0.52' : '0.82'} />
+                <Stop offset="60%" stopColor={colors.bg} stopOpacity={mobileGlowActive() || desktop || glass ? '0.16' : '0.28'} />
+                <Stop offset="100%" stopColor={colors.bg} stopOpacity="0" />
+              </SvgLinearGradient>
+            </Defs>
+            <Rect x={0} y={0} width={10} height={10} fill={`url(#chatHeaderFade_${scrollFadeGradId})`} />
+          </Svg>
+        </View>
+        </View>
       )}
 
       {selectionMode ? (
@@ -5429,10 +5502,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         agyQuota={agyQuota}
         tokenUsage={chatTokenUsage}
         opencodeUsage={chatOpencodeUsage}
+        runtime={targetRuntime}
         cfg={cfg}
         nodeId={chatNodeId}
         networkId={chatNetworkId}
+        sessionControlTarget={backgroundTarget}
         onOpenAgyLogin={agyCapable ? () => { setInfoOpen(false); setAgyLoginOpen(true); } : undefined}
+        onOpenContextDetails={() => { setInfoOpen(false); setContextPopoverOpen(true); }}
         onClose={() => setInfoOpen(false)}
         onRow={onInfoRow}
       />
@@ -5444,6 +5520,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         alias={alias}
         opencodeUsage={chatOpencodeUsage}
         tokenUsage={chatTokenUsage}
+        agyQuota={agyQuota}
+        runtime={targetRuntime}
         headerHeight={headerHeight}
         desktop={desktop}
         onClose={() => setContextPopoverOpen(false)}
@@ -5555,22 +5633,35 @@ const makeStyles = (B = bubbleLayout()) =>
     gap: spacing.md,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
-    backgroundColor: colors.card,
+    backgroundColor: colors.bg,
+  },
+  headerMobile: {
+    minHeight: PHONE_HEADER_MIN_HEIGHT,
+    gap: PHONE_HEADER_GAP,
+    paddingHorizontal: PHONE_HEADER_PAD_X,
+    paddingVertical: 6,
   },
   // 桌面与移动整窗暖光（chat-glow.ts / MobileWindowGlow）：头部和输入区外围透明，让光透出来；卡片本身仍是实底。
   headerOverGlow: { backgroundColor: 'transparent' },
-  headerBorderOverGlow: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border + '66' },
+  headerBorderOverGlow: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border + 'B3' },
   backBtn: { width: 32, height: 32, borderRadius: radius.item, alignItems: 'center', justifyContent: 'center' },
+  backBtnMobile: { width: Math.max(PHONE_HEADER_TOUCH_MIN, ds(PHONE_HEADER_TOUCH_MIN)), height: Math.max(PHONE_HEADER_TOUCH_MIN, ds(PHONE_HEADER_TOUCH_MIN)), flexShrink: 0 },
   title: { color: colors.text, fontSize: 16, fontWeight: '600' },
+  titleMobile: { fontSize: PHONE_HEADER_TITLE_SIZE, lineHeight: PHONE_HEADER_TITLE_LINE_HEIGHT, fontWeight: '600' },
   subtitle: { color: colors.running, fontSize: 11, marginTop: 1 },
+  subtitleMobile: { fontSize: PHONE_HEADER_SUBTITLE_SIZE, lineHeight: PHONE_HEADER_SUBTITLE_LINE_HEIGHT, marginTop: 0 },
   subtitleRow: { flexDirection: 'row', alignItems: 'center', minWidth: 0, marginTop: 1 },
+  subtitleRowMobile: { marginTop: 2 },
   subtitleDesc: { flex: 1, minWidth: 0, fontSize: 11 },
   subtitleDescCentered: { flexShrink: 1, minWidth: 0, fontSize: 11 },
-  // The single ⋯: a 36 dp target flush with the right padding. Icon buttons are measured by their box
-  // (tests/test-layout-sweep: the box is the symmetric thing), so left and right padding match.
+  // The single ⋯: a 36 dp target flush with the right padding on desktop; 44×44 on phone (#6149).
   headerMore: { width: 36, height: ds(34), borderRadius: radius.item, alignItems: 'center', justifyContent: 'center' },
+  headerMoreMobile: { width: Math.max(PHONE_HEADER_TOUCH_MIN, ds(PHONE_HEADER_TOUCH_MIN)), height: Math.max(PHONE_HEADER_TOUCH_MIN, ds(PHONE_HEADER_TOUCH_MIN)), flexShrink: 0 },
+  headerFocused: { borderWidth: 1.5, borderColor: colors.accent },
+  listViewport: { flex: 1, position: 'relative' },
+  headerScrollFade: { position: 'absolute', top: 0, left: 0, right: 0, height: 10, zIndex: 2 },
   // Model id chip: secondary, one line, never steals width from the name column.
   // #4130 follow-up：模型命令面板贴着输入卡片上沿浮出（OpenCode 风格），
   // 桌面挂在 desktopComposerWrap、手机挂在输入行 + 模型行所在块的上方。
@@ -5594,7 +5685,8 @@ const makeStyles = (B = bubbleLayout()) =>
   composerPillPlaceholder: { color: colors.textMuted },
   // 头像+名字这一整块现在是一个可点的整体（见 chat-header-identity）：行容器接过原来
   // headerTitleCol 的 flex:1，自己内部再给名字列同样的 flex:1，布局比例和点不动时完全一样。
-  headerIdentity: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, flex: 1, minWidth: 0 },
+  headerIdentity: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, flex: 1, minWidth: 0, borderRadius: radius.item },
+  headerIdentityMobile: { gap: PHONE_HEADER_IDENTITY_GAP },
   headerIdentityCentered: { justifyContent: 'center' },
   headerTitleCol: { flex: 1, minWidth: 0 },
   headerTitleColCentered: { flexGrow: 0, flexShrink: 1, minWidth: 0 },

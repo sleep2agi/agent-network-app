@@ -31,6 +31,10 @@ import {
 } from './chat-info-model';
 import AgyQuotaCard from './AgyQuotaCard';
 import TokenUsageCard from './TokenUsageCard';
+import NodeSessionControl from './NodeSessionControl';
+import { ContextRingSvg } from './TokenUsageCharts';
+import { resolveContextReadingStatus } from './token-usage-viz-model';
+import type { SessionControlTarget } from './node-session-control';
 import type { AgyQuotaSnapshot, HubConfig } from './api';
 import type { NodeTokenUsageSummary, OpencodeUsageSnapshot } from './token-usage-model';
 import { elevated, shadowOnly } from './elevation';
@@ -59,10 +63,13 @@ export default function ChatInfoPanel({
   agyQuota,
   tokenUsage,
   opencodeUsage,
+  runtime,
   cfg,
   nodeId,
   networkId,
   onOpenAgyLogin,
+  onOpenContextDetails,
+  sessionControlTarget,
   identity,
   cardSlot,
 }: {
@@ -83,10 +90,16 @@ export default function ChatInfoPanel({
   /** #6045 — optional Hub token usage & OpenCode V2 context snapshot (hidden when agyQuota is active). */
   tokenUsage?: NodeTokenUsageSummary | null;
   opencodeUsage?: OpencodeUsageSnapshot | null;
+  /** #6149 — runtime identifier used to distinguish "暂无上下文读数" vs "不支持". */
+  runtime?: string | null;
   cfg?: HubConfig | null;
   nodeId?: string | null;
   networkId?: string | null;
   onOpenAgyLogin?: () => void;
+  /** #6149 — opens the shared ChatContextPopover from the quota/usage section. */
+  onOpenContextDetails?: () => void;
+  /** #6149 — OpenCode original-session control target (inset card hidden when null). */
+  sessionControlTarget?: SessionControlTarget | null;
   /** Sender profile mode: omit conversation actions entirely. Labels are localized by the caller. */
   identity?: {
     avatar: ReactNode;
@@ -108,6 +121,77 @@ export default function ChatInfoPanel({
   useEdgeSwipeBackBlock(visible);
 
   const effectiveStatusTone = statusTone ?? resolveChatInfoStatusTone(null, false, subtitle);
+  const contextStatus = resolveContextReadingStatus({ opencodeUsage, agyQuota, runtime });
+
+  const telemetryAndSessionSection = (
+    <>
+      <AgyQuotaCard
+        quota={agyQuota}
+        variant="panel"
+        compactSummary={paneWidth > 0 && paneWidth < 340}
+        onOpenLogin={onOpenAgyLogin}
+        testID="chat-info-agy-quota"
+      />
+      <TokenUsageCard
+        usage={tokenUsage}
+        opencodeUsage={opencodeUsage}
+        agyQuota={agyQuota}
+        cfg={cfg}
+        nodeId={nodeId}
+        networkId={networkId}
+        variant="panel"
+        compactSummary={paneWidth > 0 && paneWidth < 340}
+        testID="chat-info-token-usage"
+      />
+      {onOpenContextDetails ? (
+        <View style={styles.insetCard} testID="chat-info-context-card">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              contextStatus.kind === 'ready'
+                ? `${t('token.context.details')} · ${contextStatus.ring.pctText}`
+                : `${t('token.context.details')} · ${t(contextStatus.kind === 'unsupported' ? 'token.context.unsupportedShort' : 'token.context.noReading')}`
+            }
+            onPress={onOpenContextDetails}
+            testID="chat-info-context-details"
+            style={({ pressed, focused }: any) => [
+              styles.insetRow,
+              WEB_PRESSABLE_RESET,
+              focused && styles.focusedRow,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.insetLabel} numberOfLines={1}>
+              {t('token.context.details')}
+            </Text>
+            <View style={styles.insetRight}>
+              {contextStatus.kind === 'ready' ? (
+                <>
+                  <ContextRingSvg state={contextStatus.ring} size={18} strokeWidth={2} testID="chat-info-context-ring" />
+                  <Text style={styles.insetValue} numberOfLines={1} testID="chat-info-context-value">
+                    {contextStatus.ring.pctText}
+                  </Text>
+                </>
+              ) : (
+                <Text style={styles.insetMuted} numberOfLines={1} testID="chat-info-context-status">
+                  {t(contextStatus.kind === 'unsupported' ? 'token.context.unsupportedShort' : 'token.context.noReading')}
+                </Text>
+              )}
+              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+            </View>
+          </Pressable>
+        </View>
+      ) : null}
+      {cfg && sessionControlTarget ? (
+        <NodeSessionControl
+          key={JSON.stringify([cfg.serverUrl, cfg.token, sessionControlTarget])}
+          cfg={cfg}
+          target={sessionControlTarget}
+          variant="panel"
+        />
+      ) : null}
+    </>
+  );
 
   // 抽屉:Esc 关(web / 桌面),安卓双栏的系统返回也先关它。
   useEffect(() => {
@@ -226,52 +310,10 @@ export default function ChatInfoPanel({
                 ))}
               </View>
             </View>
-            {gi === 0 ? (
-              <>
-                <AgyQuotaCard
-                  quota={agyQuota}
-                  variant="panel"
-                  compactSummary={paneWidth > 0 && paneWidth < 340}
-                  onOpenLogin={onOpenAgyLogin}
-                  testID="chat-info-agy-quota"
-                />
-                <TokenUsageCard
-                  usage={tokenUsage}
-                  opencodeUsage={opencodeUsage}
-                  agyQuota={agyQuota}
-                  cfg={cfg}
-                  nodeId={nodeId}
-                  networkId={networkId}
-                  variant="panel"
-                  compactSummary={paneWidth > 0 && paneWidth < 340}
-                  testID="chat-info-token-usage"
-                />
-              </>
-            ) : null}
+            {gi === 0 ? telemetryAndSessionSection : null}
           </Fragment>
         );
-      }) : (
-        <>
-          <AgyQuotaCard
-            quota={agyQuota}
-            variant="panel"
-            compactSummary={paneWidth > 0 && paneWidth < 340}
-            onOpenLogin={onOpenAgyLogin}
-            testID="chat-info-agy-quota"
-          />
-          <TokenUsageCard
-            usage={tokenUsage}
-            opencodeUsage={opencodeUsage}
-            agyQuota={agyQuota}
-            cfg={cfg}
-            nodeId={nodeId}
-            networkId={networkId}
-            variant="panel"
-            compactSummary={paneWidth > 0 && paneWidth < 340}
-            testID="chat-info-token-usage"
-          />
-        </>
-      )}
+      }) : telemetryAndSessionSection}
     </ScrollView>
   );
 
@@ -304,7 +346,7 @@ export default function ChatInfoPanel({
           hitSlop={12}
           accessibilityRole="button"
           accessibilityLabel={t('chat.back')}
-          style={({ pressed }) => [styles.backBtn, WEB_PRESSABLE_RESET, pressed && styles.pressed]}
+          style={({ pressed, focused }: any) => [styles.backBtn, WEB_PRESSABLE_RESET, focused && styles.focusedBtn, pressed && styles.pressed]}
           testID="chat-info-back"
         >
           <Ionicons name="chevron-back" size={20} color={colors.text} />
@@ -378,7 +420,7 @@ function Row({
         accessibilityRole="button"
         accessibilityLabel={t('chat.nodeInfo', { alias })}
         onPress={() => onRow(row)}
-        style={({ pressed }) => [styles.row, styles.profileRow, WEB_PRESSABLE_RESET, pressed && styles.pressed]}
+        style={({ pressed, focused }: any) => [styles.row, styles.profileRow, WEB_PRESSABLE_RESET, focused && styles.focusedRow, pressed && styles.pressed]}
         testID={testID}
       >
         <View style={styles.avatarFrame}>
@@ -423,7 +465,7 @@ function Row({
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={() => onRow(row)}
-      style={({ pressed }) => [styles.row, WEB_PRESSABLE_RESET, pressed && styles.pressed]}
+      style={({ pressed, focused }: any) => [styles.row, WEB_PRESSABLE_RESET, focused && styles.focusedRow, pressed && styles.pressed]}
       testID={testID}
       {...({ dataSet: { rowKind: 'link' } } as any)}
     >
@@ -526,6 +568,53 @@ const makeStyles = () => StyleSheet.create({
     backgroundColor: colors.card,
   },
   pressed: { backgroundColor: colors.groupedRowPressed },
+  focusedRow: { backgroundColor: colors.tonalBg },
+  focusedBtn: { borderColor: colors.accent, borderWidth: 1.5 },
+  insetCard: {
+    marginTop: spacing.md,
+    marginHorizontal: spacing.lg,
+    backgroundColor: colors.card,
+    borderRadius: radius.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    overflow: 'hidden',
+    ...(themeMode() === 'light' ? shadowOnly('raised') : null),
+  },
+  insetRow: {
+    minHeight: ROW_MIN,
+    paddingHorizontal: spacing.md + 2,
+    paddingVertical: spacing.sm + 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    backgroundColor: colors.card,
+  },
+  insetLabel: {
+    color: colors.text,
+    fontSize: type.body,
+    fontWeight: weight.medium,
+    flexShrink: 0,
+  },
+  insetRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  insetValue: {
+    color: colors.textSecondary,
+    fontSize: type.small,
+    fontWeight: weight.strong,
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+  },
+  insetMuted: {
+    color: colors.textSecondary,
+    fontSize: type.small,
+    flexShrink: 1,
+  },
   divider: {
     height: StyleSheet.hairlineWidth,
     backgroundColor: colors.border,

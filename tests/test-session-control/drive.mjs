@@ -1,4 +1,6 @@
-// #2014 only: two viewports, actual Web bundle and synthetic Hub transport.
+// #2014 + #6149: two viewports, actual Web bundle and synthetic Hub transport.
+// Verifies NodeSessionControl is removed from ChatScreen's header strip and lives inside
+// ChatInfoPanel with scoped state & unknown-outcome lock surviving panel close/reopen.
 import { mkdirSync } from 'node:fs';
 import { serveExport, initScript, findChromium, ANDROID_UA } from '../test-layout-sweep/harness.mjs';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -50,12 +52,31 @@ try {
     await page.goto(`${web.url}?safeAreaSim=${phone ? '32,0,24,0' : '0,0,0,0'}`);
     await page.waitForFunction(() => !!window.__anetLayoutSweep);
     await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'chat', alias: '示例-A', networkId: 'net-sweep' }));
-    const panel = page.locator('[data-testid="node-session-control"]');
+    await page.locator('[data-testid="chat-header"]').waitFor();
+    await page.waitForTimeout(400);
+    // #6149: No permanent NodeSessionControl strip below chat header on either phone or desktop.
+    ck(`${language} chat header has no permanent NodeSessionControl strip`, await page.locator('[data-testid="node-session-control"]').count() === 0);
+    await page.screenshot({ path: `${out}/${phone ? 'phone' : 'desktop'}-chat-clean.png` });
+
+    // Open ChatInfoPanel to access the inset NodeSessionControl card.
+    const openInfo = async () => {
+      await page.locator('[data-testid="chat-header-more"]').click();
+      await page.locator('[data-testid="chat-info-panel"]').waitFor({ timeout: 5000 });
+    };
+    const closeInfo = async () => {
+      if (phone) await page.locator('[data-testid="chat-info-back"]').click();
+      else await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('[data-testid="chat-info-panel"]'), null, { timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(300);
+    };
+
+    await openInfo();
+    const panel = page.locator('[data-testid="chat-info-panel"] [data-testid="node-session-control"]');
     await panel.waitFor();
-    ck(`${language} chat uses full scoped identity, not narrow light rows`, await panel.count() === 1);
+    ck(`${language} ChatInfoPanel renders inset scoped NodeSessionControl card`, await panel.count() === 1);
     ck(`${language} no control request before explicit read`, await page.evaluate(() => window.__controlRequests.length) === 0);
     const background = panel.locator('[data-testid="session-control-background"]'), refresh = panel.locator('[data-testid="session-control-refresh"]');
-    ck(`${language} no capability means disabled`, await background.isDisabled());
+    ck(`${language} unread target disables background and explains why`, await background.isDisabled() && await panel.locator('[data-testid="session-control-notice"]').count() === 1);
     await refresh.click(); await background.waitFor({ state: 'visible' });
     await page.waitForFunction(() => document.querySelector('[data-testid="session-control-background"]')?.getAttribute('aria-disabled') !== 'true');
     ck(`${language} active supported session enables control`, await background.isEnabled());
@@ -67,15 +88,26 @@ try {
     await background.click();
     await panel.locator('[data-testid="session-control-notice"]').getByText(phone ? /未自动重试/ : /was not retried/).waitFor();
     ck(`${language} unknown blocks another mutation`, await background.isDisabled());
+
+    // #6149 DoD #4: Closing and reopening ChatInfoPanel MUST NOT bypass the unknown-outcome lock.
+    await closeInfo();
+    await openInfo();
+    await panel.waitFor();
+    await panel.locator('[data-testid="session-control-notice"]').getByText(phone ? /未自动重试/ : /was not retried/).waitFor();
+    ck(`${language} closing and reopening ChatInfoPanel preserves unknown lock`, await background.isDisabled());
+
     const before = await page.evaluate(() => window.__controlRequests.filter(r => r.operation === 'background').length);
     await refresh.click();
     await panel.locator('[data-testid="session-control-status"]').waitFor();
     ck(`${language} read-only refresh cannot unlock unknown or resend`, await background.isDisabled() && before === await page.evaluate(() => window.__controlRequests.filter(r => r.operation === 'background').length));
     await page.screenshot({ path: `${out}/${phone ? 'phone' : 'desktop'}-unknown.png` });
+    await closeInfo();
+
     await page.evaluate(() => { window.__controlMode = 'unsupported'; window.__anetLayoutSweep.setScreen({ name: 'nodeDetail', alias: '示例-A' }); });
-    await panel.waitFor(); await page.locator('[data-testid="session-control-refresh"]').click();
-    await panel.locator('[data-testid="session-control-notice"]').getByText(phone ? /尚不支持此控制/ : /does not support this control/).waitFor();
-    ck(`${language} old Hub refusal visible on node overview`, await panel.locator('[data-testid="session-control-background"]').isDisabled());
+    const nodePanel = page.locator('[data-testid="node-session-control"]');
+    await nodePanel.waitFor(); await page.locator('[data-testid="session-control-refresh"]').click();
+    await nodePanel.locator('[data-testid="session-control-notice"]').getByText(phone ? /尚不支持此控制/ : /does not support this control/).waitFor();
+    ck(`${language} old Hub refusal visible on node overview`, await nodePanel.locator('[data-testid="session-control-background"]').isDisabled());
     ck(`${language} no horizontal overflow`, await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     ck(`${language} no page errors`, errors.length === 0);
     await context.close();

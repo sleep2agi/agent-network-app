@@ -15,6 +15,8 @@ export const sessionControlTranslations = {
   'sessionControl.running': ['前台运行中', 'Running in foreground'],
   'sessionControl.idle': ['前台空闲', 'Foreground idle'],
   'sessionControl.initial': ['读取原会话的前台运行状态；不会发送聊天消息。', 'Read the original session’s foreground status without sending a chat message.'],
+  'sessionControl.unreadHint': ['尚未读取状态；请先读取，确认前台运行中后再转后台。', 'Status not read yet. Read status first to confirm an active foreground session before moving to background.'],
+  'sessionControl.idleDisabledHint': ['当前前台空闲，无需转到后台。', 'Foreground is idle; nothing to move to background.'],
   'sessionControl.hint': ['只请求将支持后台的前台工具转为后台观察，不会停止或重启会话。这不是终端画面。', 'Request background observation for supported foreground tools. This does not stop or restart the session and is not a terminal view.'],
   'sessionControl.processed': ['请求已处理；不代表一定有工具转到后台。', 'Request processed; this does not prove a tool moved to the background.'],
   'sessionControl.alreadyIdle': ['会话已空闲，无需转到后台。', 'The session is already idle; no background transition was needed.'],

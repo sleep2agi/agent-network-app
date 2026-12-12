@@ -47,13 +47,27 @@ export function canBackgroundSession(state: SessionControlState | null, readAt: 
  * 不给理由只剩一个灰按钮 —— 用户只会觉得坏了(2026-10-23 收窄卡片时补的)。
  */
 export function sessionControlLine(input: {
-  notice: string; unknown: boolean; unsupported: boolean; stale: boolean;
-  labels: { unknown: string; unsupported: string; stale: string };
+  notice: string;
+  unknown: boolean;
+  unsupported: boolean;
+  stale: boolean;
+  unread?: boolean;
+  idle?: boolean;
+  labels: {
+    unknown: string;
+    unsupported: string;
+    stale: string;
+    unread?: string;
+    idle?: string;
+  };
 }): string {
   if (input.notice) return input.notice;
   if (input.unknown) return input.labels.unknown;
   if (input.unsupported) return input.labels.unsupported;
-  return input.stale ? input.labels.stale : '';
+  if (input.stale) return input.labels.stale;
+  if (input.unread && input.labels.unread) return input.labels.unread;
+  if (input.idle && input.labels.idle) return input.labels.idle;
+  return '';
 }
 
 function errorCode(error: unknown, mutation: boolean, detail?: string): SessionControlResult {

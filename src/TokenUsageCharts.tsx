@@ -58,47 +58,37 @@ export function ContextRingSvg({
   const [, setTick] = useState(0);
   useEffect(() => onThemeChange(() => setTick(v => v + 1)), []);
 
-  const arc = contextRingArc(size, strokeWidth, state.hasData ? state.ratio : null);
+  // #6149 — Never render a dashed empty placeholder ring when context ratio is missing or invalid.
+  if (!state.hasData) return null;
+
+  const arc = contextRingArc(size, strokeWidth, state.ratio);
   const stroke = contextRingToneColor(state.tone);
-  const dashPattern = size >= 40 ? '4 3.5' : '2.8 2.4';
 
   return (
     <View style={[styles.ringWrap, { width: size, height: size }]} testID={testID}>
       <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-        {state.hasData ? (
-          <>
-            <Circle
-              cx={arc.cx}
-              cy={arc.cy}
-              r={arc.r}
-              stroke={ringTrackColor()}
-              strokeWidth={strokeWidth}
-              fill="none"
-            />
-            <Circle
-              cx={arc.cx}
-              cy={arc.cy}
-              r={arc.r}
-              stroke={stroke}
-              strokeWidth={strokeWidth}
-              strokeLinecap="round"
-              strokeDasharray={`${arc.circumference} ${arc.circumference}`}
-              strokeDashoffset={arc.dashOffset}
-              fill="none"
-              transform={`rotate(-90 ${arc.cx} ${arc.cy})`}
-            />
-          </>
-        ) : (
+        <Circle
+          cx={arc.cx}
+          cy={arc.cy}
+          r={arc.r}
+          stroke={ringTrackColor()}
+          strokeWidth={strokeWidth}
+          fill="none"
+        />
+        {state.ratio > 0 ? (
           <Circle
             cx={arc.cx}
             cy={arc.cy}
             r={arc.r}
             stroke={stroke}
             strokeWidth={strokeWidth}
-            strokeDasharray={dashPattern}
+            strokeLinecap="round"
+            strokeDasharray={`${arc.circumference} ${arc.circumference}`}
+            strokeDashoffset={arc.dashOffset}
             fill="none"
+            transform={`rotate(-90 ${arc.cx} ${arc.cy})`}
           />
-        )}
+        ) : null}
       </Svg>
       {showCenterText ? (
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
@@ -108,7 +98,7 @@ export function ContextRingSvg({
               numberOfLines={1}
               style={[
                 size >= 40 ? styles.ringCenterTextLg : styles.ringCenterTextSm,
-                { color: state.hasData ? colors.text : colors.textMuted },
+                { color: colors.text },
               ]}
             >
               {state.pctText}
