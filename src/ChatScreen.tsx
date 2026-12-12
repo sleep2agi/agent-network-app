@@ -120,6 +120,8 @@ import {
   PickedImage,
 } from './attach';
 import DraftVideoTile from './DraftVideoTile';
+import ImageAnnotatorModal from './ImageAnnotatorModal';
+import { canAnnotateDraftItem, replaceDraftAttachment } from './image-annotator-ui-model';
 import { getHubStorageSnapshot } from './hub-storage';
 import { checkPickedOversize, effectiveHubUploadMaxBytes, VIDEO_EXT_RE } from './media-picker-model';
 import { attachmentsFromClipboard, isTauriDesktop, releaseClipboardAttachment } from './clipboard-attachment';
@@ -1479,9 +1481,19 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }
   }, [desktop]);
   const appendAttachment = useCallback((next: PickedImage) => appendAttachments([next]), [appendAttachments]);
+  const [annotatingDraft, setAnnotatingDraft] = useState<PickedImage | null>(null);
   const removeAttachment = useCallback((uri: string) => {
     const { next, removed } = removeFromDraft(attachedRef.current, uri);
     releaseClipboardAttachment(removed);
+    setAnnotatingDraft(cur => (cur?.uri === uri ? null : cur));
+    attachedRef.current = next;
+    setAttached(next);
+  }, []);
+  const replaceAttachment = useCallback((originalUri: string, annotated: PickedImage) => {
+    const { next, replaced } = replaceDraftAttachment(attachedRef.current, originalUri, annotated);
+    if (replaced && replaced.uri !== annotated.uri) {
+      releaseClipboardAttachment(replaced);
+    }
     attachedRef.current = next;
     setAttached(next);
   }, []);
@@ -4847,6 +4859,18 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                       <Image source={{ uri: item.uri }} style={styles.draftThumb} resizeMode="cover" resizeMethod="resize" />
                     </Pressable>
                     <View style={styles.draftIndex} pointerEvents="none"><Text style={styles.draftIndexText}>{index + 1}</Text></View>
+                    {canAnnotateDraftItem(item) ? (
+                      <Pressable
+                        onPress={() => setAnnotatingDraft(item)}
+                        hitSlop={8}
+                        style={styles.draftEdit}
+                        testID="composer-draft-edit"
+                        accessibilityRole="button"
+                        accessibilityLabel={t('annotator.editImage', { name: item.fileName })}
+                      >
+                        <Ionicons name="create-outline" size={12} color="#fff" />
+                      </Pressable>
+                    ) : null}
                     {tooBig ? <View style={styles.draftTooBigTag} pointerEvents="none"><Text style={styles.draftTooBigText}>{t('chat.tooLargeMb', { mb: draftLimitMb })}</Text></View> : null}
                     <Pressable onPress={() => removeAttachment(item.uri)} hitSlop={8} style={styles.draftRemove} accessibilityLabel={t('chat.removeName', { name: item.fileName })}>
                       <Text style={styles.draftRemoveText}>✕</Text>
@@ -4911,6 +4935,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       ) : null}
       {/* Android 返回手势 / 桌面 Esc 都走 Modal 的 onRequestClose(见 ImageViewer.tsx)。 */}
       <ImageViewer state={viewer} onClose={() => setViewer(null)} serverUrl={cfg.serverUrl} token={cfg.token} />
+      <ImageAnnotatorModal
+        image={annotatingDraft}
+        onClose={() => setAnnotatingDraft(null)}
+        onSave={replaceAttachment}
+      />
 
       {/* 0.2.78 Vincent:和微信对齐 —— 分组 + 分隔线,删除单独一组,没有「取消」行(Esc/点空白关)。
           桌面端落在光标处;触摸端仍是底部 action sheet。 */}
@@ -5768,6 +5797,7 @@ const makeStyles = (B = bubbleLayout()) =>
   draftThumb: { width: 64, height: 64, borderRadius: radius.thumb, backgroundColor: colors.inputBg },
   draftIndex: { position: 'absolute', left: 3, bottom: 3, minWidth: 16, height: 16, borderRadius: radius.pill, paddingHorizontal: 3, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
   draftIndexText: { color: colors.onAccent, fontSize: 10, fontWeight: '600' },
+  draftEdit: { position: 'absolute', right: 3, bottom: 3, width: 20, height: 20, borderRadius: radius.pill, backgroundColor: 'rgba(0,0,0,0.68)', alignItems: 'center', justifyContent: 'center' },
   draftTooBigTag: { position: 'absolute', left: 0, right: 0, top: 22, alignItems: 'center' },
   draftTooBigText: { color: '#fff', backgroundColor: colors.failed, fontSize: 10, paddingHorizontal: 3, borderRadius: radius.mark, overflow: 'hidden' },
   draftRemove: { position: 'absolute', top: -6, right: -6, width: 18, height: 18, borderRadius: radius.pill, backgroundColor: 'rgba(0,0,0,0.65)', alignItems: 'center', justifyContent: 'center' },
