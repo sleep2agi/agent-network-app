@@ -128,10 +128,36 @@ const LIGHT: typeof DARK = {
   ...ACCENT.light,
 };
 
-import { loadDesktopThemeMode } from './desktop-theme-storage';
+import { loadDesktopThemeMode, loadDesktopThemeStyle } from './desktop-theme-storage';
+import {
+  DEFAULT_THEME_STYLE,
+  THEME_STYLES,
+  THEME_STYLE_IDS,
+  THEME_STYLE_OVERRIDES,
+  isThemeStyleId,
+  parseStoredThemeStyle,
+  type ThemeStyleId,
+  type ThemeStylePreset,
+  type ThemeStyleSwatch,
+} from './theme-styles';
+export {
+  DEFAULT_THEME_STYLE,
+  THEME_STYLES,
+  THEME_STYLE_IDS,
+  isThemeStyleId,
+  parseStoredThemeStyle,
+  type ThemeStyleId,
+  type ThemeStylePreset,
+  type ThemeStyleSwatch,
+};
 
 export type ThemeMode = 'dark' | 'light';
 const PALETTES: Record<ThemeMode, typeof DARK> = { dark: DARK, light: LIGHT };
+
+export const resolvePalette = (m: ThemeMode, s: ThemeStyleId = DEFAULT_THEME_STYLE): typeof DARK => {
+  if (s === 'neutral') return PALETTES[m];
+  return { ...PALETTES[m], ...THEME_STYLE_OVERRIDES[s][m] };
+};
 
 // ── 0.2.101「跟随系统」(Vincent 2026-09-26:「三个选项,浅色、深色,然后跟随系统」)──
 //
@@ -167,44 +193,59 @@ export const resolveThemeMode = (pref: ThemePreference, system: ThemeMode | null
 export const colors = { ...DARK };
 
 let mode: ThemeMode = 'dark';
+let styleId: ThemeStyleId = DEFAULT_THEME_STYLE;
 // 内存里的初始偏好就是新装默认;冷启动读到存储后由 setThemePreference 覆盖。
 let preference: ThemePreference = DEFAULT_THEME_PREFERENCE;
 let systemScheme: ThemeMode | null = null;
 
-// #4866 —— 冷启动**第一帧**也要跟已保存的偏好，否则 boot 画面用 DARK、读完存储才切，
-// 浅色用户会看到一次「深→浅」闪变（桌面 localStorage 是同步可读的，没有理由等异步）。
-// 注意：这里只处理 light/dark；'system'/未保存仍保持 DARK，等 matchMedia 与存储读完再定。
+// #4866 / #6142 —— 冷启动**第一帧**也要跟已保存的偏好与主题风格，否则 boot 画面用默认，
+// 浅色或非中性主题用户会看到首帧闪变（桌面 localStorage 是同步可读的，没有理由等异步）。
 try {
   const bootPref = loadDesktopThemeMode();
+  const bootStyle = loadDesktopThemeStyle();
+  if (bootStyle !== undefined) {
+    styleId = parseStoredThemeStyle(bootStyle);
+  }
   if (bootPref === 'light' || bootPref === 'dark') {
     mode = bootPref;
     preference = bootPref;
-    Object.assign(colors, PALETTES[bootPref]);
+  }
+  if (bootPref === 'light' || bootPref === 'dark' || styleId !== DEFAULT_THEME_STYLE) {
+    Object.assign(colors, resolvePalette(mode, styleId));
   }
 } catch { /* 读不到就按原默认，别让首帧抛错 */ }
 const listeners: Array<(m: ThemeMode) => void> = [];
 const preferenceListeners: Array<() => void> = [];
 
 export const themeMode = (): ThemeMode => mode;
+export const themeStyle = (): ThemeStyleId => styleId;
+export const themeVisualKey = (): string => `${mode}:${styleId}`;
 export const themePreference = (): ThemePreference => preference;
 /** 最近一次喂进来的系统配色;null = 还没读到 / 平台不提供。 */
 export const systemColorScheme = (): ThemeMode | null => systemScheme;
 
-const apply = (): void => {
+const apply = (nextStyle: ThemeStyleId = styleId): void => {
   const next = resolveThemeMode(preference, systemScheme);
-  if (next !== mode) {
+  if (next !== mode || nextStyle !== styleId) {
     mode = next;
+    styleId = nextStyle;
     // Mutate `colors` IN PLACE — never reassign it. Every module imported
     // the same `colors` object reference; Object.assign keeps that reference
     // valid so they all see the new palette. A reassignment (colors = ...)
     // would leave existing imports pointing at the stale object. Components
     // re-read these values on App's theme-keyed remount.
-    Object.assign(colors, PALETTES[mode]);
-    // 只在生效主题**真的变了**才通知:App 用 key={theme} 整棵重挂,系统事件重复发同一个值
+    Object.assign(colors, resolvePalette(mode, styleId));
+    // 只在生效主题或主题风格**真的变了**才通知:App 用 key={workspaceKey} 整棵重挂,系统事件重复发同一个值
     // (或「深色」→「跟随系统(当前深色)」)不能把用户正在看的界面白白重挂一遍。
     listeners.forEach(l => l(mode));
   }
   preferenceListeners.forEach(l => l());
+};
+
+/** 用户在设置里选了一项主题风格（或冷启动读到了存储）。非法值自动回落 neutral。 */
+export const setThemeStyle = (next: ThemeStyleId | string | null | undefined): void => {
+  const resolved = parseStoredThemeStyle(next);
+  apply(resolved);
 };
 
 /** 用户在设置里选了一项(或冷启动读到了存储)。 */

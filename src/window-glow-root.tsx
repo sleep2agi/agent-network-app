@@ -1,19 +1,30 @@
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { View } from 'react-native';
-import { colors, onThemeChange, themeMode } from './theme';
+import { colors, onThemeChange, themeMode, themeStyle, themeVisualKey } from './theme';
+import { chatCornerGlow } from './chat-glow';
 import MobileWindowGlow from './MobileWindowGlow';
 import { mobileGlowActive } from './glow-mode';
 
-// v6（2026-12-12）：整窗暖桃渐变停用。这一层仍然存在（结构不变：拖动带/标题栏/内容共用同一父容器），
-// 但只铺中性底色 colors.bg —— 浅色 #f6f7f9、深色 #111113，卡片仍是白/深灰实底。
-// 自己订阅主题：这一层在 AppRoot（key={theme} 重挂的树）外面，主题一翻不会跟着重画。
+// #6142 — 整窗最外层容器（拖动带/标题栏/内容共享父容器）：
+// - 默认 `neutral` 只铺纯底色 `colors.bg`（零背景渐变）；
+// - 当用户在「设置 → 外观」选择 `warm-glow` / `mist` / `sage` / `dusk` 时，叠加对应轻氛围层。
+// 自己订阅 themeVisualKey：这一层在 AppRoot（key 重挂的树）外面，主题或风格切换即时重画。
 export default function WindowGlowRoot({ children }: { children: ReactNode }) {
-  const mode = useSyncExternalStore(onThemeChange, themeMode, themeMode);
+  const visualKey = useSyncExternalStore(onThemeChange, themeVisualKey, themeVisualKey);
   const native = mobileGlowActive();
   if (native) return <MobileWindowGlow>{children}</MobileWindowGlow>;
-  void mode;
+  void visualKey;
+  const style = themeStyle();
+  if (style === 'neutral') {
+    return (
+      <View style={[{ flex: 1, backgroundColor: colors.bg }]} testID="window-glow-root">
+        {children}
+      </View>
+    );
+  }
+  const glow = chatCornerGlow(colors.bg, themeMode(), style);
   return (
-    <View style={[{ flex: 1, backgroundColor: colors.bg }]} testID="window-glow-root">
+    <View style={[{ flex: 1 }, glow]} testID="window-glow-root">
       {children}
     </View>
   );
