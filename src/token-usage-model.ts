@@ -36,6 +36,9 @@ export interface OpencodeUsageSnapshot {
   cost_usd: number | null;
 }
 
+/** Runtime-agnostic alias of `OpencodeUsageSnapshot` (OpenCode / Codex / Claude). */
+export type ContextUsageSnapshot = OpencodeUsageSnapshot;
+
 export interface NodeTokenUsageSummary {
   network_id?: string | null;
   node_id: string | null;
@@ -507,17 +510,29 @@ export function parseOpencodeUsage(raw: unknown): OpencodeUsageSnapshot | null {
   };
 }
 
-export function extractOpencodeUsage(
+/** Runtime-agnostic alias of `parseOpencodeUsage`. */
+export const parseContextUsage = parseOpencodeUsage;
+
+/**
+ * Extract optional context/session usage snapshot from a node/session record or config_snapshot.
+ * Prefers runtime-agnostic `context_usage` and falls back to legacy `opencode_usage`.
+ */
+export function extractContextUsage(
   source: {
+    context_usage?: unknown;
     opencode_usage?: unknown;
-    config_snapshot?: { opencode_usage?: unknown } | object | null;
+    config_snapshot?: { context_usage?: unknown; opencode_usage?: unknown } | object | null;
   } | null | undefined,
-): OpencodeUsageSnapshot | null {
+): ContextUsageSnapshot | null {
   if (!source) return null;
-  const snap = source.config_snapshot as { opencode_usage?: unknown } | null | undefined;
-  return parseOpencodeUsage(source.opencode_usage)
+  const snap = source.config_snapshot as { context_usage?: unknown; opencode_usage?: unknown } | null | undefined;
+  return parseContextUsage(source.context_usage)
+    ?? parseOpencodeUsage(source.opencode_usage)
+    ?? parseContextUsage(snap?.context_usage)
     ?? parseOpencodeUsage(snap?.opencode_usage);
 }
+
+export const extractOpencodeUsage = extractContextUsage;
 
 /** Compact K / M / B formatter (e.g. 850 -> "850", 1200 -> "1.2K", 64000 -> "64K", 7300000 -> "7.3M"). */
 export function formatTokenCount(raw: number): string {
