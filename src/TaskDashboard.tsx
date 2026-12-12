@@ -7,7 +7,8 @@ import { useTranslation } from './i18n-react';
 // - 手机 390px：单张紧凑摘要卡（主数 + 真诚趋势 + 三等列）→ 最近完成（3行）→ 近30天趋势 → 完成榜 → 项目分布 → 12周热力图 → 标签分布。
 // - 桌面 1280px+：居中 maxWidth 1200、一行 4 张等高摘要卡 → 12 列网格（7+5 / 6+6 / 整行热力图 / 标签分布），按实际内容区宽度优雅降级。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import * as ReactNative from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import AliasAvatar from './AliasAvatar';
@@ -165,9 +166,16 @@ function useReduceMotion(): boolean {
       mql.addEventListener?.('change', onChange);
       return () => mql.removeEventListener?.('change', onChange);
     }
+    const a11yInfo = (ReactNative as {
+      AccessibilityInfo?: {
+        isReduceMotionEnabled?: () => Promise<boolean>;
+        addEventListener?: (event: string, cb: (v: boolean) => void) => { remove?: () => void };
+      };
+    }).AccessibilityInfo;
+    if (!a11yInfo) return;
     let alive = true;
-    AccessibilityInfo.isReduceMotionEnabled?.().then(v => { if (alive) setReduced(!!v); }).catch(() => {});
-    const sub = AccessibilityInfo.addEventListener?.('reduceMotionChanged', v => setReduced(!!v));
+    a11yInfo.isReduceMotionEnabled?.().then(v => { if (alive) setReduced(!!v); }).catch(() => {});
+    const sub = a11yInfo.addEventListener?.('reduceMotionChanged', v => setReduced(!!v));
     return () => { alive = false; sub?.remove?.(); };
   }, []);
   return reduced;
@@ -936,8 +944,7 @@ function DailyChart({
                   style={[
                     c.axisText,
                     c.tick,
-                    isFirst && c.tickFirst,
-                    isLast && c.tickLast,
+                    isFirst ? c.tickFirst : isLast ? c.tickLast : c.tickCenter,
                   ]}
                   testID="dash-tick"
                 >
@@ -1793,9 +1800,10 @@ const makeDashStyles = () => {
     },
     xAxis: { flexDirection: 'row', marginLeft: 26, marginTop: 4 },
     xTickSlot: { flex: 1, height: 16 },
-    tick: { position: 'absolute', width: 48, left: '50%', marginLeft: -24, textAlign: 'center' },
-    tickFirst: { left: 0, marginLeft: 0, textAlign: 'left' },
-    tickLast: { left: undefined, right: 0, marginLeft: 0, textAlign: 'right' },
+    tick: { position: 'absolute', width: 48 },
+    tickCenter: { left: '50%', marginLeft: -24, textAlign: 'center' },
+    tickFirst: { left: 0, textAlign: 'left' },
+    tickLast: { right: 0, textAlign: 'right' },
 
     // Leaderboard
     lbRow: {
