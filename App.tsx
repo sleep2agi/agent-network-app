@@ -1015,6 +1015,16 @@ function AppRoot() {
     );
   }
 
+  // #6140 P0：名片宿主必须在**每一个**窗口分支都挂着。
+  // 0.2.697 只挂在默认分支，桌面主窗口与独立聊天窗提前 return，导致桌面端点头像完全没反应。
+  const profileCardHost = cfg ? (
+    <ProfileCardHost
+      cfg={cfg}
+      onMessage={(alias: string) => setScreen({ name: 'chat', alias, networkId: cfg.networkId })}
+      onOpenRules={(alias: string) => setScreen({ name: 'nodeDetail', alias, focusRules: true })}
+    />
+  ) : null;
+
   // A window opened from the agent context menu is a WeChat-style detached
   // conversation: chat chrome only. Never mount DesktopWorkspace here, even
   // when the detached window is wide enough for the normal three-column UI.
@@ -1047,6 +1057,7 @@ function AppRoot() {
             windowChrome={windowChrome}
           />
         )}
+        {profileCardHost}
         <DesktopMessageListener cfg={cfg} />
         {/* On a chat the pin toggle is 聊天信息 → 窗口置顶; the header keeps a single ⋯. */}
         <DesktopWindowPin hidden={screen.name === 'chat'} />
@@ -1089,6 +1100,7 @@ function AppRoot() {
       <SafeAreaView key={workspaceKey} edges={rootSafeEdges} style={[styles.root, rootInset, { backgroundColor: 'transparent' }]}>
         <StatusBar barStyle={themeMode() === 'light' ? 'dark-content' : 'light-content'} backgroundColor={colors.bg} />
         <DesktopWorkspace cfg={cfg} screen={screen} setScreen={setScreen} onSelectAgentsTab={() => onNavPress('agents')} onLogout={removeActiveProfile} onLocalDataDeleted={finishLocalDataDeletion} onAddAccount={() => { setReauthProfile(null); setScreen({ name: 'login' }); }} onSwitchProfile={activateProfile} onReauthProfile={requestProfileReauth} onProfileEdited={reloadEditedProfile} />
+        {profileCardHost}
         <DesktopMessageListener cfg={cfg} onOpenTask={id => openTaskNotice(id, cfg, setScreen)} />
         {trayWindow ? <DesktopNotifier onOpenChat={(alias, messageId) => setScreen({ name: 'chat', alias, ...(messageId ? { focusTaskId: messageId, focusSilent: true } : {}) })} onOpenTask={(id, net) => openTaskRef(id, net, cfg, setScreen)} profileKey={notifyProfileKey(cfg)} /> : null}
         <LastCrashChip cfg={cfg} />
@@ -1102,7 +1114,7 @@ function AppRoot() {
         barStyle={themeMode() === 'light' ? 'dark-content' : 'light-content'}
         backgroundColor={colors.bg}
       />
-      {cfg ? <ProfileCardHost cfg={cfg} onMessage={(alias: string) => setScreen({ name: 'chat', alias, networkId: cfg.networkId })} onOpenRules={(alias: string) => setScreen({ name: 'nodeDetail', alias, focusRules: true })} /> : null}
+      {profileCardHost}
       {screen.name !== 'login' && cfg ? <DesktopMessageListener cfg={cfg} onOpenTask={id => openTaskNotice(id, cfg, setScreen)} /> : null}
       {/* 0.2.107 手机系统通知:登出(cfg=null)也要挂着,好让运行时停掉轮询和前台服务。 */}
       {Platform.OS === 'android' || Platform.OS === 'ios' ? <MobileNotifier cfg={cfg} onOpenChat={(alias, messageId) => setScreen({ name: 'chat', alias, ...(messageId ? { focusTaskId: messageId, focusSilent: true } : {}) })} onOpenTask={taskId => setScreen({ name: 'taskDetail', taskId })} onOpenRequirement={(requirementId, networkId) => openTaskRef(requirementId, networkId, cfg, setScreen)} /> : null}

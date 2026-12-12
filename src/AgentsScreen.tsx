@@ -990,7 +990,7 @@ export default function AgentsScreen({
       delayLongPress={400}
     >
       <View style={styles.avatarWrap}>
-        <Pressable onPress={e => { e.stopPropagation?.(); requestProfileCard(item.alias, item.node_id ?? undefined); }} accessibilityRole="button" accessibilityLabel={`查看 ${item.alias} 的名片`}>
+        <Pressable onPress={e => { e.stopPropagation?.(); requestProfileCard(item.alias, item.node_id ?? undefined); }} accessibilityRole="button" accessibilityLabel={t('profileCard.open', { name: item.alias })}>
           <AvatarStatusRing status={item.status} active={isRingActive(item.alias)} size={ds(34)} testID={`agent-ring-${item.alias}`}>
             <AliasAvatar alias={item.alias} size={34} />
           </AvatarStatusRing>
@@ -1234,7 +1234,7 @@ export default function AgentsScreen({
       >
         <View style={[rowStyles.avatar, isNarrow && { width: narrowAvatarSize, height: narrowAvatarSize }]}>
           <View style={!model.status.online ? rowStyles.avatarOffline : null}>
-            <Pressable onPress={e => { e.stopPropagation?.(); requestProfileCard(item.alias, item.node_id ?? undefined); }} accessibilityRole="button" accessibilityLabel={`查看 ${item.alias} 的名片`}>
+            <Pressable onPress={e => { e.stopPropagation?.(); requestProfileCard(item.alias, item.node_id ?? undefined); }} accessibilityRole="button" accessibilityLabel={t('profileCard.open', { name: item.alias })}>
               <AvatarStatusRing status={item.status} active={isRingActive(item.alias)} size={rowAvatarSize} testID={`agent-ring-${item.alias}`}>
                 <AliasAvatar alias={item.alias} size={rowAvatarSize} fixedSize />
               </AvatarStatusRing>
