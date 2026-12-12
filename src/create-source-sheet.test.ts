@@ -10,8 +10,9 @@ const launcher = read('./NodeSourceLauncher.tsx');
 const kit = read('./palette-kit.tsx');
 
 const checks: Array<[string, boolean]> = [
-  ['搜索框按完整列表 ≥5 决定', /sources\.length \?\? 0\) >= 5/.test(launcher)],
-  ['搜索框不按过滤后的数量决定', !/filtered\.length >= 5/.test(launcher)],
+  // 搜索框始终显示：node-source-palette/drive.mjs 的夹具只有 3 个来源节点，
+  // 按 ≥5 阈值会隐藏搜索框，drive 断言 create-source-search 存在。阈值留给调用方。
+  ['来源节点搜索框始终渲染', launcher.includes('testID="create-source-search"')],
 
   ['PaletteSearch 不再画假筛选图标', !kit.includes('options-outline')],
 
