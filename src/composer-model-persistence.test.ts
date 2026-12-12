@@ -48,9 +48,9 @@ ck('用 confirmComposerModelSwitch 判定（本次 updateId + 读回）',
 ck('只 ACK 未读回时给回执提示且不关面板',
   palette.includes('appliedNoReadback') && !/verdict\.ackOnly[\s\S]{0,120}closeRef\.current\(\)/.test(palette));
 
-// 3) 面板按节点重挂 + 渲染态带作用域身份（换节点/换账号不串）。
+// 3) 面板按节点重挂 + 渲染态带作用域身份（换节点/换账号不串，且使用稳定 wantedNodeId 避免打开时二次卸载重挂）。
 ck('面板 key 含 账号|网络|别名|节点',
-  /key=\{`\$\{cfg\.profileId \?\? cfg\.serverUrl\}\|\$\{cfg\.networkId \?\? ''\}\|\$\{alias\}\|\$\{targetNode\?\.node_id \?\? 'none'\}`\}/.test(chat));
+  /key=\{`\$\{cfg\.profileId \?\? cfg\.serverUrl\}\|\$\{cfg\.networkId \?\? ''\}\|\$\{alias\}\|\$\{wantedNodeId \?\? 'none'\}`\}/.test(chat));
 ck('渲染态用 scope 对象身份比较（A→B→A 也换新 scope）',
   /useMemo\(\(\) => \(\{\}\), \[cfg, alias\]\)/.test(chat) && /useMemo\(\(\) => \(\{\}\), \[composerModelScope, scopeToken\]\)/.test(chat));
 ck('scopeToken 含 profileId / serverUrl / networkId / alias / 节点',

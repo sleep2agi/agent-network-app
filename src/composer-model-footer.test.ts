@@ -73,7 +73,7 @@ ck('input row carries the bottom safe-area inset', inputRow.includes('paddingBot
 ck('model row no longer carries the inset', !row.includes('composerInset'));
 ck('footer aligns cleanly with 12px horizontal padding and 8px gap (#6159)',
   !row.includes('paddingLeft: modelRowInset.left')
-  && chat.includes("composerModelRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, marginTop: spacing.xs, marginBottom: spacing.sm }"));
+  && chat.includes("composerModelRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md }"));
 ck('long model names truncate to one line', /numberOfLines=\{1\} ellipsizeMode="middle" testID="composer-model"/.test(row));
 ck('mobile variant pill renders fixed-prefix variant state', row.includes('{composerVariantPillText(variantPillState)}'));
 ck('a11y label uses composerVariantPillA11y', row.includes('composerVariantPillA11y(variantPillState)'));

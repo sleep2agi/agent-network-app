@@ -208,7 +208,7 @@ try {
   ck('desktop run has no page errors', errors.length === 0);
   await page.close();
 
-  // 11) Phone viewport: same floating shape above the composer, same data, NO autoFocus on open.
+  // 11) Phone viewport: unified native Modal bottom sheet (<= 75% height), same data, NO autoFocus on open.
   const phone = await mount({ width: 390, height: 844 });
   await waitModel(phone.page, 'MiniMax-M3.1-Flash');
   await open(phone.page);
@@ -217,12 +217,13 @@ try {
   const phoneActiveTag = await phone.page.evaluate(() => document.activeElement?.tagName || '');
   ck('phone palette does not auto-focus search input on open', phoneActiveTag !== 'INPUT' && phoneActiveTag !== 'TEXTAREA');
   const pBox = await phone.page.getByTestId('composer-model-sheet').boundingBox();
-  const pFooter = await phone.page.getByTestId('composer-model-entry').boundingBox();
-  ck('phone palette sits above the composer footer', !!pBox && !!pFooter && pBox.y + pBox.height <= pFooter.y + 1);
-  ck('phone palette stays inside the viewport', !!pBox && pBox.y >= 0 && pBox.y + pBox.height <= 844);
+  const hasBackdrop = (await phone.page.getByTestId('model-palette-backdrop').count()) === 1;
+  ck('phone palette opens as bottom Modal sheet within 75% viewport height', !!pBox && hasBackdrop && pBox.y >= 0 && pBox.y + pBox.height <= 844 + 1 && pBox.height <= Math.ceil(844 * 0.75) + 2);
   ck('phone group counts match', (await phone.page.getByTestId('model-palette-group-count-tianma').innerText()) === '2');
   ck('phone current row checked once', (await phone.page.locator('[data-testid^="model-palette-check-"]').count()) === 1);
   await phone.page.screenshot({ path: `${OUT}/phone-palette.png` });
+  await phone.page.getByTestId('model-palette-backdrop').click({ position: { x: 195, y: 80 } });
+  await phone.page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 2000 });
   ck('phone run has no page errors', phone.errors.length === 0);
   await phone.page.close();
 

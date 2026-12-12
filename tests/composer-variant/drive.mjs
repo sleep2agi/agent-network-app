@@ -74,6 +74,31 @@ function fixtureScript() {
       opencode_catalog_variants: [],
       modelVariant: undefined,
     }),
+    Agy: {
+      alias: '通信鸽AGY',
+      node_id: 'n_agy',
+      network_id: 'net-sweep',
+      runtime: 'antigravity-acp',
+      status: 'idle',
+      version: '2.5.0-preview.321',
+      config_revision: 1,
+      config_update_capable: true,
+      agy_hot_model_capable: true,
+      agy_models: [
+        'gemini-4-neon-xhigh',
+        'gemini-4-neon-high',
+        'gemini-4-neon-medium',
+        'gemini-4-carbon-xhigh',
+        'gemini-4-carbon-high',
+        'gemini-4-argon-high',
+        'claude-opus-5-5-high',
+        'claude-sonnet-5-5-high',
+        'gemini-3.8-flash-high',
+        'gemini-pro-orchestrator',
+      ],
+      model: 'gemini-4-neon-xhigh',
+      model_effective: 'gemini-4-neon-xhigh',
+    },
   };
   delete window.__vNodes.Missing.modelVariant;
   delete window.__vNodes.Unavail.modelVariant;
@@ -84,6 +109,7 @@ function fixtureScript() {
   window.__vPendingApply = null;
   window.__vWrites = [];
   window.__vConfigReads = 0;
+  window.__vNodeListReads = 0;
   window.__vCatalogReads = 0;
 
   const mcp = value => ({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify(value) }] } });
@@ -105,6 +131,7 @@ function fixtureScript() {
       };
     }
     if (url.pathname === '/api/nodes') {
+      if (url.searchParams.get('light') !== '1') window.__vNodeListReads += 1;
       return { ok: true, nodes: Object.values(window.__vNodes) };
     }
     const cfgMatch = /^\/api\/nodes\/(n_[^/]+)\/config$/.exec(url.pathname);
@@ -117,7 +144,11 @@ function fixtureScript() {
         const p = window.__vPendingApply;
         window.__vPendingApply = null;
         if (p.mode === 'applied') {
-          n.modelVariant = p.variant;
+          if (p.model) {
+            n.model = p.model;
+            n.model_effective = p.model;
+          }
+          if ('variant' in p) n.modelVariant = p.variant;
           n.last_update = { update_id: p.update_id, status: 'applied', terminal: true, requested_model: n.model_effective };
         }
       }
@@ -152,6 +183,12 @@ function fixtureScript() {
       }
       n.config_revision += 1;
       if (args.patch.model) {
+        if (window.__vConfirmDelayMs > 0) {
+          n.last_update = { update_id, status: 'pending', terminal: false, requested_model: args.patch.model };
+          window.__vConfirmReadyAt = Date.now() + window.__vConfirmDelayMs;
+          window.__vPendingApply = { node_id: n.node_id, update_id, model: args.patch.model, mode: 'applied' };
+          return mcp({ ok: true, update_id, apply_mode: 'hot' });
+        }
         n.model = args.patch.model;
         n.model_effective = args.patch.model;
         n.last_update = { update_id, status: 'applied', terminal: true, requested_model: args.patch.model };
@@ -235,21 +272,22 @@ try {
     const { ctx, page, errors } = await openChat({ mobile: true });
     // DoD #1: Without opening any panel, first paint reads real config & shows short model + 思考 · 默认.
     await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 默认', null, { timeout: 10000 });
-    ck('390 first-paint shows short model gpt-6.3-astra without openai/ prefix', (await modelText()).trim() === 'gpt-6.3-astra', await modelText());
+    ck('390 first-paint shows short model gpt-6.3-astra without openai/ prefix', (await modelText(page)).trim() === 'gpt-6.3-astra', await modelText(page));
     ck('390 first-paint model a11y preserves full openai/gpt-6.3-astra ID',
       ((await page.getByTestId('composer-model-entry').getAttribute('aria-label')) || '').includes('openai/gpt-6.3-astra'));
-    ck('390 first-paint immediately shows 思考 · 默认 without opening panel', (await variantText()).trim() === '思考 · 默认', await variantText());
+    ck('390 first-paint immediately shows 思考 · 默认 without opening panel', (await variantText(page)).trim() === '思考 · 默认', await variantText(page));
     ck('390 first-paint does NOT preload 81-model daemon catalog', await page.evaluate(() => window.__vCatalogReads === 0));
 
     // DoD #2: Layout, touch targets >=44x44, no overlap with voice/input row, zero horizontal overflow.
     const geom390 = await page.evaluate(() => {
       const m = document.querySelector('[data-testid="composer-model-entry"]')?.getBoundingClientRect();
       const v = document.querySelector('[data-testid="composer-variant-entry"]')?.getBoundingClientRect();
-      const input = document.querySelector('[data-testid="composer-model-row"]')?.nextElementSibling?.getBoundingClientRect();
+      const inputRow = document.querySelector('[data-testid="composer-model-row"]')?.nextElementSibling;
+      const inputCtrl = inputRow?.querySelector('textarea, [role="button"], button')?.getBoundingClientRect();
       return {
         m: m ? { x: m.x, y: m.y, w: m.width, h: m.height, right: m.right, bottom: m.bottom } : null,
         v: v ? { x: v.x, y: v.y, w: v.width, h: v.height, right: v.right, bottom: v.bottom } : null,
-        inputTop: input ? input.top : null,
+        inputCtrlTop: inputCtrl ? inputCtrl.top : null,
         docW: document.documentElement.scrollWidth,
         vw: window.innerWidth,
       };
@@ -261,8 +299,8 @@ try {
       && geom390.v.w >= 44 && geom390.v.h >= 44
       && geom390.v.x >= geom390.m.right + 7,
       JSON.stringify(geom390));
-    ck('390 pills sit >= 8px above input/voice row (zero overlap)',
-      !!geom390.v && geom390.inputTop !== null && geom390.inputTop - geom390.v.bottom >= 7.5,
+    ck('390 pills sit >= 8px above input/voice control (zero overlap)',
+      !!geom390.v && geom390.inputCtrlTop !== null && geom390.inputCtrlTop - geom390.v.bottom >= 7.5,
       JSON.stringify(geom390));
     await shot(page, 'mobile-390-initial.png');
 
@@ -331,7 +369,7 @@ try {
     // Wait for 1.5s confirmation to settle.
     await page.waitForFunction(() => !document.querySelector('[data-testid="composer-variant-status"]')
       && (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 高', null, { timeout: 8000 });
-    ck('390 1.5s delayed write confirms and clears waiting note', (await variantText()).trim() === '思考 · 高');
+    ck('390 1.5s delayed write confirms and clears waiting note', (await variantText(page)).trim() === '思考 · 高');
     await shot(page, 'mobile-390-variant-confirmed.png');
 
     // DoD #1: Close picker and advance clock +36s and +60s -> real variant STILL shown (NOT cleared!).
@@ -341,11 +379,11 @@ try {
     });
     await mobileInput.fill('保留草稿内容 36s');
     await page.waitForTimeout(120);
-    ck('390 after 36s confirmed variant 思考 · 高 persists (never cleared)', (await variantText()).trim() === '思考 · 高');
+    ck('390 after 36s confirmed variant 思考 · 高 persists (never cleared)', (await variantText(page)).trim() === '思考 · 高');
     await page.evaluate(() => { Date.now = () => window.__realNow() + 60_000; });
     await mobileInput.fill('保留草稿内容 60s');
     await page.waitForTimeout(120);
-    ck('390 after 60s confirmed variant 思考 · 高 still persists', (await variantText()).trim() === '思考 · 高');
+    ck('390 after 60s confirmed variant 思考 · 高 still persists', (await variantText(page)).trim() === '思考 · 高');
     await page.evaluate(() => { Date.now = window.__realNow; });
 
     // Background / unfocused -> 0 extra config polls.
@@ -369,15 +407,20 @@ try {
     await page.getByTestId('variant-picker-option-low').click();
     await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant-status"]')?.textContent || '').includes('未切换，仍为高'), null, { timeout: 5000 });
     ck('390 explicit refusal restores previous confirmed variant 思考 · 高 with notice',
-      (await variantText()).trim() === '思考 · 高'
+      (await variantText(page)).trim() === '思考 · 高'
       && (await page.getByTestId('composer-variant-status').innerText()).includes('未切换，仍为高'));
     await shot(page, 'mobile-390-variant-rejected.png');
 
-    // DoD #3: Open slimmed Model Palette on 390 -> NO autoFocus (focus log), 81 models searchable, model-only patch, draft preserved!
+    // DoD #3: Open slimmed Model Palette on 390 -> NO autoFocus (focus log), 0 extra /api/nodes reads, 81 models searchable, model-only patch, draft preserved!
     await page.evaluate(() => { window.__vMode = 'applied'; });
+    const nodesReadsBeforeOpen390 = await page.evaluate(() => window.__vNodeListReads);
     await page.getByTestId('composer-model-entry').click();
     await page.getByTestId('composer-model-sheet').waitFor({ timeout: 5000 });
     await page.getByTestId('model-palette-row-openai/gpt-6.3-astra').waitFor({ timeout: 5000 });
+    const nodesReadsAfterOpen390 = await page.evaluate(() => window.__vNodeListReads);
+    ck('390 opening model sheet after same-scope prefetch triggers 0 extra /api/nodes reads',
+      nodesReadsAfterOpen390 === nodesReadsBeforeOpen390,
+      `before=${nodesReadsBeforeOpen390} after=${nodesReadsAfterOpen390}`);
     const modelFocus390 = await activeFocusInfo(page);
     console.log('FOCUS_LOG 390_model_open:', JSON.stringify(modelFocus390));
     ck('390 model palette does NOT auto-focus search input on first open',
@@ -408,7 +451,7 @@ try {
     const { ctx, page, errors } = await openChat({ mobile: false, reducedMotion: 'reduce' });
     await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 默认', null, { timeout: 10000 });
     ck('1280 first-paint shows gpt-6.3-astra & 思考 · 默认 without opening panel',
-      (await modelText()).trim() === 'gpt-6.3-astra' && (await variantText()).trim() === '思考 · 默认');
+      (await modelText(page)).trim() === 'gpt-6.3-astra' && (await variantText(page)).trim() === '思考 · 默认');
     const geom1280 = await page.evaluate(() => {
       const m = document.querySelector('[data-testid="composer-model-entry"]')?.getBoundingClientRect();
       const v = document.querySelector('[data-testid="composer-variant-entry"]')?.getBoundingClientRect();
@@ -480,7 +523,7 @@ try {
     // Wait for 6s delayed confirmation to arrive & clear waiting state.
     await page.waitForFunction(() => !document.querySelector('[data-testid="composer-variant-status"]')
       && (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 高', null, { timeout: 12000 });
-    ck('1280 6s delayed write confirms to 思考 · 高', (await variantText()).trim() === '思考 · 高');
+    ck('1280 6s delayed write confirms to 思考 · 高', (await variantText(page)).trim() === '思考 · 高');
     await shot(page, 'desktop-1280-variant-confirmed.png');
 
     // Verify all remaining standard levels (none/low/medium/xhigh/max + default null) quickly.
@@ -506,7 +549,7 @@ try {
     await page.getByTestId('composer-variant-entry').click();
     await page.getByTestId('variant-picker-option-high').click();
     await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant-status"]')?.textContent || '').includes('未切换，仍为默认'), null, { timeout: 5000 });
-    ck('1280 explicit refusal restores 思考 · 默认 with exact copy 未切换，仍为默认', (await variantText()).trim() === '思考 · 默认');
+    ck('1280 explicit refusal restores 思考 · 默认 with exact copy 未切换，仍为默认', (await variantText(page)).trim() === '思考 · 默认');
     await shot(page, 'desktop-1280-variant-rejected.png');
 
     // DoD #4: ACK-only timeout → 尚未确认 · 刷新状态 (read-only refresh confirms late receipt with 0 extra writes!).
@@ -517,7 +560,7 @@ try {
     await page.getByTestId('composer-variant-refresh').waitFor({ timeout: 20000 });
     ck('1280 ACK-only timeout shows 尚未确认 · 刷新状态 without falsely claiming confirmed',
       (await page.getByTestId('composer-variant-refresh').innerText()).includes('尚未确认 · 刷新状态')
-      && (await variantText()).trim() === '思考 · 默认');
+      && (await variantText(page)).trim() === '思考 · 默认');
     // Simulate late receipt arriving on node, then click 刷新状态 -> 0 new writes, confirms 思考 · 高!
     await page.evaluate(() => { window.__vNodes.Dash.modelVariant = 'high'; });
     await page.getByTestId('composer-variant-refresh').click();
@@ -532,17 +575,17 @@ try {
     await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 低', null, { timeout: 10000 });
     await page.evaluate(() => { if (window.__releaseConfig) window.__releaseConfig(); });
     await page.waitForTimeout(150);
-    ck('1280 late node-A config cannot overwrite node-B 思考 · 低', (await variantText()).trim() === '思考 · 低');
+    ck('1280 late node-A config cannot overwrite node-B 思考 · 低', (await variantText(page)).trim() === '思考 · 低');
 
     await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'chat', alias: '通信缺档' }));
     await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 未获取', null, { timeout: 10000 });
-    ck('1280 missing modelVariant renders 思考 · 未获取 (never infers default)', (await variantText()).trim() === '思考 · 未获取');
+    ck('1280 missing modelVariant renders 思考 · 未获取 (never infers default)', (await variantText(page)).trim() === '思考 · 未获取');
 
     await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'chat', alias: '通信旧版' }));
     await page.waitForTimeout(300);
     ck('1280 v1 unsupported node hides or marks variant unavailable without write entry',
       (await page.getByTestId('composer-variant-entry').count()) === 0
-      || (await variantText()).trim() === '思考 · 不可用');
+      || (await variantText(page)).trim() === '思考 · 不可用');
 
     // Switch back to 通信Dash欧 and capture desktop 81-model palette screenshot.
     await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'chat', alias: '通信Dash欧' }));
@@ -552,6 +595,118 @@ try {
     await shot(page, 'desktop-1280-model-palette.png');
 
     ck('1280 run has no page errors', errors.length === 0, errors.join(' | '));
+    await ctx.close();
+  }
+
+  // =========================================================================
+  // 3) MOBILE 390x844 AGY (#88022 / #88023) — Native Modal Sheet, >=5 rows, Gemini 4 Neon untruncated, <=250ms interactive close
+  // =========================================================================
+  {
+    const { ctx, page, errors } = await openChat({ mobile: true, alias: '通信鸽AGY' });
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-model"]')?.textContent || '').trim() === 'gemini-4-neon-xhigh', null, { timeout: 10000 });
+    // Wait briefly so initial same-scope prefetch settles.
+    await page.waitForFunction(() => window.__vNodeListReads >= 1, null, { timeout: 5000 });
+    const agyNodesBefore = await page.evaluate(() => window.__vNodeListReads);
+
+    await page.getByTestId('composer-model-entry').click();
+    await page.getByTestId('composer-model-sheet').waitFor({ timeout: 5000 });
+    await page.getByTestId('model-palette-acp-suggest-gemini-4-neon-xhigh').waitFor({ timeout: 5000 });
+    const agyNodesAfter = await page.evaluate(() => window.__vNodeListReads);
+    ck('390 AGY open after same-scope prefetch triggers 0 extra /api/nodes fetches',
+      agyNodesAfter === agyNodesBefore, `before=${agyNodesBefore} after=${agyNodesAfter}`);
+
+    const agyFocus = await activeFocusInfo(page);
+    console.log('FOCUS_LOG 390_agy_model_open:', JSON.stringify(agyFocus));
+    ck('390 AGY model sheet does NOT auto-focus search input on first open',
+      agyFocus.tag !== 'INPUT' && agyFocus.tag !== 'TEXTAREA', JSON.stringify(agyFocus));
+
+    const agyGeom = await page.evaluate(() => {
+      const sheet = document.querySelector('[data-testid="composer-model-sheet"]')?.getBoundingClientRect();
+      const list = document.querySelector('[data-testid="model-palette-list"]')?.getBoundingClientRect();
+      const rows = [...document.querySelectorAll('[data-testid^="model-palette-acp-suggest-"]')];
+      let fullVisible = 0;
+      let minRowH = Infinity;
+      for (const r of rows) {
+        const b = r.getBoundingClientRect();
+        if (b.height > 0 && b.height < minRowH) minRowH = b.height;
+        if (list && b.height >= 48 && b.top >= list.top - 1 && b.bottom <= list.bottom + 1) {
+          fullVisible += 1;
+        }
+      }
+      const checkLabel = id => {
+        const el = document.querySelector(`[data-testid="model-palette-row-label-${id}"]`);
+        if (!el) return null;
+        return { text: (el.textContent || '').trim(), clientW: el.clientWidth, scrollW: el.scrollWidth };
+      };
+      return {
+        sheetH: sheet ? sheet.height : 0,
+        fullVisible,
+        minRowH: Number.isFinite(minRowH) ? minRowH : 0,
+        selectedNeon: checkLabel('gemini-4-neon-xhigh'),
+        unselectedNeon: checkLabel('gemini-4-neon-high'),
+      };
+    });
+    ck('390 AGY sheet <= 75% viewport height and >= 5 full model rows (>=48px) visible on first paint',
+      agyGeom.sheetH <= Math.ceil(844 * 0.75) + 2 && agyGeom.fullVisible >= 5 && agyGeom.minRowH >= 48,
+      JSON.stringify(agyGeom));
+    ck('390 AGY Gemini 4 Neon is single-line untruncated in BOTH selected and unselected rows',
+      agyGeom.selectedNeon?.text === 'Gemini 4 Neon'
+      && agyGeom.selectedNeon.scrollW <= agyGeom.selectedNeon.clientW + 1
+      && agyGeom.unselectedNeon?.text === 'Gemini 4 Neon'
+      && agyGeom.unselectedNeon.scrollW <= agyGeom.unselectedNeon.clientW + 1,
+      JSON.stringify(agyGeom));
+    await shot(page, 'mobile-390-agy-model-sheet.png');
+
+    // Scroll inside AGY list -> underlying chat scroll position does NOT move.
+    const listBox = await page.getByTestId('model-palette-list').boundingBox();
+    const chatScrollBefore = await page.evaluate(() => {
+      const sc = [...document.querySelectorAll('[data-testid="chat-pane"] *')].find(el => {
+        const cs = getComputedStyle(el);
+        return (cs.overflowY === 'auto' || cs.overflowY === 'scroll') && el.scrollHeight > el.clientHeight;
+      });
+      return sc ? sc.scrollTop : 0;
+    });
+    if (listBox) {
+      await page.mouse.move(listBox.x + listBox.width / 2, listBox.y + listBox.height / 2);
+      await page.mouse.wheel(0, 240);
+      await page.waitForTimeout(120);
+    }
+    const chatScrollAfter = await page.evaluate(() => {
+      const sc = [...document.querySelectorAll('[data-testid="chat-pane"] *')].find(el => {
+        const cs = getComputedStyle(el);
+        return (cs.overflowY === 'auto' || cs.overflowY === 'scroll') && el.scrollHeight > el.clientHeight;
+      });
+      return sc ? sc.scrollTop : 0;
+    });
+    ck('390 AGY scrolling model list does not scroll underlying chat', chatScrollBefore === chatScrollAfter,
+      `before=${chatScrollBefore} after=${chatScrollAfter}`);
+
+    // Tap backdrop -> closes cleanly with no click-through.
+    await page.getByTestId('model-palette-backdrop').click({ position: { x: 195, y: 80 } });
+    await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 2000 });
+    ck('390 AGY tapping scrim backdrop closes modal sheet cleanly',
+      (await page.getByTestId('composer-model-sheet').count()) === 0);
+
+    // Slow 2s receipt: select gemini-4-carbon-high -> backdrop disappears & chat input interactive <= 250ms!
+    await page.evaluate(() => { window.__vConfirmDelayMs = 2000; window.__vMode = 'applied'; });
+    await page.getByTestId('composer-model-entry').click();
+    await page.getByTestId('model-palette-acp-suggest-gemini-4-carbon-high').waitFor({ timeout: 5000 });
+    const tAgy = Date.now();
+    await page.getByTestId('model-palette-acp-suggest-gemini-4-carbon-high').click();
+    await page.getByTestId('model-palette-backdrop').waitFor({ state: 'detached', timeout: 1000 });
+    const agyInput = page.locator('textarea').last();
+    await agyInput.fill('切模型后立刻可打字');
+    const agyInteractiveMs = Date.now() - tAgy;
+    ck('390 AGY slow-receipt tap closes modal backdrop & restores chat interaction <= 250ms',
+      agyInteractiveMs <= 250 && (await agyInput.inputValue()) === '切模型后立刻可打字'
+      && (await modelText(page)).trim() === 'gemini-4-carbon-high',
+      `interactive=${agyInteractiveMs}ms model=${await modelText(page)}`);
+
+    // Wait for background confirmation to settle cleanly.
+    await page.waitForFunction(() => !document.querySelector('[data-testid="composer-model-status"]')
+      && (document.querySelector('[data-testid="composer-model"]')?.textContent || '').trim() === 'gemini-4-carbon-high', null, { timeout: 8000 });
+    ck('390 AGY background confirmation settles to gemini-4-carbon-high', (await modelText(page)).trim() === 'gemini-4-carbon-high');
+    ck('390 AGY run has no page errors', errors.length === 0, errors.join(' | '));
     await ctx.close();
   }
 

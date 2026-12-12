@@ -116,7 +116,8 @@ for (const f of files) {
 // 2026-10-08 +1:AgentTeams 手机「Agent 组织」全屏页(#766,同 OrgChart:底部面板和遮罩画在避让层外面)。
 // 个数变了 ⇒ 有人新加 / 删了带键盘避让的弹窗:先按上面三条过一遍,再改这个数。
 // 2026-11-20 — agy 登录弹层（AgyLoginCard）有输入框，包了 ModalKeyboardAvoider → 12 处。
-const EXPECTED_AVOIDERS = 12;
+// 2026-12-13 — #6159 移动端模型选择器（ComposerModelPalette）统一原生 Modal 底部 Sheet，带搜索框并包了 ModalKeyboardAvoider → 13 处。
+const EXPECTED_AVOIDERS = 13;
 ck(`取集:src 下 <ModalKeyboardAvoider> 共 ${avoiders} 处(审过的是 ${EXPECTED_AVOIDERS})`, avoiders === EXPECTED_AVOIDERS);
 ck(`遮罩都画在避让层外面${bad.length ? ` —— ${bad.join('; ')}` : ''}`, bad.length === 0);
 
