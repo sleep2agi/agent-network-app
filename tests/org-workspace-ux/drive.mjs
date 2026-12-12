@@ -220,12 +220,30 @@ const open = async (theme, ctx0) => {
   await page.locator('[data-testid="org-matrix-view"]').waitFor();
   await page.locator('[data-testid="org-matrix-grid"]').waitFor();
   const hasMatrixLines = (await page.locator('[data-testid="org-matrix-row-d_tmai"]').isVisible())
+    && (await page.locator('[data-testid="org-matrix-row-d_k0"]').isVisible())
+    && (await page.locator('[data-testid="org-matrix-row-d_k7"]').isVisible())
     && (await page.locator('[data-testid="org-matrix-row-__unassigned__"]').isVisible());
+  // #6129 折叠/展开 TMAI 直接子团队行
+  await page.locator('[data-testid="org-matrix-toggle-d_tmai"]').click();
+  const collapsedChildGone = (await page.locator('[data-testid="org-matrix-row-d_k0"]').count()) === 0;
+  await page.locator('[data-testid="org-matrix-toggle-d_tmai"]').click();
+  const expandedChildBack = await page.locator('[data-testid="org-matrix-row-d_k0"]').isVisible();
+  // #6129 下钻到 TMAI 子团队矩阵 → 叶子团队 TMWork → 面包屑回退 TMAI → 返回全局大图
   await page.locator('[data-testid="org-matrix-filter-d_tmai"]').click();
   await page.locator('[data-testid="org-matrix-focus"]').waitFor();
+  await page.locator('[data-testid="org-matrix-drill-grid"]').waitFor();
+  const drillHasSubteams = (await page.locator('[data-testid="org-matrix-row-d_k0"]').isVisible())
+    && (await page.locator('[data-testid="org-matrix-row-d_k7"]').isVisible())
+    && (await page.locator('[data-testid="org-matrix-breadcrumbs"]').innerText()).includes('TMAI');
+  await page.locator('[data-testid="org-matrix-row-open-d_k0"]').click();
+  const leafBreadcrumb = await page.locator('[data-testid="org-matrix-breadcrumbs"]').innerText();
+  await page.locator('[data-testid="org-matrix-crumb-d_tmai"]').click();
+  await page.locator('[data-testid="org-matrix-drill-grid"]').waitFor();
   await page.locator('[data-testid="org-matrix-focus-back"]').click();
   await page.locator('[data-testid="org-matrix-grid"]').waitFor();
-  record('⑧a 架构图默认矩阵视图:展示产品线×职能大图并支持单产品线聚焦与返回', hasMatrixLines, null);
+  record('⑧a 架构图默认矩阵视图:默认展开子团队(含 0 人空团队)、支持折叠/展开与多级下钻面包屑',
+    hasMatrixLines && collapsedChildGone && expandedChildBack && drillHasSubteams && leafBreadcrumb.includes('TMWork'),
+    { hasMatrixLines, collapsedChildGone, expandedChildBack, drillHasSubteams, leafBreadcrumb });
   // #6121 真实消息泡泡、交付物飘动、暂停动效开关与按需详情抽屉
   await page.locator('[data-testid="org-matrix-live-flow"]').waitFor({ timeout: 5000 });
   const hasFlowBubble = await page.locator('[data-testid="org-matrix-bubble-t_flow_1"]').isVisible();
