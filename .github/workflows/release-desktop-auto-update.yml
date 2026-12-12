@@ -642,6 +642,9 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.689:
+            - 新增：组织「架构图」支持「产品线 × 岗位职能」矩阵视图（全局大图 + 分产品线聚焦），首帧秒开、复用已加载数据、零额外网络请求（#6120）。
+
             What's new in 0.2.688:
             - 修复：macOS 安装包的最低系统版本声明更正为 11.0（此前声明 10.13，但包为 Apple Silicon 专用，10.x 上会装完打不开）。
 
