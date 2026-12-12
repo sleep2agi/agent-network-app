@@ -329,3 +329,197 @@ export function heroSparkWidth(
   if (available < opts.sparkMin) return 0;
   return Math.min(opts.sparkMax, Math.floor(available));
 }
+
+// ── #6146: 真诚周期趋势、30天轴刻度、热图月份、响应式布局纯模型 ──
+
+export interface PeriodTrendBar {
+  date: string;
+  n: number;
+  /** True for future days in the current week/period (rendered blank, never a nonzero bar). */
+  future: boolean;
+  /** True for today's bar (accent highlight). */
+  isToday: boolean;
+}
+
+export interface PeriodHeroSpec {
+  /** Period-bound primary completion figure (`data.periodDone`). */
+  value: number;
+  titleKey: 'dash.todayDone' | 'dash.weekDone' | 'dash.monthDone' | 'dash.allDone';
+  /** Truthful bars: empty for `today` (no fake hourly bars) and `all` (no fake full-history mini-bars). */
+  bars: PeriodTrendBar[];
+  /** Optional honest range caption (`dash.rangeMonToday` / `dash.rangeMonthToDate` / `dash.cumulativeNote`). */
+  rangeKey: 'dash.rangeMonToday' | 'dash.rangeMonthToDate' | 'dash.cumulativeNote' | null;
+  /** Honest comparison baseline (only when trustworthy: `today` vs yesterday, `week` vs same-day-count last week). */
+  compare: {
+    kind: 'yesterday' | 'lastWeek';
+    prev: number;
+    /** Null when `prev <= 0` or `data.partial || data.approx` (never fabricate precise %). */
+    delta: number | null;
+  } | null;
+}
+
+/**
+ * #6146 — Truthful primary KPI & trend specification bound strictly to the selected `period`.
+ * - `today`: no fake hourly bars; shows `yesterdayDone` baseline (+ delta only when yesterday > 0 & exact).
+ * - `week`: local Monday..Sunday slots (Mon..today populated from `daily`, future days blank),
+ *   compared against same-day-count `lastWeekDone`.
+ * - `month`: local 1st..today bars from `daily`; no fabricated MoM delta.
+ * - `all`: no fake full-history mini chart; labeled cumulative.
+ */
+export function periodHeroSpec(data: DashData, period: DashPeriod, now: number): PeriodHeroSpec {
+  const today = startOfDay(now);
+  const todayStr = ymd(today);
+  const byDate = new Map(data.daily.map(d => [d.date, d.n]));
+  const canCompare = !data.partial && !data.approx;
+
+  if (period === 'today') {
+    return {
+      value: data.periodDone,
+      titleKey: 'dash.todayDone',
+      bars: [],
+      rangeKey: null,
+      compare: {
+        kind: 'yesterday',
+        prev: data.yesterdayDone,
+        delta: canCompare ? deltaPct(data.periodDone, data.yesterdayDone) : null,
+      },
+    };
+  }
+
+  if (period === 'week') {
+    const mon = periodStart('week', now)!;
+    const bars: PeriodTrendBar[] = [];
+    for (let i = 0; i < 7; i++) {
+      const dayMs = addDays(mon, i);
+      const date = ymd(dayMs);
+      const future = dayMs > today;
+      bars.push({
+        date,
+        n: future ? 0 : (byDate.get(date) ?? 0),
+        future,
+        isToday: date === todayStr,
+      });
+    }
+    return {
+      value: data.periodDone,
+      titleKey: 'dash.weekDone',
+      bars,
+      rangeKey: 'dash.rangeMonToday',
+      compare: {
+        kind: 'lastWeek',
+        prev: data.lastWeekDone,
+        delta: canCompare ? deltaPct(data.periodDone, data.lastWeekDone) : null,
+      },
+    };
+  }
+
+  if (period === 'month') {
+    const first = periodStart('month', now)!;
+    const bars: PeriodTrendBar[] = [];
+    for (let dayMs = first; dayMs <= today; dayMs = addDays(dayMs, 1)) {
+      const date = ymd(dayMs);
+      bars.push({
+        date,
+        n: byDate.get(date) ?? 0,
+        future: false,
+        isToday: date === todayStr,
+      });
+    }
+    return {
+      value: data.periodDone,
+      titleKey: 'dash.monthDone',
+      bars,
+      rangeKey: 'dash.rangeMonthToDate',
+      compare: null,
+    };
+  }
+
+  return {
+    value: data.periodDone,
+    titleKey: 'dash.allDone',
+    bars: [],
+    rangeKey: 'dash.cumulativeNote',
+    compare: null,
+  };
+}
+
+/**
+ * #6146 — Clean 30-day trend chart scale & X-axis tick indices.
+ * Guarantees 5 non-overlapping ticks covering start date, weekly intervals, and today (end date).
+ */
+export function dailyChartMetrics(daily: readonly { date: string; n: number }[]): {
+  days: { date: string; n: number }[];
+  sum: number;
+  avg: number;
+  maxVal: number;
+  axisMax: number;
+  axisTicks: [number, number, number];
+  tickIndices: Set<number>;
+} {
+  const days = daily.slice(-30);
+  const sum = days.reduce((a, d) => a + d.n, 0);
+  const avg = days.length ? sum / days.length : 0;
+  const maxVal = days.reduce((m, d) => (d.n > m ? d.n : m), 0);
+  const axisMax = maxVal <= 0
+    ? 4
+    : maxVal <= 10
+      ? Math.max(4, Math.ceil(maxVal / 2) * 2)
+      : Math.ceil(maxVal / 10) * 10;
+  const tickIndices = new Set<number>();
+  if (days.length > 0) {
+    const last = days.length - 1;
+    tickIndices.add(0);
+    for (let i = 7; i < last - 2; i += 7) tickIndices.add(i);
+    tickIndices.add(last);
+  }
+  return {
+    days,
+    sum,
+    avg,
+    maxVal,
+    axisMax,
+    axisTicks: [axisMax, Math.round(axisMax / 2), 0],
+    tickIndices,
+  };
+}
+
+/** #6146 — Non-overlapping month boundary labels along the top of the heatmap. */
+export function heatmapMonthLabels(
+  cells: readonly { date: string; col: number }[],
+  minColGap = 3,
+): { col: number; month: number }[] {
+  const colFirstDate = new Map<number, string>();
+  for (const c of cells) {
+    const existing = colFirstDate.get(c.col);
+    if (!existing || c.date < existing) colFirstDate.set(c.col, c.date);
+  }
+  const sortedCols = [...colFirstDate.keys()].sort((a, b) => a - b);
+  const labels: { col: number; month: number }[] = [];
+  let prevMonth = -1;
+  let lastLabeledCol = -999;
+  for (const col of sortedCols) {
+    const date = colFirstDate.get(col)!;
+    const month = Number(date.slice(5, 7));
+    if (month !== prevMonth && col - lastLabeledCol >= minColGap) {
+      labels.push({ col, month });
+      lastLabeledCol = col;
+    }
+    prevMonth = month;
+  }
+  return labels;
+}
+
+/** #6146 — Collapse 4-segment period control into a dropdown button when width is tight or font scale is large. */
+export function shouldCollapsePeriodControl(toolbarWidth: number, fontScale: number): boolean {
+  if (!(toolbarWidth > 0)) return fontScale >= 1.25;
+  return toolbarWidth < 316 || fontScale >= 1.25 || (toolbarWidth < 348 && fontScale > 1.08);
+}
+
+export type DashDesktopLayout = 'wide' | 'medium' | 'narrow';
+
+/** #6146 — Responsive desktop layout tier based on actual measured content width (never squeezes charts when sidebar opens). */
+export function desktopGridMode(contentWidth: number): DashDesktopLayout {
+  if (!(contentWidth > 0) || contentWidth >= 920) return 'wide';
+  if (contentWidth >= 640) return 'medium';
+  return 'narrow';
+}
