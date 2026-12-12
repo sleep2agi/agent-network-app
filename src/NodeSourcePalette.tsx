@@ -87,7 +87,8 @@ import {
 } from './fork-new-folder';
 import { t } from './i18n';
 import './i18n-node-source';
-import { colors, radius, spacing, type as typeScale, weight } from './theme';
+import { shouldShowPaletteSearch } from './node-source-launcher-model';
+import { colors, onThemeChange, radius, spacing, type as typeScale, weight } from './theme';
 import { ds } from './ui-scale';
 
 /** Fork 表单的字段名（小号、次要色、略加粗）。函数形式：colors 是 live binding，换主题要重新读。 */
@@ -115,6 +116,16 @@ interface Props {
   forkSourceError?: string | null;
   /** 2026-11-27：fork 源不可用时紧跟在原因下面放的「下一步」（例如就地收编），由调用方提供。 */
   forkSourceAction?: ReactNode;
+  /** #6151：新建节点入口多源时挂在标题下的「通过 <alias> 浏览 · 切换」条。 */
+  headerSubSlot?: ReactNode;
+  /** #6151：从新建节点直达浏览时隐藏内部 network/source node id 行，改用人话状态与切换条。 */
+  hideInternalSourceLine?: boolean;
+  /** #6151：只读目录读取成功后通知外层记录本机优先来源（绝不触发启动或创建）。 */
+  onDirectoryReady?: (sourceNodeId: string) => void;
+  /** #6151：目录失败或为空时提供「返回直接新建」（关闭浮层、回焦名称、保留表单）。 */
+  onReturnDirectCreate?: () => void;
+  /** #6151：多源场景下在目录失败或为空时提供「切换来源」。 */
+  onSwitchSource?: () => void;
 }
 
 type DirectoryState =
@@ -131,8 +142,32 @@ interface ForkState {
 const DIRECTORY_POLL_MS = 1500;
 const FORK_POLL_MS = 2000;
 
-export default function NodeSourcePalette({ cfg, sourceNodeId, networkId, sessionId, forkSessions, title, onClose, daemonNodeId: suppliedDaemon, forkOnly = false, forkSourceError, forkSourceAction }: Props) {
-  const styles = makePaletteStyles();
+export default function NodeSourcePalette({
+  cfg,
+  sourceNodeId,
+  networkId,
+  sessionId,
+  forkSessions,
+  title,
+  onClose,
+  daemonNodeId: suppliedDaemon,
+  forkOnly = false,
+  forkSourceError,
+  forkSourceAction,
+  headerSubSlot,
+  hideInternalSourceLine = false,
+  onDirectoryReady,
+  onReturnDirectCreate,
+  onSwitchSource,
+}: Props) {
+  const [themeRev, setThemeRev] = useState(0);
+  useEffect(() => onThemeChange(() => setThemeRev(n => n + 1)), []);
+  const styles = useMemo(makePaletteStyles, [themeRev]);
+  const [skipRestoreFocus, setSkipRestoreFocus] = useState(false);
+  const [directoryRetryTick, setDirectoryRetryTick] = useState(0);
+  const onDirectoryReadyRef = useRef(onDirectoryReady);
+  onDirectoryReadyRef.current = onDirectoryReady;
+  const reportedReadyRef = useRef<string | null>(null);
   const [query, setQuery] = useState('');
   const [fork, setFork] = useState<ForkState>({ kind: 'loading', candidates: [], error: null });
   const [directory, setDirectory] = useState<DirectoryState>({ kind: 'idle' });
@@ -266,6 +301,10 @@ export default function NodeSourcePalette({ cfg, sourceNodeId, networkId, sessio
         if (result.kind === 'ready') {
           if (timer) clearInterval(timer);
           setDirectory({ kind: 'ready', snapshot: result.snapshot, selectionScope: autoScopedRef.current });
+          if (reportedReadyRef.current !== sourceNodeId) {
+            reportedReadyRef.current = sourceNodeId;
+            onDirectoryReadyRef.current?.(sourceNodeId);
+          }
           // 合同：selection_scope 必须是「选过 Server 并返回 projects」的那次请求；单 Server 自动选它。
           const servers = result.snapshot.servers ?? [];
           if (servers.length === 1 && !autoScopedRef.current) {
@@ -301,7 +340,7 @@ export default function NodeSourcePalette({ cfg, sourceNodeId, networkId, sessio
       timer = setInterval(() => { void tick(); }, DIRECTORY_POLL_MS);
     })();
     return () => { live = false; if (timer) clearInterval(timer); };
-  }, [cfg.serverUrl, cfg.token, cfg.networkId, cfg.profileId, networkId, sourceNodeId, daemonId, daemonError, forkOnly, caps.directory.ok, caps.directory.reasonKey]);
+  }, [cfg.serverUrl, cfg.token, cfg.networkId, cfg.profileId, networkId, sourceNodeId, daemonId, daemonError, forkOnly, caps.directory.ok, caps.directory.reasonKey, directoryRetryTick]);
 
   // ── fork 回执轮询：unknown 继续用同一 request_id 收敛（不新开意图）──
   useEffect(() => {
@@ -569,41 +608,79 @@ export default function NodeSourcePalette({ cfg, sourceNodeId, networkId, sessio
   const forkOutcome = receipt ? classifyStatus(receipt.status) : null;
   const servers = snapshot?.servers ?? [];
   const inlineForkAction = !!(forkOnly && forkSourceAction);
+  const showSearch = shouldShowPaletteSearch(rows.length, query);
+  const handleDirectCreate = () => {
+    setSkipRestoreFocus(true);
+    onReturnDirectCreate?.();
+  };
+  const directoryRecoveryActions = (onReturnDirectCreate || onSwitchSource) ? (
+    <>
+      <Pressable
+        testID="source-palette-retry-directory"
+        accessibilityRole="button"
+        onPress={() => setDirectoryRetryTick(n => n + 1)}
+        style={styles.secondaryBtn}
+      >
+        <Text style={styles.secondaryBtnText}>{t('sourceLauncher.retry')}</Text>
+      </Pressable>
+      {onSwitchSource ? (
+        <Pressable
+          testID="source-palette-error-switch"
+          accessibilityRole="button"
+          onPress={onSwitchSource}
+          style={styles.secondaryBtn}
+        >
+          <Text style={styles.secondaryBtnText}>{t('sourceLauncher.switchSourceBtn')}</Text>
+        </Pressable>
+      ) : null}
+      {onReturnDirectCreate ? (
+        <Pressable
+          testID="create-source-direct-create"
+          accessibilityRole="button"
+          onPress={handleDirectCreate}
+          style={styles.primaryBtn}
+        >
+          <Text style={styles.primaryBtnText}>{t('sourceLauncher.directCreate')}</Text>
+        </Pressable>
+      ) : null}
+    </>
+  ) : null;
 
   return (
-    <PaletteOverlay testID="source-fork-frame" onClose={onClose} onKey={handleKey}>
+    <PaletteOverlay testID="source-fork-frame" onClose={onClose} onKey={handleKey} skipRestoreFocus={skipRestoreFocus}>
       <View style={styles.header}>
         <Text style={styles.headerTitle} numberOfLines={1} testID="source-palette-title">{title ?? t('sourcePalette.title')}</Text>
         <Pressable accessibilityRole="button" accessibilityLabel={t('sourcePalette.close')} onPress={onClose} style={[styles.closeBtn, { minWidth: 44, minHeight: 44 }]} testID="source-fork-frame-close">
           <Ionicons name="close" size={18} color={colors.textSecondary} />
         </Pressable>
       </View>
+      {headerSubSlot ?? null}
       {/* 2026-11-27（admin 截图，同 #1759）：fork 源本身不可用时读不到 daemon 能力是这个原因造成的，不是 Hub 版本旧。
           agy 等 clone 模式走 clone_node，不依赖 OpenCode V2 source capability，也不应误弹「Hub 版本旧」。 */}
       {caps.hubNoticeKey && !(forkOnly && (forkSourceError || inlineForkAction || selectedRow?.forkMode === 'clone')) ? (
         <Text style={[styles.headerSub, { color: colors.textSecondary }]} numberOfLines={2} testID="source-capability-hub-notice">{t(caps.hubNoticeKey)}</Text>
       ) : null}
       {/* Fork 当前节点（admin 11-11「有点丑」）：不摆 network / node id、mode= 这类内部字段，改成一句人话；
-          只有一个源会话时也不放搜索框。完整命令面板（节点来源）保持原样。 */}
+          新建节点直达浏览（#6151）也不摆内部 network/source id，改由 headerSubSlot 承接。 */}
       {forkOnly ? (
         fork.candidates[0] ? (
           <Text style={[styles.headerSub, { fontSize: typeScale.small, lineHeight: 18 }]} testID="source-fork-intro">
             {t('sourcePalette.forkIntro', { name: fork.candidates[0].label })}
           </Text>
         ) : null
-      ) : (
+      ) : hideInternalSourceLine ? null : (
         <Text style={styles.headerSub} numberOfLines={1} testID="source-fork-network">
           {t('sourcePalette.sourceLine', { network: networkId ?? '—', node: sourceNodeId })}
         </Text>
       )}
-      {forkOnly && fork.candidates.length <= 1 ? null : <PaletteSearch
+      {showSearch ? <PaletteSearch
         value={query}
         onChangeText={setQuery}
         placeholder={t('sourcePalette.search')}
         accessibilityLabel={t('sourcePalette.searchLabel')}
         testID="source-palette-search"
         autoFocus={Platform.OS === 'web'}
-      />}
+      /> : null}
 
       {busy && !forkOnly ? <PaletteLoading text={t('sourcePalette.submitting')} testID="source-palette-busy" /> : null}
       {forkOnly && forkSourceError && !inlineForkAction ? <PaletteError text={forkSourceError} testID="chat-fork-source-error" /> : null}
@@ -612,16 +689,59 @@ export default function NodeSourcePalette({ cfg, sourceNodeId, networkId, sessio
 
       <View testID="source-directory-section" style={{ flexShrink: 1, minHeight: 0 }}>
         {view.status === 'loading' ? <PaletteLoading text={t('sourcePalette.loading')} testID="source-palette-loading" /> : null}
-        {view.status === 'error' ? <PaletteError text={view.errorText ?? ''} testID="source-palette-error" /> : null}
+        {view.status === 'error' ? (
+          <PaletteError
+            text={view.errorText ?? ''}
+            testID="source-palette-error"
+            actions={directoryRecoveryActions}
+          />
+        ) : null}
         {view.status === 'ready' && view.total === 0 && !(forkOnly && (forkSourceError || inlineForkAction)) ? (
           view.catalogTotal === 0 ? (
             <PaletteEmpty
-              title={t('sourcePalette.catalogEmpty')}
-              hint={view.directoryError ?? null}
+              title={hideInternalSourceLine ? t('sourceLauncher.dirEmptyTitle') : t('sourcePalette.catalogEmpty')}
+              hint={view.directoryError ?? (hideInternalSourceLine ? t('sourceLauncher.dirEmptyHint') : null)}
               testID="source-palette-empty"
+              actions={(onReturnDirectCreate || onSwitchSource) ? (
+                <>
+                  {onReturnDirectCreate ? (
+                    <Pressable
+                      testID="create-source-direct-create"
+                      accessibilityRole="button"
+                      onPress={handleDirectCreate}
+                      style={styles.primaryBtn}
+                    >
+                      <Text style={styles.primaryBtnText}>{t('sourceLauncher.directCreate')}</Text>
+                    </Pressable>
+                  ) : null}
+                  {onSwitchSource ? (
+                    <Pressable
+                      testID="source-palette-empty-switch"
+                      accessibilityRole="button"
+                      onPress={onSwitchSource}
+                      style={styles.secondaryBtn}
+                    >
+                      <Text style={styles.secondaryBtnText}>{t('sourceLauncher.switchSourceBtn')}</Text>
+                    </Pressable>
+                  ) : null}
+                </>
+              ) : null}
             />
           ) : (
-            <PaletteEmpty title={t('sourcePalette.noMatch', { query })} testID="source-palette-no-match" />
+            <PaletteEmpty
+              title={t('sourcePalette.noMatch', { query })}
+              testID="source-palette-no-match"
+              actions={(
+                <Pressable
+                  testID="source-palette-clear-search"
+                  accessibilityRole="button"
+                  onPress={() => setQuery('')}
+                  style={styles.secondaryBtn}
+                >
+                  <Text style={styles.secondaryBtnText}>{t('sourceLauncher.clearSearch')}</Text>
+                </Pressable>
+              )}
+            />
           )
         ) : null}
         {view.status === 'ready' && view.total > 0 ? (
@@ -641,6 +761,7 @@ export default function NodeSourcePalette({ cfg, sourceNodeId, networkId, sessio
                     <PaletteError
                       text={sectionError}
                       testID={section === 'fork' ? 'source-palette-fork-error' : 'source-directory-failed'}
+                      actions={section === 'directory' ? directoryRecoveryActions : null}
                     />
                   ) : null}
                   {groups.map(group => (
@@ -675,7 +796,7 @@ export default function NodeSourcePalette({ cfg, sourceNodeId, networkId, sessio
             })}
           </PaletteList>
         ) : null}
-        {directory.kind === 'unavailable' ? <PaletteError text={directoryErrorText ?? directory.error} testID="source-directory-unavailable" /> : null}
+        {directory.kind === 'unavailable' ? <PaletteError text={directoryErrorText ?? directory.error} testID="source-directory-unavailable" actions={directoryRecoveryActions} /> : null}
         {directory.kind === 'pending' ? <PaletteLoading text={t('sourcePalette.loading')} testID="source-directory-pending" /> : null}
       </View>
 

@@ -36,8 +36,8 @@ const SERVER = 'osrv_00000000-0000-0000-0000-000000000001';
 // 页面内执行：常量必须随参数传进去（addInitScript 不共享外部作用域）。
 const fixture = (arg) => {
   const { mode, scoped: SCOPED, server: SERVER } = arg;
-  window.__fp = { mode, calls: { project: [], fork: [], directory: 0, directorySelect: 0 } };
-  const mcpOk = () => ({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify({ ok: true }) }] } });
+  window.__fp = { mode, failNodes: false, stoppedRunning: false, calls: { project: [], fork: [], directory: 0, directorySelect: 0, starts: 0, creates: 0 } };
+  const mcpOk = (payload = { ok: true }) => ({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } });
   window.__routeOverride = (u, bodyText, method) => {
     const p = new URL(u).pathname;
     const body = bodyText ? JSON.parse(bodyText) : null;
@@ -52,13 +52,26 @@ const fixture = (arg) => {
       };
     }
     if (p === '/api/nodes') {
+      if (window.__fp.failNodes) return null;
       return {
         ok: true,
-        nodes: ['a', 'b', 'c'].map(x => ({ node_id: `n_${x}`, alias: `示例-${x.toUpperCase()}`, lifecycle_state: 'running', runtime: 'opencode-cli', opencode_generation: 'v2', lifecycle_daemon_node_id: 'd_a' })),
+        nodes: [
+          ...['a', 'b', 'c'].map(x => ({ node_id: `n_${x}`, alias: `示例-${x.toUpperCase()}`, lifecycle_state: 'running', runtime: 'opencode-cli', opencode_generation: 'v2', lifecycle_daemon_node_id: 'd_a', hostname: 'fixture' })),
+          // #6151 M1/M2: 全停夹具（11743.jpg）
+          { node_id: 'd_stop', alias: 'mac-mini', runtime: 'daemon', hostname: 'mac-mini' },
+          { node_id: 'n_stop1', alias: '小苹果营销欧', lifecycle_state: window.__fp.stoppedRunning ? 'active' : 'stopped', runtime: 'opencode-sdk', opencode_generation: 'v2', lifecycle_daemon_node_id: 'd_stop', lifecycle_controllable: true, managed: 'created', hostname: 'mac-mini' },
+          // #6151 M3: 同机未绑定夹具
+          { node_id: 'd_unb', alias: 'host-unb', runtime: 'daemon', hostname: 'host-unb' },
+          { node_id: 'n_unb1', alias: '手动未绑节点', lifecycle_state: 'running', runtime: 'opencode-sdk', opencode_generation: 'v2', hostname: 'host-unb' },
+          // #6151 M3: 零兼容节点夹具
+          { node_id: 'd_zero', alias: 'host-zero', runtime: 'daemon', hostname: 'host-zero' },
+        ],
       };
     }
     if (p === '/api/node-session-control/source/directory' && method !== 'GET') {
-      if (body.daemon_node_id !== 'd_a' || body.source_node_id !== 'n_a') throw new Error('wrong_source_or_daemon');
+      const okDefault = body.daemon_node_id === 'd_a' && body.source_node_id === 'n_a';
+      const okStarted = body.daemon_node_id === 'd_stop' && body.source_node_id === 'n_stop1' && window.__fp.stoppedRunning;
+      if (!okDefault && !okStarted) throw new Error('wrong_source_or_daemon');
       window.__fp.calls.directory += 1;
       if (mode === 'directory-closed') return { ok: false, error: 'source_directory_unavailable' };
       if (body && body.server_id) {
@@ -66,6 +79,9 @@ const fixture = (arg) => {
         return { ok: true, request_id: SCOPED, status: 'pending' };
       }
       return { ok: true, request_id: 'srcdir_00000000-0000-0000-0000-000000000002', status: 'pending' };
+    }
+    if (p === '/api/nodes/lifecycle-request') {
+      return { ok: true, request: { kind: 'start', request_id: 'req_start_1', node_id: 'n_stop1', status: window.__fp.stoppedRunning ? 'started' : 'pending', error: null } };
     }
     if (/^\/api\/node-session-control\/source\/directory\/[^/]+$/.test(p)) {
       return {
@@ -101,7 +117,18 @@ const fixture = (arg) => {
       if (mode === 'fork-500') return { ok: false, error: 'HTTP 500' };
       return { ok: true, request_id: 'fork_fixture', status: 'registration_confirmed', session_id: body.session_id, mode: body.mode, child_name: body.child_name };
     }
-    if (p === '/mcp') return mcpOk();
+    if (p === '/mcp') {
+      const toolName = body?.params?.name;
+      if (toolName === 'start_node') {
+        window.__fp.calls.starts += 1;
+        window.__fp.stoppedRunning = true;
+        return mcpOk({ ok: true, request_id: 'req_start_1' });
+      }
+      if (toolName === 'create_node') {
+        window.__fp.calls.creates += 1;
+      }
+      return mcpOk();
+    }
     return undefined;
   };
 };
@@ -193,7 +220,8 @@ try {
   ck('search by opaque session id works', await count(page, '[data-testid="project-create-attach-oses_2"]') === 1 && await count(page, '[data-testid^="source-palette-row-ses_"]:not([data-testid$="-check"])') === 0);
   await page.getByTestId('source-palette-search').fill('zzz-no-such');
   ck('no match is an empty state, not an error', await count(page, '[data-testid="source-palette-no-match"]') === 1 && await count(page, '[data-testid="source-palette-error"]') === 0);
-  await page.getByTestId('source-palette-search').fill('');
+  ck('no match keeps search mounted and offers one-tap clear button', await count(page, '[data-testid="source-palette-search"]') === 1 && await count(page, '[data-testid="source-palette-clear-search"]') === 1);
+  await page.getByTestId('source-palette-clear-search').click();
   ck('clearing the query restores the full list', await count(page, '[data-testid^="source-palette-row-ses_"]:not([data-testid$="-check"])') === 3);
 
   // ── C 选中已有会话（attach）→ 提交体 5 字段带 oses_ session_id ─────────────
@@ -350,7 +378,7 @@ try {
     await page.screenshot({ path: `${OUT}/phone-error.png` });
     await ctx.close();
   }
-  // New-node entry mounts the SAME production palette, not just runtime search.
+  // New-node entry (#6151): one-click direct browse into the top-priority running source, multi-source switcher bar, <5 hides switcher search.
   {
     const { ctx, page } = await mount({ width: 1280, height: 900 });
     await page.getByTestId('source-fork-frame-close').click();
@@ -358,7 +386,14 @@ try {
       daemon_node_id: 'd_a', alias: 'fixture', hostname: 'fixture', online: true,
       runtimes_supported: ['opencode-cli'], can_create_nodes: true,
     } }));
+    await page.waitForFunction(() => (document.querySelector('[data-testid="create-source-subtitle"]')?.textContent || '').includes('查看这台机器上的项目和会话'));
     await page.getByTestId('create-source-open').click();
+    await page.getByTestId('project-create-pick-oprj_1').waitFor();
+    const switcherText = await text(page, 'source-palette-switcher-bar');
+    ck('#6151 wizard: one-click opens projects directly on top source with multi-source switcher bar', switcherText.includes('通过 示例-A 浏览'));
+    await page.getByTestId('source-palette-switch-source').click();
+    await page.getByTestId('create-source-n_a').waitFor();
+    ck('#6151 wizard: 3 sources (<5) hides switcher search box', await count(page, '[data-testid="create-source-search"]') === 0);
     await page.getByTestId('create-source-n_a').click();
     await page.getByTestId('project-create-pick-oprj_1').waitFor();
     await page.getByTestId('project-create-pick-oprj_1').click();
@@ -366,6 +401,92 @@ try {
     await page.getByTestId('project-create-submit').click();
     await page.waitForFunction(() => window.__fp.calls.project.length === 1);
     ck('new-node entry creates from selected project via the five-field contract', (await page.evaluate(() => window.__fp.calls.project[0])).project_id === 'oprj_1');
+    await ctx.close();
+  }
+  // ── M #6151 手机 390×844：全停(11743.jpg)空态 + 返回直接新建保表单 + 手动启动恢复 + 未绑定/零节点 ──
+  {
+    const ctx = await browser.newContext({ locale: TEST_LOCALE, colorScheme: 'light', viewport: { width: 390, height: 844 }, userAgent: ANDROID_UA, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    const page = await ctx.newPage();
+    const errs = [];
+    page.on('pageerror', e => errs.push(String(e)));
+    await page.addInitScript(initScript, { theme: 'light' });
+    await page.addInitScript(fixture, { mode: 'ok', scoped: SCOPED, server: SERVER });
+    await page.goto(`${web.url}?safeAreaSim=0,0,0,0`);
+    await page.waitForFunction(() => !!window.__anetLayoutSweep);
+    await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'wizard', daemon: {
+      daemon_node_id: 'd_stop', alias: 'mac-mini', hostname: 'mac-mini', online: true,
+      runtimes_supported: ['opencode-cli'], can_create_nodes: true,
+    } }));
+    await page.waitForFunction(() => (document.querySelector('[data-testid="create-source-subtitle"]')?.textContent || '').includes('启动一个已有节点后即可查看'));
+    await page.getByTestId('create-name-input').fill('keep-my-name');
+    await page.getByTestId('create-source-open').click();
+    await page.getByTestId('create-source-empty-all-stopped').waitFor();
+    const stopText = await text(page, 'create-source-empty-all-stopped');
+    const sheetBox = await page.getByTestId('create-source-launcher').boundingBox();
+    const directBox = await page.getByTestId('create-source-direct-create').boundingBox();
+    const closeBox = await page.getByTestId('create-source-close').boundingBox();
+    ck('#6151 phone all-stopped: plain copy, zero dead list, bottom sheet with >=44x44 buttons',
+      stopText.includes('启动后即可查看已有项目')
+      && stopText.includes('小苹果营销欧已停止')
+      && await count(page, '[data-testid="create-source-list"]') === 0
+      && await count(page, '[data-testid="create-source-search"]') === 0
+      && !!sheetBox && sheetBox.y + sheetBox.height >= 842
+      && !!directBox && directBox.height >= 44
+      && !!closeBox && closeBox.width >= 44 && closeBox.height >= 44);
+    await page.screenshot({ path: `${OUT}/phone-all-stopped.png` });
+    await page.getByTestId('create-source-direct-create').click();
+    await page.getByTestId('create-source-launcher').waitFor({ state: 'detached' });
+    ck('#6151 phone all-stopped: direct create keeps typed name and never starts/creates',
+      (await page.getByTestId('create-name-input').inputValue()) === 'keep-my-name'
+      && await page.evaluate(() => window.__fp.calls.creates === 0 && window.__fp.calls.starts === 0));
+
+    // Manual start of stopped node -> auto reloads and enters projects browse
+    await page.getByTestId('create-source-open').click();
+    await page.getByTestId('create-source-start-node').click();
+    await page.getByTestId('project-create-pick-oprj_1').waitFor({ timeout: 15000 });
+    ck('#6151 phone all-stopped: manual start confirms running and opens projects directly',
+      await page.evaluate(() => window.__fp.calls.starts === 1));
+    await page.getByTestId('source-fork-frame-close').click();
+
+    // Unbound on host empty state
+    await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'wizard', daemon: {
+      daemon_node_id: 'd_unb', alias: 'host-unb', hostname: 'host-unb', online: true,
+      runtimes_supported: ['opencode-cli'], can_create_nodes: true,
+    } }));
+    await page.waitForFunction(() => (document.querySelector('[data-testid="create-source-subtitle"]')?.textContent || '').includes('这台机器暂时不能读取已有项目'));
+    await page.getByTestId('create-source-open').click();
+    await page.getByTestId('create-source-empty-unbound').waitFor();
+    ck('#6151 phone unbound: explains unbound host nodes with direct create button',
+      (await text(page, 'create-source-empty-unbound')).includes('这台机器上有节点，但目前不能通过它查看项目')
+      && await count(page, '[data-testid="create-source-direct-create"]') === 1);
+    await page.getByTestId('create-source-direct-create').click();
+
+    // Zero compatible nodes empty state
+    await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'wizard', daemon: {
+      daemon_node_id: 'd_zero', alias: 'host-zero', hostname: 'host-zero', online: true,
+      runtimes_supported: ['opencode-cli'], can_create_nodes: true,
+    } }));
+    await page.getByTestId('create-source-open').click();
+    await page.getByTestId('create-source-empty-none').waitFor();
+    ck('#6151 phone zero: explains no compatible node with direct create button',
+      await count(page, '[data-testid="create-source-direct-create"]') === 1);
+    await page.getByTestId('create-source-direct-create').click();
+
+    // Probe failed -> subtitle shows retry, clicking entry runs real re-probe instead of opening broken sheet
+    await page.evaluate(() => {
+      window.__fp.failNodes = true;
+      window.__anetLayoutSweep.setScreen({ name: 'wizard', daemon: {
+        daemon_node_id: 'd_retry', alias: 'host-retry', hostname: 'host-retry', online: true,
+        runtimes_supported: ['opencode-cli'], can_create_nodes: true,
+      } });
+    });
+    await page.waitForFunction(() => (document.querySelector('[data-testid="create-source-subtitle"]')?.textContent || '').includes('暂时无法检查'));
+    await page.evaluate(() => { window.__fp.failNodes = false; });
+    await page.getByTestId('create-source-open').click();
+    await page.waitForFunction(() => (document.querySelector('[data-testid="create-source-subtitle"]')?.textContent || '').includes('这台机器暂时不能读取已有项目'));
+    ck('#6151 phone failed entry: clicking failed entry triggers real re-probe without opening broken sheet',
+      await count(page, '[data-testid="create-source-launcher"]') === 0);
+    ck('#6151 phone wizard fixtures: no page errors', errs.length === 0, errs.join(' | '));
     await ctx.close();
   }
   {
