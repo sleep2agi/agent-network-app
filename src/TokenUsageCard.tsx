@@ -8,6 +8,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import { colors, onThemeChange, radius, spacing, themeMode, type as typeScale, weight } from './theme';
+import { shadowOnly } from './elevation';
 import { ds } from './ui-scale';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
@@ -215,7 +216,7 @@ export default function TokenUsageCard({
     </>
   );
 
-  // Native WeChat full-bleed single collapsible row in ChatInfoPanel (aligned with #6048 AgyQuotaCard panel spec).
+  // #6145 — Inset rounded collapsible card in ChatInfoPanel (pixel-aligned with ChatInfoPanel.styles.groupCard/row).
   if (variant === 'panel') {
     const summaryBadge = formatTokenUsageBadge(usage, { compact: compactSummary, agyQuota, lang: language });
     const summaryText = summaryBadge?.text ?? ctx?.label ?? null;
@@ -232,7 +233,7 @@ export default function TokenUsageCard({
           accessibilityLabel={t('token.usage.togglePanel')}
           onPress={() => setPanelExpanded(v => !v)}
           testID={`${testID}-panel-toggle`}
-          style={({ pressed }) => [styles.panelRow, pressed && { backgroundColor: colors.rowHover }]}
+          style={({ pressed }) => [styles.panelRow, pressed && { backgroundColor: colors.groupedRowPressed }]}
         >
           <Text style={[styles.panelLabel, { color: colors.text }]} numberOfLines={1}>
             {t('token.usage.title')}
@@ -351,21 +352,29 @@ const makeStyles = () => StyleSheet.create({
   cardStandalone: {
     marginTop: 0,
   },
+  // #6145 — Inset rounded card matching ChatInfoPanel.styles.groupCard/row pixel-for-pixel.
   panelGroup: {
     marginTop: spacing.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    marginHorizontal: spacing.lg,
+    backgroundColor: colors.card,
+    borderRadius: radius.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    overflow: 'hidden',
+    ...(themeMode() === 'light' ? shadowOnly('raised') : null),
   },
   panelRow: {
     minHeight: PANEL_ROW_MIN,
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: spacing.md + 2,
+    paddingVertical: spacing.sm + 2,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
   panelLabel: {
-    fontSize: 16,
+    fontSize: typeScale.body,
+    fontWeight: weight.medium,
     flexShrink: 0,
   },
   panelRight: {
@@ -382,12 +391,12 @@ const makeStyles = () => StyleSheet.create({
     flexShrink: 0,
   },
   panelSummary: {
-    fontSize: 13,
+    fontSize: typeScale.small,
     fontVariant: ['tabular-nums'],
     flexShrink: 1,
   },
   panelBody: {
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: spacing.md + 2,
     paddingTop: 2,
     paddingBottom: spacing.md,
     gap: spacing.sm + 2,

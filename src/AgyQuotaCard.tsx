@@ -10,6 +10,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import { colors, onThemeChange, radius, spacing, themeMode, type as typeScale, weight } from './theme';
+import { shadowOnly } from './elevation';
 import { ds } from './ui-scale';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
@@ -278,7 +279,7 @@ export default function AgyQuotaCard({
     </Text>
   ));
 
-  // #6048 — ChatInfoPanel native WeChat full-bleed single collapsible row (zero horizontal margin, zero borderRadius).
+  // #6145 — Inset rounded card matching ChatInfoPanel.styles.groupCard / row pixel-for-pixel.
   if (variant === 'panel') {
     if (parsed.status === 'needs_login') {
       const rightText = loginAction ? t('agy.quota.statusLoginAction') : t('agy.quota.statusNeedsLogin');
@@ -307,7 +308,7 @@ export default function AgyQuotaCard({
               accessibilityLabel={needsLoginActionLabel}
               onPress={loginAction}
               testID={`${testID}-login-btn`}
-              style={({ pressed }) => [styles.panelRow, pressed && { backgroundColor: colors.rowHover }]}
+              style={({ pressed }) => [styles.panelRow, pressed && { backgroundColor: colors.groupedRowPressed }]}
             >
               {rowInner}
             </Pressable>
@@ -358,7 +359,7 @@ export default function AgyQuotaCard({
           accessibilityLabel={t('agy.quota.togglePanel')}
           onPress={() => setPanelExpanded(v => !v)}
           testID={`${testID}-panel-toggle`}
-          style={({ pressed }) => [styles.panelRow, pressed && { backgroundColor: colors.rowHover }]}
+          style={({ pressed }) => [styles.panelRow, pressed && { backgroundColor: colors.groupedRowPressed }]}
         >
           <Text style={[styles.panelLabel, { color: colors.text }]} numberOfLines={1}>
             {t('agy.quota.title')}
@@ -656,22 +657,29 @@ const makeStyles = () => StyleSheet.create({
   cardStandalone: {
     marginTop: 0,
   },
-  // #6048 — Native WeChat full-bleed group matching ChatInfoPanel.styles.group/row pixel-for-pixel.
+  // #6145 — Inset rounded card matching ChatInfoPanel.styles.groupCard/row pixel-for-pixel.
   panelGroup: {
     marginTop: spacing.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    marginHorizontal: spacing.lg,
+    backgroundColor: colors.card,
+    borderRadius: radius.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    overflow: 'hidden',
+    ...(themeMode() === 'light' ? shadowOnly('raised') : null),
   },
   panelRow: {
     minHeight: PANEL_ROW_MIN,
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: spacing.md + 2,
+    paddingVertical: spacing.sm + 2,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
   panelLabel: {
-    fontSize: 16,
+    fontSize: typeScale.body,
+    fontWeight: weight.medium,
     flexShrink: 0,
   },
   panelRight: {
@@ -688,12 +696,12 @@ const makeStyles = () => StyleSheet.create({
     flexShrink: 0,
   },
   panelSummary: {
-    fontSize: 13,
+    fontSize: typeScale.small,
     fontVariant: ['tabular-nums'],
     flexShrink: 1,
   },
   panelBody: {
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: spacing.md + 2,
     paddingTop: 2,
     paddingBottom: spacing.md,
     gap: spacing.sm,
