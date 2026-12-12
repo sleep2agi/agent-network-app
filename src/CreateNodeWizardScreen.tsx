@@ -51,6 +51,7 @@ import { readListProviders } from './daemon-provider-read';
 import { displayDaemonProviders, type TaggedProvider } from './daemon-runtime-providers';
 import { useTranslation } from './i18n-react';
 import './i18n-node-source';
+import { pickSourceNodes, sourceEntryState } from './node-source-launcher-model';
 import './i18n-provider';
 import {
   EMPTY_PROVIDER_FORM,
@@ -171,6 +172,23 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
   // 选择步骤的搜索口径(与模型命令面板一致:大小写不敏感,只看当前步骤的可选项)。
   const [choiceQuery, setChoiceQuery] = useState('');
   const [sourceOpen, setSourceOpen] = useState(false);
+  // #6151 A：入口副标题随目标机器真实状态变化。切机器（daemon_node_id 变）立即丢弃旧响应。
+  const [sourceProbe, setSourceProbe] = useState<{ loading: boolean; failed: boolean; active: number; total: number }>({ loading: true, failed: false, active: 0, total: 0 });
+  useEffect(() => {
+    let live = true;
+    setSourceProbe({ loading: true, failed: false, active: 0, total: 0 });
+    void fetchHubNodes(cfg, { light: true }).then(result => {
+      if (!live) return;
+      const pick = pickSourceNodes(result.nodes, daemon.daemon_node_id);
+      setSourceProbe({ loading: false, failed: false, active: pick.sources.filter(c => c.active).length, total: pick.sources.length });
+    }).catch(() => { if (live) setSourceProbe({ loading: false, failed: true, active: 0, total: 0 }); });
+    return () => { live = false; };
+  }, [cfg, daemon.daemon_node_id]);
+  const sourceSubtitle = t('sourceEntry.' + sourceEntryState({
+    loading: sourceProbe.loading,
+    failed: sourceProbe.failed,
+    sources: Array.from({ length: sourceProbe.total }, (_, i) => ({ active: i < sourceProbe.active })),
+  }));
   const [permissionMode, setPermissionMode] = useState('default');
   const [maxTurns, setMaxTurns] = useState('');
   const [budget, setBudget] = useState('');
@@ -1296,7 +1314,7 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Text style={{ color: colors.text, fontSize: typeScale.body, fontWeight: '600' }} numberOfLines={1}>从已有项目或会话创建</Text>
-        <Text style={{ color: colors.textMuted, fontSize: typeScale.small }} numberOfLines={2}>OpenCode V2 · 选已有项目、接入已有会话，或在其中开新会话</Text>
+        <Text style={{ color: colors.textMuted, fontSize: typeScale.small }} numberOfLines={2} testID="create-source-subtitle">{sourceSubtitle}</Text>
       </View>
       <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
     </Pressable>

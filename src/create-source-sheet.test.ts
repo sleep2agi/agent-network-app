@@ -49,3 +49,15 @@ for (const [name, expect, input] of states) {
 }
 console.log(`source entry state: ${states.length - sf}/${states.length} passed`);
 if (sf) process.exit(1);
+
+import fs2 from 'node:fs';
+const wizard = fs2.readFileSync(new URL('./CreateNodeWizardScreen.tsx', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
+const wchecks: Array<[string, boolean]> = [
+  ['入口副标题走 sourceEntryState', wizard.includes("t('sourceEntry.' + sourceEntryState(")],
+  ['副标题有 testID', wizard.includes('testID="create-source-subtitle"')],
+  ['切机器时丢弃旧响应（live 守卫）', /let live = true;[\s\S]{0,400}?if \(!live\) return/.test(wizard)],
+];
+let wf = 0;
+for (const [name, ok] of wchecks) { if (ok) console.log('PASS: ' + name); else { wf++; console.log('FAIL: ' + name); } }
+console.log('wizard subtitle: ' + (wchecks.length - wf) + '/' + wchecks.length + ' passed');
+if (wf) process.exit(1);
