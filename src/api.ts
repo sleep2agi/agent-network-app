@@ -64,8 +64,10 @@ export interface Session extends TurnCapabilityReport {
   worktree_source_repo?: string | null;
   /** #6022 (Hub #4098) — agy 周额度与 5 小时剩余额度快照；`?light=1` 省略该键，旧节点/非 agy 为 null/undefined。 */
   agy_quota?: AgyQuotaSnapshot | null;
-  /** #6045 — optional OpenCode V2 live session context / usage snapshot (omitted by older nodes/Hubs). */
+  /** #6045 — optional live session context / usage snapshot (omitted by older nodes/Hubs). */
   opencode_usage?: OpencodeUsageSnapshot | null;
+  /** Runtime-agnostic live session context / usage snapshot (OpenCode / Codex / Claude). */
+  context_usage?: OpencodeUsageSnapshot | null;
   /** #460 — hub ≥ #460: failing health layers, present only when the node's fresh health says a layer is down
    *  (light and full projections). Older hubs omit it; node-degraded.ts then reads `health` (full projection). */
   degraded?: Array<{ layer: string; label: string; reason: string }> | null;
@@ -468,6 +470,7 @@ export interface HubNode extends TurnCapabilityReport {
     worktree_source_repo?: string | null;
     agy_quota?: AgyQuotaSnapshot | null;
     opencode_usage?: OpencodeUsageSnapshot | null;
+    context_usage?: OpencodeUsageSnapshot | null;
     model?: string | null;
     role?: string | null;
     channels?: unknown[];
@@ -493,8 +496,10 @@ export interface HubNode extends TurnCapabilityReport {
   agy_login_state?: 'logged_in' | 'needs_login' | 'not_logged_in' | 'unknown' | null;
   /** #6022 (Hub #4098) —— agy 周额度与 5 小时剩余额度快照；旧节点或非 agy 节点为 null/undefined。 */
   agy_quota?: AgyQuotaSnapshot | null;
-  /** #6045 —— 可选 OpenCode V2 会话上下文/用量快照；后端未返回时为 null/undefined。 */
+  /** #6045 —— 可选会话上下文/用量快照；后端未返回时为 null/undefined。 */
   opencode_usage?: OpencodeUsageSnapshot | null;
+  /** 跨运行时会话上下文/用量快照（OpenCode / Codex / Claude）。 */
+  context_usage?: OpencodeUsageSnapshot | null;
   /** agy 节点是否支持远程触发 `agy acp --login` 登录 / 切换账号。 */
   agy_login_capable?: boolean | null;
   /** agy 节点是否支持纯改模型热切换（不重启、不丢进程内会话）。 */
