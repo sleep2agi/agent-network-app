@@ -33,7 +33,7 @@ export const makePaletteStyles = () => ({
   // 手机端底部 Sheet（#6151）：贴安全区底部、顶角圆角 20、内边距 16、最高 85%。
   // 桌面端仍走 centerWrap（居中命令面板），复用方（模型选择器/会话 fork）零变化。
   sheetWrap: { flex: 1, width: '100%' as const, alignItems: 'stretch' as const, justifyContent: 'flex-end' as const },
-  sheet: { maxWidth: '100%' as const, borderBottomLeftRadius: radius.none, borderBottomRightRadius: radius.none, borderTopLeftRadius: radius.surface, borderTopRightRadius: radius.surface, padding: 16 },
+  sheet: { maxWidth: '100%' as const, borderTopLeftRadius: radius.surface, borderTopRightRadius: radius.surface, padding: 16 },
   sheetHandle: { alignSelf: 'center' as const, width: 36, height: 4, borderRadius: radius.pill, backgroundColor: colors.border, marginBottom: 8 },
   card: {
     width: '100%' as const,
