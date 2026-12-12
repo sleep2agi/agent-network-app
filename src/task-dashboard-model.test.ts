@@ -3,8 +3,10 @@
 process.env.TZ = 'Asia/Shanghai';
 import { readFileSync } from 'node:fs';
 import {
-  agentShare, busiestDay, completionOf, dayList, deltaPct, fromHubStats, fromItems, heatCells, heroSparkWidth, newlyCompleted, parseHubStats, periodStart, relativeTime, streaks, ymd,
+  agentShare, buildAccessibleHeatPalette, busiestDay, completionOf, contrastRatio, dailyChartMetrics, dayList, dayStepperAvailability, deltaPct, desktopGridMode, fromHubStats, fromItems, heatCells, heatmapMonthLabels, heroSparkWidth, newlyCompleted, parseHubStats, periodHeroSpec, periodStart, relativeTime, shouldCollapsePeriodControl, stepDaySelection, streaks, ymd,
 } from './task-dashboard-model';
+import { ACCENT } from './theme';
+import { THEME_STYLE_IDS, THEME_STYLE_OVERRIDES } from './theme-styles';
 import { fitText, SHARE_H, SHARE_W, shareFileName } from './task-share-card';
 import { listAllRequirementsForDashboard, requirementFromHub } from './requirements-hub';
 import type { Requirement } from './requirements-model';
@@ -176,7 +178,168 @@ ck('TaskDashboard 桌面 Hero 使用 heroSparkWidth 且无绝对定位压字',
 ck('TaskDashboard 手机端 phoneHeroSpark 不使用 position: absolute 压字',
   !/phoneHeroSpark:\s*\{[^}]*position:\s*['"]absolute['"]/.test(dashSrc));
 ck('TaskDashboard 手机端 phoneHero 通过 flex 双列(phoneHeroBody/phoneHeroMain)与 heroSparkWidth 隔离趋势柱',
-  dashSrc.includes('c.phoneHeroBody') && dashSrc.includes('c.phoneHeroMain') && dashSrc.includes('dash-hero-today-spark'));
+  dashSrc.includes('c.phoneHeroBody') && dashSrc.includes('c.phoneHeroMain') && dashSrc.includes('dash-hero-primary-spark'));
+
+console.log('\n#6146 仪表盘重塑：四档周期 + 双项目切换 + 边界态 + 零硬编码色守卫');
+{
+  // 同一夹具包含互不相同的今日(1)、本周(3)、本月(5)、累计(7)完成数，且分属 pA / pB 两个项目
+  const multiItems: Requirement[] = [
+    // 今天 (09-30): 1 条 (pA)
+    R('m1', { column: 'done', projectId: 'pA', completedAt: at('2026-09-30T03:00:00Z'), createdAt: at('2026-09-30T01:00:00Z'), completedBy: { kind: 'node', id: 'n1' } }),
+    // 本周更早 (09-29, 09-28): 2 条 (1 pA, 1 pB) → 本周累计 3
+    R('m2', { column: 'done', projectId: 'pA', completedAt: at('2026-09-29T05:00:00Z'), createdAt: at('2026-09-29T01:00:00Z'), completedBy: { kind: 'node', id: 'n1' } }),
+    R('m3', { column: 'done', projectId: 'pB', completedAt: at('2026-09-28T05:00:00Z'), createdAt: at('2026-09-28T01:00:00Z'), completedBy: { kind: 'user', id: 'u1' } }),
+    // 本月更早 (09-15, 09-10): 2 条 (1 pA, 1 pB) → 本月累计 5
+    R('m4', { column: 'done', projectId: 'pA', completedAt: at('2026-09-15T05:00:00Z'), createdAt: at('2026-09-10T01:00:00Z'), completedBy: { kind: 'user', id: 'u2' } }),
+    R('m5', { column: 'done', projectId: 'pB', completedAt: at('2026-09-10T05:00:00Z'), createdAt: at('2026-09-05T01:00:00Z'), completedBy: { kind: 'node', id: 'n2' } }),
+    // 更早月份 (08-20, 07-11): 2 条 (1 pA, 1 pB) → 累计 7
+    R('m6', { column: 'done', projectId: 'pA', completedAt: at('2026-08-20T05:00:00Z'), createdAt: at('2026-08-15T01:00:00Z'), completedBy: { kind: 'node', id: 'n1' } }),
+    R('m7', { column: 'done', projectId: 'pB', completedAt: at('2026-07-11T05:00:00Z'), createdAt: at('2026-07-01T01:00:00Z'), completedBy: { kind: 'user', id: 'u1' } }),
+    // 进行中快照：pA 2 条，pB 1 条（不随周期改变）
+    R('d1', { column: 'doing', projectId: 'pA', createdAt: at('2026-09-30T02:00:00Z') }),
+    R('d2', { column: 'doing', projectId: 'pA', createdAt: at('2026-08-01T02:00:00Z') }),
+    R('d3', { column: 'doing', projectId: 'pB', createdAt: at('2026-09-29T02:00:00Z') }),
+  ];
+
+  const dToday = fromItems(multiItems, 'today', NOW);
+  const dWeek = fromItems(multiItems, 'week', NOW);
+  const dMonth = fromItems(multiItems, 'month', NOW);
+  const dAll = fromItems(multiItems, 'all', NOW);
+
+  const hToday = periodHeroSpec(dToday, 'today', NOW);
+  const hWeek = periodHeroSpec(dWeek, 'week', NOW);
+  const hMonth = periodHeroSpec(dMonth, 'month', NOW);
+  const hAll = periodHeroSpec(dAll, 'all', NOW);
+
+  ck('四档周期主数严格绑定 periodDone 且互不遗留(1 / 3 / 5 / 7)',
+    hToday.value === 1 && hToday.titleKey === 'dash.todayDone'
+    && hWeek.value === 3 && hWeek.titleKey === 'dash.weekDone'
+    && hMonth.value === 5 && hMonth.titleKey === 'dash.monthDone'
+    && hAll.value === 7 && hAll.titleKey === 'dash.allDone');
+  ck('doing 快照四档周期恒一致(不冒充历史)',
+    dToday.doing === 3 && dWeek.doing === 3 && dMonth.doing === 3 && dAll.doing === 3);
+  ck('今天不伪造小时柱，仅显示昨天基准与同比',
+    hToday.bars.length === 0 && hToday.compare?.kind === 'yesterday' && hToday.compare.prev === 1 && hToday.compare.delta === 0);
+  ck('本周为周一至周日 7 格：周一—周三实数，周四—周日 future=true 且 n=0(未来空白)',
+    hWeek.bars.length === 7
+    && hWeek.rangeKey === 'dash.rangeMonToday'
+    && hWeek.bars[0].date === '2026-09-28' && hWeek.bars[0].n === 1 && !hWeek.bars[0].future
+    && hWeek.bars[2].date === '2026-09-30' && hWeek.bars[2].n === 1 && hWeek.bars[2].isToday
+    && hWeek.bars.slice(3).every(b => b.future && b.n === 0));
+  ck('本周上期为 0 时不算百分比(delta=null)',
+    hWeek.compare?.kind === 'lastWeek' && hWeek.compare.prev === 0 && hWeek.compare.delta === null);
+  ck('本月为 1 日至今天 30 柱，不做无依据环比(compare=null)',
+    hMonth.bars.length === 30 && hMonth.rangeKey === 'dash.rangeMonthToDate' && hMonth.compare === null);
+  ck('全部不画伪全历史小图，仅标累计',
+    hAll.bars.length === 0 && hAll.rangeKey === 'dash.cumulativeNote' && hAll.compare === null);
+
+  // 切两个项目 pA / pB：主数、doing、recent、leaders 同步变化
+  const pAWeek = fromItems(multiItems.filter(r => r.projectId === 'pA'), 'week', NOW);
+  const pBWeek = fromItems(multiItems.filter(r => r.projectId === 'pB'), 'week', NOW);
+  ck('切项目 pA / pB：本周主数、doing、recent 与榜全部独立更新',
+    pAWeek.periodDone === 2 && pAWeek.doing === 2 && pAWeek.recent.every(r => r.projectId === 'pA') && pAWeek.leaders[0]?.id === 'n1'
+    && pBWeek.periodDone === 1 && pBWeek.doing === 1 && pBWeek.recent.every(r => r.projectId === 'pB') && pBWeek.leaders[0]?.id === 'u1');
+
+  // 零完成 / 零分母 / partial / approx 边界
+  const emptyData = fromItems([], 'week', NOW, false);
+  const hEmpty = periodHeroSpec(emptyData, 'week', NOW);
+  ck('零完成与零分母：periodDone=0, rate=null(显—), delta=null',
+    hEmpty.value === 0 && emptyData.rate === null && hEmpty.compare?.delta === null);
+
+  const partialData = fromItems(multiItems, 'today', NOW, true);
+  const hPartial = periodHeroSpec(partialData, 'today', NOW);
+  ck('partial 数据不展示缺乏依据的精确百分比比较',
+    partialData.partial === true && hPartial.compare?.delta === null);
+
+  const approxItems = [R('ap1', { column: 'done', updatedAt: at('2026-09-30T03:00:00Z') }), R('ap2', { column: 'done', updatedAt: at('2026-09-29T03:00:00Z') })];
+  const approxData = fromItems(approxItems, 'today', NOW);
+  ck('approx 数据标含估算且不展示缺乏依据的精确百分比',
+    approxData.approx === true && periodHeroSpec(approxData, 'today', NOW).compare?.delta === null);
+
+  // 30天趋势图刻度与热力图月份标签
+  const cm = dailyChartMetrics(dAll.daily);
+  ck('近30天趋势刻度含首尾与每周共5个不重叠刻度',
+    cm.days.length === 30 && cm.tickIndices.size === 5 && cm.tickIndices.has(0) && cm.tickIndices.has(29));
+  const cmZero = dailyChartMetrics(emptyData.daily);
+  ck('全零30天趋势 maxVal=0 且不伪造非零数据', cmZero.sum === 0 && cmZero.maxVal === 0 && cmZero.axisMax === 4);
+
+  const hm12 = heatCells(dAll.daily, 12);
+  const months12 = heatmapMonthLabels(hm12, 2);
+  ck('12周热力图生成不重叠月份标签', months12.length >= 2 && months12.every((m, idx) => idx === 0 || m.col - months12[idx - 1].col >= 2));
+
+  // 响应式折叠与桌面栅格降级
+  ck('390px 默认字号保持四段周期栏；大字号或窄宽自动收拢为下拉',
+    !shouldCollapsePeriodControl(358, 1)
+    && shouldCollapsePeriodControl(358, 1.3)
+    && shouldCollapsePeriodControl(300, 1));
+  ck('桌面内容区按实际宽度优雅降级(wide / medium / narrow)',
+    desktopGridMode(1150) === 'wide' && desktopGridMode(780) === 'medium' && desktopGridMode(520) === 'narrow');
+
+  // 硬编码色与规范回归守卫（剥离注释，严防在样式或 JSX 中写入任何 hex / rgba 色值）
+  const dashCodeOnly = dashSrc.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  const hexMatches = dashCodeOnly.match(/#[0-9a-fA-F]{3,8}\b/g) ?? [];
+  const rgbaMatches = dashCodeOnly.match(/rgba?\(/gi) ?? [];
+  ck('TaskDashboard.tsx 彻底移除 #0c1a3a / #7ff5e0 及所有硬编码 hex/rgba 颜色',
+    !dashSrc.includes('#0c1a3a') && !dashSrc.includes('#7ff5e0') && hexMatches.length === 0 && rgbaMatches.length === 0,
+    [...hexMatches, ...rgbaMatches].join(', '));
+  ck('TaskDashboard.tsx 保留周期联动、减动效与主题动态重取',
+    dashSrc.includes('periodHeroSpec(') && dashSrc.includes('useReduceMotion') && dashSrc.includes('onThemeChange(') && dashSrc.includes('buildAccessibleHeatPalette('));
+
+  // DoD 5: 全部 5 套外观主题 × 浅/深色（10 组合）热图非零档（level 1..4）相对 cardBg() 对比度 ≥ 3.0:1
+  console.log('\n#6146 DoD 5：五主题 × 浅/深 10 组合热图非零档对比度（≥ 3.0:1 vs cardBg）');
+  const NEUTRAL_BASE = {
+    light: { card: '#ffffff', rowActive: '#e9ebee', subtleFill: '#f0f1f3', text: '#1d2026', accent: ACCENT.light.accent },
+    dark: { card: '#18181b', rowActive: '#222227', subtleFill: '#1e1e22', text: '#ededef', accent: ACCENT.dark.accent },
+  };
+  for (const styleId of THEME_STYLE_IDS) {
+    for (const mode of ['light', 'dark'] as const) {
+      const pal = styleId === 'neutral' ? NEUTRAL_BASE[mode] : THEME_STYLE_OVERRIDES[styleId][mode];
+      const surface = mode === 'dark' ? pal.rowActive : pal.card;
+      const heat = buildAccessibleHeatPalette(surface, pal.subtleFill, pal.accent, pal.text);
+      const ratios = heat.map(hex => contrastRatio(hex, surface));
+      const allNonZeroPass = ratios.slice(1).every(r => r >= 3.0);
+      const monotonic = ratios[0] < ratios[1] && ratios[1] < ratios[2] && ratios[2] < ratios[3] && ratios[3] < ratios[4];
+      const clearZeroGap = ratios[1] - ratios[0] >= 1.8;
+      ck(
+        `热图对比度 ${styleId}/${mode} vs ${surface}: L0=${ratios[0].toFixed(2)} L1=${ratios[1].toFixed(2)} L2=${ratios[2].toFixed(2)} L3=${ratios[3].toFixed(2)} L4=${ratios[4].toFixed(2)}`,
+        allNonZeroPass && monotonic && clearZeroGap,
+        heat.join(', '),
+      );
+    }
+  }
+  const fallbackHeat = buildAccessibleHeatPalette('', '', '', '');
+  ck('buildAccessibleHeatPalette 在空 mock 主题下安全降级不产 NaN', fallbackHeat.length === 5);
+
+  // DoD 7: 热图与 30 天趋势 ≥44×44 无重叠按日步进读数控件
+  console.log('\n#6146 DoD 7：按日步进读数控件（相邻日切换 / 首尾边界 / ≥44×44 / 键盘聚焦）');
+  ck('空列表步进返回 null 且前后均禁用',
+    stepDaySelection(null, -1, 0) === null
+    && !dayStepperAvailability(null, 0).canPrev
+    && !dayStepperAvailability(null, 0).canNext);
+  ck('未选中态点击「前一日」选中最新日，此时「后一日」禁用、「前一日」可用',
+    stepDaySelection(null, -1, 30) === 29
+    && dayStepperAvailability(null, 30).canPrev === true
+    && dayStepperAvailability(null, 30).canNext === false
+    && dayStepperAvailability(29, 30).canPrev === true
+    && dayStepperAvailability(29, 30).canNext === false);
+  ck('相邻日步进精确前移/后移且首尾夹紧不越界',
+    stepDaySelection(29, -1, 30) === 28
+    && stepDaySelection(28, 1, 30) === 29
+    && stepDaySelection(29, 1, 30) === 29
+    && stepDaySelection(0, -1, 30) === 0
+    && dayStepperAvailability(0, 30).canPrev === false
+    && dayStepperAvailability(0, 30).canNext === true);
+  ck('TaskDashboard.tsx 在 30 天趋势与热力图均接入 DayStepperBar（44×44 无重叠 hitSlop + focusRing + disabled a11y）',
+    dashSrc.includes('prevTestID="dash-daily-prev"')
+    && dashSrc.includes('nextTestID="dash-daily-next"')
+    && dashSrc.includes('prevTestID="dash-heat-prev"')
+    && dashSrc.includes('nextTestID="dash-heat-next"')
+    && /stepperBtn:\s*\{[^}]*width:\s*44,[^}]*height:\s*44,/.test(dashSrc)
+    && !dashCodeOnly.includes('hitSlop')
+    && dashSrc.includes('focused && c.focusRing')
+    && dashSrc.includes('a11yState({ disabled: !canPrev })')
+    && dashSrc.includes('a11yState({ disabled: !canNext })'));
+}
 
 console.log(`\n${p}/${tt} passed`);
 if (p !== tt) process.exit(1);

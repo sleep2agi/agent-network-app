@@ -329,3 +329,299 @@ export function heroSparkWidth(
   if (available < opts.sparkMin) return 0;
   return Math.min(opts.sparkMax, Math.floor(available));
 }
+
+// ── #6146: 真诚周期趋势、30天轴刻度、热图月份、响应式布局纯模型 ──
+
+export interface PeriodTrendBar {
+  date: string;
+  n: number;
+  /** True for future days in the current week/period (rendered blank, never a nonzero bar). */
+  future: boolean;
+  /** True for today's bar (accent highlight). */
+  isToday: boolean;
+}
+
+export interface PeriodHeroSpec {
+  /** Period-bound primary completion figure (`data.periodDone`). */
+  value: number;
+  titleKey: 'dash.todayDone' | 'dash.weekDone' | 'dash.monthDone' | 'dash.allDone';
+  /** Truthful bars: empty for `today` (no fake hourly bars) and `all` (no fake full-history mini-bars). */
+  bars: PeriodTrendBar[];
+  /** Optional honest range caption (`dash.rangeMonToday` / `dash.rangeMonthToDate` / `dash.cumulativeNote`). */
+  rangeKey: 'dash.rangeMonToday' | 'dash.rangeMonthToDate' | 'dash.cumulativeNote' | null;
+  /** Honest comparison baseline (only when trustworthy: `today` vs yesterday, `week` vs same-day-count last week). */
+  compare: {
+    kind: 'yesterday' | 'lastWeek';
+    prev: number;
+    /** Null when `prev <= 0` or `data.partial || data.approx` (never fabricate precise %). */
+    delta: number | null;
+  } | null;
+}
+
+/**
+ * #6146 — Truthful primary KPI & trend specification bound strictly to the selected `period`.
+ * - `today`: no fake hourly bars; shows `yesterdayDone` baseline (+ delta only when yesterday > 0 & exact).
+ * - `week`: local Monday..Sunday slots (Mon..today populated from `daily`, future days blank),
+ *   compared against same-day-count `lastWeekDone`.
+ * - `month`: local 1st..today bars from `daily`; no fabricated MoM delta.
+ * - `all`: no fake full-history mini chart; labeled cumulative.
+ */
+export function periodHeroSpec(data: DashData, period: DashPeriod, now: number): PeriodHeroSpec {
+  const today = startOfDay(now);
+  const todayStr = ymd(today);
+  const byDate = new Map(data.daily.map(d => [d.date, d.n]));
+  const canCompare = !data.partial && !data.approx;
+
+  if (period === 'today') {
+    return {
+      value: data.periodDone,
+      titleKey: 'dash.todayDone',
+      bars: [],
+      rangeKey: null,
+      compare: {
+        kind: 'yesterday',
+        prev: data.yesterdayDone,
+        delta: canCompare ? deltaPct(data.periodDone, data.yesterdayDone) : null,
+      },
+    };
+  }
+
+  if (period === 'week') {
+    const mon = periodStart('week', now)!;
+    const bars: PeriodTrendBar[] = [];
+    for (let i = 0; i < 7; i++) {
+      const dayMs = addDays(mon, i);
+      const date = ymd(dayMs);
+      const future = dayMs > today;
+      bars.push({
+        date,
+        n: future ? 0 : (byDate.get(date) ?? 0),
+        future,
+        isToday: date === todayStr,
+      });
+    }
+    return {
+      value: data.periodDone,
+      titleKey: 'dash.weekDone',
+      bars,
+      rangeKey: 'dash.rangeMonToday',
+      compare: {
+        kind: 'lastWeek',
+        prev: data.lastWeekDone,
+        delta: canCompare ? deltaPct(data.periodDone, data.lastWeekDone) : null,
+      },
+    };
+  }
+
+  if (period === 'month') {
+    const first = periodStart('month', now)!;
+    const bars: PeriodTrendBar[] = [];
+    for (let dayMs = first; dayMs <= today; dayMs = addDays(dayMs, 1)) {
+      const date = ymd(dayMs);
+      bars.push({
+        date,
+        n: byDate.get(date) ?? 0,
+        future: false,
+        isToday: date === todayStr,
+      });
+    }
+    return {
+      value: data.periodDone,
+      titleKey: 'dash.monthDone',
+      bars,
+      rangeKey: 'dash.rangeMonthToDate',
+      compare: null,
+    };
+  }
+
+  return {
+    value: data.periodDone,
+    titleKey: 'dash.allDone',
+    bars: [],
+    rangeKey: 'dash.cumulativeNote',
+    compare: null,
+  };
+}
+
+/**
+ * #6146 — Clean 30-day trend chart scale & X-axis tick indices.
+ * Guarantees 5 non-overlapping ticks covering start date, weekly intervals, and today (end date).
+ */
+export function dailyChartMetrics(daily: readonly { date: string; n: number }[]): {
+  days: { date: string; n: number }[];
+  sum: number;
+  avg: number;
+  maxVal: number;
+  axisMax: number;
+  axisTicks: [number, number, number];
+  tickIndices: Set<number>;
+} {
+  const days = daily.slice(-30);
+  const sum = days.reduce((a, d) => a + d.n, 0);
+  const avg = days.length ? sum / days.length : 0;
+  const maxVal = days.reduce((m, d) => (d.n > m ? d.n : m), 0);
+  const axisMax = maxVal <= 0
+    ? 4
+    : maxVal <= 10
+      ? Math.max(4, Math.ceil(maxVal / 2) * 2)
+      : Math.ceil(maxVal / 10) * 10;
+  const tickIndices = new Set<number>();
+  if (days.length > 0) {
+    const last = days.length - 1;
+    tickIndices.add(0);
+    for (let i = 7; i < last - 2; i += 7) tickIndices.add(i);
+    tickIndices.add(last);
+  }
+  return {
+    days,
+    sum,
+    avg,
+    maxVal,
+    axisMax,
+    axisTicks: [axisMax, Math.round(axisMax / 2), 0],
+    tickIndices,
+  };
+}
+
+/** #6146 — Non-overlapping month boundary labels along the top of the heatmap. */
+export function heatmapMonthLabels(
+  cells: readonly { date: string; col: number }[],
+  minColGap = 3,
+): { col: number; month: number }[] {
+  const colFirstDate = new Map<number, string>();
+  for (const c of cells) {
+    const existing = colFirstDate.get(c.col);
+    if (!existing || c.date < existing) colFirstDate.set(c.col, c.date);
+  }
+  const sortedCols = [...colFirstDate.keys()].sort((a, b) => a - b);
+  const labels: { col: number; month: number }[] = [];
+  let prevMonth = -1;
+  let lastLabeledCol = -999;
+  for (const col of sortedCols) {
+    const date = colFirstDate.get(col)!;
+    const month = Number(date.slice(5, 7));
+    if (month !== prevMonth && col - lastLabeledCol >= minColGap) {
+      labels.push({ col, month });
+      lastLabeledCol = col;
+    }
+    prevMonth = month;
+  }
+  return labels;
+}
+
+/** #6146 — Collapse 4-segment period control into a dropdown button when width is tight or font scale is large. */
+export function shouldCollapsePeriodControl(toolbarWidth: number, fontScale: number): boolean {
+  if (!(toolbarWidth > 0)) return fontScale >= 1.25;
+  return toolbarWidth < 316 || fontScale >= 1.25 || (toolbarWidth < 348 && fontScale > 1.08);
+}
+
+export type DashDesktopLayout = 'wide' | 'medium' | 'narrow';
+
+/** #6146 — Responsive desktop layout tier based on actual measured content width (never squeezes charts when sidebar opens). */
+export function desktopGridMode(contentWidth: number): DashDesktopLayout {
+  if (!(contentWidth > 0) || contentWidth >= 920) return 'wide';
+  if (contentWidth >= 640) return 'medium';
+  return 'narrow';
+}
+
+const HEX6_RE = /^#[0-9a-fA-F]{6}$/;
+
+function parseHexRgb(hex: string): [number, number, number] | null {
+  if (typeof hex !== 'string' || !HEX6_RE.test(hex)) return null;
+  return [
+    Number.parseInt(hex.slice(1, 3), 16),
+    Number.parseInt(hex.slice(3, 5), 16),
+    Number.parseInt(hex.slice(5, 7), 16),
+  ];
+}
+
+function blendHex6(a: string, b: string, t: number): string {
+  const ra = parseHexRgb(a);
+  const rb = parseHexRgb(b);
+  if (!ra || !rb) return b || a;
+  const k = Math.max(0, Math.min(1, t));
+  return '#' + [0, 1, 2]
+    .map(i => Math.round(ra[i] + (rb[i] - ra[i]) * k).toString(16).padStart(2, '0'))
+    .join('');
+}
+
+/** WCAG 2.1 sRGB relative luminance for a `#rrggbb` color. */
+export function relativeLuminance(hex: string): number {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return 0;
+  const toLin = (c: number) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * toLin(rgb[0]) + 0.7152 * toLin(rgb[1]) + 0.0722 * toLin(rgb[2]);
+}
+
+/** WCAG 2.1 contrast ratio between two `#rrggbb` colors (`1.0` to `21.0`). */
+export function contrastRatio(hexA: string, hexB: string): number {
+  const la = relativeLuminance(hexA);
+  const lb = relativeLuminance(hexB);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+/**
+ * #6146 DoD #5 — Calibrate 5-level heatmap palette against the actual `cardBg()` surface.
+ * - Level 0 stays `zeroCellHex` (empty cell, clearly separated from active cells).
+ * - Level 1..4 are guaranteed ≥ `minNonZeroContrast` (default `3.12:1`, safely above WCAG 3.0:1)
+ *   against `surfaceHex` across all 5 appearance themes × light/dark without hardcoding colors.
+ */
+export function buildAccessibleHeatPalette(
+  surfaceHex: string,
+  zeroCellHex: string,
+  accentHex: string,
+  textHex: string,
+  minNonZeroContrast = 3.12,
+): readonly [string, string, string, string, string] {
+  if (
+    !parseHexRgb(surfaceHex)
+    || !parseHexRgb(zeroCellHex)
+    || !parseHexRgb(accentHex)
+    || !parseHexRgb(textHex)
+  ) {
+    return [zeroCellHex, accentHex, accentHex, accentHex, accentHex];
+  }
+
+  const peak = blendHex6(accentHex, textHex, 0.28);
+  const target = Math.max(3.05, minNonZeroContrast);
+  // If accent itself already meets target, search [zeroCellHex -> accentHex]; else search [zeroCellHex -> peak].
+  const anchor = contrastRatio(accentHex, surfaceHex) >= target ? accentHex : peak;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2;
+    if (contrastRatio(blendHex6(zeroCellHex, anchor, mid), surfaceHex) >= target) hi = mid;
+    else lo = mid;
+  }
+  const t1 = hi;
+  const level1 = blendHex6(zeroCellHex, anchor, t1);
+  const level2 = blendHex6(zeroCellHex, anchor, t1 + (1 - t1) * 0.48);
+  const level3 = anchor;
+  const level4 = anchor === peak ? blendHex6(accentHex, textHex, 0.48) : peak;
+  return [zeroCellHex, level1, level2, level3, level4];
+}
+
+/**
+ * #6146 DoD #7 — Accessible day-by-day stepper index transition for dense charts (30-day trend & heatmap).
+ * - From idle (`null`), stepping backward (`-1`) selects the latest day (`length - 1`),
+ *   and stepping forward (`+1`) selects the earliest day (`0`).
+ * - Strictly clamps within `[0, length - 1]`.
+ */
+export function stepDaySelection(current: number | null, delta: -1 | 1, length: number): number | null {
+  if (length <= 0) return null;
+  if (current === null) return delta < 0 ? length - 1 : 0;
+  return Math.max(0, Math.min(length - 1, current + delta));
+}
+
+/** #6146 DoD #7 — Enabled/disabled boundary states for prev/next day stepper controls. */
+export function dayStepperAvailability(current: number | null, length: number): { canPrev: boolean; canNext: boolean } {
+  if (length <= 0) return { canPrev: false, canNext: false };
+  if (current === null) return { canPrev: true, canNext: false };
+  return {
+    canPrev: current > 0,
+    canNext: current < length - 1,
+  };
+}

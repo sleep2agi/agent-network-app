@@ -5,15 +5,14 @@
 //   WEB_DIR=<expo export dir> [OUT=<png dir>] [PLAYWRIGHT_MODULE=<…/playwright/index.mjs>] node tests/test-task-dashboard/drive.mjs
 //
 // Two hubs: `hub` (capability stats → GET /api/requirements/stats) and `old` (no stats, no completed_at: the app pages
-// through the list + archived and estimates from updatedAt, with the 近似 note). Light + dark.
-//   desktop 1440×900 : 四个大数字 painted with the final count-up values; 最近完成 is the first card under them
-//                      (full width, 8 rows, each title painted ≥ 40px); 近似 note only on the old hub;
+// through the list + archived and estimates from updatedAt, with the 含估算 badge). Light + dark.
+//   desktop 1440×900 : 4 equal-height summary cards (period-bound primary, created, doing, rate) painted;
+//                      below them: 12-col grid (30-day trend 7 + recent completed 5, default 5 rows);
+//                      含估算 badge only on old hub; 4-period switching updates primary metric;
 //                      clicking an archived row opens its detail (GET /api/requirements/<id>); no horizontal scroll;
 //                      hub: a completion added to the hub slides into the top of the timeline on the next poll.
-//   share            : the export is a real PNG — signature + IHDR 1080×1920, then 4:5 = 1080×1350; an unticked task
-//                      is left out of the model the card is drawn from (checked through the preview re-render).
-//   phone 390×844    : the 仪表盘 tab is reachable, 今天完成 hero painted, 最近完成 directly under it with 5 rows and
-//                      展开 → more rows, no horizontal scroll.
+//   phone 390×844    : 仪表盘 tab reachable, single-row toolbar, all 4 KPIs + first recent row visible above the fold,
+//                      3 default rows + expand → more rows, no horizontal scroll, no share CTA.
 // Exit 1 when any check fails or a viewport could not be opened.
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -127,6 +126,44 @@ async function open(page, phone) {
   await page.waitForTimeout(1500); // count-up 0.9 s
 }
 
+async function verifyDayStepper(page, vp, kind, keyboard) {
+  const prevSel = tid(`dash-${kind}-prev`);
+  const nextSel = tid(`dash-${kind}-next`);
+  const outSel = tid(`dash-${kind}-selected`);
+  await page.locator(prevSel).first().scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  const prevB = await box(page, prevSel);
+  const nextB = await box(page, nextSel);
+  const touchSized = !!prevB && !!nextB && prevB.w >= 44 && prevB.h >= 44 && nextB.w >= 44 && nextB.h >= 44;
+  const noOverlap = !!prevB && !!nextB && prevB.r <= nextB.x - 1;
+  await page.locator(prevSel).first().click();
+  await page.waitForTimeout(120);
+  const dayLast = (await page.locator(outSel).first().innerText()).trim();
+  const nextDisabledAtEnd = await page.locator(nextSel).first().getAttribute('aria-disabled');
+  await page.locator(prevSel).first().click();
+  await page.waitForTimeout(120);
+  const dayPrev = (await page.locator(outSel).first().innerText()).trim();
+  await page.locator(nextSel).first().click();
+  await page.waitForTimeout(120);
+  const dayBack = (await page.locator(outSel).first().innerText()).trim();
+  let kbOk = true;
+  if (keyboard) {
+    await page.locator(prevSel).first().focus();
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(120);
+    const dayKb = (await page.locator(outSel).first().innerText()).trim();
+    kbOk = dayKb === dayPrev;
+  }
+  record(vp, `stepper-${kind}`, {
+    touchSized,
+    noOverlap,
+    steppedToAdjacent: !!dayLast && !!dayPrev && dayPrev !== dayLast,
+    returnedToLatest: dayBack === dayLast,
+    nextDisabledAtEnd: nextDisabledAtEnd === 'true',
+    kbOk,
+  }, { prev: prevB && `${r1(prevB.w)}x${r1(prevB.h)}`, next: nextB && `${r1(nextB.w)}x${r1(nextB.h)}`, dayLast, dayPrev });
+}
+
 for (const theme of ['light', 'dark']) {
   for (const mode of ['hub', 'old']) {
     // ── desktop ──
@@ -153,29 +190,53 @@ for (const theme of ['light', 'dark']) {
     await page.evaluate(() => { const el = document.querySelector('[data-testid="dash-daily"]'); for (let a = el; a; a = a.parentElement) if (a.scrollTop > 0) a.scrollTop = 0; });
     await page.waitForTimeout(200);
     const source = await page.evaluate(() => document.querySelector('[data-testid="task-dashboard"]')?.getAttribute('data-dash-source'));
-    const today = await paintedText(page, tid('dash-hero-today-value'));
-    const week = await paintedText(page, tid('dash-hero-week-value'));
-    const heroBox = await box(page, tid('dash-hero-today'));
-    const recentBox = await box(page, tid('dash-recent-card'));
+    const primary = await paintedText(page, tid('dash-hero-primary-value'));
+    const created = await paintedText(page, tid('dash-hero-created-value'));
+    const doing = await paintedText(page, tid('dash-hero-doing-value'));
+    const rate = await paintedText(page, tid('dash-hero-rate-value'));
+    const primaryBox = await box(page, tid('dash-hero-primary'));
+    const createdBox = await box(page, tid('dash-hero-created'));
+    const doingBox = await box(page, tid('dash-hero-doing'));
     const rateBox = await box(page, tid('dash-hero-rate'));
-    const chartBox = await box(page, tid('dash-daily'));
+    const recentBox = await box(page, tid('dash-recent-card'));
+    const dailyCardBox = await box(page, tid('dash-daily-card'));
     const recentRows = await count(page, `${tid('dash-recent')} [data-testid^="dash-recent-t"]:not([data-testid="dash-recent-title"])`);
     const firstTitle = await paintedText(page, `${tid('dash-recent')} ${tid('dash-recent-title')}`);
     const approx = await count(page, tid('dash-approx'));
     const overflow = await page.evaluate(() => document.scrollingElement.scrollWidth - window.innerWidth);
     const queries = await page.evaluate(() => window.__statsQueries || []);
+    const heroHeights = [primaryBox, createdBox, doingBox, rateBox].map(b => b?.h ?? 0);
+    const equalRow = !!primaryBox && !!createdBox && !!doingBox && !!rateBox
+      && Math.abs(primaryBox.y - rateBox.y) <= 2
+      && Math.max(...heroHeights) - Math.min(...heroHeights) <= 2;
+    const trendAndRecentSideBySide = !!dailyCardBox && !!recentBox && !!primaryBox
+      && dailyCardBox.y > primaryBox.b && dailyCardBox.y - primaryBox.b < 40
+      && Math.abs(dailyCardBox.y - recentBox.y) <= 2
+      && recentBox.x > dailyCardBox.r - 1;
     record(vp, 'dashboard', {
       source: source === (mode === 'hub' ? 'hub' : 'client'),
-      todayPainted: !!today?.painted && today.text === '9',
-      weekPainted: !!week?.painted && Number(week.text) > 9,
-      recentUnderHeroes: !!heroBox && !!recentBox && !!chartBox && recentBox.y > heroBox.b && recentBox.y - heroBox.b < 40 && recentBox.b < chartBox.y,
-      recentFullWidth: !!recentBox && !!heroBox && !!rateBox && Math.abs(recentBox.x - heroBox.x) <= 1 && Math.abs(recentBox.r - rateBox.r) <= 1,
-      recentRows: recentRows === 8,
+      primaryPainted: !!primary?.painted && Number(primary.text) > 9,
+      allFourKpis: !!created?.painted && !!doing?.painted && !!rate?.painted,
+      equalRow,
+      trendAndRecentSideBySide,
+      recentRows: recentRows === 5,
       titlePainted: !!firstTitle?.painted && firstTitle.w >= 40,
       approxOnlyOld: mode === 'old' ? approx === 1 : approx === 0,
       statsAskedWithTz: mode === 'hub' ? queries.some(q => q.includes('tz=Asia%2FShanghai') && q.includes('days=371')) : queries.length === 0,
       noOverflow: overflow <= 0,
-    }, { today: today?.text, week: week?.text, recentRows, firstTitle: firstTitle && `${firstTitle.text?.slice(0, 16)} w=${r1(firstTitle.w)}`, gap: heroBox && recentBox && r1(recentBox.y - heroBox.b) });
+    }, { primary: primary?.text, created: created?.text, doing: doing?.text, rate: rate?.text, recentRows, firstTitle: firstTitle && `${firstTitle.text?.slice(0, 16)} w=${r1(firstTitle.w)}` });
+
+    // switching period to 今天 updates primary number from week total (>9) to today total (9)
+    await page.locator(tid('dash-period-today')).first().click();
+    await page.waitForTimeout(700);
+    const todayPrimary = await paintedText(page, tid('dash-hero-primary-value'));
+    const todayLabel = await paintedText(page, tid('dash-hero-primary-label'));
+    record(vp, 'period switch', {
+      todayValue: !!todayPrimary?.painted && todayPrimary.text === '9',
+      todayLabel: !!todayLabel?.painted && todayLabel.text?.includes('今天'),
+    }, { todayValue: todayPrimary?.text, todayLabel: todayLabel?.text });
+    await page.locator(tid('dash-period-week')).first().click();
+    await page.waitForTimeout(700);
 
     // archived row (the latest one, 3 min ago) opens its detail through GET /api/requirements/<id>
     await page.locator(`${tid('dash-recent')} [data-testid^="dash-recent-t"]:not([data-testid="dash-recent-title"])`).first().click();
@@ -190,7 +251,12 @@ for (const theme of ['light', 'dark']) {
     if (await closeBtn.count()) await closeBtn.first().click().catch(() => {});
 
     if (mode === 'hub') {
+      await verifyDayStepper(page, vp, 'daily', true);
+      await verifyDayStepper(page, vp, 'heat', true);
+      await page.evaluate(() => { const el = document.querySelector('[data-testid="dash-daily"]'); for (let a = el; a; a = a.parentElement) if (a.scrollTop > 0) a.scrollTop = 0; });
+      await page.waitForTimeout(200);
       // live: a completion lands on the hub → next poll (15 s) slides it into the top of the timeline
+      const beforeCount = Number(await page.evaluate(() => document.querySelector('[data-testid="dash-hero-primary-value"]')?.textContent ?? '0'));
       const newId = await page.evaluate(() => {
         const f = window.__tasksFixture;
         const r = { ...f.requirements[0], id: 'live1', seq: 999, name: '示例:刚刚完成的任务', completedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), archived: false };
@@ -199,10 +265,9 @@ for (const theme of ['light', 'dark']) {
       });
       await page.waitForSelector(tid(`dash-recent-${newId}`), { timeout: 25000 }).catch(() => {});
       const top = await page.evaluate(() => document.querySelector('[data-testid="dash-recent"] [data-testid^="dash-recent-"]')?.getAttribute('data-testid'));
-      const todayNow = await page.evaluate(() => document.querySelector('[data-testid="dash-hero-today-value"]')?.textContent);
-      await page.waitForTimeout(1200);
-      const todayAfter = await page.evaluate(() => document.querySelector('[data-testid="dash-hero-today-value"]')?.textContent);
-      record(vp, 'live completion', { atTop: top === `dash-recent-${newId}`, todayCounted: todayAfter === '10' }, { top, todayNow, todayAfter });
+      await page.waitForTimeout(800);
+      const afterCount = Number(await page.evaluate(() => document.querySelector('[data-testid="dash-hero-primary-value"]')?.textContent ?? '0'));
+      record(vp, 'live completion', { atTop: top === `dash-recent-${newId}`, primaryIncremented: afterCount === beforeCount + 1 }, { top, beforeCount, afterCount });
     }
     await ctx.close();
 
@@ -217,10 +282,14 @@ for (const theme of ['light', 'dark']) {
     try { await open(pp, true); } catch (e) { record(pvp, 'open', { opened: false }, { error: String(e).split('\n')[0] }); await pctx.close(); continue; }
     if (OUT) await pp.screenshot({ path: join(OUT, `phone-${theme}-${mode}.png`) });
     const tab = await box(pp, tid('tasks-view-dashboard'));
-    const hero = await paintedText(pp, tid('dash-hero-today-value'));
-    const heroB = await box(pp, tid('dash-hero-today'));
+    const summaryB = await box(pp, tid('dash-summary-card'));
+    const pPrimary = await paintedText(pp, tid('dash-hero-primary-value'));
+    const pCreated = await paintedText(pp, tid('dash-hero-created-value'));
+    const pDoing = await paintedText(pp, tid('dash-hero-doing-value'));
+    const pRate = await paintedText(pp, tid('dash-hero-rate-value'));
     const rc = await box(pp, tid('dash-recent-card'));
-    const five = await count(pp, `${tid('dash-recent')} [data-testid^="dash-recent-t"]:not([data-testid="dash-recent-title"])`);
+    const firstRowB = await box(pp, `${tid('dash-recent')} [data-testid^="dash-recent-t"]:not([data-testid="dash-recent-title"])`);
+    const three = await count(pp, `${tid('dash-recent')} [data-testid^="dash-recent-t"]:not([data-testid="dash-recent-title"])`);
     const pTitle = await paintedText(pp, `${tid('dash-recent')} ${tid('dash-recent-title')}`);
     const cta = await box(pp, tid('dash-share'));
     const pOverflow = await pp.evaluate(() => document.scrollingElement.scrollWidth - window.innerWidth);
@@ -229,24 +298,74 @@ for (const theme of ['light', 'dark']) {
     const expanded = await count(pp, `${tid('dash-recent')} [data-testid^="dash-recent-t"]:not([data-testid="dash-recent-title"])`);
     record(pvp, 'dashboard', {
       tabVisible: !!tab && tab.x >= 0 && tab.r <= 390,
-      heroPainted: !!hero?.painted && hero.text === '9',
-      recentUnderHero: !!heroB && !!rc && rc.y > heroB.b && rc.y - heroB.b < 24,
-      fiveRows: five === 5,
-      expands: expanded > 5,
+      allFourKpisAboveFold: !!summaryB && summaryB.b < 760 && !!pPrimary?.painted && Number(pPrimary.text) > 9 && !!pCreated?.painted && !!pDoing?.painted && !!pRate?.painted,
+      firstRecentAboveFold: !!firstRowB && firstRowB.b <= 844,
+      recentUnderSummary: !!summaryB && !!rc && rc.y > summaryB.b && rc.y - summaryB.b < 24,
+      threeRowsDefault: three === 3,
+      expands: expanded > 3,
       titlePainted: !!pTitle?.painted && pTitle.w >= 40,
       // 「生成分享图」入口已下线：手机底部那条按钮必须不存在，别又被加回来盖住「最近完成」。
       noShareCta: cta === null,
       noOverflow: pOverflow <= 0,
-    }, { tab: tab && `${r1(tab.x)}..${r1(tab.r)}`, five, expanded, gap: heroB && rc && r1(rc.y - heroB.b) });
+    }, { tab: tab && `${r1(tab.x)}..${r1(tab.r)}`, summaryB: summaryB && `${r1(summaryB.y)}..${r1(summaryB.b)}`, firstRowB: firstRowB && r1(firstRowB.b), three, expanded, gap: summaryB && rc && r1(rc.y - summaryB.b) });
+    if (mode === 'hub') {
+      await verifyDayStepper(pp, pvp, 'daily', false);
+      await verifyDayStepper(pp, pvp, 'heat', false);
+    }
     if (OUT) {
       await pp.locator(tid('dash-recent-expand')).first().click().catch(() => {});
       await pp.waitForTimeout(200);
-      await pp.evaluate(() => { const sc = [...document.querySelectorAll('div')].find(d => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY !== 'visible'); sc?.scrollBy(0, 760); });
+      await pp.evaluate(() => { const sc = [...document.querySelectorAll('div')].find(d => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY !== 'visible'); if (sc) sc.scrollTop = 760; });
       await pp.waitForTimeout(300);
       await pp.screenshot({ path: join(OUT, `phone-scrolled-${theme}-${mode}.png`) });
     }
     await pctx.close();
   }
+}
+
+// ── warm-glow theme visual verification (desktop 1440x900 & phone 390x844, light & dark) ──
+for (const theme of ['light', 'dark']) {
+  const wvp = `desktop 1440x900 warm-glow ${theme}`;
+  const wctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: theme, deviceScaleFactor: 1, timezoneId: 'Asia/Shanghai', locale: 'zh-CN' });
+  const wp = await wctx.newPage();
+  await wp.clock.install({ time: FIXED_NOW });
+  await wp.addInitScript(fixture, 'hub');
+  await wp.addInitScript(initScript, { theme });
+  await wp.addInitScript(() => { try { localStorage.setItem('theme_style_v1', 'warm-glow'); } catch {} });
+  try {
+    await open(wp, false);
+    if (OUT) await wp.screenshot({ path: join(OUT, `desktop-warm-glow-${theme}.png`) });
+    await wp.evaluate(() => { const el = document.querySelector('[data-testid="dash-daily"]'); for (let a = el; a; a = a.parentElement) if (a.scrollHeight > a.clientHeight + 10 && getComputedStyle(a).overflowY !== 'visible') { a.scrollTop = a.scrollHeight; break; } });
+    await wp.waitForTimeout(300);
+    const heat = await box(wp, tid('dash-heat'));
+    const ov = await wp.evaluate(() => document.scrollingElement.scrollWidth - window.innerWidth);
+    if (OUT) await wp.screenshot({ path: join(OUT, `desktop-scrolled-warm-glow-${theme}.png`) });
+    record(wvp, 'warm-glow', { heatPainted: !!heat && heat.w > 500 && heat.h > 60, noOverflow: ov <= 0 });
+  } catch (e) {
+    record(wvp, 'open', { opened: false }, { error: String(e).split('\n')[0] });
+  }
+  await wctx.close();
+
+  const pwvp = `phone 390x844 warm-glow ${theme}`;
+  const pwctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: theme, deviceScaleFactor: 2, timezoneId: 'Asia/Shanghai', locale: 'zh-CN', userAgent: ANDROID_UA, hasTouch: true });
+  const pwp = await pwctx.newPage();
+  await pwp.clock.install({ time: FIXED_NOW });
+  await pwp.addInitScript(fixture, 'hub');
+  await pwp.addInitScript(initScript, { theme });
+  await pwp.addInitScript(() => { try { localStorage.setItem('theme_style_v1', 'warm-glow'); } catch {} });
+  try {
+    await open(pwp, true);
+    if (OUT) await pwp.screenshot({ path: join(OUT, `phone-warm-glow-${theme}.png`) });
+    await pwp.evaluate(() => { const sc = [...document.querySelectorAll('div')].find(d => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY !== 'visible'); sc?.scrollBy(0, 820); });
+    await pwp.waitForTimeout(300);
+    const heat = await box(pwp, tid('dash-heat'));
+    const ov = await pwp.evaluate(() => document.scrollingElement.scrollWidth - window.innerWidth);
+    if (OUT) await pwp.screenshot({ path: join(OUT, `phone-scrolled-warm-glow-${theme}.png`) });
+    record(pwvp, 'warm-glow', { heatPainted: !!heat && heat.w > 200 && heat.h > 60, noOverflow: ov <= 0 });
+  } catch (e) {
+    record(pwvp, 'open', { opened: false }, { error: String(e).split('\n')[0] });
+  }
+  await pwctx.close();
 }
 await browser.close();
 close();
