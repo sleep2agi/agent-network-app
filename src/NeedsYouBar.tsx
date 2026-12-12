@@ -36,6 +36,7 @@ export interface NeedsYouBarProps {
   compact?: boolean;
   onOpenChat: (alias: string, networkId?: string) => void;
   onOpenNodeDetail: (alias: string) => void;
+  onOpenCodexLoginNode?: (alias: string) => void;
   onOpenDm?: (username: string) => void;
   onOpenSkillReview?: () => void;
 }
@@ -68,6 +69,7 @@ export default function NeedsYouBar({
   compact = false,
   onOpenChat,
   onOpenNodeDetail,
+  onOpenCodexLoginNode,
   onOpenDm,
   onOpenSkillReview,
 }: NeedsYouBarProps) {
@@ -196,7 +198,11 @@ export default function NeedsYouBar({
     } else if (route.kind === 'dm') {
       onOpenDm?.(route.username);
     } else if (route.kind === 'node') {
-      onOpenNodeDetail(route.alias);
+      if (route.reason === 'codex_login' && onOpenCodexLoginNode) {
+        onOpenCodexLoginNode(route.alias);
+      } else {
+        onOpenNodeDetail(route.alias);
+      }
     } else if (route.kind === 'skill_review') {
       onOpenSkillReview?.();
     }

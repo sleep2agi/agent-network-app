@@ -97,6 +97,8 @@ import { rulesFileTarget } from './node-rules';
 import NodeModelSection from './NodeModelSection';
 import AgyLoginCard from './AgyLoginCard';
 import AgyQuotaCard, { AgyQuotaSummaryPill } from './AgyQuotaCard';
+import CodexLoginCard, { CodexLoginModal } from './CodexLoginCard';
+import { extractCodexLoginProjection } from './codex-login-api';
 import TokenUsageCard, { TokenUsageBadge } from './TokenUsageCard';
 import { extractAgyQuota, formatAgyQuotaHeaderSummary, isAgyRuntime, pickFresherAgyQuota } from './agy-quota-model';
 import { extractOpencodeUsage, formatTokenUsageBadge, resolveSessionTokenUsage } from './token-usage-model';
@@ -275,6 +277,7 @@ export default function NodeDetailScreen({
   onOpenChat,
   windowChrome = null,
   initialSection = 'overview',
+  highlightCodexLogin = false,
 }: {
   cfg: HubConfig;
   alias: string;
@@ -294,6 +297,8 @@ export default function NodeDetailScreen({
   onOpenChat?: (alias: string, networkId?: string) => void;
   /** 打开时落在哪一节(默认概览)。一级栏「组织」点 Agent 直接落在「权限」(管理员 2026-11-15「点击 AGENT,设置不了权限」)。 */
   initialSection?: NodeSectionKey;
+  /** #6138 — 从 NeedsYou 顶栏的 codex_login 告警直达时高亮聚焦 Codex 登录卡。 */
+  highlightCodexLogin?: boolean;
   /** 分离聊天窗:页头兼当标题栏(window-shell.ts popoutChatChrome)。其他地方不传。 */
   windowChrome?: PopoutChrome;
 }) {
@@ -321,6 +326,8 @@ export default function NodeDetailScreen({
   const [deptPickerOpen, setDeptPickerOpen] = useState(false);
   const [agyLoginOpen, setAgyLoginOpen] = useState(false);
   useEffect(() => { setAgyLoginOpen(false); }, [alias]);
+  const [codexLoginOpen, setCodexLoginOpen] = useState(false);
+  useEffect(() => { setCodexLoginOpen(false); }, [alias]);
   const [deptNote, setDeptNote] = useState<string | null>(null);
   const [nodeListState, setNodeListState] = useState<'loading' | 'loaded' | 'failed'>('loading');
   const [pendingAction, setPendingAction] = useState<NodeLifecycleAction | null>(null);
@@ -744,6 +751,8 @@ export default function NodeDetailScreen({
   const agyLoginState = node?.agy_login_state === 'logged_in' || s.agy_login_state === 'logged_in'
     ? 'logged_in'
     : (node?.agy_login_state === 'needs_login' || node?.agy_login_state === 'not_logged_in' || s.agy_login_state === 'needs_login' || s.agy_login_state === 'not_logged_in' ? 'needs_login' : 'unknown');
+  const codexProjection = extractCodexLoginProjection(node, s);
+  const canCodexLogin = !readOnly && codexProjection.isCodex && codexProjection.capable && !!effectiveNodeId;
   const nodeTokenUsage = resolveSessionTokenUsage(
     { node_id: node?.node_id ?? s.node_id, alias: s.alias, network_id: s.network_id },
     tokenUsageIndex,
@@ -982,6 +991,14 @@ export default function NodeDetailScreen({
         ) : null}
         {/* #6022 / #6027 / #6115 —— Antigravity 极简双列额度卡片前移至概览首屏可见位置（展示脱敏账号并透传一键切号/重登）。 */}
         <AgyQuotaCard quota={agyQuota} testID="node-overview-agy-quota" onRelogin={canAgyRelogin ? () => setAgyLoginOpen(true) : undefined} />
+        {/* #6138 —— Codex 脱敏账号与一键 Device Code 登录卡（非 Codex 或老节点无数据时静默不占位）。 */}
+        <CodexLoginCard
+          projection={codexProjection}
+          canTriggerLogin={canCodexLogin}
+          onOpenLogin={canCodexLogin ? () => setCodexLoginOpen(true) : undefined}
+          highlighted={highlightCodexLogin}
+          testID="node-overview-codex-login"
+        />
         {/* #6045 / #6054 —— OpenCode V2 / 通用 Token 用量卡片（含 24h 曲线与 30d 热力格子，无数据时静默不占位）。 */}
         <TokenUsageCard usage={nodeTokenUsage} opencodeUsage={nodeOpencodeUsage} agyQuota={agyQuota} cfg={cfg} nodeId={node?.node_id ?? s?.node_id ?? null} networkId={s?.network_id ?? cfg.networkId ?? null} testID="node-overview-token-usage" />
         <View>
@@ -1156,6 +1173,14 @@ export default function NodeDetailScreen({
         ) : null}
         {/* #6022 / #6115 —— 展示 Antigravity 周/5 小时剩余额度、脱敏账号与一键重新登录/切换账号。 */}
         <AgyQuotaCard quota={agyQuota} testID="node-model-agy-quota" onRelogin={canAgyRelogin ? () => setAgyLoginOpen(true) : undefined} />
+        {/* #6138 —— Codex 节点模型与运行时页同步展示脱敏账号与登录入口，复用同一根级 Modal。 */}
+        <CodexLoginCard
+          projection={codexProjection}
+          canTriggerLogin={canCodexLogin}
+          onOpenLogin={canCodexLogin ? () => setCodexLoginOpen(true) : undefined}
+          highlighted={highlightCodexLogin}
+          testID="node-model-codex-login"
+        />
         {/* #6045 / #6054 —— 模型与运行时 Tab 复用极简 Token 用量卡片与微图表。 */}
         <TokenUsageCard usage={nodeTokenUsage} opencodeUsage={nodeOpencodeUsage} agyQuota={agyQuota} cfg={cfg} nodeId={node?.node_id ?? s?.node_id ?? null} networkId={s?.network_id ?? cfg.networkId ?? null} testID="node-model-token-usage" />
         {node && daemonProviderNodeRuntime(node.runtime) ? (
@@ -1465,6 +1490,17 @@ export default function NodeDetailScreen({
           hideTrigger
           open={agyLoginOpen}
           onClose={() => setAgyLoginOpen(false)}
+          onDone={() => { void load(); }}
+        />
+      ) : null}
+      {canCodexLogin && effectiveNodeId ? (
+        <CodexLoginModal
+          cfg={effectiveCfg}
+          nodeId={effectiveNodeId}
+          alias={s.alias}
+          loginState={codexProjection.state}
+          open={codexLoginOpen}
+          onClose={() => setCodexLoginOpen(false)}
           onDone={() => { void load(); }}
         />
       ) : null}
