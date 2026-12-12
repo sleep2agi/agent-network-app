@@ -36,7 +36,7 @@ export const adoptionSupported = (node: HubNode) =>
 export const isAdopted = (node: HubNode) => adoptionSupported(node) && (node.managed === 'adopted' || node.adoption?.status === 'active');
 export function adoptionOutcome(kind: NodeLifecycleRequest['kind'], status: string): 'pending' | 'success' | 'failed' {
   if (status === 'pending' || status === 'delivered') return 'pending';
-  return status === ({ adopt: 'active', start: 'started', stop: 'stopped' }[kind]) ? 'success' : 'failed';
+  return status === ({ adopt: 'active', start: 'started', stop: 'stopped', delete: 'stopped' }[kind]) ? 'success' : 'failed';
 }
 export function adoptionError(error: unknown): string {
   // Hub refusal codes (board #747): a specific problem + fix, never the generic text.

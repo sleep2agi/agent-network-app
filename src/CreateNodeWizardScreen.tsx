@@ -14,6 +14,15 @@ import { PANE_BACK_TEST_ID, paneShowsBack } from './pane-header';
 import { buildCreateNodeSpec, describeCopresenceError, wizardParamsFor } from './create-node-request';
 import { STEP_DESCRIPTIONS, STEP_TITLES, skippedStepsLine, stepAfter, stepBefore, stepState, visibleStep, wizardSteps, type WizardStepKey } from './create-node-steps';
 import { defaultWorkdir, describeWorkdirError, randomHex6, workdirError, workdirForRequest, workdirRootOf, workdirSlug } from './create-node-workdir';
+import GitWorktreeWizardSection from './GitWorktreeWizardSection';
+import {
+  describeGitWorktreeError,
+  EMPTY_GIT_WORKTREE_FORM,
+  gitWorktreeErrorI18nKey,
+  gitWorktreeForRequest,
+  validateWorktreeForm,
+  type GitWorktreeFormState,
+} from './git-worktree';
 import { checkNodeName, describeNodeNameRejection, folderError, normalizeNodeName, NODE_NAME_HINT } from './node-name';
 import { buttonStyle, buttonTextStyle, elevated } from './elevation';
 import { PaletteEmpty, PaletteSearch, PaletteSectionLabel } from './palette-kit';
@@ -184,6 +193,8 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
   // 工作目录:null = 没改过,跟着名字走(<root>/<name>);改过之后固定为用户填的值。
   const [workdirEdited, setWorkdirEdited] = useState<string | null>(null);
   const [workdirOpen, setWorkdirOpen] = useState(false);
+  // #6141 — 可选 Git Worktree 隔离工作区配置，默认关闭（关闭时不发 git_worktree，100% 兼容老 Hub/Daemon）。
+  const [worktreeForm, setWorktreeForm] = useState<GitWorktreeFormState>(EMPTY_GIT_WORKTREE_FORM);
   // 2026-11-14「所属部门」:Hub 报 create_node_department 且有部门才出现;选项按权限给,一个就预选,兼多个不预选。
   const [deptSupported, setDeptSupported] = useState(false);
   const [deptChoices, setDeptChoices] = useState<DeptChoice[]>([]);
@@ -422,6 +433,7 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
   // 确认页上显式改过完整路径(workdirEdited)优先;否则 <root>/<文件夹>。
   const workdir = workdirEdited ?? (workdirRoot ? defaultWorkdir(workdirRoot, folder) : '');
   const workdirErr = workdirRoot ? workdirError(workdir, workdirRoot) : null;
+  const worktreeValidation = validateWorktreeForm(worktreeForm, workdirRoot ? workdir : undefined);
   const canSubmit = !workdirErr && !openCodeError && nameValid && isRuntimeAllowed(runtimeId) && (!managedMode || !!managedSelection);
 
   // ── handlers (no hooks below this line) ────────────────────────────
@@ -524,6 +536,12 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
   };
   const handleSubmit = async () => {
     if (!canSubmit || busy) return;
+    if (worktreeValidation.hasError) {
+      const code = worktreeValidation.branch ?? worktreeValidation.baseBranch ?? worktreeValidation.worktreePath ?? worktreeValidation.workdir;
+      setPhase('error');
+      setMsg(code ? t(gitWorktreeErrorI18nKey(code)) : t('gitWorktree.error.git_worktree_invalid'));
+      return;
+    }
     const gate = codexSubmitGate({
       runtimeId,
       choice: providerForm.choice,
@@ -575,6 +593,7 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
       codexAutoExecute,
       ...(effectiveDaemonProvider ? { daemonProvider: effectiveDaemonProvider } : {}),
       workdirField: workdirForRequest(workdirRoot, workdir),
+      gitWorktreeField: gitWorktreeForRequest(worktreeForm),
     });
     submittedSpec.current = node_spec;
     const res = await createNode(cfg, {
@@ -594,7 +613,7 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
     } else {
       pendingHubProviderRef.current = null;
       setPhase('error');
-      setMsg(scrubSecret(`创建失败：${describeProviderCreateError(res) ?? describeOpenCodeCreateError(res) ?? describeNodeNameRejection(res.error, name, 'hub') ?? describeCopresenceError({ error: res.error, field: res.field, runtime: runtimeId }) ?? describeWorkdirError(res.error) ?? res.error}`, providerForm.apiKey));
+      setMsg(scrubSecret(`创建失败：${describeGitWorktreeError(res.error) ?? describeProviderCreateError(res) ?? describeOpenCodeCreateError(res) ?? describeNodeNameRejection(res.error, name, 'hub') ?? describeCopresenceError({ error: res.error, field: res.field, runtime: runtimeId }) ?? describeWorkdirError(res.error) ?? res.error}`, providerForm.apiKey));
     }
   };
 
@@ -1125,6 +1144,12 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
                   ) : null}
                 </>
               ) : null}
+              <Divider />
+              <GitWorktreeWizardSection
+                value={worktreeForm}
+                validation={worktreeValidation}
+                onChange={setWorktreeForm}
+              />
               {deptSupported ? (
                 <>
                   <Divider />

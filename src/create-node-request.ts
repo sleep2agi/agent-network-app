@@ -11,6 +11,7 @@ import { codexYoloFlagsForCreate, describeCodexExecutionFlagError } from './code
 import { normalizeNodeName } from './node-name';
 import { opencodeCreateFlags, type OpenCodeGeneration } from './opencode-create-options';
 import { validCreateProviderReference, type CreateProviderReference } from './daemon-provider-create';
+import type { GitWorktreeSpec } from './git-worktree';
 
 /** 只有这些 runtime 发 flags.copresence:true。Hub 对其它 runtime 会回 flag_not_applicable_to_runtime。 */
 export const COPRESENCE_FLAG_RUNTIMES: readonly string[] = ['codex-app-server'];
@@ -73,6 +74,8 @@ export interface CreateNodeSpecInput {
   budget: string;
   /** workdirForRequest(...) 的结果:{} 或 { workdir }。 */
   workdirField: { workdir?: string };
+  /** gitWorktreeForRequest(...) 的结果:{} 或 { git_worktree }；未开启时省略。 */
+  gitWorktreeField?: { git_worktree?: GitWorktreeSpec };
   opencodeGeneration?: OpenCodeGeneration;
   opencodeUnsafeTools?: boolean;
   /** Codex SDK / TUI 共存:默认 true,与 `codexSdkYoloFlags()` 对齐。 */
@@ -86,6 +89,7 @@ export interface CreateNodeSpec {
   model?: string;
   flags?: Record<string, unknown>;
   workdir?: string;
+  git_worktree?: GitWorktreeSpec;
 }
 
 export function buildCreateNodeSpec(i: CreateNodeSpecInput): CreateNodeSpec {
@@ -116,6 +120,7 @@ export function buildCreateNodeSpec(i: CreateNodeSpecInput): CreateNodeSpec {
     // 没有适用项就整个不发,而不是发一个空对象。
     ...(Object.keys(flags).length ? { flags } : {}),
     ...i.workdirField,
+    ...(i.gitWorktreeField?.git_worktree ? { git_worktree: i.gitWorktreeField.git_worktree } : {}),
   };
 }
 

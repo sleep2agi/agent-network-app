@@ -58,6 +58,10 @@ export interface Session extends TurnCapabilityReport {
   codex_login_capable?: boolean | null;
   codex_login_state?: 'logged_in' | 'expired' | 'needs_login' | null;
   codex_account?: string | null;
+  /** #6136 / #6139 — 可选 Git Worktree 只读元数据投影（非 worktree 或老 Hub 省略）。 */
+  worktree_branch?: string | null;
+  worktree_base_branch?: string | null;
+  worktree_source_repo?: string | null;
   /** #6022 (Hub #4098) — agy 周额度与 5 小时剩余额度快照；`?light=1` 省略该键，旧节点/非 agy 为 null/undefined。 */
   agy_quota?: AgyQuotaSnapshot | null;
   /** #6045 — optional OpenCode V2 live session context / usage snapshot (omitted by older nodes/Hubs). */
@@ -459,6 +463,9 @@ export interface HubNode extends TurnCapabilityReport {
     codex_login_capable?: boolean | null;
     codex_login_state?: 'logged_in' | 'expired' | 'needs_login' | null;
     codex_account?: string | null;
+    worktree_branch?: string | null;
+    worktree_base_branch?: string | null;
+    worktree_source_repo?: string | null;
     agy_quota?: AgyQuotaSnapshot | null;
     opencode_usage?: OpencodeUsageSnapshot | null;
     model?: string | null;
@@ -496,6 +503,10 @@ export interface HubNode extends TurnCapabilityReport {
   codex_login_capable?: boolean | null;
   codex_login_state?: 'logged_in' | 'expired' | 'needs_login' | null;
   codex_account?: string | null;
+  /** #6136 / #6139 — 可选 Git Worktree 只读元数据投影（source_repo 沿用 workdir 权限门）。 */
+  worktree_branch?: string | null;
+  worktree_base_branch?: string | null;
+  worktree_source_repo?: string | null;
   /**
    * #4976（Hub ≥ 0.9.0-preview.287 / #3641）—— 服务端把「目录会不会有」这件事显式投影出来，
    * 客户端不用再靠 runtime + catalog 猜：
@@ -1937,6 +1948,13 @@ export interface CreateNodeRequest {
     flags?: Record<string, unknown>;
     /** 只在 daemon 带 default_workdir_root 时发送(老 daemon 会忽略它,节点落在别处)。 */
     workdir?: string;
+    /** #6136 / #6141 — 可选 Git Worktree 隔离配置；未开启时省略以兼容老 Hub / 老 Daemon。 */
+    git_worktree?: {
+      enabled: true;
+      branch?: string;
+      base_branch?: string;
+      worktree_path?: string;
+    };
   };
   /** 2026-11-14:新节点归哪个部门(Hub /health 报 create_node_department 才发)。不发 = 不指定。 */
   department_id?: string;
@@ -2020,7 +2038,7 @@ function parseMcpToolResponse(rawText: string): ParsedMcp {
 export type NodeLifecycleAction = 'start_node' | 'restart_node' | 'stop_node' | 'delete_node';
 
 export type NodeLifecycleRequest = {
-  kind: 'adopt' | 'start' | 'stop'; request_id: string; node_id: string;
+  kind: 'adopt' | 'start' | 'stop' | 'delete'; request_id: string; node_id: string;
   status: string; error: string | null;
 };
 export async function fetchNodeLifecycleRequest(cfg: HubConfig, kind: NodeLifecycleRequest['kind'], requestId: string): Promise<NodeLifecycleRequest | null> {
@@ -2055,7 +2073,7 @@ export const runNodeLifecycleAction = async (
   cfg: HubConfig,
   action: NodeLifecycleAction,
   node: Pick<HubNode, 'node_id' | 'alias'> & Partial<Pick<HubNode, 'lifecycle_daemon_node_id' | 'managed' | 'adoption'>>,
-  options: { force?: boolean; deleteConfig?: boolean } = {},
+  options: { force?: boolean; deleteConfig?: boolean; removeWorktree?: boolean } = {},
 ): Promise<NodeLifecycleResult> => {
   if (action === 'restart_node' && (node.managed === 'adopted' || node.adoption?.status === 'active')) return { ok: false, error: 'adopted_restart_requires_daemon' };
   const networkId = cfg.networkId ?? (await fetchNetworkId(cfg));
@@ -2086,6 +2104,7 @@ export const runNodeLifecycleAction = async (
           ...(networkId ? { network_id: networkId } : {}),
           ...(options.force ? { force: true } : {}),
           ...(options.deleteConfig ? { delete_config: true } : {}),
+          ...(options.removeWorktree === true ? { remove_worktree: true } : {}),
         };
   try {
     const res = await withTimeout(signal => appFetch(`${cfg.serverUrl}/mcp`, {
@@ -2142,6 +2161,10 @@ export interface NodeConfigRead {
   codex_login_capable?: boolean;
   codex_login_state?: 'logged_in' | 'expired' | 'needs_login' | null;
   codex_account?: string | null;
+  /** #6136 / #6139 — 可选 Git Worktree 只读元数据投影。 */
+  worktree_branch?: string | null;
+  worktree_base_branch?: string | null;
+  worktree_source_repo?: string | null;
   /** #4099：最近一次下发终局（null = 从未下发）。res.ok 只是 pending，不是 ack。 */
   last_update?: {
     update_id?: string | null;

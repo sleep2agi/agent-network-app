@@ -34,6 +34,7 @@ import './i18n-hub-storage';
 import './i18n-prompt-pending';
 import './i18n-needs-you';
 import './i18n-codex-login';
+import './i18n-git-worktree';
 
 let p = 0, t = 0;
 const ck = (name: string, ok: boolean) => { t++; if (ok) p++; console.log(`${ok ? 'PASS' : 'FAIL'}: ${name}`); };
@@ -83,6 +84,7 @@ migrated.push('src/TokenUsageCard.tsx');
 migrated.push('src/ChatSearchPanel.tsx');
 migrated.push('src/NeedsYouBar.tsx');
 migrated.push('src/CodexLoginCard.tsx');
+migrated.push('src/GitWorktreeWizardSection.tsx', 'src/NodeWorktreeCard.tsx');
 function untranslated(file: string, raw: string): string[] {
   const source = raw.replace(/\r\n?/g, '\n');
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
