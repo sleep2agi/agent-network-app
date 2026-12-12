@@ -255,7 +255,7 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
       return;
     }
     let alive = true;
-    void fetchHubNodes(cfg)
+    void fetchHubNodes(cfg, { light: true })
       .then(res => {
         if (!alive) return;
         setHostOpenCodeV2Nodes(filterOpenCodeV2Nodes(res.nodes, daemon.daemon_node_id));

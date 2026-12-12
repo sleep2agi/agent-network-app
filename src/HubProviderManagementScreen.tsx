@@ -109,7 +109,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       readHubProviderCatalogInfo(cfg, ctrl.signal),
       fetchHostSupervisors(cfg),
       readHubTokenNames(cfg, ctrl.signal),
-      fetchHubNodes(cfg).catch(() => null),
+      fetchHubNodes(cfg, { light: true }).catch(() => null),
       fetchScopedStatus(cfg).catch(() => null),
     ]);
     if (ctrl.signal.aborted || !live.current) return;

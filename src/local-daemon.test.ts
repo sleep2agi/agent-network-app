@@ -85,7 +85,7 @@ check(wf.includes('--smoke-local-daemon-install') && wf.includes('if [ "$RUNNER_
   const v6 = hubDaemonView({ ...base, errors: { supervisors: 'HTTP 401' } });
   check(v6.lines[2].includes('查不到') && v6.lines[2].includes('401'), 'fetch error is not reported as absence');
   const card = readFileSync(new URL('./LocalDaemonSetupCard.tsx', import.meta.url), 'utf8');
-  check(card.includes('testID="local-daemon-hub-view"') && card.includes('fetchHostSupervisors(cfg)') && card.includes('fetchHubNodes(cfg)') && card.includes('fetchStatus(cfg)'), 'card renders the hub view from the three hub endpoints');
+  check(card.includes('testID="local-daemon-hub-view"') && card.includes('fetchHostSupervisors(cfg)') && /fetchHubNodes\(cfg(?:,\s*\{\s*light:\s*true\s*\})?\)/.test(card) && card.includes('fetchStatus(cfg)'), 'card renders the hub view from the three hub endpoints');
 }
 {
   const rows = daemonChecklist({ ...base, anet: { path: '/private/anet', version: '2.3.0-preview.76' }, agentNode: { path: '/private/agent-node', version: '2.5.0-preview.58' }, anetCompatible: false, agentNodeCompatible: false });

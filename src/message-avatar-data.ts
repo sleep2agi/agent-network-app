@@ -10,7 +10,7 @@ export async function fetchMessageAvatarData(cfg: HubConfig, networkId: string) 
   if (!networkId.trim()) throw new Error('network_id_required');
   const scoped = { ...cfg, networkId };
   const [nodeData, members, org] = await Promise.all([
-    fetchHubNodes(scoped),
+    fetchHubNodes(scoped, { light: true }),
     fetchNetworkMembers(scoped, networkId),
     fetchOrg(scoped, networkId).catch(() => null),
   ]);

@@ -558,7 +558,7 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
     setAllGrantsState('loading');
     try {
       const [{ nodes }, orgRes, grantsRes] = await Promise.all([
-        fetchHubNodes(cfg),
+        fetchHubNodes(cfg, { light: true }),
         cfg.networkId ? fetchOrg(cfg, cfg.networkId).catch(() => null) : Promise.resolve(null),
         fetchSecretGrants(cfg).catch(e => ({ ok: false as const, error: friendlyNetworkErrorText(e, '读不到现有授权，请重试') })),
       ]);

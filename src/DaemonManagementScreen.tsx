@@ -164,7 +164,7 @@ export default function DaemonManagementScreen({
 
   const load = useCallback(async () => {
     try {
-      const nodesRes = await fetchHubNodes(cfg);
+      const nodesRes = await fetchHubNodes(cfg, { light: true });
       const [statusRes, supervisorsRes] = await Promise.all([
         fetchScopedStatus(cfg).then(data => ({ ok: true as const, sessions: data.sessions ?? [] })).catch(() => ({ ok: false as const, sessions: [] as Session[] })),
         fetchHostSupervisors(cfg),

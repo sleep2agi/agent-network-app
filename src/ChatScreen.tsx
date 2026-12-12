@@ -731,7 +731,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       res => { statusDone = true; statusRows = res.sessions ?? []; publish(); },
       () => { statusDone = true; statusFailed = true; publish(); },
     );
-    void fetchHubNodes(cfg).then(
+    void fetchHubNodes(cfg, { light: true }).then(
       res => { nodesDone = true; nodeRows = res.nodes ?? []; publish(); },
       () => { nodesDone = true; nodesFailed = true; publish(); },
     );
@@ -3580,7 +3580,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     if (!foreground) return;
     let live = true;
     const pollNodes = () => {
-      void fetchHubNodes(cfg)
+      void fetchHubNodes(cfg, { light: true })
         .then(({ nodes }) => {
           if (!live) return;
           const list = nodes ?? [];
@@ -3628,7 +3628,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         setFullCaps(c => (c && c.rules === next.rules && c.skills === next.skills ? c : next));
         // Old status projections omit generation/config; only join by authoritative node_id.
         if (s.node_id && (s.turn_interrupt_capable == null || s.turn_steer_capable == null)) {
-          void fetchHubNodes(cfg).then(({ nodes }) => {
+          void fetchHubNodes(cfg, { light: true }).then(({ nodes }) => {
             if (!live) return;
             const matches = nodes.filter(n => n.node_id === s.node_id);
             if (matches.length !== 1) return;
@@ -3667,7 +3667,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     let live = true;
     void (async () => {
       const [nodesRes, org] = await Promise.all([
-        fetchHubNodes(cfg).catch(() => ({ nodes: [] as any[] })),
+        fetchHubNodes(cfg, { light: true }).catch(() => ({ nodes: [] as any[] })),
         fetchOrg(cfg, cfg.networkId ?? '').catch(() => null),
       ]);
       if (!live) return;
@@ -5331,7 +5331,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             setDeptPickerOpen(false);
             if (!key) {
               // 重新取一次归属，侧栏分组也会随之变化（不靠本地猜测）。
-              void fetchHubNodes(cfg).then(r => {
+              void fetchHubNodes(cfg, { light: true }).then(r => {
                 const n = (r.nodes ?? []).find((x: any) => x.node_id === deptInfo.nodeId);
                 setDeptInfo(prev => prev ? { ...prev, departmentId: n?.department_id ?? null, label: departmentDisplayLabel(prev.org, n?.department_id ?? null) } : prev);
               }).catch(() => {});
@@ -5352,7 +5352,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           onClose={() => setAgyLoginOpen(false)}
           onDone={() => {
             setAgyLoginOpen(false);
-            void fetchHubNodes(cfg).then(({ nodes }) => {
+            void fetchHubNodes(cfg, { light: true }).then(({ nodes }) => {
               const list = nodes ?? [];
               const wantedId = agyNodeInfo.nodeId ?? controlSession?.node_id ?? null;
               const n = list.find(x => (wantedId ? x.node_id === wantedId : x.alias === alias)) ?? null;

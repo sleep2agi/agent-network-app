@@ -145,7 +145,7 @@ export default function NodeSourcePalette({ cfg, sourceNodeId, networkId, sessio
   const [existingAliases, setExistingAliases] = useState<string[] | null>(null);
   useEffect(() => {
     let live = true;
-    fetchHubNodes(cfg).then(r => { if (live) setExistingAliases((r.nodes ?? []).map(n => n.alias).filter(Boolean)); })
+    fetchHubNodes(cfg, { light: true }).then(r => { if (live) setExistingAliases((r.nodes ?? []).map(n => n.alias).filter(Boolean)); })
       .catch(() => { if (live) setExistingAliases([]); });
     return () => { live = false; };
   }, [cfg]);
@@ -192,7 +192,7 @@ export default function NodeSourcePalette({ cfg, sourceNodeId, networkId, sessio
     let live = true;
     setDaemonId(suppliedDaemon ?? null);
     setDaemonError(null);
-    if (!suppliedDaemon) void fetchHubNodes(cfg).then(result => {
+    if (!suppliedDaemon) void fetchHubNodes(cfg, { light: true }).then(result => {
       if (!live) return;
       const node = result.nodes.find(item => item.node_id === sourceNodeId);
       const id = node ? nodeProviderDaemon(node) : null;
@@ -214,7 +214,7 @@ export default function NodeSourcePalette({ cfg, sourceNodeId, networkId, sessio
       setFork({ kind: 'error', candidates: [], error: '缺少 network_id：读不到受管会话名单' });
       return () => { live = false; };
     }
-    Promise.all([fetchNodeStatus(cfg), fetchHubNodes(cfg)])
+    Promise.all([fetchNodeStatus(cfg), fetchHubNodes(cfg, { light: true })])
       .then(([data, managed]) => {
         if (!live) return;
         const rows = (data?.sessions ?? [])

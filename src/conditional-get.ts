@@ -10,14 +10,15 @@
 // 🔴 按「账号 + hub + 令牌 + 路径」分开记,换账号 / 换 hub 永远拿不到别人的正文;退出登录、切换账号、
 //    重新登录、删除本机数据时整个清空(App.tsx 那几处调用 clearConditionalReads)。只在内存里,重启清空。
 
-export interface ConditionalCfg { serverUrl: string; token: string; profileId?: string }
+export interface ConditionalCfg { serverUrl: string; token: string; profileId?: string; networkId?: string }
 
 const MAX_ENTRIES = 16;
 /** Total retained response body char budget (~8 MB UTF-16 max) so large /api/status + /api/requirements ETags cannot hoard heap. */
 const MAX_TOTAL_CHARS = 4 * 1024 * 1024;
-const store = new Map<string, { etag: string; text: string }>();
+const store = new Map<string, { etag: string; text: string; parsed?: unknown }>();
 let totalChars = 0;
-const keyOf = (cfg: ConditionalCfg, path: string) => `${cfg.profileId ?? ''}\u0000${cfg.serverUrl}\u0000${cfg.token}\u0000${path}`;
+const keyOf = (cfg: ConditionalCfg, path: string) =>
+  `${cfg.profileId ?? ''}\u0000${cfg.serverUrl}\u0000${cfg.token}\u0000${cfg.networkId ?? ''}\u0000${path}`;
 
 function deleteEntry(key: string): void {
   const prev = store.get(key);
@@ -26,7 +27,7 @@ function deleteEntry(key: string): void {
   store.delete(key);
 }
 
-function setEntry(key: string, entry: { etag: string; text: string }): void {
+function setEntry(key: string, entry: { etag: string; text: string; parsed?: unknown }): void {
   deleteEntry(key);
   // Single huge body larger than the entire budget is not retained in RAM.
   if (entry.text.length > MAX_TOTAL_CHARS) return;
@@ -70,6 +71,17 @@ export async function readConditionalText(cfg: ConditionalCfg, path: string, res
     deleteEntry(key);
   }
   return text;
+}
+
+/** #5367 — 304 命中时读取同条 ETag 缓存中已解析好的对象（与 clearConditionalReads / LRU 淘汰原子同步，零 JSON.parse）。 */
+export function getConditionalParsed<T>(cfg: ConditionalCfg, path: string): T | undefined {
+  return store.get(keyOf(cfg, path))?.parsed as T | undefined;
+}
+
+/** 仅当当前路径确实记有 ETag 缓存时写入已解析对象；无 ETag（老 Hub）时静默跳过，不额外占内存。 */
+export function setConditionalParsed(cfg: ConditionalCfg, path: string, parsed: unknown): void {
+  const hit = store.get(keyOf(cfg, path));
+  if (hit) hit.parsed = parsed;
 }
 
 /** Keep at most `keepEntries` most-recent ETag bodies (called on mobile background trim). */

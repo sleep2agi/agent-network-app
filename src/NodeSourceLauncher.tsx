@@ -21,7 +21,7 @@ export default function NodeSourceLauncher({ cfg, daemonNodeId, daemonLabel, onC
   const styles = makePaletteStyles();
   useEffect(() => {
     let live = true;
-    void fetchHubNodes(cfg).then(result => {
+    void fetchHubNodes(cfg, { light: true }).then(result => {
       if (live) setPick(pickSourceNodes(result.nodes, daemonNodeId));
     }).catch(e => { if (live) setError(String(e?.message ?? e)); });
     return () => { live = false; };

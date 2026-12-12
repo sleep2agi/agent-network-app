@@ -38,7 +38,7 @@ export function useAgentTeams(cfg: HubConfig, networkId: string) {
     void (async () => {
       try {
         const next = await fetchAgentTeams(cfg, networkId);
-        const rows = next === null ? [] : (await fetchHubNodes({ ...cfg, networkId })).nodes ?? [];
+        const rows = next === null ? [] : (await fetchHubNodes({ ...cfg, networkId }, { light: true })).nodes ?? [];
         if (generation !== request.current) return;
         setNodes(rows.map(n => ({ node_id: n.node_id, alias: n.alias, display_name: n.node_name ?? null })));
         setTeams(next);

@@ -530,7 +530,7 @@ function useGroupEditor(cfg: HubConfig, networkId: string, group: HubAgentGroup 
   const { setSelection } = picker;
   useEffect(() => {
     let live = true;
-    void fetchHubNodes({ ...cfg, networkId })
+    void fetchHubNodes({ ...cfg, networkId }, { light: true })
       .then(nodes => {
         if (!live) return;
         setAgents((nodes.nodes ?? []).map(n => ({ node_id: n.node_id, alias: n.alias, display_name: (n as any).display_name ?? null, role: n.role ?? null, hostname: n.hostname ?? null, runtime: n.runtime ?? null })));

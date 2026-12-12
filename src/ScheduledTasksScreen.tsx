@@ -185,7 +185,7 @@ export default function ScheduledTasksScreen({ cfg, onOpenChat, open }: {
   const load = useCallback(async (manual = false) => {
     if (manual) setRefreshing(true);
     try {
-      const [scheduleData, nodeData] = await Promise.all([fetchScheduledTasks(cfg), fetchHubNodes(cfg)]);
+      const [scheduleData, nodeData] = await Promise.all([fetchScheduledTasks(cfg), fetchHubNodes(cfg, { light: true })]);
       const nextItems = scheduleData.schedules || [];
       const nextNodes = (nodeData.nodes || []).filter(n => n.node_id && n.alias);
       setItems(nextItems);

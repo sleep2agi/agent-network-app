@@ -25,7 +25,7 @@ export default function ChatForkPalette({ cfg, alias, onClose }: { cfg: HubConfi
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
-    void Promise.all([fetchNodeStatus(cfg, alias), fetchHubNodes(cfg)]).then(([status, nodes]) => {
+    void Promise.all([fetchNodeStatus(cfg, alias), fetchHubNodes(cfg, { light: true })]).then(([status, nodes]) => {
       if (!live) return;
       const sessions = status.sessions ?? [];
       const all = nodes.nodes ?? [];

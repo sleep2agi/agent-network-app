@@ -44,7 +44,7 @@ export default function LastCrashChip({ cfg }: { cfg: HubConfig }) {
   useEffect(() => {
     if (phase !== 'picking') return;
     let live = true;
-    fetchHubNodes(cfg).then(d => { if (live) setNodes(d.nodes ?? []); }).catch(() => {});
+    fetchHubNodes(cfg, { light: true }).then(d => { if (live) setNodes(d.nodes ?? []); }).catch(() => {});
     fetchStatus(cfg).then(d => { if (live) setSessions(d.sessions ?? []); }).catch(() => {});
     loadChatPins(cfg).then(p => { if (live) setPins(p); }).catch(() => {});
     return () => { live = false; };

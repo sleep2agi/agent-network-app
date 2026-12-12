@@ -157,7 +157,7 @@ export default function ScheduleEditor({ cfg, nodes: nodesProp, visible, editing
     fetchStatus(cfg).then(d => { if (live) setSessions(d.sessions ?? []); }).catch(() => { /* 没有状态就全画成离线,仍可选 */ });
     loadChatPins(cfg).then(p => { if (live) setPins(p); }).catch(() => {});
     loadScheduleTargetRecents(cfg).then(r => { if (live) setRecents(r); }).catch(() => {});
-    if (!nodesProp) fetchHubNodes(cfg).then(d => { if (live) setOwnNodes((d.nodes || []).filter(n => n.node_id && n.alias)); }).catch(() => {});
+    if (!nodesProp) fetchHubNodes(cfg, { light: true }).then(d => { if (live) setOwnNodes((d.nodes || []).filter(n => n.node_id && n.alias)); }).catch(() => {});
     return () => { live = false; };
   }, [visible, cfg, !nodesProp]);
   const choices = useMemo(() => pickerChoices(nodes, sessions), [nodes, sessions]);
