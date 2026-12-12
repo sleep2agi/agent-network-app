@@ -12,6 +12,7 @@ import {
   heatmapCellColor,
   isUsageCapableRuntime,
   parseNodeTokenUsageSeries,
+  resolveContextReadingStatus,
   resolveVizActiveTab,
   shouldShowContextRing,
   type TokenUsageDailyPoint,
@@ -54,11 +55,41 @@ const ck = (name: string, cond: boolean, detail?: unknown) => {
     session_cache_read: null,
     cost_usd: null,
   });
+  const negativeTokens = computeContextRingState({
+    observed_at: null,
+    context_tokens: -10,
+    context_limit: 200_000,
+    session_input: null,
+    session_output: null,
+    session_cache_read: null,
+    cost_usd: null,
+  });
+  const nanLimit = computeContextRingState({
+    observed_at: null,
+    context_tokens: 100,
+    context_limit: Number.NaN,
+    session_input: null,
+    session_output: null,
+    session_cache_read: null,
+    cost_usd: null,
+  });
+  const genuineZero = computeContextRingState({
+    observed_at: '2026-12-12T12:00:00Z',
+    context_tokens: 0,
+    context_limit: 200_000,
+    session_input: null,
+    session_output: null,
+    session_cache_read: null,
+    cost_usd: null,
+  });
 
-  ck('missing or invalid context usage yields hasData=false with "—" (never fakes 0%)',
+  ck('missing or invalid context usage yields hasData=false with "—" (never fakes 0%), while genuine 0 / limit reads as 0%',
     missing.hasData === false && missing.pct === null && missing.pctText === '—' && missing.tone === 'empty'
     && zeroLimit.hasData === false && zeroLimit.pctText === '—'
-    && missingTokens.hasData === false && missingTokens.pctText === '—');
+    && missingTokens.hasData === false && missingTokens.pctText === '—'
+    && negativeTokens.hasData === false && negativeTokens.pctText === '—'
+    && nanLimit.hasData === false && nanLimit.pctText === '—'
+    && genuineZero.hasData === true && genuineZero.pct === 0 && genuineZero.ratio === 0 && genuineZero.pctText === '0%' && genuineZero.compactText === '0 / 200K · 0%');
 
   const healthy = computeContextRingState({
     observed_at: '2026-12-09T12:00:00Z',
@@ -123,7 +154,7 @@ const ck = (name: string, cond: boolean, detail?: unknown) => {
     && Math.abs(arcEmpty.dashOffset - arcEmpty.circumference) < 1e-6);
 }
 
-// 2. Visibility predicate (shouldShowContextRing)
+// 2. Visibility predicate (shouldShowContextRing) & panel status (#6149)
 {
   const agyOk: AgyQuotaSnapshot = {
     status: 'ok',
@@ -135,15 +166,41 @@ const ck = (name: string, cond: boolean, detail?: unknown) => {
     five_hour_reset_at: null,
     groups: [],
   };
-  ck('shouldShowContextRing shows for OpenCode/usage-capable nodes or token data, hides for pure Agy or unknown empty nodes',
+  const validCtx = {
+    observed_at: '2026-12-12T10:00:00Z',
+    context_tokens: 40_000,
+    context_limit: 200_000,
+    session_input: null,
+    session_output: null,
+    session_cache_read: null,
+    cost_usd: null,
+  };
+  const zeroCtx = { ...validCtx, context_tokens: 0 };
+  const sampleTokenUsage = {
+    node_id: 'n1',
+    alias: 'oc',
+    h24: { input_tokens: 100, output_tokens: 50, total_tokens: 150, cache_read_tokens: 0, turns: 1, cost_usd: 0, models: 1, first_hour: null, last_hour: null },
+    d7: { input_tokens: 900_000, output_tokens: 40_000, total_tokens: 940_000, cache_read_tokens: 0, turns: 5, cost_usd: 0, models: 1, first_hour: null, last_hour: null },
+  };
+  ck('#6149 shouldShowContextRing renders ONLY when credible context ratio exists (incl. real 0%); 7d token usage, AGY quota, or runtime alone NEVER show empty ring',
     isUsageCapableRuntime('opencode-cli')
     && isUsageCapableRuntime('claude-code-cli')
     && isUsageCapableRuntime('codex-app-server')
     && !isUsageCapableRuntime('antigravity-acp')
-    && shouldShowContextRing({ runtime: 'opencode-cli', opencodeUsage: null, tokenUsage: null, agyQuota: null }) === true
-    && shouldShowContextRing({ runtime: null, opencodeUsage: null, tokenUsage: { node_id: 'n1', alias: 'oc', h24: { input_tokens: 100, output_tokens: 50, total_tokens: 150, cache_read_tokens: 0, turns: 1, cost_usd: 0, models: 1, first_hour: null, last_hour: null }, d7: null }, agyQuota: null }) === true
+    && shouldShowContextRing({ runtime: 'opencode-cli', opencodeUsage: validCtx, tokenUsage: null, agyQuota: null }) === true
+    && shouldShowContextRing({ runtime: 'opencode-cli', opencodeUsage: zeroCtx, tokenUsage: null, agyQuota: null }) === true
+    && shouldShowContextRing({ runtime: 'opencode-cli', opencodeUsage: null, tokenUsage: null, agyQuota: null }) === false
+    && shouldShowContextRing({ runtime: 'opencode-cli', opencodeUsage: null, tokenUsage: sampleTokenUsage, agyQuota: null }) === false
     && shouldShowContextRing({ runtime: 'antigravity-acp', opencodeUsage: null, tokenUsage: null, agyQuota: agyOk }) === false
     && shouldShowContextRing({ runtime: null, opencodeUsage: null, tokenUsage: null, agyQuota: null }) === false);
+
+  ck('#6149 resolveContextReadingStatus cleanly separates ready (incl. 0%), empty ("暂无上下文读数"), and unsupported ("不支持")',
+    resolveContextReadingStatus({ opencodeUsage: validCtx, runtime: 'opencode-cli' }).kind === 'ready'
+    && resolveContextReadingStatus({ opencodeUsage: zeroCtx, runtime: 'opencode-cli' }).kind === 'ready'
+    && resolveContextReadingStatus({ opencodeUsage: null, runtime: 'opencode-cli' }).kind === 'empty'
+    && resolveContextReadingStatus({ opencodeUsage: null, runtime: null }).kind === 'empty'
+    && resolveContextReadingStatus({ opencodeUsage: null, runtime: 'antigravity-acp', agyQuota: agyOk }).kind === 'unsupported'
+    && resolveContextReadingStatus({ opencodeUsage: null, runtime: null, agyQuota: agyOk }).kind === 'unsupported');
 }
 
 // 3. Hub #6053 series parser & legacy Hub graceful degradation
@@ -280,12 +337,14 @@ const ck = (name: string, cond: boolean, detail?: unknown) => {
     && chatSrc.includes('<ChatContextPopover')
     && chatSrc.indexOf('<ChatContextRingButton') < chatSrc.indexOf('testID="chat-header-more"'));
 
-  ck('ChatContextPopover & TokenUsageCharts render SVG ring, 24h smooth area curve, 30d GitHub heatmap & dashed fallback',
+  ck('#6149 ChatContextPopover & TokenUsageCharts render static solid SVG ring (zero dashed empty placeholder), 24h smooth area curve & 30d GitHub heatmap',
     chartsSrc.includes("from 'react-native-svg'")
-    && chartsSrc.includes('strokeDasharray')
+    && chartsSrc.includes('if (!state.hasData) return null;')
+    && !chartsSrc.includes('dashPattern')
     && chartsSrc.includes('buildHourlyAreaChart')
     && chartsSrc.includes('buildDailyHeatmap')
     && popoverSrc.includes('useNodeTokenUsageSeries')
+    && popoverSrc.includes('resolveContextReadingStatus')
     && popoverSrc.includes('<TokenUsageVizPanel'));
 
   ck('TokenUsageCard reuses TokenUsageVizPanel and receives cfg/nodeId/networkId from ChatInfoPanel & NodeDetailScreen',

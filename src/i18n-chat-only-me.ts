@@ -4,6 +4,8 @@ import { registerTranslations } from './i18n';
 export const chatOnlyMeTranslations = {
   'chat.onlyMe.label': ['只看与我相关', 'Only me'],
   'chat.onlyMe.short': ['只看我', 'Only me'],
+  'chat.onlyMe.a11yOn': ['只看与我相关，开', 'Only me, on'],
+  'chat.onlyMe.a11yOff': ['只看与我相关，关', 'Only me, off'],
   'chat.onlyMe.hintOn': ['已开启只看与我相关，点击显示全部消息', 'Showing only your messages. Tap to show all'],
   'chat.onlyMe.hintOff': ['只看我发送的、发给我的以及相关回复，隐藏定时任务与他人消息', 'Show only messages from or to you and their replies, hiding scheduled jobs and others'],
   'chat.onlyMe.emptyTitle': ['已开启「只看与我相关」', 'Showing only your messages'],
