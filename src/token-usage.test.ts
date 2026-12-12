@@ -258,17 +258,29 @@ const sampleAgyQuota: AgyQuotaSnapshot = {
     && cardSrc.includes('statDivider')
     && cardSrc.includes('overviewRow'));
 
-  const tokenPanelStyle = cardSrc.match(/panelGroup:\s*\{[\s\S]*?\}/)?.[0] ?? '';
-  ck('TokenUsageCard panel variant matches #6048 WeChat full-bleed single collapsible row spec',
-    tokenPanelStyle.includes('borderTopWidth: StyleSheet.hairlineWidth')
-    && tokenPanelStyle.includes('borderBottomWidth: StyleSheet.hairlineWidth')
-    && !tokenPanelStyle.includes('marginHorizontal')
-    && !tokenPanelStyle.includes('borderRadius')
-    && !cardSrc.includes('marginHorizontal: spacing.md')
-    && cardSrc.includes('const [panelExpanded, setPanelExpanded] = useState(false)')
-    && cardSrc.includes('testID={`${testID}-panel-toggle`}')
-    && cardSrc.includes('testID={`${testID}-panel-body`}')
-    && cardSrc.includes('fontSize: 16'));
+  const normCardSrc = cardSrc.replace(/\r\n?/g, '\n');
+  const tokenPanelStyle = normCardSrc.match(/panelGroup:\s*\{[\s\S]*?\}/)?.[0] ?? '';
+  const tokenPanelRow = normCardSrc.match(/panelRow:\s*\{[\s\S]*?\}/)?.[0] ?? '';
+  const tokenPanelLabel = normCardSrc.match(/panelLabel:\s*\{[\s\S]*?\}/)?.[0] ?? '';
+  const tokenPanelBody = normCardSrc.match(/panelBody:\s*\{[\s\S]*?\}/)?.[0] ?? '';
+  ck('#6145 TokenUsageCard panel variant aligns with ChatInfoPanel groupCard (inset rounded card, 4-side hairline border, overflow hidden, light shadow & row typography)',
+    tokenPanelStyle.includes('marginHorizontal: spacing.lg')
+    && tokenPanelStyle.includes('borderRadius: radius.surface')
+    && tokenPanelStyle.includes('borderWidth: StyleSheet.hairlineWidth')
+    && tokenPanelStyle.includes('borderColor: colors.border')
+    && tokenPanelStyle.includes('backgroundColor: colors.card')
+    && tokenPanelStyle.includes("overflow: 'hidden'")
+    && tokenPanelStyle.includes("shadowOnly('raised')")
+    && !tokenPanelStyle.includes('borderTopWidth')
+    && !tokenPanelStyle.includes('borderBottomWidth')
+    && tokenPanelRow.includes('paddingHorizontal: spacing.md + 2')
+    && tokenPanelBody.includes('paddingHorizontal: spacing.md + 2')
+    && tokenPanelLabel.includes('fontSize: typeScale.body')
+    && tokenPanelLabel.includes('fontWeight: weight.medium')
+    && normCardSrc.includes('colors.groupedRowPressed')
+    && normCardSrc.includes('const [panelExpanded, setPanelExpanded] = useState(false)')
+    && normCardSrc.includes('testID={`${testID}-panel-toggle`}')
+    && normCardSrc.includes('testID={`${testID}-panel-body`}'));
 
   ck('token-usage-store queries /api/token-usage with include_windows=1 fallback and multi-network scoping',
     storeSrc.includes('/api/token-usage')

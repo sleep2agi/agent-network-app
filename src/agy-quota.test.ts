@@ -424,25 +424,38 @@ const sampleOk: AgyQuotaSnapshot = {
     && overviewFactsIdx > 0
     && overviewCardIdx < overviewFactsIdx);
 
-  // 10. #6048 Native WeChat full-bleed collapsible row in ChatInfoPanel
-  const i18nSrc = readFileSync(new URL('./i18n-chat.ts', import.meta.url), 'utf8');
-  const chatInfoSrc = readFileSync(new URL('./ChatInfoPanel.tsx', import.meta.url), 'utf8');
-  const panelStyleBlock = cardSrc.match(/panelGroup:\s*\{[\s\S]*?\}/)?.[0] ?? '';
+  // 10. #6145 Inset rounded collapsible card in ChatInfoPanel (pixel-aligned with groupCard / row)
+  const i18nSrc = readFileSync(new URL('./i18n-chat.ts', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
+  const chatInfoSrc = readFileSync(new URL('./ChatInfoPanel.tsx', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
+  const panelStyleBlock = cardSrc.replace(/\r\n?/g, '\n').match(/panelGroup:\s*\{[\s\S]*?\}/)?.[0] ?? '';
+  const panelRowBlock = cardSrc.replace(/\r\n?/g, '\n').match(/panelRow:\s*\{[\s\S]*?\}/)?.[0] ?? '';
+  const panelLabelBlock = cardSrc.replace(/\r\n?/g, '\n').match(/panelLabel:\s*\{[\s\S]*?\}/)?.[0] ?? '';
+  const panelBodyBlock = cardSrc.replace(/\r\n?/g, '\n').match(/panelBody:\s*\{[\s\S]*?\}/)?.[0] ?? '';
+  const chatInfoGroupBlock = chatInfoSrc.match(/groupCard:\s*\{[\s\S]*?\}/)?.[0] ?? '';
 
-  ck('#6048 AgyQuotaCard panel variant uses WeChat full-bleed group style (no horizontal margin/radius/side borders)',
-    panelStyleBlock.includes('borderTopWidth: StyleSheet.hairlineWidth')
-    && panelStyleBlock.includes('borderBottomWidth: StyleSheet.hairlineWidth')
-    && !panelStyleBlock.includes('marginHorizontal')
-    && !panelStyleBlock.includes('borderRadius')
-    && !cardSrc.includes('marginHorizontal: spacing.md'));
+  ck('#6145 AgyQuotaCard panel variant aligns with ChatInfoPanel groupCard (inset margin, surface radius, 4-side border, overflow hidden, light shadow)',
+    panelStyleBlock.includes('marginHorizontal: spacing.lg')
+    && panelStyleBlock.includes('borderRadius: radius.surface')
+    && panelStyleBlock.includes('borderWidth: StyleSheet.hairlineWidth')
+    && panelStyleBlock.includes('borderColor: colors.border')
+    && panelStyleBlock.includes('backgroundColor: colors.card')
+    && panelStyleBlock.includes("overflow: 'hidden'")
+    && panelStyleBlock.includes("shadowOnly('raised')")
+    && !panelStyleBlock.includes('borderTopWidth')
+    && !panelStyleBlock.includes('borderBottomWidth')
+    && chatInfoGroupBlock.includes('marginHorizontal: spacing.lg')
+    && chatInfoGroupBlock.includes('borderRadius: radius.surface'));
 
-  ck('#6048 AgyQuotaCard panel variant defaults to single collapsible 16px row and expands on press (ok / needs_login / unavailable)',
+  ck('#6145 AgyQuotaCard panel variant defaults to single collapsible row aligned with ChatInfoPanel row padding, typography & pressed state',
     cardSrc.includes('const [panelExpanded, setPanelExpanded] = useState(false)')
     && cardSrc.includes('testID={`${testID}-panel-toggle`}')
     && cardSrc.includes('testID={`${testID}-panel-body`}')
     && cardSrc.includes("panelExpanded ? 'chevron-up' : 'chevron-down'")
-    && cardSrc.includes('paddingHorizontal: spacing.lg')
-    && cardSrc.includes('fontSize: 16')
+    && panelRowBlock.includes('paddingHorizontal: spacing.md + 2')
+    && panelBodyBlock.includes('paddingHorizontal: spacing.md + 2')
+    && panelLabelBlock.includes('fontSize: typeScale.body')
+    && panelLabelBlock.includes('fontWeight: weight.medium')
+    && cardSrc.includes('colors.groupedRowPressed')
     && cardSrc.includes('shortenAgyGroupName(primary.name)')
     && cardSrc.includes("t('agy.quota.statusNeedsLogin')")
     && cardSrc.includes("t('agy.quota.statusUnavailable')")
