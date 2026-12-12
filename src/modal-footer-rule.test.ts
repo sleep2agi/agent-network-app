@@ -52,6 +52,7 @@ const AUDIT: Record<string, { count: number; kinds: Kind[]; input?: boolean; key
   'ComposerRowParts.tsx': { count: 1, kinds: ['fullscreen'], keyboard: 'n/a: 全屏编辑器,输入框 flex:1、发送在顶栏,键盘只盖正文下沿', note: '全屏编辑,发送在顶栏' },
   'DesktopUpdatePrompt.tsx': { count: 1, kinds: ['dialog'], note: '卡片 88%,说明 ScrollView flexGrow 0 + flexShrink 1,按钮行在外' },
   'ImageViewer.tsx': { count: 1, kinds: ['fullscreen'], note: '绝对定位的顶 / 底栏' },
+  'ImageAnnotatorModal.tsx': { count: 1, kinds: ['fullscreen'], note: '#6147 全端图片标注编辑器：全屏页 flex:1，顶栏取消/撤销/重做/清空/完成与底栏工具条均应用 useModalSafePadding(fullScreen)，中间画布区 flex:1；无文本输入框，不涉及键盘避让' },
   'NodeDetailScreen.tsx': { count: 2, kinds: ['dialog'], keyboard: 'avoider', input: true, note: '两个固定内容小卡片;删除确认有输入框 ⇒ 键盘避让(本次)' },
   'NodeFilesTree.tsx': { count: 1, kinds: ['drawer'], note: '全高面板,ScrollView flex:1' },
   'NodePicker.tsx': { count: 1, kinds: ['dialog', 'sheet'], keyboard: 'followup: 节点选择器搜索框;没有底部按钮,键盘只盖列表下半', note: 'pickerDialogSize 显式高度,SectionList 可收缩' },
