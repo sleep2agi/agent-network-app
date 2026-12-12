@@ -503,6 +503,10 @@ export interface HubNode extends TurnCapabilityReport {
   codex_login_capable?: boolean | null;
   codex_login_state?: 'logged_in' | 'expired' | 'needs_login' | null;
   codex_account?: string | null;
+  /** Codex 节点自报的可用模型 slug 清单、逐模型思考档位及无重启热切能力位。 */
+  codex_models?: string[] | null;
+  codex_model_efforts?: string[] | null;
+  codex_hot_config_capable?: boolean | null;
   /** #6136 / #6139 — 可选 Git Worktree 只读元数据投影（source_repo 沿用 workdir 权限门）。 */
   worktree_branch?: string | null;
   worktree_base_branch?: string | null;
@@ -2161,6 +2165,10 @@ export interface NodeConfigRead {
   codex_login_capable?: boolean;
   codex_login_state?: 'logged_in' | 'expired' | 'needs_login' | null;
   codex_account?: string | null;
+  /** Codex 节点自报的可用模型 slug 清单、逐模型思考档位与热更新能力位。 */
+  codex_models?: string[] | null;
+  codex_model_efforts?: string[] | null;
+  codex_hot_config_capable?: boolean;
   /** #6136 / #6139 — 可选 Git Worktree 只读元数据投影。 */
   worktree_branch?: string | null;
   worktree_base_branch?: string | null;
@@ -2207,6 +2215,13 @@ export const fetchNodeConfig = async (cfg: HubConfig, nodeId: string): Promise<N
     modelVariant: typeof d.modelVariant === 'string' || d.modelVariant === null ? d.modelVariant : undefined,
     opencode_variant_config_capable: (d as any).opencode_variant_config_capable === true,
     agy_hot_model_capable: (d as any).agy_hot_model_capable === true,
+    codex_hot_config_capable: (d as any).codex_hot_config_capable === true,
+    codex_models: Array.isArray((d as any).codex_models)
+      ? (d as any).codex_models.filter((m: unknown): m is string => typeof m === 'string')
+      : undefined,
+    codex_model_efforts: Array.isArray((d as any).codex_model_efforts)
+      ? (d as any).codex_model_efforts.filter((m: unknown): m is string => typeof m === 'string')
+      : undefined,
     // 真实形状见 server/src/node-config-last-update.ts（update_id / status / terminal / requested_model / error）
     last_update: (d as any).last_update && typeof (d as any).last_update === 'object'
       ? {
