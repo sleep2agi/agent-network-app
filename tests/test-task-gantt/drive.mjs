@@ -221,13 +221,33 @@ for (const theme of ['light', 'dark']) {
       const moved = before.line - tl2.x;
       record(vp, 'header scrolls with timeline', { moved: moved > 100, same: tick2 !== null && Math.abs((before.tick - tick2) - moved) <= 1 }, { line: r1(moved), tick: r1(before.tick - tick2) });
 
-      // sticky header
+      // sticky header (must stay on top AND remain opaque — never bleeding scrolled rows under GlassContent)
       const head0 = await box(page, tid('gantt-head'));
       await page.evaluate(() => { document.querySelector('[data-testid="gantt-scroll"]').scrollTop = 200; });
       await page.waitForTimeout(250);
       const head1 = await box(page, tid('gantt-head'));
       const g1b = await box(page, tid('gantt-name-g1'));
-      record(vp, 'date header stays on top', { stays: Math.abs(head1.y - head0.y) <= 1, bodyScrolled: !!g1b && g1b.y < head0.b }, { headY: `${r1(head0.y)}→${r1(head1.y)}` });
+      const headOpacity = await page.evaluate(() => {
+        const alphaOf = (bg) => {
+          const m = /^rgba?\(([^)]+)\)$/.exec(bg || '');
+          if (!m) return 0;
+          const parts = m[1].split(',').map(s => Number(s.trim()));
+          return parts.length === 4 ? parts[3] : 1;
+        };
+        const head = document.querySelector('[data-testid="gantt-head"]');
+        const pin = document.querySelector('[data-testid="gantt-pinned-month"]');
+        return {
+          headOpaqueAttr: head?.getAttribute('data-glass-opaque') === 'true',
+          pinOpaqueAttr: pin?.getAttribute('data-glass-opaque') === 'true',
+          headAlpha: alphaOf(head ? getComputedStyle(head).backgroundColor : ''),
+          pinAlpha: alphaOf(pin ? getComputedStyle(pin).backgroundColor : ''),
+        };
+      });
+      record(vp, 'date header stays on top', {
+        stays: Math.abs(head1.y - head0.y) <= 1,
+        bodyScrolled: !!g1b && g1b.y < head0.b,
+        opaqueHeader: headOpacity.headOpaqueAttr && headOpacity.headAlpha >= 0.99 && headOpacity.pinOpaqueAttr && headOpacity.pinAlpha >= 0.99,
+      }, { headY: `${r1(head0.y)}→${r1(head1.y)}`, alpha: `${headOpacity.headAlpha}/${headOpacity.pinAlpha}` });
       await shot('scrolled');
       await page.evaluate(() => { document.querySelector('[data-testid="gantt-scroll"]').scrollTop = 0; });
 
@@ -250,7 +270,30 @@ for (const theme of ['light', 'dark']) {
       for (const id of ['g1', 'g4']) wk[id] = (await box(page, tid(`gantt-bar-${id}`)))?.w ?? -1;
       const tlw = await box(page, tid('gantt-today-line'));
       const vieww = await box(page, tid('gantt-timeline'));
-      record(vp, 'week scale', { g1: Math.abs(wk.g1 - (DAYS.g1 * 10 - 2)) <= 1, g4: Math.abs(wk.g4 - (DAYS.g4 * 10 - 2)) <= 1, todayVisible: tlw.x > vieww.x && tlw.x < vieww.r }, { g1: r1(wk.g1), g4: r1(wk.g4) });
+      const wkHead = await page.evaluate(() => {
+        const view = document.querySelector('[data-testid="gantt-timeline"]').getBoundingClientRect();
+        const pin = document.querySelector('[data-testid="gantt-pinned-month"]');
+        const pb = pin.getBoundingClientRect();
+        const visiblePin = pb.right > view.x + 1;
+        const labels = [...document.querySelectorAll('[data-testid="gantt-head"] div')]
+          .filter(e => e !== pin && e.children.length === 0 && /年\d+月$/.test(e.textContent) && !pin.contains(e))
+          .map(e => { const b = e.getBoundingClientRect(); return { text: e.textContent, x: b.x, r: b.right, cy: b.y + b.height / 2 }; })
+          .filter(l => l.r > view.x + 1 && l.x < view.right - 1);
+        const weekTicks = [...document.querySelectorAll('[data-testid^="gantt-tick-"]')]
+          .map(e => { const b = e.getBoundingClientRect(); return { text: e.textContent, x: b.x, r: b.right, w: b.width, h: b.height }; })
+          .filter(t => t.r > view.x + 1 && t.x < view.right - 1 && t.w >= 20 && t.h >= 12 && /\d+月\d+日/.test(t.text));
+        // Ignore a docked scrolling label sitting strictly behind opaque PinnedMonth (l.x <= view.x + 6.5 && l.r <= pb.right).
+        const noOverlap = !visiblePin || labels.every(l => (l.x <= view.x + 6.5 && l.r <= pb.right + 0.5) || l.x >= pb.right - 0.5 || l.r <= pb.left + 0.5);
+        const sameLine = labels.every(l => Math.abs(l.cy - (pb.y + pb.height / 2)) <= 1.5);
+        return { visibleMonths: labels.length + (visiblePin ? 1 : 0), weekTickCount: weekTicks.length, noOverlap, sameLine, pin: pin.textContent, pinX: pb.x - view.x, labels: labels.map(l => `${l.text}@${Math.round(l.x - view.x)}`).join(',') };
+      });
+      record(vp, 'week scale', {
+        g1: Math.abs(wk.g1 - (DAYS.g1 * 10 - 2)) <= 1,
+        g4: Math.abs(wk.g4 - (DAYS.g4 * 10 - 2)) <= 1,
+        todayVisible: tlw.x > vieww.x && tlw.x < vieww.r,
+        headerNonEmpty: wkHead.visibleMonths >= 1 && wkHead.weekTickCount >= 4,
+        monthNoOverlap: wkHead.noOverlap && wkHead.sameLine,
+      }, { g1: r1(wk.g1), g4: r1(wk.g4), pin: `${wkHead.pin}@${r1(wkHead.pinX)}`, months: wkHead.labels, ticks: wkHead.weekTickCount });
       await shot('week');
       await page.locator(tid('gantt-scale-day')).click();
       await page.locator(tid('gantt-group-project')).click();
@@ -406,6 +449,65 @@ for (const theme of ['light', 'dark']) {
   record(vp, 'old hub: no start field, createdAt start', {
     noField: !(await box(page, tid('req-edit-start'))), note: note?.text === '开始 = 创建时间(Hub 还没有开始字段)', createdStart: !!g9 && g9.w > 7 * 32,
   }, { g9: r1(g9?.w ?? -1) });
+  await ctx.close();
+}
+
+// #5424: When top rows are all older historical tasks off-screen to the left, Gantt auto-scrolls vertically
+// so active tasks near today are immediately visible in the viewport with non-empty header ticks & aligned rows.
+{
+  const vp = 'desktop 1320x754 light buried-active';
+  const ctx = await browser.newContext({ viewport: { width: 1320, height: 754 }, colorScheme: 'light', deviceScaleFactor: 2, timezoneId: 'Asia/Shanghai', locale: 'zh-CN' });
+  const page = await ctx.newPage();
+  await page.clock.install({ time: FIXED_NOW });
+  await page.addInitScript(() => {
+    const day = 86400000;
+    const now = Date.now();
+    const at = (d) => new Date(now + d * day);
+    const ymd = (d) => { const t = at(d); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
+    const R = (id, name, o) => ({ id, name, priority: 'normal', assignee: '', column: 'done', start: '', owner: { kind: 'user', id: 'u_tester' }, participants: [], agent_owner: { kind: 'node', id: 'n_sweep_a' }, project_id: 'p_old', due: '', createdAt: at(-95).toISOString(), updatedAt: at(-80).toISOString(), description: '', checklist: [], ...o });
+    const requirements = [
+      ...Array.from({ length: 16 }, (_, i) => R(`old_${i}`, `历史已完成任务 ${i + 1}`, { project_id: 'p_old', createdAt: at(-95 + i).toISOString(), due: ymd(-80 + i), column: 'done' })),
+      R('act_1', '本周活跃任务 A', { project_id: 'p_now', createdAt: at(-4).toISOString(), due: ymd(3), column: 'doing', priority: 'high' }),
+      R('act_2', '本周活跃任务 B', { project_id: 'p_now', createdAt: at(-1).toISOString(), due: ymd(5), column: 'pool' }),
+    ];
+    window.__tasksFixture = {
+      requirements,
+      projects: [
+        { id: 'p_old', name: '历史归档项目', color: '#64748b', sort: 1, archived: false },
+        { id: 'p_now', name: '当前迭代项目', color: '#2563eb', sort: 2, archived: false },
+      ],
+      people: [
+        { kind: 'user', id: 'u_tester', networkId: 'net-sweep', name: 'tester' },
+        { kind: 'node', id: 'n_sweep_a', networkId: 'net-sweep', name: '示例-A' },
+      ],
+      capabilities: ['agent_owner', 'description', 'checklist', 'projects', 'due_datetime', 'start_date'],
+    };
+  });
+  await page.addInitScript(initScript, { theme: 'light' });
+  await open(page, 'desktop');
+  const buried = await page.evaluate(() => {
+    const sc = document.querySelector('[data-testid="gantt-scroll"]');
+    const head = document.querySelector('[data-testid="gantt-head"]').getBoundingClientRect();
+    const view = document.querySelector('[data-testid="gantt-timeline"]').getBoundingClientRect();
+    const scBox = sc.getBoundingClientRect();
+    const bar = document.querySelector('[data-testid="gantt-bar-act_1"]')?.getBoundingClientRect();
+    const name = document.querySelector('[data-testid="gantt-name-act_1"]')?.getBoundingClientRect();
+    const visibleTicks = [...document.querySelectorAll('[data-testid^="gantt-tick-"]')]
+      .filter(el => { const b = el.getBoundingClientRect(); return b.right > view.x + 1 && b.left < view.right - 1 && /^\d+$/.test(el.textContent?.trim() || ''); }).length;
+    return {
+      scrollTop: sc.scrollTop,
+      visibleTicks,
+      barInView: !!bar && bar.top >= head.bottom - 1 && bar.bottom <= scBox.bottom + 1 && bar.right > view.x + 1 && bar.left < view.right - 1,
+      rowDelta: bar && name ? Math.abs((bar.y + bar.height / 2) - (name.y + name.height / 2)) : 99,
+    };
+  });
+  record(vp, 'buried active tasks auto-focused in viewport', {
+    scrolledDown: buried.scrollTop > 100,
+    ticksPainted: buried.visibleTicks >= 10,
+    activeBarVisible: buried.barInView,
+    aligned: buried.rowDelta <= 1,
+  }, { scrollTop: r1(buried.scrollTop), ticks: buried.visibleTicks, delta: r1(buried.rowDelta) });
+  if (OUT) await page.screenshot({ path: join(OUT, 'desktop-1320x754-light-buried-active.png') });
   await ctx.close();
 }
 

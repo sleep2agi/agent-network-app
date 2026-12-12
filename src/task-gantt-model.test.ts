@@ -12,6 +12,8 @@ import { requirementFromHub } from './requirements-hub';
 import type { Requirement, RequirementProject } from './requirements-model';
 import { t, setLanguagePreference } from './i18n';
 import './i18n-tasks';
+import { colors, setThemeMode, setThemeStyle } from './theme';
+import { THEME_STYLE_IDS } from './theme-styles';
 
 let p = 0, tt = 0;
 const ck = (n: string, c: boolean, extra = '') => { tt++; if (c) { p++; console.log(`  ✓ ${n}`); } else console.log(`  ✗ ${n}${extra ? ` (${extra})` : ''}`); };
@@ -105,6 +107,24 @@ const pm1 = pinnedMonth(r3, 24 * 32 + 10, 32);
 ck('滚到 9 月 24 日 → 9 月;10 月 1 日还有 7 天 − 10px', pm1.month === 9 && pm1.nextIn === 7 * 32 - 10);
 ck('跨年:12 月 → 下个月是次年 1 月', pinnedMonth({ start: '2026-12-28', days: 14 }, 0, 10).nextIn === 4 * 10);
 ck('偏移超出范围夹在两端', pinnedMonth(r3, -50, 32).month === 8 && pinnedMonth(r3, 1e9, 32).month === 11);
+{
+  // 周刻度(#5424):滚动月份标签落在每月第一个周一(2026-09-07 @ x=840, 2026-10-05 @ x=1120, 2026-11-02 @ x=1400)。
+  // 当左边界落在 1 日与首个周一之间(如 9月6日 x=830 或 10月4日 x=1110)时，钉住月份必须停在上月并向左推出，
+  // 绝不能提前切到新月与右侧滚动标签重叠(避免出现「92026年9月」「102026年10月」)。
+  const rw = { start: '2026-06-15', days: 161 };
+  const sepPre = pinnedMonth(rw, 830, 10, 'week');
+  const sepAt = pinnedMonth(rw, 840, 10, 'week');
+  const octPre = pinnedMonth(rw, 1110, 10, 'week');
+  const octAt = pinnedMonth(rw, 1120, 10, 'week');
+  ck('周刻度 pinnedMonth: 9月6日(首个周一前1天)仍钉住8月并按首个周一(840)推出(nextIn=10)',
+    sepPre.month === 8 && sepPre.nextIn === 10, JSON.stringify(sepPre));
+  ck('周刻度 pinnedMonth: 9月7日(首个周一)切到9月并距10月首个周一(1120)280px',
+    sepAt.month === 9 && sepAt.nextIn === 280, JSON.stringify(sepAt));
+  ck('周刻度 pinnedMonth: 10月4日(首个周一前1天)仍钉住9月并按首个周一(1120)推出(nextIn=10)',
+    octPre.month === 9 && octPre.nextIn === 10, JSON.stringify(octPre));
+  ck('周刻度 pinnedMonth: 10月5日(首个周一)切到10月并距11月首个周一(1400)280px',
+    octAt.month === 10 && octAt.nextIn === 280, JSON.stringify(octAt));
+}
 
 console.log('\n逾期');
 ck('期限已过且没完成 = 逾期', barOverdue(ganttBar(R('o', { due: '2026-09-29' }), cst)!, today));
@@ -208,7 +228,49 @@ ck('TaskGantt 任务条直接挂载在定高画布下（用 Fragment 而非 0 �
 ck('TaskGantt 横向滚动监听 onContentSizeChange 并通过 initialGanttScrollX 同步表头与正文',
   gantt.includes('onContentSizeChange') && gantt.includes('initialGanttScrollX('));
 ck('TaskGantt 纵向滚动接入 initialGanttScrollY 默认定位今天附近活跃任务',
-  gantt.includes('initialGanttScrollY('));
+  gantt.includes('initialGanttScrollY(') && gantt.includes('didAutoScrollY'));
+ck('TaskGantt 吸顶表头与钉住月份标 data-glass-opaque 保持实底（防 GlassContent 下滚透出底层任务条）',
+  /testID="gantt-head"[\s\S]{0,80}?glassOpaque:\s*'true'/.test(gantt)
+  && /testID="gantt-pinned-month"[\s\S]{0,80}?glassOpaque:\s*'true'/.test(gantt));
+ck('TaskGantt PinnedMonth 传入当前 scale（周刻度与首个周一月份标签零重叠）',
+  /<PinnedMonth subscribe=\{subscribeScroll\} range=\{range\} px=\{px\} scale=\{scale\} g=\{g\} \/>/.test(gantt)
+  && gantt.includes('pinnedMonth(range, x, px, scale)'));
+{
+  const lum = (hex: string) => {
+    const c = hex.replace('#', '').slice(0, 6);
+    const ch = (i: number) => {
+      const v = parseInt(c.slice(i, i + 2), 16) / 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * ch(0) + 0.7152 * ch(2) + 0.0722 * ch(4);
+  };
+  const cr = (a: string, b: string) => {
+    const la = lum(a), lb = lum(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  };
+  const fails: string[] = [];
+  for (const style of THEME_STYLE_IDS) {
+    for (const mode of ['light', 'dark'] as const) {
+      setThemeStyle(style);
+      setThemeMode(mode);
+      const bg = mode === 'dark' ? colors.rowActive : colors.card;
+      const band = mode === 'dark' ? colors.card : colors.subtleFill;
+      const pairs: Array<[string, string, string]> = [
+        ['headText', colors.textMuted, bg],
+        ['month/tick', colors.textSecondary, bg],
+        ['todayPill', colors.onAccent, colors.accent],
+        ['groupText', colors.text, band],
+      ];
+      for (const [label, fg, surface] of pairs) {
+        const r = cr(fg, surface);
+        if (r < 4.5) fails.push(`${style}/${mode}:${label}=${r.toFixed(2)}`);
+      }
+    }
+  }
+  setThemeStyle('neutral');
+  setThemeMode('light');
+  ck('甘特图顶部日期刻度在 5 套主题 × 浅深色(10组)下对比度全部 ≥ 4.5:1', fails.length === 0, fails.join('; '));
+}
 
 console.log(`\n${p}/${tt} passed`);
 if (p !== tt) process.exit(1);

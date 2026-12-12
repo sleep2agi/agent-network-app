@@ -134,6 +134,7 @@ function GanttChart({ items, projects, people, today, s, onOpen, selectedId, sta
   const [viewH, setViewH] = useState(0);
   const [contentW, setContentW] = useState(0);
   const didInitY = useRef(false);
+  const didAutoScrollY = useRef(false);
   const scrollX = useRef(0);
   // 钉住的月份只让它自己重画(PinnedMonth 订阅滚动),不因为滚动重画整张图。
   const scrollSubs = useRef(new Set<(x: number) => void>());
@@ -146,10 +147,17 @@ function GanttChart({ items, projects, people, today, s, onOpen, selectedId, sta
     bodyRef.current?.scrollTo({ x, animated });
   };
   // 打开 / 换刻度 / 范围变了 / Android 内容宽度就绪:把今天放在可视区左边三分之一处。
+  // 先同步对齐 headX 防止日/周切换瞬间出现旧位移导致的空白帧，再下一拍滚动正文。
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (viewW > 0) { const t = setTimeout(() => goToday(false), 0); return () => clearTimeout(t); } return undefined; }, [viewW > 0, contentW >= totalW - 1, scale, range.start, range.days]);
-  // 默认纵向定位(#5424):若首屏顶部全是历史离线任务，自动滚到今天附近第一个活跃任务，避免视口内看似空白。
-  useEffect(() => { didInitY.current = false; }, [effectiveGroupBy, scale]);
+  useEffect(() => {
+    if (viewW <= 0) return undefined;
+    if (tx !== null) emitScroll(initialGanttScrollX(range, today, px, viewW));
+    const t = setTimeout(() => goToday(false), 0);
+    return () => clearTimeout(t);
+  }, [viewW > 0, contentW >= totalW - 1, scale, range.start, range.days]);
+  // 默认纵向定位(#5424):若首屏顶部全是历史离线任务，自动滚到今天附近第一个活跃任务，避免视口内看似空白；
+  // 切换分组 / 刻度 / 筛选范围后若目标回到顶部(y=0)，也同步滚回，避免停留在旧偏移下方。
+  useEffect(() => { didInitY.current = false; }, [effectiveGroupBy, scale, lines.length]);
   useEffect(() => {
     if (didInitY.current || viewW <= 0 || viewH <= 0 || lines.length === 0) return;
     didInitY.current = true;
@@ -159,7 +167,8 @@ function GanttChart({ items, projects, people, today, s, onOpen, selectedId, sta
       rowH: ROW_H,
       viewportH: Math.max(ROW_H * 4, viewH - HEAD_H),
     });
-    if (y > 0) {
+    if (y > 0 || didAutoScrollY.current) {
+      didAutoScrollY.current = y > 0;
       const t = setTimeout(() => verticalRef.current?.scrollTo({ y, animated: false }), 0);
       return () => clearTimeout(t);
     }
@@ -186,7 +195,7 @@ function GanttChart({ items, projects, people, today, s, onOpen, selectedId, sta
   );
 
   const header = (
-    <View style={g.headRow} testID="gantt-head">
+    <View style={g.headRow} testID="gantt-head" {...({ dataSet: { glassOpaque: 'true' } } as object)}>
       <View style={[g.nameCell, g.headName]}>
         <Text style={g.headText}>{tr('tasks.copy.41')}</Text>
         <View style={s.countPill}><Text style={s.countText}>{bars.length}</Text></View>
@@ -195,7 +204,7 @@ function GanttChart({ items, projects, people, today, s, onOpen, selectedId, sta
       </View>
       <View style={{ flex: 1, minWidth: 0, height: HEAD_H, overflow: 'hidden' }} testID="gantt-head-strip">
         <Animated.View style={{ width: totalW, height: HEAD_H, transform: [{ translateX: headX }] }}>
-          {/* 每月 1 日写一次月份;最左边那个月由 PinnedMonth 钉住。 */}
+          {/* 日刻度在每月 1 日写月份,周刻度在每月首个周一写月份;最左边那个月由 PinnedMonth 钉住。 */}
           {ticks.filter(t => t.monthStart && t.x > 0).map(t => (
             <Text key={`m-${t.date}`} style={[g.month, { left: t.x + 6 }]} numberOfLines={1}>{tr('gantt.month', { y: t.year, m: t.month })}</Text>
           ))}
@@ -210,7 +219,7 @@ function GanttChart({ items, projects, people, today, s, onOpen, selectedId, sta
             );
           })}
         </Animated.View>
-      <PinnedMonth subscribe={subscribeScroll} range={range} px={px} g={g} />
+        <PinnedMonth subscribe={subscribeScroll} range={range} px={px} scale={scale} g={g} />
       </View>
     </View>
   );
@@ -333,15 +342,15 @@ function GanttChart({ items, projects, people, today, s, onOpen, selectedId, sta
 }
 
 const MONTH_LABEL_W = 100;
-function PinnedMonth({ subscribe, range, px, g }: { subscribe: (f: (x: number) => void) => () => void; range: GanttRange; px: number; g: GanttStyles }) {
+function PinnedMonth({ subscribe, range, px, scale, g }: { subscribe: (f: (x: number) => void) => () => void; range: GanttRange; px: number; scale: GanttScale; g: GanttStyles }) {
   useTranslation();
   const [x, setX] = useState(0);
   useEffect(() => subscribe(setX), [subscribe]);
-  const m = pinnedMonth(range, x, px);
-  // 下个月的标签(写在 1 日格上,左边留 6)快到左边时,把钉住的这个往左推出去。
+  const m = pinnedMonth(range, x, px, scale);
+  // 下个月的标签(日刻度在 1 日,周刻度在每月首个周一,左边留 6)快到左边时,把钉住的这个往左推出去。
   const left = Math.min(0, m.nextIn - MONTH_LABEL_W);
   return (
-    <View pointerEvents="none" style={[g.pinnedMonth, { left }]} testID="gantt-pinned-month">
+    <View pointerEvents="none" style={[g.pinnedMonth, { left }]} testID="gantt-pinned-month" {...({ dataSet: { glassOpaque: 'true' } } as object)}>
       <Text style={g.monthText} numberOfLines={1}>{tr('gantt.month', { y: m.year, m: m.month })}</Text>
     </View>
   );
@@ -468,13 +477,13 @@ const bandBg = () => (themeMode() === 'dark' ? colors.card : colors.subtleFill);
 const makeGanttStyles = () => StyleSheet.create({
   toolbar: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.xl, paddingBottom: spacing.md, paddingTop: spacing.xs },
   frame: { flex: 1, marginHorizontal: spacing.xl, marginBottom: spacing.xl, borderRadius: radius.surface, backgroundColor: cardBg(), overflow: 'hidden', ...softShadow() },
-  headRow: { flexDirection: 'row', height: HEAD_H, backgroundColor: cardBg(), borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+  headRow: { flexDirection: 'row', height: HEAD_H, backgroundColor: cardBg(), borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border, zIndex: 10 },
   nameCell: { width: NAME_W, paddingHorizontal: spacing.lg, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: colors.border },
   headName: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, height: HEAD_H },
   headText: { color: colors.textMuted, fontSize: typeScale.caption, fontWeight: weight.strong },
-  pinnedMonth: { position: 'absolute', top: 2, width: MONTH_LABEL_W, height: 22, paddingLeft: 6, justifyContent: 'center', backgroundColor: cardBg() },
+  pinnedMonth: { position: 'absolute', top: 2, width: MONTH_LABEL_W, height: 22, paddingLeft: 6, justifyContent: 'center', backgroundColor: cardBg(), zIndex: 2 },
   monthText: { color: colors.textSecondary, fontSize: typeScale.caption, fontWeight: weight.strong },
-  month: { position: 'absolute', top: 5, color: colors.textSecondary, fontSize: typeScale.caption, fontWeight: weight.strong },
+  month: { position: 'absolute', top: 2, height: 22, lineHeight: 22, color: colors.textSecondary, fontSize: typeScale.caption, fontWeight: weight.strong },
   tick: { position: 'absolute', top: 24, height: 20, alignItems: 'center', justifyContent: 'center' },
   tickWeek: { alignItems: 'flex-start', paddingLeft: 6, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.border },
   tickText: { color: colors.textSecondary, fontSize: typeScale.caption, fontWeight: weight.medium },
