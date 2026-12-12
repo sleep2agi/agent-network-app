@@ -32,8 +32,7 @@ import { ActivityIndicator, Platform, Pressable, RefreshControl, SectionList, St
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import AliasAvatar from './AliasAvatar';
-import { ProfileCardModal } from './ProfileCard';
-import { useProfileCard } from './use-profile-card';
+import { requestProfileCard } from './profile-card-bus';
 import HumanAvatar from './HumanAvatar';
 import { consumeAgentSearchFocus, subscribeAgentSearchFocus } from './shortcuts-store';
 import { machineAliasLabel, uniqueHostnames } from './machine-alias';
@@ -235,9 +234,6 @@ export default function AgentsScreen({
   const queryScope = agentQueryScope(cfg);
   const initialLiveSessions = preview ? preview.sessions : recallLiveSessions<Session>(queryScope);
   const [sessions, setSessions] = useState<Session[]>(initialLiveSessions ?? []);
-  // #6140 — 头像点击弹「数字员工名片」（只在头像上触发，行点击仍是进会话）。
-  const profileCard = useProfileCard(cfg, { onMessage: alias => onOpenChat(alias, cfg.networkId) });
-
   // Hub #3711 —— 机器别名：同一台机器的多个节点按 hostname 去重后各查一次。
   const [machineAliasTick, setMachineAliasTick] = useState(0);
   useEffect(() => subscribeMachineAliases(() => setMachineAliasTick(v => v + 1)), []);
@@ -994,7 +990,7 @@ export default function AgentsScreen({
       delayLongPress={400}
     >
       <View style={styles.avatarWrap}>
-        <Pressable onPress={() => profileCard.open(item.alias, item.node_id ?? undefined)} accessibilityRole="button" accessibilityLabel={`查看 ${item.alias} 的名片`}>
+        <Pressable onPress={() => requestProfileCard(item.alias, item.node_id ?? undefined)} accessibilityRole="button" accessibilityLabel={`查看 ${item.alias} 的名片`}>
           <AvatarStatusRing status={item.status} active={isRingActive(item.alias)} size={ds(34)} testID={`agent-ring-${item.alias}`}>
             <AliasAvatar alias={item.alias} size={34} />
           </AvatarStatusRing>
@@ -1238,7 +1234,7 @@ export default function AgentsScreen({
       >
         <View style={[rowStyles.avatar, isNarrow && { width: narrowAvatarSize, height: narrowAvatarSize }]}>
           <View style={!model.status.online ? rowStyles.avatarOffline : null}>
-            <Pressable onPress={() => profileCard.open(item.alias, item.node_id ?? undefined)} accessibilityRole="button" accessibilityLabel={`查看 ${item.alias} 的名片`}>
+            <Pressable onPress={() => requestProfileCard(item.alias, item.node_id ?? undefined)} accessibilityRole="button" accessibilityLabel={`查看 ${item.alias} 的名片`}>
               <AvatarStatusRing status={item.status} active={isRingActive(item.alias)} size={rowAvatarSize} testID={`agent-ring-${item.alias}`}>
                 <AliasAvatar alias={item.alias} size={rowAvatarSize} fixedSize />
               </AvatarStatusRing>
@@ -1297,7 +1293,6 @@ export default function AgentsScreen({
   const listChromeBg = glass || mobileGlowActive() ? 'transparent' : compact ? colors.listBg : colors.bg;
   return (
     <View style={{ flex: 1, backgroundColor: listChromeBg }} onLayout={onListContainerLayout} {...({ dataSet: { narrow: isNarrow ? '1' : '0' } } as any)}>
-      <ProfileCardModal view={profileCard.view} actions={profileCard.actions} visible={profileCard.visible} />
       {/* Everything above the list (head + filter bar): its height is where the first group header starts. */}
       <View onLayout={alignFirstRow ? e => { listYRef.current = e.nativeEvent.layout.y + e.nativeEvent.layout.height; publishFirstRowTop(); } : undefined}>
       {compact ? (

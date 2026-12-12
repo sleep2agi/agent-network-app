@@ -13,6 +13,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import AliasAvatar from './AliasAvatar';
+import { requestProfileCard } from './profile-card-bus';
 import { colors, onThemeChange, radius, spacing, themeMode, type as typeScale, weight } from './theme';
 import { mobileGlowActive } from './glow-mode';
 import { useTranslation } from './i18n-react';
@@ -361,7 +362,13 @@ export default function OrgMatrixView(p: {
         ]}
       >
         <View style={styles.agentAvatarBox}>
-          <AliasAvatar alias={item.agent.alias} size={28} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`查看 ${item.agent.alias} 的名片`}
+            onPress={e => { e.stopPropagation?.(); requestProfileCard(item.agent.alias, item.agent.nodeId); }}
+          >
+            <AliasAvatar alias={item.agent.alias} size={28} />
+          </Pressable>
           <View
             style={[
               styles.agentStatusDot,

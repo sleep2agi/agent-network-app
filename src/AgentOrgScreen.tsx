@@ -4,6 +4,7 @@ import { Text, TextInput } from './ui-text';
 import { colors, onThemeChange, spacing, type as typeScale, radius, weight } from './theme';
 import { Ionicons } from './icons';
 import AliasAvatar from './AliasAvatar';
+import { requestProfileCard } from './profile-card-bus';
 import DialogFrame from './DialogFrame';
 import { listenEscapeClose } from './escape-close';
 import { fetchScopedStatus, type HubConfig } from './api';
@@ -1037,7 +1038,13 @@ function AgentLine(p: { agent: PlacedAgent; fill?: boolean; onMove?: () => void;
       style={({ hovered }: PressableStateCallbackType & { hovered?: boolean }) => [styles.agentRowFill, p.onOpen && { cursor: 'pointer' } as object, hovered && { backgroundColor: colors.rowHover }]}>
       {({ hovered }: PressableStateCallbackType & { hovered?: boolean }) => <>
         <View style={stale !== null ? { opacity: 0.45 } : undefined}>
-          <AliasAvatar alias={agent.alias} size={30} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t('profileCard.open', { name: agent.alias })}
+            onPress={e => { e.stopPropagation?.(); requestProfileCard(agent.alias, agent.nodeId); }}
+          >
+            <AliasAvatar alias={agent.alias} size={30} />
+          </Pressable>
           {live !== null ? <View accessibilityLabel={t(live ? 'agentOrg.lifecycleActive' : 'agentOrg.lifecycleIdle')} style={[styles.liveDot, { backgroundColor: live ? colors.running : colors.rest }]} /> : null}
         </View>
         <Text testID={`agent-org-agent-${agent.nodeId}-label`} numberOfLines={1} style={{ flex: 1, minWidth: 0, color: stale !== null ? colors.textMuted : colors.text, fontSize: typeScale.body, fontWeight: '500' }}>{agent.alias}{stale !== null ? <Text style={{ color: colors.textMuted, fontSize: typeScale.small, fontWeight: '400' }}>{`  ${t('agentOrg.staleDays', { days: stale })}`}</Text> : null}</Text>
