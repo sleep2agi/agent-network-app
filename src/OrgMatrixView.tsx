@@ -364,7 +364,7 @@ export default function OrgMatrixView(p: {
         <View style={styles.agentAvatarBox}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`查看 ${item.agent.alias} 的名片`}
+            accessibilityLabel={t('profileCard.open', { name: item.agent.alias })}
             onPress={e => { e.stopPropagation?.(); requestProfileCard(item.agent.alias, item.agent.nodeId); }}
           >
             <AliasAvatar alias={item.agent.alias} size={28} />

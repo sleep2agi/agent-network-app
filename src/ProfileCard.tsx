@@ -6,7 +6,7 @@
 // 一期范围：**不含「运行底座」行**（admin：「运行底座可以先不用」）。
 //
 // 数据来自 profile-card-model.ts 的 ProfileCardView；降级（老 Hub / 404 / 无受管块）时同样能渲染基础名片。
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { Text } from './ui-text';
@@ -283,6 +283,20 @@ export function ProfileCardModal({
   const { width } = useWindowDimensions();
   const compact = width < 700;
   const pad = useModalSafePadding('overlay');
+  const onCloseRef = useRef(actions.onClose);
+  onCloseRef.current = actions.onClose;
+  // P2：点上级蓝链入栈后，原按钮卸载 → 焦点脱离 dialog，Esc 就关不掉了。
+  // 挂 window 级 keydown，栈怎么变（push / 回退）都能随时关。
+  useEffect(() => {
+    if (!visible) return;
+    const doc = (globalThis as any).document;
+    if (!doc?.addEventListener) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); onCloseRef.current(); }
+    };
+    doc.addEventListener('keydown', onKey);
+    return () => doc.removeEventListener('keydown', onKey);
+  }, [visible]);
   if (!view) return null;
   return (
     <Modal visible={visible} transparent animationType={compact ? 'slide' : 'fade'} onRequestClose={actions.onClose}>

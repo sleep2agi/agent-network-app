@@ -688,7 +688,13 @@ function PhoneDepartmentList(p: { data: AgentOrgData; placed: PlacedAgent[]; onF
     const hasActions = !!(p.onOpenChat || p.onOpenAgent);
     return <Pressable key={a.nodeId} testID={`${testPrefix}-${a.nodeId}`} accessibilityRole="button" onPress={() => openAgent(a)}
       style={({ pressed }) => [styles.phoneRow, { paddingLeft: spacing.md }, i > 0 && styles.phoneRowDivider, pressed && { backgroundColor: colors.rowHover }]}>
-      <View style={styles.phoneAgentAvatar}><AliasAvatar alias={a.alias} size={32} fixedSize /></View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t('profileCard.open', { name: a.alias })}
+        onPress={e => { e.stopPropagation?.(); requestProfileCard(a.alias, a.nodeId); }}
+      >
+        <View style={styles.phoneAgentAvatar}><AliasAvatar alias={a.alias} size={32} fixedSize /></View>
+      </Pressable>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text numberOfLines={1} style={styles.phoneRowTitle}>{a.alias}</Text>
         <Text numberOfLines={1} style={[styles.phoneRowSub, needsAttention(status) && { color: status === 'blocked' ? colors.blocked : colors.failed }]}>
