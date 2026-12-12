@@ -303,7 +303,9 @@ try {
     const { ctx: c6, page: p6, errors: e6 } = await mount({ width: 390, height: 844 });
     const g = await geometry(p6);
     ck('phone: card fits 390×844 without horizontal overflow', g.card.x >= 0 && g.card.right <= 390 && g.overflowX === 0, JSON.stringify({ x: g.card.x, right: g.card.right, overflowX: g.overflowX }));
-    ck('phone: card sits at the top so the keyboard cannot cover the confirm input', g.card.top <= 90, `top=${g.card.top}`);
+    // #6151：手机端改成底部 Sheet（贴安全区底部），不再贴顶。
+    // 判据从「top ≤ 90」改为「底边贴着可视区底、顶边在下半区」——键盘弹起时确认区仍在屏内。
+    ck('phone: card is a bottom sheet (bottom edge at the viewport, top in the lower half)', g.card.bottom >= 844 - 2 && g.card.top > 90, `top=${g.card.top} bottom=${g.card.bottom}`);
     ck('phone: list scrolls inside the card, confirm stays visible', g.list.scrollH > g.list.clientH && g.confirm.bottom <= g.card.bottom + 1 && g.confirm.bottom <= 844);
     ck('phone: exactly one checkmark', await checks$(p6) === 1);
     await p6.screenshot({ path: `${OUT}/phone-list.png` });
