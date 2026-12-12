@@ -179,9 +179,9 @@ const ctxTang: OnlyMeFilterContext = {
 
 // 7. Source-level UI wiring guards
 {
-  const chatSrc = readFileSync(join(import.meta.dir, 'ChatScreen.tsx'), 'utf8');
-  const ctrlSrc = readFileSync(join(import.meta.dir, 'ChatOnlyMeControl.tsx'), 'utf8');
-  const dmSrc = readFileSync(join(import.meta.dir, 'DmChatScreen.tsx'), 'utf8');
+  const chatSrc = readFileSync(join(import.meta.dir, 'ChatScreen.tsx'), 'utf8').replace(/\r\n?/g, '\n');
+  const ctrlSrc = readFileSync(join(import.meta.dir, 'ChatOnlyMeControl.tsx'), 'utf8').replace(/\r\n?/g, '\n');
+  const dmSrc = readFileSync(join(import.meta.dir, 'DmChatScreen.tsx'), 'utf8').replace(/\r\n?/g, '\n');
 
   ck('ChatScreen 接入 ChatOnlyMeToggle、ChatOnlyMeEmptyState、visibleMessages、按账号持久化与时间分组/搜索对齐，且分离窗不破坏标题栏拖动/居中',
     chatSrc.includes('{!windowChrome ? (\n          <ChatOnlyMeToggle')
