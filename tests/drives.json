@@ -660,6 +660,10 @@
     "test-dark-contrast/drive.mjs": {
       "kind": "stub",
       "secs": 40
+    },
+    "needs-you-bar/drive.mjs": {
+      "kind": "stub",
+      "secs": 50
     }
   }
 }
