@@ -2,6 +2,7 @@ import { registerTranslations } from './i18n';
 
 // 数字员工个人名片（#6140）。中文在前、英文在后，与仓内其它 i18n 表一致。
 export const profileCardTranslations: Record<string, readonly [string, string]> = {
+  'profileCard.open': ['查看 {name} 的名片', "Open {name}'s card"],
   'profileCard.close': ['关闭', 'Close'],
   'profileCard.copy': ['复制', 'Copy'],
   'profileCard.copied': ['已复制', 'Copied'],

@@ -1,3 +1,4 @@
+import ProfileCardHost from './src/ProfileCardHost';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import OrgWorkspace from './src/OrgWorkspace';
 import { HttpAddressHint } from './src/HttpAddressHint';
@@ -1101,6 +1102,7 @@ function AppRoot() {
         barStyle={themeMode() === 'light' ? 'dark-content' : 'light-content'}
         backgroundColor={colors.bg}
       />
+      {cfg ? <ProfileCardHost cfg={cfg} onMessage={(alias: string) => setScreen({ name: 'chat', alias, networkId: cfg.networkId })} /> : null}
       {screen.name !== 'login' && cfg ? <DesktopMessageListener cfg={cfg} onOpenTask={id => openTaskNotice(id, cfg, setScreen)} /> : null}
       {/* 0.2.107 手机系统通知:登出(cfg=null)也要挂着,好让运行时停掉轮询和前台服务。 */}
       {Platform.OS === 'android' || Platform.OS === 'ios' ? <MobileNotifier cfg={cfg} onOpenChat={(alias, messageId) => setScreen({ name: 'chat', alias, ...(messageId ? { focusTaskId: messageId, focusSilent: true } : {}) })} onOpenTask={taskId => setScreen({ name: 'taskDetail', taskId })} onOpenRequirement={(requirementId, networkId) => openTaskRef(requirementId, networkId, cfg, setScreen)} /> : null}

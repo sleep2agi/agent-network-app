@@ -32,6 +32,7 @@ import { ActivityIndicator, Platform, Pressable, RefreshControl, SectionList, St
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import AliasAvatar from './AliasAvatar';
+import { requestProfileCard } from './profile-card-bus';
 import HumanAvatar from './HumanAvatar';
 import { consumeAgentSearchFocus, subscribeAgentSearchFocus } from './shortcuts-store';
 import { machineAliasLabel, uniqueHostnames } from './machine-alias';
@@ -989,9 +990,11 @@ export default function AgentsScreen({
       delayLongPress={400}
     >
       <View style={styles.avatarWrap}>
-        <AvatarStatusRing status={item.status} active={isRingActive(item.alias)} size={ds(34)} testID={`agent-ring-${item.alias}`}>
-          <AliasAvatar alias={item.alias} size={34} />
-        </AvatarStatusRing>
+        <Pressable onPress={e => { e.stopPropagation?.(); requestProfileCard(item.alias, item.node_id ?? undefined); }} accessibilityRole="button" accessibilityLabel={`查看 ${item.alias} 的名片`}>
+          <AvatarStatusRing status={item.status} active={isRingActive(item.alias)} size={ds(34)} testID={`agent-ring-${item.alias}`}>
+            <AliasAvatar alias={item.alias} size={34} />
+          </AvatarStatusRing>
+        </Pressable>
         {/* 更像微信·round-5: 头像右下在线态圆点(带描边环·offline 灰暗) */}
         <View
           testID={`agent-dot-${item.alias}`}
@@ -1231,9 +1234,11 @@ export default function AgentsScreen({
       >
         <View style={[rowStyles.avatar, isNarrow && { width: narrowAvatarSize, height: narrowAvatarSize }]}>
           <View style={!model.status.online ? rowStyles.avatarOffline : null}>
-            <AvatarStatusRing status={item.status} active={isRingActive(item.alias)} size={rowAvatarSize} testID={`agent-ring-${item.alias}`}>
-              <AliasAvatar alias={item.alias} size={rowAvatarSize} fixedSize />
-            </AvatarStatusRing>
+            <Pressable onPress={e => { e.stopPropagation?.(); requestProfileCard(item.alias, item.node_id ?? undefined); }} accessibilityRole="button" accessibilityLabel={`查看 ${item.alias} 的名片`}>
+              <AvatarStatusRing status={item.status} active={isRingActive(item.alias)} size={rowAvatarSize} testID={`agent-ring-${item.alias}`}>
+                <AliasAvatar alias={item.alias} size={rowAvatarSize} fixedSize />
+              </AvatarStatusRing>
+            </Pressable>
           </View>
           <View
             testID={`agent-dot-${item.alias}`}
