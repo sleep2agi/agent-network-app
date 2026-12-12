@@ -536,7 +536,12 @@ export default function NodeAdoptionControls({
                 <View style={s.fieldBlock}>
                   <Text style={s.fieldLabel}>{t('adopt.serviceLabel')}</Text>
                   <View style={s.readonlyServiceBox} testID="adopt-daemon-readonly">
-                    <Text style={s.readonlyServiceText} numberOfLines={1} ellipsizeMode="middle">
+                    <Text
+                      testID={`adopt-daemon-${daemons[0].daemon_node_id}`}
+                      style={s.readonlyServiceText}
+                      numberOfLines={1}
+                      ellipsizeMode="middle"
+                    >
                       {daemons[0].alias}
                     </Text>
                   </View>
