@@ -189,6 +189,16 @@ try {
     && getSessionControlRecord(scopeA).notice.includes('未自动重试')
     && blockedAfterRefresh === false && bgCalls === 1
     && getSessionControlRecord(scopeOtherSession).unknown === false);
+
+  // Hard refusal (unsupported) on subsequent read surfaces refusal notice while keeping unknown lock latched.
+  await executeSessionControl(cfg, target, false, {
+    translate: tr,
+    now: () => nowMs + 2000,
+    run: async () => ({ ok: false, error: 'unsupported' }),
+  });
+  ck('subsequent unsupported read surfaces unsupported refusal while keeping unknown lock latched',
+    getSessionControlRecord(scopeA).unknown === true
+    && getSessionControlRecord(scopeA).notice.includes('尚不支持此控制'));
   resetSessionControlStoreForTest();
 }
 

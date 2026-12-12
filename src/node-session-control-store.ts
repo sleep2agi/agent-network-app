@@ -160,7 +160,10 @@ export async function executeSessionControl(
   const nextUnknown = latest.unknown || (!result.ok && result.error === 'unknown');
 
   if (!result.ok) {
-    const notice = hadUnknown
+    // Keep `unknown` permanently latched so background writes stay disabled, while still surfacing
+    // hard server refusals (`unsupported` / `access` / `changed`) when a read explicitly hits them.
+    const surfaceHardRefusal = result.error === 'unsupported' || result.error === 'access' || result.error === 'changed';
+    const notice = hadUnknown && !surfaceHardRefusal
       ? latest.notice
       : result.detail
         ? `${options.translate(`sessionControl.error.${result.error}`)}（${result.detail}）`
