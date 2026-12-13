@@ -5,6 +5,13 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.719:",
+  "节点详情里改模型和思考档位，跟聊天底栏用同一套判断（#6183 / PR #2046）",
+  "",
+  "- 聊天里能热切的 Codex、Grok 节点，节点详情里也能改，不再误报不支持。",
+  "- 改完不用重启。",
+  "- 不支持热切的，仍然不能改。",
+  "",
   "What's new in 0.2.718:",
   "手机上的节点详情改成两行身份头，分区从底部选择（#6186 / PR #2042）",
   "",
