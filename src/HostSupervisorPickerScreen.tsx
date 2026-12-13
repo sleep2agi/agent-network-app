@@ -209,7 +209,7 @@ export default function HostSupervisorPickerScreen({
     () =>
       buildHostPickerRows(daemons, Date.now(), {
         hasOnPicked: typeof onPicked === 'function',
-        maxNameChars: desktop ? 44 : 28,
+        maxNameChars: desktop ? 44 : 34,
       }),
     [daemons, desktop, onPicked],
   );
@@ -410,6 +410,30 @@ export default function HostSupervisorPickerScreen({
   return (
     <View style={styles.root}>
       <Header onBack={handleBack} showBack={paneShowsBack(desktop)} title="选服务器" focusRingColor={rowFocusRing} {...headerRefresh} />
+      {refreshError ? (
+        <View style={[styles.refreshErrorShell, desktop ? styles.refreshErrorShellDesktop : styles.refreshErrorShellPhone]}>
+          <View style={styles.column}>
+            <View testID="picker-refresh-error" style={styles.refreshErrorBanner} accessibilityRole="alert">
+              <Text style={styles.refreshErrorText} numberOfLines={2}>
+                刷新失败：{refreshError}
+              </Text>
+              <Pressable
+                testID="picker-refresh-retry"
+                accessibilityRole="button"
+                accessibilityLabel="重试刷新"
+                onPress={refresh}
+                style={({ hovered, focused }: any) => [
+                  styles.inlineRetryBtn,
+                  hovered && styles.inlineRetryBtnHover,
+                  focused && focusRingStyle(rowFocusRing, true),
+                ]}
+              >
+                <Text style={styles.inlineRetryText}>重试</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      ) : null}
       <ScrollView
         ref={scrollViewRef}
         testID="picker-scroll"
@@ -473,27 +497,6 @@ export default function HostSupervisorPickerScreen({
                   <Ionicons name="close-circle" size={18} color={clearIconColor} />
                 </Pressable>
               ) : null}
-            </View>
-          ) : null}
-
-          {refreshError ? (
-            <View testID="picker-refresh-error" style={styles.refreshErrorBanner} accessibilityRole="alert">
-              <Text style={styles.refreshErrorText} numberOfLines={2}>
-                刷新失败：{refreshError}
-              </Text>
-              <Pressable
-                testID="picker-refresh-retry"
-                accessibilityRole="button"
-                accessibilityLabel="重试刷新"
-                onPress={refresh}
-                style={({ hovered, focused }: any) => [
-                  styles.inlineRetryBtn,
-                  hovered && styles.inlineRetryBtnHover,
-                  focused && focusRingStyle(rowFocusRing, true),
-                ]}
-              >
-                <Text style={styles.inlineRetryText}>重试</Text>
-              </Pressable>
             </View>
           ) : null}
 
@@ -943,13 +946,14 @@ const makeStyles = () =>
     },
     subtitleRow: {
       flexDirection: 'row',
-      alignItems: 'center',
+      alignItems: 'flex-start',
       marginTop: 5,
     },
     dot: {
       width: 8,
       height: 8,
       borderRadius: radius.pill,
+      marginTop: 5,
       marginRight: 6,
       flexShrink: 0,
     },
@@ -1000,7 +1004,16 @@ const makeStyles = () =>
       borderRadius: radius.mark,
     },
 
-    // Refresh failure banner (preserves list below)
+    // Refresh failure banner (pinned above scroll so retry never resets scroll position)
+    refreshErrorShell: {
+      paddingTop: 8,
+    },
+    refreshErrorShellPhone: {
+      paddingHorizontal: 16,
+    },
+    refreshErrorShellDesktop: {
+      paddingHorizontal: 24,
+    },
     refreshErrorBanner: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1013,7 +1026,6 @@ const makeStyles = () =>
       paddingLeft: 14,
       paddingRight: 6,
       paddingVertical: 6,
-      marginBottom: 12,
     },
     refreshErrorText: {
       flex: 1,

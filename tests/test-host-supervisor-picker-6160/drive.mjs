@@ -179,6 +179,7 @@ const web = await serveExport(WEB);
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || findChromium() });
 const settle = (page, ms = 250) => page.waitForTimeout(ms);
 const q = (id) => `[data-testid="${id}"]`;
+const ROW_SEL = '[data-testid^="daemon-card-"]:not([data-testid="daemon-card-title"])';
 
 const installPickerFixture = ({ initialMode, daemons, localProfile = false }) => {
   window.__pickerFixture = {
@@ -316,16 +317,16 @@ for (const vp of VIEWPORTS) {
   await shot('mixed-13');
 
   // ── B. Layout, density, naming, noise removal (DoD #1 & #3) ──
-  const geom = await page.evaluate(() => {
+  const geom = await page.evaluate((rowSel) => {
     const group = document.querySelector('[data-testid="picker-group-card"]');
-    const rows = [...document.querySelectorAll('[data-testid^="daemon-card-"]')];
+    const rows = [...document.querySelectorAll(rowSel)];
     const fullyVisible = rows.filter((el) => {
       const r = el.getBoundingClientRect();
       return r.top >= 0 && r.bottom <= window.innerHeight + 0.5 && r.height > 0;
     }).length;
     const firstRow = rows[0]?.getBoundingClientRect();
     const text = document.body.innerText;
-    const targets = [...document.querySelectorAll('[data-testid="picker-search-input"], [data-testid^="daemon-card-"]')].map((el) => {
+    const targets = [...document.querySelectorAll(`[data-testid="picker-search-wrap"], ${rowSel}`)].map((el) => {
       const r = el.getBoundingClientRect();
       return { id: el.getAttribute('data-testid'), w: r.width, h: r.height };
     });
@@ -359,7 +360,7 @@ for (const vp of VIEWPORTS) {
       okAria: document.querySelector('[data-testid="daemon-card-d_6160_01"]')?.getAttribute('aria-label') || '',
       minTargetH: Math.min(...targets.map((t) => t.h)),
     };
-  });
+  }, ROW_SEL);
 
   ck(`${vp.name}: 13 rows rendered with zero horizontal overflow (${geom.scrollW} <= ${geom.innerW})`, geom.rowCount === 13 && geom.scrollW <= geom.innerW);
   if (vp.mobile) {
@@ -389,7 +390,7 @@ for (const vp of VIEWPORTS) {
   ck(`${vp.name}: search bar visible for 13 servers`, (await searchInput.count()) === 1);
   await searchInput.fill('  VANSINS-MAC ');
   await settle(page, 200);
-  ck(`${vp.name}: search narrows 13 -> 1 ignoring case & whitespace`, (await page.locator('[data-testid^="daemon-card-"]').count()) === 1);
+  ck(`${vp.name}: search narrows 13 -> 1 ignoring case & whitespace`, (await page.locator(ROW_SEL).count()) === 1);
   await searchInput.fill('definitely-no-match-6160');
   await settle(page, 200);
   ck(`${vp.name}: search zero-match shows 没有匹配的服务器 + 清空搜索 while keeping input`,
@@ -397,14 +398,14 @@ for (const vp of VIEWPORTS) {
   await shot('search-zero');
   await page.locator(q('picker-clear-search-btn')).click();
   await settle(page, 200);
-  ck(`${vp.name}: 清空搜索 restores all 13 rows`, (await page.locator('[data-testid^="daemon-card-"]').count()) === 13);
+  ck(`${vp.name}: 清空搜索 restores all 13 rows`, (await page.locator(ROW_SEL).count()) === 13);
 
   // Esc clears search query first
   await searchInput.fill('qa-sandbox');
   await settle(page, 150);
   await page.keyboard.press('Escape');
   await settle(page, 150);
-  ck(`${vp.name}: Esc clears active search query first`, (await searchInput.inputValue()) === '' && (await page.locator('[data-testid^="daemon-card-"]').count()) === 13);
+  ck(`${vp.name}: Esc clears active search query first`, (await searchInput.inputValue()) === '' && (await page.locator(ROW_SEL).count()) === 13);
 
   // ── D. Blocked diagnostic toggle & non-enterable rows never navigate (DoD #2) ──
   await page.locator(q('daemon-detail-toggle-d_6160_13_blk')).click();
@@ -431,7 +432,7 @@ for (const vp of VIEWPORTS) {
     const yAfterFail = await page.evaluate(() => document.querySelector('[data-testid="picker-scroll"]')?.scrollTop ?? 0);
     ck(`${vp.name}: transient refresh 500 keeps list, scroll (${Math.round(yAfterFail)}) and shows retry banner`,
       (await page.locator(q('picker-refresh-error')).count()) === 1
-      && (await page.locator('[data-testid^="daemon-card-"]').count()) === 13
+      && (await page.locator(ROW_SEL).count()) === 13
       && (scrolledY === 0 || yAfterFail >= 40));
     await page.evaluate(() => { window.__pickerFixture.mode = 'ok'; });
     await page.locator(q('picker-refresh-retry')).click();
@@ -528,7 +529,7 @@ for (const vp of VIEWPORTS) {
   }
   await shot('single');
   ck(`${vp.name}: single server stays on picker (no auto-pick) and shows 1 row`,
-    (await page.locator(q('picker-group-card')).count()) === 1 && (await page.locator('[data-testid^="daemon-card-"]').count()) === 1);
+    (await page.locator(q('picker-group-card')).count()) === 1 && (await page.locator(ROW_SEL).count()) === 1);
   if (vp.mobile) await page.locator(q('daemon-card-d_6160_01')).first().tap();
   else await page.locator(q('daemon-card-d_6160_01')).first().click();
   await page.getByPlaceholder('例如 my-agent-1').waitFor({ timeout: 5000 });
@@ -538,7 +539,7 @@ for (const vp of VIEWPORTS) {
   await reopenPicker(MIXED_13.slice(10));
   await page.locator(q('daemon-card-d_6160_11_off')).first().waitFor({ timeout: 5000 });
   ck(`${vp.name}: all-unavailable list renders all 3 machines with reasons (not empty)`,
-    (await page.locator('[data-testid^="daemon-card-"]').count()) === 3 && (await page.locator(q('picker-empty')).count()) === 0);
+    (await page.locator(ROW_SEL).count()) === 3 && (await page.locator(q('picker-empty')).count()) === 0);
 
   // ── J. True empty list (DoD #1 & #4) ──
   await reopenPicker([]);
