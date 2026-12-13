@@ -7,6 +7,7 @@ import {
   buildHostPickerRows,
   clearHostPickerRestoreState,
   createHostPickerGuard,
+  createHostPickerLoadGate,
   ensureUiContrast,
   filterHostPickerRows,
   HOST_PICKER_SEARCH_THRESHOLD,
@@ -233,6 +234,45 @@ function makeDaemon(overrides: Partial<HostSupervisorDaemon> & { daemon_node_id:
   const afterCooldownPick = guard.tryPick('d_ok', liveList, NOW + 650, true);
   check('createHostPickerGuard fires once on rapid double-click and unlocks after cooldown',
     firstPick === dReady && rapidSecondPick === null && afterCooldownPick === dReady);
+
+  // Out-of-order concurrent load race guard (A slow, B fast) — #88032
+  // Case 1: B finishes first with 401 auth loss -> clears daemonsRef; stale success A arrives late -> discarded, onPicked=0
+  {
+    const gate = createHostPickerLoadGate();
+    let currentDaemons: HostSupervisorDaemon[] = [dReady];
+    let pickedCount = 0;
+    const ticketA = gate.begin();
+    const ticketB = gate.begin();
+    // B arrives first (401 auth loss)
+    if (gate.isCurrent(ticketB)) currentDaemons = [];
+    // A arrives late with stale 200 payload containing dReady
+    if (gate.isCurrent(ticketA)) currentDaemons = [dReady];
+    if (selectEnterableHostDaemon('d_ok', currentDaemons, NOW, true)) pickedCount++;
+    check('race A-slow B-fast (B=401 auth loss): stale A discarded, list stays empty, onPicked=0',
+      currentDaemons.length === 0 && pickedCount === 0);
+  }
+  // Case 2: B finishes first with d_ok removed -> stale success A arrives late -> discarded, d_ok not restored, onPicked=0
+  {
+    const gate = createHostPickerLoadGate();
+    let currentDaemons: HostSupervisorDaemon[] = [dReady, dUnknown];
+    let pickedCount = 0;
+    const ticketA = gate.begin();
+    const ticketB = gate.begin();
+    // B arrives first with d_ok removed
+    if (gate.isCurrent(ticketB)) currentDaemons = [dUnknown];
+    // A arrives late with stale list still containing d_ok
+    if (gate.isCurrent(ticketA)) currentDaemons = [dReady, dUnknown];
+    if (selectEnterableHostDaemon('d_ok', currentDaemons, NOW, true)) pickedCount++;
+    check('race A-slow B-fast (B removes target): stale A discarded, removed row not restored, onPicked=0',
+      currentDaemons.length === 1 && currentDaemons[0] === dUnknown && pickedCount === 0);
+  }
+  // Case 3: scope change / unmount invalidates in-flight tickets
+  {
+    const gate = createHostPickerLoadGate();
+    const ticketOldScope = gate.begin();
+    gate.invalidate();
+    check('loadGate.invalidate discards in-flight tickets from prior cfg/network scope', !gate.isCurrent(ticketOldScope));
+  }
 }
 
 // 4. Search threshold (4 vs 5), local matching (displayName / alias / hostname, case & trim), auth loss, restore cache
@@ -307,6 +347,10 @@ function makeDaemon(overrides: Partial<HostSupervisorDaemon> & { daemon_node_id:
   check('picker never dims disabled/readonly rows via opacity', !src.includes('opacity: 0.5') && !src.includes('opacity: 0.4'));
   check('picker preserves LocalDaemonSetupCard desktop Local Hub gate',
     src.includes("cfg.profileId === LOCAL_HUB_PROFILE_ID && isTauriDesktop() ? <LocalDaemonSetupCard"));
+  check('picker guards concurrent load() with scope + monotonic sequence gate (#88032)',
+    src.includes('createHostPickerLoadGate()') && src.includes('loadGateRef.current.isCurrent(ticket)'));
+  check('picker searchInput has >=44px direct hit height (#88032)',
+    /searchInput:\s*\{[\s\S]*?height:\s*44/.test(src));
 }
 
 console.log(`\n${passed}/${total} passed`);

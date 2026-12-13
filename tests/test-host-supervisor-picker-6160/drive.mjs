@@ -189,12 +189,28 @@ const installPickerFixture = ({ initialMode, daemons, localProfile = false }) =>
     createCalls: 0,
     installed: false,
   };
+  window.__pickerRace = {
+    holdNext: 0,
+    pending: [],
+    overrideOnce: null,
+    releaseOldest() {
+      const item = this.pending.shift();
+      if (!item) return false;
+      item.resolve();
+      return true;
+    },
+  };
   window.__routeOverride = (u, bodyText) => {
     if (u.pathname === '/mcp' && bodyText && bodyText.includes('"create_node"')) {
       window.__pickerFixture.createCalls++;
     }
     if (u.pathname === '/api/host-supervisors') {
       window.__pickerFixture.fetches++;
+      if (window.__pickerRace.overrideOnce) {
+        const res = window.__pickerRace.overrideOnce;
+        window.__pickerRace.overrideOnce = null;
+        return res;
+      }
       const m = window.__pickerFixture.mode;
       if (m === 'error500') return { __status: 500, ok: false, error: 'HTTP 500' };
       if (m === 'error401') return { __status: 401, ok: false, error: 'unauthorized' };
@@ -203,9 +219,27 @@ const installPickerFixture = ({ initialMode, daemons, localProfile = false }) =>
     }
     return undefined;
   };
-  if (localProfile) {
-    const origInvoke = window.__TAURI_INTERNALS__.invoke.bind(window.__TAURI_INTERNALS__);
-    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+  const urlByRid = new Map();
+  const origInvoke = window.__TAURI_INTERNALS__.invoke.bind(window.__TAURI_INTERNALS__);
+  window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+    if (cmd === 'plugin:http|fetch') {
+      const rid = await origInvoke(cmd, args);
+      if (args?.clientConfig?.url) urlByRid.set(rid, args.clientConfig.url);
+      return rid;
+    }
+    if (cmd === 'plugin:http|fetch_send') {
+      const url = urlByRid.get(args?.rid) || '';
+      if (window.__pickerRace.holdNext > 0 && url.includes('/api/host-supervisors')) {
+        window.__pickerRace.holdNext--;
+        const capturedDaemons = JSON.parse(JSON.stringify(window.__pickerFixture.daemons));
+        await new Promise((resolve) => {
+          window.__pickerRace.pending.push({ resolve, capturedDaemons });
+        });
+        window.__pickerRace.overrideOnce = { ok: true, count: capturedDaemons.length, daemons: capturedDaemons };
+      }
+      return origInvoke(cmd, args);
+    }
+    if (localProfile) {
       if (cmd === 'load_active_desktop_profile') {
         const raw = await origInvoke(cmd, args);
         const parsed = JSON.parse(raw);
@@ -265,9 +299,9 @@ const installPickerFixture = ({ initialMode, daemons, localProfile = false }) =>
           steps: [{ name: 'install', ok: true, output: 'done' }],
         });
       }
-      return origInvoke(cmd, args);
-    };
-  }
+    }
+    return origInvoke(cmd, args);
+  };
 };
 
 const VIEWPORTS = [
@@ -326,10 +360,11 @@ for (const vp of VIEWPORTS) {
     }).length;
     const firstRow = rows[0]?.getBoundingClientRect();
     const text = document.body.innerText;
-    const targets = [...document.querySelectorAll(`[data-testid="picker-search-wrap"], ${rowSel}`)].map((el) => {
+    const targets = [...document.querySelectorAll(`[data-testid="picker-search-input"], ${rowSel}`)].map((el) => {
       const r = el.getBoundingClientRect();
       return { id: el.getAttribute('data-testid'), w: r.width, h: r.height };
     });
+    const searchInputRect = document.querySelector('[data-testid="picker-search-input"]')?.getBoundingClientRect();
     return {
       groupW: group ? group.getBoundingClientRect().width : 0,
       rowCount: rows.length,
@@ -358,7 +393,10 @@ for (const vp of VIEWPORTS) {
       blkChev: document.querySelectorAll('[data-testid="daemon-chevron-d_6160_13_blk"]').length,
       okChev: document.querySelectorAll('[data-testid="daemon-chevron-d_6160_01"]').length,
       okAria: document.querySelector('[data-testid="daemon-card-d_6160_01"]')?.getAttribute('aria-label') || '',
+      minTargetW: Math.min(...targets.map((t) => t.w)),
       minTargetH: Math.min(...targets.map((t) => t.h)),
+      searchInputW: searchInputRect ? searchInputRect.width : 0,
+      searchInputH: searchInputRect ? searchInputRect.height : 0,
     };
   }, ROW_SEL);
 
@@ -381,15 +419,43 @@ for (const vp of VIEWPORTS) {
   ck(`${vp.name}: unknown capability shows 创建能力未上报; readonly rows have exact reasons & no chevron`,
     geom.unkSub.includes('创建能力未上报') && geom.offSub.includes('离线 · 等待重新连接') && geom.nopermSub.includes('无创建权限 · 请联系管理员') && geom.blkSub.includes('暂不可创建 · 请检查服务器')
     && geom.offChev === 0 && geom.nopermChev === 0 && geom.blkChev === 0 && geom.okChev === 1);
-  ck(`${vp.name}: interactive targets >= 44px height & aria-label carries name + status + action`,
-    geom.minTargetH >= 44 && geom.okAria.includes('vansins-Mac-mini') && geom.okAria.includes('在线') && geom.okAria.includes('向导'),
-    `minH=${geom.minTargetH} aria=${geom.okAria}`);
+  ck(`${vp.name}: real picker-search-input & rows >= 44x44 and aria-label carries name + status + action`,
+    geom.minTargetW >= 44 && geom.minTargetH >= 44 && geom.searchInputW >= 44 && geom.searchInputH >= 44
+    && geom.okAria.includes('vansins-Mac-mini') && geom.okAria.includes('在线') && geom.okAria.includes('向导'),
+    `min=${Math.round(geom.minTargetW)}x${Math.round(geom.minTargetH)} input=${Math.round(geom.searchInputW)}x${Math.round(geom.searchInputH)} aria=${geom.okAria}`);
 
-  // ── C. Search 13 -> 1 -> 0 -> clear restores 13 + Esc clears query (DoD #3) ──
+  // ── C. Search 13 -> 1 -> 0 -> clear restores 13 + real >=44x44 edge focus & non-overlapping clear button + Esc (DoD #3 & #4) ──
   const searchInput = page.locator(q('picker-search-input'));
   ck(`${vp.name}: search bar visible for 13 servers`, (await searchInput.count()) === 1);
+  // Click/tap top edge (y=top+1) and bottom edge (y=bottom-1) of picker-search-input to verify zero dead zone
+  const inputBox = await searchInput.boundingBox();
+  const hitPoint = async (x, y) => {
+    if (vp.mobile) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+  };
+  await page.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur());
+  await hitPoint(inputBox.x + inputBox.width / 2, inputBox.y + 1);
+  const topEdgeFocused = await page.evaluate(() => document.activeElement?.getAttribute('data-testid') === 'picker-search-input');
+  await page.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur());
+  await hitPoint(inputBox.x + inputBox.width / 2, inputBox.y + inputBox.height - 1);
+  const bottomEdgeFocused = await page.evaluate(() => document.activeElement?.getAttribute('data-testid') === 'picker-search-input');
+  ck(`${vp.name}: clicking top & bottom edges of picker-search-input focuses input (${Math.round(inputBox.width)}x${Math.round(inputBox.height)})`,
+    topEdgeFocused && bottomEdgeFocused && inputBox.width >= 44 && inputBox.height >= 44,
+    `top=${topEdgeFocused} bottom=${bottomEdgeFocused}`);
+
   await searchInput.fill('  VANSINS-MAC ');
   await settle(page, 200);
+  // Measure real picker-search-input + picker-search-clear both >=44x44 with zero overlap
+  const clearGeo = await page.evaluate(() => {
+    const inp = document.querySelector('[data-testid="picker-search-input"]')?.getBoundingClientRect();
+    const clr = document.querySelector('[data-testid="picker-search-clear"]')?.getBoundingClientRect();
+    return inp && clr
+      ? { iw: inp.width, ih: inp.height, ir: inp.right, cw: clr.width, ch: clr.height, cl: clr.left }
+      : null;
+  });
+  ck(`${vp.name}: picker-search-input & picker-search-clear both >= 44x44 with zero overlap`,
+    !!clearGeo && clearGeo.iw >= 44 && clearGeo.ih >= 44 && clearGeo.cw >= 44 && clearGeo.ch >= 44 && clearGeo.ir <= clearGeo.cl + 0.5,
+    JSON.stringify(clearGeo));
   ck(`${vp.name}: search narrows 13 -> 1 ignoring case & whitespace`, (await page.locator(ROW_SEL).count()) === 1);
   await searchInput.fill('definitely-no-match-6160');
   await settle(page, 200);
@@ -449,6 +515,49 @@ for (const vp of VIEWPORTS) {
     await page.evaluate(() => { window.__pickerFixture.mode = 'ok'; });
     await page.locator(q('picker-retry')).click();
     await page.locator(q('daemon-card-d_6160_01')).first().waitFor({ timeout: 5000 });
+
+    // ── E2. Concurrent out-of-order refresh race (A slow, B fast) (#88032) ──
+    const triggerBackgroundPollA = async () => {
+      await page.evaluate(() => {
+        window.__pickerRace.holdNext = 1;
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await page.waitForFunction(() => window.__pickerRace.pending.length === 1, null, { timeout: 5000 });
+    };
+
+    // Case 1: B returns 401 auth loss, then slow stale 200 A arrives -> discarded, list stays withdrawn, onPicked=0
+    await triggerBackgroundPollA();
+    await page.evaluate(() => { window.__pickerFixture.mode = 'error401'; });
+    await page.locator(q('picker-refresh')).click();
+    await page.locator(q('picker-error')).first().waitFor({ timeout: 5000 });
+    await page.evaluate(() => window.__pickerRace.releaseOldest());
+    await settle(page, 350);
+    ck(`${vp.name}: race A-slow/B-401 discards stale success A (list stays withdrawn, onPicked=0)`,
+      (await page.locator(q('picker-error')).count()) === 1
+      && (await page.locator(ROW_SEL).count()) === 0
+      && (await page.getByPlaceholder('例如 my-agent-1').count()) === 0);
+    await page.evaluate(() => { window.__pickerFixture.mode = 'ok'; });
+    await page.locator(q('picker-retry')).click();
+    await page.locator(q('daemon-card-d_6160_01')).first().waitFor({ timeout: 5000 });
+    await settle(page, 150);
+
+    // Case 2: B removes target d_6160_01, then slow stale 200 A (with d_6160_01) arrives -> discarded, row never restored, onPicked=0
+    await triggerBackgroundPollA();
+    await page.evaluate((listWithoutFirst) => {
+      window.__pickerFixture.daemons = listWithoutFirst;
+    }, MIXED_13.slice(1));
+    await page.locator(q('picker-refresh')).click();
+    await page.waitForFunction(() => !document.querySelector('[data-testid="daemon-card-d_6160_01"]'), null, { timeout: 5000 });
+    await page.evaluate(() => window.__pickerRace.releaseOldest());
+    await settle(page, 350);
+    ck(`${vp.name}: race A-slow/B-removed discards stale success A (removed d_6160_01 stays absent, onPicked=0)`,
+      (await page.locator(q('daemon-card-d_6160_01')).count()) === 0
+      && (await page.locator(ROW_SEL).count()) === 12
+      && (await page.getByPlaceholder('例如 my-agent-1').count()) === 0);
+    await page.evaluate((fullList) => { window.__pickerFixture.daemons = fullList; }, MIXED_13);
+    await page.locator(q('picker-refresh')).click();
+    await page.locator(q('daemon-card-d_6160_01')).first().waitFor({ timeout: 5000 });
+    await settle(page, 150);
   }
 
   // ── F. Rapid double-click on enterable row enters wizard ONCE with 0 create_node requests; Back restores query & focus ──

@@ -21,6 +21,7 @@ import {
   buildHostPickerRows,
   clearHostPickerRestoreState,
   createHostPickerGuard,
+  createHostPickerLoadGate,
   ensureUiContrast,
   filterHostPickerRows,
   hostPickerRestoreKey,
@@ -123,7 +124,14 @@ export default function HostSupervisorPickerScreen({
   const scrollViewRef = useRef<ScrollView | null>(null);
   const rowRefs = useRef<Record<string, any>>({});
   const pickGuardRef = useRef(createHostPickerGuard(PICK_LOCK_COOLDOWN_MS));
+  const loadGateRef = useRef(createHostPickerLoadGate());
   const mountedRef = useRef(true);
+  const prevScopeRef = useRef({
+    profileId: cfg.profileId ?? '',
+    serverUrl: cfg.serverUrl,
+    networkId: cfg.networkId ?? '',
+    token: cfg.token,
+  });
 
   useEffect(() => {
     queryRef.current = query;
@@ -135,17 +143,46 @@ export default function HostSupervisorPickerScreen({
   }, [query, restoreKey]);
 
   useEffect(() => {
+    const prev = prevScopeRef.current;
+    const changed =
+      prev.profileId !== (cfg.profileId ?? '')
+      || prev.serverUrl !== cfg.serverUrl
+      || prev.networkId !== (cfg.networkId ?? '')
+      || prev.token !== cfg.token;
+    if (changed) {
+      prevScopeRef.current = {
+        profileId: cfg.profileId ?? '',
+        serverUrl: cfg.serverUrl,
+        networkId: cfg.networkId ?? '',
+        token: cfg.token,
+      };
+      loadGateRef.current.invalidate();
+      daemonsRef.current = [];
+      hasGoodDataRef.current = false;
+      setResult(null);
+      setRefreshError(null);
+      setRefreshing(false);
+    }
+  }, [cfg.profileId, cfg.serverUrl, cfg.networkId, cfg.token]);
+
+  useEffect(() => {
     mountedRef.current = true;
     pickGuardRef.current.reset();
+    const loadGate = loadGateRef.current;
+    const pickGuard = pickGuardRef.current;
     return () => {
       mountedRef.current = false;
-      pickGuardRef.current.reset();
+      loadGate.invalidate();
+      pickGuard.reset();
     };
   }, []);
 
   const load = useCallback(async () => {
+    const ticket = loadGateRef.current.begin();
     const r = await fetchHostSupervisors(cfg);
-    if (!mountedRef.current) return;
+    // Strict scope + monotonic sequence gate: discard any stale out-of-order response
+    // so an earlier slow poll A can never overwrite a newer 401 auth loss or server removal B.
+    if (!mountedRef.current || !loadGateRef.current.isCurrent(ticket)) return;
     if (r.ok) {
       daemonsRef.current = r.daemons;
       hasGoodDataRef.current = true;
@@ -463,10 +500,12 @@ export default function HostSupervisorPickerScreen({
               testID="picker-search-wrap"
               style={[
                 styles.searchWrap,
-                searchFocused && { borderColor: searchFocusRing },
+                searchFocused && focusRingStyle(searchFocusRing, true),
               ]}
             >
-              <Ionicons name="search-outline" size={18} color={clearIconColor} style={styles.searchIcon} />
+              <View pointerEvents="none" style={styles.searchIconWrap}>
+                <Ionicons name="search-outline" size={18} color={clearIconColor} />
+              </View>
               <TextInput
                 testID="picker-search-input"
                 value={query}
@@ -480,7 +519,11 @@ export default function HostSupervisorPickerScreen({
                 accessibilityLabel={`搜索 ${daemons.length} 台服务器`}
                 onFocus={() => setSearchFocused(true)}
                 onBlur={() => setSearchFocused(false)}
-                style={[styles.searchInput, Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null]}
+                style={[
+                  styles.searchInput,
+                  query.length > 0 ? styles.searchInputWithClear : styles.searchInputFull,
+                  Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null,
+                ]}
               />
               {query.length > 0 ? (
                 <Pressable
@@ -857,31 +900,49 @@ const makeStyles = () =>
     headerRefreshHover: { backgroundColor: colors.rowHover },
     headerRefreshText: { color: colors.textSecondary, fontSize: 13 },
 
-    // Search bar (marginTop handled by container top=8 on phone, marginBottom=12)
+    // Search bar (marginTop handled by container top=8 on phone, marginBottom=12;
+    // full 44px height belongs to the interactive input + independent 44x44 clear button)
     searchWrap: {
+      position: 'relative',
       flexDirection: 'row',
-      alignItems: 'center',
+      alignItems: 'stretch',
       height: 44,
+      minHeight: 44,
       borderRadius: radius.control,
       backgroundColor: colors.subtleFill,
-      paddingLeft: 12,
-      paddingRight: 4,
       marginBottom: 12,
-      borderWidth: 2,
-      borderColor: 'transparent',
+      overflow: 'hidden',
     },
-    searchIcon: { marginRight: 8 },
+    searchIconWrap: {
+      position: 'absolute',
+      left: 12,
+      top: 0,
+      bottom: 0,
+      justifyContent: 'center',
+      zIndex: 1,
+    },
     searchInput: {
       flex: 1,
-      minWidth: 0,
-      height: 40,
+      minWidth: 44,
+      height: 44,
+      minHeight: 44,
+      paddingLeft: 38,
       color: colors.text,
       fontSize: 15,
       paddingVertical: 0,
     },
+    searchInputFull: {
+      paddingRight: 12,
+    },
+    searchInputWithClear: {
+      paddingRight: 4,
+    },
     searchClearBtn: {
       width: 44,
       height: 44,
+      minWidth: 44,
+      minHeight: 44,
+      flexShrink: 0,
       alignItems: 'center',
       justifyContent: 'center',
       borderRadius: radius.item,

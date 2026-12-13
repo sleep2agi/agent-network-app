@@ -248,6 +248,44 @@ export function createHostPickerGuard(cooldownMs = 600): HostPickerGuard {
   };
 }
 
+export interface HostPickerLoadTicket {
+  readonly scope: number;
+  readonly seq: number;
+}
+
+export interface HostPickerLoadGate {
+  /** Invalidate all in-flight loads (call on cfg/network/profile scope change or unmount). */
+  invalidate: () => number;
+  /** Start a new load in the active scope; supersedes every earlier in-flight request. */
+  begin: () => HostPickerLoadTicket;
+  /** True ONLY when the ticket still belongs to the active scope AND is the latest issued sequence. */
+  isCurrent: (ticket: HostPickerLoadTicket) => boolean;
+}
+
+/**
+ * Scope + monotonic sequence gate for concurrent `load()` calls (poll + manual refresh).
+ * Guarantees a slow older request A arriving after a newer request B (e.g. 401 auth loss
+ * or server removal) is strictly discarded and can never overwrite `daemonsRef` or UI state.
+ */
+export function createHostPickerLoadGate(): HostPickerLoadGate {
+  let activeScope = 1;
+  let latestSeq = 0;
+  return {
+    invalidate() {
+      activeScope += 1;
+      latestSeq = 0;
+      return activeScope;
+    },
+    begin() {
+      latestSeq += 1;
+      return { scope: activeScope, seq: latestSeq };
+    },
+    isCurrent(ticket) {
+      return ticket.scope === activeScope && ticket.seq === latestSeq;
+    },
+  };
+}
+
 function baseDisplayName(daemon: HostSupervisorDaemon): string {
   const fromAlias = stripLeadingDaemonPrefix(daemon.alias);
   if (fromAlias) return fromAlias;
