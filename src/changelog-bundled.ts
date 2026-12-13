@@ -13,6 +13,11 @@ export const BUNDLED_RELEASE_BODY: string = [
   "- 分区改成一行，点开从底部弹出。",
   "- 桌面仍是原来的宽布局。",
   "",
+  "共享的 OpenCode V2 可以只发部署用的 Vercel 授权，状态按真实结果显示（#6188 / PR #2044）",
+  "",
+  "- 密钥抽屉里有单独的部署入口，只发给这台节点，不进普通环境变量。",
+  "- 还在核实、可用、降级、不支持是四种不同状态，没核实完不会显示成已同步。",
+  "",
   "What's new in 0.2.717:",
   "OpenCode V2 重新检测版本时，不再因为精简状态缺版本而失败（#6180 / PR #2040）",
   "",
@@ -2967,6 +2972,10 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.717": "2026-12-13T20:33:31Z",
+  "0.2.716": "2026-12-13T19:35:45Z",
+  "0.2.715": "2026-12-13T18:26:39Z",
+  "0.2.714": "2026-12-13T17:28:19Z",
   "0.2.713": "2026-12-13T16:10:34Z",
   "0.2.712": "2026-12-13T14:28:28Z",
   "0.2.711": "2026-12-13T13:07:17Z",
