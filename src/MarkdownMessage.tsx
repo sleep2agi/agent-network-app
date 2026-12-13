@@ -1,15 +1,21 @@
-import { Fragment, memo, useContext, useMemo, useState, type ReactNode } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Text } from './ui-text';
 import { colors, onThemeChange, spacing, radius } from './theme';
+import { onUiScaleChange, uiScale } from './ui-scale';
 import { MineBubble, MineBubbleContext, useMineBubble } from './bubble-ink';
 import { isSafeMarkdownUrl, parseInline, parseMarkdownBlocks, type InlineNode } from './markdown-model';
 import { foldCode, foldLabel } from './markdown-code-fold';
 import { foldLongMessage, longMessageFoldLabel } from './markdown-message-fold';
 import { useTranslation } from './i18n-react';
-import { gridCellWidth, listIndent, markdownLayout } from './bubble-layout';
+import { listIndent, markdownLayout } from './bubble-layout';
 import { openExternal } from './open-external';
-import { stackedRows, reportTableLayout } from './table-layout';
+import {
+  cellA11yLabel,
+  computeScrollHintState,
+  fallbackTableContentWidth,
+  planTableLayout,
+} from './table-layout';
 
 export async function openMarkdownUrl(url: string) {
   if (!isSafeMarkdownUrl(url)) return;
@@ -39,11 +45,18 @@ function Inline({ text }: { text: string }) {
   return <InlineNodes nodes={parseInline(text)} />;
 }
 
-// 安卓:inverted FlatList 里嵌套横向 ScrollView 会把代码块/表格撑成看不见文字的整屏高气泡(2026-09-12 社区截图),
-// 原生端一律不嵌套滚动、直接换行;web/桌面保留横向滚动(那边没有 inverted 变换)。
+// 安卓:inverted FlatList 里无约束横向 ScrollView 会把代码块撑成看不见文字的整屏高气泡(2026-09-12 社区截图),
+// 代码块原生端仍不嵌套滚动;宽表格走下方专用 TableBlock(flexGrow:0 + 实测内容定高 + nestedScrollEnabled)。
 const NATIVE = Platform.OS !== 'web';
-function WideBlock({ style, children }: { style: any; children: ReactNode }) {
-  return NATIVE ? <View style={style}>{children}</View> : <ScrollView horizontal style={style}>{children}</ScrollView>;
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = (hex || '').replace('#', '');
+  if (clean.length !== 6) return `rgba(0,0,0,${alpha})`;
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return `rgba(0,0,0,${alpha})`;
+  return `rgba(${r},${g},${b},${alpha})`;
 }
 
 // 源码行号挂到渲染元素上(web:dataSet → data-md-line / data-md-end)。只有规则文件阅读模式传
@@ -52,43 +65,341 @@ type Src = (start?: number, end?: number) => object;
 const NO_SRC: Src = () => ({});
 const WITH_SRC: Src = (start, end) => (start == null ? {} : ({ dataSet: { mdLine: String(start), mdEnd: String(end ?? start) } } as object));
 
-// 表格三种布局(table-layout.ts):web 横向滚动网格;原生 ≤2 列自适应网格;原生 ≥3 列每行一张卡。
-// rootProps:挂在表格最外层元素上(规则文件原生阅读区用它报块布局)。
-function TableBlock({ rows, rowLines, src = NO_SRC, rootProps, width, mouse = false }: { rows: string[][]; rowLines?: number[]; src?: Src; rootProps?: object; width?: number; mouse?: boolean }) {
-  const styles = useMd();
-  const columns = rows.reduce((max, row) => Math.max(max, row.length), 0);
-  const layout = reportTableLayout(columns, width, mouse, NATIVE);
-  if (layout === 'stacked') {
+function TableEdgeFade({ side }: { side: 'left' | 'right' }) {
+  const styles = globalStyles();
+  const baseStyle = side === 'left' ? styles.tableFadeLeft : styles.tableFadeRight;
+  if (!NATIVE) {
+    const dir = side === 'right' ? 'to right' : 'to left';
+    const bgImage = `linear-gradient(${dir}, ${hexToRgba(colors.card, 0)}, ${hexToRgba(colors.card, 0.92)})`;
     return (
-      <View testID="report-table-stacked" style={styles.tableStack} {...rootProps}>
-        {stackedRows(rows).map((cells, rowIndex) => (
-          <View key={rowIndex} style={styles.tableCard} {...src(rowLines?.[rowIndex + 1])}>
-            {cells.map((cell, cellIndex) => (
-              // One Text, label as a span: a label / value flex row inside the shrink-to-fit bubble gets its
-              // height negotiated at a different width than it is drawn at (bubble-layout.ts).
-              <Text key={cellIndex} style={styles.text}><Text style={styles.tableCardLabel}>{cell.label}：</Text><Inline text={cell.value} /></Text>
-            ))}
-          </View>
-        ))}
-      </View>
+      <View
+        testID={side === 'left' ? 'markdown-table-fade-left' : 'markdown-table-fade-right'}
+        pointerEvents="none"
+        style={[baseStyle, { backgroundImage: bgImage } as any]}
+      />
     );
   }
-  const cellStyle = layout === 'grid-scroll' ? styles.tableCell : [styles.tableCellFlex, gridCellWidth(columns)];
-  const Grid = layout === 'grid-scroll' ? WideBlock : View;
-  const grid = (
-    <Grid style={[styles.table, width !== undefined && { width }]}>
-      <View>
-        {rows.map((row, rowIndex) => (
-          <View key={rowIndex} style={[styles.tableRow, rowIndex === 0 && styles.tableHead]} {...src(rowLines?.[rowIndex])}>
-            {row.map((cell, cellIndex) => (
-              <Text key={cellIndex} style={[styles.text, cellStyle, rowIndex === 0 && styles.strong]}><Inline text={cell} /></Text>
-            ))}
-          </View>
-        ))}
-      </View>
-    </Grid>
+  const alphas = side === 'right' ? [0.22, 0.54, 0.88] : [0.88, 0.54, 0.22];
+  return (
+    <View
+      testID={side === 'left' ? 'markdown-table-fade-left' : 'markdown-table-fade-right'}
+      pointerEvents="none"
+      style={[baseStyle, styles.tableFadeNativeRow]}
+    >
+      {alphas.map((a, i) => (
+        <View key={i} style={{ width: 4, backgroundColor: colors.card, opacity: a }} />
+      ))}
+    </View>
   );
-  return rootProps && Object.keys(rootProps).length ? <View {...rootProps}>{grid}</View> : grid;
+}
+
+// #6181 专用真表格组件：仅自适应网格 (`grid-flex`) 与可横滚网格 (`grid-scroll`)，彻底取消手机端竖排 KV 拆分。
+// rootProps: 挂在表格最外层元素上(规则文件原生阅读区用它报块布局)。
+function TableBlock({ rows, rowLines, src = NO_SRC, rootProps, width, mouse }: {
+  rows: string[][];
+  rowLines?: number[];
+  src?: Src;
+  rootProps?: { onLayout?: (event: any) => void; [key: string]: any };
+  width?: number;
+  mouse?: boolean;
+}) {
+  const styles = globalStyles();
+  const { width: winWidth, fontScale: osFontScale } = useWindowDimensions();
+  const [uiFontScale, setUiFontScale] = useState(() => uiScale().fontMultiplier);
+  useEffect(() => onUiScaleChange(() => setUiFontScale(uiScale().fontMultiplier)), []);
+
+  const [measuredWidth, setMeasuredWidth] = useState<number | null>(null);
+  const [contentHeight, setContentHeight] = useState<number | null>(null);
+  const [focused, setFocused] = useState(false);
+  const tableRef = useRef<any>(null);
+  const scrollRef = useRef<ScrollView | null>(null);
+  const scrollXRef = useRef(0);
+
+  const finePointer = !NATIVE && (mouse ?? (typeof globalThis.matchMedia === 'function' ? globalThis.matchMedia('(pointer: fine)').matches : true));
+  const compact = NATIVE || winWidth < 768 || !finePointer;
+
+  const hasExplicitWidth = typeof width === 'number' && Number.isFinite(width) && width > 0;
+  useEffect(() => {
+    setMeasuredWidth(null);
+  }, [winWidth, hasExplicitWidth ? Math.floor(width) : 0]);
+  const effectiveWidth = hasExplicitWidth
+    ? (measuredWidth !== null ? Math.min(Math.floor(width), measuredWidth) : Math.floor(width))
+    : (measuredWidth ?? fallbackTableContentWidth(winWidth, compact));
+  const effectiveFontScale = uiFontScale !== 1 ? uiFontScale : (Number.isFinite(osFontScale) && osFontScale > 0 ? osFontScale : 1);
+  const borderWidth = StyleSheet.hairlineWidth;
+
+  const plan = useMemo(
+    () => planTableLayout(rows, {
+      contentWidth: effectiveWidth,
+      compact,
+      fontScale: effectiveFontScale,
+      borderWidth,
+    }),
+    [rows, effectiveWidth, compact, effectiveFontScale, borderWidth],
+  );
+
+  const scrollable = plan.mode === 'grid-scroll';
+  const viewportW = Math.max(120, (hasExplicitWidth ? effectiveWidth : (measuredWidth ?? plan.viewportWidth)) - Math.ceil(borderWidth * 2));
+  const [scrollHints, setScrollHints] = useState(() =>
+    computeScrollHintState(0, scrollable ? plan.totalWidth : viewportW, viewportW),
+  );
+
+  useEffect(() => {
+    const next = computeScrollHintState(scrollXRef.current, scrollable ? plan.totalWidth : viewportW, viewportW);
+    setScrollHints((prev) => (
+      prev.overflow === next.overflow
+      && prev.canScrollLeft === next.canScrollLeft
+      && prev.canScrollRight === next.canScrollRight
+      && prev.maxScrollX === next.maxScrollX
+        ? prev
+        : next
+    ));
+  }, [scrollable, plan.totalWidth, viewportW]);
+
+  const handleOuterLayout = useCallback((event: any) => {
+    rootProps?.onLayout?.(event);
+    const nextW = Math.floor(event?.nativeEvent?.layout?.width ?? 0);
+    if (nextW > 0) {
+      setMeasuredWidth((prev) => (prev !== null && Math.abs(prev - nextW) < 1 ? prev : nextW));
+    }
+  }, [rootProps]);
+
+  const handleInnerLayout = useCallback((event: any) => {
+    const nextH = Math.ceil(event?.nativeEvent?.layout?.height ?? 0);
+    if (nextH > 0) {
+      setContentHeight((prev) => (prev !== null && Math.abs(prev - nextH) < 1 ? prev : nextH));
+    }
+  }, []);
+
+  const handleScroll = useCallback((event: any) => {
+    const ne = event?.nativeEvent;
+    const x = Number(ne?.contentOffset?.x ?? 0);
+    const cw = Number(ne?.contentSize?.width ?? plan.totalWidth);
+    const vw = Number(ne?.layoutMeasurement?.width ?? viewportW);
+    scrollXRef.current = x;
+    const next = computeScrollHintState(x, cw, vw);
+    setScrollHints((prev) => (
+      prev.overflow === next.overflow
+      && prev.canScrollLeft === next.canScrollLeft
+      && prev.canScrollRight === next.canScrollRight
+      && prev.maxScrollX === next.maxScrollX
+        ? prev
+        : next
+    ));
+  }, [plan.totalWidth, viewportW]);
+
+  const scrollBy = useCallback((deltaOrAbsolute: number, absolute = false) => {
+    const maxX = Math.max(0, plan.totalWidth - viewportW);
+    const target = Math.max(0, Math.min(maxX, absolute ? deltaOrAbsolute : scrollXRef.current + deltaOrAbsolute));
+    scrollXRef.current = target;
+    scrollRef.current?.scrollTo({ x: target, animated: false });
+    const next = computeScrollHintState(target, plan.totalWidth, viewportW);
+    setScrollHints(next);
+  }, [plan.totalWidth, viewportW]);
+
+  const handleKeyDown = useCallback((event: any) => {
+    if (!scrollable) return;
+    const key = event?.key ?? event?.nativeEvent?.key;
+    const step = Math.max(48, Math.round(viewportW * 0.35));
+    if (key === 'ArrowRight') {
+      event.preventDefault?.();
+      scrollBy(step);
+    } else if (key === 'ArrowLeft') {
+      event.preventDefault?.();
+      scrollBy(-step);
+    } else if (key === 'Home') {
+      event.preventDefault?.();
+      scrollBy(0, true);
+    } else if (key === 'End') {
+      event.preventDefault?.();
+      scrollBy(plan.totalWidth, true);
+    }
+  }, [scrollable, viewportW, plan.totalWidth, scrollBy]);
+
+  useEffect(() => {
+    if (NATIVE || !scrollable) {
+      setFocused(false);
+      return;
+    }
+    const el = tableRef.current as HTMLElement | null;
+    if (!el || typeof el.addEventListener !== 'function') return;
+    const onFocus = () => setFocused(true);
+    const onBlur = () => setFocused(false);
+    el.addEventListener('focus', onFocus);
+    el.addEventListener('blur', onBlur);
+    return () => {
+      el.removeEventListener('focus', onFocus);
+      el.removeEventListener('blur', onBlur);
+    };
+  }, [scrollable]);
+
+  if (plan.columns === 0) return null;
+
+  const { onLayout: _ignoredRootOnLayout, ...restRootProps } = rootProps ?? {};
+  const cellTextMetrics = compact ? styles.tableCellTextPhone : styles.tableCellTextDesktop;
+  const webTableRole = !NATIVE ? ({ role: 'table' } as object) : {};
+  const webRowRole = !NATIVE ? ({ role: 'row' } as object) : {};
+  const webHeaderRole = !NATIVE ? ({ role: 'columnheader' } as object) : {};
+  const webCellRole = !NATIVE ? ({ role: 'cell' } as object) : {};
+
+  const colWidthStyle = (colIdx: number) => {
+    const col = plan.columnPlans[colIdx];
+    if (scrollable) return { width: col.width };
+    return { width: `${(col.width / Math.max(1, plan.totalWidth)) * 100}%` as `${number}%` };
+  };
+
+  // 表内始终按实际表头/卡片底色(subtleFill / card)配字色与链接色，避免 mine 气泡把浅字画在浅表上。
+  const tableGrid = (
+    <MineBubble value={false}>
+      <View
+        {...webTableRole}
+        testID="markdown-table-grid"
+        onLayout={scrollable ? handleInnerLayout : undefined}
+        style={[styles.tableInner, scrollable ? { width: plan.totalWidth } : styles.tableInnerFit]}
+      >
+        <View
+          {...webRowRole}
+          {...src(rowLines?.[0])}
+          testID="markdown-table-header"
+          style={[
+            styles.tableRow,
+            styles.tableHead,
+            plan.body.length > 0 && styles.tableRowDivider,
+          ]}
+        >
+          {plan.header.map((cell, colIdx) => {
+            const col = plan.columnPlans[colIdx];
+            return (
+              <View
+                key={colIdx}
+                {...webHeaderRole}
+                style={[
+                  styles.tableCell,
+                  colWidthStyle(colIdx),
+                  { paddingHorizontal: plan.padX, paddingVertical: plan.padY },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.tableCellText,
+                    cellTextMetrics,
+                    styles.tableHeadText,
+                    col.align === 'right' && styles.tableCellRight,
+                    col.numeric && styles.tableCellNumeric,
+                  ]}
+                >
+                  <Inline text={cell} />
+                </Text>
+              </View>
+            );
+          })}
+        </View>
+        {plan.body.map((row, bodyIdx) => {
+          const isLast = bodyIdx === plan.body.length - 1;
+          return (
+            <View
+              key={bodyIdx}
+              {...webRowRole}
+              {...src(rowLines?.[bodyIdx + 1])}
+              testID={`markdown-table-row-${bodyIdx}`}
+              style={[
+                styles.tableRow,
+                styles.tableBodyRow,
+                !isLast && styles.tableRowDivider,
+              ]}
+            >
+              {row.map((cell, colIdx) => {
+                const col = plan.columnPlans[colIdx];
+                return (
+                  <View
+                    key={colIdx}
+                    {...webCellRole}
+                    accessible
+                    accessibilityLabel={cellA11yLabel(col.headerText, cell, colIdx)}
+                    style={[
+                      styles.tableCell,
+                      colWidthStyle(colIdx),
+                      { paddingHorizontal: plan.padX, paddingVertical: plan.padY },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.tableCellText,
+                        cellTextMetrics,
+                        col.align === 'right' && styles.tableCellRight,
+                        col.numeric && styles.tableCellNumeric,
+                      ]}
+                    >
+                      <Inline text={cell} />
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          );
+        })}
+      </View>
+    </MineBubble>
+  );
+
+  const webFocusProps = scrollable && !NATIVE
+    ? ({
+        tabIndex: 0,
+        role: 'region',
+        'aria-label': '可横向滚动的表格',
+        onFocus: () => setFocused(true),
+        onBlur: () => setFocused(false),
+        onKeyDown: handleKeyDown,
+      } as any)
+    : {};
+
+  return (
+    <View
+      ref={tableRef}
+      testID="markdown-table"
+      dataSet={!NATIVE ? { tableMode: plan.mode } : undefined}
+      {...restRootProps}
+      onLayout={handleOuterLayout}
+      style={[
+        styles.table,
+        hasExplicitWidth ? { width: Math.floor(width) } : { width: effectiveWidth },
+        !NATIVE && scrollable && (focused
+          ? ({ outlineWidth: 2, outlineStyle: 'solid', outlineColor: colors.accent, outlineOffset: 1 } as any)
+          : ({ outlineStyle: 'none' } as any)),
+        NATIVE && focused && scrollable ? { borderColor: colors.accent } : null,
+      ]}
+      {...webFocusProps}
+    >
+      {scrollable ? (
+        <ScrollView
+          ref={scrollRef}
+          testID="markdown-table-scroll"
+          horizontal
+          nestedScrollEnabled
+          directionalLockEnabled
+          bounces={false}
+          showsHorizontalScrollIndicator={false}
+          scrollEventThrottle={16}
+          onScroll={handleScroll}
+          onContentSizeChange={(cw) => {
+            const next = computeScrollHintState(scrollXRef.current, cw, viewportW);
+            setScrollHints(next);
+          }}
+          style={[
+            styles.tableScroll,
+            NATIVE && contentHeight !== null ? { height: contentHeight } : null,
+          ]}
+          contentContainerStyle={{ width: plan.totalWidth, flexGrow: 0 }}
+        >
+          {tableGrid}
+        </ScrollView>
+      ) : (
+        tableGrid
+      )}
+      {scrollable && scrollHints.canScrollLeft ? <TableEdgeFade side="left" /> : null}
+      {scrollable && scrollHints.canScrollRight ? <TableEdgeFade side="right" /> : null}
+    </View>
+  );
 }
 
 function CodeBlock({ text, srcProps }: { text: string; srcProps?: object }) {
@@ -207,16 +518,32 @@ const makeStyles = (L = markdownLayout(), ink?: { text: string; link: string }) 
   code: { backgroundColor: colors.inputBg, borderRadius: radius.item, ...L.code },
   codeText: { color: colors.text, fontFamily: 'monospace', fontSize: 12, lineHeight: 18 },
   foldToggle: { color: ink?.link ?? colors.accent, fontSize: 12, marginTop: spacing.xs },
-  table: { borderColor: colors.border, borderRadius: radius.item, overflow: 'hidden', ...L.table },
+  table: {
+    ...L.table,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    backgroundColor: colors.card,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  tableScroll: { maxWidth: '100%', flexGrow: 0, flexShrink: 0 },
+  tableInner: { minWidth: 0 },
+  tableInnerFit: { width: '100%' },
   tableRow: L.tableRow,
-  tableHead: { backgroundColor: colors.inputBg },
-  tableCell: { width: 150, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRightWidth: 1, borderBottomWidth: 1, borderColor: colors.border },
-  // 原生 ≤2 列:列宽随气泡走,不再定宽 150 撑出屏幕
-  tableCellFlex: { borderColor: colors.border, ...L.tableCellFlex },
-  // 原生 ≥3 列:每行一张卡,「表头: 值」逐行
-  tableStack: L.tableStack,
-  tableCard: { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border, paddingVertical: spacing.xs, gap: 2 },
-  tableCardLabel: { color: ink?.text ?? colors.textMuted, fontSize: 12 },
+  tableRowDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+  tableHead: { backgroundColor: colors.subtleFill },
+  tableBodyRow: { backgroundColor: colors.card },
+  tableCell: { minWidth: 0 },
+  tableCellText: { color: colors.text, fontWeight: '400', ...WRAP_ANYWHERE },
+  tableCellTextPhone: { fontSize: 14, lineHeight: 20 },
+  tableCellTextDesktop: { fontSize: 14, lineHeight: 21 },
+  tableHeadText: { fontWeight: '600' },
+  tableCellRight: { textAlign: 'right' },
+  tableCellNumeric: { fontVariant: ['tabular-nums'] },
+  tableFadeLeft: { position: 'absolute', top: 0, bottom: 0, left: 0, width: 12 },
+  tableFadeRight: { position: 'absolute', top: 0, bottom: 0, right: 0, width: 12 },
+  tableFadeNativeRow: { flexDirection: 'row' },
 });
 
 // #545:「我发出的」气泡是实底蓝,里面的字和链接改用 onBubbleMine / linkOnBubbleMine。
