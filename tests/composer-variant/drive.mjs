@@ -489,6 +489,7 @@ try {
     await page.getByTestId('model-palette-search').fill('deepseek-v4-flash');
     await page.getByTestId('model-palette-row-deepseek/deepseek-v4-flash').click();
     await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 5000 });
+    await page.waitForFunction(() => window.__vWrites.some(w => w.patch?.model === 'deepseek/deepseek-v4-flash'), null, { timeout: 5000 });
     ck('390 switching model sends model-only patch (omits modelVariant)', await page.evaluate(() => {
       const last = window.__vWrites[window.__vWrites.length - 1].patch;
       return last.model === 'deepseek/deepseek-v4-flash' && !('modelVariant' in last);
@@ -705,7 +706,7 @@ try {
     ck('1280 writability restores cleanly after terminal confirmation',
       (await page.evaluate(() => window.__vWrites.length)) === writesBeforeVar502 + 2);
 
-    // #88051 OpenCode V2 model switch accepted (ACK + update_id), but readback keeps returning old model_effective past poll window:
+    // #88051 / #6164 OpenCode V2 model switch closes immediately (optimistic), then ACK + stale old model_effective past poll window:
     // MUST hold unconfirmed lock across BOTH Model Palette & Variant Picker even after closing & reopening,
     // keep 尚未确认 · 刷新状态 on HTTP 500 refresh & old-value refresh (total model+variant writes === 1),
     // and unlock cleanly only after matching update_id receipt + model_effective converges (0 extra writes)!
@@ -713,11 +714,12 @@ try {
     const writesBeforeOcModelAck = await page.evaluate(() => window.__vWrites.length);
     await page.getByTestId('composer-model-entry').click();
     await page.getByTestId('model-palette-row-deepseek/deepseek-v4-flash').waitFor({ timeout: 5000 });
+    const tOcClick = Date.now();
     await page.getByTestId('model-palette-row-deepseek/deepseek-v4-flash').click();
-    await page.getByTestId('model-palette-unconfirmed').waitFor({ timeout: 15000 });
-    await page.getByTestId('model-palette-close').click();
     await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 2000 });
-    await page.getByTestId('composer-model-refresh').waitFor({ timeout: 5000 });
+    const ocCloseMs = Date.now() - tOcClick;
+    ck(`1280 OpenCode V2 model click closes sheet immediately (closeMs=${ocCloseMs})`, ocCloseMs <= 500);
+    await page.getByTestId('composer-model-refresh').waitFor({ timeout: 15000 });
     ck('1280 OpenCode V2 ACK + stale old model readback enters 尚未确认 · 刷新状态 with old footer model',
       (await page.getByTestId('composer-model-refresh').innerText()).includes('尚未确认 · 刷新状态')
       && (await modelText(page)).trim() === 'gpt-6.3-astra'
@@ -779,7 +781,9 @@ try {
     await page.getByTestId('model-palette-row-openai/gpt-6.3-astra').waitFor({ timeout: 5000 });
     await page.getByTestId('model-palette-row-openai/gpt-6.3-astra').click();
     await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 5000 });
-    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-model"]')?.textContent || '').trim() === 'gpt-6.3-astra', null, { timeout: 5000 });
+    await page.waitForFunction(exp => window.__vWrites.length >= exp
+      && (document.querySelector('[data-testid="composer-model"]')?.textContent || '').trim() === 'gpt-6.3-astra'
+      && !document.querySelector('[data-testid="composer-model-status"]'), writesBeforeOcModelAck + 2, { timeout: 5000 });
     ck('1280 OpenCode V2 writability restores cleanly after read-only refresh unlock',
       (await page.evaluate(() => window.__vWrites.length)) === writesBeforeOcModelAck + 2);
 
@@ -1047,8 +1051,6 @@ try {
     await page.evaluate(() => { window.__vMode = 'acp-restart-stale-id'; window.__vConfirmDelayMs = 0; });
     const grokWritesBefore = await page.evaluate(() => window.__vWrites.length);
     await openAndSubmitAcpModel('grok-3-fast', 'grok-4-reasoning');
-    await page.getByTestId('model-palette-unconfirmed').waitFor({ timeout: 5000 });
-    await page.getByTestId('model-palette-close').click();
     await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 2000 });
     await page.getByTestId('composer-model-refresh').waitFor({ timeout: 5000 });
     ck('1280 non-AGY ACP restart with rev+1, config.model=B, stale update_id A & old model_effective enters 尚未确认 · 刷新状态',
@@ -1108,9 +1110,12 @@ try {
     // Confirm writability restored: switch to grok-4-fast cleanly!
     await page.evaluate(() => { window.__vMode = 'applied'; });
     await openAndSubmitAcpModel('grok-4-reasoning', 'grok-4-fast');
+    await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 5000 });
     try {
-      await page.waitForFunction(() => (document.querySelector('[data-testid="composer-model"]')?.textContent || '').trim() === 'grok-4-fast'
-        && !document.querySelector('[data-testid="model-palette-unconfirmed"]'), null, { timeout: 5000 });
+      await page.waitForFunction(exp => window.__vWrites.length >= exp
+        && (document.querySelector('[data-testid="composer-model"]')?.textContent || '').trim() === 'grok-4-fast'
+        && !document.querySelector('[data-testid="composer-model-status"]')
+        && !document.querySelector('[data-testid="composer-model-refresh"]'), grokWritesBefore + 2, { timeout: 5000 });
     } catch (err) {
       const diag = await page.evaluate(() => ({
         model: document.querySelector('[data-testid="composer-model"]')?.textContent?.trim() ?? null,

@@ -243,3 +243,101 @@ export function confirmComposerVariantSwitch(input: {
   }
   return { confirmed: true, reason: 'last_update=applied 且 modelVariant 读回一致' };
 }
+
+// ── #6164 会话级同域目录快照缓存（profile/hub/network/node_id 严隔离，打开秒出缓存 + 后台静默刷新）──
+
+export interface CatalogCacheScope {
+  profileId?: string | null;
+  serverUrl: string;
+  networkId?: string | null;
+  nodeId: string;
+}
+
+export interface ScopedCatalogCacheEntry {
+  key: string;
+  snapshot: PaletteCatalogSnapshot;
+  note: string | null;
+  fetchedAt: number;
+}
+
+const MAX_SCOPED_CATALOG_CACHE = 48;
+const scopedCatalogCache = new Map<string, ScopedCatalogCacheEntry>();
+
+export function scopedCatalogCacheKey(scope: CatalogCacheScope): string {
+  const profile = (scope.profileId ?? '').trim();
+  const server = (scope.serverUrl ?? '').trim().replace(/\/+$/, '');
+  const network = (scope.networkId ?? '').trim();
+  const node = (scope.nodeId ?? '').trim();
+  return `${profile}|${server}|${network}|${node}`;
+}
+
+export function getScopedCatalogCache(scope: CatalogCacheScope | null | undefined): ScopedCatalogCacheEntry | null {
+  if (!scope || !scope.nodeId?.trim() || !scope.serverUrl?.trim()) return null;
+  const key = scopedCatalogCacheKey(scope);
+  const hit = scopedCatalogCache.get(key);
+  if (!hit) return null;
+  // Refresh LRU recency.
+  scopedCatalogCache.delete(key);
+  scopedCatalogCache.set(key, hit);
+  return hit;
+}
+
+export function setScopedCatalogCache(
+  scope: CatalogCacheScope,
+  snapshot: PaletteCatalogSnapshot,
+  opts?: { note?: string | null; fetchedAt?: number },
+): ScopedCatalogCacheEntry | null {
+  if (!scope.nodeId?.trim() || !scope.serverUrl?.trim()) return null;
+  if (paletteCatalogModels(snapshot).length === 0) return null;
+  const key = scopedCatalogCacheKey(scope);
+  const entry: ScopedCatalogCacheEntry = {
+    key,
+    snapshot,
+    note: opts?.note ?? null,
+    fetchedAt: opts?.fetchedAt ?? Date.now(),
+  };
+  scopedCatalogCache.delete(key);
+  scopedCatalogCache.set(key, entry);
+  while (scopedCatalogCache.size > MAX_SCOPED_CATALOG_CACHE) {
+    const oldest = scopedCatalogCache.keys().next().value;
+    if (oldest === undefined) break;
+    scopedCatalogCache.delete(oldest);
+  }
+  return entry;
+}
+
+export function clearScopedCatalogCache(scope?: CatalogCacheScope | null): void {
+  if (!scope) {
+    scopedCatalogCache.clear();
+    return;
+  }
+  if (!scope.nodeId?.trim() || !scope.serverUrl?.trim()) return;
+  scopedCatalogCache.delete(scopedCatalogCacheKey(scope));
+}
+
+/** 比较两份目录快照的归一化内容是否一致，避免后台静默刷新无变化时触发多余重渲染。 */
+export function catalogSnapshotsEqual(
+  a: PaletteCatalogSnapshot | null | undefined,
+  b: PaletteCatalogSnapshot | null | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const ma = paletteCatalogModels(a);
+  const mb = paletteCatalogModels(b);
+  if (ma.length !== mb.length) return false;
+  for (let i = 0; i < ma.length; i += 1) {
+    const ra = ma[i];
+    const rb = mb[i];
+    if (ra.key !== rb.key) return false;
+    const va = variantChoices(ra.variants);
+    const vb = variantChoices(rb.variants);
+    if (va.kind !== vb.kind) return false;
+    if (va.kind === 'list' && vb.kind === 'list') {
+      if (va.options.length !== vb.options.length) return false;
+      for (let j = 0; j < va.options.length; j += 1) {
+        if (va.options[j] !== vb.options[j]) return false;
+      }
+    }
+  }
+  return true;
+}

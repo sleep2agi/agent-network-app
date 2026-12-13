@@ -68,11 +68,20 @@ try {
     await row(page, 'build').focus();
     await page.keyboard.press('ArrowDown');
     ck(`${label}: arrow key focuses next agent`, await row(page, 'general').evaluate(el => el === document.activeElement));
+    const tAgentEnter = Date.now();
     await page.keyboard.press('Enter');
-    await page.getByTestId('composer-agent-check-general').waitFor();
-    ck(`${label}: Enter applies only after ACK plus matching readback`, (await page.getByTestId('model-palette-applied').innerText()).includes('general'));
+    await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 2000 });
+    const agentCloseMs = Date.now() - tAgentEnter;
+    ck(`${label}: Enter closes palette immediately without blocking (closeMs=${agentCloseMs})`, agentCloseMs <= 500);
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-model-status"]')?.textContent || '').includes('general'), null, { timeout: 5000 });
+    ck(`${label}: background ACK + readback confirms general`, true);
     assert.deepEqual(await page.evaluate(() => window.__agentWrites[0].patch), { agent: 'general' });
     ck(`${label}: canonical agent-only patch`, await page.evaluate(() => window.__agentWrites[0].node_id === 'n_A' && window.__agentWrites[0].base_revision === 1));
+    await page.getByTestId('composer-model-entry').click();
+    await page.getByTestId('model-palette-row-fixture/model').waitFor({ timeout: 2000 });
+    await page.getByTestId('model-palette-more-toggle').click();
+    await page.getByTestId('composer-agent-check-general').waitFor({ timeout: 3000 });
+    ck(`${label}: reopened palette reflects confirmed general check`, await page.getByTestId('composer-agent-check-general').count() === 1 && await page.getByTestId('composer-agent-check-build').count() === 0);
     await page.keyboard.press('Escape');
     await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached' });
     ck(`${label}: Escape closes existing model panel`, true);
@@ -108,18 +117,28 @@ try {
     const { page } = await mount({ width: 1280, height: 900 });
     await row(page, 'build').waitFor();
     await page.evaluate(mode => { window.__agentMode = mode; }, mode);
-    if (mode === 'pending') {
-      await row(page, 'plan').dispatchEvent('click');
-      await page.getByTestId('model-palette-busy').waitFor();
-      await row(page, 'plan').dispatchEvent('click');
-      ck('pending: no optimistic current', await page.getByTestId('composer-agent-check-build').count() === 1);
-      ck('pending: duplicate submission suppressed', await page.evaluate(() => window.__agentWrites.length === 1));
-    } else await row(page, 'plan').click();
-    await page.getByTestId('model-palette-action-error').waitFor();
-    ck(`${mode}: old check remains on failure`, await page.getByTestId('composer-agent-check-build').count() === 1 && await page.getByTestId('composer-agent-check-plan').count() === 0);
-    const error = await page.getByTestId('model-palette-action-error').innerText();
-    ck(`${mode}: honest error preserved`, error.includes(mode === 'mismatch' ? 'agent_readback_mismatch' : mode === 'pending' || mode === 'wrong-id' ? 'timeout' : mode));
-    ck(`${mode}: no write replay`, await page.evaluate(() => window.__agentWrites.length === 1));
+    await row(page, 'plan').click();
+    await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 2000 });
+    if (mode === 'pending' || mode === 'wrong-id') {
+      await page.getByTestId('composer-model-refresh').waitFor({ timeout: 10000 });
+      ck(`${mode}: unconfirmed status surfaced with refresh entry`, (await page.getByTestId('composer-model-refresh').innerText()).includes('尚未确认'));
+      await page.getByTestId('composer-model-entry').click();
+      await page.getByTestId('model-palette-unconfirmed').waitFor({ timeout: 5000 });
+      await page.getByTestId('model-palette-more-toggle').click();
+      await row(page, 'build').waitFor();
+      ck(`${mode}: old check remains and writes stay locked`, await page.getByTestId('composer-agent-check-build').count() === 1 && await page.getByTestId('composer-agent-check-plan').count() === 0 && await row(page, 'plan').getAttribute('aria-disabled') === 'true');
+      ck(`${mode}: no write replay`, await page.evaluate(() => window.__agentWrites.length === 1));
+    } else {
+      await page.waitForFunction(() => document.querySelector('[data-testid="composer-model-status"]')?.getAttribute('data-model-state') === 'rejected', null, { timeout: 6000 });
+      const statusText = await page.getByTestId('composer-model-status').innerText();
+      ck(`${mode}: honest error preserved`, statusText.includes(mode === 'mismatch' ? 'agent_readback_mismatch' : mode));
+      await page.getByTestId('composer-model-entry').click();
+      await page.getByTestId('model-palette-row-fixture/model').waitFor({ timeout: 2000 });
+      await page.getByTestId('model-palette-more-toggle').click();
+      await row(page, 'build').waitFor();
+      ck(`${mode}: old check remains on failure`, await page.getByTestId('composer-agent-check-build').count() === 1 && await page.getByTestId('composer-agent-check-plan').count() === 0);
+      ck(`${mode}: no write replay`, await page.evaluate(() => window.__agentWrites.length === 1));
+    }
     await page.close();
   }
   console.log(`${count}/${count} mounted composer-agent checks passed`);

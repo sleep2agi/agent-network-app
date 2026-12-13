@@ -163,29 +163,39 @@ try {
   ck('search miss shows an explicit empty state', (await page.getByTestId('model-palette-empty').innerText()).includes('没有匹配'));
   await page.screenshot({ path: `${OUT}/desktop-palette-empty.png` });
 
-  // 6) A switch updates the footer only after ACK + real readback.
+  // 6) #6164: Optimistic instant close + background ACK + real readback confirmation.
   await page.getByTestId('model-palette-search').fill('');
+  const tClick1 = Date.now();
   await page.getByTestId('model-palette-row-deepseek/deepseek-v4-flash').click();
-  await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached' });
+  await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 2000 });
+  const closeMs1 = Date.now() - tClick1;
+  ck(`confirmed switch closes palette immediately (closeMs=${closeMs1})`, closeMs1 <= 500);
   await waitModel(page, 'deepseek-v4-flash');
+  await page.waitForFunction(() => window.__mpWrites.length >= 1 && !document.querySelector('[data-testid="composer-model-status"]') && !document.querySelector('[data-testid="composer-model-refresh"]'), null, { timeout: 6000 });
   const writes1 = await page.evaluate(() => window.__mpWrites.length);
   ck('confirmed switch wrote once', writes1 === 1);
   ck('write used the catalog key as model', await page.evaluate(() => window.__mpWrites[0].patch.model === 'deepseek/deepseek-v4-flash'));
   ck('footer variant is still unknown after model-only write', (await footerVariantUnknown(page)) && !(await footerVariant(page)).includes('默认'));
 
-  // 7) Reopen: the checkmark moved, and only one row has it.
+  // 7) Reopen: warm catalog cache renders instantly (no loading flash), checkmark moved, only one row has it.
+  const tReopen = Date.now();
   await open(page);
+  await page.getByTestId('model-palette-row-deepseek/deepseek-v4-flash').waitFor({ timeout: 2000 });
+  const reopenMs = Date.now() - tReopen;
+  const loadingCountOnReopen = await page.locator('[data-testid="model-palette-loading"]').count();
+  ck(`reopen hits warm scoped catalog cache with 0 loading flash (reopenMs=${reopenMs})`, loadingCountOnReopen === 0 && reopenMs <= 500);
   await page.waitForFunction(() => (document.querySelector('[data-testid="model-palette-check-deepseek/deepseek-v4-flash"]') ? 1 : 0) === 1);
   ck('checkmark follows the confirmed footer model', (await checksCount(page)) === 1);
   await page.screenshot({ path: `${OUT}/desktop-palette-selected.png` });
 
-  // 8) Wrong update_id / nonterminal ACK never moves the footer and holds unconfirmed lock until read-only refresh resolves.
+  // 8) Wrong update_id / nonterminal ACK closes optimistically, never moves confirmed footer, and holds unconfirmed lock until read-only refresh resolves.
   await page.evaluate(() => { window.__mpMode = 'wrong-id'; });
   await page.getByTestId('model-palette-row-tianma/MiniMax-M3').click();
-  await page.getByText('失败:已接受，但生效模型未确认', { exact: true }).waitFor();
-  await page.getByTestId('model-palette-unconfirmed').waitFor();
+  await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 2000 });
+  await page.getByTestId('composer-model-refresh').waitFor({ timeout: 10000 });
   ck('wrong update id keeps the old footer model', (await footerModel(page)).includes('deepseek-v4-flash'));
-  ck('wrong update id renders the real reason', (await page.getByTestId('model-palette-error-detail').innerText()).length > 0);
+  await open(page);
+  await page.getByTestId('model-palette-unconfirmed').waitFor({ timeout: 5000 });
   ck('wrong update id locks further writes until read-only refresh resolves',
     (await page.getByTestId('model-palette-row-deepseek/deepseek-flash').getAttribute('aria-disabled')) === 'true');
   await page.evaluate(() => {
@@ -194,27 +204,37 @@ try {
     n.last_update = { update_id: `u_${window.__mpWrites.length}`, status: 'failed', terminal: true, error: 'rolled_back' };
   });
   await page.getByTestId('model-palette-refresh').click();
-  await page.getByTestId('model-palette-unconfirmed').waitFor({ state: 'detached' });
+  await page.getByTestId('model-palette-unconfirmed').waitFor({ state: 'detached', timeout: 5000 });
 
   await page.evaluate(() => { window.__mpMode = 'nonterminal'; });
   await page.getByTestId('model-palette-row-deepseek/deepseek-flash').click();
-  await page.waitForFunction(() => document.querySelectorAll('[data-testid="model-palette-error-detail"]').length > 0);
-  await page.getByTestId('model-palette-unconfirmed').waitFor();
+  await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 2000 });
+  await page.getByTestId('composer-model-refresh').waitFor({ timeout: 10000 });
   ck('nonterminal ACK keeps the old footer model', (await footerModel(page)).includes('deepseek-v4-flash'));
+  await open(page);
+  await page.getByTestId('model-palette-unconfirmed').waitFor({ timeout: 5000 });
   await page.evaluate(() => {
     const n = window.__mpNodes.A;
     n.model_effective = 'deepseek/deepseek-v4-flash';
     n.last_update = { update_id: `u_${window.__mpWrites.length}`, status: 'failed', terminal: true, error: 'rolled_back' };
   });
   await page.getByTestId('model-palette-refresh').click();
-  await page.getByTestId('model-palette-unconfirmed').waitFor({ state: 'detached' });
+  await page.getByTestId('model-palette-unconfirmed').waitFor({ state: 'detached', timeout: 5000 });
 
-  // 9) Same-turn double click is single-flight.
+  // 9) Same-turn double click is single-flight AND closes immediately even under 700ms slow network.
   await page.evaluate(() => { window.__mpMode = 'applied'; window.__mpDelay = 700; });
   const before = await page.evaluate(() => window.__mpWrites.length);
   const row = page.getByTestId('model-palette-row-tianma/MiniMax-M3');
-  await Promise.all([row.click().catch(() => {}), row.click().catch(() => {})]);
+  const tSlowClick = Date.now();
+  await Promise.all([
+    row.click({ timeout: 2000 }).catch(() => {}),
+    row.click({ timeout: 150 }).catch(() => {}),
+  ]);
+  await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 2000 });
+  const slowCloseMs = Date.now() - tSlowClick;
+  ck(`slow-network (700ms) switch closes immediately without blocking (closeMs=${slowCloseMs})`, slowCloseMs < 500);
   await waitModel(page, 'MiniMax-M3');
+  await page.waitForFunction(exp => window.__mpWrites.length >= exp && !document.querySelector('[data-testid="composer-model-status"]') && !document.querySelector('[data-testid="composer-model-refresh"]'), before + 1, { timeout: 10000 });
   ck('double click produced one write', (await page.evaluate(() => window.__mpWrites.length)) === before + 1);
   await page.evaluate(() => { window.__mpDelay = 0; });
 

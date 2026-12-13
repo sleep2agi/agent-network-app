@@ -167,30 +167,42 @@ import { chatInfoCaps, chatInfoGroups, chatInfoPresentation, hasAgyLoginCapabili
 import { friendlySharedRuntimeName } from './hub-skills';
 import { activeComposerModelValue, composerModelShortLabel, composerVariantPillA11y, composerVariantPillHasChevron, composerVariantPillText, composerShowsVariantControl, reportedComposerModel, type ComposerModelSnapshot } from './composer-model-label';
 import {
+  activeAgentWriteState,
   activeScopedComposerConfig,
   activeModelWriteState,
   activeVariantWriteState,
+  AGENT_CONFIRM_POLL_DELAYS_MS,
   applyScopedConfigFailure,
   applyScopedConfigReadback,
   createScopedConfigState,
+  evaluateAgentWriteReadback,
   evaluateModelWriteReadback,
   evaluateVariantWriteReadback,
   isNodeConfigWriteBlocked,
   isUncertainNodeConfigWriteResult,
+  MODEL_CONFIRM_HOT_POLL_DELAYS_MS,
   pickAccessibleAccent,
   readScopedComposerVariant,
   resolveComposerVariantPillState,
   resolveVariantInlineNotice,
   shouldRefreshComposerConfig,
   VARIANT_CONFIRM_RETRY_DELAYS_MS,
+  type AgentWriteState,
   type ModelWriteState,
   type ScopedComposerConfigState,
   type VariantWriteState,
 } from './composer-variant-state';
-import { buildConfigPatch, variantValueError, variantWritable, type VariantChoices } from './node-variant-patch';
+import { buildConfigPatch, variantAfterModelSwitch, variantValueError, variantWritable, type VariantChoices } from './node-variant-patch';
 import { isOpenCodeV2Node, mergeReportedVariants, reportedCatalogWithVariants } from './opencode-v2-model-list';
 import { nodeProviderDaemon } from './node-provider-target';
-import { paletteVariantChoices, type PaletteCatalogSnapshot } from './composer-model-palette';
+import {
+  clearScopedCatalogCache,
+  composerModelSwitchUnsupported,
+  getScopedCatalogCache,
+  paletteVariantChoices,
+  setScopedCatalogCache,
+  type PaletteCatalogSnapshot,
+} from './composer-model-palette';
 import type { HubNode } from './api';
 import ComposerModelPalette from './ComposerModelPalette';
 import ComposerVariantPicker from './ComposerVariantPicker';
@@ -3384,6 +3396,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const [modelWriteState, setModelWriteState] = useState<ModelWriteState>({ kind: 'idle' });
   const modelWriteStateRef = useRef(modelWriteState);
   modelWriteStateRef.current = modelWriteState;
+  const [agentWriteState, setAgentWriteState] = useState<AgentWriteState>({ kind: 'idle' });
+  const agentWriteStateRef = useRef(agentWriteState);
+  agentWriteStateRef.current = agentWriteState;
   const nodeConfigWriteLockRef = useRef(false);
   const [nodeConfigWriteBusy, setNodeConfigWriteBusy] = useState(false);
   const [variantNeedsReselect, setVariantNeedsReselect] = useState<{ scope: object; model: string } | null>(null);
@@ -3425,7 +3440,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const reportedValue = activeComposerModelValue(reportedModel, composerModelScope);
   const footerModel = (effectiveValue?.model ?? reportedValue?.model ?? '').trim();
   const activeModelWrite = activeModelWriteState(modelWriteState, effectiveScope);
-  const footerDisplayModel = activeModelWrite.kind === 'pending' ? activeModelWrite.requestedModel : footerModel;
+  const footerDisplayModel = activeModelWrite.kind === 'pending'
+    ? activeModelWrite.requestedModel
+    : activeModelWrite.kind === 'unconfirmed'
+      ? (activeModelWrite.previousModel || footerModel)
+      : footerModel;
   // #573：文案分「可选择」/「由节点决定」两种；只有 Hub 明确说这次切换不支持时才算固定。
   const modelFixedByNode = switchState.kind === 'unsupported';
   const footerVariant = readScopedComposerVariant(effectiveEntry, footerModel);
@@ -3574,6 +3593,20 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     if (!variantPickerOpen || !targetNode || !footerModel) return;
     if (activeVariantChoices.kind !== 'unknown') return;
     if (!isOpenCodeV2Node(targetNode)) return;
+    const catalogScope = {
+      profileId: cfg.profileId ?? null,
+      serverUrl: cfg.serverUrl,
+      networkId: cfg.networkId ?? null,
+      nodeId: targetNode.node_id,
+    };
+    const cachedCatalog = getScopedCatalogCache(catalogScope);
+    if (cachedCatalog) {
+      const cachedChoices = paletteVariantChoices(cachedCatalog.snapshot, footerModel);
+      if (cachedChoices.kind !== 'unknown') {
+        setLazyVariantChoices({ scope: effectiveScope, model: footerModel, choices: cachedChoices });
+        return;
+      }
+    }
     const daemonNodeId = nodeProviderDaemon(targetNode);
     if (!daemonNodeId) return;
     let live = true;
@@ -3592,6 +3625,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           if (polled.status === 'ready') {
             const merged = mergeReportedVariants(polled.snapshot as unknown as PaletteCatalogSnapshot, reported);
             const snap = (merged ?? polled.snapshot) as unknown as PaletteCatalogSnapshot;
+            setScopedCatalogCache(catalogScope, snap, { note: null });
             const nextChoices = paletteVariantChoices(snap, requestModel);
             setLazyVariantChoices({ scope: requestScope, model: requestModel, choices: nextChoices });
             return;
@@ -3919,11 +3953,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     variant: footerVariant,
   });
   const activeWrite = activeVariantWriteState(variantWriteState, effectiveScope);
-  const nodeUnconfirmedLocked = activeWrite.kind === 'unconfirmed' || activeModelWrite.kind === 'unconfirmed';
+  const activeAgentWrite = activeAgentWriteState(agentWriteState, effectiveScope);
+  const nodeUnconfirmedLocked = activeWrite.kind === 'unconfirmed' || activeModelWrite.kind === 'unconfirmed' || activeAgentWrite.kind === 'unconfirmed';
   const nodeWriteBlocked = isNodeConfigWriteBlocked({
     writeBusy: nodeConfigWriteBusy,
     variantWrite: variantWriteState,
     modelWrite: modelWriteState,
+    agentWrite: agentWriteState,
     scope: effectiveScope,
   });
   const variantGate = variantWritable({
@@ -3964,8 +4000,20 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     if (activeModelWrite.kind === 'unconfirmed') {
       return { kind: 'unconfirmed' as const, text: t('chat.variantStatus.unconfirmed') };
     }
+    if (activeAgentWrite.kind === 'pending') {
+      return { kind: 'pending' as const, text: t('chat.variantStatus.waiting') };
+    }
+    if (activeAgentWrite.kind === 'unconfirmed') {
+      return { kind: 'unconfirmed' as const, text: t('chat.variantStatus.unconfirmed') };
+    }
+    if (activeAgentWrite.kind === 'rejected') {
+      return { kind: 'rejected' as const, text: t('chat.modelPicker.failed', { message: activeAgentWrite.reason }) };
+    }
+    if (activeAgentWrite.kind === 'confirmed') {
+      return { kind: 'confirmed' as const, text: t('composerAgent.applied', { value: activeAgentWrite.agent }) };
+    }
     return null;
-  }, [activeModelWrite, knownCatalogProviders]);
+  }, [activeModelWrite, activeAgentWrite, knownCatalogProviders]);
   // 模型未确认态（含 OpenCode V2 已受理未确认）优先于「上次读取」显示，确保双端均有只读刷新入口且绝不双行叠加。
   const showModelInlineNotice = !!modelInlineNotice && (
     modelInlineNotice.kind === 'unconfirmed'
@@ -4098,6 +4146,33 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         });
       }
     }
+    const aw = activeAgentWriteState(agentWriteStateRef.current, requestScope);
+    if (aw.kind === 'unconfirmed' && after) {
+      const judgedAgent = evaluateAgentWriteReadback({
+        after,
+        updateId: aw.updateId,
+        requestedAgent: aw.requestedAgent,
+        baseRevision: aw.baseRevision,
+      });
+      if (judgedAgent.kind === 'confirmed') {
+        setAgentWriteState({
+          kind: 'confirmed',
+          scope: requestScope,
+          nodeId: aw.nodeId,
+          agent: aw.requestedAgent,
+          confirmedAt: Date.now(),
+        });
+      } else if (judgedAgent.kind === 'rejected') {
+        setAgentWriteState({
+          kind: 'rejected',
+          scope: requestScope,
+          nodeId: aw.nodeId,
+          requestedAgent: aw.requestedAgent,
+          previousAgent: aw.previousAgent,
+          reason: judgedAgent.reason,
+        });
+      }
+    }
   }, [effectiveScope, loadScopedNodeConfig]);
 
   // #6159：聊天层独立档位切换与确认状态机（同交互帧乐观更新 + 立即收起，浮层卸载不打断）。
@@ -4105,11 +4180,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     const requestScope = effectiveScope;
     const entry = activeScopedComposerConfig(scopedConfigRef.current, requestScope);
     const currentConfirmed = readScopedComposerVariant(entry, footerModel);
-    // #88044：同节点模型/档位写入互斥，覆盖 pending 与 unconfirmed（未决态严禁二次写入）。
+    // #88044：同节点模型/档位/Agent 写入互斥，覆盖 pending 与 unconfirmed（未决态严禁二次写入）。
     if (isNodeConfigWriteBlocked({
       writeBusy: nodeConfigWriteLockRef.current,
       variantWrite: variantWriteStateRef.current,
       modelWrite: modelWriteStateRef.current,
+      agentWrite: agentWriteStateRef.current,
       scope: requestScope,
     })) {
       closeVariantPicker();
@@ -4283,10 +4359,19 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     })();
   }, [effectiveScope, footerModel, targetNode, resolvedRuntime, cfg, closeVariantPicker, loadScopedNodeConfig]);
 
-  // #6159 / #88022 / #88023 / #88044：AGY 模型行点选乐观立即收起（≤250ms 释放遮罩与聊天交互）+ 聊天层后台确认/失败回退/未确认互斥。
-  const handleOptimisticAgyModelSelect = useCallback((modelId: string, passedConfig: NodeConfigRead | null) => {
+  // #6159 / #6164 / #88022 / #88044：全 Runtime（AGY / OpenCode V2 / 非 AGY ACP）模型切换统一乐观秒关（≤100ms）+ 后台静默确认/冲突重载/失败回退/未确认互斥。
+  const handleOptimisticModelSelect = useCallback((input: {
+    modelId: string;
+    previousModel?: string;
+    activeConfig: NodeConfigRead | null;
+    choices?: VariantChoices;
+    currentVariant?: string | null | undefined;
+    requireEffectiveModel?: boolean;
+    hotCapable?: boolean;
+    isOpenCodeV2?: boolean;
+  }) => {
     const requestScope = effectiveScope;
-    const prevModel = footerModel;
+    const prevModel = (input.previousModel ?? footerModel ?? '').trim();
     if (!targetNode) {
       closeModelPalette();
       return;
@@ -4295,6 +4380,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       writeBusy: nodeConfigWriteLockRef.current,
       variantWrite: variantWriteStateRef.current,
       modelWrite: modelWriteStateRef.current,
+      agentWrite: agentWriteStateRef.current,
       scope: requestScope,
     })) {
       closeModelPalette();
@@ -4302,30 +4388,36 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }
     const targetNodeId = targetNode.node_id;
     const requestCfg = cfg;
-    const agyHotCapable = passedConfig?.agy_hot_model_capable === true
+    const isV2 = input.isOpenCodeV2 === true;
+    const hotCapable = input.hotCapable ?? (
+      isV2
+      || input.activeConfig?.agy_hot_model_capable === true
       || effectiveEntry?.config.agy_hot_model_capable === true
-      || targetNode.agy_hot_model_capable === true;
+      || targetNode.agy_hot_model_capable === true
+    );
+    const requireEffective = input.requireEffectiveModel ?? isV2;
 
-    // 同一交互帧：加互斥锁 + 乐观显示新模型与待确认 + 立刻关闭 Modal 底部 Sheet。
+    // 同一交互帧：加互斥锁 + 乐观显示新模型与待确认 + 立刻关闭浮层/底部 Sheet（≤100ms）。
     nodeConfigWriteLockRef.current = true;
     setNodeConfigWriteBusy(true);
+    setAgentWriteState({ kind: 'idle' });
     setModelWriteState({
       kind: 'pending',
       scope: requestScope,
       nodeId: targetNodeId,
-      requestedModel: modelId,
+      requestedModel: input.modelId,
       previousModel: prevModel,
-      applyMode: agyHotCapable ? 'hot' : 'restart',
+      applyMode: hotCapable ? 'hot' : 'restart',
     });
     closeModelPalette();
 
     void (async () => {
       let baseRevision: number | undefined;
-      let effectiveApplyMode: string = agyHotCapable ? 'hot' : 'restart';
+      let effectiveApplyMode: string = hotCapable ? 'hot' : 'restart';
       let updateId: string | undefined;
       let writeSubmitted = false;
       try {
-        let activeConfig = passedConfig ?? activeScopedComposerConfig(scopedConfigRef.current, requestScope)?.config ?? null;
+        let activeConfig = input.activeConfig ?? activeScopedComposerConfig(scopedConfigRef.current, requestScope)?.config ?? null;
         if (!activeConfig) {
           activeConfig = await fetchNodeConfig(requestCfg, targetNodeId).catch(() => null);
           if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
@@ -4342,27 +4434,31 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         const res = await updateNodeConfig(requestCfg, {
           nodeId: targetNodeId,
           baseRevision,
-          patch: buildConfigPatch({ model: modelId }),
+          patch: buildConfigPatch({ model: input.modelId }),
         });
         if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
         if (!res.ok) {
-          // #88044：传输结果未知（502/超时/断流）转入 unconfirmed，绝不宣称失败。
+          // #88044：传输结果未知（502/超时/断流）转入 unconfirmed，绝不宣称失败、绝不重发。
           if (isUncertainNodeConfigWriteResult(res)) {
             setModelWriteState({
               kind: 'unconfirmed',
               scope: requestScope,
               nodeId: targetNodeId,
-              requestedModel: modelId,
+              requestedModel: input.modelId,
               previousModel: prevModel,
               baseRevision,
               updateId: undefined,
               applyMode: effectiveApplyMode,
+              requireEffectiveModel: requireEffective,
               reason: res.error || 'transport_uncertain',
             });
             return;
           }
           if (res.conflict) {
             void loadScopedNodeConfig({ force: true, nodeIdOverride: targetNodeId });
+          }
+          if (isV2 && !res.conflict && composerModelSwitchUnsupported(res.error)) {
+            setSwitchState({ kind: 'unsupported' });
           }
           setModelWriteState({ kind: 'rejected', scope: requestScope, nodeId: targetNodeId, previousModel: prevModel, reason: res.error || 'failed' });
           return;
@@ -4372,11 +4468,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         setModelWriteState(prev => (prev.kind === 'pending' && prev.scope === requestScope
           ? { ...prev, baseRevision, updateId, applyMode: effectiveApplyMode }
           : prev));
-        const pollDelays = effectiveApplyMode === 'hot' ? [300, 600, 900, 1200] : [200];
+        const pollDelays = effectiveApplyMode === 'hot' ? MODEL_CONFIRM_HOT_POLL_DELAYS_MS : [200];
         let after: NodeConfigRead | null = null;
         let judged: ReturnType<typeof evaluateModelWriteReadback> = { kind: 'pending', reason: 'timeout' };
         for (let i = 0; i < pollDelays.length; i += 1) {
-          await new Promise(resolve => setTimeout(resolve, pollDelays[i]));
+          if (pollDelays[i] > 0) {
+            await new Promise(resolve => setTimeout(resolve, pollDelays[i]));
+          }
           if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
           if (!foregroundRef.current) break;
           after = await fetchNodeConfig(requestCfg, targetNodeId).catch(() => null);
@@ -4384,22 +4482,44 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           judged = evaluateModelWriteReadback({
             after,
             updateId,
-            requestedModel: modelId,
+            requestedModel: input.modelId,
             previousModel: prevModel,
             baseRevision,
             applyMode: effectiveApplyMode,
+            requireEffectiveModel: requireEffective,
           });
           if (judged.kind === 'confirmed' || judged.kind === 'rejected') break;
         }
-        if (after) {
-          setScopedConfigState(prev => applyScopedConfigReadback(prev, requestScope, targetNodeId, after, Date.now()));
-        }
         if (judged.kind === 'confirmed') {
+          if (after) {
+            setScopedConfigState(prev => applyScopedConfigReadback(prev, requestScope, targetNodeId, after, Date.now()));
+          }
+          if (isV2 && input.choices) {
+            const carry = variantAfterModelSwitch({
+              previousModel: prevModel || null,
+              nextModel: input.modelId,
+              currentVariant: input.currentVariant,
+              nextModelVariants: input.choices.kind === 'unknown'
+                ? undefined
+                : input.choices.kind === 'none'
+                  ? []
+                  : input.choices.options,
+            });
+            setLazyVariantChoices({ scope: requestScope, model: input.modelId, choices: input.choices });
+            setVariantNeedsReselect(carry.action === 'must-reselect' ? { scope: requestScope, model: input.modelId } : null);
+            setVariantWriteState({ kind: 'idle' });
+          }
           setModelWriteState({ kind: 'idle' });
           setModelStatusTick(n => n + 1);
           return;
         }
         if (judged.kind === 'rejected') {
+          if (after) {
+            setScopedConfigState(prev => applyScopedConfigReadback(prev, requestScope, targetNodeId, after, Date.now()));
+          }
+          if (isV2 && composerModelSwitchUnsupported(null, { updateId, last: after?.last_update })) {
+            setSwitchState({ kind: 'unsupported' });
+          }
           setModelWriteState({ kind: 'rejected', scope: requestScope, nodeId: targetNodeId, previousModel: prevModel, reason: judged.reason });
           return;
         }
@@ -4407,11 +4527,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           kind: 'unconfirmed',
           scope: requestScope,
           nodeId: targetNodeId,
-          requestedModel: modelId,
+          requestedModel: input.modelId,
           previousModel: prevModel,
           baseRevision,
           updateId,
           applyMode: effectiveApplyMode,
+          requireEffectiveModel: requireEffective,
           reason: judged.reason,
         });
       } catch (err) {
@@ -4422,11 +4543,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             kind: 'unconfirmed',
             scope: requestScope,
             nodeId: targetNodeId,
-            requestedModel: modelId,
+            requestedModel: input.modelId,
             previousModel: prevModel,
             baseRevision,
             updateId,
             applyMode: effectiveApplyMode,
+            requireEffectiveModel: requireEffective,
             reason: msg,
           });
         } else {
@@ -4440,6 +4562,180 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       }
     })();
   }, [cfg, effectiveScope, footerModel, targetNode, effectiveEntry, closeModelPalette, loadScopedNodeConfig]);
+
+  const handleOptimisticAgyModelSelect = useCallback((modelId: string, passedConfig: NodeConfigRead | null) => {
+    handleOptimisticModelSelect({
+      modelId,
+      previousModel: footerModel,
+      activeConfig: passedConfig,
+      requireEffectiveModel: false,
+      isOpenCodeV2: false,
+    });
+  }, [handleOptimisticModelSelect, footerModel]);
+
+  // #6164：OpenCode V2 切 Agent 统一乐观秒关 + 后台静默确认/失败回退/未确认互斥（消灭弹窗内 12×500ms 阻塞）。
+  const handleOptimisticAgentSelect = useCallback((agent: string, passedConfig: NodeConfigRead) => {
+    const requestScope = effectiveScope;
+    if (!targetNode) {
+      closeModelPalette();
+      return;
+    }
+    if (isNodeConfigWriteBlocked({
+      writeBusy: nodeConfigWriteLockRef.current,
+      variantWrite: variantWriteStateRef.current,
+      modelWrite: modelWriteStateRef.current,
+      agentWrite: agentWriteStateRef.current,
+      scope: requestScope,
+    })) {
+      closeModelPalette();
+      return;
+    }
+    const targetNodeId = targetNode.node_id;
+    const requestCfg = cfg;
+    const prevAgent = passedConfig.agent;
+    const baseRevision = passedConfig.config_revision;
+
+    nodeConfigWriteLockRef.current = true;
+    setNodeConfigWriteBusy(true);
+    setAgentWriteState({
+      kind: 'pending',
+      scope: requestScope,
+      nodeId: targetNodeId,
+      requestedAgent: agent,
+      previousAgent: prevAgent,
+      baseRevision,
+    });
+    closeModelPalette();
+
+    void (async () => {
+      let updateId: string | undefined;
+      let writeSubmitted = false;
+      try {
+        writeSubmitted = true;
+        const res = await updateNodeConfig(requestCfg, {
+          nodeId: targetNodeId,
+          baseRevision,
+          patch: { agent },
+        });
+        if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
+        if (!res.ok) {
+          if (isUncertainNodeConfigWriteResult(res)) {
+            setAgentWriteState({
+              kind: 'unconfirmed',
+              scope: requestScope,
+              nodeId: targetNodeId,
+              requestedAgent: agent,
+              previousAgent: prevAgent,
+              baseRevision,
+              updateId: undefined,
+              reason: res.error || 'transport_uncertain',
+            });
+            return;
+          }
+          if (res.conflict) {
+            void loadScopedNodeConfig({ force: true, nodeIdOverride: targetNodeId });
+          }
+          setAgentWriteState({
+            kind: 'rejected',
+            scope: requestScope,
+            nodeId: targetNodeId,
+            requestedAgent: agent,
+            previousAgent: prevAgent,
+            reason: res.error || 'failed',
+          });
+          return;
+        }
+        updateId = res.update_id;
+        setAgentWriteState(prev => (prev.kind === 'pending' && prev.scope === requestScope
+          ? { ...prev, updateId }
+          : prev));
+        let after: NodeConfigRead | null = null;
+        let judged: ReturnType<typeof evaluateAgentWriteReadback> = { kind: 'pending', reason: 'timeout' };
+        for (let i = 0; i < AGENT_CONFIRM_POLL_DELAYS_MS.length; i += 1) {
+          if (AGENT_CONFIRM_POLL_DELAYS_MS[i] > 0) {
+            await new Promise(resolve => setTimeout(resolve, AGENT_CONFIRM_POLL_DELAYS_MS[i]));
+          }
+          if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
+          if (!foregroundRef.current) break;
+          after = await fetchNodeConfig(requestCfg, targetNodeId).catch(() => null);
+          if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
+          judged = evaluateAgentWriteReadback({
+            after,
+            updateId,
+            requestedAgent: agent,
+            baseRevision,
+          });
+          if (judged.kind === 'confirmed' || judged.kind === 'rejected') break;
+        }
+        if (judged.kind === 'confirmed') {
+          if (after) {
+            setScopedConfigState(prev => applyScopedConfigReadback(prev, requestScope, targetNodeId, after, Date.now()));
+          }
+          setAgentWriteState({
+            kind: 'confirmed',
+            scope: requestScope,
+            nodeId: targetNodeId,
+            agent,
+            confirmedAt: Date.now(),
+          });
+          return;
+        }
+        if (judged.kind === 'rejected') {
+          if (after && after.agent !== agent) {
+            setScopedConfigState(prev => applyScopedConfigReadback(prev, requestScope, targetNodeId, after, Date.now()));
+          }
+          setAgentWriteState({
+            kind: 'rejected',
+            scope: requestScope,
+            nodeId: targetNodeId,
+            requestedAgent: agent,
+            previousAgent: prevAgent,
+            reason: judged.reason,
+          });
+          return;
+        }
+        setAgentWriteState({
+          kind: 'unconfirmed',
+          scope: requestScope,
+          nodeId: targetNodeId,
+          requestedAgent: agent,
+          previousAgent: prevAgent,
+          baseRevision,
+          updateId,
+          reason: judged.reason,
+        });
+      } catch (err) {
+        if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (writeSubmitted) {
+          setAgentWriteState({
+            kind: 'unconfirmed',
+            scope: requestScope,
+            nodeId: targetNodeId,
+            requestedAgent: agent,
+            previousAgent: prevAgent,
+            baseRevision,
+            updateId,
+            reason: msg,
+          });
+        } else {
+          setAgentWriteState({
+            kind: 'rejected',
+            scope: requestScope,
+            nodeId: targetNodeId,
+            requestedAgent: agent,
+            previousAgent: prevAgent,
+            reason: msg,
+          });
+        }
+      } finally {
+        if (effectiveScopeRef.current === requestScope) {
+          nodeConfigWriteLockRef.current = false;
+          if (mountedRef.current) setNodeConfigWriteBusy(false);
+        }
+      }
+    })();
+  }, [cfg, effectiveScope, targetNode, closeModelPalette, loadScopedNodeConfig]);
   // #5501 / #5841 —— 聊天顶栏职责摘要与「CLI 正在等选项」只读信号共用 /api/nodes；
   // 前台 15s 刷新并在回合状态变化 / 开关信息面板时重读，信号消失（null / 缺字段）立即清空旧态。
   const matchedControlNodeId = controlSession?.alias === alias ? controlSession.node_id : null;
@@ -5062,6 +5358,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         setNodeConfigWriteBusy(busy);
       }}
       onOptimisticAgyModelSelect={handleOptimisticAgyModelSelect}
+      onOptimisticModelSelect={handleOptimisticModelSelect}
+      onOptimisticAgentSelect={handleOptimisticAgentSelect}
       onModelSwitched={({ nextModel, choices, needsReselect }) => {
         setLazyVariantChoices({ scope: effectiveScope, model: nextModel, choices });
         setVariantNeedsReselect(needsReselect ? { scope: effectiveScope, model: nextModel } : null);
@@ -5076,6 +5374,14 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       }}
       onClose={() => closeModelPalette()}
       onProviderChanged={() => {
+        if (targetNode) {
+          clearScopedCatalogCache({
+            profileId: cfg.profileId ?? null,
+            serverUrl: cfg.serverUrl,
+            networkId: cfg.networkId ?? null,
+            nodeId: targetNode.node_id,
+          });
+        }
         authorizedTargetRef.current = { scope: scopeToken, node: null, status: 'idle' };
         setAuthorizedTarget({ scope: scopeToken, node: null, status: 'idle' });
         setControlAttempt(n => n + 1);
@@ -6195,7 +6501,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                       testID="composer-model-refresh"
                       onPress={() => { void handleRefreshVariantStatus(); }}
                       style={({ pressed, hovered }: any) => [styles.variantInlineStatusBtn, hovered && styles.desktopChipHover, pressed && { opacity: 0.7 }]}
-                      {...(Platform.OS === 'web' ? { 'aria-live': 'polite', 'data-model-state': modelInlineNotice.kind } as object : {})}
+                      {...(Platform.OS === 'web' ? { 'aria-live': 'polite', dataSet: { modelState: modelInlineNotice.kind } } as object : {})}
                     >
                       <Text style={styles.variantInlineStatusText} numberOfLines={1}>{modelInlineNotice.text}</Text>
                     </Pressable>
@@ -6205,7 +6511,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                       numberOfLines={1}
                       testID="composer-model-status"
                       accessibilityLiveRegion="polite"
-                      {...(Platform.OS === 'web' ? { 'aria-live': 'polite', 'data-model-state': modelInlineNotice.kind } as object : {})}
+                      {...(Platform.OS === 'web' ? { 'aria-live': 'polite', dataSet: { modelState: modelInlineNotice.kind } } as object : {})}
                     >
                       {modelInlineNotice.text}
                     </Text>
@@ -6411,7 +6717,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               testID="composer-model-refresh"
               onPress={() => { void handleRefreshVariantStatus(); }}
               style={({ pressed }) => [styles.variantInlineStatusBtn, pressed && { opacity: 0.7 }]}
-              {...(Platform.OS === 'web' ? { 'aria-live': 'polite', 'data-model-state': modelInlineNotice.kind } as object : {})}
+              {...(Platform.OS === 'web' ? { 'aria-live': 'polite', dataSet: { modelState: modelInlineNotice.kind } } as object : {})}
             >
               <Text style={styles.variantInlineStatusText} numberOfLines={1}>{modelInlineNotice.text}</Text>
             </Pressable>
@@ -6421,7 +6727,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               numberOfLines={1}
               testID="composer-model-status"
               accessibilityLiveRegion="polite"
-              {...(Platform.OS === 'web' ? { 'aria-live': 'polite', 'data-model-state': modelInlineNotice.kind } as object : {})}
+              {...(Platform.OS === 'web' ? { 'aria-live': 'polite', dataSet: { modelState: modelInlineNotice.kind } } as object : {})}
             >
               {modelInlineNotice.text}
             </Text>
