@@ -77,7 +77,13 @@ export default function NodeCodexExecutionSection({ cfg, node }: { cfg: HubConfi
     return () => { active = false; clearTimeout(timer); clearTimeout(deadlineTimer); };
   }, [requested, baseRevision, cfg, node.node_id]);
 
+  const codexHotCapable = view?.codex_hot_config_capable === true
+    || node.codex_hot_config_capable === true
+    || (node.config_snapshot as Record<string, unknown> | null | undefined)?.codex_hot_config_capable === true;
   const availability = modelControlAvailability(view === undefined ? null : view);
+  const disabledHint = !availability.enabled && codexHotCapable && view && !view.config_update_capable
+    ? '此节点未由 anet 启动器托管，仅支持模型与思考档位热切换；执行权限需在节点所在机器配置。'
+    : availability.hint;
   const busy = phaseIsBusy(phase);
   const active = view === undefined ? CODEX_AUTO_EXECUTE_DEFAULT : currentCodexAutoExecute(view);
 
@@ -109,7 +115,7 @@ export default function NodeCodexExecutionSection({ cfg, node }: { cfg: HubConfi
           </Text>
         ) : null}
         {!availability.enabled ? (
-          <Text style={{ color: colors.textMuted, fontSize: typeScale.small, lineHeight: 18 }}>{availability.hint}</Text>
+          <Text style={{ color: colors.textMuted, fontSize: typeScale.small, lineHeight: 18 }}>{disabledHint}</Text>
         ) : (
           <Pressable
             testID="node-codex-auto-execute-toggle"

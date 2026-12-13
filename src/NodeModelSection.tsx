@@ -56,6 +56,8 @@ import { opencodeFlagsOf,
 } from './node-info';
 import { nodeProviderDaemon } from './node-provider-target';
 import NodeRuntimeSwitchCard from './NodeRuntimeSwitchCard';
+import { formatHotEffortLabel, resolveNodeHotConfig } from './node-hot-config';
+import { pickAccessibleColor } from './codex-quota-model';
 import { colors, spacing, radius } from './theme';
 
 /**
@@ -114,6 +116,9 @@ export default function NodeModelSection({ cfg, node, runtimeVersion, onEffectiv
   const [variantPhase, setVariantPhase] = useState<VariantChangePhase>({ kind: 'idle' });
   // 观测窗口的「一次提交」凭据（scope 用对象身份，切节点即失效）。
   const [variantWatch, setVariantWatch] = useState<{ scope: object; target: string | null; effectiveModel: string; updateId?: string } | null>(null);
+  // #6183 — Codex / Grok 思考档位热切（flags.modelReasoningEffort，与聊天底栏同路径）
+  const [effortBusy, setEffortBusy] = useState(false);
+  const [effortNotice, setEffortNotice] = useState<{ tone: 'success' | 'error' | 'neutral'; text: string } | null>(null);
   const v2 = isOpenCodeV2Node(node);
   // #4976 —— 服务端四态。unsupported_runtime 直接走终态，不发起目录读取（重试也不会好）。
   const catalogState = catalogStateOf(node);
@@ -159,6 +164,7 @@ export default function NodeModelSection({ cfg, node, runtimeVersion, onEffectiv
     setPhase({ kind: 'idle' }); setV2Models(null); setV2VariantMap(null); setReadFailed(false);
     setPicked(''); setCustom(''); setFilter('');
     setVariantPhase({ kind: 'idle' }); setVariantWatch(null);
+    setEffortBusy(false); setEffortNotice(null);
   }, [scope]);
 
   useEffect(() => {
@@ -237,6 +243,7 @@ export default function NodeModelSection({ cfg, node, runtimeVersion, onEffectiv
 
   const requested = phase.kind === 'restarting' ? phase.requested : null;
   const baseRevision = phase.kind === 'restarting' ? phase.baseRevision : null;
+  const hotPhase = phase.kind === 'restarting' ? phase.hot === true : false;
   // One observation window per accepted change, independent of read latency.
   // Expiry/cleanup invalidates in-flight reads; it never cancels or resubmits
   // the server-side change. Poll counts must not reset the deadline.
@@ -244,14 +251,14 @@ export default function NodeModelSection({ cfg, node, runtimeVersion, onEffectiv
     if (requested === null || baseRevision === null) return;
     const token = scope;
     let active = true;
-    let current: Extract<ModelChangePhase, { kind: 'restarting' }> = { kind: 'restarting', requested, baseRevision, polls: 0 };
+    let current: Extract<ModelChangePhase, { kind: 'restarting' }> = { kind: 'restarting', requested, baseRevision, polls: 0, hot: hotPhase };
     let timer: ReturnType<typeof setTimeout>;
     const deadline = Date.now() + RESTART_TIMEOUT_MS;
     const expire = () => {
       if (!active || currentScope.current !== token) return;
       active = false;
       clearTimeout(timer);
-      setPhase({ kind: 'timeout', requested });
+      setPhase({ kind: 'timeout', requested, hot: hotPhase });
     };
     const deadlineTimer = setTimeout(expire, RESTART_TIMEOUT_MS);
     const tick = async () => {
@@ -264,7 +271,7 @@ export default function NodeModelSection({ cfg, node, runtimeVersion, onEffectiv
       if (Date.now() >= deadline) { expire(); return; }
       if (!failed) setView(v);
       setReadFailed(failed);
-      const next = afterPoll(current, v, undefined, { hot: v2 });
+      const next = afterPoll(current, v, undefined, { hot: hotPhase });
       setPhase(next);
       if (next.kind === 'restarting') {
         current = next;
@@ -276,7 +283,7 @@ export default function NodeModelSection({ cfg, node, runtimeVersion, onEffectiv
     };
     timer = setTimeout(tick, RESTART_POLL_MS);
     return () => { active = false; clearTimeout(timer); clearTimeout(deadlineTimer); };
-  }, [requested, baseRevision, cfg, node.node_id, scope]);
+  }, [requested, baseRevision, hotPhase, cfg, node.node_id, scope]);
 
   // ── #4099 档位写入的观测窗口 ───────────────────────────────────────────────
   // 2026-11-10 真节点实测：写档位 Hub 很快回 applied、会话 ~20s 内翻转，但 Hub 快照的
@@ -321,10 +328,12 @@ export default function NodeModelSection({ cfg, node, runtimeVersion, onEffectiv
     return () => { active = false; if (timer) clearTimeout(timer); };
   }, [activeVariantWatch, cfg, node.node_id, scope]);
 
-  // V2 共存节点上纯 model 是 hot 变更:不受 config_update_capable 限制(它只挡重启级).
-  const availability = modelControlAvailability(view === undefined ? null : view, { hotModel: v2 });
-  const busy = phaseIsBusy(phase) || variantPhaseBusy(variantPhase);
-  // 机器上报了 V2 目录就用它;没上报(常见:刚接入/还没轮询到)就退回内置候选,
+  const currentModel = view?.model_effective ?? view?.model ?? node.model ?? node.config_snapshot?.model ?? null;
+  // #6183 — 与聊天底栏同口径：OpenCode V2 / Codex (codex_hot_config_capable) / Grok (grok_hot_config_capable) 均支持热切（不重启）。
+  const hotCfg = resolveNodeHotConfig({ node, view: view ?? null, v2, currentModel });
+  const availability = modelControlAvailability(view === undefined ? null : view, { hotModel: hotCfg.hotModel });
+  const busy = phaseIsBusy(phase) || variantPhaseBusy(variantPhase) || effortBusy;
+  // 机器上报了 V2 目录或 Codex/Grok 实时目录就用它;没上报(常见:刚接入/还没轮询到)就退回内置候选,
   // 否则「建议」里只剩「当前」那一个 chip,用户会以为没法切换(admin 2026-11-01 截图)。
   const v2Catalog = v2Models ?? [];
   const agyReported = isAgyRuntime(node.runtime) && Array.isArray(node.agy_models)
@@ -334,12 +343,13 @@ export default function NodeModelSection({ cfg, node, runtimeVersion, onEffectiv
     ? v2Catalog
     : (v2 && peerModels.length > 0
       ? peerModels
-      : (agyReported.length > 0 ? agyReported : suggestedModels(node.runtime)));
+      : (hotCfg.reportedModels.length > 0
+        ? hotCfg.reportedModels
+        : (agyReported.length > 0 ? agyReported : suggestedModels(node.runtime))));
   const usingBuiltinFallback = v2 && v2Catalog.length === 0 && peerModels.length === 0;
   const usingPeerFallback = v2 && v2Catalog.length === 0 && peerModels.length > 0;
   // #4976 review：按钮与状态行提示共用同一判据；unsupported_runtime / 非 v2 都不给重试。
   const retryAllowed = canRetryCatalog({ v2, state: catalogState, fallback: usingBuiltinFallback || usingPeerFallback });
-  const currentModel = view?.model_effective ?? view?.model ?? node.model ?? node.config_snapshot?.model ?? null;
   const candidate = custom.trim() ? custom : picked;
   // 只在「opencode 系 runtime 却没写代际」时提示;写了 v1/v2 或不是 opencode 都不打扰。
   const isOpenCodeRuntime = /opencode/i.test(node.runtime ?? '');
@@ -382,16 +392,32 @@ export default function NodeModelSection({ cfg, node, runtimeVersion, onEffectiv
     try {
       const res = await updateNodeConfig(cfg, { nodeId: node.node_id, baseRevision: view.config_revision, patch: { model } });
       if (currentScope.current !== token) return;
-      if (v2 && res.ok) {
-        // 改模型在 V2 共存节点上要么热切、要么以新模型重启;两种都不是「立刻」能读到的。
-        // 以前这里只 reload 一次就判失败,于是必然报“已接受,但生效模型未确认” ——
-        // 明明已下发、节点还在重启。交给下面那条统一的 90s 观测窗口去确认,
-        // 只有真的读到 model_effective === 目标才算成功(读不回就不冒充成功)。
+      const expectHot = res.ok && (hotCfg.hotModel || res.apply_mode === 'hot');
+      if (expectHot) {
+        if (hotCfg.hotApplyKind === 'codex' || hotCfg.hotApplyKind === 'grok') {
+          // Codex / Grok 热切模型通常 200-900ms 生效：先短轮询读回，确认后直接 applied，否则交由统一观测窗口继续轮询。
+          for (const delay of [300, 600, 900]) {
+            await new Promise(resolve => setTimeout(resolve, delay));
+            if (currentScope.current !== token) return;
+            const after = await fetchNodeConfig(cfg, node.node_id).catch(() => null);
+            if (currentScope.current !== token) return;
+            if (after) {
+              setView(after);
+              const eff = after.model_effective ?? after.model;
+              if (eff === model && (after.config_revision > view.config_revision || after.model_effective === model)) {
+                callback.current?.(after);
+                setFilter('');
+                setPhase({ kind: 'applied', model, previous: currentModel });
+                return;
+              }
+            }
+          }
+        }
         setPhase(afterSubmit(model, view.config_revision, res, currentModel, { hot: true }));
         return;
       }
       // Legacy restart controls keep their existing revision observation path.
-      const next = afterSubmit(model, view.config_revision, res, currentModel, { hot: v2 });
+      const next = afterSubmit(model, view.config_revision, res, currentModel, { hot: hotCfg.hotModel });
       if (next.kind === 'conflict') void reload();
       if (next.kind === 'applied') setFilter('');
       setPhase(next);
@@ -465,6 +491,61 @@ export default function NodeModelSection({ cfg, node, runtimeVersion, onEffectiv
     } finally { if (writeLock.current === token) writeLock.current = null; }
   };
 
+  // #6183 — Codex / Grok 思考档位热切（与聊天底栏 ComposerModelPalette 相同 patch: { flags: { modelReasoningEffort } }）
+  const applyHotEffort = async (nextEffort: string) => {
+    if (!view || busy || writeLock.current === scope || nextEffort === hotCfg.currentEffort) return;
+    const token = scope;
+    writeLock.current = token;
+    ++readGeneration.current;
+    setEffortBusy(true);
+    setEffortNotice({ tone: 'neutral', text: `正在切换思考档位至 ${formatHotEffortLabel(nextEffort)}…` });
+    try {
+      const res = await updateNodeConfig(cfg, {
+        nodeId: node.node_id,
+        baseRevision: view.config_revision,
+        patch: { flags: { modelReasoningEffort: nextEffort } },
+      });
+      if (currentScope.current !== token) return;
+      if (!res.ok) {
+        if (res.conflict) {
+          void reload();
+          setEffortNotice({ tone: 'error', text: '配置在别处被改过了，已重新加载，请再点一次。' });
+          return;
+        }
+        setEffortNotice({ tone: 'error', text: `失败：${res.error}` });
+        return;
+      }
+      let confirmed = false;
+      for (const delay of [300, 600, 900]) {
+        await new Promise(resolve => setTimeout(resolve, delay));
+        if (currentScope.current !== token) return;
+        const after = await fetchNodeConfig(cfg, node.node_id).catch(() => null);
+        if (currentScope.current !== token) return;
+        if (after) {
+          setView(after);
+          const readbackEffort = String((after.flags as Record<string, unknown> | null | undefined)?.modelReasoningEffort ?? '').trim().toLowerCase();
+          if (readbackEffort === nextEffort.toLowerCase() || after.config_revision > view.config_revision) {
+            confirmed = true;
+            callback.current?.(after);
+            break;
+          }
+        }
+      }
+      const isHot = res.apply_mode === 'hot' || hotCfg.effortHotCapable;
+      setEffortNotice({
+        tone: confirmed ? 'success' : 'neutral',
+        text: confirmed
+          ? (isHot
+            ? `已热切换思考档位为 ${formatHotEffortLabel(nextEffort)}（不重启）`
+            : `已更新思考档位为 ${formatHotEffortLabel(nextEffort)}`)
+          : `已下发思考档位 ${formatHotEffortLabel(nextEffort)}，节点将在下一次心跳或回合确认生效。`,
+      });
+    } finally {
+      if (writeLock.current === token) writeLock.current = null;
+      if (currentScope.current === token) setEffortBusy(false);
+    }
+  };
+
   const submit = async () => {
     if (!view || busy) return;
     const v = validateModelId(candidate);
@@ -494,7 +575,73 @@ export default function NodeModelSection({ cfg, node, runtimeVersion, onEffectiv
         ) : null}
         <View testID="node-variant-row" style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
           <Text style={{ color: colors.textMuted, width: 96, fontSize: 13 }}>思考档位</Text>
-          {!variantGate.ok ? (
+          {hotCfg.effortChannel === 'codex' || hotCfg.effortChannel === 'grok' ? (
+            hotCfg.effortOptions.length === 0 ? (
+              <Text testID="node-effort-empty" style={{ color: colors.textMuted, fontSize: 12, flex: 1 }}>
+                当前模型没有可选思考档位
+              </Text>
+            ) : (
+              <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                {hotCfg.effortOptions.map(effort => {
+                  const active = effort === hotCfg.currentEffort;
+                  const label = formatHotEffortLabel(effort);
+                  return (
+                    <Pressable
+                      key={effort}
+                      testID={`node-effort-chip-${effort}`}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active, disabled: busy }}
+                      disabled={busy}
+                      onPress={() => void applyHotEffort(effort)}
+                      style={({ pressed, hovered }: any) => {
+                        const bg = pressed
+                          ? colors.groupedRowPressed
+                          : active
+                            ? colors.tonalBg
+                            : hovered
+                              ? colors.rowHover
+                              : colors.card;
+                        return {
+                          minHeight: 44,
+                          minWidth: 44,
+                          paddingHorizontal: 12,
+                          borderRadius: radius.pill,
+                          borderWidth: 1,
+                          borderColor: active ? colors.accent : colors.border,
+                          backgroundColor: bg,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        };
+                      }}
+                    >
+                      {({ pressed, hovered }: any) => {
+                        const bg = pressed
+                          ? colors.groupedRowPressed
+                          : active
+                            ? colors.tonalBg
+                            : hovered
+                              ? colors.rowHover
+                              : colors.card;
+                        const fg = active
+                          ? pickAccessibleColor(colors.accent, bg, 4.5, colors.text)
+                          : pickAccessibleColor(colors.text, bg, 4.5, colors.text);
+                        return (
+                          <Text style={{ fontSize: 12, color: fg, fontWeight: active ? '600' : '400' }}>
+                            {label}{active ? '（当前）' : ''}
+                          </Text>
+                        );
+                      }}
+                    </Pressable>
+                  );
+                })}
+                {hotCfg.effortHotCapable ? (
+                  <Text testID="node-effort-hot-badge" style={{ color: colors.textMuted, fontSize: 11 }}>
+                    支持热切换（不重启）
+                  </Text>
+                ) : null}
+              </View>
+            )
+          ) : !variantGate.ok ? (
             <Text testID="node-variant-disabled" style={{ color: colors.textMuted, fontSize: 12, flex: 1 }}>
               {variantGate.reason}
             </Text>
@@ -529,6 +676,18 @@ export default function NodeModelSection({ cfg, node, runtimeVersion, onEffectiv
             </>
           )}
         </View>
+        {effortNotice ? (
+          <Text
+            testID="node-effort-status"
+            style={{
+              color: effortNotice.tone === 'success' ? colors.running : effortNotice.tone === 'error' ? colors.failed : colors.textMuted,
+              fontSize: 12,
+              lineHeight: 18,
+            }}
+          >
+            {effortNotice.text}
+          </Text>
+        ) : null}
         {/* 代际没声明(opencode 系 runtime 但 flags 里没有 opencodeGeneration)时,
             模型清单很可能是读不到的——这是排查里最常见的一步,提前说一句。 */}
         {isOpenCodeRuntime && generationUnset ? (
@@ -549,8 +708,8 @@ export default function NodeModelSection({ cfg, node, runtimeVersion, onEffectiv
         ) : null}
         {availability.enabled ? (
           <>
-            <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
-              改模型不经过任何大模型:Hub 下发后节点自己写配置并重启一次(约 5–45 秒),期间它不接任务。
+            <Text testID="node-model-apply-hint" style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
+              {hotCfg.modelActionHint}
             </Text>
             {/* 点一下整行复制:把这句原样发给后端/别人,对方不用再问「哪个节点、什么版本」。 */}
             {/* 内置候选是 OpenCode Zen 的两个免费模型;而这类节点常常跑别的 Provider,
@@ -560,7 +719,11 @@ export default function NodeModelSection({ cfg, node, runtimeVersion, onEffectiv
                 {`这台机器当前用的是 ${currentModel.slice(0, currentModel.indexOf('/'))}，可在下面手输 ${currentModel.slice(0, currentModel.indexOf('/'))}/<模型名>。`}
               </Text>
             ) : null}
-            {!v2 ? (
+            {!v2 && hotCfg.catalogNote ? (
+              <Text testID="node-model-reported-catalog-note" style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
+                {hotCfg.catalogNote}
+              </Text>
+            ) : !v2 ? (
               <Text testID="node-model-catalog-na" style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
                 {catalogNotice.text || '这个 runtime 不上报模型清单，模型由节点自己的配置决定（下面的候选是内置建议）。'}
               </Text>

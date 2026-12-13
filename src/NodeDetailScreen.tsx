@@ -95,6 +95,7 @@ import { nodeIdentityNotice, taskSectionTitle } from './node-identity';
 import NodeRulesSection from './NodeRulesSection';
 import { rulesFileTarget } from './node-rules';
 import NodeModelSection from './NodeModelSection';
+import { resolveNodeHotConfig } from './node-hot-config';
 import AgyLoginCard from './AgyLoginCard';
 import AgyQuotaCard, { AgyQuotaSummaryPill } from './AgyQuotaCard';
 import CodexLoginCard, { CodexLoginModal } from './CodexLoginCard';
@@ -1594,7 +1595,10 @@ export default function NodeDetailScreen({
     );
     if (section === 'model') return (
       <View>
-        <SectionTitle title="模型与运行时" hint={readOnly ? '可改模型与 Codex 思考程度,会经 Hub 下发到节点。' : '改模型会让节点重启一次;思考程度热更新,不经过大模型。'} />
+        <SectionTitle
+          title="模型与运行时"
+          hint={resolveNodeHotConfig({ node, session: s, v2: node ? isOpenCodeV2Node(node) : false }).sectionHint(readOnly)}
+        />
         <View style={[card, { flexDirection: 'row', flexWrap: 'wrap' }]}>
           {runtimeFacts.map(fact => <FactCell key={fact.label} fact={fact} columns={factColumns} />)}
         </View>
@@ -1680,7 +1684,7 @@ export default function NodeDetailScreen({
             />
           </View>
         ) : null}
-        {node && (node.runtime === 'codex-app-server' || node.runtime === 'codex-sdk') ? (
+        {node && (node.runtime === 'codex-app-server' || node.runtime === 'codex-app-server-sdk' || node.runtime === 'codex-sdk') ? (
           <>
             <NodeCodexExecutionSection cfg={cfg} node={node} />
             <NodeCodexReasoningSection cfg={cfg} node={node} />

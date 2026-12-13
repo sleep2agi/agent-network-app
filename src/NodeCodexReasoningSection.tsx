@@ -21,6 +21,7 @@ import {
   type ModelChangePhase,
 } from './node-codex-reasoning';
 import { modelControlAvailability } from './node-model-change';
+import { pickAccessibleColor } from './codex-quota-model';
 import { colors, spacing, radius, type as typeScale, weight } from './theme';
 
 export default function NodeCodexReasoningSection({ cfg, node }: { cfg: HubConfig; node: HubNode }) {
@@ -44,11 +45,12 @@ export default function NodeCodexReasoningSection({ cfg, node }: { cfg: HubConfi
 
   const requested = phase.kind === 'restarting' ? phase.requested : null;
   const baseRevision = phase.kind === 'restarting' ? phase.baseRevision : null;
+  const phaseHot = phase.kind === 'restarting' ? phase.hot : undefined;
 
   useEffect(() => {
     if (requested === null || baseRevision === null) return;
     let active = true;
-    let current: Extract<ModelChangePhase, { kind: 'restarting' }> = { kind: 'restarting', requested, baseRevision, polls: 0 };
+    let current: Extract<ModelChangePhase, { kind: 'restarting' }> = { kind: 'restarting', requested, baseRevision, polls: 0, hot: phaseHot };
     let timer: ReturnType<typeof setTimeout>;
     const deadline = Date.now() + RESTART_TIMEOUT_MS;
     const expire = () => {
@@ -79,9 +81,11 @@ export default function NodeCodexReasoningSection({ cfg, node }: { cfg: HubConfi
     };
     timer = setTimeout(tick, RESTART_POLL_MS);
     return () => { active = false; clearTimeout(timer); clearTimeout(deadlineTimer); };
-  }, [requested, baseRevision, cfg, node.node_id]);
+  }, [requested, baseRevision, phaseHot, cfg, node.node_id]);
 
-  const codexHotCapable = view?.codex_hot_config_capable === true || node.codex_hot_config_capable === true;
+  const codexHotCapable = view?.codex_hot_config_capable === true
+    || node.codex_hot_config_capable === true
+    || (node.config_snapshot as Record<string, unknown> | null | undefined)?.codex_hot_config_capable === true;
   const availability = modelControlAvailability(view === undefined ? null : view, { hotModel: codexHotCapable });
   const busy = phaseIsBusy(phase);
   const current = currentReasoningEffort(view === undefined ? null : view);
@@ -100,7 +104,7 @@ export default function NodeCodexReasoningSection({ cfg, node }: { cfg: HubConfi
       baseRevision: view.config_revision,
       patch: { flags: { modelReasoningEffort: effort } },
     });
-    const next = afterSubmit(effort, view.config_revision, res);
+    const next = afterSubmit(effort, view.config_revision, res, current, { hot: codexHotCapable });
     if (next.kind === 'conflict') void reload();
     setPhase(next);
   };
@@ -110,7 +114,9 @@ export default function NodeCodexReasoningSection({ cfg, node }: { cfg: HubConfi
       <Text style={{ color: colors.textMuted, fontSize: typeScale.small, marginBottom: spacing.sm }}>思考程度</Text>
       <View style={{ backgroundColor: colors.card, borderRadius: radius.surface, padding: spacing.lg, gap: spacing.md }}>
         <Text style={{ color: colors.textMuted, fontSize: typeScale.small, lineHeight: 18 }}>
-          作用于 Codex 节点（含 TUI 共存）的下一次回合；不经过大模型,由 Hub 下发到节点配置。
+          {codexHotCapable
+            ? '支持热切换（不重启），作用于 Codex 节点（含 TUI 共存）的下一次回合；不经过大模型，由 Hub 下发到节点配置。'
+            : '作用于 Codex 节点（含 TUI 共存）的下一次回合；不经过大模型,由 Hub 下发到节点配置。'}
         </Text>
         {readFailed && view === undefined ? (
           <Text style={{ color: colors.failed, fontSize: typeScale.small }}>
@@ -134,7 +140,9 @@ export default function NodeCodexReasoningSection({ cfg, node }: { cfg: HubConfi
                       borderWidth: 1,
                       borderRadius: radius.control,
                       paddingHorizontal: spacing.md,
-                      height: 34,
+                      minHeight: 44,
+                      minWidth: 44,
+                      alignItems: 'center',
                       justifyContent: 'center',
                       borderColor: active ? colors.accent : colors.border,
                       backgroundColor: active ? colors.tonalBg : colors.card,
@@ -143,7 +151,13 @@ export default function NodeCodexReasoningSection({ cfg, node }: { cfg: HubConfi
                     busy && { opacity: 0.5 },
                   ]}
                 >
-                  <Text style={{ color: active ? colors.accent : colors.text, fontSize: typeScale.small, fontWeight: active ? weight.strong : '400' }}>
+                  <Text style={{
+                    color: active
+                      ? pickAccessibleColor(colors.accent, colors.tonalBg, 4.5, colors.text)
+                      : pickAccessibleColor(colors.text, colors.card, 4.5, colors.text),
+                    fontSize: typeScale.small,
+                    fontWeight: active ? weight.strong : '400',
+                  }}>
                     {CODEX_REASONING_EFFORT_LABELS[effort]}{active ? '（当前）' : ''}
                   </Text>
                 </Pressable>
