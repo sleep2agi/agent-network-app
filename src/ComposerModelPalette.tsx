@@ -37,6 +37,14 @@ import {
   isAgyRuntime,
   normalizeAcpModelId,
 } from './acp-model-edit';
+import {
+  CODEX_REASONING_EFFORT_LABELS,
+  codexEffortsForModel,
+  codexModelChoices,
+  isCodexModelPaletteRuntime,
+  normalizeCodexReasoningEffort,
+  type CodexReasoningEffort,
+} from './codex-reasoning-effort';
 import { nodeProviderDaemon } from './node-provider-target';
 import { modelControlAvailability } from './node-model-change';
 import { buildConfigPatch, variantAfterModelSwitch, type VariantChoices } from './node-variant-patch';
@@ -515,7 +523,8 @@ export default function ComposerModelPalette({
   // 2026-11-21：ACP runtime（grok/agy）没有目录，但**可以在 App 里设模型**（输入 + 写节点配置），
   // 所以不能按「非 V2」锁成只读卡 —— 那是 admin 截图里「选不了模型」的直接原因。
   const acpRuntime = !!node && isAcpModelRuntime(node.runtime);
-  const knownNonV2 = !!node && !acpRuntime && (generation === 'v1' || (!!node.runtime && !v2));
+  const codexRuntime = !!node && isCodexModelPaletteRuntime(node.runtime);
+  const knownNonV2 = !!node && !codexRuntime && !acpRuntime && (generation === 'v1' || (!!node.runtime && !v2));
   const availability = modelControlAvailability(config ?? null, { hotModel: v2 });
   const agentConfig = agentConfigScope === scope ? config : null;
   // admin 2026-11-11（手机截图）：compaction / title / summary 是 OpenCode 内部用的 agent，
@@ -1266,6 +1275,191 @@ export default function ComposerModelPalette({
         ) : null}
         {acpNotice ? <Text style={styles.notice} testID="model-palette-acp-notice">{acpNotice}</Text> : null}
       </PaletteSurface>
+    );
+  }
+
+  if (codexRuntime) {
+    const codexHotCapable = config?.codex_hot_config_capable === true || node.codex_hot_config_capable === true;
+    const codexAvailability = modelControlAvailability(config ?? null, { hotModel: codexHotCapable });
+    const configuredModel = (config?.model ?? '').trim();
+    const activeCodexModel = (configuredModel || currentModel || '').trim();
+    const activeCodexEffort = normalizeCodexReasoningEffort(config?.flags?.modelReasoningEffort);
+    const reportedModels = config?.codex_models ?? node.codex_models;
+    const reportedEfforts = config?.codex_model_efforts ?? node.codex_model_efforts;
+    const allModels = codexModelChoices(reportedModels, activeCodexModel);
+    const q = query.trim().toLowerCase();
+    const filteredModels = q ? allModels.filter(m => m.toLowerCase().includes(q)) : allModels;
+    const effortChoices = codexEffortsForModel(activeCodexModel, reportedEfforts, activeCodexEffort);
+
+    const saveCodexPatch = async (
+      patch: { model?: string; flags?: { modelReasoningEffort: CodexReasoningEffort } },
+      label: string,
+    ) => {
+      if (!node || acpSaving) return;
+      setAcpSaving(true);
+      setAcpError(null);
+      setAcpNotice(null);
+      try {
+        let activeConfig = config ?? null;
+        if (!activeConfig) {
+          activeConfig = await fetchNodeConfig(cfgRef.current, node.node_id).catch(() => null);
+          if (activeConfig) { setConfig(activeConfig); readbackRef.current(activeConfig); }
+        }
+        if (!activeConfig) {
+          setAcpError(t('chat.modelPicker.noConfig'));
+          return;
+        }
+        const res = await updateNodeConfig(cfgRef.current, {
+          nodeId: node.node_id,
+          baseRevision: activeConfig.config_revision,
+          patch,
+        });
+        if (!res.ok) {
+          if (res.conflict) {
+            await reloadConfig();
+            setAcpError(t('chat.modelPicker.conflict'));
+            return;
+          }
+          setAcpError(t('chat.modelPicker.failed', { message: res.error }));
+          return;
+        }
+        const effectiveApplyMode = res.apply_mode ?? (codexHotCapable ? 'hot' : 'restart');
+        const expectHot = effectiveApplyMode === 'hot';
+        const pollDelays = expectHot ? [300, 600, 900] : [200];
+        let after: NodeConfigRead | null = null;
+        for (let i = 0; i < pollDelays.length; i += 1) {
+          await new Promise(resolve => setTimeout(resolve, pollDelays[i]));
+          after = await fetchNodeConfig(cfgRef.current, node.node_id).catch(() => null);
+          if (after && after.config_revision > activeConfig.config_revision) break;
+        }
+        if (after) {
+          setConfig(after);
+          readbackRef.current(after);
+        }
+        setAcpDraft('');
+        setAcpNotice(expectHot
+          ? t('chat.modelPicker.codexHotApplied', { value: label })
+          : t('chat.modelPicker.codexRestartApplied', { value: label }));
+      } catch (e: unknown) {
+        setAcpError(t('chat.modelPicker.failed', { message: e instanceof Error ? e.message : String(e) }));
+      } finally {
+        setAcpSaving(false);
+      }
+    };
+
+    return (
+      <View style={styles.card} testID="composer-model-sheet">
+        <View style={styles.searchBar} testID="model-palette-codex">
+          <Ionicons name="search-outline" size={16} color={colors.textMuted} />
+          <TextInput
+            testID="model-palette-codex-search"
+            value={query}
+            onChangeText={setQuery}
+            placeholder={t('chat.modelPicker.codexSearch')}
+            placeholderTextColor={colors.textMuted}
+            autoCapitalize="none"
+            autoCorrect={false}
+            style={styles.searchInput}
+          />
+          <Pressable
+            testID="model-palette-close"
+            accessibilityRole="button"
+            accessibilityLabel={t('chat.modelPicker.close')}
+            hitSlop={8}
+            onPress={() => closeRef.current()}
+            style={{ marginLeft: 4, padding: 2 }}
+          >
+            <Ionicons name="close" size={18} color={colors.textMuted} />
+          </Pressable>
+        </View>
+
+        {acpSaving ? (
+          <View style={styles.statusRow} testID="model-palette-busy">
+            <ActivityIndicator size="small" color={colors.accent} />
+            <Text style={styles.statusText}>{t('chat.modelPicker.switching')}</Text>
+          </View>
+        ) : null}
+
+        <ScrollView
+          style={{ maxHeight: Math.min(listMax, 220) }}
+          keyboardShouldPersistTaps="handled"
+          nestedScrollEnabled
+          showsVerticalScrollIndicator
+          testID="model-palette-codex-list"
+        >
+          {filteredModels.length === 0 ? (
+            <Text style={styles.source} testID="model-palette-codex-empty">
+              {allModels.length === 0 ? t('chat.modelPicker.codexEmptyCatalog') : t('chat.modelPicker.codexNoMatch')}
+            </Text>
+          ) : filteredModels.map(id => {
+            const active = id === activeCodexModel;
+            return (
+              <Pressable
+                key={id}
+                testID={`model-palette-codex-model-${id}`}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active, disabled: acpSaving || !codexAvailability.enabled }}
+                disabled={acpSaving || !codexAvailability.enabled}
+                onPress={() => { if (!active) void saveCodexPatch({ model: id }, id); }}
+                style={({ pressed }) => [
+                  styles.row,
+                  active && styles.rowCurrent,
+                  pressed && { opacity: 0.7 },
+                ]}
+              >
+                <Text style={styles.rowLabel} numberOfLines={1}>{id}</Text>
+                {active ? <Ionicons name="checkmark" size={18} color={colors.accent} testID={`model-palette-check-${id}`} /> : null}
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+
+        <View style={{ paddingHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: spacing.xs, gap: spacing.xs }} testID="model-palette-codex-effort">
+          <Text style={[styles.source, { paddingHorizontal: 0, paddingVertical: 0 }]}>
+            {t('chat.modelPicker.codexEffortTitle', { value: CODEX_REASONING_EFFORT_LABELS[activeCodexEffort] })}
+          </Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
+            {effortChoices.map(effort => {
+              const active = effort === activeCodexEffort;
+              return (
+                <Pressable
+                  key={effort}
+                  testID={`model-palette-codex-effort-${effort}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active, disabled: acpSaving || !codexAvailability.enabled }}
+                  disabled={acpSaving || !codexAvailability.enabled}
+                  onPress={() => {
+                    if (!active) {
+                      void saveCodexPatch(
+                        { flags: { modelReasoningEffort: effort } },
+                        t('chat.modelPicker.codexEffortLabel', { value: CODEX_REASONING_EFFORT_LABELS[effort] }),
+                      );
+                    }
+                  }}
+                  style={[styles.acpChip, active && { borderColor: colors.accent, backgroundColor: colors.tonalBg }]}
+                >
+                  <Text style={[styles.acpChipText, active && { color: colors.accent }]}>
+                    {CODEX_REASONING_EFFORT_LABELS[effort]}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        <Text style={styles.source} testID="model-palette-source">
+          {`${reportedModels?.length ? t('chat.modelPicker.codexSourceReported', { count: reportedModels.length }) : t('chat.modelPicker.codexSourceWaiting')} · ${codexHotCapable ? t('chat.modelPicker.codexModeHot') : t('chat.modelPicker.codexModeRestart')}`}
+        </Text>
+        {!codexAvailability.enabled ? (
+          <Text style={styles.source} testID="model-palette-codex-unavailable">{codexAvailability.hint}</Text>
+        ) : null}
+        {acpError ? (
+          <View style={styles.errorBox} testID="model-palette-acp-error">
+            <Text style={styles.errorText}>{acpError}</Text>
+          </View>
+        ) : null}
+        {acpNotice ? <Text style={styles.notice} testID="model-palette-acp-notice">{acpNotice}</Text> : null}
+      </View>
     );
   }
 

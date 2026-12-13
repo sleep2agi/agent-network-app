@@ -6,8 +6,8 @@ import { Text } from './ui-text';
 import { fetchNodeConfig, updateNodeConfig, type HubConfig, type HubNode, type NodeConfigRead } from './api';
 import { styles } from './app-styles';
 import {
-  CODEX_REASONING_EFFORTS,
   CODEX_REASONING_EFFORT_LABELS,
+  codexEffortsForModel,
   type CodexReasoningEffort,
 } from './codex-reasoning-effort';
 import {
@@ -81,9 +81,16 @@ export default function NodeCodexReasoningSection({ cfg, node }: { cfg: HubConfi
     return () => { active = false; clearTimeout(timer); clearTimeout(deadlineTimer); };
   }, [requested, baseRevision, cfg, node.node_id]);
 
-  const availability = modelControlAvailability(view === undefined ? null : view);
+  const codexHotCapable = view?.codex_hot_config_capable === true || node.codex_hot_config_capable === true;
+  const availability = modelControlAvailability(view === undefined ? null : view, { hotModel: codexHotCapable });
   const busy = phaseIsBusy(phase);
   const current = currentReasoningEffort(view === undefined ? null : view);
+  const activeModel = view?.model ?? node.model ?? null;
+  const effortChoices = codexEffortsForModel(
+    activeModel,
+    view?.codex_model_efforts ?? node.codex_model_efforts,
+    current,
+  );
 
   const pick = async (effort: CodexReasoningEffort) => {
     if (!view || busy || effort === current) return;
@@ -114,7 +121,7 @@ export default function NodeCodexReasoningSection({ cfg, node }: { cfg: HubConfi
           <Text style={{ color: colors.textMuted, fontSize: typeScale.small, lineHeight: 18 }}>{availability.hint}</Text>
         ) : (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-            {CODEX_REASONING_EFFORTS.map(effort => {
+            {effortChoices.map(effort => {
               const active = effort === current;
               return (
                 <Pressable
