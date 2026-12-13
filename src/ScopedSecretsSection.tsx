@@ -46,12 +46,18 @@ import {
 } from './secret-batch-session';
 import {
   SECRET_LIST_SOFT_TIMEOUT_MS,
+  classifyVaultCatalogResult,
+  isVaultCatalogResponseFresh,
   secretFormEditable,
   secretListStatusText,
   secretSaveDisabled,
   secretWriteOutcome,
+  shouldShowVaultCatalogCard,
+  vaultCatalogScopeKey,
+  vaultGrantsCapabilityNotice,
   type SecretHardBlock,
   type SecretListState,
+  type VaultCatalogState,
 } from './scoped-secrets-ui-model';
 import {
   manualRestartCommand, restartChoiceAfterAttempt, restartChoiceAfterSecret, restartChoiceText,
@@ -97,7 +103,13 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
   // ANet Hub 密钥库已有键名（仅名称、用途备注与分组，永不含值）：供本节点/宿主机多选免明文授权（统一接入 secret-batch-session，切页不中断）。
   const currentTargetId = nodeId ? `node:${nodeId}` : daemonId ? `daemon:${daemonId}` : null;
   const [batchSession, setBatchSession] = useState<BatchGrantSessionState | null>(() => getBatchGrantSession(cfg));
+  const vaultScope = vaultCatalogScopeKey(cfg);
+  const vaultScopeRef = useRef(vaultScope);
+  const vaultCatalogSeqRef = useRef(0);
   const [vaultRows, setVaultRows] = useState<HubSecretKey[]>([]);
+  const [vaultCatalogState, setVaultCatalogState] = useState<VaultCatalogState>(() =>
+    cfg.networkId?.trim() ? { status: 'loading' } : { status: 'idle' },
+  );
   const [vaultGroupSupported, setVaultGroupSupported] = useState(false);
   const [vaultGroupFilter, setVaultGroupFilter] = useState<string>(ALL_GROUPS_FILTER);
   const [vaultGrants, setVaultGrants] = useState<SecretGrantRecord[]>([]);
@@ -184,7 +196,7 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
     }
   }, [clearRestartTimer, offerRestartAfterSave, t]);
 
-  const loadList = async () => {
+  const loadList = useCallback(async () => {
     if (!supported || upgradeRequired) return;
     listCtrl.current?.abort();
     const ctrl = new AbortController();
@@ -224,7 +236,7 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
       setHardBlock(null);
       setListState('timed_out');
     }
-  };
+  }, [cfg.networkId, cfg.serverUrl, cfg.token, daemonId, independent, nodeId, nodeSecretsCapable, supported, t, upgradeRequired]);
 
   const resolveRevisionForWrite = async (scope: SecretScope, signal: AbortSignal, knownRev?: number): Promise<{ ok: true; revision: number } | { ok: false; kind: string }> => {
     if (typeof knownRev === 'number' && Number.isSafeInteger(knownRev) && knownRev >= 0) {
@@ -334,16 +346,43 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
   };
 
   const refreshVaultCatalog = useCallback(() => {
-    if (!cfg.networkId) return;
+    const scopeAtStart = vaultCatalogScopeKey(cfg);
+    vaultScopeRef.current = scopeAtStart;
+    const mySeq = ++vaultCatalogSeqRef.current;
+    if (!supported || upgradeRequired || !cfg.networkId?.trim()) {
+      setVaultRows([]);
+      setVaultGroupSupported(false);
+      setVaultGrants([]);
+      setVaultGrantsState('loading');
+      setVaultCatalogState({ status: 'idle' });
+      return;
+    }
+    setVaultCatalogState({ status: 'loading' });
     setVaultGrantsState('loading');
     void Promise.all([
-      fetchHubSecrets(cfg, { includeGrants: true }),
+      fetchHubSecrets(cfg, { includeGrants: true }).catch(err => ({
+        ok: false as const,
+        error: friendlyNetworkErrorText(err, ''),
+      })),
       fetchSecretGrants(cfg).catch(() => ({ ok: false as const, error: '读不到现有授权，请重试' })),
     ]).then(([secRes, grantRes]) => {
-      if (!mounted.current) return;
+      if (!mounted.current || !isVaultCatalogResponseFresh(scopeAtStart, vaultScopeRef.current, mySeq, vaultCatalogSeqRef.current)) {
+        return;
+      }
       if (secRes.ok) {
-        setVaultRows(secRes.keys.filter(k => k && validSecretKey(k.key)).sort((a, b) => a.key.localeCompare(b.key)));
+        const valid = secRes.keys.filter(k => k && validSecretKey(k.key)).sort((a, b) => a.key.localeCompare(b.key));
+        setVaultRows(valid);
         setVaultGroupSupported(secRes.groupSupported === true);
+        setVaultCatalogState(classifyVaultCatalogResult(secRes, valid.length));
+      } else {
+        // RBAC 403 或不支持时立即清空旧密钥名（fail-closed）；网络临时失败则保留已有列表并显式提示可重试。
+        if ('forbidden' in secRes && secRes.forbidden || 'unsupported' in secRes && secRes.unsupported) {
+          setVaultRows([]);
+          setVaultGroupSupported(false);
+          setSelectedVaultKeys([]);
+          setVaultAliasInput('');
+        }
+        setVaultCatalogState(classifyVaultCatalogResult(secRes, 0));
       }
       if (grantRes.ok) {
         setVaultGrants(grantRes.grants);
@@ -355,10 +394,19 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
         setVaultGrants([]);
         setVaultGrantsState('error');
       }
-    }).catch(() => {
-      if (mounted.current) setVaultGrantsState('error');
+    }).catch(err => {
+      if (!mounted.current || !isVaultCatalogResponseFresh(scopeAtStart, vaultScopeRef.current, mySeq, vaultCatalogSeqRef.current)) {
+        return;
+      }
+      setVaultCatalogState(classifyVaultCatalogResult({ ok: false, error: friendlyNetworkErrorText(err, '') }, 0));
+      setVaultGrantsState('error');
     });
-  }, [cfg]);
+  }, [cfg.networkId, cfg.serverUrl, cfg.token, supported, upgradeRequired]);
+
+  const handleRefreshAll = useCallback(() => {
+    void loadList();
+    refreshVaultCatalog();
+  }, [loadList, refreshVaultCatalog]);
 
   const batchScopeKey = batchGrantScopeKeyOf(cfg);
   useEffect(() => {
@@ -382,19 +430,35 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
         void loadList();
       }
     });
-  }, [batchScopeKey, currentTargetId]);
+  }, [batchScopeKey, currentTargetId, loadList, refreshVaultCatalog]);
 
   useEffect(() => {
     mounted.current = true;
-    void loadList();
-    refreshVaultCatalog();
     return () => {
       mounted.current = false;
+      vaultCatalogSeqRef.current += 1;
       clearRestartTimer();
       listCtrl.current?.abort();
       writeCtrl.current?.abort();
     };
-  }, []);
+  }, [clearRestartTimer]);
+
+  // #6178 PR 2 —— 随 networkId / Hub / 鉴权变化自动重拉密钥库目录，切换网络时先清旧数据并递增序列号防串网。
+  useEffect(() => {
+    vaultScopeRef.current = vaultScope;
+    vaultCatalogSeqRef.current += 1;
+    setVaultRows([]);
+    setVaultGroupSupported(false);
+    setVaultGrants([]);
+    setSelectedVaultKeys([]);
+    setVaultAliasInput('');
+    setVaultBatchError(null);
+    refreshVaultCatalog();
+  }, [vaultScope, refreshVaultCatalog]);
+
+  useEffect(() => {
+    void loadList();
+  }, [loadList]);
 
   const currentVaultTarget = useMemo<VaultDistributeTarget | null>(() => {
     if (nodeId) {
@@ -627,6 +691,17 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
   );
   const visibleConfirmVaultKeys = showAllVaultConfirmKeys ? selectedVaultKeys : selectedVaultKeys.slice(0, 8);
   const hiddenConfirmVaultKeyCount = Math.max(0, selectedVaultKeys.length - visibleConfirmVaultKeys.length);
+  const capabilityNotice = useMemo(
+    () => vaultGrantsCapabilityNotice(secretGrantsCapable, Boolean(nodeId)),
+    [nodeId, secretGrantsCapable],
+  );
+  const showVaultCatalogCard = shouldShowVaultCatalogCard({
+    formEditable,
+    networkId: cfg.networkId,
+    vaultCatalogState,
+    vaultRowsCount: vaultRows.length,
+    hasCapabilityNotice: Boolean(capabilityNotice),
+  });
 
   return <View testID="scoped-secrets" style={{ gap: spacing.md }}>
     <Text style={{ fontSize: type.title, fontWeight: '600', color: colors.text }}>{t('scopedSecrets.title')}</Text>
@@ -637,7 +712,7 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
       {nodeRuntimeVersion ? <Text style={{ color: colors.text }}>{t('scopedSecrets.nodeRuntimeVersion', { version: nodeRuntimeVersion })}</Text> : null}
       <Text style={{ color: colors.textMuted }}>{t('scopedSecrets.nodeUnsupported')}</Text>
     </View> : <>
-      <ScopedActionButton title={t('scopedSecrets.refresh')} testID="scoped-secret-refresh" disabled={writing || listState === 'loading'} press={() => void loadList()} />
+      <ScopedActionButton title={t('scopedSecrets.refresh')} testID="scoped-secret-refresh" disabled={writing || listState === 'loading'} press={handleRefreshAll} />
       {writing ? <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center' }}><ActivityIndicator color={colors.textMuted}/><Text style={{color:colors.textMuted}}>{t(independent ? 'scopedSecrets.nodeSaving' : 'scopedSecrets.saving')}</Text></View> : null}
       {restartChoice ? <View testID="node-secrets-restart-choice" style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.sm, gap: spacing.xs }}>
         <Text testID={`node-secrets-restart-${restartChoice.kind}`} style={{ color: restartChoice.kind === 'busy' ? colors.blocked : colors.textSecondary, fontSize: type.small }}>
@@ -686,21 +761,97 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
           }} /> : null}
         </View>)}
       </View> : null}
-      {vaultRows.length > 0 && formEditable ? (
+      {showVaultCatalogCard ? (
         <View testID="scoped-secret-vault-import" style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, gap: spacing.sm }}>
-          <Pressable
-            testID="scoped-secret-vault-toggle"
-            accessibilityRole="button"
-            onPress={() => setVaultPickerOpen(o => !o)}
-            style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}
-          >
-            <Text style={{ color: colors.text, fontWeight: '600', fontSize: type.body }}>
-              从密钥库选择授权（{vaultRows.length} 把可用）
-            </Text>
-            <Text style={{ color: colors.accent, fontSize: type.small }}>
-              {vaultPickerOpen ? '收起' : '展开选择'}
-            </Text>
-          </Pressable>
+          {capabilityNotice ? (
+            <View
+              testID="scoped-secret-vault-capability-notice"
+              style={{ padding: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.subtleFill, gap: 4 }}
+            >
+              <Text style={{ color: colors.text, fontSize: type.small, fontWeight: '600' }}>
+                {capabilityNotice.title}
+              </Text>
+              <Text style={{ color: colors.textSecondary, fontSize: type.small, lineHeight: 18 }}>
+                {capabilityNotice.body}
+              </Text>
+            </View>
+          ) : null}
+
+          {vaultRows.length === 0 ? (
+            vaultCatalogState.status === 'loading' ? (
+              <View testID="scoped-secret-vault-loading" style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+                <ActivityIndicator size="small" color={colors.textMuted} />
+                <Text style={{ color: colors.textSecondary, fontSize: type.small }}>正在读取网络密钥库…</Text>
+              </View>
+            ) : vaultCatalogState.status === 'forbidden' ? (
+              <View testID="scoped-secret-vault-forbidden" style={{ gap: spacing.xs }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm }}>
+                  <Text style={{ color: colors.text, fontWeight: '600', fontSize: type.body }}>从密钥库选择授权</Text>
+                  <Pressable testID="scoped-secret-vault-catalog-retry" accessibilityRole="button" hitSlop={8} onPress={refreshVaultCatalog}>
+                    <Text style={{ color: colors.accent, fontSize: type.small, fontWeight: '500' }}>重新检查</Text>
+                  </Pressable>
+                </View>
+                <Text style={{ color: colors.textSecondary, fontSize: type.small, lineHeight: 18 }}>
+                  {vaultCatalogState.message}
+                </Text>
+              </View>
+            ) : vaultCatalogState.status === 'unsupported' ? (
+              <View testID="scoped-secret-vault-unsupported" style={{ gap: spacing.xs }}>
+                <Text style={{ color: colors.text, fontWeight: '600', fontSize: type.body }}>从密钥库选择授权</Text>
+                <Text style={{ color: colors.textSecondary, fontSize: type.small, lineHeight: 18 }}>
+                  {vaultCatalogState.message}
+                </Text>
+              </View>
+            ) : vaultCatalogState.status === 'error' ? (
+              <View testID="scoped-secret-vault-error" style={{ gap: spacing.xs }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm }}>
+                  <Text style={{ color: colors.text, fontWeight: '600', fontSize: type.body }}>从密钥库选择授权</Text>
+                  <Pressable testID="scoped-secret-vault-catalog-retry" accessibilityRole="button" hitSlop={8} onPress={refreshVaultCatalog}>
+                    <Text style={{ color: colors.accent, fontSize: type.small, fontWeight: '600' }}>重试</Text>
+                  </Pressable>
+                </View>
+                <Text style={{ color: colors.failed, fontSize: type.small, lineHeight: 18 }}>
+                  {vaultCatalogState.message}
+                </Text>
+              </View>
+            ) : (
+              <View testID="scoped-secret-vault-empty" style={{ gap: spacing.xs }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm }}>
+                  <Text style={{ color: colors.text, fontWeight: '600', fontSize: type.body }}>从密钥库选择授权</Text>
+                  <Pressable testID="scoped-secret-vault-catalog-retry" accessibilityRole="button" hitSlop={8} onPress={refreshVaultCatalog}>
+                    <Text style={{ color: colors.accent, fontSize: type.small, fontWeight: '500' }}>刷新</Text>
+                  </Pressable>
+                </View>
+                <Text style={{ color: colors.textSecondary, fontSize: type.small, lineHeight: 18 }}>
+                  当前网络密钥库暂无可授权的密钥；可先在网络密钥库添加，或直接在下方手动保存。
+                </Text>
+              </View>
+            )
+          ) : (
+            <>
+              <Pressable
+                testID="scoped-secret-vault-toggle"
+                accessibilityRole="button"
+                onPress={() => setVaultPickerOpen(o => !o)}
+                style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}
+              >
+                <Text style={{ color: colors.text, fontWeight: '600', fontSize: type.body }}>
+                  从密钥库选择授权（{vaultRows.length} 把可用）
+                </Text>
+                <Text style={{ color: colors.accent, fontSize: type.small }}>
+                  {vaultCatalogState.status === 'loading' ? '刷新中…' : vaultPickerOpen ? '收起' : '展开选择'}
+                </Text>
+              </Pressable>
+              {vaultCatalogState.status === 'error' ? (
+                <View testID="scoped-secret-vault-error" style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm }}>
+                  <Text style={{ color: colors.failed, fontSize: type.small, flex: 1 }}>
+                    {vaultCatalogState.message}
+                  </Text>
+                  <Pressable testID="scoped-secret-vault-catalog-retry" accessibilityRole="button" hitSlop={8} onPress={refreshVaultCatalog}>
+                    <Text style={{ color: colors.accent, fontSize: type.small, fontWeight: '600' }}>重试</Text>
+                  </Pressable>
+                </View>
+              ) : null}
           {vaultPickerOpen ? (
             <View style={{ gap: spacing.sm }}>
               <Text style={{ color: colors.textMuted, fontSize: type.small }}>
@@ -1093,6 +1244,8 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
               ) : null}
             </View>
           ) : null}
+            </>
+          )}
         </View>
       ) : null}
       <Text>{t('scopedSecrets.name')}</Text>
