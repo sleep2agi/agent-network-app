@@ -8,28 +8,29 @@ import {
   type ChatInfoInput,
 } from './chat-info-model';
 import {
-  buildGrokQuotaViewModel,
-  extractGrokCatalogProjection,
-  extractGrokQuota,
-  parseGrokQuotaSnapshot,
-} from './grok-quota-model';
-import {
   buildGrokEffortSwitchPatch,
   buildGrokModelSwitchPatch,
+  clearGrokPendingWriteGuarded,
   evaluateGrokConfigReadback,
   grokConfigScopeKey,
   grokEffortLabel,
   isGrokExplicitConfigReject,
+  nextGrokWriteGen,
+  resolveGrokEffortChipColors,
   resolveGrokPaletteState,
+  resolveGrokPrimaryButtonColors,
+  resolveGrokSecondaryButtonColors,
+  setGrokPendingWriteGuarded,
 } from './grok-model-palette';
 import {
   buildGrokQuotaViewModel,
+  extractGrokCatalogProjection,
   extractGrokQuota,
   inspectGrokQuotaDue,
   normalizeGrokBillingCycle,
   parseGrokQuotaSnapshot,
 } from './grok-quota-model';
-import { isGrokAcpRuntime } from './grok-login-api';
+import { isGrokAcpRuntime, resolveRenderableGrokChallenge } from './grok-login-api';
 import { wcagContrastRatio, pickAccessibleColor } from './codex-quota-model';
 import { resolvePalette, THEME_STYLE_IDS } from './theme';
 import { chatTranslations } from './i18n-chat';
@@ -426,6 +427,124 @@ const ck = (name: string, ok: boolean, detail = '') => {
       },
     }).kind === 'confirmed');
 
+  ck('evaluateGrokConfigReadback (#88328): effort rejects missing model_effective (no fallback to model) and null-updateId ignores unattributable failed/rejected updates',
+    // #88328 item 1b: effort targetModel MUST NOT fall back to configured `model` when `model_effective` is missing!
+    evaluateGrokConfigReadback({
+      expectedEffort: 'medium',
+      targetModel: 'grok-4.5',
+      baseRevision: 4,
+      updateId: 'upd_eff_no_eff',
+      after: {
+        node_id: 'n1',
+        config_revision: 5,
+        model: 'grok-4.5',
+        model_effective: null,
+        flags: { modelReasoningEffort: 'medium' },
+        config_update_capable: true,
+        last_update: { update_id: 'upd_eff_no_eff', status: 'applied' },
+      },
+    }).kind === 'unconfirmed'
+    // #88328 item 1a: updateId=null (submit timeout), baseline rev=10 / baseUpdateId=A;
+    // unrelated update B fails with rev=11 and different model -> MUST stay unconfirmed!
+    && evaluateGrokConfigReadback({
+      expectedModel: 'grok-4.6',
+      baseRevision: 10,
+      baseUpdateId: 'upd_A',
+      updateId: null,
+      after: {
+        node_id: 'n1',
+        config_revision: 11,
+        model: 'grok-4.5',
+        model_effective: 'grok-4.5',
+        config_update_capable: true,
+        last_update: { update_id: 'upd_B', status: 'failed', error: 'other_failure', requested_model: 'grok-4.5' } as any,
+      },
+    }).kind === 'unconfirmed'
+    // Same target name on update B STILL cannot prove ownership without our update_id -> MUST stay unconfirmed!
+    && evaluateGrokConfigReadback({
+      expectedModel: 'grok-4.6',
+      baseRevision: 10,
+      baseUpdateId: 'upd_A',
+      updateId: null,
+      after: {
+        node_id: 'n1',
+        config_revision: 11,
+        model: 'grok-4.5',
+        model_effective: 'grok-4.5',
+        config_update_capable: true,
+        last_update: { update_id: 'upd_B', status: 'failed', error: 'other_failure', requested_model: 'grok-4.6' } as any,
+      },
+    }).kind === 'unconfirmed'
+    // Effort timeout with unrelated failed update B -> MUST stay unconfirmed!
+    && evaluateGrokConfigReadback({
+      expectedEffort: 'high',
+      targetModel: 'grok-4.6',
+      baseRevision: 10,
+      baseUpdateId: 'upd_A',
+      updateId: null,
+      after: {
+        node_id: 'n1',
+        config_revision: 11,
+        model: 'grok-4.6',
+        model_effective: 'grok-4.6',
+        flags: { modelReasoningEffort: 'xhigh' },
+        config_update_capable: true,
+        last_update: { update_id: 'upd_B', status: 'rejected', error: 'other_reject' },
+      },
+    }).kind === 'unconfirmed');
+
+  // #88328 item 2: conditional write-lock update by (scopeKey, writeGen) prevents late refresh A from clearing newer lock B
+  {
+    const scopeA = grokConfigScopeKey({ serverUrl: 'https://a.hub', profileId: 'p1', networkId: 'net1' }, 'n1', 'grok');
+    const scopeOther = grokConfigScopeKey({ serverUrl: 'https://b.hub', profileId: 'p1', networkId: 'net1' }, 'n1', 'grok');
+    const genA = nextGrokWriteGen();
+    const genB = nextGrokWriteGen();
+    const lockA = {
+      writeGen: genA, scopeKey: scopeA, nodeId: 'n1', expectedModel: 'grok-4.5',
+      baseRevision: 10, baseUpdateId: 'u10', updateId: null, label: 'grok-4.5', hot: true, submittedAtMs: 1000,
+    };
+    const lockB = {
+      writeGen: genB, scopeKey: scopeA, nodeId: 'n1', expectedModel: 'grok-4.6',
+      baseRevision: 11, baseUpdateId: 'u11', updateId: null, label: 'grok-4.6', hot: true, submittedAtMs: 2000,
+    };
+    let state = setGrokPendingWriteGuarded(null, lockA, scopeA);
+    state = setGrokPendingWriteGuarded(state, lockB, scopeA);
+    const afterLateAClear = clearGrokPendingWriteGuarded(state, scopeA, genA);
+    const afterLateASet = setGrokPendingWriteGuarded(afterLateAClear, lockA, scopeA);
+    const afterWrongScopeClear = clearGrokPendingWriteGuarded(afterLateASet, scopeOther, genB);
+    const afterMatchingBClear = clearGrokPendingWriteGuarded(afterWrongScopeClear, scopeA, genB);
+    ck('#88328 item 2: late write A refresh cannot clear or overwrite newer lock B; only matching (scopeKey, writeGen) unlocks',
+      afterLateAClear?.writeGen === genB
+      && afterLateASet?.writeGen === genB
+      && afterWrongScopeClear?.writeGen === genB
+      && afterMatchingBClear === null);
+  }
+
+  // #88329 item 1: render-time challenge gate blocks wrong scope, expired wall-clock, or evicted cache (0 stale flash)
+  {
+    const now0 = 1_765_000_000_000;
+    const ch = {
+      loginId: 'gl_1',
+      userCode: 'ABCD-EFGH',
+      verificationUrl: 'https://accounts.x.ai/oauth2/device?user_code=ABCD-EFGH',
+      expiresAt: now0 + 60_000,
+    };
+    const awaitingA = { kind: 'awaiting', scopeKey: 'hubA|n1', loginId: 'gl_1', challenge: ch };
+    const cachedA = { loginId: 'gl_1', challenge: ch };
+    ck('#88329 item 1: resolveRenderableGrokChallenge blocks wrong scope, expired wall clock, missing/mismatched cache & bad URL',
+      resolveRenderableGrokChallenge(awaitingA, 'hubA|n1', cachedA, now0) !== null
+      && resolveRenderableGrokChallenge(awaitingA, 'hubB|n1', cachedA, now0) === null
+      && resolveRenderableGrokChallenge(awaitingA, 'hubA|n1', null, now0) === null
+      && resolveRenderableGrokChallenge(awaitingA, 'hubA|n1', { loginId: 'gl_2', challenge: ch }, now0) === null
+      && resolveRenderableGrokChallenge(awaitingA, 'hubA|n1', cachedA, now0 + 60_001) === null
+      && resolveRenderableGrokChallenge(
+        { ...awaitingA, challenge: { ...ch, verificationUrl: 'https://evil.example/oauth' } },
+        'hubA|n1',
+        cachedA,
+        now0,
+      ) === null);
+  }
+
   ck('isGrokExplicitConfigReject separates explicit 4xx/conflict rejects from uncertain timeout/5xx',
     !isGrokExplicitConfigReject({ ok: false, uncertain: true, error: 'timeout' })
     && !isGrokExplicitConfigReject({ ok: false, status: 503, error: 'HTTP 503' })
@@ -549,7 +668,7 @@ const ck = (name: string, ok: boolean, detail = '') => {
     && needsLoginSuppressed === null);
 }
 
-// ── 4. 10 套主题实际控件色对 WCAG 2.1 门禁（5 styles × light/dark，含未选档位与 2px 焦点）──
+// ── 4. 10 套主题实际控件色对 WCAG 2.1 门禁（5 styles × light/dark × 默认/悬停/按下/聚焦，含未选档位与主按钮按下态）──
 {
   let allContrastOk = true;
   const failures: string[] = [];
@@ -558,15 +677,7 @@ const ck = (name: string, ok: boolean, detail = '') => {
       const p = resolvePalette(mode, style);
       const textOnCard = pickAccessibleColor(p.text, p.card, 4.5, p.text);
       const subOnCard = pickAccessibleColor(p.textSecondary, p.card, 4.5, p.text);
-      const textOnSubtle = pickAccessibleColor(p.text, p.subtleFill, 4.5, p.text);
-      const unselectedEffortText = pickAccessibleColor(p.textSecondary, p.subtleFill, 4.5, p.text);
-      const unselectedEffortHover = pickAccessibleColor(p.textSecondary, p.rowHover, 4.5, p.text);
-      const unselectedEffortPress = pickAccessibleColor(p.textSecondary, p.groupedRowPressed, 4.5, p.text);
-      const btnFgOnAccent = pickAccessibleColor(p.onAccent, p.accent, 4.5, p.text);
-      const chipFgOnTonal = pickAccessibleColor(p.accent, p.tonalBg, 4.5, p.text);
       const refreshFgOnCard = pickAccessibleColor(p.accent, p.card, 4.5, p.text);
-      const iconOnTonal = pickAccessibleColor(p.accent, p.tonalBg, 3, p.text);
-      const closeIconOnCard = pickAccessibleColor(p.textSecondary, p.card, 3, p.text);
       const barOnSubtle = pickAccessibleColor(p.accent, p.subtleFill, 3, p.text);
       const ringOnCard = pickAccessibleColor(p.accent, p.card, 3, p.text);
       const ringOnBg = pickAccessibleColor(p.accent, p.bg, 3, p.text);
@@ -574,19 +685,44 @@ const ck = (name: string, ok: boolean, detail = '') => {
       const checks: Array<[string, number, number]> = [
         ['text/card', wcagContrastRatio(textOnCard, p.card), 4.5],
         ['sub/card', wcagContrastRatio(subOnCard, p.card), 4.5],
-        ['text/subtleFill', wcagContrastRatio(textOnSubtle, p.subtleFill), 4.5],
-        ['effortInactive/subtleFill', wcagContrastRatio(unselectedEffortText, p.subtleFill), 4.5],
-        ['effortInactive/rowHover', wcagContrastRatio(unselectedEffortHover, p.rowHover), 4.5],
-        ['effortInactive/groupedRowPressed', wcagContrastRatio(unselectedEffortPress, p.groupedRowPressed), 4.5],
-        ['btnFg/accent', wcagContrastRatio(btnFgOnAccent, p.accent), 4.5],
-        ['chipFg/tonalBg', wcagContrastRatio(chipFgOnTonal, p.tonalBg), 4.5],
         ['refreshFg/card', wcagContrastRatio(refreshFgOnCard, p.card), 4.5],
-        ['icon/tonalBg', wcagContrastRatio(iconOnTonal, p.tonalBg), 3.0],
-        ['closeIcon/card', wcagContrastRatio(closeIconOnCard, p.card), 3.0],
         ['bar/subtleFill', wcagContrastRatio(barOnSubtle, p.subtleFill), 3.0],
         ['ring/card', wcagContrastRatio(ringOnCard, p.card), 3.0],
         ['ring/bg', wcagContrastRatio(ringOnBg, p.bg), 3.0],
       ];
+
+      // Real production primary button resolver (default / hovered / pressed — ZERO opacity drop!)
+      for (const st of ['default', 'hovered', 'pressed'] as const) {
+        const pri = resolveGrokPrimaryButtonColors(p, mode, st);
+        checks.push([`primaryBtn(${st})`, wcagContrastRatio(pri.fg, pri.bg), 4.5]);
+        const secSubtle = resolveGrokSecondaryButtonColors(p, st, 'subtle');
+        checks.push([`secSubtleBtn(${st})`, wcagContrastRatio(secSubtle.fg, secSubtle.bg), 4.5]);
+        const secCard = resolveGrokSecondaryButtonColors(p, st, 'card');
+        checks.push([`secCardBtn(${st})`, wcagContrastRatio(secCard.fg, secCard.bg), 4.5]);
+        const closeBg = st === 'pressed' ? p.groupedRowPressed : st === 'hovered' ? p.rowHover : p.card;
+        const closeIcon = pickAccessibleColor(p.textSecondary, closeBg, 3, p.text);
+        checks.push([`closeIcon(${st})`, wcagContrastRatio(closeIcon, closeBg), 3.0]);
+      }
+
+      // Real production effort chip resolver (active & unselected × default / hovered / pressed / focused)
+      for (const active of [false, true]) {
+        for (const [stLabel, hovered, pressed, focused] of [
+          ['default', false, false, false],
+          ['hover', true, false, false],
+          ['pressed', false, true, false],
+          ['focused', false, false, true],
+        ] as const) {
+          const chip = resolveGrokEffortChipColors(p, { active, hovered, pressed, focused });
+          const tag = `effort(${active ? 'active' : 'inactive'}/${stLabel})`;
+          checks.push([`${tag}/text`, wcagContrastRatio(chip.fg, chip.bg), 4.5]);
+          if (focused) {
+            checks.push([`${tag}/2pxFocusRingOnCard`, wcagContrastRatio(chip.border, p.card), 3.0]);
+          } else if (active) {
+            checks.push([`${tag}/activeBorderOnBg`, wcagContrastRatio(chip.border, chip.bg), 3.0]);
+          }
+        }
+      }
+
       for (const [label, ratio, min] of checks) {
         if (ratio < min - 0.05) {
           allContrastOk = false;
@@ -595,7 +731,7 @@ const ck = (name: string, ok: boolean, detail = '') => {
       }
     }
   }
-  ck('all 5 theme styles × light/dark (10 combos) actual control pairs pass WCAG 2.1 text ≥4.5:1 & icon/bar/2px-focus ≥3:1',
+  ck('all 5 theme styles × light/dark (10 combos) real button/chip/focus resolvers pass default/hover/pressed/focused WCAG AA (≥4.5 text, ≥3 icon/bar/2px ring)',
     allContrastOk, failures.join('; '));
 }
 
@@ -629,20 +765,26 @@ const ck = (name: string, ok: boolean, detail = '') => {
     && detailSrc.includes('returnFocusSelector=\'[data-testid="node-overview-grok-login-action"]\'')
     && !/canGrokLogin\s*=.*!readOnly/.test(detailSrc));
 
-  ck('GrokLoginModal uses mobile bottom sheet (radius.sheet) + desktop 400px modal + >=44x44 header close + openGenRef guard (no DialogFrame edit)',
+  ck('GrokLoginModal uses mobile bottom sheet (radius.sheet) + desktop 400px modal + >=44x44 header close + render gate + zero opacity pressed drops',
     loginCardSrc.includes('sanitizeGrokVerificationUrl(challenge.verificationUrl, challenge.userCode)')
     && loginCardSrc.includes("kind: 'confirm_switch'")
     && loginCardSrc.includes('testID="grok-login-unconfirmed"')
     && loginCardSrc.includes('testID="grok-login-header-close"')
     && loginCardSrc.includes('borderTopLeftRadius: radius.sheet')
     && loginCardSrc.includes('openGenRef')
+    && loginCardSrc.includes('resolveRenderableGrokChallenge')
+    && loginCardSrc.includes('resolveGrokPrimaryButtonColors')
+    && !/\bopacity\s*:/.test(loginCardSrc)
     && loginCardSrc.includes('returnFocusSelector')
     && !loginCardSrc.includes("from './DialogFrame'"));
 
-  ck('ComposerModelPalette delegates Grok unconfirmed lock to ChatScreen and uses strict update_id + isGrokExplicitConfigReject',
+  ck('ComposerModelPalette delegates Grok unconfirmed lock via guarded (scopeKey, writeGen) callbacks and uses resolveGrokEffortChipColors',
     paletteSrc.includes('resolveGrokPaletteState')
     && paletteSrc.includes('isGrokExplicitConfigReject')
     && paletteSrc.includes('grokPendingWrite?: GrokPendingConfigWrite | null')
+    && paletteSrc.includes('onGrokPendingWriteSet')
+    && paletteSrc.includes('onGrokPendingWriteClear')
+    && paletteSrc.includes('resolveGrokEffortChipColors')
     && paletteSrc.includes('testID="model-palette-grok-list"')
     && paletteSrc.includes('testID="model-palette-grok-effort"')
     && paletteSrc.includes('grokPalette.efforts.length > 0'));

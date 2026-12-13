@@ -621,3 +621,28 @@ export async function cancelGrokLoginBestEffort(
     // best-effort cleanup
   }
 }
+
+/**
+ * #88329 阻断 1 — 渲染前同步门禁：仅当 phase 绑定当前 scopeKey、命中当前有效缓存、
+ * 未按实际墙钟过期且通过验证 URL 白名单校验时，才允许渲染/复制/外开确认码。
+ */
+export function resolveRenderableGrokChallenge(
+  phase: { kind: string; scopeKey?: string; loginId?: string; challenge?: GrokDeviceLoginChallenge; unconfirmed?: boolean; refreshing?: boolean },
+  activeScopeKey: string,
+  cached: { loginId: string; challenge: GrokDeviceLoginChallenge } | null | undefined,
+  nowMs: number,
+): { loginId: string; challenge: GrokDeviceLoginChallenge; safeUrl: string; unconfirmed: boolean; refreshing: boolean } | null {
+  if (phase.kind !== 'awaiting' || !phase.challenge || !phase.loginId) return null;
+  if (phase.scopeKey !== activeScopeKey) return null;
+  if (!cached || cached.loginId !== phase.loginId) return null;
+  if (phase.challenge.expiresAt <= nowMs || cached.challenge.expiresAt <= nowMs) return null;
+  const safeUrl = sanitizeGrokVerificationUrl(phase.challenge.verificationUrl, phase.challenge.userCode);
+  if (!safeUrl) return null;
+  return {
+    loginId: phase.loginId,
+    challenge: { ...phase.challenge, verificationUrl: safeUrl },
+    safeUrl,
+    unconfirmed: !!phase.unconfirmed,
+    refreshing: !!phase.refreshing,
+  };
+}

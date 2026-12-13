@@ -30,12 +30,17 @@ import { useTranslation } from './i18n-react';
 import './i18n-grok-login';
 import type { HubConfig } from './api';
 import { pickAccessibleColor } from './codex-quota-model';
+import {
+  resolveGrokPrimaryButtonColors,
+  resolveGrokSecondaryButtonColors,
+} from './grok-model-palette';
 import { registerClearMemoryCacheHook } from './swr-cache';
 import {
   cancelGrokLoginBestEffort,
   formatGrokCountdown,
   GROK_LOGIN_POLL_INTERVAL_MS,
   readGrokLoginStatus,
+  resolveRenderableGrokChallenge,
   runGrokLoginCommand,
   sanitizeGrokAccount,
   sanitizeGrokVerificationUrl,
@@ -70,13 +75,15 @@ registerClearMemoryCacheHook(() => {
 type ModalPhase =
   | { kind: 'confirm_switch'; currentAccount: string | null }
   | { kind: 'starting' }
-  | { kind: 'awaiting'; loginId: string; challenge: GrokDeviceLoginChallenge; unconfirmed?: boolean; refreshing?: boolean }
+  | { kind: 'awaiting'; scopeKey: string; loginId: string; challenge: GrokDeviceLoginChallenge; unconfirmed?: boolean; refreshing?: boolean }
   | { kind: 'authenticated'; account: string | null }
   | { kind: 'expired' }
   | { kind: 'unsupported' }
   | { kind: 'forbidden' }
   | { kind: 'invalid_challenge' }
   | { kind: 'failed'; reason: string };
+
+export { resolveRenderableGrokChallenge };
 
 function isKeyboardFocusEvent(e: any): boolean {
   if (Platform.OS !== 'web') return true;
@@ -147,10 +154,7 @@ export function GrokLoginCard({
   const secondaryText = pickAccessibleColor(colors.textSecondary, colors.card, 4.5, colors.text);
   const iconColor = pickAccessibleColor(safeAccount ? colors.textSecondary : colors.textMuted, colors.card, 3, colors.text);
   const focusRingColor = pickAccessibleColor(colors.accent, colors.card, 3, colors.text);
-  const btnBg = projection.state === 'logged_in' ? colors.subtleFill : colors.accent;
-  const btnFg = projection.state === 'logged_in'
-    ? pickAccessibleColor(colors.text, colors.subtleFill, 4.5, colors.text)
-    : pickAccessibleColor(colors.onAccent, colors.accent, 4.5, colors.text);
+  const currentMode = themeMode();
 
   const hintKey = projection.state === 'expired'
     ? 'grok.account.expiredHint'
@@ -194,19 +198,25 @@ export function GrokLoginCard({
             onPress={onOpenLogin}
             onFocus={(e: any) => setActionFocused(isKeyboardFocusEvent(e))}
             onBlur={() => setActionFocused(false)}
-            style={({ pressed, hovered }: any) => [
+            style={[
               styles.actionHit,
               WEB_PRESSABLE_RESET,
               actionFocused && Platform.OS === 'web' && ({ boxShadow: `0 0 0 2px ${focusRingColor}` } as any),
-              hovered && { opacity: 0.88 },
-              pressed && { opacity: 0.72 },
             ]}
           >
-            <View style={[styles.actionBtn, { backgroundColor: btnBg }]}>
-              <Text style={[styles.actionBtnText, { color: btnFg }]} numberOfLines={1}>
-                {actionLabel}
-              </Text>
-            </View>
+            {({ pressed, hovered }: any) => {
+              const btnState = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
+              const btn = projection.state === 'logged_in'
+                ? resolveGrokSecondaryButtonColors(colors, btnState, 'subtle')
+                : resolveGrokPrimaryButtonColors(colors, currentMode, btnState);
+              return (
+                <View style={[styles.actionBtn, { backgroundColor: btn.bg }]}>
+                  <Text style={[styles.actionBtnText, { color: btn.fg }]} numberOfLines={1}>
+                    {actionLabel}
+                  </Text>
+                </View>
+              );
+            }}
           </Pressable>
         ) : null}
       </View>
@@ -345,7 +355,7 @@ export function GrokLoginModal({
     }
   }, [stopPollingOnly]);
 
-  // Scope change immediately withdraws old code & stops stale polling (does not cancel other scopes).
+  // Scope change immediately withdraws old display phase & stops stale polling (does not cancel other scopes).
   const prevScopeRef = useRef(scopeKey);
   useEffect(() => {
     if (prevScopeRef.current !== scopeKey) {
@@ -354,19 +364,19 @@ export function GrokLoginModal({
       activeLoginIdRef.current = null;
       setSwitchConfirmed(false);
       setCopied(false);
+      setPhase({ kind: 'starting' });
     }
   }, [scopeKey, stopPollingOnly]);
 
-  // Reset switchConfirmed (and stale cancelled phase) when modal closes.
+  // #88329 阻断 1：普通关闭与取消关闭均撤除展示态 phase（合法缓存保留在 activeGrokChallenges 供同域有效重开复用），
+  // 杜绝关闭期间切域或过期重开时首帧闪现旧确认码。
   useEffect(() => {
     if (!open) {
       stopPollingOnly();
       activeLoginIdRef.current = null;
       setSwitchConfirmed(false);
       setCopied(false);
-      if (!activeGrokChallenges.has(scopeKeyRef.current)) {
-        setPhase({ kind: 'starting' });
-      }
+      setPhase({ kind: 'starting' });
     }
   }, [open, stopPollingOnly]);
 
@@ -653,7 +663,7 @@ export function GrokLoginModal({
         const lid = view.loginId ?? safeChallenge.loginId;
         activeLoginIdRef.current = lid;
         activeGrokChallenges.set(currentScope, { loginId: lid, challenge: safeChallenge });
-        setPhase({ kind: 'awaiting', loginId: lid, challenge: safeChallenge, unconfirmed: false, refreshing: false });
+        setPhase({ kind: 'awaiting', scopeKey: currentScope, loginId: lid, challenge: safeChallenge, unconfirmed: false, refreshing: false });
         scheduleNextPoll(lid);
         return;
       }
@@ -685,7 +695,7 @@ export function GrokLoginModal({
 
     if (hasFreshCached && cached) {
       activeLoginIdRef.current = cached.loginId;
-      setPhase({ kind: 'awaiting', loginId: cached.loginId, challenge: cached.challenge, unconfirmed: false, refreshing: false });
+      setPhase({ kind: 'awaiting', scopeKey: currentScope, loginId: cached.loginId, challenge: cached.challenge, unconfirmed: false, refreshing: false });
       schedulePoll(cached.loginId);
     } else {
       startingInFlightRef.current = true;
@@ -798,9 +808,13 @@ export function GrokLoginModal({
       });
   };
 
-  const handleCopyCode = async (userCode: string) => {
+  const handleCopyCode = async (targetScope: string, loginId: string, challenge: GrokDeviceLoginChallenge) => {
+    const curScope = scopeKeyRef.current;
+    const cached = activeGrokChallenges.get(curScope);
+    if (curScope !== targetScope || !cached || cached.loginId !== loginId) return;
+    if (challenge.expiresAt <= Date.now() || cached.challenge.expiresAt <= Date.now()) return;
     try {
-      await Clipboard.setStringAsync(userCode);
+      await Clipboard.setStringAsync(challenge.userCode);
       setCopied(true);
       setTimeout(() => setCopied(false), 1_800);
     } catch {
@@ -808,24 +822,34 @@ export function GrokLoginModal({
     }
   };
 
-  const handleOpenUrl = (challenge: GrokDeviceLoginChallenge) => {
-    if (challenge.expiresAt <= Date.now()) return;
+  const handleOpenUrl = (targetScope: string, loginId: string, challenge: GrokDeviceLoginChallenge) => {
+    const curScope = scopeKeyRef.current;
+    const cached = activeGrokChallenges.get(curScope);
+    if (curScope !== targetScope || !cached || cached.loginId !== loginId) return;
+    const now = Date.now();
+    if (challenge.expiresAt <= now || cached.challenge.expiresAt <= now) return;
     // Third-layer allowlist validation right at user click time.
     const safeUrl = sanitizeGrokVerificationUrl(challenge.verificationUrl, challenge.userCode);
     if (!safeUrl) return;
     void openExternal(safeUrl).catch(() => {});
   };
 
-  const isInProgress = phase.kind === 'awaiting' || phase.kind === 'starting';
+  const liveNowMs = Date.now();
+  const renderableAwaiting = resolveRenderableGrokChallenge(
+    phase,
+    scopeKey,
+    activeGrokChallenges.get(scopeKey) ?? null,
+    liveNowMs,
+  );
+  const isInProgress = phase.kind === 'starting' || !!renderableAwaiting || phase.kind === 'awaiting';
   const canRetry = phase.kind === 'expired' || phase.kind === 'failed' || phase.kind === 'invalid_challenge';
   const title = t(loginState === 'logged_in' ? 'grok.modal.switchTitle' : 'grok.modal.title');
   const closeLabel = t('grok.modal.close');
   const cancelLabel = t('grok.modal.cancel');
 
+  const currentMode = themeMode();
   const secondaryColor = pickAccessibleColor(colors.textSecondary, colors.card, 4.5, colors.text);
   const accentOnCard = pickAccessibleColor(colors.accent, colors.card, 3, colors.text);
-  const primaryBtnFg = pickAccessibleColor(colors.onAccent, colors.accent, 4.5, colors.text);
-  const secondaryBtnFg = pickAccessibleColor(colors.text, colors.subtleFill, 4.5, colors.text);
   const focusRing = (key: string) => (
     focusedKey === key && Platform.OS === 'web'
       ? ({ boxShadow: `0 0 0 2px ${accentOnCard}` } as any)
@@ -851,23 +875,37 @@ export function GrokLoginModal({
             onPress={() => setSwitchConfirmed(true)}
             onFocus={(e: any) => isKeyboardFocusEvent(e) && setFocusedKey('confirmSwitch')}
             onBlur={() => setFocusedKey(null)}
-            style={({ pressed, hovered }: any) => [
-              styles.openUrlBtn,
-              WEB_PRESSABLE_RESET,
-              { backgroundColor: colors.accent },
-              focusRing('confirmSwitch'),
-              hovered && { opacity: 0.9 },
-              pressed && { opacity: 0.78 },
-            ]}
+            style={({ pressed, hovered }: any) => {
+              const btn = resolveGrokPrimaryButtonColors(
+                colors,
+                currentMode,
+                pressed ? 'pressed' : hovered ? 'hovered' : 'default',
+              );
+              return [
+                styles.openUrlBtn,
+                WEB_PRESSABLE_RESET,
+                { backgroundColor: btn.bg },
+                focusRing('confirmSwitch'),
+              ];
+            }}
           >
-            <Text style={[styles.openUrlBtnText, { color: primaryBtnFg }]}>
-              {t('grok.action.switch')}
-            </Text>
+            {({ pressed, hovered }: any) => {
+              const btn = resolveGrokPrimaryButtonColors(
+                colors,
+                currentMode,
+                pressed ? 'pressed' : hovered ? 'hovered' : 'default',
+              );
+              return (
+                <Text style={[styles.openUrlBtnText, { color: btn.fg }]}>
+                  {t('grok.action.switch')}
+                </Text>
+              );
+            }}
           </Pressable>
         </View>
       ) : null}
 
-      {phase.kind === 'starting' ? (
+      {phase.kind === 'starting' || (phase.kind === 'awaiting' && !renderableAwaiting) ? (
         <View style={styles.centerBlock} testID="grok-login-starting">
           <ActivityIndicator size="small" color={accentOnCard} />
           <Text style={[styles.statusText, { color: secondaryColor }]}>
@@ -876,10 +914,10 @@ export function GrokLoginModal({
         </View>
       ) : null}
 
-      {phase.kind === 'awaiting' ? (() => {
-        const safeUrl = sanitizeGrokVerificationUrl(phase.challenge.verificationUrl, phase.challenge.userCode);
-        const expiredNow = phase.challenge.expiresAt <= nowMs;
-        const canOpenUrl = !!safeUrl && !expiredNow;
+      {renderableAwaiting ? (() => {
+        const activeChallenge = renderableAwaiting.challenge;
+        const activeLoginId = renderableAwaiting.loginId;
+        const canOpenUrl = !!renderableAwaiting.safeUrl && activeChallenge.expiresAt > Math.max(nowMs, liveNowMs);
         return (
           <View style={styles.section} testID="grok-login-awaiting">
             <Text style={[styles.instruction, { color: secondaryColor }]}>
@@ -900,28 +938,44 @@ export function GrokLoginModal({
                 testID="grok-login-code"
                 style={[styles.codeText, { color: colors.text }]}
               >
-                {phase.challenge.userCode}
+                {activeChallenge.userCode}
               </Text>
               <Pressable
                 testID="grok-login-copy"
                 accessibilityRole="button"
                 accessibilityLabel={t(copied ? 'grok.modal.copied' : 'grok.modal.copyCode')}
-                onPress={() => { void handleCopyCode(phase.challenge.userCode); }}
+                onPress={() => { void handleCopyCode(scopeKey, activeLoginId, activeChallenge); }}
                 onFocus={(e: any) => isKeyboardFocusEvent(e) && setFocusedKey('copy')}
                 onBlur={() => setFocusedKey(null)}
-                style={({ pressed, hovered }: any) => [
-                  styles.copyInlineBtn,
-                  WEB_PRESSABLE_RESET,
-                  { backgroundColor: colors.card, borderColor: colors.border },
-                  focusRing('copy'),
-                  hovered && { opacity: 0.9 },
-                  pressed && { opacity: 0.72 },
-                ]}
+                style={({ pressed, hovered }: any) => {
+                  const btn = resolveGrokSecondaryButtonColors(
+                    colors,
+                    pressed ? 'pressed' : hovered ? 'hovered' : 'default',
+                    'card',
+                  );
+                  return [
+                    styles.copyInlineBtn,
+                    WEB_PRESSABLE_RESET,
+                    { backgroundColor: btn.bg, borderColor: colors.border },
+                    focusRing('copy'),
+                  ];
+                }}
               >
-                <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={15} color={colors.text} />
-                <Text style={[styles.copyInlineText, { color: colors.text }]}>
-                  {t(copied ? 'grok.modal.copied' : 'grok.modal.copyCode')}
-                </Text>
+                {({ pressed, hovered }: any) => {
+                  const btn = resolveGrokSecondaryButtonColors(
+                    colors,
+                    pressed ? 'pressed' : hovered ? 'hovered' : 'default',
+                    'card',
+                  );
+                  return (
+                    <>
+                      <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={15} color={btn.fg} />
+                      <Text style={[styles.copyInlineText, { color: btn.fg }]}>
+                        {t(copied ? 'grok.modal.copied' : 'grok.modal.copyCode')}
+                      </Text>
+                    </>
+                  );
+                }}
               </Pressable>
             </View>
 
@@ -931,27 +985,38 @@ export function GrokLoginModal({
               accessibilityLabel={t('grok.modal.openUrl')}
               accessibilityState={{ disabled: !canOpenUrl }}
               disabled={!canOpenUrl}
-              onPress={() => handleOpenUrl(phase.challenge)}
+              onPress={() => handleOpenUrl(scopeKey, activeLoginId, activeChallenge)}
               onFocus={(e: any) => isKeyboardFocusEvent(e) && setFocusedKey('openUrl')}
               onBlur={() => setFocusedKey(null)}
-              style={({ pressed, hovered }: any) => [
-                styles.openUrlBtn,
-                WEB_PRESSABLE_RESET,
-                { backgroundColor: canOpenUrl ? colors.accent : colors.subtleFill },
-                focusRing('openUrl'),
-                !canOpenUrl && { opacity: 0.5 },
-                canOpenUrl && hovered && { opacity: 0.9 },
-                canOpenUrl && pressed && { opacity: 0.78 },
-              ]}
+              style={({ pressed, hovered }: any) => {
+                const btn = canOpenUrl
+                  ? resolveGrokPrimaryButtonColors(colors, currentMode, pressed ? 'pressed' : hovered ? 'hovered' : 'default')
+                  : resolveGrokSecondaryButtonColors(colors, 'default', 'subtle');
+                return [
+                  styles.openUrlBtn,
+                  WEB_PRESSABLE_RESET,
+                  { backgroundColor: btn.bg },
+                  focusRing('openUrl'),
+                ];
+              }}
             >
-              <Ionicons name="open-outline" size={16} color={canOpenUrl ? primaryBtnFg : secondaryBtnFg} />
-              <Text style={[styles.openUrlBtnText, { color: canOpenUrl ? primaryBtnFg : secondaryBtnFg }]}>
-                {t('grok.modal.openUrl')}
-              </Text>
+              {({ pressed, hovered }: any) => {
+                const btn = canOpenUrl
+                  ? resolveGrokPrimaryButtonColors(colors, currentMode, pressed ? 'pressed' : hovered ? 'hovered' : 'default')
+                  : resolveGrokSecondaryButtonColors(colors, 'default', 'subtle');
+                return (
+                  <>
+                    <Ionicons name="open-outline" size={16} color={btn.fg} />
+                    <Text style={[styles.openUrlBtnText, { color: btn.fg }]}>
+                      {t('grok.modal.openUrl')}
+                    </Text>
+                  </>
+                );
+              }}
             </Pressable>
 
             <View style={styles.waitingRow}>
-              {phase.unconfirmed ? (
+              {renderableAwaiting.unconfirmed ? (
                 <View style={styles.unconfirmedRow} testID="grok-login-unconfirmed">
                   <Text style={[styles.waitingText, { color: secondaryColor }]}>
                     {t('grok.modal.unconfirmed')}
@@ -960,21 +1025,36 @@ export function GrokLoginModal({
                     testID="grok-login-refresh-status"
                     accessibilityRole="button"
                     accessibilityLabel={t('grok.modal.refreshStatus')}
-                    disabled={phase.refreshing}
+                    disabled={renderableAwaiting.refreshing}
                     onPress={handleManualRefreshStatus}
                     onFocus={(e: any) => isKeyboardFocusEvent(e) && setFocusedKey('refresh')}
                     onBlur={() => setFocusedKey(null)}
-                    style={({ pressed }: any) => [
-                      styles.refreshBtn,
-                      WEB_PRESSABLE_RESET,
-                      { backgroundColor: colors.subtleFill },
-                      focusRing('refresh'),
-                      pressed && { opacity: 0.75 },
-                    ]}
+                    style={({ pressed, hovered }: any) => {
+                      const btn = resolveGrokSecondaryButtonColors(
+                        colors,
+                        pressed ? 'pressed' : hovered ? 'hovered' : 'default',
+                        'subtle',
+                      );
+                      return [
+                        styles.refreshBtn,
+                        WEB_PRESSABLE_RESET,
+                        { backgroundColor: btn.bg },
+                        focusRing('refresh'),
+                      ];
+                    }}
                   >
-                    <Text style={[styles.refreshBtnText, { color: secondaryBtnFg }]}>
-                      {t('grok.modal.refreshStatus')}
-                    </Text>
+                    {({ pressed, hovered }: any) => {
+                      const btn = resolveGrokSecondaryButtonColors(
+                        colors,
+                        pressed ? 'pressed' : hovered ? 'hovered' : 'default',
+                        'subtle',
+                      );
+                      return (
+                        <Text style={[styles.refreshBtnText, { color: btn.fg }]}>
+                          {t('grok.modal.refreshStatus')}
+                        </Text>
+                      );
+                    }}
                   </Pressable>
                 </View>
               ) : (
@@ -986,7 +1066,7 @@ export function GrokLoginModal({
                 </View>
               )}
               <Text testID="grok-login-countdown" style={[styles.countdownText, { color: secondaryColor }]}>
-                {t('grok.modal.expiresIn', { time: formatGrokCountdown(phase.challenge.expiresAt, nowMs) })}
+                {t('grok.modal.expiresIn', { time: formatGrokCountdown(activeChallenge.expiresAt, Math.max(nowMs, liveNowMs)) })}
               </Text>
             </View>
           </View>
@@ -1059,17 +1139,32 @@ export function GrokLoginModal({
           onPress={handleRetry}
           onFocus={(e: any) => isKeyboardFocusEvent(e) && setFocusedKey('retry')}
           onBlur={() => setFocusedKey(null)}
-          style={({ pressed }: any) => [
-            styles.footerPrimaryBtn,
-            WEB_PRESSABLE_RESET,
-            { backgroundColor: colors.accent },
-            focusRing('retry'),
-            pressed && { opacity: 0.78 },
-          ]}
+          style={({ pressed, hovered }: any) => {
+            const btn = resolveGrokPrimaryButtonColors(
+              colors,
+              currentMode,
+              pressed ? 'pressed' : hovered ? 'hovered' : 'default',
+            );
+            return [
+              styles.footerPrimaryBtn,
+              WEB_PRESSABLE_RESET,
+              { backgroundColor: btn.bg },
+              focusRing('retry'),
+            ];
+          }}
         >
-          <Text style={[styles.footerPrimaryText, { color: primaryBtnFg }]}>
-            {t('grok.modal.retry')}
-          </Text>
+          {({ pressed, hovered }: any) => {
+            const btn = resolveGrokPrimaryButtonColors(
+              colors,
+              currentMode,
+              pressed ? 'pressed' : hovered ? 'hovered' : 'default',
+            );
+            return (
+              <Text style={[styles.footerPrimaryText, { color: btn.fg }]}>
+                {t('grok.modal.retry')}
+              </Text>
+            );
+          }}
         </Pressable>
       ) : null}
       {isInProgress ? (
@@ -1080,17 +1175,32 @@ export function GrokLoginModal({
           onPress={handleExplicitCancel}
           onFocus={(e: any) => isKeyboardFocusEvent(e) && setFocusedKey('cancel')}
           onBlur={() => setFocusedKey(null)}
-          style={({ pressed }: any) => [
-            styles.footerSecondaryBtn,
-            WEB_PRESSABLE_RESET,
-            { backgroundColor: colors.subtleFill },
-            focusRing('cancel'),
-            pressed && { opacity: 0.75 },
-          ]}
+          style={({ pressed, hovered }: any) => {
+            const btn = resolveGrokSecondaryButtonColors(
+              colors,
+              pressed ? 'pressed' : hovered ? 'hovered' : 'default',
+              'subtle',
+            );
+            return [
+              styles.footerSecondaryBtn,
+              WEB_PRESSABLE_RESET,
+              { backgroundColor: btn.bg },
+              focusRing('cancel'),
+            ];
+          }}
         >
-          <Text style={[styles.footerSecondaryText, { color: secondaryBtnFg }]}>
-            {cancelLabel}
-          </Text>
+          {({ pressed, hovered }: any) => {
+            const btn = resolveGrokSecondaryButtonColors(
+              colors,
+              pressed ? 'pressed' : hovered ? 'hovered' : 'default',
+              'subtle',
+            );
+            return (
+              <Text style={[styles.footerSecondaryText, { color: btn.fg }]}>
+                {cancelLabel}
+              </Text>
+            );
+          }}
         </Pressable>
       ) : (
         <Pressable
@@ -1100,23 +1210,37 @@ export function GrokLoginModal({
           onPress={handleDismiss}
           onFocus={(e: any) => isKeyboardFocusEvent(e) && setFocusedKey('close')}
           onBlur={() => setFocusedKey(null)}
-          style={({ pressed }: any) => [
-            styles.footerSecondaryBtn,
-            WEB_PRESSABLE_RESET,
-            { backgroundColor: colors.subtleFill },
-            focusRing('close'),
-            pressed && { opacity: 0.75 },
-          ]}
+          style={({ pressed, hovered }: any) => {
+            const btn = resolveGrokSecondaryButtonColors(
+              colors,
+              pressed ? 'pressed' : hovered ? 'hovered' : 'default',
+              'subtle',
+            );
+            return [
+              styles.footerSecondaryBtn,
+              WEB_PRESSABLE_RESET,
+              { backgroundColor: btn.bg },
+              focusRing('close'),
+            ];
+          }}
         >
-          <Text style={[styles.footerSecondaryText, { color: secondaryBtnFg }]}>
-            {closeLabel}
-          </Text>
+          {({ pressed, hovered }: any) => {
+            const btn = resolveGrokSecondaryButtonColors(
+              colors,
+              pressed ? 'pressed' : hovered ? 'hovered' : 'default',
+              'subtle',
+            );
+            return (
+              <Text style={[styles.footerSecondaryText, { color: btn.fg }]}>
+                {closeLabel}
+              </Text>
+            );
+          }}
         </Pressable>
       )}
     </View>
   );
 
-  const headerCloseIconColor = pickAccessibleColor(colors.textSecondary, colors.card, 3, colors.text);
   const sheetBottomPad = Math.max(modalSafe.paddingBottom, spacing.lg);
   const dialogA11yProps = Platform.OS === 'web'
     ? ({ role: 'dialog', 'aria-modal': true, 'aria-label': title, dataSet: { presentation: isMobileSheet ? 'sheet' : 'dialog' } } as any)
@@ -1188,7 +1312,11 @@ export function GrokLoginModal({
                 focusRing('header-close'),
               ]}
             >
-              <Ionicons name="close" size={20} color={headerCloseIconColor} />
+              {({ pressed, hovered }: any) => {
+                const closeBg = pressed ? colors.groupedRowPressed : hovered ? colors.rowHover : colors.card;
+                const iconCol = pickAccessibleColor(colors.textSecondary, closeBg, 3, colors.text);
+                return <Ionicons name="close" size={20} color={iconCol} />;
+              }}
             </Pressable>
           </View>
           <ScrollView

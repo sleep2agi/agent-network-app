@@ -32,11 +32,11 @@ const ck = (name, ok, extra = '') => {
 const r1 = (n) => Math.round(n * 10) / 10;
 const tid = (id) => `[data-testid="${id}"]`;
 
-const fixtureInit = ({ mode = 'weekly74', themeMode = 'light' }) => {
+const fixtureInit = ({ mode = 'weekly74', themeMode = 'light', themeStyle = 'neutral' }) => {
   try {
     localStorage.setItem('anet.language.v1', 'zh');
     localStorage.setItem('theme_mode_v1', themeMode);
-    localStorage.setItem('theme_style_v1', 'neutral');
+    localStorage.setItem('theme_style_v1', themeStyle);
     localStorage.removeItem('anet_model_catalog_cache_v1');
     localStorage.removeItem('anet_runtime_models_cache_v1');
   } catch {}
@@ -58,13 +58,74 @@ const fixtureInit = ({ mode = 'weekly74', themeMode = 'light' }) => {
   const startCalls = [];
   const cancelCalls = [];
   const configPatches = [];
+  const openedExternalUrls = [];
+  const heldConfigReads = [];
+  const heldLoginReads = [];
+  const heldNodesReads = [];
   window.__grokCtrl = {
     nextConfigSubmitMode: 'ok', // 'ok' | 'timeout' | 'reject'
     overrideConfigRead: null,   // optional override object for GET /config
     loginPollScript: [],        // queue of status outcomes for GET/read grok-login
     completeLoginOnNextPoll: false,
+    nextLoginTtlMs: null,
+    nextLoginReadMode: null,    // 'timeout' | 'authenticated' | 'expired' | null
+    holdNextConfigRead: false,
+    holdNextLoginRead: false,
+    holdNextNodesRead: false,
+    releaseHeldConfigReads: () => { while (heldConfigReads.length) heldConfigReads.shift()(); },
+    releaseHeldLoginReads: () => { while (heldLoginReads.length) heldLoginReads.shift()(); },
+    releaseHeldNodesReads: () => { while (heldNodesReads.length) heldNodesReads.shift()(); },
+    heldCounts: () => ({ config: heldConfigReads.length, login: heldLoginReads.length, nodes: heldNodesReads.length }),
   };
-  window.__grokTestLog = { startCalls, cancelCalls, configPatches };
+  window.__grokTestLog = { startCalls, cancelCalls, configPatches, openedExternalUrls };
+
+  // Wrap Tauri invoke so we can hold specific in-flight requests to reproduce real late-response races
+  // without touching harness.mjs, and record any external open attempts.
+  if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function') {
+    const origInvoke = window.__TAURI_INTERNALS__.invoke;
+    const ridToCfg = new Map();
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === 'plugin:opener|open_url' || cmd === 'plugin:shell|open') {
+        openedExternalUrls.push(args?.url || args?.path || String(args));
+        return null;
+      }
+      if (cmd === 'plugin:http|fetch') {
+        const rid = await origInvoke(cmd, args);
+        ridToCfg.set(rid, args?.clientConfig || null);
+        return rid;
+      }
+      if (cmd === 'plugin:http|fetch_send') {
+        const c = ridToCfg.get(args?.rid);
+        const urlStr = c?.url || '';
+        const bodyText = c?.data ? new TextDecoder().decode(new Uint8Array(c.data)) : '';
+        let pathname = '';
+        try { pathname = new URL(urlStr).pathname; } catch {}
+        if (window.__grokCtrl.holdNextConfigRead && pathname === '/api/nodes/n_sweep_a/config') {
+          window.__grokCtrl.holdNextConfigRead = false;
+          const res = await origInvoke(cmd, args);
+          await new Promise(resolve => heldConfigReads.push(resolve));
+          return res;
+        }
+        if (window.__grokCtrl.holdNextNodesRead && pathname === '/api/nodes') {
+          window.__grokCtrl.holdNextNodesRead = false;
+          const res = await origInvoke(cmd, args);
+          await new Promise(resolve => heldNodesReads.push(resolve));
+          return res;
+        }
+        if (window.__grokCtrl.holdNextLoginRead && pathname === '/api/nodes/n_sweep_a/grok-login') {
+          let parsed = {};
+          try { parsed = bodyText ? JSON.parse(bodyText) : {}; } catch {}
+          if (parsed.action === 'read') {
+            window.__grokCtrl.holdNextLoginRead = false;
+            const res = await origInvoke(cmd, args);
+            await new Promise(resolve => heldLoginReads.push(resolve));
+            return res;
+          }
+        }
+      }
+      return origInvoke(cmd, args);
+    };
+  }
 
   const makeQuota = () => {
     if (mode === 'weekly74') {
@@ -310,7 +371,11 @@ const fixtureInit = ({ mode = 'weekly74', themeMode = 'light' }) => {
         loginSeq += 1;
         startCalls.push({ ...body, seq: loginSeq });
         const lid = `gl_mock_${loginSeq}`;
-        const code = loginSeq === 1 ? 'ABCD-EFGH' : 'WXYZ-1234';
+        const code = loginSeq === 1 ? 'ABCD-EFGH' : loginSeq === 2 ? 'WXYZ-1234' : `MNPQ-${1000 + loginSeq}`;
+        const ttl = typeof window.__grokCtrl.nextLoginTtlMs === 'number'
+          ? window.__grokCtrl.nextLoginTtlMs
+          : 10 * 60_000;
+        window.__grokCtrl.nextLoginTtlMs = null;
         return {
           ok: true,
           result: {
@@ -320,7 +385,7 @@ const fixtureInit = ({ mode = 'weekly74', themeMode = 'light' }) => {
               loginId: lid,
               userCode: code,
               verificationUrl: `https://accounts.x.ai/oauth2/device?user_code=${code}`,
-              expiresAt: Date.now() + 10 * 60_000,
+              expiresAt: Date.now() + ttl,
             },
           },
         };
@@ -329,6 +394,20 @@ const fixtureInit = ({ mode = 'weekly74', themeMode = 'light' }) => {
         cancelCalls.push(body);
         return { ok: true, result: { cancelled: true } };
       }
+      if (window.__grokCtrl.nextLoginReadMode) {
+        const rm = window.__grokCtrl.nextLoginReadMode;
+        window.__grokCtrl.nextLoginReadMode = null;
+        const lid = body.login_id || body.loginId || `gl_mock_${loginSeq || 1}`;
+        if (rm === 'timeout') {
+          return { __status: 408, ok: false, error: 'timeout' };
+        }
+        if (rm === 'expired') {
+          return { ok: true, result: { loginId: lid, status: 'expired' } };
+        }
+        if (rm === 'authenticated') {
+          return { ok: true, result: { loginId: lid, status: 'authenticated', account: 'late***@x.ai' } };
+        }
+      }
       if (window.__grokCtrl.completeLoginOnNextPoll) {
         window.__grokCtrl.completeLoginOnNextPoll = false;
         loginState = 'logged_in';
@@ -336,14 +415,14 @@ const fixtureInit = ({ mode = 'weekly74', themeMode = 'light' }) => {
         return {
           ok: true,
           result: {
-            loginId: body.loginId || `gl_mock_${loginSeq}`,
+            loginId: body.login_id || body.loginId || `gl_mock_${loginSeq}`,
             status: 'authenticated',
             account: 'bob***@x.ai',
           },
         };
       }
-      const lid = body.loginId || `gl_mock_${loginSeq || 1}`;
-      const code = lid === 'gl_mock_1' ? 'ABCD-EFGH' : 'WXYZ-1234';
+      const lid = body.login_id || body.loginId || `gl_mock_${loginSeq || 1}`;
+      const code = lid === 'gl_mock_1' ? 'ABCD-EFGH' : lid === 'gl_mock_2' ? 'WXYZ-1234' : `MNPQ-${1000 + loginSeq}`;
       return {
         ok: true,
         result: {
@@ -362,7 +441,7 @@ const fixtureInit = ({ mode = 'weekly74', themeMode = 'light' }) => {
   };
 };
 
-async function openChat({ viewport, theme, mode, phone, alias = '示例-A' }) {
+async function openChat({ viewport, theme, themeStyle = 'neutral', mode, phone, alias = '示例-A' }) {
   const ctx = await browser.newContext({
     viewport,
     locale: TEST_LOCALE,
@@ -375,7 +454,7 @@ async function openChat({ viewport, theme, mode, phone, alias = '示例-A' }) {
   page.on('pageerror', e => pageErrors.push(String(e)));
 
   await page.addInitScript(initScript, { theme });
-  await page.addInitScript(fixtureInit, { mode, themeMode: theme });
+  await page.addInitScript(fixtureInit, { mode, themeMode: theme, themeStyle });
   await page.goto(`${web.url}?safeAreaSim=0,0,0,0`);
   await page.waitForFunction(() => !!window.__anetLayoutSweep, null, { timeout: 20000 });
   await page.locator(`[data-agent-alias="${alias}"]`).first().click({ timeout: 20000 });
@@ -644,7 +723,18 @@ try {
           reusedCode === 'ABCD-EFGH' && logAfterReopen.startCalls.length === 1,
           JSON.stringify({ reusedCode, starts: logAfterReopen.startCalls.length }));
 
-        // Explicit cancel -> sends 1 cancel, then reopen starts fresh B (WXYZ-1234) and completes login -> banner disappears & focus lands on chat header
+        // #88329 retest: manual refresh A (held in-flight) -> explicit cancel A -> reopen B (WXYZ-1234) ->
+        // late A resolves authenticated -> MUST NOT close B or clear B's cache!
+        await page.evaluate(() => { window.__grokCtrl.nextLoginReadMode = 'timeout'; });
+        await page.locator(tid('grok-login-refresh-status')).first().waitFor({ state: 'visible', timeout: 8000 });
+        await page.evaluate(() => {
+          window.__grokCtrl.nextLoginReadMode = 'authenticated';
+          window.__grokCtrl.holdNextLoginRead = true;
+        });
+        await page.locator(tid('grok-login-refresh-status')).first().click();
+        await page.waitForFunction(() => window.__grokCtrl.heldCounts().login === 1, null, { timeout: 5000 });
+
+        // Explicit cancel A -> sends 1 cancel, then reopen starts fresh B (WXYZ-1234)
         await page.locator(tid('grok-login-cancel')).first().click();
         await page.waitForTimeout(200);
         const logAfterCancel = await page.evaluate(() => window.__grokTestLog);
@@ -653,6 +743,19 @@ try {
         await page.locator(tid('chat-grok-login-banner-action')).first().click();
         await page.locator(tid('grok-login-code')).first().waitFor({ state: 'visible', timeout: 6000 });
         const codeB = (await page.locator(tid('grok-login-code')).first().textContent())?.trim() || '';
+
+        // Release late manual refresh A (returning authenticated) -> wait 1100ms (past 900ms auto-close) -> B MUST remain open with WXYZ-1234!
+        await page.evaluate(() => { window.__grokCtrl.releaseHeldLoginReads(); });
+        await page.waitForTimeout(1150);
+        const bStillAliveAfterLateA = await page.evaluate(() => ({
+          modalVisible: !!document.querySelector('[data-testid="grok-login-modal"]'),
+          code: document.querySelector('[data-testid="grok-login-code"]')?.textContent?.trim() || '',
+        }));
+        ck('#88329 late manual refresh A (authenticated) does NOT close B or clear B cache',
+          bStillAliveAfterLateA.modalVisible && bStillAliveAfterLateA.code === 'WXYZ-1234',
+          JSON.stringify(bStillAliveAfterLateA));
+
+        // Now let B complete login -> banner disappears & focus lands on chat header
         await page.evaluate(() => { window.__grokCtrl.completeLoginOnNextPoll = true; });
         await page.locator(tid('grok-login-modal')).first().waitFor({ state: 'hidden', timeout: 10000 });
         await page.waitForTimeout(350);
@@ -667,6 +770,59 @@ try {
           && pageErrors.length === 0,
           JSON.stringify({ codeB, afterLogin, pageErrors }));
       }
+    } finally {
+      await ctx.close();
+    }
+  }
+
+  // ── 4B. #88329 retest: normal close -> expire while closed -> reopen MUST have 0 frames of old code & 0 external opens ──
+  {
+    const { ctx, page, pageErrors } = await openChat({
+      viewport: { width: 1280, height: 900 },
+      theme: 'light',
+      mode: 'needs-login',
+      phone: false,
+    });
+    try {
+      await page.evaluate(() => { window.__grokCtrl.nextLoginTtlMs = 900; });
+      await page.locator(tid('chat-grok-login-banner-action')).first().click();
+      await page.locator(tid('grok-login-code')).first().waitFor({ state: 'visible', timeout: 6000 });
+      const firstCode = (await page.locator(tid('grok-login-code')).first().textContent())?.trim() || '';
+      // Normal close (NOT cancel) while challenge is cached
+      await page.locator(tid('grok-login-header-close')).first().click();
+      await page.locator(tid('grok-login-modal')).first().waitFor({ state: 'hidden', timeout: 6000 });
+      // Wait for challenge to expire while modal is closed
+      await page.waitForTimeout(1050);
+
+      // Install MutationObserver BEFORE reopening to capture EVERY code string ever rendered on ANY frame
+      await page.evaluate(() => {
+        window.__seenCodes = [];
+        const obs = new MutationObserver(() => {
+          const el = document.querySelector('[data-testid="grok-login-code"]');
+          const txt = el?.textContent?.trim();
+          if (txt) window.__seenCodes.push(txt);
+        });
+        obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+        window.__codeObs = obs;
+      });
+      await page.locator(tid('chat-grok-login-banner-action')).first().click();
+      await page.locator(tid('grok-login-code')).first().waitFor({ state: 'visible', timeout: 6000 });
+      const reopenInfo = await page.evaluate(() => {
+        window.__codeObs?.disconnect();
+        const code = document.querySelector('[data-testid="grok-login-code"]')?.textContent?.trim() || '';
+        return {
+          code,
+          seenCodes: window.__seenCodes || [],
+          openedUrls: window.__grokTestLog.openedExternalUrls.length,
+        };
+      });
+      ck('#88329 normal close -> expire -> reopen shows 0 frames of stale old code & 0 external opens',
+        firstCode === 'ABCD-EFGH'
+        && reopenInfo.code === 'WXYZ-1234'
+        && !reopenInfo.seenCodes.includes('ABCD-EFGH')
+        && reopenInfo.openedUrls === 0
+        && pageErrors.length === 0,
+        JSON.stringify({ firstCode, reopenInfo }));
     } finally {
       await ctx.close();
     }
@@ -770,7 +926,19 @@ try {
         && lockedState.disabledAttr === 'true',
         JSON.stringify(lockedState));
 
-      // Refresh with stale/wrong update_id and stale model_effective -> MUST stay locked!
+      // #88328 item 1: Refresh with unattributable failed update B (different model AND same target model) + stale model_effective -> MUST stay locked!
+      await page.evaluate(() => {
+        window.__grokCtrl.overrideConfigRead = {
+          config_revision: 99,
+          model: 'grok-4.5',
+          model_effective: 'grok-4.7-build-fast',
+          last_update: { update_id: 'u_other_fail_1', status: 'failed', error: 'other_req_err', requested_model: 'grok-4.5' },
+        };
+      });
+      await page.locator(tid('model-palette-grok-refresh')).first().click();
+      await page.waitForTimeout(250);
+      const stillLockedOnOtherFail = await page.locator(tid('model-palette-grok-unconfirmed')).count();
+
       await page.evaluate(() => {
         window.__grokCtrl.overrideConfigRead = {
           config_revision: 99,
@@ -780,36 +948,294 @@ try {
         };
       });
       await page.locator(tid('model-palette-grok-refresh')).first().click();
-      await page.waitForTimeout(300);
+      await page.waitForTimeout(250);
       const stillLockedOnStale = await page.locator(tid('model-palette-grok-unconfirmed')).count();
 
-      // Refresh with real matching effective model -> unlocks cleanly!
+      // #88328 item 2: Late refresh A in-flight -> close & reopen -> confirm A -> submit B (effort timeout) -> release late A -> MUST NOT clear lock B or backfill A!
       await page.evaluate(() => {
         window.__grokCtrl.overrideConfigRead = {
           config_revision: 100,
           model: 'grok-4.6',
           model_effective: 'grok-4.6',
+          flags: { modelReasoningEffort: 'high' },
           last_update: { update_id: 'u_100_real', status: 'applied', terminal: true },
+        };
+        window.__grokCtrl.holdNextConfigRead = true;
+      });
+      await page.locator(tid('model-palette-grok-refresh')).first().click();
+      await page.waitForFunction(() => window.__grokCtrl.heldCounts().config === 1, null, { timeout: 5000 });
+      // Close old palette A while refresh A is still in flight, then reopen new palette & confirm A cleanly
+      await page.locator(tid('model-palette-close')).first().click();
+      await page.waitForTimeout(150);
+      await page.locator(tid('composer-model-entry')).first().click();
+      await page.locator(tid('model-palette-grok-refresh')).first().waitFor({ state: 'visible', timeout: 6000 });
+      await page.locator(tid('model-palette-grok-refresh')).first().click();
+      await page.locator(tid('model-palette-grok-unconfirmed')).first().waitFor({ state: 'hidden', timeout: 6000 });
+
+      // Submit effort write B (low) with timeout -> enters new lock B
+      const writesBeforeEffortB = await page.evaluate(() => window.__grokTestLog.configPatches.length);
+      await page.evaluate(() => {
+        window.__grokCtrl.nextConfigSubmitMode = 'timeout';
+      });
+      await page.locator(tid('model-palette-grok-effort-low')).first().click();
+      await page.locator(tid('model-palette-grok-unconfirmed')).first().waitFor({ state: 'visible', timeout: 6000 });
+
+      // Release held stale refresh A from unmounted old panel -> lock B MUST remain held!
+      await page.evaluate(() => { window.__grokCtrl.releaseHeldConfigReads(); });
+      await page.waitForTimeout(250);
+      const lockedAfterLateA = await page.locator(tid('model-palette-grok-unconfirmed')).count();
+
+      // #88328 item 1b: Effort readback missing model_effective -> MUST stay locked (no fallback to `model`)!
+      await page.evaluate(() => {
+        window.__grokCtrl.overrideConfigRead = {
+          config_revision: 101,
+          model: 'grok-4.6',
+          model_effective: null,
+          flags: { modelReasoningEffort: 'low' },
+          last_update: { update_id: 'u_101_no_eff', status: 'applied', terminal: true },
+        };
+      });
+      await page.locator(tid('model-palette-grok-refresh')).first().click();
+      await page.waitForTimeout(250);
+      const lockedOnMissingEff = await page.locator(tid('model-palette-grok-unconfirmed')).count();
+
+      // Matching model_effective + effort unlocks cleanly with 0 extra writes
+      await page.evaluate(() => {
+        window.__grokCtrl.overrideConfigRead = {
+          config_revision: 102,
+          model: 'grok-4.6',
+          model_effective: 'grok-4.6',
+          flags: { modelReasoningEffort: 'low' },
+          last_update: { update_id: 'u_102_real', status: 'applied', terminal: true },
         };
       });
       await page.locator(tid('model-palette-grok-refresh')).first().click();
       await page.locator(tid('model-palette-grok-unconfirmed')).first().waitFor({ state: 'hidden', timeout: 6000 });
-      const writesAfterRefresh = await page.evaluate(() => window.__grokTestLog.configPatches.length);
+      const writesAfterEffortB = await page.evaluate(() => window.__grokTestLog.configPatches.length);
 
       const patches = await page.evaluate(() => window.__grokTestLog.configPatches);
-      ck('4→3→0 tiers + stale readback stays locked + matching effective readback unlocks with 0 extra writes',
+      ck('4→3→0 tiers + unattributable failed/missing-effective/late-refresh-A stay locked + matching effective readback unlocks with 0 extra writes',
         count4 === 4
         && count3 === 3
         && xhighOn3 === 0
         && effortSectionOn0 === 0
+        && stillLockedOnOtherFail === 1
         && stillLockedOnStale === 1
-        && writesAfterRefresh === writesBeforeTimeout + 1
+        && lockedAfterLateA === 1
+        && lockedOnMissingEff === 1
+        && writesAfterEffortB === writesBeforeEffortB + 1
         && patches.every(p => !p.model || !p.flags)
         && pageErrors.length === 0,
-        JSON.stringify({ count4, count3, xhighOn3, effortSectionOn0, stillLockedOnStale, writesAfterRefresh, pageErrors }));
+        JSON.stringify({ count4, count3, xhighOn3, effortSectionOn0, stillLockedOnOtherFail, stillLockedOnStale, lockedAfterLateA, lockedOnMissingEff, writesBeforeEffortB, writesAfterEffortB, pageErrors }));
+
+      // #88328 cross-scope late /api/nodes snapshot A -> B MUST NOT backfill A's Grok quota/banner onto B
+      await page.locator(tid('model-palette-close')).first().click();
+      await page.waitForTimeout(150);
+      await page.evaluate(() => { window.__grokCtrl.holdNextNodesRead = true; });
+      await page.locator(tid('chat-header-grok-quota')).first().click();
+      await page.waitForTimeout(150);
+      await page.keyboard.press('Escape');
+      await page.locator('[data-agent-alias="示例-B"]').first().click();
+      await page.waitForTimeout(250);
+      await page.evaluate(() => { window.__grokCtrl.releaseHeldNodesReads(); });
+      await page.waitForTimeout(250);
+      const bAfterLateA = await page.evaluate(() => ({
+        title: document.querySelector('[data-testid="chat-header-title"]')?.textContent?.trim() || '',
+        grokCapsules: document.querySelectorAll('[data-testid="chat-header-grok-quota"]').length,
+        grokBanners: document.querySelectorAll('[data-testid="chat-grok-login-banner"]').length,
+      }));
+      ck('#88328 late /api/nodes snapshot from A does NOT backfill Grok quota/banner onto B',
+        bAfterLateA.title.includes('示例-B') && bAfterLateA.grokCapsules === 0 && bAfterLateA.grokBanners === 0,
+        JSON.stringify(bAfterLateA));
     } finally {
       await ctx.close();
     }
+  }
+
+  // ── 7. #88328 & #88329: All 5 theme styles × light/dark (10 REAL DOM combos) actual composited contrast (default / hover / pressed / keyboard focus) ──
+  {
+    const STYLES = ['neutral', 'warm-glow', 'mist', 'sage', 'dusk'];
+    const measureDomContrast = async (page, selector, { press = false, hover = false, focus = false, checkBorder = false } = {}) => {
+      const loc = page.locator(selector).first();
+      await loc.waitFor({ state: 'visible', timeout: 6000 });
+      const box = await loc.boundingBox();
+      if (!box) throw new Error(`missing boundingBox for ${selector}`);
+      const cx = box.x + box.width / 2;
+      const cy = box.y + box.height / 2;
+      if (focus) await loc.focus();
+      if (hover || press) await page.mouse.move(cx, cy);
+      if (press) await page.mouse.down();
+      await page.waitForTimeout(60);
+      const result = await page.evaluate(({ sel, wantBorder }) => {
+        const parseRgba = (str) => {
+          const m = String(str || '').match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+          if (!m) return null;
+          return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+        };
+        const blend = (fg, bg) => {
+          const a = fg[3];
+          return [
+            fg[0] * a + bg[0] * (1 - a),
+            fg[1] * a + bg[1] * (1 - a),
+            fg[2] * a + bg[2] * (1 - a),
+            1,
+          ];
+        };
+        const lum = (rgb) => {
+          const c = rgb.slice(0, 3).map(v => {
+            const s = v / 255;
+            return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+          });
+          return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        };
+        const ratio = (c1, c2) => {
+          const l1 = lum(c1);
+          const l2 = lum(c2);
+          return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        };
+        const effectiveBg = (node) => {
+          const chain = [];
+          let cur = node;
+          while (cur && cur.nodeType === 1) {
+            const cs = getComputedStyle(cur);
+            const rgba = parseRgba(cs.backgroundColor);
+            const op = Number(cs.opacity || '1');
+            chain.push({ rgba, op });
+            cur = cur.parentElement;
+          }
+          let acc = [255, 255, 255, 1];
+          for (let i = chain.length - 1; i >= 0; i--) {
+            const item = chain[i];
+            if (item.rgba && item.rgba[3] > 0) {
+              acc = blend([item.rgba[0], item.rgba[1], item.rgba[2], item.rgba[3] * item.op], acc);
+            }
+          }
+          return acc;
+        };
+        const el = document.querySelector(sel);
+        if (!el) return { ok: false, reason: 'missing' };
+        const elCs = getComputedStyle(el);
+        const op = Number(elCs.opacity || '1');
+        const bg = effectiveBg(el);
+        // Find leaf text element inside the button/chip
+        let textEl = el;
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          if (walker.currentNode.textContent && walker.currentNode.textContent.trim().length > 0) {
+            textEl = walker.currentNode.parentElement || el;
+            break;
+          }
+        }
+        const fgRaw = parseRgba(getComputedStyle(textEl).color) || [0, 0, 0, 1];
+        const fg = blend([fgRaw[0], fgRaw[1], fgRaw[2], fgRaw[3] * op], bg);
+        const textRatio = Math.round(ratio(fg, bg) * 100) / 100;
+        let borderRatio = null;
+        if (wantBorder) {
+          const parentBg = effectiveBg(el.parentElement || el);
+          const bRaw = parseRgba(elCs.borderTopColor);
+          if (bRaw) {
+            const bComp = blend([bRaw[0], bRaw[1], bRaw[2], bRaw[3] * op], parentBg);
+            borderRatio = Math.round(ratio(bComp, parentBg) * 100) / 100;
+          }
+        }
+        return { ok: true, op, textRatio, borderRatio };
+      }, { sel: selector, wantBorder: checkBorder });
+      if (press) {
+        // Move pointer off the control BEFORE mouse.up so RNW Pressable cancels the press without firing onPress/onClick
+        await page.mouse.move(2, 2);
+        await page.mouse.up();
+      } else if (hover) {
+        await page.mouse.move(2, 2);
+      }
+      return result;
+    };
+
+    const failures = [];
+    let minPrimaryPressed = 99;
+    let minEffortInactive = 99;
+    let minFocusBorder = 99;
+
+    for (const mode of ['light', 'dark']) {
+      // A: Login modal primary & secondary buttons across all 5 theme styles
+      const { ctx: lCtx, page: lPage } = await openChat({
+        viewport: { width: 1280, height: 900 },
+        theme: mode,
+        themeStyle: STYLES[0],
+        mode: 'needs-login',
+        phone: false,
+      });
+      try {
+        await lPage.locator(tid('chat-grok-login-banner-action')).first().click();
+        await lPage.locator(tid('grok-login-open-url')).first().waitFor({ state: 'visible', timeout: 8000 });
+        for (const style of STYLES) {
+          await lPage.evaluate((s) => {
+            localStorage.setItem('theme_style_v1', s);
+            window.dispatchEvent(new StorageEvent('storage', { key: 'theme_style_v1', newValue: s }));
+          }, style);
+          await lPage.waitForTimeout(100);
+          for (const [stName, opts] of [['default', {}], ['hover', { hover: true }], ['pressed', { press: true }]]) {
+            const pri = await measureDomContrast(lPage, tid('grok-login-open-url'), opts);
+            if (!pri.ok || pri.op < 0.99 || pri.textRatio < 4.5) {
+              failures.push(`${style}/${mode} openUrl(${stName})=${JSON.stringify(pri)}`);
+            }
+            if (stName === 'pressed' && pri.ok) minPrimaryPressed = Math.min(minPrimaryPressed, pri.textRatio);
+            const sec = await measureDomContrast(lPage, tid('grok-login-cancel'), opts);
+            if (!sec.ok || sec.op < 0.99 || sec.textRatio < 4.5) {
+              failures.push(`${style}/${mode} cancel(${stName})=${JSON.stringify(sec)}`);
+            }
+          }
+        }
+      } finally {
+        await lCtx.close();
+      }
+
+      // B: Grok ACP effort chips (active & unselected × default / hover / pressed / keyboard focus) across all 5 theme styles
+      const { ctx: pCtx, page: pPage } = await openChat({
+        viewport: { width: 1280, height: 900 },
+        theme: mode,
+        themeStyle: STYLES[0],
+        mode: 'weekly74',
+        phone: false,
+      });
+      try {
+        await pPage.locator(tid('composer-model-entry')).first().click();
+        await pPage.locator(tid('model-palette-grok-effort-high')).first().waitFor({ state: 'visible', timeout: 8000 });
+        for (const style of STYLES) {
+          await pPage.evaluate((s) => {
+            localStorage.setItem('theme_style_v1', s);
+            window.dispatchEvent(new StorageEvent('storage', { key: 'theme_style_v1', newValue: s }));
+          }, style);
+          await pPage.waitForTimeout(100);
+          for (const [chipId, isAct] of [['model-palette-grok-effort-xhigh', true], ['model-palette-grok-effort-high', false]]) {
+            for (const [stName, opts] of [
+              ['default', {}],
+              ['hover', { hover: true }],
+              ['pressed', { press: true }],
+              ['focused', { focus: true, checkBorder: true }],
+            ]) {
+              const res = await measureDomContrast(pPage, tid(chipId), opts);
+              if (!res.ok || res.textRatio < 4.5) {
+                failures.push(`${style}/${mode} ${chipId}(${stName})=${JSON.stringify(res)}`);
+              }
+              if (!isAct && res.ok) minEffortInactive = Math.min(minEffortInactive, res.textRatio);
+              if (stName === 'focused') {
+                if (res.borderRatio === null || res.borderRatio < 3.0) {
+                  failures.push(`${style}/${mode} ${chipId}(focusBorder)=${JSON.stringify(res)}`);
+                } else {
+                  minFocusBorder = Math.min(minFocusBorder, res.borderRatio);
+                }
+              }
+            }
+          }
+        }
+      } finally {
+        await pCtx.close();
+      }
+    }
+
+    ck('#88328/#88329 5 themes × light/dark (10 REAL DOM combos) primary/secondary/effort default+hover+pressed+focus contrast ≥4.5 text & ≥3.0 focus ring (opacity=1)',
+      failures.length === 0,
+      failures.length ? failures.slice(0, 8).join('; ') : `minPrimaryPressed=${minPrimaryPressed}:1 minEffortInactive=${minEffortInactive}:1 minFocusBorder=${minFocusBorder}:1`);
   }
 
   console.log(`\ngrok-ui drive: ${checks} checks passed`);

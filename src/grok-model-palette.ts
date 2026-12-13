@@ -9,12 +9,14 @@
  * - 重选原值不写；未确认只刷新不重写；回读一致再标生效。
  */
 import type { NodeConfigRead } from './api';
+import { pickAccessibleColor } from './codex-quota-model';
 import {
   resolveGrokModelEfforts,
   sanitizeGrokModelEfforts,
   sanitizeGrokModelsList,
   type GrokCatalogProjection,
 } from './grok-quota-model';
+import { mixHex } from './theme';
 
 export const GROK_EFFORT_LABELS_ZH: Record<string, string> = {
   xhigh: '超高',
@@ -138,6 +140,8 @@ export type GrokConfigReadbackOutcome =
  * 聊天层持有的 Grok 模型/思考深度共享未确认写锁（跨面板关闭/重开持久有效，按 Hub/账号/网络/node_id 隔离）。
  */
 export interface GrokPendingConfigWrite {
+  /** 单调递增写入代次，用于条件清理/防旧刷新回包误清更新后的新锁。 */
+  writeGen: number;
   scopeKey: string;
   nodeId: string;
   expectedModel?: string;
@@ -152,6 +156,113 @@ export interface GrokPendingConfigWrite {
   label: string;
   hot: boolean;
   submittedAtMs: number;
+}
+
+let grokWriteGenSeq = 0;
+
+/** 生成单调递增的 Grok 配置写入唯一代次。 */
+export function nextGrokWriteGen(): number {
+  grokWriteGenSeq += 1;
+  return grokWriteGenSeq;
+}
+
+/** 仅在作用域匹配且代次不低于当前锁时写入，阻止旧作用域或迟到旧写覆盖新锁。 */
+export function setGrokPendingWriteGuarded(
+  current: GrokPendingConfigWrite | null,
+  next: GrokPendingConfigWrite,
+  activeScopeKey: string,
+): GrokPendingConfigWrite | null {
+  if (!activeScopeKey || next.scopeKey !== activeScopeKey) return current;
+  if (current && current.scopeKey === activeScopeKey && next.writeGen < current.writeGen) {
+    return current;
+  }
+  return next;
+}
+
+/** 仅当当前持锁与 (expectedScopeKey, expectedWriteGen) 完全一致时释放，绝不允许迟到刷新误清新锁。 */
+export function clearGrokPendingWriteGuarded(
+  current: GrokPendingConfigWrite | null,
+  expectedScopeKey: string,
+  expectedWriteGen: number,
+): GrokPendingConfigWrite | null {
+  if (!current) return null;
+  if (current.scopeKey !== expectedScopeKey || current.writeGen !== expectedWriteGen) {
+    return current;
+  }
+  return null;
+}
+
+/**
+ * Grok 主按钮（登录/切换账号/打开验证页/重试）多状态不透明配色：
+ * 浅色向黑混深、深色向白混亮，严禁使用整按钮降 opacity 导致浅色白字对比度跌破 4.5:1。
+ */
+export function resolveGrokPrimaryButtonColors(
+  palette: { accent: string; onAccent: string; text: string },
+  mode: 'light' | 'dark',
+  state: 'default' | 'hovered' | 'pressed',
+): { bg: string; fg: string } {
+  const mixTarget = mode === 'dark' ? '#ffffff' : '#000000';
+  const bg = state === 'pressed'
+    ? mixHex(palette.accent, mixTarget, 0.16)
+    : state === 'hovered'
+      ? mixHex(palette.accent, mixTarget, 0.08)
+      : palette.accent;
+  const fg = pickAccessibleColor(palette.onAccent, bg, 4.5, palette.text);
+  return { bg, fg };
+}
+
+/** Grok 次按钮（关闭/取消/复制/刷新状态）多状态不透明配色：始终按当前真实背景计算 ≥4.5:1 字色。 */
+export function resolveGrokSecondaryButtonColors(
+  palette: { subtleFill: string; rowHover: string; groupedRowPressed: string; card: string; text: string },
+  state: 'default' | 'hovered' | 'pressed',
+  baseSurface: 'subtle' | 'card' = 'subtle',
+): { bg: string; fg: string } {
+  const defaultBg = baseSurface === 'card' ? palette.card : palette.subtleFill;
+  const bg = state === 'pressed'
+    ? palette.groupedRowPressed
+    : state === 'hovered'
+      ? palette.rowHover
+      : defaultBg;
+  const fg = pickAccessibleColor(palette.text, bg, 4.5, palette.text);
+  return { bg, fg };
+}
+
+/**
+ * Grok 思考深度档位真实控件配色（覆盖默认 / 悬停 / 按下 / 键盘聚焦 4 态）：
+ * 背景切换（subtleFill / tonalBg / rowHover / groupedRowPressed）时同步按实际合成底色重算文字与边框，
+ * 确保 5 主题 × 浅/深（10 组）下文字 ≥4.5:1，图标与 2px 聚焦框 ≥3:1。
+ */
+export function resolveGrokEffortChipColors(
+  palette: {
+    accent: string;
+    tonalBg: string;
+    subtleFill: string;
+    rowHover: string;
+    groupedRowPressed: string;
+    border: string;
+    text: string;
+    textSecondary: string;
+    card: string;
+  },
+  opts: { active: boolean; hovered: boolean; pressed: boolean; focused: boolean },
+): { bg: string; fg: string; border: string } {
+  const bg = opts.pressed
+    ? palette.groupedRowPressed
+    : opts.hovered && !opts.active
+      ? palette.rowHover
+      : opts.active
+        ? palette.tonalBg
+        : palette.subtleFill;
+  const fg = pickAccessibleColor(
+    opts.active ? palette.accent : palette.textSecondary,
+    bg,
+    4.5,
+    palette.text,
+  );
+  const focusRing = pickAccessibleColor(palette.accent, palette.card, 3, palette.text);
+  const activeBorder = pickAccessibleColor(palette.accent, bg, 3, palette.text);
+  const border = opts.focused ? focusRing : opts.active ? activeBorder : palette.border;
+  return { bg, fg, border };
 }
 
 /** Hub / 账号 / 网络 / node_id 四元作用域键（绝不仅按 alias 绑定）。 */
@@ -227,7 +338,8 @@ export function evaluateGrokConfigReadback(input: {
       const targetEffort = input.expectedEffort.trim().toLowerCase();
       if (input.targetModel) {
         const expectedM = input.targetModel.trim();
-        const observedM = (after.model_effective ?? after.model ?? '').trim();
+        // #88328：档位生效校验同样严格核实 model_effective，缺失时绝不回退配置模型 model。
+        const observedM = (after.model_effective ?? '').trim();
         if (observedM !== expectedM) return false;
       }
       const observedEffort = typeof after.flags?.modelReasoningEffort === 'string'
@@ -252,22 +364,14 @@ export function evaluateGrokConfigReadback(input: {
     return verifyStrictValueMatch() ? { kind: 'confirmed' } : { kind: 'unconfirmed' };
   }
 
-  // 分支 2：无回执号（提交超时/网络中断，结果不明）—— 严禁采信旧回执或无前进的错号终态
+  // 分支 2：无回执号（提交超时/5xx/网络中断，结果不明）——
+  // #88328：无 update_id 时任何 failed/rejected 均无法证明归属本次提交（即便 revision 前进或目标名相同），
+  // 一律保持 unconfirmed，绝不误解锁；仅当非旧回执、revision 真实前进、非失败态且严格生效读数匹配时才解除。
   const isStaleBaseUpdate = !!observedUpdateId && !!baseUpdateId && observedUpdateId === baseUpdateId;
   const revisionAdvanced = after.config_revision > input.baseRevision;
 
-  if (!isStaleBaseUpdate && observedUpdateId && (lastStatus === 'rejected' || lastStatus === 'failed')) {
-    // 只有当新回执明确指向本次 revision 或本次请求模型时才视为明确拒绝；无关旧回执忽略
-    const requestedModel = (lastUpdate as { requested_model?: string | null } | null)?.requested_model?.trim() ?? '';
-    const matchesTarget = revisionAdvanced
-      || (!!input.expectedModel && requestedModel === input.expectedModel.trim());
-    if (matchesTarget) {
-      return { kind: 'rejected', reason: (lastUpdate?.error ?? lastStatus).trim() || 'rejected' };
-    }
-    return { kind: 'unconfirmed' };
-  }
-
   if (!revisionAdvanced) return { kind: 'unconfirmed' };
   if (isStaleBaseUpdate) return { kind: 'unconfirmed' };
+  if (lastStatus === 'rejected' || lastStatus === 'failed') return { kind: 'unconfirmed' };
   return verifyStrictValueMatch() ? { kind: 'confirmed' } : { kind: 'unconfirmed' };
 }

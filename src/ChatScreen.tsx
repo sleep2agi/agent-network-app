@@ -227,8 +227,11 @@ import { extractGrokLoginProjection } from './grok-login-api';
 import { GrokQuotaBadge } from './GrokQuotaCard';
 import { extractGrokQuota } from './grok-quota-model';
 import {
+  clearGrokPendingWriteGuarded,
   evaluateGrokConfigReadback,
   grokConfigScopeKey,
+  resolveGrokPrimaryButtonColors,
+  setGrokPendingWriteGuarded,
   type GrokPendingConfigWrite,
 } from './grok-model-palette';
 import { AgyQuotaBadge } from './AgyQuotaCard';
@@ -5385,7 +5388,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     setGrokNodeInfo(prev => (prev.scopeKey === grokBaseScope ? prev : { scopeKey: '', alias: '', nodeId: null, node: null }));
     setGrokPendingWrite(prev => (prev && prev.scopeKey === grokWriteScope ? prev : null));
   }, [cfg.profileId, cfg.serverUrl, cfg.networkId, alias, grokBaseNodeId, grokBaseScope, grokWriteScope]);
-  // 当聊天层读回新配置时，同步核对聊天层持有的 Grok 未确认锁（仅当严格匹配终态才解锁）。
+  // 当聊天层读回新配置时，同步核对聊天层持有的 Grok 未确认锁（仅按当前 scope + 唯一写入代次条件释放）。
+  const grokWriteScopeRef = useRef(grokWriteScope);
+  grokWriteScopeRef.current = grokWriteScope;
   useEffect(() => {
     if (!activeGrokPendingWrite || !effectiveEntry?.config) return;
     if (effectiveEntry.config.node_id !== activeGrokPendingWrite.nodeId) return;
@@ -5399,7 +5404,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       after: effectiveEntry.config,
     });
     if (outcome.kind === 'confirmed' || outcome.kind === 'rejected') {
-      setGrokPendingWrite(null);
+      const targetScope = activeGrokPendingWrite.scopeKey;
+      const targetGen = activeGrokPendingWrite.writeGen;
+      setGrokPendingWrite(prev => clearGrokPendingWriteGuarded(prev, targetScope, targetGen));
     }
   }, [activeGrokPendingWrite, effectiveEntry?.config]);
   const chatOpencodeUsage = extractOpencodeUsage(controlSession)
@@ -5655,7 +5662,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       externalWriteBusy={nodeWriteBlocked}
       unconfirmedLocked={nodeUnconfirmedLocked}
       grokPendingWrite={activeGrokPendingWrite}
-      onGrokPendingWriteChange={setGrokPendingWrite}
+      onGrokPendingWriteSet={next => setGrokPendingWrite(prev => setGrokPendingWriteGuarded(prev, next, grokWriteScopeRef.current))}
+      onGrokPendingWriteClear={(scopeKey, writeGen) => setGrokPendingWrite(prev => clearGrokPendingWriteGuarded(prev, scopeKey, writeGen))}
       onRefreshUnconfirmed={() => { void handleRefreshVariantStatus(); }}
       onUncertainModelWrite={info => {
         setModelWriteState({
@@ -6057,17 +6065,22 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                 setGrokLoginEntry('banner');
                 setGrokLoginOpen(true);
               }}
-              style={({ pressed, hovered }: any) => [
-                styles.grokBannerActionHit,
-                hovered && { opacity: 0.88 },
-                pressed && { opacity: 0.72 },
-              ]}
+              style={styles.grokBannerActionHit}
             >
-              <View style={styles.codexBannerAction}>
-                <Text style={[styles.codexBannerActionText, { color: bannerBtnFg }]} numberOfLines={1}>
-                  {t(grokProjection.state === 'expired' ? 'chat.grokBanner.relogin' : 'chat.grokBanner.login')}
-                </Text>
-              </View>
+              {({ pressed, hovered }: any) => {
+                const btn = resolveGrokPrimaryButtonColors(
+                  colors,
+                  themeMode(),
+                  pressed ? 'pressed' : hovered ? 'hovered' : 'default',
+                );
+                return (
+                  <View style={[styles.codexBannerAction, { backgroundColor: btn.bg }]}>
+                    <Text style={[styles.codexBannerActionText, { color: btn.fg }]} numberOfLines={1}>
+                      {t(grokProjection.state === 'expired' ? 'chat.grokBanner.relogin' : 'chat.grokBanner.login')}
+                    </Text>
+                  </View>
+                );
+              }}
             </Pressable>
           </View>
         );
@@ -7422,6 +7435,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       ) : null}
       {grokCapable && grokNodeId ? (
         <GrokLoginModal
+          key={grokBaseScope}
           cfg={cfg}
           nodeId={grokNodeId}
           alias={alias}
