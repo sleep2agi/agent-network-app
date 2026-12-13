@@ -288,11 +288,12 @@ const sampleAgyQuota: AgyQuotaSnapshot = {
     && storeSrc.includes('fetchAndMergeTokenUsage')
     && storeSrc.includes('mergeMultiNetworkTokenUsageIndexes'));
 
-  ck('AgentsScreen, ChatScreen, ChatInfoPanel & NodeDetailScreen wire network-scoped TokenUsageBadge and TokenUsageCard',
+  ck('AgentsScreen, ChatScreen (unified header entry #6163), ChatInfoPanel & NodeDetailScreen wire network-scoped token usage',
     agentsSrc.includes('testID={`agent-token-usage-${item.alias}`}')
     && agentsSrc.includes('resolveSessionTokenUsage(item, tokenUsageIndex, cfg.networkId)')
     && agentsSrc.includes('sessionNetworkIds')
-    && chatSrc.includes('testID="chat-header-token-usage"')
+    && chatSrc.includes('testID="chat-header-context-ring"')
+    && !chatSrc.includes('testID="chat-header-token-usage"')
     && chatSrc.includes('resolveSessionTokenUsage(')
     && infoSrc.includes('testID="chat-info-token-usage"')
     && nodeSrc.includes('testID="node-header-token-usage"')

@@ -309,14 +309,15 @@ const ck = (name: string, cond: boolean, detail?: unknown) => {
 {
   setLanguagePreference('zh');
   const zhTitle = t('token.context.title');
-  const zhEmpty = t('token.context.unreported');
+  const zhEmpty = t('token.context.emptyAll');
   setLanguagePreference('en');
   const enTitle = t('token.context.title');
-  const enEmpty = t('token.context.unreported');
+  const enEmpty = t('token.context.emptyAll');
   setLanguagePreference('zh');
-  ck('bilingual i18n keys exist for context ring popover & charts',
-    zhTitle.includes('上下文') && zhEmpty.includes('未上报')
-    && enTitle.toLowerCase().includes('context') && enEmpty.length > 10);
+  ck('bilingual i18n keys exist for context usage popover & charts (legacy engineering lecture copy removed)',
+    zhTitle.includes('上下文') && zhEmpty === '暂无上下文或用量数据'
+    && enTitle.toLowerCase().includes('context') && enEmpty.length > 10
+    && t('token.context.unreported') === 'token.context.unreported');
 
   const root = join(import.meta.dir, '..');
   const chatSrc = readFileSync(join(root, 'src/ChatScreen.tsx'), 'utf8');
@@ -337,15 +338,15 @@ const ck = (name: string, cond: boolean, detail?: unknown) => {
     && chatSrc.includes('<ChatContextPopover')
     && chatSrc.indexOf('<ChatContextRingButton') < chatSrc.indexOf('testID="chat-header-more"'));
 
-  ck('#6149 ChatContextPopover & TokenUsageCharts render static solid SVG ring (zero dashed empty placeholder), 24h smooth area curve & 30d GitHub heatmap',
+  ck('#6163 ChatContextPopover & TokenUsageCharts eliminate dashed placeholder ring, use linear bar + single period switcher & keep 24h curve / 30d heatmap',
     chartsSrc.includes("from 'react-native-svg'")
     && chartsSrc.includes('if (!state.hasData) return null;')
     && !chartsSrc.includes('dashPattern')
     && chartsSrc.includes('buildHourlyAreaChart')
     && chartsSrc.includes('buildDailyHeatmap')
-    && popoverSrc.includes('useNodeTokenUsageSeries')
-    && popoverSrc.includes('resolveContextReadingStatus')
-    && popoverSrc.includes('<TokenUsageVizPanel'));
+    && popoverSrc.includes('useNodeTokenUsageSeriesState')
+    && popoverSrc.includes('resolveChatContextPopoverModel')
+    && popoverSrc.includes('<HourlyUsageCurve'));
 
   ck('TokenUsageCard reuses TokenUsageVizPanel and receives cfg/nodeId/networkId from ChatInfoPanel & NodeDetailScreen',
     cardSrc.includes('useNodeTokenUsageSeries')

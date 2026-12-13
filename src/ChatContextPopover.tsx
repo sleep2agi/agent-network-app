@@ -1,29 +1,80 @@
-// #6054 / #6149 — Chat header context ring button & lightweight Apple/WeChat popover:
-//   - ChatContextRingButton: static solid ring + percentage text ONLY when a credible context ratio exists
-//     (never renders an empty dashed placeholder circle or lets 7d/AGY telemetry impersonate context)
-//   - ChatContextPopover: top turn-context reading (solid ring when valid, clean text when missing/unsupported),
-//     on-demand 24h smooth curve & 30d GitHub heatmap, and clean brick-free bottom stats strip
-import { useEffect, useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+// #6163 — Unified desktop header 「上下文与用量」 entry button & redesigned Popover / Bottom Sheet.
+// Strictly implements design spec #88079:
+// - Desktop: single unified header button (28px visual pill, ≥44×44 interactive hit target,
+//   zero placeholder when empty; AGY quota stays independent; tight width collapses to 「用量 ⌄」).
+// - Phone: net header (#6149, no pill in header), opens as bottom Modal Sheet (top corners 20, max 75% height).
+// - Popover: title 「上下文与用量」, zero dashed ring / giant dash / legacy engineering copy,
+//   4px linear context bar when credible (0% shows 0% & 0px fill), single 「近 24 小时 / 近 7 天」
+//   period switcher driving both summary & same-period trend (no cross-period fallback),
+//   raw input+output total with cache read isolated on its own secondary line,
+//   Tab focus trap, Esc/scrim/close/back dismissal, reduced-motion snap, and 10-combo WCAG contrast.
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  AccessibilityInfo,
+  ActivityIndicator,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import Svg, { Defs, LinearGradient as SvgLinearGradient, Path, Stop } from 'react-native-svg';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
-import { colors, onThemeChange, radius, spacing, type as typeScale, weight } from './theme';
-import { elevated } from './elevation';
-import { ds } from './ui-scale';
+import { colors, onThemeChange, radius, spacing, themeMode, weight } from './theme';
 import { useModalSafePadding } from './safe-area-runtime';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
 import type { AgyQuotaSnapshot, HubConfig } from './api';
 import { formatTokenCount, type NodeTokenUsageSummary, type OpencodeUsageSnapshot } from './token-usage-model';
-import { useNodeTokenUsageSeries } from './token-usage-store';
-import { computeContextRingState, resolveContextReadingStatus, shouldShowContextRing } from './token-usage-viz-model';
-import { ContextRingSvg, TokenUsageVizPanel } from './TokenUsageCharts';
+import { useNodeTokenUsageSeriesState } from './token-usage-store';
+import { buildHourlyAreaChart, type TokenUsageDailyPoint } from './token-usage-viz-model';
+import { HourlyUsageCurve } from './TokenUsageCharts';
+import {
+  buildChatHeaderUsageEntry,
+  computeDesktopPopoverPosition,
+  resolveChatContextPopoverModel,
+  type UsagePeriodKey,
+} from './chat-context-popover-model';
 
+export interface PopoverAnchorRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function useReduceMotion(): boolean {
+  const [reduce, setReduce] = useState(() => {
+    if (Platform.OS !== 'web') return false;
+    try {
+      const mm = (globalThis as { matchMedia?: (q: string) => { matches: boolean } }).matchMedia;
+      return !!mm && mm('(prefers-reduced-motion: reduce)').matches;
+    } catch { return false; }
+  });
+  useEffect(() => {
+    let alive = true;
+    AccessibilityInfo.isReduceMotionEnabled?.().then(v => { if (alive) setReduce(!!v); }).catch(() => {});
+    const sub = AccessibilityInfo.addEventListener?.('reduceMotionChanged', v => { if (alive) setReduce(!!v); });
+    return () => { alive = false; sub?.remove?.(); };
+  }, []);
+  return reduce;
+}
+
+/**
+ * Unified desktop chat header entry button (#6163 / #88079).
+ * Merges the previous TokenUsageBadge and standalone context ring into one button
+ * (outer ≥44×44 hit target, inner 28px pill, radius 14 via radius.pill, paddingHorizontal 10, 13/18 text).
+ * Returns null when neither credible context ratio nor cumulative token usage exists.
+ */
 export function ChatContextRingButton({
   opencodeUsage,
   tokenUsage,
   agyQuota,
   runtime,
+  compact = false,
   onPress,
   testID = 'chat-header-context-ring',
 }: {
@@ -31,42 +82,165 @@ export function ChatContextRingButton({
   tokenUsage?: NodeTokenUsageSummary | null;
   agyQuota?: AgyQuotaSnapshot | null;
   runtime?: string | null;
+  compact?: boolean;
   onPress: () => void;
   testID?: string;
 }) {
-  const { t } = useTranslation();
-  const [, setTick] = useState(0);
-  useEffect(() => onThemeChange(() => setTick(v => v + 1)), []);
+  void runtime;
+  const { t, language } = useTranslation();
+  const [themeTick, setThemeTick] = useState(0);
+  useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
+  const styles = useMemo(makeStyles, [themeTick]);
 
-  if (!shouldShowContextRing({ opencodeUsage, tokenUsage, agyQuota, runtime })) return null;
-  const ring = computeContextRingState(opencodeUsage);
-  if (!ring.hasData) return null;
+  const entry = useMemo(
+    () => buildChatHeaderUsageEntry({
+      opencodeUsage,
+      tokenUsage,
+      agyQuota,
+      compact,
+      lang: language === 'en' ? 'en' : 'zh',
+    }),
+    [opencodeUsage, tokenUsage, agyQuota, compact, language],
+  );
+
+  if (!entry) return null;
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${t('token.context.button')} · ${ring.pctText} · ${ring.compactText}`}
+      accessibilityLabel={entry.a11yLabel}
       onPress={onPress}
-      hitSlop={6}
       testID={testID}
       style={({ pressed, hovered, focused }: any) => [
-        styles.ringBtn,
-        {
-          backgroundColor: pressed ? colors.rowActive : hovered ? colors.rowHover : 'transparent',
-          borderColor: focused ? colors.accent : 'transparent',
-        },
+        styles.headerHitTarget,
+        focused && { borderColor: colors.accent },
+        pressed && { opacity: 0.78 },
+        hovered && { opacity: 0.95 },
       ]}
     >
-      <ContextRingSvg state={ring} size={18} strokeWidth={2.2} testID={`${testID}-svg`} />
-      <Text
-        selectable={false}
-        numberOfLines={1}
-        testID={`${testID}-pct`}
-        style={[styles.ringBtnText, { color: colors.textSecondary }]}
-      >
-        {ring.pctText}
-      </Text>
+      {({ pressed, hovered }: any) => (
+        <View
+          testID={`${testID}-pill`}
+          style={[
+            styles.headerPill,
+            {
+              backgroundColor: pressed
+                ? colors.rowActive
+                : hovered
+                  ? colors.rowHover
+                  : colors.subtleFill,
+            },
+          ]}
+        >
+          <Text
+            selectable={false}
+            numberOfLines={1}
+            testID={`${testID}-label`}
+            style={[styles.headerPillText, { color: colors.text }]}
+          >
+            {entry.compact ? (
+              t('token.context.headerCompact')
+            ) : (
+              <>
+                {entry.context ? (
+                  <>
+                    {t('token.context.headerPrefix')}{' '}
+                    <Text testID={`${testID}-pct`} style={[styles.headerPillText, { color: colors.text }]}>
+                      {entry.context.pctText}
+                    </Text>
+                    {entry.usageText ? ' · ' : ''}
+                  </>
+                ) : null}
+                {entry.usageText ?? null}
+              </>
+            )}
+          </Text>
+          <Ionicons name="chevron-down" size={14} color={colors.textSecondary} />
+        </View>
+      )}
     </Pressable>
+  );
+}
+
+export const ChatHeaderUsageButton = ChatContextRingButton;
+
+function SevenDayUsageCurve({
+  daily,
+  height = 56,
+  testID = 'chat-context-popover-trend-d7',
+}: {
+  daily: readonly TokenUsageDailyPoint[];
+  height?: number;
+  testID?: string;
+}) {
+  const { t } = useTranslation();
+  const [themeTick, setThemeTick] = useState(0);
+  const [width, setWidth] = useState(280);
+  const gradId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
+  const styles = useMemo(makeStyles, [themeTick]);
+
+  const hourlyShape = useMemo(
+    () => daily.map(d => ({
+      hour: d.date,
+      input_tokens: d.input_tokens,
+      output_tokens: d.output_tokens,
+      total_tokens: d.total_tokens,
+      cache_read_tokens: d.cache_read_tokens,
+      cost_usd: d.cost_usd,
+    })),
+    [daily],
+  );
+  const chart = useMemo(
+    () => buildHourlyAreaChart(hourlyShape, { width: Math.max(120, width), height, padX: 3, padTop: 6, padBottom: 3 }),
+    [hourlyShape, width, height],
+  );
+  const accent = colors.accent;
+
+  return (
+    <View
+      style={styles.trendBlock}
+      onLayout={e => {
+        const w = Math.round(e.nativeEvent.layout.width);
+        if (w > 40 && Math.abs(w - width) > 2) setWidth(w);
+      }}
+      testID={testID}
+    >
+      <View style={{ height }}>
+        <Svg width={chart.width} height={chart.height} viewBox={`0 0 ${chart.width} ${chart.height}`}>
+          <Defs>
+            <SvgLinearGradient id={`usage7dArea_${gradId}`} x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0%" stopColor={accent} stopOpacity={themeMode() === 'dark' ? '0.26' : '0.20'} />
+              <Stop offset="100%" stopColor={accent} stopOpacity="0.01" />
+            </SvgLinearGradient>
+          </Defs>
+          {chart.hasAnyUsage ? (
+            <Path d={chart.areaPath} fill={`url(#usage7dArea_${gradId})`} />
+          ) : null}
+          {chart.linePath ? (
+            <Path
+              d={chart.linePath}
+              fill="none"
+              stroke={chart.hasAnyUsage ? accent : colors.subtleFill}
+              strokeWidth={chart.hasAnyUsage ? 1.75 : 1.25}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ) : null}
+        </Svg>
+      </View>
+      <View style={styles.axisRow}>
+        <Text style={[styles.axisText, { color: colors.textSecondary }]} numberOfLines={1}>
+          {t('token.viz.tick7dAgo')}
+        </Text>
+        <Text style={[styles.axisText, { color: colors.textSecondary }]} numberOfLines={1}>
+          {chart.hasAnyUsage ? t('token.viz.peak', { value: formatTokenCount(chart.maxTokens) }) : ''}
+        </Text>
+        <Text style={[styles.axisText, { color: colors.textSecondary }]} numberOfLines={1}>
+          {t('token.viz.tickToday')}
+        </Text>
+      </View>
+    </View>
   );
 }
 
@@ -82,6 +256,7 @@ export default function ChatContextPopover({
   runtime,
   headerHeight = 56,
   desktop = false,
+  anchorRect = null,
   onClose,
   onDismiss,
   testID = 'chat-context-popover',
@@ -97,57 +272,168 @@ export default function ChatContextPopover({
   runtime?: string | null;
   headerHeight?: number;
   desktop?: boolean;
+  anchorRect?: PopoverAnchorRect | null;
   onClose: () => void;
   onDismiss?: () => void;
   testID?: string;
 }) {
+  void runtime;
   const { t } = useTranslation();
   const safe = useModalSafePadding('fullScreen');
-  const [, setTick] = useState(0);
-  useEffect(() => onThemeChange(() => setTick(v => v + 1)), []);
+  const dims = useWindowDimensions();
+  const reduceMotion = useReduceMotion();
+  const [themeTick, setThemeTick] = useState(0);
+  useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
+  const styles = useMemo(makeStyles, [themeTick]);
+
+  const [selectedPeriod, setSelectedPeriod] = useState<UsagePeriodKey>('h24');
+  const closeBtnRef = useRef<any>(null);
+
+  // Reset default period to h24 each time the popover opens or switches node.
+  useEffect(() => {
+    if (visible) setSelectedPeriod('h24');
+  }, [visible, nodeId, alias]);
 
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  // Web keyboard accessibility: Esc closes + Tab/Shift+Tab stays strictly trapped inside the dialog.
   useEffect(() => {
     if (!visible) return;
     const doc = (globalThis as any).document;
     if (!doc?.addEventListener) return;
+
+    const raf = typeof requestAnimationFrame === 'function'
+      ? requestAnimationFrame(() => { closeBtnRef.current?.focus?.(); })
+      : null;
+
+    const focusables = (): HTMLElement[] => {
+      const root = doc.querySelector(`[data-testid="${testID}"]`);
+      if (!root) return [];
+      return [...root.querySelectorAll('button, [role="button"], [role="tab"], [tabindex="0"]')]
+        .filter((el: HTMLElement) => {
+          const disabled = el.getAttribute('aria-disabled') === 'true' || (el as HTMLButtonElement).disabled;
+          if (disabled) return false;
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        });
+    };
+
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation?.();
         onCloseRef.current();
+        return;
+      }
+      if (e.key === 'Tab') {
+        const list = focusables();
+        if (list.length === 0) return;
+        const active = doc.activeElement as HTMLElement | null;
+        const idx = active ? list.indexOf(active) : -1;
+        e.preventDefault();
+        e.stopPropagation?.();
+        if (e.shiftKey) {
+          const prev = idx <= 0 ? list[list.length - 1] : list[idx - 1];
+          prev?.focus();
+        } else {
+          const next = idx < 0 || idx >= list.length - 1 ? list[0] : list[idx + 1];
+          next?.focus();
+        }
       }
     };
     doc.addEventListener('keydown', onKey, true);
-    return () => doc.removeEventListener('keydown', onKey, true);
-  }, [visible]);
+    return () => {
+      if (raf !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);
+      doc.removeEventListener('keydown', onKey, true);
+    };
+  }, [visible, testID]);
 
-  const series = useNodeTokenUsageSeries(cfg, nodeId, networkId, visible, alias);
-  const contextStatus = resolveContextReadingStatus({ opencodeUsage, agyQuota, runtime });
-  const win = series?.h24 ?? tokenUsage?.h24 ?? series?.d7 ?? tokenUsage?.d7 ?? null;
+  const { series, status: seriesStatus, retry: retrySeries } = useNodeTokenUsageSeriesState(
+    cfg,
+    nodeId,
+    networkId,
+    visible,
+    alias,
+  );
 
-  const stats = win
+  const model = useMemo(
+    () => resolveChatContextPopoverModel({
+      opencodeUsage,
+      tokenUsage,
+      series,
+      seriesStatus,
+      agyQuota,
+      selectedPeriod,
+    }),
+    [opencodeUsage, tokenUsage, series, seriesStatus, agyQuota, selectedPeriod],
+  );
+
+  const desktopPos = useMemo(
+    () => computeDesktopPopoverPosition({
+      viewportWidth: dims.width || 1280,
+      viewportHeight: dims.height || 900,
+      headerHeight,
+      anchorRect,
+      edgeMargin: 12,
+      cardWidth: 360,
+    }),
+    [dims.width, dims.height, headerHeight, anchorRect],
+  );
+
+  const activePeriodLabel = model.activePeriod === 'h24'
+    ? t('token.context.period24h')
+    : t('token.context.period7d');
+
+  const cardShadowStyle = Platform.OS === 'web'
+    ? ({ boxShadow: '0px 8px 24px rgba(0, 0, 0, 0.12)' } as any)
+    : {
+        shadowColor: colors.text,
+        shadowOpacity: 0.12,
+        shadowOffset: { width: 0, height: 8 },
+        shadowRadius: 24,
+        elevation: 8,
+      };
+
+  const containerStyle = desktop
     ? [
-        { key: 'total', label: t('token.viz.total'), value: formatTokenCount(win.total_tokens), secondary: false },
-        { key: 'input', label: t('token.viz.input'), value: formatTokenCount(win.input_tokens), secondary: false },
-        { key: 'output', label: t('token.viz.output'), value: formatTokenCount(win.output_tokens), secondary: false },
-        { key: 'cache', label: t('token.viz.cache'), value: formatTokenCount(win.cache_read_tokens), secondary: true },
+        styles.desktopCard,
+        {
+          position: 'absolute' as const,
+          top: desktopPos.top,
+          left: desktopPos.left,
+          width: desktopPos.width,
+          maxHeight: desktopPos.maxHeight,
+          backgroundColor: colors.floatingBg,
+          borderColor: colors.floatingBorder,
+        },
+        cardShadowStyle,
       ]
-    : [];
+    : [
+        styles.phoneSheet,
+        {
+          backgroundColor: colors.floatingBg,
+          borderColor: colors.floatingBorder,
+          maxHeight: Math.round((dims.height || 844) * 0.75),
+          paddingBottom: Math.max(16, safe.paddingBottom + 16),
+        },
+        cardShadowStyle,
+      ];
+
+  const padX = desktop ? 20 : 16;
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} onDismiss={onDismiss}>
+    <Modal
+      visible={visible}
+      transparent
+      animationType={reduceMotion ? 'none' : 'fade'}
+      onRequestClose={onClose}
+      onDismiss={onDismiss}
+    >
       <View
         style={[
           styles.backdrop,
-          {
-            paddingTop: safe.paddingTop + Math.max(44, headerHeight) + 6,
-            paddingBottom: safe.paddingBottom + spacing.lg,
-            paddingLeft: safe.paddingLeft + spacing.md,
-            paddingRight: safe.paddingRight + spacing.md,
-            alignItems: desktop ? 'flex-end' : 'center',
-          },
+          desktop ? styles.backdropDesktop : styles.backdropPhone,
         ]}
       >
         <Pressable
@@ -157,78 +443,297 @@ export default function ChatContextPopover({
           accessibilityLabel={t('token.context.close')}
           testID={`${testID}-scrim`}
         />
+
         <View
-          style={[
-            styles.card,
-            { backgroundColor: colors.card, borderColor: colors.border },
-          ]}
           testID={testID}
+          accessibilityViewIsModal
+          {...(Platform.OS === 'web' ? ({ role: 'dialog', 'aria-modal': true, 'aria-label': t('token.context.popoverTitle') } as any) : {})}
+          style={containerStyle}
         >
-          <View style={styles.cardHeader}>
-            <Text style={[styles.cardTitle, { color: colors.text }]} numberOfLines={1}>
+          {/* Fixed title row */}
+          <View style={[styles.headerRow, { paddingLeft: padX, paddingRight: padX - 8, paddingTop: desktop ? 16 : 12 }]}>
+            <Text
+              testID={`${testID}-title`}
+              style={[styles.titleText, { color: colors.text }]}
+              numberOfLines={1}
+            >
               {t('token.context.popoverTitle')}
             </Text>
             <Pressable
+              ref={closeBtnRef}
               accessibilityRole="button"
               accessibilityLabel={t('token.context.close')}
               onPress={onClose}
-              hitSlop={8}
               testID={`${testID}-close`}
-              style={({ pressed, focused }: any) => [
+              style={({ pressed, hovered, focused }: any) => [
                 styles.closeBtn,
-                focused && { borderWidth: 1.5, borderColor: colors.accent },
-                pressed && { opacity: 0.6 },
+                hovered && { backgroundColor: colors.rowHover },
+                focused && { borderColor: colors.accent },
+                pressed && { backgroundColor: colors.rowActive },
               ]}
             >
-              <Ionicons name="close" size={16} color={colors.textMuted} />
+              <Ionicons name="close" size={18} color={colors.textSecondary} />
             </Pressable>
           </View>
 
-          <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-            {/* Top block: Turn context reading (solid ring when credible; clean copy with no dashed spinner when absent/unsupported) */}
-            <View style={styles.contextSection} testID={`${testID}-context`}>
-              {contextStatus.kind === 'ready' ? (
-                <ContextRingSvg state={contextStatus.ring} size={52} strokeWidth={4.5} showCenterText testID={`${testID}-ring`} />
-              ) : null}
-              <View style={styles.contextCopy}>
-                <Text style={[styles.sectionLabel, { color: colors.textSecondary }]} numberOfLines={1}>
-                  {t('token.context.title')}
+          <ScrollView
+            style={styles.scroll}
+            contentContainerStyle={[
+              styles.scrollContent,
+              {
+                paddingHorizontal: padX,
+                paddingBottom: desktop ? 20 : 8,
+              },
+            ]}
+            showsVerticalScrollIndicator={false}
+          >
+            {model.panelState === 'loading' ? (
+              <View style={styles.statusRow} testID={`${testID}-loading`}>
+                <ActivityIndicator size="small" color={colors.accent} />
+                <Text style={[styles.captionText, { color: colors.textSecondary }]}>
+                  {t('token.context.loading')}
                 </Text>
-                {contextStatus.kind === 'ready' ? (
-                  <Text style={[styles.contextMetric, { color: colors.text }]} numberOfLines={1} testID={`${testID}-context-value`}>
-                    {contextStatus.ring.compactText}
-                  </Text>
-                ) : (
-                  <Text style={[styles.contextUnreported, { color: colors.textMuted }]} testID={`${testID}-context-unreported`}>
-                    {t(contextStatus.kind === 'unsupported' ? 'token.context.unsupportedShort' : 'token.context.noReading')}
-                  </Text>
-                )}
               </View>
-            </View>
+            ) : null}
 
-            {/* Middle block: On-demand 24h smooth curve & 30d GitHub heatmap (auto-hidden on legacy Hub) */}
-            <TokenUsageVizPanel series={series} testID={`${testID}-viz`} />
+            {model.panelState === 'error' ? (
+              <View style={styles.errorRow} testID={`${testID}-error`}>
+                <Text style={[styles.captionText, { color: colors.text }]}>
+                  {t('token.context.loadFailed')}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t('token.context.retry')}
+                  onPress={retrySeries}
+                  testID={`${testID}-retry`}
+                  style={({ pressed, hovered, focused }: any) => [
+                    styles.retryBtn,
+                    hovered && { backgroundColor: colors.rowHover },
+                    focused && { borderColor: colors.accent },
+                    pressed && { backgroundColor: colors.rowActive },
+                  ]}
+                >
+                  <Text style={[styles.retryText, { color: colors.accent }]}>
+                    {t('token.context.retry')}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
 
-            {/* Bottom block: Brick-free hairline stats strip */}
-            {stats.length > 0 ? (
-              <View style={[styles.statsWrap, { borderTopColor: colors.border }]} testID={`${testID}-stats`}>
-                {stats.map((item, idx) => (
-                  <View key={item.key} style={styles.statSlot}>
-                    {idx > 0 ? <View style={[styles.statDivider, { backgroundColor: colors.border }]} /> : null}
-                    <View style={[styles.statCol, idx > 0 && styles.statColIndented]}>
-                      <Text style={[styles.statLabel, { color: colors.textMuted }]} numberOfLines={1}>
-                        {item.label}
+            {model.panelState === 'empty_all' ? (
+              <Text
+                testID={`${testID}-empty-all`}
+                style={[styles.captionText, { color: colors.textSecondary }]}
+              >
+                {t('token.context.emptyAll')}
+              </Text>
+            ) : null}
+
+            {model.panelState === 'content' ? (
+              <>
+                {/* Section 1: Turn Context */}
+                {model.context ? (
+                  <View style={styles.sectionGroup} testID={`${testID}-context`}>
+                    <View style={styles.contextTopRow}>
+                      <Text style={[styles.captionText, { color: colors.textSecondary }]} numberOfLines={1}>
+                        {t('token.context.title')}
                       </Text>
                       <Text
-                        style={[styles.statValue, { color: item.secondary ? colors.textSecondary : colors.text }]}
+                        testID={`${testID}-context-pct`}
+                        style={[styles.pctText, { color: colors.text }]}
                         numberOfLines={1}
                       >
-                        {item.value}
+                        {t('token.context.usedPct', { pct: model.context.pctText })}
                       </Text>
                     </View>
+                    <View
+                      testID={`${testID}-context-track`}
+                      accessibilityRole="progressbar"
+                      accessibilityValue={{ min: 0, max: 100, now: model.context.pct }}
+                      style={[styles.progressTrack, { backgroundColor: colors.subtleFill }]}
+                    >
+                      <View
+                        testID={`${testID}-context-fill`}
+                        style={[
+                          styles.progressFill,
+                          {
+                            width: `${model.context.ratio * 100}%`,
+                            backgroundColor: colors.accent,
+                          },
+                        ]}
+                      />
+                    </View>
+                    <Text
+                      testID={`${testID}-context-tokens`}
+                      accessibilityLabel={`${model.context.contextTokens.toLocaleString()} / ${model.context.contextLimit.toLocaleString()} tokens`}
+                      style={[styles.captionText, styles.tabular, { color: colors.textSecondary }]}
+                      numberOfLines={1}
+                    >
+                      {t('token.context.tokensOfLimit', {
+                        used: formatTokenCount(model.context.contextTokens),
+                        limit: formatTokenCount(model.context.contextLimit),
+                      })}
+                    </Text>
                   </View>
-                ))}
-              </View>
+                ) : (
+                  <Text
+                    testID={`${testID}-context-empty`}
+                    style={[styles.captionText, { color: colors.textSecondary }]}
+                  >
+                    {t('token.context.noReadingLine')}
+                  </Text>
+                )}
+
+                {/* Section 2: Node Cumulative Usage (single period switcher drives summary + same-period trend) */}
+                {model.hasAnyUsage && model.activeStats ? (
+                  <>
+                    <View style={[styles.divider, { backgroundColor: colors.border }]} />
+                    <View style={styles.sectionGroup} testID={`${testID}-usage`}>
+                      <View style={styles.usageHeaderRow}>
+                        <Text style={[styles.sectionHeading, { color: colors.textSecondary }]} numberOfLines={1}>
+                          {t('token.context.nodeUsage')}
+                        </Text>
+                        {model.canSwitchPeriod ? (
+                          <View
+                            accessibilityRole="tablist"
+                            accessibilityLabel={t('token.context.periodGroup')}
+                            testID={`${testID}-period-switcher`}
+                            style={styles.periodRow}
+                          >
+                            {(['h24', 'd7'] as const).map(key => {
+                              const on = model.activePeriod === key;
+                              const label = key === 'h24' ? t('token.context.period24h') : t('token.context.period7d');
+                              return (
+                                <Pressable
+                                  key={key}
+                                  testID={`${testID}-period-${key}`}
+                                  accessibilityRole="tab"
+                                  accessibilityState={{ selected: on }}
+                                  {...(Platform.OS === 'web' ? ({ 'aria-selected': on } as any) : {})}
+                                  accessibilityLabel={label}
+                                  onPress={() => setSelectedPeriod(key)}
+                                  style={({ pressed, hovered, focused }: any) => [
+                                    styles.periodBtn,
+                                    on && { backgroundColor: colors.railActiveBg },
+                                    !on && hovered && { backgroundColor: colors.rowHover },
+                                    focused && { borderColor: colors.accent },
+                                    pressed && { opacity: 0.78 },
+                                  ]}
+                                >
+                                  <Text
+                                    selectable={false}
+                                    numberOfLines={1}
+                                    style={[
+                                      styles.periodBtnText,
+                                      { color: on ? colors.text : colors.textSecondary },
+                                      on && { fontWeight: weight.strong },
+                                    ]}
+                                  >
+                                    {label}
+                                  </Text>
+                                  <View
+                                    style={[
+                                      styles.periodIndicator,
+                                      { backgroundColor: on ? colors.accent : 'transparent' },
+                                    ]}
+                                  />
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                        ) : (
+                          <Text
+                            testID={`${testID}-period-static`}
+                            style={[styles.captionText, { color: colors.textSecondary }]}
+                            numberOfLines={1}
+                          >
+                            {activePeriodLabel}
+                          </Text>
+                        )}
+                      </View>
+
+                      <Text
+                        testID={`${testID}-usage-total`}
+                        accessibilityLabel={`${activePeriodLabel} ${model.activeStats.totalRaw.toLocaleString()} tokens`}
+                        style={[styles.mainNumber, { color: colors.text }]}
+                        numberOfLines={1}
+                      >
+                        {t('token.context.totalTokens', { value: model.activeStats.totalText })}
+                      </Text>
+
+                      <View style={styles.ioRow} testID={`${testID}-usage-io`}>
+                        <Text
+                          testID={`${testID}-usage-input`}
+                          accessibilityLabel={`${activePeriodLabel} ${t('token.viz.input')} ${model.activeStats.inputRaw.toLocaleString()}`}
+                          style={[styles.captionText, styles.tabular, { color: colors.textSecondary }]}
+                        >
+                          {`${t('token.viz.input')} ${model.activeStats.inputText}`}
+                        </Text>
+                        <Text
+                          testID={`${testID}-usage-output`}
+                          accessibilityLabel={`${activePeriodLabel} ${t('token.viz.output')} ${model.activeStats.outputRaw.toLocaleString()}`}
+                          style={[styles.captionText, styles.tabular, { color: colors.textSecondary }]}
+                        >
+                          {`${t('token.viz.output')} ${model.activeStats.outputText}`}
+                        </Text>
+                      </View>
+
+                      {model.activeStats.cacheRaw > 0 ? (
+                        <Text
+                          testID={`${testID}-usage-cache`}
+                          accessibilityLabel={`${activePeriodLabel} ${t('token.viz.cache')} ${model.activeStats.cacheRaw.toLocaleString()}，${t('token.context.cacheExcluded', { value: model.activeStats.cacheText })}`}
+                          style={[styles.cacheLine, { color: colors.textSecondary }]}
+                        >
+                          {t('token.context.cacheExcluded', { value: model.activeStats.cacheText })}
+                        </Text>
+                      ) : null}
+
+                      {model.trend?.kind === 'h24' ? (
+                        <View style={styles.trendWrap}>
+                          <HourlyUsageCurve hourly={model.trend.points} testID={`${testID}-trend-h24`} />
+                        </View>
+                      ) : model.trend?.kind === 'd7' ? (
+                        <View style={styles.trendWrap}>
+                          <SevenDayUsageCurve daily={model.trend.points} testID={`${testID}-trend-d7`} />
+                        </View>
+                      ) : null}
+                    </View>
+                  </>
+                ) : null}
+
+                {model.showSeriesLoadingInline ? (
+                  <View style={styles.statusRow} testID={`${testID}-loading-inline`}>
+                    <ActivityIndicator size="small" color={colors.accent} />
+                    <Text style={[styles.captionText, { color: colors.textSecondary }]}>
+                      {t('token.context.loading')}
+                    </Text>
+                  </View>
+                ) : null}
+
+                {model.showSeriesErrorInline ? (
+                  <View style={styles.errorRow} testID={`${testID}-error-inline`}>
+                    <Text style={[styles.captionText, { color: colors.text }]}>
+                      {t('token.context.loadFailed')}
+                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={t('token.context.retry')}
+                      onPress={retrySeries}
+                      testID={`${testID}-retry`}
+                      style={({ pressed, hovered, focused }: any) => [
+                        styles.retryBtn,
+                        hovered && { backgroundColor: colors.rowHover },
+                        focused && { borderColor: colors.accent },
+                        pressed && { backgroundColor: colors.rowActive },
+                      ]}
+                    >
+                      <Text style={[styles.retryText, { color: colors.accent }]}>
+                        {t('token.context.retry')}
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+              </>
             ) : null}
           </ScrollView>
         </View>
@@ -238,126 +743,225 @@ export default function ChatContextPopover({
 }
 
 const makeStyles = () => StyleSheet.create({
-  ringBtn: {
+  headerHitTarget: {
+    minWidth: 44,
+    minHeight: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRadius: radius.item,
+    borderWidth: 2,
+    borderColor: 'transparent',
+    flexShrink: 0,
+  },
+  headerPill: {
+    height: 28,
+    borderRadius: radius.pill,
+    paddingHorizontal: 10,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
-    minWidth: ds(32),
-    height: ds(32),
-    paddingHorizontal: spacing.xs + 2,
-    borderRadius: radius.item,
-    borderWidth: 1.5,
-    flexShrink: 0,
+    gap: 4,
   },
-  ringBtnText: {
-    fontSize: typeScale.caption,
-    fontWeight: weight.strong,
+  headerPillText: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: weight.medium,
     fontVariant: ['tabular-nums'],
   },
   backdrop: {
     flex: 1,
-    justifyContent: 'flex-start',
   },
-  card: {
-    width: '100%',
-    maxWidth: 340,
-    maxHeight: '82%',
+  backdropDesktop: {
+    backgroundColor: 'transparent',
+  },
+  backdropPhone: {
+    backgroundColor: 'rgba(0, 0, 0, 0.36)',
+    justifyContent: 'flex-end',
+  },
+  desktopCard: {
     borderRadius: radius.surface,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     overflow: 'hidden',
-    ...elevated('floating'),
   },
-  cardHeader: {
+  phoneSheet: {
+    width: '100%',
+    borderTopLeftRadius: radius.sheet,
+    borderTopRightRadius: radius.sheet,
+    borderTopWidth: 1,
+    overflow: 'hidden',
+  },
+  headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: spacing.md + 2,
-    paddingTop: spacing.sm + 4,
-    paddingBottom: spacing.xs + 2,
+    paddingBottom: 8,
+    gap: 8,
   },
-  cardTitle: {
-    fontSize: typeScale.body,
+  titleText: {
+    fontSize: 16,
+    lineHeight: 22,
     fontWeight: weight.strong,
-    flexShrink: 1,
+    flex: 1,
+    minWidth: 0,
   },
   closeBtn: {
-    width: 24,
-    height: 24,
-    borderRadius: radius.pill,
+    width: 44,
+    height: 44,
+    borderRadius: radius.item,
+    borderWidth: 2,
+    borderColor: 'transparent',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   scroll: {
     flexGrow: 0,
     flexShrink: 1,
   },
   scrollContent: {
-    paddingHorizontal: spacing.md + 2,
-    paddingTop: spacing.xs,
-    paddingBottom: spacing.md,
-    gap: spacing.md,
+    paddingTop: 4,
+    gap: 16,
   },
-  contextSection: {
+  sectionGroup: {
+    gap: 8,
+  },
+  contextTopRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  pctText: {
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: weight.medium,
+    fontVariant: ['tabular-nums'],
+    flexShrink: 0,
+  },
+  progressTrack: {
+    width: '100%',
+    height: 4,
+    borderRadius: radius.mark,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: 4,
+    borderRadius: radius.mark,
+  },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+  },
+  usageHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.md,
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
   },
-  contextCopy: {
-    flex: 1,
-    minWidth: 0,
-    gap: 3,
-  },
-  sectionLabel: {
-    fontSize: 12,
+  sectionHeading: {
+    fontSize: 13,
+    lineHeight: 18,
     fontWeight: weight.medium,
+    flexShrink: 0,
   },
-  contextMetric: {
-    fontSize: 15,
+  periodRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flexShrink: 0,
+  },
+  periodBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    paddingHorizontal: 10,
+    borderRadius: radius.item,
+    borderWidth: 2,
+    borderColor: 'transparent',
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  periodBtnText: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: weight.regular,
+  },
+  periodIndicator: {
+    position: 'absolute',
+    left: 8,
+    right: 8,
+    bottom: 4,
+    height: 2,
+    borderRadius: radius.inline,
+  },
+  mainNumber: {
+    fontSize: 26,
+    lineHeight: 32,
     fontWeight: weight.strong,
     fontVariant: ['tabular-nums'],
   },
-  contextUnreported: {
-    fontSize: 11.5,
+  ioRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    columnGap: 16,
+    rowGap: 4,
+  },
+  cacheLine: {
+    marginTop: 4,
+    fontSize: 13,
+    lineHeight: 18,
+    fontVariant: ['tabular-nums'],
+  },
+  captionText: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  tabular: {
+    fontVariant: ['tabular-nums'],
+  },
+  trendWrap: {
+    marginTop: 4,
+  },
+  trendBlock: {
+    gap: 4,
+  },
+  axisRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.xs,
+  },
+  axisText: {
+    fontSize: 12,
     lineHeight: 16,
-  },
-  statsWrap: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: spacing.sm + 2,
-  },
-  statSlot: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: 'row',
-    alignItems: 'stretch',
-  },
-  statDivider: {
-    width: StyleSheet.hairlineWidth,
-    marginVertical: 2,
-    opacity: 0.75,
-  },
-  statCol: {
-    flex: 1,
-    minWidth: 0,
-    paddingRight: 6,
-    gap: 2,
-  },
-  statColIndented: {
-    paddingLeft: 8,
-  },
-  statLabel: {
-    fontSize: 10.5,
-    lineHeight: 14,
-  },
-  statValue: {
-    fontSize: 13.5,
-    lineHeight: 17,
-    fontWeight: weight.strong,
     fontVariant: ['tabular-nums'],
+  },
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 44,
+  },
+  errorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  retryBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    borderRadius: radius.item,
+    borderWidth: 2,
+    borderColor: 'transparent',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retryText: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: weight.strong,
   },
 });
-
-let styles = makeStyles();
-onThemeChange(() => { styles = makeStyles(); });
