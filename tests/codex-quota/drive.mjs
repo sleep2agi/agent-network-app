@@ -142,7 +142,7 @@ const fixtureInit = ({ mode = 'full', themeMode = 'light' }) => {
         ...(quota ? { codex_quota: quota } : {}),
       };
     }
-    return null;
+    return undefined;
   };
 };
 
