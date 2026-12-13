@@ -34,6 +34,32 @@ export function runtimeBrandMeta(brand: RuntimeBrand): RuntimeBrandMeta {
   return BRAND_META[brand];
 }
 
+/**
+ * #6186 — 节点页双端统一使用的品牌文案（告别 14px 孤立圆环斜线误观为「🚫」）：
+ * - 已知品牌（如 grok-sdk / grok-build-acp / codex-app-server）返回简洁品牌名（Grok / Codex / Claude / OpenCode / Antigravity）；
+ * - 未知 runtime 原样返回 trim 后的字符串；
+ * - 缺值/空白返回 null（由调用方隐藏并去除多余分隔点）。
+ */
+export function formatRuntimeBrandLabel(rawRuntime?: string | null): string | null {
+  const trimmed = (rawRuntime ?? '').trim();
+  if (!trimmed) return null;
+  const brand = resolveRuntimeBrand(trimmed);
+  return brand ? BRAND_META[brand].label : trimmed;
+}
+
+/** #6186 — 节点页两行身份头第二行「品牌 · 模型」：品牌用友好文案，未知引擎显原名，缺值不留多余分隔点。 */
+export function formatNodeIdentitySubline(input: {
+  runtime?: string | null;
+  model?: string | null;
+}): { brand: string | null; model: string | null; text: string } {
+  const brand = formatRuntimeBrandLabel(input.runtime);
+  const model = (input.model ?? '').trim() || null;
+  if (brand && model) return { brand, model, text: `${brand} · ${model}` };
+  if (brand) return { brand, model: null, text: brand };
+  if (model) return { brand: null, model, text: model };
+  return { brand: null, model: null, text: '' };
+}
+
 /** 供无障碍标签与桌面悬停提示使用：在展示 LOGO 的同时完整保留底层运行时名称。 */
 export function runtimeBrandTooltip(rawRuntime: string): string {
   const trimmed = rawRuntime.trim();

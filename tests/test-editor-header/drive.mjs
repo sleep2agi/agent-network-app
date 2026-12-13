@@ -94,7 +94,13 @@ for (const [name, V] of Object.entries(VIEWPORTS)) {
 
     await surface('rules', async (page) => {
       await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'nodeDetail', alias: '示例-A' }));
-      await press(page.getByText('规则文件', { exact: true }).first());
+      await page.locator(tid('node-section-nav')).waitFor({ timeout: 15000 });
+      if (await page.locator(tid('node-section-picker-trigger')).count()) {
+        await press(page.locator(tid('node-section-picker-trigger')));
+        await press(page.locator(tid('node-section-option-rules')));
+      } else {
+        await press(page.getByText('规则文件', { exact: true }).first());
+      }
       await page.getByText('示例规则文件').first().waitFor({ timeout: 15000 });
       await press(page.getByLabel('全屏阅读规则文件').first());
       const modal = page.locator('[aria-modal="true"]').last();

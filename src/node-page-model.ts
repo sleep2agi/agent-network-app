@@ -4,6 +4,8 @@
 // 纯逻辑,不 import react-native。
 import type { NodeInfoFact } from './node-info';
 import { pathTo, type OrgData } from './org-model';
+import { pickAccessibleColor } from './codex-quota-model';
+import { mixHex } from './theme';
 
 export type NodeSectionKey = 'overview' | 'model' | 'secrets' | 'rules' | 'skills' | 'files' | 'tasks' | 'schedules' | 'logs' | 'permissions' | 'danger';
 
@@ -32,6 +34,112 @@ export const NODE_SECTIONS: readonly NodeSection[] = [
   { key: 'permissions', label: '权限', icon: 'shield-checkmark-outline' },
   { key: 'danger', label: '危险操作', icon: 'warning-outline' },
 ];
+
+/** #6186 — 手机端全部分区底部 Sheet 的语义分组（沿用 NODE_SECTIONS 全称与顺序，危险操作独立末组）。 */
+export const NODE_SECTION_GROUPS: readonly (readonly NodeSectionKey[])[] = [
+  ['overview'],
+  ['model', 'secrets', 'rules', 'skills', 'files'],
+  ['tasks', 'schedules', 'logs'],
+  ['permissions'],
+  ['danger'],
+];
+
+/** 按 NODE_SECTION_GROUPS 对当前可见分区做分组，空组彻底省略不留分隔线。 */
+export function groupNodeSections(visible: readonly NodeSectionKey[]): NodeSection[][] {
+  const byKey = new Map<NodeSectionKey, NodeSection>(NODE_SECTIONS.map(s => [s.key, s]));
+  const visibleSet = new Set<NodeSectionKey>(visible);
+  const groups: NodeSection[][] = [];
+  for (const keys of NODE_SECTION_GROUPS) {
+    const rows: NodeSection[] = [];
+    for (const k of keys) {
+      if (!visibleSet.has(k)) continue;
+      const item = byKey.get(k);
+      if (item) rows.push(item);
+    }
+    if (rows.length > 0) groups.push(rows);
+  }
+  return groups;
+}
+
+/** #6186 — 节点身份头首行状态文案（状态点只表达状态，优先完整展示）。 */
+export function formatNodeStatusLabel(status?: string | null, online = true): string {
+  const raw = (status ?? '').trim().toLowerCase();
+  if (!online || raw === 'offline') return '离线';
+  if (raw === 'working' || raw === 'running' || raw === 'busy') return '工作中';
+  if (raw === 'idle' || raw === 'online' || raw === 'ready') return '在线';
+  if (raw === 'error' || raw === 'failed') return '异常';
+  if (raw === 'blocked') return '阻塞';
+  return (status ?? '').trim() || '在线';
+}
+
+/** #6186 — 节点页桌面端右侧额度/用量摘要是否可与双行身份同右行（空间不足则退回概览正文卡）。 */
+export function desktopHeaderShowsInlineQuota(paneWidth: number): boolean {
+  return Number.isFinite(paneWidth) && paneWidth >= 920;
+}
+
+/** #6186 — 节点页所有实底按钮/行/聚焦框的 10 主题无降透明配色解析（文字 ≥4.5:1，图标/焦框 ≥3:1）。 */
+export function resolveNodeDetailSurfaceColors(
+  palette: {
+    bg: string;
+    card: string;
+    subtleFill: string;
+    rowHover: string;
+    groupedRowPressed: string;
+    accent: string;
+    onAccent: string;
+    text: string;
+    textSecondary: string;
+    failed: string;
+  },
+  mode: 'light' | 'dark',
+  opts: {
+    kind: 'primary' | 'cardRow' | 'iconOnBg' | 'iconOnCard' | 'dangerRow';
+    state: 'default' | 'hovered' | 'pressed';
+  },
+): { bg: string; fg: string; subFg: string; focusRing: string } {
+  const focusRingOnCard = pickAccessibleColor(palette.accent, palette.card, 3, palette.text);
+  const focusRingOnBg = pickAccessibleColor(palette.accent, palette.bg, 3, palette.text);
+  if (opts.kind === 'primary') {
+    const mixTarget = mode === 'dark' ? '#ffffff' : '#000000';
+    const bg = opts.state === 'pressed'
+      ? mixHex(palette.accent, mixTarget, 0.16)
+      : opts.state === 'hovered'
+        ? mixHex(palette.accent, mixTarget, 0.08)
+        : palette.accent;
+    const fg = pickAccessibleColor(palette.onAccent, bg, 4.5, palette.text);
+    return { bg, fg, subFg: fg, focusRing: focusRingOnCard };
+  }
+  if (opts.kind === 'iconOnBg') {
+    const bg = opts.state === 'pressed'
+      ? palette.groupedRowPressed
+      : opts.state === 'hovered'
+        ? palette.rowHover
+        : palette.bg;
+    const fg = pickAccessibleColor(palette.textSecondary, bg, 4.5, palette.text);
+    return { bg, fg, subFg: fg, focusRing: focusRingOnBg };
+  }
+  if (opts.kind === 'iconOnCard') {
+    const bg = opts.state === 'pressed'
+      ? palette.groupedRowPressed
+      : opts.state === 'hovered'
+        ? palette.rowHover
+        : palette.card;
+    const fg = pickAccessibleColor(palette.textSecondary, bg, 4.5, palette.text);
+    return { bg, fg, subFg: fg, focusRing: focusRingOnCard };
+  }
+  const bg = opts.state === 'pressed'
+    ? palette.groupedRowPressed
+    : opts.state === 'hovered'
+      ? palette.rowHover
+      : palette.card;
+  if (opts.kind === 'dangerRow') {
+    const fg = pickAccessibleColor(palette.failed, bg, 4.5, palette.text);
+    return { bg, fg, subFg: fg, focusRing: focusRingOnCard };
+  }
+  const fg = pickAccessibleColor(palette.text, bg, 4.5, palette.text);
+  const subFg = pickAccessibleColor(palette.textSecondary, bg, 4.5, palette.text);
+  return { bg, fg, subFg, focusRing: focusRingOnCard };
+}
 
 /** 窄于这个宽度:左栏换成顶部分段标签(与设置页同一断点)。 */
 export const NODE_PAGE_COMPACT_WIDTH = 640;

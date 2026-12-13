@@ -4,6 +4,11 @@ import { registerTranslations } from './i18n';
 export const nodeDescTranslations = {
   'nodeDesc.title': ['职责介绍', 'Responsibilities'],
   'nodeDesc.hint': ['给其他节点和同事看的：它负责什么、能干什么、什么事找它。别的节点派活前会读到。规则文件（AGENTS.md）是它给自己看的，不一样。', 'For other nodes and people: what it owns, what it can do, when to ask it. Other nodes read this before handing it work. The rules file (AGENTS.md) is for the node itself.'],
+  'nodeDesc.editHint': ['告诉同事这个节点负责什么。', 'Tell teammates what this node is responsible for.'],
+  'nodeDesc.add': ['添加', 'Add'],
+  'nodeDesc.unfilled': ['未填写', 'Not set'],
+  'nodeDesc.expand': ['展开全文', 'Show more'],
+  'nodeDesc.collapse': ['收起', 'Show less'],
   'nodeDesc.empty': ['还没写职责介绍。写清楚它负责什么、能干什么，别的节点才知道什么事该找它。', 'No responsibilities yet. Describe what it owns and can do so other nodes know when to ask it.'],
   'nodeDesc.edit': ['编辑', 'Edit'],
   'nodeDesc.write': ['写职责介绍', 'Write responsibilities'],
