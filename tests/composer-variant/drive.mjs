@@ -1019,12 +1019,34 @@ try {
     await page.waitForFunction(() => (document.querySelector('[data-testid="composer-model"]')?.textContent || '').trim() === 'grok-3-fast', null, { timeout: 10000 });
     await page.waitForFunction(() => window.__vConfigReads >= 1, null, { timeout: 10000 });
 
+    // Deterministic non-AGY ACP open-fill-save helper: wait for mount fetchNodeConfig and
+    // the one-shot acpPrefilled useEffect (ComposerModelPalette.tsx:273/333) to settle before
+    // filling, so the passive prefill cannot overwrite user input back to the previous model
+    // and the mount readback cannot arrive out-of-order after save.
+    const openAndSubmitAcpModel = async (expectedPrefill, nextModel) => {
+      const readsBeforeOpen = await page.evaluate(() => window.__vConfigReads);
+      await page.getByTestId('composer-model-entry').click();
+      await page.getByTestId('model-palette-acp-input').waitFor({ timeout: 5000 });
+      await page.waitForFunction(({ prevReads, prefill }) => {
+        const input = document.querySelector('[data-testid="model-palette-acp-input"]');
+        const save = document.querySelector('[data-testid="model-palette-acp-save"]');
+        return window.__vConfigReads > prevReads
+          && !document.querySelector('[data-testid="model-palette-unconfirmed"]')
+          && !!input && input.value === prefill
+          && !!save && save.getAttribute('aria-disabled') !== 'true';
+      }, { prevReads: readsBeforeOpen, prefill: expectedPrefill }, { timeout: 5000 });
+      await page.getByTestId('model-palette-acp-input').fill(nextModel);
+      await page.waitForFunction(target => {
+        const input = document.querySelector('[data-testid="model-palette-acp-input"]');
+        return !!input && input.value === target;
+      }, nextModel, { timeout: 5000 });
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await page.getByTestId('model-palette-acp-save').click();
+    };
+
     await page.evaluate(() => { window.__vMode = 'acp-restart-stale-id'; window.__vConfirmDelayMs = 0; });
     const grokWritesBefore = await page.evaluate(() => window.__vWrites.length);
-    await page.getByTestId('composer-model-entry').click();
-    await page.getByTestId('model-palette-acp-input').waitFor({ timeout: 5000 });
-    await page.getByTestId('model-palette-acp-input').fill('grok-4-reasoning');
-    await page.getByTestId('model-palette-acp-save').click();
+    await openAndSubmitAcpModel('grok-3-fast', 'grok-4-reasoning');
     await page.getByTestId('model-palette-unconfirmed').waitFor({ timeout: 5000 });
     await page.getByTestId('model-palette-close').click();
     await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 2000 });
@@ -1085,12 +1107,28 @@ try {
 
     // Confirm writability restored: switch to grok-4-fast cleanly!
     await page.evaluate(() => { window.__vMode = 'applied'; });
-    await page.getByTestId('composer-model-entry').click();
-    await page.getByTestId('model-palette-acp-input').waitFor({ timeout: 5000 });
-    await page.getByTestId('model-palette-acp-input').fill('grok-4-fast');
-    await page.getByTestId('model-palette-acp-save').click();
-    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-model"]')?.textContent || '').trim() === 'grok-4-fast'
-      && !document.querySelector('[data-testid="model-palette-unconfirmed"]'), null, { timeout: 5000 });
+    await openAndSubmitAcpModel('grok-4-reasoning', 'grok-4-fast');
+    try {
+      await page.waitForFunction(() => (document.querySelector('[data-testid="composer-model"]')?.textContent || '').trim() === 'grok-4-fast'
+        && !document.querySelector('[data-testid="model-palette-unconfirmed"]'), null, { timeout: 5000 });
+    } catch (err) {
+      const diag = await page.evaluate(() => ({
+        model: document.querySelector('[data-testid="composer-model"]')?.textContent?.trim() ?? null,
+        unconfirmed: !!document.querySelector('[data-testid="model-palette-unconfirmed"]'),
+        acpInput: document.querySelector('[data-testid="model-palette-acp-input"]')?.value ?? null,
+        acpError: document.querySelector('[data-testid="model-palette-acp-error"]')?.textContent ?? null,
+        acpNotice: document.querySelector('[data-testid="model-palette-acp-notice"]')?.textContent ?? null,
+        writes: window.__vWrites.map(w => w.patch),
+        grok: window.__vNodes.Grok ? {
+          rev: window.__vNodes.Grok.config_revision,
+          model: window.__vNodes.Grok.model,
+          effective: window.__vNodes.Grok.model_effective,
+          lastUpdate: window.__vNodes.Grok.last_update,
+        } : null,
+      }));
+      console.error('DIAG non-AGY ACP restore timeout:', JSON.stringify(diag));
+      throw err;
+    }
     ck('1280 non-AGY ACP writability restores cleanly after read-only refresh unlock',
       (await page.evaluate(() => window.__vWrites.length)) === grokWritesBefore + 2);
 
