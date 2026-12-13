@@ -1,0 +1,120 @@
+// #6180 — Pure state, network/node-scoped version recheck matching, and responsive layout helpers
+// for the OpenCode V2 node upgrade prompt. Zero React Native imports so unit tests execute directly.
+import {
+  checkOpenCodeV2NodeVersion,
+  type OpenCodeV2VersionGateResult,
+  type StatusSessionVersionRow,
+} from './opencode-v2-version-gate';
+
+export interface ScopedStatusSessionRow extends StatusSessionVersionRow {
+  network_id?: string | null;
+}
+
+export type VersionRecheckFeedbackKind = 'still_outdated' | 'failed';
+
+export type VersionRecheckOutcome =
+  | { kind: 'still_outdated'; version: string; gate: OpenCodeV2VersionGateResult }
+  | { kind: 'upgraded'; version: string; gate: OpenCodeV2VersionGateResult }
+  | { kind: 'failed' };
+
+/**
+ * Pick the freshest self-reported `agent-node` version for a single `(networkId, nodeId)` pair
+ * from a fresh `/api/status` response.
+ *
+ * Strict isolation rules:
+ * - Never matches by alias alone and never accepts a different `node_id`.
+ * - When `targetNetworkId` is provided and a row explicitly carries a different `network_id`, ignore it.
+ * - Never falls back to any cached `node.version` — returns `null` if no fresh version row matched.
+ */
+export function extractFreshScopedNodeVersion(
+  sessions: readonly ScopedStatusSessionRow[] | null | undefined,
+  targetNodeId: string,
+  targetNetworkId?: string | null,
+): string | null {
+  if (!Array.isArray(sessions)) return null;
+  const wantNode = targetNodeId.trim();
+  if (!wantNode) return null;
+  const wantNet = typeof targetNetworkId === 'string' ? targetNetworkId.trim() : '';
+
+  let best: { version: string; ts: number } | null = null;
+  for (const row of sessions) {
+    if (!row || typeof row !== 'object') continue;
+    const rowNode = typeof row.node_id === 'string' ? row.node_id.trim() : '';
+    if (rowNode !== wantNode) continue;
+    const rowNet = typeof row.network_id === 'string' ? row.network_id.trim() : '';
+    if (wantNet && rowNet && rowNet !== wantNet) continue;
+    const version = typeof row.version === 'string' ? row.version.trim() : '';
+    if (!version) continue;
+    const ts = row.updated_at ? Date.parse(row.updated_at) || 0 : 0;
+    if (!best || ts >= best.ts) {
+      best = { version, ts };
+    }
+  }
+  return best?.version ?? null;
+}
+
+/**
+ * Evaluate a freshly fetched `/api/status` session list for an explicit user-triggered version recheck.
+ *
+ * - Failed fetch (`sessions === null | undefined`) or missing matching `(networkId, nodeId)` row
+ *   yields `{ kind: 'failed' }` (never misrepresents stale cached state as a fresh check).
+ * - Confirmed `< 2.5.2` yields `{ kind: 'still_outdated', version, gate }`.
+ * - `>= 2.5.2` (including `2.5.2-preview.*`) or explicit non-semver/dev version reported by the
+ *   matching node yields `{ kind: 'upgraded', version, gate }`, strictly following `opencode-v2-version-gate.ts`.
+ */
+export function evaluateVersionRecheckResult(
+  sessions: readonly ScopedStatusSessionRow[] | null | undefined,
+  targetNodeId: string,
+  targetNetworkId?: string | null,
+): VersionRecheckOutcome {
+  const freshVersion = extractFreshScopedNodeVersion(sessions, targetNodeId, targetNetworkId);
+  if (!freshVersion) return { kind: 'failed' };
+  const gate = checkOpenCodeV2NodeVersion(freshVersion);
+  if (gate.blocked) {
+    return { kind: 'still_outdated', version: freshVersion, gate };
+  }
+  return { kind: 'upgraded', version: freshVersion, gate };
+}
+
+/**
+ * Build a scope identity token for rejecting late async responses after switching node, network, or account.
+ */
+export function versionRecheckScopeKey(
+  cfg: { serverUrl: string; token: string; networkId?: string },
+  nodeId: string,
+): string {
+  return `${cfg.serverUrl}\u0000${cfg.token}\u0000${cfg.networkId ?? ''}\u0000${nodeId.trim()}`;
+}
+
+/**
+ * Decide whether the two-column version comparison (`vX.Y.Z → ≥ 2.5.2`) should stack into
+ * two vertical key-value rows to prevent clipping or horizontal overflow on narrow screens,
+ * large font scales, or long pre-release suffixes.
+ */
+export function shouldStackVersionComparison(
+  innerWidth: number,
+  displayVersion: string,
+  requiredVersion: string,
+  fontScale = 1,
+): boolean {
+  const scale = Number.isFinite(fontScale) && fontScale > 0 ? fontScale : 1;
+  const charW = 8.6 * scale;
+  const requiredText = `≥ ${requiredVersion}`;
+  const needed = (displayVersion.length + requiredText.length) * charW + 38 * scale;
+  if (innerWidth <= 0) return false;
+  return innerWidth < needed;
+}
+
+/** Compact dialog sizing tokens aligned to #6180 R0 spec (#88266). */
+export function compactUpgradeDialogMetrics(viewportWidth: number): {
+  isDesktop: boolean;
+  maxWidth: number;
+  cardPadding: number;
+} {
+  const isDesktop = viewportWidth >= 768;
+  return {
+    isDesktop,
+    maxWidth: isDesktop ? 420 : 358,
+    cardPadding: isDesktop ? 20 : 16,
+  };
+}

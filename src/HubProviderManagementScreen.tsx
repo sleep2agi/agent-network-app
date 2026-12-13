@@ -28,6 +28,12 @@ import {
 } from './opencode-v2-provider-model';
 import { checkOpenCodeV2NodeVersion, enrichNodesWithStatusVersions } from './opencode-v2-version-gate';
 import {
+  evaluateVersionRecheckResult,
+  type ScopedStatusSessionRow,
+  type VersionRecheckFeedbackKind,
+} from './opencode-v2-version-recheck';
+import { OpenCodeV2UpgradeCompactSummary } from './OpenCodeV2UpgradePrompt';
+import {
   HUB_PROVIDER_PRESETS,
   applyHubProviderPreset,
   detectHubProviderPresetId,
@@ -66,6 +72,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const [v2Nodes, setV2Nodes] = useState<HubNode[] | null>(null);
   const [v2ApplyingId, setV2ApplyingId] = useState<string | null>(null);
   const [v2Receipts, setV2Receipts] = useState<Record<string, { ok: boolean; text: string }>>({});
+  const [v2RecheckingIds, setV2RecheckingIds] = useState<Record<string, boolean>>({});
+  const [v2RecheckFeedback, setV2RecheckFeedback] = useState<Record<string, VersionRecheckFeedbackKind>>({});
   const [form, setForm] = useState<HubProviderForm>({ ...EMPTY_HUB_PROVIDER });
   const [selectedPreset, setSelectedPreset] = useState<HubProviderPresetId | null>(null);
   const [credentialMode, setCredentialMode] = useState<'key' | 'reference'>('key');
@@ -92,6 +100,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const bindingsReading = useRef<AbortController | null>(null);
   const testingCtrl = useRef<AbortController | null>(null);
   const syncingCtrl = useRef<AbortController | null>(null);
+  const v2RecheckLocks = useRef<Set<string>>(new Set());
+  const v2RecheckEpoch = useRef(0);
   const locked = useRef(false);
   const live = useRef(true);
   const secure = providerWriteTransportAllowed(cfg.serverUrl);
@@ -104,6 +114,10 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     reading.current?.abort();
     const ctrl = new AbortController(); reading.current = ctrl;
     setLoading(true); setRows(null); setDaemons(null); setV2Nodes(null); choose(null); setTargets([]); setConfirm(false); setReceipts({}); setV2Receipts({});
+    v2RecheckEpoch.current += 1;
+    v2RecheckLocks.current.clear();
+    setV2RecheckingIds({});
+    setV2RecheckFeedback({});
     setTestOutcomes({}); setDiscoveredModelsById({}); setBindingsOutcome(null); setSyncSelection([]); setSyncSummaryNote(null); setSyncReceipts({});
     const [catalog, hosts, names, nodeList, statusRes] = await Promise.all([
       readHubProviderCatalogInfo(cfg, ctrl.signal),
@@ -128,6 +142,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       bindingsReading.current?.abort();
       testingCtrl.current?.abort();
       syncingCtrl.current?.abort();
+      v2RecheckEpoch.current += 1;
+      v2RecheckLocks.current.clear();
     };
   }, []);
   const refreshBindings = async (providerId: string) => {
@@ -298,6 +314,46 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       }
     } finally {
       if (live.current) setV2ApplyingId(null);
+    }
+  };
+  const recheckOpenCodeV2NodeVersion = async (targetNode: HubNode) => {
+    const nodeId = targetNode.node_id;
+    if (!nodeId || v2RecheckLocks.current.has(nodeId)) return;
+    v2RecheckLocks.current.add(nodeId);
+    const epoch = v2RecheckEpoch.current;
+    setV2RecheckingIds(old => ({ ...old, [nodeId]: true }));
+    try {
+      const statusRes = await fetchScopedStatus(cfg).catch(() => null);
+      if (!live.current || v2RecheckEpoch.current !== epoch) return;
+      const sessions = (statusRes?.sessions ?? null) as readonly ScopedStatusSessionRow[] | null;
+      const outcome = evaluateVersionRecheckResult(sessions, nodeId, cfg.networkId);
+      if (outcome.kind === 'failed') {
+        setV2RecheckFeedback(old => ({ ...old, [nodeId]: 'failed' }));
+        return;
+      }
+      setV2Nodes(old => (old ?? []).map(item => (item.node_id === nodeId ? { ...item, version: outcome.version } : item)));
+      if (outcome.kind === 'still_outdated') {
+        setV2RecheckFeedback(old => ({ ...old, [nodeId]: 'still_outdated' }));
+      } else {
+        setV2RecheckFeedback(old => {
+          if (!(nodeId in old)) return old;
+          const next = { ...old };
+          delete next[nodeId];
+          return next;
+        });
+      }
+    } finally {
+      if (v2RecheckEpoch.current === epoch) {
+        v2RecheckLocks.current.delete(nodeId);
+        if (live.current) {
+          setV2RecheckingIds(old => {
+            if (!(nodeId in old)) return old;
+            const next = { ...old };
+            delete next[nodeId];
+            return next;
+          });
+        }
+      }
     }
   };
   const button = (label: string, onPress: () => void, disabled = false, primary = false, testID?: string) =>
@@ -697,42 +753,25 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                     </Text>
                   </View>
                   {button(
-                    versionGate.blocked
-                      ? 'hubProvider.opencodeV2VersionBlockedAction'
-                      : applying
-                        ? 'hubProvider.opencodeV2Applying'
-                        : 'hubProvider.opencodeV2Apply',
+                    applying
+                      ? 'hubProvider.opencodeV2Applying'
+                      : 'hubProvider.opencodeV2Apply',
                     () => void applyToOpenCodeV2(n),
                     busy || !canApplyV2 || Boolean(v2ApplyingId) || versionGate.blocked,
                     !versionGate.blocked,
                     `hub-provider-apply-opencode-${n.node_id}`,
                   )}
                 </View>
-                {versionGate.blocked && versionGate.currentVersion ? (
-                  <View
+                {versionGate.blocked && versionGate.displayVersion ? (
+                  <OpenCodeV2UpgradeCompactSummary
+                    displayVersion={versionGate.displayVersion}
+                    requiredVersion={versionGate.requiredVersion}
+                    checking={Boolean(v2RecheckingIds[n.node_id])}
+                    feedback={v2RecheckFeedback[n.node_id] ?? null}
+                    onRecheck={() => { void recheckOpenCodeV2NodeVersion(n); }}
                     testID={`hub-provider-opencode-version-gate-${n.node_id}`}
-                    style={{
-                      gap: 4,
-                      padding: spacing.sm + 2,
-                      borderRadius: radius.sm,
-                      backgroundColor: colors.tonalBg,
-                      borderWidth: 1,
-                      borderColor: colors.blocked,
-                    }}
-                  >
-                    <Text style={{ color: colors.blocked, fontSize: 12, fontWeight: '600' }}>
-                      {t('hubProvider.opencodeV2VersionLine', {
-                        current: versionGate.currentVersion,
-                        required: versionGate.requiredVersion,
-                      })}
-                    </Text>
-                    <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
-                      {t('hubProvider.opencodeV2VersionHint', {
-                        current: versionGate.currentVersion,
-                        required: versionGate.requiredVersion,
-                      })}
-                    </Text>
-                  </View>
+                    recheckTestID={`hub-provider-opencode-version-recheck-${n.node_id}`}
+                  />
                 ) : null}
                 {receipt ? (
                   <Text

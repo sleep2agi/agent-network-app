@@ -6,7 +6,7 @@
 //   - Instant catalog/model refresh callback after every connect/activate/delete
 //   - Reusable panel (`OpenCodeV2ProviderPanel`) + `<DialogFrame>` modal (`OpenCodeV2ProviderModal`)
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { openExternal } from './open-external';
 import { Text, TextInput } from './ui-text';
@@ -20,7 +20,14 @@ import {
 import { fetchHubSecrets, fetchScopedStatus, type HubConfig, type HubNode, type HubSecretKey } from './api';
 import { useTranslation } from './i18n-react';
 import './i18n-hub-provider-management';
-import { checkOpenCodeV2NodeVersion, enrichNodesWithStatusVersions } from './opencode-v2-version-gate';
+import { checkOpenCodeV2NodeVersion } from './opencode-v2-version-gate';
+import { compactUpgradeDialogMetrics, type ScopedStatusSessionRow } from './opencode-v2-version-recheck';
+import {
+  OpenCodeV2UpgradeActionButton,
+  OpenCodeV2UpgradePromptBody,
+  useOpenCodeV2VersionGate,
+  type OpenCodeV2VersionGateController,
+} from './OpenCodeV2UpgradePrompt';
 import type { PaletteCatalogSnapshot } from './composer-model-palette';
 import { colors, onThemeChange, radius, spacing, type as typeScale, weight } from './theme';
 import {
@@ -94,6 +101,10 @@ export interface OpenCodeV2ProviderPanelProps {
   initialTab?: 'connected' | 'all' | 'custom';
   /** Called immediately after connect / OAuth complete / activate / delete so model lists refresh. */
   onCatalogChanged?: (snapshot: PaletteCatalogSnapshot | null) => void;
+  /** Optional shared version-gate controller when hosted inside OpenCodeV2ProviderModal. */
+  versionGateController?: OpenCodeV2VersionGateController;
+  /** Reports whether the panel is currently showing a compact short state (loading / error / unsupported / blocked). */
+  onShortStateChange?: (short: boolean) => void;
 }
 
 export function OpenCodeV2ProviderPanel({
@@ -102,16 +113,18 @@ export function OpenCodeV2ProviderPanel({
   embedded = false,
   initialTab = 'connected',
   onCatalogChanged,
+  versionGateController,
+  onShortStateChange,
 }: OpenCodeV2ProviderPanelProps) {
   const { t } = useTranslation();
+  const { width: winWidth } = useWindowDimensions();
+  const isDesktop = compactUpgradeDialogMetrics(winWidth).isDesktop;
   const [, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
 
-  const [resolvedVersion, setResolvedVersion] = useState<string | null>(() => node.version ?? null);
-  useEffect(() => {
-    setResolvedVersion(node.version ?? null);
-  }, [node.node_id, node.version]);
-  const versionGate = useMemo(() => checkOpenCodeV2NodeVersion(resolvedVersion), [resolvedVersion]);
+  const localGate = useOpenCodeV2VersionGate(cfg, versionGateController ? null : node);
+  const gateCtrl = versionGateController ?? localGate;
+  const { resolvedVersion, versionGate, rechecking, feedback, recheckVersion, applyInitialStatusSessions } = gateCtrl;
   const effectiveNode = useMemo(
     () => (resolvedVersion && resolvedVersion !== node.version ? { ...node, version: resolvedVersion } : node),
     [node, resolvedVersion],
@@ -119,7 +132,7 @@ export function OpenCodeV2ProviderPanel({
 
   const [tab, setTab] = useState<'connected' | 'all' | 'custom'>(initialTab);
   const [customCount, setCustomCount] = useState(0);
-  const [loading, setLoading] = useState(() => !checkOpenCodeV2NodeVersion(node.version).blocked);
+  const [loading, setLoading] = useState(() => !versionGate.blocked);
   const [unsupportedMsg, setUnsupportedMsg] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [integrations, setIntegrations] = useState<OpenCodeV2IntegrationSummary[]>([]);
@@ -191,13 +204,13 @@ export function OpenCodeV2ProviderPanel({
     setFieldErrors({});
   }, []);
 
-  const loadAll = useCallback(async (opts?: { silent?: boolean; recheckVersion?: boolean }) => {
+  const loadAll = useCallback(async (opts?: { silent?: boolean }) => {
     abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     setLoadError(null);
     setUnsupportedMsg(null);
-    let currentVersion: string | null = opts?.recheckVersion ? null : (node.version?.trim() || null);
+    let currentVersion: string | null = resolvedVersion?.trim() || node.version?.trim() || null;
     if (currentVersion && checkOpenCodeV2NodeVersion(currentVersion).blocked) {
       setLoading(false);
       return;
@@ -206,9 +219,7 @@ export function OpenCodeV2ProviderPanel({
     if (!currentVersion) {
       const statusRes = await fetchScopedStatus(cfg).catch(() => null);
       if (!mountedRef.current || ctrl.signal.aborted) return;
-      const enriched = enrichNodesWithStatusVersions([node], statusRes?.sessions)[0];
-      currentVersion = enriched?.version?.trim() || node.version?.trim() || null;
-      setResolvedVersion(currentVersion);
+      currentVersion = applyInitialStatusSessions(statusRes?.sessions as readonly ScopedStatusSessionRow[] | undefined);
     }
     if (checkOpenCodeV2NodeVersion(currentVersion).blocked) {
       setLoading(false);
@@ -236,7 +247,7 @@ export function OpenCodeV2ProviderPanel({
     if (!opts?.silent && creds.length === 0 && !list.some(i => (i.connections?.length ?? 0) > 0)) {
       setTab('all');
     }
-  }, [cfg.serverUrl, cfg.token, cfg.networkId, node.node_id, node.version]);
+  }, [cfg.serverUrl, cfg.token, cfg.networkId, node.node_id, node.version, resolvedVersion, applyInitialStatusSessions]);
 
   useEffect(() => { void loadAll(); }, [loadAll]);
 
@@ -715,10 +726,44 @@ export function OpenCodeV2ProviderPanel({
   };
 
   const rootStyle = [styles.rootBase, embedded ? styles.rootEmbedded : styles.rootModal];
+  const shortRootStyle = [styles.rootBase, embedded ? styles.rootEmbedded : styles.rootShortModal];
+  const isVersionBlocked = Boolean(versionGate.blocked && versionGate.displayVersion);
+  const isShortPanelState = loading || isVersionBlocked || Boolean(unsupportedMsg) || Boolean(loadError);
+
+  useEffect(() => {
+    onShortStateChange?.(isShortPanelState);
+  }, [isShortPanelState, onShortStateChange]);
+
+  if (isVersionBlocked && versionGate.displayVersion) {
+    return (
+      <View
+        style={[
+          styles.rootBase,
+          embedded ? styles.rootEmbedded : styles.rootShortModal,
+          embedded && styles.embeddedUpgradeCard,
+        ]}
+        testID="opencode-v2-version-gate"
+      >
+        <OpenCodeV2UpgradePromptBody
+          displayVersion={versionGate.displayVersion}
+          requiredVersion={versionGate.requiredVersion}
+          checking={rechecking}
+          feedback={feedback}
+          testID="opencode-v2-version-gate-body"
+        />
+        <OpenCodeV2UpgradeActionButton
+          checking={rechecking}
+          onRecheck={() => { void recheckVersion(); }}
+          fullWidth={!isDesktop}
+          testID="opencode-v2-version-recheck"
+        />
+      </View>
+    );
+  }
 
   if (loading) {
     return (
-      <View style={rootStyle} testID="opencode-v2-provider-loading">
+      <View style={shortRootStyle} testID="opencode-v2-provider-loading">
         <View style={styles.centerBox}>
           <ActivityIndicator color={colors.accent} />
           <Text style={styles.mutedText}>正在读取 OpenCode V2 Provider 目录…</Text>
@@ -727,60 +772,16 @@ export function OpenCodeV2ProviderPanel({
     );
   }
 
-  if (versionGate.blocked && versionGate.currentVersion) {
-    return (
-      <View style={rootStyle} testID="opencode-v2-version-gate">
-        <View style={[styles.noticeCard, { borderColor: colors.blocked }]}>
-          <Ionicons name="alert-circle-outline" size={20} color={colors.blocked} />
-          <View style={{ flex: 1, gap: 6 }}>
-            <Text style={styles.cardTitle}>{t('hubProvider.opencodeV2VersionTitle')}</Text>
-            <Text style={{ color: colors.blocked, fontSize: 13, fontWeight: '600' }}>
-              {t('hubProvider.opencodeV2VersionLine', {
-                current: versionGate.currentVersion,
-                required: versionGate.requiredVersion,
-              })}
-            </Text>
-            <Text style={styles.mutedText}>
-              {t('hubProvider.opencodeV2VersionHint', {
-                current: versionGate.currentVersion,
-                required: versionGate.requiredVersion,
-              })}
-            </Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm, marginTop: 2 }}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ disabled: true }}
-                disabled
-                testID="opencode-v2-version-blocked-action"
-                style={[styles.smallBtn, { opacity: 0.45 }]}
-              >
-                <Text style={styles.mutedText}>{t('hubProvider.opencodeV2VersionBlockedAction')}</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => void loadAll({ recheckVersion: true })}
-                accessibilityRole="button"
-                testID="opencode-v2-version-recheck"
-                style={styles.inlineLink}
-              >
-                <Text style={styles.linkText}>{t('hubProvider.opencodeV2VersionRecheck')}</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </View>
-    );
-  }
-
   if (unsupportedMsg) {
     return (
-      <View style={rootStyle} testID="opencode-v2-provider-unsupported">
+      <View style={shortRootStyle} testID="opencode-v2-provider-unsupported">
         <View style={styles.noticeCard}>
           <Ionicons name="information-circle-outline" size={20} color={colors.textSecondary} />
           <View style={{ flex: 1, gap: 6 }}>
             <Text style={styles.cardTitle}>需要升级 Hub 或节点</Text>
             <Text style={styles.mutedText}>{unsupportedMsg}</Text>
             <Pressable onPress={() => void loadAll()} accessibilityRole="button" style={styles.inlineLink}>
-              <Text style={styles.linkText}>重新检测</Text>
+              <Text style={styles.linkText}>{t('hubProvider.opencodeV2VersionRecheck')}</Text>
             </Pressable>
           </View>
         </View>
@@ -790,7 +791,7 @@ export function OpenCodeV2ProviderPanel({
 
   if (loadError) {
     return (
-      <View style={rootStyle} testID="opencode-v2-provider-error">
+      <View style={shortRootStyle} testID="opencode-v2-provider-error">
         <View style={styles.noticeCard}>
           <Ionicons name="alert-circle-outline" size={20} color={colors.failed} />
           <View style={{ flex: 1, gap: 6 }}>
@@ -1465,7 +1466,7 @@ export function OpenCodeV2ProviderPanel({
   );
 }
 
-/** Modal wrapper using `<DialogFrame>` (bounded height, keyboard avoidance, safe areas). */
+/** Modal wrapper using `<DialogFrame>` (compact content-sized dialog for upgrade/short states, full 620x680 panel for catalog/forms). */
 export function OpenCodeV2ProviderModal({
   visible,
   cfg,
@@ -1481,25 +1482,79 @@ export function OpenCodeV2ProviderModal({
   onClose: () => void;
   onCatalogChanged?: (snapshot: PaletteCatalogSnapshot | null) => void;
 }) {
+  const { t } = useTranslation();
+  const { width: winWidth } = useWindowDimensions();
+  const compactMetrics = compactUpgradeDialogMetrics(winWidth);
+  const activeNode = visible ? node : null;
+  const gateCtrl = useOpenCodeV2VersionGate(cfg, activeNode);
+  const [panelShortState, setPanelShortState] = useState(false);
+
+  useEffect(() => {
+    setPanelShortState(false);
+  }, [activeNode?.node_id, visible]);
+
   if (!visible || !node) return null;
+
+  const isBlocked = Boolean(gateCtrl.versionGate.blocked && gateCtrl.versionGate.displayVersion);
+
+  if (isBlocked && gateCtrl.versionGate.displayVersion) {
+    return (
+      <DialogFrame
+        title={t('hubProvider.opencodeV2ModalTitle')}
+        subtitle={node.alias}
+        subtitleLayout="stacked"
+        closeLabel={t('hubProvider.opencodeV2ModalClose')}
+        onClose={onClose}
+        scroll
+        compact
+        trapFocus
+        maxWidth={compactMetrics.maxWidth}
+        cardPadding={compactMetrics.cardPadding}
+        footer={(
+          <OpenCodeV2UpgradeActionButton
+            checking={gateCtrl.rechecking}
+            onRecheck={() => { void gateCtrl.recheckVersion(); }}
+            fullWidth={!compactMetrics.isDesktop}
+            testID="opencode-v2-version-recheck"
+          />
+        )}
+        testID="opencode-v2-provider-modal"
+      >
+        <OpenCodeV2UpgradePromptBody
+          displayVersion={gateCtrl.versionGate.displayVersion}
+          requiredVersion={gateCtrl.versionGate.requiredVersion}
+          checking={gateCtrl.rechecking}
+          feedback={gateCtrl.feedback}
+          testID="opencode-v2-version-gate"
+        />
+      </DialogFrame>
+    );
+  }
+
   return (
     <DialogFrame
-      title="配置 OpenCode V2 Provider"
+      title={t('hubProvider.opencodeV2ModalTitle')}
       subtitle={node.alias}
-      closeLabel="关闭 Provider 配置"
+      subtitleLayout="stacked"
+      closeLabel={t('hubProvider.opencodeV2ModalClose')}
       onClose={onClose}
       scroll={false}
-      sectioned
-      maxWidth={620}
-      height={680}
+      compact={panelShortState}
+      sectioned={!panelShortState}
+      trapFocus
+      maxWidth={panelShortState ? compactMetrics.maxWidth : 620}
+      cardPadding={panelShortState ? compactMetrics.cardPadding : undefined}
+      height={panelShortState ? undefined : 680}
       testID="opencode-v2-provider-modal"
     >
-      <View style={{ flex: 1, minHeight: 0, padding: spacing.lg }}>
+      <View style={panelShortState ? styles.modalShortWrap : styles.modalFullWrap}>
         <OpenCodeV2ProviderPanel
           cfg={cfg}
           node={node}
           initialTab={initialTab}
           onCatalogChanged={onCatalogChanged}
+          versionGateController={gateCtrl}
+          onShortStateChange={setPanelShortState}
         />
       </View>
     </DialogFrame>
@@ -1513,6 +1568,25 @@ const makeStyles = () => StyleSheet.create({
   rootModal: {
     flex: 1,
     minHeight: 0,
+  },
+  rootShortModal: {
+    flexGrow: 0,
+    flexShrink: 0,
+  },
+  modalShortWrap: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  modalFullWrap: {
+    flex: 1,
+    minHeight: 0,
+    padding: spacing.lg,
+  },
+  embeddedUpgradeCard: {
+    backgroundColor: colors.card,
+    borderRadius: radius.surface,
+    padding: spacing.lg,
+    gap: spacing.md,
   },
   rootEmbedded: {
     flexGrow: 0,

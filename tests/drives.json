@@ -696,6 +696,10 @@
     "scoped-secrets-vault-6178/drive.mjs": {
       "kind": "stub",
       "secs": 35
+    },
+    "upgrade-prompt-6180/drive.mjs": {
+      "kind": "stub",
+      "secs": 50
     }
   }
 }
