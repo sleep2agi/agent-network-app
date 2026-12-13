@@ -11,9 +11,11 @@ import { StyleSheet } from 'react-native';
 import { colors, onThemeChange, spacing, radius } from './theme';
 import { buttonStyle, buttonTextStyle } from './elevation';
 import { badgeOffset } from './badge-anchor';
+import { resolveUnreadBadgeColors } from './agent-list-seam';
 
-const makeStyles = () =>
-  StyleSheet.create({
+const makeStyles = () => {
+  const unreadBadgePalette = resolveUnreadBadgeColors(colors.failed);
+  return StyleSheet.create({
   // 🔴 No inset here. This style is reused by screens INSIDE the root (NodeDetailScreen,
   // LogsScreen, …); when it carried the status-bar padding (Vincent tg 729) every one of them
   // got it a second time — 0.2.118 节点信息 in the two-pane sat a whole status bar too low.
@@ -147,7 +149,7 @@ const makeStyles = () =>
     borderColor: colors.card, // 描边环:让圆点从头像上"浮"出来(微信式)
   },
   statusDotOffline: { opacity: 0.5 },
-  // 头像右上角未读徽标（#161）。在线点在右下，两者错开。
+  // 头像右上角未读徽标（#161 / #6179 R1）：深浅十组红底白字均达 ≥ 4.5:1。在线点在右下，两者错开。
   unreadBadge: {
     position: 'absolute',
     top: -5,
@@ -156,7 +158,7 @@ const makeStyles = () =>
     height: 18,
     paddingHorizontal: 5,
     borderRadius: radius.pill,
-    backgroundColor: colors.failed,
+    backgroundColor: unreadBadgePalette.bg,
     borderWidth: 2,
     borderColor: colors.card,
     alignItems: 'center',
@@ -168,7 +170,7 @@ const makeStyles = () =>
   // 手动「标为未读」:同色小圆点,不带数字(头像角上的那种保留描边环)。
   unreadDot: { minWidth: 10, width: 10, height: 10, borderRadius: radius.pill, paddingHorizontal: 0 },
   unreadBadgeText: {
-    color: '#ffffff',
+    color: unreadBadgePalette.text,
     fontSize: 10,
     fontWeight: '700',
     lineHeight: 12,
@@ -179,6 +181,7 @@ const makeStyles = () =>
   task: { color: colors.textSecondary, fontSize: 12, marginTop: 2 },
   status: { color: colors.textMuted, fontSize: 11 },
 });
+};
 
 export let styles = makeStyles();
 onThemeChange(() => {

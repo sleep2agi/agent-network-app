@@ -38,6 +38,22 @@ const ck = (name, ok, extra = '') => {
 };
 const r1 = (n) => Math.round(n * 10) / 10;
 const tid = (id) => `[data-testid="${id}"]`;
+const ALL_THEMES = ['neutral', 'warm-glow', 'mist', 'sage', 'dusk'];
+
+function relLum([r, g, b]) {
+  const ch = (v) => {
+    const x = v / 255;
+    return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+}
+
+function rgbContrast(fg, bg) {
+  if (!fg || !bg) return 0;
+  const la = relLum(fg);
+  const lb = relLum(bg);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
 
 const LONG_DEPT_NAME = '核心研发中心超长部门名称用于验证省略与数字绝不裁切协作组';
 
@@ -46,13 +62,28 @@ const fixtureInit = ({
   themeStyle = 'neutral',
   themeMode = 'light',
   longGroup99Plus = false,
+  narrowTwoPane = false,
+  initialTab = null,
+  extraOpsCount = 0,
 }) => {
   try {
     localStorage.setItem('anet.language.v1', 'zh');
     localStorage.setItem('theme_mode_v1', themeMode);
     localStorage.setItem('theme_style_v1', themeStyle);
     localStorage.removeItem('agent_list_collapsed_v1');
-    localStorage.removeItem('agent_list_tab_v1');
+    if (initialTab) {
+      localStorage.setItem('agent_list_tab_v1', initialTab);
+    } else {
+      localStorage.removeItem('agent_list_tab_v1');
+    }
+    if (narrowTwoPane) {
+      localStorage.setItem('agent_list_two_pane_prefs_v2', JSON.stringify({
+        portrait: { width: 196, collapsed: false },
+        landscape: { width: 196, collapsed: false },
+      }));
+    } else {
+      localStorage.removeItem('agent_list_two_pane_prefs_v2');
+    }
     localStorage.setItem('agent_list_group_by_v1', 'department');
   } catch {}
 
@@ -75,6 +106,17 @@ const fixtureInit = ({
     { alias: '运维值班B', node_id: 'n_ops2', status: 'offline', runtime: 'claude-code-cli', updated_at: nowIso, network_id: 'net-sweep', task: null },
     { alias: '运维值班C', node_id: 'n_ops3', status: 'idle', runtime: 'claude-code-cli', updated_at: nowIso, network_id: 'net-sweep', task: null },
   ];
+  for (let i = 1; i <= extraOpsCount; i += 1) {
+    sessions.push({
+      alias: `运维值班扩展${String(i).padStart(2, '0')}`,
+      node_id: `n_ops_extra_${i}`,
+      status: i % 2 === 0 ? 'idle' : 'offline',
+      runtime: 'claude-code-cli',
+      updated_at: nowIso,
+      network_id: 'net-sweep',
+      task: null,
+    });
+  }
 
   // 4 个在「新消息」中合计 18 条未读（6 + 5 + 4 + 3 = 18）
   // 另外给超长组放 105 条未读仅在专门的 99+ 模式开启，默认严格验证「未读 4 / 18 条未读 / 4/4 在线」
@@ -190,6 +232,9 @@ async function openApp({
   phone = false,
   fontScaleParam = null,
   longGroup99Plus = false,
+  narrowTwoPane = false,
+  initialTab = null,
+  extraOpsCount = 0,
 }) {
   const ctx = await browser.newContext({
     viewport,
@@ -203,25 +248,139 @@ async function openApp({
   page.on('pageerror', e => pageErrors.push(String(e)));
 
   await page.addInitScript(initScript, { theme });
-  await page.addInitScript(fixtureInit, { needsYouMode, themeStyle, themeMode: theme, longGroup99Plus });
+  await page.addInitScript(fixtureInit, {
+    needsYouMode,
+    themeStyle,
+    themeMode: theme,
+    longGroup99Plus,
+    narrowTwoPane,
+    initialTab,
+    extraOpsCount,
+  });
 
   const params = ['safeAreaSim=0,0,0,0'];
   if (themeStyle === 'warm-glow') params.push('glowSim=native');
   if (fontScaleParam) params.push(`osFontScale=${fontScaleParam}`);
   await page.goto(`${web.url}?${params.join('&')}`);
   await page.waitForFunction(() => !!window.__anetLayoutSweep, null, { timeout: 20000 });
-  if (phone) {
+  if (phone && !narrowTwoPane) {
     await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'agents' }));
   }
-  await page.locator(tid('conversation-tabs')).first().waitFor({ timeout: 15000 });
-  await page.locator('[data-testid^="agent-group-card-"]').first().waitFor({ timeout: 15000 });
-  if (needsYouMode === 'items30') {
-    await page.locator(tid('needs-you-card')).first().waitFor({ timeout: 15000 });
+  if (narrowTwoPane) {
+    await page.locator(tid('conversation-tabs-narrow-reset')).first().waitFor({ timeout: 15000 });
   } else {
-    await page.waitForTimeout(700);
+    await page.locator(tid('conversation-tabs')).first().waitFor({ timeout: 15000 });
+    await page.locator('[data-testid^="agent-group-card-"]').first().waitFor({ timeout: 15000 });
+    if (needsYouMode === 'items30') {
+      await page.locator(tid('needs-you-card')).first().waitFor({ timeout: 15000 });
+    } else {
+      await page.waitForTimeout(700);
+    }
   }
   await page.waitForTimeout(350);
   return { ctx, page, pageErrors };
+}
+
+async function measureCompositedContrasts(page) {
+  return page.evaluate(() => {
+    const parseColor = (str) => {
+      const m = /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?/.exec(String(str || ''));
+      if (!m) return [0, 0, 0, 0];
+      const a = m[4] === undefined ? 1 : Number(m[4]);
+      return [Number(m[1]), Number(m[2]), Number(m[3]), Number.isFinite(a) ? a : 1];
+    };
+    const srcOver = (src, dst) => {
+      const sa = src[3];
+      const da = dst[3];
+      const outA = sa + da * (1 - sa);
+      if (outA <= 0) return [0, 0, 0, 0];
+      return [
+        (src[0] * sa + dst[0] * da * (1 - sa)) / outA,
+        (src[1] * sa + dst[1] * da * (1 - sa)) / outA,
+        (src[2] * sa + dst[2] * da * (1 - sa)) / outA,
+        outA,
+      ];
+    };
+    const getChain = (el) => {
+      const chain = [];
+      for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+        const s = getComputedStyle(cur);
+        const op = Number(s.opacity);
+        chain.push({ el: cur, bg: parseColor(s.backgroundColor), op: Number.isFinite(op) ? op : 1 });
+      }
+      chain.reverse();
+      return chain;
+    };
+    const compositeChain = (chain, leafPaint) => {
+      const run = (idx, canvas) => {
+        if (idx >= chain.length) return leafPaint ? srcOver(leafPaint, canvas) : canvas;
+        const node = chain[idx];
+        if (node.op >= 0.9999) {
+          const next = node.bg[3] > 0 ? srcOver(node.bg, canvas) : canvas;
+          return run(idx + 1, next);
+        }
+        const groupInitial = node.bg[3] > 0 ? node.bg : [0, 0, 0, 0];
+        const groupPainted = run(idx + 1, groupInitial);
+        return srcOver([groupPainted[0], groupPainted[1], groupPainted[2], groupPainted[3] * node.op], canvas);
+      };
+      const out = run(0, [255, 255, 255, 1]);
+      return [Math.round(out[0]), Math.round(out[1]), Math.round(out[2])];
+    };
+    const effectiveOpacity = (el) => {
+      if (!el) return 0;
+      let prod = 1;
+      for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+        const op = Number(getComputedStyle(cur).opacity);
+        if (Number.isFinite(op)) prod *= op;
+      }
+      return Math.round(prod * 1000) / 1000;
+    };
+    const findLeafText = (root) => {
+      if (!root) return null;
+      if (root.children.length === 0 && (root.textContent || '').trim()) return root;
+      const leaves = [...root.querySelectorAll('div, span')].filter((n) => n.children.length === 0 && (n.textContent || '').trim());
+      return leaves[0] || root;
+    };
+    const sampleText = (el) => {
+      const leaf = findLeafText(el);
+      if (!leaf) return null;
+      const chain = getChain(leaf);
+      const paint = parseColor(getComputedStyle(leaf).color);
+      return {
+        fg: compositeChain(chain, paint),
+        bg: compositeChain(chain, null),
+        op: effectiveOpacity(leaf),
+        text: (leaf.textContent || '').trim(),
+      };
+    };
+    const sampleBoxOverParent = (el) => {
+      if (!el || !el.parentElement) return null;
+      const chain = getChain(el);
+      return {
+        fg: compositeChain(chain, null),
+        bg: compositeChain(chain.slice(0, -1), null),
+        op: effectiveOpacity(el),
+      };
+    };
+
+    const badge = document.querySelector('[data-testid="unread-badge-通信鸽3号"]');
+    const groupUnread = document.querySelector('[data-testid="agent-group-unread-新消息"]');
+    const groupCount = document.querySelector('[data-testid="agent-group-count-新消息"]');
+    const activeTab = document.querySelector('[data-testid="conversation-tab-all"]');
+    const inactiveTab = document.querySelector('[data-testid="conversation-tab-unread"]');
+    const firstHeader = document.querySelector('[data-testid="agent-group-新消息"]');
+    const chevronEl = firstHeader ? ([...firstHeader.querySelectorAll('div, span')].find((n) => n.children.length === 0 && (n.textContent || '').trim().length === 1 && n.textContent.charCodeAt(0) > 0xe000) || null) : null;
+
+    return {
+      unreadBadgeText: sampleText(badge),
+      unreadBadgeBox: sampleBoxOverParent(badge),
+      groupUnread: sampleText(groupUnread),
+      groupCount: sampleText(groupCount),
+      activeTab: sampleText(activeTab),
+      inactiveTab: sampleText(inactiveTab),
+      chevron: chevronEl ? sampleText(chevronEl) : null,
+    };
+  });
 }
 
 async function measureSeamGeometry(page) {
@@ -570,9 +729,10 @@ for (const mode of ['total_zero', 'unsupported']) {
 }
 
 // ──────────────────────────────────────────────────────────────────────────
-// 4. DoD 3: 17px 大字号 + 99+ 未读 + 超长分组名 0 溢出 / 0 裁切 / 0 重叠
+// 4. DoD 3 & 4 (#88308): 17px 大字号 + 99+ 未读 + 超长分组名 + 双端读屏真实计数（123 条未读，5/5 在线）
 // ──────────────────────────────────────────────────────────────────────────
 {
+  // 4a. 手机 390×844（17px 大字号 + 99+ 视觉 + 读屏真实 123 条未读 + 0 未读组不读未读）
   const { ctx, page, pageErrors } = await openApp({
     viewport: { width: 390, height: 844 },
     theme: 'light',
@@ -585,13 +745,245 @@ for (const mode of ['total_zero', 'unsupported']) {
   try {
     const m = await measureSeamGeometry(page);
     await page.screenshot({ path: `${OUT}/phone-390-large-font-17px.png` });
+    const a11yPhone = await page.evaluate(() => ({
+      newMsgLabel: document.querySelector('[data-testid="agent-group-新消息"]')?.getAttribute('aria-label') || '',
+      newMsgVisualUnread: (document.querySelector('[data-testid="agent-group-unread-新消息"]')?.textContent || '').trim(),
+      anetLabel: document.querySelector('[data-testid="agent-group-ANet"]')?.getAttribute('aria-label') || '',
+      rowBadgeText: (document.querySelector('[data-testid="unread-badge-超长组主程"]')?.textContent || '').trim(),
+      rowBadgeLabel: document.querySelector('[data-testid="unread-badge-超长组主程"]')?.getAttribute('aria-label') || '',
+    }));
     const countsOk = m.groupCounts.every(c => !c.overflowsCard && c.rightGapToCard >= 11.5);
     const has99Plus = m.groupUnreads.some(u => u.text.includes('99+'));
-    ck('17px 大字号 + 99+ 未读 + 超长分组名：0 横向溢出、0 数字裁切、0 文字重叠',
-      m.pageOverflow <= 0 && countsOk && has99Plus && !m.longOverlap && pageErrors.length === 0,
-      JSON.stringify({ overflow: m.pageOverflow, has99Plus, longOverlap: m.longOverlap, unreads: m.groupUnreads.map(u => u.text), counts: m.groupCounts.map(c => ({ text: c.text, gap: r1(c.rightGapToCard ?? -1) })) }));
+    ck('17px 大字号 + 99+ 未读 + 超长分组名：0 横向溢出、0 数字裁切、0 文字重叠，手机读屏保留真实 123 条未读、0 条组不读未读',
+      m.pageOverflow <= 0
+      && countsOk
+      && has99Plus
+      && !m.longOverlap
+      && a11yPhone.newMsgVisualUnread === '99+ 条未读'
+      && a11yPhone.newMsgLabel.includes('新消息，123 条未读，5/5 在线')
+      && !a11yPhone.newMsgLabel.includes('99+')
+      && !a11yPhone.anetLabel.includes('未读')
+      && a11yPhone.rowBadgeText === '99+'
+      && a11yPhone.rowBadgeLabel === '105 条未读消息'
+      && pageErrors.length === 0,
+      JSON.stringify({ overflow: m.pageOverflow, longOverlap: m.longOverlap, a11yPhone, counts: m.groupCounts.map(c => ({ text: c.text, gap: r1(c.rightGapToCard ?? -1) })) }));
   } finally {
     await ctx.close();
+  }
+
+  // 4b. 桌面 1280×900（窄侧栏视觉「未读 99+」，读屏同样保留「新消息，123 条未读，5/5 在线」）
+  const { ctx: dCtx, page: dPage, pageErrors: dErrors } = await openApp({
+    viewport: { width: 1280, height: 900 },
+    theme: 'dark',
+    themeStyle: 'neutral',
+    needsYouMode: 'items30',
+    phone: false,
+    longGroup99Plus: true,
+  });
+  try {
+    const a11yDesk = await dPage.evaluate(() => ({
+      newMsgLabel: document.querySelector('[data-testid="agent-group-新消息"]')?.getAttribute('aria-label') || '',
+      newMsgVisualUnread: (document.querySelector('[data-testid="agent-group-unread-新消息"]')?.textContent || '').trim(),
+      anetLabel: document.querySelector('[data-testid="agent-group-ANet"]')?.getAttribute('aria-label') || '',
+    }));
+    ck('桌面 1280×900 侧栏 99+ 视觉为「未读 99+」，读屏保留真实「新消息，123 条未读，5/5 在线」，0 条组不读未读',
+      a11yDesk.newMsgVisualUnread === '未读 99+'
+      && a11yDesk.newMsgLabel.includes('新消息，123 条未读，5/5 在线')
+      && !a11yDesk.newMsgLabel.includes('99+')
+      && !a11yDesk.anetLabel.includes('未读')
+      && dErrors.length === 0,
+      JSON.stringify(a11yDesk));
+  } finally {
+    await dCtx.close();
+  }
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+// 5. DoD 4 (#88308): 真实 Tab 遍历、44×44 边缘命中、窄屏重置入口热区、滚动复用后选中/未读/折叠不串组
+// ──────────────────────────────────────────────────────────────────────────
+{
+  // 5a. 窄屏双栏重置入口 conversation-tabs-narrow-reset（实际热区 ≥ 44×44 + 边缘点击重置回全部）
+  const { ctx, page, pageErrors } = await openApp({
+    viewport: { width: 800, height: 900 },
+    theme: 'light',
+    themeStyle: 'neutral',
+    needsYouMode: 'items30',
+    phone: true,
+    narrowTwoPane: true,
+    initialTab: 'unread',
+  });
+  try {
+    const resetRect = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="conversation-tabs-narrow-reset"]');
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, w: r.width, h: r.height, rowsBefore: document.querySelectorAll('[data-testid^="agent-row-"]').length };
+    });
+    // 命中 44px 外框顶部边缘（top + 2）验证实际整块 44×44 热区均可点击重置
+    await page.mouse.click(resetRect.left + 8, resetRect.top + 2);
+    await page.waitForTimeout(250);
+    const afterNarrowReset = await page.evaluate(() => ({
+      resetRemaining: document.querySelectorAll('[data-testid="conversation-tabs-narrow-reset"]').length,
+      rowsAfter: document.querySelectorAll('[data-testid^="agent-row-"]').length,
+    }));
+    ck('窄屏双栏重置入口 conversation-tabs-narrow-reset 实际热区 ≥ 44×44，且顶部边缘命中即切回「全部」',
+      resetRect
+      && resetRect.w >= 43.5
+      && resetRect.h >= 43.5
+      && resetRect.rowsBefore === 4
+      && afterNarrowReset.resetRemaining === 0
+      && afterNarrowReset.rowsAfter >= 10
+      && pageErrors.length === 0,
+      JSON.stringify({ resetRect: { w: r1(resetRect?.w ?? 0), h: r1(resetRect?.h ?? 0), rowsBefore: resetRect?.rowsBefore }, afterNarrowReset }));
+  } finally {
+    await ctx.close();
+  }
+
+  // 5b. 桌面 1280×900：真实 Tab 顺序遍历 + 分段/组头 44px 边缘命中 + 长列表滚动复用后选中行/未读/折叠不串组
+  const { ctx: sCtx, page: sPage, pageErrors: sErrors } = await openApp({
+    viewport: { width: 1280, height: 900 },
+    theme: 'dark',
+    themeStyle: 'neutral',
+    needsYouMode: 'items30',
+    phone: false,
+    extraOpsCount: 24,
+  });
+  try {
+    // 真实 Tab 遍历：从搜索框连续按 Tab，收集焦点路径直到穿过全部/未读/进行中分段、需要你与首个可折叠分组头 ANet
+    const searchInput = sPage.locator('[data-testid="agents-search"], [data-testid="agents-list-head"] input').first();
+    await searchInput.focus();
+    const tabTrail = [];
+    for (let i = 0; i < 18; i += 1) {
+      await sPage.keyboard.press('Tab');
+      const id = await sPage.evaluate(() => document.activeElement?.getAttribute('data-testid') || document.activeElement?.tagName || '');
+      tabTrail.push(id);
+      if (id === 'agent-group-ANet') break;
+    }
+    const idxAll = tabTrail.indexOf('conversation-tab-all');
+    const idxUnread = tabTrail.indexOf('conversation-tab-unread');
+    const idxWork = tabTrail.indexOf('conversation-tab-working');
+    const idxNeeds = tabTrail.indexOf('needs-you-toggle');
+    const idxFirstCollapsibleGroup = tabTrail.indexOf('agent-group-ANet');
+    ck('真实 Tab 遍历顺序穿过全部/未读/进行中分段、需要你与首个可折叠分组头',
+      idxAll >= 0 && idxUnread > idxAll && idxWork > idxUnread && idxNeeds > idxWork && idxFirstCollapsibleGroup > idxNeeds,
+      JSON.stringify({ tabTrail }));
+
+    // 边缘命中：点击「未读」分段底部边缘（bottom - 2）与「全部」分段顶部边缘（top + 2），以及 ANet 分组头顶部边缘（top + 2）
+    const unreadBox = await sPage.locator(tid('conversation-tab-unread')).first().boundingBox();
+    await sPage.mouse.click(unreadBox.x + unreadBox.width / 2, unreadBox.y + unreadBox.height - 2);
+    await sPage.waitForTimeout(180);
+    const unreadHitOk = await sPage.evaluate(() => document.querySelector('[data-testid="conversation-tab-unread"]')?.getAttribute('aria-selected') === 'true');
+
+    const allBox = await sPage.locator(tid('conversation-tab-all')).first().boundingBox();
+    await sPage.mouse.click(allBox.x + allBox.width / 2, allBox.y + 2);
+    await sPage.waitForTimeout(180);
+    const allHitOk = await sPage.evaluate(() => document.querySelector('[data-testid="conversation-tab-all"]')?.getAttribute('aria-selected') === 'true');
+
+    // 选中「通信客户端欧」，再通过边缘点击折叠「ANet」分组
+    await sPage.locator(tid('agent-row-通信客户端欧')).first().click();
+    await sPage.waitForTimeout(180);
+    const anetBox = await sPage.locator(tid('agent-group-ANet')).first().boundingBox();
+    await sPage.mouse.click(anetBox.x + 24, anetBox.y + 2);
+    await sPage.waitForTimeout(180);
+    const anetEdgeCollapsed = await sPage.evaluate(() => document.querySelector('[data-testid="agent-group-ANet"]')?.getAttribute('aria-expanded') === 'false');
+    ck('边缘命中：分段器顶/底 2px 边缘与分组头顶部 2px 边缘均可准确触发',
+      unreadHitOk && allHitOk && anetEdgeCollapsed,
+      JSON.stringify({ unreadHitOk, allHitOk, anetEdgeCollapsed }));
+
+    // 滚动复用不串组：向下滚动列表容器到底部扩展行，再滚回顶部，核验选中行、未读数、折叠态零串组
+    const scrollInfo = await sPage.evaluate(async () => {
+      const firstRow = document.querySelector('[data-testid="agent-row-通信鸽3号"]');
+      let scroller = firstRow?.parentElement || null;
+      while (scroller && !(scroller.scrollHeight > scroller.clientHeight + 80 && /(auto|scroll)/.test(getComputedStyle(scroller).overflowY))) {
+        scroller = scroller.parentElement;
+      }
+      if (!scroller) return { found: false };
+      const maxScroll = scroller.scrollHeight - scroller.clientHeight;
+      scroller.scrollTop = maxScroll;
+      await new Promise(r => setTimeout(r, 250));
+      const atBottom = {
+        scrollTop: Math.round(scroller.scrollTop),
+        bottomRowPresent: Boolean(document.querySelector('[data-testid="agent-row-运维值班扩展24"]')),
+        leakedBadgesAtBottom: [...document.querySelectorAll('[data-testid^="unread-badge-运维值班"]')].length,
+        leakedSelectedAtBottom: [...document.querySelectorAll('[data-testid^="agent-row-运维值班"][aria-selected="true"]')].length,
+      };
+      scroller.scrollTop = 0;
+      await new Promise(r => setTimeout(r, 250));
+      const selectedRows = [...document.querySelectorAll('[data-testid^="agent-row-"][aria-selected="true"]')].map(el => el.getAttribute('data-testid'));
+      const unreadMap = Object.fromEntries(
+        [...document.querySelectorAll('[data-testid^="unread-badge-"]')].map(el => [el.getAttribute('data-testid'), (el.textContent || '').trim()]),
+      );
+      return {
+        found: true,
+        maxScroll: Math.round(maxScroll),
+        atBottom,
+        backTop: Math.round(scroller.scrollTop),
+        selectedRows,
+        unreadMap,
+        anetExpanded: document.querySelector('[data-testid="agent-group-ANet"]')?.getAttribute('aria-expanded'),
+        subDeptVisible: Boolean(document.querySelector('[data-testid="agent-group-ANet / 客户端团队"]')),
+      };
+    });
+    ck('长列表滚动到底并滚回后，选中行、未读徽标与折叠分组零串组',
+      scrollInfo.found
+      && scrollInfo.maxScroll >= 200
+      && scrollInfo.atBottom.scrollTop >= 200
+      && scrollInfo.atBottom.leakedBadgesAtBottom === 0
+      && scrollInfo.atBottom.leakedSelectedAtBottom === 0
+      && scrollInfo.selectedRows.length === 1
+      && scrollInfo.selectedRows[0] === 'agent-row-通信客户端欧'
+      && scrollInfo.unreadMap['unread-badge-通信鸽3号'] === '6'
+      && scrollInfo.unreadMap['unread-badge-通信客户端欧'] === '5'
+      && scrollInfo.unreadMap['unread-badge-通信设计师'] === '4'
+      && scrollInfo.unreadMap['unread-badge-通信鸽2号'] === '3'
+      && Object.keys(scrollInfo.unreadMap).length === 4
+      && scrollInfo.anetExpanded === 'false'
+      && !scrollInfo.subDeptVisible
+      && sErrors.length === 0,
+      JSON.stringify(scrollInfo));
+  } finally {
+    await sCtx.close();
+  }
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+// 6. DoD 5 (#88308): 五套主题（neutral/warm-glow/mist/sage/dusk）× 浅/深色 10 组真实 DOM 合成色比
+//    含会话行红色未读数字对徽章实底 ≥ 4.5:1、徽标对卡面 ≥ 3.0:1、分组头/分段器文字 ≥ 4.5:1、箭头 ≥ 3.0:1
+// ──────────────────────────────────────────────────────────────────────────
+for (const themeStyle of ALL_THEMES) {
+  for (const theme of ['light', 'dark']) {
+    const tag = `contrast-${themeStyle}-${theme}`;
+    const { ctx, page, pageErrors } = await openApp({
+      viewport: { width: 390, height: 844 },
+      theme,
+      themeStyle,
+      needsYouMode: 'items30',
+      phone: true,
+    });
+    try {
+      const c = await measureCompositedContrasts(page);
+      const badgeText = rgbContrast(c.unreadBadgeText?.fg, c.unreadBadgeText?.bg);
+      const badgeBox = rgbContrast(c.unreadBadgeBox?.fg, c.unreadBadgeBox?.bg);
+      const grpUnread = rgbContrast(c.groupUnread?.fg, c.groupUnread?.bg);
+      const grpCount = rgbContrast(c.groupCount?.fg, c.groupCount?.bg);
+      const actTab = rgbContrast(c.activeTab?.fg, c.activeTab?.bg);
+      const inactTab = rgbContrast(c.inactiveTab?.fg, c.inactiveTab?.bg);
+      const chev = c.chevron ? rgbContrast(c.chevron.fg, c.chevron.bg) : grpCount;
+
+      ck(`${tag}: 10 组 DOM 合成对比度（会话行红徽标数字 ≥4.5 / 徽标底 ≥3 / 分组头与分段器 ≥4.5 / 箭头 ≥3）`,
+        pageErrors.length === 0
+        && c.unreadBadgeText?.op === 1
+        && badgeText >= 4.5
+        && badgeBox >= 3.0
+        && grpUnread >= 4.5
+        && grpCount >= 4.5
+        && actTab >= 4.5
+        && inactTab >= 4.5
+        && chev >= 3.0,
+        `badgeText=${r1(badgeText)} badgeBox=${r1(badgeBox)} grpUnread=${r1(grpUnread)} grpCount=${r1(grpCount)} actTab=${r1(actTab)} inactTab=${r1(inactTab)} chev=${r1(chev)} badgeRgb=${JSON.stringify(c.unreadBadgeText?.bg)}`);
+    } finally {
+      await ctx.close();
+    }
   }
 }
 

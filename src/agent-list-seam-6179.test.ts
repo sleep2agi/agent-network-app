@@ -12,11 +12,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   AGENT_LIST_SEAM_METRICS,
+  UNREAD_BADGE_ACCESSIBLE_RED,
   agentListOuterInset,
   computeGroupCardCaps,
   formatGroupHeaderMeta,
   groupCardHorizontalMargin,
   pickAccessibleOnSurfaces,
+  resolveUnreadBadgeColors,
   shouldWrapGroupHeaderMeta,
 } from './agent-list-seam';
 import { wcagContrastRatio } from './codex-quota-model';
@@ -107,13 +109,22 @@ console.log('agent-list-seam-6179 (DoD 1–5 几何、排版、源码契约与 1
     && narrowUnread.a11ySummary === '18 条未读，4/4 在线');
 
   const zeroUnread = formatGroupHeaderMeta({ groupBy: 'department', online: 2, total: 5, unread: 0, compactWidth: false });
-  ck('0 未读完全省略未读提示，不画 0 条未读',
-    zeroUnread.unreadText === null && zeroUnread.countText === '2/5 在线' && zeroUnread.a11ySummary === '2/5 在线');
+  ck('0 未读完全省略未读提示，读屏不读未读',
+    zeroUnread.unreadText === null
+    && zeroUnread.countText === '2/5 在线'
+    && zeroUnread.a11ySummary === '2/5 在线'
+    && !zeroUnread.a11ySummary.includes('未读'));
 
-  const cap99Plus = formatGroupHeaderMeta({ groupBy: 'department', online: 1, total: 3, unread: 142, compactWidth: false });
-  const cap99PlusNarrow = formatGroupHeaderMeta({ groupBy: 'department', online: 1, total: 3, unread: 142, compactWidth: true });
-  ck('99+ 上限：全宽「99+ 条未读」、窄栏「未读 99+」',
-    cap99Plus.unreadText === '99+ 条未读' && cap99PlusNarrow.unreadText === '未读 99+');
+  const cap99Plus = formatGroupHeaderMeta({ groupBy: 'department', online: 5, total: 5, unread: 123, compactWidth: false });
+  const cap99PlusNarrow = formatGroupHeaderMeta({ groupBy: 'department', online: 5, total: 5, unread: 123, compactWidth: true });
+  ck('99+ 上限仅用于视觉，双端读屏均保留真实计数（123 条未读，5/5 在线）',
+    cap99Plus.unreadText === '99+ 条未读'
+    && cap99PlusNarrow.unreadText === '未读 99+'
+    && cap99Plus.a11ySummary === '123 条未读，5/5 在线'
+    && cap99PlusNarrow.a11ySummary === '123 条未读，5/5 在线'
+    && !cap99Plus.a11ySummary.includes('99+')
+    && !cap99PlusNarrow.a11ySummary.includes('99+'),
+    JSON.stringify({ cap99Plus, cap99PlusNarrow }));
 
   const statusGroup = formatGroupHeaderMeta({ groupBy: 'status', online: 0, total: 7, unread: 3, compactWidth: false });
   const runtimeGroup = formatGroupHeaderMeta({ groupBy: 'runtime', online: 2, total: 4, unread: 0, compactWidth: false });
@@ -132,6 +143,7 @@ console.log('agent-list-seam-6179 (DoD 1–5 几何、排版、源码契约与 1
 {
   const agentsSrc = readFileSync(join(import.meta.dir, 'AgentsScreen.tsx'), 'utf8');
   const needsYouSrc = readFileSync(join(import.meta.dir, 'NeedsYouBar.tsx'), 'utf8');
+  const appStylesSrc = readFileSync(join(import.meta.dir, 'app-styles.ts'), 'utf8');
 
   ck('AgentsScreen 移除两套分支的实心未读胶囊（deptUnreadPill / backgroundColor: colors.accent）',
     !agentsSrc.includes('deptUnreadPill')
@@ -141,13 +153,20 @@ console.log('agent-list-seam-6179 (DoD 1–5 几何、排版、源码契约与 1
     agentsSrc.includes("const listChromeBg = glass || mobileGlowActive() ? 'transparent' : colors.bg;")
     && !agentsSrc.includes('isFirstSection && {\n                  borderTopWidth: StyleSheet.hairlineWidth,'));
 
-  ck('AgentsScreen 分段器与两套分组头接入 44px 热区、onFocus/onBlur 焦框、aria-expanded 与单层圆角卡片',
+  ck('AgentsScreen 分段器、窄屏重置入口与两套分组头接入 ≥44×44 热区、onFocus/onBlur 焦框、aria-expanded 与单层圆角卡片',
     agentsSrc.includes('testID={`agent-group-card-${section.title}`}')
     && agentsSrc.includes('rowStyles.cardCapTop')
     && agentsSrc.includes('rowStyles.cardCapBottom')
+    && agentsSrc.includes('style={rowStyles.narrowTabResetTouch}')
+    && agentsSrc.includes('narrowTabResetTouch: { minHeight: AGENT_LIST_SEAM_METRICS.tabsTouchHeight, minWidth: AGENT_LIST_SEAM_METRICS.tabsTouchHeight')
     && agentsSrc.includes("onFocus={() => setFocusedGroup(section.title)}")
     && agentsSrc.includes("onFocus={() => setFocusedTab(k)}")
     && agentsSrc.includes("aria-expanded"));
+
+  ck('app-styles 会话行红色未读徽标经 resolveUnreadBadgeColors 解析以保证十组深浅 ≥ 4.5:1',
+    appStylesSrc.includes('resolveUnreadBadgeColors(colors.failed)')
+    && appStylesSrc.includes('backgroundColor: unreadBadgePalette.bg')
+    && appStylesSrc.includes('color: unreadBadgePalette.text'));
 
   ck('NeedsYouBar 使用单层内嵌 card（radius.control、44px 折叠高、展开态同卡内细分割线、折叠零残留线）',
     needsYouSrc.includes('testID="needs-you-card"')
@@ -243,6 +262,20 @@ console.log('agent-list-seam-6179 (DoD 1–5 几何、排版、源码契约与 1
       ck(`${tag} chevron 与 2px focus ring ≥ 3.0:1`,
         minChevronRatio >= 3.0 && minFocusRatio >= 3.0 && minTabFocusRatio >= 3.0,
         `chev=${minChevronRatio.toFixed(2)}, focus=${minFocusRatio.toFixed(2)}, tabFocus=${minTabFocusRatio.toFixed(2)}`);
+
+      // 5) 会话行红色未读数字徽标：数字对实底 ≥ 4.5:1，红徽标对 card/hover/active ≥ 3.0:1（#88308）
+      const badgePalette = resolveUnreadBadgeColors(colors.failed);
+      const badgeTextRatio = wcagContrastRatio(badgePalette.text, badgePalette.bg);
+      const badgeSurfaceMin = Math.min(
+        wcagContrastRatio(badgePalette.bg, colors.card),
+        wcagContrastRatio(badgePalette.bg, colors.rowHover),
+        wcagContrastRatio(badgePalette.bg, colors.rowActive),
+      );
+      ck(`${tag} 会话行红底未读数字 ≥ 4.5:1 且徽标对卡面 ≥ 3.0:1`,
+        badgePalette.bg === UNREAD_BADGE_ACCESSIBLE_RED
+        && badgeTextRatio >= 4.5
+        && badgeSurfaceMin >= 3.0,
+        `bg=${badgePalette.bg}, fg=${badgePalette.text}, text=${badgeTextRatio.toFixed(2)}, surfMin=${badgeSurfaceMin.toFixed(2)}`);
     }
   }
   // 对比度不足时回退 colors.text 的负例校验

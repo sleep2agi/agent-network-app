@@ -995,6 +995,9 @@ export default function AgentsScreen({
     <Pressable
       testID={`agent-row-${item.alias}`}
       {...(compact && rowMenu ? ({ dataSet: { agentAlias: item.alias } } as any) : {})}
+      accessibilityRole="button"
+      accessibilityState={{ selected: selectedAlias === item.alias }}
+      {...({ 'aria-selected': selectedAlias === item.alias } as any)}
       onHoverIn={compact ? () => { setHoveredAlias(item.alias); markListActive(); } : undefined}
       onHoverOut={compact ? () => setHoveredAlias(current => current === item.alias ? null : current) : undefined}
       style={({ pressed }) => [
@@ -1131,6 +1134,7 @@ export default function AgentsScreen({
         testID={`person-row-${p.username}`}
         accessibilityRole="button"
         accessibilityState={{ selected }}
+        {...({ 'aria-selected': selected } as any)}
         accessibilityLabel={t('people.a11y', { name: p.name }) + presenceA11y}
         onPress={() => onOpenPerson?.(p)}
         style={({ pressed }) => [rowStyles.row, isNarrow && rowStyles.rowNarrow, { backgroundColor: selected ? colors.rowActive : pressed ? colors.rowHover : colors.bg }]}
@@ -1204,6 +1208,7 @@ export default function AgentsScreen({
         testID={`group-row-${g.group_id}`}
         accessibilityRole="button"
         accessibilityState={{ selected }}
+        {...({ 'aria-selected': selected } as any)}
         accessibilityLabel={t('group.a11y', { name: g.name })}
         onPress={open}
         style={({ pressed }) => [rowStyles.row, isNarrow && rowStyles.rowNarrow, { backgroundColor: selected ? colors.rowActive : pressed ? colors.rowHover : colors.bg }]}
@@ -1251,6 +1256,7 @@ export default function AgentsScreen({
         {...(rowMenu ? ({ dataSet: { agentAlias: item.alias } } as any) : {})}
         accessibilityRole="button"
         accessibilityState={{ selected }}
+        {...({ 'aria-selected': selected } as any)}
         accessibilityHint={rowMenu ? (pointer ? '右键打开会话菜单' : '长按打开会话菜单') : undefined}
         style={({ pressed, hovered }: any) => [
           rowStyles.row,
@@ -1470,7 +1476,7 @@ export default function AgentsScreen({
                   accessibilityRole="tab"
                   accessibilityState={{ selected: on }}
                   {...({ 'aria-selected': on } as any)}
-                  accessibilityLabel={n ? `${label} ${n}` : label}
+                  accessibilityLabel={k === 'unread' && unreadTabCount > 0 ? `${label} ${unreadTabCount}` : label}
                   onPress={() => setTab(k)}
                   onFocus={() => setFocusedTab(k)}
                   onBlur={() => setFocusedTab(prev => (prev === k ? null : prev))}
@@ -1548,11 +1554,38 @@ export default function AgentsScreen({
             accessibilityRole="button"
             accessibilityLabel={t('chat.showAll')}
             onPress={() => setTab('all')}
-            style={[rowStyles.narrowTabChip, { backgroundColor: colors.railActiveBg }]}
+            onFocus={() => setFocusedTab('narrow-reset')}
+            onBlur={() => setFocusedTab(prev => (prev === 'narrow-reset' ? null : prev))}
+            style={rowStyles.narrowTabResetTouch}
           >
-            <Text dense selectable={false} numberOfLines={1} style={[rowStyles.tabText, { color: colors.accent }]}>
-              {effectiveTab === 'working' ? t('chat.tabWorking') : effectiveTab === 'local' ? t('chat.tabLocal') : t('chat.tabUnread')} ×
-            </Text>
+            {({ hovered, pressed, focused }: any) => (
+              <View
+                style={[
+                  rowStyles.narrowTabChip,
+                  {
+                    backgroundColor: pressed
+                      ? colors.groupedRowPressed
+                      : hovered
+                        ? colors.rowHover
+                        : colors.railActiveBg,
+                    borderWidth: 2,
+                    borderColor: (focused || focusedTab === 'narrow-reset') ? tabFocusRingColor : 'transparent',
+                  },
+                ]}
+              >
+                <Text
+                  dense
+                  selectable={false}
+                  numberOfLines={1}
+                  style={[
+                    rowStyles.tabText,
+                    { color: pickAccessibleOnSurfaces(colors.accent, [colors.railActiveBg, colors.rowHover, colors.groupedRowPressed], 4.5, colors.text) },
+                  ]}
+                >
+                  {effectiveTab === 'working' ? t('chat.tabWorking') : effectiveTab === 'local' ? t('chat.tabLocal') : t('chat.tabUnread')} ×
+                </Text>
+              </View>
+            )}
           </Pressable>
         </View>
       ) : null}
@@ -2446,7 +2479,8 @@ const makeRowStyles = () => ({
   headNarrow: { paddingHorizontal: ds(10), paddingTop: spacing.xs, paddingBottom: spacing.xs },
   headRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: ds(36) },
   narrowTabBar: { flexDirection: 'row', paddingHorizontal: ds(10), paddingBottom: spacing.xs },
-  narrowTabChip: { minHeight: ds(24), borderRadius: radius.pill, paddingHorizontal: ds(10), alignItems: 'center', justifyContent: 'center' },
+  narrowTabResetTouch: { minHeight: AGENT_LIST_SEAM_METRICS.tabsTouchHeight, minWidth: AGENT_LIST_SEAM_METRICS.tabsTouchHeight, justifyContent: 'center', alignItems: 'flex-start' },
+  narrowTabChip: { minHeight: ds(28), borderRadius: radius.pill, paddingHorizontal: ds(10), alignItems: 'center', justifyContent: 'center' },
   searchBox: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: ds(6), minHeight: ds(36), borderRadius: radius.pill, paddingHorizontal: ds(12) },
   phoneAddBtn: { width: ds(34), height: ds(34), borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', padding: 0 },
   deptListShell: {

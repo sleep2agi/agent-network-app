@@ -12,7 +12,7 @@
  */
 import type { GroupBy } from './agent-list-grouping';
 import { groupCountLabel } from './agent-list-grouping';
-import { pickAccessibleColor } from './codex-quota-model';
+import { pickAccessibleColor, wcagContrastRatio } from './codex-quota-model';
 import { formatUnreadBadge } from './unread-ledger';
 
 export const AGENT_LIST_SEAM_METRICS = {
@@ -131,10 +131,12 @@ export interface GroupHeaderMeta {
 /** 格式化分组头未读与右侧统计文案，保证两套分支与读屏口径一致。 */
 export function formatGroupHeaderMeta(input: GroupHeaderMetaInput): GroupHeaderMeta {
   const badge = formatUnreadBadge(input.unread);
+  const exactUnread = badge ? Math.floor(input.unread) : 0;
   const unreadText = badge
     ? (input.compactWidth ? `未读 ${badge.text}` : `${badge.text} 条未读`)
     : null;
-  const unreadA11y = badge ? `${badge.text} 条未读` : '';
+  // 仅视觉保留 99+ 上限；读屏保留真实未读整数（0 条时不读未读）。
+  const unreadA11y = badge ? `${exactUnread} 条未读` : '';
 
   const baseCount = groupCountLabel(input.groupBy, input.online, input.total);
   const countText = input.groupBy === 'department'
@@ -186,4 +188,19 @@ export function pickAccessibleOnSurfaces(
     }
   }
   return preferred;
+}
+
+/** 满足纯白前景 ≥ 4.5:1（4.83:1）且在五套浅/深色卡片上均 ≥ 3.0:1 的红色未读徽标实底。 */
+export const UNREAD_BADGE_ACCESSIBLE_RED = '#dc2626';
+
+/**
+ * 解析会话行红色未读数字徽标的实底与前景（#6179 R1 #88308）：
+ * 保留红色标记；若当前主题 `colors.failed` 对纯白已达 WCAG AA ≥ 4.5:1（浅色 `#dc2626` = 4.83:1）则沿用，
+ * 否则（深色 `#ef4444` 仅 3.76:1）局部切至 `#dc2626`（纯白字 4.83:1，深色卡面 3.55–3.67:1），确保 10 组全达标。
+ */
+export function resolveUnreadBadgeColors(preferredBg: string): { bg: string; text: string } {
+  if (wcagContrastRatio('#ffffff', preferredBg) >= 4.5) {
+    return { bg: preferredBg, text: '#ffffff' };
+  }
+  return { bg: UNREAD_BADGE_ACCESSIBLE_RED, text: '#ffffff' };
 }
