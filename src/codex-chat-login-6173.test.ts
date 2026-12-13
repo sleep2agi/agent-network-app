@@ -218,6 +218,17 @@ const baseInput: ChatInfoInput = {
     nodeDetailSrc.includes('CodexLoginModal')
     && nodeDetailSrc.includes('CodexLoginCard')
     && needsYouSrc.includes('codex'));
+
+  const canCodexLoginLine = nodeDetailSrc.match(/const\s+canCodexLogin\s*=[^;]+;/)?.[0] ?? '';
+  const canAgyReloginLine = nodeDetailSrc.match(/const\s+canAgyRelogin\s*=[^;]+;/)?.[0] ?? '';
+  ck('NodeDetailScreen canCodexLogin aligns with canAgyRelogin (not blocked by readOnly in nodeInfo from ChatInfoPanel)',
+    !!canCodexLoginLine
+    && !canCodexLoginLine.includes('readOnly')
+    && canCodexLoginLine.includes('codexProjection.isCodex')
+    && canCodexLoginLine.includes('codexProjection.capable')
+    && canCodexLoginLine.includes('effectiveNodeId')
+    && !!canAgyReloginLine
+    && !canAgyReloginLine.includes('readOnly'));
 }
 
 console.log(`${passed}/${passed + failed} passed`);
