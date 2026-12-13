@@ -431,7 +431,7 @@ export default function ComposerVariantPicker({
             {...(Platform.OS === 'web' ? {
               role: 'dialog',
               'aria-label': t('chat.variantPicker.title'),
-              'data-reduced-motion': reducedMotion ? '1' : '0',
+              dataSet: { reducedMotion: reducedMotion ? '1' : '0' },
             } as object : {})}
           >
             {content}
@@ -471,7 +471,7 @@ export default function ComposerVariantPicker({
             role: 'dialog',
             'aria-modal': true,
             'aria-label': t('chat.variantPicker.title'),
-            'data-reduced-motion': reducedMotion ? '1' : '0',
+            dataSet: { reducedMotion: reducedMotion ? '1' : '0' },
           } as object : {})}
         >
           {content}
