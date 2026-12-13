@@ -141,6 +141,69 @@ export function resolveNodeDetailSurfaceColors(
   return { bg, fg, subFg, focusRing: focusRingOnCard };
 }
 
+/** #6186 R1 — 桌面侧栏分区项（含「危险操作」）在全部 10 主题 × 默认/悬停/选中/按压态下的合规实底配色。 */
+export function resolveNodeRailItemColors(
+  palette: {
+    bg: string;
+    rowHover: string;
+    rowActive: string;
+    groupedRowPressed: string;
+    accent: string;
+    text: string;
+    textSecondary: string;
+    textMuted: string;
+    failed: string;
+  },
+  mode: 'light' | 'dark',
+  opts: {
+    danger: boolean;
+    active: boolean;
+    state: 'default' | 'hovered' | 'pressed';
+  },
+): { bg: string; fg: string; iconFg: string; focusRing: string } {
+  const bg = opts.state === 'pressed'
+    ? palette.groupedRowPressed
+    : opts.active
+      ? palette.rowActive
+      : opts.state === 'hovered'
+        ? palette.rowHover
+        : palette.bg;
+  const focusRing = pickAccessibleColor(palette.accent, bg, 3, palette.text);
+  if (opts.danger) {
+    const dangerFallback = mode === 'dark' ? '#FCA5A5' : '#B91C1C';
+    const fg = pickAccessibleColor(palette.failed, bg, 4.5, dangerFallback);
+    return { bg, fg, iconFg: fg, focusRing };
+  }
+  const fg = opts.active
+    ? pickAccessibleColor(palette.text, bg, 4.5, palette.text)
+    : pickAccessibleColor(palette.textSecondary, bg, 4.5, palette.text);
+  const iconFg = opts.active
+    ? fg
+    : pickAccessibleColor(palette.textMuted, bg, 3, fg);
+  return { bg, fg, iconFg, focusRing };
+}
+
+/** #6186 R1 — 详情头部降级徽标在全部 10 主题下的实底合成背景、合规文字（≥4.5:1）与描边/焦框（≥3:1）。 */
+export function resolveDegradedHeaderColors(
+  palette: {
+    bg: string;
+    blocked: string;
+    accent: string;
+    text: string;
+    groupedRowPressed: string;
+  },
+  mode: 'light' | 'dark',
+  opts: { pressed?: boolean } = {},
+): { bg: string; fg: string; border: string; focusRing: string } {
+  const baseBg = opts.pressed ? palette.groupedRowPressed : palette.bg;
+  const pillBg = mixHex(baseBg, palette.blocked, mode === 'dark' ? 0.24 : 0.14);
+  const fgFallback = mode === 'dark' ? '#FDE68A' : '#7C2D12';
+  const fg = pickAccessibleColor(palette.blocked, pillBg, 4.5, fgFallback);
+  const border = pickAccessibleColor(palette.blocked, palette.bg, 3, fg);
+  const focusRing = pickAccessibleColor(palette.accent, palette.bg, 3, palette.text);
+  return { bg: pillBg, fg, border, focusRing };
+}
+
 /** 窄于这个宽度:左栏换成顶部分段标签(与设置页同一断点)。 */
 export const NODE_PAGE_COMPACT_WIDTH = 640;
 

@@ -40,6 +40,7 @@ const fixtureInit = ({
   aliasMode = 'standard',
   hasDescription = true,
   initialDescription = null,
+  withDegraded = false,
 }) => {
   try {
     localStorage.setItem('anet.language.v1', 'zh');
@@ -125,7 +126,7 @@ const fixtureInit = ({
       a.files_capable = true;
       a.logs_capable = true;
       a.node_secrets_capable = true;
-      if (aliasMode === 'long') {
+      if (aliasMode === 'long' || withDegraded) {
         a.degraded = [{ layer: 'model_auth', label: '需要重新登录', reason: 'revoked' }];
       } else {
         delete a.degraded;
@@ -256,6 +257,7 @@ async function openNodeDetail({
   hasDescription = true,
   initialDescription = null,
   readOnly = false,
+  withDegraded = false,
 }) {
   const ctx = await browser.newContext({
     viewport,
@@ -276,6 +278,7 @@ async function openNodeDetail({
     aliasMode,
     hasDescription,
     initialDescription,
+    withDegraded,
   });
   await page.goto(`${web.url}?safeAreaSim=0,0,0,0`);
   await page.waitForFunction(() => !!window.__anetLayoutSweep, null, { timeout: 25_000 });
@@ -541,6 +544,40 @@ try {
           ck('more sheet copy diagnostics emits full diagnostic string',
             clipDiag.includes('node_id=n_sweep_a') && clipDiag.includes('runtime=grok-sdk'),
             clipDiag);
+
+          // R1: TokenUsageCard 24h / 7d hit boxes ≥44×44, non-overlapping, top/bottom edge click switching & 2px focus ring
+          const tokTabs = await page.evaluate(() => {
+            const b = (id) => {
+              const el = document.querySelector(`[data-testid="${id}"]`);
+              if (!el) return null;
+              const r = el.getBoundingClientRect();
+              return { x: r.left, r: r.right, y: r.top, b: r.bottom, w: r.width, h: r.height };
+            };
+            return {
+              t24: b('node-overview-token-usage-tab-24h'),
+              t7d: b('node-overview-token-usage-tab-7d'),
+            };
+          });
+          ck('R1: 390 TokenUsageCard 24h/7d hit boxes ≥44×44 and non-overlapping',
+            !!tokTabs.t24 && !!tokTabs.t7d
+            && tokTabs.t24.w >= 43.5 && tokTabs.t24.h >= 43.5
+            && tokTabs.t7d.w >= 43.5 && tokTabs.t7d.h >= 43.5
+            && tokTabs.t24.r <= tokTabs.t7d.x + 0.5,
+            JSON.stringify(tokTabs));
+          await page.mouse.click(tokTabs.t7d.x + tokTabs.t7d.w / 2, tokTabs.t7d.y + 2);
+          await page.waitForTimeout(150);
+          const totalAfter7d = await page.locator(tid('node-overview-token-usage-total-value')).innerText();
+          await page.mouse.click(tokTabs.t24.x + tokTabs.t24.w / 2, tokTabs.t24.b - 2);
+          await page.waitForTimeout(150);
+          const totalAfter24h = await page.locator(tid('node-overview-token-usage-total-value')).innerText();
+          // Switch input modality to keyboard so Chromium :focus-visible matches on .focus()
+          await page.keyboard.press('Shift');
+          await page.locator(tid('node-overview-token-usage-tab-24h')).focus();
+          await page.waitForTimeout(50);
+          const tokFocus = await measureRealDomContrast(page, tid('node-overview-token-usage-tab-24h'), { mode: 'focusRing' });
+          ck('R1: 390 TokenUsageCard top/bottom edge clicks switch 24h↔7d and keyboard focus ring ≥3:1',
+            totalAfter7d !== totalAfter24h && totalAfter7d.includes('1.2') && totalAfter24h.includes('184') && !!tokFocus && tokFocus.ratio >= 3,
+            `7d=${totalAfter7d} 24h=${totalAfter24h} ring=${tokFocus?.ratio?.toFixed(2)}`);
         } else {
           await page.keyboard.press('Escape');
         }
@@ -600,8 +637,65 @@ try {
           && desk.pageErrors.length === 0,
           JSON.stringify({ nav: dm.nav, tabs: dm.tabs, brandText: dm.brandText, creatorCount: dm.creatorCount, noOverlap: dm.noOverlap, hasInlineQuota: !!dm.inlineQuota }));
 
-        // Verify full version is readable via 更多信息
+        // Verify full version is readable via 更多信息 + R1 desktop rail ≥44px non-overlapping + edge clicks + TokenUsageCard 24h/7d
         if (themeStyle === 'neutral' && themeMode === 'light') {
+          const railGeom = await desk.page.evaluate(() => {
+            const rows = [...document.querySelectorAll('[data-testid^="node-section-rail-"]')].filter(el => !el.getAttribute('data-testid').endsWith('-label'));
+            const boxes = rows.map(el => {
+              const r = el.getBoundingClientRect();
+              return { id: el.getAttribute('data-testid'), x: r.left, r: r.right, y: r.top, b: r.bottom, w: r.width, h: r.height };
+            });
+            let minH = 999;
+            let overlapped = false;
+            for (let i = 0; i < boxes.length; i++) {
+              minH = Math.min(minH, boxes[i].h);
+              if (i > 0 && boxes[i - 1].b > boxes[i].y + 0.5) overlapped = true;
+            }
+            const t24 = document.querySelector('[data-testid="node-overview-token-usage-tab-24h"]')?.getBoundingClientRect();
+            const t7d = document.querySelector('[data-testid="node-overview-token-usage-tab-7d"]')?.getBoundingClientRect();
+            return {
+              count: boxes.length,
+              minH,
+              overlapped,
+              model: boxes.find(b => b.id === 'node-section-rail-model'),
+              danger: boxes.find(b => b.id === 'node-section-rail-danger'),
+              overview: boxes.find(b => b.id === 'node-section-rail-overview'),
+              t24: t24 ? { x: t24.left, r: t24.right, y: t24.top, b: t24.bottom, w: t24.width, h: t24.height } : null,
+              t7d: t7d ? { x: t7d.left, r: t7d.right, y: t7d.top, b: t7d.bottom, w: t7d.width, h: t7d.height } : null,
+            };
+          });
+          ck('R1: 1280 desktop rail 11 rows all ≥44px & non-overlapping, desktop TokenUsageCard 24h/7d ≥44×44 & non-overlapping',
+            railGeom.count === 11 && railGeom.minH >= 43.5 && !railGeom.overlapped
+            && !!railGeom.t24 && !!railGeom.t7d
+            && railGeom.t24.w >= 43.5 && railGeom.t24.h >= 43.5
+            && railGeom.t7d.w >= 43.5 && railGeom.t7d.h >= 43.5
+            && railGeom.t24.r <= railGeom.t7d.x + 0.5,
+            JSON.stringify({ count: railGeom.count, minH: railGeom.minH, overlapped: railGeom.overlapped, t24: railGeom.t24, t7d: railGeom.t7d }));
+
+          // Desktop TokenUsageCard edge clicks
+          await desk.page.mouse.click(railGeom.t7d.x + railGeom.t7d.w / 2, railGeom.t7d.y + 2);
+          await desk.page.waitForTimeout(150);
+          const dTok7d = await desk.page.locator(tid('node-overview-token-usage-total-value')).innerText();
+          await desk.page.mouse.click(railGeom.t24.x + railGeom.t24.w / 2, railGeom.t24.b - 2);
+          await desk.page.waitForTimeout(150);
+          const dTok24h = await desk.page.locator(tid('node-overview-token-usage-total-value')).innerText();
+          ck('R1: 1280 desktop TokenUsageCard top/bottom edge clicks switch 24h↔7d',
+            dTok7d.includes('1.2') && dTok24h.includes('184'),
+            `7d=${dTok7d} 24h=${dTok24h}`);
+
+          // Desktop rail top/bottom edge clicks
+          await desk.page.mouse.click(railGeom.model.x + railGeom.model.w / 2, railGeom.model.y + 2);
+          await desk.page.waitForTimeout(200);
+          const modelTitle = await desk.page.locator(tid('node-section-title')).first().innerText();
+          await desk.page.mouse.click(railGeom.danger.x + railGeom.danger.w / 2, railGeom.danger.b - 2);
+          await desk.page.waitForTimeout(200);
+          const dangerTitle = await desk.page.locator(tid('node-section-title')).first().innerText();
+          await desk.page.locator(tid('node-section-rail-overview')).click();
+          await desk.page.waitForTimeout(200);
+          ck('R1: 1280 desktop rail top/bottom edge clicks switch sections cleanly',
+            modelTitle.trim() === '模型与运行时' && dangerTitle.trim() === '危险操作',
+            `model=${modelTitle} danger=${dangerTitle}`);
+
           await desk.page.locator(tid('node-overview-more-facts')).click();
           await desk.page.locator(tid('node-overview-secondary-facts-card')).waitFor({ state: 'visible', timeout: 5000 });
           const secText = await desk.page.locator(tid('node-overview-secondary-facts-card')).innerText();
@@ -635,23 +729,39 @@ try {
         const status = document.querySelector('[data-testid="node-header-status"]');
         const sr = status?.getBoundingClientRect();
         const sub = (document.querySelector('[data-testid="node-header-subline"]')?.textContent || '').trim();
-        const degraded = document.querySelectorAll('[data-testid="node-degraded"]').length;
+        const degradedEl = document.querySelector('[data-testid="node-degraded"]');
+        const dr = degradedEl?.getBoundingClientRect();
         return {
           overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
           statusText: (status?.textContent || '').trim(),
           statusRight: sr ? sr.right : 999,
           sub,
-          degraded,
+          degraded: document.querySelectorAll('[data-testid="node-degraded"]').length,
+          degradedBox: dr ? { x: dr.left, y: dr.top, r: dr.right, b: dr.bottom, w: dr.width, h: dr.height } : null,
         };
       });
-      ck('13: 320px large-font long-alias offline degraded: 0 overflow, status unclipped, raw unknown runtime, degraded visible',
+      const degContrast = await measureRealDomContrast(page, tid('node-degraded-text'));
+      ck('13: 320px large-font long-alias offline degraded: 0 overflow, status unclipped, raw unknown runtime, degraded ≥44×44 & text ≥4.5:1',
         r.overflow <= 1
         && r.statusText === '离线'
         && r.statusRight <= 320
         && r.sub.includes('custom-runner-v9')
         && r.degraded >= 1
+        && !!r.degradedBox && r.degradedBox.w >= 43.5 && r.degradedBox.h >= 43.5
+        && !!degContrast && degContrast.ratio >= 4.5
         && pageErrors.length === 0,
-        JSON.stringify(r));
+        JSON.stringify({ ...r, degContrast: degContrast?.ratio?.toFixed(2) }));
+
+      // R1: edge clicks on top & bottom edges of DegradedBadge 44×44 hit box open reason tip
+      await page.mouse.click(r.degradedBox.x + 12, r.degradedBox.y + 2);
+      await page.locator(tid('node-degraded-tip')).waitFor({ state: 'visible', timeout: 4000 });
+      const tipTopOk = (await page.locator(tid('node-degraded-tip')).count()) === 1;
+      await page.mouse.click(r.degradedBox.x + 12, r.degradedBox.b - 2);
+      await page.waitForTimeout(100);
+      const tipBotOk = (await page.locator(tid('node-degraded-tip')).count()) === 1;
+      ck('R1: 320px DegradedBadge top & bottom edge clicks hit and open reason tooltip',
+        tipTopOk && tipBotOk,
+        `top=${tipTopOk} bottom=${tipBotOk}`);
     } finally {
       await ctx.close();
     }
@@ -721,6 +831,61 @@ try {
       await page.waitForTimeout(250);
       ck('rules dirty guardLeave confirm switches to 概览',
         (await page.locator(tid('node-section-picker-current')).innerText()).trim() === '概览' && pageErrors.length === 0);
+
+      // R1: Full-capability sequential walkthrough of all 11 sections on 390px phone
+      const allSections = [
+        ['overview', '概览'],
+        ['model', '模型与运行时'],
+        ['secrets', '密钥'],
+        ['rules', '规则文件'],
+        ['skills', '技能'],
+        ['files', '项目文件夹'],
+        ['tasks', '任务'],
+        ['schedules', '定时任务'],
+        ['logs', '运行日志'],
+        ['permissions', '权限'],
+        ['danger', '危险操作'],
+      ];
+      const visitedSections = [];
+      for (const [key, label] of allSections) {
+        await page.locator(tid('node-section-picker-trigger')).click();
+        await page.locator(tid(`node-section-option-${key}`)).click();
+        await page.waitForTimeout(140);
+        const cur = (await page.locator(tid('node-section-picker-current')).innerText()).trim();
+        visitedSections.push(`${key}=${cur}`);
+        assert.equal(cur, label, `expected section ${key} -> ${label}, got ${cur}`);
+      }
+      ck('R1: full-capability 11/11 sections sequentially reachable on 390px phone',
+        visitedSections.length === 11,
+        visitedSections.join(', '));
+
+      // R1: Cross-640px responsive handoff preserves active section (schedules)
+      await page.locator(tid('node-section-picker-trigger')).click();
+      await page.locator(tid('node-section-option-schedules')).click();
+      await page.waitForTimeout(200);
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.locator(tid('node-section-rail-schedules')).waitFor({ state: 'visible', timeout: 6000 });
+      const desktopTitleAfterResize = (await page.locator(tid('node-section-title')).first().innerText()).trim();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator(tid('node-section-picker-trigger')).waitFor({ state: 'visible', timeout: 6000 });
+      const phoneLabelAfterResize = (await page.locator(tid('node-section-picker-current')).innerText()).trim();
+      ck('R1: cross-640px handoff (390 → 1280 → 390) preserves active section 定时任务',
+        desktopTitleAfterResize === '定时任务' && phoneLabelAfterResize === '定时任务',
+        `desktop=${desktopTitleAfterResize} phone=${phoneLabelAfterResize}`);
+
+      // R1: Deep link from ChatInfoPanel -> NodeDetailScreen (nodeInfo) lands directly on requested section 定时任务
+      await page.evaluate((alias) => {
+        window.__anetLayoutSweep.setScreen({ name: 'chat', alias });
+      }, '通信测试节点');
+      await page.locator(tid('chat-header-more')).waitFor({ state: 'visible', timeout: 8000 });
+      await page.locator(tid('chat-header-more')).click();
+      await page.locator(tid('chat-info-row-section-schedules')).waitFor({ state: 'visible', timeout: 8000 });
+      await page.locator(tid('chat-info-row-section-schedules')).click();
+      await page.locator(tid('node-section-picker-current')).waitFor({ state: 'visible', timeout: 8000 });
+      const deepLinkLabel = (await page.locator(tid('node-section-picker-current')).innerText()).trim();
+      ck('R1: deep link from ChatInfoPanel lands directly on 定时任务 in mobile nodeInfo',
+        deepLinkLabel === '定时任务',
+        `deepLink=${deepLinkLabel}`);
     } finally {
       await ctx.close();
     }
@@ -860,18 +1025,23 @@ try {
 
   // ═══════════════════════════════════════════════════════════════════════════
   // Part C: All 5 themes × light/dark (10 real DOM combos) actual composited contrast check
+  //         Covers mobile header + picker + desc + TokenUsageCard 24h/7d + DegradedBadge
+  //         AND desktop sidebar 「危险操作」 (default / active / pressed + 2px focus ring)
   // ═══════════════════════════════════════════════════════════════════════════
   {
+    const styles = ['neutral', 'warm-glow', 'mist', 'sage', 'dusk'];
+    const modes = ['light', 'dark'];
+
+    // C1: Mobile 390px 10-theme real DOM contrast (with DegradedBadge + TokenUsageCard)
     const { ctx, page, pageErrors, targetAlias } = await openNodeDetail({
       viewport: { width: 390, height: 844 },
       phone: true,
       themeStyle: 'neutral',
       themeMode: 'light',
+      withDegraded: true,
     });
     try {
-      const styles = ['neutral', 'warm-glow', 'mist', 'sage', 'dusk'];
-      const modes = ['light', 'dark'];
-      const worst = { text: 99, icon: 99, pressedText: 99, focusRing: 99 };
+      const worst = { text: 99, icon: 99, pressedText: 99, focusRing: 99, degradedText: 99, tokenTab: 99 };
       const bad = [];
 
       for (const st of styles) {
@@ -885,11 +1055,12 @@ try {
             window.dispatchEvent(new StorageEvent('storage', { key: 'theme_mode_v1', oldValue: oldM, newValue: m, storageArea: localStorage }));
           }, { s: st, m: md });
           await page.waitForTimeout(180);
-          // Re-navigate into nodeDetail after themeVisualKey remounts App
           await page.evaluate((alias) => {
             window.__anetLayoutSweep.setScreen({ name: 'nodeDetail', alias });
           }, targetAlias);
           await page.locator(tid('node-section-picker-trigger')).waitFor({ state: 'visible', timeout: 8000 });
+          await page.locator(tid('node-overview-token-usage-tab-24h')).waitFor({ state: 'visible', timeout: 8000 });
+          await page.locator(tid('node-degraded-text')).waitFor({ state: 'visible', timeout: 8000 });
           await page.waitForTimeout(120);
 
           const aliasC = await measureRealDomContrast(page, tid('node-header-alias'));
@@ -898,6 +1069,9 @@ try {
           const subC = await measureRealDomContrast(page, tid('node-header-brand'));
           const pickerC = await measureRealDomContrast(page, tid('node-section-picker-current'));
           const addC = await measureRealDomContrast(page, tid('node-description-add-text'));
+          const degC = await measureRealDomContrast(page, tid('node-degraded-text'));
+          const tab24C = await measureRealDomContrast(page, tid('node-overview-token-usage-tab-24h-text'));
+          const tab7dC = await measureRealDomContrast(page, tid('node-overview-token-usage-tab-7d-text'));
 
           // Measure pressed state on picker trigger (move away before mouse.up so sheet doesn't open!)
           const pb = await page.locator(tid('node-section-picker-trigger')).boundingBox();
@@ -909,29 +1083,115 @@ try {
           await page.mouse.move(2, 2);
           await page.mouse.up();
 
-          // Measure 2px keyboard focus ring on picker trigger
+          // Measure 2px keyboard focus rings on picker trigger, degraded badge, and TokenUsageCard 24h tab
+          await page.keyboard.press('Shift');
           await page.locator(tid('node-section-picker-trigger')).focus();
-          await page.waitForTimeout(40);
-          const focusC = await measureRealDomContrast(page, tid('node-section-picker-trigger'), { mode: 'focusRing' });
+          await page.waitForTimeout(30);
+          const pickerFocus = await measureRealDomContrast(page, tid('node-section-picker-trigger'), { mode: 'focusRing' });
+          await page.locator(tid('node-degraded')).focus();
+          await page.waitForTimeout(30);
+          const degFocus = await measureRealDomContrast(page, tid('node-degraded'), { mode: 'focusRing' });
+          // Switch input modality to keyboard so Chromium :focus-visible matches on .focus()
+          await page.keyboard.press('Shift');
+          await page.locator(tid('node-overview-token-usage-tab-24h')).focus();
+          await page.waitForTimeout(30);
+          const tabFocus = await measureRealDomContrast(page, tid('node-overview-token-usage-tab-24h'), { mode: 'focusRing' });
 
           const textRatios = [aliasC?.ratio, statusC?.ratio, subC?.ratio, pickerC?.ratio, addC?.ratio].filter(Boolean);
           const minText = Math.min(...textRatios);
+          const minTokTab = Math.min(tab24C?.ratio ?? 0, tab7dC?.ratio ?? 0);
+          const minRing = Math.min(pickerFocus?.ratio ?? 0, degFocus?.ratio ?? 0, tabFocus?.ratio ?? 0);
           if (minText < worst.text) worst.text = minText;
           if (dotC && dotC.ratio < worst.icon) worst.icon = dotC.ratio;
           if (pressedC && pressedC.ratio < worst.pressedText) worst.pressedText = pressedC.ratio;
-          if (focusC && focusC.ratio < worst.focusRing) worst.focusRing = focusC.ratio;
+          if (degC && degC.ratio < worst.degradedText) worst.degradedText = degC.ratio;
+          if (minTokTab < worst.tokenTab) worst.tokenTab = minTokTab;
+          if (minRing < worst.focusRing) worst.focusRing = minRing;
 
-          if (minText < 4.5 || (dotC && dotC.ratio < 3.0) || !pressedC || pressedC.ratio < 4.5 || pressedOp < 0.99 || !focusC || focusC.ratio < 3.0) {
-            bad.push(`${st}/${md}: text=${minText?.toFixed(2)} dot=${dotC?.ratio?.toFixed(2)} pressed=${pressedC?.ratio?.toFixed(2)}(op=${pressedOp}) ring=${focusC?.ratio?.toFixed(2)}`);
+          if (
+            minText < 4.5
+            || !degC || degC.ratio < 4.5
+            || minTokTab < 4.5
+            || (dotC && dotC.ratio < 3.0)
+            || !pressedC || pressedC.ratio < 4.5 || pressedOp < 0.99
+            || minRing < 3.0
+          ) {
+            bad.push(`${st}/${md}: text=${minText?.toFixed(2)} deg=${degC?.ratio?.toFixed(2)} tokTab=${minTokTab?.toFixed(2)} dot=${dotC?.ratio?.toFixed(2)} pressed=${pressedC?.ratio?.toFixed(2)}(op=${pressedOp}) ring=${minRing?.toFixed(2)}`);
           }
         }
       }
 
-      ck('10 real DOM themes (5 styles × light/dark) pass WCAG AA (text/status/pressed ≥4.5, dot/focusRing ≥3.0, pressed opacity=1)',
+      ck('R1: 10 real DOM mobile themes pass WCAG AA (text/degraded/24h-7d/pressed ≥4.5, dot/all 2px focusRings ≥3.0, pressed opacity=1)',
         bad.length === 0 && pageErrors.length === 0,
-        bad.length ? bad.join('; ') : `worstText=${worst.text.toFixed(2)} worstPressed=${worst.pressedText.toFixed(2)} worstDot=${worst.icon.toFixed(2)} worstRing=${worst.focusRing.toFixed(2)}`);
+        bad.length ? bad.join('; ') : `worstText=${worst.text.toFixed(2)} worstDeg=${worst.degradedText.toFixed(2)} worstTokTab=${worst.tokenTab.toFixed(2)} worstPressed=${worst.pressedText.toFixed(2)} worstDot=${worst.icon.toFixed(2)} worstRing=${worst.focusRing.toFixed(2)}`);
     } finally {
       await ctx.close();
+    }
+
+    // C2: Desktop 1280px 10-theme real DOM contrast for sidebar 「危险操作」 (default / selected / pressed + 2px focus ring)
+    const deskC = await openNodeDetail({
+      viewport: { width: 1280, height: 900 },
+      phone: false,
+      themeStyle: 'neutral',
+      themeMode: 'light',
+    });
+    try {
+      const worstD = { def: 99, active: 99, pressed: 99, ring: 99 };
+      const badD = [];
+      for (const st of styles) {
+        for (const md of modes) {
+          await deskC.page.evaluate(({ s, m }) => {
+            const oldS = localStorage.getItem('theme_style_v1');
+            const oldM = localStorage.getItem('theme_mode_v1');
+            localStorage.setItem('theme_style_v1', s);
+            localStorage.setItem('theme_mode_v1', m);
+            window.dispatchEvent(new StorageEvent('storage', { key: 'theme_style_v1', oldValue: oldS, newValue: s, storageArea: localStorage }));
+            window.dispatchEvent(new StorageEvent('storage', { key: 'theme_mode_v1', oldValue: oldM, newValue: m, storageArea: localStorage }));
+          }, { s: st, m: md });
+          await deskC.page.waitForTimeout(180);
+          await deskC.page.evaluate((alias) => {
+            window.__anetLayoutSweep.setScreen({ name: 'nodeDetail', alias });
+          }, deskC.targetAlias);
+          await deskC.page.locator(tid('node-section-rail-danger-label')).waitFor({ state: 'visible', timeout: 8000 });
+          await deskC.page.waitForTimeout(100);
+
+          // 1) Default state (overview active)
+          const defC = await measureRealDomContrast(deskC.page, tid('node-section-rail-danger-label'));
+
+          // 2) Pressed state (move away before mouse.up)
+          const db = await deskC.page.locator(tid('node-section-rail-danger')).boundingBox();
+          await deskC.page.mouse.move(db.x + db.width / 2, db.y + db.height / 2);
+          await deskC.page.mouse.down();
+          await deskC.page.waitForTimeout(40);
+          const pressC = await measureRealDomContrast(deskC.page, tid('node-section-rail-danger-label'));
+          const pressOp = await deskC.page.locator(tid('node-section-rail-danger')).evaluate(el => parseFloat(getComputedStyle(el).opacity || '1'));
+          await deskC.page.mouse.move(2, 2);
+          await deskC.page.mouse.up();
+
+          // 3) Selected (active) state + 2px keyboard focus ring
+          await deskC.page.locator(tid('node-section-rail-danger')).click();
+          await deskC.page.waitForTimeout(80);
+          const actC = await measureRealDomContrast(deskC.page, tid('node-section-rail-danger-label'));
+          await deskC.page.locator(tid('node-section-rail-permissions')).focus();
+          await deskC.page.keyboard.press('Tab');
+          await deskC.page.waitForTimeout(40);
+          const ringC = await measureRealDomContrast(deskC.page, tid('node-section-rail-danger'), { mode: 'focusRing' });
+
+          if (defC && defC.ratio < worstD.def) worstD.def = defC.ratio;
+          if (actC && actC.ratio < worstD.active) worstD.active = actC.ratio;
+          if (pressC && pressC.ratio < worstD.pressed) worstD.pressed = pressC.ratio;
+          if (ringC && ringC.ratio < worstD.ring) worstD.ring = ringC.ratio;
+
+          if (!defC || defC.ratio < 4.5 || !actC || actC.ratio < 4.5 || !pressC || pressC.ratio < 4.5 || pressOp < 0.99 || !ringC || ringC.ratio < 3.0) {
+            badD.push(`${st}/${md}: def=${defC?.ratio?.toFixed(2)} act=${actC?.ratio?.toFixed(2)} press=${pressC?.ratio?.toFixed(2)}(op=${pressOp}) ring=${ringC?.ratio?.toFixed(2)}`);
+          }
+        }
+      }
+      ck('R1: 10 real DOM desktop themes sidebar 危险操作 (default/active/pressed ≥4.5, op=1, 2px focusRing ≥3.0)',
+        badD.length === 0 && deskC.pageErrors.length === 0,
+        badD.length ? badD.join('; ') : `worstDef=${worstD.def.toFixed(2)} worstAct=${worstD.active.toFixed(2)} worstPress=${worstD.pressed.toFixed(2)} worstRing=${worstD.ring.toFixed(2)}`);
+    } finally {
+      await deskC.ctx.close();
     }
   }
 

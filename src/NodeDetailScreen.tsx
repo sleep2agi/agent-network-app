@@ -146,7 +146,7 @@ import { filesTreeMode, nodePageColumnMaxWidth } from './node-files-tree';
 import NodeDepartmentPicker from './NodeDepartmentPicker';
 import { DEPARTMENT_ROW_TESTID, canEditDepartments, departmentDisplayLabel, type OrgLike } from './node-department-edit';
 import { resolveNodeDetailScope } from './node-detail-scope';
-import { NODE_PAGE_COMPACT_WIDTH, NODE_SECTIONS, desktopHeaderShowsInlineQuota, factText, formatNodeStatusLabel, leaveNeedsConfirm, modelSectionFacts, nodePageChrome, nodePageContentWidth, nodePageScrolls, overviewFactColumns, resolveActiveSection, resolveNodeDetailSurfaceColors, splitOverviewFacts, visibleNodeSections, type NodeSectionKey } from './node-page-model';
+import { NODE_PAGE_COMPACT_WIDTH, NODE_SECTIONS, desktopHeaderShowsInlineQuota, factText, formatNodeStatusLabel, leaveNeedsConfirm, modelSectionFacts, nodePageChrome, nodePageContentWidth, nodePageScrolls, overviewFactColumns, resolveActiveSection, resolveNodeDetailSurfaceColors, resolveNodeRailItemColors, splitOverviewFacts, visibleNodeSections, type NodeSectionKey } from './node-page-model';
 import { formatNodeIdentitySubline } from './runtime-brand';
 import { NodeDetailMoreSheet, NodeSectionPickerSheet } from './NodeDetailMobileSheets';
 import { useModalSafePadding } from './safe-area-runtime';
@@ -1269,24 +1269,50 @@ export default function NodeDetailScreen({
         {sectionMeta.map(item => {
           const isActive = item.key === section;
           const danger = item.key === 'danger';
+          const railFocusKey = `rail:${item.key}`;
           return (
             <Pressable
               key={item.key}
+              testID={`node-section-rail-${item.key}`}
               accessibilityRole="tab"
               accessibilityState={{ selected: isActive }}
               accessibilityLabel={item.label}
               onPress={() => { if (item.key !== section) guardLeave(() => setActiveSection(item.key)); }}
-              style={({ pressed, hovered }: any) => [
-                localStyles.railItem,
-                touch && localStyles.railItemTouch,
-                (hovered || pressed) && { backgroundColor: colors.rowHover },
-                isActive && { backgroundColor: colors.rowActive },
-              ]}
+              onFocus={(e: any) => {
+                const el = e?.currentTarget ?? e?.target ?? e?.nativeEvent?.target;
+                if (Platform.OS !== 'web' || typeof el?.matches !== 'function' || el.matches(':focus-visible')) {
+                  setFocusedHeaderKey(railFocusKey);
+                }
+              }}
+              onBlur={() => setFocusedHeaderKey(prev => (prev === railFocusKey ? null : prev))}
+              style={({ pressed, hovered }: any) => {
+                const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
+                const tone = resolveNodeRailItemColors(colors, currentMode, { danger, active: isActive, state: st });
+                return [
+                  localStyles.railItem,
+                  touch && localStyles.railItemTouch,
+                  webFocusReset,
+                  (isActive || hovered || pressed) && { backgroundColor: tone.bg },
+                  headerFocusStyle(railFocusKey, tone.focusRing),
+                ];
+              }}
             >
-              <Ionicons name={item.icon as any} size={16} color={danger ? colors.failed : isActive ? colors.text : colors.textMuted} />
-              <Text style={{ color: danger ? colors.failed : isActive ? colors.text : colors.textSecondary, fontSize: typeScale.body, fontWeight: isActive ? weight.strong : weight.regular }} numberOfLines={1}>
-                {item.label}
-              </Text>
+              {({ pressed, hovered }: any) => {
+                const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
+                const tone = resolveNodeRailItemColors(colors, currentMode, { danger, active: isActive, state: st });
+                return (
+                  <>
+                    <Ionicons name={item.icon as any} size={16} color={tone.iconFg} />
+                    <Text
+                      testID={`node-section-rail-${item.key}-label`}
+                      style={{ color: tone.fg, fontSize: typeScale.body, fontWeight: isActive ? weight.strong : weight.regular }}
+                      numberOfLines={1}
+                    >
+                      {item.label}
+                    </Text>
+                  </>
+                );
+              }}
             </Pressable>
           );
         })}
@@ -2155,8 +2181,9 @@ const makeLocalStyles = () => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
+    minHeight: Math.max(44, ds(44)),
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 2,
+    paddingVertical: spacing.sm,
     borderRadius: radius.item,
   },
   // Android two-pane (touch): Material's 48 dp minimum for the rail, 40 dp for the chip row.

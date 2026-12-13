@@ -7,7 +7,9 @@ import {
   desktopHeaderShowsInlineQuota,
   formatNodeStatusLabel,
   groupNodeSections,
+  resolveDegradedHeaderColors,
   resolveNodeDetailSurfaceColors,
+  resolveNodeRailItemColors,
   visibleNodeSections,
 } from './node-page-model';
 import { wcagContrastRatio as contrastRatio } from './codex-quota-model';
@@ -141,6 +143,51 @@ ck('desktopHeaderShowsInlineQuota switches cleanly at 920px',
   ck('10 themes × 5 kinds × 3 states pass WCAG AA (text ≥ 4.5, focus ring ≥ 3.0)',
     badCases.length === 0,
     badCases.length ? badCases.slice(0, 4).join('; ') : `worstText=${worstText.toFixed(2)} worstFocus=${worstFocus.toFixed(2)}`);
+
+  // 4b. R1 — 10 主题 × 详情头部降级徽标（默认/按压）+ 桌面侧栏分区项（含危险操作 默认/悬停/选中/按压）
+  const badDegraded: string[] = [];
+  const badRail: string[] = [];
+  let worstDegraded = Infinity;
+  let worstRailDanger = Infinity;
+  for (const style of THEME_STYLES) {
+    for (const mode of ['light', 'dark'] as const) {
+      setThemeStyle(style);
+      setThemeMode(mode);
+      for (const pressed of [false, true]) {
+        const d = resolveDegradedHeaderColors(colors, mode, { pressed });
+        const fgCr = contrastRatio(d.fg, d.bg);
+        const borderCr = contrastRatio(d.border, colors.bg);
+        const ringCr = contrastRatio(d.focusRing, colors.bg);
+        if (fgCr < worstDegraded) worstDegraded = fgCr;
+        if (fgCr < 4.5 || borderCr < 3 || ringCr < 3) {
+          badDegraded.push(`${style}/${mode}/pressed=${pressed}: fg=${fgCr.toFixed(2)} border=${borderCr.toFixed(2)} ring=${ringCr.toFixed(2)}`);
+        }
+      }
+      for (const danger of [false, true]) {
+        for (const active of [false, true]) {
+          for (const state of states) {
+            const r = resolveNodeRailItemColors(colors, mode, { danger, active, state });
+            const fgCr = contrastRatio(r.fg, r.bg);
+            const iconCr = contrastRatio(r.iconFg, r.bg);
+            const ringCr = contrastRatio(r.focusRing, r.bg);
+            if (danger && fgCr < worstRailDanger) worstRailDanger = fgCr;
+            if (fgCr < 4.5 || iconCr < 3 || ringCr < 3) {
+              badRail.push(`${style}/${mode}/danger=${danger}/active=${active}/${state}: fg=${fgCr.toFixed(2)} icon=${iconCr.toFixed(2)} ring=${ringCr.toFixed(2)}`);
+            }
+          }
+        }
+      }
+    }
+  }
+  setThemeStyle(prevStyle);
+  setThemeMode(prevMode);
+
+  ck('R1: 10 themes × header DegradedBadge (default/pressed) pass WCAG AA (text ≥ 4.5, border & ring ≥ 3.0)',
+    badDegraded.length === 0,
+    badDegraded.length ? badDegraded.slice(0, 4).join('; ') : `worstDegraded=${worstDegraded.toFixed(2)}`);
+  ck('R1: 10 themes × desktop rail items (incl. 危险操作 default/hovered/active/pressed) pass WCAG AA (text ≥ 4.5, icon & ring ≥ 3.0)',
+    badRail.length === 0,
+    badRail.length ? badRail.slice(0, 4).join('; ') : `worstRailDanger=${worstRailDanger.toFixed(2)}`);
 }
 
 // 5. 源码护栏
@@ -148,6 +195,18 @@ ck('desktopHeaderShowsInlineQuota switches cleanly at 920px',
   const detailSrc = readFileSync(new URL('./NodeDetailScreen.tsx', import.meta.url), 'utf8');
   const sheetsSrc = readFileSync(new URL('./NodeDetailMobileSheets.tsx', import.meta.url), 'utf8');
   const descSrc = readFileSync(new URL('./NodeDescriptionCard.tsx', import.meta.url), 'utf8');
+  const degradedSrc = readFileSync(new URL('./DegradedBadge.tsx', import.meta.url), 'utf8');
+  const tokenSrc = readFileSync(new URL('./TokenUsageCard.tsx', import.meta.url), 'utf8');
+
+  ck('R1: DegradedBadge header hit ≥44×44 + resolveDegradedHeaderColors; TokenUsageCard card 24h/7d hit ≥44×44 + focusRing; desktop rail minHeight ≥44 + resolveNodeRailItemColors',
+    degradedSrc.includes('resolveDegradedHeaderColors(')
+    && degradedSrc.includes('minHeight: 44,')
+    && degradedSrc.includes('minWidth: 44,')
+    && tokenSrc.includes('segBtnCardHit: {')
+    && tokenSrc.includes('minHeight: 44,')
+    && tokenSrc.includes('webFocusRing(focusedTab === k)')
+    && detailSrc.includes('resolveNodeRailItemColors(')
+    && detailSrc.includes('minHeight: Math.max(44, ds(44)),'));
 
   ck('NodeDetailScreen removes isolated RuntimeLogo pill and wires #6186 sheets & single-row picker',
     detailSrc.includes('formatNodeIdentitySubline(')

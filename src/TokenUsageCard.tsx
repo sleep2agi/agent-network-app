@@ -27,6 +27,7 @@ import {
 } from './token-usage-model';
 import { useNodeTokenUsageSeries } from './token-usage-store';
 import { TokenUsageVizPanel } from './TokenUsageCharts';
+import { pickAccessibleColor } from './codex-quota-model';
 
 function contextToneColor(tone: ContextUsageTone): string {
   const dark = themeMode() === 'dark';
@@ -49,11 +50,11 @@ const WEB_PRESSABLE_RESET = Platform.OS === 'web'
   ? ({ outlineStyle: 'none', WebkitTapHighlightColor: 'transparent' } as any)
   : null;
 
-const webFocusRing = (focused: boolean) => (
-  focused && Platform.OS === 'web'
-    ? ({ boxShadow: `inset 0 0 0 2px ${colors.accent}` } as any)
-    : null
-);
+const webFocusRing = (focused: boolean) => {
+  if (!focused || Platform.OS !== 'web') return null;
+  const ring = pickAccessibleColor(colors.accent, colors.card, 3, colors.text);
+  return { boxShadow: `inset 0 0 0 2px ${ring}` } as any;
+};
 
 function isKeyboardFocusEvent(e: any): boolean {
   if (Platform.OS !== 'web') return true;
@@ -162,9 +163,72 @@ export default function TokenUsageCard({
 
   const isPanel = variant === 'panel';
   const windowSwitcher = usage && (usage.h24 || usage.d7) ? (
-    <View style={[styles.segWrap, isPanel && styles.segWrapPanel, { backgroundColor: colors.subtleFill }]} testID={`${testID}-window-switch`}>
+    <View
+      style={[
+        styles.segWrap,
+        isPanel ? styles.segWrapPanel : styles.segWrapCard,
+        isPanel ? { backgroundColor: colors.subtleFill } : null,
+      ]}
+      testID={`${testID}-window-switch`}
+    >
       {(['24h', '7d'] as const).map(k => {
         const active = windowKey === k;
+        if (!isPanel) {
+          return (
+            <Pressable
+              key={k}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              aria-selected={active}
+              onPress={() => selectWindow(k)}
+              onFocus={(e: any) => setFocusedTab(isKeyboardFocusEvent(e) ? k : null)}
+              onBlur={() => setFocusedTab(prev => (prev === k ? null : prev))}
+              testID={`${testID}-tab-${k}`}
+              style={() => [
+                styles.segBtnCardHit,
+                WEB_PRESSABLE_RESET,
+                webFocusRing(focusedTab === k),
+              ]}
+            >
+              {({ pressed, hovered }: any) => {
+                const pillBg = pressed
+                  ? colors.groupedRowPressed
+                  : active
+                    ? colors.card
+                    : hovered
+                      ? colors.rowHover
+                      : colors.subtleFill;
+                const textColor = active
+                  ? pickAccessibleColor(colors.text, pillBg, 4.5, colors.text)
+                  : pickAccessibleColor(colors.textSecondary, pillBg, 4.5, colors.text);
+                return (
+                  <View
+                    style={[
+                      styles.segBtnCardVisual,
+                      {
+                        backgroundColor: pillBg,
+                        borderColor: active ? colors.border : 'transparent',
+                      },
+                    ]}
+                  >
+                    <Text
+                      testID={`${testID}-tab-${k}-text`}
+                      selectable={false}
+                      numberOfLines={1}
+                      style={[
+                        styles.segText,
+                        { color: textColor },
+                        active && styles.segTextActive,
+                      ]}
+                    >
+                      {k}
+                    </Text>
+                  </View>
+                );
+              }}
+            </Pressable>
+          );
+        }
         return (
           <Pressable
             key={k}
@@ -596,6 +660,27 @@ const makeStyles = () => StyleSheet.create({
   },
   segWrapPanel: {
     gap: 4,
+  },
+  segWrapCard: {
+    padding: 0,
+    gap: 4,
+    marginVertical: -4,
+  },
+  segBtnCardHit: {
+    minHeight: 44,
+    minWidth: 44,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segBtnCardVisual: {
+    minHeight: 28,
+    minWidth: 38,
+    paddingHorizontal: 10,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   segBtn: {
     paddingHorizontal: 9,
