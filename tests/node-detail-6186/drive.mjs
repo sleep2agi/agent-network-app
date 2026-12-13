@@ -211,7 +211,6 @@ const fixtureInit = ({
           h24: { nodes: [h24Node] },
           d7: { nodes: [d7Node] },
         },
-        nodes: [h24Node],
       };
     }
     if (p.includes('/departments')) {
