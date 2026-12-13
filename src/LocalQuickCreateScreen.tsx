@@ -1,12 +1,20 @@
-// #5997 Local 体验 ⑥｜桌面端「本机创建节点」一屏极速创建。
-//
-// 严格遵循 ANet负责人 审定口径与 3 条硬标准：
-// 1. 一屏主路径极简：默认选中「这台电脑（本机）」、本机已就绪 AI 运行时、预填自动名（回车即建），2 次点击直达聊天；
-// 2. 工作目录默认自动创建，原生系统文件夹选择框（macOS Finder / Windows 目录框）与最近目录收在「更多选项」；
-// 3. 本机 daemon 未启动/未安装时支持云端/团队/本地 Hub 一键拉起，首次安装前弹 1 句人话确认，之后不再询问。
+// #5997 / #6166 — 桌面端「在本机新建节点（LocalQuickCreateScreen）」苹果极简重构：
+// 1. 先确认主机就绪，再呈现单列居中（最大宽 560）的苹果分组创建流，无外卡套娃与蓝框堆叠；
+// 2. AI 选择改为等宽单列 grouped card 列表（railActiveBg + 单勾），零绿色就绪药丸、零 2+2+1 断腿网格；
+// 3. 保留 #2012 的 Codex（推荐）主列表与 Codex SDK（兼容模式）折叠分层；唯一可用为兼容版时显式展开；
+// 4. 名称输入不抢焦点、仅键盘导航显示 2px 内焦点环、失焦或提交失败才提示错误、IME 组字 Enter 不误提；
+// 5. 5 主题 × 浅深 10 组均通过 WCAG AA / AA-UI 对比度校验。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import {
@@ -41,8 +49,8 @@ import {
   workdirRootOf,
   workdirSlug,
 } from './create-node-workdir';
+import { describeDaemonCapability } from './daemon-capability';
 import { isTauriDesktop } from './desktop-download';
-import { buttonStyle, buttonTextStyle } from './elevation';
 import {
   installLocalDaemonForHub,
   scanLocalDaemonForHub,
@@ -57,15 +65,22 @@ import {
   LOCAL_DAEMON_CONFIRM_TEXT,
   markLocalDaemonInstallConfirmed,
   needsLocalDaemonInstallConfirm,
+  nextSelectableRuntimeId,
   orderDaemonsLocalFirst,
+  partitionQuickCreateRuntimes,
   pickDefaultDaemon,
   pickNativeDirectory,
   pickRecommendedRuntime,
   rememberRecentWorkdir,
+  resolveQuickCreateContrastPalette,
+  resolveQuickCreateHostView,
+  shortUnavailableRuntimeReason,
+  shouldShowNameError,
   suggestDefaultNodeName,
+  type ClassifiedQuickRuntime,
 } from './local-quick-create';
-import { checkNodeName, describeNodeNameRejection, normalizeNodeName, NODE_NAME_HINT } from './node-name';
-import { colors, onThemeChange, radius, spacing } from './theme';
+import { checkNodeName, describeNodeNameRejection, normalizeNodeName } from './node-name';
+import { colors, onThemeChange, radius } from './theme';
 
 export interface LocalQuickCreateScreenProps {
   cfg: HubConfig;
@@ -78,6 +93,19 @@ export interface LocalQuickCreateScreenProps {
 
 type CreatePhase = 'idle' | 'creating' | 'awaiting' | 'done' | 'error';
 
+const WEB_NO_OUTLINE = Platform.OS === 'web' ? ({ outlineStyle: 'none', outlineWidth: 0 } as any) : null;
+
+function insetFocusRingStyle(ringColor: string) {
+  if (Platform.OS === 'web') {
+    return ({
+      outlineStyle: 'none',
+      outlineWidth: 0,
+      boxShadow: `inset 0 0 0 2px ${ringColor}`,
+    } as any);
+  }
+  return { borderWidth: 2, borderColor: ringColor };
+}
+
 export default function LocalQuickCreateScreen({
   cfg,
   onClose,
@@ -86,8 +114,65 @@ export default function LocalQuickCreateScreen({
 }: LocalQuickCreateScreenProps) {
   const scopeKey = `${cfg.serverUrl}|${cfg.networkId ?? ''}|${cfg.profileId ?? cfg.username ?? ''}`;
   const isDesktopApp = isTauriDesktop();
+  const { width: windowWidth } = useWindowDimensions();
+  const [containerWidth, setContainerWidth] = useState(0);
+  const effectiveWidth = containerWidth > 0 ? containerWidth : windowWidth;
+  const isNarrow = effectiveWidth > 0 && effectiveWidth < 600;
 
-  // ── 1. 主机列表 + 本机 daemon 探测 + 现有节点名（用于默认名避重）──
+  // Contrast-verified semantic colors for the active theme (5 themes x light/dark).
+  const palette = resolveQuickCreateContrastPalette(colors);
+
+  // ── Keyboard-only focus modality (2px inset focus ring ONLY on keyboard nav; 0 glow on click/mount) ──
+  const keyboardNavRef = useRef(false);
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === 'Tab'
+        || e.key === 'ArrowUp'
+        || e.key === 'ArrowDown'
+        || e.key === 'ArrowLeft'
+        || e.key === 'ArrowRight'
+        || e.key === 'Enter'
+        || e.key === ' '
+        || e.key === 'Escape'
+      ) {
+        keyboardNavRef.current = true;
+      }
+    };
+    const onPointerDown = () => {
+      keyboardNavRef.current = false;
+      setFocusedKey(null);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('mousedown', onPointerDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('mousedown', onPointerDown, true);
+    };
+  }, []);
+
+  const handleControlFocus = useCallback((key: string, e?: any) => {
+    let focusVisible = keyboardNavRef.current;
+    if (!focusVisible && Platform.OS === 'web') {
+      try {
+        const target = e?.nativeEvent?.target ?? e?.target;
+        if (target && typeof target.matches === 'function' && target.matches(':focus-visible')) {
+          focusVisible = true;
+        }
+      } catch { /* ignore unsupported selector */ }
+    }
+    setFocusedKey(focusVisible ? key : null);
+  }, []);
+
+  const handleControlBlur = useCallback((key: string) => {
+    setFocusedKey(prev => (prev === key ? null : prev));
+  }, []);
+
+  // ── 1. 主机列表 + 本机 daemon 探测 + 现有节点名（并发乱序保护）──
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [daemons, setDaemons] = useState<HostSupervisorDaemon[]>([]);
@@ -96,20 +181,22 @@ export default function LocalQuickCreateScreen({
   const [selectedDaemonId, setSelectedDaemonId] = useState<string | null>(null);
   const [hostMenuOpen, setHostMenuOpen] = useState(false);
 
-  // ── 2. 本机 daemon 一键拉起（含首次安装 1 句人话确认）──
+  // ── 2. 本机 daemon 一键启动（含首次安装 1 句人话确认 + 同步防连点锁）──
   const [installConfirmed, setInstallConfirmed] = useState(() => loadLocalDaemonInstallConfirmed());
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
   const [startingLocalDaemon, setStartingLocalDaemon] = useState(false);
   const [daemonReport, setDaemonReport] = useState<LocalDaemonInstallReport | null>(null);
   const [daemonStartError, setDaemonStartError] = useState<string | null>(null);
   const [daemonLogsOpen, setDaemonLogsOpen] = useState(false);
+  const startingLocalDaemonRef = useRef(false);
 
   // ── 3. 运行时、预填名称、模型、工作目录（收在「更多选项」）、部门 ──
   const [runtimeId, setRuntimeId] = useState<string>('claude-code-cli');
-  const [unavailableOpen, setUnavailableOpen] = useState(false);
   const [advancedRuntimesOpen, setAdvancedRuntimesOpen] = useState(false);
   const [name, setName] = useState<string>('');
   const [nameManuallyEdited, setNameManuallyEdited] = useState(false);
+  const [nameTouched, setNameTouched] = useState(false);
+  const [submitAttempted, setSubmitAttempted] = useState(false);
   const [model, setModel] = useState<string>('');
   const [moreOpen, setMoreOpen] = useState(false);
   const [workdirEdited, setWorkdirEdited] = useState<string | null>(null);
@@ -118,23 +205,48 @@ export default function LocalQuickCreateScreen({
   const [deptChoices, setDeptChoices] = useState<DeptChoice[]>([]);
   const [deptValue, setDeptValue] = useState<string | null>(null);
 
-  // ── 4. 创建与上线监测状态 ──
+  // ── 4. 创建与上线监测状态 + IME / 连点守卫 ──
   const [phase, setPhase] = useState<CreatePhase>('idle');
   const [statusMsg, setStatusMsg] = useState<string>('');
   const [requestId, setRequestId] = useState<string | null>(null);
   const [createdAlias, setCreatedAlias] = useState<string>('');
   const submittedSpec = useRef<CreateNodeRequest['node_spec'] | null>(null);
+  const submittingRef = useRef(false);
+  const composingRef = useRef(false);
+  const nameInputRef = useRef<any>(null);
+  const radioRefs = useRef<Record<string, any>>({});
   const aliveRef = useRef(true);
+  const loadSeqRef = useRef(0);
+  const scopeKeyRef = useRef(scopeKey);
+  scopeKeyRef.current = scopeKey;
+
   useEffect(() => {
     aliveRef.current = true;
     return () => { aliveRef.current = false; };
   }, []);
+
+  // Track native IME composition events on web so pressing Enter during composition NEVER submits.
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const node = nameInputRef.current as HTMLElement | null;
+    if (!node || typeof node.addEventListener !== 'function') return;
+    const onCompStart = () => { composingRef.current = true; };
+    const onCompEnd = () => { composingRef.current = false; };
+    node.addEventListener('compositionstart', onCompStart);
+    node.addEventListener('compositionend', onCompEnd);
+    return () => {
+      node.removeEventListener('compositionstart', onCompStart);
+      node.removeEventListener('compositionend', onCompEnd);
+    };
+  });
 
   useEffect(() => {
     setRecentWorkdirs(loadRecentWorkdirs(scopeKey));
   }, [scopeKey]);
 
   const loadAll = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
+    const targetScope = scopeKey;
     setLoading(true);
     setLoadError(null);
     try {
@@ -145,7 +257,7 @@ export default function LocalQuickCreateScreen({
           ? scanLocalDaemonForHub({ serverUrl: cfg.serverUrl, token: cfg.token, networkId: cfg.networkId }).catch(() => null)
           : Promise.resolve(null),
       ]);
-      if (!aliveRef.current) return;
+      if (!aliveRef.current || seq !== loadSeqRef.current || scopeKeyRef.current !== targetScope) return;
       if (!supRes.ok) {
         setLoadError(supRes.error || '暂时无法获取主机列表，请稍后重试');
         setDaemons([]);
@@ -158,12 +270,14 @@ export default function LocalQuickCreateScreen({
         : [];
       setExistingAliases(aliases);
     } catch (err) {
-      if (!aliveRef.current) return;
+      if (!aliveRef.current || seq !== loadSeqRef.current || scopeKeyRef.current !== targetScope) return;
       setLoadError(String(err));
     } finally {
-      if (aliveRef.current) setLoading(false);
+      if (aliveRef.current && seq === loadSeqRef.current && scopeKeyRef.current === targetScope) {
+        setLoading(false);
+      }
     }
-  }, [cfg, isDesktopApp]);
+  }, [cfg, isDesktopApp, scopeKey]);
 
   useEffect(() => {
     void loadAll();
@@ -192,10 +306,6 @@ export default function LocalQuickCreateScreen({
     () => orderDaemonsLocalFirst(daemons, localScan),
     [daemons, localScan],
   );
-  const localDaemonItem = useMemo(
-    () => orderedDaemons.find(x => x.isLocal) ?? null,
-    [orderedDaemons],
-  );
   const selectedItem = useMemo(() => {
     if (selectedDaemonId) {
       const hit = orderedDaemons.find(x => x.daemon.daemon_node_id === selectedDaemonId);
@@ -206,24 +316,17 @@ export default function LocalQuickCreateScreen({
 
   const selectedDaemon = selectedItem?.daemon ?? null;
 
+  const hostView = useMemo(
+    () => resolveQuickCreateHostView({ loading, loadError, selectedItem, orderedDaemons }),
+    [loading, loadError, selectedItem, orderedDaemons],
+  );
+
   const classifiedRuntimes = useMemo(
     () => classifyRuntimesForDaemon(selectedDaemon),
     [selectedDaemon],
   );
-  const primaryClassified = useMemo(
-    () => classifiedRuntimes.filter(r => !r.def.advanced),
-    [classifiedRuntimes],
-  );
-  const advancedSelectableRuntimes = useMemo(
-    () => classifiedRuntimes.filter(r => !!r.def.advanced && r.selectable),
-    [classifiedRuntimes],
-  );
-  const selectableRuntimes = useMemo(
-    () => primaryClassified.filter(r => r.selectable),
-    [primaryClassified],
-  );
-  const unavailableRuntimes = useMemo(
-    () => classifiedRuntimes.filter(r => !r.selectable),
+  const { primaryItems, advancedSelectable, onlyCompatibleSelectable } = useMemo(
+    () => partitionQuickCreateRuntimes(classifiedRuntimes),
     [classifiedRuntimes],
   );
   const activeRuntime = useMemo(() => {
@@ -231,7 +334,15 @@ export default function LocalQuickCreateScreen({
     return cur ?? pickRecommendedRuntime(classifiedRuntimes);
   }, [classifiedRuntimes, runtimeId]);
 
-  // 当选中主机变化或初始加载完成时，同步默认推荐运行时、默认模型和预填默认名
+  // 若当前主机唯一可选项为兼容版（如仅支持 codex-sdk），显式展开更多选项与兼容模式，绝不暗选。
+  useEffect(() => {
+    if (hostView.canShowForm && onlyCompatibleSelectable) {
+      setMoreOpen(true);
+      setAdvancedRuntimesOpen(true);
+    }
+  }, [hostView.canShowForm, onlyCompatibleSelectable]);
+
+  // 同步推荐运行时与默认模型
   useEffect(() => {
     if (!activeRuntime) return;
     if (activeRuntime.def.id !== runtimeId) {
@@ -250,7 +361,7 @@ export default function LocalQuickCreateScreen({
     setName(suggestDefaultNodeName(targetRt, existingAliases));
   }, [activeRuntime?.def.id, runtimeId, existingAliases, nameManuallyEdited]);
 
-  // ── 轮询新节点上线：800ms 紧凑节奏，确认上线立刻自动进聊天页 ──
+  // ── 轮询新节点上线：确认上线后再自动进入聊天页 ──
   useEffect(() => {
     if (phase !== 'awaiting' || !requestId || !createdAlias) return;
     let active = true;
@@ -262,6 +373,7 @@ export default function LocalQuickCreateScreen({
       if (!alive()) return;
       active = false;
       clearTimeout(timer);
+      submittingRef.current = false;
       setPhase('error');
       setStatusMsg(timeoutMessage(lastVerdict));
     }, 45_000);
@@ -273,6 +385,7 @@ export default function LocalQuickCreateScreen({
         if (!alive()) return;
         lastVerdict = createRequestVerdict(row, createdAlias);
         if (lastVerdict.kind === 'failed') {
+          submittingRef.current = false;
           setPhase('error');
           setStatusMsg(`创建失败：${lastVerdict.text}`);
           return;
@@ -287,6 +400,7 @@ export default function LocalQuickCreateScreen({
         if (!alive()) return;
         lastVerdict = createRequestVerdict(latest, createdAlias);
         if (lastVerdict.kind === 'failed') {
+          submittingRef.current = false;
           setPhase('error');
           setStatusMsg(`创建失败：${lastVerdict.text}`);
           return;
@@ -317,13 +431,15 @@ export default function LocalQuickCreateScreen({
 
   // ── 派生校验 ──
   const nameCheck = checkNodeName(name);
+  const showNameError = shouldShowNameError({ nameTouched, submitAttempted, nameCheck });
   const workdirRoot = selectedDaemon ? workdirRootOf(selectedDaemon) : null;
   const autoFolder = workdirSlug(name, workdirFallback);
   const effectiveWorkdir = workdirEdited ?? (workdirRoot ? defaultWorkdir(workdirRoot, autoFolder) : '');
   const wdError = workdirRoot && workdirEdited !== null ? workdirError(workdirEdited, workdirRoot) : null;
   const busy = phase === 'creating' || phase === 'awaiting' || phase === 'done';
   const canCreate = Boolean(
-    selectedDaemon
+    hostView.canShowForm
+    && selectedDaemon
     && selectedDaemon.online === true
     && selectedDaemon.can_create_nodes !== false
     && activeRuntime?.selectable
@@ -333,8 +449,24 @@ export default function LocalQuickCreateScreen({
     && !startingLocalDaemon,
   );
 
-  // ── 本机 daemon 一键开启/安装（云端/团队/本地 Hub 均可用）──
+  // ── 切换目标主机（保留手填名称，清本地路径、不自动提交）──
+  const handleSelectHost = (daemonId: string) => {
+    setSelectedDaemonId(daemonId);
+    setHostMenuOpen(false);
+    setWorkdirEdited(null);
+    setConfirmDialogOpen(false);
+    setDaemonStartError(null);
+    setSubmitAttempted(false);
+    if (phase === 'error') {
+      setPhase('idle');
+      setStatusMsg('');
+    }
+  };
+
+  // ── 本机 daemon 一键启动（云端/团队/本地 Hub 均可用，同步防连点）──
   const runLocalDaemonStart = async () => {
+    if (startingLocalDaemonRef.current) return;
+    startingLocalDaemonRef.current = true;
     setConfirmDialogOpen(false);
     setStartingLocalDaemon(true);
     setDaemonStartError(null);
@@ -359,12 +491,13 @@ export default function LocalQuickCreateScreen({
       if (!aliveRef.current) return;
       setDaemonStartError(String(err));
     } finally {
+      startingLocalDaemonRef.current = false;
       if (aliveRef.current) setStartingLocalDaemon(false);
     }
   };
 
   const handleClickStartLocalDaemon = () => {
-    if (startingLocalDaemon) return;
+    if (startingLocalDaemonRef.current || startingLocalDaemon) return;
     if (needsLocalDaemonInstallConfirm(localScan, installConfirmed)) {
       setConfirmDialogOpen(true);
       return;
@@ -381,10 +514,15 @@ export default function LocalQuickCreateScreen({
   };
 
   const handleCreate = async () => {
+    if (composingRef.current) return;
+    if (submittingRef.current || busy || startingLocalDaemon) return;
+    setSubmitAttempted(true);
     if (!canCreate || !selectedDaemon || !activeRuntime) return;
+
+    submittingRef.current = true;
     const cleanName = normalizeNodeName(name);
     setPhase('creating');
-    setStatusMsg(`正在「${selectedItem?.displayLabel ?? selectedDaemon.alias}」上创建 ${cleanName}…`);
+    setStatusMsg(`正在「${hostView.hostRowLabel}」上创建 ${cleanName}…`);
     const node_spec = buildCreateNodeSpec({
       name: cleanName,
       runtimeId: activeRuntime.def.id,
@@ -399,205 +537,482 @@ export default function LocalQuickCreateScreen({
       workdirField: workdirForRequest(workdirRoot, effectiveWorkdir),
     });
     submittedSpec.current = node_spec;
-    const res = await createNode(cfg, {
-      daemon_node_id: selectedDaemon.daemon_node_id,
-      node_spec,
-      ...(deptChoices.length > 0 && deptValue ? { department_id: deptValue } : {}),
-    });
-    if (!aliveRef.current) return;
-    if (res.ok && res.request_id) {
-      if (workdirEdited) {
-        setRecentWorkdirs(rememberRecentWorkdir(scopeKey, workdirEdited));
+    try {
+      const res = await createNode(cfg, {
+        daemon_node_id: selectedDaemon.daemon_node_id,
+        node_spec,
+        ...(deptChoices.length > 0 && deptValue ? { department_id: deptValue } : {}),
+      });
+      if (!aliveRef.current) return;
+      if (res.ok && res.request_id) {
+        if (workdirEdited) {
+          setRecentWorkdirs(rememberRecentWorkdir(scopeKey, workdirEdited));
+        }
+        setCreatedAlias(cleanName);
+        setRequestId(res.request_id);
+        setPhase('awaiting');
+        setStatusMsg(`正在启动并连接「${cleanName}」…`);
+      } else if (res.ok) {
+        setPhase('done');
+        onCreated(cleanName, cfg.networkId);
+      } else {
+        submittingRef.current = false;
+        setPhase('error');
+        const humanErr = describeNodeNameRejection(res.error, cleanName, 'hub')
+          ?? describeCopresenceError({ error: res.error, field: res.field, runtime: activeRuntime.def.id })
+          ?? describeWorkdirError(res.error)
+          ?? res.error;
+        setStatusMsg(`创建失败：${humanErr}`);
       }
-      setCreatedAlias(cleanName);
-      setRequestId(res.request_id);
-      setPhase('awaiting');
-      setStatusMsg(`正在启动并连接「${cleanName}」，上线后自动打开聊天…`);
-    } else if (res.ok) {
-      setPhase('done');
-      onCreated(cleanName, cfg.networkId);
-    } else {
+    } catch (err) {
+      submittingRef.current = false;
+      if (!aliveRef.current) return;
       setPhase('error');
-      const humanErr = describeNodeNameRejection(res.error, cleanName, 'hub')
-        ?? describeCopresenceError({ error: res.error, field: res.field, runtime: activeRuntime.def.id })
-        ?? describeWorkdirError(res.error)
-        ?? res.error;
-      setStatusMsg(`创建失败：${humanErr}`);
+      setStatusMsg(`创建失败：${String(err)}`);
     }
   };
 
-  const showLocalDaemonCard = !loading && (
-    !localDaemonItem
-    || localDaemonItem.daemon.online !== true
-    || localDaemonItem.daemon.can_create_nodes === false
+  // Keyboard arrow cycling inside AI radio group.
+  const handleRadioKeyDown = useCallback(
+    (items: readonly ClassifiedQuickRuntime[], currentId: string, e: any) => {
+      const key = e?.key ?? e?.nativeEvent?.key;
+      if (key === 'ArrowDown' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowLeft') {
+        e?.preventDefault?.();
+        const delta: 1 | -1 = (key === 'ArrowDown' || key === 'ArrowRight') ? 1 : -1;
+        const nextId = nextSelectableRuntimeId(items, currentId, delta);
+        if (!nextId) return;
+        const targetItem = items.find(r => r.def.id === nextId);
+        if (!targetItem) return;
+        keyboardNavRef.current = true;
+        setRuntimeId(targetItem.def.id);
+        setModel(targetItem.def.models[0] ?? '');
+        const el = radioRefs.current[targetItem.def.id];
+        if (el && typeof el.focus === 'function') {
+          el.focus();
+        }
+      }
+    },
+    [],
   );
+
+  const renderRuntimeRow = (
+    item: ClassifiedQuickRuntime,
+    groupItems: readonly ClassifiedQuickRuntime[],
+    idx: number,
+  ) => {
+    const selected = activeRuntime?.def.id === item.def.id && item.selectable;
+    const focusKey = `rt:${item.def.id}`;
+    const isFocused = focusedKey === focusKey;
+    const reasonText = item.selectable ? null : shortUnavailableRuntimeReason(item);
+    const a11yLabel = item.selectable
+      ? item.def.label
+      : `${item.def.label}，不可用，${reasonText}`;
+    const firstSelectableId = groupItems.find(r => r.selectable)?.def.id;
+    const tabIndex = item.selectable ? (selected || (!activeRuntime && item.def.id === firstSelectableId) ? 0 : -1) : -1;
+
+    return (
+      <View key={item.def.id}>
+        {idx > 0 ? <View style={styles.listSeparator} /> : null}
+        <Pressable
+          ref={(node: any) => { radioRefs.current[item.def.id] = node; }}
+          testID={`quick-create-runtime-${item.def.id}`}
+          accessibilityRole="radio"
+          accessibilityLabel={a11yLabel}
+          accessibilityState={{ checked: selected, disabled: !item.selectable }}
+          aria-checked={selected}
+          aria-disabled={!item.selectable}
+          disabled={!item.selectable || busy}
+          onPress={() => {
+            if (!item.selectable || busy) return;
+            setRuntimeId(item.def.id);
+            setModel(item.def.models[0] ?? '');
+          }}
+          onFocus={e => handleControlFocus(focusKey, e)}
+          onBlur={() => handleControlBlur(focusKey)}
+          {...(Platform.OS === 'web' ? {
+            tabIndex,
+            onKeyDown: (e: any) => handleRadioKeyDown(groupItems, item.def.id, e),
+            dataSet: { focusRing: isFocused ? '1' : '0' },
+          } as any : {})}
+          style={(state: any) => [
+            styles.runtimeRow,
+            isNarrow && !item.selectable && styles.runtimeRowNarrow,
+            WEB_NO_OUTLINE,
+            selected && styles.runtimeRowSelected,
+            !selected && item.selectable && state.hovered && styles.runtimeRowHover,
+            state.pressed && item.selectable && styles.runtimeRowHover,
+            isFocused && insetFocusRingStyle(palette.focusRing),
+          ]}
+        >
+          <View style={[styles.runtimeRowMain, isNarrow && !item.selectable && styles.runtimeRowMainNarrow]}>
+            <Text
+              style={[
+                styles.runtimeName,
+                { color: item.selectable ? palette.text : palette.textSecondary },
+              ]}
+              numberOfLines={1}
+            >
+              {item.def.label}
+            </Text>
+            {reasonText ? (
+              <Text
+                testID={`quick-create-runtime-reason-${item.def.id}`}
+                style={[styles.runtimeReason, { color: palette.textSecondary }]}
+                numberOfLines={1}
+              >
+                {reasonText}
+              </Text>
+            ) : null}
+          </View>
+          {selected ? (
+            <View testID={`quick-create-runtime-check-${item.def.id}`} style={styles.checkWrap}>
+              <Ionicons name="checkmark" size={18} color={palette.checkmark} />
+            </View>
+          ) : null}
+        </Pressable>
+      </View>
+    );
+  };
+
   const friendlyErr = daemonStartError ? friendlyLocalDaemonError(daemonStartError) : null;
+  const blockedCapability = hostView.phase === 'online_blocked' && selectedDaemon
+    ? describeDaemonCapability(selectedDaemon, Date.now())
+    : null;
 
   return (
-    <View style={styles.root} testID="local-quick-create-screen">
-      {/* 顶栏 */}
-      <View style={styles.header} testID="quick-create-header">
-        <View style={styles.headerTitles}>
-          <Text style={styles.headerTitle}>
-            {selectedItem?.isLocal ? '在本机新建节点' : '新建节点'}
-          </Text>
-          <Text style={styles.headerSub} numberOfLines={1}>
-            选好 AI 直接创建，上线后自动进入聊天
-          </Text>
-        </View>
-        <View style={styles.headerActions}>
-          <Pressable
-            testID="quick-create-refresh"
-            accessibilityRole="button"
-            accessibilityLabel="刷新主机与运行时状态"
-            disabled={loading || busy}
-            onPress={() => { void loadAll(); }}
-            style={({ pressed }) => [styles.iconBtn, (loading || busy) && styles.disabled, pressed && { opacity: 0.7 }]}
-          >
-            <Ionicons name="refresh-outline" size={16} color={colors.textSecondary} />
-            <Text style={styles.iconBtnText}>刷新</Text>
-          </Pressable>
-          <Pressable
-            testID="quick-create-close"
-            accessibilityRole="button"
-            accessibilityLabel="关闭新建节点"
-            onPress={onClose}
-            style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.7 }]}
-          >
-            <Ionicons name="close" size={18} color={colors.textSecondary} />
-          </Pressable>
-        </View>
-      </View>
-
+    <View
+      style={styles.root}
+      testID="local-quick-create-screen"
+      onLayout={e => {
+        const w = e.nativeEvent.layout.width;
+        if (w > 0 && Math.abs(w - containerWidth) >= 1) setContainerWidth(w);
+      }}
+    >
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          isNarrow ? styles.scrollContentNarrow : styles.scrollContentWide,
+        ]}
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.column}>
-          {loading ? (
-            <View style={styles.loadingBox} testID="quick-create-loading">
-              <ActivityIndicator color={colors.accent} />
-              <Text style={styles.mutedText}>正在探测本机与可用 AI 运行时…</Text>
-            </View>
-          ) : loadError ? (
-            <View style={styles.alertCard} testID="quick-create-load-error">
-              <Text style={styles.alertTitle}>暂时无法读取主机列表</Text>
-              <Text style={styles.alertBody}>{loadError}</Text>
+          {/* 顶栏：纯标题 + 刷新 / 关闭（≥44×44），无副标题废话 */}
+          <View style={styles.header} testID="quick-create-header">
+            <Text style={[styles.headerTitle, { color: palette.text }]} testID="quick-create-title" numberOfLines={1}>
+              {hostView.screenTitle}
+            </Text>
+            <View style={styles.headerActions}>
               <Pressable
+                testID="quick-create-refresh"
                 accessibilityRole="button"
+                accessibilityLabel="刷新"
+                disabled={loading || busy}
                 onPress={() => { void loadAll(); }}
-                style={({ pressed }) => [styles.secondaryBtn, pressed && { opacity: 0.75 }]}
+                onFocus={e => handleControlFocus('header:refresh', e)}
+                onBlur={() => handleControlBlur('header:refresh')}
+                {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'header:refresh' ? '1' : '0' } } as any : {})}
+                style={(state: any) => [
+                  styles.headerIconBtn,
+                  WEB_NO_OUTLINE,
+                  state.hovered && !(loading || busy) && styles.headerIconBtnHover,
+                  state.pressed && !(loading || busy) && styles.headerIconBtnHover,
+                  focusedKey === 'header:refresh' && insetFocusRingStyle(palette.focusRing),
+                ]}
               >
-                <Text style={styles.secondaryBtnText}>重试</Text>
+                <Ionicons name="refresh-outline" size={18} color={palette.icon} />
               </Pressable>
+              <Pressable
+                testID="quick-create-close"
+                accessibilityRole="button"
+                accessibilityLabel="关闭"
+                onPress={onClose}
+                onFocus={e => handleControlFocus('header:close', e)}
+                onBlur={() => handleControlBlur('header:close')}
+                {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'header:close' ? '1' : '0' } } as any : {})}
+                style={(state: any) => [
+                  styles.headerIconBtn,
+                  WEB_NO_OUTLINE,
+                  state.hovered && styles.headerIconBtnHover,
+                  state.pressed && styles.headerIconBtnHover,
+                  focusedKey === 'header:close' && insetFocusRingStyle(palette.focusRing),
+                ]}
+              >
+                <Ionicons name="close" size={19} color={palette.icon} />
+              </Pressable>
+            </View>
+          </View>
+
+          {hostView.phase === 'loading' ? (
+            <View style={styles.loadingBox} testID="quick-create-loading">
+              <ActivityIndicator color={palette.checkmark} />
+              <Text style={[styles.mutedText, { color: palette.textSecondary }]}>正在检查本机服务…</Text>
+            </View>
+          ) : hostView.phase === 'load_error' ? (
+            <View style={styles.softNoticeCard} testID="quick-create-load-error">
+              <Text style={[styles.softNoticeTitle, { color: palette.text }]}>无法读取主机列表</Text>
+              <Text style={[styles.softNoticeBody, { color: palette.textSecondary }]}>{loadError}</Text>
+              <View style={styles.noticeActions}>
+                <Pressable
+                  testID="quick-create-load-retry"
+                  accessibilityRole="button"
+                  onPress={() => { void loadAll(); }}
+                  onFocus={e => handleControlFocus('load:retry', e)}
+                  onBlur={() => handleControlBlur('load:retry')}
+                  {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'load:retry' ? '1' : '0' } } as any : {})}
+                  style={(state: any) => [
+                    styles.secondaryActionBtn,
+                    WEB_NO_OUTLINE,
+                    state.hovered && styles.secondaryActionBtnHover,
+                    focusedKey === 'load:retry' && insetFocusRingStyle(palette.focusRing),
+                  ]}
+                >
+                  <Text style={[styles.secondaryActionBtnText, { color: palette.text }]}>重试</Text>
+                </Pressable>
+              </View>
             </View>
           ) : (
             <>
-              {/* 本机 daemon 未启动/未安装时的一键拉起卡片（不限 Local Hub，不逼用户敲命令） */}
-              {showLocalDaemonCard ? (
-                <View style={styles.daemonBanner} testID="quick-create-local-daemon-banner">
-                  <View style={styles.daemonBannerTop}>
-                    <View style={styles.daemonBannerIcon}>
-                      <Ionicons name="laptop-outline" size={18} color={colors.accent} />
-                    </View>
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Text style={styles.daemonBannerTitle}>
-                        {localDaemonItem ? '本机后台服务当前未就绪' : '在这台电脑上开启本机服务'}
+              {/* 运行位置行（单台隐藏切换，零外卡套娃） */}
+              <View style={styles.hostSection}>
+                <View style={styles.hostRow} testID="quick-create-host-row">
+                  <View style={styles.hostRowLeft}>
+                    <Text style={[styles.hostRowKey, { color: palette.textSecondary }]}>运行位置</Text>
+                    <Text style={[styles.hostRowValue, { color: palette.text }]} numberOfLines={1} testID="quick-create-host-label">
+                      {hostView.hostRowLabel}
+                    </Text>
+                  </View>
+                  {hostView.showHostSwitch ? (
+                    <Pressable
+                      testID="quick-create-host-toggle"
+                      accessibilityRole="button"
+                      accessibilityLabel={hostMenuOpen ? '收起主机列表' : '切换运行位置'}
+                      accessibilityState={{ expanded: hostMenuOpen }}
+                      aria-expanded={hostMenuOpen}
+                      onPress={() => setHostMenuOpen(v => !v)}
+                      onFocus={e => handleControlFocus('host:toggle', e)}
+                      onBlur={() => handleControlBlur('host:toggle')}
+                      {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'host:toggle' ? '1' : '0' } } as any : {})}
+                      style={(state: any) => [
+                        styles.inlineTextBtn,
+                        WEB_NO_OUTLINE,
+                        state.hovered && styles.inlineTextBtnHover,
+                        focusedKey === 'host:toggle' && insetFocusRingStyle(palette.focusRing),
+                      ]}
+                    >
+                      <Text style={[styles.inlineTextBtnLabel, { color: palette.link }]}>
+                        {hostMenuOpen ? '收起' : '切换'}
                       </Text>
-                      <Text style={styles.daemonBannerBody}>
-                        {localDaemonItem
-                          ? '本机服务暂时离线或需要更新，点一下即可重新拉起，无需敲终端命令。'
-                          : '开启后即可直接在本机创建并运行 AI 节点，无需敲任何终端命令。'}
-                      </Text>
-                    </View>
-                    {!confirmDialogOpen ? (
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                {hostMenuOpen && hostView.showHostSwitch ? (
+                  <View style={styles.groupedCard} testID="quick-create-host-list" accessibilityRole="radiogroup">
+                    {orderedDaemons.map((item, idx) => {
+                      const active = selectedDaemon?.daemon_node_id === item.daemon.daemon_node_id;
+                      const focusKey = `host:${item.daemon.daemon_node_id}`;
+                      const hostStatus = item.daemon.online !== true
+                        ? '离线'
+                        : item.daemon.can_create_nodes === false
+                          ? '不可创建'
+                          : '在线';
+                      const label = item.isLocal ? '这台电脑' : item.displayLabel;
+                      return (
+                        <View key={item.daemon.daemon_node_id}>
+                          {idx > 0 ? <View style={styles.listSeparator} /> : null}
+                          <Pressable
+                            testID={`quick-create-host-opt-${item.daemon.daemon_node_id}`}
+                            accessibilityRole="radio"
+                            accessibilityLabel={`${label}，${hostStatus}`}
+                            accessibilityState={{ checked: active }}
+                            aria-checked={active}
+                            onPress={() => handleSelectHost(item.daemon.daemon_node_id)}
+                            onFocus={e => handleControlFocus(focusKey, e)}
+                            onBlur={() => handleControlBlur(focusKey)}
+                            {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === focusKey ? '1' : '0' } } as any : {})}
+                            style={(state: any) => [
+                              styles.hostOptionRow,
+                              WEB_NO_OUTLINE,
+                              active && styles.runtimeRowSelected,
+                              !active && state.hovered && styles.runtimeRowHover,
+                              focusedKey === focusKey && insetFocusRingStyle(palette.focusRing),
+                            ]}
+                          >
+                            <View style={styles.hostOptionTextWrap}>
+                              <Text style={[styles.runtimeName, { color: palette.text }]} numberOfLines={1}>
+                                {label}
+                              </Text>
+                              <Text style={[styles.runtimeReason, { color: palette.textSecondary }]} numberOfLines={1}>
+                                {hostStatus}
+                              </Text>
+                            </View>
+                            {active ? <Ionicons name="checkmark" size={18} color={palette.checkmark} /> : null}
+                          </Pressable>
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : null}
+              </View>
+
+              {/* 本机未启动 / 离线：subtleFill 柔底提示，无粗蓝框，暂收起表单保留草稿 */}
+              {hostView.phase === 'local_offline' ? (
+                <View style={styles.softNoticeCard} testID="quick-create-local-daemon-banner">
+                  <Text style={[styles.softNoticeTitle, { color: palette.text }]} testID="quick-create-offline-title">
+                    本机服务未启动
+                  </Text>
+
+                  {!confirmDialogOpen ? (
+                    <View style={styles.noticeActions}>
                       <Pressable
                         testID="quick-create-start-local-daemon"
                         accessibilityRole="button"
                         disabled={startingLocalDaemon || (localScan !== null && !localScan.supported)}
                         onPress={handleClickStartLocalDaemon}
-                        style={({ pressed }) => [
-                          styles.bannerBtn,
-                          (startingLocalDaemon || (localScan !== null && !localScan.supported)) && styles.disabled,
-                          pressed && { opacity: 0.8 },
+                        onFocus={e => handleControlFocus('daemon:start', e)}
+                        onBlur={() => handleControlBlur('daemon:start')}
+                        {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'daemon:start' ? '1' : '0' } } as any : {})}
+                        style={(state: any) => [
+                          styles.noticePrimaryBtn,
+                          WEB_NO_OUTLINE,
+                          (startingLocalDaemon || (localScan !== null && !localScan.supported)) && styles.btnBusy,
+                          state.pressed && !startingLocalDaemon && { opacity: 0.88 },
+                          focusedKey === 'daemon:start' && insetFocusRingStyle(palette.focusRing),
                         ]}
                       >
-                        <Text style={styles.bannerBtnText}>
-                          {startingLocalDaemon
-                            ? '开启中…'
-                            : localDaemonItem
-                              ? '一键重新拉起'
-                              : '一键开启本机服务'}
+                        {startingLocalDaemon ? (
+                          <ActivityIndicator size="small" color={palette.onAccent} />
+                        ) : null}
+                        <Text style={[styles.noticePrimaryBtnText, { color: palette.onAccent }]}>
+                          {startingLocalDaemon ? '正在启动…' : '启动本机服务'}
                         </Text>
                       </Pressable>
-                    ) : null}
-                  </View>
 
-                  {/* ANet负责人 硬标准 2：首次安装后台服务前 1 句人话确认 */}
-                  {confirmDialogOpen ? (
-                    <View style={styles.confirmBox} testID="quick-create-daemon-confirm">
-                      <Text style={styles.confirmText}>{LOCAL_DAEMON_CONFIRM_TEXT}</Text>
-                      <View style={styles.confirmActions}>
+                      {hostView.readyRemoteAlternatives.length > 0 ? (
                         <Pressable
-                          testID="quick-create-daemon-confirm-cancel"
+                          testID="quick-create-offline-switch-host"
                           accessibilityRole="button"
-                          onPress={() => setConfirmDialogOpen(false)}
-                          style={({ pressed }) => [styles.secondaryBtn, pressed && { opacity: 0.75 }]}
+                          disabled={startingLocalDaemon}
+                          onPress={() => setHostMenuOpen(true)}
+                          onFocus={e => handleControlFocus('daemon:switch', e)}
+                          onBlur={() => handleControlBlur('daemon:switch')}
+                          {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'daemon:switch' ? '1' : '0' } } as any : {})}
+                          style={(state: any) => [
+                            styles.secondaryActionBtn,
+                            WEB_NO_OUTLINE,
+                            state.hovered && styles.secondaryActionBtnHover,
+                            focusedKey === 'daemon:switch' && insetFocusRingStyle(palette.focusRing),
+                          ]}
                         >
-                          <Text style={styles.secondaryBtnText}>取消</Text>
+                          <Text style={[styles.secondaryActionBtnText, { color: palette.text }]}>切换主机</Text>
                         </Pressable>
+                      ) : null}
+                    </View>
+                  ) : (
+                    <View style={styles.confirmBox} testID="quick-create-daemon-confirm">
+                      <Text style={[styles.confirmText, { color: palette.text }]}>{LOCAL_DAEMON_CONFIRM_TEXT}</Text>
+                      <View style={styles.noticeActions}>
                         <Pressable
                           testID="quick-create-daemon-confirm-ok"
                           accessibilityRole="button"
                           onPress={() => { void runLocalDaemonStart(); }}
-                          style={({ pressed }) => [styles.bannerBtn, pressed && { opacity: 0.8 }]}
+                          onFocus={e => handleControlFocus('confirm:ok', e)}
+                          onBlur={() => handleControlBlur('confirm:ok')}
+                          {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'confirm:ok' ? '1' : '0' } } as any : {})}
+                          style={(state: any) => [
+                            styles.noticePrimaryBtn,
+                            WEB_NO_OUTLINE,
+                            state.pressed && { opacity: 0.88 },
+                            focusedKey === 'confirm:ok' && insetFocusRingStyle(palette.focusRing),
+                          ]}
                         >
-                          <Text style={styles.bannerBtnText}>确认安装并开启</Text>
+                          <Text style={[styles.noticePrimaryBtnText, { color: palette.onAccent }]}>确认安装并启动</Text>
+                        </Pressable>
+                        <Pressable
+                          testID="quick-create-daemon-confirm-cancel"
+                          accessibilityRole="button"
+                          onPress={() => setConfirmDialogOpen(false)}
+                          onFocus={e => handleControlFocus('confirm:cancel', e)}
+                          onBlur={() => handleControlBlur('confirm:cancel')}
+                          {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'confirm:cancel' ? '1' : '0' } } as any : {})}
+                          style={(state: any) => [
+                            styles.secondaryActionBtn,
+                            WEB_NO_OUTLINE,
+                            state.hovered && styles.secondaryActionBtnHover,
+                            focusedKey === 'confirm:cancel' && insetFocusRingStyle(palette.focusRing),
+                          ]}
+                        >
+                          <Text style={[styles.secondaryActionBtnText, { color: palette.text }]}>取消</Text>
                         </Pressable>
                       </View>
                     </View>
-                  ) : null}
+                  )}
 
                   {startingLocalDaemon ? (
                     <View style={styles.inlineProgress} testID="quick-create-daemon-progress">
-                      <ActivityIndicator size="small" color={colors.accent} />
-                      <Text style={styles.mutedText}>
-                        正在准备并启动本机后台服务…首次安装可能需要 1–3 分钟，完成后会自动刷新。
+                      <ActivityIndicator size="small" color={palette.checkmark} />
+                      <Text style={[styles.softNoticeBody, { color: palette.textSecondary }]}>
+                        正在准备并启动本机服务…
                       </Text>
                     </View>
                   ) : null}
 
                   {friendlyErr ? (
                     <View style={styles.daemonErrBox} testID="quick-create-daemon-error">
-                      <Text style={styles.daemonErrTitle}>{friendlyErr.summary}</Text>
-                      <Text style={styles.daemonErrNext}>{friendlyErr.nextStep}</Text>
-                      <View style={styles.confirmActions}>
+                      <Text style={[styles.daemonErrTitle, { color: palette.errorText }]}>{friendlyErr.summary}</Text>
+                      <Text style={[styles.softNoticeBody, { color: palette.textSecondary }]}>{friendlyErr.nextStep}</Text>
+                      <View style={styles.noticeActions}>
                         <Pressable
+                          testID="quick-create-daemon-retry"
                           accessibilityRole="button"
+                          disabled={startingLocalDaemon}
                           onPress={() => { void runLocalDaemonStart(); }}
-                          style={({ pressed }) => [styles.secondaryBtn, pressed && { opacity: 0.75 }]}
+                          onFocus={e => handleControlFocus('daemon:retry', e)}
+                          onBlur={() => handleControlBlur('daemon:retry')}
+                          {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'daemon:retry' ? '1' : '0' } } as any : {})}
+                          style={(state: any) => [
+                            styles.secondaryActionBtn,
+                            WEB_NO_OUTLINE,
+                            state.hovered && styles.secondaryActionBtnHover,
+                            focusedKey === 'daemon:retry' && insetFocusRingStyle(palette.focusRing),
+                          ]}
                         >
-                          <Text style={styles.secondaryBtnText}>重试</Text>
+                          <Text style={[styles.secondaryActionBtnText, { color: palette.text }]}>重试</Text>
                         </Pressable>
                         {daemonReport && daemonReport.steps.length > 0 ? (
                           <Pressable
+                            testID="quick-create-daemon-details-toggle"
                             accessibilityRole="button"
                             onPress={() => setDaemonLogsOpen(v => !v)}
-                            style={({ pressed }) => [styles.linkBtn, pressed && { opacity: 0.7 }]}
+                            onFocus={e => handleControlFocus('daemon:details', e)}
+                            onBlur={() => handleControlBlur('daemon:details')}
+                            {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'daemon:details' ? '1' : '0' } } as any : {})}
+                            style={(state: any) => [
+                              styles.inlineTextBtn,
+                              WEB_NO_OUTLINE,
+                              state.hovered && styles.inlineTextBtnHover,
+                              focusedKey === 'daemon:details' && insetFocusRingStyle(palette.focusRing),
+                            ]}
                           >
-                            <Text style={styles.linkBtnText}>{daemonLogsOpen ? '收起详情' : '查看详情'}</Text>
+                            <Text style={[styles.inlineTextBtnLabel, { color: palette.link }]}>
+                              {daemonLogsOpen ? '收起详情' : '查看详情'}
+                            </Text>
                           </Pressable>
                         ) : null}
                       </View>
                       {daemonLogsOpen && daemonReport ? (
-                        <View style={styles.logBox}>
+                        <View style={styles.logBox} testID="quick-create-daemon-logs">
                           {daemonReport.steps.map((s, idx) => (
                             <View key={`${idx}-${s.name}`} style={{ gap: 2 }}>
-                              <Text style={[styles.logStepTitle, { color: s.ok ? colors.running : colors.failed }]}>
+                              <Text style={[styles.logStepTitle, { color: s.ok ? palette.successText : palette.errorText }]}>
                                 {`${s.ok ? '✓' : '✗'} ${s.name}`}
                               </Text>
-                              {s.output ? <Text style={styles.logStepOut} selectable>{s.output}</Text> : null}
+                              {s.output ? (
+                                <Text style={[styles.logStepOut, { color: palette.textSecondary }]} selectable>
+                                  {s.output}
+                                </Text>
+                              ) : null}
                             </View>
                           ))}
                         </View>
@@ -607,407 +1022,306 @@ export default function LocalQuickCreateScreen({
                 </View>
               ) : null}
 
-              {/* 主一屏表单卡片（有可用主机时直接呈现：主机条 + AI 运行时 + 预填名字 + 更多选项 + 主按钮） */}
-              {selectedDaemon ? (
-                <View style={styles.card} testID="quick-create-form-card">
-                  {/* 1. 运行主机条（默认置顶「这台电脑（本机）」） */}
-                  <View style={styles.hostRow} testID="quick-create-host-row">
-                    <View style={styles.hostRowLeft}>
-                      <Ionicons
-                        name={selectedItem?.isLocal ? 'laptop-outline' : 'server-outline'}
-                        size={16}
-                        color={colors.accent}
-                      />
-                      <Text style={styles.hostName} numberOfLines={1} testID="quick-create-host-label">
-                        {selectedItem?.displayLabel ?? selectedDaemon.alias}
-                      </Text>
-                      {selectedItem?.isLocal ? (
-                        <View style={styles.localPill} testID="quick-create-local-badge">
-                          <Text style={styles.localPillText}>本机优先</Text>
-                        </View>
-                      ) : null}
-                      <View
-                        style={[
-                          styles.statusDot,
-                          { backgroundColor: selectedDaemon.online ? colors.running : colors.textMuted },
-                        ]}
-                      />
-                      <Text style={styles.hostSub} numberOfLines={1}>
-                        {selectedDaemon.hostname || selectedDaemon.alias}
-                      </Text>
-                    </View>
-                    {orderedDaemons.length > 1 ? (
+              {/* 已在线但不可创建：展示实际阻断原因，绝不误导重复启动 */}
+              {hostView.phase === 'online_blocked' ? (
+                <View style={styles.softNoticeCard} testID="quick-create-host-blocked">
+                  <Text style={[styles.softNoticeTitle, { color: palette.text }]}>
+                    {selectedItem?.isLocal ? '本机服务暂不可创建节点' : '当前主机暂不可创建节点'}
+                  </Text>
+                  <Text style={[styles.softNoticeBody, { color: palette.textSecondary }]}>
+                    {blockedCapability?.detail || blockedCapability?.label || '该主机当前无法创建新节点'}
+                  </Text>
+                  <View style={styles.noticeActions}>
+                    <Pressable
+                      testID="quick-create-blocked-refresh"
+                      accessibilityRole="button"
+                      onPress={() => { void loadAll(); }}
+                      onFocus={e => handleControlFocus('blocked:refresh', e)}
+                      onBlur={() => handleControlBlur('blocked:refresh')}
+                      {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'blocked:refresh' ? '1' : '0' } } as any : {})}
+                      style={(state: any) => [
+                        styles.secondaryActionBtn,
+                        WEB_NO_OUTLINE,
+                        state.hovered && styles.secondaryActionBtnHover,
+                        focusedKey === 'blocked:refresh' && insetFocusRingStyle(palette.focusRing),
+                      ]}
+                    >
+                      <Text style={[styles.secondaryActionBtnText, { color: palette.text }]}>刷新状态</Text>
+                    </Pressable>
+                    {hostView.otherReadyAlternatives.length > 0 ? (
                       <Pressable
-                        testID="quick-create-host-toggle"
+                        testID="quick-create-blocked-switch"
                         accessibilityRole="button"
-                        onPress={() => setHostMenuOpen(v => !v)}
-                        style={({ pressed }) => [styles.linkBtn, pressed && { opacity: 0.7 }]}
+                        onPress={() => setHostMenuOpen(true)}
+                        onFocus={e => handleControlFocus('blocked:switch', e)}
+                        onBlur={() => handleControlBlur('blocked:switch')}
+                        {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'blocked:switch' ? '1' : '0' } } as any : {})}
+                        style={(state: any) => [
+                          styles.secondaryActionBtn,
+                          WEB_NO_OUTLINE,
+                          state.hovered && styles.secondaryActionBtnHover,
+                          focusedKey === 'blocked:switch' && insetFocusRingStyle(palette.focusRing),
+                        ]}
                       >
-                        <Text style={styles.linkBtnText}>
-                          {hostMenuOpen ? '收起' : `切换主机（${orderedDaemons.length}）`}
-                        </Text>
+                        <Text style={[styles.secondaryActionBtnText, { color: palette.text }]}>切换主机</Text>
                       </Pressable>
                     ) : null}
                   </View>
+                </View>
+              ) : null}
 
-                  {hostMenuOpen ? (
-                    <View style={styles.hostList} testID="quick-create-host-list">
-                      {orderedDaemons.map(item => {
-                        const active = item.daemon.daemon_node_id === selectedDaemon.daemon_node_id;
-                        return (
-                          <Pressable
-                            key={item.daemon.daemon_node_id}
-                            testID={`quick-create-host-opt-${item.daemon.daemon_node_id}`}
-                            accessibilityRole="radio"
-                            accessibilityState={{ checked: active }}
-                            onPress={() => {
-                              setSelectedDaemonId(item.daemon.daemon_node_id);
-                              setHostMenuOpen(false);
-                              setWorkdirEdited(null);
-                            }}
-                            style={({ pressed }) => [
-                              styles.hostOption,
-                              active && styles.hostOptionActive,
-                              pressed && { opacity: 0.8 },
-                            ]}
-                          >
-                            <Ionicons
-                              name={item.isLocal ? 'laptop-outline' : 'server-outline'}
-                              size={15}
-                              color={active ? colors.accent : colors.textSecondary}
-                            />
-                            <View style={{ flex: 1 }}>
-                              <Text style={[styles.hostOptionName, active && { color: colors.accent }]} numberOfLines={1}>
-                                {item.displayLabel}
-                              </Text>
-                              <Text style={styles.hostOptionSub} numberOfLines={1}>
-                                {`${item.daemon.alias}${item.daemon.hostname ? ` · ${item.daemon.hostname}` : ''} · ${item.daemon.online ? '在线' : '离线'}`}
-                              </Text>
-                            </View>
-                            {active ? <Ionicons name="checkmark" size={16} color={colors.accent} /> : null}
-                          </Pressable>
-                        );
-                      })}
+              {/* 所选远端主机离线 */}
+              {hostView.phase === 'remote_offline' ? (
+                <View style={styles.softNoticeCard} testID="quick-create-remote-offline">
+                  <Text style={[styles.softNoticeTitle, { color: palette.text }]}>所选主机当前离线</Text>
+                  <View style={styles.noticeActions}>
+                    <Pressable
+                      testID="quick-create-remote-refresh"
+                      accessibilityRole="button"
+                      onPress={() => { void loadAll(); }}
+                      onFocus={e => handleControlFocus('remote:refresh', e)}
+                      onBlur={() => handleControlBlur('remote:refresh')}
+                      {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'remote:refresh' ? '1' : '0' } } as any : {})}
+                      style={(state: any) => [
+                        styles.secondaryActionBtn,
+                        WEB_NO_OUTLINE,
+                        state.hovered && styles.secondaryActionBtnHover,
+                        focusedKey === 'remote:refresh' && insetFocusRingStyle(palette.focusRing),
+                      ]}
+                    >
+                      <Text style={[styles.secondaryActionBtnText, { color: palette.text }]}>刷新状态</Text>
+                    </Pressable>
+                    {hostView.showHostSwitch ? (
+                      <Pressable
+                        testID="quick-create-remote-switch"
+                        accessibilityRole="button"
+                        onPress={() => setHostMenuOpen(true)}
+                        onFocus={e => handleControlFocus('remote:switch', e)}
+                        onBlur={() => handleControlBlur('remote:switch')}
+                        {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'remote:switch' ? '1' : '0' } } as any : {})}
+                        style={(state: any) => [
+                          styles.secondaryActionBtn,
+                          WEB_NO_OUTLINE,
+                          state.hovered && styles.secondaryActionBtnHover,
+                          focusedKey === 'remote:switch' && insetFocusRingStyle(palette.focusRing),
+                        ]}
+                      >
+                        <Text style={[styles.secondaryActionBtnText, { color: palette.text }]}>切换主机</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
+
+              {/* 主机确认可建后才展开创建表单（取消外层包裹卡） */}
+              {hostView.canShowForm && selectedDaemon ? (
+                <View style={styles.formFlow} testID="quick-create-form">
+                  {/* 1. 选择 AI（等宽单列苹果分组白卡，零绿药丸、零蓝框） */}
+                  {primaryItems.length > 0 ? (
+                    <View style={styles.section}>
+                      <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>选择 AI</Text>
+                      <View
+                        style={styles.groupedCard}
+                        testID="quick-create-runtime-list"
+                        accessibilityRole="radiogroup"
+                        accessibilityLabel="选择 AI"
+                      >
+                        {primaryItems.map((item, idx) => renderRuntimeRow(item, primaryItems, idx))}
+                      </View>
                     </View>
                   ) : null}
 
-                  <View style={styles.divider} />
-
-                  {/* 2. 选择 AI 运行时（自动探测已就绪项排前） */}
+                  {/* 2. 节点名称（高 44、圆角 10、不抢焦点、键盘专属 2px 内焦点环、失焦或提交失败才报错） */}
                   <View style={styles.section}>
-                    <View style={styles.sectionHeader}>
-                      <Text style={styles.sectionLabel}>选择 AI</Text>
-                      <Text style={styles.sectionHint}>已自动优先勾选本机就绪的运行时</Text>
-                    </View>
-                    <View style={styles.runtimeGrid} testID="quick-create-runtime-grid">
-                      {(selectableRuntimes.length > 0 ? selectableRuntimes : (advancedSelectableRuntimes.length > 0 ? advancedSelectableRuntimes : primaryClassified)).map(item => {
-                        const selected = activeRuntime?.def.id === item.def.id && item.selectable;
-                        return (
-                          <Pressable
-                            key={item.def.id}
-                            testID={`quick-create-runtime-${item.def.id}`}
-                            accessibilityRole="radio"
-                            accessibilityState={{ checked: selected, disabled: !item.selectable }}
-                            disabled={!item.selectable || busy}
-                            onPress={() => {
-                              setRuntimeId(item.def.id);
-                              setModel(item.def.models[0] ?? '');
-                            }}
-                            style={({ pressed }) => [
-                              styles.runtimeCard,
-                              selected && styles.runtimeCardSelected,
-                              !item.selectable && styles.runtimeCardDisabled,
-                              pressed && item.selectable && { opacity: 0.85 },
-                            ]}
-                          >
-                            <View style={styles.runtimeCardTop}>
-                              <Text
-                                style={[
-                                  styles.runtimeLabel,
-                                  selected && styles.runtimeLabelSelected,
-                                  !item.selectable && styles.runtimeLabelDisabled,
-                                ]}
-                                numberOfLines={1}
-                              >
-                                {item.def.label}
-                              </Text>
-                              <View
-                                style={[
-                                  styles.runtimeBadge,
-                                  item.status === 'ready'
-                                    ? styles.runtimeBadgeReady
-                                    : item.status === 'available'
-                                      ? styles.runtimeBadgeAvail
-                                      : styles.runtimeBadgeOff,
-                                ]}
-                              >
-                                <Text
-                                  style={[
-                                    styles.runtimeBadgeText,
-                                    item.status === 'ready'
-                                      ? styles.runtimeBadgeTextReady
-                                      : styles.runtimeBadgeTextMuted,
-                                  ]}
-                                >
-                                  {item.badgeText}
-                                </Text>
-                              </View>
-                            </View>
-                            <Text style={styles.runtimeSub} numberOfLines={1}>
-                              {item.reason ?? item.def.subtitle}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                    {selectableRuntimes.length > 0 && unavailableRuntimes.length > 0 ? (
-                      <View style={styles.unavailWrap}>
-                        <Pressable
-                          testID="quick-create-unavailable-toggle"
-                          accessibilityRole="button"
-                          onPress={() => setUnavailableOpen(v => !v)}
-                          style={({ pressed }) => [styles.unavailToggle, pressed && { opacity: 0.7 }]}
-                        >
-                          <Ionicons
-                            name={unavailableOpen ? 'chevron-down' : 'chevron-forward'}
-                            size={13}
-                            color={colors.textMuted}
-                          />
-                          <Text style={styles.unavailToggleText}>
-                            {`暂不可用的运行时（${unavailableRuntimes.length}）`}
-                          </Text>
-                        </Pressable>
-                        {unavailableOpen ? (
-                          <View style={styles.unavailList}>
-                            {unavailableRuntimes.map(item => (
-                              <View key={item.def.id} style={styles.unavailRow} testID={`quick-create-runtime-${item.def.id}`}>
-                                <Text style={styles.unavailName}>{item.def.label}</Text>
-                                <Text style={styles.unavailReason} numberOfLines={1}>
-                                  {`${item.badgeText} · ${item.reason ?? ''}`}
-                                </Text>
-                              </View>
-                            ))}
-                          </View>
-                        ) : null}
-                      </View>
-                    ) : null}
-                  </View>
-
-                  {/* 3. 节点名称（预填默认名，回车直建） */}
-                  <View style={styles.section}>
-                    <View style={styles.sectionHeader}>
-                      <Text style={styles.sectionLabel}>节点名称</Text>
-                      <Text style={styles.sectionHint}>已自动起好名字，可直接回车创建</Text>
-                    </View>
+                    <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>节点名称</Text>
                     <TextInput
+                      ref={nameInputRef}
                       testID="quick-create-name-input"
-                      autoFocus
+                      accessibilityLabel="节点名称"
                       value={name}
                       onChangeText={v => {
                         setNameManuallyEdited(true);
                         setName(v);
+                        if (submitAttempted && checkNodeName(v).ok) {
+                          setSubmitAttempted(false);
+                        }
+                      }}
+                      onFocus={e => handleControlFocus('input:name', e)}
+                      onBlur={() => {
+                        handleControlBlur('input:name');
+                        setNameTouched(true);
+                      }}
+                      onKeyPress={(e: any) => {
+                        const native = e?.nativeEvent;
+                        if (native?.isComposing || native?.keyCode === 229) {
+                          composingRef.current = true;
+                        }
                       }}
                       onSubmitEditing={() => { void handleCreate(); }}
                       placeholder="例如 Claude助手1"
-                      placeholderTextColor={colors.textMuted}
+                      placeholderTextColor={palette.textSecondary}
                       editable={!busy}
                       autoCapitalize="none"
                       autoCorrect={false}
+                      {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'input:name' ? '1' : '0' } } as any : {})}
                       style={[
                         styles.input,
-                        !nameCheck.ok && nameCheck.error !== 'empty' && styles.inputErr,
+                        WEB_NO_OUTLINE,
+                        { color: palette.text },
+                        showNameError && { borderColor: palette.errorText },
+                        focusedKey === 'input:name' && insetFocusRingStyle(palette.focusRing),
                       ]}
                     />
-                    {!nameCheck.ok && nameCheck.error !== 'empty' ? (
-                      <Text style={styles.errHint} testID="quick-create-name-error">{nameCheck.message}</Text>
-                    ) : (
-                      <Text style={styles.fieldHint}>{NODE_NAME_HINT}</Text>
-                    )}
+                    {showNameError && !nameCheck.ok ? (
+                      <Text
+                        style={[styles.errHint, { color: palette.errorText }]}
+                        testID="quick-create-name-error"
+                        accessibilityRole="alert"
+                      >
+                        {nameCheck.message}
+                      </Text>
+                    ) : null}
                   </View>
 
-                  {/* 4. 「更多选项」折叠区（工作目录原生选择 / 模型 / 部门 / 完整向导） */}
-                  <View style={styles.moreWrap}>
+                  {/* 3. 更多选项（默认折叠；展开保留模型、目录、兼容模式、可选部门与高级向导；折叠保留编辑值） */}
+                  <View style={styles.section}>
                     <Pressable
                       testID="quick-create-more-toggle"
                       accessibilityRole="button"
+                      accessibilityLabel="更多选项"
+                      accessibilityState={{ expanded: moreOpen }}
+                      aria-expanded={moreOpen}
                       onPress={() => setMoreOpen(v => !v)}
-                      style={({ pressed }) => [styles.moreToggle, pressed && { opacity: 0.75 }]}
+                      onFocus={e => handleControlFocus('more:toggle', e)}
+                      onBlur={() => handleControlBlur('more:toggle')}
+                      {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'more:toggle' ? '1' : '0' } } as any : {})}
+                      style={(state: any) => [
+                        styles.moreToggle,
+                        WEB_NO_OUTLINE,
+                        state.hovered && styles.moreToggleHover,
+                        focusedKey === 'more:toggle' && insetFocusRingStyle(palette.focusRing),
+                      ]}
                     >
                       <View style={styles.moreToggleLeft}>
                         <Ionicons
                           name={moreOpen ? 'chevron-down' : 'chevron-forward'}
-                          size={15}
-                          color={colors.textSecondary}
+                          size={16}
+                          color={palette.icon}
                         />
-                        <Text style={styles.moreToggleLabel}>更多选项</Text>
+                        <Text style={[styles.moreToggleLabel, { color: palette.text }]}>更多选项</Text>
                       </View>
-                      <Text style={styles.moreSummary} numberOfLines={1}>
-                        {workdirEdited
-                          ? `目录：${workdirEdited}`
-                          : workdirRoot
-                            ? '工作目录默认自动创建'
-                            : activeRuntime && activeRuntime.def.models.length > 0
-                              ? `模型：${model || activeRuntime.def.models[0]}`
-                              : '模型与高级设置'}
-                      </Text>
+                      {workdirEdited ? (
+                        <Text style={[styles.moreSummary, { color: palette.textSecondary }]} numberOfLines={1}>
+                          {workdirEdited}
+                        </Text>
+                      ) : null}
                     </Pressable>
 
                     {moreOpen ? (
                       <View style={styles.moreBody} testID="quick-create-more-body">
-                        {/* 原生系统文件夹选择器 + 最近目录 */}
-                        {workdirRoot ? (
-                          <View style={styles.moreField}>
-                            <Text style={styles.moreFieldLabel}>工作目录</Text>
-                            <View style={styles.dirRow}>
-                              <View style={styles.dirValueBox}>
-                                <Text style={styles.dirValueText} numberOfLines={1} testID="quick-create-workdir-value">
-                                  {effectiveWorkdir}
-                                </Text>
-                                <Text style={styles.dirValueSub} numberOfLines={1}>
-                                  {workdirEdited ? '已指定本地目录' : '默认自动创建此目录'}
-                                </Text>
-                              </View>
-                              <Pressable
-                                testID="quick-create-pick-dir"
-                                accessibilityRole="button"
-                                disabled={busy}
-                                onPress={() => { void handlePickDirectory(); }}
-                                style={({ pressed }) => [styles.secondaryBtn, busy && styles.disabled, pressed && { opacity: 0.75 }]}
-                              >
-                                <Ionicons name="folder-open-outline" size={14} color={colors.text} />
-                                <Text style={styles.secondaryBtnText}>选择文件夹…</Text>
-                              </Pressable>
-                              {workdirEdited ? (
-                                <Pressable
-                                  testID="quick-create-reset-dir"
-                                  accessibilityRole="button"
-                                  onPress={() => setWorkdirEdited(null)}
-                                  style={({ pressed }) => [styles.linkBtn, pressed && { opacity: 0.7 }]}
-                                >
-                                  <Text style={styles.linkBtnText}>恢复默认</Text>
-                                </Pressable>
-                              ) : null}
-                            </View>
-                            {wdError ? (
-                              <Text style={styles.errHint} testID="quick-create-workdir-error">{wdError}</Text>
-                            ) : null}
-                            {recentWorkdirs.length > 0 ? (
-                              <View style={styles.recentWrap}>
-                                <Text style={styles.recentTitle}>最近使用：</Text>
-                                <View style={styles.chipRow}>
-                                  {recentWorkdirs.map(dir => (
-                                    <Pressable
-                                      key={dir}
-                                      accessibilityRole="button"
-                                      onPress={() => setWorkdirEdited(dir)}
-                                      style={({ pressed }) => [styles.recentChip, pressed && { opacity: 0.75 }]}
-                                    >
-                                      <Text style={styles.recentChipText} numberOfLines={1}>{dir}</Text>
-                                    </Pressable>
-                                  ))}
-                                </View>
-                              </View>
-                            ) : null}
-                          </View>
-                        ) : null}
-
-                        {/* #6162 高级 / 兼容模式运行时（如旧 Codex SDK），避免在主网格误导新用户 */}
-                        {advancedSelectableRuntimes.length > 0 ? (
+                        {/* 高级 / 兼容模式（仅 codex-sdk 等兼容运行时，绝不混入主列表） */}
+                        {advancedSelectable.length > 0 ? (
                           <View style={styles.moreField}>
                             <Pressable
                               testID="quick-create-advanced-runtimes-toggle"
                               accessibilityRole="button"
                               accessibilityState={{ expanded: advancedRuntimesOpen || !!activeRuntime?.def.advanced }}
+                              aria-expanded={advancedRuntimesOpen || !!activeRuntime?.def.advanced}
                               onPress={() => setAdvancedRuntimesOpen(v => !v)}
-                              style={({ pressed }) => [styles.unavailToggle, pressed && { opacity: 0.7 }]}
+                              onFocus={e => handleControlFocus('more:adv', e)}
+                              onBlur={() => handleControlBlur('more:adv')}
+                              {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'more:adv' ? '1' : '0' } } as any : {})}
+                              style={(state: any) => [
+                                styles.subToggle,
+                                WEB_NO_OUTLINE,
+                                state.hovered && styles.moreToggleHover,
+                                focusedKey === 'more:adv' && insetFocusRingStyle(palette.focusRing),
+                              ]}
                             >
                               <Ionicons
                                 name={(advancedRuntimesOpen || !!activeRuntime?.def.advanced) ? 'chevron-down' : 'chevron-forward'}
-                                size={13}
-                                color={colors.textMuted}
+                                size={15}
+                                color={palette.icon}
                               />
-                              <Text style={styles.unavailToggleText}>
-                                {`高级 / 兼容模式（${advancedSelectableRuntimes.length}）`}
+                              <Text style={[styles.moreFieldLabel, { color: palette.textSecondary }]}>
+                                {`兼容模式（${advancedSelectable.length}）`}
                               </Text>
                             </Pressable>
                             {(advancedRuntimesOpen || !!activeRuntime?.def.advanced) ? (
-                              <View style={styles.runtimeGrid}>
-                                {advancedSelectableRuntimes.map(item => {
-                                  const selected = activeRuntime?.def.id === item.def.id && item.selectable;
-                                  return (
-                                    <Pressable
-                                      key={item.def.id}
-                                      testID={`quick-create-runtime-${item.def.id}`}
-                                      accessibilityRole="radio"
-                                      accessibilityState={{ checked: selected, disabled: !item.selectable }}
-                                      disabled={!item.selectable || busy}
-                                      onPress={() => {
-                                        setRuntimeId(item.def.id);
-                                        setModel(item.def.models[0] ?? '');
-                                      }}
-                                      style={({ pressed }) => [
-                                        styles.runtimeCard,
-                                        selected && styles.runtimeCardSelected,
-                                        pressed && { opacity: 0.85 },
-                                      ]}
-                                    >
-                                      <View style={styles.runtimeCardTop}>
-                                        <Text style={[styles.runtimeLabel, selected && styles.runtimeLabelSelected]} numberOfLines={1}>
-                                          {item.def.label}
-                                        </Text>
-                                        <View style={[styles.runtimeBadge, item.status === 'ready' ? styles.runtimeBadgeReady : styles.runtimeBadgeAvail]}>
-                                          <Text style={[styles.runtimeBadgeText, item.status === 'ready' ? styles.runtimeBadgeTextReady : styles.runtimeBadgeTextMuted]}>
-                                            {item.badgeText}
-                                          </Text>
-                                        </View>
-                                      </View>
-                                      <Text style={styles.runtimeSub} numberOfLines={2}>
-                                        {item.reason ?? item.def.subtitle}
-                                      </Text>
-                                    </Pressable>
-                                  );
-                                })}
+                              <View
+                                style={styles.groupedCard}
+                                testID="quick-create-advanced-runtime-list"
+                                accessibilityRole="radiogroup"
+                                accessibilityLabel="兼容模式运行时"
+                              >
+                                {advancedSelectable.map((item, idx) => renderRuntimeRow(item, advancedSelectable, idx))}
                               </View>
                             ) : null}
                           </View>
                         ) : null}
 
-                        {/* 模型选择（有可选模型时显示；Codex SDK 兼容模式支持留空或手填） */}
+                        {/* 模型选择（Codex SDK 兼容模式支持留空或手填） */}
                         {activeRuntime?.def.id === 'codex-sdk' ? (
                           <View style={styles.moreField}>
-                            <Text style={styles.moreFieldLabel}>模型（可选，留空跟随账号默认）</Text>
+                            <Text style={[styles.moreFieldLabel, { color: palette.textSecondary }]}>
+                              模型（可选，留空跟随账号默认）
+                            </Text>
                             <TextInput
                               testID="quick-create-codex-sdk-model"
+                              accessibilityLabel="Codex SDK 模型"
                               value={model}
                               onChangeText={setModel}
+                              onFocus={e => handleControlFocus('input:codex-model', e)}
+                              onBlur={() => handleControlBlur('input:codex-model')}
                               placeholder="留空跟随账号默认，或手填模型 ID"
-                              placeholderTextColor={colors.textMuted}
+                              placeholderTextColor={palette.textSecondary}
                               editable={!busy}
                               autoCapitalize="none"
                               autoCorrect={false}
-                              style={styles.input}
+                              {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'input:codex-model' ? '1' : '0' } } as any : {})}
+                              style={[
+                                styles.input,
+                                WEB_NO_OUTLINE,
+                                { color: palette.text },
+                                focusedKey === 'input:codex-model' && insetFocusRingStyle(palette.focusRing),
+                              ]}
                             />
                           </View>
                         ) : null}
+
                         {activeRuntime && activeRuntime.def.models.length > 0 ? (
                           <View style={styles.moreField}>
-                            <Text style={styles.moreFieldLabel}>模型</Text>
-                            <View style={styles.chipRow}>
+                            <Text style={[styles.moreFieldLabel, { color: palette.textSecondary }]}>模型</Text>
+                            <View style={styles.chipRow} testID="quick-create-model-list" accessibilityRole="radiogroup">
                               {activeRuntime.def.models.slice(0, 8).map(m => {
                                 const picked = (model || activeRuntime.def.models[0]) === m;
+                                const fKey = `model:${m}`;
                                 return (
                                   <Pressable
                                     key={m}
+                                    testID={`quick-create-model-${m}`}
                                     accessibilityRole="radio"
                                     accessibilityState={{ checked: picked }}
+                                    aria-checked={picked}
                                     onPress={() => setModel(m)}
-                                    style={({ pressed }) => [
+                                    onFocus={e => handleControlFocus(fKey, e)}
+                                    onBlur={() => handleControlBlur(fKey)}
+                                    {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === fKey ? '1' : '0' } } as any : {})}
+                                    style={(state: any) => [
                                       styles.optionChip,
+                                      WEB_NO_OUTLINE,
                                       picked && styles.optionChipActive,
-                                      pressed && { opacity: 0.8 },
+                                      !picked && state.hovered && styles.runtimeRowHover,
+                                      focusedKey === fKey && insetFocusRingStyle(palette.focusRing),
                                     ]}
                                   >
-                                    <Text style={[styles.optionChipText, picked && styles.optionChipTextActive]}>
+                                    <Text
+                                      style={[
+                                        styles.optionChipText,
+                                        { color: picked ? palette.text : palette.textSecondary },
+                                        picked && styles.optionChipTextActive,
+                                      ]}
+                                    >
                                       {m}
                                     </Text>
                                   </Pressable>
@@ -1017,26 +1331,130 @@ export default function LocalQuickCreateScreen({
                           </View>
                         ) : null}
 
+                        {/* 工作目录（当前值「自动」 / 选择文件夹 / 最近） */}
+                        {workdirRoot ? (
+                          <View style={styles.moreField}>
+                            <Text style={[styles.moreFieldLabel, { color: palette.textSecondary }]}>工作目录</Text>
+                            <View style={styles.dirRow}>
+                              <View style={styles.dirValueBox}>
+                                <Text
+                                  style={[styles.dirValueText, { color: palette.text }]}
+                                  numberOfLines={1}
+                                  testID="quick-create-workdir-value"
+                                >
+                                  {workdirEdited ?? '自动'}
+                                </Text>
+                              </View>
+                              <Pressable
+                                testID="quick-create-pick-dir"
+                                accessibilityRole="button"
+                                disabled={busy}
+                                onPress={() => { void handlePickDirectory(); }}
+                                onFocus={e => handleControlFocus('more:pick-dir', e)}
+                                onBlur={() => handleControlBlur('more:pick-dir')}
+                                {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'more:pick-dir' ? '1' : '0' } } as any : {})}
+                                style={(state: any) => [
+                                  styles.secondaryActionBtn,
+                                  WEB_NO_OUTLINE,
+                                  state.hovered && !busy && styles.secondaryActionBtnHover,
+                                  focusedKey === 'more:pick-dir' && insetFocusRingStyle(palette.focusRing),
+                                ]}
+                              >
+                                <Ionicons name="folder-open-outline" size={16} color={palette.icon} />
+                                <Text style={[styles.secondaryActionBtnText, { color: palette.text }]}>选择文件夹</Text>
+                              </Pressable>
+                              {workdirEdited ? (
+                                <Pressable
+                                  testID="quick-create-reset-dir"
+                                  accessibilityRole="button"
+                                  onPress={() => setWorkdirEdited(null)}
+                                  onFocus={e => handleControlFocus('more:reset-dir', e)}
+                                  onBlur={() => handleControlBlur('more:reset-dir')}
+                                  {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'more:reset-dir' ? '1' : '0' } } as any : {})}
+                                  style={(state: any) => [
+                                    styles.inlineTextBtn,
+                                    WEB_NO_OUTLINE,
+                                    state.hovered && styles.inlineTextBtnHover,
+                                    focusedKey === 'more:reset-dir' && insetFocusRingStyle(palette.focusRing),
+                                  ]}
+                                >
+                                  <Text style={[styles.inlineTextBtnLabel, { color: palette.link }]}>恢复自动</Text>
+                                </Pressable>
+                              ) : null}
+                            </View>
+                            {wdError ? (
+                              <Text style={[styles.errHint, { color: palette.errorText }]} testID="quick-create-workdir-error">
+                                {wdError}
+                              </Text>
+                            ) : null}
+                            {recentWorkdirs.length > 0 ? (
+                              <View style={styles.recentWrap}>
+                                <Text style={[styles.moreFieldLabel, { color: palette.textSecondary }]}>最近</Text>
+                                <View style={styles.chipRow}>
+                                  {recentWorkdirs.map(dir => {
+                                    const fKey = `recent:${dir}`;
+                                    return (
+                                      <Pressable
+                                        key={dir}
+                                        accessibilityRole="button"
+                                        onPress={() => setWorkdirEdited(dir)}
+                                        onFocus={e => handleControlFocus(fKey, e)}
+                                        onBlur={() => handleControlBlur(fKey)}
+                                        {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === fKey ? '1' : '0' } } as any : {})}
+                                        style={(state: any) => [
+                                          styles.optionChip,
+                                          WEB_NO_OUTLINE,
+                                          workdirEdited === dir && styles.optionChipActive,
+                                          state.hovered && styles.runtimeRowHover,
+                                          focusedKey === fKey && insetFocusRingStyle(palette.focusRing),
+                                        ]}
+                                      >
+                                        <Text style={[styles.optionChipText, { color: palette.textSecondary }]} numberOfLines={1}>
+                                          {dir}
+                                        </Text>
+                                      </Pressable>
+                                    );
+                                  })}
+                                </View>
+                              </View>
+                            ) : null}
+                          </View>
+                        ) : null}
+
                         {/* 部门选择（Hub 支持时显示） */}
                         {deptChoices.length > 0 ? (
                           <View style={styles.moreField}>
-                            <Text style={styles.moreFieldLabel}>所属部门</Text>
-                            <View style={styles.chipRow}>
+                            <Text style={[styles.moreFieldLabel, { color: palette.textSecondary }]}>所属部门</Text>
+                            <View style={styles.chipRow} testID="quick-create-dept-list" accessibilityRole="radiogroup">
                               {deptChoices.map(dc => {
                                 const picked = deptValue === dc.id;
+                                const fKey = `dept:${dc.id}`;
                                 return (
                                   <Pressable
                                     key={dc.id}
+                                    testID={`quick-create-dept-${dc.id}`}
                                     accessibilityRole="radio"
                                     accessibilityState={{ checked: picked }}
+                                    aria-checked={picked}
                                     onPress={() => setDeptValue(picked ? null : dc.id)}
-                                    style={({ pressed }) => [
+                                    onFocus={e => handleControlFocus(fKey, e)}
+                                    onBlur={() => handleControlBlur(fKey)}
+                                    {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === fKey ? '1' : '0' } } as any : {})}
+                                    style={(state: any) => [
                                       styles.optionChip,
+                                      WEB_NO_OUTLINE,
                                       picked && styles.optionChipActive,
-                                      pressed && { opacity: 0.8 },
+                                      !picked && state.hovered && styles.runtimeRowHover,
+                                      focusedKey === fKey && insetFocusRingStyle(palette.focusRing),
                                     ]}
                                   >
-                                    <Text style={[styles.optionChipText, picked && styles.optionChipTextActive]}>
+                                    <Text
+                                      style={[
+                                        styles.optionChipText,
+                                        { color: picked ? palette.text : palette.textSecondary },
+                                        picked && styles.optionChipTextActive,
+                                      ]}
+                                    >
                                       {dc.name}
                                     </Text>
                                   </Pressable>
@@ -1052,9 +1470,17 @@ export default function LocalQuickCreateScreen({
                             testID="quick-create-open-wizard"
                             accessibilityRole="button"
                             onPress={() => onOpenWizard(selectedDaemon)}
-                            style={({ pressed }) => [styles.linkBtn, pressed && { opacity: 0.7 }]}
+                            onFocus={e => handleControlFocus('more:wizard', e)}
+                            onBlur={() => handleControlBlur('more:wizard')}
+                            {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'more:wizard' ? '1' : '0' } } as any : {})}
+                            style={(state: any) => [
+                              styles.inlineTextBtn,
+                              WEB_NO_OUTLINE,
+                              state.hovered && styles.inlineTextBtnHover,
+                              focusedKey === 'more:wizard' && insetFocusRingStyle(palette.focusRing),
+                            ]}
                           >
-                            <Text style={styles.linkBtnText}>需要自定义 Provider 或高级参数？打开完整向导 →</Text>
+                            <Text style={[styles.inlineTextBtnLabel, { color: palette.link }]}>高级向导 →</Text>
                           </Pressable>
                         </View>
                       </View>
@@ -1063,28 +1489,26 @@ export default function LocalQuickCreateScreen({
 
                   {/* 实时状态反馈 / 错误提示 */}
                   {phase !== 'idle' && statusMsg ? (
-                    <View
-                      style={[
-                        styles.statusBanner,
-                        phase === 'error' && styles.statusBannerErr,
-                        phase === 'done' && styles.statusBannerOk,
-                      ]}
-                      testID="quick-create-status"
-                    >
+                    <View style={styles.statusBanner} testID="quick-create-status">
                       {phase === 'creating' || phase === 'awaiting' ? (
-                        <ActivityIndicator size="small" color={colors.accent} />
+                        <ActivityIndicator size="small" color={palette.checkmark} />
                       ) : (
                         <Ionicons
                           name={phase === 'done' ? 'checkmark-circle' : 'alert-circle'}
-                          size={16}
-                          color={phase === 'done' ? colors.running : colors.failed}
+                          size={18}
+                          color={phase === 'done' ? palette.successText : palette.errorText}
                         />
                       )}
                       <Text
                         style={[
                           styles.statusBannerText,
-                          phase === 'error' && { color: colors.failed },
-                          phase === 'done' && { color: colors.running },
+                          {
+                            color: phase === 'error'
+                              ? palette.errorText
+                              : phase === 'done'
+                                ? palette.successText
+                                : palette.text,
+                          },
                         ]}
                       >
                         {statusMsg}
@@ -1092,35 +1516,36 @@ export default function LocalQuickCreateScreen({
                     </View>
                   ) : null}
 
-                  {/* 主按钮：2 次点击直达聊天 */}
-                  <View style={styles.footerRow}>
-                    <Pressable
-                      testID="quick-create-submit"
-                      accessibilityRole="button"
-                      disabled={!canCreate}
-                      onPress={() => { void handleCreate(); }}
-                      style={({ pressed }) => [
-                        styles.primaryBtn,
-                        !canCreate && styles.disabled,
-                        pressed && canCreate && { opacity: 0.85 },
-                      ]}
-                    >
-                      {busy ? (
-                        <ActivityIndicator size="small" color={colors.onAccent} />
-                      ) : (
-                        <Ionicons name="sparkles-outline" size={16} color={colors.onAccent} />
-                      )}
-                      <Text style={styles.primaryBtnText}>
-                        {phase === 'creating'
-                          ? '正在创建…'
-                          : phase === 'awaiting'
-                            ? '正在启动并连接…'
-                            : phase === 'done'
-                              ? '正在打开聊天…'
-                              : '创建并开始聊天'}
-                      </Text>
-                    </Pressable>
-                  </View>
+                  {/* 主按钮：高 46、圆角 12、整栏宽，就绪页唯一实色主动作 */}
+                  <Pressable
+                    testID="quick-create-submit"
+                    accessibilityRole="button"
+                    accessibilityLabel="创建节点"
+                    accessibilityState={{ disabled: busy }}
+                    disabled={busy}
+                    onPress={() => { void handleCreate(); }}
+                    onFocus={e => handleControlFocus('submit', e)}
+                    onBlur={() => handleControlBlur('submit')}
+                    {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'submit' ? '1' : '0' } } as any : {})}
+                    style={(state: any) => [
+                      styles.primaryBtn,
+                      WEB_NO_OUTLINE,
+                      busy && styles.btnBusy,
+                      state.pressed && !busy && { opacity: 0.9 },
+                      focusedKey === 'submit' && insetFocusRingStyle(palette.focusRing),
+                    ]}
+                  >
+                    {busy ? <ActivityIndicator size="small" color={palette.onAccent} /> : null}
+                    <Text style={[styles.primaryBtnText, { color: palette.onAccent }]}>
+                      {phase === 'creating'
+                        ? '正在创建…'
+                        : phase === 'awaiting'
+                          ? '正在启动并连接…'
+                          : phase === 'done'
+                            ? '正在打开聊天…'
+                            : '创建节点'}
+                    </Text>
+                  </Pressable>
                 </View>
               ) : null}
             </>
@@ -1133,314 +1558,452 @@ export default function LocalQuickCreateScreen({
 
 const makeStyles = () => StyleSheet.create({
   root: { flex: 1, backgroundColor: 'transparent' },
+  scroll: { flex: 1 },
+  scrollContent: {
+    alignItems: 'center',
+    paddingBottom: 32,
+  },
+  scrollContentWide: {
+    paddingTop: 32,
+    paddingHorizontal: 24,
+  },
+  scrollContentNarrow: {
+    paddingTop: 16,
+    paddingHorizontal: 16,
+  },
+  column: {
+    width: '100%',
+    maxWidth: 560,
+    gap: 20,
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: spacing.xl,
-    paddingVertical: spacing.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-    gap: spacing.md,
+    minHeight: 44,
+    gap: 12,
   },
-  headerTitles: { flex: 1, minWidth: 0, gap: 2 },
-  headerTitle: { color: colors.text, fontSize: 16, fontWeight: '600' },
-  headerSub: { color: colors.textMuted, fontSize: 12 },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  iconBtn: {
+  headerTitle: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 20,
+    lineHeight: 28,
+    fontWeight: '600',
+  },
+  headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    height: 30,
-    paddingHorizontal: 10,
-    borderRadius: radius.item,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.card,
+    gap: 4,
   },
-  iconBtnText: { color: colors.textSecondary, fontSize: 12, fontWeight: '500' },
-  closeBtn: {
-    width: 30,
-    height: 30,
+  headerIconBtn: {
+    width: 44,
+    height: 44,
     borderRadius: radius.item,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  scroll: { flex: 1 },
-  scrollContent: {
-    paddingHorizontal: spacing.xl,
-    paddingVertical: spacing.xl,
-    alignItems: 'center',
+  headerIconBtnHover: {
+    backgroundColor: colors.rowHover,
   },
-  column: { width: '100%', maxWidth: 640, gap: spacing.md },
   loadingBox: {
-    paddingVertical: 48,
+    paddingVertical: 56,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.sm,
+    gap: 10,
   },
-  mutedText: { color: colors.textMuted, fontSize: 13, lineHeight: 19, flexShrink: 1 },
-  alertCard: {
-    backgroundColor: colors.card,
-    borderRadius: radius.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.lg,
-    gap: spacing.sm,
-    alignItems: 'flex-start',
+  mutedText: {
+    fontSize: 14,
+    lineHeight: 20,
   },
-  alertTitle: { color: colors.text, fontSize: 15, fontWeight: '600' },
-  alertBody: { color: colors.textSecondary, fontSize: 13, lineHeight: 19 },
-  daemonBanner: {
-    backgroundColor: colors.card,
-    borderRadius: radius.surface,
-    borderWidth: 1,
-    borderColor: colors.accent,
-    padding: spacing.lg,
-    gap: spacing.md,
-  },
-  daemonBannerTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    flexWrap: 'wrap',
-  },
-  daemonBannerIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.item,
-    backgroundColor: colors.subtleFill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  daemonBannerTitle: { color: colors.text, fontSize: 14, fontWeight: '600' },
-  daemonBannerBody: { color: colors.textSecondary, fontSize: 12, lineHeight: 18 },
-  bannerBtn: { ...buttonStyle('primary'), paddingHorizontal: 14, height: 34 },
-  bannerBtnText: { ...buttonTextStyle('primary'), fontSize: 13 },
-  confirmBox: {
-    backgroundColor: colors.subtleFill,
-    borderRadius: radius.item,
-    padding: spacing.md,
-    gap: spacing.sm,
-  },
-  confirmText: { color: colors.text, fontSize: 13, fontWeight: '500', lineHeight: 19 },
-  confirmActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },
-  inlineProgress: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  daemonErrBox: {
-    backgroundColor: colors.subtleFill,
-    borderRadius: radius.item,
-    padding: spacing.md,
-    gap: spacing.xs,
-  },
-  daemonErrTitle: { color: colors.failed, fontSize: 13, fontWeight: '600' },
-  daemonErrNext: { color: colors.textSecondary, fontSize: 12, lineHeight: 18 },
-  logBox: {
-    marginTop: spacing.xs,
-    padding: spacing.sm,
-    borderRadius: radius.item,
-    backgroundColor: colors.bg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    gap: spacing.xs,
-  },
-  logStepTitle: { fontSize: 12, fontWeight: '600' },
-  logStepOut: { color: colors.textMuted, fontSize: 11, lineHeight: 15 },
-  card: {
-    backgroundColor: colors.card,
-    borderRadius: radius.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.lg,
-    gap: spacing.lg,
+  hostSection: {
+    gap: 8,
   },
   hostRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: spacing.sm,
+    minHeight: 44,
+    gap: 12,
   },
-  hostRowLeft: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flex: 1, minWidth: 0 },
-  hostName: { color: colors.text, fontSize: 14, fontWeight: '600' },
-  localPill: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: radius.pill,
-    backgroundColor: colors.subtleFill,
-  },
-  localPillText: { color: colors.accent, fontSize: 11, fontWeight: '600' },
-  statusDot: { width: 7, height: 7, borderRadius: radius.pill, marginLeft: 4 },
-  hostSub: { color: colors.textMuted, fontSize: 12, flexShrink: 1 },
-  hostList: {
-    gap: 6,
-    paddingTop: 4,
-  },
-  hostOption: {
+  hostRowLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.item,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.bg,
-  },
-  hostOptionActive: { borderColor: colors.accent, backgroundColor: colors.subtleFill },
-  hostOptionName: { color: colors.text, fontSize: 13, fontWeight: '600' },
-  hostOptionSub: { color: colors.textMuted, fontSize: 11 },
-  divider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
-  section: { gap: spacing.sm },
-  sectionHeader: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.sm, flexWrap: 'wrap' },
-  sectionLabel: { color: colors.text, fontSize: 13, fontWeight: '600' },
-  sectionHint: { color: colors.textMuted, fontSize: 12 },
-  runtimeGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  runtimeCard: {
-    flexBasis: '48%',
-    flexGrow: 1,
-    minWidth: 210,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 2,
-    borderRadius: radius.item,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.bg,
-    gap: 4,
-  },
-  runtimeCardSelected: {
-    borderColor: colors.accent,
-    backgroundColor: colors.subtleFill,
-  },
-  runtimeCardDisabled: { opacity: 0.52 },
-  runtimeCardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
-  runtimeLabel: { color: colors.text, fontSize: 13, fontWeight: '600', flexShrink: 1 },
-  runtimeLabelSelected: { color: colors.accent },
-  runtimeLabelDisabled: { color: colors.textMuted },
-  runtimeBadge: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: radius.pill },
-  runtimeBadgeReady: { backgroundColor: colors.subtleFill },
-  runtimeBadgeAvail: { backgroundColor: colors.subtleFill },
-  runtimeBadgeOff: { backgroundColor: 'transparent' },
-  runtimeBadgeText: { fontSize: 11, fontWeight: '500' },
-  runtimeBadgeTextReady: { color: colors.running },
-  runtimeBadgeTextMuted: { color: colors.textMuted },
-  runtimeSub: { color: colors.textMuted, fontSize: 11 },
-  unavailWrap: { gap: 6, paddingTop: 2 },
-  unavailToggle: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start' },
-  unavailToggleText: { color: colors.textMuted, fontSize: 12 },
-  unavailList: { gap: 4, paddingLeft: 4 },
-  unavailRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
-  unavailName: { color: colors.textMuted, fontSize: 12, fontWeight: '500' },
-  unavailReason: { color: colors.textMuted, fontSize: 11, flexShrink: 1 },
-  input: {
-    height: 40,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.item,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.bg,
-    color: colors.text,
-    fontSize: 14,
-  },
-  inputErr: { borderColor: colors.failed },
-  fieldHint: { color: colors.textMuted, fontSize: 12 },
-  errHint: { color: colors.failed, fontSize: 12 },
-  moreWrap: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
-    paddingTop: spacing.md,
-    gap: spacing.md,
-  },
-  moreToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  moreToggleLeft: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  moreToggleLabel: { color: colors.textSecondary, fontSize: 13, fontWeight: '600' },
-  moreSummary: { color: colors.textMuted, fontSize: 12, flexShrink: 1 },
-  moreBody: { gap: spacing.md, paddingTop: 2 },
-  moreField: { gap: spacing.xs },
-  moreFieldLabel: { color: colors.textSecondary, fontSize: 12, fontWeight: '600' },
-  dirRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },
-  dirValueBox: {
     flex: 1,
-    minWidth: 180,
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: spacing.xs + 2,
-    borderRadius: radius.item,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.bg,
-    gap: 2,
+    minWidth: 0,
+    gap: 12,
   },
-  dirValueText: { color: colors.text, fontSize: 12, fontWeight: '500' },
-  dirValueSub: { color: colors.textMuted, fontSize: 11 },
-  recentWrap: { gap: 4 },
-  recentTitle: { color: colors.textMuted, fontSize: 11 },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  recentChip: {
-    maxWidth: 260,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: radius.item,
-    backgroundColor: colors.subtleFill,
-    borderWidth: 1,
-    borderColor: colors.border,
+  hostRowKey: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '500',
+    flexShrink: 0,
   },
-  recentChipText: { color: colors.textSecondary, fontSize: 11 },
-  optionChip: {
+  hostRowValue: {
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '500',
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  inlineTextBtn: {
+    minWidth: 44,
+    minHeight: 44,
     paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.bg,
-  },
-  optionChipActive: { borderColor: colors.accent, backgroundColor: colors.subtleFill },
-  optionChipText: { color: colors.textSecondary, fontSize: 12 },
-  optionChipTextActive: { color: colors.accent, fontWeight: '600' },
-  wizardLinkRow: { paddingTop: 4 },
-  secondaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    height: 32,
-    paddingHorizontal: 12,
     borderRadius: radius.item,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.bg,
-  },
-  secondaryBtnText: { color: colors.text, fontSize: 12, fontWeight: '500' },
-  linkBtn: { paddingVertical: 4, paddingHorizontal: 4 },
-  linkBtnText: { color: colors.accent, fontSize: 12, fontWeight: '500' },
-  statusBanner: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 2,
-    borderRadius: radius.item,
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
+  },
+  inlineTextBtnHover: {
+    backgroundColor: colors.rowHover,
+  },
+  inlineTextBtnLabel: {
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '500',
+  },
+  softNoticeCard: {
     backgroundColor: colors.subtleFill,
+    borderRadius: radius.control,
+    padding: 16,
+    gap: 12,
   },
-  statusBannerErr: { borderWidth: 1, borderColor: colors.failed },
-  statusBannerOk: { borderWidth: 1, borderColor: colors.running },
-  statusBannerText: { color: colors.text, fontSize: 13, flex: 1 },
-  footerRow: { paddingTop: 4 },
-  primaryBtn: {
-    ...buttonStyle('primary'),
+  softNoticeTitle: {
+    fontSize: 15,
+    lineHeight: 22,
+    fontWeight: '600',
+  },
+  softNoticeBody: {
+    fontSize: 13,
+    lineHeight: 19,
+    flexShrink: 1,
+  },
+  noticeActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  noticePrimaryBtn: {
+    minHeight: 44,
+    minWidth: 44,
+    paddingHorizontal: 16,
+    borderRadius: radius.control,
+    backgroundColor: colors.accent,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  noticePrimaryBtnText: {
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '600',
+  },
+  secondaryActionBtn: {
+    minHeight: 44,
+    minWidth: 44,
+    paddingHorizontal: 14,
+    borderRadius: radius.control,
+    backgroundColor: colors.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    height: 42,
   },
-  primaryBtnText: { ...buttonTextStyle('primary'), fontSize: 14, fontWeight: '600' },
-  disabled: { opacity: 0.45 },
+  secondaryActionBtnHover: {
+    backgroundColor: colors.rowHover,
+  },
+  secondaryActionBtnText: {
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '500',
+  },
+  confirmBox: {
+    gap: 12,
+  },
+  confirmText: {
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '500',
+  },
+  inlineProgress: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  daemonErrBox: {
+    gap: 8,
+    paddingTop: 4,
+  },
+  daemonErrTitle: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '600',
+  },
+  logBox: {
+    padding: 12,
+    borderRadius: radius.item,
+    backgroundColor: colors.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    gap: 6,
+  },
+  logStepTitle: {
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: '600',
+  },
+  logStepOut: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  formFlow: {
+    gap: 20,
+  },
+  section: {
+    gap: 8,
+  },
+  sectionLabel: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '500',
+  },
+  groupedCard: {
+    backgroundColor: colors.card,
+    borderRadius: radius.surface,
+    overflow: 'hidden',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  listSeparator: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: colors.border,
+    marginHorizontal: 16,
+  },
+  runtimeRow: {
+    width: '100%',
+    minHeight: 50,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  runtimeRowNarrow: {
+    alignItems: 'flex-start',
+  },
+  runtimeRowSelected: {
+    backgroundColor: colors.railActiveBg,
+  },
+  runtimeRowHover: {
+    backgroundColor: colors.rowHover,
+  },
+  runtimeRowMain: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  runtimeRowMainNarrow: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: 2,
+  },
+  runtimeName: {
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '500',
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  runtimeReason: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '400',
+    flexShrink: 0,
+  },
+  checkWrap: {
+    width: 20,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  hostOptionRow: {
+    width: '100%',
+    minHeight: 48,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  hostOptionTextWrap: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  input: {
+    width: '100%',
+    height: 44,
+    paddingHorizontal: 14,
+    borderRadius: radius.control,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+    fontSize: 15,
+    lineHeight: 20,
+  },
+  errHint: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  moreToggle: {
+    minHeight: 44,
+    paddingHorizontal: 2,
+    borderRadius: radius.item,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  moreToggleHover: {
+    backgroundColor: colors.rowHover,
+  },
+  moreToggleLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  moreToggleLabel: {
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '500',
+  },
+  moreSummary: {
+    fontSize: 13,
+    lineHeight: 18,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  moreBody: {
+    gap: 16,
+    paddingTop: 4,
+  },
+  moreField: {
+    gap: 8,
+  },
+  moreFieldLabel: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '500',
+  },
+  subToggle: {
+    minHeight: 44,
+    paddingHorizontal: 4,
+    borderRadius: radius.item,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    alignSelf: 'flex-start',
+  },
+  dirRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  dirValueBox: {
+    flex: 1,
+    minWidth: 160,
+    minHeight: 44,
+    paddingHorizontal: 14,
+    borderRadius: radius.control,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+    justifyContent: 'center',
+  },
+  dirValueText: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  recentWrap: {
+    gap: 8,
+  },
+  chipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  optionChip: {
+    minHeight: 44,
+    minWidth: 44,
+    paddingHorizontal: 14,
+    borderRadius: radius.item,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+    maxWidth: '100%',
+  },
+  optionChipActive: {
+    backgroundColor: colors.railActiveBg,
+  },
+  optionChipText: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '500',
+  },
+  optionChipTextActive: {
+    fontWeight: '600',
+  },
+  wizardLinkRow: {
+    alignItems: 'flex-start',
+  },
+  statusBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: radius.control,
+    backgroundColor: colors.subtleFill,
+  },
+  statusBannerText: {
+    fontSize: 13,
+    lineHeight: 19,
+    flex: 1,
+  },
+  primaryBtn: {
+    width: '100%',
+    height: 46,
+    borderRadius: radius.control,
+    backgroundColor: colors.accent,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  primaryBtnText: {
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '600',
+  },
+  btnBusy: {
+    opacity: 0.72,
+  },
 });
 
 let styles = makeStyles();

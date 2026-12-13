@@ -5,22 +5,30 @@ import type { HostSupervisorDaemon } from './api';
 import { checkNodeName } from './node-name';
 import {
   advancedQuickCreateRuntimes,
+  auditQuickCreateThemeContrast,
   classifyRuntimesForDaemon,
   friendlyLocalDaemonError,
   isLocalDaemonMatch,
   loadRecentWorkdirs,
   LOCAL_DAEMON_CONFIRM_TEXT,
   needsLocalDaemonInstallConfirm,
+  nextSelectableRuntimeId,
   orderDaemonsLocalFirst,
+  partitionQuickCreateRuntimes,
   pickDefaultDaemon,
   pickNativeDirectory,
   pickRecommendedRuntime,
   primaryQuickCreateRuntimes,
+  QUICK_CREATE_FORBIDDEN_NOISE_PHRASES,
   QUICK_CREATE_RUNTIMES,
   rememberRecentWorkdir,
+  resolveQuickCreateHostView,
   setDirectoryPickerForTest,
+  shortUnavailableRuntimeReason,
+  shouldShowNameError,
   suggestDefaultNodeName,
 } from './local-quick-create';
+import { resolvePalette, THEME_STYLE_IDS } from './theme';
 
 let pass = 0;
 let total = 0;
@@ -225,6 +233,140 @@ const makeDaemon = (over: Partial<HostSupervisorDaemon>): HostSupervisorDaemon =
   ck('#6162 LocalQuickCreateScreen 渲染主运行时与「高级 / 兼容模式」折叠项及 codex-sdk 可选手填模型框',
     screen.includes('quick-create-advanced-runtimes-toggle')
     && screen.includes('quick-create-codex-sdk-model'));
+
+  // 9. #6166 苹果极简重构：去噪音、去蓝框堆叠、去自动聚焦、单列分区、主机状态机与 10 组 WCAG 对比度
+  const leakedNoise = QUICK_CREATE_FORBIDDEN_NOISE_PHRASES.filter(p => screen.includes(p));
+  ck('#6166 源码零残留 7 类常驻工程唠叨文案', leakedNoise.length === 0, leakedNoise);
+  ck('#6166 取消名称输入框 autoFocus 且移除全部 borderColor: colors.accent 蓝框堆叠与 2 列网格',
+    !screen.includes('autoFocus')
+    && !screen.includes('borderColor: colors.accent')
+    && !screen.includes('runtimeGrid')
+    && !screen.includes('quick-create-local-badge')
+    && screen.includes('maxWidth: 560')
+    && screen.includes('正在检查本机服务…')
+    && screen.includes('本机服务未启动')
+    && screen.includes('启动本机服务'));
+
+  const scanLocal = { nodeId: 'd_local', daemonName: 'local-mac', hostname: 'my-mac', localDaemonIds: ['d_local'] };
+  const localOff = makeDaemon({ daemon_node_id: 'd_local', alias: 'local-mac', hostname: 'my-mac.local', online: false, can_create_nodes: false });
+  const localBlocked = makeDaemon({ daemon_node_id: 'd_local', alias: 'local-mac', hostname: 'my-mac.local', online: true, can_create_nodes: false, create_nodes_blocked_reason: 'anet_bin_permission' });
+  const remoteReady = makeDaemon({ daemon_node_id: 'd_remote', alias: 'gpu-east', hostname: 'gpu-east.lan', online: true, can_create_nodes: true });
+
+  const orderedOfflineOnly = orderDaemonsLocalFirst([localOff], scanLocal);
+  const viewOfflineNoRemote = resolveQuickCreateHostView({
+    loading: false,
+    loadError: null,
+    selectedItem: pickDefaultDaemon(orderedOfflineOnly),
+    orderedDaemons: orderedOfflineOnly,
+  });
+  ck('#6166 本机离线且无远端备选：隐藏表单与切换按钮，标题为在本机新建节点',
+    viewOfflineNoRemote.phase === 'local_offline'
+    && !viewOfflineNoRemote.canShowForm
+    && !viewOfflineNoRemote.showHostSwitch
+    && viewOfflineNoRemote.readyRemoteAlternatives.length === 0
+    && viewOfflineNoRemote.screenTitle === '在本机新建节点');
+
+  const orderedOfflineWithRemote = orderDaemonsLocalFirst([localOff, remoteReady], scanLocal);
+  const viewOfflineWithRemote = resolveQuickCreateHostView({
+    loading: false,
+    loadError: null,
+    selectedItem: pickDefaultDaemon(orderedOfflineWithRemote),
+    orderedDaemons: orderedOfflineWithRemote,
+  });
+  const viewSwitchedRemote = resolveQuickCreateHostView({
+    loading: false,
+    loadError: null,
+    selectedItem: orderedOfflineWithRemote.find(x => x.daemon.daemon_node_id === 'd_remote') ?? null,
+    orderedDaemons: orderedOfflineWithRemote,
+  });
+  ck('#6166 本机离线有可建远端提供切换；切远端后标题改「新建节点」且允许展开表单',
+    viewOfflineWithRemote.phase === 'local_offline'
+    && viewOfflineWithRemote.readyRemoteAlternatives.length === 1
+    && viewSwitchedRemote.phase === 'ready'
+    && viewSwitchedRemote.canShowForm
+    && viewSwitchedRemote.screenTitle === '新建节点'
+    && viewSwitchedRemote.hostRowLabel === 'gpu-east');
+
+  const orderedBlocked = orderDaemonsLocalFirst([localBlocked, remoteReady], scanLocal);
+  const viewBlocked = resolveQuickCreateHostView({
+    loading: false,
+    loadError: null,
+    selectedItem: pickDefaultDaemon(orderedBlocked),
+    orderedDaemons: orderedBlocked,
+  });
+  ck('#6166 已在线但不可建进入 online_blocked（不误导为未启动）',
+    viewBlocked.phase === 'online_blocked'
+    && !viewBlocked.canShowForm
+    && viewBlocked.otherReadyAlternatives.length === 1);
+
+  const viewLoadErr = resolveQuickCreateHostView({
+    loading: false,
+    loadError: 'HTTP 503',
+    selectedItem: null,
+    orderedDaemons: [],
+  });
+  ck('#6166 读取失败进入 load_error，不误判为未安装',
+    viewLoadErr.phase === 'load_error' && !viewLoadErr.canShowForm);
+
+  // 4 / 5 / 6 主列表分区 & 仅兼容模式自动显式展开
+  const d4 = makeDaemon({ runtimes_supported: ['claude-code-cli', 'codex-app-server', 'antigravity-acp', 'opencode-cli'] });
+  const d5 = makeDaemon({ runtimes_supported: ['claude-agent-sdk', 'claude-code-cli', 'codex-app-server', 'antigravity-acp', 'opencode-cli'] });
+  const d6 = makeDaemon({ runtimes_supported: ['claude-agent-sdk', 'claude-code-cli', 'codex-app-server', 'antigravity-acp', 'opencode-cli', 'grok-build-acp', 'codex-sdk'] });
+  const p4 = partitionQuickCreateRuntimes(classifyRuntimesForDaemon(d4));
+  const p5 = partitionQuickCreateRuntimes(classifyRuntimesForDaemon(d5));
+  const p6 = partitionQuickCreateRuntimes(classifyRuntimesForDaemon(d6));
+  const pLegacyOnly = partitionQuickCreateRuntimes(classifyRuntimesForDaemon(onlyLegacyDaemon));
+  ck('#6166 4/5/6 主运行时分区精准且绝不混入 codex-sdk；仅兼容版可选时显式标记 onlyCompatibleSelectable',
+    p4.primaryItems.length === 4 && !p4.primaryItems.some(x => x.def.id === 'codex-sdk')
+    && p5.primaryItems.length === 5 && p5.primaryItems.filter(x => x.def.id === 'codex-app-server').length === 1
+    && p6.primaryItems.length === 6 && p6.advancedSelectable.length === 1
+    && pLegacyOnly.primaryItems.length === 0
+    && pLegacyOnly.onlyCompatibleSelectable === true
+    && pLegacyOnly.advancedSelectable[0]?.def.id === 'codex-sdk');
+
+  // 不可用短因 & 方向键切单选（跳过不可用项）
+  const dMixed = makeDaemon({
+    runtimes_supported: ['claude-code-cli', 'codex-app-server', 'antigravity-acp', 'opencode-cli'],
+    runtime_readiness: {
+      'claude-code-cli': { state: 'missing_cli', reason: '未安装 claude CLI' },
+      'codex-app-server': { state: 'ready', cli: 'found' },
+      'antigravity-acp': { state: 'not_logged_in', reason: '请先登录 Google' },
+      'opencode-cli': { state: 'ready', cli: 'found' },
+    } as any,
+  });
+  const pMixed = partitionQuickCreateRuntimes(classifyRuntimesForDaemon(dMixed));
+  const claudeUnavail = pMixed.primaryItems.find(x => x.def.id === 'claude-code-cli')!;
+  const agyUnavail = pMixed.primaryItems.find(x => x.def.id === 'antigravity-acp')!;
+  ck('#6166 不可用短因收敛为「未安装」「需登录」，方向键循环跳过不可用项',
+    shortUnavailableRuntimeReason(claudeUnavail) === '未安装'
+    && shortUnavailableRuntimeReason(agyUnavail) === '需登录'
+    && nextSelectableRuntimeId(pMixed.primaryItems, 'codex-app-server', 1) === 'opencode-cli'
+    && nextSelectableRuntimeId(pMixed.primaryItems, 'opencode-cli', 1) === 'codex-app-server'
+    && nextSelectableRuntimeId(pMixed.primaryItems, 'codex-app-server', -1) === 'opencode-cli');
+
+  // 名称错误显示时机（初入/编辑未失焦不提前红字，失焦或提交失败才展示）
+  const badCheck = checkNodeName('-bad');
+  const goodCheck = checkNodeName('Claude助手1');
+  ck('#6166 名称校验错误仅在失焦或提交失败后显示',
+    !shouldShowNameError({ nameTouched: false, submitAttempted: false, nameCheck: badCheck })
+    && shouldShowNameError({ nameTouched: true, submitAttempted: false, nameCheck: badCheck })
+    && shouldShowNameError({ nameTouched: false, submitAttempted: true, nameCheck: badCheck })
+    && !shouldShowNameError({ nameTouched: true, submitAttempted: true, nameCheck: goodCheck }));
+
+  // DoD 5: 5 主题 × 浅深 10 组 WCAG 对比度实测
+  const contrastFailures: string[] = [];
+  for (const styleId of THEME_STYLE_IDS) {
+    for (const mode of ['light', 'dark'] as const) {
+      const audit = auditQuickCreateThemeContrast(resolvePalette(mode, styleId));
+      if (!audit.allPass) {
+        const failed = audit.checks.filter(c => !c.pass).map(c => `${c.pair}=${c.ratio}<${c.min}`);
+        contrastFailures.push(`${styleId}/${mode}: ${failed.join(', ')}`);
+      }
+    }
+  }
+  ck('#6166 5 主题 × 浅深 10 组 WCAG 对比度全部达标（文字/错误/原因/onAccent ≥4.5:1，勾/图标/焦点环 ≥3:1）',
+    contrastFailures.length === 0,
+    contrastFailures);
 }
 
 console.log(`${pass}/${total} passed`);

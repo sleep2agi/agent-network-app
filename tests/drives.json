@@ -672,6 +672,10 @@
     "chat-context-popover/drive.mjs": {
       "kind": "stub",
       "secs": 55
+    },
+    "test-local-quick-create-6166/drive.mjs": {
+      "kind": "stub",
+      "secs": 55
     }
   }
 }

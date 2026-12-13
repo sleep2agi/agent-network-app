@@ -1353,6 +1353,14 @@ function AppRoot() {
                   // with a real navigation into the create-node wizard.
                   onPicked={d => setScreen({ name: 'wizard', daemon: d })}
                 />
+              ) : screen.name === 'quickCreate' ? (
+                // #6166 — keep LocalQuickCreateScreen mounted when desktop window narrows <860px.
+                <LocalQuickCreateScreen
+                  cfg={cfg}
+                  onClose={() => setScreen({ name: 'agents' })}
+                  onCreated={(alias, networkId) => setScreen({ name: 'chat', alias, networkId })}
+                  onOpenWizard={daemon => setScreen({ name: 'wizard', daemon, back: { name: 'quickCreate' } })}
+                />
               ) : screen.name === 'wizard' ? (
                 // #338 wizard rest — multi-step create-node form. Back returns
                 // to picker (to re-pick daemon); Exit (after done / cancel)
