@@ -295,11 +295,11 @@ async function inspectFilterBar(page) {
       };
     });
     await page.screenshot({ path: `${OUT}/phone-collapsed.png` });
-    ck('phone/390 折叠态单行极简、0 胶囊、≥48px、0 横向溢出',
+    ck('phone/390 折叠态单行极简、0 胶囊、≥44px、0 横向溢出',
       collapsed.badges === 0
       && collapsed.totalText.includes('49')
       && collapsed.expanded === 'false'
-      && collapsed.h >= 48
+      && collapsed.h >= 44
       && collapsed.overflow <= 0,
       JSON.stringify({ ...collapsed, h: r1(collapsed.h), w: r1(collapsed.w) }));
 

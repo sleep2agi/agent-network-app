@@ -24,6 +24,15 @@ import {
   deptCardIndent,
   isPhoneGroupedListMode,
 } from './agent-dept-card-model';
+import {
+  AGENT_LIST_SEAM_METRICS,
+  agentListOuterInset,
+  computeGroupCardCaps,
+  formatGroupHeaderMeta,
+  groupCardHorizontalMargin,
+  pickAccessibleOnSurfaces,
+  shouldWrapGroupHeaderMeta,
+} from './agent-list-seam';
 
 /** 子部门每一级缩进多少(分组标题和组里的 agent 行同一个数)。 */
 const DEPT_INDENT = 14;
@@ -753,6 +762,23 @@ export default function AgentsScreen({
     () => aggregateSectionUnreads(sections, floatInput.counts, { deptTreeView, collapsed, searching: Boolean(query.trim()) }),
     [sections, floatInput.counts, deptTreeView, collapsed, query],
   );
+  // #6179：为每个可见分区预计算一级单层分组卡片的首尾圆角与子部门衔接关系（杜绝卡套卡）。
+  const sectionDepths = useMemo(
+    () => shownSections.map(s => (deptTreeView ? clampedDeptDepth(deptHeaderLayout(s.title, shownTitleSet).depth) : 0)),
+    [shownSections, deptTreeView, shownTitleSet],
+  );
+  const sectionCardCaps = useMemo(
+    () => computeGroupCardCaps(shownSections.map((s, i) => ({ dataLength: s.data.length, depth: sectionDepths[i] ?? 0 }))),
+    [shownSections, sectionDepths],
+  );
+  const sectionIndexByTitle = useMemo(
+    () => new Map(shownSections.map((s, i) => [s.title, i])),
+    [shownSections],
+  );
+  const [needsYouVisible, setNeedsYouVisible] = useState(false);
+  const [listWidth, setListWidth] = useState(0);
+  const [focusedTab, setFocusedTab] = useState<string | null>(null);
+  const [focusedGroup, setFocusedGroup] = useState<string | null>(null);
   // 更紧凑 (two-pane): tell the nav rail where the first row is and how tall rows are, so rail item n
   // sits beside row n (list-rail-align.ts). Only when the first section has rows on screen
   // (row height/pitch is not measured: both sides compute it with denserRowPitch).
@@ -853,6 +879,10 @@ export default function AgentsScreen({
     const { width, height } = e.nativeEvent.layout;
     const visible = width > 0 && height > 0;
     setListVisible(prev => (prev === visible ? prev : visible));
+    const roundedW = Math.round(width);
+    if (roundedW > 0) {
+      setListWidth(prev => (Math.abs(prev - roundedW) >= 2 ? roundedW : prev));
+    }
   }, []);
   const isRingActive = (alias: string) => isAliasInViewport(alias, viewableAliases, listVisible);
 
@@ -976,14 +1006,14 @@ export default function AgentsScreen({
           borderRadius: radius.control,
           paddingHorizontal: spacing.md,
           paddingVertical: 10,
-          marginBottom: 2,
-          // 极简:两种主题的行都是平铺(不成卡片),只靠悬停/选中的一档中性底色表达状态。
+          marginBottom: 0,
+          // 极简:两种主题的行都是平铺(不成卡片),只靠悬停/选中/按下的一档中性底色表达状态。
           backgroundColor: 'transparent',
         },
         compact && hoveredAlias === item.alias && { backgroundColor: colors.rowHover },
         selectedAlias === item.alias && { backgroundColor: colors.rowActive },
         item.status === 'offline' && styles.cardOffline,
-        pressed && { opacity: 0.7 },
+        pressed && { backgroundColor: colors.groupedRowPressed },
       ]}
       onPress={() => openChat(item.alias, item.network_id)}
       onLongPress={pointer ? undefined : () => onOpenNodeDetail(item.alias)}
@@ -1209,8 +1239,8 @@ export default function AgentsScreen({
     const rowCreator = creatorByAlias.get(item.alias) ?? '';
     const rowQuota = resolveSessionAgyQuota(item, agyQuotaIndex);
     const rowTokenUsage = resolveSessionTokenUsage(item, tokenUsageIndex, cfg.networkId);
-    // 手机上整窗渐变时行底色让出来（选中/按下仍给一档，否则光被一行行盖掉）。
-    const rowBg = selected ? colors.rowActive : mobileGlowActive() ? 'transparent' : colors.bg;
+    // 手机上整窗渐变或分组单层卡片内行底色让出来（透出 colors.card / 渐变画布，选中/悬停/按下仍给中性档位）。
+    const rowBg = selected ? colors.rowActive : (phoneDeptCards || mobileGlowActive()) ? 'transparent' : colors.bg;
     const badge = rowBadge(item.alias);
     const hasDetail = hasAgentDetailLine(model.status.label, model.preview, rowDraft);
     const showDetail = !isNarrow && hasDetail;
@@ -1222,11 +1252,11 @@ export default function AgentsScreen({
         accessibilityRole="button"
         accessibilityState={{ selected }}
         accessibilityHint={rowMenu ? (pointer ? '右键打开会话菜单' : '长按打开会话菜单') : undefined}
-        style={({ pressed }) => [
+        style={({ pressed, hovered }: any) => [
           rowStyles.row,
           isNarrow && rowStyles.rowNarrow,
-          // 菜单开着时,被按住的那一行保持按下态的底色(微信同款:看得出菜单是对哪一行的)。
-          { backgroundColor: selected ? colors.rowActive : pressed || menuFor?.alias === item.alias ? colors.rowHover : mobileGlowActive() ? 'transparent' : colors.bg },
+          // 菜单开着时,被按住的那一行保持按压/悬停态的底色(微信同款:看得出菜单是对哪一行的)。
+          { backgroundColor: selected ? colors.rowActive : pressed ? colors.groupedRowPressed : (hovered || menuFor?.alias === item.alias) ? colors.rowHover : (phoneDeptCards || mobileGlowActive()) ? 'transparent' : colors.bg },
         ]}
         onPress={() => openChat(item.alias, item.network_id)}
         onLongPress={pointer ? undefined : rowMenu ? e => openRowMenu(item.alias, e.nativeEvent.pageX, e.nativeEvent.pageY) : () => onOpenNodeDetail(item.alias)}
@@ -1289,14 +1319,59 @@ export default function AgentsScreen({
     );
   };
 
-  // 桌面整窗渐变（glass-chrome.tsx）：列表各条底色让出来，光才连得上；手机 / 非桌面仍是实底。
-  const listChromeBg = glass || mobileGlowActive() ? 'transparent' : compact ? colors.listBg : colors.bg;
+  // #6179：搜索框到最后一组共用一张连续画布（warm-glow 保持透光让出，其余主题实底 colors.bg）。
+  const listChromeBg = glass || mobileGlowActive() ? 'transparent' : colors.bg;
+  const outerInset = agentListOuterInset({
+    compact,
+    isNarrow,
+    spacingMd: spacing.md,
+    spacingLg: spacing.lg,
+    narrowInset: ds(10),
+  });
+  const cardMarginH = groupCardHorizontalMargin({
+    compact,
+    outerInset,
+    compactListPadX: spacing.sm,
+  });
+  const activeTabBg = themeMode() === 'dark' ? colors.rowActive : colors.card;
+  const activeTabTextColor = pickAccessibleOnSurfaces(colors.text, [activeTabBg], 4.5, colors.text);
+  const inactiveTabTextColor = pickAccessibleOnSurfaces(
+    colors.textSecondary,
+    [colors.subtleFill, colors.rowHover, colors.groupedRowPressed],
+    4.5,
+    colors.text,
+  );
+  const tabFocusRingColor = pickAccessibleOnSurfaces(
+    colors.accent,
+    [activeTabBg, colors.subtleFill],
+    3.0,
+    colors.text,
+  );
+  const groupHeaderMetaColor = pickAccessibleOnSurfaces(
+    colors.textSecondary,
+    [colors.card, colors.rowHover, colors.groupedRowPressed],
+    4.5,
+    colors.text,
+  );
+  const groupHeaderChevronColor = pickAccessibleOnSurfaces(
+    colors.textSecondary,
+    [colors.card, colors.rowHover, colors.groupedRowPressed],
+    3.0,
+    colors.text,
+  );
+  const groupHeaderFocusRingColor = pickAccessibleOnSurfaces(
+    colors.accent,
+    [colors.card, colors.rowHover],
+    3.0,
+    colors.text,
+  );
+  const compactHeaderWidth = compact || isNarrow || (listWidth > 0 && listWidth <= AGENT_LIST_SEAM_METRICS.narrowHeaderThresholdPx);
   return (
     <View style={{ flex: 1, backgroundColor: listChromeBg }} onLayout={onListContainerLayout} {...({ dataSet: { narrow: isNarrow ? '1' : '0' } } as any)}>
       {/* Everything above the list (head + filter bar): its height is where the first group header starts. */}
       <View onLayout={alignFirstRow ? e => { listYRef.current = e.nativeEvent.layout.y + e.nativeEvent.layout.height; publishFirstRowTop(); } : undefined}>
       {compact ? (
-        <View testID="agents-list-head" style={{ paddingHorizontal: compact ? spacing.sm : spacing.lg, paddingTop: compact ? spacing.sm : spacing.lg, backgroundColor: listChromeBg }}>
+        <View testID="agents-list-head" style={{ paddingHorizontal: outerInset, paddingTop: spacing.sm, paddingBottom: 0, backgroundColor: listChromeBg }}>
         <View style={styles.listHeaderRow}>
           <Text style={styles.listHeader}>
             {q ? searchCountLabel(q, shownCount, sessions.length, registeredRows.length) : `${sessions.length} 个 agent${headerViewSuffix(viewGroupBy)}`}
@@ -1309,11 +1384,11 @@ export default function AgentsScreen({
         </View>
         {groupMenuOpen ? <GroupByOptions groupBy={viewGroupBy} onPress={selectGroupBy} onClose={() => setGroupMenuOpen(false)} /> : null}
         {sessions.length > 10 || searchOpen || query ? (
-          <TextInput ref={searchRef} testID="agents-search" style={[styles.search, compact && { backgroundColor: colors.subtleFill, borderWidth: 0, borderRadius: radius.control }]} placeholder={deptByAlias.size ? `${t('chat.searchAgent')} · 部门` : t('chat.searchAgent')} placeholderTextColor={colors.textMuted} autoCapitalize="none" autoCorrect={false} value={query} onChangeText={setQuery} onBlur={() => { if (!query) setSearchOpen(false); }} />
+          <TextInput ref={searchRef} testID="agents-search" style={[styles.search, compact && { backgroundColor: colors.subtleFill, borderWidth: 0, borderRadius: radius.control, marginBottom: 0 }]} placeholder={deptByAlias.size ? `${t('chat.searchAgent')} · 部门` : t('chat.searchAgent')} placeholderTextColor={colors.textMuted} autoCapitalize="none" autoCorrect={false} value={query} onChangeText={setQuery} onBlur={() => { if (!query) setSearchOpen(false); }} />
         ) : null}
       </View>
       ) : (
-        <View testID="agents-list-head" style={[rowStyles.head, isNarrow && rowStyles.headNarrow, { backgroundColor: listChromeBg }]}>
+        <View testID="agents-list-head" style={[rowStyles.head, isNarrow && rowStyles.headNarrow, { paddingHorizontal: outerInset, paddingBottom: 0, backgroundColor: listChromeBg }]}>
           <View style={rowStyles.headRow}>
             {/* 与紧凑布局保持一致：一旦有查询词就必须显示搜索框，否则清不掉筛选；窄态(<=210dp)无查询词时自动隐藏搜索框与分组胶囊 */}
             {isNarrow && !query ? (
@@ -1381,8 +1456,8 @@ export default function AgentsScreen({
         </Text>
       ) : null}
       {showTabs && !isNarrow ? (
-        // 飞书 / 微信的位置:搜索框下面、列表上面,左缘对齐行的头像(手机 = 行的 padX;桌面侧栏 = 列表内边距 + 行内边距)。
-        <View testID="conversation-tabs-bar" style={[rowStyles.tabsBar, compact ? rowStyles.tabsBarCompact : null, { backgroundColor: listChromeBg }]}>
+        // #6179：搜索框下 8px，等宽轨道与搜索栏/需要你/分组卡片外缘精准对齐；视觉轨道高 36px，整行触控热区高 44px。
+        <View testID="conversation-tabs-bar" style={[rowStyles.tabsBar, { paddingHorizontal: outerInset, backgroundColor: listChromeBg }]}>
           <View testID="conversation-tabs" accessibilityRole="tablist" accessibilityLabel={t('chat.tabsLabel')} style={[rowStyles.tabsTrack, { backgroundColor: colors.subtleFill }]}>
             {CONVERSATION_TABS.map(k => {
               const on = effectiveTab === k;
@@ -1397,16 +1472,31 @@ export default function AgentsScreen({
                   {...({ 'aria-selected': on } as any)}
                   accessibilityLabel={n ? `${label} ${n}` : label}
                   onPress={() => setTab(k)}
-                  style={({ hovered }: any) => [
-                    rowStyles.tabSeg,
-                    hasLocalNodes && rowStyles.tabSegFour,
-                    on ? [rowStyles.tabSegOn, { backgroundColor: themeMode() === 'dark' ? colors.rowActive : colors.card }] : hovered && { backgroundColor: colors.rowHover },
-                  ]}
+                  onFocus={() => setFocusedTab(k)}
+                  onBlur={() => setFocusedTab(prev => (prev === k ? null : prev))}
+                  style={rowStyles.tabSegTouch}
                 >
-                  <View style={rowStyles.tabLabel}>
-                    <Text dense selectable={false} numberOfLines={1} style={[rowStyles.tabText, { color: on ? colors.accent : colors.textSecondary }, on && rowStyles.tabTextOn]}>{label}</Text>
-                    {n ? <Text dense selectable={false} numberOfLines={1} testID={`conversation-tab-${k}-count`} style={[rowStyles.tabText, { color: on ? colors.accent : colors.textSecondary }, on && rowStyles.tabTextOn]}>{n}</Text> : null}
-                  </View>
+                  {({ hovered, pressed, focused }: any) => (
+                    <View
+                      style={[
+                        rowStyles.tabSeg,
+                        hasLocalNodes && rowStyles.tabSegFour,
+                        on
+                          ? [rowStyles.tabSegOn, { backgroundColor: activeTabBg }]
+                          : pressed
+                            ? { backgroundColor: colors.groupedRowPressed }
+                            : hovered
+                              ? { backgroundColor: colors.rowHover }
+                              : null,
+                        (focused || focusedTab === k) && { borderColor: tabFocusRingColor },
+                      ]}
+                    >
+                      <View style={rowStyles.tabLabel}>
+                        <Text dense selectable={false} numberOfLines={1} style={[rowStyles.tabText, { color: on ? activeTabTextColor : inactiveTabTextColor }, on && rowStyles.tabTextOn]}>{label}</Text>
+                        {n ? <Text dense selectable={false} numberOfLines={1} testID={`conversation-tab-${k}-count`} style={[rowStyles.tabText, rowStyles.tabCountText, { color: on ? activeTabTextColor : inactiveTabTextColor }, on && rowStyles.tabTextOn]}>{n}</Text> : null}
+                      </View>
+                    </View>
+                  )}
                 </Pressable>
               );
             })}
@@ -1422,15 +1512,30 @@ export default function AgentsScreen({
                   {...({ 'aria-selected': on } as any)}
                   accessibilityLabel={label}
                   onPress={() => setTab('local')}
-                  style={({ hovered }: any) => [
-                    rowStyles.tabSeg,
-                    rowStyles.tabSegFour,
-                    on ? [rowStyles.tabSegOn, { backgroundColor: themeMode() === 'dark' ? colors.rowActive : colors.card }] : hovered && { backgroundColor: colors.rowHover },
-                  ]}
+                  onFocus={() => setFocusedTab('local')}
+                  onBlur={() => setFocusedTab(prev => (prev === 'local' ? null : prev))}
+                  style={rowStyles.tabSegTouch}
                 >
-                  <View style={rowStyles.tabLabel}>
-                    <Text dense selectable={false} numberOfLines={1} style={[rowStyles.tabText, { color: on ? colors.accent : colors.textSecondary }, on && rowStyles.tabTextOn]}>{label}</Text>
-                  </View>
+                  {({ hovered, pressed, focused }: any) => (
+                    <View
+                      style={[
+                        rowStyles.tabSeg,
+                        rowStyles.tabSegFour,
+                        on
+                          ? [rowStyles.tabSegOn, { backgroundColor: activeTabBg }]
+                          : pressed
+                            ? { backgroundColor: colors.groupedRowPressed }
+                            : hovered
+                              ? { backgroundColor: colors.rowHover }
+                              : null,
+                        (focused || focusedTab === 'local') && { borderColor: tabFocusRingColor },
+                      ]}
+                    >
+                      <View style={rowStyles.tabLabel}>
+                        <Text dense selectable={false} numberOfLines={1} style={[rowStyles.tabText, { color: on ? activeTabTextColor : inactiveTabTextColor }, on && rowStyles.tabTextOn]}>{label}</Text>
+                      </View>
+                    </View>
+                  )}
                 </Pressable>
               );
             })() : null}
@@ -1488,8 +1593,9 @@ export default function AgentsScreen({
         <NeedsYouBar
           cfg={cfg}
           compact={compact}
-          horizontalInset={compact ? spacing.sm + spacing.md : rowGeom().padX}
+          horizontalInset={outerInset}
           belowTabs={showTabs}
+          onVisibilityChange={setNeedsYouVisible}
           onOpenChat={onOpenChat}
           onOpenNodeDetail={onOpenNodeDetail}
           onOpenCodexLoginNode={onOpenCodexLoginNode}
@@ -1529,40 +1635,58 @@ export default function AgentsScreen({
         // 部门视图:子部门缩进跟在父部门下面,只写自己的名字;父部门不在列表里时前缀弱化留下。
         const layout = deptTreeView ? deptHeaderLayout(section.title, shownTitleSet) : { depth: 0, prefix: null, leaf: section.title };
         const depth = clampedDeptDepth(layout.depth);
+        const sectionIdx = sectionIndexByTitle.get(section.title) ?? 0;
+        const caps = sectionCardCaps[sectionIdx] ?? {
+          isCardStart: true,
+          headerRoundTop: true,
+          headerRoundBottom: section.data.length === 0,
+          lastRowRoundBottom: section.data.length > 0,
+          hasTopGap: sectionIdx > 0,
+          isSubInParentCard: false,
+        };
         const isFirstSection = section === shownSections[0];
-        const tone = deptOnlineTone(section.online, section.total);
+        const countLabelInfo = groupCountLabel(viewGroupBy, section.online, section.total);
         const countText = groupCountLabel(viewGroupBy, section.online, section.total).text;
-        const countA11y = groupCountLabel(viewGroupBy, section.online, section.total).a11y;
-        const countParts = splitOnlineCountText(countText);
         const prefixText = formatDeptPrefix(layout.prefix);
         const isDark = themeMode() === 'dark';
         const unread = unreadBySectionTitle.get(section.title) ?? 0;
-        const unreadBadge = formatUnreadBadge(unread);
+        const headerMeta = formatGroupHeaderMeta({
+          groupBy: viewGroupBy,
+          online: section.online,
+          total: section.total,
+          unread,
+          compactWidth: compactHeaderWidth,
+        });
+        const wrapHeaderMeta = shouldWrapGroupHeaderMeta({
+          containerWidth: listWidth,
+          titleFontSizePx: fs(14),
+          hasUnread: Boolean(headerMeta.unreadText),
+        });
+        const cardTopMargin = isFirstSection
+          ? (needsYouVisible ? 0 : AGENT_LIST_SEAM_METRICS.firstGroupGapWithoutNeedsYou)
+          : caps.hasTopGap
+            ? AGENT_LIST_SEAM_METRICS.groupCardGap
+            : 0;
+        const headerAccessibilityLabel = `${section.title}，${headerMeta.a11ySummary}${section.collapsible ? (section.collapsed ? '，已折叠' : '，已展开') : ''}`;
         if (phoneDeptCards) {
-          const isLastSection = section === shownSections[shownSections.length - 1];
-          const hasVisibleRows = !section.collapsed && section.data.length > 0;
-          const isBottomCap = isLastSection && !hasVisibleRows;
           const indent = deptCardIndent(depth);
           const hint = groupHeaderHint(viewGroupBy, section.title);
-          const padX = rowGeom().padX;
+          const padX = AGENT_LIST_SEAM_METRICS.groupHeaderPadX;
           return (
             <View
+              testID={`agent-group-card-${section.title}`}
               style={[
                 rowStyles.deptListShell,
+                caps.headerRoundTop && rowStyles.cardCapTop,
+                caps.headerRoundBottom && rowStyles.cardCapBottom,
                 {
-                  marginTop: isFirstSection ? spacing.xs : 0,
+                  marginHorizontal: cardMarginH,
+                  marginTop: cardTopMargin,
                   backgroundColor: colors.card,
-                  borderColor: colors.border,
-                },
-                isFirstSection && {
-                  borderTopWidth: StyleSheet.hairlineWidth,
-                },
-                isBottomCap && {
-                  borderBottomWidth: StyleSheet.hairlineWidth,
                 },
               ]}
             >
-              {!isFirstSection ? (
+              {caps.isSubInParentCard ? (
                 <View
                   style={[
                     rowStyles.deptRowDivider,
@@ -1578,73 +1702,138 @@ export default function AgentsScreen({
                 testID={`agent-group-${section.title}`}
                 disabled={!section.collapsible}
                 onPress={() => toggleGroup(section.title)}
+                onFocus={() => setFocusedGroup(section.title)}
+                onBlur={() => setFocusedGroup(prev => (prev === section.title ? null : prev))}
                 accessibilityRole={section.collapsible ? 'button' : 'header'}
-                accessibilityLabel={`${section.title} ${countA11y}${section.collapsible ? (section.collapsed ? ',已折叠' : ',已展开') : ''}`}
+                accessibilityLabel={headerAccessibilityLabel}
                 accessibilityState={section.collapsible ? { expanded: !section.collapsed } : undefined}
-                style={({ pressed }) => [
+                {...(section.collapsible ? ({ 'aria-expanded': !section.collapsed } as any) : {})}
+                {...(Platform.OS === 'web' ? { title: section.title } : {})}
+                style={({ hovered, pressed }: any) => [
                   rowStyles.deptListRow,
                   depth > 0 ? rowStyles.deptSubListRow : null,
+                  wrapHeaderMeta && rowStyles.groupHeaderWrapCol,
                   {
                     paddingLeft: padX + indent,
                     paddingRight: padX,
-                    backgroundColor: pressed ? colors.groupedRowPressed : colors.card,
+                    backgroundColor: pressed
+                      ? colors.groupedRowPressed
+                      : hovered
+                        ? colors.rowHover
+                        : 'transparent',
+                    borderColor: focusedGroup === section.title ? groupHeaderFocusRingColor : 'transparent',
                   },
                 ]}
               >
-                <View style={rowStyles.deptTitleWrap}>
-                  <Text
-                    selectable={false}
-                    numberOfLines={1}
-                    testID={`agent-group-title-${section.title}`}
-                    style={[
-                      depth > 0 ? rowStyles.deptSubCardTitle : rowStyles.deptCardTitle,
-                      { color: tone === 'offline' ? colors.textSecondary : colors.text },
-                    ]}
-                  >
-                    {prefixText ? <Text style={{ color: colors.textMuted, fontWeight: weight.regular }}>{prefixText}</Text> : null}
-                    {layout.leaf}
-                  </Text>
-                </View>
-                {unreadBadge ? (
-                  <View
-                    testID={`agent-group-unread-${section.title}`}
-                    accessibilityLabel={unreadBadge.a11yLabel}
-                    style={[rowStyles.deptUnreadPill, { backgroundColor: colors.accent }]}
-                  >
-                    <Text selectable={false} style={[rowStyles.deptUnreadText, { color: colors.onAccent }]}>{unreadBadge.text}</Text>
-                  </View>
-                ) : null}
-                <Text
-                  selectable={false}
-                  testID={`agent-group-count-${section.title}`}
-                  style={[
-                    rowStyles.deptCountText,
-                    { color: colors.textMuted },
-                    tone === 'offline' && { opacity: 0.72 },
-                  ]}
-                >
-                  {countParts ? (
-                    <>
-                      <Text style={tone === 'offline' ? { color: colors.textMuted } : { color: colors.text, fontWeight: weight.medium }}>
-                        {countParts.online}
+                {wrapHeaderMeta ? (
+                  <>
+                    <View style={rowStyles.groupHeaderPrimaryLine}>
+                      {section.collapsible ? (
+                        <Ionicons
+                          name={section.collapsed ? 'chevron-forward' : 'chevron-down'}
+                          size={15}
+                          color={groupHeaderChevronColor}
+                          style={rowStyles.groupChevron}
+                        />
+                      ) : null}
+                      <View style={rowStyles.deptTitleWrap}>
+                        <Text
+                          selectable={false}
+                          numberOfLines={1}
+                          ellipsizeMode="tail"
+                          testID={`agent-group-title-${section.title}`}
+                          style={[
+                            depth > 0 ? rowStyles.deptSubCardTitle : rowStyles.deptCardTitle,
+                            { color: colors.text },
+                          ]}
+                        >
+                          {prefixText ? <Text style={{ color: groupHeaderMetaColor, fontWeight: weight.regular }}>{prefixText}</Text> : null}
+                          {layout.leaf}
+                        </Text>
+                      </View>
+                      {!headerMeta.unreadText ? (
+                        <Text
+                          selectable={false}
+                          numberOfLines={1}
+                          testID={`agent-group-count-${section.title}`}
+                          style={[rowStyles.deptCountText, { color: groupHeaderMetaColor }]}
+                        >
+                          {headerMeta.countText || countText}
+                        </Text>
+                      ) : null}
+                    </View>
+                    {headerMeta.unreadText ? (
+                      <View style={[rowStyles.groupHeaderMetaWrapLine, section.collapsible && rowStyles.groupHeaderMetaWrapIndent]}>
+                        <Text
+                          selectable={false}
+                          numberOfLines={1}
+                          testID={`agent-group-unread-${section.title}`}
+                          style={[rowStyles.deptUnreadText, { color: groupHeaderMetaColor }]}
+                        >
+                          {headerMeta.unreadText}
+                        </Text>
+                        <Text
+                          selectable={false}
+                          numberOfLines={1}
+                          testID={`agent-group-count-${section.title}`}
+                          style={[rowStyles.deptCountText, { color: groupHeaderMetaColor }]}
+                        >
+                          {headerMeta.countText || countText}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    {section.collapsible ? (
+                      <Ionicons
+                        name={section.collapsed ? 'chevron-forward' : 'chevron-down'}
+                        size={15}
+                        color={groupHeaderChevronColor}
+                        style={rowStyles.groupChevron}
+                      />
+                    ) : null}
+                    <View style={rowStyles.deptTitleInlineWrap}>
+                      <Text
+                        selectable={false}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                        testID={`agent-group-title-${section.title}`}
+                        style={[
+                          depth > 0 ? rowStyles.deptSubCardTitle : rowStyles.deptCardTitle,
+                          { color: colors.text, flexShrink: 1 },
+                        ]}
+                      >
+                        {prefixText ? <Text style={{ color: groupHeaderMetaColor, fontWeight: weight.regular }}>{prefixText}</Text> : null}
+                        {layout.leaf}
                       </Text>
-                      <Text style={{ color: colors.textMuted, opacity: 0.85 }}>{countParts.slashTotal}</Text>
-                    </>
-                  ) : countText}
-                </Text>
-                {section.collapsible ? (
-                  <Ionicons
-                    name={section.collapsed ? 'chevron-forward' : 'chevron-down'}
-                    size={15}
-                    color={section.collapsed ? colors.textMuted : colors.textSecondary}
-                  />
-                ) : null}
+                      {headerMeta.unreadText ? (
+                        <Text
+                          selectable={false}
+                          numberOfLines={1}
+                          testID={`agent-group-unread-${section.title}`}
+                          style={[rowStyles.deptUnreadText, { color: groupHeaderMetaColor }]}
+                        >
+                          {headerMeta.unreadText}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Text
+                      selectable={false}
+                      numberOfLines={1}
+                      testID={`agent-group-count-${section.title}`}
+                      style={[rowStyles.deptCountText, { color: groupHeaderMetaColor }]}
+                    >
+                      {headerMeta.countText || countText}
+                    </Text>
+                  </>
+                )}
               </Pressable>
               {hint && !section.collapsed ? (
                 <Text
                   testID={`agent-group-hint-${section.title}`}
                   selectable={false}
-                  style={{ color: colors.textMuted, fontSize: 11, lineHeight: 16, paddingLeft: spacing.md + 2 + indent, paddingRight: spacing.md, paddingBottom: spacing.xs }}
+                  style={{ color: groupHeaderMetaColor, fontSize: 11, lineHeight: 16, paddingLeft: padX + indent, paddingRight: padX, paddingBottom: spacing.xs }}
                 >
                   {hint}
                 </Text>
@@ -1652,44 +1841,64 @@ export default function AgentsScreen({
             </View>
           );
         }
-        const basePad = compact ? spacing.sm + 2 : isNarrow ? ds(10) : ds(AGENT_ROW_PAD_X);
+        const basePad = isNarrow ? ds(10) : AGENT_LIST_SEAM_METRICS.groupHeaderPadX;
         const indentStep = isNarrow ? 8 : DEPT_INDENT;
         const guides = deptTreeView ? deptGuideOffsets({ depth, basePad, indentStep, chevronHalf: 6 }) : [];
         const guideColor = isDark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(29, 32, 38, 0.09)';
-        const hoverBg = isDark ? 'rgba(255, 255, 255, 0.065)' : 'rgba(29, 32, 38, 0.055)';
-        const pressBg = isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(29, 32, 38, 0.085)';
-        const rootTitleColor = tone === 'offline' ? colors.textMuted : colors.text;
-        const subTitleColor = tone === 'offline' ? colors.textMuted : depth >= 2 ? colors.textSecondary : colors.text;
+        const useCardChrome = !isNarrow;
         return (
-        // Small section label + online/total; tap folds the group (not 新消息, not while searching).
-        <>
+        // #6179：桌面侧栏与通用分组头复用同一套单层圆角卡片、44px 热区、纯文字未读与在线统计（零实心红/蓝胶囊）。
+        <View
+          testID={`agent-group-card-${section.title}`}
+          style={[
+            useCardChrome && rowStyles.deptListShell,
+            useCardChrome && caps.headerRoundTop && rowStyles.cardCapTop,
+            useCardChrome && caps.headerRoundBottom && rowStyles.cardCapBottom,
+            useCardChrome && {
+              marginHorizontal: cardMarginH,
+              marginTop: cardTopMargin,
+              backgroundColor: colors.card,
+            },
+          ]}
+        >
+        {useCardChrome && caps.isSubInParentCard ? (
+          <View
+            style={[
+              rowStyles.deptRowDivider,
+              {
+                marginLeft: basePad + depth * indentStep,
+                backgroundColor: colors.border,
+              },
+            ]}
+          />
+        ) : null}
         <Pressable
           onLayout={alignFirstRow && section === shownSections[0] ? e => { firstHeaderHRef.current = e.nativeEvent.layout.height; publishFirstRowTop(); } : undefined}
           testID={`agent-group-${section.title}`}
           disabled={!section.collapsible}
           onPress={() => toggleGroup(section.title)}
+          onFocus={() => setFocusedGroup(section.title)}
+          onBlur={() => setFocusedGroup(prev => (prev === section.title ? null : prev))}
           accessibilityRole={section.collapsible ? 'button' : 'header'}
-          accessibilityLabel={`${section.title} ${groupCountLabel(viewGroupBy, section.online, section.total).a11y}${section.collapsible ? (section.collapsed ? ',已折叠' : ',已展开') : ''}`}
+          accessibilityLabel={headerAccessibilityLabel}
           accessibilityState={section.collapsible ? { expanded: !section.collapsed } : undefined}
+          {...(section.collapsible ? ({ 'aria-expanded': !section.collapsed } as any) : {})}
           {...(Platform.OS === 'web' ? { title: section.title } : {})}
           style={({ hovered, pressed }: any) => [
-            rowStyles.group,
-            compact ? rowStyles.groupCompact : isNarrow ? rowStyles.groupNarrow : null,
-            deptTreeView
-              ? (depth === 0 ? rowStyles.groupTreeRoot : rowStyles.groupTreeSub)
-              : null,
-            deptTreeView && depth === 0 && !isFirstSection ? rowStyles.groupTreeRootGap : null,
-            !deptTreeView && !isFirstSection && depth === 0
-              ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border }
-              : null,
+            rowStyles.deptListRow,
+            isNarrow ? rowStyles.groupNarrow : null,
+            wrapHeaderMeta && rowStyles.groupHeaderWrapCol,
             {
               backgroundColor: section.collapsible && pressed
-                ? pressBg
+                ? colors.groupedRowPressed
                 : section.collapsible && hovered
-                  ? hoverBg
-                  : listChromeBg,
+                  ? colors.rowHover
+                  : useCardChrome
+                    ? 'transparent'
+                    : listChromeBg,
+              borderColor: focusedGroup === section.title ? groupHeaderFocusRingColor : 'transparent',
               paddingLeft: basePad + depth * indentStep,
-              paddingRight: compact ? spacing.sm + 2 : isNarrow ? ds(10) : ds(AGENT_ROW_PAD_X),
+              paddingRight: basePad,
             },
           ]}
         >
@@ -1709,80 +1918,122 @@ export default function AgentsScreen({
               }}
             />
           ))}
-          {section.collapsible ? (
+          {wrapHeaderMeta ? (
+            <>
+              <View style={rowStyles.groupHeaderPrimaryLine}>
+                {section.collapsible ? (
+                  <Ionicons
+                    name={section.collapsed ? 'chevron-forward' : 'chevron-down'}
+                    size={15}
+                    color={groupHeaderChevronColor}
+                    style={rowStyles.groupChevron}
+                  />
+                ) : null}
+                <Text
+                  selectable={false}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  testID={`agent-group-title-${section.title}`}
+                  style={[
+                    depth > 0 ? rowStyles.deptSubCardTitle : rowStyles.deptCardTitle,
+                    rowStyles.groupTitleFill,
+                    { color: colors.text },
+                  ]}
+                >
+                  {prefixText ? (
+                    <Text style={{ color: groupHeaderMetaColor, fontWeight: weight.regular, fontSize: 12 }}>
+                      {prefixText}
+                    </Text>
+                  ) : null}
+                  {layout.leaf}
+                </Text>
+                {!headerMeta.unreadText ? (
+                  <Text
+                    selectable={false}
+                    numberOfLines={1}
+                    testID={`agent-group-count-${section.title}`}
+                    style={[rowStyles.deptCountText, rowStyles.groupCountTabular, { color: groupHeaderMetaColor }]}
+                  >
+                    {headerMeta.countText || countLabelInfo.text}
+                  </Text>
+                ) : null}
+              </View>
+              {headerMeta.unreadText ? (
+                <View style={[rowStyles.groupHeaderMetaWrapLine, section.collapsible && rowStyles.groupHeaderMetaWrapIndent]}>
+                  <Text
+                    selectable={false}
+                    numberOfLines={1}
+                    testID={`agent-group-unread-${section.title}`}
+                    style={[rowStyles.deptUnreadText, { color: groupHeaderMetaColor }]}
+                  >
+                    {headerMeta.unreadText}
+                  </Text>
+                  <Text
+                    selectable={false}
+                    numberOfLines={1}
+                    testID={`agent-group-count-${section.title}`}
+                    style={[rowStyles.deptCountText, rowStyles.groupCountTabular, { color: groupHeaderMetaColor }]}
+                  >
+                    {headerMeta.countText || countLabelInfo.text}
+                  </Text>
+                </View>
+              ) : null}
+            </>
+          ) : (
+            <>
+              {section.collapsible ? (
             <Ionicons
               name={section.collapsed ? 'chevron-forward' : 'chevron-down'}
-              size={depth === 0 ? 12 : 11}
-              color={section.collapsed ? colors.textMuted : colors.textSecondary}
+              size={15}
+              color={groupHeaderChevronColor}
               style={rowStyles.groupChevron}
             />
           ) : null}
-          <Text
-            selectable={false}
-            numberOfLines={1}
-            testID={`agent-group-title-${section.title}`}
-            style={[
-              rowStyles.groupTitle,
-              rowStyles.groupTitleFill,
-              depth === 0
-                ? {
-                    color: rootTitleColor,
-                    fontSize: ds(12.5),
-                    fontWeight: weight.strong,
-                    letterSpacing: 0.1,
-                  }
-                : depth === 1
-                  ? {
-                      color: subTitleColor,
-                      fontSize: ds(12),
-                      fontWeight: weight.medium,
-                      letterSpacing: 0,
-                    }
-                  : {
-                      color: subTitleColor,
-                      fontSize: ds(11.5),
-                      fontWeight: weight.regular,
-                      letterSpacing: 0,
-                    },
-            ]}
-          >
-            {prefixText ? (
-              <Text style={{ color: colors.textMuted, fontWeight: weight.regular, fontSize: ds(11), opacity: 0.78 }}>
-                {prefixText}
-              </Text>
-            ) : null}
-            {layout.leaf}
-          </Text>
-          <View style={rowStyles.groupRight}>
-            {unreadBadge ? (
-              <View
-                testID={`agent-group-unread-${section.title}`}
-                accessibilityLabel={unreadBadge.a11yLabel}
-                style={{ minWidth: 18, paddingHorizontal: 5, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center' }}
-              >
-                <Text selectable={false} style={{ color: colors.onAccent, fontSize: 11 }}>{unreadBadge.text}</Text>
-              </View>
-            ) : null}
-            <Text
-              selectable={false}
-              testID={`agent-group-count-${section.title}`}
-              style={[
-                rowStyles.groupCount,
-                rowStyles.groupCountTabular,
-                { color: colors.textMuted },
-                tone === 'offline' && deptTreeView && { opacity: 0.65 },
-              ]}
-            >
-              {countParts ? (
-                <>
-                  <Text style={tone === 'full' ? { color: colors.text, fontWeight: weight.medium } : { color: colors.textMuted }}>
-                    {countParts.online}
+              <View style={rowStyles.deptTitleInlineWrap}>
+                <Text
+                  selectable={false}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  testID={`agent-group-title-${section.title}`}
+                  style={[
+                    depth > 0 ? rowStyles.deptSubCardTitle : rowStyles.deptCardTitle,
+                    { color: colors.text, flexShrink: 1 },
+                  ]}
+                >
+                  {prefixText ? (
+                    <Text style={{ color: groupHeaderMetaColor, fontWeight: weight.regular, fontSize: 12 }}>
+                      {prefixText}
+                    </Text>
+                  ) : null}
+                  {layout.leaf}
+                </Text>
+                {headerMeta.unreadText ? (
+                  <Text
+                    selectable={false}
+                    numberOfLines={1}
+                    testID={`agent-group-unread-${section.title}`}
+                    style={[rowStyles.deptUnreadText, { color: groupHeaderMetaColor }]}
+                  >
+                    {headerMeta.unreadText}
                   </Text>
-                  <Text style={{ color: colors.textMuted, opacity: 0.8 }}>{countParts.slashTotal}</Text>
-                </>
-              ) : countText}
-            </Text>
-          </View>
+                ) : null}
+              </View>
+              <View style={rowStyles.groupRight}>
+                <Text
+                  selectable={false}
+                  numberOfLines={1}
+                  testID={`agent-group-count-${section.title}`}
+                  style={[
+                    rowStyles.deptCountText,
+                    rowStyles.groupCountTabular,
+                    { color: groupHeaderMetaColor },
+                  ]}
+                >
+                  {headerMeta.countText || countLabelInfo.text}
+                </Text>
+              </View>
+            </>
+          )}
         </Pressable>
         {/* 0.481:「未上报」组要说明为什么存在 —— 以前只写「未上报」,用户会以为数据丢了。 */}
         {(() => {
@@ -1790,12 +2041,12 @@ export default function AgentsScreen({
           if (!hint || section.collapsed) return null;
           return (
             <Text testID={`agent-group-hint-${section.title}`} selectable={false}
-              style={{ color: colors.textMuted, fontSize: 11, lineHeight: 16, paddingHorizontal: ds(AGENT_ROW_PAD_X), paddingBottom: 2 }}>
+              style={{ color: groupHeaderMetaColor, fontSize: 11, lineHeight: 16, paddingHorizontal: basePad, paddingBottom: spacing.xs }}>
               {hint}
             </Text>
           );
         })()}
-        </>
+        </View>
         );
       }}
       ItemSeparatorComponent={compact ? undefined : () => (
@@ -1878,11 +2129,12 @@ export default function AgentsScreen({
         // 管理员 2026-11-15「UI/UX 再变好一点」:子部门里的 agent 跟着部门标题缩进,左侧一条细线连到标题的竖线,
         // 一眼看出这些人属于上面那个子部门(以前和顶层 agent 左边对齐,看不出归属)。
         const depth = deptTreeView ? clampedDeptDepth(deptHeaderLayout(section.title, shownTitleSet).depth) : 0;
+        const sectionIdx = sectionIndexByTitle.get(section.title) ?? 0;
+        const caps = sectionCardCaps[sectionIdx];
+        const isFirst = section.data[0]?.alias === item.alias;
+        const isLastInSection = section.data[section.data.length - 1]?.alias === item.alias;
+        const isBottomCap = Boolean(caps?.lastRowRoundBottom && isLastInSection);
         if (phoneDeptCards) {
-          const isFirst = section.data[0]?.alias === item.alias;
-          const isLastInSection = section.data[section.data.length - 1]?.alias === item.alias;
-          const isLastSection = section === shownSections[shownSections.length - 1];
-          const isBottomCap = isLastSection && isLastInSection;
           const indent = deptCardIndent(depth);
           const padX = rowGeom().padX;
           return (
@@ -1890,12 +2142,10 @@ export default function AgentsScreen({
               testID={depth ? `agent-row-indent-${item.alias}` : `agent-dept-card-row-${item.alias}`}
               style={[
                 rowStyles.deptListShell,
+                isBottomCap && rowStyles.cardCapBottom,
                 {
+                  marginHorizontal: cardMarginH,
                   backgroundColor: colors.card,
-                  borderColor: colors.border,
-                },
-                isBottomCap && {
-                  borderBottomWidth: StyleSheet.hairlineWidth,
                 },
               ]}
             >
@@ -1904,7 +2154,7 @@ export default function AgentsScreen({
                   rowStyles.deptRowDivider,
                   {
                     marginLeft: isFirst
-                      ? padX + indent
+                      ? AGENT_LIST_SEAM_METRICS.groupHeaderPadX + indent
                       : padX + indent + rowGeom().avatar + rowGeom().gap,
                     backgroundColor: colors.border,
                   },
@@ -1916,9 +2166,48 @@ export default function AgentsScreen({
             </View>
           );
         }
+        if (!isNarrow) {
+          const basePad = AGENT_LIST_SEAM_METRICS.groupHeaderPadX;
+          const indentStep = DEPT_INDENT;
+          const indent = depth * indentStep;
+          const guides = depth ? deptGuideOffsets({ depth, basePad, indentStep, chevronHalf: 6 }) : [];
+          const guideColor = themeMode() === 'dark' ? 'rgba(255, 255, 255, 0.09)' : 'rgba(29, 32, 38, 0.09)';
+          const dividerLeft = isFirst
+            ? basePad + indent
+            : (compact ? spacing.md + indent + ds(34) + 10 : rowGeom().padX + indent + rowGeom().avatar + rowGeom().gap);
+          return (
+            <View
+              testID={depth ? `agent-row-indent-${item.alias}` : `agent-dept-card-row-${item.alias}`}
+              style={[
+                rowStyles.deptListShell,
+                isBottomCap && rowStyles.cardCapBottom,
+                {
+                  marginHorizontal: cardMarginH,
+                  backgroundColor: colors.card,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  rowStyles.deptRowDivider,
+                  {
+                    marginLeft: dividerLeft,
+                    backgroundColor: colors.border,
+                  },
+                ]}
+              />
+              <View style={indent ? { paddingLeft: indent } : undefined}>
+                {guides.map((gx, gi) => (
+                  <View key={gi} pointerEvents="none" style={{ position: 'absolute', left: gx, top: 0, bottom: 0, width: 1, backgroundColor: guideColor }} />
+                ))}
+                {row}
+              </View>
+            </View>
+          );
+        }
         if (!depth) return row;
-        const basePad = compact ? spacing.sm + 2 : isNarrow ? ds(10) : ds(AGENT_ROW_PAD_X);
-        const indentStep = isNarrow ? 8 : DEPT_INDENT;
+        const basePad = ds(10);
+        const indentStep = 8;
         const guides = deptGuideOffsets({ depth, basePad, indentStep, chevronHalf: 6 });
         const guideColor = themeMode() === 'dark' ? 'rgba(255, 255, 255, 0.09)' : 'rgba(29, 32, 38, 0.09)';
         return (
@@ -2157,36 +2446,65 @@ const makeRowStyles = () => ({
   searchBox: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: ds(6), minHeight: ds(36), borderRadius: radius.pill, paddingHorizontal: ds(12) },
   phoneAddBtn: { width: ds(34), height: ds(34), borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', padding: 0 },
   deptListShell: {
-    overflow: 'visible' as const,
+    overflow: 'hidden' as const,
+  },
+  cardCapTop: {
+    borderTopLeftRadius: radius.surface,
+    borderTopRightRadius: radius.surface,
+  },
+  cardCapBottom: {
+    borderBottomLeftRadius: radius.surface,
+    borderBottomRightRadius: radius.surface,
   },
   deptRowDivider: {
     height: StyleSheet.hairlineWidth,
   },
   deptListRow: {
-    minHeight: ds(48),
-    paddingRight: spacing.md + 2,
-    paddingVertical: 12,
+    minHeight: AGENT_LIST_SEAM_METRICS.groupHeaderMinHeight,
+    paddingHorizontal: AGENT_LIST_SEAM_METRICS.groupHeaderPadX,
+    paddingVertical: 10,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
+    borderWidth: 2,
   },
   deptSubListRow: {
-    minHeight: ds(44),
+    minHeight: AGENT_LIST_SEAM_METRICS.groupHeaderMinHeight,
     paddingVertical: 10,
   },
-  deptTitleWrap: { flex: 1, minWidth: 0 },
-  deptCardTitle: { fontSize: type.body, fontWeight: weight.medium },
-  deptSubCardTitle: { fontSize: type.small + 1, fontWeight: weight.regular },
-  deptUnreadPill: {
-    minWidth: 18,
-    height: 18,
-    paddingHorizontal: 6,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
+  groupHeaderWrapCol: {
+    flexDirection: 'column' as const,
+    alignItems: 'stretch' as const,
+    gap: 2,
   },
-  deptUnreadText: { fontSize: 11, fontWeight: weight.strong },
-  deptCountText: { fontSize: type.small, fontWeight: weight.regular, fontVariant: ['tabular-nums'] as Array<'tabular-nums'> },
+  groupHeaderPrimaryLine: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: spacing.sm,
+    minWidth: 0,
+  },
+  groupHeaderMetaWrapLine: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
+    gap: spacing.sm,
+    minWidth: 0,
+  },
+  groupHeaderMetaWrapIndent: {
+    paddingLeft: 21,
+  },
+  deptTitleWrap: { flex: 1, minWidth: 0 },
+  deptTitleInlineWrap: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row' as const,
+    alignItems: 'baseline' as const,
+    gap: spacing.sm,
+  },
+  deptCardTitle: { fontSize: 14, lineHeight: 20, fontWeight: weight.strong },
+  deptSubCardTitle: { fontSize: 13, lineHeight: 19, fontWeight: weight.medium },
+  deptUnreadText: { fontSize: 12, lineHeight: 18, fontWeight: weight.medium, fontVariant: ['tabular-nums'] as Array<'tabular-nums'>, flexShrink: 0 },
+  deptCountText: { fontSize: 12, lineHeight: 18, fontWeight: weight.regular, fontVariant: ['tabular-nums'] as Array<'tabular-nums'>, flexShrink: 0, marginLeft: 'auto' as const },
   searchInput: { flex: 1, minWidth: 0, fontSize: type.body, paddingVertical: 0, height: Math.max(ds(36), fs(type.body) + 14) },
   searchCount: { marginTop: spacing.xs },
   // 服务器页带来的筛选:一行小胶囊,只在有筛选时出现(平时列表不变)。
@@ -2194,15 +2512,17 @@ const makeRowStyles = () => ({
   filterChip: { minHeight: ds(26), borderRadius: radius.pill, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center' },
   filterChipText: { fontSize: type.small, fontWeight: weight.medium },
   filterClear: { flexDirection: 'row', alignItems: 'center', gap: 4, marginLeft: 'auto' },
-  // 「全部 / 未读 N」:左缘 = 行头像的左缘(手机 padX;桌面侧栏 = 列表 sm + 行 md)。飞书同款胶囊轨道 + 选中段浮起。
-  tabsBar: { flexDirection: 'row', paddingHorizontal: rowGeom().padX, paddingTop: spacing.xs, paddingBottom: spacing.xs },
-  tabsBarCompact: { paddingHorizontal: spacing.sm + spacing.md },
-  tabsTrack: { flexDirection: 'row', alignItems: 'center', borderRadius: radius.pill, padding: 3, gap: 2 },
-  tabSeg: { minHeight: ds(28), minWidth: ds(56), paddingHorizontal: ds(14), borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
-  tabSegFour: { minWidth: ds(44), paddingHorizontal: ds(9) },
-  tabSegOn: themeMode() === 'dark' ? {} : { ...shadowOnly('raised') },
-  tabLabel: { flexDirection: 'row', alignItems: 'center', gap: ds(4) },
-  tabText: { fontSize: type.small, fontWeight: weight.medium },
+  // #6179：搜索框下 8px，等宽 3 段分段器；视觉轨道 36px，整行触控热区 44px。
+  tabsBar: { flexDirection: 'row', alignItems: 'center', marginTop: spacing.sm, minHeight: AGENT_LIST_SEAM_METRICS.tabsTouchHeight, paddingHorizontal: spacing.lg, paddingTop: 0, paddingBottom: 0 },
+  tabsBarCompact: { paddingHorizontal: spacing.md },
+  tabsTrack: { flex: 1, flexDirection: 'row', alignItems: 'center', height: AGENT_LIST_SEAM_METRICS.tabsTrackHeight, borderRadius: radius.pill, padding: 3, gap: 2, overflow: 'visible' as const },
+  tabSegTouch: { flex: 1, minHeight: AGENT_LIST_SEAM_METRICS.tabsTouchHeight, marginVertical: -7, alignItems: 'center' as const, justifyContent: 'center' as const },
+  tabSeg: { width: '100%' as const, height: 30, paddingHorizontal: 8, borderRadius: radius.pill, borderWidth: 2, borderColor: 'transparent', alignItems: 'center' as const, justifyContent: 'center' as const },
+  tabSegFour: { paddingHorizontal: 4 },
+  tabSegOn: {},
+  tabLabel: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
+  tabText: { fontSize: 13, lineHeight: 18, fontWeight: weight.medium },
+  tabCountText: { fontVariant: ['tabular-nums'] as Array<'tabular-nums'> },
   tabTextOn: { fontWeight: weight.strong },
   group: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: rowGeom().padX, paddingTop: rowGeom().groupPadTop, paddingBottom: rowGeom().groupPadBottom },
   groupCompact: { paddingHorizontal: spacing.md, paddingTop: spacing.sm },

@@ -26,6 +26,7 @@ import {
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import { colors, onThemeChange, radius, spacing, weight } from './theme';
+import { AGENT_LIST_SEAM_METRICS, pickAccessibleOnSurfaces } from './agent-list-seam';
 import { useTranslation } from './i18n-react';
 import './i18n-needs-you';
 import type { HubConfig } from './api';
@@ -53,8 +54,10 @@ export interface NeedsYouBarProps {
   compact?: boolean;
   /** 左右外边距，与上方分段条精准对齐（默认手机 16px，桌面侧栏 20px）。 */
   horizontalInset?: number;
-  /** 上方是否有分段条：有则距分段条 8px（含分段条底部 4px + 本组件顶部 4px），无则 8px。 */
+  /** 上方是否有分段条：有则距分段条热区底部 4px（+44px 折叠高 +8px 下距 = 56px），无则 8px。 */
   belowTabs?: boolean;
+  /** 可见性变化通知（0 条或不支持时返回 false，供列表决定首组顶距为 8px 还是由本条承接 56px）。 */
+  onVisibilityChange?: (visible: boolean) => void;
   onOpenChat: (alias: string, networkId?: string) => void;
   onOpenNodeDetail: (alias: string) => void;
   onOpenCodexLoginNode?: (alias: string) => void;
@@ -114,6 +117,7 @@ export default function NeedsYouBar({
   compact = false,
   horizontalInset,
   belowTabs = true,
+  onVisibilityChange,
   onOpenChat,
   onOpenNodeDetail,
   onOpenCodexLoginNode,
@@ -464,6 +468,13 @@ export default function NeedsYouBar({
     });
   };
 
+  // 通知父列表本入口当前是否占位（0 条或不支持时释放为 false，让分段条到首组直接收敛为 8px）
+  const hasVisibleBar = Boolean(snapshot && snapshot.total > 0);
+  useEffect(() => {
+    onVisibilityChange?.(hasVisibleBar);
+  }, [hasVisibleBar, onVisibilityChange]);
+  useEffect(() => () => { onVisibilityChange?.(false); }, [onVisibilityChange]);
+
   // 零噪音：0 条或老 Hub 不支持时完全不渲染、不占位
   if (!snapshot || snapshot.total <= 0) return null;
 
@@ -479,8 +490,26 @@ export default function NeedsYouBar({
   });
 
   const isWideFilterText = compact && filterBarWidth >= 420;
-  const sidePad = horizontalInset ?? (compact ? spacing.sm + spacing.md : spacing.lg);
-  const innerPadX = compact ? 16 : 12;
+  const sidePad = horizontalInset ?? (compact ? spacing.md : spacing.lg);
+  const innerPadX = AGENT_LIST_SEAM_METRICS.needsYouHeaderPadX;
+  const secondaryTextColor = pickAccessibleOnSurfaces(
+    colors.textSecondary,
+    [colors.card, colors.rowHover, colors.groupedRowPressed],
+    4.5,
+    colors.text,
+  );
+  const chevronColor = pickAccessibleOnSurfaces(
+    colors.textSecondary,
+    [colors.card, colors.rowHover, colors.groupedRowPressed],
+    3.0,
+    colors.text,
+  );
+  const focusRingColor = pickAccessibleOnSurfaces(
+    colors.accent,
+    [colors.card, colors.rowHover],
+    3.0,
+    colors.text,
+  );
 
   const handleOpenItem = (item: NeedsYouItem) => {
     const route = resolveNeedsYouRoute(item, cfg.networkId);
@@ -530,8 +559,8 @@ export default function NeedsYouBar({
         style={({ pressed, hovered, focused }: any) => [
           styles.filterTab,
           hovered && { backgroundColor: colors.rowHover },
-          focused && styles.focusRing,
-          pressed && { opacity: 0.72 },
+          focused && [styles.focusRing, { borderColor: focusRingColor }],
+          pressed && { backgroundColor: colors.groupedRowPressed },
         ]}
       >
         <View style={styles.filterTabInner}>
@@ -543,7 +572,7 @@ export default function NeedsYouBar({
               styles.filterText,
               isWideFilterText && styles.filterTextWide,
               webNoWrap,
-              { color: selected ? colors.text : colors.textSecondary },
+              { color: selected ? colors.text : secondaryTextColor },
               selected && styles.filterTextSelected,
             ]}
           >
@@ -557,7 +586,7 @@ export default function NeedsYouBar({
               styles.filterCount,
               isWideFilterText && styles.filterTextWide,
               webNoWrap,
-              { color: colors.textSecondary },
+              { color: secondaryTextColor },
               selected && styles.filterTextSelected,
             ]}
           >
@@ -585,8 +614,8 @@ export default function NeedsYouBar({
         styles.wrap,
         {
           paddingHorizontal: sidePad,
-          marginTop: belowTabs ? spacing.xs : spacing.sm,
-          marginBottom: spacing.md,
+          marginTop: belowTabs ? AGENT_LIST_SEAM_METRICS.needsYouTopGapBelowTabs : spacing.sm,
+          marginBottom: AGENT_LIST_SEAM_METRICS.needsYouBottomGap,
         },
       ]}
     >
@@ -600,44 +629,46 @@ export default function NeedsYouBar({
         <Text>{announcement}</Text>
       </View>
 
-      {/* 折叠/展开单行极简头：页面底、无外框、无阴影、无彩色胶囊；展开时隐藏总数避免重复 */}
-      <Pressable
-        ref={toggleRef}
-        testID="needs-you-toggle"
-        accessibilityRole="button"
-        accessibilityLabel={t(expanded ? 'needsYou.collapse' : 'needsYou.expand', { count: snapshot.total })}
-        accessibilityState={{ expanded }}
-        {...({ 'aria-expanded': expanded } as any)}
-        onPress={handleToggleExpand}
-        style={({ pressed, hovered, focused }: any) => [
-          styles.header,
-          compact ? styles.headerDesktop : styles.headerPhone,
-          { paddingHorizontal: innerPadX },
-          hovered && { backgroundColor: colors.rowHover },
-          focused && styles.focusRing,
-          pressed && { opacity: 0.78 },
-        ]}
-      >
-        <View style={styles.headerLeft}>
-          <Text dense numberOfLines={1} style={[styles.title, { color: colors.text }]}>
-            {t('needsYou.title')}
-          </Text>
-          {!expanded ? (
-            <Text dense numberOfLines={1} testID="needs-you-total" style={[styles.totalCount, { color: colors.textSecondary }]}>
-              {t('needsYou.totalCount', { count: snapshot.total })}
+      {/* #6179 单层内嵌卡片（colors.card、圆角 12 radius.control、无阴影、无外描边）：折叠为 44px 单行，展开在同一张卡内延伸，零水平位移 */}
+      <View testID="needs-you-card" style={[styles.card, { backgroundColor: colors.card }]}>
+        <Pressable
+          ref={toggleRef}
+          testID="needs-you-toggle"
+          accessibilityRole="button"
+          accessibilityLabel={t(expanded ? 'needsYou.collapse' : 'needsYou.expand', { count: snapshot.total })}
+          accessibilityState={{ expanded }}
+          {...({ 'aria-expanded': expanded } as any)}
+          onPress={handleToggleExpand}
+          style={({ pressed, hovered, focused }: any) => [
+            styles.header,
+            { paddingHorizontal: innerPadX },
+            hovered && { backgroundColor: colors.rowHover },
+            pressed && { backgroundColor: colors.groupedRowPressed },
+            focused && [styles.focusRing, { borderColor: focusRingColor }],
+          ]}
+        >
+          <View style={styles.headerLeft}>
+            <Text dense numberOfLines={1} style={[styles.title, { color: colors.text }]}>
+              {t('needsYou.title')}
             </Text>
-          ) : null}
-        </View>
-        <Ionicons
-          name={expanded ? 'chevron-up' : 'chevron-down'}
-          size={16}
-          color={colors.textSecondary}
-        />
-      </Pressable>
+            {!expanded ? (
+              <Text dense numberOfLines={1} testID="needs-you-total" style={[styles.totalCount, { color: secondaryTextColor }]}>
+                {t('needsYou.totalCount', { count: snapshot.total })}
+              </Text>
+            ) : null}
+          </View>
+          <Ionicons
+            name={expanded ? 'chevron-up' : 'chevron-down'}
+            size={16}
+            color={chevronColor}
+          />
+        </Pressable>
 
-      {/* 展开内容区：colors.card 实底、圆角 12（radius.control）、无描边 */}
-      {expanded ? (
-        <View testID="needs-you-panel" style={[styles.panel, { backgroundColor: colors.card }]}>
+        {/* 展开态仅在同卡内加入一条内缩细分割线（折叠态零残留线），接着复用 #6158 单行筛选条与条目 */}
+        {expanded ? (
+          <>
+            <View testID="needs-you-sep" style={[styles.cardSep, { backgroundColor: colors.border }]} />
+            <View testID="needs-you-panel" style={[styles.panel, { backgroundColor: colors.card }]}>
           {filterTabs.length > 1 ? (
             <View
               testID="needs-you-filter-bar"
@@ -870,7 +901,7 @@ export default function NeedsYouBar({
                             </Text>
                           ) : null}
                         </View>
-                        <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
+                        <Ionicons name="chevron-forward" size={16} color={chevronColor} />
                       </Pressable>
                     </View>
                   );
@@ -887,8 +918,8 @@ export default function NeedsYouBar({
                     style={({ pressed, hovered, focused }: any) => [
                       styles.moreBtn,
                       hovered && { backgroundColor: colors.rowHover },
-                      focused && styles.focusRing,
-                      pressed && { opacity: 0.7 },
+                      pressed && { backgroundColor: colors.groupedRowPressed },
+                      focused && [styles.focusRing, { borderColor: focusRingColor }],
                     ]}
                   >
                     <Text dense style={[styles.moreText, { color: colors.accent }]}>
@@ -902,7 +933,9 @@ export default function NeedsYouBar({
             </>
           ) : null}
         </View>
+        </>
       ) : null}
+      </View>
     </View>
   );
 }
@@ -919,21 +952,23 @@ const makeStyles = () => StyleSheet.create({
     opacity: 0,
     pointerEvents: 'none',
   },
+  card: {
+    borderRadius: radius.control,
+    overflow: 'hidden',
+  },
+  cardSep: {
+    height: StyleSheet.hairlineWidth,
+    marginHorizontal: AGENT_LIST_SEAM_METRICS.needsYouHeaderPadX,
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    minHeight: 44,
+    paddingVertical: 0,
     borderRadius: radius.control,
     borderWidth: 2,
     borderColor: 'transparent',
-  },
-  headerPhone: {
-    minHeight: 48,
-    paddingVertical: 10,
-  },
-  headerDesktop: {
-    minHeight: 44,
-    paddingVertical: 8,
   },
   headerLeft: {
     flexDirection: 'row',
@@ -957,11 +992,10 @@ const makeStyles = () => StyleSheet.create({
   },
   focusRing: {
     borderWidth: 2,
-    borderColor: colors.accent,
+    borderColor: pickAccessibleOnSurfaces(colors.accent, [colors.card, colors.rowHover], 3.0, colors.text),
   },
   panel: {
-    marginTop: 4,
-    borderRadius: radius.control,
+    marginTop: 0,
     overflow: 'hidden',
   },
   filterBarWrap: {
