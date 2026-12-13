@@ -101,6 +101,10 @@ import CodexLoginCard, { CodexLoginModal } from './CodexLoginCard';
 import { extractCodexLoginProjection } from './codex-login-api';
 import CodexQuotaCard, { CodexQuotaSummaryPill } from './CodexQuotaCard';
 import { extractCodexQuota } from './codex-quota-model';
+import GrokLoginCard, { GrokLoginModal } from './GrokLoginCard';
+import { extractGrokLoginProjection } from './grok-login-api';
+import GrokQuotaCard, { GrokQuotaSummaryPill } from './GrokQuotaCard';
+import { extractGrokQuota } from './grok-quota-model';
 import NodeWorktreeCard, { DeleteNodeWorktreeCheckbox } from './NodeWorktreeCard';
 import { describeGitWorktreeError, extractWorktreeMetadata } from './git-worktree';
 import TokenUsageCard, { TokenUsageBadge } from './TokenUsageCard';
@@ -362,6 +366,8 @@ export default function NodeDetailScreen({
   useEffect(() => { setAgyLoginOpen(false); }, [alias]);
   const [codexLoginOpen, setCodexLoginOpen] = useState(false);
   useEffect(() => { setCodexLoginOpen(false); }, [alias]);
+  const [grokLoginOpen, setGrokLoginOpen] = useState(false);
+  useEffect(() => { setGrokLoginOpen(false); }, [alias]);
   const [deptNote, setDeptNote] = useState<string | null>(null);
   const [nodeListState, setNodeListState] = useState<'loading' | 'loaded' | 'failed'>(() => (initialSeed.node ? 'loaded' : 'loading'));
   const [pendingAction, setPendingAction] = useState<NodeLifecycleAction | null>(null);
@@ -859,6 +865,10 @@ export default function NodeDetailScreen({
   // #6173 —— 与 canAgyRelogin 对齐：从「聊天信息 → 节点配置」进入的 nodeInfo（readOnly=true）
   // 同样允许触发 Codex 设备码登录，实际权限边界由 Hub 接口校验。
   const canCodexLogin = codexProjection.isCodex && codexProjection.capable && !!effectiveNodeId;
+  const grokProjection = extractGrokLoginProjection(node, s);
+  const grokQuota = extractGrokQuota(node, s);
+  // #6175 —— 与 Codex/AGY 对齐：nodeInfo（readOnly=true）同样呈现 GrokLoginCard 且允许触发设备码登录，绝不误加 !readOnly 隐藏。
+  const canGrokLogin = grokProjection.isGrok && grokProjection.capable && !!effectiveNodeId;
   const nodeTokenUsage = resolveSessionTokenUsage(
     { node_id: node?.node_id ?? s.node_id, alias: s.alias, network_id: s.network_id },
     tokenUsageIndex,
@@ -867,6 +877,7 @@ export default function NodeDetailScreen({
   const nodeOpencodeUsage = extractOpencodeUsage(node) ?? extractOpencodeUsage(s);
   const hasHeaderQuotaPill = formatAgyQuotaHeaderSummary(agyQuota) !== null
     || codexQuota !== null
+    || grokQuota !== null
     || formatTokenUsageBadge(nodeTokenUsage, { compact: false, agyQuota }) !== null;
 
   // 头部卡片:头像 + 名字 + 在线状态 + 运行时/模型/版本/主机小标签。常驻,切分区不动。
@@ -1027,6 +1038,8 @@ export default function NodeDetailScreen({
             <AgyQuotaSummaryPill quota={agyQuota} testID="node-header-agy-quota" />
             {/* #5937 —— Codex 订阅节点顶部胶囊露出 5h/周剩余摘要（与 AGY 互斥，无数据静默不占位）。 */}
             <CodexQuotaSummaryPill quota={codexQuota} agyQuota={agyQuota} onRefreshQuota={() => { void load(); }} testID="node-header-codex-quota" />
+            {/* #6174 —— Grok 诚实额度顶部胶囊（与 AGY / Codex 按 provider 互斥，无数据静默不占位）。 */}
+            <GrokQuotaSummaryPill quota={grokQuota} agyQuota={agyQuota} codexQuota={codexQuota} onRefreshQuota={() => { void load(); }} testID="node-header-grok-quota" />
             {/* #6045 —— 非 agy 节点（如 OpenCode V2）顶部胶囊露出 Token 用量，无数据时静默不占位。 */}
             <TokenUsageBadge usage={nodeTokenUsage} agyQuota={agyQuota} compact={compact} size="sm" testID="node-header-token-usage" />
           </View>
@@ -1102,6 +1115,8 @@ export default function NodeDetailScreen({
         <AgyQuotaCard quota={agyQuota} testID="node-overview-agy-quota" onRelogin={canAgyRelogin ? () => setAgyLoginOpen(true) : undefined} />
         {/* #5937 —— Codex 5h/周额度苹果极简卡片（同 AGY 槽位、位于 Token 用量上方，无数据静默不占位）。 */}
         <CodexQuotaCard quota={codexQuota} agyQuota={agyQuota} variant="card" onRefreshQuota={() => { void load(); }} testID="node-overview-codex-quota" />
+        {/* #6174 —— Grok 诚实额度卡片（同槽位于 Token 用量上方，无数据静默不占位）。 */}
+        <GrokQuotaCard quota={grokQuota} agyQuota={agyQuota} codexQuota={codexQuota} variant="card" onRefreshQuota={() => { void load(); }} testID="node-overview-grok-quota" />
         {/* #6138 —— Codex 脱敏账号与一键 Device Code 登录卡（非 Codex 或老节点无数据时静默不占位）。 */}
         <CodexLoginCard
           projection={codexProjection}
@@ -1109,6 +1124,13 @@ export default function NodeDetailScreen({
           onOpenLogin={canCodexLogin ? () => setCodexLoginOpen(true) : undefined}
           highlighted={highlightCodexLogin}
           testID="node-overview-codex-login"
+        />
+        {/* #6175 —— Grok 脱敏账号与一键 Device Code 登录卡（含 readOnly nodeInfo 视图，非 Grok 或无投影时静默不占位）。 */}
+        <GrokLoginCard
+          projection={grokProjection}
+          canTriggerLogin={canGrokLogin}
+          onOpenLogin={canGrokLogin ? () => setGrokLoginOpen(true) : undefined}
+          testID="node-overview-grok-login"
         />
         {/* #6141 —— Git Worktree 只读元数据标识（无 worktree 元数据时完全不占位）。 */}
         <NodeWorktreeCard metadata={worktreeMeta} testID="node-overview-worktree" />
@@ -1622,6 +1644,19 @@ export default function NodeDetailScreen({
           loginState={codexProjection.state}
           open={codexLoginOpen}
           onClose={() => setCodexLoginOpen(false)}
+          onDone={() => { void load(); }}
+        />
+      ) : null}
+      {canGrokLogin && effectiveNodeId ? (
+        <GrokLoginModal
+          cfg={effectiveCfg}
+          nodeId={effectiveNodeId}
+          alias={s.alias}
+          loginState={grokProjection.state}
+          account={grokProjection.account}
+          desktop={desktop}
+          open={grokLoginOpen}
+          onClose={() => setGrokLoginOpen(false)}
           onDone={() => { void load(); }}
         />
       ) : null}

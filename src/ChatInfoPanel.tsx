@@ -31,6 +31,7 @@ import {
 } from './chat-info-model';
 import AgyQuotaCard from './AgyQuotaCard';
 import CodexQuotaCard from './CodexQuotaCard';
+import GrokQuotaCard from './GrokQuotaCard';
 import TokenUsageCard from './TokenUsageCard';
 import NodeSessionControl from './NodeSessionControl';
 import { ContextRingSvg } from './TokenUsageCharts';
@@ -38,6 +39,7 @@ import { resolveContextReadingStatus } from './token-usage-viz-model';
 import type { SessionControlTarget } from './node-session-control';
 import type { AgyQuotaSnapshot, HubConfig } from './api';
 import type { ParsedCodexQuota } from './codex-quota-model';
+import type { ParsedGrokQuota } from './grok-quota-model';
 import type { NodeTokenUsageSummary, OpencodeUsageSnapshot } from './token-usage-model';
 import { elevated, shadowOnly } from './elevation';
 
@@ -100,6 +102,10 @@ export default function ChatInfoPanel({
   autoExpandCodexQuota,
   onCodexQuotaAutoExpanded,
   onRefreshCodexQuota,
+  grokQuota,
+  autoExpandGrokQuota,
+  onGrokQuotaAutoExpanded,
+  onRefreshGrokQuota,
   tokenUsage,
   opencodeUsage,
   runtime,
@@ -134,6 +140,11 @@ export default function ChatInfoPanel({
   onCodexQuotaAutoExpanded?: () => void;
   /** #5937 — read-only refresh trigger when a Codex quota window reaches resets_at. */
   onRefreshCodexQuota?: () => void;
+  /** #6174 — optional Grok honest quota snapshot (mutually exclusive with AGY/Codex by provider). */
+  grokQuota?: ParsedGrokQuota | null;
+  autoExpandGrokQuota?: boolean;
+  onGrokQuotaAutoExpanded?: () => void;
+  onRefreshGrokQuota?: () => void;
   /** #6045 — optional Hub token usage & OpenCode V2 context snapshot (hidden when agyQuota is active). */
   tokenUsage?: NodeTokenUsageSummary | null;
   opencodeUsage?: OpencodeUsageSnapshot | null;
@@ -203,6 +214,18 @@ export default function ChatInfoPanel({
         onAutoExpanded={onCodexQuotaAutoExpanded}
         onRefreshQuota={onRefreshCodexQuota}
         testID="chat-info-codex-quota"
+      />
+      <GrokQuotaCard
+        quota={grokQuota}
+        agyQuota={agyQuota}
+        codexQuota={codexQuota}
+        variant="panel"
+        compactSummary={compactPanelSummary}
+        panelWidth={effectivePanelWidth}
+        autoExpand={autoExpandGrokQuota}
+        onAutoExpanded={onGrokQuotaAutoExpanded}
+        onRefreshQuota={onRefreshGrokQuota}
+        testID="chat-info-grok-quota"
       />
       <TokenUsageCard
         usage={tokenUsage}
@@ -572,11 +595,11 @@ function Row({
       </View>
       <Text style={styles.label} numberOfLines={1} testID={`${testID}-label`}>{label}</Text>
       {row.detail ? (
-        // #4863 / #5993 / #6173 —— 右侧附注：「所属部门」路径、「模型与运行时」当前模型、「Codex 账号」脱敏账号与状态等。
+        // #4863 / #5993 / #6173 / #6175 —— 右侧附注：「所属部门」路径、「模型与运行时」当前模型、「Codex / Grok 账号」脱敏账号与状态等。
         <Text
           style={styles.detail}
           numberOfLines={1}
-          ellipsizeMode={row.key === 'codexLogin' ? 'middle' : 'tail'}
+          ellipsizeMode={row.key === 'grokLogin' ? 'middle' : row.key === 'codexLogin' ? 'middle' : 'tail'}
           testID={`${testID}-detail`}
         >
           {row.detail}

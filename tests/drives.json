@@ -704,6 +704,10 @@
     "upgrade-prompt-6180/drive.mjs": {
       "kind": "stub",
       "secs": 50
+    },
+    "grok-ui/drive.mjs": {
+      "kind": "stub",
+      "secs": 50
     }
   }
 }

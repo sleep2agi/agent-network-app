@@ -15,6 +15,18 @@ import { clockOffsetFrom, dreqCreatedAt, recordSendTiming, type SendTiming } fro
 import { classifyRulesLongPollResponse, pollUntilTerminal, RULES_LONG_POLL_WAIT_MS, waitRulesFileWithLongPoll, type LongPollFetchResult } from './node-rules';
 import { interpretCloneReply, isCloneToolMissing, type CloneNodeArgs } from './node-clone';
 import { registerClearMemoryCacheHook, stopScopeWork } from './swr-cache';
+import {
+  sanitizeGrokAccount,
+  sanitizeGrokLoginState,
+  type GrokLoginState,
+} from './grok-login-api';
+import {
+  parseGrokQuotaSnapshot,
+  sanitizeGrokModelContexts,
+  sanitizeGrokModelEfforts,
+  sanitizeGrokModelsList,
+  type GrokQuotaSnapshot,
+} from './grok-quota-model';
 
 // Thin CommHub API client. The app talks to the same hub the dashboard
 // proxies (status / tasks / messages); auth is the network token sent
@@ -58,6 +70,16 @@ export interface Session extends TurnCapabilityReport {
   codex_login_capable?: boolean | null;
   codex_login_state?: 'logged_in' | 'expired' | 'needs_login' | null;
   codex_account?: string | null;
+  /** #6174 / #6175 (Hub #4227) — Grok 单节点 Device Code 登录、动态目录/档位、热切与诚实额度投影。 */
+  grok_login_capable?: boolean | null;
+  grok_login_state?: GrokLoginState | null;
+  grok_account?: string | null;
+  grok_hot_config_capable?: boolean | null;
+  grok_hot_model_capable?: boolean | null;
+  grok_models?: string[] | null;
+  grok_model_efforts?: string[] | null;
+  grok_model_contexts?: Record<string, number> | null;
+  grok_quota?: GrokQuotaSnapshot | null;
   /** #6136 / #6139 — 可选 Git Worktree 只读元数据投影（非 worktree 或老 Hub 省略）。 */
   worktree_branch?: string | null;
   worktree_base_branch?: string | null;
@@ -431,6 +453,9 @@ function mergeLightHubNode(prev: HubNode | undefined, incoming: HubNode, light: 
     opencode_catalog_variants: incoming.opencode_catalog_variants ?? prev.opencode_catalog_variants,
     codex_models: incoming.codex_models ?? prev.codex_models,
     codex_model_efforts: incoming.codex_model_efforts ?? prev.codex_model_efforts,
+    grok_models: incoming.grok_models ?? prev.grok_models,
+    grok_model_efforts: incoming.grok_model_efforts ?? prev.grok_model_efforts,
+    grok_model_contexts: incoming.grok_model_contexts ?? prev.grok_model_contexts,
     agy_models: incoming.agy_models ?? prev.agy_models,
   };
 }
@@ -498,6 +523,7 @@ function rememberSessions(cfg: HubConfig, sessions: Session[] | undefined, now =
           version: s.version ?? prev.version,
           agy_quota: s.agy_quota !== undefined ? s.agy_quota : prev.agy_quota,
           codex_quota: s.codex_quota !== undefined ? s.codex_quota : prev.codex_quota,
+          grok_quota: s.grok_quota !== undefined ? s.grok_quota : prev.grok_quota,
           opencode_usage: s.opencode_usage !== undefined ? s.opencode_usage : prev.opencode_usage,
         }
       : s;
@@ -696,6 +722,15 @@ export interface HubNode extends TurnCapabilityReport {
     codex_login_capable?: boolean | null;
     codex_login_state?: 'logged_in' | 'expired' | 'needs_login' | null;
     codex_account?: string | null;
+    grok_login_capable?: boolean | null;
+    grok_login_state?: GrokLoginState | null;
+    grok_account?: string | null;
+    grok_hot_config_capable?: boolean | null;
+    grok_hot_model_capable?: boolean | null;
+    grok_models?: string[] | null;
+    grok_model_efforts?: string[] | null;
+    grok_model_contexts?: Record<string, number> | null;
+    grok_quota?: GrokQuotaSnapshot | null;
     worktree_branch?: string | null;
     worktree_base_branch?: string | null;
     worktree_source_repo?: string | null;
@@ -746,6 +781,16 @@ export interface HubNode extends TurnCapabilityReport {
   codex_models?: string[] | null;
   codex_model_efforts?: string[] | null;
   codex_hot_config_capable?: boolean | null;
+  /** #6174 / #6175 (Hub #4227) — Grok 单节点 Device Code 登录、动态目录/思考档位、热切能力与诚实额度投影。 */
+  grok_login_capable?: boolean | null;
+  grok_login_state?: GrokLoginState | null;
+  grok_account?: string | null;
+  grok_hot_config_capable?: boolean | null;
+  grok_hot_model_capable?: boolean | null;
+  grok_models?: string[] | null;
+  grok_model_efforts?: string[] | null;
+  grok_model_contexts?: Record<string, number> | null;
+  grok_quota?: GrokQuotaSnapshot | null;
   /** #6136 / #6139 — 可选 Git Worktree 只读元数据投影（source_repo 沿用 workdir 权限门）。 */
   worktree_branch?: string | null;
   worktree_base_branch?: string | null;
@@ -2467,6 +2512,16 @@ export interface NodeConfigRead {
   codex_models?: string[] | null;
   codex_model_efforts?: string[] | null;
   codex_hot_config_capable?: boolean;
+  /** #6174 / #6175 (Hub #4227) — Grok 登录态、诚实额度、动态模型目录/思考档位与热切能力位。 */
+  grok_login_capable?: boolean;
+  grok_login_state?: GrokLoginState | null;
+  grok_account?: string | null;
+  grok_hot_config_capable?: boolean;
+  grok_hot_model_capable?: boolean;
+  grok_models?: string[] | null;
+  grok_model_efforts?: string[] | null;
+  grok_model_contexts?: Record<string, number> | null;
+  grok_quota?: GrokQuotaSnapshot | null;
   /** #6136 / #6139 — 可选 Git Worktree 只读元数据投影。 */
   worktree_branch?: string | null;
   worktree_base_branch?: string | null;
@@ -2520,6 +2575,40 @@ export const fetchNodeConfig = async (cfg: HubConfig, nodeId: string): Promise<N
     codex_model_efforts: Array.isArray((d as any).codex_model_efforts)
       ? (d as any).codex_model_efforts.filter((m: unknown): m is string => typeof m === 'string')
       : undefined,
+    grok_login_capable: (d as any).grok_login_capable === true,
+    grok_login_state: sanitizeGrokLoginState((d as any).grok_login_state),
+    grok_account: sanitizeGrokAccount((d as any).grok_account),
+    grok_hot_config_capable: (d as any).grok_hot_config_capable === true,
+    grok_hot_model_capable: (d as any).grok_hot_model_capable === true,
+    grok_models: (() => {
+      const parsed = sanitizeGrokModelsList((d as any).grok_models);
+      return parsed.length > 0 ? parsed : undefined;
+    })(),
+    grok_model_efforts: (() => {
+      const parsed = sanitizeGrokModelEfforts((d as any).grok_model_efforts);
+      return parsed.efforts.length > 0 ? parsed.efforts : undefined;
+    })(),
+    grok_model_contexts: (() => {
+      const parsed = sanitizeGrokModelContexts((d as any).grok_model_contexts);
+      return Object.keys(parsed).length > 0 ? parsed : undefined;
+    })(),
+    grok_quota: (() => {
+      const parsed = parseGrokQuotaSnapshot((d as any).grok_quota);
+      return parsed
+        ? {
+            status: parsed.status,
+            observed_at: parsed.observed_at,
+            source: parsed.source,
+            balance_exhausted: parsed.balance_exhausted,
+            remaining_pct: parsed.remaining_pct,
+            used_pct: parsed.used_pct,
+            resets_at: parsed.resets_at,
+            remaining_usd: parsed.remaining_usd,
+            limit_usd: parsed.limit_usd,
+            detail_code: parsed.detail_code,
+          }
+        : ((d as any).grok_quota === null ? null : undefined);
+    })(),
     // 真实形状见 server/src/node-config-last-update.ts（update_id / status / terminal / requested_model / error）
     last_update: (d as any).last_update && typeof (d as any).last_update === 'object'
       ? {
