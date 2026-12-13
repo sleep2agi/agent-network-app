@@ -28,7 +28,7 @@ export function hasAgyLoginCapability(
     || session?.config_snapshot?.agy_login_capable === true;
 }
 
-/** #6173 —— 聊天信息「Codex 账号」右侧附注：强制经第三层账号脱敏防线，拼装脱敏账号与登录态。 */
+/** #6173 —— 聊天信息「Codex 账号」右侧附注：强制经第三层账号脱敏防线，状态前置确保窄屏/抽屉不截断状态词。 */
 export function formatCodexChatInfoDetail(
   projection: Pick<CodexLoginProjection, 'state' | 'account'>,
   labels: { loggedIn: string; expired: string; needsLogin: string; unknown: string },
@@ -41,7 +41,7 @@ export function formatCodexChatInfoDetail(
       : projection.state === 'needs_login'
         ? labels.needsLogin
         : labels.unknown;
-  return safeAccount ? `${safeAccount} · ${stateLabel}` : stateLabel;
+  return safeAccount ? `${stateLabel} · ${safeAccount}` : stateLabel;
 }
 
 /** #6173 —— 仅 Codex 节点具备远程登录能力且处于 expired / needs_login 时在聊天页展示克制提示条；老节点/非 Codex/已登录一律静默隐藏。 */

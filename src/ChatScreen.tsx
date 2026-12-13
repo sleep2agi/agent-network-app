@@ -3926,6 +3926,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // 全量行:能力位很少变,不跟 30s 轮询(全量投影比 light 大一个量级)。失败就保留上一次 / 退回 light。
   // 换了聊天对象先清掉,别让上一个 agent 的能力位挂在这一个的聊天信息里。
   useEffect(() => { setFullCaps(null); setControlState(null); }, [cfg, alias]);
+  // #6173: 切换会话时清掉 Codex 登录弹窗与上一个节点的账号投影，避免跨节点串显。
+  useEffect(() => {
+    setCodexLoginOpen(false);
+    setCodexNodeInfo({ alias: '', node: null });
+  }, [cfg, alias]);
   // #4591 真机回访：停止的「未确认」提示是**这个会话**的状态，切到别的节点必须清掉，
   // 否则上一次的提示会挂在另一个节点的聊天框上（用户会以为这个节点也没停）。
   const [nodeDescription, setNodeDescription] = useState<string>('');
@@ -3949,8 +3954,6 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     setNodeRuntimeMeta({ runtime: null, generation: null });
     setAgyLoginOpen(false);
     setAgyNodeInfo({ alias: '', capable: false, state: 'unknown', nodeId: null, quota: null });
-    setCodexLoginOpen(false);
-    setCodexNodeInfo({ alias: '', node: null });
   }, [cfg, alias]);
   const controlFlagGen = controlSession?.config_snapshot?.flags?.opencodeGeneration;
   const resolvedRuntime = nodeRuntimeMeta.runtime ?? reportedValue?.runtime ?? controlSession?.runtime ?? targetNode?.runtime ?? null;

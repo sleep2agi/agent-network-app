@@ -82,14 +82,14 @@ const baseInput: ChatInfoInput = {
 // ── 2. formatCodexChatInfoDetail & 3rd-layer credential/JWT defense ────────────
 {
   const labels = { loggedIn: '已登录', expired: '已过期', needsLogin: '未登录', unknown: '未登录' };
-  ck('logged_in with masked account formats as "<account> · 已登录"',
-    formatCodexChatInfoDetail({ state: 'logged_in', account: 'sma***am@gmail.com' }, labels) === 'sma***am@gmail.com · 已登录');
-  ck('expired with masked account formats as "<account> · 已过期"',
-    formatCodexChatInfoDetail({ state: 'expired', account: 'sma***am@gmail.com' }, labels) === 'sma***am@gmail.com · 已过期');
+  ck('logged_in with masked account formats status-first as "已登录 · <account>"',
+    formatCodexChatInfoDetail({ state: 'logged_in', account: 'sma***am@gmail.com' }, labels) === '已登录 · sma***am@gmail.com');
+  ck('expired with masked account formats status-first as "已过期 · <account>"',
+    formatCodexChatInfoDetail({ state: 'expired', account: 'sma***am@gmail.com' }, labels) === '已过期 · sma***am@gmail.com');
   ck('needs_login hides stale account and formats as "未登录"',
     formatCodexChatInfoDetail({ state: 'needs_login', account: 'stale***aa@gmail.com' }, labels) === '未登录');
   ck('accidental plaintext email is forcibly masked by 3rd-layer defense',
-    formatCodexChatInfoDetail({ state: 'logged_in', account: 'vincent.hu@gmail.com' }, labels) === 'vin***hu@gmail.com · 已登录');
+    formatCodexChatInfoDetail({ state: 'logged_in', account: 'vincent.hu@gmail.com' }, labels) === '已登录 · vin***hu@gmail.com');
   ck('JWT, API keys, refresh tokens, and Bearer strings are strictly rejected from detail',
     formatCodexChatInfoDetail({ state: 'logged_in', account: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.sig' }, labels) === '已登录'
     && formatCodexChatInfoDetail({ state: 'expired', account: 'sk-proj-1234567890abcdef' }, labels) === '已过期'

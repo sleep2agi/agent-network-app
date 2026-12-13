@@ -205,13 +205,14 @@ try {
       const rowLabel = (await page.locator(tid('chat-info-row-codexLogin-label')).first().textContent())?.trim() || '';
       const rowDetail = (await page.locator(tid('chat-info-row-codexLogin-detail')).first().textContent())?.trim() || '';
       await page.screenshot({ path: `${OUT}/desktop-light-info.png` });
-      ck('desktop/light ChatInfoPanel shows Codex 账号 row with masked account + 已过期',
-        rowLabel === 'Codex 账号' && rowDetail === 'sma***am@gmail.com · 已过期',
+      ck('desktop/light ChatInfoPanel shows Codex 账号 row with status + masked account',
+        rowLabel === 'Codex 账号' && rowDetail === '已过期 · sma***am@gmail.com',
         JSON.stringify({ rowLabel, rowDetail }));
 
       await page.locator(tid('chat-info-row-codexLogin')).first().click();
       await page.locator(tid('codex-login-modal')).first().waitFor({ state: 'visible', timeout: 6000 });
       await page.locator(tid('codex-login-user-code')).first().waitFor({ state: 'visible', timeout: 6000 });
+      await page.waitForTimeout(450);
       const code = (await page.locator(tid('codex-login-user-code')).first().textContent())?.trim() || '';
       await page.screenshot({ path: `${OUT}/desktop-light-modal.png` });
       ck('desktop/light clicking Codex 账号 opens CodexLoginModal and displays Device Code',
@@ -232,8 +233,8 @@ try {
         { timeout: 6000 },
       );
       const updatedDetail = (await page.locator(tid('chat-info-row-codexLogin-detail')).first().textContent())?.trim() || '';
-      ck('desktop/light ChatInfoPanel updates to sma***am@gmail.com · 已登录 with 0 page errors',
-        updatedDetail === 'sma***am@gmail.com · 已登录' && pageErrors.length === 0,
+      ck('desktop/light ChatInfoPanel updates to 已登录 · sma***am@gmail.com with 0 page errors',
+        updatedDetail === '已登录 · sma***am@gmail.com' && pageErrors.length === 0,
         JSON.stringify({ updatedDetail, pageErrors }));
     } finally {
       await ctx.close();
@@ -260,6 +261,7 @@ try {
 
       await page.locator(tid('chat-codex-login-banner-action')).first().click();
       await page.locator(tid('codex-login-user-code')).first().waitFor({ state: 'visible', timeout: 6000 });
+      await page.waitForTimeout(450);
       await page.screenshot({ path: `${OUT}/phone-light-modal.png` });
       await page.locator(tid('codex-login-cancel')).first().click();
       await page.locator(tid('codex-login-modal')).first().waitFor({ state: 'detached', timeout: 5000 });
