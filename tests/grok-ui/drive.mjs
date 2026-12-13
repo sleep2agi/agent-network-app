@@ -598,10 +598,10 @@ try {
         const cs = el ? getComputedStyle(el) : null;
         return {
           presentation: el?.getAttribute('data-presentation'),
-          width: r ? r1(r.width) : 0,
+          width: r ? Math.round(r.width * 10) / 10 : 0,
           padL: cs ? parseFloat(cs.paddingLeft || '0') : 0,
-          closeW: cr ? r1(cr.width) : 0,
-          closeH: cr ? r1(cr.height) : 0,
+          closeW: cr ? Math.round(cr.width * 10) / 10 : 0,
+          closeH: cr ? Math.round(cr.height * 10) / 10 : 0,
           code: document.querySelector('[data-testid="grok-login-code"]')?.textContent?.trim() || '',
         };
       });

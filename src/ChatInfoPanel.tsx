@@ -94,7 +94,7 @@ export default function ChatInfoPanel({
   profileMeta,
   paneWidth,
   headerHeight,
-  onClose,
+  onClose: onCloseProp,
   onDismiss,
   onRow,
   agyQuota,
@@ -175,10 +175,11 @@ export default function ChatInfoPanel({
   const safe = useModalSafePadding('fullScreen');
   const { t } = useTranslation();
   const styles = useMemo(makeStyles, []);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
   const suppressDismissRef = useRef(!!suppressDismiss);
   suppressDismissRef.current = !!suppressDismiss;
+  const onClose = () => { if (!suppressDismissRef.current) onCloseProp(); };
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const drawer = presentation === 'drawer';
   const drawerRef = useRef<any>(null);
   const [contextKbFocused, setContextKbFocused] = useState(false);
@@ -323,30 +324,18 @@ export default function ChatInfoPanel({
   useEffect(() => {
     if (!visible || !drawer) return;
     if (Platform.OS === 'android') {
-      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-        if (suppressDismissRef.current) return false;
-        onCloseRef.current();
-        return true;
-      });
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => { onCloseRef.current(); return true; });
       return () => sub.remove();
     }
     const doc = (globalThis as any).document;
     if (!doc?.addEventListener) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (suppressDismissRef.current) return;
-      if (e.key === 'Escape') { e.preventDefault(); onCloseRef.current(); }
-    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onCloseRef.current(); } };
     const onDown = (e: MouseEvent) => {
-      if (suppressDismissRef.current) return;
       const node = drawerRef.current;
       if (node && typeof node.contains === 'function' && !node.contains(e.target)) onCloseRef.current();
     };
     const unsubHarmony = Platform.OS === 'web' && isHarmonyShell()
-      ? registerHarmonyBackHandler(() => {
-        if (suppressDismissRef.current) return false;
-        onCloseRef.current();
-        return true;
-      })
+      ? registerHarmonyBackHandler(() => { onCloseRef.current(); return true; })
       : undefined;
     doc.addEventListener('keydown', onKey);
     doc.addEventListener('mousedown', onDown, true);
@@ -498,13 +487,7 @@ export default function ChatInfoPanel({
   );
 
   return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      onRequestClose={() => { if (!suppressDismissRef.current) onCloseRef.current(); }}
-      onDismiss={onDismiss}
-      statusBarTranslucent
-    >
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onDismiss={onDismiss} statusBarTranslucent>
       {mobileGlowActive() ? (
         <MobileWindowGlow>{pageChrome}</MobileWindowGlow>
       ) : (

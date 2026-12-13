@@ -420,8 +420,8 @@ export function GrokLoginModal({
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation?.();
-        // React Native Web's <Modal> closes on document 'keyup' (bubble); swallow the paired
-        // Escape keyup so an underlying <Modal> (e.g. mobile ChatInfoPanel) stays mounted.
+        // React Native Web Modal closes on document 'keyup' (bubble); swallow the paired
+        // Escape keyup so an underlying RNW Modal (e.g. mobile ChatInfoPanel) stays mounted.
         armEscapeKeyupSwallow();
         stopPollingOnly();
         onCloseRef.current();
