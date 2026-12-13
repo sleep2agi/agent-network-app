@@ -117,7 +117,11 @@ const fixtureInit = ({ mode = 'full', themeMode = 'light' }) => {
     }
   };
 
-  window.__routeOverride = (u, init) => {
+  window.__routeOverride = (u, bodyText, method) => {
+    const reqMethod = String(method || 'GET').toUpperCase();
+    const parseBody = () => {
+      try { return bodyText ? JSON.parse(String(bodyText)) : {}; } catch { return {}; }
+    };
     if (u.pathname === '/api/nodes') {
       const nodeIdFilter = u.searchParams.get('node_id');
       const aliasFilter = u.searchParams.get('alias');
@@ -156,9 +160,39 @@ const fixtureInit = ({ mode = 'full', themeMode = 'light' }) => {
           : all;
       return { ok: true, count: filtered.length, nodes: filtered };
     }
+    if (u.pathname === '/mcp' && reqMethod === 'POST') {
+      const rpc = parseBody();
+      const toolName = rpc?.params?.name;
+      if (toolName === 'update_node_config') {
+        const patch = rpc?.params?.arguments?.patch || {};
+        configPatches.push(patch);
+        if (typeof patch.model === 'string') currentModel = patch.model;
+        if (patch.flags && typeof patch.flags.modelReasoningEffort === 'string') {
+          currentEffort = patch.flags.modelReasoningEffort;
+        }
+        configRevision += 1;
+        return {
+          jsonrpc: '2.0',
+          id: rpc?.id ?? 1,
+          result: {
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                ok: true,
+                accepted: true,
+                apply_mode: 'hot',
+                update_id: `u_${configRevision}`,
+                config_revision: configRevision,
+              }),
+            }],
+          },
+        };
+      }
+      return undefined;
+    }
     if (u.pathname === '/api/nodes/n_sweep_a/config') {
-      if ((init?.method || 'GET').toUpperCase() === 'PATCH' || (init?.method || 'GET').toUpperCase() === 'POST') {
-        const body = init?.body ? JSON.parse(String(init.body)) : {};
+      if (reqMethod === 'PATCH' || reqMethod === 'POST') {
+        const body = parseBody();
         const patch = body.patch || {};
         configPatches.push(patch);
         if (typeof patch.model === 'string') currentModel = patch.model;
@@ -195,7 +229,7 @@ const fixtureInit = ({ mode = 'full', themeMode = 'light' }) => {
       };
     }
     if (u.pathname === '/api/nodes/n_sweep_a/grok-login') {
-      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      const body = parseBody();
       if (body.action === 'start') {
         startCalls.push(body);
         return {
@@ -452,7 +486,7 @@ try {
       phone: false,
     });
     try {
-      await page.locator(tid('composer-model-button')).first().click();
+      await page.locator(tid('composer-model-entry')).first().click();
       await page.locator(tid('model-palette-grok-list')).first().waitFor({ state: 'visible', timeout: 8000 });
       await page.locator(tid('model-palette-grok-effort')).first().waitFor({ state: 'visible', timeout: 6000 });
       const count4 = await page.locator('[data-testid^="model-palette-grok-effort-"]:not([data-testid*="-check-"])').count();
