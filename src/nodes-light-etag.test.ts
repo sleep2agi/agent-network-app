@@ -217,7 +217,6 @@ const ck = (name: string, cond: boolean, extra = '') => {
   ck('列表 / 组织 / 侧栏 / 轮询等批量读取入口均使用 fetchHubNodes(..., { light: true })', allLightOk);
 
   const fullFiles = [
-    './NodeDetailScreen.tsx',
     './NodeModelSection.tsx',
     './ComposerModelPalette.tsx',
   ];
@@ -225,12 +224,19 @@ const ck = (name: string, cond: boolean, extra = '') => {
     const src = read(rel);
     return src.includes('fetchHubNodes(') && !src.includes('light: true');
   });
-  ck('节点详情页、模型选择器与 OpenCode/AGY 目录读取入口严格保持全量（不带 light: true）', allFullOk);
+  const detailSrc = read('./NodeDetailScreen.tsx');
+  const detailSingleNodeOk = detailSrc.includes('fetchHubNode(nodesCfg, { alias, force: true })')
+    && detailSrc.includes('fetchHubNode(effectiveCfg, { alias, force: true })')
+    && !/fetchHubNodes\([^,)]+\)/.test(detailSrc);
+  ck('节点详情页走单节点全量 fetchHubNode，模型选择器与 OpenCode/AGY 目录读取入口严格保持全量（不带 light: true）',
+    allFullOk && detailSingleNodeOk);
 
   const chatSrc = read('./ChatScreen.tsx');
-  ck('ChatScreen 模型面板目标解析保持全量 fetchHubNodes(cfg)，其余列表/轮询走 light: true',
-    chatSrc.includes('const { nodes } = await fetchHubNodes(cfg);')
-    && (chatSrc.match(/fetchHubNodes\(cfg,\s*\{\s*light:\s*true\s*\}\)/g) ?? []).length >= 5);
+  ck('ChatScreen 模型面板目标解析与单节点轮询走单节点全量 fetchHubNode，其余全量列表走 light: true',
+    chatSrc.includes('fetchHubNode(cfg, { nodeId: wantedNodeId })')
+    && chatSrc.includes('fetchHubNode(cfg, { nodeId: wanted })')
+    && !chatSrc.includes('const { nodes } = await fetchHubNodes(cfg);')
+    && (chatSrc.match(/fetchHubNodes\(cfg,\s*\{\s*light:\s*true\s*\}\)/g) ?? []).length >= 2);
 }
 
 console.log(`\nnodes-light-etag: ${pass}/${total} passed`);

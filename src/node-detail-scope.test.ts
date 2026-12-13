@@ -97,8 +97,8 @@ const secretsSrc = readFileSync(new URL('./ScopedSecretsSection.tsx', import.met
 
 ck('NodeDetailScreen 引入并调用 resolveNodeDetailScope',
   detailSrc.includes('resolveNodeDetailScope'));
-ck('NodeDetailScreen fetchHubNodes 使用 effectiveCfg（拿到 session.network_id 后补拉节点列表）',
-  /fetchHubNodes\(effectiveCfg\)/.test(detailSrc));
+ck('NodeDetailScreen 节点补拉使用 effectiveCfg（拿到 session.network_id 后补拉单节点详情）',
+  /fetchHubNodes?\(effectiveCfg\b/.test(detailSrc));
 ck('NodeDetailScreen fetchOrg 使用 effectiveCfg 与 effectiveNetworkId',
   /fetchOrg\(effectiveCfg,\s*effectiveNetworkId\s*\?\?\s*''\)/.test(detailSrc));
 ck('NodeDetailScreen ScopedSecretsSection 传入 effectiveCfg、effectiveNodeId 与解析后的能力标记',

@@ -13,6 +13,7 @@
 
 import { lastUpdateApplied } from './node-model-change';
 import { variantChoices, type VariantChoices } from './node-variant-patch';
+import { registerClearMemoryCacheHook } from './swr-cache';
 
 export interface PaletteCatalogSnapshot {
   providers?: ReadonlyArray<{ id?: string | null; activation?: string | null }> | null;
@@ -244,13 +245,15 @@ export function confirmComposerVariantSwitch(input: {
   return { confirmed: true, reason: 'last_update=applied 且 modelVariant 读回一致' };
 }
 
-// ── #6164 会话级同域目录快照缓存（profile/hub/network/node_id 严隔离，打开秒出缓存 + 后台静默刷新）──
+// ── #6164 / #6176 PR 2B 同域目录快照缓存（内存 + 有界本地持久化；profile/hub/network/node/runtime/version 严隔离，打开 0ms 秒出 + 后台静默刷新）──
 
 export interface CatalogCacheScope {
   profileId?: string | null;
   serverUrl: string;
   networkId?: string | null;
   nodeId: string;
+  runtime?: string | null;
+  version?: string | null;
 }
 
 export interface ScopedCatalogCacheEntry {
@@ -260,26 +263,137 @@ export interface ScopedCatalogCacheEntry {
   fetchedAt: number;
 }
 
+export interface ScopedRuntimeModelsEntry {
+  key: string;
+  models: string[];
+  efforts?: string[];
+  fetchedAt: number;
+}
+
 const MAX_SCOPED_CATALOG_CACHE = 48;
+const MAX_PERSISTED_CATALOG_ENTRIES = 24;
+const MAX_PERSISTED_CATALOG_BYTES = 180_000;
+const MAX_PERSISTED_RUNTIME_MODELS_BYTES = 64_000;
+const PERSISTED_CATALOG_TTL_MS = 24 * 60 * 60 * 1000;
+const PERSISTED_CATALOG_STORAGE_KEY = 'anet_model_catalog_cache_v1';
+const PERSISTED_RUNTIME_MODELS_STORAGE_KEY = 'anet_runtime_models_cache_v1';
+
 const scopedCatalogCache = new Map<string, ScopedCatalogCacheEntry>();
+const scopedRuntimeModelsCache = new Map<string, ScopedRuntimeModelsEntry>();
+
+function safeLocalStorage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null {
+  try {
+    const ls = (globalThis as { localStorage?: Storage }).localStorage;
+    if (ls && typeof ls.getItem === 'function' && typeof ls.setItem === 'function' && typeof ls.removeItem === 'function') {
+      return ls;
+    }
+  } catch { /* unavailable */ }
+  return null;
+}
+
+function readPersistedCatalogMap(): Record<string, ScopedCatalogCacheEntry> {
+  const ls = safeLocalStorage();
+  if (!ls) return {};
+  try {
+    const raw = ls.getItem(PERSISTED_CATALOG_STORAGE_KEY);
+    if (!raw || raw.length > MAX_PERSISTED_CATALOG_BYTES * 2) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as Record<string, ScopedCatalogCacheEntry>;
+  } catch {
+    return {};
+  }
+}
+
+function writePersistedCatalogMap(entries: ScopedCatalogCacheEntry[]): void {
+  const ls = safeLocalStorage();
+  if (!ls) return;
+  try {
+    const now = Date.now();
+    const fresh = entries
+      .filter(e => e && typeof e.key === 'string' && e.snapshot && paletteCatalogModels(e.snapshot).length > 0 && (now - e.fetchedAt) <= PERSISTED_CATALOG_TTL_MS)
+      .sort((a, b) => b.fetchedAt - a.fetchedAt)
+      .slice(0, MAX_PERSISTED_CATALOG_ENTRIES);
+    const out: Record<string, ScopedCatalogCacheEntry> = {};
+    let approxBytes = 2;
+    for (const item of fresh) {
+      const serialized = JSON.stringify(item);
+      if (approxBytes + item.key.length + serialized.length + 8 > MAX_PERSISTED_CATALOG_BYTES) continue;
+      out[item.key] = item;
+      approxBytes += item.key.length + serialized.length + 8;
+    }
+    if (Object.keys(out).length === 0) ls.removeItem(PERSISTED_CATALOG_STORAGE_KEY);
+    else ls.setItem(PERSISTED_CATALOG_STORAGE_KEY, JSON.stringify(out));
+  } catch { /* ignore quota / storage failures */ }
+}
+
+function readPersistedRuntimeModelsMap(): Record<string, ScopedRuntimeModelsEntry> {
+  const ls = safeLocalStorage();
+  if (!ls) return {};
+  try {
+    const raw = ls.getItem(PERSISTED_RUNTIME_MODELS_STORAGE_KEY);
+    if (!raw || raw.length > MAX_PERSISTED_RUNTIME_MODELS_BYTES * 2) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as Record<string, ScopedRuntimeModelsEntry>;
+  } catch {
+    return {};
+  }
+}
+
+function writePersistedRuntimeModelsMap(entries: ScopedRuntimeModelsEntry[]): void {
+  const ls = safeLocalStorage();
+  if (!ls) return;
+  try {
+    const now = Date.now();
+    const fresh = entries
+      .filter(e => e && typeof e.key === 'string' && Array.isArray(e.models) && e.models.length > 0 && (now - e.fetchedAt) <= PERSISTED_CATALOG_TTL_MS)
+      .sort((a, b) => b.fetchedAt - a.fetchedAt)
+      .slice(0, MAX_PERSISTED_CATALOG_ENTRIES);
+    const out: Record<string, ScopedRuntimeModelsEntry> = {};
+    let approxBytes = 2;
+    for (const item of fresh) {
+      const serialized = JSON.stringify(item);
+      if (approxBytes + item.key.length + serialized.length + 8 > MAX_PERSISTED_RUNTIME_MODELS_BYTES) continue;
+      out[item.key] = item;
+      approxBytes += item.key.length + serialized.length + 8;
+    }
+    if (Object.keys(out).length === 0) ls.removeItem(PERSISTED_RUNTIME_MODELS_STORAGE_KEY);
+    else ls.setItem(PERSISTED_RUNTIME_MODELS_STORAGE_KEY, JSON.stringify(out));
+  } catch { /* ignore quota / storage failures */ }
+}
 
 export function scopedCatalogCacheKey(scope: CatalogCacheScope): string {
   const profile = (scope.profileId ?? '').trim();
   const server = (scope.serverUrl ?? '').trim().replace(/\/+$/, '');
   const network = (scope.networkId ?? '').trim();
   const node = (scope.nodeId ?? '').trim();
-  return `${profile}|${server}|${network}|${node}`;
+  const runtime = (scope.runtime ?? '').trim().toLowerCase();
+  const version = (scope.version ?? '').trim();
+  const base = `${profile}|${server}|${network}|${node}`;
+  return runtime || version ? `${base}|${runtime}|${version}` : base;
 }
 
 export function getScopedCatalogCache(scope: CatalogCacheScope | null | undefined): ScopedCatalogCacheEntry | null {
   if (!scope || !scope.nodeId?.trim() || !scope.serverUrl?.trim()) return null;
   const key = scopedCatalogCacheKey(scope);
   const hit = scopedCatalogCache.get(key);
-  if (!hit) return null;
-  // Refresh LRU recency.
-  scopedCatalogCache.delete(key);
-  scopedCatalogCache.set(key, hit);
-  return hit;
+  if (hit) {
+    // Refresh LRU recency.
+    scopedCatalogCache.delete(key);
+    scopedCatalogCache.set(key, hit);
+    return hit;
+  }
+  const persisted = readPersistedCatalogMap()[key];
+  if (!persisted || !persisted.snapshot || paletteCatalogModels(persisted.snapshot).length === 0) return null;
+  if (typeof persisted.fetchedAt !== 'number' || (Date.now() - persisted.fetchedAt) > PERSISTED_CATALOG_TTL_MS) return null;
+  scopedCatalogCache.set(key, persisted);
+  while (scopedCatalogCache.size > MAX_SCOPED_CATALOG_CACHE) {
+    const oldest = scopedCatalogCache.keys().next().value;
+    if (oldest === undefined) break;
+    scopedCatalogCache.delete(oldest);
+  }
+  return persisted;
 }
 
 export function setScopedCatalogCache(
@@ -303,17 +417,97 @@ export function setScopedCatalogCache(
     if (oldest === undefined) break;
     scopedCatalogCache.delete(oldest);
   }
+  const mergedPersisted = { ...readPersistedCatalogMap(), [key]: entry };
+  writePersistedCatalogMap(Object.values(mergedPersisted));
+  return entry;
+}
+
+export function getScopedRuntimeModelsCache(scope: CatalogCacheScope | null | undefined): ScopedRuntimeModelsEntry | null {
+  if (!scope || !scope.nodeId?.trim() || !scope.serverUrl?.trim()) return null;
+  const key = scopedCatalogCacheKey(scope);
+  const hit = scopedRuntimeModelsCache.get(key);
+  if (hit) {
+    scopedRuntimeModelsCache.delete(key);
+    scopedRuntimeModelsCache.set(key, hit);
+    return hit;
+  }
+  const persisted = readPersistedRuntimeModelsMap()[key];
+  if (!persisted || !Array.isArray(persisted.models) || persisted.models.length === 0) return null;
+  if (typeof persisted.fetchedAt !== 'number' || (Date.now() - persisted.fetchedAt) > PERSISTED_CATALOG_TTL_MS) return null;
+  scopedRuntimeModelsCache.set(key, persisted);
+  return persisted;
+}
+
+export function setScopedRuntimeModelsCache(
+  scope: CatalogCacheScope,
+  models: readonly string[] | null | undefined,
+  opts?: { efforts?: readonly string[] | null; fetchedAt?: number },
+): ScopedRuntimeModelsEntry | null {
+  if (!scope.nodeId?.trim() || !scope.serverUrl?.trim()) return null;
+  const cleaned = Array.from(new Set(
+    (Array.isArray(models) ? models : []).map(m => (typeof m === 'string' ? m.trim() : '')).filter(Boolean),
+  ));
+  if (cleaned.length === 0) return null;
+  const key = scopedCatalogCacheKey(scope);
+  const prev = scopedRuntimeModelsCache.get(key);
+  const cleanedEfforts = Array.isArray(opts?.efforts)
+    ? Array.from(new Set(opts.efforts.map(e => (typeof e === 'string' ? e.trim() : '')).filter(Boolean)))
+    : undefined;
+  const nextEfforts = cleanedEfforts?.length ? cleanedEfforts : prev?.efforts;
+  const entry: ScopedRuntimeModelsEntry = {
+    key,
+    models: cleaned,
+    ...(nextEfforts ? { efforts: nextEfforts } : {}),
+    fetchedAt: opts?.fetchedAt ?? Date.now(),
+  };
+  scopedRuntimeModelsCache.delete(key);
+  scopedRuntimeModelsCache.set(key, entry);
+  while (scopedRuntimeModelsCache.size > MAX_SCOPED_CATALOG_CACHE) {
+    const oldest = scopedRuntimeModelsCache.keys().next().value;
+    if (oldest === undefined) break;
+    scopedRuntimeModelsCache.delete(oldest);
+  }
+  const mergedPersisted = { ...readPersistedRuntimeModelsMap(), [key]: entry };
+  writePersistedRuntimeModelsMap(Object.values(mergedPersisted));
   return entry;
 }
 
 export function clearScopedCatalogCache(scope?: CatalogCacheScope | null): void {
+  const ls = safeLocalStorage();
   if (!scope) {
     scopedCatalogCache.clear();
+    scopedRuntimeModelsCache.clear();
+    try {
+      ls?.removeItem(PERSISTED_CATALOG_STORAGE_KEY);
+      ls?.removeItem(PERSISTED_RUNTIME_MODELS_STORAGE_KEY);
+    } catch { /* ignore */ }
     return;
   }
   if (!scope.nodeId?.trim() || !scope.serverUrl?.trim()) return;
-  scopedCatalogCache.delete(scopedCatalogCacheKey(scope));
+  const key = scopedCatalogCacheKey(scope);
+  scopedCatalogCache.delete(key);
+  scopedRuntimeModelsCache.delete(key);
+  const persistedCatalog = readPersistedCatalogMap();
+  if (key in persistedCatalog) {
+    delete persistedCatalog[key];
+    writePersistedCatalogMap(Object.values(persistedCatalog));
+  }
+  const persistedRuntime = readPersistedRuntimeModelsMap();
+  if (key in persistedRuntime) {
+    delete persistedRuntime[key];
+    writePersistedRuntimeModelsMap(Object.values(persistedRuntime));
+  }
 }
+
+/** Test-only: clear in-memory Maps without wiping localStorage, to verify cold-restart persistence hydration. */
+export function __resetScopedCatalogMemoryForTest(): void {
+  scopedCatalogCache.clear();
+  scopedRuntimeModelsCache.clear();
+}
+
+registerClearMemoryCacheHook(() => {
+  clearScopedCatalogCache();
+});
 
 /** 比较两份目录快照的归一化内容是否一致，避免后台静默刷新无变化时触发多余重渲染。 */
 export function catalogSnapshotsEqual(

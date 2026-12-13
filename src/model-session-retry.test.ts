@@ -51,7 +51,13 @@ const env: Record<string, any> = {
   setModelSheetOpenRaw: (next: any) => { env.modelSheetOpen = typeof next === 'function' ? next(env.modelSheetOpen) : next; },
   setTurnReport: () => {}, setFullCaps: () => {}, chatInfoCaps: () => ({}),
   fetchNodeStatus: () => { statusCalls++; return response(); },
-  fetchHubNodes: async () => { nodeCalls++; return { nodes: [{ node_id: 'right' }, { node_id: 'wrong', alias: 'current' }] }; },
+  fetchHubNode: async (_cfg: any, opts: { nodeId?: string; alias?: string }) => {
+    nodeCalls++;
+    const all = [{ node_id: 'right' }, { node_id: 'wrong', alias: 'current' }];
+    const matches = opts?.nodeId ? all.filter(n => n.node_id === opts.nodeId) : all.filter(n => n.alias === opts?.alias);
+    return { node: matches[0] ?? null, matches, fromCache: false };
+  },
+  friendlyNetworkErrorText: (_e: unknown, fallback = 'error') => fallback,
   setResolvedTarget: (v: any) => { target = v; },
   setSwitchState: (v: any) => { switching = v; }, t: (k: string) => k,
 };
