@@ -6,6 +6,7 @@ import type { AgyQuotaSnapshot } from './agy-quota-model';
 import {
   buildTokenUsageIndex,
   emptyTokenUsageIndex,
+  extractContextUsage,
   extractOpencodeUsage,
   fetchAndMergeTokenUsage,
   formatCostUsd,
@@ -209,6 +210,18 @@ const sampleAgyQuota: AgyQuotaSnapshot = {
     && formatOpencodeContext(parseOpencodeUsage({ context_tokens: 10_000, context_limit: 0 })) === null
     && parseOpencodeUsage(null) === null
     && parseOpencodeUsage({}) === null);
+
+  ck('extractContextUsage reads runtime-agnostic context_usage (top-level & config_snapshot) and prefers it over legacy opencode_usage',
+    extractContextUsage({
+      context_usage: { observed_at: '2026-12-12T10:00:00Z', context_tokens: 174_254, context_limit: 258_400 },
+      opencode_usage: { observed_at: '2026-12-12T09:00:00Z', context_tokens: 10_000, context_limit: 200_000 },
+    })?.context_tokens === 174_254
+    && extractContextUsage({
+      config_snapshot: { context_usage: { context_tokens: 54_000, context_limit: 200_000 } },
+    })?.context_tokens === 54_000
+    && extractOpencodeUsage({
+      context_usage: { context_tokens: 80_000, context_limit: 258_400 },
+    })?.context_limit === 258_400);
 
   ck('hasRenderableTokenUsage respects Agy exclusivity and allows context-only OpenCode cards',
     hasRenderableTokenUsage(null, parsed, null) === true
