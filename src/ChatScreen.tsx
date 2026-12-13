@@ -3966,6 +3966,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }
     return null;
   }, [activeModelWrite, knownCatalogProviders]);
+  // 模型未确认态（含 OpenCode V2 已受理未确认）优先于「上次读取」显示，确保双端均有只读刷新入口且绝不双行叠加。
+  const showModelInlineNotice = !!modelInlineNotice && (
+    modelInlineNotice.kind === 'unconfirmed'
+    || !showVariantControl
+    || !variantInlineNotice
+  );
+  const showVariantInlineNotice = showVariantControl && !!variantInlineNotice && !showModelInlineNotice;
   const pillAccentColor = pickAccessibleAccent(colors.accent, colors.subtleFill, colors.text, 3.0);
 
   const restoreTriggerFocus = useCallback((refObj: { current: any }, fallbackTestId: string) => {
@@ -6149,7 +6156,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                   )}
                 </Pressable>
                 ) : null}
-                {showVariantControl && variantInlineNotice ? (
+                {showVariantInlineNotice && variantInlineNotice ? (
                   variantInlineNotice.kind === 'unconfirmed' || variantInlineNotice.kind === 'stale' ? (
                     <Pressable
                       accessibilityRole="button"
@@ -6174,7 +6181,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                     </Text>
                   )
                 ) : null}
-                {!showVariantControl && modelInlineNotice ? (
+                {showModelInlineNotice && modelInlineNotice ? (
                   modelInlineNotice.kind === 'unconfirmed' ? (
                     <Pressable
                       accessibilityRole="button"
@@ -6362,7 +6369,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           </View>
         ) : null}
       </View>
-      {showVariantControl && variantInlineNotice ? (
+      {showVariantInlineNotice && variantInlineNotice ? (
         <View style={styles.mobileVariantStatusRow}>
           {variantInlineNotice.kind === 'unconfirmed' || variantInlineNotice.kind === 'stale' ? (
             <Pressable
@@ -6389,7 +6396,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           )}
         </View>
       ) : null}
-      {!showVariantControl && modelInlineNotice ? (
+      {showModelInlineNotice && modelInlineNotice ? (
         <View style={styles.mobileVariantStatusRow}>
           {modelInlineNotice.kind === 'unconfirmed' ? (
             <Pressable

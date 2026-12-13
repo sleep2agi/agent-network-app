@@ -404,11 +404,13 @@ ck('ComposerModelPalette promotes accepted-but-unconfirmed applyModel/saveAcpMod
   && /if \(verdict\.ackOnly\)[\s\S]{0,280}onUncertainModelWrite\?\.\([\s\S]{0,260}updateId:\s*res\.update_id/.test(paletteSrc)
   && /status === 'restarting'[\s\S]{0,280}onUncertainModelWrite\?\.\([\s\S]{0,260}updateId:\s*res\.update_id/.test(paletteSrc)
   && /acpRestarting/.test(paletteSrc) && /onUncertainModelWrite\?\.\([\s\S]{0,260}updateId:\s*res\.update_id[\s\S]{0,160}reason:\s*'restarting'/.test(paletteSrc));
-ck('ChatScreen gates both pickers on nodeWriteBlocked and never pre-clears model unconfirmed on refresh',
+ck('ChatScreen gates both pickers on nodeWriteBlocked, surfaces model unconfirmed notice on OpenCode V2 too, and never pre-clears model unconfirmed on refresh',
   chatSrc.includes('externalWriteBusy={nodeWriteBlocked}')
   && chatSrc.includes('writeLocked={nodeWriteBlocked}')
   && chatSrc.includes('isUncertainNodeConfigWriteResult(res)')
   && chatSrc.includes('requireEffectiveModel: mw.requireEffectiveModel')
+  && chatSrc.includes('showModelInlineNotice')
+  && !chatSrc.includes('!showVariantControl && modelInlineNotice')
   && !/testID="composer-model-refresh"[\s\S]{0,180}setModelWriteState\(\{\s*kind:\s*'idle'\s*\}\)/.test(chatSrc));
 
 console.log(`${n}/${n} passed`);
