@@ -94,6 +94,8 @@ function installUpgradeFixtures({
 
   window.__u6180 = {
     statusCalls: 0,
+    lightStatusCalls: 0,
+    statusRequests: [],
     providerCalls: [],
     applyCalls: [],
     // 'normal' | 'still' | 'fail' | 'wrong_node' | 'wrong_network' | 'upgraded_preview' | 'upgraded_stable'
@@ -102,13 +104,13 @@ function installUpgradeFixtures({
     extraVersion,
   };
 
+  // Real Hub 0.9.6 `GET /api/nodes` omits live `version`; version must come from non-light `/api/status`.
   const makeNodes = () => ([
     {
       node_id: 'n_designer',
       alias,
       lifecycle_state: 'running',
       runtime: 'opencode-cli',
-      version: window.__u6180.designerVersion,
       lifecycle_controllable: true,
       config_revision: 3,
       model: 'opencode/gpt-5.3-codex',
@@ -119,7 +121,6 @@ function installUpgradeFixtures({
       alias: extraAlias,
       lifecycle_state: 'running',
       runtime: 'opencode-cli',
-      version: window.__u6180.extraVersion,
       lifecycle_controllable: true,
       config_revision: 2,
       model: 'opencode/gpt-5.3-codex',
@@ -130,7 +131,6 @@ function installUpgradeFixtures({
       alias: '已升级节点',
       lifecycle_state: 'running',
       runtime: 'opencode-cli',
-      version: '2.5.2',
       lifecycle_controllable: true,
       config_revision: 4,
       model: 'opencode/gpt-5.3-codex',
@@ -190,8 +190,35 @@ function installUpgradeFixtures({
       return { ok: true, nodes: list, count: list.length };
     }
     if (p === '/api/status') {
+      const lightParam = u.searchParams.get('light');
+      const aliasParam = u.searchParams.get('alias');
+      const networkIdParam = u.searchParams.get('network_id');
+      window.__u6180.statusRequests.push({
+        light: lightParam,
+        alias: aliasParam,
+        networkId: networkIdParam,
+        search: u.search,
+      });
+      // Faithfully mirror production Hub 0.9.6: `?light=1` strips `node_id` and `version`.
+      if (lightParam === '1') {
+        window.__u6180.lightStatusCalls += 1;
+        return {
+          ok: true,
+          sessions: makeDefaultSessions().map((s) => ({
+            alias: s.alias,
+            status: s.status,
+            agent: s.agent,
+            task: null,
+            server: 'hub-stub',
+            updated_at: s.updated_at,
+            runtime: s.runtime,
+            network_id: s.network_id,
+          })),
+        };
+      }
       window.__u6180.statusCalls += 1;
       const mode = window.__u6180.statusMode;
+      const filterByAlias = (list) => (aliasParam ? list.filter((s) => s.alias === aliasParam) : list);
       if (mode === 'fail') return { __status: 500, ok: false, error: 'status_unavailable' };
       if (mode === 'wrong_node') {
         return {
@@ -223,16 +250,16 @@ function installUpgradeFixtures({
       }
       if (mode === 'upgraded_preview') {
         window.__u6180.designerVersion = '2.5.2-preview.1';
-        return { ok: true, sessions: makeDefaultSessions() };
+        return { ok: true, sessions: filterByAlias(makeDefaultSessions()) };
       }
       if (mode === 'upgraded_stable') {
         window.__u6180.designerVersion = '2.5.2';
-        return { ok: true, sessions: makeDefaultSessions() };
+        return { ok: true, sessions: filterByAlias(makeDefaultSessions()) };
       }
       if (mode === 'late_designer_upgrade') {
         return {
           ok: true,
-          sessions: [
+          sessions: filterByAlias([
             {
               alias,
               status: 'idle',
@@ -251,10 +278,10 @@ function installUpgradeFixtures({
               version: '2.5.0-preview.238',
               updated_at: new Date().toISOString(),
             },
-          ],
+          ]),
         };
       }
-      return { ok: true, sessions: makeDefaultSessions() };
+      return { ok: true, sessions: filterByAlias(makeDefaultSessions()) };
     }
     if (/^\/api\/nodes\/[^/]+\/opencode-v2\/provider/.test(p)) {
       let parsed = {};
@@ -687,6 +714,7 @@ try {
           if (themeStyle === 'neutral' && themeMode === 'light') {
             await page.evaluate(() => {
               window.__u6180.statusCalls = 0;
+              window.__u6180.statusRequests = [];
               window.__u6180.statusMode = 'normal';
               window.__stubDelayMs = 450;
               window.__u6180LiveNode = document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]');
@@ -714,9 +742,13 @@ try {
             );
             const after1 = await page.evaluate(() => {
               const live = document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]');
+              const nonLightReqs = window.__u6180.statusRequests.filter((r) => r.light !== '1');
+              const scopedLightReqs = window.__u6180.statusRequests.filter((r) => r.light === '1' && r.networkId);
               return {
                 h: Math.round(document.querySelector('[data-testid="opencode-v2-provider-modal"]')?.getBoundingClientRect().height || 0),
                 statusCalls: window.__u6180.statusCalls,
+                nonLightReqs,
+                scopedLightReqs,
                 providerCalls: window.__u6180.providerCalls.length,
                 feedback: live?.textContent || '',
                 sameNode: live === window.__u6180LiveNode,
@@ -727,17 +759,22 @@ try {
             });
             ck(
               tag,
-              'round 1 checking shows "检测中…" with 0px height jump, rapid clicks send 1 status read, settles to "仍需升级" in same persistent polite live node',
+              'round 1 checking shows "检测中…" with 0px height jump, sends 1 non-light single-node status read (never light=1), settles to "仍需升级" in same persistent polite live node',
               Math.abs(during1.h - idleH) <= 1
                 && during1.btnText.includes('检测中')
                 && during1.liveText.includes('检测中')
                 && during1.sameNode
                 && after1.sameNode
                 && after1.statusCalls === 1
+                && after1.scopedLightReqs.length === 0
+                && after1.nonLightReqs.length === 1
+                && after1.nonLightReqs[0].light === null
+                && after1.nonLightReqs[0].networkId === 'net-sweep'
+                && after1.nonLightReqs[0].alias === '通信设计师'
                 && after1.providerCalls === 0
                 && after1.feedback.includes('仍需升级')
                 && after1.liveRole === 'status' && after1.liveAttr === 'polite' && after1.liveAtomic === 'true',
-              `idleH=${idleH} checkingH=${during1.h} afterH=${after1.h} calls=${after1.statusCalls} live="${during1.liveText}"->"${after1.feedback}" aria=${after1.liveRole}/${after1.liveAttr}/${after1.liveAtomic} same=${during1.sameNode}/${after1.sameNode}`,
+              `idleH=${idleH} checkingH=${during1.h} afterH=${after1.h} calls=${after1.statusCalls} query=${after1.nonLightReqs[0]?.search || ''} live="${during1.liveText}"->"${after1.feedback}" aria=${after1.liveRole}/${after1.liveAttr}/${after1.liveAtomic} same=${during1.sameNode}/${after1.sameNode}`,
             );
 
             // Round 2 (#88316): still_outdated -> checking -> still_outdated with delayed response
@@ -1009,6 +1046,7 @@ try {
 
       // Close second node and upgrade primary node to 2.5.2-preview.1 -> enters scrollable catalog in-place (0 auto-apply)
       await closeModalAndPalette(page);
+      await page.evaluate(() => { window.__stubDelayMs = 0; window.__u6180.statusMode = 'normal'; });
       await openUpgradeModalFromChat(page, '通信设计师');
       await page.evaluate(() => { window.__stubDelayMs = 0; window.__u6180.statusMode = 'upgraded_preview'; });
       await page.getByTestId('opencode-v2-version-recheck').click();
@@ -1126,6 +1164,7 @@ try {
       });
       // Click disabled Apply -> must fire 0 apply RPCs
       await page.getByTestId('hub-provider-apply-opencode-n_designer').click({ force: true }).catch(() => {});
+      await page.evaluate(() => { window.__u6180.statusRequests = []; });
       // Click real Recheck (still outdated -> "仍需升级", repeat delayed recheck clears stale hint -> "检测中…" -> "仍需升级", then upgraded -> gate disappears without auto-apply)
       await page.getByTestId('hub-provider-opencode-version-recheck-n_designer').click();
       await page.waitForFunction(
@@ -1148,17 +1187,24 @@ try {
       await page.evaluate(() => { window.__stubDelayMs = 0; window.__u6180.statusMode = 'upgraded_stable'; });
       await page.getByTestId('hub-provider-opencode-version-recheck-n_designer').click();
       await page.getByTestId('hub-provider-opencode-version-gate-n_designer').waitFor({ state: 'detached', timeout: 5_000 });
-      const hubApplyCount = await page.evaluate(() => window.__u6180.applyCalls.length);
+      const hubAfter = await page.evaluate(() => ({
+        applyCount: window.__u6180.applyCalls.length,
+        recheckReqs: window.__u6180.statusRequests.filter((r) => r.light !== '1'),
+        scopedLightReqs: window.__u6180.statusRequests.filter((r) => r.light === '1' && r.networkId),
+      }));
       ck(
         'hub-list',
-        'HubProviderManagementScreen shows compact version summary + real recheck (clears stale hint on repeat check), keeps Apply disabled when outdated, and unlocks on 2.5.2 without auto-applying',
+        'HubProviderManagementScreen shows compact version summary + non-light single-node recheck (clears stale hint on repeat check), keeps Apply disabled when outdated, and unlocks on 2.5.2 without auto-applying',
         pageErrors.length === 0
           && hubBefore.hasGate && hubBefore.hasRecheck && hubBefore.recheckH >= 44
           && hubBefore.applyDisabled && !hubBefore.applyHasFakeLabel && hubBefore.gateBorderW === 0 && !hubBefore.hasLegacy
           && hubStillText.includes('仍需升级')
           && hubCheckingText.includes('检测中') && !hubCheckingText.includes('仍需升级')
-          && hubApplyCount === 0,
-        JSON.stringify({ ...hubBefore, hubStillText, hubCheckingText, hubApplyCount }),
+          && hubAfter.applyCount === 0
+          && hubAfter.scopedLightReqs.length === 0
+          && hubAfter.recheckReqs.length === 3
+          && hubAfter.recheckReqs.every((r) => r.light === null && r.networkId === 'net-sweep' && r.alias === '通信设计师'),
+        JSON.stringify({ ...hubBefore, hubStillText, hubCheckingText, hubAfter }),
       );
     } finally {
       await ctx.close();
@@ -1196,6 +1242,7 @@ try {
           hasLegacy: /anet pair|60 秒|请先升级节点/.test(text),
         };
       });
+      await page.evaluate(() => { window.__u6180.statusRequests = []; });
       await page.getByTestId('opencode-v2-version-recheck').click();
       await page.waitForFunction(
         () => (document.querySelector('[data-testid="opencode-v2-version-gate-body-feedback"]')?.textContent || '').includes('仍需升级'),
@@ -1205,11 +1252,19 @@ try {
       await page.evaluate(() => { window.__u6180.statusMode = 'upgraded_stable'; });
       await page.getByTestId('opencode-v2-version-recheck').click();
       await page.getByTestId('opencode-v2-provider-panel').waitFor({ timeout: 10_000 });
+      const embReqs = await page.evaluate(() => ({
+        nonLight: window.__u6180.statusRequests.filter((r) => r.light !== '1'),
+        scopedLight: window.__u6180.statusRequests.filter((r) => r.light === '1' && r.networkId),
+      }));
       ck(
         'node-detail-embedded',
-        'NodeDetailScreen embedded prompt reuses body without duplicate modal header/close and upgrades in-place',
-        pageErrors.length === 0 && emb.closeCount === 0 && emb.fakeCount === 0 && emb.hasVersion && !emb.hasLegacy,
-        JSON.stringify(emb),
+        'NodeDetailScreen embedded prompt reuses body without duplicate modal header/close, uses non-light single-node recheck, and upgrades in-place',
+        pageErrors.length === 0
+          && emb.closeCount === 0 && emb.fakeCount === 0 && emb.hasVersion && !emb.hasLegacy
+          && embReqs.scopedLight.length === 0
+          && embReqs.nonLight.length >= 2
+          && embReqs.nonLight.every((r) => r.light === null && r.networkId === 'net-sweep' && r.alias === '通信设计师'),
+        JSON.stringify({ ...emb, embReqs }),
       );
     } finally {
       await ctx.close();

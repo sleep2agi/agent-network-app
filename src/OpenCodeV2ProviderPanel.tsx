@@ -17,7 +17,7 @@ import {
   OpenCodeV2CustomProviderSection,
   type OpenCodeV2CustomNodeRef,
 } from './OpenCodeV2CustomProviderSection';
-import { fetchHubSecrets, fetchScopedStatus, type HubConfig, type HubNode, type HubSecretKey } from './api';
+import { fetchHubSecrets, fetchNodeStatus, type HubConfig, type HubNode, type HubSecretKey } from './api';
 import { useTranslation } from './i18n-react';
 import './i18n-hub-provider-management';
 import { checkOpenCodeV2NodeVersion } from './opencode-v2-version-gate';
@@ -217,7 +217,9 @@ export function OpenCodeV2ProviderPanel({
     }
     if (!opts?.silent) setLoading(true);
     if (!currentVersion) {
-      const statusRes = await fetchScopedStatus(cfg).catch(() => null);
+      const statusRes = await Promise.resolve()
+        .then(() => fetchNodeStatus(cfg, node.alias?.trim() || undefined))
+        .catch(() => null);
       if (!mountedRef.current || ctrl.signal.aborted) return;
       currentVersion = applyInitialStatusSessions(statusRes?.sessions as readonly ScopedStatusSessionRow[] | undefined);
     }
@@ -247,7 +249,7 @@ export function OpenCodeV2ProviderPanel({
     if (!opts?.silent && creds.length === 0 && !list.some(i => (i.connections?.length ?? 0) > 0)) {
       setTab('all');
     }
-  }, [cfg.serverUrl, cfg.token, cfg.networkId, node.node_id, node.version, resolvedVersion, applyInitialStatusSessions]);
+  }, [cfg.serverUrl, cfg.token, cfg.networkId, node.node_id, node.alias, node.version, resolvedVersion, applyInitialStatusSessions]);
 
   useEffect(() => { void loadAll(); }, [loadAll]);
 
