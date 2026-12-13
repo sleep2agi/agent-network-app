@@ -5,7 +5,7 @@ import { AppSwitch } from './AppSwitch';
 //            Esc(web)、点左侧遮罩、安卓返回键关闭。
 //   page   — 手机单栏:推进来的一整页(Modal,自己的窗口 ⇒ useModalSafePadding),‹ / 系统返回关闭;
 //            web 导出里再压一条 history,让浏览器「后退」也只关这一页。
-import { Fragment, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BackHandler, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { isHarmonyShell, registerHarmonyBackHandler } from './harmony-bridge';
 import { useEdgeSwipeBackBlock } from './edge-swipe-back-store';
@@ -18,7 +18,7 @@ import MobileWindowGlow from './MobileWindowGlow';
 import { mobileGlowActive } from './glow-mode';
 import { useModalSafePadding } from './safe-area-runtime';
 import { colors, radius, spacing, themeMode, type, weight } from './theme';
-import { ds } from './ui-scale';
+import { ds, uiScale } from './ui-scale';
 import {
   chatInfoDrawerWidth,
   chatInfoGroupTitleKey,
@@ -47,6 +47,38 @@ export const chatInfoRowTestId = (key: ChatInfoRowKey) => `chat-info-row-${key.r
 const WEB_PRESSABLE_RESET = Platform.OS === 'web'
   ? ({ outlineStyle: 'none', WebkitTapHighlightColor: 'transparent' } as any)
   : null;
+
+function isKeyboardFocusEvent(e: any): boolean {
+  if (Platform.OS !== 'web') return true;
+  const el = e?.currentTarget ?? e?.target ?? e?.nativeEvent?.target;
+  return typeof el?.matches === 'function' ? el.matches(':focus-visible') : true;
+}
+
+function estimateInlineTextPx(text: string, fontSize: number): number {
+  let w = 0;
+  for (const ch of text) {
+    if (/[\u3000-\u9fff\uff00-\uffef]/.test(ch)) w += fontSize;
+    else if (/[ilI1.,:·|!'\s]/.test(ch)) w += fontSize * 0.36;
+    else if (/[A-Z0-9%]/.test(ch)) w += fontSize * 0.62;
+    else w += fontSize * 0.54;
+  }
+  return Math.ceil(w);
+}
+
+function shouldStackContextSummary(opts: {
+  panelWidth: number;
+  title: string;
+  summary: string;
+  indicatorPx: number;
+}): boolean {
+  const fm = uiScale().fontMultiplier;
+  const effectiveW = opts.panelWidth > 0 ? opts.panelWidth : 360;
+  const cardInner = effectiveW - spacing.lg * 2 - 2 - (spacing.md + 2) * 2;
+  const avail = cardInner - 30 - spacing.md - 22;
+  const titlePx = estimateInlineTextPx(opts.title, type.body * fm);
+  const summaryPx = estimateInlineTextPx(opts.summary, 13 * fm);
+  return titlePx + spacing.sm + opts.indicatorPx + summaryPx > avail;
+}
 
 export default function ChatInfoPanel({
   visible,
@@ -120,17 +152,31 @@ export default function ChatInfoPanel({
   onCloseRef.current = onClose;
   const drawer = presentation === 'drawer';
   const drawerRef = useRef<any>(null);
+  const [contextKbFocused, setContextKbFocused] = useState(false);
   useEdgeSwipeBackBlock(visible);
 
   const effectiveStatusTone = statusTone ?? resolveChatInfoStatusTone(null, false, subtitle);
   const contextStatus = resolveContextReadingStatus({ opencodeUsage, agyQuota, runtime });
+  const effectivePanelWidth = drawer ? chatInfoDrawerWidth(paneWidth) : paneWidth;
+  const compactPanelSummary = effectivePanelWidth > 0 && effectivePanelWidth < 340;
+  const contextTitleText = t('token.context.details');
+  const contextSummaryText = contextStatus.kind === 'ready'
+    ? contextStatus.ring.pctText
+    : t(contextStatus.kind === 'unsupported' ? 'token.context.unsupportedShort' : 'token.context.noReading');
+  const stackContextSummary = shouldStackContextSummary({
+    panelWidth: effectivePanelWidth,
+    title: contextTitleText,
+    summary: contextSummaryText,
+    indicatorPx: contextStatus.kind === 'ready' ? 24 : 0,
+  });
 
   const telemetryAndSessionSection = (
     <>
       <AgyQuotaCard
         quota={agyQuota}
         variant="panel"
-        compactSummary={paneWidth > 0 && paneWidth < 340}
+        compactSummary={compactPanelSummary}
+        panelWidth={effectivePanelWidth}
         onOpenLogin={onOpenAgyLogin}
         testID="chat-info-agy-quota"
       />
@@ -142,45 +188,70 @@ export default function ChatInfoPanel({
         nodeId={nodeId}
         networkId={networkId}
         variant="panel"
-        compactSummary={paneWidth > 0 && paneWidth < 340}
+        compactSummary={compactPanelSummary}
+        panelWidth={effectivePanelWidth}
         testID="chat-info-token-usage"
       />
       {onOpenContextDetails ? (
         <View style={styles.insetCard} testID="chat-info-context-card">
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={
-              contextStatus.kind === 'ready'
-                ? `${t('token.context.details')} · ${contextStatus.ring.pctText}`
-                : `${t('token.context.details')} · ${t(contextStatus.kind === 'unsupported' ? 'token.context.unsupportedShort' : 'token.context.noReading')}`
-            }
+            accessibilityLabel={`${contextTitleText} · ${contextSummaryText}`}
             onPress={onOpenContextDetails}
+            onFocus={(e: any) => setContextKbFocused(isKeyboardFocusEvent(e))}
+            onBlur={() => setContextKbFocused(false)}
             testID="chat-info-context-details"
-            style={({ pressed, focused }: any) => [
+            style={({ pressed }: any) => [
               styles.insetRow,
               WEB_PRESSABLE_RESET,
-              focused && styles.focusedRow,
+              contextKbFocused && styles.focusedRow,
               pressed && styles.pressed,
             ]}
           >
-            <Text style={styles.insetLabel} numberOfLines={1}>
-              {t('token.context.details')}
-            </Text>
-            <View style={styles.insetRight}>
-              {contextStatus.kind === 'ready' ? (
-                <>
-                  <ContextRingSvg state={contextStatus.ring} size={18} strokeWidth={2} testID="chat-info-context-ring" />
-                  <Text style={styles.insetValue} numberOfLines={1} testID="chat-info-context-value">
-                    {contextStatus.ring.pctText}
-                  </Text>
-                </>
-              ) : (
-                <Text style={styles.insetMuted} numberOfLines={1} testID="chat-info-context-status">
-                  {t(contextStatus.kind === 'unsupported' ? 'token.context.unsupportedShort' : 'token.context.noReading')}
-                </Text>
-              )}
-              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+            <View
+              style={styles.panelIconSlot}
+              accessible={false}
+              importantForAccessibility="no-hide-descendants"
+              pointerEvents="none"
+            >
+              <View style={[styles.panelIconBadge, styles.iconBadgeNeutral]} testID="chat-info-context-icon-badge">
+                <Ionicons name="layers-outline" size={16} color={colors.textSecondary} />
+              </View>
             </View>
+            <View style={[styles.insetMain, stackContextSummary && styles.insetMainStacked]}>
+              <Text
+                style={[styles.insetLabel, stackContextSummary && styles.insetLabelStacked]}
+                numberOfLines={stackContextSummary ? 2 : 1}
+                testID="chat-info-context-title"
+              >
+                {contextTitleText}
+              </Text>
+              <View style={[styles.insetRight, stackContextSummary && styles.insetRightStacked]}>
+                {contextStatus.kind === 'ready' ? (
+                  <>
+                    <ContextRingSvg state={contextStatus.ring} size={18} strokeWidth={2} testID="chat-info-context-ring" />
+                    <Text style={styles.insetValue} numberOfLines={1} testID="chat-info-context-value">
+                      {contextStatus.ring.pctText}
+                    </Text>
+                  </>
+                ) : (
+                  <Text
+                    style={styles.insetMuted}
+                    numberOfLines={stackContextSummary ? 2 : 1}
+                    testID="chat-info-context-status"
+                  >
+                    {contextSummaryText}
+                  </Text>
+                )}
+              </View>
+            </View>
+            <Ionicons
+              name="chevron-forward"
+              size={16}
+              color={colors.textMuted}
+              style={styles.insetChevron}
+              testID="chat-info-context-chevron"
+            />
           </Pressable>
         </View>
       ) : null}
@@ -190,6 +261,7 @@ export default function ChatInfoPanel({
           cfg={cfg}
           target={sessionControlTarget}
           variant="panel"
+          panelWidth={effectivePanelWidth}
         />
       ) : null}
     </>
@@ -233,7 +305,7 @@ export default function ChatInfoPanel({
 
   const body = (
     <ScrollView
-      style={[styles.scroll, Platform.OS === 'web' && !drawer ? ({ scrollbarWidth: 'none' } as any) : null]}
+      style={[styles.scroll, Platform.OS === 'web' ? ({ scrollbarWidth: 'none' } as any) : null]}
       contentContainerStyle={styles.scrollContent}
       showsVerticalScrollIndicator={false}
       testID="chat-info-list"
@@ -570,7 +642,10 @@ const makeStyles = () => StyleSheet.create({
     backgroundColor: colors.card,
   },
   pressed: { backgroundColor: colors.groupedRowPressed },
-  focusedRow: { backgroundColor: colors.tonalBg },
+  focusedRow: {
+    backgroundColor: colors.tonalBg,
+    ...(Platform.OS === 'web' ? ({ boxShadow: `inset 0 0 0 2px ${colors.accent}` } as any) : null),
+  },
   focusedBtn: { borderColor: colors.accent, borderWidth: 1.5 },
   insetCard: {
     marginTop: spacing.md,
@@ -588,9 +663,36 @@ const makeStyles = () => StyleSheet.create({
     paddingVertical: spacing.sm + 2,
     flexDirection: 'row',
     alignItems: 'center',
+    backgroundColor: colors.card,
+  },
+  panelIconSlot: {
+    width: 30,
+    height: 30,
+    marginRight: spacing.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  panelIconBadge: {
+    width: 28,
+    height: 28,
+    borderRadius: radius.item,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  insetMain: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
-    backgroundColor: colors.card,
+  },
+  insetMainStacked: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    justifyContent: 'center',
+    gap: 2,
   },
   insetLabel: {
     color: colors.text,
@@ -598,24 +700,39 @@ const makeStyles = () => StyleSheet.create({
     fontWeight: weight.medium,
     flexShrink: 0,
   },
+  insetLabelStacked: {
+    flexShrink: 1,
+  },
   insetRight: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'flex-end',
     gap: 6,
     flexShrink: 1,
     minWidth: 0,
   },
+  insetRightStacked: {
+    justifyContent: 'flex-start',
+    alignSelf: 'stretch',
+  },
   insetValue: {
     color: colors.textSecondary,
-    fontSize: type.small,
+    fontSize: 13,
+    lineHeight: 18,
     fontWeight: weight.strong,
     fontVariant: ['tabular-nums'],
     flexShrink: 1,
   },
   insetMuted: {
     color: colors.textSecondary,
-    fontSize: type.small,
+    fontSize: 13,
+    lineHeight: 18,
+    fontVariant: ['tabular-nums'],
     flexShrink: 1,
+  },
+  insetChevron: {
+    marginLeft: 6,
+    flexShrink: 0,
   },
   divider: {
     height: StyleSheet.hairlineWidth,
