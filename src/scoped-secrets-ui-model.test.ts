@@ -1,11 +1,17 @@
-// #5675 PR-2 / PR-3 —— 节点密钥页列表读取不锁表单 + 8 秒超时降级 + 热生效四态映射单测与接线守卫。
+// #5675 PR-2 / PR-3 & #6178 PR 2 —— 节点密钥页表单解耦、8 秒超时降级、热生效四态映射、
+// 密钥库目录防串网刷新、403/失败重试状态机与 secretGrantsCapable=false 提示单测及接线守卫。
 import { readFileSync } from 'node:fs';
 import {
   SECRET_LIST_SOFT_TIMEOUT_MS,
+  classifyVaultCatalogResult,
+  isVaultCatalogResponseFresh,
   secretFormEditable,
   secretListStatusText,
   secretSaveDisabled,
   secretWriteOutcome,
+  shouldShowVaultCatalogCard,
+  vaultCatalogScopeKey,
+  vaultGrantsCapabilityNotice,
 } from './scoped-secrets-ui-model';
 import { SECRET_SHADOWED_COPY } from './chat-secret-auto-apply';
 
@@ -62,6 +68,79 @@ ck('NodeDetailScreen 把 secrets_hot_capable 透传给 ScopedSecretsSection',
 const chatCard = readFileSync(new URL('./ChatSecretCard.tsx', import.meta.url), 'utf8');
 ck('ChatSecretCard 透传 activation 到 runChatSecretAutoApply 且处理 shadowed 配色',
   chatCard.includes('activation,') && chatCard.includes("applyState === 'shadowed'") && chatCard.includes("action: 'reload'"));
+
+// ── #6178 PR 2: 密钥库目录防串网作用域、序列号保鲜、403/失败分类、能力提示与接线守卫 ──
+{
+  const scopeNoNet = vaultCatalogScopeKey({ serverUrl: 'https://hub.example', token: 'tok_a', networkId: undefined });
+  const scopeNetA = vaultCatalogScopeKey({ serverUrl: 'https://hub.example', token: 'tok_a', networkId: 'net_a' });
+  const scopeNetB = vaultCatalogScopeKey({ serverUrl: 'https://hub.example', token: 'tok_a', networkId: 'net_b' });
+  const scopeTokB = vaultCatalogScopeKey({ serverUrl: 'https://hub.example', token: 'tok_b', networkId: 'net_a' });
+  ck('vaultCatalogScopeKey 随 networkId 晚到、切网、换账号严格变化',
+    scopeNoNet !== scopeNetA && scopeNetA !== scopeNetB && scopeNetA !== scopeTokB);
+
+  ck('isVaultCatalogResponseFresh 拦截跨网迟到回包与旧序列号覆盖',
+    isVaultCatalogResponseFresh(scopeNetA, scopeNetA, 2, 2)
+    && !isVaultCatalogResponseFresh(scopeNetA, scopeNetB, 2, 2)
+    && !isVaultCatalogResponseFresh(scopeNetA, scopeNetA, 1, 2)
+    && !isVaultCatalogResponseFresh('', scopeNetA, 1, 1));
+
+  const ready3 = classifyVaultCatalogResult({ ok: true, keys: [{ key: 'A' }, { key: 'B' }, { key: 'C' }] }, 3);
+  const ready0 = classifyVaultCatalogResult({ ok: true, keys: [] }, 0);
+  const forbidden = classifyVaultCatalogResult({ ok: false, forbidden: true, error: '没有权限查看这个网络的密钥' }, 0);
+  const unsupported = classifyVaultCatalogResult({ ok: false, unsupported: true, error: '当前 Hub 版本还没有密钥目录接口，请先升级 Hub' }, 0);
+  const errTimeout = classifyVaultCatalogResult({ ok: false, error: '连接超时' }, 0);
+  const errNull = classifyVaultCatalogResult(null, 0);
+  ck('classifyVaultCatalogResult 严格区分 ready / 403 forbidden / unsupported / 可重试 error',
+    ready3.status === 'ready' && ready3.count === 3
+    && ready0.status === 'ready' && ready0.count === 0
+    && forbidden.status === 'forbidden' && forbidden.message.includes('权限')
+    && unsupported.status === 'unsupported' && unsupported.message.includes('升级 Hub')
+    && errTimeout.status === 'error' && errTimeout.message.includes('连接超时') && errTimeout.message.includes('重试')
+    && errNull.status === 'error' && errNull.message.includes('重试'),
+    { ready3, ready0, forbidden, unsupported, errTimeout, errNull });
+
+  const nodeCapFalse = vaultGrantsCapabilityNotice(false, true);
+  const machineCapFalse = vaultGrantsCapabilityNotice(false, false);
+  const capTrue = vaultGrantsCapabilityNotice(true, true);
+  const capUndef = vaultGrantsCapabilityNotice(undefined, true);
+  ck('vaultGrantsCapabilityNotice 仅在 secretGrantsCapable === false 时输出人话提示且不含 Daemon 或裸路径',
+    Boolean(nodeCapFalse?.unsupported)
+    && nodeCapFalse!.title.includes('此节点')
+    && nodeCapFalse!.body.includes('agent-node')
+    && !/Daemon|\/api\/|演示/i.test(`${nodeCapFalse!.title} ${nodeCapFalse!.body}`)
+    && Boolean(machineCapFalse?.unsupported)
+    && machineCapFalse!.title.includes('这台机器')
+    && !/Daemon|\/api\/|演示/i.test(`${machineCapFalse!.title} ${machineCapFalse!.body}`)
+    && capTrue === null
+    && capUndef === null,
+    { nodeCapFalse, machineCapFalse, capTrue, capUndef });
+
+  ck('shouldShowVaultCatalogCard 失败/403/加载中/空库/能力受限均显式展示，绝不因 vaultRows=0 静默隐藏',
+    shouldShowVaultCatalogCard({ formEditable: true, networkId: 'net_a', vaultCatalogState: errTimeout, vaultRowsCount: 0, hasCapabilityNotice: false })
+    && shouldShowVaultCatalogCard({ formEditable: true, networkId: 'net_a', vaultCatalogState: forbidden, vaultRowsCount: 0, hasCapabilityNotice: false })
+    && shouldShowVaultCatalogCard({ formEditable: true, networkId: 'net_a', vaultCatalogState: { status: 'loading' }, vaultRowsCount: 0, hasCapabilityNotice: false })
+    && shouldShowVaultCatalogCard({ formEditable: true, networkId: 'net_a', vaultCatalogState: ready0, vaultRowsCount: 0, hasCapabilityNotice: false })
+    && shouldShowVaultCatalogCard({ formEditable: true, networkId: 'net_a', vaultCatalogState: { status: 'idle' }, vaultRowsCount: 0, hasCapabilityNotice: true })
+    && !shouldShowVaultCatalogCard({ formEditable: false, networkId: 'net_a', vaultCatalogState: errTimeout, vaultRowsCount: 0, hasCapabilityNotice: true })
+    && !shouldShowVaultCatalogCard({ formEditable: true, networkId: '', vaultCatalogState: errTimeout, vaultRowsCount: 0, hasCapabilityNotice: true }));
+
+  // ScopedSecretsSection #6178 PR 2 源码接线守卫
+  ck('ScopedSecretsSection 随 vaultScope 变化自动重拉密钥库并带序列号/作用域防串网保护',
+    section.includes('vaultCatalogScopeKey(cfg)')
+    && section.includes('isVaultCatalogResponseFresh(')
+    && section.includes('vaultCatalogSeqRef')
+    && /useEffect\(\(\)\s*=>\s*\{[\s\S]*refreshVaultCatalog\(\)[\s\S]*\},\s*\[vaultScope,\s*refreshVaultCatalog\]\)/.test(section));
+  ck('ScopedSecretsSection 点击刷新按钮同步刷新节点密钥列表与 Hub 密钥库',
+    section.includes('handleRefreshAll')
+    && /const handleRefreshAll[\s\S]*void loadList\(\)[\s\S]*refreshVaultCatalog\(\)/.test(section)
+    && section.includes('testID="scoped-secret-refresh"') && section.includes('press={handleRefreshAll}'));
+  ck('ScopedSecretsSection 显式渲染 403/失败重试/能力受限区块，不再用 vaultRows.length > 0 静默隐藏',
+    !section.includes('{vaultRows.length > 0 && formEditable ? (')
+    && section.includes('scoped-secret-vault-error')
+    && section.includes('scoped-secret-vault-forbidden')
+    && section.includes('scoped-secret-vault-catalog-retry')
+    && section.includes('scoped-secret-vault-capability-notice'));
+}
 
 console.log(`scoped-secrets-ui-model: ${p}/${t} passed`);
 process.exit(p === t ? 0 : 1);

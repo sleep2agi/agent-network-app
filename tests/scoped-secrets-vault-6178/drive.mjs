@@ -1,0 +1,299 @@
+// #6178 PR 2 — Real Chromium verification of ScopedSecretsSection vault catalog refresh,
+// retryable failure UI, RBAC 403 distinction, stale-response guard, and secretGrantsCapable=false guidance.
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { serveExport, initScript, findChromium, TEST_LOCALE } from '../test-layout-sweep/harness.mjs';
+
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const WEB = process.env.WEB_DIR;
+const OUT = process.env.OUT;
+if (!WEB || !OUT) throw new Error('WEB_DIR and OUT are required');
+mkdirSync(OUT, { recursive: true });
+
+let passed = 0;
+let failed = 0;
+const report = [];
+const pngIndex = [];
+
+function ck(tag, name, ok, detail = '') {
+  report.push({ tag, name, ok, detail });
+  if (ok) {
+    passed++;
+    console.log(`PASS [${tag}] ${name}${detail ? ` — ${detail}` : ''}`);
+  } else {
+    failed++;
+    console.error(`FAIL [${tag}] ${name}${detail ? ` — ${detail}` : ''}`);
+  }
+}
+
+async function shot(page, file, desc) {
+  await page.screenshot({ path: `${OUT}/${file}` });
+  pngIndex.push({ file, desc });
+}
+
+function installVaultFixtures({
+  themeMode = 'light',
+  secretsMode = 'ok',
+  secretGrantsCapable = true,
+  initialVaultKeys = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY'],
+  alias = '通信牛测试',
+  nodeId = 'n_cow_test',
+}) {
+  try {
+    localStorage.setItem('theme_mode_v1', themeMode);
+    localStorage.setItem('theme_style_v1', 'warm-glow');
+    localStorage.setItem('anet.language.v1', 'zh');
+  } catch {}
+
+  const nowIso = new Date().toISOString();
+  window.__s6178 = {
+    secretsMode, // 'ok' | 'error' | 'forbidden' | 'empty' | 'unsupported'
+    vaultKeys: [...initialVaultKeys],
+    secretGrantsCapable,
+    vaultReads: 0,
+    nodeSecretReads: 0,
+    vaultReadPlan: null, // optional queue of { keys?, mode? }
+  };
+
+  const makeNode = () => ({
+    node_id: nodeId,
+    alias,
+    lifecycle_state: 'running',
+    runtime: 'codex-app-server',
+    version: '2.5.5',
+    lifecycle_controllable: false,
+    node_secrets_capable: true,
+    secrets_hot_capable: true,
+    secret_grants_capable: window.__s6178.secretGrantsCapable,
+    config_revision: 2,
+    config_snapshot: { model: 'gpt-5.3-codex', role: null },
+  });
+
+  const makeSession = () => ({
+    alias,
+    status: 'idle',
+    agent: 'codex',
+    runtime: 'codex-app-server',
+    node_id: nodeId,
+    network_id: 'net-sweep',
+    hostname: 'host-cow',
+    project_dir: '/work/cow',
+    version: '2.5.5',
+    model: 'gpt-5.3-codex',
+    node_secrets_capable: true,
+    secrets_hot_capable: true,
+    secret_grants_capable: window.__s6178.secretGrantsCapable,
+    updated_at: nowIso,
+  });
+
+  window.__routeOverride = (u, bodyText) => {
+    const p = u.pathname;
+    if (p === '/api/nodes') {
+      return { ok: true, nodes: [makeNode()], count: 1 };
+    }
+    if (p === '/api/status') {
+      return { ok: true, sessions: [makeSession()] };
+    }
+    if (p === '/api/secrets') {
+      window.__s6178.vaultReads += 1;
+      const step = Array.isArray(window.__s6178.vaultReadPlan) && window.__s6178.vaultReadPlan.length > 0
+        ? window.__s6178.vaultReadPlan.shift()
+        : null;
+      const mode = step?.mode ?? window.__s6178.secretsMode;
+      const keys = step?.keys ?? window.__s6178.vaultKeys;
+      if (mode === 'error') return { __status: 503, ok: false, error: 'vault_temporarily_unavailable' };
+      if (mode === 'forbidden') return { __status: 403, ok: false, error: 'forbidden' };
+      if (mode === 'unsupported') return { __status: 404, ok: false, error: 'not_found' };
+      if (mode === 'empty') return { ok: true, keys: [] };
+      return {
+        ok: true,
+        keys: keys.map((k) => ({ key: k, description: `synthetic ${k}`, group_name: '默认分组' })),
+      };
+    }
+    if (p === '/api/secret-grants') {
+      if (window.__s6178.secretsMode === 'forbidden') return { __status: 403, ok: false };
+      return { ok: true, grants: [] };
+    }
+    if (p === `/api/nodes/${nodeId}/secret-requests`) {
+      return { ok: true, requests: [] };
+    }
+    if (p === '/mcp') {
+      let rpc = {};
+      try { rpc = JSON.parse(bodyText || '{}'); } catch {}
+      const name = rpc?.params?.name;
+      const args = rpc?.params?.arguments || {};
+      if (name === 'daemon_provider_snapshot' && (args.action === 'node_secret_list' || args.action === 'secret_list')) {
+        window.__s6178.nodeSecretReads += 1;
+        const payload = { ok: true, request_id: 'nsk_11111111-1111-4111-8111-111111111111', status: 'pending' };
+        return { jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } };
+      }
+      if (name === 'daemon_provider_snapshot' && args.action === 'secret_read') {
+        const payload = {
+          ok: true,
+          request_id: 'nsk_11111111-1111-4111-8111-111111111111',
+          daemon_node_id: null,
+          node_id: nodeId,
+          status: 'succeeded',
+          snapshot: {
+            network_id: 'net-sweep',
+            daemon_node_id: null,
+            node_id: nodeId,
+            revision: 1,
+            activation: 'hot_applied',
+            keys: [{ key: 'EXISTING_NODE_KEY', source: 'node' }],
+          },
+        };
+        return { jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } };
+      }
+    }
+    return undefined;
+  };
+}
+
+async function openNodeSecrets(browser, opts) {
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 860 }, locale: TEST_LOCALE });
+  await ctx.addInitScript(initScript, { theme: opts.themeMode || 'light' });
+  await ctx.addInitScript(installVaultFixtures, opts);
+  const page = await ctx.newPage();
+  const pageErrors = [];
+  page.on('pageerror', (e) => pageErrors.push(String(e)));
+  await page.goto(`${web.url}?safeAreaSim=0,0,0,0`, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => Boolean(window.__anetLayoutSweep), null, { timeout: 15_000 });
+  await page.evaluate((alias) => window.__anetLayoutSweep.setScreen({ name: 'nodeDetail', alias }), opts.alias || '通信牛测试');
+  await page.getByTestId('node-section-nav').waitFor({ timeout: 15_000 });
+  await page.getByTestId('node-section-nav').getByText('密钥', { exact: true }).first().click();
+  await page.getByTestId('scoped-secrets').waitFor({ timeout: 15_000 });
+  await page.getByTestId('scoped-secret-vault-import').waitFor({ timeout: 15_000 });
+  return { ctx, page, pageErrors };
+}
+
+const web = await serveExport(WEB);
+const executablePath = process.env.CHROMIUM_EXECUTABLE || findChromium();
+const browser = await chromium.launch({ headless: true, executablePath, args: ['--no-sandbox'] });
+
+try {
+  // 1. Failure visible & retryable (never silently hidden), then Retry recovers + Refresh dual-refreshes both lists
+  {
+    const { ctx, page, pageErrors } = await openNodeSecrets(browser, {
+      themeMode: 'light',
+      secretsMode: 'error',
+      secretGrantsCapable: true,
+      initialVaultKeys: ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY'],
+    });
+    try {
+      await page.getByTestId('scoped-secret-vault-error').waitFor({ timeout: 10_000 });
+      await page.waitForTimeout(120);
+      await shot(page, 'scoped-secrets-error-retry.png', 'Vault catalog fetch failure shows visible error + Retry button instead of hiding');
+      const errText = await page.getByTestId('scoped-secret-vault-error').innerText();
+      const hasRetry = (await page.getByTestId('scoped-secret-vault-catalog-retry').count()) > 0;
+      ck('vault-error-retry', 'failed vault catalog is visible with Retry button (never silently hidden)', pageErrors.length === 0 && hasRetry && errText.includes('重试'), errText);
+
+      // Click Retry after Hub recovers -> vault keys appear!
+      await page.evaluate(() => { window.__s6178.secretsMode = 'ok'; });
+      await page.getByTestId('scoped-secret-vault-catalog-retry').click();
+      await page.getByTestId('scoped-secret-vault-toggle').waitFor({ timeout: 10_000 });
+      const toggleBefore = await page.getByTestId('scoped-secret-vault-toggle').innerText();
+      ck('vault-error-retry', 'clicking Retry recovers vault catalog (2 keys available)', toggleBefore.includes('2 把可用'), toggleBefore);
+
+      // Click top "刷新密钥名称" -> must refresh BOTH node secrets AND Hub vault catalog (2 -> 3 keys)
+      const countsBefore = await page.evaluate(() => ({
+        vaultReads: window.__s6178.vaultReads,
+        nodeReads: window.__s6178.nodeSecretReads,
+      }));
+      await page.evaluate(() => {
+        window.__s6178.vaultKeys = ['ANTHROPIC_API_KEY', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY'];
+      });
+      await page.getByTestId('scoped-secret-refresh').click();
+      await page.waitForFunction(
+        (prev) => window.__s6178.vaultReads > prev.vaultReads && window.__s6178.nodeSecretReads > prev.nodeReads,
+        countsBefore,
+        { timeout: 10_000 },
+      );
+      await page.waitForFunction(
+        () => (document.querySelector('[data-testid="scoped-secret-vault-toggle"]')?.textContent || '').includes('3 把可用'),
+        null,
+        { timeout: 10_000 },
+      );
+      const toggleAfter = await page.getByTestId('scoped-secret-vault-toggle').innerText();
+      await page.getByTestId('scoped-secret-vault-toggle').click();
+      await page.getByTestId('scoped-secret-vault-key-DEEPSEEK_API_KEY').waitFor({ timeout: 5_000 });
+      await shot(page, 'scoped-secrets-vault-ready.png', 'Clicking Refresh updates both node secret names and Hub vault catalog');
+      ck('dual-refresh', 'clicking Refresh sync-refreshes both node secrets and Hub vault catalog', toggleAfter.includes('3 把可用'), toggleAfter);
+
+      // Stale slow response guard: launch slow refresh returning STALE_OLD_KEY, immediately supersede with fast refresh returning FRESH_NEW_KEY
+      await page.evaluate(() => {
+        window.__stubDelayMs = 450;
+        window.__s6178.vaultReadPlan = [
+          { mode: 'ok', keys: ['STALE_OLD_KEY'] },
+          { mode: 'ok', keys: ['FRESH_NEW_KEY', 'OPENAI_API_KEY'] },
+        ];
+      });
+      await page.getByTestId('scoped-secret-refresh').click();
+      await page.waitForTimeout(80);
+      await page.evaluate(() => { window.__stubDelayMs = 0; });
+      await page.getByTestId('scoped-secret-refresh').click();
+      await page.getByTestId('scoped-secret-vault-key-FRESH_NEW_KEY').waitFor({ timeout: 5_000 });
+      await page.waitForTimeout(600);
+      const staleLeaked = (await page.locator('[data-testid="scoped-secret-vault-key-STALE_OLD_KEY"]').count()) > 0;
+      const freshKept = (await page.locator('[data-testid="scoped-secret-vault-key-FRESH_NEW_KEY"]').count()) > 0;
+      ck('stale-seq-guard', 'late stale vault catalog response does not overwrite fresher refresh', !staleLeaked && freshKept, `stale=${staleLeaked} fresh=${freshKept}`);
+    } finally {
+      await ctx.close();
+    }
+  }
+
+  // 2. RBAC 403 boundary distinct from network failure
+  {
+    const { ctx, page, pageErrors } = await openNodeSecrets(browser, {
+      themeMode: 'light',
+      secretsMode: 'forbidden',
+      secretGrantsCapable: true,
+    });
+    try {
+      await page.getByTestId('scoped-secret-vault-forbidden').waitFor({ timeout: 10_000 });
+      await page.waitForTimeout(100);
+      await shot(page, 'scoped-secrets-forbidden.png', 'RBAC 403 displays distinct permission guidance instead of generic failure or hiding');
+      const text = await page.getByTestId('scoped-secret-vault-forbidden').innerText();
+      const hasGenericErr = (await page.locator('[data-testid="scoped-secret-vault-error"]').count()) > 0;
+      ck('rbac-403', 'RBAC 403 renders distinct forbidden notice (not error, not hidden)', pageErrors.length === 0 && !hasGenericErr && text.includes('权限'), text);
+    } finally {
+      await ctx.close();
+    }
+  }
+
+  // 3. secretGrantsCapable === false explicit human-readable guidance (no Daemon jargon, manual save still editable)
+  {
+    const { ctx, page, pageErrors } = await openNodeSecrets(browser, {
+      themeMode: 'dark',
+      secretsMode: 'ok',
+      secretGrantsCapable: false,
+      initialVaultKeys: ['S2AGI_GITHUB_PAT'],
+    });
+    try {
+      await page.getByTestId('scoped-secret-vault-capability-notice').waitFor({ timeout: 10_000 });
+      await page.waitForTimeout(100);
+      await shot(page, 'scoped-secrets-capability-false.png', 'Dark mode explicit guidance when node reports secretGrantsCapable=false');
+      const noticeText = await page.getByTestId('scoped-secret-vault-capability-notice').innerText();
+      const wholeText = await page.getByTestId('scoped-secrets').innerText();
+      const saveDisabled = await page.getByTestId('scoped-secret-save').getAttribute('aria-disabled');
+      ck(
+        'capability-false',
+        'secretGrantsCapable=false renders clear upgrade guidance, avoids Daemon jargon, keeps manual form editable',
+        pageErrors.length === 0
+          && noticeText.includes('未开启密钥库授权')
+          && noticeText.includes('agent-node')
+          && !wholeText.includes('Daemon')
+          && saveDisabled !== 'true',
+        noticeText.slice(0, 80),
+      );
+    } finally {
+      await ctx.close();
+    }
+  }
+} finally {
+  await browser.close();
+  web.close();
+}
+
+writeFileSync(`${OUT}/metrics-6178.json`, JSON.stringify({ passed, failed, pngCount: pngIndex.length, pngIndex, report }, null, 2));
+console.log(`\nscoped-secrets-vault-6178: ${passed}/${passed + failed} passed, ${pngIndex.length} PNGs written`);
+if (failed > 0) process.exit(1);
