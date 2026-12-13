@@ -18,16 +18,14 @@ const chat = src('./ChatScreen.tsx');
 // 1) 写节点配置：这是「按节点记忆」的承载物。
 ck('切换写节点配置：带 nodeId / baseRevision / patch（model 由 helper 产出）',
   /updateNodeConfig\(cfgRef\.current,\s*\{[\s\S]{0,200}nodeId:\s*node\.node_id[\s\S]{0,140}baseRevision:\s*config\.config_revision[\s\S]{0,120}patch:\s*buildConfigPatch\(\{\s*model:\s*row\.key\s*\}\)/.test(palette));
-// 档位与模型同一个补丁里写，且**形状来自契约 helper**（null=清除 / 省略=不改 只在一处定义）。
+// 档位写入归聊天层独立控制器，且**形状来自契约 helper**（null=清除 / 省略=不改 只在一处定义）。
 ck('档位的 patch 形状来自 buildConfigPatch（不再就地拼字段）',
-  /patch:\s*buildConfigPatch\(\{\s*modelVariant:\s*next\s*\}\)/.test(palette));
-// #4823 —— 换档位不换模型时，补丁里**不得**出现 model key。
-//   daemon 侧 writeStock 判的是 `patch.model !== undefined`（key 在不在，不是值变没变），
-//   固定带当前 model 会让「单改档位」在旧 agent-node 上被拒 unsupported ⇒ 发最小补丁。
+  /patch:\s*buildConfigPatch\(\{\s*modelVariant:\s*next\s*\}\)/.test(chat));
+// #4823 / #6159 —— 换档位不换模型时，补丁里**不得**出现 model key。
 ck('换档位的补丁不带 model key（最小补丁，跨 agent-node 版本安全）',
-  !/patch:\s*buildConfigPatch\(\{[^}]*\bmodel:\s*effectiveModel[^}]*modelVariant:/.test(palette));
+  !/patch:\s*buildConfigPatch\(\{[^}]*\bmodel:\s*effectiveModel[^}]*modelVariant:/.test(chat + palette));
 ck('不再有「就地拼 {model, modelVariant}」的第二份实现',
-  !/patch:\s*\{\s*model:\s*effectiveModel,\s*modelVariant:/.test(palette));
+  !/patch:\s*\{\s*model:\s*effectiveModel,\s*modelVariant:/.test(chat + palette));
 // helper 语义锚点：显式 null 必须落 key（清除），省略必须不落 key（不动）。这两条一旦变，
 // 走 helper 的调用点会跟着变，而就地拼的调用点不会 —— 这正是收口的原因。
 {
@@ -50,15 +48,15 @@ ck('用 confirmComposerModelSwitch 判定（本次 updateId + 读回）',
 ck('只 ACK 未读回时给回执提示且不关面板',
   palette.includes('appliedNoReadback') && !/verdict\.ackOnly[\s\S]{0,120}closeRef\.current\(\)/.test(palette));
 
-// 3) 面板按节点重挂 + 渲染态带作用域身份（换节点/换账号不串）。
+// 3) 面板按节点重挂 + 渲染态带作用域身份（换节点/换账号不串，且使用稳定 wantedNodeId 避免打开时二次卸载重挂）。
 ck('面板 key 含 账号|网络|别名|节点',
-  /key=\{`\$\{cfg\.profileId \?\? cfg\.serverUrl\}\|\$\{cfg\.networkId \?\? ''\}\|\$\{alias\}\|\$\{targetNode\?\.node_id \?\? 'none'\}`\}/.test(chat));
+  /key=\{`\$\{cfg\.profileId \?\? cfg\.serverUrl\}\|\$\{cfg\.networkId \?\? ''\}\|\$\{alias\}\|\$\{wantedNodeId \?\? 'none'\}`\}/.test(chat));
 ck('渲染态用 scope 对象身份比较（A→B→A 也换新 scope）',
   /useMemo\(\(\) => \(\{\}\), \[cfg, alias\]\)/.test(chat) && /useMemo\(\(\) => \(\{\}\), \[composerModelScope, scopeToken\]\)/.test(chat));
 ck('scopeToken 含 profileId / serverUrl / networkId / alias / 节点',
   /\[cfg\.profileId, cfg\.serverUrl, cfg\.networkId, alias, wantedNodeId\]/.test(chat));
-ck('快照带 TTL，过期不显示（不拿旧节点值冒充当前）',
-  /expiresAt: Date\.now\(\) \+ 35_000/.test(chat) && /activeComposerModelValue\(/.test(chat));
+ck('快照按 scope 隔离，35s 仅作按需刷新门槛而非清空计时器（#6159）',
+  /shouldRefreshComposerConfig\(/.test(chat) && /activeScopedComposerConfig\(/.test(chat) && /activeComposerModelValue\(/.test(chat));
 
 // 5) #4822：档位是独立字段。换模型**不自动清除**档位（省略=不改），也不把“未知”当默认；
 //    原档位在新模型上不成立时，如实提示重选并**留在面板里**（不静默写 modelVariant:null）。

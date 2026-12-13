@@ -6,14 +6,17 @@
 //  3) 本次 update_id 的终局 ACK **且** 真实 config 读回匹配，才把新值交给 footer。
 //
 // 读不到目录就显示真实原因；没有当前模型就不打勾；不编 provider、不编档位。
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
 
 import { Ionicons } from './icons';
 import { t } from './i18n';
-import { colors, radius, spacing } from './theme';
+import { colors, radius } from './theme';
+import { elevated } from './elevation';
 import { ds } from './ui-scale';
+import { useModalSafePadding } from './safe-area-runtime';
+import ModalKeyboardAvoider from './ModalKeyboardAvoider';
 import {
   fetchHubNodes,
   fetchNodeConfig,
@@ -29,7 +32,6 @@ import { catalogErrorText, isOpenCodeV2Node, mergeReportedVariants, peerCatalogW
 import {
   acpModelChoices,
   acpModelErrorText,
-  classifyAcpSaveOutcome,
   filterAndGroupAgyModels,
   isAcpModelRuntime,
   isAgyRuntime,
@@ -37,17 +39,15 @@ import {
 } from './acp-model-edit';
 import { nodeProviderDaemon } from './node-provider-target';
 import { modelControlAvailability } from './node-model-change';
-import { buildConfigPatch, variantAfterModelSwitch, variantValueError, variantWritable } from './node-variant-patch';
-import { composerVariantLabel } from './composer-model-label';
+import { buildConfigPatch, variantAfterModelSwitch, type VariantChoices } from './node-variant-patch';
+import { evaluateModelWriteReadback, isUncertainNodeConfigWriteResult, pickAccessibleAccent } from './composer-variant-state';
 import { composerAgentCurrent, composerAgentSectionVisible, composerAgentSwitchable, composerAgents, confirmComposerAgentSwitch } from './composer-agent';
 import './i18n-composer-agent';
 import {
   confirmComposerModelSwitch,
   composerModelSwitchUnsupported,
-  confirmComposerVariantSwitch,
   paletteCatalogModels,
   paletteCurrentKey,
-  paletteVariantChoices,
   paletteView,
   type PaletteCatalogSnapshot,
   type PaletteRow,
@@ -56,6 +56,12 @@ import { OpenCodeV2ProviderModal } from './OpenCodeV2ProviderPanel';
 
 interface Props {
   cfg: HubConfig;
+  /** 桌面端允许打开即聚焦搜索；手机端取消强制 autoFocus，手点搜索才聚焦（#6159 DoD #3）。 */
+  desktop?: boolean;
+  /** 手机底部安全区高度（由 ChatScreen 传入，统一原生 Modal 底部 Sheet 安全区收尾）。 */
+  safeBottom?: number;
+  /** 同域预取命中的配置快照：打开 0ms 首帧即有值，不闪 loading、不重拉全节点。 */
+  initialConfig?: NodeConfigRead | null;
   /** 解析到的受权目标节点；null = 还在解析或没有唯一目标。 */
   node: HubNode | null;
   /** node=null 时的真实原因（无绑定 / 歧义 / 读取失败）。 */
@@ -65,6 +71,25 @@ interface Props {
   currentModel: string | null;
   /** 可信当前档位：undefined=未知，null=明确默认，string=选中档。 */
   currentVariant: string | null | undefined;
+  /** 同节点其他配置写入（如思考档位或 AGY 模型 pending/unconfirmed）在途或未决时置 true，确保同节点模型与档位写入互斥。 */
+  externalWriteBusy?: boolean;
+  /** 同节点当前是否处于「尚未确认」锁定态（允许查看状态与只读刷新，禁止发起新写入）。 */
+  unconfirmedLocked?: boolean;
+  onRefreshUnconfirmed?: () => void;
+  onUncertainModelWrite?: (info: {
+    nodeId: string;
+    requestedModel: string;
+    previousModel: string;
+    baseRevision?: number;
+    updateId?: string;
+    applyMode?: string;
+    requireEffectiveModel?: boolean;
+    reason: string;
+  }) => void;
+  onWriteBusyChange?: (busy: boolean) => void;
+  /** #6159 / #88022：AGY 模型行点选交由聊天层乐观立即收起（≤250ms）并后台确认/失败回退。 */
+  onOptimisticAgyModelSelect?: (modelId: string, activeConfig: NodeConfigRead | null) => void;
+  onModelSwitched?: (info: { nextModel: string; choices: VariantChoices; needsReselect: boolean }) => void;
   onReadback: (value: NodeConfigRead | null) => void;
   onClose: () => void;
   onOpenModelSettings?: () => void;
@@ -93,18 +118,107 @@ async function raceCatalogTimeout<T>(promise: Promise<T>, ms: number): Promise<T
 /** 写后读回：心跳间隔内等 model_effective（约 6s）。 */
 const READBACK_POLLS = 4;
 const READBACK_POLL_MS = 1500;
-// #4823 review（负责人）：ACK applied 但 variant 未回填时，UI 不能停在「等待」不管。
-// 每 30 秒重读一次，最多 60 分钟；读到目标值→已确认，读到别的值→不一致，超时→提示可刷新。
-const VARIANT_CONFIRM_POLL_MS = 30_000;
-const VARIANT_CONFIRM_MAX_MS = 60 * 60 * 1000;
 
 const INTERNAL_AGENTS = new Set(['compaction', 'title', 'summary']);
 
-export default function ComposerModelPalette({ cfg, node, targetError, onRetryTarget, currentModel, currentVariant, onReadback, onClose, onOpenModelSettings, onProviderChanged }: Props) {
+/** #6159 / #88022 / #88023：模块级稳定壳组件（避免内联定义导致打字重渲染卸载 Modal 与输入框）：
+ *  - 移动端：统一原生 Modal 底部 Sheet（半透明遮罩点外即关无穿透、顶角 20、安全区上方收尾、最大可用高 75%）；
+ *  - 桌面端：输入区上方锚定浮层卡片。 */
+function PaletteSurface({
+  desktop,
+  safeBottom,
+  windowHeight,
+  styles,
+  onClose,
+  testID = 'composer-model-sheet',
+  children,
+}: {
+  desktop: boolean;
+  safeBottom: number;
+  windowHeight: number;
+  styles: ReturnType<typeof makeStyles>;
+  onClose: () => void;
+  testID?: string;
+  children: ReactNode;
+}) {
+  const safe = useModalSafePadding('fullScreen');
+  if (desktop) {
+    return (
+      <View style={styles.card} testID={testID}>
+        {children}
+      </View>
+    );
+  }
+  const mobileSheetMaxHeight = Math.max(
+    260,
+    Math.round(((windowHeight || 844) - safe.paddingTop - safe.paddingBottom) * 0.75),
+  );
+  return (
+    <Modal
+      visible
+      transparent
+      statusBarTranslucent
+      animationType="none"
+      onRequestClose={onClose}
+    >
+      <ModalKeyboardAvoider scrim="rgba(0, 0, 0, 0.36)" style={styles.mobileModalRoot}>
+        <Pressable
+          testID="model-palette-backdrop"
+          accessibilityRole="button"
+          accessibilityLabel={t('chat.modelPicker.close')}
+          style={styles.mobileBackdrop}
+          onPress={onClose}
+        />
+        <View
+          testID={testID}
+          style={[
+            styles.mobileSheet,
+            {
+              maxHeight: mobileSheetMaxHeight,
+              paddingBottom: 16 + Math.max(0, safeBottom, safe.paddingBottom),
+            },
+          ]}
+          {...(Platform.OS === 'web' ? {
+            role: 'dialog',
+            'aria-modal': true,
+            'aria-label': t('chat.modelPicker.title'),
+          } as object : {})}
+        >
+          {children}
+        </View>
+      </ModalKeyboardAvoider>
+    </Modal>
+  );
+}
+
+export default function ComposerModelPalette({
+  cfg,
+  desktop = false,
+  safeBottom = 0,
+  initialConfig = null,
+  node,
+  targetError,
+  onRetryTarget,
+  currentModel,
+  currentVariant,
+  externalWriteBusy = false,
+  unconfirmedLocked = false,
+  onRefreshUnconfirmed,
+  onUncertainModelWrite,
+  onWriteBusyChange,
+  onOptimisticAgyModelSelect,
+  onModelSwitched,
+  onReadback,
+  onClose,
+  onOpenModelSettings,
+  onProviderChanged,
+}: Props) {
   const styles = makeStyles();
   const { height: windowHeight } = useWindowDimensions();
   const [query, setQuery] = useState('');
   const [providerModalOpen, setProviderModalOpen] = useState(false);
+  // #6159: Provider 设置、来源说明与 Agent 收纳进次级「更多设置」，默认收起不堆在模型列表底。
+  const [moreOpen, setMoreOpen] = useState(false);
   // 清单不是这台节点自己的（来自同类节点）时的说明；null = 来源就是这台节点。
   const [catalogNote, setCatalogNote] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<{ snapshot: PaletteCatalogSnapshot | null; loading: boolean; error: string | null }>({
@@ -130,7 +244,31 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
     return () => clearInterval(timer);
   }, [catalog.loading, catalogAttempt]);
   // undefined = 正在读；null = Hub 没这个接口/读失败；对象 = 真实读回。
-  const [config, setConfig] = useState<NodeConfigRead | null | undefined>(undefined);
+  // 命中同域预取时首帧直接使用 initialConfig，避免打开时闪 loading。
+  const [config, setConfig] = useState<NodeConfigRead | null | undefined>(() => (
+    initialConfig && (!node || initialConfig.node_id === node.node_id) ? initialConfig : undefined
+  ));
+  const initialConfigRef = useRef(initialConfig);
+  initialConfigRef.current = initialConfig;
+  // 聊天层只读刷新收敛出更新快照时，同步更新面板内的 config，避免留在面板内继续写入时撞旧 revision。
+  useEffect(() => {
+    if (!initialConfig || (node && initialConfig.node_id !== node.node_id)) return;
+    setConfig(prev => {
+      if (!prev || initialConfig.config_revision >= prev.config_revision) return initialConfig;
+      return prev;
+    });
+  }, [initialConfig, node?.node_id]);
+  const prevUnconfirmedLockedRef = useRef(unconfirmedLocked);
+  useEffect(() => {
+    if (prevUnconfirmedLockedRef.current && !unconfirmedLocked) {
+      setErrorText(null);
+      setErrorDetail(null);
+      setNotice(null);
+      setAcpError(null);
+      setAcpNotice(null);
+    }
+    prevUnconfirmedLockedRef.current = unconfirmedLocked;
+  }, [unconfirmedLocked]);
   // ACP 面板：非 agy（无目录手输）配置读到后把当前模型填进输入框（只填一次，别覆盖用户正在改的内容）。
   useEffect(() => {
     if (acpPrefilled || config === undefined) return;
@@ -145,10 +283,6 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
   const [modelSwitchUnsupported, setModelSwitchUnsupported] = useState(false);
   const [errorDetail, setErrorDetail] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  // 正在等节点回填档位的那次切换（panel 关闭/切节点时随之丢弃，不跨面板残留）。
-  const [pendingVariant, setPendingVariant] = useState<{ nodeId: string; updateId?: string; model: string; variant: string; startedAt: number } | null>(null);
-  // 超时后进入「无法确认」：给一个显式的「重新读取」入口，不写成失败。
-  const [variantUnconfirmed, setVariantUnconfirmed] = useState(false);
   const lock = useRef(false);
   const scope = useMemo(() => ({}), [node?.node_id, cfg.serverUrl, cfg.networkId, cfg.profileId, cfg.token]);
   const scopeRef = useRef<object | null>(scope);
@@ -161,21 +295,41 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
   readbackRef.current = onReadback;
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const writeBusyRef = useRef(onWriteBusyChange);
+  writeBusyRef.current = onWriteBusyChange;
+  const modelSwitchedRef = useRef(onModelSwitched);
+  modelSwitchedRef.current = onModelSwitched;
+  const effectiveBusy = busy || externalWriteBusy || unconfirmedLocked;
+  const checkColor = pickAccessibleAccent(colors.accent, colors.railActiveBg, colors.text, 3.0);
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    if (!desktop) {
+      const active = document.activeElement as HTMLElement | null;
+      const tag = active?.tagName?.toUpperCase() ?? '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || active?.isContentEditable) {
+        try { active?.blur(); } catch {}
+      }
+    }
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.preventDefault(); closeRef.current(); }
     };
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
-  }, []);
+  }, [desktop]);
 
   // 打开面板就读一次受权配置：footer 的基准值与写入用的 baseRevision 都来自它。
   // 这不是「乐观值」：它只是节点当前真实配置，切没切成仍由写后的 ACK+读回决定。
+  // 若同域预取已命中，先保留首帧配置再静默刷新，不把面板闪回 loading。
   useEffect(() => {
     if (!node) { setConfig(undefined); return; }
     let live = true;
-    setConfig(undefined);
+    const cached = initialConfigRef.current;
+    if (cached && cached.node_id === node.node_id) {
+      setConfig(cached);
+      setAgentConfigScope(scope);
+    } else {
+      setConfig(undefined);
+    }
     fetchNodeConfig(cfgRef.current, node.node_id)
       .then(value => {
         if (!live) return;
@@ -185,8 +339,8 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
       })
       .catch(() => {
         if (!live) return;
-        setConfig(null);
-        readbackRef.current(null);
+        setConfig(prev => prev ?? null);
+        if (!cached || cached.node_id !== node.node_id) readbackRef.current(null);
       });
     return () => { live = false; };
   }, [node?.node_id, cfg.serverUrl, cfg.networkId, cfg.profileId, cfg.token, scope]);
@@ -279,7 +433,6 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
   const loadingRemainingSec = Math.max(0, 15 - loadingElapsedSec);
   const catalogModels = useMemo(() => paletteCatalogModels(catalog.snapshot), [catalog.snapshot]);
   const currentKey = paletteCurrentKey(currentModel, catalogModels);
-  const choices = paletteVariantChoices(catalog.snapshot, currentKey);
   const v2 = !!node && isOpenCodeV2Node(node);
   // #1428 审阅意见（通信客户端欧 2026-11-13）：只在**明确不是 V2** 时才锁成只读卡。
   // 「未知」不是「不支持」—— 老 Hub / 字段没读到时 runtime 可能为空，那时 `!v2` 成立，
@@ -291,10 +444,6 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
   const acpRuntime = !!node && isAcpModelRuntime(node.runtime);
   const knownNonV2 = !!node && !acpRuntime && (generation === 'v1' || (!!node.runtime && !v2));
   const availability = modelControlAvailability(config ?? null, { hotModel: v2 });
-  const variantGate = variantWritable({
-    variantCapable: config?.opencode_variant_config_capable === true || config?.variant_capable === true,
-    runtime: node?.runtime ?? null,
-  });
   const agentConfig = agentConfigScope === scope ? config : null;
   // admin 2026-11-11（手机截图）：compaction / title / summary 是 OpenCode 内部用的 agent，
   // 用户不会去切；只在它恰好是当前值时才显示。
@@ -302,28 +451,34 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
   const agentWritable = composerAgentSwitchable(agentConfig);
   const currentAgent = composerAgentCurrent(agentConfig);
   const showAgentSection = composerAgentSectionVisible(agentConfig);
-  // admin 2026-11-11「切换模型的体验太差」：agent 改成一行芯片后，模型列表不再让出一半高度。
-  // 面板整体（搜索 + 列表 + 来源 + 档位 + agent）必须落在屏幕内：手机上原来列表独占半屏，
-  // 再加下面两段，顶端顶进了状态栏（admin 2026-11-11 手机截图）。列表高度扣掉下面那几段。
-  const belowList = 90 + (agents.length ? 40 + 36 * Math.ceil(agents.length / 4) : 0);
-  const listMax = Math.max(140, Math.min(430, Math.round((windowHeight || 800) * 0.62) - 140 - belowList));
+  // #6159: 思考档位已独立拆出，来源/Provider/Agent 收纳在折叠「更多设置」，列表区干净且完整落在视口内。
+  const belowList = moreOpen ? 120 + (agents.length ? 36 * Math.ceil(agents.length / 4) : 0) : 52;
+  const listMax = Math.max(150, Math.min(420, Math.round((windowHeight || 800) * 0.56) - 110 - belowList));
   const [activeAgent, setActiveAgent] = useState<string | null>(null);
 
   const applyAgent = async (agent: string) => {
-    if (!node || !config || !agentWritable || lock.current || !agents.includes(agent) || config.agent === agent) return;
+    if (!node || !config || !agentWritable || lock.current || effectiveBusy || !agents.includes(agent) || config.agent === agent) return;
     setModelSwitchUnsupported(false);
     const requestScope = scope;
     const requestCfg = cfg;
     const live = () => scopeRef.current === requestScope;
     lock.current = true;
     setBusy(true);
+    writeBusyRef.current?.(true);
     setErrorText(null);
     setErrorDetail(null);
     setNotice(null);
     try {
       const res = await updateNodeConfig(requestCfg, { nodeId: node.node_id, baseRevision: config.config_revision, patch: { agent } });
       if (!live()) return;
-      if (!res.ok) { setErrorText(res.error); return; }
+      if (!res.ok) {
+        if (isUncertainNodeConfigWriteResult(res)) {
+          setNotice(t('chat.variantStatus.unconfirmed'));
+          return;
+        }
+        setErrorText(res.error);
+        return;
+      }
       // Acceptance is not application. Read only, never replay a timed-out write.
       for (let i = 0; i < 12; i++) {
         if (!live()) return;
@@ -347,6 +502,7 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
       if (live()) setErrorText(error instanceof Error ? error.message : String(error));
     } finally {
       lock.current = false;
+      writeBusyRef.current?.(false);
       if (live()) setBusy(false);
     }
   };
@@ -359,7 +515,7 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
   };
 
   const applyModel = async (row: PaletteRow) => {
-    if (!node || lock.current) return;
+    if (!node || lock.current || effectiveBusy) return;
     if (row.key === currentKey) { closeRef.current(); return; }
     setModelSwitchUnsupported(false);
     if (!config) {
@@ -374,10 +530,16 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
     }
     lock.current = true;
     setBusy(true);
+    writeBusyRef.current?.(true);
     setErrorText(null);
     setErrorDetail(null);
     setNotice(null);
+    const baseRevision = config.config_revision;
+    let writeSubmitted = false;
+    let acceptedUpdateId: string | undefined;
+    let effectiveApplyMode = 'hot';
     try {
+      writeSubmitted = true;
       const res = await updateNodeConfig(cfgRef.current, {
         nodeId: node.node_id,
         baseRevision: config.config_revision,
@@ -385,6 +547,20 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
         patch: buildConfigPatch({ model: row.key }),
       });
       if (!res.ok) {
+        if (isUncertainNodeConfigWriteResult(res)) {
+          onUncertainModelWrite?.({
+            nodeId: node.node_id,
+            requestedModel: row.key,
+            previousModel: currentKey ?? '',
+            baseRevision,
+            updateId: undefined,
+            applyMode: 'hot',
+            requireEffectiveModel: true,
+            reason: res.error || 'transport_uncertain',
+          });
+          setNotice(t('chat.variantStatus.unconfirmed'));
+          return;
+        }
         if (res.conflict) await reloadConfig();
         if (v2 && !res.conflict && composerModelSwitchUnsupported(res.error)) {
           setModelSwitchUnsupported(true);
@@ -393,11 +569,18 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
         setErrorText(res.conflict ? t('chat.modelPicker.conflict') : t('chat.modelPicker.failed', { message: res.error }));
         return;
       }
+      acceptedUpdateId = res.update_id;
+      effectiveApplyMode = res.apply_mode ?? 'hot';
       // 热切换的 ACK 很快，但 model_effective 跟着下一次心跳才到：短轮询，别拿第一次读回下结论。
       let after = await fetchNodeConfig(cfgRef.current, node.node_id);
       let verdict = confirmComposerModelSwitch({ after, updateId: res.update_id, requested: row.key });
       const rejected = () => v2 && composerModelSwitchUnsupported(null, { updateId: res.update_id, last: after?.last_update });
-      for (let i = 0; !verdict.confirmed && !rejected() && i < READBACK_POLLS; i += 1) {
+      const terminalFailed = () => {
+        const last = after?.last_update;
+        return !!res.update_id && !!last?.update_id && last.update_id === res.update_id
+          && (last.status === 'rejected' || last.status === 'failed' || last.status === 'timeout');
+      };
+      for (let i = 0; !verdict.confirmed && !rejected() && !terminalFailed() && i < READBACK_POLLS; i += 1) {
         await new Promise(r => setTimeout(r, READBACK_POLL_MS));
         after = await fetchNodeConfig(cfgRef.current, node.node_id);
         verdict = confirmComposerModelSwitch({ after, updateId: res.update_id, requested: row.key });
@@ -408,12 +591,38 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
         setModelSwitchUnsupported(true);
         return;
       }
+      if (terminalFailed()) {
+        setErrorText(t('chat.modelPicker.failed', { message: after?.last_update?.error?.trim() || after?.last_update?.status || verdict.reason }));
+        setErrorDetail(verdict.reason);
+        return;
+      }
       if (!verdict.confirmed && res.update_id && after?.last_update?.update_id === res.update_id
           && after.last_update.status === 'restarting') {
+        onUncertainModelWrite?.({
+          nodeId: node.node_id,
+          requestedModel: row.key,
+          previousModel: currentKey ?? '',
+          baseRevision,
+          updateId: res.update_id,
+          applyMode: res.apply_mode ?? 'restart',
+          requireEffectiveModel: true,
+          reason: 'restarting',
+        });
         setNotice(t('chat.modelPicker.switchRestarting'));
         return;
       }
       if (!verdict.confirmed && !verdict.ackOnly) {
+        // #88051：已受理（拿到 update_id）但短轮询未确认终态（非明确终局失败），由聊天层建 unconfirmed 锁。
+        onUncertainModelWrite?.({
+          nodeId: node.node_id,
+          requestedModel: row.key,
+          previousModel: currentKey ?? '',
+          baseRevision,
+          updateId: res.update_id,
+          applyMode: effectiveApplyMode,
+          requireEffectiveModel: true,
+          reason: verdict.reason,
+        });
         setErrorText(t('chat.modelPicker.failed', { message: t('chat.modelPicker.acceptedUnconfirmed') }));
         setErrorDetail(verdict.reason);
         return;
@@ -429,7 +638,17 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
       // #4823 review —— 顺序很重要：ackOnly 的意思是「只收到 ACK、没读回到新模型」，
       // 这时连「模型已切换」都不能断言。所以 ackOnly 必须先判，再谈档位要不要重选。
       if (verdict.ackOnly) {
-        // 没有会话级读回，footer 不能冒充 model_effective；只给明确的回执提示，不关面板。
+        // 没有会话级读回，footer 不能冒充 model_effective；同时保留聊天层 unconfirmed 锁直至读回确认终态。
+        onUncertainModelWrite?.({
+          nodeId: node.node_id,
+          requestedModel: row.key,
+          previousModel: currentKey ?? '',
+          baseRevision,
+          updateId: res.update_id,
+          applyMode: effectiveApplyMode,
+          requireEffectiveModel: true,
+          reason: verdict.reason,
+        });
         setNotice(t('chat.modelPicker.appliedNoReadback', { model: row.key }));
         return;
       }
@@ -437,155 +656,49 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
         // 提示里只说「为什么要重选」，不展示 helper 的 reason 原文（那是开发判据，且中文会插进英文界面）。
         setNotice(t(`chat.modelPicker.variantNeedsReselect.${carry.code}`));
         readbackRef.current(after);
-        return;   // 不关面板：让用户当场重选深度
+        modelSwitchedRef.current?.({ nextModel: row.key, choices: row.choices, needsReselect: true });
+        return;   // 不关面板：保留清晰提示，不静默清除档位
       }
       readbackRef.current(after);
+      modelSwitchedRef.current?.({ nextModel: row.key, choices: row.choices, needsReselect: false });
       closeRef.current();
     } catch (error) {
-      setErrorText(t('chat.modelPicker.failed', { message: error instanceof Error ? error.message : String(error) }));
-    } finally {
-      lock.current = false;
-      setBusy(false);
-    }
-  };
-
-  const applyVariant = async (next: string | null) => {
-    if (!node || lock.current) return;
-    setModelSwitchUnsupported(false);
-    if (!config) {
-      setErrorText(t('chat.modelPicker.noConfig'));
-      setErrorDetail(null);
-      return;
-    }
-    if (!variantGate.ok) {
-      setErrorText(variantGate.reason);
-      setErrorDetail(null);
-      return;
-    }
-    const effectiveModel = (config.model_effective ?? '').trim();
-    if (!effectiveModel) {
-      setErrorText(t('chat.modelPicker.noConfig'));
-      setErrorDetail(t('chat.modelPicker.effectiveModelUnknown'));
-      return;
-    }
-    const invalid = variantValueError(next);
-    if (invalid) {
-      setErrorText(t('chat.modelPicker.failed', { message: invalid }));
-      return;
-    }
-    lock.current = true;
-    setBusy(true);
-    setErrorText(null);
-    setErrorDetail(null);
-    setNotice(null);
-    try {
-      const res = await updateNodeConfig(cfgRef.current, {
-        nodeId: node.node_id,
-        baseRevision: config.config_revision,
-        // 走契约 helper：null=清除 / 省略=不改 的语义只有一处定义，避免生产代码另拼一份。
-        // #4823 —— **只发档位，不带 model**：这里只是换档位，模型没变。
-        //   daemon 侧 writeStock 判的是 `patch.model !== undefined`（key 在不在，不是值变没变），
-        //   所以固定带上当前 model 会让「单改档位」在**旧 agent-node** 上被拒 unsupported。
-        //   客户端不知道对面 agent-node 版本 ⇒ 发最小补丁在任何版本都安全。
-        patch: buildConfigPatch({ modelVariant: next }),
-      });
-      if (!res.ok) {
-        if (res.conflict) await reloadConfig();
-        setErrorText(res.conflict ? t('chat.modelPicker.conflict') : t('chat.modelPicker.failed', { message: res.error }));
-        return;
-      }
-      const after = await fetchNodeConfig(cfgRef.current, node.node_id);
-      if (after) setConfig(after);
-      const verdict = confirmComposerVariantSwitch({
-        after,
-        updateId: res.update_id,
-        requestedModel: effectiveModel,
-        requestedVariant: next,
-      });
-      if (!verdict.confirmed) {
-        // #4823（负责人 2026-11-19）：ACK 已 applied 但节点还没回填 variant ⇒ 显示「已下发，等待节点确认」，
-        // 不当失败。生产实测回填可能延迟到几十分钟（模型字段是即时的）。
-        if (verdict.pending) {
-          setErrorText(null);
-          setErrorDetail(null);
-          setNotice(t('chat.modelPicker.variantPending', { value: next ?? t('chat.variantDefaultShort') }));
-          // 进入「等节点确认」：由下面的 effect 持续轮询，直到确认 / 不一致 / 超时。
-          if (next) {
-            setVariantUnconfirmed(false);
-          setPendingVariant({ nodeId: node.node_id, updateId: res.update_id, model: effectiveModel, variant: next, startedAt: Date.now() });
-          }
-          return;
-        }
-        setErrorText(t('chat.modelPicker.failed', { message: t('chat.modelPicker.variantAcceptedUnconfirmed') }));
-        setErrorDetail(t('chat.modelPicker.variantUnknownDetail', { reason: verdict.reason }));
-        return;
-      }
-      setConfig(after);
-      readbackRef.current(after);
-      setNotice(t('chat.modelPicker.variantApplied', { value: next ?? t('chat.variantDefaultShort') }));
-    } catch (error) {
-      setErrorText(t('chat.modelPicker.failed', { message: error instanceof Error ? error.message : String(error) }));
-    } finally {
-      lock.current = false;
-      setBusy(false);
-    }
-  };
-
-  // #4823 review（负责人）：pending 不能永远挂着。每 30s 重读一次，最多 60 分钟；
-  // 面板关闭（组件卸载）或切节点时停掉，绝不跨会话继续轮询。
-  useEffect(() => {
-    if (!pendingVariant) return;
-    if (!node || node.node_id !== pendingVariant.nodeId) { setPendingVariant(null); return; }
-    let alive = true;
-    const tick = async () => {
-      if (!alive) return;
-      if (Date.now() - pendingVariant.startedAt > VARIANT_CONFIRM_MAX_MS) {
-        setPendingVariant(null);
-        setErrorText(null);
-        setErrorDetail(null);
-        // review（负责人）：超时不是失败 —— 显示「无法确认（节点未回读）」，面板里仍有重新读取入口。
-        setNotice(t('chat.modelPicker.variantPendingTimeout'));
-        setVariantUnconfirmed(true);
-        return;
-      }
-      try {
-        const after = await fetchNodeConfig(cfgRef.current, pendingVariant.nodeId);
-        if (!alive || !after) return;
-        setConfig(after);
-        const verdict = confirmComposerVariantSwitch({
-          after,
-          updateId: pendingVariant.updateId,
-          requestedModel: pendingVariant.model,
-          requestedVariant: pendingVariant.variant,
+      if (writeSubmitted) {
+        onUncertainModelWrite?.({
+          nodeId: node.node_id,
+          requestedModel: row.key,
+          previousModel: currentKey ?? '',
+          baseRevision,
+          updateId: acceptedUpdateId,
+          applyMode: effectiveApplyMode,
+          requireEffectiveModel: true,
+          reason: error instanceof Error ? error.message : String(error),
         });
-        if (verdict.confirmed) {
-          setPendingVariant(null);
-          setVariantUnconfirmed(false);
-          setErrorText(null);
-          setErrorDetail(null);
-          readbackRef.current(after);
-          setNotice(t('chat.modelPicker.variantApplied', { value: pendingVariant.variant }));
-          return;
-        }
-        if (!verdict.pending) {
-          // 回填了但值不对 —— 这是真失败，不再继续等。
-          setPendingVariant(null);
-          setNotice(null);
-          setErrorText(t('chat.modelPicker.failed', { message: t('chat.modelPicker.variantAcceptedUnconfirmed') }));
-          setErrorDetail(t('chat.modelPicker.variantUnknownDetail', { reason: verdict.reason }));
-        }
-      } catch { /* 网络抖动不算失败：等下一次 tick */ }
-    };
-    const timer = setInterval(() => { void tick(); }, VARIANT_CONFIRM_POLL_MS);
-    return () => { alive = false; clearInterval(timer); };
-  }, [pendingVariant, node?.node_id]);
+        setNotice(t('chat.variantStatus.unconfirmed'));
+      } else {
+        setErrorText(t('chat.modelPicker.failed', { message: error instanceof Error ? error.message : String(error) }));
+      }
+    } finally {
+      lock.current = false;
+      writeBusyRef.current?.(false);
+      setBusy(false);
+    }
+  };
+
+  const surfaceProps = {
+    desktop,
+    safeBottom,
+    windowHeight,
+    styles,
+    onClose: () => closeRef.current(),
+  };
 
   // 2026-12-07 —— 旧版 dsh-anet 插件上报的会话没有 node_id：换模型本来就要拒绝（不能拿 alias 或别的节点
   // 顶替，会把 A 节点的模型写进 B 节点），但「查看」不该只剩一段红字。这里给一张只读卡：会话上报的模型
   // + 不能切的原因，不查目录、不猜节点。
   if (!node) {
     return (
-      <View style={styles.card} testID="composer-model-sheet">
+      <PaletteSurface {...surfaceProps} testID="composer-model-sheet">
         <View style={styles.searchBar} testID="model-palette-unlinked">
           <Ionicons name="cube-outline" size={16} color={colors.textMuted} />
           <Text style={styles.searchInput} numberOfLines={1} testID="model-palette-unlinked-model">
@@ -595,17 +708,16 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
             testID="model-palette-close"
             accessibilityRole="button"
             accessibilityLabel={t('chat.modelPicker.close')}
-            hitSlop={8}
             onPress={() => closeRef.current()}
-            style={{ marginLeft: 8, padding: 2 }}
+            style={styles.closeButton}
           >
-            <Ionicons name="close" size={18} color={colors.textMuted} />
+            <Ionicons name="close" size={20} color={colors.textSecondary} />
           </Pressable>
         </View>
         <Text style={styles.source} testID="model-palette-unlinked-note">
           {t('chat.modelPicker.nodeUnregistered')}
         </Text>
-      </View>
+      </PaletteSurface>
     );
   }
 
@@ -619,7 +731,7 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
     const configuredModel = (config?.model ?? '').trim();
     const activeAcpModel = (configuredModel || currentModel || '').trim();
     const saveAcpModel = async (explicitModel?: string, opts?: { closeOnHotApplied?: boolean }) => {
-      if (!node || acpSaving) return;
+      if (!node || acpSaving || effectiveBusy) return;
       const checked = normalizeAcpModelId(explicitModel ?? acpDraft);
       if (!checked.ok) { setAcpError(acpModelErrorText(checked.error)); return; }
       if (explicitModel !== undefined && checked.value === activeAcpModel && (!currentModel || checked.value === currentModel.trim())) {
@@ -627,8 +739,13 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
         return;
       }
       setAcpSaving(true);
+      writeBusyRef.current?.(true);
       setAcpError(null);
       setAcpNotice(null);
+      let acpBaseRevision: number | undefined;
+      let acpWriteSubmitted = false;
+      let acpAcceptedUpdateId: string | undefined;
+      let acpEffectiveApplyMode: string = agyRuntime && agyHotCapable ? 'hot' : 'restart';
       try {
         let activeConfig = config ?? null;
         if (!activeConfig) {
@@ -640,12 +757,28 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
           return;
         }
         const baseRevision = activeConfig.config_revision;
+        acpBaseRevision = baseRevision;
+        acpWriteSubmitted = true;
         const res = await updateNodeConfig(cfgRef.current, {
           nodeId: node.node_id,
           baseRevision,
           patch: buildConfigPatch({ model: checked.value }),
         });
         if (!res.ok) {
+          if (isUncertainNodeConfigWriteResult(res)) {
+            onUncertainModelWrite?.({
+              nodeId: node.node_id,
+              requestedModel: checked.value,
+              previousModel: activeAcpModel,
+              baseRevision,
+              updateId: undefined,
+              applyMode: acpEffectiveApplyMode,
+              requireEffectiveModel: true,
+              reason: res.error || 'transport_uncertain',
+            });
+            setAcpNotice(t('chat.variantStatus.unconfirmed'));
+            return;
+          }
           if (res.conflict) {
             await reloadConfig();
             setAcpError(t('chat.modelPicker.conflict'));
@@ -654,41 +787,39 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
           setAcpError(t('chat.modelPicker.failed', { message: res.error }));
           return;
         }
+        acpAcceptedUpdateId = res.update_id;
         const effectiveApplyMode = res.apply_mode ?? (agyRuntime && agyHotCapable ? 'hot' : 'restart');
+        acpEffectiveApplyMode = effectiveApplyMode;
         const expectHot = effectiveApplyMode === 'hot';
         const pollDelays = expectHot ? [300, 600, 900, 1200] : [200];
         let after: NodeConfigRead | null = null;
-        let outcome = classifyAcpSaveOutcome({
-          applyMode: effectiveApplyMode,
-          after: null,
-          updateId: res.update_id,
-          requested: checked.value,
-          baseRevision,
-        });
+        let judged: ReturnType<typeof evaluateModelWriteReadback> = { kind: 'pending', reason: 'restarting' };
         for (let i = 0; i < pollDelays.length; i += 1) {
           await new Promise(resolve => setTimeout(resolve, pollDelays[i]));
           after = await fetchNodeConfig(cfgRef.current, node.node_id).catch(() => null);
-          outcome = classifyAcpSaveOutcome({
-            applyMode: effectiveApplyMode,
+          judged = evaluateModelWriteReadback({
             after,
             updateId: res.update_id,
-            requested: checked.value,
+            requestedModel: checked.value,
+            previousModel: activeAcpModel,
             baseRevision,
+            applyMode: effectiveApplyMode,
+            requireEffectiveModel: true,
           });
-          if (outcome.kind === 'applied' || outcome.kind === 'failed') break;
+          if (judged.kind === 'confirmed' || judged.kind === 'rejected') break;
         }
         // 无论终局如何都换上最新配置：revision 已抬高，留旧值下次必撞 revision_conflict。
         if (after) {
           setConfig(after);
           readbackRef.current(after);
         }
-        if (outcome.kind === 'failed') {
-          setAcpError(t('chat.modelPicker.failed', { message: outcome.reason }));
+        if (judged.kind === 'rejected') {
+          setAcpError(t('chat.modelPicker.failed', { message: judged.reason }));
           return;
         }
-        if (outcome.kind === 'applied') {
+        if (judged.kind === 'confirmed') {
           setAcpDraft('');
-          if (outcome.hot) {
+          if (expectHot) {
             setAcpNotice(t('chat.modelPicker.acpHotApplied', { value: checked.value }));
             if (opts?.closeOnHotApplied) { closeRef.current(); return; }
           } else {
@@ -696,11 +827,38 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
           }
           return;
         }
+        // #88053：已受理但尚未读回匹配本次 update_id 终局 applied + 目标模型生效，
+        // 通知聊天层以 requireEffectiveModel=true 保持同节点 unconfirmed 互斥锁直至真实生效或终局失败。
+        onUncertainModelWrite?.({
+          nodeId: node.node_id,
+          requestedModel: checked.value,
+          previousModel: activeAcpModel,
+          baseRevision,
+          updateId: res.update_id,
+          applyMode: effectiveApplyMode,
+          requireEffectiveModel: true,
+          reason: judged.reason,
+        });
         setAcpDraft('');
         setAcpNotice(t('chat.modelPicker.acpRestarting', { value: checked.value }));
       } catch (e) {
-        setAcpError(t('chat.modelPicker.failed', { message: e instanceof Error ? e.message : String(e) }));
+        if (acpWriteSubmitted) {
+          onUncertainModelWrite?.({
+            nodeId: node.node_id,
+            requestedModel: checked.value,
+            previousModel: activeAcpModel,
+            baseRevision: acpBaseRevision,
+            updateId: acpAcceptedUpdateId,
+            applyMode: acpEffectiveApplyMode,
+            requireEffectiveModel: true,
+            reason: e instanceof Error ? e.message : String(e),
+          });
+          setAcpNotice(t('chat.variantStatus.unconfirmed'));
+        } else {
+          setAcpError(t('chat.modelPicker.failed', { message: e instanceof Error ? e.message : String(e) }));
+        }
       } finally {
+        writeBusyRef.current?.(false);
         setAcpSaving(false);
       }
     };
@@ -718,68 +876,105 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
         : t('chat.modelPicker.agySourceFallback', { count: acpChoices.models.length });
       const modeText = agyHotCapable ? t('chat.modelPicker.agyModeHot') : t('chat.modelPicker.agyModeRestart');
       const configDiffers = !!configuredModel && !!currentModel && configuredModel !== currentModel.trim();
+      const handleAgyRowPress = (modelId: string) => {
+        if (effectiveBusy || acpSaving) return;
+        if (modelId === activeAcpModel && (!currentModel || modelId === currentModel.trim())) {
+          closeRef.current();
+          return;
+        }
+        if (onOptimisticAgyModelSelect) {
+          onOptimisticAgyModelSelect(modelId, config ?? null);
+          return;
+        }
+        void saveAcpModel(modelId, { closeOnHotApplied: true });
+      };
       return (
-        <View style={styles.card} testID="composer-model-sheet">
-          <View style={styles.searchBar} testID="model-palette-acp">
-            <Ionicons name="search-outline" size={16} color={colors.textMuted} />
+        <PaletteSurface {...surfaceProps} testID="composer-model-sheet">
+          <View style={[styles.paletteHeader, !desktop && styles.mobilePadX]}>
+            <Text style={styles.paletteTitle} testID="model-palette-title">{t('chat.modelPicker.title')}</Text>
+            <Pressable
+              testID="model-palette-close"
+              accessibilityRole="button"
+              accessibilityLabel={t('chat.modelPicker.close')}
+              onPress={() => closeRef.current()}
+              style={({ pressed, hovered }: any) => [
+                styles.closeButton,
+                hovered && { backgroundColor: colors.rowHover },
+                pressed && { opacity: 0.7 },
+              ]}
+            >
+              <Ionicons name="close" size={20} color={colors.textSecondary} />
+            </Pressable>
+          </View>
+
+          <View style={[styles.searchBar, !desktop && styles.mobileSearchBar]} testID="model-palette-acp">
+            <Ionicons name="search-outline" size={16} color={colors.textSecondary} />
             <TextInput
               testID="model-palette-agy-search"
               value={query}
               onChangeText={text => { setQuery(text); setAcpError(null); }}
               placeholder={t('chat.modelPicker.search')}
-              placeholderTextColor={colors.textMuted}
+              placeholderTextColor={colors.textSecondary}
               accessibilityLabel={t('chat.modelPicker.searchLabel')}
               style={[styles.searchInput, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
               autoCapitalize="none"
               autoCorrect={false}
-              autoFocus
+              autoFocus={desktop}
             />
             {query ? (
               <Pressable
                 testID="model-palette-search-clear"
                 accessibilityRole="button"
-                hitSlop={6}
+                accessibilityLabel={t('chat.modelPicker.close')}
                 onPress={() => setQuery('')}
-                style={{ padding: 2 }}
+                style={styles.searchClearButton}
               >
-                <Ionicons name="close-circle" size={16} color={colors.textMuted} />
+                <Ionicons name="close-circle" size={16} color={colors.textSecondary} />
               </Pressable>
             ) : null}
-            <Pressable
-              testID="model-palette-close"
-              accessibilityRole="button"
-              accessibilityLabel={t('chat.modelPicker.close')}
-              hitSlop={8}
-              onPress={() => closeRef.current()}
-              style={{ marginLeft: 4, padding: 2 }}
-            >
-              <Ionicons name="close" size={18} color={colors.textMuted} />
-            </Pressable>
           </View>
 
-          {acpSaving ? (
-            <View style={styles.statusRow} testID="model-palette-busy">
-              <ActivityIndicator size="small" color={colors.accent} />
+          {unconfirmedLocked ? (
+            <View style={[styles.unconfirmedBanner, !desktop && styles.mobilePadX]} testID="model-palette-unconfirmed">
+              <Text style={styles.unconfirmedText}>{t('chat.variantStatus.unconfirmedShort')}</Text>
+              {onRefreshUnconfirmed ? (
+                <Pressable
+                  testID="model-palette-refresh"
+                  accessibilityRole="button"
+                  accessibilityLabel={t('chat.variantStatus.refresh')}
+                  onPress={onRefreshUnconfirmed}
+                  style={({ pressed, hovered }: any) => [
+                    styles.unconfirmedRefreshBtn,
+                    hovered && { backgroundColor: colors.rowHover },
+                    pressed && { opacity: 0.7 },
+                  ]}
+                >
+                  <Text style={[styles.unconfirmedRefreshText, { color: checkColor }]}>{t('chat.variantStatus.refresh')}</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : acpSaving || effectiveBusy ? (
+            <View style={[styles.statusRow, !desktop && styles.mobilePadX]} testID="model-palette-busy">
+              <ActivityIndicator size="small" color={checkColor} />
               <Text style={styles.statusText}>{t('chat.modelPicker.switching')}</Text>
             </View>
           ) : null}
 
           {agyView.total === 0 ? (
-            <View style={styles.emptyBox} testID="model-palette-empty">
+            <View style={[styles.emptyBox, !desktop && styles.mobilePadX]} testID="model-palette-empty">
               <Text style={styles.emptyTitle}>{t('chat.modelPicker.empty')}</Text>
               <Text style={styles.emptyHint}>{t('chat.modelPicker.agyEmptyHint')}</Text>
             </View>
           ) : (
             <ScrollView
-              style={{ maxHeight: listMax }}
+              style={desktop ? { maxHeight: listMax } : styles.mobileListScroll}
               keyboardShouldPersistTaps="handled"
-              nestedScrollEnabled
               showsVerticalScrollIndicator
               testID="model-palette-list"
             >
               {agyView.groups.map(group => (
                 <View key={group.group} style={styles.group}>
-                  <View style={styles.groupHeader}>
+                  <View style={[styles.groupHeader, !desktop && styles.mobileGroupHeader]}>
                     <Text style={styles.groupName} numberOfLines={1} testID={`model-palette-group-${group.group}`}>{group.group}</Text>
                     <Text style={styles.groupCount} testID={`model-palette-group-count-${group.group}`}>{group.count}</Text>
                   </View>
@@ -788,32 +983,29 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
                       key={row.id}
                       testID={`model-palette-acp-suggest-${row.id}`}
                       accessibilityRole="button"
-                      accessibilityState={{ selected: row.current, disabled: acpSaving }}
+                      accessibilityState={{ selected: row.current, disabled: acpSaving || effectiveBusy }}
                       accessibilityLabel={t('chat.modelPicker.modelA11y', { value: row.id })}
-                      disabled={acpSaving}
-                      onPress={() => { void saveAcpModel(row.id, { closeOnHotApplied: true }); }}
-                      style={({ pressed }) => [
+                      disabled={acpSaving || effectiveBusy}
+                      onPress={() => handleAgyRowPress(row.id)}
+                      {...(Platform.OS === 'web' ? { 'aria-selected': row.current, 'aria-disabled': acpSaving || effectiveBusy } as object : {})}
+                      style={({ pressed, hovered }: any) => [
                         styles.row,
+                        desktop ? styles.desktopRow : styles.mobileRow,
                         row.current && styles.rowCurrent,
-                        pressed && { opacity: 0.7 },
+                        !row.current && hovered && { backgroundColor: colors.rowHover },
+                        (acpSaving || effectiveBusy) && { opacity: 0.6 },
+                        pressed && !(acpSaving || effectiveBusy) && { opacity: 0.7 },
                       ]}
                     >
-                      <View style={styles.agyRowMain}>
-                        <View style={styles.agyRowTitleLine}>
-                          <Text style={styles.rowLabel} numberOfLines={1}>{row.label}</Text>
-                          {row.level ? (
-                            <View style={[styles.agyLevelPill, row.current && styles.agyLevelPillCurrent]}>
-                              <Text style={[styles.agyLevelText, row.current && { color: colors.accent }]}>{row.level}</Text>
-                            </View>
-                          ) : null}
-                        </View>
-                        {row.label !== row.id ? (
-                          <Text style={styles.agyRowSlug} numberOfLines={1}>{row.id}</Text>
+                      <View style={styles.rowTextCol}>
+                        <Text style={styles.rowLabel} numberOfLines={1} testID={`model-palette-row-label-${row.id}`}>{row.label}</Text>
+                        <Text style={styles.rowFullId} numberOfLines={1}>{row.level ? `${row.level} · ${row.id}` : row.id}</Text>
+                      </View>
+                      <View style={styles.rowCheckSlot}>
+                        {row.current ? (
+                          <Ionicons name="checkmark" size={18} color={checkColor} testID={`model-palette-check-${row.id}`} />
                         ) : null}
                       </View>
-                      {row.current ? (
-                        <Ionicons name="checkmark" size={18} color={colors.accent} testID={`model-palette-check-${row.id}`} />
-                      ) : null}
                     </Pressable>
                   ))}
                 </View>
@@ -821,27 +1013,31 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
             </ScrollView>
           )}
 
-          <Text style={styles.source} testID="model-palette-source">
-            {`${sourceText} · ${modeText}`}
-          </Text>
-          {configDiffers ? (
-            <Text style={styles.source} testID="model-palette-acp-configured">
-              {t('chat.modelPicker.acpConfigured', { value: configuredModel })}
-            </Text>
-          ) : null}
-
-          <View style={styles.agyCustomSection}>
+          <View style={[styles.agyCustomSection, !desktop && styles.mobileFooterWrap]}>
             <Pressable
               testID="model-palette-agy-custom-toggle"
               accessibilityRole="button"
+              accessibilityState={{ expanded: agyCustomOpen }}
               onPress={() => setAgyCustomOpen(v => !v)}
-              style={styles.agyCustomToggle}
+              style={({ pressed, hovered }: any) => [
+                styles.moreToggle,
+                hovered && { backgroundColor: colors.rowHover },
+                pressed && { opacity: 0.7 },
+              ]}
             >
-              <Text style={styles.agyCustomToggleText}>{t('chat.modelPicker.agyCustomToggle')}</Text>
-              <Ionicons name={agyCustomOpen ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} />
+              <Text style={styles.moreToggleText}>{t('chat.modelPicker.agyCustomToggle')}</Text>
+              <Ionicons name={agyCustomOpen ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textSecondary} />
             </Pressable>
             {agyCustomOpen ? (
               <View style={styles.agyCustomBody}>
+                <Text style={styles.source} testID="model-palette-source">
+                  {`${sourceText} · ${modeText}`}
+                </Text>
+                {configDiffers ? (
+                  <Text style={styles.source} testID="model-palette-acp-configured">
+                    {t('chat.modelPicker.acpConfigured', { value: configuredModel })}
+                  </Text>
+                ) : null}
                 <TextInput
                   testID="model-palette-acp-input"
                   value={acpDraft}
@@ -860,10 +1056,10 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
                 <Pressable
                   testID="model-palette-acp-save"
                   accessibilityRole="button"
-                  accessibilityState={{ busy: acpSaving, disabled: acpSaving || !draftTrim }}
-                  disabled={acpSaving || !draftTrim}
+                  accessibilityState={{ busy: acpSaving, disabled: acpSaving || effectiveBusy || !draftTrim }}
+                  disabled={acpSaving || effectiveBusy || !draftTrim}
                   onPress={() => { void saveAcpModel(acpDraft, { closeOnHotApplied: true }); }}
-                  style={[styles.acpSave, (!draftTrim || acpSaving) && { opacity: 0.55 }]}
+                  style={[styles.acpSave, (!draftTrim || acpSaving || effectiveBusy) && { opacity: 0.55 }]}
                 >
                   <Text style={styles.acpSaveText}>{acpSaving ? t('chat.modelPicker.acpSaving') : t('chat.modelPicker.acpSave')}</Text>
                 </Pressable>
@@ -872,17 +1068,17 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
           </View>
 
           {acpError ? (
-            <View style={styles.errorBox} testID="model-palette-acp-error">
+            <View style={[styles.errorBox, !desktop && styles.mobilePadX]} testID="model-palette-acp-error">
               <Text style={styles.errorText}>{acpError}</Text>
             </View>
           ) : null}
-          {acpNotice ? <Text style={styles.notice} testID="model-palette-acp-notice">{acpNotice}</Text> : null}
-        </View>
+          {acpNotice ? <Text style={[styles.notice, !desktop && styles.mobilePadX]} testID="model-palette-acp-notice">{acpNotice}</Text> : null}
+        </PaletteSurface>
       );
     }
 
     return (
-      <View style={styles.card} testID="composer-model-sheet">
+      <PaletteSurface {...surfaceProps} testID="composer-model-sheet">
         <View style={styles.searchBar} testID="model-palette-acp">
           <Ionicons name="cube-outline" size={16} color={colors.textMuted} />
           <Text style={styles.searchInput} numberOfLines={1} testID="model-palette-acp-current">
@@ -892,13 +1088,32 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
             testID="model-palette-close"
             accessibilityRole="button"
             accessibilityLabel={t('chat.modelPicker.close')}
-            hitSlop={8}
             onPress={() => closeRef.current()}
-            style={{ marginLeft: 8, padding: 2 }}
+            style={styles.closeButton}
           >
-            <Ionicons name="close" size={18} color={colors.textMuted} />
+            <Ionicons name="close" size={20} color={colors.textSecondary} />
           </Pressable>
         </View>
+        {unconfirmedLocked ? (
+          <View style={styles.unconfirmedBanner} testID="model-palette-unconfirmed">
+            <Text style={styles.unconfirmedText}>{t('chat.variantStatus.unconfirmedShort')}</Text>
+            {onRefreshUnconfirmed ? (
+              <Pressable
+                testID="model-palette-refresh"
+                accessibilityRole="button"
+                accessibilityLabel={t('chat.variantStatus.refresh')}
+                onPress={onRefreshUnconfirmed}
+                style={({ pressed, hovered }: any) => [
+                  styles.unconfirmedRefreshBtn,
+                  hovered && { backgroundColor: colors.rowHover },
+                  pressed && { opacity: 0.7 },
+                ]}
+              >
+                <Text style={[styles.unconfirmedRefreshText, { color: checkColor }]}>{t('chat.variantStatus.refresh')}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
         <Text style={styles.source} testID="model-palette-acp-note">
           {t('chat.modelPicker.acpHint', { runtime: node?.runtime || t('chat.modelUnknown') })}
         </Text>
@@ -935,9 +1150,11 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
         <Pressable
           testID="model-palette-acp-save"
           accessibilityRole="button"
-          accessibilityState={{ busy: acpSaving, disabled: acpSaving }}
+          accessibilityState={{ busy: acpSaving, disabled: acpSaving || effectiveBusy }}
+          disabled={acpSaving || effectiveBusy}
           onPress={() => { void saveAcpModel(); }}
-          style={styles.acpSave}
+          {...(Platform.OS === 'web' ? { 'aria-disabled': acpSaving || effectiveBusy } as object : {})}
+          style={[styles.acpSave, (acpSaving || effectiveBusy) && { opacity: 0.55 }]}
         >
           <Text style={styles.acpSaveText}>{acpSaving ? t('chat.modelPicker.acpSaving') : t('chat.modelPicker.acpSave')}</Text>
         </Pressable>
@@ -947,13 +1164,13 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
           </View>
         ) : null}
         {acpNotice ? <Text style={styles.notice} testID="model-palette-acp-notice">{acpNotice}</Text> : null}
-      </View>
+      </PaletteSurface>
     );
   }
 
   if (knownNonV2) {
     return (
-      <View style={styles.card} testID="composer-model-sheet">
+      <PaletteSurface {...surfaceProps} testID="composer-model-sheet">
         <View style={styles.searchBar} testID="model-palette-readonly">
           <Ionicons name="cube-outline" size={16} color={colors.textMuted} />
           <Text style={styles.searchInput} numberOfLines={1} testID="model-palette-readonly-model">
@@ -963,58 +1180,95 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
             testID="model-palette-close"
             accessibilityRole="button"
             accessibilityLabel={t('chat.modelPicker.close')}
-            hitSlop={8}
             onPress={() => closeRef.current()}
-            style={{ marginLeft: 8, padding: 2 }}
+            style={styles.closeButton}
           >
-            <Ionicons name="close" size={18} color={colors.textMuted} />
+            <Ionicons name="close" size={20} color={colors.textSecondary} />
           </Pressable>
         </View>
         <Text style={styles.source} testID="model-palette-readonly-note">
           {t('chat.modelPicker.runtimeReadOnly', { runtime: node.runtime || t('chat.modelUnknown') })}
         </Text>
-      </View>
+      </PaletteSurface>
     );
   }
 
+  const hasMoreSettings = (view.status === 'ready' && view.catalogTotal > 0) || (v2 && !!node) || showAgentSection;
+
   return (
-    <View style={styles.card} testID="composer-model-sheet">
-      <View style={styles.searchBar}>
-        <Ionicons name="search-outline" size={16} color={colors.textMuted} />
+    <PaletteSurface {...surfaceProps} testID="composer-model-sheet">
+      <View style={[styles.paletteHeader, !desktop && styles.mobilePadX]}>
+        <Text style={styles.paletteTitle} testID="model-palette-title">{t('chat.modelPicker.title')}</Text>
+        <Pressable
+          testID="model-palette-close"
+          accessibilityRole="button"
+          accessibilityLabel={t('chat.modelPicker.close')}
+          onPress={() => closeRef.current()}
+          style={({ pressed, hovered }: any) => [
+            styles.closeButton,
+            hovered && { backgroundColor: colors.rowHover },
+            pressed && { opacity: 0.7 },
+          ]}
+        >
+          <Ionicons name="close" size={20} color={colors.textSecondary} />
+        </Pressable>
+      </View>
+
+      <View style={[styles.searchBar, !desktop && styles.mobileSearchBar]}>
+        <Ionicons name="search-outline" size={16} color={colors.textSecondary} />
         <TextInput
           testID="model-palette-search"
           value={query}
           onChangeText={setQuery}
           placeholder={t('chat.modelPicker.search')}
-          placeholderTextColor={colors.textMuted}
+          placeholderTextColor={colors.textSecondary}
           accessibilityLabel={t('chat.modelPicker.searchLabel')}
           style={[styles.searchInput, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
           autoCapitalize="none"
           autoCorrect={false}
-          autoFocus
+          autoFocus={desktop}
         />
-        <Ionicons name="options-outline" size={16} color={colors.textMuted} />
-        <Pressable
-          testID="model-palette-close"
-          accessibilityRole="button"
-          accessibilityLabel={t('chat.modelPicker.close')}
-          hitSlop={8}
-          onPress={() => closeRef.current()}
-          style={{ marginLeft: 8, padding: 2 }}
-        >
-          <Ionicons name="close" size={18} color={colors.textMuted} />
-        </Pressable>
+        {query ? (
+          <Pressable
+            testID="model-palette-search-clear"
+            accessibilityRole="button"
+            accessibilityLabel={t('chat.modelPicker.close')}
+            onPress={() => setQuery('')}
+            style={styles.searchClearButton}
+          >
+            <Ionicons name="close-circle" size={16} color={colors.textSecondary} />
+          </Pressable>
+        ) : null}
       </View>
 
-      {busy ? (
-        <View style={styles.statusRow} testID="model-palette-busy">
-          <ActivityIndicator size="small" color={colors.accent} />
+      {unconfirmedLocked ? (
+        <View style={[styles.unconfirmedBanner, !desktop && styles.mobilePadX]} testID="model-palette-unconfirmed">
+          <Text style={styles.unconfirmedText}>{t('chat.variantStatus.unconfirmedShort')}</Text>
+          {onRefreshUnconfirmed ? (
+            <Pressable
+              testID="model-palette-refresh"
+              accessibilityRole="button"
+              accessibilityLabel={t('chat.variantStatus.refresh')}
+              onPress={onRefreshUnconfirmed}
+              style={({ pressed, hovered }: any) => [
+                styles.unconfirmedRefreshBtn,
+                hovered && { backgroundColor: colors.rowHover },
+                pressed && { opacity: 0.7 },
+              ]}
+            >
+              <Text style={[styles.unconfirmedRefreshText, { color: checkColor }]}>{t('chat.variantStatus.refresh')}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : effectiveBusy ? (
+        <View style={[styles.statusRow, !desktop && styles.mobilePadX]} testID="model-palette-busy">
+          <ActivityIndicator size="small" color={checkColor} />
           <Text style={styles.statusText}>{t('chat.modelPicker.switching')}</Text>
         </View>
       ) : null}
 
       {view.status === 'error' ? (
-        <View style={styles.errorBox} testID="model-palette-error">
+        <View style={[styles.errorBox, !desktop && styles.mobilePadX]} testID="model-palette-error">
           <Text style={styles.errorText}>{view.errorText}</Text>
           <Pressable
             testID="model-palette-retry"
@@ -1029,14 +1283,14 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
           </Pressable>
         </View>
       ) : view.status === 'loading' ? (
-        <View style={styles.statusRow} testID="model-palette-loading">
-          <ActivityIndicator size="small" color={colors.textMuted} />
+        <View style={[styles.statusRow, !desktop && styles.mobilePadX]} testID="model-palette-loading">
+          <ActivityIndicator size="small" color={colors.textSecondary} />
           <Text style={styles.statusText}>
             {loadingSlow ? t('chat.modelPicker.loadingSlow', { s: String(loadingRemainingSec) }) : t('chat.modelPicker.loading')}
           </Text>
         </View>
       ) : view.total === 0 ? (
-        <View style={styles.emptyBox} testID="model-palette-empty">
+        <View style={[styles.emptyBox, !desktop && styles.mobilePadX]} testID="model-palette-empty">
           <Text style={styles.emptyTitle}>
             {view.catalogTotal === 0 ? t('chat.modelPicker.catalogEmpty') : t('chat.modelPicker.empty')}
           </Text>
@@ -1044,15 +1298,14 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
         </View>
       ) : (
         <ScrollView
-          style={{ maxHeight: listMax }}
+          style={desktop ? { maxHeight: listMax } : styles.mobileListScroll}
           keyboardShouldPersistTaps="handled"
-          nestedScrollEnabled
           showsVerticalScrollIndicator
           testID="model-palette-list"
         >
           {view.groups.map(group => (
             <View key={group.provider} style={styles.group}>
-              <View style={styles.groupHeader}>
+              <View style={[styles.groupHeader, !desktop && styles.mobileGroupHeader]}>
                 <Text style={styles.groupName} numberOfLines={1} testID={`model-palette-group-${group.provider}`}>{group.provider}</Text>
                 <Text style={styles.groupCount} testID={`model-palette-group-count-${group.provider}`}>{group.count}</Text>
               </View>
@@ -1061,20 +1314,29 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
                   key={row.key}
                   testID={`model-palette-row-${row.key}`}
                   accessibilityRole="button"
-                  accessibilityState={{ selected: row.current }}
+                  accessibilityState={{ selected: row.current, disabled: effectiveBusy }}
                   accessibilityLabel={t('chat.modelPicker.modelA11y', { value: row.key })}
-                  disabled={busy}
+                  disabled={effectiveBusy}
                   onPress={() => void applyModel(row)}
-                  style={({ pressed }) => [
+                  {...(Platform.OS === 'web' ? { 'aria-selected': row.current, 'aria-disabled': effectiveBusy } as object : {})}
+                  style={({ pressed, hovered }: any) => [
                     styles.row,
+                    !desktop && styles.mobileRow,
                     row.current && styles.rowCurrent,
-                    pressed && { opacity: 0.7 },
+                    !row.current && hovered && { backgroundColor: colors.rowHover },
+                    effectiveBusy && { opacity: 0.6 },
+                    pressed && !effectiveBusy && { opacity: 0.7 },
                   ]}
                 >
-                  <Text style={styles.rowLabel} numberOfLines={1}>{row.id}</Text>
-                  {row.current ? (
-                    <Ionicons name="checkmark" size={18} color={colors.textSecondary} testID={`model-palette-check-${row.key}`} />
-                  ) : null}
+                  <View style={styles.rowTextCol}>
+                    <Text style={styles.rowLabel} numberOfLines={1}>{row.id}</Text>
+                    <Text style={styles.rowFullId} numberOfLines={1}>{row.key}</Text>
+                  </View>
+                  <View style={styles.rowCheckSlot}>
+                    {row.current ? (
+                      <Ionicons name="checkmark" size={18} color={checkColor} testID={`model-palette-check-${row.key}`} />
+                    ) : null}
+                  </View>
                 </Pressable>
               ))}
             </View>
@@ -1082,116 +1344,87 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
         </ScrollView>
       )}
 
-      {view.status === 'ready' && view.catalogTotal > 0 ? (
-        <Text style={styles.source} testID="model-palette-source">{catalogNote ?? t('chat.modelPicker.catalogSource')}</Text>
-      ) : null}
+      {notice ? <Text style={[styles.notice, !desktop && styles.mobilePadX]} testID="model-palette-applied">{notice}</Text> : null}
 
-      {v2 && node ? (
-        <Pressable
-          testID="model-palette-opencode-provider"
-          accessibilityRole="button"
-          onPress={() => setProviderModalOpen(true)}
-          style={({ pressed }) => [styles.providerShortcut, pressed && { opacity: 0.75 }]}
-        >
-          <Ionicons name="key-outline" size={14} color={colors.accent} />
-          <Text style={styles.providerShortcutText}>{t('opencodeV2.provider.openFromPalette')}</Text>
-          <Ionicons name="chevron-forward" size={14} color={colors.textMuted} style={{ marginLeft: 'auto' }} />
-        </Pressable>
-      ) : null}
+      {hasMoreSettings ? (
+        <View style={[styles.moreSection, !desktop && styles.mobileFooterWrap]}>
+          <Pressable
+            testID="model-palette-more-toggle"
+            accessibilityRole="button"
+            accessibilityState={{ expanded: moreOpen }}
+            onPress={() => setMoreOpen(v => !v)}
+            style={({ pressed, hovered }: any) => [
+              styles.moreToggle,
+              hovered && { backgroundColor: colors.rowHover },
+              pressed && { opacity: 0.7 },
+            ]}
+          >
+            <Text style={styles.moreToggleText}>{t('chat.modelPicker.moreSettings')}</Text>
+            <Ionicons name={moreOpen ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textSecondary} />
+          </Pressable>
 
-      {notice ? <Text style={styles.notice} testID="model-palette-applied">{notice}</Text> : null}
+          {moreOpen ? (
+            <View style={styles.moreBody} testID="model-palette-more-body">
+              {view.status === 'ready' && view.catalogTotal > 0 ? (
+                <Text style={styles.source} testID="model-palette-source">{catalogNote ?? t('chat.modelPicker.catalogSource')}</Text>
+              ) : null}
 
-      {config !== undefined ? (
-        <View style={styles.variantRow} testID="node-variant-row">
-          <Text style={styles.variantTitle}>{t('chat.modelPicker.variantTitle')}</Text>
-          {!variantGate.ok ? (
-            <Text style={styles.variantNote} testID="node-variant-disabled">{variantGate.reason}</Text>
-          ) : choices.kind === 'unknown' ? (
-            <Text style={styles.variantNote} testID="node-variant-unknown">{t('chat.modelPicker.variantUnknown', { value: currentVariant ?? t('chat.variantDefaultShort') })}</Text>
-          ) : choices.kind === 'none' ? (
-            <Text style={styles.variantNote} testID="node-variant-none">{t('chat.modelPicker.variantNone')}</Text>
-          ) : (
-            <>
-              <Pressable
-                key="__default"
-                testID="node-variant-chip-default"
-                disabled={busy || !variantGate.ok || currentVariant === null}
-                onPress={() => void applyVariant(null)}
-                style={({ pressed }) => [styles.variantChip, currentVariant === null && styles.variantChipOn, pressed && { opacity: 0.7 }]}
-              >
-                <Text style={[styles.variantChipText, currentVariant === null && { color: colors.accent }]}>{t('chat.variantDefaultShort')}{currentVariant === null ? `（${t('chat.modelPicker.currentMark')}）` : ''}</Text>
-              </Pressable>
-              {choices.options.map(value => {
-                const selected = value === currentVariant;
-                return (
-                  <Pressable
-                    key={value}
-                    testID={`node-variant-chip-${value}`}
-                    disabled={busy || !variantGate.ok}
-                    onPress={() => void applyVariant(selected ? null : value)}
-                    style={({ pressed }) => [styles.variantChip, selected && styles.variantChipOn, pressed && { opacity: 0.7 }]}
-                  >
-                    <Text style={[styles.variantChipText, selected && { color: colors.accent }]}>{value}{selected ? `（${t('chat.modelPicker.currentMark')}）` : ''}</Text>
-                  </Pressable>
-                );
-              })}
-              {currentVariant ? (
-                <Pressable testID="node-variant-clear" disabled={busy || !variantGate.ok} onPress={() => void applyVariant(null)}>
-                  <Text style={styles.variantClear}>{t('chat.modelPicker.clearVariant')}</Text>
+              {v2 && node ? (
+                <Pressable
+                  testID="model-palette-opencode-provider"
+                  accessibilityRole="button"
+                  onPress={() => setProviderModalOpen(true)}
+                  style={({ pressed, hovered }: any) => [
+                    styles.providerShortcut,
+                    hovered && { backgroundColor: colors.rowHover },
+                    pressed && { opacity: 0.75 },
+                  ]}
+                >
+                  <Ionicons name="key-outline" size={14} color={checkColor} />
+                  <Text style={[styles.providerShortcutText, { color: checkColor }]}>{t('opencodeV2.provider.openFromPalette')}</Text>
+                  <Ionicons name="chevron-forward" size={14} color={colors.textSecondary} style={{ marginLeft: 'auto' }} />
                 </Pressable>
               ) : null}
-            </>
-          )}
-          {/* #4823（通信欧 2026-11-19）：档位是 live-session-only，不能让人以为已持久化。 */}
-          <Text style={styles.variantNote} testID="node-variant-live-only">{t('chat.modelPicker.variantLiveOnly')}</Text>
-          {variantUnconfirmed ? (
-            <Pressable
-              testID="composer-variant-recheck"
-              accessibilityRole="button"
-              onPress={() => { setVariantUnconfirmed(false); void reloadConfig().then(() => setNotice(null)); }}
-              style={({ pressed }) => [pressed && { opacity: 0.7 }]}
-            >
-              <Text style={styles.variantClear}>{t('chat.modelPicker.variantRecheck')}</Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
 
-      {showAgentSection ? (
-        <View testID="composer-agent-section" style={styles.variantRow}>
-          <Text style={styles.variantTitle}>{t('composerAgent.title')}</Text>
-          {currentAgent === undefined ? <Text testID="composer-agent-unknown" style={styles.variantNote}>{t('composerAgent.unknown')}</Text> : null}
-          {!agentWritable ? (
-            <Text testID="composer-agent-readonly" style={styles.variantNote}>{t('composerAgent.readOnly', { value: currentAgent ?? t('composerAgent.unknownShort') })}</Text>
+              {showAgentSection ? (
+                <View testID="composer-agent-section" style={styles.variantRow}>
+                  <Text style={styles.variantTitle}>{t('composerAgent.title')}</Text>
+                  {currentAgent === undefined ? <Text testID="composer-agent-unknown" style={styles.variantNote}>{t('composerAgent.unknown')}</Text> : null}
+                  {!agentWritable ? (
+                    <Text testID="composer-agent-readonly" style={styles.variantNote}>{t('composerAgent.readOnly', { value: currentAgent ?? t('composerAgent.unknownShort') })}</Text>
+                  ) : null}
+                  {agentWritable ? <View style={styles.agentChips} testID="composer-agent-list"
+                    {...(Platform.OS === 'web' ? { onKeyDown: (event: { key: string; preventDefault: () => void }) => {
+                      if (event.key === 'Escape') { event.preventDefault(); closeRef.current(); return; }
+                      if (effectiveBusy) return;
+                      if (event.key === 'Enter') { event.preventDefault(); if (activeAgent) void applyAgent(activeAgent); return; }
+                      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+                      event.preventDefault();
+                      const index = agents.indexOf(activeAgent ?? config?.agent ?? '');
+                      const next = agents[(index + (event.key === 'ArrowDown' ? 1 : -1) + agents.length) % agents.length];
+                      setActiveAgent(next);
+                      if (typeof document !== 'undefined') {
+                        const el = document.querySelector<HTMLElement>(`[data-testid="composer-agent-row-${encodeURIComponent(next)}"]`);
+                        el?.focus(); el?.scrollIntoView({ block: 'nearest' });
+                      }
+                    } } : {})}>
+                    {agents.map(agent => <Pressable key={agent} testID={`composer-agent-row-${encodeURIComponent(agent)}`} accessibilityRole="button"
+                      accessibilityLabel={agent} accessibilityState={{ selected: config?.agent === agent, disabled: effectiveBusy }} disabled={effectiveBusy}
+                      onFocus={() => setActiveAgent(agent)} onPress={() => void applyAgent(agent)}
+                      style={[styles.variantChip, styles.agentChip, config?.agent === agent && styles.variantChipOn, activeAgent === agent && config?.agent !== agent && styles.rowCurrent]}>
+                      <Text style={[styles.variantChipText, config?.agent === agent && { color: checkColor }]} numberOfLines={1}>{agent}</Text>
+                      {config?.agent === agent ? <Ionicons testID={`composer-agent-check-${encodeURIComponent(agent)}`} name="checkmark" size={12} color={checkColor} /> : null}
+                    </Pressable>)}
+                  </View> : null}
+                </View>
+              ) : null}
+            </View>
           ) : null}
-          {agentWritable ? <View style={styles.agentChips} testID="composer-agent-list"
-            {...(Platform.OS === 'web' ? { onKeyDown: (event: { key: string; preventDefault: () => void }) => {
-              if (event.key === 'Escape') { event.preventDefault(); closeRef.current(); return; }
-              if (busy) return;
-              if (event.key === 'Enter') { event.preventDefault(); if (activeAgent) void applyAgent(activeAgent); return; }
-              if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-              event.preventDefault();
-              const index = agents.indexOf(activeAgent ?? config?.agent ?? '');
-              const next = agents[(index + (event.key === 'ArrowDown' ? 1 : -1) + agents.length) % agents.length];
-              setActiveAgent(next);
-              if (typeof document !== 'undefined') {
-                const el = document.querySelector<HTMLElement>(`[data-testid="composer-agent-row-${encodeURIComponent(next)}"]`);
-                el?.focus(); el?.scrollIntoView({ block: 'nearest' });
-              }
-            } } : {})}>
-            {agents.map(agent => <Pressable key={agent} testID={`composer-agent-row-${encodeURIComponent(agent)}`} accessibilityRole="button"
-              accessibilityLabel={agent} accessibilityState={{ selected: config?.agent === agent, disabled: busy }} disabled={busy}
-              onFocus={() => setActiveAgent(agent)} onPress={() => void applyAgent(agent)}
-              style={[styles.variantChip, styles.agentChip, config?.agent === agent && styles.variantChipOn, activeAgent === agent && config?.agent !== agent && styles.rowCurrent]}>
-              <Text style={[styles.variantChipText, config?.agent === agent && { color: colors.accent }]} numberOfLines={1}>{agent}</Text>
-              {config?.agent === agent ? <Ionicons testID={`composer-agent-check-${encodeURIComponent(agent)}`} name="checkmark" size={12} color={colors.accent} /> : null}
-            </Pressable>)}
-          </View> : null}
         </View>
       ) : null}
 
       {modelSwitchUnsupported ? (
-        <View style={styles.errorBox} testID="model-palette-switch-unsupported">
+        <View style={[styles.errorBox, !desktop && styles.mobilePadX]} testID="model-palette-switch-unsupported">
           <Text style={styles.errorText}>{t('chat.modelPicker.switchUnsupported')}</Text>
           {onOpenModelSettings ? (
             <Pressable accessibilityRole="button" onPress={onOpenModelSettings} testID="model-palette-open-model-settings">
@@ -1201,7 +1434,7 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
         </View>
       ) : null}
       {errorText ? (
-        <View style={styles.errorBox} testID="model-palette-action-error">
+        <View style={[styles.errorBox, !desktop && styles.mobilePadX]} testID="model-palette-action-error">
           <Text style={styles.errorText}>{errorText}</Text>
           {errorDetail ? <Text style={styles.errorDetail} testID="model-palette-error-detail">{errorDetail}</Text> : null}
         </View>
@@ -1220,26 +1453,72 @@ export default function ComposerModelPalette({ cfg, node, targetError, onRetryTa
           }}
         />
       ) : null}
-    </View>
+    </PaletteSurface>
   );
 }
 
 const makeStyles = () => ({
+  mobileModalRoot: {
+    flex: 1,
+    justifyContent: 'flex-end' as const,
+  },
+  mobileBackdrop: {
+    flex: 1,
+  },
+  mobileSheet: {
+    width: '100%' as const,
+    borderTopLeftRadius: radius.sheet,
+    borderTopRightRadius: radius.sheet,
+    backgroundColor: colors.floatingBg,
+    borderTopWidth: 1,
+    borderColor: colors.floatingBorder === 'transparent' ? colors.border : colors.floatingBorder,
+    paddingTop: 12,
+    overflow: 'hidden' as const,
+    ...elevated('floating'),
+  },
+  mobilePadX: {
+    paddingHorizontal: 16,
+  },
+  mobileSearchBar: {
+    marginHorizontal: 16,
+    marginBottom: 4,
+  },
+  mobileListScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  mobileGroupHeader: {
+    paddingHorizontal: 16,
+  },
+  mobileFooterWrap: {
+    paddingHorizontal: 16,
+  },
   card: {
     width: '100%' as const,
     maxWidth: 560,
     alignSelf: 'center' as const,
-    padding: 8,
+    padding: 10,
     borderRadius: radius.surface,
-    backgroundColor: colors.card,
+    backgroundColor: colors.floatingBg,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.floatingBorder === 'transparent' ? colors.border : colors.floatingBorder,
     elevation: 12,
     shadowColor: '#000',
     shadowOpacity: 0.16,
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 6 },
   },
+  paletteHeader: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
+    minHeight: 44,
+    paddingLeft: 6,
+    marginBottom: 4,
+  },
+  paletteTitle: { fontSize: ds(15), lineHeight: 20, fontWeight: '600' as const, color: colors.text },
+  closeButton: { width: 44, height: 44, borderRadius: radius.item, alignItems: 'center' as const, justifyContent: 'center' as const },
+  searchClearButton: { width: 32, height: 32, alignItems: 'center' as const, justifyContent: 'center' as const },
   searchBar: {
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
@@ -1247,11 +1526,25 @@ const makeStyles = () => ({
     height: 40,
     paddingHorizontal: 10,
     borderRadius: radius.control,
-    backgroundColor: colors.inputBg,
+    backgroundColor: colors.subtleFill,
   },
   searchInput: { flex: 1, fontSize: ds(13), color: colors.text, paddingVertical: 0 },
   statusRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8, padding: 12 },
   statusText: { fontSize: ds(12), color: colors.textMuted },
+  unconfirmedBanner: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginTop: 6,
+    borderRadius: radius.item,
+    backgroundColor: colors.subtleFill,
+  },
+  unconfirmedText: { flex: 1, fontSize: ds(13), lineHeight: 18, color: colors.textSecondary },
+  unconfirmedRefreshBtn: { minHeight: 36, paddingHorizontal: 10, borderRadius: radius.item, justifyContent: 'center' as const },
+  unconfirmedRefreshText: { fontSize: ds(13), lineHeight: 18, fontWeight: '600' as const },
   // ACP runtime：输入框 + 候选 chip + 保存。
   acpInput: { marginHorizontal: 10, marginTop: 8, fontSize: ds(13), color: colors.text, borderWidth: 1, borderColor: colors.border, borderRadius: radius.control, paddingHorizontal: 10, paddingVertical: 8 },
   acpChips: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 6, paddingHorizontal: 10, paddingTop: 8 },
@@ -1259,34 +1552,48 @@ const makeStyles = () => ({
   acpChipText: { fontSize: ds(11), color: colors.textMuted },
   acpSave: { marginHorizontal: 10, marginTop: 10, marginBottom: 10, paddingVertical: 9, borderRadius: radius.control, backgroundColor: colors.accent, alignItems: 'center' as const },
   acpSaveText: { fontSize: ds(13), color: '#fff', fontWeight: '600' as const },
-  agyRowMain: { flex: 1, minWidth: 0, paddingVertical: 5, gap: 2, paddingRight: 8 },
-  agyRowTitleLine: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6 },
-  agyLevelPill: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.inputBg },
-  agyLevelPillCurrent: { borderColor: colors.accent },
-  agyLevelText: { fontSize: ds(10), color: colors.textMuted, fontWeight: '500' as const },
-  agyRowSlug: { fontSize: ds(11), color: colors.textMuted },
-  agyCustomSection: { marginTop: 6, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 4 },
-  agyCustomToggle: { flexDirection: 'row' as const, alignItems: 'center' as const, justifyContent: 'space-between' as const, paddingHorizontal: 10, paddingVertical: 6 },
-  agyCustomToggleText: { fontSize: ds(12), color: colors.textMuted },
+  agyCustomSection: { marginTop: 4, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 4 },
   agyCustomBody: { paddingBottom: 2 },
   agyCustomWarn: { fontSize: ds(11), color: colors.failed, paddingHorizontal: 10, paddingTop: 4, lineHeight: 16 },
   // #4976 —— 错误终态给一个明确的「重试」，别只留一段红字。
   retryButton: { alignSelf: 'flex-start' as const, marginTop: 8, paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.item, backgroundColor: colors.inputBg },
   retryLabel: { fontSize: ds(12), color: colors.accent },
-  group: { paddingTop: 10 },
-  groupHeader: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8, paddingHorizontal: 10, paddingVertical: 6 },
-  groupName: { fontSize: ds(12), color: colors.textMuted, maxWidth: '80%' as const },
-  groupCount: { fontSize: ds(12), color: colors.textMuted },
+  group: { paddingTop: 8 },
+  groupHeader: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8, paddingHorizontal: 10, paddingVertical: 4 },
+  groupName: { fontSize: ds(12), color: colors.textSecondary, maxWidth: '80%' as const },
+  groupCount: { fontSize: ds(12), color: colors.textSecondary },
   row: {
-    minHeight: 38,
+    minHeight: 44,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  desktopRow: {
+    borderRadius: radius.item,
+  },
+  mobileRow: {
+    minHeight: 48,
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+  },
+  rowCurrent: { backgroundColor: colors.railActiveBg },
+  rowTextCol: { flex: 1, minWidth: 0, gap: 2 },
+  rowLabel: { fontSize: ds(15), lineHeight: 20, fontWeight: '500' as const, color: colors.text },
+  rowFullId: { fontSize: ds(12), lineHeight: 16, color: colors.textSecondary },
+  rowCheckSlot: { width: 24, alignItems: 'center' as const, justifyContent: 'center' as const, flexShrink: 0 },
+  moreSection: { marginTop: 6, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 4 },
+  moreToggle: {
+    minHeight: 44,
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
     justifyContent: 'space-between' as const,
     paddingHorizontal: 10,
     borderRadius: radius.item,
   },
-  rowCurrent: { backgroundColor: colors.inputBg },
-  rowLabel: { fontSize: ds(14), color: colors.text, flexShrink: 1 },
+  moreToggleText: { fontSize: ds(13), lineHeight: 18, fontWeight: '500' as const, color: colors.textSecondary },
+  moreBody: { paddingBottom: 4 },
   emptyBox: { paddingHorizontal: 12, paddingVertical: 18, gap: 6 },
   emptyTitle: { fontSize: ds(13), color: colors.text },
   emptyHint: { fontSize: ds(12), color: colors.textMuted, lineHeight: 18 },

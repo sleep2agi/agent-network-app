@@ -2245,8 +2245,8 @@ export interface UpdateNodeConfigRequest {
 
 export type UpdateNodeConfigResult =
   | { ok: true; update_id?: string; apply_mode?: string }
-  | { ok: false; conflict: true; error: string }
-  | { ok: false; conflict?: false; unsupported?: true; error: string };
+  | { ok: false; conflict: true; status?: number; error: string }
+  | { ok: false; conflict?: false; unsupported?: true; uncertain?: true; status?: number; error: string };
 
 export const updateNodeConfig = async (cfg: HubConfig, req: UpdateNodeConfigRequest): Promise<UpdateNodeConfigResult> => {
   const networkId = cfg.networkId ?? (await fetchNetworkId(cfg));
@@ -2280,18 +2280,23 @@ export const updateNodeConfig = async (cfg: HubConfig, req: UpdateNodeConfigRequ
       signal,
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'update_node_config', arguments: args } }),
     }));
-    if (res.status === 404 || res.status === 501) return { ok: false, unsupported: true, error: '当前 Hub 不支持远程修改节点配置，请先升级 Hub' };
-    if (res.status === 409) return { ok: false, conflict: true, error: 'revision conflict' };
-    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    if (res.status === 404 || res.status === 501) return { ok: false, unsupported: true, status: res.status, error: '当前 Hub 不支持远程修改节点配置，请先升级 Hub' };
+    if (res.status === 409) return { ok: false, conflict: true, status: 409, error: 'revision conflict' };
+    // #6159 / #88044：408 与 5xx（除 501）属于传输/上游结果未知（Hub 可能已接收并落地，但客户端丢失响应），
+    // 绝不归类为明确拒绝，须交由调用方转入「尚未确认 · 刷新状态」只读核实。
+    if (res.status === 408 || (res.status >= 500 && res.status !== 501)) {
+      return { ok: false, uncertain: true, status: res.status, error: `HTTP ${res.status}` };
+    }
+    if (!res.ok) return { ok: false, status: res.status, error: `HTTP ${res.status}` };
     const parsed = parseMcpToolResponse(await res.text());
-    if (parsed.kind === 'malformed') return { ok: false, unsupported: true, error: '当前 Hub 未返回兼容的节点配置响应' };
+    if (parsed.kind === 'malformed') return { ok: false, uncertain: true, error: parsed.message || '当前 Hub 未返回兼容的节点配置响应' };
     if (parsed.kind === 'jsonRpcError') {
       // hub 侧 base_revision 不匹配走 MCP 错误文本(不是 HTTP 409):按文案识别。
       if (/409|conflict|revision/i.test(parsed.message)) return { ok: false, conflict: true, error: parsed.message };
       return { ok: false, error: parsed.message };
     }
     const payload = parsed.payload as { ok?: boolean; error?: string; update_id?: string; apply_mode?: string } | null;
-    if (!payload) return { ok: false, error: 'Hub 返回空响应' };
+    if (!payload) return { ok: false, uncertain: true, error: 'Hub 返回空响应' };
     if (payload.ok === false) {
       const msg = payload.error || 'update_node_config failed';
       if (/409|conflict|revision/i.test(msg)) return { ok: false, conflict: true, error: msg };
@@ -2299,7 +2304,8 @@ export const updateNodeConfig = async (cfg: HubConfig, req: UpdateNodeConfigRequ
     }
     return { ok: true, update_id: payload.update_id, apply_mode: payload.apply_mode };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    // 网络断开 / 超时 / 响应流中断均属提交结果未知，不得误判为明确拒绝。
+    return { ok: false, uncertain: true, error: error instanceof Error ? error.message : String(error) };
   }
 };
 

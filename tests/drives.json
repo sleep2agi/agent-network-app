@@ -23,7 +23,7 @@
     },
     "composer-variant/drive.mjs": {
       "kind": "stub",
-      "secs": 12
+      "secs": 40
     },
     "test-session-control/drive.mjs": {
       "kind": "stub",

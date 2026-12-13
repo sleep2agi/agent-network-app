@@ -7,7 +7,7 @@ import './i18n-tasks';
 import TaskExecutionNotice from './TaskExecutionNotice';
 import { taskExecutionState } from './task-execution';
 import ModalKeyboardAvoider from './ModalKeyboardAvoider';
-import { PanResponder, ActivityIndicator, Alert, BackHandler, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StatusBar, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { PanResponder, ActivityIndicator, Alert, AppState, BackHandler, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StatusBar, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { isHarmonyShell, registerHarmonyBackHandler } from './harmony-bridge';
 import {
   activateLocalNodesScope,
@@ -90,7 +90,7 @@ import AuthedThumb, { AttachmentFile, AuthedVideo, mimeFromName } from './Authed
 import AuthedWebThumb from './AuthedWebThumb';
 import { isDefiniteSendRejection, isRetryableSendFailure, sendFailureReason, type SendFailureReason } from './send-failure-reason';
 import { runWithSendAutoRetry } from './send-auto-retry';
-import { ackAgentMessages, ackUserMessages, createDashboardRequestId, dashboardRequestIdForLocalId, fetchNodeStatus, waitForRulesFileResult, listNodeSkills, fetchHubNodes, fetchStatus, fetchChatUserMessages, fetchTasks, sendTask, interruptTurn, recallTask, steerInFlight, HubConfig, HubTask, Session, TaskAttachment, TaskPriority, type HostSupervisorDaemon } from './api';
+import { ackAgentMessages, ackUserMessages, createDashboardRequestId, dashboardRequestIdForLocalId, fetchNodeConfig, fetchNodeStatus, pollOpenCodeCatalog, queueOpenCodeCatalog, updateNodeConfig, waitForRulesFileResult, listNodeSkills, fetchHubNodes, fetchStatus, fetchChatUserMessages, fetchTasks, sendTask, interruptTurn, recallTask, steerInFlight, HubConfig, HubTask, Session, TaskAttachment, TaskPriority, type HostSupervisorDaemon, type NodeConfigRead } from './api';
 import { isRecalledTask, markTaskRecalled, recallEligibility, reeditContentOf } from './message-recall';
 import { proactiveItemsForAgent } from './proactive-messages';
 import { replyQuoteFor } from './reply-quote';
@@ -165,9 +165,35 @@ import { descriptionForNode } from './node-description';
 import AvatarStatusRing from './AvatarStatusRing';
 import { chatInfoCaps, chatInfoGroups, chatInfoPresentation, hasAgyLoginCapability, isChatFindKey, normalizeAgyLoginState, resolveChatInfoStatusTone, type AgyLoginDisplayState, type ChatInfoCaps, type ChatInfoRow } from './chat-info-model';
 import { friendlySharedRuntimeName } from './hub-skills';
-import { activeComposerModelValue, composerVariantLabel, composerVariantPillLabel, composerShowsVariantControl, reportedComposerModel, type ComposerModelSnapshot } from './composer-model-label';
+import { activeComposerModelValue, composerModelShortLabel, composerVariantPillA11y, composerVariantPillHasChevron, composerVariantPillText, composerShowsVariantControl, reportedComposerModel, type ComposerModelSnapshot } from './composer-model-label';
+import {
+  activeScopedComposerConfig,
+  activeModelWriteState,
+  activeVariantWriteState,
+  applyScopedConfigFailure,
+  applyScopedConfigReadback,
+  createScopedConfigState,
+  evaluateModelWriteReadback,
+  evaluateVariantWriteReadback,
+  isNodeConfigWriteBlocked,
+  isUncertainNodeConfigWriteResult,
+  pickAccessibleAccent,
+  readScopedComposerVariant,
+  resolveComposerVariantPillState,
+  resolveVariantInlineNotice,
+  shouldRefreshComposerConfig,
+  VARIANT_CONFIRM_RETRY_DELAYS_MS,
+  type ModelWriteState,
+  type ScopedComposerConfigState,
+  type VariantWriteState,
+} from './composer-variant-state';
+import { buildConfigPatch, variantValueError, variantWritable, type VariantChoices } from './node-variant-patch';
+import { isOpenCodeV2Node, mergeReportedVariants, reportedCatalogWithVariants } from './opencode-v2-model-list';
+import { nodeProviderDaemon } from './node-provider-target';
+import { paletteVariantChoices, type PaletteCatalogSnapshot } from './composer-model-palette';
 import type { HubNode } from './api';
 import ComposerModelPalette from './ComposerModelPalette';
+import ComposerVariantPicker from './ComposerVariantPicker';
 import ComposerStopButton from './ComposerStopButton';
 import ComposerInjectButton from './ComposerInjectButton';
 import { idleInterrupt, interruptable, interruptAfterSend, replyProvesInterrupted, hasFreshInterruptReply, statusFlipProvesInterrupted, ackProvesInterrupted, activeInterruptTaskId, taskSettledProvesInterrupted, hasActiveInboundTurn, isStopSuppressed, effectiveTurnStatus, composerTurnBarLayout, INTERRUPT_CONFIRM_MS, INTERRUPT_EXIT_GRACE_MS, INTERRUPT_POLL_MS, INTERRUPT_CLEAR_MS, LATE_EVIDENCE_MS, POST_STOP_SUPPRESS_MS, type InterruptState, type StopSuppression } from './turn-interrupt';
@@ -3312,18 +3338,32 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const [lightCaps, setLightCaps] = useState<ChatInfoCaps>({ rules: false, skills: false, secrets: false });
   const [fullCaps, setFullCaps] = useState<ChatInfoCaps | null>(null);
   const sessionCaps = fullCaps ?? lightCaps;
-  // 输入框底部：同 scope 受权 config 的有效模型/档位优先；否则只显示会话上报模型、档位未知。
-  // 未知/过期明确提示，不冒充此刻原生模型回读。点击复用现有节点模型面板。
+  // 输入框底部：同 scope 受权 config 的有效模型/档位优先；否则只显示会话上报模型、档位按实况展示。
+  // #6159：模型与思考档位彻底分离，底栏首屏静默读值且会话保鲜（35s 仅作刷新门槛，绝不清空）。
   const [modelSheetOpen, setModelSheetOpenRaw] = useState(false);
+  const [variantPickerOpen, setVariantPickerOpen] = useState(false);
+  const [desktopVariantAnchor, setDesktopVariantAnchor] = useState<{ left: number; bottom: number } | null>(null);
+  const variantReturnFocusRef = useRef<any>(null);
+  const modelReturnFocusRef = useRef<any>(null);
   const setModelSheetOpen = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
     const resolved = typeof next === 'function' ? next(modelSheetOpen) : next;
     if (resolved && !modelSheetOpen) setControlAttempt(n => n + 1);
     setModelSheetOpenRaw(resolved);
   }, [modelSheetOpen]);
+  useEffect(() => {
+    if (modelSheetOpen) setVariantPickerOpen(false);
+  }, [modelSheetOpen]);
   // 切换：复用现有节点设置路径（fetchNodeConfig / updateNodeConfig(baseRevision) / 回读）。
   // 解析出来的目标绑定：**连同作用域一起存**，渲染时再校验一次当前 scope（key 只能保证 remount，
   // 不能替代首帧门：换账号/网络后第一帧就可能拿到旧 state）。
   const [resolvedTarget, setResolvedTarget] = useState<{ scope: object; node: HubNode } | null>(null);
+  const [authorizedTarget, setAuthorizedTarget] = useState<{ scope: object; node: HubNode | null; status: 'idle' | 'loading' | 'ready' | 'unauthorized' | 'error' }>({
+    scope: composerModelScope,
+    node: null,
+    status: 'idle',
+  });
+  const authorizedTargetRef = useRef(authorizedTarget);
+  authorizedTargetRef.current = authorizedTarget;
   // 作用域 token：**同步、稳定**，含账号/网络/会话/目标 node_id；不含任何凭据值。
   // 用 useMemo 而不是"effect 里自增 ref"——后者在同一 render 里读到旧值，正是审查指出的错版本。
   const wantedNodeId = controlSession?.node_id ?? null;
@@ -3331,50 +3371,255 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const effectiveScope = useMemo(() => ({}), [composerModelScope, scopeToken]);
   const effectiveScopeRef = useRef(effectiveScope);
   effectiveScopeRef.current = effectiveScope;
-  const [effectiveModel, setEffectiveModel] = useState<ComposerModelSnapshot | null>(null);
+  const foregroundRef = useRef(foreground);
+  foregroundRef.current = foreground;
+  const [scopedConfigState, setScopedConfigState] = useState<ScopedComposerConfigState>(() => createScopedConfigState(effectiveScope));
+  const scopedConfigRef = useRef(scopedConfigState);
+  scopedConfigRef.current = scopedConfigState;
+  const inFlightConfigRef = useRef<{ scope: object; nodeId: string; promise: Promise<NodeConfigRead | null> } | null>(null);
   const [modelStatusTick, setModelStatusTick] = useState(0);
-  const receiveEffectiveConfig = useCallback((value: import('./api').NodeConfigRead | null) => {
+  const [variantWriteState, setVariantWriteState] = useState<VariantWriteState>({ kind: 'idle' });
+  const variantWriteStateRef = useRef(variantWriteState);
+  variantWriteStateRef.current = variantWriteState;
+  const [modelWriteState, setModelWriteState] = useState<ModelWriteState>({ kind: 'idle' });
+  const modelWriteStateRef = useRef(modelWriteState);
+  modelWriteStateRef.current = modelWriteState;
+  const nodeConfigWriteLockRef = useRef(false);
+  const [nodeConfigWriteBusy, setNodeConfigWriteBusy] = useState(false);
+  const [variantNeedsReselect, setVariantNeedsReselect] = useState<{ scope: object; model: string } | null>(null);
+  const [lazyVariantChoices, setLazyVariantChoices] = useState<{ scope: object; model: string; choices: VariantChoices } | null>(null);
+  const [loadingVariantOptions, setLoadingVariantOptions] = useState(false);
+  const receiveEffectiveConfig = useCallback((value: NodeConfigRead | null) => {
     if (effectiveScopeRef.current !== effectiveScope) return;
-    setEffectiveModel(value?.model_effective?.trim() ? {
-      scope: effectiveScope, expiresAt: Date.now() + 35_000,
-      value: { model: value.model_effective, modelVariant: value.modelVariant },
-    } : null);
+    const nodeId = value?.node_id || wantedNodeId || '';
+    setScopedConfigState(prev => applyScopedConfigReadback(prev, effectiveScope, nodeId, value, Date.now()));
     if (value?.agy_hot_model_capable && value.last_update?.status === 'applied') {
       setModelStatusTick(n => n + 1);
     }
-  }, [effectiveScope]);
-  // No extra config/catalog request: the panel publishes its existing authorized read.
-  // Expire even after the panel unmounts; render also checks age after suspended timers.
+  }, [effectiveScope, wantedNodeId]);
+  // 切作用域时当帧重置面板与写锁，防止跨节点/跨会话残留。
   useEffect(() => {
-    if (!effectiveModel) return;
-    const timer = setTimeout(() => setEffectiveModel(old => old === effectiveModel ? null : old), Math.max(0, effectiveModel.expiresAt - Date.now()));
-    return () => clearTimeout(timer);
-  }, [effectiveModel]);
+    setVariantPickerOpen(false);
+    setVariantWriteState({ kind: 'idle' });
+    setModelWriteState({ kind: 'idle' });
+    setVariantNeedsReselect(null);
+    setLazyVariantChoices(null);
+    setLoadingVariantOptions(false);
+    nodeConfigWriteLockRef.current = false;
+    setNodeConfigWriteBusy(false);
+  }, [effectiveScope]);
   // 缺 node_id 或 scope 不匹配 → 立即不显示旧 target（同一个 render 内判定，不依赖后续 effect）。
   const targetNode = useMemo(() => {
-    const base = wantedNodeId && resolvedTarget && resolvedTarget.scope === scopeToken ? resolvedTarget.node : null;
+    const rawFromModal = wantedNodeId && resolvedTarget && resolvedTarget.scope === scopeToken ? resolvedTarget.node : null;
+    const rawFromPrefetch = wantedNodeId && authorizedTarget.scope === scopeToken ? authorizedTarget.node : null;
+    const base = rawFromModal ?? rawFromPrefetch;
     if (!base) return null;
     const reportedVersion = (controlSession as (Session & { version?: string | null }) | null)?.version ?? null;
     return base.version || !reportedVersion ? base : { ...base, version: reportedVersion };
-  }, [wantedNodeId, resolvedTarget, scopeToken, controlSession]);
+  }, [wantedNodeId, resolvedTarget, authorizedTarget, scopeToken, controlSession]);
   const [switchState, setSwitchState] = useState<{ kind: 'idle' | 'unsupported' | 'error'; message?: string }>({ kind: 'idle' });
-  // footer 的模型/档位：同 scope 未过期的受权 config 优先，否则只信定向会话上报；都没有就是未知。
-  // 分开展示（模型 / 档位两个控件），未知就是未知，不拿默认值冒充。
-  const effectiveValue = activeComposerModelValue(effectiveModel, effectiveScope);
+  // footer 的模型/档位：同 scope 受权 config 会话期保鲜（35s 仅作按需刷新门槛，绝不清空），
+  // 否则退回定向会话上报；档位额外校验完整模型 ID，绝不混用旧模型档位。
+  const effectiveEntry = activeScopedComposerConfig(scopedConfigState, effectiveScope);
+  const effectiveValue = effectiveEntry ? { model: effectiveEntry.model || null, modelVariant: effectiveEntry.modelVariant } : null;
   const reportedValue = activeComposerModelValue(reportedModel, composerModelScope);
   const footerModel = (effectiveValue?.model ?? reportedValue?.model ?? '').trim();
+  const activeModelWrite = activeModelWriteState(modelWriteState, effectiveScope);
+  const footerDisplayModel = activeModelWrite.kind === 'pending' ? activeModelWrite.requestedModel : footerModel;
   // #573：文案分「可选择」/「由节点决定」两种；只有 Hub 明确说这次切换不支持时才算固定。
   const modelFixedByNode = switchState.kind === 'unsupported';
-  const footerVariant = effectiveValue && Object.prototype.hasOwnProperty.call(effectiveValue, 'modelVariant')
-    ? effectiveValue.modelVariant
-    : undefined;
+  const footerVariant = readScopedComposerVariant(effectiveEntry, footerModel);
+  const knownCatalogProviders = useMemo(() => {
+    const out = new Set<string>();
+    for (const raw of targetNode?.opencode_catalog ?? []) {
+      const idx = typeof raw === 'string' ? raw.indexOf('/') : -1;
+      if (idx > 0) out.add(raw.slice(0, idx).trim().toLowerCase());
+    }
+    return out;
+  }, [targetNode?.opencode_catalog]);
+  const reportedVariantChoices = useMemo<VariantChoices>(() => {
+    if (!targetNode || !footerModel) return { kind: 'unknown', options: [] };
+    const reported = reportedCatalogWithVariants(targetNode.opencode_catalog, targetNode.opencode_catalog_variants);
+    if (!reported.length) return { kind: 'unknown', options: [] };
+    return paletteVariantChoices({ models: reported } as PaletteCatalogSnapshot, footerModel);
+  }, [targetNode, footerModel]);
+  const activeVariantChoices = useMemo<VariantChoices>(() => {
+    if (lazyVariantChoices && lazyVariantChoices.scope === effectiveScope && lazyVariantChoices.model === footerModel && lazyVariantChoices.choices.kind !== 'unknown') {
+      return lazyVariantChoices.choices;
+    }
+    return reportedVariantChoices;
+  }, [lazyVariantChoices, effectiveScope, footerModel, reportedVariantChoices]);
+
+  // #6159：复用同域在途 fetchNodeConfig，不阻塞首屏消息、不预载模型大全；失权立清，失败保上次读取。
+  const loadScopedNodeConfig = useCallback(async (opts?: { force?: boolean; nodeIdOverride?: string }): Promise<NodeConfigRead | null> => {
+    const targetId = opts?.nodeIdOverride ?? wantedNodeId;
+    const requestScope = effectiveScope;
+    if (!targetId || !foregroundRef.current) return null;
+    if (!opts?.force && !shouldRefreshComposerConfig(scopedConfigRef.current, requestScope, Date.now())) {
+      return activeScopedComposerConfig(scopedConfigRef.current, requestScope)?.config ?? null;
+    }
+    if (inFlightConfigRef.current && inFlightConfigRef.current.scope === requestScope && inFlightConfigRef.current.nodeId === targetId) {
+      return inFlightConfigRef.current.promise;
+    }
+    // 首读中（尚无同域缓存）才置 loading；刷新中保留同域已确认值，绝不回闪占位。
+    setScopedConfigState(prev => {
+      if (prev.scope === requestScope && prev.entry && prev.entry.scope === requestScope) return prev;
+      return { scope: requestScope, status: 'loading', entry: null };
+    });
+    let inflightPromise!: Promise<NodeConfigRead | null>;
+    inflightPromise = (async () => {
+      try {
+        const value = await fetchNodeConfig(cfg, targetId);
+        if (effectiveScopeRef.current !== requestScope) return null;
+        setScopedConfigState(prev => applyScopedConfigReadback(prev, requestScope, targetId, value, Date.now()));
+        return value;
+      } catch (err) {
+        if (effectiveScopeRef.current !== requestScope) return null;
+        setScopedConfigState(prev => applyScopedConfigFailure(prev, requestScope, err));
+        return null;
+      } finally {
+        if (inFlightConfigRef.current?.promise === inflightPromise) {
+          inFlightConfigRef.current = null;
+        }
+      }
+    })();
+    inFlightConfigRef.current = { scope: requestScope, nodeId: targetId, promise: inflightPromise };
+    return inflightPromise;
+  }, [cfg, effectiveScope, wantedNodeId]);
+
+  // #6159：聊天可见且唯一授权目标解析后，静默异步读取当前节点配置（不预载 81 模型大全，后台 0 轮询）。
+  // 同域预取已命中时不再因打开面板刷新 /api/status 而重拉全量 /api/nodes（#88022/#88023）。
+  useEffect(() => {
+    if (!foreground) return;
+    let live = true;
+    const cachedHit = authorizedTargetRef.current.scope === scopeToken
+      && authorizedTargetRef.current.status === 'ready'
+      && !!wantedNodeId
+      && authorizedTargetRef.current.node?.node_id === wantedNodeId;
+    if (cachedHit) {
+      if (shouldRefreshComposerConfig(scopedConfigRef.current, effectiveScope, Date.now())) {
+        void loadScopedNodeConfig({ force: false, nodeIdOverride: wantedNodeId });
+      }
+      return () => { live = false; };
+    }
+    if (controlLoad === 'loading') {
+      setAuthorizedTarget({ scope: scopeToken, node: null, status: 'loading' });
+      return () => { live = false; };
+    }
+    if (controlLoad === 'error') {
+      setAuthorizedTarget({ scope: scopeToken, node: null, status: 'error' });
+      return () => { live = false; };
+    }
+    if (!wantedNodeId) {
+      setAuthorizedTarget({ scope: scopeToken, node: null, status: 'unauthorized' });
+      return () => { live = false; };
+    }
+    setAuthorizedTarget(prev => (prev.scope === scopeToken && prev.node?.node_id === wantedNodeId
+      ? prev
+      : { scope: scopeToken, node: null, status: 'loading' }));
+    void (async () => {
+      try {
+        const { nodes } = await fetchHubNodes(cfg);
+        if (!live || effectiveScopeRef.current !== effectiveScope) return;
+        const matches = (nodes ?? []).filter(n => n.node_id === wantedNodeId);
+        if (matches.length !== 1) {
+          setAuthorizedTarget({ scope: scopeToken, node: null, status: 'unauthorized' });
+          setScopedConfigState({ scope: effectiveScope, status: 'unauthorized', entry: null });
+          return;
+        }
+        setAuthorizedTarget({ scope: scopeToken, node: matches[0], status: 'ready' });
+        await loadScopedNodeConfig({ force: false, nodeIdOverride: matches[0].node_id });
+      } catch (err) {
+        if (!live || effectiveScopeRef.current !== effectiveScope) return;
+        setAuthorizedTarget({ scope: scopeToken, node: null, status: 'error' });
+        setScopedConfigState(prev => applyScopedConfigFailure(prev, effectiveScope, err));
+      }
+    })();
+    return () => { live = false; };
+  }, [foreground, cfg, scopeToken, effectiveScope, wantedNodeId, controlLoad, loadScopedNodeConfig]);
+
+  // #6159：回前台 / 重新聚焦时按 35s 新鲜度门槛按需复核；失焦 / 后台 0 新增轮询。
+  const prevForegroundForConfigRef = useRef(foreground);
+  useEffect(() => {
+    const resumed = foreground && !prevForegroundForConfigRef.current;
+    prevForegroundForConfigRef.current = foreground;
+    if (resumed && wantedNodeId && targetNode && shouldRefreshComposerConfig(scopedConfigRef.current, effectiveScope, Date.now())) {
+      void loadScopedNodeConfig({ force: false, nodeIdOverride: wantedNodeId });
+    }
+  }, [foreground, wantedNodeId, targetNode, effectiveScope, loadScopedNodeConfig]);
+
+  useEffect(() => {
+    if (!foreground || !wantedNodeId || !targetNode) return;
+    const maybeRefresh = () => {
+      if (!foregroundRef.current) return;
+      if (shouldRefreshComposerConfig(scopedConfigRef.current, effectiveScope, Date.now())) {
+        void loadScopedNodeConfig({ force: false, nodeIdOverride: wantedNodeId });
+      }
+    };
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const onVisibility = () => { if (typeof document !== 'undefined' && document.visibilityState === 'visible') maybeRefresh(); };
+      window.addEventListener('focus', maybeRefresh);
+      if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+      return () => {
+        window.removeEventListener('focus', maybeRefresh);
+        if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
+      };
+    }
+    const sub = AppState.addEventListener?.('change', state => { if (state === 'active') maybeRefresh(); });
+    return () => { sub?.remove?.(); };
+  }, [foreground, wantedNodeId, targetNode, effectiveScope, loadScopedNodeConfig]);
+
+  // 当打开独立档位选择器且节点未自报该模型可选档位时，仅按需补查该模型的可选档位（不展示模型大全）。
+  useEffect(() => {
+    if (!variantPickerOpen || !targetNode || !footerModel) return;
+    if (activeVariantChoices.kind !== 'unknown') return;
+    if (!isOpenCodeV2Node(targetNode)) return;
+    const daemonNodeId = nodeProviderDaemon(targetNode);
+    if (!daemonNodeId) return;
+    let live = true;
+    const requestScope = effectiveScope;
+    const requestModel = footerModel;
+    setLoadingVariantOptions(true);
+    void (async () => {
+      try {
+        const queued = await queueOpenCodeCatalog(cfg, { nodeId: targetNode.node_id, daemonNodeId });
+        if (!live || effectiveScopeRef.current !== requestScope || !queued?.ok) return;
+        const reported = reportedCatalogWithVariants(targetNode.opencode_catalog, targetNode.opencode_catalog_variants);
+        for (let i = 0; i < 8; i += 1) {
+          const polled = await pollOpenCodeCatalog(cfg, queued.request_id);
+          if (!live || effectiveScopeRef.current !== requestScope) return;
+          if (!polled?.ok) break;
+          if (polled.status === 'ready') {
+            const merged = mergeReportedVariants(polled.snapshot as unknown as PaletteCatalogSnapshot, reported);
+            const snap = (merged ?? polled.snapshot) as unknown as PaletteCatalogSnapshot;
+            const nextChoices = paletteVariantChoices(snap, requestModel);
+            setLazyVariantChoices({ scope: requestScope, model: requestModel, choices: nextChoices });
+            return;
+          }
+          await new Promise(resolve => setTimeout(resolve, 400));
+        }
+      } catch { /* keep unknown honestly */ }
+      finally {
+        if (live) setLoadingVariantOptions(false);
+      }
+    })();
+    return () => { live = false; };
+  }, [variantPickerOpen, targetNode, footerModel, activeVariantChoices.kind, cfg, effectiveScope]);
+
   // 账号/网络身份一变，就作废旧作用域（下一帧起 targetNode 为 null，不展示旧节点）。
   // 目标绑定：controlSession.node_id 在当前账号/network 的受权 nodes 里**唯一**匹配；
   // 缺 ID 或歧义 → 零写（不做 .find(alias) 取首个，也不猜 daemon）。
   useEffect(() => {
     if (!modelSheetOpen) return;
     let live = true;
-    setResolvedTarget(null);
+    const prefetched = typeof authorizedTargetRef !== 'undefined'
+      && authorizedTargetRef.current.scope === scopeToken
+      && authorizedTargetRef.current.status === 'ready'
+      && authorizedTargetRef.current.node
+      && authorizedTargetRef.current.node.node_id === wantedNodeId
+      ? authorizedTargetRef.current.node
+      : null;
+    if (!prefetched) setResolvedTarget(null);
     setSwitchState({ kind: 'idle' });
     if (controlLoad === 'loading') return () => { live = false; };
     if (controlLoad === 'error') {
@@ -3385,7 +3630,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     // 没有 node_id 的会话换模型必须拒绝：按 alias 或其它节点兜底会把别人的模型写进来。
     // 但「查看」不能跟着一起失败 —— 面板会给一张只读卡，显示会话上报的模型和原因。
     if (!wanted) {
+      setResolvedTarget(null);
       setSwitchState({ kind: 'unsupported', message: t('chat.modelPicker.nodeUnregistered') });
+      return () => { live = false; };
+    }
+    if (prefetched && prefetched.node_id === wanted) {
+      setResolvedTarget({ scope: scopeToken, node: prefetched });
       return () => { live = false; };
     }
     (async () => {
@@ -3660,12 +3910,536 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     setAgyNodeInfo({ alias: '', capable: false, state: 'unknown', nodeId: null, quota: null });
   }, [cfg, alias]);
   const controlFlagGen = controlSession?.config_snapshot?.flags?.opencodeGeneration;
+  const resolvedRuntime = nodeRuntimeMeta.runtime ?? reportedValue?.runtime ?? controlSession?.runtime ?? targetNode?.runtime ?? null;
+  const resolvedGeneration = nodeRuntimeMeta.generation ?? controlSession?.opencode_generation ?? targetNode?.opencode_generation ?? (typeof controlFlagGen === 'string' ? controlFlagGen : null);
   const showVariantControl = composerShowsVariantControl({
-    runtime: nodeRuntimeMeta.runtime ?? reportedValue?.runtime ?? controlSession?.runtime,
+    runtime: resolvedRuntime,
     agent: controlSession?.agent,
-    generation: nodeRuntimeMeta.generation ?? controlSession?.opencode_generation ?? (typeof controlFlagGen === 'string' ? controlFlagGen : null),
+    generation: resolvedGeneration,
     variant: footerVariant,
   });
+  const activeWrite = activeVariantWriteState(variantWriteState, effectiveScope);
+  const nodeUnconfirmedLocked = activeWrite.kind === 'unconfirmed' || activeModelWrite.kind === 'unconfirmed';
+  const nodeWriteBlocked = isNodeConfigWriteBlocked({
+    writeBusy: nodeConfigWriteBusy,
+    variantWrite: variantWriteState,
+    modelWrite: modelWriteState,
+    scope: effectiveScope,
+  });
+  const variantGate = variantWritable({
+    variantCapable: effectiveEntry?.variantCapable ?? null,
+    runtime: resolvedRuntime,
+  });
+  const variantPillState = resolveComposerVariantPillState({
+    configState: scopedConfigState,
+    scope: effectiveScope,
+    effectiveModel: footerModel,
+    runtime: resolvedRuntime,
+    generation: resolvedGeneration,
+    choices: activeVariantChoices,
+    writeState: variantWriteState,
+    hasTargetNode: !!targetNode,
+    targetLoadPending: controlLoad === 'loading'
+      || (!!wantedNodeId && authorizedTarget.scope !== scopeToken)
+      || (authorizedTarget.scope === scopeToken && authorizedTarget.status === 'loading')
+      || (!!targetNode && scopedConfigState.scope !== effectiveScope),
+  });
+  const variantInlineNotice = resolveVariantInlineNotice({
+    scope: effectiveScope,
+    writeState: variantWriteState,
+    configState: scopedConfigState,
+    needsReselect: !!variantNeedsReselect && variantNeedsReselect.scope === effectiveScope && variantNeedsReselect.model === footerModel,
+  });
+  const footerShortModel = footerDisplayModel ? composerModelShortLabel(footerDisplayModel, knownCatalogProviders) : '';
+  const modelInlineNotice = useMemo(() => {
+    if (activeModelWrite.kind === 'pending') {
+      return { kind: 'pending' as const, text: t('chat.variantStatus.waiting') };
+    }
+    if (activeModelWrite.kind === 'rejected') {
+      const prevShort = activeModelWrite.previousModel
+        ? composerModelShortLabel(activeModelWrite.previousModel, knownCatalogProviders)
+        : t('chat.modelUnknown');
+      return { kind: 'rejected' as const, text: t('chat.variantStatus.rejected', { value: prevShort }) };
+    }
+    if (activeModelWrite.kind === 'unconfirmed') {
+      return { kind: 'unconfirmed' as const, text: t('chat.variantStatus.unconfirmed') };
+    }
+    return null;
+  }, [activeModelWrite, knownCatalogProviders]);
+  // 模型未确认态（含 OpenCode V2 已受理未确认）优先于「上次读取」显示，确保双端均有只读刷新入口且绝不双行叠加。
+  const showModelInlineNotice = !!modelInlineNotice && (
+    modelInlineNotice.kind === 'unconfirmed'
+    || !showVariantControl
+    || !variantInlineNotice
+  );
+  const showVariantInlineNotice = showVariantControl && !!variantInlineNotice && !showModelInlineNotice;
+  const pillAccentColor = pickAccessibleAccent(colors.accent, colors.subtleFill, colors.text, 3.0);
+
+  const restoreTriggerFocus = useCallback((refObj: { current: any }, fallbackTestId: string) => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const pick = () => {
+      const target = refObj.current;
+      if (target && typeof target.focus === 'function' && target.isConnected !== false) return target;
+      return document.querySelector<HTMLElement>(`[data-testid="${fallbackTestId}"]`);
+    };
+    const el = pick();
+    if (el) {
+      try { el.focus(); } catch {}
+    }
+    queueMicrotask(() => {
+      const again = pick();
+      if (again) { try { again.focus(); } catch {} }
+    });
+  }, []);
+
+  const closeVariantPicker = useCallback((opts?: { restoreFocus?: boolean }) => {
+    setVariantPickerOpen(false);
+    if (opts?.restoreFocus !== false) {
+      restoreTriggerFocus(variantReturnFocusRef, 'composer-variant-entry');
+    }
+  }, [restoreTriggerFocus]);
+
+  const closeModelPalette = useCallback((opts?: { restoreFocus?: boolean }) => {
+    setModelSheetOpen(false);
+    if (opts?.restoreFocus !== false) {
+      restoreTriggerFocus(modelReturnFocusRef, 'composer-model-entry');
+    }
+  }, [setModelSheetOpen, restoreTriggerFocus]);
+
+  const openVariantPicker = useCallback(() => {
+    if (variantPillState.kind === 'unavailable') return;
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      const triggerEl = document.querySelector<HTMLElement>('[data-testid="composer-variant-entry"]');
+      variantReturnFocusRef.current = triggerEl;
+      if (desktop && triggerEl) {
+        const rect = triggerEl.getBoundingClientRect();
+        setDesktopVariantAnchor({
+          left: Math.round(rect.left),
+          bottom: Math.round(Math.max(0, window.innerHeight - rect.top)),
+        });
+      }
+    }
+    if (modelSheetOpen) setModelSheetOpen(false);
+    if (variantPillState.kind === 'unfetched' || shouldRefreshComposerConfig(scopedConfigRef.current, effectiveScope, Date.now())) {
+      void loadScopedNodeConfig({ force: variantPillState.kind === 'unfetched' });
+    }
+    setVariantPickerOpen(true);
+  }, [variantPillState.kind, desktop, modelSheetOpen, setModelSheetOpen, effectiveScope, loadScopedNodeConfig]);
+
+  const toggleModelPalette = useCallback(() => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      modelReturnFocusRef.current = document.querySelector<HTMLElement>('[data-testid="composer-model-entry"]');
+    }
+    if (modelSheetOpen) {
+      closeModelPalette();
+    } else {
+      setVariantPickerOpen(false);
+      setModelSheetOpen(true);
+    }
+  }, [modelSheetOpen, closeModelPalette, setModelSheetOpen]);
+
+  // #6159 / #88044：只读刷新当前节点配置与待确认回执（绝不重发写入，绝不在读回确认终态前提前清空 unconfirmed）。
+  const handleRefreshVariantStatus = useCallback(async () => {
+    const requestScope = effectiveScope;
+    const after = await loadScopedNodeConfig({ force: true });
+    if (effectiveScopeRef.current !== requestScope) return;
+    const ws = activeVariantWriteState(variantWriteStateRef.current, requestScope);
+    if (ws.kind === 'unconfirmed' && after) {
+      const judged = evaluateVariantWriteReadback({
+        after,
+        updateId: ws.updateId,
+        requestedModel: ws.model,
+        requestedVariant: ws.requestedVariant,
+        baseRevision: ws.baseRevision,
+      });
+      if (judged.kind === 'confirmed') {
+        setVariantWriteState({
+          kind: 'confirmed',
+          scope: requestScope,
+          nodeId: ws.nodeId,
+          model: ws.model,
+          variant: ws.requestedVariant,
+          confirmedAt: Date.now(),
+        });
+      } else if (judged.kind === 'rejected') {
+        setVariantWriteState({
+          kind: 'rejected',
+          scope: requestScope,
+          nodeId: ws.nodeId,
+          model: ws.model,
+          requestedVariant: ws.requestedVariant,
+          restoredVariant: ws.previousVariant,
+          reason: judged.reason,
+        });
+      }
+    }
+    const mw = activeModelWriteState(modelWriteStateRef.current, requestScope);
+    if (mw.kind === 'unconfirmed' && after) {
+      const judgedModel = evaluateModelWriteReadback({
+        after,
+        updateId: mw.updateId,
+        requestedModel: mw.requestedModel,
+        previousModel: mw.previousModel,
+        baseRevision: mw.baseRevision,
+        applyMode: mw.applyMode,
+        requireEffectiveModel: mw.requireEffectiveModel,
+      });
+      if (judgedModel.kind === 'confirmed') {
+        setModelWriteState({ kind: 'idle' });
+        if (ws.kind !== 'unconfirmed') setVariantWriteState({ kind: 'idle' });
+        setModelStatusTick(n => n + 1);
+      } else if (judgedModel.kind === 'rejected') {
+        setModelWriteState({
+          kind: 'rejected',
+          scope: requestScope,
+          nodeId: mw.nodeId,
+          previousModel: mw.previousModel,
+          reason: judgedModel.reason,
+        });
+      }
+    }
+  }, [effectiveScope, loadScopedNodeConfig]);
+
+  // #6159：聊天层独立档位切换与确认状态机（同交互帧乐观更新 + 立即收起，浮层卸载不打断）。
+  const handleSelectVariant = useCallback((next: string | null) => {
+    const requestScope = effectiveScope;
+    const entry = activeScopedComposerConfig(scopedConfigRef.current, requestScope);
+    const currentConfirmed = readScopedComposerVariant(entry, footerModel);
+    // #88044：同节点模型/档位写入互斥，覆盖 pending 与 unconfirmed（未决态严禁二次写入）。
+    if (isNodeConfigWriteBlocked({
+      writeBusy: nodeConfigWriteLockRef.current,
+      variantWrite: variantWriteStateRef.current,
+      modelWrite: modelWriteStateRef.current,
+      scope: requestScope,
+    })) {
+      closeVariantPicker();
+      return;
+    }
+    // 原值重选：0 次写，仅收起。
+    if (currentConfirmed !== undefined && next === currentConfirmed) {
+      closeVariantPicker();
+      return;
+    }
+    if (!targetNode || !entry) {
+      closeVariantPicker();
+      return;
+    }
+    const gate = variantWritable({
+      variantCapable: entry.variantCapable,
+      runtime: resolvedRuntime ?? entry.config.runtime ?? null,
+    });
+    const effectiveModelId = (entry.config.model_effective ?? '').trim();
+    const invalid = variantValueError(next);
+    if (!gate.ok || !effectiveModelId || invalid) {
+      closeVariantPicker();
+      return;
+    }
+    // 同一交互帧：加锁 + 乐观更新胶囊 + 立即收起浮层。
+    nodeConfigWriteLockRef.current = true;
+    setNodeConfigWriteBusy(true);
+    setVariantNeedsReselect(null);
+    setVariantWriteState({
+      kind: 'pending',
+      scope: requestScope,
+      nodeId: targetNode.node_id,
+      model: effectiveModelId,
+      requestedVariant: next,
+      previousVariant: currentConfirmed,
+      startedAt: Date.now(),
+    });
+    closeVariantPicker();
+
+    const requestCfg = cfg;
+    const targetNodeId = targetNode.node_id;
+    const baseRevision = entry.config.config_revision;
+    void (async () => {
+      try {
+        const res = await updateNodeConfig(requestCfg, {
+          nodeId: targetNodeId,
+          baseRevision,
+          // #4823 / #6159：最小补丁，只发 modelVariant（默认=null、无='none'，绝不带 model key）。
+          patch: buildConfigPatch({ modelVariant: next }),
+        });
+        if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
+        if (!res.ok) {
+          // #88044：提交丢回执 / 502 / 超时 / 断流等传输结果未知，绝不误判为明确拒绝「未切换」，转入未确认只读刷新态。
+          if (isUncertainNodeConfigWriteResult(res)) {
+            setVariantWriteState({
+              kind: 'unconfirmed',
+              scope: requestScope,
+              nodeId: targetNodeId,
+              model: effectiveModelId,
+              requestedVariant: next,
+              previousVariant: currentConfirmed,
+              baseRevision,
+              updateId: undefined,
+              reason: res.error || 'transport_uncertain',
+            });
+            return;
+          }
+          if (res.conflict) {
+            void loadScopedNodeConfig({ force: true, nodeIdOverride: targetNodeId });
+          }
+          setVariantWriteState({
+            kind: 'rejected',
+            scope: requestScope,
+            nodeId: targetNodeId,
+            model: effectiveModelId,
+            requestedVariant: next,
+            restoredVariant: currentConfirmed,
+            reason: res.error || 'rejected',
+          });
+          return;
+        }
+        const updateId = res.update_id;
+        setVariantWriteState(prev => (prev.kind === 'pending' && prev.scope === requestScope
+          ? { ...prev, updateId }
+          : prev));
+        let lastReason = 'timeout';
+        for (let i = 0; i < VARIANT_CONFIRM_RETRY_DELAYS_MS.length; i += 1) {
+          const waitMs = VARIANT_CONFIRM_RETRY_DELAYS_MS[i];
+          if (i > 0) {
+            await new Promise(resolve => setTimeout(resolve, waitMs));
+          }
+          if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
+          // 失焦/后台停止新增轮询：直接转入未决，等回前台再按需查询。
+          if (!foregroundRef.current) break;
+          let after: NodeConfigRead | null = null;
+          try {
+            after = await fetchNodeConfig(requestCfg, targetNodeId);
+          } catch {
+            lastReason = 'network_error';
+            continue;
+          }
+          if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
+          const judged = evaluateVariantWriteReadback({
+            after,
+            updateId,
+            requestedModel: effectiveModelId,
+            requestedVariant: next,
+            baseRevision,
+          });
+          if (judged.kind === 'confirmed') {
+            setScopedConfigState(prev => applyScopedConfigReadback(prev, requestScope, targetNodeId, after, Date.now()));
+            setVariantWriteState({
+              kind: 'confirmed',
+              scope: requestScope,
+              nodeId: targetNodeId,
+              model: effectiveModelId,
+              variant: next,
+              confirmedAt: Date.now(),
+            });
+            return;
+          }
+          if (judged.kind === 'rejected') {
+            if (after) {
+              setScopedConfigState(prev => applyScopedConfigReadback(prev, requestScope, targetNodeId, after, Date.now()));
+            }
+            setVariantWriteState({
+              kind: 'rejected',
+              scope: requestScope,
+              nodeId: targetNodeId,
+              model: effectiveModelId,
+              requestedVariant: next,
+              restoredVariant: currentConfirmed,
+              reason: judged.reason,
+            });
+            return;
+          }
+          lastReason = judged.reason;
+        }
+        if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
+        setVariantWriteState({
+          kind: 'unconfirmed',
+          scope: requestScope,
+          nodeId: targetNodeId,
+          model: effectiveModelId,
+          requestedVariant: next,
+          previousVariant: currentConfirmed,
+          baseRevision,
+          updateId,
+          reason: lastReason,
+        });
+      } catch (err) {
+        // #88044：请求异常/响应流中断结果未知，转入 unconfirmed 而非误报 rejected。
+        if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
+        setVariantWriteState({
+          kind: 'unconfirmed',
+          scope: requestScope,
+          nodeId: targetNodeId,
+          model: effectiveModelId,
+          requestedVariant: next,
+          previousVariant: currentConfirmed,
+          baseRevision,
+          updateId: undefined,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      } finally {
+        if (effectiveScopeRef.current === requestScope) {
+          nodeConfigWriteLockRef.current = false;
+          if (mountedRef.current) setNodeConfigWriteBusy(false);
+        }
+      }
+    })();
+  }, [effectiveScope, footerModel, targetNode, resolvedRuntime, cfg, closeVariantPicker, loadScopedNodeConfig]);
+
+  // #6159 / #88022 / #88023 / #88044：AGY 模型行点选乐观立即收起（≤250ms 释放遮罩与聊天交互）+ 聊天层后台确认/失败回退/未确认互斥。
+  const handleOptimisticAgyModelSelect = useCallback((modelId: string, passedConfig: NodeConfigRead | null) => {
+    const requestScope = effectiveScope;
+    const prevModel = footerModel;
+    if (!targetNode) {
+      closeModelPalette();
+      return;
+    }
+    if (isNodeConfigWriteBlocked({
+      writeBusy: nodeConfigWriteLockRef.current,
+      variantWrite: variantWriteStateRef.current,
+      modelWrite: modelWriteStateRef.current,
+      scope: requestScope,
+    })) {
+      closeModelPalette();
+      return;
+    }
+    const targetNodeId = targetNode.node_id;
+    const requestCfg = cfg;
+    const agyHotCapable = passedConfig?.agy_hot_model_capable === true
+      || effectiveEntry?.config.agy_hot_model_capable === true
+      || targetNode.agy_hot_model_capable === true;
+
+    // 同一交互帧：加互斥锁 + 乐观显示新模型与待确认 + 立刻关闭 Modal 底部 Sheet。
+    nodeConfigWriteLockRef.current = true;
+    setNodeConfigWriteBusy(true);
+    setModelWriteState({
+      kind: 'pending',
+      scope: requestScope,
+      nodeId: targetNodeId,
+      requestedModel: modelId,
+      previousModel: prevModel,
+      applyMode: agyHotCapable ? 'hot' : 'restart',
+    });
+    closeModelPalette();
+
+    void (async () => {
+      let baseRevision: number | undefined;
+      let effectiveApplyMode: string = agyHotCapable ? 'hot' : 'restart';
+      let updateId: string | undefined;
+      let writeSubmitted = false;
+      try {
+        let activeConfig = passedConfig ?? activeScopedComposerConfig(scopedConfigRef.current, requestScope)?.config ?? null;
+        if (!activeConfig) {
+          activeConfig = await fetchNodeConfig(requestCfg, targetNodeId).catch(() => null);
+          if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
+          if (activeConfig) {
+            setScopedConfigState(prev => applyScopedConfigReadback(prev, requestScope, targetNodeId, activeConfig, Date.now()));
+          }
+        }
+        if (!activeConfig) {
+          setModelWriteState({ kind: 'rejected', scope: requestScope, nodeId: targetNodeId, previousModel: prevModel, reason: 'no_config' });
+          return;
+        }
+        baseRevision = activeConfig.config_revision;
+        writeSubmitted = true;
+        const res = await updateNodeConfig(requestCfg, {
+          nodeId: targetNodeId,
+          baseRevision,
+          patch: buildConfigPatch({ model: modelId }),
+        });
+        if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
+        if (!res.ok) {
+          // #88044：传输结果未知（502/超时/断流）转入 unconfirmed，绝不宣称失败。
+          if (isUncertainNodeConfigWriteResult(res)) {
+            setModelWriteState({
+              kind: 'unconfirmed',
+              scope: requestScope,
+              nodeId: targetNodeId,
+              requestedModel: modelId,
+              previousModel: prevModel,
+              baseRevision,
+              updateId: undefined,
+              applyMode: effectiveApplyMode,
+              reason: res.error || 'transport_uncertain',
+            });
+            return;
+          }
+          if (res.conflict) {
+            void loadScopedNodeConfig({ force: true, nodeIdOverride: targetNodeId });
+          }
+          setModelWriteState({ kind: 'rejected', scope: requestScope, nodeId: targetNodeId, previousModel: prevModel, reason: res.error || 'failed' });
+          return;
+        }
+        updateId = res.update_id;
+        effectiveApplyMode = res.apply_mode ?? effectiveApplyMode;
+        setModelWriteState(prev => (prev.kind === 'pending' && prev.scope === requestScope
+          ? { ...prev, baseRevision, updateId, applyMode: effectiveApplyMode }
+          : prev));
+        const pollDelays = effectiveApplyMode === 'hot' ? [300, 600, 900, 1200] : [200];
+        let after: NodeConfigRead | null = null;
+        let judged: ReturnType<typeof evaluateModelWriteReadback> = { kind: 'pending', reason: 'timeout' };
+        for (let i = 0; i < pollDelays.length; i += 1) {
+          await new Promise(resolve => setTimeout(resolve, pollDelays[i]));
+          if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
+          if (!foregroundRef.current) break;
+          after = await fetchNodeConfig(requestCfg, targetNodeId).catch(() => null);
+          if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
+          judged = evaluateModelWriteReadback({
+            after,
+            updateId,
+            requestedModel: modelId,
+            previousModel: prevModel,
+            baseRevision,
+            applyMode: effectiveApplyMode,
+          });
+          if (judged.kind === 'confirmed' || judged.kind === 'rejected') break;
+        }
+        if (after) {
+          setScopedConfigState(prev => applyScopedConfigReadback(prev, requestScope, targetNodeId, after, Date.now()));
+        }
+        if (judged.kind === 'confirmed') {
+          setModelWriteState({ kind: 'idle' });
+          setModelStatusTick(n => n + 1);
+          return;
+        }
+        if (judged.kind === 'rejected') {
+          setModelWriteState({ kind: 'rejected', scope: requestScope, nodeId: targetNodeId, previousModel: prevModel, reason: judged.reason });
+          return;
+        }
+        setModelWriteState({
+          kind: 'unconfirmed',
+          scope: requestScope,
+          nodeId: targetNodeId,
+          requestedModel: modelId,
+          previousModel: prevModel,
+          baseRevision,
+          updateId,
+          applyMode: effectiveApplyMode,
+          reason: judged.reason,
+        });
+      } catch (err) {
+        if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (writeSubmitted) {
+          setModelWriteState({
+            kind: 'unconfirmed',
+            scope: requestScope,
+            nodeId: targetNodeId,
+            requestedModel: modelId,
+            previousModel: prevModel,
+            baseRevision,
+            updateId,
+            applyMode: effectiveApplyMode,
+            reason: msg,
+          });
+        } else {
+          setModelWriteState({ kind: 'rejected', scope: requestScope, nodeId: targetNodeId, previousModel: prevModel, reason: msg });
+        }
+      } finally {
+        if (effectiveScopeRef.current === requestScope) {
+          nodeConfigWriteLockRef.current = false;
+          if (mountedRef.current) setNodeConfigWriteBusy(false);
+        }
+      }
+    })();
+  }, [cfg, effectiveScope, footerModel, targetNode, effectiveEntry, closeModelPalette, loadScopedNodeConfig]);
   // #5501 / #5841 —— 聊天顶栏职责摘要与「CLI 正在等选项」只读信号共用 /api/nodes；
   // 前台 15s 刷新并在回合状态变化 / 开关信息面板时重读，信号消失（null / 缺字段）立即清空旧态。
   const matchedControlNodeId = controlSession?.alias === alias ? controlSession.node_id : null;
@@ -4248,30 +5022,90 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // 桌面:浮层底边 = 工具栏顶边(盖住输入区,紧挨着打开它的模型按钮);量到之前退回卡片上方。
   const desktopPaletteBottom = desktop && desktopToolbarTop !== null
     ? COMPOSER_CARD_INSET + Math.max(0, composerHeight - desktopToolbarTop) : null;
-  const modelPaletteOverlay = modelSheetOpen ? (
-    <View style={[styles.composerPaletteAnchor, desktopPaletteBottom !== null && { bottom: desktopPaletteBottom }]} testID="composer-palette-anchor" pointerEvents="box-none">
-      <ComposerModelPalette
-        key={`${cfg.profileId ?? cfg.serverUrl}|${cfg.networkId ?? ''}|${alias}|${targetNode?.node_id ?? 'none'}`}
-        cfg={cfg}
-        node={targetNode}
-        targetError={switchState.kind === 'unsupported' || switchState.kind === 'error' ? switchState.message ?? '' : null}
-        currentModel={footerModel || null}
-        currentVariant={footerVariant}
-        onReadback={receiveEffectiveConfig}
-        onRetryTarget={() => {
-          setSwitchState({ kind: 'idle' });
-          setControlAttempt(n => n + 1);
-        }}
-        onClose={() => setModelSheetOpen(false)}
-        onProviderChanged={() => setControlAttempt(n => n + 1)}
-        onOpenModelSettings={onOpenNodeSettings ? () => {
-          setModelSheetOpen(false);
-          requestNodeSection(nodeInfoSectionKey(cfg.profileId ?? cfg.serverUrl, alias), 'model');
-          onOpenNodeSettings();
-        } : undefined}
-      />
-    </View>
+  const modelPaletteNode = modelSheetOpen ? (
+    <ComposerModelPalette
+      key={`${cfg.profileId ?? cfg.serverUrl}|${cfg.networkId ?? ''}|${alias}|${wantedNodeId ?? 'none'}`}
+      cfg={cfg}
+      desktop={desktop}
+      safeBottom={composerInset}
+      initialConfig={effectiveEntry?.config ?? null}
+      node={targetNode}
+      targetError={switchState.kind === 'unsupported' || switchState.kind === 'error' ? switchState.message ?? '' : null}
+      currentModel={footerDisplayModel || null}
+      currentVariant={footerVariant}
+      externalWriteBusy={nodeWriteBlocked}
+      unconfirmedLocked={nodeUnconfirmedLocked}
+      onRefreshUnconfirmed={() => { void handleRefreshVariantStatus(); }}
+      onUncertainModelWrite={info => {
+        setModelWriteState({
+          kind: 'unconfirmed',
+          scope: effectiveScope,
+          nodeId: info.nodeId,
+          requestedModel: info.requestedModel,
+          previousModel: info.previousModel,
+          baseRevision: info.baseRevision,
+          updateId: info.updateId,
+          applyMode: info.applyMode,
+          requireEffectiveModel: info.requireEffectiveModel,
+          reason: info.reason,
+        });
+      }}
+      onWriteBusyChange={busy => {
+        nodeConfigWriteLockRef.current = busy;
+        setNodeConfigWriteBusy(busy);
+      }}
+      onOptimisticAgyModelSelect={handleOptimisticAgyModelSelect}
+      onModelSwitched={({ nextModel, choices, needsReselect }) => {
+        setLazyVariantChoices({ scope: effectiveScope, model: nextModel, choices });
+        setVariantNeedsReselect(needsReselect ? { scope: effectiveScope, model: nextModel } : null);
+        setVariantWriteState({ kind: 'idle' });
+      }}
+      onReadback={receiveEffectiveConfig}
+      onRetryTarget={() => {
+        authorizedTargetRef.current = { scope: scopeToken, node: null, status: 'idle' };
+        setAuthorizedTarget({ scope: scopeToken, node: null, status: 'idle' });
+        setSwitchState({ kind: 'idle' });
+        setControlAttempt(n => n + 1);
+      }}
+      onClose={() => closeModelPalette()}
+      onProviderChanged={() => {
+        authorizedTargetRef.current = { scope: scopeToken, node: null, status: 'idle' };
+        setAuthorizedTarget({ scope: scopeToken, node: null, status: 'idle' });
+        setControlAttempt(n => n + 1);
+      }}
+      onOpenModelSettings={onOpenNodeSettings ? () => {
+        closeModelPalette({ restoreFocus: false });
+        requestNodeSection(nodeInfoSectionKey(cfg.profileId ?? cfg.serverUrl, alias), 'model');
+        onOpenNodeSettings();
+      } : undefined}
+    />
   ) : null;
+  const modelPaletteOverlay = !modelPaletteNode ? null : desktop ? (
+    <View style={[styles.composerPaletteAnchor, desktopPaletteBottom !== null && { bottom: desktopPaletteBottom }]} testID="composer-palette-anchor" pointerEvents="box-none">
+      {modelPaletteNode}
+    </View>
+  ) : modelPaletteNode;
+  const variantPickerModal = (
+    <ComposerVariantPicker
+      visible={variantPickerOpen}
+      desktop={desktop}
+      safeBottom={composerInset}
+      desktopLeft={desktopVariantAnchor?.left ?? null}
+      desktopBottom={desktopVariantAnchor?.bottom ?? desktopPaletteBottom}
+      currentVariant={footerVariant}
+      choices={activeVariantChoices}
+      loadingOptions={loadingVariantOptions}
+      writable={variantGate.ok}
+      unauthorized={authorizedTarget.scope === scopeToken && authorizedTarget.status === 'unauthorized'}
+      writeLocked={nodeWriteBlocked}
+      unconfirmedLocked={nodeUnconfirmedLocked}
+      writeState={activeWrite}
+      stale={effectiveEntry?.stale === true}
+      onSelect={handleSelectVariant}
+      onRefresh={() => { void handleRefreshVariantStatus(); }}
+      onClose={() => closeVariantPicker()}
+    />
+  );
 
   if (composerKind === 'daemon') {
     return (
@@ -5228,6 +6062,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           </View>
         ) : null}
         {modelPaletteOverlay}
+        {variantPickerModal}
         <View style={[styles.desktopComposer, { height: composerHeight, minHeight: undefined, maxHeight: undefined }]} testID="desktop-composer-card">
           {/* 内容高度量尺:同宽、同字号行高的隐形文字。不用 TextInput 的 onContentSizeChange —— web 上那是
               textarea.scrollHeight,永远 ≥ 自身高度,卡片只会长不会缩(删掉文字后回不去)。 */}
@@ -5268,27 +6103,108 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             <Pressable accessibilityLabel={t('chat.addFile')} testID="composer-desktop-plus" style={({ pressed }) => [styles.desktopToolButton, pressed && { opacity: 0.6 }]} onPress={onPlusPress} hitSlop={6}>
                 <Ionicons name="add-circle-outline" size={24} color={colors.textSecondary} />
             </Pressable>
-                <Pressable accessibilityRole="button" accessibilityLabel={t('chat.modelSheetOpen')} testID="composer-model-entry" onPress={() => setModelSheetOpen(v => !v)} style={({ pressed, hovered }: any) => [styles.desktopModelPill, hovered && styles.desktopChipHover, pressed && { opacity: 0.7 }]}>
-                  <Ionicons name="sparkles-outline" size={13} color={colors.textSecondary} />
-                  <Text style={styles.desktopModelPillText} numberOfLines={1} testID="composer-model">
-                    {footerModel || (modelFixedByNode ? t('chat.modelFixed') : t('chat.modelSelect'))}
-                  </Text>
-                  <Ionicons name="chevron-down" size={12} color={colors.textMuted} />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={footerDisplayModel ? t('chat.modelEntryA11y', { value: footerDisplayModel }) : t('chat.modelSheetOpen')}
+                  testID="composer-model-entry"
+                  onPress={toggleModelPalette}
+                  style={({ pressed }: any) => [styles.desktopPillTouch, pressed && { opacity: 0.7 }]}
+                >
+                  {({ hovered }: any) => (
+                    <View style={[styles.desktopModelPill, hovered && styles.desktopChipHover]}>
+                      {activeModelWrite.kind === 'pending' ? (
+                        <ActivityIndicator size={12} color={pillAccentColor} testID="composer-model-spinner" />
+                      ) : (
+                        <Ionicons name="sparkles-outline" size={14} color={colors.textSecondary} />
+                      )}
+                      <Text style={styles.desktopModelPillText} numberOfLines={1} ellipsizeMode="middle" testID="composer-model">
+                        {footerDisplayModel || footerModel ? footerShortModel : (modelFixedByNode ? t('chat.modelFixed') : t('chat.modelSelect'))}
+                      </Text>
+                      <Ionicons name="chevron-down" size={14} color={colors.textSecondary} />
+                    </View>
+                  )}
                 </Pressable>
                 {showVariantControl ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={t('chat.modelPicker.variantA11y', { value: composerVariantLabel(footerVariant) })}
+                  accessibilityLabel={composerVariantPillA11y(variantPillState)}
+                  accessibilityState={{ expanded: variantPickerOpen, busy: activeWrite.kind === 'pending', disabled: variantPillState.kind === 'unavailable' }}
+                  disabled={variantPillState.kind === 'unavailable'}
                   testID="composer-variant-entry"
-                  onPress={() => setModelSheetOpen(true)}
-                  style={({ pressed, hovered }: any) => [styles.desktopVariantPill, hovered && styles.desktopChipHover, pressed && { opacity: 0.7 }]}
+                  onPress={openVariantPicker}
+                  style={({ pressed }: any) => [styles.desktopVariantTouch, pressed && { opacity: 0.7 }]}
                 >
-                  <Ionicons name="bulb-outline" size={13} color={colors.textSecondary} />
-                  <Text style={styles.desktopVariantPillText} numberOfLines={1} testID="composer-variant">
-                    {composerVariantPillLabel(footerVariant)}
-                  </Text>
-                  <Ionicons name="chevron-down" size={12} color={colors.textMuted} />
+                  {({ hovered }: any) => (
+                    <View style={[styles.desktopVariantPill, hovered && variantPillState.kind !== 'unavailable' && styles.desktopChipHover]}>
+                      {activeWrite.kind === 'pending' ? (
+                        <ActivityIndicator size={12} color={pillAccentColor} testID="composer-variant-spinner" />
+                      ) : null}
+                      <Text
+                        style={[
+                          styles.desktopVariantPillText,
+                          (variantPillState.kind === 'loading' || variantPillState.kind === 'unfetched' || variantPillState.kind === 'unavailable') && styles.composerPillMuted,
+                        ]}
+                        numberOfLines={1}
+                        testID="composer-variant"
+                      >
+                        {composerVariantPillText(variantPillState)}
+                      </Text>
+                      {composerVariantPillHasChevron(variantPillState) ? (
+                        <Ionicons name="chevron-down" size={14} color={colors.textSecondary} />
+                      ) : null}
+                    </View>
+                  )}
                 </Pressable>
+                ) : null}
+                {showVariantInlineNotice && variantInlineNotice ? (
+                  variantInlineNotice.kind === 'unconfirmed' || variantInlineNotice.kind === 'stale' ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={variantInlineNotice.text}
+                      accessibilityLiveRegion="polite"
+                      testID={variantInlineNotice.kind === 'unconfirmed' ? 'composer-variant-refresh' : 'composer-variant-stale'}
+                      onPress={() => { void handleRefreshVariantStatus(); }}
+                      style={({ pressed, hovered }: any) => [styles.variantInlineStatusBtn, hovered && styles.desktopChipHover, pressed && { opacity: 0.7 }]}
+                      {...(Platform.OS === 'web' ? { 'aria-live': 'polite', 'data-variant-state': variantInlineNotice.kind } as object : {})}
+                    >
+                      <Text style={styles.variantInlineStatusText} numberOfLines={1}>{variantInlineNotice.text}</Text>
+                    </Pressable>
+                  ) : (
+                    <Text
+                      style={styles.variantInlineStatusText}
+                      numberOfLines={1}
+                      testID="composer-variant-status"
+                      accessibilityLiveRegion="polite"
+                      {...(Platform.OS === 'web' ? { 'aria-live': 'polite', 'data-variant-state': variantInlineNotice.kind } as object : {})}
+                    >
+                      {variantInlineNotice.text}
+                    </Text>
+                  )
+                ) : null}
+                {showModelInlineNotice && modelInlineNotice ? (
+                  modelInlineNotice.kind === 'unconfirmed' ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={modelInlineNotice.text}
+                      accessibilityLiveRegion="polite"
+                      testID="composer-model-refresh"
+                      onPress={() => { void handleRefreshVariantStatus(); }}
+                      style={({ pressed, hovered }: any) => [styles.variantInlineStatusBtn, hovered && styles.desktopChipHover, pressed && { opacity: 0.7 }]}
+                      {...(Platform.OS === 'web' ? { 'aria-live': 'polite', 'data-model-state': modelInlineNotice.kind } as object : {})}
+                    >
+                      <Text style={styles.variantInlineStatusText} numberOfLines={1}>{modelInlineNotice.text}</Text>
+                    </Pressable>
+                  ) : (
+                    <Text
+                      style={styles.variantInlineStatusText}
+                      numberOfLines={1}
+                      testID="composer-model-status"
+                      accessibilityLiveRegion="polite"
+                      {...(Platform.OS === 'web' ? { 'aria-live': 'polite', 'data-model-state': modelInlineNotice.kind } as object : {})}
+                    >
+                      {modelInlineNotice.text}
+                    </Text>
+                  )
                 ) : null}
             {/* 左侧（＋ / 模型 / 思考档位）与右侧之间的弹性空白：＋ 仍是工具栏这一整行的直接子元素，
                 录音条替换工具栏时 drive 以它的父元素（整行）量高度和左右边缘。 */}
@@ -5394,37 +6310,56 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         </View>
       ) : null}
       {modelPaletteOverlay}
-      {/* #6049 — 移动/平板端输入栏上方统一单行工具栏：左对齐模型/思考档位，右对齐在飞态动作（与输入栏左右边缘对齐，
-          彻底消灭两排阶梯错位）；仅当窄屏同时满载 3 颗动作（停止 + 打断并发送 + 插话）时才齐左优雅折至第二行。 */}
+      {variantPickerModal}
+      {/* #6049 / #6159 — 移动/平板端输入栏上方工具栏：左右 12、控件间 8、距语音/输入区 ≥8，
+          两颗外层按钮均 ≥44×44 且绝不相叠；优先保思考档位完整，模型过长中截，大字不足优雅换行。 */}
       <View style={styles.composerModelRow} testID="composer-model-row">
         <View style={styles.composerModelLeft}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={t('chat.modelSheetOpen')}
-            onPress={() => setModelSheetOpen(v => !v)}
-            hitSlop={{ top: 6, bottom: 6 }}
-            style={({ pressed }) => [styles.composerModelPill, pressed && { opacity: 0.6 }]}
+            accessibilityLabel={footerDisplayModel ? t('chat.modelEntryA11y', { value: footerDisplayModel }) : t('chat.modelSheetOpen')}
+            onPress={toggleModelPalette}
+            style={({ pressed }) => [styles.composerModelTouch, pressed && { opacity: 0.65 }]}
             testID="composer-model-entry"
           >
-            <Ionicons name="cube-outline" size={12} color={colors.textMuted} />
-            <Text style={styles.composerModelPillText} numberOfLines={1} ellipsizeMode="middle" testID="composer-model">
-              {footerModel || (modelFixedByNode ? t('chat.modelFixed') : t('chat.modelSelect'))}
-            </Text>
-            <Ionicons name="chevron-down" size={10} color={colors.textMuted} />
+            <View style={styles.composerModelPill}>
+              {activeModelWrite.kind === 'pending' ? (
+                <ActivityIndicator size={12} color={pillAccentColor} testID="composer-model-spinner" />
+              ) : null}
+              <Text style={styles.composerModelPillText} numberOfLines={1} ellipsizeMode="middle" testID="composer-model">
+                {footerDisplayModel || footerModel ? footerShortModel : (modelFixedByNode ? t('chat.modelFixed') : t('chat.modelSelect'))}
+              </Text>
+              <Ionicons name="chevron-down" size={14} color={colors.textSecondary} />
+            </View>
           </Pressable>
           {showVariantControl ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={t('chat.modelPicker.variantA11y', { value: composerVariantLabel(footerVariant) })}
-            onPress={() => setModelSheetOpen(true)}
-            hitSlop={{ top: 6, bottom: 6 }}
-            style={({ pressed }) => [styles.composerVariantPill, pressed && { opacity: 0.6 }]}
+            accessibilityLabel={composerVariantPillA11y(variantPillState)}
+            accessibilityState={{ expanded: variantPickerOpen, busy: activeWrite.kind === 'pending', disabled: variantPillState.kind === 'unavailable' }}
+            disabled={variantPillState.kind === 'unavailable'}
+            onPress={openVariantPicker}
+            style={({ pressed }) => [styles.composerVariantTouch, pressed && { opacity: 0.65 }]}
             testID="composer-variant-entry"
           >
-            <Text style={[styles.composerVariantPillText, footerVariant === undefined && styles.composerPillPlaceholder]} numberOfLines={1} testID="composer-variant">
-              {composerVariantPillLabel(footerVariant)}
-            </Text>
-            <Ionicons name="chevron-down" size={10} color={colors.textMuted} />
+            <View style={styles.composerVariantPill}>
+              {activeWrite.kind === 'pending' ? (
+                <ActivityIndicator size={12} color={pillAccentColor} testID="composer-variant-spinner" />
+              ) : null}
+              <Text
+                style={[
+                  styles.composerVariantPillText,
+                  (variantPillState.kind === 'loading' || variantPillState.kind === 'unfetched' || variantPillState.kind === 'unavailable') && styles.composerPillMuted,
+                ]}
+                numberOfLines={1}
+                testID="composer-variant"
+              >
+                {composerVariantPillText(variantPillState)}
+              </Text>
+              {composerVariantPillHasChevron(variantPillState) ? (
+                <Ionicons name="chevron-down" size={14} color={colors.textSecondary} />
+              ) : null}
+            </View>
           </Pressable>
           ) : null}
         </View>
@@ -5434,6 +6369,60 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           </View>
         ) : null}
       </View>
+      {showVariantInlineNotice && variantInlineNotice ? (
+        <View style={styles.mobileVariantStatusRow}>
+          {variantInlineNotice.kind === 'unconfirmed' || variantInlineNotice.kind === 'stale' ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={variantInlineNotice.text}
+              accessibilityLiveRegion="polite"
+              testID={variantInlineNotice.kind === 'unconfirmed' ? 'composer-variant-refresh' : 'composer-variant-stale'}
+              onPress={() => { void handleRefreshVariantStatus(); }}
+              style={({ pressed }) => [styles.variantInlineStatusBtn, pressed && { opacity: 0.7 }]}
+              {...(Platform.OS === 'web' ? { 'aria-live': 'polite', 'data-variant-state': variantInlineNotice.kind } as object : {})}
+            >
+              <Text style={styles.variantInlineStatusText} numberOfLines={1}>{variantInlineNotice.text}</Text>
+            </Pressable>
+          ) : (
+            <Text
+              style={styles.variantInlineStatusText}
+              numberOfLines={1}
+              testID="composer-variant-status"
+              accessibilityLiveRegion="polite"
+              {...(Platform.OS === 'web' ? { 'aria-live': 'polite', 'data-variant-state': variantInlineNotice.kind } as object : {})}
+            >
+              {variantInlineNotice.text}
+            </Text>
+          )}
+        </View>
+      ) : null}
+      {showModelInlineNotice && modelInlineNotice ? (
+        <View style={styles.mobileVariantStatusRow}>
+          {modelInlineNotice.kind === 'unconfirmed' ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={modelInlineNotice.text}
+              accessibilityLiveRegion="polite"
+              testID="composer-model-refresh"
+              onPress={() => { void handleRefreshVariantStatus(); }}
+              style={({ pressed }) => [styles.variantInlineStatusBtn, pressed && { opacity: 0.7 }]}
+              {...(Platform.OS === 'web' ? { 'aria-live': 'polite', 'data-model-state': modelInlineNotice.kind } as object : {})}
+            >
+              <Text style={styles.variantInlineStatusText} numberOfLines={1}>{modelInlineNotice.text}</Text>
+            </Pressable>
+          ) : (
+            <Text
+              style={styles.variantInlineStatusText}
+              numberOfLines={1}
+              testID="composer-model-status"
+              accessibilityLiveRegion="polite"
+              {...(Platform.OS === 'web' ? { 'aria-live': 'polite', 'data-model-state': modelInlineNotice.kind } as object : {})}
+            >
+              {modelInlineNotice.text}
+            </Text>
+          )}
+        </View>
+      ) : null}
       {mobileTurnBarMode === 'stacked' ? (
         <View style={styles.composerTurnRow} testID="composer-turn-row">
           {mobileTurnActions}
@@ -5737,18 +6726,24 @@ const makeStyles = (B = bubbleLayout()) =>
   // 手机：输入行下面一行「模型 + 思考档位」控件；未知就写未知，不摆默认值。
   // Build/agent 下拉没有可信数据源（catalog 不含 agent 列表），按需求不显示，不造假。
   // 左右内边距在渲染时按输入框所在列算（composerModelRowInset），底部带 Android 手势条安全区。
-  // #6049 — 移动/平板端模型胶囊与在飞态控制栏：左右与输入行外缘齐平，常态合为单行消除阶梯错位。
-  composerModelRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.md, paddingTop: spacing.xs },
-  composerModelLeft: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  // #6049 / #6159 — 移动/平板端模型与思考档位工具栏：左右 12、控件间 8、外层按钮均 ≥44×44 不重叠；
+  // 贴齐 composerFooterBlock 顶边（无 marginTop，保证 keyboard-inset 几何契约），下接 inputRow 自带 12px paddingTop（≥8）。
+  composerModelRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md },
+  composerModelLeft: { flex: 1, minWidth: 0, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
   composerTurnInline: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flexShrink: 0 },
   composerTurnRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.md, paddingTop: spacing.xs },
-  composerTurnAction: { flexDirection: 'row', alignItems: 'center', gap: ds(3), height: ds(24), paddingHorizontal: spacing.sm, borderRadius: radius.pill, backgroundColor: colors.subtleFill, flexShrink: 0 },
+  composerTurnAction: { flexDirection: 'row', alignItems: 'center', gap: ds(3), height: ds(26), paddingHorizontal: spacing.sm, borderRadius: radius.pill, backgroundColor: colors.subtleFill, flexShrink: 0 },
   composerTurnActionText: { fontSize: 11, lineHeight: 14, color: colors.textSecondary },
-  composerModelPill: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, minWidth: 0, height: 24, paddingHorizontal: 8, borderRadius: radius.pill, backgroundColor: colors.inputBg },
-  composerModelPillText: { fontSize: ds(11), lineHeight: 14, color: colors.textSecondary, flexShrink: 1, minWidth: 0 },
-  composerVariantPill: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0, height: 24, paddingHorizontal: 8, borderRadius: radius.pill, backgroundColor: colors.inputBg },
-  composerVariantPillText: { fontSize: ds(11), lineHeight: 14, color: colors.textSecondary },
-  composerPillPlaceholder: { color: colors.textMuted },
+  composerModelTouch: { minHeight: 44, minWidth: 44, justifyContent: 'center', flexShrink: 1 },
+  composerModelPill: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1, minWidth: 0, height: 32, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: colors.subtleFill },
+  composerModelPillText: { fontSize: ds(13), lineHeight: 18, fontWeight: '500', color: colors.text, flexShrink: 1, minWidth: 0 },
+  composerVariantTouch: { minHeight: 44, minWidth: 44, justifyContent: 'center', flexShrink: 0 },
+  composerVariantPill: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0, height: 32, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: colors.subtleFill },
+  composerVariantPillText: { fontSize: ds(13), lineHeight: 18, fontWeight: '500', color: colors.text },
+  composerPillMuted: { color: colors.textSecondary },
+  mobileVariantStatusRow: { paddingHorizontal: spacing.md, marginBottom: spacing.xs },
+  variantInlineStatusBtn: { minHeight: 32, paddingHorizontal: 8, borderRadius: radius.item, justifyContent: 'center', alignSelf: 'flex-start' },
+  variantInlineStatusText: { fontSize: ds(12), lineHeight: 16, color: colors.textSecondary },
   // 头像+名字这一整块现在是一个可点的整体（见 chat-header-identity）：行容器接过原来
   // headerTitleCol 的 flex:1，自己内部再给名字列同样的 flex:1，布局比例和点不动时完全一样。
   headerIdentity: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, flex: 1, minWidth: 0, borderRadius: radius.item },
@@ -6019,12 +7014,14 @@ const makeStyles = (B = bubbleLayout()) =>
     userSelect: 'none',
   } as any,
   composerDividerGrip: { width: 36, height: 3, borderRadius: radius.pill, backgroundColor: colors.border },
-  // 桌面:模型 + 档位两个下拉控件挂在发送按钮左边(和「Enter 发送」提示同侧),再往左是提示。
-  desktopModelPill: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: 220, flexShrink: 1, minWidth: 0, height: 28, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: colors.subtleFill },
+  // 桌面:模型 + 档位两个下拉控件，外层按钮 ≥44×44（marginVertical:-5 保持工具栏严格 38 高与录音条齐平），视觉胶囊高 30/圆角 15/内距 10/间距 8（#6159）。
+  desktopPillTouch: { minHeight: 44, minWidth: 44, marginVertical: -5, justifyContent: 'center', flexShrink: 1 },
+  desktopVariantTouch: { minHeight: 44, minWidth: 44, marginVertical: -5, justifyContent: 'center', flexShrink: 0 },
+  desktopModelPill: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: 220, flexShrink: 1, minWidth: 0, height: 30, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: colors.subtleFill },
   desktopChipHover: { backgroundColor: colors.rowHover },
-  desktopModelPillText: { fontSize: ds(12), fontWeight: '500', color: colors.text, flexShrink: 1 },
-  desktopVariantPill: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 28, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: colors.subtleFill },
-  desktopVariantPillText: { fontSize: ds(12), fontWeight: '500', color: colors.text },
+  desktopModelPillText: { fontSize: ds(13), lineHeight: 18, fontWeight: '500', color: colors.text, flexShrink: 1 },
+  desktopVariantPill: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 30, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: colors.subtleFill },
+  desktopVariantPillText: { fontSize: ds(13), lineHeight: 18, fontWeight: '500', color: colors.text },
   // 2026-09-29 Vincent 截图(0.2.137 Windows):输入区原是一整块贴边白板。现在是悬浮圆角卡片 ——
   // 左右下三边等距 COMPOSER_CARD_INSET,工具栏在卡片里;高度随内容长(composer-resize.ts)。
   desktopComposerWrap: { paddingHorizontal: COMPOSER_CARD_INSET, paddingBottom: COMPOSER_CARD_INSET, backgroundColor: 'transparent' },
@@ -6033,7 +7030,7 @@ const makeStyles = (B = bubbleLayout()) =>
     borderRadius: radius.surface,
     paddingHorizontal: 14,
     paddingTop: 12,
-    paddingBottom: 8,
+    paddingBottom: 4,
     overflow: 'hidden',
     ...elevated('raised'),
   },

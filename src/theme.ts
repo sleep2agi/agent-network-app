@@ -348,6 +348,7 @@ export const radius = {
   thumb: 12,
   surface: 16,
   bubble: 18,
+  sheet: 20,
   pill: 999,
   sm: 8,
   md: 12,

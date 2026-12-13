@@ -48,9 +48,9 @@ export const chatTranslations = {
   // 也不拿“未知”当默认；只如实告知需要重选，避免用户以为深度还在生效。
   // #4823 review —— 用户的提示里不放 reason 原文：那是给开发看的判据（而且中文会插进英文界面）。
   // 按判别码给三句，各自说清「为什么需要重选」，不泄露内部措辞。
-  'chat.modelPicker.variantNeedsReselect.noVariant': ['模型已切换；新模型没有可选思考深度，原档位不再生效，请重新选择', 'Model switched; the new model has no thinking levels, so the previous one no longer applies — pick again'],
-  'chat.modelPicker.variantNeedsReselect.notInList': ['模型已切换；原档位不在新模型的可选档位里，请重新选择思考深度', 'Model switched; the previous thinking level is not offered by this model — pick a level again'],
-  'chat.modelPicker.variantNeedsReselect.unknown': ['模型已切换；暂时读不到新模型的档位，请稍后重选思考深度', 'Model switched; this model\'s thinking levels could not be read — pick a level again later'],
+  'chat.modelPicker.variantNeedsReselect.noVariant': ['模型已切换；新模型没有可选思考档位，请重新选择思考档位', 'Model switched; the new model has no thinking levels — please reselect thinking level'],
+  'chat.modelPicker.variantNeedsReselect.notInList': ['模型已切换；原档位不兼容新模型，请重新选择思考档位', 'Model switched; previous level is incompatible — please reselect thinking level'],
+  'chat.modelPicker.variantNeedsReselect.unknown': ['模型已切换；暂时读不到新模型可选档位，请重新选择思考档位', 'Model switched; available levels could not be read — please reselect thinking level'],
   'chat.modelPicker.variantUnknownDetail': ['{reason}（读回值 unknown 或未匹配）', '{reason} (readback unknown or mismatched)'],
   'chat.modelPicker.failed': ['失败:{message}', 'Failed: {message}'],
   'chat.modelPicker.switchUnsupported': ['这个节点暂不支持在对话中途换模型。可到节点设置查看可用的换模型方式；如果需要重启，请等当前任务完成。', 'This node cannot switch models during a conversation. Check Node Settings for available options. If a restart is required, wait for the current task to finish.'],
