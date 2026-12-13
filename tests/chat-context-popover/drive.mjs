@@ -138,14 +138,13 @@ const fixtureInit = ({ scenario = 'ratio_both', themeStyle = 'neutral', themeMod
     const isSeries = u.searchParams.get('include_series') === '1';
     if (isSeries) window.__ccp.seriesHits++;
     if (sc === 'empty_all' || sc === 'agy_only' || sc === 'ratio_0' || sc === 'ratio_38_only') {
-      return { ok: true, network_id: 'net-sweep', windows: { h24: [], d7: [] }, nodes: [] };
+      return { ok: true, network_id: 'net-sweep', windows: { h24: [], d7: [] } };
     }
     if (sc === 'only_d7_no_daily') {
       return {
         ok: true,
         network_id: 'net-sweep',
         windows: { h24: [], d7: [d7Win] },
-        nodes: [d7Win],
         ...(isSeries ? { hourly_24h: hourly24, daily_30d: [] } : {}),
       };
     }
@@ -154,7 +153,6 @@ const fixtureInit = ({ scenario = 'ratio_both', themeStyle = 'neutral', themeMod
       ok: true,
       network_id: 'net-sweep',
       windows: { h24: [h24Win], d7: [d7Win] },
-      nodes: [h24Win],
       ...(isSeries ? { hourly_24h: hourly24, daily_30d: daily30 } : {}),
     };
   };
@@ -482,11 +480,17 @@ async function inspectPopoverGeometry(page) {
   try {
     await lPage.evaluate(() => {
       window.__ccp.scenario = 'usage_only';
-      window.__ccp.seriesDelayMs = 600;
+      window.__ccp.seriesDelayMs = 900;
       window.__ccp.failSeries = true;
     });
-    await openPopoverViaInfo(lPage, 'chat-header-more');
-    // 在 600ms 延迟内先确认 loading 态或直接等 error 态
+    const moreBtn = lPage.locator(tid('chat-header-more')).first();
+    await moreBtn.focus();
+    await lPage.keyboard.press('Enter');
+    await lPage.locator(tid('chat-info-panel')).first().waitFor({ state: 'visible', timeout: 6000 });
+    await lPage.waitForTimeout(250);
+    await lPage.locator(tid('chat-info-context-details')).first().click();
+    await lPage.locator(tid('chat-context-popover-loading')).first().waitFor({ state: 'visible', timeout: 5000 });
+    const loadingText = (await lPage.locator(tid('chat-context-popover-loading')).first().textContent())?.trim();
     await lPage.locator(tid('chat-context-popover-error')).first().waitFor({ state: 'visible', timeout: 5000 });
     const errText = (await lPage.locator(tid('chat-context-popover-error')).first().textContent())?.trim();
     await lPage.evaluate(() => {
@@ -496,9 +500,12 @@ async function inspectPopoverGeometry(page) {
     await lPage.locator(tid('chat-context-popover-retry')).first().click();
     await lPage.locator(tid('chat-context-popover-usage-total')).first().waitFor({ state: 'visible', timeout: 5000 });
     const recovered = (await lPage.locator(tid('chat-context-popover-usage-total')).first().textContent())?.trim();
-    ck('DoD 2 读取失败展示「读取失败 · 重试」不混用空态，点重试真实恢复 7M tokens',
-      (errText || '').includes('读取失败') && (errText || '').includes('重试') && recovered === '7M tokens',
-      JSON.stringify({ errText, recovered }));
+    ck('DoD 2 加载态展示「正在读取…」、失败态展示「读取失败 · 重试」不混用空态，点重试真实恢复 7M tokens',
+      (loadingText || '').includes('正在读取')
+      && (errText || '').includes('读取失败')
+      && (errText || '').includes('重试')
+      && recovered === '7M tokens',
+      JSON.stringify({ loadingText, errText, recovered }));
   } finally {
     await lCtx.close();
   }
