@@ -3,10 +3,12 @@
 import { readFileSync } from 'node:fs';
 import {
   DEFAULT_THEME_PREFERENCE,
+  DEFAULT_THEME_STYLE,
   colors,
   onThemeChange,
   onThemePreferenceChange,
   parseStoredThemePreference,
+  resolvePalette,
   resolveThemeMode,
   setSystemColorScheme,
   setThemeMode,
@@ -25,8 +27,8 @@ const ck = (name: string, ok: boolean) => {
   console.log(`${ok ? 'PASS' : 'FAIL'}: ${name}`);
 };
 
-const LIGHT_BG = '#f6f7f9';
-const DARK_BG = '#111113';
+const LIGHT_BG = resolvePalette('light', DEFAULT_THEME_STYLE).bg;
+const DARK_BG = resolvePalette('dark', DEFAULT_THEME_STYLE).bg;
 
 // ── 1. 偏好 → 生效主题 ──
 ck('system + 系统深色 → 深色', resolveThemeMode('system', 'dark') === 'dark');

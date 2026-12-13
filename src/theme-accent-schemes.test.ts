@@ -1,7 +1,7 @@
 // #545 强调色(晴蓝):浅色 / 深色下每一对前景 / 背景都要过 WCAG AA,改色值时不会把字画成看不清。
 // 另外钉住:气泡 / 按钮 / 预览都从同一组 token 取色,不再有写死的旧墨青色值。
 import { readFileSync } from 'node:fs';
-import { ACCENT, colors, mixHex, setThemeMode } from './theme';
+import { ACCENT, DEFAULT_THEME_STYLE, colors, mixHex, setThemeMode, setThemeStyle } from './theme';
 
 let failed = 0;
 const ck = (name: string, ok: boolean, detail = '') => {
@@ -23,6 +23,7 @@ const contrast = (a: string, b: string): number => {
 };
 
 // 各主题的中性面(与 theme.ts 的 DARK / LIGHT 同值;切主题后从 colors 读,不在这里另写一份)。
+setThemeStyle('neutral');
 setThemeMode('light');
 const LIGHT_SURF = { bg: colors.bg, card: colors.card, text: colors.text };
 setThemeMode('dark');
@@ -54,6 +55,7 @@ for (const mode of ['light', 'dark'] as const) {
   const t = ACCENT[mode];
   for (const k of Object.keys(t) as Array<keyof typeof t>) ck(`${mode} colors.${k} comes from ACCENT.${mode}`, colors[k] === t[k], `${colors[k]} vs ${t[k]}`);
 }
+setThemeStyle(DEFAULT_THEME_STYLE);
 setThemeMode('dark');
 
 ck('mixHex endpoints', mixHex('#000000', '#ffffff', 0) === '#000000' && mixHex('#000000', '#ffffff', 1) === '#ffffff' && mixHex('#000000', '#ffffff', 0.5) === '#808080');

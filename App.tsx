@@ -841,7 +841,7 @@ function AppRoot() {
         if (!local.session) throw new Error(local.error || '本地工作区启动后没有返回会话');
         saved = local.session;
       }
-      // 移动端偏好在这里才读到(SecureStore 是异步的);null = 新装 → 跟随系统 / 默认极简中性。
+      // 移动端偏好在这里才读到(SecureStore 是异步的);null = 新装 → 跟随系统 / 默认暖光氛围。
       setThemePreference(parseStoredThemePreference(mode));
       setThemeStyle(parseStoredThemeStyle(style));
       // R2 avatar: seed the per-device local echo layer + wire its writer, so

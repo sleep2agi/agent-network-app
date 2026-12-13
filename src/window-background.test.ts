@@ -7,8 +7,10 @@ const ck = (n: string, c: boolean) => { t++; if (c) { p++; console.log(`  ✓ ${
 const norm = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf-8').replace(/\r\n?/g, '\n');
 
 // —— 纯函数 ——
-ck('dark → 深色地面', windowBackgroundFor('dark') === '#111113');
-ck('light → 浅色地面', windowBackgroundFor('light') === '#f6f7f9');
+ck('默认（warm-glow）dark → 暖光深色地面', windowBackgroundFor('dark') === '#141210');
+ck('默认（warm-glow）light → 暖光浅色地面', windowBackgroundFor('light') === '#faf6f0');
+ck('neutral dark → 中性深色地面', windowBackgroundFor('dark', 'neutral') === '#111113');
+ck('neutral light → 中性浅色地面', windowBackgroundFor('light', 'neutral') === '#f6f7f9');
 ck('hex → rgb', JSON.stringify(hexToRgb('#111113')) === '[17,17,19]');
 ck('非法 hex 回落到深色(宁黑勿白)', JSON.stringify(hexToRgb('white')) === '[17,17,19]');
 

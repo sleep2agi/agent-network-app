@@ -1,6 +1,6 @@
 // @ts-nocheck -- repository test scripts run directly under Bun.
-// #6142 — 多外观主题风格预设、默认值（neutral）、持久化读写与容错回退、浅/深色全组合 WCAG 对比度、
-// 氛围层按主题开关与桌面/手机设置接线完整单测
+// #6142 / #6177 — 多外观主题风格预设、新装默认（warm-glow）、保留老用户已选偏好、持久化读写与容错回退、
+// 浅/深色全组合 WCAG 对比度、氛围层按主题开关与桌面/手机设置接线完整单测
 // run: bun src/theme-styles.test.ts
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -50,21 +50,24 @@ const contrast = (a: string, b: string): number => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-// 1. Preset catalog & default & invalid fallback
+// 1. Preset catalog & default (warm-glow, #6177) & invalid fallback & frame-0 colors
 {
-  ck('默认主题风格为 neutral，且共提供 5 套风格（neutral + warm-glow + 3 套低饱和苹果风）',
-    DEFAULT_THEME_STYLE === 'neutral'
+  const defaultDarkPalette = resolvePalette('dark', 'warm-glow');
+  ck('默认主题风格为 warm-glow（暖光氛围），冷启动首帧 colors 即命中暖光深色，且共提供 5 套风格',
+    DEFAULT_THEME_STYLE === 'warm-glow'
     && THEME_STYLES.length === 5
     && JSON.stringify(THEME_STYLE_IDS) === JSON.stringify(['neutral', 'warm-glow', 'mist', 'sage', 'dusk'])
-    && themeStyle() === 'neutral');
+    && themeStyle() === 'warm-glow'
+    && colors.bg === defaultDarkPalette.bg
+    && colors.accent === defaultDarkPalette.accent);
 
-  ck('parseStoredThemeStyle 保留合法值，对 null / undefined / 空串 / 非法旧值一律回退 neutral',
+  ck('parseStoredThemeStyle 保留合法值（含老用户已选 neutral/mist/sage/dusk），对 null/undefined/空串/非法旧值一律回退 warm-glow',
     THEME_STYLE_IDS.every(id => isThemeStyleId(id) && parseStoredThemeStyle(id) === id)
-    && parseStoredThemeStyle(null) === 'neutral'
-    && parseStoredThemeStyle(undefined) === 'neutral'
-    && parseStoredThemeStyle('') === 'neutral'
-    && parseStoredThemeStyle('rainbow') === 'neutral'
-    && parseStoredThemeStyle('WARM-GLOW') === 'neutral');
+    && parseStoredThemeStyle(null) === 'warm-glow'
+    && parseStoredThemeStyle(undefined) === 'warm-glow'
+    && parseStoredThemeStyle('') === 'warm-glow'
+    && parseStoredThemeStyle('rainbow') === 'warm-glow'
+    && parseStoredThemeStyle('NEUTRAL') === 'warm-glow');
 }
 
 // 2. Desktop persistence (theme_style_v1) isolated from theme_mode_v1 + storage event sync
@@ -93,7 +96,21 @@ const contrast = (a: string, b: string): number => {
 
   try {
     const store = await import('./desktop-theme-storage');
-    ck('未保存时 loadDesktopThemeStyle 返回 null', store.loadDesktopThemeStyle() === null);
+    ck('新装空存储时 loadDesktopThemeStyle 返回 null，经 parseStoredThemeStyle 默认命中暖光氛围（warm-glow）',
+      store.loadDesktopThemeStyle() === null
+      && parseStoredThemeStyle(store.loadDesktopThemeStyle()) === 'warm-glow');
+
+    // 老用户已显式保存过其他主题风格（如 neutral / mist / sage / dusk）时必须原样保留，绝不强制重置为 warm-glow
+    let preservedAll = true;
+    for (const legacyStyle of ['neutral', 'mist', 'sage', 'dusk'] as const) {
+      store.saveDesktopThemeStyle(legacyStyle);
+      if (store.loadDesktopThemeStyle() !== legacyStyle || parseStoredThemeStyle(store.loadDesktopThemeStyle()) !== legacyStyle) {
+        preservedAll = false;
+      }
+    }
+    ck('老用户已持久化其他主题风格（neutral/mist/sage/dusk）升级后完整保留原选择不被覆盖', preservedAll);
+
+    map.clear();
     ck('saveDesktopThemeStyle 持久化写入 theme_style_v1 且不污染 theme_mode_v1',
       store.saveDesktopThemeStyle('warm-glow') === true
       && store.loadDesktopThemeStyle() === 'warm-glow'
@@ -187,16 +204,31 @@ const contrast = (a: string, b: string): number => {
   setThemeStyle('invalid-style' as any);
   off();
 
-  ck('同亮度下切主题风格立即就地更新 colors、触发一次 onThemeChange，重复切同值不空转，非法值回退 neutral',
+  ck('同亮度下切主题风格立即就地更新 colors、触发一次 onThemeChange，重复切同值不空转，非法值回退默认 warm-glow',
     warmBg === '#faf6f0'
     && mistAccent === '#23599c'
-    && themeStyle() === 'neutral'
-    && themeVisualKey() === 'light:neutral'
-    && JSON.stringify(fired) === JSON.stringify(['light:warm-glow', 'light:mist', 'light:neutral'])
+    && themeStyle() === 'warm-glow'
+    && themeVisualKey() === 'light:warm-glow'
+    && JSON.stringify(fired) === JSON.stringify(['light:warm-glow', 'light:mist', 'light:warm-glow'])
     && windowBackgroundFor('light', 'warm-glow') === '#faf6f0');
 
+  // Verify light/dark brightness toggling stays consistent under both default warm-glow and preserved neutral
+  setThemeStyle('warm-glow');
+  setThemeMode('light');
+  const warmLightBg = colors.bg;
   setThemeMode('dark');
+  const warmDarkBg = colors.bg;
   setThemeStyle('neutral');
+  setThemeMode('light');
+  const neutralLightBg = colors.bg;
+  setThemeMode('dark');
+  const neutralDarkBg = colors.bg;
+  ck('默认暖光氛围与保留的极简中性下浅色/深色模式切换均保持独立一致',
+    warmLightBg === '#faf6f0' && warmDarkBg === '#141210'
+    && neutralLightBg === '#f6f7f9' && neutralDarkBg === '#111113');
+
+  setThemeMode('dark');
+  setThemeStyle(DEFAULT_THEME_STYLE);
 }
 
 // 4. Bilingual i18n & Settings search discoverability
