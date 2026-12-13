@@ -589,9 +589,11 @@ try {
     await page.waitForTimeout(150);
     ck('1280 late node-A config cannot overwrite node-B 思考 · 低', (await variantText(page)).trim() === '思考 · 低');
 
+    const readsBeforeMissing = await page.evaluate(() => window.__vConfigReads);
     await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'chat', alias: '通信缺档' }));
-    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 未获取', null, { timeout: 10000 });
-    ck('1280 missing modelVariant renders 思考 · 未获取 (never infers default)', (await variantText(page)).trim() === '思考 · 未获取');
+    await page.waitForFunction(prev => window.__vConfigReads > prev
+      && (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 未获取', readsBeforeMissing, { timeout: 10000 });
+    ck('1280 missing modelVariant renders 思考 · 未获取 (never infers default)', (await variantText(page)).trim() === '思考 · 未获取', await variantText(page));
 
     await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'chat', alias: '通信旧版' }));
     await page.waitForTimeout(300);

@@ -3933,7 +3933,10 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     choices: activeVariantChoices,
     writeState: variantWriteState,
     hasTargetNode: !!targetNode,
-    targetLoadPending: controlLoad === 'loading' || (authorizedTarget.scope === scopeToken && authorizedTarget.status === 'loading'),
+    targetLoadPending: controlLoad === 'loading'
+      || (!!wantedNodeId && authorizedTarget.scope !== scopeToken)
+      || (authorizedTarget.scope === scopeToken && authorizedTarget.status === 'loading')
+      || (!!targetNode && scopedConfigState.scope !== effectiveScope),
   });
   const variantInlineNotice = resolveVariantInlineNotice({
     scope: effectiveScope,
