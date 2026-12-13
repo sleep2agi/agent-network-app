@@ -12,7 +12,7 @@ import { Text, TextInput } from './ui-text';
 
 import { Ionicons } from './icons';
 import { t } from './i18n';
-import { colors, radius } from './theme';
+import { colors, radius, spacing } from './theme';
 import { elevated } from './elevation';
 import { ds } from './ui-scale';
 import { useModalSafePadding } from './safe-area-runtime';
