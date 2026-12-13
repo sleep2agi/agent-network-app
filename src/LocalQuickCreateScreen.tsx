@@ -632,7 +632,7 @@ export default function LocalQuickCreateScreen({
           {...(Platform.OS === 'web' ? {
             tabIndex,
             onKeyDown: (e: any) => handleRadioKeyDown(groupItems, item.def.id, e),
-            'data-focus-ring': isFocused ? '1' : '0',
+            dataSet: { focusRing: isFocused ? '1' : '0' },
           } as any : {})}
           style={(state: any) => [
             styles.runtimeRow,
@@ -711,7 +711,7 @@ export default function LocalQuickCreateScreen({
                 onPress={() => { void loadAll(); }}
                 onFocus={e => handleControlFocus('header:refresh', e)}
                 onBlur={() => handleControlBlur('header:refresh')}
-                {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'header:refresh' ? '1' : '0' } as any : {})}
+                {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'header:refresh' ? '1' : '0' } } as any : {})}
                 style={(state: any) => [
                   styles.headerIconBtn,
                   WEB_NO_OUTLINE,
@@ -729,7 +729,7 @@ export default function LocalQuickCreateScreen({
                 onPress={onClose}
                 onFocus={e => handleControlFocus('header:close', e)}
                 onBlur={() => handleControlBlur('header:close')}
-                {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'header:close' ? '1' : '0' } as any : {})}
+                {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'header:close' ? '1' : '0' } } as any : {})}
                 style={(state: any) => [
                   styles.headerIconBtn,
                   WEB_NO_OUTLINE,
@@ -759,7 +759,7 @@ export default function LocalQuickCreateScreen({
                   onPress={() => { void loadAll(); }}
                   onFocus={e => handleControlFocus('load:retry', e)}
                   onBlur={() => handleControlBlur('load:retry')}
-                  {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'load:retry' ? '1' : '0' } as any : {})}
+                  {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'load:retry' ? '1' : '0' } } as any : {})}
                   style={(state: any) => [
                     styles.secondaryActionBtn,
                     WEB_NO_OUTLINE,
@@ -792,7 +792,7 @@ export default function LocalQuickCreateScreen({
                       onPress={() => setHostMenuOpen(v => !v)}
                       onFocus={e => handleControlFocus('host:toggle', e)}
                       onBlur={() => handleControlBlur('host:toggle')}
-                      {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'host:toggle' ? '1' : '0' } as any : {})}
+                      {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'host:toggle' ? '1' : '0' } } as any : {})}
                       style={(state: any) => [
                         styles.inlineTextBtn,
                         WEB_NO_OUTLINE,
@@ -830,7 +830,7 @@ export default function LocalQuickCreateScreen({
                             onPress={() => handleSelectHost(item.daemon.daemon_node_id)}
                             onFocus={e => handleControlFocus(focusKey, e)}
                             onBlur={() => handleControlBlur(focusKey)}
-                            {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === focusKey ? '1' : '0' } as any : {})}
+                            {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === focusKey ? '1' : '0' } } as any : {})}
                             style={(state: any) => [
                               styles.hostOptionRow,
                               WEB_NO_OUTLINE,
@@ -872,7 +872,7 @@ export default function LocalQuickCreateScreen({
                         onPress={handleClickStartLocalDaemon}
                         onFocus={e => handleControlFocus('daemon:start', e)}
                         onBlur={() => handleControlBlur('daemon:start')}
-                        {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'daemon:start' ? '1' : '0' } as any : {})}
+                        {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'daemon:start' ? '1' : '0' } } as any : {})}
                         style={(state: any) => [
                           styles.noticePrimaryBtn,
                           WEB_NO_OUTLINE,
@@ -897,7 +897,7 @@ export default function LocalQuickCreateScreen({
                           onPress={() => setHostMenuOpen(true)}
                           onFocus={e => handleControlFocus('daemon:switch', e)}
                           onBlur={() => handleControlBlur('daemon:switch')}
-                          {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'daemon:switch' ? '1' : '0' } as any : {})}
+                          {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'daemon:switch' ? '1' : '0' } } as any : {})}
                           style={(state: any) => [
                             styles.secondaryActionBtn,
                             WEB_NO_OUTLINE,
@@ -919,7 +919,7 @@ export default function LocalQuickCreateScreen({
                           onPress={() => { void runLocalDaemonStart(); }}
                           onFocus={e => handleControlFocus('confirm:ok', e)}
                           onBlur={() => handleControlBlur('confirm:ok')}
-                          {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'confirm:ok' ? '1' : '0' } as any : {})}
+                          {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'confirm:ok' ? '1' : '0' } } as any : {})}
                           style={(state: any) => [
                             styles.noticePrimaryBtn,
                             WEB_NO_OUTLINE,
@@ -935,7 +935,7 @@ export default function LocalQuickCreateScreen({
                           onPress={() => setConfirmDialogOpen(false)}
                           onFocus={e => handleControlFocus('confirm:cancel', e)}
                           onBlur={() => handleControlBlur('confirm:cancel')}
-                          {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'confirm:cancel' ? '1' : '0' } as any : {})}
+                          {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'confirm:cancel' ? '1' : '0' } } as any : {})}
                           style={(state: any) => [
                             styles.secondaryActionBtn,
                             WEB_NO_OUTLINE,
@@ -970,7 +970,7 @@ export default function LocalQuickCreateScreen({
                           onPress={() => { void runLocalDaemonStart(); }}
                           onFocus={e => handleControlFocus('daemon:retry', e)}
                           onBlur={() => handleControlBlur('daemon:retry')}
-                          {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'daemon:retry' ? '1' : '0' } as any : {})}
+                          {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'daemon:retry' ? '1' : '0' } } as any : {})}
                           style={(state: any) => [
                             styles.secondaryActionBtn,
                             WEB_NO_OUTLINE,
@@ -987,7 +987,7 @@ export default function LocalQuickCreateScreen({
                             onPress={() => setDaemonLogsOpen(v => !v)}
                             onFocus={e => handleControlFocus('daemon:details', e)}
                             onBlur={() => handleControlBlur('daemon:details')}
-                            {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'daemon:details' ? '1' : '0' } as any : {})}
+                            {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'daemon:details' ? '1' : '0' } } as any : {})}
                             style={(state: any) => [
                               styles.inlineTextBtn,
                               WEB_NO_OUTLINE,
@@ -1038,7 +1038,7 @@ export default function LocalQuickCreateScreen({
                       onPress={() => { void loadAll(); }}
                       onFocus={e => handleControlFocus('blocked:refresh', e)}
                       onBlur={() => handleControlBlur('blocked:refresh')}
-                      {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'blocked:refresh' ? '1' : '0' } as any : {})}
+                      {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'blocked:refresh' ? '1' : '0' } } as any : {})}
                       style={(state: any) => [
                         styles.secondaryActionBtn,
                         WEB_NO_OUTLINE,
@@ -1055,7 +1055,7 @@ export default function LocalQuickCreateScreen({
                         onPress={() => setHostMenuOpen(true)}
                         onFocus={e => handleControlFocus('blocked:switch', e)}
                         onBlur={() => handleControlBlur('blocked:switch')}
-                        {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'blocked:switch' ? '1' : '0' } as any : {})}
+                        {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'blocked:switch' ? '1' : '0' } } as any : {})}
                         style={(state: any) => [
                           styles.secondaryActionBtn,
                           WEB_NO_OUTLINE,
@@ -1081,7 +1081,7 @@ export default function LocalQuickCreateScreen({
                       onPress={() => { void loadAll(); }}
                       onFocus={e => handleControlFocus('remote:refresh', e)}
                       onBlur={() => handleControlBlur('remote:refresh')}
-                      {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'remote:refresh' ? '1' : '0' } as any : {})}
+                      {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'remote:refresh' ? '1' : '0' } } as any : {})}
                       style={(state: any) => [
                         styles.secondaryActionBtn,
                         WEB_NO_OUTLINE,
@@ -1098,7 +1098,7 @@ export default function LocalQuickCreateScreen({
                         onPress={() => setHostMenuOpen(true)}
                         onFocus={e => handleControlFocus('remote:switch', e)}
                         onBlur={() => handleControlBlur('remote:switch')}
-                        {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'remote:switch' ? '1' : '0' } as any : {})}
+                        {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'remote:switch' ? '1' : '0' } } as any : {})}
                         style={(state: any) => [
                           styles.secondaryActionBtn,
                           WEB_NO_OUTLINE,
@@ -1163,7 +1163,7 @@ export default function LocalQuickCreateScreen({
                       editable={!busy}
                       autoCapitalize="none"
                       autoCorrect={false}
-                      {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'input:name' ? '1' : '0' } as any : {})}
+                      {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'input:name' ? '1' : '0' } } as any : {})}
                       style={[
                         styles.input,
                         WEB_NO_OUTLINE,
@@ -1194,7 +1194,7 @@ export default function LocalQuickCreateScreen({
                       onPress={() => setMoreOpen(v => !v)}
                       onFocus={e => handleControlFocus('more:toggle', e)}
                       onBlur={() => handleControlBlur('more:toggle')}
-                      {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'more:toggle' ? '1' : '0' } as any : {})}
+                      {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'more:toggle' ? '1' : '0' } } as any : {})}
                       style={(state: any) => [
                         styles.moreToggle,
                         WEB_NO_OUTLINE,
@@ -1230,7 +1230,7 @@ export default function LocalQuickCreateScreen({
                               onPress={() => setAdvancedRuntimesOpen(v => !v)}
                               onFocus={e => handleControlFocus('more:adv', e)}
                               onBlur={() => handleControlBlur('more:adv')}
-                              {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'more:adv' ? '1' : '0' } as any : {})}
+                              {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'more:adv' ? '1' : '0' } } as any : {})}
                               style={(state: any) => [
                                 styles.subToggle,
                                 WEB_NO_OUTLINE,
@@ -1278,7 +1278,7 @@ export default function LocalQuickCreateScreen({
                               editable={!busy}
                               autoCapitalize="none"
                               autoCorrect={false}
-                              {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'input:codex-model' ? '1' : '0' } as any : {})}
+                              {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'input:codex-model' ? '1' : '0' } } as any : {})}
                               style={[
                                 styles.input,
                                 WEB_NO_OUTLINE,
@@ -1306,7 +1306,7 @@ export default function LocalQuickCreateScreen({
                                     onPress={() => setModel(m)}
                                     onFocus={e => handleControlFocus(fKey, e)}
                                     onBlur={() => handleControlBlur(fKey)}
-                                    {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === fKey ? '1' : '0' } as any : {})}
+                                    {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === fKey ? '1' : '0' } } as any : {})}
                                     style={(state: any) => [
                                       styles.optionChip,
                                       WEB_NO_OUTLINE,
@@ -1352,7 +1352,7 @@ export default function LocalQuickCreateScreen({
                                 onPress={() => { void handlePickDirectory(); }}
                                 onFocus={e => handleControlFocus('more:pick-dir', e)}
                                 onBlur={() => handleControlBlur('more:pick-dir')}
-                                {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'more:pick-dir' ? '1' : '0' } as any : {})}
+                                {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'more:pick-dir' ? '1' : '0' } } as any : {})}
                                 style={(state: any) => [
                                   styles.secondaryActionBtn,
                                   WEB_NO_OUTLINE,
@@ -1370,7 +1370,7 @@ export default function LocalQuickCreateScreen({
                                   onPress={() => setWorkdirEdited(null)}
                                   onFocus={e => handleControlFocus('more:reset-dir', e)}
                                   onBlur={() => handleControlBlur('more:reset-dir')}
-                                  {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'more:reset-dir' ? '1' : '0' } as any : {})}
+                                  {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'more:reset-dir' ? '1' : '0' } } as any : {})}
                                   style={(state: any) => [
                                     styles.inlineTextBtn,
                                     WEB_NO_OUTLINE,
@@ -1400,7 +1400,7 @@ export default function LocalQuickCreateScreen({
                                         onPress={() => setWorkdirEdited(dir)}
                                         onFocus={e => handleControlFocus(fKey, e)}
                                         onBlur={() => handleControlBlur(fKey)}
-                                        {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === fKey ? '1' : '0' } as any : {})}
+                                        {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === fKey ? '1' : '0' } } as any : {})}
                                         style={(state: any) => [
                                           styles.optionChip,
                                           WEB_NO_OUTLINE,
@@ -1439,7 +1439,7 @@ export default function LocalQuickCreateScreen({
                                     onPress={() => setDeptValue(picked ? null : dc.id)}
                                     onFocus={e => handleControlFocus(fKey, e)}
                                     onBlur={() => handleControlBlur(fKey)}
-                                    {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === fKey ? '1' : '0' } as any : {})}
+                                    {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === fKey ? '1' : '0' } } as any : {})}
                                     style={(state: any) => [
                                       styles.optionChip,
                                       WEB_NO_OUTLINE,
@@ -1472,7 +1472,7 @@ export default function LocalQuickCreateScreen({
                             onPress={() => onOpenWizard(selectedDaemon)}
                             onFocus={e => handleControlFocus('more:wizard', e)}
                             onBlur={() => handleControlBlur('more:wizard')}
-                            {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'more:wizard' ? '1' : '0' } as any : {})}
+                            {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'more:wizard' ? '1' : '0' } } as any : {})}
                             style={(state: any) => [
                               styles.inlineTextBtn,
                               WEB_NO_OUTLINE,
@@ -1526,7 +1526,7 @@ export default function LocalQuickCreateScreen({
                     onPress={() => { void handleCreate(); }}
                     onFocus={e => handleControlFocus('submit', e)}
                     onBlur={() => handleControlBlur('submit')}
-                    {...(Platform.OS === 'web' ? { 'data-focus-ring': focusedKey === 'submit' ? '1' : '0' } as any : {})}
+                    {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'submit' ? '1' : '0' } } as any : {})}
                     style={(state: any) => [
                       styles.primaryBtn,
                       WEB_NO_OUTLINE,

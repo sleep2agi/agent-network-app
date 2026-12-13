@@ -141,8 +141,8 @@ async function shot(page, name) {
 
 function quickCreateInit({ mode = 'light', style = 'neutral', fixture }) {
   try {
-    localStorage.setItem('anet_theme_mode_v1', mode);
-    localStorage.setItem('anet_theme_style_v1', style);
+    localStorage.setItem('theme_mode_v1', mode);
+    localStorage.setItem('theme_style_v1', style);
     localStorage.removeItem('anet_local_daemon_install_confirmed_v1');
   } catch {}
 
@@ -290,7 +290,7 @@ async function openQuickCreate(browser, { url, width = 1280, height = 900, mode 
 }
 
 const server = await serveExport(WEB);
-const browser = await chromium.launch({ executablePath: findChromium(), headless: true });
+const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || findChromium(), headless: true });
 
 try {
   console.log('=== DoD 1 & 2: Desktop 1280x900 Ready (5 items), 4/6 items, Legacy Only, More Expanded, Narrow 390x844 ===');
@@ -391,19 +391,21 @@ try {
     assert(metrics.targets.every(t => t.w >= 44 && t.h >= 44), 'all primary controls >=44x44', metrics.targets);
 
     // DoD 3: Keyboard Tab focus ring + ArrowDown radio switching
-    for (let i = 0; i < 6; i++) {
+    let sawInsetRing = false;
+    for (let i = 0; i < 20; i++) {
       await page.keyboard.press('Tab');
       const hasRing = await page.evaluate(() => {
-        const el = document.querySelector('[data-focus-ring="1"]');
+        const el = document.querySelector('[data-testid="local-quick-create-screen"] [data-focus-ring="1"]');
         if (!el) return null;
         return { id: el.getAttribute('data-testid'), boxShadow: getComputedStyle(el).boxShadow };
       });
       if (hasRing && hasRing.boxShadow.includes('inset')) {
         assert(true, `Tab keyboard focus shows 2px inset ring on ${hasRing.id}`);
+        sawInsetRing = true;
         break;
       }
-      if (i === 5) assert(false, 'Tab keyboard navigation should reveal 2px inset focus ring');
     }
+    assert(sawInsetRing, 'Tab keyboard navigation should reveal 2px inset focus ring');
 
     // Focus active radio and press ArrowDown -> switches from codex-app-server to next selectable (claude-code-cli or claude-agent-sdk), skipping unavailable
     const checkedBefore = await page.locator('[data-testid="quick-create-runtime-list"] [role="radio"][aria-checked="true"]').getAttribute('data-testid');
