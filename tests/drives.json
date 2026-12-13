@@ -684,6 +684,10 @@
     "codex-chat-login/drive.mjs": {
       "kind": "stub",
       "secs": 40
+    },
+    "codex-quota/drive.mjs": {
+      "kind": "stub",
+      "secs": 45
     }
   }
 }

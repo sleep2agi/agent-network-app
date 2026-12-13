@@ -64,6 +64,8 @@ export interface Session extends TurnCapabilityReport {
   worktree_source_repo?: string | null;
   /** #6022 (Hub #4098) — agy 周额度与 5 小时剩余额度快照；`?light=1` 省略该键，旧节点/非 agy 为 null/undefined。 */
   agy_quota?: AgyQuotaSnapshot | null;
+  /** #5937 (Hub #4220) — Codex 5 小时与周额度快照；`?light=1` 省略该键，旧节点/非 Codex/未登录为 null/undefined。 */
+  codex_quota?: CodexQuotaSnapshot | null;
   /** #6045 — optional live session context / usage snapshot (omitted by older nodes/Hubs). */
   opencode_usage?: OpencodeUsageSnapshot | null;
   /** Runtime-agnostic live session context / usage snapshot (OpenCode / Codex / Claude). */
@@ -134,6 +136,42 @@ export interface AgyQuotaSnapshot {
   weekly_reset_at: string | null;
   five_hour_remaining_pct: number | null;
   five_hour_reset_at: string | null;
+}
+
+/** #5937 (Hub #4220) — Codex single rate-limit window (300m = 5h, 10080m = weekly). */
+export interface CodexQuotaWindow {
+  used_pct: number;
+  remaining_pct: number;
+  window_minutes: number | null;
+  resets_at: string | null;
+}
+
+/** #5937 (Hub #4220) — Optional Codex subscription credits snapshot. */
+export interface CodexQuotaCredits {
+  has_credits: boolean;
+  unlimited: boolean;
+  balance: string | null;
+}
+
+/** #5937 (Hub #4220) — Sanitized Codex 5h/weekly quota snapshot projected by Hub. */
+export interface CodexQuotaSnapshot {
+  status: 'ok';
+  observed_at: string | null;
+  source?: 'app_server_read' | 'app_server_updated' | 'rollout_token_count' | string | null;
+  limit_id?: string | null;
+  limit_name?: string | null;
+  plan_type?: string | null;
+  primary?: CodexQuotaWindow | null;
+  secondary?: CodexQuotaWindow | null;
+  credits?: CodexQuotaCredits | null;
+  ordinary_usage_allowed?: boolean | null;
+  rate_limit_reached_type?: string | null;
+  five_hour_remaining_pct?: number | null;
+  five_hour_used_pct?: number | null;
+  five_hour_reset_at?: string | null;
+  weekly_remaining_pct?: number | null;
+  weekly_used_pct?: number | null;
+  weekly_reset_at?: string | null;
 }
 
 export interface OpencodeUsageSnapshot {
@@ -469,6 +507,7 @@ export interface HubNode extends TurnCapabilityReport {
     worktree_base_branch?: string | null;
     worktree_source_repo?: string | null;
     agy_quota?: AgyQuotaSnapshot | null;
+    codex_quota?: CodexQuotaSnapshot | null;
     opencode_usage?: OpencodeUsageSnapshot | null;
     context_usage?: OpencodeUsageSnapshot | null;
     model?: string | null;
@@ -496,6 +535,8 @@ export interface HubNode extends TurnCapabilityReport {
   agy_login_state?: 'logged_in' | 'needs_login' | 'not_logged_in' | 'unknown' | null;
   /** #6022 (Hub #4098) —— agy 周额度与 5 小时剩余额度快照；旧节点或非 agy 节点为 null/undefined。 */
   agy_quota?: AgyQuotaSnapshot | null;
+  /** #5937 (Hub #4220) —— Codex 5 小时与周额度快照（full 与 light=1 均投影）；旧节点/非 Codex/未登录为 null/undefined。 */
+  codex_quota?: CodexQuotaSnapshot | null;
   /** #6045 —— 可选会话上下文/用量快照；后端未返回时为 null/undefined。 */
   opencode_usage?: OpencodeUsageSnapshot | null;
   /** 跨运行时会话上下文/用量快照（OpenCode / Codex / Claude）。 */
@@ -2171,6 +2212,8 @@ export interface NodeConfigRead {
   codex_login_capable?: boolean;
   codex_login_state?: 'logged_in' | 'expired' | 'needs_login' | null;
   codex_account?: string | null;
+  /** #5937 (Hub #4220) — Codex 5h/周额度快照（无合法额度或 needs_login 时省略）。 */
+  codex_quota?: CodexQuotaSnapshot | null;
   /** Codex 节点自报的可用模型 slug 清单、逐模型思考档位与热更新能力位。 */
   codex_models?: string[] | null;
   codex_model_efforts?: string[] | null;

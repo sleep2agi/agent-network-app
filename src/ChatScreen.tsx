@@ -220,6 +220,8 @@ import ChatInfoPanel from './ChatInfoPanel';
 import AgyLoginCard from './AgyLoginCard';
 import { CodexLoginModal } from './CodexLoginCard';
 import { extractCodexLoginProjection } from './codex-login-api';
+import { CodexQuotaBadge } from './CodexQuotaCard';
+import { extractCodexQuota, resolveCodexHeaderPillMode } from './codex-quota-model';
 import { AgyQuotaBadge } from './AgyQuotaCard';
 import ChatContextPopover, { ChatContextRingButton, type PopoverAnchorRect } from './ChatContextPopover';
 import { useTokenUsageIndex } from './token-usage-store';
@@ -996,9 +998,10 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const [agyLoginOpen, setAgyLoginOpen] = useState(false);
   const [agyNodeInfo, setAgyNodeInfo] = useState<{ alias: string; capable: boolean; state: AgyLoginDisplayState; nodeId: string | null; quota: AgyQuotaSnapshot | null; opencodeUsage?: OpencodeUsageSnapshot | null }>({ alias: '', capable: false, state: 'unknown', nodeId: null, quota: null, opencodeUsage: null });
   const [codexLoginOpen, setCodexLoginOpen] = useState(false);
+  const [codexQuotaAutoExpand, setCodexQuotaAutoExpand] = useState(false);
   const [codexNodeInfo, setCodexNodeInfo] = useState<{
     alias: string;
-    node: Pick<HubNode, 'node_id' | 'runtime' | 'codex_login_capable' | 'codex_login_state' | 'codex_account' | 'config_snapshot'> | null;
+    node: Pick<HubNode, 'node_id' | 'runtime' | 'codex_login_capable' | 'codex_login_state' | 'codex_account' | 'codex_quota' | 'config_snapshot'> | null;
   }>({ alias: '', node: null });
   const [forkOpenScope, setForkOpenScope] = useState<object | null>(null);
   // 右侧边栏(ChatToolRail)停靠:root 的 paddingRight 让出它的宽度,气泡区随之变窄。
@@ -3926,11 +3929,15 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // 全量行:能力位很少变,不跟 30s 轮询(全量投影比 light 大一个量级)。失败就保留上一次 / 退回 light。
   // 换了聊天对象先清掉,别让上一个 agent 的能力位挂在这一个的聊天信息里。
   useEffect(() => { setFullCaps(null); setControlState(null); }, [cfg, alias]);
-  // #6173: 切换会话时清掉 Codex 登录弹窗与上一个节点的账号投影，避免跨节点串显。
+  // #6173 / #5937: 切换会话时清掉 Codex 登录弹窗、自动展开态与上一个节点的账号/额度投影，避免跨节点串显。
   useEffect(() => {
     setCodexLoginOpen(false);
+    setCodexQuotaAutoExpand(false);
     setCodexNodeInfo({ alias: '', node: null });
   }, [cfg, alias]);
+  useEffect(() => {
+    if (!infoOpen) setCodexQuotaAutoExpand(false);
+  }, [infoOpen]);
   // #4591 真机回访：停止的「未确认」提示是**这个会话**的状态，切到别的节点必须清掉，
   // 否则上一次的提示会挂在另一个节点的聊天框上（用户会以为这个节点也没停）。
   const [nodeDescription, setNodeDescription] = useState<string>('');
@@ -4786,6 +4793,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                   codex_login_capable: matched.codex_login_capable,
                   codex_login_state: matched.codex_login_state,
                   codex_account: matched.codex_account,
+                  codex_quota: matched.codex_quota,
                   config_snapshot: matched.config_snapshot,
                 }
               : null,
@@ -5154,15 +5162,58 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const chatNodeId = controlSession?.node_id ?? (agyNodeMatchesAlias ? agyNodeInfo.nodeId : null) ?? chatTokenUsage?.node_id ?? null;
   const chatNetworkId = controlSession?.network_id ?? fallbackNetworkId ?? cfg.networkId ?? null;
   const codexNodeMatchesAlias = codexNodeInfo.alias === alias;
+  const codexActiveNode = codexNodeMatchesAlias ? (codexNodeInfo.node ?? targetNode) : targetNode;
   const codexProjection = useMemo(
     () => extractCodexLoginProjection(
-      codexNodeMatchesAlias ? (codexNodeInfo.node ?? targetNode) : targetNode,
+      codexActiveNode,
       controlSession,
       effectiveEntry?.config ?? null,
     ),
-    [codexNodeMatchesAlias, codexNodeInfo.node, targetNode, controlSession, effectiveEntry?.config],
+    [codexActiveNode, controlSession, effectiveEntry?.config],
   );
+  const codexQuota = useMemo(
+    () => extractCodexQuota(
+      codexActiveNode,
+      controlSession,
+      effectiveEntry?.config ?? null,
+    ),
+    [codexActiveNode, controlSession, effectiveEntry?.config],
+  );
+  const codexHeaderPillMode = resolveCodexHeaderPillMode({ desktop, windowChrome, paneWidth, windowWidth });
+  const codexScopeRef = useRef<{ cfg: HubConfig; alias: string; nodeId: string | null }>({ cfg, alias, nodeId: null });
   const codexNodeId = (codexNodeMatchesAlias ? codexNodeInfo.node?.node_id : null) ?? chatNodeId ?? targetNode?.node_id ?? null;
+  codexScopeRef.current = { cfg, alias, nodeId: codexNodeId };
+  const refreshCodexQuota = useCallback(() => {
+    const startedCfg = cfg;
+    const startedAlias = alias;
+    const startedNodeId = codexScopeRef.current.nodeId;
+    void fetchHubNodes(startedCfg, { light: true }).then(({ nodes }) => {
+      if (codexScopeRef.current.cfg !== startedCfg || codexScopeRef.current.alias !== startedAlias) return;
+      const list = nodes ?? [];
+      const matched = startedNodeId
+        ? list.find(n => n.node_id === startedNodeId)
+        : (() => { const m = list.filter(n => n.alias === startedAlias); return m.length === 1 ? m[0] : undefined; })();
+      setCodexNodeInfo({
+        alias: startedAlias,
+        node: matched
+          ? {
+              node_id: matched.node_id,
+              runtime: matched.runtime,
+              codex_login_capable: matched.codex_login_capable,
+              codex_login_state: matched.codex_login_state,
+              codex_account: matched.codex_account,
+              codex_quota: matched.codex_quota,
+              config_snapshot: matched.config_snapshot,
+            }
+          : null,
+      });
+    }).catch(() => {});
+    setControlAttempt(n => n + 1);
+  }, [cfg, alias]);
+  const openInfoToCodexQuota = useCallback(() => {
+    setCodexQuotaAutoExpand(true);
+    setInfoOpen(true);
+  }, []);
   const codexCapable = codexProjection.isCodex && codexProjection.capable && !!codexNodeId;
   const showCodexLoginBanner = shouldShowCodexChatBanner(codexProjection, codexNodeId);
   const chatOpencodeUsage = extractOpencodeUsage(controlSession)
@@ -5635,6 +5686,14 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             </Pressable>
           );
         })()}
+        <CodexQuotaBadge
+          quota={codexQuota}
+          agyQuota={agyQuota}
+          mode={codexHeaderPillMode}
+          onPress={openInfoToCodexQuota}
+          onRefreshQuota={refreshCodexQuota}
+          testID="chat-header-codex-quota"
+        />
         {!windowChrome ? (
           <ChatOnlyMeToggle
             enabled={onlyMe}
@@ -6960,6 +7019,10 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         paneWidth={paneWidth}
         headerHeight={headerHeight}
         agyQuota={agyQuota}
+        codexQuota={codexQuota}
+        autoExpandCodexQuota={codexQuotaAutoExpand}
+        onCodexQuotaAutoExpanded={() => setCodexQuotaAutoExpand(false)}
+        onRefreshCodexQuota={refreshCodexQuota}
         tokenUsage={chatTokenUsage}
         opencodeUsage={chatOpencodeUsage}
         runtime={targetRuntime}
@@ -7068,6 +7131,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                     codex_login_capable: n.codex_login_capable,
                     codex_login_state: n.codex_login_state,
                     codex_account: n.codex_account,
+                    codex_quota: n.codex_quota,
                     config_snapshot: n.config_snapshot,
                   },
                 });

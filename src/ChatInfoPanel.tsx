@@ -30,12 +30,14 @@ import {
   type ChatInfoStatusTone,
 } from './chat-info-model';
 import AgyQuotaCard from './AgyQuotaCard';
+import CodexQuotaCard from './CodexQuotaCard';
 import TokenUsageCard from './TokenUsageCard';
 import NodeSessionControl from './NodeSessionControl';
 import { ContextRingSvg } from './TokenUsageCharts';
 import { resolveContextReadingStatus } from './token-usage-viz-model';
 import type { SessionControlTarget } from './node-session-control';
 import type { AgyQuotaSnapshot, HubConfig } from './api';
+import type { ParsedCodexQuota } from './codex-quota-model';
 import type { NodeTokenUsageSummary, OpencodeUsageSnapshot } from './token-usage-model';
 import { elevated, shadowOnly } from './elevation';
 
@@ -94,6 +96,10 @@ export default function ChatInfoPanel({
   onDismiss,
   onRow,
   agyQuota,
+  codexQuota,
+  autoExpandCodexQuota,
+  onCodexQuotaAutoExpanded,
+  onRefreshCodexQuota,
   tokenUsage,
   opencodeUsage,
   runtime,
@@ -121,6 +127,13 @@ export default function ChatInfoPanel({
   onRow: (row: ChatInfoRow) => void;
   /** #6022 — optional Antigravity quota snapshot shown adjacent to the top node/agyLogin group. */
   agyQuota?: AgyQuotaSnapshot | null;
+  /** #5937 — optional Codex 5h/weekly quota snapshot (mutually exclusive with agyQuota by provider). */
+  codexQuota?: ParsedCodexQuota | null;
+  /** #5937 — auto-expand CodexQuotaCard when opened directly from the desktop header capsule. */
+  autoExpandCodexQuota?: boolean;
+  onCodexQuotaAutoExpanded?: () => void;
+  /** #5937 — read-only refresh trigger when a Codex quota window reaches resets_at. */
+  onRefreshCodexQuota?: () => void;
   /** #6045 — optional Hub token usage & OpenCode V2 context snapshot (hidden when agyQuota is active). */
   tokenUsage?: NodeTokenUsageSummary | null;
   opencodeUsage?: OpencodeUsageSnapshot | null;
@@ -179,6 +192,17 @@ export default function ChatInfoPanel({
         panelWidth={effectivePanelWidth}
         onOpenLogin={onOpenAgyLogin}
         testID="chat-info-agy-quota"
+      />
+      <CodexQuotaCard
+        quota={codexQuota}
+        agyQuota={agyQuota}
+        variant="panel"
+        compactSummary={compactPanelSummary}
+        panelWidth={effectivePanelWidth}
+        autoExpand={autoExpandCodexQuota}
+        onAutoExpanded={onCodexQuotaAutoExpanded}
+        onRefreshQuota={onRefreshCodexQuota}
+        testID="chat-info-codex-quota"
       />
       <TokenUsageCard
         usage={tokenUsage}
