@@ -584,5 +584,23 @@ export const chatTranslations = {
   'annotator.color.blue': ['蓝色', 'Blue'],
   'annotator.color.white': ['白色', 'White'],
   'annotator.exportFailed': ['保存标注图片失败，请重试', 'Could not export annotated image. Please try again.'],
+  // #5937 — Codex 5h/周额度卡片与顶栏剩余胶囊
+  'codex.quota.title': ['Codex 额度', 'Codex Quota'],
+  'codex.quota.togglePanel': ['展开或收起 Codex 额度详情', 'Expand or collapse Codex quota details'],
+  'codex.quota.headerPrefix': ['剩余', 'Left'],
+  'codex.quota.headerA11y': ['Codex 额度，{summary}，点击查看重置时间', 'Codex quota, {summary}, click to view reset time'],
+  'codex.quota.window.5h': ['5 小时额度', '5-hour quota'],
+  'codex.quota.window.5hShort': ['5h', '5h'],
+  'codex.quota.window.weekly': ['周额度', 'Weekly quota'],
+  'codex.quota.window.weeklyShort': ['周', 'Wk'],
+  'codex.quota.remainingPct': ['剩余 {pct}%', '{pct}% left'],
+  'codex.quota.exhausted': ['已用尽', 'Exhausted'],
+  'codex.quota.creditsLabel': ['Credits', 'Credits'],
+  'codex.quota.creditsUnlimited': ['不限', 'Unlimited'],
+  'codex.quota.creditsBalance': ['余额 {balance}', 'Balance {balance}'],
+  'codex.quota.resetInHoursMins': ['{hours} 小时 {mins} 分后重置', 'Resets in {hours}h {mins}m'],
+  'codex.quota.resetInHours': ['{hours} 小时后重置', 'Resets in {hours}h'],
+  'codex.quota.resetInMins': ['{mins} 分钟后重置', 'Resets in {mins}m'],
+  'codex.quota.resetAtDate': ['{month} 月 {day} 日 {time} 重置', 'Resets {month} {day}, {time}'],
 } satisfies Record<string, readonly [string, string]>;
 registerTranslations(chatTranslations);
