@@ -6,12 +6,12 @@
 //   - 当前活跃分组左右双列展示（周额度 + 5 小时）；非活跃分组默认折叠为底部单行弱提示，点击可展开明细。
 //   - 仅当存在有效 `agy_quota` 快照时渲染；老节点 / 非 agy 节点静默返回 null，不占位不闪烁。
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import { colors, onThemeChange, radius, spacing, themeMode, type as typeScale, weight } from './theme';
 import { shadowOnly } from './elevation';
-import { ds } from './ui-scale';
+import { ds, uiScale } from './ui-scale';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
 import { fullTextTitleRef } from './full-text-title';
@@ -30,8 +30,69 @@ import {
   type AgyQuotaTone,
 } from './agy-quota-model';
 
-/** Matches ChatInfoPanel's native WeChat row height (≥ 48dp touch target). */
+/** Matches ChatInfoPanel's row height (≥ 48dp touch target). */
 const PANEL_ROW_MIN = Math.max(48, ds(48));
+
+const WEB_PRESSABLE_RESET = Platform.OS === 'web'
+  ? ({ outlineStyle: 'none', WebkitTapHighlightColor: 'transparent' } as any)
+  : null;
+
+const webFocusRing = (focused: boolean) => (
+  focused && Platform.OS === 'web'
+    ? ({ boxShadow: `inset 0 0 0 2px ${colors.accent}` } as any)
+    : null
+);
+
+function isKeyboardFocusEvent(e: any): boolean {
+  if (Platform.OS !== 'web') return true;
+  const el = e?.currentTarget ?? e?.target ?? e?.nativeEvent?.target;
+  return typeof el?.matches === 'function' ? el.matches(':focus-visible') : true;
+}
+
+function estimateInlineTextPx(text: string, fontSize: number): number {
+  let w = 0;
+  for (const ch of text) {
+    if (/[\u3000-\u9fff\uff00-\uffef]/.test(ch)) w += fontSize;
+    else if (/[ilI1.,:·|!'\s]/.test(ch)) w += fontSize * 0.36;
+    else if (/[A-Z0-9%]/.test(ch)) w += fontSize * 0.62;
+    else w += fontSize * 0.54;
+  }
+  return Math.ceil(w);
+}
+
+function shouldStackPanelSummary(opts: {
+  panelWidth?: number;
+  compactSummary: boolean;
+  title: string;
+  summary: string | null | undefined;
+  hasChevron: boolean;
+  indicatorPx: number;
+}): boolean {
+  if (!opts.summary) return false;
+  const fm = uiScale().fontMultiplier;
+  const effectiveW = opts.panelWidth && opts.panelWidth > 0
+    ? opts.panelWidth
+    : opts.compactSummary ? 300 : 360;
+  const cardInner = effectiveW - spacing.lg * 2 - 2 - (spacing.md + 2) * 2;
+  const avail = cardInner - 30 - spacing.md - (opts.hasChevron ? 22 : 0);
+  const titlePx = estimateInlineTextPx(opts.title, typeScale.body * fm);
+  const summaryPx = estimateInlineTextPx(opts.summary, 13 * fm);
+  return titlePx + spacing.sm + opts.indicatorPx + summaryPx > avail;
+}
+
+/** Panel-only WCAG AA status dot color (≥ 3:1 against colors.card in all 10 theme palettes). */
+function panelQuotaDotColor(tone: AgyQuotaTone): string {
+  if (tone === 'critical') return colors.failed;
+  if (tone === 'warning') return colors.blocked;
+  return quotaToneColor('healthy');
+}
+
+/** Panel-only WCAG AA small-text color (≥ 4.5:1 against colors.card in all 10 theme palettes). */
+function panelQuotaTextColor(tone: AgyQuotaTone, fallback: string = colors.textSecondary): string {
+  if (tone === 'critical') return colors.failed;
+  if (tone === 'warning') return themeMode() === 'dark' ? colors.blocked : colors.text;
+  return fallback;
+}
 
 /** Restrained Apple/WeChat semantic fills: low-saturation mint-teal / amber / coral red. */
 function quotaToneColor(tone: AgyQuotaTone): string {
@@ -63,7 +124,9 @@ function MetricCell({
   const tone = agyQuotaTone(pct);
   const barColor = quotaToneColor(tone);
   const reset = formatAgyQuotaCompactReset(bucket.reset_at, Date.now(), language);
-  const pctColor = tone === 'healthy' ? colors.text : barColor;
+  const pctColor = flat
+    ? panelQuotaTextColor(tone, colors.text)
+    : (tone === 'healthy' ? colors.text : barColor);
   const labelKey = bucket.window === 'weekly' ? 'agy.quota.window.weekly' : 'agy.quota.window.5hShort';
 
   return (
@@ -139,16 +202,19 @@ export default function AgyQuotaCard({
   quota,
   variant = 'card',
   compactSummary = false,
+  panelWidth,
   onOpenLogin,
   onRelogin,
   reloginLabel,
   testID = 'agy-quota-card',
 }: {
   quota: AgyQuotaSnapshot | null | undefined;
-  /** 'card' for NodeDetailScreen; 'panel' for ChatInfoPanel native WeChat full-bleed collapsible row (#6048). */
+  /** 'card' for NodeDetailScreen; 'panel' for ChatInfoPanel inset rounded collapsible card. */
   variant?: 'card' | 'panel';
   /** In ultra-narrow drawers (< 340px), condense panel summary to weekly pct only. */
   compactSummary?: boolean;
+  /** Optional ChatInfoPanel effective width used to avoid squeezing title/summary/chevron. */
+  panelWidth?: number;
   /** Optional sign-in trigger rendered when `status === 'needs_login'`. */
   onOpenLogin?: () => void;
   /** #6115 — Optional one-click relogin / switch-account action rendered cleanly in card header & needs_login state. */
@@ -160,7 +226,10 @@ export default function AgyQuotaCard({
   const { t, language } = useTranslation();
   const [, setThemeTick] = useState(0);
   const [panelExpanded, setPanelExpanded] = useState(false);
+  const [panelKbFocused, setPanelKbFocused] = useState(false);
   const [expandedSecondary, setExpandedSecondary] = useState<Record<string, boolean>>({});
+  const [focusedSecondary, setFocusedSecondary] = useState<string | null>(null);
+  const [reloginKbFocused, setReloginKbFocused] = useState(false);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
 
   const parsed = parseAgyQuotaSnapshot(quota);
@@ -217,7 +286,9 @@ export default function AgyQuotaCard({
         const groupIndex = sIdx + 1;
         const isOpen = expandedSecondary[group.name] === true;
         const collapsed = formatAgyQuotaCollapsedGroup(group, language);
-        const warnColor = collapsed.tone === 'healthy' ? colors.textMuted : quotaToneColor(collapsed.tone);
+        const warnColor = flat
+          ? panelQuotaTextColor(collapsed.tone, colors.textSecondary)
+          : (collapsed.tone === 'healthy' ? colors.textMuted : quotaToneColor(collapsed.tone));
         return (
           <View
             key={group.name}
@@ -227,16 +298,29 @@ export default function AgyQuotaCard({
             <Pressable
               accessibilityRole="button"
               accessibilityState={{ expanded: isOpen }}
+              aria-expanded={isOpen}
               accessibilityLabel={t('agy.quota.toggleGroup', { group: group.name })}
               onPress={() => toggleSecondary(group.name)}
+              onFocus={(e: any) => setFocusedSecondary(isKeyboardFocusEvent(e) ? group.name : null)}
+              onBlur={() => setFocusedSecondary(prev => (prev === group.name ? null : prev))}
               hitSlop={4}
               testID={`${testID}-group-${groupIndex}-toggle`}
-              style={({ pressed }) => [styles.secondaryRow, pressed && { opacity: 0.7 }]}
+              style={({ pressed }: any) => {
+                const showFocus = flat && focusedSecondary === group.name;
+                return [
+                  styles.secondaryRow,
+                  flat && styles.secondaryRowPanel,
+                  flat && WEB_PRESSABLE_RESET,
+                  showFocus && { backgroundColor: colors.tonalBg },
+                  webFocusRing(showFocus),
+                  pressed && { opacity: 0.7 },
+                ];
+              }}
             >
               <Text
                 style={[
                   styles.secondarySummary,
-                  { color: collapsed.tone === 'healthy' ? colors.textMuted : warnColor },
+                  { color: collapsed.tone === 'healthy' ? (flat ? colors.textSecondary : colors.textMuted) : warnColor },
                 ]}
                 numberOfLines={1}
                 ellipsizeMode="tail"
@@ -279,22 +363,69 @@ export default function AgyQuotaCard({
     </Text>
   ));
 
-  // #6145 — Inset rounded card matching ChatInfoPanel.styles.groupCard / row pixel-for-pixel.
+  // #6145 / #6165 — Inset rounded card matching ChatInfoPanel.styles.groupCard / row pixel-for-pixel.
   if (variant === 'panel') {
+    const titleText = t('agy.quota.title');
+    const panelLeftIcon = (
+      <View
+        style={styles.panelIconSlot}
+        accessible={false}
+        importantForAccessibility="no-hide-descendants"
+        pointerEvents="none"
+      >
+        <View
+          style={[styles.panelIconBadge, { backgroundColor: colors.tonalBg }]}
+          testID={`${testID}-icon-badge`}
+        >
+          <Ionicons name="speedometer-outline" size={16} color={colors.accent} />
+        </View>
+      </View>
+    );
+
     if (parsed.status === 'needs_login') {
       const rightText = loginAction ? t('agy.quota.statusLoginAction') : t('agy.quota.statusNeedsLogin');
+      const stackNeedsLogin = shouldStackPanelSummary({
+        panelWidth,
+        compactSummary,
+        title: titleText,
+        summary: rightText,
+        hasChevron: !!loginAction,
+        indicatorPx: 12,
+      });
+      // #6165 DoD #3: never use colors.blocked directly as small text on light card (3.19:1 < 4.5:1);
+      // warning color stays on the status dot (≥ 3:1), login text falls back to high-contrast colors.text.
+      const loginTextColor = colors.text;
       const rowInner = (
         <>
-          <Text style={[styles.panelLabel, { color: colors.text }]} numberOfLines={1}>
-            {t('agy.quota.title')}
-          </Text>
-          <View style={styles.panelRight}>
-            <View style={[styles.panelDot, { backgroundColor: colors.blocked }]} />
-            <Text style={[styles.panelSummary, { color: colors.blocked }]} numberOfLines={1}>
-              {rightText}
+          {panelLeftIcon}
+          <View style={[styles.panelMain, stackNeedsLogin && styles.panelMainStacked]}>
+            <Text
+              style={[styles.panelLabel, stackNeedsLogin && styles.panelLabelStacked, { color: colors.text }]}
+              numberOfLines={stackNeedsLogin ? 2 : 1}
+              testID={`${testID}-panel-title`}
+            >
+              {titleText}
             </Text>
-            {loginAction ? <Ionicons name="chevron-forward" size={16} color={colors.textMuted} /> : null}
+            <View style={[styles.panelRight, stackNeedsLogin && styles.panelRightStacked]}>
+              <View style={[styles.panelDot, { backgroundColor: colors.blocked }]} testID={`${testID}-status-dot`} />
+              <Text
+                style={[styles.panelSummary, { color: loginTextColor }]}
+                numberOfLines={stackNeedsLogin ? 2 : 1}
+                testID={`${testID}-panel-summary`}
+              >
+                {rightText}
+              </Text>
+            </View>
           </View>
+          {loginAction ? (
+            <Ionicons
+              name="chevron-forward"
+              size={16}
+              color={colors.textMuted}
+              style={styles.panelChevron}
+              testID={`${testID}-panel-chevron`}
+            />
+          ) : null}
         </>
       );
       return (
@@ -307,8 +438,16 @@ export default function AgyQuotaCard({
               accessibilityRole="button"
               accessibilityLabel={needsLoginActionLabel}
               onPress={loginAction}
+              onFocus={(e: any) => setPanelKbFocused(isKeyboardFocusEvent(e))}
+              onBlur={() => setPanelKbFocused(false)}
               testID={`${testID}-login-btn`}
-              style={({ pressed }) => [styles.panelRow, pressed && { backgroundColor: colors.groupedRowPressed }]}
+              style={({ pressed }: any) => [
+                styles.panelRow,
+                WEB_PRESSABLE_RESET,
+                panelKbFocused && { backgroundColor: colors.tonalBg },
+                webFocusRing(panelKbFocused),
+                pressed && { backgroundColor: colors.groupedRowPressed },
+              ]}
             >
               {rowInner}
             </Pressable>
@@ -322,18 +461,40 @@ export default function AgyQuotaCard({
     }
 
     if (parsed.status === 'unavailable') {
+      const unavailText = t('agy.quota.statusUnavailable');
+      const stackUnavail = shouldStackPanelSummary({
+        panelWidth,
+        compactSummary,
+        title: titleText,
+        summary: unavailText,
+        hasChevron: false,
+        indicatorPx: 0,
+      });
       return (
         <View
           testID={testID}
           style={[styles.panelGroup, { backgroundColor: colors.card, borderColor: colors.border }]}
         >
           <View style={styles.panelRow} testID={`${testID}-unavailable`}>
-            <Text style={[styles.panelLabel, { color: colors.text }]} numberOfLines={1}>
-              {t('agy.quota.title')}
-            </Text>
-            <Text style={[styles.panelSummary, { color: colors.textMuted }]} numberOfLines={1}>
-              {t('agy.quota.statusUnavailable')}
-            </Text>
+            {panelLeftIcon}
+            <View style={[styles.panelMain, stackUnavail && styles.panelMainStacked]}>
+              <Text
+                style={[styles.panelLabel, stackUnavail && styles.panelLabelStacked, { color: colors.text }]}
+                numberOfLines={stackUnavail ? 2 : 1}
+                testID={`${testID}-panel-title`}
+              >
+                {titleText}
+              </Text>
+              <View style={[styles.panelRight, stackUnavail && styles.panelRightStacked]}>
+                <Text
+                  style={[styles.panelSummary, { color: colors.textSecondary }]}
+                  numberOfLines={stackUnavail ? 2 : 1}
+                  testID={`${testID}-panel-summary`}
+                >
+                  {unavailText}
+                </Text>
+              </View>
+            </View>
           </View>
         </View>
       );
@@ -343,10 +504,18 @@ export default function AgyQuotaCard({
       ? formatAgyQuotaBadge(parsed, { compact: true, lang: language })
       : (formatAgyQuotaHeaderSummary(parsed, { lang: language })
         ?? formatAgyQuotaBadge(parsed, { compact: true, lang: language }));
-    const dotColor = panelSummary ? quotaToneColor(panelSummary.tone) : null;
-    const summaryTextColor = panelSummary && panelSummary.tone !== 'healthy'
-      ? quotaToneColor(panelSummary.tone)
+    const dotColor = panelSummary ? panelQuotaDotColor(panelSummary.tone) : null;
+    const summaryTextColor = panelSummary
+      ? panelQuotaTextColor(panelSummary.tone, colors.textSecondary)
       : colors.textSecondary;
+    const stackOkSummary = shouldStackPanelSummary({
+      panelWidth,
+      compactSummary,
+      title: titleText,
+      summary: panelSummary?.text,
+      hasChevron: true,
+      indicatorPx: dotColor ? 12 : 0,
+    });
 
     return (
       <View
@@ -356,85 +525,112 @@ export default function AgyQuotaCard({
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ expanded: panelExpanded }}
+          aria-expanded={panelExpanded}
           accessibilityLabel={t('agy.quota.togglePanel')}
           onPress={() => setPanelExpanded(v => !v)}
+          onFocus={(e: any) => setPanelKbFocused(isKeyboardFocusEvent(e))}
+          onBlur={() => setPanelKbFocused(false)}
           testID={`${testID}-panel-toggle`}
-          style={({ pressed }) => [styles.panelRow, pressed && { backgroundColor: colors.groupedRowPressed }]}
+          style={({ pressed }: any) => [
+            styles.panelRow,
+            WEB_PRESSABLE_RESET,
+            panelKbFocused && { backgroundColor: colors.tonalBg },
+            webFocusRing(panelKbFocused),
+            pressed && { backgroundColor: colors.groupedRowPressed },
+          ]}
         >
-          <Text style={[styles.panelLabel, { color: colors.text }]} numberOfLines={1}>
-            {t('agy.quota.title')}
-          </Text>
-          <View style={styles.panelRight}>
+          {panelLeftIcon}
+          <View style={[styles.panelMain, stackOkSummary && styles.panelMainStacked]}>
+            <Text
+              style={[styles.panelLabel, stackOkSummary && styles.panelLabelStacked, { color: colors.text }]}
+              numberOfLines={stackOkSummary ? 2 : 1}
+              testID={`${testID}-panel-title`}
+            >
+              {titleText}
+            </Text>
             {panelSummary ? (
-              <>
-                {dotColor ? <View style={[styles.panelDot, { backgroundColor: dotColor }]} /> : null}
+              <View style={[styles.panelRight, stackOkSummary && styles.panelRightStacked]}>
+                {dotColor ? <View style={[styles.panelDot, { backgroundColor: dotColor }]} testID={`${testID}-status-dot`} /> : null}
                 <Text
                   style={[styles.panelSummary, { color: summaryTextColor }]}
-                  numberOfLines={1}
+                  numberOfLines={stackOkSummary ? 2 : 1}
                   ellipsizeMode="tail"
                   testID={`${testID}-panel-summary`}
                 >
                   {panelSummary.text}
                 </Text>
-              </>
+              </View>
             ) : null}
-            <Ionicons
-              name={panelExpanded ? 'chevron-up' : 'chevron-down'}
-              size={16}
-              color={colors.textMuted}
-            />
           </View>
+          <Ionicons
+            name={panelExpanded ? 'chevron-up' : 'chevron-down'}
+            size={16}
+            color={colors.textMuted}
+            style={styles.panelChevron}
+            testID={`${testID}-panel-chevron`}
+          />
         </Pressable>
         {panelExpanded ? (
-          <View style={styles.panelBody} testID={`${testID}-panel-body`}>
-            {primaryLabel || observedAge || onRelogin ? (
-              <View style={styles.panelMetaRow}>
-                {primaryLabel ? (
-                  <Text style={[styles.groupCaption, { color: colors.textMuted }]} numberOfLines={1} testID={`${testID}-primary-name`}>
-                    {primaryLabel}
-                  </Text>
-                ) : <View />}
-                <View style={styles.headerRight}>
-                  {observedAge ? (
-                    <Text style={[styles.observed, { color: colors.textMuted }]} numberOfLines={1} testID={`${testID}-observed`}>
-                      {observedAge}
+          <>
+            <View
+              style={[styles.panelInsetSep, { backgroundColor: colors.border }]}
+              testID={`${testID}-panel-sep`}
+            />
+            <View style={styles.panelBody} testID={`${testID}-panel-body`}>
+              {primaryLabel || observedAge || onRelogin ? (
+                <View style={styles.panelMetaRow}>
+                  {primaryLabel ? (
+                    <Text style={[styles.groupCaption, { color: colors.textMuted }]} numberOfLines={1} testID={`${testID}-primary-name`}>
+                      {primaryLabel}
                     </Text>
-                  ) : null}
-                  {onRelogin ? (
-                    <Pressable
-                      testID={`${testID}-relogin-btn`}
-                      accessibilityRole="button"
-                      hitSlop={6}
-                      onPress={onRelogin}
-                      style={({ pressed }) => [
-                        styles.reloginBtn,
-                        { backgroundColor: colors.subtleFill },
-                        pressed && { opacity: 0.7 },
-                      ]}
-                    >
-                      <Text style={[styles.reloginBtnText, { color: colors.accent }]} numberOfLines={1}>
-                        {headerReloginLabel}
+                  ) : <View />}
+                  <View style={styles.headerRight}>
+                    {observedAge ? (
+                      <Text style={[styles.observed, { color: colors.textMuted }]} numberOfLines={1} testID={`${testID}-observed`}>
+                        {observedAge}
                       </Text>
-                    </Pressable>
-                  ) : null}
+                    ) : null}
+                    {onRelogin ? (
+                      <Pressable
+                        testID={`${testID}-relogin-btn`}
+                        accessibilityRole="button"
+                        hitSlop={6}
+                        onPress={onRelogin}
+                        onFocus={(e: any) => setReloginKbFocused(isKeyboardFocusEvent(e))}
+                        onBlur={() => setReloginKbFocused(false)}
+                        style={({ pressed }: any) => [
+                          styles.reloginBtn,
+                          styles.reloginBtnPanel,
+                          WEB_PRESSABLE_RESET,
+                          { backgroundColor: colors.subtleFill },
+                          webFocusRing(reloginKbFocused),
+                          pressed && { opacity: 0.7 },
+                        ]}
+                      >
+                        <Text style={[styles.reloginBtnText, { color: colors.accent }]} numberOfLines={1}>
+                          {headerReloginLabel}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
                 </View>
-              </View>
-            ) : null}
-            {parsed.account ? (
-              <View style={styles.accountRow}>
-                <Ionicons name="person-circle-outline" size={12} color={colors.textMuted} style={styles.accountIcon} />
-                <Text
-                  style={[styles.accountText, { color: colors.textSecondary }]}
-                  numberOfLines={1}
-                  ellipsizeMode="middle"
-                  testID={`${testID}-account`}
-                >
-                  {parsed.account}
-                </Text>
-              </View>
-            ) : null}
-            {renderOkDetailContent(true)}
-          </View>
+              ) : null}
+              {parsed.account ? (
+                <View style={[styles.accountRow, styles.accountRowPanel]}>
+                  <Ionicons name="person-circle-outline" size={12} color={colors.textMuted} style={styles.accountIcon} />
+                  <Text
+                    style={[styles.accountText, { color: colors.textSecondary }]}
+                    numberOfLines={1}
+                    ellipsizeMode="middle"
+                    testID={`${testID}-account`}
+                  >
+                    {parsed.account}
+                  </Text>
+                </View>
+              ) : null}
+              {renderOkDetailContent(true)}
+            </View>
+          </>
         ) : null}
       </View>
     );
@@ -674,20 +870,55 @@ const makeStyles = () => StyleSheet.create({
     paddingVertical: spacing.sm + 2,
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  panelIconSlot: {
+    width: 30,
+    height: 30,
+    marginRight: spacing.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  panelIconBadge: {
+    width: 28,
+    height: 28,
+    borderRadius: radius.item,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  panelMain: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
+  },
+  panelMainStacked: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    justifyContent: 'center',
+    gap: 2,
   },
   panelLabel: {
     fontSize: typeScale.body,
     fontWeight: weight.medium,
     flexShrink: 0,
   },
+  panelLabelStacked: {
+    flexShrink: 1,
+  },
   panelRight: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'flex-end',
     gap: 6,
     flexShrink: 1,
     minWidth: 0,
+  },
+  panelRightStacked: {
+    justifyContent: 'flex-start',
+    alignSelf: 'stretch',
   },
   panelDot: {
     width: 6,
@@ -696,15 +927,24 @@ const makeStyles = () => StyleSheet.create({
     flexShrink: 0,
   },
   panelSummary: {
-    fontSize: typeScale.small,
+    fontSize: 13,
+    lineHeight: 18,
     fontVariant: ['tabular-nums'],
     flexShrink: 1,
   },
+  panelChevron: {
+    marginLeft: 6,
+    flexShrink: 0,
+  },
+  panelInsetSep: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: spacing.md + 2 + 30 + spacing.md,
+    marginRight: spacing.md + 2,
+  },
   panelBody: {
     paddingHorizontal: spacing.md + 2,
-    paddingTop: 2,
-    paddingBottom: spacing.md,
-    gap: spacing.sm,
+    paddingVertical: 12,
+    gap: 8,
   },
   panelMetaRow: {
     flexDirection: 'row',
@@ -737,6 +977,13 @@ const makeStyles = () => StyleSheet.create({
     borderRadius: radius.sm,
     flexShrink: 0,
   },
+  reloginBtnPanel: {
+    minHeight: 44,
+    minWidth: 44,
+    paddingHorizontal: spacing.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   reloginBtnText: {
     fontSize: 11,
     fontWeight: weight.strong,
@@ -747,6 +994,9 @@ const makeStyles = () => StyleSheet.create({
     gap: 4,
     minWidth: 0,
     marginTop: -4,
+  },
+  accountRowPanel: {
+    marginTop: 0,
   },
   accountIcon: {
     flexShrink: 0,
@@ -854,6 +1104,11 @@ const makeStyles = () => StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.xs,
     paddingVertical: 1,
+  },
+  secondaryRowPanel: {
+    minHeight: 44,
+    paddingVertical: 10,
+    borderRadius: radius.item,
   },
   secondarySummary: {
     fontSize: 11.5,

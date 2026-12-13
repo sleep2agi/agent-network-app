@@ -409,8 +409,9 @@ const sampleOk: AgyQuotaSnapshot = {
   const overviewCardIdx = nodeDetailSrc.indexOf('testID="node-overview-agy-quota"');
   const overviewFactsIdx = nodeDetailSrc.indexOf('<SectionTitle title="概览" />');
 
-  ck('#6027 AgyQuotaCard removes speedometer icon, uses 4px thin bar, 2-col active layout & collapsible inactive footer',
-    !cardSrc.includes('speedometer-outline')
+  const cardOnlySrc = cardSrc.slice(cardSrc.indexOf('styles.cardStandalone'));
+  ck('#6027 AgyQuotaCard card variant removes speedometer icon, uses 4px thin bar, 2-col active layout & collapsible inactive footer',
+    !cardOnlySrc.includes('speedometer-outline')
     && cardSrc.includes('height: 4')
     && cardSrc.includes('partitionAgyQuotaGroups')
     && cardSrc.includes('formatAgyQuotaCollapsedGroup')
@@ -459,7 +460,8 @@ const sampleOk: AgyQuotaSnapshot = {
     && cardSrc.includes('shortenAgyGroupName(primary.name)')
     && cardSrc.includes("t('agy.quota.statusNeedsLogin')")
     && cardSrc.includes("t('agy.quota.statusUnavailable')")
-    && chatInfoSrc.includes('compactSummary={paneWidth > 0 && paneWidth < 340}'));
+    && chatInfoSrc.includes('effectivePanelWidth > 0 && effectivePanelWidth < 340')
+    && chatInfoSrc.includes('compactSummary={compactPanelSummary}'));
 
   ck('#6048 Chinese reset time copy keeps clean spacing before 重置',
     i18nSrc.includes("'agy.quota.resetsAt': ['{time} 重置', 'Resets {time}']")

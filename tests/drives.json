@@ -158,6 +158,10 @@
       "kind": "stub",
       "secs": 101
     },
+    "chat-info-panel-6165/drive.mjs": {
+      "kind": "stub",
+      "secs": 65
+    },
     "test-header-chevron/drive.mjs": {
       "kind": "stub",
       "secs": 15
