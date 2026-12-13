@@ -520,7 +520,7 @@ try {
           const headerHBefore = m.header.h;
           await page.locator(tid('node-header-more')).click();
           await page.locator(tid('node-more-sheet')).waitFor({ state: 'visible', timeout: 6000 });
-          await page.locator(tid('node-more-copy-alias')).click();
+          await page.locator(tid('node-detail-copy-alias')).click();
           await page.waitForTimeout(200);
           const afterCopyAlias = await page.evaluate(() => ({
             copiedText: document.querySelector('[data-testid="node-detail-copied"]')?.textContent || '',
@@ -535,7 +535,7 @@ try {
 
           await page.locator(tid('node-header-more')).click();
           await page.locator(tid('node-more-sheet')).waitFor({ state: 'visible', timeout: 6000 });
-          await page.locator(tid('node-more-copy-diagnostics')).click();
+          await page.locator(tid('node-detail-copy-diagnostics')).click();
           await page.waitForTimeout(200);
           const clipDiag = await page.evaluate(() => window.__nd6186.copiedTexts[window.__nd6186.copiedTexts.length - 1] || '');
           ck('more sheet copy diagnostics emits full diagnostic string',
