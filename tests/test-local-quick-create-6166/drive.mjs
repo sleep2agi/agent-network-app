@@ -500,9 +500,14 @@ try {
     const compCreates = await page.evaluate(() => window.__qc.createCalls.length);
     assert(compCreates === 0, 'IME composition Enter fires 0 creates', compCreates);
 
-    // Rapid double-click submit
-    const submitBtn = page.locator('[data-testid="quick-create-submit"]');
-    await Promise.all([submitBtn.click(), submitBtn.click()]);
+    // Rapid double-click submit (fires two synchronous DOM clicks to exercise single-flight guard)
+    await page.evaluate(() => {
+      const btn = document.querySelector('[data-testid="quick-create-submit"]');
+      if (btn) {
+        btn.click();
+        btn.click();
+      }
+    });
     await page.waitForTimeout(300);
     const midCreate = await page.evaluate(() => ({
       creates: window.__qc.createCalls.length,
@@ -594,8 +599,13 @@ try {
     await page.locator('[data-testid="quick-create-daemon-logs"]').waitFor({ state: 'visible' });
 
     // Retry with rapid double-click -> single-flight sends 1 call (total 2), reloads & reveals form
-    const retryBtn = page.locator('[data-testid="quick-create-daemon-retry"]');
-    await Promise.all([retryBtn.click(), retryBtn.click().catch(() => {})]);
+    await page.evaluate(() => {
+      const btn = document.querySelector('[data-testid="quick-create-daemon-retry"]');
+      if (btn) {
+        btn.click();
+        btn.click();
+      }
+    });
     await page.locator('[data-testid="quick-create-form"]').waitFor({ state: 'visible', timeout: 8000 });
     const afterStart = await page.evaluate(() => ({
       installCalls: window.__qc.installCalls,
