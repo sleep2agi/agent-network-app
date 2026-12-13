@@ -619,6 +619,8 @@ export default function LocalQuickCreateScreen({
           accessibilityRole="radio"
           accessibilityLabel={a11yLabel}
           accessibilityState={{ checked: selected, disabled: !item.selectable }}
+          aria-checked={selected}
+          aria-disabled={!item.selectable}
           disabled={!item.selectable || busy}
           onPress={() => {
             if (!item.selectable || busy) return;
@@ -786,6 +788,7 @@ export default function LocalQuickCreateScreen({
                       accessibilityRole="button"
                       accessibilityLabel={hostMenuOpen ? '收起主机列表' : '切换运行位置'}
                       accessibilityState={{ expanded: hostMenuOpen }}
+                      aria-expanded={hostMenuOpen}
                       onPress={() => setHostMenuOpen(v => !v)}
                       onFocus={e => handleControlFocus('host:toggle', e)}
                       onBlur={() => handleControlBlur('host:toggle')}
@@ -823,6 +826,7 @@ export default function LocalQuickCreateScreen({
                             accessibilityRole="radio"
                             accessibilityLabel={`${label}，${hostStatus}`}
                             accessibilityState={{ checked: active }}
+                            aria-checked={active}
                             onPress={() => handleSelectHost(item.daemon.daemon_node_id)}
                             onFocus={e => handleControlFocus(focusKey, e)}
                             onBlur={() => handleControlBlur(focusKey)}
@@ -1186,6 +1190,7 @@ export default function LocalQuickCreateScreen({
                       accessibilityRole="button"
                       accessibilityLabel="更多选项"
                       accessibilityState={{ expanded: moreOpen }}
+                      aria-expanded={moreOpen}
                       onPress={() => setMoreOpen(v => !v)}
                       onFocus={e => handleControlFocus('more:toggle', e)}
                       onBlur={() => handleControlBlur('more:toggle')}
@@ -1221,6 +1226,7 @@ export default function LocalQuickCreateScreen({
                               testID="quick-create-advanced-runtimes-toggle"
                               accessibilityRole="button"
                               accessibilityState={{ expanded: advancedRuntimesOpen || !!activeRuntime?.def.advanced }}
+                              aria-expanded={advancedRuntimesOpen || !!activeRuntime?.def.advanced}
                               onPress={() => setAdvancedRuntimesOpen(v => !v)}
                               onFocus={e => handleControlFocus('more:adv', e)}
                               onBlur={() => handleControlBlur('more:adv')}
@@ -1296,6 +1302,7 @@ export default function LocalQuickCreateScreen({
                                     testID={`quick-create-model-${m}`}
                                     accessibilityRole="radio"
                                     accessibilityState={{ checked: picked }}
+                                    aria-checked={picked}
                                     onPress={() => setModel(m)}
                                     onFocus={e => handleControlFocus(fKey, e)}
                                     onBlur={() => handleControlBlur(fKey)}
@@ -1428,6 +1435,7 @@ export default function LocalQuickCreateScreen({
                                     testID={`quick-create-dept-${dc.id}`}
                                     accessibilityRole="radio"
                                     accessibilityState={{ checked: picked }}
+                                    aria-checked={picked}
                                     onPress={() => setDeptValue(picked ? null : dc.id)}
                                     onFocus={e => handleControlFocus(fKey, e)}
                                     onBlur={() => handleControlBlur(fKey)}

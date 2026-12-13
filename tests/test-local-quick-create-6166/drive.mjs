@@ -155,8 +155,8 @@ function quickCreateInit({ mode = 'light', style = 'neutral', fixture }) {
     createdOnline: false,
     pickedDir: '/Users/tester/workspace/my-project',
     depts: fixture.depts || [
-      { department_id: 'dept_eng', name: '研发部', parent_id: null },
-      { department_id: 'dept_ops', name: '运维部', parent_id: null },
+      { id: 'dept_eng', name: '研发部', parent_id: null, leader_user_id: null, sort: 0, member_count: 2 },
+      { id: 'dept_ops', name: '运维部', parent_id: null, leader_user_id: null, sort: 1, member_count: 1 },
     ],
   };
 
@@ -166,28 +166,62 @@ function quickCreateInit({ mode = 'light', style = 'neutral', fixture }) {
     if (p === '/api/host-supervisors') {
       return { ok: true, daemons: window.__qc.daemons };
     }
-    if (p === '/api/health') {
+    if (p === '/health' || p === '/api/health') {
       return { ok: true, capabilities: ['create_node_department'] };
     }
     if (p === '/api/auth/me') {
-      return { ok: true, user_id: 'u_test', username: 'tester', role: 'admin', current_network: 'net-sweep' };
+      return {
+        ok: true,
+        user: { user_id: 'u_test', username: 'tester', role: 'admin' },
+        current_network: { network_id: 'net-sweep' },
+        networks: [{ network_id: 'net-sweep', member_role: 'admin' }],
+      };
     }
-    if (p === '/api/org' || p.startsWith('/api/org/')) {
-      return { ok: true, network_id: 'net-sweep', departments: window.__qc.depts, members: [] };
+    if (/^\/api\/networks\/[^/]+\/departments$/.test(p)) {
+      return { departments: window.__qc.depts, members: [] };
     }
-    if (p === '/api/nodes/create' && method === 'POST') {
-      let parsed = {};
-      try { parsed = JSON.parse(bodyText || '{}'); } catch {}
-      window.__qc.createCalls.push(parsed);
-      return { ok: true, request_id: `req_qc_${window.__qc.createCalls.length}` };
+    if (p === '/mcp' && method === 'POST') {
+      let rpc = {};
+      try { rpc = JSON.parse(bodyText || '{}'); } catch {}
+      if (rpc?.params?.name === 'create_node') {
+        const args = rpc.params.arguments || {};
+        window.__qc.createCalls.push(args);
+        const reqId = `req_qc_${window.__qc.createCalls.length}`;
+        return {
+          jsonrpc: '2.0',
+          id: rpc.id ?? 1,
+          result: { content: [{ type: 'text', text: JSON.stringify({ ok: true, request_id: reqId }) }] },
+        };
+      }
     }
-    if (p.startsWith('/api/nodes/create/')) {
+    if (p === '/api/node-create-requests') {
+      const reqId = u.searchParams.get('request_id') || '';
       const last = window.__qc.createCalls[window.__qc.createCalls.length - 1];
       const alias = last?.node_spec?.name || 'Codex助手1';
+      const runtime = last?.node_spec?.runtime || 'codex-app-server';
       if (window.__qc.createdOnline) {
-        return { ok: true, status: 'succeeded', request_id: p.split('/').pop(), result: { alias, online: true } };
+        return {
+          ok: true,
+          request: {
+            request_id: reqId,
+            status: 'succeeded',
+            child_name: alias,
+            runtime,
+            child_node_id: 'n_created_1',
+            launch_verified_at: Date.now(),
+          },
+        };
       }
-      return { ok: true, status: 'running', request_id: p.split('/').pop(), message: '正在启动节点进程…' };
+      return {
+        ok: true,
+        request: {
+          request_id: reqId,
+          status: 'started',
+          child_name: alias,
+          runtime,
+          child_node_id: null,
+        },
+      };
     }
     if (p === '/api/status') {
       const sessions = [
