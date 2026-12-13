@@ -331,7 +331,7 @@ export function NodeSectionPickerSheet({
                                   name="checkmark"
                                   size={18}
                                   color={isDanger ? c.fg : checkCol}
-                                  testID={`node-section-option-check-${item.key}`}
+                                  testID={`node-section-check-${item.key}`}
                                 />
                               ) : null}
                             </>

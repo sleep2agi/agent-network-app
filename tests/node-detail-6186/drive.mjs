@@ -398,7 +398,7 @@ try {
           const desc = box('node-description');
           const tok = box('node-overview-token-usage');
           const facts = box('node-overview-facts-card');
-          const brandText = (document.querySelector('[data-testid="node-header-subline"]')?.textContent || '').trim();
+          const brandText = (document.querySelector('[data-testid="node-header-subline"]')?.textContent || '').replace(/\u00a0/g, ' ').trim();
           const statusText = (document.querySelector('[data-testid="node-header-status"]')?.textContent || '').trim();
           const logoPills = document.querySelectorAll('[data-testid^="node-detail-runtime-logo-"]').length;
           const headerQuotaPills = document.querySelectorAll('[data-testid^="node-header-"][data-testid$="-quota"], [data-testid="node-header-token-usage"]').length;
@@ -578,7 +578,7 @@ try {
           const inlineQuota = box('node-header-inline-quota');
           const tabs = document.querySelectorAll('[data-testid="node-section-nav"] [role="tab"]').length;
           const logoPills = document.querySelectorAll('[data-testid^="node-detail-runtime-logo-"]').length;
-          const brandText = (document.querySelector('[data-testid="node-header-subline"]')?.textContent || '').trim();
+          const brandText = (document.querySelector('[data-testid="node-header-subline"]')?.textContent || '').replace(/\u00a0/g, ' ').trim();
           const factsText = (document.querySelector('[data-testid="node-overview-facts-card"]')?.textContent || '');
           const noOverlap = !!(copyAlias && copyDiag && copyAlias.r <= copyDiag.x + 0.5);
           return { nav, content, copyAlias, copyDiag, inlineQuota, tabs, logoPills, brandText, factsText, noOverlap };

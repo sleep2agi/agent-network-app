@@ -964,7 +964,7 @@ export default function NodeDetailScreen({
         {identitySubline.brand && identitySubline.model ? (
           <>
             <Text testID="node-header-brand" style={{ color: sublineColor, fontSize: 13, lineHeight: 18, flexShrink: 0 }} numberOfLines={1}>
-              {identitySubline.brand} ·{' '}
+              {identitySubline.brand} ·{'\u00A0'}
             </Text>
             <Text testID="node-header-model" style={{ color: sublineColor, fontSize: 13, lineHeight: 18, flexShrink: 1, minWidth: 0 }} numberOfLines={1} ellipsizeMode="middle">
               {identitySubline.model}
