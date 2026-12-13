@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from './ui-text';
-import { fetchHostSupervisors, fetchHubNodes, fetchScopedStatus, type HubConfig, type HubNode, type HostSupervisorDaemon } from './api';
+import { fetchHostSupervisors, fetchHubNodes, fetchNodeStatus, type HubConfig, type HubNode, type HostSupervisorDaemon } from './api';
 import {
   readHubProviderCatalogInfo,
   saveHubProviderConfig,
@@ -126,7 +126,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       fetchHostSupervisors(cfg),
       readHubTokenNames(cfg, ctrl.signal),
       fetchHubNodes(cfg, { light: true }).catch(() => null),
-      fetchScopedStatus(cfg).catch(() => null),
+      Promise.resolve().then(() => fetchNodeStatus(cfg)).catch(() => null),
     ]);
     if (ctrl.signal.aborted || !live.current) return;
     setRows(catalog?.providers ?? null);
@@ -331,7 +331,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       return next;
     });
     try {
-      const statusRes = await fetchScopedStatus(cfg).catch(() => null);
+      const statusRes = await Promise.resolve()
+        .then(() => fetchNodeStatus(cfg, targetNode.alias?.trim() || undefined))
+        .catch(() => null);
       if (!live.current || v2RecheckEpoch.current !== epoch) return;
       const sessions = (statusRes?.sessions ?? null) as readonly ScopedStatusSessionRow[] | null;
       const outcome = evaluateVersionRecheckResult(sessions, nodeId, cfg.networkId);

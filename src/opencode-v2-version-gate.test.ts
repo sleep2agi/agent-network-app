@@ -8,6 +8,7 @@ import {
   checkOpenCodeV2NodeVersion,
   enrichNodesWithStatusVersions,
 } from './opencode-v2-version-gate';
+import { nodeStatusPath } from './api';
 import {
   compactUpgradeDialogMetrics,
   evaluateVersionRecheckResult,
@@ -191,6 +192,36 @@ for (const v of [null, undefined, '', '   ', 'dev', 'dev-abc123', 'local', 'main
   );
 
   ck(
+    'Hub 0.9.6 ?light=1 rows (missing node_id & version) never match; nodeStatusPath builds non-light single-node query',
+    extractFreshScopedNodeVersion(
+      [{
+        alias: '通信设计师',
+        status: 'idle',
+        agent: 'opencode',
+        network_id: 'net_399bdf86f528',
+        updated_at: '2026-12-13T18:30:00Z',
+      } as any],
+      'n_75e195a3',
+      'net_399bdf86f528',
+    ) === null
+      && evaluateVersionRecheckResult(
+        [{
+          alias: '通信设计师',
+          status: 'idle',
+          agent: 'opencode',
+          network_id: 'net_399bdf86f528',
+          updated_at: '2026-12-13T18:30:00Z',
+        } as any],
+        'n_75e195a3',
+        'net_399bdf86f528',
+      ).kind === 'failed'
+      && nodeStatusPath('net_399bdf86f528', '通信设计师').includes('network_id=net_399bdf86f528')
+      && nodeStatusPath('net_399bdf86f528', '通信设计师').includes('alias=')
+      && !nodeStatusPath('net_399bdf86f528', '通信设计师').includes('light=1'),
+    nodeStatusPath('net_399bdf86f528', '通信设计师'),
+  );
+
+  ck(
     'versionRecheckScopeKey isolates different nodes, networks, tokens, and servers',
     versionRecheckScopeKey({ serverUrl: 'https://a', token: 't1', networkId: 'net_1' }, 'n_1')
       !== versionRecheckScopeKey({ serverUrl: 'https://a', token: 't1', networkId: 'net_2' }, 'n_1')
@@ -321,11 +352,15 @@ for (const styleId of THEME_STYLE_IDS) {
   const i18nSrc = readFileSync(join(root, 'src/i18n-hub-provider-management.ts'), 'utf8');
 
   ck(
-    'HubProviderManagementScreen, OpenCodeV2ProviderPanel, OpenCodeV2UpgradePrompt & DaemonProvidersPane use network-scoped fetchScopedStatus',
-    hubSrc.includes('fetchScopedStatus') && !hubSrc.includes('fetchStatus(')
-      && panelSrc.includes('fetchScopedStatus') && !panelSrc.includes('fetchStatus(')
-      && promptSrc.includes('fetchScopedStatus') && !promptSrc.includes('fetchStatus(')
-      && daemonPaneSrc.includes('fetchScopedStatus') && !daemonPaneSrc.includes('fetchStatus('),
+    'HubProviderManagementScreen, OpenCodeV2ProviderPanel, OpenCodeV2UpgradePrompt & DaemonProvidersPane use non-light fetchNodeStatus (never ?light=1)',
+    hubSrc.includes('fetchNodeStatus(cfg)') && hubSrc.includes('fetchNodeStatus(cfg, targetNode.alias')
+      && !hubSrc.includes('fetchScopedStatus(') && !hubSrc.includes('fetchStatus(')
+      && panelSrc.includes('fetchNodeStatus(cfg, node.alias')
+      && !panelSrc.includes('fetchScopedStatus(') && !panelSrc.includes('fetchStatus(')
+      && promptSrc.includes('fetchNodeStatus(cfg, nodeAlias)')
+      && !promptSrc.includes('fetchScopedStatus(') && !promptSrc.includes('fetchStatus(')
+      && daemonPaneSrc.includes('fetchNodeStatus(cfg)')
+      && !daemonPaneSrc.includes('fetchScopedStatus(') && !daemonPaneSrc.includes('fetchStatus('),
   );
   ck(
     'HubProviderManagementScreen renders compact version summary with real recheck and keeps Apply disabled without fake blocked label',

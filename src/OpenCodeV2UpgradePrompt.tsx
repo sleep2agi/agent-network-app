@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Text } from './ui-text';
-import { fetchScopedStatus, type HubConfig } from './api';
+import { fetchNodeStatus, type HubConfig } from './api';
 import { useTranslation } from './i18n-react';
 import './i18n-hub-provider-management';
 import { checkOpenCodeV2NodeVersion, type OpenCodeV2VersionGateResult } from './opencode-v2-version-gate';
@@ -48,6 +48,7 @@ export function useOpenCodeV2VersionGate(
   onUpgraded?: () => void,
 ): OpenCodeV2VersionGateController {
   const nodeId = node?.node_id ?? '';
+  const nodeAlias = node?.alias?.trim() || undefined;
   const propVersion = node?.version ?? null;
   const scopeKey = node ? versionRecheckScopeKey(cfg, node.node_id) : '';
 
@@ -108,7 +109,11 @@ export function useOpenCodeV2VersionGate(
     setRechecking(true);
     setFeedback(null);
     try {
-      const statusRes = await fetchScopedStatus(cfg).catch(() => null);
+      // #6180 (#88342): must use full (non-light) single-node `/api/status?network_id=...&alias=...`
+      // (~1.8 KB on Hub 0.9.6). `?light=1` omits both `node_id` and `version`, and `/api/nodes` has no `version` column.
+      const statusRes = await Promise.resolve()
+        .then(() => fetchNodeStatus(cfg, nodeAlias))
+        .catch(() => null);
       if (!mountedRef.current || scopeRef.current !== myScope || seqRef.current !== mySeq) {
         return null;
       }
@@ -134,7 +139,7 @@ export function useOpenCodeV2VersionGate(
         if (mountedRef.current) setRechecking(false);
       }
     }
-  }, [cfg.serverUrl, cfg.token, cfg.networkId, nodeId, scopeKey]);
+  }, [cfg.serverUrl, cfg.token, cfg.networkId, nodeId, nodeAlias, scopeKey]);
 
   return {
     resolvedVersion,
