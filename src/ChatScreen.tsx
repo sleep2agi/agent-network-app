@@ -207,8 +207,7 @@ import { useGlassChrome } from './glass-chrome';
 import ChatInfoPanel from './ChatInfoPanel';
 import AgyLoginCard from './AgyLoginCard';
 import { AgyQuotaBadge } from './AgyQuotaCard';
-import { TokenUsageBadge } from './TokenUsageCard';
-import ChatContextPopover, { ChatContextRingButton } from './ChatContextPopover';
+import ChatContextPopover, { ChatContextRingButton, type PopoverAnchorRect } from './ChatContextPopover';
 import { useTokenUsageIndex } from './token-usage-store';
 import { extractOpencodeUsage, resolveSessionTokenUsage, type OpencodeUsageSnapshot } from './token-usage-model';
 import { extractAgyQuota, pickFresherAgyQuota, type AgyQuotaSnapshot } from './agy-quota-model';
@@ -975,6 +974,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // 聊天信息(chat-info-model.ts):页头右侧只剩「⋯」,搜索 / 置顶 / 免打扰 / 窗口置顶 / 节点设置都在里面。
   const [infoOpen, setInfoOpen] = useState(false);
   const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
+  const [contextPopoverAnchor, setContextPopoverAnchor] = useState<PopoverAnchorRect | null>(null);
   useEffect(() => { setContextPopoverOpen(false); }, [alias]);
   // #4863 —— 聊天信息里的「所属部门」：值 + 节点/组织上下文（点开直接改，未归属也显示）。
   const [deptInfo, setDeptInfo] = useState<{ label: string; nodeId: string | null; departmentId: string | null; org: OrgLike; editable: boolean; permissionsAllowed: boolean } | null>(null);
@@ -4890,12 +4890,19 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     // Hand off ChatInfoPanel's original trigger BEFORE closing ChatInfoPanel so its close effect
     // cannot clear the trigger before ChatContextPopover adopts it.
     handoffInfoFocusToContext(focusHandoffRef.current, activeNonBody(doc));
+    setContextPopoverAnchor(null);
     setInfoOpen(false);
     setContextPopoverOpen(true);
   };
   const openContextDetailsDirect = () => {
     const doc = (globalThis as any).document;
     const ringEl = doc?.querySelector?.('[data-testid="chat-header-context-ring"]') ?? null;
+    if (ringEl && typeof ringEl.getBoundingClientRect === 'function') {
+      const r = ringEl.getBoundingClientRect();
+      setContextPopoverAnchor({ x: r.left, y: r.top, width: r.width, height: r.height });
+    } else {
+      setContextPopoverAnchor(null);
+    }
     recordContextOpenFocus(focusHandoffRef.current, activeNonBody(doc) ?? ringEl);
     setContextPopoverOpen(true);
   };
@@ -5201,10 +5208,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                     </Text>
                   ) : null}
                   {headerLayout.showTelemetryBadges ? (
-                    <>
-                      <AgyQuotaBadge quota={agyQuota} compact={!desktop} size="sm" testID="chat-header-agy-quota" />
-                      <TokenUsageBadge usage={chatTokenUsage} agyQuota={agyQuota} compact={!desktop} size="sm" testID="chat-header-token-usage" />
-                    </>
+                    <AgyQuotaBadge quota={agyQuota} compact={!desktop} size="sm" testID="chat-header-agy-quota" />
                   ) : null}
                 </View>
                 {subtitle || (headerLayout.showSubtitleDescription && nodeDescription) ? (
@@ -5286,6 +5290,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             tokenUsage={chatTokenUsage}
             agyQuota={agyQuota}
             runtime={targetRuntime}
+            compact={!headerLayout.showTelemetryBadges}
             onPress={openContextDetailsDirect}
             testID="chat-header-context-ring"
           />
@@ -6578,6 +6583,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         runtime={targetRuntime}
         headerHeight={headerHeight}
         desktop={desktop}
+        anchorRect={contextPopoverAnchor}
         onClose={() => setContextPopoverOpen(false)}
         onDismiss={flushContextReturnFocus}
         testID="chat-context-popover"

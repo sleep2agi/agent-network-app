@@ -170,6 +170,7 @@ export function useTokenUsageIndex(
 
 interface SeriesCacheEntry {
   series: NodeTokenUsageSeries | null;
+  status: 'idle' | 'loading' | 'ready' | 'error';
   fetchedAt: number;
   inFlight: Promise<NodeTokenUsageSeries | null> | null;
   listeners: Set<() => void>;
@@ -186,15 +187,20 @@ function seriesKeyFor(cfg: HubConfig, networkId: string, nodeId: string): string
 function getSeriesEntry(key: string): SeriesCacheEntry {
   let entry = seriesCache.get(key);
   if (!entry) {
-    entry = { series: null, fetchedAt: 0, inFlight: null, listeners: new Set() };
+    entry = { series: null, status: 'idle', fetchedAt: 0, inFlight: null, listeners: new Set() };
     seriesCache.set(key, entry);
   }
   return entry;
 }
 
+function notifySeries(entry: SeriesCacheEntry): void {
+  for (const cb of entry.listeners) cb();
+}
+
 /**
- * On-demand per-node `/api/token-usage?...&include_windows=1&include_series=1` fetcher (#6054).
- * Silently degrades on legacy Hubs (returns `hourly_24h: null, daily_30d: null`) and network errors.
+ * On-demand per-node `/api/token-usage?...&include_windows=1&include_series=1` fetcher (#6054 / #6163).
+ * Silently degrades on legacy Hubs (returns `hourly_24h: null, daily_30d: null`) and tracks loading/error
+ * without ever wiping cached summary numbers.
  */
 export async function fetchNodeTokenUsageSeries(
   cfg: HubConfig,
@@ -208,10 +214,13 @@ export async function fetchNodeTokenUsageSeries(
   const networkId = (networkIdOverride ?? cfg.networkId ?? '').trim();
   const key = seriesKeyFor(cfg, networkId, nid);
   const entry = getSeriesEntry(key);
-  if (!force && entry.fetchedAt > 0 && Date.now() - entry.fetchedAt < CACHE_TTL_MS) {
+  if (!force && entry.fetchedAt > 0 && Date.now() - entry.fetchedAt < CACHE_TTL_MS && entry.status === 'ready') {
     return entry.series;
   }
   if (entry.inFlight) return entry.inFlight;
+
+  entry.status = 'loading';
+  notifySeries(entry);
 
   entry.inFlight = (async () => {
     const base = cfg.serverUrl.replace(/\/+$/, '');
@@ -228,7 +237,11 @@ export async function fetchNodeTokenUsageSeries(
         headers: { Authorization: `Bearer ${cfg.token}` },
         signal: ctrl.signal,
       });
-      if (!res.ok) return entry.series;
+      if (!res.ok) {
+        entry.status = 'error';
+        notifySeries(entry);
+        return entry.series;
+      }
       const json = await res.json();
       const parsed = parseNodeTokenUsageSeries(json, {
         nodeId: nid,
@@ -236,13 +249,19 @@ export async function fetchNodeTokenUsageSeries(
         networkId: networkId || null,
         fetchedAt: Date.now(),
       });
-      entry.fetchedAt = Date.now();
-      if (parsed) {
-        entry.series = parsed;
-        for (const cb of entry.listeners) cb();
+      if (!parsed) {
+        entry.status = 'error';
+        notifySeries(entry);
+        return entry.series;
       }
+      entry.fetchedAt = Date.now();
+      entry.series = parsed;
+      entry.status = 'ready';
+      notifySeries(entry);
       return entry.series;
     } catch {
+      entry.status = 'error';
+      notifySeries(entry);
       return entry.series;
     } finally {
       clearTimeout(timer);
@@ -253,13 +272,13 @@ export async function fetchNodeTokenUsageSeries(
   return entry.inFlight;
 }
 
-export function useNodeTokenUsageSeries(
+export function useNodeTokenUsageSeriesState(
   cfg: HubConfig | null | undefined,
   nodeId: string | null | undefined,
   networkIdOverride?: string | null,
   enabled = false,
   alias?: string | null,
-): NodeTokenUsageSeries | null {
+): { series: NodeTokenUsageSeries | null; status: 'idle' | 'loading' | 'ready' | 'error'; retry: () => void } {
   const nid = (nodeId ?? '').trim();
   const net = (networkIdOverride ?? cfg?.networkId ?? '').trim();
   const active = !!(enabled && cfg && cfg.serverUrl && cfg.token && nid);
@@ -277,9 +296,25 @@ export function useNodeTokenUsageSeries(
     };
   }, [active, cfg?.serverUrl, cfg?.token, net, nid, alias]);
 
+  const retry = () => {
+    if (!active || !cfg) return;
+    void fetchNodeTokenUsageSeries(cfg, nid, net, alias, true);
+  };
+
   return useMemo(() => {
     void tick;
-    if (!active || !cfg) return null;
-    return getSeriesEntry(seriesKeyFor(cfg, net, nid)).series;
+    if (!active || !cfg) return { series: null, status: 'idle' as const, retry };
+    const entry = getSeriesEntry(seriesKeyFor(cfg, net, nid));
+    return { series: entry.series, status: entry.status, retry };
   }, [active, cfg?.serverUrl, cfg?.token, net, nid, tick]);
+}
+
+export function useNodeTokenUsageSeries(
+  cfg: HubConfig | null | undefined,
+  nodeId: string | null | undefined,
+  networkIdOverride?: string | null,
+  enabled = false,
+  alias?: string | null,
+): NodeTokenUsageSeries | null {
+  return useNodeTokenUsageSeriesState(cfg, nodeId, networkIdOverride, enabled, alias).series;
 }

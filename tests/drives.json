@@ -668,6 +668,10 @@
     "test-host-supervisor-picker-6160/drive.mjs": {
       "kind": "stub",
       "secs": 45
+    },
+    "chat-context-popover/drive.mjs": {
+      "kind": "stub",
+      "secs": 55
     }
   }
 }

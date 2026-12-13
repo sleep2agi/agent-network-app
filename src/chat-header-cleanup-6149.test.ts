@@ -333,13 +333,14 @@ function contrast(a: string, b: string): number {
     && info.indexOf('testID="chat-info-agy-quota"') < info.indexOf('testID="chat-info-context-details"')
     && info.indexOf('testID="chat-info-context-details"') < info.indexOf('<NodeSessionControl'));
 
-  ck('TokenUsageCharts & ChatContextPopover：彻底清除空态虚线圈，支持 Web Esc 关闭与 onDismiss 归还焦点',
+  ck('TokenUsageCharts & ChatContextPopover：彻底清除空态虚线圈，支持 Web Esc/Tab 焦点管理与 onDismiss 归还焦点',
     charts.includes('if (!state.hasData) return null;')
     && !charts.includes('dashPattern')
     && popover.includes('testID={`${testID}-pct`}')
     && popover.includes("e.key === 'Escape'")
     && popover.includes('onDismiss={onDismiss}')
-    && popover.includes("t(contextStatus.kind === 'unsupported' ? 'token.context.unsupportedShort' : 'token.context.noReading')"));
+    && popover.includes("t('token.context.noReadingLine')")
+    && popover.includes("t('token.context.emptyAll')"));
 
   ck('NodeSessionControl：unknown 警示正文使用高对比 colors.text（严禁 colors.blocked 作小字）、橙色仅作辅助警示图标，响应 onThemeChange',
     sessionCtrl.includes('executeSessionControl')
