@@ -38,7 +38,11 @@ function fixtureScript() {
     catalog81.push({ providerId, id: `model-${String(i).padStart(2, '0')}`, variants: ['low', 'medium', 'high'] });
   }
   const catalogKeys = catalog81.map(m => `${m.providerId}/${m.id}`);
-  const catalogVariants = ['openai/gpt-6.3-astra=none,low,medium,high,xhigh,max'];
+  const catalogVariants = [
+    'openai/gpt-6.3-astra=none,low,medium,high,xhigh,max',
+    'deepseek/deepseek-v4-flash=none,high',
+    'anthropic/claude-sonnet-4.5=low,medium',
+  ];
 
   const makeNode = (alias, id, extra = {}) => ({
     alias,
@@ -570,10 +574,18 @@ try {
       (await page.evaluate(() => window.__vWrites.length)) === writesBeforeAckOnly + 1);
 
     // DoD #1: Out-of-order late response across node switch cannot leak into node B; missing & unavailable states.
-    await page.evaluate(() => { window.__holdConfig = true; });
+    await page.evaluate(() => {
+      window.__holdConfig = true;
+      window.__releaseConfig = null;
+      const realNow = Date.now;
+      Date.now = () => realNow() + 40_000;
+      window.dispatchEvent(new Event('focus'));
+      Date.now = realNow;
+    });
+    await page.waitForFunction(() => typeof window.__releaseConfig === 'function', null, { timeout: 5000 });
     await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'chat', alias: '通信B' }));
     await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 低', null, { timeout: 10000 });
-    await page.evaluate(() => { if (window.__releaseConfig) window.__releaseConfig(); });
+    await page.evaluate(() => { window.__releaseConfig?.(); window.__releaseConfig = null; });
     await page.waitForTimeout(150);
     ck('1280 late node-A config cannot overwrite node-B 思考 · 低', (await variantText(page)).trim() === '思考 · 低');
 
@@ -604,8 +616,9 @@ try {
   {
     const { ctx, page, errors } = await openChat({ mobile: true, alias: '通信鸽AGY' });
     await page.waitForFunction(() => (document.querySelector('[data-testid="composer-model"]')?.textContent || '').trim() === 'gemini-4-neon-xhigh', null, { timeout: 10000 });
-    // Wait briefly so initial same-scope prefetch settles.
-    await page.waitForFunction(() => window.__vNodeListReads >= 1, null, { timeout: 5000 });
+    // Wait until same-scope prefetch (fetchHubNodes + initial fetchNodeConfig) has settled.
+    await page.waitForFunction(() => window.__vNodeListReads >= 1 && window.__vConfigReads >= 1, null, { timeout: 10000 });
+    await page.waitForTimeout(80);
     const agyNodesBefore = await page.evaluate(() => window.__vNodeListReads);
 
     await page.getByTestId('composer-model-entry').click();
