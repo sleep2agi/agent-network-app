@@ -121,14 +121,26 @@ const CASES = [
   { name: 'modal:nodeAction', layouts: ['phone', 'twoPane'], scope: 'modal', header: null,
     open: async (page) => {
       await go({ name: 'nodeDetail', alias: '示例-A' })(page);
-      await page.getByText('危险操作', { exact: true }).first().click({ timeout: 10000 });
+      await page.locator('[data-testid="node-section-nav"]').waitFor({ timeout: 10000 });
+      if (await page.locator('[data-testid="node-section-picker-trigger"]').count()) {
+        await page.locator('[data-testid="node-section-picker-trigger"]').click({ timeout: 10000 });
+        await page.locator('[data-testid="node-section-option-danger"]').click({ timeout: 10000 });
+      } else {
+        await page.getByText('危险操作', { exact: true }).first().click({ timeout: 10000 });
+      }
       await page.getByText('重启节点', { exact: true }).first().click({ timeout: 10000 });
       await page.getByText('重启节点？').waitFor({ timeout: 5000 });
     } },
   { name: 'modal:rulesFullscreen', layouts: ['phone', 'twoPane'], scope: 'modal', header: '[data-testid="screen-header"]',
     open: async (page) => {
       await go({ name: 'nodeDetail', alias: '示例-A' })(page);
-      await page.getByText('规则文件', { exact: true }).first().click({ timeout: 10000 });
+      await page.locator('[data-testid="node-section-nav"]').waitFor({ timeout: 10000 });
+      if (await page.locator('[data-testid="node-section-picker-trigger"]').count()) {
+        await page.locator('[data-testid="node-section-picker-trigger"]').click({ timeout: 10000 });
+        await page.locator('[data-testid="node-section-option-rules"]').click({ timeout: 10000 });
+      } else {
+        await page.getByText('规则文件', { exact: true }).first().click({ timeout: 10000 });
+      }
       await page.getByLabel('全屏阅读规则文件').first().click({ timeout: 15000 });
       await page.getByText(/退出全屏/).first().waitFor({ timeout: 5000 });
     } },

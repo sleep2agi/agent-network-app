@@ -147,7 +147,12 @@ for (const { w, h, phone } of [{ w: 1200, h: 800, phone: false }, { w: 390, h: 8
     if (!(await page.locator('[aria-label^="查看节点信息"]').count())) await page.locator('[aria-label="聊天信息"]').first().click();
     await page.locator('[aria-label^="查看节点信息"]').first().click({ timeout: 15000 });
     await page.locator(tid('node-section-nav')).waitFor({ timeout: 15000 });
-    await page.locator(`${tid('node-section-nav')} [aria-label="定时任务"]`).first().click();
+    if (await page.locator(tid('node-section-picker-trigger')).count()) {
+      await page.locator(tid('node-section-picker-trigger')).click();
+      await page.locator(tid('node-section-option-schedules')).click();
+    } else {
+      await page.locator(`${tid('node-section-nav')} [aria-label="定时任务"]`).first().click();
+    }
     await page.locator(tid('node-schedules-list')).waitFor({ timeout: 15000 });
     await page.waitForTimeout(800);
 

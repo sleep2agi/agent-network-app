@@ -164,7 +164,12 @@ async function run(vp, viewport, ua, theme) {
   const tag = `${vp}-${theme}`;
   const openDanger = async (alias) => {
     await openNode(page, alias);
-    await page.locator(`${tid('node-section-nav')} [role="tab"]`, { hasText: '危险操作' }).first().click({ timeout: 3000 }).catch(() => {});
+    if (await page.locator(tid('node-section-picker-trigger')).count()) {
+      await page.locator(tid('node-section-picker-trigger')).click({ timeout: 3000 }).catch(() => {});
+      await page.locator(tid('node-section-option-danger')).click({ timeout: 3000 }).catch(() => {});
+    } else {
+      await page.locator(`${tid('node-section-nav')} [role="tab"]`, { hasText: '危险操作' }).first().click({ timeout: 3000 }).catch(() => {});
+    }
     await page.locator(btn('重启节点')).waitFor({ timeout: 5000 }).catch(() => {});
     await sleep(900);
     return dangerState(page);

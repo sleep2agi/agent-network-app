@@ -249,8 +249,10 @@ for (const L of LAYOUTS) {
       await page.locator(tid(`chat-info-row-${key}`)).click();
       await page.locator(tid('screen-header')).waitFor({ timeout: 8000 }).catch(() => {});
       await page.waitForTimeout(600);
-      // RN-web drops aria-selected on role=tab; the active tab is the one painted with rowActive.
+      // Phone (<640) renders the single-row section picker (#6186); desktop rail paints active [role="tab"].
       const active = await page.evaluate(() => {
+        const current = document.querySelector('[data-testid="node-section-picker-current"]');
+        if (current) return (current.textContent || '').trim();
         const tabs = [...document.querySelectorAll('[data-testid="node-section-nav"] [role="tab"]')];
         const on = tabs.filter(t => /background-color/.test(t.getAttribute('style') || ''));
         return on.length === 1 ? on[0].getAttribute('aria-label') : `ambiguous(${on.length})`;

@@ -126,8 +126,13 @@ const L = (key: string, text: string, ts: number | null = 1, level: LogLine['lev
 {
   const screen = readFileSync(new URL('./NodeDetailScreen.tsx', import.meta.url), 'utf8');
   const section = readFileSync(new URL('./NodeLogsSection.tsx', import.meta.url), 'utf8');
-  const nav = screen.slice(screen.indexOf('const nav = ('), screen.indexOf('const card ='));
-  ck('分区导航(左栏 / 安卓宽标签行 / 手机标签行)同一段代码、按 sectionMeta(NODE_SECTIONS)渲染', /sectionMeta\.map/.test(nav) && /compact \? localStyles\.tab : localStyles\.railItem/.test(nav) && /touch && \(compact \? localStyles\.tabTouch : localStyles\.railItemTouch\)/.test(nav));
+  const nav = screen.slice(screen.indexOf('const nav ='), screen.indexOf('const card ='));
+  ck('分区导航(宽屏左栏 + 窄屏单行选择器与底部 Sheet)均由 NODE_SECTIONS / sectionMeta 驱动',
+    /sectionMeta\.map/.test(nav)
+    && /localStyles\.railItem/.test(nav)
+    && /touch && localStyles\.railItemTouch/.test(nav)
+    && /node-section-picker-trigger/.test(nav)
+    && /<NodeSectionPickerSheet/.test(screen));
   ck('sectionMeta 来自 NODE_SECTIONS', /const sectionMeta = NODE_SECTIONS\.filter/.test(screen));
   ck('logs 分区接了 NodeLogsSection,并按 pointerUi(desktop) 分流', /section === 'logs'/.test(screen) && /<NodeLogsSection[^>]*pointer=\{pointerUi\(desktop\)\}/.test(screen));
   ck('Ctrl/⌘+F 只在 pointer 时挂', /if \(!pointer \|\| !WEB\) return;/.test(section) && /isFindShortcut\(e, mac\)/.test(section));

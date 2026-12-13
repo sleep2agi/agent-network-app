@@ -1223,7 +1223,12 @@ try {
     try {
       await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'nodeDetail', alias: '通信设计师' }));
       await page.getByTestId('node-section-nav').waitFor({ timeout: 15_000 });
-      await page.getByTestId('node-section-nav').getByText('模型与运行时', { exact: true }).first().click();
+      if (await page.getByTestId('node-section-picker-trigger').count()) {
+        await page.getByTestId('node-section-picker-trigger').click();
+        await page.getByTestId('node-section-option-model').click();
+      } else {
+        await page.getByTestId('node-section-nav').getByText('模型与运行时', { exact: true }).first().click();
+      }
       await page.getByTestId('node-detail-opencode-v2-provider').waitFor({ timeout: 10_000 });
       await page.getByTestId('opencode-v2-version-gate').waitFor({ timeout: 10_000 });
       await page.getByTestId('node-detail-opencode-v2-provider').scrollIntoViewIfNeeded();

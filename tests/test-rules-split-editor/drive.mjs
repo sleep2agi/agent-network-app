@@ -50,7 +50,13 @@ const fixtureScript = (text) => { window.__rulesFixture = text; };
 async function openRules(page) {
   await page.waitForFunction(() => !!window.__anetLayoutSweep, null, { timeout: 20000 });
   await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'nodeDetail', alias: '示例-A' }));
-  await page.getByText('规则文件', { exact: true }).first().click({ timeout: 10000 });
+  await page.locator('[data-testid="node-section-nav"]').waitFor({ timeout: 15000 });
+  if (await page.locator('[data-testid="node-section-picker-trigger"]').count()) {
+    await page.locator('[data-testid="node-section-picker-trigger"]').click({ timeout: 10000 });
+    await page.locator('[data-testid="node-section-option-rules"]').click({ timeout: 10000 });
+  } else {
+    await page.getByText('规则文件', { exact: true }).first().click({ timeout: 10000 });
+  }
   await page.getByText('示例规则文件').first().waitFor({ timeout: 15000 }).catch(() => {});
 }
 const modal = (page) => page.locator('[aria-modal="true"]').last();

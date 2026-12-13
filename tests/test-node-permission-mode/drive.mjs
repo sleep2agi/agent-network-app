@@ -166,8 +166,27 @@ async function openNode(page, alias) {
   await page.locator(tid('node-section-nav')).waitFor({ timeout: 10000 }).catch(() => {});
   await sleep(800);
 }
-// Tab text minus the icon font's private-use glyph (desktop rail rows carry an Ionicons glyph before the label).
-const tabs = (page) => page.evaluate(() => [...document.querySelectorAll('[data-testid="node-section-nav"] [role="tab"]')].map(t => (t.textContent || '').replace(/[\uE000-\uF8FF]/g, '').trim()));
+// Tab text minus the icon font's private-use glyph (desktop rail rows carry an Ionicons glyph before the label;
+// compact phone <640 opens NodeSectionPickerSheet to inspect all visible section labels).
+async function tabs(page) {
+  if (await page.locator(tid('node-section-picker-trigger')).count()) {
+    await page.locator(tid('node-section-picker-trigger')).click({ timeout: 3000 }).catch(() => {});
+    await page.locator(tid('node-section-sheet')).waitFor({ timeout: 5000 }).catch(() => {});
+    const list = await page.evaluate(() => [...document.querySelectorAll('[data-testid^="node-section-option-"]')].map(el => (el.textContent || '').replace(/[\uE000-\uF8FF]/g, '').trim()));
+    await page.locator(tid('node-section-sheet-close')).click({ timeout: 3000 }).catch(() => {});
+    await sleep(250);
+    return list;
+  }
+  return page.evaluate(() => [...document.querySelectorAll('[data-testid="node-section-nav"] [role="tab"]')].map(t => (t.textContent || '').replace(/[\uE000-\uF8FF]/g, '').trim()));
+}
+async function openSection(page, key, label) {
+  if (await page.locator(tid('node-section-picker-trigger')).count()) {
+    await page.locator(tid('node-section-picker-trigger')).click({ timeout: 3000 }).catch(() => {});
+    await page.locator(tid(`node-section-option-${key}`)).click({ timeout: 3000 }).catch(() => {});
+    return;
+  }
+  await page.locator(`${tid('node-section-nav')} [role="tab"]`, { hasText: label }).first().click({ timeout: 3000 }).catch(() => {});
+}
 
 async function run(vp, viewport, ua, theme, phone) {
   const ctx = await browser.newContext({ viewport, userAgent: ua, deviceScaleFactor: 2, locale: 'zh-CN', colorScheme: theme });
@@ -190,7 +209,7 @@ async function run(vp, viewport, ua, theme, phone) {
     beforeDanger: ownTabs.indexOf('权限') === ownTabs.indexOf('危险操作') - 1,
   }, { ownTabs, otherTabs, oldTabs });
 
-  await page.locator(`${tid('node-section-nav')} [role="tab"]`, { hasText: '权限' }).first().click({ timeout: 3000 }).catch(() => {});
+  await openSection(page, 'permissions', '权限');
   await page.locator(tid('node-perm-section')).waitFor({ timeout: 5000 }).catch(() => {});
   // 2026-11-16 细项卡片收进「高级」(默认收起);本 drive 测的是细项,先展开。
   await page.locator(tid('node-perm-advanced-toggle')).click({ timeout: 3000 }).catch(() => {});
@@ -349,7 +368,7 @@ async function run(vp, viewport, ua, theme, phone) {
   // 这条守的是渲染分支（单测只覆盖纯函数 capabilityOffered）：board 从「永远禁用」改成「按能力清单条件禁用」。
   await page.evaluate(() => sessionStorage.setItem('grantCaps', JSON.stringify(['schedules'])));
   await openNode(page, '示例-主人');
-  await page.locator(`${tid('node-section-nav')} [role="tab"]`, { hasText: '权限' }).first().click({ timeout: 3000 }).catch(() => {});
+  await openSection(page, 'permissions', '权限');
   await page.locator(tid('node-perm-advanced-toggle')).click({ timeout: 3000 }).catch(() => {});
   await page.locator(tid('node-grants-card')).waitFor({ timeout: 5000 }).catch(() => {});
   await page.evaluate(() => { window.__grantPuts = []; });
@@ -371,7 +390,7 @@ async function run(vp, viewport, ua, theme, phone) {
   // 10 Hub without the capability
   await page.evaluate(() => sessionStorage.setItem('noInboxCap', '1'));
   await openNode(page, '示例-主人');
-  await page.locator(`${tid('node-section-nav')} [role="tab"]`, { hasText: '权限' }).first().click({ timeout: 3000 }).catch(() => {});
+  await openSection(page, 'permissions', '权限');
   await page.locator(tid('node-perm-send')).waitFor({ timeout: 5000 }).catch(() => {});
   await sleep(800);
   const oldCards = await page.evaluate(() => ({ send: !!document.querySelector('[data-testid="node-perm-send"]'), receive: !!document.querySelector('[data-testid="node-perm-receive"]') }));

@@ -176,7 +176,12 @@ async function run(vp, viewport, ua, theme, phone) {
   await shot('no-daemon');
 
   // 4 模型与运行时: one pointer line back to 概览
-  await page.locator(`${tid('node-section-nav')} [role="tab"]`, { hasText: '模型与运行时' }).first().click({ timeout: 3000 }).catch(() => {});
+  if (await page.locator(tid('node-section-picker-trigger')).count()) {
+    await page.locator(tid('node-section-picker-trigger')).click({ timeout: 3000 }).catch(() => {});
+    await page.locator(tid('node-section-option-model')).click({ timeout: 3000 }).catch(() => {});
+  } else {
+    await page.locator(`${tid('node-section-nav')} [role="tab"]`, { hasText: '模型与运行时' }).first().click({ timeout: 3000 }).catch(() => {});
+  }
   await sleep(600);
   const pointer = await page.locator(tid('node-model-control-pointer')).count();
   await page.locator(tid('node-model-control-pointer')).click({ timeout: 3000 }).catch(() => {});

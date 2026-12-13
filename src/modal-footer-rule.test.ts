@@ -56,6 +56,7 @@ const AUDIT: Record<string, { count: number; kinds: Kind[]; input?: boolean; key
   'ImageViewer.tsx': { count: 1, kinds: ['fullscreen'], note: '绝对定位的顶 / 底栏' },
   'ImageAnnotatorModal.tsx': { count: 1, kinds: ['fullscreen'], note: '#6147 全端图片标注编辑器：全屏页 flex:1，顶栏取消/撤销/重做/清空/完成与底栏工具条均应用 useModalSafePadding(fullScreen)，中间画布区 flex:1；无文本输入框，不涉及键盘避让' },
   'NodeDetailScreen.tsx': { count: 2, kinds: ['dialog'], keyboard: 'avoider', input: true, note: '两个固定内容小卡片;删除确认有输入框 ⇒ 键盘避让(本次)' },
+  'NodeDetailMobileSheets.tsx': { count: 2, kinds: ['sheet'], keyboard: 'none', input: false, note: '#6186 手机端全部分区与更多操作底部 Sheet;顶部标题与关闭键固定、清单自身纵滚,无输入框' },
   'NodeFilesTree.tsx': { count: 1, kinds: ['drawer'], note: '全高面板,ScrollView flex:1' },
   'NodePicker.tsx': { count: 1, kinds: ['dialog', 'sheet'], keyboard: 'followup: 节点选择器搜索框;没有底部按钮,键盘只盖列表下半', note: 'pickerDialogSize 显式高度,SectionList 可收缩' },
   'NodeRulesSection.tsx': { count: 1, kinds: ['fullscreen'], keyboard: 'n/a: 全屏规则编辑,工具栏在顶,正文 flex:1', note: '工具栏在顶,正文 flex:1' },

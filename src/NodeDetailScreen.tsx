@@ -80,7 +80,7 @@ import { promptPendingFromNode } from './prompt-pending';
 import { useEdgeSwipeBackOverride } from './edge-swipe-back-store';
 import { fetchHostSupervisors, fetchHubNode, fetchHubNodes, fetchNodeConfig, fetchNodeLifecycleRequest, fetchNodeStatus, peekCachedHubNode, peekCachedHubNodeNames, peekCachedSession, runNodeLifecycleAction, type HostSupervisorDaemon, type HubConfig, type HubNode, type NodeLifecycleAction, type Session } from './api';
 import { styles } from './app-styles';
-import { colors, onThemeChange, radius, spacing, statusColor, type as typeScale, weight } from './theme';
+import { colors, onThemeChange, radius, spacing, statusColor, themeMode, type as typeScale, weight } from './theme';
 import { popoutHeaderChrome, type PopoutChrome } from './window-shell';
 import { ds } from './ui-scale';
 import { formatTime } from './time';
@@ -100,7 +100,7 @@ import AgyQuotaCard, { AgyQuotaSummaryPill } from './AgyQuotaCard';
 import CodexLoginCard, { CodexLoginModal } from './CodexLoginCard';
 import { extractCodexLoginProjection } from './codex-login-api';
 import CodexQuotaCard, { CodexQuotaSummaryPill } from './CodexQuotaCard';
-import { extractCodexQuota } from './codex-quota-model';
+import { extractCodexQuota, pickAccessibleColor } from './codex-quota-model';
 import GrokLoginCard, { GrokLoginModal } from './GrokLoginCard';
 import { extractGrokLoginProjection } from './grok-login-api';
 import GrokQuotaCard, { GrokQuotaSummaryPill } from './GrokQuotaCard';
@@ -146,9 +146,9 @@ import { filesTreeMode, nodePageColumnMaxWidth } from './node-files-tree';
 import NodeDepartmentPicker from './NodeDepartmentPicker';
 import { DEPARTMENT_ROW_TESTID, canEditDepartments, departmentDisplayLabel, type OrgLike } from './node-department-edit';
 import { resolveNodeDetailScope } from './node-detail-scope';
-import { NODE_PAGE_COMPACT_WIDTH, NODE_SECTIONS, factText, headerChipItems, leaveNeedsConfirm, modelSectionFacts, nodePageChrome, nodePageContentWidth, nodePageScrolls, overviewFactColumns, resolveActiveSection, splitOverviewFacts, visibleNodeSections, type NodeSectionKey } from './node-page-model';
-import { resolveRuntimeBrand, runtimeBrandTooltip } from './runtime-brand';
-import RuntimeLogo from './RuntimeLogo';
+import { NODE_PAGE_COMPACT_WIDTH, NODE_SECTIONS, desktopHeaderShowsInlineQuota, factText, formatNodeStatusLabel, leaveNeedsConfirm, modelSectionFacts, nodePageChrome, nodePageContentWidth, nodePageScrolls, overviewFactColumns, resolveActiveSection, resolveNodeDetailSurfaceColors, resolveNodeRailItemColors, splitOverviewFacts, visibleNodeSections, type NodeSectionKey } from './node-page-model';
+import { formatNodeIdentitySubline } from './runtime-brand';
+import { NodeDetailMoreSheet, NodeSectionPickerSheet } from './NodeDetailMobileSheets';
 import { useModalSafePadding } from './safe-area-runtime';
 import { withBasePadding } from './modal-safe-area';
 import { PANE_BACK_TEST_ID, paneShowsBack } from './pane-header';
@@ -422,7 +422,11 @@ export default function NodeDetailScreen({
     const handed = takeHandoff<NodeSectionKey>(sectionHandoffKey);
     // 聊天信息里点的是某个分区(node-section-request.ts):优先于折叠屏交接。
     const requested = readOnly ? takeNodeSectionRequest(sectionHandoffKey) : undefined;
-    if (requested || handed) setActiveSection((requested || handed)!);
+    if (requested || handed) {
+      const next = (requested || handed)!;
+      activeSectionRef.current = next;
+      setActiveSection(next);
+    }
     return () => releaseOnUnmount(sectionHandoffKey, activeSectionRef.current, mountedGeneration);
   }, [sectionHandoffKey]);
   const [showMoreFacts, setShowMoreFacts] = useState(false);
@@ -467,12 +471,19 @@ export default function NodeDetailScreen({
   }, [rulesDirty]);
   // #5969 iOS 左边缘右滑返回同样遵守未保存草稿确认守卫（不直接滑离屏幕）。
   useEdgeSwipeBackOverride(rulesDirty, () => guardedBack(), { animate: false });
+  const [sectionSheetOpen, setSectionSheetOpen] = useState(false);
+  const [moreSheetOpen, setMoreSheetOpen] = useState(false);
+  const [focusedHeaderKey, setFocusedHeaderKey] = useState<string | null>(null);
   const { width: windowWidth } = useWindowDimensions();
   // The two confirm dialogs below are Modals = their own window (safe-area rule 2). The page itself
   // gets NO inset: it renders inside the root / a pane that already applied it (rule 1).
   const dialogSafe = useModalSafePadding('fullScreen');
   const width = layoutWidth ?? windowWidth;
   const compact = width < NODE_PAGE_COMPACT_WIDTH;
+  useEffect(() => {
+    setSectionSheetOpen(false);
+    setMoreSheetOpen(false);
+  }, [alias, compact]);
   // 右栏实测宽度(左侧还有服务器侧栏/分区栏,窗口宽≠右栏宽);没量到之前按窗口估。
   const [paneWidth, setPaneWidth] = useState(0);
   const contentPadding = compact ? spacing.lg : spacing.xl;
@@ -673,6 +684,20 @@ export default function NodeDetailScreen({
         </Pressable>
       ) : null}
       <Text style={{ color: colors.text, fontSize: 17, fontWeight: '600' }}>{readOnly ? '节点信息' : '节点详情'}</Text>
+      {copiedHint ? (
+        <Text
+          testID="node-detail-copied"
+          numberOfLines={1}
+          style={{
+            marginLeft: 'auto',
+            color: pickAccessibleColor(colors.textSecondary, colors.bg, 4.5, colors.text),
+            fontSize: typeScale.small,
+            flexShrink: 1,
+          }}
+        >
+          {copiedHint === 'alias' ? '别名已复制' : '诊断已复制（含 gen / mode / catalog / net）'}
+        </Text>
+      ) : null}
     </View>
   );
 
@@ -833,7 +858,6 @@ export default function NodeDetailScreen({
     { label: '配置版本', value: typeof node?.config_revision === 'number' ? String(node.config_revision) : undefined },
   ];
   const { primary, secondary } = splitOverviewFacts(facts);
-  const chips = headerChipItems(facts);
   const skillsCapable = (s as Session & { skills_capable?: boolean }).skills_capable === true;
   const visibleSections = visibleNodeSections({ readOnly, hasRulesTarget: !!rulesTarget, skillsCapable, permissionsAllowed: canShowPermissionSection(node) });
   const section = resolveActiveSection(activeSection, visibleSections);
@@ -880,160 +904,213 @@ export default function NodeDetailScreen({
     || grokQuota !== null
     || formatTokenUsageBadge(nodeTokenUsage, { compact: false, agyQuota }) !== null;
 
-  // 头部卡片:头像 + 名字 + 在线状态 + 运行时/模型/版本/主机小标签。常驻,切分区不动。
-  const headerCard = (
-    <View style={[localStyles.headerCard, { borderBottomColor: colors.border }]}>
-      {canOpenChat ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t('chat.sender.message')}
-          testID="node-detail-avatar-chat"
-          onPress={openNodeChat}
-          style={({ pressed }) => [pressed && { opacity: 0.7 }]}
-        >
-          <AliasAvatar alias={s.alias} size={compact ? 44 : 56} />
-        </Pressable>
-      ) : (
-        <AliasAvatar alias={s.alias} size={compact ? 44 : 56} />
-      )}
-      <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}>
-          <Text style={{ color: colors.text, fontSize: typeScale.heading, fontWeight: weight.strong }} selectable numberOfLines={1}>
-            {s.alias}
-          </Text>
-          {/* 复制别名:贴到聊天里 @ 它、或写进任务卡(和左栏项目/标签/军团右键同一套)。 */}
-          <Pressable accessibilityRole="button" accessibilityLabel="复制别名" hitSlop={8} testID="node-detail-copy-alias"
-            onPress={async () => {
-              // 只有真的写进剪贴板才提示「已复制」——失败还报成功比不提示更糟。
-              try {
-                await Clipboard.setStringAsync(s.alias);
-                flashCopied('alias');
-              } catch { /* 复制失败就保持沉默 */ }
-            }}
-            style={state => [{ padding: 2 }, ((state as { hovered?: boolean }).hovered || state.pressed) && { opacity: 0.7 }]}>
-            <Ionicons name="copy-outline" size={14} color={colors.textMuted} />
-          </Pressable>
-          {/* 节点级诊断:反馈「这个节点不对劲」时,贴这一行就够(别名/节点 id/状态),不含任何凭据。 */}
-          <Pressable accessibilityRole="button" accessibilityLabel="复制节点诊断" hitSlop={8} testID="node-detail-copy-diagnostics"
-            onPress={async () => {
-              // 带上客户端版本与平台:同一个节点用不同版本/系统看到的表现可能不同,
-              // 有了这两个值就能直接排除「是不是旧版本客户端」这一类问题。
-              // 代际(opencode v1/v2)决定能不能读模型清单,是「catalog=missing」排查里的第一个岔路口,
-              // 所以直接写进诊断行,省一轮来回问。
-              // /api/nodes 不带 config_snapshot,代际在顶层 opencode_generation;
-              // opencodeFlagsOf 会把两者合并,别再直接读 flags(那样真机永远 unset)。
-              const rawGen = generationOf(node);
-              const gen = typeof rawGen === 'string' && rawGen ? rawGen : node && /opencode/i.test(node.runtime ?? '') ? 'unset' : null;
-              const line = [s.alias, node ? `node_id=${node.node_id}` : null, s.network_id ? `net=${s.network_id}` : null, `status=${s.status}`, gen ? `gen=${gen}` : null,
-                // 共存/单飞(opencodeMode):同代际下两种模式的模型能力不一样,排查时也少问一句。
-                node?.opencode_mode ? `mode=${node.opencode_mode}` : null, node?.runtime ? `runtime=${node.runtime}` : null, s.version ? `agent=${s.version}` : null, node?.model ? `model=${node.model}` : null,
-                // 报没报模型清单：一行里说清，交接给后端时不用再问
-                // V1 本来就不会上报模型清单,写 missing 会让人以为「该报没报」;
-                // 代际是 v1 时直接标 n/a,把这层歧义去掉。
-                gen === 'v1'
-                  ? 'catalog=n/a(v1)'
-                  : node && Array.isArray(node.opencode_catalog) && node.opencode_catalog.length > 0
-                    ? `catalog=reported(${node.opencode_catalog.length})`
-                    : 'catalog=missing',, `client=${APP_VERSION}/${Platform.OS}`]
-                .filter(Boolean).join(' · ');
-              try {
-                await Clipboard.setStringAsync(line);
-                flashCopied('diag');
-              } catch { /* 复制失败就不提示成功 */ }
-            }}
-            style={state => [{ padding: 2 }, ((state as { hovered?: boolean }).hovered || state.pressed) && { opacity: 0.7 }]}>
-            <Ionicons name="information-circle-outline" size={14} color={colors.textMuted} />
-          </Pressable>
-          {copiedHint ? (
-            <Text testID="node-detail-copied" style={{ color: colors.textMuted, fontSize: typeScale.small }}>
-              {copiedHint === 'alias' ? '别名已复制' : '诊断已复制（含 gen / mode / catalog / net）'}
+  const copyAlias = async () => {
+    // 只有真的写进剪贴板才提示「已复制」——失败还报成功比不提示更糟。
+    try {
+      await Clipboard.setStringAsync(s.alias);
+      flashCopied('alias');
+    } catch { /* 复制失败就保持沉默 */ }
+  };
+  const copyDiagnostics = async () => {
+    // 带上客户端版本与平台、opencode 代际/模式/目录等诊断信息，不含任何凭据。
+    const rawGen = generationOf(node);
+    const gen = typeof rawGen === 'string' && rawGen ? rawGen : node && /opencode/i.test(node.runtime ?? '') ? 'unset' : null;
+    const line = [
+      s.alias,
+      node ? `node_id=${node.node_id}` : null,
+      s.network_id ? `net=${s.network_id}` : null,
+      `status=${s.status}`,
+      gen ? `gen=${gen}` : null,
+      node?.opencode_mode ? `mode=${node.opencode_mode}` : null,
+      node?.runtime ? `runtime=${node.runtime}` : null,
+      s.version ? `agent=${s.version}` : null,
+      node?.model ? `model=${node.model}` : null,
+      gen === 'v1'
+        ? 'catalog=n/a(v1)'
+        : node && Array.isArray(node.opencode_catalog) && node.opencode_catalog.length > 0
+          ? `catalog=reported(${node.opencode_catalog.length})`
+          : 'catalog=missing',
+      `client=${APP_VERSION}/${Platform.OS}`,
+    ].filter(Boolean).join(' · ');
+    try {
+      await Clipboard.setStringAsync(line);
+      flashCopied('diag');
+    } catch { /* 复制失败就不提示成功 */ }
+  };
+
+  const currentMode = themeMode();
+  const rawRuntimeForHeader = node?.runtime ?? s.runtime ?? (facts.find(f => f.label === 'Runtime')?.value ?? null);
+  const rawModelForHeader = node?.model ?? s.model ?? (facts.find(f => f.label === '模型')?.value ?? null);
+  const identitySubline = formatNodeIdentitySubline({ runtime: rawRuntimeForHeader, model: rawModelForHeader });
+  const statusLabel = formatNodeStatusLabel(s.status, online);
+  const statusTextColor = pickAccessibleColor(colors.textSecondary, colors.bg, 4.5, colors.text);
+  const statusDotColor = pickAccessibleColor(chipColor, colors.bg, 3, colors.text);
+  const sublineColor = pickAccessibleColor(colors.textSecondary, colors.bg, 4.5, colors.text);
+  const focusRingOnBg = pickAccessibleColor(colors.accent, colors.bg, 3, colors.text);
+  const accentOnBg = pickAccessibleColor(colors.accent, colors.bg, 4.5, colors.text);
+  const webFocusReset = Platform.OS === 'web'
+    ? ({ outlineStyle: 'none', WebkitTapHighlightColor: 'transparent' } as any)
+    : null;
+  const headerFocusStyle = (key: string, ring = focusRingOnBg) => (
+    focusedHeaderKey === key && Platform.OS === 'web'
+      ? ({ boxShadow: `inset 0 0 0 2px ${ring}` } as any)
+      : null
+  );
+  const degradedInfo = nodeDegraded(s);
+  const showDesktopInlineQuota = !compact && desktopHeaderShowsInlineQuota(width) && hasHeaderQuotaPill;
+  const currentSectionMeta = sectionMeta.find(item => item.key === section) ?? sectionMeta[0] ?? NODE_SECTIONS[0];
+  const creatorBadge = nodeCreatorBadge(node);
+
+  const renderIdentitySubline = () => {
+    if (!identitySubline.text) return null;
+    return (
+      <View testID="node-header-subline" style={{ flexDirection: 'row', alignItems: 'center', minWidth: 0 }}>
+        {identitySubline.brand && identitySubline.model ? (
+          <>
+            <Text testID="node-header-brand" style={{ color: sublineColor, fontSize: 13, lineHeight: 18, flexShrink: 0 }} numberOfLines={1}>
+              {identitySubline.brand} ·{'\u00A0'}
             </Text>
-          ) : null}
-          <View style={[localStyles.statusPill, { borderColor: colors.border }]}>
-            <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: chipColor }} />
-            <Text style={{ color: colors.textSecondary, fontSize: typeScale.small }}>{online ? s.status : 'offline'}</Text>
+            <Text testID="node-header-model" style={{ color: sublineColor, fontSize: 13, lineHeight: 18, flexShrink: 1, minWidth: 0 }} numberOfLines={1} ellipsizeMode="middle">
+              {identitySubline.model}
+            </Text>
+          </>
+        ) : identitySubline.brand ? (
+          <Text testID="node-header-brand" style={{ color: sublineColor, fontSize: 13, lineHeight: 18, flexShrink: 1, minWidth: 0 }} numberOfLines={1} ellipsizeMode="tail">
+            {identitySubline.brand}
+          </Text>
+        ) : (
+          <Text testID="node-header-model" style={{ color: sublineColor, fontSize: 13, lineHeight: 18, flexShrink: 1, minWidth: 0 }} numberOfLines={1} ellipsizeMode="middle">
+            {identitySubline.model}
+          </Text>
+        )}
+      </View>
+    );
+  };
+
+  // #6186 — 极简两行品牌文字身份头：移动端 0 元数据胶囊、总高 ≤ 76px、右端单颗 44×44 「…」，桌面端保留操作与同行额度摘要。
+  const headerCard = compact ? (
+    <View testID="node-detail-header-card" style={localStyles.compactHeaderWrap}>
+      <View style={localStyles.compactHeaderRow}>
+        {canOpenChat ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t('chat.sender.message')}
+            testID="node-detail-avatar-chat"
+            onPress={openNodeChat}
+            onFocus={() => setFocusedHeaderKey('avatar')}
+            onBlur={() => setFocusedHeaderKey(prev => (prev === 'avatar' ? null : prev))}
+            style={({ pressed }) => [
+              localStyles.avatarHitCompact,
+              webFocusReset,
+              pressed && { backgroundColor: colors.groupedRowPressed },
+              headerFocusStyle('avatar'),
+            ]}
+          >
+            <AliasAvatar alias={s.alias} size={44} />
+          </Pressable>
+        ) : (
+          <AliasAvatar alias={s.alias} size={44} />
+        )}
+        <View style={localStyles.compactIdentityCol}>
+          <View style={localStyles.identityLine1}>
+            <Text
+              testID="node-header-alias"
+              style={{ color: colors.text, fontSize: 17, lineHeight: 22, fontWeight: '600', flexShrink: 1, minWidth: 0 }}
+              selectable
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {s.alias}
+            </Text>
+            <View testID="node-header-status" style={localStyles.statusInline}>
+              <View testID="node-header-status-dot" style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: statusDotColor }} />
+              <Text testID="node-header-status-text" style={{ color: statusTextColor, fontSize: 13, lineHeight: 18, fontWeight: weight.medium }} numberOfLines={1}>
+                {statusLabel}
+              </Text>
+            </View>
           </View>
-          {canOpenChat ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t('chat.sender.message')}
-              testID="node-detail-open-chat"
-              onPress={openNodeChat}
-              style={({ pressed }) => [
-                localStyles.statusPill,
-                { borderColor: colors.accent, backgroundColor: colors.accent + '14' },
-                pressed && { opacity: 0.7 },
-              ]}
-            >
-              <Ionicons name="chatbubble-ellipses-outline" size={13} color={colors.accent} />
-              <Text style={{ color: colors.accent, fontSize: typeScale.small, fontWeight: weight.medium }}>{t('chat.sender.message')}</Text>
-            </Pressable>
-          ) : null}
-          {/* 所属部门:有部门表且这个节点有归属时才出现(admin 2026-10-26 按部门分区之后,
-              从军团点进来就能对上「它归谁」,不用再翻组织架构页)。 */}
-          {/* #4863 —— 「所属部门」这一行**始终出现**（未归属也显示），可点开直接改；
-              与「Agent 组织架构」页同一个选择器、同一条写路径（moveAgentDepartment）。 */}
-          {department ? (
-            <Pressable
-              testID={DEPARTMENT_ROW_TESTID}
-              accessibilityRole={deptEditable ? 'button' : 'text'}
-              onPress={() => {
-                if (!deptEditable) {
-                  // 原因要准确：没有部门表 / 没有部门，比「没权限」更常见，也别让人以为是权限问题。
-                  const none = (orgTree?.departments?.length ?? 0) === 0;
-                  setDeptNote(t(none ? 'nodeDepartment.noDepartments' : 'nodeDepartment.readonlyHint'));
-                  return;
-                }
-                setDeptNote(null); setDeptPickerOpen(true);
-              }}
-              style={[localStyles.chip, { backgroundColor: colors.subtleFill, flexDirection: 'row', alignItems: 'center', gap: 4 }]}
-            >
-              <Text style={{ color: colors.textSecondary, fontSize: typeScale.small, maxWidth: 180 }} numberOfLines={1} ellipsizeMode="tail">{department.split(' / ').pop()}</Text>
-              {deptEditable ? <Ionicons name="chevron-down" size={12} color={colors.textMuted} /> : null}
-            </Pressable>
-          ) : null}
-          {deptNote ? (
-            <Text testID="node-department-note" style={{ color: colors.textMuted, fontSize: typeScale.small }}>{deptNote}</Text>
-          ) : null}
-          {/* #5975 代理创建谱系：由哪个被授权节点创建（仅 created_by_node_id 非空时出现）。 */}
-          {(() => {
-            const creatorBadge = nodeCreatorBadge(node);
-            if (!creatorBadge) return null;
-            return (
-              <View testID="node-detail-creator-badge" style={[localStyles.chip, { backgroundColor: colors.subtleFill, flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
-                <Ionicons name="git-branch-outline" size={12} color={colors.textMuted} />
-                <Text style={{ color: colors.textSecondary, fontSize: typeScale.small }} numberOfLines={1}>{creatorBadge}</Text>
-              </View>
-            );
-          })()}
-          {/* #460 降级:原因 + 修法在提示条里(悬停 / 点按)。 */}
+          {renderIdentitySubline()}
+        </View>
+        <Pressable
+          testID="node-header-more"
+          accessibilityRole="button"
+          accessibilityLabel="更多操作"
+          accessibilityState={{ expanded: moreSheetOpen }}
+          onPress={() => setMoreSheetOpen(true)}
+          onFocus={() => setFocusedHeaderKey('more')}
+          onBlur={() => setFocusedHeaderKey(prev => (prev === 'more' ? null : prev))}
+          style={({ pressed, hovered }: any) => {
+            const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
+            const tone = resolveNodeDetailSurfaceColors(colors, currentMode, { kind: 'iconOnBg', state: st });
+            return [
+              localStyles.iconHit44,
+              webFocusReset,
+              { backgroundColor: st === 'default' ? 'transparent' : tone.bg },
+              headerFocusStyle('more', tone.focusRing),
+            ];
+          }}
+        >
+          {({ pressed, hovered }: any) => {
+            const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
+            const tone = resolveNodeDetailSurfaceColors(colors, currentMode, { kind: 'iconOnBg', state: st });
+            return <Ionicons name="ellipsis-horizontal" size={20} color={tone.fg} />;
+          }}
+        </Pressable>
+      </View>
+      {degradedInfo ? (
+        <View style={{ marginTop: 8 }}>
           <DegradedBadge info={nodeDegraded(s)} testID="node-degraded" size="header" />
         </View>
-        {chips.length || hasHeaderQuotaPill ? (
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs }}>
-            {chips.map(chip => {
-              const brand = chip.kind === 'engine' ? resolveRuntimeBrand(chip.value) : null;
-              if (brand) {
-                const tooltip = runtimeBrandTooltip(chip.value);
-                return (
-                  <View
-                    key={`${chip.kind}:${chip.value}`}
-                    testID={`node-detail-runtime-logo-${brand}`}
-                    accessibilityRole="image"
-                    accessibilityLabel={tooltip}
-                    {...(Platform.OS === 'web' ? ({ title: tooltip } as any) : {})}
-                    style={[localStyles.runtimeLogoChip, { backgroundColor: colors.subtleFill }]}
-                  >
-                    <RuntimeLogo brand={brand} size={14} />
-                  </View>
-                );
-              }
-              return (
-                <View key={`${chip.kind}:${chip.value}`} style={[localStyles.chip, { backgroundColor: colors.subtleFill }]}>
-                  <Text style={{ color: colors.textSecondary, fontSize: typeScale.small }} numberOfLines={1}>{chip.value}</Text>
-                </View>
-              );
-            })}
+      ) : null}
+    </View>
+  ) : (
+    <View testID="node-detail-header-card" style={[localStyles.headerCard, { borderBottomColor: colors.border }]}>
+      <View style={localStyles.desktopHeaderLeft}>
+        {canOpenChat ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t('chat.sender.message')}
+            testID="node-detail-avatar-chat"
+            onPress={openNodeChat}
+            onFocus={() => setFocusedHeaderKey('avatar')}
+            onBlur={() => setFocusedHeaderKey(prev => (prev === 'avatar' ? null : prev))}
+            style={({ pressed }) => [
+              localStyles.avatarHitDesktop,
+              webFocusReset,
+              pressed && { backgroundColor: colors.groupedRowPressed },
+              headerFocusStyle('avatar'),
+            ]}
+          >
+            <AliasAvatar alias={s.alias} size={56} />
+          </Pressable>
+        ) : (
+          <AliasAvatar alias={s.alias} size={56} />
+        )}
+        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap', minWidth: 0 }}>
+            <Text
+              testID="node-header-alias"
+              style={{ color: colors.text, fontSize: typeScale.heading, fontWeight: weight.strong, flexShrink: 1, minWidth: 0 }}
+              selectable
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {s.alias}
+            </Text>
+            <View testID="node-header-status" style={localStyles.statusInline}>
+              <View testID="node-header-status-dot" style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: statusDotColor }} />
+              <Text testID="node-header-status-text" style={{ color: statusTextColor, fontSize: 13, lineHeight: 18, fontWeight: weight.medium }} numberOfLines={1}>
+                {statusLabel}
+              </Text>
+            </View>
+            <DegradedBadge info={nodeDegraded(s)} testID="node-degraded" size="header" />
+          </View>
+          {renderIdentitySubline()}
+        </View>
+      </View>
+      <View style={localStyles.desktopHeaderRight}>
+        {showDesktopInlineQuota ? (
+          <View testID="node-header-inline-quota" style={localStyles.desktopQuotaRow}>
             {/* #6027 —— 「节点信息」顶部胶囊行露出 Antigravity 额度，首屏 0 滚动可见（老节点/非 agy 静默不占位）。 */}
             <AgyQuotaSummaryPill quota={agyQuota} testID="node-header-agy-quota" />
             {/* #5937 —— Codex 订阅节点顶部胶囊露出 5h/周剩余摘要（与 AGY 互斥，无数据静默不占位）。 */}
@@ -1041,38 +1118,205 @@ export default function NodeDetailScreen({
             {/* #6174 —— Grok 诚实额度顶部胶囊（与 AGY / Codex 按 provider 互斥，无数据静默不占位）。 */}
             <GrokQuotaSummaryPill quota={grokQuota} agyQuota={agyQuota} codexQuota={codexQuota} onRefreshQuota={() => { void load(); }} testID="node-header-grok-quota" />
             {/* #6045 —— 非 agy 节点（如 OpenCode V2）顶部胶囊露出 Token 用量，无数据时静默不占位。 */}
-            <TokenUsageBadge usage={nodeTokenUsage} agyQuota={agyQuota} compact={compact} size="sm" testID="node-header-token-usage" />
+            <TokenUsageBadge usage={nodeTokenUsage} agyQuota={agyQuota} compact={false} size="sm" testID="node-header-token-usage" />
           </View>
         ) : null}
+        <View style={localStyles.desktopActionsRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="复制别名"
+            testID="node-detail-copy-alias"
+            onPress={() => void copyAlias()}
+            onFocus={() => setFocusedHeaderKey('copy-alias')}
+            onBlur={() => setFocusedHeaderKey(prev => (prev === 'copy-alias' ? null : prev))}
+            style={({ pressed, hovered }: any) => {
+              const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
+              const tone = resolveNodeDetailSurfaceColors(colors, currentMode, { kind: 'iconOnBg', state: st });
+              return [
+                localStyles.iconHit44,
+                webFocusReset,
+                { backgroundColor: st === 'default' ? 'transparent' : tone.bg },
+                headerFocusStyle('copy-alias', tone.focusRing),
+              ];
+            }}
+          >
+            {({ pressed, hovered }: any) => {
+              const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
+              const tone = resolveNodeDetailSurfaceColors(colors, currentMode, { kind: 'iconOnBg', state: st });
+              return <Ionicons name="copy-outline" size={18} color={tone.fg} />;
+            }}
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="复制节点诊断"
+            testID="node-detail-copy-diagnostics"
+            onPress={() => void copyDiagnostics()}
+            onFocus={() => setFocusedHeaderKey('copy-diag')}
+            onBlur={() => setFocusedHeaderKey(prev => (prev === 'copy-diag' ? null : prev))}
+            style={({ pressed, hovered }: any) => {
+              const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
+              const tone = resolveNodeDetailSurfaceColors(colors, currentMode, { kind: 'iconOnBg', state: st });
+              return [
+                localStyles.iconHit44,
+                webFocusReset,
+                { backgroundColor: st === 'default' ? 'transparent' : tone.bg },
+                headerFocusStyle('copy-diag', tone.focusRing),
+              ];
+            }}
+          >
+            {({ pressed, hovered }: any) => {
+              const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
+              const tone = resolveNodeDetailSurfaceColors(colors, currentMode, { kind: 'iconOnBg', state: st });
+              return <Ionicons name="information-circle-outline" size={18} color={tone.fg} />;
+            }}
+          </Pressable>
+          {canOpenChat ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t('chat.sender.message')}
+              testID="node-detail-open-chat"
+              onPress={openNodeChat}
+              onFocus={() => setFocusedHeaderKey('open-chat')}
+              onBlur={() => setFocusedHeaderKey(prev => (prev === 'open-chat' ? null : prev))}
+              style={({ pressed, hovered }: any) => {
+                const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
+                const tone = resolveNodeDetailSurfaceColors(colors, currentMode, { kind: 'primary', state: st });
+                return [
+                  localStyles.openChatBtn,
+                  webFocusReset,
+                  { backgroundColor: tone.bg },
+                  headerFocusStyle('open-chat', focusRingOnBg),
+                ];
+              }}
+            >
+              {({ pressed, hovered }: any) => {
+                const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
+                const tone = resolveNodeDetailSurfaceColors(colors, currentMode, { kind: 'primary', state: st });
+                return (
+                  <>
+                    <Ionicons name="chatbubble-ellipses-outline" size={15} color={tone.fg} />
+                    <Text style={{ color: tone.fg, fontSize: 13, lineHeight: 18, fontWeight: weight.strong }}>
+                      {t('chat.sender.message')}
+                    </Text>
+                  </>
+                );
+              }}
+            </Pressable>
+          ) : null}
+        </View>
       </View>
     </View>
   );
 
-  // 分区导航:宽窗左栏(同设置页),窄窗顶部一排分段标签。
-  const nav = (
-    <View style={compact ? [localStyles.tabsWrap, { borderBottomColor: colors.border }] : [localStyles.rail, { borderRightColor: colors.border }]} testID="node-section-nav">
-      <ScrollView horizontal={compact} showsHorizontalScrollIndicator={false} contentContainerStyle={compact ? localStyles.tabsRow : localStyles.railList}>
+  // 分区导航:宽窗左栏(同设置页),窄窗单行 48px 全部分区选择器(点击打开底部 Sheet)。
+  const nav = compact ? (
+    chrome.headerCard ? (
+      <View style={localStyles.pickerWrap} testID="node-section-nav">
+        <Pressable
+          testID="node-section-picker-trigger"
+          accessibilityRole="button"
+          accessibilityLabel={`当前分区：${currentSectionMeta.label}，切换全部分区`}
+          accessibilityState={{ expanded: sectionSheetOpen }}
+          onPress={() => setSectionSheetOpen(true)}
+          onFocus={() => setFocusedHeaderKey('section-picker')}
+          onBlur={() => setFocusedHeaderKey(prev => (prev === 'section-picker' ? null : prev))}
+          style={({ pressed, hovered }: any) => {
+            const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
+            const tone = resolveNodeDetailSurfaceColors(colors, currentMode, {
+              kind: currentSectionMeta.key === 'danger' ? 'dangerRow' : 'cardRow',
+              state: st,
+            });
+            return [
+              localStyles.pickerTrigger,
+              webFocusReset,
+              { backgroundColor: tone.bg, borderColor: colors.border },
+              headerFocusStyle('section-picker', tone.focusRing),
+            ];
+          }}
+        >
+          {({ pressed, hovered }: any) => {
+            const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
+            const isDanger = currentSectionMeta.key === 'danger';
+            const tone = resolveNodeDetailSurfaceColors(colors, currentMode, {
+              kind: isDanger ? 'dangerRow' : 'cardRow',
+              state: st,
+            });
+            const subTone = resolveNodeDetailSurfaceColors(colors, currentMode, { kind: 'cardRow', state: st });
+            const iconColor = isDanger
+              ? tone.fg
+              : pickAccessibleColor(colors.textMuted, tone.bg, 3, tone.subFg);
+            return (
+              <>
+                <View style={localStyles.pickerLeft}>
+                  <Ionicons name={currentSectionMeta.icon as any} size={18} color={iconColor} />
+                  <Text
+                    testID="node-section-picker-current"
+                    numberOfLines={1}
+                    style={{ color: tone.fg, fontSize: 15, lineHeight: 20, fontWeight: '600', flexShrink: 1, minWidth: 0 }}
+                  >
+                    {currentSectionMeta.label}
+                  </Text>
+                </View>
+                <View style={localStyles.pickerRight}>
+                  <Text style={{ color: subTone.subFg, fontSize: 13, lineHeight: 18 }}>全部分区</Text>
+                  <Ionicons name="chevron-down" size={16} color={subTone.subFg} />
+                </View>
+              </>
+            );
+          }}
+        </Pressable>
+      </View>
+    ) : null
+  ) : (
+    <View style={[localStyles.rail, { borderRightColor: colors.border }]} testID="node-section-nav">
+      <ScrollView showsHorizontalScrollIndicator={false} contentContainerStyle={localStyles.railList}>
         {sectionMeta.map(item => {
           const isActive = item.key === section;
           const danger = item.key === 'danger';
+          const railFocusKey = `rail:${item.key}`;
           return (
             <Pressable
               key={item.key}
+              testID={`node-section-rail-${item.key}`}
               accessibilityRole="tab"
               accessibilityState={{ selected: isActive }}
               accessibilityLabel={item.label}
               onPress={() => { if (item.key !== section) guardLeave(() => setActiveSection(item.key)); }}
-              style={({ pressed, hovered }: any) => [
-                compact ? localStyles.tab : localStyles.railItem,
-                touch && (compact ? localStyles.tabTouch : localStyles.railItemTouch),
-                (hovered || pressed) && { backgroundColor: colors.rowHover },
-                isActive && { backgroundColor: colors.rowActive },
-              ]}
+              onFocus={(e: any) => {
+                const el = e?.currentTarget ?? e?.target ?? e?.nativeEvent?.target;
+                if (Platform.OS !== 'web' || typeof el?.matches !== 'function' || el.matches(':focus-visible')) {
+                  setFocusedHeaderKey(railFocusKey);
+                }
+              }}
+              onBlur={() => setFocusedHeaderKey(prev => (prev === railFocusKey ? null : prev))}
+              style={({ pressed, hovered }: any) => {
+                const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
+                const tone = resolveNodeRailItemColors(colors, currentMode, { danger, active: isActive, state: st });
+                return [
+                  localStyles.railItem,
+                  touch && localStyles.railItemTouch,
+                  webFocusReset,
+                  (isActive || hovered || pressed) && { backgroundColor: tone.bg },
+                  headerFocusStyle(railFocusKey, tone.focusRing),
+                ];
+              }}
             >
-              {!compact ? <Ionicons name={item.icon as any} size={16} color={danger ? colors.failed : isActive ? colors.text : colors.textMuted} /> : null}
-              <Text style={{ color: danger ? colors.failed : isActive ? colors.text : colors.textSecondary, fontSize: typeScale.body, fontWeight: isActive ? weight.strong : weight.regular }} numberOfLines={1}>
-                {item.label}
-              </Text>
+              {({ pressed, hovered }: any) => {
+                const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
+                const tone = resolveNodeRailItemColors(colors, currentMode, { danger, active: isActive, state: st });
+                return (
+                  <>
+                    <Ionicons name={item.icon as any} size={16} color={tone.iconFg} />
+                    <Text
+                      testID={`node-section-rail-${item.key}-label`}
+                      style={{ color: tone.fg, fontSize: typeScale.body, fontWeight: isActive ? weight.strong : weight.regular }}
+                      numberOfLines={1}
+                    >
+                      {item.label}
+                    </Text>
+                  </>
+                );
+              }}
             </Pressable>
           );
         })}
@@ -1080,7 +1324,14 @@ export default function NodeDetailScreen({
     </View>
   );
 
-  const card = { backgroundColor: colors.card, borderRadius: radius.surface, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm } as const;
+  const card = {
+    backgroundColor: colors.card,
+    borderRadius: radius.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+  } as const;
   const cloneGate = cloneAvailability({
     pending: nodeListState === 'loading',
     nodeId: node?.node_id,
@@ -1101,7 +1352,7 @@ export default function NodeDetailScreen({
   const content = (() => {
     const promptPending = node && node.alias === alias ? promptPendingFromNode(node) : null;
     if (section === 'overview') return (
-      <View style={{ gap: spacing.xl }}>
+      <View style={{ gap: compact ? spacing.md : spacing.xl }}>
         {/* #5841 —— 「CLI 正在等选项」（第一期：只读可观测；null 或缺字段即收起，绝不留旧 kind）。 */}
         <PromptPendingCard promptPending={promptPending} testID="node-prompt-pending" />
         {/* admin 2026-11-15:职责介绍放在概览最上面 —— 别的节点、同事打开这个节点最先想知道的就是「它负责什么」。
@@ -1117,6 +1368,8 @@ export default function NodeDetailScreen({
         <CodexQuotaCard quota={codexQuota} agyQuota={agyQuota} variant="card" onRefreshQuota={() => { void load(); }} testID="node-overview-codex-quota" />
         {/* #6174 —— Grok 诚实额度卡片（同槽位于 Token 用量上方，无数据静默不占位）。 */}
         <GrokQuotaCard quota={grokQuota} agyQuota={agyQuota} codexQuota={codexQuota} variant="card" onRefreshQuota={() => { void load(); }} testID="node-overview-grok-quota" />
+        {/* #6045 / #6054 —— OpenCode V2 / 通用 Token 用量卡片（紧接职责/额度卡，无数据时静默不占位）。 */}
+        <TokenUsageCard usage={nodeTokenUsage} opencodeUsage={nodeOpencodeUsage} agyQuota={agyQuota} cfg={cfg} nodeId={node?.node_id ?? s?.node_id ?? null} networkId={s?.network_id ?? cfg.networkId ?? null} testID="node-overview-token-usage" />
         {/* #6138 —— Codex 脱敏账号与一键 Device Code 登录卡（非 Codex 或老节点无数据时静默不占位）。 */}
         <CodexLoginCard
           projection={codexProjection}
@@ -1132,28 +1385,121 @@ export default function NodeDetailScreen({
           onOpenLogin={canGrokLogin ? () => setGrokLoginOpen(true) : undefined}
           testID="node-overview-grok-login"
         />
-        {/* #6141 —— Git Worktree 只读元数据标识（无 worktree 元数据时完全不占位）。 */}
-        <NodeWorktreeCard metadata={worktreeMeta} testID="node-overview-worktree" />
-        {/* #6045 / #6054 —— OpenCode V2 / 通用 Token 用量卡片（含 24h 曲线与 30d 热力格子，无数据时静默不占位）。 */}
-        <TokenUsageCard usage={nodeTokenUsage} opencodeUsage={nodeOpencodeUsage} agyQuota={agyQuota} cfg={cfg} nodeId={node?.node_id ?? s?.node_id ?? null} networkId={s?.network_id ?? cfg.networkId ?? null} testID="node-overview-token-usage" />
         <View>
           <SectionTitle title="概览" />
-          <View style={[card, { flexDirection: 'row', flexWrap: 'wrap' }]}>
-            {primary.map(fact => <FactCell key={fact.label} fact={fact} columns={factColumns} />)}
+          <View testID="node-overview-facts-card" style={[card, { flexDirection: 'row', flexWrap: 'wrap' }]}>
+            {primary.map(fact => {
+              if (fact.label === '所属部门' && department) {
+                return (
+                  <View key={fact.label} style={{ width: `${100 / factColumns}%`, paddingVertical: spacing.xs, paddingRight: spacing.lg, gap: 2 }}>
+                    <Pressable
+                      testID={DEPARTMENT_ROW_TESTID}
+                      accessibilityRole={deptEditable ? 'button' : 'text'}
+                      accessibilityLabel={`所属部门：${department}`}
+                      onPress={() => {
+                        if (!deptEditable) {
+                          const none = (orgTree?.departments?.length ?? 0) === 0;
+                          setDeptNote(t(none ? 'nodeDepartment.noDepartments' : 'nodeDepartment.readonlyHint'));
+                          return;
+                        }
+                        setDeptNote(null);
+                        setDeptPickerOpen(true);
+                      }}
+                      onFocus={() => setFocusedHeaderKey('dept-row')}
+                      onBlur={() => setFocusedHeaderKey(prev => (prev === 'dept-row' ? null : prev))}
+                      style={({ pressed, hovered }: any) => {
+                        const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
+                        const tone = resolveNodeDetailSurfaceColors(colors, currentMode, { kind: 'cardRow', state: st });
+                        return [
+                          localStyles.factActionRow,
+                          webFocusReset,
+                          { backgroundColor: st === 'default' ? 'transparent' : tone.bg },
+                          headerFocusStyle('dept-row', tone.focusRing),
+                        ];
+                      }}
+                    >
+                      <Text style={{ color: colors.textMuted, fontSize: typeScale.small }}>所属部门</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minWidth: 0 }}>
+                        <Text style={{ color: colors.text, fontSize: typeScale.body, flexShrink: 1, minWidth: 0 }} numberOfLines={2}>
+                          {department}
+                        </Text>
+                        {deptEditable ? <Ionicons name="chevron-down" size={14} color={colors.textMuted} /> : null}
+                      </View>
+                    </Pressable>
+                    {deptNote ? (
+                      <Text testID="node-department-note" style={{ color: colors.textMuted, fontSize: typeScale.small }}>{deptNote}</Text>
+                    ) : null}
+                  </View>
+                );
+              }
+              if (fact.label === '创建来源') {
+                return (
+                  <View
+                    key={fact.label}
+                    testID="node-detail-creator-badge"
+                    style={{ width: `${100 / factColumns}%`, paddingVertical: spacing.sm, paddingRight: spacing.lg, gap: 2 }}
+                  >
+                    <Text style={{ color: colors.textMuted, fontSize: typeScale.small }}>创建来源</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minWidth: 0 }}>
+                      <Ionicons name="git-branch-outline" size={13} color={colors.textMuted} />
+                      <Text style={{ color: colors.text, fontSize: typeScale.body, flexShrink: 1, minWidth: 0 }} numberOfLines={2}>
+                        {factText(fact.value)}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              }
+              return <FactCell key={fact.label} fact={fact} columns={factColumns} />;
+            })}
+            {creatorBadge && !primary.some(f => f.label === '创建来源') ? (
+              <View
+                testID="node-detail-creator-badge"
+                style={{ width: `${100 / factColumns}%`, paddingVertical: spacing.sm, paddingRight: spacing.lg, gap: 2 }}
+              >
+                <Text style={{ color: colors.textMuted, fontSize: typeScale.small }}>创建来源</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minWidth: 0 }}>
+                  <Ionicons name="git-branch-outline" size={13} color={colors.textMuted} />
+                  <Text style={{ color: colors.text, fontSize: typeScale.body, flexShrink: 1, minWidth: 0 }} numberOfLines={2}>
+                    {creatorBadge}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
           </View>
           {secondary.length ? (
-            <View style={{ marginTop: spacing.sm }}>
-              <Pressable onPress={() => setShowMoreFacts(v => !v)} accessibilityRole="button" accessibilityState={{ expanded: showMoreFacts }} hitSlop={8} style={{ paddingVertical: spacing.xs }}>
-                <Text style={{ color: colors.accent, fontSize: typeScale.small, fontWeight: weight.strong }}>{showMoreFacts ? '收起更多信息' : `更多信息(${secondary.length})`}</Text>
+            <View style={{ marginTop: spacing.xs }}>
+              <Pressable
+                testID="node-overview-more-facts"
+                onPress={() => setShowMoreFacts(v => !v)}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: showMoreFacts }}
+                onFocus={() => setFocusedHeaderKey('more-facts')}
+                onBlur={() => setFocusedHeaderKey(prev => (prev === 'more-facts' ? null : prev))}
+                style={({ pressed, hovered }: any) => {
+                  const st = pressed ? 'pressed' : hovered ? 'hovered' : 'default';
+                  const tone = resolveNodeDetailSurfaceColors(colors, currentMode, { kind: 'iconOnBg', state: st });
+                  return [
+                    localStyles.moreFactsBtn,
+                    webFocusReset,
+                    { backgroundColor: st === 'default' ? 'transparent' : tone.bg },
+                    headerFocusStyle('more-facts', focusRingOnBg),
+                  ];
+                }}
+              >
+                <Text style={{ color: accentOnBg, fontSize: typeScale.small, fontWeight: weight.strong }}>
+                  {showMoreFacts ? '收起更多信息' : `更多信息(${secondary.length})`}
+                </Text>
               </Pressable>
               {showMoreFacts ? (
-                <View style={[card, { flexDirection: 'row', flexWrap: 'wrap', marginTop: spacing.xs }]}>
+                <View testID="node-overview-secondary-facts-card" style={[card, { flexDirection: 'row', flexWrap: 'wrap', marginTop: spacing.xs }]}>
                   {secondary.map(fact => <FactCell key={fact.label} fact={fact} columns={factColumns} />)}
                 </View>
               ) : null}
             </View>
           ) : null}
         </View>
+        {/* #6141 / #6186 —— Git Worktree 只读元数据标识置于概览基础信息卡之后（无 worktree 元数据时完全不占位）。 */}
+        <NodeWorktreeCard metadata={worktreeMeta} testID="node-overview-worktree" />
         {/* board #694 —— 重启 / 停止放在主人看的地方:概览。置灰也画出来,底下一句原因 + 下一步(收编 / 没有 daemon)。
             只读页(聊天里的「节点信息」)也在:重启 / 停止是主人在这里要的;删除 / 启动仍只在节点详情的「危险操作」里。 */}
         {backgroundTarget ? <NodeSessionControl key={JSON.stringify([cfg.serverUrl, cfg.token, backgroundTarget])} cfg={cfg} target={backgroundTarget} /> : null}
@@ -1495,8 +1841,8 @@ export default function NodeDetailScreen({
     // 运行日志:列的高度按可用空间定(flexBasis 0 + minHeight 0),不按内容撑开 —— 否则 2000 行日志把列撑到几万像素,
     // 日志区自己的 ScrollView 永远不滚、打开时也停不到最新一行。
     <View style={{ flexGrow: 1, width: '100%', maxWidth: nodePageColumnMaxWidth(section, filesTree),
-      // 宽窗口里贴着左边的分区菜单,不再居中留一大条空(admin 2026-11-16 截图:权限页内容漂在右边)。
-      alignSelf: 'flex-start', ...(section === 'logs' ? { flexBasis: 0, minHeight: 0 } : null) }} testID="node-page-content">
+      alignSelf: compact || section === 'files' || section === 'logs' ? 'flex-start' : 'center',
+      ...(section === 'logs' ? { flexBasis: 0, minHeight: 0 } : null) }} testID="node-page-content">
       {content}
     </View>
   );
@@ -1521,11 +1867,13 @@ export default function NodeDetailScreen({
             包在 ScrollView 里时手机上一滑就把「阅读/编辑」「保存」滚出屏幕(2026-09-26 小米折叠屏)。 */}
         {pageScrolls ? (
           <ScrollView style={{ flex: 1 }} onLayout={e => setPaneWidth(e.nativeEvent.layout.width)}
-            contentContainerStyle={{ flexGrow: 1, padding: contentPadding, paddingBottom: spacing.xl * 2 }}>
+            contentContainerStyle={compact
+              ? { flexGrow: 1, paddingHorizontal: 16, paddingTop: 12, paddingBottom: spacing.xl * 2 }
+              : { flexGrow: 1, padding: contentPadding, paddingBottom: spacing.xl * 2 }}>
             {column}
           </ScrollView>
         ) : (
-          <View style={{ flex: 1, minHeight: 0, padding: contentPadding }} onLayout={e => setPaneWidth(e.nativeEvent.layout.width)} testID="node-page-fixed">
+          <View style={{ flex: 1, minHeight: 0, paddingHorizontal: compact ? 16 : contentPadding, paddingVertical: compact ? 12 : contentPadding }} onLayout={e => setPaneWidth(e.nativeEvent.layout.width)} testID="node-page-fixed">
             {column}
           </View>
         )}
@@ -1662,6 +2010,25 @@ export default function NodeDetailScreen({
           onDone={() => { void load(); }}
         />
       ) : null}
+      <NodeSectionPickerSheet
+        open={compact && sectionSheetOpen}
+        visibleSections={visibleSections}
+        activeSection={section}
+        onSelect={next => {
+          setSectionSheetOpen(false);
+          if (next !== section) guardLeave(() => setActiveSection(next));
+        }}
+        onClose={() => setSectionSheetOpen(false)}
+      />
+      <NodeDetailMoreSheet
+        open={compact && moreSheetOpen}
+        canOpenChat={canOpenChat}
+        openChatLabel={t('chat.sender.message')}
+        onCopyAlias={() => { void copyAlias(); }}
+        onCopyDiagnostics={() => { void copyDiagnostics(); }}
+        onOpenChat={openNodeChat}
+        onClose={() => setMoreSheetOpen(false)}
+      />
     </KeyboardAvoidingView>
   );
 }
@@ -1671,33 +2038,141 @@ const makeLocalStyles = () => StyleSheet.create({
   headerCard: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: spacing.lg,
     paddingHorizontal: spacing.xl,
     paddingVertical: spacing.lg,
     borderBottomWidth: 1,
   },
-  statusPill: {
+  compactHeaderWrap: {
+    paddingTop: 12,
+    paddingBottom: 8,
+    paddingHorizontal: 16,
+  },
+  compactHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 12,
+    minWidth: 0,
+  },
+  compactIdentityCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
+  },
+  identityLine1: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minWidth: 0,
+  },
+  statusInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    flexShrink: 0,
+  },
+  avatarHitCompact: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  avatarHitDesktop: {
+    width: 56,
+    height: 56,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  iconHit44: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.item,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  desktopHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.lg,
+    flex: 1,
+    minWidth: 0,
+  },
+  desktopHeaderRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    flexShrink: 0,
+  },
+  desktopQuotaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    flexShrink: 0,
+  },
+  desktopActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flexShrink: 0,
+  },
+  openChatBtn: {
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.item,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
-    borderWidth: 1,
-    borderRadius: radius.pill,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 2,
+    flexShrink: 0,
   },
-  chip: {
-    borderRadius: radius.pill,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 3,
-    maxWidth: 260,
+  pickerWrap: {
+    paddingHorizontal: 16,
+    paddingTop: 8,
   },
-  runtimeLogoChip: {
-    borderRadius: radius.pill,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 3,
-    minHeight: 22,
+  pickerTrigger: {
+    minHeight: 48,
+    paddingHorizontal: 16,
+    borderRadius: radius.surface,
+    borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  pickerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+    minWidth: 0,
+  },
+  pickerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flexShrink: 0,
+  },
+  factActionRow: {
+    minHeight: 44,
+    paddingVertical: 4,
+    paddingHorizontal: 4,
+    marginHorizontal: -4,
+    borderRadius: radius.item,
+    justifyContent: 'center',
+    gap: 2,
+  },
+  moreFactsBtn: {
+    alignSelf: 'flex-start',
+    minHeight: 44,
+    paddingHorizontal: 6,
+    marginHorizontal: -6,
+    borderRadius: radius.item,
     justifyContent: 'center',
   },
   rail: {
@@ -1710,23 +2185,14 @@ const makeLocalStyles = () => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
+    minHeight: Math.max(44, ds(44)),
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 2,
+    paddingVertical: spacing.sm,
     borderRadius: radius.item,
   },
   // Android two-pane (touch): Material's 48 dp minimum for the rail, 40 dp for the chip row.
   railItemTouch: { minHeight: ds(48, 44) },
   tabTouch: { minHeight: ds(40, 36), justifyContent: 'center' },
-  tabsWrap: {
-    borderBottomWidth: 1,
-    paddingVertical: spacing.sm,
-  },
-  tabsRow: { flexDirection: 'row', paddingHorizontal: spacing.md, gap: spacing.xs },
-  tab: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs + 2,
-    borderRadius: radius.pill,
-  },
   // 不高于分区标题那一行(≈ 21px):否则标题行被撑高,「定时任务」标题会比其它分区的标题低几像素。
   headerAction: {
     borderRadius: radius.item,

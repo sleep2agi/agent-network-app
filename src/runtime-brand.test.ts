@@ -90,11 +90,10 @@ ck('tooltip preserves full raw runtime alongside friendly brand name',
 {
   const detail = readFileSync(new URL('./NodeDetailScreen.tsx', import.meta.url), 'utf8');
   const logo = readFileSync(new URL('./RuntimeLogo.tsx', import.meta.url), 'utf8');
-  ck('NodeDetailScreen renders RuntimeLogo for known runtime chips with text fallback',
-    detail.includes('headerChipItems(facts)')
-    && detail.includes('resolveRuntimeBrand(')
-    && detail.includes('<RuntimeLogo')
-    && detail.includes('node-detail-runtime-logo-'));
+  ck('NodeDetailScreen uses brand-text identity subline (#6186) without isolated 14px RuntimeLogo pill',
+    detail.includes('formatNodeIdentitySubline(')
+    && !detail.includes('node-detail-runtime-logo-')
+    && !detail.includes('<RuntimeLogo'));
   ck('RuntimeLogo renders SVG geometry for all 5 brands via react-native-svg',
     logo.includes("from 'react-native-svg'")
     && logo.includes("case 'antigravity'")
