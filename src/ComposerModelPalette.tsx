@@ -269,11 +269,20 @@ export default function ComposerModelPalette({
   // #4976 —— 终态是错误时必须能重来一次（超时/节点暂时没回），不要求用户关掉面板重开。
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   // 2026-11-21 admin：ACP runtime 没有目录可读，改为「输入模型 id + 写节点配置」。
-  const [acpDraft, setAcpDraft] = useState('');
+  // #6164：同域预取已命中时首帧同步填入当前模型，避免 mount 后异步 prefill 覆盖用户刚键入的新模型 ID。
+  const [acpDraft, setAcpDraft] = useState(() => (
+    !isAgyRuntime(node?.runtime) && initialConfig && (!node || initialConfig.node_id === node.node_id)
+      ? (initialConfig.model ?? '').trim()
+      : ''
+  ));
   const [acpSaving, setAcpSaving] = useState(false);
   const [acpNotice, setAcpNotice] = useState<string | null>(null);
   const [acpError, setAcpError] = useState<string | null>(null);
-  const [acpPrefilled, setAcpPrefilled] = useState(false);
+  const [acpPrefilled, setAcpPrefilled] = useState(() => (
+    !isAgyRuntime(node?.runtime) && initialConfig && (!node || initialConfig.node_id === node.node_id)
+      ? !!(initialConfig.model ?? '').trim()
+      : false
+  ));
   const [agyCustomOpen, setAgyCustomOpen] = useState(false);
   // #4976 跟进：loading 超过 4 秒就换成「还剩多少秒会出结果」，别让人对着同一句话干等。
   const [loadingElapsedSec, setLoadingElapsedSec] = useState(0);
@@ -309,12 +318,12 @@ export default function ComposerModelPalette({
     }
     prevUnconfirmedLockedRef.current = unconfirmedLocked;
   }, [unconfirmedLocked]);
-  // ACP 面板：非 agy（无目录手输）配置读到后把当前模型填进输入框（只填一次，别覆盖用户正在改的内容）。
+  // ACP 面板：非 agy（无目录手输）配置读到后把当前模型填进输入框（只填一次，绝不覆盖用户正在改的内容）。
   useEffect(() => {
     if (acpPrefilled || config === undefined) return;
     if (!isAgyRuntime(node?.runtime)) {
       const current = (config?.model ?? '').trim();
-      if (current) setAcpDraft(current);
+      if (current) setAcpDraft(prev => (prev ? prev : current));
     }
     setAcpPrefilled(true);
   }, [config, acpPrefilled, node?.runtime]);
@@ -1216,7 +1225,7 @@ export default function ComposerModelPalette({
         <TextInput
           testID="model-palette-acp-input"
           value={acpDraft}
-          onChangeText={text => { setAcpDraft(text); setAcpError(null); setAcpNotice(null); }}
+          onChangeText={text => { setAcpPrefilled(true); setAcpDraft(text); setAcpError(null); setAcpNotice(null); }}
           placeholder={currentModel || 'claude-opus-5-5-high'}
           placeholderTextColor={colors.textMuted}
           autoCapitalize="none"

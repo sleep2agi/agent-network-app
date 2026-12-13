@@ -6501,7 +6501,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                       testID="composer-model-refresh"
                       onPress={() => { void handleRefreshVariantStatus(); }}
                       style={({ pressed, hovered }: any) => [styles.variantInlineStatusBtn, hovered && styles.desktopChipHover, pressed && { opacity: 0.7 }]}
-                      {...(Platform.OS === 'web' ? { 'aria-live': 'polite', 'data-model-state': modelInlineNotice.kind } as object : {})}
+                      {...(Platform.OS === 'web' ? { 'aria-live': 'polite', dataSet: { modelState: modelInlineNotice.kind } } as object : {})}
                     >
                       <Text style={styles.variantInlineStatusText} numberOfLines={1}>{modelInlineNotice.text}</Text>
                     </Pressable>
@@ -6511,7 +6511,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                       numberOfLines={1}
                       testID="composer-model-status"
                       accessibilityLiveRegion="polite"
-                      {...(Platform.OS === 'web' ? { 'aria-live': 'polite', 'data-model-state': modelInlineNotice.kind } as object : {})}
+                      {...(Platform.OS === 'web' ? { 'aria-live': 'polite', dataSet: { modelState: modelInlineNotice.kind } } as object : {})}
                     >
                       {modelInlineNotice.text}
                     </Text>
@@ -6717,7 +6717,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               testID="composer-model-refresh"
               onPress={() => { void handleRefreshVariantStatus(); }}
               style={({ pressed }) => [styles.variantInlineStatusBtn, pressed && { opacity: 0.7 }]}
-              {...(Platform.OS === 'web' ? { 'aria-live': 'polite', 'data-model-state': modelInlineNotice.kind } as object : {})}
+              {...(Platform.OS === 'web' ? { 'aria-live': 'polite', dataSet: { modelState: modelInlineNotice.kind } } as object : {})}
             >
               <Text style={styles.variantInlineStatusText} numberOfLines={1}>{modelInlineNotice.text}</Text>
             </Pressable>
@@ -6727,7 +6727,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               numberOfLines={1}
               testID="composer-model-status"
               accessibilityLiveRegion="polite"
-              {...(Platform.OS === 'web' ? { 'aria-live': 'polite', 'data-model-state': modelInlineNotice.kind } as object : {})}
+              {...(Platform.OS === 'web' ? { 'aria-live': 'polite', dataSet: { modelState: modelInlineNotice.kind } } as object : {})}
             >
               {modelInlineNotice.text}
             </Text>
