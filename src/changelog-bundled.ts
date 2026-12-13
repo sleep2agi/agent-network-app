@@ -5,6 +5,12 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.711:",
+  "桌面顶栏和信息卡显示 Codex 的 5 小时额度与每周额度（#5937 / PR #2024）",
+  "",
+  "- 顶栏能看到这个账号还剩多少额度。",
+  "- 信息卡里能看到 5 小时额度和每周额度。",
+  "",
   "What's new in 0.2.710:",
   "聊天信息卡显示 Codex 账号，聊天页可一键用设备码登录（#6173 / PR #2022）",
   "",
@@ -2908,6 +2914,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.710": "2026-12-13T11:52:22Z",
   "0.2.709": "2026-12-13T09:44:40Z",
   "0.2.708": "2026-12-13T08:42:59Z",
   "0.2.707": "2026-12-13T07:39:50Z",
