@@ -12,7 +12,7 @@
 import type { HostSupervisorDaemon } from './api';
 import { isTauriDesktop } from './desktop-download';
 import type { LocalDaemonScan } from './local-daemon';
-import { checkNodeName, normalizeNodeName } from './node-name';
+import { checkNodeName, normalizeNodeName, NODE_NAME_HINT, type NodeNameCheck } from './node-name';
 import { readinessFor } from './runtime-readiness';
 
 export const LOCAL_DAEMON_CONFIRM_TEXT = '将在这台电脑上安装 ANet 后台服务，用于运行 AI';
@@ -345,4 +345,334 @@ export function rememberRecentWorkdir(scopeKey: string, dir: string): string[] {
     globalThis.localStorage?.setItem(`${RECENT_WORKDIRS_KEY_PREFIX}${scopeKey}`, JSON.stringify(next));
   } catch { /* ignore */ }
   return next;
+}
+
+// ── #6166 Apple-minimal LocalQuickCreate pure display, state, keyboard, and WCAG helpers ──
+
+/** Seven permanent noise phrases removed by #6166 (guarded by unit tests & Playwright drive). */
+export const QUICK_CREATE_FORBIDDEN_NOISE_PHRASES: readonly string[] = [
+  '选好 AI 直接创建，上线后自动进入聊天',
+  '无需敲终端命令',
+  '无需敲任何终端命令',
+  '已自动优先勾选本机就绪的运行时',
+  '已自动起好名字，可直接回车创建',
+  NODE_NAME_HINT,
+  '工作目录默认自动创建',
+  '默认自动创建此目录',
+  '本机优先',
+];
+
+/** Concise 13/18 short reason shown for unavailable runtime rows (no green ready pills). */
+export function shortUnavailableRuntimeReason(item: ClassifiedQuickRuntime): string {
+  if (item.badgeText === '未登录') return '需登录';
+  const raw = (item.reason ?? '').trim();
+  if (/登录|login|auth|未认证/i.test(raw)) return '需登录';
+  if (/未安装|missing|找不到|not found|未检测到|command not found/i.test(raw)) return '未安装';
+  if (item.badgeText === '未支持' || /不支持/.test(raw)) return '暂不支持';
+  if (raw.length > 0 && raw.length <= 12) return raw;
+  return '暂不可用';
+}
+
+export interface PartitionedQuickCreateRuntimes {
+  /** Primary (non-advanced) runtimes supported by this host; codex-sdk never mixes here. */
+  primaryItems: ClassifiedQuickRuntime[];
+  /** Selectable advanced/compatible runtimes (e.g. codex-sdk). */
+  advancedSelectable: ClassifiedQuickRuntime[];
+  /** True when zero primary runtimes are selectable and at least one compatible runtime is selectable. */
+  onlyCompatibleSelectable: boolean;
+}
+
+/**
+ * Split classified runtimes into the primary single-column list and advanced/compatible section.
+ * - Unsupported runtimes (`badgeText === '未支持'`) are excluded so 4/5/6 host declarations map cleanly.
+ * - `advanced` runtimes (`codex-sdk`) are NEVER mixed into `primaryItems`.
+ * - When `onlyCompatibleSelectable` is true, the UI explicitly expands the compatible section
+ *   so the user sees the real `Codex SDK（兼容模式）` option instead of a hidden selection.
+ */
+export function partitionQuickCreateRuntimes(
+  classified: readonly ClassifiedQuickRuntime[],
+): PartitionedQuickCreateRuntimes {
+  const primaryAll = classified.filter(r => !r.def.advanced);
+  const primarySupported = primaryAll.filter(r => r.badgeText !== '未支持');
+  const advancedSelectable = classified.filter(r => !!r.def.advanced && r.selectable);
+  const primaryItems = primarySupported.length > 0
+    ? primarySupported
+    : (advancedSelectable.length > 0 ? [] : primaryAll);
+  const hasSelectablePrimary = primaryItems.some(r => r.selectable);
+  const onlyCompatibleSelectable = !hasSelectablePrimary && advancedSelectable.length > 0;
+  return { primaryItems, advancedSelectable, onlyCompatibleSelectable };
+}
+
+export type QuickCreateHostPhase =
+  | 'loading'
+  | 'load_error'
+  | 'ready'
+  | 'local_offline'
+  | 'online_blocked'
+  | 'remote_offline';
+
+export interface QuickCreateHostView {
+  phase: QuickCreateHostPhase;
+  screenTitle: '在本机新建节点' | '新建节点';
+  hostRowLabel: string;
+  showHostSwitch: boolean;
+  readyRemoteAlternatives: OrderedDaemonItem[];
+  otherReadyAlternatives: OrderedDaemonItem[];
+  canShowForm: boolean;
+}
+
+export function resolveQuickCreateHostView(input: {
+  loading: boolean;
+  loadError: string | null;
+  selectedItem: OrderedDaemonItem | null;
+  orderedDaemons: readonly OrderedDaemonItem[];
+}): QuickCreateHostView {
+  const { loading, loadError, selectedItem, orderedDaemons } = input;
+  const isRemoteSelected = Boolean(selectedItem && !selectedItem.isLocal);
+  const screenTitle: '在本机新建节点' | '新建节点' = isRemoteSelected ? '新建节点' : '在本机新建节点';
+  const hostRowLabel = selectedItem
+    ? (selectedItem.isLocal ? '这台电脑' : selectedItem.displayLabel)
+    : '这台电脑';
+  const showHostSwitch = orderedDaemons.length > 1;
+  const readyRemoteAlternatives = orderedDaemons.filter(x => !x.isLocal && x.readyToCreate);
+  const otherReadyAlternatives = orderedDaemons.filter(
+    x => x.readyToCreate && (!selectedItem || x.daemon.daemon_node_id !== selectedItem.daemon.daemon_node_id),
+  );
+
+  let phase: QuickCreateHostPhase;
+  if (loading) {
+    phase = 'loading';
+  } else if (loadError) {
+    phase = 'load_error';
+  } else if (!selectedItem) {
+    phase = 'local_offline';
+  } else if (selectedItem.daemon.online === true && selectedItem.daemon.can_create_nodes !== false) {
+    phase = 'ready';
+  } else if (selectedItem.daemon.online === true && selectedItem.daemon.can_create_nodes === false) {
+    phase = 'online_blocked';
+  } else if (selectedItem.isLocal) {
+    phase = 'local_offline';
+  } else {
+    phase = 'remote_offline';
+  }
+
+  return {
+    phase,
+    screenTitle,
+    hostRowLabel,
+    showHostSwitch,
+    readyRemoteAlternatives,
+    otherReadyAlternatives,
+    canShowForm: phase === 'ready',
+  };
+}
+
+/** Show concrete name validation error ONLY after blur or failed submit attempt. */
+export function shouldShowNameError(input: {
+  nameTouched: boolean;
+  submitAttempted: boolean;
+  nameCheck: NodeNameCheck;
+}): boolean {
+  return (input.nameTouched || input.submitAttempted) && !input.nameCheck.ok;
+}
+
+/** Keyboard ArrowUp/ArrowDown/ArrowLeft/ArrowRight radio cycling across selectable runtimes. */
+export function nextSelectableRuntimeId(
+  items: readonly ClassifiedQuickRuntime[],
+  currentId: string | null | undefined,
+  delta: 1 | -1,
+): string | null {
+  const selectable = items.filter(r => r.selectable);
+  if (selectable.length === 0) return null;
+  const idx = selectable.findIndex(r => r.def.id === currentId);
+  if (idx < 0) return selectable[0]!.def.id;
+  const nextIdx = (idx + delta + selectable.length) % selectable.length;
+  return selectable[nextIdx]!.def.id;
+}
+
+// ── WCAG 2.1 contrast math & deterministic high-contrast semantic fallback (DoD 5) ──
+
+interface RgbTuple { r: number; g: number; b: number }
+
+function parseHexColor(hex: string): RgbTuple | null {
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  const raw = m[1]!;
+  const full = raw.length === 3
+    ? `${raw[0]}${raw[0]}${raw[1]}${raw[1]}${raw[2]}${raw[2]}`
+    : raw;
+  return {
+    r: Number.parseInt(full.slice(0, 2), 16),
+    g: Number.parseInt(full.slice(2, 4), 16),
+    b: Number.parseInt(full.slice(4, 6), 16),
+  };
+}
+
+function rgbToHex(rgb: RgbTuple): string {
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  return `#${[rgb.r, rgb.g, rgb.b].map(c => clamp(c).toString(16).padStart(2, '0')).join('')}`;
+}
+
+function relativeLuminance(hex: string): number | null {
+  const rgb = parseHexColor(hex);
+  if (!rgb) return null;
+  const ch = (v: number) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * ch(rgb.r) + 0.7152 * ch(rgb.g) + 0.0722 * ch(rgb.b);
+}
+
+export function wcagContrastRatioHex(fg: string, bg: string): number {
+  const l1 = relativeLuminance(fg);
+  const l2 = relativeLuminance(bg);
+  if (l1 === null || l2 === null) return 1;
+  const hi = Math.max(l1, l2);
+  const lo = Math.min(l1, l2);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function blendHex(a: string, b: string, t: number): string {
+  const ca = parseHexColor(a);
+  const cb = parseHexColor(b);
+  if (!ca || !cb) return b;
+  return rgbToHex({
+    r: ca.r + (cb.r - ca.r) * t,
+    g: ca.g + (cb.g - ca.g) * t,
+    b: ca.b + (cb.b - ca.b) * t,
+  });
+}
+
+function minContrastOn(fg: string, surfaces: readonly string[]): number {
+  let min = Number.POSITIVE_INFINITY;
+  for (const s of surfaces) {
+    const r = wcagContrastRatioHex(fg, s);
+    if (r < min) min = r;
+  }
+  return Number.isFinite(min) ? min : 1;
+}
+
+function ensureContrastWithBlend(
+  candidate: string,
+  surfaces: readonly string[],
+  fallback: string,
+  minRatio: number,
+  blendTarget?: string,
+): string {
+  if (minContrastOn(candidate, surfaces) >= minRatio) return candidate;
+  if (blendTarget) {
+    for (let step = 1; step <= 12; step++) {
+      const mixed = blendHex(candidate, blendTarget, step / 12);
+      if (minContrastOn(mixed, surfaces) >= minRatio) return mixed;
+    }
+  }
+  if (minContrastOn(fallback, surfaces) >= minRatio) return fallback;
+  return minContrastOn('#ffffff', surfaces) >= minContrastOn('#0b0b0d', surfaces) ? '#ffffff' : '#0b0b0d';
+}
+
+export interface QuickCreateThemeInput {
+  bg: string;
+  card: string;
+  subtleFill: string;
+  railActiveBg: string;
+  rowHover: string;
+  text: string;
+  textSecondary: string;
+  accent: string;
+  onAccent: string;
+  failed: string;
+  running: string;
+  border: string;
+}
+
+export interface QuickCreateContrastPalette {
+  text: string;
+  textSecondary: string;
+  errorText: string;
+  successText: string;
+  onAccent: string;
+  checkmark: string;
+  icon: string;
+  focusRing: string;
+  link: string;
+}
+
+/**
+ * Synthesize contrast-verified semantic colors for LocalQuickCreateScreen across all
+ * 5 themes x light/dark (DoD 5):
+ * - text / textSecondary / errorText / unavailableReason on card, subtleFill, railActiveBg, rowHover, bg >= 4.5:1
+ * - onAccent on accent >= 4.5:1
+ * - checkmark / icon / focusRing >= 3.0:1 (fallback to high-contrast semantic color when below threshold).
+ */
+export function resolveQuickCreateContrastPalette(p: QuickCreateThemeInput): QuickCreateContrastPalette {
+  const allSurfaces = [p.card, p.subtleFill, p.railActiveBg, p.rowHover, p.bg];
+  const isLightBg = (relativeLuminance(p.card) ?? 1) > 0.5;
+  const errorShiftTarget = isLightBg ? '#7f1d1d' : '#fecaca';
+  const successShiftTarget = isLightBg ? '#14532d' : '#bbf7d0';
+
+  const text = ensureContrastWithBlend(p.text, allSurfaces, isLightBg ? '#111113' : '#f4f4f5', 4.5);
+  const textSecondary = ensureContrastWithBlend(p.textSecondary, allSurfaces, text, 4.5, text);
+  const errorText = ensureContrastWithBlend(p.failed, allSurfaces, text, 4.5, errorShiftTarget);
+  const successText = ensureContrastWithBlend(p.running, allSurfaces, text, 4.5, successShiftTarget);
+  const onAccent = ensureContrastWithBlend(p.onAccent, [p.accent], isLightBg ? '#ffffff' : '#0b0b0d', 4.5);
+  const checkmark = ensureContrastWithBlend(p.accent, [p.card, p.railActiveBg, p.rowHover], text, 3.0);
+  const icon = ensureContrastWithBlend(p.textSecondary, [p.bg, p.card, p.subtleFill, p.rowHover], text, 3.0);
+  const focusRing = ensureContrastWithBlend(p.accent, allSurfaces, text, 3.0);
+  const link = ensureContrastWithBlend(p.accent, [p.bg, p.card, p.subtleFill], text, 4.5, text);
+
+  return {
+    text,
+    textSecondary,
+    errorText,
+    successText,
+    onAccent,
+    checkmark,
+    icon,
+    focusRing,
+    link,
+  };
+}
+
+export interface QuickCreateContrastCheckRow {
+  pair: string;
+  fg: string;
+  bg: string;
+  ratio: number;
+  min: number;
+  pass: boolean;
+}
+
+export function auditQuickCreateThemeContrast(p: QuickCreateThemeInput): {
+  resolved: QuickCreateContrastPalette;
+  checks: QuickCreateContrastCheckRow[];
+  allPass: boolean;
+} {
+  const resolved = resolveQuickCreateContrastPalette(p);
+  const surfaces: Array<[string, string]> = [
+    ['card', p.card],
+    ['subtleFill', p.subtleFill],
+    ['railActiveBg', p.railActiveBg],
+    ['rowHover', p.rowHover],
+  ];
+  const checks: QuickCreateContrastCheckRow[] = [];
+  const push = (pair: string, fg: string, bg: string, min: number) => {
+    const ratio = wcagContrastRatioHex(fg, bg);
+    checks.push({ pair, fg, bg, ratio: Math.round(ratio * 100) / 100, min, pass: ratio >= min });
+  };
+  for (const [name, bg] of surfaces) {
+    push(`text/${name}`, resolved.text, bg, 4.5);
+    push(`textSecondary/${name}`, resolved.textSecondary, bg, 4.5);
+    push(`errorText/${name}`, resolved.errorText, bg, 4.5);
+    push(`unavailableReason/${name}`, resolved.textSecondary, bg, 4.5);
+  }
+  push('onAccent/accent', resolved.onAccent, p.accent, 4.5);
+  push('checkmark/railActiveBg', resolved.checkmark, p.railActiveBg, 3.0);
+  push('checkmark/card', resolved.checkmark, p.card, 3.0);
+  push('icon/card', resolved.icon, p.card, 3.0);
+  push('icon/subtleFill', resolved.icon, p.subtleFill, 3.0);
+  push('focusRing/card', resolved.focusRing, p.card, 3.0);
+  push('focusRing/subtleFill', resolved.focusRing, p.subtleFill, 3.0);
+  push('focusRing/railActiveBg', resolved.focusRing, p.railActiveBg, 3.0);
+  push('focusRing/rowHover', resolved.focusRing, p.rowHover, 3.0);
+  return { resolved, checks, allPass: checks.every(c => c.pass) };
 }
