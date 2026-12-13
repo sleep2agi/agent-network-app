@@ -5,6 +5,9 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.713:",
+  "- 手机上的表格按真表格排，列宽会适应，太宽可以横向滑动（#6181 / PR #2034）",
+  "",
   "What's new in 0.2.712:",
   "新安装默认用暖光主题，已保存的主题不变（#6177 / PR #2026）",
   "",
@@ -2924,6 +2927,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.712": "2026-12-13T14:28:28Z",
   "0.2.711": "2026-12-13T13:07:17Z",
   "0.2.710": "2026-12-13T11:52:22Z",
   "0.2.709": "2026-12-13T09:44:40Z",
