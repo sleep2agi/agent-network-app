@@ -642,6 +642,11 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.709:
+            切模型或代理后，选择层立刻关闭（#6164 / PR #2018）
+
+            - 选完模型或代理，面板马上收起，界面先显示新的选择。
+
             What's new in 0.2.708:
             快速创建页改成单列，聊天信息卡对齐（#6166 / #6165）
 
