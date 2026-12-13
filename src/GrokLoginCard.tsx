@@ -339,6 +339,7 @@ export function GrokLoginModal({
     const loginId = activeLoginIdRef.current ?? cached?.loginId ?? null;
     activeLoginIdRef.current = null;
     activeGrokChallenges.delete(key);
+    setPhase({ kind: 'starting' });
     if (loginId && nodeIdRef.current) {
       void cancelGrokLoginBestEffort(cfgRef.current, nodeIdRef.current, loginId);
     }
@@ -356,13 +357,16 @@ export function GrokLoginModal({
     }
   }, [scopeKey, stopPollingOnly]);
 
-  // Reset switchConfirmed when modal closes.
+  // Reset switchConfirmed (and stale cancelled phase) when modal closes.
   useEffect(() => {
     if (!open) {
       stopPollingOnly();
       activeLoginIdRef.current = null;
       setSwitchConfirmed(false);
       setCopied(false);
+      if (!activeGrokChallenges.has(scopeKeyRef.current)) {
+        setPhase({ kind: 'starting' });
+      }
     }
   }, [open, stopPollingOnly]);
 
