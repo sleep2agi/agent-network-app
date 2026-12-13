@@ -8,6 +8,7 @@ import {
   type ComposerVariantPillState,
 } from './composer-model-label';
 import { confirmComposerModelSwitch, confirmComposerVariantSwitch } from './composer-model-palette';
+import { confirmComposerAgentSwitch } from './composer-agent';
 import { variantWritable, type VariantChoices } from './node-variant-patch';
 import { resolvePalette, THEME_STYLE_IDS, type ThemeMode, type ThemeStyleId } from './theme';
 
@@ -17,6 +18,16 @@ export const COMPOSER_CONFIG_FRESHNESS_MS = 35_000;
 /** 聊天层档位确认轮询间隔（ms）：覆盖 1.5s / 6s 延迟并能在 ~12s 内诚实落入「尚未确认」。 */
 export const VARIANT_CONFIRM_RETRY_DELAYS_MS: readonly number[] = [
   300, 1200, 1500, 1500, 1500, 2000, 2000, 2000,
+];
+
+/** #6164 聊天层后台热切换模型读回轮询间隔（ms）：首轮 0ms 捕获快回执，后续后台覆盖心跳延迟，绝不阻塞浮层。 */
+export const MODEL_CONFIRM_HOT_POLL_DELAYS_MS: readonly number[] = [
+  0, 350, 750, 1200, 1500,
+];
+
+/** #6164 聊天层后台 Agent 切换读回轮询间隔（ms）：替代旧弹窗内 12×500ms 阻塞。 */
+export const AGENT_CONFIRM_POLL_DELAYS_MS: readonly number[] = [
+  0, 350, 750, 1200, 1500,
 ];
 
 /** 同域会话级有效配置快照：按不透明 scope 引用隔离，换账号/网络/节点/会话当帧失效。 */
@@ -212,6 +223,43 @@ export type ModelWriteState =
       reason: string;
     };
 
+export type AgentWriteState =
+  | { kind: 'idle' }
+  | {
+      kind: 'pending';
+      scope: object;
+      nodeId: string;
+      requestedAgent: string;
+      previousAgent: string | undefined;
+      baseRevision?: number;
+      updateId?: string;
+    }
+  | {
+      kind: 'unconfirmed';
+      scope: object;
+      nodeId: string;
+      requestedAgent: string;
+      previousAgent: string | undefined;
+      baseRevision?: number;
+      updateId?: string;
+      reason: string;
+    }
+  | {
+      kind: 'rejected';
+      scope: object;
+      nodeId: string;
+      requestedAgent: string;
+      previousAgent: string | undefined;
+      reason: string;
+    }
+  | {
+      kind: 'confirmed';
+      scope: object;
+      nodeId: string;
+      agent: string;
+      confirmedAt: number;
+    };
+
 export function activeVariantWriteState(state: VariantWriteState, scope: object): VariantWriteState {
   if (state.kind === 'idle') return state;
   return state.scope === scope ? state : { kind: 'idle' };
@@ -222,16 +270,22 @@ export function activeModelWriteState(state: ModelWriteState, scope: object): Mo
   return state.scope === scope ? state : { kind: 'idle' };
 }
 
+export function activeAgentWriteState(state: AgentWriteState, scope: object): AgentWriteState {
+  if (state.kind === 'idle') return state;
+  return state.scope === scope ? state : { kind: 'idle' };
+}
+
 /** 区分明确拒绝（4xx/冲突/业务 ok:false）与传输结果未知（5xx/408/断流/异常）。 */
 export function isUncertainNodeConfigWriteResult(res: UpdateNodeConfigResult): boolean {
   return !res.ok && !res.conflict && (res as { uncertain?: boolean }).uncertain === true;
 }
 
-/** #6159 / #88044：同节点模型与思考档位写入互斥，覆盖 pending 与 unconfirmed（未决态仍禁止发起新写入，只读刷新不受阻）。 */
+/** #6159 / #6164 / #88044：同节点模型、思考档位与 Agent 写入互斥，覆盖 pending 与 unconfirmed（未决态仍禁止发起新写入，只读刷新不受阻）。 */
 export function isNodeConfigWriteBlocked(input: {
   writeBusy: boolean;
   variantWrite: VariantWriteState;
   modelWrite: ModelWriteState;
+  agentWrite?: AgentWriteState;
   scope: object;
 }): boolean {
   if (input.writeBusy) return true;
@@ -239,6 +293,10 @@ export function isNodeConfigWriteBlocked(input: {
   if (vw.kind === 'pending' || vw.kind === 'unconfirmed') return true;
   const mw = activeModelWriteState(input.modelWrite, input.scope);
   if (mw.kind === 'pending' || mw.kind === 'unconfirmed') return true;
+  if (input.agentWrite) {
+    const aw = activeAgentWriteState(input.agentWrite, input.scope);
+    if (aw.kind === 'pending' || aw.kind === 'unconfirmed') return true;
+  }
   return false;
 }
 
@@ -367,6 +425,49 @@ export function evaluateModelWriteReadback(input: {
     return { kind: 'confirmed' };
   }
   return { kind: 'pending', reason: last?.status === 'applied' ? 'awaiting_effective_model' : (last?.status || 'restarting_or_pending') };
+}
+
+/**
+ * #6164 评估一次 config 读回对在途/待复核 Agent 写入的结论：
+ * - confirmed：本次 update_id 终局 applied 且读回 agent 匹配请求值；或提交丢回执（无 updateId）但 revision 推进且 agent 收敛至目标值；
+ * - rejected：本次 update_id（或丢回执但 revision 推进）明确终局 failed/rejected/timeout，或已终局 applied 但读回 agent 不匹配（agent_readback_mismatch）；
+ * - pending：仍在等待（读回空 / 错 update_id / 非终局 pending / 旧 revision）。
+ */
+export function evaluateAgentWriteReadback(input: {
+  after: NodeConfigRead | null;
+  updateId?: string;
+  requestedAgent: string;
+  baseRevision?: number;
+}): { kind: 'confirmed' } | { kind: 'rejected'; reason: string } | { kind: 'pending'; reason: string } {
+  const { after, updateId, requestedAgent, baseRevision } = input;
+  if (!after) return { kind: 'pending', reason: 'empty_readback' };
+  const last = after.last_update;
+  const sameUpdate = !!updateId && !!last?.update_id && last.update_id === updateId;
+  const revBumped = typeof baseRevision === 'number'
+    && typeof after.config_revision === 'number'
+    && after.config_revision > baseRevision;
+  const observed = typeof after.agent === 'string' ? after.agent.trim() : '';
+
+  if (!updateId) {
+    if (!revBumped) return { kind: 'pending', reason: 'awaiting_revision_advance' };
+    if (last?.status === 'rejected' || last?.status === 'failed' || last?.status === 'timeout') {
+      return { kind: 'rejected', reason: (last.error || last.status || 'failed').trim() };
+    }
+    if (observed === requestedAgent && (!last || (last.status === 'applied' && last.terminal !== false))) {
+      return { kind: 'confirmed' };
+    }
+    if (last?.terminal === true && last.status === 'applied' && observed && observed !== requestedAgent) {
+      return { kind: 'rejected', reason: 'agent_readback_mismatch' };
+    }
+    return { kind: 'pending', reason: 'dropped_submit_unconfirmed' };
+  }
+
+  const verdict = confirmComposerAgentSwitch({ after, updateId, requested: requestedAgent });
+  if (verdict.confirmed) return { kind: 'confirmed' };
+  if (sameUpdate && (last?.terminal === true || last?.status === 'applied' || last?.status === 'failed' || last?.status === 'rejected' || last?.status === 'timeout')) {
+    return { kind: 'rejected', reason: verdict.reason };
+  }
+  return { kind: 'pending', reason: verdict.reason };
 }
 
 /** 构造独立档位选择器的可选行（只列当前模型实报可选值 + 允许重置时的「默认 · 由模型决定」）。 */

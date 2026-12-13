@@ -40,15 +40,20 @@ import {
 import { nodeProviderDaemon } from './node-provider-target';
 import { modelControlAvailability } from './node-model-change';
 import { buildConfigPatch, variantAfterModelSwitch, type VariantChoices } from './node-variant-patch';
-import { evaluateModelWriteReadback, isUncertainNodeConfigWriteResult, pickAccessibleAccent } from './composer-variant-state';
+import { evaluateModelWriteReadback, isConfigAuthLossError, isUncertainNodeConfigWriteResult, pickAccessibleAccent } from './composer-variant-state';
 import { composerAgentCurrent, composerAgentSectionVisible, composerAgentSwitchable, composerAgents, confirmComposerAgentSwitch } from './composer-agent';
 import './i18n-composer-agent';
 import {
+  catalogSnapshotsEqual,
+  clearScopedCatalogCache,
   confirmComposerModelSwitch,
   composerModelSwitchUnsupported,
+  getScopedCatalogCache,
   paletteCatalogModels,
   paletteCurrentKey,
   paletteView,
+  setScopedCatalogCache,
+  type CatalogCacheScope,
   type PaletteCatalogSnapshot,
   type PaletteRow,
 } from './composer-model-palette';
@@ -89,6 +94,19 @@ interface Props {
   onWriteBusyChange?: (busy: boolean) => void;
   /** #6159 / #88022：AGY 模型行点选交由聊天层乐观立即收起（≤250ms）并后台确认/失败回退。 */
   onOptimisticAgyModelSelect?: (modelId: string, activeConfig: NodeConfigRead | null) => void;
+  /** #6164：全 Runtime（OpenCode V2 / AGY / 非 AGY ACP）模型切换统一乐观秒关 + 后台确认/失败回退。 */
+  onOptimisticModelSelect?: (input: {
+    modelId: string;
+    previousModel: string;
+    activeConfig: NodeConfigRead | null;
+    choices?: VariantChoices;
+    currentVariant?: string | null | undefined;
+    requireEffectiveModel?: boolean;
+    hotCapable?: boolean;
+    isOpenCodeV2?: boolean;
+  }) => void;
+  /** #6164：切 Agent 统一乐观秒关 + 后台静默确认/失败回退（消灭弹窗内 12×500ms 阻塞）。 */
+  onOptimisticAgentSelect?: (agent: string, activeConfig: NodeConfigRead) => void;
   onModelSwitched?: (info: { nextModel: string; choices: VariantChoices; needsReselect: boolean }) => void;
   onReadback: (value: NodeConfigRead | null) => void;
   onClose: () => void;
@@ -207,6 +225,8 @@ export default function ComposerModelPalette({
   onUncertainModelWrite,
   onWriteBusyChange,
   onOptimisticAgyModelSelect,
+  onOptimisticModelSelect,
+  onOptimisticAgentSelect,
   onModelSwitched,
   onReadback,
   onClose,
@@ -219,12 +239,32 @@ export default function ComposerModelPalette({
   const [providerModalOpen, setProviderModalOpen] = useState(false);
   // #6159: Provider 设置、来源说明与 Agent 收纳进次级「更多设置」，默认收起不堆在模型列表底。
   const [moreOpen, setMoreOpen] = useState(false);
+  const catalogCacheScope = useMemo<CatalogCacheScope | null>(() => (
+    node && isOpenCodeV2Node(node)
+      ? {
+          profileId: cfg.profileId ?? null,
+          serverUrl: cfg.serverUrl,
+          networkId: cfg.networkId ?? null,
+          nodeId: node.node_id,
+        }
+      : null
+  ), [node?.node_id, node?.runtime, node?.opencode_generation, node?.config_snapshot?.flags?.opencodeGeneration, cfg.profileId, cfg.serverUrl, cfg.networkId]);
+
   // 清单不是这台节点自己的（来自同类节点）时的说明；null = 来源就是这台节点。
-  const [catalogNote, setCatalogNote] = useState<string | null>(null);
-  const [catalog, setCatalog] = useState<{ snapshot: PaletteCatalogSnapshot | null; loading: boolean; error: string | null }>({
-    snapshot: null,
-    loading: true,
-    error: null,
+  const [catalogNote, setCatalogNote] = useState<string | null>(() => (
+    catalogCacheScope ? (getScopedCatalogCache(catalogCacheScope)?.note ?? null) : null
+  ));
+  // #6164：同域会话级目录缓存优先秒开（零白屏等待 queue/poll），其次用节点自报清单首帧直出。
+  const [catalog, setCatalog] = useState<{ snapshot: PaletteCatalogSnapshot | null; loading: boolean; error: string | null }>(() => {
+    if (catalogCacheScope) {
+      const cached = getScopedCatalogCache(catalogCacheScope);
+      if (cached) return { snapshot: cached.snapshot, loading: false, error: null };
+    }
+    if (node && isOpenCodeV2Node(node)) {
+      const reported = reportedCatalogWithVariants(node.opencode_catalog, node.opencode_catalog_variants);
+      if (reported.length) return { snapshot: { models: reported } as PaletteCatalogSnapshot, loading: false, error: null };
+    }
+    return { snapshot: null, loading: true, error: null };
   });
   // #4976 —— 终态是错误时必须能重来一次（超时/节点暂时没回），不要求用户关掉面板重开。
   const [catalogAttempt, setCatalogAttempt] = useState(0);
@@ -347,22 +387,39 @@ export default function ComposerModelPalette({
 
   // 目录：只读这台节点的 OpenCode V2 服务器。没有 daemon 绑定 / 不是 V2 / 超时
   // 都显示真实原因，不换别的节点目录、不退回内置清单。
+  // #6164：同作用域命中会话级缓存时首帧直接呈现缓存并静默后台刷新，数据有变才平滑更新。
   useEffect(() => {
     if (!node) { setCatalog({ snapshot: null, loading: true, error: null }); return; }
     let live = true;
-    setCatalog({ snapshot: null, loading: true, error: null });
     if (!isOpenCodeV2Node(node)) {
       setCatalog({ snapshot: null, loading: false, error: catalogErrorText('not_opencode_v2') });
       return () => { live = false; };
     }
+    const cachedCatalog = catalogCacheScope ? getScopedCatalogCache(catalogCacheScope) : null;
     // 节点自己上报到 Hub 的模型清单（GET /api/nodes 的 `opencode_catalog`）—— 真实来源，不是内置清单。
     // 档位也来自节点自报（opencode_catalog_variants，admin 2026-11-11「有没有让他正常上报」）。
     const reported = reportedCatalogWithVariants(node.opencode_catalog, node.opencode_catalog_variants);
     const reportedSnapshot = reported.length ? { models: reported } as PaletteCatalogSnapshot : null;
-    // daemon 代读失败时：有上报清单就用它（收编来的节点 Hub 上没有「daemon 创建」记录，代读会被拒
-    // node_not_found —— admin 2026-11-11 截图），没有才显示**翻译过的**原因，不再露原始错误码。
-    setCatalogNote(null);
+    if (cachedCatalog) {
+      setCatalogNote(cachedCatalog.note);
+      setCatalog(prev => (!prev.loading && !prev.error && catalogSnapshotsEqual(prev.snapshot, cachedCatalog.snapshot)
+        ? prev
+        : { snapshot: cachedCatalog.snapshot, loading: false, error: null }));
+    } else {
+      setCatalogNote(null);
+      setCatalog({ snapshot: null, loading: true, error: null });
+    }
+    // daemon 代读失败时：有同域缓存优先保留缓存（失权除外），其次用节点自报清单，没有才显示翻译过的原因。
     const failWith = (error: string | undefined) => {
+      if (catalogCacheScope && isConfigAuthLossError(error)) {
+        clearScopedCatalogCache(catalogCacheScope);
+      } else if (cachedCatalog) {
+        setCatalog(prev => (!prev.loading && !prev.error && catalogSnapshotsEqual(prev.snapshot, cachedCatalog.snapshot)
+          ? prev
+          : { snapshot: cachedCatalog.snapshot, loading: false, error: null }));
+        setCatalogNote(cachedCatalog.note);
+        return;
+      }
       if (reportedSnapshot) { setCatalog({ snapshot: reportedSnapshot, loading: false, error: null }); return; }
       // admin 2026-11-11（天马总运维截图）：手动启动、旧版本的节点既没人代读也没自报，面板只剩一段红字，
       // 连换模型都做不到。先用同 runtime 其他节点自报的清单兜底，并写明来源；都没有才显示原因。
@@ -379,7 +436,9 @@ export default function ComposerModelPalette({
     };
     // admin 2026-11-13：V2 节点有 daemon 时代读要排队 + 轮询（最长 15s），转圈很久。节点早已自报过清单，
     // 先把它画出来，代读回来再静默换成更新鲜的快照；代读失败就保持自报清单（failWith 同口径）。
-    if (reportedSnapshot) setCatalog({ snapshot: reportedSnapshot, loading: false, error: null });
+    if (!cachedCatalog) {
+      if (reportedSnapshot) setCatalog({ snapshot: reportedSnapshot, loading: false, error: null });
+    }
     const daemonNodeId = nodeProviderDaemon(node);
     if (!daemonNodeId) {
       // A node started by hand (`anet node start`, opencode-cli co-presence) has no daemon
@@ -412,14 +471,19 @@ export default function ComposerModelPalette({
           // #4610：快照优先（更新鲜），但快照没给档位的模型用 Hub 自报的档位补上 ——
           // 否则老 daemon 的快照只有模型 id，档位 pill 永远「未知」。
           const merged = mergeReportedVariants(polled.snapshot as unknown as PaletteCatalogSnapshot, reported);
-          setCatalog({ snapshot: (merged ?? polled.snapshot) as unknown as PaletteCatalogSnapshot, loading: false, error: null });
+          const nextSnapshot = (merged ?? polled.snapshot) as unknown as PaletteCatalogSnapshot;
+          if (catalogCacheScope) setScopedCatalogCache(catalogCacheScope, nextSnapshot, { note: null });
+          setCatalogNote(null);
+          setCatalog(prev => (!prev.loading && !prev.error && catalogSnapshotsEqual(prev.snapshot, nextSnapshot)
+            ? prev
+            : { snapshot: nextSnapshot, loading: false, error: null }));
           return;
         }
       }
       if (live) failWith('unavailable');
     })();
     return () => { live = false; };
-  }, [catalogAttempt, node?.node_id, node?.runtime, node?.lifecycle_daemon_node_id, node?.adoption?.status, node?.adoption?.daemon_node_id, (node?.opencode_catalog ?? []).join('|'), (node?.opencode_catalog_variants ?? []).join('|'), cfg.serverUrl, cfg.networkId, cfg.profileId, cfg.token]);
+  }, [catalogAttempt, catalogCacheScope, node?.node_id, node?.runtime, node?.lifecycle_daemon_node_id, node?.adoption?.status, node?.adoption?.daemon_node_id, (node?.opencode_catalog ?? []).join('|'), (node?.opencode_catalog_variants ?? []).join('|'), cfg.serverUrl, cfg.networkId, cfg.profileId, cfg.token]);
 
   const view = paletteView({
     snapshot: catalog.snapshot,
@@ -458,6 +522,10 @@ export default function ComposerModelPalette({
 
   const applyAgent = async (agent: string) => {
     if (!node || !config || !agentWritable || lock.current || effectiveBusy || !agents.includes(agent) || config.agent === agent) return;
+    if (onOptimisticAgentSelect) {
+      onOptimisticAgentSelect(agent, config);
+      return;
+    }
     setModelSwitchUnsupported(false);
     const requestScope = scope;
     const requestCfg = cfg;
@@ -526,6 +594,19 @@ export default function ComposerModelPalette({
     if (!availability.enabled) {
       setErrorText(availability.hint);
       setErrorDetail(null);
+      return;
+    }
+    if (onOptimisticModelSelect) {
+      onOptimisticModelSelect({
+        modelId: row.key,
+        previousModel: currentKey ?? '',
+        activeConfig: config,
+        choices: row.choices,
+        currentVariant,
+        requireEffectiveModel: true,
+        hotCapable: v2,
+        isOpenCodeV2: v2,
+      });
       return;
     }
     lock.current = true;
@@ -736,6 +817,17 @@ export default function ComposerModelPalette({
       if (!checked.ok) { setAcpError(acpModelErrorText(checked.error)); return; }
       if (explicitModel !== undefined && checked.value === activeAcpModel && (!currentModel || checked.value === currentModel.trim())) {
         closeRef.current();
+        return;
+      }
+      if (onOptimisticModelSelect) {
+        onOptimisticModelSelect({
+          modelId: checked.value,
+          previousModel: activeAcpModel,
+          activeConfig: config ?? null,
+          requireEffectiveModel: true,
+          hotCapable: agyRuntime && agyHotCapable,
+          isOpenCodeV2: false,
+        });
         return;
       }
       setAcpSaving(true);
@@ -1447,7 +1539,13 @@ export default function ComposerModelPalette({
           node={node}
           onClose={() => setProviderModalOpen(false)}
           onCatalogChanged={snap => {
-            if (snap) setCatalog({ snapshot: snap, loading: false, error: null });
+            if (snap) {
+              if (catalogCacheScope) setScopedCatalogCache(catalogCacheScope, snap, { note: null });
+              setCatalogNote(null);
+              setCatalog({ snapshot: snap, loading: false, error: null });
+            } else if (catalogCacheScope) {
+              clearScopedCatalogCache(catalogCacheScope);
+            }
             setCatalogAttempt(n => n + 1);
             onProviderChanged?.();
           }}
