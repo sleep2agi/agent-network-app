@@ -7313,6 +7313,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         sessionControlTarget={backgroundTarget}
         onOpenAgyLogin={agyCapable ? () => { setInfoOpen(false); setAgyLoginOpen(true); } : undefined}
         onOpenContextDetails={openContextDetailsFromInfo}
+        suppressDismiss={grokLoginOpen}
         onClose={() => setInfoOpen(false)}
         onDismiss={flushInfoReturnFocus}
         onRow={onInfoRow}
@@ -7440,7 +7441,6 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           }
           onClose={() => {
             setGrokLoginOpen(false);
-            setGrokLoginEntry(null);
           }}
           onDone={() => {
             const doneCfg = cfg;

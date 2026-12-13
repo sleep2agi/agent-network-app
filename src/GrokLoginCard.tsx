@@ -313,9 +313,11 @@ export function GrokLoginModal({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const returnFocusSelectorRef = useRef(returnFocusSelector);
-  returnFocusSelectorRef.current = returnFocusSelector;
   const successFocusSelectorRef = useRef(successFocusSelector);
-  successFocusSelectorRef.current = successFocusSelector;
+  if (open) {
+    returnFocusSelectorRef.current = returnFocusSelector;
+    successFocusSelectorRef.current = successFocusSelector;
+  }
 
   const stopPollingOnly = useCallback(() => {
     openGenRef.current += 1;
@@ -393,10 +395,34 @@ export function GrokLoginModal({
       }
     }, 20);
 
+    let escapeKeyupCleanup: (() => void) | null = null;
+    const armEscapeKeyupSwallow = () => {
+      escapeKeyupCleanup?.();
+      const swallowKeyup = (ev: KeyboardEvent) => {
+        if (ev.key !== 'Escape') return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation?.();
+        cleanup();
+      };
+      const timer = setTimeout(() => cleanup(), 400);
+      const cleanup = () => {
+        clearTimeout(timer);
+        doc.removeEventListener('keyup', swallowKeyup, true);
+        if (escapeKeyupCleanup === cleanup) escapeKeyupCleanup = null;
+      };
+      escapeKeyupCleanup = cleanup;
+      doc.addEventListener('keyup', swallowKeyup, true);
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation?.();
+        // React Native Web's <Modal> closes on document 'keyup' (bubble); swallow the paired
+        // Escape keyup so an underlying <Modal> (e.g. mobile ChatInfoPanel) stays mounted.
+        armEscapeKeyupSwallow();
         stopPollingOnly();
         onCloseRef.current();
         return;

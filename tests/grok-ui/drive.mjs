@@ -516,6 +516,10 @@ try {
       await page.locator(tid('chat-info-row-grokLogin')).first().waitFor({ state: 'visible', timeout: 6000 });
       await page.locator(tid('chat-info-grok-quota-panel-toggle')).first().click();
       await page.locator(tid('chat-info-grok-quota-panel-body')).first().waitFor({ state: 'visible', timeout: 6000 });
+      await page.evaluate(() => {
+        const list = document.querySelector('[data-testid="chat-info-list"]');
+        if (list) list.scrollTop = 0;
+      });
       await page.waitForTimeout(200);
       const infoOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       await page.screenshot({ path: `${OUT}/${infoIdx}-phone-390-${theme}-grok-info-and-account.png` });
