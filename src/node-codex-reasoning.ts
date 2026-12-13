@@ -27,7 +27,7 @@ export function afterPollReasoning(
   const requested = phase.requested;
   if (
     view
-    && view.config_revision > phase.baseRevision
+    && (view.config_revision > phase.baseRevision || phase.hot === true)
     && normalizeCodexReasoningEffort(view.flags?.modelReasoningEffort) === requested
   ) {
     return { kind: 'applied', model: requested };
