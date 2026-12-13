@@ -291,6 +291,14 @@ async function openNodeDetail({
   return { ctx, page, pageErrors, targetAlias };
 }
 
+// Helper: move real keyboard focus (:focus-visible=true in Blink) onto selector via Tab / Shift+Tab
+async function keyboardFocus(page, selector) {
+  await page.locator(selector).focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await page.waitForTimeout(40);
+}
+
 // Helper: measure real DOM composited WCAG contrast for an element (text or border/icon)
 async function measureRealDomContrast(page, selector, opts = {}) {
   return page.evaluate(({ sel, mode }) => {
@@ -569,10 +577,7 @@ try {
           await page.mouse.click(tokTabs.t24.x + tokTabs.t24.w / 2, tokTabs.t24.b - 2);
           await page.waitForTimeout(150);
           const totalAfter24h = await page.locator(tid('node-overview-token-usage-total-value')).innerText();
-          // Switch input modality to keyboard so Chromium :focus-visible matches on .focus()
-          await page.keyboard.press('Shift');
-          await page.locator(tid('node-overview-token-usage-tab-24h')).focus();
-          await page.waitForTimeout(50);
+          await keyboardFocus(page, tid('node-overview-token-usage-tab-24h'));
           const tokFocus = await measureRealDomContrast(page, tid('node-overview-token-usage-tab-24h'), { mode: 'focusRing' });
           ck('R1: 390 TokenUsageCard top/bottom edge clicks switch 24h↔7d and keyboard focus ring ≥3:1',
             totalAfter7d !== totalAfter24h && totalAfter7d.includes('1.2') && totalAfter24h.includes('184') && !!tokFocus && tokFocus.ratio >= 3,
@@ -1083,17 +1088,11 @@ try {
           await page.mouse.up();
 
           // Measure 2px keyboard focus rings on picker trigger, degraded badge, and TokenUsageCard 24h tab
-          await page.keyboard.press('Shift');
-          await page.locator(tid('node-section-picker-trigger')).focus();
-          await page.waitForTimeout(30);
+          await keyboardFocus(page, tid('node-section-picker-trigger'));
           const pickerFocus = await measureRealDomContrast(page, tid('node-section-picker-trigger'), { mode: 'focusRing' });
-          await page.locator(tid('node-degraded')).focus();
-          await page.waitForTimeout(30);
+          await keyboardFocus(page, tid('node-degraded'));
           const degFocus = await measureRealDomContrast(page, tid('node-degraded'), { mode: 'focusRing' });
-          // Switch input modality to keyboard so Chromium :focus-visible matches on .focus()
-          await page.keyboard.press('Shift');
-          await page.locator(tid('node-overview-token-usage-tab-24h')).focus();
-          await page.waitForTimeout(30);
+          await keyboardFocus(page, tid('node-overview-token-usage-tab-24h'));
           const tabFocus = await measureRealDomContrast(page, tid('node-overview-token-usage-tab-24h'), { mode: 'focusRing' });
 
           const textRatios = [aliasC?.ratio, statusC?.ratio, subC?.ratio, pickerC?.ratio, addC?.ratio].filter(Boolean);
