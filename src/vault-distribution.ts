@@ -4,10 +4,117 @@
 //   · 本模块只处理「键名」与「目标节点/Daemon ID」，绝不触碰、不接收、不记录任何密钥明文；
 //   · 批量分发时按 Daemon 串行排队，避免同宿主机多个子节点同时写 scoped-secrets.json 撞 secret_store_busy，
 //     不同宿主机与独立节点之间并发执行以保证分发速度。
-import type { HubConfig, HubNode, SecretGrantSyncState } from './api';
+import type { HubConfig, HubNode, SecretGrantSyncState, SecretGrantUsageScope } from './api';
+import { t } from './i18n';
+import './i18n-vault-broker';
 import { selectChatSecretScopes } from './chat-secret-request';
 import type { SecretActivation, SecretResult, SecretScope, SecretWrite } from './scoped-secrets';
 import { validSecretKey } from './scoped-secrets';
+
+export const BROKER_DEPLOY_VERCEL_SCOPE = 'broker_deploy_vercel' as const;
+export const BROKER_DEPLOY_VERCEL_ALLOWED_KEYS = [
+  'VERCEL_TOKEN',
+  'VERCEL_ORG_ID',
+  'VERCEL_PROJECT_ID',
+] as const;
+const BROKER_DEPLOY_VERCEL_ALLOWED_KEY_SET: ReadonlySet<string> = new Set(BROKER_DEPLOY_VERCEL_ALLOWED_KEYS);
+
+const KNOWN_BROKER_REASON_KEYS: ReadonlySet<string> = new Set([
+  'external_secret_server_unsupported',
+  'secret_broker_not_capable',
+  'unverified_opencode_v2_version',
+  'sse_event_stream_unavailable',
+  'deploy_broker_mcp_not_connected',
+  'vercel_binary_not_found',
+  'untrusted_vercel_binary',
+  'session_not_bound',
+  'borrowed_v1_unsupported',
+  'external_codex_unsupported',
+  'not_shared_v2_server',
+  'deploy_broker_server_stopped',
+  'broker_identity_incomplete',
+  'broker_key_not_supported_by_node',
+]);
+
+export function isBrokerDeployVercelKey(key: string): boolean {
+  return typeof key === 'string' && BROKER_DEPLOY_VERCEL_ALLOWED_KEY_SET.has(key.trim());
+}
+
+export function brokerReasonLabel(reason: string | null | undefined): string {
+  const clean = typeof reason === 'string' ? reason.trim() : '';
+  if (clean && KNOWN_BROKER_REASON_KEYS.has(clean)) {
+    return t(`vaultBroker.reason.${clean}`);
+  }
+  return t('vaultBroker.reason.unknown');
+}
+
+export function usageScopeBadgeLabel(usageScope?: SecretGrantUsageScope | null): string | null {
+  return usageScope === BROKER_DEPLOY_VERCEL_SCOPE ? t('vaultBroker.scopeBadge') : null;
+}
+
+export interface NodeBrokerCapability {
+  capable: boolean;
+  scopes: string[];
+  keys: string[] | null;
+  unsupportedReason: string | null;
+}
+
+/**
+ * 解析节点的窄用途部署代理能力（`#6188`）：
+ * - 优先读取 `/api/nodes` 顶层投影字段 `secret_broker_*`，其次兼容 `config_snapshot.secret_broker`；
+ * - 老 Hub 未返回相关字段时一律回退 `{ capable: false, ... }`，绝不误开部署或通用环境授权。
+ */
+export function nodeBrokerCapability(n: HubNode | null | undefined): NodeBrokerCapability {
+  if (!n || n.role === 'host_supervisor') {
+    return { capable: false, scopes: [], keys: null, unsupportedReason: null };
+  }
+  const snap = n.config_snapshot?.secret_broker;
+  const rawCapable = typeof n.secret_broker_capable === 'boolean'
+    ? n.secret_broker_capable
+    : snap?.capable === true;
+  const rawScopes = Array.isArray(n.secret_broker_scopes)
+    ? n.secret_broker_scopes
+    : Array.isArray(snap?.scopes)
+      ? snap.scopes
+      : [];
+  const scopes = [...new Set(rawScopes.filter((s): s is string => typeof s === 'string' && s === BROKER_DEPLOY_VERCEL_SCOPE))];
+  const rawKeys = Array.isArray(n.secret_broker_keys)
+    ? n.secret_broker_keys
+    : Array.isArray(snap?.keys)
+      ? snap.keys
+      : null;
+  const keys = rawKeys !== null
+    ? [...new Set(rawKeys.filter((k): k is string => typeof k === 'string' && BROKER_DEPLOY_VERCEL_ALLOWED_KEY_SET.has(k)))].sort()
+    : null;
+  const unsupportedReason = typeof n.secret_broker_unsupported_reason === 'string' && n.secret_broker_unsupported_reason.trim()
+    ? n.secret_broker_unsupported_reason.trim()
+    : typeof snap?.unsupported_reason === 'string' && snap.unsupported_reason.trim()
+      ? snap.unsupported_reason.trim()
+      : null;
+
+  if (!rawCapable || scopes.length === 0) {
+    return { capable: false, scopes: [], keys: null, unsupportedReason };
+  }
+  return { capable: true, scopes, keys, unsupportedReason: null };
+}
+
+/**
+ * 判断节点是否允许走 `broker_deploy_vercel` 仅部署命令授权：
+ * - 严禁 `host_supervisor` 宿主机（不支持整台机器盲继承）；
+ * - 必须具备 `secret_broker_capable` 且声明 `broker_deploy_vercel`；
+ * - 若传入 `vaultKey`，必须命中白名单且未被节点 `secret_broker_keys` 排除。
+ */
+export function isBrokerDeployVercelCapableNode(n: HubNode, vaultKey?: string): boolean {
+  if (!n || n.role === 'host_supervisor') return false;
+  const cap = nodeBrokerCapability(n);
+  if (!cap.capable || !cap.scopes.includes(BROKER_DEPLOY_VERCEL_SCOPE)) return false;
+  if (vaultKey !== undefined) {
+    const cleanKey = vaultKey.trim();
+    if (!isBrokerDeployVercelKey(cleanKey)) return false;
+    if (cap.keys !== null && !cap.keys.includes(cleanKey)) return false;
+  }
+  return true;
+}
 
 export const GRANT_TTL_PRESETS: ReadonlyArray<{ label: string; seconds: number | null }> = [
   { label: '永久', seconds: null },
@@ -16,10 +123,23 @@ export const GRANT_TTL_PRESETS: ReadonlyArray<{ label: string; seconds: number |
   { label: '30 天', seconds: 30 * 86_400 },
 ];
 
-export function grantSyncStateLabel(syncState: SecretGrantSyncState, syncedVersion: number, vaultVersion: number): string {
+export function grantSyncStateLabel(
+  syncState: SecretGrantSyncState,
+  syncedVersion: number,
+  vaultVersion: number,
+  opts?: { lastError?: string | null; unsupportedReason?: string | null },
+): string {
   switch (syncState) {
     case 'synced': return `已同步 v${syncedVersion || vaultVersion}`;
     case 'pending_sync': return syncedVersion > 0 ? `待轮换 v${syncedVersion}→v${vaultVersion}（上线自动补发）` : '离线待补发（上线自动同步）';
+    case 'pending_verification': return t('vaultBroker.sync.pendingVerification');
+    case 'broker_ready': return t('vaultBroker.sync.brokerReady', { version: syncedVersion || vaultVersion });
+    case 'broker_degraded': {
+      const reason = opts?.lastError?.trim();
+      return reason
+        ? t('vaultBroker.sync.brokerDegradedWithReason', { reason: brokerReasonLabel(reason) })
+        : t('vaultBroker.sync.brokerDegraded');
+    }
     case 'pending_revoke': return '已吊销 · 待节点确认清理';
     case 'revoked_shadowed': return '已吊销但仍被外层环境占用（需彻底停起或清理外层变量）';
     case 'revoked_pending_idle': return '已吊销（等当前任务空闲后清进程）';
@@ -27,7 +147,12 @@ export function grantSyncStateLabel(syncState: SecretGrantSyncState, syncedVersi
     case 'revoked_cleaned': return '已吊销并清出进程';
     case 'expired': return '已过期';
     case 'shadowed': return '已同步但被节点外层环境变量遮蔽';
-    case 'unsupported': return '此节点暂不支持';
+    case 'unsupported': {
+      const reason = (opts?.unsupportedReason ?? opts?.lastError)?.trim();
+      return reason
+        ? t('vaultBroker.sync.unsupportedWithReason', { reason: brokerReasonLabel(reason) })
+        : '此节点暂不支持';
+    }
     case 'failed': return '同步失败';
     default: return '同步中';
   }
@@ -51,6 +176,9 @@ export function auditActionLabel(action: string): string {
     case 'grant_revoke_ack': return '节点清理确认';
     case 'grant_sync_delete_dispatch': return '下发吊销清理';
     case 'grant_sync_denied': return '传输门禁拦截';
+    case 'broker_deploy_lease': return t('vaultBroker.audit.lease');
+    case 'broker_verify_ack': return t('vaultBroker.audit.verifyAck');
+    case 'broker_lease_denied': return t('vaultBroker.audit.leaseDenied');
     default: return action;
   }
 }
@@ -136,6 +264,10 @@ export interface VaultDistributeTarget {
   online?: boolean;
   /** 节点或机器是否支持带有效期的新版自动授权（false 表示旧版目标，不支持自动到期）。 */
   grantsCapable?: boolean;
+  /** #6188 —— 授权用途范围（省略默认 `runtime_env`；共享服务仅部署命令为 `broker_deploy_vercel`）。 */
+  usageScope?: SecretGrantUsageScope;
+  /** #6188 —— 节点声明支持的窄用途部署白名单键（仅 owner/admin 可见）。 */
+  brokerKeys?: string[] | null;
 }
 
 /** #5867 P1-①: 按节点实际能力判断是否支持自动下发密钥（不靠写死 runtime 名单）：
@@ -208,6 +340,87 @@ export function vaultTargetsFromHubNodes(nodes: readonly HubNode[]): VaultDistri
   daemons.sort((a, b) => a.alias.localeCompare(b.alias));
   workers.sort((a, b) => a.alias.localeCompare(b.alias));
   return [...daemons, ...workers];
+}
+
+/**
+ * #6188 — 从 `/api/nodes` 筛选支持 `broker_deploy_vercel`（仅部署命令）且接受该白名单键的共享节点：
+ * - 非白名单键直接返回空数组；
+ * - 严禁返回宿主机（`host_supervisor`）；
+ * - 老 Hub 未投影 `secret_broker_capable` 时返回空数组（绝不误开）。
+ */
+export function brokerDeployVercelTargetsFromHubNodes(
+  nodes: readonly HubNode[],
+  vaultKey: string,
+): VaultDistributeTarget[] {
+  if (!isBrokerDeployVercelKey(vaultKey)) return [];
+  const daemonAliasById = new Map<string, string>();
+  for (const n of nodes) {
+    if (n?.role === 'host_supervisor' && n.node_id && n.alias) {
+      daemonAliasById.set(n.node_id, n.alias);
+    }
+  }
+  const out: VaultDistributeTarget[] = [];
+  for (const n of nodes) {
+    if (!n?.node_id || !n.alias) continue;
+    if (!isBrokerDeployVercelCapableNode(n, vaultKey)) continue;
+    const cap = nodeBrokerCapability(n);
+    const parentDaemonId = n.lifecycle_daemon_node_id ?? null;
+    const online = n.lifecycle_state ? n.lifecycle_state !== 'stopped' && n.lifecycle_state !== 'offline' : undefined;
+    out.push({
+      id: `node:${n.node_id}`,
+      kind: 'node',
+      nodeId: n.node_id,
+      alias: n.alias,
+      daemonId: parentDaemonId,
+      daemonAlias: parentDaemonId ? (daemonAliasById.get(parentDaemonId) ?? null) : null,
+      departmentId: n.department_id ?? null,
+      server: n.server ?? n.hostname ?? null,
+      online,
+      grantsCapable: true,
+      usageScope: BROKER_DEPLOY_VERCEL_SCOPE,
+      brokerKeys: cap.keys,
+    });
+  }
+  out.sort((a, b) => a.alias.localeCompare(b.alias));
+  return out;
+}
+
+export interface BrokerUnsupportedSharedNode {
+  nodeId: string;
+  alias: string;
+  reason: string | null;
+}
+
+/**
+ * 列出连接共享/外置服务（`external_secret_server === true`）但未通过 `broker_deploy_vercel`
+ * 能力自检的节点，供界面解释为什么不可授权（区分旧 Hub 无字段与具体失败原因）。
+ */
+export function brokerUnsupportedSharedNodes(
+  nodes: readonly HubNode[],
+  vaultKey?: string,
+): BrokerUnsupportedSharedNode[] {
+  const out: BrokerUnsupportedSharedNode[] = [];
+  for (const n of nodes) {
+    if (!n?.node_id || !n.alias || n.role === 'host_supervisor') continue;
+    const isExt = n.external_secret_server === true || n.config_snapshot?.external_secret_server === true;
+    const cap = nodeBrokerCapability(n);
+    if (!isExt && !cap.unsupportedReason) continue;
+    if (isBrokerDeployVercelCapableNode(n, vaultKey)) continue;
+    const keyMismatch = vaultKey !== undefined
+      && cap.capable
+      && isBrokerDeployVercelKey(vaultKey)
+      && cap.keys !== null
+      && !cap.keys.includes(vaultKey.trim());
+    out.push({
+      nodeId: n.node_id,
+      alias: n.alias,
+      reason: keyMismatch
+        ? 'broker_key_not_supported_by_node'
+        : cap.unsupportedReason ?? 'external_secret_server_unsupported',
+    });
+  }
+  out.sort((a, b) => a.alias.localeCompare(b.alias));
+  return out;
 }
 
 export type VaultDistributeItemResult =

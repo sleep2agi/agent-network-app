@@ -13,7 +13,15 @@ import {
 } from './api';
 import { scopedSecrets } from './scoped-secrets-api';
 import { mergeNodeSecretKeys, nodeSecretsNeedsUpgrade, validSecretInput, validSecretKey, type SecretActivation, type SecretScope, type SecretSnapshot } from './scoped-secrets';
-import { GRANT_TTL_PRESETS, vaultDistributionErrorText, type VaultDistributeTarget } from './vault-distribution';
+import {
+  BROKER_DEPLOY_VERCEL_SCOPE,
+  GRANT_TTL_PRESETS,
+  grantSyncStateLabel,
+  usageScopeBadgeLabel,
+  vaultDistributionErrorText,
+  type VaultDistributeTarget,
+} from './vault-distribution';
+import './i18n-vault-broker';
 import {
   ALL_GROUPS_FILTER,
   HUB_TTL_UNSUPPORTED_MESSAGE,
@@ -761,6 +769,51 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
           }} /> : null}
         </View>)}
       </View> : null}
+      {nodeId ? (() => {
+        const brokerNodeGrants = vaultGrants.filter(
+          g => g.target_type === 'node'
+            && g.target_id === nodeId
+            && g.usage_scope === BROKER_DEPLOY_VERCEL_SCOPE
+            && g.status === 'active',
+        );
+        if (brokerNodeGrants.length === 0) return null;
+        return (
+          <View
+            testID="scoped-secret-broker-grants"
+            style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, gap: spacing.xs }}
+          >
+            <Text style={{ color: colors.text, fontWeight: '600', fontSize: type.body }}>
+              {t('vaultBroker.scopedBannerTitle')}
+            </Text>
+            <Text style={{ color: colors.textSecondary, fontSize: type.small, lineHeight: 18 }}>
+              {t('vaultBroker.scopedBannerHint')}
+            </Text>
+            {brokerNodeGrants.map(g => {
+              const badge = usageScopeBadgeLabel(g.usage_scope);
+              const tone = g.sync_state === 'broker_ready'
+                ? colors.running
+                : g.sync_state === 'broker_degraded' || g.sync_state === 'unsupported'
+                  ? colors.blocked
+                  : colors.textSecondary;
+              return (
+                <View key={g.grant_id} testID={`scoped-secret-broker-grant-${g.grant_id}`} style={{ gap: 2, paddingTop: spacing.xs }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                    <Text style={{ color: colors.text, fontWeight: '600', fontSize: type.small }}>{g.vault_key}</Text>
+                    {badge ? (
+                      <View style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: colors.tonalBg }}>
+                        <Text style={{ color: colors.accent, fontSize: 11, fontWeight: '600' }}>{badge}</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  <Text style={{ color: tone, fontSize: type.small }}>
+                    {grantSyncStateLabel(g.sync_state, g.synced_version, g.vault_version, { lastError: g.last_error })}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        );
+      })() : null}
       {showVaultCatalogCard ? (
         <View testID="scoped-secret-vault-import" style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, gap: spacing.sm }}>
           {capabilityNotice ? (
