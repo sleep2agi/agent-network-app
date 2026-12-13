@@ -67,7 +67,7 @@ async function submit(page, runtimeLabel, mode, { codexAutoExecute = true } = {}
   await page.getByPlaceholder('例如 my-agent-1').fill('demo_agent');
   await page.getByText('下一步', { exact: true }).click();
   await page.getByText(runtimeLabel, { exact: true }).first().click();
-  if (runtimeLabel === 'Codex（TUI 共存）' && codexAutoExecute === false) {
+  if (runtimeLabel === 'Codex（推荐）' && codexAutoExecute === false) {
     const consent = page.getByTestId('codex-auto-execute-consent');
     await consent.waitFor({ timeout: 5000 });
     if (await consent.getAttribute('aria-checked') === 'true') await consent.click();
@@ -99,14 +99,14 @@ for (const vp of VIEWPORTS) {
   await page.addInitScript(overrideScript);
   await page.goto(`${web.url}?safeAreaSim=0,0,0,0`);
   try {
-    const a = await submit(page, 'Codex（TUI 共存）', 'ok');
-    ck(`${vp.name}: Codex（TUI 共存） → runtime codex-app-server, flags.copresence === true`,
+    const a = await submit(page, 'Codex（推荐）', 'ok');
+    ck(`${vp.name}: Codex（推荐） → runtime codex-app-server, flags.copresence === true`,
       a?.node_spec?.runtime === 'codex-app-server' && a?.node_spec?.flags?.copresence === true, JSON.stringify(a?.node_spec));
     // 默认与 codexSdkYoloFlags + TUI 全权限记忆对齐。
     ck(`${vp.name}: co-presence request sends copresence + yolo flags, no model`,
       JSON.stringify(a?.node_spec?.flags) === CODEX_YOLO_FLAGS_JSON && !('model' in (a?.node_spec ?? {})));
     if (vp.name === 'desktop-1200x800') {
-      const d = await submit(page, 'Codex（TUI 共存）', 'ok', { codexAutoExecute: false });
+      const d = await submit(page, 'Codex（推荐）', 'ok', { codexAutoExecute: false });
       ck(`${vp.name}: auto-exec off → flags only {copresence:true}`,
         JSON.stringify(d?.node_spec?.flags) === '{"copresence":true}' && d?.node_spec?.runtime === 'codex-app-server', JSON.stringify(d?.node_spec?.flags));
     }
@@ -114,12 +114,12 @@ for (const vp of VIEWPORTS) {
     const b = await submit(page, 'Claude Agent SDK', 'ok');
     ck(`${vp.name}: Claude Agent SDK → no copresence key`, b?.node_spec?.runtime === 'claude-agent-sdk' && !('copresence' in (b?.node_spec?.flags ?? {})), JSON.stringify(b?.node_spec?.flags));
 
-    await submit(page, 'Codex（TUI 共存）', 'old_hub');
+    await submit(page, 'Codex（推荐）', 'old_hub');
     const [oldOk, oldP] = await paintedMsg(page, `创建失败：${TOO_OLD}`);
     ck(`${vp.name}: old hub flag_key_unknown:copresence → upgrade copy painted`, oldOk, oldP);
     if (OUT) await page.screenshot({ path: `${OUT}/${vp.name}-old-hub.png` });
 
-    await submit(page, 'Codex（TUI 共存）', 'cap_failed');
+    await submit(page, 'Codex（推荐）', 'cap_failed');
     const [capOk, capP] = await paintedMsg(page, `创建失败:${MISSING}\n服务器原话：${DETAIL}`);
     ck(`${vp.name}: runtime_capability_check_failed → tmux/codex/login copy + server detail painted`, capOk, capP);
     if (OUT) await page.screenshot({ path: `${OUT}/${vp.name}-capability-failed.png` });

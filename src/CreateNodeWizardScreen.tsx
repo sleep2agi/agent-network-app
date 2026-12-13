@@ -105,14 +105,14 @@ import {
 
 const RUNTIMES: WizardRuntime[] = [
   { id: 'claude-agent-sdk', label: 'Claude Agent SDK', models: ['deepseek-v4-pro', 'MiniMax-M3', 'claude-sonnet-4-6', 'claude-opus-4-x'] },
-  { id: 'codex-sdk', label: 'Codex SDK', models: ['gpt-5.5'] },
+  // #6162 —— Codex 主推荐入口扶正为 codex-app-server；旧 codex-sdk 收进其「高级」折叠项并去写死模型 gpt-5.5。
+  // models 为空数组 ⇒ 跟随宿主登录（可按需绑定 Provider），提交时省略 model 字段（hub 自 da84f34d 起 optional/nullable）。
+  { id: 'codex-app-server', label: 'Codex（推荐）', models: [], note: '推荐：支持流式过程、停止、插话与登录管理；默认跟随宿主登录，也可按需绑定 Provider。' },
+  { id: 'codex-sdk', label: 'Codex SDK（兼容模式）', models: [], advancedOf: 'codex-app-server', note: '兼容模式：无停止、无本机实时流，不支持插话与设备码登录管理。模型可留空跟随账号默认，或按需手填。建议优先使用上方的 Codex（推荐）。' },
   // Grok 只显示一行,建出来是 headless ACP(owner 2026-09-25 定为默认/推荐)。
   { id: 'grok-build-acp', label: 'Grok', models: ['grok-build'] },
   // 共存 runtime：复用宿主 TUI 的会员登录态，不选模型、不输 key。
-  // models 为空数组 ⇒ 第 3 步显示「跟随宿主登录」，提交时省略 model
-  // 字段（hub 侧自 da84f34d 起 model optional/nullable）。
   { id: 'claude-code-cli', label: 'Claude Code（TUI 共存）', models: [] },
-  { id: 'codex-app-server', label: 'Codex（TUI 共存）', models: [] },
   // grok TUI 共存降为「实验性」(owner 2026-09-25):不进主列表,收在 Grok 行的「高级」折叠里,
   // 展开即显示限制。id 不变 ⇒ 已有的 grok-build-cli 节点不受影响。
   { id: 'grok-build-cli', label: '共存模式（实验性）', models: [], advancedOf: 'grok-build-acp', note: '实验性：人在 TUI 输入框打字时网络任务会排队直到超时；grok 须钉在已验证版本（新版会拒绝启动）；macOS 需特殊处理；不加载 .agents/skills 技能。要稳定接活用上面的 Grok（ACP，默认）。' },
@@ -507,6 +507,9 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
           onPress={() => {
             if (allowed) {
               const nextForm = reconcileProviderForm(runtimeId, r.id, providerForm);
+              const prevParent = RUNTIMES.find(x => x.id === runtimeId)?.advancedOf ?? runtimeId;
+              const nextParent = r.advancedOf ?? r.id;
+              if (prevParent !== nextParent) setAdvancedOpen(false);
               setRuntimeId(r.id);
               setSelectedHubProviderId(null);
               setManagedModeState(''); setManagedSelectionState(null);
@@ -925,6 +928,21 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
                     <Text style={styles.hint}>关闭后创建节点不会下发 approvalPolicy / sandboxMode;行为接近 `anet node create --no-yolo`。</Text>
                   ) : null}
                 </View>
+                {runtimeId === 'codex-sdk' ? (
+                  <View style={styles.section}>
+                    <Text style={styles.label}>模型（可选，留空跟随账号默认）</Text>
+                    <TextInput
+                      testID="codex-sdk-optional-model"
+                      value={model}
+                      onChangeText={setModel}
+                      placeholder="留空跟随账号默认，或手填模型 ID"
+                      placeholderTextColor={colors.textMuted}
+                      style={styles.input}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                    />
+                  </View>
+                ) : null}
                 {runtimeId === 'codex-app-server' ? <DaemonCreateProvider key={managedIdentity} cfg={cfg}
                   daemonId={daemon.daemon_node_id} identity={managedIdentity} enabled={managedMode}
                   onMode={enabled => { setManagedModeState(enabled ? managedIdentity : ''); setManagedSelectionState(null); setProviderForm(EMPTY_PROVIDER_FORM); if (enabled) setSelectedHubProviderId(null); }}
@@ -1118,7 +1136,7 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
                 <><Divider /><SummaryRow k="代际 / 模式" v={OPENCODE_GENERATION_LABELS[opencodeGeneration]} /></>
               ) : null}
               <Divider />
-              <SummaryRow k="模型" v={managedSelection?.model || model || runtime.models[0] || '跟随宿主登录'} />
+              <SummaryRow k="模型" v={managedSelection?.model || model.trim() || runtime.models[0] || '跟随宿主登录'} />
               {managedSelection ? <><Divider /><SummaryRow k={t('providerManagement.create.summary')}
                 v={`${managedSelection.provider_id} · ${managedSelection.auth_id} · r${managedSelection.revision}`} /></> : null}
               {selectedHubProvider ? (

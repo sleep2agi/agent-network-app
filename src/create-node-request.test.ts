@@ -48,7 +48,10 @@ const wiz = readFileSync(new URL('./CreateNodeWizardScreen.tsx', import.meta.url
 const submit = wiz.slice(wiz.indexOf('const handleSubmit'), wiz.indexOf('// ── render'));
 check('🔴 handleSubmit builds node_spec with buildCreateNodeSpec (the only place flags.copresence is set)', /node_spec[^=]*=\s*buildCreateNodeSpec\(/.test(submit) && !/flags:\s*\{/.test(submit));
 check('🔴 handleSubmit maps the create error through describeCopresenceError with field + runtime', submit.includes('describeCopresenceError({ error: res.error, field: res.field, runtime: runtimeId })'));
-check('「Codex（TUI 共存）」 row is runtime codex-app-server', /id: 'codex-app-server', label: 'Codex（TUI 共存）'/.test(wiz));
+check('codex-sdk with blank or whitespace model omits model; explicit manual model is preserved',
+  !('model' in buildCreateNodeSpec({ ...base, model: '   ', runtimeId: 'codex-sdk', runtimeModels: [] }))
+  && buildCreateNodeSpec({ ...base, model: ' gpt-5.4 ', runtimeId: 'codex-sdk', runtimeModels: [] }).model === 'gpt-5.4');
+check('「Codex（推荐）」 row is runtime codex-app-server', /id: 'codex-app-server', label: 'Codex（推荐）'/.test(wiz));
 const api = readFileSync(new URL('./api.ts', import.meta.url), 'utf8');
 check('🔴 createNode keeps the hub validation field (flag_key_unknown → field)', api.includes("typeof payload.field === 'string' ? { field: payload.field } : {}") && api.includes('field?: string };'));
 
