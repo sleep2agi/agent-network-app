@@ -1712,6 +1712,8 @@ export default function AgentsScreen({
                 style={({ hovered, pressed }: any) => [
                   rowStyles.deptListRow,
                   depth > 0 ? rowStyles.deptSubListRow : null,
+                  caps.headerRoundTop && rowStyles.cardCapTop,
+                  caps.headerRoundBottom && rowStyles.cardCapBottom,
                   wrapHeaderMeta && rowStyles.groupHeaderWrapCol,
                   {
                     paddingLeft: padX + indent,
@@ -1887,6 +1889,8 @@ export default function AgentsScreen({
           style={({ hovered, pressed }: any) => [
             rowStyles.deptListRow,
             isNarrow ? rowStyles.groupNarrow : null,
+            useCardChrome && caps.headerRoundTop && rowStyles.cardCapTop,
+            useCardChrome && caps.headerRoundBottom && rowStyles.cardCapBottom,
             wrapHeaderMeta && rowStyles.groupHeaderWrapCol,
             {
               backgroundColor: section.collapsible && pressed
@@ -2234,7 +2238,7 @@ export default function AgentsScreen({
         ) : null}
         {groupsVisible ? (
         // 群聊(RFC-042,Hub ≥ .93):部门群等。放在「人员」上面,和私信一起是「人」的会话;可折叠(与分组同存)。
-        <View testID="groups-section" onLayout={alignFirstRow ? e => { groupsSectionHRef.current = e.nativeEvent.layout.height; publishFirstRowTop(); } : undefined}>
+        <View testID="groups-section" style={!isNarrow ? { marginHorizontal: cardMarginH } : undefined} onLayout={alignFirstRow ? e => { groupsSectionHRef.current = e.nativeEvent.layout.height; publishFirstRowTop(); } : undefined}>
           <Pressable
             onLayout={alignFirstRow ? e => { groupsHeaderHRef.current = e.nativeEvent.layout.height; publishFirstRowTop(); } : undefined}
             testID="groups-header"
@@ -2283,7 +2287,7 @@ export default function AgentsScreen({
         {peopleShown.visible ? (
         // 人员:同网络的其他人,点开是私信。放在列表**最上面**、搜索框之下、agent 分组之上(Vincent 2026-09-30
         // 「这个人员放太下面了」)。可折叠(每台设备各记各的),标题带人数;搜索时按名字过滤、不可折叠。
-        <View testID="people-section" onLayout={alignFirstRow ? e => { peopleSectionHRef.current = e.nativeEvent.layout.height; publishFirstRowTop(); } : undefined}>
+        <View testID="people-section" style={!isNarrow ? { marginHorizontal: cardMarginH } : undefined} onLayout={alignFirstRow ? e => { peopleSectionHRef.current = e.nativeEvent.layout.height; publishFirstRowTop(); } : undefined}>
           <Pressable
             onLayout={alignFirstRow ? e => { peopleHeaderHRef.current = e.nativeEvent.layout.height; publishFirstRowTop(); } : undefined}
             testID="people-header"
@@ -2446,7 +2450,7 @@ const makeRowStyles = () => ({
   searchBox: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: ds(6), minHeight: ds(36), borderRadius: radius.pill, paddingHorizontal: ds(12) },
   phoneAddBtn: { width: ds(34), height: ds(34), borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', padding: 0 },
   deptListShell: {
-    overflow: 'hidden' as const,
+    overflow: 'visible' as const,
   },
   cardCapTop: {
     borderTopLeftRadius: radius.surface,

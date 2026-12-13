@@ -152,14 +152,16 @@ async function run(vp, viewport, ua, theme, phone) {
   const people = await box(page, tid('people-header'));
   const listTop = Math.min(...[firstRow?.y, people?.y].filter(v => typeof v === 'number'));
   const midA = all ? all.y + all.h / 2 : null, midU = un ? un.y + un.h / 2 : null;
-  record(tag, '2 geometry: under search, above the list, left edge = row avatar left, segments share one centre', {
+  const midT = tabs ? tabs.y + tabs.h / 2 : null;
+  // #6179 R0：分段器外缘与搜索框/首组卡片外缘对齐（误差 ≤ 1px），36px 视觉轨道上叠加 44px 居中触控热区。
+  record(tag, '2 geometry: under search, above the list, outer edges aligned with list card, 44px centred touch targets', {
     belowSearch: !search || (!!tabs && tabs.y >= search.b - 0.5),
     aboveList: !!tabs && Number.isFinite(listTop) && tabs.b <= listTop + 0.5,
-    leftAligned: !!tabs && avL !== null && Math.abs(tabs.x - avL) <= 1,
+    leftAligned: !!tabs && !!firstRow && Math.abs(tabs.x - firstRow.x) <= 1 && Math.abs(tabs.r - firstRow.r) <= 1,
     sameCentre: midA !== null && midU !== null && Math.abs(midA - midU) <= 0.5,
-    insideTrack: !!tabs && !!all && !!un && all.x >= tabs.x && un.r <= tabs.r && all.y >= tabs.y && all.b <= tabs.b,
-    tapTarget: !!all && all.h >= 28,
-  }, { tabs, all, un, avatarLeft: avL, firstRow, search, listTop, dx: tabs && avL !== null ? r1(tabs.x - avL) : null });
+    insideTrack: !!tabs && !!all && !!un && midA !== null && midT !== null && all.x >= tabs.x && un.r <= tabs.r && Math.abs(midA - midT) <= 1,
+    tapTarget: !!all && all.h >= 43.5,
+  }, { tabs, all, un, avatarLeft: avL, firstRow, search, listTop, dx: tabs && firstRow ? r1(tabs.x - firstRow.x) : null });
 
   // 3 未读 → only unread; 全部 → all
   await tap(page, tid('conversation-tab-unread')); await sleep(600);
