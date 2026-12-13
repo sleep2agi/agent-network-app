@@ -2,9 +2,10 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
-import { createNode, CreateNodeRequest, fetchHubHealthCapabilities, fetchHubNodes, fetchNodeStatus, HostSupervisorDaemon, HubConfig, HubNode, Session, fetchCreateRequestStatus } from './api';
+import { createNode, CreateNodeRequest, fetchHostSupervisors, fetchHubHealthCapabilities, fetchHubNodes, fetchNodeStatus, HostSupervisorDaemon, HubConfig, HubNode, Session, fetchCreateRequestStatus } from './api';
 import { filterOpenCodeV2Nodes } from './opencode-v2-provider-model';
 import { fetchAuthMe } from './user-admin-api';
+import type { AuthMe } from './user-admin';
 import { fetchOrg } from './org-api';
 import { CREATE_NODE_DEPARTMENT_CAPABILITY, defaultDepartment, departmentChoices, departmentLabel, deptScopeFor, type DeptChoice } from './create-node-department';
 import { creationConfirmed, createRequestVerdict, timeoutMessage, type CreateRequestVerdict } from './create-request-status';
@@ -32,7 +33,31 @@ import { readinessFor, readinessSelectable } from './runtime-readiness';
 import { describeOpenCodeCreateError, opencodeCreateError, OPENCODE_GENERATION_LABELS, OPENCODE_V1_NOTE, OPENCODE_V2_WARNING, type OpenCodeGeneration } from './opencode-create-options';
 import CodexProviderFields from './CodexProviderFields';
 import { ProviderConfigDemo } from './BackendPendingDemo';
-import { UnavailableAi } from './UnavailableAi';
+import { UnavailableAiSection } from './UnavailableAiSection';
+import {
+  INSTALLABLE_CODEX_RUNTIME_ID,
+  INSTALLABLE_CODEX_WIRE_RUNTIME,
+  readRuntimeInstall,
+  RUNTIME_INSTALL_MAX_POLLS,
+  RUNTIME_INSTALL_POLL_MS,
+  startRuntimeInstall,
+  triggerRuntimeRecheck,
+} from './runtime-install-api';
+import {
+  buildScopeFromConfig,
+  daemonCanRecheckRoute,
+  evaluateOperatorInstallAuth,
+  getRuntimeInstallEntry,
+  partitionWizardRuntimes,
+  reducePollResult,
+  reducePostInstallReadback,
+  reduceStartResult,
+  releaseInstallStartLock,
+  setRuntimeInstallEntry,
+  subscribeRuntimeInstall,
+  tryAcquireInstallStart,
+} from './runtime-install-model';
+import { pickAccessibleColor } from './codex-quota-model';
 import DaemonRuntimeProviders from './DaemonRuntimeProviders';
 import DaemonCreateProvider from './DaemonCreateProvider';
 import type { CreateProviderReference } from './daemon-provider-create';
@@ -160,9 +185,18 @@ export interface CreateNodeWizardScreenProps {
   desktop?: boolean;
 }
 
-export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, onOpenHubProviders, desktop = false }: CreateNodeWizardScreenProps) {
+export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProps) {
+  const { cfg, onBack, onExit, onOpenHubProviders, desktop = false } = props;
   // ── All hooks FIRST (no conditional-hook regressions) ──────────────
   const { t } = useTranslation();
+  // #6197 — 列表、选择、下一步与提交共用同一份最新 daemon 快照；外部 prop 切换主机时立刻同步清空旧覆写。
+  const [liveDaemonOverride, setLiveDaemonOverride] = useState<HostSupervisorDaemon | null>(null);
+  const daemon = liveDaemonOverride && liveDaemonOverride.daemon_node_id === props.daemon.daemon_node_id
+    ? liveDaemonOverride
+    : props.daemon;
+  useEffect(() => {
+    setLiveDaemonOverride(null);
+  }, [props.daemon]);
   const [step, setStep] = useState<WizardStepKey>('name');
   const [name, setName] = useState('');
   // Initial runtime: first supported (and, #623, not reported unusable) by the daemon; else default.
@@ -180,6 +214,34 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
   const [sourceOpen, setSourceOpen] = useState(false);
   const nameInputRef = useRef<any>(null);
   const sourceEntryRef = useRef<any>(null);
+  const runtimeRowRefs = useRef<Record<string, any>>({});
+  const codexInstallFocusedRef = useRef(false);
+  const [focusedRuntimeRowId, setFocusedRuntimeRowId] = useState<string | null>(null);
+  // #6197 — 权限判定（仅同网 owner/admin 允许一键安装 / recheck；fetchAuthMe 已有 60s 进程内去重缓存）。
+  const [operatorMe, setOperatorMe] = useState<AuthMe | null | undefined>(undefined);
+  useEffect(() => {
+    let alive = true;
+    void fetchAuthMe(cfg)
+      .then(me => { if (alive) setOperatorMe(me); })
+      .catch(() => { if (alive) setOperatorMe(null); });
+    return () => { alive = false; };
+  }, [cfg.serverUrl, cfg.token, cfg.networkId]);
+  const operatorAuth = evaluateOperatorInstallAuth(operatorMe, cfg.networkId);
+  const installScopeKey = buildScopeFromConfig(cfg, daemon.daemon_node_id);
+  const [, setInstallRev] = useState(0);
+  useEffect(() => subscribeRuntimeInstall(installScopeKey, () => setInstallRev(n => n + 1)), [installScopeKey]);
+  const installEntry = getRuntimeInstallEntry(installScopeKey);
+  const [recheckBusy, setRecheckBusy] = useState(false);
+  const [recheckNote, setRecheckNote] = useState<string | null>(null);
+  const recheckInFlightRef = useRef(false);
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
+  useEffect(() => {
+    setRecheckNote(null);
+    codexInstallFocusedRef.current = false;
+  }, [installScopeKey]);
+  useEffect(() => {
+    if (installEntry.announcement) setLiveAnnouncement(installEntry.announcement);
+  }, [installEntry.announcement]);
   // #6151 A：入口与 NodeSourceLauncher 共用按 (network, daemon) 分键的探测缓存；切机器丢弃旧响应，失败点击真实重试。
   const sourceKey = sourceScopeKey(cfg, daemon.daemon_node_id);
   const [, setSourceProbeRev] = useState(0);
@@ -329,6 +391,101 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
     return () => { pollAlive.current = false; };
   }, []);
 
+  // #6197 — 安装态回读辅助：拉取最新 host-supervisors 并按精确 daemon_node_id 更新同一份快照。
+  const refreshTargetDaemonSnapshot = useCallback(async (targetDaemonId: string): Promise<HostSupervisorDaemon | null> => {
+    const res = await fetchHostSupervisors(cfg);
+    if (!res.ok) return null;
+    const match = res.daemons.find(d => d.daemon_node_id === targetDaemonId) ?? null;
+    if (match && targetDaemonId === props.daemon.daemon_node_id) {
+      setLiveDaemonOverride(match);
+    }
+    return match;
+  }, [cfg, props.daemon.daemon_node_id]);
+
+  // #6197 — 串行 GET 轮询与关开续查：仅在 (installing | verifying) 且带 requestId 时按作用域单线程串行查进度；
+  // 落 rechecking 后自动 fetchHostSupervisors 回读同一 daemon_node_id 新 readiness，仅确为 ready 才移入上组。
+  const installPollPhase = installEntry.phase;
+  const installPollRequestId = installEntry.requestId;
+  const installPollGeneration = installEntry.generation;
+  useEffect(() => {
+    if (
+      (installPollPhase !== 'installing' && installPollPhase !== 'verifying' && installPollPhase !== 'rechecking')
+      || (installPollPhase !== 'rechecking' && !installPollRequestId)
+    ) {
+      return;
+    }
+    let active = true;
+    const ctrl = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const targetDaemonId = daemon.daemon_node_id;
+    const scopeKey = installScopeKey;
+    const gen = installPollGeneration;
+
+    const runRecheckAfterSuccess = async () => {
+      const fresh = await refreshTargetDaemonSnapshot(targetDaemonId);
+      if (!active) return;
+      const curEntry = getRuntimeInstallEntry(scopeKey);
+      const next = reducePostInstallReadback(curEntry, gen, fresh);
+      setRuntimeInstallEntry(scopeKey, next);
+      if (next.phase === 'ready' && codexInstallFocusedRef.current) {
+        codexInstallFocusedRef.current = false;
+        setTimeout(() => {
+          runtimeRowRefs.current[INSTALLABLE_CODEX_RUNTIME_ID]?.focus?.();
+        }, 0);
+      }
+    };
+
+    if (installPollPhase === 'rechecking') {
+      void runRecheckAfterSuccess();
+      return () => { active = false; ctrl.abort(); };
+    }
+
+    let polls = 0;
+    const reqId = installPollRequestId!;
+    const tick = async () => {
+      if (!active) return;
+      if (polls >= RUNTIME_INSTALL_MAX_POLLS) {
+        const curEntry = getRuntimeInstallEntry(scopeKey);
+        if (curEntry.generation === gen) {
+          setRuntimeInstallEntry(scopeKey, {
+            ...curEntry,
+            phase: 'unconfirmed',
+            announcement: '安装结果待确认，可刷新状态',
+            updatedAt: Date.now(),
+          });
+        }
+        return;
+      }
+      polls += 1;
+      const res = await readRuntimeInstall(cfg, targetDaemonId, reqId, ctrl.signal);
+      if (!active) return;
+      const curEntry = getRuntimeInstallEntry(scopeKey);
+      const next = reducePollResult(curEntry, gen, reqId, res);
+      setRuntimeInstallEntry(scopeKey, next);
+      if (next.phase === 'rechecking') {
+        return;
+      }
+      if (next.phase === 'installing' || next.phase === 'verifying') {
+        timer = setTimeout(() => { void tick(); }, RUNTIME_INSTALL_POLL_MS);
+      }
+    };
+
+    timer = setTimeout(() => { void tick(); }, 250);
+    return () => {
+      active = false;
+      ctrl.abort();
+      if (timer) clearTimeout(timer);
+    };
+  }, [
+    cfg,
+    daemon.daemon_node_id,
+    installScopeKey,
+    installPollPhase,
+    installPollRequestId,
+    installPollGeneration,
+    refreshTargetDaemonSnapshot,
+  ]);
+
   // Request failure takes precedence over roster visibility. Never reuse a
   // previous tick's row after a transient read failure.
   useEffect(() => {
@@ -442,9 +599,18 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
   // #623 —— 能选 = daemon 声明支持 且 runtime_readiness 没判它建不了(缺 CLI / 没登录 / 不通网)。
   // 没报 readiness ⇒ readinessSelectable 恒 true,与以前一致。
   const isRuntimeAllowed = useCallback(
-    (id: string) => isRuntimeSupported(id) && readinessSelectable(daemon, id),
+    (id: string) => isRuntimeSupported(id) && daemon.runtime_readiness?.[id]?.state !== 'unsupported_version' && readinessSelectable(daemon, id),
     [isRuntimeSupported, daemon],
   );
+  // #6197 — Step 2 双组拆分（可选 AI · N 与 尚未启用 · M，各 ID 全局唯一、Codex 可安装排首、同搜、父阻断时 SDK 独立可选）。
+  const runtimePartition = partitionWizardRuntimes({
+    runtimes: RUNTIMES,
+    daemon,
+    query: choiceQuery,
+    selectedRuntimeId: runtimeId,
+    advancedOpen,
+    auth: operatorAuth,
+  });
   // (#3 nit ②) If the daemon's declared runtimes all sit outside our
   // known RUNTIMES list (e.g. App is older than the daemon, or the
   // daemon advertises a future-only runtime), the wizard would init
@@ -484,6 +650,80 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
   const worktreeValidation = validateWorktreeForm(worktreeForm, workdirRoot ? workdir : undefined);
   const canSubmit = !workdirErr && !openCodeError && nameValid && isRuntimeAllowed(runtimeId) && (!managedMode || !!managedSelection);
 
+  // #6197 — 原行触发一键安装 Codex CLI（严格门槛 + 同步单在途去重 + generation 绑定）。
+  const handleStartCodexInstall = async () => {
+    const codexItem = runtimePartition.unavailableItems.find(x => x.runtime.id === INSTALLABLE_CODEX_RUNTIME_ID);
+    if (!codexItem || !codexItem.canOneClickInstall) return;
+    const scopeKey = installScopeKey;
+    const targetDaemonId = daemon.daemon_node_id;
+    const acquired = tryAcquireInstallStart(scopeKey);
+    if (!acquired) return;
+    const { generation } = acquired;
+    try {
+      const res = await startRuntimeInstall(cfg, targetDaemonId, INSTALLABLE_CODEX_WIRE_RUNTIME);
+      const curEntry = getRuntimeInstallEntry(scopeKey);
+      const next = reduceStartResult(curEntry, generation, res);
+      setRuntimeInstallEntry(scopeKey, next);
+    } finally {
+      releaseInstallStartLock(scopeKey);
+    }
+  };
+
+  // #6197 — 超时 / 5xx 写入未确认后的「刷新状态」：有 request_id 只查原号，无号只回读主机，绝不盲重装。
+  const handleRefreshCodexInstall = async () => {
+    const scopeKey = installScopeKey;
+    const targetDaemonId = daemon.daemon_node_id;
+    const curEntry = getRuntimeInstallEntry(scopeKey);
+    const gen = curEntry.generation;
+    if (curEntry.requestId) {
+      const reqId = curEntry.requestId;
+      const res = await readRuntimeInstall(cfg, targetDaemonId, reqId);
+      const latest = getRuntimeInstallEntry(scopeKey);
+      const next = reducePollResult(latest, gen, reqId, res);
+      setRuntimeInstallEntry(scopeKey, next);
+      return;
+    }
+    const fresh = await refreshTargetDaemonSnapshot(targetDaemonId);
+    const latest = getRuntimeInstallEntry(scopeKey);
+    const next = reducePostInstallReadback(latest, gen, fresh);
+    setRuntimeInstallEntry(scopeKey, next);
+    if (next.phase === 'ready' && codexInstallFocusedRef.current) {
+      codexInstallFocusedRef.current = false;
+      setTimeout(() => {
+        runtimeRowRefs.current[INSTALLABLE_CODEX_RUNTIME_ID]?.focus?.();
+      }, 0);
+    }
+  };
+
+  // #6197 — 组头「重新检测」：支持且有权在线时发 recheck 后回读；否则 0 安装路由请求，仅刷新主机列表并注明「仅刷新已上报状态」。
+  const handleRecheckReadiness = async () => {
+    if (recheckInFlightRef.current) return;
+    recheckInFlightRef.current = true;
+    setRecheckBusy(true);
+    const targetDaemonId = daemon.daemon_node_id;
+    const canRoute = daemonCanRecheckRoute(daemon, operatorAuth);
+    try {
+      if (canRoute) {
+        const res = await triggerRuntimeRecheck(cfg, targetDaemonId);
+        const fresh = await refreshTargetDaemonSnapshot(targetDaemonId);
+        if (res.kind === 'unsupported' || res.kind === 'forbidden') {
+          setRecheckNote('仅刷新已上报状态');
+          setLiveAnnouncement('仅刷新已上报状态');
+        } else {
+          setRecheckNote(fresh ? '已刷新检测状态' : '刷新失败，请稍后重试');
+          setLiveAnnouncement(fresh ? '已刷新可用 AI 检测状态' : '刷新检测失败');
+        }
+      } else {
+        const fresh = await refreshTargetDaemonSnapshot(targetDaemonId);
+        setRecheckNote(fresh ? '仅刷新已上报状态' : '刷新失败，请稍后重试');
+        setLiveAnnouncement(fresh ? '仅刷新已上报状态' : '刷新失败');
+      }
+    } finally {
+      recheckInFlightRef.current = false;
+      setRecheckBusy(false);
+    }
+  };
+
   // ── handlers (no hooks below this line) ────────────────────────────
   // One runtime choice row. `nested` = it lives inside a 「高级」 disclosure:
   // indented, and its note (the experimental warning) shows as soon as the
@@ -496,15 +736,24 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
     const blockedByReadiness = supported && !ready.selectable;
     const selected = runtimeId === r.id;
     const showNote = !!r.note && allowed && (selected || nested);
+    const rowSurface = desktop ? colors.card : colors.bg;
+    const rowFocusRing = pickAccessibleColor(colors.accent, rowSurface, 3.0, colors.text);
     return (
       <Fragment key={r.id}>
         <Pressable
+          ref={el => { runtimeRowRefs.current[r.id] = el; }}
           testID={`runtime-row-${r.id}`}
           accessibilityRole="radio"
           accessibilityState={{ disabled: !allowed, checked: selected && allowed }}
           aria-checked={selected && allowed}
           disabled={!allowed}
+          onFocus={() => {
+            setFocusedRuntimeRowId(r.id);
+            codexInstallFocusedRef.current = false;
+          }}
+          onBlur={() => setFocusedRuntimeRowId(curId => (curId === r.id ? null : curId))}
           onPress={() => {
+            codexInstallFocusedRef.current = false;
             if (allowed) {
               const nextForm = reconcileProviderForm(runtimeId, r.id, providerForm);
               const prevParent = RUNTIMES.find(x => x.id === runtimeId)?.advancedOf ?? runtimeId;
@@ -529,7 +778,10 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
             selected && allowed && styles.choiceRowSelected,
             !supported && styles.choiceRowDisabled,
             blockedByReadiness && styles.choiceRowBlocked,
-            pressed && allowed && { opacity: 0.85 },
+            pressed && allowed && { backgroundColor: colors.rowHover },
+            Platform.OS === 'web' && focusedRuntimeRowId === r.id
+              ? ({ outlineWidth: 2, outlineStyle: 'solid', outlineColor: rowFocusRing, outlineOffset: 2 } as any)
+              : null,
           ]}
         >
           <View style={styles.choiceMain}>
@@ -838,37 +1090,67 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
               accessibilityLabel="搜索 AI"
               testID="create-runtime-search"
             />
-            <PaletteSectionLabel title={`可选 AI · ${primaryRuntimes(RUNTIMES).filter(r => isRuntimeAllowed(r.id)).length}`} testID="create-runtime-group-main" />
-            {primaryRuntimes(RUNTIMES).map(r => {
-              // 「高级」折叠:只挂在有折叠项的行下面(目前是 Grok → 共存模式·实验性),
-              // 且只在该行(或其折叠项)被选中时出现,不给其他 runtime 添噪音。
-              const kids = advancedRuntimesOf(RUNTIMES, r.id).filter(k => isRuntimeAllowed(k.id));
-              if (!isRuntimeAllowed(r.id)) return kids.filter(k => runtimeMatchesQuery(k, choiceQuery)).map(k => renderRuntimeRow(k, false));
-              const toggle = kids.length > 0 && showsAdvancedToggle(RUNTIMES, r.id, runtimeId);
-              const open = advancedExpanded(RUNTIMES, r.id, runtimeId, advancedOpen);
-              // 搜索：本行或折叠项命中才画；都不命中就整行收起（不把选中的 runtime 换成别的）。
-              const anyVisible = runtimeMatchesQuery(r, choiceQuery) || (open && kids.some(k => runtimeMatchesQuery(k, choiceQuery)));
-              if (!anyVisible) return null;
-              return (
-                <Fragment key={r.id}>
-                  {renderRuntimeRow(r, false)}
-                  {toggle ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="高级"
-                      accessibilityState={{ expanded: open }}
-                      onPress={() => setAdvancedOpen(!open)}
-                      hitSlop={6}
-                      style={({ pressed }) => [styles.advancedToggle, pressed && { opacity: 0.6 }]}
-                    >
-                      <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={13} color={colors.textMuted} />
-                      <Text style={styles.advancedToggleText}>高级</Text>
-                    </Pressable>
-                  ) : null}
-                  {open ? kids.map(k => renderRuntimeRow(k, true)) : null}
-                </Fragment>
-              );
-            })}
+            <View testID="create-runtime-available-group" style={styles.availableGroup}>
+              <View style={styles.runtimeGroupHeader}>
+                <PaletteSectionLabel
+                  title={`可选 AI · ${runtimePartition.availableVisibleCount}`}
+                  testID="create-runtime-group-main"
+                />
+              </View>
+              {primaryRuntimes(RUNTIMES).map(r => {
+                // 「高级」折叠:只挂在有折叠项的行下面(目前是 Grok → 共存模式·实验性),
+                // 且只在该行(或其折叠项)被选中时出现,不给其他 runtime 添噪音。
+                const kids = advancedRuntimesOf(RUNTIMES, r.id).filter(k => isRuntimeAllowed(k.id));
+                if (!isRuntimeAllowed(r.id)) return kids.filter(k => runtimeMatchesQuery(k, choiceQuery)).map(k => renderRuntimeRow(k, false));
+                const toggle = kids.length > 0 && showsAdvancedToggle(RUNTIMES, r.id, runtimeId);
+                const open = advancedExpanded(RUNTIMES, r.id, runtimeId, advancedOpen);
+                // 搜索：本行或折叠项命中才画；都不命中就整行收起（不把选中的 runtime 换成别的）。
+                const anyVisible = runtimeMatchesQuery(r, choiceQuery) || (open && kids.some(k => runtimeMatchesQuery(k, choiceQuery)));
+                if (!anyVisible) return null;
+                return (
+                  <Fragment key={r.id}>
+                    {renderRuntimeRow(r, false)}
+                    {toggle ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="高级"
+                        accessibilityState={{ expanded: open }}
+                        onPress={() => setAdvancedOpen(!open)}
+                        hitSlop={6}
+                        style={({ pressed }) => [styles.advancedToggle, pressed && { opacity: 0.6 }]}
+                      >
+                        <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={13} color={colors.textMuted} />
+                        <Text style={styles.advancedToggleText}>高级</Text>
+                      </Pressable>
+                    ) : null}
+                    {open ? kids.map(k => renderRuntimeRow(k, true)) : null}
+                  </Fragment>
+                );
+              })}
+            </View>
+            {runtimePartition.searchEmpty ? (
+              <PaletteEmpty title={`没有匹配「${choiceQuery}」的 AI`} testID="create-runtime-search-empty" />
+            ) : null}
+            <UnavailableAiSection
+              items={runtimePartition.unavailableItems}
+              daemon={daemon}
+              desktop={desktop}
+              installEntry={installEntry}
+              recheckBusy={recheckBusy}
+              recheckNote={recheckNote}
+              onStartCodexInstall={() => { void handleStartCodexInstall(); }}
+              onRefreshCodexInstall={() => { void handleRefreshCodexInstall(); }}
+              onRecheck={() => { void handleRecheckReadiness(); }}
+              onCodexInstallControlFocusChange={focused => { codexInstallFocusedRef.current = focused; }}
+            />
+            <View
+              testID="runtime-install-live-region"
+              accessibilityLiveRegion="polite"
+              {...(Platform.OS === 'web' ? ({ role: 'status', 'aria-live': 'polite', 'aria-atomic': true } as any) : {})}
+              style={styles.srOnlyLiveRegion}
+            >
+              <Text>{liveAnnouncement}</Text>
+            </View>
             {runtimeId === 'opencode-cli' ? (
               <View testID="opencode-generation-options" style={styles.section}>
                 <Text style={styles.label}>OpenCode 代际</Text>
@@ -965,7 +1247,6 @@ export default function CreateNodeWizardScreen({ cfg, daemon, onBack, onExit, on
               opencodeGeneration={opencodeGeneration}
               onSelectModel={setModel}
             />
-            <UnavailableAi rows={RUNTIMES.filter(r => !isRuntimeAllowed(r.id) && runtimeMatchesQuery(r, choiceQuery))} daemon={daemon} />
           </View>
         )}
 
@@ -1568,6 +1849,17 @@ const makeStyles = () => StyleSheet.create({
   cardBody: { paddingHorizontal: spacing.xl, paddingTop: spacing.xl, paddingBottom: spacing.lg },
 
   section: { gap: spacing.sm },
+  availableGroup: { width: '100%', gap: spacing.xs },
+  runtimeGroupHeader: { minHeight: 44, justifyContent: 'center' },
+  srOnlyLiveRegion: {
+    position: 'absolute',
+    left: -9999,
+    top: 0,
+    width: 1,
+    height: 1,
+    overflow: 'hidden',
+    pointerEvents: 'none',
+  },
   label: { color: colors.textMuted, fontSize: 12 },
   subLabel: { color: colors.textMuted, fontSize: 11 },
   hint: { color: colors.textMuted, fontSize: 11 },
@@ -1590,7 +1882,7 @@ const makeStyles = () => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    minHeight: 38,
+    minHeight: 44,
     borderRadius: radius.item,
     paddingHorizontal: 10,
     paddingVertical: spacing.xs,
