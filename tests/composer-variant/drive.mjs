@@ -603,11 +603,12 @@ try {
     await page.getByTestId('variant-picker-unconfirmed').waitFor({ timeout: 3000 });
     const varOptDisabled = await page.getByTestId('variant-picker-option-medium').getAttribute('aria-disabled');
     await page.getByTestId('variant-picker-option-medium').click({ force: true }).catch(() => {});
-    await page.keyboard.press('Enter');
+    const varPickerStillOpen = (await page.getByTestId('composer-variant-picker').count()) === 1;
     await page.getByTestId('variant-picker-close').click();
     await page.getByTestId('composer-variant-picker').waitFor({ state: 'detached', timeout: 2000 });
     ck('1280 unconfirmed blocks variant re-write on picker reopen (0 extra writes)',
       varOptDisabled === 'true'
+      && varPickerStillOpen
       && (await page.evaluate(() => window.__vWrites.length)) === writesBeforeAckOnly + 1);
 
     // Open Model Palette while variant is unconfirmed -> cross-picker mutex blocks model write too (0 extra writes)!

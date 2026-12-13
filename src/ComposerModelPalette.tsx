@@ -862,13 +862,14 @@ export default function ComposerModelPalette({
                       accessibilityLabel={t('chat.modelPicker.modelA11y', { value: row.id })}
                       disabled={acpSaving || effectiveBusy}
                       onPress={() => handleAgyRowPress(row.id)}
-                      {...(Platform.OS === 'web' ? { 'aria-selected': row.current } as object : {})}
+                      {...(Platform.OS === 'web' ? { 'aria-selected': row.current, 'aria-disabled': acpSaving || effectiveBusy } as object : {})}
                       style={({ pressed, hovered }: any) => [
                         styles.row,
                         desktop ? styles.desktopRow : styles.mobileRow,
                         row.current && styles.rowCurrent,
                         !row.current && hovered && { backgroundColor: colors.rowHover },
-                        pressed && { opacity: 0.7 },
+                        (acpSaving || effectiveBusy) && { opacity: 0.6 },
+                        pressed && !(acpSaving || effectiveBusy) && { opacity: 0.7 },
                       ]}
                     >
                       <View style={styles.rowTextCol}>
@@ -1171,13 +1172,14 @@ export default function ComposerModelPalette({
                   accessibilityLabel={t('chat.modelPicker.modelA11y', { value: row.key })}
                   disabled={effectiveBusy}
                   onPress={() => void applyModel(row)}
-                  {...(Platform.OS === 'web' ? { 'aria-selected': row.current } as object : {})}
+                  {...(Platform.OS === 'web' ? { 'aria-selected': row.current, 'aria-disabled': effectiveBusy } as object : {})}
                   style={({ pressed, hovered }: any) => [
                     styles.row,
                     !desktop && styles.mobileRow,
                     row.current && styles.rowCurrent,
                     !row.current && hovered && { backgroundColor: colors.rowHover },
-                    pressed && { opacity: 0.7 },
+                    effectiveBusy && { opacity: 0.6 },
+                    pressed && !effectiveBusy && { opacity: 0.7 },
                   ]}
                 >
                   <View style={styles.rowTextCol}>
