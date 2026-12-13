@@ -155,7 +155,7 @@ export default function NodeDescriptionCard(p: {
                   </Text>
                   <View testID="node-description-empty" style={styles.addActionWrap}>
                     <Ionicons name="add" size={16} color={addColor} />
-                    <Text style={[styles.addActionText, { color: addColor }]} numberOfLines={1}>
+                    <Text testID="node-description-add-text" style={[styles.addActionText, { color: addColor }]} numberOfLines={1}>
                       {t('nodeDesc.add')}
                     </Text>
                   </View>

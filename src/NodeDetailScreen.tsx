@@ -1402,9 +1402,26 @@ export default function NodeDetailScreen({
                   </View>
                 );
               }
+              if (fact.label === '创建来源') {
+                return (
+                  <View
+                    key={fact.label}
+                    testID="node-detail-creator-badge"
+                    style={{ width: `${100 / factColumns}%`, paddingVertical: spacing.sm, paddingRight: spacing.lg, gap: 2 }}
+                  >
+                    <Text style={{ color: colors.textMuted, fontSize: typeScale.small }}>创建来源</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minWidth: 0 }}>
+                      <Ionicons name="git-branch-outline" size={13} color={colors.textMuted} />
+                      <Text style={{ color: colors.text, fontSize: typeScale.body, flexShrink: 1, minWidth: 0 }} numberOfLines={2}>
+                        {factText(fact.value)}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              }
               return <FactCell key={fact.label} fact={fact} columns={factColumns} />;
             })}
-            {creatorBadge ? (
+            {creatorBadge && !primary.some(f => f.label === '创建来源') ? (
               <View
                 testID="node-detail-creator-badge"
                 style={{ width: `${100 / factColumns}%`, paddingVertical: spacing.sm, paddingRight: spacing.lg, gap: 2 }}

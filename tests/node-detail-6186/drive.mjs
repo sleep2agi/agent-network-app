@@ -126,7 +126,7 @@ const fixtureInit = ({
       a.logs_capable = true;
       a.node_secrets_capable = true;
       if (aliasMode === 'long') {
-        a.degraded = { code: 'provider_degraded', summary: '模型通道临时降级', guidance: '稍后重试或切换模型' };
+        a.degraded = [{ layer: 'model_auth', label: '需要重新登录', reason: 'revoked' }];
       } else {
         delete a.degraded;
       }
@@ -580,11 +580,12 @@ try {
           const logoPills = document.querySelectorAll('[data-testid^="node-detail-runtime-logo-"]').length;
           const brandText = (document.querySelector('[data-testid="node-header-subline"]')?.textContent || '').replace(/\u00a0/g, ' ').trim();
           const factsText = (document.querySelector('[data-testid="node-overview-facts-card"]')?.textContent || '');
+          const creatorCount = document.querySelectorAll('[data-testid="node-detail-creator-badge"]').length;
           const noOverlap = !!(copyAlias && copyDiag && copyAlias.r <= copyDiag.x + 0.5);
-          return { nav, content, copyAlias, copyDiag, inlineQuota, tabs, logoPills, brandText, factsText, noOverlap };
+          return { nav, content, copyAlias, copyDiag, inlineQuota, tabs, logoPills, brandText, factsText, creatorCount, noOverlap };
         });
 
-        ck(`1280/${themeStyle}/${themeMode} keeps ds(200) rail, brand-text header (0 logo pill), ≥44×44 non-overlapping actions, inline usage pill, hostname + creator in overview facts`,
+        ck(`1280/${themeStyle}/${themeMode} keeps ds(200) rail, brand-text header (0 logo pill), ≥44×44 non-overlapping actions, inline usage pill, hostname + single creator row in overview facts`,
           !!dm.nav && dm.nav.w >= 180 && dm.nav.w <= 230
           && dm.tabs === 11
           && dm.logoPills === 0
@@ -594,9 +595,10 @@ try {
           && dm.noOverlap
           && !!dm.inlineQuota
           && dm.factsText.includes('prod-hz-worker-09.internal')
-          && dm.factsText.includes('通信主控')
+          && dm.factsText.includes('n_admin_seed')
+          && dm.creatorCount === 1
           && desk.pageErrors.length === 0,
-          JSON.stringify({ nav: dm.nav, tabs: dm.tabs, brandText: dm.brandText, noOverlap: dm.noOverlap, hasInlineQuota: !!dm.inlineQuota }));
+          JSON.stringify({ nav: dm.nav, tabs: dm.tabs, brandText: dm.brandText, creatorCount: dm.creatorCount, noOverlap: dm.noOverlap, hasInlineQuota: !!dm.inlineQuota }));
 
         // Verify full version is readable via 更多信息
         if (themeStyle === 'neutral' && themeMode === 'light') {
@@ -828,13 +830,14 @@ try {
       await page.locator(tid('node-description-input')).fill('冲突后更新职责。');
       await page.locator(tid('node-description-save')).click();
       await page.waitForTimeout(450);
-      const errVisible = await page.locator(tid('node-description-error')).count();
+      const errVisible = await page.locator(tid('node-description-note')).count();
+      const errText = errVisible ? await page.locator(tid('node-description-note')).innerText() : '';
       await page.locator(tid('node-description-save')).click();
       await page.locator(tid('node-description-text')).waitFor({ state: 'visible', timeout: 6000 });
       const savedAfterConflict = await page.locator(tid('node-description-text')).innerText();
       ck('409 conflict surfaces error, refreshes attrs_revision, and succeeds on retry',
-        errVisible === 1 && savedAfterConflict.includes('冲突后更新职责') && pageErrors.length === 0,
-        `errVisible=${errVisible} text=${savedAfterConflict}`);
+        errVisible === 1 && errText.length > 0 && savedAfterConflict.includes('冲突后更新职责') && pageErrors.length === 0,
+        `errVisible=${errVisible} errText=${errText} text=${savedAfterConflict}`);
     } finally {
       await ctx.close();
     }
@@ -894,7 +897,7 @@ try {
           const dotC = await measureRealDomContrast(page, tid('node-header-status-dot'), { mode: 'dot' });
           const subC = await measureRealDomContrast(page, tid('node-header-brand'));
           const pickerC = await measureRealDomContrast(page, tid('node-section-picker-current'));
-          const addC = await measureRealDomContrast(page, tid('node-description-empty'));
+          const addC = await measureRealDomContrast(page, tid('node-description-add-text'));
 
           // Measure pressed state on picker trigger (move away before mouse.up so sheet doesn't open!)
           const pb = await page.locator(tid('node-section-picker-trigger')).boundingBox();
