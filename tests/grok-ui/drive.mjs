@@ -1191,11 +1191,21 @@ try {
         await lPage.locator(tid('chat-grok-login-banner-action')).first().click();
         await lPage.locator(tid('grok-login-open-url')).first().waitFor({ state: 'visible', timeout: 8000 });
         for (const style of STYLES) {
-          await lPage.evaluate((s) => {
-            localStorage.setItem('theme_style_v1', s);
-            window.dispatchEvent(new StorageEvent('storage', { key: 'theme_style_v1', newValue: s }));
-          }, style);
-          await lPage.waitForTimeout(100);
+          if (style !== STYLES[0]) {
+            await lPage.evaluate((s) => {
+              localStorage.setItem('theme_style_v1', s);
+              window.dispatchEvent(new StorageEvent('storage', { key: 'theme_style_v1', newValue: s }));
+            }, style);
+            await lPage.waitForTimeout(250);
+            if (await lPage.locator(tid('grok-login-open-url')).count() === 0) {
+              if (await lPage.locator(tid('chat-grok-login-banner-action')).count() === 0) {
+                await lPage.locator('[data-agent-alias="示例-A"]').first().click({ timeout: 10000 });
+                await lPage.locator(tid('chat-grok-login-banner-action')).first().waitFor({ state: 'visible', timeout: 8000 });
+              }
+              await lPage.locator(tid('chat-grok-login-banner-action')).first().click();
+              await lPage.locator(tid('grok-login-open-url')).first().waitFor({ state: 'visible', timeout: 8000 });
+            }
+          }
           for (const [stName, opts] of [['default', {}], ['hover', { hover: true }], ['pressed', { press: true }]]) {
             const pri = await measureDomContrast(lPage, tid('grok-login-open-url'), opts);
             if (!pri.ok || pri.op < 0.99 || pri.textRatio < 4.5) {
@@ -1224,11 +1234,21 @@ try {
         await pPage.locator(tid('composer-model-entry')).first().click();
         await pPage.locator(tid('model-palette-grok-effort-high')).first().waitFor({ state: 'visible', timeout: 8000 });
         for (const style of STYLES) {
-          await pPage.evaluate((s) => {
-            localStorage.setItem('theme_style_v1', s);
-            window.dispatchEvent(new StorageEvent('storage', { key: 'theme_style_v1', newValue: s }));
-          }, style);
-          await pPage.waitForTimeout(100);
+          if (style !== STYLES[0]) {
+            await pPage.evaluate((s) => {
+              localStorage.setItem('theme_style_v1', s);
+              window.dispatchEvent(new StorageEvent('storage', { key: 'theme_style_v1', newValue: s }));
+            }, style);
+            await pPage.waitForTimeout(250);
+            if (await pPage.locator(tid('model-palette-grok-effort-high')).count() === 0) {
+              if (await pPage.locator(tid('composer-model-entry')).count() === 0) {
+                await pPage.locator('[data-agent-alias="示例-A"]').first().click({ timeout: 10000 });
+                await pPage.locator(tid('composer-model-entry')).first().waitFor({ state: 'visible', timeout: 8000 });
+              }
+              await pPage.locator(tid('composer-model-entry')).first().click();
+              await pPage.locator(tid('model-palette-grok-effort-high')).first().waitFor({ state: 'visible', timeout: 8000 });
+            }
+          }
           for (const [chipId, isAct] of [['model-palette-grok-effort-xhigh', true], ['model-palette-grok-effort-high', false]]) {
             for (const [stName, opts] of [
               ['default', {}],
