@@ -18,9 +18,9 @@
 // greedy character wrap — not Android's real metrics, but a deterministic, monotone stand-in; what
 // the guard checks is agreement between the text and its container, which doesn't depend on metrics.
 import Yoga, { Align, Direction, Edge, FlexDirection, Gutter, Justify, MeasureMode, PositionType, type Node } from 'yoga-layout';
-import { bubbleLayout, desktopBubbleCap, gridCellWidth, listIndent, markdownLayout } from './bubble-layout';
+import { bubbleLayout, desktopBubbleCap, listIndent, markdownLayout } from './bubble-layout';
 import { parseMarkdownBlocks } from './markdown-model';
-import { stackedRows, tableLayoutFor } from './table-layout';
+import { planTableLayout } from './table-layout';
 
 let p = 0, t = 0;
 const ck = (n: string, c: boolean, detail = '') => { t++; if (c) { p++; console.log('✅', n); } else console.log('❌', n, detail); };
@@ -105,7 +105,7 @@ class Tree {
 }
 
 // ── the view tree ChatScreen / MarkdownMessage render on a device (NATIVE branches) ───────────────
-function markdown(T: Tree, g: string, md: string, L: ReturnType<typeof markdownLayout>) {
+function markdown(T: Tree, g: string, md: string, L: ReturnType<typeof markdownLayout>, tableBudget = 290) {
   const kids = parseMarkdownBlocks(md, {}).map(block => {
     if (block.kind === 'heading') return T.text(g, block.text, L.heading, Math.max(15, 20 - block.level));
     if (block.kind === 'list') {
@@ -118,14 +118,39 @@ function markdown(T: Tree, g: string, md: string, L: ReturnType<typeof markdownL
     if (block.kind === 'quote') return T.view(L.quote, [T.text(g, block.text)]);
     if (block.kind === 'code') return T.view(L.code, [T.text(g, block.text, [], 12, 18)]);
     if (block.kind === 'table') {
-      const cols = block.rows.reduce((m, r) => Math.max(m, r.length), 0);
-      if (tableLayoutFor(cols, true) === 'stacked') {
-        return T.view(L.tableStack, stackedRows(block.rows).map(cells => T.view(L.tableCard, cells.map(cell =>
-          (L as Style).tableCardLine // pre-fix shape (negative control): a label / value flex row
-            ? T.view((L as Style).tableCardLine, [T.text(g, cell.label, (L as Style).tableCardLabel, 12, 20, 2), T.text(g, cell.value, (L as Style).tableCardValue)])
-            : T.text(g, `${cell.label}  ${cell.value}`)))));
+      if ((L as Style).preFix) {
+        return T.view(L.table, [T.view({}, block.rows.map(row => T.view(L.tableRow, row.map(cell => T.text(g, cell, L.tableCellFlex)))))]);
       }
-      return T.view(L.table, [T.view({}, block.rows.map(row => T.view(L.tableRow, row.map(cell => T.text(g, cell, (L as Style).preFix ? L.tableCellFlex : [L.tableCellFlex, gridCellWidth(cols)])))))]);
+      // #6181: real table with explicit per-column widths from planTableLayout() (never flex: 1, never stacked KV).
+      // When mode === 'grid-scroll', native TableBlock wraps the inner table in a horizontal ScrollView whose
+      // height is locked to the measured inner table height (flexGrow: 0) and clipped horizontally to viewportWidth.
+      const plan = planTableLayout(block.rows, { contentWidth: tableBudget, compact: tableBudget < 500, fontScale: 1, borderWidth: 1 });
+      const allRows = [plan.header, ...plan.body];
+      if (plan.mode === 'grid-scroll') {
+        const innerTree = new Tree();
+        const innerRoot = innerTree.view({ width: plan.totalWidth }, allRows.map(row =>
+          innerTree.view(L.tableRow, row.map((cell, ci) =>
+            innerTree.view({ width: plan.columnPlans[ci].width, paddingHorizontal: plan.padX, paddingVertical: plan.padY }, [
+              innerTree.text(`${g}:scroll`, cell, [], plan.fontSize, plan.lineHeight),
+            ]),
+          )),
+        ));
+        innerRoot.calculateLayout(plan.totalWidth, undefined, Direction.LTR);
+        const scrollContentH = Math.ceil(innerRoot.getComputedHeight());
+        innerRoot.freeRecursive();
+        const viewport = T.view({ width: plan.viewportWidth - 2 });
+        viewport.setHeight(scrollContentH);
+        return T.view([L.table, { width: plan.viewportWidth }], [viewport]);
+      }
+      return T.view([L.table, { width: plan.viewportWidth }], [
+        T.view({ width: '100%' }, allRows.map(row =>
+          T.view(L.tableRow, row.map((cell, ci) =>
+            T.view({ width: `${(plan.columnPlans[ci].width / Math.max(1, plan.totalWidth)) * 100}%`, paddingHorizontal: plan.padX, paddingVertical: plan.padY }, [
+              T.text(g, cell, [], plan.fontSize, plan.lineHeight),
+            ]),
+          )),
+        )),
+      ]);
     }
     if (block.kind === 'image') return T.view({});
     return T.text(g, block.text, L.block);
@@ -137,7 +162,11 @@ type Msg = { id: string; side: 'sent' | 'reply'; md: string; quote?: string };
 function row(T: Tree, m: Msg, desktop: boolean, pane: number, B: ReturnType<typeof bubbleLayout>, L: ReturnType<typeof markdownLayout>) {
   const cap = desktopBubbleCap(desktop, pane);
   const sent = m.side === 'sent';
-  const bubble = T.view(sent ? [B.bubble] : [B.bubble, B.replyBubble, desktop ? B.replyBubbleDesktop : {}], [markdown(T, m.id, m.md, L)]);
+  // Mirror ChatScreen's measured net content width inside the bubble (capped at 704 like replyOuterWidth).
+  const rowAvail = Math.min(Math.floor((pane - 32) * 0.85), pane - 32 - 44);
+  const outerMax = cap ? cap.maxWidth : Math.min(704, Math.floor(rowAvail * (sent ? 1 : 0.85)));
+  const tableBudget = Math.max(180, outerMax - 32);
+  const bubble = T.view(sent ? [B.bubble] : [B.bubble, B.replyBubble, desktop ? B.replyBubbleDesktop : {}], [markdown(T, m.id, m.md, L, tableBudget)]);
   const chip = m.quote ? T.view([B.quoteChip, sent ? B.quoteChipSent : B.quoteChipReply], [T.text(`${m.id}:quote`, m.quote, [], 12, 16, 1)]) : undefined;
   T.bubbles.push({ node: bubble, group: m.id, chip });
   const pressable = T.view(sent ? B.bubblePressable : B.replyPressable, chip ? [bubble, chip] : [bubble]);

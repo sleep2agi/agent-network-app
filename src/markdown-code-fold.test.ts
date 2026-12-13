@@ -18,8 +18,8 @@ ck('空文本安全', foldCode('', false).shown === '' && foldCode('', false).to
 const src = fs.readFileSync(path.join(process.cwd(), 'src/MarkdownMessage.tsx'), 'utf8');
 ck('原生端判定常量存在', src.includes("const NATIVE = Platform.OS !== 'web';"));
 ck('代码块走 CodeBlock', /<CodeBlock key=\{index\} text=\{block\.text\}[^>]*\/>/.test(src));
-// 2026-09-16:表格先经 TableBlock 判布局,网格分支仍走 WideBlock(原生 View / web 横向滚动)
-ck('表格按内容宽度分流，网格不嵌套滚动', src.includes('reportTableLayout(columns, width, mouse, NATIVE)') && src.includes("layout === 'grid-scroll' ? WideBlock : View"));
+// #6181: 表格走专用 TableBlock(planTableLayout + flexGrow:0 + 实测高度约束 + nestedScrollEnabled)，宽表才启用单层横向 ScrollView
+ck('表格走专用 TableBlock 并约束原生滚动视口高度', src.includes('planTableLayout(') && src.includes('flexGrow: 0, flexShrink: 0') && src.includes('nestedScrollEnabled'));
 ck('代码块不再直接渲染成横向 ScrollView', !/block\.kind === 'code'\) return <ScrollView/.test(src));
 ck('代码块有展开/收起按钮', src.includes('setExpanded((v) => !v)'));
 console.log(`\n${p}/${t} passed`); process.exit(p === t ? 0 : 1);

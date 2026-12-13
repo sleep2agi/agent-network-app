@@ -70,10 +70,10 @@ export const markdownLayout = () => ({
   listText: { minWidth: 0 },
   quote: { borderLeftWidth: 3, paddingLeft: spacing.md, minWidth: 0 },
   code: { maxWidth: '100%', padding: spacing.md },
-  table: { maxWidth: '100%', borderWidth: 1 },
-  tableRow: { flexDirection: 'row' },
-  // + `width: 100/columns %` from gridCellWidth(): a definite share, not a grow/shrink negotiation.
-  tableCellFlex: { minWidth: 0, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRightWidth: 1, borderBottomWidth: 1 },
+  table: { maxWidth: '100%', minWidth: 0, borderWidth: 1, marginTop: spacing.sm, marginBottom: spacing.sm },
+  tableRow: { flexDirection: 'row', alignItems: 'flex-start' },
+  // Explicit pixel widths from planTableLayout() (or 100/columns % from gridCellWidth()) — never flexBasis: 0 / flex: 1.
+  tableCellFlex: { minWidth: 0, paddingHorizontal: 10, paddingVertical: 8, borderBottomWidth: 1 },
   tableStack: { gap: spacing.sm },
   tableCard: { borderWidth: 1, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, gap: 2 },
 } as const);
