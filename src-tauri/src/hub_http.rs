@@ -535,22 +535,22 @@ mod tests {
             }
         });
 
-        let client = build_client_builder(HubHttpConfig {
-            request_timeout: Duration::from_millis(200),
-            ..HubHttpConfig::default()
-        })
-        .no_proxy()
-        .build()
-        .expect("build test client");
-
         let url = format!("http://{addr}/api/nodes?token=utok_QUERY_SECRET");
-        let error = tauri::async_runtime::block_on(
+        let error = tauri::async_runtime::block_on(async {
+            let client = build_client_builder(HubHttpConfig {
+                request_timeout: Duration::from_millis(200),
+                ..HubHttpConfig::default()
+            })
+            .no_proxy()
+            .build()
+            .expect("build test client");
             client
                 .get(&url)
                 .header("Authorization", "Bearer utok_HEADER_SECRET")
                 .header("Cookie", "sid=COOKIE_SECRET")
-                .send(),
-        )
+                .send()
+                .await
+        })
         .unwrap_err();
         let _ = done_tx.send(());
         let _ = server.join();
@@ -576,13 +576,13 @@ mod tests {
             }
         });
 
-        let client = build_client_builder(HubHttpConfig::default())
-            .no_proxy()
-            .build()
-            .expect("build test client");
-        let send_err = tauri::async_runtime::block_on(
-            client.get(format!("http://{addr}/api/health")).send(),
-        )
+        let send_err = tauri::async_runtime::block_on(async {
+            let client = build_client_builder(HubHttpConfig::default())
+                .no_proxy()
+                .build()
+                .expect("build test client");
+            client.get(format!("http://{addr}/api/health")).send().await
+        })
         .unwrap_err();
         let _ = server.join();
 
@@ -606,6 +606,10 @@ mod tests {
         });
 
         let body_err = tauri::async_runtime::block_on(async {
+            let client = build_client_builder(HubHttpConfig::default())
+                .no_proxy()
+                .build()
+                .expect("build test client");
             let resp = client
                 .get(format!("http://{addr2}/api/files/1?token=utok_BODY_SECRET"))
                 .send()
