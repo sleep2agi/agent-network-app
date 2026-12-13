@@ -17,6 +17,55 @@ export type VersionRecheckOutcome =
   | { kind: 'upgraded'; version: string; gate: OpenCodeV2VersionGateResult }
   | { kind: 'failed' };
 
+export interface VersionRecheckStatusView {
+  /** Text rendered inside the single persistent polite live region ("" | checking | still_outdated | failed). */
+  liveText: string;
+  /** Whether the persistent live region occupies visible in-flow space vs sr-only (0px jump on idle->checking AND repeat checks). */
+  visible: boolean;
+}
+
+/**
+ * Derive the single persistent polite status region view for an upgrade re-check lifecycle.
+ *
+ * Guarantees:
+ * - While `checking` is true, always yields `labels.checking` so stale prior results never linger.
+ * - On the first check (`hasCompletedCheck === false`), keeps `visible: false` (sr-only) so the card height never jumps on `idle -> checking`.
+ * - Once a check result has appeared (`hasCompletedCheck === true`), keeps `visible: true` during subsequent checks so repeat checks preserve height (`0px` jump) while mutating text `result -> checking -> result` on every cycle.
+ */
+export function resolveVersionRecheckStatusView(params: {
+  checking: boolean;
+  feedback: VersionRecheckFeedbackKind | null;
+  hasCompletedCheck: boolean;
+  labels: {
+    checking: string;
+    stillOutdated: string;
+    failed: string;
+  };
+}): VersionRecheckStatusView {
+  if (params.checking) {
+    return {
+      liveText: params.labels.checking,
+      visible: params.hasCompletedCheck,
+    };
+  }
+  if (params.feedback === 'still_outdated') {
+    return {
+      liveText: params.labels.stillOutdated,
+      visible: true,
+    };
+  }
+  if (params.feedback === 'failed') {
+    return {
+      liveText: params.labels.failed,
+      visible: true,
+    };
+  }
+  return {
+    liveText: '',
+    visible: false,
+  };
+}
+
 /**
  * Pick the freshest self-reported `agent-node` version for a single `(networkId, nodeId)` pair
  * from a fresh `/api/status` response.

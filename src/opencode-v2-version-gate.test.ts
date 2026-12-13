@@ -12,6 +12,7 @@ import {
   compactUpgradeDialogMetrics,
   evaluateVersionRecheckResult,
   extractFreshScopedNodeVersion,
+  resolveVersionRecheckStatusView,
   shouldStackVersionComparison,
   versionRecheckScopeKey,
 } from './opencode-v2-version-recheck';
@@ -196,6 +197,37 @@ for (const v of [null, undefined, '', '   ', 'dev', 'dev-abc123', 'local', 'main
       && versionRecheckScopeKey({ serverUrl: 'https://a', token: 't1', networkId: 'net_1' }, 'n_1')
       !== versionRecheckScopeKey({ serverUrl: 'https://a', token: 't1', networkId: 'net_1' }, 'n_2'),
   );
+
+  // #6180 R1 (#88316): Persistent polite live region transitions across repeat checks without stale text or height jumps
+  const labels = {
+    checking: '检测中…',
+    stillOutdated: '仍需升级',
+    failed: '未能获取版本，请重试',
+  };
+  const sIdle = resolveVersionRecheckStatusView({ checking: false, feedback: null, hasCompletedCheck: false, labels });
+  const sFirstChecking = resolveVersionRecheckStatusView({ checking: true, feedback: null, hasCompletedCheck: false, labels });
+  const sFirstStill = resolveVersionRecheckStatusView({ checking: false, feedback: 'still_outdated', hasCompletedCheck: true, labels });
+  const sRepeatChecking = resolveVersionRecheckStatusView({ checking: true, feedback: null, hasCompletedCheck: true, labels });
+  const sRepeatCheckingDefensive = resolveVersionRecheckStatusView({ checking: true, feedback: 'still_outdated', hasCompletedCheck: true, labels });
+  const sSecondStill = resolveVersionRecheckStatusView({ checking: false, feedback: 'still_outdated', hasCompletedCheck: true, labels });
+  const sFailFirst = resolveVersionRecheckStatusView({ checking: false, feedback: 'failed', hasCompletedCheck: true, labels });
+  const sFailRepeatChecking = resolveVersionRecheckStatusView({ checking: true, feedback: 'failed', hasCompletedCheck: true, labels });
+  const sFailSecond = resolveVersionRecheckStatusView({ checking: false, feedback: 'failed', hasCompletedCheck: true, labels });
+  ck(
+    'resolveVersionRecheckStatusView preserves 0px idle->checking height, clears stale text during repeat checks, and mutates liveText on every cycle',
+    sIdle.liveText === '' && !sIdle.visible
+      && sFirstChecking.liveText === '检测中…' && !sFirstChecking.visible
+      && sFirstStill.liveText === '仍需升级' && sFirstStill.visible
+      && sRepeatChecking.liveText === '检测中…' && sRepeatChecking.visible
+      && sRepeatCheckingDefensive.liveText === '检测中…' && sRepeatCheckingDefensive.visible
+      && sSecondStill.liveText === '仍需升级' && sSecondStill.visible
+      && sFirstStill.liveText !== sRepeatChecking.liveText && sRepeatChecking.liveText !== sSecondStill.liveText
+      && sFailFirst.liveText === '未能获取版本，请重试' && sFailFirst.visible
+      && sFailRepeatChecking.liveText === '检测中…' && sFailRepeatChecking.visible
+      && sFailSecond.liveText === '未能获取版本，请重试' && sFailSecond.visible
+      && sFailFirst.liveText !== sFailRepeatChecking.liveText && sFailRepeatChecking.liveText !== sFailSecond.liveText,
+    JSON.stringify({ sIdle, sFirstChecking, sFirstStill, sRepeatChecking, sFailFirst, sFailRepeatChecking }),
+  );
 }
 
 // ── 4. #6180 responsive layout & compact metrics ──
@@ -330,6 +362,19 @@ for (const styleId of THEME_STYLE_IDS) {
     'NodeDetailScreen forwards status session version to OpenCodeV2ProviderPanel without reading daemon-only agent_node_version',
     detailSrc.includes('OpenCodeV2ProviderPanel')
       && !detailSrc.includes('node?.agent_node_version'),
+  );
+  const statusRoleCount = (promptSrc.match(/role:\s*'status'/g) ?? []).length;
+  ck(
+    'OpenCodeV2UpgradePrompt removes checking opacity dimming, clears stale feedback on recheck, and uses a single stably mounted polite live region per host',
+    !promptSrc.includes('primaryBtnChecking')
+      && !promptSrc.includes('feedbackMuted')
+      && !promptSrc.includes('opacity: 0.78')
+      && !promptSrc.includes('opacity: 0.65')
+      && promptSrc.includes('setRechecking(true);\n    setFeedback(null);')
+      && promptSrc.includes('resolveVersionRecheckStatusView')
+      && statusRoleCount === 2
+      && hubSrc.includes('v2RecheckCompletedIds'),
+    `statusRoleCount=${statusRoleCount}`,
   );
 }
 

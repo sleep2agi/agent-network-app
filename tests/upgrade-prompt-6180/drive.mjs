@@ -42,12 +42,11 @@ async function shot(page, file, desc) {
 
 const r1 = (n) => Math.round(n * 10) / 10;
 
-function parseRgb(str) {
+function parseRgba(str) {
   const m = /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?/.exec(String(str || ''));
   if (!m) return null;
   const a = m[4] === undefined ? 1 : Number(m[4]);
-  if (a === 0) return null;
-  return [Number(m[1]), Number(m[2]), Number(m[3])];
+  return [Number(m[1]), Number(m[2]), Number(m[3]), Number.isFinite(a) ? a : 1];
 }
 
 function relLum([r, g, b]) {
@@ -59,8 +58,8 @@ function relLum([r, g, b]) {
 }
 
 function rgbContrast(fg, bg) {
-  const a = parseRgb(fg);
-  const b = parseRgb(bg);
+  const a = Array.isArray(fg) ? fg : parseRgba(fg);
+  const b = Array.isArray(bg) ? bg : parseRgba(bg);
   if (!a || !b) return 0;
   const la = relLum(a);
   const lb = relLum(b);
@@ -423,9 +422,15 @@ async function measureModal(page) {
     const closeBtn = document.querySelector('[data-testid="opencode-v2-provider-modal-close"]');
     const hint = document.querySelector('[data-testid="opencode-v2-version-gate-hint"]');
     const vBox = document.querySelector('[data-testid="opencode-v2-version-gate-versions"]');
+    const vCurrentLabel = document.querySelector('[data-testid="opencode-v2-version-gate-versions-current-label"]');
+    const vRequiredLabel = document.querySelector('[data-testid="opencode-v2-version-gate-versions-required-label"]');
     const vCurrent = document.querySelector('[data-testid="opencode-v2-version-gate-versions-current"]');
     const vRequired = document.querySelector('[data-testid="opencode-v2-version-gate-versions-required"]');
+    const feedbackWrap = document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]');
+    const feedbackTextEl = document.querySelector('[data-testid="opencode-v2-version-gate-feedback-text"]');
     const recheckBtn = document.querySelector('[data-testid="opencode-v2-version-recheck"]');
+    const recheckLabel = document.querySelector('[data-testid="opencode-v2-version-recheck-label"]');
+    const recheckSpinner = document.querySelector('[data-testid="opencode-v2-version-recheck-spinner"]');
     const blockedFake = document.querySelector('[data-testid="opencode-v2-version-blocked-action"]');
     const stackedVersions = Boolean(document.querySelector('[data-testid="opencode-v2-version-gate-versions-stacked"]'));
     const colVersions = Boolean(document.querySelector('[data-testid="opencode-v2-version-gate-versions-columns"]'));
@@ -436,6 +441,117 @@ async function measureModal(page) {
       return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height), right: Math.round(b.right), bottom: Math.round(b.bottom) };
     };
     const cs = (el) => (el ? getComputedStyle(el) : null);
+
+    // True CSS Porter-Duff group-compositing color solver:
+    // Walks from documentElement down to `el`, accounting for every ancestor's backgroundColor alpha AND opacity stacking groups.
+    const parseColor = (str) => {
+      const m = /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?/.exec(String(str || ''));
+      if (!m) return [0, 0, 0, 0];
+      const a = m[4] === undefined ? 1 : Number(m[4]);
+      return [Number(m[1]), Number(m[2]), Number(m[3]), Number.isFinite(a) ? a : 1];
+    };
+    const srcOver = (src, dst) => {
+      const sa = src[3];
+      const da = dst[3];
+      const outA = sa + da * (1 - sa);
+      if (outA <= 0) return [0, 0, 0, 0];
+      return [
+        (src[0] * sa + dst[0] * da * (1 - sa)) / outA,
+        (src[1] * sa + dst[1] * da * (1 - sa)) / outA,
+        (src[2] * sa + dst[2] * da * (1 - sa)) / outA,
+        outA,
+      ];
+    };
+    const getChain = (el) => {
+      const chain = [];
+      for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+        const s = getComputedStyle(cur);
+        const op = Number(s.opacity);
+        chain.push({ el: cur, bg: parseColor(s.backgroundColor), op: Number.isFinite(op) ? op : 1 });
+      }
+      chain.reverse();
+      return chain;
+    };
+    const compositeChain = (chain, leafPaint) => {
+      const run = (idx, canvas) => {
+        if (idx >= chain.length) {
+          return leafPaint ? srcOver(leafPaint, canvas) : canvas;
+        }
+        const node = chain[idx];
+        if (node.op >= 0.9999) {
+          const next = node.bg[3] > 0 ? srcOver(node.bg, canvas) : canvas;
+          return run(idx + 1, next);
+        }
+        // CSS opacity < 1 creates an offscreen compositing group over transparent, then blends at node.op.
+        const groupInitial = node.bg[3] > 0 ? node.bg : [0, 0, 0, 0];
+        const groupPainted = run(idx + 1, groupInitial);
+        return srcOver([groupPainted[0], groupPainted[1], groupPainted[2], groupPainted[3] * node.op], canvas);
+      };
+      const base = [255, 255, 255, 1];
+      const out = run(0, base);
+      return [Math.round(out[0]), Math.round(out[1]), Math.round(out[2])];
+    };
+    const effectiveOpacity = (el) => {
+      if (!el) return 0;
+      let prod = 1;
+      for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+        const op = Number(getComputedStyle(cur).opacity);
+        if (Number.isFinite(op)) prod *= op;
+      }
+      return Math.round(prod * 1000) / 1000;
+    };
+    const findLeafIcon = (root) => {
+      if (!root) return null;
+      const svgShapes = [...root.querySelectorAll('svg circle, svg path, svg line')];
+      if (svgShapes.length > 0) {
+        // RNW ActivityIndicator renders a decorative 0.2-opacity track circle before the active 1.0-opacity arc;
+        // pick the highest-opacity active stroke shape.
+        svgShapes.sort((a, b) => {
+          const oa = Number(getComputedStyle(a).opacity) || 0;
+          const ob = Number(getComputedStyle(b).opacity) || 0;
+          if (ob !== oa) return ob - oa;
+          const da = getComputedStyle(a).strokeDasharray && getComputedStyle(a).strokeDasharray !== 'none' ? 1 : 0;
+          const db = getComputedStyle(b).strokeDasharray && getComputedStyle(b).strokeDasharray !== 'none' ? 1 : 0;
+          return db - da;
+        });
+        return svgShapes[0];
+      }
+      const leaves = [...root.querySelectorAll('span, div')].filter((n) => n.children.length === 0 && (n.textContent || '').trim().length > 0);
+      return leaves[0] || root.querySelector('svg') || root;
+    };
+    const sampleVisual = (el, mode = 'color') => {
+      if (!el) return null;
+      const chain = getChain(el);
+      const s = getComputedStyle(el);
+      let paint;
+      if (mode === 'stroke') {
+        const stroke = parseColor(s.stroke);
+        const borderTop = parseColor(s.borderTopColor);
+        const col = parseColor(s.color);
+        paint = stroke[3] > 0 ? stroke : (borderTop[3] > 0 ? borderTop : col);
+      } else if (mode === 'outline') {
+        paint = parseColor(s.outlineColor);
+      } else {
+        paint = parseColor(s.color);
+      }
+      const bg = compositeChain(chain, null);
+      const fg = compositeChain(chain, paint);
+      return { fg, bg, op: effectiveOpacity(el), text: (el.textContent || '').trim() };
+    };
+    const sampleOutlineOverParent = (el) => {
+      if (!el || !el.parentElement) return null;
+      const s = getComputedStyle(el);
+      const width = parseFloat(s.outlineWidth || '0') || 0;
+      const chain = getChain(el);
+      // Outline is drawn outside the element's border box, over its parent's composited backdrop,
+      // but still subject to the element's and ancestors' opacity.
+      const parentBg = compositeChain(chain.slice(0, -1), null);
+      const fg = compositeChain(
+        chain.map((n, i) => (i === chain.length - 1 ? { ...n, bg: [0, 0, 0, 0] } : n)),
+        parseColor(s.outlineColor),
+      );
+      return { fg, bg: parentBg, width, op: effectiveOpacity(el) };
+    };
 
     const cardR = rect(card);
     const titleR = rect(title);
@@ -451,6 +567,8 @@ async function measureModal(page) {
     const vBorderTop = vBoxCs ? parseFloat(vBoxCs.borderTopWidth) || 0 : 0;
     const pageOverflow = Math.max(0, Math.round(document.documentElement.scrollWidth - document.documentElement.clientWidth));
     const cardOverflow = card ? Math.max(0, Math.round(card.scrollWidth - card.clientWidth)) : 0;
+    const closeIconLeaf = findLeafIcon(closeBtn);
+    const spinnerLeaf = findLeafIcon(recheckSpinner);
 
     return {
       cardR,
@@ -466,25 +584,36 @@ async function measureModal(page) {
       vBorderRadius: vBoxCs ? parseFloat(vBoxCs.borderTopLeftRadius) || 0 : 0,
       vCurrentText: vCurrent?.textContent || '',
       vRequiredText: vRequired?.textContent || '',
+      vCurrentLabelText: vCurrentLabel?.textContent || '',
+      vRequiredLabelText: vRequiredLabel?.textContent || '',
       subtitleText: subtitle?.textContent || '',
       subtitleAria: subtitle?.getAttribute('aria-label') || '',
       recheckText: recheckBtn?.textContent || '',
+      feedbackText: feedbackTextEl?.textContent || '',
       hasFakeDisabled: Boolean(blockedFake) || cardText.includes('请先升级节点') || cardText.includes('Upgrade node first'),
       hasLegacyCopy: /anet pair|60 秒|60s|重装|reinstall|需要升级节点版本|Node upgrade required/i.test(cardText),
       stackedVersions,
       colVersions,
       pageOverflow,
       cardOverflow,
-      cardBg: cs(card)?.backgroundColor || '',
-      titleColor: cs(title)?.color || '',
-      subtitleColor: cs(subtitle)?.color || '',
-      hintColor: cs(hint)?.color || '',
-      vBoxBg: vBoxCs?.backgroundColor || '',
-      vLabelColor: cs(vBox?.querySelector('div, span'))?.color || '',
-      vValueColor: cs(vCurrent)?.color || '',
-      btnBg: cs(recheckBtn)?.backgroundColor || '',
-      btnTextColor: cs(recheckBtn?.querySelector('div, span'))?.color || '',
-      closeIconColor: cs(closeBtn?.querySelector('svg, div, span'))?.color || '',
+      visuals: {
+        title: sampleVisual(title),
+        subtitle: sampleVisual(subtitle),
+        hint: sampleVisual(hint),
+        vCurrentLabel: sampleVisual(vCurrentLabel),
+        vRequiredLabel: sampleVisual(vRequiredLabel),
+        vCurrent: sampleVisual(vCurrent),
+        vRequired: sampleVisual(vRequired),
+        btnLabel: sampleVisual(recheckLabel),
+        feedbackText: sampleVisual(feedbackTextEl),
+        closeIcon: sampleVisual(closeIconLeaf),
+        spinner: spinnerLeaf ? sampleVisual(spinnerLeaf, 'stroke') : null,
+        btnOutline: sampleOutlineOverParent(recheckBtn),
+        closeOutline: sampleOutlineOverParent(closeBtn),
+      },
+      feedbackRole: feedbackWrap?.getAttribute('role') || '',
+      feedbackLive: feedbackWrap?.getAttribute('aria-live') || '',
+      feedbackAtomic: feedbackWrap?.getAttribute('aria-atomic') || '',
     };
   });
 }
@@ -553,12 +682,14 @@ try {
             `close=${m.closeR?.w}x${m.closeR?.h} btn=${m.btnR?.w}x${m.btnR?.h} rpc=${rpcCounts.provider}`,
           );
 
-          // Check height stability during "检测中…" and single in-flight lock on rapid triple-click (first combo per viewport)
+          // Check height stability during "检测中…", single in-flight lock on rapid triple-click,
+          // AND repeat still_outdated -> checking -> still_outdated live region stability (#88316)
           if (themeStyle === 'neutral' && themeMode === 'light') {
             await page.evaluate(() => {
               window.__u6180.statusCalls = 0;
               window.__u6180.statusMode = 'normal';
               window.__stubDelayMs = 450;
+              window.__u6180LiveNode = document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]');
             });
             const idleH = m.cardR.h;
             const btn = page.getByTestId('opencode-v2-version-recheck');
@@ -567,28 +698,98 @@ try {
             // Attempt rapid duplicate clicks while in-flight
             await btn.click({ force: true }).catch(() => {});
             await btn.click({ force: true }).catch(() => {});
-            const during = await page.evaluate(() => ({
-              h: Math.round(document.querySelector('[data-testid="opencode-v2-provider-modal"]')?.getBoundingClientRect().height || 0),
-              text: document.querySelector('[data-testid="opencode-v2-version-recheck"]')?.textContent || '',
-            }));
-            await page.waitForSelector('[data-testid="opencode-v2-version-gate-feedback"]', { timeout: 5_000 });
-            const after = await page.evaluate(() => ({
-              statusCalls: window.__u6180.statusCalls,
-              providerCalls: window.__u6180.providerCalls.length,
-              feedback: document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]')?.textContent || '',
-              liveRole: document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]')?.getAttribute('role') || '',
-              liveAttr: document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]')?.getAttribute('aria-live') || '',
-            }));
+            const during1 = await page.evaluate(() => {
+              const live = document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]');
+              return {
+                h: Math.round(document.querySelector('[data-testid="opencode-v2-provider-modal"]')?.getBoundingClientRect().height || 0),
+                btnText: document.querySelector('[data-testid="opencode-v2-version-recheck"]')?.textContent || '',
+                liveText: live?.textContent || '',
+                sameNode: live === window.__u6180LiveNode,
+              };
+            });
+            await page.waitForFunction(
+              () => (document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]')?.textContent || '').includes('仍需升级'),
+              null,
+              { timeout: 5_000 },
+            );
+            const after1 = await page.evaluate(() => {
+              const live = document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]');
+              return {
+                h: Math.round(document.querySelector('[data-testid="opencode-v2-provider-modal"]')?.getBoundingClientRect().height || 0),
+                statusCalls: window.__u6180.statusCalls,
+                providerCalls: window.__u6180.providerCalls.length,
+                feedback: live?.textContent || '',
+                sameNode: live === window.__u6180LiveNode,
+                liveRole: live?.getAttribute('role') || '',
+                liveAttr: live?.getAttribute('aria-live') || '',
+                liveAtomic: live?.getAttribute('aria-atomic') || '',
+              };
+            });
             ck(
               tag,
-              'checking shows "检测中…" with 0px height jump, rapid clicks send only 1 status read, still outdated shows "仍需升级"',
-              Math.abs(during.h - idleH) <= 1
-                && during.text.includes('检测中')
-                && after.statusCalls === 1
-                && after.providerCalls === 0
-                && after.feedback.includes('仍需升级')
-                && after.liveRole === 'status' && after.liveAttr === 'polite',
-              `idleH=${idleH} checkingH=${during.h} calls=${after.statusCalls} fb=${after.feedback}`,
+              'round 1 checking shows "检测中…" with 0px height jump, rapid clicks send 1 status read, settles to "仍需升级" in same persistent polite live node',
+              Math.abs(during1.h - idleH) <= 1
+                && during1.btnText.includes('检测中')
+                && during1.liveText.includes('检测中')
+                && during1.sameNode
+                && after1.sameNode
+                && after1.statusCalls === 1
+                && after1.providerCalls === 0
+                && after1.feedback.includes('仍需升级')
+                && after1.liveRole === 'status' && after1.liveAttr === 'polite' && after1.liveAtomic === 'true',
+              `idleH=${idleH} checkingH=${during1.h} afterH=${after1.h} calls=${after1.statusCalls} live="${during1.liveText}"->"${after1.feedback}" aria=${after1.liveRole}/${after1.liveAttr}/${after1.liveAtomic} same=${during1.sameNode}/${after1.sameNode}`,
+            );
+
+            // Round 2 (#88316): still_outdated -> checking -> still_outdated with delayed response
+            await page.evaluate(() => {
+              window.__u6180.statusCalls = 0;
+              window.__u6180.statusMode = 'normal';
+              window.__stubDelayMs = 450;
+            });
+            await btn.click();
+            await page.waitForTimeout(100);
+            await btn.click({ force: true }).catch(() => {});
+            await btn.click({ force: true }).catch(() => {});
+            const during2 = await page.evaluate(() => {
+              const live = document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]');
+              return {
+                h: Math.round(document.querySelector('[data-testid="opencode-v2-provider-modal"]')?.getBoundingClientRect().height || 0),
+                btnText: document.querySelector('[data-testid="opencode-v2-version-recheck"]')?.textContent || '',
+                liveText: live?.textContent || '',
+                sameNode: live === window.__u6180LiveNode,
+              };
+            });
+            if (vp.name === '390') {
+              await shot(page, '390-neutral-light-rechecking.png', '390x844 neutral/light repeat checking state (full contrast, no stale result, 0px jump)');
+            }
+            await page.waitForFunction(
+              () => (document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]')?.textContent || '').includes('仍需升级'),
+              null,
+              { timeout: 5_000 },
+            );
+            const after2 = await page.evaluate(() => {
+              const live = document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]');
+              return {
+                h: Math.round(document.querySelector('[data-testid="opencode-v2-provider-modal"]')?.getBoundingClientRect().height || 0),
+                statusCalls: window.__u6180.statusCalls,
+                providerCalls: window.__u6180.providerCalls.length,
+                liveText: live?.textContent || '',
+                sameNode: live === window.__u6180LiveNode,
+              };
+            });
+            ck(
+              tag,
+              'round 2 still_outdated -> checking -> still_outdated clears stale hint during checking, keeps 0px jump, mutates live region every phase, and sends only 1 status read',
+              during2.sameNode && after2.sameNode
+                && during2.btnText.includes('检测中')
+                && during2.liveText.includes('检测中')
+                && !during2.liveText.includes('仍需升级')
+                && after2.liveText.includes('仍需升级')
+                && Math.abs(during2.h - after1.h) <= 1
+                && Math.abs(after2.h - after1.h) <= 1
+                && after2.statusCalls === 1
+                && after2.providerCalls === 0,
+              `beforeH=${after1.h} during2H=${during2.h} after2H=${after2.h} calls=${after2.statusCalls} seq="${after1.feedback}"->"${during2.liveText}"->"${after2.liveText}"`,
             );
           }
 
@@ -681,19 +882,90 @@ try {
     try {
       await openUpgradeModalFromChat(page, '通信设计师');
 
-      // 3a. HTTP 500 failure -> "未能获取版本，请重试", never treats cached version as fresh
-      await page.evaluate(() => { window.__stubDelayMs = 0; window.__u6180.statusMode = 'fail'; });
+      // 3a. HTTP 500 failure -> "未能获取版本，请重试", AND repeat failure (#88316) with delayed response
+      await page.evaluate(() => {
+        window.__u6180.statusCalls = 0;
+        window.__stubDelayMs = 400;
+        window.__u6180.statusMode = 'fail';
+        window.__u6180FailLiveNode = document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]');
+      });
       await page.getByTestId('opencode-v2-version-recheck').click();
+      await page.waitForTimeout(90);
+      const duringFail1 = await page.evaluate(() => {
+        const live = document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]');
+        return { liveText: live?.textContent || '', sameNode: live === window.__u6180FailLiveNode };
+      });
       await page.waitForFunction(
         () => (document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]')?.textContent || '').includes('未能获取版本'),
         null,
         { timeout: 5_000 },
       );
-      const afterFail = await page.evaluate(() => ({
-        fb: document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]')?.textContent || '',
-        rpc: window.__u6180.providerCalls.length,
-      }));
-      ck('state-machine', 'HTTP 500 failure shows "未能获取版本，请重试" with 0 Provider RPCs', afterFail.fb.includes('未能获取版本，请重试') && afterFail.rpc === 0, JSON.stringify(afterFail));
+      const afterFail = await page.evaluate(() => {
+        const live = document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]');
+        return {
+          h: Math.round(document.querySelector('[data-testid="opencode-v2-provider-modal"]')?.getBoundingClientRect().height || 0),
+          fb: live?.textContent || '',
+          sameNode: live === window.__u6180FailLiveNode,
+          statusCalls: window.__u6180.statusCalls,
+          rpc: window.__u6180.providerCalls.length,
+        };
+      });
+      ck(
+        'state-machine',
+        'HTTP 500 failure transitions "检测中…" -> "未能获取版本，请重试" with 0 Provider RPCs',
+        duringFail1.sameNode && duringFail1.liveText.includes('检测中')
+          && afterFail.sameNode && afterFail.fb.includes('未能获取版本，请重试')
+          && afterFail.statusCalls === 1 && afterFail.rpc === 0,
+        JSON.stringify({ duringFail1, afterFail }),
+      );
+
+      // 3a-repeat (#88316): Consecutive failed -> checking -> failed with delayed response & rapid click lock
+      await page.evaluate(() => {
+        window.__u6180.statusCalls = 0;
+        window.__stubDelayMs = 400;
+        window.__u6180.statusMode = 'fail';
+      });
+      const failBtn = page.getByTestId('opencode-v2-version-recheck');
+      await failBtn.click();
+      await page.waitForTimeout(90);
+      await failBtn.click({ force: true }).catch(() => {});
+      await failBtn.click({ force: true }).catch(() => {});
+      const duringFail2 = await page.evaluate(() => {
+        const live = document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]');
+        return {
+          h: Math.round(document.querySelector('[data-testid="opencode-v2-provider-modal"]')?.getBoundingClientRect().height || 0),
+          liveText: live?.textContent || '',
+          sameNode: live === window.__u6180FailLiveNode,
+        };
+      });
+      await page.waitForFunction(
+        () => (document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]')?.textContent || '').includes('未能获取版本'),
+        null,
+        { timeout: 5_000 },
+      );
+      const afterFail2 = await page.evaluate(() => {
+        const live = document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]');
+        return {
+          h: Math.round(document.querySelector('[data-testid="opencode-v2-provider-modal"]')?.getBoundingClientRect().height || 0),
+          fb: live?.textContent || '',
+          sameNode: live === window.__u6180FailLiveNode,
+          statusCalls: window.__u6180.statusCalls,
+          rpc: window.__u6180.providerCalls.length,
+        };
+      });
+      ck(
+        'state-machine',
+        'consecutive failed -> checking -> failed clears stale error during checking, keeps 0px jump, mutates live region every round, and sends 1 status read',
+        duringFail2.sameNode && afterFail2.sameNode
+          && duringFail2.liveText.includes('检测中')
+          && !duringFail2.liveText.includes('未能获取版本')
+          && afterFail2.fb.includes('未能获取版本，请重试')
+          && Math.abs(duringFail2.h - afterFail.h) <= 1
+          && Math.abs(afterFail2.h - afterFail.h) <= 1
+          && afterFail2.statusCalls === 1 && afterFail2.rpc === 0,
+        `beforeH=${afterFail.h} during2H=${duringFail2.h} after2H=${afterFail2.h} calls=${afterFail2.statusCalls} seq="${afterFail.fb}"->"${duringFail2.liveText}"->"${afterFail2.fb}"`,
+      );
+      await page.evaluate(() => { window.__stubDelayMs = 0; });
 
       // 3b. Wrong node_id response -> ignored -> "未能获取版本，请重试"
       await page.evaluate(() => { window.__u6180.statusMode = 'wrong_node'; });
@@ -854,23 +1126,39 @@ try {
       });
       // Click disabled Apply -> must fire 0 apply RPCs
       await page.getByTestId('hub-provider-apply-opencode-n_designer').click({ force: true }).catch(() => {});
-      // Click real Recheck (still outdated -> "仍需升级", then upgraded -> gate disappears & Apply enabled without auto-apply)
+      // Click real Recheck (still outdated -> "仍需升级", repeat delayed recheck clears stale hint -> "检测中…" -> "仍需升级", then upgraded -> gate disappears without auto-apply)
       await page.getByTestId('hub-provider-opencode-version-recheck-n_designer').click();
-      await page.waitForSelector('[data-testid="hub-provider-opencode-version-gate-n_designer-feedback"]', { timeout: 5_000 });
+      await page.waitForFunction(
+        () => (document.querySelector('[data-testid="hub-provider-opencode-version-gate-n_designer-feedback"]')?.textContent || '').includes('仍需升级'),
+        null,
+        { timeout: 5_000 },
+      );
       const hubStillText = await page.getByTestId('hub-provider-opencode-version-gate-n_designer-feedback').innerText();
-      await page.evaluate(() => { window.__u6180.statusMode = 'upgraded_stable'; });
+      await page.evaluate(() => { window.__stubDelayMs = 350; });
+      await page.getByTestId('hub-provider-opencode-version-recheck-n_designer').click();
+      await page.waitForTimeout(80);
+      const hubCheckingText = await page.evaluate(
+        () => document.querySelector('[data-testid="hub-provider-opencode-version-gate-n_designer-feedback"]')?.textContent || '',
+      );
+      await page.waitForFunction(
+        () => (document.querySelector('[data-testid="hub-provider-opencode-version-gate-n_designer-feedback"]')?.textContent || '').includes('仍需升级'),
+        null,
+        { timeout: 5_000 },
+      );
+      await page.evaluate(() => { window.__stubDelayMs = 0; window.__u6180.statusMode = 'upgraded_stable'; });
       await page.getByTestId('hub-provider-opencode-version-recheck-n_designer').click();
       await page.getByTestId('hub-provider-opencode-version-gate-n_designer').waitFor({ state: 'detached', timeout: 5_000 });
       const hubApplyCount = await page.evaluate(() => window.__u6180.applyCalls.length);
       ck(
         'hub-list',
-        'HubProviderManagementScreen shows compact version summary + real recheck, keeps Apply disabled when outdated, and unlocks on 2.5.2 without auto-applying',
+        'HubProviderManagementScreen shows compact version summary + real recheck (clears stale hint on repeat check), keeps Apply disabled when outdated, and unlocks on 2.5.2 without auto-applying',
         pageErrors.length === 0
           && hubBefore.hasGate && hubBefore.hasRecheck && hubBefore.recheckH >= 44
           && hubBefore.applyDisabled && !hubBefore.applyHasFakeLabel && hubBefore.gateBorderW === 0 && !hubBefore.hasLegacy
           && hubStillText.includes('仍需升级')
+          && hubCheckingText.includes('检测中') && !hubCheckingText.includes('仍需升级')
           && hubApplyCount === 0,
-        JSON.stringify({ ...hubBefore, hubStillText, hubApplyCount }),
+        JSON.stringify({ ...hubBefore, hubStillText, hubCheckingText, hubApplyCount }),
       );
     } finally {
       await ctx.close();
@@ -909,7 +1197,11 @@ try {
         };
       });
       await page.getByTestId('opencode-v2-version-recheck').click();
-      await page.waitForSelector('[data-testid="opencode-v2-version-gate-body-feedback"]', { timeout: 5_000 });
+      await page.waitForFunction(
+        () => (document.querySelector('[data-testid="opencode-v2-version-gate-body-feedback"]')?.textContent || '').includes('仍需升级'),
+        null,
+        { timeout: 5_000 },
+      );
       await page.evaluate(() => { window.__u6180.statusMode = 'upgraded_stable'; });
       await page.getByTestId('opencode-v2-version-recheck').click();
       await page.getByTestId('opencode-v2-provider-panel').waitFor({ timeout: 10_000 });
@@ -925,7 +1217,9 @@ try {
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // 5. DoD #5 — All 5 themes x light/dark (10 pairs) computed DOM RGB contrast
+  // 5. DoD #5 + #88316 — All 5 themes x light/dark (10 pairs) computed DOM RGB contrast
+  //    using true Porter-Duff ancestor-opacity compositing on real leaf text nodes,
+  //    covering BOTH default idle state AND repeat checking state!
   // ═══════════════════════════════════════════════════════════════════════════
   for (const themeStyle of THEMES) {
     for (const themeMode of MODES) {
@@ -941,40 +1235,77 @@ try {
         await openUpgradeModalFromChat(page, '通信设计师');
         // Focus primary recheck button and close button to measure real rendered 2px focus rings
         await page.getByTestId('opencode-v2-version-recheck').focus();
-        await page.waitForTimeout(80);
-        const btnOutline = await page.evaluate(() => {
-          const el = document.querySelector('[data-testid="opencode-v2-version-recheck"]');
-          const cs = el ? getComputedStyle(el) : null;
-          return { color: cs?.outlineColor || '', width: parseFloat(cs?.outlineWidth || '0') || 0 };
-        });
+        await page.waitForTimeout(60);
+        const btnFocusSnap = await measureModal(page);
         await page.getByTestId('opencode-v2-provider-modal-close').focus();
-        await page.waitForTimeout(80);
-        const closeOutline = await page.evaluate(() => {
-          const el = document.querySelector('[data-testid="opencode-v2-provider-modal-close"]');
-          const cs = el ? getComputedStyle(el) : null;
-          return { color: cs?.outlineColor || '', width: parseFloat(cs?.outlineWidth || '0') || 0 };
-        });
-        const m = await measureModal(page);
+        await page.waitForTimeout(60);
+        const idle = await measureModal(page);
+        const iv = idle.visuals;
 
-        const textFloat = rgbContrast(m.titleColor, m.cardBg);
-        const secFloat = rgbContrast(m.subtitleColor, m.cardBg);
-        const hintFloat = rgbContrast(m.hintColor, m.cardBg);
-        const valSub = rgbContrast(m.vValueColor, m.vBoxBg);
-        const lblSub = rgbContrast(m.vLabelColor, m.vBoxBg);
-        const onAcc = rgbContrast(m.btnTextColor, m.btnBg);
-        const iconFloat = rgbContrast(m.closeIconColor || m.subtitleColor, m.cardBg);
-        const btnRing = rgbContrast(btnOutline.color, m.cardBg);
-        const closeRing = rgbContrast(closeOutline.color, m.cardBg);
+        const textFloat = rgbContrast(iv.title?.fg, iv.title?.bg);
+        const secFloat = rgbContrast(iv.subtitle?.fg, iv.subtitle?.bg);
+        const hintFloat = rgbContrast(iv.hint?.fg, iv.hint?.bg);
+        const curLblSub = rgbContrast(iv.vCurrentLabel?.fg, iv.vCurrentLabel?.bg);
+        const reqLblSub = rgbContrast(iv.vRequiredLabel?.fg, iv.vRequiredLabel?.bg);
+        const curValSub = rgbContrast(iv.vCurrent?.fg, iv.vCurrent?.bg);
+        const reqValSub = rgbContrast(iv.vRequired?.fg, iv.vRequired?.bg);
+        const onAcc = rgbContrast(iv.btnLabel?.fg, iv.btnLabel?.bg);
+        const iconFloat = rgbContrast(iv.closeIcon?.fg, iv.closeIcon?.bg);
+        const btnRing = rgbContrast(btnFocusSnap.visuals.btnOutline?.fg, btnFocusSnap.visuals.btnOutline?.bg);
+        const closeRing = rgbContrast(iv.closeOutline?.fg, iv.closeOutline?.bg);
+        const idleLabelsExact = iv.vCurrentLabel?.text === '当前' && iv.vRequiredLabel?.text === '最低要求';
+        const idleOpFull = iv.vCurrentLabel?.op === 1 && iv.vRequiredLabel?.op === 1 && iv.btnLabel?.op === 1;
 
-        const ok = textFloat >= 4.5 && secFloat >= 4.5 && hintFloat >= 4.5
-          && valSub >= 4.5 && lblSub >= 4.5 && onAcc >= 4.5
+        const idleOk = idleLabelsExact && idleOpFull
+          && textFloat >= 4.5 && secFloat >= 4.5 && hintFloat >= 4.5
+          && curLblSub >= 4.5 && reqLblSub >= 4.5 && curValSub >= 4.5 && reqValSub >= 4.5 && onAcc >= 4.5
           && iconFloat >= 3.0 && btnRing >= 3.0 && closeRing >= 3.0
-          && btnOutline.width >= 2 && closeOutline.width >= 2;
+          && (btnFocusSnap.visuals.btnOutline?.width || 0) >= 2 && (iv.closeOutline?.width || 0) >= 2;
         ck(
           tag,
-          'computed RGB contrast meets >= 4.5:1 text & >= 3:1 icon/2px focus ring',
-          ok,
-          `text/f=${r1(textFloat)} sec/f=${r1(secFloat)} val/s=${r1(valSub)} lbl/s=${r1(lblSub)} onAcc=${r1(onAcc)} icon=${r1(iconFloat)} ring=${r1(btnRing)}/${r1(closeRing)}`,
+          'default state composited RGB contrast (real leaf nodes + ancestor opacity) meets >= 4.5:1 text & >= 3:1 icon/2px focus ring',
+          idleOk,
+          `text=${r1(textFloat)} sec=${r1(secFloat)} curLbl=${r1(curLblSub)} reqLbl=${r1(reqLblSub)} val=${r1(curValSub)}/${r1(reqValSub)} onAcc=${r1(onAcc)} icon=${r1(iconFloat)} ring=${r1(btnRing)}/${r1(closeRing)}`,
+        );
+
+        // Checking state (#88316): settle round 1 so visible status slot is active, then trigger delayed round 2
+        // and measure composited RGB contrast WHILE checking === true (button "检测中…" + visible status "检测中…" + icon + 2px focus ring)
+        await page.evaluate(() => { window.__stubDelayMs = 0; window.__u6180.statusMode = 'normal'; });
+        await page.getByTestId('opencode-v2-version-recheck').click();
+        await page.waitForFunction(
+          () => (document.querySelector('[data-testid="opencode-v2-version-gate-feedback"]')?.textContent || '').includes('仍需升级'),
+          null,
+          { timeout: 5_000 },
+        );
+        await page.evaluate(() => { window.__stubDelayMs = 650; window.__u6180.statusMode = 'normal'; });
+        await page.getByTestId('opencode-v2-version-recheck').click();
+        await page.waitForTimeout(100);
+        await page.getByTestId('opencode-v2-provider-modal-close').focus();
+        await page.waitForTimeout(40);
+        const checkingSnap = await measureModal(page);
+        const cv = checkingSnap.visuals;
+
+        const chkStatus = rgbContrast(cv.feedbackText?.fg, cv.feedbackText?.bg);
+        const chkBtn = rgbContrast(cv.btnLabel?.fg, cv.btnLabel?.bg);
+        const chkCurLbl = rgbContrast(cv.vCurrentLabel?.fg, cv.vCurrentLabel?.bg);
+        const chkReqLbl = rgbContrast(cv.vRequiredLabel?.fg, cv.vRequiredLabel?.bg);
+        const chkIcon = rgbContrast(cv.closeIcon?.fg, cv.closeIcon?.bg);
+        const chkSpinner = cv.spinner ? rgbContrast(cv.spinner.fg, cv.spinner.bg) : chkBtn;
+        const chkCloseRing = rgbContrast(cv.closeOutline?.fg, cv.closeOutline?.bg);
+        const chkOpFull = cv.feedbackText?.op === 1 && cv.btnLabel?.op === 1 && cv.vCurrentLabel?.op === 1 && cv.vRequiredLabel?.op === 1;
+        const chkTextsValid = cv.feedbackText?.text.includes('检测中')
+          && !cv.feedbackText?.text.includes('仍需升级')
+          && cv.btnLabel?.text.includes('检测中');
+
+        const chkOk = chkTextsValid && chkOpFull
+          && chkStatus >= 4.5 && chkBtn >= 4.5 && chkCurLbl >= 4.5 && chkReqLbl >= 4.5
+          && chkIcon >= 3.0 && chkSpinner >= 3.0 && chkCloseRing >= 3.0
+          && (cv.closeOutline?.width || 0) >= 2;
+        ck(
+          `${tag}-checking`,
+          'checking state composited RGB contrast (with ancestor opacity) meets >= 4.5:1 text & >= 3:1 icon/spinner/2px focus ring',
+          chkOk,
+          `status=${r1(chkStatus)} btn=${r1(chkBtn)} curLbl=${r1(chkCurLbl)} reqLbl=${r1(chkReqLbl)} icon=${r1(chkIcon)} spin=${r1(chkSpinner)} ring=${r1(chkCloseRing)} op=${cv.feedbackText?.op}/${cv.btnLabel?.op}`,
         );
       } finally {
         await ctx.close();

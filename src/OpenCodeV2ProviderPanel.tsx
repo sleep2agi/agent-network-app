@@ -124,7 +124,7 @@ export function OpenCodeV2ProviderPanel({
 
   const localGate = useOpenCodeV2VersionGate(cfg, versionGateController ? null : node);
   const gateCtrl = versionGateController ?? localGate;
-  const { resolvedVersion, versionGate, rechecking, feedback, recheckVersion, applyInitialStatusSessions } = gateCtrl;
+  const { resolvedVersion, versionGate, rechecking, feedback, feedbackSeq, recheckVersion, applyInitialStatusSessions } = gateCtrl;
   const effectiveNode = useMemo(
     () => (resolvedVersion && resolvedVersion !== node.version ? { ...node, version: resolvedVersion } : node),
     [node, resolvedVersion],
@@ -749,6 +749,7 @@ export function OpenCodeV2ProviderPanel({
           requiredVersion={versionGate.requiredVersion}
           checking={rechecking}
           feedback={feedback}
+          hasCompletedCheck={feedbackSeq > 0}
           testID="opencode-v2-version-gate-body"
         />
         <OpenCodeV2UpgradeActionButton
@@ -1525,6 +1526,7 @@ export function OpenCodeV2ProviderModal({
           requiredVersion={gateCtrl.versionGate.requiredVersion}
           checking={gateCtrl.rechecking}
           feedback={gateCtrl.feedback}
+          hasCompletedCheck={gateCtrl.feedbackSeq > 0}
           testID="opencode-v2-version-gate"
         />
       </DialogFrame>

@@ -10,6 +10,7 @@ import { checkOpenCodeV2NodeVersion, type OpenCodeV2VersionGateResult } from './
 import {
   evaluateVersionRecheckResult,
   extractFreshScopedNodeVersion,
+  resolveVersionRecheckStatusView,
   shouldStackVersionComparison,
   versionRecheckScopeKey,
   type ScopedStatusSessionRow,
@@ -78,6 +79,7 @@ export function useOpenCodeV2VersionGate(
     setResolvedVersion(propVersion);
     setRechecking(false);
     setFeedback(null);
+    setFeedbackSeq(0);
   }, [scopeKey, propVersion]);
 
   const versionGate = useMemo(
@@ -104,6 +106,7 @@ export function useOpenCodeV2VersionGate(
     const mySeq = ++seqRef.current;
     const myScope = scopeKey;
     setRechecking(true);
+    setFeedback(null);
     try {
       const statusRes = await fetchScopedStatus(cfg).catch(() => null);
       if (!mountedRef.current || scopeRef.current !== myScope || seqRef.current !== mySeq) {
@@ -177,7 +180,9 @@ function VersionComparisonBox({
       {stacked ? (
         <View style={styles.versionStacked} testID={testID ? `${testID}-stacked` : undefined}>
           <View style={styles.versionKvRow}>
-            <Text style={styles.versionColLabel}>{t('hubProvider.opencodeV2VersionCurrentLabel')}</Text>
+            <Text style={styles.versionColLabel} testID={testID ? `${testID}-current-label` : undefined}>
+              {t('hubProvider.opencodeV2VersionCurrentLabel')}
+            </Text>
             <Text
               style={[styles.versionMono, Platform.OS === 'web' && ({ overflowWrap: 'anywhere' } as object)]}
               selectable
@@ -187,7 +192,9 @@ function VersionComparisonBox({
             </Text>
           </View>
           <View style={styles.versionKvRow}>
-            <Text style={styles.versionColLabel}>{t('hubProvider.opencodeV2VersionRequiredLabel')}</Text>
+            <Text style={styles.versionColLabel} testID={testID ? `${testID}-required-label` : undefined}>
+              {t('hubProvider.opencodeV2VersionRequiredLabel')}
+            </Text>
             <Text
               style={styles.versionMono}
               selectable
@@ -200,7 +207,9 @@ function VersionComparisonBox({
       ) : (
         <View style={styles.versionColumns} testID={testID ? `${testID}-columns` : undefined}>
           <View style={styles.versionColCurrent}>
-            <Text style={styles.versionColLabel}>{t('hubProvider.opencodeV2VersionCurrentLabel')}</Text>
+            <Text style={styles.versionColLabel} testID={testID ? `${testID}-current-label` : undefined}>
+              {t('hubProvider.opencodeV2VersionCurrentLabel')}
+            </Text>
             <Text
               style={styles.versionMono}
               selectable
@@ -218,7 +227,9 @@ function VersionComparisonBox({
             <Text style={styles.versionArrow}>→</Text>
           </View>
           <View style={styles.versionColRequired}>
-            <Text style={styles.versionColLabel}>{t('hubProvider.opencodeV2VersionRequiredLabel')}</Text>
+            <Text style={styles.versionColLabel} testID={testID ? `${testID}-required-label` : undefined}>
+              {t('hubProvider.opencodeV2VersionRequiredLabel')}
+            </Text>
             <Text
               style={styles.versionMono}
               selectable
@@ -242,26 +253,30 @@ export function OpenCodeV2UpgradePromptBody({
   requiredVersion,
   checking,
   feedback,
+  hasCompletedCheck = false,
   testID = 'opencode-v2-version-gate',
 }: {
   displayVersion: string;
   requiredVersion: string;
   checking: boolean;
   feedback: VersionRecheckFeedbackKind | null;
+  hasCompletedCheck?: boolean;
   testID?: string;
 }) {
   const { t } = useTranslation();
   const [, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
 
-  const feedbackText = feedback === 'still_outdated'
-    ? t('hubProvider.opencodeV2VersionStillOutdated')
-    : feedback === 'failed'
-      ? t('hubProvider.opencodeV2VersionCheckFailed')
-      : '';
-  const liveText = checking
-    ? t('hubProvider.opencodeV2VersionChecking')
-    : feedbackText;
+  const statusView = resolveVersionRecheckStatusView({
+    checking,
+    feedback,
+    hasCompletedCheck,
+    labels: {
+      checking: t('hubProvider.opencodeV2VersionChecking'),
+      stillOutdated: t('hubProvider.opencodeV2VersionStillOutdated'),
+      failed: t('hubProvider.opencodeV2VersionCheckFailed'),
+    },
+  });
 
   return (
     <View style={styles.bodyWrap} testID={testID}>
@@ -273,26 +288,33 @@ export function OpenCodeV2UpgradePromptBody({
         requiredVersion={requiredVersion}
         testID={`${testID}-versions`}
       />
-      {/* Visible feedback only appears once a check completes; keeps 0px jump on idle -> checking. */}
-      {feedbackText ? (
+      {/* Single persistently mounted polite live region: transitions "" -> "检测中…" -> result -> "检测中…" -> result
+          with 0px jump on idle -> checking and 0px jump on repeat checks, never showing stale results or dimmed opacity. */}
+      <View
+        accessibilityLiveRegion="polite"
+        {...(Platform.OS === 'web'
+          // RNW createDOMProps maps `aria-atomic` to `ariaActiveDescendant` by bug; `accessibilityAtomic` emits real `aria-atomic="true"`.
+          ? ({ role: 'status', 'aria-live': 'polite', accessibilityAtomic: true } as object)
+          : null)}
+        style={
+          statusView.visible
+            ? styles.statusSlot
+            : [
+                styles.srOnlyLive,
+                Platform.OS === 'web'
+                  ? ({ clipPath: 'inset(50%)', whiteSpace: 'nowrap' } as object)
+                  : styles.srOnlyNativeHide,
+              ]
+        }
+        testID={`${testID}-feedback`}
+      >
         <Text
-          style={[styles.feedbackText, checking && styles.feedbackMuted]}
-          accessibilityLiveRegion="polite"
-          {...(Platform.OS === 'web' ? ({ role: 'status', 'aria-live': 'polite', 'aria-atomic': true } as object) : null)}
-          testID={`${testID}-feedback`}
+          style={statusView.visible ? styles.feedbackText : styles.srOnlyText}
+          testID={`${testID}-feedback-text`}
         >
-          {feedbackText}
+          {statusView.liveText}
         </Text>
-      ) : (
-        <View
-          accessibilityLiveRegion="polite"
-          {...(Platform.OS === 'web' ? ({ role: 'status', 'aria-live': 'polite', 'aria-atomic': true } as object) : null)}
-          style={styles.srOnlyLive}
-          testID={`${testID}-live`}
-        >
-          {liveText ? <Text style={styles.srOnlyText}>{liveText}</Text> : null}
-        </View>
-      )}
+      </View>
     </View>
   );
 }
@@ -356,7 +378,6 @@ export function OpenCodeV2UpgradeActionButton({
         styles.primaryBtn,
         compactHeight && styles.primaryBtnCompact,
         fullWidth ? styles.primaryBtnFull : styles.primaryBtnAligned,
-        checking && styles.primaryBtnChecking,
         pressed && !checking && styles.primaryBtnPressed,
         Platform.OS === 'web'
           ? ({
@@ -368,8 +389,8 @@ export function OpenCodeV2UpgradeActionButton({
           : null,
       ]}
     >
-      {checking ? <ActivityIndicator size="small" color={colors.onAccent} /> : null}
-      <Text style={styles.primaryBtnText}>{label}</Text>
+      {checking ? <ActivityIndicator size="small" color={colors.onAccent} testID={`${testID}-spinner`} /> : null}
+      <Text style={styles.primaryBtnText} testID={`${testID}-label`}>{label}</Text>
     </Pressable>
   );
 }
@@ -383,6 +404,7 @@ export function OpenCodeV2UpgradeCompactSummary({
   requiredVersion,
   checking,
   feedback,
+  hasCompletedCheck = false,
   onRecheck,
   testID,
   recheckTestID,
@@ -391,6 +413,7 @@ export function OpenCodeV2UpgradeCompactSummary({
   requiredVersion: string;
   checking: boolean;
   feedback: VersionRecheckFeedbackKind | null;
+  hasCompletedCheck?: boolean;
   onRecheck: () => void;
   testID: string;
   recheckTestID: string;
@@ -399,11 +422,16 @@ export function OpenCodeV2UpgradeCompactSummary({
   const [, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
 
-  const feedbackText = feedback === 'still_outdated'
-    ? t('hubProvider.opencodeV2VersionStillOutdated')
-    : feedback === 'failed'
-      ? t('hubProvider.opencodeV2VersionCheckFailed')
-      : '';
+  const statusView = resolveVersionRecheckStatusView({
+    checking,
+    feedback,
+    hasCompletedCheck,
+    labels: {
+      checking: t('hubProvider.opencodeV2VersionChecking'),
+      stillOutdated: t('hubProvider.opencodeV2VersionStillOutdated'),
+      failed: t('hubProvider.opencodeV2VersionCheckFailed'),
+    },
+  });
 
   return (
     <View testID={testID} style={styles.hubSummaryWrap}>
@@ -418,15 +446,29 @@ export function OpenCodeV2UpgradeCompactSummary({
       </Text>
       <View style={styles.hubSummaryFooter}>
         <View
-          style={{ flex: 1, minWidth: 0 }}
+          style={styles.hubSummaryStatus}
           accessibilityLiveRegion="polite"
-          {...(Platform.OS === 'web' ? ({ role: 'status', 'aria-live': 'polite', 'aria-atomic': true } as object) : null)}
+          {...(Platform.OS === 'web'
+            ? ({ role: 'status', 'aria-live': 'polite', accessibilityAtomic: true } as object)
+            : null)}
+          testID={`${testID}-feedback`}
         >
-          {feedbackText ? (
-            <Text style={styles.feedbackText} testID={`${testID}-feedback`}>
-              {feedbackText}
-            </Text>
-          ) : null}
+          <Text
+            style={
+              statusView.visible
+                ? styles.feedbackText
+                : [
+                    styles.srOnlyLive,
+                    styles.srOnlyText,
+                    Platform.OS === 'web'
+                      ? ({ clipPath: 'inset(50%)', whiteSpace: 'nowrap' } as object)
+                      : styles.srOnlyNativeHide,
+                  ]
+            }
+            testID={`${testID}-feedback-text`}
+          >
+            {statusView.liveText}
+          </Text>
         </View>
         <OpenCodeV2UpgradeActionButton
           checking={checking}
@@ -503,20 +545,23 @@ const makeStyles = () => StyleSheet.create({
     fontFamily: MONO_FONT,
     fontVariant: ['tabular-nums'],
   },
+  statusSlot: {
+    minHeight: 18,
+    justifyContent: 'center',
+  },
   feedbackText: {
     fontSize: 13,
     lineHeight: 18,
     fontWeight: weight.regular,
     color: colors.textSecondary,
   },
-  feedbackMuted: {
-    opacity: 0.65,
-  },
   srOnlyLive: {
     position: 'absolute',
     width: 1,
     height: 1,
     overflow: 'hidden',
+  },
+  srOnlyNativeHide: {
     opacity: 0,
   },
   srOnlyText: {
@@ -547,9 +592,6 @@ const makeStyles = () => StyleSheet.create({
     alignSelf: 'flex-end',
     minWidth: 112,
   },
-  primaryBtnChecking: {
-    opacity: 0.78,
-  },
   primaryBtnPressed: {
     opacity: 0.86,
   },
@@ -575,6 +617,12 @@ const makeStyles = () => StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.sm,
     flexWrap: 'wrap',
+  },
+  hubSummaryStatus: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 18,
+    justifyContent: 'center',
   },
 });
 

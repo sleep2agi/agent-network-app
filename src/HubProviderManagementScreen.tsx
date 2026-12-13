@@ -74,6 +74,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const [v2Receipts, setV2Receipts] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [v2RecheckingIds, setV2RecheckingIds] = useState<Record<string, boolean>>({});
   const [v2RecheckFeedback, setV2RecheckFeedback] = useState<Record<string, VersionRecheckFeedbackKind>>({});
+  const [v2RecheckCompletedIds, setV2RecheckCompletedIds] = useState<Record<string, boolean>>({});
   const [form, setForm] = useState<HubProviderForm>({ ...EMPTY_HUB_PROVIDER });
   const [selectedPreset, setSelectedPreset] = useState<HubProviderPresetId | null>(null);
   const [credentialMode, setCredentialMode] = useState<'key' | 'reference'>('key');
@@ -118,6 +119,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     v2RecheckLocks.current.clear();
     setV2RecheckingIds({});
     setV2RecheckFeedback({});
+    setV2RecheckCompletedIds({});
     setTestOutcomes({}); setDiscoveredModelsById({}); setBindingsOutcome(null); setSyncSelection([]); setSyncSummaryNote(null); setSyncReceipts({});
     const [catalog, hosts, names, nodeList, statusRes] = await Promise.all([
       readHubProviderCatalogInfo(cfg, ctrl.signal),
@@ -322,19 +324,33 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     v2RecheckLocks.current.add(nodeId);
     const epoch = v2RecheckEpoch.current;
     setV2RecheckingIds(old => ({ ...old, [nodeId]: true }));
+    setV2RecheckFeedback(old => {
+      if (!(nodeId in old)) return old;
+      const next = { ...old };
+      delete next[nodeId];
+      return next;
+    });
     try {
       const statusRes = await fetchScopedStatus(cfg).catch(() => null);
       if (!live.current || v2RecheckEpoch.current !== epoch) return;
       const sessions = (statusRes?.sessions ?? null) as readonly ScopedStatusSessionRow[] | null;
       const outcome = evaluateVersionRecheckResult(sessions, nodeId, cfg.networkId);
       if (outcome.kind === 'failed') {
+        setV2RecheckCompletedIds(old => ({ ...old, [nodeId]: true }));
         setV2RecheckFeedback(old => ({ ...old, [nodeId]: 'failed' }));
         return;
       }
       setV2Nodes(old => (old ?? []).map(item => (item.node_id === nodeId ? { ...item, version: outcome.version } : item)));
       if (outcome.kind === 'still_outdated') {
+        setV2RecheckCompletedIds(old => ({ ...old, [nodeId]: true }));
         setV2RecheckFeedback(old => ({ ...old, [nodeId]: 'still_outdated' }));
       } else {
+        setV2RecheckCompletedIds(old => {
+          if (!(nodeId in old)) return old;
+          const next = { ...old };
+          delete next[nodeId];
+          return next;
+        });
         setV2RecheckFeedback(old => {
           if (!(nodeId in old)) return old;
           const next = { ...old };
@@ -768,6 +784,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                     requiredVersion={versionGate.requiredVersion}
                     checking={Boolean(v2RecheckingIds[n.node_id])}
                     feedback={v2RecheckFeedback[n.node_id] ?? null}
+                    hasCompletedCheck={Boolean(v2RecheckCompletedIds[n.node_id])}
                     onRecheck={() => { void recheckOpenCodeV2NodeVersion(n); }}
                     testID={`hub-provider-opencode-version-gate-${n.node_id}`}
                     recheckTestID={`hub-provider-opencode-version-recheck-${n.node_id}`}
