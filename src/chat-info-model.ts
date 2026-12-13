@@ -8,6 +8,7 @@ import { NODE_SECTIONS, visibleNodeSections, type NodeSectionKey } from './node-
 import type { Session } from './api';
 import { isAgentNodeSession } from './node-rules';
 import { comboFromEvent, FIXED_SHORTCUTS, type KeyEventLike } from './shortcuts-model';
+import { sanitizeCodexAccount, type CodexLoginProjection, type CodexLoginState } from './codex-login-api';
 
 export type AgyLoginDisplayState = 'logged_in' | 'needs_login' | 'unknown';
 
@@ -27,10 +28,37 @@ export function hasAgyLoginCapability(
     || session?.config_snapshot?.agy_login_capable === true;
 }
 
+/** #6173 —— 聊天信息「Codex 账号」右侧附注：强制经第三层账号脱敏防线，状态前置确保窄屏/抽屉不截断状态词。 */
+export function formatCodexChatInfoDetail(
+  projection: Pick<CodexLoginProjection, 'state' | 'account'>,
+  labels: { loggedIn: string; expired: string; needsLogin: string; unknown: string },
+): string {
+  const safeAccount = projection.state === 'needs_login' ? null : sanitizeCodexAccount(projection.account);
+  const stateLabel = projection.state === 'logged_in'
+    ? labels.loggedIn
+    : projection.state === 'expired'
+      ? labels.expired
+      : projection.state === 'needs_login'
+        ? labels.needsLogin
+        : labels.unknown;
+  return safeAccount ? `${stateLabel} · ${safeAccount}` : stateLabel;
+}
+
+/** #6173 —— 仅 Codex 节点具备远程登录能力且处于 expired / needs_login 时在聊天页展示克制提示条；老节点/非 Codex/已登录一律静默隐藏。 */
+export function shouldShowCodexChatBanner(
+  projection: CodexLoginProjection | null | undefined,
+  nodeId: string | null | undefined,
+): boolean {
+  if (!projection || !nodeId?.trim()) return false;
+  if (!projection.isCodex || !projection.capable) return false;
+  return projection.state === 'expired' || projection.state === 'needs_login';
+}
+
 export type ChatInfoRowKey =
   | 'node'
   | 'department'
   | 'agyLogin'
+  | 'codexLogin'
   | 'search'
   | 'searchFiles'
   | 'btw'
@@ -82,6 +110,8 @@ export interface ChatInfoInput {
   department?: { label: string; editable?: boolean } | null;
   /** agy（antigravity-acp）节点登录状态与一键触发 `agy acp --login` 切号入口（仅 agy_login_capable === true 时传入）。 */
   agyLogin?: { state: AgyLoginDisplayState; detail: string } | null;
+  /** #6173 —— Codex 节点登录状态与一键 Device Code 登录/切号入口（仅 codex_login_capable === true 时传入）。 */
+  codexLogin?: { state: CodexLoginState | null; account: string | null; detail: string } | null;
   /** #5993 —— 「模型与运行时」右侧摘要（如当前模型或运行时名称）。 */
   modelSummary?: string | null;
 }
@@ -98,9 +128,13 @@ export function chatInfoGroups(input: ChatInfoInput): ChatInfoRow[][] {
     // admin 2026-11-15：节点在「未归属」组时在节点里找不到改归属的入口，就是因为这一行不存在。
     if (input.department) head.push({ key: 'department', kind: 'link', label: '所属部门', detail: input.department.editable === false ? `${input.department.label}（只读）` : input.department.label });
     if (input.agyLogin) head.push({ key: 'agyLogin', kind: 'link', label: 'Antigravity 账号', detail: input.agyLogin.detail });
+    if (input.codexLogin) head.push({ key: 'codexLogin', kind: 'link', label: 'Codex 账号', detail: input.codexLogin.detail });
     groups.push(head);
-  } else if (input.agyLogin) {
-    groups.push([{ key: 'agyLogin', kind: 'link', label: 'Antigravity 账号', detail: input.agyLogin.detail }]);
+  } else if (input.agyLogin || input.codexLogin) {
+    const authRows: ChatInfoRow[] = [];
+    if (input.agyLogin) authRows.push({ key: 'agyLogin', kind: 'link', label: 'Antigravity 账号', detail: input.agyLogin.detail });
+    if (input.codexLogin) authRows.push({ key: 'codexLogin', kind: 'link', label: 'Codex 账号', detail: input.codexLogin.detail });
+    groups.push(authRows);
   }
 
   const tools: ChatInfoRow[] = [{ key: 'search', kind: 'link', label: '查找聊天内容' }];
@@ -203,6 +237,7 @@ export function chatInfoRowVisual(key: ChatInfoRowKey): ChatInfoRowVisual {
     case 'section:secrets': return { icon: 'key-outline', tone: 'neutral' };
     case 'section:permissions': return { icon: 'shield-checkmark-outline', tone: 'neutral' };
     case 'agyLogin': return { icon: 'person-circle-outline', tone: 'accent' };
+    case 'codexLogin': return { icon: 'person-circle-outline', tone: 'accent' };
     default: return { icon: 'ellipse-outline', tone: 'neutral' };
   }
 }

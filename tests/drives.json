@@ -680,6 +680,10 @@
     "test-local-quick-create-6166/drive.mjs": {
       "kind": "stub",
       "secs": 55
+    },
+    "codex-chat-login/drive.mjs": {
+      "kind": "stub",
+      "secs": 40
     }
   }
 }

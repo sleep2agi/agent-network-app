@@ -798,7 +798,9 @@ export default function NodeDetailScreen({
     ? 'logged_in'
     : (node?.agy_login_state === 'needs_login' || node?.agy_login_state === 'not_logged_in' || s.agy_login_state === 'needs_login' || s.agy_login_state === 'not_logged_in' ? 'needs_login' : 'unknown');
   const codexProjection = extractCodexLoginProjection(node, s);
-  const canCodexLogin = !readOnly && codexProjection.isCodex && codexProjection.capable && !!effectiveNodeId;
+  // #6173 —— 与 canAgyRelogin 对齐：从「聊天信息 → 节点配置」进入的 nodeInfo（readOnly=true）
+  // 同样允许触发 Codex 设备码登录，实际权限边界由 Hub 接口校验。
+  const canCodexLogin = codexProjection.isCodex && codexProjection.capable && !!effectiveNodeId;
   const nodeTokenUsage = resolveSessionTokenUsage(
     { node_id: node?.node_id ?? s.node_id, alias: s.alias, network_id: s.network_id },
     tokenUsageIndex,
