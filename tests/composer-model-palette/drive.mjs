@@ -226,7 +226,10 @@ try {
   const before = await page.evaluate(() => window.__mpWrites.length);
   const row = page.getByTestId('model-palette-row-tianma/MiniMax-M3');
   const tSlowClick = Date.now();
-  await Promise.all([row.click().catch(() => {}), row.click().catch(() => {})]);
+  await Promise.all([
+    row.click({ timeout: 2000 }).catch(() => {}),
+    row.click({ timeout: 150 }).catch(() => {}),
+  ]);
   await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 2000 });
   const slowCloseMs = Date.now() - tSlowClick;
   ck(`slow-network (700ms) switch closes immediately without blocking (closeMs=${slowCloseMs})`, slowCloseMs < 500);
