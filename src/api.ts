@@ -109,6 +109,10 @@ export interface Session extends TurnCapabilityReport {
    *  older node/hub; the section hides instead of offering a button that expires. */
   node_secrets_capable?: boolean;
   secrets_hot_capable?: boolean;
+  /** #6188 — shared OpenCode V2 narrow-scope deploy broker capability projected on `/api/status`. */
+  secret_broker_capable?: boolean;
+  secret_broker_scopes?: string[] | null;
+  secret_broker_unsupported_reason?: string | null;
   /** #1474 — hub ≥ #1474: JSON array of the env key NAMES this node has, from
    *  its own `secrets.env`. **NAMES ONLY** — the node-side collector parses and
    *  drops values, and the hub rejects anything that is not a name. Absent ⇒ the
@@ -707,6 +711,13 @@ export interface HubNode extends TurnCapabilityReport {
   secret_grants_capable?: boolean;
   /** #5867 —— 节点是否连接外置/共享服务（如外置 Codex / 共享 OpenCode），暂不支持自动下发密钥。 */
   external_secret_server?: boolean;
+  /** #6188 —— 共享 OpenCode V2 节点仅部署命令窄用途代理能力（老 Hub 缺省为 undefined，自动降级）。 */
+  secret_broker_capable?: boolean;
+  secret_broker_scopes?: string[] | null;
+  /** #6188 —— 节点声明支持的窄用途部署密钥白名单（仅对人类 owner/admin 投影）。 */
+  secret_broker_keys?: string[] | null;
+  /** #6188 —— 未通过部署代理自检时的明确原因码。 */
+  secret_broker_unsupported_reason?: string | null;
   /** #5867 —— 节点重启后缺失的密钥名列表（仅对人类 owner/admin 投影，普通成员不可见）。 */
   missing_secret_keys?: string[] | null;
   /** #5975 —— 代理创建谱系与防孤儿过继字段（Hub /api/nodes，旧 Hub 缺省为 undefined）。 */
@@ -745,6 +756,12 @@ export interface HubNode extends TurnCapabilityReport {
     /** 节点上报的 OpenCode serve 地址（loopback）。多数节点还没报 → 界面写「端口未上报」。 */
     opencode_server?: string | null;
     external_secret_server?: boolean;
+    secret_broker?: {
+      capable?: boolean;
+      scopes?: string[];
+      keys?: string[];
+      unsupported_reason?: string;
+    } | null;
   } | null;
   /**
    * #2293（admin 2026-10-25）—— 这台机器上的 OpenCode V2 服务器**自己上报**的模型 id 清单
@@ -3361,9 +3378,14 @@ export type HubSecretsResult =
   | { ok: true; keys: HubSecretKey[]; groupSupported?: boolean }
   | { ok: false; error: string; unsupported?: boolean; forbidden?: boolean };
 
+export type SecretGrantUsageScope = 'runtime_env' | 'broker_deploy_vercel';
+
 export type SecretGrantSyncState =
   | 'synced'
   | 'pending_sync'
+  | 'pending_verification'
+  | 'broker_ready'
+  | 'broker_degraded'
   | 'pending_revoke'
   | 'revoked_shadowed'
   | 'revoked_pending_idle'
@@ -3393,6 +3415,7 @@ export interface SecretGrantRecord {
   target_alias: string | null;
   target_env_name: string;
   delivery_mode?: SecretDeliveryMode;
+  usage_scope?: SecretGrantUsageScope;
   status: 'active' | 'revoked' | 'expired' | 'superseded';
   vault_version: number;
   vault_fingerprint: string | null;
@@ -3456,13 +3479,14 @@ export function friendlyNetworkErrorText(
 
 export const fetchSecretGrants = async (
   cfg: HubConfig,
-  opts?: { key?: string; targetId?: string; includeInactive?: boolean },
+  opts?: { key?: string; targetId?: string; includeInactive?: boolean; usageScope?: SecretGrantUsageScope },
 ): Promise<{ ok: true; grants: SecretGrantRecord[] } | { ok: false; error: string; unsupported?: boolean; forbidden?: boolean }> => {
   const qs = new URLSearchParams();
   if (cfg.networkId) qs.set('network_id', cfg.networkId);
   if (opts?.key) qs.set('key', opts.key);
   if (opts?.targetId) qs.set('target_id', opts.targetId);
   if (opts?.includeInactive) qs.set('include_inactive', '1');
+  if (opts?.usageScope) qs.set('usage_scope', opts.usageScope);
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
   try {
     const res = await withTimeout(signal =>
@@ -3486,11 +3510,13 @@ export const createSecretGrantsApi = async (
     target_env_name?: string;
     targets: Array<{ target_type: 'node' | 'daemon'; target_id: string }>;
     ttl_seconds?: number | null;
+    delivery_mode?: SecretDeliveryMode | null;
+    usage_scope?: SecretGrantUsageScope;
   },
   timeoutMs = TIMEOUT_MS,
 ): Promise<
   | { ok: true; grants: SecretGrantRecord[]; notified_count: number; legacy_targets: Array<{ target_type: 'node' | 'daemon'; target_id: string; alias: string }> }
-  | { ok: false; error: string; status?: number; code?: string; unsupported?: boolean; forbidden?: boolean; outcomeUnknown?: boolean }
+  | { ok: false; error: string; status?: number; code?: string; reason?: string; unsupported?: boolean; forbidden?: boolean; outcomeUnknown?: boolean }
 > => {
   const qs = cfg.networkId ? `?network_id=${encodeURIComponent(cfg.networkId)}` : '';
   try {
@@ -3519,18 +3545,51 @@ export const createSecretGrantsApi = async (
     if (res.status === 403) return { ok: false, status: 403, forbidden: true, error: '需要网络管理员权限' };
     const body = await readJsonOrNull(res);
     if (!res.ok || !body || body.ok !== true) {
-      if (body?.error === 'grant_target_unsupported') {
-        const who = typeof body.alias === 'string' && body.alias.trim() ? `节点「${body.alias.trim()}」` : '该节点';
-        const msg = body.reason === 'external_secret_server_unsupported'
-          ? `${who}连接的是外部或共享服务，暂不支持自动下发密钥（请直接到对应服务端配置）`
-          : `${who}暂不支持自动下发密钥（可能需要先升级节点程序，或在该节点本地手动配置）`;
-        return { ok: false, status: res.status, code: 'grant_target_unsupported', error: msg };
-      }
       const errCode = typeof body?.error === 'string' ? body.error : undefined;
+      const errReason = typeof body?.reason === 'string' ? body.reason : undefined;
+      if (errCode === 'grant_target_unsupported') {
+        const who = typeof body.alias === 'string' && body.alias.trim() ? `节点「${body.alias.trim()}」` : '该节点';
+        const brokerReasons: Record<string, string> = {
+          unverified_opencode_v2_version: '共享 OpenCode V2 版本未在安全校验白名单内',
+          sse_event_stream_unavailable: '共享服务事件流不可用，无法核验调用来源',
+          deploy_broker_mcp_not_connected: '节点专用部署工具尚未连接就绪',
+          vercel_binary_not_found: '宿主机未找到可信的 vercel 可执行文件',
+          untrusted_vercel_binary: 'vercel 可执行文件路径或权限不符合安全要求',
+          session_not_bound: '节点尚未绑定共享会话',
+          borrowed_v1_unsupported: '借用模式 OpenCode V1 不支持部署命令授权',
+          external_codex_unsupported: '外置 Codex 服务不支持此部署命令授权',
+          secret_broker_not_capable: '节点尚未通过部署代理安全自检',
+        };
+        const msg = errReason === 'external_secret_server_unsupported'
+          ? `${who}连接的是外部或共享服务，暂不支持自动下发密钥（请直接到对应服务端配置）`
+          : errReason && brokerReasons[errReason]
+            ? `${who}暂不支持仅部署命令授权（${brokerReasons[errReason]}）`
+            : `${who}暂不支持自动下发密钥（可能需要先升级节点程序，或在该节点本地手动配置）`;
+        return { ok: false, status: res.status, code: 'grant_target_unsupported', ...(errReason ? { reason: errReason } : {}), error: msg };
+      }
+      if (errCode === 'broker_scope_node_only') {
+        return { ok: false, status: res.status, code: errCode, error: '仅部署命令授权只能按单个节点授予，不支持整台机器继承' };
+      }
+      if (errCode === 'broker_key_not_allowed') {
+        return { ok: false, status: res.status, code: errCode, error: '仅部署命令授权只支持白名单密钥（VERCEL_TOKEN / VERCEL_ORG_ID / VERCEL_PROJECT_ID）' };
+      }
+      if (errCode === 'broker_scope_requires_memory_only') {
+        return { ok: false, status: res.status, code: errCode, error: '仅部署命令授权仅支持纯内存实时租用，不支持本地文件保存' };
+      }
+      if (errCode === 'invalid_usage_scope') {
+        return { ok: false, status: res.status, code: errCode, error: '当前 Hub 暂不支持该授权用途范围，请升级 Hub 后重试' };
+      }
+      if (errCode === 'grant_key_not_deliverable') {
+        const msg = typeof body?.message === 'string' && body.message.trim()
+          ? body.message.trim()
+          : '该节点暂不支持接收此密钥';
+        return { ok: false, status: res.status, code: errCode, error: msg };
+      }
       return {
         ok: false,
         status: res.status,
         ...(errCode ? { code: errCode } : {}),
+        ...(errReason ? { reason: errReason } : {}),
         error: typeof body?.message === 'string' && body.message.trim()
           ? body.message.trim()
           : (errCode ? `授权失败（${errCode}）` : `授权失败（${res.status}）`),
@@ -3633,6 +3692,7 @@ export const createSecretGrantsBatchApi = async (
     targets: Array<{ target_type: 'node' | 'daemon'; target_id: string }>;
     ttl_seconds?: number | null;
     delivery_mode?: SecretDeliveryMode | null;
+    usage_scope?: SecretGrantUsageScope;
   },
   externalSignal?: AbortSignal,
   timeoutMs = 30_000,
@@ -3644,6 +3704,7 @@ export const createSecretGrantsBatchApi = async (
   };
   if (input.ttl_seconds !== undefined && input.ttl_seconds !== null) payload.ttl_seconds = input.ttl_seconds;
   if (input.delivery_mode !== undefined && input.delivery_mode !== null) payload.delivery_mode = input.delivery_mode;
+  if (input.usage_scope !== undefined) payload.usage_scope = input.usage_scope;
 
   try {
     const res = await withTimeout(signal => {

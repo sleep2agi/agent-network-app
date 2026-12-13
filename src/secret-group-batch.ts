@@ -540,6 +540,18 @@ export function batchCellOutcomeLabel(cell: BatchSecretGrantCellResult): string 
       ? '失败：该节点连接外部或共享服务，暂不支持自动下发'
       : '失败：该节点版本暂不支持自动下发';
   }
+  if (cell.error === 'broker_scope_node_only') {
+    return '失败：仅部署命令授权只能按单个节点授予，不支持整台机器继承';
+  }
+  if (cell.error === 'broker_key_not_allowed') {
+    return '失败：仅部署命令授权只支持白名单部署密钥';
+  }
+  if (cell.error === 'broker_scope_requires_memory_only') {
+    return '失败：仅部署命令授权仅支持纯内存实时租用';
+  }
+  if (cell.error === 'invalid_usage_scope') {
+    return '失败：当前 Hub 暂不支持该授权用途范围';
+  }
   if (cell.error === 'grant_key_not_deliverable') {
     return cell.message || '失败：这个节点只能使用模型服务商的密钥';
   }

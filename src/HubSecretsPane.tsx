@@ -21,7 +21,9 @@ import { PANE_BACK_TEST_ID } from './pane-header';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
 import './i18n-hub-token-management';
+import './i18n-vault-broker';
 import {
+  createSecretGrantsApi,
   fetchHubNodes,
   fetchHubSecrets,
   fetchSecretAuditLogs,
@@ -30,6 +32,7 @@ import {
   revokeSecretGrantApi,
   updateSecretDeliveryModeApi,
   type HubConfig,
+  type HubNode,
   type HubSecretKey,
   type HubSecretsResult,
   type SecretAuditEntry,
@@ -45,11 +48,17 @@ import { scopedSecrets } from './scoped-secrets-api';
 import { validSecretKey } from './scoped-secrets';
 import {
   auditActionLabel,
+  BROKER_DEPLOY_VERCEL_SCOPE,
+  brokerDeployVercelTargetsFromHubNodes,
+  brokerReasonLabel,
+  brokerUnsupportedSharedNodes,
   countUnsupportedVaultNodes,
   deliveryModeLabel,
   distributeVaultKeyBatch,
   GRANT_TTL_PRESETS,
   grantSyncStateLabel,
+  isBrokerDeployVercelKey,
+  usageScopeBadgeLabel,
   vaultActivationLabel,
   vaultTargetsFromHubNodes,
   type VaultDistributeItemResult,
@@ -455,10 +464,15 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
 
   // 单条展开抽屉状态
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [rawNodes, setRawNodes] = useState<HubNode[]>([]);
   const [targets, setTargets] = useState<VaultDistributeTarget[] | null>(null);
   const [hiddenUnsupportedCount, setHiddenUnsupportedCount] = useState(0);
   const [targetsError, setTargetsError] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [selectedBrokerNodeIds, setSelectedBrokerNodeIds] = useState<string[]>([]);
+  const [brokerGranting, setBrokerGranting] = useState(false);
+  const [brokerNotice, setBrokerNotice] = useState<string | null>(null);
+  const [brokerError, setBrokerError] = useState<string | null>(null);
   const [singleConfirmedLegacyIds, setSingleConfirmedLegacyIds] = useState<string[]>([]);
   const [targetEnvName, setTargetEnvName] = useState('');
   const [ttlSeconds, setTtlSeconds] = useState<number | null>(null);
@@ -501,8 +515,12 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
     const cur = getBatchGrantSession(cfg);
     setBatchSession(cur);
     prevBatchPhaseRef.current = cur?.phase ?? null;
+    setRawNodes([]);
     setTargets(null);
     setTargetsError(null);
+    setSelectedBrokerNodeIds([]);
+    setBrokerNotice(null);
+    setBrokerError(null);
     setAllGrants(null);
     setAllGrantsState('loading');
     setLocalBatchError(null);
@@ -563,6 +581,7 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
         fetchSecretGrants(cfg).catch(e => ({ ok: false as const, error: friendlyNetworkErrorText(e, '读不到现有授权，请重试') })),
       ]);
       const list = nodes ?? [];
+      setRawNodes(list);
       setTargets(vaultTargetsFromHubNodes(list));
       setHiddenUnsupportedCount(countUnsupportedVaultNodes(list));
       setDepartments(orgRes?.departments ?? []);
@@ -647,6 +666,9 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
     }
     setExpandedKey(key);
     setSelectedIds([]);
+    setSelectedBrokerNodeIds([]);
+    setBrokerNotice(null);
+    setBrokerError(null);
     setSingleConfirmedLegacyIds([]);
     setTargetEnvName(key);
     setTtlSeconds(null);
@@ -663,6 +685,48 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
     if (distributing) return;
     setSelectedIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
   }, [distributing]);
+
+  const toggleBrokerTarget = useCallback((nodeId: string) => {
+    if (brokerGranting || distributing) return;
+    setSelectedBrokerNodeIds(prev => prev.includes(nodeId) ? prev.filter(x => x !== nodeId) : [...prev, nodeId]);
+  }, [brokerGranting, distributing]);
+
+  const runBrokerDistribute = useCallback(async (vaultKey: string) => {
+    if (brokerGranting || distributing || selectedBrokerNodeIds.length === 0) return;
+    if (!isBrokerDeployVercelKey(vaultKey)) {
+      setBrokerError(t('vaultBroker.err.keyNotAllowed'));
+      return;
+    }
+    if (!grantsSupported) {
+      setBrokerError(t('vaultBroker.legacyHubFallback'));
+      return;
+    }
+    setBrokerGranting(true);
+    setBrokerError(null);
+    setBrokerNotice(null);
+    try {
+      const res = await createSecretGrantsApi(cfg, {
+        vault_key: vaultKey,
+        usage_scope: BROKER_DEPLOY_VERCEL_SCOPE,
+        delivery_mode: 'memory_only',
+        targets: selectedBrokerNodeIds.map(id => ({ target_type: 'node' as const, target_id: id })),
+        ...(ttlSeconds ? { ttl_seconds: ttlSeconds } : {}),
+      });
+      if (res.ok) {
+        const count = res.grants.length || selectedBrokerNodeIds.length;
+        setSelectedBrokerNodeIds([]);
+        setBrokerNotice(t('vaultBroker.grantCreatedNotice', { count }));
+        void loadGrantsForKey(vaultKey);
+        setReloadKey(k => k + 1);
+      } else if (res.unsupported || res.code === 'invalid_usage_scope') {
+        setBrokerError(t('vaultBroker.legacyHubFallback'));
+      } else {
+        setBrokerError(res.error);
+      }
+    } finally {
+      setBrokerGranting(false);
+    }
+  }, [brokerGranting, cfg, distributing, grantsSupported, loadGrantsForKey, selectedBrokerNodeIds, t, ttlSeconds]);
 
   const toggleBatchKey = useCallback((key: string) => {
     if (batchRunning) return;
@@ -947,10 +1011,12 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
                         ? ` · ${g.child_states.filter(c => c.sync_state === 'synced').length}/${g.child_states.length} 子节点已同步`
                         : ` · ${g.child_states.filter(c => c.sync_state === 'revoked_cleaned' || c.sync_state === 'expired').length}/${g.child_states.length} 子节点已清出`
                       : '';
-                    const stateColor = g.sync_state === 'synced'
+                    const stateColor = g.sync_state === 'synced' || g.sync_state === 'broker_ready'
                       ? colors.running
                       : (
                         g.sync_state === 'failed'
+                        || g.sync_state === 'broker_degraded'
+                        || g.sync_state === 'unsupported'
                         || g.sync_state === 'shadowed'
                         || g.sync_state === 'pending_revoke'
                         || g.sync_state === 'revoked_shadowed'
@@ -959,16 +1025,24 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
                       )
                         ? colors.blocked
                         : colors.textSecondary;
+                    const scopeBadge = usageScopeBadgeLabel(g.usage_scope);
                     return (
                       <View key={g.grant_id} testID={`hub-secret-grant-${g.grant_id}`} style={styles.grantRow}>
                         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                          <Text style={styles.keyName}>
-                            {g.target_alias || g.target_id}
-                            {g.target_type === 'daemon' ? '（整台机器）' : ''}
-                            {g.target_env_name !== g.vault_key ? ` → ${g.target_env_name}` : ''}
-                          </Text>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                            <Text style={styles.keyName}>
+                              {g.target_alias || g.target_id}
+                              {g.target_type === 'daemon' ? '（整台机器）' : ''}
+                              {g.target_env_name !== g.vault_key ? ` → ${g.target_env_name}` : ''}
+                            </Text>
+                            {scopeBadge ? (
+                              <View testID={`hub-secret-grant-scope-${g.grant_id}`} style={styles.badge}>
+                                <Text style={styles.badgeText}>{scopeBadge}</Text>
+                              </View>
+                            ) : null}
+                          </View>
                           <Text style={{ fontSize: type.small, color: stateColor }}>
-                            {grantSyncStateLabel(g.sync_state, g.synced_version, g.vault_version)}
+                            {grantSyncStateLabel(g.sync_state, g.synced_version, g.vault_version, { lastError: g.last_error })}
                             {childSummary}
                             {g.expires_at ? ` · 到期 ${hubSecretUpdatedAt(g.expires_at)}` : ''}
                           </Text>
@@ -1136,6 +1210,104 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
                 已自动隐藏 {hiddenUnsupportedCount} 个暂不支持自动下发密钥的节点
               </Text>
             ) : null}
+
+            {(() => {
+              const keyAllowedForBroker = isBrokerDeployVercelKey(row.key);
+              const brokerTargets = keyAllowedForBroker ? brokerDeployVercelTargetsFromHubNodes(rawNodes, row.key) : [];
+              const unsupportedShared = brokerUnsupportedSharedNodes(rawNodes, keyAllowedForBroker ? row.key : undefined);
+              const hasSharedNodes = brokerTargets.length > 0 || unsupportedShared.length > 0;
+              if (!hasSharedNodes) return null;
+              if (!keyAllowedForBroker) {
+                return (
+                  <View testID={`hub-secret-broker-non-allowlisted-${row.key}`} style={styles.sectionBox}>
+                    <Text style={styles.meta}>{t('vaultBroker.nonAllowlistedHint')}</Text>
+                  </View>
+                );
+              }
+              return (
+                <View testID={`hub-secret-broker-section-${row.key}`} style={styles.sectionBox}>
+                  <Text style={styles.keyName}>{t('vaultBroker.sectionTitle')}</Text>
+                  <Text style={styles.meta}>{t('vaultBroker.sectionDesc')}</Text>
+                  {!grantsSupported ? (
+                    <Text testID={`hub-secret-broker-legacy-${row.key}`} style={styles.meta}>
+                      {t('vaultBroker.legacyHubFallback')}
+                    </Text>
+                  ) : brokerTargets.length > 0 ? (
+                    <View style={{ gap: spacing.xs }}>
+                      {brokerTargets.map(bt => {
+                        const checked = selectedBrokerNodeIds.includes(bt.nodeId);
+                        return (
+                          <Pressable
+                            key={bt.id}
+                            testID={`hub-secret-broker-target-${bt.nodeId}`}
+                            accessibilityRole="checkbox"
+                            accessibilityState={{ checked }}
+                            disabled={brokerGranting || distributing}
+                            onPress={() => toggleBrokerTarget(bt.nodeId)}
+                            style={[styles.targetRow, { height: 'auto', paddingVertical: 8, marginBottom: 0 }, checked ? styles.targetRowSelected : null]}
+                          >
+                            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                                <Text style={styles.keyName}>
+                                  {checked ? '☑ ' : '☐ '}
+                                  {bt.alias}
+                                </Text>
+                                <View style={styles.subtleBadge}>
+                                  <Text style={styles.subtleBadgeText}>{t('vaultBroker.nodeBadge')}</Text>
+                                </View>
+                              </View>
+                              <Text style={styles.meta}>
+                                {bt.server ? `${bt.server}` : bt.nodeId}
+                                {bt.daemonAlias ? ` · 所属机器：${bt.daemonAlias}` : ''}
+                              </Text>
+                            </View>
+                          </Pressable>
+                        );
+                      })}
+                      {brokerNotice ? (
+                        <Text testID={`hub-secret-broker-notice-${row.key}`} style={{ color: colors.textSecondary, fontSize: type.small }}>
+                          {brokerNotice}
+                        </Text>
+                      ) : null}
+                      {brokerError ? (
+                        <Text testID={`hub-secret-broker-error-${row.key}`} style={styles.error}>
+                          {brokerError}
+                        </Text>
+                      ) : null}
+                      <Pressable
+                        testID={`hub-secret-broker-confirm-${row.key}`}
+                        accessibilityRole="button"
+                        disabled={brokerGranting || distributing || selectedBrokerNodeIds.length === 0}
+                        onPress={() => void runBrokerDistribute(row.key)}
+                        style={[styles.secondaryBtn, { opacity: brokerGranting || distributing || selectedBrokerNodeIds.length === 0 ? 0.5 : 1 }]}
+                      >
+                        {brokerGranting ? (
+                          <ActivityIndicator size="small" color={colors.text} />
+                        ) : (
+                          <Text style={styles.secondaryBtnText}>
+                            {selectedBrokerNodeIds.length > 0
+                              ? t('vaultBroker.grantBtnCount', { count: selectedBrokerNodeIds.length })
+                              : t('vaultBroker.grantSelectHint')}
+                          </Text>
+                        )}
+                      </Pressable>
+                    </View>
+                  ) : null}
+                  {unsupportedShared.length > 0 ? (
+                    <View testID={`hub-secret-broker-unsupported-${row.key}`} style={{ gap: 2, paddingTop: spacing.xs }}>
+                      <Text style={styles.muted}>
+                        {t('vaultBroker.unsupportedSharedHeading', { count: unsupportedShared.length })}
+                      </Text>
+                      {unsupportedShared.map(u => (
+                        <Text key={u.nodeId} style={styles.muted}>
+                          · {u.alias}：{brokerReasonLabel(u.reason)}
+                        </Text>
+                      ))}
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })()}
 
             {distNotice ? (
               <Text testID={`hub-secret-notice-${row.key}`} style={{ color: colors.running, fontSize: type.small }}>{distNotice}</Text>
