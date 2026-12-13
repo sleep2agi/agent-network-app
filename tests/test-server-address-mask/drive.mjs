@@ -28,7 +28,7 @@ const FULL_URL = `http://${FULL_HOST}`;
 const MASKED = 'm****.invalid';
 const OTHER_FULL = 'other-hub.invalid';
 const OTHER_MASKED = 'o****.invalid:9300';
-const ACCENT = { light: 'rgb(55, 90, 218)', dark: 'rgb(124, 147, 255)' };
+const ACCENT = { light: 'rgb(154, 85, 16)', dark: 'rgb(240, 179, 106)' };
 
 let pass = 0; const failures = [];
 const ck = (name, ok, extra = '') => {
