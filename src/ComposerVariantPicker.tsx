@@ -51,8 +51,10 @@ export interface ComposerVariantPickerProps {
   writable: boolean;
   /** 是否明确无授权或未绑定节点。 */
   unauthorized: boolean;
-  /** 是否已有同节点其他配置写入在途（模型/档位互斥）。 */
+  /** 是否已有同节点其他配置写入在途或未确认（模型/档位互斥）。 */
   writeLocked: boolean;
+  /** 同节点当前是否处于未确认态（不论来自档位还是模型），弹窗内只读展示「尚未确认 · 刷新状态」。 */
+  unconfirmedLocked?: boolean;
   /** 聊天层维护的档位写入确认状态（浮层卸载不打断）。 */
   writeState: VariantWriteState;
   /** 当前读值是否处于「上次读取（stale）」或「未获取」状态。 */
@@ -109,6 +111,7 @@ export default function ComposerVariantPicker({
   writable,
   unauthorized,
   writeLocked,
+  unconfirmedLocked = false,
   writeState,
   stale,
   onSelect,
@@ -128,7 +131,8 @@ export default function ComposerVariantPicker({
 
   const displayedVariant = writeState.kind === 'pending' ? writeState.requestedVariant : currentVariant;
   const canShowWritableOptions = writable && !unauthorized && choices.kind === 'list';
-  const optionsDisabled = writeLocked || writeState.kind === 'pending';
+  const showUnconfirmedBanner = writeState.kind === 'unconfirmed' || unconfirmedLocked;
+  const optionsDisabled = writeLocked || writeState.kind === 'pending' || showUnconfirmedBanner;
 
   const options = useMemo(
     () => (canShowWritableOptions
@@ -255,7 +259,7 @@ export default function ComposerVariantPicker({
         </View>
       ) : null}
 
-      {writeState.kind === 'unconfirmed' ? (
+      {showUnconfirmedBanner ? (
         <View
           style={styles.statusBanner}
           testID="variant-picker-unconfirmed"

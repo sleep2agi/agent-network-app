@@ -11,6 +11,7 @@ import {
   composerVariantValueLabel,
 } from './composer-model-label';
 import {
+  activeModelWriteState,
   activeScopedComposerConfig,
   applyScopedConfigFailure,
   applyScopedConfigReadback,
@@ -19,16 +20,20 @@ import {
   COMPOSER_CONFIG_FRESHNESS_MS,
   contrastRatio,
   createScopedConfigState,
+  evaluateModelWriteReadback,
   evaluateVariantWriteReadback,
   isConfigAuthLossError,
+  isNodeConfigWriteBlocked,
+  isUncertainNodeConfigWriteResult,
   pickAccessibleAccent,
   readScopedComposerVariant,
   resolveComposerVariantPillState,
   resolveVariantInlineNotice,
   shouldRefreshComposerConfig,
+  type ModelWriteState,
   type VariantWriteState,
 } from './composer-variant-state';
-import type { NodeConfigRead } from './api';
+import { updateNodeConfig, type HubConfig, type NodeConfigRead } from './api';
 
 setLanguagePreference('zh');
 let n = 0;
@@ -227,15 +232,122 @@ for (const row of contrastRows) {
   ck(`10-theme WCAG AA contrast passes for ${row.style}/${row.mode}`, row.allPass);
 }
 
-// ── 6. 源码边界守护：独立选择器零模型行、零输入框、模型面板手机无强制 autoFocus ──
+// ── 6. #88044 R1 阻断项：传输结果未知 vs 明确拒绝 + unconfirmed 同节点写入互斥 + 刷新不提前清态 ──
+{
+  const realFetch = globalThis.fetch;
+  const mockCfg: HubConfig = { serverUrl: 'https://fixture.invalid', token: 'utok_fixture', networkId: 'net_fixture' };
+  try {
+    // HTTP 502 / 503 / 504 / 408 / 网络异常 / 空响应体 → uncertain: true（绝不误判明确拒绝）
+    for (const status of [502, 503, 504, 408]) {
+      globalThis.fetch = (async () => new Response('Bad Gateway', { status })) as unknown as typeof fetch;
+      const res = await updateNodeConfig(mockCfg, { nodeId: 'n_dash', baseRevision: 1, patch: { modelVariant: 'high' } });
+      ck(`updateNodeConfig HTTP ${status} classifies as uncertain transport failure`,
+        !res.ok && isUncertainNodeConfigWriteResult(res));
+    }
+    globalThis.fetch = (async () => { throw new TypeError('network connection lost'); }) as unknown as typeof fetch;
+    const netRes = await updateNodeConfig(mockCfg, { nodeId: 'n_dash', baseRevision: 1, patch: { model: 'gemini-4-argon-high' } });
+    ck('updateNodeConfig network throw classifies as uncertain transport failure',
+      !netRes.ok && isUncertainNodeConfigWriteResult(netRes));
+
+    globalThis.fetch = (async () => new Response('', { status: 200 })) as unknown as typeof fetch;
+    const truncatedRes = await updateNodeConfig(mockCfg, { nodeId: 'n_dash', baseRevision: 1, patch: { modelVariant: 'high' } });
+    ck('updateNodeConfig truncated/empty 200 body classifies as uncertain transport failure',
+      !truncatedRes.ok && isUncertainNodeConfigWriteResult(truncatedRes));
+
+    // HTTP 400 / 403 / 409 / 404 / 501 / JSON-RPC error / payload ok:false → 明确拒绝（uncertain !== true）
+    globalThis.fetch = (async () => new Response('Forbidden', { status: 403 })) as unknown as typeof fetch;
+    const res403 = await updateNodeConfig(mockCfg, { nodeId: 'n_dash', baseRevision: 1, patch: { modelVariant: 'high' } });
+    ck('updateNodeConfig HTTP 403 classifies as explicit refusal (not uncertain)',
+      !res403.ok && !isUncertainNodeConfigWriteResult(res403));
+
+    globalThis.fetch = (async () => new Response('Conflict', { status: 409 })) as unknown as typeof fetch;
+    const res409 = await updateNodeConfig(mockCfg, { nodeId: 'n_dash', baseRevision: 1, patch: { modelVariant: 'high' } });
+    ck('updateNodeConfig HTTP 409 classifies as conflict (not uncertain)',
+      !res409.ok && res409.conflict === true && !isUncertainNodeConfigWriteResult(res409));
+
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify({ ok: false, error: 'invalid_variant' }) }] },
+    }), { status: 200 })) as unknown as typeof fetch;
+    const bizRefusal = await updateNodeConfig(mockCfg, { nodeId: 'n_dash', baseRevision: 1, patch: { modelVariant: 'high' } });
+    ck('updateNodeConfig payload ok:false classifies as explicit refusal (not uncertain)',
+      !bizRefusal.ok && !isUncertainNodeConfigWriteResult(bizRefusal));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+
+  // unconfirmed 保持同节点模型+档位写入互斥（即使 writeBusy 已由 finally 释放为 false）
+  const unconfirmedVar: VariantWriteState = {
+    kind: 'unconfirmed', scope: scopeA, nodeId: 'n_dash', model: 'openai/gpt-6.3-astra',
+    requestedVariant: 'high', previousVariant: null, baseRevision: 1, updateId: 'u_9', reason: 'timeout',
+  };
+  const unconfirmedModel: ModelWriteState = {
+    kind: 'unconfirmed', scope: scopeA, nodeId: 'n_agy', requestedModel: 'gemini-4-argon-high',
+    previousModel: 'gemini-4-carbon-high', baseRevision: 2, applyMode: 'hot', reason: 'HTTP 502',
+  };
+  ck('unconfirmed variant keeps same-node model+variant write lock after busy=false',
+    isNodeConfigWriteBlocked({ writeBusy: false, variantWrite: unconfirmedVar, modelWrite: { kind: 'idle' }, scope: scopeA })
+    && !isNodeConfigWriteBlocked({ writeBusy: false, variantWrite: unconfirmedVar, modelWrite: { kind: 'idle' }, scope: scopeB }));
+  ck('unconfirmed AGY model keeps same-node model+variant write lock after busy=false',
+    isNodeConfigWriteBlocked({ writeBusy: false, variantWrite: { kind: 'idle' }, modelWrite: unconfirmedModel, scope: scopeA })
+    && activeModelWriteState(unconfirmedModel, scopeA).kind === 'unconfirmed'
+    && activeModelWriteState(unconfirmedModel, scopeB).kind === 'idle');
+
+  // 丢回执（无 updateId）与刷新失败/旧值读回的收敛判定
+  ck('dropped-submit variant stays unconfirmed on null/old-revision readback and confirms on revision bump + match',
+    evaluateVariantWriteReadback({ after: null, updateId: undefined, requestedModel: 'openai/gpt-6.3-astra', requestedVariant: 'high', baseRevision: 1 }).kind === 'pending'
+    && evaluateVariantWriteReadback({ after: { ...cfgA, config_revision: 1, modelVariant: null }, updateId: undefined, requestedModel: 'openai/gpt-6.3-astra', requestedVariant: 'high', baseRevision: 1 }).kind === 'pending'
+    && evaluateVariantWriteReadback({
+      after: { ...cfgA, config_revision: 2, modelVariant: 'high', last_update: { update_id: 'u_late', status: 'applied', terminal: true, requested_model: 'openai/gpt-6.3-astra' } },
+      updateId: undefined, requestedModel: 'openai/gpt-6.3-astra', requestedVariant: 'high', baseRevision: 1,
+    }).kind === 'confirmed'
+    && evaluateVariantWriteReadback({
+      after: { ...cfgA, config_revision: 2, modelVariant: null, last_update: { update_id: 'u_late', status: 'rejected', terminal: true, error: 'denied' } },
+      updateId: undefined, requestedModel: 'openai/gpt-6.3-astra', requestedVariant: 'high', baseRevision: 1,
+    }).kind === 'rejected');
+
+  ck('AGY model readback keeps unconfirmed on refresh fail or old model and confirms only on real readback',
+    evaluateModelWriteReadback({ after: null, updateId: undefined, requestedModel: 'gemini-4-argon-high', previousModel: 'gemini-4-carbon-high', baseRevision: 2, applyMode: 'hot' }).kind === 'pending'
+    && evaluateModelWriteReadback({
+      after: { node_id: 'n_agy', config_revision: 2, model: 'gemini-4-carbon-high', model_effective: 'gemini-4-carbon-high', config_update_capable: true },
+      updateId: undefined, requestedModel: 'gemini-4-argon-high', previousModel: 'gemini-4-carbon-high', baseRevision: 2, applyMode: 'hot',
+    }).kind === 'pending'
+    && evaluateModelWriteReadback({
+      after: { node_id: 'n_agy', config_revision: 3, model: 'gemini-4-carbon-high', model_effective: 'gemini-4-carbon-high', config_update_capable: true, last_update: { update_id: 'u_hot', status: 'applied', terminal: true } },
+      updateId: 'u_hot', requestedModel: 'gemini-4-argon-high', previousModel: 'gemini-4-carbon-high', baseRevision: 2, applyMode: 'hot',
+    }).kind === 'pending'
+    && evaluateModelWriteReadback({
+      after: { node_id: 'n_agy', config_revision: 3, model: 'gemini-4-argon-high', model_effective: 'gemini-4-argon-high', config_update_capable: true, last_update: { update_id: 'u_late_agy', status: 'applied', terminal: true } },
+      updateId: undefined, requestedModel: 'gemini-4-argon-high', previousModel: 'gemini-4-carbon-high', baseRevision: 2, applyMode: 'hot',
+    }).kind === 'confirmed'
+    && evaluateModelWriteReadback({
+      after: { node_id: 'n_agy', config_revision: 3, model: 'gemini-4-carbon-high', model_effective: 'gemini-4-carbon-high', config_update_capable: true, last_update: { update_id: 'u_late_agy', status: 'failed', terminal: true, error: 'bad_model' } },
+      updateId: undefined, requestedModel: 'gemini-4-argon-high', previousModel: 'gemini-4-carbon-high', baseRevision: 2, applyMode: 'hot',
+    }).kind === 'rejected');
+
+  // unconfirmed 即使刷新失败标 stale 也保持展示「尚未确认 · 刷新状态」而非降级为「上次读取」
+  const staleState = applyScopedConfigFailure(state1, scopeA, new Error('offline'));
+  const noticeWhileStaleUnconfirmed = resolveVariantInlineNotice({
+    scope: scopeA, writeState: unconfirmedVar, configState: staleState, needsReselect: false,
+  });
+  ck('unconfirmed notice takes precedence over stale after refresh failure',
+    noticeWhileStaleUnconfirmed?.kind === 'unconfirmed' && noticeWhileStaleUnconfirmed.text === '尚未确认 · 刷新状态');
+}
+
+// ── 7. 源码边界守护：独立选择器零模型行、零输入框、模型面板手机无强制 autoFocus、刷新不提前清态 ──
 const pickerSrc = readFileSync(new URL('./ComposerVariantPicker.tsx', import.meta.url), 'utf8');
 const paletteSrc = readFileSync(new URL('./ComposerModelPalette.tsx', import.meta.url), 'utf8');
+const chatSrc = readFileSync(new URL('./ChatScreen.tsx', import.meta.url), 'utf8');
 ck('ComposerVariantPicker has 0 TextInput and 0 model rows',
   !pickerSrc.includes('TextInput') && !pickerSrc.includes('model-palette-row'));
 ck('ComposerModelPalette only autoFocuses on desktop and removes inline variant chips',
   paletteSrc.includes('autoFocus={desktop}')
   && !paletteSrc.includes('autoFocus\n')
   && !paletteSrc.includes('testID="node-variant-row"'));
+ck('ChatScreen gates both pickers on nodeWriteBlocked and never pre-clears model unconfirmed on refresh',
+  chatSrc.includes('externalWriteBusy={nodeWriteBlocked}')
+  && chatSrc.includes('writeLocked={nodeWriteBlocked}')
+  && chatSrc.includes('isUncertainNodeConfigWriteResult(res)')
+  && !/testID="composer-model-refresh"[\s\S]{0,180}setModelWriteState\(\{\s*kind:\s*'idle'\s*\}\)/.test(chatSrc));
 
 console.log(`${n}/${n} passed`);
 process.exit(0);

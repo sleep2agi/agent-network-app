@@ -41,7 +41,7 @@ import {
 import { nodeProviderDaemon } from './node-provider-target';
 import { modelControlAvailability } from './node-model-change';
 import { buildConfigPatch, variantAfterModelSwitch, type VariantChoices } from './node-variant-patch';
-import { pickAccessibleAccent } from './composer-variant-state';
+import { isUncertainNodeConfigWriteResult, pickAccessibleAccent } from './composer-variant-state';
 import { composerAgentCurrent, composerAgentSectionVisible, composerAgentSwitchable, composerAgents, confirmComposerAgentSwitch } from './composer-agent';
 import './i18n-composer-agent';
 import {
@@ -72,8 +72,12 @@ interface Props {
   currentModel: string | null;
   /** 可信当前档位：undefined=未知，null=明确默认，string=选中档。 */
   currentVariant: string | null | undefined;
-  /** 同节点其他配置写入（如思考档位）在途时置 true，确保同节点模型与档位写入互斥。 */
+  /** 同节点其他配置写入（如思考档位或 AGY 模型 pending/unconfirmed）在途或未决时置 true，确保同节点模型与档位写入互斥。 */
   externalWriteBusy?: boolean;
+  /** 同节点当前是否处于「尚未确认」锁定态（允许查看状态与只读刷新，禁止发起新写入）。 */
+  unconfirmedLocked?: boolean;
+  onRefreshUnconfirmed?: () => void;
+  onUncertainModelWrite?: (info: { nodeId: string; requestedModel: string; previousModel: string; baseRevision?: number; applyMode?: string; reason: string }) => void;
   onWriteBusyChange?: (busy: boolean) => void;
   /** #6159 / #88022：AGY 模型行点选交由聊天层乐观立即收起（≤250ms）并后台确认/失败回退。 */
   onOptimisticAgyModelSelect?: (modelId: string, activeConfig: NodeConfigRead | null) => void;
@@ -190,6 +194,9 @@ export default function ComposerModelPalette({
   currentModel,
   currentVariant,
   externalWriteBusy = false,
+  unconfirmedLocked = false,
+  onRefreshUnconfirmed,
+  onUncertainModelWrite,
   onWriteBusyChange,
   onOptimisticAgyModelSelect,
   onModelSwitched,
@@ -265,7 +272,7 @@ export default function ComposerModelPalette({
   writeBusyRef.current = onWriteBusyChange;
   const modelSwitchedRef = useRef(onModelSwitched);
   modelSwitchedRef.current = onModelSwitched;
-  const effectiveBusy = busy || externalWriteBusy;
+  const effectiveBusy = busy || externalWriteBusy || unconfirmedLocked;
   const checkColor = pickAccessibleAccent(colors.accent, colors.railActiveBg, colors.text, 3.0);
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
@@ -423,7 +430,7 @@ export default function ComposerModelPalette({
   const [activeAgent, setActiveAgent] = useState<string | null>(null);
 
   const applyAgent = async (agent: string) => {
-    if (!node || !config || !agentWritable || lock.current || externalWriteBusy || !agents.includes(agent) || config.agent === agent) return;
+    if (!node || !config || !agentWritable || lock.current || effectiveBusy || !agents.includes(agent) || config.agent === agent) return;
     setModelSwitchUnsupported(false);
     const requestScope = scope;
     const requestCfg = cfg;
@@ -437,7 +444,14 @@ export default function ComposerModelPalette({
     try {
       const res = await updateNodeConfig(requestCfg, { nodeId: node.node_id, baseRevision: config.config_revision, patch: { agent } });
       if (!live()) return;
-      if (!res.ok) { setErrorText(res.error); return; }
+      if (!res.ok) {
+        if (isUncertainNodeConfigWriteResult(res)) {
+          setNotice(t('chat.variantStatus.unconfirmed'));
+          return;
+        }
+        setErrorText(res.error);
+        return;
+      }
       // Acceptance is not application. Read only, never replay a timed-out write.
       for (let i = 0; i < 12; i++) {
         if (!live()) return;
@@ -474,7 +488,7 @@ export default function ComposerModelPalette({
   };
 
   const applyModel = async (row: PaletteRow) => {
-    if (!node || lock.current || externalWriteBusy) return;
+    if (!node || lock.current || effectiveBusy) return;
     if (row.key === currentKey) { closeRef.current(); return; }
     setModelSwitchUnsupported(false);
     if (!config) {
@@ -501,6 +515,18 @@ export default function ComposerModelPalette({
         patch: buildConfigPatch({ model: row.key }),
       });
       if (!res.ok) {
+        if (isUncertainNodeConfigWriteResult(res)) {
+          onUncertainModelWrite?.({
+            nodeId: node.node_id,
+            requestedModel: row.key,
+            previousModel: currentKey ?? '',
+            baseRevision: config.config_revision,
+            applyMode: 'hot',
+            reason: res.error || 'transport_uncertain',
+          });
+          setNotice(t('chat.variantStatus.unconfirmed'));
+          return;
+        }
         if (res.conflict) await reloadConfig();
         if (v2 && !res.conflict && composerModelSwitchUnsupported(res.error)) {
           setModelSwitchUnsupported(true);
@@ -614,7 +640,7 @@ export default function ComposerModelPalette({
     const configuredModel = (config?.model ?? '').trim();
     const activeAcpModel = (configuredModel || currentModel || '').trim();
     const saveAcpModel = async (explicitModel?: string, opts?: { closeOnHotApplied?: boolean }) => {
-      if (!node || acpSaving) return;
+      if (!node || acpSaving || effectiveBusy) return;
       const checked = normalizeAcpModelId(explicitModel ?? acpDraft);
       if (!checked.ok) { setAcpError(acpModelErrorText(checked.error)); return; }
       if (explicitModel !== undefined && checked.value === activeAcpModel && (!currentModel || checked.value === currentModel.trim())) {
@@ -641,6 +667,18 @@ export default function ComposerModelPalette({
           patch: buildConfigPatch({ model: checked.value }),
         });
         if (!res.ok) {
+          if (isUncertainNodeConfigWriteResult(res)) {
+            onUncertainModelWrite?.({
+              nodeId: node.node_id,
+              requestedModel: checked.value,
+              previousModel: activeAcpModel,
+              baseRevision,
+              applyMode: agyRuntime && agyHotCapable ? 'hot' : 'restart',
+              reason: res.error || 'transport_uncertain',
+            });
+            setAcpNotice(t('chat.variantStatus.unconfirmed'));
+            return;
+          }
           if (res.conflict) {
             await reloadConfig();
             setAcpError(t('chat.modelPicker.conflict'));
@@ -771,7 +809,26 @@ export default function ComposerModelPalette({
             ) : null}
           </View>
 
-          {acpSaving || effectiveBusy ? (
+          {unconfirmedLocked ? (
+            <View style={[styles.unconfirmedBanner, !desktop && styles.mobilePadX]} testID="model-palette-unconfirmed">
+              <Text style={styles.unconfirmedText}>{t('chat.variantStatus.unconfirmedShort')}</Text>
+              {onRefreshUnconfirmed ? (
+                <Pressable
+                  testID="model-palette-refresh"
+                  accessibilityRole="button"
+                  accessibilityLabel={t('chat.variantStatus.refresh')}
+                  onPress={onRefreshUnconfirmed}
+                  style={({ pressed, hovered }: any) => [
+                    styles.unconfirmedRefreshBtn,
+                    hovered && { backgroundColor: colors.rowHover },
+                    pressed && { opacity: 0.7 },
+                  ]}
+                >
+                  <Text style={[styles.unconfirmedRefreshText, { color: checkColor }]}>{t('chat.variantStatus.refresh')}</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : acpSaving || effectiveBusy ? (
             <View style={[styles.statusRow, !desktop && styles.mobilePadX]} testID="model-palette-busy">
               <ActivityIndicator size="small" color={checkColor} />
               <Text style={styles.statusText}>{t('chat.modelPicker.switching')}</Text>
@@ -873,10 +930,10 @@ export default function ComposerModelPalette({
                 <Pressable
                   testID="model-palette-acp-save"
                   accessibilityRole="button"
-                  accessibilityState={{ busy: acpSaving, disabled: acpSaving || !draftTrim }}
-                  disabled={acpSaving || !draftTrim}
+                  accessibilityState={{ busy: acpSaving, disabled: acpSaving || effectiveBusy || !draftTrim }}
+                  disabled={acpSaving || effectiveBusy || !draftTrim}
                   onPress={() => { void saveAcpModel(acpDraft, { closeOnHotApplied: true }); }}
-                  style={[styles.acpSave, (!draftTrim || acpSaving) && { opacity: 0.55 }]}
+                  style={[styles.acpSave, (!draftTrim || acpSaving || effectiveBusy) && { opacity: 0.55 }]}
                 >
                   <Text style={styles.acpSaveText}>{acpSaving ? t('chat.modelPicker.acpSaving') : t('chat.modelPicker.acpSave')}</Text>
                 </Pressable>
@@ -947,9 +1004,10 @@ export default function ComposerModelPalette({
         <Pressable
           testID="model-palette-acp-save"
           accessibilityRole="button"
-          accessibilityState={{ busy: acpSaving, disabled: acpSaving }}
+          accessibilityState={{ busy: acpSaving, disabled: acpSaving || effectiveBusy }}
+          disabled={acpSaving || effectiveBusy}
           onPress={() => { void saveAcpModel(); }}
-          style={styles.acpSave}
+          style={[styles.acpSave, (acpSaving || effectiveBusy) && { opacity: 0.55 }]}
         >
           <Text style={styles.acpSaveText}>{acpSaving ? t('chat.modelPicker.acpSaving') : t('chat.modelPicker.acpSave')}</Text>
         </Pressable>
@@ -1036,7 +1094,26 @@ export default function ComposerModelPalette({
         ) : null}
       </View>
 
-      {effectiveBusy ? (
+      {unconfirmedLocked ? (
+        <View style={[styles.unconfirmedBanner, !desktop && styles.mobilePadX]} testID="model-palette-unconfirmed">
+          <Text style={styles.unconfirmedText}>{t('chat.variantStatus.unconfirmedShort')}</Text>
+          {onRefreshUnconfirmed ? (
+            <Pressable
+              testID="model-palette-refresh"
+              accessibilityRole="button"
+              accessibilityLabel={t('chat.variantStatus.refresh')}
+              onPress={onRefreshUnconfirmed}
+              style={({ pressed, hovered }: any) => [
+                styles.unconfirmedRefreshBtn,
+                hovered && { backgroundColor: colors.rowHover },
+                pressed && { opacity: 0.7 },
+              ]}
+            >
+              <Text style={[styles.unconfirmedRefreshText, { color: checkColor }]}>{t('chat.variantStatus.refresh')}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : effectiveBusy ? (
         <View style={[styles.statusRow, !desktop && styles.mobilePadX]} testID="model-palette-busy">
           <ActivityIndicator size="small" color={checkColor} />
           <Text style={styles.statusText}>{t('chat.modelPicker.switching')}</Text>
@@ -1306,6 +1383,20 @@ const makeStyles = () => ({
   searchInput: { flex: 1, fontSize: ds(13), color: colors.text, paddingVertical: 0 },
   statusRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8, padding: 12 },
   statusText: { fontSize: ds(12), color: colors.textMuted },
+  unconfirmedBanner: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginTop: 6,
+    borderRadius: radius.item,
+    backgroundColor: colors.subtleFill,
+  },
+  unconfirmedText: { flex: 1, fontSize: ds(13), lineHeight: 18, color: colors.textSecondary },
+  unconfirmedRefreshBtn: { minHeight: 36, paddingHorizontal: 10, borderRadius: radius.item, justifyContent: 'center' as const },
+  unconfirmedRefreshText: { fontSize: ds(13), lineHeight: 18, fontWeight: '600' as const },
   // ACP runtime：输入框 + 候选 chip + 保存。
   acpInput: { marginHorizontal: 10, marginTop: 8, fontSize: ds(13), color: colors.text, borderWidth: 1, borderColor: colors.border, borderRadius: radius.control, paddingHorizontal: 10, paddingVertical: 8 },
   acpChips: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 6, paddingHorizontal: 10, paddingTop: 8 },

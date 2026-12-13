@@ -107,10 +107,11 @@ function fixtureScript() {
   delete window.__vNodes.Missing.modelVariant;
   delete window.__vNodes.Unavail.modelVariant;
 
-  window.__vMode = 'applied'; // applied | failure | ack-only | wrong-id | nonterminal
+  window.__vMode = 'applied'; // applied | failure | ack-only | wrong-id | nonterminal | http-502-accepted | http-502-accepted-delayed
   window.__vConfirmDelayMs = 0;
   window.__vConfirmReadyAt = 0;
   window.__vPendingApply = null;
+  window.__vConfigFailOnce = false;
   window.__vWrites = [];
   window.__vConfigReads = 0;
   window.__vNodeListReads = 0;
@@ -141,6 +142,10 @@ function fixtureScript() {
     const cfgMatch = /^\/api\/nodes\/(n_[^/]+)\/config$/.exec(url.pathname);
     if (cfgMatch) {
       window.__vConfigReads += 1;
+      if (window.__vConfigFailOnce) {
+        window.__vConfigFailOnce = false;
+        return { __status: 500, error: 'synthetic_config_read_error' };
+      }
       const n = Object.values(window.__vNodes).find(x => x.node_id === cfgMatch[1]);
       if (!n) return null;
       // Apply delayed confirmation once delay window has elapsed.
@@ -184,6 +189,23 @@ function fixtureScript() {
       const update_id = `u_${window.__vWrites.length}`;
       if (window.__vMode === 'failure') {
         return mcp({ ok: false, error: 'synthetic_refusal' });
+      }
+      if (window.__vMode === 'http-502-accepted') {
+        // Hub genuinely accepted & applied, but response was lost via HTTP 502 Bad Gateway.
+        n.config_revision += 1;
+        if (args.patch.model) {
+          n.model = args.patch.model;
+          n.model_effective = args.patch.model;
+        }
+        if ('modelVariant' in args.patch) {
+          n.modelVariant = args.patch.modelVariant;
+        }
+        n.last_update = { update_id, status: 'applied', terminal: true, requested_model: n.model_effective };
+        return { __status: 502, error: 'Bad Gateway' };
+      }
+      if (window.__vMode === 'http-502-accepted-delayed') {
+        // Hub received the request, response dropped with HTTP 502, and node hasn't reported new state yet.
+        return { __status: 502, error: 'Bad Gateway' };
       }
       n.config_revision += 1;
       if (args.patch.model) {
@@ -556,7 +578,10 @@ try {
     ck('1280 explicit refusal restores 思考 · 默认 with exact copy 未切换，仍为默认', (await variantText(page)).trim() === '思考 · 默认');
     await shot(page, 'desktop-1280-variant-rejected.png');
 
-    // DoD #4: ACK-only timeout → 尚未确认 · 刷新状态 (read-only refresh confirms late receipt with 0 extra writes!).
+    // DoD #4 / #88044 Blocker 2: ACK-only timeout → 尚未确认 · 刷新状态;
+    // unconfirmed holds same-node model+variant write lock across BOTH pickers (total writes = 1),
+    // refresh failure & old-value readback keep unconfirmed, chat input stays usable,
+    // and only late confirmed readback unlocks subsequent writes!
     await page.evaluate(() => { window.__vMode = 'ack-only'; });
     const writesBeforeAckOnly = await page.evaluate(() => window.__vWrites.length);
     await page.getByTestId('composer-variant-entry').click();
@@ -564,14 +589,92 @@ try {
     await page.getByTestId('composer-variant-refresh').waitFor({ timeout: 20000 });
     ck('1280 ACK-only timeout shows 尚未确认 · 刷新状态 without falsely claiming confirmed',
       (await page.getByTestId('composer-variant-refresh').innerText()).includes('尚未确认 · 刷新状态')
-      && (await variantText(page)).trim() === '思考 · 默认');
-    // Simulate late receipt arriving on node, then click 刷新状态 -> 0 new writes, confirms 思考 · 高!
+      && (await variantText(page)).trim() === '思考 · 默认'
+      && (await page.evaluate(() => window.__vWrites.length)) === writesBeforeAckOnly + 1);
+
+    // Chat input remains completely usable while unconfirmed.
+    const desktopInput = page.locator('textarea').last();
+    await desktopInput.fill('未确认态桌面聊天照常可用');
+    ck('1280 chat input stays usable during unconfirmed state',
+      (await desktopInput.inputValue()) === '未确认态桌面聊天照常可用');
+
+    // Reopen Variant Picker while unconfirmed -> banner visible, options disabled, attempt triggers 0 extra writes.
+    await page.getByTestId('composer-variant-entry').click();
+    await page.getByTestId('variant-picker-unconfirmed').waitFor({ timeout: 3000 });
+    const varOptDisabled = await page.getByTestId('variant-picker-option-medium').getAttribute('aria-disabled');
+    await page.getByTestId('variant-picker-option-medium').click({ force: true }).catch(() => {});
+    await page.keyboard.press('Enter');
+    await page.getByTestId('variant-picker-close').click();
+    await page.getByTestId('composer-variant-picker').waitFor({ state: 'detached', timeout: 2000 });
+    ck('1280 unconfirmed blocks variant re-write on picker reopen (0 extra writes)',
+      varOptDisabled === 'true'
+      && (await page.evaluate(() => window.__vWrites.length)) === writesBeforeAckOnly + 1);
+
+    // Open Model Palette while variant is unconfirmed -> cross-picker mutex blocks model write too (0 extra writes)!
+    await page.getByTestId('composer-model-entry').click();
+    await page.getByTestId('model-palette-unconfirmed').waitFor({ timeout: 5000 });
+    await page.getByTestId('model-palette-row-deepseek/deepseek-v4-flash').waitFor({ timeout: 5000 });
+    const modelRowDisabled = await page.getByTestId('model-palette-row-deepseek/deepseek-v4-flash').getAttribute('aria-disabled');
+    await page.getByTestId('model-palette-row-deepseek/deepseek-v4-flash').click({ force: true }).catch(() => {});
+    await page.getByTestId('model-palette-close').click();
+    await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 2000 });
+    ck('1280 unconfirmed variant blocks same-node model write across pickers (total writes stays +1)',
+      modelRowDisabled === 'true'
+      && (await page.evaluate(() => window.__vWrites.length)) === writesBeforeAckOnly + 1);
+
+    // Refresh fails (HTTP 500) -> MUST keep unconfirmed state & write lock.
+    const readsBeforeFailRefresh = await page.evaluate(() => window.__vConfigReads);
+    await page.evaluate(() => { window.__vConfigFailOnce = true; });
+    await page.getByTestId('composer-variant-refresh').click();
+    await page.waitForFunction(prev => window.__vConfigReads > prev, readsBeforeFailRefresh, { timeout: 5000 });
+    await page.waitForTimeout(120);
+    ck('1280 failed refresh keeps unconfirmed state (尚未确认 · 刷新状态)',
+      (await page.getByTestId('composer-variant-refresh').count()) === 1
+      && (await page.getByTestId('composer-variant-refresh').innerText()).includes('尚未确认 · 刷新状态'));
+
+    // Refresh still returns old value (null) -> MUST keep unconfirmed state & write lock.
+    const readsBeforeOldRefresh = await page.evaluate(() => window.__vConfigReads);
+    await page.getByTestId('composer-variant-refresh').click();
+    await page.waitForFunction(prev => window.__vConfigReads > prev, readsBeforeOldRefresh, { timeout: 5000 });
+    await page.waitForTimeout(120);
+    ck('1280 old-value refresh keeps unconfirmed state and total writes still +1',
+      (await page.getByTestId('composer-variant-refresh').count()) === 1
+      && (await page.evaluate(() => window.__vWrites.length)) === writesBeforeAckOnly + 1);
+
+    // Simulate late receipt arriving on node, then click 刷新状态 -> 0 new writes, confirms 思考 · 高 & unlocks!
     await page.evaluate(() => { window.__vNodes.Dash.modelVariant = 'high'; });
     await page.getByTestId('composer-variant-refresh').click();
     await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 高'
       && !document.querySelector('[data-testid="composer-variant-refresh"]'), null, { timeout: 5000 });
     ck('1280 late receipt confirmed via read-only refresh with 0 extra writes',
       (await page.evaluate(() => window.__vWrites.length)) === writesBeforeAckOnly + 1);
+
+    // DoD #4 / #88044 Blocker 1: Variant dropped submit response (HTTP 502 while Hub accepted & applied) ->
+    // MUST enter unconfirmed (尚未确认 · 刷新状态), NEVER rejected (未切换), and converge via read-only refresh!
+    await page.evaluate(() => { window.__vMode = 'http-502-accepted'; });
+    const writesBeforeVar502 = await page.evaluate(() => window.__vWrites.length);
+    await page.getByTestId('composer-variant-entry').click();
+    await page.getByTestId('variant-picker-option-low').click();
+    await page.getByTestId('composer-variant-refresh').waitFor({ timeout: 5000 });
+    ck('1280 variant HTTP 502 dropped response shows 尚未确认 · 刷新状态 (NEVER rejected 未切换)',
+      (await page.getByTestId('composer-variant-refresh').innerText()).includes('尚未确认 · 刷新状态')
+      && (await page.locator('[data-testid="composer-variant-status"]').count()) === 0
+      && (await page.evaluate(() => window.__vWrites.length)) === writesBeforeVar502 + 1);
+    // Read-only refresh discovers the server-applied 'low' with 0 extra writes & restores writability!
+    await page.getByTestId('composer-variant-refresh').click();
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 低'
+      && !document.querySelector('[data-testid="composer-variant-refresh"]'), null, { timeout: 5000 });
+    ck('1280 variant dropped-response 502 converges via read-only refresh with 0 extra writes',
+      (await page.evaluate(() => window.__vWrites.length)) === writesBeforeVar502 + 1);
+
+    // Confirm writability restored after convergence: switch back to high cleanly.
+    await page.evaluate(() => { window.__vMode = 'applied'; window.__vConfirmDelayMs = 0; });
+    await page.getByTestId('composer-variant-entry').click();
+    await page.getByTestId('variant-picker-option-high').click();
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-variant"]')?.textContent || '').trim() === '思考 · 高'
+      && !document.querySelector('[data-testid="composer-variant-status"]'), null, { timeout: 5000 });
+    ck('1280 writability restores cleanly after terminal confirmation',
+      (await page.evaluate(() => window.__vWrites.length)) === writesBeforeVar502 + 2);
 
     // DoD #1: Out-of-order late response across node switch cannot leak into node B; missing & unavailable states.
     await page.evaluate(() => {
@@ -721,6 +824,82 @@ try {
     await page.waitForFunction(() => !document.querySelector('[data-testid="composer-model-status"]')
       && (document.querySelector('[data-testid="composer-model"]')?.textContent || '').trim() === 'gemini-4-carbon-high', null, { timeout: 8000 });
     ck('390 AGY background confirmation settles to gemini-4-carbon-high', (await modelText(page)).trim() === 'gemini-4-carbon-high');
+
+    // #88044 Blocker 1 + Blocker 2 on AGY Mobile 390x844:
+    // Inject HTTP 502 dropped submit response (Hub received, client lost response) ->
+    // MUST enter unconfirmed (尚未确认 · 刷新状态), NEVER rejected, lock subsequent model writes (total writes = 1),
+    // keep unconfirmed on failed refresh AND on old-value refresh, keep chat input usable,
+    // and converge cleanly + unlock on late terminal readback!
+    await page.evaluate(() => { window.__vConfirmDelayMs = 0; window.__vMode = 'http-502-accepted-delayed'; });
+    const agyWritesBefore502 = await page.evaluate(() => window.__vWrites.length);
+    await page.getByTestId('composer-model-entry').click();
+    await page.getByTestId('model-palette-acp-suggest-gemini-4-argon-high').waitFor({ timeout: 5000 });
+    await page.getByTestId('model-palette-acp-suggest-gemini-4-argon-high').click();
+    await page.getByTestId('composer-model-refresh').waitFor({ timeout: 5000 });
+    ck('390 AGY HTTP 502 dropped response shows 尚未确认 · 刷新状态 (NEVER rejected 未切换)',
+      (await page.getByTestId('composer-model-refresh').innerText()).includes('尚未确认 · 刷新状态')
+      && (await page.locator('[data-testid="composer-model-status"]').count()) === 0
+      && (await page.evaluate(() => window.__vWrites.length)) === agyWritesBefore502 + 1);
+
+    // Chat input remains usable while AGY model is unconfirmed.
+    await agyInput.fill('AGY未确认态聊天照常可用');
+    ck('390 AGY chat input remains usable during unconfirmed state',
+      (await agyInput.inputValue()) === 'AGY未确认态聊天照常可用');
+
+    // Reopen AGY sheet while unconfirmed -> banner visible, rows disabled, click produces 0 extra writes.
+    await page.getByTestId('composer-model-entry').click();
+    await page.getByTestId('model-palette-unconfirmed').waitFor({ timeout: 5000 });
+    const agyRowDisabled = await page.getByTestId('model-palette-acp-suggest-gemini-4-neon-high').getAttribute('aria-disabled');
+    await page.getByTestId('model-palette-acp-suggest-gemini-4-neon-high').click({ force: true }).catch(() => {});
+    await page.getByTestId('model-palette-close').click();
+    await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 2000 });
+    ck('390 AGY unconfirmed locks model sheet against re-write (total writes stays +1)',
+      agyRowDisabled === 'true'
+      && (await page.evaluate(() => window.__vWrites.length)) === agyWritesBefore502 + 1);
+
+    // Refresh #1 fails (HTTP 500) -> MUST NOT clear unconfirmed!
+    const agyReadsBeforeFail = await page.evaluate(() => window.__vConfigReads);
+    await page.evaluate(() => { window.__vConfigFailOnce = true; });
+    await page.getByTestId('composer-model-refresh').click();
+    await page.waitForFunction(prev => window.__vConfigReads > prev, agyReadsBeforeFail, { timeout: 5000 });
+    await page.waitForTimeout(120);
+    ck('390 AGY failed refresh keeps 尚未确认 · 刷新状态 (never pre-clears to idle)',
+      (await page.getByTestId('composer-model-refresh').count()) === 1
+      && (await page.getByTestId('composer-model-refresh').innerText()).includes('尚未确认 · 刷新状态'));
+
+    // Refresh #2 still returns old model (gemini-4-carbon-high, unchanged revision) -> MUST keep unconfirmed!
+    const agyReadsBeforeOld = await page.evaluate(() => window.__vConfigReads);
+    await page.getByTestId('composer-model-refresh').click();
+    await page.waitForFunction(prev => window.__vConfigReads > prev, agyReadsBeforeOld, { timeout: 5000 });
+    await page.waitForTimeout(120);
+    ck('390 AGY old-value refresh keeps 尚未确认 · 刷新状态 and total writes stays +1',
+      (await page.getByTestId('composer-model-refresh').count()) === 1
+      && (await page.evaluate(() => window.__vWrites.length)) === agyWritesBefore502 + 1);
+
+    // Refresh #3: late server convergence arrives (rev bumped + gemini-4-argon-high applied) -> 0 extra writes, converges & unlocks!
+    await page.evaluate(() => {
+      const n = window.__vNodes.Agy;
+      n.config_revision += 1;
+      n.model = 'gemini-4-argon-high';
+      n.model_effective = 'gemini-4-argon-high';
+      n.last_update = { update_id: 'u_late_agy_502', status: 'applied', terminal: true, requested_model: 'gemini-4-argon-high' };
+    });
+    await page.getByTestId('composer-model-refresh').click();
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-model"]')?.textContent || '').trim() === 'gemini-4-argon-high'
+      && !document.querySelector('[data-testid="composer-model-refresh"]'), null, { timeout: 5000 });
+    ck('390 AGY dropped-response 502 converges via read-only refresh with 0 extra writes',
+      (await page.evaluate(() => window.__vWrites.length)) === agyWritesBefore502 + 1);
+
+    // Confirm writability restored after terminal convergence: switch to gemini-4-neon-high cleanly.
+    await page.evaluate(() => { window.__vMode = 'applied'; });
+    await page.getByTestId('composer-model-entry').click();
+    await page.getByTestId('model-palette-acp-suggest-gemini-4-neon-high').waitFor({ timeout: 5000 });
+    await page.getByTestId('model-palette-acp-suggest-gemini-4-neon-high').click();
+    await page.waitForFunction(() => !document.querySelector('[data-testid="composer-model-status"]')
+      && (document.querySelector('[data-testid="composer-model"]')?.textContent || '').trim() === 'gemini-4-neon-high', null, { timeout: 8000 });
+    ck('390 AGY writability restores after terminal confirmation',
+      (await page.evaluate(() => window.__vWrites.length)) === agyWritesBefore502 + 2);
+
     ck('390 AGY run has no page errors', errors.length === 0, errors.join(' | '));
     await ctx.close();
   }

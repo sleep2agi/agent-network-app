@@ -1,13 +1,14 @@
 // #6159 —— 聊天页「思考档位」即时回显、会话保鲜、独立写入确认状态机与 10 组主题对比度自检。
 // 纯逻辑（不 import react-native），供 ChatScreen、ComposerVariantPicker 与单测直接复用。
 
-import type { NodeConfigRead } from './api';
+import type { NodeConfigRead, UpdateNodeConfigResult } from './api';
 import { t } from './i18n';
 import {
   composerVariantValueLabel,
   type ComposerVariantPillState,
 } from './composer-model-label';
 import { confirmComposerVariantSwitch } from './composer-model-palette';
+import { classifyAcpSaveOutcome } from './acp-model-edit';
 import { variantWritable, type VariantChoices } from './node-variant-patch';
 import { resolvePalette, THEME_STYLE_IDS, type ThemeMode, type ThemeStyleId } from './theme';
 
@@ -157,6 +158,7 @@ export type VariantWriteState =
       model: string;
       requestedVariant: string | null;
       previousVariant: string | null | undefined;
+      baseRevision?: number;
       updateId?: string;
       reason: string;
     }
@@ -178,29 +180,110 @@ export type VariantWriteState =
       confirmedAt: number;
     };
 
+export type ModelWriteState =
+  | { kind: 'idle' }
+  | {
+      kind: 'pending';
+      scope: object;
+      nodeId: string;
+      requestedModel: string;
+      previousModel: string;
+      baseRevision?: number;
+      updateId?: string;
+      applyMode?: string;
+    }
+  | {
+      kind: 'unconfirmed';
+      scope: object;
+      nodeId: string;
+      requestedModel: string;
+      previousModel: string;
+      baseRevision?: number;
+      updateId?: string;
+      applyMode?: string;
+      reason: string;
+    }
+  | {
+      kind: 'rejected';
+      scope: object;
+      nodeId: string;
+      previousModel: string;
+      reason: string;
+    };
+
 export function activeVariantWriteState(state: VariantWriteState, scope: object): VariantWriteState {
   if (state.kind === 'idle') return state;
   return state.scope === scope ? state : { kind: 'idle' };
 }
 
+export function activeModelWriteState(state: ModelWriteState, scope: object): ModelWriteState {
+  if (state.kind === 'idle') return state;
+  return state.scope === scope ? state : { kind: 'idle' };
+}
+
+/** 区分明确拒绝（4xx/冲突/业务 ok:false）与传输结果未知（5xx/408/断流/异常）。 */
+export function isUncertainNodeConfigWriteResult(res: UpdateNodeConfigResult): boolean {
+  return !res.ok && !res.conflict && (res as { uncertain?: boolean }).uncertain === true;
+}
+
+/** #6159 / #88044：同节点模型与思考档位写入互斥，覆盖 pending 与 unconfirmed（未决态仍禁止发起新写入，只读刷新不受阻）。 */
+export function isNodeConfigWriteBlocked(input: {
+  writeBusy: boolean;
+  variantWrite: VariantWriteState;
+  modelWrite: ModelWriteState;
+  scope: object;
+}): boolean {
+  if (input.writeBusy) return true;
+  const vw = activeVariantWriteState(input.variantWrite, input.scope);
+  if (vw.kind === 'pending' || vw.kind === 'unconfirmed') return true;
+  const mw = activeModelWriteState(input.modelWrite, input.scope);
+  if (mw.kind === 'pending' || mw.kind === 'unconfirmed') return true;
+  return false;
+}
+
 /**
  * 评估一次 config 读回对在途/待复核档位写入的结论：
- * - confirmed：本次 update_id 终局 applied 且顶层 modelVariant 与目标一致；
- * - rejected：本次 update_id 明确 terminal rejected / failed，或明确回填了与目标不一致的另一具体档位；
- * - pending：仍在等待（尚未终局 / ACK 已到但 modelVariant 为 null 待心跳回填 / 尚未看到本次 update_id）。
+ * - confirmed：本次 update_id 终局 applied 且顶层 modelVariant 与目标一致；或提交丢回执（无 update_id）但 config_revision 推进且实报档位已收敛至目标值；
+ * - rejected：本次 update_id（或丢回执但 revision 推进）明确 terminal rejected / failed，或明确回填了与目标不一致的另一具体档位；
+ * - pending：仍在等待（读回失败 / 仍为旧值旧 revision / 尚未终局 / ACK 已到但 modelVariant 待回填）。
  */
 export function evaluateVariantWriteReadback(input: {
   after: NodeConfigRead | null;
   updateId: string | undefined;
   requestedModel: string;
   requestedVariant: string | null;
+  baseRevision?: number;
 }): { kind: 'confirmed' } | { kind: 'rejected'; reason: string } | { kind: 'pending'; reason: string } {
-  const { after, updateId, requestedModel, requestedVariant } = input;
+  const { after, updateId, requestedModel, requestedVariant, baseRevision } = input;
   if (!after) return { kind: 'pending', reason: 'empty_readback' };
   const last = after.last_update;
   const sameUpdate = !!updateId && last?.update_id === updateId;
+  const revBumped = typeof baseRevision === 'number'
+    && typeof after.config_revision === 'number'
+    && after.config_revision > baseRevision;
+  const effective = typeof after.model_effective === 'string' ? after.model_effective.trim() : '';
+  const hasField = Object.prototype.hasOwnProperty.call(after, 'modelVariant') && after.modelVariant !== undefined;
+  const observed = hasField ? (after.modelVariant ?? null) : undefined;
+
   if (sameUpdate && last?.terminal === true && (last.status === 'rejected' || last.status === 'failed')) {
     return { kind: 'rejected', reason: (last.error || last.status || 'rejected').trim() };
+  }
+  // 提交丢回执（客户端未拿到 updateId）时的只读核实：必须观察到 revision 推进才敢判本次终态，绝不拿旧快照冒充终态。
+  if (!updateId) {
+    if (!revBumped) {
+      return { kind: 'pending', reason: 'awaiting_revision_advance' };
+    }
+    if (last?.terminal === true && (last.status === 'rejected' || last.status === 'failed')) {
+      return { kind: 'rejected', reason: (last.error || last.status || 'rejected').trim() };
+    }
+    if (effective === requestedModel && hasField && observed === requestedVariant
+      && (!last || (last.status === 'applied' && last.terminal !== false))) {
+      return { kind: 'confirmed' };
+    }
+    if (last?.terminal === true && last.status === 'applied' && hasField && observed !== null && observed !== requestedVariant) {
+      return { kind: 'rejected', reason: 'variant_mismatch_after_apply' };
+    }
+    return { kind: 'pending', reason: 'dropped_submit_unconfirmed' };
   }
   const verdict = confirmComposerVariantSwitch({
     after,
@@ -211,12 +294,67 @@ export function evaluateVariantWriteReadback(input: {
   if (verdict.confirmed) return { kind: 'confirmed' };
   if (verdict.pending) return { kind: 'pending', reason: verdict.reason };
   // 若已收到本次 update_id 且终局 applied，但返回了另一个明确不相等的档位（非 null/非缺失）→ 明确拒绝/回退。
-  const hasField = Object.prototype.hasOwnProperty.call(after, 'modelVariant') && after.modelVariant !== undefined;
-  const observed = hasField ? (after.modelVariant ?? null) : undefined;
   if (sameUpdate && last?.terminal === true && last.status === 'applied' && hasField && observed !== null && observed !== requestedVariant) {
     return { kind: 'rejected', reason: verdict.reason };
   }
   return { kind: 'pending', reason: verdict.reason };
+}
+
+/**
+ * 评估一次 config 读回对在途/待复核 AGY 模型写入的结论（不提前清空未确认态）：
+ * - 刷新失败（after=null）或仍读回旧值 → pending（保持 unconfirmed）；
+ * - 读回明确终局失败（rejected/failed/timeout）→ rejected；
+ * - 读回真实收敛到目标模型（hot 模式要求 model 实报一致；丢回执时要求 revision 推进）→ confirmed。
+ */
+export function evaluateModelWriteReadback(input: {
+  after: NodeConfigRead | null;
+  updateId?: string;
+  requestedModel: string;
+  previousModel?: string;
+  baseRevision?: number;
+  applyMode?: string | null;
+}): { kind: 'confirmed' } | { kind: 'rejected'; reason: string } | { kind: 'pending'; reason: string } {
+  const { after, updateId, requestedModel, baseRevision, applyMode } = input;
+  if (!after) return { kind: 'pending', reason: 'empty_readback' };
+  const last = after.last_update;
+  const sameUpdate = !!updateId && !!last?.update_id && last.update_id === updateId;
+  const revBumped = typeof baseRevision === 'number'
+    && typeof after.config_revision === 'number'
+    && after.config_revision > baseRevision;
+  const modelText = (after.model_effective ?? after.model ?? '').trim();
+  const modelMatches = modelText === requestedModel || (after.model ?? '').trim() === requestedModel;
+
+  // 提交丢回执（无 updateId）场景：必须 revision 推进才认可终态，防止仍回旧快照时误清未确认。
+  if (!updateId) {
+    if (!revBumped) {
+      return { kind: 'pending', reason: 'awaiting_revision_advance' };
+    }
+    if (last?.status === 'rejected' || last?.status === 'failed' || last?.status === 'timeout') {
+      return { kind: 'rejected', reason: (last.error || last.status || 'failed').trim() };
+    }
+    if (modelMatches && (!last || (last.status !== 'pending' && last.status !== 'restarting'))) {
+      return { kind: 'confirmed' };
+    }
+    return { kind: 'pending', reason: 'dropped_submit_unconfirmed' };
+  }
+
+  // 有 updateId 时，hot 模式若 ACK=applied 但模型仍回旧值，保持未确认而非过早放行。
+  if (sameUpdate && (last?.status === 'rejected' || last?.status === 'failed' || last?.status === 'timeout')) {
+    return { kind: 'rejected', reason: (last.error || last.status || 'failed').trim() };
+  }
+  if (applyMode === 'hot' && !modelMatches) {
+    return { kind: 'pending', reason: 'awaiting_effective_model' };
+  }
+  const outcome = classifyAcpSaveOutcome({
+    applyMode,
+    after,
+    updateId,
+    requested: requestedModel,
+    baseRevision,
+  });
+  if (outcome.kind === 'applied') return { kind: 'confirmed' };
+  if (outcome.kind === 'failed') return { kind: 'rejected', reason: outcome.reason };
+  return { kind: 'pending', reason: 'restarting_or_pending' };
 }
 
 /** 构造独立档位选择器的可选行（只列当前模型实报可选值 + 允许重置时的「默认 · 由模型决定」）。 */

@@ -168,17 +168,22 @@ import { friendlySharedRuntimeName } from './hub-skills';
 import { activeComposerModelValue, composerModelShortLabel, composerVariantPillA11y, composerVariantPillHasChevron, composerVariantPillText, composerShowsVariantControl, reportedComposerModel, type ComposerModelSnapshot } from './composer-model-label';
 import {
   activeScopedComposerConfig,
+  activeModelWriteState,
   activeVariantWriteState,
   applyScopedConfigFailure,
   applyScopedConfigReadback,
   createScopedConfigState,
+  evaluateModelWriteReadback,
   evaluateVariantWriteReadback,
+  isNodeConfigWriteBlocked,
+  isUncertainNodeConfigWriteResult,
   pickAccessibleAccent,
   readScopedComposerVariant,
   resolveComposerVariantPillState,
   resolveVariantInlineNotice,
   shouldRefreshComposerConfig,
   VARIANT_CONFIRM_RETRY_DELAYS_MS,
+  type ModelWriteState,
   type ScopedComposerConfigState,
   type VariantWriteState,
 } from './composer-variant-state';
@@ -308,7 +313,6 @@ import { elevated } from './elevation';
 import { CHAT_PAGE, mergeNewestPage, mergeOlderPage, newestPageParams, olderPageHasMore, olderPageParams } from './chat-history-pages';
 import { cfgForAgent } from './agent-network';
 import { loadChatSources, mergeChatSource, type ChatSource } from './chat-source-load';
-import { classifyAcpSaveOutcome } from './acp-model-edit';
 import {
   classifyChatProviderError,
   detectChatItemProviderError,
@@ -3377,12 +3381,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const [variantWriteState, setVariantWriteState] = useState<VariantWriteState>({ kind: 'idle' });
   const variantWriteStateRef = useRef(variantWriteState);
   variantWriteStateRef.current = variantWriteState;
-  const [modelWriteState, setModelWriteState] = useState<
-    | { kind: 'idle' }
-    | { kind: 'pending'; scope: object; requestedModel: string; previousModel: string }
-    | { kind: 'rejected'; scope: object; previousModel: string; reason: string }
-    | { kind: 'unconfirmed'; scope: object; requestedModel: string; previousModel: string }
-  >({ kind: 'idle' });
+  const [modelWriteState, setModelWriteState] = useState<ModelWriteState>({ kind: 'idle' });
+  const modelWriteStateRef = useRef(modelWriteState);
+  modelWriteStateRef.current = modelWriteState;
   const nodeConfigWriteLockRef = useRef(false);
   const [nodeConfigWriteBusy, setNodeConfigWriteBusy] = useState(false);
   const [variantNeedsReselect, setVariantNeedsReselect] = useState<{ scope: object; model: string } | null>(null);
@@ -3423,9 +3424,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const effectiveValue = effectiveEntry ? { model: effectiveEntry.model || null, modelVariant: effectiveEntry.modelVariant } : null;
   const reportedValue = activeComposerModelValue(reportedModel, composerModelScope);
   const footerModel = (effectiveValue?.model ?? reportedValue?.model ?? '').trim();
-  const activeModelWrite = modelWriteState.kind !== 'idle' && modelWriteState.scope === effectiveScope
-    ? modelWriteState
-    : { kind: 'idle' as const };
+  const activeModelWrite = activeModelWriteState(modelWriteState, effectiveScope);
   const footerDisplayModel = activeModelWrite.kind === 'pending' ? activeModelWrite.requestedModel : footerModel;
   // #573：文案分「可选择」/「由节点决定」两种；只有 Hub 明确说这次切换不支持时才算固定。
   const modelFixedByNode = switchState.kind === 'unsupported';
@@ -3920,6 +3919,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     variant: footerVariant,
   });
   const activeWrite = activeVariantWriteState(variantWriteState, effectiveScope);
+  const nodeUnconfirmedLocked = activeWrite.kind === 'unconfirmed' || activeModelWrite.kind === 'unconfirmed';
+  const nodeWriteBlocked = isNodeConfigWriteBlocked({
+    writeBusy: nodeConfigWriteBusy,
+    variantWrite: variantWriteState,
+    modelWrite: modelWriteState,
+    scope: effectiveScope,
+  });
   const variantGate = variantWritable({
     variantCapable: effectiveEntry?.variantCapable ?? null,
     runtime: resolvedRuntime,
@@ -4025,7 +4031,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }
   }, [modelSheetOpen, closeModelPalette, setModelSheetOpen]);
 
-  // #6159：只读刷新当前节点配置与待确认回执（绝不重发写入）。
+  // #6159 / #88044：只读刷新当前节点配置与待确认回执（绝不重发写入，绝不在读回确认终态前提前清空 unconfirmed）。
   const handleRefreshVariantStatus = useCallback(async () => {
     const requestScope = effectiveScope;
     const after = await loadScopedNodeConfig({ force: true });
@@ -4037,6 +4043,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         updateId: ws.updateId,
         requestedModel: ws.model,
         requestedVariant: ws.requestedVariant,
+        baseRevision: ws.baseRevision,
       });
       if (judged.kind === 'confirmed') {
         setVariantWriteState({
@@ -4059,6 +4066,29 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         });
       }
     }
+    const mw = activeModelWriteState(modelWriteStateRef.current, requestScope);
+    if (mw.kind === 'unconfirmed' && after) {
+      const judgedModel = evaluateModelWriteReadback({
+        after,
+        updateId: mw.updateId,
+        requestedModel: mw.requestedModel,
+        previousModel: mw.previousModel,
+        baseRevision: mw.baseRevision,
+        applyMode: mw.applyMode,
+      });
+      if (judgedModel.kind === 'confirmed') {
+        setModelWriteState({ kind: 'idle' });
+        setModelStatusTick(n => n + 1);
+      } else if (judgedModel.kind === 'rejected') {
+        setModelWriteState({
+          kind: 'rejected',
+          scope: requestScope,
+          nodeId: mw.nodeId,
+          previousModel: mw.previousModel,
+          reason: judgedModel.reason,
+        });
+      }
+    }
   }, [effectiveScope, loadScopedNodeConfig]);
 
   // #6159：聊天层独立档位切换与确认状态机（同交互帧乐观更新 + 立即收起，浮层卸载不打断）。
@@ -4066,14 +4096,18 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     const requestScope = effectiveScope;
     const entry = activeScopedComposerConfig(scopedConfigRef.current, requestScope);
     const currentConfirmed = readScopedComposerVariant(entry, footerModel);
-    const ws = activeVariantWriteState(variantWriteStateRef.current, requestScope);
-    // 原值重选：0 次写，仅收起。
-    if (ws.kind !== 'pending' && currentConfirmed !== undefined && next === currentConfirmed) {
+    // #88044：同节点模型/档位写入互斥，覆盖 pending 与 unconfirmed（未决态严禁二次写入）。
+    if (isNodeConfigWriteBlocked({
+      writeBusy: nodeConfigWriteLockRef.current,
+      variantWrite: variantWriteStateRef.current,
+      modelWrite: modelWriteStateRef.current,
+      scope: requestScope,
+    })) {
       closeVariantPicker();
       return;
     }
-    // 同节点模型/档位写入互斥：在途重点/重开仅 1 次写。
-    if (nodeConfigWriteLockRef.current || ws.kind === 'pending') {
+    // 原值重选：0 次写，仅收起。
+    if (currentConfirmed !== undefined && next === currentConfirmed) {
       closeVariantPicker();
       return;
     }
@@ -4119,6 +4153,21 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         });
         if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
         if (!res.ok) {
+          // #88044：提交丢回执 / 502 / 超时 / 断流等传输结果未知，绝不误判为明确拒绝「未切换」，转入未确认只读刷新态。
+          if (isUncertainNodeConfigWriteResult(res)) {
+            setVariantWriteState({
+              kind: 'unconfirmed',
+              scope: requestScope,
+              nodeId: targetNodeId,
+              model: effectiveModelId,
+              requestedVariant: next,
+              previousVariant: currentConfirmed,
+              baseRevision,
+              updateId: undefined,
+              reason: res.error || 'transport_uncertain',
+            });
+            return;
+          }
           if (res.conflict) {
             void loadScopedNodeConfig({ force: true, nodeIdOverride: targetNodeId });
           }
@@ -4159,6 +4208,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             updateId,
             requestedModel: effectiveModelId,
             requestedVariant: next,
+            baseRevision,
           });
           if (judged.kind === 'confirmed') {
             setScopedConfigState(prev => applyScopedConfigReadback(prev, requestScope, targetNodeId, after, Date.now()));
@@ -4197,18 +4247,22 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           model: effectiveModelId,
           requestedVariant: next,
           previousVariant: currentConfirmed,
+          baseRevision,
           updateId,
           reason: lastReason,
         });
       } catch (err) {
+        // #88044：请求异常/响应流中断结果未知，转入 unconfirmed 而非误报 rejected。
         if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
         setVariantWriteState({
-          kind: 'rejected',
+          kind: 'unconfirmed',
           scope: requestScope,
           nodeId: targetNodeId,
           model: effectiveModelId,
           requestedVariant: next,
-          restoredVariant: currentConfirmed,
+          previousVariant: currentConfirmed,
+          baseRevision,
+          updateId: undefined,
           reason: err instanceof Error ? err.message : String(err),
         });
       } finally {
@@ -4220,7 +4274,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     })();
   }, [effectiveScope, footerModel, targetNode, resolvedRuntime, cfg, closeVariantPicker, loadScopedNodeConfig]);
 
-  // #6159 / #88022 / #88023：AGY 模型行点选乐观立即收起（≤250ms 释放遮罩与聊天交互）+ 聊天层后台确认/失败回退。
+  // #6159 / #88022 / #88023 / #88044：AGY 模型行点选乐观立即收起（≤250ms 释放遮罩与聊天交互）+ 聊天层后台确认/失败回退/未确认互斥。
   const handleOptimisticAgyModelSelect = useCallback((modelId: string, passedConfig: NodeConfigRead | null) => {
     const requestScope = effectiveScope;
     const prevModel = footerModel;
@@ -4228,7 +4282,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       closeModelPalette();
       return;
     }
-    if (nodeConfigWriteLockRef.current) {
+    if (isNodeConfigWriteBlocked({
+      writeBusy: nodeConfigWriteLockRef.current,
+      variantWrite: variantWriteStateRef.current,
+      modelWrite: modelWriteStateRef.current,
+      scope: requestScope,
+    })) {
       closeModelPalette();
       return;
     }
@@ -4241,10 +4300,21 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     // 同一交互帧：加互斥锁 + 乐观显示新模型与待确认 + 立刻关闭 Modal 底部 Sheet。
     nodeConfigWriteLockRef.current = true;
     setNodeConfigWriteBusy(true);
-    setModelWriteState({ kind: 'pending', scope: requestScope, requestedModel: modelId, previousModel: prevModel });
+    setModelWriteState({
+      kind: 'pending',
+      scope: requestScope,
+      nodeId: targetNodeId,
+      requestedModel: modelId,
+      previousModel: prevModel,
+      applyMode: agyHotCapable ? 'hot' : 'restart',
+    });
     closeModelPalette();
 
     void (async () => {
+      let baseRevision: number | undefined;
+      let effectiveApplyMode: string = agyHotCapable ? 'hot' : 'restart';
+      let updateId: string | undefined;
+      let writeSubmitted = false;
       try {
         let activeConfig = passedConfig ?? activeScopedComposerConfig(scopedConfigRef.current, requestScope)?.config ?? null;
         if (!activeConfig) {
@@ -4255,10 +4325,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           }
         }
         if (!activeConfig) {
-          setModelWriteState({ kind: 'rejected', scope: requestScope, previousModel: prevModel, reason: 'no_config' });
+          setModelWriteState({ kind: 'rejected', scope: requestScope, nodeId: targetNodeId, previousModel: prevModel, reason: 'no_config' });
           return;
         }
-        const baseRevision = activeConfig.config_revision;
+        baseRevision = activeConfig.config_revision;
+        writeSubmitted = true;
         const res = await updateNodeConfig(requestCfg, {
           nodeId: targetNodeId,
           baseRevision,
@@ -4266,53 +4337,92 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         });
         if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
         if (!res.ok) {
+          // #88044：传输结果未知（502/超时/断流）转入 unconfirmed，绝不宣称失败。
+          if (isUncertainNodeConfigWriteResult(res)) {
+            setModelWriteState({
+              kind: 'unconfirmed',
+              scope: requestScope,
+              nodeId: targetNodeId,
+              requestedModel: modelId,
+              previousModel: prevModel,
+              baseRevision,
+              updateId: undefined,
+              applyMode: effectiveApplyMode,
+              reason: res.error || 'transport_uncertain',
+            });
+            return;
+          }
           if (res.conflict) {
             void loadScopedNodeConfig({ force: true, nodeIdOverride: targetNodeId });
           }
-          setModelWriteState({ kind: 'rejected', scope: requestScope, previousModel: prevModel, reason: res.error || 'failed' });
+          setModelWriteState({ kind: 'rejected', scope: requestScope, nodeId: targetNodeId, previousModel: prevModel, reason: res.error || 'failed' });
           return;
         }
-        const effectiveApplyMode = res.apply_mode ?? (agyHotCapable ? 'hot' : 'restart');
+        updateId = res.update_id;
+        effectiveApplyMode = res.apply_mode ?? effectiveApplyMode;
+        setModelWriteState(prev => (prev.kind === 'pending' && prev.scope === requestScope
+          ? { ...prev, baseRevision, updateId, applyMode: effectiveApplyMode }
+          : prev));
         const pollDelays = effectiveApplyMode === 'hot' ? [300, 600, 900, 1200] : [200];
         let after: NodeConfigRead | null = null;
-        let outcome = classifyAcpSaveOutcome({
-          applyMode: effectiveApplyMode,
-          after: null,
-          updateId: res.update_id,
-          requested: modelId,
-          baseRevision,
-        });
+        let judged: ReturnType<typeof evaluateModelWriteReadback> = { kind: 'pending', reason: 'timeout' };
         for (let i = 0; i < pollDelays.length; i += 1) {
           await new Promise(resolve => setTimeout(resolve, pollDelays[i]));
           if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
           if (!foregroundRef.current) break;
           after = await fetchNodeConfig(requestCfg, targetNodeId).catch(() => null);
           if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
-          outcome = classifyAcpSaveOutcome({
-            applyMode: effectiveApplyMode,
+          judged = evaluateModelWriteReadback({
             after,
-            updateId: res.update_id,
-            requested: modelId,
+            updateId,
+            requestedModel: modelId,
+            previousModel: prevModel,
             baseRevision,
+            applyMode: effectiveApplyMode,
           });
-          if (outcome.kind === 'applied' || outcome.kind === 'failed') break;
+          if (judged.kind === 'confirmed' || judged.kind === 'rejected') break;
         }
         if (after) {
           setScopedConfigState(prev => applyScopedConfigReadback(prev, requestScope, targetNodeId, after, Date.now()));
         }
-        if (outcome.kind === 'applied') {
+        if (judged.kind === 'confirmed') {
           setModelWriteState({ kind: 'idle' });
           setModelStatusTick(n => n + 1);
           return;
         }
-        if (outcome.kind === 'failed') {
-          setModelWriteState({ kind: 'rejected', scope: requestScope, previousModel: prevModel, reason: outcome.reason });
+        if (judged.kind === 'rejected') {
+          setModelWriteState({ kind: 'rejected', scope: requestScope, nodeId: targetNodeId, previousModel: prevModel, reason: judged.reason });
           return;
         }
-        setModelWriteState({ kind: 'unconfirmed', scope: requestScope, requestedModel: modelId, previousModel: prevModel });
+        setModelWriteState({
+          kind: 'unconfirmed',
+          scope: requestScope,
+          nodeId: targetNodeId,
+          requestedModel: modelId,
+          previousModel: prevModel,
+          baseRevision,
+          updateId,
+          applyMode: effectiveApplyMode,
+          reason: judged.reason,
+        });
       } catch (err) {
         if (!mountedRef.current || effectiveScopeRef.current !== requestScope) return;
-        setModelWriteState({ kind: 'rejected', scope: requestScope, previousModel: prevModel, reason: err instanceof Error ? err.message : String(err) });
+        const msg = err instanceof Error ? err.message : String(err);
+        if (writeSubmitted) {
+          setModelWriteState({
+            kind: 'unconfirmed',
+            scope: requestScope,
+            nodeId: targetNodeId,
+            requestedModel: modelId,
+            previousModel: prevModel,
+            baseRevision,
+            updateId,
+            applyMode: effectiveApplyMode,
+            reason: msg,
+          });
+        } else {
+          setModelWriteState({ kind: 'rejected', scope: requestScope, nodeId: targetNodeId, previousModel: prevModel, reason: msg });
+        }
       } finally {
         if (effectiveScopeRef.current === requestScope) {
           nodeConfigWriteLockRef.current = false;
@@ -4914,7 +5024,22 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       targetError={switchState.kind === 'unsupported' || switchState.kind === 'error' ? switchState.message ?? '' : null}
       currentModel={footerDisplayModel || null}
       currentVariant={footerVariant}
-      externalWriteBusy={nodeConfigWriteBusy}
+      externalWriteBusy={nodeWriteBlocked}
+      unconfirmedLocked={nodeUnconfirmedLocked}
+      onRefreshUnconfirmed={() => { void handleRefreshVariantStatus(); }}
+      onUncertainModelWrite={info => {
+        setModelWriteState({
+          kind: 'unconfirmed',
+          scope: effectiveScope,
+          nodeId: info.nodeId,
+          requestedModel: info.requestedModel,
+          previousModel: info.previousModel,
+          baseRevision: info.baseRevision,
+          updateId: undefined,
+          applyMode: info.applyMode,
+          reason: info.reason,
+        });
+      }}
       onWriteBusyChange={busy => {
         nodeConfigWriteLockRef.current = busy;
         setNodeConfigWriteBusy(busy);
@@ -4962,7 +5087,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       loadingOptions={loadingVariantOptions}
       writable={variantGate.ok}
       unauthorized={authorizedTarget.scope === scopeToken && authorizedTarget.status === 'unauthorized'}
-      writeLocked={nodeConfigWriteBusy}
+      writeLocked={nodeWriteBlocked}
+      unconfirmedLocked={nodeUnconfirmedLocked}
       writeState={activeWrite}
       stale={effectiveEntry?.stale === true}
       onSelect={handleSelectVariant}
@@ -6052,10 +6178,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                       accessibilityLabel={modelInlineNotice.text}
                       accessibilityLiveRegion="polite"
                       testID="composer-model-refresh"
-                      onPress={() => {
-                        setModelWriteState({ kind: 'idle' });
-                        void loadScopedNodeConfig({ force: true });
-                      }}
+                      onPress={() => { void handleRefreshVariantStatus(); }}
                       style={({ pressed, hovered }: any) => [styles.variantInlineStatusBtn, hovered && styles.desktopChipHover, pressed && { opacity: 0.7 }]}
                       {...(Platform.OS === 'web' ? { 'aria-live': 'polite', 'data-model-state': modelInlineNotice.kind } as object : {})}
                     >
@@ -6271,10 +6394,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               accessibilityLabel={modelInlineNotice.text}
               accessibilityLiveRegion="polite"
               testID="composer-model-refresh"
-              onPress={() => {
-                setModelWriteState({ kind: 'idle' });
-                void loadScopedNodeConfig({ force: true });
-              }}
+              onPress={() => { void handleRefreshVariantStatus(); }}
               style={({ pressed }) => [styles.variantInlineStatusBtn, pressed && { opacity: 0.7 }]}
               {...(Platform.OS === 'web' ? { 'aria-live': 'polite', 'data-model-state': modelInlineNotice.kind } as object : {})}
             >
