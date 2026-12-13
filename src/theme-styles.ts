@@ -1,15 +1,15 @@
 /**
- * #6142 — 客户端多外观主题风格预设（独立于浅色 / 深色 / 跟随系统亮度模式）。
+ * #6142 / #6177 — 客户端多外观主题风格预设（独立于浅色 / 深色 / 跟随系统亮度模式）。
  *
- * - `neutral`（默认）：100% 沿用 `#6127` 验收后的中性浅底 `#f6f7f9` / 白卡片 / 强调色 `#375ada`，零背景渐变；
- * - `warm-glow`：恢复原柔和暖黄/暖桃窗体氛围发光（浅/深色均过 WCAG AA/AAA 对比度）；
+ * - `warm-glow`（新装默认，#6177）：柔和暖黄/暖桃窗体氛围发光与温润纸感底色（浅/深色均过 WCAG AA/AAA 对比度）；
+ * - `neutral`：100% 保留 `#6127` 验收后的中性浅底 `#f6f7f9` / 白卡片 / 强调色 `#375ada`，零背景渐变；
  * - `mist`（冷雾蓝）/ `sage`（松烟绿）/ `dusk`（石墨紫）：3 套低饱和苹果风高级质感主题，
  *   全由语义 token 与可选极轻氛围层驱动，不恢复实底蓝气泡、不降正文对比度。
  */
 export const THEME_STYLE_IDS = ['neutral', 'warm-glow', 'mist', 'sage', 'dusk'] as const;
 export type ThemeStyleId = (typeof THEME_STYLE_IDS)[number];
 
-export const DEFAULT_THEME_STYLE: ThemeStyleId = 'neutral';
+export const DEFAULT_THEME_STYLE: ThemeStyleId = 'warm-glow';
 
 export const isThemeStyleId = (v: unknown): v is ThemeStyleId =>
   typeof v === 'string' && (THEME_STYLE_IDS as readonly string[]).includes(v);

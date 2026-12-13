@@ -50,7 +50,7 @@ try {
     await page.goto(`${web.url}?daemonSettings=daemon-scoped&profile=p-daemon&network=net-target`);
     await page.getByTestId('daemon-settings-window').waitFor();
     const background = await page.getByTestId('daemon-settings-window').evaluate(el => getComputedStyle(el).backgroundColor);
-    assert.equal(background, theme === 'dark' ? 'rgb(17, 17, 19)' : 'rgb(246, 247, 249)'); passed++;
+    assert.equal(background, theme === 'dark' ? 'rgb(20, 18, 16)' : 'rgb(250, 246, 240)'); passed++;
     await page.getByText('fixture-host', { exact: false }).first().waitFor(); passed++;
     assert.equal(await page.getByTestId('daemon-mgmt-popout').count(), 0); passed++;
     await page.getByTestId('daemon-section-tabs-provider').click();

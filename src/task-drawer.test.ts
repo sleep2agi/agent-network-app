@@ -92,11 +92,11 @@ ck('the link parses back', JSON.stringify(parseTaskLink('anet://task/net%20a/req
 // ── 主题 ──────────────────────────────────────────────────────────────────────────────────────
 setThemePreference('light');
 const light = drawerTokens();
-ck('light: accent is the brand blue #375ada', light.accent === '#375ada' && light.accent === ACCENT.light.accent);
+ck('light: accent follows active theme accent', light.accent === colors.accent && light.accent.startsWith('#'));
 ck('light: every token is a live theme colour', light.bg === colors.bg && light.border === colors.border && light.text === colors.text && light.pillBg === colors.subtleFill);
 setThemePreference('dark');
 const dark = drawerTokens();
-ck('dark: accent follows the dark theme', dark.accent === ACCENT.dark.accent && dark.accent !== light.accent);
+ck('dark: accent follows the dark theme', dark.accent === colors.accent && dark.accent !== light.accent);
 ck('dark: surfaces change with the theme', dark.bg === colors.card && dark.bg !== light.bg && dark.text !== light.text);
 setThemePreference('system');
 for (const f of ['./task-drawer-model.ts', './TaskDrawer.tsx']) {

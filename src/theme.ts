@@ -190,7 +190,7 @@ export const resolveThemeMode = (pref: ThemePreference, system: ThemeMode | null
 // Mutable singleton: module-level StyleSheets are rebuilt through
 // onThemeChange, inline JSX reads pick the new values up on the keyed
 // remount in App. Avoids threading a theme context through every file.
-export const colors = { ...DARK };
+export const colors = { ...resolvePalette('dark', DEFAULT_THEME_STYLE) };
 
 let mode: ThemeMode = 'dark';
 let styleId: ThemeStyleId = DEFAULT_THEME_STYLE;
@@ -198,8 +198,8 @@ let styleId: ThemeStyleId = DEFAULT_THEME_STYLE;
 let preference: ThemePreference = DEFAULT_THEME_PREFERENCE;
 let systemScheme: ThemeMode | null = null;
 
-// #4866 / #6142 —— 冷启动**第一帧**也要跟已保存的偏好与主题风格，否则 boot 画面用默认，
-// 浅色或非中性主题用户会看到首帧闪变（桌面 localStorage 是同步可读的，没有理由等异步）。
+// #4866 / #6142 / #6177 —— 冷启动**第一帧**也要跟已保存的偏好与主题风格，否则 boot 画面用默认，
+// 浅色或已选其他风格的用户会看到首帧闪变（桌面 localStorage 是同步可读的，没有理由等异步）。
 try {
   const bootPref = loadDesktopThemeMode();
   const bootStyle = loadDesktopThemeStyle();
@@ -210,7 +210,7 @@ try {
     mode = bootPref;
     preference = bootPref;
   }
-  if (bootPref === 'light' || bootPref === 'dark' || styleId !== DEFAULT_THEME_STYLE) {
+  if (mode !== 'dark' || styleId !== DEFAULT_THEME_STYLE) {
     Object.assign(colors, resolvePalette(mode, styleId));
   }
 } catch { /* 读不到就按原默认，别让首帧抛错 */ }
@@ -242,7 +242,7 @@ const apply = (nextStyle: ThemeStyleId = styleId): void => {
   preferenceListeners.forEach(l => l());
 };
 
-/** 用户在设置里选了一项主题风格（或冷启动读到了存储）。非法值自动回落 neutral。 */
+/** 用户在设置里选了一项主题风格（或冷启动读到了存储）。非法值自动回落默认主题风格（warm-glow）。 */
 export const setThemeStyle = (next: ThemeStyleId | string | null | undefined): void => {
   const resolved = parseStoredThemeStyle(next);
   apply(resolved);

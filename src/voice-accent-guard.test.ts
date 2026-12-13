@@ -59,12 +59,12 @@ ck('判据不误报晴蓝 / 状态绿', !["'#1b65db'", "running: '#22c55e'", "ru
 const real = scan(HERE);
 ck(`src/ 里没有微信绿(扫了 ${real.files.length} 个文件,允许:${[...ALLOW].join(', ')})`, real.files.length > 100 && real.hits.length === 0, real.hits.join('\n    '));
 
-// ── 语音浮层的颜色从 ACCENT 取 ──
+// ── 语音浮层的颜色从当前主题的 solidBrand / onSolid 取（兼容默认暖光氛围与极简中性）──
 for (const m of ['light', 'dark'] as const) {
   setThemeMode(m);
-  // 2026-11-17：聊天里「我发出的」气泡改中性灰；语音浮层是录音激活态，仍是实底品牌蓝（solidBrand / onSolid）。
-  ck(`${m}:按住光晕 = solidBrand(admin 2026-11-24「学豆包」)`, (colors as any).voiceGlow === ACCENT[m].solidBrand, String((colors as any).voiceGlow));
-  ck(`${m}:语音气泡 = solidBrand(${ACCENT[m].solidBrand})、字 = onSolid`, colors.voiceBubble === ACCENT[m].solidBrand && colors.onVoiceBubble === ACCENT[m].onSolid, `${colors.voiceBubble}/${colors.onVoiceBubble}`);
+  // 2026-11-17：聊天里「我发出的」气泡改中性灰；语音浮层是录音激活态，仍是当前主题实底主色（solidBrand / onSolid）。
+  ck(`${m}:按住光晕 = solidBrand(admin 2026-11-24「学豆包」)`, (colors as any).voiceGlow === colors.solidBrand, String((colors as any).voiceGlow));
+  ck(`${m}:语音气泡 = solidBrand(${colors.solidBrand})、字 = onSolid`, colors.voiceBubble === colors.solidBrand && colors.onVoiceBubble === colors.onSolid, `${colors.voiceBubble}/${colors.onVoiceBubble}`);
 }
 const ui = readFileSync(join(HERE, 'VoiceInputUI.tsx'), 'utf8');
 ck('VoiceInputUI:气泡用 voiceBubble、按住光晕用 voiceGlow,电平条用 ACCENT_ON_DARK,按下的大条用 accent', ui.includes('colors.voiceBubble') && ui.includes('colors.voiceGlow') && ui.includes('backgroundColor: ACCENT_ON_DARK') && ui.includes('holdBarPressed: { backgroundColor: colors.accent'));

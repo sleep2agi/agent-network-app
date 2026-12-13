@@ -94,10 +94,10 @@ const fixtureScript = ({ manyHosts, hotLoad }) => {
 const web = await serveExport(WEB);
 const browser = await chromium.launch({ executablePath: findChromium() });
 
-// 主题 token(src/theme.ts 的原值)。告警色 = 原 token 向 card 线性混合 SOFTEN(与 theme.ts mixHex 同一公式,这里独立再算一遍)。
+// 默认主题风格（#6177 warm-glow）token。告警色 = 原 token 向 card 线性混合 SOFTEN(与 theme.ts mixHex 同一公式,这里独立再算一遍)。
 const TOKENS = {
-  light: { accent: '#375ada', tonalBg: '#eef1fd', subtleFill: '#f0f1f3', card: '#ffffff', running: '#15803d', failed: '#dc2626', blocked: '#d97706', muted: '#636a75', rowHover: '#f1f3f5' },
-  dark: { accent: '#7c93ff', tonalBg: '#1c2347', subtleFill: '#1e1e22', card: '#18181b', running: '#22c55e', failed: '#ef4444', blocked: '#f59e0b', muted: '#8b8b95', rowHover: '#1b1b1f' },
+  light: { accent: '#9a5510', tonalBg: '#f7ecdd', subtleFill: '#f3ece2', card: '#ffffff', running: '#15803d', failed: '#dc2626', blocked: '#d97706', muted: '#655b50', rowHover: '#f5efe6' },
+  dark: { accent: '#f0b36a', tonalBg: '#2e2214', subtleFill: '#221e1a', card: '#1c1916', running: '#22c55e', failed: '#ef4444', blocked: '#f59e0b', muted: '#998f84', rowHover: '#221e1a' },
 };
 const SOFTEN = 0.22;
 const hexRgb = (h) => [0, 2, 4].map(i => Number.parseInt(h.slice(1).slice(i, i + 2), 16));

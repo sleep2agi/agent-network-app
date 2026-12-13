@@ -98,7 +98,7 @@ try {
       throw error;
     });
     assert.equal(await page.getByTestId('hub-providers-real').evaluate(el => getComputedStyle(el).backgroundColor),
-      theme === 'dark' ? 'rgb(17, 17, 19)' : 'rgb(246, 247, 249)'); passed++;
+      theme === 'dark' ? 'rgb(20, 18, 16)' : 'rgb(250, 246, 240)'); passed++;
     const baseUrl = httpOnly ? 'http://api.example.test/v1' : 'https://api.example.test/v1';
     if (httpOnly) {
       await page.getByTestId('hub-provider-http-advisory').waitFor();

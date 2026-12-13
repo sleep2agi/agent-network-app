@@ -2,13 +2,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { chatCornerGlowGradient, GLOW_WARM } from './chat-glow-gradient';
 
-// #6142（在 #6127 基础上演进）：
-// - 默认 `neutral`（极简中性）永远不铺暖桃/任何整窗渐变，100% 保留 #f6f7f9 / #111113 纯净底色；
-// - 原暖黄/暖桃窗体氛围发光作为设置里的正式可选主题 `warm-glow` 回归；
+// #6142 / #6177：
+// - 新装默认 `warm-glow`（暖光氛围）铺柔和暖黄/暖桃窗体氛围渐变（浅/深色均过对比度）；
+// - 显式选择 `neutral`（极简中性）永远不铺暖桃/任何整窗渐变，100% 保留 #f6f7f9 / #111113 纯净底色；
 // - `mist` / `sage` / `dusk` 各自提供克制低饱和轻氛围层。
 
-assert.equal(chatCornerGlowGradient('light'), null, '默认（neutral）浅色不铺整窗渐变');
-assert.equal(chatCornerGlowGradient('dark'), null, '默认（neutral）深色不铺整窗渐变');
+const defaultLight = chatCornerGlowGradient('light');
+const defaultDark = chatCornerGlowGradient('dark');
+assert.ok(defaultLight && defaultLight.includes('radial-gradient') && defaultLight.includes(GLOW_WARM.light), '默认（warm-glow）浅色铺暖光氛围渐变');
+assert.ok(defaultDark && defaultDark.includes('radial-gradient') && defaultDark.includes(GLOW_WARM.dark), '默认（warm-glow）深色铺低透明暖光氛围渐变');
 assert.equal(chatCornerGlowGradient('light', 'neutral'), null, '显式 neutral 浅色零渐变');
 assert.equal(chatCornerGlowGradient('dark', 'neutral'), null, '显式 neutral 深色零渐变');
 

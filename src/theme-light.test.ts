@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { colors, setThemeMode } from './theme';
+import { DEFAULT_THEME_STYLE, colors, setThemeMode, setThemeStyle } from './theme';
 
 function ck(name: string, ok: boolean) {
   if (!ok) throw new Error(`FAIL: ${name}`);
@@ -7,7 +7,9 @@ function ck(name: string, ok: boolean) {
 }
 
 setThemeMode('light');
-ck('light workspace is a neutral gray canvas', colors.bg === '#f6f7f9');
+ck('default light workspace uses warm-glow alabaster canvas', colors.bg === '#faf6f0');
+setThemeStyle('neutral');
+ck('neutral light workspace is a neutral gray canvas', colors.bg === '#f6f7f9');
 ck('light cards are white and distinct from canvas', colors.card === '#ffffff' && colors.card !== colors.bg);
 ck('light inputs retain a separate subtle surface', colors.inputBg === '#f1f2f5' && colors.inputBg !== colors.card);
 ck('light borders are visible', colors.border === '#e6e8ec');
@@ -27,4 +29,5 @@ ck('compact agent rows are flat rather than card stacks', agents.includes("backg
 ck('selected agent uses the quiet neutral rowActive token', agents.includes('backgroundColor: colors.rowActive') && colors.rowActive === '#e9ebee');
 ck('agent list carries no light-only hex literals', !/'#[0-9a-fA-F]{6}'/.test(agents));
 
+setThemeStyle(DEFAULT_THEME_STYLE);
 setThemeMode('dark');
