@@ -78,7 +78,7 @@ import NodeDescriptionCard from './NodeDescriptionCard';
 import PromptPendingCard from './PromptPendingCard';
 import { promptPendingFromNode } from './prompt-pending';
 import { useEdgeSwipeBackOverride } from './edge-swipe-back-store';
-import { fetchHostSupervisors, fetchHubNodes, fetchNodeConfig, fetchNodeLifecycleRequest, fetchNodeStatus, runNodeLifecycleAction, type HostSupervisorDaemon, type HubConfig, type HubNode, type NodeLifecycleAction, type Session } from './api';
+import { fetchHostSupervisors, fetchHubNode, fetchHubNodes, fetchNodeConfig, fetchNodeLifecycleRequest, fetchNodeStatus, peekCachedHubNode, peekCachedHubNodeNames, peekCachedSession, runNodeLifecycleAction, type HostSupervisorDaemon, type HubConfig, type HubNode, type NodeLifecycleAction, type Session } from './api';
 import { styles } from './app-styles';
 import { colors, onThemeChange, radius, spacing, statusColor, type as typeScale, weight } from './theme';
 import { popoutHeaderChrome, type PopoutChrome } from './window-shell';
@@ -269,6 +269,34 @@ function agyLoginCapable(node: any, session: any): boolean {
     || session?.config_snapshot?.agy_login_capable === true;
 }
 
+/** #6176 PR 2B — 首帧同步从共享内存缓存（左侧列表/聊天页已有快照）预热节点详情，消除整页白屏转圈；后台仍静默拉取最新完整状态平滑更新。 */
+export function seedNodeDetailSnapshot(cfg: HubConfig, alias: string): {
+  state: LoadState;
+  node: HubNode | null;
+  knownNames: string[];
+} {
+  const cachedNode = peekCachedHubNode(cfg, { alias });
+  const cachedSession = peekCachedSession(cfg, alias);
+  const seedSession: Session | null = cachedSession ?? (cachedNode
+    ? {
+        alias: cachedNode.alias || alias,
+        status: cachedNode.lifecycle_state ?? 'online',
+        node_id: cachedNode.node_id,
+        network_id: cfg.networkId ?? null,
+        model: cachedNode.model ?? null,
+        runtime: cachedNode.runtime ?? null,
+        server: cachedNode.server ?? undefined,
+        hostname: cachedNode.hostname ?? null,
+        version: cachedNode.version ?? cachedNode.agent_node_version ?? null,
+      }
+    : null);
+  return {
+    state: seedSession ? { kind: 'ready', session: seedSession } : { kind: 'loading' },
+    node: cachedNode,
+    knownNames: peekCachedHubNodeNames(cfg),
+  };
+}
+
 export default function NodeDetailScreen({
   cfg,
   alias,
@@ -306,8 +334,10 @@ export default function NodeDetailScreen({
   /** 分离聊天窗:页头兼当标题栏(window-shell.ts popoutChatChrome)。其他地方不传。 */
   windowChrome?: PopoutChrome;
 }) {
-  const [state, setState] = useState<LoadState>({ kind: 'loading' });
-  const [node, setNode] = useState<HubNode | null>(null);
+  const initialSeed = useMemo(() => seedNodeDetailSnapshot(cfg, alias), [cfg.profileId, cfg.serverUrl, cfg.networkId, cfg.token, alias]);
+  const [state, setState] = useState<LoadState>(() => initialSeed.state);
+  const [node, setNode] = useState<HubNode | null>(() => initialSeed.node);
+  const mountedSeedRef = useRef(true);
   // #6112 —— 统一派生 effectiveNetworkId / effectiveCfg / effectiveNodeId：profile 缺 networkId 或
   // /api/nodes 尚未返回节点行时兜底使用会话上的 network_id 与 node_id，贯通密钥/组织/节点列表/部门编辑。
   const readySession = state.kind === 'ready' ? state.session : null;
@@ -333,7 +363,7 @@ export default function NodeDetailScreen({
   const [codexLoginOpen, setCodexLoginOpen] = useState(false);
   useEffect(() => { setCodexLoginOpen(false); }, [alias]);
   const [deptNote, setDeptNote] = useState<string | null>(null);
-  const [nodeListState, setNodeListState] = useState<'loading' | 'loaded' | 'failed'>('loading');
+  const [nodeListState, setNodeListState] = useState<'loading' | 'loaded' | 'failed'>(() => (initialSeed.node ? 'loaded' : 'loading'));
   const [pendingAction, setPendingAction] = useState<NodeLifecycleAction | null>(null);
   const [confirmAlias, setConfirmAlias] = useState('');
   const [removeWorktree, setRemoveWorktree] = useState(false);
@@ -456,19 +486,20 @@ export default function NodeDetailScreen({
   effectiveCfgRef.current = effectiveCfg;
 
   const load = useCallback(async () => {
-    // 节点行和状态行互不依赖:一起发,别等状态回来再发节点(跨太平洋多一个往返)。
+    // #6176 PR 2B — 节点行改走单节点查询 GET /api/nodes?alias=...（新 Hub ~2 KB，旧 Hub 自动兼容并缓存全量），
+    // 不再每次进详情页或每 10s 轮询重复拉 1.53 MB 全量节点表。
     // 拉取失败时**保留上一次的 node**:否则一次超时就让操作区/规则区整块消失,
     // 文案还会说「没有权威节点 ID」,和上面显示的 ID 自相矛盾(Vincent 09-03 截图)。
     const nodesCfg = effectiveCfgRef.current;
-    void (nodesCfg === cfg ? fetchHubNodes(cfg) : fetchHubNodes(nodesCfg))
+    void fetchHubNode(nodesCfg, { alias, force: true })
       .then(result => {
-        const list = result.nodes ?? [];
-        const matched = list.find(candidate => candidate.alias === alias) ?? null;
+        const matched = result.node;
         setNode(prev => (matched || nodesCfg === effectiveCfgRef.current ? matched : prev));
-        setKnownNames(list.flatMap(item => [item.alias, item.node_name ?? ''].map(value => value.trim()).filter(Boolean)));
+        const cachedNames = peekCachedHubNodeNames(nodesCfg);
+        if (cachedNames.length > 0) setKnownNames(cachedNames);
         setNodeListState('loaded');
-        if (canUseLocalNodeLogs()) {
-          void syncAuthorizedLocalNodes(nodesCfg, { nodeIds: list.map(item => item.node_id), source: 'nodes' });
+        if (canUseLocalNodeLogs() && result.matches.length > 0) {
+          void syncAuthorizedLocalNodes(nodesCfg, { nodeIds: result.matches.map(item => item.node_id), source: 'nodes' });
         }
       })
       .catch(() => setNodeListState('failed'));
@@ -493,19 +524,19 @@ export default function NodeDetailScreen({
   // once at mount, so no separate mount effect (that one fetched everything twice).
   usePoll(load, POLL_MS, [load]);
 
-  // #6112 —— 初始 cfg.networkId 缺失或与 session.network_id 不一致时，拿到 effectiveNetworkId 后用 effectiveCfg 补拉节点列表。
+  // #6112 / #6176 —— 初始 cfg.networkId 缺失或与 session.network_id 不一致时，拿到 effectiveNetworkId 后用 effectiveCfg 单节点补拉。
   useEffect(() => {
     if (!effectiveNetworkId || effectiveNetworkId === (cfg.networkId ?? '').trim()) return;
     let live = true;
-    void fetchHubNodes(effectiveCfg)
+    void fetchHubNode(effectiveCfg, { alias, force: true })
       .then(result => {
         if (!live) return;
-        const list = result.nodes ?? [];
-        setNode(list.find(candidate => candidate.alias === alias) ?? null);
-        setKnownNames(list.flatMap(item => [item.alias, item.node_name ?? ''].map(value => value.trim()).filter(Boolean)));
+        setNode(result.node);
+        const cachedNames = peekCachedHubNodeNames(effectiveCfg);
+        if (cachedNames.length > 0) setKnownNames(cachedNames);
         setNodeListState('loaded');
-        if (canUseLocalNodeLogs()) {
-          void syncAuthorizedLocalNodes(effectiveCfg, { nodeIds: list.map(item => item.node_id), source: 'nodes' });
+        if (canUseLocalNodeLogs() && result.matches.length > 0) {
+          void syncAuthorizedLocalNodes(effectiveCfg, { nodeIds: result.matches.map(item => item.node_id), source: 'nodes' });
         }
       })
       .catch(() => { if (live) setNodeListState('failed'); });
@@ -534,8 +565,32 @@ export default function NodeDetailScreen({
   // undefined = 读取中 / 读失败 ⇒ 卡片不下结论。只在概览、且节点是手动启动时读一次。
   const [hostDaemons, setHostDaemons] = useState<HostSupervisorDaemon[] | undefined>(undefined);
   const [adoptOpen, setAdoptOpen] = useState(false);
-  const [knownNames, setKnownNames] = useState<string[]>([]);
+  const [knownNames, setKnownNames] = useState<string[]>(() => initialSeed.knownNames);
   const [cloneOpen, setCloneOpen] = useState(false);
+  // 切到其他节点时同步重置首帧缓存快照，避免沿用上一个节点状态或闪白屏。
+  useEffect(() => {
+    if (mountedSeedRef.current) {
+      mountedSeedRef.current = false;
+      return;
+    }
+    setState(initialSeed.state);
+    setNode(initialSeed.node);
+    setNodeListState(initialSeed.node ? 'loaded' : 'loading');
+    setKnownNames(initialSeed.knownNames);
+  }, [initialSeed]);
+  // 克隆弹窗打开时才按需轻量拉一次已占名称（?light=1 + ETag 304），平时零全量拉取。
+  useEffect(() => {
+    if (!cloneOpen) return;
+    let live = true;
+    void fetchHubNodes(effectiveCfg, { light: true })
+      .then(result => {
+        if (!live) return;
+        const list = result.nodes ?? [];
+        setKnownNames(list.flatMap(item => [item.alias, item.node_name ?? ''].map(value => value.trim()).filter(Boolean)));
+      })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [cloneOpen, effectiveCfg]);
   const [sourceForkOpen, setSourceForkOpen] = useState(false);
   const [cloneNotice, setCloneNotice] = useState<{ demo: boolean; pending: boolean; text: string } | null>(null);
   const onOverviewTab = activeSection === 'overview';

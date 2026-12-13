@@ -14,7 +14,7 @@ import { INTERRUPT_MESSAGE } from './turn-interrupt';
 import { clockOffsetFrom, dreqCreatedAt, recordSendTiming, type SendTiming } from './send-timing';
 import { classifyRulesLongPollResponse, pollUntilTerminal, RULES_LONG_POLL_WAIT_MS, waitRulesFileWithLongPoll, type LongPollFetchResult } from './node-rules';
 import { interpretCloneReply, isCloneToolMissing, type CloneNodeArgs } from './node-clone';
-import { stopScopeWork } from './swr-cache';
+import { registerClearMemoryCacheHook, stopScopeWork } from './swr-cache';
 
 // Thin CommHub API client. The app talks to the same hub the dashboard
 // proxies (status / tasks / messages); auth is the network token sent
@@ -366,9 +366,195 @@ async function get<T>(cfg: HubConfig, path: string, opts?: { reuseParsed?: (cach
     return got.data as T;
   } catch (e) {
     if (!reported) reportReadFailure();
+    if (isAbortOrCancelError(e)) {
+      throw new Error(friendlyNetworkErrorText(e));
+    }
     throw e;
   }
 }
+
+// #6176 PR 2B — 共享单节点/会话内存缓存（按 profile/serverUrl/token/networkId 严格隔离，切号/退出登录随 SWR 一并清空）
+const HUB_NODE_CACHE_TTL_MS = 15_000;
+const MAX_HUB_NODE_CACHE_SCOPES = 24;
+const MAX_SESSION_CACHE_SCOPES = 24;
+
+interface CachedHubNodeEntry {
+  node: HubNode;
+  at: number;
+  light: boolean;
+}
+
+interface HubNodeScopeCache {
+  byId: Map<string, CachedHubNodeEntry>;
+  byAlias: Map<string, CachedHubNodeEntry>;
+  knownNames: Set<string>;
+}
+
+interface SessionScopeCache {
+  byAlias: Map<string, { session: Session; at: number }>;
+  byNetAlias: Map<string, { session: Session; at: number }>;
+}
+
+const hubNodeCaches = new Map<string, HubNodeScopeCache>();
+const hubNodeInFlight = new Map<string, Promise<FetchHubNodeResult>>();
+const sessionCaches = new Map<string, SessionScopeCache>();
+
+const hubNodeScopeKey = (cfg: Pick<HubConfig, 'profileId' | 'serverUrl' | 'token' | 'networkId'>): string =>
+  `${cfg.profileId ?? ''}\u0000${cfg.serverUrl.trim().replace(/\/+$/, '')}\u0000${cfg.token}\u0000${(cfg.networkId ?? '').trim()}`;
+
+const sessionScopeKey = (cfg: Pick<HubConfig, 'profileId' | 'serverUrl' | 'token'>): string =>
+  `${cfg.profileId ?? ''}\u0000${cfg.serverUrl.trim().replace(/\/+$/, '')}\u0000${cfg.token}`;
+
+function getOrCreateNodeScope(cfg: HubConfig): HubNodeScopeCache {
+  const key = hubNodeScopeKey(cfg);
+  let scope = hubNodeCaches.get(key);
+  if (scope) {
+    hubNodeCaches.delete(key);
+    hubNodeCaches.set(key, scope);
+    return scope;
+  }
+  scope = { byId: new Map(), byAlias: new Map(), knownNames: new Set() };
+  hubNodeCaches.set(key, scope);
+  while (hubNodeCaches.size > MAX_HUB_NODE_CACHE_SCOPES) {
+    const oldest = hubNodeCaches.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    hubNodeCaches.delete(oldest);
+  }
+  return scope;
+}
+
+function mergeLightHubNode(prev: HubNode | undefined, incoming: HubNode, light: boolean): HubNode {
+  if (!light || !prev) return incoming;
+  return {
+    ...incoming,
+    opencode_catalog: incoming.opencode_catalog ?? prev.opencode_catalog,
+    opencode_catalog_variants: incoming.opencode_catalog_variants ?? prev.opencode_catalog_variants,
+    codex_models: incoming.codex_models ?? prev.codex_models,
+    codex_model_efforts: incoming.codex_model_efforts ?? prev.codex_model_efforts,
+    agy_models: incoming.agy_models ?? prev.agy_models,
+  };
+}
+
+function rememberHubNodes(cfg: HubConfig, nodes: HubNode[] | undefined, opts?: { light?: boolean; now?: number }): void {
+  if (!Array.isArray(nodes) || nodes.length === 0) return;
+  const scope = getOrCreateNodeScope(cfg);
+  const now = opts?.now ?? Date.now();
+  const isLight = opts?.light === true;
+  for (const raw of nodes) {
+    if (!raw || typeof raw !== 'object') continue;
+    const nodeId = typeof raw.node_id === 'string' ? raw.node_id.trim() : '';
+    const alias = typeof raw.alias === 'string' ? raw.alias.trim() : '';
+    const prevEntry = (nodeId ? scope.byId.get(nodeId) : undefined) ?? (alias ? scope.byAlias.get(alias) : undefined);
+    const merged = mergeLightHubNode(prevEntry?.node, raw, isLight);
+    const keepFull = !isLight || (prevEntry !== undefined && !prevEntry.light && (now - prevEntry.at) <= HUB_NODE_CACHE_TTL_MS);
+    const entry: CachedHubNodeEntry = {
+      node: merged,
+      at: isLight && keepFull && prevEntry ? prevEntry.at : now,
+      light: !keepFull,
+    };
+    if (nodeId) scope.byId.set(nodeId, entry);
+    if (alias) {
+      scope.byAlias.set(alias, entry);
+      scope.knownNames.add(alias);
+    }
+    const nodeName = typeof raw.node_name === 'string' ? raw.node_name.trim() : '';
+    if (nodeName) scope.knownNames.add(nodeName);
+  }
+}
+
+function rememberSessions(cfg: HubConfig, sessions: Session[] | undefined, now = Date.now()): void {
+  if (!Array.isArray(sessions) || sessions.length === 0) return;
+  const key = sessionScopeKey(cfg);
+  let scope = sessionCaches.get(key);
+  if (scope) {
+    sessionCaches.delete(key);
+    sessionCaches.set(key, scope);
+  } else {
+    scope = { byAlias: new Map(), byNetAlias: new Map() };
+    sessionCaches.set(key, scope);
+    while (sessionCaches.size > MAX_SESSION_CACHE_SCOPES) {
+      const oldest = sessionCaches.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      sessionCaches.delete(oldest);
+    }
+  }
+  const fallbackNet = (cfg.networkId ?? '').trim();
+  for (const s of sessions) {
+    if (!s || typeof s.alias !== 'string' || !s.alias.trim()) continue;
+    const alias = s.alias.trim();
+    const prev = scope.byAlias.get(alias)?.session;
+    // 合并保留全量 /api/status 拿到的详细字段（如 os_user / session_id / codex_quota / agy_quota），避免 ?light=1 覆盖掉详情字段。
+    const merged: Session = prev
+      ? {
+          ...prev,
+          ...s,
+          os_user: s.os_user ?? prev.os_user,
+          system_user: s.system_user ?? prev.system_user,
+          session_id: s.session_id ?? prev.session_id,
+          project_dir: s.project_dir ?? prev.project_dir,
+          codex_home: s.codex_home ?? prev.codex_home,
+          hostname: s.hostname ?? prev.hostname,
+          ip: s.ip ?? prev.ip,
+          version: s.version ?? prev.version,
+          agy_quota: s.agy_quota !== undefined ? s.agy_quota : prev.agy_quota,
+          codex_quota: s.codex_quota !== undefined ? s.codex_quota : prev.codex_quota,
+          opencode_usage: s.opencode_usage !== undefined ? s.opencode_usage : prev.opencode_usage,
+        }
+      : s;
+    const rec = { session: merged, at: now };
+    scope.byAlias.set(alias, rec);
+    const netId = (s.network_id ?? fallbackNet).trim();
+    if (netId) scope.byNetAlias.set(`${netId}\u0000${alias}`, rec);
+  }
+}
+
+export function peekCachedSession(cfg: HubConfig, alias: string): Session | null {
+  const trimmed = alias.trim();
+  if (!trimmed) return null;
+  const scope = sessionCaches.get(sessionScopeKey(cfg));
+  if (!scope) return null;
+  const netId = (cfg.networkId ?? '').trim();
+  if (netId) {
+    const exact = scope.byNetAlias.get(`${netId}\u0000${trimmed}`);
+    if (exact) return exact.session;
+  }
+  return scope.byAlias.get(trimmed)?.session ?? null;
+}
+
+export function peekCachedHubNode(
+  cfg: HubConfig,
+  query: { nodeId?: string | null; alias?: string | null },
+  opts?: { requireFull?: boolean; maxAgeMs?: number },
+): HubNode | null {
+  const scope = hubNodeCaches.get(hubNodeScopeKey(cfg));
+  if (!scope) return null;
+  const nodeId = (query.nodeId ?? '').trim();
+  const alias = (query.alias ?? '').trim();
+  const entry = nodeId
+    ? scope.byId.get(nodeId)
+    : alias
+      ? scope.byAlias.get(alias)
+      : undefined;
+  if (!entry) return null;
+  if (opts?.requireFull && entry.light) return null;
+  if (opts?.maxAgeMs !== undefined && (Date.now() - entry.at) > opts.maxAgeMs) return null;
+  return entry.node;
+}
+
+export function peekCachedHubNodeNames(cfg: HubConfig): string[] {
+  const scope = hubNodeCaches.get(hubNodeScopeKey(cfg));
+  return scope ? Array.from(scope.knownNames) : [];
+}
+
+export function clearHubNodeAndSessionCaches(): void {
+  hubNodeCaches.clear();
+  hubNodeInFlight.clear();
+  sessionCaches.clear();
+}
+
+registerClearMemoryCacheHook(() => {
+  clearHubNodeAndSessionCaches();
+});
 
 // `?light=1` (commhub-server ≥0.8.6) returns a narrow per-session
 // projection — exactly the 6 fields the Session type uses, plus runtime +
@@ -385,12 +571,16 @@ async function get<T>(cfg: HubConfig, path: string, opts?: { reuseParsed?: (cach
 export const fetchStatus = async (cfg: HubConfig) => {
   const data = await get<{ sessions: Session[] }>(cfg, '/api/status?light=1');
   rememberAliasNetworks(aliasNetworkCache, data?.sessions);
+  rememberSessions(cfg, data?.sessions);
   return data;
 };
 
 /** Detached daemon management must not inherit the account's default network. */
-export const fetchScopedStatus = (cfg: HubConfig) =>
-  get<{ sessions: Session[] }>(cfg, `/api/status?light=1${cfg.networkId ? `&network_id=${encodeURIComponent(cfg.networkId)}` : ''}`);
+export const fetchScopedStatus = async (cfg: HubConfig) => {
+  const data = await get<{ sessions: Session[] }>(cfg, `/api/status?light=1${cfg.networkId ? `&network_id=${encodeURIComponent(cfg.networkId)}` : ''}`);
+  rememberSessions(cfg, data?.sessions);
+  return data;
+};
 
 /** Full, authenticated status projection for the one-node details screen.
  * List/chat polling stays on `?light=1`; this opt-in read is where legacy
@@ -409,7 +599,10 @@ export function nodeStatusPath(networkId?: string, alias?: string): string {
 }
 
 export const fetchNodeStatus = (cfg: HubConfig, alias?: string) =>
-  get<{ sessions: Session[] }>(cfg, nodeStatusPath(cfg.networkId, alias));
+  get<{ sessions: Session[] }>(cfg, nodeStatusPath(cfg.networkId, alias)).then(data => {
+    rememberSessions(cfg, data?.sessions);
+    return data;
+  });
 
 export type PromptPendingKind =
   | 'codex_update'
@@ -619,8 +812,64 @@ const reuseNodesSnapshot = (cached: { nodes: HubNode[] }): { nodes: HubNode[] } 
   nodes: Array.isArray(cached.nodes) ? cached.nodes.slice() : [],
 });
 
-export const fetchHubNodes = (cfg: HubConfig, opts?: FetchHubNodesOptions): Promise<{ nodes: HubNode[] }> =>
-  get<{ nodes: HubNode[] }>(cfg, hubNodesPath(cfg, opts), { reuseParsed: reuseNodesSnapshot });
+export const fetchHubNodes = async (cfg: HubConfig, opts?: FetchHubNodesOptions): Promise<{ nodes: HubNode[] }> => {
+  const res = await get<{ nodes: HubNode[] }>(cfg, hubNodesPath(cfg, opts), { reuseParsed: reuseNodesSnapshot });
+  const isSingle = Boolean(opts?.nodeId?.trim() || opts?.alias?.trim());
+  rememberHubNodes(cfg, res?.nodes, { light: opts?.light === true && !isSingle });
+  return res;
+};
+
+export interface FetchHubNodeOptions {
+  nodeId?: string | null;
+  alias?: string | null;
+  /** 强制跳过 TTL 缓存（如显式轮询/保存后刷新），仍共享并发 single-flight 去重。 */
+  force?: boolean;
+  ttlMs?: number;
+}
+
+export interface FetchHubNodeResult {
+  node: HubNode | null;
+  matches: HubNode[];
+  fromCache: boolean;
+}
+
+/**
+ * #6176 PR 2B — 单节点精准查询 + TTL 缓存 + 并发 single-flight 去重。
+ * - 新 Hub（commhub-server ≥ 0.9.6 / net#4224）：服务端仅返回单节点 ~2 KB，彻底告别 1.53 MB 全量拉取；
+ * - 旧 Hub（0.9.5）：忽略 node_id/alias 返回全量时，把整批节点写入共享缓存供后续切会话命中，并在客户端严格过滤返回目标节点。
+ * - 若传入 `nodeId`，严格只按 `node_id` 查询与匹配，绝不按 alias 回退顶替别的节点。
+ */
+export async function fetchHubNode(cfg: HubConfig, opts: FetchHubNodeOptions): Promise<FetchHubNodeResult> {
+  const nodeId = (opts.nodeId ?? '').trim();
+  const alias = (opts.alias ?? '').trim();
+  if (!nodeId && !alias) return { node: null, matches: [], fromCache: false };
+
+  const ttlMs = opts.ttlMs ?? HUB_NODE_CACHE_TTL_MS;
+  if (!opts.force && ttlMs > 0) {
+    const cached = peekCachedHubNode(cfg, nodeId ? { nodeId } : { alias }, { requireFull: true, maxAgeMs: ttlMs });
+    if (cached) return { node: cached, matches: [cached], fromCache: true };
+  }
+
+  const queryOpts: FetchHubNodesOptions = nodeId ? { nodeId } : { alias };
+  const inflightKey = `${hubNodeScopeKey(cfg)}\u0000${nodeId ? `id:${nodeId}` : `alias:${alias}`}`;
+  const existing = hubNodeInFlight.get(inflightKey);
+  if (existing) return existing;
+
+  const task: Promise<FetchHubNodeResult> = fetchHubNodes(cfg, queryOpts)
+    .then(result => {
+      const list = Array.isArray(result.nodes) ? result.nodes : [];
+      const matches = nodeId
+        ? list.filter(item => item.node_id === nodeId)
+        : list.filter(item => item.alias === alias);
+      return { node: matches[0] ?? null, matches, fromCache: false };
+    })
+    .finally(() => {
+      if (hubNodeInFlight.get(inflightKey) === task) hubNodeInFlight.delete(inflightKey);
+    });
+
+  hubNodeInFlight.set(inflightKey, task);
+  return task;
+}
 
 export type HubScheduleSpec =
   | { type: 'once'; run_at: string }
@@ -2638,7 +2887,7 @@ const callHubTool = async (cfg: HubConfig, name: string, args: Record<string, un
     return { kind: 'payload', payload: parsed.payload };
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
-    const aborted = (error instanceof Error && error.name === 'AbortError') || /abort/i.test(msg);
+    const aborted = isAbortOrCancelError(error);
     return { kind: 'error', error: aborted ? `Hub ${TIMEOUT_MS / 1000} 秒内没有响应` : msg, transient: true };
   }
 };
@@ -3085,17 +3334,28 @@ export interface SecretAuditEntry {
 }
 
 /** 将 Abort / Timeout / 断网等底层异常转为清晰人话，绝不直接向用户暴露英文 e.message（如 Aborted / Failed to fetch）。 */
-export function friendlyNetworkErrorText(
-  err: unknown,
-  fallback = '网络连接异常，请检查网络或 Hub 连接后重试',
-): string {
+export function isAbortOrCancelError(err: unknown): boolean {
   const name = typeof (err as any)?.name === 'string' ? (err as any).name : '';
   const msg = typeof (err as any)?.message === 'string'
     ? (err as any).message
     : typeof err === 'string'
       ? err
       : '';
-  if (name === 'AbortError' || name === 'TimeoutError' || /\b(aborted|abort|timed?\s*out|timeout)\b/i.test(msg)) {
+  return name === 'AbortError'
+    || name === 'TimeoutError'
+    || /\b(aborted|abort|timed?\s*out|timeout|cancel(?:led|ed)?)\b/i.test(msg);
+}
+
+export function friendlyNetworkErrorText(
+  err: unknown,
+  fallback = '网络连接异常，请检查网络或 Hub 连接后重试',
+): string {
+  const msg = typeof (err as any)?.message === 'string'
+    ? (err as any).message
+    : typeof err === 'string'
+      ? err
+      : '';
+  if (isAbortOrCancelError(err)) {
     return '请求超时，请检查网络或 Hub 连接后重试';
   }
   if (/network|fetch|econnrefused|enotfound|econnreset|socket|offline|unreachable/i.test(msg)) {

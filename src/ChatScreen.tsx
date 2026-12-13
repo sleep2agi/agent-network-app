@@ -90,7 +90,7 @@ import AuthedThumb, { AttachmentFile, AuthedVideo, mimeFromName } from './Authed
 import AuthedWebThumb from './AuthedWebThumb';
 import { isDefiniteSendRejection, isRetryableSendFailure, sendFailureReason, type SendFailureReason } from './send-failure-reason';
 import { runWithSendAutoRetry } from './send-auto-retry';
-import { ackAgentMessages, ackUserMessages, createDashboardRequestId, dashboardRequestIdForLocalId, fetchNodeConfig, fetchNodeStatus, pollOpenCodeCatalog, queueOpenCodeCatalog, updateNodeConfig, waitForRulesFileResult, listNodeSkills, fetchHubNodes, fetchStatus, fetchChatUserMessages, fetchTasks, sendTask, interruptTurn, recallTask, steerInFlight, HubConfig, HubTask, Session, TaskAttachment, TaskPriority, type HostSupervisorDaemon, type NodeConfigRead } from './api';
+import { ackAgentMessages, ackUserMessages, createDashboardRequestId, dashboardRequestIdForLocalId, fetchHubNode, fetchNodeConfig, fetchNodeStatus, friendlyNetworkErrorText, peekCachedHubNode, pollOpenCodeCatalog, queueOpenCodeCatalog, updateNodeConfig, waitForRulesFileResult, listNodeSkills, fetchHubNodes, fetchStatus, fetchChatUserMessages, fetchTasks, sendTask, interruptTurn, recallTask, steerInFlight, HubConfig, HubTask, Session, TaskAttachment, TaskPriority, type HostSupervisorDaemon, type NodeConfigRead } from './api';
 import { isRecalledTask, markTaskRecalled, recallEligibility, reeditContentOf } from './message-recall';
 import { proactiveItemsForAgent } from './proactive-messages';
 import { replyQuoteFor } from './reply-quote';
@@ -3437,11 +3437,15 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const targetNode = useMemo(() => {
     const rawFromModal = wantedNodeId && resolvedTarget && resolvedTarget.scope === scopeToken ? resolvedTarget.node : null;
     const rawFromPrefetch = wantedNodeId && authorizedTarget.scope === scopeToken ? authorizedTarget.node : null;
-    const base = rawFromModal ?? rawFromPrefetch;
+    const unauthorizedHere = authorizedTarget.scope === scopeToken && authorizedTarget.status === 'unauthorized';
+    const rawFromCache = !unauthorizedHere && wantedNodeId
+      ? peekCachedHubNode(cfg, { nodeId: wantedNodeId }, { requireFull: true })
+      : null;
+    const base = rawFromModal ?? rawFromPrefetch ?? rawFromCache;
     if (!base) return null;
     const reportedVersion = (controlSession as (Session & { version?: string | null }) | null)?.version ?? null;
     return base.version || !reportedVersion ? base : { ...base, version: reportedVersion };
-  }, [wantedNodeId, resolvedTarget, authorizedTarget, scopeToken, controlSession]);
+  }, [cfg, wantedNodeId, resolvedTarget, authorizedTarget, scopeToken, controlSession]);
   const [switchState, setSwitchState] = useState<{ kind: 'idle' | 'unsupported' | 'error'; message?: string }>({ kind: 'idle' });
   // footer 的模型/档位：同 scope 受权 config 会话期保鲜（35s 仅作按需刷新门槛，绝不清空），
   // 否则退回定向会话上报；档位额外校验完整模型 ID，绝不混用旧模型档位。
@@ -3548,9 +3552,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       : { scope: scopeToken, node: null, status: 'loading' }));
     void (async () => {
       try {
-        const { nodes } = await fetchHubNodes(cfg);
+        const { matches } = await fetchHubNode(cfg, { nodeId: wantedNodeId });
         if (!live || effectiveScopeRef.current !== effectiveScope) return;
-        const matches = (nodes ?? []).filter(n => n.node_id === wantedNodeId);
         if (matches.length !== 1) {
           setAuthorizedTarget({ scope: scopeToken, node: null, status: 'unauthorized' });
           setScopedConfigState({ scope: effectiveScope, status: 'unauthorized', entry: null });
@@ -3608,6 +3611,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       serverUrl: cfg.serverUrl,
       networkId: cfg.networkId ?? null,
       nodeId: targetNode.node_id,
+      runtime: targetNode.runtime ?? null,
+      version: targetNode.version ?? targetNode.agent_node_version ?? null,
     };
     const cachedCatalog = getScopedCatalogCache(catalogScope);
     if (cachedCatalog) {
@@ -3684,17 +3689,21 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }
     (async () => {
       try {
-        const { nodes } = await fetchHubNodes(cfg);
+        const { matches } = await fetchHubNode(cfg, { nodeId: wanted });
         if (!live) return;
-        // fetchHubNodes(cfg) 已按当前账号/network 取；这里只按 node_id 唯一匹配（HubNode 无 network_id 字段）。
-        const matches = (nodes ?? []).filter(n => n.node_id === wanted);
+        // fetchHubNode(cfg, { nodeId }) 严格按当前账号/network 与 node_id 唯一匹配（兼容旧 Hub 0.9.5 客户端过滤）。
         if (matches.length !== 1) {
           setSwitchState({ kind: 'unsupported', message: matches.length === 0 ? t('chat.forkNodeMissing') : t('chat.forkNodeAmbiguous', { count: matches.length }) });
           return;
         }
         setResolvedTarget({ scope: scopeToken, node: matches[0] });
       } catch (e) {
-        if (live) setSwitchState({ kind: 'error', message: String((e as Error)?.message ?? e).slice(0, 120) });
+        if (live) {
+          setSwitchState({
+            kind: 'error',
+            message: friendlyNetworkErrorText(e, t('chat.modelPicker.loadingNodeError')).slice(0, 120),
+          });
+        }
       }
     })();
     return () => { live = false; };
@@ -4762,15 +4771,15 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     if (!foreground) return;
     let live = true;
     const pollNodes = () => {
-      void fetchHubNodes(cfg, { light: true })
-        .then(({ nodes }) => {
+      void fetchHubNode(cfg, matchedControlNodeId ? { nodeId: matchedControlNodeId, force: true } : { alias, force: true })
+        .then(({ matches }) => {
           if (!live) return;
-          const list = nodes ?? [];
+          const list = matches ?? [];
           setNodeDescription(descriptionForNode(list, { nodeId: matchedControlNodeId, alias }));
           setPromptPending(nextPromptPendingOnPoll(list, { nodeId: matchedControlNodeId, alias }));
           const matched = matchedControlNodeId
             ? list.find(n => n.node_id === matchedControlNodeId)
-            : (() => { const m = list.filter(n => n.alias === alias); return m.length === 1 ? m[0] : undefined; })();
+            : (list.length === 1 ? list[0] : undefined);
           const matchedFlagGen = matched?.config_snapshot?.flags?.opencodeGeneration;
           setNodeRuntimeMeta({
             runtime: matched?.runtime ?? null,
@@ -4824,9 +4833,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         setFullCaps(c => (c && c.rules === next.rules && c.skills === next.skills ? c : next));
         // Old status projections omit generation/config; only join by authoritative node_id.
         if (s.node_id && (s.turn_interrupt_capable == null || s.turn_steer_capable == null)) {
-          void fetchHubNodes(cfg, { light: true }).then(({ nodes }) => {
+          void fetchHubNode(cfg, { nodeId: s.node_id }).then(({ matches }) => {
             if (!live) return;
-            const matches = nodes.filter(n => n.node_id === s.node_id);
             if (matches.length !== 1) return;
             const n = matches[0];
             setTurnReport({ cfg, alias, session: {
@@ -4862,15 +4870,15 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     if (!infoOpen) return;
     let live = true;
     void (async () => {
-      const [nodesRes, org] = await Promise.all([
-        fetchHubNodes(cfg, { light: true }).catch(() => ({ nodes: [] as any[] })),
-        fetchOrg(cfg, cfg.networkId ?? '').catch(() => null),
-      ]);
-      if (!live) return;
       // 优先按 node_id 精确匹配（controlSession.node_id 是权威绑定）；
       // 只有拿不到 node_id 时才退回 alias —— 别用 alias 猜归属，猜错会把「已归属」显示成「未归属」。
       const wantedId = controlSession?.node_id ?? null;
-      const node = (nodesRes.nodes ?? []).find((n: any) => (wantedId ? n.node_id === wantedId : n.alias === alias)) ?? null;
+      const [nodeRes, org] = await Promise.all([
+        fetchHubNode(cfg, wantedId ? { nodeId: wantedId } : { alias }).catch(() => ({ node: null, matches: [], fromCache: false })),
+        fetchOrg(cfg, cfg.networkId ?? '').catch(() => null),
+      ]);
+      if (!live) return;
+      const node = nodeRes.node ?? null;
       const departmentId = node?.department_id ?? null;
       setDeptInfo({
         label: departmentDisplayLabel(org, departmentId),
@@ -5187,12 +5195,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     const startedCfg = cfg;
     const startedAlias = alias;
     const startedNodeId = codexScopeRef.current.nodeId;
-    void fetchHubNodes(startedCfg, { light: true }).then(({ nodes }) => {
+    void fetchHubNode(startedCfg, startedNodeId ? { nodeId: startedNodeId, force: true } : { alias: startedAlias, force: true }).then(({ matches }) => {
       if (codexScopeRef.current.cfg !== startedCfg || codexScopeRef.current.alias !== startedAlias) return;
-      const list = nodes ?? [];
+      const list = matches ?? [];
       const matched = startedNodeId
         ? list.find(n => n.node_id === startedNodeId)
-        : (() => { const m = list.filter(n => n.alias === startedAlias); return m.length === 1 ? m[0] : undefined; })();
+        : (list.length === 1 ? list[0] : undefined);
       setCodexNodeInfo({
         alias: startedAlias,
         node: matched
@@ -5429,6 +5437,14 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // 桌面:浮层底边 = 工具栏顶边(盖住输入区,紧挨着打开它的模型按钮);量到之前退回卡片上方。
   const desktopPaletteBottom = desktop && desktopToolbarTop !== null
     ? COMPOSER_CARD_INSET + Math.max(0, composerHeight - desktopToolbarTop) : null;
+  // #6176 PR 2B — 切会话或点击模型选择器期间，目标会话/节点尚在加载时绝不误判为「旧版插件未登记」。
+  const targetNodeLoading = !targetNode
+    && switchState.kind === 'idle'
+    && (
+      controlLoad === 'loading'
+      || !!wantedNodeId
+      || (authorizedTarget.scope === scopeToken && authorizedTarget.status === 'loading')
+    );
   const modelPaletteNode = modelSheetOpen ? (
     <ComposerModelPalette
       key={`${cfg.profileId ?? cfg.serverUrl}|${cfg.networkId ?? ''}|${alias}|${wantedNodeId ?? 'none'}`}
@@ -5437,6 +5453,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       safeBottom={composerInset}
       initialConfig={effectiveEntry?.config ?? null}
       node={targetNode}
+      targetLoading={targetNodeLoading}
       targetError={switchState.kind === 'unsupported' || switchState.kind === 'error' ? switchState.message ?? '' : null}
       currentModel={footerDisplayModel || null}
       currentVariant={footerVariant}
@@ -7091,10 +7108,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           onClose={() => setAgyLoginOpen(false)}
           onDone={() => {
             setAgyLoginOpen(false);
-            void fetchHubNodes(cfg, { light: true }).then(({ nodes }) => {
-              const list = nodes ?? [];
-              const wantedId = agyNodeInfo.nodeId ?? controlSession?.node_id ?? null;
-              const n = list.find(x => (wantedId ? x.node_id === wantedId : x.alias === alias)) ?? null;
+            const wantedId = agyNodeInfo.nodeId ?? controlSession?.node_id ?? null;
+            void fetchHubNode(cfg, wantedId ? { nodeId: wantedId, force: true } : { alias, force: true }).then(({ node: n }) => {
               if (n) {
                 setAgyNodeInfo({
                   alias,
@@ -7119,9 +7134,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           onClose={() => setCodexLoginOpen(false)}
           onDone={() => {
             setCodexLoginOpen(false);
-            void fetchHubNodes(cfg, { light: true }).then(({ nodes }) => {
-              const list = nodes ?? [];
-              const n = list.find(x => x.node_id === codexNodeId) ?? null;
+            void fetchHubNode(cfg, { nodeId: codexNodeId, force: true }).then(({ node: n }) => {
               if (n) {
                 setCodexNodeInfo({
                   alias,

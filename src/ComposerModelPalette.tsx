@@ -20,6 +20,8 @@ import ModalKeyboardAvoider from './ModalKeyboardAvoider';
 import {
   fetchHubNodes,
   fetchNodeConfig,
+  friendlyNetworkErrorText,
+  isAbortOrCancelError,
   pollOpenCodeCatalog,
   queueOpenCodeCatalog,
   updateNodeConfig,
@@ -57,10 +59,12 @@ import {
   confirmComposerModelSwitch,
   composerModelSwitchUnsupported,
   getScopedCatalogCache,
+  getScopedRuntimeModelsCache,
   paletteCatalogModels,
   paletteCurrentKey,
   paletteView,
   setScopedCatalogCache,
+  setScopedRuntimeModelsCache,
   type CatalogCacheScope,
   type PaletteCatalogSnapshot,
   type PaletteRow,
@@ -77,6 +81,8 @@ interface Props {
   initialConfig?: NodeConfigRead | null;
   /** 解析到的受权目标节点；null = 还在解析或没有唯一目标。 */
   node: HubNode | null;
+  /** #6176 PR 2B — node=null 时目标会话/节点仍在加载，绝不误显「模型未知或已过期（旧版插件）」。 */
+  targetLoading?: boolean;
   /** node=null 时的真实原因（无绑定 / 歧义 / 读取失败）。 */
   targetError?: string | null;
   onRetryTarget?: () => void;
@@ -223,6 +229,7 @@ export default function ComposerModelPalette({
   safeBottom = 0,
   initialConfig = null,
   node,
+  targetLoading = false,
   targetError,
   onRetryTarget,
   currentModel,
@@ -247,16 +254,22 @@ export default function ComposerModelPalette({
   const [providerModalOpen, setProviderModalOpen] = useState(false);
   // #6159: Provider 设置、来源说明与 Agent 收纳进次级「更多设置」，默认收起不堆在模型列表底。
   const [moreOpen, setMoreOpen] = useState(false);
-  const catalogCacheScope = useMemo<CatalogCacheScope | null>(() => (
-    node && isOpenCodeV2Node(node)
+  const runtimeModelsScope = useMemo<CatalogCacheScope | null>(() => (
+    node
       ? {
           profileId: cfg.profileId ?? null,
           serverUrl: cfg.serverUrl,
           networkId: cfg.networkId ?? null,
           nodeId: node.node_id,
+          runtime: node.runtime ?? null,
+          version: node.version ?? node.agent_node_version ?? null,
         }
       : null
-  ), [node?.node_id, node?.runtime, node?.opencode_generation, node?.config_snapshot?.flags?.opencodeGeneration, cfg.profileId, cfg.serverUrl, cfg.networkId]);
+  ), [node?.node_id, node?.runtime, node?.version, node?.agent_node_version, cfg.profileId, cfg.serverUrl, cfg.networkId]);
+
+  const catalogCacheScope = useMemo<CatalogCacheScope | null>(() => (
+    node && isOpenCodeV2Node(node) ? runtimeModelsScope : null
+  ), [node?.node_id, node?.runtime, node?.opencode_generation, node?.config_snapshot?.flags?.opencodeGeneration, runtimeModelsScope]);
 
   // 清单不是这台节点自己的（来自同类节点）时的说明；null = 来源就是这台节点。
   const [catalogNote, setCatalogNote] = useState<string | null>(() => (
@@ -451,10 +464,11 @@ export default function ComposerModelPalette({
         }
       }).catch(() => { if (live) setCatalog({ snapshot: null, loading: false, error: catalogErrorText(error) }); });
     };
-    // admin 2026-11-13：V2 节点有 daemon 时代读要排队 + 轮询（最长 15s），转圈很久。节点早已自报过清单，
-    // 先把它画出来，代读回来再静默换成更新鲜的快照；代读失败就保持自报清单（failWith 同口径）。
+    // admin 2026-11-13 / #6176 PR 2B：V2 节点有 daemon 时代读要排队 + 轮询（最长 15s），转圈很久。
+    // 节点自报清单或本地持久化目录优先 0ms 秒出，代读回来静默更新并写入持久化缓存；代读失败保持自报/缓存清单。
     if (!cachedCatalog) {
       if (reportedSnapshot) setCatalog({ snapshot: reportedSnapshot, loading: false, error: null });
+      if (reportedSnapshot && catalogCacheScope) setScopedCatalogCache(catalogCacheScope, reportedSnapshot, { note: null });
     }
     const daemonNodeId = nodeProviderDaemon(node);
     if (!daemonNodeId) {
@@ -524,6 +538,28 @@ export default function ComposerModelPalette({
   // 所以不能按「非 V2」锁成只读卡 —— 那是 admin 截图里「选不了模型」的直接原因。
   const acpRuntime = !!node && isAcpModelRuntime(node.runtime);
   const codexRuntime = !!node && isCodexModelPaletteRuntime(node.runtime);
+  // #6176 PR 2B — Codex / AGY 节点自报模型清单持久化到本地有界缓存，冷启动/切会话打开面板 0ms 秒出。
+  useEffect(() => {
+    if (!runtimeModelsScope || !node) return;
+    if (codexRuntime) {
+      const liveModels = config?.codex_models ?? node.codex_models;
+      const liveEfforts = config?.codex_model_efforts ?? node.codex_model_efforts;
+      if (Array.isArray(liveModels) && liveModels.length > 0) {
+        setScopedRuntimeModelsCache(runtimeModelsScope, liveModels, { efforts: liveEfforts ?? null });
+      }
+    } else if (isAgyRuntime(node.runtime)) {
+      if (Array.isArray(node.agy_models) && node.agy_models.length > 0) {
+        setScopedRuntimeModelsCache(runtimeModelsScope, node.agy_models);
+      }
+    }
+  }, [
+    runtimeModelsScope,
+    node?.node_id,
+    node?.runtime,
+    codexRuntime,
+    (config?.codex_models ?? node?.codex_models ?? []).join('|'),
+    (node?.agy_models ?? []).join('|'),
+  ]);
   const knownNonV2 = !!node && !codexRuntime && !acpRuntime && (generation === 'v1' || (!!node.runtime && !v2));
   const availability = modelControlAvailability(config ?? null, { hotModel: v2 });
   const agentConfig = agentConfigScope === scope ? config : null;
@@ -792,10 +828,65 @@ export default function ComposerModelPalette({
     onClose: () => closeRef.current(),
   };
 
-  // 2026-12-07 —— 旧版 dsh-anet 插件上报的会话没有 node_id：换模型本来就要拒绝（不能拿 alias 或别的节点
-  // 顶替，会把 A 节点的模型写进 B 节点），但「查看」不该只剩一段红字。这里给一张只读卡：会话上报的模型
-  // + 不能切的原因，不查目录、不猜节点。
+  // 2026-12-07 / #6176 PR 2B —— 区分三态：
+  //  1) 目标会话/节点仍在加载（targetLoading）：诚实显示加载中，绝不误判为「模型未知或已过期（旧版插件）」；
+  //  2) 加载失败（targetError 非 nodeUnregistered）：显示友好原因 + 重试入口；
+  //  3) 确认是旧版 dsh-anet 插件上报的无 node_id 会话：显示只读卡（会话上报模型 + 原因，不查目录、不猜节点）。
   if (!node) {
+    if (targetLoading) {
+      return (
+        <PaletteSurface {...surfaceProps} testID="composer-model-sheet">
+          <View style={[styles.paletteHeader, !desktop && styles.mobilePadX]} testID="model-palette-loading-node">
+            <Text style={styles.paletteTitle} testID="model-palette-title">{t('chat.modelPicker.title')}</Text>
+            <Pressable
+              testID="model-palette-close"
+              accessibilityRole="button"
+              accessibilityLabel={t('chat.modelPicker.close')}
+              onPress={() => closeRef.current()}
+              style={styles.closeButton}
+            >
+              <Ionicons name="close" size={20} color={colors.textSecondary} />
+            </Pressable>
+          </View>
+          <View style={[styles.statusRow, !desktop && styles.mobilePadX]}>
+            <ActivityIndicator size="small" color={checkColor} />
+            <Text style={styles.statusText}>{t('chat.modelPicker.loadingNode')}</Text>
+          </View>
+        </PaletteSurface>
+      );
+    }
+    if (targetError && targetError !== t('chat.modelPicker.nodeUnregistered')) {
+      return (
+        <PaletteSurface {...surfaceProps} testID="composer-model-sheet">
+          <View style={[styles.paletteHeader, !desktop && styles.mobilePadX]} testID="model-palette-target-error">
+            <Text style={styles.paletteTitle} testID="model-palette-title">{t('chat.modelPicker.title')}</Text>
+            <Pressable
+              testID="model-palette-close"
+              accessibilityRole="button"
+              accessibilityLabel={t('chat.modelPicker.close')}
+              onPress={() => closeRef.current()}
+              style={styles.closeButton}
+            >
+              <Ionicons name="close" size={20} color={colors.textSecondary} />
+            </Pressable>
+          </View>
+          <View style={[styles.errorBox, !desktop && styles.mobilePadX]}>
+            <Text style={styles.errorText}>{targetError}</Text>
+            {onRetryTarget ? (
+              <Pressable
+                testID="model-palette-retry-target"
+                accessibilityRole="button"
+                accessibilityLabel={t('chat.modelPicker.retry')}
+                onPress={onRetryTarget}
+                style={styles.retryButton}
+              >
+                <Text style={styles.retryLabel}>{t('chat.modelPicker.retry')}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </PaletteSurface>
+      );
+    }
     return (
       <PaletteSurface {...surfaceProps} testID="composer-model-sheet">
         <View style={styles.searchBar} testID="model-palette-unlinked">
@@ -826,7 +917,13 @@ export default function ComposerModelPalette({
   if (acpRuntime) {
     const agyRuntime = isAgyRuntime(node?.runtime);
     const agyHotCapable = config?.agy_hot_model_capable === true || node?.agy_hot_model_capable === true;
-    const acpChoices = acpModelChoices({ runtime: node?.runtime, agyModels: node?.agy_models });
+    const liveAgyChoices = acpModelChoices({ runtime: node?.runtime, agyModels: node?.agy_models });
+    const cachedAgyModels = agyRuntime && liveAgyChoices.source !== 'reported'
+      ? getScopedRuntimeModelsCache(runtimeModelsScope)?.models
+      : undefined;
+    const acpChoices = cachedAgyModels?.length
+      ? acpModelChoices({ runtime: node?.runtime, agyModels: cachedAgyModels })
+      : liveAgyChoices;
     const configuredModel = (config?.model ?? '').trim();
     const activeAcpModel = (configuredModel || currentModel || '').trim();
     const saveAcpModel = async (explicitModel?: string, opts?: { closeOnHotApplied?: boolean }) => {
@@ -965,7 +1062,8 @@ export default function ComposerModelPalette({
           });
           setAcpNotice(t('chat.variantStatus.unconfirmed'));
         } else {
-          setAcpError(t('chat.modelPicker.failed', { message: e instanceof Error ? e.message : String(e) }));
+          const errMsg = isAbortOrCancelError(e) ? friendlyNetworkErrorText(e) : (e instanceof Error ? e.message : String(e));
+          setAcpError(t('chat.modelPicker.failed', { message: errMsg }));
         }
       } finally {
         writeBusyRef.current?.(false);
@@ -1284,8 +1382,10 @@ export default function ComposerModelPalette({
     const configuredModel = (config?.model ?? '').trim();
     const activeCodexModel = (configuredModel || currentModel || '').trim();
     const activeCodexEffort = normalizeCodexReasoningEffort(config?.flags?.modelReasoningEffort);
-    const reportedModels = config?.codex_models ?? node.codex_models;
-    const reportedEfforts = config?.codex_model_efforts ?? node.codex_model_efforts;
+    const cachedCodex = getScopedRuntimeModelsCache(runtimeModelsScope);
+    const liveReportedModels = config?.codex_models ?? node.codex_models;
+    const reportedModels = liveReportedModels?.length ? liveReportedModels : cachedCodex?.models;
+    const reportedEfforts = config?.codex_model_efforts ?? node.codex_model_efforts ?? cachedCodex?.efforts;
     const allModels = codexModelChoices(reportedModels, activeCodexModel);
     const q = query.trim().toLowerCase();
     const filteredModels = q ? allModels.filter(m => m.toLowerCase().includes(q)) : allModels;
@@ -1341,7 +1441,8 @@ export default function ComposerModelPalette({
           ? t('chat.modelPicker.codexHotApplied', { value: label })
           : t('chat.modelPicker.codexRestartApplied', { value: label }));
       } catch (e: unknown) {
-        setAcpError(t('chat.modelPicker.failed', { message: e instanceof Error ? e.message : String(e) }));
+        const errMsg = isAbortOrCancelError(e) ? friendlyNetworkErrorText(e) : (e instanceof Error ? e.message : String(e));
+        setAcpError(t('chat.modelPicker.failed', { message: errMsg }));
       } finally {
         setAcpSaving(false);
       }
