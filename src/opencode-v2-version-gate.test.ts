@@ -370,7 +370,7 @@ for (const styleId of THEME_STYLE_IDS) {
       && !promptSrc.includes('feedbackMuted')
       && !promptSrc.includes('opacity: 0.78')
       && !promptSrc.includes('opacity: 0.65')
-      && promptSrc.includes('setRechecking(true);\n    setFeedback(null);')
+      && /setRechecking\(true\);\s*setFeedback\(null\);/.test(promptSrc)
       && promptSrc.includes('resolveVersionRecheckStatusView')
       && statusRoleCount === 2
       && hubSrc.includes('v2RecheckCompletedIds'),
