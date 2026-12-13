@@ -422,7 +422,11 @@ export default function NodeDetailScreen({
     const handed = takeHandoff<NodeSectionKey>(sectionHandoffKey);
     // 聊天信息里点的是某个分区(node-section-request.ts):优先于折叠屏交接。
     const requested = readOnly ? takeNodeSectionRequest(sectionHandoffKey) : undefined;
-    if (requested || handed) setActiveSection((requested || handed)!);
+    if (requested || handed) {
+      const next = (requested || handed)!;
+      activeSectionRef.current = next;
+      setActiveSection(next);
+    }
     return () => releaseOnUnmount(sectionHandoffKey, activeSectionRef.current, mountedGeneration);
   }, [sectionHandoffKey]);
   const [showMoreFacts, setShowMoreFacts] = useState(false);
