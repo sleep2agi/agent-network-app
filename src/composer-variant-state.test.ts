@@ -380,6 +380,62 @@ for (const row of contrastRows) {
       updateId: 'u_oc_1', requestedModel: 'deepseek/deepseek-v4-flash', previousModel: 'openai/gpt-6.3-astra', baseRevision: 10, applyMode: 'hot', requireEffectiveModel: true,
     }).kind === 'rejected');
 
+  // #88053 非 AGY ACP restart（及任意带 updateId / 无 updateId 丢回执）回读门控：
+  // ① rev > baseRevision 且 config.model === B，但 last_update.update_id === A 且 model_effective === 旧值 → pending（绝不提前解锁）
+  // ② last_update.update_id === B 且 status='applied'，但 model_effective === 旧值 → pending（绝不提前解锁）
+  // ③ 无 updateId（502 丢回执）且 rev > baseRevision + config.model === B，但 model_effective === 旧值 → pending（绝不提前解锁）
+  // ④ last_update.update_id === B + 终局 applied + model_effective === B → confirmed（解锁）
+  const acpRestartUnconfirmed: ModelWriteState = {
+    kind: 'unconfirmed',
+    scope: scopeA,
+    nodeId: 'n_grok',
+    requestedModel: 'grok-4-reasoning',
+    previousModel: 'grok-3-fast',
+    baseRevision: 1,
+    updateId: 'u_req_B',
+    applyMode: 'restart',
+    requireEffectiveModel: true,
+    reason: 'update_id_mismatch',
+  };
+  ck('unconfirmed non-AGY ACP restart write locks same-node model+variant writes after busy=false',
+    isNodeConfigWriteBlocked({ writeBusy: false, variantWrite: { kind: 'idle' }, modelWrite: acpRestartUnconfirmed, scope: scopeA }));
+  ck('non-AGY ACP restart rejects stale update_id A, applied-with-old-effective, dropped-submit-old-effective, and confirms only on matching terminal applied + effective B',
+    evaluateModelWriteReadback({
+      after: {
+        node_id: 'n_grok', config_revision: 2, model: 'grok-4-reasoning', model_effective: 'grok-3-fast', config_update_capable: true,
+        last_update: { update_id: 'u_prev_A', status: 'applied', terminal: true, requested_model: 'grok-3-fast' },
+      },
+      updateId: 'u_req_B', requestedModel: 'grok-4-reasoning', previousModel: 'grok-3-fast', baseRevision: 1, applyMode: 'restart', requireEffectiveModel: true,
+    }).kind === 'pending'
+    && evaluateModelWriteReadback({
+      after: {
+        node_id: 'n_grok', config_revision: 2, model: 'grok-4-reasoning', model_effective: 'grok-3-fast', config_update_capable: true,
+        last_update: { update_id: 'u_prev_A', status: 'applied', terminal: true, requested_model: 'grok-3-fast' },
+      },
+      updateId: 'u_req_B', requestedModel: 'grok-4-reasoning', previousModel: 'grok-3-fast', baseRevision: 1, applyMode: 'restart', requireEffectiveModel: false,
+    }).kind === 'pending'
+    && evaluateModelWriteReadback({
+      after: {
+        node_id: 'n_grok', config_revision: 2, model: 'grok-4-reasoning', model_effective: 'grok-3-fast', config_update_capable: true,
+        last_update: { update_id: 'u_req_B', status: 'applied', terminal: true, requested_model: 'grok-4-reasoning' },
+      },
+      updateId: 'u_req_B', requestedModel: 'grok-4-reasoning', previousModel: 'grok-3-fast', baseRevision: 1, applyMode: 'restart', requireEffectiveModel: true,
+    }).kind === 'pending'
+    && evaluateModelWriteReadback({
+      after: {
+        node_id: 'n_grok', config_revision: 2, model: 'grok-4-reasoning', model_effective: 'grok-3-fast', config_update_capable: true,
+        last_update: { update_id: 'u_req_B', status: 'applied', terminal: true, requested_model: 'grok-4-reasoning' },
+      },
+      updateId: undefined, requestedModel: 'grok-4-reasoning', previousModel: 'grok-3-fast', baseRevision: 1, applyMode: 'restart', requireEffectiveModel: false,
+    }).kind === 'pending'
+    && evaluateModelWriteReadback({
+      after: {
+        node_id: 'n_grok', config_revision: 2, model: 'grok-4-reasoning', model_effective: 'grok-4-reasoning', config_update_capable: true,
+        last_update: { update_id: 'u_req_B', status: 'applied', terminal: true, requested_model: 'grok-4-reasoning' },
+      },
+      updateId: 'u_req_B', requestedModel: 'grok-4-reasoning', previousModel: 'grok-3-fast', baseRevision: 1, applyMode: 'restart', requireEffectiveModel: true,
+    }).kind === 'confirmed');
+
   // unconfirmed 即使刷新失败标 stale 也保持展示「尚未确认 · 刷新状态」而非降级为「上次读取」
   const staleState = applyScopedConfigFailure(state1, scopeA, new Error('offline'));
   const noticeWhileStaleUnconfirmed = resolveVariantInlineNotice({
@@ -399,11 +455,13 @@ ck('ComposerModelPalette only autoFocuses on desktop and removes inline variant 
   paletteSrc.includes('autoFocus={desktop}')
   && !paletteSrc.includes('autoFocus\n')
   && !paletteSrc.includes('testID="node-variant-row"'));
-ck('ComposerModelPalette promotes accepted-but-unconfirmed applyModel/saveAcpModel exits to ChatScreen unconfirmed lock',
+ck('ComposerModelPalette promotes accepted-but-unconfirmed applyModel/saveAcpModel exits to ChatScreen unconfirmed lock with requireEffectiveModel:true',
   /!verdict\.confirmed && !verdict\.ackOnly[\s\S]{0,280}onUncertainModelWrite\?\.\([\s\S]{0,260}updateId:\s*res\.update_id[\s\S]{0,120}requireEffectiveModel:\s*true/.test(paletteSrc)
   && /if \(verdict\.ackOnly\)[\s\S]{0,280}onUncertainModelWrite\?\.\([\s\S]{0,260}updateId:\s*res\.update_id/.test(paletteSrc)
   && /status === 'restarting'[\s\S]{0,280}onUncertainModelWrite\?\.\([\s\S]{0,260}updateId:\s*res\.update_id/.test(paletteSrc)
-  && /acpRestarting/.test(paletteSrc) && /onUncertainModelWrite\?\.\([\s\S]{0,260}updateId:\s*res\.update_id[\s\S]{0,160}reason:\s*'restarting'/.test(paletteSrc));
+  && /acpRestarting/.test(paletteSrc)
+  && /saveAcpModel[\s\S]{0,4000}evaluateModelWriteReadback\([\s\S]{0,360}requireEffectiveModel:\s*true/.test(paletteSrc)
+  && !paletteSrc.includes('requireEffectiveModel: false'));
 ck('ChatScreen gates both pickers on nodeWriteBlocked, surfaces model unconfirmed notice on OpenCode V2 too, and never pre-clears model unconfirmed on refresh',
   chatSrc.includes('externalWriteBusy={nodeWriteBlocked}')
   && chatSrc.includes('writeLocked={nodeWriteBlocked}')

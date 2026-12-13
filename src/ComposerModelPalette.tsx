@@ -32,7 +32,6 @@ import { catalogErrorText, isOpenCodeV2Node, mergeReportedVariants, peerCatalogW
 import {
   acpModelChoices,
   acpModelErrorText,
-  classifyAcpSaveOutcome,
   filterAndGroupAgyModels,
   isAcpModelRuntime,
   isAgyRuntime,
@@ -41,7 +40,7 @@ import {
 import { nodeProviderDaemon } from './node-provider-target';
 import { modelControlAvailability } from './node-model-change';
 import { buildConfigPatch, variantAfterModelSwitch, type VariantChoices } from './node-variant-patch';
-import { isUncertainNodeConfigWriteResult, pickAccessibleAccent } from './composer-variant-state';
+import { evaluateModelWriteReadback, isUncertainNodeConfigWriteResult, pickAccessibleAccent } from './composer-variant-state';
 import { composerAgentCurrent, composerAgentSectionVisible, composerAgentSwitchable, composerAgents, confirmComposerAgentSwitch } from './composer-agent';
 import './i18n-composer-agent';
 import {
@@ -774,7 +773,7 @@ export default function ComposerModelPalette({
               baseRevision,
               updateId: undefined,
               applyMode: acpEffectiveApplyMode,
-              requireEffectiveModel: false,
+              requireEffectiveModel: true,
               reason: res.error || 'transport_uncertain',
             });
             setAcpNotice(t('chat.variantStatus.unconfirmed'));
@@ -794,37 +793,33 @@ export default function ComposerModelPalette({
         const expectHot = effectiveApplyMode === 'hot';
         const pollDelays = expectHot ? [300, 600, 900, 1200] : [200];
         let after: NodeConfigRead | null = null;
-        let outcome = classifyAcpSaveOutcome({
-          applyMode: effectiveApplyMode,
-          after: null,
-          updateId: res.update_id,
-          requested: checked.value,
-          baseRevision,
-        });
+        let judged: ReturnType<typeof evaluateModelWriteReadback> = { kind: 'pending', reason: 'restarting' };
         for (let i = 0; i < pollDelays.length; i += 1) {
           await new Promise(resolve => setTimeout(resolve, pollDelays[i]));
           after = await fetchNodeConfig(cfgRef.current, node.node_id).catch(() => null);
-          outcome = classifyAcpSaveOutcome({
-            applyMode: effectiveApplyMode,
+          judged = evaluateModelWriteReadback({
             after,
             updateId: res.update_id,
-            requested: checked.value,
+            requestedModel: checked.value,
+            previousModel: activeAcpModel,
             baseRevision,
+            applyMode: effectiveApplyMode,
+            requireEffectiveModel: true,
           });
-          if (outcome.kind === 'applied' || outcome.kind === 'failed') break;
+          if (judged.kind === 'confirmed' || judged.kind === 'rejected') break;
         }
         // 无论终局如何都换上最新配置：revision 已抬高，留旧值下次必撞 revision_conflict。
         if (after) {
           setConfig(after);
           readbackRef.current(after);
         }
-        if (outcome.kind === 'failed') {
-          setAcpError(t('chat.modelPicker.failed', { message: outcome.reason }));
+        if (judged.kind === 'rejected') {
+          setAcpError(t('chat.modelPicker.failed', { message: judged.reason }));
           return;
         }
-        if (outcome.kind === 'applied') {
+        if (judged.kind === 'confirmed') {
           setAcpDraft('');
-          if (outcome.hot) {
+          if (expectHot) {
             setAcpNotice(t('chat.modelPicker.acpHotApplied', { value: checked.value }));
             if (opts?.closeOnHotApplied) { closeRef.current(); return; }
           } else {
@@ -832,7 +827,8 @@ export default function ComposerModelPalette({
           }
           return;
         }
-        // 已受理但尚未确认终态：通知聊天层保持同节点 unconfirmed 互斥锁直至只读刷新确认终态。
+        // #88053：已受理但尚未读回匹配本次 update_id 终局 applied + 目标模型生效，
+        // 通知聊天层以 requireEffectiveModel=true 保持同节点 unconfirmed 互斥锁直至真实生效或终局失败。
         onUncertainModelWrite?.({
           nodeId: node.node_id,
           requestedModel: checked.value,
@@ -840,8 +836,8 @@ export default function ComposerModelPalette({
           baseRevision,
           updateId: res.update_id,
           applyMode: effectiveApplyMode,
-          requireEffectiveModel: false,
-          reason: 'restarting',
+          requireEffectiveModel: true,
+          reason: judged.reason,
         });
         setAcpDraft('');
         setAcpNotice(t('chat.modelPicker.acpRestarting', { value: checked.value }));
@@ -854,7 +850,7 @@ export default function ComposerModelPalette({
             baseRevision: acpBaseRevision,
             updateId: acpAcceptedUpdateId,
             applyMode: acpEffectiveApplyMode,
-            requireEffectiveModel: false,
+            requireEffectiveModel: true,
             reason: e instanceof Error ? e.message : String(e),
           });
           setAcpNotice(t('chat.variantStatus.unconfirmed'));
@@ -1157,6 +1153,7 @@ export default function ComposerModelPalette({
           accessibilityState={{ busy: acpSaving, disabled: acpSaving || effectiveBusy }}
           disabled={acpSaving || effectiveBusy}
           onPress={() => { void saveAcpModel(); }}
+          {...(Platform.OS === 'web' ? { 'aria-disabled': acpSaving || effectiveBusy } as object : {})}
           style={[styles.acpSave, (acpSaving || effectiveBusy) && { opacity: 0.55 }]}
         >
           <Text style={styles.acpSaveText}>{acpSaving ? t('chat.modelPicker.acpSaving') : t('chat.modelPicker.acpSave')}</Text>

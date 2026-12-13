@@ -103,6 +103,19 @@ function fixtureScript() {
       model: 'gemini-4-neon-xhigh',
       model_effective: 'gemini-4-neon-xhigh',
     },
+    Grok: {
+      alias: '通信GrokACP',
+      node_id: 'n_grok',
+      network_id: 'net-sweep',
+      runtime: 'grok-build-acp',
+      status: 'idle',
+      version: '2.5.0-preview.321',
+      config_revision: 1,
+      config_update_capable: true,
+      model: 'grok-3-fast',
+      model_effective: 'grok-3-fast',
+      last_update: { update_id: 'u_prev_A', status: 'applied', terminal: true, requested_model: 'grok-3-fast' },
+    },
   };
   delete window.__vNodes.Missing.modelVariant;
   delete window.__vNodes.Unavail.modelVariant;
@@ -206,6 +219,14 @@ function fixtureScript() {
       if (window.__vMode === 'http-502-accepted-delayed') {
         // Hub received the request, response dropped with HTTP 502, and node hasn't reported new state yet.
         return { __status: 502, error: 'Bad Gateway' };
+      }
+      if (window.__vMode === 'acp-restart-stale-id' && args.patch.model) {
+        // #88053：非 AGY ACP restart 提交请求 B 后，config_revision 递增且 config.model 已写目标值 B，
+        // 但 last_update 仍是旧请求 A 且 model_effective 仍为旧模型，绝不可提前解锁！
+        n.config_revision += 1;
+        n.model = args.patch.model;
+        window.__vLastGrokUpdateId = update_id;
+        return mcp({ ok: true, update_id, apply_mode: 'restart' });
       }
       if (window.__vMode === 'model-ack-old-readback' && args.patch.model) {
         // #88051：OpenCode V2 提交已受理（返回 ACK + update_id），但 model_effective 持续保持旧值超出短轮询窗口。
@@ -987,6 +1008,93 @@ try {
       (await page.evaluate(() => window.__vWrites.length)) === agyWritesBefore502 + 2);
 
     ck('390 AGY run has no page errors', errors.length === 0, errors.join(' | '));
+    await ctx.close();
+  }
+
+  // =========================================================================
+  // 4) DESKTOP 1280x900 NON-AGY ACP RESTART (#88053) — Stale update_id A & applied-with-old-effective MUST keep unconfirmed
+  // =========================================================================
+  {
+    const { ctx, page, errors } = await openChat({ mobile: false, alias: '通信GrokACP' });
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-model"]')?.textContent || '').trim() === 'grok-3-fast', null, { timeout: 10000 });
+    await page.waitForFunction(() => window.__vConfigReads >= 1, null, { timeout: 10000 });
+
+    await page.evaluate(() => { window.__vMode = 'acp-restart-stale-id'; window.__vConfirmDelayMs = 0; });
+    const grokWritesBefore = await page.evaluate(() => window.__vWrites.length);
+    await page.getByTestId('composer-model-entry').click();
+    await page.getByTestId('model-palette-acp-input').waitFor({ timeout: 5000 });
+    await page.getByTestId('model-palette-acp-input').fill('grok-4-reasoning');
+    await page.getByTestId('model-palette-acp-save').click();
+    await page.getByTestId('model-palette-unconfirmed').waitFor({ timeout: 5000 });
+    await page.getByTestId('model-palette-close').click();
+    await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 2000 });
+    await page.getByTestId('composer-model-refresh').waitFor({ timeout: 5000 });
+    ck('1280 non-AGY ACP restart with rev+1, config.model=B, stale update_id A & old model_effective enters 尚未确认 · 刷新状态',
+      (await page.getByTestId('composer-model-refresh').innerText()).includes('尚未确认 · 刷新状态')
+      && (await modelText(page)).trim() === 'grok-3-fast'
+      && (await page.evaluate(() => window.__vWrites.length)) === grokWritesBefore + 1);
+
+    // Reopen ACP panel while unconfirmed -> save disabled, clicking/submitting produces 0 extra writes (total writes stays +1).
+    await page.getByTestId('composer-model-entry').click();
+    await page.getByTestId('model-palette-unconfirmed').waitFor({ timeout: 5000 });
+    const acpSaveDisabled = await page.getByTestId('model-palette-acp-save').getAttribute('aria-disabled');
+    await page.getByTestId('model-palette-acp-input').fill('grok-4-other');
+    await page.getByTestId('model-palette-acp-save').click({ force: true }).catch(() => {});
+    await page.getByTestId('model-palette-acp-input').press('Enter').catch(() => {});
+    await page.getByTestId('model-palette-close').click();
+    await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 2000 });
+    ck('1280 non-AGY ACP unconfirmed locks reopened ACP picker against re-write (total writes stays +1)',
+      acpSaveDisabled === 'true'
+      && (await page.evaluate(() => window.__vWrites.length)) === grokWritesBefore + 1);
+
+    // Refresh #1: config_revision > baseRevision & config.model=B, but last_update.update_id=A & model_effective=old -> MUST stay unconfirmed!
+    const grokReadsBeforeStaleId = await page.evaluate(() => window.__vConfigReads);
+    await page.getByTestId('composer-model-refresh').click();
+    await page.waitForFunction(prev => window.__vConfigReads > prev, grokReadsBeforeStaleId, { timeout: 5000 });
+    await page.waitForTimeout(120);
+    ck('1280 non-AGY ACP refresh with stale update_id A + rev+1 + config.model=B keeps 尚未确认 · 刷新状态 (total writes stays +1)',
+      (await page.getByTestId('composer-model-refresh').count()) === 1
+      && (await page.getByTestId('composer-model-refresh').innerText()).includes('尚未确认 · 刷新状态')
+      && (await page.evaluate(() => window.__vWrites.length)) === grokWritesBefore + 1);
+
+    // Refresh #2: last_update.update_id=B & status=applied, but model_effective still old -> MUST stay unconfirmed!
+    await page.evaluate(() => {
+      window.__vNodes.Grok.last_update = {
+        update_id: window.__vLastGrokUpdateId,
+        status: 'applied',
+        terminal: true,
+        requested_model: 'grok-4-reasoning',
+      };
+    });
+    const grokReadsBeforeOldEff = await page.evaluate(() => window.__vConfigReads);
+    await page.getByTestId('composer-model-refresh').click();
+    await page.waitForFunction(prev => window.__vConfigReads > prev, grokReadsBeforeOldEff, { timeout: 5000 });
+    await page.waitForTimeout(120);
+    ck('1280 non-AGY ACP refresh with update_id B applied + old model_effective keeps 尚未确认 · 刷新状态 (total writes stays +1)',
+      (await page.getByTestId('composer-model-refresh').count()) === 1
+      && (await page.getByTestId('composer-model-refresh').innerText()).includes('尚未确认 · 刷新状态')
+      && (await page.evaluate(() => window.__vWrites.length)) === grokWritesBefore + 1);
+
+    // Refresh #3: last_update.update_id=B terminal applied + model_effective=B -> unlocks via read-only refresh (0 extra writes)!
+    await page.evaluate(() => { window.__vNodes.Grok.model_effective = 'grok-4-reasoning'; });
+    await page.getByTestId('composer-model-refresh').click();
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-model"]')?.textContent || '').trim() === 'grok-4-reasoning'
+      && !document.querySelector('[data-testid="composer-model-refresh"]'), null, { timeout: 5000 });
+    ck('1280 non-AGY ACP matching update_id B terminal applied + effective model B unlocks via read-only refresh (0 extra writes)',
+      (await page.evaluate(() => window.__vWrites.length)) === grokWritesBefore + 1);
+
+    // Confirm writability restored: switch to grok-4-fast cleanly!
+    await page.evaluate(() => { window.__vMode = 'applied'; });
+    await page.getByTestId('composer-model-entry').click();
+    await page.getByTestId('model-palette-acp-input').waitFor({ timeout: 5000 });
+    await page.getByTestId('model-palette-acp-input').fill('grok-4-fast');
+    await page.getByTestId('model-palette-acp-save').click();
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-model"]')?.textContent || '').trim() === 'grok-4-fast'
+      && !document.querySelector('[data-testid="model-palette-unconfirmed"]'), null, { timeout: 5000 });
+    ck('1280 non-AGY ACP writability restores cleanly after read-only refresh unlock',
+      (await page.evaluate(() => window.__vWrites.length)) === grokWritesBefore + 2);
+
+    ck('1280 non-AGY ACP run has no page errors', errors.length === 0, errors.join(' | '));
     await ctx.close();
   }
 
