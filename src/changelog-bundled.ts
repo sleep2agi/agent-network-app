@@ -5,6 +5,11 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.704:",
+  "选主机改成一键分组列表（#6160 / PR #2009）",
+  "",
+  "- 选主机的界面换成更紧凑的分组列表，点一下就能选，不用再展开多层。",
+  "",
   "What's new in 0.2.703:",
   "「需要你」提醒条重做（#6158 / PR #2006）",
   "",
