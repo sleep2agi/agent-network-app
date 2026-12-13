@@ -354,7 +354,7 @@ async function inspectPopoverGeometry(page) {
       hasH24Trend: document.querySelectorAll('[data-testid="chat-context-popover-trend-h24"]').length,
     }));
     await page.screenshot({ path: `${OUT}/desktop-popover-ratio-d7.png` });
-    ck('DoD 3 切「近 7 天」后主数/输入输出/缓存/趋势同周期切到 18M/910M/d7，且本轮占比仍为已用 38%',
+    ck('DoD 3 切「近 7 天」（Space 键）后主数/输入输出/缓存/趋势同周期切到 18M/910M/d7，且本轮占比仍为已用 38%',
       d7Check.total === '18M tokens'
       && d7Check.input === '输入 16.2M'
       && d7Check.output === '输出 1.8M'
@@ -363,6 +363,17 @@ async function inspectPopoverGeometry(page) {
       && d7Check.hasD7Trend === 1
       && d7Check.hasH24Trend === 0,
       JSON.stringify(d7Check));
+
+    // Enter 键切回「近 24 小时」验证双键可用且同周期回切
+    const h24Btn = page.locator(tid('chat-context-popover-period-h24')).first();
+    await h24Btn.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(200);
+    const back24Total = (await page.locator(tid('chat-context-popover-usage-total')).first().textContent())?.trim();
+    const back24Trend = await page.locator(tid('chat-context-popover-trend-h24')).count();
+    ck('DoD 3/4 Enter 键切回「近 24 小时」主数与趋势同步回到 7M/h24',
+      back24Total === '7M tokens' && back24Trend === 1,
+      JSON.stringify({ back24Total, back24Trend }));
 
     // Esc 关闭 → Path 1 回焦 chat-header-context-ring
     await page.keyboard.press('Escape');

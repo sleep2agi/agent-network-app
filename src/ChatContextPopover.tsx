@@ -63,6 +63,23 @@ function useReduceMotion(): boolean {
   return reduce;
 }
 
+const WEB_PRESSABLE_RESET = Platform.OS === 'web'
+  ? ({ outlineStyle: 'none', WebkitTapHighlightColor: 'transparent' } as any)
+  : null;
+
+function webSpaceKeyProps(onActivate: () => void): Record<string, unknown> {
+  if (Platform.OS !== 'web') return {};
+  return {
+    onKeyDown: (e: { key?: string; repeat?: boolean; preventDefault?: () => void; stopPropagation?: () => void }) => {
+      if (e.key === ' ' || e.key === 'Spacebar') {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        if (!e.repeat) onActivate();
+      }
+    },
+  };
+}
+
 /**
  * Unified desktop chat header entry button (#6163 / #88079).
  * Merges the previous TokenUsageBadge and standalone context ring into one button
@@ -111,8 +128,10 @@ export function ChatContextRingButton({
       accessibilityLabel={entry.a11yLabel}
       onPress={onPress}
       testID={testID}
+      {...(webSpaceKeyProps(onPress) as any)}
       style={({ pressed, hovered, focused }: any) => [
         styles.headerHitTarget,
+        WEB_PRESSABLE_RESET,
         focused && { borderColor: colors.accent },
         pressed && { opacity: 0.78 },
         hovered && { opacity: 0.95 },
@@ -465,8 +484,10 @@ export default function ChatContextPopover({
               accessibilityLabel={t('token.context.close')}
               onPress={onClose}
               testID={`${testID}-close`}
+              {...(webSpaceKeyProps(onClose) as any)}
               style={({ pressed, hovered, focused }: any) => [
                 styles.closeBtn,
+                WEB_PRESSABLE_RESET,
                 hovered && { backgroundColor: colors.rowHover },
                 focused && { borderColor: colors.accent },
                 pressed && { backgroundColor: colors.rowActive },
@@ -506,8 +527,10 @@ export default function ChatContextPopover({
                   accessibilityLabel={t('token.context.retry')}
                   onPress={retrySeries}
                   testID={`${testID}-retry`}
+                  {...(webSpaceKeyProps(retrySeries) as any)}
                   style={({ pressed, hovered, focused }: any) => [
                     styles.retryBtn,
+                    WEB_PRESSABLE_RESET,
                     hovered && { backgroundColor: colors.rowHover },
                     focused && { borderColor: colors.accent },
                     pressed && { backgroundColor: colors.rowActive },
@@ -609,11 +632,30 @@ export default function ChatContextPopover({
                                   testID={`${testID}-period-${key}`}
                                   accessibilityRole="tab"
                                   accessibilityState={{ selected: on }}
-                                  {...(Platform.OS === 'web' ? ({ 'aria-selected': on } as any) : {})}
+                                  {...(Platform.OS === 'web'
+                                    ? ({
+                                        'aria-selected': on,
+                                        onKeyDown: (e: any) => {
+                                          if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+                                            e.preventDefault?.();
+                                            e.stopPropagation?.();
+                                            if (!e.repeat) setSelectedPeriod(key);
+                                          } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                                            e.preventDefault?.();
+                                            e.stopPropagation?.();
+                                            const nextKey: UsagePeriodKey = key === 'h24' ? 'd7' : 'h24';
+                                            setSelectedPeriod(nextKey);
+                                            const doc = (globalThis as any).document;
+                                            doc?.querySelector?.(`[data-testid="${testID}-period-${nextKey}"]`)?.focus?.();
+                                          }
+                                        },
+                                      } as any)
+                                    : {})}
                                   accessibilityLabel={label}
                                   onPress={() => setSelectedPeriod(key)}
                                   style={({ pressed, hovered, focused }: any) => [
                                     styles.periodBtn,
+                                    WEB_PRESSABLE_RESET,
                                     on && { backgroundColor: colors.railActiveBg },
                                     !on && hovered && { backgroundColor: colors.rowHover },
                                     focused && { borderColor: colors.accent },
@@ -720,8 +762,10 @@ export default function ChatContextPopover({
                       accessibilityLabel={t('token.context.retry')}
                       onPress={retrySeries}
                       testID={`${testID}-retry`}
+                      {...(webSpaceKeyProps(retrySeries) as any)}
                       style={({ pressed, hovered, focused }: any) => [
                         styles.retryBtn,
+                        WEB_PRESSABLE_RESET,
                         hovered && { backgroundColor: colors.rowHover },
                         focused && { borderColor: colors.accent },
                         pressed && { backgroundColor: colors.rowActive },
