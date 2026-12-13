@@ -5,6 +5,12 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.707:",
+  "聊天头的用量入口统一，用量弹层重做（#6163 / PR #2014）",
+  "",
+  "- 顶栏用量入口收成一处，不再分散。",
+  "- 「上下文与用量」弹层换了新样子，时间段页签可以用键盘切换。",
+  "",
   "What's new in 0.2.706:",
   "Codex 运行时提前，旧 SDK 收进高级模式（#6162 / PR #2012）",
   "",
