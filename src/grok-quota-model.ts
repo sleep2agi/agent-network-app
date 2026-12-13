@@ -31,6 +31,7 @@ export type GrokQuotaSource =
 
 export type GrokQuotaStatus = 'ok' | 'exhausted' | 'unknown';
 export type GrokQuotaDetailCode = 'http_402_balance_exhausted';
+export type GrokBillingCycle = 'weekly' | 'monthly';
 export type GrokQuotaLang = 'zh' | 'en';
 export type GrokQuotaTone = 'healthy' | 'warning' | 'critical' | 'neutral';
 
@@ -39,6 +40,7 @@ export interface GrokQuotaSnapshot {
   observed_at: string;
   source: GrokQuotaSource;
   balance_exhausted: boolean;
+  billing_cycle?: GrokBillingCycle | null;
   remaining_pct: number | null;
   used_pct: number | null;
   resets_at: string | null;
@@ -52,6 +54,7 @@ export interface ParsedGrokQuota {
   observed_at: string;
   source: GrokQuotaSource;
   balance_exhausted: boolean;
+  billing_cycle: GrokBillingCycle | null;
   remaining_pct: number | null;
   used_pct: number | null;
   /** Integer display percentage (0..100) ONLY when real percentage exists; null when unobserved (never fabricated 0). */
@@ -72,6 +75,7 @@ export interface GrokQuotaViewModel {
   source: GrokQuotaSource;
   tone: GrokQuotaTone;
   exhausted: boolean;
+  billing_cycle: GrokBillingCycle | null;
   display_pct: number | null;
   remaining_pct: number | null;
   used_pct: number | null;
@@ -82,9 +86,9 @@ export interface GrokQuotaViewModel {
   detail_code: GrokQuotaDetailCode | null;
   needsRefresh: boolean;
   dueKey: string | null;
-  /** Summary text for ChatInfoPanel / NodeDetail card (e.g. `剩余 78%`, `$15.70 / $20.00`, `额度已耗尽`). */
+  /** Summary text for ChatInfoPanel / NodeDetail card (e.g. `周额度剩余 74%`, `月额度剩余 62%`, `剩余 78%`, `$15.70 / $20.00`, `额度已耗尽`). */
   panelSummary: string;
-  /** Compact desktop header capsule text (null when no quantitative/exhausted badge warrants display). */
+  /** Compact desktop header capsule text (`周 74%`, `月 62%`, `剩余 78%`, `剩余 $12.50`, `额度已耗尽`, or null). */
   headerText: string | null;
   /** Accessible screen-reader summary. */
   a11ySummary: string;
@@ -171,6 +175,15 @@ function isSafeModelSlug(slug: string): boolean {
   return MODEL_ID_RE.test(slug) && !/^https?:\/\//i.test(slug);
 }
 
+/** 白名单归一化 Grok 周期枚举（对齐 #6182 / Hub #4237），未知值一律静默降级为 null。 */
+export function normalizeGrokBillingCycle(raw: unknown): GrokBillingCycle | null {
+  if (typeof raw !== 'string') return null;
+  const key = raw.trim().toLowerCase();
+  if (key === 'weekly' || key === 'usage_period_type_weekly') return 'weekly';
+  if (key === 'monthly' || key === 'usage_period_type_monthly') return 'monthly';
+  return null;
+}
+
 /**
  * 严格白名单解析 Hub 投影的 `grok_quota` 快照（对齐 `#4227` `server/src/grok-quota-sanitize.ts`）。
  *
@@ -246,6 +259,8 @@ export function parseGrokQuotaSnapshot(raw: unknown): ParsedGrokQuota | null {
     }
   }
 
+  const billingCycle = normalizeGrokBillingCycle(raw.billing_cycle);
+
   const hasNumericMetric = remainingPct !== null || remainingUsd !== null || limitUsd !== null;
   const hasAnySignal = hasNumericMetric || resetsAt !== null || detailCode !== null;
 
@@ -261,6 +276,7 @@ export function parseGrokQuotaSnapshot(raw: unknown): ParsedGrokQuota | null {
     observed_at: observedAt,
     source,
     balance_exhausted: balanceExhausted,
+    billing_cycle: billingCycle,
     remaining_pct: remainingPct,
     used_pct: usedPct,
     display_pct: displayPct,
@@ -618,12 +634,28 @@ export function buildGrokQuotaViewModel(
   const limUsdStr = formatGrokUsd(parsed.limit_usd);
   const usdPair = remUsdStr && limUsdStr ? `${remUsdStr} / ${limUsdStr}` : remUsdStr;
 
+  const cycle = parsed.billing_cycle ?? null;
+  const cycleShortPct = (pct: number): string => {
+    if (cycle === 'weekly') return lang === 'en' ? `Wk ${pct}%` : `周 ${pct}%`;
+    if (cycle === 'monthly') return lang === 'en' ? `Mo ${pct}%` : `月 ${pct}%`;
+    return lang === 'en' ? `Left ${pct}%` : `剩余 ${pct}%`;
+  };
+  const cycleDetailPct = (pct: number): string => {
+    if (cycle === 'weekly') return lang === 'en' ? `Weekly ${pct}% left` : `周额度剩余 ${pct}%`;
+    if (cycle === 'monthly') return lang === 'en' ? `Monthly ${pct}% left` : `月额度剩余 ${pct}%`;
+    return lang === 'en' ? `${pct}% left` : `剩余 ${pct}%`;
+  };
+
   let panelSummary: string;
   let headerText: string | null;
   if (parsed.exhausted) {
     if (parsed.display_pct !== null) {
-      panelSummary = lang === 'en' ? `${parsed.display_pct}% left · Exhausted` : `剩余 ${parsed.display_pct}% · 额度已耗尽`;
-      headerText = lang === 'en' ? `Grok ${parsed.display_pct}%` : `Grok 剩余 ${parsed.display_pct}%`;
+      panelSummary = lang === 'en'
+        ? `${cycleDetailPct(parsed.display_pct)} · Exhausted`
+        : `${cycleDetailPct(parsed.display_pct)} · 额度已耗尽`;
+      headerText = cycle
+        ? cycleShortPct(parsed.display_pct)
+        : (lang === 'en' ? `Grok ${parsed.display_pct}%` : `Grok 剩余 ${parsed.display_pct}%`);
     } else if (usdPair) {
       panelSummary = lang === 'en' ? `${usdPair} · Exhausted` : `${usdPair} · 额度已耗尽`;
       headerText = lang === 'en' ? 'Grok Exhausted' : 'Grok 额度已耗尽';
@@ -632,9 +664,9 @@ export function buildGrokQuotaViewModel(
       headerText = lang === 'en' ? 'Grok Exhausted' : 'Grok 额度已耗尽';
     }
   } else if (parsed.display_pct !== null) {
-    panelSummary = lang === 'en' ? `${parsed.display_pct}% left` : `剩余 ${parsed.display_pct}%`;
+    panelSummary = cycleDetailPct(parsed.display_pct);
     if (usdPair) panelSummary = `${panelSummary} · ${usdPair}`;
-    headerText = lang === 'en' ? `Left ${parsed.display_pct}%` : `剩余 ${parsed.display_pct}%`;
+    headerText = cycleShortPct(parsed.display_pct);
   } else if (usdPair) {
     panelSummary = lang === 'en' ? `Balance ${usdPair}` : `余额 ${usdPair}`;
     headerText = remUsdStr ? (lang === 'en' ? `Left ${remUsdStr}` : `剩余 ${remUsdStr}`) : null;
@@ -651,6 +683,7 @@ export function buildGrokQuotaViewModel(
     source: parsed.source,
     tone,
     exhausted: parsed.exhausted,
+    billing_cycle: cycle,
     display_pct: parsed.display_pct,
     remaining_pct: parsed.remaining_pct,
     used_pct: parsed.used_pct,

@@ -12,6 +12,7 @@ import { Text, TextInput } from './ui-text';
 
 import { Ionicons } from './icons';
 import { t } from './i18n';
+import { useTranslation } from './i18n-react';
 import { colors, radius, spacing } from './theme';
 import { elevated } from './elevation';
 import { ds } from './ui-scale';
@@ -47,6 +48,23 @@ import {
   normalizeCodexReasoningEffort,
   type CodexReasoningEffort,
 } from './codex-reasoning-effort';
+import { isGrokAcpRuntime } from './grok-login-api';
+import { extractGrokCatalogProjection } from './grok-quota-model';
+import { pickAccessibleColor } from './codex-quota-model';
+import {
+  buildGrokEffortSwitchPatch,
+  buildGrokModelSwitchPatch,
+  clearGrokPendingWriteGuarded,
+  evaluateGrokConfigReadback,
+  grokConfigScopeKey,
+  grokEffortLabel,
+  isGrokExplicitConfigReject,
+  nextGrokWriteGen,
+  resolveGrokEffortChipColors,
+  resolveGrokPaletteState,
+  setGrokPendingWriteGuarded,
+  type GrokPendingConfigWrite,
+} from './grok-model-palette';
 import { nodeProviderDaemon } from './node-provider-target';
 import { modelControlAvailability } from './node-model-change';
 import { buildConfigPatch, variantAfterModelSwitch, type VariantChoices } from './node-variant-patch';
@@ -94,6 +112,10 @@ interface Props {
   externalWriteBusy?: boolean;
   /** 同节点当前是否处于「尚未确认」锁定态（允许查看状态与只读刷新，禁止发起新写入）。 */
   unconfirmedLocked?: boolean;
+  /** #6174 R1 (#88273 / #88328)：聊天层持有的 Grok 模型/思考深度共享未确认锁，按 (scopeKey, writeGen) 条件更新。 */
+  grokPendingWrite?: GrokPendingConfigWrite | null;
+  onGrokPendingWriteSet?: (next: GrokPendingConfigWrite) => void;
+  onGrokPendingWriteClear?: (scopeKey: string, writeGen: number) => void;
   onRefreshUnconfirmed?: () => void;
   onUncertainModelWrite?: (info: {
     nodeId: string;
@@ -236,6 +258,9 @@ export default function ComposerModelPalette({
   currentVariant,
   externalWriteBusy = false,
   unconfirmedLocked = false,
+  grokPendingWrite: externalGrokPendingWrite,
+  onGrokPendingWriteSet,
+  onGrokPendingWriteClear,
   onRefreshUnconfirmed,
   onUncertainModelWrite,
   onWriteBusyChange,
@@ -249,6 +274,8 @@ export default function ComposerModelPalette({
   onProviderChanged,
 }: Props) {
   const styles = makeStyles();
+  const { language } = useTranslation();
+  const paletteLang: 'zh' | 'en' = language === 'en' ? 'en' : 'zh';
   const { height: windowHeight } = useWindowDimensions();
   const [query, setQuery] = useState('');
   const [providerModalOpen, setProviderModalOpen] = useState(false);
@@ -305,6 +332,46 @@ export default function ComposerModelPalette({
       : false
   ));
   const [agyCustomOpen, setAgyCustomOpen] = useState(false);
+  const [localGrokPendingWrite, setLocalGrokPendingWrite] = useState<GrokPendingConfigWrite | null>(null);
+  const [grokRefreshing, setGrokRefreshing] = useState(false);
+  const [grokFocusedKey, setGrokFocusedKey] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const grokRefreshGenRef = useRef(0);
+  useEffect(() => () => {
+    mountedRef.current = false;
+    grokRefreshGenRef.current += 1;
+  }, []);
+  const grokPendingSetRef = useRef(onGrokPendingWriteSet);
+  grokPendingSetRef.current = onGrokPendingWriteSet;
+  const grokPendingClearRef = useRef(onGrokPendingWriteClear);
+  grokPendingClearRef.current = onGrokPendingWriteClear;
+  const activeGrokScope = grokConfigScopeKey(cfg, node?.node_id ?? null);
+  const grokScopeRef = useRef(activeGrokScope);
+  grokScopeRef.current = activeGrokScope;
+  const rawGrokPending = externalGrokPendingWrite !== undefined ? externalGrokPendingWrite : localGrokPendingWrite;
+  const grokPendingWrite = rawGrokPending && rawGrokPending.scopeKey === activeGrokScope ? rawGrokPending : null;
+  const grokPendingWriteRef = useRef(grokPendingWrite);
+  grokPendingWriteRef.current = grokPendingWrite;
+  const setGrokPendingWrite = (next: GrokPendingConfigWrite) => {
+    if (grokPendingSetRef.current) {
+      grokPendingSetRef.current(next);
+    } else if (mountedRef.current) {
+      setLocalGrokPendingWrite(prev => setGrokPendingWriteGuarded(prev, next, grokScopeRef.current));
+    }
+  };
+  const clearGrokPendingWrite = (scopeKey: string, writeGen: number) => {
+    if (grokPendingClearRef.current) {
+      grokPendingClearRef.current(scopeKey, writeGen);
+    } else if (mountedRef.current) {
+      setLocalGrokPendingWrite(prev => clearGrokPendingWriteGuarded(prev, scopeKey, writeGen));
+    }
+  };
+  useEffect(() => {
+    grokRefreshGenRef.current += 1;
+    setLocalGrokPendingWrite(null);
+    setGrokRefreshing(false);
+    setGrokFocusedKey(null);
+  }, [node?.node_id, cfg.profileId, cfg.serverUrl, cfg.networkId]);
   // #4976 跟进：loading 超过 4 秒就换成「还剩多少秒会出结果」，别让人对着同一句话干等。
   const [loadingElapsedSec, setLoadingElapsedSec] = useState(0);
   useEffect(() => {
@@ -538,7 +605,12 @@ export default function ComposerModelPalette({
   // 所以不能按「非 V2」锁成只读卡 —— 那是 admin 截图里「选不了模型」的直接原因。
   const acpRuntime = !!node && isAcpModelRuntime(node.runtime);
   const codexRuntime = !!node && isCodexModelPaletteRuntime(node.runtime);
-  // #6176 PR 2B — Codex / AGY 节点自报模型清单持久化到本地有界缓存，冷启动/切会话打开面板 0ms 秒出。
+  const grokAcpRuntime = !!node && isGrokAcpRuntime(node.runtime);
+  const grokCatalog = useMemo(
+    () => (grokAcpRuntime ? extractGrokCatalogProjection(node, null, config ?? null) : null),
+    [grokAcpRuntime, node, config],
+  );
+  // #6176 PR 2B / #6174 PR 3B — Codex / Grok ACP / AGY 节点自报模型清单持久化到本地有界缓存，冷启动/切会话打开面板 0ms 秒出。
   useEffect(() => {
     if (!runtimeModelsScope || !node) return;
     if (codexRuntime) {
@@ -547,6 +619,10 @@ export default function ComposerModelPalette({
       if (Array.isArray(liveModels) && liveModels.length > 0) {
         setScopedRuntimeModelsCache(runtimeModelsScope, liveModels, { efforts: liveEfforts ?? null });
       }
+    } else if (grokAcpRuntime && grokCatalog && grokCatalog.models.length > 0) {
+      setScopedRuntimeModelsCache(runtimeModelsScope, grokCatalog.models, {
+        efforts: grokCatalog.efforts.length > 0 ? grokCatalog.efforts : null,
+      });
     } else if (isAgyRuntime(node.runtime)) {
       if (Array.isArray(node.agy_models) && node.agy_models.length > 0) {
         setScopedRuntimeModelsCache(runtimeModelsScope, node.agy_models);
@@ -557,7 +633,10 @@ export default function ComposerModelPalette({
     node?.node_id,
     node?.runtime,
     codexRuntime,
+    grokAcpRuntime,
     (config?.codex_models ?? node?.codex_models ?? []).join('|'),
+    (grokCatalog?.models ?? []).join('|'),
+    (grokCatalog?.efforts ?? []).join('|'),
     (node?.agy_models ?? []).join('|'),
   ]);
   const knownNonV2 = !!node && !codexRuntime && !acpRuntime && (generation === 'v1' || (!!node.runtime && !v2));
@@ -909,6 +988,449 @@ export default function ComposerModelPalette({
         </Text>
       </PaletteSurface>
     );
+  }
+
+  // #6174 (PR 3B) — Grok ACP 动态模型目录与逐模型思考深度（4→3→0 档动态重算、热切与本地缓存秒开）。
+  // 当节点具备上报/缓存的 grok_models 或声明热切能力时走动态目录面板；老版 1.0.24 无目录节点优雅回退下方手输 ACP 面板。
+  if (grokAcpRuntime && grokCatalog) {
+    const cachedGrok = getScopedRuntimeModelsCache(runtimeModelsScope);
+    const grokPalette = resolveGrokPaletteState({
+      catalog: grokCatalog,
+      cachedModels: cachedGrok?.models,
+      cachedEfforts: cachedGrok?.efforts,
+      configuredModel: config?.model ?? null,
+      currentModel,
+      readbackEffort: config?.flags?.modelReasoningEffort,
+    });
+    if (grokPalette.models.length > 0 || grokCatalog.hotConfigCapable || grokCatalog.hotModelCapable) {
+      const grokHotCapable = grokCatalog.hotConfigCapable || grokCatalog.hotModelCapable;
+      const grokAvailability = modelControlAvailability(config ?? null, { hotModel: grokHotCapable });
+      const q = query.trim().toLowerCase();
+      const filteredModels = q
+        ? grokPalette.models.filter(m => m.toLowerCase().includes(q))
+        : grokPalette.models;
+      const grokUnconfirmed = !!grokPendingWrite || unconfirmedLocked;
+      const grokWriteDisabled = acpSaving || effectiveBusy || grokUnconfirmed || !grokAvailability.enabled;
+      const grokCheckColor = pickAccessibleColor(colors.accent, colors.card, 3, colors.text);
+      const grokFocusRingColor = pickAccessibleColor(colors.accent, colors.card, 3, colors.text);
+      const grokSubText = pickAccessibleColor(colors.textSecondary, colors.card, 4.5, colors.text);
+      const grokRefreshText = pickAccessibleColor(colors.accent, colors.card, 4.5, colors.text);
+
+      const handleRefreshGrokReadback = async () => {
+        if (!node || grokRefreshing) return;
+        const targetNodeId = node.node_id;
+        const pendingAtStart = grokPendingWrite;
+        const scopeAtStart = activeGrokScope;
+        const myRefreshGen = ++grokRefreshGenRef.current;
+        setGrokRefreshing(true);
+        setAcpError(null);
+        try {
+          const latest = await fetchNodeConfig(cfgRef.current, targetNodeId).catch(() => null);
+          // #88328 阻断 2：面板已卸载、作用域已切换、或已有更新的刷新/写入代次时，
+          // 迟到快照一律丢弃，严禁回填旧配置或清除更新后的新写锁。
+          if (
+            !mountedRef.current
+            || grokScopeRef.current !== scopeAtStart
+            || grokRefreshGenRef.current !== myRefreshGen
+          ) {
+            return;
+          }
+          const currentPending = grokPendingWriteRef.current;
+          const pendingStillSame = !pendingAtStart
+            || (!!currentPending
+              && currentPending.scopeKey === pendingAtStart.scopeKey
+              && currentPending.writeGen === pendingAtStart.writeGen);
+          if (!pendingStillSame) return;
+
+          if (latest) {
+            setConfig(latest);
+            readbackRef.current(latest);
+            if (pendingAtStart && pendingAtStart.scopeKey === scopeAtStart) {
+              const outcome = evaluateGrokConfigReadback({
+                expectedModel: pendingAtStart.expectedModel,
+                expectedEffort: pendingAtStart.expectedEffort,
+                targetModel: pendingAtStart.targetModel,
+                baseRevision: pendingAtStart.baseRevision,
+                baseUpdateId: pendingAtStart.baseUpdateId,
+                updateId: pendingAtStart.updateId,
+                after: latest,
+              });
+              if (outcome.kind === 'confirmed') {
+                clearGrokPendingWrite(pendingAtStart.scopeKey, pendingAtStart.writeGen);
+                setAcpNotice(pendingAtStart.hot
+                  ? t('chat.modelPicker.grokHotApplied', { value: pendingAtStart.label })
+                  : t('chat.modelPicker.grokRestartApplied', { value: pendingAtStart.label }));
+              } else if (outcome.kind === 'rejected') {
+                clearGrokPendingWrite(pendingAtStart.scopeKey, pendingAtStart.writeGen);
+                setAcpError(t('chat.modelPicker.failed', { message: outcome.reason }));
+              }
+            }
+          }
+          onRefreshUnconfirmed?.();
+        } finally {
+          if (mountedRef.current && grokRefreshGenRef.current === myRefreshGen) {
+            setGrokRefreshing(false);
+          }
+        }
+      };
+
+      const saveGrokPatch = async (
+        patch: { model?: string; flags?: { modelReasoningEffort: string } },
+        label: string,
+      ) => {
+        if (!node || grokWriteDisabled) return;
+        const targetNodeId = node.node_id;
+        const scopeAtStart = activeGrokScope;
+        const targetModelForEffort = patch.flags?.modelReasoningEffort ? grokPalette.activeModel : undefined;
+        const myWriteGen = nextGrokWriteGen();
+        const myRefreshGen = ++grokRefreshGenRef.current;
+        setAcpSaving(true);
+        writeBusyRef.current?.(true);
+        setAcpError(null);
+        setAcpNotice(null);
+        let lockedBaseRevision = config?.config_revision ?? 0;
+        let lockedBaseUpdateId = config?.last_update?.update_id ?? null;
+        try {
+          let activeConfig = config ?? null;
+          if (!activeConfig) {
+            activeConfig = await fetchNodeConfig(cfgRef.current, targetNodeId).catch(() => null);
+            if (activeConfig && mountedRef.current && grokScopeRef.current === scopeAtStart && grokRefreshGenRef.current === myRefreshGen) {
+              setConfig(activeConfig);
+              readbackRef.current(activeConfig);
+            }
+          }
+          if (!activeConfig) {
+            if (mountedRef.current) setAcpError(t('chat.modelPicker.noConfig'));
+            return;
+          }
+          lockedBaseRevision = activeConfig.config_revision;
+          lockedBaseUpdateId = activeConfig.last_update?.update_id ?? null;
+          const res = await updateNodeConfig(cfgRef.current, {
+            nodeId: targetNodeId,
+            baseRevision: lockedBaseRevision,
+            patch,
+          });
+          if (!res.ok) {
+            if (res.conflict) {
+              if (mountedRef.current && grokScopeRef.current === scopeAtStart) {
+                await reloadConfig();
+              }
+              clearGrokPendingWrite(scopeAtStart, myWriteGen);
+              if (mountedRef.current) setAcpError(t('chat.modelPicker.conflict'));
+              return;
+            }
+            if (isGrokExplicitConfigReject(res)) {
+              clearGrokPendingWrite(scopeAtStart, myWriteGen);
+              if (mountedRef.current) setAcpError(t('chat.modelPicker.failed', { message: res.error }));
+              return;
+            }
+            // #88273 / #88328：提交超时 / 5xx / 响应丢失等结果不明场景，绝不提前解锁或误报失败，
+            // 立即移交聊天层共享未确认写锁，仅允许只读刷新核实。
+            setGrokPendingWrite({
+              writeGen: myWriteGen,
+              scopeKey: scopeAtStart,
+              nodeId: targetNodeId,
+              expectedModel: patch.model,
+              expectedEffort: patch.flags?.modelReasoningEffort,
+              targetModel: targetModelForEffort,
+              baseRevision: lockedBaseRevision,
+              baseUpdateId: lockedBaseUpdateId,
+              updateId: null,
+              label,
+              hot: grokHotCapable,
+              submittedAtMs: Date.now(),
+            });
+            return;
+          }
+          const effectiveApplyMode = res.apply_mode ?? (grokHotCapable ? 'hot' : 'restart');
+          const expectHot = effectiveApplyMode === 'hot';
+          const receiptUpdateId = res.update_id?.trim() || null;
+          const pendingRecord: GrokPendingConfigWrite = {
+            writeGen: myWriteGen,
+            scopeKey: scopeAtStart,
+            nodeId: targetNodeId,
+            expectedModel: patch.model,
+            expectedEffort: patch.flags?.modelReasoningEffort,
+            targetModel: targetModelForEffort,
+            baseRevision: lockedBaseRevision,
+            baseUpdateId: lockedBaseUpdateId,
+            updateId: receiptUpdateId,
+            label,
+            hot: expectHot,
+            submittedAtMs: Date.now(),
+          };
+          // 提交拿到回执即刻挂入聊天层未确认锁，关闭面板也不丢失写锁与本次 update_id。
+          setGrokPendingWrite(pendingRecord);
+
+          const pollDelays = expectHot ? [300, 600, 900] : [250, 600];
+          let after: NodeConfigRead | null = null;
+          let outcome: ReturnType<typeof evaluateGrokConfigReadback> = { kind: 'unconfirmed' };
+          for (let i = 0; i < pollDelays.length; i += 1) {
+            await new Promise(resolve => setTimeout(resolve, pollDelays[i]));
+            if (!mountedRef.current || grokScopeRef.current !== scopeAtStart || grokRefreshGenRef.current !== myRefreshGen) {
+              return;
+            }
+            after = await fetchNodeConfig(cfgRef.current, targetNodeId).catch(() => null);
+            if (!mountedRef.current || grokScopeRef.current !== scopeAtStart || grokRefreshGenRef.current !== myRefreshGen) {
+              return;
+            }
+            if (after) {
+              setConfig(after);
+              readbackRef.current(after);
+              outcome = evaluateGrokConfigReadback({
+                expectedModel: patch.model,
+                expectedEffort: patch.flags?.modelReasoningEffort,
+                targetModel: targetModelForEffort,
+                baseRevision: lockedBaseRevision,
+                baseUpdateId: lockedBaseUpdateId,
+                updateId: receiptUpdateId,
+                after,
+              });
+              if (outcome.kind !== 'unconfirmed') break;
+            }
+          }
+          if (!mountedRef.current || grokScopeRef.current !== scopeAtStart || grokRefreshGenRef.current !== myRefreshGen) {
+            return;
+          }
+          if (outcome.kind === 'confirmed') {
+            clearGrokPendingWrite(scopeAtStart, myWriteGen);
+            setAcpNotice(expectHot
+              ? t('chat.modelPicker.grokHotApplied', { value: label })
+              : t('chat.modelPicker.grokRestartApplied', { value: label }));
+          } else if (outcome.kind === 'rejected') {
+            clearGrokPendingWrite(scopeAtStart, myWriteGen);
+            setAcpError(t('chat.modelPicker.failed', { message: outcome.reason }));
+          }
+        } catch {
+          // 异常中断（结果不明）：保持聊天层未确认锁，禁止提前释放写锁。
+          setGrokPendingWrite({
+            writeGen: myWriteGen,
+            scopeKey: scopeAtStart,
+            nodeId: targetNodeId,
+            expectedModel: patch.model,
+            expectedEffort: patch.flags?.modelReasoningEffort,
+            targetModel: targetModelForEffort,
+            baseRevision: lockedBaseRevision,
+            baseUpdateId: lockedBaseUpdateId,
+            updateId: null,
+            label,
+            hot: grokHotCapable,
+            submittedAtMs: Date.now(),
+          });
+        } finally {
+          writeBusyRef.current?.(false);
+          if (mountedRef.current) setAcpSaving(false);
+        }
+      };
+
+      const sourceText = grokPalette.source === 'reported'
+        ? t('chat.modelPicker.grokSourceReported', { count: grokPalette.models.length })
+        : grokPalette.source === 'cached'
+          ? t('chat.modelPicker.grokSourceCached', { count: grokPalette.models.length })
+          : t('chat.modelPicker.grokEmptyCatalog');
+      const modeText = grokHotCapable
+        ? t('chat.modelPicker.grokModeHot')
+        : t('chat.modelPicker.grokModeRestart');
+
+      return (
+        <PaletteSurface {...surfaceProps} testID="composer-model-sheet">
+          <View style={[styles.searchBar, !desktop && styles.mobileSearchBar]} testID="model-palette-grok">
+            <Ionicons name="search-outline" size={16} color={grokSubText} />
+            <TextInput
+              testID="model-palette-grok-search"
+              value={query}
+              onChangeText={setQuery}
+              placeholder={t('chat.modelPicker.grokSearch')}
+              placeholderTextColor={grokSubText}
+              accessibilityLabel={t('chat.modelPicker.grokSearch')}
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoFocus={desktop}
+              style={[styles.searchInput, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
+            />
+            <Pressable
+              testID="model-palette-close"
+              accessibilityRole="button"
+              accessibilityLabel={t('chat.modelPicker.close')}
+              onPress={() => closeRef.current()}
+              onFocus={() => setGrokFocusedKey('close')}
+              onBlur={() => setGrokFocusedKey(prev => (prev === 'close' ? null : prev))}
+              style={[
+                styles.closeButton,
+                { minWidth: 44, minHeight: 44, borderWidth: 2, borderColor: grokFocusedKey === 'close' ? grokFocusRingColor : 'transparent' },
+              ]}
+            >
+              <Ionicons name="close" size={18} color={grokSubText} />
+            </Pressable>
+          </View>
+
+          {grokUnconfirmed ? (
+            <View style={[styles.unconfirmedBanner, !desktop && styles.mobilePadX]} testID="model-palette-grok-unconfirmed">
+              <Text style={styles.unconfirmedText}>{t('chat.modelPicker.grokUnconfirmed')}</Text>
+              <Pressable
+                testID="model-palette-grok-refresh"
+                accessibilityRole="button"
+                accessibilityLabel={t('chat.modelPicker.grokRefreshStatus')}
+                disabled={grokRefreshing}
+                onPress={() => { void handleRefreshGrokReadback(); }}
+                onFocus={() => setGrokFocusedKey('refresh')}
+                onBlur={() => setGrokFocusedKey(prev => (prev === 'refresh' ? null : prev))}
+                style={({ pressed, hovered }: any) => [
+                  styles.unconfirmedRefreshBtn,
+                  { minHeight: 44, minWidth: 44, borderWidth: 2, borderColor: grokFocusedKey === 'refresh' ? grokFocusRingColor : 'transparent' },
+                  hovered && { backgroundColor: colors.rowHover },
+                  pressed && { backgroundColor: colors.groupedRowPressed },
+                ]}
+              >
+                <Text style={[styles.unconfirmedRefreshText, { color: grokRefreshText }]}>
+                  {t('chat.modelPicker.grokRefreshStatus')}
+                </Text>
+              </Pressable>
+            </View>
+          ) : acpSaving || effectiveBusy ? (
+            <View style={[styles.statusRow, !desktop && styles.mobilePadX]} testID="model-palette-busy">
+              <ActivityIndicator size="small" color={grokCheckColor} />
+              <Text style={styles.statusText}>{t('chat.modelPicker.switching')}</Text>
+            </View>
+          ) : null}
+
+          <ScrollView
+            style={{ maxHeight: Math.min(listMax, 220) }}
+            keyboardShouldPersistTaps="handled"
+            nestedScrollEnabled
+            showsVerticalScrollIndicator
+            testID="model-palette-grok-list"
+          >
+            {filteredModels.length === 0 ? (
+              <Text style={[styles.source, { color: grokSubText }]} testID="model-palette-grok-empty">
+                {grokPalette.models.length === 0 ? t('chat.modelPicker.grokEmptyCatalog') : t('chat.modelPicker.grokNoMatch')}
+              </Text>
+            ) : filteredModels.map(id => {
+              const active = id === grokPalette.activeModel;
+              const focusId = `model:${id}`;
+              return (
+                <Pressable
+                  key={id}
+                  testID={`model-palette-grok-model-${id}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active, disabled: grokWriteDisabled }}
+                  disabled={grokWriteDisabled}
+                  onPress={() => {
+                    const patch = buildGrokModelSwitchPatch(id, grokPalette.activeModel);
+                    if (patch) void saveGrokPatch(patch, id);
+                  }}
+                  onFocus={() => setGrokFocusedKey(focusId)}
+                  onBlur={() => setGrokFocusedKey(prev => (prev === focusId ? null : prev))}
+                  style={({ pressed, hovered }: any) => [
+                    styles.row,
+                    { minHeight: 44, borderWidth: 2, borderColor: grokFocusedKey === focusId ? grokFocusRingColor : 'transparent' },
+                    active && styles.rowCurrent,
+                    hovered && !active && { backgroundColor: colors.rowHover },
+                    pressed && { backgroundColor: colors.groupedRowPressed },
+                  ]}
+                >
+                  <Text style={styles.rowLabel} numberOfLines={1}>{id}</Text>
+                  {active ? <Ionicons name="checkmark" size={18} color={grokCheckColor} testID={`model-palette-check-${id}`} /> : null}
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          {grokPalette.efforts.length > 0 ? (
+            <View style={{ paddingHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: spacing.xs, gap: spacing.xs }} testID="model-palette-grok-effort">
+              <Text style={[styles.source, { paddingHorizontal: 0, paddingVertical: 0, color: grokSubText }]}>
+                {grokPalette.activeEffort
+                  ? t('chat.modelPicker.grokEffortSelected', { value: grokEffortLabel(grokPalette.activeEffort, paletteLang) })
+                  : t('chat.modelPicker.grokEffortTitle')}
+              </Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
+                {grokPalette.efforts.map(effort => {
+                  const active = effort === grokPalette.activeEffort;
+                  const label = grokEffortLabel(effort, paletteLang);
+                  const focusId = `effort:${effort}`;
+                  const isFocused = grokFocusedKey === focusId;
+                  return (
+                    <Pressable
+                      key={effort}
+                      testID={`model-palette-grok-effort-${effort}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('chat.modelPicker.grokEffortLabel', { value: label })}
+                      accessibilityState={{ selected: active, disabled: grokWriteDisabled }}
+                      disabled={grokWriteDisabled}
+                      onPress={() => {
+                        const patch = buildGrokEffortSwitchPatch(effort, grokPalette.activeEffort, grokPalette.efforts);
+                        if (patch) void saveGrokPatch(patch, label);
+                      }}
+                      onFocus={() => setGrokFocusedKey(focusId)}
+                      onBlur={() => setGrokFocusedKey(prev => (prev === focusId ? null : prev))}
+                      style={({ pressed, hovered }: any) => {
+                        const chip = resolveGrokEffortChipColors(colors, {
+                          active,
+                          hovered: !!hovered,
+                          pressed: !!pressed,
+                          focused: isFocused,
+                        });
+                        return [
+                          styles.acpChip,
+                          {
+                            minHeight: 44,
+                            minWidth: 48,
+                            justifyContent: 'center',
+                            alignItems: 'center',
+                            flexDirection: 'row',
+                            gap: 4,
+                            backgroundColor: chip.bg,
+                            borderWidth: isFocused ? 2 : 1,
+                            borderColor: chip.border,
+                          },
+                        ];
+                      }}
+                    >
+                      {({ pressed, hovered }: any) => {
+                        const chip = resolveGrokEffortChipColors(colors, {
+                          active,
+                          hovered: !!hovered,
+                          pressed: !!pressed,
+                          focused: isFocused,
+                        });
+                        return (
+                          <>
+                            <Text style={[styles.acpChipText, { color: chip.fg }]}>
+                              {label}
+                            </Text>
+                            {active ? (
+                              <Ionicons
+                                name="checkmark"
+                                size={14}
+                                color={chip.fg}
+                                testID={`model-palette-grok-effort-check-${effort}`}
+                              />
+                            ) : null}
+                          </>
+                        );
+                      }}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
+
+          <Text style={[styles.source, { color: grokSubText }]} testID="model-palette-source">
+            {`${sourceText} · ${modeText}`}
+          </Text>
+          {!grokAvailability.enabled ? (
+            <Text style={[styles.source, { color: grokSubText }]} testID="model-palette-grok-unavailable">{grokAvailability.hint}</Text>
+          ) : null}
+          {acpError ? (
+            <View style={styles.errorBox} testID="model-palette-acp-error">
+              <Text style={styles.errorText}>{acpError}</Text>
+            </View>
+          ) : null}
+          {acpNotice ? <Text style={styles.notice} testID="model-palette-acp-notice">{acpNotice}</Text> : null}
+        </PaletteSurface>
+      );
+    }
   }
 
   // admin 2026-11-13（营销神明等 claude-code 节点截图）：不是 OpenCode V2 的节点在聊天里切不了模型，

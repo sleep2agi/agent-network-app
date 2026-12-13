@@ -1,0 +1,43 @@
+import { registerTranslations } from './i18n';
+
+// #6175 (PR 3B) — Grok 脱敏账号卡、单节点 Device Code 登录弹窗与 R0 #88254 文案。
+export const grokLoginTranslations = {
+  'grok.card.title': ['Grok 账号', 'Grok account'],
+  'grok.state.logged_in': ['已登录', 'Signed in'],
+  'grok.state.expired': ['已过期', 'Expired'],
+  'grok.state.needs_login': ['未登录', 'Not signed in'],
+  'grok.state.unknown': ['状态未知', 'Unknown'],
+  'grok.account.none': ['尚未绑定 Grok 登录账号', 'No Grok account signed in'],
+  'grok.account.expiredHint': ['登录态已过期，请重新登录以恢复工作', 'Session expired — sign in again to resume'],
+  'grok.account.unknownHint': ['暂未读取到登录状态，可发起或检查登录', 'Sign-in status unknown — sign in or check status'],
+  'grok.account.upgradeHint': ['升级节点版本后支持在此一键登录', 'Upgrade agent-node to sign in from here'],
+  'grok.action.login': ['登录', 'Sign in'],
+  'grok.action.relogin': ['重新登录', 'Sign in again'],
+  'grok.action.switch': ['切换账号', 'Switch account'],
+  'grok.modal.title': ['登录 Grok', 'Sign in to Grok'],
+  'grok.modal.switchTitle': ['切换 Grok 账号', 'Switch Grok Account'],
+  'grok.modal.currentAccount': ['当前已登录账号：{account}', 'Currently signed in: {account}'],
+  'grok.modal.currentAccountUnknown': ['当前节点已登录 Grok 账号', 'This node is currently signed in to Grok'],
+  'grok.modal.switchPrompt': ['点击下方「切换账号」将生成新的设备确认码，完成授权前不会替换当前登录态。', 'Tap "Switch account" to generate a new device code. Your current session stays intact until authorization succeeds.'],
+  'grok.modal.starting': ['正在向节点请求设备确认码…', 'Requesting device code from node…'],
+  'grok.modal.instruction': ['复制确认码，在浏览器中完成登录', 'Copy the confirmation code and finish signing in in your browser'],
+  'grok.modal.copyCode': ['复制', 'Copy'],
+  'grok.modal.copied': ['已复制', 'Copied'],
+  'grok.modal.openUrl': ['打开验证页', 'Open verification page'],
+  'grok.modal.waiting': ['等待在浏览器完成授权…', 'Waiting for authorization in browser…'],
+  'grok.modal.expiresIn': ['确认码有效期剩余 {time}', 'Code expires in {time}'],
+  'grok.modal.unconfirmed': ['尚未确认 · 刷新状态', 'Not yet confirmed · Refresh status'],
+  'grok.modal.refreshStatus': ['刷新状态', 'Refresh status'],
+  'grok.modal.success': ['登录成功，正在刷新节点状态…', 'Signed in — refreshing node status…'],
+  'grok.modal.successAccount': ['已登录：{account}', 'Signed in as {account}'],
+  'grok.modal.cancel': ['取消', 'Cancel'],
+  'grok.modal.close': ['关闭', 'Close'],
+  'grok.modal.retry': ['重试', 'Retry'],
+  'grok.error.invalidChallenge': ['节点返回的授权信息未通过安全校验，已中止', 'Verification data failed security validation and was blocked'],
+  'grok.error.expired': ['确认码已过期，请点击重试重新获取', 'Device code expired — tap Retry to generate a new one'],
+  'grok.error.forbidden': ['当前账号无权为此节点发起登录', 'You do not have permission to sign in this node'],
+  'grok.error.unsupported': ['当前 Hub 或节点暂不支持远程设备码登录', 'Remote device sign-in is not supported by this Hub or node'],
+  'grok.error.failed': ['登录未能完成：{reason}', 'Sign-in failed: {reason}'],
+} as const;
+
+registerTranslations(grokLoginTranslations);

@@ -163,7 +163,7 @@ import { localizedChatHeader as formatChatHeader } from './i18n-chat-time';
 import { canShowPermissionSection } from './node-permission-model';
 import { descriptionForNode } from './node-description';
 import AvatarStatusRing from './AvatarStatusRing';
-import { chatInfoCaps, chatInfoGroups, chatInfoPresentation, formatCodexChatInfoDetail, hasAgyLoginCapability, isChatFindKey, normalizeAgyLoginState, resolveChatInfoStatusTone, shouldShowCodexChatBanner, type AgyLoginDisplayState, type ChatInfoCaps, type ChatInfoRow } from './chat-info-model';
+import { chatInfoCaps, chatInfoGroups, chatInfoPresentation, formatCodexChatInfoDetail, formatGrokChatInfoDetail, hasAgyLoginCapability, isChatFindKey, normalizeAgyLoginState, resolveChatInfoStatusTone, shouldShowCodexChatBanner, shouldShowGrokChatBanner, type AgyLoginDisplayState, type ChatInfoCaps, type ChatInfoRow } from './chat-info-model';
 import { friendlySharedRuntimeName } from './hub-skills';
 import { activeComposerModelValue, composerModelShortLabel, composerVariantPillA11y, composerVariantPillHasChevron, composerVariantPillText, composerShowsVariantControl, reportedComposerModel, type ComposerModelSnapshot } from './composer-model-label';
 import {
@@ -221,7 +221,19 @@ import AgyLoginCard from './AgyLoginCard';
 import { CodexLoginModal } from './CodexLoginCard';
 import { extractCodexLoginProjection } from './codex-login-api';
 import { CodexQuotaBadge } from './CodexQuotaCard';
-import { extractCodexQuota, resolveCodexHeaderPillMode } from './codex-quota-model';
+import { extractCodexQuota, pickAccessibleColor, resolveCodexHeaderPillMode } from './codex-quota-model';
+import { GrokLoginModal } from './GrokLoginCard';
+import { extractGrokLoginProjection } from './grok-login-api';
+import { GrokQuotaBadge } from './GrokQuotaCard';
+import { extractGrokQuota } from './grok-quota-model';
+import {
+  clearGrokPendingWriteGuarded,
+  evaluateGrokConfigReadback,
+  grokConfigScopeKey,
+  resolveGrokPrimaryButtonColors,
+  setGrokPendingWriteGuarded,
+  type GrokPendingConfigWrite,
+} from './grok-model-palette';
 import { AgyQuotaBadge } from './AgyQuotaCard';
 import ChatContextPopover, { ChatContextRingButton, type PopoverAnchorRect } from './ChatContextPopover';
 import { useTokenUsageIndex } from './token-usage-store';
@@ -1003,6 +1015,17 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     alias: string;
     node: Pick<HubNode, 'node_id' | 'runtime' | 'codex_login_capable' | 'codex_login_state' | 'codex_account' | 'codex_quota' | 'config_snapshot'> | null;
   }>({ alias: '', node: null });
+  const [grokLoginOpen, setGrokLoginOpen] = useState(false);
+  const [grokLoginEntry, setGrokLoginEntry] = useState<'info' | 'banner' | null>(null);
+  const [grokQuotaAutoExpand, setGrokQuotaAutoExpand] = useState(false);
+  const [grokPendingWrite, setGrokPendingWrite] = useState<GrokPendingConfigWrite | null>(null);
+  const [grokNodeInfo, setGrokNodeInfo] = useState<{
+    scopeKey: string;
+    alias: string;
+    nodeId: string | null;
+    node: Pick<HubNode, 'node_id' | 'runtime' | 'grok_login_capable' | 'grok_login_state' | 'grok_account' | 'grok_quota' | 'grok_hot_config_capable' | 'grok_hot_model_capable' | 'grok_models' | 'grok_model_efforts' | 'grok_model_contexts' | 'config_snapshot'> | null;
+  }>({ scopeKey: '', alias: '', nodeId: null, node: null });
+  const grokReqGenRef = useRef(0);
   const [forkOpenScope, setForkOpenScope] = useState<object | null>(null);
   // 右侧边栏(ChatToolRail)停靠:root 的 paddingRight 让出它的宽度,气泡区随之变窄。
   // root 的 onLayout 量到的是含 padding 的外宽,paneWidth 要扣掉侧栏才是聊天区真实宽度。
@@ -4771,6 +4794,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     if (!foreground) return;
     let live = true;
     const pollNodes = () => {
+      const reqGen = grokReqGenRef.current;
+      const reqScope = grokConfigScopeKey(cfg, matchedControlNodeId, alias);
       void fetchHubNode(cfg, matchedControlNodeId ? { nodeId: matchedControlNodeId, force: true } : { alias, force: true })
         .then(({ matches }) => {
           if (!live) return;
@@ -4807,6 +4832,31 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                 }
               : null,
           });
+          // #6174/#6175 R1 (#88273/#88274)：按 Hub/账号/网络/node_id 与请求代次守卫，防止同名 A→B 迟到回包污染 B。
+          if (grokReqGenRef.current === reqGen && grokScopeRef.current.baseScope === reqScope) {
+            const matchedScope = grokConfigScopeKey(cfg, matched?.node_id ?? matchedControlNodeId, alias);
+            setGrokNodeInfo({
+              scopeKey: matchedScope,
+              alias,
+              nodeId: matched?.node_id ?? matchedControlNodeId ?? null,
+              node: matched
+                ? {
+                    node_id: matched.node_id,
+                    runtime: matched.runtime,
+                    grok_login_capable: matched.grok_login_capable,
+                    grok_login_state: matched.grok_login_state,
+                    grok_account: matched.grok_account,
+                    grok_quota: matched.grok_quota,
+                    grok_hot_config_capable: matched.grok_hot_config_capable,
+                    grok_hot_model_capable: matched.grok_hot_model_capable,
+                    grok_models: matched.grok_models,
+                    grok_model_efforts: matched.grok_model_efforts,
+                    grok_model_contexts: matched.grok_model_contexts,
+                    config_snapshot: matched.config_snapshot,
+                  }
+                : null,
+            });
+          }
         })
         .catch(() => { /* keep previous on transient network error */ });
     };
@@ -5224,6 +5274,141 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   }, []);
   const codexCapable = codexProjection.isCodex && codexProjection.capable && !!codexNodeId;
   const showCodexLoginBanner = shouldShowCodexChatBanner(codexProjection, codexNodeId);
+  const grokBaseNodeId = chatNodeId ?? targetNode?.node_id ?? matchedControlNodeId ?? null;
+  const grokBaseScope = grokConfigScopeKey(cfg, grokBaseNodeId, alias);
+  const grokPollBaseScope = grokConfigScopeKey(cfg, matchedControlNodeId, alias);
+  const grokNodeMatchesScope = grokNodeInfo.scopeKey !== ''
+    && (
+      grokNodeInfo.scopeKey === grokBaseScope
+      || (
+        !grokBaseNodeId
+        && grokNodeInfo.alias === alias
+        && grokNodeInfo.scopeKey.startsWith(`${cfg.serverUrl}|${cfg.profileId ?? ''}|${cfg.networkId ?? ''}|`)
+      )
+    )
+    && (!grokBaseNodeId || !grokNodeInfo.nodeId || grokNodeInfo.nodeId === grokBaseNodeId);
+  const grokActiveNode = grokNodeMatchesScope ? (grokNodeInfo.node ?? targetNode) : targetNode;
+  const grokProjection = useMemo(
+    () => extractGrokLoginProjection(
+      grokActiveNode,
+      controlSession,
+      effectiveEntry?.config ?? null,
+    ),
+    [grokActiveNode, controlSession, effectiveEntry?.config],
+  );
+  const grokQuota = useMemo(
+    () => extractGrokQuota(
+      grokActiveNode,
+      controlSession,
+      effectiveEntry?.config ?? null,
+    ),
+    [grokActiveNode, controlSession, effectiveEntry?.config],
+  );
+  const grokNodeId = (grokNodeMatchesScope ? grokNodeInfo.node?.node_id : null) ?? grokBaseNodeId;
+  const grokWriteScope = grokConfigScopeKey(cfg, grokNodeId);
+  const activeGrokPendingWrite = grokPendingWrite && grokPendingWrite.scopeKey === grokWriteScope
+    ? grokPendingWrite
+    : null;
+  const grokScopeRef = useRef<{
+    cfg: HubConfig;
+    alias: string;
+    nodeId: string | null;
+    scopeKey: string;
+    baseScope: string;
+  }>({
+    cfg,
+    alias,
+    nodeId: grokNodeId,
+    scopeKey: grokBaseScope,
+    baseScope: grokPollBaseScope,
+  });
+  grokScopeRef.current = {
+    cfg,
+    alias,
+    nodeId: grokNodeId,
+    scopeKey: grokBaseScope,
+    baseScope: grokPollBaseScope,
+  };
+  const refreshGrokQuota = useCallback(() => {
+    const startedCfg = cfg;
+    const startedAlias = alias;
+    const startedNodeId = grokScopeRef.current.nodeId;
+    const startedScope = grokScopeRef.current.scopeKey;
+    const startedGen = grokReqGenRef.current;
+    void fetchHubNode(startedCfg, startedNodeId ? { nodeId: startedNodeId, force: true } : { alias: startedAlias, force: true }).then(({ matches }) => {
+      if (
+        grokReqGenRef.current !== startedGen
+        || grokScopeRef.current.scopeKey !== startedScope
+        || (startedNodeId && grokScopeRef.current.nodeId && grokScopeRef.current.nodeId !== startedNodeId)
+      ) {
+        return;
+      }
+      const list = matches ?? [];
+      const matched = startedNodeId
+        ? list.find(n => n.node_id === startedNodeId)
+        : (list.length === 1 ? list[0] : undefined);
+      if (startedNodeId && matched && matched.node_id !== startedNodeId) return;
+      const resolvedScope = grokConfigScopeKey(startedCfg, matched?.node_id ?? startedNodeId, startedAlias);
+      setGrokNodeInfo({
+        scopeKey: resolvedScope,
+        alias: startedAlias,
+        nodeId: matched?.node_id ?? startedNodeId ?? null,
+        node: matched
+          ? {
+              node_id: matched.node_id,
+              runtime: matched.runtime,
+              grok_login_capable: matched.grok_login_capable,
+              grok_login_state: matched.grok_login_state,
+              grok_account: matched.grok_account,
+              grok_quota: matched.grok_quota,
+              grok_hot_config_capable: matched.grok_hot_config_capable,
+              grok_hot_model_capable: matched.grok_hot_model_capable,
+              grok_models: matched.grok_models,
+              grok_model_efforts: matched.grok_model_efforts,
+              grok_model_contexts: matched.grok_model_contexts,
+              config_snapshot: matched.config_snapshot,
+            }
+          : null,
+      });
+    }).catch(() => {});
+    setControlAttempt(n => n + 1);
+  }, [cfg, alias]);
+  const openInfoToGrokQuota = useCallback(() => {
+    setGrokQuotaAutoExpand(true);
+    setInfoOpen(true);
+  }, []);
+  const grokCapable = grokProjection.isGrok && grokProjection.capable && !!grokNodeId;
+  const showGrokLoginBanner = shouldShowGrokChatBanner(grokProjection, grokNodeId);
+  // 切 Hub/账号/网络/alias/node_id 时立即递增代次、撤除旧快照与弹窗，防止同 alias 跨网/跨节点污染。
+  useEffect(() => {
+    grokReqGenRef.current += 1;
+    setGrokLoginOpen(false);
+    setGrokLoginEntry(null);
+    setGrokQuotaAutoExpand(false);
+    setGrokNodeInfo(prev => (prev.scopeKey === grokBaseScope ? prev : { scopeKey: '', alias: '', nodeId: null, node: null }));
+    setGrokPendingWrite(prev => (prev && prev.scopeKey === grokWriteScope ? prev : null));
+  }, [cfg.profileId, cfg.serverUrl, cfg.networkId, alias, grokBaseNodeId, grokBaseScope, grokWriteScope]);
+  // 当聊天层读回新配置时，同步核对聊天层持有的 Grok 未确认锁（仅按当前 scope + 唯一写入代次条件释放）。
+  const grokWriteScopeRef = useRef(grokWriteScope);
+  grokWriteScopeRef.current = grokWriteScope;
+  useEffect(() => {
+    if (!activeGrokPendingWrite || !effectiveEntry?.config) return;
+    if (effectiveEntry.config.node_id !== activeGrokPendingWrite.nodeId) return;
+    const outcome = evaluateGrokConfigReadback({
+      expectedModel: activeGrokPendingWrite.expectedModel,
+      expectedEffort: activeGrokPendingWrite.expectedEffort,
+      targetModel: activeGrokPendingWrite.targetModel,
+      baseRevision: activeGrokPendingWrite.baseRevision,
+      baseUpdateId: activeGrokPendingWrite.baseUpdateId,
+      updateId: activeGrokPendingWrite.updateId,
+      after: effectiveEntry.config,
+    });
+    if (outcome.kind === 'confirmed' || outcome.kind === 'rejected') {
+      const targetScope = activeGrokPendingWrite.scopeKey;
+      const targetGen = activeGrokPendingWrite.writeGen;
+      setGrokPendingWrite(prev => clearGrokPendingWriteGuarded(prev, targetScope, targetGen));
+    }
+  }, [activeGrokPendingWrite, effectiveEntry?.config]);
   const chatOpencodeUsage = extractOpencodeUsage(controlSession)
     ?? (agyNodeMatchesAlias ? agyNodeInfo.opencodeUsage ?? null : null);
   const chatInfoRuntimeName = friendlySharedRuntimeName(
@@ -5258,7 +5443,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const flushInfoReturnFocus = () => {
     const target = flushPendingInfoFocus(
       focusHandoffRef.current,
-      infoOpenRef.current || contextPopoverOpenRef.current || agyLoginOpen || codexLoginOpen || searchOpen,
+      infoOpenRef.current || contextPopoverOpenRef.current || grokLoginOpen || agyLoginOpen || codexLoginOpen || searchOpen,
     );
     if (!target) return;
     restoreFocusTarget(target);
@@ -5306,7 +5491,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     } else if (!infoOpen && prevInfoOpenRef.current) {
       const target = consumeInfoCloseFocus(
         focusHandoffRef.current,
-        contextPopoverOpen || agyLoginOpen || codexLoginOpen || searchOpen,
+        contextPopoverOpen || grokLoginOpen || agyLoginOpen || codexLoginOpen || searchOpen,
       );
       if (target) {
         queueMicrotask(() => {
@@ -5315,7 +5500,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       }
     }
     prevInfoOpenRef.current = infoOpen;
-  }, [infoOpen, contextPopoverOpen, agyLoginOpen, codexLoginOpen, searchOpen]);
+  }, [infoOpen, contextPopoverOpen, grokLoginOpen, agyLoginOpen, codexLoginOpen, searchOpen]);
   useLayoutEffect(() => {
     const doc = (globalThis as any).document;
     if (contextPopoverOpen && !prevContextOpenRef.current) {
@@ -5358,6 +5543,18 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           }),
         }
       : null,
+    grokLogin: grokCapable
+      ? {
+          state: grokProjection.state,
+          account: grokProjection.account,
+          detail: formatGrokChatInfoDetail(grokProjection, {
+            loggedIn: t('chat.info.grokLoginState.logged_in'),
+            expired: t('chat.info.grokLoginState.expired'),
+            needsLogin: t('chat.info.grokLoginState.needs_login'),
+            unknown: t('chat.info.grokLoginState.unknown'),
+          }),
+        }
+      : null,
     modelSummary: chatInfoModelSummary,
   });
   const onInfoRow = (row: ChatInfoRow) => {
@@ -5376,6 +5573,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       case 'codexLogin':
         setInfoOpen(false);
         setCodexLoginOpen(true);
+        return;
+      case 'grokLogin':
+        // #6175 R1 (#88274)：保持聊天信息面板挂载，关闭或完成登录后可可靠回焦到原账号行。
+        setGrokLoginEntry('info');
+        setGrokLoginOpen(true);
         return;
       case 'department':
         // #4863：不可编辑时**不弹选择器**（里面只有「未归属」，点了只会 403）；行上已标「（只读）」。
@@ -5459,6 +5661,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       currentVariant={footerVariant}
       externalWriteBusy={nodeWriteBlocked}
       unconfirmedLocked={nodeUnconfirmedLocked}
+      grokPendingWrite={activeGrokPendingWrite}
+      onGrokPendingWriteSet={next => setGrokPendingWrite(prev => setGrokPendingWriteGuarded(prev, next, grokWriteScopeRef.current))}
+      onGrokPendingWriteClear={(scopeKey, writeGen) => setGrokPendingWrite(prev => clearGrokPendingWriteGuarded(prev, scopeKey, writeGen))}
       onRefreshUnconfirmed={() => { void handleRefreshVariantStatus(); }}
       onUncertainModelWrite={info => {
         setModelWriteState({
@@ -5711,6 +5916,15 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           onRefreshQuota={refreshCodexQuota}
           testID="chat-header-codex-quota"
         />
+        <GrokQuotaBadge
+          quota={grokQuota}
+          agyQuota={agyQuota}
+          codexQuota={codexQuota}
+          mode={codexHeaderPillMode}
+          onPress={openInfoToGrokQuota}
+          onRefreshQuota={refreshGrokQuota}
+          testID="chat-header-grok-quota"
+        />
         {!windowChrome ? (
           <ChatOnlyMeToggle
             enabled={onlyMe}
@@ -5812,6 +6026,65 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           </Pressable>
         </View>
       ) : null}
+      {showGrokLoginBanner ? (() => {
+        const narrowBanner = headerLayout.isPhone || (paneWidth > 0 && paneWidth < 480);
+        const bannerTextColor = pickAccessibleColor(colors.text, colors.subtleFill, 4.5, colors.text);
+        const bannerIconColor = pickAccessibleColor(colors.accent, colors.subtleFill, 3, colors.text);
+        const bannerBtnFg = pickAccessibleColor(colors.onAccent, colors.accent, 4.5, colors.text);
+        const bannerText = grokProjection.state === 'expired'
+          ? (!narrowBanner && grokProjection.account
+              ? `${t('chat.grokBanner.expired')} · ${grokProjection.account}`
+              : t('chat.grokBanner.expired'))
+          : t('chat.grokBanner.needsLogin');
+        return (
+          <View
+            testID="chat-grok-login-banner"
+            accessibilityLiveRegion="polite"
+            style={styles.grokBanner}
+          >
+            <View style={styles.codexBannerLeft}>
+              <Ionicons
+                name={grokProjection.state === 'expired' ? 'alert-circle-outline' : 'key-outline'}
+                size={16}
+                color={bannerIconColor}
+              />
+              <Text
+                testID="chat-grok-login-banner-text"
+                style={[styles.codexBannerText, { color: bannerTextColor }]}
+                numberOfLines={1}
+                ellipsizeMode="middle"
+              >
+                {bannerText}
+              </Text>
+            </View>
+            <Pressable
+              testID="chat-grok-login-banner-action"
+              accessibilityRole="button"
+              accessibilityLabel={t(grokProjection.state === 'expired' ? 'chat.grokBanner.a11yExpired' : 'chat.grokBanner.a11yNeedsLogin')}
+              onPress={() => {
+                setGrokLoginEntry('banner');
+                setGrokLoginOpen(true);
+              }}
+              style={styles.grokBannerActionHit}
+            >
+              {({ pressed, hovered }: any) => {
+                const btn = resolveGrokPrimaryButtonColors(
+                  colors,
+                  themeMode(),
+                  pressed ? 'pressed' : hovered ? 'hovered' : 'default',
+                );
+                return (
+                  <View style={[styles.codexBannerAction, { backgroundColor: btn.bg }]}>
+                    <Text style={[styles.codexBannerActionText, { color: btn.fg }]} numberOfLines={1}>
+                      {t(grokProjection.state === 'expired' ? 'chat.grokBanner.relogin' : 'chat.grokBanner.login')}
+                    </Text>
+                  </View>
+                );
+              }}
+            </Pressable>
+          </View>
+        );
+      })() : null}
       {searchOpen ? (
         <ChatSearchPanel
           cfg={cfg}
@@ -7040,6 +7313,10 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         autoExpandCodexQuota={codexQuotaAutoExpand}
         onCodexQuotaAutoExpanded={() => setCodexQuotaAutoExpand(false)}
         onRefreshCodexQuota={refreshCodexQuota}
+        grokQuota={grokQuota}
+        autoExpandGrokQuota={grokQuotaAutoExpand}
+        onGrokQuotaAutoExpanded={() => setGrokQuotaAutoExpand(false)}
+        onRefreshGrokQuota={refreshGrokQuota}
         tokenUsage={chatTokenUsage}
         opencodeUsage={chatOpencodeUsage}
         runtime={targetRuntime}
@@ -7049,6 +7326,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         sessionControlTarget={backgroundTarget}
         onOpenAgyLogin={agyCapable ? () => { setInfoOpen(false); setAgyLoginOpen(true); } : undefined}
         onOpenContextDetails={openContextDetailsFromInfo}
+        suppressDismiss={grokLoginOpen}
         onClose={() => setInfoOpen(false)}
         onDismiss={flushInfoReturnFocus}
         onRow={onInfoRow}
@@ -7151,6 +7429,71 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               }
             }).catch(() => {});
             void loadScopedNodeConfig({ force: true, nodeIdOverride: codexNodeId });
+            setControlAttempt(n => n + 1);
+          }}
+        />
+      ) : null}
+      {grokCapable && grokNodeId ? (
+        <GrokLoginModal
+          key={grokBaseScope}
+          cfg={cfg}
+          nodeId={grokNodeId}
+          alias={alias}
+          loginState={grokProjection.state}
+          account={grokProjection.account}
+          desktop={desktop}
+          open={grokLoginOpen}
+          returnFocusSelector={
+            grokLoginEntry === 'info'
+              ? '[data-testid="chat-info-row-grokLogin"]'
+              : '[data-testid="chat-grok-login-banner-action"]'
+          }
+          successFocusSelector={
+            grokLoginEntry === 'info'
+              ? '[data-testid="chat-info-row-grokLogin"]'
+              : '[data-testid="chat-header-identity"], [data-testid="chat-header-title"]'
+          }
+          onClose={() => {
+            setGrokLoginOpen(false);
+          }}
+          onDone={() => {
+            const doneCfg = cfg;
+            const doneAlias = alias;
+            const doneNodeId = grokNodeId;
+            const doneScope = grokScopeRef.current.scopeKey;
+            const doneGen = grokReqGenRef.current;
+            setGrokLoginOpen(false);
+            void fetchHubNode(doneCfg, { nodeId: doneNodeId, force: true }).then(({ node: n }) => {
+              if (
+                grokReqGenRef.current !== doneGen
+                || grokScopeRef.current.scopeKey !== doneScope
+                || (grokScopeRef.current.nodeId && grokScopeRef.current.nodeId !== doneNodeId)
+              ) {
+                return;
+              }
+              if (n && n.node_id === doneNodeId) {
+                setGrokNodeInfo({
+                  scopeKey: grokConfigScopeKey(doneCfg, n.node_id, doneAlias),
+                  alias: doneAlias,
+                  nodeId: n.node_id,
+                  node: {
+                    node_id: n.node_id,
+                    runtime: n.runtime,
+                    grok_login_capable: n.grok_login_capable,
+                    grok_login_state: n.grok_login_state,
+                    grok_account: n.grok_account,
+                    grok_quota: n.grok_quota,
+                    grok_hot_config_capable: n.grok_hot_config_capable,
+                    grok_hot_model_capable: n.grok_hot_model_capable,
+                    grok_models: n.grok_models,
+                    grok_model_efforts: n.grok_model_efforts,
+                    grok_model_contexts: n.grok_model_contexts,
+                    config_snapshot: n.config_snapshot,
+                  },
+                });
+              }
+            }).catch(() => {});
+            void loadScopedNodeConfig({ force: true, nodeIdOverride: doneNodeId });
             setControlAttempt(n => n + 1);
           }}
         />
@@ -7646,6 +7989,28 @@ const makeStyles = (B = bubbleLayout()) =>
     lineHeight: 16,
     fontWeight: '600',
     color: colors.onAccent,
+  },
+  grokBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    marginHorizontal: spacing.md,
+    marginTop: spacing.xs,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 2,
+    minHeight: 48,
+    borderRadius: radius.surface,
+    backgroundColor: colors.subtleFill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  grokBannerActionHit: {
+    minHeight: 44,
+    minWidth: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
 });
 
