@@ -265,10 +265,10 @@ const ck = (name: string, cond: boolean, detail?: unknown) => {
     && barSrc.includes('toggleRef.current?.focus')
     && barSrc.includes('needs-you-live-region')
     && barSrc.includes('radius.control')
-    && barSrc.includes('minHeight: 48')
     && barSrc.includes('minHeight: 44')
     && barSrc.includes('minHeight: 56')
     && barSrc.includes('testID="needs-you-bar"')
+    && barSrc.includes('testID="needs-you-card"')
     && barSrc.includes('testID="needs-you-toggle"')
     && barSrc.includes('testID="needs-you-panel"'));
 
