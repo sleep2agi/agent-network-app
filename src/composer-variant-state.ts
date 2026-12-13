@@ -7,7 +7,7 @@ import {
   composerVariantValueLabel,
   type ComposerVariantPillState,
 } from './composer-model-label';
-import { confirmComposerVariantSwitch } from './composer-model-palette';
+import { confirmComposerModelSwitch, confirmComposerVariantSwitch } from './composer-model-palette';
 import { classifyAcpSaveOutcome } from './acp-model-edit';
 import { variantWritable, type VariantChoices } from './node-variant-patch';
 import { resolvePalette, THEME_STYLE_IDS, type ThemeMode, type ThemeStyleId } from './theme';
@@ -201,6 +201,8 @@ export type ModelWriteState =
       baseRevision?: number;
       updateId?: string;
       applyMode?: string;
+      /** OpenCode V2 模型切换需验证 model_effective 与本次 update_id 一致，不可拿配置 model 字段提前放行。 */
+      requireEffectiveModel?: boolean;
       reason: string;
     }
   | {
@@ -301,10 +303,11 @@ export function evaluateVariantWriteReadback(input: {
 }
 
 /**
- * 评估一次 config 读回对在途/待复核 AGY 模型写入的结论（不提前清空未确认态）：
+ * 评估一次 config 读回对在途/待复核模型写入（OpenCode V2 / AGY / ACP）的结论（不提前清空未确认态）：
  * - 刷新失败（after=null）或仍读回旧值 → pending（保持 unconfirmed）；
  * - 读回明确终局失败（rejected/failed/timeout）→ rejected；
- * - 读回真实收敛到目标模型（hot 模式要求 model 实报一致；丢回执时要求 revision 推进）→ confirmed。
+ * - OpenCode V2（requireEffectiveModel=true）要求本次 update_id 的终局 applied 且 model_effective 匹配（无 updateId 时需 revision 推进 + model_effective 匹配）；
+ * - AGY/ACP 模式要求读回真实收敛到目标模型（若已上报 model_effective 则以其为准，丢回执时要求 revision 推进）→ confirmed。
  */
 export function evaluateModelWriteReadback(input: {
   after: NodeConfigRead | null;
@@ -313,16 +316,44 @@ export function evaluateModelWriteReadback(input: {
   previousModel?: string;
   baseRevision?: number;
   applyMode?: string | null;
+  requireEffectiveModel?: boolean;
 }): { kind: 'confirmed' } | { kind: 'rejected'; reason: string } | { kind: 'pending'; reason: string } {
-  const { after, updateId, requestedModel, baseRevision, applyMode } = input;
+  const { after, updateId, requestedModel, baseRevision, applyMode, requireEffectiveModel } = input;
   if (!after) return { kind: 'pending', reason: 'empty_readback' };
   const last = after.last_update;
   const sameUpdate = !!updateId && !!last?.update_id && last.update_id === updateId;
   const revBumped = typeof baseRevision === 'number'
     && typeof after.config_revision === 'number'
     && after.config_revision > baseRevision;
-  const modelText = (after.model_effective ?? after.model ?? '').trim();
-  const modelMatches = modelText === requestedModel || (after.model ?? '').trim() === requestedModel;
+  const effectiveText = typeof after.model_effective === 'string' ? after.model_effective.trim() : '';
+  const configuredText = typeof after.model === 'string' ? after.model.trim() : '';
+  const modelMatches = effectiveText ? effectiveText === requestedModel : configuredText === requestedModel;
+
+  // OpenCode V2 严格生效模型路径：不可因 config.model 已改而忽略仍为旧值的 model_effective 或未匹配的 update_id。
+  if (requireEffectiveModel) {
+    if (!updateId) {
+      if (!revBumped) {
+        return { kind: 'pending', reason: 'awaiting_revision_advance' };
+      }
+      if (last?.status === 'rejected' || last?.status === 'failed' || last?.status === 'timeout') {
+        return { kind: 'rejected', reason: (last.error || last.status || 'failed').trim() };
+      }
+      if (effectiveText === requestedModel && (!last || (last.status === 'applied' && last.terminal !== false))) {
+        return { kind: 'confirmed' };
+      }
+      return { kind: 'pending', reason: 'dropped_submit_unconfirmed' };
+    }
+    if (sameUpdate && (last?.status === 'rejected' || last?.status === 'failed' || last?.status === 'timeout')) {
+      return { kind: 'rejected', reason: (last.error || last.status || 'failed').trim() };
+    }
+    const verdict = confirmComposerModelSwitch({
+      after,
+      updateId,
+      requested: requestedModel,
+    });
+    if (verdict.confirmed) return { kind: 'confirmed' };
+    return { kind: 'pending', reason: verdict.reason };
+  }
 
   // 提交丢回执（无 updateId）场景：必须 revision 推进才认可终态，防止仍回旧快照时误清未确认。
   if (!updateId) {

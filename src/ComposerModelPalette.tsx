@@ -77,7 +77,16 @@ interface Props {
   /** 同节点当前是否处于「尚未确认」锁定态（允许查看状态与只读刷新，禁止发起新写入）。 */
   unconfirmedLocked?: boolean;
   onRefreshUnconfirmed?: () => void;
-  onUncertainModelWrite?: (info: { nodeId: string; requestedModel: string; previousModel: string; baseRevision?: number; applyMode?: string; reason: string }) => void;
+  onUncertainModelWrite?: (info: {
+    nodeId: string;
+    requestedModel: string;
+    previousModel: string;
+    baseRevision?: number;
+    updateId?: string;
+    applyMode?: string;
+    requireEffectiveModel?: boolean;
+    reason: string;
+  }) => void;
   onWriteBusyChange?: (busy: boolean) => void;
   /** #6159 / #88022：AGY 模型行点选交由聊天层乐观立即收起（≤250ms）并后台确认/失败回退。 */
   onOptimisticAgyModelSelect?: (modelId: string, activeConfig: NodeConfigRead | null) => void;
@@ -242,6 +251,25 @@ export default function ComposerModelPalette({
   ));
   const initialConfigRef = useRef(initialConfig);
   initialConfigRef.current = initialConfig;
+  // 聊天层只读刷新收敛出更新快照时，同步更新面板内的 config，避免留在面板内继续写入时撞旧 revision。
+  useEffect(() => {
+    if (!initialConfig || (node && initialConfig.node_id !== node.node_id)) return;
+    setConfig(prev => {
+      if (!prev || initialConfig.config_revision >= prev.config_revision) return initialConfig;
+      return prev;
+    });
+  }, [initialConfig, node?.node_id]);
+  const prevUnconfirmedLockedRef = useRef(unconfirmedLocked);
+  useEffect(() => {
+    if (prevUnconfirmedLockedRef.current && !unconfirmedLocked) {
+      setErrorText(null);
+      setErrorDetail(null);
+      setNotice(null);
+      setAcpError(null);
+      setAcpNotice(null);
+    }
+    prevUnconfirmedLockedRef.current = unconfirmedLocked;
+  }, [unconfirmedLocked]);
   // ACP 面板：非 agy（无目录手输）配置读到后把当前模型填进输入框（只填一次，别覆盖用户正在改的内容）。
   useEffect(() => {
     if (acpPrefilled || config === undefined) return;
@@ -507,7 +535,12 @@ export default function ComposerModelPalette({
     setErrorText(null);
     setErrorDetail(null);
     setNotice(null);
+    const baseRevision = config.config_revision;
+    let writeSubmitted = false;
+    let acceptedUpdateId: string | undefined;
+    let effectiveApplyMode = 'hot';
     try {
+      writeSubmitted = true;
       const res = await updateNodeConfig(cfgRef.current, {
         nodeId: node.node_id,
         baseRevision: config.config_revision,
@@ -520,8 +553,10 @@ export default function ComposerModelPalette({
             nodeId: node.node_id,
             requestedModel: row.key,
             previousModel: currentKey ?? '',
-            baseRevision: config.config_revision,
+            baseRevision,
+            updateId: undefined,
             applyMode: 'hot',
+            requireEffectiveModel: true,
             reason: res.error || 'transport_uncertain',
           });
           setNotice(t('chat.variantStatus.unconfirmed'));
@@ -535,11 +570,18 @@ export default function ComposerModelPalette({
         setErrorText(res.conflict ? t('chat.modelPicker.conflict') : t('chat.modelPicker.failed', { message: res.error }));
         return;
       }
+      acceptedUpdateId = res.update_id;
+      effectiveApplyMode = res.apply_mode ?? 'hot';
       // 热切换的 ACK 很快，但 model_effective 跟着下一次心跳才到：短轮询，别拿第一次读回下结论。
       let after = await fetchNodeConfig(cfgRef.current, node.node_id);
       let verdict = confirmComposerModelSwitch({ after, updateId: res.update_id, requested: row.key });
       const rejected = () => v2 && composerModelSwitchUnsupported(null, { updateId: res.update_id, last: after?.last_update });
-      for (let i = 0; !verdict.confirmed && !rejected() && i < READBACK_POLLS; i += 1) {
+      const terminalFailed = () => {
+        const last = after?.last_update;
+        return !!res.update_id && !!last?.update_id && last.update_id === res.update_id
+          && (last.status === 'rejected' || last.status === 'failed' || last.status === 'timeout');
+      };
+      for (let i = 0; !verdict.confirmed && !rejected() && !terminalFailed() && i < READBACK_POLLS; i += 1) {
         await new Promise(r => setTimeout(r, READBACK_POLL_MS));
         after = await fetchNodeConfig(cfgRef.current, node.node_id);
         verdict = confirmComposerModelSwitch({ after, updateId: res.update_id, requested: row.key });
@@ -550,12 +592,38 @@ export default function ComposerModelPalette({
         setModelSwitchUnsupported(true);
         return;
       }
+      if (terminalFailed()) {
+        setErrorText(t('chat.modelPicker.failed', { message: after?.last_update?.error?.trim() || after?.last_update?.status || verdict.reason }));
+        setErrorDetail(verdict.reason);
+        return;
+      }
       if (!verdict.confirmed && res.update_id && after?.last_update?.update_id === res.update_id
           && after.last_update.status === 'restarting') {
+        onUncertainModelWrite?.({
+          nodeId: node.node_id,
+          requestedModel: row.key,
+          previousModel: currentKey ?? '',
+          baseRevision,
+          updateId: res.update_id,
+          applyMode: res.apply_mode ?? 'restart',
+          requireEffectiveModel: true,
+          reason: 'restarting',
+        });
         setNotice(t('chat.modelPicker.switchRestarting'));
         return;
       }
       if (!verdict.confirmed && !verdict.ackOnly) {
+        // #88051：已受理（拿到 update_id）但短轮询未确认终态（非明确终局失败），由聊天层建 unconfirmed 锁。
+        onUncertainModelWrite?.({
+          nodeId: node.node_id,
+          requestedModel: row.key,
+          previousModel: currentKey ?? '',
+          baseRevision,
+          updateId: res.update_id,
+          applyMode: effectiveApplyMode,
+          requireEffectiveModel: true,
+          reason: verdict.reason,
+        });
         setErrorText(t('chat.modelPicker.failed', { message: t('chat.modelPicker.acceptedUnconfirmed') }));
         setErrorDetail(verdict.reason);
         return;
@@ -571,7 +639,17 @@ export default function ComposerModelPalette({
       // #4823 review —— 顺序很重要：ackOnly 的意思是「只收到 ACK、没读回到新模型」，
       // 这时连「模型已切换」都不能断言。所以 ackOnly 必须先判，再谈档位要不要重选。
       if (verdict.ackOnly) {
-        // 没有会话级读回，footer 不能冒充 model_effective；只给明确的回执提示，不关面板。
+        // 没有会话级读回，footer 不能冒充 model_effective；同时保留聊天层 unconfirmed 锁直至读回确认终态。
+        onUncertainModelWrite?.({
+          nodeId: node.node_id,
+          requestedModel: row.key,
+          previousModel: currentKey ?? '',
+          baseRevision,
+          updateId: res.update_id,
+          applyMode: effectiveApplyMode,
+          requireEffectiveModel: true,
+          reason: verdict.reason,
+        });
         setNotice(t('chat.modelPicker.appliedNoReadback', { model: row.key }));
         return;
       }
@@ -586,7 +664,21 @@ export default function ComposerModelPalette({
       modelSwitchedRef.current?.({ nextModel: row.key, choices: row.choices, needsReselect: false });
       closeRef.current();
     } catch (error) {
-      setErrorText(t('chat.modelPicker.failed', { message: error instanceof Error ? error.message : String(error) }));
+      if (writeSubmitted) {
+        onUncertainModelWrite?.({
+          nodeId: node.node_id,
+          requestedModel: row.key,
+          previousModel: currentKey ?? '',
+          baseRevision,
+          updateId: acceptedUpdateId,
+          applyMode: effectiveApplyMode,
+          requireEffectiveModel: true,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+        setNotice(t('chat.variantStatus.unconfirmed'));
+      } else {
+        setErrorText(t('chat.modelPicker.failed', { message: error instanceof Error ? error.message : String(error) }));
+      }
     } finally {
       lock.current = false;
       writeBusyRef.current?.(false);
@@ -648,8 +740,13 @@ export default function ComposerModelPalette({
         return;
       }
       setAcpSaving(true);
+      writeBusyRef.current?.(true);
       setAcpError(null);
       setAcpNotice(null);
+      let acpBaseRevision: number | undefined;
+      let acpWriteSubmitted = false;
+      let acpAcceptedUpdateId: string | undefined;
+      let acpEffectiveApplyMode: string = agyRuntime && agyHotCapable ? 'hot' : 'restart';
       try {
         let activeConfig = config ?? null;
         if (!activeConfig) {
@@ -661,6 +758,8 @@ export default function ComposerModelPalette({
           return;
         }
         const baseRevision = activeConfig.config_revision;
+        acpBaseRevision = baseRevision;
+        acpWriteSubmitted = true;
         const res = await updateNodeConfig(cfgRef.current, {
           nodeId: node.node_id,
           baseRevision,
@@ -673,7 +772,9 @@ export default function ComposerModelPalette({
               requestedModel: checked.value,
               previousModel: activeAcpModel,
               baseRevision,
-              applyMode: agyRuntime && agyHotCapable ? 'hot' : 'restart',
+              updateId: undefined,
+              applyMode: acpEffectiveApplyMode,
+              requireEffectiveModel: false,
               reason: res.error || 'transport_uncertain',
             });
             setAcpNotice(t('chat.variantStatus.unconfirmed'));
@@ -687,7 +788,9 @@ export default function ComposerModelPalette({
           setAcpError(t('chat.modelPicker.failed', { message: res.error }));
           return;
         }
+        acpAcceptedUpdateId = res.update_id;
         const effectiveApplyMode = res.apply_mode ?? (agyRuntime && agyHotCapable ? 'hot' : 'restart');
+        acpEffectiveApplyMode = effectiveApplyMode;
         const expectHot = effectiveApplyMode === 'hot';
         const pollDelays = expectHot ? [300, 600, 900, 1200] : [200];
         let after: NodeConfigRead | null = null;
@@ -729,11 +832,37 @@ export default function ComposerModelPalette({
           }
           return;
         }
+        // 已受理但尚未确认终态：通知聊天层保持同节点 unconfirmed 互斥锁直至只读刷新确认终态。
+        onUncertainModelWrite?.({
+          nodeId: node.node_id,
+          requestedModel: checked.value,
+          previousModel: activeAcpModel,
+          baseRevision,
+          updateId: res.update_id,
+          applyMode: effectiveApplyMode,
+          requireEffectiveModel: false,
+          reason: 'restarting',
+        });
         setAcpDraft('');
         setAcpNotice(t('chat.modelPicker.acpRestarting', { value: checked.value }));
       } catch (e) {
-        setAcpError(t('chat.modelPicker.failed', { message: e instanceof Error ? e.message : String(e) }));
+        if (acpWriteSubmitted) {
+          onUncertainModelWrite?.({
+            nodeId: node.node_id,
+            requestedModel: checked.value,
+            previousModel: activeAcpModel,
+            baseRevision: acpBaseRevision,
+            updateId: acpAcceptedUpdateId,
+            applyMode: acpEffectiveApplyMode,
+            requireEffectiveModel: false,
+            reason: e instanceof Error ? e.message : String(e),
+          });
+          setAcpNotice(t('chat.variantStatus.unconfirmed'));
+        } else {
+          setAcpError(t('chat.modelPicker.failed', { message: e instanceof Error ? e.message : String(e) }));
+        }
       } finally {
+        writeBusyRef.current?.(false);
         setAcpSaving(false);
       }
     };
@@ -969,6 +1098,26 @@ export default function ComposerModelPalette({
             <Ionicons name="close" size={20} color={colors.textSecondary} />
           </Pressable>
         </View>
+        {unconfirmedLocked ? (
+          <View style={styles.unconfirmedBanner} testID="model-palette-unconfirmed">
+            <Text style={styles.unconfirmedText}>{t('chat.variantStatus.unconfirmedShort')}</Text>
+            {onRefreshUnconfirmed ? (
+              <Pressable
+                testID="model-palette-refresh"
+                accessibilityRole="button"
+                accessibilityLabel={t('chat.variantStatus.refresh')}
+                onPress={onRefreshUnconfirmed}
+                style={({ pressed, hovered }: any) => [
+                  styles.unconfirmedRefreshBtn,
+                  hovered && { backgroundColor: colors.rowHover },
+                  pressed && { opacity: 0.7 },
+                ]}
+              >
+                <Text style={[styles.unconfirmedRefreshText, { color: checkColor }]}>{t('chat.variantStatus.refresh')}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
         <Text style={styles.source} testID="model-palette-acp-note">
           {t('chat.modelPicker.acpHint', { runtime: node?.runtime || t('chat.modelUnknown') })}
         </Text>

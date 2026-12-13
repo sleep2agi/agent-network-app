@@ -179,16 +179,35 @@ try {
   ck('checkmark follows the confirmed footer model', (await checksCount(page)) === 1);
   await page.screenshot({ path: `${OUT}/desktop-palette-selected.png` });
 
-  // 8) Wrong update_id / nonterminal ACK never moves the footer.
+  // 8) Wrong update_id / nonterminal ACK never moves the footer and holds unconfirmed lock until read-only refresh resolves.
   await page.evaluate(() => { window.__mpMode = 'wrong-id'; });
   await page.getByTestId('model-palette-row-tianma/MiniMax-M3').click();
   await page.getByText('失败:已接受，但生效模型未确认', { exact: true }).waitFor();
+  await page.getByTestId('model-palette-unconfirmed').waitFor();
   ck('wrong update id keeps the old footer model', (await footerModel(page)).includes('deepseek-v4-flash'));
   ck('wrong update id renders the real reason', (await page.getByTestId('model-palette-error-detail').innerText()).length > 0);
+  ck('wrong update id locks further writes until read-only refresh resolves',
+    (await page.getByTestId('model-palette-row-deepseek/deepseek-flash').getAttribute('aria-disabled')) === 'true');
+  await page.evaluate(() => {
+    const n = window.__mpNodes.A;
+    n.model_effective = 'deepseek/deepseek-v4-flash';
+    n.last_update = { update_id: `u_${window.__mpWrites.length}`, status: 'failed', terminal: true, error: 'rolled_back' };
+  });
+  await page.getByTestId('model-palette-refresh').click();
+  await page.getByTestId('model-palette-unconfirmed').waitFor({ state: 'detached' });
+
   await page.evaluate(() => { window.__mpMode = 'nonterminal'; });
   await page.getByTestId('model-palette-row-deepseek/deepseek-flash').click();
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="model-palette-error-detail"]').length > 0);
+  await page.getByTestId('model-palette-unconfirmed').waitFor();
   ck('nonterminal ACK keeps the old footer model', (await footerModel(page)).includes('deepseek-v4-flash'));
+  await page.evaluate(() => {
+    const n = window.__mpNodes.A;
+    n.model_effective = 'deepseek/deepseek-v4-flash';
+    n.last_update = { update_id: `u_${window.__mpWrites.length}`, status: 'failed', terminal: true, error: 'rolled_back' };
+  });
+  await page.getByTestId('model-palette-refresh').click();
+  await page.getByTestId('model-palette-unconfirmed').waitFor({ state: 'detached' });
 
   // 9) Same-turn double click is single-flight.
   await page.evaluate(() => { window.__mpMode = 'applied'; window.__mpDelay = 700; });

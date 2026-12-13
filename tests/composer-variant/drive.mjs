@@ -207,6 +207,13 @@ function fixtureScript() {
         // Hub received the request, response dropped with HTTP 502, and node hasn't reported new state yet.
         return { __status: 502, error: 'Bad Gateway' };
       }
+      if (window.__vMode === 'model-ack-old-readback' && args.patch.model) {
+        // #88051：OpenCode V2 提交已受理（返回 ACK + update_id），但 model_effective 持续保持旧值超出短轮询窗口。
+        n.config_revision += 1;
+        n.model = args.patch.model;
+        n.last_update = { update_id, status: 'applied', terminal: true, requested_model: args.patch.model };
+        return mcp({ ok: true, update_id, apply_mode: 'hot' });
+      }
       n.config_revision += 1;
       if (args.patch.model) {
         if (window.__vConfirmDelayMs > 0) {
@@ -676,6 +683,84 @@ try {
       && !document.querySelector('[data-testid="composer-variant-status"]'), null, { timeout: 5000 });
     ck('1280 writability restores cleanly after terminal confirmation',
       (await page.evaluate(() => window.__vWrites.length)) === writesBeforeVar502 + 2);
+
+    // #88051 OpenCode V2 model switch accepted (ACK + update_id), but readback keeps returning old model_effective past poll window:
+    // MUST hold unconfirmed lock across BOTH Model Palette & Variant Picker even after closing & reopening,
+    // keep 尚未确认 · 刷新状态 on HTTP 500 refresh & old-value refresh (total model+variant writes === 1),
+    // and unlock cleanly only after matching update_id receipt + model_effective converges (0 extra writes)!
+    await page.evaluate(() => { window.__vMode = 'model-ack-old-readback'; window.__vConfirmDelayMs = 0; });
+    const writesBeforeOcModelAck = await page.evaluate(() => window.__vWrites.length);
+    await page.getByTestId('composer-model-entry').click();
+    await page.getByTestId('model-palette-row-deepseek/deepseek-v4-flash').waitFor({ timeout: 5000 });
+    await page.getByTestId('model-palette-row-deepseek/deepseek-v4-flash').click();
+    await page.getByTestId('model-palette-unconfirmed').waitFor({ timeout: 15000 });
+    await page.getByTestId('model-palette-close').click();
+    await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 2000 });
+    await page.getByTestId('composer-model-refresh').waitFor({ timeout: 5000 });
+    ck('1280 OpenCode V2 ACK + stale old model readback enters 尚未确认 · 刷新状态 with old footer model',
+      (await page.getByTestId('composer-model-refresh').innerText()).includes('尚未确认 · 刷新状态')
+      && (await modelText(page)).trim() === 'gpt-6.3-astra'
+      && (await page.evaluate(() => window.__vWrites.length)) === writesBeforeOcModelAck + 1);
+
+    // Reopen Model Palette after closing -> MUST remain locked (0 extra writes).
+    await page.getByTestId('composer-model-entry').click();
+    await page.getByTestId('model-palette-unconfirmed').waitFor({ timeout: 5000 });
+    await page.getByTestId('model-palette-row-openai/gpt-6.3-mini').waitFor({ timeout: 5000 });
+    const ocModelRowDisabled = await page.getByTestId('model-palette-row-openai/gpt-6.3-mini').getAttribute('aria-disabled');
+    await page.getByTestId('model-palette-row-openai/gpt-6.3-mini').click({ force: true }).catch(() => {});
+    await page.getByTestId('model-palette-close').click();
+    await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 2000 });
+
+    // Open Variant Picker while OpenCode model is unconfirmed -> MUST also block variant writes (total writes stays +1).
+    await page.getByTestId('composer-variant-entry').click();
+    await page.getByTestId('variant-picker-unconfirmed').waitFor({ timeout: 5000 });
+    const ocVarOptDisabled = await page.getByTestId('variant-picker-option-low').getAttribute('aria-disabled');
+    await page.getByTestId('variant-picker-option-low').click({ force: true }).catch(() => {});
+    await page.getByTestId('variant-picker-close').click();
+    await page.getByTestId('composer-variant-picker').waitFor({ state: 'detached', timeout: 2000 });
+    ck('1280 OpenCode V2 unconfirmed locks BOTH reopened Model Palette & Variant Picker (total writes stays +1)',
+      ocModelRowDisabled === 'true'
+      && ocVarOptDisabled === 'true'
+      && (await page.evaluate(() => window.__vWrites.length)) === writesBeforeOcModelAck + 1);
+
+    // Refresh #1 fails (HTTP 500) -> keeps 尚未确认 · 刷新状态 and total writes stays +1.
+    const ocReadsBeforeFail = await page.evaluate(() => window.__vConfigReads);
+    await page.evaluate(() => { window.__vConfigFailOnce = true; });
+    await page.getByTestId('composer-model-refresh').click();
+    await page.waitForFunction(prev => window.__vConfigReads > prev, ocReadsBeforeFail, { timeout: 5000 });
+    await page.waitForTimeout(120);
+    ck('1280 OpenCode V2 failed refresh (500) keeps 尚未确认 · 刷新状态',
+      (await page.getByTestId('composer-model-refresh').count()) === 1
+      && (await page.getByTestId('composer-model-refresh').innerText()).includes('尚未确认 · 刷新状态')
+      && (await page.evaluate(() => window.__vWrites.length)) === writesBeforeOcModelAck + 1);
+
+    // Refresh #2 still returns old model_effective (despite config.model already updated) -> keeps 尚未确认 · 刷新状态!
+    const ocReadsBeforeOld = await page.evaluate(() => window.__vConfigReads);
+    await page.getByTestId('composer-model-refresh').click();
+    await page.waitForFunction(prev => window.__vConfigReads > prev, ocReadsBeforeOld, { timeout: 5000 });
+    await page.waitForTimeout(120);
+    ck('1280 OpenCode V2 old model_effective refresh keeps 尚未确认 · 刷新状态 (total writes stays +1)',
+      (await page.getByTestId('composer-model-refresh').count()) === 1
+      && (await page.getByTestId('composer-model-refresh').innerText()).includes('尚未确认 · 刷新状态')
+      && (await page.evaluate(() => window.__vWrites.length)) === writesBeforeOcModelAck + 1);
+
+    // Refresh #3: matching update_id receipt + model_effective converges to deepseek/deepseek-v4-flash -> 0 extra writes & unlocks!
+    await page.evaluate(() => { window.__vNodes.Dash.model_effective = 'deepseek/deepseek-v4-flash'; });
+    await page.getByTestId('composer-model-refresh').click();
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-model"]')?.textContent || '').trim() === 'deepseek-v4-flash'
+      && !document.querySelector('[data-testid="composer-model-refresh"]'), null, { timeout: 5000 });
+    ck('1280 OpenCode V2 matching receipt + effective model unlocks via read-only refresh (0 extra writes)',
+      (await page.evaluate(() => window.__vWrites.length)) === writesBeforeOcModelAck + 1);
+
+    // Confirm writability restored: switch back to openai/gpt-6.3-astra cleanly (restores state for subsequent checks).
+    await page.evaluate(() => { window.__vMode = 'applied'; });
+    await page.getByTestId('composer-model-entry').click();
+    await page.getByTestId('model-palette-row-openai/gpt-6.3-astra').waitFor({ timeout: 5000 });
+    await page.getByTestId('model-palette-row-openai/gpt-6.3-astra').click();
+    await page.getByTestId('composer-model-sheet').waitFor({ state: 'detached', timeout: 5000 });
+    await page.waitForFunction(() => (document.querySelector('[data-testid="composer-model"]')?.textContent || '').trim() === 'gpt-6.3-astra', null, { timeout: 5000 });
+    ck('1280 OpenCode V2 writability restores cleanly after read-only refresh unlock',
+      (await page.evaluate(() => window.__vWrites.length)) === writesBeforeOcModelAck + 2);
 
     // DoD #1: Out-of-order late response across node switch cannot leak into node B; missing & unavailable states.
     await page.evaluate(() => {

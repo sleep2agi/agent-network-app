@@ -324,6 +324,62 @@ for (const row of contrastRows) {
       updateId: undefined, requestedModel: 'gemini-4-argon-high', previousModel: 'gemini-4-carbon-high', baseRevision: 2, applyMode: 'hot',
     }).kind === 'rejected');
 
+  // #88051 OpenCode V2 模型切换已受理（有 update_id）但读回持续旧模型/错 ID/未终局 → 必须保持 unconfirmed，
+  // 即使 config.model 已改、仅 model_effective 仍为旧值也绝不提前解锁；匹配 update_id + model_effective 生效或终局失败后才解锁。
+  const ocUnconfirmed: ModelWriteState = {
+    kind: 'unconfirmed',
+    scope: scopeA,
+    nodeId: 'n_1',
+    requestedModel: 'deepseek/deepseek-v4-flash',
+    previousModel: 'openai/gpt-6.3-astra',
+    baseRevision: 10,
+    updateId: 'u_oc_1',
+    applyMode: 'hot',
+    requireEffectiveModel: true,
+    reason: 'model_effective=openai/gpt-6.3-astra 与请求 deepseek/deepseek-v4-flash 不一致',
+  };
+  ck('unconfirmed OpenCode V2 model keeps same-node model+variant write lock after busy=false',
+    isNodeConfigWriteBlocked({ writeBusy: false, variantWrite: { kind: 'idle' }, modelWrite: ocUnconfirmed, scope: scopeA }));
+  ck('OpenCode V2 readback keeps unconfirmed on null, old model_effective, wrong update_id, nonterminal, and unlocks only on matching effective or terminal failure',
+    evaluateModelWriteReadback({
+      after: null, updateId: 'u_oc_1', requestedModel: 'deepseek/deepseek-v4-flash', previousModel: 'openai/gpt-6.3-astra', baseRevision: 10, applyMode: 'hot', requireEffectiveModel: true,
+    }).kind === 'pending'
+    && evaluateModelWriteReadback({
+      after: {
+        node_id: 'n_1', config_revision: 11, model: 'deepseek/deepseek-v4-flash', model_effective: 'openai/gpt-6.3-astra', config_update_capable: true,
+        last_update: { update_id: 'u_oc_1', status: 'applied', terminal: true, requested_model: 'deepseek/deepseek-v4-flash' },
+      },
+      updateId: 'u_oc_1', requestedModel: 'deepseek/deepseek-v4-flash', previousModel: 'openai/gpt-6.3-astra', baseRevision: 10, applyMode: 'hot', requireEffectiveModel: true,
+    }).kind === 'pending'
+    && evaluateModelWriteReadback({
+      after: {
+        node_id: 'n_1', config_revision: 11, model: 'deepseek/deepseek-v4-flash', model_effective: 'deepseek/deepseek-v4-flash', config_update_capable: true,
+        last_update: { update_id: 'unrelated', status: 'applied', terminal: true, requested_model: 'deepseek/deepseek-v4-flash' },
+      },
+      updateId: 'u_oc_1', requestedModel: 'deepseek/deepseek-v4-flash', previousModel: 'openai/gpt-6.3-astra', baseRevision: 10, applyMode: 'hot', requireEffectiveModel: true,
+    }).kind === 'pending'
+    && evaluateModelWriteReadback({
+      after: {
+        node_id: 'n_1', config_revision: 11, model: 'deepseek/deepseek-v4-flash', model_effective: 'deepseek/deepseek-v4-flash', config_update_capable: true,
+        last_update: { update_id: 'u_oc_1', status: 'applied', terminal: false, requested_model: 'deepseek/deepseek-v4-flash' },
+      },
+      updateId: 'u_oc_1', requestedModel: 'deepseek/deepseek-v4-flash', previousModel: 'openai/gpt-6.3-astra', baseRevision: 10, applyMode: 'hot', requireEffectiveModel: true,
+    }).kind === 'pending'
+    && evaluateModelWriteReadback({
+      after: {
+        node_id: 'n_1', config_revision: 11, model: 'deepseek/deepseek-v4-flash', model_effective: 'deepseek/deepseek-v4-flash', config_update_capable: true,
+        last_update: { update_id: 'u_oc_1', status: 'applied', terminal: true, requested_model: 'deepseek/deepseek-v4-flash' },
+      },
+      updateId: 'u_oc_1', requestedModel: 'deepseek/deepseek-v4-flash', previousModel: 'openai/gpt-6.3-astra', baseRevision: 10, applyMode: 'hot', requireEffectiveModel: true,
+    }).kind === 'confirmed'
+    && evaluateModelWriteReadback({
+      after: {
+        node_id: 'n_1', config_revision: 11, model: 'openai/gpt-6.3-astra', model_effective: 'openai/gpt-6.3-astra', config_update_capable: true,
+        last_update: { update_id: 'u_oc_1', status: 'failed', terminal: true, error: 'model_apply_failed' },
+      },
+      updateId: 'u_oc_1', requestedModel: 'deepseek/deepseek-v4-flash', previousModel: 'openai/gpt-6.3-astra', baseRevision: 10, applyMode: 'hot', requireEffectiveModel: true,
+    }).kind === 'rejected');
+
   // unconfirmed 即使刷新失败标 stale 也保持展示「尚未确认 · 刷新状态」而非降级为「上次读取」
   const staleState = applyScopedConfigFailure(state1, scopeA, new Error('offline'));
   const noticeWhileStaleUnconfirmed = resolveVariantInlineNotice({
@@ -343,10 +399,16 @@ ck('ComposerModelPalette only autoFocuses on desktop and removes inline variant 
   paletteSrc.includes('autoFocus={desktop}')
   && !paletteSrc.includes('autoFocus\n')
   && !paletteSrc.includes('testID="node-variant-row"'));
+ck('ComposerModelPalette promotes accepted-but-unconfirmed applyModel/saveAcpModel exits to ChatScreen unconfirmed lock',
+  /!verdict\.confirmed && !verdict\.ackOnly[\s\S]{0,280}onUncertainModelWrite\?\.\([\s\S]{0,260}updateId:\s*res\.update_id[\s\S]{0,120}requireEffectiveModel:\s*true/.test(paletteSrc)
+  && /if \(verdict\.ackOnly\)[\s\S]{0,280}onUncertainModelWrite\?\.\([\s\S]{0,260}updateId:\s*res\.update_id/.test(paletteSrc)
+  && /status === 'restarting'[\s\S]{0,280}onUncertainModelWrite\?\.\([\s\S]{0,260}updateId:\s*res\.update_id/.test(paletteSrc)
+  && /acpRestarting/.test(paletteSrc) && /onUncertainModelWrite\?\.\([\s\S]{0,260}updateId:\s*res\.update_id[\s\S]{0,160}reason:\s*'restarting'/.test(paletteSrc));
 ck('ChatScreen gates both pickers on nodeWriteBlocked and never pre-clears model unconfirmed on refresh',
   chatSrc.includes('externalWriteBusy={nodeWriteBlocked}')
   && chatSrc.includes('writeLocked={nodeWriteBlocked}')
   && chatSrc.includes('isUncertainNodeConfigWriteResult(res)')
+  && chatSrc.includes('requireEffectiveModel: mw.requireEffectiveModel')
   && !/testID="composer-model-refresh"[\s\S]{0,180}setModelWriteState\(\{\s*kind:\s*'idle'\s*\}\)/.test(chatSrc));
 
 console.log(`${n}/${n} passed`);

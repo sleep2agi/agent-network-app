@@ -4075,9 +4075,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         previousModel: mw.previousModel,
         baseRevision: mw.baseRevision,
         applyMode: mw.applyMode,
+        requireEffectiveModel: mw.requireEffectiveModel,
       });
       if (judgedModel.kind === 'confirmed') {
         setModelWriteState({ kind: 'idle' });
+        if (ws.kind !== 'unconfirmed') setVariantWriteState({ kind: 'idle' });
         setModelStatusTick(n => n + 1);
       } else if (judgedModel.kind === 'rejected') {
         setModelWriteState({
@@ -5035,8 +5037,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           requestedModel: info.requestedModel,
           previousModel: info.previousModel,
           baseRevision: info.baseRevision,
-          updateId: undefined,
+          updateId: info.updateId,
           applyMode: info.applyMode,
+          requireEffectiveModel: info.requireEffectiveModel,
           reason: info.reason,
         });
       }}
