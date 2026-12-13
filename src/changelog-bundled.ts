@@ -5,6 +5,16 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.712:",
+  "新安装默认用暖光主题，已保存的主题不变（#6177 / PR #2026）",
+  "",
+  "- 第一次打开会看到暖光主题。",
+  "- 已经选过主题的，还是原来的。",
+  "",
+  "打开节点详情更快，模型列表会记住，没加载完时不假装已经有数据（#6176 / PR #2029、#2028）",
+  "",
+  "客户端补了 Grok 登录接口；额度或模型列表不完整时，不再乱显示（#6174、#6175 / PR #2030）",
+  "",
   "What's new in 0.2.711:",
   "桌面顶栏和信息卡显示 Codex 的 5 小时额度与每周额度（#5937 / PR #2024）",
   "",
@@ -2914,6 +2924,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.711": "2026-12-13T13:07:17Z",
   "0.2.710": "2026-12-13T11:52:22Z",
   "0.2.709": "2026-12-13T09:44:40Z",
   "0.2.708": "2026-12-13T08:42:59Z",
