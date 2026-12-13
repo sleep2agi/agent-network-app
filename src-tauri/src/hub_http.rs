@@ -255,6 +255,7 @@ fn looks_like_connection_closed(text: &str) -> bool {
         || lower.contains("connection reset")
         || lower.contains("broken pipe")
         || lower.contains("unexpected eof")
+        || lower.contains("end of file before message length reached")
         || lower.contains("closed before message completed")
         || lower.contains("goaway")
         || lower.contains("stream closed")
@@ -279,11 +280,11 @@ pub(crate) fn classify_transport_error(error: &reqwest_pool::Error, source_detai
     if error.is_body() {
         return "body_read";
     }
+    if source_detail.is_some_and(looks_like_connection_closed) {
+        return if error.is_decode() { "body_read" } else { "connection_closed" };
+    }
     if error.is_decode() {
         return "decode";
-    }
-    if source_detail.is_some_and(looks_like_connection_closed) {
-        return "connection_closed";
     }
     if error.is_request() {
         return "request";
