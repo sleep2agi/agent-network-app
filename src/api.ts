@@ -2600,6 +2600,7 @@ export const fetchNodeConfig = async (cfg: HubConfig, nodeId: string): Promise<N
             observed_at: parsed.observed_at,
             source: parsed.source,
             balance_exhausted: parsed.balance_exhausted,
+            billing_cycle: parsed.billing_cycle,
             remaining_pct: parsed.remaining_pct,
             used_pct: parsed.used_pct,
             resets_at: parsed.resets_at,

@@ -107,6 +107,7 @@ const GROK_ACP_RUNTIME_LABELS = new Set([
   'grok-build',
   'grok-acp',
   'grok-build-acp',
+  'grok-sdk',
 ]);
 
 function isRecord(v: unknown): v is Record<string, unknown> {

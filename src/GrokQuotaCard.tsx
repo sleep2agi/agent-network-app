@@ -244,12 +244,23 @@ export default function GrokQuotaCard({
         : t('grok.quota.balanceOnly', { remaining: remUsdStr }))
     : null;
 
+  const formatShortPct = (pct: number): string => {
+    if (view.billing_cycle === 'weekly') return t('grok.quota.weeklyShort', { pct: String(pct) });
+    if (view.billing_cycle === 'monthly') return t('grok.quota.monthlyShort', { pct: String(pct) });
+    return t('grok.quota.remainingPct', { pct: String(pct) });
+  };
+  const formatDetailPct = (pct: number): string => {
+    if (view.billing_cycle === 'weekly') return t('grok.quota.weeklyRemainingPct', { pct: String(pct) });
+    if (view.billing_cycle === 'monthly') return t('grok.quota.monthlyRemainingPct', { pct: String(pct) });
+    return t('grok.quota.remainingPct', { pct: String(pct) });
+  };
+
   const summaryText = view.exhausted
     ? (view.display_pct !== null
-        ? `${t('grok.quota.exhausted')} · ${t('grok.quota.remainingPct', { pct: String(view.display_pct) })}`
+        ? `${t('grok.quota.exhausted')} · ${formatShortPct(view.display_pct)}`
         : t('grok.quota.exhausted'))
     : view.display_pct !== null
-      ? t('grok.quota.remainingPct', { pct: String(view.display_pct) })
+      ? formatShortPct(view.display_pct)
       : (usdLine ?? view.panelSummary);
 
   // Percentage bar ONLY when real percentage exists, or real remaining_usd + limit_usd > 0.
@@ -266,8 +277,8 @@ export default function GrokQuotaCard({
   const renderDetailBody = () => {
     const primaryValue = view.display_pct !== null
       ? (view.exhausted
-          ? `${t('grok.quota.exhausted')} · ${t('grok.quota.remainingPct', { pct: String(view.display_pct) })}`
-          : t('grok.quota.remainingPct', { pct: String(view.display_pct) }))
+          ? `${t('grok.quota.exhausted')} · ${formatDetailPct(view.display_pct)}`
+          : formatDetailPct(view.display_pct))
       : usdLine
         ? (view.exhausted ? `${t('grok.quota.exhausted')} · ${usdLine}` : usdLine)
         : t('grok.quota.exhausted');

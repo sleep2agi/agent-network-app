@@ -17,9 +17,19 @@ import {
   buildGrokEffortSwitchPatch,
   buildGrokModelSwitchPatch,
   evaluateGrokConfigReadback,
+  grokConfigScopeKey,
   grokEffortLabel,
+  isGrokExplicitConfigReject,
   resolveGrokPaletteState,
 } from './grok-model-palette';
+import {
+  buildGrokQuotaViewModel,
+  extractGrokQuota,
+  inspectGrokQuotaDue,
+  normalizeGrokBillingCycle,
+  parseGrokQuotaSnapshot,
+} from './grok-quota-model';
+import { isGrokAcpRuntime } from './grok-login-api';
 import { wcagContrastRatio, pickAccessibleColor } from './codex-quota-model';
 import { resolvePalette, THEME_STYLE_IDS } from './theme';
 import { chatTranslations } from './i18n-chat';
@@ -271,26 +281,275 @@ const ck = (name: string, ok: boolean, detail = '') => {
     && buildGrokEffortSwitchPatch('xhigh', 'high', ['high', 'medium', 'low']) === null
     && JSON.stringify(buildGrokEffortSwitchPatch('medium', 'high', ['high', 'medium', 'low'])) === JSON.stringify({ flags: { modelReasoningEffort: 'medium' } }));
 
-  // Readback confirmation: confirmed / rejected / unconfirmed
-  ck('evaluateGrokConfigReadback accurately distinguishes confirmed, rejected, and unconfirmed',
+  // Readback confirmation: strict update_id + strict model_effective + targetModel for effort (#88273 Blocker 1 & 2)
+  ck('evaluateGrokConfigReadback strictly matches update_id and ignores wrong-id applied/failed',
+    evaluateGrokConfigReadback({
+      expectedModel: 'grok-4.5',
+      baseRevision: 4,
+      updateId: 'upd_new',
+      after: {
+        node_id: 'n1',
+        config_revision: 5,
+        model: 'grok-4.5',
+        model_effective: 'grok-4.5',
+        config_update_capable: true,
+        last_update: { update_id: 'upd_old', status: 'failed', error: 'stale_error' },
+      },
+    }).kind === 'unconfirmed'
+    && evaluateGrokConfigReadback({
+      expectedModel: 'grok-4.5',
+      baseRevision: 4,
+      updateId: 'upd_new',
+      after: {
+        node_id: 'n1',
+        config_revision: 5,
+        model: 'grok-4.5',
+        model_effective: 'grok-4.5',
+        config_update_capable: true,
+        last_update: { update_id: 'upd_other', status: 'applied' },
+      },
+    }).kind === 'unconfirmed'
+    && evaluateGrokConfigReadback({
+      expectedModel: 'grok-4.5',
+      baseRevision: 4,
+      updateId: 'upd_new',
+      after: {
+        node_id: 'n1',
+        config_revision: 5,
+        model: 'grok-4.5',
+        model_effective: 'grok-4.6',
+        config_update_capable: true,
+        last_update: { update_id: 'upd_new', status: 'applied' },
+      },
+    }).kind === 'unconfirmed'
+    && evaluateGrokConfigReadback({
+      expectedModel: 'grok-4.5',
+      baseRevision: 4,
+      updateId: 'upd_new',
+      after: {
+        node_id: 'n1',
+        config_revision: 5,
+        model: 'grok-4.5',
+        model_effective: null,
+        config_update_capable: true,
+        last_update: { update_id: 'upd_new', status: 'applied' },
+      },
+    }).kind === 'unconfirmed'
+    && evaluateGrokConfigReadback({
+      expectedModel: 'grok-4.5',
+      baseRevision: 4,
+      updateId: 'upd_new',
+      after: {
+        node_id: 'n1',
+        config_revision: 5,
+        model: 'grok-4.5',
+        model_effective: 'grok-4.5',
+        config_update_capable: true,
+        last_update: { update_id: 'upd_new', status: 'applied' },
+      },
+    }).kind === 'confirmed'
+    && evaluateGrokConfigReadback({
+      expectedModel: 'grok-4.5',
+      baseRevision: 4,
+      updateId: 'upd_new',
+      after: {
+        node_id: 'n1',
+        config_revision: 4,
+        model: 'grok-4.6',
+        model_effective: 'grok-4.6',
+        config_update_capable: true,
+        last_update: { update_id: 'upd_new', status: 'rejected', error: 'model_not_allowed' },
+      },
+    }).kind === 'rejected');
+
+  ck('evaluateGrokConfigReadback for effort requires matching targetModel and ignores stale baseUpdateId when updateId is null',
     evaluateGrokConfigReadback({
       expectedEffort: 'medium',
+      targetModel: 'grok-4.5',
       baseRevision: 4,
-      after: { node_id: 'n1', config_revision: 5, model: 'grok-4.5', flags: { modelReasoningEffort: 'medium' }, config_update_capable: true },
+      updateId: 'upd_eff_1',
+      after: {
+        node_id: 'n1',
+        config_revision: 5,
+        model: 'grok-4.6',
+        model_effective: 'grok-4.6',
+        flags: { modelReasoningEffort: 'medium' },
+        config_update_capable: true,
+        last_update: { update_id: 'upd_eff_1', status: 'applied' },
+      },
+    }).kind === 'unconfirmed'
+    && evaluateGrokConfigReadback({
+      expectedEffort: 'medium',
+      targetModel: 'grok-4.5',
+      baseRevision: 4,
+      updateId: 'upd_eff_1',
+      after: {
+        node_id: 'n1',
+        config_revision: 5,
+        model: 'grok-4.5',
+        model_effective: 'grok-4.5',
+        flags: { modelReasoningEffort: 'medium' },
+        config_update_capable: true,
+        last_update: { update_id: 'upd_eff_1', status: 'applied' },
+      },
     }).kind === 'confirmed'
     && evaluateGrokConfigReadback({
       expectedEffort: 'medium',
+      targetModel: 'grok-4.5',
       baseRevision: 4,
-      after: { node_id: 'n1', config_revision: 4, model: 'grok-4.5', flags: { modelReasoningEffort: 'high' }, config_update_capable: true, last_update: { status: 'rejected', error: 'unsupported_effort' } },
-    }).kind === 'rejected'
+      baseUpdateId: 'upd_prev',
+      updateId: null,
+      after: {
+        node_id: 'n1',
+        config_revision: 4,
+        model: 'grok-4.5',
+        model_effective: 'grok-4.5',
+        flags: { modelReasoningEffort: 'high' },
+        config_update_capable: true,
+        last_update: { update_id: 'upd_prev', status: 'failed', error: 'old_err' },
+      },
+    }).kind === 'unconfirmed'
     && evaluateGrokConfigReadback({
       expectedEffort: 'medium',
+      targetModel: 'grok-4.5',
       baseRevision: 4,
-      after: { node_id: 'n1', config_revision: 4, model: 'grok-4.5', flags: { modelReasoningEffort: 'high' }, config_update_capable: true },
-    }).kind === 'unconfirmed');
+      baseUpdateId: 'upd_prev',
+      updateId: null,
+      after: {
+        node_id: 'n1',
+        config_revision: 5,
+        model: 'grok-4.5',
+        model_effective: 'grok-4.5',
+        flags: { modelReasoningEffort: 'medium' },
+        config_update_capable: true,
+        last_update: { update_id: 'upd_unknown_new', status: 'applied' },
+      },
+    }).kind === 'confirmed');
+
+  ck('isGrokExplicitConfigReject separates explicit 4xx/conflict rejects from uncertain timeout/5xx',
+    !isGrokExplicitConfigReject({ ok: false, uncertain: true, error: 'timeout' })
+    && !isGrokExplicitConfigReject({ ok: false, status: 503, error: 'HTTP 503' })
+    && !isGrokExplicitConfigReject({ ok: false, status: 408, error: 'HTTP 408' })
+    && isGrokExplicitConfigReject({ ok: false, conflict: true, error: 'revision conflict' })
+    && isGrokExplicitConfigReject({ ok: false, status: 422, error: 'invalid_effort' })
+    && isGrokExplicitConfigReject({ ok: false, error: 'model_not_allowed' }));
+
+  ck('grokConfigScopeKey isolates identical alias across Hub / account / network / node_id',
+    grokConfigScopeKey({ serverUrl: 'https://a.hub', profileId: 'p1', networkId: 'net1' }, 'n1', 'grok')
+    !== grokConfigScopeKey({ serverUrl: 'https://a.hub', profileId: 'p1', networkId: 'net2' }, 'n2', 'grok')
+    && grokConfigScopeKey({ serverUrl: 'https://a.hub', profileId: 'p1', networkId: 'net1' }, 'n1', 'grok')
+    !== grokConfigScopeKey({ serverUrl: 'https://b.hub', profileId: 'p1', networkId: 'net1' }, 'n1', 'grok'));
+
+  // #6182: Grok weekly / monthly billing cycle quota formatting + honesty + grok-sdk runtime
+  ck('normalizeGrokBillingCycle accepts weekly/monthly/USAGE_PERIOD_TYPE_* and fail-closes unknown',
+    normalizeGrokBillingCycle('weekly') === 'weekly'
+    && normalizeGrokBillingCycle('USAGE_PERIOD_TYPE_WEEKLY') === 'weekly'
+    && normalizeGrokBillingCycle('MONTHLY') === 'monthly'
+    && normalizeGrokBillingCycle('USAGE_PERIOD_TYPE_MONTHLY') === 'monthly'
+    && normalizeGrokBillingCycle('yearly') === null
+    && normalizeGrokBillingCycle(null) === null
+    && isGrokAcpRuntime('grok-sdk'));
+
+  const now6182 = Date.parse('2026-12-13T16:00:00Z');
+  const weeklyParsed = parseGrokQuotaSnapshot({
+    status: 'ok',
+    observed_at: '2026-12-13T15:55:00Z',
+    source: 'acp_billing',
+    balance_exhausted: false,
+    billing_cycle: 'weekly',
+    used_pct: 26,
+    remaining_pct: 74,
+    resets_at: '2026-12-18T16:51:53.865Z',
+    remaining_usd: null,
+    limit_usd: null,
+    detail_code: null,
+  });
+  const weeklyView = buildGrokQuotaViewModel(weeklyParsed, now6182, 'zh');
+  const weeklyViewEn = buildGrokQuotaViewModel(weeklyParsed, now6182, 'en');
+  ck('#6182 weekly quota formats 周 74% / 周额度剩余 74% + reset time (zh & en)',
+    !!weeklyView && !!weeklyViewEn
+    && weeklyView.billing_cycle === 'weekly'
+    && weeklyView.headerText === '周 74%'
+    && weeklyView.panelSummary === '周额度剩余 74%'
+    && !!weeklyView.resetText && weeklyView.resetText.includes('重置')
+    && weeklyViewEn.headerText === 'Wk 74%'
+    && weeklyViewEn.panelSummary === 'Weekly 74% left');
+
+  const monthlyParsed = parseGrokQuotaSnapshot({
+    status: 'ok',
+    observed_at: '2026-12-13T15:55:00Z',
+    source: 'acp_billing',
+    balance_exhausted: false,
+    billing_cycle: 'monthly',
+    used_pct: 38,
+    remaining_pct: 62,
+    resets_at: '2027-01-01T00:00:00Z',
+    remaining_usd: null,
+    limit_usd: null,
+    detail_code: null,
+  });
+  const monthlyView = buildGrokQuotaViewModel(monthlyParsed, now6182, 'zh');
+  ck('#6182 monthly quota formats 月 62% / 月额度剩余 62% + reset time',
+    !!monthlyView
+    && monthlyView.billing_cycle === 'monthly'
+    && monthlyView.headerText === '月 62%'
+    && monthlyView.panelSummary === '月额度剩余 62%'
+    && !!monthlyView.resetText);
+
+  const realZeroParsed = parseGrokQuotaSnapshot({
+    status: 'exhausted',
+    observed_at: '2026-12-13T15:55:00Z',
+    source: 'acp_billing',
+    balance_exhausted: true,
+    billing_cycle: 'weekly',
+    used_pct: 100,
+    remaining_pct: 0,
+    resets_at: '2026-12-18T16:51:53.865Z',
+    remaining_usd: null,
+    limit_usd: null,
+    detail_code: null,
+  });
+  const realZeroView = buildGrokQuotaViewModel(realZeroParsed, now6182, 'zh');
+  const usdOnlyParsed = parseGrokQuotaSnapshot({
+    status: 'ok',
+    observed_at: '2026-12-13T15:55:00Z',
+    source: 'acp_billing',
+    balance_exhausted: false,
+    remaining_pct: null,
+    used_pct: null,
+    resets_at: null,
+    remaining_usd: 15.7,
+    limit_usd: 20,
+    detail_code: null,
+  });
+  const usdOnlyView = buildGrokQuotaViewModel(usdOnlyParsed, now6182, 'zh');
+  const expiredView = buildGrokQuotaViewModel(weeklyParsed, Date.parse('2026-12-19T00:00:00Z'), 'zh');
+  const expiredDue = inspectGrokQuotaDue(weeklyParsed, Date.parse('2026-12-19T00:00:00Z'));
+  const needsLoginSuppressed = extractGrokQuota({
+    runtime: 'grok-build-acp',
+    grok_login_state: 'needs_login',
+    grok_quota: {
+      status: 'ok',
+      observed_at: '2026-12-13T15:55:00Z',
+      source: 'acp_billing',
+      balance_exhausted: false,
+      billing_cycle: 'weekly',
+      remaining_pct: 74,
+      used_pct: 26,
+      resets_at: null,
+      remaining_usd: null,
+      limit_usd: null,
+      detail_code: null,
+    },
+  });
+  ck('#6182 edge cases: real 0%, pure USD, expired reset withdraws stale value, needs_login suppresses quota',
+    !!realZeroView && realZeroView.exhausted && realZeroView.headerText === '周 0%'
+    && !!usdOnlyView && usdOnlyView.headerText === '剩余 $15.70' && usdOnlyView.display_pct === null
+    && expiredView === null && expiredDue.needsRefresh === true
+    && needsLoginSuppressed === null);
 }
 
-// ── 4. 10 套主题实际合成色对 WCAG 2.1 门禁（5 styles × light/dark）──
+// ── 4. 10 套主题实际控件色对 WCAG 2.1 门禁（5 styles × light/dark，含未选档位与 2px 焦点）──
 {
   let allContrastOk = true;
   const failures: string[] = [];
@@ -300,21 +559,33 @@ const ck = (name: string, ok: boolean, detail = '') => {
       const textOnCard = pickAccessibleColor(p.text, p.card, 4.5, p.text);
       const subOnCard = pickAccessibleColor(p.textSecondary, p.card, 4.5, p.text);
       const textOnSubtle = pickAccessibleColor(p.text, p.subtleFill, 4.5, p.text);
+      const unselectedEffortText = pickAccessibleColor(p.textSecondary, p.subtleFill, 4.5, p.text);
+      const unselectedEffortHover = pickAccessibleColor(p.textSecondary, p.rowHover, 4.5, p.text);
+      const unselectedEffortPress = pickAccessibleColor(p.textSecondary, p.groupedRowPressed, 4.5, p.text);
       const btnFgOnAccent = pickAccessibleColor(p.onAccent, p.accent, 4.5, p.text);
       const chipFgOnTonal = pickAccessibleColor(p.accent, p.tonalBg, 4.5, p.text);
+      const refreshFgOnCard = pickAccessibleColor(p.accent, p.card, 4.5, p.text);
       const iconOnTonal = pickAccessibleColor(p.accent, p.tonalBg, 3, p.text);
+      const closeIconOnCard = pickAccessibleColor(p.textSecondary, p.card, 3, p.text);
       const barOnSubtle = pickAccessibleColor(p.accent, p.subtleFill, 3, p.text);
       const ringOnCard = pickAccessibleColor(p.accent, p.card, 3, p.text);
+      const ringOnBg = pickAccessibleColor(p.accent, p.bg, 3, p.text);
 
       const checks: Array<[string, number, number]> = [
         ['text/card', wcagContrastRatio(textOnCard, p.card), 4.5],
         ['sub/card', wcagContrastRatio(subOnCard, p.card), 4.5],
         ['text/subtleFill', wcagContrastRatio(textOnSubtle, p.subtleFill), 4.5],
+        ['effortInactive/subtleFill', wcagContrastRatio(unselectedEffortText, p.subtleFill), 4.5],
+        ['effortInactive/rowHover', wcagContrastRatio(unselectedEffortHover, p.rowHover), 4.5],
+        ['effortInactive/groupedRowPressed', wcagContrastRatio(unselectedEffortPress, p.groupedRowPressed), 4.5],
         ['btnFg/accent', wcagContrastRatio(btnFgOnAccent, p.accent), 4.5],
         ['chipFg/tonalBg', wcagContrastRatio(chipFgOnTonal, p.tonalBg), 4.5],
+        ['refreshFg/card', wcagContrastRatio(refreshFgOnCard, p.card), 4.5],
         ['icon/tonalBg', wcagContrastRatio(iconOnTonal, p.tonalBg), 3.0],
+        ['closeIcon/card', wcagContrastRatio(closeIconOnCard, p.card), 3.0],
         ['bar/subtleFill', wcagContrastRatio(barOnSubtle, p.subtleFill), 3.0],
         ['ring/card', wcagContrastRatio(ringOnCard, p.card), 3.0],
+        ['ring/bg', wcagContrastRatio(ringOnBg, p.bg), 3.0],
       ];
       for (const [label, ratio, min] of checks) {
         if (ratio < min - 0.05) {
@@ -324,11 +595,11 @@ const ck = (name: string, ok: boolean, detail = '') => {
       }
     }
   }
-  ck('all 5 theme styles × light/dark (10 combos) pass WCAG 2.1 text ≥4.5:1 & icon/bar/ring ≥3:1',
+  ck('all 5 theme styles × light/dark (10 combos) actual control pairs pass WCAG 2.1 text ≥4.5:1 & icon/bar/2px-focus ≥3:1',
     allContrastOk, failures.join('; '));
 }
 
-// ── 5. 源码接线与 i18n 完整性守护 ──
+// ── 5. 源码接线与 R1 阻断回归守护 ──
 {
   const chatSrc = readFileSync(new URL('./ChatScreen.tsx', import.meta.url), 'utf8');
   const infoSrc = readFileSync(new URL('./ChatInfoPanel.tsx', import.meta.url), 'utf8');
@@ -336,32 +607,42 @@ const ck = (name: string, ok: boolean, detail = '') => {
   const paletteSrc = readFileSync(new URL('./ComposerModelPalette.tsx', import.meta.url), 'utf8');
   const loginCardSrc = readFileSync(new URL('./GrokLoginCard.tsx', import.meta.url), 'utf8');
 
-  ck('ChatScreen wires GrokLoginModal, GrokQuotaBadge, grokBanner, grokLogin row, and post-login refresh',
+  ck('ChatScreen wires chat-level grokPendingWrite, scope-keyed grokNodeInfo + grokReqGenRef, and keeps ChatInfoPanel mounted for focus return',
     chatSrc.includes('<GrokLoginModal')
     && chatSrc.includes('<GrokQuotaBadge')
     && chatSrc.includes('testID="chat-grok-login-banner"')
     && chatSrc.includes("case 'grokLogin':")
-    && chatSrc.includes('grokLoginOpen || agyLoginOpen || codexLoginOpen || searchOpen'));
+    && chatSrc.includes('grokPendingWrite={activeGrokPendingWrite}')
+    && chatSrc.includes('grokReqGenRef')
+    && chatSrc.includes('grokConfigScopeKey')
+    && !/case 'grokLogin':[\s\S]{0,120}setInfoOpen\(false\)/.test(chatSrc));
 
   ck('ChatInfoPanel renders GrokQuotaCard above TokenUsageCard with middle ellipsis for grokLogin',
     infoSrc.includes('<GrokQuotaCard')
     && infoSrc.indexOf('<GrokQuotaCard') < infoSrc.indexOf('<TokenUsageCard')
     && infoSrc.includes("row.key === 'grokLogin' ? 'middle'"));
 
-  ck('NodeDetailScreen renders GrokLoginCard & GrokQuotaCard on both full and readOnly (nodeInfo) views (no !readOnly guard)',
+  ck('NodeDetailScreen renders GrokLoginCard & GrokQuotaCard on both full and readOnly (nodeInfo) views with returnFocusSelector',
     detailSrc.includes('<GrokLoginCard')
     && detailSrc.includes('<GrokQuotaCard')
     && detailSrc.includes('const canGrokLogin = grokProjection.isGrok && grokProjection.capable && !!effectiveNodeId;')
+    && detailSrc.includes('returnFocusSelector=\'[data-testid="node-overview-grok-login-action"]\'')
     && !/canGrokLogin\s*=.*!readOnly/.test(detailSrc));
 
-  ck('GrokLoginModal guards click-time URL allowlist, logged-in confirm_switch, and explicit-only cancel',
+  ck('GrokLoginModal uses mobile bottom sheet (radius.sheet) + desktop 400px modal + >=44x44 header close + openGenRef guard (no DialogFrame edit)',
     loginCardSrc.includes('sanitizeGrokVerificationUrl(challenge.verificationUrl, challenge.userCode)')
     && loginCardSrc.includes("kind: 'confirm_switch'")
     && loginCardSrc.includes('testID="grok-login-unconfirmed"')
-    && loginCardSrc.includes('activeGrokChallenges'));
+    && loginCardSrc.includes('testID="grok-login-header-close"')
+    && loginCardSrc.includes('borderTopLeftRadius: radius.sheet')
+    && loginCardSrc.includes('openGenRef')
+    && loginCardSrc.includes('returnFocusSelector')
+    && !loginCardSrc.includes("from './DialogFrame'"));
 
-  ck('ComposerModelPalette wires Grok ACP dynamic models, 4->3->0 efforts, and persistent local cache',
+  ck('ComposerModelPalette delegates Grok unconfirmed lock to ChatScreen and uses strict update_id + isGrokExplicitConfigReject',
     paletteSrc.includes('resolveGrokPaletteState')
+    && paletteSrc.includes('isGrokExplicitConfigReject')
+    && paletteSrc.includes('grokPendingWrite?: GrokPendingConfigWrite | null')
     && paletteSrc.includes('testID="model-palette-grok-list"')
     && paletteSrc.includes('testID="model-palette-grok-effort"')
     && paletteSrc.includes('grokPalette.efforts.length > 0'));
@@ -377,6 +658,10 @@ const ck = (name: string, ok: boolean, detail = '') => {
     'chat.grokBanner.login',
     'chat.grokBanner.relogin',
     'grok.quota.title',
+    'grok.quota.weeklyShort',
+    'grok.quota.monthlyShort',
+    'grok.quota.weeklyRemainingPct',
+    'grok.quota.monthlyRemainingPct',
     'grok.quota.exhausted',
     'chat.modelPicker.grokSearch',
     'chat.modelPicker.grokEffortTitle',

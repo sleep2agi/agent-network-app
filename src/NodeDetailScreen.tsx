@@ -367,7 +367,7 @@ export default function NodeDetailScreen({
   const [codexLoginOpen, setCodexLoginOpen] = useState(false);
   useEffect(() => { setCodexLoginOpen(false); }, [alias]);
   const [grokLoginOpen, setGrokLoginOpen] = useState(false);
-  useEffect(() => { setGrokLoginOpen(false); }, [alias]);
+  useEffect(() => { setGrokLoginOpen(false); }, [cfg.profileId, cfg.serverUrl, cfg.networkId, alias]);
   const [deptNote, setDeptNote] = useState<string | null>(null);
   const [nodeListState, setNodeListState] = useState<'loading' | 'loaded' | 'failed'>(() => (initialSeed.node ? 'loaded' : 'loading'));
   const [pendingAction, setPendingAction] = useState<NodeLifecycleAction | null>(null);
@@ -1656,6 +1656,8 @@ export default function NodeDetailScreen({
           account={grokProjection.account}
           desktop={desktop}
           open={grokLoginOpen}
+          returnFocusSelector='[data-testid="node-overview-grok-login-action"]'
+          successFocusSelector='[data-testid="node-overview-grok-login-action"]'
           onClose={() => setGrokLoginOpen(false)}
           onDone={() => { void load(); }}
         />

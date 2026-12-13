@@ -134,38 +134,140 @@ export type GrokConfigReadbackOutcome =
   | { kind: 'rejected'; reason: string }
   | { kind: 'unconfirmed' };
 
+/**
+ * 聊天层持有的 Grok 模型/思考深度共享未确认写锁（跨面板关闭/重开持久有效，按 Hub/账号/网络/node_id 隔离）。
+ */
+export interface GrokPendingConfigWrite {
+  scopeKey: string;
+  nodeId: string;
+  expectedModel?: string;
+  expectedEffort?: string;
+  /** 写思考深度时同时核对所属目标模型，避免在模型已漂移时误判生效。 */
+  targetModel?: string;
+  baseRevision: number;
+  /** 提交前已存在的 last_update.update_id，供无回执号时忽略旧终态。 */
+  baseUpdateId: string | null;
+  /** 本次提交拿到的 Hub 回执号；提交超时/网络结果不明时为 null。 */
+  updateId: string | null;
+  label: string;
+  hot: boolean;
+  submittedAtMs: number;
+}
+
+/** Hub / 账号 / 网络 / node_id 四元作用域键（绝不仅按 alias 绑定）。 */
+export function grokConfigScopeKey(
+  cfg: { serverUrl: string; profileId?: string | null; networkId?: string | null },
+  nodeId: string | null | undefined,
+  fallbackAlias?: string | null,
+): string {
+  const nid = (nodeId ?? '').trim();
+  const target = nid ? `node:${nid}` : `alias:${(fallbackAlias ?? '').trim()}`;
+  return `${cfg.serverUrl}|${cfg.profileId ?? ''}|${cfg.networkId ?? ''}|${target}`;
+}
+
+const EXPLICIT_REJECT_RE = /\b(400|401|403|404|409|422|conflict|rejected|invalid|unsupported|forbidden|not_allowed|bad_request|unknown_flag|model_not_allowed|permission)\b/i;
+const AMBIGUOUS_TRANSPORT_RE = /\b(timeout|timed out|abort|aborted|cancel|network|fetch failed|econnreset|econnrefused|502|503|504|gateway)\b/i;
+
+/**
+ * 区分 Hub 明确拒绝（可安全解锁并报错）与结果不明的超时/网络异常（必须进入未确认锁，禁止提前解锁）。
+ */
+export function isGrokExplicitConfigReject(res: {
+  ok: false;
+  error?: string;
+  conflict?: boolean;
+  unsupported?: boolean;
+  uncertain?: boolean;
+  status?: number;
+}): boolean {
+  if (res.uncertain) return false;
+  if (res.conflict || res.unsupported) return true;
+  if (typeof res.status === 'number') {
+    if (res.status === 408 || (res.status >= 500 && res.status !== 501)) return false;
+    if (res.status >= 400 && res.status < 500) return true;
+  }
+  const msg = (res.error ?? '').trim();
+  if (!msg) return false;
+  if (AMBIGUOUS_TRANSPORT_RE.test(msg)) return false;
+  return true;
+}
+
+/**
+ * 严格核对 Grok 配置写入回读（闭环 #88273 阻断 2）：
+ * - 有本次 `updateId` 时：仅接受 `last_update.update_id === updateId` 的终态，错号 `applied`/`failed` 一律忽略；
+ * - 无 `updateId`（提交结果不明）时：不接受旧 `baseUpdateId` 或无关回执；仅在 revision 前进且严格生效回读匹配时确认；
+ * - 切模型严格核对 `model_effective === expectedModel`（缺 `model_effective` 绝不回退配置字段 `model`）；
+ * - 切思考深度严格核对所属目标模型与 `flags.modelReasoningEffort`。
+ */
 export function evaluateGrokConfigReadback(input: {
   expectedModel?: string;
   expectedEffort?: string;
+  targetModel?: string;
   baseRevision: number;
+  baseUpdateId?: string | null;
+  updateId?: string | null;
   after: NodeConfigRead | null;
 }): GrokConfigReadbackOutcome {
   const after = input.after;
   if (!after) return { kind: 'unconfirmed' };
 
-  const lastStatus = (after.last_update?.status ?? after.last_update?.observed_status ?? '').trim().toLowerCase();
-  if (lastStatus === 'rejected' || lastStatus === 'failed') {
-    return { kind: 'rejected', reason: (after.last_update?.error ?? lastStatus).trim() || 'rejected' };
+  const lastUpdate = after.last_update ?? null;
+  const observedUpdateId = (lastUpdate?.update_id ?? '').trim() || null;
+  const lastStatus = (lastUpdate?.status ?? lastUpdate?.observed_status ?? '').trim().toLowerCase();
+  const expectedUpdateId = (input.updateId ?? '').trim() || null;
+  const baseUpdateId = (input.baseUpdateId ?? '').trim() || null;
+
+  const verifyStrictValueMatch = (): boolean => {
+    if (input.expectedModel) {
+      const target = input.expectedModel.trim();
+      // 严格核实 model_effective，绝不在缺失 model_effective 时回退 configured model。
+      const effective = (after.model_effective ?? '').trim();
+      if (effective !== target) return false;
+    }
+    if (input.expectedEffort) {
+      const targetEffort = input.expectedEffort.trim().toLowerCase();
+      if (input.targetModel) {
+        const expectedM = input.targetModel.trim();
+        const observedM = (after.model_effective ?? after.model ?? '').trim();
+        if (observedM !== expectedM) return false;
+      }
+      const observedEffort = typeof after.flags?.modelReasoningEffort === 'string'
+        ? after.flags.modelReasoningEffort.trim().toLowerCase()
+        : '';
+      if (observedEffort !== targetEffort) return false;
+    }
+    return true;
+  };
+
+  // 分支 1：有本次回执号 updateId —— 严格绑定本次回执，不接受任何错号终态
+  if (expectedUpdateId) {
+    if (!observedUpdateId || observedUpdateId !== expectedUpdateId) {
+      return { kind: 'unconfirmed' };
+    }
+    if (lastStatus === 'rejected' || lastStatus === 'failed') {
+      return { kind: 'rejected', reason: (lastUpdate?.error ?? lastStatus).trim() || 'rejected' };
+    }
+    if (lastStatus !== 'applied') {
+      return { kind: 'unconfirmed' };
+    }
+    return verifyStrictValueMatch() ? { kind: 'confirmed' } : { kind: 'unconfirmed' };
   }
 
-  const progressed = after.config_revision > input.baseRevision || lastStatus === 'applied';
-  if (!progressed) return { kind: 'unconfirmed' };
+  // 分支 2：无回执号（提交超时/网络中断，结果不明）—— 严禁采信旧回执或无前进的错号终态
+  const isStaleBaseUpdate = !!observedUpdateId && !!baseUpdateId && observedUpdateId === baseUpdateId;
+  const revisionAdvanced = after.config_revision > input.baseRevision;
 
-  if (input.expectedModel) {
-    const target = input.expectedModel.trim();
-    const observed = (after.model_effective ?? after.model ?? '').trim();
-    if (observed === target) return { kind: 'confirmed' };
+  if (!isStaleBaseUpdate && observedUpdateId && (lastStatus === 'rejected' || lastStatus === 'failed')) {
+    // 只有当新回执明确指向本次 revision 或本次请求模型时才视为明确拒绝；无关旧回执忽略
+    const requestedModel = (lastUpdate as { requested_model?: string | null } | null)?.requested_model?.trim() ?? '';
+    const matchesTarget = revisionAdvanced
+      || (!!input.expectedModel && requestedModel === input.expectedModel.trim());
+    if (matchesTarget) {
+      return { kind: 'rejected', reason: (lastUpdate?.error ?? lastStatus).trim() || 'rejected' };
+    }
     return { kind: 'unconfirmed' };
   }
 
-  if (input.expectedEffort) {
-    const target = input.expectedEffort.trim().toLowerCase();
-    const observed = typeof after.flags?.modelReasoningEffort === 'string'
-      ? after.flags.modelReasoningEffort.trim().toLowerCase()
-      : '';
-    if (observed === target) return { kind: 'confirmed' };
-    return { kind: 'unconfirmed' };
-  }
-
-  return { kind: 'confirmed' };
+  if (!revisionAdvanced) return { kind: 'unconfirmed' };
+  if (isStaleBaseUpdate) return { kind: 'unconfirmed' };
+  return verifyStrictValueMatch() ? { kind: 'confirmed' } : { kind: 'unconfirmed' };
 }

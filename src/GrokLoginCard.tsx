@@ -10,11 +10,20 @@
  * - Web 端弹窗内 Tab 焦环锁定、Esc 关闭恢复原焦点；全部色对经 pickAccessibleColor 满足 10 套主题浅深对比度门禁。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { useModalSafePadding } from './safe-area-runtime';
 import * as Clipboard from 'expo-clipboard';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
-import DialogFrame from './DialogFrame';
 import { openExternal } from './open-external';
 import { colors, onThemeChange, radius, spacing, themeMode, type as typeScale, weight } from './theme';
 import { useTranslation } from './i18n-react';
@@ -249,6 +258,8 @@ export function GrokLoginModal({
   account,
   open,
   desktop,
+  returnFocusSelector,
+  successFocusSelector,
   onClose,
   onDone,
 }: {
@@ -259,10 +270,17 @@ export function GrokLoginModal({
   account?: string | null;
   open: boolean;
   desktop?: boolean;
+  /** 关闭（未完成登录）时优先回焦的目标选择器（如账号行、横幅按钮、节点登录按钮）。 */
+  returnFocusSelector?: string;
+  /** 登录成功关闭后（若原触发条已被移除）回焦的目标选择器（如聊天标题）。 */
+  successFocusSelector?: string;
   onClose: () => void;
   onDone?: () => void;
 }) {
   const { t } = useTranslation();
+  const { width: winWidth } = useWindowDimensions();
+  const modalSafe = useModalSafePadding('fullScreen');
+  const isMobileSheet = !desktop && winWidth < 768;
   const [, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
 
@@ -278,7 +296,10 @@ export function GrokLoginModal({
   const modalCardRef = useRef<any>(null);
   const prevFocusRef = useRef<any>(null);
   const activeLoginIdRef = useRef<string | null>(null);
+  const openGenRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const manualAbortRef = useRef<AbortController | null>(null);
+  const autoCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startingInFlightRef = useRef(false);
   const doneNotifiedRef = useRef(false);
   const scopeKeyRef = useRef(scopeKey);
@@ -291,10 +312,21 @@ export function GrokLoginModal({
   onDoneRef.current = onDone;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const returnFocusSelectorRef = useRef(returnFocusSelector);
+  returnFocusSelectorRef.current = returnFocusSelector;
+  const successFocusSelectorRef = useRef(successFocusSelector);
+  successFocusSelectorRef.current = successFocusSelector;
 
   const stopPollingOnly = useCallback(() => {
+    openGenRef.current += 1;
     abortRef.current?.abort();
     abortRef.current = null;
+    manualAbortRef.current?.abort();
+    manualAbortRef.current = null;
+    if (autoCloseTimerRef.current) {
+      clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = null;
+    }
     startingInFlightRef.current = false;
   }, []);
 
@@ -326,6 +358,7 @@ export function GrokLoginModal({
   useEffect(() => {
     if (!open) {
       stopPollingOnly();
+      activeLoginIdRef.current = null;
       setSwitchConfirmed(false);
       setCopied(false);
     }
@@ -334,17 +367,26 @@ export function GrokLoginModal({
   // Abort polling on unmount (do not send cancel unless user explicitly cancels).
   useEffect(() => () => { stopPollingOnly(); }, [stopPollingOnly]);
 
-  // Web keyboard focus trap (Tab stays in modal) + Esc closes & restores focus.
+  // Web keyboard focus trap (Tab / Shift+Tab stays in modal/sheet) + Esc closes & restores exact trigger focus.
   useEffect(() => {
     if (!open || Platform.OS !== 'web') return;
     const doc = (globalThis as any).document;
     if (!doc) return;
-    prevFocusRef.current = doc.activeElement ?? null;
+    const activeAtOpen = doc.activeElement;
+    prevFocusRef.current = activeAtOpen && activeAtOpen !== doc.body && activeAtOpen !== doc.documentElement
+      ? activeAtOpen
+      : null;
+
+    const resolveModalRoot = (): any => {
+      const node = modalCardRef.current;
+      if (node && typeof node.querySelectorAll === 'function') return node;
+      return doc.querySelector('[data-testid="grok-login-modal"]');
+    };
 
     const focusTimer = setTimeout(() => {
-      const root = modalCardRef.current?.closest?.('[data-testid="grok-login-modal"]') ?? modalCardRef.current;
+      const root = resolveModalRoot();
       if (root && typeof root.querySelector === 'function') {
-        const first = root.querySelector('button, [role="button"], [tabindex]:not([tabindex="-1"])');
+        const first = root.querySelector('button:not([disabled]), [role="button"]:not([aria-disabled="true"]), [tabindex]:not([tabindex="-1"])');
         if (first && typeof first.focus === 'function') {
           try { first.focus(); } catch {}
         }
@@ -360,7 +402,7 @@ export function GrokLoginModal({
         return;
       }
       if (e.key === 'Tab') {
-        const root = modalCardRef.current?.closest?.('[data-testid="grok-login-modal"]') ?? modalCardRef.current;
+        const root = resolveModalRoot();
         if (!root || typeof root.querySelectorAll !== 'function') return;
         const focusables = Array.from(
           root.querySelectorAll('button:not([disabled]), [role="button"]:not([aria-disabled="true"]), a[href], [tabindex]:not([tabindex="-1"])'),
@@ -388,33 +430,62 @@ export function GrokLoginModal({
       clearTimeout(focusTimer);
       doc.removeEventListener('keydown', onKeyDown, true);
       const prev = prevFocusRef.current;
-      queueMicrotask(() => {
-        if (prev && typeof prev.focus === 'function' && doc.contains(prev)) {
-          try { prev.focus(); return; } catch {}
+      const didSucceed = doneNotifiedRef.current;
+      const retSel = returnFocusSelectorRef.current;
+      const okSel = successFocusSelectorRef.current;
+      const restore = () => {
+        const focusEl = (el: any): boolean => {
+          if (!el || typeof el.focus !== 'function' || !doc.contains(el)) return false;
+          try {
+            if (!el.hasAttribute?.('tabindex') && el.tagName !== 'BUTTON' && el.tagName !== 'A' && el.tagName !== 'INPUT') {
+              el.setAttribute?.('tabindex', '-1');
+            }
+            el.focus();
+            return doc.activeElement === el;
+          } catch {
+            return false;
+          }
+        };
+        if (didSucceed && okSel) {
+          // 优先恢复原入口（如仍挂载在 DOM 中的资料卡账号行 / 节点卡按钮），若横幅已撤除则落到指定成功目标（如聊天标题）。
+          if (retSel && focusEl(doc.querySelector(retSel))) return;
+          if (focusEl(prev)) return;
+          if (focusEl(doc.querySelector(okSel))) return;
+        } else {
+          if (retSel && focusEl(doc.querySelector(retSel))) return;
+          if (focusEl(prev)) return;
         }
-        const fallback = doc.querySelector('[data-testid="chat-header-identity"], [data-testid="chat-header-title"]');
-        if (fallback && typeof fallback.focus === 'function') {
-          try { fallback.focus(); } catch {}
-        }
-      });
+        focusEl(doc.querySelector('[data-testid="chat-header-identity"], [data-testid="chat-header-title"]'));
+      };
+      queueMicrotask(restore);
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(restore);
+      }
     };
   }, [open, stopPollingOnly]);
 
   // Countdown tick while awaiting user authorization.
   useEffect(() => {
     if (!open || phase.kind !== 'awaiting') return;
+    const expectedLoginId = phase.loginId;
     setNowMs(Date.now());
     const id = setInterval(() => {
       const now = Date.now();
       setNowMs(now);
       if (phase.challenge.expiresAt <= now) {
-        activeGrokChallenges.delete(scopeKeyRef.current);
-        activeLoginIdRef.current = null;
+        stopPollingOnly();
+        if (activeLoginIdRef.current === expectedLoginId) {
+          activeLoginIdRef.current = null;
+        }
+        const curCached = activeGrokChallenges.get(scopeKeyRef.current);
+        if (curCached?.loginId === expectedLoginId) {
+          activeGrokChallenges.delete(scopeKeyRef.current);
+        }
         setPhase({ kind: 'expired' });
       }
     }, 1_000);
     return () => clearInterval(id);
-  }, [open, phase]);
+  }, [open, phase, stopPollingOnly]);
 
   // Main start / reuse + poll lifecycle while modal is open.
   useEffect(() => {
@@ -441,21 +512,32 @@ export function GrokLoginModal({
 
     let alive = true;
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
-    let autoCloseTimer: ReturnType<typeof setTimeout> | null = null;
+    const myGen = openGenRef.current + 1;
+    openGenRef.current = myGen;
+    if (autoCloseTimerRef.current) {
+      clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = null;
+    }
     doneNotifiedRef.current = false;
     setCopied(false);
 
     const ctrl = new AbortController();
     abortRef.current = ctrl;
 
-    const isStillCurrent = () => alive && !ctrl.signal.aborted && scopeKeyRef.current === currentScope;
+    const isStillCurrent = (expectedLoginId?: string | null) =>
+      alive
+      && !ctrl.signal.aborted
+      && openGenRef.current === myGen
+      && scopeKeyRef.current === currentScope
+      && (expectedLoginId === undefined || activeLoginIdRef.current === expectedLoginId);
 
     const handleViewResult = (
       res: Awaited<ReturnType<typeof runGrokLoginCommand>>,
       scheduleNextPoll: (loginId: string) => void,
       fromPoll: boolean,
+      expectedLoginId?: string,
     ) => {
-      if (!isStillCurrent()) return;
+      if (!isStillCurrent(fromPoll ? expectedLoginId : undefined)) return;
       startingInFlightRef.current = false;
 
       if (res.kind === 'unsupported') {
@@ -503,7 +585,9 @@ export function GrokLoginModal({
           doneNotifiedRef.current = true;
           onDoneRef.current?.();
         }
-        autoCloseTimer = setTimeout(() => {
+        if (autoCloseTimerRef.current) clearTimeout(autoCloseTimerRef.current);
+        autoCloseTimerRef.current = setTimeout(() => {
+          autoCloseTimerRef.current = null;
           if (isStillCurrent()) onCloseRef.current();
         }, 900);
         return;
@@ -555,15 +639,15 @@ export function GrokLoginModal({
     };
 
     const schedulePoll = (loginId: string) => {
-      if (!isStillCurrent()) return;
+      if (!isStillCurrent(loginId)) return;
       pollTimer = setTimeout(() => {
-        if (!isStillCurrent()) return;
+        if (!isStillCurrent(loginId)) return;
         void readGrokLoginStatus(cfgRef.current, nodeIdRef.current, loginId, {
           signal: ctrl.signal,
         })
-          .then(res => handleViewResult(res, schedulePoll, true))
+          .then(res => handleViewResult(res, schedulePoll, true, loginId))
           .catch(() => {
-            if (!isStillCurrent()) return;
+            if (!isStillCurrent(loginId)) return;
             setPhase(prev => (prev.kind === 'awaiting' ? { ...prev, unconfirmed: true, refreshing: false } : { kind: 'failed', reason: 'network_error' }));
           });
       }, GROK_LOGIN_POLL_INTERVAL_MS);
@@ -593,7 +677,10 @@ export function GrokLoginModal({
       alive = false;
       startingInFlightRef.current = false;
       if (pollTimer) clearTimeout(pollTimer);
-      if (autoCloseTimer) clearTimeout(autoCloseTimer);
+      if (autoCloseTimerRef.current) {
+        clearTimeout(autoCloseTimerRef.current);
+        autoCloseTimerRef.current = null;
+      }
       ctrl.abort();
       if (abortRef.current === ctrl) abortRef.current = null;
     };
@@ -613,6 +700,7 @@ export function GrokLoginModal({
 
   const handleRetry = () => {
     if (startingInFlightRef.current) return;
+    stopPollingOnly();
     activeGrokChallenges.delete(scopeKey);
     activeLoginIdRef.current = null;
     setAttempt(v => v + 1);
@@ -622,40 +710,61 @@ export function GrokLoginModal({
     if (phase.kind !== 'awaiting' || phase.refreshing) return;
     const currentScope = scopeKey;
     const lid = phase.loginId;
-    setPhase(prev => (prev.kind === 'awaiting' ? { ...prev, refreshing: true } : prev));
-    void readGrokLoginStatus(cfgRef.current, nodeIdRef.current, lid)
+    const myGen = openGenRef.current;
+    const manualCtrl = new AbortController();
+    manualAbortRef.current?.abort();
+    manualAbortRef.current = manualCtrl;
+
+    const isManualStillCurrent = () =>
+      !manualCtrl.signal.aborted
+      && openGenRef.current === myGen
+      && activeLoginIdRef.current === lid
+      && scopeKeyRef.current === currentScope;
+
+    setPhase(prev => (prev.kind === 'awaiting' && prev.loginId === lid ? { ...prev, refreshing: true } : prev));
+    void readGrokLoginStatus(cfgRef.current, nodeIdRef.current, lid, { signal: manualCtrl.signal })
       .then(res => {
-        if (scopeKeyRef.current !== currentScope) return;
+        if (!isManualStillCurrent()) return;
         if (res.kind === 'ok' && res.view.status === 'authenticated') {
           activeLoginIdRef.current = null;
-          activeGrokChallenges.delete(currentScope);
+          if (activeGrokChallenges.get(currentScope)?.loginId === lid) {
+            activeGrokChallenges.delete(currentScope);
+          }
           setPhase({ kind: 'authenticated', account: sanitizeGrokAccount(res.view.account) });
           if (!doneNotifiedRef.current) {
             doneNotifiedRef.current = true;
             onDoneRef.current?.();
           }
-          setTimeout(() => {
-            if (scopeKeyRef.current === currentScope) onCloseRef.current();
+          if (autoCloseTimerRef.current) clearTimeout(autoCloseTimerRef.current);
+          autoCloseTimerRef.current = setTimeout(() => {
+            autoCloseTimerRef.current = null;
+            if (openGenRef.current === myGen && scopeKeyRef.current === currentScope) {
+              onCloseRef.current();
+            }
           }, 900);
           return;
         }
         if (res.kind === 'ok' && res.view.status === 'expired') {
           activeLoginIdRef.current = null;
-          activeGrokChallenges.delete(currentScope);
+          if (activeGrokChallenges.get(currentScope)?.loginId === lid) {
+            activeGrokChallenges.delete(currentScope);
+          }
           setPhase({ kind: 'expired' });
           return;
         }
         if (res.kind === 'ok' && (res.view.status === 'failed' || res.view.status === 'cancelled')) {
           activeLoginIdRef.current = null;
-          activeGrokChallenges.delete(currentScope);
+          if (activeGrokChallenges.get(currentScope)?.loginId === lid) {
+            activeGrokChallenges.delete(currentScope);
+          }
           setPhase({ kind: 'failed', reason: res.view.error ?? res.view.status });
           return;
         }
-        setPhase(prev => (prev.kind === 'awaiting' ? { ...prev, unconfirmed: true, refreshing: false } : prev));
+        setPhase(prev => (prev.kind === 'awaiting' && prev.loginId === lid ? { ...prev, unconfirmed: true, refreshing: false } : prev));
       })
       .catch(() => {
-        if (scopeKeyRef.current !== currentScope) return;
-        setPhase(prev => (prev.kind === 'awaiting' ? { ...prev, unconfirmed: true, refreshing: false } : prev));
+        if (!isManualStillCurrent()) return;
+        setPhase(prev => (prev.kind === 'awaiting' && prev.loginId === lid ? { ...prev, unconfirmed: true, refreshing: false } : prev));
       });
   };
 
@@ -694,7 +803,7 @@ export function GrokLoginModal({
   );
 
   const modalBody = (
-    <View ref={modalCardRef} style={styles.modalBody} testID="grok-login-modal-content">
+    <View style={styles.modalBody} testID="grok-login-modal-content">
       {phase.kind === 'confirm_switch' ? (
         <View style={styles.section} testID="grok-login-confirm-switch-panel">
           <Text style={[styles.accountLine, { color: colors.text }]} numberOfLines={1} ellipsizeMode="middle" testID="grok-login-current-account">
@@ -977,18 +1086,93 @@ export function GrokLoginModal({
     </View>
   );
 
+  const headerCloseIconColor = pickAccessibleColor(colors.textSecondary, colors.card, 3, colors.text);
+  const sheetBottomPad = Math.max(modalSafe.paddingBottom, spacing.lg);
+  const dialogA11yProps = Platform.OS === 'web'
+    ? ({ role: 'dialog', 'aria-modal': true, 'aria-label': title, dataSet: { presentation: isMobileSheet ? 'sheet' : 'dialog' } } as any)
+    : {};
+
   return (
-    <DialogFrame
-      title={title}
-      subtitle={alias}
-      closeLabel={closeLabel}
-      onClose={handleDismiss}
-      footer={modalFooter}
-      maxWidth={400}
-      testID="grok-login-modal"
+    <Modal
+      visible={open}
+      transparent
+      statusBarTranslucent
+      animationType="fade"
+      onRequestClose={handleDismiss}
     >
-      {modalBody}
-    </DialogFrame>
+      <View
+        style={[
+          styles.modalBackdrop,
+          isMobileSheet
+            ? [styles.sheetBackdrop, { paddingTop: modalSafe.paddingTop }]
+            : [styles.desktopBackdrop, { paddingTop: Math.max(modalSafe.paddingTop, spacing.lg), paddingBottom: Math.max(modalSafe.paddingBottom, spacing.lg) }],
+        ]}
+      >
+        <Pressable
+          testID="grok-login-backdrop"
+          accessible={false}
+          onPress={handleDismiss}
+          style={StyleSheet.absoluteFill}
+        />
+        <View
+          ref={modalCardRef}
+          testID="grok-login-modal"
+          {...dialogA11yProps}
+          style={[
+            isMobileSheet ? styles.sheetSurface : styles.desktopSurface,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+            },
+            isMobileSheet && { paddingBottom: sheetBottomPad },
+          ]}
+        >
+          {isMobileSheet ? (
+            <View style={styles.sheetGrabberWrap} accessible={false}>
+              <View style={[styles.sheetGrabber, { backgroundColor: colors.border }]} />
+            </View>
+          ) : null}
+          <View style={styles.modalHeaderRow}>
+            <View style={styles.modalHeaderTextWrap}>
+              <Text style={[styles.modalTitle, { color: colors.text }]} numberOfLines={1} testID="grok-login-title">
+                {title}
+              </Text>
+              {alias ? (
+                <Text style={[styles.modalSubtitle, { color: secondaryColor }]} numberOfLines={1}>
+                  {alias}
+                </Text>
+              ) : null}
+            </View>
+            <Pressable
+              testID="grok-login-header-close"
+              accessibilityRole="button"
+              accessibilityLabel={closeLabel}
+              onPress={handleDismiss}
+              onFocus={(e: any) => isKeyboardFocusEvent(e) && setFocusedKey('header-close')}
+              onBlur={() => setFocusedKey(null)}
+              style={({ pressed, hovered }: any) => [
+                styles.headerCloseHit,
+                WEB_PRESSABLE_RESET,
+                hovered && { backgroundColor: colors.rowHover },
+                pressed && { backgroundColor: colors.groupedRowPressed },
+                focusRing('header-close'),
+              ]}
+            >
+              <Ionicons name="close" size={20} color={headerCloseIconColor} />
+            </Pressable>
+          </View>
+          <ScrollView
+            style={styles.modalScroll}
+            contentContainerStyle={styles.modalScrollContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {modalBody}
+          </ScrollView>
+          {modalFooter}
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -1204,6 +1388,78 @@ const makeStyles = () => StyleSheet.create({
   footerSecondaryText: {
     fontSize: 14,
     fontWeight: weight.medium,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+  },
+  desktopBackdrop: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.lg,
+  },
+  sheetBackdrop: {
+    justifyContent: 'flex-end',
+  },
+  desktopSurface: {
+    width: '100%',
+    maxWidth: 400,
+    maxHeight: '88%',
+    borderRadius: radius.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 20,
+    gap: spacing.md,
+  },
+  sheetSurface: {
+    width: '100%',
+    maxHeight: '88%',
+    borderTopLeftRadius: radius.sheet,
+    borderTopRightRadius: radius.sheet,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.lg,
+    gap: spacing.md,
+  },
+  sheetGrabberWrap: {
+    alignItems: 'center',
+    marginTop: -spacing.xs,
+  },
+  sheetGrabber: {
+    width: 36,
+    height: 4,
+    borderRadius: radius.pill,
+  },
+  modalHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  modalHeaderTextWrap: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  modalTitle: {
+    fontSize: typeScale.title,
+    fontWeight: weight.strong,
+  },
+  modalSubtitle: {
+    fontSize: 13,
+  },
+  headerCloseHit: {
+    minWidth: 44,
+    minHeight: 44,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: -spacing.xs,
+  },
+  modalScroll: {
+    flexShrink: 1,
+  },
+  modalScrollContent: {
+    flexGrow: 0,
   },
 });
 
