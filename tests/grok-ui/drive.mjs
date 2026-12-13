@@ -700,11 +700,16 @@ try {
         // Tab / Shift+Tab stays inside modal
         await page.keyboard.press('Tab');
         await page.keyboard.press('Shift+Tab');
-        const insideModal = await page.evaluate(() => {
+        const insideInfo = await page.evaluate(() => {
           const modal = document.querySelector('[data-testid="grok-login-modal"]');
-          return !!modal && modal.contains(document.activeElement);
+          const active = document.activeElement;
+          return {
+            inside: !!modal && modal.contains(active),
+            activeTestId: active?.getAttribute('data-testid') || '',
+            activeTag: active?.tagName || '',
+          };
         });
-        ck('desktop/1280 modal Tab/Shift+Tab keeps focus inside dialog', insideModal);
+        ck('desktop/1280 modal Tab/Shift+Tab keeps focus inside dialog', insideInfo.inside, JSON.stringify(insideInfo));
 
         // Dismiss via header close (NOT cancel) -> 0 cancel calls, reopen reuses same challenge (still 1 start!)
         await page.locator(tid('grok-login-header-close')).first().click();
@@ -964,11 +969,29 @@ try {
       });
       await page.locator(tid('model-palette-grok-refresh')).first().click();
       await page.waitForFunction(() => window.__grokCtrl.heldCounts().config === 1, null, { timeout: 5000 });
+      // Keep mount readback stale during reopen so lock A stays visible until we explicitly refresh to confirm A
+      await page.evaluate(() => {
+        window.__grokCtrl.overrideConfigRead = {
+          config_revision: 99,
+          model: 'grok-4.6',
+          model_effective: 'grok-4.7-build-fast',
+          last_update: { update_id: 'u_stale_wrong', status: 'applied', terminal: true },
+        };
+      });
       // Close old palette A while refresh A is still in flight, then reopen new palette & confirm A cleanly
       await page.locator(tid('model-palette-close')).first().click();
       await page.waitForTimeout(150);
       await page.locator(tid('composer-model-entry')).first().click();
       await page.locator(tid('model-palette-grok-refresh')).first().waitFor({ state: 'visible', timeout: 6000 });
+      await page.evaluate(() => {
+        window.__grokCtrl.overrideConfigRead = {
+          config_revision: 100,
+          model: 'grok-4.6',
+          model_effective: 'grok-4.6',
+          flags: { modelReasoningEffort: 'high' },
+          last_update: { update_id: 'u_100_real', status: 'applied', terminal: true },
+        };
+      });
       await page.locator(tid('model-palette-grok-refresh')).first().click();
       await page.locator(tid('model-palette-grok-unconfirmed')).first().waitFor({ state: 'hidden', timeout: 6000 });
 

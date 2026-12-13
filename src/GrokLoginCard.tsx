@@ -448,20 +448,13 @@ export function GrokLoginModal({
           root.querySelectorAll('button:not([disabled]), [role="button"]:not([aria-disabled="true"]), a[href], [tabindex]:not([tabindex="-1"])'),
         ).filter((el: any) => el && typeof el.focus === 'function' && el.offsetParent !== null) as HTMLElement[];
         if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
+        e.preventDefault();
         const active = doc.activeElement as HTMLElement | null;
-        if (e.shiftKey) {
-          if (!active || active === first || !root.contains(active)) {
-            e.preventDefault();
-            last.focus();
-          }
-        } else {
-          if (!active || active === last || !root.contains(active)) {
-            e.preventDefault();
-            first.focus();
-          }
-        }
+        const idx = active ? focusables.indexOf(active) : -1;
+        const nextIdx = e.shiftKey
+          ? (idx <= 0 ? focusables.length - 1 : idx - 1)
+          : (idx < 0 || idx >= focusables.length - 1 ? 0 : idx + 1);
+        focusables[nextIdx].focus();
       }
     };
 
@@ -1265,6 +1258,8 @@ export function GrokLoginModal({
         <Pressable
           testID="grok-login-backdrop"
           accessible={false}
+          focusable={false}
+          {...(Platform.OS === 'web' ? ({ tabIndex: -1 } as any) : {})}
           onPress={handleDismiss}
           style={StyleSheet.absoluteFill}
         />
