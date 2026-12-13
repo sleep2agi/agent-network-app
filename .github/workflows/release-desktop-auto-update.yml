@@ -642,6 +642,12 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.706:
+            Codex 运行时提前，旧 SDK 收进高级模式（#6162 / PR #2012）
+
+            - 选运行时时，codex-app-server 排到更前面。
+            - 旧的 codex-sdk 收进高级模式，日常不再挡在前面。
+
             What's new in 0.2.705:
             聊天里思考档位立刻回显，变体单独可选（#6159 / PR #2007）
 
