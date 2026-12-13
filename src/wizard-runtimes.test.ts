@@ -11,9 +11,10 @@ const entry = (id: string) => table.split('\n').find(l => l.includes(`id: '${id}
 check('opencode-cli offers at least one provider/model (never an empty list)', /models: \['opencode\/[^']+'/.test(entry('opencode-cli')));
 check('opencode-cli default model is an OpenCode free model (no key needed)', entry('opencode-cli').includes("'opencode/mimo-v2.6-flash-free'"));
 check('opencode-cli no longer offers the withdrawn mimo-v2.5-free (HTTP 500 on OpenCode Zen)', !entry('opencode-cli').includes('mimo-v2.5-free'));
-for (const id of ['claude-code-cli', 'codex-app-server', 'grok-build-cli']) {
-  check(`${id} still follows the host login (empty models)`, entry(id).includes('models: []'));
+for (const id of ['claude-code-cli', 'codex-app-server', 'codex-sdk', 'grok-build-cli']) {
+  check(`${id} has empty default models (follows account/host login or optional manual entry)`, entry(id).includes('models: []'));
 }
+check('codex-sdk no longer hardcodes stale gpt-5.5', !entry('codex-sdk').includes('gpt-5.5'));
 // Evaluate the actual summary expression, not an obsolete exact JSX string.
 // Managed profiles precede the legacy selection; all legacy fallbacks remain required.
 const summaryExpression = src.match(/<SummaryRow k="模型" v=\{([^}]+)\}/)?.[1];
@@ -35,7 +36,23 @@ for (const k of ['实验性', '打字', '钉', 'macOS', '不加载 .agents/skill
   check(`grok-build-cli warning mentions ${k}`, /note: '[^']*'/.test(entry('grok-build-cli')) && (entry('grok-build-cli').match(/note: '([^']*)'/)?.[1] ?? '').includes(k));
 }
 check('ACP row comes before the co-presence row in the table', table.indexOf("id: 'grok-build-acp'") < table.indexOf("id: 'grok-build-cli'"));
-check('only one entry uses advancedOf (the Grok co-presence one)', (table.match(/advancedOf:/g) ?? []).length === 1);
+// #6162: Codex 入口收敛 — codex-app-server 扶正为主推荐入口，旧 codex-sdk 收拢至其「高级」折叠项并说明限制
+check('codex-app-server is primary recommended Codex entry (not advanced)',
+  /id: 'codex-app-server', label: 'Codex（推荐）'/.test(entry('codex-app-server'))
+  && !entry('codex-app-server').includes('advancedOf'));
+for (const k of ['流式过程', '停止', '插话', '登录管理']) {
+  check(`codex-app-server note mentions ${k}`, (entry('codex-app-server').match(/note: '([^']*)'/)?.[1] ?? '').includes(k));
+}
+check('codex-sdk sits inside codex-app-server 「高级」 disclosure as 兼容模式',
+  entry('codex-sdk').includes("label: 'Codex SDK（兼容模式）'")
+  && entry('codex-sdk').includes("advancedOf: 'codex-app-server'"));
+for (const k of ['无停止', '无本机实时流', '留空']) {
+  check(`codex-sdk warning mentions ${k}`, (entry('codex-sdk').match(/note: '([^']*)'/)?.[1] ?? '').includes(k));
+}
+check('codex-app-server row comes before codex-sdk in the table', table.indexOf("id: 'codex-app-server'") < table.indexOf("id: 'codex-sdk'"));
+check('codex-sdk keeps its runtime id (existing nodes unaffected) and offers optional manual model input',
+  entry('codex-sdk').includes("id: 'codex-sdk'") && src.includes('testID="codex-sdk-optional-model"'));
+check('exactly two entries use advancedOf (Grok co-presence and Codex SDK legacy mode)', (table.match(/advancedOf:/g) ?? []).length === 2);
 check('step 1 renders the primary list, not the raw table', src.includes('{primaryRuntimes(RUNTIMES).map(r => {') && !src.includes('{RUNTIMES.map(r => {'));
 check('the disclosure is labelled 高级 and renders its rows when open',
   src.includes('<Text style={styles.advancedToggleText}>高级</Text>') && src.includes('{open ? kids.map(k => renderRuntimeRow(k, true)) : null}'));

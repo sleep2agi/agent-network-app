@@ -107,6 +107,7 @@ export default function LocalQuickCreateScreen({
   // ── 3. 运行时、预填名称、模型、工作目录（收在「更多选项」）、部门 ──
   const [runtimeId, setRuntimeId] = useState<string>('claude-code-cli');
   const [unavailableOpen, setUnavailableOpen] = useState(false);
+  const [advancedRuntimesOpen, setAdvancedRuntimesOpen] = useState(false);
   const [name, setName] = useState<string>('');
   const [nameManuallyEdited, setNameManuallyEdited] = useState(false);
   const [model, setModel] = useState<string>('');
@@ -209,9 +210,17 @@ export default function LocalQuickCreateScreen({
     () => classifyRuntimesForDaemon(selectedDaemon),
     [selectedDaemon],
   );
-  const selectableRuntimes = useMemo(
-    () => classifiedRuntimes.filter(r => r.selectable),
+  const primaryClassified = useMemo(
+    () => classifiedRuntimes.filter(r => !r.def.advanced),
     [classifiedRuntimes],
+  );
+  const advancedSelectableRuntimes = useMemo(
+    () => classifiedRuntimes.filter(r => !!r.def.advanced && r.selectable),
+    [classifiedRuntimes],
+  );
+  const selectableRuntimes = useMemo(
+    () => primaryClassified.filter(r => r.selectable),
+    [primaryClassified],
   );
   const unavailableRuntimes = useMemo(
     () => classifiedRuntimes.filter(r => !r.selectable),
@@ -227,12 +236,11 @@ export default function LocalQuickCreateScreen({
     if (!activeRuntime) return;
     if (activeRuntime.def.id !== runtimeId) {
       setRuntimeId(activeRuntime.def.id);
+      setModel(activeRuntime.def.models[0] ?? '');
+      return;
     }
-    const nextModel = activeRuntime.def.models.includes(model)
-      ? model
-      : (activeRuntime.def.models[0] ?? '');
-    if (nextModel !== model) {
-      setModel(nextModel);
+    if (activeRuntime.def.models.length > 0 && !activeRuntime.def.models.includes(model)) {
+      setModel(activeRuntime.def.models[0] ?? '');
     }
   }, [activeRuntime, runtimeId, model]);
 
@@ -692,7 +700,7 @@ export default function LocalQuickCreateScreen({
                       <Text style={styles.sectionHint}>已自动优先勾选本机就绪的运行时</Text>
                     </View>
                     <View style={styles.runtimeGrid} testID="quick-create-runtime-grid">
-                      {(selectableRuntimes.length > 0 ? selectableRuntimes : classifiedRuntimes).map(item => {
+                      {(selectableRuntimes.length > 0 ? selectableRuntimes : (advancedSelectableRuntimes.length > 0 ? advancedSelectableRuntimes : primaryClassified)).map(item => {
                         const selected = activeRuntime?.def.id === item.def.id && item.selectable;
                         return (
                           <Pressable
@@ -903,7 +911,84 @@ export default function LocalQuickCreateScreen({
                           </View>
                         ) : null}
 
-                        {/* 模型选择（有可选模型时显示） */}
+                        {/* #6162 高级 / 兼容模式运行时（如旧 Codex SDK），避免在主网格误导新用户 */}
+                        {advancedSelectableRuntimes.length > 0 ? (
+                          <View style={styles.moreField}>
+                            <Pressable
+                              testID="quick-create-advanced-runtimes-toggle"
+                              accessibilityRole="button"
+                              accessibilityState={{ expanded: advancedRuntimesOpen || !!activeRuntime?.def.advanced }}
+                              onPress={() => setAdvancedRuntimesOpen(v => !v)}
+                              style={({ pressed }) => [styles.unavailToggle, pressed && { opacity: 0.7 }]}
+                            >
+                              <Ionicons
+                                name={(advancedRuntimesOpen || !!activeRuntime?.def.advanced) ? 'chevron-down' : 'chevron-forward'}
+                                size={13}
+                                color={colors.textMuted}
+                              />
+                              <Text style={styles.unavailToggleText}>
+                                {`高级 / 兼容模式（${advancedSelectableRuntimes.length}）`}
+                              </Text>
+                            </Pressable>
+                            {(advancedRuntimesOpen || !!activeRuntime?.def.advanced) ? (
+                              <View style={styles.runtimeGrid}>
+                                {advancedSelectableRuntimes.map(item => {
+                                  const selected = activeRuntime?.def.id === item.def.id && item.selectable;
+                                  return (
+                                    <Pressable
+                                      key={item.def.id}
+                                      testID={`quick-create-runtime-${item.def.id}`}
+                                      accessibilityRole="radio"
+                                      accessibilityState={{ checked: selected, disabled: !item.selectable }}
+                                      disabled={!item.selectable || busy}
+                                      onPress={() => {
+                                        setRuntimeId(item.def.id);
+                                        setModel(item.def.models[0] ?? '');
+                                      }}
+                                      style={({ pressed }) => [
+                                        styles.runtimeCard,
+                                        selected && styles.runtimeCardSelected,
+                                        pressed && { opacity: 0.85 },
+                                      ]}
+                                    >
+                                      <View style={styles.runtimeCardTop}>
+                                        <Text style={[styles.runtimeLabel, selected && styles.runtimeLabelSelected]} numberOfLines={1}>
+                                          {item.def.label}
+                                        </Text>
+                                        <View style={[styles.runtimeBadge, item.status === 'ready' ? styles.runtimeBadgeReady : styles.runtimeBadgeAvail]}>
+                                          <Text style={[styles.runtimeBadgeText, item.status === 'ready' ? styles.runtimeBadgeTextReady : styles.runtimeBadgeTextMuted]}>
+                                            {item.badgeText}
+                                          </Text>
+                                        </View>
+                                      </View>
+                                      <Text style={styles.runtimeSub} numberOfLines={2}>
+                                        {item.reason ?? item.def.subtitle}
+                                      </Text>
+                                    </Pressable>
+                                  );
+                                })}
+                              </View>
+                            ) : null}
+                          </View>
+                        ) : null}
+
+                        {/* 模型选择（有可选模型时显示；Codex SDK 兼容模式支持留空或手填） */}
+                        {activeRuntime?.def.id === 'codex-sdk' ? (
+                          <View style={styles.moreField}>
+                            <Text style={styles.moreFieldLabel}>模型（可选，留空跟随账号默认）</Text>
+                            <TextInput
+                              testID="quick-create-codex-sdk-model"
+                              value={model}
+                              onChangeText={setModel}
+                              placeholder="留空跟随账号默认，或手填模型 ID"
+                              placeholderTextColor={colors.textMuted}
+                              editable={!busy}
+                              autoCapitalize="none"
+                              autoCorrect={false}
+                              style={styles.input}
+                            />
+                          </View>
+                        ) : null}
                         {activeRuntime && activeRuntime.def.models.length > 0 ? (
                           <View style={styles.moreField}>
                             <Text style={styles.moreFieldLabel}>模型</Text>

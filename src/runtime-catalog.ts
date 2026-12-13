@@ -10,7 +10,8 @@
 // 不在表里时详情页仍要把它显示为选中(modelChips),不能静默藏掉。
 export const RUNTIME_MODEL_SUGGESTIONS: Record<string, string[]> = {
   'claude-agent-sdk': ['deepseek-v4-pro', 'MiniMax-M3', 'claude-sonnet-4-6', 'claude-opus-4-x'],
-  'codex-sdk': ['gpt-5.5'],
+  // #6162: codex-sdk 降级为兼容模式，移除写死旧模型 gpt-5.5（留空跟随账号默认或按需手填）。
+  'codex-sdk': [],
   'grok-build-acp': ['grok-build'],
   'claude-code-cli': [],
   'codex-app-server': [],

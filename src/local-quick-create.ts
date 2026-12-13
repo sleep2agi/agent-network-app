@@ -27,18 +27,29 @@ export interface QuickCreateRuntimeDef {
   namePrefix: string;
   models: string[];
   subtitle: string;
+  /** 收拢到「更多选项 → 高级 / 兼容模式」的旧/兼容运行时（不与主推荐项并列）。 */
+  advanced?: boolean;
+  advancedOf?: string;
 }
 
-/** 一屏主路径展示的 7 个正式 AI 运行时（与 CreateNodeWizardScreen 主列表一致，排除实验性共存项）。 */
+/** 一屏创建的 AI 运行时目录（主路径扶正 codex-app-server，旧 codex-sdk 收进高级/兼容折叠）。 */
 export const QUICK_CREATE_RUNTIMES: readonly QuickCreateRuntimeDef[] = [
   { id: 'claude-agent-sdk', label: 'Claude Agent SDK', namePrefix: 'Claude', models: ['deepseek-v4-pro', 'MiniMax-M3', 'claude-sonnet-4-6', 'claude-opus-4-x'], subtitle: '托管 API / 密钥模式' },
   { id: 'claude-code-cli', label: 'Claude Code', namePrefix: 'Claude', models: [], subtitle: '复用本机 Claude 登录' },
-  { id: 'codex-app-server', label: 'Codex', namePrefix: 'Codex', models: [], subtitle: '复用本机 Codex 登录' },
-  { id: 'codex-sdk', label: 'Codex SDK', namePrefix: 'Codex', models: ['gpt-5.5'], subtitle: '托管 API / 密钥模式' },
+  { id: 'codex-app-server', label: 'Codex（推荐）', namePrefix: 'Codex', models: [], subtitle: '支持流式过程 / 停止 / 插话 / 登录管理' },
   { id: 'antigravity-acp', label: 'Antigravity', namePrefix: 'Antigravity', models: ['gemini-4-neon-high', 'gemini-4-neon-xhigh', 'gemini-4-neon-medium', 'gemini-4-neon-low', 'gemini-4-carbon-medium', 'gemini-4-carbon-high', 'gemini-4-carbon-low', 'gemini-4-argon-medium', 'gemini-4-argon-high', 'gemini-4-argon-low', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low', 'gemini-pro-orchestrator', 'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator-argon', 'gemini-3.8-flash-high', 'gemini-3.8-flash-medium', 'gemini-3.8-flash-low', 'claude-opus-5-5-low', 'claude-opus-5-5-medium', 'claude-opus-5-5-high', 'claude-sonnet-5-5-low', 'claude-sonnet-5-5-medium', 'claude-sonnet-5-5-high', 'gpt-oss-120b-medium'], subtitle: 'Google 账号登录（ACP）' },
   { id: 'opencode-cli', label: 'OpenCode', namePrefix: 'OpenCode', models: ['opencode/mimo-v2.6-flash-free', 'opencode/north-mini-code-free'], subtitle: '自带免费模型，开箱即用' },
   { id: 'grok-build-acp', label: 'Grok', namePrefix: 'Grok', models: ['grok-build'], subtitle: 'Grok ACP 运行时' },
+  { id: 'codex-sdk', label: 'Codex SDK（兼容模式）', namePrefix: 'Codex', models: [], subtitle: '无停止、无本机实时流；模型可留空跟随账号默认或手填', advanced: true, advancedOf: 'codex-app-server' },
 ];
+
+export function primaryQuickCreateRuntimes<T extends { advanced?: boolean }>(list: readonly T[]): T[] {
+  return list.filter(r => !r.advanced);
+}
+
+export function advancedQuickCreateRuntimes<T extends { advanced?: boolean }>(list: readonly T[]): T[] {
+  return list.filter(r => !!r.advanced);
+}
 
 export interface OrderedDaemonItem {
   daemon: HostSupervisorDaemon;
@@ -178,9 +189,13 @@ export function classifyRuntimesForDaemon(
 }
 
 export function pickRecommendedRuntime(classified: readonly ClassifiedQuickRuntime[]): ClassifiedQuickRuntime | null {
+  const primary = classified.filter(x => !x.def.advanced);
   return (
-    classified.find(x => x.status === 'ready')
+    primary.find(x => x.status === 'ready')
+    ?? primary.find(x => x.selectable)
+    ?? classified.find(x => x.status === 'ready')
     ?? classified.find(x => x.selectable)
+    ?? primary[0]
     ?? classified[0]
     ?? null
   );

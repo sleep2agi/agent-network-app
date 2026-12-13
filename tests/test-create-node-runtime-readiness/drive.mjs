@@ -164,7 +164,7 @@ for (const vp of VIEWPORTS) {
       const group = page.getByRole('button', { name: /这台机器上暂时用不了/ });
       const unavailable = [
         { name: 'Grok', reason: '未安装', command: null },
-        { name: 'Codex SDK', reason: '未登录', command: 'codex login --device-auth' },
+        { name: 'Codex SDK（兼容模式）', reason: '未登录', command: 'codex login --device-auth' },
       ];
       const help = page.getByText('怎么解决', { exact: true });
       const copy = page.getByRole('button', { name: '复制', exact: true });

@@ -147,7 +147,7 @@ for (const vp of VIEWPORTS) {
       await limitInput(page, 0).fill('9');
       await page.getByText('上一步', { exact: true }).click();
       await page.getByText('上一步', { exact: true }).click();
-      await toConfirmSkippingParams(page, 'Codex（TUI 共存）');
+      await toConfirmSkippingParams(page, 'Codex（推荐）');
       const fx = await visibleFields(page);
       ck(`${tag}: Codex co-presence skips the params step; confirm page says so in one line, no param fields`,
         !fx.paramsStep && !fx.permissionMode && !fx.maxTurns && !fx.budget && !fx.timeout && fx.none, JSON.stringify(fx));
@@ -159,7 +159,7 @@ for (const vp of VIEWPORTS) {
     if (tag === 'desktop-1200x800-light') {
       await step(`${tag} Codex auto-exec off`, async () => {
         await openWizard(page);
-        await page.getByText('Codex（TUI 共存）', { exact: true }).first().click();
+        await page.getByText('Codex（推荐）', { exact: true }).first().click();
         const consent = page.getByTestId('codex-auto-execute-consent');
         await consent.waitFor({ timeout: 5000 });
         if (await consent.getAttribute('aria-checked') === 'true') await consent.click();

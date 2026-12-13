@@ -95,7 +95,8 @@ export interface CreateNodeSpec {
 export function buildCreateNodeSpec(i: CreateNodeSpecInput): CreateNodeSpec {
   const numOrUndef = (v: string) => (v.trim() === '' ? undefined : Number(v));
   if (i.daemonProvider && (i.runtimeId !== 'codex-app-server' || !validCreateProviderReference(i.daemonProvider))) throw new Error('invalid_daemon_provider_create');
-  const model = i.daemonProvider?.model || i.model || i.runtimeModels[0];
+  const manualModel = i.runtimeId === 'codex-sdk' ? i.model.trim() : i.model;
+  const model = i.daemonProvider?.model || manualModel || i.runtimeModels[0];
   // #591 —— 只发这个 runtime 真会读的设置(向导第 4 步也只显示这些)。用户先在 Claude 下填了
   // maxTurns 再切到 Codex,那个值不能跟着溜进请求。
   const params = wizardParamsFor(i.runtimeId);

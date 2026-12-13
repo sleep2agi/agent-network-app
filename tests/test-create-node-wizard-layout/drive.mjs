@@ -28,7 +28,7 @@ const DAEMON = { daemon_node_id: 'd_example_1', alias: 'daemon-example', hostnam
 const VIEWPORTS = [{ name: 'desktop-1200x850', w: 1200, h: 850, desktop: true }, { name: 'phone-390x844', w: 390, h: 844, mobile: true }];
 const THEMES = ['light', 'dark'];
 const RUNS = [
-  { slug: 'codex-copresence', label: 'Codex（TUI 共存）', want: ['名字', '选择 AI', '确认'] },
+  { slug: 'codex-copresence', label: 'Codex（推荐）', want: ['名字', '选择 AI', '确认'] },
   { slug: 'claude-agent-sdk', label: 'Claude Agent SDK', want: ['名字', '选择 AI', '模型', '参数', '确认'] },
 ];
 

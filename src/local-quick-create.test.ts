@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { HostSupervisorDaemon } from './api';
 import { checkNodeName } from './node-name';
 import {
+  advancedQuickCreateRuntimes,
   classifyRuntimesForDaemon,
   friendlyLocalDaemonError,
   isLocalDaemonMatch,
@@ -14,6 +15,8 @@ import {
   pickDefaultDaemon,
   pickNativeDirectory,
   pickRecommendedRuntime,
+  primaryQuickCreateRuntimes,
+  QUICK_CREATE_RUNTIMES,
   rememberRecentWorkdir,
   setDirectoryPickerForTest,
   suggestDefaultNodeName,
@@ -184,6 +187,44 @@ const makeDaemon = (over: Partial<HostSupervisorDaemon>): HostSupervisorDaemon =
     && screen.includes('LOCAL_DAEMON_CONFIRM_TEXT')
     && screen.includes('needsLocalDaemonInstallConfirm(')
     && screen.includes('installLocalDaemonForHub('));
+
+  // 8. #6162 Codex 入口收敛：主列表扶正 codex-app-server，codex-sdk 收进高级/兼容模式且移除写死 gpt-5.5
+  const primaryIds = primaryQuickCreateRuntimes(QUICK_CREATE_RUNTIMES).map(r => r.id);
+  const advIds = advancedQuickCreateRuntimes(QUICK_CREATE_RUNTIMES).map(r => r.id);
+  const codexMain = QUICK_CREATE_RUNTIMES.find(r => r.id === 'codex-app-server');
+  const codexLegacy = QUICK_CREATE_RUNTIMES.find(r => r.id === 'codex-sdk');
+  ck('#6162 一屏创建主列表仅展示 Codex（推荐）并写明流式过程/停止/插话/登录管理；codex-sdk 收进高级兼容项且移除 gpt-5.5',
+    primaryIds.includes('codex-app-server')
+    && !primaryIds.includes('codex-sdk')
+    && advIds.includes('codex-sdk')
+    && codexMain?.label === 'Codex（推荐）'
+    && !!codexMain?.subtitle.includes('流式过程')
+    && !!codexMain?.subtitle.includes('停止')
+    && !!codexMain?.subtitle.includes('插话')
+    && !!codexMain?.subtitle.includes('登录管理')
+    && codexLegacy?.label === 'Codex SDK（兼容模式）'
+    && codexLegacy?.models.length === 0
+    && !!codexLegacy?.subtitle.includes('无停止')
+    && !!codexLegacy?.subtitle.includes('无本机实时流'));
+
+  const bothCodexDaemon = makeDaemon({
+    runtimes_supported: ['codex-sdk', 'codex-app-server'],
+    runtime_readiness: {
+      'codex-sdk': { state: 'ready', cli: 'found' },
+      'codex-app-server': { state: 'ready', cli: 'found' },
+    } as any,
+  });
+  const onlyLegacyDaemon = makeDaemon({
+    runtimes_supported: ['codex-sdk'],
+    runtime_readiness: { 'codex-sdk': { state: 'ready', cli: 'found' } } as any,
+  });
+  ck('#6162 同时就绪时优先推荐 codex-app-server；仅支持 codex-sdk 的老主机仍可回退选中不死胡同',
+    pickRecommendedRuntime(classifyRuntimesForDaemon(bothCodexDaemon))?.def.id === 'codex-app-server'
+    && pickRecommendedRuntime(classifyRuntimesForDaemon(onlyLegacyDaemon))?.def.id === 'codex-sdk');
+
+  ck('#6162 LocalQuickCreateScreen 渲染主运行时与「高级 / 兼容模式」折叠项及 codex-sdk 可选手填模型框',
+    screen.includes('quick-create-advanced-runtimes-toggle')
+    && screen.includes('quick-create-codex-sdk-model'));
 }
 
 console.log(`${pass}/${total} passed`);
