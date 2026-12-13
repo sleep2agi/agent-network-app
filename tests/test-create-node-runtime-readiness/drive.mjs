@@ -95,31 +95,16 @@ for (const vp of VIEWPORTS) {
     await page.goto(`${web.url}?safeAreaSim=0,0,0,0`);
     const shot = async (name) => { if (OUT && theme === 'light') await page.screenshot({ path: `${OUT}/${TAG}-${vp.name}-${name}.png` }); };
 
-    // ── 选服务器 ──
+    // ── 选服务器 (#6160 极简高密度单选直入列表) ──
     try {
       await page.waitForFunction(() => !!window.__anetLayoutSweep, null, { timeout: 15000 });
       await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'agents' }));
       await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'picker' }));
-      await page.getByText('daemon-legacy', { exact: true }).first().waitFor({ timeout: 10000 });
+      await page.getByText('legacy', { exact: true }).first().waitFor({ timeout: 10000 });
       await settle(page);
       await shot('picker');
 
       const press = async (sel) => { const l = page.locator(sel).first(); if (vp.mobile) await l.tap(); else await l.click(); await settle(page); };
-      const cardState = () => page.evaluate(() => {
-        const c = document.querySelector('[data-testid="daemon-card-d_example_1"]');
-        const next = document.querySelector('[data-testid="picker-next"]');
-        return {
-          checked: c?.getAttribute('aria-checked') === 'true',
-          border: c ? getComputedStyle(c).borderTopColor : null,
-          nextDisabled: next?.getAttribute('aria-disabled') === 'true',
-          nextBg: next ? getComputedStyle(next).backgroundColor : null,
-          chips: [...(c?.querySelectorAll('[data-testid^="readiness-chip-"]') ?? [])].map(e => e.getAttribute('data-testid').replace('readiness-chip-', '')),
-          more: c?.querySelector('[data-testid="readiness-more"]')?.textContent ?? null,
-          selectedNote: document.querySelector('[data-testid="picker-footer-selected"]')?.textContent ?? '',
-        };
-      });
-      const isTransparent = (s) => !s || s === 'transparent' || /rgba\(.*,\s*0\)$/.test(s);
-
       const cards = await page.evaluate(() => {
         const card = (id) => document.querySelector(`[data-testid="daemon-card-${id}"]`);
         const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.x, r: r.right, y: r.y, b: r.bottom, w: r.width }; };
@@ -129,108 +114,35 @@ for (const vp of VIEWPORTS) {
           if (!c) { out[id] = null; continue; }
           out[id] = {
             box: box(c), text: c.textContent || '',
-            chips: [...c.querySelectorAll('[data-testid^="readiness-chip-"]')].map(e => ({ id: e.getAttribute('data-testid').replace('readiness-chip-', ''), text: (e.textContent || '').trim(), box: box(e) })),
-            hasRow: !!c.querySelector('[data-testid="picker-readiness"]'),
+            chips: c.querySelectorAll('[data-testid^="readiness-chip-"]').length,
+            more: c.querySelectorAll('[data-testid="readiness-more"]').length,
           };
         }
-        return { ...out, scrollW: document.documentElement.scrollWidth, innerW: window.innerWidth };
+        return {
+          ...out,
+          radios: document.querySelectorAll('[data-testid="daemon-radio"]').length,
+          footerNext: document.querySelectorAll('[data-testid="picker-next"]').length,
+          scrollW: document.documentElement.scrollWidth,
+          innerW: window.innerWidth,
+          header: document.body.innerText.split('\n').find(t => t.includes('服务器')) || '',
+        };
       });
       const m = cards.d_example_1, l = cards.d_legacy_1;
-      ck(`${tag} picker: both daemon cards render`, !!m && !!l);
+      ck(`${tag} picker: both daemon rows render`, !!m && !!l);
       if (m && l) {
-        // (1) 胶囊:默认只露能建的
-        ck(`🔴 ${tag} picker: collapsed card shows only the ready runtimes (${EXPECT_SHOWN.join(', ')})`, m.chips.map(c => c.id).join() === EXPECT_SHOWN.join(), m.chips.map(c => c.id).join());
-        ck(`${tag} picker: every visible chip reads ✓`, m.chips.every(c => c.text.startsWith('✓')), m.chips.map(c => c.text).join(' | '));
-        ck(`🔴 ${tag} picker: the 3 unavailable / unchecked runtimes collapse into 「+3」`, (await textOf(page, 'readiness-more')) === '+3', String(await textOf(page, 'readiness-more')));
-        ck(`${tag} picker: status + specs sit on one compact meta line`, m.text.includes('在线') && m.text.includes('16 核') && m.text.includes('126.6 GB'));
-        ck(`${tag} picker: machine ID and key auth are footnotes`, m.text.includes('机器 ID · host-example') && m.text.includes('未授权任何密钥'));
-        ck(`${tag} picker: daemon-example's 「可建节点」 line is replaced by the chips`, !m.text.includes('可建节点'));
-        // (3) 旧 daemon 照旧
-        ck(`🔴 ${tag} picker: legacy daemon has no readiness row`, !l.hasRow && l.chips.length === 0);
-        ck(`${tag} picker: legacy daemon keeps 「可建节点」 and its runtime name chips`, l.text.includes('可建节点') && l.text.includes('claude-agent-sdk') && l.text.includes('grok-build-acp'));
-        // (4) 几何
-        const out = m.chips.filter(c => c.box.x < m.box.x - 0.5 || c.box.r > m.box.r + 0.5);
-        ck(`🔴 ${tag} picker: every chip stays inside its card`, out.length === 0, out.map(c => `${c.id} ${Math.round(c.box.x)}..${Math.round(c.box.r)} vs card ${Math.round(m.box.x)}..${Math.round(m.box.r)}`).join('; '));
-        ck(`${tag} picker: card inside the viewport (${Math.round(m.box.x)}..${Math.round(m.box.r)} / ${vp.w})`, m.box.x >= 0 && m.box.r <= vp.w + 0.5);
+        ck(`🔴 ${tag} picker: mixed readiness summarizes only ready count (2 种运行时就绪) with no chips/+N`, m.text.includes('2 种运行时就绪') && m.chips === 0 && m.more === 0, m.text);
+        ck(`${tag} picker: status + specs sit on one compact meta line`, m.text.includes('在线') && m.text.includes('16 核') && m.text.includes('126.6 GB'), m.text);
+        ck(`${tag} picker: removes 机器 ID, 未授权任何密钥, radio, and 下一步 footer`, !m.text.includes('机器 ID') && !m.text.includes('未授权任何密钥') && cards.radios === 0 && cards.footerNext === 0);
+        ck(`🔴 ${tag} picker: legacy daemon (no runtime_readiness) summarizes 支持 2 种运行时 without slugs`, l.text.includes('支持 2 种运行时') && !l.text.includes('claude-agent-sdk') && l.chips === 0, l.text);
+        ck(`${tag} picker: header says 服务器, not host_supervisor`, cards.header.includes('服务器') && !cards.header.includes('host_supervisor'), cards.header);
+        ck(`${tag} picker: row inside viewport (${Math.round(m.box.x)}..${Math.round(m.box.r)} / ${vp.w})`, m.box.x >= 0 && m.box.r <= vp.w + 0.5);
         ck(`${tag} picker: no horizontal page scroll (${cards.scrollW} ≤ ${cards.innerW})`, cards.scrollW <= cards.innerW);
       }
 
-      // (1b) 下一步在没选时是实心灰、不可点;点「+3」只展开,不选中卡片
-      const s0 = await cardState();
-      ck(`🔴 ${tag} picker: 下一步 starts disabled and grey`, s0.nextDisabled && isGrey(s0.nextBg), JSON.stringify({ d: s0.nextDisabled, bg: s0.nextBg }));
-      ck(`${tag} picker: unselected card has no selection border`, !s0.checked && isTransparent(s0.border), s0.border ?? '');
-      await press(q('readiness-more'));
-      const s1 = await cardState();
-      ck(`🔴 ${tag} picker: 「+3」 expands all 5 runtimes`, s1.chips.length === 5 && s1.more === '收起', JSON.stringify({ chips: s1.chips, more: s1.more }));
-      ck(`🔴 ${tag} picker: pressing 「+3」 does not select the card`, !s1.checked);
-      const expanded = await page.evaluate(() => [...document.querySelectorAll('[data-testid="daemon-card-d_example_1"] [data-testid^="readiness-chip-"]')].map(e => ({ id: e.getAttribute('data-testid').replace('readiness-chip-', ''), text: (e.textContent || '').trim() })));
-      for (const [rt, icon] of Object.entries(EXPECT_ICON)) {
-        const c = expanded.find(x => x.id === rt);
-        ck(`${tag} picker: ${rt} chip reads ${icon}`, !!c && c.text.startsWith(icon) && c.text.includes(rt), c?.text ?? 'missing');
-      }
-      await shot('picker-expanded-all');
-
-      // (5) 2026-10-21 视觉返工:术语、次要 ID、中性灰、单一选中态、灰按钮给理由
-      const look = await page.evaluate(() => {
-        const card = document.querySelector('[data-testid="daemon-card-d_example_1"]');
-        const title = card?.querySelector('[data-testid="daemon-card-title"]');
-        const idLine = card?.querySelector('[data-testid="daemon-card-id"]');
-        const chip = document.querySelector('[data-testid="readiness-chip-grok-build-acp"]');
-        const chipText = chip?.querySelector('div,span') || chip;
-        const accentOf = (el) => (el ? getComputedStyle(el).color : null);
-        return {
-          header: document.body.innerText.split('\n').find(t => t.includes('服务器')) || '',
-          titleSize: title ? parseFloat(getComputedStyle(title).fontSize) : null,
-          idSize: idLine ? parseFloat(getComputedStyle(idLine).fontSize) : null,
-          idText: idLine?.textContent || '',
-          blockedChipColor: accentOf(chipText),
-          readyChipColor: accentOf((document.querySelector('[data-testid="readiness-chip-claude-agent-sdk"]')?.querySelector('div,span')))
-            || accentOf(document.querySelector('[data-testid="readiness-chip-claude-agent-sdk"]')),
-          radios: document.querySelectorAll('[data-testid="daemon-radio"]').length,
-          dots: document.querySelectorAll('[data-testid="daemon-card-d_example_1"] [data-testid="daemon-health-dot"]').length,
-          footerHint: document.querySelector('[data-testid="picker-footer-hint"]')?.textContent || '',
-        };
-      });
-      ck(`${tag} picker: header says 服务器, not host_supervisor`, look.header.includes('服务器') && !look.header.includes('host_supervisor'), look.header);
-      ck(`${tag} picker: machine name is the title, id is smaller copy`, look.titleSize != null && look.idSize != null && look.idSize < look.titleSize && look.idText.includes('机器 ID'), JSON.stringify({ title: look.titleSize, id: look.idSize, text: look.idText }));
-      ck(`🔴 ${tag} picker: an unavailable runtime chip is neutral, not red`, isGrey(look.blockedChipColor) && !isRed(look.blockedChipColor), look.blockedChipColor);
-      ck(`${tag} picker: health dot is not next to the selection radio`, look.dots === 1 && look.radios > 0, JSON.stringify(look));
-      ck(`${tag} picker: the disabled 下一步 says why`, look.footerHint.includes('先选一台服务器'), look.footerHint);
-      // (2) 原因
-      const grok = page.locator(q('readiness-chip-grok-build-acp')).first();
-      if (vp.desktop) {
-        await grok.hover();
-        await settle(page);
-        ck(`🔴 ${tag} picker: hovering ✗ grok shows a tooltip with the reason`, (await visible(page, 'readiness-tip-grok-build-acp')) && ((await textOf(page, 'readiness-tip-grok-build-acp')) || '').includes(REASON_GROK));
-        const tip = await page.evaluate((s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r ? { x: r.x, r: r.right, y: r.y } : null; }, q('readiness-tip-grok-build-acp'));
-        ck(`${tag} picker: tooltip is on screen`, !!tip && tip.x >= 0 && tip.r <= vp.w && tip.y >= 0, JSON.stringify(tip));
-        await shot('picker-tooltip');
-        await page.mouse.move(5, vp.h - 5);
-        await settle(page);
-        ck(`${tag} picker: tooltip goes away on hover out`, !(await visible(page, 'readiness-tip-grok-build-acp')));
-      } else {
-        await grok.tap();
-        await settle(page);
-        ck(`🔴 ${tag} picker: tapping ✗ grok expands the reason`, (await visible(page, 'readiness-detail-grok-build-acp')) && ((await textOf(page, 'readiness-detail-grok-build-acp')) || '').includes(REASON_GROK));
-        const det = await page.evaluate((s) => { const e = document.querySelector(s); const r = e?.getBoundingClientRect(); return r ? { x: r.x, r: r.right } : null; }, q('readiness-detail-grok-build-acp'));
-        ck(`${tag} picker: expanded reason wraps inside the 390 viewport`, !!det && det.x >= 0 && det.r <= vp.w + 0.5, JSON.stringify(det));
-        await shot('picker-expanded');
-        await grok.tap();
-        await settle(page);
-        ck(`${tag} picker: tapping again collapses it`, !(await visible(page, 'readiness-detail-grok-build-acp')));
-      }
-
-      await press(q('readiness-more'));
-      const s2 = await cardState();
-      ck(`${tag} picker: 「收起」 folds back to the ready runtimes`, s2.chips.join() === EXPECT_SHOWN.join() && s2.more === '+3', JSON.stringify({ chips: s2.chips, more: s2.more }));
-      // 整卡是选择目标:点标题(不是 radio)也能选中
-      await press(`${q('daemon-card-d_example_1')} ${q('daemon-card-title')}`);
-      const s3 = await cardState();
-      ck(`🔴 ${tag} picker: tapping anywhere on the card selects it`, s3.checked);
-      ck(`${tag} picker: selected card gets a visible border`, !isTransparent(s3.border) && !isGrey(s3.border), s3.border ?? '');
-      ck(`🔴 ${tag} picker: 下一步 turns solid accent once a server is picked`, !s3.nextDisabled && !isGrey(s3.nextBg), JSON.stringify({ d: s3.nextDisabled, bg: s3.nextBg }));
-      ck(`${tag} picker: footer says where the node will be created`, s3.selectedNote.includes('daemon-example'), s3.selectedNote);
-      await shot('picker-selected');
+      // 单击整行直接进入向导
+      await press(q('daemon-card-d_example_1'));
+      await page.getByPlaceholder('例如 my-agent-1').waitFor({ timeout: 5000 });
+      ck(`🔴 ${tag} picker: single tap on server row enters create-node wizard directly`, true);
     } catch (e) {
       ck(`${tag} picker: case ran`, false, String(e?.message || e).split('\n')[0]);
       if (OUT) await page.screenshot({ path: `${OUT}/${TAG}-${tag}-picker-crash.png` }).catch(() => {});

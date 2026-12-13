@@ -257,11 +257,11 @@ const openChat = async (page) => {
 
   // picker
   await go(page, { name: 'picker' });
-  await page.getByText('建不了节点', { exact: false }).first().waitFor({ timeout: 10000 }).catch(() => {});
+  await page.getByText(/暂不可创建|建不了节点/).first().waitFor({ timeout: 10000 }).catch(() => {});
   const pickerText = await page.evaluate(() => document.body.innerText);
   const refresh = await box(page, tid('picker-refresh'));
   await page.screenshot({ path: `${OUT}/${tag}-picker.png` });
-  check(tag, 'picker: the blocked-daemon line does not tell a mouse user to pull down', /建不了节点/.test(pickerText) && !/下拉刷新/.test(pickerText), (pickerText.match(/⚠[^\n]*/) || [''])[0]);
+  check(tag, 'picker: the blocked-daemon line does not tell a mouse user to pull down', /暂不可创建|建不了节点/.test(pickerText) && !/下拉刷新/.test(pickerText), (pickerText.match(/(?:暂不可创建|建不了节点|部分服务器)[^\n]*/) || [''])[0]);
   check(tag, 'picker: a 刷新 button in the header', !!refresh);
   if (refresh) {
     const hdr = await box(page, tid('screen-header'));
@@ -362,7 +362,7 @@ const openChat = async (page) => {
   if (await page.locator(tid('schedule-form')).count()) await page.locator(tid('schedule-form-cancel')).click().catch(() => {});
 
   await go(page, { name: 'picker' });
-  await page.getByText('建不了节点', { exact: false }).first().waitFor({ timeout: 10000 }).catch(() => {});
+  await page.getByText(/暂不可创建|建不了节点/).first().waitFor({ timeout: 10000 }).catch(() => {});
   const text = await page.evaluate(() => document.body.innerText);
   await page.screenshot({ path: `${OUT}/${tag}-picker.png` });
   // text right ≠ text visible (title-blank: flex 0 1 0% + overflow:hidden painted it 0px wide): the deepest element
