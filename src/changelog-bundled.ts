@@ -5,6 +5,12 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.714:",
+  "密钥库在切换或刷新网络后会重新拉目录，失败时能看到重试和能力说明（#6178 / PR #2037）",
+  "",
+  "- 换了网络或点刷新后，密钥目录会重新加载。",
+  "- 失败时能看到怎么重试，以及这台节点支不支持。",
+  "",
   "What's new in 0.2.713:",
   "- 手机上的表格按真表格排，列宽会适应，太宽可以横向滑动（#6181 / PR #2034）",
   "",
@@ -2927,6 +2933,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.713": "2026-12-13T16:10:34Z",
   "0.2.712": "2026-12-13T14:28:28Z",
   "0.2.711": "2026-12-13T13:07:17Z",
   "0.2.710": "2026-12-13T11:52:22Z",
