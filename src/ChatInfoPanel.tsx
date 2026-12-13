@@ -548,8 +548,15 @@ function Row({
       </View>
       <Text style={styles.label} numberOfLines={1} testID={`${testID}-label`}>{label}</Text>
       {row.detail ? (
-        // #4863 / #5993 —— 右侧附注：「所属部门」路径、「模型与运行时」当前模型等。
-        <Text style={styles.detail} numberOfLines={1} testID={`${testID}-detail`}>{row.detail}</Text>
+        // #4863 / #5993 / #6173 —— 右侧附注：「所属部门」路径、「模型与运行时」当前模型、「Codex 账号」脱敏账号与状态等。
+        <Text
+          style={styles.detail}
+          numberOfLines={1}
+          ellipsizeMode={row.key === 'codexLogin' ? 'middle' : 'tail'}
+          testID={`${testID}-detail`}
+        >
+          {row.detail}
+        </Text>
       ) : null}
       <Ionicons name="chevron-forward" size={16} color={colors.textMuted} testID={`${testID}-chevron`} />
     </Pressable>

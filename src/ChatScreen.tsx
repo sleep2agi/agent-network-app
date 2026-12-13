@@ -163,7 +163,7 @@ import { localizedChatHeader as formatChatHeader } from './i18n-chat-time';
 import { canShowPermissionSection } from './node-permission-model';
 import { descriptionForNode } from './node-description';
 import AvatarStatusRing from './AvatarStatusRing';
-import { chatInfoCaps, chatInfoGroups, chatInfoPresentation, hasAgyLoginCapability, isChatFindKey, normalizeAgyLoginState, resolveChatInfoStatusTone, type AgyLoginDisplayState, type ChatInfoCaps, type ChatInfoRow } from './chat-info-model';
+import { chatInfoCaps, chatInfoGroups, chatInfoPresentation, formatCodexChatInfoDetail, hasAgyLoginCapability, isChatFindKey, normalizeAgyLoginState, resolveChatInfoStatusTone, shouldShowCodexChatBanner, type AgyLoginDisplayState, type ChatInfoCaps, type ChatInfoRow } from './chat-info-model';
 import { friendlySharedRuntimeName } from './hub-skills';
 import { activeComposerModelValue, composerModelShortLabel, composerVariantPillA11y, composerVariantPillHasChevron, composerVariantPillText, composerShowsVariantControl, reportedComposerModel, type ComposerModelSnapshot } from './composer-model-label';
 import {
@@ -218,6 +218,8 @@ import { mobileGlowActive } from './glow-mode';
 import { useGlassChrome } from './glass-chrome';
 import ChatInfoPanel from './ChatInfoPanel';
 import AgyLoginCard from './AgyLoginCard';
+import { CodexLoginModal } from './CodexLoginCard';
+import { extractCodexLoginProjection } from './codex-login-api';
 import { AgyQuotaBadge } from './AgyQuotaCard';
 import ChatContextPopover, { ChatContextRingButton, type PopoverAnchorRect } from './ChatContextPopover';
 import { useTokenUsageIndex } from './token-usage-store';
@@ -993,6 +995,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const [deptPickerOpen, setDeptPickerOpen] = useState(false);
   const [agyLoginOpen, setAgyLoginOpen] = useState(false);
   const [agyNodeInfo, setAgyNodeInfo] = useState<{ alias: string; capable: boolean; state: AgyLoginDisplayState; nodeId: string | null; quota: AgyQuotaSnapshot | null; opencodeUsage?: OpencodeUsageSnapshot | null }>({ alias: '', capable: false, state: 'unknown', nodeId: null, quota: null, opencodeUsage: null });
+  const [codexLoginOpen, setCodexLoginOpen] = useState(false);
+  const [codexNodeInfo, setCodexNodeInfo] = useState<{
+    alias: string;
+    node: Pick<HubNode, 'node_id' | 'runtime' | 'codex_login_capable' | 'codex_login_state' | 'codex_account' | 'config_snapshot'> | null;
+  }>({ alias: '', node: null });
   const [forkOpenScope, setForkOpenScope] = useState<object | null>(null);
   // 右侧边栏(ChatToolRail)停靠:root 的 paddingRight 让出它的宽度,气泡区随之变窄。
   // root 的 onLayout 量到的是含 padding 的外宽,paneWidth 要扣掉侧栏才是聊天区真实宽度。
@@ -3942,6 +3949,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     setNodeRuntimeMeta({ runtime: null, generation: null });
     setAgyLoginOpen(false);
     setAgyNodeInfo({ alias: '', capable: false, state: 'unknown', nodeId: null, quota: null });
+    setCodexLoginOpen(false);
+    setCodexNodeInfo({ alias: '', node: null });
   }, [cfg, alias]);
   const controlFlagGen = controlSession?.config_snapshot?.flags?.opencodeGeneration;
   const resolvedRuntime = nodeRuntimeMeta.runtime ?? reportedValue?.runtime ?? controlSession?.runtime ?? targetNode?.runtime ?? null;
@@ -4765,6 +4774,19 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             quota: extractAgyQuota(matched),
             opencodeUsage: extractOpencodeUsage(matched),
           });
+          setCodexNodeInfo({
+            alias,
+            node: matched
+              ? {
+                  node_id: matched.node_id,
+                  runtime: matched.runtime,
+                  codex_login_capable: matched.codex_login_capable,
+                  codex_login_state: matched.codex_login_state,
+                  codex_account: matched.codex_account,
+                  config_snapshot: matched.config_snapshot,
+                }
+              : null,
+          });
         })
         .catch(() => { /* keep previous on transient network error */ });
     };
@@ -5128,6 +5150,18 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   );
   const chatNodeId = controlSession?.node_id ?? (agyNodeMatchesAlias ? agyNodeInfo.nodeId : null) ?? chatTokenUsage?.node_id ?? null;
   const chatNetworkId = controlSession?.network_id ?? fallbackNetworkId ?? cfg.networkId ?? null;
+  const codexNodeMatchesAlias = codexNodeInfo.alias === alias;
+  const codexProjection = useMemo(
+    () => extractCodexLoginProjection(
+      codexNodeMatchesAlias ? (codexNodeInfo.node ?? targetNode) : targetNode,
+      controlSession,
+      effectiveEntry?.config ?? null,
+    ),
+    [codexNodeMatchesAlias, codexNodeInfo.node, targetNode, controlSession, effectiveEntry?.config],
+  );
+  const codexNodeId = (codexNodeMatchesAlias ? codexNodeInfo.node?.node_id : null) ?? chatNodeId ?? targetNode?.node_id ?? null;
+  const codexCapable = codexProjection.isCodex && codexProjection.capable && !!codexNodeId;
+  const showCodexLoginBanner = shouldShowCodexChatBanner(codexProjection, codexNodeId);
   const chatOpencodeUsage = extractOpencodeUsage(controlSession)
     ?? (agyNodeMatchesAlias ? agyNodeInfo.opencodeUsage ?? null : null);
   const chatInfoRuntimeName = friendlySharedRuntimeName(
@@ -5162,7 +5196,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const flushInfoReturnFocus = () => {
     const target = flushPendingInfoFocus(
       focusHandoffRef.current,
-      infoOpenRef.current || contextPopoverOpenRef.current || agyLoginOpen || searchOpen,
+      infoOpenRef.current || contextPopoverOpenRef.current || agyLoginOpen || codexLoginOpen || searchOpen,
     );
     if (!target) return;
     restoreFocusTarget(target);
@@ -5210,7 +5244,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     } else if (!infoOpen && prevInfoOpenRef.current) {
       const target = consumeInfoCloseFocus(
         focusHandoffRef.current,
-        contextPopoverOpen || agyLoginOpen || searchOpen,
+        contextPopoverOpen || agyLoginOpen || codexLoginOpen || searchOpen,
       );
       if (target) {
         queueMicrotask(() => {
@@ -5219,7 +5253,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       }
     }
     prevInfoOpenRef.current = infoOpen;
-  }, [infoOpen, contextPopoverOpen, agyLoginOpen, searchOpen]);
+  }, [infoOpen, contextPopoverOpen, agyLoginOpen, codexLoginOpen, searchOpen]);
   useLayoutEffect(() => {
     const doc = (globalThis as any).document;
     if (contextPopoverOpen && !prevContextOpenRef.current) {
@@ -5250,6 +5284,18 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     permissionsAllowed: deptInfo?.permissionsAllowed === true,
     department: deptInfo ? { label: deptInfo.label, editable: deptInfo.editable } : null,
     agyLogin: agyCapable ? { state: agyLoginState, detail: t(`chat.info.agyLoginState.${agyLoginState}`) } : null,
+    codexLogin: codexCapable
+      ? {
+          state: codexProjection.state,
+          account: codexProjection.account,
+          detail: formatCodexChatInfoDetail(codexProjection, {
+            loggedIn: t('chat.info.codexLoginState.logged_in'),
+            expired: t('chat.info.codexLoginState.expired'),
+            needsLogin: t('chat.info.codexLoginState.needs_login'),
+            unknown: t('chat.info.codexLoginState.unknown'),
+          }),
+        }
+      : null,
     modelSummary: chatInfoModelSummary,
   });
   const onInfoRow = (row: ChatInfoRow) => {
@@ -5264,6 +5310,10 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       case 'agyLogin':
         setInfoOpen(false);
         setAgyLoginOpen(true);
+        return;
+      case 'codexLogin':
+        setInfoOpen(false);
+        setCodexLoginOpen(true);
         return;
       case 'department':
         // #4863：不可编辑时**不弹选择器**（里面只有「未归属」，点了只会 403）；行上已标「（只读）」。
@@ -5640,6 +5690,49 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         </View>
       ) : null}
       <PromptPendingCard promptPending={promptPending} compact testID="chat-prompt-pending" />
+      {showCodexLoginBanner ? (
+        <View
+          testID="chat-codex-login-banner"
+          accessibilityLiveRegion="polite"
+          style={styles.codexBanner}
+        >
+          <View style={styles.codexBannerLeft}>
+            <Ionicons
+              name={codexProjection.state === 'expired' ? 'alert-circle-outline' : 'key-outline'}
+              size={16}
+              color={colors.accent}
+            />
+            <Text
+              testID="chat-codex-login-banner-text"
+              style={styles.codexBannerText}
+              numberOfLines={1}
+              ellipsizeMode="middle"
+            >
+              {codexProjection.state === 'expired'
+                ? (codexProjection.account
+                    ? `${t('chat.codexBanner.expired')} · ${codexProjection.account}`
+                    : t('chat.codexBanner.expired'))
+                : t('chat.codexBanner.needsLogin')}
+            </Text>
+          </View>
+          <Pressable
+            testID="chat-codex-login-banner-action"
+            accessibilityRole="button"
+            accessibilityLabel={t(codexProjection.state === 'expired' ? 'chat.codexBanner.a11yExpired' : 'chat.codexBanner.a11yNeedsLogin')}
+            onPress={() => setCodexLoginOpen(true)}
+            hitSlop={6}
+            style={({ pressed, hovered }: any) => [
+              styles.codexBannerAction,
+              hovered && { opacity: 0.88 },
+              pressed && { opacity: 0.72 },
+            ]}
+          >
+            <Text style={styles.codexBannerActionText} numberOfLines={1}>
+              {t(codexProjection.state === 'expired' ? 'chat.codexBanner.relogin' : 'chat.codexBanner.login')}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
       {searchOpen ? (
         <ChatSearchPanel
           cfg={cfg}
@@ -6950,6 +7043,38 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           }}
         />
       ) : null}
+      {codexCapable && codexNodeId ? (
+        <CodexLoginModal
+          cfg={cfg}
+          nodeId={codexNodeId}
+          alias={alias}
+          loginState={codexProjection.state}
+          open={codexLoginOpen}
+          onClose={() => setCodexLoginOpen(false)}
+          onDone={() => {
+            setCodexLoginOpen(false);
+            void fetchHubNodes(cfg, { light: true }).then(({ nodes }) => {
+              const list = nodes ?? [];
+              const n = list.find(x => x.node_id === codexNodeId) ?? null;
+              if (n) {
+                setCodexNodeInfo({
+                  alias,
+                  node: {
+                    node_id: n.node_id,
+                    runtime: n.runtime,
+                    codex_login_capable: n.codex_login_capable,
+                    codex_login_state: n.codex_login_state,
+                    codex_account: n.codex_account,
+                    config_snapshot: n.config_snapshot,
+                  },
+                });
+              }
+            }).catch(() => {});
+            void loadScopedNodeConfig({ force: true, nodeIdOverride: codexNodeId });
+            setControlAttempt(n => n + 1);
+          }}
+        />
+      ) : null}
       {forkOpenScope === composerModelScope ? <ChatForkPalette cfg={cfg} alias={alias} onClose={() => setForkOpenScope(null)} /> : null}
     </KeyboardAvoidingView>
   );
@@ -7397,6 +7522,51 @@ const makeStyles = (B = bubbleLayout()) =>
   // web 上 flex:0 = `0 1 0%`(flex-zero-rule.test.ts);-1 两个引擎都是 `0 1 auto`。
   inputInWrap: { flex: -1, alignSelf: 'stretch' },
   sendTextDisabled: { color: colors.textMuted },
+  codexBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    marginHorizontal: spacing.md,
+    marginTop: spacing.xs,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs + 2,
+    minHeight: 44,
+    borderRadius: radius.surface,
+    backgroundColor: colors.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  codexBannerLeft: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs + 2,
+  },
+  codexBannerText: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.text,
+    fontWeight: '500',
+  },
+  codexBannerAction: {
+    flexShrink: 0,
+    minHeight: 32,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  codexBannerActionText: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '600',
+    color: colors.onAccent,
+  },
 });
 
 let styles = makeStyles();
