@@ -323,7 +323,7 @@ export default function ComposerModelPalette({
     if (acpPrefilled || config === undefined) return;
     if (!isAgyRuntime(node?.runtime)) {
       const current = (config?.model ?? '').trim();
-      if (current) setAcpDraft(prev => (prev ? prev : current));
+      if (current) setAcpDraft(current);
     }
     setAcpPrefilled(true);
   }, [config, acpPrefilled, node?.runtime]);
