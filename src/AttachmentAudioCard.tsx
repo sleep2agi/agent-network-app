@@ -7,6 +7,7 @@ import { Ionicons } from './icons';
 import { colors, onThemeChange, radius, weight } from './theme';
 import { clampAudioProgress, formatAudioTime, formatPlaybackRate } from './attachment-audio-model';
 import { useTranslation } from './i18n-react';
+import { formatFileSize } from './attachment-file-model';
 import './i18n-chat';
 
 export function measuredAudioName(name: string, width: number, measure: (text: string) => number): string {
@@ -155,142 +156,181 @@ export default function AttachmentAudioCard({
   const menuEvent = useRef<GestureResponderEvent | null>(null);
   const { primary: primaryAction, primaryIcon, more: moreActions } = selectAudioActions(actions);
 
-  return (
-    <View testID={testID} style={styles.card}>
-      <View style={styles.body}>
-        <Pressable
-          testID="attachment-audio-play"
-          accessibilityRole="button"
-          accessibilityLabel={playing ? `${t('chat.audio.pause')} ${name}` : `${t('chat.audio.play')} ${name}`}
-          accessibilityState={{ busy: loading }}
-          onPress={onTogglePlay}
-          disabled={loading}
-          style={({ pressed }) => [
-            styles.playBtn,
-            pressed && !loading && styles.pressed,
-          ]}
-        >
-          <View style={[styles.playCircle, { backgroundColor: playBtnBg }]}>
-          {loading ? (
-            <ActivityIndicator size="small" color={colors.text} testID="attachment-audio-loading" />
-          ) : (
-            <Ionicons
-              name={playing ? 'pause' : 'play'}
-              size={20}
-              color={colors.text}
-              style={playing ? undefined : styles.playIconOffset}
-            />
-          )}
-          </View>
-        </Pressable>
+  const native = Platform.OS !== 'web';
+  const sizeText = formatFileSize(size);
+  const status = loadingLine || (native && !error && (!loaded || duration <= 0)
+    ? sizeText || t('chat.audio.tapToPlay')
+    : timeText);
 
-        <View style={styles.info}>
-          <View style={styles.title} onLayout={event => setNameWidth(event.nativeEvent.layout.width)}>
-            <Text testID="attachment-audio-name" accessibilityLabel={name} style={styles.name} numberOfLines={1} ellipsizeMode="middle">
-              {displayName}
-            </Text>
-          </View>
-
-      <View style={styles.controls}>
-        <Pressable
-          testID="attachment-audio-seek"
-          accessibilityRole="adjustable"
-          accessibilityLabel={t('chat.audio.seek')}
-          disabled={!loaded || duration <= 0}
-          onLayout={onTrackLayout}
-          onPress={handleTrackPress}
-          onTouchMove={Platform.OS === 'web' ? undefined : handleTrackPress}
-          onPointerDown={Platform.OS === 'web' ? event => {
-            if (!loaded || duration <= 0) return;
-            const target = event.currentTarget as unknown as HTMLElement;
-            target.setPointerCapture?.(event.nativeEvent.pointerId);
-          } : undefined}
-          onPointerMove={Platform.OS === 'web' ? event => {
-            if (!loaded || duration <= 0 || event.nativeEvent.buttons !== 1) return;
-            const target = event.currentTarget as unknown as HTMLElement;
-            const rect = target.getBoundingClientRect();
-            if (rect.width > 0) onSeek(Math.max(0, Math.min(1, (event.nativeEvent.clientX - rect.left) / rect.width)));
-          } : undefined}
-          hitSlop={{ top: 10, bottom: 10, left: 0, right: 0 }}
-          style={styles.trackHit}
-        >
-          <View style={[styles.track, { backgroundColor: trackBg }]}>
-            <View style={[styles.trackFill, { backgroundColor: ink, width: `${Math.round(ratio * 1000) / 10}%` }]} />
-          </View>
-          {loaded && duration > 0 && trackWidth > 0 ? (
-            <View
-              pointerEvents="none"
-              style={[
-                styles.thumb,
-                {
-                  backgroundColor: ink,
-                  borderColor: colors.card,
-                  left: Math.max(0, Math.min(trackWidth - 12, ratio * trackWidth - 6)),
-                },
-              ]}
-            />
-          ) : null}
-        </Pressable>
-
-        <View style={styles.timeRow}>
-          <Text
-            style={[styles.timeText, loadingLine ? styles.statusText : styles.timeNoShrink]}
-            numberOfLines={1}
-            testID={loadingLine ? 'attachment-audio-status' : 'attachment-audio-time'}
-          >
-            {loadingLine || timeText}
-          </Text>
-          <Pressable
-            testID="attachment-audio-rate"
-            accessibilityRole="button"
-            accessibilityLabel={t('chat.audio.speed', { rate: rateLabel })}
-            onPress={onCycleRate}
-            hitSlop={{ top: 10, bottom: 10, left: 0, right: 0 }}
-            style={({ pressed }) => [
-              styles.ratePill,
-              { backgroundColor: softBg, borderColor: softBorder },
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text style={[styles.rateText, { color: ink }]}>{rateLabel}</Text>
-          </Pressable>
-        </View>
+  const play = (
+    <Pressable
+      testID="attachment-audio-play"
+      accessibilityRole="button"
+      accessibilityLabel={playing ? `${t('chat.audio.pause')} ${name}` : `${t('chat.audio.play')} ${name}`}
+      accessibilityState={{ busy: loading }}
+      onPress={onTogglePlay}
+      disabled={loading}
+      style={({ pressed }) => [
+        styles.playBtn,
+        pressed && !loading && styles.pressed,
+      ]}
+    >
+      <View style={[styles.playCircle, { backgroundColor: playBtnBg }]}>
+        {loading ? (
+          <ActivityIndicator size="small" color={colors.text} testID="attachment-audio-loading" />
+        ) : (
+          <Ionicons
+            name={playing ? 'pause' : 'play'}
+            size={20}
+            color={colors.text}
+            style={playing ? undefined : styles.playIconOffset}
+          />
+        )}
       </View>
-        </View>
-
-      {primaryAction || moreActions.length > 0 ? (
-        <View style={styles.iconActions}>
-          {primaryAction && primaryIcon ? (
-            <Pressable
-              testID={primaryAction.testID}
-              accessibilityRole="button"
-              accessibilityLabel={primaryAction.accessibilityLabel ?? `${primaryAction.label} ${name}`}
-              accessibilityState={{ disabled: !!primaryAction.disabled }}
-              disabled={primaryAction.disabled}
-              onPress={primaryAction.onPress}
-              hitSlop={{ top: 0, bottom: 0, left: 4, right: 4 }}
-              style={({ pressed }) => [styles.iconAction, primaryAction.disabled && styles.actionDisabled, pressed && styles.pressed]}
-            >
-              <Ionicons name={primaryIcon} size={18} color={colors.textSecondary} />
-            </Pressable>
-          ) : null}
-          {moreActions.length > 0 ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t('chat.more')}
-              hitSlop={{ top: 0, bottom: 0, left: 4, right: 4 }}
-              onPress={event => {
-                event.persist();
-                menuEvent.current = event;
-                setMenuAnchor({ x: event.nativeEvent.pageX, y: event.nativeEvent.pageY, w: 44, h: 0 });
-              }}
-              style={({ pressed }) => [styles.iconAction, pressed && styles.pressed]}
-            >
-              <Ionicons name="ellipsis-horizontal" size={18} color={colors.textSecondary} />
-            </Pressable>
-          ) : null}
-        </View>
+    </Pressable>
+  );
+  const title = (
+    <View style={styles.title} onLayout={event => setNameWidth(event.nativeEvent.layout.width)}>
+      <Text testID="attachment-audio-name" accessibilityLabel={name} style={[styles.name, native && styles.nativeName]} numberOfLines={1} ellipsizeMode="middle">
+        {displayName}
+      </Text>
+    </View>
+  );
+  const seek = (
+    <Pressable
+      testID="attachment-audio-seek"
+      accessibilityRole="adjustable"
+      accessibilityLabel={t('chat.audio.seek')}
+      disabled={!loaded || duration <= 0}
+      onLayout={onTrackLayout}
+      onPress={handleTrackPress}
+      onTouchMove={Platform.OS === 'web' ? undefined : handleTrackPress}
+      onPointerDown={Platform.OS === 'web' ? event => {
+        if (!loaded || duration <= 0) return;
+        const target = event.currentTarget as unknown as HTMLElement;
+        target.setPointerCapture?.(event.nativeEvent.pointerId);
+      } : undefined}
+      onPointerMove={Platform.OS === 'web' ? event => {
+        if (!loaded || duration <= 0 || event.nativeEvent.buttons !== 1) return;
+        const target = event.currentTarget as unknown as HTMLElement;
+        const rect = target.getBoundingClientRect();
+        if (rect.width > 0) onSeek(Math.max(0, Math.min(1, (event.nativeEvent.clientX - rect.left) / rect.width)));
+      } : undefined}
+      hitSlop={native ? undefined : { top: 10, bottom: 10, left: 0, right: 0 }}
+      style={[styles.trackHit, native && styles.nativeTrack]}
+    >
+      <View pointerEvents="none" style={[styles.track, { backgroundColor: trackBg }]}>
+        <View style={[styles.trackFill, { backgroundColor: ink, width: `${Math.round(ratio * 1000) / 10}%` }]} />
+      </View>
+      {loaded && duration > 0 && trackWidth > 0 ? (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.thumb,
+            {
+              backgroundColor: ink,
+              borderColor: colors.card,
+              top: native ? 16 : 6,
+              left: Math.max(0, Math.min(trackWidth - 12, ratio * trackWidth - 6)),
+            },
+          ]}
+        />
       ) : null}
+    </Pressable>
+  );
+  const time = (
+    <Text
+      style={[styles.timeText, loadingLine ? styles.statusText : styles.timeNoShrink]}
+      numberOfLines={native ? 2 : 1}
+      testID={loadingLine ? 'attachment-audio-status' : 'attachment-audio-time'}
+    >
+      {status}
+    </Text>
+  );
+  const rate = (
+    <Pressable
+      testID="attachment-audio-rate"
+      accessibilityRole="button"
+      accessibilityLabel={t('chat.audio.speed', { rate: rateLabel })}
+      onPress={onCycleRate}
+      hitSlop={native ? undefined : { top: 10, bottom: 10, left: 0, right: 0 }}
+      style={({ pressed }) => [
+        native ? styles.nativeRate : [styles.ratePill, { backgroundColor: softBg, borderColor: softBorder }],
+        pressed && styles.pressed,
+      ]}
+    >
+      <Text style={[styles.rateText, { color: ink }, native && styles.nativeRateText]} numberOfLines={1}>
+        {rateLabel}
+      </Text>
+    </Pressable>
+  );
+  const actionButtons = primaryAction || moreActions.length > 0 ? (
+    <View style={styles.iconActions}>
+      {primaryAction && primaryIcon ? (
+        <Pressable
+          testID={primaryAction.testID}
+          accessibilityRole="button"
+          accessibilityLabel={primaryAction.accessibilityLabel ?? `${primaryAction.label} ${name}`}
+          accessibilityState={{ disabled: !!primaryAction.disabled }}
+          disabled={primaryAction.disabled}
+          onPress={primaryAction.onPress}
+          hitSlop={native ? undefined : { top: 0, bottom: 0, left: 4, right: 4 }}
+          style={({ pressed }) => [styles.iconAction, native && styles.nativeAction, primaryAction.disabled && styles.actionDisabled, pressed && styles.pressed]}
+        >
+          <Ionicons name={primaryIcon} size={18} color={colors.textSecondary} />
+        </Pressable>
+      ) : null}
+      {moreActions.length > 0 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t('chat.more')}
+          hitSlop={native ? undefined : { top: 0, bottom: 0, left: 4, right: 4 }}
+          onPress={event => {
+            event.persist();
+            menuEvent.current = event;
+            setMenuAnchor({ x: event.nativeEvent.pageX, y: event.nativeEvent.pageY, w: 44, h: 0 });
+          }}
+          style={({ pressed }) => [styles.iconAction, native && styles.nativeAction, pressed && styles.pressed]}
+        >
+          <Ionicons name="ellipsis-horizontal" size={18} color={colors.textSecondary} />
+        </Pressable>
+      ) : null}
+    </View>
+  ) : null;
+
+  return (
+    <View testID={testID} style={native ? [styles.card, styles.nativeCard] : styles.card}>
+      {native ? (
+        <View style={styles.nativeBody}>
+          <View style={styles.nativeRow}>
+            <View style={styles.nativeMetadata}>
+              {title}
+              {time}
+            </View>
+            {actionButtons}
+          </View>
+          <View style={styles.nativeRow}>
+            {play}
+            {seek}
+            {rate}
+          </View>
+        </View>
+      ) : (
+        <View style={styles.body}>
+          {play}
+          <View style={styles.info}>
+            {title}
+            <View style={styles.controls}>
+              {seek}
+              <View style={styles.timeRow}>
+                {time}
+                {rate}
+              </View>
+            </View>
+          </View>
+          {actionButtons}
+        </View>
+      )}
       <SelectMenu anchor={menuAnchor} touch={Platform.OS !== 'web'} title={t('chat.more')}
         options={moreActions.map(action => ({ id: action.key, label: action.accessibilityLabel ?? action.label, disabled: action.disabled }))}
         selected={null} searchable={false} testID="attachment-audio-more-menu"
@@ -300,7 +340,6 @@ export default function AttachmentAudioCard({
           const action = moreActions.find(item => item.key === key);
           if (action && !action.disabled && menuEvent.current) action.onPress(menuEvent.current);
         }} />
-      </View>
       {error || detail ? (
         <View style={styles.detailRow} onLayout={event => setDetailWidth(Math.max(0, event.nativeEvent.layout.width - 28))}>
           {error ? (
@@ -339,6 +378,26 @@ const makeStyles = () => StyleSheet.create({
     borderColor: colors.border,
     backgroundColor: colors.card,
     overflow: 'hidden',
+  },
+  // Yoga measures an auto-sized message bubble before the final layout. A percentage
+  // width alone shrinks the card to its fixed buttons (122 pt), leaving the title 0 pt.
+  // Give it an intrinsic width, clamped to the actual bubble, including split-screen DMs.
+  nativeCard: { width: 420, maxWidth: '100%' },
+  nativeBody: { paddingHorizontal: 8, paddingVertical: 6 },
+  nativeRow: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
+  nativeMetadata: { flex: 1, minWidth: 0, gap: 2, paddingLeft: 5 },
+  nativeName: { flexShrink: 1, minWidth: 0 },
+  nativeAction: { width: 44 },
+  nativeTrack: { height: 44, minWidth: 0 },
+  nativeRate: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  nativeRateText: {
+    backgroundColor: colors.subtleFill,
+    borderRadius: radius.inline,
+    overflow: 'hidden',
+    textAlign: 'center',
+    minWidth: 40,
+    paddingHorizontal: 5,
+    paddingVertical: 5,
   },
   pressed: { opacity: 0.78 },
   iconActions: { flexDirection: 'row', alignItems: 'center', flexShrink: 0 },
@@ -405,7 +464,6 @@ const makeStyles = () => StyleSheet.create({
     height: 12,
     borderRadius: radius.pill,
     borderWidth: 1.5,
-    top: 6,
   },
   timeRow: {
     flexDirection: 'row',

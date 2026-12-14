@@ -493,8 +493,7 @@ export default function DmChatScreen({ cfg, networkId, peer: peerProp, group, on
     if (a.needsAuth && Platform.OS === 'web') return <AttachmentFileDesktop key={scope} uri={a.uri} name={a.name} mime={a.mime} token={cfg.token} size={a.size} />;
     return <AttachmentFileCard key={a.key} name={a.name} mime={a.mime} size={a.size} status="uploaded" />;
   };
-  const renderAttachments = (m: LocalDm) => {
-    const views = viewsOf(m);
+  const renderAttachments = (m: LocalDm, views: DmAttachmentView[]) => {
     if (!views.length) return null;
     const gallery = galleryOf(views);
     const images = views.filter(a => a.isImage);
@@ -593,6 +592,10 @@ export default function DmChatScreen({ cfg, networkId, peer: peerProp, group, on
           renderItem={({ item, index }) => {
             const showHeader = shouldShowTimeHeader(item.created_at ?? undefined, data[index + 1]?.created_at ?? undefined);
             const out = item.direction === 'out';
+            const views = viewsOf(item);
+            // Audio controls need the full width already reserved by messageContent.
+            // Applying the phone's 85% cap twice leaves just 145pt in a 320pt DM.
+            const wideAudio = !out && Platform.OS !== 'web' && views.some(a => a.needsAuth && isPlayableAudio(a.name, a.mime));
             const taskNotice = onOpenTask && !isGroup ? taskNoticeOf(item.meta_json) : null;
             // 群里收到的消息:各画各的发信人;私信:对方。
             const from = isGroup && !out ? senderOf(item, groupPeople) : { username: peer.username, name };
@@ -613,10 +616,10 @@ export default function DmChatScreen({ cfg, networkId, peer: peerProp, group, on
                   ) : <HumanAvatar hubUrl={cfg.serverUrl} token={cfg.token} person={peer} size={36} testID="dm-incoming-avatar" />}
                   <View style={[styles.messageContent, out && styles.sentContent, !out && bubbleCap]}>
                     <ChatMetaLine name={out ? me : from.name} time={item.created_at ? formatChatHeader(item.created_at) : ''} textStyle={styles.messageAuthor} style={styles.authorRow} testID="dm-author" />
-                    <View style={[styles.bubble, !out && styles.replyBubble, !out && desktop && styles.replyBubbleDesktop]} testID="dm-bubble">
+                    <View style={[styles.bubble, !out && styles.replyBubble, !out && (desktop || wideAudio) && styles.replyBubbleDesktop]} testID="dm-bubble">
                       <MineBubble value={out}>
                       {item.content ? <Text style={[styles.bubbleText, out && styles.bubbleTextMine]} selectable>{item.content}</Text> : null}
-                      {renderAttachments(item)}
+                      {renderAttachments(item, views)}
                       {taskNotice ? (
                         <Pressable
                           accessibilityRole="link"
