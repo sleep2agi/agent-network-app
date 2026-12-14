@@ -88,6 +88,9 @@ export interface Session extends TurnCapabilityReport {
   agy_quota?: AgyQuotaSnapshot | null;
   /** #5937 (Hub #4220) — Codex 5 小时与周额度快照；`?light=1` 省略该键，旧节点/非 Codex/未登录为 null/undefined。 */
   codex_quota?: CodexQuotaSnapshot | null;
+  /** #6198 (Hub #4262) — Codex 官方账号 ↔ 全局 Provider 热切换能力位与权威来源投影。 */
+  codex_provider_switch_capable?: boolean | null;
+  codex_model_source?: CodexModelSourceSnapshot | null;
   /** #6045 — optional live session context / usage snapshot (omitted by older nodes/Hubs). */
   opencode_usage?: OpencodeUsageSnapshot | null;
   /** Runtime-agnostic live session context / usage snapshot (OpenCode / Codex / Claude). */
@@ -191,6 +194,7 @@ export interface CodexQuotaSnapshot {
   secondary?: CodexQuotaWindow | null;
   credits?: CodexQuotaCredits | null;
   ordinary_usage_allowed?: boolean | null;
+  balance_exhausted?: boolean | null;
   rate_limit_reached_type?: string | null;
   five_hour_remaining_pct?: number | null;
   five_hour_used_pct?: number | null;
@@ -198,6 +202,22 @@ export interface CodexQuotaSnapshot {
   weekly_remaining_pct?: number | null;
   weekly_used_pct?: number | null;
   weekly_reset_at?: string | null;
+}
+
+/** #6198 (Hub #4262 / PR #4264) — Codex 模型来源投影（官方账号 vs 全局 Provider，绝不从模型名猜测）。 */
+export type CodexModelSourceKind = 'official_account' | 'hub_provider';
+export type CodexModelSourceProtocol = 'openai-responses' | 'openai-chat-completions';
+
+export interface CodexModelSourceSnapshot {
+  kind: CodexModelSourceKind;
+  provider_id?: string | null;
+  provider_label?: string | null;
+  protocol?: CodexModelSourceProtocol | null;
+  model?: string | null;
+  revision?: number | null;
+  generation?: number | null;
+  pending?: boolean;
+  updated_at?: number | null;
 }
 
 export interface OpencodeUsageSnapshot {
@@ -527,6 +547,8 @@ function rememberSessions(cfg: HubConfig, sessions: Session[] | undefined, now =
           version: s.version ?? prev.version,
           agy_quota: s.agy_quota !== undefined ? s.agy_quota : prev.agy_quota,
           codex_quota: s.codex_quota !== undefined ? s.codex_quota : prev.codex_quota,
+          codex_provider_switch_capable: s.codex_provider_switch_capable !== undefined ? s.codex_provider_switch_capable : prev.codex_provider_switch_capable,
+          codex_model_source: s.codex_model_source !== undefined ? s.codex_model_source : prev.codex_model_source,
           grok_quota: s.grok_quota !== undefined ? s.grok_quota : prev.grok_quota,
           opencode_usage: s.opencode_usage !== undefined ? s.opencode_usage : prev.opencode_usage,
         }
@@ -706,7 +728,12 @@ export interface HubNode extends TurnCapabilityReport {
   /** PUT /api/nodes/:id/attrs 的乐观锁(display_name / team / tags / description 共用)。 */
   attrs_revision?: number;
   /** Hub ≥ .93(#2275):调用者能不能改这个节点的模式 —— 「权限」分区只在它为 true 时出现。 */
-  viewer_can?: { permission_mode?: boolean } | null;
+  viewer_can?: {
+    permission_mode?: boolean;
+    provider_switch?: boolean;
+    config?: boolean;
+    manage_hub_providers?: boolean;
+  } | null;
   /** #5867 —— 节点是否具备保险库自动授权能力（新 Hub 必返 boolean，旧 Hub 缺省为 undefined）。 */
   secret_grants_capable?: boolean;
   /** #5867 —— 节点是否连接外置/共享服务（如外置 Codex / 共享 OpenCode），暂不支持自动下发密钥。 */
@@ -747,6 +774,8 @@ export interface HubNode extends TurnCapabilityReport {
     worktree_source_repo?: string | null;
     agy_quota?: AgyQuotaSnapshot | null;
     codex_quota?: CodexQuotaSnapshot | null;
+    codex_provider_switch_capable?: boolean | null;
+    codex_model_source?: CodexModelSourceSnapshot | null;
     opencode_usage?: OpencodeUsageSnapshot | null;
     context_usage?: OpencodeUsageSnapshot | null;
     model?: string | null;
@@ -798,6 +827,9 @@ export interface HubNode extends TurnCapabilityReport {
   codex_models?: string[] | null;
   codex_model_efforts?: string[] | null;
   codex_hot_config_capable?: boolean | null;
+  /** #6198 (Hub #4262) — Codex 官方账号 ↔ 全局 Provider 热切换能力位与当前权威来源投影。 */
+  codex_provider_switch_capable?: boolean | null;
+  codex_model_source?: CodexModelSourceSnapshot | null;
   /** #6174 / #6175 (Hub #4227) — Grok 单节点 Device Code 登录、动态目录/思考档位、热切能力与诚实额度投影。 */
   grok_login_capable?: boolean | null;
   grok_login_state?: GrokLoginState | null;
@@ -2534,6 +2566,9 @@ export interface NodeConfigRead {
   codex_models?: string[] | null;
   codex_model_efforts?: string[] | null;
   codex_hot_config_capable?: boolean;
+  /** #6198 (Hub #4262) — Codex 官方账号 ↔ 全局 Provider 切换能力位与权威来源投影。 */
+  codex_provider_switch_capable?: boolean | null;
+  codex_model_source?: CodexModelSourceSnapshot | null;
   /** #6174 / #6175 (Hub #4227) — Grok 登录态、诚实额度、动态模型目录/思考档位与热切能力位。 */
   grok_login_capable?: boolean;
   grok_login_state?: GrokLoginState | null;
@@ -2590,7 +2625,42 @@ export const fetchNodeConfig = async (cfg: HubConfig, nodeId: string): Promise<N
     modelVariant: typeof d.modelVariant === 'string' || d.modelVariant === null ? d.modelVariant : undefined,
     opencode_variant_config_capable: (d as any).opencode_variant_config_capable === true,
     agy_hot_model_capable: (d as any).agy_hot_model_capable === true,
+    codex_login_capable: (d as any).codex_login_capable === true ? true : undefined,
+    codex_login_state: (d as any).codex_login_state === 'logged_in' || (d as any).codex_login_state === 'expired' || (d as any).codex_login_state === 'needs_login'
+      ? (d as any).codex_login_state
+      : ((d as any).codex_login_state === null ? null : undefined),
+    codex_account: typeof (d as any).codex_account === 'string'
+      ? (d as any).codex_account
+      : ((d as any).codex_account === null ? null : undefined),
+    codex_quota: (d as any).codex_quota && typeof (d as any).codex_quota === 'object'
+      ? ((d as any).codex_quota as CodexQuotaSnapshot)
+      : ((d as any).codex_quota === null ? null : undefined),
     codex_hot_config_capable: (d as any).codex_hot_config_capable === true,
+    codex_provider_switch_capable: (d as any).codex_provider_switch_capable === true
+      ? true
+      : ((d as any).codex_provider_switch_capable === null || (d as any).codex_provider_switch_capable === false ? null : undefined),
+    codex_model_source: (() => {
+      const raw = (d as any).codex_model_source;
+      if (raw === null) return null;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+      if (raw.kind !== 'official_account' && raw.kind !== 'hub_provider') return undefined;
+      const providerId = typeof raw.provider_id === 'string' && raw.provider_id.trim() ? raw.provider_id.trim() : null;
+      if (raw.kind === 'hub_provider' && !providerId) return undefined;
+      const protocol = raw.protocol === 'openai-responses' || raw.protocol === 'openai-chat-completions'
+        ? raw.protocol
+        : null;
+      return {
+        kind: raw.kind as CodexModelSourceKind,
+        provider_id: raw.kind === 'hub_provider' ? providerId : null,
+        provider_label: typeof raw.provider_label === 'string' && raw.provider_label.trim() ? raw.provider_label.trim() : null,
+        protocol: raw.kind === 'hub_provider' ? protocol : null,
+        model: typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim() : null,
+        revision: typeof raw.revision === 'number' && Number.isFinite(raw.revision) ? raw.revision : null,
+        generation: typeof raw.generation === 'number' && Number.isFinite(raw.generation) ? raw.generation : null,
+        pending: raw.pending === true,
+        updated_at: typeof raw.updated_at === 'number' && Number.isFinite(raw.updated_at) ? raw.updated_at : null,
+      } satisfies CodexModelSourceSnapshot;
+    })(),
     codex_models: Array.isArray((d as any).codex_models)
       ? (d as any).codex_models.filter((m: unknown): m is string => typeof m === 'string')
       : undefined,

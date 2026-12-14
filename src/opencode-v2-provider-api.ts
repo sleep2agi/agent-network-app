@@ -8,7 +8,7 @@
 //   - Never caches or logs plaintext API keys, OAuth codes, callbackURLs, or dynamic secret answers.
 //   - Gracefully reports `{ ok: false, unsupported: true }` on legacy Hub 404/405/501 or non-RPC payloads.
 import { appFetch } from './app-fetch';
-import type { HubConfig } from './api';
+import type { CodexModelSourceSnapshot, HubConfig } from './api';
 
 export const OPENCODE_V2_PROVIDER_WAIT_MS = 10_000;
 export const OPENCODE_V2_PROVIDER_MAX_WAIT_MS = 65_000;
@@ -243,8 +243,8 @@ export type OpenCodeV2ProviderOpRequest =
   | { op: 'delete_credential'; credentialID: string }
   | { op: 'list_custom_providers' }
   | OpenCodeV2UpsertCustomProviderRequest
-  | { op: 'delete_custom_provider'; providerID: string }
-  | { op: 'apply_hub_provider'; hubProviderId: string };
+  | { op: 'delete_custom_provider'; providerID: string; model?: string }
+  | { op: 'apply_hub_provider'; hubProviderId: string; model?: string };
 
 export interface OpenCodeV2ProviderRpcEnvelope<T = unknown> {
   ok: true;
@@ -349,6 +349,8 @@ export interface OpenCodeV2CallOptions {
   signal?: AbortSignal;
   waitMs?: number;
   maxWaitMs?: number;
+  /** Invoked once the Hub returns a `request_id`, enabling read-only status refresh on timeout/5xx without resubmitting. */
+  onRequestId?: (requestId: string) => void;
   fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -448,7 +450,18 @@ export async function callOpenCodeV2Provider<T = unknown>(
     }
 
     const env = classified.payload;
-    requestId = env.request_id;
+    if (requestId && env.request_id !== requestId) {
+      return {
+        ok: false,
+        request_id: requestId,
+        error: 'request_id_mismatch',
+        message: '收到的回执编号与当前请求不匹配，请刷新状态核验。',
+      };
+    }
+    if (!requestId) {
+      requestId = env.request_id;
+      opts.onRequestId?.(requestId);
+    }
     if (env.status === 'succeeded') {
       return {
         ok: true,
@@ -541,11 +554,18 @@ export interface UpsertCustomProviderResult {
   apply: OpenCodeV2ApplyHint;
 }
 
+export type CodexProviderReloadState = 'reloaded' | 'pending_idle' | 'restart_required' | string;
+
 export interface DeleteCustomProviderResult {
   providerID: string;
   deleted: boolean;
   removedEnvNames: string[];
   apply: OpenCodeV2ApplyHint;
+  /** #6198 (PR 1a/1b) — Codex hot-reload ACK allowlist fields. */
+  reloadState?: CodexProviderReloadState | null;
+  generation?: number | null;
+  activeSource?: CodexModelSourceSnapshot | null;
+  restoredDefaultOpenAiLogin?: boolean;
 }
 
 export interface ApplyHubProviderResult {
@@ -554,6 +574,71 @@ export interface ApplyHubProviderResult {
   created: boolean;
   envWritten?: string;
   apply: OpenCodeV2ApplyHint;
+  /** #6198 (PR 1a/1b) — Codex hot-reload ACK allowlist fields. */
+  reloadState?: CodexProviderReloadState | null;
+  generation?: number | null;
+  activeSource?: CodexModelSourceSnapshot | null;
+  restoredDefaultOpenAiLogin?: boolean;
+}
+
+export type OpenCodeV2ProviderReadbackStatus<T = unknown> =
+  | { kind: 'succeeded'; request_id: string; result: T }
+  | { kind: 'pending'; request_id: string; status: string }
+  | { kind: 'failed'; request_id: string; expired?: boolean; error: string; message?: string }
+  | { kind: 'mismatch'; expected_request_id: string; actual_request_id: string }
+  | { kind: 'transient'; error: string }
+  | { kind: 'unsupported' };
+
+/**
+ * Single read-only GET poll for an existing `request_id` (NEVER posts a new write).
+ * Used by `#6198` `尚未确认 · 刷新状态` to inspect in-flight/timed-out switches safely.
+ */
+export async function pollOpenCodeV2ProviderRequest<T = unknown>(
+  cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'>,
+  nodeId: string,
+  requestId: string,
+  opts: Pick<OpenCodeV2CallOptions, 'signal' | 'waitMs' | 'fetchImpl'> = {},
+): Promise<OpenCodeV2ProviderReadbackStatus<T>> {
+  const fetcher = opts.fetchImpl ?? ((u: string, init?: RequestInit) => appFetch(u, init));
+  const waitMs = Math.max(500, Math.min(opts.waitMs ?? 2_000, OPENCODE_V2_PROVIDER_WAIT_MS));
+  const url = buildProviderUrl(cfg, nodeId, requestId, waitMs);
+  let res: Response;
+  try {
+    res = await fetcher(url, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${cfg.token}`,
+        'Content-Type': 'application/json',
+      },
+      signal: opts.signal,
+    });
+  } catch (e) {
+    return { kind: 'transient', error: e instanceof Error ? e.message : String(e) };
+  }
+  const text = await res.text().catch(() => '');
+  const classified = classifyOpenCodeV2ProviderResponse<T>(res.status, text);
+  if (classified.kind === 'unsupported') return { kind: 'unsupported' };
+  if (classified.kind === 'transient') return { kind: 'transient', error: classified.error };
+  if (classified.kind === 'error') {
+    return { kind: 'failed', request_id: requestId, error: classified.error, message: classified.message };
+  }
+  const env = classified.payload;
+  if (env.request_id !== requestId) {
+    return { kind: 'mismatch', expected_request_id: requestId, actual_request_id: env.request_id };
+  }
+  if (env.status === 'succeeded') {
+    return { kind: 'succeeded', request_id: env.request_id, result: (env.result ?? {}) as T };
+  }
+  if (env.status === 'failed' || env.status === 'expired') {
+    return {
+      kind: 'failed',
+      request_id: env.request_id,
+      expired: env.status === 'expired',
+      error: env.error || env.status,
+      message: env.message || env.error || undefined,
+    };
+  }
+  return { kind: 'pending', request_id: env.request_id, status: env.status };
 }
 
 export const listOpenCodeV2Integrations = (
@@ -713,17 +798,33 @@ export const upsertOpenCodeV2CustomProvider = (
 export const deleteOpenCodeV2CustomProvider = (
   cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'>,
   nodeId: string,
-  params: { providerID: string },
+  params: { providerID: string; model?: string },
   opts?: OpenCodeV2CallOptions,
-) => callOpenCodeV2Provider<DeleteCustomProviderResult>(cfg, nodeId, { op: 'delete_custom_provider', providerID: params.providerID }, opts);
+) => {
+  const model = typeof params.model === 'string' && params.model.trim() ? params.model.trim() : undefined;
+  return callOpenCodeV2Provider<DeleteCustomProviderResult>(
+    cfg,
+    nodeId,
+    { op: 'delete_custom_provider', providerID: params.providerID, ...(model ? { model } : {}) },
+    opts,
+  );
+};
 
 /**
- * Applies an enabled Hub Provider (all 3 protocols: openai-responses / openai-chat-completions / anthropic-messages)
- * to an OpenCode V2 node via Hub encrypted relay. Never sends apiKey, hubProvider, or secretKeyRef.
+ * Applies an enabled Hub Provider (OpenCode V2: all 3 protocols; Codex embedded server: openai-responses &
+ * openai-chat-completions) to a node via Hub encrypted relay. Never sends apiKey, hubProvider, or secretKeyRef.
  */
 export const applyHubProviderToOpenCodeV2 = (
   cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'>,
   nodeId: string,
-  params: { hubProviderId: string },
+  params: { hubProviderId: string; model?: string },
   opts?: OpenCodeV2CallOptions,
-) => callOpenCodeV2Provider<ApplyHubProviderResult>(cfg, nodeId, { op: 'apply_hub_provider', hubProviderId: params.hubProviderId }, opts);
+) => {
+  const model = typeof params.model === 'string' && params.model.trim() ? params.model.trim() : undefined;
+  return callOpenCodeV2Provider<ApplyHubProviderResult>(
+    cfg,
+    nodeId,
+    { op: 'apply_hub_provider', hubProviderId: params.hubProviderId, ...(model ? { model } : {}) },
+    opts,
+  );
+};

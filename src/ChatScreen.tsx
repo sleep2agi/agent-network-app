@@ -222,6 +222,20 @@ import { CodexLoginModal } from './CodexLoginCard';
 import { extractCodexLoginProjection } from './codex-login-api';
 import { CodexQuotaBadge } from './CodexQuotaCard';
 import { extractCodexQuota, pickAccessibleColor, resolveCodexHeaderPillMode } from './codex-quota-model';
+import CodexModelSourcePicker, { CodexQuotaFallbackBar, useCodexSourceSwitchState } from './CodexModelSourcePicker';
+import {
+  cacheOfficialCodexModels,
+  codexModelSourceScopeKey,
+  evaluateCodexQuotaFallback,
+  executeCodexModelSourceSwitch,
+  extractCodexModelSourceProjection,
+  formatCodexComposerSummary,
+  getCachedOfficialCodexModels,
+  isCodexSourceWriteLocked,
+  isOfficialCodexQuotaExhausted,
+  reconcileCodexSourceSnapshot,
+  sanitizeCodexModelSource,
+} from './codex-model-source';
 import { GrokLoginModal } from './GrokLoginCard';
 import { extractGrokLoginProjection } from './grok-login-api';
 import { GrokQuotaBadge } from './GrokQuotaCard';
@@ -1011,9 +1025,27 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const [agyNodeInfo, setAgyNodeInfo] = useState<{ alias: string; capable: boolean; state: AgyLoginDisplayState; nodeId: string | null; quota: AgyQuotaSnapshot | null; opencodeUsage?: OpencodeUsageSnapshot | null }>({ alias: '', capable: false, state: 'unknown', nodeId: null, quota: null, opencodeUsage: null });
   const [codexLoginOpen, setCodexLoginOpen] = useState(false);
   const [codexQuotaAutoExpand, setCodexQuotaAutoExpand] = useState(false);
+  const [codexSourcePickerOpen, setCodexSourcePickerOpen] = useState(false);
+  const [codexSourcePickerFocus, setCodexSourcePickerFocus] = useState<'default' | 'alternatives'>('default');
+  const [codexSourceReturnSelector, setCodexSourceReturnSelector] = useState<string | null>(null);
+  const codexUnifiedPickerRef = useRef(false);
   const [codexNodeInfo, setCodexNodeInfo] = useState<{
     alias: string;
-    node: Pick<HubNode, 'node_id' | 'runtime' | 'codex_login_capable' | 'codex_login_state' | 'codex_account' | 'codex_quota' | 'config_snapshot'> | null;
+    node: Pick<
+      HubNode,
+      | 'node_id'
+      | 'runtime'
+      | 'codex_login_capable'
+      | 'codex_login_state'
+      | 'codex_account'
+      | 'codex_quota'
+      | 'codex_provider_switch_capable'
+      | 'codex_model_source'
+      | 'codex_models'
+      | 'codex_model_efforts'
+      | 'viewer_can'
+      | 'config_snapshot'
+    > | null;
   }>({ alias: '', node: null });
   const [grokLoginOpen, setGrokLoginOpen] = useState(false);
   const [grokLoginEntry, setGrokLoginEntry] = useState<'info' | 'banner' | null>(null);
@@ -3961,10 +3993,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // 全量行:能力位很少变,不跟 30s 轮询(全量投影比 light 大一个量级)。失败就保留上一次 / 退回 light。
   // 换了聊天对象先清掉,别让上一个 agent 的能力位挂在这一个的聊天信息里。
   useEffect(() => { setFullCaps(null); setControlState(null); }, [cfg, alias]);
-  // #6173 / #5937: 切换会话时清掉 Codex 登录弹窗、自动展开态与上一个节点的账号/额度投影，避免跨节点串显。
+  // #6173 / #5937 / #6198: 切换会话时清掉 Codex 登录/来源弹窗、自动展开态与上一个节点的账号/额度/来源投影，避免跨节点串显。
   useEffect(() => {
     setCodexLoginOpen(false);
     setCodexQuotaAutoExpand(false);
+    setCodexSourcePickerOpen(false);
     setCodexNodeInfo({ alias: '', node: null });
   }, [cfg, alias]);
   useEffect(() => {
@@ -4005,9 +4038,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   });
   const activeWrite = activeVariantWriteState(variantWriteState, effectiveScope);
   const activeAgentWrite = activeAgentWriteState(agentWriteState, effectiveScope);
-  const nodeUnconfirmedLocked = activeWrite.kind === 'unconfirmed' || activeModelWrite.kind === 'unconfirmed' || activeAgentWrite.kind === 'unconfirmed';
+  const codexMutexScopeKey = wantedNodeId ? codexModelSourceScopeKey(cfg, wantedNodeId) : '';
+  const nodeUnconfirmedLocked = activeWrite.kind === 'unconfirmed'
+    || activeModelWrite.kind === 'unconfirmed'
+    || activeAgentWrite.kind === 'unconfirmed'
+    || isCodexSourceWriteLocked(codexMutexScopeKey);
   const nodeWriteBlocked = isNodeConfigWriteBlocked({
-    writeBusy: nodeConfigWriteBusy,
+    writeBusy: nodeConfigWriteBusy || isCodexSourceWriteLocked(codexMutexScopeKey),
     variantWrite: variantWriteState,
     modelWrite: modelWriteState,
     agentWrite: agentWriteState,
@@ -4126,6 +4163,14 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   }, [variantPillState.kind, desktop, modelSheetOpen, setModelSheetOpen, effectiveScope, loadScopedNodeConfig]);
 
   const toggleModelPalette = useCallback(() => {
+    if (codexUnifiedPickerRef.current) {
+      setCodexSourcePickerFocus('default');
+      setCodexSourceReturnSelector('[data-testid="composer-model-entry"]');
+      setVariantPickerOpen(false);
+      setModelSheetOpen(false);
+      setCodexSourcePickerOpen(prev => !prev);
+      return;
+    }
     if (Platform.OS === 'web' && typeof document !== 'undefined') {
       modelReturnFocusRef.current = document.querySelector<HTMLElement>('[data-testid="composer-model-entry"]');
     }
@@ -4231,9 +4276,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     const requestScope = effectiveScope;
     const entry = activeScopedComposerConfig(scopedConfigRef.current, requestScope);
     const currentConfirmed = readScopedComposerVariant(entry, footerModel);
-    // #88044：同节点模型/档位/Agent 写入互斥，覆盖 pending 与 unconfirmed（未决态严禁二次写入）。
+    // #88044 / #6198：同节点模型/档位/Agent/来源写入互斥，覆盖 pending 与 unconfirmed（未决态严禁二次写入）。
     if (isNodeConfigWriteBlocked({
-      writeBusy: nodeConfigWriteLockRef.current,
+      writeBusy: nodeConfigWriteLockRef.current || isCodexSourceWriteLocked(codexMutexScopeKey),
       variantWrite: variantWriteStateRef.current,
       modelWrite: modelWriteStateRef.current,
       agentWrite: agentWriteStateRef.current,
@@ -4828,6 +4873,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                   codex_login_state: matched.codex_login_state,
                   codex_account: matched.codex_account,
                   codex_quota: matched.codex_quota,
+                  codex_provider_switch_capable: matched.codex_provider_switch_capable,
+                  codex_model_source: matched.codex_model_source,
+                  codex_models: matched.codex_models,
+                  codex_model_efforts: matched.codex_model_efforts,
+                  viewer_can: matched.viewer_can,
                   config_snapshot: matched.config_snapshot,
                 }
               : null,
@@ -5237,10 +5287,181 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     ),
     [codexActiveNode, controlSession, effectiveEntry?.config],
   );
+  const codexSourceProjection = useMemo(
+    () => extractCodexModelSourceProjection({
+      node: codexActiveNode,
+      session: controlSession,
+      config: effectiveEntry?.config ?? null,
+    }),
+    [codexActiveNode, controlSession, effectiveEntry?.config],
+  );
   const codexHeaderPillMode = resolveCodexHeaderPillMode({ desktop, windowChrome, paneWidth, windowWidth });
   const codexScopeRef = useRef<{ cfg: HubConfig; alias: string; nodeId: string | null }>({ cfg, alias, nodeId: null });
   const codexNodeId = (codexNodeMatchesAlias ? codexNodeInfo.node?.node_id : null) ?? chatNodeId ?? targetNode?.node_id ?? null;
   codexScopeRef.current = { cfg, alias, nodeId: codexNodeId };
+  const codexSourceScopeKey = useMemo(
+    () => (codexNodeId ? codexModelSourceScopeKey(cfg, codexNodeId) : ''),
+    [cfg, codexNodeId],
+  );
+  const codexSourceSwitchState = useCodexSourceSwitchState(codexSourceScopeKey);
+  const codexSourceWriteLocked = isCodexSourceWriteLocked(codexSourceScopeKey);
+  const codexViewerCan = (codexActiveNode as Pick<HubNode, 'viewer_can'> | null | undefined)?.viewer_can ?? targetNode?.viewer_can ?? null;
+  const canSwitchCodexSource = codexViewerCan?.provider_switch !== false && codexViewerCan?.config !== false;
+  const canManageCodexHubProviders = Boolean(onOpenHubProviders) && codexViewerCan?.manage_hub_providers !== false && canSwitchCodexSource;
+  const codexRawQuota = effectiveEntry?.config?.codex_quota
+    ?? codexActiveNode?.codex_quota
+    ?? controlSession?.codex_quota
+    ?? null;
+  const codexFallbackBanner = useMemo(
+    () => evaluateCodexQuotaFallback({
+      projection: codexSourceProjection,
+      codexQuota,
+      rawQuota: codexRawQuota,
+    }),
+    [codexSourceProjection, codexQuota, codexRawQuota],
+  );
+  const codexOfficialExhausted = useMemo(
+    () => isOfficialCodexQuotaExhausted({ codexQuota, rawQuota: codexRawQuota }),
+    [codexQuota, codexRawQuota],
+  );
+  const codexOfficialModels = useMemo(() => {
+    if (codexSourceProjection.status === 'official_account') {
+      const live = effectiveEntry?.config?.codex_models
+        ?? (codexActiveNode as Pick<HubNode, 'codex_models'> | null | undefined)?.codex_models
+        ?? targetNode?.codex_models
+        ?? null;
+      if (live && live.length > 0) return live;
+    }
+    return getCachedOfficialCodexModels(codexSourceScopeKey)?.models ?? [];
+  }, [codexSourceProjection.status, effectiveEntry?.config?.codex_models, codexActiveNode, targetNode?.codex_models, codexSourceScopeKey]);
+
+  // Cache official-source catalog strictly under `(scopeKey, official_account)` so third-party models never leak in.
+  useEffect(() => {
+    if (!codexSourceScopeKey || codexSourceProjection.status !== 'official_account') return;
+    const liveModels = effectiveEntry?.config?.codex_models
+      ?? (codexActiveNode as Pick<HubNode, 'codex_models'> | null | undefined)?.codex_models
+      ?? targetNode?.codex_models;
+    const liveEfforts = effectiveEntry?.config?.codex_model_efforts
+      ?? (codexActiveNode as Pick<HubNode, 'codex_model_efforts'> | null | undefined)?.codex_model_efforts
+      ?? targetNode?.codex_model_efforts;
+    cacheOfficialCodexModels(codexSourceScopeKey, codexSourceProjection.source, liveModels, liveEfforts);
+  }, [codexSourceScopeKey, codexSourceProjection.status, codexSourceProjection.source, effectiveEntry?.config?.codex_models, effectiveEntry?.config?.codex_model_efforts, codexActiveNode, targetNode?.codex_models, targetNode?.codex_model_efforts]);
+
+  // Auto-reconcile pending_idle / unconfirmed switch once a fresher snapshot confirms target source + model + generation.
+  useEffect(() => {
+    if (!codexSourceScopeKey) return;
+    const eff = effectiveEntry?.config?.model_effective ?? effectiveEntry?.config?.model ?? footerDisplayModel ?? null;
+    reconcileCodexSourceSnapshot(codexSourceScopeKey, codexSourceProjection.source, eff);
+  }, [codexSourceScopeKey, codexSourceProjection.source, effectiveEntry?.config?.model_effective, effectiveEntry?.config?.model, footerDisplayModel]);
+
+  const readCodexSourceSnapshot = useCallback(async () => {
+    const startedCfg = cfg;
+    const startedAlias = alias;
+    const nid = codexScopeRef.current.nodeId;
+    if (!nid) return null;
+    const [afterCfg, nodeRes] = await Promise.all([
+      loadScopedNodeConfig({ force: true, nodeIdOverride: nid }),
+      fetchHubNode(startedCfg, { nodeId: nid, force: true }).catch(() => ({ node: null, matches: [] })),
+    ]);
+    const matched = nodeRes.node ?? (nodeRes.matches ?? []).find(n => n.node_id === nid) ?? null;
+    if (codexScopeRef.current.cfg === startedCfg && codexScopeRef.current.alias === startedAlias && matched) {
+      setCodexNodeInfo({
+        alias: startedAlias,
+        node: {
+          node_id: matched.node_id,
+          runtime: matched.runtime,
+          codex_login_capable: matched.codex_login_capable,
+          codex_login_state: matched.codex_login_state,
+          codex_account: matched.codex_account,
+          codex_quota: matched.codex_quota,
+          codex_provider_switch_capable: matched.codex_provider_switch_capable,
+          codex_model_source: matched.codex_model_source,
+          codex_models: matched.codex_models,
+          codex_model_efforts: matched.codex_model_efforts,
+          viewer_can: matched.viewer_can,
+          config_snapshot: matched.config_snapshot,
+        },
+      });
+    }
+    const proj = extractCodexModelSourceProjection({
+      node: matched,
+      session: controlSession,
+      config: afterCfg,
+    });
+    const eff = afterCfg?.model_effective ?? afterCfg?.model ?? matched?.model ?? proj.source?.model ?? null;
+    return {
+      source: sanitizeCodexModelSource(afterCfg?.codex_model_source) ?? proj.source,
+      effectiveModel: eff,
+      config: afterCfg,
+    };
+  }, [cfg, alias, loadScopedNodeConfig, controlSession]);
+
+  const onCodexSourceConfirmed = useCallback((readback: { config?: NodeConfigRead | null }) => {
+    if (readback.config) {
+      receiveEffectiveConfig(readback.config);
+    }
+    // Never inherit effort across sources; clear stale variant/model prompts cleanly.
+    setVariantNeedsReselect(null);
+    setVariantWriteState({ kind: 'idle' });
+    setControlAttempt(n => n + 1);
+  }, [receiveEffectiveConfig]);
+
+  const handleSwitchCodexOfficialModel = useCallback(async (model: string): Promise<boolean> => {
+    if (!codexNodeId || nodeWriteBlocked || codexSourceWriteLocked) return false;
+    let activeConfig = effectiveEntry?.config ?? null;
+    if (!activeConfig) {
+      activeConfig = await loadScopedNodeConfig({ force: true, nodeIdOverride: codexNodeId });
+    }
+    if (!activeConfig) return false;
+    nodeConfigWriteLockRef.current = true;
+    setNodeConfigWriteBusy(true);
+    try {
+      const res = await updateNodeConfig(cfg, {
+        nodeId: codexNodeId,
+        baseRevision: activeConfig.config_revision,
+        patch: { model },
+      });
+      if (!res.ok) return false;
+      for (const delay of [250, 500, 800]) {
+        await new Promise(resolve => setTimeout(resolve, delay));
+        const after = await loadScopedNodeConfig({ force: true, nodeIdOverride: codexNodeId });
+        if (after && (after.model_effective === model || after.model === model || after.config_revision > activeConfig.config_revision)) {
+          onCodexSourceConfirmed({ config: after });
+          return true;
+        }
+      }
+      setControlAttempt(n => n + 1);
+      return true;
+    } finally {
+      nodeConfigWriteLockRef.current = false;
+      setNodeConfigWriteBusy(false);
+    }
+  }, [codexNodeId, nodeWriteBlocked, codexSourceWriteLocked, effectiveEntry?.config, loadScopedNodeConfig, cfg, onCodexSourceConfirmed]);
+
+  const handleSwitchCodexToOfficial = useCallback(() => {
+    if (!codexNodeId || !canSwitchCodexSource || !codexSourceProjection.switchCapable) return;
+    if (codexSourceProjection.status !== 'hub_provider') return;
+    if (nodeWriteBlocked || codexSourceWriteLocked) return;
+    void executeCodexModelSourceSwitch({
+      cfg,
+      nodeId: codexNodeId,
+      targetKind: 'official_account',
+      previousSource: codexSourceProjection.source,
+      previousModel: footerDisplayModel || footerModel || null,
+      readSnapshot: readCodexSourceSnapshot,
+      onConfirmed: onCodexSourceConfirmed,
+      isExternallyLocked: () => nodeConfigWriteLockRef.current || nodeWriteBlocked,
+    });
+  }, [codexNodeId, canSwitchCodexSource, codexSourceProjection, nodeWriteBlocked, codexSourceWriteLocked, cfg, footerDisplayModel, footerModel, readCodexSourceSnapshot, onCodexSourceConfirmed]);
+
+  const openCodexSourcePicker = useCallback((focusGroup: 'default' | 'alternatives', returnSelector: string) => {
+    setCodexSourcePickerFocus(focusGroup);
+    setCodexSourceReturnSelector(returnSelector);
+    setVariantPickerOpen(false);
+    setModelSheetOpen(false);
+    setCodexSourcePickerOpen(true);
+  }, [setModelSheetOpen]);
+
   const refreshCodexQuota = useCallback(() => {
     const startedCfg = cfg;
     const startedAlias = alias;
@@ -5261,6 +5482,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               codex_login_state: matched.codex_login_state,
               codex_account: matched.codex_account,
               codex_quota: matched.codex_quota,
+              codex_provider_switch_capable: matched.codex_provider_switch_capable,
+              codex_model_source: matched.codex_model_source,
+              codex_models: matched.codex_models,
+              codex_model_efforts: matched.codex_model_efforts,
+              viewer_can: matched.viewer_can,
               config_snapshot: matched.config_snapshot,
             }
           : null,
@@ -5443,7 +5669,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const flushInfoReturnFocus = () => {
     const target = flushPendingInfoFocus(
       focusHandoffRef.current,
-      infoOpenRef.current || contextPopoverOpenRef.current || grokLoginOpen || agyLoginOpen || codexLoginOpen || searchOpen,
+      infoOpenRef.current || contextPopoverOpenRef.current || grokLoginOpen || codexSourcePickerOpen || agyLoginOpen || codexLoginOpen || searchOpen,
     );
     if (!target) return;
     restoreFocusTarget(target);
@@ -5491,7 +5717,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     } else if (!infoOpen && prevInfoOpenRef.current) {
       const target = consumeInfoCloseFocus(
         focusHandoffRef.current,
-        contextPopoverOpen || grokLoginOpen || agyLoginOpen || codexLoginOpen || searchOpen,
+        contextPopoverOpen || grokLoginOpen || codexSourcePickerOpen || agyLoginOpen || codexLoginOpen || searchOpen,
       );
       if (target) {
         queueMicrotask(() => {
@@ -5500,7 +5726,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       }
     }
     prevInfoOpenRef.current = infoOpen;
-  }, [infoOpen, contextPopoverOpen, grokLoginOpen, agyLoginOpen, codexLoginOpen, searchOpen]);
+  }, [infoOpen, contextPopoverOpen, grokLoginOpen, agyLoginOpen, codexLoginOpen, codexSourcePickerOpen, searchOpen]);
   useLayoutEffect(() => {
     const doc = (globalThis as any).document;
     if (contextPopoverOpen && !prevContextOpenRef.current) {
@@ -5515,6 +5741,20 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }
     prevContextOpenRef.current = contextPopoverOpen;
   }, [contextPopoverOpen, infoOpen]);
+
+  const codexUnifiedPickerEnabled = codexSourceProjection.isCodex
+    && !!codexNodeId
+    && (codexSourceProjection.switchCapable || codexSourceProjection.source !== null);
+  codexUnifiedPickerRef.current = codexUnifiedPickerEnabled;
+  const composerModelLabel = codexUnifiedPickerEnabled
+    ? formatCodexComposerSummary({
+        projection: codexSourceProjection,
+        effectiveModel: footerDisplayModel || footerModel || null,
+        fallbackLabel: modelFixedByNode ? t('chat.modelFixed') : t('chat.modelSelect'),
+      })
+    : (footerDisplayModel || footerModel ? footerShortModel : (modelFixedByNode ? t('chat.modelFixed') : t('chat.modelSelect')));
+  const composerModelSpinning = activeModelWrite.kind === 'pending' || codexSourceSwitchState.kind === 'switching';
+  const compactCodexComposerFallback = (paneWidth > 0 ? paneWidth : windowWidth) <= 340 || uiScale().fontMultiplier >= 1.15;
 
   const infoGroups = chatInfoGroups({
     alias,
@@ -5542,6 +5782,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             unknown: t('chat.info.codexLoginState.unknown'),
           }),
         }
+      : null,
+    codexModelSource: codexSourceProjection.isCodex && !!codexNodeId
+      ? { detail: codexSourceProjection.rowDetail }
       : null,
     grokLogin: grokCapable
       ? {
@@ -5573,6 +5816,10 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       case 'codexLogin':
         setInfoOpen(false);
         setCodexLoginOpen(true);
+        return;
+      case 'codexModelSource':
+        // #6198：保持聊天信息面板挂载，关闭选择器时 Esc 回焦到「模型来源」行。
+        openCodexSourcePicker('default', '[data-testid="chat-info-row-codexModelSource"]');
         return;
       case 'grokLogin':
         // #6175 R1 (#88274)：保持聊天信息面板挂载，关闭或完成登录后可可靠回焦到原账号行。
@@ -5911,6 +6158,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         <CodexQuotaBadge
           quota={codexQuota}
           agyQuota={agyQuota}
+          modelSource={codexSourceProjection}
           mode={codexHeaderPillMode}
           onPress={openInfoToCodexQuota}
           onRefreshQuota={refreshCodexQuota}
@@ -6819,6 +7067,15 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         ) : null}
         {modelPaletteOverlay}
         {variantPickerModal}
+        {codexFallbackBanner && codexNodeId ? (
+          <CodexQuotaFallbackBar
+            banner={codexFallbackBanner}
+            compact={compactCodexComposerFallback}
+            variant="composer"
+            onPress={() => openCodexSourcePicker('alternatives', '[data-testid="chat-codex-quota-fallback"]')}
+            testID="chat-codex-quota-fallback"
+          />
+        ) : null}
         <View style={[styles.desktopComposer, { height: composerHeight, minHeight: undefined, maxHeight: undefined }]} testID="desktop-composer-card">
           {/* 内容高度量尺:同宽、同字号行高的隐形文字。不用 TextInput 的 onContentSizeChange —— web 上那是
               textarea.scrollHeight,永远 ≥ 自身高度,卡片只会长不会缩(删掉文字后回不去)。 */}
@@ -6861,20 +7118,20 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             </Pressable>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={footerDisplayModel ? t('chat.modelEntryA11y', { value: footerDisplayModel }) : t('chat.modelSheetOpen')}
+                  accessibilityLabel={composerModelLabel ? t('chat.modelEntryA11y', { value: composerModelLabel }) : t('chat.modelSheetOpen')}
                   testID="composer-model-entry"
                   onPress={toggleModelPalette}
                   style={({ pressed }: any) => [styles.desktopPillTouch, pressed && { opacity: 0.7 }]}
                 >
                   {({ hovered }: any) => (
                     <View style={[styles.desktopModelPill, hovered && styles.desktopChipHover]}>
-                      {activeModelWrite.kind === 'pending' ? (
+                      {composerModelSpinning ? (
                         <ActivityIndicator size={12} color={pillAccentColor} testID="composer-model-spinner" />
                       ) : (
                         <Ionicons name="sparkles-outline" size={14} color={colors.textSecondary} />
                       )}
                       <Text style={styles.desktopModelPillText} numberOfLines={1} ellipsizeMode="middle" testID="composer-model">
-                        {footerDisplayModel || footerModel ? footerShortModel : (modelFixedByNode ? t('chat.modelFixed') : t('chat.modelSelect'))}
+                        {codexUnifiedPickerEnabled ? composerModelLabel : (footerDisplayModel || footerModel ? footerShortModel : (modelFixedByNode ? t('chat.modelFixed') : t('chat.modelSelect')))}
                       </Text>
                       <Ionicons name="chevron-down" size={14} color={colors.textSecondary} />
                     </View>
@@ -7067,23 +7324,32 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       ) : null}
       {modelPaletteOverlay}
       {variantPickerModal}
+      {codexFallbackBanner && codexNodeId ? (
+        <CodexQuotaFallbackBar
+          banner={codexFallbackBanner}
+          compact={compactCodexComposerFallback}
+          variant="composer"
+          onPress={() => openCodexSourcePicker('alternatives', '[data-testid="chat-codex-quota-fallback"]')}
+          testID="chat-codex-quota-fallback"
+        />
+      ) : null}
       {/* #6049 / #6159 — 移动/平板端输入栏上方工具栏：左右 12、控件间 8、距语音/输入区 ≥8，
           两颗外层按钮均 ≥44×44 且绝不相叠；优先保思考档位完整，模型过长中截，大字不足优雅换行。 */}
       <View style={styles.composerModelRow} testID="composer-model-row">
         <View style={styles.composerModelLeft}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={footerDisplayModel ? t('chat.modelEntryA11y', { value: footerDisplayModel }) : t('chat.modelSheetOpen')}
+            accessibilityLabel={composerModelLabel ? t('chat.modelEntryA11y', { value: composerModelLabel }) : t('chat.modelSheetOpen')}
             onPress={toggleModelPalette}
             style={({ pressed }) => [styles.composerModelTouch, pressed && { opacity: 0.65 }]}
             testID="composer-model-entry"
           >
             <View style={styles.composerModelPill}>
-              {activeModelWrite.kind === 'pending' ? (
+              {composerModelSpinning ? (
                 <ActivityIndicator size={12} color={pillAccentColor} testID="composer-model-spinner" />
               ) : null}
               <Text style={styles.composerModelPillText} numberOfLines={1} ellipsizeMode="middle" testID="composer-model">
-                {footerDisplayModel || footerModel ? footerShortModel : (modelFixedByNode ? t('chat.modelFixed') : t('chat.modelSelect'))}
+                {codexUnifiedPickerEnabled ? composerModelLabel : (footerDisplayModel || footerModel ? footerShortModel : (modelFixedByNode ? t('chat.modelFixed') : t('chat.modelSelect')))}
               </Text>
               <Ionicons name="chevron-down" size={14} color={colors.textSecondary} />
             </View>
@@ -7313,6 +7579,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         autoExpandCodexQuota={codexQuotaAutoExpand}
         onCodexQuotaAutoExpanded={() => setCodexQuotaAutoExpand(false)}
         onRefreshCodexQuota={refreshCodexQuota}
+        codexModelSource={codexSourceProjection}
+        codexFallbackBanner={codexFallbackBanner}
+        onOpenCodexFallbackPicker={() => openCodexSourcePicker('alternatives', '[data-testid="chat-info-codex-quota-fallback-bar"]')}
+        onSwitchCodexToOfficial={handleSwitchCodexToOfficial}
+        codexOfficialExhausted={codexOfficialExhausted}
+        canSwitchCodexToOfficial={canSwitchCodexSource && codexSourceProjection.switchCapable}
+        codexSourceSwitchBusy={codexSourceWriteLocked || nodeWriteBlocked}
         grokQuota={grokQuota}
         autoExpandGrokQuota={grokQuotaAutoExpand}
         onGrokQuotaAutoExpanded={() => setGrokQuotaAutoExpand(false)}
@@ -7326,7 +7599,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         sessionControlTarget={backgroundTarget}
         onOpenAgyLogin={agyCapable ? () => { setInfoOpen(false); setAgyLoginOpen(true); } : undefined}
         onOpenContextDetails={openContextDetailsFromInfo}
-        suppressDismiss={grokLoginOpen}
+        suppressDismiss={grokLoginOpen || codexSourcePickerOpen}
         onClose={() => setInfoOpen(false)}
         onDismiss={flushInfoReturnFocus}
         onRow={onInfoRow}
@@ -7423,6 +7696,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                     codex_login_state: n.codex_login_state,
                     codex_account: n.codex_account,
                     codex_quota: n.codex_quota,
+                    codex_provider_switch_capable: n.codex_provider_switch_capable,
+                    codex_model_source: n.codex_model_source,
+                    codex_models: n.codex_models,
+                    codex_model_efforts: n.codex_model_efforts,
+                    viewer_can: n.viewer_can,
                     config_snapshot: n.config_snapshot,
                   },
                 });
@@ -7431,6 +7709,30 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             void loadScopedNodeConfig({ force: true, nodeIdOverride: codexNodeId });
             setControlAttempt(n => n + 1);
           }}
+        />
+      ) : null}
+      {codexSourceProjection.isCodex && codexNodeId ? (
+        <CodexModelSourcePicker
+          visible={codexSourcePickerOpen}
+          desktop={desktop}
+          safeBottom={composerInset}
+          cfg={cfg}
+          nodeId={codexNodeId}
+          projection={codexSourceProjection}
+          effectiveModel={footerDisplayModel || footerModel || null}
+          officialModels={codexOfficialModels}
+          codexQuota={codexQuota}
+          rawQuota={codexRawQuota}
+          authorized={canSwitchCodexSource}
+          canManageHubProviders={canManageCodexHubProviders}
+          initialFocusGroup={codexSourcePickerFocus}
+          externalWriteLocked={nodeWriteBlocked}
+          onOpenHubProviders={onOpenHubProviders}
+          onSwitchOfficialModel={handleSwitchCodexOfficialModel}
+          readSnapshot={readCodexSourceSnapshot}
+          onConfirmed={onCodexSourceConfirmed}
+          returnFocusSelector={codexSourceReturnSelector}
+          onClose={() => setCodexSourcePickerOpen(false)}
         />
       ) : null}
       {grokCapable && grokNodeId ? (

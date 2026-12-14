@@ -38,7 +38,15 @@ import { ContextRingSvg } from './TokenUsageCharts';
 import { resolveContextReadingStatus } from './token-usage-viz-model';
 import type { SessionControlTarget } from './node-session-control';
 import type { AgyQuotaSnapshot, HubConfig } from './api';
-import type { ParsedCodexQuota } from './codex-quota-model';
+import {
+  buildCodexQuotaViewModel,
+  pickAccessibleColor,
+  type ParsedCodexQuota,
+} from './codex-quota-model';
+import type {
+  CodexModelSourceProjection,
+  CodexQuotaFallbackBanner,
+} from './codex-model-source';
 import type { ParsedGrokQuota } from './grok-quota-model';
 import type { NodeTokenUsageSummary, OpencodeUsageSnapshot } from './token-usage-model';
 import { elevated, shadowOnly } from './elevation';
@@ -102,6 +110,13 @@ export default function ChatInfoPanel({
   autoExpandCodexQuota,
   onCodexQuotaAutoExpanded,
   onRefreshCodexQuota,
+  codexModelSource,
+  codexFallbackBanner,
+  onOpenCodexFallbackPicker,
+  onSwitchCodexToOfficial,
+  codexOfficialExhausted,
+  canSwitchCodexToOfficial,
+  codexSourceSwitchBusy,
   grokQuota,
   autoExpandGrokQuota,
   onGrokQuotaAutoExpanded,
@@ -141,6 +156,14 @@ export default function ChatInfoPanel({
   onCodexQuotaAutoExpanded?: () => void;
   /** #5937 — read-only refresh trigger when a Codex quota window reaches resets_at. */
   onRefreshCodexQuota?: () => void;
+  /** #6198 — Codex official ↔ Global Provider source projection, fallback bar & 1-tap return action. */
+  codexModelSource?: CodexModelSourceProjection | null;
+  codexFallbackBanner?: CodexQuotaFallbackBanner | null;
+  onOpenCodexFallbackPicker?: () => void;
+  onSwitchCodexToOfficial?: () => void;
+  codexOfficialExhausted?: boolean;
+  canSwitchCodexToOfficial?: boolean;
+  codexSourceSwitchBusy?: boolean;
   /** #6174 — optional Grok honest quota snapshot (mutually exclusive with AGY/Codex by provider). */
   grokQuota?: ParsedGrokQuota | null;
   autoExpandGrokQuota?: boolean;
@@ -200,6 +223,11 @@ export default function ChatInfoPanel({
     indicatorPx: contextStatus.kind === 'ready' ? 24 : 0,
   });
 
+  const hasVisibleCodexQuota = useMemo(
+    () => Boolean(!agyQuota && codexQuota && buildCodexQuotaViewModel(codexQuota, Date.now())),
+    [agyQuota, codexQuota],
+  );
+  const compactCodexFallback = effectivePanelWidth > 0 && effectivePanelWidth <= 340;
   const telemetryAndSessionSection = (
     <>
       <AgyQuotaCard
@@ -219,6 +247,14 @@ export default function ChatInfoPanel({
         autoExpand={autoExpandCodexQuota}
         onAutoExpanded={onCodexQuotaAutoExpanded}
         onRefreshQuota={onRefreshCodexQuota}
+        modelSource={codexModelSource}
+        fallbackBanner={codexFallbackBanner}
+        onOpenFallbackPicker={onOpenCodexFallbackPicker}
+        onSwitchToOfficial={onSwitchCodexToOfficial}
+        officialExhausted={codexOfficialExhausted}
+        canSwitchToOfficial={canSwitchCodexToOfficial}
+        switchBusy={codexSourceSwitchBusy}
+        compactFallback={compactCodexFallback}
         testID="chat-info-codex-quota"
       />
       <GrokQuotaCard
@@ -433,6 +469,47 @@ export default function ChatInfoPanel({
                       styles={styles}
                       onRow={onRow}
                     />
+                    {row.key === 'codexModelSource' && codexModelSource?.status === 'hub_provider' && !hasVisibleCodexQuota ? (
+                      <View style={styles.codexNoQuotaInline} testID="chat-info-codex-source-inline">
+                        <Text
+                          style={[styles.codexNoQuotaNote, { color: pickAccessibleColor(colors.textSecondary, colors.card, 4.5, colors.text) }]}
+                          testID="chat-info-codex-source-note"
+                        >
+                          {t('chat.info.codexSourceNote', { provider: codexModelSource.providerLabel || codexModelSource.providerId || 'Provider' })}
+                        </Text>
+                        {canSwitchCodexToOfficial && onSwitchCodexToOfficial ? (
+                          <Pressable
+                            testID="chat-info-codex-return-official"
+                            accessibilityRole="button"
+                            accessibilityLabel={codexOfficialExhausted ? t('chat.info.codexReturnOfficialResetA11y') : t('chat.info.codexReturnOfficial')}
+                            disabled={codexSourceSwitchBusy}
+                            onPress={onSwitchCodexToOfficial}
+                            style={({ pressed, hovered }: any) => [
+                              styles.codexNoQuotaReturnBtn,
+                              {
+                                backgroundColor: pressed
+                                  ? colors.groupedRowPressed
+                                  : hovered
+                                    ? colors.rowHover
+                                    : colors.tonalBg,
+                                borderColor: colors.border,
+                              },
+                              WEB_PRESSABLE_RESET,
+                            ]}
+                          >
+                            <Ionicons
+                              name="return-up-back-outline"
+                              size={16}
+                              color={pickAccessibleColor(colors.accent, colors.tonalBg, 3, colors.text)}
+                              testID="chat-info-codex-return-official-icon"
+                            />
+                            <Text style={[styles.codexNoQuotaReturnText, { color: pickAccessibleColor(colors.accent, colors.tonalBg, 4.5, colors.text) }]}>
+                              {codexSourceSwitchBusy ? t('chat.info.codexSwitching') : t('chat.info.codexReturnOfficial')}
+                            </Text>
+                          </Pressable>
+                        ) : null}
+                      </View>
+                    ) : null}
                   </View>
                 ))}
               </View>
@@ -583,6 +660,60 @@ function Row({
             ) : null}
           </View>
         </View>
+        <Ionicons name="chevron-forward" size={16} color={colors.textMuted} testID={`${testID}-chevron`} />
+      </Pressable>
+    );
+  }
+  if (row.key === 'codexModelSource') {
+    const a11yText = row.detail ? `${label}，${row.detail}` : label;
+    const stackLongSource = (row.detail?.length ?? 0) > 14;
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={a11yText}
+        onPress={() => onRow(row)}
+        style={({ pressed, focused }: any) => [
+          styles.row,
+          styles.codexSourceRow,
+          WEB_PRESSABLE_RESET,
+          focused && styles.focusedRow,
+          pressed && styles.pressed,
+        ]}
+        testID={testID}
+        {...({ dataSet: { rowKind: 'link' } } as any)}
+      >
+        <View style={[styles.iconBadge, iconBadgeStyle]}>
+          <Ionicons name={visual.icon as any} size={16} color={iconColor} testID={`${testID}-icon`} />
+        </View>
+        {stackLongSource ? (
+          <View style={styles.codexSourceStackedMain}>
+            <Text style={styles.label} numberOfLines={1} testID={`${testID}-label`}>{label}</Text>
+            {row.detail ? (
+              <Text
+                style={styles.codexSourceDetailStacked}
+                numberOfLines={2}
+                ellipsizeMode="tail"
+                testID={`${testID}-detail`}
+              >
+                {row.detail}
+              </Text>
+            ) : null}
+          </View>
+        ) : (
+          <>
+            <Text style={styles.label} numberOfLines={1} testID={`${testID}-label`}>{label}</Text>
+            {row.detail ? (
+              <Text
+                style={styles.detail}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                testID={`${testID}-detail`}
+              >
+                {row.detail}
+              </Text>
+            ) : null}
+          </>
+        )}
         <Ionicons name="chevron-forward" size={16} color={colors.textMuted} testID={`${testID}-chevron`} />
       </Pressable>
     );
@@ -898,5 +1029,44 @@ const makeStyles = () => StyleSheet.create({
     color: colors.textSecondary,
     fontSize: type.caption,
     flexShrink: 1,
+  },
+  codexSourceRow: {
+    minHeight: Math.max(52, ds(52)),
+  },
+  codexSourceStackedMain: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  codexSourceDetailStacked: {
+    color: colors.textSecondary,
+    fontSize: type.caption,
+    lineHeight: 17,
+  },
+  codexNoQuotaInline: {
+    paddingHorizontal: spacing.md + 2,
+    paddingBottom: spacing.sm + 4,
+    paddingTop: spacing.xs,
+    gap: spacing.sm,
+    backgroundColor: colors.card,
+  },
+  codexNoQuotaNote: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  codexNoQuotaReturnBtn: {
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.control,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: spacing.xs,
+  },
+  codexNoQuotaReturnText: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: weight.strong,
   },
 });

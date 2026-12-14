@@ -716,6 +716,10 @@
     "codex-oneclick-install-6197/drive.mjs": {
       "kind": "stub",
       "secs": 95
+    },
+    "codex-model-source-6198/drive.mjs": {
+      "kind": "stub",
+      "secs": 110
     }
   }
 }

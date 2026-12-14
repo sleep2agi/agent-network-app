@@ -58,6 +58,14 @@ import { nodeProviderDaemon } from './node-provider-target';
 import NodeRuntimeSwitchCard from './NodeRuntimeSwitchCard';
 import { formatHotEffortLabel, resolveNodeHotConfig } from './node-hot-config';
 import { pickAccessibleColor } from './codex-quota-model';
+import {
+  cacheOfficialCodexModels,
+  codexCatalogCacheKey,
+  codexModelSourceScopeKey,
+  extractCodexModelSourceProjection,
+  isCodexSourceWriteLocked,
+} from './codex-model-source';
+import { useCodexSourceSwitchState } from './CodexModelSourcePicker';
 import { colors, spacing, radius } from './theme';
 
 /**
@@ -160,6 +168,26 @@ export default function NodeModelSection({ cfg, node, runtimeVersion, onEffectiv
   }, [cfg, node.node_id, scope]);
 
   useEffect(() => { void reload(); }, [reload]);
+  // #6198 — Synchronize NodeModelSection config, catalog, effective model & effort whenever Codex model source changes.
+  const codexSourceKey = codexCatalogCacheKey(
+    codexModelSourceScopeKey(cfg, node.node_id),
+    node.codex_model_source ?? null,
+  );
+  const codexSourceGen = node.codex_model_source?.generation ?? null;
+  const codexSourceScope = useMemo(() => codexModelSourceScopeKey(cfg, node.node_id), [cfg, node.node_id]);
+  useCodexSourceSwitchState(codexSourceScope);
+  const prevCodexSourceRef = useRef<string>(`${codexSourceKey}|${codexSourceGen ?? ''}`);
+  useEffect(() => {
+    const nextSig = `${codexSourceKey}|${codexSourceGen ?? ''}`;
+    if (prevCodexSourceRef.current !== nextSig) {
+      prevCodexSourceRef.current = nextSig;
+      setPicked('');
+      setCustom('');
+      setFilter('');
+      setEffortNotice(null);
+      void reload();
+    }
+  }, [codexSourceKey, codexSourceGen, reload]);
   useEffect(() => {
     setPhase({ kind: 'idle' }); setV2Models(null); setV2VariantMap(null); setReadFailed(false);
     setPicked(''); setCustom(''); setFilter('');
@@ -328,11 +356,27 @@ export default function NodeModelSection({ cfg, node, runtimeVersion, onEffectiv
     return () => { active = false; if (timer) clearTimeout(timer); };
   }, [activeVariantWatch, cfg, node.node_id, scope]);
 
+  const codexSourceProj = useMemo(
+    () => extractCodexModelSourceProjection({ node, config: view ?? null }),
+    [node, view],
+  );
+  useEffect(() => {
+    if (codexSourceProj.status === 'official_account') {
+      cacheOfficialCodexModels(
+        codexSourceScope,
+        codexSourceProj.source,
+        view?.codex_models ?? node.codex_models,
+        view?.codex_model_efforts ?? node.codex_model_efforts,
+      );
+    }
+  }, [codexSourceScope, codexSourceProj.status, codexSourceProj.source, view?.codex_models, view?.codex_model_efforts, node.codex_models, node.codex_model_efforts]);
+
   const currentModel = view?.model_effective ?? view?.model ?? node.model ?? node.config_snapshot?.model ?? null;
-  // #6183 — 与聊天底栏同口径：OpenCode V2 / Codex (codex_hot_config_capable) / Grok (grok_hot_config_capable) 均支持热切（不重启）。
+  // #6183 / #6198 — 与聊天底栏同口径；按 (source, providerId) 隔离目录缓存，避免官方模型在全局 Provider 态串出。
   const hotCfg = resolveNodeHotConfig({ node, view: view ?? null, v2, currentModel });
+  const codexCatalogAllowed = !codexSourceProj.isCodex || codexSourceProj.status !== 'hub_provider';
   const availability = modelControlAvailability(view === undefined ? null : view, { hotModel: hotCfg.hotModel });
-  const busy = phaseIsBusy(phase) || variantPhaseBusy(variantPhase) || effortBusy;
+  const busy = phaseIsBusy(phase) || variantPhaseBusy(variantPhase) || effortBusy || isCodexSourceWriteLocked(codexSourceScope);
   // 机器上报了 V2 目录或 Codex/Grok 实时目录就用它;没上报(常见:刚接入/还没轮询到)就退回内置候选,
   // 否则「建议」里只剩「当前」那一个 chip,用户会以为没法切换(admin 2026-11-01 截图)。
   const v2Catalog = v2Models ?? [];
@@ -343,9 +387,9 @@ export default function NodeModelSection({ cfg, node, runtimeVersion, onEffectiv
     ? v2Catalog
     : (v2 && peerModels.length > 0
       ? peerModels
-      : (hotCfg.reportedModels.length > 0
+      : (codexCatalogAllowed && hotCfg.reportedModels.length > 0
         ? hotCfg.reportedModels
-        : (agyReported.length > 0 ? agyReported : suggestedModels(node.runtime))));
+        : (agyReported.length > 0 ? agyReported : (codexCatalogAllowed ? suggestedModels(node.runtime) : (currentModel ? [currentModel] : [])))));
   const usingBuiltinFallback = v2 && v2Catalog.length === 0 && peerModels.length === 0;
   const usingPeerFallback = v2 && v2Catalog.length === 0 && peerModels.length > 0;
   // #4976 review：按钮与状态行提示共用同一判据；unsupported_runtime / 非 v2 都不给重试。

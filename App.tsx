@@ -166,7 +166,7 @@ type Screen =
   | { name: 'hubSkills'; tab?: 'published' | 'pending' }                   // 服务器管理侧栏 · Hub SKILLS（真实 GET /api/skills）
   | { name: 'hubTokens'; back?: 'hubEnv' }                   // 服务器管理侧栏 · Hub API 密钥库
   | { name: 'hubEnv' }                      // 服务器管理侧栏 · Hub 环境变量/密钥名（真实 GET /api/secrets；只显示名字）
-  | { name: 'hubProviders' }                // 当前网络的真实 Hub Provider 配置及显式 Daemon 下发
+  | { name: 'hubProviders'; back?: Screen }  // 当前网络的真实 Hub Provider 配置及显式 Daemon 下发
   | { name: 'picker' }       // #338 RFC-026 §9.4 host_supervisor picker (modal-style, back returns to agents)
   | { name: 'quickCreate' }  // #5997 桌面端一屏本机极速创建节点（2 次点击直达聊天）
   | { name: 'wizard'; daemon: HostSupervisorDaemon; back?: Screen };  // back: 从某台 daemon 的管理页进来时,返回回到那一页
@@ -1264,7 +1264,7 @@ function AppRoot() {
                         onToggleListPane={onToggleListPane}
                         estimatedPaneWidth={paneAreaWidth - paneListWidth}
                         onOpenNodeSettings={() => setScreen(nodeInfoFromChat(screen))}
-                        onOpenHubProviders={() => setScreen({ name: 'hubProviders' })}
+                        onOpenHubProviders={() => setScreen({ name: 'hubProviders', back: screen })}
                         onOpenVoiceSettings={() => { rememberSettingsCategory('voice'); setScreen({ name: 'settings' }); }}
                         onCreateNode={daemon => setScreen({ name: 'wizard', daemon, back: { name: 'chat', alias: screen.alias, networkId: screen.networkId, daemonMgmt: screen.daemonMgmt } })}
                         onOpenManagedChat={managedAlias => setScreen({ name: 'chat', alias: managedAlias, networkId: screen.networkId })}
@@ -1309,7 +1309,7 @@ function AppRoot() {
                   daemonMgmt={screen.daemonMgmt}
                   onBack={() => setScreen({ name: 'agents' })}
                   onOpenNodeSettings={() => setScreen(nodeInfoFromChat(screen))}
-                  onOpenHubProviders={() => setScreen({ name: 'hubProviders' })}
+                  onOpenHubProviders={() => setScreen({ name: 'hubProviders', back: screen })}
                   onOpenVoiceSettings={() => { rememberSettingsCategory('voice'); setScreen({ name: 'settings' }); }}
                   onCreateNode={daemon => setScreen({ name: 'wizard', daemon, back: { name: 'chat', alias: screen.alias, networkId: screen.networkId, daemonMgmt: screen.daemonMgmt } })}
                   onOpenManagedChat={managedAlias => setScreen({ name: 'chat', alias: managedAlias, networkId: screen.networkId })}
@@ -1328,7 +1328,7 @@ function AppRoot() {
                 // 手机:微信式推入的整页群聊,左上角返回会话列表。
                 <DmChatScreen key={`group:${screen.alias}`} cfg={cfg} networkId={cfg.networkId} group={groupRefOf(screen)} onBack={() => setScreen({ name: 'agents' })} onOpenSenderDm={p => setScreen(dmScreenFor(p))} />
               ) : screen.name === 'nodeInfo' ? (
-                <NodeDetailScreen cfg={cfg} alias={screen.alias} onBack={() => setScreen(chatBackFromNodeInfo(screen))} readOnly onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} />
+                <NodeDetailScreen cfg={cfg} alias={screen.alias} onBack={() => setScreen(chatBackFromNodeInfo(screen))} readOnly onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenHubProviders={() => setScreen({ name: 'hubProviders', back: screen })} />
               ) : screen.name === 'nodeDetail' ? (
                 // issue #8 row 4 (V1) — 会话行菜单(长按)里的「节点详情」
                 // opens this. Back returns to agents. Rendered as its own screen
@@ -1341,6 +1341,7 @@ function AppRoot() {
                   onBack={() => setScreen({ name: 'agents' })}
                   onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })}
                   onOpenChat={(a, net) => setScreen({ name: 'chat', alias: a, networkId: net })}
+                  onOpenHubProviders={() => setScreen({ name: 'hubProviders' })}
                 />
               ) : screen.name === 'picker' ? (
                 // #338 RFC-026 §9.4 — modal-style screen, hides tab bar to keep
@@ -1421,7 +1422,7 @@ function AppRoot() {
                       onBack={phoneSettingsBackTarget(layout, screen.name) ? () => setScreen({ name: 'settings' }) : undefined}
                     />
                   ) : screen.name === 'hubProviders' || (screen.name === 'serverPending' && screen.tab === 'provider') ? (
-                    <HubProviderManagementScreen cfg={cfg} onBack={() => setScreen({ name: 'server' })} />
+                    <HubProviderManagementScreen cfg={cfg} onBack={() => setScreen(screen.name === 'hubProviders' && screen.back ? screen.back : { name: 'server' })} />
                   ) : screen.name === 'hubEnv' ? (
                     <HubSecretsPane cfg={cfg} onBack={() => setScreen({ name: 'server' })} onOpenTokens={() => setScreen({ name: 'hubTokens', back: 'hubEnv' })} />
                   ) : screen.name === 'hubSkills' ? (
@@ -1669,7 +1670,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
       daemonMgmt={screen.daemonMgmt}
       onBack={() => setScreen({ name: 'agents' })}
       onOpenNodeSettings={() => setScreen(nodeInfoFromChat(screen))}
-      onOpenHubProviders={() => setScreen({ name: 'hubProviders' })}
+      onOpenHubProviders={() => setScreen({ name: 'hubProviders', back: screen })}
       onCreateNode={daemon => setScreen({ name: 'wizard', daemon, back: { name: 'chat', alias: screen.alias, networkId: screen.networkId, daemonMgmt: screen.daemonMgmt } })}
       onOpenManagedChat={managedAlias => setScreen({ name: 'chat', alias: managedAlias, networkId: screen.networkId })}
       onOpenSenderChat={target => setScreen({ name: 'chat', alias: target.alias, networkId: target.networkId })}
@@ -1708,11 +1709,11 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
   : screen.name === 'serverPending' ? <HubPendingScreen cfg={cfg} tab={screen.tab} />
   : screen.name === 'serverDaemon' ? <HubDaemonEntryScreen cfg={cfg} desktop onBack={() => setScreen({ name: 'server' })} onOpenDaemon={alias => setScreen(openDaemonFromHub(alias))} />
   : screen.name === 'serverNodes' ? <AgentsScreen cfg={cfg} filter={screen.filter} onOpenChat={alias => setScreen({ name: 'serverNodeDetail', alias })} onOpenPicker={() => setScreen({ name: 'picker' })} onOpenNodeDetail={alias => setScreen({ name: 'serverNodeDetail', alias })} />
-  : screen.name === 'serverNodeDetail' ? <NodeDetailScreen cfg={cfg} alias={screen.alias} onBack={() => setScreen({ name: 'serverNodes' })} desktop onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenChat={(a, net) => setScreen({ name: 'chat', alias: a, networkId: net })} />
+  : screen.name === 'serverNodeDetail' ? <NodeDetailScreen cfg={cfg} alias={screen.alias} onBack={() => setScreen({ name: 'serverNodes' })} desktop onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenChat={(a, net) => setScreen({ name: 'chat', alias: a, networkId: net })} onOpenHubProviders={() => setScreen({ name: 'hubProviders', back: screen })} />
   : screen.name === 'settings' ? <SettingsScreen cfg={cfg} onLogout={onLogout} onLocalDataDeleted={onLocalDataDeleted} onAddAccount={onAddAccount} onSwitchProfile={onSwitchProfile} onReauthProfile={onReauthProfile} onProfileEdited={onProfileEdited} />
   : screen.name === 'taskDetail' ? <TaskDetailScreen cfg={cfg} taskId={screen.taskId} onBack={() => setScreen({ name: 'tasks' })} desktop onOpenChat={alias => setScreen({ name: 'chat', alias })} />
-  : screen.name === 'nodeDetail' ? <NodeDetailScreen cfg={cfg} alias={screen.alias} highlightCodexLogin={screen.focusCodexLogin} initialSection={screen.focusRules ? 'rules' : undefined} onBack={() => setScreen({ name: 'agents' })} desktop onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenChat={(a, net) => setScreen({ name: 'chat', alias: a, networkId: net })} />
-  : screen.name === 'nodeInfo' ? <NodeDetailScreen cfg={cfg} alias={screen.alias} onBack={() => setScreen(chatBackFromNodeInfo(screen))} readOnly desktop onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} />
+  : screen.name === 'nodeDetail' ? <NodeDetailScreen cfg={cfg} alias={screen.alias} highlightCodexLogin={screen.focusCodexLogin} initialSection={screen.focusRules ? 'rules' : undefined} onBack={() => setScreen({ name: 'agents' })} desktop onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenChat={(a, net) => setScreen({ name: 'chat', alias: a, networkId: net })} onOpenHubProviders={() => setScreen({ name: 'hubProviders', back: screen })} />
+  : screen.name === 'nodeInfo' ? <NodeDetailScreen cfg={cfg} alias={screen.alias} onBack={() => setScreen(chatBackFromNodeInfo(screen))} readOnly desktop onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenHubProviders={() => setScreen({ name: 'hubProviders', back: screen })} />
   : screen.name === 'logs' ? <LogsScreen cfg={cfg} onBack={() => setScreen({ name: 'server' })} onOpenChat={(alias, focusTaskId) => setScreen({ name: 'chat', alias, focusTaskId })} onOpenTask={taskId => setScreen({ name: 'taskDetail', taskId })} desktop />
   : screen.name === 'picker' ? <HostSupervisorPickerScreen cfg={cfg} onBack={() => setScreen({ name: 'server' })} onPicked={d => setScreen({ name: 'wizard', daemon: d })} desktop />
   : screen.name === 'quickCreate' ? (
@@ -1723,7 +1724,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
       onOpenWizard={daemon => setScreen({ name: 'wizard', daemon, back: { name: 'quickCreate' } })}
     />
   )
-  : screen.name === 'wizard' ? <CreateNodeWizardScreen cfg={cfg} daemon={screen.daemon} onBack={() => setScreen(screen.back ?? { name: 'picker' })} onExit={() => setScreen(screen.back ?? { name: 'serverNodes' })} onOpenHubProviders={() => setScreen({ name: 'hubProviders' })} desktop />
+  : screen.name === 'wizard' ? <CreateNodeWizardScreen cfg={cfg} daemon={screen.daemon} onBack={() => setScreen(screen.back ?? { name: 'picker' })} onExit={() => setScreen(screen.back ?? { name: 'serverNodes' })} onOpenHubProviders={() => setScreen({ name: 'hubProviders', back: screen })} desktop />
   : screen.name === 'hubSkills' ? <HubSkillsPane key={screen.tab ?? 'published'} cfg={cfg} initialTab={screen.tab} />
   : screen.name === 'hubEnv' ? <HubSecretsPane cfg={cfg} onOpenTokens={() => setScreen({ name: 'hubTokens' })} />
   : screen.name === 'hubProviders' ? <HubProviderManagementScreen cfg={cfg} />
