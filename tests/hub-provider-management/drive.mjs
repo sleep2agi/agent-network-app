@@ -176,7 +176,9 @@ try {
     await page.getByTestId('hub-provider-target-d_sweep_1').click();
     await page.getByTestId('hub-provider-review-distribution').click();
     await page.getByTestId('hub-provider-confirm-distribution').click();
-    const receipt = page.getByTestId('hub-provider-receipt-d_sweep_1'); await receipt.waitFor();
+    const receipt = page.getByTestId('hub-provider-receipt-d_sweep_1');
+    // The receipt appears during delivery, before daemon readback has finished.
+    await receipt.getByText(/未应用到节点/).waitFor({ timeout: 8000 });
     assert((await receipt.innerText()).includes('未应用到节点')); passed++;
     assert.equal(await page.evaluate(() => window.__hubBindings.length), 1); passed++;
     assert(!(await page.getByTestId('hub-providers-real').innerText()).includes('TEST-ONLY-hub-key')); passed++;
@@ -211,10 +213,79 @@ try {
     await page.waitForFunction(() => document.querySelector('[data-testid="hub-provider-receipt-d_sweep_1"]')?.textContent.includes('未应用到节点')); passed++;
     mkdirSync('/tmp/hub-provider-screenshots', { recursive: true });
     await page.screenshot({ path: `/tmp/hub-provider-screenshots/${theme}.png`, fullPage: true });
+    const el = name => page.getByTestId('hub-provider-' + name);
+    await el('receipt-d_sweep_1-toggle').click();
+    const detail = await el('receipt-d_sweep_1-details').innerText();
+    assert.match(detail, /Codex TUI/);
+    assert.match(detail, /OpenAI Responses/);
+    assert.doesNotMatch(detail, /SHARED_API_KEY|TEST-ONLY-hub-key/);
+    assert.equal(await page.evaluate(() => window.__hubBindings.length), bindingCount + 1);
+    passed += 4;
+
+    // A slow reply under A must never appear on B for the same node.
+    await page.evaluate(() => {
+      const route = window.__routeOverride;
+      const now = Date.now;
+      window.clockAdvance = 0;
+      Date.now = () => now() + window.clockAdvance;
+      window.__hubProviders.push({ ...window.__hubProviders[0], id: 'alternate', label: 'Another fixture' });
+      window.delivery = { posts: 0, reads: 0, pending: true };
+      window.__routeOverride = (url, text, method) => {
+        if (url.pathname === '/api/nodes') return { ok: true, count: 1, nodes: [{
+          alias: 'Example', node_id: 'n_demo', lifecycle_state: 'running', opencode_generation: 'v2',
+          runtime: 'opencode-cli', version: '2.5.2', config_revision: 1, config_snapshot: {},
+        }] };
+        if (!url.pathname.startsWith('/api/nodes/n_demo/opencode-v2/provider')) return route(url, text, method);
+        const d = window.delivery;
+        if (method === 'POST') {
+          d.posts++;
+          d.id = JSON.parse(text).hubProviderId;
+        } else d.reads++;
+        return { ok: true, request_id: 'request_' + d.posts, status: d.pending ? 'pending' : 'succeeded',
+          result: d.pending ? undefined : { hubProviderId: d.id, created: true,
+            apply: { strategy: 'controlled_restart', requiresRestart: true } } };
+      };
+    });
+    await el('refresh').click();
+    await el('choose-alternate').waitFor();
+    await el('choose-shared').click();
+    const apply = el('apply-opencode-n_demo');
+    const ack = el('opencode-receipt-n_demo');
+    await apply.click();
+    await page.waitForFunction(() => window.delivery.reads > 0);
+    await el('choose-alternate').click();
+    await page.evaluate(() => { window.delivery.pending = false; });
+    await page.waitForFunction(() => document.querySelector('[data-testid="hub-provider-apply-opencode-n_demo"]')?.disabled === false);
+    assert.equal(await ack.count(), 0);
+    await el('choose-shared').click();
+    await ack.getByText('已写入，等待重启', { exact: true }).waitFor();
+    await el('opencode-receipt-n_demo-toggle').click();
+    const reply = await ack.innerText();
+    assert.match(reply, /Shared fixture/);
+    assert.match(reply, /OpenCode V2/);
+    assert.doesNotMatch(reply, /Another fixture|SHARED_API_KEY/);
+    assert.equal(await page.evaluate(() => window.delivery.posts), 1);
+    passed += 5;
+
+    // Pass the client's 65 s deadline without waiting in real time. Recheck is GET-only.
+    await page.evaluate(() => { window.delivery.pending = true; window.delivery.reads = 0; });
+    await apply.click();
+    await page.waitForFunction(() => window.delivery.reads > 0);
+    await page.evaluate(() => { window.clockAdvance = 70000; });
+    const query = el('opencode-receipt-n_demo-check');
+    await query.waitFor();
+    assert.match(await ack.innerText(), /下发未确认/);
+    const reads = await page.evaluate(() => { window.delivery.pending = false; return window.delivery.reads; });
+    await query.click();
+    await ack.getByText('已写入，等待重启', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.delivery.reads), reads + 1);
+    assert.equal(await page.evaluate(() => window.delivery.posts), 2);
+    assert.deepEqual(errors, []);
+    passed += 4;
     await ctx.close();
   }
   console.log(httpOnly ? `PASS HTTP Provider core: ${passed} assertions, HTTP advisory/save/confirm/bind/readback, synthetic transport`
     : entryOnly
     ? `PASS phone Provider entry: ${passed}/16 assertions, light + dark, visible/tap/back/zero writes`
-    : `PASS Hub Provider real page: ${passed}/80 assertions, desktop/light + phone/dark (entry + palette asserted)`);
+    : `PASS Hub Provider real page: ${passed}/106 assertions, desktop/light + phone/dark (entry + palette asserted)`);
 } finally { await browser.close(); web.close(); }
