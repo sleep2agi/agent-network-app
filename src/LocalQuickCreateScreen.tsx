@@ -23,7 +23,8 @@ import {
   fetchHostSupervisors,
   fetchHubHealthCapabilities,
   fetchNodeStatus,
-  fetchStatus,
+  fetchScopedStatus,
+  friendlyNetworkErrorText,
   type CreateNodeRequest,
   type HostSupervisorDaemon,
   type HubConfig,
@@ -252,14 +253,19 @@ export default function LocalQuickCreateScreen({
     try {
       const [supRes, statusRes, scanRes] = await Promise.all([
         fetchHostSupervisors(cfg),
-        fetchStatus(cfg).catch(() => null),
+        fetchScopedStatus(cfg).catch(() => null),
         isDesktopApp
           ? scanLocalDaemonForHub({ serverUrl: cfg.serverUrl, token: cfg.token, networkId: cfg.networkId }).catch(() => null)
           : Promise.resolve(null),
       ]);
       if (!aliveRef.current || seq !== loadSeqRef.current || scopeKeyRef.current !== targetScope) return;
       if (!supRes.ok) {
-        setLoadError(supRes.error || '暂时无法获取主机列表，请稍后重试');
+        const rawErr = supRes.error?.trim();
+        setLoadError(
+          rawErr
+            ? friendlyNetworkErrorText(rawErr, rawErr)
+            : '暂时无法获取主机列表，请稍后重试',
+        );
         setDaemons([]);
       } else {
         setDaemons(supRes.daemons);
@@ -271,7 +277,7 @@ export default function LocalQuickCreateScreen({
       setExistingAliases(aliases);
     } catch (err) {
       if (!aliveRef.current || seq !== loadSeqRef.current || scopeKeyRef.current !== targetScope) return;
-      setLoadError(String(err));
+      setLoadError(friendlyNetworkErrorText(err, '暂时无法获取主机列表，请稍后重试'));
     } finally {
       if (aliveRef.current && seq === loadSeqRef.current && scopeKeyRef.current === targetScope) {
         setLoading(false);

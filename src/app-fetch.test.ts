@@ -28,12 +28,18 @@ ck('Tauri transport permits HTTPS hubs on explicit ports', allowedHubUrls.has('h
 const originalFetch = globalThis.fetch;
 try {
   let seen = '';
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  const seenInitKeys: string[][] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     seen = String(input);
+    seenInitKeys.push(Object.keys(init ?? {}));
     return new Response('{"ok":true}', { status: 200 });
   }) as typeof fetch;
-  const response = await appFetch('http://127.0.0.1/test');
-  ck('non-Tauri runtime uses the browser/RN transport', seen === 'http://127.0.0.1/test' && response.ok);
+  const response = await appFetch('http://127.0.0.1/test', { bypassPool: true, timeoutMs: 8000, headers: { Accept: 'application/json' } });
+  ck('non-Tauri runtime uses the browser/RN transport and strips custom AppFetchInit keys',
+    seen === 'http://127.0.0.1/test'
+    && response.ok
+    && !seenInitKeys[0]?.includes('bypassPool')
+    && !seenInitKeys[0]?.includes('timeoutMs'));
 } finally {
   globalThis.fetch = originalFetch;
 }
@@ -176,6 +182,22 @@ try {
   };
   const fallback = await appFetch('http://h/x');
   ck('shell without pooled_fetch falls back to the plugin', (await fallback.json()).via === 'plugin' && calls.some(c => c.cmd === 'plugin:http|fetch'));
+
+  // #6235: timeoutMs hint is forwarded into pooled_fetch request; bypassPool skips pooled_fetch completely.
+  calls.length = 0;
+  answer = (cmd) => cmd === 'pooled_fetch'
+    ? frame({ status: 200, statusText: 'OK', url: 'http://h/api/host-supervisors', headers: [['content-type', 'application/json']] }, '{"ok":true}')
+    : pluginAnswer(cmd);
+  const withHint = await appFetch('http://h/api/host-supervisors', { timeoutMs: 8000 });
+  ck('desktop forwards timeoutMs hint to pooled_fetch request payload',
+    withHint.ok && calls[0]?.cmd === 'pooled_fetch' && calls[0]?.args?.request?.timeoutMs === 8000);
+
+  calls.length = 0;
+  const bypassed = await appFetch('http://h/api/host-supervisors', { bypassPool: true });
+  ck('desktop bypassPool=true skips pooled_fetch and uses a fresh plugin-http client directly',
+    (await bypassed.json()).via === 'plugin'
+    && !calls.some(c => c.cmd === 'pooled_fetch')
+    && calls.some(c => c.cmd === 'plugin:http|fetch'));
 } finally {
   delete g.__TAURI_INTERNALS__;
   if (hadWindow) g.window = origWindow; else delete g.window;

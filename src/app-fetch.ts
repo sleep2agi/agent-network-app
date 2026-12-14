@@ -20,7 +20,19 @@ import { harmonyFetch, isHarmonyShell } from './harmony-bridge';
  * answer the command (test stubs; it is compiled into the same binary as this
  * bundle, so a real shell always has it).
  */
-export async function appFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+export interface AppFetchInit extends RequestInit {
+  /** Skip the long-lived pooled HTTP client for this request (use a fresh plugin-http connection on Tauri desktop). */
+  bypassPool?: boolean;
+  /** Optional per-request timeout hint (ms) forwarded to Tauri `pooled_fetch`. */
+  timeoutMs?: number;
+}
+
+function stripAppFetchOptions(rawInit: AppFetchInit): RequestInit {
+  const { bypassPool: _bypassPool, timeoutMs: _timeoutMs, ...rest } = rawInit;
+  return rest;
+}
+
+export async function appFetch(input: RequestInfo | URL, init?: AppFetchInit): Promise<Response> {
   const startedAt = Date.now();
   inflight++;
   starts.push(startedAt);
@@ -44,11 +56,16 @@ export function appFetchLoad(now = Date.now()): { inflight: number; lastMinute: 
   return { inflight, lastMinute };
 }
 
-async function transport(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+async function transport(input: RequestInfo | URL, rawInit?: AppFetchInit): Promise<Response> {
+  const bypassPool = rawInit?.bypassPool === true;
+  const timeoutMs = rawInit?.timeoutMs;
+  const init: RequestInit | undefined = rawInit && (bypassPool || timeoutMs !== undefined)
+    ? stripAppFetchOptions(rawInit)
+    : rawInit;
   if (isHarmonyShell()) return harmonyFetch(input, init);
   if ((globalThis as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) {
-    if (pooledHttpEnabled()) {
-      const pooled = await pooledFetch(input, init);
+    if (pooledHttpEnabled() && !bypassPool) {
+      const pooled = await pooledFetch(input, init, timeoutMs);
       if (pooled) return pooled;
     }
     const { fetch: tauriFetch } = await import('@tauri-apps/plugin-http');
@@ -114,7 +131,7 @@ export function decodePooledResponse(raw: ArrayBuffer | Uint8Array): Response {
 
 /** null ⇒ use the plugin for this request: the shell has no `pooled_fetch` (answered with a
  *  non-binary value), or it failed in a way that is safe to retry (pooledErrorAction). */
-async function pooledFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response | null> {
+async function pooledFetch(input: RequestInfo | URL, init?: RequestInit, timeoutMs?: number): Promise<Response | null> {
   const signal = init?.signal;
   if (signal?.aborted) throw new Error(ERROR_REQUEST_CANCELLED);
   // Normalise exactly like the plugin: Request fills in method, URL and the body's content type
@@ -128,6 +145,9 @@ async function pooledFetch(input: RequestInfo | URL, init?: RequestInit): Promis
     url: req.url,
     headers: Array.from(headers.entries()),
     data: buffer.byteLength ? Array.from(new Uint8Array(buffer)) : null,
+    ...(typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? { timeoutMs: Math.round(timeoutMs) }
+      : {}),
   };
   const { invoke } = await import('@tauri-apps/api/core');
   if (signal?.aborted) throw new Error(ERROR_REQUEST_CANCELLED);

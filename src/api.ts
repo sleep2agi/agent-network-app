@@ -2270,13 +2270,42 @@ export type HostSupervisorListResult =
   | { ok: false; unconfirmed: true; error: string }   // hub < preview.8
   | { ok: false; unconfirmed: false; error: string }; // other failure
 
-export const fetchHostSupervisors = async (cfg: HubConfig): Promise<HostSupervisorListResult> => {
+/** Per-request Rust pooled timeout hint for idempotent host-supervisor reads (#6235):
+ *  shorter than TIMEOUT_MS (12 s) so a half-open pooled H2 socket fails fast inside Rust
+ *  and falls back to a fresh plugin-http connection before JS aborts with "Request cancelled". */
+const HOST_SUPERVISORS_POOLED_TIMEOUT_MS = 8_000;
+
+export const fetchHostSupervisors = async (
+  cfg: HubConfig,
+  opts?: { timeoutMs?: number },
+): Promise<HostSupervisorListResult> => {
   const qs = cfg.networkId ? `?network_id=${encodeURIComponent(cfg.networkId)}` : '';
+  const url = `${cfg.serverUrl}/api/host-supervisors${qs}`;
+  const reqHeaders = headers(cfg);
+  const timeoutMs = opts?.timeoutMs ?? TIMEOUT_MS;
+  const pooledTimeoutMs = Math.max(1_000, Math.min(HOST_SUPERVISORS_POOLED_TIMEOUT_MS, timeoutMs - 2_000));
   const NEEDS_UPGRADE = '当前 hub 未包含 /api/host-supervisors API，需升级到 commhub-server@0.9.0-preview.8 以上';
-  try {
-    const res = await withTimeout(signal =>
-      appFetch(`${cfg.serverUrl}/api/host-supervisors${qs}`, { headers: headers(cfg), signal }),
+
+  const requestOnce = (bypassPool: boolean) =>
+    withTimeout(
+      signal => appFetch(url, {
+        headers: reqHeaders,
+        signal,
+        ...(bypassPool ? { bypassPool: true } : { timeoutMs: pooledTimeoutMs }),
+      }),
+      timeoutMs,
     );
+
+  try {
+    let res: Response;
+    try {
+      res = await requestOnce(false);
+    } catch (firstErr: unknown) {
+      // Read-only idempotent GET (#6235): when attempt 1 is cancelled/timed out (e.g. half-open
+      // pooled HTTP/2 socket aborted by withTimeout), silently retry once bypassing the pool.
+      if (!isAbortOrCancelError(firstErr)) throw firstErr;
+      res = await requestOnce(true);
+    }
     if (res.status === 404 || res.status === 501) {
       return { ok: false, unconfirmed: true, error: NEEDS_UPGRADE };
     }
@@ -2314,7 +2343,11 @@ export const fetchHostSupervisors = async (cfg: HubConfig): Promise<HostSupervis
     const count = typeof data?.count === 'number' ? data.count : daemons.length;
     return { ok: true, count, daemons };
   } catch (e: unknown) {
-    return { ok: false, unconfirmed: false, error: e instanceof Error ? e.message : String(e) };
+    return {
+      ok: false,
+      unconfirmed: false,
+      error: friendlyNetworkErrorText(e, '读取主机列表失败，请检查网络或 Hub 连接后重试'),
+    };
   }
 };
 

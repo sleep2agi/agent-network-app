@@ -12,12 +12,13 @@
 // proxy, gzip), so TLS, proxy and decompression behave as before. No cookie jar: the hub
 // authenticates with a bearer header and sets no cookies.
 //
-// #6176 — Half-open HTTP/2 connection hardening:
+// #6176 / #6235 — Half-open HTTP/2 connection hardening:
 // Without HTTP/2 PING keep-alive, a pooled H2 connection silently dropped by a NAT/proxy/sleep
 // stalls every multiplexed request until JS aborts with `Request cancelled` (12 s) and flips
-// the offline indicator red. Enabling HTTP/2 keep-alive (15 s interval / 10 s ack timeout,
-// including while idle) + 30 s TCP keep-alive + 60 s idle pool reaping + 10 s connect timeout
-// evicts dead sockets promptly while leaving healthy long uploads/downloads (up to 300 s) intact.
+// the offline indicator red. Keep HTTP/2 keep-alive strictly below the 12 s JS request timeout
+// (6 s interval + 4 s ack timeout = 10 s worst-case eviction, including while idle) + 30 s TCP
+// keep-alive + 60 s idle pool reaping + 10 s connect timeout so dead sockets are evicted before
+// JS aborts while leaving healthy long uploads/downloads (up to 300 s) intact.
 //
 // Wire format back to JS (raw IPC bytes, no JSON array of numbers):
 //   [u32 big-endian meta length][meta JSON {status,statusText,url,headers}][body bytes]
@@ -33,8 +34,8 @@ pub(crate) const MIN_REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 pub(crate) const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
-pub(crate) const HTTP2_KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
-pub(crate) const HTTP2_KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const HTTP2_KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(6);
+pub(crate) const HTTP2_KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(4);
 pub(crate) const HTTP2_KEEP_ALIVE_WHILE_IDLE: bool = true;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -459,9 +460,11 @@ mod tests {
         assert_eq!(cfg.tcp_keepalive, TCP_KEEPALIVE);
         assert_eq!(cfg.tcp_keepalive, Duration::from_secs(30));
         assert_eq!(cfg.http2_keep_alive_interval, HTTP2_KEEP_ALIVE_INTERVAL);
-        assert_eq!(cfg.http2_keep_alive_interval, Duration::from_secs(15));
+        assert_eq!(cfg.http2_keep_alive_interval, Duration::from_secs(6));
         assert_eq!(cfg.http2_keep_alive_timeout, HTTP2_KEEP_ALIVE_TIMEOUT);
-        assert_eq!(cfg.http2_keep_alive_timeout, Duration::from_secs(10));
+        assert_eq!(cfg.http2_keep_alive_timeout, Duration::from_secs(4));
+        // #6235: keep worst-case dead H2 eviction strictly below JS TIMEOUT_MS (12 s).
+        assert!(cfg.http2_keep_alive_interval + cfg.http2_keep_alive_timeout < Duration::from_secs(12));
         assert_eq!(cfg.http2_keep_alive_while_idle, HTTP2_KEEP_ALIVE_WHILE_IDLE);
         assert!(cfg.http2_keep_alive_while_idle);
         assert!(build_client(cfg).is_ok());
