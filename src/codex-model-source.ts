@@ -18,6 +18,10 @@ import type {
   NodeConfigRead,
   Session,
 } from './api';
+import {
+  providerSupportsProtocol,
+  resolveHubProviderEndpointForProtocol,
+} from './hub-provider-management';
 import { isCodexRuntime } from './codex-login-api';
 import {
   formatCodexRemainingPct,
@@ -442,8 +446,8 @@ export function resolveCodexSourceGate(input: {
  *   - `enabled === true`
  *   - `credential_present === true`
  *   - `verification === 'verified'`
- *   - `protocol === 'openai-responses' || protocol === 'openai-chat-completions'`
- *     (strictly excludes `'anthropic-messages'`)
+ *   - supports `openai-responses` or `openai-chat-completions` via primary protocol OR secondary `endpoints`
+ *     (strictly excludes pure `'anthropic-messages'`-only providers; accepts dual-protocol providers like MiniMax)
  *   - non-empty `models`
  *
  * Intentionally DOES NOT filter by legacy `compatible_runtimes` (which omits `openai-chat-completions`
@@ -463,7 +467,19 @@ export function filterCodexCompatibleHubProviders(
     if (p.enabled !== true) continue;
     if (p.credential_present !== true) continue;
     if (p.verification !== 'verified') continue;
-    if (p.protocol !== 'openai-responses' && p.protocol !== 'openai-chat-completions') continue;
+    let resolvedProtocol: CodexModelSourceProtocol | null = null;
+    let resolvedBaseUrl: string | null = null;
+    if (p.protocol === 'openai-responses' || p.protocol === 'openai-chat-completions') {
+      resolvedProtocol = p.protocol;
+      resolvedBaseUrl = p.baseUrl;
+    } else if (providerSupportsProtocol(p, 'openai-responses')) {
+      resolvedProtocol = 'openai-responses';
+      resolvedBaseUrl = resolveHubProviderEndpointForProtocol(p, 'openai-responses');
+    } else if (providerSupportsProtocol(p, 'openai-chat-completions')) {
+      resolvedProtocol = 'openai-chat-completions';
+      resolvedBaseUrl = resolveHubProviderEndpointForProtocol(p, 'openai-chat-completions');
+    }
+    if (!resolvedProtocol || !resolvedBaseUrl) continue;
     const models: string[] = [];
     const seenModels = new Set<string>();
     for (const rawModel of p.models ?? []) {
@@ -478,10 +494,10 @@ export function filterCodexCompatibleHubProviders(
     out.push({
       id,
       label: p.label.trim() || id,
-      protocol: p.protocol,
+      protocol: resolvedProtocol,
       models,
       revision: p.revision,
-      baseUrl: p.baseUrl,
+      baseUrl: resolvedBaseUrl,
     });
   }
   return out.sort((a, b) => {

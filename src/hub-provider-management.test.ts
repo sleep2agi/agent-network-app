@@ -6,21 +6,28 @@ import {
   checkHubProviderTestRevisionBinding,
   classifyHubProviderSaveTestOutcome,
   deleteHubProviderVersionCacheForId,
+  hasNewCrossOriginHubProviderEndpoint,
   hubProviderInput,
   hubProviderScopeIdKey,
   hubProviderVersionCacheKey,
   isValidHubProviderModelId,
+  listHubProviderSupportedProtocols,
   parseHubProvider,
   parseHubProviderCatalog,
   parseHubProviderModelsInput,
+  providerHasDualOpenAiAndAnthropic,
+  providerSupportsProtocol,
   pruneHubProviderVersionCache,
   reconcileUnconfirmedHubProviderSave,
+  resolveHubProviderEndpointForProtocol,
   resolveHubProviderTestAvailability,
   sanitizeHubProviderKey,
+  secondaryProtocolForPrimary,
   shouldTriggerPostSaveTest,
   toggleHubProviderModel,
   validateHubProviderForm,
 } from './hub-provider-management';
+import { saveHubProviderConfig } from './hub-provider-management-api';
 import {
   formatProbeDiagnostic,
   parseHubProviderTestResult,
@@ -495,6 +502,7 @@ test('zh/en protocol compatibility copy splits Codex source-switching, OpenCode 
   assert.equal(translate('hubProvider.presetsHint'), 'Pick a provider and enter a key');
   const enCompat = translate('hubProvider.compatibility');
   assert(enCompat.includes('openai-responses') && enCompat.includes('openai-chat-completions') && enCompat.includes('anthropic-messages'));
+  assert(enCompat.includes('Codex nodes with source switching'));
   assert(enCompat.includes('Legacy daemon'));
   setLanguagePreference('zh');
 
@@ -540,4 +548,284 @@ test('scope/id lock keys and scope/id/revision cache helpers isolate scopes and 
   assert.equal(afterDelete[dsV1], 'ds');
   assert.equal(afterDelete[otherScopeV2], 'scopeB');
 });
-console.log(`${passed}/15 core tests passed`);
+
+test('#6258: 5 dual-protocol presets carry exact official OpenAI+Anthropic endpoints while single-protocol presets stay untouched', () => {
+  const expectedDual: Record<string, { primary: string; openai: string; anthropic: string }> = {
+    deepseek: {
+      primary: 'openai-chat-completions',
+      openai: 'https://api.deepseek.com/v1',
+      anthropic: 'https://api.deepseek.com/anthropic',
+    },
+    minimax: {
+      primary: 'anthropic-messages',
+      openai: 'https://api.minimaxi.com/v1',
+      anthropic: 'https://api.minimaxi.com/anthropic',
+    },
+    kimi: {
+      primary: 'openai-chat-completions',
+      openai: 'https://api.moonshot.cn/v1',
+      anthropic: 'https://api.moonshot.cn/anthropic',
+    },
+    zhipu: {
+      primary: 'openai-chat-completions',
+      openai: 'https://open.bigmodel.cn/api/paas/v4',
+      anthropic: 'https://open.bigmodel.cn/api/anthropic',
+    },
+    dashscope: {
+      primary: 'openai-chat-completions',
+      openai: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      anthropic: 'https://dashscope.aliyuncs.com/apps/anthropic',
+    },
+  };
+
+  for (const [presetId, spec] of Object.entries(expectedDual)) {
+    const applied = applyHubProviderPreset(EMPTY_HUB_PROVIDER, presetId as any);
+    assert.equal(applied.protocol, spec.primary, presetId);
+    assert.equal(applied.endpoints?.['openai-chat-completions'], spec.openai, `${presetId} openai`);
+    assert.equal(applied.endpoints?.['anthropic-messages'], spec.anthropic, `${presetId} anthropic`);
+    assert.equal(providerHasDualOpenAiAndAnthropic(applied), true, `${presetId} dual`);
+    assert.equal(providerSupportsProtocol(applied, 'openai-chat-completions'), true, `${presetId} supports openai`);
+    assert.equal(providerSupportsProtocol(applied, 'anthropic-messages'), true, `${presetId} supports anthropic`);
+    assert.equal(resolveHubProviderEndpointForProtocol(applied, 'openai-chat-completions'), spec.openai);
+    assert.equal(resolveHubProviderEndpointForProtocol(applied, 'anthropic-messages'), spec.anthropic);
+
+    // Preset folding (#6207) still folds cleanly for dual-protocol presets AND legacy rows without endpoints
+    assert.equal(findExactMatchingHubProviderPreset(applied), presetId, `${presetId} folds with default endpoints`);
+    const legacyRow = { ...applied, endpoints: undefined };
+    assert.equal(findExactMatchingHubProviderPreset(legacyRow), presetId, `${presetId} folds legacy without endpoints`);
+    // Modifying secondary endpoint marks config modified and stops folding
+    const secondaryProto = secondaryProtocolForPrimary(applied.protocol);
+    const modifiedSecondary = {
+      ...applied,
+      endpoints: { ...applied.endpoints, [secondaryProto]: 'https://proxy.example.com/custom' },
+    };
+    assert.equal(findExactMatchingHubProviderPreset(modifiedSecondary), null, `${presetId} modified secondary does not fold`);
+  }
+
+  for (const singleId of ['openai', 'anthropic', 'openrouter', 'custom'] as const) {
+    const applied = applyHubProviderPreset(EMPTY_HUB_PROVIDER, singleId);
+    assert.equal(applied.endpoints, undefined, `${singleId} remains single-protocol`);
+    assert.equal(providerHasDualOpenAiAndAnthropic(applied), false, `${singleId} is not dual-protocol`);
+  }
+
+  // Adding a secondary endpoint to single-protocol OpenAI marks it modified (does not fold)
+  const openaiDual = {
+    ...applyHubProviderPreset(EMPTY_HUB_PROVIDER, 'openai'),
+    endpoints: { 'anthropic-messages': 'https://api.openai.com/anthropic' },
+  };
+  assert.equal(findExactMatchingHubProviderPreset(openaiDual), null);
+});
+
+test('#6258: dual-protocol input/parse/validation/reconcile and cross-origin guards preserve legacy Hub compatibility', () => {
+  const ds = { ...applyHubProviderPreset(EMPTY_HUB_PROVIDER, 'deepseek'), key: 'TEST-ONLY-ds-key' };
+  const input = hubProviderInput(ds);
+  assert(input);
+  assert.deepEqual(input.endpoints, {
+    'openai-chat-completions': 'https://api.deepseek.com/v1',
+    'anthropic-messages': 'https://api.deepseek.com/anthropic',
+  });
+
+  // Clearing secondary endpoint omits `endpoints` from payload (exact 12-key legacy projection)
+  const singleDs = { ...ds, endpoints: { 'anthropic-messages': '   ' } };
+  const singleInput = hubProviderInput(singleDs);
+  assert(singleInput);
+  assert.equal('endpoints' in singleInput, false);
+
+  // Invalid secondary endpoint fails validation & hubProviderInput
+  for (const badUrl of ['http://api.deepseek.com/anthropic', 'https://u:p@api.deepseek.com/anthropic', 'https://api.deepseek.com/anthropic?x=1', 'not-a-url']) {
+    const badForm = { ...ds, endpoints: { 'anthropic-messages': badUrl } };
+    assert.equal(hubProviderInput(badForm), null, badUrl);
+    const val = validateHubProviderForm(badForm, { credentialMode: 'key', secretReferences: false, secretNames: null });
+    assert.equal(val.valid, false);
+    assert.equal(val.errors.secondaryEndpoint, 'secondary_endpoint_invalid');
+    assert.equal(val.hasAdvancedError, true);
+  }
+
+  // parseHubProvider accepts valid dual-protocol row & rejects malformed/primary-mismatched endpoints
+  const wireDual = {
+    ...row(),
+    id: 'deepseek',
+    label: 'DeepSeek',
+    protocol: 'openai-chat-completions',
+    baseUrl: 'https://api.deepseek.com/v1',
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+    endpoints: {
+      'openai-chat-completions': 'https://api.deepseek.com/v1',
+      'anthropic-messages': 'https://api.deepseek.com/anthropic',
+    },
+    compatible_runtimes: [],
+  };
+  const parsed = parseHubProvider(wireDual);
+  assert(parsed);
+  assert.deepEqual(listHubProviderSupportedProtocols(parsed), ['openai-chat-completions', 'anthropic-messages']);
+  assert.equal(parseHubProvider({ ...wireDual, endpoints: { 'openai-chat-completions': 'https://other.example.com/v1', 'anthropic-messages': 'https://api.deepseek.com/anthropic' } }), null);
+  assert.equal(parseHubProvider({ ...wireDual, endpoints: { unknown: 'https://api.deepseek.com/x' } }), null);
+
+  // Dual-protocol row whose secondary endpoint is `openai-responses` allows `compatible_runtimes: ['codex-tui']`
+  const anthWithResponses = parseHubProvider({
+    ...row(),
+    id: 'dual-resp',
+    protocol: 'anthropic-messages',
+    baseUrl: 'https://api.example.test/anthropic',
+    endpoints: {
+      'anthropic-messages': 'https://api.example.test/anthropic',
+      'openai-responses': 'https://api.example.test/v1',
+    },
+    compatible_runtimes: ['codex-tui'],
+  });
+  assert(anthWithResponses);
+  assert.equal(providerSupportsProtocol(anthWithResponses, 'openai-responses'), true);
+
+  // Same-origin secondary endpoint does NOT trigger cross-origin re-auth; different origin DOES
+  const baseline = { protocol: 'openai-chat-completions' as const, baseUrl: 'https://api.deepseek.com/v1' };
+  assert.equal(
+    hasNewCrossOriginHubProviderEndpoint(baseline, {
+      ...baseline,
+      endpoints: { 'anthropic-messages': 'https://api.deepseek.com/anthropic' },
+    }),
+    false,
+  );
+  assert.equal(
+    hasNewCrossOriginHubProviderEndpoint(baseline, {
+      ...baseline,
+      endpoints: { 'anthropic-messages': 'https://relay.other-origin.example/anthropic' },
+    }),
+    true,
+  );
+
+  // Unconfirmed save reconciliation succeeds for BOTH new Hub (returns endpoints) and legacy Hub (omits endpoints)
+  const intent = buildHubProviderPendingSaveIntent({ ...ds, revision: 1 }, 'save_and_test')!;
+  assert(intent.endpoints);
+  const committedNew = parseHubProvider({ ...wireDual, revision: 2 })!;
+  assert.equal(reconcileUnconfirmedHubProviderSave(intent, [committedNew]).kind, 'committed');
+  const { endpoints: _drop, ...wireLegacy } = wireDual;
+  const committedLegacy = parseHubProvider({ ...wireLegacy, revision: 2 })!;
+  assert.equal(reconcileUnconfirmedHubProviderSave(intent, [committedLegacy]).kind, 'committed');
+});
+
+test('#6258: summary dualProtocolText, bilingual i18n copy and screen wiring stay consistent', () => {
+  const ds = applyHubProviderPreset(EMPTY_HUB_PROVIDER, 'deepseek');
+  const openai = applyHubProviderPreset(EMPTY_HUB_PROVIDER, 'openai');
+
+  setLanguagePreference('zh');
+  const dsZh = buildHubProviderSummary(ds, { narrow: false, referencePresetId: 'deepseek', translate });
+  assert.equal(dsZh.isDualProtocol, true);
+  assert.equal(dsZh.dualProtocolText, 'OpenAI + Anthropic 双协议 · Codex / Claude Code / OpenCode V2 通用');
+  assert.equal(dsZh.text, 'DeepSeek · deepseek-chat, deepseek-reasoner · 官方地址');
+
+  const oaZh = buildHubProviderSummary(openai, { narrow: false, referencePresetId: 'openai', translate });
+  assert.equal(oaZh.isDualProtocol, false);
+  assert.equal(oaZh.dualProtocolText, null);
+
+  for (const key of [
+    'hubProvider.summary.dualProtocol',
+    'hubProvider.card.dualProtocolBadge',
+    'hubProvider.card.dualProtocolRuntimes',
+    'hubProvider.secondaryEndpoint.label',
+    'hubProvider.secondaryEndpoint.placeholder',
+    'hubProvider.secondaryEndpoint.hint',
+    'hubProvider.minimaxDualProtocolHint',
+    'hubProvider.error.secondary_endpoint_invalid',
+  ]) {
+    setLanguagePreference('zh');
+    const zh = translate(key, { protocol: 'anthropic-messages' });
+    setLanguagePreference('en');
+    const en = translate(key, { protocol: 'anthropic-messages' });
+    assert(zh !== key && en !== key && zh !== en, `bilingual i18n key ${key}`);
+  }
+  setLanguagePreference('zh');
+
+  const screenSrc = readFileSync(new URL('./HubProviderManagementScreen.tsx', import.meta.url), 'utf8');
+  assert(screenSrc.includes('hub-provider-dual-protocol-summary'));
+  assert(screenSrc.includes('hub-provider-field-secondary-endpoint'));
+  assert(screenSrc.includes('hub-provider-protocols-${p.id}'));
+});
+
+// Async test: saveHubProviderConfig sends `endpoints` to #6257 Hub and gracefully falls back on legacy Hub `invalid_hub_provider`
+await (async () => {
+  const origFetch = globalThis.fetch;
+  const cfg = { serverUrl: 'https://hub.example.test', token: 'TEST-TOKEN', networkId: 'net-1' };
+  const dsForm = { ...applyHubProviderPreset(EMPTY_HUB_PROVIDER, 'deepseek'), key: 'TEST-ONLY-key' };
+  const wrapMcp = (payload: Record<string, unknown>) => new Response(
+    JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } },
+  );
+
+  try {
+    // 1) New Hub (#6257): succeeds on first attempt with endpoints preserved
+    const newHubCalls: any[] = [];
+    globalThis.fetch = (async (_url: any, init: any) => {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      newHubCalls.push(body.params.arguments.provider);
+      return wrapMcp({
+        ok: true,
+        network_id: 'net-1',
+        provider: {
+          ...row(),
+          id: 'deepseek',
+          label: 'DeepSeek',
+          protocol: 'openai-chat-completions',
+          baseUrl: 'https://api.deepseek.com/v1',
+          models: ['deepseek-chat', 'deepseek-reasoner'],
+          endpoints: {
+            'openai-chat-completions': 'https://api.deepseek.com/v1',
+            'anthropic-messages': 'https://api.deepseek.com/anthropic',
+          },
+          compatible_runtimes: [],
+        },
+      });
+    }) as any;
+    const savedNew = await saveHubProviderConfig(cfg, dsForm, new AbortController().signal);
+    assert(savedNew);
+    assert.equal(newHubCalls.length, 1);
+    assert.equal(newHubCalls[0].endpoints['anthropic-messages'], 'https://api.deepseek.com/anthropic');
+    assert.equal(savedNew.endpoints?.['anthropic-messages'], 'https://api.deepseek.com/anthropic');
+
+    // 2) Legacy Hub (pre-#6257): rejects `endpoints` with `invalid_hub_provider`, retries ONCE without `endpoints`
+    const legacyCalls: any[] = [];
+    globalThis.fetch = (async (_url: any, init: any) => {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      const providerArg = body.params.arguments.provider;
+      legacyCalls.push(providerArg);
+      if ('endpoints' in providerArg) {
+        return wrapMcp({ ok: false, error: 'invalid_hub_provider' });
+      }
+      return wrapMcp({
+        ok: true,
+        network_id: 'net-1',
+        provider: {
+          ...row(),
+          id: 'deepseek',
+          label: 'DeepSeek',
+          protocol: 'openai-chat-completions',
+          baseUrl: 'https://api.deepseek.com/v1',
+          models: ['deepseek-chat', 'deepseek-reasoner'],
+          compatible_runtimes: [],
+        },
+      });
+    }) as any;
+    const savedLegacy = await saveHubProviderConfig(cfg, dsForm, new AbortController().signal);
+    assert(savedLegacy);
+    assert.equal(legacyCalls.length, 2);
+    assert.equal('endpoints' in legacyCalls[0], true);
+    assert.equal('endpoints' in legacyCalls[1], false);
+    assert.equal(savedLegacy.endpoints, undefined);
+
+    // 3) Revision conflict / non-schema error NEVER retries
+    let conflictCalls = 0;
+    globalThis.fetch = (async () => {
+      conflictCalls += 1;
+      return wrapMcp({ ok: false, error: 'revision_conflict' });
+    }) as any;
+    const conflictSaved = await saveHubProviderConfig(cfg, dsForm, new AbortController().signal);
+    assert.equal(conflictSaved, null);
+    assert.equal(conflictCalls, 1);
+
+    passed++;
+    console.log('PASS #6258: saveHubProviderConfig sends endpoints to new Hub and falls back once on legacy invalid_hub_provider');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+})();
+
+console.log(`${passed}/19 core tests passed`);

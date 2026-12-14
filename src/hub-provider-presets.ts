@@ -1,7 +1,16 @@
 // #6100 (parent #6097) & #6207 — 9 one-click preset templates, exact 6-field matching,
 // cross-endpoint credential clearing, and real-time summary helpers for Hub Global Provider.
 // Pure module: zero React Native imports so all preset mappings are directly unit-testable.
-import { parseHubProviderModelsInput, type HubProvider, type HubProviderForm } from './hub-provider-management';
+import {
+  HUB_PROVIDER_PROTOCOLS,
+  listHubProviderSupportedProtocols,
+  parseHubProviderModelsInput,
+  providerHasDualOpenAiAndAnthropic,
+  type HubProvider,
+  type HubProviderEndpoints,
+  type HubProviderForm,
+  type HubProviderProtocol,
+} from './hub-provider-management';
 
 export type HubProviderPresetId =
   | 'openai'
@@ -28,6 +37,8 @@ export interface HubProviderPreset {
   builtInLabels: readonly string[];
   protocol: HubProvider['protocol'];
   baseUrl: string;
+  /** Optional multi-protocol endpoints (e.g. OpenAI + Anthropic sharing one API Key, #6258). */
+  endpoints?: HubProviderEndpoints;
   models: readonly string[];
 }
 
@@ -60,6 +71,10 @@ export const HUB_PROVIDER_PRESETS: readonly HubProviderPreset[] = [
     builtInLabels: ['DeepSeek'],
     protocol: 'openai-chat-completions',
     baseUrl: 'https://api.deepseek.com/v1',
+    endpoints: {
+      'openai-chat-completions': 'https://api.deepseek.com/v1',
+      'anthropic-messages': 'https://api.deepseek.com/anthropic',
+    },
     models: ['deepseek-chat', 'deepseek-reasoner'],
   },
   {
@@ -80,6 +95,10 @@ export const HUB_PROVIDER_PRESETS: readonly HubProviderPreset[] = [
     builtInLabels: ['阿里云百炼 (DashScope)', '阿里云百炼', 'Alibaba DashScope'],
     protocol: 'openai-chat-completions',
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    endpoints: {
+      'openai-chat-completions': 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      'anthropic-messages': 'https://dashscope.aliyuncs.com/apps/anthropic',
+    },
     models: ['qwen3-coder-plus', 'qwen-plus', 'qwen-max'],
   },
   {
@@ -90,6 +109,10 @@ export const HUB_PROVIDER_PRESETS: readonly HubProviderPreset[] = [
     builtInLabels: ['Kimi (Moonshot)'],
     protocol: 'openai-chat-completions',
     baseUrl: 'https://api.moonshot.cn/v1',
+    endpoints: {
+      'openai-chat-completions': 'https://api.moonshot.cn/v1',
+      'anthropic-messages': 'https://api.moonshot.cn/anthropic',
+    },
     models: ['kimi-k2-0905-preview', 'moonshot-v1-128k'],
   },
   {
@@ -100,6 +123,10 @@ export const HUB_PROVIDER_PRESETS: readonly HubProviderPreset[] = [
     builtInLabels: ['MiniMax'],
     protocol: 'anthropic-messages',
     baseUrl: 'https://api.minimaxi.com/anthropic',
+    endpoints: {
+      'anthropic-messages': 'https://api.minimaxi.com/anthropic',
+      'openai-chat-completions': 'https://api.minimaxi.com/v1',
+    },
     models: ['MiniMax-M1', 'MiniMax-Text-01'],
   },
   {
@@ -110,6 +137,10 @@ export const HUB_PROVIDER_PRESETS: readonly HubProviderPreset[] = [
     builtInLabels: ['智谱 GLM', 'Zhipu GLM'],
     protocol: 'openai-chat-completions',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    endpoints: {
+      'openai-chat-completions': 'https://open.bigmodel.cn/api/paas/v4',
+      'anthropic-messages': 'https://open.bigmodel.cn/api/anthropic',
+    },
     models: ['glm-4.5', 'glm-4.5-air', 'glm-4-plus'],
   },
   {
@@ -199,6 +230,7 @@ export function applyHubProviderPreset(
       label: '',
       protocol: preset.protocol,
       baseUrl: '',
+      endpoints: undefined,
       models: '',
       ...(clearCreds ? { key: '', secretKeyRef: undefined } : {}),
     };
@@ -210,6 +242,7 @@ export function applyHubProviderPreset(
     label: (opts?.label?.trim() || preset.defaultLabel),
     protocol: preset.protocol,
     baseUrl: preset.baseUrl,
+    endpoints: preset.endpoints ? { ...preset.endpoints } : undefined,
     models: preset.models.join(', '),
     ...(clearCreds ? { key: '', secretKeyRef: undefined } : {}),
   };
@@ -251,8 +284,53 @@ function parseRawModelsOrdered(raw: string): string[] {
  * 5. `protocol` matches `preset.protocol`;
  * 6. `enabled === true`.
  */
+function secondaryEndpointsMatchPreset(
+  formEndpoints: HubProviderEndpoints | undefined,
+  preset: HubProviderPreset,
+): boolean {
+  const formSecondary: HubProviderEndpoints = {};
+  let hasFormSecondary = false;
+  if (formEndpoints) {
+    for (const proto of HUB_PROVIDER_PROTOCOLS) {
+      if (proto === preset.protocol) continue;
+      const val = formEndpoints[proto];
+      if (typeof val === 'string' && val.trim()) {
+        formSecondary[proto] = val.trim();
+        hasFormSecondary = true;
+      }
+    }
+  }
+  const presetSecondary: HubProviderEndpoints = {};
+  let hasPresetSecondary = false;
+  if (preset.endpoints) {
+    for (const proto of HUB_PROVIDER_PROTOCOLS) {
+      if (proto === preset.protocol) continue;
+      const val = preset.endpoints[proto];
+      if (typeof val === 'string' && val.trim()) {
+        presetSecondary[proto] = val.trim();
+        hasPresetSecondary = true;
+      }
+    }
+  }
+  if (!hasPresetSecondary) {
+    return !hasFormSecondary;
+  }
+  // Legacy Hub rows without `endpoints` remain foldable if all 6 core fields match.
+  if (!hasFormSecondary) {
+    return formEndpoints === undefined;
+  }
+  for (const proto of HUB_PROVIDER_PROTOCOLS) {
+    if (proto === preset.protocol) continue;
+    const fVal = formSecondary[proto];
+    const pVal = presetSecondary[proto];
+    if (Boolean(fVal) !== Boolean(pVal)) return false;
+    if (fVal && pVal && !sameHubProviderEndpoint(fVal, pVal)) return false;
+  }
+  return true;
+}
+
 export function matchesHubProviderPresetDefaults(
-  form: Pick<HubProviderForm, 'id' | 'label' | 'baseUrl' | 'models' | 'protocol' | 'enabled'>,
+  form: Pick<HubProviderForm, 'id' | 'label' | 'baseUrl' | 'models' | 'protocol' | 'enabled' | 'endpoints'>,
   presetId: HubProviderCommonPresetId,
   extraLabels?: readonly string[],
 ): boolean {
@@ -273,6 +351,7 @@ export function matchesHubProviderPresetDefaults(
     if (rawModels[i] !== preset.models[i]) return false;
   }
   if (form.protocol !== preset.protocol) return false;
+  if (!secondaryEndpointsMatchPreset(form.endpoints, preset)) return false;
   return true;
 }
 
@@ -281,7 +360,7 @@ export function matchesHubProviderPresetDefaults(
  * Only when this returns non-null may an edited provider default to collapsed Advanced Settings.
  */
 export function findExactMatchingHubProviderPreset(
-  form: Pick<HubProviderForm, 'id' | 'label' | 'baseUrl' | 'models' | 'protocol' | 'enabled'>,
+  form: Pick<HubProviderForm, 'id' | 'label' | 'baseUrl' | 'models' | 'protocol' | 'enabled' | 'endpoints'>,
   extraLabelsByPreset?: Partial<Record<HubProviderCommonPresetId, readonly string[]>>,
 ): HubProviderCommonPresetId | null {
   for (const preset of HUB_PROVIDER_PRESETS) {
@@ -295,10 +374,10 @@ export function findExactMatchingHubProviderPreset(
 
 /**
  * True when a form associated with a common preset has customized any of the 5 config fields
- * (`id`, `label`, `baseUrl`, `models`, `protocol`) relative to that preset's defaults.
+ * (`id`, `label`, `baseUrl`, `models`, `protocol`) or secondary endpoints relative to that preset's defaults.
  */
 export function hasModifiedHubProviderPresetConfig(
-  form: Pick<HubProviderForm, 'id' | 'label' | 'baseUrl' | 'models' | 'protocol' | 'enabled'>,
+  form: Pick<HubProviderForm, 'id' | 'label' | 'baseUrl' | 'models' | 'protocol' | 'enabled' | 'endpoints'>,
   referencePresetId: HubProviderCommonPresetId | null,
   extraLabels?: readonly string[],
 ): boolean {
@@ -313,12 +392,15 @@ export interface HubProviderSummaryResult {
   isOfficialEndpoint: boolean;
   isModified: boolean;
   isDisabled: boolean;
+  supportedProtocols: HubProviderProtocol[];
+  isDualProtocol: boolean;
+  dualProtocolText: string | null;
   text: string;
 }
 
-/** Build the live 1-line / compact summary string displayed below the credential field (#6207). */
+/** Build the live 1-line / compact summary string displayed below the credential field (#6207 & #6258). */
 export function buildHubProviderSummary(
-  form: Pick<HubProviderForm, 'id' | 'label' | 'baseUrl' | 'models' | 'protocol' | 'enabled'>,
+  form: Pick<HubProviderForm, 'id' | 'label' | 'baseUrl' | 'models' | 'protocol' | 'enabled' | 'endpoints'>,
   opts: {
     narrow: boolean;
     referencePresetId: HubProviderCommonPresetId | null;
@@ -351,6 +433,9 @@ export function buildHubProviderSummary(
 
   const isModified = hasModifiedHubProviderPresetConfig(form, referencePresetId, extraLabels);
   const isDisabled = !form.enabled;
+  const supportedProtocols = listHubProviderSupportedProtocols(form);
+  const isDualProtocol = providerHasDualOpenAiAndAnthropic(form);
+  const dualProtocolText = isDualProtocol ? translate('hubProvider.summary.dualProtocol') : null;
 
   const parts = [name, modelsText, endpointText];
   if (isModified) parts.push(translate('hubProvider.summary.modified'));
@@ -363,6 +448,9 @@ export function buildHubProviderSummary(
     isOfficialEndpoint,
     isModified,
     isDisabled,
+    supportedProtocols,
+    isDualProtocol,
+    dualProtocolText,
     text: parts.join(' · '),
   };
 }

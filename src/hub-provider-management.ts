@@ -1,10 +1,230 @@
+export const HUB_PROVIDER_PROTOCOLS = [
+  'openai-responses',
+  'openai-chat-completions',
+  'anthropic-messages',
+] as const;
+export type HubProviderProtocol = (typeof HUB_PROVIDER_PROTOCOLS)[number];
+export type HubProviderEndpoints = Partial<Record<HubProviderProtocol, string>>;
+
 export type HubProviderVerification = 'not_checked' | 'verified' | 'failed';
-export type HubProvider = { id: string; label: string; enabled: boolean; protocol: 'openai-responses' | 'openai-chat-completions' | 'anthropic-messages'; baseUrl: string; models: string[];
+export type HubProvider = { id: string; label: string; enabled: boolean; protocol: HubProviderProtocol; baseUrl: string; models: string[];
+  endpoints?: HubProviderEndpoints;
   revision: number; updated_at: number; source: 'hub'; credential_present: boolean; verification: HubProviderVerification;
   verified_at?: number; verification_message?: string; verification_latency_ms?: number;
   compatible_runtimes: string[]; secret_key_ref?: string };
-export type HubProviderForm = { id: string; label: string; enabled: boolean; protocol: HubProvider['protocol']; baseUrl: string; models: string; key: string; revision: number; secretKeyRef?: string };
+export type HubProviderForm = { id: string; label: string; enabled: boolean; protocol: HubProviderProtocol; baseUrl: string; models: string; endpoints?: HubProviderEndpoints; key: string; revision: number; secretKeyRef?: string };
 export const EMPTY_HUB_PROVIDER: HubProviderForm = { id: '', label: '', enabled: true, protocol: 'openai-responses', baseUrl: '', models: '', key: '', revision: 0 };
+
+export function isHubProviderProtocol(raw: unknown): raw is HubProviderProtocol {
+  return typeof raw === 'string' && (HUB_PROVIDER_PROTOCOLS as readonly string[]).includes(raw);
+}
+
+/** Validate a secondary protocol endpoint URL (aligned with Hub #6257: HTTPS, no creds/query/hash, port empty or 443). */
+export function isValidHubProviderSecondaryEndpointUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\s\x00-\x1f\x7f]/.test(trimmed)) return false;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) return false;
+    if (u.port && u.port !== '443') return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Default companion protocol edited in Advanced Settings for a given primary protocol (#6258). */
+export function secondaryProtocolForPrimary(primary: HubProviderProtocol): HubProviderProtocol {
+  return primary === 'anthropic-messages' ? 'openai-chat-completions' : 'anthropic-messages';
+}
+
+/** Build effective protocol -> baseUrl map with top-level `(protocol, baseUrl)` authoritative. */
+export function getHubProviderEndpointsMap(provider: {
+  protocol: HubProviderProtocol;
+  baseUrl?: string;
+  endpoints?: HubProviderEndpoints | null;
+}): HubProviderEndpoints {
+  const out: HubProviderEndpoints = {};
+  if (provider.endpoints && typeof provider.endpoints === 'object' && !Array.isArray(provider.endpoints)) {
+    for (const proto of HUB_PROVIDER_PROTOCOLS) {
+      const candidate = provider.endpoints[proto];
+      if (typeof candidate === 'string' && candidate.trim()) {
+        out[proto] = candidate.trim();
+      }
+    }
+  }
+  if (isHubProviderProtocol(provider.protocol) && typeof provider.baseUrl === 'string' && provider.baseUrl.trim()) {
+    out[provider.protocol] = provider.baseUrl.trim();
+  }
+  return out;
+}
+
+/** All protocols supported by a Hub Provider (primary first, then secondary endpoints in canonical order). */
+export function listHubProviderSupportedProtocols(provider: {
+  protocol: HubProviderProtocol;
+  baseUrl?: string;
+  endpoints?: HubProviderEndpoints | null;
+}): HubProviderProtocol[] {
+  const map = getHubProviderEndpointsMap(provider);
+  const out: HubProviderProtocol[] = [];
+  if (isHubProviderProtocol(provider.protocol)) {
+    out.push(provider.protocol);
+  }
+  for (const proto of HUB_PROVIDER_PROTOCOLS) {
+    if (map[proto] && !out.includes(proto)) {
+      out.push(proto);
+    }
+  }
+  return out;
+}
+
+/** True when a Hub Provider supports `protocol` via either its primary protocol or a configured secondary endpoint. */
+export function providerSupportsProtocol(
+  provider: { protocol: HubProviderProtocol; baseUrl?: string; endpoints?: HubProviderEndpoints | null },
+  protocol: HubProviderProtocol,
+): boolean {
+  if (provider.protocol === protocol) return true;
+  const candidate = provider.endpoints?.[protocol];
+  return typeof candidate === 'string' && candidate.trim().length > 0;
+}
+
+/** True when a Hub Provider covers both OpenAI (`openai-responses` or `openai-chat-completions`) and Anthropic (`anthropic-messages`). */
+export function providerHasDualOpenAiAndAnthropic(
+  provider: { protocol: HubProviderProtocol; baseUrl?: string; endpoints?: HubProviderEndpoints | null },
+): boolean {
+  const hasOpenAi =
+    providerSupportsProtocol(provider, 'openai-responses')
+    || providerSupportsProtocol(provider, 'openai-chat-completions');
+  return hasOpenAi && providerSupportsProtocol(provider, 'anthropic-messages');
+}
+
+/** Resolve the exact base URL for a requested protocol on a Hub Provider, or `null` if unsupported. */
+export function resolveHubProviderEndpointForProtocol(
+  provider: { protocol: HubProviderProtocol; baseUrl: string; endpoints?: HubProviderEndpoints | null },
+  protocol: HubProviderProtocol,
+): string | null {
+  if (provider.protocol === protocol) {
+    const trimmed = provider.baseUrl.trim();
+    return trimmed || null;
+  }
+  const secondary = provider.endpoints?.[protocol];
+  if (typeof secondary === 'string' && secondary.trim()) {
+    return secondary.trim();
+  }
+  return null;
+}
+
+/** Exact equality comparison for normalized optional `endpoints` maps. */
+export function hubProviderEndpointsEqual(
+  a: HubProviderEndpoints | undefined | null,
+  b: HubProviderEndpoints | undefined | null,
+): boolean {
+  for (const proto of HUB_PROVIDER_PROTOCOLS) {
+    const va = typeof a?.[proto] === 'string' && a[proto]!.trim() ? a[proto]!.trim() : undefined;
+    const vb = typeof b?.[proto] === 'string' && b[proto]!.trim() ? b[proto]!.trim() : undefined;
+    if (va !== vb) return false;
+  }
+  return true;
+}
+
+/**
+ * True when any configured secondary endpoint in `next` introduces an HTTP(S) origin that was not
+ * already authorized by `previous` (mirrors Hub #6257 cross-origin edit credential guard).
+ */
+export function hasNewCrossOriginHubProviderEndpoint(
+  previous: { protocol: HubProviderProtocol; baseUrl: string; endpoints?: HubProviderEndpoints | null },
+  next: { protocol: HubProviderProtocol; baseUrl: string; endpoints?: HubProviderEndpoints | null },
+): boolean {
+  const allowedOrigins = new Set<string>();
+  const prevMap = getHubProviderEndpointsMap(previous);
+  for (const proto of HUB_PROVIDER_PROTOCOLS) {
+    const prevUrl = prevMap[proto];
+    if (!prevUrl) continue;
+    try {
+      allowedOrigins.add(new URL(prevUrl).origin);
+    } catch {}
+  }
+  const nextMap = getHubProviderEndpointsMap(next);
+  for (const proto of HUB_PROVIDER_PROTOCOLS) {
+    const nextUrl = nextMap[proto];
+    if (!nextUrl || nextUrl === prevMap[proto]) continue;
+    try {
+      if (!allowedOrigins.has(new URL(nextUrl).origin)) return true;
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+function normalizeFormEndpoints(
+  primaryProtocol: HubProviderProtocol,
+  primaryBaseUrl: string,
+  rawEndpoints: HubProviderEndpoints | undefined,
+): { ok: true; endpoints?: HubProviderEndpoints } | { ok: false } {
+  if (rawEndpoints === undefined) return { ok: true, endpoints: undefined };
+  if (!rawEndpoints || typeof rawEndpoints !== 'object' || Array.isArray(rawEndpoints)) return { ok: false };
+  const secondary: HubProviderEndpoints = {};
+  let hasSecondary = false;
+  for (const [key, rawVal] of Object.entries(rawEndpoints)) {
+    if (!isHubProviderProtocol(key)) return { ok: false };
+    if (rawVal === undefined) continue;
+    if (typeof rawVal !== 'string') return { ok: false };
+    const trimmed = rawVal.trim();
+    if (!trimmed) continue;
+    if (key === primaryProtocol) continue;
+    if (!isValidHubProviderSecondaryEndpointUrl(trimmed)) return { ok: false };
+    secondary[key] = trimmed;
+    hasSecondary = true;
+  }
+  if (!hasSecondary) return { ok: true, endpoints: undefined };
+  const normalized: HubProviderEndpoints = {};
+  for (const proto of HUB_PROVIDER_PROTOCOLS) {
+    if (proto === primaryProtocol) {
+      normalized[proto] = primaryBaseUrl;
+    } else if (secondary[proto]) {
+      normalized[proto] = secondary[proto];
+    }
+  }
+  return { ok: true, endpoints: normalized };
+}
+
+function parseWireEndpoints(
+  primaryProtocol: HubProviderProtocol,
+  primaryBaseUrl: string,
+  rawEndpoints: unknown,
+): { ok: true; endpoints?: HubProviderEndpoints } | { ok: false } {
+  if (rawEndpoints === undefined) return { ok: true, endpoints: undefined };
+  if (!rawEndpoints || typeof rawEndpoints !== 'object' || Array.isArray(rawEndpoints)) return { ok: false };
+  const record = rawEndpoints as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.length === 0) return { ok: true, endpoints: undefined };
+  const secondary: HubProviderEndpoints = {};
+  let hasSecondary = false;
+  for (const key of keys) {
+    if (!isHubProviderProtocol(key)) return { ok: false };
+    const val = record[key];
+    if (typeof val !== 'string' || !val || val.length > 2048 || /[\s\x00-\x1f\x7f]/.test(val)) return { ok: false };
+    if (key === primaryProtocol) {
+      if (val !== primaryBaseUrl) return { ok: false };
+      continue;
+    }
+    if (!isValidHubProviderSecondaryEndpointUrl(val)) return { ok: false };
+    secondary[key] = val;
+    hasSecondary = true;
+  }
+  if (!hasSecondary) return { ok: true, endpoints: undefined };
+  const normalized: HubProviderEndpoints = {};
+  for (const proto of HUB_PROVIDER_PROTOCOLS) {
+    if (proto === primaryProtocol) {
+      normalized[proto] = primaryBaseUrl;
+    } else if (secondary[proto]) {
+      normalized[proto] = secondary[proto];
+    }
+  }
+  return { ok: true, endpoints: normalized };
+}
 
 const INVISIBLE_EDGE_RE = /^[\s\u200B-\u200F\u202A-\u202E\u2060\uFEFF]+|[\s\u200B-\u200F\u202A-\u202E\u2060\uFEFF]+$/g;
 
@@ -59,15 +279,19 @@ export function hubProviderInput(form: HubProviderForm) {
     || !Number.isSafeInteger(form.revision) || form.revision < 0 || (!form.revision && !cleanKey && !form.secretKeyRef)
     || (form.secretKeyRef !== undefined && (!/^[A-Z][A-Z0-9_]{0,63}$/.test(form.secretKeyRef) || !!cleanKey))
     || (cleanKey && (cleanKey.length > 8192 || /[\s\x00-\x1f\x7f]/.test(cleanKey)))) return null;
-  try { const u = new URL(form.baseUrl.trim()); if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password || u.search || u.hash) return null; }
+  const trimmedBaseUrl = form.baseUrl.trim();
+  try { const u = new URL(trimmedBaseUrl); if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password || u.search || u.hash) return null; }
   catch { return null; }
+  const normalizedEndpoints = normalizeFormEndpoints(form.protocol, trimmedBaseUrl, form.endpoints);
+  if (!normalizedEndpoints.ok) return null;
   return { id: form.id, label: form.label.trim(), enabled: form.enabled, protocol: form.protocol,
-    baseUrl: form.baseUrl.trim(), models, ...(cleanKey ? { key: cleanKey } : {}), ...(form.secretKeyRef ? { secretKeyRef: form.secretKeyRef } : {}) };
+    baseUrl: trimmedBaseUrl, models, ...(normalizedEndpoints.endpoints ? { endpoints: normalizedEndpoints.endpoints } : {}),
+    ...(cleanKey ? { key: cleanKey } : {}), ...(form.secretKeyRef ? { secretKeyRef: form.secretKeyRef } : {}) };
 }
 export function parseHubProvider(value: any): HubProvider | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)
     || typeof value.id !== 'string' || typeof value.label !== 'string' || typeof value.baseUrl !== 'string'
-    || Object.keys(value).some(k => !['id','label','enabled','protocol','baseUrl','models','revision','updated_at','source','credential_present','verification','verified_at','verification_message','verification_latency_ms','compatible_runtimes','secret_key_ref'].includes(k))
+    || Object.keys(value).some(k => !['id','label','enabled','protocol','baseUrl','models','endpoints','revision','updated_at','source','credential_present','verification','verified_at','verification_message','verification_latency_ms','compatible_runtimes','secret_key_ref'].includes(k))
     || (value.secret_key_ref !== undefined && (typeof value.secret_key_ref !== 'string' || !/^[A-Z][A-Z0-9_]{0,63}$/.test(value.secret_key_ref)))
     || !Number.isSafeInteger(value.revision) || value.revision < 1 || !Number.isSafeInteger(value.updated_at)
     || value.source !== 'hub' || typeof value.enabled !== 'boolean' || typeof value.credential_present !== 'boolean'
@@ -77,9 +301,22 @@ export function parseHubProvider(value: any): HubProvider | null {
     || (value.verification_latency_ms !== undefined && value.verification_latency_ms !== null && (typeof value.verification_latency_ms !== 'number' || !Number.isFinite(value.verification_latency_ms) || value.verification_latency_ms < 0))
     || !Array.isArray(value.models) || !value.models.every((m: unknown) => typeof m === 'string')
     || !Array.isArray(value.compatible_runtimes)
-    || JSON.stringify(value.compatible_runtimes) !== JSON.stringify(value.protocol === 'openai-responses' ? ['codex-tui'] : [])) return null;
-  if (!hubProviderInput({ ...value, models: value.models.join(','), key: '', revision: value.revision })) return null;
-  return JSON.parse(JSON.stringify(value));
+    || !isHubProviderProtocol(value.protocol)) return null;
+  const parsedEndpoints = parseWireEndpoints(value.protocol, value.baseUrl, value.endpoints);
+  if (!parsedEndpoints.ok) return null;
+  const expectedCompat = providerSupportsProtocol(
+    { protocol: value.protocol, baseUrl: value.baseUrl, endpoints: parsedEndpoints.endpoints },
+    'openai-responses',
+  ) ? ['codex-tui'] : [];
+  if (JSON.stringify(value.compatible_runtimes) !== JSON.stringify(expectedCompat)) return null;
+  if (!hubProviderInput({ ...value, endpoints: parsedEndpoints.endpoints, models: value.models.join(','), key: '', revision: value.revision })) return null;
+  const cloned = JSON.parse(JSON.stringify(value));
+  if (parsedEndpoints.endpoints) {
+    cloned.endpoints = parsedEndpoints.endpoints;
+  } else {
+    delete cloned.endpoints;
+  }
+  return cloned;
 }
 export function parseHubProviderCatalog(value: any, networkId: string): HubProvider[] | null {
   if (value?.ok !== true || value.network_id !== networkId || value.source !== 'hub' || !Array.isArray(value.providers)
@@ -90,7 +327,7 @@ export function parseHubProviderCatalog(value: any, networkId: string): HubProvi
 
 // ── #6207 Field-level validation & serial Save-and-Test state machine helpers ──
 
-export type HubProviderFieldKey = 'key' | 'secretKeyRef' | 'id' | 'label' | 'baseUrl' | 'models' | 'protocol';
+export type HubProviderFieldKey = 'key' | 'secretKeyRef' | 'id' | 'label' | 'baseUrl' | 'models' | 'protocol' | 'secondaryEndpoint';
 
 export const HUB_PROVIDER_ADVANCED_FIELD_ORDER: readonly HubProviderFieldKey[] = [
   'id',
@@ -98,6 +335,7 @@ export const HUB_PROVIDER_ADVANCED_FIELD_ORDER: readonly HubProviderFieldKey[] =
   'baseUrl',
   'models',
   'protocol',
+  'secondaryEndpoint',
 ];
 
 export const HUB_PROVIDER_VISUAL_FIELD_ORDER: readonly HubProviderFieldKey[] = [
@@ -108,6 +346,7 @@ export const HUB_PROVIDER_VISUAL_FIELD_ORDER: readonly HubProviderFieldKey[] = [
   'baseUrl',
   'models',
   'protocol',
+  'secondaryEndpoint',
 ];
 
 export type HubProviderFieldErrorCode =
@@ -131,7 +370,8 @@ export type HubProviderFieldErrorCode =
   | 'models_duplicate'
   | 'models_invalid'
   | 'models_too_many'
-  | 'protocol_invalid';
+  | 'protocol_invalid'
+  | 'secondary_endpoint_invalid';
 
 export interface HubProviderValidationOptions {
   credentialMode: 'key' | 'reference';
@@ -225,6 +465,13 @@ export function validateHubProviderForm(
     errors.protocol = 'protocol_invalid';
   }
 
+  if (form.endpoints !== undefined) {
+    const normalizedSecondary = normalizeFormEndpoints(form.protocol, trimmedUrl || 'https://placeholder.invalid', form.endpoints);
+    if (!normalizedSecondary.ok) {
+      errors.secondaryEndpoint = 'secondary_endpoint_invalid';
+    }
+  }
+
   const firstAdvancedErrorField = HUB_PROVIDER_ADVANCED_FIELD_ORDER.find(k => Boolean(errors[k])) ?? null;
   const firstErrorField = HUB_PROVIDER_VISUAL_FIELD_ORDER.find(k => Boolean(errors[k])) ?? null;
   const validRevision = Number.isSafeInteger(form.revision) && form.revision >= 0;
@@ -267,6 +514,7 @@ export interface HubProviderPendingSaveIntent {
   baseUrl: string;
   protocol: HubProvider['protocol'];
   models: string[];
+  endpoints?: HubProviderEndpoints;
   enabled: boolean;
   secretKeyRef?: string;
   submittedMode: 'save_and_test' | 'save_only';
@@ -293,6 +541,7 @@ export function buildHubProviderPendingSaveIntent(
     baseUrl: input.baseUrl,
     protocol: input.protocol,
     models: [...input.models],
+    ...(input.endpoints ? { endpoints: { ...input.endpoints } } : {}),
     enabled: input.enabled,
     ...(input.secretKeyRef ? { secretKeyRef: input.secretKeyRef } : {}),
     submittedMode,
@@ -310,6 +559,7 @@ function remoteMatchesPendingIntent(remote: HubProvider, intent: HubProviderPend
   for (let i = 0; i < intent.models.length; i += 1) {
     if (remote.models[i] !== intent.models[i]) return false;
   }
+  if (remote.endpoints !== undefined && !hubProviderEndpointsEqual(remote.endpoints, intent.endpoints)) return false;
   if (intent.secretKeyRef && remote.secret_key_ref !== intent.secretKeyRef) return false;
   return true;
 }

@@ -5,6 +5,12 @@ import type { HubConfig } from './api';
 import { loadProviderSnapshot, type ProviderSnapshot } from './daemon-provider-management';
 import { providerWriteTransportAllowed, readManagedProviders } from './daemon-provider-management-api';
 import { validCreateProviderReference, type CreateProviderReference } from './daemon-provider-create';
+import {
+  HUB_PROVIDER_PROTOCOLS,
+  providerSupportsProtocol,
+  resolveHubProviderEndpointForProtocol,
+  type HubProviderEndpoints,
+} from './hub-provider-management';
 import { hubManagementRpc } from './hub-provider-management-api';
 import type { OpenCodeGeneration } from './opencode-create-options';
 import {
@@ -27,6 +33,7 @@ export interface WizardHubProviderItem {
   enabled: boolean;
   protocol: WizardHubProviderProtocol;
   baseUrl: string;
+  endpoints?: HubProviderEndpoints;
   models: string[];
   revision: number;
   credential_present: boolean;
@@ -98,12 +105,29 @@ export function parseWizardHubProviders(
     const message = typeof raw.verification_message === 'string' && raw.verification_message.trim()
       ? raw.verification_message.trim()
       : null;
+    let endpoints: HubProviderEndpoints | undefined;
+    if (isRecord(raw.endpoints)) {
+      const parsedEndpoints: HubProviderEndpoints = {};
+      let hasSecondary = false;
+      for (const proto of HUB_PROVIDER_PROTOCOLS) {
+        const candidate = raw.endpoints[proto];
+        if (typeof candidate === 'string' && candidate.trim()) {
+          parsedEndpoints[proto] = candidate.trim();
+          if (proto !== raw.protocol) hasSecondary = true;
+        }
+      }
+      if (hasSecondary) {
+        parsedEndpoints[raw.protocol as WizardHubProviderProtocol] = raw.baseUrl.trim();
+        endpoints = parsedEndpoints;
+      }
+    }
     out.push({
       id,
       label: raw.label.trim(),
       enabled: raw.enabled !== false,
       protocol: raw.protocol as WizardHubProviderProtocol,
       baseUrl: raw.baseUrl.trim(),
+      ...(endpoints ? { endpoints } : {}),
       models,
       revision: typeof raw.revision === 'number' && Number.isSafeInteger(raw.revision) && raw.revision >= 1 ? raw.revision : 1,
       credential_present: raw.credential_present !== false,
@@ -179,7 +203,7 @@ function checkRuntimeCompatibility(
   if (!provider.enabled) return { compatible: false, reason: 'disabled' };
   if (!provider.credential_present) return { compatible: false, reason: 'no_credential' };
   if (runtimeId === 'codex-app-server') {
-    if (provider.protocol !== 'openai-responses') {
+    if (!providerSupportsProtocol(provider, 'openai-responses')) {
       return { compatible: false, reason: 'protocol_mismatch' };
     }
     return defaultWizardModelForProvider(provider, runtimeId, opencodeGeneration)
@@ -190,7 +214,7 @@ function checkRuntimeCompatibility(
     return { compatible: true, reason: 'ok' };
   }
   if (runtimeId === 'claude-agent-sdk') {
-    return provider.protocol === 'anthropic-messages'
+    return providerSupportsProtocol(provider, 'anthropic-messages')
       ? { compatible: true, reason: 'ok' }
       : { compatible: false, reason: 'protocol_mismatch' };
   }
@@ -257,12 +281,15 @@ export async function loadWizardHubProviders(
  */
 export function findBoundCodexHubProviderReference(
   snapshot: ProviderSnapshot,
-  provider: Pick<WizardHubProviderItem, 'label' | 'baseUrl' | 'models'>,
+  provider: Pick<WizardHubProviderItem, 'label' | 'baseUrl' | 'models'> & Partial<Pick<WizardHubProviderItem, 'protocol' | 'endpoints'>>,
   model: string,
 ): CreateProviderReference | null {
   const chosenModel = model.trim();
   if (!isValidCodexDaemonModel(chosenModel)) return null;
   const expectedLabel = `Hub · ${provider.label}`.slice(0, 100);
+  const expectedBaseUrl = provider.protocol
+    ? (resolveHubProviderEndpointForProtocol({ protocol: provider.protocol, baseUrl: provider.baseUrl, endpoints: provider.endpoints }, 'openai-responses') ?? provider.baseUrl)
+    : provider.baseUrl;
   const expectedModelsJson = JSON.stringify(provider.models);
   for (const saved of snapshot.providers) {
     if (!saved.enabled || !/^hub_[a-f0-9]{24}$/.test(saved.id)) continue;
@@ -271,7 +298,7 @@ export function findBoundCodexHubProviderReference(
     if (
       auth?.kind === 'api_key'
       && auth.credential_present
-      && auth.baseUrl === provider.baseUrl
+      && auth.baseUrl === expectedBaseUrl
       && JSON.stringify(auth.models) === expectedModelsJson
       && auth.models.includes(chosenModel)
     ) {
@@ -309,7 +336,8 @@ export async function ensureCodexWizardHubProviderBinding(
   signal: AbortSignal,
   deps?: CodexWizardHubBindDeps,
 ): Promise<CodexWizardHubBindOutcome> {
-  if (!provider.enabled || !provider.credential_present || provider.protocol !== 'openai-responses') {
+  const expectedBaseUrl = resolveHubProviderEndpointForProtocol(provider, 'openai-responses');
+  if (!provider.enabled || !provider.credential_present || !providerSupportsProtocol(provider, 'openai-responses') || !expectedBaseUrl) {
     return { ok: false, error: 'provider_incompatible' };
   }
   if (!providerWriteTransportAllowed(cfg.serverUrl)) {
@@ -374,7 +402,7 @@ export async function ensureCodexWizardHubProviderBinding(
     && saved.label === `Hub · ${provider.label}`.slice(0, 100)
     && auth?.kind === 'api_key'
     && auth.credential_present
-    && auth.baseUrl === provider.baseUrl
+    && auth.baseUrl === expectedBaseUrl
     && JSON.stringify(auth.models) === JSON.stringify(provider.models)
     && auth.models.includes(chosenModel);
 
