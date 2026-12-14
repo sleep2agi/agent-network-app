@@ -192,6 +192,58 @@ async function measureRealContrast(page, specs) {
       }
       if (item.mode === 'focusRing') {
         const boxShadow = cs.boxShadow || '';
+        const splitShadows = (rawStr) => {
+          const parts = [];
+          let cur = '';
+          let depth = 0;
+          for (const ch of rawStr) {
+            if (ch === '(') depth += 1;
+            else if (ch === ')') depth = Math.max(0, depth - 1);
+            if (ch === ',' && depth === 0) {
+              if (cur.trim()) parts.push(cur.trim());
+              cur = '';
+            } else {
+              cur += ch;
+            }
+          }
+          if (cur.trim()) parts.push(cur.trim());
+          return parts;
+        };
+        const rgbStr = (c) => (c ? `rgb(${Math.round(c.r)},${Math.round(c.g)},${Math.round(c.b)})` : 'none');
+        const layers = splitShadows(boxShadow);
+        const parentBg = el.parentElement ? effectiveBg(el.parentElement) : bg;
+        const focusedTestId = el.getAttribute('data-testid') || '';
+
+        // Solid primary button offset ring: 2 outer layers (gap ring against solid bg + outer ring against card surface)
+        if (layers.length >= 2 && !layers[0].includes('inset') && !layers[1].includes('inset')) {
+          const m0 = layers[0].match(/rgba?\([^)]+\)/);
+          const m1 = layers[1].match(/rgba?\([^)]+\)/);
+          const px0 = (layers[0].match(/([\d.]+)px/g) || []).reduce((mx, t) => Math.max(mx, parseFloat(t)), 0);
+          const px1 = (layers[1].match(/([\d.]+)px/g) || []).reduce((mx, t) => Math.max(mx, parseFloat(t)), 0);
+          const ringW = Math.max(0, px1 - px0);
+          if (!m0 || !m1 || ringW < 2) {
+            return { ...item, found: false, reason: `invalid offset boxShadow (${boxShadow})`, ringWidthPx: ringW };
+          }
+          const gapCol = composite(parseColor(m0[0]), bg);
+          const ringCol = composite(parseColor(m1[0]), parentBg);
+          const crSolidVsGap = ratio(gapCol, bg);
+          const crRingVsOuter = ratio(ringCol, parentBg);
+          return {
+            ...item,
+            found: true,
+            focusedTestId,
+            ringWidthPx: ringW,
+            ringColor: m1[0],
+            gapColor: m0[0],
+            solidBg: rgbStr(bg),
+            outerBg: rgbStr(parentBg),
+            ratio: Number(Math.min(crSolidVsGap, crRingVsOuter).toFixed(2)),
+            ratioSolidVsGap: Number(crSolidVsGap.toFixed(2)),
+            ratioRingVsOuter: Number(crRingVsOuter.toFixed(2)),
+            opacity,
+          };
+        }
+
         const rgbMatch = boxShadow.match(/rgba?\([^)]+\)/);
         const pxTokens = boxShadow.match(/([\d.]+)px/g) || [];
         const maxPx = pxTokens.reduce((mx, t) => Math.max(mx, parseFloat(t)), 0);
@@ -200,13 +252,16 @@ async function measureRealContrast(page, specs) {
         }
         const raw = parseColor(rgbMatch[0]);
         const ring = raw ? composite(raw, bg) : null;
-        const parentBg = el.parentElement ? effectiveBg(el.parentElement) : bg;
         const crIn = ring ? ratio(ring, bg) : 0;
         const crOut = ring ? ratio(ring, parentBg) : 0;
         return {
           ...item,
           found: true,
+          focusedTestId,
           ringWidthPx: maxPx,
+          ringColor: rgbMatch[0],
+          solidBg: rgbStr(bg),
+          outerBg: rgbStr(parentBg),
           ratio: Number(Math.min(crIn, crOut).toFixed(2)),
           ratioInner: Number(crIn.toFixed(2)),
           ratioOuter: Number(crOut.toFixed(2)),
@@ -237,15 +292,17 @@ const fixtureInit = (opts) => {
     themeMode = 'light',
     largeFont = false,
     keyName = 'DASHSCOPE_API_KEY',
+    requestNodeId = 'n_sweep_a',
     label = '闻星音色可用的百炼 API Key',
     hint = '保险库已有 HUB_ALI_BAILIAN 可授权，或直接粘贴新的百炼 API Key（此处仅为说明文本）。',
     vaultStatus = 'ready', // 'ready' | 'empty' | 'forbidden' | 'unsupported' | 'error' | 'delayed'
     vaultKeys = [],
     permissionMode = true,
     activation = 'hot_applied', // 'hot_applied' | 'hot_pending_idle' | 'next_start' | 'shadowed'
-    putMode = 'ok', // 'ok' | 'hold' | 'wrong_id' | 'forbidden' | 'vault_key_missing' | 'vault_mapping_unsupported' | 'network_err'
+    putMode = 'ok', // 'ok' | 'hold' | 'wrong_id' | 'forbidden' | 'invalid' | 'vault_key_missing' | 'vault_mapping_unsupported' | 'network_err'
     restartMode = 'ok', // 'ok' | 'manual'
     statusSequence = [{ status: 'idle', inFlightCount: 0 }],
+    extraIdlessIdleSession = false,
     saveToVaultFails = false,
     extraSavedBefore = false,
     twoCardsSameKey = false,
@@ -303,7 +360,7 @@ const fixtureInit = (opts) => {
     completed_at: new Date(t0 + 5000).toISOString(),
     meta_json: JSON.stringify({
       reply_secret_request: {
-        node_id: 'n_sweep_a',
+        node_id: requestNodeId,
         key: keyName,
         ...(label ? { label } : {}),
         ...(hint ? { hint } : {}),
@@ -334,7 +391,9 @@ const fixtureInit = (opts) => {
     restartMode,
     statusSequence: [...statusSequence],
     statusPollIdx: 0,
+    extraIdlessIdleSession,
     saveToVaultFails,
+    copiedTexts: [],
     revision: 1,
     nodeKeys: [],
     reqSeq: 0,
@@ -348,6 +407,22 @@ const fixtureInit = (opts) => {
     releaseDelayedVault: null,
   };
   window.__s6230 = state;
+
+  // Capture clipboard writes to verify copy/quote never leaks secret sentinel
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      const origWrite = navigator.clipboard.writeText.bind(navigator.clipboard);
+      navigator.clipboard.writeText = async (txt) => {
+        state.copiedTexts.push(String(txt || ''));
+        try { return await origWrite(txt); } catch { return undefined; }
+      };
+    } else {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async (txt) => { state.copiedTexts.push(String(txt || '')); } },
+      });
+    }
+  } catch {}
 
   // Delay vault fetch hook when vaultStatus === 'delayed' (covers both window.fetch and Tauri plugin:http)
   if (typeof window.fetch === 'function') {
@@ -387,7 +462,7 @@ const fixtureInit = (opts) => {
     if (p === '/api/nodes') {
       return {
         ok: true,
-        count: 1,
+        count: 2,
         nodes: [{
           node_id: 'n_sweep_a',
           alias: '示例-A',
@@ -398,6 +473,16 @@ const fixtureInit = (opts) => {
           viewer_can: { permission_mode: state.permissionMode },
           config_revision: 1,
           config_snapshot: { model: 'deepseek/deepseek-chat' },
+        }, {
+          node_id: 'n_sweep_b',
+          alias: '示例-B',
+          lifecycle_state: 'running',
+          runtime: 'opencode-cli',
+          lifecycle_controllable: true,
+          lifecycle_daemon_node_id: null,
+          viewer_can: { permission_mode: true },
+          config_revision: 1,
+          config_snapshot: { model: 'deepseek/deepseek-chat' },
         }],
       };
     }
@@ -406,21 +491,42 @@ const fixtureInit = (opts) => {
       if (state.putCalls.length > 0 && state.statusPollIdx < state.statusSequence.length - 1) {
         state.statusPollIdx += 1;
       }
-      return {
-        ok: true,
-        files_capable: true,
-        sessions: [{
+      const sessions = [];
+      if (state.extraIdlessIdleSession) {
+        // Deliberate ID-less same-alias idle row placed FIRST: MUST NEVER be accepted as proof for n_sweep_a!
+        sessions.push({
           alias: '示例-A',
-          node_id: 'n_sweep_a',
-          status: probe.status,
-          process_in_flight_count: probe.inFlightCount ?? 0,
+          status: 'idle',
+          process_in_flight_count: 0,
           agent: 'opencode',
           runtime: 'opencode-cli',
           node_secrets_capable: true,
           secrets_hot_capable: true,
           updated_at: new Date().toISOString(),
-        }],
-      };
+        });
+      }
+      sessions.push({
+        alias: '示例-A',
+        node_id: 'n_sweep_a',
+        status: probe.status,
+        process_in_flight_count: probe.inFlightCount ?? 0,
+        agent: 'opencode',
+        runtime: 'opencode-cli',
+        node_secrets_capable: true,
+        secrets_hot_capable: true,
+        updated_at: new Date().toISOString(),
+      }, {
+        alias: '示例-B',
+        node_id: 'n_sweep_b',
+        status: 'idle',
+        process_in_flight_count: 0,
+        agent: 'opencode',
+        runtime: 'opencode-cli',
+        node_secrets_capable: true,
+        secrets_hot_capable: true,
+        updated_at: new Date().toISOString(),
+      });
+      return { ok: true, files_capable: true, sessions };
     }
     if (p === '/api/secrets') {
       state.vaultCatalogCalls += 1;
@@ -484,6 +590,7 @@ const fixtureInit = (opts) => {
             revision: args.revision,
           });
           if (state.putMode === 'forbidden') return mcp({ ok: false, error: 'secret_admin_required' });
+          if (state.putMode === 'invalid') return mcp({ ok: false, error: 'invalid_secret_input' });
           if (state.putMode === 'vault_key_missing') {
             state.vaultKeys = state.vaultKeys.filter(k => k.key !== (prov.vault_key || prov.key));
             return mcp({ ok: false, error: 'vault_key_missing' });
@@ -795,6 +902,11 @@ try {
       saveToVaultFails: true,
     });
     const baseId = 'chat-secret-DASHSCOPE_API_KEY';
+    // Measure empty-state button & input geometry BEFORE typing (R1 DoD 4 zero-jump check)
+    const emptySubmitBox = await page.locator(tid(`${baseId}-submit`)).boundingBox();
+    const emptyInputBox = await page.locator(tid(`${baseId}-input`)).boundingBox();
+    assert.ok(emptySubmitBox && emptyInputBox, 'empty boxes');
+
     // Verify draft preservation in chat composer while interacting with secret card!
     await page.locator('textarea').first().fill('保持聊天草稿不被清 #6230');
     await page.locator(tid(`${baseId}-input`)).fill(FAKE_SENTINEL);
@@ -811,19 +923,45 @@ try {
       (await page.locator(tid(`${baseId}-input`)).getAttribute('type')) === 'password');
 
     await page.locator(tid(`${baseId}-save-to-vault`)).click();
+    const readySubmitBox = await page.locator(tid(`${baseId}-submit`)).boundingBox();
+    const readyInputBox = await page.locator(tid(`${baseId}-input`)).boundingBox();
+    assert.ok(readySubmitBox && readyInputBox, 'ready boxes');
     await saveSteadyShot(
       page,
       '13-manual-masked-submittable-checkbox.png',
       [tid(baseId), tid(`${baseId}-input`), tid(`${baseId}-save-to-vault`), tid(`${baseId}-submit`)],
     );
 
-    // Forced rapid double-click + Enter -> strictly 1 put RPC!
+    // Forced rapid double-click -> strictly 1 put RPC!
     await page.evaluate(() => {
       const btn = document.querySelector('[data-testid="chat-secret-DASHSCOPE_API_KEY-submit"]');
       btn?.click();
       btn?.click();
     });
     await page.locator(tid(`${baseId}-saving-spinner`)).waitFor({ timeout: 5000 });
+    // R1 DoD 2: inputValue MUST be cleared immediately upon submit (even while in-flight saving!)
+    const inflightVal = await page.locator(tid(`${baseId}-input`)).inputValue();
+    const inflightRevealDisabled = await page.locator(tid(`${baseId}-reveal`)).getAttribute('aria-disabled');
+    ck('R1 DoD 2: valid submit immediately clears inputValue to empty & disables reveal while saving',
+      inflightVal === '' && inflightRevealDisabled === 'true',
+      `inflightVal=${JSON.stringify(inflightVal)} revealDisabled=${inflightRevealDisabled}`);
+    // R1 DoD 4: zero width/coordinate jump on submit button & input across empty -> submittable -> saving!
+    const savingSubmitBox = await page.locator(tid(`${baseId}-submit`)).boundingBox();
+    const savingInputBox = await page.locator(tid(`${baseId}-input`)).boundingBox();
+    assert.ok(savingSubmitBox && savingInputBox, 'saving boxes');
+    const maxBtnDelta = Math.max(
+      Math.abs(emptySubmitBox.width - readySubmitBox.width),
+      Math.abs(readySubmitBox.width - savingSubmitBox.width),
+      Math.abs(emptySubmitBox.x - savingSubmitBox.x),
+    );
+    const maxInputDelta = Math.max(
+      Math.abs(emptyInputBox.width - readyInputBox.width),
+      Math.abs(readyInputBox.width - savingInputBox.width),
+      Math.abs(emptyInputBox.x - savingInputBox.x),
+    );
+    ck('R1 DoD 4: zero width/coordinate jump on desktop submit button & input across empty/submittable/saving',
+      maxBtnDelta <= 0.5 && maxInputDelta <= 0.5,
+      JSON.stringify({ emptySubmitBox, readySubmitBox, savingSubmitBox, emptyInputBox, readyInputBox, savingInputBox }));
     await saveSteadyShot(
       page,
       '14-saving-in-progress.png',
@@ -841,27 +979,38 @@ try {
     const savedNote = (await page.locator(tid(`${baseId}-saved-note`)).textContent() || '').trim();
     await saveSteadyShot(page, '15-saved-hot-applied.png', [tid(baseId), tid(`${baseId}-saved`)]);
 
-    // Verify DoD 2 sentinel zero-leakage across DOM, aria-labels, localStorage, wake messages, console!
+    // Trigger reply hover copy button to verify copied text & quote text NEVER contain sentinel
+    await page.locator(tid(baseId)).hover();
+    await page.waitForTimeout(80);
+    const copyBtn = page.locator('[aria-label="复制"], [title="复制"]').first();
+    if (await copyBtn.count()) {
+      await copyBtn.click().catch(() => {});
+      await page.waitForTimeout(50);
+    }
+
+    // Verify DoD 2 sentinel zero-leakage across DOM, input elements, aria-labels, copy/quote, localStorage, wake messages, console!
     const leakReport = await page.evaluate((sentinel) => {
       const bodyHas = (document.body.innerText || '').includes(sentinel);
+      const inputHas = Array.from(document.querySelectorAll('input, textarea')).some(el => String(el.value || '').includes(sentinel));
       const ariaHas = Array.from(document.querySelectorAll('[aria-label]')).some(el => (el.getAttribute('aria-label') || '').includes(sentinel));
       const lsHas = Object.keys(localStorage).some(k => (localStorage.getItem(k) || '').includes(sentinel));
       const msgHas = window.__s6230.sentMessages.some(m => JSON.stringify(m).includes(sentinel));
-      return { bodyHas, ariaHas, lsHas, msgHas };
+      const copyHas = (window.__s6230.copiedTexts || []).some(t => t.includes(sentinel));
+      return { bodyHas, inputHas, ariaHas, lsHas, msgHas, copyHas };
     }, FAKE_SENTINEL);
     const consoleHas = consoleLogs.some(l => l.includes(FAKE_SENTINEL));
     const putCount = await page.evaluate(() => window.__s6230.putCalls.length);
     const restartCount = await page.evaluate(() => window.__s6230.restartCalls.length);
     const wakeCount = await page.evaluate(() => window.__s6230.sentMessages.length);
     const draftAfter = await page.locator('textarea').first().inputValue();
-    ck('DoD 2/3: double-click produced 1 put, hot_applied 0 restart 1 wake, saveToVault fail kept node success, draft intact, 0 sentinel leaks',
+    ck('DoD 2/3: double-click produced 1 put, hot_applied 0 restart 1 wake, saveToVault fail kept node success, draft intact, 0 sentinel leaks (incl. copy/quote/inputs)',
       putCount === 1
       && restartCount === 0
       && wakeCount === 1
       && savedText === '已生效'
       && savedNote.includes('未存入保险库')
       && draftAfter === '保持聊天草稿不被清 #6230'
-      && !leakReport.bodyHas && !leakReport.ariaHas && !leakReport.lsHas && !leakReport.msgHas && !consoleHas
+      && !leakReport.bodyHas && !leakReport.inputHas && !leakReport.ariaHas && !leakReport.lsHas && !leakReport.msgHas && !leakReport.copyHas && !consoleHas
       && pageErrors.length === 0,
       JSON.stringify({ putCount, restartCount, wakeCount, savedText, savedNote, leakReport, consoleHas }));
     await ctx.close();
@@ -925,6 +1074,7 @@ try {
   }
 
   // PNG 23: wrong request_id -> unconfirmed (保存结果待确认), 0 auto-rewrite, 0 wake!
+  // Also verify manual submit wrong_id clears inputValue immediately & old value cannot be revealed or resubmitted!
   {
     const { ctx, page } = await openSecretChat({
       width: 1280, height: 900, themeStyle: 'warm-glow', themeMode: 'light',
@@ -942,12 +1092,60 @@ try {
     await saveSteadyShot(page, '23-unconfirmed-pending.png', [tid(baseId), tid(`${baseId}-unconfirmed-text`)]);
     await ctx.close();
   }
+  {
+    // R1 DoD 2: manual submit wrong_id -> unconfirmed has empty inputValue, eye cannot recover old value, Enter/click cannot resubmit old value
+    const { ctx, page } = await openSecretChat({
+      width: 1280, height: 900, themeStyle: 'warm-glow', themeMode: 'light',
+      vaultKeys: DEFAULT_VAULT_KEYS,
+      putMode: 'wrong_id',
+    });
+    const baseId = 'chat-secret-DASHSCOPE_API_KEY';
+    await page.locator(tid(`${baseId}-input`)).fill(FAKE_SENTINEL);
+    await page.locator(tid(`${baseId}-submit`)).click();
+    await page.locator(tid(`${baseId}-unconfirmed-text`)).waitFor({ timeout: 8000 });
+    const valAfter = await page.locator(tid(`${baseId}-input`)).inputValue();
+    await page.locator(tid(`${baseId}-reveal`)).click();
+    const valRevealed = await page.locator(tid(`${baseId}-input`)).inputValue();
+    await page.locator(tid(`${baseId}-input`)).press('Enter');
+    await page.waitForTimeout(120);
+    const puts = await page.evaluate(() => window.__s6230.putCalls.length);
+    ck('R1 DoD 2: manual wrong_id unconfirmed clears inputValue, eye cannot reveal old value & Enter cannot resubmit',
+      valAfter === '' && valRevealed === '' && puts === 1,
+      `valAfter=${JSON.stringify(valAfter)} valRevealed=${JSON.stringify(valRevealed)} puts=${puts}`);
+    await ctx.close();
+  }
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // 6. PNG 19 (Error warm-glow dark), PNG 20 (Empty vault), PNG 21 (Read-only), PNG 22 (320px large-font long key)
-  //    + Edge states: 403, 404/501, network retry, delayed catalog not overriding user input, source gone, legacy mapping unsupported, history reopen & key rotation
+  // 6. PNG 19 (Recoverable error warm-glow dark), PNG 24 (Node write forbidden -> same-scope read-only),
+  //    PNG 20 (Empty vault), PNG 21 (Read-only), PNG 22 (320px large-font long key)
+  //    + Edge states & R1 DoD 1/2/3 strict node_id binding & cross-scope regressions
   // ═══════════════════════════════════════════════════════════════════════════
-  // PNG 19: Inline error on warm-glow dark
+  // PNG 19: Recoverable inline error on warm-glow dark (split cleanly from node write refusal!)
+  {
+    const { ctx, page } = await openSecretChat({
+      width: 390, height: 844, themeStyle: 'warm-glow', themeMode: 'dark',
+      vaultKeys: DEFAULT_VAULT_KEYS,
+      putMode: 'invalid',
+    });
+    const baseId = 'chat-secret-DASHSCOPE_API_KEY';
+    await page.locator(tid(`${baseId}-input`)).fill(FAKE_SENTINEL);
+    await page.locator(tid(`${baseId}-submit`)).click();
+    await page.locator(tid(`${baseId}-error`)).waitFor({ timeout: 8000 });
+    const errValAfter = await page.locator(tid(`${baseId}-input`)).inputValue();
+    await page.locator(tid(`${baseId}-reveal`)).click();
+    const errValRevealed = await page.locator(tid(`${baseId}-input`)).inputValue();
+    await page.locator(tid(`${baseId}-reveal`)).click(); // re-mask before shot
+    await page.locator(tid(`${baseId}-input`)).press('Enter');
+    await page.waitForTimeout(100);
+    const putsAfterErr = await page.evaluate(() => window.__s6230.putCalls.length);
+    ck('R1 DoD 2: recoverable error clears inputValue, eye cannot recover old value, Enter cannot resubmit old value',
+      errValAfter === '' && errValRevealed === '' && putsAfterErr === 1,
+      `errValAfter=${JSON.stringify(errValAfter)} puts=${putsAfterErr}`);
+    await saveSteadyShot(page, '19-error-inline.png', [tid(baseId), tid(`${baseId}-error`), tid(`${baseId}-error-icon`)]);
+    await ctx.close();
+  }
+
+  // PNG 24 (R1 DoD 1): Node put explicit forbidden -> immediately clears secret & enters same-scope read-only (0 input/eye/submit/authorize, 0 extra put)
   {
     const { ctx, page } = await openSecretChat({
       width: 390, height: 844, themeStyle: 'warm-glow', themeMode: 'dark',
@@ -957,8 +1155,24 @@ try {
     const baseId = 'chat-secret-DASHSCOPE_API_KEY';
     await page.locator(tid(`${baseId}-input`)).fill(FAKE_SENTINEL);
     await page.locator(tid(`${baseId}-submit`)).click();
-    await page.locator(tid(`${baseId}-error`)).waitFor({ timeout: 8000 });
-    await saveSteadyShot(page, '19-error-inline.png', [tid(baseId), tid(`${baseId}-error`), tid(`${baseId}-error-icon`)]);
+    await page.locator(tid(`${baseId}-readonly`)).waitFor({ timeout: 8000 });
+    const counts = {
+      input: await page.locator(tid(`${baseId}-input`)).count(),
+      reveal: await page.locator(tid(`${baseId}-reveal`)).count(),
+      submit: await page.locator(tid(`${baseId}-submit`)).count(),
+      vaultAuth: await page.locator(tid(`${baseId}-vault-authorize`)).count(),
+      tabVault: await page.locator(tid(`${baseId}-tab-vault`)).count(),
+    };
+    await page.locator(tid(`${baseId}-readonly`)).click().catch(() => {});
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(120);
+    const puts = await page.evaluate(() => window.__s6230.putCalls.length);
+    const leaked = await page.evaluate((s) => (document.body.innerText || '').includes(s), FAKE_SENTINEL);
+    ck('R1 DoD 1: node write forbidden immediately scrubs & enters same-scope read-only (0 input/eye/submit/vault, 0 extra put)',
+      counts.input === 0 && counts.reveal === 0 && counts.submit === 0 && counts.vaultAuth === 0 && counts.tabVault === 0
+      && puts === 1 && !leaked,
+      JSON.stringify({ counts, puts, leaked }));
+    await saveSteadyShot(page, '24-node-forbidden-readonly.png', [tid(baseId), tid(`${baseId}-readonly`)]);
     await ctx.close();
   }
 
@@ -1105,17 +1319,125 @@ try {
     await ctx.close();
   }
 
+  // R1 DoD 3: Current chat A (n_sweep_a) containing secret request for node B (n_sweep_b) -> conflict read-only, 0 writes, NEVER shows 示例-A as target!
+  {
+    const { ctx, page } = await openSecretChat({
+      width: 1280, height: 900,
+      requestNodeId: 'n_sweep_b',
+      vaultKeys: DEFAULT_VAULT_KEYS,
+    });
+    const baseId = 'chat-secret-DASHSCOPE_API_KEY';
+    await page.locator(tid(`${baseId}-readonly`)).waitFor({ timeout: 8000 });
+    const keyLine = (await page.locator(tid(`${baseId}-key`)).textContent() || '').trim();
+    const roText = (await page.locator(tid(`${baseId}-readonly-text`)).textContent() || '').trim();
+    const hasSubmit = await page.locator(tid(`${baseId}-submit`)).count();
+    const hasVaultAuth = await page.locator(tid(`${baseId}-vault-authorize`)).count();
+    const hasInput = await page.locator(tid(`${baseId}-input`)).count();
+    const puts = await page.evaluate(() => window.__s6230.putCalls.length);
+    const wakes = await page.evaluate(() => window.__s6230.sentMessages.length);
+    ck('R1 DoD 3: current chat A vs request node B enters conflict read-only (0 writes, 0 wake, never shows 示例-A as target)',
+      !keyLine.includes('示例-A')
+      && roText.includes('其他节点')
+      && hasSubmit === 0 && hasVaultAuth === 0 && hasInput === 0
+      && puts === 0 && wakes === 0,
+      JSON.stringify({ keyLine, roText, hasSubmit, hasVaultAuth, hasInput, puts, wakes }));
+    await ctx.close();
+  }
+
+  // R1 DoD 3: ID-less same-alias idle session + target node working/offline -> 0 premature wake; ONLY authoritative node_id idle wakes once!
+  {
+    const { ctx, page } = await openSecretChat({
+      width: 1280, height: 900,
+      vaultKeys: [{ key: 'DASHSCOPE_API_KEY' }],
+      activation: 'hot_pending_idle',
+      extraIdlessIdleSession: true,
+      statusSequence: [
+        { status: 'working', inFlightCount: 1 },
+        { status: 'offline', inFlightCount: 0 },
+      ],
+    });
+    const baseId = 'chat-secret-DASHSCOPE_API_KEY';
+    await page.locator(tid(`${baseId}-vault-authorize`)).click();
+    await page.locator(tid(`${baseId}-saved`)).waitFor({ timeout: 8000 });
+    // Wait long enough for a poll cycle while ID-less '示例-A' is idle and real n_sweep_a is working/offline
+    await page.waitForTimeout(2600);
+    const midText = (await page.locator(tid(`${baseId}-saved`)).textContent() || '').trim();
+    const midWakes = await page.evaluate(() => window.__s6230.sentMessages.length);
+    ck('R1 DoD 3: ID-less same-alias idle session NEVER wakes while authoritative node_id is working/offline',
+      midText === '已保存，节点空闲后生效' && midWakes === 0,
+      `midText=${midText} midWakes=${midWakes}`);
+    // Now flip authoritative n_sweep_a to idle -> MUST confirm and wake exactly once!
+    await page.evaluate(() => {
+      window.__s6230.statusSequence = [{ status: 'idle', inFlightCount: 0 }];
+      window.__s6230.statusPollIdx = 0;
+    });
+    await page.waitForFunction(
+      () => (document.querySelector('[data-testid="chat-secret-DASHSCOPE_API_KEY-saved"]')?.textContent || '').trim() === '已生效',
+      null,
+      { timeout: 10000 },
+    );
+    const finalWakes = await page.evaluate(() => window.__s6230.sentMessages.length);
+    ck('R1 DoD 3: once authoritative node_id returns idle, card confirms 已生效 & wakes exactly once',
+      finalWakes === 1, `finalWakes=${finalWakes}`);
+    await ctx.close();
+  }
+
+  // R1 DoD 2/3: Cross-scope switch clears typed secret & drops late in-flight put response (0 wake, 0 backfill)
+  {
+    const { ctx, page } = await openSecretChat({
+      width: 1280, height: 900,
+      vaultKeys: DEFAULT_VAULT_KEYS,
+      putMode: 'hold',
+    });
+    const baseId = 'chat-secret-DASHSCOPE_API_KEY';
+    await page.locator(tid(`${baseId}-input`)).fill(FAKE_SENTINEL);
+    await page.locator(tid(`${baseId}-submit`)).click();
+    await page.locator(tid(`${baseId}-saving-spinner`)).waitFor({ timeout: 5000 });
+    // Switch chat scope from 示例-A to 示例-B while put is held in flight
+    await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'chat', alias: '示例-B' }));
+    await page.waitForTimeout(200);
+    // Release held put from 示例-A while viewing 示例-B -> late response MUST be dropped (0 wake)!
+    await page.evaluate(() => {
+      window.__s6230.putMode = 'ok';
+      for (const rec of window.__s6230.pendingReqs.values()) rec.hold = false;
+    });
+    await page.waitForTimeout(400);
+    const wakesAfterLeave = await page.evaluate(() => window.__s6230.sentMessages.length);
+    // Return to 示例-A: card must NOT contain old plaintext and must NOT have been falsely woken while away
+    await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'chat', alias: '示例-A' }));
+    await page.locator(tid(baseId)).waitFor({ timeout: 8000 });
+    const returnedVal = (await page.locator(tid(`${baseId}-input`)).count())
+      ? await page.locator(tid(`${baseId}-input`)).inputValue()
+      : '';
+    const leaked = await page.evaluate((s) => (document.body.innerText || '').includes(s), FAKE_SENTINEL);
+    ck('R1 DoD 2/3: switching chat scope drops late in-flight response (0 wake) & leaves 0 plaintext residue',
+      wakesAfterLeave === 0 && returnedVal === '' && !leaked,
+      JSON.stringify({ wakesAfterLeave, returnedVal, leaked }));
+    await ctx.close();
+  }
+
   // ═══════════════════════════════════════════════════════════════════════════
   // 7. DoD 4: 10-Theme STRICT Real DOM Contrast (5 styles × light/dark)
-  //    Default / Disabled / Pressed / Focused (2px boxShadow both surfaces) / Error / Saving Spinner Arc / Saved Success
+  //    Default / Disabled / Pressed / Focused (Tab to tab + ALL 3 solid primary buttons!) / Error / Saving Spinner Arc / Saved Success
   // ═══════════════════════════════════════════════════════════════════════════
+  const tabToTestId = async (page, startSel, targetTestId, maxTabs = 10) => {
+    await page.locator(startSel).focus();
+    for (let step = 0; step < maxTabs; step++) {
+      await page.keyboard.press('Tab');
+      await page.waitForTimeout(30);
+      const activeId = await page.evaluate(() => document.activeElement?.getAttribute('data-testid') || '');
+      if (activeId === targetTestId) return true;
+    }
+    return false;
+  };
+
   const THEMES = ['neutral', 'warm-glow', 'mist', 'sage', 'dusk'];
   const MODES = ['light', 'dark'];
   for (const style of THEMES) {
     for (const mode of MODES) {
       const { ctx, page } = await openSecretChat({
         width: 1280, height: 900, themeStyle: style, themeMode: mode,
-        vaultKeys: DEFAULT_VAULT_KEYS, putMode: 'forbidden',
+        vaultKeys: DEFAULT_VAULT_KEYS, putMode: 'invalid',
       });
       const baseId = 'chat-secret-DASHSCOPE_API_KEY';
 
@@ -1134,12 +1456,12 @@ try {
         ck(`contrast [${style}/${mode}] ${r.name}`, r.found && r.ratio >= r.min && r.opacity === 1, JSON.stringify(r));
       }
 
-      // Keyboard focus 2px boxShadow ring on actual tab (both inner & outer surface >=3:1)
+      // Keyboard focus 2px boxShadow ring on segmented tab (both inner & outer surface >=3:1)
       await page.locator(tid(`${baseId}-tab-manual`)).focus();
       await page.keyboard.press('ArrowRight');
-      await page.waitForTimeout(60);
+      await page.waitForTimeout(50);
       await page.keyboard.press('ArrowLeft');
-      await page.waitForTimeout(60);
+      await page.waitForTimeout(50);
       const focusMetrics = await measureRealContrast(page, [
         { name: 'tab-focus-ring', selector: `${tid(`${baseId}-tab-manual`)}:focus-visible`, mode: 'focusRing', min: 3.0 },
       ]);
@@ -1147,7 +1469,32 @@ try {
         ck(`contrast [${style}/${mode}] ${r.name}`, r.found && r.ringWidthPx >= 2 && r.ratio >= r.min && r.opacity === 1, JSON.stringify(r));
       }
 
-      // Submittable default + pressed + error contrast
+      // R1 DoD 4 (Primary Button 1/3): Real keyboard Tab onto enabled solid manual Save button!
+      await page.locator(tid(`${baseId}-input`)).fill('sk-contrast-check-only');
+      const hitSubmit = await tabToTestId(page, tid(`${baseId}-input`), `${baseId}-submit`);
+      const submitFocusMetrics = await measureRealContrast(page, [
+        { name: 'primary-manual-submit-focus-ring', selector: `${tid(`${baseId}-submit`)}:focus-visible`, mode: 'focusRing', min: 3.0 },
+      ]);
+      for (const r of submitFocusMetrics) {
+        ck(`contrast [${style}/${mode}] ${r.name}`, hitSubmit && r.found && r.ringWidthPx >= 2 && r.ratio >= r.min && r.opacity === 1, JSON.stringify(r));
+      }
+      if (style === 'warm-glow' && mode === 'light') {
+        await saveSteadyShot(page, '25-1280-warm-light-primary-focus-ring.png', [tid(baseId), tid(`${baseId}-submit`)]);
+      }
+
+      // R1 DoD 4 (Primary Button 2/3): Real keyboard Tab onto solid cross-name Vault Authorize button!
+      await page.locator(tid(`${baseId}-tab-vault`)).click();
+      await page.locator(tid(`${baseId}-vault-row-HUB_ALI_BAILIAN`)).click();
+      const hitCrossAuth = await tabToTestId(page, tid(`${baseId}-vault-row-HUB_ALI_BAILIAN`), `${baseId}-vault-authorize`, 12);
+      const crossFocusMetrics = await measureRealContrast(page, [
+        { name: 'primary-vault-cross-focus-ring', selector: `${tid(`${baseId}-vault-authorize`)}:focus-visible`, mode: 'focusRing', min: 3.0 },
+      ]);
+      for (const r of crossFocusMetrics) {
+        ck(`contrast [${style}/${mode}] ${r.name}`, hitCrossAuth && r.found && r.ringWidthPx >= 2 && r.ratio >= r.min && r.opacity === 1, JSON.stringify(r));
+      }
+
+      // Switch back to manual for pressed + recoverable error + saving spinner + saved contrast
+      await page.locator(tid(`${baseId}-tab-manual`)).click();
       await page.locator(tid(`${baseId}-input`)).fill('sk-contrast-check-only');
       const subBox = await page.locator(tid(`${baseId}-submit`)).boundingBox();
       assert.ok(subBox, 'submit box');
@@ -1170,8 +1517,9 @@ try {
         ck(`contrast [${style}/${mode}] ${r.name}`, r.found && r.ratio >= r.min && r.opacity === 1, JSON.stringify(r));
       }
 
-      // Saving spinner active <circle> arc + Saved success contrast
+      // Re-fill after recoverable error (since submit immediately clears input!) -> Saving spinner arc + Saved contrast
       await page.evaluate(() => { window.__s6230.putMode = 'hold'; });
+      await page.locator(tid(`${baseId}-input`)).fill('sk-contrast-retry-only');
       await page.locator(tid(`${baseId}-submit`)).click();
       await page.locator(tid(`${baseId}-saving-spinner`)).waitFor({ timeout: 5000 });
       const spinMetrics = await measureRealContrast(page, [
@@ -1194,8 +1542,21 @@ try {
       for (const r of savedMetrics) {
         ck(`contrast [${style}/${mode}] ${r.name}`, r.found && r.ratio >= r.min && r.opacity === 1, JSON.stringify(r));
       }
-
       await ctx.close();
+
+      // R1 DoD 4 (Primary Button 3/3): Real keyboard Tab onto solid exact-match Vault Authorize button across ALL 10 themes!
+      const exactRun = await openSecretChat({
+        width: 1280, height: 900, themeStyle: style, themeMode: mode,
+        vaultKeys: [{ key: 'DASHSCOPE_API_KEY', description: '百炼默认主密钥' }, ...DEFAULT_VAULT_KEYS],
+      });
+      const hitExactAuth = await tabToTestId(exactRun.page, tid(`${baseId}-tab-vault`), `${baseId}-vault-authorize`, 8);
+      const exactFocusMetrics = await measureRealContrast(exactRun.page, [
+        { name: 'primary-vault-exact-focus-ring', selector: `${tid(`${baseId}-vault-authorize`)}:focus-visible`, mode: 'focusRing', min: 3.0 },
+      ]);
+      for (const r of exactFocusMetrics) {
+        ck(`contrast [${style}/${mode}] ${r.name}`, hitExactAuth && r.found && r.ringWidthPx >= 2 && r.ratio >= r.min && r.opacity === 1, JSON.stringify(r));
+      }
+      await exactRun.ctx.close();
     }
   }
 

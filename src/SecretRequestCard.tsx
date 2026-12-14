@@ -90,6 +90,7 @@ export default function SecretRequestCard({
   desktop: desktopProp,
   availableWidth,
   savingAction = 'manual',
+  scopeKey,
   testID = 'secret-request-card',
   bare = false,
 }: {
@@ -118,6 +119,8 @@ export default function SecretRequestCard({
   availableWidth?: number;
   /** 当前保存中动作类型，用于决定按钮文案「保存中」vs「授权中」。 */
   savingAction?: 'manual' | 'vault';
+  /** 完整作用域键（Hub/账号/网络/节点/卡/目标 ID），任一维变化时同步清空输入与状态。 */
+  scopeKey?: string;
   testID?: string;
   /** 放在聊天回复气泡里时不再画第二层边框/阴影/底板（气泡本身即容器）。 */
   bare?: boolean;
@@ -209,15 +212,25 @@ export default function SecretRequestCard({
     }
   }, [catalogStatus, exactVaultKey]);
 
-  // Reset vault selection & query immediately when scope changes, permissions drop, or source key disappears.
-  const vaultScopeKey = vaultOptions?.catalogScopeKey ?? '';
+  // #6230 R1 DoD 2: 换 Hub/账号/网络/节点/卡/变量时同步清空全部输入与本地交互态，杜绝旧明文残留。
+  const fullScopeResetKey = `${scopeKey ?? vaultOptions?.catalogScopeKey ?? ''}|${request.key}`;
+  const prevScopeResetRef = useRef(fullScopeResetKey);
   useEffect(() => {
+    if (prevScopeResetRef.current === fullScopeResetKey) return;
+    prevScopeResetRef.current = fullScopeResetKey;
+    userInteractedRef.current = false;
+    setValue('');
+    setShown(false);
+    setLocalError(null);
+    setHintExpanded(false);
+    setFocusedControl(null);
     setSelectedVaultKey(exactVaultKey ?? null);
     setVaultQuery('');
     setVaultVisibleCount(VAULT_INITIAL_VISIBLE);
     setBrowsingFullVault(false);
-    setLocalError(null);
-  }, [vaultScopeKey, request.key]);
+    setSourceMode(exactVaultKey ? 'vault' : 'manual');
+    vaultOptions?.onResetSaveToVault?.();
+  }, [fullScopeResetKey]);
 
   useEffect(() => {
     if (catalogStatus !== 'ready') {
@@ -323,6 +336,16 @@ export default function SecretRequestCard({
       ? ({ boxShadow: `inset 0 0 0 2px ${ringColor}` } as object)
       : ({ borderColor: ringColor, borderWidth: 2 } as object);
 
+  // #6230 R1 DoD 4: 实色主键使用 2px 卡片底分隔 + 2px 高对比外环（无原生双环），相邻两层对比度在全 10 主题均 >= 5.71:1（远超 3:1）。
+  const webSolidPrimaryFocusRing = (gapColor: string, ringColor: string) =>
+    Platform.OS === 'web'
+      ? ({
+          outlineStyle: 'none',
+          outlineWidth: 0,
+          boxShadow: `0 0 0 2px ${gapColor}, 0 0 0 4px ${ringColor}`,
+        } as object)
+      : ({ borderColor: gapColor, borderWidth: 2 } as object);
+
   const handleSwitchMode = (next: SecretInputSourceMode) => {
     if (saving || saved || readOnly) return;
     userInteractedRef.current = true;
@@ -349,6 +372,8 @@ export default function SecretRequestCard({
     }
     setLocalError(null);
     const toSubmit = value;
+    // #6230 R1 DoD 2: 有效提交取单次参数后立即清空输入框与显隐态（在途/拒绝/普通错误/未确认均不保留旧值，失败重填）。
+    setValue('');
     setShown(false);
     onSave(toSubmit);
   };
@@ -838,8 +863,8 @@ export default function SecretRequestCard({
                   style={({ pressed }) => [
                     {
                       height: inputHeight,
-                      minWidth: stackManualRow ? undefined : 88,
-                      paddingHorizontal: 16,
+                      ...(stackManualRow ? {} : { width: 112, minWidth: 112, flexShrink: 0 }),
+                      paddingHorizontal: 12,
                       borderRadius: radius.control,
                       flexDirection: 'row',
                       alignItems: 'center',
@@ -854,7 +879,11 @@ export default function SecretRequestCard({
                       borderColor: colors.border,
                     },
                     WEB_PRESSABLE_RESET,
-                    focusedControl === 'manual-submit' ? webFocusRing(focusRingCard) : null,
+                    focusedControl === 'manual-submit'
+                      ? (canSubmitManual || saving
+                          ? webSolidPrimaryFocusRing(surfaceBg, focusRingCard)
+                          : webFocusRing(focusRingCard))
+                      : null,
                   ]}
                 >
                   {saving ? (
@@ -1128,7 +1157,7 @@ export default function SecretRequestCard({
                         backgroundColor: pressed && !saving ? accentPressedBg : colors.accent,
                       },
                       WEB_PRESSABLE_RESET,
-                      focusedControl === 'vault-auth' ? webFocusRing(focusRingCard) : null,
+                      focusedControl === 'vault-auth' ? webSolidPrimaryFocusRing(surfaceBg, focusRingCard) : null,
                     ]}
                   >
                     {saving ? (
@@ -1495,7 +1524,11 @@ export default function SecretRequestCard({
                         borderColor: colors.border,
                       },
                       WEB_PRESSABLE_RESET,
-                      focusedControl === 'vault-auth' ? webFocusRing(focusRingCard) : null,
+                      focusedControl === 'vault-auth'
+                        ? (canSubmitVault || saving
+                            ? webSolidPrimaryFocusRing(surfaceBg, focusRingCard)
+                            : webFocusRing(focusRingCard))
+                        : null,
                     ]}
                   >
                     {saving ? (

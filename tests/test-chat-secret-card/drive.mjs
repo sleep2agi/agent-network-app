@@ -27,7 +27,7 @@ for (const [view, theme, saved] of [['desktop', 'light', false], ['desktop', 'da
       const rows = [{ task_id: 'task-secret', from_name: 'tester', to_name: alias, content: '我有一个新的 GITHUB 秘钥给我存一下',
         result: `🔑 ${fallback}，不要把它直接发在聊天里。（看不到卡片时：到这个 AI 的「设置 → 密钥」里添加 GITHUB_TOKEN）`,
         status: 'replied', created_at: new Date(t0).toISOString(), completed_at: new Date(t0 + 5000).toISOString(),
-        meta_json: JSON.stringify({ reply_secret_request: { node_id: 'n_fixture', key: 'GITHUB_TOKEN', label: 'GitHub 密钥', hint: '粘贴新的 GitHub token，提交后我能用，但不会在聊天里显示。' } }) }];
+        meta_json: JSON.stringify({ reply_secret_request: { node_id: 'n_sweep_a', key: 'GITHUB_TOKEN', label: 'GitHub 密钥', hint: '粘贴新的 GitHub token，提交后我能用，但不会在聊天里显示。' } }) }];
       if (saved) rows.unshift({ task_id: 'task-saved', from_name: 'tester', to_name: alias,
         content: '🔑 已在卡片里保存「GitHub 密钥」（GITHUB_TOKEN），下次启动后作为环境变量 GITHUB_TOKEN 可用。',
         result: '好的，重启后我就能用 GITHUB_TOKEN 了。', status: 'replied', created_at: new Date(t0 + 60000).toISOString() });

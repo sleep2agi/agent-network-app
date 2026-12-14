@@ -223,13 +223,16 @@ async function main() {
           ['focusRing/card', wcagContrastRatio(pickAccessibleColor(p.accent, p.card, 3.0, p.text), p.card), 3.0],
           ['focusRing/input', wcagContrastRatio(pickAccessibleColor(p.accent, p.inputBg, 3.0, p.text), p.inputBg), 3.0],
           ['focusRing/tonal', wcagContrastRatio(pickAccessibleColor(p.accent, p.tonalBg, 3.0, p.text), p.tonalBg), 3.0],
+          // #6230 R1 DoD 4: solid primary button offset focus ring (gap vs solid accent AND outer ring vs card surface)
+          ['solidPrimaryGap/accent', wcagContrastRatio(p.card, p.accent), 3.0],
+          ['solidPrimaryRing/card', wcagContrastRatio(pickAccessibleColor(p.accent, p.card, 3.0, p.text), p.card), 3.0],
         ];
         for (const [label, ratio, min] of checks) {
           if (ratio < min) fails.push(`${style}/${mode} ${label}=${ratio.toFixed(2)}<${min}`);
         }
       }
     }
-    ck('DoD 4: all 5 themes × light/dark (10 combos) pass WCAG 2.1 contrast across default/pressed/focus/error/success/warning',
+    ck('DoD 4: all 5 themes × light/dark (10 combos) pass WCAG 2.1 contrast across default/pressed/focus/solid-primary-focus/error/success/warning',
       fails.length === 0, fails.join('; '));
   }
 
@@ -237,6 +240,7 @@ async function main() {
   {
     const dir = import.meta.dir;
     const chatCardSrc = readFileSync(join(dir, 'ChatSecretCard.tsx'), 'utf8');
+    const cardSrc = readFileSync(join(dir, 'SecretRequestCard.tsx'), 'utf8');
     const chatScreenSrc = readFileSync(join(dir, 'ChatScreen.tsx'), 'utf8');
     ck('Wiring: ChatSecretCard uses synchronous submittingRef mutex, buildVaultCatalogEntries (full catalog), and fetchHubNode by nodeId',
       chatCardSrc.includes('submittingRef.current')
@@ -244,13 +248,26 @@ async function main() {
       && chatCardSrc.includes('fetchHubNode(cfg, { nodeId: request.nodeId })')
       && !chatCardSrc.includes('matchVaultKeysForRequest('));
     ck('Wiring: ChatSecretCard preserves applyState & vaultNote on live alreadySaved flip and avoids catalog refetch across saving/error',
-      chatCardSrc.includes('}, [scopeKey, request.nodeId, request.key, cardId]);')
+      chatCardSrc.includes('}, [scopeKey, request.nodeId, request.key, cardId, normalizedTargetNodeId]);')
       && chatCardSrc.includes('const needCatalog = phase !== \'saved\' && !readOnly && Boolean(cfg.networkId);')
       && chatCardSrc.includes('}, [cfg.serverUrl, cfg.token, cfg.networkId, catalogScopeKey, catalogAttempt, needCatalog]);'));
-    ck('Wiring: ChatScreen passes cardId, desktop, availableWidth & scoped canWriteNode to ChatSecretCard',
+    ck('Wiring (R1 DoD 1/3): ChatSecretCard enters same-scope nodeForbidden read-only on forbidden, blocks targetNodeId conflict, and matches status strictly by node_id',
+      chatCardSrc.includes('const [nodeForbidden, setNodeForbidden] = useState(false);')
+      && chatCardSrc.includes('const nodeTargetConflict = Boolean(normalizedTargetNodeId && normalizedTargetNodeId !== request.nodeId);')
+      && chatCardSrc.includes('if (listed.kind === \'forbidden\') {')
+      && chatCardSrc.includes('if (put.kind === \'forbidden\') {')
+      && chatCardSrc.includes('const hit = (sessions ?? []).find(s => s.node_id === request.nodeId);')
+      && !chatCardSrc.includes('s.node_id ? s.node_id === request.nodeId : Boolean(alias'));
+    ck('Wiring (R1 DoD 2/4): SecretRequestCard clears value immediately on submit, resets all state on scopeKey change, uses solid primary offset focus ring & fixed desktop submit width',
+      cardSrc.includes('setValue(\'\');\n    setShown(false);\n    onSave(toSubmit);')
+      && cardSrc.includes('const webSolidPrimaryFocusRing =')
+      && cardSrc.includes('width: 112, minWidth: 112, flexShrink: 0')
+      && cardSrc.includes('const fullScopeResetKey ='));
+    ck('Wiring: ChatScreen passes cardId, targetNodeId, matched alias, desktop, availableWidth & conflict-safe canWriteNode to ChatSecretCard',
       chatScreenSrc.includes('cardId={msgKey(item)}')
+      && chatScreenSrc.includes('targetNodeId={targetNode?.node_id ?? wantedNodeId ?? null}')
       && chatScreenSrc.includes('availableWidth={Math.max(1, replyCap.maxWidth')
-      && chatScreenSrc.includes('canWriteNode={targetNode?.node_id === secretCard.nodeId'));
+      && chatScreenSrc.includes('alias={(targetNode?.node_id ?? wantedNodeId ?? null) === secretCard.nodeId ? alias : undefined}'));
   }
 
   console.log(`\nsecret-request-card-6230: ${passed}/${passed + failed} passed`);

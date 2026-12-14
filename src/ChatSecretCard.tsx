@@ -35,6 +35,7 @@ import {
 export default function ChatSecretCard({
   cfg,
   alias,
+  targetNodeId,
   request,
   alreadySaved,
   onSaved,
@@ -45,6 +46,8 @@ export default function ChatSecretCard({
 }: {
   cfg: HubConfig;
   alias?: string;
+  /** 当前会话权威 node_id（若与 request.nodeId 冲突则直接禁写且绝不把当前会话别名套给其他节点）。 */
+  targetNodeId?: string | null;
   request: ChatSecretRequest;
   /** 后面的消息里已经有「已保存」⇒ 直接显示已保存（重开聊天时不重复写/唤醒）。 */
   alreadySaved: boolean;
@@ -68,6 +71,12 @@ export default function ChatSecretCard({
     }),
     [cfg.serverUrl, cfg.profileId, cfg.token, cfg.networkId, request.nodeId, cardId],
   );
+  const normalizedTargetNodeId = (targetNodeId ?? '').trim() || null;
+  const nodeTargetConflict = Boolean(normalizedTargetNodeId && normalizedTargetNodeId !== request.nodeId);
+  const trustedAlias = nodeTargetConflict
+    ? undefined
+    : (targetNodeId === undefined ? alias : (normalizedTargetNodeId === request.nodeId ? alias : undefined));
+  const fullCardScopeKey = `${scopeKey}|${request.key}|${normalizedTargetNodeId ?? ''}`;
   const catalogScopeKey = useMemo(
     () => chatSecretCardScopeKey({
       serverUrl: cfg.serverUrl,
@@ -85,6 +94,7 @@ export default function ChatSecretCard({
   const [error, setError] = useState<string | undefined>();
   const [applyState, setApplyState] = useState<ChatSecretApplyState>('idle');
   const [appliedActivation, setAppliedActivation] = useState<SecretActivation | null>(null);
+  const [nodeForbidden, setNodeForbidden] = useState(false);
   const [vaultCatalogStatus, setVaultCatalogStatus] = useState<SecretVaultCatalogStatus>(
     cfg.networkId ? 'loading' : 'unsupported',
   );
@@ -100,12 +110,13 @@ export default function ChatSecretCard({
   const commitGenRef = useRef(0);
   const catalogGenRef = useRef(0);
   const wokeRef = useRef(initialSaved);
-  const scopeKeyRef = useRef(scopeKey);
-  scopeKeyRef.current = scopeKey;
+  const scopeKeyRef = useRef(fullCardScopeKey);
+  scopeKeyRef.current = fullCardScopeKey;
   const alreadySavedRef = useRef(alreadySaved);
   alreadySavedRef.current = alreadySaved;
+  const prevCanWriteRef = useRef<boolean | null | undefined>(canWriteNode);
 
-  // Reset card state cleanly ONLY when scope (Hub / account / network / node / cardId) changes; drop late responses!
+  // Reset card state cleanly ONLY when scope (Hub / account / network / node / cardId / targetNodeId) changes; drop late responses!
   // Note: alreadySaved flipping false -> true right after our own live wake MUST NOT wipe applyState or vaultNote.
   useEffect(() => {
     commitGenRef.current += 1;
@@ -118,10 +129,19 @@ export default function ChatSecretCard({
     setError(undefined);
     setApplyState('idle');
     setAppliedActivation(null);
+    setNodeForbidden(false);
     setVaultNote(null);
     setSaveToVault(false);
     setInvalidatedVaultKey(null);
-  }, [scopeKey, request.nodeId, request.key, cardId]);
+  }, [scopeKey, request.nodeId, request.key, cardId, normalizedTargetNodeId]);
+
+  // 仅在外部明确重新确认有权（false -> true）时解除当前域的 nodeForbidden 只读锁。
+  useEffect(() => {
+    if (prevCanWriteRef.current === false && canWriteNode === true) {
+      setNodeForbidden(false);
+    }
+    prevCanWriteRef.current = canWriteNode;
+  }, [canWriteNode]);
 
   useEffect(() => {
     if (alreadySaved) {
@@ -138,7 +158,10 @@ export default function ChatSecretCard({
     autoApplyCtrl.current?.abort();
   }, []);
 
-  const readOnly = canWriteNode === false;
+  const readOnly = nodeTargetConflict || canWriteNode === false || nodeForbidden;
+  const readOnlyReason = nodeTargetConflict
+    ? '该密钥请求属于其他节点，当前会话已禁止写入。'
+    : '无权修改该节点密钥，请联系管理员。';
   const needCatalog = phase !== 'saved' && !readOnly && Boolean(cfg.networkId);
 
   // 只读本网络 Hub 保险库全量键名与安全用途元数据（永不含明文）；分态处理 loading / 403 / 404-501 / 网络失败。
@@ -188,11 +211,12 @@ export default function ChatSecretCard({
     setCatalogAttempt(n => n + 1);
   }, []);
 
-  const startAutoApply = (daemonId: string | null, activation?: SecretActivation) => {
+  const startAutoApply = (daemonId: string | null, activation?: SecretActivation, resolvedAlias?: string) => {
     autoApplyCtrl.current?.abort();
     const ctrl = new AbortController();
     autoApplyCtrl.current = ctrl;
     const startedScope = scopeKeyRef.current;
+    const effectiveAlias = resolvedAlias || trustedAlias || '';
     setAppliedActivation(activation ?? null);
     void runChatSecretAutoApply({
       activation,
@@ -203,16 +227,14 @@ export default function ChatSecretCard({
       },
       restartNode: () => runNodeLifecycleAction(cfg, 'restart_node', {
         node_id: request.nodeId,
-        alias: alias ?? '',
+        alias: effectiveAlias,
         ...(daemonId ? { lifecycle_daemon_node_id: daemonId } : {}),
       }),
       readNodeStatus: async () => {
         try {
-          const { sessions } = await fetchNodeStatus(cfg, alias);
-          // 按权威 node_id 核对目标；仅在旧 Hub 缺 node_id 时才回退 alias。
-          const hit = (sessions ?? []).find(s =>
-            s.node_id ? s.node_id === request.nodeId : Boolean(alias && s.alias === alias),
-          );
+          const { sessions } = await fetchNodeStatus(cfg, effectiveAlias || undefined);
+          // #6230 R1 DoD 3: 严格按可信 node_id 匹配；绝不采纳缺 node_id 的同名 session 行证明已生效。
+          const hit = (sessions ?? []).find(s => s.node_id === request.nodeId);
           if (!hit) return null;
           const inFlight = (hit as { process_in_flight_count?: unknown }).process_in_flight_count;
           return {
@@ -233,11 +255,11 @@ export default function ChatSecretCard({
   };
 
   const commitSecret = async (mode: { kind: 'manual'; value: string } | { kind: 'vault'; vaultKey: string }) => {
-    // 同步互斥：连点 + Enter 在首次 render 前即被拦住，强制只发 1 次节点 put。
+    // 同步互斥：连点 + Enter 在首次 render 前即被拦住，强制只发 1 次节点 put；只读/冲突态严格 0 写。
     if (submittingRef.current || phase === 'saving' || phase === 'saved' || readOnly || !cfg.networkId) return;
     submittingRef.current = true;
     const gen = ++commitGenRef.current;
-    const startedScope = scopeKey;
+    const startedScope = fullCardScopeKey;
     const ctrl = new AbortController();
     live.current = ctrl;
     setSavingAction(mode.kind);
@@ -250,11 +272,27 @@ export default function ChatSecretCard({
 
     try {
       let daemonId: string | null = null;
+      let resolvedNodeAlias: string | undefined = trustedAlias;
       try {
         const { node } = await fetchHubNode(cfg, { nodeId: request.nodeId });
         if (isStale()) return;
-        if (node && node.node_id === request.nodeId) {
-          daemonId = node.lifecycle_daemon_node_id ?? null;
+        if (node) {
+          if (node.node_id && node.node_id !== request.nodeId) {
+            setNodeForbidden(true);
+            setPhase('idle');
+            setError('该密钥请求与目标节点不一致，已禁止写入。');
+            return;
+          }
+          if (node.viewer_can?.permission_mode === false) {
+            setNodeForbidden(true);
+            setPhase('idle');
+            setError(secretSaveErrorText('forbidden'));
+            return;
+          }
+          if (node.node_id === request.nodeId) {
+            daemonId = node.lifecycle_daemon_node_id ?? null;
+            if (node.alias) resolvedNodeAlias = node.alias;
+          }
         }
       } catch { /* fallback to independent node scope */ }
       if (isStale()) return;
@@ -268,7 +306,14 @@ export default function ChatSecretCard({
         if (isStale()) return;
         if (listed.kind !== 'ready') {
           lastErrorKind = listed.kind;
-          if (listed.kind === 'forbidden' || listed.kind === 'invalid') break;
+          if (listed.kind === 'forbidden') {
+            // #6230 R1 DoD 1: 节点写拒绝立即清敏并在同域落入只读无权态（0 写按钮、0 显隐入口）。
+            setNodeForbidden(true);
+            setPhase('idle');
+            setError(secretSaveErrorText('forbidden'));
+            return;
+          }
+          if (listed.kind === 'invalid') break;
           continue;
         }
         const isCrossNameMapping = mode.kind === 'vault' && mode.vaultKey !== request.key;
@@ -296,14 +341,12 @@ export default function ChatSecretCard({
             }
           }
           let activation: SecretActivation = put.snapshot.activation;
-          // Daemon 托管子节点：若在线且支持热生效/节点密钥，补发只带 key 名的 reload 拿权威 activation。
+          // Daemon 托管子节点：若在线且支持热生效/节点密钥，补发只带 key 名的 reload 拿权威 activation（严格按 node_id 匹配）。
           if (scope.daemonId !== null) {
             try {
-              const { sessions } = await fetchNodeStatus(cfg, alias);
+              const { sessions } = await fetchNodeStatus(cfg, resolvedNodeAlias || undefined);
               if (isStale()) return;
-              const hit = (sessions ?? []).find(s =>
-                s.node_id ? s.node_id === request.nodeId : Boolean(alias && s.alias === alias),
-              );
+              const hit = (sessions ?? []).find(s => s.node_id === request.nodeId);
               if (hit && hit.status !== 'offline' && (hit.secrets_hot_capable === true || hit.node_secrets_capable === true)) {
                 const reloaded = await scopedSecrets(
                   cfg,
@@ -323,7 +366,15 @@ export default function ChatSecretCard({
             markChatSecretSavedLocally(scopeKey, request.nodeId, request.key, cardId);
           }
           setPhase('saved');
-          startAutoApply(daemonId, activation);
+          startAutoApply(daemonId, activation, resolvedNodeAlias);
+          return;
+        }
+
+        if (put.kind === 'forbidden') {
+          // #6230 R1 DoD 1: 节点 put 明确拒绝，立即在同域转为只读无权态，绝不保留实色保存/显隐/授权入口。
+          setNodeForbidden(true);
+          setPhase('idle');
+          setError(secretSaveErrorText('forbidden'));
           return;
         }
 
@@ -337,8 +388,7 @@ export default function ChatSecretCard({
           break;
         }
         if (
-          put.kind === 'forbidden'
-          || put.kind === 'invalid'
+          put.kind === 'invalid'
           || put.kind === 'vault_key_missing'
           || put.kind === 'vault_unavailable'
           || lastErrorKind === 'vault_mapping_unsupported'
@@ -369,8 +419,8 @@ export default function ChatSecretCard({
   const savedStatusText = useMemo(() => {
     if (phase !== 'saved') return undefined;
     if (applyState === 'idle') return `${request.key} 已保存。`;
-    return chatSecretCardStatusText(applyState, appliedActivation, alias);
-  }, [phase, applyState, appliedActivation, alias, request.key]);
+    return chatSecretCardStatusText(applyState, appliedActivation, trustedAlias);
+  }, [phase, applyState, appliedActivation, trustedAlias, request.key]);
 
   const savedStatusTone: 'success' | 'warning' | 'neutral' =
     applyState === 'shadowed' || applyState === 'waiting_idle' || applyState === 'unconfirmed'
@@ -382,11 +432,13 @@ export default function ChatSecretCard({
   return (
     <SecretRequestCard
       testID={`chat-secret-${request.key}`}
+      scopeKey={fullCardScopeKey}
       bare
-      nodeAlias={alias}
+      nodeAlias={trustedAlias}
       desktop={desktop}
       availableWidth={availableWidth}
       readOnly={readOnly}
+      readOnlyReason={readOnlyReason}
       request={{
         key: request.key,
         ...(request.label ? { label: request.label } : {}),

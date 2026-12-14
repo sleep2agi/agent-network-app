@@ -6629,12 +6629,20 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                                 {secretCard ? (
                                   <ChatSecretCard
                                     cfg={cfg}
-                                    alias={alias}
+                                    alias={(targetNode?.node_id ?? wantedNodeId ?? null) === secretCard.nodeId ? alias : undefined}
+                                    targetNodeId={targetNode?.node_id ?? wantedNodeId ?? null}
                                     request={secretCard}
                                     cardId={msgKey(item)}
                                     desktop={desktop}
                                     availableWidth={Math.max(1, replyCap.maxWidth - 2 * spacing.lg - (item.late ? spacing.sm + 3 : 0))}
-                                    canWriteNode={targetNode?.node_id === secretCard.nodeId ? (targetNode.viewer_can?.permission_mode ?? null) : null}
+                                    canWriteNode={
+                                      (targetNode?.node_id ?? wantedNodeId ?? null)
+                                      && (targetNode?.node_id ?? wantedNodeId ?? null) !== secretCard.nodeId
+                                        ? false
+                                        : targetNode?.node_id === secretCard.nodeId
+                                          ? (targetNode.viewer_can?.permission_mode ?? null)
+                                          : null
+                                    }
                                     alreadySaved={secretSavedAfter(secretConfirmRows, secretCard.key, item.completed_at ?? item.created_at)}
                                     onSaved={sendPlainText}
                                   />
