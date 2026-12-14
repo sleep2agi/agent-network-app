@@ -720,6 +720,10 @@
     "codex-model-source-6198/drive.mjs": {
       "kind": "stub",
       "secs": 110
+    },
+    "hub-provider-preset-minimal-6207/drive.mjs": {
+      "kind": "stub",
+      "secs": 75
     }
   }
 }

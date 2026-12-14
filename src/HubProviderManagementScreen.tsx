@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, useMemo } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from './ui-text';
+import { Ionicons } from './icons';
 import { fetchHostSupervisors, fetchHubNodes, fetchNodeStatus, type HubConfig, type HubNode, type HostSupervisorDaemon } from './api';
 import {
   readHubProviderCatalogInfo,
@@ -36,26 +37,63 @@ import { OpenCodeV2UpgradeCompactSummary } from './OpenCodeV2UpgradePrompt';
 import {
   HUB_PROVIDER_PRESETS,
   applyHubProviderPreset,
+  buildHubProviderSummary,
   detectHubProviderPresetId,
+  findExactMatchingHubProviderPreset,
+  getHubProviderPreset,
+  isCommonHubProviderPresetId,
+  sameHubProviderEndpoint,
+  type HubProviderCommonPresetId,
   type HubProviderPresetId,
 } from './hub-provider-presets';
 import { confusableSecretGroups, isInConfusableGroup } from './secret-name-hints';
 import { readHubTokenNames } from './hub-token-management-api';
 import {
   EMPTY_HUB_PROVIDER,
+  classifyHubProviderSaveTestOutcome,
   hubProviderInput,
   parseHubProviderModelsInput,
+  resolveHubProviderTestAvailability,
   sanitizeHubProviderKey,
+  shouldTriggerPostSaveTest,
   toggleHubProviderModel,
+  validateHubProviderForm,
   type HubProvider,
+  type HubProviderFieldKey,
   type HubProviderForm,
+  type HubProviderSaveTestPhase,
+  type HubProviderTestCapability,
 } from './hub-provider-management';
 import { providerWriteTransportAllowed, providerHttpWarning } from './daemon-provider-management-api';
-import { buttonStyle, buttonTextStyle } from './elevation';
+import { buttonStyle, buttonTextStyle, shadowOnly } from './elevation';
 import { useTranslation } from './i18n-react';
+import { uiScale } from './ui-scale';
 import './i18n-hub-provider-management';
 import './i18n-provider-management';
-import { colors, onThemeChange, spacing, radius, type } from './theme';
+import { colors, mixHex, onThemeChange, radius, spacing, themeMode, type } from './theme';
+
+type EditBaseline = {
+  id: string;
+  revision: number;
+  baseUrl: string;
+  credentialPresent: boolean;
+};
+
+type SaveTestState = {
+  phase: HubProviderSaveTestPhase;
+  providerId: string | null;
+  revision: number | null;
+  latencyMs: number | null;
+  outcome: HubProviderTestOutcome | null;
+};
+
+const IDLE_SAVE_TEST: SaveTestState = {
+  phase: 'idle',
+  providerId: null,
+  revision: null,
+  latencyMs: null,
+  outcome: null,
+};
 
 export default function HubProviderManagementScreen({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void }) {
   // Remount on identity changes: no frame of another network's catalog or key.
@@ -64,9 +102,30 @@ export default function HubProviderManagementScreen({ cfg, onBack }: { cfg: HubC
 
 function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void }) {
   const { t } = useTranslation();
-  const [, setThemeTick] = useState(0);
+  const [themeTick, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
-  const wide = useWindowDimensions().width >= 1000;
+  const { width: winWidth } = useWindowDimensions();
+  const wide = winWidth >= 1000;
+  const narrowPhone = winWidth <= 420;
+  const compactLayout = winWidth <= 350 || uiScale().fontMultiplier > 1.12;
+  const isWeb = Platform.OS === 'web';
+
+  const palette = useMemo(() => {
+    void themeTick;
+    const isLight = themeMode() === 'light';
+    return {
+      errorText: mixHex(colors.failed, colors.text, 0.22),
+      warnText: isLight ? mixHex(colors.blocked, colors.text, 0.36) : colors.blocked,
+      okText: isLight ? mixHex(colors.running, colors.text, 0.12) : colors.running,
+      errorSurface: mixHex(colors.card, colors.failed, isLight ? 0.06 : 0.12),
+      warnSurface: mixHex(colors.card, colors.blocked, isLight ? 0.07 : 0.12),
+      okSurface: mixHex(colors.card, colors.running, isLight ? 0.06 : 0.12),
+      primaryPressedBg: mixHex(colors.accent, colors.text, 0.14),
+      tonalPressedBg: mixHex(colors.tonalBg, colors.accent, 0.08),
+      accentPressedText: mixHex(colors.accent, colors.text, 0.14),
+    };
+  }, [themeTick]);
+
   const [rows, setRows] = useState<HubProvider[] | null>(null);
   const [daemons, setDaemons] = useState<HostSupervisorDaemon[] | null>(null);
   const [v2Nodes, setV2Nodes] = useState<HubNode[] | null>(null);
@@ -77,9 +136,17 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const [v2RecheckCompletedIds, setV2RecheckCompletedIds] = useState<Record<string, boolean>>({});
   const [form, setForm] = useState<HubProviderForm>({ ...EMPTY_HUB_PROVIDER });
   const [selectedPreset, setSelectedPreset] = useState<HubProviderPresetId | null>(null);
+  const [advancedExpanded, setAdvancedExpanded] = useState(true);
+  const [editBaseline, setEditBaseline] = useState<EditBaseline | null>(null);
+  const [credentialBoundBaseUrl, setCredentialBoundBaseUrl] = useState<string | null>(null);
+  const [credentialClearedByEndpointChange, setCredentialClearedByEndpointChange] = useState(false);
+  const [touchedFields, setTouchedFields] = useState<Partial<Record<HubProviderFieldKey, boolean>>>({});
+  const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [focusedControl, setFocusedControl] = useState<string | null>(null);
   const [credentialMode, setCredentialMode] = useState<'key' | 'reference'>('key');
   const [secretReferences, setSecretReferences] = useState(false);
   const [secretNames, setSecretNames] = useState<string[] | null>(null);
+  const [refreshingSecrets, setRefreshingSecrets] = useState(false);
   const [chosen, choose] = useState<string | null>(null);
   const [targets, setTargets] = useState<string[]>([]);
   const [confirm, setConfirm] = useState(false);
@@ -87,6 +154,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const [loading, setLoading] = useState(true);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [activeSubmitMode, setActiveSubmitMode] = useState<'save_and_test' | 'save_only' | null>(null);
+  const [saveTest, setSaveTest] = useState<SaveTestState>(IDLE_SAVE_TEST);
+  const [hubTestCapability, setHubTestCapability] = useState<HubProviderTestCapability>('unknown');
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testOutcomes, setTestOutcomes] = useState<Record<string, HubProviderTestOutcome>>({});
   const [discoveredModelsById, setDiscoveredModelsById] = useState<Record<string, string[]>>({});
@@ -96,31 +166,103 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const [syncing, setSyncing] = useState(false);
   const [syncSummaryNote, setSyncSummaryNote] = useState<{ tone: 'ok' | 'warn' | 'failed'; text: string } | null>(null);
   const [syncReceipts, setSyncReceipts] = useState<Record<string, HubProviderSyncItemResult>>({});
+
+  const scrollRef = useRef<ScrollView | null>(null);
+  const formCardYRef = useRef(0);
+  const fieldRefs = useRef<Partial<Record<HubProviderFieldKey, any>>>({});
+  const fieldYRef = useRef<Partial<Record<HubProviderFieldKey, number>>>({});
+  const pendingFocusFieldRef = useRef<HubProviderFieldKey | null>(null);
   const controller = useRef<AbortController | null>(null);
   const reading = useRef<AbortController | null>(null);
+  const secretsReading = useRef<AbortController | null>(null);
   const bindingsReading = useRef<AbortController | null>(null);
   const testingCtrl = useRef<AbortController | null>(null);
   const syncingCtrl = useRef<AbortController | null>(null);
   const v2RecheckLocks = useRef<Set<string>>(new Set());
   const v2RecheckEpoch = useRef(0);
+  const saveFlowEpoch = useRef(0);
+  const cardTestEpoch = useRef(0);
   const locked = useRef(false);
   const live = useRef(true);
+
   const secure = providerWriteTransportAllowed(cfg.serverUrl);
   const provider = rows?.find(p => p.id === chosen);
   const selectedDaemons = daemons?.filter(d => targets.includes(d.daemon_node_id)) ?? [];
   const canBind = !!provider?.enabled && provider.credential_present && provider.protocol === 'openai-responses' && secure;
   const canApplyV2 = !!provider && isHubProviderApplicableToOpenCodeV2(provider) && secure;
+
+  const extraLabelsByPreset = useMemo(() => {
+    const out: Partial<Record<HubProviderCommonPresetId, readonly string[]>> = {};
+    for (const preset of HUB_PROVIDER_PRESETS) {
+      if (preset.presetId === 'custom') continue;
+      out[preset.presetId] = [t(preset.nameKey)];
+    }
+    return out;
+  }, [t]);
+
+  const scrollToForm = () => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTo({ y: Math.max(0, formCardYRef.current - 12), animated: true });
+    }
+  };
+
+  const focusField = (fieldKey: HubProviderFieldKey, opts?: { scroll?: boolean }) => {
+    const shouldScroll = opts?.scroll !== false;
+    const run = () => {
+      const target = fieldRefs.current[fieldKey];
+      if (target && typeof target.focus === 'function') {
+        target.focus({ preventScroll: !shouldScroll });
+      }
+      if (!shouldScroll) return;
+      if (isWeb && target && typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ block: 'center', behavior: 'instant' });
+        return;
+      }
+      if (scrollRef.current) {
+        const offset = fieldYRef.current[fieldKey];
+        if (typeof offset === 'number') {
+          scrollRef.current.scrollTo({ y: Math.max(0, formCardYRef.current + offset - 24), animated: true });
+        }
+      }
+    };
+    requestAnimationFrame(() => run());
+  };
+
+  useEffect(() => {
+    const pending = pendingFocusFieldRef.current;
+    if (!pending) return;
+    if (pending !== 'key' && pending !== 'secretKeyRef' && !advancedExpanded) return;
+    pendingFocusFieldRef.current = null;
+    focusField(pending, { scroll: pending !== 'key' });
+  }, [advancedExpanded, credentialMode, form.id, form.revision]);
+
   const load = async () => {
     if (locked.current) return;
     reading.current?.abort();
-    const ctrl = new AbortController(); reading.current = ctrl;
-    setLoading(true); setRows(null); setDaemons(null); setV2Nodes(null); choose(null); setTargets([]); setConfirm(false); setReceipts({}); setV2Receipts({});
+    const ctrl = new AbortController();
+    reading.current = ctrl;
+    saveFlowEpoch.current += 1;
+    cardTestEpoch.current += 1;
+    setLoading(true);
+    setRows(null);
+    setDaemons(null);
+    setV2Nodes(null);
+    choose(null);
+    setTargets([]);
+    setConfirm(false);
+    setReceipts({});
+    setV2Receipts({});
     v2RecheckEpoch.current += 1;
     v2RecheckLocks.current.clear();
     setV2RecheckingIds({});
     setV2RecheckFeedback({});
     setV2RecheckCompletedIds({});
-    setTestOutcomes({}); setDiscoveredModelsById({}); setBindingsOutcome(null); setSyncSelection([]); setSyncSummaryNote(null); setSyncReceipts({});
+    setTestOutcomes({});
+    setDiscoveredModelsById({});
+    setBindingsOutcome(null);
+    setSyncSelection([]);
+    setSyncSummaryNote(null);
+    setSyncReceipts({});
     const [catalog, hosts, names, nodeList, statusRes] = await Promise.all([
       readHubProviderCatalogInfo(cfg, ctrl.signal),
       fetchHostSupervisors(cfg),
@@ -130,16 +272,37 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     ]);
     if (ctrl.signal.aborted || !live.current) return;
     setRows(catalog?.providers ?? null);
-    setSecretReferences(catalog?.secretReferences === true); setSecretNames(names);
+    setSecretReferences(catalog?.secretReferences === true);
+    setSecretNames(names);
     setDaemons(hosts.ok ? hosts.daemons.filter(d => d.online === true && typeof d.daemon_node_id === 'string') : null);
     setV2Nodes(nodeList ? enrichNodesWithStatusVersions(filterOpenCodeV2Nodes(nodeList.nodes), statusRes?.sessions) : []);
-    setLoading(false); setNote(catalog === null ? 'hubProvider.unconfirmed' : '');
+    setLoading(false);
+    setNote(catalog === null ? 'hubProvider.unconfirmed' : '');
   };
+
+  const refreshSecretListOnly = async () => {
+    if (refreshingSecrets || busy) return;
+    secretsReading.current?.abort();
+    const ctrl = new AbortController();
+    secretsReading.current = ctrl;
+    setRefreshingSecrets(true);
+    try {
+      const names = await readHubTokenNames(cfg, ctrl.signal);
+      if (ctrl.signal.aborted || !live.current) return;
+      setSecretNames(names);
+    } finally {
+      if (live.current) setRefreshingSecrets(false);
+    }
+  };
+
   useEffect(() => {
-    live.current = true; void load();
+    live.current = true;
+    void load();
     return () => {
       live.current = false;
+      saveFlowEpoch.current += 1;
       reading.current?.abort();
+      secretsReading.current?.abort();
       controller.current?.abort();
       bindingsReading.current?.abort();
       testingCtrl.current?.abort();
@@ -148,6 +311,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       v2RecheckLocks.current.clear();
     };
   }, []);
+
   const refreshBindings = async (providerId: string) => {
     bindingsReading.current?.abort();
     const ctrl = new AbortController();
@@ -158,6 +322,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     setBindingsOutcome(outcome);
     setBindingsLoading(false);
   };
+
   useEffect(() => {
     bindingsReading.current?.abort();
     setBindingsOutcome(null);
@@ -168,68 +333,320 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     if (!chosen) return;
     void refreshBindings(chosen);
   }, [chosen]);
+
   // 只差大小写/下划线的密钥名（TM_PAT 与 TMPAT）在这里是「选错就换了一把钥匙」：标出来。
   const confusableGroups = useMemo(() => confusableSecretGroups(secretNames ?? []), [secretNames]);
-  const activePreset = selectedPreset ?? detectHubProviderPresetId(form);
+  const detectedPreset = useMemo(() => detectHubProviderPresetId(form), [form.id, form.baseUrl]);
+  const activePreset = selectedPreset ?? detectedPreset;
+  const exactMatchedPreset = useMemo(
+    () => findExactMatchingHubProviderPreset(form, extraLabelsByPreset),
+    [form, extraLabelsByPreset],
+  );
+  const referencePresetId: HubProviderCommonPresetId | null = useMemo(() => {
+    if (exactMatchedPreset) return exactMatchedPreset;
+    if (isCommonHubProviderPresetId(selectedPreset)) return selectedPreset;
+    if (isCommonHubProviderPresetId(detectedPreset)) return detectedPreset;
+    return null;
+  }, [exactMatchedPreset, selectedPreset, detectedPreset]);
+
   const formModelsList = useMemo(() => parseHubProviderModelsInput(form.models), [form.models]);
   const formDiscoveredModels = form.id ? (discoveredModelsById[form.id] ?? []) : [];
+  const existingIds = useMemo(() => (rows ?? []).map(r => r.id), [rows]);
+  const duplicateExistingRow = useMemo(
+    () => (form.revision === 0 && form.id.trim() ? (rows ?? []).find(r => r.id === form.id.trim()) ?? null : null),
+    [rows, form.revision, form.id],
+  );
+
+  const endpointDivergedFromEditBaseline = Boolean(
+    form.revision > 0
+      && editBaseline
+      && editBaseline.revision === form.revision
+      && editBaseline.credentialPresent
+      && !sameHubProviderEndpoint(form.baseUrl, editBaseline.baseUrl),
+  );
+  const hasFreshCredential = credentialMode === 'key'
+    ? sanitizeHubProviderKey(form.key).length > 0
+    : Boolean(form.secretKeyRef);
+  const requireFreshCredential = endpointDivergedFromEditBaseline
+    || (form.revision > 0 && editBaseline !== null && !editBaseline.credentialPresent);
+  const showEndpointReauthNotice = (endpointDivergedFromEditBaseline || credentialClearedByEndpointChange) && !hasFreshCredential;
+  const canKeepExistingCredential = Boolean(
+    form.revision > 0
+      && editBaseline
+      && editBaseline.revision === form.revision
+      && editBaseline.credentialPresent
+      && !endpointDivergedFromEditBaseline,
+  );
+
+  const validation = useMemo(
+    () => validateHubProviderForm(form, {
+      credentialMode,
+      secretReferences,
+      secretNames,
+      existingIds,
+      requireFreshCredential,
+    }),
+    [form, credentialMode, secretReferences, secretNames, existingIds, requireFreshCredential],
+  );
+
+  const visibleErrors = useMemo(() => {
+    const out: Partial<Record<HubProviderFieldKey, string>> = {};
+    for (const [k, code] of Object.entries(validation.errors) as [HubProviderFieldKey, string][]) {
+      if (submitAttempted || touchedFields[k]) out[k] = code;
+    }
+    return out;
+  }, [validation.errors, submitAttempted, touchedFields]);
+
+  const summary = useMemo(
+    () => buildHubProviderSummary(form, {
+      narrow: narrowPhone || compactLayout,
+      referencePresetId,
+      extraLabels: referencePresetId ? extraLabelsByPreset[referencePresetId] : undefined,
+      translate: t,
+    }),
+    [form, narrowPhone, compactLayout, referencePresetId, extraLabelsByPreset, t],
+  );
+
+  const advancedSubtitle = useMemo(() => {
+    if (exactMatchedPreset) {
+      const preset = getHubProviderPreset(exactMatchedPreset);
+      return t('hubProvider.advancedPrefilled', { name: preset ? t(preset.nameKey) : exactMatchedPreset });
+    }
+    if (referencePresetId) return t('hubProvider.advancedModified');
+    return t('hubProvider.advancedCustom');
+  }, [exactMatchedPreset, referencePresetId, t]);
+
+  const testAvailability = useMemo(
+    () => resolveHubProviderTestAvailability({ enabled: form.enabled, testCapability: hubTestCapability }),
+    [form.enabled, hubTestCapability],
+  );
+
+  const showMiniMaxProtocolHint = activePreset === 'minimax'
+    || (form.protocol === 'anthropic-messages' && /minimax/i.test(`${form.id} ${form.label}`));
+
+  const resetFormFeedback = () => {
+    setSubmitAttempted(false);
+    setTouchedFields({});
+    setSaveTest(IDLE_SAVE_TEST);
+    setCredentialClearedByEndpointChange(false);
+  };
+
+  const startNewConfig = () => {
+    saveFlowEpoch.current += 1;
+    setSelectedPreset(null);
+    setCredentialMode('key');
+    setForm({ ...EMPTY_HUB_PROVIDER });
+    setEditBaseline(null);
+    setCredentialBoundBaseUrl(null);
+    setAdvancedExpanded(true);
+    resetFormFeedback();
+    scrollToForm();
+  };
+
+  const loadRowForEdit = (target: HubProvider) => {
+    saveFlowEpoch.current += 1;
+    const nextForm: HubProviderForm = {
+      ...target,
+      models: target.models.join(', '),
+      key: '',
+      ...(target.secret_key_ref ? { secretKeyRef: target.secret_key_ref } : {}),
+    };
+    const exactPreset = findExactMatchingHubProviderPreset(nextForm, extraLabelsByPreset);
+    setCredentialMode(target.secret_key_ref ? 'reference' : 'key');
+    setForm(nextForm);
+    setEditBaseline({
+      id: target.id,
+      revision: target.revision,
+      baseUrl: target.baseUrl,
+      credentialPresent: target.credential_present,
+    });
+    setCredentialBoundBaseUrl(target.baseUrl);
+    setSelectedPreset(exactPreset);
+    setAdvancedExpanded(exactPreset === null);
+    resetFormFeedback();
+    scrollToForm();
+  };
+
   const field = (name: keyof HubProviderForm, value: string) => {
-    setSelectedPreset(null);
     const nextValue = name === 'key' ? sanitizeHubProviderKey(value) : value;
-    setForm(f => ({ ...f, [name]: nextValue }));
-  };
-  const toggleFormDiscoveredModel = (modelId: string) => {
-    setSelectedPreset(null);
-    setForm(f => ({ ...f, models: toggleHubProviderModel(f.models, modelId) }));
-  };
-  const toggleCardDiscoveredModel = (targetProvider: HubProvider, modelId: string) => {
-    setSelectedPreset(null);
-    if (form.id === targetProvider.id && form.revision === targetProvider.revision) {
-      setForm(f => ({ ...f, models: toggleHubProviderModel(f.models, modelId) }));
+    if (name === 'key') {
+      if (nextValue.length > 0) {
+        setCredentialBoundBaseUrl(form.baseUrl.trim() || null);
+        setCredentialClearedByEndpointChange(false);
+      }
+      setForm(f => ({ ...f, key: nextValue }));
       return;
     }
-    setCredentialMode(targetProvider.secret_key_ref ? 'reference' : 'key');
-    setForm({
+    if (name === 'baseUrl') {
+      const prevBound = credentialBoundBaseUrl ?? (editBaseline?.revision === form.revision ? editBaseline.baseUrl : null);
+      const endpointChanged = Boolean(prevBound && !sameHubProviderEndpoint(nextValue, prevBound));
+      const hadCred = Boolean(form.key || form.secretKeyRef);
+      if (endpointChanged) {
+        if (hadCred || (editBaseline?.revision === form.revision && editBaseline.credentialPresent)) {
+          setCredentialClearedByEndpointChange(true);
+        }
+        setCredentialBoundBaseUrl(null);
+      }
+      setForm(f => ({
+        ...f,
+        baseUrl: nextValue,
+        ...(endpointChanged ? { key: '', secretKeyRef: undefined } : {}),
+      }));
+      return;
+    }
+    setForm(f => ({ ...f, [name]: nextValue }));
+  };
+
+  const toggleFormDiscoveredModel = (modelId: string) => {
+    setForm(f => ({ ...f, models: toggleHubProviderModel(f.models, modelId) }));
+  };
+
+  const toggleCardDiscoveredModel = (targetProvider: HubProvider, modelId: string) => {
+    if (form.id === targetProvider.id && form.revision === targetProvider.revision) {
+      setForm(f => ({ ...f, models: toggleHubProviderModel(f.models, modelId) }));
+      setAdvancedExpanded(true);
+      return;
+    }
+    const nextForm: HubProviderForm = {
       ...targetProvider,
       models: toggleHubProviderModel(targetProvider.models.join(', '), modelId),
       key: '',
       ...(targetProvider.secret_key_ref ? { secretKeyRef: targetProvider.secret_key_ref } : {}),
+    };
+    setCredentialMode(targetProvider.secret_key_ref ? 'reference' : 'key');
+    setForm(nextForm);
+    setEditBaseline({
+      id: targetProvider.id,
+      revision: targetProvider.revision,
+      baseUrl: targetProvider.baseUrl,
+      credentialPresent: targetProvider.credential_present,
     });
+    setCredentialBoundBaseUrl(targetProvider.baseUrl);
+    setSelectedPreset(null);
+    setAdvancedExpanded(true);
+    resetFormFeedback();
+    scrollToForm();
   };
+
   const choosePreset = (presetId: HubProviderPresetId, localizedLabel?: string) => {
+    saveFlowEpoch.current += 1;
+    setSaveTest(IDLE_SAVE_TEST);
+    setSubmitAttempted(false);
+    setTouchedFields({});
+
+    const prevUrl = form.baseUrl.trim();
+    const hadCred = Boolean(form.key || form.secretKeyRef);
+    const nextForm = applyHubProviderPreset(
+      form,
+      presetId,
+      presetId === 'custom' ? undefined : { label: localizedLabel },
+    );
+    const targetUrl = nextForm.baseUrl.trim();
+    const switchedToDifferentEndpoint = Boolean(
+      prevUrl && (!targetUrl || !sameHubProviderEndpoint(prevUrl, targetUrl)),
+    );
+    const clearedCreds = switchedToDifferentEndpoint
+      && (hadCred || (form.revision > 0 && editBaseline?.credentialPresent));
+
     setSelectedPreset(presetId);
-    setForm(prev => applyHubProviderPreset(prev, presetId, presetId === 'custom' ? undefined : { label: localizedLabel }));
+    setForm(nextForm);
+    setCredentialClearedByEndpointChange(Boolean(clearedCreds));
+    if (switchedToDifferentEndpoint) {
+      setCredentialBoundBaseUrl(null);
+    } else if (targetUrl && hadCred) {
+      setCredentialBoundBaseUrl(targetUrl);
+    }
+
+    if (presetId === 'custom') {
+      setAdvancedExpanded(true);
+      if (nextForm.revision === 0) {
+        pendingFocusFieldRef.current = 'id';
+        focusField('id');
+      }
+      return;
+    }
+
+    const matchesAllSix = findExactMatchingHubProviderPreset(nextForm, extraLabelsByPreset) === presetId;
+    if (nextForm.revision === 0) {
+      setAdvancedExpanded(false);
+      const willConflict = Boolean(rows?.some(r => r.id === nextForm.id));
+      if (!willConflict && credentialMode === 'key') {
+        pendingFocusFieldRef.current = 'key';
+        focusField('key', { scroll: false });
+      }
+    } else {
+      setAdvancedExpanded(!matchesAllSix);
+    }
   };
+
+  const toggleAdvanced = () => {
+    if (advancedExpanded) {
+      // If collapsing while an advanced field already has an error, keep expanded and focus first offending field.
+      const hasDraftContent = Boolean(form.id.trim() || form.label.trim() || form.baseUrl.trim() || form.models.trim());
+      if (validation.hasAdvancedError && (submitAttempted || Object.keys(touchedFields).length > 0 || hasDraftContent)) {
+        const nextTouched: Partial<Record<HubProviderFieldKey, boolean>> = { ...touchedFields };
+        for (const k of ['id', 'label', 'baseUrl', 'models', 'protocol'] as const) {
+          if (validation.errors[k]) nextTouched[k] = true;
+        }
+        setTouchedFields(nextTouched);
+        if (validation.firstAdvancedErrorField) {
+          pendingFocusFieldRef.current = validation.firstAdvancedErrorField;
+          focusField(validation.firstAdvancedErrorField);
+        }
+        return;
+      }
+      setAdvancedExpanded(false);
+      return;
+    }
+    setAdvancedExpanded(true);
+  };
+
+  const applyTestOutcomeToCatalog = (providerId: string, outcome: HubProviderTestOutcome) => {
+    setTestOutcomes(old => ({ ...old, [providerId]: outcome }));
+    if (outcome.kind === 'unsupported') {
+      setHubTestCapability('unsupported');
+      return;
+    }
+    if (outcome.kind === 'forbidden') {
+      setHubTestCapability('forbidden');
+      return;
+    }
+    if (outcome.kind === 'ok') {
+      setHubTestCapability('supported');
+      if (outcome.result.discovered_models && outcome.result.discovered_models.length > 0) {
+        setDiscoveredModelsById(old => ({ ...old, [providerId]: outcome.result.discovered_models! }));
+      }
+      setRows(old => (old ?? []).map(item => {
+        if (item.id !== providerId) return item;
+        if (outcome.result.provider) return outcome.result.provider;
+        return {
+          ...item,
+          verification: outcome.result.verification,
+          verified_at: outcome.result.verified_at,
+          verification_message: outcome.result.verification_message,
+          verification_latency_ms: outcome.result.verification_latency_ms,
+        };
+      }));
+    }
+  };
+
   const runConnectivityTest = async (targetProvider: HubProvider) => {
-    if (testingId || busy || !secure) return;
+    if (testingId || busy || locked.current || !secure) return;
     testingCtrl.current?.abort();
     const ctrl = new AbortController();
     testingCtrl.current = ctrl;
+    const epoch = cardTestEpoch.current + 1;
+    cardTestEpoch.current = epoch;
     setTestingId(targetProvider.id);
     try {
       const outcome = await testHubProviderConfig(cfg, targetProvider.id, ctrl.signal);
-      if (!live.current || ctrl.signal.aborted) return;
-      setTestOutcomes(old => ({ ...old, [targetProvider.id]: outcome }));
-      if (outcome.kind === 'ok') {
-        if (outcome.result.discovered_models && outcome.result.discovered_models.length > 0) {
-          setDiscoveredModelsById(old => ({ ...old, [targetProvider.id]: outcome.result.discovered_models! }));
-        }
-        setRows(old => (old ?? []).map(item => {
-          if (item.id !== targetProvider.id) return item;
-          if (outcome.result.provider) return outcome.result.provider;
-          return {
-            ...item,
-            verification: outcome.result.verification,
-            verified_at: outcome.result.verified_at,
-            verification_message: outcome.result.verification_message,
-            verification_latency_ms: outcome.result.verification_latency_ms,
-          };
-        }));
-      }
+      if (!live.current || ctrl.signal.aborted || cardTestEpoch.current !== epoch) return;
+      applyTestOutcomeToCatalog(targetProvider.id, outcome);
     } finally {
-      if (live.current) setTestingId(null);
+      if (live.current && cardTestEpoch.current === epoch) setTestingId(null);
     }
   };
+
   const runBatchSync = async (targetIds?: string[]) => {
     if (syncing || busy || !provider || !provider.enabled || !secure) return;
     syncingCtrl.current?.abort();
@@ -264,30 +681,250 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       if (live.current) setSyncing(false);
     }
   };
-  const save = async () => {
-    if (locked.current || !secure || rows === null || !hubProviderInput(form)
-      || (credentialMode === 'reference' && (!secretReferences || !form.secretKeyRef || !secretNames?.includes(form.secretKeyRef)))) return;
-    locked.current = true; setBusy(true); setNote('hubProvider.saving');
-    const ctrl = new AbortController(); controller.current = ctrl;
-    const captured = { ...form }; setForm(f => ({ ...f, key: '' }));
+
+  const submitForm = async (mode: 'save_and_test' | 'save_only') => {
+    if (locked.current || !secure || rows === null) return;
+    setSubmitAttempted(true);
+
+    if (!validation.valid) {
+      if (validation.isDuplicateId) {
+        scrollToForm();
+        return;
+      }
+      if (validation.hasAdvancedError) {
+        setAdvancedExpanded(true);
+      }
+      const targetField = validation.firstErrorField;
+      if (targetField) {
+        pendingFocusFieldRef.current = targetField;
+        focusField(targetField);
+      }
+      return;
+    }
+
+    if (!hubProviderInput(form)) return;
+
+    locked.current = true;
+    const runEpoch = saveFlowEpoch.current + 1;
+    saveFlowEpoch.current = runEpoch;
+    cardTestEpoch.current += 1;
+    setBusy(true);
+    setActiveSubmitMode(mode);
+    setNote(mode === 'save_and_test' ? 'hubProvider.saveAndTest.saving' : 'hubProvider.saving');
+    setSaveTest({
+      phase: 'saving',
+      providerId: form.id,
+      revision: form.revision,
+      latencyMs: null,
+      outcome: null,
+    });
+
+    controller.current?.abort();
+    const ctrl = new AbortController();
+    controller.current = ctrl;
+    const captured: HubProviderForm = { ...form };
+    const expectedRevision = captured.revision + 1;
+    // Clear plaintext API key immediately on submit.
+    setForm(f => ({ ...f, key: '' }));
+
     try {
       const saved = await saveHubProviderConfig(cfg, captured, ctrl.signal);
-      if (!live.current || ctrl.signal.aborted) return;
-      setNote(saved ? 'hubProvider.saved' : 'hubProvider.unconfirmed');
-      if (saved) {
-        setRows(old => [...(old ?? []).filter(p => p.id !== saved.id), saved]);
-        setTestOutcomes(old => { const next = { ...old }; delete next[saved.id]; return next; });
-        setForm({ ...saved, models: saved.models.join(', '), key: '', ...(saved.secret_key_ref ? { secretKeyRef: saved.secret_key_ref } : {}) });
-        choose(null); setTargets([]); setConfirm(false); setReceipts({});
+      if (!live.current || ctrl.signal.aborted || saveFlowEpoch.current !== runEpoch) return;
+
+      if (!saved) {
+        setNote('hubProvider.unconfirmed');
+        setSaveTest({
+          phase: 'save_unconfirmed',
+          providerId: captured.id,
+          revision: captured.revision,
+          latencyMs: null,
+          outcome: null,
+        });
+        return;
       }
-    } finally { captured.key = ''; locked.current = false; if (live.current) setBusy(false); }
+
+      // Update catalog & form to the confirmed Hub revision.
+      setRows(old => [...(old ?? []).filter(p => p.id !== saved.id), saved]);
+      setTestOutcomes(old => {
+        const next = { ...old };
+        delete next[saved.id];
+        return next;
+      });
+      const nextForm: HubProviderForm = {
+        ...saved,
+        models: saved.models.join(', '),
+        key: '',
+        ...(saved.secret_key_ref ? { secretKeyRef: saved.secret_key_ref } : {}),
+      };
+      setForm(nextForm);
+      setEditBaseline({
+        id: saved.id,
+        revision: saved.revision,
+        baseUrl: saved.baseUrl,
+        credentialPresent: saved.credential_present,
+      });
+      setCredentialBoundBaseUrl(saved.baseUrl);
+      setCredentialClearedByEndpointChange(false);
+      setSubmitAttempted(false);
+      setTouchedFields({});
+      choose(null);
+      setTargets([]);
+      setConfirm(false);
+      setReceipts({});
+
+      if (mode === 'save_only') {
+        setNote('hubProvider.saved');
+        setSaveTest({
+          phase: 'saved_only',
+          providerId: saved.id,
+          revision: saved.revision,
+          latencyMs: null,
+          outcome: null,
+        });
+        return;
+      }
+
+      if (!saved.enabled) {
+        setNote('hubProvider.saveAndTest.savedDisabled');
+        setSaveTest({
+          phase: 'saved_disabled_no_test',
+          providerId: saved.id,
+          revision: saved.revision,
+          latencyMs: null,
+          outcome: null,
+        });
+        return;
+      }
+
+      if (!shouldTriggerPostSaveTest({
+        mode,
+        saved,
+        expectedId: captured.id,
+        expectedRevision,
+        testCapability: hubTestCapability,
+      })) {
+        const degradedPhase = hubTestCapability === 'unsupported'
+          ? 'test_unsupported'
+          : hubTestCapability === 'forbidden'
+            ? 'test_forbidden'
+            : 'saved_only';
+        setNote(
+          degradedPhase === 'test_unsupported'
+            ? 'hubProvider.saveAndTest.savedUnsupported'
+            : degradedPhase === 'test_forbidden'
+              ? 'hubProvider.saveAndTest.savedForbidden'
+              : 'hubProvider.saved',
+        );
+        setSaveTest({
+          phase: degradedPhase,
+          providerId: saved.id,
+          revision: saved.revision,
+          latencyMs: null,
+          outcome: null,
+        });
+        return;
+      }
+
+      // Serial step 2: exact confirmed revision -> run test ONCE.
+      setNote('hubProvider.saveAndTest.testing');
+      setSaveTest({
+        phase: 'testing',
+        providerId: saved.id,
+        revision: saved.revision,
+        latencyMs: null,
+        outcome: null,
+      });
+      const outcome = await testHubProviderConfig(cfg, saved.id, ctrl.signal);
+      if (!live.current || ctrl.signal.aborted || saveFlowEpoch.current !== runEpoch) return;
+      applyTestOutcomeToCatalog(saved.id, outcome);
+      const nextPhase = classifyHubProviderSaveTestOutcome(outcome);
+      const latencyMs = outcome.kind === 'ok' ? outcome.result.verification_latency_ms : null;
+      setNote(
+        nextPhase === 'verified'
+          ? 'hubProvider.saveAndTest.verified'
+          : nextPhase === 'test_failed'
+            ? 'hubProvider.saveAndTest.testFailed'
+            : nextPhase === 'test_uncertain'
+              ? 'hubProvider.saveAndTest.testUncertain'
+              : nextPhase === 'test_unsupported'
+                ? 'hubProvider.saveAndTest.savedUnsupported'
+                : 'hubProvider.saveAndTest.savedForbidden',
+      );
+      setSaveTest({
+        phase: nextPhase,
+        providerId: saved.id,
+        revision: saved.revision,
+        latencyMs,
+        outcome,
+      });
+    } finally {
+      captured.key = '';
+      locked.current = false;
+      if (live.current) {
+        setBusy(false);
+        setActiveSubmitMode(null);
+      }
+    }
   };
+
+  /** Retry connectivity test ONLY (0 writes + 1 test) on the already-saved provider revision. */
+  const retryFormTest = async () => {
+    const targetId = saveTest.providerId;
+    if (!targetId || locked.current || testingId || !secure) return;
+    locked.current = true;
+    const runEpoch = saveFlowEpoch.current + 1;
+    saveFlowEpoch.current = runEpoch;
+    cardTestEpoch.current += 1;
+    setBusy(true);
+    setActiveSubmitMode('save_and_test');
+    setNote('hubProvider.saveAndTest.testing');
+    setSaveTest(prev => ({ ...prev, phase: 'testing', outcome: null }));
+    testingCtrl.current?.abort();
+    const ctrl = new AbortController();
+    testingCtrl.current = ctrl;
+    try {
+      const outcome = await testHubProviderConfig(cfg, targetId, ctrl.signal);
+      if (!live.current || ctrl.signal.aborted || saveFlowEpoch.current !== runEpoch) return;
+      applyTestOutcomeToCatalog(targetId, outcome);
+      const nextPhase = classifyHubProviderSaveTestOutcome(outcome);
+      const latencyMs = outcome.kind === 'ok' ? outcome.result.verification_latency_ms : null;
+      setNote(
+        nextPhase === 'verified'
+          ? 'hubProvider.saveAndTest.verified'
+          : nextPhase === 'test_failed'
+            ? 'hubProvider.saveAndTest.testFailed'
+            : nextPhase === 'test_uncertain'
+              ? 'hubProvider.saveAndTest.testUncertain'
+              : nextPhase === 'test_unsupported'
+                ? 'hubProvider.saveAndTest.savedUnsupported'
+                : 'hubProvider.saveAndTest.savedForbidden',
+      );
+      setSaveTest(prev => ({
+        ...prev,
+        phase: nextPhase,
+        latencyMs,
+        outcome,
+      }));
+    } finally {
+      locked.current = false;
+      if (live.current) {
+        setBusy(false);
+        setActiveSubmitMode(null);
+      }
+    }
+  };
+
   const distribute = async () => {
     if (locked.current || !provider || !canBind || !confirm || !targets.length) return;
     const selected = targets.filter(id => daemons?.some(d => d.daemon_node_id === id));
     if (!selected.length) return;
-    locked.current = true; setBusy(true); setNote('hubProvider.syncing'); setConfirm(false); setReceipts({});
-    const ctrl = new AbortController(); controller.current = ctrl;
+    locked.current = true;
+    setBusy(true);
+    setNote('hubProvider.syncing');
+    setConfirm(false);
+    setReceipts({});
+    const ctrl = new AbortController();
+    controller.current = ctrl;
     try {
       for (let i = 0; i < selected.length && !ctrl.signal.aborted; i += 4) {
         await Promise.all(selected.slice(i, i + 4).map(async id => {
@@ -299,8 +936,12 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         setNote('hubProvider.distributionFinished');
         if (bindingsOutcome?.kind === 'ok') void refreshBindings(provider.id);
       }
-    } finally { locked.current = false; if (live.current) setBusy(false); }
+    } finally {
+      locked.current = false;
+      if (live.current) setBusy(false);
+    }
   };
+
   const applyToOpenCodeV2 = async (targetNode: HubNode) => {
     if (locked.current || v2ApplyingId || !provider || !canApplyV2) return;
     if (checkOpenCodeV2NodeVersion(targetNode.version).blocked) return;
@@ -318,6 +959,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       if (live.current) setV2ApplyingId(null);
     }
   };
+
   const recheckOpenCodeV2NodeVersion = async (targetNode: HubNode) => {
     const nodeId = targetNode.node_id;
     if (!nodeId || v2RecheckLocks.current.has(nodeId)) return;
@@ -374,365 +1016,1518 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       }
     }
   };
-  const button = (label: string, onPress: () => void, disabled = false, primary = false, testID?: string) =>
-    <Pressable testID={testID} accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
-      style={[buttonStyle(primary ? 'primary' : 'secondary'), disabled && { opacity: 0.45 }]}>
-      <Text style={buttonTextStyle(primary ? 'primary' : 'secondary')}>{t(label)}</Text>
-    </Pressable>;
-  const heading = (label: string) => <Text style={{ color: colors.text, fontSize: type.title, fontWeight: '600' }}>{t(label)}</Text>;
-  const card = { backgroundColor: colors.card, borderRadius: radius.lg, padding: spacing.lg, gap: spacing.md };
-  return <ScrollView testID="hub-providers-real" style={{ flex: 1, backgroundColor: colors.bg }} keyboardShouldPersistTaps="handled"
-    contentContainerStyle={{ padding: spacing.xl, gap: spacing.lg }}>
-    <View style={{ gap: spacing.sm }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md }}>
-        {onBack && button('hubProvider.back', onBack)}
-        <Text style={{ color: colors.text, fontSize: type.title, fontWeight: '600' }}>{t('hubProvider.title')}</Text>
-        {button('providerManagement.refresh', () => void load(), busy, false, 'hub-provider-refresh')}
+
+  const focusRing = (key: string): Record<string, unknown> => (
+    isWeb && focusedControl === key
+      ? { outlineStyle: 'solid', outlineWidth: 2, outlineColor: colors.accent, outlineOffset: 2 }
+      : {}
+  );
+
+  const button = (label: string, onPress: () => void, disabled = false, primary = false, testID?: string) => (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onFocus={() => setFocusedControl(testID ?? label)}
+      onBlur={() => setFocusedControl(cur => (cur === (testID ?? label) ? null : cur))}
+      onPress={onPress}
+      style={({ pressed }) => [
+        buttonStyle(primary ? 'primary' : 'secondary'),
+        { minHeight: 44, minWidth: 44 },
+        pressed && !disabled
+          ? { backgroundColor: primary ? palette.primaryPressedBg : palette.tonalPressedBg }
+          : null,
+        disabled && { opacity: 0.45 },
+        focusRing(testID ?? label),
+      ]}
+    >
+      {({ pressed }) => (
+        <Text
+          style={[
+            buttonTextStyle(primary ? 'primary' : 'secondary'),
+            !primary && pressed && !disabled ? { color: palette.accentPressedText } : null,
+          ]}
+        >
+          {t(label)}
+        </Text>
+      )}
+    </Pressable>
+  );
+
+  const heading = (label: string) => (
+    <Text style={{ color: colors.text, fontSize: type.title, fontWeight: '600', flexShrink: 1 }}>{t(label)}</Text>
+  );
+
+  const surfaceCardStyle = {
+    backgroundColor: colors.card,
+    borderRadius: radius.surface,
+    padding: wide ? 20 : 16,
+    gap: wide ? 16 : 12,
+    minWidth: 0 as const,
+  };
+
+  const renderFieldError = (fieldKey: HubProviderFieldKey) => {
+    const code = visibleErrors[fieldKey];
+    if (!code) return null;
+    return (
+      <View
+        testID={`hub-provider-field-error-${fieldKey}`}
+        nativeID={`hub-provider-error-${fieldKey}`}
+        accessibilityLiveRegion="polite"
+        style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}
+      >
+        <Ionicons name="alert-circle" size={14} color={palette.errorText} style={{ marginTop: 2 }} />
+        <Text style={{ color: palette.errorText, fontSize: 12, lineHeight: 17, fontWeight: '500', flex: 1 }}>
+          {t(`hubProvider.error.${code}`)}
+        </Text>
       </View>
-      <Text style={{ color: colors.textSecondary }}>{t('hubProvider.boundary')}</Text>
-      {!secure && <Text style={{ color: colors.failed }}>{t('providerManagement.insecure')}</Text>}
-      {providerHttpWarning(cfg.serverUrl) && <Text testID="hub-provider-http-advisory" style={{ color: colors.textSecondary }}>{t('providerManagement.httpWarning')}</Text>}
-      {!!note && <Text testID="hub-provider-status" accessibilityLiveRegion="polite" style={{ color: colors.textSecondary }}>{t(note)}</Text>}
-    </View>
-    <View style={{ flexDirection: wide ? 'row' : 'column', alignItems: 'stretch', gap: spacing.lg }}>
-      <View style={{ flex: 1, gap: spacing.lg }}>
-        <View style={card}>
-          {heading('hubProvider.catalog')}
-          {loading ? <ActivityIndicator color={colors.accent} /> : rows?.length === 0 ? <Text style={{ color: colors.textSecondary }}>{t('hubProvider.empty')}</Text> : null}
-          {rows?.map(p => {
-            const badge = verificationBadgeInfo(p);
-            const badgeColor = badge.status === 'verified' ? colors.running : badge.status === 'failed' ? colors.failed : colors.textMuted;
-            const badgeText = badge.status === 'verified'
-              ? (badge.latencyMs !== null
-                ? t('hubProvider.verification.verifiedWithLatency', { ms: badge.latencyMs })
-                : t('hubProvider.verification.verified'))
-              : badge.status === 'failed'
-                ? t('hubProvider.verification.failed')
-                : t('hubProvider.verification.not_checked');
-            const liveTest = testOutcomes[p.id];
-            const isTesting = testingId === p.id;
-            const liveDiag = liveTest?.kind === 'ok'
-              ? formatProbeDiagnostic(liveTest.result.probe, t, liveTest.result.verification_message, liveTest.result.verification_latency_ms)
-              : null;
+    );
+  };
+
+  const saveTestDiag = saveTest.outcome?.kind === 'ok'
+    ? formatProbeDiagnostic(
+        saveTest.outcome.result.probe,
+        t,
+        saveTest.outcome.result.verification_message,
+        saveTest.outcome.result.verification_latency_ms,
+      )
+    : null;
+
+  const formCard = (
+    <View
+      testID="hub-provider-form-card"
+      onLayout={e => { formCardYRef.current = e.nativeEvent.layout.y; }}
+      style={[
+        surfaceCardStyle,
+        wide ? { flex: 1, alignSelf: 'flex-start' } : { width: '100%' },
+      ]}
+    >
+      {/* Header row */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <Text style={{ color: colors.text, fontSize: wide ? type.title : 15, fontWeight: '600', flex: 1, minWidth: 0 }} numberOfLines={2}>
+          {t('hubProvider.form')}
+        </Text>
+        <Pressable
+          testID="hub-provider-new"
+          accessibilityRole="button"
+          accessibilityState={{ disabled: busy }}
+          disabled={busy}
+          onFocus={() => setFocusedControl('new-config')}
+          onBlur={() => setFocusedControl(cur => (cur === 'new-config' ? null : cur))}
+          onPress={startNewConfig}
+          style={({ pressed }) => ({
+            minHeight: 44,
+            minWidth: 44,
+            paddingHorizontal: 12,
+            borderRadius: radius.control,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: pressed ? colors.rowHover : colors.tonalBg,
+            ...(busy ? { opacity: 0.45 } : null),
+            ...focusRing('new-config'),
+          })}
+        >
+          {({ pressed }) => (
+            <Text style={{ color: pressed ? palette.accentPressedText : colors.accent, fontSize: 13, fontWeight: '600' }}>
+              {t('hubProvider.new')}
+            </Text>
+          )}
+        </Pressable>
+      </View>
+
+      {/* Preset chips */}
+      <View style={{ gap: wide ? 8 : 6 }} testID="hub-provider-presets">
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 8, rowGap: 2 }}>
+          <Text style={{ color: colors.textSecondary, fontSize: 13, fontWeight: '600' }}>{t('hubProvider.presets')}</Text>
+          <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>{t('hubProvider.presetsHint')}</Text>
+        </View>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: wide ? 8 : 6 }}>
+          {HUB_PROVIDER_PRESETS.map(preset => {
+            const selected = activePreset === preset.presetId;
+            const chipLabel = t(preset.nameKey);
+            const focusKey = `preset-${preset.presetId}`;
             return (
-              <View key={p.id} testID={`hub-provider-row-${p.id}`} style={{ gap: spacing.sm, padding: spacing.md, borderRadius: radius.md,
-                backgroundColor: chosen === p.id ? colors.tonalBg : colors.inputBg }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xs }}>
-                  <Text style={{ color: colors.text, fontWeight: '600', flexShrink: 1 }}>{p.label}</Text>
-                  <View
-                    testID={`hub-provider-verification-${p.id}`}
-                    style={{
-                      paddingHorizontal: spacing.sm,
-                      paddingVertical: 3,
-                      borderRadius: radius.pill,
-                      borderWidth: 1,
-                      borderColor: badgeColor,
-                      backgroundColor: colors.card,
-                    }}
-                  >
-                    <Text style={{ color: badgeColor, fontSize: 11, fontWeight: '600' }}>
-                      {badge.status === 'verified' ? '✓ ' : badge.status === 'failed' ? '✕ ' : ''}{badgeText}
-                    </Text>
-                  </View>
-                </View>
-                <Text style={{ color: colors.textSecondary }}>{p.protocol} · {p.models.length} {t('hubProvider.models')}</Text>
-                <Text style={{ color: colors.textMuted }}>
-                  {badge.status === 'not_checked'
-                    ? t('hubProvider.source', { revision: p.revision })
-                    : t('hubProvider.sourceRevision', { revision: p.revision })}
-                </Text>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-                  {button('hubProvider.edit', () => { setSelectedPreset(null); setCredentialMode(p.secret_key_ref ? 'reference' : 'key'); setForm({ ...p, models: p.models.join(', '), key: '', ...(p.secret_key_ref ? { secretKeyRef: p.secret_key_ref } : {}) }); }, busy)}
-                  {button('hubProvider.choose', () => { choose(p.id); setTargets([]); setConfirm(false); setReceipts({}); setV2Receipts({}); }, busy, false, `hub-provider-choose-${p.id}`)}
-                  {button(
-                    isTesting ? 'hubProvider.testing' : 'hubProvider.test',
-                    () => void runConnectivityTest(p),
-                    busy || Boolean(testingId) || !secure,
-                    false,
-                    `hub-provider-test-${p.id}`,
-                  )}
-                </View>
-                {liveDiag ? (
-                  <View
-                    testID={`hub-provider-test-result-${p.id}`}
-                    style={{
-                      gap: 4,
-                      padding: spacing.sm + 2,
-                      borderRadius: radius.sm,
-                      backgroundColor: colors.card,
-                      borderWidth: 1,
-                      borderColor: liveDiag.tone === 'ok' ? colors.running : liveDiag.tone === 'warn' ? colors.blocked : colors.failed,
-                    }}
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xs }}>
-                      <Text style={{ color: liveDiag.tone === 'ok' ? colors.running : liveDiag.tone === 'warn' ? colors.blocked : colors.failed, fontSize: 12, fontWeight: '600' }}>
-                        {liveDiag.title}
-                      </Text>
-                      {liveDiag.meta ? <Text style={{ color: colors.textMuted, fontSize: 11 }}>{liveDiag.meta}</Text> : null}
-                    </View>
-                    <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>{liveDiag.advice}</Text>
-                    {liveTest?.kind === 'ok' && liveTest.result.discovered_models && liveTest.result.discovered_models.length > 0 ? (
-                      <View testID={`hub-provider-card-discovered-${p.id}`} style={{ gap: spacing.xs, marginTop: 4 }}>
-                        <Text style={{ color: colors.textMuted, fontSize: 11 }}>
-                          {t('hubProvider.discoveredModelsCardHint', { count: liveTest.result.discovered_models.length })}
-                        </Text>
-                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
-                          {liveTest.result.discovered_models.slice(0, 24).map(modelId => {
-                            const activeModels = form.id === p.id ? formModelsList : p.models;
-                            const included = activeModels.includes(modelId);
-                            return (
-                              <Pressable
-                                key={modelId}
-                                testID={`hub-provider-card-discovered-model-${p.id}-${modelId}`}
-                                accessibilityRole="checkbox"
-                                accessibilityState={{ checked: included, disabled: busy }}
-                                disabled={busy}
-                                onPress={() => toggleCardDiscoveredModel(p, modelId)}
-                                style={({ pressed }) => ({
-                                  paddingHorizontal: spacing.sm,
-                                  paddingVertical: 4,
-                                  borderRadius: radius.pill,
-                                  backgroundColor: included ? colors.tonalBg : colors.inputBg,
-                                  borderWidth: 1,
-                                  borderColor: included ? colors.accent : colors.border,
-                                  opacity: busy ? 0.5 : pressed ? 0.78 : 1,
-                                })}
-                              >
-                                <Text style={{ color: included ? colors.accent : colors.textSecondary, fontSize: 11, fontWeight: included ? '600' : '500' }}>
-                                  {included ? '✓ ' : '+ '}{modelId}
-                                </Text>
-                              </Pressable>
-                            );
-                          })}
-                        </View>
-                      </View>
+              <Pressable
+                key={preset.presetId}
+                testID={`hub-provider-preset-${preset.presetId}`}
+                accessibilityRole="button"
+                accessibilityState={{ selected, disabled: busy }}
+                disabled={busy}
+                onFocus={() => setFocusedControl(focusKey)}
+                onBlur={() => setFocusedControl(cur => (cur === focusKey ? null : cur))}
+                onPress={() => choosePreset(preset.presetId, chipLabel)}
+                style={({ pressed }) => ({
+                  minHeight: 44,
+                  minWidth: 44,
+                  paddingHorizontal: wide ? 12 : 10,
+                  paddingVertical: 8,
+                  borderRadius: radius.pill,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 5,
+                  backgroundColor: selected
+                    ? (pressed ? palette.tonalPressedBg : colors.tonalBg)
+                    : (pressed ? colors.rowActive : colors.inputBg),
+                  borderWidth: 1,
+                  borderColor: selected ? colors.accent : colors.border,
+                  ...(busy ? { opacity: 0.45 } : null),
+                  ...focusRing(focusKey),
+                })}
+              >
+                {({ pressed }) => (
+                  <>
+                    {selected ? (
+                      <Ionicons
+                        name="checkmark"
+                        size={14}
+                        color={pressed ? palette.accentPressedText : colors.accent}
+                      />
                     ) : null}
-                  </View>
-                ) : liveTest ? (
-                  <Text
-                    testID={`hub-provider-test-result-${p.id}`}
-                    style={{
-                      color: liveTest.kind === 'unsupported' ? colors.textSecondary : colors.failed,
-                      fontSize: 12,
-                      lineHeight: 17,
-                    }}
-                  >
-                    {t(
-                      liveTest.kind === 'unsupported'
-                        ? 'hubProvider.testUnsupported'
-                        : liveTest.kind === 'forbidden'
-                          ? 'hubProvider.testForbidden'
-                          : liveTest.kind === 'not_found'
-                            ? 'hubProvider.testNotFound'
-                            : 'hubProvider.testError',
-                    )}
-                  </Text>
-                ) : badge.status === 'failed' && badge.message ? (
-                  <Text style={{ color: colors.failed, fontSize: 12, lineHeight: 17 }}>{badge.message}</Text>
-                ) : badge.status === 'not_checked' && badge.message ? (
-                  <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>{badge.message}</Text>
-                ) : null}
-              </View>
+                    <Text
+                      style={{
+                        color: selected
+                          ? (pressed ? palette.accentPressedText : colors.accent)
+                          : colors.text,
+                        fontSize: wide ? 13 : 12,
+                        fontWeight: selected ? '600' : '500',
+                      }}
+                    >
+                      {chipLabel}
+                    </Text>
+                  </>
+                )}
+              </Pressable>
             );
           })}
         </View>
-        {provider && bindingsOutcome?.kind === 'ok' ? (() => {
-          const bData = bindingsOutcome.data;
-          const outdatedIds = outdatedBindingTargetIds(bData.bindings);
-          const effectiveSyncIds = syncSelection.length > 0 ? syncSelection : outdatedIds;
-          const canSync = provider.enabled && secure && !syncing && !busy && effectiveSyncIds.length > 0;
-          const summaryText = bData.summary.disabled_upstream > 0
-            ? t('hubProvider.bindingsSummaryDisabled', {
-                total: bData.summary.total,
-                inSync: bData.summary.in_sync,
-                outdated: bData.summary.outdated,
-                disabled: bData.summary.disabled_upstream,
-              })
-            : t('hubProvider.bindingsSummary', {
-                total: bData.summary.total,
-                inSync: bData.summary.in_sync,
-                outdated: bData.summary.outdated,
-              });
-          return (
-            <View style={card} testID="hub-provider-bindings-card">
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xs }}>
-                {heading('hubProvider.bindingsTitle')}
-                <Text testID="hub-provider-bindings-summary" style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '600' }}>
-                  {summaryText}
+      </View>
+
+      {/* Duplicate ID banner on create */}
+      {duplicateExistingRow ? (
+        <View
+          testID="hub-provider-duplicate-banner"
+          accessibilityLiveRegion="polite"
+          style={{
+            gap: 8,
+            padding: 12,
+            borderRadius: radius.control,
+            backgroundColor: palette.warnSurface,
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Ionicons name="alert-circle-outline" size={16} color={palette.warnText} />
+            <Text style={{ color: palette.warnText, fontSize: 13, fontWeight: '600', flex: 1 }}>
+              {t('hubProvider.duplicateTitle', { id: duplicateExistingRow.id })}
+            </Text>
+          </View>
+          <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
+            {t('hubProvider.duplicateHint')}
+          </Text>
+          <View style={{ flexDirection: compactLayout ? 'column' : 'row', flexWrap: 'wrap', gap: 8 }}>
+            <Pressable
+              testID="hub-provider-duplicate-edit"
+              accessibilityRole="button"
+              accessibilityState={{ disabled: busy }}
+              disabled={busy}
+              onFocus={() => setFocusedControl('duplicate-edit')}
+              onBlur={() => setFocusedControl(cur => (cur === 'duplicate-edit' ? null : cur))}
+              onPress={() => loadRowForEdit(duplicateExistingRow)}
+              style={({ pressed }) => ({
+                minHeight: 44,
+                minWidth: 44,
+                paddingHorizontal: 14,
+                borderRadius: radius.control,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: pressed ? palette.primaryPressedBg : colors.accent,
+                ...focusRing('duplicate-edit'),
+              })}
+            >
+              <Text style={{ color: colors.onAccent, fontSize: 13, fontWeight: '600' }}>
+                {t('hubProvider.duplicateEdit')}
+              </Text>
+            </Pressable>
+            <Pressable
+              testID="hub-provider-duplicate-rename"
+              accessibilityRole="button"
+              accessibilityState={{ disabled: busy }}
+              disabled={busy}
+              onFocus={() => setFocusedControl('duplicate-rename')}
+              onBlur={() => setFocusedControl(cur => (cur === 'duplicate-rename' ? null : cur))}
+              onPress={() => {
+                setAdvancedExpanded(true);
+                setTouchedFields(prev => ({ ...prev, id: true }));
+                pendingFocusFieldRef.current = 'id';
+                focusField('id');
+              }}
+              style={({ pressed }) => ({
+                minHeight: 44,
+                minWidth: 44,
+                paddingHorizontal: 14,
+                borderRadius: radius.control,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: pressed ? colors.rowActive : colors.card,
+                borderWidth: 1,
+                borderColor: colors.border,
+                ...focusRing('duplicate-rename'),
+              })}
+            >
+              <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600' }}>
+                {t('hubProvider.duplicateRename')}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+
+      {/* Credential source segmented control (visual 36, hit target 44) */}
+      <View style={{ gap: 8 }}>
+        <View
+          accessibilityRole="radiogroup"
+          accessibilityLabel={t('hubProvider.credentialSource')}
+          testID="hub-provider-credential-segment"
+          style={{
+            flexDirection: 'row',
+            backgroundColor: colors.inputBg,
+            borderRadius: radius.control,
+            paddingHorizontal: 4,
+            gap: 4,
+          }}
+        >
+          {(['key', 'reference'] as const).map(mode => {
+            const selected = credentialMode === mode;
+            const disabled = busy || (mode === 'reference' && !secretReferences);
+            const focusKey = `credential-${mode}`;
+            const labelText = compactLayout
+              ? t(mode === 'key' ? 'hubProvider.newKeyCompact' : 'hubProvider.savedKeyCompact')
+              : t(mode === 'key' ? 'hubProvider.newKey' : 'hubProvider.savedKey');
+            return (
+              <Pressable
+                key={mode}
+                testID={`hub-provider-credential-${mode}`}
+                accessibilityRole="radio"
+                accessibilityState={{ selected, disabled }}
+                disabled={disabled}
+                onFocus={() => setFocusedControl(focusKey)}
+                onBlur={() => setFocusedControl(cur => (cur === focusKey ? null : cur))}
+                onPress={() => {
+                  setCredentialMode(mode);
+                  setForm(f => ({ ...f, key: '', secretKeyRef: undefined }));
+                  setTouchedFields(prev => ({ ...prev, key: false, secretKeyRef: false }));
+                  if (mode === 'key') {
+                    pendingFocusFieldRef.current = 'key';
+                    focusField('key');
+                  }
+                }}
+                style={({ pressed }) => ({
+                  flex: 1,
+                  minHeight: 44,
+                  minWidth: 44,
+                  paddingVertical: 4,
+                  justifyContent: 'center',
+                  borderRadius: radius.control,
+                  ...(disabled ? { opacity: 0.48 } : null),
+                  ...focusRing(focusKey),
+                  ...(pressed && !disabled && !selected ? { backgroundColor: colors.rowHover } : null),
+                })}
+              >
+                {({ pressed }) => (
+                  <View
+                    style={{
+                      minHeight: 36,
+                      borderRadius: radius.item,
+                      paddingHorizontal: 10,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      backgroundColor: selected
+                        ? (pressed ? colors.rowHover : colors.card)
+                        : 'transparent',
+                      ...(selected ? shadowOnly('raised') : null),
+                    }}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        color: selected ? colors.text : colors.textSecondary,
+                        fontSize: 13,
+                        fontWeight: selected ? '600' : '500',
+                      }}
+                    >
+                      {labelText}
+                    </Text>
+                  </View>
+                )}
+              </Pressable>
+            );
+          })}
+        </View>
+        {!loading && !secretReferences ? (
+          <Text testID="hub-provider-reference-upgrade" style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>
+            {t('hubProvider.referenceUpgrade')}
+          </Text>
+        ) : null}
+
+        {/* Primary credential area: Key input OR in-place saved Hub key picker */}
+        {credentialMode === 'key' ? (
+          <View
+            style={{ gap: 8 }}
+            onLayout={e => { fieldYRef.current.key = e.nativeEvent.layout.y; }}
+          >
+            <Text nativeID="hub-provider-label-key" style={{ color: colors.text, fontSize: 13, fontWeight: '600' }}>
+              {t('hubProvider.keyLabel')}
+            </Text>
+            <TextInput
+              ref={(el: any) => { fieldRefs.current.key = el; }}
+              testID="hub-provider-field-key"
+              accessibilityLabel={t('hubProvider.keyLabel')}
+              value={form.key}
+              editable={!busy}
+              onChangeText={value => field('key', value)}
+              onFocus={() => setFocusedControl('field-key')}
+              onBlur={() => {
+                setFocusedControl(cur => (cur === 'field-key' ? null : cur));
+                setTouchedFields(prev => ({ ...prev, key: true }));
+              }}
+              placeholder={t('hubProvider.keyPlaceholder')}
+              placeholderTextColor={colors.textMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry={true}
+              {...(isWeb ? {
+                'aria-invalid': Boolean(visibleErrors.key),
+                'aria-describedby': visibleErrors.key ? 'hub-provider-error-key' : undefined,
+              } as any : null)}
+              style={{
+                minHeight: 48,
+                color: colors.text,
+                fontSize: 16,
+                lineHeight: 22,
+                backgroundColor: colors.inputBg,
+                borderWidth: 1,
+                borderColor: visibleErrors.key
+                  ? palette.errorText
+                  : focusedControl === 'field-key'
+                    ? (isWeb ? colors.border : colors.accent)
+                    : colors.border,
+                borderRadius: radius.control,
+                paddingHorizontal: 14,
+                paddingVertical: 12,
+                ...focusRing('field-key'),
+              }}
+            />
+            {showEndpointReauthNotice ? (
+              <View
+                testID="hub-provider-endpoint-reauth"
+                accessibilityLiveRegion="polite"
+                style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}
+              >
+                <Ionicons name="warning-outline" size={14} color={palette.warnText} style={{ marginTop: 2 }} />
+                <Text style={{ color: palette.warnText, fontSize: 12, lineHeight: 17, fontWeight: '500', flex: 1 }}>
+                  {t('hubProvider.endpointChangedHint')}
                 </Text>
               </View>
-              {bindingsLoading ? <ActivityIndicator color={colors.accent} /> : null}
-              {!provider.enabled ? (
-                <Text testID="hub-provider-sync-disabled" style={{ color: colors.failed, fontSize: 12, lineHeight: 17 }}>
-                  {t('hubProvider.syncDisabledHint')}
+            ) : visibleErrors.key ? (
+              renderFieldError('key')
+            ) : canKeepExistingCredential ? (
+              <Text testID="hub-provider-keep-key-hint" style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
+                {t('hubProvider.keyKeepExistingHint')}
+              </Text>
+            ) : (
+              <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>
+                {t('hubProvider.keyPasteHint')}
+              </Text>
+            )}
+          </View>
+        ) : (
+          <View
+            style={{ gap: 8 }}
+            testID="hub-provider-secret-picker"
+            onLayout={e => { fieldYRef.current.secretKeyRef = e.nativeEvent.layout.y; }}
+          >
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17, flex: 1 }}>
+                {t('hubProvider.referenceHint')}
+              </Text>
+              <Pressable
+                ref={(el: any) => { fieldRefs.current.secretKeyRef = el; }}
+                testID="hub-provider-refresh-secrets"
+                accessibilityRole="button"
+                accessibilityState={{ disabled: busy || refreshingSecrets }}
+                disabled={busy || refreshingSecrets}
+                onFocus={() => setFocusedControl('refresh-secrets')}
+                onBlur={() => setFocusedControl(cur => (cur === 'refresh-secrets' ? null : cur))}
+                onPress={() => void refreshSecretListOnly()}
+                style={({ pressed }) => ({
+                  minHeight: 44,
+                  minWidth: 44,
+                  paddingHorizontal: 10,
+                  borderRadius: radius.control,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  backgroundColor: pressed ? colors.rowHover : colors.inputBg,
+                  ...focusRing('refresh-secrets'),
+                })}
+              >
+                <Ionicons name="refresh" size={14} color={colors.accent} />
+                <Text style={{ color: colors.accent, fontSize: 12, fontWeight: '600' }}>
+                  {t('hubProvider.refreshSecrets')}
                 </Text>
-              ) : null}
-              {bData.bindings.length === 0 ? (
-                <Text style={{ color: colors.textSecondary }}>{t('hubProvider.bindingsEmpty')}</Text>
-              ) : (
-                <>
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+              </Pressable>
+            </View>
+            {showEndpointReauthNotice ? (
+              <View
+                testID="hub-provider-endpoint-reauth"
+                accessibilityLiveRegion="polite"
+                style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}
+              >
+                <Ionicons name="warning-outline" size={14} color={palette.warnText} style={{ marginTop: 2 }} />
+                <Text style={{ color: palette.warnText, fontSize: 12, lineHeight: 17, fontWeight: '500', flex: 1 }}>
+                  {t('hubProvider.endpointChangedHint')}
+                </Text>
+              </View>
+            ) : null}
+            {secretNames === null ? (
+              <Text style={{ color: palette.errorText, fontSize: 12, lineHeight: 17 }}>{t('hubProvider.unconfirmed')}</Text>
+            ) : secretNames.length === 0 ? (
+              <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>{t('hubProvider.noSavedKeys')}</Text>
+            ) : null}
+            {confusableGroups.length ? (
+              <View
+                testID="hub-provider-secret-confusable"
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'flex-start',
+                  gap: 6,
+                  padding: 10,
+                  borderRadius: radius.control,
+                  backgroundColor: palette.warnSurface,
+                }}
+              >
+                <Ionicons name="warning-outline" size={14} color={palette.warnText} style={{ marginTop: 2 }} />
+                <Text style={{ color: palette.warnText, fontSize: 12, lineHeight: 17, flex: 1 }}>
+                  {t('hubProvider.confusableHint', { names: confusableGroups.map(g => g.join('、')).join(' / ') })}
+                </Text>
+              </View>
+            ) : null}
+            {secretNames?.map(name => {
+              const selected = form.secretKeyRef === name;
+              const focusKey = `secret-${name}`;
+              return (
+                <Pressable
+                  key={name}
+                  testID={`hub-provider-secret-${name}`}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected, disabled: busy }}
+                  disabled={busy}
+                  onFocus={() => setFocusedControl(focusKey)}
+                  onBlur={() => setFocusedControl(cur => (cur === focusKey ? null : cur))}
+                  onPress={() => {
+                    setForm(f => ({ ...f, secretKeyRef: name, key: '' }));
+                    setCredentialBoundBaseUrl(form.baseUrl.trim() || null);
+                    setCredentialClearedByEndpointChange(false);
+                  }}
+                  style={({ pressed }) => ({
+                    minHeight: 44,
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
+                    borderRadius: radius.control,
+                    backgroundColor: selected
+                      ? (pressed ? palette.tonalPressedBg : colors.tonalBg)
+                      : (pressed ? colors.rowActive : colors.inputBg),
+                    borderWidth: 1,
+                    borderColor: selected ? colors.accent : colors.border,
+                    gap: 4,
+                    ...focusRing(focusKey),
+                  })}
+                >
+                  {({ pressed }) => (
+                    <>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <Ionicons
+                          name={selected ? 'checkmark-circle' : 'ellipse-outline'}
+                          size={18}
+                          color={selected ? (pressed ? palette.accentPressedText : colors.accent) : colors.textSecondary}
+                        />
+                        <Text
+                          style={{
+                            color: selected ? (pressed ? palette.accentPressedText : colors.accent) : colors.text,
+                            fontSize: 14,
+                            fontWeight: selected ? '600' : '500',
+                            flexShrink: 1,
+                          }}
+                        >
+                          {name}
+                        </Text>
+                      </View>
+                      {isInConfusableGroup(name, confusableGroups) ? (
+                        <Text
+                          testID={`hub-provider-secret-confusable-${name}`}
+                          style={{ color: palette.warnText, fontSize: 12, lineHeight: 17, paddingLeft: 26 }}
+                        >
+                          {t('hubProvider.confusableRow')}
+                        </Text>
+                      ) : null}
+                    </>
+                  )}
+                </Pressable>
+              );
+            })}
+            {renderFieldError('secretKeyRef')}
+          </View>
+        )}
+      </View>
+
+      {/* Real-time prefill / live configuration summary (13/18) + advisories */}
+      <View style={{ gap: 6 }}>
+        <Text
+          testID="hub-provider-summary"
+          style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 18 }}
+        >
+          {summary.text}
+        </Text>
+        {showMiniMaxProtocolHint ? (
+          <Text testID="hub-provider-minimax-note" style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>
+            {t('hubProvider.minimaxProtocolHint')}
+          </Text>
+        ) : null}
+        {providerHttpWarning(form.baseUrl) ? (
+          <View
+            testID="hub-provider-endpoint-advisory"
+            style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}
+          >
+            <Ionicons name="shield-outline" size={14} color={palette.warnText} style={{ marginTop: 2 }} />
+            <Text style={{ color: palette.warnText, fontSize: 12, lineHeight: 17, flex: 1 }}>
+              {t('providerManagement.httpEndpointWarning')}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+
+      {/* Full-width 52px progressive disclosure row */}
+      <View style={{ gap: 12 }}>
+        <Pressable
+          testID="hub-provider-advanced-toggle"
+          accessibilityRole="button"
+          accessibilityState={{ expanded: advancedExpanded }}
+          onFocus={() => setFocusedControl('advanced-toggle')}
+          onBlur={() => setFocusedControl(cur => (cur === 'advanced-toggle' ? null : cur))}
+          onPress={toggleAdvanced}
+          {...(isWeb ? {
+            'aria-expanded': advancedExpanded,
+            'aria-controls': 'hub-provider-advanced-panel',
+            onKeyDown: (e: any) => {
+              if (e?.key === ' ' || e?.key === 'Spacebar') {
+                e.preventDefault?.();
+                toggleAdvanced();
+              }
+            },
+          } as any : null)}
+          style={({ pressed }) => ({
+            minHeight: 52,
+            paddingHorizontal: 14,
+            paddingVertical: 10,
+            borderRadius: radius.control,
+            backgroundColor: pressed ? colors.rowActive : colors.inputBg,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            ...focusRing('advanced-toggle'),
+          })}
+        >
+          <View
+            style={{
+              flex: 1,
+              minWidth: 0,
+              flexDirection: compactLayout ? 'column' : 'row',
+              flexWrap: 'wrap',
+              alignItems: compactLayout ? 'flex-start' : 'center',
+              columnGap: 10,
+              rowGap: 2,
+            }}
+          >
+            <Text style={{ color: colors.text, fontSize: 14, fontWeight: '600' }}>
+              {t('hubProvider.advancedTitle')}
+            </Text>
+            <Text
+              testID="hub-provider-advanced-subtitle"
+              style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 18, flexShrink: 1 }}
+            >
+              {advancedSubtitle}
+            </Text>
+          </View>
+          <Ionicons
+            name={advancedExpanded ? 'chevron-down' : 'chevron-forward'}
+            size={18}
+            color={colors.textSecondary}
+          />
+        </Pressable>
+
+        {/* Expanded Advanced Settings (unmounted when collapsed so hidden fields are not focusable) */}
+        {advancedExpanded ? (
+          <View
+            testID="hub-provider-advanced-panel"
+            nativeID="hub-provider-advanced-panel"
+            style={{ gap: 14, paddingTop: 4 }}
+          >
+            {(['id', 'label', 'baseUrl', 'models'] as const).map(name => {
+              const lockedId = name === 'id' && form.revision > 0;
+              const focusKey = `field-${name}`;
+              const hasErr = Boolean(visibleErrors[name]);
+              return (
+                <View
+                  key={name}
+                  style={{ gap: 6 }}
+                  onLayout={e => { fieldYRef.current[name] = e.nativeEvent.layout.y; }}
+                >
+                  <Text style={{ color: colors.textSecondary, fontSize: 13, fontWeight: '500' }}>
+                    {t(`providerManagement.field.${name}`)}
+                  </Text>
+                  <TextInput
+                    ref={(el: any) => { fieldRefs.current[name] = el; }}
+                    testID={`hub-provider-field-${name}`}
+                    accessibilityLabel={t(`providerManagement.field.${name}`)}
+                    value={form[name]}
+                    editable={!busy && !lockedId}
+                    onChangeText={value => field(name, value)}
+                    onFocus={() => setFocusedControl(focusKey)}
+                    onBlur={() => {
+                      setFocusedControl(cur => (cur === focusKey ? null : cur));
+                      setTouchedFields(prev => ({ ...prev, [name]: true }));
+                    }}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    {...(isWeb ? {
+                      'aria-invalid': hasErr,
+                      'aria-describedby': hasErr ? `hub-provider-error-${name}` : undefined,
+                    } as any : null)}
+                    style={{
+                      minHeight: 44,
+                      color: lockedId ? colors.textSecondary : colors.text,
+                      fontSize: 14,
+                      lineHeight: 20,
+                      backgroundColor: colors.inputBg,
+                      borderWidth: 1,
+                      borderColor: hasErr
+                        ? palette.errorText
+                        : focusedControl === focusKey
+                          ? (isWeb ? colors.border : colors.accent)
+                          : colors.border,
+                      borderRadius: radius.control,
+                      paddingHorizontal: 12,
+                      paddingVertical: 10,
+                      ...(lockedId ? { opacity: 0.72 } : null),
+                      ...focusRing(focusKey),
+                    }}
+                  />
+                  {renderFieldError(name)}
+                  {name === 'models' && formDiscoveredModels.length > 0 ? (
+                    <View testID="hub-provider-discovered-models" style={{ gap: 6, paddingTop: 2 }}>
+                      <Text style={{ color: colors.textMuted, fontSize: 12 }}>{t('hubProvider.discoveredModelsTitle')}</Text>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                        {formDiscoveredModels.slice(0, 40).map(modelId => {
+                          const included = formModelsList.includes(modelId);
+                          const mFocusKey = `discovered-${modelId}`;
+                          return (
+                            <Pressable
+                              key={modelId}
+                              testID={`hub-provider-discovered-model-${modelId}`}
+                              accessibilityRole="checkbox"
+                              accessibilityState={{ checked: included, disabled: busy }}
+                              disabled={busy}
+                              onFocus={() => setFocusedControl(mFocusKey)}
+                              onBlur={() => setFocusedControl(cur => (cur === mFocusKey ? null : cur))}
+                              onPress={() => toggleFormDiscoveredModel(modelId)}
+                              style={({ pressed }) => ({
+                                minHeight: 36,
+                                paddingHorizontal: 10,
+                                paddingVertical: 6,
+                                borderRadius: radius.pill,
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                gap: 4,
+                                backgroundColor: included
+                                  ? (pressed ? palette.tonalPressedBg : colors.tonalBg)
+                                  : (pressed ? colors.rowActive : colors.inputBg),
+                                borderWidth: 1,
+                                borderColor: included ? colors.accent : colors.border,
+                                ...(busy ? { opacity: 0.45 } : null),
+                                ...focusRing(mFocusKey),
+                              })}
+                            >
+                              {({ pressed }) => (
+                                <Text
+                                  style={{
+                                    color: included ? (pressed ? palette.accentPressedText : colors.accent) : colors.text,
+                                    fontSize: 12,
+                                    fontWeight: included ? '600' : '500',
+                                  }}
+                                >
+                                  {included ? '✓ ' : '+ '}{modelId}
+                                </Text>
+                              )}
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
+
+            {/* Protocol picker */}
+            <View
+              style={{ gap: 8 }}
+              onLayout={e => { fieldYRef.current.protocol = e.nativeEvent.layout.y; }}
+            >
+              <Text style={{ color: colors.textSecondary, fontSize: 13, fontWeight: '500' }}>
+                {t('hubProvider.protocol')}
+              </Text>
+              <View accessibilityRole="radiogroup" accessibilityLabel={t('hubProvider.protocol')} style={{ gap: 8 }}>
+                {(['openai-responses', 'openai-chat-completions', 'anthropic-messages'] as const).map(protocol => {
+                  const selected = form.protocol === protocol;
+                  const focusKey = `protocol-${protocol}`;
+                  return (
                     <Pressable
-                      testID="hub-provider-sync-outdated"
-                      accessibilityRole="button"
-                      accessibilityState={{ disabled: !canSync }}
-                      disabled={!canSync}
-                      onPress={() => void runBatchSync(effectiveSyncIds)}
-                      style={[buttonStyle('primary'), !canSync && { opacity: 0.45 }]}
+                      key={protocol}
+                      ref={protocol === 'openai-responses' ? ((el: any) => { fieldRefs.current.protocol = el; }) : undefined}
+                      testID={`hub-provider-protocol-${protocol}`}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected, disabled: busy }}
+                      disabled={busy}
+                      onFocus={() => setFocusedControl(focusKey)}
+                      onBlur={() => setFocusedControl(cur => (cur === focusKey ? null : cur))}
+                      onPress={() => setForm(f => ({ ...f, protocol }))}
+                      style={({ pressed }) => ({
+                        minHeight: 44,
+                        paddingHorizontal: 12,
+                        paddingVertical: 10,
+                        borderRadius: radius.control,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 8,
+                        backgroundColor: selected
+                          ? (pressed ? palette.tonalPressedBg : colors.tonalBg)
+                          : (pressed ? colors.rowActive : colors.inputBg),
+                        borderWidth: 1,
+                        borderColor: selected ? colors.accent : colors.border,
+                        ...focusRing(focusKey),
+                      })}
                     >
-                      <Text style={buttonTextStyle('primary')}>
-                        {syncing
-                          ? t('hubProvider.batchSyncing')
-                          : syncSelection.length > 0
-                            ? t('hubProvider.syncSelected', { count: syncSelection.length })
-                            : outdatedIds.length > 0
-                              ? t('hubProvider.syncOutdated', { count: outdatedIds.length })
-                              : t('hubProvider.syncAllUpToDate')}
-                      </Text>
+                      {({ pressed }) => (
+                        <>
+                          <Ionicons
+                            name={selected ? 'checkmark-circle' : 'ellipse-outline'}
+                            size={18}
+                            color={selected ? (pressed ? palette.accentPressedText : colors.accent) : colors.textSecondary}
+                          />
+                          <Text
+                            style={{
+                              color: selected ? (pressed ? palette.accentPressedText : colors.accent) : colors.text,
+                              fontSize: 13,
+                              fontWeight: selected ? '600' : '500',
+                              flexShrink: 1,
+                            }}
+                          >
+                            {protocol}
+                          </Text>
+                        </>
+                      )}
                     </Pressable>
-                    {outdatedIds.length > 0 && syncSelection.length === 0 ? (
-                      <Pressable
-                        testID="hub-provider-select-outdated"
-                        accessibilityRole="button"
-                        disabled={syncing || !provider.enabled}
-                        onPress={() => setSyncSelection(outdatedIds)}
-                        style={[buttonStyle('secondary'), (syncing || !provider.enabled) && { opacity: 0.45 }]}
-                      >
-                        <Text style={buttonTextStyle('secondary')}>{t('hubProvider.selectOutdated')}</Text>
-                      </Pressable>
-                    ) : syncSelection.length > 0 ? (
-                      <Pressable
-                        testID="hub-provider-clear-sync-selection"
-                        accessibilityRole="button"
-                        disabled={syncing}
-                        onPress={() => setSyncSelection([])}
-                        style={[buttonStyle('secondary'), syncing && { opacity: 0.45 }]}
-                      >
-                        <Text style={buttonTextStyle('secondary')}>{t('hubProvider.clearSelection')}</Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                  {syncSummaryNote ? (
+                  );
+                })}
+              </View>
+              {renderFieldError('protocol')}
+            </View>
+
+            {/* Enabled toggle */}
+            <Pressable
+              testID="hub-provider-field-enabled"
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: form.enabled, disabled: busy }}
+              disabled={busy}
+              onFocus={() => setFocusedControl('field-enabled')}
+              onBlur={() => setFocusedControl(cur => (cur === 'field-enabled' ? null : cur))}
+              onPress={() => setForm(f => ({ ...f, enabled: !f.enabled }))}
+              style={({ pressed }) => ({
+                minHeight: 44,
+                paddingHorizontal: 10,
+                paddingVertical: 10,
+                borderRadius: radius.control,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                backgroundColor: pressed ? colors.rowHover : 'transparent',
+                ...focusRing('field-enabled'),
+              })}
+            >
+              <Ionicons
+                name={form.enabled ? 'checkbox' : 'square-outline'}
+                size={20}
+                color={form.enabled ? colors.accent : colors.textSecondary}
+              />
+              <Text style={{ color: colors.text, fontSize: 14, fontWeight: '500' }}>
+                {t('providerManagement.enable')}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+      </View>
+
+      {/* Primary & secondary action buttons */}
+      <View style={{ gap: 10 }}>
+        {testAvailability.canSaveAndTest ? (
+          <View
+            style={{
+              flexDirection: compactLayout ? 'column' : 'row',
+              alignItems: compactLayout ? 'stretch' : 'center',
+              gap: 8,
+            }}
+          >
+            <Pressable
+              testID="hub-provider-save-and-test"
+              accessibilityRole="button"
+              accessibilityState={{ disabled: busy || !secure || rows === null, busy: busy && activeSubmitMode === 'save_and_test' }}
+              disabled={busy || !secure || rows === null}
+              onFocus={() => setFocusedControl('save-and-test')}
+              onBlur={() => setFocusedControl(cur => (cur === 'save-and-test' ? null : cur))}
+              onPress={() => void submitForm('save_and_test')}
+              style={({ pressed }) => ({
+                ...(compactLayout ? null : { flex: 1 }),
+                minHeight: 48,
+                minWidth: 44,
+                paddingHorizontal: 18,
+                borderRadius: radius.control,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                backgroundColor: pressed && !busy ? palette.primaryPressedBg : colors.accent,
+                ...((busy || !secure || rows === null) ? { opacity: 0.45 } : null),
+                ...focusRing('save-and-test'),
+              })}
+            >
+              {busy && activeSubmitMode === 'save_and_test' ? (
+                <ActivityIndicator size="small" color={colors.onAccent} />
+              ) : null}
+              <Text style={{ color: colors.onAccent, fontSize: 15, fontWeight: '600' }}>
+                {saveTest.phase === 'saving' && activeSubmitMode === 'save_and_test'
+                  ? t('hubProvider.saveAndTest.saving')
+                  : saveTest.phase === 'testing'
+                    ? t('hubProvider.saveAndTest.testing')
+                    : t('hubProvider.saveAndTest')}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              testID="hub-provider-save"
+              accessibilityRole="button"
+              accessibilityState={{ disabled: busy || !secure || rows === null }}
+              disabled={busy || !secure || rows === null}
+              onFocus={() => setFocusedControl('save-only')}
+              onBlur={() => setFocusedControl(cur => (cur === 'save-only' ? null : cur))}
+              onPress={() => void submitForm('save_only')}
+              style={({ pressed }) => ({
+                minHeight: 44,
+                minWidth: 44,
+                paddingHorizontal: 14,
+                borderRadius: radius.control,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: pressed && !busy ? colors.rowHover : 'transparent',
+                ...((busy || !secure || rows === null) ? { opacity: 0.45 } : null),
+                ...focusRing('save-only'),
+              })}
+            >
+              {({ pressed }) => (
+                <Text
+                  style={{
+                    color: pressed && !busy ? palette.accentPressedText : colors.accent,
+                    fontSize: 14,
+                    fontWeight: '600',
+                  }}
+                >
+                  {t('hubProvider.saveOnly')}
+                </Text>
+              )}
+            </Pressable>
+          </View>
+        ) : (
+          <View style={{ gap: 8 }}>
+            <Pressable
+              testID="hub-provider-save"
+              accessibilityRole="button"
+              accessibilityState={{ disabled: busy || !secure || rows === null }}
+              disabled={busy || !secure || rows === null}
+              onFocus={() => setFocusedControl('save-only')}
+              onBlur={() => setFocusedControl(cur => (cur === 'save-only' ? null : cur))}
+              onPress={() => void submitForm('save_only')}
+              style={({ pressed }) => ({
+                minHeight: 48,
+                minWidth: 44,
+                paddingHorizontal: 18,
+                borderRadius: radius.control,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: pressed && !busy ? palette.primaryPressedBg : colors.accent,
+                ...((busy || !secure || rows === null) ? { opacity: 0.45 } : null),
+                ...focusRing('save-only'),
+              })}
+            >
+              <Text style={{ color: colors.onAccent, fontSize: 15, fontWeight: '600' }}>
+                {t('hubProvider.save')}
+              </Text>
+            </Pressable>
+            {testAvailability.unavailableReasonKey ? (
+              <Text
+                testID="hub-provider-test-unavailable-reason"
+                style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}
+              >
+                {t(testAvailability.unavailableReasonKey)}
+              </Text>
+            ) : null}
+          </View>
+        )}
+
+        {/* Inline Save-and-Test progress & result area */}
+        {saveTest.phase !== 'idle' ? (
+          <View
+            testID="hub-provider-save-test-status"
+            accessibilityLiveRegion="polite"
+            style={{
+              gap: 8,
+              padding: 12,
+              borderRadius: radius.control,
+              backgroundColor: saveTest.phase === 'verified' || saveTest.phase === 'saved_only' || saveTest.phase === 'saved_disabled_no_test'
+                ? palette.okSurface
+                : saveTest.phase === 'test_failed' || saveTest.phase === 'save_unconfirmed'
+                  ? palette.errorSurface
+                  : saveTest.phase === 'test_uncertain' || saveTest.phase === 'test_unsupported' || saveTest.phase === 'test_forbidden'
+                    ? palette.warnSurface
+                    : colors.inputBg,
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              {saveTest.phase === 'saving' || saveTest.phase === 'testing' ? (
+                <ActivityIndicator size="small" color={colors.accent} />
+              ) : (
+                <Ionicons
+                  name={
+                    saveTest.phase === 'verified' || saveTest.phase === 'saved_only' || saveTest.phase === 'saved_disabled_no_test'
+                      ? 'checkmark-circle'
+                      : saveTest.phase === 'test_failed' || saveTest.phase === 'save_unconfirmed'
+                        ? 'close-circle'
+                        : 'time-outline'
+                  }
+                  size={16}
+                  color={
+                    saveTest.phase === 'verified' || saveTest.phase === 'saved_only' || saveTest.phase === 'saved_disabled_no_test'
+                      ? palette.okText
+                      : saveTest.phase === 'test_failed' || saveTest.phase === 'save_unconfirmed'
+                        ? palette.errorText
+                        : palette.warnText
+                  }
+                />
+              )}
+              <Text
+                style={{
+                  flex: 1,
+                  fontSize: 13,
+                  lineHeight: 18,
+                  fontWeight: '600',
+                  color: saveTest.phase === 'verified' || saveTest.phase === 'saved_only' || saveTest.phase === 'saved_disabled_no_test'
+                    ? palette.okText
+                    : saveTest.phase === 'test_failed' || saveTest.phase === 'save_unconfirmed'
+                      ? palette.errorText
+                      : saveTest.phase === 'test_uncertain' || saveTest.phase === 'test_unsupported' || saveTest.phase === 'test_forbidden'
+                        ? palette.warnText
+                        : colors.text,
+                }}
+              >
+                {saveTest.phase === 'saving'
+                  ? t('hubProvider.saveAndTest.saving')
+                  : saveTest.phase === 'testing'
+                    ? t('hubProvider.saveAndTest.testing')
+                    : saveTest.phase === 'saved_only'
+                      ? t('hubProvider.saved')
+                      : saveTest.phase === 'saved_disabled_no_test'
+                        ? t('hubProvider.saveAndTest.savedDisabled')
+                        : saveTest.phase === 'verified'
+                          ? (saveTest.latencyMs !== null
+                            ? t('hubProvider.saveAndTest.verifiedWithLatency', { ms: saveTest.latencyMs })
+                            : t('hubProvider.saveAndTest.verified'))
+                          : saveTest.phase === 'test_failed'
+                            ? t('hubProvider.saveAndTest.testFailed')
+                            : saveTest.phase === 'test_uncertain'
+                              ? t('hubProvider.saveAndTest.testUncertain')
+                              : saveTest.phase === 'test_unsupported'
+                                ? t('hubProvider.saveAndTest.savedUnsupported')
+                                : saveTest.phase === 'test_forbidden'
+                                  ? t('hubProvider.saveAndTest.savedForbidden')
+                                  : t('hubProvider.saveAndTest.saveUnconfirmed')}
+              </Text>
+            </View>
+            {saveTestDiag ? (
+              <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
+                {saveTestDiag.advice}
+              </Text>
+            ) : saveTest.phase === 'test_uncertain' ? (
+              <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
+                {t('hubProvider.testError')}
+              </Text>
+            ) : null}
+            {(saveTest.phase === 'test_failed' || saveTest.phase === 'test_uncertain') && saveTest.providerId ? (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                <Pressable
+                  testID="hub-provider-retry-test"
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: busy || Boolean(testingId) || !secure }}
+                  disabled={busy || Boolean(testingId) || !secure}
+                  onFocus={() => setFocusedControl('retry-test')}
+                  onBlur={() => setFocusedControl(cur => (cur === 'retry-test' ? null : cur))}
+                  onPress={() => void retryFormTest()}
+                  style={({ pressed }) => ({
+                    minHeight: 44,
+                    minWidth: 44,
+                    paddingHorizontal: 14,
+                    borderRadius: radius.control,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    backgroundColor: pressed ? colors.rowActive : colors.card,
+                    borderWidth: 1,
+                    borderColor: colors.border,
+                    ...focusRing('retry-test'),
+                  })}
+                >
+                  <Ionicons name="refresh" size={14} color={colors.accent} />
+                  <Text style={{ color: colors.accent, fontSize: 13, fontWeight: '600' }}>
+                    {t('hubProvider.retryTest')}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+            {saveTest.phase === 'save_unconfirmed' ? (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                <Pressable
+                  testID="hub-provider-unconfirmed-refresh"
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: busy }}
+                  disabled={busy}
+                  onFocus={() => setFocusedControl('unconfirmed-refresh')}
+                  onBlur={() => setFocusedControl(cur => (cur === 'unconfirmed-refresh' ? null : cur))}
+                  onPress={() => void load()}
+                  style={({ pressed }) => ({
+                    minHeight: 44,
+                    minWidth: 44,
+                    paddingHorizontal: 14,
+                    borderRadius: radius.control,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: pressed ? colors.rowActive : colors.card,
+                    borderWidth: 1,
+                    borderColor: colors.border,
+                    ...focusRing('unconfirmed-refresh'),
+                  })}
+                >
+                  <Text style={{ color: colors.accent, fontSize: 13, fontWeight: '600' }}>
+                    {t('providerManagement.refresh')}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+
+  const managementColumn = (
+    <View style={{ flex: 1, minWidth: 0, gap: 16 }}>
+      <View style={surfaceCardStyle}>
+        {heading('hubProvider.catalog')}
+        {loading ? <ActivityIndicator color={colors.accent} /> : rows?.length === 0 ? <Text style={{ color: colors.textSecondary }}>{t('hubProvider.empty')}</Text> : null}
+        {rows?.map(p => {
+          const badge = verificationBadgeInfo(p);
+          const badgeColor = badge.status === 'verified' ? palette.okText : badge.status === 'failed' ? palette.errorText : colors.textMuted;
+          const badgeText = badge.status === 'verified'
+            ? (badge.latencyMs !== null
+              ? t('hubProvider.verification.verifiedWithLatency', { ms: badge.latencyMs })
+              : t('hubProvider.verification.verified'))
+            : badge.status === 'failed'
+              ? t('hubProvider.verification.failed')
+              : t('hubProvider.verification.not_checked');
+          const liveTest = testOutcomes[p.id];
+          const isTesting = testingId === p.id;
+          const liveDiag = liveTest?.kind === 'ok'
+            ? formatProbeDiagnostic(liveTest.result.probe, t, liveTest.result.verification_message, liveTest.result.verification_latency_ms)
+            : null;
+          return (
+            <View
+              key={p.id}
+              testID={`hub-provider-row-${p.id}`}
+              style={{
+                gap: spacing.sm,
+                padding: spacing.md,
+                borderRadius: radius.control,
+                backgroundColor: chosen === p.id ? colors.tonalBg : colors.inputBg,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xs }}>
+                <Text style={{ color: colors.text, fontWeight: '600', flexShrink: 1 }}>{p.label}</Text>
+                <View
+                  testID={`hub-provider-verification-${p.id}`}
+                  style={{
+                    paddingHorizontal: spacing.sm,
+                    paddingVertical: 3,
+                    borderRadius: radius.pill,
+                    borderWidth: 1,
+                    borderColor: badgeColor,
+                    backgroundColor: colors.card,
+                  }}
+                >
+                  <Text style={{ color: badgeColor, fontSize: 11, fontWeight: '600' }}>
+                    {badge.status === 'verified' ? '✓ ' : badge.status === 'failed' ? '✕ ' : ''}{badgeText}
+                  </Text>
+                </View>
+              </View>
+              <Text style={{ color: colors.textSecondary }}>{p.protocol} · {p.models.length} {t('hubProvider.models')}</Text>
+              <Text style={{ color: colors.textMuted }}>
+                {badge.status === 'not_checked'
+                  ? t('hubProvider.source', { revision: p.revision })
+                  : t('hubProvider.sourceRevision', { revision: p.revision })}
+              </Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+                {button('hubProvider.edit', () => loadRowForEdit(p), busy, false, `hub-provider-edit-${p.id}`)}
+                {button('hubProvider.choose', () => { choose(p.id); setTargets([]); setConfirm(false); setReceipts({}); setV2Receipts({}); }, busy, false, `hub-provider-choose-${p.id}`)}
+                {button(
+                  isTesting ? 'hubProvider.testing' : 'hubProvider.test',
+                  () => void runConnectivityTest(p),
+                  busy || Boolean(testingId) || !secure,
+                  false,
+                  `hub-provider-test-${p.id}`,
+                )}
+              </View>
+              {liveDiag ? (
+                <View
+                  testID={`hub-provider-test-result-${p.id}`}
+                  style={{
+                    gap: 4,
+                    padding: spacing.sm + 2,
+                    borderRadius: radius.item,
+                    backgroundColor: liveDiag.tone === 'ok'
+                      ? palette.okSurface
+                      : liveDiag.tone === 'warn'
+                        ? palette.warnSurface
+                        : palette.errorSurface,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xs }}>
                     <Text
-                      testID="hub-provider-sync-summary"
                       style={{
-                        color: syncSummaryNote.tone === 'ok' ? colors.running : syncSummaryNote.tone === 'warn' ? colors.blocked : colors.failed,
+                        color: liveDiag.tone === 'ok'
+                          ? palette.okText
+                          : liveDiag.tone === 'warn'
+                            ? palette.warnText
+                            : palette.errorText,
                         fontSize: 12,
                         fontWeight: '600',
                       }}
                     >
-                      {syncSummaryNote.text}
+                      {liveDiag.title}
                     </Text>
-                  ) : null}
-                  {bData.bindings.map(b => {
-                    const checked = syncSelection.includes(b.target_id);
-                    const driftColor = b.drift === 'in_sync' ? colors.running : b.drift === 'outdated' ? colors.blocked : colors.failed;
-                    const runtimeLabel = bindingRuntimeLabel(b.runtime, b.target_kind, t);
-                    const receipt = syncReceipts[b.target_id];
-                    return (
-                      <View
-                        key={`${b.target_kind}:${b.target_id}:${b.runtime}`}
-                        testID={`hub-provider-binding-${b.target_id}`}
-                        style={{
-                          gap: spacing.xs,
-                          padding: spacing.md,
-                          borderRadius: radius.md,
-                          backgroundColor: checked ? colors.tonalBg : colors.inputBg,
-                        }}
-                      >
-                        <Pressable
-                          accessibilityRole="checkbox"
-                          accessibilityState={{ checked, disabled: syncing || !provider.enabled }}
-                          disabled={syncing || !provider.enabled}
-                          onPress={() => setSyncSelection(old => old.includes(b.target_id) ? old.filter(id => id !== b.target_id) : [...old, b.target_id])}
-                          style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}
-                        >
-                          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.xs }}>
-                              <Text style={{ color: colors.text, fontWeight: '600', flexShrink: 1 }} numberOfLines={1}>
-                                {checked ? '✓ ' : '○ '}{b.alias}
+                    {liveDiag.meta ? <Text style={{ color: colors.textMuted, fontSize: 11 }}>{liveDiag.meta}</Text> : null}
+                  </View>
+                  <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>{liveDiag.advice}</Text>
+                  {liveTest?.kind === 'ok' && liveTest.result.discovered_models && liveTest.result.discovered_models.length > 0 ? (
+                    <View testID={`hub-provider-card-discovered-${p.id}`} style={{ gap: spacing.xs, marginTop: 4 }}>
+                      <Text style={{ color: colors.textMuted, fontSize: 11 }}>
+                        {t('hubProvider.discoveredModelsCardHint', { count: liveTest.result.discovered_models.length })}
+                      </Text>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
+                        {liveTest.result.discovered_models.slice(0, 24).map(modelId => {
+                          const activeModels = form.id === p.id ? formModelsList : p.models;
+                          const included = activeModels.includes(modelId);
+                          return (
+                            <Pressable
+                              key={modelId}
+                              testID={`hub-provider-card-discovered-model-${p.id}-${modelId}`}
+                              accessibilityRole="checkbox"
+                              accessibilityState={{ checked: included, disabled: busy }}
+                              disabled={busy}
+                              onPress={() => toggleCardDiscoveredModel(p, modelId)}
+                              style={({ pressed }) => ({
+                                paddingHorizontal: spacing.sm,
+                                paddingVertical: 4,
+                                borderRadius: radius.pill,
+                                backgroundColor: included
+                                  ? (pressed ? palette.tonalPressedBg : colors.tonalBg)
+                                  : (pressed ? colors.rowActive : colors.inputBg),
+                                borderWidth: 1,
+                                borderColor: included ? colors.accent : colors.border,
+                                ...(busy ? { opacity: 0.45 } : null),
+                              })}
+                            >
+                              <Text style={{ color: included ? colors.accent : colors.textSecondary, fontSize: 11, fontWeight: included ? '600' : '500' }}>
+                                {included ? '✓ ' : '+ '}{modelId}
                               </Text>
-                              <View
-                                testID={`hub-provider-binding-runtime-${b.target_id}`}
-                                style={{
-                                  paddingHorizontal: spacing.sm,
-                                  paddingVertical: 2,
-                                  borderRadius: radius.pill,
-                                  backgroundColor: colors.card,
-                                  borderWidth: 1,
-                                  borderColor: colors.border,
-                                }}
-                              >
-                                <Text style={{ color: colors.textSecondary, fontSize: 11, fontWeight: '500' }}>{runtimeLabel}</Text>
-                              </View>
-                            </View>
-                            <Text style={{ color: colors.textMuted, fontSize: 12 }} numberOfLines={1}>
-                              {t(b.online ? 'hubProvider.targetOnline' : 'hubProvider.targetOffline')}
-                              {' · '}
-                              {b.applied_revision !== null
-                                ? t('hubProvider.revisionProgress', { applied: b.applied_revision, current: b.provider_revision })
-                                : t('hubProvider.revisionUnapplied', { current: b.provider_revision })}
-                            </Text>
-                          </View>
-                          <View
-                            testID={`hub-provider-drift-${b.target_id}`}
-                            style={{
-                              paddingHorizontal: spacing.sm,
-                              paddingVertical: 3,
-                              borderRadius: radius.pill,
-                              borderWidth: 1,
-                              borderColor: driftColor,
-                              backgroundColor: colors.card,
-                            }}
-                          >
-                            <Text style={{ color: driftColor, fontSize: 11, fontWeight: '600' }}>
-                              {t(`hubProvider.drift.${b.drift}`)}
-                            </Text>
-                          </View>
-                        </Pressable>
-                        {b.last_error ? (
-                          <Text style={{ color: colors.failed, fontSize: 12 }}>{b.last_error}</Text>
-                        ) : null}
-                        {receipt ? (
-                          <Text
-                            testID={`hub-provider-sync-receipt-${b.target_id}`}
-                            style={{
-                              color: !receipt.ok ? colors.failed : receipt.status === 'queued' || receipt.status === 'pending' ? colors.blocked : colors.running,
-                              fontSize: 12,
-                            }}
-                          >
-                            {!receipt.ok
-                              ? t('hubProvider.syncReceipt.failed', { error: receipt.error || 'unknown' })
-                              : receipt.status === 'queued' || receipt.status === 'pending'
-                                ? t('hubProvider.syncReceipt.queued')
-                                : t('hubProvider.syncReceipt.succeeded', { revision: receipt.appliedRevision ?? b.provider_revision })}
-                          </Text>
-                        ) : null}
+                            </Pressable>
+                          );
+                        })}
                       </View>
-                    );
-                  })}
-                </>
-              )}
+                    </View>
+                  ) : null}
+                </View>
+              ) : liveTest ? (
+                <Text
+                  testID={`hub-provider-test-result-${p.id}`}
+                  style={{
+                    color: liveTest.kind === 'unsupported' ? colors.textSecondary : palette.errorText,
+                    fontSize: 12,
+                    lineHeight: 17,
+                  }}
+                >
+                  {t(
+                    liveTest.kind === 'unsupported'
+                      ? 'hubProvider.testUnsupported'
+                      : liveTest.kind === 'forbidden'
+                        ? 'hubProvider.testForbidden'
+                        : liveTest.kind === 'not_found'
+                          ? 'hubProvider.testNotFound'
+                          : 'hubProvider.testError',
+                  )}
+                </Text>
+              ) : badge.status === 'failed' && badge.message ? (
+                <Text style={{ color: palette.errorText, fontSize: 12, lineHeight: 17 }}>{badge.message}</Text>
+              ) : badge.status === 'not_checked' && badge.message ? (
+                <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>{badge.message}</Text>
+              ) : null}
             </View>
           );
-        })() : null}
-        <View style={card}>
-          {heading('hubProvider.distribute')}
-          <Text style={{ color: colors.textSecondary }}>{provider?.label ?? t('hubProvider.choose')}</Text>
-          <Text style={{ color: colors.textMuted }}>{t('hubProvider.compatibility')}</Text>
-          {daemons === null && !loading ? <Text style={{ color: colors.failed }}>{t('hubProvider.unconfirmed')}</Text> : daemons?.length === 0 ? <Text style={{ color: colors.textSecondary }}>{t('hubProvider.noDaemons')}</Text> : null}
-          {!!daemons?.length && button('hubProvider.selectAll', () => { setTargets(daemons.map(d => d.daemon_node_id)); setConfirm(false); }, busy || !canBind)}
-          {daemons?.map(d => <View key={d.daemon_node_id} style={{ gap: spacing.xs }}>
-            <Pressable testID={`hub-provider-target-${d.daemon_node_id}`} accessibilityRole="checkbox" accessibilityState={{ checked: targets.includes(d.daemon_node_id), disabled: busy || !canBind }} disabled={busy || !canBind}
+        })}
+      </View>
+
+      {provider && bindingsOutcome?.kind === 'ok' ? (() => {
+        const bData = bindingsOutcome.data;
+        const outdatedIds = outdatedBindingTargetIds(bData.bindings);
+        const effectiveSyncIds = syncSelection.length > 0 ? syncSelection : outdatedIds;
+        const canSync = provider.enabled && secure && !syncing && !busy && effectiveSyncIds.length > 0;
+        const summaryText = bData.summary.disabled_upstream > 0
+          ? t('hubProvider.bindingsSummaryDisabled', {
+              total: bData.summary.total,
+              inSync: bData.summary.in_sync,
+              outdated: bData.summary.outdated,
+              disabled: bData.summary.disabled_upstream,
+            })
+          : t('hubProvider.bindingsSummary', {
+              total: bData.summary.total,
+              inSync: bData.summary.in_sync,
+              outdated: bData.summary.outdated,
+            });
+        return (
+          <View style={surfaceCardStyle} testID="hub-provider-bindings-card">
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xs }}>
+              {heading('hubProvider.bindingsTitle')}
+              <Text testID="hub-provider-bindings-summary" style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '600' }}>
+                {summaryText}
+              </Text>
+            </View>
+            {bindingsLoading ? <ActivityIndicator color={colors.accent} /> : null}
+            {!provider.enabled ? (
+              <Text testID="hub-provider-sync-disabled" style={{ color: palette.errorText, fontSize: 12, lineHeight: 17 }}>
+                {t('hubProvider.syncDisabledHint')}
+              </Text>
+            ) : null}
+            {bData.bindings.length === 0 ? (
+              <Text style={{ color: colors.textSecondary }}>{t('hubProvider.bindingsEmpty')}</Text>
+            ) : (
+              <>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+                  <Pressable
+                    testID="hub-provider-sync-outdated"
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: !canSync }}
+                    disabled={!canSync}
+                    onPress={() => void runBatchSync(effectiveSyncIds)}
+                    style={[buttonStyle('primary'), { minHeight: 44 }, !canSync && { opacity: 0.45 }]}
+                  >
+                    <Text style={buttonTextStyle('primary')}>
+                      {syncing
+                        ? t('hubProvider.batchSyncing')
+                        : syncSelection.length > 0
+                          ? t('hubProvider.syncSelected', { count: syncSelection.length })
+                          : outdatedIds.length > 0
+                            ? t('hubProvider.syncOutdated', { count: outdatedIds.length })
+                            : t('hubProvider.syncAllUpToDate')}
+                    </Text>
+                  </Pressable>
+                  {outdatedIds.length > 0 && syncSelection.length === 0 ? (
+                    <Pressable
+                      testID="hub-provider-select-outdated"
+                      accessibilityRole="button"
+                      disabled={syncing || !provider.enabled}
+                      onPress={() => setSyncSelection(outdatedIds)}
+                      style={[buttonStyle('secondary'), { minHeight: 44 }, (syncing || !provider.enabled) && { opacity: 0.45 }]}
+                    >
+                      <Text style={buttonTextStyle('secondary')}>{t('hubProvider.selectOutdated')}</Text>
+                    </Pressable>
+                  ) : syncSelection.length > 0 ? (
+                    <Pressable
+                      testID="hub-provider-clear-sync-selection"
+                      accessibilityRole="button"
+                      disabled={syncing}
+                      onPress={() => setSyncSelection([])}
+                      style={[buttonStyle('secondary'), { minHeight: 44 }, syncing && { opacity: 0.45 }]}
+                    >
+                      <Text style={buttonTextStyle('secondary')}>{t('hubProvider.clearSelection')}</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+                {syncSummaryNote ? (
+                  <Text
+                    testID="hub-provider-sync-summary"
+                    style={{
+                      color: syncSummaryNote.tone === 'ok' ? palette.okText : syncSummaryNote.tone === 'warn' ? palette.warnText : palette.errorText,
+                      fontSize: 12,
+                      fontWeight: '600',
+                    }}
+                  >
+                    {syncSummaryNote.text}
+                  </Text>
+                ) : null}
+                {bData.bindings.map(b => {
+                  const checked = syncSelection.includes(b.target_id);
+                  const driftColor = b.drift === 'in_sync' ? palette.okText : b.drift === 'outdated' ? palette.warnText : palette.errorText;
+                  const runtimeLabel = bindingRuntimeLabel(b.runtime, b.target_kind, t);
+                  const receipt = syncReceipts[b.target_id];
+                  return (
+                    <View
+                      key={`${b.target_kind}:${b.target_id}:${b.runtime}`}
+                      testID={`hub-provider-binding-${b.target_id}`}
+                      style={{
+                        gap: spacing.xs,
+                        padding: spacing.md,
+                        borderRadius: radius.control,
+                        backgroundColor: checked ? colors.tonalBg : colors.inputBg,
+                      }}
+                    >
+                      <Pressable
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked, disabled: syncing || !provider.enabled }}
+                        disabled={syncing || !provider.enabled}
+                        onPress={() => setSyncSelection(old => old.includes(b.target_id) ? old.filter(id => id !== b.target_id) : [...old, b.target_id])}
+                        style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, minHeight: 44 }}
+                      >
+                        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.xs }}>
+                            <Text style={{ color: colors.text, fontWeight: '600', flexShrink: 1 }} numberOfLines={1}>
+                              {checked ? '✓ ' : '○ '}{b.alias}
+                            </Text>
+                            <View
+                              testID={`hub-provider-binding-runtime-${b.target_id}`}
+                              style={{
+                                paddingHorizontal: spacing.sm,
+                                paddingVertical: 2,
+                                borderRadius: radius.pill,
+                                backgroundColor: colors.card,
+                                borderWidth: 1,
+                                borderColor: colors.border,
+                              }}
+                            >
+                              <Text style={{ color: colors.textSecondary, fontSize: 11, fontWeight: '500' }}>{runtimeLabel}</Text>
+                            </View>
+                          </View>
+                          <Text style={{ color: colors.textMuted, fontSize: 12 }} numberOfLines={1}>
+                            {t(b.online ? 'hubProvider.targetOnline' : 'hubProvider.targetOffline')}
+                            {' · '}
+                            {b.applied_revision !== null
+                              ? t('hubProvider.revisionProgress', { applied: b.applied_revision, current: b.provider_revision })
+                              : t('hubProvider.revisionUnapplied', { current: b.provider_revision })}
+                          </Text>
+                        </View>
+                        <View
+                          testID={`hub-provider-drift-${b.target_id}`}
+                          style={{
+                            paddingHorizontal: spacing.sm,
+                            paddingVertical: 3,
+                            borderRadius: radius.pill,
+                            borderWidth: 1,
+                            borderColor: driftColor,
+                            backgroundColor: colors.card,
+                          }}
+                        >
+                          <Text style={{ color: driftColor, fontSize: 11, fontWeight: '600' }}>
+                            {t(`hubProvider.drift.${b.drift}`)}
+                          </Text>
+                        </View>
+                      </Pressable>
+                      {b.last_error ? (
+                        <Text style={{ color: palette.errorText, fontSize: 12 }}>{b.last_error}</Text>
+                      ) : null}
+                      {receipt ? (
+                        <Text
+                          testID={`hub-provider-sync-receipt-${b.target_id}`}
+                          style={{
+                            color: !receipt.ok ? palette.errorText : receipt.status === 'queued' || receipt.status === 'pending' ? palette.warnText : palette.okText,
+                            fontSize: 12,
+                          }}
+                        >
+                          {!receipt.ok
+                            ? t('hubProvider.syncReceipt.failed', { error: receipt.error || 'unknown' })
+                            : receipt.status === 'queued' || receipt.status === 'pending'
+                              ? t('hubProvider.syncReceipt.queued')
+                              : t('hubProvider.syncReceipt.succeeded', { revision: receipt.appliedRevision ?? b.provider_revision })}
+                        </Text>
+                      ) : null}
+                    </View>
+                  );
+                })}
+              </>
+            )}
+          </View>
+        );
+      })() : null}
+
+      <View style={surfaceCardStyle}>
+        {heading('hubProvider.distribute')}
+        <Text style={{ color: colors.textSecondary }}>{provider?.label ?? t('hubProvider.choose')}</Text>
+        <Text testID="hub-provider-compatibility-note" style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>
+          {t('hubProvider.compatibility')}
+        </Text>
+        {daemons === null && !loading ? <Text style={{ color: palette.errorText }}>{t('hubProvider.unconfirmed')}</Text> : daemons?.length === 0 ? <Text style={{ color: colors.textSecondary }}>{t('hubProvider.noDaemons')}</Text> : null}
+        {!!daemons?.length && button('hubProvider.selectAll', () => { setTargets(daemons.map(d => d.daemon_node_id)); setConfirm(false); }, busy || !canBind)}
+        {daemons?.map(d => (
+          <View key={d.daemon_node_id} style={{ gap: spacing.xs }}>
+            <Pressable
+              testID={`hub-provider-target-${d.daemon_node_id}`}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: targets.includes(d.daemon_node_id), disabled: busy || !canBind }}
+              disabled={busy || !canBind}
               onPress={() => { setTargets(old => old.includes(d.daemon_node_id) ? old.filter(id => id !== d.daemon_node_id) : [...old, d.daemon_node_id]); setConfirm(false); }}
-              style={{ padding: spacing.md, backgroundColor: targets.includes(d.daemon_node_id) ? colors.tonalBg : colors.inputBg, borderRadius: radius.md }}>
+              style={{ minHeight: 44, justifyContent: 'center', padding: spacing.md, backgroundColor: targets.includes(d.daemon_node_id) ? colors.tonalBg : colors.inputBg, borderRadius: radius.control }}
+            >
               <Text style={{ color: colors.text }}>{targets.includes(d.daemon_node_id) ? '✓ ' : '○ '}{d.alias}</Text>
             </Pressable>
-            {receipts[d.daemon_node_id] !== undefined && <Text testID={`hub-provider-receipt-${d.daemon_node_id}`} style={{ color: receipts[d.daemon_node_id] ? colors.textSecondary : colors.failed }}>{t(receipts[d.daemon_node_id] ? 'hubProvider.synced' : 'hubProvider.notSynced')}</Text>}
-          </View>)}
-          <Text style={{ color: colors.textSecondary }}>{t('hubProvider.confirmHint')}</Text>
-          {confirm && provider && <View testID="hub-provider-distribution-review"
-            style={{ padding: spacing.md, gap: spacing.sm, borderRadius: radius.md, backgroundColor: colors.inputBg }}>
+            {receipts[d.daemon_node_id] !== undefined && (
+              <Text testID={`hub-provider-receipt-${d.daemon_node_id}`} style={{ color: receipts[d.daemon_node_id] ? colors.textSecondary : palette.errorText }}>
+                {t(receipts[d.daemon_node_id] ? 'hubProvider.synced' : 'hubProvider.notSynced')}
+              </Text>
+            )}
+          </View>
+        ))}
+        <Text style={{ color: colors.textSecondary }}>{t('hubProvider.confirmHint')}</Text>
+        {confirm && provider && (
+          <View
+            testID="hub-provider-distribution-review"
+            style={{ padding: spacing.md, gap: spacing.sm, borderRadius: radius.control, backgroundColor: colors.inputBg }}
+          >
             <Text style={{ color: colors.text, fontWeight: '600' }}>{t('hubProvider.reviewTitle')}</Text>
             <Text style={{ color: colors.text }}>{provider.label} · {provider.id}</Text>
             <Text style={{ color: colors.textSecondary }}>{t('hubProvider.reviewRevision', { revision: provider.revision })} · {provider.protocol}</Text>
@@ -740,193 +2535,121 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             <Text style={{ color: colors.textSecondary }}>{t('hubProvider.reviewTargets', { count: selectedDaemons.length })}</Text>
             {selectedDaemons.map(d => <Text key={d.daemon_node_id} style={{ color: colors.text }}>{d.alias} · {d.daemon_node_id}</Text>)}
             {button('hubProvider.cancelReview', () => setConfirm(false), busy, false, 'hub-provider-cancel-distribution')}
-          </View>}
-          {!confirm ? button('hubProvider.distribute', () => setConfirm(true), busy || !canBind || !targets.length, false, 'hub-provider-review-distribution')
-            : button('hubProvider.confirm', () => void distribute(), busy || !canBind || !targets.length, true, 'hub-provider-confirm-distribution')}
-        </View>
-        <View style={card} testID="hub-provider-opencode-v2-apply">
-          {heading('hubProvider.opencodeV2Title')}
-          <Text style={{ color: colors.textSecondary }}>
-            {provider ? `${provider.label} · ${provider.protocol}` : t('hubProvider.opencodeV2ChooseFirst')}
-          </Text>
-          <Text style={{ color: colors.textMuted }}>{t('hubProvider.opencodeV2Hint')}</Text>
-          {provider && !canApplyV2 ? (
-            <Text testID="hub-provider-opencode-v2-disabled" style={{ color: colors.failed }}>{t('hubProvider.opencodeV2Disabled')}</Text>
-          ) : null}
-          {!loading && (!v2Nodes || v2Nodes.length === 0) ? (
-            <Text style={{ color: colors.textSecondary }}>{t('hubProvider.opencodeV2NoNodes')}</Text>
-          ) : null}
-          {v2Nodes?.map(n => {
-            const applying = v2ApplyingId === n.node_id;
-            const receipt = v2Receipts[n.node_id];
-            const versionGate = checkOpenCodeV2NodeVersion(n.version);
-            const versionLabel = versionGate.displayVersion;
-            return (
-              <View key={n.node_id} style={{ gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.inputBg }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
-                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                    <Text style={{ color: colors.text, fontWeight: '600' }} numberOfLines={1}>{n.alias}</Text>
-                    <Text style={{ color: colors.textMuted, fontSize: 12 }} numberOfLines={1}>
-                      {n.lifecycle_state ?? 'unknown'}{versionLabel ? ` · ${versionLabel}` : ''}{n.model ? ` · ${n.model}` : ''}
-                    </Text>
-                  </View>
-                  {button(
-                    applying
-                      ? 'hubProvider.opencodeV2Applying'
-                      : 'hubProvider.opencodeV2Apply',
-                    () => void applyToOpenCodeV2(n),
-                    busy || !canApplyV2 || Boolean(v2ApplyingId) || versionGate.blocked,
-                    !versionGate.blocked,
-                    `hub-provider-apply-opencode-${n.node_id}`,
-                  )}
-                </View>
-                {versionGate.blocked && versionGate.displayVersion ? (
-                  <OpenCodeV2UpgradeCompactSummary
-                    displayVersion={versionGate.displayVersion}
-                    requiredVersion={versionGate.requiredVersion}
-                    checking={Boolean(v2RecheckingIds[n.node_id])}
-                    feedback={v2RecheckFeedback[n.node_id] ?? null}
-                    hasCompletedCheck={Boolean(v2RecheckCompletedIds[n.node_id])}
-                    onRecheck={() => { void recheckOpenCodeV2NodeVersion(n); }}
-                    testID={`hub-provider-opencode-version-gate-${n.node_id}`}
-                    recheckTestID={`hub-provider-opencode-version-recheck-${n.node_id}`}
-                  />
-                ) : null}
-                {receipt ? (
-                  <Text
-                    testID={`hub-provider-opencode-receipt-${n.node_id}`}
-                    style={{ color: receipt.ok ? colors.running : colors.failed, fontSize: 12 }}
-                  >
-                    {receipt.text}
-                  </Text>
-                ) : null}
-              </View>
-            );
-          })}
-        </View>
-      </View>
-      <View style={[card, { flex: 1 }]}>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: spacing.sm }}>
-          {heading('hubProvider.form')}
-          {button('hubProvider.new', () => { setSelectedPreset(null); setCredentialMode('key'); setForm({ ...EMPTY_HUB_PROVIDER }); }, busy)}
-        </View>
-        <View style={{ gap: spacing.xs }} testID="hub-provider-presets">
-          <Text style={{ color: colors.textSecondary, fontWeight: '600' }}>{t('hubProvider.presets')}</Text>
-          <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>{t('hubProvider.presetsHint')}</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs + 2, marginTop: 2 }}>
-            {HUB_PROVIDER_PRESETS.map(preset => {
-              const selected = activePreset === preset.presetId;
-              const chipLabel = t(preset.nameKey);
-              return (
-                <Pressable
-                  key={preset.presetId}
-                  testID={`hub-provider-preset-${preset.presetId}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected, disabled: busy }}
-                  disabled={busy}
-                  onPress={() => choosePreset(preset.presetId, chipLabel)}
-                  style={({ pressed }) => ({
-                    paddingHorizontal: spacing.sm + 4,
-                    paddingVertical: 7,
-                    borderRadius: radius.pill,
-                    backgroundColor: selected ? colors.tonalBg : colors.inputBg,
-                    borderWidth: 1,
-                    borderColor: selected ? colors.accent : colors.border,
-                    opacity: busy ? 0.5 : pressed ? 0.78 : 1,
-                  })}
-                >
-                  <Text style={{ color: selected ? colors.accent : colors.text, fontSize: 12, fontWeight: selected ? '600' : '500' }}>
-                    {chipLabel}
-                  </Text>
-                </Pressable>
-              );
-            })}
           </View>
-        </View>
-        <Text style={{ color: colors.textSecondary }}>{t('hubProvider.credentialSource')}</Text>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-          {(['key', 'reference'] as const).map(mode => <Pressable key={mode} testID={`hub-provider-credential-${mode}`}
-            accessibilityRole="radio" accessibilityState={{ selected: credentialMode === mode, disabled: busy || (mode === 'reference' && !secretReferences) }}
-            disabled={busy || (mode === 'reference' && !secretReferences)}
-            onPress={() => { setCredentialMode(mode); setForm(f => ({ ...f, key: '', secretKeyRef: undefined })); }}
-            style={{ padding: spacing.md, borderRadius: radius.md, backgroundColor: credentialMode === mode ? colors.tonalBg : colors.inputBg }}>
-            <Text style={{ color: colors.text }}>{t(mode === 'key' ? 'hubProvider.newKey' : 'hubProvider.savedKey')}</Text>
-          </Pressable>)}
-        </View>
-        {!loading && !secretReferences && <Text style={{ color: colors.textMuted }}>{t('hubProvider.referenceUpgrade')}</Text>}
-        {credentialMode === 'reference' && <View style={{ gap: spacing.sm }}>
-          <Text style={{ color: colors.textMuted }}>{t('hubProvider.referenceHint')}</Text>
-          {secretNames === null ? <Text style={{ color: colors.failed }}>{t('hubProvider.unconfirmed')}</Text> : secretNames.length === 0 ? <Text style={{ color: colors.textMuted }}>{t('hubProvider.noSavedKeys')}</Text> : null}
-          {confusableGroups.length ? (
-            <Text testID="hub-provider-secret-confusable" style={{ color: colors.blocked, fontSize: 12 }}>
-              {t('hubProvider.confusableHint', { names: confusableGroups.map(g => g.join('、')).join(' / ') })}
-            </Text>
-          ) : null}
-          {secretNames?.map(name => <Pressable key={name} testID={`hub-provider-secret-${name}`} accessibilityRole="radio"
-            accessibilityState={{ selected: form.secretKeyRef === name, disabled: busy }} disabled={busy}
-            onPress={() => setForm(f => ({ ...f, secretKeyRef: name, key: '' }))}
-            style={{ padding: spacing.md, borderRadius: radius.md, backgroundColor: form.secretKeyRef === name ? colors.tonalBg : colors.inputBg }}>
-            <Text style={{ color: colors.text }}>{form.secretKeyRef === name ? '✓ ' : '○ '}{name}</Text>
-            {isInConfusableGroup(name, confusableGroups) ? (
-              <Text testID={`hub-provider-secret-confusable-${name}`} style={{ color: colors.blocked, fontSize: 12 }}>{t('hubProvider.confusableRow')}</Text>
-            ) : null}
-          </Pressable>)}
-        </View>}
-        {(['id', 'label', 'baseUrl', 'models', ...(credentialMode === 'key' ? ['key'] as const : [])] as const).map(name => <View key={name} style={{ gap: spacing.xs }}>
-          <Text style={{ color: colors.textSecondary }}>{t(`providerManagement.field.${name}`)}</Text>
-          <TextInput testID={`hub-provider-field-${name}`} accessibilityLabel={t(`providerManagement.field.${name}`)} value={form[name]} editable={!busy && !(name === 'id' && form.revision > 0)}
-            onChangeText={value => field(name, value)} autoCapitalize="none" autoCorrect={false} secureTextEntry={name === 'key'}
-            style={{ color: colors.text, backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md }} />
-          {name === 'models' && formDiscoveredModels.length > 0 ? (
-            <View testID="hub-provider-discovered-models" style={{ gap: spacing.xs }}>
-              <Text style={{ color: colors.textMuted, fontSize: 12 }}>{t('hubProvider.discoveredModelsTitle')}</Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
-                {formDiscoveredModels.slice(0, 40).map(modelId => {
-                  const included = formModelsList.includes(modelId);
-                  return (
-                    <Pressable
-                      key={modelId}
-                      testID={`hub-provider-discovered-model-${modelId}`}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: included, disabled: busy }}
-                      disabled={busy}
-                      onPress={() => toggleFormDiscoveredModel(modelId)}
-                      style={({ pressed }) => ({
-                        paddingHorizontal: spacing.sm + 2,
-                        paddingVertical: 5,
-                        borderRadius: radius.pill,
-                        backgroundColor: included ? colors.tonalBg : colors.inputBg,
-                        borderWidth: 1,
-                        borderColor: included ? colors.accent : colors.border,
-                        opacity: busy ? 0.5 : pressed ? 0.78 : 1,
-                      })}
-                    >
-                      <Text style={{ color: included ? colors.accent : colors.text, fontSize: 12, fontWeight: included ? '600' : '500' }}>
-                        {included ? '✓ ' : '+ '}{modelId}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
+        )}
+        {!confirm
+          ? button('hubProvider.distribute', () => setConfirm(true), busy || !canBind || !targets.length, false, 'hub-provider-review-distribution')
+          : button('hubProvider.confirm', () => void distribute(), busy || !canBind || !targets.length, true, 'hub-provider-confirm-distribution')}
+      </View>
+
+      <View style={surfaceCardStyle} testID="hub-provider-opencode-v2-apply">
+        {heading('hubProvider.opencodeV2Title')}
+        <Text style={{ color: colors.textSecondary }}>
+          {provider ? `${provider.label} · ${provider.protocol}` : t('hubProvider.opencodeV2ChooseFirst')}
+        </Text>
+        <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>{t('hubProvider.opencodeV2Hint')}</Text>
+        {provider && !canApplyV2 ? (
+          <Text testID="hub-provider-opencode-v2-disabled" style={{ color: palette.errorText }}>{t('hubProvider.opencodeV2Disabled')}</Text>
+        ) : null}
+        {!loading && (!v2Nodes || v2Nodes.length === 0) ? (
+          <Text style={{ color: colors.textSecondary }}>{t('hubProvider.opencodeV2NoNodes')}</Text>
+        ) : null}
+        {v2Nodes?.map(n => {
+          const applying = v2ApplyingId === n.node_id;
+          const receipt = v2Receipts[n.node_id];
+          const versionGate = checkOpenCodeV2NodeVersion(n.version);
+          const versionLabel = versionGate.displayVersion;
+          return (
+            <View key={n.node_id} style={{ gap: spacing.xs, padding: spacing.md, borderRadius: radius.control, backgroundColor: colors.inputBg }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Text style={{ color: colors.text, fontWeight: '600' }} numberOfLines={1}>{n.alias}</Text>
+                  <Text style={{ color: colors.textMuted, fontSize: 12 }} numberOfLines={1}>
+                    {n.lifecycle_state ?? 'unknown'}{versionLabel ? ` · ${versionLabel}` : ''}{n.model ? ` · ${n.model}` : ''}
+                  </Text>
+                </View>
+                {button(
+                  applying
+                    ? 'hubProvider.opencodeV2Applying'
+                    : 'hubProvider.opencodeV2Apply',
+                  () => void applyToOpenCodeV2(n),
+                  busy || !canApplyV2 || Boolean(v2ApplyingId) || versionGate.blocked,
+                  !versionGate.blocked,
+                  `hub-provider-apply-opencode-${n.node_id}`,
+                )}
               </View>
+              {versionGate.blocked && versionGate.displayVersion ? (
+                <OpenCodeV2UpgradeCompactSummary
+                  displayVersion={versionGate.displayVersion}
+                  requiredVersion={versionGate.requiredVersion}
+                  checking={Boolean(v2RecheckingIds[n.node_id])}
+                  feedback={v2RecheckFeedback[n.node_id] ?? null}
+                  hasCompletedCheck={Boolean(v2RecheckCompletedIds[n.node_id])}
+                  onRecheck={() => { void recheckOpenCodeV2NodeVersion(n); }}
+                  testID={`hub-provider-opencode-version-gate-${n.node_id}`}
+                  recheckTestID={`hub-provider-opencode-version-recheck-${n.node_id}`}
+                />
+              ) : null}
+              {receipt ? (
+                <Text
+                  testID={`hub-provider-opencode-receipt-${n.node_id}`}
+                  style={{ color: receipt.ok ? palette.okText : palette.errorText, fontSize: 12 }}
+                >
+                  {receipt.text}
+                </Text>
+              ) : null}
             </View>
-          ) : null}
-          {name === 'key' ? <Text style={{ color: colors.textMuted, fontSize: 12 }}>{t('hubProvider.keyPasteHint')}</Text> : null}
-        </View>)}
-        {providerHttpWarning(form.baseUrl) && <Text testID="hub-provider-endpoint-advisory" style={{ color: colors.textSecondary }}>{t('providerManagement.httpEndpointWarning')}</Text>}
-        <Text style={{ color: colors.textSecondary }}>{t('hubProvider.protocol')}</Text>
-        <View style={{ gap: spacing.sm }}>
-          {(['openai-responses', 'openai-chat-completions', 'anthropic-messages'] as const).map(protocol => <Pressable key={protocol}
-            accessibilityRole="radio" accessibilityState={{ selected: form.protocol === protocol, disabled: busy }} disabled={busy} onPress={() => setForm(f => ({ ...f, protocol }))}
-            style={{ padding: spacing.md, borderRadius: radius.md, backgroundColor: form.protocol === protocol ? colors.tonalBg : colors.inputBg }}>
-            <Text style={{ color: form.protocol === protocol ? colors.accent : colors.text }}>{form.protocol === protocol ? '✓ ' : '○ '}{protocol}</Text>
-          </Pressable>)}
-        </View>
-        <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: form.enabled, disabled: busy }} disabled={busy} onPress={() => setForm(f => ({ ...f, enabled: !f.enabled }))}>
-          <Text style={{ color: colors.text }}>{form.enabled ? '✓ ' : '○ '}{t('providerManagement.enable')}</Text>
-        </Pressable>
-        {button('hubProvider.save', () => void save(), busy || !secure || rows === null || !hubProviderInput(form)
-          || (credentialMode === 'reference' && (!secretReferences || !form.secretKeyRef || !secretNames?.includes(form.secretKeyRef))), true, 'hub-provider-save')}
+          );
+        })}
       </View>
     </View>
-  </ScrollView>;
+  );
+
+  return (
+    <ScrollView
+      ref={scrollRef}
+      testID="hub-providers-real"
+      style={{ flex: 1, backgroundColor: colors.bg }}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{
+        paddingHorizontal: wide ? spacing.xl : 16,
+        paddingVertical: wide ? spacing.xl : 12,
+        gap: wide ? 16 : 12,
+      }}
+    >
+      <View style={{ gap: wide ? 8 : 6 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          {onBack && button('hubProvider.back', onBack)}
+          <Text style={{ color: colors.text, fontSize: type.title, fontWeight: '600', flexShrink: 1 }}>
+            {t('hubProvider.title')}
+          </Text>
+          {button('providerManagement.refresh', () => void load(), busy, false, 'hub-provider-refresh')}
+        </View>
+        <Text style={{ color: colors.textSecondary, fontSize: wide ? 13 : 12, lineHeight: wide ? 18 : 17 }}>{t('hubProvider.boundary')}</Text>
+        {!secure && <Text style={{ color: palette.errorText }}>{t('providerManagement.insecure')}</Text>}
+        {providerHttpWarning(cfg.serverUrl) && (
+          <Text testID="hub-provider-http-advisory" style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
+            {t('providerManagement.httpWarning')}
+          </Text>
+        )}
+        {!!note && (
+          <Text testID="hub-provider-status" accessibilityLiveRegion="polite" style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
+            {t(note)}
+          </Text>
+        )}
+      </View>
+
+      {wide ? (
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 16 }}>
+          {managementColumn}
+          {formCard}
+        </View>
+      ) : (
+        <View style={{ flexDirection: 'column', alignItems: 'stretch', gap: 16 }}>
+          {formCard}
+          {managementColumn}
+        </View>
+      )}
+    </ScrollView>
+  );
 }

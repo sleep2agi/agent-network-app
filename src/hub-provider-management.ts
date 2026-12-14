@@ -87,3 +87,220 @@ export function parseHubProviderCatalog(value: any, networkId: string): HubProvi
   const rows = value.providers.map(parseHubProvider);
   return rows.some((r: HubProvider | null) => !r) || new Set(rows.map((r: HubProvider) => r.id)).size !== rows.length ? null : rows;
 }
+
+// ── #6207 Field-level validation & serial Save-and-Test state machine helpers ──
+
+export type HubProviderFieldKey = 'key' | 'secretKeyRef' | 'id' | 'label' | 'baseUrl' | 'models' | 'protocol';
+
+export const HUB_PROVIDER_ADVANCED_FIELD_ORDER: readonly HubProviderFieldKey[] = [
+  'id',
+  'label',
+  'baseUrl',
+  'models',
+  'protocol',
+];
+
+export const HUB_PROVIDER_VISUAL_FIELD_ORDER: readonly HubProviderFieldKey[] = [
+  'key',
+  'secretKeyRef',
+  'id',
+  'label',
+  'baseUrl',
+  'models',
+  'protocol',
+];
+
+export type HubProviderFieldErrorCode =
+  | 'key_required'
+  | 'key_reenter_endpoint_changed'
+  | 'key_invalid_whitespace'
+  | 'key_too_long'
+  | 'secret_ref_unsupported'
+  | 'secret_ref_required'
+  | 'secret_ref_reselect_endpoint_changed'
+  | 'secret_ref_invalid'
+  | 'secret_ref_unavailable'
+  | 'id_required'
+  | 'id_invalid'
+  | 'id_duplicate'
+  | 'label_required'
+  | 'label_invalid'
+  | 'base_url_required'
+  | 'base_url_invalid'
+  | 'models_required'
+  | 'models_duplicate'
+  | 'models_invalid'
+  | 'models_too_many'
+  | 'protocol_invalid';
+
+export interface HubProviderValidationOptions {
+  credentialMode: 'key' | 'reference';
+  secretReferences: boolean;
+  secretNames: readonly string[] | null;
+  existingIds?: readonly string[];
+  requireFreshCredential?: boolean;
+}
+
+export interface HubProviderValidationResult {
+  valid: boolean;
+  errors: Partial<Record<HubProviderFieldKey, HubProviderFieldErrorCode>>;
+  firstErrorField: HubProviderFieldKey | null;
+  firstAdvancedErrorField: HubProviderFieldKey | null;
+  hasAdvancedError: boolean;
+  isDuplicateId: boolean;
+}
+
+/**
+ * Validate every field using the exact same rules as `hubProviderInput`, plus create-mode duplicate ID
+ * and cross-endpoint credential re-entry guards (#6207).
+ */
+export function validateHubProviderForm(
+  form: HubProviderForm,
+  opts: HubProviderValidationOptions,
+): HubProviderValidationResult {
+  const errors: Partial<Record<HubProviderFieldKey, HubProviderFieldErrorCode>> = {};
+  const cleanKey = sanitizeHubProviderKey(form.key);
+  const isNew = form.revision === 0;
+  const mustSupplyCredential = isNew || opts.requireFreshCredential === true;
+
+  if (opts.credentialMode === 'key') {
+    if (cleanKey) {
+      if (cleanKey.length > 8192) errors.key = 'key_too_long';
+      else if (/[\s\x00-\x1f\x7f]/.test(cleanKey)) errors.key = 'key_invalid_whitespace';
+    } else if (mustSupplyCredential) {
+      errors.key = opts.requireFreshCredential ? 'key_reenter_endpoint_changed' : 'key_required';
+    }
+  } else {
+    if (!opts.secretReferences) {
+      errors.secretKeyRef = 'secret_ref_unsupported';
+    } else if (!form.secretKeyRef) {
+      errors.secretKeyRef = opts.requireFreshCredential ? 'secret_ref_reselect_endpoint_changed' : 'secret_ref_required';
+    } else if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(form.secretKeyRef)) {
+      errors.secretKeyRef = 'secret_ref_invalid';
+    } else if (!opts.secretNames?.includes(form.secretKeyRef)) {
+      errors.secretKeyRef = 'secret_ref_unavailable';
+    }
+  }
+
+  if (!form.id.trim()) {
+    errors.id = 'id_required';
+  } else if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(form.id)) {
+    errors.id = 'id_invalid';
+  } else if (isNew && opts.existingIds?.includes(form.id)) {
+    errors.id = 'id_duplicate';
+  }
+
+  if (!form.label.trim()) {
+    errors.label = 'label_required';
+  } else if (form.label.length > 100 || /[\x00-\x1f\x7f]/.test(form.label)) {
+    errors.label = 'label_invalid';
+  }
+
+  const trimmedUrl = form.baseUrl.trim();
+  if (!trimmedUrl) {
+    errors.baseUrl = 'base_url_required';
+  } else {
+    try {
+      const u = new URL(trimmedUrl);
+      if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password || u.search || u.hash) {
+        errors.baseUrl = 'base_url_invalid';
+      }
+    } catch {
+      errors.baseUrl = 'base_url_invalid';
+    }
+  }
+
+  const rawModels = form.models.split(/[,，\n]/).map(m => m.trim()).filter(Boolean);
+  if (!rawModels.length) {
+    errors.models = 'models_required';
+  } else if (rawModels.length > 200) {
+    errors.models = 'models_too_many';
+  } else if (new Set(rawModels).size !== rawModels.length) {
+    errors.models = 'models_duplicate';
+  } else if (rawModels.some(m => !isValidHubProviderModelId(m))) {
+    errors.models = 'models_invalid';
+  }
+
+  if (!['openai-responses', 'openai-chat-completions', 'anthropic-messages'].includes(form.protocol)) {
+    errors.protocol = 'protocol_invalid';
+  }
+
+  const firstAdvancedErrorField = HUB_PROVIDER_ADVANCED_FIELD_ORDER.find(k => Boolean(errors[k])) ?? null;
+  const firstErrorField = HUB_PROVIDER_VISUAL_FIELD_ORDER.find(k => Boolean(errors[k])) ?? null;
+  const validRevision = Number.isSafeInteger(form.revision) && form.revision >= 0;
+
+  return {
+    valid: validRevision && Object.keys(errors).length === 0 && hubProviderInput(form) !== null,
+    errors,
+    firstErrorField,
+    firstAdvancedErrorField,
+    hasAdvancedError: firstAdvancedErrorField !== null,
+    isDuplicateId: errors.id === 'id_duplicate',
+  };
+}
+
+export type HubProviderSaveTestPhase =
+  | 'idle'
+  | 'saving'
+  | 'saved_only'
+  | 'save_unconfirmed'
+  | 'testing'
+  | 'verified'
+  | 'test_failed'
+  | 'test_uncertain'
+  | 'test_unsupported'
+  | 'test_forbidden'
+  | 'saved_disabled_no_test';
+
+export type HubProviderTestCapability = 'unknown' | 'supported' | 'unsupported' | 'forbidden';
+
+/** Whether the form should offer serial "Save & Test" or fall back to Save-only with an explicit reason. */
+export function resolveHubProviderTestAvailability(opts: {
+  enabled: boolean;
+  testCapability: HubProviderTestCapability;
+}): { canSaveAndTest: boolean; unavailableReasonKey: string | null } {
+  if (!opts.enabled) {
+    return { canSaveAndTest: false, unavailableReasonKey: 'hubProvider.saveAndTest.savedDisabledReason' };
+  }
+  if (opts.testCapability === 'unsupported') {
+    return { canSaveAndTest: false, unavailableReasonKey: 'hubProvider.saveAndTest.unsupportedReason' };
+  }
+  if (opts.testCapability === 'forbidden') {
+    return { canSaveAndTest: false, unavailableReasonKey: 'hubProvider.saveAndTest.forbiddenReason' };
+  }
+  return { canSaveAndTest: true, unavailableReasonKey: null };
+}
+
+/** Strict post-save gate: only test once after the exact id + revision save is confirmed for an enabled provider. */
+export function shouldTriggerPostSaveTest(opts: {
+  mode: 'save_and_test' | 'save_only';
+  saved: HubProvider | null;
+  expectedId: string;
+  expectedRevision: number;
+  testCapability: HubProviderTestCapability;
+}): boolean {
+  if (opts.mode !== 'save_and_test') return false;
+  if (!opts.saved) return false;
+  if (opts.saved.id !== opts.expectedId || opts.saved.revision !== opts.expectedRevision) return false;
+  if (!opts.saved.enabled || !opts.saved.credential_present) return false;
+  if (opts.testCapability === 'unsupported' || opts.testCapability === 'forbidden') return false;
+  return true;
+}
+
+/** Map a live test RPC outcome into the serial Save-and-Test form state (#6207). */
+export function classifyHubProviderSaveTestOutcome(outcome: {
+  kind: 'ok' | 'unsupported' | 'forbidden' | 'not_found' | 'error';
+  result?: { verification: HubProviderVerification; probe: { reachable: boolean; reason: string } };
+}): 'verified' | 'test_failed' | 'test_uncertain' | 'test_unsupported' | 'test_forbidden' {
+  if (outcome.kind === 'unsupported') return 'test_unsupported';
+  if (outcome.kind === 'forbidden') return 'test_forbidden';
+  if (outcome.kind === 'error' || outcome.kind === 'not_found' || !outcome.result) return 'test_uncertain';
+  const reason = typeof outcome.result.probe.reason === 'string' ? outcome.result.probe.reason.trim() : '';
+  if (outcome.result.verification === 'verified' || outcome.result.probe.reachable === true || reason === 'ok' || reason === 'ok_fallback') {
+    return 'verified';
+  }
+  if (reason === 'timeout' || reason === 'host_not_allowlisted') {
+    return 'test_uncertain';
+  }
+  return 'test_failed';
+}
