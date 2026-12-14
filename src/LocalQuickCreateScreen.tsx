@@ -94,7 +94,12 @@ import {
 } from './local-daemon';
 import {
   classifyRuntimesForDaemon,
+  codexAutoExecuteForMode,
+  codexPermissionScopeDescription,
+  DEFAULT_QUICK_CREATE_CODEX_PERMISSION,
+  detectOpenCodeV2Only,
   friendlyLocalDaemonError,
+  isCodexQuickCreateRuntime,
   loadLocalDaemonInstallConfirmed,
   loadRecentWorkdirs,
   LOCAL_DAEMON_CONFIRM_TEXT,
@@ -106,6 +111,7 @@ import {
   pickDefaultDaemon,
   pickNativeDirectory,
   pickRecommendedRuntime,
+  QUICK_CREATE_CODEX_PERMISSION_OPTIONS,
   rememberRecentWorkdir,
   resolveQuickCreateContrastPalette,
   resolveQuickCreateHostView,
@@ -115,7 +121,9 @@ import {
   suggestDefaultNodeName,
   windowsQuickCreateAlternatives,
   type ClassifiedQuickRuntime,
+  type QuickCreateCodexPermissionMode,
 } from './local-quick-create';
+import { describeOpenCodeCreateError } from './opencode-create-options';
 import { checkNodeName, describeNodeNameRejection, normalizeNodeName } from './node-name';
 import { colors, onThemeChange, radius } from './theme';
 
@@ -243,8 +251,11 @@ export default function LocalQuickCreateScreen({
   const [daemonLogsOpen, setDaemonLogsOpen] = useState(false);
   const startingLocalDaemonRef = useRef(false);
 
-  // ── 3. 运行时、预填名称、模型、工作目录（收在「更多选项」）、部门 ──
+  // ── 3. 运行时、预填名称、执行权限（#6240 取消 Codex 静默自动执行）、模型、工作目录、部门 ──
   const [runtimeId, setRuntimeId] = useState<string>('claude-code-cli');
+  const [codexPermissionMode, setCodexPermissionMode] = useState<QuickCreateCodexPermissionMode>(
+    DEFAULT_QUICK_CREATE_CODEX_PERMISSION,
+  );
   const [advancedRuntimesOpen, setAdvancedRuntimesOpen] = useState(false);
   const [name, setName] = useState<string>('');
   const [nameManuallyEdited, setNameManuallyEdited] = useState(false);
@@ -432,6 +443,10 @@ export default function LocalQuickCreateScreen({
     [loading, loadError, selectedItem, orderedDaemons],
   );
 
+  const opencodeV2Info = useMemo(
+    () => detectOpenCodeV2Only(selectedDaemon),
+    [selectedDaemon],
+  );
   const classifiedRuntimes = useMemo(
     () => classifyRuntimesForDaemon(selectedDaemon),
     [selectedDaemon],
@@ -599,6 +614,7 @@ export default function LocalQuickCreateScreen({
     setRecoveryOpen(false);
     setRecheckFeedback(null);
     setSelectedDaemonId(daemonId);
+    setCodexPermissionMode(DEFAULT_QUICK_CREATE_CODEX_PERMISSION);
     setHostMenuOpen(false);
     setWorkdirEdited(null);
     setConfirmDialogOpen(false);
@@ -927,6 +943,11 @@ export default function LocalQuickCreateScreen({
 
     setSubmitAttempted(true);
     if (!canCreate || !selectedDaemon || !activeRuntime) return;
+    // #6240 硬防线：检测到宿主机仅 OpenCode V2 时，绝不发送旧 V1 创建请求，也不自动放宽授权。
+    if (activeRuntime.def.id === 'opencode-cli' && opencodeV2Info) {
+      setRecoveryOpen(true);
+      return;
+    }
 
     submittingRef.current = true;
     const cleanName = normalizeNodeName(name);
@@ -942,7 +963,7 @@ export default function LocalQuickCreateScreen({
       budget: '',
       opencodeGeneration: 'v1',
       opencodeUnsafeTools: false,
-      codexAutoExecute: true,
+      codexAutoExecute: codexAutoExecuteForMode(codexPermissionMode),
       workdirField: workdirForRequest(workdirRoot, effectiveWorkdir),
     });
     submittedSpec.current = node_spec;
@@ -969,7 +990,8 @@ export default function LocalQuickCreateScreen({
         setPhase('error');
         const humanErr = describeWindowsRuntimeRefusalError(res.error)
           ? res.error
-          : describeNodeNameRejection(res.error, cleanName, 'hub')
+          : describeOpenCodeCreateError(res)
+            ?? describeNodeNameRejection(res.error, cleanName, 'hub')
             ?? describeCopresenceError({ error: res.error, field: res.field, runtime: activeRuntime.def.id })
             ?? describeWorkdirError(res.error)
             ?? res.error;
@@ -1584,6 +1606,55 @@ export default function LocalQuickCreateScreen({
                     </View>
                   ) : null}
 
+                  {/* #6240 OpenCode 仅 V2 代际提示：绝不混发 V1 请求、绝不自动授权，直达高级向导 */}
+                  {opencodeV2Info ? (
+                    <View style={styles.softNoticeCard} testID="quick-create-opencode-v2-card">
+                      <Text style={[styles.softNoticeTitle, { color: palette.text }]} testID="quick-create-opencode-v2-title">
+                        {opencodeV2Info.title}
+                      </Text>
+                      <Text style={[styles.softNoticeBody, { color: palette.textSecondary }]} testID="quick-create-opencode-v2-detail">
+                        {opencodeV2Info.detail}
+                      </Text>
+                      <View style={styles.noticeActions}>
+                        <Pressable
+                          testID="quick-create-opencode-v2-wizard"
+                          accessibilityRole="button"
+                          onPress={() => onOpenWizard(selectedDaemon)}
+                          onFocus={e => handleControlFocus('opencode:v2-wizard', e)}
+                          onBlur={() => handleControlBlur('opencode:v2-wizard')}
+                          {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'opencode:v2-wizard' ? '1' : '0' } } as any : {})}
+                          style={(state: any) => [
+                            styles.secondaryActionBtn,
+                            WEB_NO_OUTLINE,
+                            state.hovered && styles.secondaryActionBtnHover,
+                            focusedKey === 'opencode:v2-wizard' && insetFocusRingStyle(palette.focusRing),
+                          ]}
+                        >
+                          <Text style={[styles.secondaryActionBtnText, { color: palette.text }]}>前往高级向导（选择 V2）</Text>
+                        </Pressable>
+                        <Pressable
+                          testID="quick-create-opencode-v2-recheck"
+                          accessibilityRole="button"
+                          disabled={rechecking || codexInstallBusy}
+                          onPress={() => { void recheckReadiness(); }}
+                          onFocus={e => handleControlFocus('opencode:v2-recheck', e)}
+                          onBlur={() => handleControlBlur('opencode:v2-recheck')}
+                          {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'opencode:v2-recheck' ? '1' : '0' } } as any : {})}
+                          style={(state: any) => [
+                            styles.inlineTextBtn,
+                            WEB_NO_OUTLINE,
+                            state.hovered && styles.inlineTextBtnHover,
+                            focusedKey === 'opencode:v2-recheck' && insetFocusRingStyle(palette.focusRing),
+                          ]}
+                        >
+                          <Text style={[styles.inlineTextBtnLabel, { color: palette.link }]}>
+                            {rechecking ? '检测中…' : '重新检测'}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ) : null}
+
                   {/* 2. 节点名称（高 44、圆角 10、不抢焦点、键盘专属 2px 内焦点环、失焦或提交失败才报错） */}
                   <View style={styles.section}>
                     <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>节点名称</Text>
@@ -1635,6 +1706,59 @@ export default function LocalQuickCreateScreen({
                       </Text>
                     ) : null}
                   </View>
+
+                  {/* 2.5 #6240 Codex 执行权限显式确认（取消静默默认自动执行，默认安全受限模式，允许用户主动选择） */}
+                  {activeRuntime?.selectable && isCodexQuickCreateRuntime(activeRuntime.def.id) ? (
+                    <View style={styles.section} testID="quick-create-codex-perm-section">
+                      <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>执行权限</Text>
+                      <View style={styles.permSegmentRow} testID="quick-create-codex-perm-group">
+                        {QUICK_CREATE_CODEX_PERMISSION_OPTIONS.map(opt => {
+                          const selected = codexPermissionMode === opt.mode;
+                          const fKey = `perm:${opt.mode}`;
+                          return (
+                            <Pressable
+                              key={opt.mode}
+                              testID={`quick-create-codex-perm-${opt.mode}`}
+                              accessibilityRole="button"
+                              accessibilityLabel={opt.label}
+                              accessibilityState={{ selected, disabled: busy }}
+                              aria-pressed={selected}
+                              disabled={busy}
+                              onPress={() => setCodexPermissionMode(opt.mode)}
+                              onFocus={e => handleControlFocus(fKey, e)}
+                              onBlur={() => handleControlBlur(fKey)}
+                              {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === fKey ? '1' : '0' } } as any : {})}
+                              style={(state: any) => [
+                                styles.permSegmentBtn,
+                                WEB_NO_OUTLINE,
+                                selected && styles.optionChipActive,
+                                !selected && state.hovered && !busy && styles.runtimeRowHover,
+                                focusedKey === fKey && insetFocusRingStyle(palette.focusRing),
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.optionChipText,
+                                  { color: selected ? palette.text : palette.textSecondary },
+                                  selected && styles.optionChipTextActive,
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {opt.label}
+                              </Text>
+                              {selected ? <Ionicons name="checkmark" size={16} color={palette.checkmark} /> : null}
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                      <Text
+                        testID="quick-create-codex-perm-desc"
+                        style={[styles.permScopeDesc, { color: palette.textSecondary }]}
+                      >
+                        {codexPermissionScopeDescription(codexPermissionMode)}
+                      </Text>
+                    </View>
+                  ) : null}
 
                   {/* 3. 更多选项（默认折叠；展开保留模型、目录、兼容模式、可选部门与高级向导；折叠保留编辑值） */}
                   <View style={styles.section}>
@@ -1961,21 +2085,59 @@ export default function LocalQuickCreateScreen({
                                 <Text style={[styles.recoveryStepReason, { color: palette.textSecondary }]}>{step.reason}</Text>
                               </View>
 
-                              {step.canOneClickInstall && installEntry.phase !== 'idle' ? (
-                                <View style={styles.inlineProgress} testID="quick-create-codex-install-status">
-                                  {codexInstallBusy ? <ActivityIndicator size="small" color={palette.checkmark} /> : null}
-                                  <Text
-                                    style={[
-                                      styles.softNoticeBody,
-                                      { color: installEntry.phase === 'failed' ? palette.errorText : palette.textSecondary },
-                                    ]}
-                                  >
-                                    {installEntry.phase === 'failed'
-                                      ? (installEntry.errorMessage || '安装失败，可重试或使用下方手动命令')
-                                      : installEntry.phase === 'unconfirmed'
-                                        ? '安装结果待确认，请点击「刷新安装状态」确认进度'
-                                        : phaseDisplayLabel(installEntry)}
-                                  </Text>
+                              {step.canOneClickInstall ? (
+                                <View style={styles.recoverySubBlock}>
+                                  <View style={styles.noticeActions}>
+                                    <Pressable
+                                      testID="quick-create-codex-oneclick-btn"
+                                      accessibilityRole="button"
+                                      disabled={codexInstallBusy || rechecking}
+                                      onPress={() => {
+                                        if (installEntry.phase === 'unconfirmed') {
+                                          void handleRefreshCodexInstall();
+                                        } else {
+                                          void handleStartCodexInstall();
+                                        }
+                                      }}
+                                      onFocus={e => handleControlFocus('recovery:codex-install', e)}
+                                      onBlur={() => handleControlBlur('recovery:codex-install')}
+                                      {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'recovery:codex-install' ? '1' : '0' } } as any : {})}
+                                      style={(state: any) => [
+                                        styles.secondaryActionBtn,
+                                        WEB_NO_OUTLINE,
+                                        state.hovered && !(codexInstallBusy || rechecking) && styles.secondaryActionBtnHover,
+                                        focusedKey === 'recovery:codex-install' && insetFocusRingStyle(palette.focusRing),
+                                      ]}
+                                    >
+                                      {codexInstallBusy ? <ActivityIndicator size="small" color={palette.checkmark} /> : null}
+                                      <Text style={[styles.secondaryActionBtnText, { color: palette.text }]}>
+                                        {codexInstallBusy
+                                          ? phaseDisplayLabel(installEntry)
+                                          : installEntry.phase === 'unconfirmed'
+                                            ? '刷新安装状态'
+                                            : installEntry.phase === 'failed'
+                                              ? '重试一键安装 Codex'
+                                              : '一键安装 Codex'}
+                                      </Text>
+                                    </Pressable>
+                                  </View>
+                                  {installEntry.phase !== 'idle' ? (
+                                    <View style={styles.inlineProgress} testID="quick-create-codex-install-status">
+                                      {codexInstallBusy ? <ActivityIndicator size="small" color={palette.checkmark} /> : null}
+                                      <Text
+                                        style={[
+                                          styles.softNoticeBody,
+                                          { color: installEntry.phase === 'failed' ? palette.errorText : palette.textSecondary },
+                                        ]}
+                                      >
+                                        {installEntry.phase === 'failed'
+                                          ? (installEntry.errorMessage || '安装失败，可重试或使用下方手动命令')
+                                          : installEntry.phase === 'unconfirmed'
+                                            ? '安装结果待确认，请点击「刷新安装状态」确认进度'
+                                            : phaseDisplayLabel(installEntry)}
+                                      </Text>
+                                    </View>
+                                  ) : null}
                                 </View>
                               ) : null}
 
@@ -2695,6 +2857,29 @@ const makeStyles = () => StyleSheet.create({
   },
   optionChipTextActive: {
     fontWeight: '600',
+  },
+  permSegmentRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  permSegmentBtn: {
+    flexGrow: 1,
+    flexBasis: 170,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    borderRadius: radius.item,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  permScopeDesc: {
+    fontSize: 12,
+    lineHeight: 18,
   },
   wizardLinkRow: {
     alignItems: 'flex-start',
