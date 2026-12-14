@@ -99,10 +99,29 @@ export type VaultCatalogResponseLike =
   | { ok: true; keys: readonly { key: string }[]; groupSupported?: boolean }
   | { ok: false; forbidden?: boolean; unsupported?: boolean; error?: string };
 
+export type VaultGrantsUnsupportedReason = 'external_secret_server' | 'not_capable';
+
 export type VaultGrantsCapabilityNotice = {
   unsupported: true;
+  reason: VaultGrantsUnsupportedReason;
+  titleKey: string;
+  bodyKey: string;
   title: string;
   body: string;
+};
+
+export type ReadonlyTargetGrantLike = {
+  grant_id: string;
+  vault_key: string;
+  target_type: 'node' | 'daemon';
+  target_id: string;
+  target_env_name?: string | null;
+  usage_scope?: string | null;
+  status: string;
+  sync_state?: string | null;
+  synced_version?: number | null;
+  vault_version?: number | null;
+  last_error?: string | null;
 };
 
 /**
@@ -167,20 +186,73 @@ export function classifyVaultCatalogResult(
 }
 
 /**
- * 当目标节点/机器显式上报 `secretGrantsCapable === false` 时返回人话说明；
- * `true` 或未上报（`undefined`）时返回 `null`，避免在老 Hub / 缺省心跳场景误报。
+ * #6262 — 判断目标节点/机器是否允许展示可交互的「从密钥库选择授权」勾选与确认/重试入口：
+ * - `externalSecretServer === true`（共享 OpenCode V2 / 外部服务）或 `secretGrantsCapable === false`（旧版 agent-node）一律前置门控（false）；
+ * - `secretGrantsCapable === true` 或旧 Hub 缺省未下发（undefined）且非共享服务时保持允许（true），零误伤。
+ */
+export function canUseVaultGrantPicker(opts: {
+  secretGrantsCapable?: boolean;
+  externalSecretServer?: boolean;
+}): boolean {
+  if (opts.externalSecretServer === true) return false;
+  if (opts.secretGrantsCapable === false) return false;
+  return true;
+}
+
+/**
+ * #6262 — 当目标节点/机器不支持从 Hub 密钥库自动下发时返回区分原因的人话说明与 i18n key：
+ * - `externalSecretServer === true` 优先归类为共享/外部服务受限（引导全局 Provider / 独占节点 / 手动私有保存）；
+ * - `secretGrantsCapable === false` 归类为节点版本未支持（引导升级 agent-node 并重启后刷新）；
+ * - 正常支持（`true`）或旧 Hub 缺省上报（`undefined`）返回 `null`，避免误报。
  */
 export function vaultGrantsCapabilityNotice(
   secretGrantsCapable: boolean | undefined,
   isNode: boolean,
+  externalSecretServer?: boolean,
 ): VaultGrantsCapabilityNotice | null {
+  if (externalSecretServer === true) {
+    return {
+      unsupported: true,
+      reason: 'external_secret_server',
+      titleKey: 'scopedSecrets.vaultSharedUnsupportedTitle',
+      bodyKey: 'scopedSecrets.vaultSharedUnsupportedBody',
+      title: '共享服务节点不支持从密钥库自动授权',
+      body: '当前节点连接共享或外部服务（如共享 OpenCode V2），多节点共用同一进程环境，为防止跨节点串密暂不支持自动下发环境变量。如需模型与 API Key，请前往「全局 Provider」统一配置；如需自动下发保险库密钥，请改用独占模式节点，或在下方手动保存节点私有配置。',
+    };
+  }
   if (secretGrantsCapable !== false) return null;
   const target = isNode ? '此节点' : '这台机器';
   return {
     unsupported: true,
+    reason: 'not_capable',
+    titleKey: isNode ? 'scopedSecrets.vaultNodeNotCapableTitle' : 'scopedSecrets.vaultMachineNotCapableTitle',
+    bodyKey: isNode ? 'scopedSecrets.vaultNodeNotCapableBody' : 'scopedSecrets.vaultMachineNotCapableBody',
     title: `${target}当前未开启密钥库授权`,
-    body: `${target}暂不支持从 Hub 密钥库直接继承授权（常见原因：节点版本较旧、配置缺少所属网络，或启用了外部密钥服务）。请升级到最新版 agent-node 并重启后再点刷新；仍可在下方手动输入并保存密钥。`,
+    body: isNode
+      ? '此节点当前的 agent-node 版本暂不支持从 Hub 密钥库自动下发环境变量。请升级到最新版 agent-node 并重启后再点刷新启用；仍可在下方手动输入并保存节点私有密钥。'
+      : '这台机器当前的 agent-node 版本暂不支持从 Hub 密钥库自动下发环境变量。请升级到最新版 agent-node 并重启后再点刷新启用；仍可在下方手动输入并保存密钥。',
   };
+}
+
+/**
+ * #6262 — 筛选当前节点/机器上此前已存在的非 broker 存量授权记录，用于在能力受限页做纯只读展示。
+ */
+export function filterReadonlyTargetGrants<T extends ReadonlyTargetGrantLike>(
+  grants: readonly T[],
+  target: { nodeId?: string | null; daemonId?: string | null },
+  brokerUsageScope = 'broker_deploy_vercel',
+): T[] {
+  const targetType: 'node' | 'daemon' | null = target.nodeId ? 'node' : target.daemonId ? 'daemon' : null;
+  const targetId = target.nodeId || target.daemonId || null;
+  if (!targetType || !targetId) return [];
+  return grants
+    .filter(
+      g => g.target_type === targetType
+        && g.target_id === targetId
+        && g.status === 'active'
+        && g.usage_scope !== brokerUsageScope,
+    )
+    .sort((a, b) => a.vault_key.localeCompare(b.vault_key));
 }
 
 /**

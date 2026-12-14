@@ -36,4 +36,12 @@ registerTranslations({
   'scopedSecrets.unconfirmed':['尚未确认保存。请先刷新检查，不要重复提交；运行中的节点未重启。','Persistence is unconfirmed. Refresh and inspect before submitting again; running nodes were not restarted.'],
   'scopedSecrets.loading':['正在读取所属机器的密钥名称…','Reading machine key names…'],
   'scopedSecrets.saving':['等待所属机器确认…','Waiting for machine confirmation…'],
+  'scopedSecrets.vaultSharedUnsupportedTitle':['共享服务节点不支持从密钥库自动授权','Shared service nodes cannot auto-inject vault secrets'],
+  'scopedSecrets.vaultSharedUnsupportedBody':['当前节点连接共享或外部服务（如共享 OpenCode V2），多节点共用同一进程环境，为防止跨节点串密暂不支持自动下发环境变量。如需模型与 API Key，请前往「全局 Provider」统一配置；如需自动下发保险库密钥，请改用独占模式节点，或在下方手动保存节点私有配置。','This node uses a shared or external service (such as shared OpenCode V2). Multiple nodes share the same process environment, so automatic vault environment injection is disabled to prevent cross-node leakage. Configure models and API keys in Global Providers, switch to an isolated node for automatic vault grants, or save node-private entries manually below.'],
+  'scopedSecrets.vaultNodeNotCapableTitle':['此节点当前未开启密钥库授权','Vault secret grants are not available on this node'],
+  'scopedSecrets.vaultNodeNotCapableBody':['此节点当前的 agent-node 版本暂不支持从 Hub 密钥库自动下发环境变量。请升级到最新版 agent-node 并重启后再点刷新启用；仍可在下方手动输入并保存节点私有密钥。','This node’s agent-node version does not support automatic vault secret delivery yet. Upgrade agent-node on this node, restart it, and refresh to enable vault grants. You can still enter and save node-private secrets manually below.'],
+  'scopedSecrets.vaultMachineNotCapableTitle':['这台机器当前未开启密钥库授权','Vault secret grants are not available on this machine'],
+  'scopedSecrets.vaultMachineNotCapableBody':['这台机器当前的 agent-node 版本暂不支持从 Hub 密钥库自动下发环境变量。请升级到最新版 agent-node 并重启后再点刷新启用；仍可在下方手动输入并保存密钥。','This machine’s agent-node version does not support automatic vault secret delivery yet. Upgrade agent-node on this machine, restart it, and refresh to enable vault grants. You can still enter and save secrets manually below.'],
+  'scopedSecrets.vaultReadonlyGrantsTitle':['已有只读授权记录','Existing read-only grant records'],
+  'scopedSecrets.vaultReadonlyGrantsHint':['以下为此前保留的授权记录（仅只读展示）；当前目标不支持自动下发或在线重试。','Previously recorded grants are shown read-only below; this target does not support automatic delivery or retry.'],
 });
