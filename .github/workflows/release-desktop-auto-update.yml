@@ -642,6 +642,14 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.721:
+            Codex 可以在官方账号和全局 Provider 之间切换，额度不足时会提示（#6198 / PR #2050）
+
+            - 聊天里能看到当前用的是官方账号，还是 DeepSeek、MiniMax 这类全局 Provider。
+            - 可以切过去，也可以切回官方账号。
+            - 官方额度很低或用完时会提示，不会自动换源，也不会自动重发。
+            - 不到 1% 的额度不再被显示成已经用完。
+
             What's new in 0.2.720:
             新建节点时，没启用的 AI 直接显示原因；符合条件的机器可以一键安装 Codex CLI（#6197 / PR #2048）
 
