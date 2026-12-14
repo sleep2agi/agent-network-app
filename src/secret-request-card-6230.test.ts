@@ -259,7 +259,7 @@ async function main() {
       && chatCardSrc.includes('const hit = (sessions ?? []).find(s => s.node_id === request.nodeId);')
       && !chatCardSrc.includes('s.node_id ? s.node_id === request.nodeId : Boolean(alias'));
     ck('Wiring (R1 DoD 2/4): SecretRequestCard clears value immediately on submit, resets all state on scopeKey change, uses solid primary offset focus ring & fixed desktop submit width',
-      cardSrc.includes('setValue(\'\');\n    setShown(false);\n    onSave(toSubmit);')
+      /setValue\(''\);\s*setShown\(false\);\s*onSave\(toSubmit\);/.test(cardSrc)
       && cardSrc.includes('const webSolidPrimaryFocusRing =')
       && cardSrc.includes('width: 112, minWidth: 112, flexShrink: 0')
       && cardSrc.includes('const fullScopeResetKey ='));

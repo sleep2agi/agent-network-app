@@ -1131,17 +1131,16 @@ try {
     await page.locator(tid(`${baseId}-input`)).fill(FAKE_SENTINEL);
     await page.locator(tid(`${baseId}-submit`)).click();
     await page.locator(tid(`${baseId}-error`)).waitFor({ timeout: 8000 });
+    await saveSteadyShot(page, '19-error-inline.png', [tid(baseId), tid(`${baseId}-error`), tid(`${baseId}-error-icon`)]);
     const errValAfter = await page.locator(tid(`${baseId}-input`)).inputValue();
     await page.locator(tid(`${baseId}-reveal`)).click();
     const errValRevealed = await page.locator(tid(`${baseId}-input`)).inputValue();
-    await page.locator(tid(`${baseId}-reveal`)).click(); // re-mask before shot
     await page.locator(tid(`${baseId}-input`)).press('Enter');
     await page.waitForTimeout(100);
     const putsAfterErr = await page.evaluate(() => window.__s6230.putCalls.length);
     ck('R1 DoD 2: recoverable error clears inputValue, eye cannot recover old value, Enter cannot resubmit old value',
       errValAfter === '' && errValRevealed === '' && putsAfterErr === 1,
       `errValAfter=${JSON.stringify(errValAfter)} puts=${putsAfterErr}`);
-    await saveSteadyShot(page, '19-error-inline.png', [tid(baseId), tid(`${baseId}-error`), tid(`${baseId}-error-icon`)]);
     await ctx.close();
   }
 
@@ -1156,6 +1155,7 @@ try {
     await page.locator(tid(`${baseId}-input`)).fill(FAKE_SENTINEL);
     await page.locator(tid(`${baseId}-submit`)).click();
     await page.locator(tid(`${baseId}-readonly`)).waitFor({ timeout: 8000 });
+    await saveSteadyShot(page, '24-node-forbidden-readonly.png', [tid(baseId), tid(`${baseId}-readonly`)]);
     const counts = {
       input: await page.locator(tid(`${baseId}-input`)).count(),
       reveal: await page.locator(tid(`${baseId}-reveal`)).count(),
@@ -1172,7 +1172,6 @@ try {
       counts.input === 0 && counts.reveal === 0 && counts.submit === 0 && counts.vaultAuth === 0 && counts.tabVault === 0
       && puts === 1 && !leaked,
       JSON.stringify({ counts, puts, leaked }));
-    await saveSteadyShot(page, '24-node-forbidden-readonly.png', [tid(baseId), tid(`${baseId}-readonly`)]);
     await ctx.close();
   }
 
