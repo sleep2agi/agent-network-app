@@ -512,5 +512,105 @@ function makeDaemonSnapshot(revision: number, providers: ProviderSnapshot['provi
   );
 }
 
+// ── 8. #6258: Dual-protocol providers (DeepSeek / MiniMax / secondary openai-responses) work across runtimes ──
+{
+  const parsedDual = parseWizardHubProviders(
+    {
+      ok: true,
+      network_id: 'net-a',
+      providers: [
+        baseRow({
+          id: 'deepseek-dual',
+          label: 'DeepSeek',
+          protocol: 'openai-chat-completions',
+          baseUrl: 'https://api.deepseek.com/v1',
+          endpoints: {
+            'openai-chat-completions': 'https://api.deepseek.com/v1',
+            'anthropic-messages': 'https://api.deepseek.com/anthropic',
+          },
+          models: ['deepseek-chat', 'deepseek-reasoner'],
+          verification: 'verified',
+        }),
+        baseRow({
+          id: 'openrouter-single',
+          label: 'OpenRouter',
+          protocol: 'openai-chat-completions',
+          baseUrl: 'https://openrouter.ai/api/v1',
+          models: ['openai/gpt-4.1'],
+          verification: 'verified',
+        }),
+        baseRow({
+          id: 'dual-codex-bind',
+          label: 'Dual Responses',
+          protocol: 'anthropic-messages',
+          baseUrl: 'https://api.dual.test/anthropic',
+          endpoints: {
+            'anthropic-messages': 'https://api.dual.test/anthropic',
+            'openai-responses': 'https://api.dual.test/v1',
+          },
+          models: ['dual-model-1'],
+          verification: 'verified',
+        }),
+      ],
+    },
+    'net-a',
+  );
+  ck(
+    '#6258: parseWizardHubProviders retains optional dual-protocol endpoints and omits them on single-protocol rows',
+    parsedDual !== null
+      && parsedDual.length === 3
+      && parsedDual[0]?.endpoints?.['anthropic-messages'] === 'https://api.deepseek.com/anthropic'
+      && parsedDual[1]?.endpoints === undefined
+      && parsedDual[2]?.endpoints?.['openai-responses'] === 'https://api.dual.test/v1',
+    JSON.stringify(parsedDual),
+  );
+
+  if (parsedDual) {
+    const claudeRanked = rankWizardHubProviders(parsedDual, 'claude-agent-sdk', 'v1');
+    const dsClaude = claudeRanked.find(p => p.id === 'deepseek-dual');
+    const orClaude = claudeRanked.find(p => p.id === 'openrouter-single');
+    ck(
+      '#6258: claude-agent-sdk accepts dual-protocol DeepSeek while keeping single-protocol OpenAI incompatible',
+      dsClaude?.compatible === true
+        && dsClaude.compatibilityReason === 'ok'
+        && orClaude?.compatible === false
+        && orClaude.compatibilityReason === 'protocol_mismatch',
+      JSON.stringify(claudeRanked.map(p => [p.id, p.compatible, p.compatibilityReason])),
+    );
+
+    const codexRanked = rankWizardHubProviders(parsedDual, 'codex-app-server', 'v1');
+    const dualCodex = codexRanked.find(p => p.id === 'dual-codex-bind');
+    ck(
+      '#6258: codex-app-server accepts provider with secondary openai-responses endpoint',
+      dualCodex?.compatible === true && dualCodex.compatibilityReason === 'ok',
+      JSON.stringify(codexRanked.map(p => [p.id, p.compatible, p.compatibilityReason])),
+    );
+
+    const boundSnap = makeDaemonSnapshot(9, [{
+      id: BOUND_DAEMON_PROVIDER_ID,
+      label: 'Hub · Dual Responses',
+      enabled: true,
+      runtimes: [{
+        runtime: 'codex-tui',
+        auth: [{
+          id: 'hub_key',
+          kind: 'api_key',
+          credential_present: true,
+          baseUrl: 'https://api.dual.test/v1',
+          models: ['dual-model-1'],
+          verification: 'not_checked',
+          application: 'not_applied',
+        }],
+      }],
+    }]);
+    const ref = findBoundCodexHubProviderReference(boundSnap, parsedDual[2]!, 'dual-model-1');
+    ck(
+      '#6258: findBoundCodexHubProviderReference matches secondary openai-responses baseUrl',
+      ref !== null && ref.provider_id === BOUND_DAEMON_PROVIDER_ID && ref.revision === 9,
+      JSON.stringify(ref),
+    );
+  }
+}
+
 console.log(`\n${passed}/${total} passed`);
 if (passed !== total) process.exit(1);

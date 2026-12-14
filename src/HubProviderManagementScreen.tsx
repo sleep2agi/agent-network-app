@@ -55,21 +55,28 @@ import {
   checkHubProviderTestRevisionBinding,
   classifyHubProviderSaveTestOutcome,
   deleteHubProviderVersionCacheForId,
+  hasNewCrossOriginHubProviderEndpoint,
   hubProviderInput,
   hubProviderScopeIdKey,
   hubProviderVersionCacheKey,
+  listHubProviderSupportedProtocols,
   parseHubProviderModelsInput,
+  providerHasDualOpenAiAndAnthropic,
+  providerSupportsProtocol,
   pruneHubProviderVersionCache,
   reconcileUnconfirmedHubProviderSave,
   resolveHubProviderTestAvailability,
   sanitizeHubProviderKey,
+  secondaryProtocolForPrimary,
   shouldTriggerPostSaveTest,
   toggleHubProviderModel,
   validateHubProviderForm,
   type HubProvider,
+  type HubProviderEndpoints,
   type HubProviderFieldKey,
   type HubProviderForm,
   type HubProviderPendingSaveIntent,
+  type HubProviderProtocol,
   type HubProviderSaveTestPhase,
   type HubProviderTestCapability,
 } from './hub-provider-management';
@@ -84,7 +91,9 @@ import { colors, mixHex, onThemeChange, radius, spacing, themeMode, type } from 
 type EditBaseline = {
   id: string;
   revision: number;
+  protocol: HubProviderProtocol;
   baseUrl: string;
+  endpoints?: HubProviderEndpoints;
   credentialPresent: boolean;
 };
 
@@ -249,7 +258,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const secure = providerWriteTransportAllowed(cfg.serverUrl);
   const provider = rows?.find(p => p.id === chosen);
   const selectedDaemons = daemons?.filter(d => targets.includes(d.daemon_node_id)) ?? [];
-  const canBind = !!provider?.enabled && provider.credential_present && provider.protocol === 'openai-responses' && secure;
+  const canBind = !!provider?.enabled && provider.credential_present && providerSupportsProtocol(provider, 'openai-responses') && secure;
   const canApplyV2 = !!provider && isHubProviderApplicableToOpenCodeV2(provider) && secure;
 
   const extraLabelsByPreset = useMemo(() => {
@@ -426,7 +435,10 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       && editBaseline
       && editBaseline.revision === form.revision
       && editBaseline.credentialPresent
-      && !sameHubProviderEndpoint(form.baseUrl, editBaseline.baseUrl),
+      && (
+        !sameHubProviderEndpoint(form.baseUrl, editBaseline.baseUrl)
+        || hasNewCrossOriginHubProviderEndpoint(editBaseline, form)
+      ),
   );
   const hasFreshCredential = credentialMode === 'key'
     ? sanitizeHubProviderKey(form.key).length > 0
@@ -485,8 +497,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     [form.enabled, hubTestCapability],
   );
 
-  const showMiniMaxProtocolHint = activePreset === 'minimax'
-    || (form.protocol === 'anthropic-messages' && /minimax/i.test(`${form.id} ${form.label}`));
+  const showMiniMaxProtocolHint = !providerHasDualOpenAiAndAnthropic(form)
+    && (activePreset === 'minimax'
+      || (form.protocol === 'anthropic-messages' && /minimax/i.test(`${form.id} ${form.label}`)));
 
   const formPendingLock = pendingLockForId(form.id);
   const baselinePendingLock = editBaseline ? pendingLockForId(editBaseline.id) : null;
@@ -572,7 +585,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     setEditBaseline({
       id: target.id,
       revision: target.revision,
+      protocol: target.protocol,
       baseUrl: target.baseUrl,
+      endpoints: target.endpoints ? { ...target.endpoints } : undefined,
       credentialPresent: target.credential_present,
     });
     setCredentialBoundBaseUrl(target.baseUrl);
@@ -613,6 +628,48 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     setForm(f => ({ ...f, [name]: nextValue }));
   };
 
+  const secondaryProtocol = secondaryProtocolForPrimary(form.protocol);
+  const secondaryEndpointValue = form.endpoints?.[secondaryProtocol] ?? '';
+  const updateSecondaryEndpoint = (value: string) => {
+    clearStaleFormTestFeedback();
+    const nextEndpoints: HubProviderEndpoints = { ...(form.endpoints ?? {}) };
+    if (value.trim()) {
+      nextEndpoints[secondaryProtocol] = value;
+    } else {
+      delete nextEndpoints[secondaryProtocol];
+    }
+    const hasAnySecondary = Object.entries(nextEndpoints).some(
+      ([k, v]) => k !== form.protocol && typeof v === 'string' && v.trim().length > 0,
+    );
+    const cleanedEndpoints = hasAnySecondary ? nextEndpoints : undefined;
+    const prevBoundOriginSource = editBaseline?.revision === form.revision
+      ? editBaseline
+      : credentialBoundBaseUrl
+        ? { protocol: form.protocol, baseUrl: credentialBoundBaseUrl, endpoints: form.endpoints }
+        : null;
+    const crossOriginAdded = Boolean(
+      prevBoundOriginSource
+        && value.trim()
+        && hasNewCrossOriginHubProviderEndpoint(prevBoundOriginSource, {
+          protocol: form.protocol,
+          baseUrl: form.baseUrl,
+          endpoints: cleanedEndpoints,
+        }),
+    );
+    const hadCred = Boolean(form.key || form.secretKeyRef);
+    if (crossOriginAdded) {
+      if (hadCred || (editBaseline?.revision === form.revision && editBaseline.credentialPresent)) {
+        setCredentialClearedByEndpointChange(true);
+      }
+      setCredentialBoundBaseUrl(null);
+    }
+    setForm(f => ({
+      ...f,
+      endpoints: cleanedEndpoints,
+      ...(crossOriginAdded ? { key: '', secretKeyRef: undefined } : {}),
+    }));
+  };
+
   const toggleFormDiscoveredModel = (modelId: string) => {
     clearStaleFormTestFeedback();
     setForm(f => ({ ...f, models: toggleHubProviderModel(f.models, modelId) }));
@@ -637,7 +694,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     setEditBaseline({
       id: targetProvider.id,
       revision: targetProvider.revision,
+      protocol: targetProvider.protocol,
       baseUrl: targetProvider.baseUrl,
+      endpoints: targetProvider.endpoints ? { ...targetProvider.endpoints } : undefined,
       credentialPresent: targetProvider.credential_present,
     });
     setCredentialBoundBaseUrl(targetProvider.baseUrl);
@@ -711,7 +770,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         && !form.key && !form.secretKeyRef && Object.keys(touchedFields).every(k => k === 'id');
       if (validation.hasAdvancedError && (submitAttempted || hasDraftContent || (!onlyAutoFocusedId && Object.keys(touchedFields).length > 0))) {
         const nextTouched: Partial<Record<HubProviderFieldKey, boolean>> = { ...touchedFields };
-        for (const k of ['id', 'label', 'baseUrl', 'models', 'protocol'] as const) {
+        for (const k of ['id', 'label', 'baseUrl', 'models', 'protocol', 'secondaryEndpoint'] as const) {
           if (validation.errors[k]) nextTouched[k] = true;
         }
         setTouchedFields(nextTouched);
@@ -924,7 +983,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         setEditBaseline({
           id: committed.id,
           revision: committed.revision,
+          protocol: committed.protocol,
           baseUrl: committed.baseUrl,
+          endpoints: committed.endpoints ? { ...committed.endpoints } : undefined,
           credentialPresent: committed.credential_present,
         });
         setCredentialBoundBaseUrl(committed.baseUrl);
@@ -949,7 +1010,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           setEditBaseline({
             id: rec.remote.id,
             revision: rec.remote.revision,
+            protocol: rec.remote.protocol,
             baseUrl: rec.remote.baseUrl,
+            endpoints: rec.remote.endpoints ? { ...rec.remote.endpoints } : undefined,
             credentialPresent: rec.remote.credential_present,
           });
         }
@@ -1128,7 +1191,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       setEditBaseline({
         id: saved.id,
         revision: saved.revision,
+        protocol: saved.protocol,
         baseUrl: saved.baseUrl,
+        endpoints: saved.endpoints ? { ...saved.endpoints } : undefined,
         credentialPresent: saved.credential_present,
       });
       setCredentialBoundBaseUrl(saved.baseUrl);
@@ -1965,6 +2030,26 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         >
           {summary.text}
         </Text>
+        {summary.dualProtocolText ? (
+          <View
+            testID="hub-provider-dual-protocol-summary"
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 6,
+              alignSelf: 'flex-start',
+              paddingHorizontal: 10,
+              paddingVertical: 4,
+              borderRadius: radius.pill,
+              backgroundColor: colors.tonalBg,
+            }}
+          >
+            <Ionicons name="git-compare-outline" size={14} color={colors.accent} />
+            <Text style={{ color: colors.accent, fontSize: 12, lineHeight: 17, fontWeight: '500', flexShrink: 1 }}>
+              {summary.dualProtocolText}
+            </Text>
+          </View>
+        ) : null}
         {showMiniMaxProtocolHint ? (
           <Text testID="hub-provider-minimax-note" style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>
             {t('hubProvider.minimaxProtocolHint')}
@@ -2183,7 +2268,15 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                       onBlur={() => setFocusedControl(cur => (cur === focusKey ? null : cur))}
                       onPress={() => {
                         clearStaleFormTestFeedback();
-                        setForm(f => ({ ...f, protocol }));
+                        setForm(f => {
+                          if (!f.endpoints) return { ...f, protocol };
+                          const nextEndpoints: HubProviderEndpoints = { ...f.endpoints };
+                          delete nextEndpoints[protocol];
+                          const hasSecondary = Object.entries(nextEndpoints).some(
+                            ([k, v]) => k !== protocol && typeof v === 'string' && v.trim().length > 0,
+                          );
+                          return { ...f, protocol, endpoints: hasSecondary ? nextEndpoints : undefined };
+                        });
                       }}
                       style={({ pressed }) => ({
                         minHeight: 44,
@@ -2225,6 +2318,59 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                 })}
               </View>
               {renderFieldError('protocol')}
+            </View>
+
+            {/* Optional secondary protocol endpoint (#6258) */}
+            <View
+              testID="hub-provider-secondary-endpoints"
+              style={{ gap: 6 }}
+              onLayout={e => { fieldYRef.current.secondaryEndpoint = e.nativeEvent.layout.y; }}
+            >
+              <Text style={{ color: colors.textSecondary, fontSize: 13, fontWeight: '500' }}>
+                {t('hubProvider.secondaryEndpoint.label', { protocol: secondaryProtocol })}
+              </Text>
+              <TextInput
+                ref={(el: any) => { fieldRefs.current.secondaryEndpoint = el; }}
+                testID="hub-provider-field-secondary-endpoint"
+                accessibilityLabel={t('hubProvider.secondaryEndpoint.label', { protocol: secondaryProtocol })}
+                value={secondaryEndpointValue}
+                placeholder={t('hubProvider.secondaryEndpoint.placeholder')}
+                placeholderTextColor={colors.textMuted}
+                editable={!busy && !reconciling && !writeBlockedByUnconfirmed}
+                onChangeText={updateSecondaryEndpoint}
+                onFocus={() => setFocusedControl('field-secondaryEndpoint')}
+                onBlur={() => {
+                  setFocusedControl(cur => (cur === 'field-secondaryEndpoint' ? null : cur));
+                  setTouchedFields(prev => ({ ...prev, secondaryEndpoint: true }));
+                }}
+                autoCapitalize="none"
+                autoCorrect={false}
+                {...(isWeb ? {
+                  'aria-invalid': Boolean(visibleErrors.secondaryEndpoint),
+                  'aria-describedby': visibleErrors.secondaryEndpoint ? 'hub-provider-error-secondaryEndpoint' : undefined,
+                } as any : null)}
+                style={{
+                  minHeight: 44,
+                  color: colors.text,
+                  fontSize: 14,
+                  lineHeight: 20,
+                  backgroundColor: colors.inputBg,
+                  borderWidth: 1,
+                  borderColor: visibleErrors.secondaryEndpoint
+                    ? palette.errorText
+                    : focusedControl === 'field-secondaryEndpoint'
+                      ? (isWeb ? colors.border : colors.accent)
+                      : colors.border,
+                  borderRadius: radius.control,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  ...focusRing('field-secondaryEndpoint'),
+                }}
+              />
+              <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>
+                {t('hubProvider.secondaryEndpoint.hint')}
+              </Text>
+              {renderFieldError('secondaryEndpoint')}
             </View>
 
             {/* Enabled toggle */}
@@ -2719,7 +2865,31 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                   </Text>
                 </View>
               </View>
-              <Text style={{ color: colors.textSecondary }}>{p.protocol} · {p.models.length} {t('hubProvider.models')}</Text>
+              <Text style={{ color: colors.textSecondary }}>
+                {listHubProviderSupportedProtocols(p).join(' + ')} · {p.models.length} {t('hubProvider.models')}
+              </Text>
+              {providerHasDualOpenAiAndAnthropic(p) ? (
+                <View
+                  testID={`hub-provider-protocols-${p.id}`}
+                  style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs }}
+                >
+                  <View
+                    style={{
+                      paddingHorizontal: spacing.sm,
+                      paddingVertical: 2,
+                      borderRadius: radius.pill,
+                      backgroundColor: colors.tonalBg,
+                    }}
+                  >
+                    <Text style={{ color: colors.accent, fontSize: 11, fontWeight: '600' }}>
+                      {t('hubProvider.card.dualProtocolBadge')}
+                    </Text>
+                  </View>
+                  <Text style={{ color: colors.textMuted, fontSize: 11 }}>
+                    {t('hubProvider.card.dualProtocolRuntimes')}
+                  </Text>
+                </View>
+              ) : null}
               <Text style={{ color: colors.textMuted }}>
                 {badge.status === 'not_checked'
                   ? t('hubProvider.source', { revision: p.revision })
@@ -3133,7 +3303,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           >
             <Text style={{ color: colors.text, fontWeight: '600' }}>{t('hubProvider.reviewTitle')}</Text>
             <Text style={{ color: colors.text }}>{provider.label} · {provider.id}</Text>
-            <Text style={{ color: colors.textSecondary }}>{t('hubProvider.reviewRevision', { revision: provider.revision })} · {provider.protocol}</Text>
+            <Text style={{ color: colors.textSecondary }}>{t('hubProvider.reviewRevision', { revision: provider.revision })} · {listHubProviderSupportedProtocols(provider).join(' + ')}</Text>
             <Text style={{ color: colors.textSecondary }}>{t('hubProvider.reviewModels', { models: provider.models.join(', ') })}</Text>
             <Text style={{ color: colors.textSecondary }}>{t('hubProvider.reviewTargets', { count: selectedDaemons.length })}</Text>
             {selectedDaemons.map(d => <Text key={d.daemon_node_id} style={{ color: colors.text }}>{d.alias} · {d.daemon_node_id}</Text>)}
@@ -3149,7 +3319,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       <View style={surfaceCardStyle} testID="hub-provider-opencode-v2-apply">
         {heading('hubProvider.opencodeV2Title')}
         <Text style={{ color: colors.textSecondary }}>
-          {provider ? `${provider.label} · ${provider.protocol}` : t('hubProvider.opencodeV2ChooseFirst')}
+          {provider ? `${provider.label} · ${listHubProviderSupportedProtocols(provider).join(' + ')}` : t('hubProvider.opencodeV2ChooseFirst')}
         </Text>
         <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>{t('hubProvider.opencodeV2Hint')}</Text>
         {provider && !canApplyV2 ? (

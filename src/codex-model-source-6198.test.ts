@@ -178,6 +178,50 @@ function makeQuota(rem5h: number | null, remW: number | null, extra: Record<stri
     && filtered[0].id === 'p_mm'
     && filtered[1].id === 'p_ds'
     && JSON.stringify(filtered[1].models) === JSON.stringify(['deepseek-chat', 'deepseek-reasoner']));
+
+  // #6258: Dual-protocol MiniMax (primary anthropic-messages + secondary openai-chat-completions)
+  // is accepted by Codex source-switching using its OpenAI endpoint, while pure Anthropic-only stays excluded.
+  const dualMiniMaxFiltered = filterCodexCompatibleHubProviders([
+    {
+      id: 'p_minimax_dual',
+      label: 'MiniMax',
+      enabled: true,
+      protocol: 'anthropic-messages' as const,
+      baseUrl: 'https://api.minimaxi.com/anthropic',
+      endpoints: {
+        'anthropic-messages': 'https://api.minimaxi.com/anthropic',
+        'openai-chat-completions': 'https://api.minimaxi.com/v1',
+      },
+      models: ['MiniMax-M1', 'MiniMax-Text-01'],
+      revision: 1,
+      credential_present: true,
+      verification: 'verified' as const,
+      verification_latency_ms: 88,
+      verification_message: null,
+      compatible_runtimes: [],
+      hasVerificationField: true,
+    },
+    {
+      id: 'p_anth_only',
+      label: 'Anthropic Only',
+      enabled: true,
+      protocol: 'anthropic-messages' as const,
+      baseUrl: 'https://api.anthropic.com',
+      models: ['claude-sonnet-4-5'],
+      revision: 1,
+      credential_present: true,
+      verification: 'verified' as const,
+      verification_latency_ms: 75,
+      verification_message: null,
+      compatible_runtimes: [],
+      hasVerificationField: true,
+    },
+  ]);
+  ck('#6258: filter accepts dual-protocol MiniMax via secondary openai-chat-completions endpoint while rejecting pure Anthropic-only',
+    dualMiniMaxFiltered.length === 1
+    && dualMiniMaxFiltered[0].id === 'p_minimax_dual'
+    && dualMiniMaxFiltered[0].protocol === 'openai-chat-completions'
+    && dualMiniMaxFiltered[0].baseUrl === 'https://api.minimaxi.com/v1');
 }
 
 // ── 3. Official low/exhausted quota fallback thresholds, cross-reset takeover & balance_exhausted-only (DoD #2 / R1 Item 3) ──

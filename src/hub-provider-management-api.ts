@@ -1,7 +1,16 @@
 import type { HubConfig } from './api';
 import { parseProviderRpc, loadProviderSnapshot } from './daemon-provider-management';
 import { providerFetch, providerWriteTransportAllowed, readManagedProviders } from './daemon-provider-management-api';
-import { hubProviderInput, parseHubProvider, parseHubProviderCatalog, type HubProvider, type HubProviderForm } from './hub-provider-management';
+import {
+  hubProviderEndpointsEqual,
+  hubProviderInput,
+  parseHubProvider,
+  parseHubProviderCatalog,
+  providerSupportsProtocol,
+  resolveHubProviderEndpointForProtocol,
+  type HubProvider,
+  type HubProviderForm,
+} from './hub-provider-management';
 import {
   parseHubProviderBindings,
   parseHubProviderSyncResult,
@@ -10,8 +19,27 @@ import {
   type HubProviderSyncResponse,
   type HubProviderTestResult,
 } from './hub-provider-diagnostics';
-async function rpc(cfg: HubConfig, name: string, args: Record<string, unknown>, signal: AbortSignal, secret = false) {
-  if (secret && !providerWriteTransportAllowed(cfg.serverUrl)) return { kind: 'error' as const };
+function extractRpcPayloadErrorCode(body: string): string | null {
+  if (!body || body.length > 2 * 1024 * 1024) return null;
+  try {
+    let envelope: any;
+    try { envelope = JSON.parse(body); } catch {
+      const messages = body.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trim());
+      envelope = JSON.parse(messages[messages.length - 1]);
+    }
+    const text = envelope?.result?.content?.[0]?.text;
+    if (typeof text !== 'string') return null;
+    const value = JSON.parse(text);
+    return value && typeof value === 'object' && value.ok === false && typeof value.error === 'string'
+      ? value.error
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function rpcWithErrorCode(cfg: HubConfig, name: string, args: Record<string, unknown>, signal: AbortSignal, secret = false) {
+  if (secret && !providerWriteTransportAllowed(cfg.serverUrl)) return { parsed: { kind: 'error' as const }, errorCode: null as string | null };
   const ctrl = new AbortController();
   const cancel = () => ctrl.abort();
   signal.addEventListener('abort', cancel, { once: true });
@@ -21,14 +49,28 @@ async function rpc(cfg: HubConfig, name: string, args: Record<string, unknown>, 
     timer = setTimeout(cancel, 20_000);
     if (signal.aborted) cancel();
   });
-  try { return await Promise.race([stopped, (async () => {
-  const response = await providerFetch(`${cfg.serverUrl.replace(/\/$/, '')}/mcp`, {
-    method: 'POST', signal: ctrl.signal, headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json',
-      Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-03-26' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { ...args, network_id: cfg.networkId } } }),
-  }, secret);
-  return parseProviderRpc(response.status, response.ok ? await response.text() : '');
-  })()]); } finally { clearTimeout(timer); signal.removeEventListener('abort', cancel); ctrl.abort(); }
+  try {
+    return await Promise.race([stopped, (async () => {
+      const response = await providerFetch(`${cfg.serverUrl.replace(/\/$/, '')}/mcp`, {
+        method: 'POST', signal: ctrl.signal, headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-03-26' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { ...args, network_id: cfg.networkId } } }),
+      }, secret);
+      const body = response.ok ? await response.text() : '';
+      return {
+        parsed: parseProviderRpc(response.status, body),
+        errorCode: response.ok ? extractRpcPayloadErrorCode(body) : null,
+      };
+    })()]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', cancel);
+    ctrl.abort();
+  }
+}
+
+async function rpc(cfg: HubConfig, name: string, args: Record<string, unknown>, signal: AbortSignal, secret = false) {
+  return (await rpcWithErrorCode(cfg, name, args, signal, secret)).parsed;
 }
 export { rpc as hubManagementRpc };
 export async function readHubProviderCatalogInfo(cfg: HubConfig, signal: AbortSignal) {
@@ -45,19 +87,42 @@ export async function readHubProviderCatalog(cfg: HubConfig, signal: AbortSignal
 export async function saveHubProviderConfig(cfg: HubConfig, form: HubProviderForm, signal: AbortSignal) {
   const input = hubProviderInput(form); if (!input || !providerWriteTransportAllowed(cfg.serverUrl)) return null;
   try {
-    const result = await rpc(cfg, 'daemon_provider_snapshot', { action: 'hub_put', id: input.id, revision: form.revision, provider: input }, signal, true);
+    let sentEndpoints = input.endpoints;
+    let attempt = await rpcWithErrorCode(
+      cfg,
+      'daemon_provider_snapshot',
+      { action: 'hub_put', id: input.id, revision: form.revision, provider: input },
+      signal,
+      true,
+    );
+    // Graceful legacy Hub fallback (#6258): pre-#6257 Hubs reject the optional `endpoints` key
+    // synchronously with `invalid_hub_provider` before writing storage; retry once without `endpoints`.
+    if (attempt.parsed.kind === 'error' && attempt.errorCode === 'invalid_hub_provider' && input.endpoints) {
+      const { endpoints: _ignored, ...legacyInput } = input;
+      sentEndpoints = undefined;
+      attempt = await rpcWithErrorCode(
+        cfg,
+        'daemon_provider_snapshot',
+        { action: 'hub_put', id: input.id, revision: form.revision, provider: legacyInput },
+        signal,
+        true,
+      );
+    }
+    const result = attempt.parsed;
     if (result.kind !== 'payload' || result.value.network_id !== cfg.networkId) return null;
     const saved = parseHubProvider(result.value.provider);
     if (!saved || saved.id !== input.id || saved.revision !== form.revision + 1 || saved.label !== input.label
       || saved.protocol !== input.protocol || saved.baseUrl !== input.baseUrl || saved.enabled !== input.enabled
       || !saved.credential_present || JSON.stringify(saved.models) !== JSON.stringify(input.models)
+      || (saved.endpoints !== undefined && !hubProviderEndpointsEqual(saved.endpoints, sentEndpoints))
       || (input.secretKeyRef && saved.secret_key_ref !== input.secretKeyRef)) return null;
     return saved;
   } catch { return null; }
 }
 /** Separate per-daemon receipts; a Hub save or queued request is not synchronization. */
 export async function bindHubProviderConfig(cfg: HubConfig, provider: HubProvider, daemonId: string, signal: AbortSignal) {
-  if (!provider.enabled || !provider.credential_present || provider.protocol !== 'openai-responses' || !providerWriteTransportAllowed(cfg.serverUrl)) return false;
+  const expectedBaseUrl = resolveHubProviderEndpointForProtocol(provider, 'openai-responses');
+  if (!provider.enabled || !provider.credential_present || !providerSupportsProtocol(provider, 'openai-responses') || !expectedBaseUrl || !providerWriteTransportAllowed(cfg.serverUrl)) return false;
   const before = await readManagedProviders(cfg, daemonId, signal); if (before.kind !== 'ready') return false;
   let expectedId = '';
   const result = await loadProviderSnapshot({ networkId: cfg.networkId ?? '', daemonId }, async (action, id, requestSignal) => {
@@ -76,7 +141,7 @@ export async function bindHubProviderConfig(cfg: HubConfig, provider: HubProvide
   const saved = result.snapshot.providers.find(p => p.id === expectedId);
   const auth = saved?.runtimes.find(r => r.runtime === 'codex-tui')?.auth.find(a => a.id === 'hub_key');
   return !!saved?.enabled && saved.label === `Hub · ${provider.label}`.slice(0, 100) && auth?.kind === 'api_key'
-    && auth.credential_present && auth.baseUrl === provider.baseUrl && JSON.stringify(auth.models) === JSON.stringify(provider.models);
+    && auth.credential_present && auth.baseUrl === expectedBaseUrl && JSON.stringify(auth.models) === JSON.stringify(provider.models);
 }
 
 function providerRestUrl(cfg: HubConfig, path: string): string {

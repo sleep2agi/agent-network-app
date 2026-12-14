@@ -8,6 +8,7 @@ import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-provider';
 import { colors, onThemeChange, radius, spacing } from './theme';
+import { listHubProviderSupportedProtocols } from './hub-provider-management';
 import {
   rankWizardHubProviders,
   shouldShowWizardHubProviders,
@@ -174,7 +175,7 @@ export default function WizardHubProviderPicker({
                   </View>
                 </View>
                 <Text style={{ color: colors.textSecondary, fontSize: 12 }} numberOfLines={1}>
-                  {opt.protocol}
+                  {listHubProviderSupportedProtocols(opt).join(' + ')}
                   {opt.defaultModel ? ` · ${t('wizardHubProvider.defaultModel', { model: opt.defaultModel })}` : ''}
                 </Text>
               </Pressable>
