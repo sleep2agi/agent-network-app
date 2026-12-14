@@ -1855,6 +1855,7 @@ export default function NodeDetailScreen({
           nodeSecretsCapable={resolvedScope.nodeSecretsCapable}
           secretsHotCapable={s.secrets_hot_capable === true}
           secretGrantsCapable={node?.secret_grants_capable}
+          externalSecretServer={node?.external_secret_server === true || node?.config_snapshot?.external_secret_server === true}
           alias={alias}
           configUpdateCapable={node?.lifecycle_controllable ? true : configUpdateCapable}
           online={online}

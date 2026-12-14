@@ -34,7 +34,9 @@ function installVaultFixtures({
   themeMode = 'light',
   secretsMode = 'ok',
   secretGrantsCapable = true,
+  externalSecretServer = false,
   initialVaultKeys = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY'],
+  initialGrants = [],
   alias = '通信牛测试',
   nodeId = 'n_cow_test',
 }) {
@@ -49,7 +51,10 @@ function installVaultFixtures({
     secretsMode, // 'ok' | 'error' | 'forbidden' | 'empty' | 'unsupported'
     vaultKeys: [...initialVaultKeys],
     secretGrantsCapable,
+    externalSecretServer,
+    initialGrants: [...initialGrants],
     vaultReads: 0,
+    grantWrites: 0,
     nodeSecretReads: 0,
     vaultReadPlan: null, // optional queue of { keys?, mode? }
   };
@@ -58,14 +63,19 @@ function installVaultFixtures({
     node_id: nodeId,
     alias,
     lifecycle_state: 'running',
-    runtime: 'codex-app-server',
+    runtime: window.__s6178.externalSecretServer ? 'opencode-v2' : 'codex-app-server',
     version: '2.5.5',
     lifecycle_controllable: false,
     node_secrets_capable: true,
     secrets_hot_capable: true,
     secret_grants_capable: window.__s6178.secretGrantsCapable,
+    external_secret_server: window.__s6178.externalSecretServer,
     config_revision: 2,
-    config_snapshot: { model: 'gpt-5.3-codex', role: null },
+    config_snapshot: {
+      model: 'gpt-5.3-codex',
+      role: null,
+      external_secret_server: window.__s6178.externalSecretServer,
+    },
   });
 
   const makeSession = () => ({
@@ -109,9 +119,13 @@ function installVaultFixtures({
         keys: keys.map((k) => ({ key: k, description: `synthetic ${k}`, group_name: '默认分组' })),
       };
     }
-    if (p === '/api/secret-grants') {
+    if (p === '/api/secrets/grants' || p === '/api/secret-grants' || p === '/api/secrets/grants/batch') {
+      if (bodyText) {
+        window.__s6178.grantWrites += 1;
+        return { __status: 400, ok: false, error: 'grant_target_unsupported', reason: 'external_secret_server_unsupported' };
+      }
       if (window.__s6178.secretsMode === 'forbidden') return { __status: 403, ok: false };
-      return { ok: true, grants: [] };
+      return { ok: true, grants: window.__s6178.initialGrants };
     }
     if (p === `/api/nodes/${nodeId}/secret-requests`) {
       return { ok: true, requests: [] };
@@ -275,15 +289,83 @@ try {
       const noticeText = await page.getByTestId('scoped-secret-vault-capability-notice').innerText();
       const wholeText = await page.getByTestId('scoped-secrets').innerText();
       const saveDisabled = await page.getByTestId('scoped-secret-save').getAttribute('aria-disabled');
+      const toggleCount = await page.locator('[data-testid="scoped-secret-vault-toggle"]').count();
+      const applyCount = await page.locator('[data-testid="scoped-secret-vault-apply"]').count();
+      const retryCount = await page.locator('[data-testid="scoped-secret-vault-retry"]').count();
+      const readsAndWrites = await page.evaluate(() => ({
+        vaultReads: window.__s6178.vaultReads,
+        grantWrites: window.__s6178.grantWrites,
+      }));
       ck(
         'capability-false',
-        'secretGrantsCapable=false renders clear upgrade guidance, avoids Daemon jargon, keeps manual form editable',
+        'secretGrantsCapable=false pre-gates vault picker/apply/retry, renders upgrade guidance, avoids Daemon jargon, keeps manual form editable',
         pageErrors.length === 0
           && noticeText.includes('未开启密钥库授权')
           && noticeText.includes('agent-node')
           && !wholeText.includes('Daemon')
-          && saveDisabled !== 'true',
-        noticeText.slice(0, 80),
+          && saveDisabled !== 'true'
+          && toggleCount === 0
+          && applyCount === 0
+          && retryCount === 0
+          && readsAndWrites.grantWrites === 0,
+        `${noticeText.slice(0, 60)} | toggle=${toggleCount} apply=${applyCount} retry=${retryCount} reads=${readsAndWrites.vaultReads}`,
+      );
+    } finally {
+      await ctx.close();
+    }
+  }
+
+  // 4. #6262 shared OpenCode V2 (external_secret_server=true) pre-gates picker, shows shared-service guidance + read-only grants, 0 invalid writes
+  {
+    const { ctx, page, pageErrors } = await openNodeSecrets(browser, {
+      themeMode: 'light',
+      secretsMode: 'ok',
+      secretGrantsCapable: false,
+      externalSecretServer: true,
+      initialVaultKeys: ['FEISHU_APP_ID', 'FEISHU_APP_SECRET'],
+      initialGrants: [
+        {
+          grant_id: 'g_ro_1',
+          vault_key: 'FEISHU_APP_ID',
+          target_type: 'node',
+          target_id: 'n_cow_test',
+          usage_scope: 'runtime_env',
+          status: 'active',
+          sync_state: 'unsupported',
+          synced_version: 0,
+          vault_version: 1,
+        },
+      ],
+    });
+    try {
+      await page.getByTestId('scoped-secret-vault-capability-notice').waitFor({ timeout: 10_000 });
+      await page.getByTestId('scoped-secret-vault-readonly-grants').waitFor({ timeout: 10_000 });
+      await page.waitForTimeout(100);
+      await shot(page, 'scoped-secrets-shared-opencode-v2.png', 'Shared OpenCode V2 pre-gates vault checkboxes/confirm/retry and shows read-only notice');
+      const noticeText = await page.getByTestId('scoped-secret-vault-capability-notice').innerText();
+      const readonlyText = await page.getByTestId('scoped-secret-vault-readonly-grants').innerText();
+      const wholeText = await page.getByTestId('scoped-secrets').innerText();
+      const saveDisabled = await page.getByTestId('scoped-secret-save').getAttribute('aria-disabled');
+      const toggleCount = await page.locator('[data-testid="scoped-secret-vault-toggle"]').count();
+      const checkboxCount = await page.locator('[data-testid^="scoped-secret-vault-key-"]').count();
+      const applyCount = await page.locator('[data-testid="scoped-secret-vault-apply"]').count();
+      const retryCount = await page.locator('[data-testid="scoped-secret-vault-retry"]').count();
+      const grantWrites = await page.evaluate(() => window.__s6178.grantWrites);
+      ck(
+        'shared-external-server-6262',
+        'external_secret_server=true pre-gates vault picker/confirm/retry, explains shared OpenCode V2 + Global Provider, shows read-only record, keeps manual save',
+        pageErrors.length === 0
+          && noticeText.includes('共享服务节点不支持从密钥库自动授权')
+          && noticeText.includes('全局 Provider')
+          && readonlyText.includes('FEISHU_APP_ID')
+          && !wholeText.includes('Daemon')
+          && saveDisabled !== 'true'
+          && toggleCount === 0
+          && checkboxCount === 0
+          && applyCount === 0
+          && retryCount === 0
+          && grantWrites === 0,
+        `toggle=${toggleCount} cb=${checkboxCount} apply=${applyCount} retry=${retryCount} writes=${grantWrites}`,
       );
     } finally {
       await ctx.close();

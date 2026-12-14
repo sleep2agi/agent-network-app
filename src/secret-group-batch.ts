@@ -645,6 +645,7 @@ export function extractRetryableBatchCells(
       && r.error !== 'target_env_conflict'
       && r.error !== 'legacy_no_expiry'
       && r.error !== 'legacy_no_expiry_cleanup_failed'
+      && r.error !== 'grant_target_unsupported'
       && r.error !== 'reconcile_uncertain'
       && r.reconciled !== 'uncertain',
   );

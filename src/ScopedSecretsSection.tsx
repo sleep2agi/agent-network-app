@@ -54,7 +54,9 @@ import {
 } from './secret-batch-session';
 import {
   SECRET_LIST_SOFT_TIMEOUT_MS,
+  canUseVaultGrantPicker,
   classifyVaultCatalogResult,
+  filterReadonlyTargetGrants,
   isVaultCatalogResponseFresh,
   secretFormEditable,
   secretListStatusText,
@@ -79,7 +81,7 @@ import { providerHttpWarning } from './daemon-provider-management-api';
 import { colors, spacing, radius, type } from './theme';
 import { buttonStyle, buttonTextStyle } from './elevation';
 
-type Props = { cfg: HubConfig; daemonId?: string | null; nodeId?: string | null; nodeRuntimeVersion?: string | null; nodeSecretsCapable?: boolean; secretsHotCapable?: boolean; secretGrantsCapable?: boolean; alias?: string; configUpdateCapable?: boolean | null | undefined; online?: boolean };
+type Props = { cfg: HubConfig; daemonId?: string | null; nodeId?: string | null; nodeRuntimeVersion?: string | null; nodeSecretsCapable?: boolean; secretsHotCapable?: boolean; secretGrantsCapable?: boolean; externalSecretServer?: boolean; alias?: string; configUpdateCapable?: boolean | null | undefined; online?: boolean };
 
 function ScopedActionButton({ title, press, disabled = false, testID }: { title: string; press: () => void; disabled?: boolean; testID?: string }) {
   return (
@@ -93,7 +95,7 @@ export default function ScopedSecretsSection(props: Props) {
   return <Page key={JSON.stringify([batchGrantScopeKeyOf(props.cfg), props.daemonId, props.nodeId, props.nodeRuntimeVersion])} {...props} />;
 }
 
-function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, secretsHotCapable, secretGrantsCapable, alias, configUpdateCapable, online }: Props) {
+function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, secretsHotCapable, secretGrantsCapable, externalSecretServer, alias, configUpdateCapable, online }: Props) {
   const { t } = useTranslation();
   const [snapshot, setSnapshot] = useState<SecretSnapshot | null>(null);
   const [independentSnap, setIndependentSnap] = useState<SecretSnapshot | null>(null);
@@ -114,15 +116,17 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
   const vaultScope = vaultCatalogScopeKey(cfg);
   const vaultScopeRef = useRef(vaultScope);
   const vaultCatalogSeqRef = useRef(0);
+  const vaultPickerAllowed = canUseVaultGrantPicker({ secretGrantsCapable, externalSecretServer });
   const [vaultRows, setVaultRows] = useState<HubSecretKey[]>([]);
   const [vaultCatalogState, setVaultCatalogState] = useState<VaultCatalogState>(() =>
-    cfg.networkId?.trim() ? { status: 'loading' } : { status: 'idle' },
+    cfg.networkId?.trim() && vaultPickerAllowed ? { status: 'loading' } : { status: 'idle' },
   );
   const [vaultGroupSupported, setVaultGroupSupported] = useState(false);
   const [vaultGroupFilter, setVaultGroupFilter] = useState<string>(ALL_GROUPS_FILTER);
   const [vaultGrants, setVaultGrants] = useState<SecretGrantRecord[]>([]);
   const [vaultGrantsState, setVaultGrantsState] = useState<'loading' | 'ready' | 'unsupported' | 'error'>('loading');
   const [vaultPickerOpen, setVaultPickerOpen] = useState<boolean>(() => {
+    if (!vaultPickerAllowed) return false;
     const initial = getBatchGrantSession(cfg);
     return Boolean(initial && currentTargetId && initial.targetIds.includes(currentTargetId));
   });
@@ -365,6 +369,29 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
       setVaultCatalogState({ status: 'idle' });
       return;
     }
+    if (!vaultPickerAllowed) {
+      // #6262: 节点明确不支持保险库自动下发时，不拉取可勾选目录，仅拉取现有授权以供只读展示（含部署代理只读卡）。
+      setVaultRows([]);
+      setVaultGroupSupported(false);
+      setVaultCatalogState({ status: 'idle' });
+      setVaultGrantsState('loading');
+      void fetchSecretGrants(cfg).catch(() => ({ ok: false as const, error: '读不到现有授权，请重试' })).then(grantRes => {
+        if (!mounted.current || !isVaultCatalogResponseFresh(scopeAtStart, vaultScopeRef.current, mySeq, vaultCatalogSeqRef.current)) {
+          return;
+        }
+        if (grantRes.ok) {
+          setVaultGrants(grantRes.grants);
+          setVaultGrantsState('ready');
+        } else if ('unsupported' in grantRes && grantRes.unsupported) {
+          setVaultGrants([]);
+          setVaultGrantsState('unsupported');
+        } else {
+          setVaultGrants([]);
+          setVaultGrantsState('error');
+        }
+      });
+      return;
+    }
     setVaultCatalogState({ status: 'loading' });
     setVaultGrantsState('loading');
     void Promise.all([
@@ -409,7 +436,7 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
       setVaultCatalogState(classifyVaultCatalogResult({ ok: false, error: friendlyNetworkErrorText(err, '') }, 0));
       setVaultGrantsState('error');
     });
-  }, [cfg.networkId, cfg.serverUrl, cfg.token, supported, upgradeRequired]);
+  }, [cfg.networkId, cfg.serverUrl, cfg.token, supported, upgradeRequired, vaultPickerAllowed]);
 
   const handleRefreshAll = useCallback(() => {
     void loadList();
@@ -421,7 +448,7 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
     const cur = getBatchGrantSession(cfg);
     setBatchSession(cur);
     prevSessionPhaseRef.current = cur?.phase ?? null;
-    if (cur && currentTargetId && cur.targetIds.includes(currentTargetId)) {
+    if (vaultPickerAllowed && cur && currentTargetId && cur.targetIds.includes(currentTargetId)) {
       setVaultPickerOpen(true);
     }
     return subscribeBatchGrantSession(cfg, next => {
@@ -430,7 +457,7 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
       const nextPhase = next?.phase ?? null;
       const prevPhase = prevSessionPhaseRef.current;
       prevSessionPhaseRef.current = nextPhase;
-      if (next && currentTargetId && next.targetIds.includes(currentTargetId)) {
+      if (vaultPickerAllowed && next && currentTargetId && next.targetIds.includes(currentTargetId)) {
         setVaultPickerOpen(true);
       }
       if (nextPhase !== prevPhase && (nextPhase === 'done' || nextPhase === 'failed')) {
@@ -438,7 +465,16 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
         void loadList();
       }
     });
-  }, [batchScopeKey, currentTargetId, loadList, refreshVaultCatalog]);
+  }, [batchScopeKey, currentTargetId, loadList, refreshVaultCatalog, vaultPickerAllowed]);
+
+  useEffect(() => {
+    if (vaultPickerAllowed) return;
+    setVaultPickerOpen(false);
+    setSelectedVaultKeys([]);
+    setVaultAliasInput('');
+    setConfirmedLegacyTargetIds([]);
+    setVaultBatchError(null);
+  }, [vaultPickerAllowed]);
 
   useEffect(() => {
     mounted.current = true;
@@ -574,7 +610,7 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
   }, [activeVaultSession, cfg, vaultRows]);
 
   const applyVaultBatchGrant = useCallback(() => {
-    if (!currentVaultTarget || vaultBatchBusy || writing) return;
+    if (!vaultPickerAllowed || !currentVaultTarget || vaultBatchBusy || writing) return;
     if (selectedVaultKeys.length === 0) return;
 
     if (vaultTtlEval.hubTtlBlocked) {
@@ -643,11 +679,12 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
     vaultTtlEval.hubTtlBlocked,
     vaultTtlEval.hubTtlReason,
     vaultTtlSeconds,
+    vaultPickerAllowed,
     writing,
   ]);
 
   const handleRetryScopedVault = useCallback(() => {
-    if (!currentVaultTarget || vaultBatchBusy || activeVaultSession?.hasUncertain) return;
+    if (!vaultPickerAllowed || !currentVaultTarget || vaultBatchBusy || activeVaultSession?.hasUncertain) return;
     setVaultBatchError(null);
     setShowVaultSuccessRows(false);
     try {
@@ -659,7 +696,7 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
     } catch (e: any) {
       setVaultBatchError(e instanceof BatchGrantBusyError ? e.message : friendlyNetworkErrorText(e, '重试失败，请稍后再试'));
     }
-  }, [activeVaultSession?.hasUncertain, cfg, currentVaultTarget, vaultBatchBusy]);
+  }, [activeVaultSession?.hasUncertain, cfg, currentVaultTarget, vaultBatchBusy, vaultPickerAllowed]);
 
   const reconcileVaultBatchOutcome = useCallback(() => {
     if (!currentVaultTarget || vaultBatchBusy) return;
@@ -685,7 +722,8 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
   const vaultLegacyUnconfirmed = vaultTtlEval.legacyTargetsWithoutExpiry.length > 0 && vaultTtlEval.effectiveTargets.length === 0;
   const vaultHasConflictOnly = Boolean(vaultGrantsState === 'ready' && vaultPreview && vaultPreview.toCreate === 0 && vaultPreview.conflicts > 0);
   const vaultNothingToCreate = Boolean(vaultGrantsState === 'ready' && vaultPreview && vaultPreview.toCreate === 0);
-  const vaultSubmitDisabled = saveDisabled
+  const vaultSubmitDisabled = !vaultPickerAllowed
+    || saveDisabled
     || vaultBatchBusy
     || vaultGrantsBlocked
     || vaultTtlEval.hubTtlBlocked
@@ -700,8 +738,12 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
   const visibleConfirmVaultKeys = showAllVaultConfirmKeys ? selectedVaultKeys : selectedVaultKeys.slice(0, 8);
   const hiddenConfirmVaultKeyCount = Math.max(0, selectedVaultKeys.length - visibleConfirmVaultKeys.length);
   const capabilityNotice = useMemo(
-    () => vaultGrantsCapabilityNotice(secretGrantsCapable, Boolean(nodeId)),
-    [nodeId, secretGrantsCapable],
+    () => vaultGrantsCapabilityNotice(secretGrantsCapable, Boolean(nodeId), externalSecretServer),
+    [externalSecretServer, nodeId, secretGrantsCapable],
+  );
+  const readonlyTargetGrants = useMemo(
+    () => (vaultPickerAllowed ? [] : filterReadonlyTargetGrants(vaultGrants, { nodeId, daemonId }, BROKER_DEPLOY_VERCEL_SCOPE)),
+    [daemonId, nodeId, vaultGrants, vaultPickerAllowed],
   );
   const showVaultCatalogCard = shouldShowVaultCatalogCard({
     formEditable,
@@ -817,20 +859,43 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
       {showVaultCatalogCard ? (
         <View testID="scoped-secret-vault-import" style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, gap: spacing.sm }}>
           {capabilityNotice ? (
-            <View
-              testID="scoped-secret-vault-capability-notice"
-              style={{ padding: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.subtleFill, gap: 4 }}
-            >
-              <Text style={{ color: colors.text, fontSize: type.small, fontWeight: '600' }}>
-                {capabilityNotice.title}
-              </Text>
-              <Text style={{ color: colors.textSecondary, fontSize: type.small, lineHeight: 18 }}>
-                {capabilityNotice.body}
-              </Text>
-            </View>
-          ) : null}
-
-          {vaultRows.length === 0 ? (
+            <>
+              <View
+                testID="scoped-secret-vault-capability-notice"
+                style={{ padding: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.subtleFill, gap: 4 }}
+              >
+                <Text style={{ color: colors.text, fontSize: type.small, fontWeight: '600' }}>
+                  {t(capabilityNotice.titleKey)}
+                </Text>
+                <Text style={{ color: colors.textSecondary, fontSize: type.small, lineHeight: 18 }}>
+                  {t(capabilityNotice.bodyKey)}
+                </Text>
+              </View>
+              {readonlyTargetGrants.length > 0 ? (
+                <View
+                  testID="scoped-secret-vault-readonly-grants"
+                  style={{ gap: spacing.xs, paddingTop: spacing.xs, borderTopWidth: 0.5, borderTopColor: colors.border }}
+                >
+                  <Text style={{ color: colors.text, fontSize: type.small, fontWeight: '600' }}>
+                    {t('scopedSecrets.vaultReadonlyGrantsTitle')}
+                  </Text>
+                  <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>
+                    {t('scopedSecrets.vaultReadonlyGrantsHint')}
+                  </Text>
+                  {readonlyTargetGrants.map(g => (
+                    <View key={g.grant_id} testID={`scoped-secret-readonly-grant-${g.grant_id}`} style={{ gap: 2, paddingTop: 2 }}>
+                      <Text style={{ color: colors.text, fontSize: type.small, fontWeight: '500' }}>
+                        {g.vault_key}{g.target_env_name && g.target_env_name !== g.vault_key ? ` → ${g.target_env_name}` : ''}
+                      </Text>
+                      <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+                        {grantSyncStateLabel(g.sync_state, g.synced_version, g.vault_version, { lastError: g.last_error })}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+            </>
+          ) : vaultRows.length === 0 ? (
             vaultCatalogState.status === 'loading' ? (
               <View testID="scoped-secret-vault-loading" style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
                 <ActivityIndicator size="small" color={colors.textMuted} />

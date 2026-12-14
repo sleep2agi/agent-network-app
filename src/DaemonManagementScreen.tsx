@@ -775,7 +775,7 @@ export default function DaemonManagementScreen({
     </ScrollView>
   ) : pendingSection === 'tokens' ? (
     <ScrollView style={screenStyles.content} contentContainerStyle={screenStyles.contentInner} keyboardShouldPersistTaps="handled">
-      <ScopedSecretsSection cfg={cfg} daemonId={daemon?.node_id ?? (lookup.kind === 'ready' ? lookup.daemon?.daemon_node_id : null)} secretGrantsCapable={daemon?.secret_grants_capable} alias={alias} />
+      <ScopedSecretsSection cfg={cfg} daemonId={daemon?.node_id ?? (lookup.kind === 'ready' ? lookup.daemon?.daemon_node_id : null)} secretGrantsCapable={daemon?.secret_grants_capable} externalSecretServer={daemon?.external_secret_server === true || daemon?.config_snapshot?.external_secret_server === true} alias={alias} />
     </ScrollView>
   ) : pendingSection ? (
     <ScrollView style={screenStyles.content} contentContainerStyle={screenStyles.contentInner} keyboardShouldPersistTaps="handled">
