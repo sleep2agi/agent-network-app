@@ -972,7 +972,8 @@ export default function NodeDetailScreen({
       fetchNodeConfig(effectiveCfg, effectiveNodeId).catch(() => null),
       fetchHubNode(effectiveCfg, { nodeId: effectiveNodeId, force: true }).catch(() => ({ node: null, matches: [] })),
     ]);
-    const matched = nodeRes.node ?? (nodeRes.matches ?? []).find(n => n.node_id === effectiveNodeId) ?? null;
+    const matched = nodeRes.node?.node_id === effectiveNodeId ? nodeRes.node : (nodeRes.matches ?? []).find(n => n.node_id === effectiveNodeId) ?? null;
+    if (!afterCfg && !matched) return null;
     if (matched) setNode(matched);
     const proj = extractCodexModelSourceProjection({ node: matched, session: s, config: afterCfg });
     const eff = afterCfg?.model_effective ?? afterCfg?.model ?? matched?.model ?? proj.source?.model ?? null;
@@ -1751,6 +1752,7 @@ export default function NodeDetailScreen({
         {node && codexSourceProjection.isCodex && effectiveNodeId ? (
           <CodexModelSourceRowCard
             projection={codexSourceProjection}
+            effectiveModel={codexDisplayedModel}
             switchState={codexSourceSwitchState}
             canSwitch={canSwitchCodexSource}
             officialExhausted={codexOfficialExhausted}

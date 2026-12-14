@@ -17,6 +17,7 @@ import {
   cacheOfficialCodexModels,
   codexCatalogCacheKey,
   codexModelSourceScopeKey,
+  codexSourceSummary,
   confirmCodexSourceSnapshot,
   evaluateCodexQuotaFallback,
   executeCodexModelSourceSwitch,
@@ -133,6 +134,13 @@ function makeQuota(rem5h: number | null, remW: number | null, extra: Record<stri
   // R1 Item 2: fail-closed authorization grounded strictly in real Hub `viewer_can.permission_mode` + `hub_read`
   const authMissingViewerCan = resolveCodexSourceAuthorization({ nodeViewerCan: undefined, hubReadStatus: 'allowed', hasHubProvidersNav: true });
   const authPermFalse = resolveCodexSourceAuthorization({ nodeViewerCan: { permission_mode: false }, hubReadStatus: 'allowed', hasHubProvidersNav: true });
+  const legacySummary = codexSourceSummary(missingSourceLegacy, ' gpt-6.3-astra ');
+  ck('legacy node keeps its reported model without deriving a source or a fallback model',
+    legacySummary.detail === 'gpt-6.3-astra' && legacySummary.source === '节点未上报来源'
+    && codexSourceSummary(missingSourceLegacy, '').model === null
+    && codexSourceSummary(missingSourceLegacy, '').detail === '节点未上报'
+    && codexSourceSummary(official, null).detail === '官方账号'
+    && codexSourceSummary(sdkHub, 'deepseek-chat').detail === sdkHub.rowDetail);
   const authHubUnknown = resolveCodexSourceAuthorization({ nodeViewerCan: { permission_mode: true }, hubReadStatus: 'unknown', hasHubProvidersNav: true });
   const authHubForbidden = resolveCodexSourceAuthorization({ nodeViewerCan: { permission_mode: true }, hubReadStatus: 'forbidden', hasHubProvidersNav: true });
   const authHubError = resolveCodexSourceAuthorization({ nodeViewerCan: { permission_mode: true }, hubReadStatus: 'error', hasHubProvidersNav: true });
@@ -149,7 +157,7 @@ function makeQuota(rem5h: number | null, remW: number | null, extra: Record<stri
     resolveCodexSourceGate({ projection: official, authorized: false }).reason === 'unauthorized'
     && resolveCodexSourceGate({ projection: official, authorized: false }).message?.includes('联系管理员') === true
     && resolveCodexSourceGate({ projection: missingSourceLegacy, authorized: true }).reason === 'upgrade_node'
-    && resolveCodexSourceGate({ projection: missingSourceLegacy, authorized: true }).message === '请升级节点后切换'
+    && resolveCodexSourceGate({ projection: missingSourceLegacy, authorized: true }).message === '节点暂未提供来源切换'
     && resolveCodexSourceGate({ projection: { ...missingSourceLegacy, switchCapable: true }, authorized: true, requireConfirmedSource: true }).message === '来源未确认'
     && resolveCodexSourceGate({ projection: official, authorized: true }).allowed === true);
 
