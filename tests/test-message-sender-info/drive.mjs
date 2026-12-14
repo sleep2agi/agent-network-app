@@ -38,6 +38,18 @@ try {
     await page.locator('[data-agent-alias="示例-A"]').first().click({ timeout: 30000 });
     const sourceAvatar = page.getByTestId('chat-sender-avatar-foreign').first();
     await sourceAvatar.waitFor({ timeout: 15000 });
+    // #6283. Only the node-to-node row exposes the read-only peer details.
+    const peer = page.getByTestId('chat-peer-task-open');
+    assert.equal(await peer.count(), 1);
+    await peer.click();
+    const detail = page.getByTestId('chat-peer-task');
+    await detail.waitFor();
+    const body = await detail.innerText();
+    assert(body.includes('示例-B → 示例-A') && body.includes('来自另一节点的消息') && body.includes('当前节点回复'));
+    assert(body.includes('已回复') && body.includes('sender-card'));
+    assert.equal(await detail.locator('[data-testid*="stop"]').count(), 0);
+    await page.getByTestId('chat-peer-task-close').click();
+    await detail.waitFor({ state: 'detached' });
     const sourceImage = await sourceAvatar.locator('img').getAttribute('src');
     await sourceAvatar.click();
     const card = page.getByTestId('chat-sender-identity');
