@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   EMPTY_HUB_PROVIDER,
+  HUB_PROTOCOL_LABELS,
   getHubProviderEndpointsMap,
   switchHubProviderProtocol,
   buildHubProviderPendingSaveIntent,
@@ -551,7 +552,7 @@ test('scope/id lock keys and scope/id/revision cache helpers isolate scopes and 
   assert.equal(afterDelete[otherScopeV2], 'scopeB');
 });
 
-test('#6258: 5 dual-protocol presets carry exact official OpenAI+Anthropic endpoints while single-protocol presets stay untouched', () => {
+test('#6258: five cross-vendor presets keep their official endpoints and single-protocol presets stay untouched', () => {
   const expectedDual: Record<string, { primary: string; openai: string; anthropic: string }> = {
     deepseek: {
       primary: 'openai-responses',
@@ -604,13 +605,13 @@ test('#6258: 5 dual-protocol presets carry exact official OpenAI+Anthropic endpo
     assert.equal(findExactMatchingHubProviderPreset(modifiedSecondary), null, `${presetId} modified secondary does not fold`);
   }
 
-  for (const singleId of ['openai', 'anthropic', 'openrouter', 'custom'] as const) {
+  for (const singleId of ['anthropic', 'openrouter', 'custom'] as const) {
     const applied = applyHubProviderPreset(EMPTY_HUB_PROVIDER, singleId);
     assert.equal(applied.endpoints, undefined, `${singleId} remains single-protocol`);
     assert.equal(providerHasDualOpenAiAndAnthropic(applied), false, `${singleId} is not dual-protocol`);
   }
 
-  // Adding a secondary endpoint to single-protocol OpenAI marks it modified (does not fold)
+  // The OpenAI preset does not include Anthropic Messages.
   const openaiDual = {
     ...applyHubProviderPreset(EMPTY_HUB_PROVIDER, 'openai'),
     endpoints: { 'anthropic-messages': 'https://api.openai.com/anthropic' },
@@ -706,25 +707,37 @@ test('#6258: dual-protocol input/parse/validation/reconcile and cross-origin gua
   assert.equal(reconcileUnconfirmedHubProviderSave(intent, [committedLegacy]).kind, 'conflict');
 });
 
-test('#6258: summary dualProtocolText, bilingual i18n copy and screen wiring stay consistent', () => {
+test('#6275: name configured APIs, including both OpenAI protocols, without inventing missing endpoints', () => {
   const ds = applyHubProviderPreset(EMPTY_HUB_PROVIDER, 'deepseek');
   const openai = applyHubProviderPreset(EMPTY_HUB_PROVIDER, 'openai');
-
   setLanguagePreference('zh');
+  const summary = (form: typeof ds) => buildHubProviderSummary(form, {
+    narrow: true, referencePresetId: null, translate,
+  }).supportedProtocols.map(p => HUB_PROTOCOL_LABELS[p]);
+  const openaiNames = ['OpenAI Responses', 'OpenAI Chat Completions'];
+  assert.deepEqual(summary(ds), [...openaiNames, 'Anthropic Messages']);
+  assert.deepEqual(summary(openai), openaiNames);
+  assert.deepEqual(hubProviderInput({ ...openai, key: 'TEST-ONLY' })?.endpoints, {
+    'openai-responses': 'https://api.openai.com/v1',
+    'openai-chat-completions': 'https://api.openai.com/v1',
+  });
+  assert.equal(findExactMatchingHubProviderPreset(openai), 'openai');
+  // An older Hub can return a single API for the same provider and model list.
+  const legacy = { ...openai, endpoints: undefined, revision: 3 };
+  assert.equal(findExactMatchingHubProviderPreset(legacy), 'openai');
+  assert.deepEqual(summary(legacy), ['OpenAI Responses']);
+  assert.equal(hubProviderInput(legacy)?.endpoints, undefined);
+  assert.deepEqual(summary({ ...ds, baseUrl: '' }), ['OpenAI Chat Completions', 'Anthropic Messages']);
+  assert.deepEqual(summary({ ...ds, endpoints: { 'anthropic-messages': ds.endpoints!['anthropic-messages'] } }),
+    ['OpenAI Responses', 'Anthropic Messages']);
+  assert.deepEqual(summary(applyHubProviderPreset(EMPTY_HUB_PROVIDER, 'kimi')),
+    ['OpenAI Chat Completions', 'Anthropic Messages']);
+  assert.deepEqual(summary(EMPTY_HUB_PROVIDER), []);
   const dsZh = buildHubProviderSummary(ds, { narrow: false, referencePresetId: 'deepseek', translate });
-  assert.equal(dsZh.isDualProtocol, true);
-  assert.equal(dsZh.dualProtocolText, '共用密钥 · Responses / Chat / Messages');
   assert.equal(dsZh.text, 'DeepSeek · deepseek-flash, deepseek-v4-pro · 官方地址');
 
-  const oaZh = buildHubProviderSummary(openai, { narrow: false, referencePresetId: 'openai', translate });
-  assert.equal(oaZh.isDualProtocol, false);
-  assert.equal(oaZh.dualProtocolText, null);
-
   for (const key of [
-    'hubProvider.summary.dualProtocol',
-    'hubProvider.summary.threeProtocols',
-    'hubProvider.card.dualProtocolBadge',
-    'hubProvider.card.dualProtocolRuntimes',
+    'hubProvider.summary.sharedKey',
     'hubProvider.secondaryEndpoint.label',
     'hubProvider.secondaryEndpoint.placeholder',
     'hubProvider.secondaryEndpoint.hint',
@@ -740,7 +753,7 @@ test('#6258: summary dualProtocolText, bilingual i18n copy and screen wiring sta
   setLanguagePreference('zh');
 
   const screenSrc = readFileSync(new URL('./HubProviderManagementScreen.tsx', import.meta.url), 'utf8');
-  assert(screenSrc.includes('hub-provider-dual-protocol-summary'));
+  assert(screenSrc.includes('<HubProviderProtocolSummary protocols={summary.supportedProtocols}'));
   assert(screenSrc.includes('hub-provider-field-secondary-endpoint'));
   assert(screenSrc.includes('hub-provider-protocols-${p.id}'));
 });

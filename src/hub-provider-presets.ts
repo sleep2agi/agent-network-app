@@ -5,7 +5,6 @@ import {
   HUB_PROVIDER_PROTOCOLS,
   listHubProviderSupportedProtocols,
   parseHubProviderModelsInput,
-  providerHasDualOpenAiAndAnthropic,
   type HubProvider,
   type HubProviderEndpoints,
   type HubProviderForm,
@@ -51,6 +50,10 @@ export const HUB_PROVIDER_PRESETS: readonly HubProviderPreset[] = [
     builtInLabels: ['OpenAI'],
     protocol: 'openai-responses',
     baseUrl: 'https://api.openai.com/v1',
+    endpoints: {
+      'openai-responses': 'https://api.openai.com/v1',
+      'openai-chat-completions': 'https://api.openai.com/v1',
+    },
     models: ['gpt-5.4', 'gpt-5.4-mini', 'gpt-4.1', 'o4-mini'],
   },
   {
@@ -397,8 +400,6 @@ export interface HubProviderSummaryResult {
   isModified: boolean;
   isDisabled: boolean;
   supportedProtocols: HubProviderProtocol[];
-  isDualProtocol: boolean;
-  dualProtocolText: string | null;
   text: string;
 }
 
@@ -442,11 +443,11 @@ export function buildHubProviderSummary(
 
   const isModified = hasModifiedHubProviderPresetConfig(form, referencePresetId, extraLabels);
   const isDisabled = !form.enabled;
-  const supportedProtocols = listHubProviderSupportedProtocols(form);
-  const isDualProtocol = providerHasDualOpenAiAndAnthropic(form);
-  const dualProtocolText = supportedProtocols.length === 3
-    ? translate('hubProvider.summary.threeProtocols')
-    : isDualProtocol ? translate('hubProvider.summary.dualProtocol') : null;
+  // A selected primary with a cleared URL isn't an endpoint yet. Older Hubs may
+  // return just the primary, even for a preset that now offers several APIs.
+  const supportedProtocols = listHubProviderSupportedProtocols(form).filter(
+    protocol => protocol !== form.protocol || !!form.baseUrl.trim(),
+  );
 
   const parts = [name, modelsText, endpointText];
   if (isModified) parts.push(translate('hubProvider.summary.modified'));
@@ -460,8 +461,6 @@ export function buildHubProviderSummary(
     isModified,
     isDisabled,
     supportedProtocols,
-    isDualProtocol,
-    dualProtocolText,
     text: parts.join(' · '),
   };
 }
