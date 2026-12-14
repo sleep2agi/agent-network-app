@@ -13,6 +13,7 @@ import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import { AppSwitch } from './AppSwitch';
 import DialogFrame from './DialogFrame';
+import ProviderMark from './ProviderMark';
 import {
   OpenCodeV2CustomProviderSection,
   type OpenCodeV2CustomNodeRef,
@@ -62,13 +63,22 @@ import {
   formatDegradedNotice,
   initialFormValues,
   normalizeFormOption,
-  POPULAR_OPENCODE_PROVIDERS,
+  openCodeProviderMark,
   providerPopularBadge,
   validateAndBuildFormAnswer,
   type DynamicFormValues,
   type KeyInputSource,
   type SafeCredentialRow,
 } from './opencode-v2-provider-model';
+
+function CatalogMark({ id }: { id: string }) {
+  const mark = openCodeProviderMark(id);
+  return (
+    <View style={styles.markBox} accessible={false}>
+      {mark ? <ProviderMark id={mark} size={22} /> : <Ionicons name="cube-outline" size={19} color={colors.textSecondary} />}
+    </View>
+  );
+}
 
 const AUTH_POLL_MS = 2_500;
 const METHOD_LABELS: Record<string, string> = {
@@ -302,15 +312,17 @@ export function OpenCodeV2ProviderPanel({
     [integrations, query],
   );
 
-  const popularShortcuts = useMemo(() => {
-    const byId = new Map(integrations.map(i => [i.id.toLowerCase(), i]));
-    const picks: { item: OpenCodeV2IntegrationSummary; label: string }[] = [];
-    for (const entry of POPULAR_OPENCODE_PROVIDERS.slice(0, 10)) {
-      const hit = entry.ids.map(id => byId.get(id)).find(Boolean);
-      if (hit) picks.push({ item: hit, label: entry.zhLabel || hit.name });
-    }
-    return picks;
-  }, [integrations]);
+  // The existing ranking already puts popular entries first. Group the sorted
+  // rows just once. Search keeps exact and prefix matches in their original order.
+  const catalogGroups = useMemo(() => {
+    const page = filteredAll.slice(0, 120);
+    const split = query.trim() ? -1 : page.findIndex(row => !providerPopularBadge(row.id));
+    if (split < 1) return [{ title: null, items: page }];
+    return [
+      { title: 'hubProvider.ocPopular', items: page.slice(0, split) },
+      { title: 'hubProvider.ocOthers', items: page.slice(split) },
+    ];
+  }, [filteredAll, query]);
 
   const activeMethods = useMemo(() => {
     if (!selected) return [];
@@ -1155,21 +1167,22 @@ export function OpenCodeV2ProviderPanel({
 
   const connectedBody = connectedGroups.length === 0 ? (
     <View style={styles.emptyCard} testID="opencode-v2-connected-empty">
-      <Text style={styles.cardTitle}>还没有配置任何 Provider</Text>
-      <Text style={styles.mutedText}>支持 OpenCode V2 内置 332+ 模型服务商，可手动输 Key、引用 Hub 密钥库或 OAuth 登录。</Text>
+      <Text style={styles.cardTitle}>{t('hubProvider.ocStart')}</Text>
+      <Text style={styles.mutedText}>{t('hubProvider.ocStartHelp')}</Text>
       <Pressable
         accessibilityRole="button"
         testID="opencode-v2-add-first"
         onPress={() => setTab('all')}
         style={styles.primaryBtn}
       >
-        <Text style={styles.primaryBtnText}>去选择 Provider ›</Text>
+        <Text style={styles.primaryBtnText}>{t('hubProvider.ocChoose')}</Text>
       </Pressable>
     </View>
   ) : (
     connectedGroups.map(group => (
       <View key={group.integrationID} style={styles.groupCard} testID={`opencode-v2-group-${group.integrationID}`}>
         <View style={styles.groupHeader}>
+          <CatalogMark id={group.integrationID} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.groupTitle} numberOfLines={1}>{group.name}</Text>
             <Text style={styles.detailId} numberOfLines={1}>
@@ -1312,7 +1325,7 @@ export function OpenCodeV2ProviderPanel({
             style={[styles.segBtn, tab === 'connected' && styles.segBtnOn]}
           >
             <Text style={[styles.segText, tab === 'connected' && styles.segTextOn]}>
-              已连接{connectedGroups.length > 0 ? ` (${connectedGroups.length})` : ''}
+              {t('hubProvider.ocConnected')}{connectedGroups.length > 0 ? ' ' + connectedGroups.length : ''}
             </Text>
           </Pressable>
           <Pressable
@@ -1323,7 +1336,7 @@ export function OpenCodeV2ProviderPanel({
             style={[styles.segBtn, tab === 'all' && styles.segBtnOn]}
           >
             <Text style={[styles.segText, tab === 'all' && styles.segTextOn]} numberOfLines={1}>
-              内置{integrations.length > 0 ? ` (${integrations.length})` : ''}
+              {t('hubProvider.ocBuiltIn')}{integrations.length > 0 ? ' ' + integrations.length : ''}
             </Text>
           </Pressable>
           <Pressable
@@ -1334,13 +1347,13 @@ export function OpenCodeV2ProviderPanel({
             style={[styles.segBtn, tab === 'custom' && styles.segBtnOn]}
           >
             <Text style={[styles.segText, tab === 'custom' && styles.segTextOn]} numberOfLines={1}>
-              自定义/Hub{customCount > 0 ? ` (${customCount})` : ''}
+              {t('hubProvider.ocCustom')}{customCount > 0 ? ' ' + customCount : ''}
             </Text>
           </Pressable>
         </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="刷新 Provider 目录"
+          accessibilityLabel={t('hubProvider.ocRefresh')}
           testID="opencode-v2-refresh"
           onPress={() => void loadAll()}
           hitSlop={8}
@@ -1383,34 +1396,19 @@ export function OpenCodeV2ProviderPanel({
               testID="opencode-v2-provider-search"
               value={query}
               onChangeText={setQuery}
-              placeholder="搜索 332+ Provider（如 DeepSeek / OpenAI / 阿里云百炼 / Kimi）"
+              placeholder={t('hubProvider.ocSearch')}
+              accessibilityLabel={t('hubProvider.ocSearch')}
               placeholderTextColor={colors.textMuted}
               autoCapitalize="none"
               autoCorrect={false}
               style={[styles.searchInput, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
             />
             {query ? (
-              <Pressable onPress={() => setQuery('')} hitSlop={6} accessibilityRole="button">
+              <Pressable onPress={() => setQuery('')} hitSlop={6} accessibilityRole="button" accessibilityLabel={t('hubProvider.ocClear')}>
                 <Ionicons name="close-circle" size={16} color={colors.textMuted} />
               </Pressable>
             ) : null}
           </View>
-
-          {!query && popularShortcuts.length > 0 ? (
-            <View style={styles.chipWrap} testID="opencode-v2-popular-chips">
-              {popularShortcuts.map(({ item, label }) => (
-                <Pressable
-                  key={item.id}
-                  accessibilityRole="button"
-                  testID={`opencode-v2-popular-${item.id}`}
-                  onPress={() => openProviderDetail(item)}
-                  style={({ pressed }) => [styles.popularChip, pressed && { opacity: 0.7 }]}
-                >
-                  <Text style={styles.popularChipText}>{label}</Text>
-                </Pressable>
-              ))}
-            </View>
-          ) : null}
 
           <ScrollView
             style={embedded ? styles.embeddedListScroll : styles.scrollArea}
@@ -1420,42 +1418,58 @@ export function OpenCodeV2ProviderPanel({
           >
             {filteredAll.length === 0 ? (
               <View style={styles.emptyCard}>
-                <Text style={styles.mutedText}>没有找到匹配的 Provider，换个关键词试试。</Text>
+                <Text style={styles.mutedText}>{t('hubProvider.ocEmpty')}</Text>
+                <Pressable accessibilityRole="button" testID="opencode-v2-search-custom" style={styles.smallBtn}
+                  onPress={() => setTab('custom')}>
+                  <Text style={styles.linkText}>{t('hubProvider.ocCustomEntry')}</Text>
+                  <Ionicons name="chevron-forward" size={15} color={colors.accent} />
+                </Pressable>
               </View>
             ) : (
-              filteredAll.slice(0, 120).map(item => {
-                const connCount = connectedCountById.get(item.id) ?? (item.connections?.length ?? 0);
-                const zh = providerPopularBadge(item.id);
-                const methodTags = Array.from(new Set((item.methods ?? []).map(m => methodBadgeLabel(m.type))));
-                return (
-                  <Pressable
-                    key={item.id}
-                    accessibilityRole="button"
-                    testID={`opencode-v2-provider-row-${item.id}`}
-                    onPress={() => openProviderDetail(item)}
-                    style={({ pressed }) => [styles.providerRow, pressed && { backgroundColor: colors.rowHover }]}
-                  >
-                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <View style={styles.inlineRow}>
-                        <Text style={styles.providerName} numberOfLines={1}>
-                          {item.name}{zh && zh.toLowerCase() !== item.name.toLowerCase() ? ` · ${zh}` : ''}
-                        </Text>
-                        {connCount > 0 ? (
-                          <View style={styles.activeTag}>
-                            <Text style={styles.activeTagText}>已连 {connCount}</Text>
+              catalogGroups.map(section => (
+                <View key={section.title ?? 'all'} style={{ gap: 6 }}>
+                  {section.title ? <Text style={styles.sectionLabel}>{t(section.title)}</Text> : null}
+                  <View style={styles.catalogList}>
+                    {section.items.map((item, idx) => {
+                      const connCount = connectedCountById.get(item.id) ?? (item.connections?.length ?? 0);
+                      const zh = providerPopularBadge(item.id);
+                      const methodTags = Array.from(new Set((item.methods ?? []).map(m => methodBadgeLabel(m.type))));
+                      const details = [
+                        ...(item.id.toLowerCase() !== item.name.toLowerCase() ? [item.id] : []),
+                        ...methodTags,
+                        ...(item.modelCount ? [String(item.modelCount) + ' ' + t('hubProvider.ocModelCount')] : []),
+                      ];
+                      return (
+                        <Pressable
+                          key={item.id}
+                          accessibilityRole="button"
+                          testID={`opencode-v2-provider-row-${item.id}`}
+                          onPress={() => openProviderDetail(item)}
+                          style={({ pressed }) => [styles.providerRow, idx > 0 && styles.credDivider, pressed && { backgroundColor: colors.rowHover }]}
+                        >
+                          <CatalogMark id={item.id} />
+                          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                            <View style={styles.inlineRow}>
+                              <Text style={styles.providerName} numberOfLines={1}>
+                                {item.name}{zh && zh.toLowerCase() !== item.name.toLowerCase() ? ` · ${zh}` : ''}
+                              </Text>
+                              {connCount > 0 ? (
+                                <View style={styles.activeTag}>
+                                  <Text style={styles.activeTagText}>已连 {connCount}</Text>
+                                </View>
+                              ) : null}
+                            </View>
+                            {details.length ? (
+                              <Text style={styles.detailId} numberOfLines={2}>{details.join(' · ')}</Text>
+                            ) : null}
                           </View>
-                        ) : null}
-                      </View>
-                      <Text style={styles.detailId} numberOfLines={1}>
-                        {item.id}
-                        {methodTags.length ? ` · ${methodTags.join(' / ')}` : ''}
-                        {item.modelCount ? ` · ${item.modelCount} 模型` : ''}
-                      </Text>
-                    </View>
-                    <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-                  </Pressable>
-                );
-              })
+                          <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              ))
             )}
             {filteredAll.length > 120 ? (
               <Text style={[styles.fieldHint, { textAlign: 'center', paddingVertical: spacing.xs }]}>
@@ -1631,8 +1645,9 @@ const makeStyles = () => StyleSheet.create({
   },
   segBtn: {
     flex: 1,
+    minHeight: 36,
     paddingVertical: 6,
-    paddingHorizontal: spacing.sm,
+    paddingHorizontal: 3,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1664,7 +1679,7 @@ const makeStyles = () => StyleSheet.create({
     backgroundColor: colors.subtleFill,
     borderRadius: radius.control,
     paddingHorizontal: spacing.sm + 2,
-    height: 38,
+    minHeight: 44,
   },
   searchInput: {
     flex: 1,
@@ -1678,17 +1693,9 @@ const makeStyles = () => StyleSheet.create({
     flexWrap: 'wrap',
     gap: 6,
   },
-  popularChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: radius.pill,
-    backgroundColor: colors.subtleFill,
-  },
-  popularChipText: {
-    fontSize: 12,
-    color: colors.textSecondary,
-    fontWeight: weight.medium,
-  },
+  sectionLabel: { fontSize: 12, fontWeight: weight.medium, color: colors.textSecondary, paddingHorizontal: 2 },
+  catalogList: { borderRadius: radius.surface, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  markBox: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   listContent: {
     gap: spacing.sm,
     paddingBottom: spacing.md,
@@ -1696,13 +1703,11 @@ const makeStyles = () => StyleSheet.create({
   providerRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 58,
     gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 11,
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: 9,
     backgroundColor: colors.card,
-    borderRadius: radius.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
   },
   providerName: {
     fontSize: typeScale.body,

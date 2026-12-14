@@ -15,7 +15,8 @@ import {
   type HubSecretKey,
 } from './api';
 import { readHubProviderCatalog } from './hub-provider-management-api';
-import type { HubProvider } from './hub-provider-management';
+import { HUB_PROTOCOL_LABELS, type HubProvider } from './hub-provider-management';
+import OpenCodeProtocolFields from './OpenCodeProtocolFields';
 import { colors, onThemeChange, radius, spacing, type as typeScale, weight } from './theme';
 import { checkOpenCodeV2NodeVersion } from './opencode-v2-version-gate';
 import {
@@ -35,7 +36,6 @@ import {
   formatApplyHintMessage,
   formatOpenCodeV2ProviderError,
   isHubProviderApplicableToOpenCodeV2,
-  OPENCODE_V2_CUSTOM_PACKAGE_OPTIONS,
   type CustomProviderFormDraft,
   type CustomProviderModelDraft,
 } from './opencode-v2-provider-model';
@@ -73,6 +73,7 @@ export function OpenCodeV2CustomProviderSection({
   const [applyingHubId, setApplyingHubId] = useState<string | null>(null);
 
   const [draft, setDraft] = useState<CustomProviderFormDraft | null>(null);
+  const [showOptions, setShowOptions] = useState(false);
   const [keyVisible, setKeyVisible] = useState(false);
   const [vaultSecrets, setVaultSecrets] = useState<HubSecretKey[] | null>(null);
   const [vaultLoading, setVaultLoading] = useState(false);
@@ -334,75 +335,159 @@ export function OpenCodeV2CustomProviderSection({
     );
     const formFieldsBody = (
       <>
-          <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>Provider ID *</Text>
-            <TextInput
-              testID="opencode-v2-custom-id"
-              value={draft.id}
-              editable={!draft.editing && !saving}
-              onChangeText={t => { setDraft(p => p ? { ...p, id: t } : p); setActionError(null); }}
-              placeholder="例如：my-gateway / local-vllm"
-              placeholderTextColor={colors.textMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={[styles.input, draft.editing && { opacity: 0.65 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
-            />
-            <Text style={styles.fieldHint}>小写字母、数字、下划线或连字符，与 opencode.json 的 providers 键一致。</Text>
-          </View>
+          <OpenCodeProtocolFields
+            adapter={draft.package}
+            baseURL={draft.baseURL}
+            saving={saving}
+            onAdapter={pkg => { setDraft(prev => prev ? { ...prev, package: pkg } : prev); setActionError(null); }}
+            onUrl={url => { setDraft(prev => prev ? { ...prev, baseURL: url } : prev); setActionError(null); }}
+          />
+          <View style={styles.identityRow}>
+            <View style={styles.identityField}>
+              <Text style={styles.fieldLabel}>{t('hubProvider.ocID')}</Text>
+              <TextInput
+                testID="opencode-v2-custom-id"
+                value={draft.id}
+                editable={!draft.editing && !saving}
+                onChangeText={t => { setDraft(p => p ? { ...p, id: t } : p); setActionError(null); }}
+                placeholder="my-gateway"
+                accessibilityLabel={t('hubProvider.ocID')}
+                accessibilityHint={t('hubProvider.ocIDHint')}
+                placeholderTextColor={colors.textMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={[styles.input, styles.identityInput, draft.editing && { opacity: 0.65 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
+              />
+            </View>
 
-          <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>显示名称</Text>
-            <TextInput
-              testID="opencode-v2-custom-name"
-              value={draft.name}
-              editable={!saving}
-              onChangeText={t => setDraft(p => p ? { ...p, name: t } : p)}
-              placeholder="例如：公司自建模型网关"
-              placeholderTextColor={colors.textMuted}
-              style={[styles.input, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
-            />
-          </View>
-
-          <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>协议包（package）*</Text>
-            <View style={styles.chipWrap} testID="opencode-v2-custom-package-chips">
-              {OPENCODE_V2_CUSTOM_PACKAGE_OPTIONS.map(opt => {
-                const on = draft.package === opt.value;
-                return (
-                  <Pressable
-                    key={opt.value}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: on }}
-                    testID={`opencode-v2-custom-pkg-${opt.value}`}
-                    onPress={() => setDraft(p => p ? { ...p, package: opt.value } : p)}
-                    style={[styles.choiceChip, on && styles.choiceChipOn]}
-                  >
-                    <Text style={[styles.choiceChipText, on && styles.choiceChipTextOn]}>{opt.label}</Text>
-                  </Pressable>
-                );
-              })}
+            <View style={styles.identityField}>
+              <Text style={styles.fieldLabel}>{t('hubProvider.ocName')}</Text>
+              <TextInput
+                testID="opencode-v2-custom-name"
+                value={draft.name}
+                editable={!saving}
+                onChangeText={t => setDraft(p => p ? { ...p, name: t } : p)}
+                placeholder={t('hubProvider.ocDisplayHint')}
+                accessibilityLabel={t('hubProvider.ocName')}
+                placeholderTextColor={colors.textMuted}
+                style={[styles.input, styles.identityInput, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
+              />
             </View>
           </View>
 
-          <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>API 地址（baseURL）*</Text>
-            <TextInput
-              testID="opencode-v2-custom-baseurl"
-              value={draft.baseURL}
-              editable={!saving}
-              onChangeText={t => { setDraft(p => p ? { ...p, baseURL: t } : p); setActionError(null); }}
-              placeholder="https://api.example.com/v1"
-              placeholderTextColor={colors.textMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={[styles.input, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
-            />
-            <Text style={styles.fieldHint}>仅允许 https:// 或本机 loopback http://（如 http://127.0.0.1:11434/v1）。</Text>
+          {/* Custom Models list */}
+          <View style={styles.subCard} testID="opencode-v2-custom-models-section">
+            <View style={styles.inlineBetween}>
+              <Text style={styles.cardTitle}>{t('hubProvider.ocModelsLabel')}</Text>
+              <Pressable
+                accessibilityRole="button"
+                testID="opencode-v2-custom-add-model"
+                onPress={() => setDraft(p => p ? { ...p, models: [...p.models, createEmptyCustomModelDraft()] } : p)}
+                style={styles.smallBtn}
+              >
+                <Ionicons name="add" size={14} color={colors.accent} />
+                <Text style={styles.linkText}>{t('hubProvider.ocMoreModels')}</Text>
+              </Pressable>
+            </View>
+            {draft.models.map((m, idx) => (
+              <View key={idx} style={[styles.nestedRow, idx > 0 && styles.dividerTop]}>
+                {draft.models.length > 1 ? (
+                  <View style={styles.inlineBetween}>
+                    <Text style={styles.fieldHint}>模型 #{idx + 1}</Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => setDraft(p => p ? { ...p, models: p.models.filter((_, i) => i !== idx) } : p)}
+                      style={styles.smallBtn}
+                    >
+                      <Text style={styles.dangerText}>移除</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+                <TextInput
+                  testID={`opencode-v2-custom-model-id-${idx}`}
+                  value={m.modelID}
+                  editable={!saving}
+                  onChangeText={t => updateModelRow(idx, { modelID: t })}
+                  accessibilityLabel={t('hubProvider.ocModelsLabel') + ' ' + (idx + 1)}
+                  placeholder="model-id"
+                  placeholderTextColor={colors.textMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={[styles.input, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
+                />
+                {showOptions ? (
+                  <>
+                    <TextInput
+                      value={m.name}
+                      editable={!saving}
+                      onChangeText={t => updateModelRow(idx, { name: t })}
+                      placeholder="显示名称（留空默认同 modelID）"
+                      placeholderTextColor={colors.textMuted}
+                      style={[styles.input, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
+                    />
+                    <TextInput
+                      testID={`opencode-v2-custom-model-variants-${idx}`}
+                      value={m.variantsCsv}
+                      editable={!saving}
+                      onChangeText={t => updateModelRow(idx, { variantsCsv: t })}
+                      placeholder="思考档位 variants（逗号分隔，如 low, medium, high）"
+                      placeholderTextColor={colors.textMuted}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      style={[styles.input, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
+                    />
+                    <View style={styles.row3}>
+                      <TextInput
+                        value={m.contextLimit}
+                        editable={!saving}
+                        onChangeText={t => updateModelRow(idx, { contextLimit: t })}
+                        placeholder="上下文上限"
+                        placeholderTextColor={colors.textMuted}
+                        keyboardType="numeric"
+                        style={[styles.input, { flex: 1 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
+                      />
+                      <TextInput
+                        value={m.inputLimit}
+                        editable={!saving}
+                        onChangeText={t => updateModelRow(idx, { inputLimit: t })}
+                        placeholder="输入上限"
+                        placeholderTextColor={colors.textMuted}
+                        keyboardType="numeric"
+                        style={[styles.input, { flex: 1 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
+                      />
+                      <TextInput
+                        value={m.outputLimit}
+                        editable={!saving}
+                        onChangeText={t => updateModelRow(idx, { outputLimit: t })}
+                        placeholder="输出上限"
+                        placeholderTextColor={colors.textMuted}
+                        keyboardType="numeric"
+                        style={[styles.input, { flex: 1 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
+                      />
+                    </View>
+                    <View style={styles.chipWrap}>
+                      <View style={styles.capToggle}>
+                        <Text style={styles.fieldHint}>思考</Text>
+                        <AppSwitch value={m.reasoning} onValueChange={v => updateModelRow(idx, { reasoning: v })} />
+                      </View>
+                      <View style={styles.capToggle}>
+                        <Text style={styles.fieldHint}>视觉/图片</Text>
+                        <AppSwitch value={m.imageInput} onValueChange={v => updateModelRow(idx, { imageInput: v })} />
+                      </View>
+                      <View style={styles.capToggle}>
+                        <Text style={styles.fieldHint}>工具调用</Text>
+                        <AppSwitch value={m.toolcall} onValueChange={v => updateModelRow(idx, { toolcall: v })} />
+                      </View>
+                    </View>
+                  </>
+                ) : null}
+              </View>
+            ))}
           </View>
 
           {/* Credential source: manual API Key vs Hub Vault secretKeyRef */}
           <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>凭据来源（Key 与密钥库互斥）</Text>
+            <Text style={styles.fieldLabel}>{t('hubProvider.ocSource')}</Text>
             <View style={styles.segBar}>
               <Pressable
                 accessibilityRole="button"
@@ -411,7 +496,7 @@ export function OpenCodeV2CustomProviderSection({
                 onPress={() => setDraft(p => p ? { ...p, credentialSource: 'manual', secretKeyRef: '' } : p)}
                 style={[styles.segBtn, draft.credentialSource === 'manual' && styles.segBtnOn]}
               >
-                <Text style={[styles.segText, draft.credentialSource === 'manual' && styles.segTextOn]}>手动输入 Key</Text>
+                <Text style={[styles.segText, draft.credentialSource === 'manual' && styles.segTextOn]}>{t('hubProvider.ocManual')}</Text>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
@@ -420,7 +505,7 @@ export function OpenCodeV2CustomProviderSection({
                 onPress={() => setDraft(p => p ? { ...p, credentialSource: 'vault', apiKey: '' } : p)}
                 style={[styles.segBtn, draft.credentialSource === 'vault' && styles.segBtnOn]}
               >
-                <Text style={[styles.segText, draft.credentialSource === 'vault' && styles.segTextOn]}>Hub 密钥库 (Vault)</Text>
+                <Text style={[styles.segText, draft.credentialSource === 'vault' && styles.segTextOn]}>{t('hubProvider.ocVault')}</Text>
               </Pressable>
             </View>
 
@@ -445,8 +530,8 @@ export function OpenCodeV2CustomProviderSection({
                 </View>
                 <Text style={styles.fieldHint}>
                   {draft.editing && draft.existingCredentialPresent
-                    ? '已存在私有 0600 凭据：留空 Key 表示保留已存凭据；填入新 Key 将覆盖并立即清空输入。'
-                    : '提交后立即清空输入，写入节点私有 0600 文件，读回列表绝不回显明文。'}
+                    ? t('hubProvider.ocKeep')
+                    : t('hubProvider.ocStore')}
                 </Text>
               </View>
             ) : (
@@ -492,217 +577,127 @@ export function OpenCodeV2CustomProviderSection({
             )}
           </View>
 
-          <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>密钥环境变量名（可选，apiKeyEnvName）</Text>
-            <TextInput
-              testID="opencode-v2-custom-envname"
-              value={draft.apiKeyEnvName}
-              editable={!saving}
-              onChangeText={t => setDraft(p => p ? { ...p, apiKeyEnvName: t } : p)}
-              placeholder="例如：MY_GATEWAY_API_KEY（留空自动生成）"
-              placeholderTextColor={colors.textMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={[styles.input, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
-            />
-          </View>
+          {(draft.existingHeaderKeys?.length ?? 0) > 0 && !showOptions ? (
+            <Text style={styles.fieldError}>{t('hubProvider.ocHeaderWarning')}</Text>
+          ) : null}
+          <Pressable testID="opencode-v2-custom-options" accessibilityRole="button"
+            aria-expanded={showOptions} accessibilityState={{ expanded: showOptions }}
+            onPress={() => setShowOptions(show => !show)}
+            style={[styles.inlineBetween, { minHeight: 44, paddingHorizontal: 12, backgroundColor: colors.subtleFill, borderRadius: radius.control }]}
+          >
+            <Text style={[styles.linkText, { flexShrink: 1 }]}>{t('hubProvider.ocOptions')}</Text>
+            <Ionicons name={showOptions ? 'chevron-up' : 'chevron-down'} size={16} color={colors.accent} />
+          </Pressable>
+          {showOptions ? (
+            <>
+              <View style={styles.fieldGroup}>
+                <Text style={styles.fieldLabel}>密钥环境变量名（选填）</Text>
+                <TextInput
+                  testID="opencode-v2-custom-envname"
+                  value={draft.apiKeyEnvName}
+                  editable={!saving}
+                  onChangeText={t => setDraft(p => p ? { ...p, apiKeyEnvName: t } : p)}
+                  placeholder="MY_GATEWAY_API_KEY"
+                  placeholderTextColor={colors.textMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={[styles.input, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
+                />
+              </View>
 
-          {/* Custom Models list */}
-          <View style={styles.subCard} testID="opencode-v2-custom-models-section">
-            <View style={styles.inlineBetween}>
-              <Text style={styles.cardTitle}>自定义模型列表</Text>
-              <Pressable
-                accessibilityRole="button"
-                testID="opencode-v2-custom-add-model"
-                onPress={() => setDraft(p => p ? { ...p, models: [...p.models, createEmptyCustomModelDraft()] } : p)}
-                style={styles.smallBtn}
-              >
-                <Ionicons name="add" size={14} color={colors.accent} />
-                <Text style={styles.linkText}>添加模型</Text>
-              </Pressable>
-            </View>
-            {draft.models.map((m, idx) => (
-              <View key={idx} style={[styles.nestedRow, idx > 0 && styles.dividerTop]}>
+              {/* Custom Headers */}
+              <View style={styles.subCard} testID="opencode-v2-custom-headers-section">
                 <View style={styles.inlineBetween}>
-                  <Text style={styles.fieldHint}>模型 #{idx + 1}</Text>
-                  {draft.models.length > 1 ? (
+                  <Text style={styles.cardTitle}>自定义 Headers（可选）</Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    testID="opencode-v2-custom-add-header"
+                    onPress={() => setDraft(p => p ? { ...p, headers: [...p.headers, { key: '', value: '' }] } : p)}
+                    style={styles.smallBtn}
+                  >
+                    <Ionicons name="add" size={14} color={colors.accent} />
+                    <Text style={styles.linkText}>添加 Header</Text>
+                  </Pressable>
+                </View>
+                {draft.editing && (draft.existingHeaderKeys?.length ?? 0) > 0 ? (
+                  <Text style={styles.fieldHint}>
+                    已存 Header 键：{draft.existingHeaderKeys!.join('、')}（全量替换语义：若需保留自定义 Header，请在此重新填入键值对；提交后值立即清空）。
+                  </Text>
+                ) : (
+                  <Text style={styles.fieldHint}>例如 X-Org-Id 或网关鉴权头；提交后自动清空输入，读回仅展示键名不暴露值。</Text>
+                )}
+                {draft.headers.map((h, idx) => (
+                  <View key={idx} style={styles.row2}>
+                    <TextInput
+                      testID={`opencode-v2-custom-header-key-${idx}`}
+                      value={h.key}
+                      editable={!saving}
+                      onChangeText={t => setDraft(p => p ? { ...p, headers: p.headers.map((x, i) => i === idx ? { ...x, key: t } : x) } : p)}
+                      placeholder="Header 名称"
+                      placeholderTextColor={colors.textMuted}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      style={[styles.input, { flex: 1 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
+                    />
+                    <TextInput
+                      testID={`opencode-v2-custom-header-val-${idx}`}
+                      value={h.value}
+                      editable={!saving}
+                      onChangeText={t => setDraft(p => p ? { ...p, headers: p.headers.map((x, i) => i === idx ? { ...x, value: t } : x) } : p)}
+                      placeholder="Header 值"
+                      placeholderTextColor={colors.textMuted}
+                      secureTextEntry
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      style={[styles.input, { flex: 1 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
+                    />
                     <Pressable
                       accessibilityRole="button"
-                      onPress={() => setDraft(p => p ? { ...p, models: p.models.filter((_, i) => i !== idx) } : p)}
-                      style={styles.smallBtn}
+                      onPress={() => setDraft(p => p ? { ...p, headers: p.headers.filter((_, i) => i !== idx) } : p)}
+                      style={styles.iconBtn}
                     >
-                      <Text style={styles.dangerText}>移除</Text>
+                      <Ionicons name="close" size={14} color={colors.textMuted} />
                     </Pressable>
-                  ) : null}
-                </View>
-                <TextInput
-                  testID={`opencode-v2-custom-model-id-${idx}`}
-                  value={m.modelID}
-                  editable={!saving}
-                  onChangeText={t => updateModelRow(idx, { modelID: t })}
-                  placeholder="modelID（例如：gpt-5.4 / deepseek-reasoner）"
-                  placeholderTextColor={colors.textMuted}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={[styles.input, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
-                />
-                <TextInput
-                  value={m.name}
-                  editable={!saving}
-                  onChangeText={t => updateModelRow(idx, { name: t })}
-                  placeholder="显示名称（留空默认同 modelID）"
-                  placeholderTextColor={colors.textMuted}
-                  style={[styles.input, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
-                />
-                <TextInput
-                  testID={`opencode-v2-custom-model-variants-${idx}`}
-                  value={m.variantsCsv}
-                  editable={!saving}
-                  onChangeText={t => updateModelRow(idx, { variantsCsv: t })}
-                  placeholder="思考档位 variants（逗号分隔，如 low, medium, high）"
-                  placeholderTextColor={colors.textMuted}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={[styles.input, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
-                />
+                  </View>
+                ))}
+              </View>
+
+              {/* Timeout settings */}
+              <View style={styles.subCard}>
+                <Text style={styles.cardTitle}>超时设置（毫秒，timeout 可填 false 关闭）</Text>
                 <View style={styles.row3}>
                   <TextInput
-                    value={m.contextLimit}
+                    value={draft.timeout}
                     editable={!saving}
-                    onChangeText={t => updateModelRow(idx, { contextLimit: t })}
-                    placeholder="上下文上限"
+                    onChangeText={t => setDraft(p => p ? { ...p, timeout: t } : p)}
+                    placeholder="timeout / false"
+                    placeholderTextColor={colors.textMuted}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    style={[styles.input, { flex: 1 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
+                  />
+                  <TextInput
+                    value={draft.headerTimeout}
+                    editable={!saving}
+                    onChangeText={t => setDraft(p => p ? { ...p, headerTimeout: t } : p)}
+                    placeholder="headerTimeout"
                     placeholderTextColor={colors.textMuted}
                     keyboardType="numeric"
                     style={[styles.input, { flex: 1 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
                   />
                   <TextInput
-                    value={m.inputLimit}
+                    value={draft.chunkTimeout}
                     editable={!saving}
-                    onChangeText={t => updateModelRow(idx, { inputLimit: t })}
-                    placeholder="输入上限"
-                    placeholderTextColor={colors.textMuted}
-                    keyboardType="numeric"
-                    style={[styles.input, { flex: 1 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
-                  />
-                  <TextInput
-                    value={m.outputLimit}
-                    editable={!saving}
-                    onChangeText={t => updateModelRow(idx, { outputLimit: t })}
-                    placeholder="输出上限"
+                    onChangeText={t => setDraft(p => p ? { ...p, chunkTimeout: t } : p)}
+                    placeholder="chunkTimeout"
                     placeholderTextColor={colors.textMuted}
                     keyboardType="numeric"
                     style={[styles.input, { flex: 1 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
                   />
                 </View>
-                <View style={styles.chipWrap}>
-                  <View style={styles.capToggle}>
-                    <Text style={styles.fieldHint}>思考</Text>
-                    <AppSwitch value={m.reasoning} onValueChange={v => updateModelRow(idx, { reasoning: v })} />
-                  </View>
-                  <View style={styles.capToggle}>
-                    <Text style={styles.fieldHint}>视觉/图片</Text>
-                    <AppSwitch value={m.imageInput} onValueChange={v => updateModelRow(idx, { imageInput: v })} />
-                  </View>
-                  <View style={styles.capToggle}>
-                    <Text style={styles.fieldHint}>工具调用</Text>
-                    <AppSwitch value={m.toolcall} onValueChange={v => updateModelRow(idx, { toolcall: v })} />
-                  </View>
-                </View>
               </View>
-            ))}
-          </View>
-
-          {/* Custom Headers */}
-          <View style={styles.subCard} testID="opencode-v2-custom-headers-section">
-            <View style={styles.inlineBetween}>
-              <Text style={styles.cardTitle}>自定义 Headers（可选）</Text>
-              <Pressable
-                accessibilityRole="button"
-                testID="opencode-v2-custom-add-header"
-                onPress={() => setDraft(p => p ? { ...p, headers: [...p.headers, { key: '', value: '' }] } : p)}
-                style={styles.smallBtn}
-              >
-                <Ionicons name="add" size={14} color={colors.accent} />
-                <Text style={styles.linkText}>添加 Header</Text>
-              </Pressable>
-            </View>
-            {draft.editing && (draft.existingHeaderKeys?.length ?? 0) > 0 ? (
-              <Text style={styles.fieldHint}>
-                已存 Header 键：{draft.existingHeaderKeys!.join('、')}（全量替换语义：若需保留自定义 Header，请在此重新填入键值对；提交后值立即清空）。
-              </Text>
-            ) : (
-              <Text style={styles.fieldHint}>例如 X-Org-Id 或网关鉴权头；提交后自动清空输入，读回仅展示键名不暴露值。</Text>
-            )}
-            {draft.headers.map((h, idx) => (
-              <View key={idx} style={styles.row2}>
-                <TextInput
-                  testID={`opencode-v2-custom-header-key-${idx}`}
-                  value={h.key}
-                  editable={!saving}
-                  onChangeText={t => setDraft(p => p ? { ...p, headers: p.headers.map((x, i) => i === idx ? { ...x, key: t } : x) } : p)}
-                  placeholder="Header 名称"
-                  placeholderTextColor={colors.textMuted}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={[styles.input, { flex: 1 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
-                />
-                <TextInput
-                  testID={`opencode-v2-custom-header-val-${idx}`}
-                  value={h.value}
-                  editable={!saving}
-                  onChangeText={t => setDraft(p => p ? { ...p, headers: p.headers.map((x, i) => i === idx ? { ...x, value: t } : x) } : p)}
-                  placeholder="Header 值"
-                  placeholderTextColor={colors.textMuted}
-                  secureTextEntry
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={[styles.input, { flex: 1 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
-                />
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => setDraft(p => p ? { ...p, headers: p.headers.filter((_, i) => i !== idx) } : p)}
-                  style={styles.iconBtn}
-                >
-                  <Ionicons name="close" size={14} color={colors.textMuted} />
-                </Pressable>
-              </View>
-            ))}
-          </View>
-
-          {/* Timeout settings */}
-          <View style={styles.subCard}>
-            <Text style={styles.cardTitle}>超时设置（毫秒，timeout 可填 false 关闭）</Text>
-            <View style={styles.row3}>
-              <TextInput
-                value={draft.timeout}
-                editable={!saving}
-                onChangeText={t => setDraft(p => p ? { ...p, timeout: t } : p)}
-                placeholder="timeout / false"
-                placeholderTextColor={colors.textMuted}
-                autoCapitalize="none"
-                autoCorrect={false}
-                style={[styles.input, { flex: 1 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
-              />
-              <TextInput
-                value={draft.headerTimeout}
-                editable={!saving}
-                onChangeText={t => setDraft(p => p ? { ...p, headerTimeout: t } : p)}
-                placeholder="headerTimeout"
-                placeholderTextColor={colors.textMuted}
-                keyboardType="numeric"
-                style={[styles.input, { flex: 1 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
-              />
-              <TextInput
-                value={draft.chunkTimeout}
-                editable={!saving}
-                onChangeText={t => setDraft(p => p ? { ...p, chunkTimeout: t } : p)}
-                placeholder="chunkTimeout"
-                placeholderTextColor={colors.textMuted}
-                keyboardType="numeric"
-                style={[styles.input, { flex: 1 }, Platform.OS === 'web' && ({ outlineStyle: 'none' } as object)]}
-              />
-            </View>
-          </View>
+            </>
+          ) : null}
 
           {actionError ? <Text style={styles.errorBanner} testID="opencode-v2-custom-error">{actionError}</Text> : null}
 
@@ -714,7 +709,7 @@ export function OpenCodeV2CustomProviderSection({
             style={({ pressed }) => [styles.primaryBtn, saving && { opacity: 0.6 }, pressed && { opacity: 0.85 }]}
           >
             {saving ? <ActivityIndicator size="small" color={colors.onAccent} /> : null}
-            <Text style={styles.primaryBtnText}>{saving ? '正在写入私有 0600 配置…' : '保存自定义 Provider'}</Text>
+            <Text style={styles.primaryBtnText}>{saving ? t('hubProvider.ocSaving') : t('hubProvider.ocSave')}</Text>
           </Pressable>
       </>
     );
@@ -730,10 +725,10 @@ export function OpenCodeV2CustomProviderSection({
             style={styles.backBtn}
           >
             <Ionicons name="chevron-back" size={18} color={colors.accent} />
-            <Text style={styles.linkText}>返回列表</Text>
+            <Text style={styles.linkText}>{t('hubProvider.ocBack')}</Text>
           </Pressable>
           <Text style={styles.cardTitle}>
-            {draft.editing ? `编辑 ${draft.id}` : '新建自定义 Provider'}
+            {draft.editing ? `编辑 ${draft.id}` : t('hubProvider.ocNew')}
           </Text>
         </View>
 
@@ -788,8 +783,8 @@ export function OpenCodeV2CustomProviderSection({
       <View style={styles.groupCard} testID="opencode-v2-hub-apply-section">
         <View style={styles.inlineBetween}>
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <Text style={styles.cardTitle}>从 Hub Provider 一键下发</Text>
-            <Text style={styles.fieldHint}>支持全部 3 种协议（Responses / Chat Completions / Anthropic），经 Hub 加密下发，零明文暴露。</Text>
+            <Text style={styles.cardTitle}>{t('hubProvider.ocShared')}</Text>
+            <Text style={styles.fieldHint}>{t('hubProvider.ocPrimary')}</Text>
           </View>
         </View>
         {hubLoading ? (
@@ -798,7 +793,7 @@ export function OpenCodeV2CustomProviderSection({
             <Text style={styles.mutedText}>正在读取网络 Hub Provider…</Text>
           </View>
         ) : !hubProviders || hubProviders.length === 0 ? (
-          <Text style={styles.fieldHint}>当前网络暂无共享 Hub Provider，可在左侧「Hub Provider」页创建后一键下发。</Text>
+          <Text style={styles.fieldHint}>{t('hubProvider.ocNoShared')}</Text>
         ) : (
           hubProviders.map((hp, idx) => {
             const applicable = isHubProviderApplicableToOpenCodeV2(hp);
@@ -808,15 +803,13 @@ export function OpenCodeV2CustomProviderSection({
                 <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                   <View style={styles.inlineRow}>
                     <Text style={styles.rowTitle} numberOfLines={1}>{hp.label}</Text>
-                    <View style={styles.tag}>
-                      <Text style={styles.tagText}>{hp.protocol}</Text>
-                    </View>
                     {!hp.enabled ? (
                       <View style={styles.disabledTag}>
                         <Text style={styles.disabledTagText}>已停用</Text>
                       </View>
                     ) : null}
                   </View>
+                  <Text style={styles.mutedText}>{HUB_PROTOCOL_LABELS[hp.protocol]}</Text>
                   <Text style={styles.fieldHint} numberOfLines={1}>
                     {hp.id} · {hp.models.length} 个模型{hp.secret_key_ref ? ` · Vault ${hp.secret_key_ref}` : ''}
                   </Text>
@@ -840,17 +833,17 @@ export function OpenCodeV2CustomProviderSection({
       <View style={styles.groupCard} testID="opencode-v2-custom-list">
         <View style={styles.inlineBetween}>
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <Text style={styles.cardTitle}>自定义 Provider（opencode.json）</Text>
-            <Text style={styles.fieldHint}>自定义私有网关、协议包、模型/思考档位与请求头，写入节点私有 0600 文件。</Text>
+            <Text style={styles.cardTitle}>{t('hubProvider.ocLocal')}</Text>
           </View>
           {!customUnsupported ? (
             <Pressable
               accessibilityRole="button"
               testID="opencode-v2-custom-add"
-              onPress={() => { setActionError(null); setDraft(createEmptyCustomProviderDraft()); }}
-              style={styles.smallPrimaryBtn}
+              onPress={() => { setActionError(null); setShowOptions(false); setDraft(createEmptyCustomProviderDraft()); }}
+              style={[styles.smallPrimaryBtn, { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 4 }]}
             >
-              <Text style={styles.smallPrimaryBtnText}>+ 新建</Text>
+              <Ionicons name="add" size={16} color={colors.onAccent} />
+              <Text style={styles.smallPrimaryBtnText}>{t('hubProvider.ocAdd')}</Text>
             </Pressable>
           ) : null}
         </View>
@@ -870,7 +863,7 @@ export function OpenCodeV2CustomProviderSection({
             </Pressable>
           </View>
         ) : customProviders.length === 0 ? (
-          <Text style={styles.fieldHint}>尚未配置自定义 Provider，点击右上角「+ 新建」或从上方 Hub Provider 一键下发。</Text>
+          <Text style={styles.fieldHint}>{t('hubProvider.ocLocalEmpty')}</Text>
         ) : (
           customProviders.map((cp, idx) => {
             const confirmingDel = confirmDeleteId === cp.id;
@@ -879,15 +872,13 @@ export function OpenCodeV2CustomProviderSection({
               <View key={cp.id} style={[styles.customItem, idx > 0 && styles.dividerTop]} testID={`opencode-v2-custom-row-${cp.id}`}>
                 <View style={styles.inlineRow}>
                   <Text style={styles.rowTitle} numberOfLines={1}>{cp.name || cp.id}</Text>
-                  <View style={styles.tag}>
-                    <Text style={styles.tagText}>{customPackageShortLabel(cp.package)}</Text>
-                  </View>
                   <View style={cp.credentialPresent ? styles.activeTag : styles.disabledTag}>
                     <Text style={cp.credentialPresent ? styles.activeTagText : styles.disabledTagText}>
                       {cp.credentialPresent ? '已存凭据' : '无凭据'}
                     </Text>
                   </View>
                 </View>
+                <Text style={styles.mutedText}>{customPackageShortLabel(cp.package)}</Text>
                 <Text style={styles.fieldHint} numberOfLines={1}>
                   {cp.id}{cp.settings?.baseURL ? ` · ${cp.settings.baseURL}` : ''} · {cp.models?.length ?? 0} 个模型
                 </Text>
@@ -905,7 +896,7 @@ export function OpenCodeV2CustomProviderSection({
                     accessibilityRole="button"
                     testID={`opencode-v2-custom-edit-${cp.id}`}
                     disabled={Boolean(deletingId)}
-                    onPress={() => { setActionError(null); setConfirmDeleteId(null); setDraft(customProviderDraftFromSummary(cp)); }}
+                    onPress={() => { setActionError(null); setConfirmDeleteId(null); setShowOptions(true); setDraft(customProviderDraftFromSummary(cp)); }}
                     style={styles.smallBtn}
                   >
                     <Text style={styles.linkText}>编辑</Text>
@@ -1056,6 +1047,9 @@ const makeStyles = () => StyleSheet.create({
     fontWeight: weight.strong,
     color: colors.text,
   },
+  identityRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  identityField: { flexBasis: 122, flexGrow: 1, minWidth: 0, gap: 5 },
+  identityInput: { minHeight: 44, minWidth: 0, width: '100%' },
   fieldGroup: {
     gap: 5,
   },
@@ -1079,6 +1073,7 @@ const makeStyles = () => StyleSheet.create({
     lineHeight: 18,
   },
   input: {
+    minWidth: 0,
     backgroundColor: colors.card,
     borderRadius: radius.control,
     borderWidth: StyleSheet.hairlineWidth,
@@ -1253,6 +1248,7 @@ const makeStyles = () => StyleSheet.create({
     fontWeight: weight.strong,
   },
   smallBtn: {
+    minHeight: 36,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,

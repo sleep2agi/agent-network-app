@@ -14,6 +14,10 @@ import {
 } from './opencode-v2-provider-api';
 import {
   buildUpsertCustomProviderPayload,
+  CUSTOM_PROVIDER_PROTOCOLS,
+  customPackageShortLabel,
+  customProviderProtocol,
+  customProviderRoute,
   createEmptyCustomProviderDraft,
   customProviderDraftFromSummary,
   filterOpenCodeV2Nodes,
@@ -132,6 +136,44 @@ const CFG = { serverUrl: 'https://hub.example', token: 'utok_test', networkId: '
     && formatOpenCodeV2ProviderError('hub_provider_disabled').includes('停用')
     && formatOpenCodeV2ProviderError('vault_admin_required').includes('权限')
     && hintRestart.includes('0600') && hintRestart.includes('重启'));
+}
+
+// #6281 — select a protocol first, keep the concrete adapter when editing.
+{
+  const [chat, responses, messages] = CUSTOM_PROVIDER_PROTOCOLS;
+  ck('Three distinct protocols with tested defaults for Chat, Responses and Messages',
+    CUSTOM_PROVIDER_PROTOCOLS.length === 3
+    && chat.adapter === '@opencode/ai/providers/openai-compatible'
+    && responses.adapter === '@opencode/ai/providers/openai/responses'
+    && messages.adapter === '@opencode/ai/providers/anthropic'
+    && customPackageShortLabel(chat.adapter) === 'OpenAI Chat Completions'
+    && customPackageShortLabel(responses.adapter) === 'OpenAI Responses'
+    && customPackageShortLabel(messages.adapter) === 'Anthropic Messages');
+  ck('All six saved adapters resolve to their actual wire protocol',
+    OPENCODE_V2_CUSTOM_PROVIDER_PACKAGES.length === 6
+    && customProviderProtocol('@opencode/ai/providers/openai/chat') === chat
+    && customProviderProtocol('@opencode/ai/providers/openai-compatible/responses') === responses
+    && customProviderProtocol('@opencode/ai/providers/openai') === responses
+    && CUSTOM_PROVIDER_PROTOCOLS.every(p => customProviderProtocol(p.adapter) === p));
+  ck('Preview does not echo invalid URLs or expose embedded credentials and queries',
+    ['', 'http://example.test', 'https://user:pass@example.test', 'https://example.test/?query',
+      'https://example.test/#fragment', '/v1', 'https://example.test/a b'].every(url => customProviderRoute(url, chat.adapter) === null));
+  ck('Preview preserves base prefixes and uses exactly one separator',
+    customProviderRoute('http://127.0.0.1:7111/v1/', chat.adapter)?.route === '/v1/chat/completions'
+    && customProviderRoute('https://example.test/path/v1', responses.adapter)?.route === '/path/v1/responses'
+    && customProviderRoute('https://example.test/anthropic/v1/', messages.adapter)?.route === '/anthropic/v1/messages'
+    && customProviderRoute('https://example.test/anthropic/v1/', messages.adapter)?.suggestion === null);
+  const version = customProviderRoute('https://example.test/anthropic/', messages.adapter);
+  ck('Non-standard Messages gateway only offers /v1, other protocols do not',
+    version?.route === '/anthropic/messages' && version.hint === 'version'
+    && version.suggestion === 'https://example.test/anthropic/v1'
+    && customProviderRoute('https://example.test', chat.adapter)?.suggestion === null);
+  ck('A pasted endpoint is previewed as-is with an explicit base URL suggestion',
+    CUSTOM_PROVIDER_PROTOCOLS.every(p => {
+      const base = 'https://example.test/prefix/v1';
+      const result = customProviderRoute(base + p.suffix + '/', p.adapter);
+      return result?.hint === 'endpoint' && result.route === '/prefix/v1' + p.suffix + p.suffix && result.suggestion === base;
+    }));
 }
 
 // ── 3. Custom Provider ID, baseURL, package, variants, headers, timeouts & key/Vault mutual exclusion ──
@@ -261,6 +303,12 @@ const CFG = { serverUrl: 'https://hub.example', token: 'utok_test', networkId: '
       cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
     }],
   };
+  ck('Editing an existing gateway never silently changes an adapter or appends /v1',
+    OPENCODE_V2_CUSTOM_PROVIDER_PACKAGES.every(pkg => {
+      const settings = { baseURL: 'https://example.test/custom' };
+      const saved = buildUpsertCustomProviderPayload(customProviderDraftFromSummary({ ...summary, package: pkg, settings }));
+      return saved.ok && saved.payload.package === pkg && saved.payload.settings.baseURL === settings.baseURL;
+    }));
   const editDraft = customProviderDraftFromSummary(summary);
   const editBuilt = buildUpsertCustomProviderPayload(editDraft);
   const rtModel = editBuilt.ok && Array.isArray(editBuilt.payload.models) ? editBuilt.payload.models[0] : undefined;
