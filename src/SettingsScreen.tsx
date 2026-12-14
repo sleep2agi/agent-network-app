@@ -10,6 +10,8 @@ import { fatalSummary } from './fatal-report';
 import { copyLastFatal, useLastFatalReport } from './use-last-fatal';
 import { useTranslation } from './i18n-react';
 import { settingsText } from './i18n-settings';
+import './i18n-hub-provider-management';
+import './i18n-hub-token-management';
 import { openExternal } from './open-external';
 import { activateLocalIpcScope } from './local-ipc';
 import { clearAllChatProcessHistory } from './chat-process';

@@ -28,6 +28,8 @@ import './node-control-access';
 import './i18n-provider';
 import './i18n-backend-pending';
 import './i18n-hub-scope';
+import './i18n-hub-provider-management';
+import './i18n-hub-token-management';
 import './i18n-runtime-support';
 import './i18n-node-permissions';
 import './i18n-node-grants';
