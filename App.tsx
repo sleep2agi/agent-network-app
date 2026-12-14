@@ -124,7 +124,12 @@ import { openRememberedChatWindow } from './src/desktop-chat-windows';
 import { NEED_COMPOSER_NOTICE } from './src/voice-shortcut-model';
 import { ShortcutToast } from './src/ShortcutToast';
 import { activateHubProfile, LOCAL_HUB_PROFILE_ID, localHubStatus, startLocalHub } from './src/local-hub';
-import { afterAutoDaemon, autoDaemonPlan, installLocalDaemon, scanLocalDaemon } from './src/local-daemon';
+import { installLocalDaemon, scanLocalDaemon } from './src/local-daemon';
+import {
+  canReturnToLocalFromLogin,
+  runFirstRunLocalDaemonSetup,
+  type LocalDaemonInitialFailure,
+} from './src/first-run-local-recovery';
 import UnreadBadgeFixtureScreen, { readWebFixture } from './src/UnreadBadgeFixtureScreen';
 import NotifySettingsFixtureScreen, { readNotifyFixture } from './src/NotifySettingsFixtureScreen';
 import UpdatePromptFixtureScreen, { readUpdatePromptFixture } from './src/UpdatePromptFixtureScreen';
@@ -484,6 +489,7 @@ function AppRoot() {
   const [localHubStarting, setLocalHubStarting] = useState(false);
   const [localHubStage, setLocalHubStage] = useState<'preparing' | 'starting' | 'migrating' | 'daemon' | null>(null);
   const [localHubError, setLocalHubError] = useState<string | null>(null);
+  const [localDaemonFailure, setLocalDaemonFailure] = useState<LocalDaemonInitialFailure | null>(null);
   const initialChat = useMemo(() => requestedChatAlias(), []);
   const initialChatProfile = useMemo(() => requestedChatProfileId(), []);
   // 应用多开(Vincent 2026-09-07):?workspace=<profileId> 的窗口只「借用」那个账号,不动全局「当前账号」。
@@ -1099,7 +1105,7 @@ function AppRoot() {
       // 桌面主窗口这层让出底色：最外层的整窗渐变（window-glow-root.tsx）才能从窗口最顶上（含 macOS 红黄绿灯那条）透出来。
       <SafeAreaView key={workspaceKey} edges={rootSafeEdges} style={[styles.root, rootInset, { backgroundColor: 'transparent' }]}>
         <StatusBar barStyle={themeMode() === 'light' ? 'dark-content' : 'light-content'} backgroundColor={colors.bg} />
-        <DesktopWorkspace cfg={cfg} screen={screen} setScreen={setScreen} onSelectAgentsTab={() => onNavPress('agents')} onLogout={removeActiveProfile} onLocalDataDeleted={finishLocalDataDeletion} onAddAccount={() => { setReauthProfile(null); setScreen({ name: 'login' }); }} onSwitchProfile={activateProfile} onReauthProfile={requestProfileReauth} onProfileEdited={reloadEditedProfile} />
+        <DesktopWorkspace cfg={cfg} screen={screen} setScreen={setScreen} onSelectAgentsTab={() => onNavPress('agents')} onLogout={removeActiveProfile} onLocalDataDeleted={finishLocalDataDeletion} onAddAccount={() => { setReauthProfile(null); setScreen({ name: 'login' }); }} onSwitchProfile={activateProfile} onReauthProfile={requestProfileReauth} onProfileEdited={reloadEditedProfile} initialDaemonFailure={cfg.profileId === LOCAL_HUB_PROFILE_ID ? localDaemonFailure : null} onClearDaemonFailure={() => setLocalDaemonFailure(null)} />
         {profileCardHost}
         <DesktopMessageListener cfg={cfg} onOpenTask={id => openTaskNotice(id, cfg, setScreen)} />
         {trayWindow ? <DesktopNotifier onOpenChat={(alias, messageId) => setScreen({ name: 'chat', alias, ...(messageId ? { focusTaskId: messageId, focusSilent: true } : {}) })} onOpenTask={(id, net) => openTaskRef(id, net, cfg, setScreen)} profileKey={notifyProfileKey(cfg)} /> : null}
@@ -1135,21 +1141,16 @@ function AppRoot() {
                 const local = await startLocalHub();
                 if (!local.session) throw new Error(local.error || '本地工作区启动后没有返回会话');
                 await hydrateProfileLocalState(local.session);
-                // admin 2026-11-17「本地 Hub 这块做好一点」：接着把本机 daemon 装好、起好（同一次点击的一部分），
-                // 不再让人去「选服务器」找卡片。已装好且版本配对就跳过；装失败也照样进 App，落在「选服务器」看原因和重试。
-                let landing: 'agents' | 'picker' = 'agents';
-                try {
-                  const scan = await scanLocalDaemon();
-                  const plan = autoDaemonPlan(scan);
-                  if (plan === 'install') {
-                    setLocalHubStage('daemon');
-                    landing = afterAutoDaemon(await installLocalDaemon());
-                  }
-                } catch {
-                  landing = 'picker';
-                }
+                // admin 2026-11-17 / #6241：接着把本机 daemon 装好、起好（同一次点击的一部分），
+                // 已装好且版本配对就跳过；失败/超时照样进 App，但完整保留原始失败原因供「原地重试」。
+                const daemonSetup = await runFirstRunLocalDaemonSetup({
+                  scanLocalDaemon,
+                  installLocalDaemon,
+                  onInstallStage: () => setLocalHubStage('daemon'),
+                });
+                setLocalDaemonFailure(daemonSetup.failure);
                 setCfg(local.session);
-                setScreen(landing === 'picker' ? { name: 'picker' } : { name: 'agents' });
+                setScreen(daemonSetup.landing === 'picker' ? { name: 'picker' } : { name: 'agents' });
                 prefetchStatus(local.session);
               } catch (error) {
                 setLocalHubError(error instanceof Error ? error.message : String(error));
@@ -1173,6 +1174,16 @@ function AppRoot() {
           } : undefined}
           // 「添加账号」:当前账号还登录着(cfg 在)→ 可以取消,回到设置;登录成功时 saveConfig 新增账号、不动当前这个。
           onCancelAdd={cfg && !reauthProfile ? () => setScreen({ name: 'settings' }) : undefined}
+          // #6241: 首次桌面端误选「使用已有 Hub 登录」后，提供一键返回「本机试用 / 本地模式」入口。
+          onBackToLocal={canReturnToLocalFromLogin({
+            isDesktop: tauriDesktop,
+            hasActiveProfile: Boolean(cfg),
+            isReauth: Boolean(reauthProfile),
+            showRemoteLogin,
+          }) ? () => {
+            setLocalHubError(null);
+            setShowRemoteLogin(false);
+          } : undefined}
           onLogin={async c => {
             clearConditionalReads();
             clearSwrMemoryCaches();
@@ -1180,6 +1191,8 @@ function AppRoot() {
             const saved = await saveConfig(reauthProfile ? { ...c, profileId: reauthProfile.profileId, displayName: reauthProfile.displayName } : c);
             clearProfileUnauthorized(sessionIdOf(saved));
             setReauthProfile(null);
+            setShowRemoteLogin(false);
+            setLocalDaemonFailure(null);
             await hydrateProfileLocalState(saved);
             setCfg(saved);
             setScreen(initialChat ? { name: 'chat', alias: initialChat } : { name: 'agents' });
@@ -1353,6 +1366,8 @@ function AppRoot() {
                   // #338 wizard rest (Plan B) — replaces the previous Alert TODO
                   // with a real navigation into the create-node wizard.
                   onPicked={d => setScreen({ name: 'wizard', daemon: d })}
+                  initialDaemonFailure={cfg.profileId === LOCAL_HUB_PROFILE_ID ? localDaemonFailure : null}
+                  onClearDaemonFailure={() => setLocalDaemonFailure(null)}
                 />
               ) : screen.name === 'quickCreate' ? (
                 // #6166 — keep LocalQuickCreateScreen mounted when desktop window narrows <860px.
@@ -1560,7 +1575,7 @@ const makeBootStyles = () => StyleSheet.create({
 let bootStyles = makeBootStyles();
 onThemeChange(() => { bootStyles = makeBootStyles(); });
 
-function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout, onLocalDataDeleted, onAddAccount, onSwitchProfile, onReauthProfile, onProfileEdited }: {
+function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout, onLocalDataDeleted, onAddAccount, onSwitchProfile, onReauthProfile, onProfileEdited, initialDaemonFailure, onClearDaemonFailure }: {
   cfg: HubConfig;
   screen: Screen;
   setScreen: (screen: Screen) => void;
@@ -1572,6 +1587,8 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
   onSwitchProfile: (profileId: string) => void | Promise<void>;
   onReauthProfile: (profile: Pick<HubProfile, 'profileId' | 'serverUrl' | 'username' | 'displayName'>) => void;
   onProfileEdited: (profileId: string) => void | Promise<void>;
+  initialDaemonFailure?: LocalDaemonInitialFailure | null;
+  onClearDaemonFailure?: () => void;
 }) {
   const { t } = useTranslation();
   // AppRoot is keyed by theme, so this component remounts after every theme
@@ -1715,7 +1732,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
   : screen.name === 'nodeDetail' ? <NodeDetailScreen cfg={cfg} alias={screen.alias} highlightCodexLogin={screen.focusCodexLogin} initialSection={screen.focusRules ? 'rules' : undefined} onBack={() => setScreen({ name: 'agents' })} desktop onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenChat={(a, net) => setScreen({ name: 'chat', alias: a, networkId: net })} onOpenHubProviders={() => setScreen({ name: 'hubProviders', back: screen })} />
   : screen.name === 'nodeInfo' ? <NodeDetailScreen cfg={cfg} alias={screen.alias} onBack={() => setScreen(chatBackFromNodeInfo(screen))} readOnly desktop onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenHubProviders={() => setScreen({ name: 'hubProviders', back: screen })} />
   : screen.name === 'logs' ? <LogsScreen cfg={cfg} onBack={() => setScreen({ name: 'server' })} onOpenChat={(alias, focusTaskId) => setScreen({ name: 'chat', alias, focusTaskId })} onOpenTask={taskId => setScreen({ name: 'taskDetail', taskId })} desktop />
-  : screen.name === 'picker' ? <HostSupervisorPickerScreen cfg={cfg} onBack={() => setScreen({ name: 'server' })} onPicked={d => setScreen({ name: 'wizard', daemon: d })} desktop />
+  : screen.name === 'picker' ? <HostSupervisorPickerScreen cfg={cfg} onBack={() => setScreen({ name: 'server' })} onPicked={d => setScreen({ name: 'wizard', daemon: d })} desktop initialDaemonFailure={initialDaemonFailure} onClearDaemonFailure={onClearDaemonFailure} />
   : screen.name === 'quickCreate' ? (
     <LocalQuickCreateScreen
       cfg={cfg}
@@ -1949,12 +1966,14 @@ const dmPeerOf = (s: { alias: string; userId: string; displayName?: string | nul
 const groupScreenFor = (g: { group_id: string; name: string }) => { rememberGroupName(g.group_id, g.name); return { name: 'group' as const, alias: g.group_id, groupName: g.name }; };
 const groupRefOf = (s: { alias: string; groupName?: string }): GroupChatRef => ({ group_id: s.alias, name: s.groupName || groupNameFor(s.alias) || s.alias });
 
-export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelAdd }: {
+export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelAdd, onBackToLocal }: {
   onLogin: (cfg: HubConfig) => Promise<void>;
   initialProfile?: Pick<HubProfile, 'profileId' | 'serverUrl' | 'username'> | null;
   onCancelReauth?: () => Promise<void>;
   /** 切换账号 →「添加账号」:已经登录着一个账号时打开的登录页。给了就是添加模式,带一个返回当前账号的按钮。 */
   onCancelAdd?: () => void;
+  /** #6241: 桌面端首次误选「使用已有 Hub 登录」时，一键回到「本机试用 / 本地模式」。 */
+  onBackToLocal?: () => void;
 }) {
   const { t } = useTranslation();
   const [serverUrl, setServerUrl] = useState(initialProfile?.serverUrl ?? '');
@@ -2167,6 +2186,18 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
       ) : onCancelAdd ? (
         <Pressable testID="login-cancel-add" style={entryStyles.secondary} onPress={onCancelAdd}>
           <Text style={entryStyles.secondaryText}>{t('accounts.cancelAdd')}</Text>
+        </Pressable>
+      ) : onBackToLocal ? (
+        <Pressable
+          testID="login-back-to-local"
+          accessibilityRole="button"
+          accessibilityLabel="返回本机试用"
+          disabled={busy}
+          style={({ pressed }) => [entryStyles.secondary, busy && { opacity: 0.5 }, pressed && entryStyles.secondaryPressed]}
+          onPress={onBackToLocal}
+        >
+          <Ionicons name="laptop-outline" size={17} color={colors.textSecondary} />
+          <Text style={entryStyles.secondaryText}>返回本机试用（本地模式）</Text>
         </Pressable>
       ) : null}
       {/* Version on the login page so device screenshots are

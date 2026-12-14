@@ -103,8 +103,19 @@ check(wf.includes('--smoke-local-daemon-install') && wf.includes('if [ "$RUNNER_
   check(afterAutoDaemon({ ok: true }) === 'agents' && afterAutoDaemon('skipped') === 'agents', 'success / skipped → agent list');
   check(afterAutoDaemon({ ok: false }) === 'picker', 'failure → 选服务器 (card with steps + retry), never stuck on the first screen');
   const app = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
-  check(/const plan = autoDaemonPlan\(scan\);\s*if \(plan === 'install'\) \{\s*setLocalHubStage\('daemon'\);\s*landing = afterAutoDaemon\(await installLocalDaemon\(\)\);/.test(app), 'first run chains scan → install only when needed');
-  check(/\} catch \{\s*landing = 'picker';\s*\}/.test(app), 'a thrown scan / install still lets the user in (lands on 选服务器)');
+  const recovery = readFileSync(new URL('./first-run-local-recovery.ts', import.meta.url), 'utf8');
+  check(
+    app.includes('runFirstRunLocalDaemonSetup({')
+    && /const plan = autoDaemonPlan\(scan\);\s*if \(plan !== 'install'\)/.test(recovery)
+    && recovery.includes('const report = await deps.installLocalDaemon();')
+    && recovery.includes('const landing = afterAutoDaemon(report);'),
+    'first run chains scan → install only when needed and delegates to lossless failure recovery',
+  );
+  check(
+    /\} catch \(error\) \{\s*return \{\s*landing: 'picker',\s*failure: buildLocalDaemonFailure\(/.test(recovery)
+    && app.includes('setLocalDaemonFailure(daemonSetup.failure);'),
+    'a thrown scan / install still lets the user in (lands on 选服务器) while preserving the concrete failure reason',
+  );
   check(app.includes("stage === 'daemon' ? '正在准备本机 Agent 环境…'") && app.includes('testID="local-hub-daemon-note"'), 'the button says what is happening and why it takes 1–3 minutes');
 }
 console.log(`local daemon: ${ck} checks passed`);

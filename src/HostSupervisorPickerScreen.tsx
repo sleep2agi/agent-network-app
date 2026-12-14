@@ -35,6 +35,7 @@ import {
 import { Ionicons } from './icons';
 import LocalDaemonSetupCard from './LocalDaemonSetupCard';
 import { LOCAL_HUB_PROFILE_ID } from './local-hub';
+import { shouldCollapsePickerCli, type LocalDaemonInitialFailure } from './first-run-local-recovery';
 import { PANE_BACK_TEST_ID, paneShowsBack } from './pane-header';
 import { pointerUi } from './pointer-ui';
 import { colors, onThemeChange, radius, spacing } from './theme';
@@ -54,6 +55,9 @@ export interface HostSupervisorPickerScreenProps {
   onPicked?: (daemon: HostSupervisorDaemon) => void;
   /** Tauri desktop workspace: the server sidebar selects this page — no phone back (pane-header.ts). */
   desktop?: boolean;
+  /** #6241: 首次启动本机服务安装失败/超时带入的原始原因，供 LocalDaemonSetupCard 原位展示与重试。 */
+  initialDaemonFailure?: LocalDaemonInitialFailure | null;
+  onClearDaemonFailure?: () => void;
 }
 
 const SKELETON_ROWS = 6;
@@ -100,7 +104,10 @@ export default function HostSupervisorPickerScreen({
   onBack,
   onPicked,
   desktop = false,
+  initialDaemonFailure = null,
+  onClearDaemonFailure,
 }: HostSupervisorPickerScreenProps) {
+  const [cliDisclosureOpen, setCliDisclosureOpen] = useState(false);
   const restoreKey = hostPickerRestoreKey(cfg.serverUrl, cfg.networkId);
   const initialRestore = useMemo(() => loadHostPickerRestoreState(restoreKey), [restoreKey]);
 
@@ -412,13 +419,43 @@ export default function HostSupervisorPickerScreen({
         >
           <View style={styles.column}>
             {/* app#253 / local-daemon.test.ts contract: desktop + Local Hub renders LocalDaemonSetupCard */}
-            {cfg.profileId === LOCAL_HUB_PROFILE_ID && isTauriDesktop() ? <LocalDaemonSetupCard cfg={cfg} onInstalled={() => { setRefreshing(true); void load(); }} /> : null}
+            {cfg.profileId === LOCAL_HUB_PROFILE_ID && isTauriDesktop() ? <LocalDaemonSetupCard cfg={cfg} initialFailure={initialDaemonFailure} onClearInitialFailure={onClearDaemonFailure} onInstalled={() => { onClearDaemonFailure?.(); setRefreshing(true); void load(); }} /> : null}
             <View testID="picker-empty" style={styles.stateCard}>
               <Text style={styles.stateTitle}>还没有服务器</Text>
               <Text style={styles.stateBody}>
-                在目标机器运行初始化命令即可接入，接入后可{pointer ? '点右上角「刷新」' : '下拉刷新'}查看。
+                {shouldCollapsePickerCli(cfg.profileId === LOCAL_HUB_PROFILE_ID && isTauriDesktop())
+                  ? `请优先使用上方本机服务卡片完成启动，就绪后可${pointer ? '点「刷新」' : '下拉刷新'}查看。`
+                  : `在目标机器运行初始化命令即可接入，接入后可${pointer ? '点右上角「刷新」' : '下拉刷新'}查看。`}
               </Text>
-              <CopyableCommand text="anet daemon up my-daemon" />
+              {shouldCollapsePickerCli(cfg.profileId === LOCAL_HUB_PROFILE_ID && isTauriDesktop()) ? (
+                <View style={styles.cliDisclosureWrap}>
+                  <Pressable
+                    testID="picker-cli-disclosure-toggle"
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: cliDisclosureOpen }}
+                    onPress={() => setCliDisclosureOpen(v => !v)}
+                    style={({ hovered, focused }: any) => [
+                      styles.cliDisclosureToggle,
+                      hovered && { backgroundColor: colors.rowHover },
+                      focused && focusRingStyle(rowFocusRing, true),
+                    ]}
+                  >
+                    <Ionicons
+                      name={cliDisclosureOpen ? 'chevron-down' : 'chevron-forward'}
+                      size={15}
+                      color={resolveChevronColor()}
+                    />
+                    <Text style={styles.cliDisclosureText}>高级排查：手动命令行接入</Text>
+                  </Pressable>
+                  {cliDisclosureOpen ? (
+                    <View testID="picker-cli-disclosure-body" style={{ width: '100%', marginTop: 8 }}>
+                      <CopyableCommand text="anet daemon up my-daemon" />
+                    </View>
+                  ) : null}
+                </View>
+              ) : (
+                <CopyableCommand text="anet daemon up my-daemon" />
+              )}
               <Pressable
                 testID="picker-empty-refresh"
                 accessibilityRole="button"
@@ -1188,6 +1225,25 @@ const makeStyles = () =>
       justifyContent: 'center',
     },
     copyBtn: { color: colors.accent, fontSize: 13, fontWeight: '600' },
+    cliDisclosureWrap: {
+      width: '100%',
+      alignItems: 'center',
+      marginBottom: 14,
+    },
+    cliDisclosureToggle: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      minHeight: 44,
+      paddingHorizontal: 12,
+      borderRadius: radius.item,
+    },
+    cliDisclosureText: {
+      color: colors.textSecondary,
+      fontSize: 12.5,
+      fontWeight: '500',
+    },
 
     // 501 degrade
     warnCard: {
