@@ -3,7 +3,7 @@
 // 覆盖 R0 五条 DoD（零真 Hub，全页内合成夹具）：
 // - DoD 1: 390×844 与 1280×900 左侧栏 × neutral & warm-glow × light & dark（8 张标准图 + 展开/0条/大字号图），
 //          连续画布无白色硬横条、搜索栏/分段器/需要你/分组卡片外缘误差 ≤ 1px、无双层嵌套卡片。
-// - DoD 2: 30 项折叠高度 44px、分段器底部到首组顶部 56px（4+44+8）、0 条/不支持收敛为 8px；
+// - DoD 2: 手机「需要你」与分段器同排、到首组 8px，桌面有独立入口时保持 56px，0 条/不支持均收敛为 8px；
 //          展开零水平位移、单层卡片；#6158 筛选末项完整可见、Esc 回焦 needs-you-toggle。
 // - DoD 3: phoneDeptCards 与桌面侧栏两套分组头均覆盖「未读 4 / 18 条未读 / 4/4 在线」、0、99+、长分组名；
 //          0 个实心红/蓝未读胶囊；末字符距卡片右边界 ≥ 12px；320px 窄侧栏与 17px 大字号 0 溢出/裁切/重叠。
@@ -545,7 +545,7 @@ for (const cfg of matrix) {
 
     const firstCard = m.groupCards[0];
     const lefts = [m.tabsTrack.left, m.needsYouCard.left, firstCard.left];
-    const rights = [m.tabsTrack.right, m.needsYouCard.right, firstCard.right];
+    const rights = [cfg.phone ? m.needsYouToggle.right : m.tabsTrack.right, m.needsYouCard.right, firstCard.right];
     if (cfg.phone && m.headRowRect) {
       lefts.push(m.headRowRect.left);
       rights.push(m.headRowRect.right);
@@ -567,16 +567,30 @@ for (const cfg of matrix) {
     const tabsToNeedsYou = m.needsYouCard.top - m.tabsBar.bottom;
     const needsYouToFirstGroup = firstCard.top - m.needsYouCard.bottom;
     const tabsToFirstGroup = firstCard.top - m.tabsBar.bottom;
-    ck(`${cfg.tag}: NeedsYouBar 折叠高 44px、分段器到首组 56px（4+44+8）、折叠 0 残留线`,
-      Math.abs(m.needsYouToggle.h - 44) <= 1.5
-      && Math.abs(tabsToNeedsYou - 4) <= 1.5
-      && Math.abs(needsYouToFirstGroup - 8) <= 1.5
-      && Math.abs(tabsToFirstGroup - 56) <= 2
-      && !m.needsYouSep,
-      JSON.stringify({ h: r1(m.needsYouToggle.h), gapTop: r1(tabsToNeedsYou), gapBot: r1(needsYouToFirstGroup), total: r1(tabsToFirstGroup), sep: m.needsYouSep }));
+    if (cfg.phone) {
+      const summary = m.groupHeaders.find(h => h.id === 'agent-group-新消息');
+      ck(`${cfg.tag}: 需要你与筛选同排，热区不交叠，距首组 8px，新消息摘要在 32px 内`,
+        Math.abs(m.needsYouToggle.h - 44) <= 1.5
+        && m.needsYouToggle.w >= 44
+        && m.tabsTrack.right <= m.needsYouToggle.left
+        && Math.abs(m.needsYouToggle.top - m.tabsBar.top) <= 1
+        && Math.abs(tabsToFirstGroup - 8) <= 1.5
+        && summary && summary.expanded === null && summary.h <= 32
+        && !m.needsYouSep,
+        JSON.stringify({ track: m.tabsTrack, action: m.needsYouToggle, gap: tabsToFirstGroup, summary }));
+    } else {
+      ck(`${cfg.tag}: 桌面保留独立 44px 入口、分段器到首组 56px、折叠 0 残留线`,
+        Math.abs(m.needsYouToggle.h - 44) <= 1.5
+        && Math.abs(tabsToNeedsYou - 4) <= 1.5
+        && Math.abs(needsYouToFirstGroup - 8) <= 1.5
+        && Math.abs(tabsToFirstGroup - 56) <= 2
+        && !m.needsYouSep,
+        JSON.stringify({ h: r1(m.needsYouToggle.h), gapTop: r1(tabsToNeedsYou), gapBot: r1(needsYouToFirstGroup), total: r1(tabsToFirstGroup), sep: m.needsYouSep }));
+    }
 
     const allTabs44 = m.tabButtons.length >= 3 && m.tabButtons.every(t => t.h >= 43.5 && t.w >= 44);
-    const allHeaders44 = m.groupHeaders.length >= 3 && m.groupHeaders.every(h => h.h >= 43.5);
+    const allHeaders44 = m.groupHeaders.length >= 3 && m.groupHeaders.every(h =>
+      (cfg.phone && h.id === 'agent-group-新消息' && h.expanded === null) || h.h >= 43.5);
     const zeroSolidUnreadPills = m.groupUnreads.length >= 1 && m.groupUnreads.every(u => u.bg === 'rgba(0, 0, 0, 0)' || u.bg === 'transparent');
     const countsInsideWithPad12 = m.groupCounts.length >= 3 && m.groupCounts.every(c => !c.overflowsCard && c.rightGapToCard >= 11.5 && c.opacity === 1);
     const hasExpectedCopy = m.unreadTabCountText === '4'
@@ -638,6 +652,10 @@ for (const cfg of matrix) {
         panelMarginTop: parseFloat(getComputedStyle(panel).marginTop || '0'),
       };
     });
+    const openToggle = await page.locator(tid('needs-you-toggle')).first().boundingBox();
+    ck('展开后操作区和筛选不左右跳动',
+      openToggle && Math.abs(openToggle.x - before.needsYouToggle.left) <= 0.5
+      && Math.abs(openToggle.width - before.needsYouToggle.w) <= 0.5, JSON.stringify(openToggle));
     ck('NeedsYouBar 展开零水平位移、单层卡片承接（内缩分割线 + panel 零外边距）',
       Math.abs(expanded.cardLeft - before.needsYouCard.left) <= 0.5
       && Math.abs(expanded.cardRight - before.needsYouCard.right) <= 0.5
