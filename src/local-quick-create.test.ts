@@ -2,12 +2,18 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { HostSupervisorDaemon } from './api';
+import { buildCreateNodeSpec } from './create-node-request';
 import { checkNodeName } from './node-name';
 import {
   advancedQuickCreateRuntimes,
   auditQuickCreateThemeContrast,
   classifyRuntimesForDaemon,
+  codexAutoExecuteForMode,
+  codexPermissionScopeDescription,
+  DEFAULT_QUICK_CREATE_CODEX_PERMISSION,
+  detectOpenCodeV2Only,
   friendlyLocalDaemonError,
+  isCodexQuickCreateRuntime,
   isLocalDaemonMatch,
   loadRecentWorkdirs,
   LOCAL_DAEMON_CONFIRM_TEXT,
@@ -19,6 +25,7 @@ import {
   pickNativeDirectory,
   pickRecommendedRuntime,
   primaryQuickCreateRuntimes,
+  QUICK_CREATE_CODEX_PERMISSION_OPTIONS,
   QUICK_CREATE_FORBIDDEN_NOISE_PHRASES,
   QUICK_CREATE_RUNTIMES,
   rememberRecentWorkdir,
@@ -510,6 +517,121 @@ const makeDaemon = (over: Partial<HostSupervisorDaemon>): HostSupervisorDaemon =
     && screen.includes('testID="quick-create-recovery-recheck"')
     && screen.includes('onSubmitEditing={() => { void handleCreate(); }}')
     && screen.includes('onPress={() => { void handleCreate(); }}'));
+
+  // 11. #6240 OpenCode V1/V2 绝不混用代际 + Codex 取消静默自动执行并显式选择权限
+  const dOpencodeV2ByVersion = makeDaemon({
+    runtimes_supported: ['opencode-cli'],
+    runtime_readiness: {
+      'opencode-cli': { state: 'unknown', cli: 'found', version: '2.0.22', reason: '检测到 OpenCode V2' },
+    } as any,
+  });
+  const dOpencodeV2SharedWin = makeDaemon({
+    host_platform: 'win32',
+    runtimes_supported: ['claude-agent-sdk'],
+    runtime_readiness: {
+      'claude-agent-sdk': { state: 'ready', cli: 'bundled' },
+      'opencode-cli': { state: 'unknown', cli: 'found' },
+    } as any,
+    windows_runtime_boundaries: {
+      'claude-agent-sdk': {
+        runtime: 'claude-agent-sdk',
+        kind: 'daemon_supported',
+        daemon_create_supported: true,
+        cli_path_available: true,
+        reason: 'ok',
+      },
+      'opencode-cli': {
+        runtime: 'opencode-cli',
+        kind: 'cli_shared_v2_only',
+        daemon_create_supported: false,
+        cli_path_available: true,
+        reason: 'shared v2 only',
+        entry_hint: '%USERPROFILE%\\.anet\\opencode-shared-server.json',
+      },
+    },
+  });
+  const dOpencodeV1Normal = makeDaemon({
+    runtimes_supported: ['opencode-cli'],
+    runtime_readiness: {
+      'opencode-cli': { state: 'ready', cli: 'found', version: '1.4.2' },
+    } as any,
+  });
+
+  const v2Info = detectOpenCodeV2Only(dOpencodeV2ByVersion);
+  const v2WinInfo = detectOpenCodeV2Only(dOpencodeV2SharedWin);
+  const v1Info = detectOpenCodeV2Only(dOpencodeV1Normal);
+  ck('#6240 精准识别仅 OpenCode V2（版本号/reason/Windows 共享 V2），不误伤正常 V1',
+    v2Info !== null && v2Info.detectedVersion === '2.0.22' && !v2Info.isSharedV2Only
+    && v2WinInfo !== null && v2WinInfo.isSharedV2Only
+    && v1Info === null);
+
+  const classifiedV2 = classifyRuntimesForDaemon(dOpencodeV2ByVersion);
+  const opencodeRowV2 = classifiedV2.find(r => r.def.id === 'opencode-cli')!;
+  const actV2Only = resolveQuickCreatePrimaryAction({
+    classified: classifiedV2,
+    daemon: dOpencodeV2ByVersion,
+    auth: adminAuth,
+  });
+  ck('#6240 仅 OpenCode V2 时不可按旧 V1 选中或直接创建，主 CTA 转为解释代际并导向高级向导且不附误导性安装命令',
+    opencodeRowV2.opencodeV2Only === true
+    && opencodeRowV2.selectable === false
+    && shortUnavailableRuntimeReason(opencodeRowV2).includes('V2')
+    && actV2Only.kind === 'ways'
+    && actV2Only.headline.includes('V2')
+    && actV2Only.steps.every(s => s.command === null));
+
+  const safeSpec = buildCreateNodeSpec({
+    name: 'Codex安全1',
+    runtimeId: 'codex-app-server',
+    model: '',
+    runtimeModels: [],
+    permissionMode: 'default',
+    maxTurns: '',
+    budget: '',
+    opencodeGeneration: 'v1',
+    opencodeUnsafeTools: false,
+    codexAutoExecute: codexAutoExecuteForMode(DEFAULT_QUICK_CREATE_CODEX_PERMISSION),
+    workdirField: {},
+  });
+  const autoSpec = buildCreateNodeSpec({
+    name: 'Codex自动1',
+    runtimeId: 'codex-app-server',
+    model: '',
+    runtimeModels: [],
+    permissionMode: 'default',
+    maxTurns: '',
+    budget: '',
+    opencodeGeneration: 'v1',
+    opencodeUnsafeTools: false,
+    codexAutoExecute: codexAutoExecuteForMode('auto_execute'),
+    workdirField: {},
+  });
+  ck('#6240 Codex 快速创建默认安全模式不带自动执行/完全访问参数；用户显式选择自动执行后才附带',
+    DEFAULT_QUICK_CREATE_CODEX_PERMISSION === 'safe'
+    && isCodexQuickCreateRuntime('codex-app-server')
+    && isCodexQuickCreateRuntime('codex-sdk')
+    && !isCodexQuickCreateRuntime('claude-agent-sdk')
+    && QUICK_CREATE_CODEX_PERMISSION_OPTIONS.length === 2
+    && codexPermissionScopeDescription('safe').includes('受限')
+    && codexPermissionScopeDescription('auto_execute').includes('danger-full-access')
+    && safeSpec.flags?.copresence === true
+    && safeSpec.flags?.approvalPolicy === undefined
+    && safeSpec.flags?.sandboxMode === undefined
+    && safeSpec.flags?.skipGitRepoCheck === undefined
+    && safeSpec.flags?.copresenceFullAccess === undefined
+    && autoSpec.flags?.approvalPolicy === 'never'
+    && autoSpec.flags?.sandboxMode === 'danger-full-access'
+    && autoSpec.flags?.skipGitRepoCheck === true
+    && autoSpec.flags?.copresenceFullAccess === true);
+
+  ck('#6240 LocalQuickCreateScreen 取消硬编码 codexAutoExecute: true 并接入 V2 代际说明、权限确认与一键安装按钮',
+    !screen.includes('codexAutoExecute: true')
+    && screen.includes('codexAutoExecute: codexAutoExecuteForMode(codexPermissionMode)')
+    && screen.includes('testID="quick-create-opencode-v2-card"')
+    && screen.includes('testID="quick-create-opencode-v2-wizard"')
+    && screen.includes('testID="quick-create-codex-perm-section"')
+    && screen.includes('testID={`quick-create-codex-perm-${opt.mode}`}')
+    && screen.includes('testID="quick-create-codex-oneclick-btn"'));
 }
 
 console.log(`${pass}/${total} passed`);

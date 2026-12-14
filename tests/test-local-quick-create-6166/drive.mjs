@@ -916,8 +916,10 @@ try {
       createdCalls.length === 1
       && createdCalls[0]?.node_spec?.name === '我的授权节点'
       && createdCalls[0]?.node_spec?.workdir === '/Users/tester/workspace/my-project'
-      && createdCalls[0]?.node_spec?.runtime === 'codex-app-server',
-      '#6237 rapid double-click + Enter after recheck sends STRICTLY 1 create_node with preserved name & workdir',
+      && createdCalls[0]?.node_spec?.runtime === 'codex-app-server'
+      && createdCalls[0]?.node_spec?.flags?.approvalPolicy === undefined
+      && createdCalls[0]?.node_spec?.flags?.sandboxMode === undefined,
+      '#6237/#6240 rapid double-click + Enter after recheck sends STRICTLY 1 safe create_node with preserved name & workdir',
       createdCalls,
     );
     await ctx.close();
@@ -1106,7 +1108,141 @@ try {
     await ctx.close();
   }
 
-  console.log('\nALL #6166 + #6237 PLAYWRIGHT DRIVE ASSERTIONS PASSED!');
+  console.log('=== #6240: OpenCode V2-only generation guard (0 V1 requests -> wizard) & Codex explicit permission consent ===');
+  {
+    // 1. OpenCode V2-only host -> explains V1/V2 difference, never sends V1 request, routes to full wizard
+    const DAEMON_OPENCODE_V2_ONLY = {
+      daemon_node_id: 'd_local_mac',
+      alias: 'macbook-local',
+      hostname: 'my-macbook.local',
+      online: true,
+      can_create_nodes: true,
+      default_workdir_root: '/Users/tester/workspace',
+      runtimes_supported: ['opencode-cli'],
+      runtime_readiness: {
+        'opencode-cli': { state: 'unknown', cli: 'found', version: '2.0.22', reason: '检测到 OpenCode V2' },
+      },
+    };
+    const { ctx, page } = await openQuickCreate(browser, {
+      url: server.url,
+      fixture: { daemons: [DAEMON_OPENCODE_V2_ONLY], scan: LOCAL_SCAN_BASE },
+    });
+    await page.locator('[data-testid="quick-create-form"]').waitFor({ state: 'visible' });
+    await page.locator('[data-testid="quick-create-opencode-v2-card"]').waitFor({ state: 'visible' });
+
+    const v2Before = await page.evaluate(() => ({
+      title: document.querySelector('[data-testid="quick-create-opencode-v2-title"]')?.textContent || '',
+      detail: document.querySelector('[data-testid="quick-create-opencode-v2-detail"]')?.textContent || '',
+      rowDisabled: document.querySelector('[data-testid="quick-create-runtime-opencode-cli"]')?.getAttribute('aria-disabled'),
+      ctaKind: document.querySelector('[data-testid="quick-create-submit"]')?.getAttribute('data-cta-kind'),
+      creates: window.__qc.createCalls.length,
+    }));
+    assert(
+      v2Before.title.includes('OpenCode V2')
+      && v2Before.detail.includes('V1')
+      && v2Before.detail.includes('V2')
+      && v2Before.rowDisabled === 'true'
+      && v2Before.ctaKind === 'ways'
+      && v2Before.creates === 0,
+      '#6240 OpenCode V2-only explains V1/V2 difference and blocks legacy V1 selection',
+      v2Before,
+    );
+
+    // Pressing Enter or clicking CTA MUST NOT send any V1 create_node request
+    await page.locator('[data-testid="quick-create-name-input"]').focus();
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(150);
+    assert(await page.evaluate(() => window.__qc.createCalls.length) === 0, '#6240 Enter on OpenCode V2-only fires 0 V1 create requests');
+
+    // Clicking 「前往高级向导（选择 V2）」 leaves quick-create and opens the full wizard
+    await page.locator('[data-testid="quick-create-opencode-v2-wizard"]').click();
+    await page.locator('[data-testid="local-quick-create-screen"]').waitFor({ state: 'hidden', timeout: 8000 });
+    await page.locator('[data-testid="create-stepper"]').waitFor({ state: 'visible', timeout: 8000 });
+    assert(await page.evaluate(() => window.__qc.createCalls.length) === 0, '#6240 jumping to full wizard for OpenCode V2 sends 0 auto-auth or V1 requests');
+    await ctx.close();
+  }
+
+  {
+    // 2. Codex quick create: defaults to SAFE mode (no YOLO flags); explicit opt-in sends YOLO flags
+    // Part A: Safe default
+    {
+      const { ctx, page } = await openQuickCreate(browser, {
+        url: server.url,
+        fixture: { daemons: [DAEMON_LOCAL_5], scan: LOCAL_SCAN_BASE },
+      });
+      await page.locator('[data-testid="quick-create-runtime-codex-app-server"]').click();
+      await page.locator('[data-testid="quick-create-codex-perm-section"]').waitFor({ state: 'visible' });
+      const permDefault = await page.evaluate(() => {
+        const submitRect = document.querySelector('[data-testid="quick-create-submit"]')?.getBoundingClientRect();
+        return {
+          safePressed: document.querySelector('[data-testid="quick-create-codex-perm-safe"]')?.getAttribute('aria-pressed'),
+          autoPressed: document.querySelector('[data-testid="quick-create-codex-perm-auto_execute"]')?.getAttribute('aria-pressed'),
+          desc: document.querySelector('[data-testid="quick-create-codex-perm-desc"]')?.textContent || '',
+          submitBottom: submitRect ? Math.round(submitRect.bottom) : 9999,
+        };
+      });
+      assert(
+        permDefault.safePressed === 'true'
+        && permDefault.autoPressed === 'false'
+        && permDefault.desc.includes('受限')
+        && permDefault.submitBottom <= 900,
+        '#6240 Codex quick create defaults to safe mode with clear scope explanation and stays above 900px',
+        permDefault,
+      );
+      await page.locator('[data-testid="quick-create-submit"]').click();
+      await page.waitForFunction(() => window.__qc.createCalls.length === 1, null, { timeout: 6000 });
+      const safeSent = await page.evaluate(() => window.__qc.createCalls[0]);
+      assert(
+        safeSent?.node_spec?.runtime === 'codex-app-server'
+        && safeSent?.node_spec?.flags?.copresence === true
+        && safeSent?.node_spec?.flags?.approvalPolicy === undefined
+        && safeSent?.node_spec?.flags?.sandboxMode === undefined
+        && safeSent?.node_spec?.flags?.skipGitRepoCheck === undefined
+        && safeSent?.node_spec?.flags?.copresenceFullAccess === undefined,
+        '#6240 Codex default submit omits silent auto-execute / danger-full-access flags',
+        safeSent,
+      );
+      await ctx.close();
+    }
+
+    // Part B: Explicit opt-in to auto-execute
+    {
+      const { ctx, page } = await openQuickCreate(browser, {
+        url: server.url,
+        fixture: { daemons: [DAEMON_LOCAL_5], scan: LOCAL_SCAN_BASE },
+      });
+      await page.locator('[data-testid="quick-create-runtime-codex-app-server"]').click();
+      await page.locator('[data-testid="quick-create-codex-perm-auto_execute"]').waitFor({ state: 'visible' });
+      await page.locator('[data-testid="quick-create-codex-perm-auto_execute"]').click();
+      const permAuto = await page.evaluate(() => ({
+        safePressed: document.querySelector('[data-testid="quick-create-codex-perm-safe"]')?.getAttribute('aria-pressed'),
+        autoPressed: document.querySelector('[data-testid="quick-create-codex-perm-auto_execute"]')?.getAttribute('aria-pressed'),
+        desc: document.querySelector('[data-testid="quick-create-codex-perm-desc"]')?.textContent || '',
+      }));
+      assert(
+        permAuto.safePressed === 'false'
+        && permAuto.autoPressed === 'true'
+        && permAuto.desc.includes('danger-full-access'),
+        '#6240 selecting auto-execute updates pressed state and displays danger-full-access scope warning',
+        permAuto,
+      );
+      await page.locator('[data-testid="quick-create-submit"]').click();
+      await page.waitForFunction(() => window.__qc.createCalls.length === 1, null, { timeout: 6000 });
+      const autoSent = await page.evaluate(() => window.__qc.createCalls[0]);
+      assert(
+        autoSent?.node_spec?.runtime === 'codex-app-server'
+        && autoSent?.node_spec?.flags?.approvalPolicy === 'never'
+        && autoSent?.node_spec?.flags?.sandboxMode === 'danger-full-access'
+        && autoSent?.node_spec?.flags?.skipGitRepoCheck === true
+        && autoSent?.node_spec?.flags?.copresenceFullAccess === true,
+        '#6240 explicit user selection sends full auto-execute flags',
+        autoSent,
+      );
+      await ctx.close();
+    }
+  }
+
+  console.log('\nALL #6166 + #6237 + #6251 + #6240 PLAYWRIGHT DRIVE ASSERTIONS PASSED!');
 } finally {
   await browser.close();
   server.close();

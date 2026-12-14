@@ -131,6 +131,101 @@ export interface ClassifiedQuickRuntime {
   supported: boolean;
   /** Normalized runtime_readiness state when reported; null when unmeasured or unsupported. */
   readinessState: ReadinessState | null;
+  /** #6240: True when host reports OpenCode V2 only (never send legacy V1 quick-create request). */
+  opencodeV2Only?: boolean;
+}
+
+// ── #6240: OpenCode V1/V2 代际识别 + Codex 显式执行权限选择 ──
+
+export interface OpenCodeV2OnlyInfo {
+  detectedVersion: string | null;
+  isSharedV2Only: boolean;
+  title: string;
+  detail: string;
+}
+
+/**
+ * #6240 — 判断宿主机是否仅检测到 OpenCode V2（或 Windows 共享 V2 Server），而非兼容 V1。
+ * 只要命中 V2-only 特征，本机快速创建绝不向该主机发送旧 V1 创建请求，也不自动放宽授权，
+ * 而是解释 V1/V2 代际差异并导向完整高级向导。
+ */
+export function detectOpenCodeV2Only(
+  daemon: HostSupervisorDaemon | null | undefined,
+): OpenCodeV2OnlyInfo | null {
+  if (!daemon) return null;
+  const winBoundaries = daemonWindowsRuntimeBoundaries(daemon);
+  const winOpencode = winBoundaries?.['opencode-cli'];
+  const raw = daemon.runtime_readiness?.['opencode-cli'];
+  const version = typeof raw?.version === 'string' && raw.version.trim() ? raw.version.trim() : null;
+  const reason = typeof raw?.reason === 'string' ? raw.reason.trim() : '';
+
+  const isSharedV2Only = winOpencode?.kind === 'cli_shared_v2_only';
+  const versionIsV2 = Boolean(version && /^v?2(?:\.|$)/i.test(version));
+  const reasonMentionsV2Only = Boolean(
+    reason
+    && (
+      /\bopencode\s*v2\b/i.test(reason)
+      || /仅.*v2|v2\s*only|共享.*v2|opencode-shared-server|shared\s*v2/i.test(reason)
+      || (/\bv2\b/i.test(reason) && !/\bv1\b/i.test(reason))
+    ),
+  );
+
+  if (!isSharedV2Only && !versionIsV2 && !reasonMentionsV2Only) return null;
+
+  if (isSharedV2Only) {
+    return {
+      detectedVersion: version,
+      isSharedV2Only: true,
+      title: '当前主机仅支持 OpenCode V2 共享服务',
+      detail: '本机快速创建仅支持旧版 OpenCode V1；当前 Windows 主机不支持 V1 或自动托管启动，请前往高级向导查看 V2 接入说明（需显式确认本地工具权限，不会自动授权）。',
+    };
+  }
+  const verLabel = version ? `（检测到 ${version}）` : '';
+  return {
+    detectedVersion: version,
+    isSharedV2Only: false,
+    title: `检测到 OpenCode V2${verLabel}，不混用旧版 V1`,
+    detail: '本机快速创建仅发送 OpenCode V1 兼容请求；当前主机为 OpenCode V2 代际，为避免协议混用或静默放宽本地工具授权，请前往高级向导显式选择 V2 并确认权限。',
+  };
+}
+
+export type QuickCreateCodexPermissionMode = 'safe' | 'auto_execute';
+
+/** #6240 — Codex 快速创建默认使用安全受限模式，取消静默自动执行权限。 */
+export const DEFAULT_QUICK_CREATE_CODEX_PERMISSION: QuickCreateCodexPermissionMode = 'safe';
+
+export function isCodexQuickCreateRuntime(runtimeId: string | null | undefined): boolean {
+  return runtimeId === 'codex-app-server' || runtimeId === 'codex-sdk';
+}
+
+export function codexAutoExecuteForMode(mode: QuickCreateCodexPermissionMode): boolean {
+  return mode === 'auto_execute';
+}
+
+export interface QuickCreateCodexPermissionOption {
+  mode: QuickCreateCodexPermissionMode;
+  label: string;
+  scopeDescription: string;
+}
+
+export const QUICK_CREATE_CODEX_PERMISSION_OPTIONS: readonly QuickCreateCodexPermissionOption[] = [
+  {
+    mode: 'safe',
+    label: '安全模式（默认）',
+    scopeDescription: '按受限权限运行，不附加跳过确认或完全访问参数；适合首次验证与常规对话。',
+  },
+  {
+    mode: 'auto_execute',
+    label: '自动执行（完全访问）',
+    scopeDescription: '允许 Codex 自动读写工作目录并执行本地命令、无需逐次确认（danger-full-access）；请仅在可信目录勾选。',
+  },
+];
+
+export function codexPermissionScopeDescription(mode: QuickCreateCodexPermissionMode): string {
+  return (
+    QUICK_CREATE_CODEX_PERMISSION_OPTIONS.find(o => o.mode === mode)?.scopeDescription
+    ?? QUICK_CREATE_CODEX_PERMISSION_OPTIONS[0]!.scopeDescription
+  );
 }
 
 /** 自动探测并按就绪度排序当前主机的可用 AI 运行时。 */
@@ -152,6 +247,7 @@ export function classifyRuntimesForDaemon(
   const supported = daemon.runtimes_supported;
   const declared = Array.isArray(supported) && supported.length > 0;
   const boundaries = daemonWindowsRuntimeBoundaries(daemon);
+  const opencodeV2Info = detectOpenCodeV2Only(daemon);
   const rows: ClassifiedQuickRuntime[] = catalog.map(def => {
     // The host's explicit create restriction takes precedence over stale readiness,
     // including the install/login paths and the compatible Codex SDK row.
@@ -166,6 +262,18 @@ export function classifyRuntimesForDaemon(
         reason: '该主机暂不支持此运行时',
         supported: false,
         readinessState: null,
+      };
+    }
+    if (def.id === 'opencode-cli' && opencodeV2Info) {
+      return {
+        def,
+        status: 'unavailable',
+        selectable: false,
+        badgeText: '仅 V2',
+        reason: opencodeV2Info.detail,
+        supported: true,
+        readinessState: readinessFor(daemon, def.id).state,
+        opencodeV2Only: true,
       };
     }
     const r = readinessFor(daemon, def.id);
@@ -412,6 +520,7 @@ export const QUICK_CREATE_FORBIDDEN_NOISE_PHRASES: readonly string[] = [
 
 /** Concise 13/18 short reason shown for unavailable runtime rows (no green ready pills). */
 export function shortUnavailableRuntimeReason(item: ClassifiedQuickRuntime): string {
+  if (item.opencodeV2Only || item.badgeText === '仅 V2') return '仅 V2 · 请用高级向导';
   if (item.badgeText === '未登录') return '需登录';
   const raw = (item.reason ?? '').trim();
   if (/登录|login|auth|未认证/i.test(raw)) return '需登录';
@@ -609,7 +718,7 @@ export function resolveQuickCreatePrimaryAction(input: {
     label: item.def.label,
     state: item.readinessState,
     reason: (item.reason ?? '').trim() || shortUnavailableRuntimeReason(item),
-    command: unavailableAiCommand(item.def.id, item.readinessState) ?? null,
+    command: item.opencodeV2Only ? null : (unavailableAiCommand(item.def.id, item.readinessState) ?? null),
     canOneClickInstall: item.def.id === INSTALLABLE_CODEX_RUNTIME_ID && canOneClickCodexInstall,
     canInAppCodexLogin: allowInAppCodexLogin
       && item.readinessState === 'not_logged_in'
@@ -657,13 +766,16 @@ export function resolveQuickCreatePrimaryAction(input: {
   }
 
   const target = otherCandidates[0] ?? null;
+  const opencodeV2Only = pool.some(item => item.opencodeV2Only);
   return {
     kind: 'ways',
     label: '查看可用方式',
     targetRuntime: target,
     canOneClickCodexInstall: false,
     canInAppCodexLogin: false,
-    headline: '当前主机暂无可直接使用的 AI，可通过以下方式继续',
+    headline: opencodeV2Only
+      ? '检测到仅 OpenCode V2（不混用 V1），请前往高级向导显式选择 V2 并确认授权'
+      : '当前主机暂无可直接使用的 AI，可通过以下方式继续',
     steps: pool.map(buildStep),
   };
 }
