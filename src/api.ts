@@ -2232,6 +2232,11 @@ export interface HostSupervisorDaemon {
    *  只有 daemon 真报了才出现;缺席(旧 daemon / 第一轮自检没跑完)= 按今天的样子、什么都不灰。
    *  怎么画在 src/runtime-readiness.ts。 */
   runtime_readiness?: RuntimeReadinessMap;
+  /** #6197 —— daemon 上报的运行时一键安装能力投影（老 Hub / 老 Daemon 缺席时安全降级为不支持，绝不盲发安装请求）。 */
+  daemon_capabilities?: {
+    runtime_install_capable?: boolean;
+    installable_runtimes?: string[];
+  } | null;
 }
 export type HostSupervisorListResult =
   | { ok: true; count: number; daemons: HostSupervisorDaemon[] }

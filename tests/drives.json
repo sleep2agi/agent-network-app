@@ -712,6 +712,10 @@
     "node-detail-6186/drive.mjs": {
       "kind": "stub",
       "secs": 75
+    },
+    "codex-oneclick-install-6197/drive.mjs": {
+      "kind": "stub",
+      "secs": 95
     }
   }
 }
