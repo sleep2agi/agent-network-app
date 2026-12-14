@@ -24,26 +24,34 @@ pw="$DRIVE_PW_PREFIX/node_modules/.bin/playwright"
 # A prior timed-out apt attempt may have unpacked packages. Repair that state
 # before retrying; never delete dpkg locks or ignore configuration failures.
 phase dpkg-repair sudo timeout --signal=TERM --kill-after=5s 30s dpkg --configure -a
-# 2026-11-24: the runners' only mirror (us-east-2.ec2.archive.ubuntu.com) served
-# a few hundred KB in 10-25 s and os-dependencies hit its 180 s limit on every
-# retry (app#1701). Ubuntu 24.04 runners read mirrors from apt-mirrors.txt, and
-# apt spreads one download across *every* listed mirror: a slow mirror trickles
-# rather than fails, so it is never failed over (app#1711 run: azure files took
-# seconds, the three fonts sent to us-east-2 stalled the 180 s limit). So drop
-# the *.ec2.archive mirrors and use two other official ones; also skip the
-# Translation-* indexes nobody here reads. Best effort: a runner without the
-# mirror list keeps its sources untouched (the apt config below still applies).
+# Playwright calls apt-get update before installing Chromium's Ubuntu packages.
+# Unrelated feeds (packages.microsoft.com returned 403 in #2075 and #2079)
+# must not block that step. Limit APT_CONFIG to this one child process. Keep
+# Ubuntu's original suites, security updates and Signed-By keys intact.
+apt_tmp=$(mktemp -d /tmp/anet-drive-apt.XXXXXXXX)
+trap 'rm -rf -- "$apt_tmp"' EXIT
 apt_mirror_fallback() {
-  local list=/etc/apt/apt-mirrors.txt
+  local sources=/etc/apt/sources.list.d/ubuntu.sources list=/etc/apt/apt-mirrors.txt
   echo 'Acquire::Languages "none"; Acquire::http::Timeout "20"; Acquire::Retries "2";' \
-    | sudo tee /etc/apt/apt.conf.d/90-drive-install >/dev/null
-  [[ -f "$list" ]] || return 0
-  { printf 'http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n'
-    printf 'http://archive.ubuntu.com/ubuntu/\tpriority:2\n'
-    grep -vE '^https?://([a-z0-9-]+\.ec2\.archive|azure\.archive|archive)\.ubuntu\.com/' "$list" || true
-  } | sudo tee "$list.new" >/dev/null
-  sudo mv "$list.new" "$list"
-  cat "$list"
+    > "$apt_tmp/apt.conf" || return
+  if [[ ! -s "$sources" ]]; then
+    echo 'browser-install apt-sources=system-default'
+    return 0
+  fi
+  # #1711: the hosted runner's EC2 mirrors can stall. Redirect its mirror
+  # list in a private copy only. The _apt sandbox needs to read the list.
+  if [[ -f "$list" ]] && grep -Fq "$list" "$sources"; then
+    { printf 'http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n'
+      printf 'http://archive.ubuntu.com/ubuntu/\tpriority:2\n'
+      sed -E '\#^https?://([a-z0-9-]+\.ec2\.archive|azure\.archive|archive)\.ubuntu\.com/#d' "$list"
+    } > "$apt_tmp/mirrors.txt" || return
+    sed "s|$list|$apt_tmp/mirrors.txt|g" "$sources" > "$apt_tmp/ubuntu.sources" || return
+    chmod 711 "$apt_tmp" || return
+    chmod 644 "$apt_tmp/mirrors.txt" || return
+    sources="$apt_tmp/ubuntu.sources"
+  fi
+  printf 'Dir::Etc::sourcelist "%s";\nDir::Etc::sourceparts "-";\n' "$sources" >> "$apt_tmp/apt.conf" || return
+  echo 'browser-install apt-sources=ubuntu'
 }
 phase apt-mirror-fallback apt_mirror_fallback
 # Browser caches do not contain OS libraries. Install these separately; the caller
@@ -51,7 +59,8 @@ phase apt-mirror-fallback apt_mirror_fallback
 # Playwright otherwise spawns sudo/apt itself: an unprivileged outer timeout
 # cannot reliably terminate that root process, leaving dpkg locked on retry.
 # Give the privileged process group its own shorter deadline and kill fallback.
-phase os-dependencies sudo timeout --signal=TERM --kill-after=10s 180s "$pw" install-deps chromium
+phase os-dependencies sudo timeout --signal=TERM --kill-after=10s 180s \
+  env APT_CONFIG="$apt_tmp/apt.conf" "$pw" install-deps chromium
 if [[ "${PLAYWRIGHT_CACHE_HIT:-}" == true ]]; then
   echo 'Exact Playwright browser cache hit; skipping browser download.'
 else
