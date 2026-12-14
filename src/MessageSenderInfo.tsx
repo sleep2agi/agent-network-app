@@ -12,7 +12,7 @@ import { fetchAuthMe } from './user-admin-api';
 import { useTranslation } from './i18n-react';
 import './i18n-users';
 
-type Loaded = { target: MessageAvatarTarget; name: string; details: string[] };
+type Loaded = { target: MessageAvatarTarget; name: string; role: string; department: string };
 
 /** A separate read scope prevents another sender's card from inheriting chat actions. */
 export default function MessageSenderInfo({ cfg, networkId, author, currentAlias, presentation, paneWidth, headerHeight, onClose, onMessage }: {
@@ -58,9 +58,11 @@ export default function MessageSenderInfo({ cfg, networkId, author, currentAlias
       const department = departmentId ? data.org?.departments.find(d => d.id === departmentId)?.name : undefined;
       // Missing metadata is unknown, not evidence that a sender has no department.
       const userRole = member?.role || 'member';
-      const details = [target.kind === 'node' ? node?.role || 'Agent' : t(`users.role.${userRole}`),
-        department || t(departmentId === null ? 'chat.sender.noDepartment' : 'chat.sender.unknownDepartment')];
-      setLoaded({ target, name, details });
+      const role = target.kind === 'node' ? node?.role || 'Agent' : t(`users.role.${userRole}`);
+      setLoaded({
+        target, name, role,
+        department: department || t(departmentId === null ? 'chat.sender.noDepartment' : 'chat.sender.unknownDepartment'),
+      });
     }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [cfg.serverUrl, cfg.token, cfg.profileId, networkId, author.nodeId, author.userId, author.label, retryTick, t]);
@@ -81,6 +83,8 @@ export default function MessageSenderInfo({ cfg, networkId, author, currentAlias
   }, [cfg.serverUrl, cfg.token, nodeTarget?.nodeId, nodeTarget?.networkId, nodeTarget?.alias]);
 
   const target = loaded?.target;
+  const profile = nodeTarget && card && (card.nodeId ? card.nodeId === nodeTarget.nodeId : card.alias === nodeTarget.alias)
+    ? card : null;
   const message = target?.kind === 'node' && target.alias !== currentAlias && onMessage
     ? { label: t('chat.sender.message'), onPress: () => { onClose(); onMessage({ alias: target.alias, networkId: target.networkId }); } }
     : undefined;
@@ -94,8 +98,17 @@ export default function MessageSenderInfo({ cfg, networkId, author, currentAlias
   return <ChatInfoPanel
     visible presentation={presentation} groups={[]} alias={name}
     paneWidth={paneWidth} headerHeight={headerHeight} onClose={onClose} onRow={() => {}}
-    identity={{ avatar: <AliasAvatar alias={avatarAlias} size={48} />, name,
-      details: loaded?.details || [t(failed ? 'chat.sender.unavailable' : 'chat.sender.loading')], message, retry }}
-    cardSlot={card ? <ProfileCard view={card} compact={false} showMessage={false} actions={{ onClose, onMessage: alias => onMessage?.({ alias, networkId: nodeTarget?.networkId || networkId }) }} /> : null}
+    identity={{
+      avatar: <AliasAvatar alias={avatarAlias} size={56} />, name,
+      handle: loaded && avatarAlias !== name ? avatarAlias : undefined,
+      current: target?.kind === 'node' && target.alias === currentAlias,
+      facts: loaded ? {
+        role: loaded.role,
+        department: profile?.departmentPath.join(' / ') || loaded.department,
+      } : undefined,
+      status: !loaded ? t(failed ? 'chat.sender.unavailable' : 'chat.sender.loading') : undefined,
+      message, retry,
+    }}
+    cardSlot={profile ? <ProfileCard embedded view={profile} compact={false} showMessage={false} actions={{ onClose, onMessage: alias => onMessage?.({ alias, networkId: nodeTarget?.networkId || networkId }) }} /> : null}
   />;
 }

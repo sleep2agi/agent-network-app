@@ -1,8 +1,12 @@
 import { registerTranslations } from './i18n';
 export const chatTranslations = {
-  'chat.sender.title': ['身份信息', 'Sender info'],
+  'chat.sender.title': ['发送者名片', 'Sender profile'],
+  'chat.sender.current': ['当前会话', 'Current chat'],
+  'chat.sender.return': ['回到聊天', 'Back to chat'],
+  'chat.sender.role': ['角色', 'Role'],
+  'chat.sender.department': ['所属部门', 'Department'],
   'chat.sender.loading': ['正在读取身份信息…', 'Loading sender info…'],
-  'chat.sender.unavailable': ['无法确认发送方身份，请关闭后重试', 'Unable to identify the sender. Close and try again.'],
+  'chat.sender.unavailable': ['暂时无法确认发送者身份', 'Unable to verify the sender right now.'],
   'chat.sender.message': ['发消息', 'Message'],
   'chat.sender.noDepartment': ['未归属部门', 'No department'],
   'chat.sender.unknownDepartment': ['部门信息暂不可用', 'Department info unavailable'],
