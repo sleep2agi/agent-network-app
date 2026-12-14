@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
@@ -22,11 +22,11 @@ import {
   verificationBadgeInfo,
   type HubProviderSyncItemResult,
 } from './hub-provider-diagnostics';
-import { applyHubProviderToOpenCodeV2 } from './opencode-v2-provider-api';
+import { applyHubProviderToOpenCodeV2, pollOpenCodeV2ProviderRequest, type ApplyHubProviderResult } from './opencode-v2-provider-api';
+import { checkedDelivery, delivery, deliveryKey, openCodeDelivery, type DeliveryReceipt } from './hub-provider-receipt';
+import HubProviderReceipt from './HubProviderReceipt';
 import {
   filterOpenCodeV2Nodes,
-  formatApplyHintMessage,
-  formatOpenCodeV2ProviderError,
   isHubProviderApplicableToOpenCodeV2,
 } from './opencode-v2-provider-model';
 import { checkOpenCodeV2NodeVersion, enrichNodesWithStatusVersions } from './opencode-v2-version-gate';
@@ -176,7 +176,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const [daemons, setDaemons] = useState<HostSupervisorDaemon[] | null>(null);
   const [v2Nodes, setV2Nodes] = useState<HubNode[] | null>(null);
   const [v2ApplyingId, setV2ApplyingId] = useState<string | null>(null);
-  const [v2Receipts, setV2Receipts] = useState<Record<string, { ok: boolean; text: string }>>({});
+  const v2Delivery = useRef<AbortController | null>(null);
   const [v2RecheckingIds, setV2RecheckingIds] = useState<Record<string, boolean>>({});
   const [v2RecheckFeedback, setV2RecheckFeedback] = useState<Record<string, VersionRecheckFeedbackKind>>({});
   const [v2RecheckCompletedIds, setV2RecheckCompletedIds] = useState<Record<string, boolean>>({});
@@ -200,7 +200,15 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const [chosen, choose] = useState<string | null>(null);
   const [targets, setTargets] = useState<string[]>([]);
   const [confirm, setConfirm] = useState(false);
-  const [receipts, setReceipts] = useState<Record<string, boolean>>({});
+  const [receipts, setReceipts] = useState<Record<string, DeliveryReceipt>>({});
+  const recordDelivery = (key: string, receipt: DeliveryReceipt) =>
+    setReceipts(old => ({ ...old, [key]: receipt }));
+  const resetReceipts = () => {
+    v2Delivery.current?.abort();
+    v2Delivery.current = null;
+    setV2ApplyingId(null);
+    setReceipts({});
+  };
   const [loading, setLoading] = useState(true);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -275,6 +283,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
 
   const secure = providerWriteTransportAllowed(cfg.serverUrl);
   const provider = rows?.find(p => p.id === chosen);
+  const selectedVersion = provider ? hubProviderVersionCacheKey(scopeKey, provider.id, provider.revision) : null;
+  const visibleVersion = useRef(selectedVersion);
+  useLayoutEffect(() => { visibleVersion.current = selectedVersion; }, [selectedVersion]);
   const selectedDaemons = daemons?.filter(d => targets.includes(d.daemon_node_id)) ?? [];
   const canBind = !!provider?.enabled && provider.credential_present && providerSupportsProtocol(provider, 'openai-responses') && secure;
   const canApplyV2 = !!provider && isHubProviderApplicableToOpenCodeV2(provider) && secure;
@@ -350,8 +361,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     setTargetQuery('');
     setTargets([]);
     setConfirm(false);
-    setReceipts({});
-    setV2Receipts({});
+    resetReceipts();
     v2RecheckEpoch.current += 1;
     v2RecheckLocks.current.clear();
     setV2RecheckingIds({});
@@ -400,6 +410,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     void load();
     return () => {
       live.current = false;
+      v2Delivery.current?.abort();
       saveFlowEpoch.current += 1;
       reading.current?.abort();
       secretsReading.current?.abort();
@@ -568,8 +579,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     setPreviewTargets(false);
     setTargets([]);
     setConfirm(false);
-    setReceipts({});
-    setV2Receipts({});
+    resetReceipts();
   };
 
   const startNewConfig = (options?: { releaseRemovedLockId?: string }) => {
@@ -1438,14 +1448,15 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     setBusy(true);
     setNote('hubProvider.syncing');
     setConfirm(false);
-    setReceipts({});
     const ctrl = new AbortController();
     controller.current = ctrl;
     try {
       for (let i = 0; i < selected.length && !ctrl.signal.aborted; i += 4) {
         await Promise.all(selected.slice(i, i + 4).map(async id => {
+          const key = deliveryKey(provider, 'daemon', id);
+          recordDelivery(key, delivery('sending'));
           const ok = await bindHubProviderConfig(cfg, provider, id, ctrl.signal).catch(() => false);
-          if (live.current && !ctrl.signal.aborted) setReceipts(old => ({ ...old, [id]: ok }));
+          if (live.current && !ctrl.signal.aborted) recordDelivery(key, delivery(ok ? 'bound' : 'unknown'));
         }));
       }
       if (live.current && !ctrl.signal.aborted) {
@@ -1458,21 +1469,43 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     }
   };
 
-  const applyToOpenCodeV2 = async (targetNode: HubNode) => {
-    if (locked.current || v2ApplyingId || !provider || !canApplyV2) return;
-    if (checkOpenCodeV2NodeVersion(targetNode.version).blocked) return;
-    setV2ApplyingId(targetNode.node_id);
+  const deliverToOpenCode = async (target: HubNode, action: { kind: 'send' } | { kind: 'check'; request: string }) => {
+    if (locked.current || v2Delivery.current || !provider) return;
+    const key = deliveryKey(provider, 'opencode', target.node_id);
+    if (action.kind === 'send') {
+      if (!canApplyV2 || checkOpenCodeV2NodeVersion(target.version).blocked || receipts[key]?.pendingRequest) return;
+    } else if (!action.request || receipts[key]?.pendingRequest !== action.request) return;
+
+    const ctrl = new AbortController();
+    v2Delivery.current = ctrl;
+    setV2ApplyingId(key);
+    const available = () => live.current && !ctrl.signal.aborted;
     try {
-      const res = await applyHubProviderToOpenCodeV2(cfg, targetNode.node_id, { hubProviderId: provider.id });
-      if (!live.current) return;
-      if (res.ok) {
-        setV2Receipts(old => ({ ...old, [targetNode.node_id]: { ok: true, text: formatApplyHintMessage(res.result.apply) } }));
-        if (bindingsOutcome?.kind === 'ok') void refreshBindings(provider.id);
+      let receipt: DeliveryReceipt;
+      if (action.kind === 'check') {
+        // A retry after a timeout must only query the original request.
+        const result = await pollOpenCodeV2ProviderRequest<ApplyHubProviderResult>(cfg, target.node_id, action.request, { signal: ctrl.signal });
+        receipt = checkedDelivery(provider.id, action.request, result);
       } else {
-        setV2Receipts(old => ({ ...old, [targetNode.node_id]: { ok: false, text: formatOpenCodeV2ProviderError(res.error, res.message) } }));
+        recordDelivery(key, delivery('sending'));
+        const result = await applyHubProviderToOpenCodeV2(cfg, target.node_id, { hubProviderId: provider.id }, {
+          signal: ctrl.signal,
+          onRequestId: () => { if (available()) recordDelivery(key, delivery('submitted')); },
+        });
+        receipt = openCodeDelivery(provider.id, result);
       }
+      if (!available()) return;
+      recordDelivery(key, receipt);
+      // An older selection must not replace another provider's bindings or cancel its fetch.
+      if (visibleVersion.current === selectedVersion && bindingsOutcome?.kind === 'ok'
+        && (receipt.phase === 'restart' || receipt.phase === 'refresh')) void refreshBindings(provider.id);
+    } catch {
+      if (available()) recordDelivery(key, delivery('unknown', action.kind === 'check' ? action.request : undefined));
     } finally {
-      if (live.current) setV2ApplyingId(null);
+      if (v2Delivery.current === ctrl) {
+        v2Delivery.current = null;
+        if (live.current) setV2ApplyingId(null);
+      }
     }
   };
 
@@ -2980,7 +3013,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
                 {button('hubProvider.edit', () => loadRowForEdit(p), busy || reconciling || rowUnconfirmedLocked, false, `hub-provider-edit-${p.id}`)}
                 {button(chosen === p.id ? 'hubProvider.distributionSelected' : 'hubProvider.startDistribution', () => {
-                  choose(p.id); setTargets([]); setConfirm(false); setReceipts({}); setV2Receipts({}); setTargetQuery('');
+                  choose(p.id); setTargets([]); setConfirm(false); setTargetQuery('');
                 }, busy, chosen === p.id, `hub-provider-choose-${p.id}`)}
                 {!multi && button(
                   isTesting ? 'hubProvider.testing' : 'hubProvider.test',
@@ -3352,26 +3385,29 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         ) : null}
         {!!daemons?.length && canBind && !matchTarget && button('hubProvider.selectAll', () => { setTargets(daemons.map(d => d.daemon_node_id)); setConfirm(false); }, busy, false, 'hub-provider-select-all-hosts')}
         <View style={{ gap: spacing.xs }}>
-        {visibleHosts?.map(d => (
-          <View key={d.daemon_node_id} style={{ gap: spacing.xs }}>
-            <Pressable
-              testID={`hub-provider-target-${d.daemon_node_id}`}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: targets.includes(d.daemon_node_id), disabled: busy || !canBind }}
-              disabled={busy || !canBind}
-              onPress={() => { setTargets(old => old.includes(d.daemon_node_id) ? old.filter(id => id !== d.daemon_node_id) : [...old, d.daemon_node_id]); setConfirm(false); }}
-              style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, backgroundColor: targets.includes(d.daemon_node_id) ? colors.tonalBg : colors.subtleFill, borderRadius: radius.item }}
-            >
-              <Ionicons name={targets.includes(d.daemon_node_id) ? 'checkbox' : 'square-outline'} size={18} color={targets.includes(d.daemon_node_id) ? colors.accent : colors.textSecondary} />
-              <Text style={{ flex: 1, color: colors.text }}>{d.alias}</Text>
-            </Pressable>
-            {receipts[d.daemon_node_id] !== undefined && (
-              <Text testID={`hub-provider-receipt-${d.daemon_node_id}`} style={{ color: receipts[d.daemon_node_id] ? colors.textSecondary : palette.errorText }}>
-                {t(receipts[d.daemon_node_id] ? 'hubProvider.synced' : 'hubProvider.notSynced')}
-              </Text>
-            )}
-          </View>
-        ))}
+          {visibleHosts?.map(d => {
+            const key = provider ? deliveryKey(provider, 'daemon', d.daemon_node_id) : null;
+            const receipt = key ? receipts[key] : undefined;
+            return (
+              <View key={d.daemon_node_id} style={{ gap: spacing.xs }}>
+                <Pressable
+                  testID={`hub-provider-target-${d.daemon_node_id}`}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: targets.includes(d.daemon_node_id), disabled: busy || !canBind }}
+                  disabled={busy || !canBind}
+                  onPress={() => { setTargets(old => old.includes(d.daemon_node_id) ? old.filter(id => id !== d.daemon_node_id) : [...old, d.daemon_node_id]); setConfirm(false); }}
+                  style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, backgroundColor: targets.includes(d.daemon_node_id) ? colors.tonalBg : colors.subtleFill, borderRadius: radius.item }}
+                >
+                  <Ionicons name={targets.includes(d.daemon_node_id) ? 'checkbox' : 'square-outline'} size={18} color={targets.includes(d.daemon_node_id) ? colors.accent : colors.textSecondary} />
+                  <Text style={{ flex: 1, color: colors.text }}>{d.alias}</Text>
+                </Pressable>
+                {provider && receipt ? (
+                  <HubProviderReceipt key={key} testID={'hub-provider-receipt-' + d.daemon_node_id}
+                    kind="daemon" alias={d.alias || d.daemon_node_id} targetId={d.daemon_node_id} provider={provider} receipt={receipt} palette={palette} />
+                ) : null}
+              </View>
+            );
+          })}
         </View>
         <Text style={{ color: colors.textSecondary }}>{t('hubProvider.confirmHint')}</Text>
         {confirm && provider && (
@@ -3407,8 +3443,13 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           <Text style={{ color: colors.textSecondary }}>{t('hubProvider.opencodeV2NoNodes')}</Text>
         ) : null}
         {v2Nodes?.map(n => {
-          const applying = v2ApplyingId === n.node_id;
-          const receipt = v2Receipts[n.node_id];
+          const key = provider ? deliveryKey(provider, 'opencode', n.node_id) : null;
+          const receipt = key ? receipts[key] : undefined;
+          const pendingRequest = receipt?.pendingRequest;
+          const applying = Boolean(key && v2ApplyingId === key);
+          const state = n.lifecycle_state;
+          const stateText = state && ['running', 'online', 'offline', 'stopped', 'starting', 'error'].includes(state)
+            ? t('hubDelivery.state.' + state) : state || t('hubDelivery.state.unknown');
           const versionGate = checkOpenCodeV2NodeVersion(n.version);
           const versionLabel = versionGate.displayVersion;
           return (
@@ -3417,14 +3458,16 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                 <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                   <Text style={{ color: colors.text, fontWeight: '600' }} numberOfLines={1}>{n.alias}</Text>
                   <Text style={{ color: colors.textMuted, fontSize: 12 }} numberOfLines={1}>
-                    {n.lifecycle_state ?? 'unknown'}{versionLabel ? ` · ${versionLabel}` : ''}{n.model ? ` · ${n.model}` : ''}
+                    {stateText}{versionLabel ? ` · ${versionLabel}` : ''}{n.model ? ` · ${n.model}` : ''}
                   </Text>
                 </View>
-                {button(
-                  applying
-                    ? 'hubProvider.opencodeV2Applying'
-                    : 'hubProvider.opencodeV2Apply',
-                  () => void applyToOpenCodeV2(n),
+                {pendingRequest ? button(
+                  applying ? 'hubDelivery.checking' : 'hubDelivery.check',
+                  () => void deliverToOpenCode(n, { kind: 'check', request: pendingRequest }),
+                  busy || Boolean(v2ApplyingId), false, 'hub-provider-opencode-receipt-' + n.node_id + '-check',
+                ) : button(
+                  applying ? 'hubProvider.opencodeV2Applying' : 'hubProvider.opencodeV2Apply',
+                  () => void deliverToOpenCode(n, { kind: 'send' }),
                   busy || !canApplyV2 || Boolean(v2ApplyingId) || versionGate.blocked,
                   !versionGate.blocked,
                   `hub-provider-apply-opencode-${n.node_id}`,
@@ -3442,13 +3485,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                   recheckTestID={`hub-provider-opencode-version-recheck-${n.node_id}`}
                 />
               ) : null}
-              {receipt ? (
-                <Text
-                  testID={`hub-provider-opencode-receipt-${n.node_id}`}
-                  style={{ color: receipt.ok ? palette.okText : palette.errorText, fontSize: 12 }}
-                >
-                  {receipt.text}
-                </Text>
+              {provider && receipt ? (
+                <HubProviderReceipt key={key} testID={'hub-provider-opencode-receipt-' + n.node_id}
+                  kind="opencode" alias={n.alias || n.node_id} targetId={n.node_id} provider={provider} receipt={receipt} palette={palette} />
               ) : null}
             </View>
           );
