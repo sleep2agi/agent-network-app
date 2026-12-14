@@ -128,6 +128,7 @@ function fixtureScript() {
   window.__vWrites = [];
   window.__vConfigReads = 0;
   window.__vNodeListReads = 0;
+  window.__vSingleNodeReads = 0;
   window.__vCatalogReads = 0;
 
   const mcp = value => ({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify(value) }] } });
@@ -149,7 +150,11 @@ function fixtureScript() {
       };
     }
     if (url.pathname === '/api/nodes') {
-      if (url.searchParams.get('light') !== '1') window.__vNodeListReads += 1;
+      if (url.searchParams.get('node_id') || url.searchParams.get('alias')) {
+        window.__vSingleNodeReads += 1;
+      } else if (url.searchParams.get('light') !== '1') {
+        window.__vNodeListReads += 1;
+      }
       return { ok: true, nodes: Object.values(window.__vNodes) };
     }
     const cfgMatch = /^\/api\/nodes\/(n_[^/]+)\/config$/.exec(url.pathname);
@@ -465,16 +470,19 @@ try {
       && (await page.getByTestId('composer-variant-status').innerText()).includes('未切换，仍为高'));
     await shot(page, 'mobile-390-variant-rejected.png');
 
-    // DoD #3: Open slimmed Model Palette on 390 -> NO autoFocus (focus log), 0 extra /api/nodes reads, 81 models searchable, model-only patch, draft preserved!
+    // DoD #3: Open slimmed Model Palette on 390 -> NO autoFocus (focus log), 0 extra full /api/nodes list reads (#88022/#88023; #6225 allows <=1 single-node directed refresh), 81 models searchable, model-only patch, draft preserved!
     await page.evaluate(() => { window.__vMode = 'applied'; });
     const nodesReadsBeforeOpen390 = await page.evaluate(() => window.__vNodeListReads);
+    const singleReadsBeforeOpen390 = await page.evaluate(() => window.__vSingleNodeReads);
     await page.getByTestId('composer-model-entry').click();
     await page.getByTestId('composer-model-sheet').waitFor({ timeout: 5000 });
     await page.getByTestId('model-palette-row-openai/gpt-6.3-astra').waitFor({ timeout: 5000 });
     const nodesReadsAfterOpen390 = await page.evaluate(() => window.__vNodeListReads);
-    ck('390 opening model sheet after same-scope prefetch triggers 0 extra /api/nodes reads',
-      nodesReadsAfterOpen390 === nodesReadsBeforeOpen390,
-      `before=${nodesReadsBeforeOpen390} after=${nodesReadsAfterOpen390}`);
+    const singleReadsAfterOpen390 = await page.evaluate(() => window.__vSingleNodeReads);
+    ck('390 opening model sheet after same-scope prefetch triggers 0 extra full /api/nodes list reads (<=1 single-node refresh)',
+      nodesReadsAfterOpen390 === nodesReadsBeforeOpen390
+      && (singleReadsAfterOpen390 - singleReadsBeforeOpen390) <= 1,
+      `fullBefore=${nodesReadsBeforeOpen390} fullAfter=${nodesReadsAfterOpen390} singleBefore=${singleReadsBeforeOpen390} singleAfter=${singleReadsAfterOpen390}`);
     const modelFocus390 = await activeFocusInfo(page);
     console.log('FOCUS_LOG 390_model_open:', JSON.stringify(modelFocus390));
     ck('390 model palette does NOT auto-focus search input on first open',
@@ -832,8 +840,8 @@ try {
   {
     const { ctx, page, errors } = await openChat({ mobile: true, alias: '通信鸽AGY' });
     await page.waitForFunction(() => (document.querySelector('[data-testid="composer-model"]')?.textContent || '').trim() === 'gemini-4-neon-xhigh', null, { timeout: 10000 });
-    // Wait until same-scope prefetch (fetchHubNodes + initial fetchNodeConfig) has settled.
-    await page.waitForFunction(() => window.__vNodeListReads >= 1 && window.__vConfigReads >= 1, null, { timeout: 10000 });
+    // Wait until same-scope prefetch (single-node fetchHubNode + initial fetchNodeConfig) has settled.
+    await page.waitForFunction(() => (window.__vNodeListReads + window.__vSingleNodeReads) >= 1 && window.__vConfigReads >= 1, null, { timeout: 10000 });
     await page.waitForTimeout(80);
     const agyNodesBefore = await page.evaluate(() => window.__vNodeListReads);
 
@@ -841,7 +849,7 @@ try {
     await page.getByTestId('composer-model-sheet').waitFor({ timeout: 5000 });
     await page.getByTestId('model-palette-acp-suggest-gemini-4-neon-xhigh').waitFor({ timeout: 5000 });
     const agyNodesAfter = await page.evaluate(() => window.__vNodeListReads);
-    ck('390 AGY open after same-scope prefetch triggers 0 extra /api/nodes fetches',
+    ck('390 AGY open after same-scope prefetch triggers 0 extra full /api/nodes list fetches',
       agyNodesAfter === agyNodesBefore, `before=${agyNodesBefore} after=${agyNodesAfter}`);
 
     const agyFocus = await activeFocusInfo(page);
