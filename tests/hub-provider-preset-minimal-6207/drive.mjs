@@ -229,6 +229,7 @@ const installFixture = (cfg) => {
           id: a.provider.id,
           label: a.provider.label,
           baseUrl: a.provider.baseUrl,
+          endpoints: a.provider.endpoints,
           protocol: a.provider.protocol,
           models: [...a.provider.models],
           enabled: a.provider.enabled,
@@ -717,7 +718,7 @@ try {
       const enCompat = await page.getByTestId('hub-provider-compatibility-note').innerText();
       const enBody = await page.getByTestId('hub-providers-real').innerText();
       ck('DoD3 English compatibility copy splits Codex, OpenCode V2, legacy daemon accurately',
-        enCompat.includes('Codex nodes with source switching') && enCompat.includes('openai-chat-completions') && enCompat.includes('OpenCode V2') && enCompat.includes('Legacy daemon sync') && enBody.includes('Pick a provider and enter a key'),
+        enCompat.includes('Codex nodes with source switching') && enCompat.includes('openai-chat-completions') && enCompat.includes('OpenCode V2') && enCompat.includes('Legacy daemon sync') && enBody.includes('Select a preset and enter a key') && enBody.includes('choose Custom to enter a URL and model IDs'),
         enCompat);
     } finally {
       await ctx.close();
@@ -726,7 +727,7 @@ try {
 
   // ═══════════════════════════════════════════════════════════════════════════
   // 3. PNG 10: Saved Hub Vault key mode (confusable names, refresh, mutual exclusion)
-  //    + PNG 11: Custom preset auto-expanded & ID focused
+  //    + PNG 11: Custom preset focuses Base URL
   // ═══════════════════════════════════════════════════════════════════════════
   {
     const { ctx, page, pageErrors } = await openProviderPage({ width: 390, height: 844 }, makeFixture({ themeStyle: 'warm-glow', themeMode: 'light' }));
@@ -771,19 +772,47 @@ try {
         vaultWrite.secretKeyRef === 'DEEPSEEK_KEY' && vaultWrite.hadKey === false && (await page.evaluate(() => window.__f6207.tests.length)) === 0,
         JSON.stringify(vaultWrite));
 
-      // PNG 11: Custom preset auto-expanded & focuses Provider ID
-      await page.getByTestId('hub-provider-new').click();
-      await page.getByTestId('hub-provider-preset-deepseek').click();
-      await page.getByTestId('hub-provider-field-key').fill('TEST-ONLY-should-clear');
-      await page.getByTestId('hub-provider-preset-custom').click();
-      await page.waitForTimeout(120);
-      const customExp = await page.getByTestId('hub-provider-advanced-toggle').getAttribute('aria-expanded');
-      const customFocus = await page.evaluate(() => document.activeElement?.getAttribute('data-testid') || '');
-      const keyClearedOnCustom = await page.getByTestId('hub-provider-field-key').inputValue();
-      ck('PNG11 Custom preset auto-expands, focuses Provider ID, and clears old endpoint key',
-        customExp === 'true' && customFocus === 'hub-provider-field-id' && keyClearedOnCustom === '',
-        `exp=${customExp} focus=${customFocus} key="${keyClearedOnCustom}"`);
-      await shot(page, '11-custom-preset-expanded.png', '390x844 Custom preset auto-expanded with Provider ID focused', { fullPage: true });
+      // #6282. No preset values exist for Custom. Collect the address before credentials.
+      const get = name => page.getByTestId('hub-provider-' + name);
+      await get('new').click();
+      await get('preset-deepseek').click();
+      await get('field-key').fill('TEST-ONLY-should-clear');
+      await get('preset-custom').click();
+      await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'hub-provider-field-baseUrl');
+      const bounds = await Promise.all(['field-baseUrl', 'protocol-openai-responses', 'field-models', 'field-id',
+        'field-label', 'advanced-toggle', 'field-key'].map(name => get(name).boundingBox()));
+      ck('PNG11 Custom shows URL, protocol, models, ID and name before credentials with optional fields closed',
+        bounds.every((r, i) => r && r.x >= 0 && r.x + r.width <= 390 && (!i || r.y > bounds[i - 1].y))
+        && bounds[0].y >= 0 && bounds[0].y + bounds[0].height <= 844
+        && await get('advanced-panel').count() === 0 && await get('field-key').inputValue() === '');
+      await shot(page, '11-custom-preset-expanded.png', '390x844 Custom form with Base URL focused');
+      const base = 'https://gateway.example.test/v1';
+      await get('field-baseUrl').fill(base);
+      await get('protocol-openai-chat-completions').click();
+      await get('field-models').fill('model-a, model-b');
+      await get('field-id').fill('team-gateway');
+      await get('field-label').fill('Team gateway');
+      await get('change-preset').click();
+      await get('preset-custom').click();
+      ck('Choosing Custom again keeps the draft and returns to compact mode',
+        await get('field-baseUrl').inputValue() === base && await get('field-models').inputValue() === 'model-a, model-b'
+        && await get('change-preset').count() === 1);
+      await get('advanced-toggle').click();
+      await get('field-secondary-endpoint').fill('https://gateway.example.test/anthropic');
+      await get('field-other-endpoint').fill('https://gateway.example.test/responses-api');
+      await get('advanced-toggle').click();
+      ck('Only optional settings are unmounted on collapse',
+        await get('field-secondary-endpoint').count() === 0 && await get('field-baseUrl').inputValue() === base);
+      await get('field-key').fill('TEST-ONLY-custom');
+      await get('save').click();
+      await page.waitForFunction(() => window.__f6207.writes.length >= 2);
+      const custom = await page.evaluate(() => window.__f6207.writes.at(-1));
+      ck('All three custom URLs, model IDs and the credential reach a single save request',
+        custom.id === 'team-gateway' && custom.label === 'Team gateway' && custom.baseUrl === base
+        && custom.protocol === 'openai-chat-completions' && custom.models.join(',') === 'model-a,model-b'
+        && custom.endpoints?.['anthropic-messages'] === 'https://gateway.example.test/anthropic'
+        && custom.endpoints?.['openai-responses'] === 'https://gateway.example.test/responses-api'
+        && custom.hadKey && !custom.secretKeyRef && (await page.evaluate(() => window.__f6207.writes.length)) === 2);
       ck('PNG10+11 zero page errors', pageErrors.length === 0);
     } finally {
       await ctx.close();
@@ -921,25 +950,24 @@ try {
       ck('DoD2 编辑已有 loads existing revision without carrying over new draft key',
         keyAfterEditExisting === '' && bannerGone && keepExistingVisible);
 
-      // PNG 15: Error inside collapsed Advanced Settings auto-expands & focuses first offending field
+      // PNG 15. Missing basic fields are already visible and must win focus in visual order.
       await page.getByTestId('hub-provider-new').click();
-      // An explicit Custom choice opens the blank form. Collapse it and submit an incomplete draft.
       await page.getByTestId('hub-provider-preset-custom').click();
-      await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'hub-provider-field-id');
-      await page.getByTestId('hub-provider-advanced-toggle').click();
-      ck('PNG15 precondition: blank form collapses before submit', (await page.getByTestId('hub-provider-advanced-toggle').getAttribute('aria-expanded')) === 'false');
-      await page.getByTestId('hub-provider-field-key').fill('TEST-ONLY-valid-key');
+      const url = page.getByTestId('hub-provider-field-baseUrl');
       await page.getByTestId('hub-provider-save-and-test').click();
-      await page.waitForTimeout(160);
-      const expandedAfterErr = await page.getByTestId('hub-provider-advanced-toggle').getAttribute('aria-expanded');
-      const firstErrFocus = await page.evaluate(() => document.activeElement?.getAttribute('data-testid') || '');
-      const idErrVisible = (await page.getByTestId('hub-provider-field-error-id').count()) === 1;
-      const ariaInvalid = await page.getByTestId('hub-provider-field-id').getAttribute('aria-invalid');
-      const ariaDesc = await page.getByTestId('hub-provider-field-id').getAttribute('aria-describedby');
-      ck('PNG15 submit with collapsed advanced errors auto-expands, focuses first error & binds aria-describedby',
-        expandedAfterErr === 'true' && firstErrFocus === 'hub-provider-field-id' && idErrVisible && ariaInvalid === 'true' && ariaDesc === 'hub-provider-error-id',
-        `exp=${expandedAfterErr} focus=${firstErrFocus} invalid=${ariaInvalid} desc=${ariaDesc}`);
-      await shot(page, '15-collapsed-error-first-focus.png', '390x844 Error inside collapsed Advanced Settings auto-expanded and focused', { fullPage: true });
+      await page.getByTestId('hub-provider-field-error-baseUrl').waitFor();
+      ck('PNG15 Custom submit focuses Base URL before credentials without opening optional fields',
+        (await url.evaluate(el => document.activeElement === el))
+        && await url.getAttribute('aria-invalid') === 'true'
+        && await url.getAttribute('aria-describedby') === 'hub-provider-error-baseUrl'
+        && await page.getByTestId('hub-provider-advanced-panel').count() === 0);
+      await url.fill('https://example.test/v1');
+      await page.getByTestId('hub-provider-save-and-test').click();
+      await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'hub-provider-field-models');
+      ck('Custom walks missing fields in order, keeping every error linked',
+        await page.getByTestId('hub-provider-field-error-id').count() === 1
+        && await page.getByTestId('hub-provider-field-id').getAttribute('aria-describedby') === 'hub-provider-error-id');
+      await shot(page, '15-collapsed-error-first-focus.png', '390x844 Missing required fields above optional settings', { fullPage: true });
       ck('PNG14+15 zero page errors', pageErrors.length === 0);
     } finally {
       await ctx.close();
