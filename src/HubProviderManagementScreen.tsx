@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
+import ProviderMark from './ProviderMark';
 import { fetchHostSupervisors, fetchHubNodes, fetchNodeStatus, type HubConfig, type HubNode, type HostSupervisorDaemon } from './api';
 import {
   readHubProviderCatalogInfo,
@@ -125,7 +126,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const [themeTick, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
   const { width: winWidth } = useWindowDimensions();
-  const wide = winWidth >= 1000;
+  // The desktop navigation consumes part of the window, especially in split view.
+  const [panelWidth, setPanelWidth] = useState(winWidth);
+  const wide = panelWidth >= 808;
   const narrowPhone = winWidth <= 420;
   const compactLayout = winWidth <= 350 || uiScale().fontMultiplier > 1.12;
   const isWeb = Platform.OS === 'web';
@@ -156,7 +159,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const [v2RecheckCompletedIds, setV2RecheckCompletedIds] = useState<Record<string, boolean>>({});
   const [form, setForm] = useState<HubProviderForm>({ ...EMPTY_HUB_PROVIDER });
   const [selectedPreset, setSelectedPreset] = useState<HubProviderPresetId | null>(null);
-  const [advancedExpanded, setAdvancedExpanded] = useState(true);
+  const [advancedExpanded, setAdvancedExpanded] = useState(false);
+  const [previewTargets, setPreviewTargets] = useState(false);
+  const [targetQuery, setTargetQuery] = useState('');
   const [editBaseline, setEditBaseline] = useState<EditBaseline | null>(null);
   const [credentialBoundBaseUrl, setCredentialBoundBaseUrl] = useState<string | null>(null);
   const [credentialClearedByEndpointChange, setCredentialClearedByEndpointChange] = useState(false);
@@ -304,6 +309,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     setDaemons(null);
     setV2Nodes(null);
     choose(null);
+    setPreviewTargets(false);
+    setTargetQuery('');
     setTargets([]);
     setConfirm(false);
     setReceipts({});
@@ -511,17 +518,29 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     }
   };
 
+  // A new draft must never retain a reviewed distribution for another provider.
+  const resetDistribution = () => {
+    choose(null);
+    setTargetQuery('');
+    setPreviewTargets(false);
+    setTargets([]);
+    setConfirm(false);
+    setReceipts({});
+    setV2Receipts({});
+  };
+
   const startNewConfig = (options?: { releaseRemovedLockId?: string }) => {
     if (options?.releaseRemovedLockId) {
       releasePendingLock(options.releaseRemovedLockId);
     }
     saveFlowEpoch.current += 1;
+    resetDistribution();
     setSelectedPreset(null);
     setCredentialMode('key');
     setForm({ ...EMPTY_HUB_PROVIDER });
     setEditBaseline(null);
     setCredentialBoundBaseUrl(null);
-    setAdvancedExpanded(true);
+    setAdvancedExpanded(false);
     resetFormFeedback();
     scrollToForm();
   };
@@ -540,6 +559,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       commitCatalogRows(syncedRows);
     }
     saveFlowEpoch.current += 1;
+    resetDistribution();
     const nextForm: HubProviderForm = {
       ...target,
       models: target.models.join(', '),
@@ -635,6 +655,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     setSubmitAttempted(false);
     setTouchedFields({});
 
+    if (provider) resetDistribution();
     const prevUrl = form.baseUrl.trim();
     const hadCred = Boolean(form.key || form.secretKeyRef);
     const nextForm = applyHubProviderPreset(
@@ -684,7 +705,11 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     if (advancedExpanded) {
       // If collapsing while an advanced field already has an error, keep expanded and focus first offending field.
       const hasDraftContent = Boolean(form.id.trim() || form.label.trim() || form.baseUrl.trim() || form.models.trim());
-      if (validation.hasAdvancedError && (submitAttempted || Object.keys(touchedFields).length > 0 || hasDraftContent)) {
+      // Custom focuses the blank ID automatically. Leaving that untouched field to close
+      // the panel should not trap focus. Saving still validates and reopens on error.
+      const onlyAutoFocusedId = activePreset === 'custom' && !form.revision && !hasDraftContent
+        && !form.key && !form.secretKeyRef && Object.keys(touchedFields).every(k => k === 'id');
+      if (validation.hasAdvancedError && (submitAttempted || hasDraftContent || (!onlyAutoFocusedId && Object.keys(touchedFields).length > 0))) {
         const nextTouched: Partial<Record<HubProviderFieldKey, boolean>> = { ...touchedFields };
         for (const k of ['id', 'label', 'baseUrl', 'models', 'protocol'] as const) {
           if (validation.errors[k]) nextTouched[k] = true;
@@ -1110,10 +1135,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       setCredentialClearedByEndpointChange(false);
       setSubmitAttempted(false);
       setTouchedFields({});
-      choose(null);
-      setTargets([]);
-      setConfirm(false);
-      setReceipts({});
+      resetDistribution();
 
       if (mode === 'save_only') {
         setNote('hubProvider.saved');
@@ -1380,6 +1402,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const button = (label: string, onPress: () => void, disabled = false, primary = false, testID?: string) => (
     <Pressable
       testID={testID}
+      accessibilityLabel={t(label)}
       accessibilityRole="button"
       accessibilityState={{ disabled }}
       disabled={disabled}
@@ -1396,7 +1419,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         focusRing(testID ?? label),
       ]}
     >
-      {({ pressed }) => (
+      {({ pressed }) => panelWidth < 550 && (label === 'hubProvider.back' || testID === 'hub-provider-refresh') ? (
+        <Ionicons name={label === 'hubProvider.back' ? 'chevron-back' : 'refresh-outline'} size={19} color={colors.accent} />
+      ) : (
         <Text
           style={[
             buttonTextStyle(primary ? 'primary' : 'secondary'),
@@ -1449,21 +1474,28 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       )
     : null;
 
+  const editorOpen = !!(activePreset || form.revision || form.id || advancedExpanded || activePendingLock || submitAttempted);
+  const shortTiles = editorOpen && (narrowPhone || (wide && panelWidth < 970));
+  const matchTarget = targetQuery.trim().toLowerCase();
+  const visibleHosts = matchTarget
+    ? daemons?.filter(d => [d.alias, d.hostname, d.daemon_node_id].some(name => name?.toLowerCase().includes(matchTarget)))
+    : daemons;
   const formCard = (
     <View
       testID="hub-provider-form-card"
       onLayout={e => { formCardYRef.current = e.nativeEvent.layout.y; }}
       style={[
         surfaceCardStyle,
-        wide ? { flex: 1, alignSelf: 'flex-start' } : { width: '100%' },
+        wide ? { flex: 1.18, alignSelf: 'flex-start' } : { width: '100%' },
       ]}
     >
       {/* Header row */}
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <Text style={{ color: colors.text, fontSize: wide ? type.title : 15, fontWeight: '600', flex: 1, minWidth: 0 }} numberOfLines={2}>
-          {t('hubProvider.form')}
-        </Text>
-        <Pressable
+        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+          {heading(form.revision ? 'hubProvider.editHeading' : 'hubProvider.presets')}
+          <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>{t('hubProvider.ownerHint')}</Text>
+        </View>
+        {editorOpen ? <Pressable
           testID="hub-provider-new"
           accessibilityRole="button"
           accessibilityState={{ disabled: busy || reconciling || writeBlockedByUnconfirmed }}
@@ -1488,16 +1520,10 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
               {t('hubProvider.new')}
             </Text>
           )}
-        </Pressable>
+        </Pressable> : null}
       </View>
 
-      {/* Preset chips */}
-      <View style={{ gap: wide ? 8 : 6 }} testID="hub-provider-presets">
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 8, rowGap: 2 }}>
-          <Text style={{ color: colors.textSecondary, fontSize: 13, fontWeight: '600' }}>{t('hubProvider.presets')}</Text>
-          <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>{t('hubProvider.presetsHint')}</Text>
-        </View>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: wide ? 8 : 6 }}>
+      <View testID="hub-provider-presets" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
           {HUB_PROVIDER_PRESETS.map(preset => {
             const selected = activePreset === preset.presetId;
             const chipLabel = t(preset.nameKey);
@@ -1509,57 +1535,48 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                 testID={`hub-provider-preset-${preset.presetId}`}
                 accessibilityRole="button"
                 accessibilityState={{ selected, disabled: presetDisabled }}
+                accessibilityLabel={chipLabel}
+                aria-pressed={selected}
                 disabled={presetDisabled}
                 onFocus={() => setFocusedControl(focusKey)}
                 onBlur={() => setFocusedControl(cur => (cur === focusKey ? null : cur))}
                 onPress={() => choosePreset(preset.presetId, chipLabel)}
                 style={({ pressed }) => ({
-                  minHeight: 44,
+                  flexBasis: '31%',
+                  flexGrow: 1,
                   minWidth: 44,
-                  paddingHorizontal: wide ? 12 : 10,
-                  paddingVertical: 8,
-                  borderRadius: radius.pill,
-                  flexDirection: 'row',
+                  minHeight: editorOpen ? 44 : 78,
+                  paddingVertical: editorOpen ? 5 : spacing.sm,
+                  paddingHorizontal: 3,
+                  borderRadius: radius.control,
+                  flexDirection: editorOpen ? 'row' : 'column',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: 5,
+                  gap: editorOpen ? 4 : 7,
                   backgroundColor: selected
                     ? (pressed ? palette.tonalPressedBg : colors.tonalBg)
-                    : (pressed ? colors.rowActive : colors.inputBg),
+                    : (pressed ? colors.rowActive : colors.card),
                   borderWidth: 1,
                   borderColor: selected ? colors.accent : colors.border,
                   ...(presetDisabled ? { opacity: 0.45 } : null),
                   ...focusRing(focusKey),
                 })}
               >
-                {({ pressed }) => (
-                  <>
-                    {selected ? (
-                      <Ionicons
-                        name="checkmark"
-                        size={14}
-                        color={pressed ? palette.accentPressedText : colors.accent}
-                      />
-                    ) : null}
-                    <Text
-                      style={{
-                        color: selected
-                          ? (pressed ? palette.accentPressedText : colors.accent)
-                          : colors.text,
-                        fontSize: wide ? 13 : 12,
-                        fontWeight: selected ? '600' : '500',
-                      }}
-                    >
-                      {chipLabel}
-                    </Text>
-                  </>
-                )}
+                <ProviderMark id={preset.presetId} size={editorOpen ? (shortTiles ? 15 : 18) : 26} />
+                <Text style={{
+                  color: selected ? colors.accent : colors.text,
+                  fontWeight: selected ? '600' : '500', textAlign: 'center',
+                  fontSize: shortTiles ? 12 : 13, flexShrink: 1,
+                }}>{preset.presetId === 'kimi' ? 'Kimi' : chipLabel}</Text>
+                {selected && !shortTiles ? (
+                  <Ionicons name="checkmark" size={14} color={colors.accent} />
+                ) : null}
               </Pressable>
             );
           })}
-        </View>
       </View>
 
+      {editorOpen ? <>
       {/* Duplicate ID banner on create */}
       {duplicateExistingRow ? (
         <View
@@ -2160,6 +2177,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                       testID={`hub-provider-protocol-${protocol}`}
                       accessibilityRole="radio"
                       accessibilityState={{ selected, disabled: busy }}
+                      aria-checked={selected}
                       disabled={busy}
                       onFocus={() => setFocusedControl(focusKey)}
                       onBlur={() => setFocusedControl(cur => (cur === focusKey ? null : cur))}
@@ -2626,14 +2644,28 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           );
         })()}
       </View>
+      </> : (
+        <View testID="hub-provider-first-step" style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+          <Ionicons name="key-outline" size={16} color={colors.textSecondary} />
+          <Text style={{ flex: 1, color: colors.textSecondary, fontSize: 13, lineHeight: 19 }}>{t('hubProvider.setupHint')}</Text>
+        </View>
+      )}
     </View>
   );
 
   const managementColumn = (
     <View style={{ flex: 1, minWidth: 0, gap: 16 }}>
       <View style={surfaceCardStyle}>
-        {heading('hubProvider.catalog')}
-        {loading ? <ActivityIndicator color={colors.accent} /> : rows?.length === 0 ? <Text style={{ color: colors.textSecondary }}>{t('hubProvider.empty')}</Text> : null}
+        <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center' }}>
+          <Ionicons name="layers-outline" color={colors.accent} size={18} />
+          {heading('hubProvider.catalog')}
+          {rows && <Text style={{ color: colors.textSecondary, fontSize: type.small }}>{rows.length}</Text>}
+        </View>
+        {loading ? <ActivityIndicator color={colors.accent} /> : rows?.length === 0 ? (
+          <Text testID="hub-provider-empty-catalog" style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 19 }}>
+            {t('hubProvider.empty')}
+          </Text>
+        ) : null}
         {rows?.map(p => {
           const badge = verificationBadgeInfo(p);
           const badgeColor = badge.status === 'verified' ? palette.okText : badge.status === 'failed' ? palette.errorText : colors.textMuted;
@@ -2695,7 +2727,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
               </Text>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
                 {button('hubProvider.edit', () => loadRowForEdit(p), busy || reconciling || rowUnconfirmedLocked, false, `hub-provider-edit-${p.id}`)}
-                {button('hubProvider.choose', () => { choose(p.id); setTargets([]); setConfirm(false); setReceipts({}); setV2Receipts({}); }, busy, false, `hub-provider-choose-${p.id}`)}
+                {button(chosen === p.id ? 'hubProvider.distributionSelected' : 'hubProvider.startDistribution', () => {
+                  choose(p.id); setTargets([]); setConfirm(false); setReceipts({}); setV2Receipts({}); setTargetQuery('');
+                }, busy, chosen === p.id, `hub-provider-choose-${p.id}`)}
                 {button(
                   isTesting ? 'hubProvider.testing' : 'hubProvider.test',
                   () => void runConnectivityTest(p),
@@ -3003,15 +3037,74 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         );
       })() : null}
 
+      {!provider && !loading ? (
+        <View style={surfaceCardStyle}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+            <Ionicons name="git-network-outline" size={18} color={colors.accent} />
+            {heading('hubProvider.targetsTitle')}
+          </View>
+          <Text style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 19 }}>
+            {t(rows?.length ? 'hubProvider.selectForTargets' : 'hubProvider.targetsHint')}
+          </Text>
+          <Pressable testID="hub-provider-target-preview" accessibilityRole="button"
+            accessibilityState={{ expanded: previewTargets }} aria-expanded={previewTargets}
+            onPress={() => setPreviewTargets(current => !current)}
+            style={({ pressed }) => ({
+              minHeight: 48, padding: spacing.md, borderRadius: radius.control, gap: spacing.sm,
+              flexDirection: 'row', alignItems: 'center', backgroundColor: pressed ? colors.rowActive : colors.subtleFill,
+            })}>
+            <Text style={{ flex: 1, color: colors.text, fontSize: 13, fontWeight: '500' }}>
+              {t('hubProvider.targetsSummary', { hosts: daemons?.length ?? '—', nodes: v2Nodes?.length ?? '—' })}
+            </Text>
+            <Ionicons name={previewTargets ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textSecondary} />
+          </Pressable>
+          {editorOpen && !previewTargets ? (
+            <Text testID="hub-provider-compatibility-note" style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 18 }}>
+              {t('hubProvider.compatibility')}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+
+      {provider || previewTargets ? <>
       <View style={surfaceCardStyle}>
         {heading('hubProvider.distribute')}
         <Text style={{ color: colors.textSecondary }}>{provider?.label ?? t('hubProvider.choose')}</Text>
-        <Text testID="hub-provider-compatibility-note" style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>
+        <Text testID="hub-provider-compatibility-note" style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 18 }}>
           {t('hubProvider.compatibility')}
         </Text>
+        {provider && !canBind ? (
+          <Text testID="hub-provider-daemon-unavailable" style={{ color: colors.textSecondary, fontSize: 13 }}>
+            {t('hubProvider.daemonRequirements')}
+          </Text>
+        ) : <>
         {daemons === null && !loading ? <Text style={{ color: palette.errorText }}>{t('hubProvider.unconfirmed')}</Text> : daemons?.length === 0 ? <Text style={{ color: colors.textSecondary }}>{t('hubProvider.noDaemons')}</Text> : null}
-        {!!daemons?.length && button('hubProvider.selectAll', () => { setTargets(daemons.map(d => d.daemon_node_id)); setConfirm(false); }, busy || !canBind)}
-        {daemons?.map(d => (
+        {daemons && daemons.length >= 5 ? (
+          <View style={{ gap: spacing.sm }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, borderRadius: radius.control, backgroundColor: colors.inputBg }}>
+              <Ionicons name="search-outline" size={17} color={colors.textSecondary} />
+              <TextInput testID="hub-provider-target-search" value={targetQuery}
+                onChangeText={q => { setTargetQuery(q); setConfirm(false); }} editable={!busy}
+                autoCorrect={false} autoCapitalize="none" placeholder={t('hubProvider.searchHosts')}
+                accessibilityLabel={t('hubProvider.searchHosts')} placeholderTextColor={colors.textMuted}
+                style={{ flex: 1, minWidth: 0, minHeight: 44, color: colors.text }} />
+              {targetQuery ? (
+                <Pressable onPress={() => { setTargetQuery(''); setConfirm(false); }} disabled={busy} accessibilityRole="button"
+                  accessibilityLabel={t('hubProvider.clearHostSearch')}
+                  style={{ width: 44, height: 44, justifyContent: 'center', alignItems: 'center' }}>
+                  <Ionicons name="close-circle" size={18} color={colors.textSecondary} />
+                </Pressable>
+              ) : null}
+            </View>
+            {canBind ? <Text testID="hub-provider-target-total" style={{ color: colors.textSecondary, fontSize: 12 }}>
+              {t('hubProvider.targetSelection', { count: selectedDaemons.length, total: daemons.length })}
+            </Text> : null}
+            {visibleHosts?.length === 0 ? <Text style={{ color: colors.textSecondary }}>{t('hubProvider.noMatchingHosts')}</Text> : null}
+          </View>
+        ) : null}
+        {!!daemons?.length && canBind && !matchTarget && button('hubProvider.selectAll', () => { setTargets(daemons.map(d => d.daemon_node_id)); setConfirm(false); }, busy, false, 'hub-provider-select-all-hosts')}
+        <View style={{ gap: spacing.xs }}>
+        {visibleHosts?.map(d => (
           <View key={d.daemon_node_id} style={{ gap: spacing.xs }}>
             <Pressable
               testID={`hub-provider-target-${d.daemon_node_id}`}
@@ -3019,9 +3112,10 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
               accessibilityState={{ checked: targets.includes(d.daemon_node_id), disabled: busy || !canBind }}
               disabled={busy || !canBind}
               onPress={() => { setTargets(old => old.includes(d.daemon_node_id) ? old.filter(id => id !== d.daemon_node_id) : [...old, d.daemon_node_id]); setConfirm(false); }}
-              style={{ minHeight: 44, justifyContent: 'center', padding: spacing.md, backgroundColor: targets.includes(d.daemon_node_id) ? colors.tonalBg : colors.inputBg, borderRadius: radius.control }}
+              style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, backgroundColor: targets.includes(d.daemon_node_id) ? colors.tonalBg : colors.subtleFill, borderRadius: radius.item }}
             >
-              <Text style={{ color: colors.text }}>{targets.includes(d.daemon_node_id) ? '✓ ' : '○ '}{d.alias}</Text>
+              <Ionicons name={targets.includes(d.daemon_node_id) ? 'checkbox' : 'square-outline'} size={18} color={targets.includes(d.daemon_node_id) ? colors.accent : colors.textSecondary} />
+              <Text style={{ flex: 1, color: colors.text }}>{d.alias}</Text>
             </Pressable>
             {receipts[d.daemon_node_id] !== undefined && (
               <Text testID={`hub-provider-receipt-${d.daemon_node_id}`} style={{ color: receipts[d.daemon_node_id] ? colors.textSecondary : palette.errorText }}>
@@ -3030,6 +3124,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             )}
           </View>
         ))}
+        </View>
         <Text style={{ color: colors.textSecondary }}>{t('hubProvider.confirmHint')}</Text>
         {confirm && provider && (
           <View
@@ -3048,6 +3143,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         {!confirm
           ? button('hubProvider.distribute', () => setConfirm(true), busy || !canBind || !targets.length, false, 'hub-provider-review-distribution')
           : button('hubProvider.confirm', () => void distribute(), busy || !canBind || !targets.length, true, 'hub-provider-confirm-distribution')}
+        </>}
       </View>
 
       <View style={surfaceCardStyle} testID="hub-provider-opencode-v2-apply">
@@ -3110,6 +3206,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           );
         })}
       </View>
+      </> : null}
     </View>
   );
 
@@ -3117,11 +3214,12 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     <ScrollView
       ref={scrollRef}
       testID="hub-providers-real"
+      onLayout={e => setPanelWidth(Math.round(e.nativeEvent.layout.width))}
       style={{ flex: 1, backgroundColor: colors.bg }}
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={{
         paddingHorizontal: wide ? spacing.xl : 16,
-        paddingVertical: wide ? spacing.xl : 12,
+        paddingVertical: wide ? spacing.lg : spacing.sm,
         gap: wide ? 16 : 12,
       }}
     >
@@ -3149,9 +3247,12 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         <Text style={{ color: colors.textSecondary, fontSize: wide ? 13 : 12, lineHeight: wide ? 18 : 17 }}>{t('hubProvider.boundary')}</Text>
         {!secure && <Text style={{ color: palette.errorText }}>{t('providerManagement.insecure')}</Text>}
         {providerHttpWarning(cfg.serverUrl) && (
-          <Text testID="hub-provider-http-advisory" style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
-            {t('providerManagement.httpWarning')}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.sm, backgroundColor: palette.warnSurface, borderRadius: radius.item }}>
+            <Ionicons name="warning-outline" size={16} color={palette.warnText} />
+            <Text testID="hub-provider-http-advisory" style={{ flex: 1, color: palette.warnText, fontSize: 12, lineHeight: 17 }}>
+              {t('providerManagement.httpWarning')}
+            </Text>
+          </View>
         )}
         {!!note && (
           <Text testID="hub-provider-status" accessibilityLiveRegion="polite" style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
@@ -3162,8 +3263,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
 
       {wide ? (
         <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 16 }}>
-          {managementColumn}
           {formCard}
+          {managementColumn}
         </View>
       ) : (
         <View style={{ flexDirection: 'column', alignItems: 'stretch', gap: 16 }}>

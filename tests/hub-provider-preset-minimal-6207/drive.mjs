@@ -540,7 +540,7 @@ try {
     const { ctx, page, pageErrors } = await openProviderPage({ width: 1280, height: 900 }, makeFixture({ themeStyle: 'neutral', themeMode: 'light' }));
     try {
       for (const presetId of COMMON_PRESETS) {
-        await page.getByTestId('hub-provider-new').click();
+        if (presetId !== COMMON_PRESETS[0]) await page.getByTestId('hub-provider-new').click();
         await page.getByTestId(`hub-provider-preset-${presetId}`).click();
         await page.waitForTimeout(80);
         const expanded = await page.getByTestId('hub-provider-advanced-toggle').getAttribute('aria-expanded');
@@ -577,6 +577,7 @@ try {
   {
     const { ctx, page } = await openProviderPage({ width: 1280, height: 900 }, makeFixture({ lang: 'en', themeStyle: 'neutral', themeMode: 'light' }));
     try {
+      await page.getByTestId('hub-provider-target-preview').click();
       const enCompat = await page.getByTestId('hub-provider-compatibility-note').innerText();
       const enBody = await page.getByTestId('hub-providers-real').innerText();
       ck('DoD3 English compatibility copy splits Codex, OpenCode V2, legacy daemon accurately',
@@ -763,7 +764,9 @@ try {
 
       // PNG 15: Error inside collapsed Advanced Settings auto-expands & focuses first offending field
       await page.getByTestId('hub-provider-new').click();
-      // Blank form starts expanded; collapse while untouched, fill Key, submit -> auto-expands & focuses Provider ID!
+      // An explicit Custom choice opens the blank form. Collapse it and submit an incomplete draft.
+      await page.getByTestId('hub-provider-preset-custom').click();
+      await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'hub-provider-field-id');
       await page.getByTestId('hub-provider-advanced-toggle').click();
       ck('PNG15 precondition: blank form collapses before submit', (await page.getByTestId('hub-provider-advanced-toggle').getAttribute('aria-expanded')) === 'false');
       await page.getByTestId('hub-provider-field-key').fill('TEST-ONLY-valid-key');
@@ -872,13 +875,13 @@ try {
   {
     const { ctx, page, pageErrors } = await openProviderPage({ width: 1280, height: 900 }, makeFixture({ themeStyle: 'neutral', themeMode: 'light', secretReferenceSupported: false }));
     try {
+      await page.getByTestId('hub-provider-preset-deepseek').click();
       // Legacy Hub secret_reference_supported=false shows upgrade hint & disables Saved Key segment
       const refDisabled = await page.getByTestId('hub-provider-credential-reference').getAttribute('aria-disabled');
       const refHintVisible = (await page.getByTestId('hub-provider-reference-upgrade').count()) === 1;
       ck('DoD3 legacy Hub without secret_reference_supported disables reference mode & shows upgrade note', refDisabled === 'true' && refHintVisible);
 
       // Disabled provider degrades Save & Test to Save-only with reason
-      await page.getByTestId('hub-provider-preset-deepseek').click();
       await page.getByTestId('hub-provider-advanced-toggle').click();
       await page.getByTestId('hub-provider-field-enabled').click();
       await page.waitForTimeout(80);

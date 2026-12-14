@@ -1140,6 +1140,7 @@ try {
         window.__u6180.statusMode = 'normal';
         window.__anetLayoutSweep.setScreen({ name: 'hubProviders' });
       });
+      await page.getByTestId('hub-provider-target-preview').click();
       await page.getByTestId('hub-provider-opencode-version-gate-n_designer').waitFor({ timeout: 15_000 });
       await page.getByTestId('hub-provider-opencode-version-gate-n_designer').scrollIntoViewIfNeeded();
       await page.waitForTimeout(160);
