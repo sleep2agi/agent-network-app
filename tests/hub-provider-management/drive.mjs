@@ -36,6 +36,13 @@ try {
           cpu_load_1min: 2, cpu_cores: 4, mem_total_gb: 16, mem_used_gb: 8, mem_avail_gb: 8,
           disk_total_gb: 100, disk_used_gb: 50, disk_avail_gb: 50,
         })) };
+        if (url.pathname === '/api/host-supervisors') return {
+          ok: true, count: 7,
+          daemons: Array.from({ length: 7 }, (_, i) => ({
+            daemon_node_id: 'd_sweep_' + (i + 1), alias: '示例-守护-' + (i + 1),
+            hostname: 'office-' + (i + 1), online: true, last_seen_at: new Date().toISOString(),
+          })),
+        };
         if (url.pathname !== '/mcp') return;
         const { name, arguments: a } = JSON.parse(text || '{}').params || {};
         if (name === 'list_network_secrets') return envelope({ ok: true, keys: ['SHARED_API_KEY'] });
@@ -105,8 +112,31 @@ try {
       assert((await page.getByTestId('hub-provider-http-advisory').innerText()).includes('仍可继续保存和下发')); passed++;
       assert.equal(await page.evaluate(() => window.__hubWrites.length), 0); passed++;
     }
+    // A fresh provider page should ask for a service, not credentials for an unknown endpoint.
+    await page.getByTestId('hub-provider-empty-catalog').waitFor();
+    assert.equal(await page.getByTestId('hub-provider-field-key').count(), 0);
+    assert.equal(await page.getByTestId('hub-provider-advanced-panel').count(), 0);
+    assert.equal(await page.getByTestId('hub-provider-target-d_sweep_1').count(), 0);
+    assert.equal(await page.getByTestId('hub-provider-opencode-v2-apply').count(), 0);
+    const presets = page.getByTestId('hub-provider-presets').getByRole('button');
+    const sizes = await presets.evaluateAll(items => items.map(el => {
+      const r = el.getBoundingClientRect();
+      return [r.left, r.top, r.width, r.height, r.right <= innerWidth && r.left >= 0];
+    }));
+    assert.equal(sizes.length, 9);
+    assert.equal(new Set(sizes.map(r => r[1])).size, 3);
+    assert(sizes.every(r => r[2] >= 44 && r[3] >= 44 && r[4])); passed += 7;
+    await page.getByTestId('hub-provider-target-preview').click();
+    await page.getByTestId('hub-provider-target-d_sweep_1').waitFor();
+    assert.equal(await page.getByTestId('hub-provider-target-d_sweep_1').getAttribute('aria-disabled'), 'true');
+    await page.getByTestId('hub-provider-target-preview').click();
+    assert.equal(await page.evaluate(() => window.__hubWrites.length), 0); passed += 2;
+    await page.getByTestId('hub-provider-preset-custom').click();
     for (const [field, value] of Object.entries({ id: 'shared', label: 'Shared fixture', baseUrl, models: 'model-a, model-b', key: 'TEST-ONLY-hub-key' })) await page.getByTestId(`hub-provider-field-${field}`).fill(value);
     if (httpOnly) { await page.getByTestId('hub-provider-endpoint-advisory').waitFor(); passed++; }
+    const responses = page.getByTestId('hub-provider-protocol-openai-responses');
+    await responses.click();
+    assert.equal(await responses.getAttribute('aria-checked'), 'true'); passed++;
     await page.getByTestId('hub-provider-save').click();
     await page.getByTestId('hub-provider-row-shared').waitFor();
     assert.equal(await page.getByTestId('hub-provider-field-key').inputValue(), ''); passed++;
@@ -114,6 +144,21 @@ try {
     assert.equal(await page.evaluate(() => window.__hubBindings.length), 0); passed++;
     await page.getByTestId('hub-provider-choose-shared').click();
     await page.getByTestId('hub-provider-target-d_sweep_1').click();
+    await page.getByTestId('hub-provider-review-distribution').click();
+    await page.getByTestId('hub-provider-distribution-review').waitFor();
+    await page.getByTestId('hub-provider-new').click();
+    assert.equal(await page.getByTestId('hub-provider-distribution-review').count(), 0);
+    assert.equal(await page.getByTestId('hub-provider-target-d_sweep_1').count(), 0);
+    assert.equal(await page.evaluate(() => window.__hubBindings.length), 0); passed += 3;
+    await page.getByTestId('hub-provider-choose-shared').click();
+    await page.getByTestId('hub-provider-target-search').fill('office-1');
+    assert.equal(await page.getByTestId('hub-provider-target-d_sweep_2').count(), 0);
+    assert.equal(await page.getByTestId('hub-provider-select-all-hosts').count(), 0);
+    await page.getByTestId('hub-provider-target-d_sweep_1').click();
+    await page.getByTestId('hub-provider-target-search').fill('office-2');
+    assert.equal(await page.getByTestId('hub-provider-target-d_sweep_1').count(), 0);
+    assert.match(await page.getByTestId('hub-provider-target-total').innerText(), /1 \/ 7/);
+    await page.getByTestId('hub-provider-target-search').fill(''); passed += 4;
     await page.getByTestId('hub-provider-review-distribution').click();
     assert.equal(await page.evaluate(() => window.__hubBindings.length), 0); passed++;
     const review = page.getByTestId('hub-provider-distribution-review');
@@ -149,6 +194,7 @@ try {
       assert((await receipt.innerText()).includes('未确认')); passed++;
     }
     assert.deepEqual(errors, []); passed++;
+    await page.getByTestId('hub-provider-edit-shared').click();
     await page.getByTestId('hub-provider-credential-reference').click();
     await page.getByTestId('hub-provider-secret-SHARED_API_KEY').click();
     assert.equal(await page.getByTestId('hub-provider-field-key').count(), 0); passed++;
@@ -170,5 +216,5 @@ try {
   console.log(httpOnly ? `PASS HTTP Provider core: ${passed} assertions, HTTP advisory/save/confirm/bind/readback, synthetic transport`
     : entryOnly
     ? `PASS phone Provider entry: ${passed}/16 assertions, light + dark, visible/tap/back/zero writes`
-    : `PASS Hub Provider real page: ${passed}/46 assertions, desktop/light + phone/dark (entry + palette asserted)`);
+    : `PASS Hub Provider real page: ${passed}/80 assertions, desktop/light + phone/dark (entry + palette asserted)`);
 } finally { await browser.close(); web.close(); }
