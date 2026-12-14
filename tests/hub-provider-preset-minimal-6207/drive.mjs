@@ -99,7 +99,8 @@ const installFixture = (cfg) => {
     const f = window.__f6207;
     if (url.pathname.startsWith('/api/providers/') && url.pathname.endsWith('/test') && method === 'POST') {
       const providerId = decodeURIComponent(url.pathname.slice('/api/providers/'.length, -'/test'.length));
-      f.tests.push({ providerId, mode: f.testMode, networkId: url.searchParams.get('network_id') || f.networkId });
+      const protocol = JSON.parse(text || '{}').protocol ?? null;
+      f.tests.push({ providerId, protocol, mode: f.testMode, networkId: url.searchParams.get('network_id') || f.networkId });
       const target = f.providers.find(p => p.id === providerId);
       if (f.testMode === 'unsupported') return { __status: 404, error: 'not_found' };
       if (f.testMode === 'forbidden') return { __status: 403, error: 'forbidden' };
@@ -123,7 +124,7 @@ const installFixture = (cfg) => {
           verified_at: remoteNewer.verified_at,
           verification_message: remoteNewer.verification_message,
           verification_latency_ms: 95,
-          probe: { reachable: true, endpoint: '/models', http_status: 200, reason: 'ok' },
+          probe: { protocol: protocol ?? target.protocol, reachable: true, endpoint: '/models', http_status: 200, reason: 'ok' },
           provider: remoteNewer,
           discovered_models: ['stale-rev-model'],
         };
@@ -145,7 +146,7 @@ const installFixture = (cfg) => {
           verified_at: updated.verified_at,
           verification_message: updated.verification_message,
           verification_latency_ms: 110,
-          probe: { reachable: true, endpoint: '/models', http_status: 200, reason: 'ok' },
+          probe: { protocol: protocol ?? target.protocol, reachable: true, endpoint: '/models', http_status: 200, reason: 'ok' },
           provider: updated,
         };
       }
@@ -160,7 +161,7 @@ const installFixture = (cfg) => {
           verified_at: updated.verified_at,
           verification_message: updated.verification_message,
           verification_latency_ms: 145,
-          probe: { reachable: false, endpoint: '/models', http_status: 401, reason: 'auth_fail' },
+          probe: { protocol: protocol ?? target.protocol, reachable: false, endpoint: '/models', http_status: 401, reason: 'auth_fail' },
           provider: updated,
         };
       }
@@ -175,7 +176,7 @@ const installFixture = (cfg) => {
           verified_at: updated.verified_at,
           verification_message: updated.verification_message,
           verification_latency_ms: 8000,
-          probe: { reachable: false, endpoint: '/models', http_status: null, reason: 'timeout' },
+          probe: { protocol: protocol ?? target.protocol, reachable: false, endpoint: '/models', http_status: null, reason: 'timeout' },
           provider: updated,
         };
       }
@@ -195,7 +196,8 @@ const installFixture = (cfg) => {
         verified_at: updated.verified_at,
         verification_message: updated.verification_message,
         verification_latency_ms: 182,
-        probe: { reachable: true, endpoint: '/models', http_status: 200, reason: 'ok' },
+        probe: { reachable: true, endpoint: '/models', http_status: 200, reason: 'ok',
+          protocol: f.testMode === 'wrong-protocol' ? target.protocol : protocol ?? target.protocol },
         provider: updated,
         discovered_models: Array.isArray(f.discoveredModelsOverride) ? f.discoveredModelsOverride : target.models,
       };
@@ -233,6 +235,10 @@ const installFixture = (cfg) => {
           hadKey: Object.hasOwn(a.provider, 'key'),
           secretKeyRef: a.provider.secretKeyRef ?? null,
         });
+        if (f.saveMode === 'reject-endpoints' && a.provider.endpoints) {
+          return envelope({ ok: false, error: 'invalid_hub_provider' });
+        }
+        if (f.saveMode === 'omit-endpoints') delete a.provider.endpoints;
         if (f.saveMode === 'unconfirmed') {
           return { __status: 409, error: 'revision_conflict' };
         }
@@ -262,7 +268,7 @@ const installFixture = (cfg) => {
           source: 'hub',
           credential_present: true,
           verification: 'not_checked',
-          compatible_runtimes: a.provider.protocol === 'openai-responses' ? ['codex-tui'] : [],
+          compatible_runtimes: a.provider.protocol === 'openai-responses' || a.provider.endpoints?.['openai-responses'] ? ['codex-tui'] : [],
           ...(secretKeyRef ? { secret_key_ref: secretKeyRef } : {}),
         };
         f.providers = [...f.providers.filter(p => p.id !== saved.id), saved];
@@ -444,7 +450,115 @@ const interactionSummary = {
   tenThemeContrast: [],
 };
 
+// #6266: use a single credential across named endpoints. Protocol tests do not write configuration.
+async function checkProviderProtocols() {
+  const { ctx, page, pageErrors } = await openProviderPage({ width: 1280, height: 900 }, makeFixture({}));
+  const get = id => page.getByTestId('hub-provider-' + id);
+  try {
+    await get('preset-deepseek').click();
+    await get('advanced-toggle').click();
+    await get('protocol-anthropic-messages').click();
+    assert.equal(await get('field-baseUrl').inputValue(), 'https://api.deepseek.com/anthropic');
+    assert.equal(await get('field-secondary-endpoint').inputValue(), 'https://api.deepseek.com/v1');
+    await get('protocol-openai-responses').click();
+    assert.equal(await get('field-baseUrl').inputValue(), 'https://api.deepseek.com');
+    assert.equal(await get('field-other-endpoint').inputValue(), 'https://api.deepseek.com/v1');
+    await get('advanced-toggle').click();
+    await get('field-key').fill('TEST-ONLY-protocols');
+    await get('save-and-test').click();
+    await get('tested-protocol').waitFor();
+    const urls = await page.evaluate(() => window.__f6207.providers[0].endpoints);
+    assert.deepEqual(urls, {
+      'openai-responses': 'https://api.deepseek.com',
+      'openai-chat-completions': 'https://api.deepseek.com/v1',
+      'anthropic-messages': 'https://api.deepseek.com/anthropic',
+    });
+    ck('Three protocol URLs survive primary changes and one save', (await get('tested-protocol').innerText()).includes('Responses'));
+    const card = get('test-result-deepseek');
+    const tests = [
+      ['probe-deepseek-anthropic-messages', 'Messages'],
+      ['probe-deepseek-openai-chat-completions', 'Chat Completions'],
+      ['test-deepseek', 'Responses'],
+    ];
+    const summary = get('verification-deepseek');
+    await summary.getByText('已验证 1/3').waitFor({ timeout: 4500 });
+    for (const [button, name] of tests) {
+      await get(button).click();
+      await card.getByText(new RegExp('^' + name + ' ·')).waitFor({ timeout: 4500 });
+    }
+    ck('A confirmed protocol still shows its own result when a different protocol is tested',
+      (await summary.innerText()).includes('3/3')
+      && (await Promise.all(tests.map(([id]) => get(id).getAttribute('aria-label')))).every(label => label?.endsWith('已验证')));
+    const traffic = await page.evaluate(() => ({
+      writes: window.__f6207.writes.length,
+      probes: window.__f6207.tests.map(t => t.protocol),
+    }));
+    assert.deepEqual(traffic, { writes: 1, probes: ['openai-responses', 'anthropic-messages', 'openai-chat-completions', 'openai-responses'] });
+    ck('A protocol test sends one probe with no configuration writes', !await page.evaluate(() => document.body.innerText.includes('TEST-ONLY-protocols')));
+    await page.evaluate(() => { window.__f6207.testMode = 'wrong-protocol'; });
+    await get('probe-deepseek-anthropic-messages').click();
+    await card.getByText(/未确认测试的协议/).waitFor({ timeout: 4500 });
+    ck('Wrong probe protocol clears only the unconfirmed result',
+      (await summary.innerText()).includes('2/3') && pageErrors.length === 0
+      && (await get('probe-deepseek-anthropic-messages').getAttribute('aria-label')).endsWith('未验证'));
+    await page.evaluate(() => { window.__f6207.testMode = 'auth_fail'; });
+    await get('probe-deepseek-openai-chat-completions').click();
+    await summary.getByText('已验证 1/3').waitFor({ timeout: 4500 });
+    ck('One failure cannot wipe the Responses result or leave Chat green',
+      (await get('test-deepseek').getAttribute('aria-label')).endsWith('已验证')
+      && (await get('probe-deepseek-openai-chat-completions').getAttribute('aria-label')).endsWith('验证失败'));
+    await get('edit-deepseek').click();
+    await get('advanced-toggle').click();
+    assert.equal(await get('field-secondary-endpoint').inputValue(), urls['anthropic-messages']);
+    assert.equal(await get('field-other-endpoint').inputValue(), urls['openai-chat-completions']);
+    ck('Reopening preserves endpoints and never repopulates the key', (await get('field-key').inputValue()) === '');
+  } finally {
+    await ctx.close();
+  }
+  // Users on small displays must be able to change their choice without scrolling past the form.
+  {
+    const { ctx, page } = await openProviderPage({ width: 320, height: 750 }, makeFixture({}));
+    const narrow = id => page.getByTestId('hub-provider-' + id);
+    try {
+      await narrow('preset-deepseek').click();
+      const change = narrow('change-preset');
+      await change.waitFor({ timeout: 4500 });
+      await narrow('field-key').fill('TEST-ONLY-small');
+      const visible = await narrow('save-and-test').evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.bottom - 2);
+        return rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight && el.contains(hit)
+          && document.documentElement.scrollWidth <= innerWidth;
+      });
+      ck('320px: entire save action fits above the navigation', visible);
+      await change.click();
+      await narrow('preset-openai').click();
+      await change.waitFor({ timeout: 4500 });
+      ck('Changing vendor on a narrow screen clears the old credential', await narrow('field-key').inputValue() === '');
+    } finally {
+      await ctx.close();
+    }
+  }
+  for (const mode of ['reject-endpoints', 'omit-endpoints']) {
+    const { ctx, page } = await openProviderPage({ width: 390, height: 844 }, makeFixture({}));
+    try {
+      await page.evaluate(value => { window.__f6207.saveMode = value; }, mode);
+      await page.getByTestId('hub-provider-preset-deepseek').click();
+      await page.getByTestId('hub-provider-field-key').fill('TEST-ONLY-old');
+      await page.getByTestId('hub-provider-save-and-test').click();
+      const status = page.getByTestId('hub-provider-save-test-status');
+      await status.getByText(/只保存了主协议/).waitFor({ timeout: 4500 });
+      const traffic = await page.evaluate(() => [window.__f6207.writes.length, window.__f6207.tests.length]);
+      assert.deepEqual(traffic, [mode === 'omit-endpoints' ? 1 : 2, 0]);
+      ck('Single-protocol receipt is explicit for ' + mode, !/验证通过/.test(await status.innerText()));
+    } finally {
+      await ctx.close();
+    }
+  }
+}
+
 try {
+  await checkProviderProtocols();
   // ═══════════════════════════════════════════════════════════════════════════
   // 1. PNG 01–08: 390×844 & 1280×900 × (neutral, warm-glow) × (light, dark)
   //    DeepSeek create collapsed first-screen geometry & layout assertions
@@ -522,7 +636,7 @@ try {
           JSON.stringify(geom));
       } else {
         ck(`${file}: Desktop card padding=20, radius=16, full summary`,
-          geom.cardPadLeft === 20 && geom.cardRadius === 16 && geom.summaryText === 'DeepSeek · deepseek-chat, deepseek-reasoner · 官方地址',
+          geom.cardPadLeft === 20 && geom.cardRadius === 16 && geom.summaryText === 'DeepSeek · deepseek-flash, deepseek-v4-pro · 官方地址',
           JSON.stringify(geom));
       }
       ck(`${file}: Zero page errors & zero horizontal overflow`, pageErrors.length === 0 && geom.overflowX <= 0, `errors=${pageErrors.length} overflow=${geom.overflowX}`);
@@ -562,6 +676,10 @@ try {
       await page.getByTestId('hub-provider-preset-minimax').click();
       await page.waitForTimeout(120);
       const minimaxNote = await page.getByTestId('hub-provider-minimax-note').innerText();
+      const routes = await page.getByTestId('hub-provider-routes').innerText();
+      ck('MiniMax previews runtime protocols before expanding distribution targets',
+        routes.includes('Claude Code') && routes.includes('Messages') && routes.includes('Chat Completions'));
+      await page.getByTestId('hub-provider-target-preview').click();
       const compatText = await page.getByTestId('hub-provider-compatibility-note').innerText();
       ck('MiniMax shows anthropic-messages note and compatibility splits Codex/OpenCode V2/legacy daemon',
         minimaxNote.includes('anthropic-messages') && compatText.includes('openai-responses') && compatText.includes('openai-chat-completions') && compatText.includes('anthropic-messages') && compatText.includes('旧 Daemon'),
@@ -641,16 +759,16 @@ try {
         id: 'deepseek',
         label: 'DeepSeek',
         enabled: true,
-        protocol: 'openai-chat-completions',
-        baseUrl: 'https://api.deepseek.com/v1',
-        models: ['deepseek-chat', 'deepseek-reasoner'],
+        protocol: 'openai-responses',
+        baseUrl: 'https://api.deepseek.com',
+        models: ['deepseek-flash', 'deepseek-v4-pro'],
         revision: 2,
         updated_at: Date.now() - 60_000,
         source: 'hub',
         credential_present: true,
         verification: 'verified',
         verification_latency_ms: 140,
-        compatible_runtimes: [],
+        compatible_runtimes: ['codex-tui'],
       },
       {
         id: 'deepseek-proxy',
@@ -924,7 +1042,7 @@ try {
       await page.getByTestId('hub-provider-preset-deepseek').click();
       await page.waitForTimeout(160);
 
-      const layout320 = await page.evaluate(() => {
+      const measure320 = () => page.evaluate(() => {
         const overflowX = document.documentElement.scrollWidth - window.innerWidth;
         const segKeyText = document.querySelector('[data-testid="hub-provider-credential-key"]')?.textContent?.trim() || '';
         const segRefText = document.querySelector('[data-testid="hub-provider-credential-reference"]')?.textContent?.trim() || '';
@@ -955,20 +1073,35 @@ try {
             if (ox > 1 && oy > 1) overlaps.push([a.tid, b.tid, ox, oy]);
           }
         }
-        return { overflowX, segKeyText, segRefText, buttonsStacked, count: rects.length, tooSmall, overlaps };
+        return { overflowX, segKeyText, segRefText, buttonsStacked, ids: rects.map(r => r.tid), tooSmall, overlaps };
       });
 
+      const layout320 = await measure320();
+      const required = ['change-preset', 'field-key', 'credential-key', 'credential-reference', 'advanced-toggle', 'save-and-test', 'save'];
+      ck('PNG18 compact form exposes all expected controls',
+        required.every(name => layout320.ids.includes('hub-provider-' + name)), layout320.ids.join(', '));
       ck('PNG18 320px+17px zero horizontal overflow', layout320.overflowX <= 0, `overflow=${layout320.overflowX}`);
       ck('PNG18 320px+17px uses compact segment labels & stacks buttons vertically',
         layout320.segKeyText === '新密钥' && layout320.segRefText === '已存密钥' && layout320.buttonsStacked,
         JSON.stringify(layout320));
       ck('PNG18 320px+17px all interactive hit targets >=44x44 with 0 overlaps',
-        layout320.count >= 12 && layout320.tooSmall.length === 0 && layout320.overlaps.length === 0,
+        layout320.tooSmall.length === 0 && layout320.overlaps.length === 0,
         JSON.stringify({ tooSmall: layout320.tooSmall, overlaps: layout320.overlaps }));
       await shot(page, '18-phone-320-17px-large-font.png', '320px + 17px large font: 0 overflow, compact segment labels, >=44x44 hit targets');
       await page.getByTestId('hub-provider-save').scrollIntoViewIfNeeded();
       await page.waitForTimeout(100);
       await shot(page, '19-phone-320-17px-actions.png', '320px + 17px large font: two-line summary/disclosure & stacked action buttons');
+
+      // The full preset grid collapses to a single switch on narrow screens. Check both states.
+      await page.getByTestId('hub-provider-change-preset').click();
+      await page.getByTestId('hub-provider-preset-deepseek').waitFor();
+      const expanded = await measure320();
+      ck('PNG18 expanded picker: all 9 vendors and form controls fit, >=44x44 without overlap',
+        expanded.ids.length >= 12 && expanded.ids.filter(id => id.startsWith('hub-provider-preset-')).length === 9
+        && expanded.overflowX <= 0 && !expanded.tooSmall.length && !expanded.overlaps.length,
+        JSON.stringify(expanded));
+      await page.getByTestId('hub-provider-preset-deepseek').click();
+      await page.getByTestId('hub-provider-change-preset').waitFor();
 
       // Keyboard: Enter and Space toggle disclosure; collapsed fields unfocusable by Tab!
       const toggle = page.getByTestId('hub-provider-advanced-toggle');

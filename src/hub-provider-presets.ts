@@ -69,13 +69,16 @@ export const HUB_PROVIDER_PRESETS: readonly HubProviderPreset[] = [
     id: 'deepseek',
     defaultLabel: 'DeepSeek',
     builtInLabels: ['DeepSeek'],
-    protocol: 'openai-chat-completions',
-    baseUrl: 'https://api.deepseek.com/v1',
+    // DeepSeek's Codex integration uses Responses at the API root.
+    // https://api-docs.deepseek.com/quick_start/agent_integrations/codex/
+    protocol: 'openai-responses',
+    baseUrl: 'https://api.deepseek.com',
     endpoints: {
+      'openai-responses': 'https://api.deepseek.com',
       'openai-chat-completions': 'https://api.deepseek.com/v1',
       'anthropic-messages': 'https://api.deepseek.com/anthropic',
     },
-    models: ['deepseek-chat', 'deepseek-reasoner'],
+    models: ['deepseek-flash', 'deepseek-v4-pro'],
   },
   {
     presetId: 'openrouter',
@@ -261,7 +264,8 @@ export function detectHubProviderPresetId(
   if (!normUrl && !normId) return null;
   for (const preset of HUB_PROVIDER_PRESETS) {
     if (preset.presetId === 'custom') continue;
-    if (normUrl && normalizeHubProviderEndpointUrl(preset.baseUrl) === normUrl) return preset.presetId;
+    if (normUrl && [preset.baseUrl, ...Object.values(preset.endpoints ?? {})]
+      .some(url => normalizeHubProviderEndpointUrl(url) === normUrl)) return preset.presetId;
   }
   for (const preset of HUB_PROVIDER_PRESETS) {
     if (preset.presetId === 'custom') continue;
@@ -422,8 +426,13 @@ export function buildHubProviderSummary(
       ? translate('hubProvider.summary.modelsCount', { count: models.length })
       : fullModels;
 
-  const urlPresetMatch = HUB_PROVIDER_PRESETS.find(
-    p => p.presetId !== 'custom' && sameHubProviderEndpoint(form.baseUrl, p.baseUrl),
+  // An official primary URL must not lend its badge to an unrelated secondary host.
+  const urlPresetMatch = HUB_PROVIDER_PRESETS.find(p =>
+    p.presetId !== 'custom' && listHubProviderSupportedProtocols(form).every(protocol => {
+      const actual = protocol === form.protocol ? form.baseUrl : form.endpoints?.[protocol];
+      const expected = protocol === p.protocol ? p.baseUrl : p.endpoints?.[protocol];
+      return !!actual && !!expected && sameHubProviderEndpoint(actual, expected);
+    }),
   );
   const isOfficialEndpoint = Boolean(urlPresetMatch);
   const host = extractHubProviderHostname(form.baseUrl);
@@ -435,7 +444,9 @@ export function buildHubProviderSummary(
   const isDisabled = !form.enabled;
   const supportedProtocols = listHubProviderSupportedProtocols(form);
   const isDualProtocol = providerHasDualOpenAiAndAnthropic(form);
-  const dualProtocolText = isDualProtocol ? translate('hubProvider.summary.dualProtocol') : null;
+  const dualProtocolText = supportedProtocols.length === 3
+    ? translate('hubProvider.summary.threeProtocols')
+    : isDualProtocol ? translate('hubProvider.summary.dualProtocol') : null;
 
   const parts = [name, modelsText, endpointText];
   if (isModified) parts.push(translate('hubProvider.summary.modified'));

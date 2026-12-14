@@ -39,6 +39,21 @@ export function secondaryProtocolForPrimary(primary: HubProviderProtocol): HubPr
   return primary === 'anthropic-messages' ? 'openai-chat-completions' : 'anthropic-messages';
 }
 
+/** Switch the probe/default protocol without moving a URL to a different API. */
+export function switchHubProviderProtocol(form: HubProviderForm, protocol: HubProviderProtocol): HubProviderForm {
+  if (form.protocol === protocol) return form;
+  const map = getHubProviderEndpointsMap(form);
+  if (Object.keys(map).length < 2 && !map[protocol]) return { ...form, protocol };
+  // No configured URL for the new protocol? Ask for it instead of guessing a path.
+  return { ...form, protocol, baseUrl: map[protocol] ?? '', endpoints: map };
+}
+
+export const HUB_PROTOCOL_LABELS = {
+  'openai-responses': 'Responses',
+  'openai-chat-completions': 'Chat Completions',
+  'anthropic-messages': 'Messages',
+} satisfies Record<HubProviderProtocol, string>;
+
 /** Build effective protocol -> baseUrl map with top-level `(protocol, baseUrl)` authoritative. */
 export function getHubProviderEndpointsMap(provider: {
   protocol: HubProviderProtocol;
@@ -490,6 +505,7 @@ export type HubProviderSaveTestPhase =
   | 'idle'
   | 'saving'
   | 'saved_only'
+  | 'saved_primary_only'
   | 'save_unconfirmed'
   | 'reconciled_committed'
   | 'reconciled_not_committed'
@@ -559,7 +575,7 @@ function remoteMatchesPendingIntent(remote: HubProvider, intent: HubProviderPend
   for (let i = 0; i < intent.models.length; i += 1) {
     if (remote.models[i] !== intent.models[i]) return false;
   }
-  if (remote.endpoints !== undefined && !hubProviderEndpointsEqual(remote.endpoints, intent.endpoints)) return false;
+  if (!hubProviderEndpointsEqual(remote.endpoints, intent.endpoints)) return false;
   if (intent.secretKeyRef && remote.secret_key_ref !== intent.secretKeyRef) return false;
   return true;
 }
