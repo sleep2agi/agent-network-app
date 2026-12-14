@@ -576,7 +576,67 @@ async function checkProviderProtocols() {
   }
 }
 
+// Cover the real scroll container, including the mobile navigation inset.
+// Check the receipt without locator.click() or scrolling it into view.
+async function checkSaveFeedback() {
+  for (const kind of ['save', 'failed', 'moved', 'visible']) {
+    const phone = kind === 'visible';
+    const { ctx, page, pageErrors } = await openProviderPage(
+      phone ? { width: 390, height: 844 } : { width: 1280, height: 860 },
+      makeFixture({ themeStyle: 'warm-glow' }), { dpr: 1 });
+    const get = id => page.getByTestId('hub-provider-' + id);
+    const panel = page.getByTestId('hub-providers-real');
+    const scrollY = () => panel.evaluate(el => el.scrollTop);
+    try {
+      await get('preset-custom').click();
+      await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'hub-provider-field-baseUrl');
+      await get('field-baseUrl').fill('https://api.test/v1');
+      await get('protocol-openai-responses').click();
+      await get('field-models').fill('model-a, model-b');
+      await get('field-id').fill('my-gateway');
+      await get('field-label').fill('团队网关');
+      await get('field-key').fill('TEST-ONLY-feedback');
+      const button = get(kind === 'failed' ? 'save-and-test' : 'save');
+      await button.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await page.evaluate(k => {
+        if (k === 'failed') window.__f6207.testMode = 'auth_fail';
+        if (k === 'moved') window.__stubDelayMs = 600;
+      }, kind);
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+      const box = await button.boundingBox();
+      const startY = await scrollY();
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      if (kind === 'moved') await panel.evaluate(el => { el.scrollTop = 0; });
+      const receipt = get('save-test-status');
+      await receipt.getByText(kind === 'failed' ? /已保存，测试未通过/ : /Hub 已确认保存/).waitFor({ timeout: 6000 });
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+      if (kind !== 'moved') {
+        await page.waitForFunction(() => {
+          const view = document.querySelector('[data-testid="hub-providers-real"]').getBoundingClientRect();
+          const status = document.querySelector('[data-testid="hub-provider-save-test-status"]').getBoundingClientRect();
+          return status.top >= view.top && status.bottom <= view.bottom + 1;
+        }, undefined, { timeout: 4000 });
+      }
+      const y = await scrollY();
+      const bounds = await panel.boundingBox();
+      const result = await receipt.boundingBox();
+      ck(kind + ': saved receipt is announced only once', await get('status').count() === 0);
+      if (kind === 'moved') {
+        ck('Delayed save preserves the reader’s scroll', y === 0 && startY > 0);
+      } else {
+        ck(kind + ': save feedback fits inside the visible panel', result.y >= bounds.y && result.y + result.height <= bounds.y + bounds.height + 1);
+        if (kind === 'visible') ck('No extra scroll for a visible result', y === startY);
+      }
+      assert.deepEqual(await page.evaluate(() => [window.__f6207.writes.length, window.__f6207.tests.length]), [1, kind === 'failed' ? 1 : 0]);
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      await ctx.close();
+    }
+  }
+}
+
 try {
+  await checkSaveFeedback();
   await checkProviderProtocols();
   // ═══════════════════════════════════════════════════════════════════════════
   // 1. PNG 01–08: 390×844 & 1280×900 × (neutral, warm-glow) × (light, dark)
