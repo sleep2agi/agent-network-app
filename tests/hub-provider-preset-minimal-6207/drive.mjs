@@ -92,6 +92,7 @@ const installFixture = (cfg) => {
     saveMode: 'ok',       // 'ok' | 'unconfirmed'
     saveDelayMs: 0,
     testDelayMs: 0,
+    discoveredModelsOverride: null,
   };
 
   window.__routeOverride = (url, text, method) => {
@@ -196,7 +197,7 @@ const installFixture = (cfg) => {
         verification_latency_ms: 182,
         probe: { reachable: true, endpoint: '/models', http_status: 200, reason: 'ok' },
         provider: updated,
-        discovered_models: target.models,
+        discovered_models: Array.isArray(f.discoveredModelsOverride) ? f.discoveredModelsOverride : target.models,
       };
     }
 
@@ -243,6 +244,10 @@ const installFixture = (cfg) => {
               label: `${existing.label} (远端并发更新)`,
               models: ['remote-concurrent-model'],
               revision: existing.revision + 1,
+              verification: 'not_checked',
+              verified_at: null,
+              verification_message: null,
+              verification_latency_ms: null,
               updated_at: Date.now(),
             };
             f.providers = [...f.providers.filter(p => p.id !== concurrent.id), concurrent];
@@ -1074,16 +1079,58 @@ try {
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // 9. R1 #88608 Mandatory Regression Suite:
+  // 9. R1 #88608 & #88617 Mandatory Regression Suite:
   //    (A) Version-bound test result (rev 2 saved, rev 3 returned -> 0 false verified),
   //        authoritative verification='failed' with reachable=true -> failed + retry (0 writes + 1 test),
   //        editing baseUrl after verified clears stale success banner immediately.
   //    (B) save_unconfirmed write protection + read-only reconciliation:
-  //        (i) edit committed on Hub but receipt dropped -> repeat clicks + refresh = 1 write, 0 tests -> synced baseline + can test (0 writes + 1 test);
-  //        (ii) 409 concurrent revision conflict -> repeat clicks + refresh = 1 write, 0 tests -> conflict banner blocks silent overwrite -> explicit Load Remote Version.
+  //        (i) edit committed on Hub but receipt dropped -> Custom/preset/same-edit/save bypass attempts + refresh = 1 write, 0 tests -> synced baseline + can test (0 writes + 1 test);
+  //        (ii) 409 concurrent revision conflict (v2 verified -> remote v3 not_checked) -> bypass attempts + refresh = 1 write, 0 tests -> stale v2 diagnostics/chips evicted immediately on card & form -> explicit Load Remote Version -> independent v3 test shows only v3 results.
   //    (C) Discovered-model chips at BOTH 1280×900 & 390×844 (left card + expanded form):
-  //        real Pressable >= 44×44, 0 overlaps, real edge-click toggle, 2px keyboard focus ring >= 3:1.
+  //        real Pressable >= 44×44, 0 overlaps, shared edge-click toggle + 2px solid keyboard focus ring helper.
   // ═══════════════════════════════════════════════════════════════════════════
+  const assertDiscoveredChipInteractions = async (targetPage, labelPrefix, providerId, modelId) => {
+    const cardChip = targetPage.getByTestId(`hub-provider-card-discovered-model-${providerId}-${modelId}`);
+    await cardChip.scrollIntoViewIfNeeded();
+    await cardChip.focus();
+    await targetPage.waitForTimeout(50);
+    const cardChipRing = await targetPage.evaluate(() => {
+      const el = document.activeElement;
+      const cs = el ? getComputedStyle(el) : null;
+      return { tid: el?.getAttribute('data-testid'), widthPx: parseFloat(cs?.outlineWidth || '0') || 0, style: cs?.outlineStyle, color: cs?.outlineColor };
+    });
+    ck(`R1-3 ${labelPrefix} left-card discovered-model chip renders 2px solid keyboard focus ring`,
+      cardChipRing.tid === `hub-provider-card-discovered-model-${providerId}-${modelId}` && cardChipRing.widthPx >= 2 && cardChipRing.style === 'solid',
+      JSON.stringify(cardChipRing));
+    const cBox = await cardChip.boundingBox();
+    await targetPage.mouse.click(cBox.x + cBox.width / 2, cBox.y + 3);
+    await targetPage.waitForTimeout(80);
+    const modelsAfterCardEdgeClick = await targetPage.getByTestId('hub-provider-field-models').inputValue();
+    ck(`R1-3 ${labelPrefix} top-edge click (y+3) on 44px left-card discovered chip toggles model out of form`,
+      !modelsAfterCardEdgeClick.includes(modelId),
+      `models="${modelsAfterCardEdgeClick}"`);
+
+    const formChip = targetPage.getByTestId(`hub-provider-discovered-model-${modelId}`);
+    await formChip.scrollIntoViewIfNeeded();
+    await formChip.focus();
+    await targetPage.waitForTimeout(50);
+    const formChipRing = await targetPage.evaluate(() => {
+      const el = document.activeElement;
+      const cs = el ? getComputedStyle(el) : null;
+      return { tid: el?.getAttribute('data-testid'), widthPx: parseFloat(cs?.outlineWidth || '0') || 0, style: cs?.outlineStyle, color: cs?.outlineColor };
+    });
+    ck(`R1-3 ${labelPrefix} expanded-form discovered-model chip renders 2px solid keyboard focus ring`,
+      formChipRing.tid === `hub-provider-discovered-model-${modelId}` && formChipRing.widthPx >= 2 && formChipRing.style === 'solid',
+      JSON.stringify(formChipRing));
+    const fBox = await formChip.boundingBox();
+    await targetPage.mouse.click(fBox.x + fBox.width / 2, fBox.y + fBox.height - 3);
+    await targetPage.waitForTimeout(80);
+    const modelsAfterFormEdgeClick = await targetPage.getByTestId('hub-provider-field-models').inputValue();
+    ck(`R1-3 ${labelPrefix} bottom-edge click (y+h-3) on 44px expanded-form discovered chip toggles model back in`,
+      modelsAfterFormEdgeClick.includes(modelId),
+      `models="${modelsAfterFormEdgeClick}"`);
+  };
+
   {
     const { ctx, page, pageErrors } = await openProviderPage(
       { width: 1280, height: 900 },
@@ -1153,7 +1200,7 @@ try {
         staleBannerAfterEdit === 0 && reauthVisibleAfterEdit === 1,
         `statusCount=${staleBannerAfterEdit} reauthCount=${reauthVisibleAfterEdit}`);
 
-      // (B1) save_unconfirmed: edit committed on Hub but HTTP receipt dropped (502) -> write locked, repeat clicks + refresh = 1 write, 0 tests -> reconcile syncs baseline + offers test
+      // (B1) save_unconfirmed: edit committed on Hub but HTTP receipt dropped (502) -> write locked across preset/custom/same-edit bypass attempts + repeat clicks + refresh = 1 write, 0 tests -> reconcile syncs baseline + offers test
       await page.getByTestId('hub-provider-edit-kimi').click();
       await page.getByTestId('hub-provider-advanced-toggle').click();
       await page.getByTestId('hub-provider-field-label').fill('Kimi Edited Drop');
@@ -1164,35 +1211,69 @@ try {
       });
       await page.getByTestId('hub-provider-save-and-test').click();
       await page.waitForFunction(() => (document.querySelector('[data-testid="hub-provider-save-test-status"]')?.textContent || '').includes('保存待确认'), null, { timeout: 8000 });
-      const saveBtnDisabledOnUnconfirmed = await page.getByTestId('hub-provider-save-and-test').getAttribute('aria-disabled');
-      const saveOnlyDisabledOnUnconfirmed = await page.getByTestId('hub-provider-save').getAttribute('aria-disabled');
-      // Forced repeat clicks while save_unconfirmed MUST produce 0 extra writes & 0 tests
+      const dropLockAttrs = {
+        presetCustom: await page.getByTestId('hub-provider-preset-custom').getAttribute('aria-disabled'),
+        presetKimi: await page.getByTestId('hub-provider-preset-kimi').getAttribute('aria-disabled'),
+        editKimi: await page.getByTestId('hub-provider-edit-kimi').getAttribute('aria-disabled'),
+        newBtn: await page.getByTestId('hub-provider-new').getAttribute('aria-disabled'),
+        saveAndTest: await page.getByTestId('hub-provider-save-and-test').getAttribute('aria-disabled'),
+        saveOnly: await page.getByTestId('hub-provider-save').getAttribute('aria-disabled'),
+      };
+      // Attempt every bypass path (#88617): click Custom, re-select Kimi preset, try same-item left-card Edit, then click both Save buttons
+      await page.getByTestId('hub-provider-preset-custom').click({ force: true }).catch(() => {});
+      await page.getByTestId('hub-provider-preset-kimi').click({ force: true }).catch(() => {});
+      await page.getByTestId('hub-provider-edit-kimi').click({ force: true }).catch(() => {});
       await page.getByTestId('hub-provider-save-and-test').click({ force: true }).catch(() => {});
       await page.getByTestId('hub-provider-save').click({ force: true }).catch(() => {});
       await page.waitForTimeout(80);
+      const dropLockStillActive = {
+        saveAndTest: await page.getByTestId('hub-provider-save-and-test').getAttribute('aria-disabled'),
+        saveOnly: await page.getByTestId('hub-provider-save').getAttribute('aria-disabled'),
+        status: await page.getByTestId('hub-provider-save-test-status').innerText(),
+        counts: await page.evaluate(() => ({ writes: window.__f6207.writes.length, tests: window.__f6207.tests.length })),
+      };
+      ck('R1-2a #88617 save_unconfirmed write lock cannot be cleared by Custom/same-preset/same-item-edit clicks (remains 1 write, 0 tests)',
+        dropLockAttrs.presetCustom === 'true'
+          && dropLockAttrs.presetKimi === 'true'
+          && dropLockAttrs.editKimi === 'true'
+          && dropLockAttrs.newBtn === 'true'
+          && dropLockAttrs.saveAndTest === 'true'
+          && dropLockAttrs.saveOnly === 'true'
+          && dropLockStillActive.saveAndTest === 'true'
+          && dropLockStillActive.saveOnly === 'true'
+          && dropLockStillActive.status.includes('保存待确认')
+          && dropLockStillActive.counts.writes === 1
+          && dropLockStillActive.counts.tests === 0,
+        JSON.stringify({ dropLockAttrs, dropLockStillActive }));
+
       await page.getByTestId('hub-provider-unconfirmed-refresh').click();
       await page.waitForFunction(() => (document.querySelector('[data-testid="hub-provider-save-test-status"]')?.textContent || '').includes('已核对：配置已保存到 Hub'), null, { timeout: 8000 });
       const dropCounts = await page.evaluate(() => ({ writes: window.__f6207.writes.length, tests: window.__f6207.tests.length }));
       const recCommittedText = await page.getByTestId('hub-provider-save-test-status').innerText();
       const saveReenabledAfterReconcile = await page.getByTestId('hub-provider-save-and-test').getAttribute('aria-disabled');
-      ck('R1-2a save_unconfirmed (committed but dropped): write locked during unconfirmed, repeat clicks + reconcile = 1 write + 0 tests, synced to v2',
-        saveBtnDisabledOnUnconfirmed === 'true'
-          && saveOnlyDisabledOnUnconfirmed === 'true'
-          && dropCounts.writes === 1
+      ck('R1-2a save_unconfirmed (committed but dropped): reconcile completes with 1 write + 0 tests, synced to v2 and re-enables save',
+        dropCounts.writes === 1
           && dropCounts.tests === 0
           && recCommittedText.includes('v2')
           && saveReenabledAfterReconcile !== 'true',
-        JSON.stringify({ saveBtnDisabledOnUnconfirmed, saveOnlyDisabledOnUnconfirmed, dropCounts, recCommittedText, saveReenabledAfterReconcile }));
+        JSON.stringify({ dropCounts, recCommittedText, saveReenabledAfterReconcile }));
 
-      // Optional test after committed reconcile executes 0 writes + 1 test!
+      // Optional test after committed reconcile executes 0 writes + 1 test and binds v2 diagnostic & v2 discovered models!
       await page.getByTestId('hub-provider-retry-test').click();
       await page.waitForFunction(() => (document.querySelector('[data-testid="hub-provider-save-test-status"]')?.textContent || '').includes('验证通过'), null, { timeout: 8000 });
       const afterDropTest = await page.evaluate(() => ({ writes: window.__f6207.writes.length, tests: window.__f6207.tests.length }));
-      ck('R1-2a testing reconciled committed revision runs 0 extra writes + 1 test',
-        afterDropTest.writes === 1 && afterDropTest.tests === 1,
-        JSON.stringify(afterDropTest));
+      const v2CardResultCount = await page.getByTestId('hub-provider-test-result-kimi').count();
+      const v2CardChipCount = await page.getByTestId('hub-provider-card-discovered-model-kimi-kimi-k2-0905-preview').count();
+      const v2FormChipCount = await page.getByTestId('hub-provider-discovered-model-kimi-k2-0905-preview').count();
+      ck('R1-2a testing reconciled Kimi v2 runs 0 extra writes + 1 test and binds v2 diagnostic & discovered models',
+        afterDropTest.writes === 1 && afterDropTest.tests === 1
+          && v2CardResultCount === 1 && v2CardChipCount === 1 && v2FormChipCount === 1,
+        JSON.stringify({ afterDropTest, v2CardResultCount, v2CardChipCount, v2FormChipCount }));
 
-      // (B2) save_unconfirmed: 409 concurrent revision conflict -> write locked, refresh shows conflict + keeps write locked -> explicit Load Existing Version
+      // (B2) save_unconfirmed: 409 concurrent revision conflict (v2 verified -> remote v3 not_checked with changed models)
+      //      -> preset/custom/same-edit/save clicks MUST stay blocked (1 write, 0 tests, 0 silent overwrite)
+      //      -> reconcile & explicit Load Remote Version MUST evict stale v2 diagnostic & v2 discovered chips from BOTH card & form
+      //      -> only independent v3 test populates v3 diagnostic & v3 discovered chips!
       await page.getByTestId('hub-provider-edit-kimi').click();
       await page.getByTestId('hub-provider-field-label').fill('Kimi Stale Local Edit');
       await page.evaluate(() => {
@@ -1202,24 +1283,79 @@ try {
       });
       await page.getByTestId('hub-provider-save').click();
       await page.waitForFunction(() => (document.querySelector('[data-testid="hub-provider-save-test-status"]')?.textContent || '').includes('保存待确认'), null, { timeout: 8000 });
+      // Bypass attempts before reconcile (#88617): Custom, original preset, same-item Edit, both Save buttons
+      await page.getByTestId('hub-provider-preset-custom').click({ force: true }).catch(() => {});
+      await page.getByTestId('hub-provider-preset-kimi').click({ force: true }).catch(() => {});
+      await page.getByTestId('hub-provider-edit-kimi').click({ force: true }).catch(() => {});
+      await page.getByTestId('hub-provider-save-and-test').click({ force: true }).catch(() => {});
       await page.getByTestId('hub-provider-save').click({ force: true }).catch(() => {});
+      await page.waitForTimeout(80);
+      const conflictPreReconcileCounts = await page.evaluate(() => ({ writes: window.__f6207.writes.length, tests: window.__f6207.tests.length }));
+      const conflictPreReconcileLocked = await page.getByTestId('hub-provider-save').getAttribute('aria-disabled');
+      ck('R1-2b #88617 409 save_unconfirmed cannot be unlocked by Custom/preset/same-edit clicks (1 write, 0 tests)',
+        conflictPreReconcileLocked === 'true' && conflictPreReconcileCounts.writes === 1 && conflictPreReconcileCounts.tests === 0,
+        JSON.stringify({ conflictPreReconcileLocked, conflictPreReconcileCounts }));
+
       await page.getByTestId('hub-provider-unconfirmed-refresh').click();
       await page.waitForFunction(() => (document.querySelector('[data-testid="hub-provider-save-test-status"]')?.textContent || '').includes('版本冲突'), null, { timeout: 8000 });
-      const stillBlockedOnConflict = await page.getByTestId('hub-provider-save').getAttribute('aria-disabled');
+      // Bypass attempts during conflict state MUST still stay locked (0 silent overwrite)
+      await page.getByTestId('hub-provider-preset-custom').click({ force: true }).catch(() => {});
+      await page.getByTestId('hub-provider-preset-kimi').click({ force: true }).catch(() => {});
+      await page.getByTestId('hub-provider-edit-kimi').click({ force: true }).catch(() => {});
+      await page.getByTestId('hub-provider-save-and-test').click({ force: true }).catch(() => {});
       await page.getByTestId('hub-provider-save').click({ force: true }).catch(() => {});
+      const stillBlockedOnConflict = await page.getByTestId('hub-provider-save').getAttribute('aria-disabled');
       const conflictCountsBeforeLoad = await page.evaluate(() => ({ writes: window.__f6207.writes.length, tests: window.__f6207.tests.length }));
+      // Immediately after reconcile moves catalog to v3 (not_checked), stale v2 diagnostic & discovered chips MUST be gone from BOTH card & form!
+      const v3BadgeAfterReconcile = await page.getByTestId('hub-provider-verification-kimi').innerText();
+      const staleCardResultAfterReconcile = await page.getByTestId('hub-provider-test-result-kimi').count();
+      const staleCardDiscoveredAfterReconcile = await page.getByTestId('hub-provider-card-discovered-kimi').count();
+      const staleFormDiscoveredAfterReconcile = await page.getByTestId('hub-provider-discovered-models').count();
+      ck('R1-2b #88617 reconcile to not_checked v3 immediately evicts stale v2 diagnostic & discovered chips from both card & form',
+        v3BadgeAfterReconcile.includes('未验证') && !v3BadgeAfterReconcile.includes('已验证')
+          && staleCardResultAfterReconcile === 0
+          && staleCardDiscoveredAfterReconcile === 0
+          && staleFormDiscoveredAfterReconcile === 0,
+        JSON.stringify({ v3BadgeAfterReconcile, staleCardResultAfterReconcile, staleCardDiscoveredAfterReconcile, staleFormDiscoveredAfterReconcile }));
+
       await page.getByTestId('hub-provider-load-remote-conflict').click();
       await page.waitForTimeout(100);
       const loadedRemoteLabel = await page.getByTestId('hub-provider-field-label').inputValue();
       const loadedRemoteModels = await page.getByTestId('hub-provider-field-models').inputValue();
       const conflictCountsAfterLoad = await page.evaluate(() => ({ writes: window.__f6207.writes.length, tests: window.__f6207.tests.length }));
-      ck('R1-2b save_unconfirmed (409 conflict): write stays locked across repeat clicks & refresh (1 write, 0 tests, 0 silent overwrite) and explicit Load Remote Version loads v3',
+      const staleCardResultAfterLoad = await page.getByTestId('hub-provider-test-result-kimi').count();
+      const staleCardDiscoveredAfterLoad = await page.getByTestId('hub-provider-card-discovered-kimi').count();
+      const staleFormDiscoveredAfterLoad = await page.getByTestId('hub-provider-discovered-models').count();
+      ck('R1-2b save_unconfirmed (409 conflict): write stays locked across bypass/refresh (1 write, 0 tests, 0 silent overwrite) and explicit Load Remote Version loads v3 with 0 stale v2 diagnostics/chips',
         stillBlockedOnConflict === 'true'
           && conflictCountsBeforeLoad.writes === 1 && conflictCountsBeforeLoad.tests === 0
           && conflictCountsAfterLoad.writes === 1 && conflictCountsAfterLoad.tests === 0
           && loadedRemoteLabel.includes('远端并发更新')
-          && loadedRemoteModels.includes('remote-concurrent-model'),
-        JSON.stringify({ stillBlockedOnConflict, conflictCountsBeforeLoad, conflictCountsAfterLoad, loadedRemoteLabel, loadedRemoteModels }));
+          && loadedRemoteModels.includes('remote-concurrent-model')
+          && staleCardResultAfterLoad === 0
+          && staleCardDiscoveredAfterLoad === 0
+          && staleFormDiscoveredAfterLoad === 0,
+        JSON.stringify({ stillBlockedOnConflict, conflictCountsBeforeLoad, conflictCountsAfterLoad, loadedRemoteLabel, loadedRemoteModels, staleCardResultAfterLoad, staleCardDiscoveredAfterLoad, staleFormDiscoveredAfterLoad }));
+
+      // Independent test on v3 populates ONLY v3 diagnostic & v3 discovered-model chips (never old v2 chips)
+      await page.evaluate(() => {
+        window.__f6207.testMode = 'verified';
+        window.__f6207.discoveredModelsOverride = ['remote-concurrent-model', 'kimi-v3-only-model'];
+      });
+      await page.getByTestId('hub-provider-test-kimi').click();
+      await page.waitForFunction(() => Boolean(document.querySelector('[data-testid="hub-provider-card-discovered-model-kimi-kimi-v3-only-model"]')), null, { timeout: 8000 });
+      const v3TestCounts = await page.evaluate(() => ({ writes: window.__f6207.writes.length, tests: window.__f6207.tests.length }));
+      const v3CardResult = await page.getByTestId('hub-provider-test-result-kimi').count();
+      const v3CardNewChip = await page.getByTestId('hub-provider-card-discovered-model-kimi-kimi-v3-only-model').count();
+      const v3CardOldV2Chip = await page.getByTestId('hub-provider-card-discovered-model-kimi-kimi-k2-0905-preview').count();
+      const v3FormNewChip = await page.getByTestId('hub-provider-discovered-model-kimi-v3-only-model').count();
+      const v3FormOldV2Chip = await page.getByTestId('hub-provider-discovered-model-kimi-k2-0905-preview').count();
+      await page.evaluate(() => { window.__f6207.discoveredModelsOverride = null; });
+      ck('R1-2b #88617 independent v3 test displays only v3 diagnostic & v3 discovered chips in both card & form (0 old v2 chips)',
+        v3TestCounts.writes === 1 && v3TestCounts.tests === 1
+          && v3CardResult === 1 && v3CardNewChip === 1 && v3CardOldV2Chip === 0
+          && v3FormNewChip === 1 && v3FormOldV2Chip === 0,
+        JSON.stringify({ v3TestCounts, v3CardResult, v3CardNewChip, v3CardOldV2Chip, v3FormNewChip, v3FormOldV2Chip }));
 
       // (C) Discovered-model chips at 1280×900: left card + expanded form >= 44×44, 0 overlaps, edge click, 2px focus ring
       await page.evaluate(() => { window.__f6207.saveMode = 'ok'; window.__f6207.testMode = 'verified'; });
@@ -1260,43 +1396,7 @@ try {
         formChips1280.count === 4 && formChips1280.tooSmall.length === 0 && formChips1280.overlaps.length === 0,
         JSON.stringify(formChips1280));
 
-      // Edge click on left-card discovered chip (3px inside top-left edge) actually toggles model out of form!
-      const cardChip = page.getByTestId('hub-provider-card-discovered-model-openai-o4-mini');
-      await cardChip.scrollIntoViewIfNeeded();
-      await cardChip.focus();
-      await page.waitForTimeout(50);
-      const cardChipRing = await page.evaluate(() => {
-        const el = document.activeElement;
-        const cs = el ? getComputedStyle(el) : null;
-        return { tid: el?.getAttribute('data-testid'), widthPx: parseFloat(cs?.outlineWidth || '0') || 0, style: cs?.outlineStyle, color: cs?.outlineColor };
-      });
-      ck('R1-3 left-card discovered-model chip renders 2px solid keyboard focus ring',
-        cardChipRing.tid === 'hub-provider-card-discovered-model-openai-o4-mini' && cardChipRing.widthPx >= 2 && cardChipRing.style === 'solid',
-        JSON.stringify(cardChipRing));
-      const cBox = await cardChip.boundingBox();
-      await page.mouse.click(cBox.x + cBox.width / 2, cBox.y + 3);
-      await page.waitForTimeout(80);
-      const modelsAfterCardEdgeClick = await page.getByTestId('hub-provider-field-models').inputValue();
-      ck('R1-3 top-edge click (y+3) on 44px left-card discovered chip toggles model in form', !modelsAfterCardEdgeClick.includes('o4-mini'), `models="${modelsAfterCardEdgeClick}"`);
-
-      // Focus + edge click on expanded-form discovered chip toggles model back in!
-      const formChip = page.getByTestId('hub-provider-discovered-model-o4-mini');
-      await formChip.scrollIntoViewIfNeeded();
-      await formChip.focus();
-      await page.waitForTimeout(50);
-      const formChipRing = await page.evaluate(() => {
-        const el = document.activeElement;
-        const cs = el ? getComputedStyle(el) : null;
-        return { tid: el?.getAttribute('data-testid'), widthPx: parseFloat(cs?.outlineWidth || '0') || 0, style: cs?.outlineStyle, color: cs?.outlineColor };
-      });
-      ck('R1-3 expanded-form discovered-model chip renders 2px solid keyboard focus ring',
-        formChipRing.tid === 'hub-provider-discovered-model-o4-mini' && formChipRing.widthPx >= 2 && formChipRing.style === 'solid',
-        JSON.stringify(formChipRing));
-      const fBox = await formChip.boundingBox();
-      await page.mouse.click(fBox.x + fBox.width / 2, fBox.y + fBox.height - 3);
-      await page.waitForTimeout(80);
-      const modelsAfterFormEdgeClick = await page.getByTestId('hub-provider-field-models').inputValue();
-      ck('R1-3 bottom-edge click (y+h-3) on 44px expanded-form discovered chip toggles model back in', modelsAfterFormEdgeClick.includes('o4-mini'), `models="${modelsAfterFormEdgeClick}"`);
+      await assertDiscoveredChipInteractions(page, '1280px', 'openai', 'o4-mini');
 
       ck('R1-1/2/3 1280px zero page errors', pageErrors.length === 0);
     } finally {
@@ -1304,7 +1404,7 @@ try {
     }
   }
 
-  // R1-3 at 390×844 phone viewport: verify BOTH left-card & expanded-form discovered chips >= 44×44 with 0 overlaps & 2px focus ring
+  // R1-3 at 390×844 phone viewport: verify BOTH left-card & expanded-form discovered chips >= 44×44 with 0 overlaps, real edge clicks & 2px focus ring
   {
     const { ctx, page, pageErrors } = await openProviderPage({ width: 390, height: 844 }, makeFixture({ themeStyle: 'warm-glow', themeMode: 'light' }));
     try {
@@ -1344,8 +1444,11 @@ try {
       ck('R1-3 390px phone both form & card discovered-model chips >= 44x44, 0 overlaps, 0 overflow',
         phoneChips.form.count === 4 && phoneChips.form.tooSmall.length === 0 && phoneChips.form.overlaps.length === 0
           && phoneChips.card.count === 4 && phoneChips.card.tooSmall.length === 0 && phoneChips.card.overlaps.length === 0
-          && phoneChips.overflowX <= 0 && pageErrors.length === 0,
+          && phoneChips.overflowX <= 0,
         JSON.stringify(phoneChips));
+
+      await assertDiscoveredChipInteractions(page, '390px phone', 'openai', 'o4-mini');
+      ck('R1-3 390px phone zero page errors', pageErrors.length === 0);
     } finally {
       await ctx.close();
     }

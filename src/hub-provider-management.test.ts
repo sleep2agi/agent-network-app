@@ -5,11 +5,15 @@ import {
   buildHubProviderPendingSaveIntent,
   checkHubProviderTestRevisionBinding,
   classifyHubProviderSaveTestOutcome,
+  deleteHubProviderVersionCacheForId,
   hubProviderInput,
+  hubProviderScopeIdKey,
+  hubProviderVersionCacheKey,
   isValidHubProviderModelId,
   parseHubProvider,
   parseHubProviderCatalog,
   parseHubProviderModelsInput,
+  pruneHubProviderVersionCache,
   reconcileUnconfirmedHubProviderSave,
   resolveHubProviderTestAvailability,
   sanitizeHubProviderKey,
@@ -498,4 +502,42 @@ test('zh/en protocol compatibility copy splits Codex source-switching, OpenCode 
   const minimax = HUB_PROVIDER_PRESETS.find(p => p.presetId === 'minimax')!;
   assert.equal(minimax.protocol, 'anthropic-messages');
 });
-console.log(`${passed}/14 core tests passed`);
+test('scope/id lock keys and scope/id/revision cache helpers isolate scopes and evict stale revisions', () => {
+  const scopeA = JSON.stringify(['https://hub-a.example.test', 'net-a']);
+  const scopeB = JSON.stringify(['https://hub-b.example.test', 'net-b']);
+  assert.equal(hubProviderScopeIdKey('', 'kimi'), null);
+  assert.equal(hubProviderScopeIdKey(scopeA, '  '), null);
+  assert.notEqual(hubProviderScopeIdKey(scopeA, 'kimi'), hubProviderScopeIdKey(scopeB, 'kimi'));
+
+  // Create mode (revision 0) never binds to a versioned diagnostic/discovered-model cache key
+  assert.equal(hubProviderVersionCacheKey(scopeA, 'kimi', 0), null);
+  assert.equal(hubProviderVersionCacheKey(scopeA, 'kimi', -1), null);
+  const kV2 = hubProviderVersionCacheKey(scopeA, 'kimi', 2)!;
+  const kV3 = hubProviderVersionCacheKey(scopeA, 'kimi', 3)!;
+  const dsV1 = hubProviderVersionCacheKey(scopeA, 'deepseek', 1)!;
+  const otherScopeV2 = hubProviderVersionCacheKey(scopeB, 'kimi', 2)!;
+  assert.notEqual(kV2, kV3);
+  assert.notEqual(kV2, otherScopeV2);
+
+  // Version bump from v2 -> v3 evicts v2 cache immediately while preserving untouched providers
+  const cache = { [kV2]: ['old-v2-model'], [dsV1]: ['deepseek-chat'], [otherScopeV2]: ['other-scope'] };
+  const pruned = pruneHubProviderVersionCache(cache, scopeA, [
+    { id: 'kimi', revision: 3 },
+    { id: 'deepseek', revision: 1 },
+  ]);
+  assert.equal(kV2 in pruned, false);
+  assert.equal(otherScopeV2 in pruned, false);
+  assert.deepEqual(pruned[dsV1], ['deepseek-chat']);
+
+  // Deleting all revisions for one provider in scopeA preserves deepseek and scopeB
+  const afterDelete = deleteHubProviderVersionCacheForId(
+    { [kV2]: 'v2', [kV3]: 'v3', [dsV1]: 'ds', [otherScopeV2]: 'scopeB' },
+    scopeA,
+    'kimi',
+  );
+  assert.equal(kV2 in afterDelete, false);
+  assert.equal(kV3 in afterDelete, false);
+  assert.equal(afterDelete[dsV1], 'ds');
+  assert.equal(afterDelete[otherScopeV2], 'scopeB');
+});
+console.log(`${passed}/15 core tests passed`);

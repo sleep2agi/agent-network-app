@@ -338,6 +338,65 @@ export function reconcileUnconfirmedHubProviderSave(
   return { kind: 'conflict', remote };
 }
 
+/** Scope + provider ID key for isolating unconfirmed-save write locks (#6207 R1 #88617). */
+export function hubProviderScopeIdKey(scopeKey: string, providerId: string): string | null {
+  const scope = scopeKey.trim();
+  const id = providerId.trim();
+  if (!scope || !id) return null;
+  return `${scope}\0${id}`;
+}
+
+/** Scope + provider ID + revision key for binding live diagnostics and discovered models (#6207 R1 #88617). */
+export function hubProviderVersionCacheKey(scopeKey: string, providerId: string, revision: number): string | null {
+  const base = hubProviderScopeIdKey(scopeKey, providerId);
+  if (!base || !Number.isSafeInteger(revision) || revision < 1) return null;
+  return `${base}\0${revision}`;
+}
+
+/** Evict version-bound cache entries whose (scope, id, revision) no longer matches the active catalog rows. */
+export function pruneHubProviderVersionCache<T>(
+  cache: Readonly<Record<string, T>>,
+  scopeKey: string,
+  rows: readonly Pick<HubProvider, 'id' | 'revision'>[],
+): Record<string, T> {
+  const valid = new Set<string>();
+  for (const row of rows) {
+    const key = hubProviderVersionCacheKey(scopeKey, row.id, row.revision);
+    if (key) valid.add(key);
+  }
+  const next: Record<string, T> = {};
+  let changed = false;
+  for (const [k, v] of Object.entries(cache)) {
+    if (valid.has(k)) {
+      next[k] = v;
+    } else {
+      changed = true;
+    }
+  }
+  return changed ? next : (cache as Record<string, T>);
+}
+
+/** Delete all version-bound cache entries for one (scope, providerId) regardless of revision. */
+export function deleteHubProviderVersionCacheForId<T>(
+  cache: Readonly<Record<string, T>>,
+  scopeKey: string,
+  providerId: string,
+): Record<string, T> {
+  const prefix = hubProviderScopeIdKey(scopeKey, providerId);
+  if (!prefix) return cache as Record<string, T>;
+  const matchPrefix = `${prefix}\0`;
+  const next: Record<string, T> = {};
+  let changed = false;
+  for (const [k, v] of Object.entries(cache)) {
+    if (k.startsWith(matchPrefix)) {
+      changed = true;
+    } else {
+      next[k] = v;
+    }
+  }
+  return changed ? next : (cache as Record<string, T>);
+}
+
 /** Verify whether a test response matches the expected provider id and revision (#6207 R1). */
 export function checkHubProviderTestRevisionBinding(
   result: {

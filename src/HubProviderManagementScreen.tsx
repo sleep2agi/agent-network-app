@@ -53,8 +53,12 @@ import {
   buildHubProviderPendingSaveIntent,
   checkHubProviderTestRevisionBinding,
   classifyHubProviderSaveTestOutcome,
+  deleteHubProviderVersionCacheForId,
   hubProviderInput,
+  hubProviderScopeIdKey,
+  hubProviderVersionCacheKey,
   parseHubProviderModelsInput,
+  pruneHubProviderVersionCache,
   reconcileUnconfirmedHubProviderSave,
   resolveHubProviderTestAvailability,
   sanitizeHubProviderKey,
@@ -91,6 +95,14 @@ type SaveTestState = {
   conflictRemote: HubProvider | null;
   latencyMs: number | null;
   outcome: HubProviderTestOutcome | null;
+};
+
+type PendingUnconfirmedLock = {
+  scopeKey: string;
+  intent: HubProviderPendingSaveIntent;
+  status: 'save_unconfirmed' | 'reconciled_conflict';
+  remoteRevision: number | null;
+  conflictRemote: HubProvider | null;
 };
 
 const IDLE_SAVE_TEST: SaveTestState = {
@@ -164,12 +176,12 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const [busy, setBusy] = useState(false);
   const [activeSubmitMode, setActiveSubmitMode] = useState<'save_and_test' | 'save_only' | null>(null);
   const [saveTest, setSaveTest] = useState<SaveTestState>(IDLE_SAVE_TEST);
-  const [pendingUnconfirmedSave, setPendingUnconfirmedSave] = useState<HubProviderPendingSaveIntent | null>(null);
+  const [pendingUnconfirmedByKey, setPendingUnconfirmedByKey] = useState<Record<string, PendingUnconfirmedLock>>({});
   const [reconciling, setReconciling] = useState(false);
   const [hubTestCapability, setHubTestCapability] = useState<HubProviderTestCapability>('unknown');
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testOutcomes, setTestOutcomes] = useState<Record<string, HubProviderTestOutcome>>({});
-  const [discoveredModelsById, setDiscoveredModelsById] = useState<Record<string, string[]>>({});
+  const [discoveredModelsByVersion, setDiscoveredModelsByVersion] = useState<Record<string, string[]>>({});
   const [bindingsLoading, setBindingsLoading] = useState(false);
   const [bindingsOutcome, setBindingsOutcome] = useState<HubProviderBindingsOutcome | null>(null);
   const [syncSelection, setSyncSelection] = useState<string[]>([]);
@@ -194,6 +206,40 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const cardTestEpoch = useRef(0);
   const locked = useRef(false);
   const live = useRef(true);
+
+  const scopeKey = useMemo(
+    () => JSON.stringify([cfg.serverUrl.trim().replace(/\/+$/, ''), cfg.networkId]),
+    [cfg.serverUrl, cfg.networkId],
+  );
+  const pendingLockForId = (providerId: string): PendingUnconfirmedLock | null => {
+    const key = hubProviderScopeIdKey(scopeKey, providerId);
+    return key ? (pendingUnconfirmedByKey[key] ?? null) : null;
+  };
+  const setPendingLock = (entry: PendingUnconfirmedLock) => {
+    const key = hubProviderScopeIdKey(entry.scopeKey, entry.intent.id);
+    if (!key) return;
+    setPendingUnconfirmedByKey(old => ({ ...old, [key]: entry }));
+  };
+  const releasePendingLock = (providerId: string) => {
+    const key = hubProviderScopeIdKey(scopeKey, providerId);
+    if (!key) return;
+    setPendingUnconfirmedByKey(old => {
+      if (!(key in old)) return old;
+      const next = { ...old };
+      delete next[key];
+      return next;
+    });
+  };
+  const commitCatalogRows = (nextRows: HubProvider[] | null) => {
+    setRows(nextRows);
+    if (nextRows) {
+      setTestOutcomes(old => pruneHubProviderVersionCache(old, scopeKey, nextRows));
+      setDiscoveredModelsByVersion(old => pruneHubProviderVersionCache(old, scopeKey, nextRows));
+    } else {
+      setTestOutcomes({});
+      setDiscoveredModelsByVersion({});
+    }
+  };
 
   const secure = providerWriteTransportAllowed(cfg.serverUrl);
   const provider = rows?.find(p => p.id === chosen);
@@ -268,7 +314,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     setV2RecheckFeedback({});
     setV2RecheckCompletedIds({});
     setTestOutcomes({});
-    setDiscoveredModelsById({});
+    setDiscoveredModelsByVersion({});
     setBindingsOutcome(null);
     setSyncSelection([]);
     setSyncSummaryNote(null);
@@ -281,7 +327,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       Promise.resolve().then(() => fetchNodeStatus(cfg)).catch(() => null),
     ]);
     if (ctrl.signal.aborted || !live.current) return;
-    setRows(catalog?.providers ?? null);
+    commitCatalogRows(catalog?.providers ?? null);
     setSecretReferences(catalog?.secretReferences === true);
     setSecretNames(names);
     setDaemons(hosts.ok ? hosts.daemons.filter(d => d.online === true && typeof d.daemon_node_id === 'string') : null);
@@ -360,7 +406,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   }, [exactMatchedPreset, selectedPreset, detectedPreset]);
 
   const formModelsList = useMemo(() => parseHubProviderModelsInput(form.models), [form.models]);
-  const formDiscoveredModels = form.id ? (discoveredModelsById[form.id] ?? []) : [];
+  const formVersionKey = hubProviderVersionCacheKey(scopeKey, form.id, form.revision);
+  const formDiscoveredModels = formVersionKey ? (discoveredModelsByVersion[formVersionKey] ?? []) : [];
   const existingIds = useMemo(() => (rows ?? []).map(r => r.id), [rows]);
   const duplicateExistingRow = useMemo(
     () => (form.revision === 0 && form.id.trim() ? (rows ?? []).find(r => r.id === form.id.trim()) ?? null : null),
@@ -434,17 +481,27 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const showMiniMaxProtocolHint = activePreset === 'minimax'
     || (form.protocol === 'anthropic-messages' && /minimax/i.test(`${form.id} ${form.label}`));
 
+  const formPendingLock = pendingLockForId(form.id);
+  const baselinePendingLock = editBaseline ? pendingLockForId(editBaseline.id) : null;
+  const activePendingLock = formPendingLock ?? baselinePendingLock;
+  const anyPendingLockInScope = useMemo(
+    () => Object.values(pendingUnconfirmedByKey).find(entry => entry.scopeKey === scopeKey) ?? null,
+    [pendingUnconfirmedByKey, scopeKey],
+  );
+  const writeBlockedByUnconfirmed = activePendingLock !== null;
+  const submitDisabled = busy || reconciling || writeBlockedByUnconfirmed || !secure || rows === null;
+
+  /** Reset normal form validation/save feedback WITHOUT touching any unconfirmed-save write lock (#6207 R1 #88617). */
   const resetFormFeedback = () => {
     setSubmitAttempted(false);
     setTouchedFields({});
     setSaveTest(IDLE_SAVE_TEST);
-    setPendingUnconfirmedSave(null);
     setCredentialClearedByEndpointChange(false);
   };
 
   /** Clear stale test/save banner whenever the user edits form fields (#6207 R1 #88608). */
   const clearStaleFormTestFeedback = () => {
-    if (pendingUnconfirmedSave !== null) return;
+    if (activePendingLock !== null) return;
     if (saveTest.phase !== 'idle') {
       saveFlowEpoch.current += 1;
       setSaveTest(IDLE_SAVE_TEST);
@@ -454,10 +511,10 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     }
   };
 
-  const writeBlockedByUnconfirmed = pendingUnconfirmedSave !== null;
-  const submitDisabled = busy || reconciling || writeBlockedByUnconfirmed || !secure || rows === null;
-
-  const startNewConfig = () => {
+  const startNewConfig = (options?: { releaseRemovedLockId?: string }) => {
+    if (options?.releaseRemovedLockId) {
+      releasePendingLock(options.releaseRemovedLockId);
+    }
     saveFlowEpoch.current += 1;
     setSelectedPreset(null);
     setCredentialMode('key');
@@ -469,7 +526,19 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     scrollToForm();
   };
 
-  const loadRowForEdit = (target: HubProvider) => {
+  const loadRowForEdit = (target: HubProvider, options?: { releaseUnconfirmedConflict?: boolean }) => {
+    const existingLock = pendingLockForId(target.id);
+    if (existingLock && !options?.releaseUnconfirmedConflict) {
+      // Never allow normal edit re-entry to clear or bypass an active unconfirmed/conflict write lock.
+      return;
+    }
+    if (options?.releaseUnconfirmedConflict) {
+      releasePendingLock(target.id);
+      const syncedRows = rows
+        ? [...rows.filter(item => item.id !== target.id), target]
+        : [target];
+      commitCatalogRows(syncedRows);
+    }
     saveFlowEpoch.current += 1;
     const nextForm: HubProviderForm = {
       ...target,
@@ -530,6 +599,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   };
 
   const toggleCardDiscoveredModel = (targetProvider: HubProvider, modelId: string) => {
+    if (busy || reconciling || pendingLockForId(targetProvider.id)) return;
     if (form.id === targetProvider.id && form.revision === targetProvider.revision) {
       clearStaleFormTestFeedback();
       setForm(f => ({ ...f, models: toggleHubProviderModel(f.models, modelId) }));
@@ -558,9 +628,10 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   };
 
   const choosePreset = (presetId: HubProviderPresetId, localizedLabel?: string) => {
+    // Never allow preset clicks (including re-selecting the active preset or Custom) to clear/bypass an unconfirmed write lock.
+    if (busy || reconciling || writeBlockedByUnconfirmed) return;
     saveFlowEpoch.current += 1;
     setSaveTest(IDLE_SAVE_TEST);
-    setPendingUnconfirmedSave(null);
     setSubmitAttempted(false);
     setTouchedFields({});
 
@@ -637,29 +708,34 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     expectedRevision: number | null,
   ) => {
     if (outcome.kind === 'unsupported') {
-      setTestOutcomes(old => ({ ...old, [providerId]: outcome }));
+      const vKey = expectedRevision !== null ? hubProviderVersionCacheKey(scopeKey, providerId, expectedRevision) : null;
+      if (vKey) {
+        setTestOutcomes(old => ({ ...deleteHubProviderVersionCacheForId(old, scopeKey, providerId), [vKey]: outcome }));
+      }
       setHubTestCapability('unsupported');
       return;
     }
     if (outcome.kind === 'forbidden') {
-      setTestOutcomes(old => ({ ...old, [providerId]: outcome }));
+      const vKey = expectedRevision !== null ? hubProviderVersionCacheKey(scopeKey, providerId, expectedRevision) : null;
+      if (vKey) {
+        setTestOutcomes(old => ({ ...deleteHubProviderVersionCacheForId(old, scopeKey, providerId), [vKey]: outcome }));
+      }
       setHubTestCapability('forbidden');
       return;
     }
     if (outcome.kind !== 'ok') {
-      setTestOutcomes(old => ({ ...old, [providerId]: outcome }));
+      const vKey = expectedRevision !== null ? hubProviderVersionCacheKey(scopeKey, providerId, expectedRevision) : null;
+      if (vKey) {
+        setTestOutcomes(old => ({ ...deleteHubProviderVersionCacheForId(old, scopeKey, providerId), [vKey]: outcome }));
+      }
       return;
     }
     setHubTestCapability('supported');
     const revCheck = checkHubProviderTestRevisionBinding(outcome.result, providerId, expectedRevision);
     if (revCheck.status === 'mismatched') {
-      // Never attach mismatched-revision discovered models or test card outcome to an older revision.
-      setDiscoveredModelsById(old => {
-        if (!(providerId in old)) return old;
-        const next = { ...old };
-        delete next[providerId];
-        return next;
-      });
+      // Never attach mismatched-revision diagnostics or discovered models to an older revision; evict stale caches.
+      setTestOutcomes(old => deleteHubProviderVersionCacheForId(old, scopeKey, providerId));
+      setDiscoveredModelsByVersion(old => deleteHubProviderVersionCacheForId(old, scopeKey, providerId));
       if (outcome.result.provider) {
         const remoteProvider = outcome.result.provider;
         setRows(old => (old ?? []).map(item => (
@@ -671,13 +747,22 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     if (revCheck.status === 'missing_revision' && expectedRevision !== null && expectedRevision >= 1) {
       return;
     }
-    setTestOutcomes(old => ({ ...old, [providerId]: outcome }));
-    if (outcome.result.discovered_models && outcome.result.discovered_models.length > 0) {
-      setDiscoveredModelsById(old => ({ ...old, [providerId]: outcome.result.discovered_models! }));
-    }
+    const boundRevision = revCheck.returnedRevision ?? expectedRevision;
+    const vKey = boundRevision !== null ? hubProviderVersionCacheKey(scopeKey, providerId, boundRevision) : null;
+    if (!vKey) return;
+
+    setTestOutcomes(old => ({ ...deleteHubProviderVersionCacheForId(old, scopeKey, providerId), [vKey]: outcome }));
+    setDiscoveredModelsByVersion(old => {
+      const cleaned = deleteHubProviderVersionCacheForId(old, scopeKey, providerId);
+      if (outcome.result.discovered_models && outcome.result.discovered_models.length > 0) {
+        return { ...cleaned, [vKey]: outcome.result.discovered_models };
+      }
+      return cleaned;
+    });
     setRows(old => (old ?? []).map(item => {
       if (item.id !== providerId) return item;
       if (outcome.result.provider) return outcome.result.provider;
+      if (boundRevision !== null && item.revision !== boundRevision) return item;
       return {
         ...item,
         verification: outcome.result.verification,
@@ -736,7 +821,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     const readback = await readHubProviderCatalogInfo(cfg, ctrl.signal);
     if (!live.current || ctrl.signal.aborted || saveFlowEpoch.current !== runEpoch) return null;
     if (readback?.providers) {
-      setRows(readback.providers);
+      commitCatalogRows(readback.providers);
       setSecretReferences(readback.secretReferences === true);
     }
     const fresh = readback?.providers.find(p => p.id === targetId) ?? null;
@@ -774,8 +859,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   };
 
   /** Read-only reconciliation for a pending `save_unconfirmed` intent (0 writes, 0 tests). */
-  const reconcileUnconfirmedSave = async () => {
-    const intent = pendingUnconfirmedSave;
+  const reconcileUnconfirmedSave = async (overrideIntent?: HubProviderPendingSaveIntent) => {
+    const intent = overrideIntent ?? activePendingLock?.intent ?? anyPendingLockInScope?.intent ?? null;
     if (!intent || locked.current || reconciling) return;
     reading.current?.abort();
     const ctrl = new AbortController();
@@ -791,7 +876,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       ]);
       if (ctrl.signal.aborted || !live.current) return;
       if (catalog?.providers) {
-        setRows(catalog.providers);
+        commitCatalogRows(catalog.providers);
         setSecretReferences(catalog.secretReferences === true);
       }
       if (names !== null) setSecretNames(names);
@@ -802,7 +887,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         return;
       }
       if (rec.kind === 'committed') {
-        setPendingUnconfirmedSave(null);
+        releasePendingLock(intent.id);
         const committed = rec.remote;
         const nextForm: HubProviderForm = {
           ...committed,
@@ -834,7 +919,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         return;
       }
       if (rec.kind === 'not_committed') {
-        setPendingUnconfirmedSave(null);
+        releasePendingLock(intent.id);
         if (rec.remote) {
           setEditBaseline({
             id: rec.remote.id,
@@ -856,6 +941,13 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         return;
       }
       // Concurrent revision conflict: keep write lock active and offer explicit remote version load.
+      setPendingLock({
+        scopeKey,
+        intent,
+        status: 'reconciled_conflict',
+        remoteRevision: rec.remote?.revision ?? null,
+        conflictRemote: rec.remote,
+      });
       setNote('hubProvider.unconfirmed');
       setSaveTest({
         phase: 'reconciled_conflict',
@@ -872,7 +964,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   };
 
   const runConnectivityTest = async (targetProvider: HubProvider) => {
-    if (testingId || busy || reconciling || locked.current || !secure) return;
+    if (testingId || busy || reconciling || locked.current || !secure || pendingLockForId(targetProvider.id)) return;
     testingCtrl.current?.abort();
     const ctrl = new AbortController();
     testingCtrl.current = ctrl;
@@ -924,7 +1016,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   };
 
   const submitForm = async (mode: 'save_and_test' | 'save_only') => {
-    if (locked.current || reconciling || pendingUnconfirmedSave !== null || !secure || rows === null) return;
+    if (locked.current || reconciling || writeBlockedByUnconfirmed || !secure || rows === null) return;
     setSubmitAttempted(true);
 
     if (!validation.valid) {
@@ -944,7 +1036,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     }
 
     const intent = buildHubProviderPendingSaveIntent(form, mode);
-    if (!intent) return;
+    if (!intent || pendingLockForId(intent.id)) return;
 
     locked.current = true;
     const runEpoch = saveFlowEpoch.current + 1;
@@ -976,7 +1068,13 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       if (!live.current || ctrl.signal.aborted || saveFlowEpoch.current !== runEpoch) return;
 
       if (!saved) {
-        setPendingUnconfirmedSave(intent);
+        setPendingLock({
+          scopeKey,
+          intent,
+          status: 'save_unconfirmed',
+          remoteRevision: null,
+          conflictRemote: null,
+        });
         setNote('hubProvider.unconfirmed');
         setSaveTest({
           phase: 'save_unconfirmed',
@@ -991,19 +1089,10 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       }
 
       // Update catalog & form to the confirmed Hub revision.
-      setPendingUnconfirmedSave(null);
+      releasePendingLock(saved.id);
       setRows(old => [...(old ?? []).filter(p => p.id !== saved.id), saved]);
-      setTestOutcomes(old => {
-        const next = { ...old };
-        delete next[saved.id];
-        return next;
-      });
-      setDiscoveredModelsById(old => {
-        if (!(saved.id in old)) return old;
-        const next = { ...old };
-        delete next[saved.id];
-        return next;
-      });
+      setTestOutcomes(old => deleteHubProviderVersionCacheForId(old, scopeKey, saved.id));
+      setDiscoveredModelsByVersion(old => deleteHubProviderVersionCacheForId(old, scopeKey, saved.id));
       const nextForm: HubProviderForm = {
         ...saved,
         models: saved.models.join(', '),
@@ -1134,7 +1223,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const retryFormTest = async () => {
     const targetId = saveTest.providerId;
     const expectedRevision = saveTest.revision;
-    if (!targetId || !expectedRevision || locked.current || reconciling || pendingUnconfirmedSave !== null || testingId || !secure) return;
+    if (!targetId || !expectedRevision || locked.current || reconciling || writeBlockedByUnconfirmed || pendingLockForId(targetId) || testingId || !secure) return;
     locked.current = true;
     const runEpoch = saveFlowEpoch.current + 1;
     saveFlowEpoch.current = runEpoch;
@@ -1377,11 +1466,11 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         <Pressable
           testID="hub-provider-new"
           accessibilityRole="button"
-          accessibilityState={{ disabled: busy }}
-          disabled={busy}
+          accessibilityState={{ disabled: busy || reconciling || writeBlockedByUnconfirmed }}
+          disabled={busy || reconciling || writeBlockedByUnconfirmed}
           onFocus={() => setFocusedControl('new-config')}
           onBlur={() => setFocusedControl(cur => (cur === 'new-config' ? null : cur))}
-          onPress={startNewConfig}
+          onPress={() => startNewConfig()}
           style={({ pressed }) => ({
             minHeight: 44,
             minWidth: 44,
@@ -1390,7 +1479,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             alignItems: 'center',
             justifyContent: 'center',
             backgroundColor: pressed ? colors.rowHover : colors.tonalBg,
-            ...(busy ? { opacity: 0.45 } : null),
+            ...(busy || reconciling || writeBlockedByUnconfirmed ? { opacity: 0.45 } : null),
             ...focusRing('new-config'),
           })}
         >
@@ -1413,13 +1502,14 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             const selected = activePreset === preset.presetId;
             const chipLabel = t(preset.nameKey);
             const focusKey = `preset-${preset.presetId}`;
+            const presetDisabled = busy || reconciling || writeBlockedByUnconfirmed;
             return (
               <Pressable
                 key={preset.presetId}
                 testID={`hub-provider-preset-${preset.presetId}`}
                 accessibilityRole="button"
-                accessibilityState={{ selected, disabled: busy }}
-                disabled={busy}
+                accessibilityState={{ selected, disabled: presetDisabled }}
+                disabled={presetDisabled}
                 onFocus={() => setFocusedControl(focusKey)}
                 onBlur={() => setFocusedControl(cur => (cur === focusKey ? null : cur))}
                 onPress={() => choosePreset(preset.presetId, chipLabel)}
@@ -1438,7 +1528,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                     : (pressed ? colors.rowActive : colors.inputBg),
                   borderWidth: 1,
                   borderColor: selected ? colors.accent : colors.border,
-                  ...(busy ? { opacity: 0.45 } : null),
+                  ...(presetDisabled ? { opacity: 0.45 } : null),
                   ...focusRing(focusKey),
                 })}
               >
@@ -1495,8 +1585,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             <Pressable
               testID="hub-provider-duplicate-edit"
               accessibilityRole="button"
-              accessibilityState={{ disabled: busy }}
-              disabled={busy}
+              accessibilityState={{ disabled: busy || reconciling || Boolean(pendingLockForId(duplicateExistingRow.id)) }}
+              disabled={busy || reconciling || Boolean(pendingLockForId(duplicateExistingRow.id))}
               onFocus={() => setFocusedControl('duplicate-edit')}
               onBlur={() => setFocusedControl(cur => (cur === 'duplicate-edit' ? null : cur))}
               onPress={() => loadRowForEdit(duplicateExistingRow)}
@@ -1944,7 +2034,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             style={{ gap: 14, paddingTop: 4 }}
           >
             {(['id', 'label', 'baseUrl', 'models'] as const).map(name => {
-              const lockedId = name === 'id' && form.revision > 0;
+              const lockedId = name === 'id' && (form.revision > 0 || writeBlockedByUnconfirmed);
               const focusKey = `field-${name}`;
               const hasErr = Boolean(visibleErrors[name]);
               return (
@@ -1961,7 +2051,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                     testID={`hub-provider-field-${name}`}
                     accessibilityLabel={t(`providerManagement.field.${name}`)}
                     value={form[name]}
-                    editable={!busy && !lockedId}
+                    editable={!busy && !reconciling && !lockedId}
                     onChangeText={value => field(name, value)}
                     onFocus={() => setFocusedControl(focusKey)}
                     onBlur={() => {
@@ -2006,8 +2096,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                               key={modelId}
                               testID={`hub-provider-discovered-model-${modelId}`}
                               accessibilityRole="checkbox"
-                              accessibilityState={{ checked: included, disabled: busy }}
-                              disabled={busy}
+                              accessibilityState={{ checked: included, disabled: busy || reconciling || writeBlockedByUnconfirmed }}
+                              disabled={busy || reconciling || writeBlockedByUnconfirmed}
                               onFocus={() => setFocusedControl(mFocusKey)}
                               onBlur={() => setFocusedControl(cur => (cur === mFocusKey ? null : cur))}
                               onPress={() => toggleFormDiscoveredModel(modelId)}
@@ -2026,7 +2116,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                                   : (pressed ? colors.rowActive : colors.inputBg),
                                 borderWidth: 1,
                                 borderColor: included ? colors.accent : colors.border,
-                                ...(busy ? { opacity: 0.45 } : null),
+                                ...(busy || reconciling || writeBlockedByUnconfirmed ? { opacity: 0.45 } : null),
                                 ...focusRing(mFocusKey),
                               })}
                             >
@@ -2272,19 +2362,33 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         )}
 
         {/* Inline Save-and-Test progress & result area */}
-        {saveTest.phase !== 'idle' ? (() => {
-          const isOkPhase = saveTest.phase === 'verified'
-            || saveTest.phase === 'saved_only'
-            || saveTest.phase === 'saved_disabled_no_test'
-            || saveTest.phase === 'reconciled_committed';
-          const isErrorPhase = saveTest.phase === 'test_failed'
-            || saveTest.phase === 'save_unconfirmed'
-            || saveTest.phase === 'reconciled_conflict';
-          const isWarnPhase = saveTest.phase === 'test_uncertain'
-            || saveTest.phase === 'test_revision_mismatch'
-            || saveTest.phase === 'test_unsupported'
-            || saveTest.phase === 'test_forbidden'
-            || saveTest.phase === 'reconciled_not_committed';
+        {(() => {
+          const displayedSaveTest: SaveTestState = activePendingLock
+            && saveTest.phase !== 'save_unconfirmed'
+            && saveTest.phase !== 'reconciled_conflict'
+            ? {
+                phase: activePendingLock.status,
+                providerId: activePendingLock.intent.id,
+                revision: activePendingLock.intent.baseRevision,
+                remoteRevision: activePendingLock.remoteRevision,
+                conflictRemote: activePendingLock.conflictRemote,
+                latencyMs: null,
+                outcome: null,
+              }
+            : saveTest;
+          if (displayedSaveTest.phase === 'idle') return null;
+          const isOkPhase = displayedSaveTest.phase === 'verified'
+            || displayedSaveTest.phase === 'saved_only'
+            || displayedSaveTest.phase === 'saved_disabled_no_test'
+            || displayedSaveTest.phase === 'reconciled_committed';
+          const isErrorPhase = displayedSaveTest.phase === 'test_failed'
+            || displayedSaveTest.phase === 'save_unconfirmed'
+            || displayedSaveTest.phase === 'reconciled_conflict';
+          const isWarnPhase = displayedSaveTest.phase === 'test_uncertain'
+            || displayedSaveTest.phase === 'test_revision_mismatch'
+            || displayedSaveTest.phase === 'test_unsupported'
+            || displayedSaveTest.phase === 'test_forbidden'
+            || displayedSaveTest.phase === 'reconciled_not_committed';
           const phaseSurface = isOkPhase
             ? palette.okSurface
             : isErrorPhase
@@ -2299,50 +2403,50 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
               : isWarnPhase
                 ? palette.warnText
                 : colors.text;
-          const phaseTitle = saveTest.phase === 'saving'
+          const phaseTitle = displayedSaveTest.phase === 'saving'
             ? t('hubProvider.saveAndTest.saving')
-            : saveTest.phase === 'testing'
+            : displayedSaveTest.phase === 'testing'
               ? t('hubProvider.saveAndTest.testing')
-              : saveTest.phase === 'saved_only'
+              : displayedSaveTest.phase === 'saved_only'
                 ? t('hubProvider.saved')
-                : saveTest.phase === 'saved_disabled_no_test'
+                : displayedSaveTest.phase === 'saved_disabled_no_test'
                   ? t('hubProvider.saveAndTest.savedDisabled')
-                  : saveTest.phase === 'reconciled_committed'
-                    ? t('hubProvider.saveAndTest.reconciledCommitted', { revision: saveTest.revision ?? 1 })
-                    : saveTest.phase === 'reconciled_not_committed'
-                      ? (saveTest.remoteRevision !== null
-                        ? t('hubProvider.saveAndTest.reconciledNotCommitted', { revision: saveTest.remoteRevision })
+                  : displayedSaveTest.phase === 'reconciled_committed'
+                    ? t('hubProvider.saveAndTest.reconciledCommitted', { revision: displayedSaveTest.revision ?? 1 })
+                    : displayedSaveTest.phase === 'reconciled_not_committed'
+                      ? (displayedSaveTest.remoteRevision !== null
+                        ? t('hubProvider.saveAndTest.reconciledNotCommitted', { revision: displayedSaveTest.remoteRevision })
                         : t('hubProvider.saveAndTest.reconciledNotCommittedNew'))
-                      : saveTest.phase === 'reconciled_conflict'
-                        ? (saveTest.remoteRevision !== null
-                          ? t('hubProvider.saveAndTest.reconciledConflict', { revision: saveTest.remoteRevision })
+                      : displayedSaveTest.phase === 'reconciled_conflict'
+                        ? (displayedSaveTest.remoteRevision !== null
+                          ? t('hubProvider.saveAndTest.reconciledConflict', { revision: displayedSaveTest.remoteRevision })
                           : t('hubProvider.saveAndTest.reconciledConflictRemoved'))
-                        : saveTest.phase === 'verified'
-                          ? (saveTest.latencyMs !== null
-                            ? t('hubProvider.saveAndTest.verifiedWithLatency', { ms: saveTest.latencyMs })
+                        : displayedSaveTest.phase === 'verified'
+                          ? (displayedSaveTest.latencyMs !== null
+                            ? t('hubProvider.saveAndTest.verifiedWithLatency', { ms: displayedSaveTest.latencyMs })
                             : t('hubProvider.saveAndTest.verified'))
-                          : saveTest.phase === 'test_failed'
+                          : displayedSaveTest.phase === 'test_failed'
                             ? t('hubProvider.saveAndTest.testFailed')
-                            : saveTest.phase === 'test_revision_mismatch'
+                            : displayedSaveTest.phase === 'test_revision_mismatch'
                               ? t('hubProvider.saveAndTest.revisionMismatch', {
-                                  remote: saveTest.remoteRevision ?? '?',
-                                  expected: saveTest.revision ?? '?',
+                                  remote: displayedSaveTest.remoteRevision ?? '?',
+                                  expected: displayedSaveTest.revision ?? '?',
                                 })
-                              : saveTest.phase === 'test_uncertain'
+                              : displayedSaveTest.phase === 'test_uncertain'
                                 ? t('hubProvider.saveAndTest.testUncertain')
-                                : saveTest.phase === 'test_unsupported'
+                                : displayedSaveTest.phase === 'test_unsupported'
                                   ? t('hubProvider.saveAndTest.savedUnsupported')
-                                  : saveTest.phase === 'test_forbidden'
+                                  : displayedSaveTest.phase === 'test_forbidden'
                                     ? t('hubProvider.saveAndTest.savedForbidden')
                                     : t('hubProvider.saveAndTest.saveUnconfirmed');
           const canRetryTest = Boolean(
-            saveTest.providerId
-            && saveTest.revision
+            displayedSaveTest.providerId
+            && displayedSaveTest.revision
             && !writeBlockedByUnconfirmed
             && (
-              saveTest.phase === 'test_failed'
-              || saveTest.phase === 'test_uncertain'
-              || (saveTest.phase === 'reconciled_committed' && testAvailability.canSaveAndTest)
+              displayedSaveTest.phase === 'test_failed'
+              || displayedSaveTest.phase === 'test_uncertain'
+              || (displayedSaveTest.phase === 'reconciled_committed' && testAvailability.canSaveAndTest)
             ),
           );
           return (
@@ -2357,7 +2461,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
               }}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                {saveTest.phase === 'saving' || saveTest.phase === 'testing' || reconciling ? (
+                {displayedSaveTest.phase === 'saving' || displayedSaveTest.phase === 'testing' || reconciling ? (
                   <ActivityIndicator size="small" color={colors.accent} />
                 ) : (
                   <Ionicons
@@ -2378,13 +2482,13 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                   {reconciling ? t('hubProvider.saveAndTest.reconciling') : phaseTitle}
                 </Text>
               </View>
-              {saveTestDiag ? (
+              {saveTestDiag && displayedSaveTest === saveTest ? (
                 <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
                   {saveTestDiag.advice}
                 </Text>
-              ) : saveTest.phase === 'test_uncertain' ? (
+              ) : displayedSaveTest.phase === 'test_uncertain' ? (
                 <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
-                  {saveTest.outcome === null ? t('hubProvider.saveAndTest.revisionMissing') : t('hubProvider.testError')}
+                  {displayedSaveTest.outcome === null ? t('hubProvider.saveAndTest.revisionMissing') : t('hubProvider.testError')}
                 </Text>
               ) : null}
               {canRetryTest ? (
@@ -2414,14 +2518,14 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                   >
                     <Ionicons name="refresh" size={14} color={colors.accent} />
                     <Text style={{ color: colors.accent, fontSize: 13, fontWeight: '600' }}>
-                      {saveTest.phase === 'reconciled_committed' ? t('hubProvider.test') : t('hubProvider.retryTest')}
+                      {displayedSaveTest.phase === 'reconciled_committed' ? t('hubProvider.test') : t('hubProvider.retryTest')}
                     </Text>
                   </Pressable>
                 </View>
               ) : null}
-              {saveTest.phase === 'save_unconfirmed' || saveTest.phase === 'reconciled_conflict' || saveTest.phase === 'test_revision_mismatch' ? (
+              {displayedSaveTest.phase === 'save_unconfirmed' || displayedSaveTest.phase === 'reconciled_conflict' || displayedSaveTest.phase === 'test_revision_mismatch' ? (
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                  {saveTest.conflictRemote ? (
+                  {displayedSaveTest.conflictRemote ? (
                     <Pressable
                       testID="hub-provider-load-remote-conflict"
                       accessibilityRole="button"
@@ -2429,7 +2533,11 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                       disabled={busy || reconciling}
                       onFocus={() => setFocusedControl('load-remote-conflict')}
                       onBlur={() => setFocusedControl(cur => (cur === 'load-remote-conflict' ? null : cur))}
-                      onPress={() => { if (saveTest.conflictRemote) loadRowForEdit(saveTest.conflictRemote); }}
+                      onPress={() => {
+                        if (displayedSaveTest.conflictRemote) {
+                          loadRowForEdit(displayedSaveTest.conflictRemote, { releaseUnconfirmedConflict: true });
+                        }
+                      }}
                       style={({ pressed }) => ({
                         minHeight: 44,
                         minWidth: 44,
@@ -2446,7 +2554,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                       </Text>
                     </Pressable>
                   ) : null}
-                  {saveTest.phase === 'save_unconfirmed' || saveTest.phase === 'test_revision_mismatch' ? (
+                  {displayedSaveTest.phase === 'save_unconfirmed' || displayedSaveTest.phase === 'test_revision_mismatch' ? (
                     <Pressable
                       testID="hub-provider-unconfirmed-refresh"
                       accessibilityRole="button"
@@ -2455,8 +2563,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                       onFocus={() => setFocusedControl('unconfirmed-refresh')}
                       onBlur={() => setFocusedControl(cur => (cur === 'unconfirmed-refresh' ? null : cur))}
                       onPress={() => {
-                        if (pendingUnconfirmedSave !== null) {
-                          void reconcileUnconfirmedSave();
+                        if (activePendingLock) {
+                          void reconcileUnconfirmedSave(activePendingLock.intent);
                         } else {
                           void load();
                         }
@@ -2487,7 +2595,13 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                       disabled={busy || reconciling}
                       onFocus={() => setFocusedControl('unconfirmed-discard')}
                       onBlur={() => setFocusedControl(cur => (cur === 'unconfirmed-discard' ? null : cur))}
-                      onPress={startNewConfig}
+                      onPress={() => {
+                        if (activePendingLock?.status === 'reconciled_conflict' && activePendingLock.conflictRemote === null) {
+                          startNewConfig({ releaseRemovedLockId: activePendingLock.intent.id });
+                        } else {
+                          startNewConfig();
+                        }
+                      }}
                       style={({ pressed }) => ({
                         minHeight: 44,
                         minWidth: 44,
@@ -2510,7 +2624,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
               ) : null}
             </View>
           );
-        })() : null}
+        })()}
       </View>
     </View>
   );
@@ -2530,7 +2644,10 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             : badge.status === 'failed'
               ? t('hubProvider.verification.failed')
               : t('hubProvider.verification.not_checked');
-          const liveTest = testOutcomes[p.id];
+          const rowUnconfirmedLocked = Boolean(pendingLockForId(p.id));
+          const cardVersionKey = hubProviderVersionCacheKey(scopeKey, p.id, p.revision);
+          const liveTest = cardVersionKey ? testOutcomes[cardVersionKey] : undefined;
+          const cardDiscoveredModels = cardVersionKey ? (discoveredModelsByVersion[cardVersionKey] ?? []) : [];
           const isTesting = testingId === p.id;
           const liveDiag = liveTest?.kind === 'ok'
             ? formatProbeDiagnostic(
@@ -2577,12 +2694,12 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                   : t('hubProvider.sourceRevision', { revision: p.revision })}
               </Text>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-                {button('hubProvider.edit', () => loadRowForEdit(p), busy, false, `hub-provider-edit-${p.id}`)}
+                {button('hubProvider.edit', () => loadRowForEdit(p), busy || reconciling || rowUnconfirmedLocked, false, `hub-provider-edit-${p.id}`)}
                 {button('hubProvider.choose', () => { choose(p.id); setTargets([]); setConfirm(false); setReceipts({}); setV2Receipts({}); }, busy, false, `hub-provider-choose-${p.id}`)}
                 {button(
                   isTesting ? 'hubProvider.testing' : 'hubProvider.test',
                   () => void runConnectivityTest(p),
-                  busy || Boolean(testingId) || !secure,
+                  busy || reconciling || Boolean(testingId) || !secure || rowUnconfirmedLocked,
                   false,
                   `hub-provider-test-${p.id}`,
                 )}
@@ -2618,23 +2735,24 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                     {liveDiag.meta ? <Text style={{ color: colors.textMuted, fontSize: 11 }}>{liveDiag.meta}</Text> : null}
                   </View>
                   <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>{liveDiag.advice}</Text>
-                  {liveTest?.kind === 'ok' && liveTest.result.discovered_models && liveTest.result.discovered_models.length > 0 ? (
+                  {cardDiscoveredModels.length > 0 ? (
                     <View testID={`hub-provider-card-discovered-${p.id}`} style={{ gap: 8, marginTop: 6 }}>
                       <Text style={{ color: colors.textMuted, fontSize: 11 }}>
-                        {t('hubProvider.discoveredModelsCardHint', { count: liveTest.result.discovered_models.length })}
+                        {t('hubProvider.discoveredModelsCardHint', { count: cardDiscoveredModels.length })}
                       </Text>
                       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                        {liveTest.result.discovered_models.slice(0, 24).map(modelId => {
-                          const activeModels = form.id === p.id ? formModelsList : p.models;
+                        {cardDiscoveredModels.slice(0, 24).map(modelId => {
+                          const activeModels = form.id === p.id && form.revision === p.revision ? formModelsList : p.models;
                           const included = activeModels.includes(modelId);
                           const cardModelFocusKey = `card-discovered-${p.id}-${modelId}`;
+                          const cardChipDisabled = busy || reconciling || rowUnconfirmedLocked;
                           return (
                             <Pressable
                               key={modelId}
                               testID={`hub-provider-card-discovered-model-${p.id}-${modelId}`}
                               accessibilityRole="checkbox"
-                              accessibilityState={{ checked: included, disabled: busy }}
-                              disabled={busy}
+                              accessibilityState={{ checked: included, disabled: cardChipDisabled }}
+                              disabled={cardChipDisabled}
                               onFocus={() => setFocusedControl(cardModelFocusKey)}
                               onBlur={() => setFocusedControl(cur => (cur === cardModelFocusKey ? null : cur))}
                               onPress={() => toggleCardDiscoveredModel(p, modelId)}
@@ -2653,7 +2771,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                                   : (pressed ? colors.rowActive : colors.inputBg),
                                 borderWidth: 1,
                                 borderColor: included ? colors.accent : colors.border,
-                                ...(busy ? { opacity: 0.45 } : null),
+                                ...(cardChipDisabled ? { opacity: 0.45 } : null),
                                 ...focusRing(cardModelFocusKey),
                               })}
                             >
@@ -3016,8 +3134,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           {button(
             'providerManagement.refresh',
             () => {
-              if (pendingUnconfirmedSave !== null) {
-                void reconcileUnconfirmedSave();
+              const lockToReconcile = activePendingLock ?? anyPendingLockInScope;
+              if (lockToReconcile) {
+                void reconcileUnconfirmedSave(lockToReconcile.intent);
               } else {
                 void load();
               }
