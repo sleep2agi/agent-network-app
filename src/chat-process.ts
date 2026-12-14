@@ -40,6 +40,7 @@ export const MAX_STREAM_PREVIEW_CHARS = 12_000;
 export const MAX_TURNS_PER_CONVERSATION = 20;
 export const MAX_CONVERSATIONS_PER_SCOPE = 24;
 export const PROCESS_MISSING_LABEL = '过程记录未保留';
+export const NEXT_STEP_THINKING_LABEL = '正在思考下一步…';
 
 const HISTORY_INDEX_KEY_PREFIX = 'anet_chat_process_index_v1:';
 const HISTORY_INDEX_CAP = 40;
@@ -62,6 +63,11 @@ export interface ChatProcessStep {
   toolCallId?: string | null;
   argsSummary?: string;
   outputSummary?: string;
+  /** #6250 — 结构化展示：动作动词（如「读取」「执行」「搜索」）与脱敏目标摘要（如「报销汇总.xlsx」）。 */
+  actionLabel?: string;
+  targetLabel?: string;
+  /** #6250 — 合成的活跃提示步（如「正在思考下一步…」）：不计入步骤总数，回合结束自动收起移除。 */
+  ephemeral?: boolean;
 }
 
 export interface ChatProcessTurn {
@@ -585,16 +591,22 @@ export function finalizeProcessTurn(
   status: Exclude<ChatProcessTurnStatus, 'running'> = 'completed',
   endedAtMs = Date.now(),
 ): ChatProcessTurn {
-  const closedSteps = turn.steps.map(s => {
-    if (s.status !== 'running') return s;
-    const doneLabel = s.kind === 'tool' && s.label.startsWith('正在') ? s.label.slice(2) : s.label;
-    return {
-      ...s,
-      label: doneLabel,
-      status: status === 'failed' ? ('error' as const) : ('done' as const),
-      durationMs: s.durationMs ?? Math.max(0, endedAtMs - s.startedAtMs),
-    };
-  });
+  const closedSteps = turn.steps
+    .filter(s => !s.ephemeral)
+    .map(s => {
+      if (s.status !== 'running') return s;
+      const doneLabel = s.kind === 'tool' && s.label.startsWith('正在') ? s.label.slice(2) : s.label;
+      const doneAction = s.kind === 'tool' && s.actionLabel?.startsWith('正在')
+        ? s.actionLabel.slice(2)
+        : s.actionLabel;
+      return {
+        ...s,
+        label: doneLabel,
+        ...(doneAction !== undefined ? { actionLabel: doneAction } : {}),
+        status: status === 'failed' ? ('error' as const) : ('done' as const),
+        durationMs: s.durationMs ?? Math.max(0, endedAtMs - s.startedAtMs),
+      };
+    });
   const durationMs = Math.max(0, endedAtMs - turn.startedAtMs);
   return {
     ...turn,
@@ -631,6 +643,287 @@ function sanitizeRemoteStepLabel(detail: string | null | undefined, stage: Remot
   const fallback = remoteStageFallbackLabel(stage);
   if (!normalized) return fallback;
   return stripInternalProcessJargon(normalized, fallback);
+}
+
+// ── #6250: 远程工具步骤起止解析、成对合并与友好中文动词 + 目标格式化 ──
+
+type RemoteToolPhase = 'start' | 'done' | 'error' | 'plain';
+
+interface ParsedRemoteToolDetail {
+  phase: RemoteToolPhase;
+  rawBody: string;
+  rawTool: string | null;
+  canonicalToolKey: string | null;
+  target: string | null;
+}
+
+const MAX_TOOL_TARGET_CHARS = 80;
+
+const KNOWN_TOOL_PREFIX_SET = new Set([
+  'read', 'read_file', 'view_file', 'cat', 'open_file',
+  'edit', 'edit_file', 'replace_file', 'replace_file_content', 'multi_replace_file_content', 'patch', 'apply_patch', 'file_change', 'multi_edit',
+  'write', 'write_file', 'create_file', 'write_to_file',
+  'delete', 'delete_file', 'remove_file',
+  'move', 'move_file', 'rename_file',
+  'bash', 'shell', 'exec', 'terminal', 'run_command', 'command_execution', 'execute',
+  'grep', 'ripgrep', 'search', 'search_code', 'grep_search', 'find_by_name',
+  'glob', 'find', 'list_dir', 'ls', 'listdir',
+  'webfetch', 'web_fetch', 'fetch_url', 'fetch', 'web_search', 'search_web', 'browse', 'read_url_content',
+  'todowrite', 'todo_write', 'update_plan',
+  'task', 'agent', 'subagent', 'invoke_subagent',
+]);
+
+const KNOWN_CLI_COMMAND_PREFIX_SET = new Set([
+  'python', 'python3', 'node', 'bun', 'npm', 'npx', 'pnpm', 'yarn', 'git',
+  'pytest', 'cargo', 'go', 'curl', 'sh', 'zsh', 'awk', 'sed', 'rg', 'docker', 'kubectl',
+]);
+
+function normalizeCanonicalToolKey(rawTool: string | null): string | null {
+  if (!rawTool) return null;
+  const cleaned = rawTool.trim().replace(/^default_api:/i, '').toLowerCase();
+  if (!cleaned) return null;
+  if (/^(?:read|view|cat|open)_?file$|^read$|^读取文件$/.test(cleaned)) return 'read';
+  if (/^(?:edit|replace|multi_replace|patch|apply_patch|multi_edit)(?:_file(?:_content)?)?$|^file_change$|^编辑文件$/.test(cleaned)) return 'edit';
+  if (/^(?:write|create)(?:_to)?_?file$|^write$/.test(cleaned)) return 'write';
+  if (/^(?:delete|remove)_?file$|^delete$|^删除文件$/.test(cleaned)) return 'delete';
+  if (/^(?:move|rename)_?file$|^move$|^移动文件$/.test(cleaned)) return 'move';
+  if (/^(?:run_?command|command_execution|bash|shell|exec|terminal|execute)$|^执行命令$/.test(cleaned)) return 'bash';
+  if (/^(?:grep|ripgrep|search|search_?code|grep_?search|find_by_name)$|^搜索内容$/.test(cleaned)) return 'grep';
+  if (/^(?:glob|find|list_?dir|ls)$/.test(cleaned)) return 'glob';
+  if (/^(?:web_?fetch|fetch_?url|fetch|web_?search|search_?web|browse|read_url_content)$|^网络请求$/.test(cleaned)) return 'web';
+  if (/^(?:todo_?write|update_plan)$/.test(cleaned)) return 'plan';
+  if (/^(?:task|agent|subagent|invoke_subagent)$/.test(cleaned)) return 'subagent';
+  return cleaned;
+}
+
+function isFileOrientedToolKey(toolKey: string | null): boolean {
+  return toolKey === 'read' || toolKey === 'edit' || toolKey === 'write' || toolKey === 'delete' || toolKey === 'move';
+}
+
+function sanitizeToolTargetText(raw: string | null, toolKey: string | null): string | null {
+  if (!raw) return null;
+  let text = stripInternalProcessJargon(raw.replace(/[\r\n\t]+/g, ' ').trim(), '');
+  if (!text) return null;
+  if (
+    isFileOrientedToolKey(toolKey)
+    && (/^(?:\/|[A-Za-z]:\\|~\/)/.test(text) || /^[^ ]+\/[^ ]+$/.test(text))
+    && !/\s/.test(text)
+  ) {
+    text = shortTargetName(text) ?? text;
+  }
+  if (text.length > MAX_TOOL_TARGET_CHARS) {
+    text = `${text.slice(0, MAX_TOOL_TARGET_CHARS - 1).trimEnd()}…`;
+  }
+  return text || null;
+}
+
+/** 解析远程工具步骤原始文案（兼容 #6249 带 `·` 目标摘要与老节点裸工具名）。 */
+export function parseRemoteToolStepDetail(rawDetail: string): ParsedRemoteToolDetail {
+  const trimmed = rawDetail.trim();
+  let phase: RemoteToolPhase = 'plain';
+  let body = trimmed;
+
+  const startMatch = trimmed.match(/^调用工具\s*[:：]\s*(.+)$/);
+  const doneMatch = !startMatch ? trimmed.match(/^工具完成\s*[:：]\s*(.+)$/) : null;
+  const errMatch = !startMatch && !doneMatch ? trimmed.match(/^工具异常\s*[:：]\s*(.+)$/) : null;
+
+  if (startMatch) {
+    phase = 'start';
+    body = startMatch[1]!.trim();
+  } else if (doneMatch) {
+    phase = 'done';
+    body = doneMatch[1]!.trim();
+  } else if (errMatch) {
+    phase = 'error';
+    body = errMatch[1]!.trim();
+  } else if (trimmed === '正在调用工具…' || trimmed === '正在调用工具' || trimmed === '调用工具') {
+    phase = 'start';
+    body = '';
+  } else if (trimmed === '工具执行完成' || trimmed === '工具完成') {
+    phase = 'done';
+    body = '';
+  } else if (trimmed === '工具执行异常' || trimmed === '工具异常') {
+    phase = 'error';
+    body = '';
+  } else {
+    return {
+      phase: 'plain',
+      rawBody: trimmed,
+      rawTool: null,
+      canonicalToolKey: null,
+      target: null,
+    };
+  }
+
+  if (!body) {
+    return { phase, rawBody: '', rawTool: null, canonicalToolKey: null, target: null };
+  }
+
+  let rawTool: string | null = body;
+  let rawTarget: string | null = null;
+
+  // 1. #6249 标准中点分隔：`read · 报销汇总.xlsx` / `bash · python3 check.py` / `commhub/requirements_get · #6250`
+  const dotIdx = body.indexOf('·');
+  if (dotIdx > 0) {
+    const left = body.slice(0, dotIdx).trim();
+    const right = body.slice(dotIdx + 1).trim();
+    if (left) {
+      rawTool = left;
+      rawTarget = right || null;
+    }
+  } else {
+    // 2. 兼容老节点或空格/冒号/短横分隔：`bash python3 check.py`、`read src/a.ts`、`python3 check.py`
+    const splitMatch = body.match(/^([A-Za-z0-9_./-]{1,48})(?:\s*[:：-]\s+|\s+)(.+)$/);
+    if (splitMatch) {
+      const head = splitMatch[1]!.trim();
+      const rest = splitMatch[2]!.trim();
+      const headLower = head.toLowerCase();
+      if (KNOWN_TOOL_PREFIX_SET.has(headLower) || head.includes('/')) {
+        rawTool = head;
+        rawTarget = rest || null;
+      } else if (KNOWN_CLI_COMMAND_PREFIX_SET.has(headLower)) {
+        rawTool = 'bash';
+        rawTarget = body;
+      }
+    } else if (KNOWN_CLI_COMMAND_PREFIX_SET.has(body.toLowerCase())) {
+      rawTool = 'bash';
+      rawTarget = body;
+    }
+  }
+
+  const canonicalToolKey = normalizeCanonicalToolKey(rawTool);
+  const target = sanitizeToolTargetText(rawTarget, canonicalToolKey);
+  return {
+    phase,
+    rawBody: body,
+    rawTool,
+    canonicalToolKey,
+    target,
+  };
+}
+
+export interface FormattedRemoteToolStep {
+  label: string;
+  actionLabel?: string;
+  targetLabel?: string;
+}
+
+/** 将已解析的远程工具步骤格式化为直观中文动词 + 目标摘要（兼容新老 Node，零内部词）。 */
+export function formatRemoteToolStepDisplay(
+  parsed: ParsedRemoteToolDetail,
+  status: ChatProcessStepStatus,
+): FormattedRemoteToolStep {
+  const running = status === 'running';
+  const p = running ? '正在' : '';
+  const target = parsed.target;
+
+  const pair = (verbWithTarget: string, labelWithoutTarget: string): FormattedRemoteToolStep => {
+    if (target) {
+      const actionLabel = stripInternalProcessJargon(`${p}${verbWithTarget}`, running ? '正在处理' : '处理');
+      return {
+        label: `${actionLabel} ${target}`,
+        actionLabel,
+        targetLabel: target,
+      };
+    }
+    const label = stripInternalProcessJargon(`${p}${labelWithoutTarget}`, running ? '正在调用工具…' : '工具执行完成');
+    return { label, actionLabel: label };
+  };
+
+  switch (parsed.canonicalToolKey) {
+    case 'read':
+      return pair('读取', '读取文件');
+    case 'edit':
+      return pair('编辑', '编辑文件');
+    case 'write':
+      return pair('写入', '写入文件');
+    case 'delete':
+      return pair('删除', '删除文件');
+    case 'move':
+      return pair('移动', '移动文件');
+    case 'bash':
+      return pair('执行', '执行命令');
+    case 'grep':
+      return pair('搜索', '搜索内容');
+    case 'glob':
+      return pair('查找', '查找文件');
+    case 'web':
+      return pair('查询', '查询资料');
+    case 'plan':
+      return pair('更新计划', '更新计划');
+    case 'subagent':
+      return pair('委派', '委派子任务');
+    default:
+      break;
+  }
+
+  if (parsed.rawTool) {
+    const lower = parsed.rawTool.toLowerCase();
+    if (/(?:send_?task|send_?message|requirements_|commhub)/.test(lower)) {
+      return pair('协作', '同步协作信息');
+    }
+    const cleanTool = stripInternalProcessJargon(
+      parsed.rawTool
+        .replace(/^(?:default_api:|mcp_[a-z0-9]+_)/i, '')
+        .replace(/[_]+/g, ' '),
+      '',
+    );
+    if (cleanTool) {
+      if (target) {
+        const actionLabel = `${p}调用 ${cleanTool}`;
+        return {
+          label: `${actionLabel} · ${target}`,
+          actionLabel,
+          targetLabel: target,
+        };
+      }
+      const actionLabel = `${p}调用`;
+      return {
+        label: `${actionLabel} ${cleanTool}`,
+        actionLabel,
+        targetLabel: cleanTool,
+      };
+    }
+  }
+
+  if (status === 'error') return { label: '工具执行异常' };
+  if (status === 'done') return { label: '工具执行完成' };
+  return { label: '正在调用工具…' };
+}
+
+function remoteToolMatchesOpenStart(
+  open: ParsedRemoteToolDetail,
+  end: ParsedRemoteToolDetail,
+  strict: boolean,
+): boolean {
+  if (open.phase !== 'start') return false;
+  if (strict) {
+    if (open.rawBody && end.rawBody && open.rawBody.toLowerCase() === end.rawBody.toLowerCase()) {
+      return true;
+    }
+    if (
+      open.canonicalToolKey
+      && end.canonicalToolKey
+      && open.canonicalToolKey === end.canonicalToolKey
+      && open.target
+      && end.target
+      && open.target.toLowerCase() === end.target.toLowerCase()
+    ) {
+      return true;
+    }
+    return false;
+  }
+  // 宽松配对：同一工具名但仅起/止一侧携带目标（或结束帧是通用「工具执行完成」）
+  if (!end.rawTool && !end.target) return true;
+  if (
+    open.canonicalToolKey
+    && end.canonicalToolKey
+    && open.canonicalToolKey === end.canonicalToolKey
+    && (!open.target || !end.target)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function extractTaskHistoricalSteps(
@@ -684,11 +977,21 @@ function extractTaskHistoricalSteps(
   return out;
 }
 
+interface MergedRemoteStepsResult {
+  steps: ChatProcessStep[];
+  collapsedPairCount: number;
+  hasRunningStep: boolean;
+  lastEndedAtMs: number;
+}
+
 function mergeRemoteProcessSteps(
   historicalSteps: readonly ChatProcessStep[],
   liveSteps: readonly ChatProcessStep[],
-): ChatProcessStep[] {
-  if (historicalSteps.length === 0 && liveSteps.length === 0) return [];
+  fallbackMs: number,
+): MergedRemoteStepsResult {
+  if (historicalSteps.length === 0 && liveSteps.length === 0) {
+    return { steps: [], collapsedPairCount: 0, hasRunningStep: false, lastEndedAtMs: fallbackMs };
+  }
   let overlap = 0;
   const maxOverlap = Math.min(historicalSteps.length, liveSteps.length);
   for (let len = maxOverlap; len >= 1; len -= 1) {
@@ -706,24 +1009,145 @@ function mergeRemoteProcessSteps(
       break;
     }
   }
-  const combined: ChatProcessStep[] = [];
+  const combinedRaw: ChatProcessStep[] = [];
   for (const step of [...historicalSteps.slice(0, historicalSteps.length - overlap), ...liveSteps]) {
-    const prev = combined[combined.length - 1];
+    const prev = combinedRaw[combinedRaw.length - 1];
     if (prev && prev.kind === step.kind && prev.label === step.label) continue;
-    combined.push(step);
+    combinedRaw.push(step);
   }
-  const capped = enforceStepCap(combined);
-  return capped.map((step, idx) => {
-    const isLast = idx === capped.length - 1;
-    if (isLast) {
-      return { ...step, status: 'running', durationMs: null };
+
+  // #6250: 折叠同一次工具调用的 `调用工具: X` + `工具完成/异常: X` 为单条步骤，并锁定已完成/异常态
+  interface WorkingStep {
+    step: ChatProcessStep;
+    parsed: ParsedRemoteToolDetail | null;
+    settled: boolean;
+    endedAtMs: number | null;
+  }
+
+  const working: WorkingStep[] = [];
+  let collapsedPairCount = 0;
+
+  for (const rawStep of combinedRaw) {
+    const parsed = rawStep.kind === 'tool' ? parseRemoteToolStepDetail(rawStep.label) : null;
+    if (parsed && (parsed.phase === 'done' || parsed.phase === 'error')) {
+      let matchIdx = -1;
+      for (let i = working.length - 1; i >= 0; i -= 1) {
+        const w = working[i]!;
+        if (!w.settled && w.parsed && remoteToolMatchesOpenStart(w.parsed, parsed, true)) {
+          matchIdx = i;
+          break;
+        }
+      }
+      if (matchIdx === -1) {
+        for (let i = working.length - 1; i >= 0; i -= 1) {
+          const w = working[i]!;
+          if (!w.settled && w.parsed && remoteToolMatchesOpenStart(w.parsed, parsed, false)) {
+            matchIdx = i;
+            break;
+          }
+        }
+      }
+
+      const terminalStatus: ChatProcessStepStatus = parsed.phase === 'error' ? 'error' : 'done';
+      if (matchIdx >= 0) {
+        const open = working[matchIdx]!;
+        const computedDelta = rawStep.startedAtMs > open.step.startedAtMs
+          ? Math.max(0, rawStep.startedAtMs - open.step.startedAtMs)
+          : null;
+        const durationMs = computedDelta ?? open.step.durationMs;
+        const mergedParsed: ParsedRemoteToolDetail = {
+          phase: parsed.phase,
+          rawBody: open.parsed?.target ? open.parsed.rawBody : (parsed.rawBody || open.parsed?.rawBody || ''),
+          rawTool: open.parsed?.rawTool ?? parsed.rawTool,
+          canonicalToolKey: open.parsed?.canonicalToolKey ?? parsed.canonicalToolKey,
+          target: open.parsed?.target ?? parsed.target,
+        };
+        working[matchIdx] = {
+          step: {
+            ...open.step,
+            status: terminalStatus,
+            durationMs,
+          },
+          parsed: mergedParsed,
+          settled: true,
+          endedAtMs: Math.max(open.step.startedAtMs, rawStep.startedAtMs),
+        };
+        collapsedPairCount += 1;
+      } else {
+        // 孤立的 `工具完成/异常`（前序 start 被环形缓冲裁剪或丢失）：直接落终态，绝不转圈
+        working.push({
+          step: {
+            ...rawStep,
+            status: terminalStatus,
+            durationMs: null,
+          },
+          parsed,
+          settled: true,
+          endedAtMs: rawStep.startedAtMs,
+        });
+      }
+      continue;
     }
-    const next = capped[idx + 1]!;
-    const durationMs = step.durationMs !== null
-      ? step.durationMs
-      : (next.startedAtMs >= step.startedAtMs ? Math.max(0, next.startedAtMs - step.startedAtMs) : null);
-    return { ...step, status: 'done', durationMs };
+
+    working.push({
+      step: rawStep,
+      parsed,
+      settled: false,
+      endedAtMs: null,
+    });
+  }
+
+  const cappedWorking = working.length > MAX_STEPS_PER_TURN
+    ? working.slice(working.length - MAX_STEPS_PER_TURN)
+    : working;
+
+  let hasRunningStep = false;
+  let lastEndedAtMs = fallbackMs;
+
+  const steps: ChatProcessStep[] = cappedWorking.map((item, idx) => {
+    const isLast = idx === cappedWorking.length - 1;
+    let status: ChatProcessStepStatus;
+    let durationMs: number | null;
+
+    if (item.settled) {
+      // #6250: 已明确完成或异常的工具步骤严格保持 done/error，绝不被末行强改回 running！
+      status = item.step.status === 'error' ? 'error' : 'done';
+      durationMs = item.step.durationMs;
+    } else if (isLast) {
+      status = 'running';
+      durationMs = null;
+      hasRunningStep = true;
+    } else {
+      const next = cappedWorking[idx + 1]!;
+      status = item.step.status === 'error' ? 'error' : 'done';
+      durationMs = item.step.durationMs !== null
+        ? item.step.durationMs
+        : (next.step.startedAtMs >= item.step.startedAtMs ? Math.max(0, next.step.startedAtMs - item.step.startedAtMs) : null);
+    }
+
+    const endCandidate = item.endedAtMs ?? (durationMs !== null ? item.step.startedAtMs + durationMs : item.step.startedAtMs);
+    if (endCandidate > lastEndedAtMs) lastEndedAtMs = endCandidate;
+
+    if (item.parsed && item.parsed.phase !== 'plain') {
+      const display = formatRemoteToolStepDisplay(item.parsed, status);
+      return {
+        ...item.step,
+        label: display.label,
+        ...(display.actionLabel ? { actionLabel: display.actionLabel } : {}),
+        ...(display.targetLabel ? { targetLabel: display.targetLabel } : {}),
+        status,
+        durationMs,
+      };
+    }
+
+    return {
+      ...item.step,
+      status,
+      durationMs,
+    };
   });
+
+  return { steps, collapsedPairCount, hasRunningStep, lastEndedAtMs };
 }
 
 /** 从远程 `#5998` / `#6006` / `#6025` / `#6056` `task_stage` 等待态构造统一过程模型（与本机共用同一组件与人话文案）。 */
@@ -774,20 +1198,46 @@ export function buildRemoteProcessTurn(input: {
     ? rawLiveSteps.filter(step => !step.label.startsWith('正在启动'))
     : rawLiveSteps;
   const historicalSteps = extractTaskHistoricalSteps(task, taskId, hasSubmitted, runOriginMs);
-  const liveRemoteSteps = mergeRemoteProcessSteps(historicalSteps, filteredLiveSteps);
+  const mergedRemote = mergeRemoteProcessSteps(historicalSteps, filteredLiveSteps, runOriginMs);
+  const liveRemoteSteps = mergedRemote.steps;
   let steps: ChatProcessStep[];
   let headline: string;
+  let effectiveReportedStepCount = reportedStepCount;
 
   if (effectiveStage === 'thinking' && liveRemoteSteps.length > 0) {
-    steps = liveRemoteSteps;
-    const latestStep = liveRemoteSteps[liveRemoteSteps.length - 1]!;
-    headline = latestStep.label || remoteStageFallbackLabel(remoteStage);
+    if (!mergedRemote.hasRunningStep) {
+      // #6250: 所有已记录工具均已完成/异常，但任务仍在运行（模型长思考/等待响应）→ 补温和活跃态，不卡在旧工具上
+      steps = enforceStepCap([
+        ...liveRemoteSteps,
+        {
+          id: `${taskId}-next-thinking`,
+          kind: 'stage',
+          label: NEXT_STEP_THINKING_LABEL,
+          status: 'running',
+          startedAtMs: mergedRemote.lastEndedAtMs,
+          durationMs: null,
+          ephemeral: true,
+        },
+      ]);
+      headline = NEXT_STEP_THINKING_LABEL;
+    } else {
+      steps = liveRemoteSteps;
+      const latestStep = liveRemoteSteps[liveRemoteSteps.length - 1]!;
+      headline = latestStep.label || remoteStageFallbackLabel(remoteStage);
+    }
+    if (effectiveReportedStepCount !== null && mergedRemote.collapsedPairCount > 0) {
+      const realStepCount = liveRemoteSteps.length;
+      effectiveReportedStepCount = Math.max(realStepCount, effectiveReportedStepCount - mergedRemote.collapsedPairCount);
+    }
   } else if (effectiveStage === 'thinking') {
     const execStartMs = consumedMs ?? submittedMs ?? nowMs;
-    const execLabel = remoteDetail
+    const rawExecLabel = remoteDetail
       ? sanitizeRemoteStepLabel(remoteDetail, remoteStage)
       : remoteStageFallbackLabel(remoteStage);
-    steps = [
+    const parsedSingleTool = remoteStage === 'tool' && remoteDetail
+      ? parseRemoteToolStepDetail(rawExecLabel)
+      : null;
+    const baseSteps: ChatProcessStep[] = [
       {
         id: `${taskId}-delivered`,
         kind: 'stage',
@@ -804,16 +1254,63 @@ export function buildRemoteProcessTurn(input: {
         startedAtMs: submittedMs ?? runOriginMs,
         durationMs: consumedMs !== null && submittedMs !== null ? Math.max(0, consumedMs - submittedMs) : null,
       },
-      {
-        id: `${taskId}-executing`,
-        kind: remoteStageToStepKind(remoteStage),
-        label: execLabel,
-        status: 'running',
-        startedAtMs: execStartMs,
-        durationMs: null,
-      },
     ];
-    headline = execLabel;
+    if (parsedSingleTool && (parsedSingleTool.phase === 'done' || parsedSingleTool.phase === 'error')) {
+      const toolStatus: ChatProcessStepStatus = parsedSingleTool.phase === 'error' ? 'error' : 'done';
+      const display = formatRemoteToolStepDisplay(parsedSingleTool, toolStatus);
+      steps = [
+        ...baseSteps,
+        {
+          id: `${taskId}-executing`,
+          kind: 'tool',
+          label: display.label,
+          ...(display.actionLabel ? { actionLabel: display.actionLabel } : {}),
+          ...(display.targetLabel ? { targetLabel: display.targetLabel } : {}),
+          status: toolStatus,
+          startedAtMs: execStartMs,
+          durationMs: null,
+        },
+        {
+          id: `${taskId}-next-thinking`,
+          kind: 'stage',
+          label: NEXT_STEP_THINKING_LABEL,
+          status: 'running',
+          startedAtMs: execStartMs,
+          durationMs: null,
+          ephemeral: true,
+        },
+      ];
+      headline = NEXT_STEP_THINKING_LABEL;
+    } else if (parsedSingleTool && parsedSingleTool.phase === 'start') {
+      const display = formatRemoteToolStepDisplay(parsedSingleTool, 'running');
+      steps = [
+        ...baseSteps,
+        {
+          id: `${taskId}-executing`,
+          kind: 'tool',
+          label: display.label,
+          ...(display.actionLabel ? { actionLabel: display.actionLabel } : {}),
+          ...(display.targetLabel ? { targetLabel: display.targetLabel } : {}),
+          status: 'running',
+          startedAtMs: execStartMs,
+          durationMs: null,
+        },
+      ];
+      headline = display.label;
+    } else {
+      steps = [
+        ...baseSteps,
+        {
+          id: `${taskId}-executing`,
+          kind: remoteStageToStepKind(remoteStage),
+          label: rawExecLabel,
+          status: 'running',
+          startedAtMs: execStartMs,
+          durationMs: null,
+        },
+      ];
+      headline = rawExecLabel;
+    }
   } else if (effectiveStage === 'starting') {
     const startLabel = rt ? `正在启动 ${rt}` : '正在启动 AI';
     steps = [
@@ -875,7 +1372,7 @@ export function buildRemoteProcessTurn(input: {
     streamedText: '',
     slowStartHint,
     droppedCount: 0,
-    reportedStepCount,
+    reportedStepCount: effectiveReportedStepCount,
   };
 }
 
@@ -896,13 +1393,21 @@ export function formatStepDuration(ms: number | null | undefined): string | null
   return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`;
 }
 
+function countMeaningfulSteps(steps: readonly ChatProcessStep[]): number {
+  let count = 0;
+  for (const s of steps) {
+    if (!s.ephemeral) count += 1;
+  }
+  return count;
+}
+
 /** 运行中头部一行：`正在思考… · 3 个步骤 · 12s`。 */
 export function formatRunningSummary(turn: ChatProcessTurn, nowMs = Date.now()): string {
   const elapsedMs = Math.max(0, nowMs - turn.startedAtMs);
   const reported = typeof turn.reportedStepCount === 'number' && Number.isFinite(turn.reportedStepCount) && turn.reportedStepCount > 0
     ? Math.floor(turn.reportedStepCount)
     : 0;
-  const stepCount = Math.max(1, turn.steps.length, reported);
+  const stepCount = Math.max(1, countMeaningfulSteps(turn.steps), reported);
   const head = stripInternalProcessJargon(turn.headline, '思考 / 执行中…');
   return `${head} · ${stepCount} 个步骤 · ${formatDurationSeconds(elapsedMs)}`;
 }
@@ -914,7 +1419,7 @@ export function formatCompletedSummary(turn: ChatProcessTurn): string {
   const reported = typeof turn.reportedStepCount === 'number' && Number.isFinite(turn.reportedStepCount) && turn.reportedStepCount > 0
     ? Math.floor(turn.reportedStepCount)
     : 0;
-  const stepCount = Math.max(1, turn.steps.length, reported);
+  const stepCount = Math.max(1, countMeaningfulSteps(turn.steps), reported);
   if (turn.status === 'interrupted') {
     return `已停止 · ${elapsedSec} 秒 · ${stepCount} 个步骤`;
   }

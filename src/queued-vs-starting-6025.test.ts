@@ -351,7 +351,8 @@ setLanguagePreference('zh');
     && wStarting?.stage === 'starting'
     && wTool?.stage === 'thinking'
     && toolTurn.slowStartHint === false
-    && toolTurn.headline === '调用工具: read_file'
+    // #6250: 远程工具步骤 `调用工具: read_file` 人话化为「正在读取文件」
+    && toolTurn.headline === '正在读取文件'
     && wAfterStale?.stage === 'thinking'
     && afterStalePoll[0].started_at === T_START_SQL
     && wReplied === null, { wQueued, wStarting, wTool, wAfterStale, wReplied });
