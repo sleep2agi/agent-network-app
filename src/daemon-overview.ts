@@ -17,6 +17,13 @@ import { currentLanguage } from './i18n';
 import { cpuMeter, fmtGb, heartbeatMs, hostLevels, sizeMeter, telemetryOf, type HostTelemetry, type LevelTone } from './host-levels';
 import { daemonChecklist, installBlocker, type LocalDaemonScan } from './local-daemon';
 import { hasReadiness, readinessFor, type ReadinessState, type RuntimeReadinessEntry } from './runtime-readiness';
+import {
+  daemonHostPlatform,
+  daemonWindowsRuntimeBoundaries,
+  formatHostPlatformLabel,
+  type WindowsRuntimeBoundariesMap,
+  type WindowsRuntimeBoundary,
+} from './windows-runtime-boundaries';
 
 /**
  * 安装文档地址要**跟着界面语言**走。
@@ -80,6 +87,8 @@ export interface RuntimeRow {
   /** Hub / daemon 原文。没有就不编。 */
   reason: string | null;
   noteKey: string | null;
+  /** #6238 —— 原生 Windows 主机上报的运行时创建边界（非 Windows / 老 Hub 为 null）。 */
+  windowsBoundary?: WindowsRuntimeBoundary | null;
 }
 
 export interface OverviewGap {
@@ -115,6 +124,10 @@ export interface DaemonOverview {
   offline: boolean;
   /** 有没有任何一项能判断缺不缺:工具有 ok/missing/bad,或 runtime 有就绪判定。全是未上报 = 不能说「没有缺项」。 */
   checkable: boolean;
+  /** #6238 —— daemon 上报的宿主平台（如 "win32" / "darwin" / "linux"）；老 Hub 未上报时为 null。 */
+  hostPlatform?: string | null;
+  /** #6238 —— 原生 Windows Daemon 上报的运行时边界表；老 Hub 或非 Windows 为 null。 */
+  windowsRuntimeBoundaries?: WindowsRuntimeBoundariesMap | null;
 }
 
 export interface DaemonOverviewInput {
@@ -197,6 +210,8 @@ const EMPTY: DaemonOverview = {
   readinessReported: false,
   offline: false,
   checkable: false,
+  hostPlatform: null,
+  windowsRuntimeBoundaries: null,
 };
 
 export function daemonHostname(input: Pick<DaemonOverviewInput, 'supervisor' | 'nodeHostname' | 'sessions' | 'alias'>): string | null {
@@ -271,9 +286,9 @@ function partialResources(supervisor: HostSupervisorDaemon | null): ResourceCard
   return [cpu, ram, disk, network];
 }
 
-function osFacts(hostname: string | null, address: string | null, user: string | null, source: OverviewOrigin): OsFact[] {
+function osFacts(hostname: string | null, address: string | null, user: string | null, osName: string | null, source: OverviewOrigin): OsFact[] {
   const fact = (key: OsFact['key'], value: string | null): OsFact => ({ key, source: value ? source : 'unreported', value });
-  return [fact('hostname', hostname), fact('address', address), fact('user', user), fact('os', null)];
+  return [fact('hostname', hostname), fact('address', address), fact('user', user), fact('os', osName)];
 }
 
 function userOnHost(sessions: readonly Session[] | null, hostname: string | null): string | null {
@@ -344,25 +359,54 @@ function runtimeIds(supervisor: HostSupervisorDaemon): string[] {
   return ids;
 }
 
-function runtimeRow(id: string, source: RuntimeRow['source'], state: RuntimeRow['state'], installed: RuntimeRow['installed'], version: string | null, reason: string | null, noteKey: string | null): RuntimeRow {
-  return { id, labelKey: RUNTIME_GUIDE[id]?.labelKey ?? '', source, installed, version, state, reason, noteKey };
+function runtimeRow(
+  id: string,
+  source: RuntimeRow['source'],
+  state: RuntimeRow['state'],
+  installed: RuntimeRow['installed'],
+  version: string | null,
+  reason: string | null,
+  noteKey: string | null,
+  windowsBoundary: WindowsRuntimeBoundary | null = null,
+): RuntimeRow {
+  return {
+    id,
+    labelKey: RUNTIME_GUIDE[id]?.labelKey ?? '',
+    source,
+    installed,
+    version,
+    state,
+    reason,
+    noteKey,
+    ...(windowsBoundary ? { windowsBoundary } : {}),
+  };
 }
 
 function rowsFromSupervisor(supervisor: HostSupervisorDaemon): RuntimeRow[] {
+  const boundaries = daemonWindowsRuntimeBoundaries(supervisor);
   if (hasReadiness(supervisor)) {
     return runtimeIds(supervisor).map(id => {
       const view = readinessFor(supervisor, id);
       const raw = supervisor.runtime_readiness?.[id];
       const state = view.state ?? 'unknown';
-      const reason = hubReason(raw);
-      return runtimeRow(id, 'readiness', state, installedOf(raw, state), view.version, reason, reason ? null : state === 'unknown' ? 'daemon.overview.catalogUnchecked' : null);
+      const boundary = boundaries?.[id] ?? null;
+      const reason = hubReason(raw) ?? (boundary && !boundary.daemon_create_supported && boundary.reason ? boundary.reason : null);
+      return runtimeRow(id, 'readiness', state, installedOf(raw, state), view.version, reason, reason ? null : state === 'unknown' ? 'daemon.overview.catalogUnchecked' : null, boundary);
     });
   }
   const supported = Array.isArray(supervisor.runtimes_supported) ? supervisor.runtimes_supported.filter(id => typeof id === 'string') : [];
   if (supported.length) {
-    return supported.map(id => runtimeRow(id, 'declared', 'unknown', 'unknown', null, null, 'daemon.overview.declared'));
+    return supported.map(id => {
+      const boundary = boundaries?.[id] ?? null;
+      const reason = boundary && !boundary.daemon_create_supported && boundary.reason ? boundary.reason : null;
+      return runtimeRow(id, 'declared', 'unknown', 'unknown', null, reason, reason ? null : 'daemon.overview.declared', boundary);
+    });
   }
-  return RUNTIME_ORDER.map(id => runtimeRow(id, 'catalog', 'unreported', 'unknown', null, null, 'daemon.overview.catalogUnchecked'));
+  return RUNTIME_ORDER.map(id => {
+    const boundary = boundaries?.[id] ?? null;
+    const reason = boundary && !boundary.daemon_create_supported && boundary.reason ? boundary.reason : null;
+    return runtimeRow(id, 'catalog', 'unreported', 'unknown', null, reason, reason ? null : 'daemon.overview.catalogUnchecked', boundary);
+  });
 }
 
 const STATE_RANK: Record<RuntimeRow['state'], number> = { missing_cli: 0, not_logged_in: 1, no_network: 2, unknown: 3, unreported: 4, ready: 5 };
@@ -372,6 +416,8 @@ function sortRuntimes(rows: RuntimeRow[]): RuntimeRow[] {
 }
 
 function gapForRuntime(row: RuntimeRow): OverviewGap | null {
+  // #6238 — 原生 Windows Daemon 明确声明不支持创建的 runtime，不误导用户跑 Linux/macOS CLI 安装或登录命令。
+  if (row.windowsBoundary?.daemon_create_supported === false) return null;
   // 2026-11-20 — agy 的凭据在 keyring，daemon 只能报 auth=unknown（不猜）。这种情况不拦
   // 「已登录」的人，但要把登录命令摆出来：否则用户在这页看不到任何可做的事。
   if (row.id === 'antigravity-acp' && row.state === 'unknown' && RUNTIME_GUIDE[row.id]?.login) {
@@ -488,6 +534,8 @@ export function buildDaemonOverview(input: DaemonOverviewInput): DaemonOverview 
   const capabilityKnown = typeof input.supervisor?.can_create_nodes === 'boolean';
   const reported = resourceReported || readinessReported || supportedReported || versionReported || localMatch || capabilityKnown;
 
+  const hostPlatform = daemonHostPlatform(input.supervisor);
+  const windowsRuntimeBoundaries = daemonWindowsRuntimeBoundaries(input.supervisor);
   const capability = !input.supervisor ? 'absent' : describeDaemonCapability(input.supervisor, input.nowMs).kind;
 
   let resources: ResourceCard[];
@@ -505,7 +553,7 @@ export function buildDaemonOverview(input: DaemonOverviewInput): DaemonOverview 
     if (!level && address) {
       resources = resources.map(card => card.key === 'network' ? { ...card, source: 'reported', address, value: address } : card);
     }
-    os = osFacts(hostname, address, userOnHost(input.sessions, hostname), 'reported');
+    os = osFacts(hostname, address, userOnHost(input.sessions, hostname), formatHostPlatformLabel(hostPlatform), 'reported');
     tools = localMatch && input.localScan ? toolsFromScan(input.localScan) : toolsReported(input.daemonVersion);
     runtimes = input.supervisor ? sortRuntimes(rowsFromSupervisor(input.supervisor)) : sortRuntimes(RUNTIME_ORDER.map(id => runtimeRow(id, 'catalog', 'unreported', 'unknown', null, null, 'daemon.overview.catalogUnchecked')));
   }
@@ -562,6 +610,8 @@ export function buildDaemonOverview(input: DaemonOverviewInput): DaemonOverview 
     readinessReported: reported && readinessReported,
     offline: !!input.offline,
     checkable: !reported || canJudgeGaps(tools, runtimes),
+    hostPlatform: reported ? hostPlatform : null,
+    windowsRuntimeBoundaries: reported ? windowsRuntimeBoundaries : null,
   };
 }
 

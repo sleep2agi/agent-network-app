@@ -1,4 +1,10 @@
 import type { RuntimeReadinessMap } from './runtime-readiness';
+import {
+  normalizeHostSupervisorWindowsFields,
+  type WindowsRuntimeBoundariesMap,
+  type WindowsRuntimeBoundary,
+} from './windows-runtime-boundaries';
+export type { WindowsRuntimeBoundariesMap, WindowsRuntimeBoundary };
 import type { TurnCapabilityReport } from './turn-capabilities';
 import { readTaskDiagnostic, type TaskDiagnostic } from './task-execution';
 import { appFetch, appFetchLoad } from './app-fetch';
@@ -2259,10 +2265,16 @@ export interface HostSupervisorDaemon {
    *  只有 daemon 真报了才出现;缺席(旧 daemon / 第一轮自检没跑完)= 按今天的样子、什么都不灰。
    *  怎么画在 src/runtime-readiness.ts。 */
   runtime_readiness?: RuntimeReadinessMap;
-  /** #6197 —— daemon 上报的运行时一键安装能力投影（老 Hub / 老 Daemon 缺席时安全降级为不支持，绝不盲发安装请求）。 */
+  /** #6238 —— daemon 宿主平台（如 "win32" / "darwin" / "linux"），老 Hub / 老 Daemon 缺席时为 undefined。 */
+  host_platform?: string | null;
+  /** #6238 —— 原生 Windows Daemon 各 runtime 创建边界投影（老 Hub / 非 Windows 缺席时安全降级）。 */
+  windows_runtime_boundaries?: WindowsRuntimeBoundariesMap | null;
+  /** #6197 / #6238 —— daemon 上报的能力投影（老 Hub / 老 Daemon 缺席时安全降级，绝不盲发不支持请求）。 */
   daemon_capabilities?: {
     runtime_install_capable?: boolean;
     installable_runtimes?: string[];
+    host_platform?: string | null;
+    windows_runtime_boundaries?: WindowsRuntimeBoundariesMap | null;
   } | null;
 }
 export type HostSupervisorListResult =
@@ -2339,7 +2351,9 @@ export const fetchHostSupervisors = async (
     if (data.ok === false) {
       return { ok: false, unconfirmed: false, error: data?.error || 'hub returned ok:false' };
     }
-    const daemons = Array.isArray(data?.daemons) ? data.daemons : [];
+    const daemons = Array.isArray(data?.daemons)
+      ? data.daemons.map(d => normalizeHostSupervisorWindowsFields(d))
+      : [];
     const count = typeof data?.count === 'number' ? data.count : daemons.length;
     return { ok: true, count, daemons };
   } catch (e: unknown) {

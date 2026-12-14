@@ -30,6 +30,12 @@ import { PaletteEmpty, PaletteSearch, PaletteSectionLabel } from './palette-kit'
 import { filteredModelGroups, runtimeMatchesQuery } from './wizard-choice-filter';
 import NodeSourceLauncher from './NodeSourceLauncher';
 import { readinessFor, readinessSelectable } from './runtime-readiness';
+import {
+  buildWindowsWizardGuidance,
+  daemonForWizardPartition,
+  describeWindowsRuntimeRefusalError,
+  isRuntimeBlockedByWindowsBoundary,
+} from './windows-runtime-boundaries';
 import { describeOpenCodeCreateError, opencodeCreateError, OPENCODE_GENERATION_LABELS, OPENCODE_V1_NOTE, OPENCODE_V2_WARNING, type OpenCodeGeneration } from './opencode-create-options';
 import CodexProviderFields from './CodexProviderFields';
 import { ProviderConfigDemo } from './BackendPendingDemo';
@@ -165,7 +171,7 @@ const PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'bypassPermissions']
 function initialRuntime(daemon: HostSupervisorDaemon): WizardRuntime {
   const supported = daemon.runtimes_supported;
   const declared = Array.isArray(supported) && supported.length > 0;
-  const usable = (r: WizardRuntime) => (!declared || supported!.includes(r.id)) && readinessSelectable(daemon, r.id);
+  const usable = (r: WizardRuntime) => (!declared || supported!.includes(r.id)) && !isRuntimeBlockedByWindowsBoundary(daemon, r.id) && readinessSelectable(daemon, r.id);
   const pick = primaryRuntimes(RUNTIMES).find(usable) ?? RUNTIMES.find(usable);
   if (pick) return pick;
   if (declared) return primaryRuntimes(RUNTIMES).find(r => supported!.includes(r.id)) ?? RUNTIMES.find(r => supported!.includes(r.id)) ?? RUNTIMES[0];
@@ -197,6 +203,7 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
     : props.daemon;
   useEffect(() => {
     setLiveDaemonOverride(null);
+    setWindowsCliGuideOpen(false);
   }, [props.daemon]);
   const [step, setStep] = useState<WizardStepKey>('name');
   const [name, setName] = useState('');
@@ -210,6 +217,8 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
   const [model, setModel] = useState(() => initialRuntime(daemon).models[0] || '');
   // 「高级」折叠(目前只有 Grok 行有:共存模式·实验性)。默认收起。
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  // #6238 — 原生 Windows 主机命令行 / 共享 V2 指引折叠区，默认收起避免噪音。
+  const [windowsCliGuideOpen, setWindowsCliGuideOpen] = useState(false);
   // 选择步骤的搜索口径(与模型命令面板一致:大小写不敏感,只看当前步骤的可选项)。
   const [choiceQuery, setChoiceQuery] = useState('');
   const [sourceOpen, setSourceOpen] = useState(false);
@@ -582,8 +591,9 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
           if (!alive()) return;
           lastVerdict = createRequestVerdict(row, want);
           if (lastVerdict.kind === 'failed') {
+            const winRefusal = describeWindowsRuntimeRefusalError(lastVerdict.text);
             setPhase('error');
-            setMsg(`创建失败:${lastVerdict.text}`);
+            setMsg(winRefusal ? `创建失败：${winRefusal}` : `创建失败:${lastVerdict.text}`);
             return;
           }
           if (lastVerdict.kind === 'waiting') setMsg(lastVerdict.text);
@@ -598,8 +608,9 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
           if (!alive()) return;
           lastVerdict = createRequestVerdict(latest, want);
           if (lastVerdict.kind === 'failed') {
+            const winRefusal = describeWindowsRuntimeRefusalError(lastVerdict.text);
             setPhase('error');
-            setMsg(`创建失败:${lastVerdict.text}`);
+            setMsg(winRefusal ? `创建失败：${winRefusal}` : `创建失败:${lastVerdict.text}`);
             return;
           }
           if (creationConfirmed(latest, {
@@ -664,24 +675,31 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
     if (!Array.isArray(supported) || supported.length === 0) return true;
     return supported.includes(id);
   }, [daemon.runtimes_supported]);
-  // #623 / #6197 —— 能选 = daemon 声明支持 且 runtime_readiness 没判它建不了(缺 CLI / 没登录 / 不通网)，
+  // #623 / #6197 / #6238 —— 能选 = daemon 声明支持、未被原生 Windows 边界禁止、且 runtime_readiness 没判它建不了(缺 CLI / 没登录 / 不通网)，
   // 且对本次安装尚未确认（installing/verifying/rechecking/unconfirmed）的 Codex 保持统一不可选门控（无安装历史的老主机不受影响）。
   const isRuntimeAllowed = useCallback(
     (id: string) => {
+      if (isRuntimeBlockedByWindowsBoundary(daemon, id)) return false;
       if (id === INSTALLABLE_CODEX_RUNTIME_ID && isCodexInstallUnconfirmedGate(installEntry)) return false;
       return isRuntimeSupported(id) && daemon.runtime_readiness?.[id]?.state !== 'unsupported_version' && readinessSelectable(daemon, id);
     },
     [isRuntimeSupported, daemon, installEntry],
   );
   // #6197 — Step 2 双组拆分（可选 AI · N 与 尚未启用 · M，各 ID 全局唯一、Codex 可安装排首、同搜、父阻断时 SDK 独立可选）。
+  const partitionDaemon = daemonForWizardPartition(daemon, RUNTIMES.map(r => r.id));
   const runtimePartition = partitionWizardRuntimes({
     runtimes: RUNTIMES,
-    daemon,
+    daemon: partitionDaemon,
     query: choiceQuery,
     selectedRuntimeId: runtimeId,
     advancedOpen,
     auth: operatorAuth,
     installEntry,
+  });
+  // #6238 — 原生 Windows 主机运行时边界说明与可执行入口（非 Windows / 老 Hub 返回 null，零 UI 变化）。
+  const windowsGuidance = buildWindowsWizardGuidance(daemon, {
+    selectedRuntimeId: runtimeId,
+    canSwitchToClaudeSdk: isRuntimeAllowed('claude-agent-sdk'),
   });
   // (#3 nit ②) If the daemon's declared runtimes all sit outside our
   // known RUNTIMES list (e.g. App is older than the daemon, or the
@@ -819,16 +837,35 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
   };
 
   // ── handlers (no hooks below this line) ────────────────────────────
+  const selectRuntimeChoice = (r: WizardRuntime) => {
+    const nextForm = reconcileProviderForm(runtimeId, r.id, providerForm);
+    const prevParent = RUNTIMES.find(x => x.id === runtimeId)?.advancedOf ?? runtimeId;
+    const nextParent = r.advancedOf ?? r.id;
+    if (prevParent !== nextParent) setAdvancedOpen(false);
+    setRuntimeId(r.id);
+    setSelectedHubProviderId(null);
+    setManagedModeState(''); setManagedSelectionState(null);
+    setOpenCodeGeneration('v1');
+    setOpenCodeUnsafeTools(false);
+    // Reset model to the FIRST of the new runtime
+    // (never ''). Same reasoning as initial state
+    // — hub schema requires non-empty model.
+    setModel(r.models[0] || '');
+    setProviderForm(nextForm.form);
+    setProviderResetHint(nextForm.cleared ? t('provider.cleared') : '');
+  };
+
   // One runtime choice row. `nested` = it lives inside a 「高级」 disclosure:
   // indented, and its note (the experimental warning) shows as soon as the
   // disclosure is open — the cost is visible BEFORE it is picked.
   const renderRuntimeRow = (r: WizardRuntime, nested: boolean) => {
     const supported = isRuntimeSupported(r.id);
+    const blockedByWindows = isRuntimeBlockedByWindowsBoundary(daemon, r.id);
     // #623 —— 这台机器上这个 runtime 的实测状态(没报 = 不灰、不加注)。
     const ready = readinessFor(daemon, r.id);
     const codexLockedUnconfirmed = r.id === INSTALLABLE_CODEX_RUNTIME_ID && isCodexInstallUnconfirmedGate(installEntry);
-    const allowed = supported && !codexLockedUnconfirmed && ready.selectable;
-    const blockedByReadiness = supported && !ready.selectable;
+    const allowed = supported && !blockedByWindows && !codexLockedUnconfirmed && ready.selectable;
+    const blockedByReadiness = supported && !blockedByWindows && !ready.selectable;
     const selected = runtimeId === r.id;
     const showNote = !!r.note && allowed && (selected || nested);
     const rowSurface = desktop ? colors.card : colors.bg;
@@ -849,23 +886,7 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
           onBlur={() => setFocusedRuntimeRowId(curId => (curId === r.id ? null : curId))}
           onPress={() => {
             codexInstallFocusedRef.current = false;
-            if (allowed) {
-              const nextForm = reconcileProviderForm(runtimeId, r.id, providerForm);
-              const prevParent = RUNTIMES.find(x => x.id === runtimeId)?.advancedOf ?? runtimeId;
-              const nextParent = r.advancedOf ?? r.id;
-              if (prevParent !== nextParent) setAdvancedOpen(false);
-              setRuntimeId(r.id);
-              setSelectedHubProviderId(null);
-              setManagedModeState(''); setManagedSelectionState(null);
-              setOpenCodeGeneration('v1');
-              setOpenCodeUnsafeTools(false);
-              // Reset model to the FIRST of the new runtime
-              // (never ''). Same reasoning as initial state
-              // — hub schema requires non-empty model.
-              setModel(r.models[0] || '');
-              setProviderForm(nextForm.form);
-              setProviderResetHint(nextForm.cleared ? t('provider.cleared') : '');
-            }
+            if (allowed) selectRuntimeChoice(r);
           }}
           style={({ pressed }) => [
             styles.choiceRow,
@@ -1011,7 +1032,7 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
     } else {
       pendingHubProviderRef.current = null;
       setPhase('error');
-      setMsg(scrubSecret(`创建失败：${describeGitWorktreeError(res.error) ?? describeProviderCreateError(res) ?? describeOpenCodeCreateError(res) ?? describeNodeNameRejection(res.error, name, 'hub') ?? describeCopresenceError({ error: res.error, field: res.field, runtime: runtimeId }) ?? describeWorkdirError(res.error) ?? res.error}`, providerForm.apiKey));
+      setMsg(scrubSecret(`创建失败：${describeWindowsRuntimeRefusalError(res.error) ?? describeGitWorktreeError(res.error) ?? describeProviderCreateError(res) ?? describeOpenCodeCreateError(res) ?? describeNodeNameRejection(res.error, name, 'hub') ?? describeCopresenceError({ error: res.error, field: res.field, runtime: runtimeId }) ?? describeWorkdirError(res.error) ?? res.error}`, providerForm.apiKey));
     }
   };
 
@@ -1228,7 +1249,7 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
             ) : null}
             <UnavailableAiSection
               items={runtimePartition.unavailableItems}
-              daemon={daemon}
+              daemon={partitionDaemon}
               desktop={desktop}
               installEntry={installEntry}
               recheckBusy={recheckBusy}
@@ -1238,6 +1259,82 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
               onRecheck={() => { void handleRecheckReadiness(); }}
               onCodexInstallControlFocusChange={focused => { codexInstallFocusedRef.current = focused; }}
             />
+            {windowsGuidance ? (
+              <View testID="wizard-windows-runtime-boundaries" style={styles.windowsBoundaryCard}>
+                <View style={styles.windowsBoundaryHeader}>
+                  <Ionicons name="desktop-outline" size={16} color={colors.accent} />
+                  <Text style={styles.windowsBoundaryTitle}>{windowsGuidance.title}</Text>
+                </View>
+                <Text style={styles.windowsBoundarySummary}>{windowsGuidance.summary}</Text>
+                {windowsGuidance.selectedBlockedReason ? (
+                  <Text testID="wizard-windows-selected-blocked" style={styles.windowsSelectedBlocked}>
+                    {windowsGuidance.selectedBlockedReason}
+                  </Text>
+                ) : null}
+                <View style={styles.windowsBoundaryList}>
+                  {windowsGuidance.unsupportedRows.map(row => (
+                    <View key={row.runtimeId} testID={`wizard-windows-boundary-${row.runtimeId}`} style={styles.windowsBoundaryRow}>
+                      <View style={styles.windowsBoundaryRowHead}>
+                        <Text style={styles.windowsBoundaryRowName}>{row.label}</Text>
+                        <Text style={styles.windowsBoundaryTag}>{row.shortTag}</Text>
+                      </View>
+                      <Text style={styles.windowsBoundaryRowDetail}>{row.detail}</Text>
+                      {row.entryHint ? (
+                        <Text style={styles.windowsBoundaryHint}>{row.entryHint}</Text>
+                      ) : null}
+                    </View>
+                  ))}
+                </View>
+                <View style={styles.windowsActionRow}>
+                  {windowsGuidance.canSwitchToClaudeSdk ? (
+                    <Pressable
+                      testID="wizard-windows-switch-claude-sdk"
+                      accessibilityRole="button"
+                      onPress={() => {
+                        const claudeSdk = RUNTIMES.find(x => x.id === 'claude-agent-sdk');
+                        if (claudeSdk && isRuntimeAllowed(claudeSdk.id)) selectRuntimeChoice(claudeSdk);
+                      }}
+                      style={({ pressed }) => [styles.windowsActionPrimary, pressed && { opacity: 0.75 }]}
+                    >
+                      <Text style={styles.windowsActionPrimaryText}>切换到 Claude Agent SDK</Text>
+                    </Pressable>
+                  ) : null}
+                  <Pressable
+                    testID="wizard-windows-switch-host"
+                    accessibilityRole="button"
+                    onPress={onBack}
+                    style={({ pressed }) => [styles.windowsActionSecondary, pressed && { opacity: 0.75 }]}
+                  >
+                    <Text style={styles.windowsActionSecondaryText}>改选其他服务器（Linux / macOS / WSL）</Text>
+                  </Pressable>
+                </View>
+                <Pressable
+                  testID="wizard-windows-cli-guide-toggle"
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: windowsCliGuideOpen }}
+                  onPress={() => setWindowsCliGuideOpen(v => !v)}
+                  style={({ pressed }) => [styles.windowsGuideToggle, pressed && { opacity: 0.7 }]}
+                >
+                  <Ionicons name={windowsCliGuideOpen ? 'chevron-down' : 'chevron-forward'} size={14} color={colors.accent} />
+                  <Text style={styles.windowsGuideToggleText}>
+                    {windowsCliGuideOpen ? '收起 Windows 本机命令行 / 共享服务接入指引' : '查看 Windows 本机命令行 / 共享服务接入指引'}
+                  </Text>
+                </Pressable>
+                {windowsCliGuideOpen ? (
+                  <View testID="wizard-windows-cli-guide-body" style={styles.windowsGuideBody}>
+                    {windowsGuidance.cliGuides.map(item => (
+                      <View key={item.id} testID={`wizard-windows-cli-guide-${item.id}`} style={styles.windowsGuideItem}>
+                        <Text style={styles.windowsGuideItemTitle}>{item.title}</Text>
+                        <Text style={styles.windowsGuideItemDetail}>{item.detail}</Text>
+                        {item.command ? (
+                          <Text selectable style={styles.windowsGuideCmd}>{item.command}</Text>
+                        ) : null}
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
             <View
               testID="runtime-install-live-region"
               accessibilityLiveRegion="polite"
@@ -1699,28 +1796,40 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
           )}
         </>
       ) : (
-        <Pressable
-          onPress={phase === 'error' ? () => setPhase('form') : onExit}
-          disabled={busy}
-          style={({ pressed }) => [
-            styles.primaryBtn,
-              desktop && styles.btnWide,
-            busy && styles.primaryBtnDisabled,
-            pressed && !busy && { opacity: 0.8 },
-          ]}
-        >
-          <Text style={[styles.primaryBtnText, busy && styles.primaryBtnTextDisabled]}>
-            {busy
-              ? '请稍候…'
-              : phase === 'error'
-                ? '返回修改'
-                : phase === 'done' && childUp
-                  ? '完成'
-                  : phase === 'done'
-                    ? '去 Agents 查看'
-                    : '完成'}
-          </Text>
-        </Pressable>
+        <>
+          {phase === 'error' && windowsGuidance ? (
+            <Pressable
+              testID="wizard-error-switch-host"
+              accessibilityRole="button"
+              onPress={onBack}
+              style={({ pressed }) => [styles.secondaryBtn, desktop && styles.btnWide, pressed && { opacity: 0.7 }]}
+            >
+              <Text style={styles.secondaryBtnText}>改选其他服务器</Text>
+            </Pressable>
+          ) : null}
+          <Pressable
+            onPress={phase === 'error' ? () => setPhase('form') : onExit}
+            disabled={busy}
+            style={({ pressed }) => [
+              styles.primaryBtn,
+                desktop && styles.btnWide,
+              busy && styles.primaryBtnDisabled,
+              pressed && !busy && { opacity: 0.8 },
+            ]}
+          >
+            <Text style={[styles.primaryBtnText, busy && styles.primaryBtnTextDisabled]}>
+              {busy
+                ? '请稍候…'
+                : phase === 'error'
+                  ? '返回修改'
+                  : phase === 'done' && childUp
+                    ? '完成'
+                    : phase === 'done'
+                      ? '去 Agents 查看'
+                      : '完成'}
+            </Text>
+          </Pressable>
+        </>
       )}
     </>
   );
@@ -2079,6 +2188,149 @@ const makeStyles = () => StyleSheet.create({
   warnTitle: { color: colors.blocked, fontSize: 15, fontWeight: '600', marginBottom: spacing.sm },
   warnBody: { color: colors.text, fontSize: 13, lineHeight: 20, marginBottom: spacing.md },
   warnHint: { color: colors.textMuted, fontSize: 12 },
+
+  // #6238 — 原生 Windows 主机运行时边界说明与可执行入口卡
+  windowsBoundaryCard: {
+    backgroundColor: colors.card,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: radius.surface,
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  windowsBoundaryHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  windowsBoundaryTitle: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: '600',
+    flex: 1,
+  },
+  windowsBoundarySummary: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  windowsSelectedBlocked: {
+    color: colors.failed,
+    fontSize: 12,
+    lineHeight: 18,
+    fontWeight: '500',
+  },
+  windowsBoundaryList: {
+    gap: spacing.xs,
+  },
+  windowsBoundaryRow: {
+    backgroundColor: colors.subtleFill,
+    borderRadius: radius.item,
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: spacing.sm,
+    gap: 2,
+  },
+  windowsBoundaryRowHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    flexWrap: 'wrap',
+  },
+  windowsBoundaryRowName: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  windowsBoundaryTag: {
+    color: colors.textMuted,
+    fontSize: 11,
+  },
+  windowsBoundaryRowDetail: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  windowsBoundaryHint: {
+    color: colors.textMuted,
+    fontSize: 11,
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+  },
+  windowsActionRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    marginTop: spacing.xs,
+  },
+  windowsActionPrimary: {
+    backgroundColor: colors.tonalBg,
+    borderRadius: radius.control,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  windowsActionPrimaryText: {
+    color: colors.accent,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  windowsActionSecondary: {
+    backgroundColor: colors.subtleFill,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: radius.control,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  windowsActionSecondaryText: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  windowsGuideToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    minHeight: 44,
+    paddingVertical: spacing.xs,
+  },
+  windowsGuideToggleText: {
+    color: colors.accent,
+    fontSize: 12,
+    fontWeight: '500',
+    flex: 1,
+  },
+  windowsGuideBody: {
+    gap: spacing.sm,
+    paddingTop: spacing.xs,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  windowsGuideItem: {
+    gap: 4,
+  },
+  windowsGuideItemTitle: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  windowsGuideItemDetail: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  windowsGuideCmd: {
+    backgroundColor: colors.inputBg,
+    borderRadius: radius.item,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs + 2,
+    color: colors.text,
+    fontSize: 11,
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+  },
 });
 
 let styles = makeStyles();
