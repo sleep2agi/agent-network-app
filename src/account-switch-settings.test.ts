@@ -40,7 +40,9 @@ ck('S8 phone gets the bottom sheet, wide/desktop gets the dialog (not a phone sh
 ck('S9 sheet slides from the bottom, dialog fades in the centre', switcher.includes("animationType={dialog ? 'fade' : 'slide'}") && switcher.includes("dialog ? styles.rootCenter : styles.rootBottom"));
 ck('S10 rows read 「账号 @ 服务器」', switcher.includes('`${p.username || p.displayName || \'?\'} @ ${maskedHubHost(p.serverUrl)}`'));
 ck('S11 tapping another account switches with its saved token (no password step)', settings.includes('onPick={pickProfile}') && /const pickProfile = [\s\S]*?onSwitchProfile\(profile\.profileId\)/.test(settings));
-ck('S12 「添加账号」 opens the login flow without signing out', settings.includes('onAdd={onAddAccount}') && /onCancelAdd=\{cfg && !reauthProfile \? \(\) => setScreen\(\{ name: 'settings' \}\) : undefined\}/.test(app));
+ck('S12 「添加账号」 returns to its own entry without signing out', settings.includes('onAdd={onAddAccount}')
+  && app.includes('onCancelAdd={cfg && !reauthProfile ? () => setScreen(')
+  && /screen\.fromQuickCreate\s*\? \{ name: 'quickCreate', draft: screen\.fromQuickCreate \}\s*: \{ name: 'settings' \}/.test(app));
 ck('S13 移除 in the switcher goes through the existing confirm (local only)', settings.includes('onRemove={profile => setRemoveTarget('));
 ck('S14 the current account is resolved for migrated sessions too (no profileId on cfg)', settings.includes('const currentId = sessionIdOf(cfg);') && storage.includes('cfg.profileId ?? (isTauriDesktop() ? undefined : LEGACY_SESSION_ID)'));
 // ── 退出登录 ──

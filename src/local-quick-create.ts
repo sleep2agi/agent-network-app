@@ -21,6 +21,7 @@ import {
   type RuntimeInstallEntry,
 } from './runtime-install-model';
 import { unavailableAiCommand } from './unavailable-ai-reason';
+import { daemonHostPlatform, daemonWindowsRuntimeBoundaries } from './windows-runtime-boundaries';
 
 export const LOCAL_DAEMON_CONFIRM_TEXT = '将在这台电脑上安装 ANet 后台服务，用于运行 AI';
 export const LOCAL_DAEMON_CONFIRMED_KEY = 'anet_local_daemon_install_confirmed_v1';
@@ -150,8 +151,12 @@ export function classifyRuntimesForDaemon(
   }
   const supported = daemon.runtimes_supported;
   const declared = Array.isArray(supported) && supported.length > 0;
+  const boundaries = daemonWindowsRuntimeBoundaries(daemon);
   const rows: ClassifiedQuickRuntime[] = catalog.map(def => {
-    const isSupported = !declared || supported!.includes(def.id);
+    // The host's explicit create restriction takes precedence over stale readiness,
+    // including the install/login paths and the compatible Codex SDK row.
+    const isSupported = (!declared || supported!.includes(def.id))
+      && boundaries?.[def.id]?.daemon_create_supported !== false;
     if (!isSupported) {
       return {
         def,
@@ -211,6 +216,26 @@ export function classifyRuntimesForDaemon(
   return rows.sort((a, b) => rank[a.status] - rank[b.status]);
 }
 
+/** A legacy desktop scan may identify Windows for guidance only. Never grant or
+ * revoke a runtime based on the client OS, hostname, or a shared daemon alias. */
+export function windowsQuickCreateAlternatives(
+  daemon: HostSupervisorDaemon | null,
+  classified: readonly ClassifiedQuickRuntime[],
+  scan: Pick<LocalDaemonScan, 'nodeId' | 'localDaemonIds'> | null,
+  windowsDesktop: boolean,
+): string[] {
+  if (!daemon) return [];
+  const platform = daemonHostPlatform(daemon);
+  const id = daemon.daemon_node_id;
+  const localMatch = windowsDesktop && !!id && (scan?.nodeId === id || scan?.localDaemonIds?.includes(id));
+  if (platform ? platform !== 'win32' : !localMatch && !daemonWindowsRuntimeBoundaries(daemon)) return [];
+  const missing = (id: string) => classified.some(row => row.def.id === id && !row.supported);
+  const tools: string[] = [];
+  if (missing('codex-app-server') && missing('codex-sdk')) tools.push('Codex');
+  if (missing('opencode-cli')) tools.push('OpenCode');
+  return tools;
+}
+
 export function pickRecommendedRuntime(classified: readonly ClassifiedQuickRuntime[]): ClassifiedQuickRuntime | null {
   const primary = classified.filter(x => !x.def.advanced);
   return (
@@ -218,8 +243,8 @@ export function pickRecommendedRuntime(classified: readonly ClassifiedQuickRunti
     ?? primary.find(x => x.selectable)
     ?? classified.find(x => x.status === 'ready')
     ?? classified.find(x => x.selectable)
-    ?? primary[0]
-    ?? classified[0]
+    ?? primary.find(x => x.supported)
+    ?? classified.find(x => x.supported)
     ?? null
   );
 }
@@ -415,12 +440,8 @@ export interface PartitionedQuickCreateRuntimes {
 export function partitionQuickCreateRuntimes(
   classified: readonly ClassifiedQuickRuntime[],
 ): PartitionedQuickCreateRuntimes {
-  const primaryAll = classified.filter(r => !r.def.advanced);
-  const primarySupported = primaryAll.filter(r => r.badgeText !== '未支持');
+  const primaryItems = classified.filter(r => !r.def.advanced && r.supported);
   const advancedSelectable = classified.filter(r => !!r.def.advanced && r.selectable);
-  const primaryItems = primarySupported.length > 0
-    ? primarySupported
-    : (advancedSelectable.length > 0 ? [] : primaryAll);
   const hasSelectablePrimary = primaryItems.some(r => r.selectable);
   const onlyCompatibleSelectable = !hasSelectablePrimary && advancedSelectable.length > 0;
   return { primaryItems, advancedSelectable, onlyCompatibleSelectable };

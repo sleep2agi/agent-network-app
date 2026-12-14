@@ -28,6 +28,7 @@ import {
   shortUnavailableRuntimeReason,
   shouldShowNameError,
   suggestDefaultNodeName,
+  windowsQuickCreateAlternatives,
 } from './local-quick-create';
 import { resolvePalette, THEME_STYLE_IDS } from './theme';
 
@@ -54,6 +55,56 @@ const makeDaemon = (over: Partial<HostSupervisorDaemon>): HostSupervisorDaemon =
   runtimes_supported: ['claude-code-cli', 'codex-app-server', 'opencode-cli'],
   ...over,
 });
+
+// #6251 — the default desktop path must honor the same host restrictions as the wizard.
+{
+  const denied = (runtime: string) => ({
+    runtime, kind: 'cli_only' as const, daemon_create_supported: false,
+    cli_path_available: true, reason: '只能通过命令行接入',
+  });
+  const boundaries = {
+    'codex-app-server': denied('codex-app-server'),
+    'codex-sdk': denied('codex-sdk'),
+    'opencode-cli': { ...denied('opencode-cli'), kind: 'cli_shared_v2_only' as const },
+  };
+  const windows = makeDaemon({
+    host_platform: 'win32',
+    windows_runtime_boundaries: boundaries,
+    runtimes_supported: Object.keys(boundaries),
+    runtime_readiness: {
+      'codex-app-server': { state: 'ready', cli: 'found' },
+      'codex-sdk': { state: 'ready', cli: 'found' },
+      'opencode-cli': { state: 'not_logged_in' },
+    },
+  });
+  const rows = classifyRuntimesForDaemon(windows);
+  const parts = partitionQuickCreateRuntimes(rows);
+  const action = resolveQuickCreatePrimaryAction({ classified: rows, daemon: windows });
+  ck('#6251 显式禁止优先于旧的已就绪、未登录和兼容版，不能凭空选到另一种 AI',
+    !pickRecommendedRuntime(rows) && !parts.primaryItems.length && !parts.advancedSelectable.length
+    && action.kind === 'ways' && !action.steps.length);
+  const nested = makeDaemon({
+    runtimes_supported: ['codex-app-server'],
+    daemon_capabilities: { host_platform: 'win32', windows_runtime_boundaries: boundaries,
+      runtime_install_capable: true, installable_runtimes: ['codex'] },
+    runtime_readiness: { 'codex-app-server': { state: 'missing_cli', cli: 'missing' } },
+  });
+  const missing = resolveQuickCreatePrimaryAction({ daemon: nested, classified: classifyRuntimesForDaemon(nested) });
+  ck('#6251 嵌套拒绝字段优先于缺 CLI 提示，无手动或一键安装', missing.kind === 'ways'
+    && !missing.canOneClickCodexInstall && missing.steps.length === 0);
+  const legacy = makeDaemon({ runtimes_supported: ['claude-agent-sdk'] });
+  const scan = { nodeId: legacy.daemon_node_id };
+  const legacyRows = classifyRuntimesForDaemon(legacy);
+  ck('#6251 旧版仅在确认同一台 Windows 电脑时补指引，不更改运行时权限',
+    windowsQuickCreateAlternatives(legacy, legacyRows, scan, true).join('/') === 'Codex/OpenCode'
+    && pickRecommendedRuntime(legacyRows)?.def.id === 'claude-agent-sdk'
+    && !windowsQuickCreateAlternatives(legacy, legacyRows, { nodeId: 'another' }, true).length
+    && !windowsQuickCreateAlternatives(legacy, legacyRows, scan, false).length
+    && !windowsQuickCreateAlternatives({ ...legacy, host_platform: 'linux' }, legacyRows, scan, true).length);
+  const partial = makeDaemon({ host_platform: 'win32', runtimes_supported: ['claude-agent-sdk', 'opencode-cli'] });
+  ck('#6251 将来支持的 Windows AI 仍可用，只提示当前缺项',
+    windowsQuickCreateAlternatives(partial, classifyRuntimesForDaemon(partial), null, false).join('/') === 'Codex');
+}
 
 // 1. 本机 daemon 识别与置顶排序
 {
