@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { HUB_PROTOCOL_LABELS } from './hub-provider-management';
 import { useTranslation } from './i18n-react';
@@ -20,6 +20,7 @@ export default function OpenCodeProtocolFields({ adapter, baseURL, saving, onAda
   onUrl: (url: string) => void;
 }) {
   const { t } = useTranslation();
+  const s = useMemo(makeStyles, []);
   const [advanced, setAdvanced] = useState(false);
   const protocol = customProviderProtocol(adapter);
   const route = customProviderRoute(baseURL, adapter);
@@ -119,7 +120,7 @@ export default function OpenCodeProtocolFields({ adapter, baseURL, saving, onAda
   );
 }
 
-const s = StyleSheet.create({
+const makeStyles = () => StyleSheet.create({
   fields: { minWidth: 0 },
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 },
   line: { flexDirection: 'row', alignItems: 'center', gap: 8 },
