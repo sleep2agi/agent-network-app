@@ -41,8 +41,14 @@ apt_mirror_fallback() {
   # #1711: the hosted runner's EC2 mirrors can stall. Redirect its mirror
   # list in a private copy only. The _apt sandbox needs to read the list.
   if [[ -f "$list" ]] && grep -Fq "$list" "$sources"; then
-    { printf 'http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n'
-      printf 'http://archive.ubuntu.com/ubuntu/\tpriority:2\n'
+    local primary=azure.archive.ubuntu.com secondary=archive.ubuntu.com
+    if [[ "${DRIVE_APT_PREFER_ARCHIVE:-}" == 1 ]]; then
+      primary=archive.ubuntu.com
+      secondary=azure.archive.ubuntu.com
+    fi
+    printf 'browser-install first-mirror=%s\n' "$primary"
+    { printf 'http://%s/ubuntu/\tpriority:1\n' "$primary"
+      printf 'http://%s/ubuntu/\tpriority:2\n' "$secondary"
       sed -E '\#^https?://([a-z0-9-]+\.ec2\.archive|azure\.archive|archive)\.ubuntu\.com/#d' "$list"
     } > "$apt_tmp/mirrors.txt" || return
     sed "s|$list|$apt_tmp/mirrors.txt|g" "$sources" > "$apt_tmp/ubuntu.sources" || return

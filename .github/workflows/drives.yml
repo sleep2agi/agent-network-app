@@ -150,6 +150,8 @@ jobs:
         if: env.RUN_DRIVES == 'true' && steps.playwright-install.outcome == 'failure'
         timeout-minutes: 5
         env:
+          # Avoid retrying a stalled Ubuntu mirror with the same priority order.
+          DRIVE_APT_PREFER_ARCHIVE: '1'
           PLAYWRIGHT_CACHE_HIT: ${{ steps.playwright-cache.outputs.cache-hit }}
         run: timeout --signal=TERM --kill-after=10s 270s bash scripts/install-drive-browser.sh
       - name: Run shard

@@ -9,7 +9,7 @@ import unittest
 SCRIPT = Path(__file__).with_name('install-drive-browser.sh')
 
 class InstallTest(unittest.TestCase):
-    def run_install(self, hit, fail='', sources='default'):
+    def run_install(self, hit, fail='', sources='default', retry=False):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             # Never run the test installer against a developer's real APT sources.
@@ -59,6 +59,7 @@ class InstallTest(unittest.TestCase):
                        PLAYWRIGHT_CACHE_HIT=hit, FAIL=fail, FIXTURE=str(root),
                        CHECK_URIS='1' if sources == 'ubuntu' and shutil.which('apt-get') else '0')
             env.pop('APT_CONFIG', None)
+            env['DRIVE_APT_PREFER_ARCHIVE'] = '1' if retry else ''
             result = subprocess.run(['bash', str(script)], env=env, capture_output=True)
             log = (root / 'log').read_text()
             self.assertEqual(before, snapshot())
@@ -86,6 +87,20 @@ class InstallTest(unittest.TestCase):
         self.assertIn('Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg', log)
         self.assertIn('azure.archive.ubuntu.com', log)
         self.assertNotIn('ec2.archive.ubuntu.com', log)
+
+    def test_retry_switches_ubuntu_mirror_without_changing_trust(self):
+        for retry in (False, True):
+            with self.subTest(retry=retry):
+                code, log = self.run_install('true', sources='mirrors', retry=retry)
+                self.assertEqual(code, 0)
+                first, second = ('archive', 'azure.archive') if retry else ('azure.archive', 'archive')
+                self.assertIn(f'http://{first}.ubuntu.com/ubuntu/\tpriority:1\n', log)
+                self.assertIn(f'http://{second}.ubuntu.com/ubuntu/\tpriority:2\n', log)
+                self.assertIn('Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg', log)
+                self.assertIn('noble-security', log)
+                self.assertNotIn('ec2.archive.ubuntu.com', log)
+                self.assertNotIn('AllowInsecure', log)
+                self.assertIn('node --input-type=module', log)
 
     def test_exact_hit_skips_browser_download(self):
         code, log = self.run_install('true')
