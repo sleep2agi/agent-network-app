@@ -23,6 +23,7 @@ import {
   QUICK_CREATE_RUNTIMES,
   rememberRecentWorkdir,
   resolveQuickCreateHostView,
+  resolveQuickCreatePrimaryAction,
   setDirectoryPickerForTest,
   shortUnavailableRuntimeReason,
   shouldShowNameError,
@@ -367,6 +368,97 @@ const makeDaemon = (over: Partial<HostSupervisorDaemon>): HostSupervisorDaemon =
   ck('#6166 5 主题 × 浅深 10 组 WCAG 对比度全部达标（文字/错误/原因/onAccent ≥4.5:1，勾/图标/焦点环 ≥3:1）',
     contrastFailures.length === 0,
     contrastFailures);
+
+  // 10. #6237 无可用 AI 时将空点「创建节点」换成可执行「登录 / 安装 / 查看可用方式」
+  const adminAuth = { allowed: true as const, reason: 'ok' as const };
+  const memberAuth = { allowed: false as const, reason: 'forbidden' as const };
+
+  const dReady = makeDaemon({
+    runtimes_supported: ['claude-code-cli', 'codex-app-server'],
+    runtime_readiness: {
+      'claude-code-cli': { state: 'ready', cli: 'found' },
+      'codex-app-server': { state: 'not_logged_in', reason: '未登录' },
+    } as any,
+  });
+  const actReady = resolveQuickCreatePrimaryAction({
+    classified: classifyRuntimesForDaemon(dReady),
+    daemon: dReady,
+    auth: adminAuth,
+  });
+  ck('#6237 有至少 1 个可用 AI 时主 CTA 保持「创建节点」',
+    actReady.kind === 'create' && actReady.label === '创建节点');
+
+  const dNeedLogin = makeDaemon({
+    runtimes_supported: ['claude-code-cli', 'codex-app-server'],
+    runtime_readiness: {
+      'claude-code-cli': { state: 'missing_cli', reason: '未安装 claude CLI' },
+      'codex-app-server': { state: 'not_logged_in', reason: '尚未登录 Codex' },
+    } as any,
+  });
+  const actLogin = resolveQuickCreatePrimaryAction({
+    classified: classifyRuntimesForDaemon(dNeedLogin),
+    daemon: dNeedLogin,
+    auth: adminAuth,
+    allowInAppCodexLogin: true,
+  });
+  ck('#6237 无可用 AI 且存在未登录运行时 → 主 CTA 为「登录」，优先引导 Codex 登录并携带命令',
+    actLogin.kind === 'login'
+    && actLogin.label === '登录'
+    && actLogin.targetRuntime?.def.id === 'codex-app-server'
+    && actLogin.canInAppCodexLogin === true
+    && actLogin.steps[0]?.command === 'codex login --device-auth',
+    actLogin);
+
+  const dAllMissingOneClick = makeDaemon({
+    runtimes_supported: ['claude-code-cli', 'codex-app-server'],
+    runtime_readiness: {
+      'claude-code-cli': { state: 'missing_cli', reason: '未安装 claude CLI' },
+      'codex-app-server': { state: 'missing_cli', reason: '未安装 codex CLI' },
+    } as any,
+    daemon_capabilities: { runtime_install_capable: true, installable_runtimes: ['codex'] },
+  });
+  const actInstallOneClick = resolveQuickCreatePrimaryAction({
+    classified: classifyRuntimesForDaemon(dAllMissingOneClick),
+    daemon: dAllMissingOneClick,
+    auth: adminAuth,
+  });
+  const actInstallManual = resolveQuickCreatePrimaryAction({
+    classified: classifyRuntimesForDaemon(dAllMissingOneClick),
+    daemon: dAllMissingOneClick,
+    auth: memberAuth,
+  });
+  ck('#6237 全部未安装时主 CTA 为「安装」；有权管理员开放一键安装，无权/老主机退回手动安装命令',
+    actInstallOneClick.kind === 'install'
+    && actInstallOneClick.label === '安装'
+    && actInstallOneClick.canOneClickCodexInstall === true
+    && actInstallManual.kind === 'install'
+    && actInstallManual.label === '安装'
+    && actInstallManual.canOneClickCodexInstall === false
+    && actInstallManual.steps[0]?.command === 'npm i -g @openai/codex',
+    { actInstallOneClick, actInstallManual });
+
+  const dNoNetwork = makeDaemon({
+    runtimes_supported: ['claude-code-cli', 'codex-app-server'],
+    runtime_readiness: {
+      'claude-code-cli': { state: 'no_network', reason: '无法连接服务' },
+      'codex-app-server': { state: 'no_network', reason: '无法连接服务' },
+    } as any,
+  });
+  const actWays = resolveQuickCreatePrimaryAction({
+    classified: classifyRuntimesForDaemon(dNoNetwork),
+    daemon: dNoNetwork,
+    auth: adminAuth,
+  });
+  ck('#6237 均非登录/缺失 CLI 阻断（如断网/无已知支持运行时）时主 CTA 为「查看可用方式」',
+    actWays.kind === 'ways' && actWays.label === '查看可用方式' && actWays.steps.length === 2,
+    actWays);
+
+  ck('#6237 LocalQuickCreateScreen 接线可执行恢复面板、原地重检与主 CTA/Enter 统一入口',
+    screen.includes('resolveQuickCreatePrimaryAction(')
+    && screen.includes('testID="quick-create-recovery-panel"')
+    && screen.includes('testID="quick-create-recovery-recheck"')
+    && screen.includes('onSubmitEditing={() => { void handleCreate(); }}')
+    && screen.includes('onPress={() => { void handleCreate(); }}'));
 }
 
 console.log(`${pass}/${total} passed`);

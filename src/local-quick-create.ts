@@ -13,7 +13,14 @@ import type { HostSupervisorDaemon } from './api';
 import { isTauriDesktop } from './desktop-download';
 import type { LocalDaemonScan } from './local-daemon';
 import { checkNodeName, normalizeNodeName, NODE_NAME_HINT, type NodeNameCheck } from './node-name';
-import { readinessFor } from './runtime-readiness';
+import { readinessFor, type ReadinessState } from './runtime-readiness';
+import { INSTALLABLE_CODEX_RUNTIME_ID } from './runtime-install-api';
+import {
+  evaluateCodexInstallEligibility,
+  type OperatorInstallAuth,
+  type RuntimeInstallEntry,
+} from './runtime-install-model';
+import { unavailableAiCommand } from './unavailable-ai-reason';
 
 export const LOCAL_DAEMON_CONFIRM_TEXT = '将在这台电脑上安装 ANet 后台服务，用于运行 AI';
 export const LOCAL_DAEMON_CONFIRMED_KEY = 'anet_local_daemon_install_confirmed_v1';
@@ -119,6 +126,10 @@ export interface ClassifiedQuickRuntime {
   selectable: boolean;
   badgeText: string;
   reason: string | null;
+  /** Whether the host declares support for this runtime (or omitted runtimes_supported). */
+  supported: boolean;
+  /** Normalized runtime_readiness state when reported; null when unmeasured or unsupported. */
+  readinessState: ReadinessState | null;
 }
 
 /** 自动探测并按就绪度排序当前主机的可用 AI 运行时。 */
@@ -133,6 +144,8 @@ export function classifyRuntimesForDaemon(
       selectable: true,
       badgeText: '可选',
       reason: null,
+      supported: true,
+      readinessState: null,
     }));
   }
   const supported = daemon.runtimes_supported;
@@ -146,6 +159,8 @@ export function classifyRuntimesForDaemon(
         selectable: false,
         badgeText: '未支持',
         reason: '该主机暂不支持此运行时',
+        supported: false,
+        readinessState: null,
       };
     }
     const r = readinessFor(daemon, def.id);
@@ -156,6 +171,8 @@ export function classifyRuntimesForDaemon(
         selectable: false,
         badgeText: r.state === 'not_logged_in' ? '未登录' : '未就绪',
         reason: r.note ?? '本机未安装或未登录',
+        supported: true,
+        readinessState: r.state,
       };
     }
     if (r.state === 'ready') {
@@ -165,6 +182,8 @@ export function classifyRuntimesForDaemon(
         selectable: true,
         badgeText: '已就绪',
         reason: r.sharedLoginWarning ?? null,
+        supported: true,
+        readinessState: r.state,
       };
     }
     if (r.cliDetected) {
@@ -174,6 +193,8 @@ export function classifyRuntimesForDaemon(
         selectable: true,
         badgeText: '已检测到',
         reason: r.sharedLoginWarning ?? null,
+        supported: true,
+        readinessState: r.state,
       };
     }
     return {
@@ -182,6 +203,8 @@ export function classifyRuntimesForDaemon(
       selectable: true,
       badgeText: '可用',
       reason: r.note ?? null,
+      supported: true,
+      readinessState: r.state,
     };
   });
   const rank: Record<QuickRuntimeStatus, number> = { ready: 0, available: 1, unavailable: 2 };
@@ -464,6 +487,163 @@ export function resolveQuickCreateHostView(input: {
     readyRemoteAlternatives,
     otherReadyAlternatives,
     canShowForm: phase === 'ready',
+  };
+}
+
+// ── #6237: Actionable next-step CTA when host is ready but zero AIs are selectable ──
+
+export type QuickCreatePrimaryActionKind = 'create' | 'login' | 'install' | 'ways';
+
+export interface QuickCreateRecoveryStep {
+  runtimeId: string;
+  label: string;
+  state: ReadinessState | null;
+  reason: string;
+  command: string | null;
+  canOneClickInstall: boolean;
+  canInAppCodexLogin: boolean;
+}
+
+export interface QuickCreatePrimaryAction {
+  kind: QuickCreatePrimaryActionKind;
+  /** Visible primary CTA text: 「创建节点」|「登录」|「安装」|「查看可用方式」. */
+  label: '创建节点' | '登录' | '安装' | '查看可用方式';
+  /** Best unready runtime to address first when kind is 'login' or 'install'. */
+  targetRuntime: ClassifiedQuickRuntime | null;
+  /** True only when Codex one-click install satisfies all #6197 eligibility gates. */
+  canOneClickCodexInstall: boolean;
+  /** True when Codex is a login target and transport allows managed device-auth login. */
+  canInAppCodexLogin: boolean;
+  /** Short human-readable heading displayed inside the inline recovery panel. */
+  headline: string;
+  /** Ordered concrete recovery steps for the unready runtimes. */
+  steps: QuickCreateRecoveryStep[];
+}
+
+const LOGIN_PRIORITY = ['codex-app-server', 'claude-code-cli', 'antigravity-acp', 'grok-build-acp', 'codex-sdk'] as const;
+const INSTALL_PRIORITY = ['codex-app-server', 'claude-code-cli', 'opencode-cli', 'antigravity-acp', 'grok-build-acp', 'codex-sdk'] as const;
+
+function pickPrioritizedRuntime(
+  candidates: readonly ClassifiedQuickRuntime[],
+  priority: readonly string[],
+): ClassifiedQuickRuntime | null {
+  for (const id of priority) {
+    const hit = candidates.find(item => item.def.id === id);
+    if (hit) return hit;
+  }
+  return candidates.find(item => !item.def.advanced) ?? candidates[0] ?? null;
+}
+
+/**
+ * #6237 — Resolve the primary CTA & executable next-step recovery plan.
+ * - Whenever at least one AI runtime is selectable, keeps the standard 「创建节点」 CTA.
+ * - When the host is online & ready to create but ZERO AIs are selectable, replaces the dead
+ *   「创建节点」 button with 「登录」, 「安装」, or 「查看可用方式」 based on measured readiness.
+ */
+export function resolveQuickCreatePrimaryAction(input: {
+  classified: readonly ClassifiedQuickRuntime[];
+  daemon?: HostSupervisorDaemon | null;
+  auth?: OperatorInstallAuth | null;
+  installEntry?: Pick<RuntimeInstallEntry, 'phase'> | null;
+  allowInAppCodexLogin?: boolean;
+}): QuickCreatePrimaryAction {
+  const { classified, daemon, auth, installEntry, allowInAppCodexLogin = false } = input;
+  if (classified.some(item => item.selectable)) {
+    return {
+      kind: 'create',
+      label: '创建节点',
+      targetRuntime: null,
+      canOneClickCodexInstall: false,
+      canInAppCodexLogin: false,
+      headline: '',
+      steps: [],
+    };
+  }
+
+  const supportedUnready = classified.filter(item => item.supported && !item.selectable);
+  const primarySupportedUnready = supportedUnready.filter(item => !item.def.advanced);
+  const pool = primarySupportedUnready.length > 0 ? primarySupportedUnready : supportedUnready;
+
+  const loginCandidates = pool.filter(item => item.readinessState === 'not_logged_in');
+  const installCandidates = pool.filter(item => item.readinessState === 'missing_cli');
+  const otherCandidates = pool.filter(item => item.readinessState !== 'not_logged_in' && item.readinessState !== 'missing_cli');
+
+  const codexInstallItem = installCandidates.find(item => item.def.id === INSTALLABLE_CODEX_RUNTIME_ID) ?? null;
+  const canOneClickCodexInstall = Boolean(
+    daemon
+    && codexInstallItem
+    && auth
+    && evaluateCodexInstallEligibility({
+      runtimeId: INSTALLABLE_CODEX_RUNTIME_ID,
+      daemon,
+      supported: true,
+      readinessState: 'missing_cli',
+      auth,
+      installEntry,
+    }).canInstall,
+  );
+
+  const buildStep = (item: ClassifiedQuickRuntime): QuickCreateRecoveryStep => ({
+    runtimeId: item.def.id,
+    label: item.def.label,
+    state: item.readinessState,
+    reason: (item.reason ?? '').trim() || shortUnavailableRuntimeReason(item),
+    command: unavailableAiCommand(item.def.id, item.readinessState) ?? null,
+    canOneClickInstall: item.def.id === INSTALLABLE_CODEX_RUNTIME_ID && canOneClickCodexInstall,
+    canInAppCodexLogin: allowInAppCodexLogin
+      && item.readinessState === 'not_logged_in'
+      && (item.def.id === 'codex-app-server' || item.def.id === 'codex-sdk'),
+  });
+
+  if (loginCandidates.length > 0) {
+    const target = pickPrioritizedRuntime(loginCandidates, LOGIN_PRIORITY);
+    const ordered = target
+      ? [target, ...loginCandidates.filter(x => x.def.id !== target.def.id)]
+      : loginCandidates;
+    const canInAppCodexLogin = Boolean(
+      allowInAppCodexLogin
+      && ordered.some(x => x.def.id === 'codex-app-server' || x.def.id === 'codex-sdk'),
+    );
+    return {
+      kind: 'login',
+      label: '登录',
+      targetRuntime: target,
+      canOneClickCodexInstall: false,
+      canInAppCodexLogin,
+      headline: target ? `先登录 ${target.def.label}，授权后即可创建节点` : '先登录已安装的 AI，授权后即可创建节点',
+      steps: ordered.map(buildStep),
+    };
+  }
+
+  if (installCandidates.length > 0) {
+    const target = pickPrioritizedRuntime(installCandidates, INSTALL_PRIORITY);
+    const ordered = target
+      ? [target, ...installCandidates.filter(x => x.def.id !== target.def.id)]
+      : installCandidates;
+    return {
+      kind: 'install',
+      label: '安装',
+      targetRuntime: target,
+      canOneClickCodexInstall,
+      canInAppCodexLogin: false,
+      headline: canOneClickCodexInstall
+        ? '可一键安装 Codex（推荐），完成后即可创建节点'
+        : target
+          ? `先在本机安装 ${target.def.label}，完成后重新检测`
+          : '先在本机安装一个 AI 工具，完成后重新检测',
+      steps: ordered.map(buildStep),
+    };
+  }
+
+  const target = otherCandidates[0] ?? null;
+  return {
+    kind: 'ways',
+    label: '查看可用方式',
+    targetRuntime: target,
+    canOneClickCodexInstall: false,
+    canInAppCodexLogin: false,
+    headline: '当前主机暂无可直接使用的 AI，可通过以下方式继续',
+    steps: pool.map(buildStep),
   };
 }
 

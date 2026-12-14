@@ -15,6 +15,8 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
+import { randomUUID } from 'expo-crypto';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import {
@@ -31,7 +33,37 @@ import {
   type Session,
 } from './api';
 import { fetchAuthMe } from './user-admin-api';
+import type { AuthMe } from './user-admin';
 import { fetchOrg } from './org-api';
+import { openExternal } from './open-external';
+import { managedProviderLogin, providerWriteTransportAllowed } from './daemon-provider-management-api';
+import type { LoginView } from './daemon-provider-login';
+import type { LoginIntent } from './daemon-provider-login-contract';
+import {
+  INSTALLABLE_CODEX_WIRE_RUNTIME,
+  readRuntimeInstall,
+  RUNTIME_INSTALL_MAX_POLLS,
+  RUNTIME_INSTALL_POLL_MS,
+  startRuntimeInstall,
+  triggerRuntimeRecheck,
+} from './runtime-install-api';
+import {
+  buildScopeFromConfig,
+  daemonCanRecheckRoute,
+  evaluateOperatorInstallAuth,
+  getRuntimeInstallEntry,
+  idleInstallEntry,
+  isInstallBusyPhase,
+  phaseDisplayLabel,
+  reducePollResult,
+  reducePostInstallReadback,
+  reduceStartResult,
+  releaseInstallStartLock,
+  setRuntimeInstallEntry,
+  subscribeRuntimeInstall,
+  tryAcquireInstallStart,
+  type RuntimeInstallEntry,
+} from './runtime-install-model';
 import {
   CREATE_NODE_DEPARTMENT_CAPABILITY,
   defaultDepartment,
@@ -75,6 +107,7 @@ import {
   rememberRecentWorkdir,
   resolveQuickCreateContrastPalette,
   resolveQuickCreateHostView,
+  resolveQuickCreatePrimaryAction,
   shortUnavailableRuntimeReason,
   shouldShowNameError,
   suggestDefaultNodeName,
@@ -205,6 +238,22 @@ export default function LocalQuickCreateScreen({
   const [workdirFallback] = useState(() => `node-${randomHex6()}`);
   const [deptChoices, setDeptChoices] = useState<DeptChoice[]>([]);
   const [deptValue, setDeptValue] = useState<string | null>(null);
+  const [authMe, setAuthMe] = useState<AuthMe | null | undefined>(undefined);
+
+  // ── 3.5 #6237 无可用 AI 时的可执行下一步（登录 / 安装 / 查看可用方式）与原地重检 ──
+  const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const [rechecking, setRechecking] = useState(false);
+  const [recheckFeedback, setRecheckFeedback] = useState<{ tone: 'ok' | 'info' | 'error'; text: string } | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [installEntry, setInstallEntry] = useState<RuntimeInstallEntry>(() => idleInstallEntry(0));
+  const [codexLoginSession, setCodexLoginSession] = useState<string | null>(null);
+  const [codexLoginView, setCodexLoginView] = useState<LoginView | null>(null);
+  const [codexLoginBusy, setCodexLoginBusy] = useState(false);
+  const [codexLoginNote, setCodexLoginNote] = useState<string | null>(null);
+  const recheckingRef = useRef(false);
+  const recheckEpochRef = useRef(0);
+  const codexLoginCtrlRef = useRef<AbortController | null>(null);
+  const codexLoginRunningRef = useRef(false);
 
   // ── 4. 创建与上线监测状态 + IME / 连点守卫 ──
   const [phase, setPhase] = useState<CreatePhase>('idle');
@@ -223,7 +272,10 @@ export default function LocalQuickCreateScreen({
 
   useEffect(() => {
     aliveRef.current = true;
-    return () => { aliveRef.current = false; };
+    return () => {
+      aliveRef.current = false;
+      codexLoginCtrlRef.current?.abort();
+    };
   }, []);
 
   // Track native IME composition events on web so pressing Enter during composition NEVER submits.
@@ -289,15 +341,20 @@ export default function LocalQuickCreateScreen({
     void loadAll();
   }, [loadAll]);
 
-  // 部门（仅当 Hub 支持且有可选部门时在「更多选项」里显示）
+  // 权限与部门（fetchAuthMe 同时供安装/重检门槛与可选部门使用）
   useEffect(() => {
     let alive = true;
+    setAuthMe(undefined);
     void (async () => {
-      const caps = await fetchHubHealthCapabilities(cfg).catch(() => [] as string[]);
-      if (!alive || !caps.includes(CREATE_NODE_DEPARTMENT_CAPABILITY)) return;
-      const me = await fetchAuthMe(cfg).catch(() => null);
+      const [caps, me] = await Promise.all([
+        fetchHubHealthCapabilities(cfg).catch(() => [] as string[]),
+        fetchAuthMe(cfg).catch(() => null),
+      ]);
+      if (!alive) return;
+      setAuthMe(me);
+      if (!caps.includes(CREATE_NODE_DEPARTMENT_CAPABILITY)) return;
       const netId = cfg.networkId || (typeof me?.current_network === 'string' ? me.current_network : me?.current_network?.network_id) || '';
-      if (!alive || !netId) return;
+      if (!netId) return;
       const org = await fetchOrg(cfg, netId).catch(() => null);
       if (!alive) return;
       const scope = deptScopeFor(me, netId, org);
@@ -307,6 +364,11 @@ export default function LocalQuickCreateScreen({
     })();
     return () => { alive = false; };
   }, [cfg]);
+
+  const operatorAuth = useMemo(
+    () => evaluateOperatorInstallAuth(authMe, cfg.networkId),
+    [authMe, cfg.networkId],
+  );
 
   const orderedDaemons = useMemo(
     () => orderDaemonsLocalFirst(daemons, localScan),
@@ -321,6 +383,20 @@ export default function LocalQuickCreateScreen({
   }, [orderedDaemons, selectedDaemonId]);
 
   const selectedDaemon = selectedItem?.daemon ?? null;
+  const installScopeKey = selectedDaemon ? buildScopeFromConfig(cfg, selectedDaemon.daemon_node_id) : null;
+  const installScopeKeyRef = useRef<string | null>(installScopeKey);
+  installScopeKeyRef.current = installScopeKey;
+
+  useEffect(() => {
+    if (!installScopeKey) {
+      setInstallEntry(idleInstallEntry(0));
+      return;
+    }
+    setInstallEntry(getRuntimeInstallEntry(installScopeKey));
+    return subscribeRuntimeInstall(installScopeKey, () => {
+      setInstallEntry(getRuntimeInstallEntry(installScopeKey));
+    });
+  }, [installScopeKey]);
 
   const hostView = useMemo(
     () => resolveQuickCreateHostView({ loading, loadError, selectedItem, orderedDaemons }),
@@ -339,6 +415,26 @@ export default function LocalQuickCreateScreen({
     const cur = classifiedRuntimes.find(r => r.def.id === runtimeId && r.selectable);
     return cur ?? pickRecommendedRuntime(classifiedRuntimes);
   }, [classifiedRuntimes, runtimeId]);
+
+  const allowInAppCodexLogin = providerWriteTransportAllowed(cfg.serverUrl);
+  const primaryAction = useMemo(
+    () => resolveQuickCreatePrimaryAction({
+      classified: classifiedRuntimes,
+      daemon: selectedDaemon,
+      auth: operatorAuth,
+      installEntry,
+      allowInAppCodexLogin,
+    }),
+    [classifiedRuntimes, selectedDaemon, operatorAuth, installEntry, allowInAppCodexLogin],
+  );
+  const codexInstallBusy = isInstallBusyPhase(installEntry.phase);
+
+  // 一旦重检后出现可用 AI，自动收起未就绪引导面板（保留已填名称与工作目录）。
+  useEffect(() => {
+    if (primaryAction.kind === 'create' && recoveryOpen) {
+      setRecoveryOpen(false);
+    }
+  }, [primaryAction.kind, recoveryOpen]);
 
   // 若当前主机唯一可选项为兼容版（如仅支持 codex-sdk），显式展开更多选项与兼容模式，绝不暗选。
   useEffect(() => {
@@ -455,8 +551,20 @@ export default function LocalQuickCreateScreen({
     && !startingLocalDaemon,
   );
 
-  // ── 切换目标主机（保留手填名称，清本地路径、不自动提交）──
+  // ── 切换目标主机（保留手填名称，清本地路径、不自动提交；重选同一主机不丢目录）──
   const handleSelectHost = (daemonId: string) => {
+    if (daemonId === selectedDaemon?.daemon_node_id) {
+      setHostMenuOpen(false);
+      return;
+    }
+    codexLoginCtrlRef.current?.abort();
+    codexLoginRunningRef.current = false;
+    setCodexLoginBusy(false);
+    setCodexLoginSession(null);
+    setCodexLoginView(null);
+    setCodexLoginNote(null);
+    setRecoveryOpen(false);
+    setRecheckFeedback(null);
     setSelectedDaemonId(daemonId);
     setHostMenuOpen(false);
     setWorkdirEdited(null);
@@ -466,6 +574,247 @@ export default function LocalQuickCreateScreen({
     if (phase === 'error') {
       setPhase('idle');
       setStatusMsg('');
+    }
+  };
+
+  const copyCommand = async (key: string, command: string) => {
+    try {
+      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(command);
+      } else {
+        await Clipboard.setStringAsync(command);
+      }
+      setCopiedKey(key);
+    } catch {
+      try {
+        await Clipboard.setStringAsync(command);
+        setCopiedKey(key);
+      } catch {
+        setCopiedKey(`${key}:err`);
+      }
+    }
+  };
+
+  // #6237 原地重检：不切 loading 卸载表单，完整保留已填写的节点名称与工作目录。
+  const recheckReadiness = useCallback(async (opts?: { forInstallGen?: number }) => {
+    if (!selectedDaemon || recheckingRef.current) return;
+    recheckingRef.current = true;
+    const epoch = ++recheckEpochRef.current;
+    const targetScope = scopeKeyRef.current;
+    const targetDaemonId = selectedDaemon.daemon_node_id;
+    const targetInstallScope = installScopeKeyRef.current;
+    const prevActionKind = primaryAction.kind;
+    setRechecking(true);
+    setRecheckFeedback({ tone: 'info', text: '正在重新检测可用 AI…' });
+    try {
+      const canRoute = daemonCanRecheckRoute(selectedDaemon, operatorAuth);
+      const recheckRes = canRoute
+        ? await triggerRuntimeRecheck(cfg, targetDaemonId).catch(() => ({ kind: 'unconfirmed' as const, status: 0 }))
+        : null;
+      if (!aliveRef.current || epoch !== recheckEpochRef.current || scopeKeyRef.current !== targetScope) return;
+
+      const supRes = await fetchHostSupervisors(cfg);
+      if (!aliveRef.current || epoch !== recheckEpochRef.current || scopeKeyRef.current !== targetScope) return;
+      if (!supRes.ok) {
+        setRecheckFeedback({
+          tone: 'error',
+          text: friendlyNetworkErrorText(supRes.error, supRes.error || '暂时无法重新检测，请稍后重试'),
+        });
+        return;
+      }
+
+      setDaemons(supRes.daemons);
+      const refreshedDaemon = supRes.daemons.find(d => d.daemon_node_id === targetDaemonId) ?? null;
+      if (targetInstallScope && opts?.forInstallGen !== undefined) {
+        const latest = getRuntimeInstallEntry(targetInstallScope);
+        if (latest.generation === opts.forInstallGen) {
+          setRuntimeInstallEntry(targetInstallScope, reducePostInstallReadback(latest, opts.forInstallGen, refreshedDaemon));
+        }
+      } else if (targetInstallScope) {
+        const latest = getRuntimeInstallEntry(targetInstallScope);
+        if (latest.phase === 'rechecking' || latest.phase === 'unconfirmed') {
+          setRuntimeInstallEntry(targetInstallScope, reducePostInstallReadback(latest, latest.generation, refreshedDaemon));
+        }
+      }
+
+      const nextClassified = classifyRuntimesForDaemon(refreshedDaemon);
+      const hasSelectable = nextClassified.some(item => item.selectable);
+      if (hasSelectable) {
+        setRecoveryOpen(false);
+        setCodexLoginNote(null);
+        setRecheckFeedback({ tone: 'ok', text: '已检测到可用 AI，可直接创建节点' });
+        if (phase === 'error') {
+          setPhase('idle');
+          setStatusMsg('');
+        }
+        return;
+      }
+
+      const nextAction = resolveQuickCreatePrimaryAction({
+        classified: nextClassified,
+        daemon: refreshedDaemon,
+        auth: operatorAuth,
+        installEntry: targetInstallScope ? getRuntimeInstallEntry(targetInstallScope) : null,
+        allowInAppCodexLogin,
+      });
+      setRecoveryOpen(true);
+      if (recheckRes && (recheckRes.kind === 'unconfirmed' || recheckRes.kind === 'error')) {
+        setRecheckFeedback({ tone: 'error', text: '检测结果待确认，请稍后重试' });
+      } else if (prevActionKind === 'install' && nextAction.kind === 'login') {
+        setRecheckFeedback({ tone: 'info', text: '已检测到安装完成，请先登录授权后即可创建节点' });
+      } else {
+        setRecheckFeedback({ tone: 'info', text: '仍未检测到可用 AI，完成上方步骤后可再次点击重新检测' });
+      }
+    } catch (err) {
+      if (!aliveRef.current || epoch !== recheckEpochRef.current || scopeKeyRef.current !== targetScope) return;
+      setRecheckFeedback({
+        tone: 'error',
+        text: friendlyNetworkErrorText(err, '暂时无法重新检测，请稍后重试'),
+      });
+    } finally {
+      recheckingRef.current = false;
+      if (aliveRef.current && epoch === recheckEpochRef.current) {
+        setRechecking(false);
+      }
+    }
+  }, [selectedDaemon, primaryAction.kind, operatorAuth, cfg, phase, allowInAppCodexLogin]);
+
+  // #6237 一键安装 Codex CLI（复用 #6197 单在途防重与状态机）
+  const handleStartCodexInstall = async () => {
+    if (!selectedDaemon || !installScopeKey || !primaryAction.canOneClickCodexInstall) return;
+    const targetScope = installScopeKey;
+    const targetDaemonId = selectedDaemon.daemon_node_id;
+    const acquired = tryAcquireInstallStart(targetScope);
+    if (!acquired) return;
+    const { generation } = acquired;
+    setRecoveryOpen(true);
+    setRecheckFeedback(null);
+    try {
+      const res = await startRuntimeInstall(cfg, targetDaemonId, INSTALLABLE_CODEX_WIRE_RUNTIME);
+      const cur = getRuntimeInstallEntry(targetScope);
+      setRuntimeInstallEntry(targetScope, reduceStartResult(cur, generation, res));
+    } finally {
+      releaseInstallStartLock(targetScope);
+    }
+  };
+
+  const handleRefreshCodexInstall = async () => {
+    if (!selectedDaemon || !installScopeKey) return;
+    const targetScope = installScopeKey;
+    const targetDaemonId = selectedDaemon.daemon_node_id;
+    const cur = getRuntimeInstallEntry(targetScope);
+    if (cur.requestId) {
+      const res = await readRuntimeInstall(cfg, targetDaemonId, cur.requestId);
+      if (installScopeKeyRef.current !== targetScope) return;
+      const latest = getRuntimeInstallEntry(targetScope);
+      setRuntimeInstallEntry(targetScope, reducePollResult(latest, cur.generation, cur.requestId, res));
+      return;
+    }
+    await recheckReadiness({ forInstallGen: cur.generation });
+  };
+
+  // 轮询在途 Codex 一键安装状态
+  useEffect(() => {
+    if (!selectedDaemon || !installScopeKey) return;
+    if ((installEntry.phase !== 'installing' && installEntry.phase !== 'verifying') || !installEntry.requestId) {
+      return;
+    }
+    let active = true;
+    let polls = 0;
+    const reqId = installEntry.requestId;
+    const gen = installEntry.generation;
+    const targetScope = installScopeKey;
+    const targetDaemonId = selectedDaemon.daemon_node_id;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      if (!active || !aliveRef.current || installScopeKeyRef.current !== targetScope) return;
+      polls += 1;
+      if (polls > RUNTIME_INSTALL_MAX_POLLS) {
+        const latest = getRuntimeInstallEntry(targetScope);
+        if (latest.generation === gen) {
+          setRuntimeInstallEntry(targetScope, {
+            ...latest,
+            phase: 'unconfirmed',
+            announcement: '安装状态待确认，请刷新状态',
+            updatedAt: Date.now(),
+          });
+        }
+        return;
+      }
+      const res = await readRuntimeInstall(cfg, targetDaemonId, reqId);
+      if (!active || !aliveRef.current || installScopeKeyRef.current !== targetScope) return;
+      const latest = getRuntimeInstallEntry(targetScope);
+      if (latest.generation !== gen) return;
+      const next = reducePollResult(latest, gen, reqId, res);
+      setRuntimeInstallEntry(targetScope, next);
+      if (next.phase === 'installing' || next.phase === 'verifying') {
+        timer = setTimeout(tick, RUNTIME_INSTALL_POLL_MS);
+      }
+    };
+    timer = setTimeout(tick, RUNTIME_INSTALL_POLL_MS);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [cfg, selectedDaemon, installScopeKey, installEntry.phase, installEntry.requestId, installEntry.generation]);
+
+  // 安装 succeeded -> rechecking 后自动触发原地重检（不丢已填名称与目录）
+  useEffect(() => {
+    if (!installScopeKey || installEntry.phase !== 'rechecking') return;
+    void recheckReadiness({ forInstallGen: installEntry.generation });
+  }, [installScopeKey, installEntry.phase, installEntry.generation, recheckReadiness]);
+
+  // #6237 应用内 Codex 设备登录（复用既有 daemon_provider_snapshot login 协议，不支持时优雅回退终端命令）
+  const runCodexDeviceLogin = async (intent: LoginIntent) => {
+    if (!selectedDaemon || codexLoginRunningRef.current || !allowInAppCodexLogin) return;
+    codexLoginRunningRef.current = true;
+    setCodexLoginBusy(true);
+    setCodexLoginNote(null);
+    codexLoginCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    codexLoginCtrlRef.current = ctrl;
+    try {
+      const result = await managedProviderLogin(cfg, selectedDaemon.daemon_node_id, intent, ctrl.signal);
+      if (ctrl.signal.aborted || !aliveRef.current) return;
+      if (result.kind !== 'ready' || 'accounts' in result.value) {
+        setCodexLoginSession(null);
+        setCodexLoginView(null);
+        setCodexLoginNote(
+          result.kind === 'forbidden'
+            ? '当前账号无权在这台主机执行登录，请联系管理员或改用其他可用方式'
+            : '当前主机暂不支持应用内设备登录，请复制下方命令在本机终端登录后点击「重新检测」',
+        );
+        return;
+      }
+      const next = result.value;
+      setCodexLoginView(next);
+      if (next.status === 'cancelled' || next.status === 'failed') {
+        setCodexLoginSession(null);
+        setCodexLoginNote('登录未完成，请重试或改用下方终端命令登录');
+        return;
+      }
+      if (next.status === 'authenticated') {
+        setCodexLoginSession(null);
+        setCodexLoginNote('授权已完成，正在重新检测可用 AI…');
+        await recheckReadiness();
+      }
+    } finally {
+      codexLoginRunningRef.current = false;
+      if (!ctrl.signal.aborted && aliveRef.current) {
+        setCodexLoginBusy(false);
+      }
+    }
+  };
+
+  const handleStartCodexDeviceLogin = () => {
+    if (codexLoginRunningRef.current || !selectedDaemon) return;
+    try {
+      const sessionId = randomUUID();
+      setCodexLoginSession(sessionId);
+      setCodexLoginView(null);
+      void runCodexDeviceLogin({ action: 'start', session_id: sessionId });
+    } catch {
+      setCodexLoginNote('无法生成登录会话，请复制下方命令在本机终端登录后点击「重新检测」');
     }
   };
 
@@ -521,7 +870,28 @@ export default function LocalQuickCreateScreen({
 
   const handleCreate = async () => {
     if (composingRef.current) return;
-    if (submittingRef.current || busy || startingLocalDaemon) return;
+    if (submittingRef.current || busy || startingLocalDaemon || rechecking) return;
+
+    // #6237: 无可用 AI 时，点击主按钮与在表单按回车执行完全一致的下一步引导/安装/重检动作，绝不静音空点。
+    if (primaryAction.kind !== 'create') {
+      if (primaryAction.kind === 'install' && primaryAction.canOneClickCodexInstall) {
+        setRecoveryOpen(true);
+        if (installEntry.phase === 'unconfirmed') {
+          void handleRefreshCodexInstall();
+        } else if (!codexInstallBusy) {
+          void handleStartCodexInstall();
+        }
+        return;
+      }
+      if (!recoveryOpen) {
+        setRecoveryOpen(true);
+        setRecheckFeedback(null);
+        return;
+      }
+      await recheckReadiness();
+      return;
+    }
+
     setSubmitAttempted(true);
     if (!canCreate || !selectedDaemon || !activeRuntime) return;
 
@@ -1267,7 +1637,7 @@ export default function LocalQuickCreateScreen({
                         ) : null}
 
                         {/* 模型选择（Codex SDK 兼容模式支持留空或手填） */}
-                        {activeRuntime?.def.id === 'codex-sdk' ? (
+                        {activeRuntime?.selectable && activeRuntime.def.id === 'codex-sdk' ? (
                           <View style={styles.moreField}>
                             <Text style={[styles.moreFieldLabel, { color: palette.textSecondary }]}>
                               模型（可选，留空跟随账号默认）
@@ -1277,6 +1647,7 @@ export default function LocalQuickCreateScreen({
                               accessibilityLabel="Codex SDK 模型"
                               value={model}
                               onChangeText={setModel}
+                              onSubmitEditing={() => { void handleCreate(); }}
                               onFocus={e => handleControlFocus('input:codex-model', e)}
                               onBlur={() => handleControlBlur('input:codex-model')}
                               placeholder="留空跟随账号默认，或手填模型 ID"
@@ -1295,7 +1666,7 @@ export default function LocalQuickCreateScreen({
                           </View>
                         ) : null}
 
-                        {activeRuntime && activeRuntime.def.models.length > 0 ? (
+                        {activeRuntime?.selectable && activeRuntime.def.models.length > 0 ? (
                           <View style={styles.moreField}>
                             <Text style={[styles.moreFieldLabel, { color: palette.textSecondary }]}>模型</Text>
                             <View style={styles.chipRow} testID="quick-create-model-list" accessibilityRole="radiogroup">
@@ -1493,6 +1864,255 @@ export default function LocalQuickCreateScreen({
                     ) : null}
                   </View>
 
+                  {/* #6237 无可用 AI 时的可执行下一步内联面板（登录 / 安装 / 查看可用方式） */}
+                  {primaryAction.kind !== 'create' && (recoveryOpen || codexInstallBusy || installEntry.phase === 'failed' || installEntry.phase === 'unconfirmed') ? (
+                    <View
+                      style={styles.softNoticeCard}
+                      testID="quick-create-recovery-panel"
+                      {...(Platform.OS === 'web' ? { dataSet: { recoveryKind: primaryAction.kind } } as any : {})}
+                    >
+                      <Text style={[styles.softNoticeTitle, { color: palette.text }]} testID="quick-create-recovery-title">
+                        {primaryAction.headline}
+                      </Text>
+
+                      {primaryAction.steps.length > 0 ? (
+                        <View style={styles.recoveryStepList}>
+                          {primaryAction.steps.map(step => (
+                            <View key={step.runtimeId} style={styles.recoveryStepRow} testID={`quick-create-recovery-step-${step.runtimeId}`}>
+                              <View style={styles.recoveryStepHeader}>
+                                <Text style={[styles.recoveryStepName, { color: palette.text }]}>{step.label}</Text>
+                                <Text style={[styles.recoveryStepReason, { color: palette.textSecondary }]}>{step.reason}</Text>
+                              </View>
+
+                              {step.canOneClickInstall && installEntry.phase !== 'idle' ? (
+                                <View style={styles.inlineProgress} testID="quick-create-codex-install-status">
+                                  {codexInstallBusy ? <ActivityIndicator size="small" color={palette.checkmark} /> : null}
+                                  <Text
+                                    style={[
+                                      styles.softNoticeBody,
+                                      { color: installEntry.phase === 'failed' ? palette.errorText : palette.textSecondary },
+                                    ]}
+                                  >
+                                    {installEntry.phase === 'failed'
+                                      ? (installEntry.errorMessage || '安装失败，可重试或使用下方手动命令')
+                                      : installEntry.phase === 'unconfirmed'
+                                        ? '安装结果待确认，请点击「刷新安装状态」确认进度'
+                                        : phaseDisplayLabel(installEntry)}
+                                  </Text>
+                                </View>
+                              ) : null}
+
+                              {step.canInAppCodexLogin ? (
+                                <View style={styles.recoverySubBlock}>
+                                  <View style={styles.noticeActions}>
+                                    {!codexLoginSession ? (
+                                      <Pressable
+                                        testID="quick-create-codex-device-login"
+                                        accessibilityRole="button"
+                                        disabled={codexLoginBusy || rechecking}
+                                        onPress={handleStartCodexDeviceLogin}
+                                        onFocus={e => handleControlFocus('recovery:codex-login', e)}
+                                        onBlur={() => handleControlBlur('recovery:codex-login')}
+                                        {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'recovery:codex-login' ? '1' : '0' } } as any : {})}
+                                        style={(state: any) => [
+                                          styles.secondaryActionBtn,
+                                          WEB_NO_OUTLINE,
+                                          state.hovered && !codexLoginBusy && styles.secondaryActionBtnHover,
+                                          focusedKey === 'recovery:codex-login' && insetFocusRingStyle(palette.focusRing),
+                                        ]}
+                                      >
+                                        {codexLoginBusy ? <ActivityIndicator size="small" color={palette.checkmark} /> : null}
+                                        <Text style={[styles.secondaryActionBtnText, { color: palette.text }]}>
+                                          {codexLoginBusy ? '正在发起登录…' : '获取设备登录码'}
+                                        </Text>
+                                      </Pressable>
+                                    ) : (
+                                      <Pressable
+                                        testID="quick-create-codex-login-check"
+                                        accessibilityRole="button"
+                                        disabled={codexLoginBusy || rechecking}
+                                        onPress={() => { void runCodexDeviceLogin({ action: 'read', session_id: codexLoginSession }); }}
+                                        onFocus={e => handleControlFocus('recovery:codex-check', e)}
+                                        onBlur={() => handleControlBlur('recovery:codex-check')}
+                                        {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'recovery:codex-check' ? '1' : '0' } } as any : {})}
+                                        style={(state: any) => [
+                                          styles.secondaryActionBtn,
+                                          WEB_NO_OUTLINE,
+                                          state.hovered && !codexLoginBusy && styles.secondaryActionBtnHover,
+                                          focusedKey === 'recovery:codex-check' && insetFocusRingStyle(palette.focusRing),
+                                        ]}
+                                      >
+                                        <Text style={[styles.secondaryActionBtnText, { color: palette.text }]}>
+                                          {codexLoginBusy ? '检查中…' : '检查授权状态'}
+                                        </Text>
+                                      </Pressable>
+                                    )}
+                                  </View>
+                                  {codexLoginView?.status === 'awaiting_user' && codexLoginView.challenge ? (
+                                    <View style={styles.cmdBox} testID="quick-create-codex-login-challenge">
+                                      <Text selectable testID="quick-create-codex-login-code" style={[styles.deviceCodeText, { color: palette.text }]}>
+                                        {codexLoginView.challenge.userCode}
+                                      </Text>
+                                      <Pressable
+                                        testID="quick-create-codex-login-open"
+                                        accessibilityRole="button"
+                                        onPress={() => { void openExternal(codexLoginView.challenge!.verificationUrl); }}
+                                        onFocus={e => handleControlFocus('recovery:codex-open', e)}
+                                        onBlur={() => handleControlBlur('recovery:codex-open')}
+                                        {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'recovery:codex-open' ? '1' : '0' } } as any : {})}
+                                        style={(state: any) => [
+                                          styles.inlineTextBtn,
+                                          WEB_NO_OUTLINE,
+                                          state.hovered && styles.inlineTextBtnHover,
+                                          focusedKey === 'recovery:codex-open' && insetFocusRingStyle(palette.focusRing),
+                                        ]}
+                                      >
+                                        <Text style={[styles.inlineTextBtnLabel, { color: palette.link }]}>打开登录页</Text>
+                                      </Pressable>
+                                    </View>
+                                  ) : null}
+                                  {codexLoginNote ? (
+                                    <Text style={[styles.softNoticeBody, { color: palette.textSecondary }]} testID="quick-create-codex-login-note">
+                                      {codexLoginNote}
+                                    </Text>
+                                  ) : null}
+                                </View>
+                              ) : null}
+
+                              {step.command ? (
+                                <View style={styles.cmdBox}>
+                                  <Text
+                                    selectable
+                                    style={[styles.cmdText, { color: palette.text }]}
+                                    testID={`quick-create-recovery-cmd-${step.runtimeId}`}
+                                  >
+                                    {step.command}
+                                  </Text>
+                                  <Pressable
+                                    testID={`quick-create-recovery-copy-${step.runtimeId}`}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`复制 ${step.label} 命令`}
+                                    onPress={() => { void copyCommand(step.runtimeId, step.command!); }}
+                                    onFocus={e => handleControlFocus(`recovery:copy:${step.runtimeId}`, e)}
+                                    onBlur={() => handleControlBlur(`recovery:copy:${step.runtimeId}`)}
+                                    {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === `recovery:copy:${step.runtimeId}` ? '1' : '0' } } as any : {})}
+                                    style={(state: any) => [
+                                      styles.inlineTextBtn,
+                                      WEB_NO_OUTLINE,
+                                      state.hovered && styles.inlineTextBtnHover,
+                                      focusedKey === `recovery:copy:${step.runtimeId}` && insetFocusRingStyle(palette.focusRing),
+                                    ]}
+                                  >
+                                    <Text style={[styles.inlineTextBtnLabel, { color: palette.link }]}>
+                                      {copiedKey === step.runtimeId ? '已复制' : '复制命令'}
+                                    </Text>
+                                  </Pressable>
+                                </View>
+                              ) : null}
+                            </View>
+                          ))}
+                        </View>
+                      ) : null}
+
+                      {recheckFeedback ? (
+                        <Text
+                          testID="quick-create-recheck-feedback"
+                          accessibilityLiveRegion="polite"
+                          style={[
+                            styles.softNoticeBody,
+                            {
+                              color: recheckFeedback.tone === 'error'
+                                ? palette.errorText
+                                : recheckFeedback.tone === 'ok'
+                                  ? palette.successText
+                                  : palette.textSecondary,
+                            },
+                          ]}
+                        >
+                          {recheckFeedback.text}
+                        </Text>
+                      ) : null}
+
+                      <View style={styles.noticeActions}>
+                        <Pressable
+                          testID="quick-create-recovery-recheck"
+                          accessibilityRole="button"
+                          disabled={rechecking || codexInstallBusy}
+                          onPress={() => { void recheckReadiness(); }}
+                          onFocus={e => handleControlFocus('recovery:recheck', e)}
+                          onBlur={() => handleControlBlur('recovery:recheck')}
+                          {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'recovery:recheck' ? '1' : '0' } } as any : {})}
+                          style={(state: any) => [
+                            styles.secondaryActionBtn,
+                            WEB_NO_OUTLINE,
+                            state.hovered && !(rechecking || codexInstallBusy) && styles.secondaryActionBtnHover,
+                            focusedKey === 'recovery:recheck' && insetFocusRingStyle(palette.focusRing),
+                          ]}
+                        >
+                          {rechecking ? <ActivityIndicator size="small" color={palette.checkmark} /> : <Ionicons name="refresh-outline" size={16} color={palette.icon} />}
+                          <Text style={[styles.secondaryActionBtnText, { color: palette.text }]}>
+                            {rechecking ? '检测中…' : '重新检测'}
+                          </Text>
+                        </Pressable>
+
+                        {hostView.otherReadyAlternatives.length > 0 ? (
+                          <Pressable
+                            testID="quick-create-recovery-switch-host"
+                            accessibilityRole="button"
+                            onPress={() => setHostMenuOpen(true)}
+                            onFocus={e => handleControlFocus('recovery:switch-host', e)}
+                            onBlur={() => handleControlBlur('recovery:switch-host')}
+                            {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'recovery:switch-host' ? '1' : '0' } } as any : {})}
+                            style={(state: any) => [
+                              styles.secondaryActionBtn,
+                              WEB_NO_OUTLINE,
+                              state.hovered && styles.secondaryActionBtnHover,
+                              focusedKey === 'recovery:switch-host' && insetFocusRingStyle(palette.focusRing),
+                            ]}
+                          >
+                            <Text style={[styles.secondaryActionBtnText, { color: palette.text }]}>切换其他主机</Text>
+                          </Pressable>
+                        ) : null}
+
+                        <Pressable
+                          testID="quick-create-recovery-wizard"
+                          accessibilityRole="button"
+                          onPress={() => onOpenWizard(selectedDaemon)}
+                          onFocus={e => handleControlFocus('recovery:wizard', e)}
+                          onBlur={() => handleControlBlur('recovery:wizard')}
+                          {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'recovery:wizard' ? '1' : '0' } } as any : {})}
+                          style={(state: any) => [
+                            styles.inlineTextBtn,
+                            WEB_NO_OUTLINE,
+                            state.hovered && styles.inlineTextBtnHover,
+                            focusedKey === 'recovery:wizard' && insetFocusRingStyle(palette.focusRing),
+                          ]}
+                        >
+                          <Text style={[styles.inlineTextBtnLabel, { color: palette.link }]}>前往高级向导（配置 API Key）</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ) : null}
+
+                  {/* 重检就绪后的轻量确认条（保留已填名称与目录，等待显式单次创建） */}
+                  {primaryAction.kind === 'create' && recheckFeedback && phase === 'idle' ? (
+                    <View style={styles.statusBanner} testID="quick-create-recheck-feedback" accessibilityLiveRegion="polite">
+                      <Ionicons
+                        name={recheckFeedback.tone === 'ok' ? 'checkmark-circle' : 'information-circle'}
+                        size={18}
+                        color={recheckFeedback.tone === 'ok' ? palette.successText : palette.icon}
+                      />
+                      <Text
+                        style={[
+                          styles.statusBannerText,
+                          { color: recheckFeedback.tone === 'ok' ? palette.successText : palette.text },
+                        ]}
+                      >
+                        {recheckFeedback.text}
+                      </Text>
+                    </View>
+                  ) : null}
+
                   {/* 实时状态反馈 / 错误提示 */}
                   {phase !== 'idle' && statusMsg ? (
                     <View style={styles.statusBanner} testID="quick-create-status">
@@ -1522,36 +2142,53 @@ export default function LocalQuickCreateScreen({
                     </View>
                   ) : null}
 
-                  {/* 主按钮：高 46、圆角 12、整栏宽，就绪页唯一实色主动作 */}
-                  <Pressable
-                    testID="quick-create-submit"
-                    accessibilityRole="button"
-                    accessibilityLabel="创建节点"
-                    accessibilityState={{ disabled: busy }}
-                    disabled={busy}
-                    onPress={() => { void handleCreate(); }}
-                    onFocus={e => handleControlFocus('submit', e)}
-                    onBlur={() => handleControlBlur('submit')}
-                    {...(Platform.OS === 'web' ? { dataSet: { focusRing: focusedKey === 'submit' ? '1' : '0' } } as any : {})}
-                    style={(state: any) => [
-                      styles.primaryBtn,
-                      WEB_NO_OUTLINE,
-                      busy && styles.btnBusy,
-                      state.pressed && !busy && { opacity: 0.9 },
-                      focusedKey === 'submit' && insetFocusRingStyle(palette.focusRing),
-                    ]}
-                  >
-                    {busy ? <ActivityIndicator size="small" color={palette.onAccent} /> : null}
-                    <Text style={[styles.primaryBtnText, { color: palette.onAccent }]}>
-                      {phase === 'creating'
-                        ? '正在创建…'
-                        : phase === 'awaiting'
-                          ? '正在启动并连接…'
-                          : phase === 'done'
-                            ? '正在打开聊天…'
-                            : '创建节点'}
-                    </Text>
-                  </Pressable>
+                  {/* 主按钮：高 46、圆角 12、整栏宽；无可用 AI 时切换为「登录 / 安装 / 查看可用方式」且与回车行为一致 */}
+                  {(() => {
+                    const primaryBusy = busy || rechecking || codexInstallBusy;
+                    const primaryBtnLabel = phase === 'creating'
+                      ? '正在创建…'
+                      : phase === 'awaiting'
+                        ? '正在启动并连接…'
+                        : phase === 'done'
+                          ? '正在打开聊天…'
+                          : rechecking
+                            ? '正在检测…'
+                            : codexInstallBusy
+                              ? phaseDisplayLabel(installEntry)
+                              : primaryAction.kind === 'install' && primaryAction.canOneClickCodexInstall && installEntry.phase === 'unconfirmed'
+                                ? '刷新安装状态'
+                                : primaryAction.label;
+                    return (
+                      <Pressable
+                        testID="quick-create-submit"
+                        accessibilityRole="button"
+                        accessibilityLabel={primaryBtnLabel}
+                        accessibilityState={{ disabled: primaryBusy }}
+                        disabled={primaryBusy}
+                        onPress={() => { void handleCreate(); }}
+                        onFocus={e => handleControlFocus('submit', e)}
+                        onBlur={() => handleControlBlur('submit')}
+                        {...(Platform.OS === 'web' ? {
+                          dataSet: {
+                            focusRing: focusedKey === 'submit' ? '1' : '0',
+                            ctaKind: primaryAction.kind,
+                          },
+                        } as any : {})}
+                        style={(state: any) => [
+                          styles.primaryBtn,
+                          WEB_NO_OUTLINE,
+                          primaryBusy && styles.btnBusy,
+                          state.pressed && !primaryBusy && { opacity: 0.9 },
+                          focusedKey === 'submit' && insetFocusRingStyle(palette.focusRing),
+                        ]}
+                      >
+                        {primaryBusy ? <ActivityIndicator size="small" color={palette.onAccent} /> : null}
+                        <Text style={[styles.primaryBtnText, { color: palette.onAccent }]}>
+                          {primaryBtnLabel}
+                        </Text>
+                      </Pressable>
+                    );
+                  })()}
                 </View>
               ) : null}
             </>
@@ -1977,6 +2614,60 @@ const makeStyles = () => StyleSheet.create({
   },
   wizardLinkRow: {
     alignItems: 'flex-start',
+  },
+  recoveryStepList: {
+    gap: 10,
+  },
+  recoveryStepRow: {
+    gap: 6,
+    padding: 12,
+    borderRadius: radius.item,
+    backgroundColor: colors.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  recoveryStepHeader: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  recoveryStepName: {
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '600',
+  },
+  recoveryStepReason: {
+    fontSize: 13,
+    lineHeight: 18,
+    flexShrink: 1,
+  },
+  recoverySubBlock: {
+    gap: 8,
+  },
+  cmdBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radius.item,
+    backgroundColor: colors.subtleFill,
+  },
+  cmdText: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontFamily: Platform.OS === 'web' ? 'ui-monospace, SFMono-Regular, Menlo, monospace' : undefined,
+    flexShrink: 1,
+  },
+  deviceCodeText: {
+    fontSize: 18,
+    lineHeight: 24,
+    fontWeight: '600',
+    letterSpacing: 1.5,
   },
   statusBanner: {
     flexDirection: 'row',

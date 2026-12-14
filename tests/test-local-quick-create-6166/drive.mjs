@@ -152,6 +152,10 @@ function quickCreateInit({ mode = 'light', style = 'neutral', fixture }) {
     installBehavior: fixture.installBehavior || 'ok',
     installCalls: 0,
     createCalls: [],
+    recheckCalls: 0,
+    installStartCalls: 0,
+    installPollCalls: 0,
+    installMode: fixture.installMode || 'none', // 'none' | 'succeed_ready'
     createdOnline: false,
     pickedDir: '/Users/tester/workspace/my-project',
     depts: fixture.depts || [
@@ -165,6 +169,44 @@ function quickCreateInit({ mode = 'light', style = 'neutral', fixture }) {
     const p = u.pathname;
     if (p === '/api/host-supervisors') {
       return { ok: true, daemons: window.__qc.daemons };
+    }
+    if (/^\/api\/nodes\/[^/]+\/runtime-install$/.test(p) && method === 'POST') {
+      let body = {};
+      try { body = JSON.parse(bodyText || '{}'); } catch {}
+      if (body.action === 'recheck') {
+        window.__qc.recheckCalls += 1;
+        return { ok: true };
+      }
+      if (body.action === 'start' && body.runtime === 'codex') {
+        window.__qc.installStartCalls += 1;
+        return {
+          ok: true,
+          request_id: `ri_6237_${window.__qc.installStartCalls}`,
+          runtime: 'codex',
+          state: 'installing',
+          stage: 'npm_install',
+        };
+      }
+    }
+    if (/^\/api\/nodes\/[^/]+\/runtime-install\/[^/]+$/.test(p) && method === 'GET') {
+      window.__qc.installPollCalls += 1;
+      const reqId = p.split('/').pop();
+      if (window.__qc.installMode === 'succeed_ready') {
+        window.__qc.daemons = window.__qc.daemons.map(d => ({
+          ...d,
+          runtime_readiness: {
+            ...(d.runtime_readiness || {}),
+            'codex-app-server': { state: 'ready', cli: 'found', version: '0.45.0' },
+          },
+        }));
+      }
+      return {
+        ok: true,
+        request_id: reqId,
+        runtime: 'codex',
+        state: 'succeeded',
+        version: '0.45.0',
+      };
     }
     if (p === '/health' || p === '/api/health') {
       return { ok: true, capabilities: ['create_node_department'] };
@@ -749,7 +791,259 @@ try {
     }
   }
 
-  console.log('\nALL #6166 PLAYWRIGHT DRIVE ASSERTIONS PASSED!');
+  console.log('=== #6237: Actionable CTA (登录 / 安装 / 查看可用方式), Click==Enter, preserve name+workdir, single create ===');
+  {
+    // 1. All AIs need login -> CTA is 「登录」, Enter opens login recovery panel (0 creates),
+    //    clicking CTA again runs recheck with visible feedback, authorizing + recheck preserves
+    //    typed name & picked workdir, rapid double-click + Enter submits STRICTLY 1 create_node!
+    const DAEMON_ALL_LOGIN = {
+      daemon_node_id: 'd_local_mac',
+      alias: 'macbook-local',
+      hostname: 'my-macbook.local',
+      online: true,
+      can_create_nodes: true,
+      default_workdir_root: '/Users/tester/workspace',
+      runtimes_supported: ['claude-code-cli', 'codex-app-server'],
+      runtime_readiness: {
+        'claude-code-cli': { state: 'missing_cli', reason: '未安装 claude CLI' },
+        'codex-app-server': { state: 'not_logged_in', reason: '尚未登录 Codex' },
+      },
+      daemon_capabilities: { runtime_install_capable: true, installable_runtimes: ['codex'] },
+    };
+    const { ctx, page } = await openQuickCreate(browser, {
+      url: server.url,
+      fixture: { daemons: [DAEMON_ALL_LOGIN], scan: LOCAL_SCAN_BASE },
+    });
+    await page.locator('[data-testid="quick-create-form"]').waitFor({ state: 'visible' });
+
+    const initialCta = await page.evaluate(() => ({
+      text: document.querySelector('[data-testid="quick-create-submit"]')?.textContent?.trim(),
+      kind: document.querySelector('[data-testid="quick-create-submit"]')?.getAttribute('data-cta-kind'),
+    }));
+    assert(initialCta.text === '登录' && initialCta.kind === 'login', '#6237 not_logged_in replaces 创建节点 with 登录', initialCta);
+
+    // Fill custom node name and pick custom workdir BEFORE login/recheck
+    await page.locator('[data-testid="quick-create-name-input"]').fill('我的授权节点');
+    await page.locator('[data-testid="quick-create-more-toggle"]').click();
+    await page.locator('[data-testid="quick-create-pick-dir"]').click();
+    await page.waitForTimeout(80);
+    const pickedDirBefore = await page.locator('[data-testid="quick-create-workdir-value"]').innerText();
+    assert(pickedDirBefore === '/Users/tester/workspace/my-project', '#6237 picked workdir set before auth', pickedDirBefore);
+
+    // Pressing Enter opens login recovery panel (0 create calls, visible guidance!)
+    await page.locator('[data-testid="quick-create-name-input"]').focus();
+    await page.keyboard.press('Enter');
+    await page.locator('[data-testid="quick-create-recovery-panel"]').waitFor({ state: 'visible' });
+    const afterEnter = await page.evaluate(() => ({
+      recoveryKind: document.querySelector('[data-testid="quick-create-recovery-panel"]')?.getAttribute('data-recovery-kind'),
+      cmd: document.querySelector('[data-testid="quick-create-recovery-cmd-codex-app-server"]')?.textContent?.trim(),
+      creates: window.__qc.createCalls.length,
+    }));
+    assert(
+      afterEnter.recoveryKind === 'login'
+      && afterEnter.cmd === 'codex login --device-auth'
+      && afterEnter.creates === 0,
+      '#6237 Enter on unready login state opens actionable login panel with 0 create requests',
+      afterEnter,
+    );
+
+    // Clicking CTA again while still unready runs recheck and gives explicit visible feedback (never silent!)
+    await page.locator('[data-testid="quick-create-submit"]').click();
+    await page.locator('[data-testid="quick-create-recheck-feedback"]').waitFor({ state: 'visible' });
+    const stillUnready = await page.evaluate(() => ({
+      feedback: document.querySelector('[data-testid="quick-create-recheck-feedback"]')?.textContent?.trim() || '',
+      creates: window.__qc.createCalls.length,
+    }));
+    assert(
+      stillUnready.feedback.includes('仍未检测到可用 AI') && stillUnready.creates === 0,
+      '#6237 clicking CTA while still unready shows explicit recheck feedback with 0 create requests',
+      stillUnready,
+    );
+
+    // Simulate user completing Codex authorization on host -> click 重新检测 -> preserves name & workdir!
+    await page.evaluate(() => {
+      window.__qc.daemons = window.__qc.daemons.map(d => ({
+        ...d,
+        runtime_readiness: {
+          ...d.runtime_readiness,
+          'codex-app-server': { state: 'ready', cli: 'found', version: '0.45.0' },
+        },
+      }));
+    });
+    await page.locator('[data-testid="quick-create-recovery-recheck"]').click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="quick-create-submit"]')?.getAttribute('data-cta-kind') === 'create', null, { timeout: 6000 });
+    const afterAuthReady = await page.evaluate(() => ({
+      ctaText: document.querySelector('[data-testid="quick-create-submit"]')?.textContent?.trim(),
+      name: document.querySelector('[data-testid="quick-create-name-input"]')?.value,
+      workdir: document.querySelector('[data-testid="quick-create-workdir-value"]')?.textContent?.trim(),
+      panelCount: document.querySelectorAll('[data-testid="quick-create-recovery-panel"]').length,
+      feedback: document.querySelector('[data-testid="quick-create-recheck-feedback"]')?.textContent?.trim() || '',
+      creates: window.__qc.createCalls.length,
+    }));
+    assert(
+      afterAuthReady.ctaText === '创建节点'
+      && afterAuthReady.name === '我的授权节点'
+      && afterAuthReady.workdir === '/Users/tester/workspace/my-project'
+      && afterAuthReady.panelCount === 0
+      && afterAuthReady.feedback.includes('已检测到可用 AI')
+      && afterAuthReady.creates === 0,
+      '#6237 after auth + recheck: CTA becomes 创建节点, preserves name & workdir, 0 auto-creates',
+      afterAuthReady,
+    );
+
+    // Rapid double-click + Enter -> STRICTLY 1 create_node request with exact preserved name & workdir!
+    await page.locator('[data-testid="quick-create-name-input"]').focus();
+    await page.evaluate(() => {
+      const btn = document.querySelector('[data-testid="quick-create-submit"]');
+      if (btn) {
+        btn.click();
+        btn.click();
+      }
+    });
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(250);
+    const createdCalls = await page.evaluate(() => window.__qc.createCalls);
+    assert(
+      createdCalls.length === 1
+      && createdCalls[0]?.node_spec?.name === '我的授权节点'
+      && createdCalls[0]?.node_spec?.workdir === '/Users/tester/workspace/my-project'
+      && createdCalls[0]?.node_spec?.runtime === 'codex-app-server',
+      '#6237 rapid double-click + Enter after recheck sends STRICTLY 1 create_node with preserved name & workdir',
+      createdCalls,
+    );
+    await ctx.close();
+  }
+
+  {
+    // 2. All AIs missing_cli (manual install, no one-click capability): Click & Enter both open install panel identically
+    const DAEMON_ALL_MISSING_MANUAL = {
+      daemon_node_id: 'd_local_mac',
+      alias: 'macbook-local',
+      hostname: 'my-macbook.local',
+      online: true,
+      can_create_nodes: true,
+      default_workdir_root: '/Users/tester/workspace',
+      runtimes_supported: ['claude-code-cli', 'codex-app-server'],
+      runtime_readiness: {
+        'claude-code-cli': { state: 'missing_cli', reason: '未安装 claude CLI' },
+        'codex-app-server': { state: 'missing_cli', reason: '未安装 codex CLI' },
+      },
+    };
+    for (const trigger of ['click', 'enter']) {
+      const { ctx, page } = await openQuickCreate(browser, {
+        url: server.url,
+        fixture: { daemons: [DAEMON_ALL_MISSING_MANUAL], scan: LOCAL_SCAN_BASE },
+      });
+      await page.locator('[data-testid="quick-create-form"]').waitFor({ state: 'visible' });
+      const ctaText = await page.locator('[data-testid="quick-create-submit"]').innerText();
+      assert(ctaText.trim() === '安装', `#6237 missing_cli (${trigger}) shows 安装 CTA`, ctaText);
+      if (trigger === 'click') {
+        await page.locator('[data-testid="quick-create-submit"]').click();
+      } else {
+        await page.locator('[data-testid="quick-create-name-input"]').focus();
+        await page.keyboard.press('Enter');
+      }
+      await page.locator('[data-testid="quick-create-recovery-panel"]').waitFor({ state: 'visible' });
+      const state = await page.evaluate(() => ({
+        kind: document.querySelector('[data-testid="quick-create-recovery-panel"]')?.getAttribute('data-recovery-kind'),
+        cmd: document.querySelector('[data-testid="quick-create-recovery-cmd-codex-app-server"]')?.textContent?.trim(),
+        creates: window.__qc.createCalls.length,
+      }));
+      assert(
+        state.kind === 'install' && state.cmd === 'npm i -g @openai/codex' && state.creates === 0,
+        `#6237 missing_cli (${trigger}) opens identical install guidance with 0 creates`,
+        state,
+      );
+      await ctx.close();
+    }
+  }
+
+  {
+    // 3. All AIs missing_cli WITH one-click Codex install capability -> clicking 安装 starts install, auto-rechecks ready & preserves name+workdir
+    const DAEMON_ALL_MISSING_ONECLICK = {
+      daemon_node_id: 'd_local_mac',
+      alias: 'macbook-local',
+      hostname: 'my-macbook.local',
+      online: true,
+      can_create_nodes: true,
+      default_workdir_root: '/Users/tester/workspace',
+      runtimes_supported: ['claude-code-cli', 'codex-app-server'],
+      runtime_readiness: {
+        'claude-code-cli': { state: 'missing_cli', reason: '未安装 claude CLI' },
+        'codex-app-server': { state: 'missing_cli', reason: '未安装 codex CLI' },
+      },
+      daemon_capabilities: { runtime_install_capable: true, installable_runtimes: ['codex'] },
+    };
+    const { ctx, page } = await openQuickCreate(browser, {
+      url: server.url,
+      fixture: { daemons: [DAEMON_ALL_MISSING_ONECLICK], scan: LOCAL_SCAN_BASE, installMode: 'succeed_ready' },
+    });
+    await page.locator('[data-testid="quick-create-form"]').waitFor({ state: 'visible' });
+    await page.locator('[data-testid="quick-create-name-input"]').fill('一键安装节点');
+    await page.locator('[data-testid="quick-create-more-toggle"]').click();
+    await page.locator('[data-testid="quick-create-pick-dir"]').click();
+    await page.waitForTimeout(80);
+    await page.locator('[data-testid="quick-create-submit"]').click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="quick-create-submit"]')?.getAttribute('data-cta-kind') === 'create', null, { timeout: 8000 });
+    const afterOneClick = await page.evaluate(() => ({
+      installStarts: window.__qc.installStartCalls,
+      creates: window.__qc.createCalls.length,
+      name: document.querySelector('[data-testid="quick-create-name-input"]')?.value,
+      workdir: document.querySelector('[data-testid="quick-create-workdir-value"]')?.textContent?.trim(),
+      cta: document.querySelector('[data-testid="quick-create-submit"]')?.textContent?.trim(),
+    }));
+    assert(
+      afterOneClick.installStarts === 1
+      && afterOneClick.creates === 0
+      && afterOneClick.name === '一键安装节点'
+      && afterOneClick.workdir === '/Users/tester/workspace/my-project'
+      && afterOneClick.cta === '创建节点',
+      '#6237 one-click Codex install transitions to 创建节点 while preserving name & workdir',
+      afterOneClick,
+    );
+    await ctx.close();
+  }
+
+  {
+    // 4. All AIs blocked by no_network -> CTA is 「查看可用方式」, Enter opens ways panel with wizard & host switch
+    const DAEMON_NO_NET = {
+      daemon_node_id: 'd_local_mac',
+      alias: 'macbook-local',
+      hostname: 'my-macbook.local',
+      online: true,
+      can_create_nodes: true,
+      default_workdir_root: '/Users/tester/workspace',
+      runtimes_supported: ['claude-code-cli', 'codex-app-server'],
+      runtime_readiness: {
+        'claude-code-cli': { state: 'no_network', reason: '无法连接服务' },
+        'codex-app-server': { state: 'no_network', reason: '无法连接服务' },
+      },
+    };
+    const { ctx, page } = await openQuickCreate(browser, {
+      url: server.url,
+      fixture: { daemons: [DAEMON_NO_NET, DAEMON_REMOTE_GPU], scan: LOCAL_SCAN_BASE },
+    });
+    await page.locator('[data-testid="quick-create-form"]').waitFor({ state: 'visible' });
+    const ctaText = await page.locator('[data-testid="quick-create-submit"]').innerText();
+    assert(ctaText.trim() === '查看可用方式', '#6237 no_network shows 查看可用方式 CTA', ctaText);
+    await page.locator('[data-testid="quick-create-name-input"]').focus();
+    await page.keyboard.press('Enter');
+    await page.locator('[data-testid="quick-create-recovery-panel"]').waitFor({ state: 'visible' });
+    const waysState = await page.evaluate(() => ({
+      kind: document.querySelector('[data-testid="quick-create-recovery-panel"]')?.getAttribute('data-recovery-kind'),
+      hasWizard: !!document.querySelector('[data-testid="quick-create-recovery-wizard"]'),
+      hasSwitch: !!document.querySelector('[data-testid="quick-create-recovery-switch-host"]'),
+      creates: window.__qc.createCalls.length,
+    }));
+    assert(
+      waysState.kind === 'ways' && waysState.hasWizard && waysState.hasSwitch && waysState.creates === 0,
+      '#6237 Enter on 查看可用方式 opens panel with wizard & switch-host actions and 0 creates',
+      waysState,
+    );
+    await ctx.close();
+  }
+
+  console.log('\nALL #6166 + #6237 PLAYWRIGHT DRIVE ASSERTIONS PASSED!');
 } finally {
   await browser.close();
   server.close();
