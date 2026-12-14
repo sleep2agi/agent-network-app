@@ -48,7 +48,7 @@ import {
   type HubProviderCommonPresetId,
   type HubProviderPresetId,
 } from './hub-provider-presets';
-import { confusableSecretGroups, isInConfusableGroup } from './secret-name-hints';
+import HubProviderSecretPicker from './HubProviderSecretPicker';
 import { readHubTokenNames } from './hub-token-management-api';
 import {
   EMPTY_HUB_PROVIDER,
@@ -194,6 +194,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const [focusedControl, setFocusedControl] = useState<string | null>(null);
   const [credentialMode, setCredentialMode] = useState<'key' | 'reference'>('key');
   const [secretReferences, setSecretReferences] = useState(false);
+  const [secretPickerOpen, setSecretPickerOpen] = useState(false);
   const [secretNames, setSecretNames] = useState<string[] | null>(null);
   const [refreshingSecrets, setRefreshingSecrets] = useState(false);
   const [chosen, choose] = useState<string | null>(null);
@@ -423,7 +424,6 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   }, [chosen]);
 
   // 只差大小写/下划线的密钥名（TM_PAT 与 TMPAT）在这里是「选错就换了一把钥匙」：标出来。
-  const confusableGroups = useMemo(() => confusableSecretGroups(secretNames ?? []), [secretNames]);
   const detectedPreset = useMemo(() => detectHubProviderPresetId(form), [form.id, form.baseUrl]);
   const activePreset = selectedPreset ?? detectedPreset;
   const exactMatchedPreset = useMemo(
@@ -1818,7 +1818,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           }}
         >
           {(['key', 'reference'] as const).map(mode => {
-            const selected = credentialMode === mode;
+            const selected = (secretPickerOpen ? 'reference' : credentialMode) === mode;
             const disabled = busy || (mode === 'reference' && !secretReferences);
             const focusKey = `credential-${mode}`;
             const labelText = compactLayout
@@ -1834,14 +1834,19 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                 onFocus={() => setFocusedControl(focusKey)}
                 onBlur={() => setFocusedControl(cur => (cur === focusKey ? null : cur))}
                 onPress={() => {
-                  clearStaleFormTestFeedback();
-                  setCredentialMode(mode);
-                  setForm(f => ({ ...f, key: '', secretKeyRef: undefined }));
-                  setTouchedFields(prev => ({ ...prev, key: false, secretKeyRef: false }));
-                  if (mode === 'key') {
-                    pendingFocusFieldRef.current = 'key';
-                    focusField('key', { scroll: false });
+                  // Selecting a reference is provisional until the user chooses a name.
+                  if (mode === 'reference') {
+                    setSecretPickerOpen(true);
+                    return;
                   }
+                  if (!selected) {
+                    clearStaleFormTestFeedback();
+                    setCredentialMode('key');
+                    setForm(f => ({ ...f, key: '', secretKeyRef: undefined }));
+                    setTouchedFields(prev => ({ ...prev, key: false, secretKeyRef: false }));
+                  }
+                  pendingFocusFieldRef.current = 'key';
+                  focusField('key', { scroll: false });
                 }}
                 style={({ pressed }) => ({
                   flex: 1,
@@ -1892,7 +1897,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         ) : null}
 
         {/* Primary credential area: Key input OR in-place saved Hub key picker */}
-        {credentialMode === 'key' ? (
+        {credentialMode === 'key' && !secretPickerOpen ? (
           <View
             style={{ gap: 8 }}
             onLayout={e => { fieldYRef.current.key = e.nativeEvent.layout.y; }}
@@ -1968,38 +1973,25 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             testID="hub-provider-secret-picker"
             onLayout={e => { fieldYRef.current.secretKeyRef = e.nativeEvent.layout.y; }}
           >
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-              <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17, flex: 1 }}>
-                {t('hubProvider.referenceHint')}
-              </Text>
-              <Pressable
-                ref={(el: any) => { fieldRefs.current.secretKeyRef = el; }}
-                testID="hub-provider-refresh-secrets"
-                accessibilityRole="button"
-                accessibilityState={{ disabled: busy || refreshingSecrets }}
-                disabled={busy || refreshingSecrets}
-                onFocus={() => setFocusedControl('refresh-secrets')}
-                onBlur={() => setFocusedControl(cur => (cur === 'refresh-secrets' ? null : cur))}
-                onPress={() => void refreshSecretListOnly()}
-                style={({ pressed }) => ({
-                  minHeight: 44,
-                  minWidth: 44,
-                  paddingHorizontal: 10,
-                  borderRadius: radius.control,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 6,
-                  backgroundColor: pressed ? colors.rowHover : colors.inputBg,
-                  ...focusRing('refresh-secrets'),
-                })}
-              >
-                <Ionicons name="refresh" size={14} color={colors.accent} />
-                <Text style={{ color: colors.accent, fontSize: 12, fontWeight: '600' }}>
-                  {t('hubProvider.refreshSecrets')}
-                </Text>
-              </Pressable>
-            </View>
+            <HubProviderSecretPicker
+              open={secretPickerOpen} names={secretNames} value={form.secretKeyRef}
+              busy={busy || reconciling || writeBlockedByUnconfirmed} refreshing={refreshingSecrets}
+              warnColor={palette.warnText}
+              triggerRef={el => { fieldRefs.current.secretKeyRef = el; }}
+              onRefresh={refreshSecretListOnly}
+              onOpen={() => setSecretPickerOpen(true)}
+              onClose={() => setSecretPickerOpen(false)}
+              onChoose={name => {
+                setSecretPickerOpen(false);
+                if (credentialMode === 'reference' && form.secretKeyRef === name && !requireFreshCredential) return;
+                clearStaleFormTestFeedback();
+                setCredentialMode('reference');
+                setForm(f => ({ ...f, secretKeyRef: name, key: '' }));
+                setTouchedFields(prev => ({ ...prev, key: false, secretKeyRef: false }));
+                setCredentialBoundBaseUrl(form.baseUrl.trim() || null);
+                setCredentialClearedByEndpointChange(false);
+              }}
+            />
             {showEndpointReauthNotice ? (
               <View
                 testID="hub-provider-endpoint-reauth"
@@ -2012,93 +2004,6 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                 </Text>
               </View>
             ) : null}
-            {secretNames === null ? (
-              <Text style={{ color: palette.errorText, fontSize: 12, lineHeight: 17 }}>{t('hubProvider.unconfirmed')}</Text>
-            ) : secretNames.length === 0 ? (
-              <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>{t('hubProvider.noSavedKeys')}</Text>
-            ) : null}
-            {confusableGroups.length ? (
-              <View
-                testID="hub-provider-secret-confusable"
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'flex-start',
-                  gap: 6,
-                  padding: 10,
-                  borderRadius: radius.control,
-                  backgroundColor: palette.warnSurface,
-                }}
-              >
-                <Ionicons name="warning-outline" size={14} color={palette.warnText} style={{ marginTop: 2 }} />
-                <Text style={{ color: palette.warnText, fontSize: 12, lineHeight: 17, flex: 1 }}>
-                  {t('hubProvider.confusableHint', { names: confusableGroups.map(g => g.join('、')).join(' / ') })}
-                </Text>
-              </View>
-            ) : null}
-            {secretNames?.map(name => {
-              const selected = form.secretKeyRef === name;
-              const focusKey = `secret-${name}`;
-              return (
-                <Pressable
-                  key={name}
-                  testID={`hub-provider-secret-${name}`}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected, disabled: busy }}
-                  disabled={busy}
-                  onFocus={() => setFocusedControl(focusKey)}
-                  onBlur={() => setFocusedControl(cur => (cur === focusKey ? null : cur))}
-                  onPress={() => {
-                    clearStaleFormTestFeedback();
-                    setForm(f => ({ ...f, secretKeyRef: name, key: '' }));
-                    setCredentialBoundBaseUrl(form.baseUrl.trim() || null);
-                    setCredentialClearedByEndpointChange(false);
-                  }}
-                  style={({ pressed }) => ({
-                    minHeight: 44,
-                    paddingHorizontal: 12,
-                    paddingVertical: 10,
-                    borderRadius: radius.control,
-                    backgroundColor: selected
-                      ? (pressed ? palette.tonalPressedBg : colors.tonalBg)
-                      : (pressed ? colors.rowActive : colors.inputBg),
-                    borderWidth: 1,
-                    borderColor: selected ? colors.accent : colors.border,
-                    gap: 4,
-                    ...focusRing(focusKey),
-                  })}
-                >
-                  {({ pressed }) => (
-                    <>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <Ionicons
-                          name={selected ? 'checkmark-circle' : 'ellipse-outline'}
-                          size={18}
-                          color={selected ? (pressed ? palette.accentPressedText : colors.accent) : colors.textSecondary}
-                        />
-                        <Text
-                          style={{
-                            color: selected ? (pressed ? palette.accentPressedText : colors.accent) : colors.text,
-                            fontSize: 14,
-                            fontWeight: selected ? '600' : '500',
-                            flexShrink: 1,
-                          }}
-                        >
-                          {name}
-                        </Text>
-                      </View>
-                      {isInConfusableGroup(name, confusableGroups) ? (
-                        <Text
-                          testID={`hub-provider-secret-confusable-${name}`}
-                          style={{ color: palette.warnText, fontSize: 12, lineHeight: 17, paddingLeft: 26 }}
-                        >
-                          {t('hubProvider.confusableRow')}
-                        </Text>
-                      ) : null}
-                    </>
-                  )}
-                </Pressable>
-              );
-            })}
             {renderFieldError('secretKeyRef')}
           </View>
         )}
@@ -2674,6 +2579,10 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                                   : displayedSaveTest.phase === 'test_forbidden'
                                     ? t('hubProvider.saveAndTest.savedForbidden')
                                     : t('hubProvider.saveAndTest.saveUnconfirmed');
+          // Only a returned, revision-bound probe can tell us which provider timed out.
+          const timeoutProbe = displayedSaveTest === saveTest && displayedSaveTest.phase === 'test_uncertain'
+            && displayedSaveTest.outcome?.kind === 'ok' && displayedSaveTest.outcome.result.probe.reason === 'timeout'
+            ? displayedSaveTest.outcome.result.probe : null;
           const canRetryTest = Boolean(
             displayedSaveTest.providerId
             && displayedSaveTest.revision
@@ -2695,6 +2604,14 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                 backgroundColor: phaseSurface,
               }}
             >
+              {timeoutProbe ? (
+                <View testID="hub-provider-saved-before-timeout" style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Ionicons name="checkmark-circle" size={16} color={palette.okText} />
+                  <Text style={{ color: palette.okText, fontSize: 13, fontWeight: '500', flex: 1 }}>
+                    {t('hubProvider.confirmedSave')}
+                  </Text>
+                </View>
+              ) : null}
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 {displayedSaveTest.phase === 'saving' || displayedSaveTest.phase === 'testing' || reconciling ? (
                   <ActivityIndicator size="small" color={colors.accent} />
@@ -2714,7 +2631,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                     color: phaseFg,
                   }}
                 >
-                  {reconciling ? t('hubProvider.saveAndTest.reconciling') : phaseTitle}
+                  {reconciling ? t('hubProvider.saveAndTest.reconciling')
+                    : timeoutProbe ? t('hubProvider.probeTimeout', { protocol: HUB_PROTOCOL_LABELS[timeoutProbe.protocol ?? form.protocol] })
+                    : phaseTitle}
                 </Text>
               </View>
               {displayedSaveTest.phase === 'verified' && form.endpoints ? (
@@ -2724,7 +2643,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
               ) : null}
               {saveTestDiag && displayedSaveTest === saveTest ? (
                 <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
-                  {saveTestDiag.advice}
+                  {timeoutProbe ? t('hubProvider.probeRetryHint') : saveTestDiag.advice}
                 </Text>
               ) : displayedSaveTest.phase === 'test_uncertain' ? (
                 <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
