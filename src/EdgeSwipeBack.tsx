@@ -111,7 +111,7 @@ export default function EdgeSwipeBack({
             pageX: evt.nativeEvent?.pageX,
           });
           return shouldCaptureEdgeSwipe({
-            eligible: live.current.eligible,
+            eligible: live.current.eligible && !getEdgeSwipeOverlaySnapshot().blocked,
             x0,
             dx: gs.dx,
             dy: gs.dy,

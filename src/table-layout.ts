@@ -447,3 +447,161 @@ export function cellA11yLabel(headerText: string, rawCell: string, colIndex: num
   const val = cellPlainText(rawCell);
   return val ? `${col}: ${val}` : `${col}: 空`;
 }
+
+// ── #6253 — Native mobile (iOS/Android) wide-table horizontal scroll contracts ────────────────────
+
+export interface TableScrollConfig {
+  /** Attach JS responder barrier INSIDE ScrollView (on markdown-table-grid), never on an ancestor. */
+  isolateNativeTouch: boolean;
+  /** Show native horizontal scrollbar on iOS/Android wide tables while keeping Web clean. */
+  showsHorizontalScrollIndicator: boolean;
+  /** Keep subtle scrollbar visible on Android wide tables for discoverability. */
+  persistentScrollbar: boolean;
+  /** Flash iOS horizontal scroll indicator once on wide-table mount/layout so overflow is obvious. */
+  flashIndicatorsOnMount: boolean;
+  /** iOS scrollbar ink synced to active app theme mode (including in-app dark/light override). */
+  indicatorStyle: 'black' | 'white';
+  /** Temporarily block iOS EdgeSwipeBack while touching/dragging a native scrollable wide table. */
+  guardEdgeSwipe: boolean;
+  /** Ensure UIScrollView cancels content touches as soon as horizontal drag starts. */
+  canCancelContentTouches: boolean;
+  /** Match ChatScreen FlatList so links inside table cells tap cleanly when keyboard is open. */
+  keyboardShouldPersistTaps: 'handled';
+}
+
+export interface TableGridResponderProps {
+  collapsable?: false;
+  onStartShouldSetResponder?: () => boolean;
+  onResponderTerminationRequest?: () => boolean;
+}
+
+export interface TableEdgeSwipeGuard {
+  isBlocked(): boolean;
+  setEnabled(enabled: boolean): void;
+  onTouchStart(): void;
+  onTouchEnd(): void;
+  onTouchCancel(): void;
+  onScrollBeginDrag(): void;
+  onScrollEndDrag(): void;
+  onMomentumScrollEnd(): void;
+  dispose(): void;
+}
+
+/**
+ * Resolve native vs web ScrollView behavior for TableBlock (#6253).
+ * Pure helper so unit tests assert exact iOS/Android/Web policies without mocking react-native.
+ */
+export function resolveTableScrollConfig(opts: {
+  platform: string;
+  scrollable: boolean;
+  themeMode?: 'dark' | 'light';
+}): TableScrollConfig {
+  const isNative = opts.platform !== 'web';
+  const isIos = opts.platform === 'ios';
+  const isAndroid = opts.platform === 'android';
+  const activeNativeScroll = isNative && opts.scrollable;
+  return {
+    isolateNativeTouch: activeNativeScroll,
+    showsHorizontalScrollIndicator: activeNativeScroll,
+    persistentScrollbar: isAndroid && opts.scrollable,
+    flashIndicatorsOnMount: isIos && opts.scrollable,
+    indicatorStyle: opts.themeMode === 'dark' ? 'white' : 'black',
+    guardEdgeSwipe: activeNativeScroll,
+    canCancelContentTouches: true,
+    keyboardShouldPersistTaps: 'handled',
+  };
+}
+
+/**
+ * #6253: JS touch responder barrier placed INSIDE <ScrollView horizontal> (on markdown-table-grid),
+ * NEVER on an ancestor of ScrollView:
+ * - On iOS Fabric (RCTScrollViewComponentView._shouldDisableScrollInteraction), any ancestor view
+ *   with isJSResponder=YES (such as ChatScreen's bubble <Pressable onLongPress>) forces
+ *   touchesShouldCancelInContentView to return NO and freezes UIScrollView horizontal drag.
+ * - On Android (JSResponderHandler.onInterceptTouchEvent), an ancestor Pressable claiming JS
+ *   responder intercepts ACTION_MOVE before ReactHorizontalScrollView can drag.
+ * - Claiming responder on a DESCENDANT inside ScrollView stops touchStart bubbling before the outer
+ *   Pressable while keeping ScrollView.superview clean (isJSResponder=NO) and letting native
+ *   horizontal ScrollView + vertical FlatList take over smoothly (onResponderTerminationRequest=true).
+ * - Child <Text onPress> links still win touchStart first (bubble phase runs innermost-first).
+ */
+export function nativeTableGridResponderProps(enabled: boolean): TableGridResponderProps {
+  if (!enabled) return {};
+  return {
+    collapsable: false,
+    onStartShouldSetResponder: () => true,
+    onResponderTerminationRequest: () => true,
+  };
+}
+
+/**
+ * #6253: Reference-counted, idempotent guard that temporarily registers an EdgeSwipeBack block
+ * while the user is touching or horizontally dragging a native wide table, and guarantees release
+ * on touch end/cancel, scroll drag end, momentum end, disabled transition, or component unmount.
+ */
+export function createTableEdgeSwipeGuard(
+  registerBlock: () => () => void,
+  initialEnabled = true,
+): TableEdgeSwipeGuard {
+  let enabled = initialEnabled;
+  let touching = false;
+  let dragging = false;
+  let releaseFn: (() => void) | null = null;
+
+  const sync = () => {
+    const want = enabled && (touching || dragging);
+    if (want && !releaseFn) {
+      releaseFn = registerBlock();
+    } else if (!want && releaseFn) {
+      const fn = releaseFn;
+      releaseFn = null;
+      fn();
+    }
+  };
+
+  return {
+    isBlocked: () => releaseFn !== null,
+    setEnabled(next: boolean) {
+      enabled = next;
+      if (!next) {
+        touching = false;
+        dragging = false;
+      }
+      sync();
+    },
+    onTouchStart() {
+      if (!enabled) return;
+      touching = true;
+      sync();
+    },
+    onTouchEnd() {
+      touching = false;
+      sync();
+    },
+    onTouchCancel() {
+      touching = false;
+      sync();
+    },
+    onScrollBeginDrag() {
+      if (!enabled) return;
+      dragging = true;
+      sync();
+    },
+    onScrollEndDrag() {
+      dragging = false;
+      touching = false;
+      sync();
+    },
+    onMomentumScrollEnd() {
+      dragging = false;
+      touching = false;
+      sync();
+    },
+    dispose() {
+      enabled = false;
+      touching = false;
+      dragging = false;
+      sync();
+    },
+  };
+}

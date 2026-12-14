@@ -1,7 +1,7 @@
 import { Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Text } from './ui-text';
-import { colors, onThemeChange, spacing, radius } from './theme';
+import { colors, onThemeChange, spacing, radius, themeMode } from './theme';
 import { onUiScaleChange, uiScale } from './ui-scale';
 import { MineBubble, MineBubbleContext, useMineBubble } from './bubble-ink';
 import { isSafeMarkdownUrl, parseInline, parseMarkdownBlocks, type InlineNode } from './markdown-model';
@@ -10,11 +10,16 @@ import { foldLongMessage, longMessageFoldLabel } from './markdown-message-fold';
 import { useTranslation } from './i18n-react';
 import { listIndent, markdownLayout } from './bubble-layout';
 import { openExternal } from './open-external';
+import { registerEdgeSwipeBlock } from './edge-swipe-back-store';
 import {
   cellA11yLabel,
   computeScrollHintState,
+  createTableEdgeSwipeGuard,
   fallbackTableContentWidth,
+  nativeTableGridResponderProps,
   planTableLayout,
+  resolveTableScrollConfig,
+  type TableEdgeSwipeGuard,
 } from './table-layout';
 
 export async function openMarkdownUrl(url: string) {
@@ -114,6 +119,11 @@ function TableBlock({ rows, rowLines, src = NO_SRC, rootProps, width, mouse }: {
   const tableRef = useRef<any>(null);
   const scrollRef = useRef<ScrollView | null>(null);
   const scrollXRef = useRef(0);
+  const scrollViewportRef = useRef<number | null>(null);
+  const edgeSwipeGuardRef = useRef<TableEdgeSwipeGuard | null>(null);
+  if (!edgeSwipeGuardRef.current) {
+    edgeSwipeGuardRef.current = createTableEdgeSwipeGuard(registerEdgeSwipeBlock, false);
+  }
 
   const finePointer = !NATIVE && (mouse ?? (typeof globalThis.matchMedia === 'function' ? globalThis.matchMedia('(pointer: fine)').matches : true));
   const compact = NATIVE || winWidth < 768 || !finePointer;
@@ -121,6 +131,7 @@ function TableBlock({ rows, rowLines, src = NO_SRC, rootProps, width, mouse }: {
   const hasExplicitWidth = typeof width === 'number' && Number.isFinite(width) && width > 0;
   useEffect(() => {
     setMeasuredWidth(null);
+    scrollViewportRef.current = null;
   }, [winWidth, hasExplicitWidth ? Math.floor(width) : 0]);
   const effectiveWidth = hasExplicitWidth
     ? (measuredWidth !== null ? Math.min(Math.floor(width), measuredWidth) : Math.floor(width))
@@ -139,13 +150,48 @@ function TableBlock({ rows, rowLines, src = NO_SRC, rootProps, width, mouse }: {
   );
 
   const scrollable = plan.mode === 'grid-scroll';
+  const currentThemeMode = themeMode();
+  const scrollConfig = useMemo(
+    () => resolveTableScrollConfig({ platform: Platform.OS, scrollable, themeMode: currentThemeMode }),
+    [scrollable, currentThemeMode],
+  );
+  const gridResponderProps = useMemo(
+    () => nativeTableGridResponderProps(scrollConfig.isolateNativeTouch),
+    [scrollConfig.isolateNativeTouch],
+  );
   const viewportW = Math.max(120, (hasExplicitWidth ? effectiveWidth : (measuredWidth ?? plan.viewportWidth)) - Math.ceil(borderWidth * 2));
   const [scrollHints, setScrollHints] = useState(() =>
     computeScrollHintState(0, scrollable ? plan.totalWidth : viewportW, viewportW),
   );
 
+  const heightLayoutKey = `${scrollable ? 1 : 0}:${plan.totalWidth}:${plan.body.length}:${effectiveFontScale}`;
+  const prevHeightKeyRef = useRef(heightLayoutKey);
   useEffect(() => {
-    const next = computeScrollHintState(scrollXRef.current, scrollable ? plan.totalWidth : viewportW, viewportW);
+    if (prevHeightKeyRef.current !== heightLayoutKey) {
+      prevHeightKeyRef.current = heightLayoutKey;
+      setContentHeight(null);
+    }
+  }, [heightLayoutKey]);
+
+  useEffect(() => {
+    const guard = edgeSwipeGuardRef.current!;
+    guard.setEnabled(scrollConfig.guardEdgeSwipe);
+    return () => {
+      guard.setEnabled(false);
+    };
+  }, [scrollConfig.guardEdgeSwipe]);
+
+  useEffect(() => {
+    if (!scrollConfig.flashIndicatorsOnMount) return;
+    const timer = setTimeout(() => {
+      scrollRef.current?.flashScrollIndicators?.();
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [scrollConfig.flashIndicatorsOnMount, plan.totalWidth]);
+
+  useEffect(() => {
+    const activeViewport = scrollViewportRef.current ?? viewportW;
+    const next = computeScrollHintState(scrollXRef.current, scrollable ? plan.totalWidth : activeViewport, activeViewport);
     setScrollHints((prev) => (
       prev.overflow === next.overflow
       && prev.canScrollLeft === next.canScrollLeft
@@ -171,11 +217,26 @@ function TableBlock({ rows, rowLines, src = NO_SRC, rootProps, width, mouse }: {
     }
   }, []);
 
+  const handleScrollLayout = useCallback((event: any) => {
+    const nextVw = Math.floor(event?.nativeEvent?.layout?.width ?? 0);
+    if (nextVw <= 0) return;
+    scrollViewportRef.current = nextVw;
+    const next = computeScrollHintState(scrollXRef.current, scrollable ? plan.totalWidth : nextVw, nextVw);
+    setScrollHints((prev) => (
+      prev.overflow === next.overflow
+      && prev.canScrollLeft === next.canScrollLeft
+      && prev.canScrollRight === next.canScrollRight
+      && prev.maxScrollX === next.maxScrollX
+        ? prev
+        : next
+    ));
+  }, [scrollable, plan.totalWidth]);
+
   const handleScroll = useCallback((event: any) => {
     const ne = event?.nativeEvent;
     const x = Number(ne?.contentOffset?.x ?? 0);
     const cw = Number(ne?.contentSize?.width ?? plan.totalWidth);
-    const vw = Number(ne?.layoutMeasurement?.width ?? viewportW);
+    const vw = Number(ne?.layoutMeasurement?.width ?? scrollViewportRef.current ?? viewportW);
     scrollXRef.current = x;
     const next = computeScrollHintState(x, cw, vw);
     setScrollHints((prev) => (
@@ -256,6 +317,7 @@ function TableBlock({ rows, rowLines, src = NO_SRC, rootProps, width, mouse }: {
         testID="markdown-table-grid"
         onLayout={scrollable ? handleInnerLayout : undefined}
         style={[styles.tableInner, scrollable ? { width: plan.totalWidth } : styles.tableInnerFit]}
+        {...gridResponderProps}
       >
         <View
           {...webRowRole}
@@ -377,19 +439,36 @@ function TableBlock({ rows, rowLines, src = NO_SRC, rootProps, width, mouse }: {
           horizontal
           nestedScrollEnabled
           directionalLockEnabled
+          canCancelContentTouches={scrollConfig.canCancelContentTouches}
+          keyboardShouldPersistTaps={scrollConfig.keyboardShouldPersistTaps}
           bounces={false}
-          showsHorizontalScrollIndicator={false}
+          alwaysBounceHorizontal={false}
+          overScrollMode="never"
+          showsHorizontalScrollIndicator={scrollConfig.showsHorizontalScrollIndicator}
+          persistentScrollbar={scrollConfig.persistentScrollbar}
+          indicatorStyle={scrollConfig.indicatorStyle}
           scrollEventThrottle={16}
+          onLayout={handleScrollLayout}
+          onTouchStart={scrollConfig.guardEdgeSwipe ? () => edgeSwipeGuardRef.current?.onTouchStart() : undefined}
+          onTouchEnd={scrollConfig.guardEdgeSwipe ? () => edgeSwipeGuardRef.current?.onTouchEnd() : undefined}
+          onTouchCancel={scrollConfig.guardEdgeSwipe ? () => edgeSwipeGuardRef.current?.onTouchCancel() : undefined}
+          onScrollBeginDrag={scrollConfig.guardEdgeSwipe ? () => edgeSwipeGuardRef.current?.onScrollBeginDrag() : undefined}
+          onScrollEndDrag={scrollConfig.guardEdgeSwipe ? () => edgeSwipeGuardRef.current?.onScrollEndDrag() : undefined}
+          onMomentumScrollEnd={scrollConfig.guardEdgeSwipe ? () => edgeSwipeGuardRef.current?.onMomentumScrollEnd() : undefined}
           onScroll={handleScroll}
-          onContentSizeChange={(cw) => {
-            const next = computeScrollHintState(scrollXRef.current, cw, viewportW);
+          onContentSizeChange={(cw, ch) => {
+            if (NATIVE && ch > 0) {
+              const nextH = Math.ceil(ch);
+              setContentHeight((prev) => (prev !== null && Math.abs(prev - nextH) < 1 ? prev : nextH));
+            }
+            const next = computeScrollHintState(scrollXRef.current, cw, scrollViewportRef.current ?? viewportW);
             setScrollHints(next);
           }}
           style={[
             styles.tableScroll,
             NATIVE && contentHeight !== null ? { height: contentHeight } : null,
           ]}
-          contentContainerStyle={{ width: plan.totalWidth, flexGrow: 0 }}
+          contentContainerStyle={{ width: plan.totalWidth, flexGrow: 0, flexShrink: 0 }}
         >
           {tableGrid}
         </ScrollView>
@@ -527,7 +606,7 @@ const makeStyles = (L = markdownLayout(), ink?: { text: string; link: string }) 
     overflow: 'hidden',
     position: 'relative',
   },
-  tableScroll: { maxWidth: '100%', flexGrow: 0, flexShrink: 0 },
+  tableScroll: { width: '100%', maxWidth: '100%', flexGrow: 0, flexShrink: 0 },
   tableInner: { minWidth: 0 },
   tableInnerFit: { width: '100%' },
   tableRow: L.tableRow,
