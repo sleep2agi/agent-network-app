@@ -26,6 +26,7 @@ import {
   type ParsedCodexQuota,
   type ParsedCodexQuotaWindow,
 } from './codex-quota-model';
+import { parseValidIsoMs } from './agy-quota-model';
 import {
   applyHubProviderToOpenCodeV2,
   deleteOpenCodeV2CustomProvider,
@@ -34,7 +35,8 @@ import {
   type DeleteCustomProviderResult,
   type OpenCodeV2CallOptions,
 } from './opencode-v2-provider-api';
-import type { WizardHubProviderItem } from './wizard-hub-providers';
+import { hubManagementRpc } from './hub-provider-management-api';
+import { parseWizardHubProviders, type WizardHubProviderItem } from './wizard-hub-providers';
 
 export const CODEX_OFFICIAL_LOW_QUOTA_THRESHOLD_PCT = 10;
 
@@ -92,6 +94,42 @@ export interface CodexSourceGate {
   message: string | null;
 }
 
+export type CodexHubReadAuthStatus = 'unknown' | 'allowed' | 'forbidden' | 'error';
+
+export interface CodexSourceAuthVerdict {
+  /** Strictly fail-closed: true ONLY when both current node `viewer_can.permission_mode === true` AND same-network Hub `hub_read` succeeded. */
+  canSwitch: boolean;
+  /** Strictly fail-closed: true ONLY when `canSwitch` AND navigation callback is present. */
+  canManageHubProviders: boolean;
+  status: 'unknown' | 'allowed' | 'denied';
+  hubReadStatus: CodexHubReadAuthStatus;
+  nodePermissionConfirmed: boolean;
+}
+
+/**
+ * Fail-closed authorization verdict grounded strictly in real Hub projections:
+ *   - Real Hub `/api/nodes` `viewer_can` projects ONLY `{ permission_mode?: boolean }` (`server/src/server.ts:9946`).
+ *   - Real Hub `daemon_provider_snapshot` (`action: 'hub_read'`) enforces network provider admin/operator permission.
+ *   - Missing/unknown/error/false on EITHER side stays strictly read-only (ZERO writes, ZERO manage entry).
+ */
+export function resolveCodexSourceAuthorization(input: {
+  nodeViewerCan?: { permission_mode?: boolean } | null;
+  hubReadStatus: CodexHubReadAuthStatus;
+  hasHubProvidersNav?: boolean;
+}): CodexSourceAuthVerdict {
+  const nodePermissionConfirmed = input.nodeViewerCan?.permission_mode === true;
+  const hubReadConfirmed = input.hubReadStatus === 'allowed';
+  const canSwitch = nodePermissionConfirmed && hubReadConfirmed;
+  const explicitlyDenied = input.nodeViewerCan?.permission_mode === false || input.hubReadStatus === 'forbidden';
+  return {
+    canSwitch,
+    canManageHubProviders: canSwitch && input.hasHubProvidersNav === true,
+    status: canSwitch ? 'allowed' : explicitlyDenied ? 'denied' : 'unknown',
+    hubReadStatus: input.hubReadStatus,
+    nodePermissionConfirmed,
+  };
+}
+
 export type CodexSourceSwitchPhase =
   | { kind: 'idle' }
   | {
@@ -118,6 +156,8 @@ export type CodexSourceSwitchPhase =
       previousSource: CodexModelSourceSnapshot | null;
       previousModel: string | null;
       requestId: string | null;
+      /** True once this exact `requestId` returned a matching terminal success ACK (including `pending_idle`). */
+      receiptVerified: boolean;
       expectedGeneration: number | null;
       message: string;
     }
@@ -132,6 +172,8 @@ export type CodexSourceSwitchPhase =
       previousSource: CodexModelSourceSnapshot | null;
       previousModel: string | null;
       requestId: string | null;
+      /** True ONLY when this exact `requestId` already returned a verified `succeeded` receipt and is only waiting for the post-reload snapshot. */
+      receiptVerified: boolean;
       expectedGeneration: number | null;
       reason: string;
     }
@@ -524,6 +566,30 @@ export function isOfficialCodexQuotaExhausted(input: {
   return false;
 }
 
+/**
+ * Compute milliseconds until the earliest non-expired Codex quota window reaches `resets_at` (+50ms buffer),
+ * so UI can proactively recompute and withdraw expired banners even if read-only refresh fails or returns stale data.
+ */
+export function nextCodexQuotaResetDelayMs(
+  codexQuota: ParsedCodexQuota | null | undefined,
+  nowMs: number = Date.now(),
+): number | null {
+  if (!codexQuota) return null;
+  let earliestMs: number | null = null;
+  for (const win of [codexQuota.fiveHour, codexQuota.weekly]) {
+    if (!win?.resets_at) continue;
+    if (isCodexWindowExpired(win, codexQuota.observed_at, nowMs)) continue;
+    const resetMs = parseValidIsoMs(win.resets_at);
+    if (resetMs === null || resetMs <= nowMs) continue;
+    if (earliestMs === null || resetMs < earliestMs) {
+      earliestMs = resetMs;
+    }
+  }
+  if (earliestMs === null) return null;
+  const MAX_SAFE_TIMER_MS = 2_147_483_647;
+  return Math.max(50, Math.min(earliestMs - nowMs + 50, MAX_SAFE_TIMER_MS));
+}
+
 /** Format official quota brief suffix for the selector's Official Account section header (only when real value exists). */
 export function formatOfficialQuotaGroupSuffix(
   codexQuota: ParsedCodexQuota | null | undefined,
@@ -661,9 +727,15 @@ export function confirmCodexSourceSnapshot(input: {
   if (targetKind === 'hub_provider') {
     if (!targetProviderId || snapshotSource.provider_id !== targetProviderId) return false;
   }
+  const sourceModel = (snapshotSource.model ?? '').trim();
+  const effModel = (snapshotEffectiveModel ?? '').trim();
+  // Explicit conflict between `codex_model_source.model` and `model_effective` MUST NEVER confirm.
+  if (sourceModel && effModel && sourceModel !== effModel) return false;
   if (targetModel && targetModel.trim()) {
-    const eff = (snapshotSource.model ?? snapshotEffectiveModel ?? '').trim();
-    if (eff !== targetModel.trim()) return false;
+    const wanted = targetModel.trim();
+    if (!sourceModel && !effModel) return false;
+    if (sourceModel && sourceModel !== wanted) return false;
+    if (effModel && effModel !== wanted) return false;
   }
   if (expectedGeneration !== null) {
     if (snapshotSource.generation === null || snapshotSource.generation === undefined) return false;
@@ -688,6 +760,105 @@ const switchListeners = new Set<() => void>();
 
 // Scoped catalog cache isolated by `(scopeKey, source.kind, provider_id)`
 const officialModelsByScope = new Map<string, { models: string[]; efforts: string[] }>();
+
+// Scoped fail-closed Hub `hub_read` auth & providers cache shared across all 3 entries
+export interface CodexHubAuthCacheEntry {
+  status: CodexHubReadAuthStatus;
+  providers: WizardHubProviderItem[] | null;
+  probedAt: number;
+}
+const hubAuthByScope = new Map<string, CodexHubAuthCacheEntry>();
+const hubAuthInFlight = new Map<string, Promise<CodexHubAuthCacheEntry>>();
+const hubAuthListeners = new Set<() => void>();
+
+function emitHubAuthChange(): void {
+  for (const fn of hubAuthListeners) {
+    try { fn(); } catch { /* ignore listener errors */ }
+  }
+}
+
+export function subscribeCodexSourceHubAuth(listener: () => void): () => void {
+  hubAuthListeners.add(listener);
+  return () => { hubAuthListeners.delete(listener); };
+}
+
+export function getCodexSourceHubAuth(scopeKey: string): CodexHubAuthCacheEntry {
+  if (!scopeKey) return { status: 'unknown', providers: null, probedAt: 0 };
+  return hubAuthByScope.get(scopeKey) ?? { status: 'unknown', providers: null, probedAt: 0 };
+}
+
+export function setCodexSourceHubAuth(scopeKey: string, entry: CodexHubAuthCacheEntry): void {
+  if (!scopeKey) return;
+  hubAuthByScope.set(scopeKey, entry);
+  emitHubAuthChange();
+}
+
+export async function probeCodexSourceHubAuth(
+  cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId' | 'profileId'>,
+  nodeId: string,
+  opts?: { force?: boolean; signal?: AbortSignal },
+): Promise<CodexHubAuthCacheEntry> {
+  const scopeKey = codexModelSourceScopeKey(cfg, nodeId);
+  if (!scopeKey || !nodeId.trim()) {
+    return { status: 'unknown', providers: null, probedAt: 0 };
+  }
+  const existing = hubAuthByScope.get(scopeKey);
+  if (!opts?.force && existing && (existing.status === 'allowed' || existing.status === 'forbidden')) {
+    return existing;
+  }
+  const inflight = hubAuthInFlight.get(scopeKey);
+  if (!opts?.force && inflight) {
+    return inflight;
+  }
+  const run = (async (): Promise<CodexHubAuthCacheEntry> => {
+    const ctrl = new AbortController();
+    const onAbort = () => ctrl.abort();
+    opts?.signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      const res = await hubManagementRpc(
+        cfg as HubConfig,
+        'daemon_provider_snapshot',
+        { action: 'hub_read', id: 'hub', provider: { include_secret_refs: true } },
+        ctrl.signal,
+      );
+      if (ctrl.signal.aborted) {
+        return hubAuthByScope.get(scopeKey) ?? { status: 'unknown', providers: null, probedAt: 0 };
+      }
+      if (res.kind === 'forbidden') {
+        const entry: CodexHubAuthCacheEntry = { status: 'forbidden', providers: null, probedAt: Date.now() };
+        setCodexSourceHubAuth(scopeKey, entry);
+        return entry;
+      }
+      if (res.kind !== 'payload') {
+        const entry: CodexHubAuthCacheEntry = { status: 'error', providers: null, probedAt: Date.now() };
+        setCodexSourceHubAuth(scopeKey, entry);
+        return entry;
+      }
+      const parsed = parseWizardHubProviders(res.value, cfg.networkId ?? '');
+      if (parsed === null) {
+        const entry: CodexHubAuthCacheEntry = { status: 'error', providers: null, probedAt: Date.now() };
+        setCodexSourceHubAuth(scopeKey, entry);
+        return entry;
+      }
+      const entry: CodexHubAuthCacheEntry = { status: 'allowed', providers: parsed, probedAt: Date.now() };
+      setCodexSourceHubAuth(scopeKey, entry);
+      return entry;
+    } catch {
+      const entry: CodexHubAuthCacheEntry = { status: 'error', providers: null, probedAt: Date.now() };
+      setCodexSourceHubAuth(scopeKey, entry);
+      return entry;
+    } finally {
+      opts?.signal?.removeEventListener('abort', onAbort);
+    }
+  })();
+  hubAuthInFlight.set(scopeKey, run);
+  void run.finally(() => {
+    if (hubAuthInFlight.get(scopeKey) === run) {
+      hubAuthInFlight.delete(scopeKey);
+    }
+  });
+  return run;
+}
 
 function emitSwitchChange(): void {
   for (const fn of switchListeners) {
@@ -725,8 +896,11 @@ export function clearCodexSourceSwitchState(scopeKey: string): void {
 export function resetCodexSourceSwitchStoreForTests(): void {
   switchStatesByScope.clear();
   officialModelsByScope.clear();
+  hubAuthByScope.clear();
+  hubAuthInFlight.clear();
   nextWriteGenCounter = 0;
   emitSwitchChange();
+  emitHubAuthChange();
 }
 
 export function isCodexSourceWriteLocked(scopeKey: string): boolean {
@@ -766,6 +940,8 @@ export function reconcileCodexSourceSnapshot(
 ): boolean {
   const cur = getCodexSourceSwitchState(scopeKey);
   if (cur.kind !== 'pending_idle' && cur.kind !== 'unconfirmed') return false;
+  // NEVER passively unlock or move checkmark unless this write's terminal success receipt was already verified!
+  if (cur.receiptVerified !== true) return false;
   const confirmed = confirmCodexSourceSnapshot({
     targetKind: cur.targetKind,
     targetProviderId: cur.targetProviderId,
@@ -813,11 +989,13 @@ export type ExecuteCodexSourceSwitchOutcome =
   | { status: 'unconfirmed'; requestId: string | null; reason: string }
   | { status: 'failed'; error: string; message: string };
 
-function isUncertainRpcError(outcome: { expired?: boolean; error: string; request_id?: string }): boolean {
+function isUncertainRpcError(outcome: { expired?: boolean; networkError?: boolean; error: string; request_id?: string }): boolean {
   if (outcome.expired) return true;
+  // Initial POST transport drop (e.g. `Failed to fetch`, reset, offline) may still have reached Hub → MUST enter unconfirmed!
+  if (outcome.networkError === true) return true;
   if (outcome.error === 'timeout' || outcome.error === 'request_id_mismatch') return true;
   if (/^HTTP 5\d\d$|^HTTP 429$/i.test(outcome.error)) return true;
-  if (outcome.request_id && /network|fetch|timeout|abort|5\d\d/i.test(outcome.error)) return true;
+  if (/network|failed to fetch|load failed|fetch|timeout|econnreset|socket|abort|5\d\d|网络请求失败/i.test(outcome.error)) return true;
   return false;
 }
 
@@ -924,6 +1102,7 @@ export async function executeCodexModelSourceSwitch(
         previousSource: params.previousSource,
         previousModel: params.previousModel,
         requestId: reqId,
+        receiptVerified: false,
         expectedGeneration: params.previousSource?.generation != null ? params.previousSource.generation + 1 : null,
         reason,
       });
@@ -958,7 +1137,8 @@ export async function executeCodexModelSourceSwitch(
       previousSource: params.previousSource,
       previousModel: params.previousModel,
       requestId: capturedRequestId,
-      expectedGeneration: null,
+      receiptVerified: false,
+      expectedGeneration: params.previousSource?.generation != null ? params.previousSource.generation + 1 : null,
       reason,
     });
     return { status: 'unconfirmed', requestId: capturedRequestId, reason };
@@ -987,6 +1167,7 @@ export async function executeCodexModelSourceSwitch(
       previousSource: params.previousSource,
       previousModel: params.previousModel,
       requestId: outcome.request_id,
+      receiptVerified: true,
       expectedGeneration,
       message: '本轮结束后生效',
     });
@@ -1020,7 +1201,7 @@ export async function executeCodexModelSourceSwitch(
     }
   }
 
-  // Accepted/reloaded ACK returned, but post-reload snapshot hasn't confirmed yet → `尚未确认 · 刷新状态`.
+  // Accepted/reloaded ACK returned (receiptVerified=true), but post-reload snapshot hasn't confirmed yet → `尚未确认 · 刷新状态`.
   const reason = '尚未确认 · 刷新状态';
   setCodexSourceSwitchState(scopeKey, {
     kind: 'unconfirmed',
@@ -1033,6 +1214,7 @@ export async function executeCodexModelSourceSwitch(
     previousSource: params.previousSource,
     previousModel: params.previousModel,
     requestId: outcome.request_id,
+    receiptVerified: true,
     expectedGeneration,
     reason,
   });
@@ -1041,7 +1223,8 @@ export async function executeCodexModelSourceSwitch(
 
 /**
  * Read-only verification for `尚未确认 · 刷新状态` or `本轮结束后生效`.
- * NEVER submits a new POST; inspects the tracked `request_id` (if present) and reads the node snapshot.
+ * NEVER submits a new POST; when `requestId` exists, MUST verify that exact `requestId`'s
+ * terminal `succeeded` receipt BEFORE trusting any snapshot readback!
  */
 export async function refreshCodexModelSourceSwitch(params: {
   cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId' | 'profileId'>;
@@ -1063,7 +1246,9 @@ export async function refreshCodexModelSourceSwitch(params: {
   };
 
   let expectedGen = cur.expectedGeneration;
-  if (cur.requestId) {
+  let receiptVerified = cur.receiptVerified === true;
+
+  if (cur.requestId && !receiptVerified) {
     const polled = await pollOpenCodeV2ProviderRequest<ApplyHubProviderResult | DeleteCustomProviderResult>(
       params.cfg,
       params.nodeId,
@@ -1085,39 +1270,66 @@ export async function refreshCodexModelSourceSwitch(params: {
       });
       return 'failed';
     }
-    if (polled.kind === 'succeeded') {
-      const ackGen = typeof polled.result?.generation === 'number' && Number.isFinite(polled.result.generation)
-        ? polled.result.generation
-        : null;
-      if (ackGen !== null) expectedGen = ackGen;
-      if (polled.result?.reloadState === 'pending_idle') {
-        setCodexSourceSwitchState(scopeKey, {
-          kind: 'pending_idle',
-          scopeKey,
-          writeGen,
-          targetKind: cur.targetKind,
-          targetProviderId: cur.targetProviderId,
-          targetProviderLabel: cur.targetProviderLabel,
-          targetModel: cur.targetModel,
-          previousSource: cur.previousSource,
-          previousModel: cur.previousModel,
-          requestId: cur.requestId,
-          expectedGeneration: expectedGen,
-          message: '本轮结束后生效',
-        });
-      }
+    if (polled.kind !== 'succeeded') {
+      // mismatch / pending / transient / unsupported → NEVER unlock from a coincidentally matching snapshot!
+      return 'still_pending';
     }
-    // mismatch / transient / pending → keep unconfirmed and still verify snapshot readback below
+    receiptVerified = true;
+    const ackSource = sanitizeCodexModelSource(polled.result?.activeSource);
+    const ackGen = typeof polled.result?.generation === 'number' && Number.isFinite(polled.result.generation)
+      ? polled.result.generation
+      : (ackSource?.generation ?? null);
+    if (ackGen !== null) expectedGen = ackGen;
+    if (polled.result?.reloadState === 'pending_idle' || ackSource?.pending === true) {
+      setCodexSourceSwitchState(scopeKey, {
+        kind: 'pending_idle',
+        scopeKey,
+        writeGen,
+        targetKind: cur.targetKind,
+        targetProviderId: cur.targetProviderId,
+        targetProviderLabel: cur.targetProviderLabel,
+        targetModel: cur.targetModel,
+        previousSource: cur.previousSource,
+        previousModel: cur.previousModel,
+        requestId: cur.requestId,
+        receiptVerified: true,
+        expectedGeneration: expectedGen,
+        message: '本轮结束后生效',
+      });
+    } else {
+      setCodexSourceSwitchState(scopeKey, {
+        kind: 'unconfirmed',
+        scopeKey,
+        writeGen,
+        targetKind: cur.targetKind,
+        targetProviderId: cur.targetProviderId,
+        targetProviderLabel: cur.targetProviderLabel,
+        targetModel: cur.targetModel,
+        previousSource: cur.previousSource,
+        previousModel: cur.previousModel,
+        requestId: cur.requestId,
+        receiptVerified: true,
+        expectedGeneration: expectedGen,
+        reason: '尚未确认 · 刷新状态',
+      });
+    }
+  }
+
+  // With a tracked requestId, require verified terminal receipt BEFORE checking snapshot.
+  if (cur.requestId && !receiptVerified) {
+    return 'still_pending';
   }
 
   const snap = await params.readSnapshot().catch(() => null);
   if (!stillSame()) return 'still_pending';
+  // For no-ID transport drops (`cur.requestId === null`), enforce strictly newer generation when previous generation was known.
+  const minExpectedGen = expectedGen ?? (cur.previousSource?.generation != null ? cur.previousSource.generation + 1 : null);
   if (snap && confirmCodexSourceSnapshot({
     targetKind: cur.targetKind,
     targetProviderId: cur.targetProviderId,
     targetModel: cur.targetModel,
     previousSource: cur.previousSource,
-    expectedGeneration: expectedGen,
+    expectedGeneration: minExpectedGen,
     snapshotSource: snap.source,
     snapshotEffectiveModel: snap.effectiveModel,
   })) {

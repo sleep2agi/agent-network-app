@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Modal,
   Platform,
   Pressable,
@@ -37,26 +38,30 @@ import type {
   HubConfig,
   NodeConfigRead,
 } from './api';
-import { pickAccessibleColor, type ParsedCodexQuota } from './codex-quota-model';
+import { inspectCodexQuotaDue, pickAccessibleColor, type ParsedCodexQuota } from './codex-quota-model';
 import {
   codexModelSourceScopeKey,
   executeCodexModelSourceSwitch,
   filterCodexCompatibleHubProviders,
   formatOfficialQuotaGroupSuffix,
+  getCodexSourceHubAuth,
   getCodexSourceSwitchState,
   isCodexSourceModelSelected,
   isCodexSourceWriteLocked,
   isOfficialCodexQuotaExhausted,
+  nextCodexQuotaResetDelayMs,
+  probeCodexSourceHubAuth,
   refreshCodexModelSourceSwitch,
+  resolveCodexSourceAuthorization,
   resolveCodexSourceGate,
+  subscribeCodexSourceHubAuth,
   subscribeCodexSourceSwitch,
   type CodexHubProviderCandidate,
   type CodexModelSourceProjection,
   type CodexQuotaFallbackBanner,
+  type CodexSourceAuthVerdict,
   type CodexSourceSwitchPhase,
 } from './codex-model-source';
-import { hubManagementRpc } from './hub-provider-management-api';
-import { parseWizardHubProviders } from './wizard-hub-providers';
 
 const WEB_PRESSABLE_RESET = Platform.OS === 'web'
   ? ({ outlineStyle: 'none', WebkitTapHighlightColor: 'transparent' } as any)
@@ -103,6 +108,111 @@ export function useCodexSourceSwitchState(scopeKey: string): CodexSourceSwitchPh
     });
   }, [scopeKey]);
   return state;
+}
+
+/**
+ * Shared live reset-deadline clock for Codex official low/exhausted quota fallback banners & return hints.
+ * Schedules an exact `setTimeout` for the earliest non-expired `resets_at` (+50ms), so crossing the reset
+ * deadline immediately withdraws stale windows even if read-only refresh fails or returns unchanged data.
+ */
+export function useCodexQuotaClock(
+  codexQuota: ParsedCodexQuota | null | undefined,
+  onDueRefresh?: () => void,
+): number {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const onRefreshRef = useRef(onDueRefresh);
+  onRefreshRef.current = onDueRefresh;
+  const lastDueKeyRef = useRef<string | null>(null);
+
+  const observedKey = codexQuota?.observed_at ?? null;
+  const reset5Key = codexQuota?.fiveHour?.resets_at ?? null;
+  const resetWKey = codexQuota?.weekly?.resets_at ?? null;
+
+  useEffect(() => {
+    lastDueKeyRef.current = null;
+    setNowMs(Date.now());
+  }, [observedKey, reset5Key, resetWKey]);
+
+  useEffect(() => {
+    if (!codexQuota) return;
+    const tick = () => setNowMs(Date.now());
+    const delayMs = nextCodexQuotaResetDelayMs(codexQuota, nowMs);
+    const dueTimer = delayMs !== null ? setTimeout(tick, delayMs) : null;
+    const appSub = AppState.addEventListener?.('change', state => {
+      if (state === 'active') tick();
+    });
+    const doc = Platform.OS === 'web' ? (globalThis as any).document : null;
+    const onVisibility = () => {
+      if (doc && !doc.hidden) tick();
+    };
+    doc?.addEventListener?.('visibilitychange', onVisibility);
+    return () => {
+      if (dueTimer !== null) clearTimeout(dueTimer);
+      appSub?.remove?.();
+      doc?.removeEventListener?.('visibilitychange', onVisibility);
+    };
+  }, [codexQuota, nowMs]);
+
+  const due = useMemo(() => inspectCodexQuotaDue(codexQuota, nowMs), [codexQuota, nowMs]);
+  useEffect(() => {
+    if (due.needsRefresh && due.dueKey && due.dueKey !== lastDueKeyRef.current) {
+      lastDueKeyRef.current = due.dueKey;
+      onRefreshRef.current?.();
+    }
+  }, [due.needsRefresh, due.dueKey]);
+
+  return nowMs;
+}
+
+/**
+ * Shared fail-closed authorization hook across all 3 entries (ChatInfoPanel, ChatScreen, NodeDetailScreen).
+ * Unknown / loading / error / `permission_mode !== true` / `hub_read !== allowed` ALL stay strictly read-only.
+ */
+export function useCodexSourceAuth(input: {
+  cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId' | 'profileId'>;
+  nodeId: string | null | undefined;
+  enabled: boolean;
+  nodeViewerCan?: { permission_mode?: boolean } | null;
+  hasHubProvidersNav?: boolean;
+}): CodexSourceAuthVerdict {
+  const scopeKey = useMemo(
+    () => (input.nodeId ? codexModelSourceScopeKey(input.cfg, input.nodeId) : ''),
+    [input.cfg.serverUrl, input.cfg.token, input.cfg.networkId, input.cfg.profileId, input.nodeId],
+  );
+  const [authEntry, setAuthEntry] = useState(() => getCodexSourceHubAuth(scopeKey));
+
+  useEffect(() => {
+    setAuthEntry(getCodexSourceHubAuth(scopeKey));
+    return subscribeCodexSourceHubAuth(() => {
+      setAuthEntry(getCodexSourceHubAuth(scopeKey));
+    });
+  }, [scopeKey]);
+
+  useEffect(() => {
+    if (!input.enabled || !input.nodeId) return;
+    // If Hub already explicitly denied node permission, no need to probe hub_read.
+    if (input.nodeViewerCan?.permission_mode === false) return;
+    const ctrl = new AbortController();
+    void probeCodexSourceHubAuth(input.cfg, input.nodeId, { signal: ctrl.signal });
+    return () => ctrl.abort();
+  }, [
+    input.enabled,
+    input.nodeId,
+    input.nodeViewerCan?.permission_mode,
+    input.cfg.serverUrl,
+    input.cfg.token,
+    input.cfg.networkId,
+    input.cfg.profileId,
+  ]);
+
+  return useMemo(
+    () => resolveCodexSourceAuthorization({
+      nodeViewerCan: input.nodeViewerCan,
+      hubReadStatus: authEntry.status,
+      hasHubProvidersNav: input.hasHubProvidersNav,
+    }),
+    [input.nodeViewerCan?.permission_mode, authEntry.status, input.hasHubProvidersNav],
+  );
 }
 
 export interface CodexQuotaFallbackBarProps {
@@ -335,33 +445,23 @@ export default function CodexModelSourcePicker({
     }
   }, [visible, scopeKey]);
 
-  // Load network-scoped Hub Global Providers whenever picker is open or reloaded.
+  // Load network-scoped Hub Global Providers whenever picker is open or reloaded, updating shared auth store.
   useEffect(() => {
     if (!visible) return;
     let active = true;
     const ctrl = new AbortController();
     setProvidersState({ kind: 'loading' });
-    void hubManagementRpc(
-      cfg,
-      'daemon_provider_snapshot',
-      { action: 'hub_read', id: 'hub', provider: { include_secret_refs: true } },
-      ctrl.signal,
-    ).then(res => {
+    void probeCodexSourceHubAuth(cfg, nodeId, { force: true, signal: ctrl.signal }).then(entry => {
       if (!active || ctrl.signal.aborted) return;
-      if (res.kind === 'forbidden') {
+      if (entry.status === 'forbidden') {
         setProvidersState({ kind: 'forbidden' });
         return;
       }
-      if (res.kind !== 'payload') {
+      if (entry.status !== 'allowed' || !entry.providers) {
         setProvidersState({ kind: 'error' });
         return;
       }
-      const raw = parseWizardHubProviders(res.value, cfg.networkId ?? '');
-      if (raw === null) {
-        setProvidersState({ kind: 'error' });
-        return;
-      }
-      const compatible = filterCodexCompatibleHubProviders(raw, projection.providerId);
+      const compatible = filterCodexCompatibleHubProviders(entry.providers, projection.providerId);
       setProvidersState({ kind: 'ready', items: compatible });
     }).catch(() => {
       if (!active || ctrl.signal.aborted) return;
@@ -371,20 +471,21 @@ export default function CodexModelSourcePicker({
       active = false;
       ctrl.abort();
     };
-  }, [visible, cfg.serverUrl, cfg.token, cfg.networkId, projection.providerId, providerReloadTick]);
+  }, [visible, cfg.serverUrl, cfg.token, cfg.networkId, nodeId, projection.providerId, providerReloadTick]);
 
   const effectiveAuthorized = authorized && providersState.kind !== 'forbidden';
   const gate = useMemo(
     () => resolveCodexSourceGate({ projection, authorized: effectiveAuthorized }),
     [projection, effectiveAuthorized],
   );
+  const quotaNowMs = useCodexQuotaClock(codexQuota);
   const officialExhausted = useMemo(
-    () => isOfficialCodexQuotaExhausted({ codexQuota, rawQuota }),
-    [codexQuota, rawQuota],
+    () => isOfficialCodexQuotaExhausted({ codexQuota, rawQuota, nowMs: quotaNowMs }),
+    [codexQuota, rawQuota, quotaNowMs],
   );
   const officialQuotaSuffix = useMemo(
-    () => formatOfficialQuotaGroupSuffix(codexQuota),
-    [codexQuota],
+    () => formatOfficialQuotaGroupSuffix(codexQuota, quotaNowMs),
+    [codexQuota, quotaNowMs],
   );
   const prioritizeAlternatives = initialFocusGroup === 'alternatives' || officialExhausted;
 
@@ -682,6 +783,15 @@ export default function CodexModelSourcePicker({
   const errorText = pickAccessibleColor(colors.failed, surfaceBg, 4.5, colors.text);
   const mutedIcon = pickAccessibleColor(colors.textSecondary, surfaceBg, 3, colors.text);
   const focusRingColor = pickAccessibleColor(colors.accent, surfaceBg, 3, colors.text);
+  // Compute notice-banner text/icon contrast against their ACTUAL carrying surfaces (subtleFill / tonalBg) across all 10 themes!
+  const subtleBg = colors.subtleFill;
+  const subtleTextPrimary = pickAccessibleColor(colors.text, subtleBg, 4.5, colors.text);
+  const subtleErrorText = pickAccessibleColor(colors.failed, subtleBg, 4.5, colors.text);
+  const subtleErrorIcon = pickAccessibleColor(colors.failed, subtleBg, 3, colors.text);
+  const subtleAccentIcon = pickAccessibleColor(colors.accent, subtleBg, 3, colors.text);
+  const subtleMutedIcon = pickAccessibleColor(colors.textSecondary, subtleBg, 3, colors.text);
+  const tonalTextPrimary = pickAccessibleColor(colors.text, colors.tonalBg, 4.5, colors.text);
+  const tonalAccentIcon = pickAccessibleColor(colors.accent, colors.tonalBg, 3, colors.text);
 
   const isOptionTarget = (opt: PickerOptionItem): 'switching' | 'pending_idle' | 'unconfirmed' | null => {
     if (sameSourceBusyModel && opt.kind === 'official_account' && opt.model === sameSourceBusyModel) {
@@ -758,14 +868,17 @@ export default function CodexModelSourcePicker({
                 : opt.selected
                   ? colors.tonalBg
                   : surfaceBg;
+            const ringColor = opt.selected
+              ? pickAccessibleColor(colors.accent, colors.tonalBg, 3, colors.text)
+              : focusRingColor;
             return [
               styles.optionRow,
               { backgroundColor: bg },
               WEB_PRESSABLE_RESET,
               rowFocused && Platform.OS === 'web'
-                ? ({ boxShadow: `inset 0 0 0 2px ${focusRingColor}` } as any)
+                ? ({ boxShadow: `inset 0 0 0 2px ${ringColor}` } as any)
                 : rowFocused
-                  ? { borderColor: focusRingColor, borderWidth: 2 }
+                  ? { borderColor: ringColor, borderWidth: 2 }
                   : null,
             ];
           }}
@@ -1018,26 +1131,28 @@ export default function CodexModelSourcePicker({
           {/* Gate / Degraded / Switch Status Banners (zero fake checkmarks, zero blind retries) */}
           {!gate.allowed && gate.message ? (
             <View
-              style={[styles.noticeBanner, { backgroundColor: colors.subtleFill, borderColor: colors.border }]}
+              style={[styles.noticeBanner, { backgroundColor: subtleBg, borderColor: colors.border }]}
               testID={gate.reason === 'unauthorized' ? 'codex-source-readonly-notice' : 'codex-source-upgrade-notice'}
             >
               <Ionicons
                 name={gate.reason === 'unauthorized' ? 'lock-closed-outline' : 'arrow-up-circle-outline'}
                 size={16}
-                color={mutedIcon}
+                color={subtleMutedIcon}
                 testID="codex-source-gate-icon"
               />
-              <Text style={[styles.noticeText, { color: textPrimary }]}>{gate.message}</Text>
+              <Text style={[styles.noticeText, { color: subtleTextPrimary }]} testID="codex-source-gate-text">
+                {gate.message}
+              </Text>
             </View>
           ) : null}
 
           {projection.status === 'unconfirmed' ? (
             <View
-              style={[styles.noticeBanner, { backgroundColor: colors.subtleFill, borderColor: colors.border }]}
+              style={[styles.noticeBanner, { backgroundColor: subtleBg, borderColor: colors.border }]}
               testID="codex-source-unconfirmed-source"
             >
-              <Ionicons name="help-circle-outline" size={16} color={mutedIcon} testID="codex-source-unconfirmed-icon" />
-              <Text style={[styles.noticeText, { color: textPrimary }]}>来源未确认</Text>
+              <Ionicons name="help-circle-outline" size={16} color={subtleMutedIcon} testID="codex-source-unconfirmed-icon" />
+              <Text style={[styles.noticeText, { color: subtleTextPrimary }]}>来源未确认</Text>
             </View>
           ) : null}
 
@@ -1046,8 +1161,8 @@ export default function CodexModelSourcePicker({
               style={[styles.noticeBanner, { backgroundColor: colors.tonalBg, borderColor: colors.border }]}
               testID="codex-source-pending-idle"
             >
-              <Ionicons name="time-outline" size={16} color={accentIcon} testID="codex-source-pending-idle-icon" />
-              <Text style={[styles.noticeText, { color: textPrimary }]}>
+              <Ionicons name="time-outline" size={16} color={tonalAccentIcon} testID="codex-source-pending-idle-icon" />
+              <Text style={[styles.noticeText, { color: tonalTextPrimary }]} testID="codex-source-pending-idle-text">
                 本轮结束后生效（{switchState.targetProviderLabel ?? '官方账号'}
                 {switchState.targetModel ? ` · ${switchState.targetModel}` : ''}）
               </Text>
@@ -1062,18 +1177,20 @@ export default function CodexModelSourcePicker({
                   WEB_PRESSABLE_RESET,
                 ]}
               >
-                <Text style={[styles.inlineActionText, { color: accentText }]}>刷新状态</Text>
+                <Text style={[styles.inlineActionText, { color: accentText }]} testID="codex-source-refresh-status-text">
+                  刷新状态
+                </Text>
               </Pressable>
             </View>
           ) : null}
 
           {switchState.kind === 'unconfirmed' ? (
             <View
-              style={[styles.noticeBanner, { backgroundColor: colors.subtleFill, borderColor: colors.border }]}
+              style={[styles.noticeBanner, { backgroundColor: subtleBg, borderColor: colors.border }]}
               testID="codex-source-unconfirmed-banner"
             >
-              <Ionicons name="alert-circle-outline" size={16} color={accentIcon} testID="codex-source-unconfirmed-banner-icon" />
-              <Text style={[styles.noticeText, { color: textPrimary }]} testID="codex-source-unconfirmed-text">
+              <Ionicons name="alert-circle-outline" size={16} color={subtleAccentIcon} testID="codex-source-unconfirmed-banner-icon" />
+              <Text style={[styles.noticeText, { color: subtleTextPrimary }]} testID="codex-source-unconfirmed-text">
                 尚未确认，请只读刷新核验最新状态
               </Text>
               <Pressable
@@ -1091,7 +1208,9 @@ export default function CodexModelSourcePicker({
                 {refreshingUnconfirmed ? (
                   <ActivityIndicator size="small" color={accentIcon} testID="codex-source-refresh-spinner" />
                 ) : (
-                  <Text style={[styles.inlineActionText, { color: accentText }]}>尚未确认 · 刷新状态</Text>
+                  <Text style={[styles.inlineActionText, { color: accentText }]} testID="codex-source-refresh-status-text">
+                    尚未确认 · 刷新状态
+                  </Text>
                 )}
               </Pressable>
             </View>
@@ -1099,11 +1218,11 @@ export default function CodexModelSourcePicker({
 
           {(switchState.kind === 'failed' || sameSourceError) ? (
             <View
-              style={[styles.noticeBanner, { backgroundColor: colors.subtleFill, borderColor: colors.border }]}
+              style={[styles.noticeBanner, { backgroundColor: subtleBg, borderColor: colors.border }]}
               testID="codex-source-error"
             >
-              <Ionicons name="close-circle-outline" size={16} color={errorText} testID="codex-source-error-icon" />
-              <Text style={[styles.noticeText, { color: errorText }]}>
+              <Ionicons name="close-circle-outline" size={16} color={subtleErrorIcon} testID="codex-source-error-icon" />
+              <Text style={[styles.noticeText, { color: subtleErrorText }]} testID="codex-source-error-text">
                 {sameSourceError || (switchState.kind === 'failed' ? switchState.message : '未切换，请重试')}
               </Text>
             </View>
@@ -1111,11 +1230,11 @@ export default function CodexModelSourcePicker({
 
           {externalWriteLocked && switchState.kind === 'idle' ? (
             <View
-              style={[styles.noticeBanner, { backgroundColor: colors.subtleFill, borderColor: colors.border }]}
+              style={[styles.noticeBanner, { backgroundColor: subtleBg, borderColor: colors.border }]}
               testID="codex-source-external-lock"
             >
-              <ActivityIndicator size="small" color={accentIcon} testID="codex-source-external-lock-spinner" />
-              <Text style={[styles.noticeText, { color: textPrimary }]}>
+              <ActivityIndicator size="small" color={subtleAccentIcon} testID="codex-source-external-lock-spinner" />
+              <Text style={[styles.noticeText, { color: subtleTextPrimary }]}>
                 当前节点有其他配置正在切换，请等待完成
               </Text>
             </View>

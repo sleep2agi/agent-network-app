@@ -36,9 +36,10 @@ import {
   type ParsedCodexQuotaWindow,
 } from './codex-quota-model';
 import { CodexQuotaFallbackBar } from './CodexModelSourcePicker';
-import type {
-  CodexModelSourceProjection,
-  CodexQuotaFallbackBanner,
+import {
+  nextCodexQuotaResetDelayMs,
+  type CodexModelSourceProjection,
+  type CodexQuotaFallbackBanner,
 } from './codex-model-source';
 
 const WEB_PRESSABLE_RESET = Platform.OS === 'web'
@@ -134,6 +135,8 @@ function useCodexQuotaLiveView(
     if (!hasResetTimer) return;
     const tick = () => setNowMs(Date.now());
     const timer = setInterval(tick, 60_000);
+    const delayMs = nextCodexQuotaResetDelayMs(parsed, nowMs);
+    const dueTimer = delayMs !== null ? setTimeout(tick, delayMs) : null;
     const appSub = AppState.addEventListener?.('change', state => {
       if (state === 'active') tick();
     });
@@ -144,10 +147,11 @@ function useCodexQuotaLiveView(
     doc?.addEventListener?.('visibilitychange', onVisibility);
     return () => {
       clearInterval(timer);
+      if (dueTimer !== null) clearTimeout(dueTimer);
       appSub?.remove?.();
       doc?.removeEventListener?.('visibilitychange', onVisibility);
     };
-  }, [hasResetTimer]);
+  }, [hasResetTimer, parsed, nowMs]);
 
   const due = useMemo(() => inspectCodexQuotaDue(parsed, nowMs), [parsed, nowMs]);
   useEffect(() => {

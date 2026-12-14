@@ -102,7 +102,12 @@ import CodexLoginCard, { CodexLoginModal } from './CodexLoginCard';
 import { extractCodexLoginProjection } from './codex-login-api';
 import CodexQuotaCard, { CodexQuotaSummaryPill } from './CodexQuotaCard';
 import { extractCodexQuota, pickAccessibleColor } from './codex-quota-model';
-import CodexModelSourcePicker, { CodexModelSourceRowCard, useCodexSourceSwitchState } from './CodexModelSourcePicker';
+import CodexModelSourcePicker, {
+  CodexModelSourceRowCard,
+  useCodexQuotaClock,
+  useCodexSourceAuth,
+  useCodexSourceSwitchState,
+} from './CodexModelSourcePicker';
 import {
   cacheOfficialCodexModels,
   codexModelSourceScopeKey,
@@ -390,6 +395,23 @@ export default function NodeDetailScreen({
     [effectiveCfg, effectiveNodeId],
   );
   const codexSourceSwitchState = useCodexSourceSwitchState(codexSourceScopeKey);
+  const nodeCodexQuotaForClock = useMemo(
+    () => extractCodexQuota(node, readySession),
+    [node, readySession],
+  );
+  const nodeLoadRef = useRef<() => void>(() => {});
+  const nodeCodexQuotaNowMs = useCodexQuotaClock(nodeCodexQuotaForClock, () => nodeLoadRef.current());
+  const nodeCodexIsCodex = useMemo(
+    () => extractCodexModelSourceProjection({ node, session: readySession }).isCodex,
+    [node, readySession],
+  );
+  const nodeCodexSourceAuth = useCodexSourceAuth({
+    cfg: effectiveCfg,
+    nodeId: effectiveNodeId,
+    enabled: nodeCodexIsCodex && !!effectiveNodeId,
+    nodeViewerCan: node?.viewer_can,
+    hasHubProvidersNav: Boolean(onOpenHubProviders),
+  });
   useEffect(() => { setCodexLoginOpen(false); }, [alias]);
   const [grokLoginOpen, setGrokLoginOpen] = useState(false);
   useEffect(() => { setGrokLoginOpen(false); }, [cfg.profileId, cfg.serverUrl, cfg.networkId, alias]);
@@ -912,15 +934,21 @@ export default function NodeDetailScreen({
   const codexProjection = extractCodexLoginProjection(node, s);
   const codexQuota = extractCodexQuota(node, s);
   const codexSourceProjection = extractCodexModelSourceProjection({ node, session: s });
-  const canSwitchCodexSource = node?.viewer_can?.provider_switch !== false && node?.viewer_can?.config !== false;
-  const canManageCodexHubProviders = Boolean(onOpenHubProviders) && node?.viewer_can?.manage_hub_providers !== false && canSwitchCodexSource;
-  const codexRawQuota = node?.codex_quota ?? s.codex_quota ?? null;
+  nodeLoadRef.current = () => { void load(); };
+  const canSwitchCodexSource = nodeCodexSourceAuth.canSwitch;
+  const canManageCodexHubProviders = nodeCodexSourceAuth.canManageHubProviders;
+  const codexRawQuota = node?.codex_quota ?? node?.config_snapshot?.codex_quota ?? s.codex_quota ?? null;
   const codexFallbackBanner = evaluateCodexQuotaFallback({
     projection: codexSourceProjection,
     codexQuota,
     rawQuota: codexRawQuota,
+    nowMs: nodeCodexQuotaNowMs,
   });
-  const codexOfficialExhausted = isOfficialCodexQuotaExhausted({ codexQuota, rawQuota: codexRawQuota });
+  const codexOfficialExhausted = isOfficialCodexQuotaExhausted({
+    codexQuota,
+    rawQuota: codexRawQuota,
+    nowMs: nodeCodexQuotaNowMs,
+  });
   const codexOfficialModels = codexSourceProjection.status === 'official_account' && (node?.codex_models?.length ?? 0) > 0
     ? (node?.codex_models ?? [])
     : (getCachedOfficialCodexModels(codexSourceScopeKey)?.models ?? []);

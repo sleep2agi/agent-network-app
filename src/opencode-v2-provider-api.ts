@@ -269,6 +269,8 @@ export type OpenCodeV2ProviderOutcome<T = unknown> =
       unsupported?: boolean;
       expired?: boolean;
       cancelled?: boolean;
+      /** True when the HTTP transport threw before a response was received (write may have reached Hub). */
+      networkError?: boolean;
       request_id?: string;
       error: string;
       message?: string;
@@ -424,7 +426,7 @@ export async function callOpenCodeV2Provider<T = unknown>(
       }
       const msg = e instanceof Error ? e.message : String(e);
       if (!requestId) {
-        return { ok: false, error: msg || '网络请求失败' };
+        return { ok: false, networkError: true, error: msg || '网络请求失败' };
       }
       lastTransient = msg;
       await sleep(400);

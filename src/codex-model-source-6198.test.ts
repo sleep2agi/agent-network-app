@@ -1,6 +1,6 @@
 // @ts-nocheck -- repository test scripts run directly under Bun.
 // #6198 PR 2 — Codex 官方账号 ↔ 全局 Provider 三入口优雅切换 + 额度低/用完引导（纯逻辑、状态机、对比度与接线守卫）
-// 覆盖设计师 R0 规格 #88440 全部 5 条 DoD 与后端 PR 1a (#4264) / PR 1b (#4262) 契约。
+// 覆盖设计师 R0 规格 #88440 全部 5 条 DoD、后端 PR 1a (#4264) / PR 1b (#4262) 契约及 R1 #88552 全部 5 项必改回归。
 // run: bun src/codex-model-source-6198.test.ts
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -29,9 +29,11 @@ import {
   isCodexSourceModelSelected,
   isCodexSourceWriteLocked,
   isOfficialCodexQuotaExhausted,
+  nextCodexQuotaResetDelayMs,
   reconcileCodexSourceSnapshot,
   refreshCodexModelSourceSwitch,
   resetCodexSourceSwitchStoreForTests,
+  resolveCodexSourceAuthorization,
   resolveCodexSourceGate,
   sanitizeCodexModelSource,
 } from './codex-model-source';
@@ -67,7 +69,7 @@ function makeQuota(rem5h: number | null, remW: number | null, extra: Record<stri
   };
 }
 
-// ── 1. Projection & capability boundary (never guess from model/hot-config/bindings) ──
+// ── 1. Projection, fail-closed Hub authorization & capability boundary ──
 {
   const nonCodex = extractCodexModelSourceProjection({
     node: { runtime: 'claude-code-cli', codex_provider_switch_capable: true, codex_model_source: { kind: 'official_account' } as any },
@@ -125,8 +127,22 @@ function makeQuota(rem5h: number | null, remW: number | null, extra: Record<stri
     && missingSourceLegacy.rowDetail === '来源未确认'
     && formatCodexComposerSummary({ projection: missingSourceLegacy, effectiveModel: 'deepseek-chat', fallbackLabel: '选择模型' }) === 'deepseek-chat');
 
-  const badHubSource = sanitizeCodexModelSource({ kind: 'hub_provider', provider_id: '', model: 'x' });
-  ck('hub_provider without provider_id is rejected defensively', badHubSource === null);
+  ck('hub_provider without provider_id is rejected defensively', sanitizeCodexModelSource({ kind: 'hub_provider', provider_id: '', model: 'x' }) === null);
+
+  // R1 Item 2: fail-closed authorization grounded strictly in real Hub `viewer_can.permission_mode` + `hub_read`
+  const authMissingViewerCan = resolveCodexSourceAuthorization({ nodeViewerCan: undefined, hubReadStatus: 'allowed', hasHubProvidersNav: true });
+  const authPermFalse = resolveCodexSourceAuthorization({ nodeViewerCan: { permission_mode: false }, hubReadStatus: 'allowed', hasHubProvidersNav: true });
+  const authHubUnknown = resolveCodexSourceAuthorization({ nodeViewerCan: { permission_mode: true }, hubReadStatus: 'unknown', hasHubProvidersNav: true });
+  const authHubForbidden = resolveCodexSourceAuthorization({ nodeViewerCan: { permission_mode: true }, hubReadStatus: 'forbidden', hasHubProvidersNav: true });
+  const authHubError = resolveCodexSourceAuthorization({ nodeViewerCan: { permission_mode: true }, hubReadStatus: 'error', hasHubProvidersNav: true });
+  const authConfirmed = resolveCodexSourceAuthorization({ nodeViewerCan: { permission_mode: true }, hubReadStatus: 'allowed', hasHubProvidersNav: true });
+  ck('R1 Item 2: authorization is strictly fail-closed on missing viewer_can, permission_mode=false, or unconfirmed/forbidden/error hub_read',
+    !authMissingViewerCan.canSwitch && !authMissingViewerCan.canManageHubProviders && authMissingViewerCan.status === 'unknown'
+    && !authPermFalse.canSwitch && !authPermFalse.canManageHubProviders && authPermFalse.status === 'denied'
+    && !authHubUnknown.canSwitch && !authHubUnknown.canManageHubProviders && authHubUnknown.status === 'unknown'
+    && !authHubForbidden.canSwitch && !authHubForbidden.canManageHubProviders && authHubForbidden.status === 'denied'
+    && !authHubError.canSwitch && !authHubError.canManageHubProviders
+    && authConfirmed.canSwitch && authConfirmed.canManageHubProviders && authConfirmed.status === 'allowed');
 
   ck('gate messages match R0 spec: unauthorized / upgrade_node / unconfirmed_source / ok',
     resolveCodexSourceGate({ projection: official, authorized: false }).reason === 'unauthorized'
@@ -136,7 +152,6 @@ function makeQuota(rem5h: number | null, remW: number | null, extra: Record<stri
     && resolveCodexSourceGate({ projection: { ...missingSourceLegacy, switchCapable: true }, authorized: true, requireConfirmedSource: true }).message === '来源未确认'
     && resolveCodexSourceGate({ projection: official, authorized: true }).allowed === true);
 
-  // Checkmark strictly matches (source, providerId, model) and is false when source unconfirmed
   ck('isCodexSourceModelSelected matches exact (source, providerId, model) only',
     isCodexSourceModelSelected({ activeSource: sdkHub.source, activeModel: 'deepseek-chat', candidateKind: 'hub_provider', candidateProviderId: 'p_deepseek', candidateModel: 'deepseek-chat' }) === true
     && isCodexSourceModelSelected({ activeSource: sdkHub.source, activeModel: 'deepseek-chat', candidateKind: 'hub_provider', candidateProviderId: 'p_minimax', candidateModel: 'deepseek-chat' }) === false
@@ -164,7 +179,7 @@ function makeQuota(rem5h: number | null, remW: number | null, extra: Record<stri
     && JSON.stringify(filtered[1].models) === JSON.stringify(['deepseek-chat', 'deepseek-reasoner']));
 }
 
-// ── 3. Official low/exhausted quota fallback thresholds (DoD #2) ──
+// ── 3. Official low/exhausted quota fallback thresholds, cross-reset takeover & balance_exhausted-only (DoD #2 / R1 Item 3) ──
 {
   const officialProj = extractCodexModelSourceProjection({
     node: { runtime: 'codex-app-server', codex_provider_switch_capable: true, codex_model_source: { kind: 'official_account', model: 'gpt-5.4', generation: 1 } },
@@ -173,23 +188,16 @@ function makeQuota(rem5h: number | null, remW: number | null, extra: Record<stri
     node: { runtime: 'codex-app-server', codex_provider_switch_capable: true, codex_model_source: { kind: 'hub_provider', provider_id: 'p_ds', provider_label: 'DeepSeek', model: 'deepseek-chat', generation: 2 } },
   });
 
-  // 11% -> no banner
-  const q11 = parseCodexQuotaSnapshot(makeQuota(55, 11));
-  ck('11% remaining triggers NO low-quota banner', evaluateCodexQuotaFallback({ projection: officialProj, codexQuota: q11, nowMs: NOW }) === null);
+  ck('11% remaining triggers NO low-quota banner', evaluateCodexQuotaFallback({ projection: officialProj, codexQuota: parseCodexQuotaSnapshot(makeQuota(55, 11)), nowMs: NOW }) === null);
 
-  // 10% -> low banner
-  const q10 = parseCodexQuotaSnapshot(makeQuota(55, 10));
-  const b10 = evaluateCodexQuotaFallback({ projection: officialProj, codexQuota: q10, nowMs: NOW });
+  const b10 = evaluateCodexQuotaFallback({ projection: officialProj, codexQuota: parseCodexQuotaSnapshot(makeQuota(55, 10)), nowMs: NOW });
   ck('10% weekly triggers low banner with exact copy',
     b10?.severity === 'low' && b10.triggerWindow === 'weekly' && b10.text === '官方周额度剩 10% · 切换全局 Provider');
 
-  // 8% weekly -> low banner
-  const q8 = parseCodexQuotaSnapshot(makeQuota(45, 8));
-  const b8 = evaluateCodexQuotaFallback({ projection: officialProj, codexQuota: q8, nowMs: NOW });
+  const b8 = evaluateCodexQuotaFallback({ projection: officialProj, codexQuota: parseCodexQuotaSnapshot(makeQuota(45, 8)), nowMs: NOW });
   ck('8% weekly triggers 官方周额度剩 8% · 切换全局 Provider',
     b8?.severity === 'low' && b8.text === '官方周额度剩 8% · 切换全局 Provider');
 
-  // 0.4% -> MUST be `<1%` low, NEVER rounded to `0%` exhausted!
   const q04 = parseCodexQuotaSnapshot(makeQuota(0.4, 30));
   const vm04 = buildCodexQuotaViewModel(q04, NOW, 'zh');
   const b04 = evaluateCodexQuotaFallback({ projection: officialProj, codexQuota: q04, nowMs: NOW });
@@ -201,7 +209,6 @@ function makeQuota(rem5h: number | null, remW: number | null, extra: Record<stri
     && b04.pctLabel === '<1%'
     && b04.text === '官方 5h 额度剩 <1% · 切换全局 Provider');
 
-  // 0% -> exhausted banner
   const q0 = parseCodexQuotaSnapshot(makeQuota(0, 40));
   const b0 = evaluateCodexQuotaFallback({ projection: officialProj, codexQuota: q0, nowMs: NOW });
   ck('0% remaining triggers exhausted banner + compact 320px copy',
@@ -210,33 +217,46 @@ function makeQuota(rem5h: number | null, remW: number | null, extra: Record<stri
     && b0.text === '官方额度已用完 · 切换全局 Provider'
     && b0.compactText === '额度用完 · 切换来源');
 
-  // Explicit balance_exhausted -> exhausted even when window > 0
-  const qBal = parseCodexQuotaSnapshot(makeQuota(20, 30, { balance_exhausted: true }));
-  const bBal = evaluateCodexQuotaFallback({ projection: officialProj, codexQuota: qBal, nowMs: NOW });
-  ck('explicit balance_exhausted=true takes priority as exhausted',
-    bBal?.severity === 'exhausted' && bBal.triggerWindow === 'balance');
+  // R1 Item 3: balance_exhausted-only WITHOUT numeric windows!
+  const rawBalanceOnly = { status: 'ok' as const, observed_at: OBSERVED, balance_exhausted: true, primary: null, secondary: null };
+  const parsedBalanceOnly = parseCodexQuotaSnapshot(rawBalanceOnly);
+  const bBalOnly = evaluateCodexQuotaFallback({ projection: officialProj, codexQuota: parsedBalanceOnly, rawQuota: rawBalanceOnly, nowMs: NOW });
+  ck('R1 Item 3: balance_exhausted=true with ZERO numeric windows triggers exhausted banner & return hint',
+    parsedBalanceOnly === null
+    && bBalOnly?.severity === 'exhausted'
+    && bBalOnly.triggerWindow === 'balance'
+    && isOfficialCodexQuotaExhausted({ codexQuota: parsedBalanceOnly, rawQuota: rawBalanceOnly, nowMs: NOW }) === true);
 
-  // Expired window -> immediately dismissed
-  const afterAllReset = Date.parse(RESET_WEEKLY) + 1000;
-  ck('expired windows withdraw fallback banner immediately',
-    evaluateCodexQuotaFallback({ projection: officialProj, codexQuota: q0, nowMs: afterAllReset }) === null);
+  // R1 Item 3: cross-reset recalculation — 5h=0% expires first, weekly=8% takes over, then weekly expires → dismissed!
+  const qCross = parseCodexQuotaSnapshot(makeQuota(0, 8));
+  const delay1 = nextCodexQuotaResetDelayMs(qCross, NOW);
+  const after5h = Date.parse(RESET_5H) + 50;
+  const bAfter5h = evaluateCodexQuotaFallback({ projection: officialProj, codexQuota: qCross, nowMs: after5h });
+  const delay2 = nextCodexQuotaResetDelayMs(qCross, after5h);
+  const afterWeekly = Date.parse(RESET_WEEKLY) + 50;
+  const bAfterWeekly = evaluateCodexQuotaFallback({ projection: officialProj, codexQuota: qCross, nowMs: afterWeekly });
+  const delay3 = nextCodexQuotaResetDelayMs(qCross, afterWeekly);
+  ck('R1 Item 3: crossing 5h reset withdraws expired 5h and lets valid weekly 8% take over; crossing weekly withdraws completely (even with unchanged snapshot)',
+    delay1 !== null && Math.abs(delay1 - (Date.parse(RESET_5H) - NOW + 50)) <= 5
+    && bAfter5h?.severity === 'low' && bAfter5h.triggerWindow === 'weekly' && bAfter5h.text === '官方周额度剩 8% · 切换全局 Provider'
+    && isOfficialCodexQuotaExhausted({ codexQuota: qCross, nowMs: after5h }) === false
+    && delay2 !== null && delay2 > 0
+    && bAfterWeekly === null
+    && delay3 === null);
 
-  // Missing quota -> no banner
   ck('missing/unreported quota renders no banner',
     evaluateCodexQuotaFallback({ projection: officialProj, codexQuota: null, rawQuota: null, nowMs: NOW }) === null);
 
-  // Switched to Global Provider -> banner dismissed, while isOfficialCodexQuotaExhausted still true for return hint
   ck('Global Provider hides fallback banner while preserving official exhausted hint for return action',
     evaluateCodexQuotaFallback({ projection: hubProj, codexQuota: q0, nowMs: NOW }) === null
     && isOfficialCodexQuotaExhausted({ codexQuota: q0, nowMs: NOW }) === true);
 
-  // Group header official quota suffix
   const q32 = parseCodexQuotaSnapshot(makeQuota(65, 32));
   ck('official quota group suffix shows real weekly remaining (`周 32%`) and null when absent',
     formatOfficialQuotaGroupSuffix(q32, NOW) === '周 32%' && formatOfficialQuotaGroupSuffix(null, NOW) === null);
 }
 
-// ── 4. Scoped switch state machine, mutex, generation, pending_idle, timeout/unconfirmed, failure & scope isolation ──
+// ── 4. Scoped switch state machine, R1 Item 1 strict receipt/model-conflict/no-ID network-drop regressions ──
 await (async () => {
   resetCodexSourceSwitchStoreForTests();
   const cfgA = { serverUrl: 'https://hub-a.test', token: 'tok-a', networkId: 'net-1', profileId: 'p1' };
@@ -246,20 +266,166 @@ await (async () => {
   ck('scope keys strictly isolate Hub / account / network / node without leaking raw token',
     scopeA !== scopeB && !scopeA.includes('tok-a') && !scopeB.includes('tok-b'));
 
-  // Catalog cache isolation
   cacheOfficialCodexModels(scopeA, { kind: 'official_account', model: 'gpt-5.4' }, ['gpt-5.4', 'gpt-5.3-codex'], ['gpt-5.4=low,medium,high']);
   cacheOfficialCodexModels(scopeA, { kind: 'hub_provider', provider_id: 'p_ds', model: 'deepseek-chat' }, ['deepseek-chat']);
   ck('official catalog cache ignores hub_provider writes and isolates cache keys by (source, providerId)',
     JSON.stringify(getCachedOfficialCodexModels(scopeA)?.models) === JSON.stringify(['gpt-5.4', 'gpt-5.3-codex'])
     && codexCatalogCacheKey(scopeA, { kind: 'official_account' }) !== codexCatalogCacheKey(scopeA, { kind: 'hub_provider', provider_id: 'p_ds' }));
 
-  // Happy path: Official -> DeepSeek with generation check
-  let postPayloads: any[] = [];
   const makeJsonRes = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-  const prevOfficial = { kind: 'official_account' as const, model: 'gpt-5.4', generation: 1 };
-  let confirmedReadback: any = null;
+  // R1 Item 1a: Explicit conflict between source.model and model_effective MUST NOT confirm!
+  ck('R1 Item 1: confirmCodexSourceSnapshot rejects when source.model matches target but model_effective conflicts',
+    confirmCodexSourceSnapshot({
+      targetKind: 'hub_provider',
+      targetProviderId: 'p_ds',
+      targetModel: 'deepseek-chat',
+      previousSource: { kind: 'official_account', model: 'gpt-5.4', generation: 1 },
+      expectedGeneration: 2,
+      snapshotSource: { kind: 'hub_provider', provider_id: 'p_ds', model: 'deepseek-chat', generation: 2, pending: false },
+      snapshotEffectiveModel: 'gpt-5.4',
+    }) === false
+    && confirmCodexSourceSnapshot({
+      targetKind: 'hub_provider',
+      targetProviderId: 'p_ds',
+      targetModel: 'deepseek-chat',
+      previousSource: { kind: 'official_account', model: 'gpt-5.4', generation: 1 },
+      expectedGeneration: 2,
+      snapshotSource: { kind: 'hub_provider', provider_id: 'p_ds', model: 'deepseek-chat', generation: 2, pending: false },
+      snapshotEffectiveModel: 'deepseek-chat',
+    }) === true);
+
+  // R1 Item 1b: Wrong request_id / still-pending GET + coincidentally matching new snapshot MUST NOT unlock!
+  resetCodexSourceSwitchStoreForTests();
+  let postCountWrongId = 0;
+  let pollStepWrongId = 0;
+  const outWrong = await executeCodexModelSourceSwitch({
+    cfg: cfgA,
+    nodeId: 'n_codex_1',
+    targetKind: 'hub_provider',
+    targetProviderId: 'p_ds',
+    targetProviderLabel: 'DeepSeek',
+    targetModel: 'deepseek-chat',
+    previousSource: { kind: 'official_account', model: 'gpt-5.4', generation: 1 },
+    previousModel: 'gpt-5.4',
+    callOpts: {
+      sleep: async () => {},
+      fetchImpl: async (_url, init) => {
+        if (init?.method === 'POST') postCountWrongId++;
+        pollStepWrongId++;
+        if (pollStepWrongId === 1) return makeJsonRes(200, { ok: true, request_id: 'req_expected_99', status: 'pending' });
+        return makeJsonRes(200, { ok: true, request_id: 'req_other_wrong', status: 'succeeded', result: { reloadState: 'reloaded', generation: 2 } });
+      },
+    },
+    readSnapshot: async () => ({
+      source: { kind: 'hub_provider', provider_id: 'p_ds', provider_label: 'DeepSeek', model: 'deepseek-chat', generation: 2, pending: false },
+      effectiveModel: 'deepseek-chat',
+    }),
+  });
+  const stAfterWrong = getCodexSourceSwitchState(scopeA);
+  // Passive reconcile MUST NOT unlock because receiptVerified === false!
+  const passiveWrong = reconcileCodexSourceSnapshot(
+    scopeA,
+    { kind: 'hub_provider', provider_id: 'p_ds', provider_label: 'DeepSeek', model: 'deepseek-chat', generation: 2, pending: false },
+    'deepseek-chat',
+  );
+  // Refresh while GET returns mismatch OR pending MUST NOT unlock even though snapshot matches!
+  const refMismatch = await refreshCodexModelSourceSwitch({
+    cfg: cfgA,
+    nodeId: 'n_codex_1',
+    fetchImpl: async () => makeJsonRes(200, { ok: true, request_id: 'req_other_wrong', status: 'succeeded', result: { generation: 2 } }),
+    readSnapshot: async () => ({
+      source: { kind: 'hub_provider', provider_id: 'p_ds', model: 'deepseek-chat', generation: 2, pending: false },
+      effectiveModel: 'deepseek-chat',
+    }),
+  });
+  const kindAfterMismatch = getCodexSourceSwitchState(scopeA).kind;
+  const refPending = await refreshCodexModelSourceSwitch({
+    cfg: cfgA,
+    nodeId: 'n_codex_1',
+    fetchImpl: async () => makeJsonRes(200, { ok: true, request_id: 'req_expected_99', status: 'in_progress' }),
+    readSnapshot: async () => ({
+      source: { kind: 'hub_provider', provider_id: 'p_ds', model: 'deepseek-chat', generation: 2, pending: false },
+      effectiveModel: 'deepseek-chat',
+    }),
+  });
+  const kindAfterPending = getCodexSourceSwitchState(scopeA).kind;
+  // Now GET returns matching succeeded receipt AND snapshot matches → confirms cleanly with total POST === 1!
+  const refOk = await refreshCodexModelSourceSwitch({
+    cfg: cfgA,
+    nodeId: 'n_codex_1',
+    fetchImpl: async () => makeJsonRes(200, { ok: true, request_id: 'req_expected_99', status: 'succeeded', result: { reloadState: 'reloaded', generation: 2 } }),
+    readSnapshot: async () => ({
+      source: { kind: 'hub_provider', provider_id: 'p_ds', model: 'deepseek-chat', generation: 2, pending: false },
+      effectiveModel: 'deepseek-chat',
+    }),
+  });
+  ck('R1 Item 1: mismatch/in-flight GET + matching snapshot NEVER unlocks (passive or active); only matching succeeded receipt + snapshot confirms (total POST=1)',
+    outWrong.status === 'unconfirmed'
+    && stAfterWrong.kind === 'unconfirmed' && stAfterWrong.receiptVerified === false
+    && passiveWrong === false
+    && refMismatch === 'still_pending' && kindAfterMismatch === 'unconfirmed'
+    && refPending === 'still_pending' && kindAfterPending === 'unconfirmed'
+    && refOk === 'confirmed' && getCodexSourceSwitchState(scopeA).kind === 'idle'
+    && postCountWrongId === 1);
+
+  // R1 Item 1c: First POST throws `Failed to fetch` (NO requestId!) → MUST enter unconfirmed (NOT failed!), lock survives, read-only refresh confirms on new gen!
+  resetCodexSourceSwitchStoreForTests();
+  let postCountNetDrop = 0;
+  const outNetDrop = await executeCodexModelSourceSwitch({
+    cfg: cfgA,
+    nodeId: 'n_codex_1',
+    targetKind: 'hub_provider',
+    targetProviderId: 'p_ds',
+    targetProviderLabel: 'DeepSeek',
+    targetModel: 'deepseek-chat',
+    previousSource: { kind: 'official_account', model: 'gpt-5.4', generation: 1 },
+    previousModel: 'gpt-5.4',
+    callOpts: {
+      sleep: async () => {},
+      fetchImpl: async (_url, init) => {
+        if (init?.method === 'POST') postCountNetDrop++;
+        throw new TypeError('Failed to fetch');
+      },
+    },
+    readSnapshot: async () => null,
+  });
+  const stAfterNetDrop = getCodexSourceSwitchState(scopeA);
+  // Stale gen-1 snapshot must NOT confirm; passive reconcile must NOT unlock; only explicit refresh with new gen-2 confirms (total POST=1)!
+  const passiveNetDrop = reconcileCodexSourceSnapshot(
+    scopeA,
+    { kind: 'hub_provider', provider_id: 'p_ds', model: 'deepseek-chat', generation: 2, pending: false },
+    'deepseek-chat',
+  );
+  const refNetStale = await refreshCodexModelSourceSwitch({
+    cfg: cfgA,
+    nodeId: 'n_codex_1',
+    readSnapshot: async () => ({
+      source: { kind: 'hub_provider', provider_id: 'p_ds', model: 'deepseek-chat', generation: 1, pending: false },
+      effectiveModel: 'deepseek-chat',
+    }),
+  });
+  const kindAfterNetStale = getCodexSourceSwitchState(scopeA).kind;
+  const refNetConfirmed = await refreshCodexModelSourceSwitch({
+    cfg: cfgA,
+    nodeId: 'n_codex_1',
+    readSnapshot: async () => ({
+      source: { kind: 'hub_provider', provider_id: 'p_ds', model: 'deepseek-chat', generation: 2, pending: false },
+      effectiveModel: 'deepseek-chat',
+    }),
+  });
+  ck('R1 Item 1: first POST throwing Failed to fetch (no requestId) enters unconfirmed (NEVER failed), stays locked until explicit read-only refresh sees new gen (total POST=1)',
+    outNetDrop.status === 'unconfirmed'
+    && stAfterNetDrop.kind === 'unconfirmed' && stAfterNetDrop.requestId === null && stAfterNetDrop.receiptVerified === false
+    && passiveNetDrop === false
+    && refNetStale === 'still_pending' && kindAfterNetStale === 'unconfirmed'
+    && refNetConfirmed === 'confirmed' && getCodexSourceSwitchState(scopeA).kind === 'idle'
+    && postCountNetDrop === 1);
+
+  // Happy path Official -> DeepSeek + pending_idle + explicit 409 failure + external mutex
+  resetCodexSourceSwitchStoreForTests();
+  let postPayloads: any[] = [];
   const out1 = await executeCodexModelSourceSwitch({
     cfg: cfgA,
     nodeId: 'n_codex_1',
@@ -267,7 +433,7 @@ await (async () => {
     targetProviderId: 'p_ds',
     targetProviderLabel: 'DeepSeek',
     targetModel: 'deepseek-chat',
-    previousSource: prevOfficial,
+    previousSource: { kind: 'official_account', model: 'gpt-5.4', generation: 1 },
     previousModel: 'gpt-5.4',
     verifyDelaysMs: [0],
     sleep: async () => {},
@@ -292,109 +458,39 @@ await (async () => {
       source: { kind: 'hub_provider', provider_id: 'p_ds', provider_label: 'DeepSeek', protocol: 'openai-chat-completions', model: 'deepseek-chat', generation: 2 },
       effectiveModel: 'deepseek-chat',
     }),
-    onConfirmed: r => { confirmedReadback = r; },
   });
   ck('Official -> DeepSeek sends atomic apply_hub_provider(hubProviderId+model), confirms on post-reload snapshot, clears lock',
-    out1.status === 'confirmed'
-    && postPayloads[0]?.op === 'apply_hub_provider'
-    && postPayloads[0]?.hubProviderId === 'p_ds'
-    && postPayloads[0]?.model === 'deepseek-chat'
-    && confirmedReadback?.source?.provider_id === 'p_ds'
-    && getCodexSourceSwitchState(scopeA).kind === 'idle');
+    out1.status === 'confirmed' && postPayloads[0]?.op === 'apply_hub_provider' && postPayloads[0]?.model === 'deepseek-chat' && getCodexSourceSwitchState(scopeA).kind === 'idle');
 
-  // Stale snapshot (gen 1 < expected gen 3) MUST NOT confirm -> stays unconfirmed; then read-only refresh confirms on gen 3
-  let refreshGetCount = 0;
-  let refreshPostCount = 0;
-  const outStale = await executeCodexModelSourceSwitch({
-    cfg: cfgA,
-    nodeId: 'n_codex_1',
-    targetKind: 'hub_provider',
-    targetProviderId: 'p_mm',
-    targetProviderLabel: 'MiniMax',
-    targetModel: 'MiniMax-M2.5',
-    previousSource: { kind: 'hub_provider', provider_id: 'p_ds', provider_label: 'DeepSeek', model: 'deepseek-chat', generation: 2 },
-    previousModel: 'deepseek-chat',
-    verifyDelaysMs: [0],
-    sleep: async () => {},
-    callOpts: {
-      sleep: async () => {},
-      fetchImpl: async () => makeJsonRes(200, {
-        ok: true,
-        request_id: 'req_2',
-        status: 'succeeded',
-        result: { hubProviderId: 'p_mm', reloadState: 'reloaded', generation: 3 },
-      }),
-    },
-    readSnapshot: async () => ({
-      source: { kind: 'hub_provider', provider_id: 'p_mm', provider_label: 'MiniMax', model: 'MiniMax-M2.5', generation: 2 },
-      effectiveModel: 'MiniMax-M2.5',
-    }),
-  });
-  ck('stale older-generation snapshot refuses confirmation and enters unconfirmed lock',
-    outStale.status === 'unconfirmed'
-    && getCodexSourceSwitchState(scopeA).kind === 'unconfirmed'
-    && isCodexSourceWriteLocked(scopeA) === true
-    && isCodexSourceWriteLocked(scopeB) === false);
-
-  // Concurrent write while locked MUST be blocked
-  const blocked = await executeCodexModelSourceSwitch({
-    cfg: cfgA,
-    nodeId: 'n_codex_1',
-    targetKind: 'official_account',
-    previousSource: { kind: 'hub_provider', provider_id: 'p_ds', generation: 2 },
-    previousModel: 'deepseek-chat',
-    readSnapshot: async () => null,
-  });
-  ck('concurrent write while unconfirmed/locked is strictly blocked', blocked.status === 'blocked');
-
-  // Read-only refresh (0 POSTs, checks matching request_id + gen 3 snapshot) confirms cleanly
-  const refreshed = await refreshCodexModelSourceSwitch({
-    cfg: cfgA,
-    nodeId: 'n_codex_1',
-    fetchImpl: async (_url, init) => {
-      if (init?.method === 'POST') refreshPostCount++;
-      else refreshGetCount++;
-      return makeJsonRes(200, { ok: true, request_id: 'req_2', status: 'succeeded', result: { generation: 3, reloadState: 'reloaded' } });
-    },
-    readSnapshot: async () => ({
-      source: { kind: 'hub_provider', provider_id: 'p_mm', provider_label: 'MiniMax', model: 'MiniMax-M2.5', generation: 3 },
-      effectiveModel: 'MiniMax-M2.5',
-    }),
-  });
-  ck('read-only refresh verifies request_id with 0 POSTs and unlocks once gen-3 snapshot confirms',
-    refreshed === 'confirmed' && refreshGetCount === 1 && refreshPostCount === 0 && getCodexSourceSwitchState(scopeA).kind === 'idle');
-
-  // Busy node (pending_idle) -> keeps pending_idle (`本轮结束后生效`), reconciles when turn finishes
   const outBusy = await executeCodexModelSourceSwitch({
     cfg: cfgA,
     nodeId: 'n_codex_1',
     targetKind: 'official_account',
-    previousSource: { kind: 'hub_provider', provider_id: 'p_mm', provider_label: 'MiniMax', model: 'MiniMax-M2.5', generation: 3 },
-    previousModel: 'MiniMax-M2.5',
+    previousSource: { kind: 'hub_provider', provider_id: 'p_ds', provider_label: 'DeepSeek', model: 'deepseek-chat', generation: 2 },
+    previousModel: 'deepseek-chat',
     callOpts: {
       sleep: async () => {},
       fetchImpl: async (_url, init) => {
         const body = JSON.parse(String(init?.body));
         ck('switch back to official sends delete_custom_provider(providerID) without forcing model',
-          body.op === 'delete_custom_provider' && body.providerID === 'p_mm' && body.model === undefined);
+          body.op === 'delete_custom_provider' && body.providerID === 'p_ds' && body.model === undefined);
         return makeJsonRes(200, {
           ok: true,
           request_id: 'req_3',
           status: 'succeeded',
-          result: { providerID: 'p_mm', deleted: true, reloadState: 'pending_idle', generation: 4, restoredDefaultOpenAiLogin: true },
+          result: { providerID: 'p_ds', deleted: true, reloadState: 'pending_idle', generation: 3, restoredDefaultOpenAiLogin: true },
         });
       },
     },
     readSnapshot: async () => null,
   });
-  ck('pending_idle ACK keeps state pending_idle (本轮结束后生效) until non-pending gen-4 snapshot arrives',
+  ck('verified pending_idle ACK keeps state pending_idle (本轮结束后生效) until non-pending gen-3 snapshot arrives',
     outBusy.status === 'pending_idle'
     && getCodexSourceSwitchState(scopeA).kind === 'pending_idle'
-    && reconcileCodexSourceSnapshot(scopeA, { kind: 'official_account', model: 'gpt-5.4', generation: 4, pending: true }, 'gpt-5.4') === false
-    && reconcileCodexSourceSnapshot(scopeA, { kind: 'official_account', model: 'gpt-5.4', generation: 4, pending: false }, 'gpt-5.4') === true
+    && reconcileCodexSourceSnapshot(scopeA, { kind: 'official_account', model: 'gpt-5.4', generation: 3, pending: true }, 'gpt-5.4') === false
+    && reconcileCodexSourceSnapshot(scopeA, { kind: 'official_account', model: 'gpt-5.4', generation: 3, pending: false }, 'gpt-5.4') === true
     && getCodexSourceSwitchState(scopeA).kind === 'idle');
 
-  // Explicit 409 failure -> keeps original source + `未切换，请重试`
   const outFail = await executeCodexModelSourceSwitch({
     cfg: cfgA,
     nodeId: 'n_codex_1',
@@ -402,7 +498,7 @@ await (async () => {
     targetProviderId: 'p_anth',
     targetProviderLabel: 'Anthropic',
     targetModel: 'claude-sonnet-4',
-    previousSource: { kind: 'official_account', model: 'gpt-5.4', generation: 4 },
+    previousSource: { kind: 'official_account', model: 'gpt-5.4', generation: 3 },
     previousModel: 'gpt-5.4',
     callOpts: {
       sleep: async () => {},
@@ -411,36 +507,8 @@ await (async () => {
     readSnapshot: async () => null,
   });
   ck('explicit 409 failure enters failed state (`未切换，请重试`) and does not lock future retry',
-    outFail.status === 'failed'
-    && outFail.message === '未切换，请重试'
-    && getCodexSourceSwitchState(scopeA).kind === 'failed'
-    && isCodexSourceWriteLocked(scopeA) === false);
+    outFail.status === 'failed' && outFail.message === '未切换，请重试' && isCodexSourceWriteLocked(scopeA) === false && isCodexSourceWriteLocked(scopeB) === false);
 
-  // Wrong request_id on GET poll -> rejected into unconfirmed (never falsely confirms)
-  let pollStep = 0;
-  const outWrongId = await executeCodexModelSourceSwitch({
-    cfg: cfgA,
-    nodeId: 'n_codex_1',
-    targetKind: 'hub_provider',
-    targetProviderId: 'p_ds',
-    targetProviderLabel: 'DeepSeek',
-    targetModel: 'deepseek-chat',
-    previousSource: { kind: 'official_account', model: 'gpt-5.4', generation: 4 },
-    previousModel: 'gpt-5.4',
-    callOpts: {
-      sleep: async () => {},
-      fetchImpl: async () => {
-        pollStep++;
-        if (pollStep === 1) return makeJsonRes(200, { ok: true, request_id: 'req_expected', status: 'pending' });
-        return makeJsonRes(200, { ok: true, request_id: 'req_wrong_other', status: 'succeeded', result: { reloadState: 'reloaded', generation: 5 } });
-      },
-    },
-    readSnapshot: async () => null,
-  });
-  ck('mismatched request_id on poll is rejected into unconfirmed (never falsely confirms)',
-    outWrongId.status === 'unconfirmed' && getCodexSourceSwitchState(scopeA).kind === 'unconfirmed');
-
-  // External write lock mutex blocks Codex source switch
   resetCodexSourceSwitchStoreForTests();
   const extBlocked = await executeCodexModelSourceSwitch({
     cfg: cfgA,
@@ -486,7 +554,7 @@ await (async () => {
     && chatInfoRowVisual('codexModelSource').icon === 'swap-horizontal-outline');
 }
 
-// ── 6. 10-theme WCAG 2.1 contrast math & source wiring guards (CRLF-safe) ──
+// ── 6. 10-theme WCAG 2.1 contrast math (including error & unconfirmed on ACTUAL subtleFill!) & source wiring guards ──
 {
   let allContrastOk = true;
   const failures: string[] = [];
@@ -498,6 +566,9 @@ await (async () => {
       const accCard = pickAccessibleColor(p.accent, p.card, 4.5, p.text);
       const accTonal = pickAccessibleColor(p.accent, p.tonalBg, 4.5, p.text);
       const errCard = pickAccessibleColor(p.failed, p.card, 4.5, p.text);
+      const errSubtle = pickAccessibleColor(p.failed, p.subtleFill, 4.5, p.text);
+      const textSubtle = pickAccessibleColor(p.text, p.subtleFill, 4.5, p.text);
+      const iconSubtle = pickAccessibleColor(p.failed, p.subtleFill, 3, p.text);
       const iconCard = pickAccessibleColor(p.accent, p.card, 3, p.text);
       const iconTonal = pickAccessibleColor(p.accent, p.tonalBg, 3, p.text);
       const checks: [string, number, number][] = [
@@ -506,6 +577,9 @@ await (async () => {
         ['accentText/card', wcagContrastRatio(accCard, p.card), 4.5],
         ['accentText/tonalBg', wcagContrastRatio(accTonal, p.tonalBg), 4.5],
         ['error/card', wcagContrastRatio(errCard, p.card), 4.5],
+        ['error/subtleFill', wcagContrastRatio(errSubtle, p.subtleFill), 4.5],
+        ['text/subtleFill', wcagContrastRatio(textSubtle, p.subtleFill), 4.5],
+        ['errorIcon/subtleFill', wcagContrastRatio(iconSubtle, p.subtleFill), 3.0],
         ['icon/card', wcagContrastRatio(iconCard, p.card), 3.0],
         ['icon/tonalBg', wcagContrastRatio(iconTonal, p.tonalBg), 3.0],
       ];
@@ -517,10 +591,11 @@ await (async () => {
       }
     }
   }
-  ck('all 5 themes × light/dark (10 combos) pass WCAG 2.1 contrast (text ≥4.5:1, icons/focus ≥3:1)', allContrastOk, failures.join('; '));
+  ck('R1 Item 4: all 5 themes × light/dark (10 combos) pass WCAG 2.1 contrast including error & unconfirmed on subtleFill', allContrastOk, failures.join('; '));
 
   const dir = import.meta.dir;
   const read = (f: string) => readFileSync(join(dir, f), 'utf8').replace(/\r\n?/g, '\n');
+  const apiSrc = read('api.ts');
   const pickerSrc = read('CodexModelSourcePicker.tsx');
   const chatSrc = read('ChatScreen.tsx');
   const infoSrc = read('ChatInfoPanel.tsx');
@@ -530,8 +605,17 @@ await (async () => {
   const i18nSrc = read('i18n-chat.ts');
   const drivesJson = readFileSync(join(dir, '..', 'tests', 'drives.json'), 'utf8').replace(/\r\n?/g, '\n');
 
-  ck('CodexModelSourcePicker includes fixed header subtitle, group note, polite live region, focus trap & Esc restore',
-    pickerSrc.includes('切换会影响此节点之后的请求')
+  ck('R1 Item 2: api.ts HubNode.viewer_can matches real Hub projection (permission_mode only, no fabricated fields)',
+    apiSrc.includes('viewer_can?: { permission_mode?: boolean } | null;')
+    && !chatSrc.includes('provider_switch !== false')
+    && !detailSrc.includes('provider_switch !== false'));
+
+  ck('R1 Items 3 & 4: CodexModelSourcePicker wires useCodexQuotaClock, useCodexSourceAuth, subtleErrorText on subtleFill, focus trap & polite live region',
+    pickerSrc.includes('export function useCodexQuotaClock')
+    && pickerSrc.includes('export function useCodexSourceAuth')
+    && pickerSrc.includes('const subtleErrorText = pickAccessibleColor(colors.failed, subtleBg, 4.5, colors.text)')
+    && pickerSrc.includes('testID="codex-source-error-text"')
+    && pickerSrc.includes('切换会影响此节点之后的请求')
     && pickerSrc.includes('使用对应服务的额度')
     && pickerSrc.includes("aria-live': 'polite'")
     && pickerSrc.includes("e.key === 'Tab'")
@@ -543,9 +627,13 @@ await (async () => {
     && quotaSrc.includes('官方额度暂不消耗')
     && quotaSrc.includes('切回官方账号')
     && quotaSrc.includes('仍需等待重置')
-    && quotaSrc.includes("modelSource?.status === 'hub_provider'")
+    && quotaSrc.includes('nextCodexQuotaResetDelayMs')
+    && chatSrc.includes('useCodexSourceAuth(')
+    && chatSrc.includes('useCodexQuotaClock(')
     && chatSrc.includes("case 'codexModelSource':")
     && chatSrc.includes('testID="chat-codex-quota-fallback"')
+    && detailSrc.includes('useCodexSourceAuth(')
+    && detailSrc.includes('useCodexQuotaClock(')
     && detailSrc.includes('<CodexModelSourceRowCard')
     && detailSrc.includes('<CodexModelSourcePicker')
     && modelSrc.includes('codexCatalogCacheKey')

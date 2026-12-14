@@ -728,12 +728,7 @@ export interface HubNode extends TurnCapabilityReport {
   /** PUT /api/nodes/:id/attrs 的乐观锁(display_name / team / tags / description 共用)。 */
   attrs_revision?: number;
   /** Hub ≥ .93(#2275):调用者能不能改这个节点的模式 —— 「权限」分区只在它为 true 时出现。 */
-  viewer_can?: {
-    permission_mode?: boolean;
-    provider_switch?: boolean;
-    config?: boolean;
-    manage_hub_providers?: boolean;
-  } | null;
+  viewer_can?: { permission_mode?: boolean } | null;
   /** #5867 —— 节点是否具备保险库自动授权能力（新 Hub 必返 boolean，旧 Hub 缺省为 undefined）。 */
   secret_grants_capable?: boolean;
   /** #5867 —— 节点是否连接外置/共享服务（如外置 Codex / 共享 OpenCode），暂不支持自动下发密钥。 */

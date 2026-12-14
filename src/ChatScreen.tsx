@@ -222,7 +222,12 @@ import { CodexLoginModal } from './CodexLoginCard';
 import { extractCodexLoginProjection } from './codex-login-api';
 import { CodexQuotaBadge } from './CodexQuotaCard';
 import { extractCodexQuota, pickAccessibleColor, resolveCodexHeaderPillMode } from './codex-quota-model';
-import CodexModelSourcePicker, { CodexQuotaFallbackBar, useCodexSourceSwitchState } from './CodexModelSourcePicker';
+import CodexModelSourcePicker, {
+  CodexQuotaFallbackBar,
+  useCodexQuotaClock,
+  useCodexSourceAuth,
+  useCodexSourceSwitchState,
+} from './CodexModelSourcePicker';
 import {
   cacheOfficialCodexModels,
   codexModelSourceScopeKey,
@@ -5306,23 +5311,35 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const codexSourceSwitchState = useCodexSourceSwitchState(codexSourceScopeKey);
   const codexSourceWriteLocked = isCodexSourceWriteLocked(codexSourceScopeKey);
   const codexViewerCan = (codexActiveNode as Pick<HubNode, 'viewer_can'> | null | undefined)?.viewer_can ?? targetNode?.viewer_can ?? null;
-  const canSwitchCodexSource = codexViewerCan?.provider_switch !== false && codexViewerCan?.config !== false;
-  const canManageCodexHubProviders = Boolean(onOpenHubProviders) && codexViewerCan?.manage_hub_providers !== false && canSwitchCodexSource;
+  // #6198 R1: fail-closed authorization shared across all 3 entries (including external 切回官方账号).
+  const codexSourceAuth = useCodexSourceAuth({
+    cfg,
+    nodeId: codexNodeId,
+    enabled: codexSourceProjection.isCodex && !!codexNodeId,
+    nodeViewerCan: codexViewerCan,
+    hasHubProvidersNav: Boolean(onOpenHubProviders),
+  });
+  const canSwitchCodexSource = codexSourceAuth.canSwitch;
+  const canManageCodexHubProviders = codexSourceAuth.canManageHubProviders;
   const codexRawQuota = effectiveEntry?.config?.codex_quota
     ?? codexActiveNode?.codex_quota
+    ?? codexActiveNode?.config_snapshot?.codex_quota
     ?? controlSession?.codex_quota
     ?? null;
+  const codexQuotaRefreshRef = useRef<() => void>(() => {});
+  const codexQuotaNowMs = useCodexQuotaClock(codexQuota, () => codexQuotaRefreshRef.current());
   const codexFallbackBanner = useMemo(
     () => evaluateCodexQuotaFallback({
       projection: codexSourceProjection,
       codexQuota,
       rawQuota: codexRawQuota,
+      nowMs: codexQuotaNowMs,
     }),
-    [codexSourceProjection, codexQuota, codexRawQuota],
+    [codexSourceProjection, codexQuota, codexRawQuota, codexQuotaNowMs],
   );
   const codexOfficialExhausted = useMemo(
-    () => isOfficialCodexQuotaExhausted({ codexQuota, rawQuota: codexRawQuota }),
-    [codexQuota, codexRawQuota],
+    () => isOfficialCodexQuotaExhausted({ codexQuota, rawQuota: codexRawQuota, nowMs: codexQuotaNowMs }),
+    [codexQuota, codexRawQuota, codexQuotaNowMs],
   );
   const codexOfficialModels = useMemo(() => {
     if (codexSourceProjection.status === 'official_account') {
@@ -5494,6 +5511,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }).catch(() => {});
     setControlAttempt(n => n + 1);
   }, [cfg, alias]);
+  codexQuotaRefreshRef.current = refreshCodexQuota;
   const openInfoToCodexQuota = useCallback(() => {
     setCodexQuotaAutoExpand(true);
     setInfoOpen(true);

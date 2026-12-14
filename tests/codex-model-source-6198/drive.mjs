@@ -1,12 +1,14 @@
-// #6198 PR 2 — Codex 官方账号 ↔ 全局 Provider 三入口优雅切换 + 额度低/用完引导真 React + Chromium 驱动。
+// #6198 PR 2 (R1 Remediation) — Codex 官方账号 ↔ 全局 Provider 三入口优雅切换 + 额度低/用完引导真 React + Chromium 驱动。
 //
-// 严格覆盖设计师 R0 规格 #88440 全部 5 条 DoD 与后端 PR 1a (#4264) / PR 1b (#4262) 契约：
-//   - 12 张核心矩阵 PNG：{390, 1280} × {warm-glow light, warm-glow dark} × {官方低额度 ChatInfo, 底栏选择器, 全局 Provider 态 ChatInfo}
-//   - +6 张关键态 PNG：聊天页额度用完引导条、NodeDetail 模型与运行时、切换中/未确认刷新态、切换失败态、无可用兼容 Provider 态、320px 大字无权限只读态（总计 18 张同 HEAD PNG）
-//   - 全量真交互闭环：Official → DeepSeek (chat-completions) → MiniMax (responses) → Official（底栏 ≤2 步、切回 1 步、0 重登、草稿不丢）
-//   - 全量边界态：0.4% 显示 <1% 非用尽、11% 不出条、已过期/切全局 Provider 立即撤条、pending_idle 本轮结束后生效、超时/旧代快照进入「尚未确认 · 刷新状态」（只读 0 重发）、409 失败保留原来源、无权限隐藏管理入口、老节点「请升级节点后切换」、缺来源「来源未确认」
-//   - 键盘无障碍：Tab/Shift+Tab 焦点陷阱、方向键仅移焦不提交、Enter 选择、Esc 仅关顶层并回焦原入口（消失则回退底栏模型入口）、稳定 polite live region
-//   - 10 主题（5 风格 × 浅深）真实 DOM 对比度：文字/状态 ≥4.5:1 且 opacity=1；真实图标（显式 testID）与真实 SVG spinner 活动弧（<circle> opacity≥0.8）与 2px 焦点环 ≥3:1
+// 严格覆盖设计师 R0 `#88440` 全部 5 条 DoD 与 R1 `#88552` 全部 5 项必改与复测：
+//   - 18 张稳态清晰同 HEAD PNG（每次截图前等待过渡动画完成、目标在视口内、连续帧几何与全部祖先 opacity === 1 稳定）：
+//       01–12: {390, 1280} × {warm-glow 浅/深} × {官方低额度 ChatInfo, 底栏选择器, 全局 Provider 态 ChatInfo}
+//       13–18: 聊天页额度用完引导条、NodeDetail 模型与运行时、切换未确认刷新态、切换失败态、无可用兼容 Provider 态、320px 大字无权限只读态
+//   - R1 必补 1（切换确认与断网待确认）：错号/仍在途 GET + 恰好同目标新快照、source.model 相符但 model_effective 冲突、首次 POST 抛 Failed to fetch 无号断网重开 → 不误勾、不误解锁、总 POST=1，仅核实正确终态+非 pending 新快照才完成
+//   - R1 必补 2（真实 Hub 权限 fail-closed）：仅使用真实 Hub `viewer_can: { permission_mode }`（0 伪造字段），重放普通无权成员 + 当前全局来源 → 三入口（含外部切回按钮）0 写请求、0 管理入口；有权者仍可正常切换
+//   - R1 必补 3（跨重置时刻自动撤条）：5h=0% 到期 → 即使只读刷新失败/数据未变也立即切换为有效周 8% → 周到期后彻底撤条；外加仅 `balance_exhausted: true` 无窗口用例
+//   - R1 必补 4（失败/待确认字对比度 + 去兜底实测）：10 主题 ×（默认/按压/聚焦/切换中/待确认/失败）真实 DOM 对比度 ≥4.5:1 且 opacity=1；真实 SVG spinner 活动弧（无末尾 circle 兜底）≥3:1；真实选项 2px 焦框（无 borderColor 兜底，测行内与外底双表面）≥3:1；三入口热区 ≥44×44 且 0 重叠
+//   - R1 必补 5（完整行为计数）：文本草稿 + 真实附件保留、信息页实际触发切换、自动重发请求数 === 0
 //
 // Rendered production Expo web export + page-local Hub/Tauri fixture (NOT a live Hub/node).
 import assert from 'node:assert/strict';
@@ -35,10 +37,120 @@ const ck = (name, ok, extra = '') => {
 };
 const tid = (id) => `[data-testid="${id}"]`;
 
-async function saveShot(page, filename) {
+/**
+ * Wait until every selector in `selectors` is mounted, inside viewport, has all ancestors at `opacity === 1`,
+ * and maintains identical bounding geometry across 3 consecutive checks (~60ms apart).
+ * Guarantees zero mid-slide, half-transparent, or off-screen screenshots.
+ */
+async function waitUntilSteady(page, selectors, opts = {}) {
+  const { timeoutMs = 6000, scrollContainerSelector = null, scrollTop = null } = opts;
+  if (scrollContainerSelector !== null && scrollTop !== null) {
+    await page.evaluate(({ sc, top }) => {
+      const el = document.querySelector(sc);
+      if (el) el.scrollTop = top;
+    }, { sc: scrollContainerSelector, top: scrollTop });
+  }
+  const deadline = Date.now() + timeoutMs;
+  let lastReport = null;
+  let stableStreak = 0;
+  let prevBoxes = null;
+
+  while (Date.now() < deadline) {
+    const report = await page.evaluate((sels) => {
+      const out = [];
+      for (const sel of sels) {
+        const el = document.querySelector(sel);
+        if (!el) {
+          out.push({ sel, ok: false, reason: 'missing' });
+          continue;
+        }
+        const rect = el.getBoundingClientRect();
+        let minOpacity = 1;
+        let hiddenAnc = false;
+        let cur = el;
+        while (cur && cur.nodeType === 1) {
+          const cs = getComputedStyle(cur);
+          const op = parseFloat(cs.opacity || '1');
+          if (op < minOpacity) minOpacity = op;
+          if (cs.visibility === 'hidden' || cs.display === 'none') hiddenAnc = true;
+          cur = cur.parentElement;
+        }
+        const inViewport = rect.width > 1 && rect.height > 1
+          && rect.bottom > 4 && rect.top < window.innerHeight - 4
+          && rect.right > 4 && rect.left < window.innerWidth - 4;
+        const ok = !hiddenAnc && minOpacity >= 0.999 && inViewport;
+        out.push({
+          sel,
+          ok,
+          minOpacity: Number(minOpacity.toFixed(3)),
+          inViewport,
+          rect: { x: Math.round(rect.x * 10) / 10, y: Math.round(rect.y * 10) / 10, w: Math.round(rect.width * 10) / 10, h: Math.round(rect.height * 10) / 10 },
+        });
+      }
+      return out;
+    }, selectors);
+
+    lastReport = report;
+    const allOk = report.every(r => r.ok);
+    if (allOk) {
+      const curBoxes = report.map(r => r.rect);
+      const sameAsPrev = prevBoxes && curBoxes.length === prevBoxes.length && curBoxes.every((b, i) => {
+        const p = prevBoxes[i];
+        return Math.abs(b.x - p.x) <= 0.5 && Math.abs(b.y - p.y) <= 0.5
+          && Math.abs(b.w - p.w) <= 0.5 && Math.abs(b.h - p.h) <= 0.5;
+      });
+      if (sameAsPrev) {
+        stableStreak += 1;
+        if (stableStreak >= 3) {
+          return { ok: true, report };
+        }
+      } else {
+        stableStreak = 1;
+      }
+      prevBoxes = curBoxes;
+    } else {
+      stableStreak = 0;
+      prevBoxes = null;
+    }
+    await page.waitForTimeout(60);
+  }
+  return { ok: false, report: lastReport };
+}
+
+async function saveSteadyShot(page, filename, requiredSelectors, opts = {}) {
+  const steady = await waitUntilSteady(page, requiredSelectors, opts);
+  ck(`steady-shot ${filename}`, steady.ok, JSON.stringify(steady.report));
   await page.screenshot({ path: `${OUT}/${filename}`, fullPage: false });
   shotCount++;
   console.log(`SHOT ${filename}`);
+}
+
+/** Assert every given testID has bounding box ≥44×44 and zero pairwise overlap. */
+async function assertHitboxes(page, label, testIds) {
+  const res = await page.evaluate((ids) => {
+    const rects = [];
+    for (const id of ids) {
+      const el = document.querySelector(`[data-testid="${id}"]`);
+      if (!el) return { ok: false, reason: `missing ${id}`, rects };
+      const r = el.getBoundingClientRect();
+      rects.push({ id, x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), right: Math.round(r.right), bottom: Math.round(r.bottom) });
+      if (r.width < 43.5 || r.height < 43.5) {
+        return { ok: false, reason: `${id} too small (${r.width.toFixed(1)}x${r.height.toFixed(1)})`, rects };
+      }
+    }
+    for (let i = 0; i < rects.length; i++) {
+      for (let j = i + 1; j < rects.length; j++) {
+        const a = rects[i], b = rects[j];
+        const overlapX = Math.min(a.right, b.right) - Math.max(a.x, b.x);
+        const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.y, b.y);
+        if (overlapX > 1 && overlapY > 1) {
+          return { ok: false, reason: `overlap ${a.id} & ${b.id} (${overlapX}x${overlapY})`, rects };
+        }
+      }
+    }
+    return { ok: true, rects };
+  }, testIds);
+  ck(`hitboxes [${label}] ≥44×44 & 0 overlap`, res.ok, res.ok ? JSON.stringify(res.rects.map(r => `${r.id}:${r.w}x${r.h}`)) : `${res.reason} ${JSON.stringify(res.rects)}`);
 }
 
 const DEFAULT_PROVIDERS = [
@@ -104,14 +216,15 @@ const fixtureInit = ({
   themeStyle = 'warm-glow',
   themeMode = 'light',
   largeFont = false,
-  quotaMode = 'low8',       // 'low8' | 'exhausted' | 'sub1' | 'healthy' | 'none'
-  sourceMode = 'official',  // 'official' | 'deepseek' | 'minimax' | 'unconfirmed'
+  quotaMode = 'low8',            // 'low8' | 'exhausted' | 'sub1' | 'healthy' | 'none' | 'balance_only' | 'short_reset'
+  sourceMode = 'official',       // 'official' | 'deepseek' | 'minimax' | 'unconfirmed'
   switchCapable = true,
-  authorized = true,
+  permissionMode = true,         // REAL Hub `viewer_can: { permission_mode }` ONLY (true | false | undefined)
   providers = DEFAULT_PROVIDERS,
   providersForbidden = false,
-  rpcMode = 'ok',           // 'ok' | 'hold_pending' | 'stale_snapshot' | 'fail_409' | 'pending_idle'
+  rpcMode = 'ok',                // 'ok' | 'hold_pending' | 'stale_snapshot' | 'fail_409' | 'pending_idle' | 'wrong_id_matching_snap' | 'model_conflict' | 'network_drop_no_id'
   runtime = 'codex-app-server',
+  failQuotaRefresh = false,
 }) => {
   try {
     localStorage.setItem('anet.language.v1', 'zh');
@@ -131,6 +244,18 @@ const fixtureInit = ({
 
   const buildQuota = (mode) => {
     if (mode === 'none') return null;
+    if (mode === 'balance_only') {
+      return { status: 'ok', observed_at: observedAt, source: 'app_server_read', balance_exhausted: true, primary: null, secondary: null };
+    }
+    if (mode === 'short_reset') {
+      // Long initial timestamps so app boot / bundle load never races before ChatScreen mounts;
+      // armed lazily to +2.2s / +4.4s once ChatScreen fetches node config.
+      return {
+        status: 'ok', observed_at: observedAt, source: 'app_server_read', plan_type: 'plus',
+        primary: { used_pct: 100, remaining_pct: 0, window_minutes: 300, resets_at: reset5h },
+        secondary: { used_pct: 92, remaining_pct: 8, window_minutes: 10080, resets_at: resetWeekly },
+      };
+    }
     if (mode === 'healthy') {
       return {
         status: 'ok', observed_at: observedAt, source: 'app_server_read', plan_type: 'plus',
@@ -210,23 +335,70 @@ const fixtureInit = ({
     quota: buildQuota(quotaMode),
     source: buildSource(sourceMode, 1),
     model: sourceMode === 'deepseek' ? 'deepseek-chat' : sourceMode === 'minimax' ? 'MiniMax-M2.5' : 'gpt-5.4',
+    effectiveModelOverride: null,
     lastOfficialModel: 'gpt-5.4',
     officialModels: ['gpt-5.4', 'gpt-5.3-codex'],
     generation: 1,
     configRevision: 1,
     switchCapable,
-    authorized,
+    permissionMode,
     providers,
     providersForbidden,
     rpcMode,
+    failQuotaRefresh,
+    shortResetMode: quotaMode === 'short_reset',
+    shortResetArmed: false,
     postCalls: [],
     getCalls: [],
+    messageSendCalls: [],
+    nodesReadCount: 0,
     reqSeq: 0,
     pendingTarget: null,
+    wrongIdPollPhase: 'mismatch', // 'mismatch' | 'in_progress' | 'succeeded'
     buildQuota,
     buildSource,
   };
   window.__f6198 = state;
+
+  // Wrap Tauri HTTP fetch_send so we can simulate true transport-level network drop (`Failed to fetch`) on first POST!
+  if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function') {
+    const origInvoke = window.__TAURI_INTERNALS__.invoke;
+    const reqUrls = new Map();
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === 'plugin:http|fetch') {
+        const rid = await origInvoke(cmd, args);
+        reqUrls.set(rid, { url: args?.clientConfig?.url || '', method: args?.clientConfig?.method || 'GET', data: args?.clientConfig?.data });
+        return rid;
+      }
+      if (cmd === 'plugin:http|fetch_send') {
+        const info = reqUrls.get(args?.rid);
+        if (info && info.method === 'POST' && info.url.includes('/opencode-v2/provider') && state.rpcMode === 'network_drop_no_id') {
+          let body = {};
+          try { body = JSON.parse(new TextDecoder().decode(new Uint8Array(info.data || []))); } catch {}
+          state.postCalls.push(body);
+          // Write actually landed on Hub (gen 2 pending target), but HTTP transport dropped before returning request_id!
+          state.pendingTarget = {
+            reqId: null,
+            nextGen: state.generation + 1,
+            nextSource: {
+              kind: 'hub_provider',
+              provider_id: body.hubProviderId || 'p_deepseek',
+              provider_label: 'DeepSeek',
+              protocol: 'openai-chat-completions',
+              model: body.model || 'deepseek-chat',
+              revision: 2,
+              generation: state.generation + 1,
+              pending: false,
+              updated_at: Date.now(),
+            },
+            nextModel: body.model || 'deepseek-chat',
+          };
+          throw new TypeError('Failed to fetch');
+        }
+      }
+      return origInvoke(cmd, args);
+    };
+  }
 
   const nodePayload = () => ({
     node_id: 'n_sweep_a',
@@ -243,9 +415,8 @@ const fixtureInit = ({
     codex_model_source: state.source,
     codex_models: state.source?.kind === 'hub_provider' ? [state.model] : state.officialModels,
     codex_model_efforts: ['gpt-5.4=low,medium,high'],
-    viewer_can: state.authorized
-      ? { permission_mode: true, provider_switch: true, config: true, manage_hub_providers: true }
-      : { permission_mode: false, provider_switch: false, config: false, manage_hub_providers: false },
+    // STRICT REAL HUB PROJECTION (server/src/server.ts:9946): ONLY `permission_mode`! Zero fabricated fields!
+    ...(state.permissionMode === undefined ? {} : { viewer_can: { permission_mode: state.permissionMode } }),
     config_revision: state.configRevision,
     config_snapshot: {
       model: state.model,
@@ -278,10 +449,31 @@ const fixtureInit = ({
 
   window.__routeOverride = (u, bodyText, method) => {
     const p = u.pathname;
+    if (method === 'POST' && (p === '/api/task' || p === '/api/tasks' || p === '/api/send' || p === '/api/messages')) {
+      state.messageSendCalls.push({ path: p, body: bodyText });
+    }
+    const armShortReset = () => {
+      if (!state.shortResetMode || state.shortResetArmed) return;
+      state.shortResetArmed = true;
+      const r5 = new Date(Date.now() + 2200).toISOString();
+      const rw = new Date(Date.now() + 4400).toISOString();
+      state.quota = {
+        status: 'ok', observed_at: new Date().toISOString(), source: 'app_server_read', plan_type: 'plus',
+        primary: { used_pct: 100, remaining_pct: 0, window_minutes: 300, resets_at: r5 },
+        secondary: { used_pct: 92, remaining_pct: 8, window_minutes: 10080, resets_at: rw },
+      };
+    };
     if (p === '/api/nodes') {
+      state.nodesReadCount += 1;
+      if (state.nodesReadCount >= 2) armShortReset();
+      if (state.failQuotaRefresh && state.nodesReadCount > 2) {
+        return { __status: 500, ok: false, error: 'upstream_timeout' };
+      }
       return { ok: true, count: 1, nodes: [nodePayload()] };
     }
     if (p === '/api/nodes/n_sweep_a/config' && method === 'GET') {
+      armShortReset();
+      const effModel = state.effectiveModelOverride !== null ? state.effectiveModelOverride : state.model;
       return {
         ok: true,
         node_id: 'n_sweep_a',
@@ -289,7 +481,7 @@ const fixtureInit = ({
         runtime: state.runtime,
         config_revision: state.configRevision,
         model: state.model,
-        model_effective: state.model,
+        model_effective: effModel,
         config_update_capable: true,
         codex_login_capable: true,
         codex_login_state: 'logged_in',
@@ -385,19 +577,34 @@ const fixtureInit = ({
       if (state.rpcMode === 'hold_pending') {
         return { ok: true, request_id: reqId, status: 'pending' };
       }
-      if (state.rpcMode === 'stale_snapshot') {
-        // ACK claims generation=nextGen reloaded, but snapshot deliberately lags at old generation until refreshed!
+      if (state.rpcMode === 'wrong_id_matching_snap') {
+        // Snapshot ALREADY looks like target gen 2, while POST starts pending and GET returns wrong request_id!
+        state.generation = nextGen;
+        state.source = nextSource;
+        state.model = nextModel;
+        state.configRevision += 1;
+        return { ok: true, request_id: reqId, status: 'pending' };
+      }
+      if (state.rpcMode === 'model_conflict') {
+        // Source claims target model (`deepseek-chat`) at gen 2, but `model_effective` still conflicts (`gpt-5.4`)!
+        state.generation = nextGen;
+        state.source = nextSource;
+        state.model = nextModel;
+        state.effectiveModelOverride = 'gpt-5.4';
+        state.configRevision += 1;
         return {
           ok: true,
           request_id: reqId,
           status: 'succeeded',
-          result: {
-            hubProviderId: body.hubProviderId,
-            providerID: body.providerID,
-            reloadState: 'reloaded',
-            generation: nextGen,
-            activeSource: nextSource,
-          },
+          result: { hubProviderId: body.hubProviderId, reloadState: 'reloaded', generation: nextGen, activeSource: nextSource },
+        };
+      }
+      if (state.rpcMode === 'stale_snapshot') {
+        return {
+          ok: true,
+          request_id: reqId,
+          status: 'succeeded',
+          result: { hubProviderId: body.hubProviderId, providerID: body.providerID, reloadState: 'reloaded', generation: nextGen, activeSource: nextSource },
         };
       }
       if (state.rpcMode === 'pending_idle') {
@@ -405,16 +612,9 @@ const fixtureInit = ({
           ok: true,
           request_id: reqId,
           status: 'succeeded',
-          result: {
-            hubProviderId: body.hubProviderId,
-            providerID: body.providerID,
-            reloadState: 'pending_idle',
-            generation: nextGen,
-            activeSource: nextSource,
-          },
+          result: { hubProviderId: body.hubProviderId, providerID: body.providerID, reloadState: 'pending_idle', generation: nextGen, activeSource: nextSource },
         };
       }
-      // Normal immediate reload + snapshot update
       state.generation = nextGen;
       state.source = nextSource;
       state.model = nextModel;
@@ -440,16 +640,21 @@ const fixtureInit = ({
       if (state.rpcMode === 'hold_pending') {
         return { ok: true, request_id: reqId, status: 'in_progress' };
       }
+      if (state.rpcMode === 'wrong_id_matching_snap') {
+        if (state.wrongIdPollPhase === 'mismatch') {
+          return { ok: true, request_id: 'req_wrong_other_999', status: 'succeeded', result: { reloadState: 'reloaded', generation: state.generation } };
+        }
+        if (state.wrongIdPollPhase === 'in_progress') {
+          return { ok: true, request_id: reqId, status: 'in_progress' };
+        }
+        return { ok: true, request_id: reqId, status: 'succeeded', result: { reloadState: 'reloaded', generation: state.generation, activeSource: state.source } };
+      }
       if (state.pendingTarget && state.pendingTarget.reqId === reqId) {
         return {
           ok: true,
           request_id: reqId,
           status: 'succeeded',
-          result: {
-            reloadState: 'reloaded',
-            generation: state.pendingTarget.nextGen,
-            activeSource: state.pendingTarget.nextSource,
-          },
+          result: { reloadState: 'reloaded', generation: state.pendingTarget.nextGen, activeSource: state.pendingTarget.nextSource },
         };
       }
       return { ok: true, request_id: reqId, status: 'succeeded', result: { reloadState: 'reloaded', generation: state.generation } };
@@ -469,11 +674,12 @@ async function openChatPage(opts) {
     quotaMode = 'low8',
     sourceMode = 'official',
     switchCapable = true,
-    authorized = true,
+    permissionMode = true,
     providers = DEFAULT_PROVIDERS,
     providersForbidden = false,
     rpcMode = 'ok',
     runtime = 'codex-app-server',
+    failQuotaRefresh = false,
   } = opts;
 
   const ctx = await browser.newContext({
@@ -489,11 +695,12 @@ async function openChatPage(opts) {
     quotaMode,
     sourceMode,
     switchCapable,
-    authorized,
+    permissionMode,
     providers,
     providersForbidden,
     rpcMode,
     runtime,
+    failQuotaRefresh,
   });
   const page = await ctx.newPage();
   const errors = [];
@@ -506,7 +713,12 @@ async function openChatPage(opts) {
   return { ctx, page, errors };
 }
 
-// ── Real DOM WCAG 2.1 contrast helper (measures real elements, real icon testIDs, real SVG spinner <circle>) ──
+/**
+ * STRICT Real DOM WCAG 2.1 contrast helper (R1 Item 4):
+ *   - NO fallback to last `<circle>` for spinners: MUST find active arc `<circle>` with opacity ≥ 0.8 and visible stroke!
+ *   - NO fallback to `borderColor` for focusRing: MUST parse real `boxShadow` ring width ≥ 2px on an actual option row,
+ *     and assert contrast ≥ 3.0 against BOTH row background AND outer card surface!
+ */
 async function measureRealContrast(page, specs) {
   return page.evaluate((items) => {
     const parseColor = (raw) => {
@@ -552,39 +764,67 @@ async function measureRealContrast(page, specs) {
     for (const item of items) {
       const el = document.querySelector(item.selector);
       if (!el) {
-        results.push({ ...item, found: false });
+        results.push({ ...item, found: false, reason: 'element not found' });
         continue;
       }
       const cs = getComputedStyle(el);
       const opacity = Number(cs.opacity || 1);
       const bg = effectiveBg(el);
-      let fg = null;
       if (item.mode === 'spinner') {
         const circles = Array.from(el.querySelectorAll('svg circle'));
         const activeCircle = circles.find(c => {
           const st = getComputedStyle(c);
           const stroke = parseColor(st.stroke);
           const op = Number(st.opacity ?? c.getAttribute('opacity') ?? 1);
+          const dashArray = st.strokeDasharray || c.getAttribute('stroke-dasharray') || '';
+          return stroke && stroke.a > 0 && op >= 0.8 && dashArray !== 'none';
+        }) || circles.find(c => {
+          const st = getComputedStyle(c);
+          const stroke = parseColor(st.stroke);
+          const op = Number(st.opacity ?? c.getAttribute('opacity') ?? 1);
           return stroke && stroke.a > 0 && op >= 0.8;
-        }) || circles[circles.length - 1];
+        });
         if (!activeCircle) {
-          results.push({ ...item, found: false, reason: 'no svg circle' });
+          results.push({ ...item, found: false, reason: 'no active svg circle with opacity>=0.8' });
           continue;
         }
         const st = getComputedStyle(activeCircle);
         const stroke = parseColor(st.stroke);
-        fg = stroke ? composite(stroke, bg) : null;
+        const fg = stroke ? composite(stroke, bg) : null;
+        const cr = fg ? ratio(fg, bg) : 0;
+        results.push({ ...item, found: true, ratio: Number(cr.toFixed(2)), opacity, min: item.min });
       } else if (item.mode === 'focusRing') {
         const boxShadow = cs.boxShadow || '';
         const rgbMatch = boxShadow.match(/rgba?\([^)]+\)/);
-        const raw = rgbMatch ? parseColor(rgbMatch[0]) : parseColor(cs.borderColor);
-        fg = raw ? composite(raw, bg) : null;
+        // Extract spread/width from `inset 0px 0px 0px 2px` or `0px 0px 0px 2px`
+        const pxTokens = boxShadow.match(/([\d.]+)px/g) || [];
+        const maxPx = pxTokens.reduce((mx, t) => Math.max(mx, parseFloat(t)), 0);
+        if (!rgbMatch || maxPx < 2) {
+          results.push({ ...item, found: false, reason: `no >=2px boxShadow ring (${boxShadow})`, ringWidthPx: maxPx });
+          continue;
+        }
+        const raw = parseColor(rgbMatch[0]);
+        const ringColor = raw ? composite(raw, bg) : null;
+        const parentBg = el.parentElement ? effectiveBg(el.parentElement) : bg;
+        const crInner = ringColor ? ratio(ringColor, bg) : 0;
+        const crOuter = ringColor ? ratio(ringColor, parentBg) : 0;
+        const cr = Math.min(crInner, crOuter);
+        results.push({
+          ...item,
+          found: true,
+          ringWidthPx: maxPx,
+          ratio: Number(cr.toFixed(2)),
+          ratioInner: Number(crInner.toFixed(2)),
+          ratioOuter: Number(crOuter.toFixed(2)),
+          opacity,
+          min: item.min,
+        });
       } else {
         const raw = parseColor(cs.color);
-        fg = raw ? composite(raw, bg) : null;
+        const fg = raw ? composite(raw, bg) : null;
+        const cr = fg ? ratio(fg, bg) : 0;
+        results.push({ ...item, found: true, ratio: Number(cr.toFixed(2)), opacity, min: item.min });
       }
-      const cr = fg ? ratio(fg, bg) : 0;
-      results.push({ ...item, found: true, ratio: Number(cr.toFixed(2)), opacity, min: item.min });
     }
     return results;
   }, specs);
@@ -592,9 +832,8 @@ async function measureRealContrast(page, specs) {
 
 try {
   // ═══════════════════════════════════════════════════════════════════════════
-  // 1. 12 Core Matrix PNGs: {390, 1280} × {warm-glow light, warm-glow dark} ×
-  //    {official low-quota ChatInfo, bottom-bar selector, Global-active ChatInfo}
-  //    + Full 3-entry switch flow (Official → DeepSeek → MiniMax → Official)
+  // 1. 12 Core Matrix PNGs (ALL STEADY-STATE VERIFIED) + Full 3-Entry Flows
+  //    + Attachment Preservation + ChatInfoPanel Direct Switch + 0 Auto-Resend
   // ═══════════════════════════════════════════════════════════════════════════
   const matrix = [
     { width: 390, height: 844, tag: '390-warm-light', mode: 'light', idxBase: 1 },
@@ -613,23 +852,37 @@ try {
       sourceMode: 'official',
     });
 
-    // Verify official bottom-bar summary & low-quota bar above composer
     const modelText = (await page.locator(tid('composer-model')).first().textContent() || '').trim();
     ck(`${m.tag}: composer shows 官方 · gpt-5.4`, modelText === '官方 · gpt-5.4', modelText);
     const fbVisible = await page.locator(tid('chat-codex-quota-fallback')).isVisible();
     ck(`${m.tag}: official 8% weekly quota shows low-quota bar above composer`, fbVisible);
 
-    // Desktop has CodexQuotaBadge on official; 390 phone has 0 header quota pills
     const headerBadgeCount = await page.locator(tid('chat-header-codex-quota')).count();
     ck(`${m.tag}: header quota pill matches viewport (${m.width >= 1280 ? '1 on desktop' : '0 on phone'})`,
       m.width >= 1280 ? headerBadgeCount === 1 : headerBadgeCount === 0, `count=${headerBadgeCount}`);
 
-    // Draft preservation check (on first viewport)
+    // Entry 2 hitboxes (composer model entry + fallback bar)
+    await assertHitboxes(page, `${m.tag} composer`, ['composer-model-entry', 'chat-codex-quota-fallback']);
+
+    // Draft preservation (phone 390) + REAL attachment preservation (desktop 1280 via drop)
     if (m.idxBase === 1) {
       await page.locator('textarea').first().fill('保留这段草稿不要丢失 #6198');
     }
+    if (m.idxBase === 7) {
+      await page.locator('textarea').first().fill('桌面草稿与附件保留 #6198');
+      await page.evaluate(() => {
+        const pane = document.querySelector('[data-testid="chat-pane"]');
+        const dt = new DataTransfer();
+        dt.items.add(new File(['hello attachment #6198'], 'notes-6198.txt', { type: 'text/plain' }));
+        const ev = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt });
+        pane.dispatchEvent(ev);
+      });
+      await page.locator(tid('composer-draft-count')).waitFor({ timeout: 5000 });
+      const attBefore = (await page.locator(tid('composer-draft-count')).textContent() || '').trim();
+      ck('1280-warm-light: synthetic attachment attached before source switch', attBefore.length > 0, attBefore);
+    }
 
-    // Open ChatInfoPanel → verify `模型来源` row + low-quota fallback bar in quota area
+    // Open ChatInfoPanel → steady-state verify BOTH 模型来源 row AND low-quota fallback bar in viewport!
     await page.locator(tid('chat-header-more')).first().click();
     await page.locator(tid('chat-info-row-codexModelSource')).waitFor({ timeout: 8000 });
     const srcDetail = (await page.locator(tid('chat-info-row-codexModelSource-detail')).textContent() || '').trim();
@@ -638,23 +891,28 @@ try {
     ck(`${m.tag}: ChatInfoPanel quota area shows low-quota fallback bar`, panelFbVisible);
     const rowBox = await page.locator(tid('chat-info-row-codexModelSource')).boundingBox();
     ck(`${m.tag}: ChatInfoPanel 模型来源 row height ≥52px`, !!rowBox && rowBox.height >= 51.5, JSON.stringify(rowBox));
+    await assertHitboxes(page, `${m.tag} ChatInfo low-quota`, ['chat-info-row-codexModelSource', 'chat-info-codex-quota-panel-toggle', 'chat-info-codex-quota-fallback-bar']);
 
-    await saveShot(page, `${String(m.idxBase).padStart(2, '0')}-${m.tag}-chatinfo-low-quota.png`);
+    await saveSteadyShot(
+      page,
+      `${String(m.idxBase).padStart(2, '0')}-${m.tag}-chatinfo-low-quota.png`,
+      [tid('chat-info-panel'), tid('chat-info-row-codexModelSource'), tid('chat-info-codex-quota-fallback-bar')],
+      { scrollContainerSelector: tid('chat-info-list'), scrollTop: 0 },
+    );
 
     // Close ChatInfoPanel and open bottom-bar selector (1st tap)
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(200);
-    // On mobile full-screen modal, close via back button if still visible
     if (await page.locator(tid('chat-info-back')).isVisible().catch(() => false)) {
       await page.locator(tid('chat-info-back')).click();
-      await page.waitForTimeout(200);
+      await page.locator(tid('chat-info-panel')).waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
+    } else {
+      await page.keyboard.press('Escape');
+      await page.locator(tid('chat-info-panel')).waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
     }
+    await page.waitForTimeout(250);
 
     await page.locator(tid('composer-model-entry')).first().click();
-    await page.locator(tid('codex-source-picker')).waitFor({ timeout: 8000 });
     await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).waitFor({ timeout: 8000 });
 
-    // Verify fixed subtitle, provider group note, Anthropic/unverified strictly filtered out
     const subText = (await page.locator(tid('codex-source-picker-subtitle')).textContent() || '').trim();
     const noteText = (await page.locator(tid('codex-source-group-providers-note')).textContent() || '').trim();
     ck(`${m.tag}: selector header subtitle & group note match R0 spec`,
@@ -665,8 +923,13 @@ try {
     ck(`${m.tag}: checkmark only on active official gpt-5.4`,
       (await page.locator(tid('codex-source-opt-official-gpt-5.4-check')).count()) === 1
       && (await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat-check')).count()) === 0);
+    await assertHitboxes(page, `${m.tag} picker`, ['codex-source-picker-close', 'codex-source-opt-official-gpt-5.4', 'codex-source-opt-hub-p_deepseek-deepseek-chat']);
 
-    await saveShot(page, `${String(m.idxBase + 1).padStart(2, '0')}-${m.tag}-bottom-selector.png`);
+    await saveSteadyShot(
+      page,
+      `${String(m.idxBase + 1).padStart(2, '0')}-${m.tag}-bottom-selector.png`,
+      [tid('codex-source-picker'), tid('codex-source-picker-subtitle'), tid('codex-source-opt-official-gpt-5.4'), tid('codex-source-opt-hub-p_deepseek-deepseek-chat')],
+    );
 
     // 2nd tap: switch Official → DeepSeek (`deepseek-chat`, openai-chat-completions)
     await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).click();
@@ -685,25 +948,15 @@ try {
     if (m.idxBase === 1) {
       const draftVal = await page.locator('textarea').first().inputValue();
       ck('390-warm-light: draft preserved verbatim across source switch', draftVal === '保留这段草稿不要丢失 #6198', draftVal);
-
-      // DeepSeek → MiniMax → Official full cycle via bottom bar & ChatInfo 1-tap return
-      await page.locator(tid('composer-model-entry')).first().click();
-      await page.locator(tid('codex-source-opt-hub-p_minimax-MiniMax-M2.5')).waitFor({ timeout: 8000 });
-      await page.locator(tid('codex-source-opt-hub-p_minimax-MiniMax-M2.5')).click();
-      await page.locator(tid('codex-source-picker')).waitFor({ state: 'hidden', timeout: 8000 });
-      await page.waitForTimeout(250);
-      const afterMm = (await page.locator(tid('composer-model')).first().textContent() || '').trim();
-      ck('390-warm-light: DeepSeek → MiniMax confirmed (MiniMax · MiniMax-M2.5)', afterMm === 'MiniMax · MiniMax-M2.5', afterMm);
-
-      // Switch back to DeepSeek for the Global-active ChatInfo screenshot
-      await page.locator(tid('composer-model-entry')).first().click();
-      await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).waitFor({ timeout: 8000 });
-      await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).click();
-      await page.locator(tid('codex-source-picker')).waitFor({ state: 'hidden', timeout: 8000 });
-      await page.waitForTimeout(250);
+    }
+    if (m.idxBase === 7) {
+      const draftVal = await page.locator('textarea').first().inputValue();
+      const attAfter = (await page.locator(tid('composer-draft-count')).textContent() || '').trim();
+      ck('1280-warm-light: BOTH draft text AND attachment preserved across source switch',
+        draftVal === '桌面草稿与附件保留 #6198' && attAfter.length > 0, `draft=${draftVal} att=${attAfter}`);
     }
 
-    // Open ChatInfoPanel in Global-active state → verify collapsed summary `官方额度暂不消耗`, then expand to verify `本节点使用 DeepSeek` + ≥44px `切回官方账号`
+    // Open ChatInfoPanel in Global-active state → verify collapsed summary `官方额度暂不消耗`, expand, verify BOTH 模型来源 AND 切回官方账号 are in frame!
     await page.locator(tid('chat-header-more')).first().click();
     await page.locator(tid('chat-info-row-codexModelSource')).waitFor({ timeout: 8000 });
     const dsDetail = (await page.locator(tid('chat-info-row-codexModelSource-detail')).textContent() || '').trim();
@@ -714,27 +967,48 @@ try {
     await page.locator(tid('chat-info-codex-quota-panel-toggle')).click();
     await page.locator(tid('chat-info-codex-quota-return-official')).waitFor({ timeout: 5000 });
     const provNote = (await page.locator(tid('chat-info-codex-quota-provider-note')).textContent() || '').trim();
-    const retBox = await page.locator(tid('chat-info-codex-quota-return-official')).boundingBox();
-    ck(`${m.tag}: Global-active expanded card shows 本节点使用 DeepSeek & ≥44px 切回官方账号`,
-      provNote === '本节点使用 DeepSeek' && !!retBox && retBox.height >= 43.5, `${provNote} h=${retBox?.height}`);
+    ck(`${m.tag}: Global-active expanded card shows 本节点使用 DeepSeek`, provNote === '本节点使用 DeepSeek', provNote);
+    await assertHitboxes(page, `${m.tag} ChatInfo global-active`, ['chat-info-row-codexModelSource', 'chat-info-codex-quota-panel-toggle', 'chat-info-codex-quota-return-official']);
 
-    await saveShot(page, `${String(m.idxBase + 2).padStart(2, '0')}-${m.tag}-chatinfo-global-active.png`);
+    // Frame BOTH `模型来源` row AND `切回官方账号` button cleanly in viewport (never scrolled past `模型来源`!)
+    await saveSteadyShot(
+      page,
+      `${String(m.idxBase + 2).padStart(2, '0')}-${m.tag}-chatinfo-global-active.png`,
+      [tid('chat-info-panel'), tid('chat-info-row-codexModelSource'), tid('chat-info-codex-quota-provider-note'), tid('chat-info-codex-quota-return-official')],
+      { scrollContainerSelector: tid('chat-info-list'), scrollTop: 0 },
+    );
 
-    // On first desktop viewport, verify 1-tap `切回官方账号` restores `官方 · gpt-5.4` with 0 re-logins!
+    // R1 Item 5: Actual switch performed DIRECTLY FROM ChatInfoPanel (`模型来源` row) → DeepSeek → MiniMax → 1-tap Official!
     if (m.idxBase === 7) {
+      await page.locator(tid('chat-info-row-codexModelSource')).click();
+      await page.locator(tid('codex-source-opt-hub-p_minimax-MiniMax-M2.5')).waitFor({ timeout: 8000 });
+      await page.locator(tid('codex-source-opt-hub-p_minimax-MiniMax-M2.5')).click();
+      await page.locator(tid('codex-source-picker')).waitFor({ state: 'hidden', timeout: 8000 });
+      await page.waitForTimeout(300);
+      const infoAfterMm = (await page.locator(tid('chat-info-row-codexModelSource-detail')).textContent() || '').trim();
+      const compAfterMm = (await page.locator(tid('composer-model')).first().textContent() || '').trim();
+      ck('1280-warm-light: switching directly from ChatInfoPanel updates BOTH ChatInfo (全局 Provider · MiniMax) & composer (MiniMax · MiniMax-M2.5)',
+        infoAfterMm === '全局 Provider · MiniMax' && compAfterMm === 'MiniMax · MiniMax-M2.5', `${infoAfterMm} | ${compAfterMm}`);
+
+      // 1-tap `切回官方账号` restores `官方账号` + `gpt-5.4` without re-login!
       await page.locator(tid('chat-info-codex-quota-return-official')).click();
       await page.waitForTimeout(450);
       const restoredDetail = (await page.locator(tid('chat-info-row-codexModelSource-detail')).textContent() || '').trim();
-      ck('1280-warm-light: 1-tap 切回官方账号 restores 官方账号 without re-login', restoredDetail === '官方账号', restoredDetail);
+      const restoredComp = (await page.locator(tid('composer-model')).first().textContent() || '').trim();
+      ck('1280-warm-light: 1-tap 切回官方账号 restores 官方账号 & 官方 · gpt-5.4 without re-login',
+        restoredDetail === '官方账号' && restoredComp === '官方 · gpt-5.4', `${restoredDetail} | ${restoredComp}`);
     }
 
+    // Explicit zero auto-resend verification!
+    const autoResends = await page.evaluate(() => window.__f6198.messageSendCalls.length);
+    ck(`${m.tag}: autoResendCount === 0 across all quota banners & source switches`, autoResends === 0, `autoResends=${autoResends}`);
     ck(`${m.tag}: zero page errors`, errors.length === 0, errors.join('; '));
     await ctx.close();
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // 2. PNG 13: Chat exhausted bar (0% / balance_exhausted) + keyboard navigation
-  //    (Tab focus trap, ArrowDown without submit, Esc focus restore) + 0.4% <1%
+  // 2. PNG 13: Chat exhausted bar + keyboard focus trap/arrows/Esc + 0.4% <1%
+  //    + R1 Item 3: cross-reset automatic dismissal & balance_exhausted-only
   // ═══════════════════════════════════════════════════════════════════════════
   {
     const { ctx, page, errors } = await openChatPage({
@@ -748,13 +1022,9 @@ try {
     const exText = (await page.locator(tid('chat-codex-quota-fallback-text')).textContent() || '').trim();
     ck('PNG 13: exhausted chat banner copy matches 官方额度已用完 · 切换全局 Provider',
       exText === '官方额度已用完 · 切换全局 Provider', exText);
-    const exBox = await page.locator(tid('chat-codex-quota-fallback')).boundingBox();
-    ck('PNG 13: exhausted fallback bar height ≥44px', !!exBox && exBox.height >= 43.5, JSON.stringify(exBox));
-    await saveShot(page, '13-chat-exhausted-fallback-bar.png');
+    await saveSteadyShot(page, '13-chat-exhausted-fallback-bar.png', [tid('chat-codex-quota-fallback'), tid('composer-model-entry')]);
 
-    // Clicking exhausted bar opens selector with Global Provider alternatives prioritized FIRST!
     await page.locator(tid('chat-codex-quota-fallback')).click();
-    await page.locator(tid('codex-source-picker')).waitFor({ timeout: 8000 });
     await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).waitFor({ timeout: 8000 });
     const groupOrder = await page.evaluate(() => {
       const prov = document.querySelector('[data-testid="codex-source-group-providers"]');
@@ -763,7 +1033,6 @@ try {
     });
     ck('exhausted banner click prioritizes Global Provider alternatives group first', groupOrder);
 
-    // Keyboard: ArrowDown moves focus WITHOUT submitting (0 POSTs); Tab traps inside modal; Esc closes & restores focus!
     const postsBefore = await page.evaluate(() => window.__f6198.postCalls.length);
     await page.keyboard.press('ArrowDown');
     await page.waitForTimeout(80);
@@ -772,7 +1041,6 @@ try {
     const postsAfterArrows = await page.evaluate(() => window.__f6198.postCalls.length);
     ck('keyboard ArrowDown moves focus without submitting switch', postsAfterArrows === postsBefore);
 
-    // Tab cycles inside dialog (never escapes to background composer)
     for (let i = 0; i < 12; i++) await page.keyboard.press('Tab');
     const trappedInside = await page.evaluate(() => {
       const dlg = document.querySelector('[data-testid="codex-source-picker"]');
@@ -780,41 +1048,71 @@ try {
     });
     ck('keyboard Tab traps focus inside modal/sheet', trappedInside);
 
-    // Polite aria-live region mounted
     const liveAttr = await page.locator(tid('codex-source-live-region')).getAttribute('aria-live');
     ck('stable aria-live="polite" status region present', liveAttr === 'polite', String(liveAttr));
 
-    // Esc closes selector & restores focus to original trigger
     await page.keyboard.press('Escape');
     await page.locator(tid('codex-source-picker')).waitFor({ state: 'hidden', timeout: 5000 });
     await page.waitForTimeout(120);
     const restoredTestId = await page.evaluate(() => document.activeElement?.getAttribute?.('data-testid') || '');
     ck('Esc closes selector and restores focus to trigger',
       restoredTestId === 'chat-codex-quota-fallback' || restoredTestId === 'composer-model-entry', restoredTestId);
-
-    ck('PNG 13: zero page errors', errors.length === 0, errors.join('; '));
+    const autoResends13 = await page.evaluate(() => window.__f6198.messageSendCalls.length);
+    ck('PNG 13: autoResendCount === 0 & zero page errors', autoResends13 === 0 && errors.length === 0, errors.join('; '));
     await ctx.close();
   }
 
   // Sub-1% (`0.4%`) displays `<1%` low-quota (NOT exhausted)
   {
-    const { ctx, page } = await openChatPage({
-      width: 390,
-      height: 844,
-      themeStyle: 'neutral',
-      themeMode: 'light',
-      quotaMode: 'sub1',
-      sourceMode: 'official',
-    });
+    const { ctx, page } = await openChatPage({ width: 390, height: 844, themeStyle: 'neutral', themeMode: 'light', quotaMode: 'sub1', sourceMode: 'official' });
     const sub1Text = (await page.locator(tid('chat-codex-quota-fallback-text')).textContent() || '').trim();
     ck('0.4% remaining displays 官方 5h 额度剩 <1% · 切换全局 Provider (never 0% exhausted)',
       sub1Text === '官方 5h 额度剩 <1% · 切换全局 Provider', sub1Text);
     await ctx.close();
   }
 
+  // R1 Item 3: balance_exhausted=true WITHOUT any numeric windows!
+  {
+    const { ctx, page } = await openChatPage({ width: 390, height: 844, themeStyle: 'neutral', themeMode: 'light', quotaMode: 'balance_only', sourceMode: 'official' });
+    const balText = (await page.locator(tid('chat-codex-quota-fallback-text')).textContent() || '').trim();
+    ck('R1 Item 3: balance_exhausted=true with zero numeric windows still displays 官方额度已用完 · 切换全局 Provider',
+      balText === '官方额度已用完 · 切换全局 Provider', balText);
+    await ctx.close();
+  }
+
+  // R1 Item 3: Crossing resets_at automatically withdraws expired window (even when refresh fails / returns stale data)!
+  {
+    const { ctx, page } = await openChatPage({
+      width: 390,
+      height: 844,
+      themeStyle: 'neutral',
+      themeMode: 'light',
+      quotaMode: 'short_reset',
+      sourceMode: 'official',
+      failQuotaRefresh: true,
+    });
+    const t0 = (await page.locator(tid('chat-codex-quota-fallback-text')).textContent() || '').trim();
+    ck('R1 Item 3 cross-reset t0: shows 5h exhausted banner before 5h resets_at', t0 === '官方额度已用完 · 切换全局 Provider', t0);
+    // Wait past 5h resets_at (~2.2s): valid weekly 8% MUST take over even though server refresh fails/unchanged!
+    await page.waitForFunction(
+      () => (document.querySelector('[data-testid="chat-codex-quota-fallback-text"]')?.textContent || '').trim() === '官方周额度剩 8% · 切换全局 Provider',
+      { timeout: 7000 },
+    );
+    const t1 = (await page.locator(tid('chat-codex-quota-fallback-text')).textContent() || '').trim();
+    ck('R1 Item 3 cross-reset t1: crossing 5h reset hands over to valid weekly 8% banner without server change',
+      t1 === '官方周额度剩 8% · 切换全局 Provider', t1);
+    // Wait past weekly resets_at (~4.4s): banner MUST disappear completely!
+    await page.waitForFunction(
+      () => !document.querySelector('[data-testid="chat-codex-quota-fallback"]'),
+      { timeout: 7000 },
+    );
+    const t2Count = await page.locator(tid('chat-codex-quota-fallback')).count();
+    ck('R1 Item 3 cross-reset t2: crossing weekly reset withdraws banner completely even with failed/stale refresh', t2Count === 0, `count=${t2Count}`);
+    await ctx.close();
+  }
+
   // ═══════════════════════════════════════════════════════════════════════════
   // 3. PNG 14: NodeDetail → 模型与运行时 (Entry 3, codex-app-server-sdk)
-  //    with `模型来源` row above Model + 1-tap `切回官方账号` + `仍需等待重置`
   // ═══════════════════════════════════════════════════════════════════════════
   {
     const { ctx, page, errors } = await openChatPage({
@@ -830,13 +1128,14 @@ try {
     await page.locator(tid('chat-info-row-section-model')).waitFor({ timeout: 8000 });
     await page.locator(tid('chat-info-row-section-model')).click();
     await page.locator(tid('node-model-source-row')).waitFor({ timeout: 10000 });
+    await page.locator(tid('node-model-source-return-official')).waitFor({ timeout: 8000 });
     const ndDetail = (await page.locator(tid('node-model-source-detail')).textContent() || '').trim();
     const ndResetHint = (await page.locator(tid('node-model-source-return-reset-hint')).textContent() || '').trim();
     ck('PNG 14: NodeDetail 模型与运行时 shows 模型来源 (DeepSeek) + 切回官方账号 + 仍需等待重置',
       ndDetail === '全局 Provider · DeepSeek' && ndResetHint === '仍需等待重置', `${ndDetail} | ${ndResetHint}`);
-    await saveShot(page, '14-nodedetail-model-source-section.png');
+    await assertHitboxes(page, 'NodeDetail entry', ['node-model-source-row', 'node-model-source-return-official']);
+    await saveSteadyShot(page, '14-nodedetail-model-source-section.png', [tid('node-model-source-row'), tid('node-model-source-return-official')]);
 
-    // 1-tap return from NodeDetail works and updates to 官方账号
     await page.locator(tid('node-model-source-return-official')).click();
     await page.waitForTimeout(500);
     const ndAfter = (await page.locator(tid('node-model-source-detail')).textContent() || '').trim();
@@ -846,8 +1145,7 @@ try {
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // 4. PNG 15: Switching unconfirmed (`尚未确认 · 刷新状态`) + read-only verify (0 extra POSTs)
-  //    + close/reopen keeps lock
+  // 4. PNG 15 + R1 Item 1 E2E: Unconfirmed refresh + wrong-ID/in-flight + model conflict + no-ID network drop
   // ═══════════════════════════════════════════════════════════════════════════
   {
     const { ctx, page, errors } = await openChatPage({
@@ -864,22 +1162,20 @@ try {
     await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).click();
     await page.locator(tid('codex-source-unconfirmed-banner')).waitFor({ timeout: 8000 });
 
-    // Original checkmark MUST remain on official gpt-5.4 while unconfirmed!
     ck('PNG 15: unconfirmed switch keeps original checkmark & displays 尚未确认 · 刷新状态',
       (await page.locator(tid('codex-source-opt-official-gpt-5.4-check')).count()) === 1
       && (await page.locator(tid('codex-source-refresh-status')).isVisible()));
 
-    // Close and reopen selector → unconfirmed lock persists!
     await page.locator(tid('codex-source-picker-close')).click();
     await page.locator(tid('codex-source-picker')).waitFor({ state: 'hidden', timeout: 5000 });
     await page.locator(tid('composer-model-entry')).first().click();
     await page.locator(tid('codex-source-unconfirmed-banner')).waitFor({ timeout: 5000 });
-    ck('PNG 15: closing & reopening selector preserves unconfirmed state and lock',
-      await page.locator(tid('codex-source-refresh-status')).isVisible());
+    await saveSteadyShot(
+      page,
+      '15-switching-unconfirmed-refresh.png',
+      [tid('codex-source-picker'), tid('codex-source-unconfirmed-banner'), tid('codex-source-refresh-status'), tid('codex-source-opt-official-gpt-5.4-check')],
+    );
 
-    await saveShot(page, '15-switching-unconfirmed-refresh.png');
-
-    // Now advance server snapshot to matching gen-2 & click read-only refresh → confirms with 0 additional POSTs!
     const postsBeforeRefresh = await page.evaluate(() => {
       const s = window.__f6198;
       s.generation = s.pendingTarget.nextGen;
@@ -899,8 +1195,94 @@ try {
     await ctx.close();
   }
 
+  // R1 Item 1 E2E (a): wrong-ID & in-flight GET + coincidentally matching new snapshot MUST NOT unlock until matching succeeded receipt!
+  {
+    const { ctx, page } = await openChatPage({
+      width: 390, height: 844, themeStyle: 'neutral', themeMode: 'light',
+      quotaMode: 'low8', sourceMode: 'official', rpcMode: 'wrong_id_matching_snap',
+    });
+    await page.locator(tid('composer-model-entry')).first().click();
+    await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).waitFor({ timeout: 8000 });
+    await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).click();
+    await page.locator(tid('codex-source-unconfirmed-banner')).waitFor({ timeout: 8000 });
+    // Even though server snapshot ALREADY shows DeepSeek gen 2, refresh with mismatch & in_progress MUST stay unconfirmed!
+    await page.locator(tid('codex-source-refresh-status')).click();
+    await page.waitForTimeout(300);
+    const stillUnconfMismatch = await page.locator(tid('codex-source-unconfirmed-banner')).isVisible();
+    await page.evaluate(() => { window.__f6198.wrongIdPollPhase = 'in_progress'; });
+    await page.locator(tid('codex-source-refresh-status')).click();
+    await page.waitForTimeout(300);
+    const stillUnconfPending = await page.locator(tid('codex-source-unconfirmed-banner')).isVisible();
+    // Now matching succeeded receipt arrives → unlocks with total POST === 1!
+    await page.evaluate(() => { window.__f6198.wrongIdPollPhase = 'succeeded'; });
+    await page.locator(tid('codex-source-refresh-status')).click();
+    await page.waitForTimeout(400);
+    const unlockedOk = (await page.locator(tid('codex-source-unconfirmed-banner')).count()) === 0;
+    const totalPosts = await page.evaluate(() => window.__f6198.postCalls.length);
+    ck('R1 Item 1 E2E: mismatch/in-flight GET + matching snapshot never unlocks; unlocks only on matching succeeded receipt (total POST=1)',
+      stillUnconfMismatch && stillUnconfPending && unlockedOk && totalPosts === 1,
+      `mismatch=${stillUnconfMismatch} pending=${stillUnconfPending} unlocked=${unlockedOk} posts=${totalPosts}`);
+    await ctx.close();
+  }
+
+  // R1 Item 1 E2E (b): source.model matches target (`deepseek-chat`) BUT model_effective conflicts (`gpt-5.4`)!
+  {
+    const { ctx, page } = await openChatPage({
+      width: 390, height: 844, themeStyle: 'neutral', themeMode: 'light',
+      quotaMode: 'low8', sourceMode: 'official', rpcMode: 'model_conflict',
+    });
+    await page.locator(tid('composer-model-entry')).first().click();
+    await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).waitFor({ timeout: 8000 });
+    await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).click();
+    await page.locator(tid('codex-source-unconfirmed-banner')).waitFor({ timeout: 8000 });
+    const stayedUnconf = await page.locator(tid('codex-source-unconfirmed-banner')).isVisible();
+    await page.evaluate(() => { window.__f6198.effectiveModelOverride = 'deepseek-chat'; });
+    await page.locator(tid('codex-source-refresh-status')).click();
+    await page.waitForTimeout(400);
+    const resolvedAfterMatch = (await page.locator(tid('codex-source-unconfirmed-banner')).count()) === 0;
+    const totalPosts = await page.evaluate(() => window.__f6198.postCalls.length);
+    ck('R1 Item 1 E2E: conflicting model_effective blocks confirmation until resolved (total POST=1)',
+      stayedUnconf && resolvedAfterMatch && totalPosts === 1,
+      `stayed=${stayedUnconf} resolved=${resolvedAfterMatch} posts=${totalPosts}`);
+    await ctx.close();
+  }
+
+  // R1 Item 1 E2E (c): first POST throws `Failed to fetch` (no requestId) → enters unconfirmed, survives close/reopen, read-only refresh confirms (total POST=1)!
+  {
+    const { ctx, page } = await openChatPage({
+      width: 390, height: 844, themeStyle: 'neutral', themeMode: 'light',
+      quotaMode: 'low8', sourceMode: 'official', rpcMode: 'network_drop_no_id',
+    });
+    await page.locator(tid('composer-model-entry')).first().click();
+    await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).waitFor({ timeout: 8000 });
+    await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).click();
+    await page.locator(tid('codex-source-unconfirmed-banner')).waitFor({ timeout: 8000 });
+    const noErrorBox = (await page.locator(tid('codex-source-error')).count()) === 0;
+    // Close & reopen → unconfirmed lock persists!
+    await page.locator(tid('codex-source-picker-close')).click();
+    await page.locator(tid('codex-source-picker')).waitFor({ state: 'hidden', timeout: 5000 });
+    await page.locator(tid('composer-model-entry')).first().click();
+    await page.locator(tid('codex-source-unconfirmed-banner')).waitFor({ timeout: 5000 });
+    // Now advance server snapshot to gen 2 (write had actually reached Hub) & refresh read-only → confirms with total POST=1!
+    await page.evaluate(() => {
+      const s = window.__f6198;
+      s.generation = s.pendingTarget.nextGen;
+      s.source = s.pendingTarget.nextSource;
+      s.model = s.pendingTarget.nextModel;
+      s.configRevision += 1;
+    });
+    await page.locator(tid('codex-source-refresh-status')).click();
+    await page.waitForTimeout(400);
+    const confirmedOk = (await page.locator(tid('codex-source-unconfirmed-banner')).count()) === 0
+      && (await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat-check')).count()) === 1;
+    const totalPosts = await page.evaluate(() => window.__f6198.postCalls.length);
+    ck('R1 Item 1 E2E: first POST Failed to fetch (no requestId) enters unconfirmed (not failed), keeps lock on reopen, confirms on refresh (total POST=1)',
+      noErrorBox && confirmedOk && totalPosts === 1, `noErr=${noErrorBox} confirmed=${confirmedOk} posts=${totalPosts}`);
+    await ctx.close();
+  }
+
   // ═══════════════════════════════════════════════════════════════════════════
-  // 5. PNG 16: Switch failed (`未切换，请重试`) preserves original source
+  // 5. PNG 16: Switch failed (`未切换，请重试`) preserves original source (warm-glow dark)
   // ═══════════════════════════════════════════════════════════════════════════
   {
     const { ctx, page, errors } = await openChatPage({
@@ -915,11 +1297,15 @@ try {
     await page.locator(tid('composer-model-entry')).first().click();
     await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).waitFor({ timeout: 8000 });
     await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).click();
-    await page.locator(tid('codex-source-error')).waitFor({ timeout: 8000 });
-    const errText = (await page.locator(tid('codex-source-error')).textContent() || '').trim();
+    await page.locator(tid('codex-source-error-text')).waitFor({ timeout: 8000 });
+    const errText = (await page.locator(tid('codex-source-error-text')).textContent() || '').trim();
     ck('PNG 16: explicit 409 failure shows 未切换，请重试 & retains official checkmark',
       errText.includes('未切换，请重试') && (await page.locator(tid('codex-source-opt-official-gpt-5.4-check')).count()) === 1, errText);
-    await saveShot(page, '16-switch-failed-inline.png');
+    await saveSteadyShot(
+      page,
+      '16-switch-failed-inline.png',
+      [tid('codex-source-picker'), tid('codex-source-error'), tid('codex-source-error-text'), tid('codex-source-opt-official-gpt-5.4-check')],
+    );
     ck('PNG 16: zero page errors', errors.length === 0, errors.join('; '));
     await ctx.close();
   }
@@ -935,20 +1321,25 @@ try {
       themeMode: 'light',
       quotaMode: 'low8',
       sourceMode: 'official',
-      providers: [DEFAULT_PROVIDERS[2], DEFAULT_PROVIDERS[3]], // ONLY Anthropic + unverified!
+      providers: [DEFAULT_PROVIDERS[2], DEFAULT_PROVIDERS[3]],
     });
     await page.locator(tid('composer-model-entry')).first().click();
     await page.locator(tid('codex-source-providers-empty')).waitFor({ timeout: 8000 });
     ck('PNG 17: no compatible verified providers shows honest empty state & 去全局 Provider 管理',
       await page.locator(tid('codex-source-manage-providers')).isVisible());
-    await saveShot(page, '17-no-compatible-providers.png');
+    await saveSteadyShot(
+      page,
+      '17-no-compatible-providers.png',
+      [tid('codex-source-picker'), tid('codex-source-providers-empty'), tid('codex-source-manage-providers')],
+    );
     ck('PNG 17: zero page errors', errors.length === 0, errors.join('; '));
     await ctx.close();
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // 7. PNG 18: 320px + 17px large-font + unauthorized read-only (0 overflow, 0 manage link)
-  //    + legacy node `请升级节点后切换` & missing source `来源未确认`
+  // 7. PNG 18 + R1 Item 2 E2E: 320px large-font + REAL Hub unauthorized member
+  //    (ONLY viewer_can: { permission_mode: false }, 0 fabricated fields)
+  //    on BOTH official exhausted AND Global-active across ALL 3 entries (0 writes!)
   // ═══════════════════════════════════════════════════════════════════════════
   {
     const { ctx, page, errors } = await openChatPage({
@@ -959,7 +1350,7 @@ try {
       largeFont: true,
       quotaMode: 'exhausted',
       sourceMode: 'official',
-      authorized: false,
+      permissionMode: false,
       providersForbidden: true,
     });
     const compactBanner = (await page.locator(tid('chat-codex-quota-fallback-text')).textContent() || '').trim();
@@ -974,21 +1365,52 @@ try {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     ck('PNG 18: 320px large-font has ZERO horizontal overflow', overflow <= 1, `overflow=${overflow}px`);
 
-    await saveShot(page, '18-320-largefont-readonly.png');
+    await saveSteadyShot(
+      page,
+      '18-320-largefont-readonly.png',
+      [tid('codex-source-picker'), tid('codex-source-readonly-notice'), tid('codex-source-providers-forbidden')],
+    );
     ck('PNG 18: zero page errors', errors.length === 0, errors.join('; '));
+    await ctx.close();
+  }
+
+  // R1 Item 2 E2E: Regular unauthorized member (`viewer_can: { permission_mode: false }`, `hub_read: 403`) on Global-active node → ALL 3 entries emit 0 writes & hide external 切回官方账号!
+  {
+    const { ctx, page } = await openChatPage({
+      width: 1280,
+      height: 900,
+      themeStyle: 'neutral',
+      themeMode: 'light',
+      quotaMode: 'low8',
+      sourceMode: 'deepseek',
+      permissionMode: false,
+      providersForbidden: true,
+      runtime: 'codex-app-server-sdk',
+    });
+    // Entry 1: ChatInfoPanel (no external 切回官方账号 button!)
+    await page.locator(tid('chat-header-more')).first().click();
+    await page.locator(tid('chat-info-codex-quota-panel-toggle')).click();
+    await page.locator(tid('chat-info-codex-quota-provider-note')).waitFor({ timeout: 5000 });
+    const infoHasReturn = await page.locator(tid('chat-info-codex-quota-return-official')).count();
+    // Open NodeDetail (Entry 3) → no external 切回官方账号 button!
+    await page.locator(tid('chat-info-row-section-model')).click();
+    await page.locator(tid('node-model-source-row')).waitFor({ timeout: 10000 });
+    const nodeHasReturn = await page.locator(tid('node-model-source-return-official')).count();
+    await page.locator(tid('node-model-source-row')).click();
+    await page.locator(tid('codex-source-readonly-notice')).waitFor({ timeout: 8000 });
+    const manageCount = await page.locator(tid('codex-source-manage-providers')).count();
+    const totalPosts = await page.evaluate(() => window.__f6198.postCalls.length);
+    ck('R1 Item 2 E2E: real Hub unauthorized member on Global-active node has 0 external 切回官方账号 buttons, 0 manage entry, 0 write POSTs across all 3 entries',
+      infoHasReturn === 0 && nodeHasReturn === 0 && manageCount === 0 && totalPosts === 0,
+      `infoReturn=${infoHasReturn} nodeReturn=${nodeHasReturn} manage=${manageCount} posts=${totalPosts}`);
     await ctx.close();
   }
 
   // Legacy node (`codex_provider_switch_capable: null`) + missing `codex_model_source`
   {
     const { ctx, page } = await openChatPage({
-      width: 390,
-      height: 844,
-      themeStyle: 'neutral',
-      themeMode: 'light',
-      quotaMode: 'none',
-      sourceMode: 'unconfirmed',
-      switchCapable: false,
+      width: 390, height: 844, themeStyle: 'neutral', themeMode: 'light',
+      quotaMode: 'none', sourceMode: 'unconfirmed', switchCapable: false,
     });
     await page.locator(tid('chat-header-more')).first().click();
     await page.locator(tid('chat-info-row-codexModelSource')).waitFor({ timeout: 8000 });
@@ -1005,9 +1427,9 @@ try {
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // 8. 10-Theme Real DOM Contrast Verification (5 styles × light/dark)
-  //    Text/status ≥4.5:1 & opacity=1; real icons (explicit testID) & real SVG
-  //    spinner active <circle> arc & 2px focus ring ≥3:1
+  // 8. 10-Theme STRICT Real DOM Contrast Verification (5 styles × light/dark)
+  //    Covers: default/pressed/focused/switching/unconfirmed/FAILED on actual surfaces!
+  //    Zero fallback on spinner <circle> or option 2px focus ring!
   // ═══════════════════════════════════════════════════════════════════════════
   const THEMES = ['neutral', 'warm-glow', 'mist', 'sage', 'dusk'];
   const MODES = ['light', 'dark'];
@@ -1020,10 +1442,9 @@ try {
         themeMode: mode,
         quotaMode: 'low8',
         sourceMode: 'official',
-        rpcMode: 'hold_pending',
+        rpcMode: 'fail_409',
       });
 
-      // Measure composer fallback bar (text + real icons)
       const barMetrics = await measureRealContrast(page, [
         { name: 'fallback-text', selector: tid('chat-codex-quota-fallback-text'), mode: 'text', min: 4.5 },
         { name: 'fallback-icon', selector: tid('chat-codex-quota-fallback-icon'), mode: 'icon', min: 3.0 },
@@ -1033,9 +1454,9 @@ try {
         ck(`contrast [${style}/${mode}] ${r.name}`, r.found && r.ratio >= r.min && r.opacity === 1, JSON.stringify(r));
       }
 
-      // Open selector, focus first option (for 2px focus ring), then trigger hold_pending switch to measure real SVG spinner <circle> arc + status text!
       await page.locator(tid('composer-model-entry')).first().click();
       await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).waitFor({ timeout: 8000 });
+      await waitUntilSteady(page, [tid('codex-source-picker'), tid('codex-source-opt-hub-p_deepseek-deepseek-chat')]);
 
       const pickerMetrics = await measureRealContrast(page, [
         { name: 'picker-title', selector: tid('codex-source-picker-title'), mode: 'text', min: 4.5 },
@@ -1050,27 +1471,61 @@ try {
         ck(`contrast [${style}/${mode}] ${r.name}`, r.found && r.ratio >= r.min && r.opacity === 1, JSON.stringify(r));
       }
 
-      // Keyboard-focus option row (Tab ensures keyboard modality, then ArrowDown lands on an option row) to measure real 2px focus ring contrast (≥3:1)
+      // STRICT 2px focus ring on an ACTUAL option row (no borderColor fallback, checks both inner & outer bg!)
       await page.keyboard.press('Tab');
-      await page.waitForTimeout(50);
+      await page.waitForTimeout(40);
       await page.keyboard.press('ArrowDown');
       await page.waitForTimeout(80);
       const focusMetrics = await measureRealContrast(page, [
-        { name: 'option-focus-ring', selector: ':focus-visible', mode: 'focusRing', min: 3.0 },
+        { name: 'option-focus-ring', selector: '[data-testid^="codex-source-opt-"]:focus-visible', mode: 'focusRing', min: 3.0 },
       ]);
       for (const r of focusMetrics) {
+        ck(`contrast [${style}/${mode}] ${r.name}`, r.found && r.ringWidthPx >= 2 && r.ratio >= r.min && r.opacity === 1, JSON.stringify(r));
+      }
+
+      // Trigger 409 failure → measure FAILED error text & icon on ACTUAL `subtleFill` surface (≥4.5:1 / ≥3:1, opacity=1)!
+      await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).click();
+      await page.locator(tid('codex-source-error-text')).waitFor({ timeout: 5000 });
+      const errMetrics = await measureRealContrast(page, [
+        { name: 'failed-error-text', selector: tid('codex-source-error-text'), mode: 'text', min: 4.5 },
+        { name: 'failed-error-icon', selector: tid('codex-source-error-icon'), mode: 'icon', min: 3.0 },
+      ]);
+      for (const r of errMetrics) {
         ck(`contrast [${style}/${mode}] ${r.name}`, r.found && r.ratio >= r.min && r.opacity === 1, JSON.stringify(r));
       }
 
-      // Trigger pressed state (mouse.down) to measure real pressed text contrast ≥4.5:1 & opacity=1, then release to start hold_pending switch!
-      const dsRowBox = await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).boundingBox();
-      assert.ok(dsRowBox, 'DeepSeek option row must have boundingBox');
-      await page.mouse.move(dsRowBox.x + dsRowBox.width / 2, dsRowBox.y + dsRowBox.height / 2);
+      // Switch to `stale_snapshot` → trigger unconfirmed → measure UNCONFIRMED text + refresh button text on ACTUAL surfaces!
+      await page.evaluate(() => { window.__f6198.rpcMode = 'stale_snapshot'; });
+      await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).click();
+      await page.locator(tid('codex-source-unconfirmed-text')).waitFor({ timeout: 8000 });
+      const unconfMetrics = await measureRealContrast(page, [
+        { name: 'unconfirmed-text', selector: tid('codex-source-unconfirmed-text'), mode: 'text', min: 4.5 },
+        { name: 'unconfirmed-refresh-text', selector: tid('codex-source-refresh-status-text'), mode: 'text', min: 4.5 },
+      ]);
+      for (const r of unconfMetrics) {
+        ck(`contrast [${style}/${mode}] ${r.name}`, r.found && r.ratio >= r.min && r.opacity === 1, JSON.stringify(r));
+      }
+
+      // Unlock by confirming snapshot, then test pressed state + real SVG spinner active <circle> arc!
+      await page.evaluate(() => {
+        const s = window.__f6198;
+        s.generation = s.pendingTarget.nextGen;
+        s.source = s.pendingTarget.nextSource;
+        s.model = s.pendingTarget.nextModel;
+        s.configRevision += 1;
+      });
+      await page.locator(tid('codex-source-refresh-status')).click();
+      await page.locator(tid('codex-source-unconfirmed-banner')).waitFor({ state: 'hidden', timeout: 5000 });
+
+      await page.evaluate(() => { window.__f6198.rpcMode = 'hold_pending'; });
+      const mmBox = await page.locator(tid('codex-source-opt-hub-p_minimax-MiniMax-M2.5')).boundingBox();
+      assert.ok(mmBox, 'MiniMax option row must have boundingBox');
+      await page.mouse.move(mmBox.x + mmBox.width / 2, mmBox.y + mmBox.height / 2);
       await page.mouse.down();
       await page.waitForTimeout(60);
       const pressedMetrics = await measureRealContrast(page, [
-        { name: 'provider-model-pressed-text', selector: tid('codex-source-opt-hub-p_deepseek-deepseek-chat-model'), mode: 'text', min: 4.5 },
-        { name: 'provider-sub-pressed-text', selector: tid('codex-source-opt-hub-p_deepseek-deepseek-chat-provider'), mode: 'text', min: 4.5 },
+        { name: 'provider-model-pressed-text', selector: tid('codex-source-opt-hub-p_minimax-MiniMax-M2.5-model'), mode: 'text', min: 4.5 },
+        { name: 'provider-sub-pressed-text', selector: tid('codex-source-opt-hub-p_minimax-MiniMax-M2.5-provider'), mode: 'text', min: 4.5 },
       ]);
       for (const r of pressedMetrics) {
         ck(`contrast [${style}/${mode}] ${r.name}`, r.found && r.ratio >= r.min && r.opacity === 1, JSON.stringify(r));
@@ -1079,7 +1534,7 @@ try {
       await page.locator(tid('codex-source-option-spinner')).waitFor({ timeout: 5000 });
       const spinMetrics = await measureRealContrast(page, [
         { name: 'switching-spinner-arc', selector: tid('codex-source-option-spinner'), mode: 'spinner', min: 3.0 },
-        { name: 'switching-status-text', selector: tid('codex-source-opt-hub-p_deepseek-deepseek-chat-status-text'), mode: 'text', min: 4.5 },
+        { name: 'switching-status-text', selector: tid('codex-source-opt-hub-p_minimax-MiniMax-M2.5-status-text'), mode: 'text', min: 4.5 },
       ]);
       for (const r of spinMetrics) {
         ck(`contrast [${style}/${mode}] ${r.name}`, r.found && r.ratio >= r.min && r.opacity === 1, JSON.stringify(r));
@@ -1089,7 +1544,7 @@ try {
     }
   }
 
-  ck('minimum 18 same-HEAD PNG screenshots captured', shotCount >= 18, `shotCount=${shotCount}`);
+  ck('minimum 18 steady-state same-HEAD PNG screenshots captured', shotCount >= 18, `shotCount=${shotCount}`);
   console.log(`\nALL CHECKS PASSED: ${checks}/${checks} checks, ${shotCount} PNGs`);
 } finally {
   await browser.close();
