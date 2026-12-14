@@ -1,5 +1,6 @@
 // #5969 iOS 手机端「左边缘右滑返回」手势纯判定模型。
 // 不 import react-native / expo —— 副作用与动画在 EdgeSwipeBack.tsx，状态栈在 edge-swipe-back-store.ts。
+import { serverLeafBackTarget } from './nav-chrome';
 
 /** 左边缘起滑热区宽度（pt）：严格收口到左边缘 ~20pt，避免误触气泡长按、横向滚动与输入光标拖拽。 */
 export const EDGE_SWIPE_ZONE_PT = 20;
@@ -191,8 +192,8 @@ export type EdgeSwipeScreenLike =
   | { name: 'taskDetail'; taskId: string }
   | { name: 'logs' }
   | { name: 'server' }
-  | { name: 'hubProviders' | 'hubEnv' | 'serverDaemon' | 'serverPending' }
-  | { name: 'hubTokens'; back?: 'server' | 'hubEnv' }
+  | { name: 'serverDaemon' | 'serverPending' }
+  | { name: 'hubProviders' | 'hubEnv' | 'hubTokens'; back?: EdgeSwipeScreenLike }
   | { name: 'scheduled'; back?: EdgeSwipeScreenLike };
 
 /**
@@ -226,10 +227,10 @@ export function phoneEdgeSwipeBackTarget(screen: EdgeSwipeScreenLike): EdgeSwipe
     case 'hubProviders':
     case 'hubEnv':
     case 'serverDaemon':
+    case 'hubTokens':
+      return serverLeafBackTarget<EdgeSwipeScreenLike>(screen);
     case 'serverPending':
       return { name: 'server' };
-    case 'hubTokens':
-      return { name: screen.back ?? 'server' };
     case 'server':
       return { name: 'settings' };
     default:

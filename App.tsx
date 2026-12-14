@@ -174,9 +174,7 @@ type Screen =
   | { name: 'nodeDetail'; alias: string; focusCodexLogin?: boolean; focusRules?: boolean }  // issue #8 row 4 (V1) — 会话行菜单「节点详情」(以前是直接长按); back returns to agents
   | { name: 'logs' }                        // row 6 — network event stream leaf reached from Server tab; back returns to server
   | { name: 'hubSkills'; tab?: 'published' | 'pending' }                   // 服务器管理侧栏 · Hub SKILLS（真实 GET /api/skills）
-  | { name: 'hubTokens'; back?: 'hubEnv' }                   // 服务器管理侧栏 · Hub API 密钥库
-  | { name: 'hubEnv' }                      // 服务器管理侧栏 · Hub 环境变量/密钥名（真实 GET /api/secrets；只显示名字）
-  | { name: 'hubProviders'; back?: Screen }  // 当前网络的真实 Hub Provider 配置及显式 Daemon 下发
+  | { name: 'hubTokens' | 'hubEnv' | 'hubProviders'; back?: Screen }  // 当前网络的密钥库、密钥授权和模型服务商
   | { name: 'picker' }       // #338 RFC-026 §9.4 host_supervisor picker (modal-style, back returns to agents)
   | { name: 'quickCreate'; draft?: QuickCreateDraft }  // #5997 桌面端一屏本机极速创建节点（2 次点击直达聊天）
   | { name: 'wizard'; daemon: HostSupervisorDaemon; back?: Screen };  // back: 从某台 daemon 的管理页进来时,返回回到那一页
@@ -923,9 +921,9 @@ function AppRoot() {
       }
       // logs is a full-screen leaf under the Server tab — hardware back
       // returns to Server, not skipping past to Agents.
-      const serverBack = serverLeafBackTarget(screen);
+      const serverBack = serverLeafBackTarget<Screen>(screen);
       if (serverBack) {
-        setScreen({ name: serverBack } as Screen);
+        setScreen(serverBack);
         return true;
       }
       if (screen.name === 'nodeInfo') {
@@ -988,6 +986,7 @@ function AppRoot() {
   );
   const mobileTabBar = (activeName: string) => renderPhoneTabBar(activeName, true);
 
+  const backFromHubTool = () => setScreen(serverLeafBackTarget<Screen>(screen) ?? { name: 'server' });
   const edgeSwipeBackTarget = layout === 'phone'
     ? (phoneEdgeSwipeBackTarget(screen as EdgeSwipeScreenLike) as Screen | null)
     : null;
@@ -1460,13 +1459,13 @@ function AppRoot() {
                       onBack={phoneSettingsBackTarget(layout, screen.name) ? () => setScreen({ name: 'settings' }) : undefined}
                     />
                   ) : screen.name === 'hubProviders' || (screen.name === 'serverPending' && screen.tab === 'provider') ? (
-                    <HubProviderManagementScreen cfg={cfg} onBack={() => setScreen(screen.name === 'hubProviders' && screen.back ? screen.back : { name: 'server' })} />
+                    <HubProviderManagementScreen cfg={cfg} onBack={backFromHubTool} />
                   ) : screen.name === 'hubEnv' ? (
-                    <HubSecretsPane cfg={cfg} onBack={() => setScreen({ name: 'server' })} onOpenTokens={() => setScreen({ name: 'hubTokens', back: 'hubEnv' })} />
+                    <HubSecretsPane cfg={cfg} onBack={backFromHubTool} onOpenTokens={() => setScreen({ name: 'hubTokens', back: screen })} />
                   ) : screen.name === 'hubSkills' ? (
                     <HubSkillsPane key={screen.tab ?? 'published'} cfg={cfg} initialTab={screen.tab} onBack={() => setScreen({ name: 'agents' })} />
                   ) : screen.name === 'hubTokens' ? (
-                    <HubTokenManagementScreen cfg={cfg} onBack={() => setScreen({ name: screen.back ?? 'server' } as Screen)} />
+                    <HubTokenManagementScreen cfg={cfg} onBack={backFromHubTool} />
                   ) : screen.name === 'serverDaemon' ? (
                     <HubDaemonEntryScreen
                       cfg={cfg}
@@ -1485,6 +1484,7 @@ function AppRoot() {
                       onLocalDataDeleted={finishLocalDataDeletion}
                       onPhoneSubPageChange={setSettingsSubPage}
                       onOpenServer={layout === 'phone' ? () => setScreen({ name: 'server' }) : undefined}
+                      onOpenHubTool={layout === 'phone' ? name => setScreen({ name, back: screen }) : undefined}
                     />
                   ) : (
                     <AgentsScreen

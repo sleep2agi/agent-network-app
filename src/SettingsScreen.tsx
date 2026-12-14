@@ -150,6 +150,7 @@ export default function SettingsScreen({
   notifyPreview,
   onPhoneSubPageChange,
   onOpenServer,
+  onOpenHubTool,
 }: {
   cfg: HubConfig;
   /** 桌面端:左上角关闭按钮。不传就不画(手机端设置是一个 tab,没有「关闭」)。 */
@@ -165,8 +166,10 @@ export default function SettingsScreen({
   notifyPreview?: NotifySettingsPreview;
   /** 手机:推入 / 退出子页时通知 App —— 子页是二级页,像微信一样不显示底部 tab 栏。 */
   onPhoneSubPageChange?: (open: boolean) => void;
-  /** 手机:列表顶部的「服务器」行推进服务器页(底部 tab 的 服务器 换成了 任务,Vincent 2026-09-29)。不传就没有这一行。 */
+  /** 手机列表底部保留「服务器」，用于访问其余操作。 */
   onOpenServer?: () => void;
+  /** 手机首页直达当前网络，入口本身不加载服务商或密钥。 */
+  onOpenHubTool?: (tool: 'hubProviders' | 'hubTokens' | 'hubEnv') => void;
 }) {
   const { language } = useTranslation();
   const [me, setMe] = useState<Me>({});
@@ -555,7 +558,7 @@ export default function SettingsScreen({
     <ScrollView style={styles.phoneScroll} contentContainerStyle={styles.phoneListContent} testID="settings-phone-list">
       {/* v3(#4093「移动端设置首页丑」):
           ① 账号不再是一张单行卡,换成顶部身份卡(主色底 · 头像 · 名字 + 角色 · Hub 地址),整卡一个按钮推入账号页;
-          ② 「Hub 设置」并进「通用」组当第一行(没有 onOpenServer 照旧不出;没有「通用」组时退回原来的独立一组);
+          ② 账号卡片下方直达模型服务商和密钥管理，服务器总入口留在列表底部。
           ③ 每个分类一个图标色(PHONE_ICON_COLOR),外观行右侧显示当前偏好;
           ④ 「切换账号 / 退出登录」合成最下面一组两行:切换 = 主色,退出 = 红色,退出照旧先弹确认。 */}
       {(() => {
@@ -590,6 +593,32 @@ export default function SettingsScreen({
                 accessibilityLabel={`${settingsText(phoneRowLabel(accountCat))} ${accountName}${host ? `，Hub ${host}` : ''}`}
                 onPress={() => openPage('account')}
               />
+            ) : null}
+            {onOpenHubTool ? (
+              <SettingsGroup testID="settings-hub-tools">
+                <View style={styles.hubTools}>
+                  {([
+                    { name: 'hubProviders', icon: 'options-outline', label: tr('hubProvider.title') },
+                    { name: 'hubTokens', icon: 'key-outline', label: tr('hubToken.entryVault') },
+                    { name: 'hubEnv', icon: 'shield-checkmark-outline', label: tr('hubToken.entryGrant') },
+                  ] as const).map(({ name, icon, label }, index) => (
+                    <Pressable
+                      key={name}
+                      testID={`settings-tool-${name}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={label}
+                      onPress={() => onOpenHubTool(name)}
+                      style={({ pressed }) => [styles.hubTool, pressed && { backgroundColor: colors.subtleFill }]}
+                    >
+                      {index > 0 ? <View style={styles.hubToolDivider} /> : null}
+                      <View style={styles.hubToolIcon}>
+                        <Ionicons name={icon} size={21} color={colors.accent} />
+                      </View>
+                      <Text style={styles.hubToolLabel}>{label}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </SettingsGroup>
             ) : null}
             {managedDepts.length && me.networkId ? (
               <SettingsGroup testID="settings-group-manage-dept">
@@ -1665,6 +1694,11 @@ const makeStyles = () =>
   rootPhone: { backgroundColor: colors.bg },
   phoneScroll: { flex: 1 },
   phoneListContent: { paddingBottom: spacing.xl * 2 },
+  hubTools: { flexDirection: 'row' },
+  hubTool: { flex: 1, minWidth: 0, minHeight: 76, alignItems: 'center', paddingVertical: 12, paddingHorizontal: 4, gap: 6 },
+  hubToolDivider: { position: 'absolute', left: 0, top: 16, bottom: 16, width: StyleSheet.hairlineWidth, backgroundColor: colors.border },
+  hubToolIcon: { width: 32, height: 32, borderRadius: radius.item, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.tonalBg },
+  hubToolLabel: { color: colors.text, fontSize: 14, fontWeight: '500', textAlign: 'center', alignSelf: 'stretch' },
   // glow 生效时标题栏让出底色（与页面其它部分连成一片，不再是一条实色带）。
   phoneHeader: { flexDirection: 'row', alignItems: 'center', minHeight: 48, paddingHorizontal: spacing.xs, backgroundColor: colors.bg },
   phoneHeaderSide: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },

@@ -387,6 +387,10 @@
       "kind": "stub",
       "secs": 28
     },
+    "mobile-hub-shortcuts/drive.mjs": {
+      "kind": "stub",
+      "secs": 20
+    },
     "test-phone-tab-tasks/drive.mjs": {
       "kind": "hub",
       "why": "needs a throwaway hub with the tests/test-task-board seed (HUB_URL / HUB_TOKEN / HUB_NETWORK)"
