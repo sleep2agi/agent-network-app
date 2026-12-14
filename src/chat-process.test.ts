@@ -10,12 +10,15 @@ import {
   describeProcessControlDegrade,
   finalizeProcessTurn,
   formatCompletedSummary,
+  formatRemoteToolStepDisplay,
   formatRunningSummary,
   getProcessTurnHistory,
   getRemoteTaskStageSteps,
   humanizeProcessPhase,
   humanizeToolLabel,
   MAX_STEPS_PER_TURN,
+  NEXT_STEP_THINKING_LABEL,
+  parseRemoteToolStepDetail,
   PROCESS_FRAME_MS,
   PROCESS_MISSING_LABEL,
   recordRemoteTaskStageStep,
@@ -423,6 +426,231 @@ const hasNoJargon = (s: string) => FORBIDDEN_JARGON.every(w => !s.toLowerCase().
     && chat.includes('resolveRowProcessTurn(')
     && chat.includes('activeExecutingMsg')
     && !chat.includes('isLatestRow ? activeRemoteProcess : null'));
+}
+
+// 7. #6250 — 远程工具重复行折叠、消灭「工具完成」误转圈、长推理活跃态与目标摘要展示
+{
+  const t0 = Date.UTC(2026, 11, 14, 9, 0, 0);
+  const t0Iso = new Date(t0).toISOString();
+  const t1Iso = new Date(t0 + 1100).toISOString();
+  const longWaitNow = t0 + (26 * 60 + 12) * 1000; // 26m12s（复刻 admin 截图）
+
+  // 7.1 复刻 admin 截图场景（老节点无目标：`调用工具: read` + `工具完成: read`，已运行 26m12s）
+  clearAllChatProcessHistory();
+  activateChatProcessScope('scope-6250-admin');
+  const oldNodeTurn = buildRemoteProcessTurn({
+    taskId: 't_6250_admin_shot',
+    waiting: {
+      stage: 'thinking',
+      runtimeName: 'OpenCode',
+      showSlowHint: false,
+      elapsedMs: 26 * 60_000 + 12_000,
+      remoteStage: 'tool',
+      detail: '工具完成: read',
+      stepCount: 2,
+    },
+    task: {
+      created_at: t0Iso,
+      delivered_at: t0Iso,
+      started_at: t0Iso,
+      runtime_submitted_at: t0Iso,
+      stage: 'tool',
+      detail: '工具完成: read',
+      step_count: 2,
+      stage_steps: [
+        { stage: 'tool', detail: '调用工具: read', started_at: t0Iso, duration_ms: 1100 },
+        { stage: 'tool', detail: '工具完成: read', started_at: t1Iso },
+      ],
+    },
+    nowMs: longWaitNow,
+  });
+  const oldNodeSummary = formatRunningSummary(oldNodeTurn, longWaitNow);
+  ck('#6250 合并配对「调用工具: read + 工具完成: read」为 1 条 done 步骤（1.1s），绝不转圈且去重步数为 1',
+    oldNodeTurn.steps.length === 2
+    && oldNodeTurn.steps[0]?.kind === 'tool'
+    && oldNodeTurn.steps[0]?.status === 'done'
+    && oldNodeTurn.steps[0]?.label === '读取文件'
+    && oldNodeTurn.steps[0]?.durationMs === 1100
+    && oldNodeTurn.steps[1]?.kind === 'stage'
+    && oldNodeTurn.steps[1]?.status === 'running'
+    && oldNodeTurn.steps[1]?.label === NEXT_STEP_THINKING_LABEL
+    && oldNodeTurn.steps[1]?.ephemeral === true
+    && oldNodeTurn.headline === NEXT_STEP_THINKING_LABEL
+    && oldNodeSummary === '正在思考下一步… · 1 个步骤 · 26m12s'
+    && hasNoJargon(oldNodeSummary), { oldNodeTurn, oldNodeSummary });
+
+  const oldNodeFinal = finalizeProcessTurn(oldNodeTurn, 'completed', longWaitNow);
+  const oldNodeDoneSummary = formatCompletedSummary(oldNodeFinal);
+  ck('#6250 回合结束自动移除合成「正在思考下一步…」步，仅保留真实已完成步骤与去重步数',
+    oldNodeFinal.steps.length === 1
+    && oldNodeFinal.steps[0]?.label === '读取文件'
+    && oldNodeFinal.steps[0]?.status === 'done'
+    && oldNodeDoneSummary.includes('1 个步骤'), { oldNodeFinal, oldNodeDoneSummary });
+
+  // 7.2 配套 #6249 新节点目标摘要：read · 文件名 + bash · 命令（异常）+ grep · 关键词（运行中）
+  const richTurn = buildRemoteProcessTurn({
+    taskId: 't_6250_rich',
+    waiting: {
+      stage: 'thinking',
+      runtimeName: 'OpenCode',
+      showSlowHint: false,
+      elapsedMs: 6_000,
+      remoteStage: 'tool',
+      detail: '调用工具: grep · invoice',
+      stepCount: 5,
+    },
+    task: {
+      created_at: t0Iso,
+      delivered_at: t0Iso,
+      started_at: t0Iso,
+      runtime_submitted_at: t0Iso,
+      stage: 'tool',
+      detail: '调用工具: grep · invoice',
+      step_count: 5,
+      stage_steps: [
+        { stage: 'tool', detail: '调用工具: read · 报销汇总.xlsx', started_at: t0Iso },
+        { stage: 'tool', detail: '工具完成: read · 报销汇总.xlsx', started_at: new Date(t0 + 1100).toISOString() },
+        { stage: 'tool', detail: '调用工具: bash · python3 check_invoice.py', started_at: new Date(t0 + 2000).toISOString() },
+        { stage: 'tool', detail: '工具异常: bash · python3 check_invoice.py', started_at: new Date(t0 + 4300).toISOString() },
+        { stage: 'tool', detail: '调用工具: grep · invoice', started_at: new Date(t0 + 5000).toISOString() },
+      ],
+    },
+    nowMs: t0 + 6_000,
+  });
+  const richSummary = formatRunningSummary(richTurn, t0 + 6_000);
+  ck('#6250 新节点带目标摘要：read done / bash error / grep running 合并精准，动作与目标分离且无多余思考占位',
+    richTurn.steps.length === 3
+    && richTurn.steps[0]?.status === 'done'
+    && richTurn.steps[0]?.actionLabel === '读取'
+    && richTurn.steps[0]?.targetLabel === '报销汇总.xlsx'
+    && richTurn.steps[0]?.label === '读取 报销汇总.xlsx'
+    && richTurn.steps[0]?.durationMs === 1100
+    && richTurn.steps[1]?.status === 'error'
+    && richTurn.steps[1]?.actionLabel === '执行'
+    && richTurn.steps[1]?.targetLabel === 'python3 check_invoice.py'
+    && richTurn.steps[1]?.label === '执行 python3 check_invoice.py'
+    && richTurn.steps[1]?.durationMs === 2300
+    && richTurn.steps[2]?.status === 'running'
+    && richTurn.steps[2]?.actionLabel === '正在搜索'
+    && richTurn.steps[2]?.targetLabel === 'invoice'
+    && richTurn.steps[2]?.label === '正在搜索 invoice'
+    && richTurn.headline === '正在搜索 invoice'
+    && richSummary === '正在搜索 invoice · 3 个步骤 · 6s'
+    && hasNoJargon(richSummary), { richTurn, richSummary });
+
+  // 7.3 不对称起止配对（仅 start 或仅 end 带目标）+ 并发交错工具 + 同工具连续两次独立调用
+  const mixedTurn = buildRemoteProcessTurn({
+    taskId: 't_6250_mixed',
+    waiting: {
+      stage: 'thinking',
+      runtimeName: 'OpenCode',
+      showSlowHint: false,
+      elapsedMs: 10_000,
+      remoteStage: 'tool',
+      detail: '工具完成: read',
+      stepCount: 8,
+    },
+    task: {
+      created_at: t0Iso,
+      delivered_at: t0Iso,
+      started_at: t0Iso,
+      runtime_submitted_at: t0Iso,
+      stage: 'tool',
+      detail: '工具完成: read',
+      step_count: 8,
+      stage_steps: [
+        // 仅 start 带目标，end 为裸工具名
+        { stage: 'tool', detail: '调用工具: read · 发票明细.csv', started_at: t0Iso },
+        { stage: 'tool', detail: '工具完成: read', started_at: new Date(t0 + 600).toISOString() },
+        // 并发交错两次工具
+        { stage: 'tool', detail: '调用工具: edit · a.ts', started_at: new Date(t0 + 1000).toISOString() },
+        { stage: 'tool', detail: '调用工具: edit · b.ts', started_at: new Date(t0 + 1200).toISOString() },
+        { stage: 'tool', detail: '工具完成: edit · a.ts', started_at: new Date(t0 + 1800).toISOString() },
+        { stage: 'tool', detail: '工具完成: edit · b.ts', started_at: new Date(t0 + 2100).toISOString() },
+        // 连续同名裸工具再次独立调用（不应被误合并进前一条已完成 read）
+        { stage: 'tool', detail: '调用工具: read', started_at: new Date(t0 + 3000).toISOString() },
+        { stage: 'tool', detail: '工具完成: read', started_at: new Date(t0 + 3500).toISOString() },
+      ],
+    },
+    nowMs: t0 + 10_000,
+  });
+  const mixedRealSteps = mixedTurn.steps.filter(s => !s.ephemeral);
+  ck('#6250 不对称起止配对保留目标、并发工具准确按目标匹配、同工具二次调用保持独立计数',
+    mixedRealSteps.length === 4
+    && mixedRealSteps[0]?.label === '读取 发票明细.csv'
+    && mixedRealSteps[0]?.durationMs === 600
+    && mixedRealSteps[1]?.label === '编辑 a.ts'
+    && mixedRealSteps[1]?.durationMs === 800
+    && mixedRealSteps[2]?.label === '编辑 b.ts'
+    && mixedRealSteps[2]?.durationMs === 900
+    && mixedRealSteps[3]?.label === '读取文件'
+    && mixedRealSteps[3]?.durationMs === 500
+    && mixedRealSteps.every(s => s.status === 'done')
+    && mixedTurn.steps[mixedTurn.steps.length - 1]?.label === NEXT_STEP_THINKING_LABEL
+    && formatRunningSummary(mixedTurn, t0 + 10_000).includes('4 个步骤'), { mixedTurn });
+
+  // 7.4 孤立「工具完成/异常」帧（含无 stage_steps 的单 detail 降级分支）绝不转圈
+  const orphanFallbackTurn = buildRemoteProcessTurn({
+    taskId: 't_6250_orphan',
+    waiting: {
+      stage: 'thinking',
+      runtimeName: 'OpenCode',
+      showSlowHint: false,
+      elapsedMs: 120_000,
+      remoteStage: 'tool',
+      detail: '工具完成: read · 报销汇总.xlsx',
+      stepCount: 1,
+    },
+    task: {
+      created_at: t0Iso,
+      delivered_at: t0Iso,
+      started_at: t0Iso,
+      runtime_submitted_at: t0Iso,
+      stage: 'tool',
+      detail: '工具完成: read · 报销汇总.xlsx',
+      step_count: 1,
+    },
+    nowMs: t0 + 120_000,
+  });
+  const orphanToolStep = orphanFallbackTurn.steps.find(s => s.kind === 'tool');
+  ck('#6250 孤立「工具完成」帧（无 stage_steps）严格保持 done 不转圈，并补「正在思考下一步…」',
+    orphanToolStep?.status === 'done'
+    && orphanToolStep?.label === '读取 报销汇总.xlsx'
+    && orphanFallbackTurn.headline === NEXT_STEP_THINKING_LABEL
+    && orphanFallbackTurn.steps[orphanFallbackTurn.steps.length - 1]?.ephemeral === true, orphanFallbackTurn);
+
+  // 7.5 老节点裸命令 / 绝对路径剥离 / MCP & Web 映射 / 零内部词
+  const parsedPy = parseRemoteToolStepDetail('调用工具: python3 check.py');
+  const fmtPy = formatRemoteToolStepDisplay(parsedPy, 'done');
+  const parsedPath = parseRemoteToolStepDetail('工具完成: read · /Users/alice/private/报销汇总.xlsx');
+  const fmtPath = formatRemoteToolStepDisplay(parsedPath, 'done');
+  const parsedWeb = parseRemoteToolStepDetail('调用工具: webfetch · example.com');
+  const fmtWeb = formatRemoteToolStepDisplay(parsedWeb, 'running');
+  const parsedJargon = parseRemoteToolStepDetail('调用工具: tool_start read · ACP phase 报销汇总.xlsx');
+  const fmtJargon = formatRemoteToolStepDisplay(parsedJargon, 'done');
+  ck('#6250 兼容老节点裸命令、自动收敛绝对路径、映射 web 工具并彻底剥离内部词',
+    fmtPy.label === '执行 python3 check.py'
+    && fmtPy.actionLabel === '执行'
+    && fmtPy.targetLabel === 'python3 check.py'
+    && fmtPath.label === '读取 报销汇总.xlsx'
+    && !fmtPath.label.includes('/Users/')
+    && fmtWeb.label === '正在查询 example.com'
+    && hasNoJargon(fmtJargon.label)
+    && fmtJargon.label.includes('报销汇总.xlsx'), { fmtPy, fmtPath, fmtWeb, fmtJargon });
+
+  // 7.6 ChatProcessPanel 结构化动作+目标渲染、状态图标与 390px 防溢出守卫
+  const root = join(import.meta.dir, '..');
+  const panelSrc = readFileSync(join(root, 'src/ChatProcessPanel.tsx'), 'utf8');
+  ck('#6250 ChatProcessPanel 分级展示动作与脱敏目标（ellipsizeMode="middle" + minWidth: 0 防溢出）并按终态图标渲染',
+    panelSrc.includes('step.actionLabel && step.targetLabel')
+    && panelSrc.includes('ellipsizeMode="middle"')
+    && panelSrc.includes('chat-process-tool-target-')
+    && panelSrc.includes('chat-process-next-thinking')
+    && panelSrc.includes('minWidth: 0')
+    && panelSrc.includes("step.status === 'running' ? (")
+    && panelSrc.includes("step.status === 'error' ? ("));
+
+  clearAllChatProcessHistory();
 }
 
 console.log(`${pass}/${total} passed`);

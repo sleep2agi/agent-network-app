@@ -126,10 +126,12 @@ function ChatProcessPanelInner({
       const hasDetails = Boolean(step.argsSummary || step.outputSummary);
       const isOpen = Boolean(openToolIds[step.id]);
       const dur = formatStepDuration(step.durationMs);
+      const hasStructuredTarget = Boolean(step.actionLabel && step.targetLabel);
       return (
         <View key={step.id} style={styles.toolBlock} testID={`chat-process-tool-${step.id}`}>
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel={step.label}
             disabled={!hasDetails}
             onPress={() => { if (hasDetails) toggleTool(step.id); }}
             style={({ pressed }) => [
@@ -137,7 +139,10 @@ function ChatProcessPanelInner({
               hasDetails && pressed && { opacity: 0.72 },
             ]}
           >
-            <View style={styles.toolStatusSlot}>
+            <View
+              style={styles.toolStatusSlot}
+              testID={`chat-process-tool-status-${step.status}-${step.id}`}
+            >
               {step.status === 'running' ? (
                 <ActivityIndicator size={11} color={colors.textMuted} />
               ) : step.status === 'error' ? (
@@ -146,9 +151,31 @@ function ChatProcessPanelInner({
                 <Ionicons name="checkmark" size={13} color={colors.running} />
               )}
             </View>
-            <Text style={styles.toolLabel} numberOfLines={1}>
-              {step.label}
-            </Text>
+            {hasStructuredTarget ? (
+              <View style={styles.toolLabelPair}>
+                <Text
+                  style={[styles.toolAction, step.status === 'error' && styles.toolTextError]}
+                  numberOfLines={1}
+                >
+                  {step.actionLabel}
+                </Text>
+                <Text
+                  style={[styles.toolTarget, step.status === 'error' && styles.toolTextError]}
+                  numberOfLines={1}
+                  ellipsizeMode="middle"
+                  testID={`chat-process-tool-target-${step.id}`}
+                >
+                  {step.targetLabel}
+                </Text>
+              </View>
+            ) : (
+              <Text
+                style={[styles.toolLabel, step.status === 'error' && styles.toolTextError]}
+                numberOfLines={1}
+              >
+                {step.label}
+              </Text>
+            )}
             {dur ? <Text style={styles.stepDuration}>{dur}</Text> : null}
             {hasDetails ? (
               <Ionicons
@@ -208,19 +235,29 @@ function ChatProcessPanelInner({
 
     // stage / notice
     const dur = formatStepDuration(step.durationMs);
+    const isActiveStage = step.status === 'running';
     return (
-      <View key={step.id} style={styles.stageRow} testID={`chat-process-step-${step.id}`}>
-        <View
-          style={[
-            styles.stageDot,
-            step.status === 'running'
-              ? styles.stageDotRunning
-              : step.status === 'error'
+      <View
+        key={step.id}
+        style={styles.stageRow}
+        testID={step.ephemeral ? 'chat-process-next-thinking' : `chat-process-step-${step.id}`}
+      >
+        {isActiveStage ? (
+          <Animated.View style={[styles.stageDot, styles.stageDotRunning, { opacity: pulseAnim }]} />
+        ) : (
+          <View
+            style={[
+              styles.stageDot,
+              step.status === 'error'
                 ? styles.stageDotError
                 : styles.stageDotDone,
-          ]}
-        />
-        <Text style={styles.stageText} numberOfLines={2}>
+            ]}
+          />
+        )}
+        <Text
+          style={[styles.stageText, step.ephemeral && styles.stageTextActive]}
+          numberOfLines={2}
+        >
           {step.label}
         </Text>
         {dur ? <Text style={styles.stepDuration}>{dur}</Text> : null}
@@ -449,11 +486,13 @@ const makeStyles = () => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
+    minWidth: 0,
   },
   stageDot: {
     width: 5,
     height: 5,
     borderRadius: radius.pill,
+    flexShrink: 0,
   },
   stageDotRunning: {
     backgroundColor: colors.accent,
@@ -469,9 +508,15 @@ const makeStyles = () => StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
     flexShrink: 1,
+    minWidth: 0,
+  },
+  stageTextActive: {
+    color: colors.textSecondary,
+    fontWeight: '400',
   },
   toolBlock: {
     gap: 4,
+    minWidth: 0,
   },
   toolRow: {
     flexDirection: 'row',
@@ -481,22 +526,51 @@ const makeStyles = () => StyleSheet.create({
     paddingHorizontal: 8,
     borderRadius: radius.item,
     backgroundColor: colors.subtleFill,
+    minWidth: 0,
   },
   toolStatusSlot: {
     width: 14,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
+  },
+  toolLabelPair: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  toolAction: {
+    color: colors.textMuted,
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: '400',
+    flexShrink: 0,
+  },
+  toolTarget: {
+    color: colors.text,
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: '500',
+    flex: 1,
+    minWidth: 0,
   },
   toolLabel: {
     color: colors.textSecondary,
     fontSize: 12,
     lineHeight: 17,
     flex: 1,
+    minWidth: 0,
+  },
+  toolTextError: {
+    color: colors.failed,
   },
   stepDuration: {
     color: colors.textMuted,
     fontSize: 11,
     fontVariant: ['tabular-nums'],
+    flexShrink: 0,
   },
   toolDetailBox: {
     marginLeft: 8,
