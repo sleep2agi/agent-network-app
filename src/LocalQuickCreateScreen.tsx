@@ -303,12 +303,13 @@ export default function LocalQuickCreateScreen({
     setLoading(true);
     setLoadError(null);
     try {
-      const [supRes, statusRes, scanRes] = await Promise.all([
+      const [supRes, statusRes, scanRes, meRes] = await Promise.all([
         fetchHostSupervisors(cfg),
         fetchScopedStatus(cfg).catch(() => null),
         isDesktopApp
           ? scanLocalDaemonForHub({ serverUrl: cfg.serverUrl, token: cfg.token, networkId: cfg.networkId }).catch(() => null)
           : Promise.resolve(null),
+        fetchAuthMe(cfg).catch(() => null),
       ]);
       if (!aliveRef.current || seq !== loadSeqRef.current || scopeKeyRef.current !== targetScope) return;
       if (!supRes.ok) {
@@ -323,6 +324,7 @@ export default function LocalQuickCreateScreen({
         setDaemons(supRes.daemons);
       }
       setLocalScan(scanRes);
+      setAuthMe(meRes);
       const aliases = Array.isArray(statusRes?.sessions)
         ? statusRes!.sessions.map(s => s.alias).filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
         : [];
@@ -341,29 +343,25 @@ export default function LocalQuickCreateScreen({
     void loadAll();
   }, [loadAll]);
 
-  // 权限与部门（fetchAuthMe 同时供安装/重检门槛与可选部门使用）
+  // 部门（仅 Hub 支持创建节点归属部门时拉取，复用 loadAll 已解析的 authMe）
   useEffect(() => {
+    if (authMe === undefined) return;
     let alive = true;
-    setAuthMe(undefined);
     void (async () => {
-      const [caps, me] = await Promise.all([
-        fetchHubHealthCapabilities(cfg).catch(() => [] as string[]),
-        fetchAuthMe(cfg).catch(() => null),
-      ]);
+      const caps = await fetchHubHealthCapabilities(cfg).catch(() => [] as string[]);
       if (!alive) return;
-      setAuthMe(me);
       if (!caps.includes(CREATE_NODE_DEPARTMENT_CAPABILITY)) return;
-      const netId = cfg.networkId || (typeof me?.current_network === 'string' ? me.current_network : me?.current_network?.network_id) || '';
+      const netId = cfg.networkId || (typeof authMe?.current_network === 'string' ? authMe.current_network : authMe?.current_network?.network_id) || '';
       if (!netId) return;
       const org = await fetchOrg(cfg, netId).catch(() => null);
       if (!alive) return;
-      const scope = deptScopeFor(me, netId, org);
+      const scope = deptScopeFor(authMe, netId, org);
       const choices = departmentChoices(org, scope);
       setDeptChoices(choices);
       setDeptValue(defaultDepartment(choices, scope));
     })();
     return () => { alive = false; };
-  }, [cfg]);
+  }, [cfg, authMe]);
 
   const operatorAuth = useMemo(
     () => evaluateOperatorInstallAuth(authMe, cfg.networkId),

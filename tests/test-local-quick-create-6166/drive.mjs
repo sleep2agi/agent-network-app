@@ -826,7 +826,11 @@ try {
     await page.locator('[data-testid="quick-create-name-input"]').fill('我的授权节点');
     await page.locator('[data-testid="quick-create-more-toggle"]').click();
     await page.locator('[data-testid="quick-create-pick-dir"]').click();
-    await page.waitForTimeout(80);
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="quick-create-workdir-value"]')?.textContent?.trim() === '/Users/tester/workspace/my-project',
+      null,
+      { timeout: 6000 },
+    );
     const pickedDirBefore = await page.locator('[data-testid="quick-create-workdir-value"]').innerText();
     assert(pickedDirBefore === '/Users/tester/workspace/my-project', '#6237 picked workdir set before auth', pickedDirBefore);
 
@@ -849,7 +853,11 @@ try {
 
     // Clicking CTA again while still unready runs recheck and gives explicit visible feedback (never silent!)
     await page.locator('[data-testid="quick-create-submit"]').click();
-    await page.locator('[data-testid="quick-create-recheck-feedback"]').waitFor({ state: 'visible' });
+    await page.waitForFunction(
+      () => (document.querySelector('[data-testid="quick-create-recheck-feedback"]')?.textContent || '').includes('仍未检测到可用 AI'),
+      null,
+      { timeout: 6000 },
+    );
     const stillUnready = await page.evaluate(() => ({
       feedback: document.querySelector('[data-testid="quick-create-recheck-feedback"]')?.textContent?.trim() || '',
       creates: window.__qc.createCalls.length,
@@ -901,7 +909,8 @@ try {
       }
     });
     await page.keyboard.press('Enter');
-    await page.waitForTimeout(250);
+    await page.waitForFunction(() => window.__qc.createCalls.length >= 1, null, { timeout: 6000 });
+    await page.waitForTimeout(200);
     const createdCalls = await page.evaluate(() => window.__qc.createCalls);
     assert(
       createdCalls.length === 1
@@ -982,7 +991,11 @@ try {
     await page.locator('[data-testid="quick-create-name-input"]').fill('一键安装节点');
     await page.locator('[data-testid="quick-create-more-toggle"]').click();
     await page.locator('[data-testid="quick-create-pick-dir"]').click();
-    await page.waitForTimeout(80);
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="quick-create-workdir-value"]')?.textContent?.trim() === '/Users/tester/workspace/my-project',
+      null,
+      { timeout: 6000 },
+    );
     await page.locator('[data-testid="quick-create-submit"]').click();
     await page.waitForFunction(() => document.querySelector('[data-testid="quick-create-submit"]')?.getAttribute('data-cta-kind') === 'create', null, { timeout: 8000 });
     const afterOneClick = await page.evaluate(() => ({
