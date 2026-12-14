@@ -52,4 +52,32 @@ assert.equal(output.length, 2);
 assert(!JSON.stringify(output).includes(privateText));
 assert.equal(peerHistory({ steps: Array(90).fill({ kind: 'tool', label: 'Read' }) }).length, 8);
 assert.equal(peerActivity({ ...peer, stage: 'thinking', detail: privateText }, now).action, null);
+
+// A viewer can join after all tool events and receive only the responding
+// snapshot, followed by a terminal task with no stage fields at all.
+const replying: HubTask = { ...peer, stage: 'responding', stage_steps: [
+  { stage: 'thinking', detail: privateText },
+  { stage: 'tool', detail: '工具完成：glob · docs/**', started_at: '2026-12-14T14:59:04Z' },
+  { stage: 'tool', detail: '工具完成：bash · ' + privateText, started_at: '2026-12-14T14:59:05Z' },
+  { stage: 'tool', detail: read.detail, started_at: '2026-12-14T14:59:08Z' },
+  { stage: 'tool', detail: '工具完成：read_file · docs/install.md', started_at: '2026-12-14T14:59:09Z' },
+  { stage: 'responding', detail: privateText },
+] };
+const seen = recordPeerReport([], replying);
+assert.deepEqual(seen.map(x => x.action), ['glob', 'bash', 'read']);
+assert.equal(seen.at(-1)?.phase, 'done');
+assert(!JSON.stringify(seen).includes(privateText));
+assert.equal(recordPeerReport(seen, { ...replying, stage_steps: replying.stage_steps!.slice() }), seen);
+assert.equal(recordPeerReport(seen, ended), seen);
+assert.deepEqual(recordPeerReport([], ended), []);
+assert.deepEqual(recordPeerReport(history, replying), seen);
+const withLaterLiveStep = recordPeerReport(seen, {
+  ...read, stage_updated_at: '2026-12-14T14:59:11Z', detail: '调用工具：edit · docs/index.md',
+});
+assert.equal(recordPeerReport(withLaterLiveStep, replying), withLaterLiveStep);
+assert.equal(withLaterLiveStep.at(-1)?.target, 'index.md');
+const oldSnapshot = { ...peer, steps: Array(20).fill({ kind: 'tool', label: 'Read' }) };
+const recent = recordPeerReport([], oldSnapshot);
+assert.equal(recent.length, 8);
+assert.equal(recordPeerReport(recent, oldSnapshot), recent);
 console.log('PASS peer tasks: visibility, actual lifecycle, live reports, terminal priority, bounded public activity');

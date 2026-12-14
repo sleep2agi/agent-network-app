@@ -6,7 +6,7 @@ import DialogFrame from './DialogFrame';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
-import { peerActivity, peerHistory, recordPeerReport, type PeerToolReport } from './peer-task-activity';
+import { peerActivity, recordPeerReport, type PeerToolReport } from './peer-task-activity';
 import { normalizeRemoteStageDetail } from './reply-wake';
 import { colors, radius, weight } from './theme';
 import { Text } from './ui-text';
@@ -44,11 +44,13 @@ function PeerTaskActivity({ task, outgoing, request, result }: {
   const from = task.from_name?.trim() || task.from_node_id;
   const to = task.to_name?.trim() || task.to_node_id;
   const summary = [to, latest, count ? t('chat.peer.count', { n: count }) : null].filter(Boolean).join(' · ');
-  const [observed, setObserved] = useState<PeerToolReport[]>([]);
+  const [observed, setObserved] = useState<PeerToolReport[]>(() => recordPeerReport([], task));
   useEffect(() => {
-    if (task.stage === 'tool') setObserved(old => recordPeerReport(old, task));
-  }, [task.stage, task.detail, task.stage_updated_at]);
-  const history = open ? peerHistory(task, observed) : [];
+    if (task.stage === 'tool' || task.stage_steps?.length || task.steps?.length) {
+      setObserved(old => recordPeerReport(old, task));
+    }
+  }, [task.stage, task.detail, task.stage_updated_at, task.stage_steps, task.steps]);
+  const history = open ? observed : [];
   const stamps = open ? events.flatMap(([field, key]) => {
     const ms = parseHubTimestampMs(task[field]);
     return ms === null ? [] : [{ key, ms }];

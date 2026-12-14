@@ -60,21 +60,17 @@ export function peerActivity(task: HubTask, nowMs = Date.now()) {
 
 export type PeerToolReport = NonNullable<ReturnType<typeof peerTool>> & { at: number | null };
 
-// Keep only public summaries observed on this mounted row. Stop and result
-// messages may arrive without stage_steps, particularly on older Hubs.
-export function recordPeerReport(history: PeerToolReport[], task: HubTask): PeerToolReport[] {
-  const action = task.stage === 'tool' ? peerTool(task.detail) : null;
-  if (!action) return history;
-  const at = parseHubTimestampMs(task.stage_updated_at);
+function appendReport(history: PeerToolReport[], report: PeerToolReport, fromSnapshot = false): PeerToolReport[] {
+  const { at, ...action } = report;
   const prev = history.at(-1);
   if (prev && at !== null && prev.at !== null && at < prev.at) return history;
   if (prev && prev.action === action.action && prev.target === action.target) {
-    if (prev.phase === action.phase && prev.at === at) return history;
+    if (prev.phase === action.phase && prev.at === at && (at !== null || !fromSnapshot)) return history;
     if (prev.phase === 'start' && (action.phase === 'done' || action.phase === 'error')) {
-      return [...history.slice(0, -1), { ...action, at }];
+      return [...history.slice(0, -1), report];
     }
   }
-  return [...history.slice(-7), { ...action, at }];
+  return [...history.slice(-7), report];
 }
 
 export function peerHistory(task: HubTask, observed: PeerToolReport[] = []): PeerToolReport[] {
@@ -86,7 +82,25 @@ export function peerHistory(task: HubTask, observed: PeerToolReport[] = []): Pee
     if (!action) return [];
     return [{ ...action, at: parseHubTimestampMs(step.started_at ?? step.at ?? step.ts) }];
   });
+  if (!published.length) return observed;
+  // A live update can precede the next list snapshot. Preserve its place in
+  // time, including when the snapshot fills in older steps we never saw.
   const extra = observed.filter(row => !published.some(entry => entry.action === row.action
-    && entry.target === row.target && entry.at === row.at));
-  return [...published, ...extra].slice(-8);
+    && entry.target === row.target && entry.at === row.at && entry.phase === row.phase));
+  const merged = [...published, ...extra];
+  if (extra.length) merged.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+  return merged.reduce<PeerToolReport[]>((rows, item) => appendReport(rows, item, true), []);
+}
+
+// A terminal Hub response drops the entire stage overlay. Keep only public
+// summaries on this keyed row, even if we first joined while it was replying.
+export function recordPeerReport(history: PeerToolReport[], task: HubTask): PeerToolReport[] {
+  const reports = peerHistory(task, history);
+  const action = task.stage === 'tool' ? peerTool(task.detail) : null;
+  const next = action ? appendReport(reports, { ...action, at: parseHubTimestampMs(task.stage_updated_at) }) : reports;
+  if (next === history) return history;
+  return next.length === history.length && next.every((row, i) => {
+    const prev = history[i]!;
+    return row.at === prev.at && row.action === prev.action && row.target === prev.target && row.phase === prev.phase;
+  }) ? history : next;
 }
