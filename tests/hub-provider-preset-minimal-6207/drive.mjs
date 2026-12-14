@@ -579,7 +579,7 @@ async function checkProviderProtocols() {
 // Cover the real scroll container, including the mobile navigation inset.
 // Check the receipt without locator.click() or scrolling it into view.
 async function checkSaveFeedback() {
-  for (const kind of ['save', 'failed', 'inset', 'reflow', 'moved', 'visible']) {
+  for (const kind of ['save', 'failed', 'inset', 'reflow', 'layout', 'wheel', 'moved', 'visible']) {
     const phone = kind === 'visible';
     const { ctx, page, pageErrors } = await openProviderPage(
       phone ? { width: 390, height: 844 } : { width: 1280, height: 860 },
@@ -613,7 +613,7 @@ async function checkSaveFeedback() {
       await button.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
       await page.evaluate(k => {
         if (k === 'failed') window.__f6207.testMode = 'auth_fail';
-        if (k === 'moved' || k === 'reflow') window.__stubDelayMs = 600;
+        if (['moved', 'reflow', 'layout', 'wheel'].includes(k)) window.__stubDelayMs = 600;
       }, kind);
       await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
       const box = await button.boundingBox();
@@ -621,13 +621,24 @@ async function checkSaveFeedback() {
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
       if (kind === 'moved') await panel.evaluate(el => { el.scrollTop = 0; });
       const receipt = get('save-test-status');
+      // Same displacement, two different causes. A rendering adjustment must
+      // still reveal the receipt. A deliberate wheel gesture must win.
+      let beforeMove;
+      if (kind === 'layout' || kind === 'wheel') {
+        await receipt.waitFor({ timeout: 4000 });
+        beforeMove = await scrollY();
+        if (kind === 'layout') await panel.evaluate(el => { el.scrollTop -= 25; });
+        else await page.mouse.wheel(0, -25);
+        await page.waitForFunction(y => document.querySelector('[data-testid="hub-providers-real"]').scrollTop < y,
+          beforeMove, { timeout: 2000 });
+      }
       if (kind === 'reflow') {
         await receipt.waitFor({ timeout: 4000 });
         await page.locator('#temporary-header-hint').evaluate(hint => hint.remove());
       }
       await receipt.getByText(kind === 'failed' ? /已保存，测试未通过/ : /Hub 已确认保存/).waitFor({ timeout: 6000 });
       await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
-      if (kind !== 'moved') {
+      if (kind !== 'moved' && kind !== 'wheel') {
         try {
           await page.waitForFunction(() => {
             const view = document.querySelector('[data-testid="hub-providers-real"]').getBoundingClientRect();
@@ -645,6 +656,8 @@ async function checkSaveFeedback() {
       ck(kind + ': saved receipt is announced only once', await get('status').count() === 0);
       if (kind === 'moved') {
         ck('Delayed save preserves the reader’s scroll', y === 0 && startY > 0);
+      } else if (kind === 'wheel') {
+        ck('Delayed save respects a small wheel movement', Math.abs(y - (beforeMove - 25)) <= 1);
       } else {
         ck(kind + ': save feedback fits inside the visible panel', result.y >= bounds.y && result.y + result.height <= bounds.y + bounds.height + 1);
         if (kind === 'visible') ck('No extra scroll for a visible result', y === startY);

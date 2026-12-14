@@ -232,8 +232,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const formCardRef = useRef<View>(null);
   const formCardYRef = useRef(0);
   const saveStatusRef = useRef<View>(null);
-  const revealSaveRef = useRef<{ epoch: number; y: number } | null>(null);
-  const currentScrollY = (): number => scrollRef.current?.getNativeScrollRef()?.scrollTop ?? 0;
+  const saveActionsRef = useRef<View>(null);
+  const revealSaveRef = useRef<number | null>(null);
   const fieldRefs = useRef<Partial<Record<HubProviderFieldKey, any>>>({});
   const fieldYRef = useRef<Partial<Record<HubProviderFieldKey, number>>>({});
   const pendingFocusFieldRef = useRef<HubProviderFieldKey | null>(null);
@@ -348,29 +348,41 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     focusField(pending, { scroll: pending !== 'key' });
   }, [advancedExpanded, credentialMode, form.id, form.revision]);
 
-  // A result may extend past the bottom edge even when the button was fully
-  // visible. Follow only an explicit submit/retry. Never pull the reader back
-  // after scrolling, changing the form or receiving an unrelated update.
+  // Clearing a credential or updating hints can change the scroll offset
+  // without any input. Cancel on an actual gesture, including small scrolls.
+  useEffect(() => {
+    if (!isWeb) return;
+    const panel = scrollRef.current?.getNativeScrollRef();
+    if (!(panel instanceof HTMLElement)) return;
+    const cancel = () => { revealSaveRef.current = null; };
+    const events = ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const;
+    for (const name of events) panel.addEventListener(name, cancel, { capture: true, passive: true });
+    return () => {
+      for (const name of events) panel.removeEventListener(name, cancel, true);
+    };
+  }, [isWeb]);
+
+  // Only follow a submit or retry while its action area is still in view.
   useEffect(() => {
     const request = revealSaveRef.current;
     if (!request || ['idle', 'saving', 'testing'].includes(saveTest.phase)) return;
     const frame = requestAnimationFrame(() => {
-      if (revealSaveRef.current !== request || saveFlowEpoch.current !== request.epoch) return;
+      if (revealSaveRef.current !== request || saveFlowEpoch.current !== request) return;
       revealSaveRef.current = null;
       const scroll = scrollRef.current;
       const panel = scroll?.getNativeScrollRef();
+      const actions = saveActionsRef.current;
       const status = saveStatusRef.current;
-      if (!scroll || !panel || !status) return;
-      const y = panel.scrollTop;
-      if (Math.abs(y - request.y) > 2) return;
+      if (!scroll || !panel || !actions || !status) return;
       // Measure both edges in the same frame and coordinate space. An earlier
       // onLayout for the row can miss an inset or a change in header height.
       const view = panel.getBoundingClientRect();
       const result = status.getBoundingClientRect();
       if (view.height <= 0 || result.height <= 0 || result.top < view.top || result.bottom <= view.bottom) return;
+      if (actions.getBoundingClientRect().top >= view.bottom) return;
       // For a tall diagnostic keep the first line visible and leave the rest scrollable.
       const delta = Math.min(result.top - view.top - 12, result.bottom - view.bottom + 12);
-      if (delta > 0) scroll.scrollTo({ y: y + delta, animated: false });
+      if (delta > 0) scroll.scrollTo({ y: panel.scrollTop + delta, animated: false });
     });
     return () => cancelAnimationFrame(frame);
   }, [saveTest]);
@@ -1233,7 +1245,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     locked.current = true;
     const runEpoch = saveFlowEpoch.current + 1;
     saveFlowEpoch.current = runEpoch;
-    revealSaveRef.current = { epoch: runEpoch, y: currentScrollY() };
+    revealSaveRef.current = runEpoch;
     cardTestEpoch.current += 1;
     setBusy(true);
     setActiveSubmitMode(mode);
@@ -1429,7 +1441,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     locked.current = true;
     const runEpoch = saveFlowEpoch.current + 1;
     saveFlowEpoch.current = runEpoch;
-    revealSaveRef.current = { epoch: runEpoch, y: currentScrollY() };
+    revealSaveRef.current = runEpoch;
     cardTestEpoch.current += 1;
     setBusy(true);
     setActiveSubmitMode('save_and_test');
@@ -2506,7 +2518,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       {customEditor ? credentialsAndSummary : null}
 
       {/* Primary & secondary action buttons */}
-      <View style={{ gap: 10 }}>
+      <View ref={saveActionsRef} collapsable={false} style={{ gap: 10 }}>
         {testAvailability.canSaveAndTest ? (
           <View
             style={{
