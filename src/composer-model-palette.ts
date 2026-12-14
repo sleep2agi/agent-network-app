@@ -535,3 +535,88 @@ export function catalogSnapshotsEqual(
   }
   return true;
 }
+
+export interface PaletteCatalogBaseline {
+  snapshot: PaletteCatalogSnapshot | null;
+  note: string | null;
+  loading: boolean;
+  /** True when `reportedSnapshot` differs from `cachedCatalog` (or clears a stale peer note) and should be persisted back. */
+  shouldPersist: boolean;
+}
+
+/**
+ * #6225 — Resolve the initial/baseline OpenCode V2 model catalog for a node.
+ *
+ * Non-empty `reportedSnapshot` (`node.opencode_catalog`) ALWAYS takes precedence over a stale 24h
+ * `cachedCatalog` so newly added providers (e.g. `alibaba-cn`) on unmanaged or daemon-degraded nodes
+ * appear immediately and overwrite the stale cache. `cachedCatalog` is only used as a 0ms Frame-0
+ * fallback when `reportedSnapshot` is empty.
+ */
+export function resolvePaletteCatalogBaseline(input: {
+  cachedCatalog: ScopedCatalogCacheEntry | null | undefined;
+  reportedSnapshot: PaletteCatalogSnapshot | null | undefined;
+}): PaletteCatalogBaseline {
+  const { cachedCatalog, reportedSnapshot } = input;
+  if (reportedSnapshot && paletteCatalogModels(reportedSnapshot).length > 0) {
+    const differsFromCache =
+      !cachedCatalog
+      || cachedCatalog.note !== null
+      || !catalogSnapshotsEqual(cachedCatalog.snapshot, reportedSnapshot);
+    return {
+      snapshot: reportedSnapshot,
+      note: null,
+      loading: false,
+      shouldPersist: differsFromCache,
+    };
+  }
+  if (cachedCatalog && paletteCatalogModels(cachedCatalog.snapshot).length > 0) {
+    return {
+      snapshot: cachedCatalog.snapshot,
+      note: cachedCatalog.note,
+      loading: false,
+      shouldPersist: false,
+    };
+  }
+  return {
+    snapshot: null,
+    note: null,
+    loading: true,
+    shouldPersist: false,
+  };
+}
+
+/**
+ * #6225 — Resolve fallback catalog when daemon `read_opencode_catalog` is unavailable or fails.
+ *
+ * Prioritizes non-empty `reportedSnapshot` (writing back to cache on non-auth-loss errors and
+ * clearing any stale peer note) before falling back to `cachedCatalog`.
+ */
+export function resolvePaletteCatalogFailureFallback(input: {
+  cachedCatalog: ScopedCatalogCacheEntry | null | undefined;
+  reportedSnapshot: PaletteCatalogSnapshot | null | undefined;
+  authLoss: boolean;
+}): { snapshot: PaletteCatalogSnapshot; note: string | null; shouldPersist: boolean } | null {
+  const { cachedCatalog, reportedSnapshot, authLoss } = input;
+  if (reportedSnapshot && paletteCatalogModels(reportedSnapshot).length > 0) {
+    const shouldPersist =
+      !authLoss
+      && (
+        !cachedCatalog
+        || cachedCatalog.note !== null
+        || !catalogSnapshotsEqual(cachedCatalog.snapshot, reportedSnapshot)
+      );
+    return {
+      snapshot: reportedSnapshot,
+      note: null,
+      shouldPersist,
+    };
+  }
+  if (!authLoss && cachedCatalog && paletteCatalogModels(cachedCatalog.snapshot).length > 0) {
+    return {
+      snapshot: cachedCatalog.snapshot,
+      note: cachedCatalog.note,
+      shouldPersist: false,
+    };
+  }
+  return null;
+}
