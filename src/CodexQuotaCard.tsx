@@ -8,7 +8,7 @@
 //     线性条按剩余百分比填充（4px 圆角，accent 对 subtleFill 轨道 ≥3:1，不足回退 text），倒计时每分钟重算并回前台校正，
 //     到点撤过期读数并触发只读刷新，绝不自行填满。
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import { colors, onThemeChange, radius, spacing, themeMode, type as typeScale, weight } from './theme';
@@ -23,6 +23,7 @@ import {
   buildCodexQuotaViewModel,
   formatCodexCreditsValue,
   formatCodexFiveHourReset,
+  formatCodexRemainingPct,
   formatCodexWeeklyReset,
   inspectCodexQuotaDue,
   parseCodexQuotaSnapshot,
@@ -34,6 +35,12 @@ import {
   type ParsedCodexQuota,
   type ParsedCodexQuotaWindow,
 } from './codex-quota-model';
+import { CodexQuotaFallbackBar } from './CodexModelSourcePicker';
+import {
+  nextCodexQuotaResetDelayMs,
+  type CodexModelSourceProjection,
+  type CodexQuotaFallbackBanner,
+} from './codex-model-source';
 
 const WEB_PRESSABLE_RESET = Platform.OS === 'web'
   ? ({ outlineStyle: 'none', WebkitTapHighlightColor: 'transparent' } as any)
@@ -128,6 +135,8 @@ function useCodexQuotaLiveView(
     if (!hasResetTimer) return;
     const tick = () => setNowMs(Date.now());
     const timer = setInterval(tick, 60_000);
+    const delayMs = nextCodexQuotaResetDelayMs(parsed, nowMs);
+    const dueTimer = delayMs !== null ? setTimeout(tick, delayMs) : null;
     const appSub = AppState.addEventListener?.('change', state => {
       if (state === 'active') tick();
     });
@@ -138,10 +147,11 @@ function useCodexQuotaLiveView(
     doc?.addEventListener?.('visibilitychange', onVisibility);
     return () => {
       clearInterval(timer);
+      if (dueTimer !== null) clearTimeout(dueTimer);
       appSub?.remove?.();
       doc?.removeEventListener?.('visibilitychange', onVisibility);
     };
-  }, [hasResetTimer]);
+  }, [hasResetTimer, parsed, nowMs]);
 
   const due = useMemo(() => inspectCodexQuotaDue(parsed, nowMs), [parsed, nowMs]);
   useEffect(() => {
@@ -178,7 +188,8 @@ function WindowBlock({
 }) {
   const { t } = useTranslation();
   const titleText = t(window.kind === '5h' ? 'codex.quota.window.5h' : 'codex.quota.window.weekly');
-  const remainingLabel = t('codex.quota.remainingPct', { pct: String(window.display_pct) });
+  const pctStr = formatCodexRemainingPct(window);
+  const remainingLabel = lang === 'en' ? `${pctStr} left` : `剩余 ${pctStr}`;
   const valueText = window.exhausted
     ? `${remainingLabel} · ${t('codex.quota.exhausted')}`
     : remainingLabel;
@@ -251,6 +262,14 @@ export default function CodexQuotaCard({
   autoExpand = false,
   onAutoExpanded,
   onRefreshQuota,
+  modelSource,
+  fallbackBanner,
+  onOpenFallbackPicker,
+  onSwitchToOfficial,
+  officialExhausted = false,
+  canSwitchToOfficial = false,
+  switchBusy = false,
+  compactFallback = false,
   testID = 'codex-quota-card',
 }: {
   quota: ParsedCodexQuota | CodexQuotaSnapshot | null | undefined;
@@ -264,6 +283,17 @@ export default function CodexQuotaCard({
   onAutoExpanded?: () => void;
   /** Called once when a window reaches `resets_at` to fetch fresh read-only quota from Hub. */
   onRefreshQuota?: () => void;
+  /** #6198 — authoritative Codex model source projection (official vs hub_provider). */
+  modelSource?: CodexModelSourceProjection | null;
+  /** #6198 — official low/exhausted quota fallback bar (official source ONLY). */
+  fallbackBanner?: CodexQuotaFallbackBanner | null;
+  onOpenFallbackPicker?: () => void;
+  /** #6198 — 1-tap return to official account when currently on a Global Provider. */
+  onSwitchToOfficial?: () => void;
+  officialExhausted?: boolean;
+  canSwitchToOfficial?: boolean;
+  switchBusy?: boolean;
+  compactFallback?: boolean;
   testID?: string;
 }) {
   const { t, language } = useTranslation();
@@ -308,8 +338,75 @@ export default function CodexQuotaCard({
   const creditsText = formatCodexCreditsValue(view.credits, lang);
   const titleText = t('codex.quota.title');
 
+  const isGlobalProviderActive = modelSource?.status === 'hub_provider';
+  const activeProviderLabel = modelSource?.providerLabel || modelSource?.providerId || '全局 Provider';
+
+  const renderGlobalProviderNoticeAndReturn = () => {
+    if (!isGlobalProviderActive) return null;
+    const returnBg = colors.tonalBg;
+    const returnTextColor = pickAccessibleColor(colors.accent, returnBg, 4.5, colors.text);
+    const returnIconColor = pickAccessibleColor(colors.accent, returnBg, 3, colors.text);
+    return (
+      <View style={styles.globalSourceBlock} testID={`${testID}-global-source`}>
+        <Text
+          style={[styles.globalSourceNote, { color: subTextColor }]}
+          testID={`${testID}-provider-note`}
+        >
+          {`本节点使用 ${activeProviderLabel}`}
+        </Text>
+        {canSwitchToOfficial && onSwitchToOfficial ? (
+          <View style={styles.returnActionRow}>
+            <Pressable
+              testID={`${testID}-return-official`}
+              accessibilityRole="button"
+              accessibilityLabel={officialExhausted ? '切回官方账号，官方额度仍需等待重置' : '切回官方账号'}
+              accessibilityState={{ busy: switchBusy, disabled: switchBusy }}
+              disabled={switchBusy}
+              onPress={onSwitchToOfficial}
+              style={({ pressed, hovered }: any) => [
+                styles.returnOfficialBtn,
+                {
+                  backgroundColor: pressed
+                    ? colors.groupedRowPressed
+                    : hovered
+                      ? colors.rowHover
+                      : returnBg,
+                  borderColor: colors.border,
+                },
+                WEB_PRESSABLE_RESET,
+              ]}
+            >
+              {switchBusy ? (
+                <ActivityIndicator size="small" color={returnIconColor} testID={`${testID}-return-spinner`} />
+              ) : (
+                <Ionicons
+                  name="return-up-back-outline"
+                  size={16}
+                  color={returnIconColor}
+                  testID={`${testID}-return-icon`}
+                />
+              )}
+              <Text style={[styles.returnOfficialText, { color: returnTextColor }]}>
+                {switchBusy ? '切换中…' : '切回官方账号'}
+              </Text>
+            </Pressable>
+            {officialExhausted ? (
+              <Text
+                style={[styles.returnResetHint, { color: subTextColor }]}
+                testID={`${testID}-return-reset-hint`}
+              >
+                仍需等待重置
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+    );
+  };
+
   const renderDetailBody = () => (
     <>
+      {renderGlobalProviderNoticeAndReturn()}
       {view.fiveHour ? (
         <WindowBlock
           window={view.fiveHour}
@@ -353,7 +450,9 @@ export default function CodexQuotaCard({
   );
 
   if (variant === 'panel') {
-    const rightSummaryText = panelExpanded ? view.plan_label : view.panelSummary;
+    const rightSummaryText = panelExpanded
+      ? view.plan_label
+      : (isGlobalProviderActive ? '官方额度暂不消耗' : view.panelSummary);
     const stackSummary = shouldStackPanelSummary({
       panelWidth,
       compactSummary,
@@ -445,6 +544,17 @@ export default function CodexQuotaCard({
             </View>
           </>
         ) : null}
+        {!isGlobalProviderActive && fallbackBanner && onOpenFallbackPicker ? (
+          <View style={styles.panelFallbackWrap}>
+            <CodexQuotaFallbackBar
+              banner={fallbackBanner}
+              variant="panel"
+              compact={compactFallback}
+              onPress={onOpenFallbackPicker}
+              testID={`${testID}-fallback-bar`}
+            />
+          </View>
+        ) : null}
       </View>
     );
   }
@@ -499,6 +609,7 @@ export default function CodexQuotaCard({
 export function CodexQuotaBadge({
   quota,
   agyQuota,
+  modelSource,
   mode = 'full',
   onPress,
   onRefreshQuota,
@@ -506,6 +617,8 @@ export function CodexQuotaBadge({
 }: {
   quota: ParsedCodexQuota | CodexQuotaSnapshot | null | undefined;
   agyQuota?: AgyQuotaSnapshot | null;
+  /** #6198 — hidden in desktop chat header when currently on a Global Provider. */
+  modelSource?: CodexModelSourceProjection | null;
   mode?: CodexHeaderPillMode;
   onPress: () => void;
   onRefreshQuota?: () => void;
@@ -518,7 +631,7 @@ export function CodexQuotaBadge({
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
 
   const { view } = useCodexQuotaLiveView(quota, agyQuota, lang, onRefreshQuota);
-  if (mode === 'hidden' || !view) return null;
+  if (mode === 'hidden' || !view || modelSource?.status === 'hub_provider') return null;
 
   const pillText = mode === 'compact' ? view.headerCompactText : view.headerFullText;
   const textColor = pickAccessibleColor(colors.text, colors.subtleFill, 4.5, colors.text);
@@ -822,6 +935,42 @@ const makeStyles = () => StyleSheet.create({
     lineHeight: 18,
     fontWeight: weight.medium,
     fontVariant: ['tabular-nums'],
+  },
+  // #6198 — Global Provider active note + 1-tap return to official account + panel fallback bar wrapper
+  globalSourceBlock: {
+    gap: spacing.sm,
+  },
+  globalSourceNote: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  returnActionRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  returnOfficialBtn: {
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.control,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  returnOfficialText: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: weight.strong,
+  },
+  returnResetHint: {
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  panelFallbackWrap: {
+    paddingHorizontal: spacing.md + 2,
+    paddingBottom: spacing.sm + 4,
   },
 });
 

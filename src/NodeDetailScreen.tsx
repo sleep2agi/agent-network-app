@@ -102,6 +102,26 @@ import CodexLoginCard, { CodexLoginModal } from './CodexLoginCard';
 import { extractCodexLoginProjection } from './codex-login-api';
 import CodexQuotaCard, { CodexQuotaSummaryPill } from './CodexQuotaCard';
 import { extractCodexQuota, pickAccessibleColor } from './codex-quota-model';
+import CodexModelSourcePicker, {
+  CodexModelSourceRowCard,
+  useCodexQuotaClock,
+  useCodexSourceAuth,
+  useCodexSourceSwitchState,
+} from './CodexModelSourcePicker';
+import {
+  cacheOfficialCodexModels,
+  codexModelSourceScopeKey,
+  evaluateCodexQuotaFallback,
+  executeCodexModelSourceSwitch,
+  extractCodexModelSourceProjection,
+  getCachedOfficialCodexModels,
+  isCodexSourceWriteLocked,
+  isOfficialCodexQuotaExhausted,
+  reconcileCodexSourceSnapshot,
+  refreshCodexModelSourceSwitch,
+  resolveConfirmedCodexDisplay,
+  sanitizeCodexModelSource,
+} from './codex-model-source';
 import GrokLoginCard, { GrokLoginModal } from './GrokLoginCard';
 import { extractGrokLoginProjection } from './grok-login-api';
 import GrokQuotaCard, { GrokQuotaSummaryPill } from './GrokQuotaCard';
@@ -312,6 +332,7 @@ export default function NodeDetailScreen({
   desktop = false,
   onOpenScheduled,
   onOpenChat,
+  onOpenHubProviders,
   windowChrome = null,
   initialSection = 'overview',
   highlightCodexLogin = false,
@@ -332,6 +353,8 @@ export default function NodeDetailScreen({
   onOpenScheduled?: (request: ScheduleOpenRequest) => void;
   /** 从组织页 / 节点详情点头像或「发消息」直接跳去与该节点聊天。 */
   onOpenChat?: (alias: string, networkId?: string) => void;
+  /** #6198 — jump to Hub Global Provider management when no compatible verified providers exist. */
+  onOpenHubProviders?: () => void;
   /** 打开时落在哪一节(默认概览)。一级栏「组织」点 Agent 直接落在「权限」(管理员 2026-11-15「点击 AGENT,设置不了权限」)。 */
   initialSection?: NodeSectionKey;
   /** #6138 — 从 NeedsYou 顶栏的 codex_login 告警直达时高亮聚焦 Codex 登录卡。 */
@@ -366,6 +389,30 @@ export default function NodeDetailScreen({
   const [agyLoginOpen, setAgyLoginOpen] = useState(false);
   useEffect(() => { setAgyLoginOpen(false); }, [alias]);
   const [codexLoginOpen, setCodexLoginOpen] = useState(false);
+  const [codexSourcePickerOpen, setCodexSourcePickerOpen] = useState(false);
+  const [codexSourcePickerFocus, setCodexSourcePickerFocus] = useState<'default' | 'alternatives'>('default');
+  const codexSourceScopeKey = useMemo(
+    () => (effectiveNodeId ? codexModelSourceScopeKey(effectiveCfg, effectiveNodeId) : ''),
+    [effectiveCfg, effectiveNodeId],
+  );
+  const codexSourceSwitchState = useCodexSourceSwitchState(codexSourceScopeKey);
+  const nodeCodexQuotaForClock = useMemo(
+    () => extractCodexQuota(node, readySession),
+    [node, readySession],
+  );
+  const nodeLoadRef = useRef<() => void>(() => {});
+  const nodeCodexQuotaNowMs = useCodexQuotaClock(nodeCodexQuotaForClock, () => nodeLoadRef.current());
+  const nodeCodexIsCodex = useMemo(
+    () => extractCodexModelSourceProjection({ node, session: readySession }).isCodex,
+    [node, readySession],
+  );
+  const nodeCodexSourceAuth = useCodexSourceAuth({
+    cfg: effectiveCfg,
+    nodeId: effectiveNodeId,
+    enabled: nodeCodexIsCodex && !!effectiveNodeId,
+    nodeViewerCan: node?.viewer_can,
+    hasHubProvidersNav: Boolean(onOpenHubProviders),
+  });
   useEffect(() => { setCodexLoginOpen(false); }, [alias]);
   const [grokLoginOpen, setGrokLoginOpen] = useState(false);
   useEffect(() => { setGrokLoginOpen(false); }, [cfg.profileId, cfg.serverUrl, cfg.networkId, alias]);
@@ -887,6 +934,76 @@ export default function NodeDetailScreen({
     : (node?.agy_login_state === 'needs_login' || node?.agy_login_state === 'not_logged_in' || s.agy_login_state === 'needs_login' || s.agy_login_state === 'not_logged_in' ? 'needs_login' : 'unknown');
   const codexProjection = extractCodexLoginProjection(node, s);
   const codexQuota = extractCodexQuota(node, s);
+  const codexRawSourceProjection = extractCodexModelSourceProjection({ node, session: s });
+  const codexConfirmedDisplay = resolveConfirmedCodexDisplay({
+    rawProjection: codexRawSourceProjection,
+    switchState: codexSourceSwitchState,
+    rawActiveModel: node?.model ?? s.model ?? null,
+  });
+  const codexSourceProjection = codexConfirmedDisplay.projection;
+  const codexDisplayedModel = codexConfirmedDisplay.activeModel;
+  nodeLoadRef.current = () => { void load(); };
+  const canSwitchCodexSource = nodeCodexSourceAuth.canSwitch;
+  const canManageCodexHubProviders = nodeCodexSourceAuth.canManageHubProviders;
+  const codexRawQuota = node?.codex_quota ?? node?.config_snapshot?.codex_quota ?? s.codex_quota ?? null;
+  const codexFallbackBanner = evaluateCodexQuotaFallback({
+    projection: codexSourceProjection,
+    codexQuota,
+    rawQuota: codexRawQuota,
+    nowMs: nodeCodexQuotaNowMs,
+  });
+  const codexOfficialExhausted = isOfficialCodexQuotaExhausted({
+    codexQuota,
+    rawQuota: codexRawQuota,
+    nowMs: nodeCodexQuotaNowMs,
+  });
+  const codexOfficialModels = codexRawSourceProjection.status === 'official_account' && (node?.codex_models?.length ?? 0) > 0
+    ? (node?.codex_models ?? [])
+    : (getCachedOfficialCodexModels(codexSourceScopeKey)?.models ?? []);
+  if (codexSourceScopeKey && codexRawSourceProjection.status === 'official_account' && node?.codex_models?.length) {
+    cacheOfficialCodexModels(codexSourceScopeKey, codexRawSourceProjection.source, node.codex_models, node.codex_model_efforts);
+  }
+  if (codexSourceScopeKey) {
+    reconcileCodexSourceSnapshot(codexSourceScopeKey, codexRawSourceProjection.source, node?.model ?? s.model ?? null);
+  }
+  const readNodeCodexSourceSnapshot = async () => {
+    if (!effectiveNodeId) return null;
+    const [afterCfg, nodeRes] = await Promise.all([
+      fetchNodeConfig(effectiveCfg, effectiveNodeId).catch(() => null),
+      fetchHubNode(effectiveCfg, { nodeId: effectiveNodeId, force: true }).catch(() => ({ node: null, matches: [] })),
+    ]);
+    const matched = nodeRes.node ?? (nodeRes.matches ?? []).find(n => n.node_id === effectiveNodeId) ?? null;
+    if (matched) setNode(matched);
+    const proj = extractCodexModelSourceProjection({ node: matched, session: s, config: afterCfg });
+    const eff = afterCfg?.model_effective ?? afterCfg?.model ?? matched?.model ?? proj.source?.model ?? null;
+    return {
+      source: sanitizeCodexModelSource(afterCfg?.codex_model_source) ?? proj.source,
+      effectiveModel: eff,
+      config: afterCfg,
+    };
+  };
+  const handleNodeSwitchToOfficial = () => {
+    if (!effectiveNodeId || !canSwitchCodexSource || !codexSourceProjection.switchCapable) return;
+    if (codexSourceProjection.status !== 'hub_provider') return;
+    void executeCodexModelSourceSwitch({
+      cfg: effectiveCfg,
+      nodeId: effectiveNodeId,
+      targetKind: 'official_account',
+      previousSource: codexSourceProjection.source,
+      previousModel: node?.model ?? s.model ?? null,
+      readSnapshot: readNodeCodexSourceSnapshot,
+      onConfirmed: () => { void load(); },
+    });
+  };
+  const handleNodeRefreshSourceStatus = () => {
+    if (!effectiveNodeId) return;
+    void refreshCodexModelSourceSwitch({
+      cfg: effectiveCfg,
+      nodeId: effectiveNodeId,
+      readSnapshot: readNodeCodexSourceSnapshot,
+      onConfirmed: () => { void load(); },
+    });
+  };
   // #6173 —— 与 canAgyRelogin 对齐：从「聊天信息 → 节点配置」进入的 nodeInfo（readOnly=true）
   // 同样允许触发 Codex 设备码登录，实际权限边界由 Hub 接口校验。
   const canCodexLogin = codexProjection.isCodex && codexProjection.capable && !!effectiveNodeId;
@@ -1630,6 +1747,22 @@ export default function NodeDetailScreen({
             <Text style={{ color: colors.accent, fontSize: typeScale.small, fontWeight: weight.strong }}>{t('nodeControl.pointerOpen')} ›</Text>
           </Pressable>
         ) : null}
+        {/* #6198 —— Codex 模型来源行（位于模型上方，覆盖 codex-app-server 与 codex-app-server-sdk，复用同一选择器与切回入口）。 */}
+        {node && codexSourceProjection.isCodex && effectiveNodeId ? (
+          <CodexModelSourceRowCard
+            projection={codexSourceProjection}
+            switchState={codexSourceSwitchState}
+            canSwitch={canSwitchCodexSource}
+            officialExhausted={codexOfficialExhausted}
+            onOpenPicker={() => {
+              setCodexSourcePickerFocus('default');
+              setCodexSourcePickerOpen(true);
+            }}
+            onSwitchToOfficial={handleNodeSwitchToOfficial}
+            onRefreshStatus={handleNodeRefreshSourceStatus}
+            testID="node-model-source"
+          />
+        ) : null}
         {/* RFC-024 —— 不经 LLM 直接改模型;需要权威 node_id。 */}
         {node && !daemonProviderNodeRuntime(node.runtime) ? <NodeModelSection cfg={cfg} node={node} runtimeVersion={s.version} /> : null}
         {/* 2026-11-20 / #6115 — agy 登录弹层统一挂载在 NodeDetailScreen 层级，避免重复 Modal；
@@ -1658,8 +1791,24 @@ export default function NodeDetailScreen({
         ) : null}
         {/* #6022 / #6115 —— 展示 Antigravity 周/5 小时剩余额度、脱敏账号与一键重新登录/切换账号。 */}
         <AgyQuotaCard quota={agyQuota} testID="node-model-agy-quota" onRelogin={canAgyRelogin ? () => setAgyLoginOpen(true) : undefined} />
-        {/* #5937 —— Codex 5h/周额度卡片（与 AGY 同槽位、位于 Token 用量上方）。 */}
-        <CodexQuotaCard quota={codexQuota} agyQuota={agyQuota} variant="card" onRefreshQuota={() => { void load(); }} testID="node-model-codex-quota" />
+        {/* #5937 / #6198 —— Codex 5h/周额度卡片（与 AGY 同槽位、位于 Token 用量上方；切到全局 Provider 时提示暂不消耗并提供切回入口）。 */}
+        <CodexQuotaCard
+          quota={codexQuota}
+          agyQuota={agyQuota}
+          variant="card"
+          modelSource={codexSourceProjection}
+          fallbackBanner={codexFallbackBanner}
+          onOpenFallbackPicker={() => {
+            setCodexSourcePickerFocus('alternatives');
+            setCodexSourcePickerOpen(true);
+          }}
+          onSwitchToOfficial={handleNodeSwitchToOfficial}
+          officialExhausted={codexOfficialExhausted}
+          canSwitchToOfficial={canSwitchCodexSource && codexSourceProjection.switchCapable}
+          switchBusy={isCodexSourceWriteLocked(codexSourceScopeKey)}
+          onRefreshQuota={() => { void load(); }}
+          testID="node-model-codex-quota"
+        />
         {/* #6138 —— Codex 节点模型与运行时页同步展示脱敏账号与登录入口，复用同一根级 Modal。 */}
         <CodexLoginCard
           projection={codexProjection}
@@ -1997,6 +2146,28 @@ export default function NodeDetailScreen({
           open={codexLoginOpen}
           onClose={() => setCodexLoginOpen(false)}
           onDone={() => { void load(); }}
+        />
+      ) : null}
+      {/* #6198 — Codex 官方账号 ↔ 全局 Provider 共享选择器（与 ChatInfo / 聊天底栏共用同一组件与状态机）。 */}
+      {codexSourceProjection.isCodex && effectiveNodeId ? (
+        <CodexModelSourcePicker
+          visible={codexSourcePickerOpen}
+          desktop={desktop}
+          cfg={effectiveCfg}
+          nodeId={effectiveNodeId}
+          projection={codexSourceProjection}
+          effectiveModel={codexDisplayedModel}
+          officialModels={codexOfficialModels}
+          codexQuota={codexQuota}
+          rawQuota={codexRawQuota}
+          authorized={canSwitchCodexSource}
+          canManageHubProviders={canManageCodexHubProviders}
+          initialFocusGroup={codexSourcePickerFocus}
+          onOpenHubProviders={onOpenHubProviders}
+          readSnapshot={readNodeCodexSourceSnapshot}
+          onConfirmed={() => { void load(); }}
+          returnFocusSelector='[data-testid="node-model-source-row"]'
+          onClose={() => setCodexSourcePickerOpen(false)}
         />
       ) : null}
       {canGrokLogin && effectiveNodeId ? (

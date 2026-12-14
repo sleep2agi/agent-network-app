@@ -88,6 +88,7 @@ export type ChatInfoRowKey =
   | 'department'
   | 'agyLogin'
   | 'codexLogin'
+  | 'codexModelSource'
   | 'grokLogin'
   | 'search'
   | 'searchFiles'
@@ -142,6 +143,8 @@ export interface ChatInfoInput {
   agyLogin?: { state: AgyLoginDisplayState; detail: string } | null;
   /** #6173 —— Codex 节点登录状态与一键 Device Code 登录/切号入口（仅 codex_login_capable === true 时传入）。 */
   codexLogin?: { state: CodexLoginState | null; account: string | null; detail: string } | null;
+  /** #6198 —— Codex 模型来源行（官方账号 / 全局 Provider · <Provider> / 来源未确认），独立于 codexLogin 是否存在。 */
+  codexModelSource?: { detail: string } | null;
   /** #6175 —— Grok 节点登录状态与一键 Device Code 登录/切号入口（仅 grok_login_capable === true 时传入）。 */
   grokLogin?: { state: GrokLoginState | null; account: string | null; detail: string } | null;
   /** #5993 —— 「模型与运行时」右侧摘要（如当前模型或运行时名称）。 */
@@ -161,12 +164,14 @@ export function chatInfoGroups(input: ChatInfoInput): ChatInfoRow[][] {
     if (input.department) head.push({ key: 'department', kind: 'link', label: '所属部门', detail: input.department.editable === false ? `${input.department.label}（只读）` : input.department.label });
     if (input.agyLogin) head.push({ key: 'agyLogin', kind: 'link', label: 'Antigravity 账号', detail: input.agyLogin.detail });
     if (input.codexLogin) head.push({ key: 'codexLogin', kind: 'link', label: 'Codex 账号', detail: input.codexLogin.detail });
+    if (input.codexModelSource) head.push({ key: 'codexModelSource', kind: 'link', label: '模型来源', detail: input.codexModelSource.detail });
     if (input.grokLogin) head.push({ key: 'grokLogin', kind: 'link', label: 'Grok 账号', detail: input.grokLogin.detail });
     groups.push(head);
-  } else if (input.agyLogin || input.codexLogin || input.grokLogin) {
+  } else if (input.agyLogin || input.codexLogin || input.codexModelSource || input.grokLogin) {
     const authRows: ChatInfoRow[] = [];
     if (input.agyLogin) authRows.push({ key: 'agyLogin', kind: 'link', label: 'Antigravity 账号', detail: input.agyLogin.detail });
     if (input.codexLogin) authRows.push({ key: 'codexLogin', kind: 'link', label: 'Codex 账号', detail: input.codexLogin.detail });
+    if (input.codexModelSource) authRows.push({ key: 'codexModelSource', kind: 'link', label: '模型来源', detail: input.codexModelSource.detail });
     if (input.grokLogin) authRows.push({ key: 'grokLogin', kind: 'link', label: 'Grok 账号', detail: input.grokLogin.detail });
     groups.push(authRows);
   }
@@ -272,6 +277,7 @@ export function chatInfoRowVisual(key: ChatInfoRowKey): ChatInfoRowVisual {
     case 'section:permissions': return { icon: 'shield-checkmark-outline', tone: 'neutral' };
     case 'agyLogin': return { icon: 'person-circle-outline', tone: 'accent' };
     case 'codexLogin': return { icon: 'person-circle-outline', tone: 'accent' };
+    case 'codexModelSource': return { icon: 'swap-horizontal-outline', tone: 'accent' };
     case 'grokLogin': return { icon: 'person-circle-outline', tone: 'accent' };
     default: return { icon: 'ellipse-outline', tone: 'neutral' };
   }

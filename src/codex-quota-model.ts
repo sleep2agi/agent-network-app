@@ -58,6 +58,19 @@ export interface ParsedCodexQuota {
   fiveHour: ParsedCodexQuotaWindow | null;
   weekly: ParsedCodexQuotaWindow | null;
   credits: ParsedCodexQuotaCredits | null;
+  /** Explicit server-reported exhausted signal (`balance_exhausted === true`). */
+  balance_exhausted?: boolean;
+}
+
+/**
+ * Format a Codex remaining percentage without misclassifying positive sub-1% values (`0.4%`) as `0%` exhausted.
+ * - `<= 0` → `0%`
+ * - `0 < r < 1` → `<1%`
+ * - `>= 1` → `${Math.round(r)}%`
+ */
+export function formatCodexRemainingPct(window: Pick<ParsedCodexQuotaWindow, 'remaining_pct' | 'display_pct'>): string {
+  if (window.remaining_pct > 0 && window.remaining_pct < 1) return '<1%';
+  return `${window.display_pct}%`;
 }
 
 export interface CodexQuotaViewModel {
@@ -171,7 +184,8 @@ function parseWindowSlot(raw: unknown): {
       used_pct: pct.used_pct,
       remaining_pct: pct.remaining_pct,
       display_pct: displayPct,
-      exhausted: displayPct === 0,
+      // Strictly raw <= 0 is exhausted; positive sub-1% (e.g. 0.4%) MUST NOT be rounded into exhausted 0%.
+      exhausted: pct.remaining_pct <= 0,
       window_minutes: raw.window_minutes as number,
       resets_at: sanitizeIso(raw.resets_at),
     },
@@ -261,7 +275,7 @@ export function parseCodexQuotaSnapshot(raw: unknown): ParsedCodexQuota | null {
         used_pct: pct5.used_pct,
         remaining_pct: pct5.remaining_pct,
         display_pct: displayPct,
-        exhausted: displayPct === 0,
+        exhausted: pct5.remaining_pct <= 0,
         window_minutes: CODEX_FIVE_HOUR_MINUTES,
         resets_at: sanitizeIso(raw.five_hour_reset_at),
       };
@@ -276,7 +290,7 @@ export function parseCodexQuotaSnapshot(raw: unknown): ParsedCodexQuota | null {
         used_pct: pctW.used_pct,
         remaining_pct: pctW.remaining_pct,
         display_pct: displayPct,
-        exhausted: displayPct === 0,
+        exhausted: pctW.remaining_pct <= 0,
         window_minutes: CODEX_WEEKLY_MINUTES,
         resets_at: sanitizeIso(raw.weekly_reset_at),
       };
@@ -292,6 +306,7 @@ export function parseCodexQuotaSnapshot(raw: unknown): ParsedCodexQuota | null {
     fiveHour,
     weekly,
     credits: parseCodexCredits(raw.credits),
+    balance_exhausted: raw.balance_exhausted === true,
   };
 }
 
@@ -467,8 +482,8 @@ export function buildCodexQuotaViewModel(
   if (!fiveHour && !weekly) return null;
 
   const due = inspectCodexQuotaDue(parsed, nowMs);
-  const short5 = fiveHour ? `5h ${fiveHour.display_pct}%` : null;
-  const shortW = weekly ? `${lang === 'en' ? 'Wk' : '周'} ${weekly.display_pct}%` : null;
+  const short5 = fiveHour ? `5h ${formatCodexRemainingPct(fiveHour)}` : null;
+  const shortW = weekly ? `${lang === 'en' ? 'Wk' : '周'} ${formatCodexRemainingPct(weekly)}` : null;
   const parts = [short5, shortW].filter(Boolean) as string[];
   const panelSummary = parts.join(' · ');
 
@@ -481,16 +496,18 @@ export function buildCodexQuotaViewModel(
   const a11ySegments: string[] = [];
   if (fiveHour) {
     const reset5 = formatCodexFiveHourReset(fiveHour.resets_at, nowMs, lang);
+    const pctStr = formatCodexRemainingPct(fiveHour);
     const pctPart = lang === 'en'
-      ? `5-hour quota ${fiveHour.display_pct}% left${fiveHour.exhausted ? ', exhausted' : ''}`
-      : `5 小时额度剩余 ${fiveHour.display_pct}%${fiveHour.exhausted ? '，已用尽' : ''}`;
+      ? `5-hour quota ${pctStr} left${fiveHour.exhausted ? ', exhausted' : ''}`
+      : `5 小时额度剩余 ${pctStr}${fiveHour.exhausted ? '，已用尽' : ''}`;
     a11ySegments.push(reset5 ? `${pctPart}，${reset5}` : pctPart);
   }
   if (weekly) {
     const resetW = formatCodexWeeklyReset(weekly.resets_at, nowMs, lang);
+    const pctStr = formatCodexRemainingPct(weekly);
     const pctPart = lang === 'en'
-      ? `Weekly quota ${weekly.display_pct}% left${weekly.exhausted ? ', exhausted' : ''}`
-      : `周额度剩余 ${weekly.display_pct}%${weekly.exhausted ? '，已用尽' : ''}`;
+      ? `Weekly quota ${pctStr} left${weekly.exhausted ? ', exhausted' : ''}`
+      : `周额度剩余 ${pctStr}${weekly.exhausted ? '，已用尽' : ''}`;
     a11ySegments.push(resetW ? `${pctPart}，${resetW}` : pctPart);
   }
 
