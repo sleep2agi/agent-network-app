@@ -17,6 +17,8 @@ import {
   evaluateOperatorInstallAuth,
   getRuntimeInstallEntry,
   idleInstallEntry,
+  isCodexInstallUnconfirmedGate,
+  isRuntimeSelectableOnDaemon,
   partitionWizardRuntimes,
   phaseDisplayLabel,
   reducePollResult,
@@ -406,6 +408,58 @@ const stdDaemon: HostSupervisorDaemon = {
   ck('post-install readback not_logged_in clears install phase and never promotes to ready',
     needsLogin.phase === 'idle' && needsLogin.announcement.includes('登录'));
 
+  // Post-install readback: missing codex-app-server or unknown -> unconfirmed AND locked out of 可选 AI!
+  const missingCodexDaemon: HostSupervisorDaemon = {
+    ...stdDaemon,
+    runtime_readiness: {
+      'claude-agent-sdk': { ok: true, state: 'ready' },
+      'opencode-cli': { ok: true, state: 'ready' },
+      'grok-build-acp': { ok: false, state: 'not_logged_in', reason: '未登录' },
+      'codex-sdk': { ok: false, state: 'no_network', reason: '网络不通' },
+    },
+  };
+  const unknownCodexDaemon: HostSupervisorDaemon = {
+    ...stdDaemon,
+    runtime_readiness: {
+      ...stdDaemon.runtime_readiness,
+      'codex-app-server': { ok: false, state: 'unknown', reason: '检测超时' },
+    },
+  };
+  const unconfMissing = reducePostInstallReadback(cur, 1, missingCodexDaemon, 455);
+  const unconfUnknown = reducePostInstallReadback(cur, 1, unknownCodexDaemon, 456);
+  const ownerAuth2 = evaluateOperatorInstallAuth(ownerMe, 'net-a');
+  const partMissing = partitionWizardRuntimes({
+    runtimes: SAMPLE_RUNTIMES,
+    daemon: missingCodexDaemon,
+    query: '',
+    selectedRuntimeId: 'claude-agent-sdk',
+    advancedOpen: false,
+    auth: ownerAuth2,
+    installEntry: unconfMissing,
+  });
+  const partUnknown = partitionWizardRuntimes({
+    runtimes: SAMPLE_RUNTIMES,
+    daemon: unknownCodexDaemon,
+    query: '',
+    selectedRuntimeId: 'claude-agent-sdk',
+    advancedOpen: false,
+    auth: ownerAuth2,
+    installEntry: unconfUnknown,
+  });
+  ck('succeeded -> missing/unknown keeps Codex unconfirmed, non-selectable, in 尚未启用 with refresh enabled, while legacy idle host remains selectable',
+    unconfMissing.phase === 'unconfirmed'
+    && unconfMissing.requestId === null
+    && unconfUnknown.phase === 'unconfirmed'
+    && isCodexInstallUnconfirmedGate(unconfMissing)
+    && !isRuntimeSelectableOnDaemon(missingCodexDaemon, 'codex-app-server', unconfMissing)
+    && !isRuntimeSelectableOnDaemon(unknownCodexDaemon, 'codex-app-server', unconfUnknown)
+    && isRuntimeSelectableOnDaemon(missingCodexDaemon, 'codex-app-server', idleInstallEntry(0))
+    && isRuntimeSelectableOnDaemon(unknownCodexDaemon, 'codex-app-server', idleInstallEntry(0))
+    && partMissing.availableVisibleCount === 2
+    && partMissing.unavailableItems.some(i => i.runtime.id === 'codex-app-server' && i.canOneClickInstall && i.shortReason === '安装结果待确认')
+    && partUnknown.availableVisibleCount === 2
+    && partUnknown.unavailableItems.some(i => i.runtime.id === 'codex-app-server' && i.canOneClickInstall && i.shortReason === '安装结果待确认'));
+
   // Post-install readback: still missing_cli -> stays unconfirmed
   const stillMissing = reducePostInstallReadback(cur, 1, stdDaemon, 460);
   ck('post-install readback still missing_cli stays unconfirmed', stillMissing.phase === 'unconfirmed');
@@ -418,8 +472,8 @@ const stdDaemon: HostSupervisorDaemon = {
       'codex-app-server': { ok: true, state: 'ready', version: '0.177.4' },
     },
   }, 500);
-  ck('post-install readback ready announces Codex 已可用',
-    readyDone.phase === 'ready' && readyDone.announcement === 'Codex 已可用');
+  ck('post-install readback ready announces Codex 已可用 and unlocks gate',
+    readyDone.phase === 'ready' && readyDone.announcement === 'Codex 已可用' && !isCodexInstallUnconfirmedGate(readyDone));
 
   // Sanitized error mapping never leaks raw paths / secrets
   ck('describeRuntimeInstallError maps allowlisted codes and drops raw paths/secrets',
@@ -457,16 +511,22 @@ const stdDaemon: HostSupervisorDaemon = {
   const unavailIdx = wizSrc.indexOf('<UnavailableAiSection');
   const genIdx = wizSrc.indexOf('testID="opencode-generation-options"');
   const provIdx = wizSrc.indexOf('<WizardHubProviderPicker');
-  ck('CreateNodeWizardScreen mounts UnavailableAiSection right after 可选 AI and before 代际/Provider, replacing old UnavailableAi',
+  ck('CreateNodeWizardScreen mounts UnavailableAiSection right after 可选 AI and before 代际/Provider, replacing old UnavailableAi, with unified unconfirmed gate, epoch guard, honest recheck, and focusin guard',
     availIdx > 0 && unavailIdx > availIdx && unavailIdx < genIdx && unavailIdx < provIdx
     && !wizSrc.includes('<UnavailableAi ')
-    && wizSrc.includes('testID="runtime-install-live-region"'));
+    && wizSrc.includes('testID="runtime-install-live-region"')
+    && wizSrc.includes('isCodexInstallUnconfirmedGate(installEntry)')
+    && wizSrc.includes('snapshotAppliedEpochRef')
+    && wizSrc.includes('检测结果待确认')
+    && wizSrc.includes("addEventListener('focusin'"));
 
-  ck('UnavailableAiSection enforces >=64 row height, >=88x44 install button, >=44x44 actions, AA contrast, and unavailableAiCommand',
+  ck('UnavailableAiSection enforces >=64 row height, >=88x44 install button, >=44x44 actions, AA contrast, real icon testIDs, and unavailableAiCommand',
     secSrc.includes('minHeight: 64,')
     && secSrc.includes('minWidth: 88,')
     && secSrc.includes('minHeight: 44,')
     && secSrc.includes('pickAccessibleColor(')
+    && secSrc.includes('testID="create-runtime-recheck-icon"')
+    && secSrc.includes('testID={`unavailable-help-icon-${id}`}')
     && secSrc.includes("unavailableAiCommand('codex-app-server', 'missing_cli')"));
 }
 

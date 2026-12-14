@@ -169,7 +169,7 @@ export function UnavailableAiSection({
                 {recheckBusy ? (
                   <ActivityIndicator size="small" color={c.icon} />
                 ) : (
-                  <Ionicons name="refresh-outline" size={15} color={c.icon} />
+                  <Ionicons testID="create-runtime-recheck-icon" name="refresh-outline" size={15} color={c.icon} />
                 )}
                 <Text style={[styles.headerActionText, { color: c.fg }]}>
                   {recheckBusy ? '检测中…' : '重新检测'}
@@ -262,7 +262,12 @@ export function UnavailableAiSection({
                             setFocusedId('codex-refresh');
                             onCodexInstallControlFocusChange?.(true);
                           }}
-                          onBlur={() => setFocusedId(cur => (cur === 'codex-refresh' ? null : cur))}
+                          onBlur={(e: any) => {
+                            setFocusedId(cur => (cur === 'codex-refresh' ? null : cur));
+                            if (Platform.OS !== 'web' || e?.nativeEvent?.relatedTarget) {
+                              onCodexInstallControlFocusChange?.(false);
+                            }
+                          }}
                           style={({ pressed, hovered }: any) => {
                             const c = tonalColors(pressed, hovered, surfaceBg);
                             return [
@@ -294,7 +299,12 @@ export function UnavailableAiSection({
                             setFocusedId('codex-retry');
                             onCodexInstallControlFocusChange?.(true);
                           }}
-                          onBlur={() => setFocusedId(cur => (cur === 'codex-retry' ? null : cur))}
+                          onBlur={(e: any) => {
+                            setFocusedId(cur => (cur === 'codex-retry' ? null : cur));
+                            if (Platform.OS !== 'web' || e?.nativeEvent?.relatedTarget) {
+                              onCodexInstallControlFocusChange?.(false);
+                            }
+                          }}
                           style={({ pressed, hovered }: any) => {
                             const c = tonalColors(pressed, hovered, surfaceBg);
                             return [
@@ -326,7 +336,12 @@ export function UnavailableAiSection({
                             setFocusedId('codex-install');
                             onCodexInstallControlFocusChange?.(true);
                           }}
-                          onBlur={() => setFocusedId(cur => (cur === 'codex-install' ? null : cur))}
+                          onBlur={(e: any) => {
+                            setFocusedId(cur => (cur === 'codex-install' ? null : cur));
+                            if (Platform.OS !== 'web' || e?.nativeEvent?.relatedTarget) {
+                              onCodexInstallControlFocusChange?.(false);
+                            }
+                          }}
                           style={({ pressed, hovered }: any) => {
                             const c = tonalColors(pressed, hovered, surfaceBg);
                             return [
@@ -371,6 +386,7 @@ export function UnavailableAiSection({
                             <View style={styles.inlineRow}>
                               <Text style={[styles.helpToggleText, { color: c.fg }]}>如何启用</Text>
                               <Ionicons
+                                testID={`unavailable-help-icon-${id}`}
                                 name={helpOpen ? 'chevron-down' : 'chevron-forward'}
                                 size={14}
                                 color={c.icon}

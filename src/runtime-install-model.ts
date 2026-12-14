@@ -141,6 +141,17 @@ export type CodexInstallEligibility =
       guidance: string;
     };
 
+/** 本次安装已启动且尚未获新 `ready` 确认的 Codex 锁门：仅作用于存在在途/未确认安装态的本次安装，绝不影响无安装历史的老主机。 */
+export function isCodexInstallUnconfirmedGate(
+  entry: Pick<RuntimeInstallEntry, 'phase'> | null | undefined,
+): boolean {
+  if (!entry) return false;
+  return entry.phase === 'installing'
+    || entry.phase === 'verifying'
+    || entry.phase === 'rechecking'
+    || entry.phase === 'unconfirmed';
+}
+
 /** 严格门槛：仅 codex-app-server 满足 6 项条件才返回 canInstall: true；SDK 绝不复制入口。 */
 export function evaluateCodexInstallEligibility(input: {
   runtimeId: string;
@@ -148,8 +159,9 @@ export function evaluateCodexInstallEligibility(input: {
   supported: boolean;
   readinessState: ReadinessState | null;
   auth: OperatorInstallAuth;
+  installEntry?: Pick<RuntimeInstallEntry, 'phase'> | null;
 }): CodexInstallEligibility {
-  const { runtimeId, daemon, supported, readinessState, auth } = input;
+  const { runtimeId, daemon, supported, readinessState, auth, installEntry } = input;
   if (runtimeId !== INSTALLABLE_CODEX_RUNTIME_ID) {
     return { canInstall: false, blockReason: 'not_codex_primary', guidance: '' };
   }
@@ -162,13 +174,15 @@ export function evaluateCodexInstallEligibility(input: {
   if (readinessState === 'no_network') {
     return { canInstall: false, blockReason: 'not_missing_cli', guidance: '检查主机网络或代理' };
   }
-  if (readinessState !== 'missing_cli') {
+  // 本次安装已启动但回读缺项或 unknown（unconfirmed）：保留原行进度/刷新状态控件，禁止提前放行或隐藏刷新入口
+  const activeInstallLock = isCodexInstallUnconfirmedGate(installEntry);
+  if (readinessState !== 'missing_cli' && !activeInstallLock) {
     return { canInstall: false, blockReason: 'not_missing_cli', guidance: '' };
   }
   if (!auth.allowed) {
     return { canInstall: false, blockReason: 'forbidden', guidance: '无权在此主机安装，请联系管理员' };
   }
-  if (daemon.online !== true) {
+  if (daemon.online !== true && !activeInstallLock) {
     return { canInstall: false, blockReason: 'offline', guidance: '主机已离线，请恢复连接后再试' };
   }
   if (!daemonSupportsRuntimeInstallRoute(daemon)) {
@@ -291,7 +305,14 @@ export function isRuntimeSupportedByDaemon(daemon: HostSupervisorDaemon, id: str
   return supported.includes(id);
 }
 
-export function isRuntimeSelectableOnDaemon(daemon: HostSupervisorDaemon, id: string): boolean {
+export function isRuntimeSelectableOnDaemon(
+  daemon: HostSupervisorDaemon,
+  id: string,
+  codexInstallEntry?: Pick<RuntimeInstallEntry, 'phase'> | null,
+): boolean {
+  if (id === INSTALLABLE_CODEX_RUNTIME_ID && isCodexInstallUnconfirmedGate(codexInstallEntry)) {
+    return false;
+  }
   if (!isRuntimeSupportedByDaemon(daemon, id)) return false;
   const rawState = hasReadiness(daemon) ? daemon.runtime_readiness?.[id]?.state : undefined;
   if (rawState === 'unsupported_version') return false;
@@ -301,7 +322,7 @@ export function isRuntimeSelectableOnDaemon(daemon: HostSupervisorDaemon, id: st
 /**
  * 统一拆分 Step 2 的「可选 AI · N」与「尚未启用 · M」：
  * - 遵循 runtime-readiness.ts 的 state 与支持列表（`union(runtimes_supported, keys(runtime_readiness))`）；
- * - 缺上报不判失败，unknown 保留在「可选 AI」；
+ * - 缺上报不判失败，unknown 保留在「可选 AI」；但本次安装未确认（installing/verifying/rechecking/unconfirmed）的 Codex 统一锁定在「尚未启用」；
  * - 各 ID 在两组间全局唯一（最多出现一次）；
  * - 父被阻断时可用的子项（如 codex-sdk）独立提升进「可选 AI」；
  * - 尚未启用组中，Codex 可一键安装时排首位（其次 codex-app-server 缺 CLI 排前，其余保序）。
@@ -313,8 +334,9 @@ export function partitionWizardRuntimes(input: {
   selectedRuntimeId: string;
   advancedOpen: boolean;
   auth: OperatorInstallAuth;
+  installEntry?: Pick<RuntimeInstallEntry, 'phase'> | null;
 }): WizardRuntimePartition {
-  const { runtimes, daemon, query, selectedRuntimeId, advancedOpen, auth } = input;
+  const { runtimes, daemon, query, selectedRuntimeId, advancedOpen, auth, installEntry } = input;
   const declared = Array.isArray(daemon.runtimes_supported) && daemon.runtimes_supported.length > 0;
   const supportedSet = new Set(declared ? daemon.runtimes_supported! : []);
   const readinessObj = hasReadiness(daemon) ? daemon.runtime_readiness! : null;
@@ -327,7 +349,9 @@ export function partitionWizardRuntimes(input: {
   };
 
   const scopedRuntimes = runtimes.filter(r => inScope(r.id));
-  const allowedSet = new Set(scopedRuntimes.filter(r => isRuntimeSelectableOnDaemon(daemon, r.id)).map(r => r.id));
+  const allowedSet = new Set(
+    scopedRuntimes.filter(r => isRuntimeSelectableOnDaemon(daemon, r.id, installEntry)).map(r => r.id),
+  );
 
   const availableGroups: AvailablePrimaryGroup[] = [];
   const seenAvailable = new Set<string>();
@@ -392,13 +416,19 @@ export function partitionWizardRuntimes(input: {
       supported,
       readinessState: effectiveState,
       auth,
+      installEntry: r.id === INSTALLABLE_CODEX_RUNTIME_ID ? installEntry : null,
     });
+    const isCodexUnconfirmedRow = r.id === INSTALLABLE_CODEX_RUNTIME_ID
+      && isCodexInstallUnconfirmedGate(installEntry)
+      && effectiveState !== 'missing_cli'
+      && effectiveState !== 'not_logged_in'
+      && effectiveState !== 'no_network';
     allUnavailable.push({
       runtime: r,
       supported,
       readinessState: effectiveState,
       rawState,
-      shortReason: shortUnavailableReason(rawState ?? effectiveState, supported),
+      shortReason: isCodexUnconfirmedRow ? '安装结果待确认' : shortUnavailableReason(rawState ?? effectiveState, supported),
       eligibility,
       canOneClickInstall: eligibility.canInstall,
       guidance: unavailableGuidanceFor({
@@ -682,6 +712,7 @@ export function reducePostInstallReadback(
     return {
       ...current,
       phase: 'unconfirmed',
+      requestId: null,
       announcement: '安装结果待确认，可刷新状态',
       updatedAt: now,
     };
@@ -691,6 +722,7 @@ export function reducePostInstallReadback(
     return {
       ...current,
       phase: 'ready',
+      requestId: null,
       errorCode: null,
       errorMessage: null,
       announcement: 'Codex 已可用',
@@ -713,6 +745,7 @@ export function reducePostInstallReadback(
   return {
     ...current,
     phase: 'unconfirmed',
+    requestId: null,
     announcement: '安装结果待确认，可刷新状态',
     updatedAt: now,
   };
