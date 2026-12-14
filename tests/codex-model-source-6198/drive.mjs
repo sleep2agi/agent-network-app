@@ -498,11 +498,11 @@ async function openChatPage(opts) {
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
-  await page.goto(web.url, { waitUntil: 'domcontentloaded' });
-  await page.locator(tid('session-row-示例-A')).first().waitFor({ timeout: 15000 });
-  await page.locator(tid('session-row-示例-A')).first().click();
+  await page.goto(`${web.url}?safeAreaSim=0,0,0,0`, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => !!window.__anetLayoutSweep, null, { timeout: 20000 });
+  await page.locator('[data-agent-alias="示例-A"]').first().click({ timeout: 20000 });
   await page.locator(tid('composer-model-entry')).first().waitFor({ timeout: 15000 });
-  await page.waitForTimeout(350);
+  await page.waitForTimeout(450);
   return { ctx, page, errors };
 }
 
@@ -827,8 +827,8 @@ try {
       runtime: 'codex-app-server-sdk',
     });
     await page.locator(tid('chat-header-more')).first().click();
-    await page.locator(tid('chat-info-row-section:model')).waitFor({ timeout: 8000 });
-    await page.locator(tid('chat-info-row-section:model')).click();
+    await page.locator(tid('chat-info-row-section-model')).waitFor({ timeout: 8000 });
+    await page.locator(tid('chat-info-row-section-model')).click();
     await page.locator(tid('node-model-source-row')).waitFor({ timeout: 10000 });
     const ndDetail = (await page.locator(tid('node-model-source-detail')).textContent() || '').trim();
     const ndResetHint = (await page.locator(tid('node-model-source-return-reset-hint')).textContent() || '').trim();
@@ -1050,7 +1050,9 @@ try {
         ck(`contrast [${style}/${mode}] ${r.name}`, r.found && r.ratio >= r.min && r.opacity === 1, JSON.stringify(r));
       }
 
-      // Keyboard-focus option row to measure real 2px focus ring contrast (≥3:1)
+      // Keyboard-focus option row (Tab ensures keyboard modality, then ArrowDown lands on an option row) to measure real 2px focus ring contrast (≥3:1)
+      await page.keyboard.press('Tab');
+      await page.waitForTimeout(50);
       await page.keyboard.press('ArrowDown');
       await page.waitForTimeout(80);
       const focusMetrics = await measureRealContrast(page, [

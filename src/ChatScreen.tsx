@@ -7118,7 +7118,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             </Pressable>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={composerModelLabel ? t('chat.modelEntryA11y', { value: composerModelLabel }) : t('chat.modelSheetOpen')}
+                  accessibilityLabel={codexUnifiedPickerEnabled ? t('chat.modelEntryA11y', { value: composerModelLabel }) : (footerDisplayModel ? t('chat.modelEntryA11y', { value: footerDisplayModel }) : t('chat.modelSheetOpen'))}
                   testID="composer-model-entry"
                   onPress={toggleModelPalette}
                   style={({ pressed }: any) => [styles.desktopPillTouch, pressed && { opacity: 0.7 }]}
@@ -7339,7 +7339,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         <View style={styles.composerModelLeft}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={composerModelLabel ? t('chat.modelEntryA11y', { value: composerModelLabel }) : t('chat.modelSheetOpen')}
+            accessibilityLabel={codexUnifiedPickerEnabled ? t('chat.modelEntryA11y', { value: composerModelLabel }) : (footerDisplayModel ? t('chat.modelEntryA11y', { value: footerDisplayModel }) : t('chat.modelSheetOpen'))}
             onPress={toggleModelPalette}
             style={({ pressed }) => [styles.composerModelTouch, pressed && { opacity: 0.65 }]}
             testID="composer-model-entry"
