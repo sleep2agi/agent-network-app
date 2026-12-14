@@ -54,6 +54,7 @@ import {
   refreshCodexModelSourceSwitch,
   resolveCodexSourceAuthorization,
   resolveCodexSourceGate,
+  resolveConfirmedCodexDisplay,
   subscribeCodexSourceHubAuth,
   subscribeCodexSourceSwitch,
   type CodexHubProviderCandidate,
@@ -390,8 +391,8 @@ export default function CodexModelSourcePicker({
   safeBottom = 0,
   cfg,
   nodeId,
-  projection,
-  effectiveModel,
+  projection: rawProjection,
+  effectiveModel: rawEffectiveModel,
   officialModels,
   codexQuota,
   rawQuota,
@@ -414,6 +415,17 @@ export default function CodexModelSourcePicker({
 
   const scopeKey = useMemo(() => codexModelSourceScopeKey(cfg, nodeId), [cfg, nodeId]);
   const switchState = useCodexSourceSwitchState(scopeKey);
+  // #6198 R1: separate raw candidate readback from confirmed UI display while switching / pending_idle / unconfirmed.
+  const confirmedDisplay = useMemo(
+    () => resolveConfirmedCodexDisplay({
+      rawProjection,
+      switchState,
+      rawActiveModel: rawEffectiveModel,
+    }),
+    [rawProjection, switchState, rawEffectiveModel],
+  );
+  const projection = confirmedDisplay.projection;
+  const effectiveModel = confirmedDisplay.activeModel;
   const [query, setQuery] = useState('');
   const [providersState, setProvidersState] = useState<
     | { kind: 'loading' }
@@ -1317,7 +1329,7 @@ export interface CodexModelSourceRowCardProps {
  * 1-tap return to official account, and pending/unconfirmed/failed inline states).
  */
 export function CodexModelSourceRowCard({
-  projection,
+  projection: rawProjection,
   switchState,
   canSwitch,
   officialExhausted = false,
@@ -1331,6 +1343,7 @@ export function CodexModelSourceRowCard({
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
   const fallbackStyles = useMemo(makeFallbackStyles, [colors.bg, colors.card, colors.border]);
 
+  const { projection } = resolveConfirmedCodexDisplay({ rawProjection, switchState });
   if (!projection.isCodex) return null;
 
   const surfaceBg = colors.card;

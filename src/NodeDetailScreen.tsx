@@ -119,6 +119,7 @@ import {
   isOfficialCodexQuotaExhausted,
   reconcileCodexSourceSnapshot,
   refreshCodexModelSourceSwitch,
+  resolveConfirmedCodexDisplay,
   sanitizeCodexModelSource,
 } from './codex-model-source';
 import GrokLoginCard, { GrokLoginModal } from './GrokLoginCard';
@@ -933,7 +934,14 @@ export default function NodeDetailScreen({
     : (node?.agy_login_state === 'needs_login' || node?.agy_login_state === 'not_logged_in' || s.agy_login_state === 'needs_login' || s.agy_login_state === 'not_logged_in' ? 'needs_login' : 'unknown');
   const codexProjection = extractCodexLoginProjection(node, s);
   const codexQuota = extractCodexQuota(node, s);
-  const codexSourceProjection = extractCodexModelSourceProjection({ node, session: s });
+  const codexRawSourceProjection = extractCodexModelSourceProjection({ node, session: s });
+  const codexConfirmedDisplay = resolveConfirmedCodexDisplay({
+    rawProjection: codexRawSourceProjection,
+    switchState: codexSourceSwitchState,
+    rawActiveModel: node?.model ?? s.model ?? null,
+  });
+  const codexSourceProjection = codexConfirmedDisplay.projection;
+  const codexDisplayedModel = codexConfirmedDisplay.activeModel;
   nodeLoadRef.current = () => { void load(); };
   const canSwitchCodexSource = nodeCodexSourceAuth.canSwitch;
   const canManageCodexHubProviders = nodeCodexSourceAuth.canManageHubProviders;
@@ -949,14 +957,14 @@ export default function NodeDetailScreen({
     rawQuota: codexRawQuota,
     nowMs: nodeCodexQuotaNowMs,
   });
-  const codexOfficialModels = codexSourceProjection.status === 'official_account' && (node?.codex_models?.length ?? 0) > 0
+  const codexOfficialModels = codexRawSourceProjection.status === 'official_account' && (node?.codex_models?.length ?? 0) > 0
     ? (node?.codex_models ?? [])
     : (getCachedOfficialCodexModels(codexSourceScopeKey)?.models ?? []);
-  if (codexSourceScopeKey && codexSourceProjection.status === 'official_account' && node?.codex_models?.length) {
-    cacheOfficialCodexModels(codexSourceScopeKey, codexSourceProjection.source, node.codex_models, node.codex_model_efforts);
+  if (codexSourceScopeKey && codexRawSourceProjection.status === 'official_account' && node?.codex_models?.length) {
+    cacheOfficialCodexModels(codexSourceScopeKey, codexRawSourceProjection.source, node.codex_models, node.codex_model_efforts);
   }
   if (codexSourceScopeKey) {
-    reconcileCodexSourceSnapshot(codexSourceScopeKey, codexSourceProjection.source, node?.model ?? s.model ?? null);
+    reconcileCodexSourceSnapshot(codexSourceScopeKey, codexRawSourceProjection.source, node?.model ?? s.model ?? null);
   }
   const readNodeCodexSourceSnapshot = async () => {
     if (!effectiveNodeId) return null;
@@ -2148,7 +2156,7 @@ export default function NodeDetailScreen({
           cfg={effectiveCfg}
           nodeId={effectiveNodeId}
           projection={codexSourceProjection}
-          effectiveModel={node?.model ?? s.model ?? null}
+          effectiveModel={codexDisplayedModel}
           officialModels={codexOfficialModels}
           codexQuota={codexQuota}
           rawQuota={codexRawQuota}

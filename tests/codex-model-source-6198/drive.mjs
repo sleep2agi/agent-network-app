@@ -1195,55 +1195,135 @@ try {
     await ctx.close();
   }
 
-  // R1 Item 1 E2E (a): wrong-ID & in-flight GET + coincidentally matching new snapshot MUST NOT unlock until matching succeeded receipt!
+  // R1 Item 1 + #88564 E2E (a): wrong-ID & in-flight GET + coincidentally matching new snapshot MUST NOT unlock OR move checkmark/summary/low-quota bar until matching succeeded receipt!
   {
-    const { ctx, page } = await openChatPage({
+    const { ctx, page, errors } = await openChatPage({
       width: 390, height: 844, themeStyle: 'neutral', themeMode: 'light',
       quotaMode: 'low8', sourceMode: 'official', rpcMode: 'wrong_id_matching_snap',
     });
+    const assertPinnedOfficialDuringUnconfirmed = async (phaseLabel) => {
+      const offChk = await page.locator(tid('codex-source-opt-official-gpt-5.4-check')).count();
+      const offAria = await page.locator(tid('codex-source-opt-official-gpt-5.4')).getAttribute('aria-checked');
+      const dsChk = await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat-check')).count();
+      const dsAria = await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).getAttribute('aria-checked');
+      const unconfVis = await page.locator(tid('codex-source-unconfirmed-banner')).isVisible();
+      const comp = (await page.locator(tid('composer-model')).first().textContent() || '').trim();
+      const fbCount = await page.locator(tid('chat-codex-quota-fallback')).count();
+      ck(`R1 #88564 (${phaseLabel}): official keeps sole check & aria-checked=true, target unchecked/false, composer & low-quota bar preserved`,
+        unconfVis && offChk === 1 && offAria === 'true' && dsChk === 0 && dsAria === 'false' && comp === '官方 · gpt-5.4' && fbCount === 1,
+        `unconf=${unconfVis} offChk=${offChk}/${offAria} dsChk=${dsChk}/${dsAria} comp=${comp} fb=${fbCount}`);
+    };
     await page.locator(tid('composer-model-entry')).first().click();
     await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).waitFor({ timeout: 8000 });
     await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).click();
     await page.locator(tid('codex-source-unconfirmed-banner')).waitFor({ timeout: 8000 });
-    // Even though server snapshot ALREADY shows DeepSeek gen 2, refresh with mismatch & in_progress MUST stay unconfirmed!
+    // Refresh with wrong request_id (`mismatch`) while server snapshot ALREADY shows DeepSeek gen 2 → MUST hold official display!
     await page.locator(tid('codex-source-refresh-status')).click();
     await page.waitForTimeout(300);
-    const stillUnconfMismatch = await page.locator(tid('codex-source-unconfirmed-banner')).isVisible();
+    await assertPinnedOfficialDuringUnconfirmed('wrong_id mismatch');
+    // Refresh with `in_progress` → STILL holds official display!
     await page.evaluate(() => { window.__f6198.wrongIdPollPhase = 'in_progress'; });
     await page.locator(tid('codex-source-refresh-status')).click();
     await page.waitForTimeout(300);
-    const stillUnconfPending = await page.locator(tid('codex-source-unconfirmed-banner')).isVisible();
-    // Now matching succeeded receipt arrives → unlocks with total POST === 1!
+    await assertPinnedOfficialDuringUnconfirmed('wrong_id in_progress');
+    // Close picker → check ChatInfoPanel STILL says 官方账号 → reopen picker → STILL holds official display!
+    await page.locator(tid('codex-source-picker-close')).click();
+    await page.locator(tid('codex-source-picker')).waitFor({ state: 'hidden', timeout: 5000 });
+    await page.locator(tid('chat-header-more')).first().click();
+    await page.locator(tid('chat-info-row-codexModelSource')).waitFor({ timeout: 8000 });
+    const infoDuringWrongId = (await page.locator(tid('chat-info-row-codexModelSource-detail')).textContent() || '').trim();
+    ck('R1 #88564 (wrong_id close/reopen): ChatInfoPanel 模型来源 stays 官方账号', infoDuringWrongId === '官方账号', infoDuringWrongId);
+    await page.locator(tid('chat-info-back')).click();
+    await page.locator(tid('chat-info-panel')).waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
+    await page.locator(tid('composer-model-entry')).first().click();
+    await page.locator(tid('codex-source-unconfirmed-banner')).waitFor({ timeout: 5000 });
+    await assertPinnedOfficialDuringUnconfirmed('wrong_id after reopen');
+    // Now matching succeeded receipt arrives → checkmark moves ONCE, low-quota bar dismissed, total POST === 1!
     await page.evaluate(() => { window.__f6198.wrongIdPollPhase = 'succeeded'; });
     await page.locator(tid('codex-source-refresh-status')).click();
     await page.waitForTimeout(400);
     const unlockedOk = (await page.locator(tid('codex-source-unconfirmed-banner')).count()) === 0;
+    const offAfter = await page.locator(tid('codex-source-opt-official-gpt-5.4-check')).count();
+    const offAriaAfter = await page.locator(tid('codex-source-opt-official-gpt-5.4')).getAttribute('aria-checked');
+    const dsAfter = await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat-check')).count();
+    const dsAriaAfter = await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).getAttribute('aria-checked');
+    const compAfter = (await page.locator(tid('composer-model')).first().textContent() || '').trim();
+    const fbAfter = await page.locator(tid('chat-codex-quota-fallback')).count();
     const totalPosts = await page.evaluate(() => window.__f6198.postCalls.length);
-    ck('R1 Item 1 E2E: mismatch/in-flight GET + matching snapshot never unlocks; unlocks only on matching succeeded receipt (total POST=1)',
-      stillUnconfMismatch && stillUnconfPending && unlockedOk && totalPosts === 1,
-      `mismatch=${stillUnconfMismatch} pending=${stillUnconfPending} unlocked=${unlockedOk} posts=${totalPosts}`);
+    ck('R1 Item 1 + #88564 E2E: wrong_id/in-flight unlocks & moves checkmark ONCE only on matching succeeded receipt (total POST=1)',
+      unlockedOk && offAfter === 0 && offAriaAfter === 'false' && dsAfter === 1 && dsAriaAfter === 'true' && compAfter === 'DeepSeek · deepseek-chat' && fbAfter === 0 && totalPosts === 1 && errors.length === 0,
+      `unlocked=${unlockedOk} off=${offAfter}/${offAriaAfter} ds=${dsAfter}/${dsAriaAfter} comp=${compAfter} fb=${fbAfter} posts=${totalPosts}`);
     await ctx.close();
   }
 
-  // R1 Item 1 E2E (b): source.model matches target (`deepseek-chat`) BUT model_effective conflicts (`gpt-5.4`)!
+  // R1 Item 1 + #88564 E2E (b): source.model matches target (`deepseek-chat`) BUT model_effective conflicts (`gpt-5.4`)!
+  // Captures steady-state conflict PNG 19 proving official checkmark + composer + low-quota bar stay intact while target shows 尚未确认 (unchecked)!
   {
-    const { ctx, page } = await openChatPage({
-      width: 390, height: 844, themeStyle: 'neutral', themeMode: 'light',
+    const { ctx, page, errors } = await openChatPage({
+      width: 1280, height: 900, themeStyle: 'warm-glow', themeMode: 'light',
       quotaMode: 'low8', sourceMode: 'official', rpcMode: 'model_conflict',
     });
+    const assertConflictPinned = async (label) => {
+      const stayedUnconf = await page.locator(tid('codex-source-unconfirmed-banner')).isVisible();
+      const offChk = await page.locator(tid('codex-source-opt-official-gpt-5.4-check')).count();
+      const offAria = await page.locator(tid('codex-source-opt-official-gpt-5.4')).getAttribute('aria-checked');
+      const dsChk = await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat-check')).count();
+      const dsAria = await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).getAttribute('aria-checked');
+      const dsStatus = (await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat-status-text')).textContent() || '').trim();
+      const comp = (await page.locator(tid('composer-model')).first().textContent() || '').trim();
+      const fbVis = await page.locator(tid('chat-codex-quota-fallback')).isVisible();
+      ck(`R1 #88564 model_conflict (${label}): sole official check & aria-checked=true, DeepSeek unchecked/false with 尚未确认, composer & low-quota bar preserved`,
+        stayedUnconf && offChk === 1 && offAria === 'true' && dsChk === 0 && dsAria === 'false' && dsStatus === '尚未确认' && comp === '官方 · gpt-5.4' && fbVis,
+        `unconf=${stayedUnconf} off=${offChk}/${offAria} ds=${dsChk}/${dsAria}/${dsStatus} comp=${comp} fb=${fbVis}`);
+    };
     await page.locator(tid('composer-model-entry')).first().click();
     await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).waitFor({ timeout: 8000 });
     await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).click();
     await page.locator(tid('codex-source-unconfirmed-banner')).waitFor({ timeout: 8000 });
-    const stayedUnconf = await page.locator(tid('codex-source-unconfirmed-banner')).isVisible();
+    await assertConflictPinned('initial');
+    // Close picker → verify ChatInfoPanel STILL shows 官方账号 + low-quota bar → reopen picker → STILL pinned!
+    await page.locator(tid('codex-source-picker-close')).click();
+    await page.locator(tid('codex-source-picker')).waitFor({ state: 'hidden', timeout: 5000 });
+    await page.locator(tid('chat-header-more')).first().click();
+    await page.locator(tid('chat-info-row-codexModelSource')).waitFor({ timeout: 8000 });
+    const infoConflict = (await page.locator(tid('chat-info-row-codexModelSource-detail')).textContent() || '').trim();
+    const infoFbConflict = await page.locator(tid('chat-info-codex-quota-fallback-bar')).isVisible();
+    ck('R1 #88564 model_conflict: ChatInfoPanel keeps 官方账号 & low-quota bar during conflict',
+      infoConflict === '官方账号' && infoFbConflict, `${infoConflict} | fb=${infoFbConflict}`);
+    await page.keyboard.press('Escape');
+    await page.locator(tid('chat-info-panel')).waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(200);
+    await page.locator(tid('composer-model-entry')).first().click();
+    await page.locator(tid('codex-source-unconfirmed-banner')).waitFor({ timeout: 5000 });
+    await assertConflictPinned('after close/reopen');
+    // Capture steady-state same-HEAD conflict PNG 19!
+    await saveSteadyShot(
+      page,
+      '19-conflict-unconfirmed-no-premature-check.png',
+      [
+        tid('codex-source-picker'),
+        tid('codex-source-unconfirmed-banner'),
+        tid('codex-source-opt-official-gpt-5.4-check'),
+        tid('codex-source-opt-hub-p_deepseek-deepseek-chat-status-text'),
+        tid('chat-codex-quota-fallback'),
+        tid('composer-model-entry'),
+      ],
+    );
+    // Now resolve model_effective → click read-only 刷新状态 → checkmark moves ONCE, low-quota bar dismissed, total POST === 1!
     await page.evaluate(() => { window.__f6198.effectiveModelOverride = 'deepseek-chat'; });
     await page.locator(tid('codex-source-refresh-status')).click();
     await page.waitForTimeout(400);
     const resolvedAfterMatch = (await page.locator(tid('codex-source-unconfirmed-banner')).count()) === 0;
+    const offAfter = await page.locator(tid('codex-source-opt-official-gpt-5.4-check')).count();
+    const offAriaAfter = await page.locator(tid('codex-source-opt-official-gpt-5.4')).getAttribute('aria-checked');
+    const dsAfter = await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat-check')).count();
+    const dsAriaAfter = await page.locator(tid('codex-source-opt-hub-p_deepseek-deepseek-chat')).getAttribute('aria-checked');
+    const compAfter = (await page.locator(tid('composer-model')).first().textContent() || '').trim();
+    const fbAfter = await page.locator(tid('chat-codex-quota-fallback')).count();
     const totalPosts = await page.evaluate(() => window.__f6198.postCalls.length);
-    ck('R1 Item 1 E2E: conflicting model_effective blocks confirmation until resolved (total POST=1)',
-      stayedUnconf && resolvedAfterMatch && totalPosts === 1,
-      `stayed=${stayedUnconf} resolved=${resolvedAfterMatch} posts=${totalPosts}`);
+    ck('R1 Item 1 + #88564 E2E: conflicting model_effective holds official display until resolved, then transitions ONCE (total POST=1)',
+      resolvedAfterMatch && offAfter === 0 && offAriaAfter === 'false' && dsAfter === 1 && dsAriaAfter === 'true' && compAfter === 'DeepSeek · deepseek-chat' && fbAfter === 0 && totalPosts === 1 && errors.length === 0,
+      `resolved=${resolvedAfterMatch} off=${offAfter}/${offAriaAfter} ds=${dsAfter}/${dsAriaAfter} comp=${compAfter} fb=${fbAfter} posts=${totalPosts}`);
     await ctx.close();
   }
 

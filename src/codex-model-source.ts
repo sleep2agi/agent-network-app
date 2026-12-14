@@ -258,6 +258,102 @@ type ProjectionSessionLike = Partial<Pick<Session, 'runtime' | 'codex_provider_s
 };
 type ProjectionConfigLike = Partial<Pick<NodeConfigRead, 'runtime' | 'codex_provider_switch_capable' | 'codex_model_source'>>;
 
+function buildCodexModelSourceProjection(
+  isCodex: boolean,
+  runtime: string | null,
+  switchCapable: boolean,
+  source: CodexModelSourceSnapshot | null,
+): CodexModelSourceProjection {
+  if (!isCodex) {
+    return {
+      isCodex: false,
+      runtime,
+      switchCapable: false,
+      source: null,
+      status: 'unconfirmed',
+      shortLabel: '',
+      rowDetail: '',
+      providerLabel: null,
+      providerId: null,
+    };
+  }
+  if (!source) {
+    return {
+      isCodex: true,
+      runtime,
+      switchCapable,
+      source: null,
+      status: 'unconfirmed',
+      shortLabel: '来源未确认',
+      rowDetail: '来源未确认',
+      providerLabel: null,
+      providerId: null,
+    };
+  }
+  if (source.kind === 'hub_provider') {
+    const label = source.provider_label || source.provider_id || '全局 Provider';
+    return {
+      isCodex: true,
+      runtime,
+      switchCapable,
+      source,
+      status: 'hub_provider',
+      shortLabel: label,
+      rowDetail: `全局 Provider · ${label}`,
+      providerLabel: label,
+      providerId: source.provider_id ?? null,
+    };
+  }
+  return {
+    isCodex: true,
+    runtime,
+    switchCapable,
+    source,
+    status: 'official_account',
+    shortLabel: '官方',
+    rowDetail: '官方账号',
+    providerLabel: null,
+    providerId: null,
+  };
+}
+
+/**
+ * Separate raw candidate readback from confirmed UI display.
+ *
+ * While a switch for the current scope/writeGen is `switching`, `pending_idle`, or `unconfirmed`,
+ * ALL three entries (ChatInfoPanel, bottom-bar composer/picker, NodeDetail) and official quota
+ * fallback/badge attribution stay pinned to `previousSource` / `previousModel` so an unconfirmed
+ * or conflicting candidate snapshot NEVER prematurely moves checkmarks, flips summaries, or
+ * dismisses the official low-quota banner.
+ */
+export function resolveConfirmedCodexDisplay(input: {
+  rawProjection: CodexModelSourceProjection;
+  switchState: CodexSourceSwitchPhase;
+  rawActiveModel?: string | null;
+}): {
+  projection: CodexModelSourceProjection;
+  activeModel: string | null;
+} {
+  const { rawProjection, switchState, rawActiveModel = null } = input;
+  if (
+    !rawProjection.isCodex
+    || (switchState.kind !== 'switching' && switchState.kind !== 'pending_idle' && switchState.kind !== 'unconfirmed')
+  ) {
+    return { projection: rawProjection, activeModel: rawActiveModel };
+  }
+  const heldSource = switchState.previousSource ?? null;
+  const heldModel = switchState.previousModel ?? heldSource?.model ?? null;
+  return {
+    projection: buildCodexModelSourceProjection(
+      true,
+      rawProjection.runtime,
+      rawProjection.switchCapable,
+      heldSource,
+    ),
+    activeModel: heldModel,
+  };
+}
+
 /**
  * Extract the authoritative Codex model source & switch capability across `/api/nodes/:id/config`,
  * `/api/nodes`, and `/api/status`.
@@ -276,17 +372,7 @@ export function extractCodexModelSourceProjection(input: {
   const runtime = (config?.runtime ?? node?.runtime ?? session?.runtime ?? null) || null;
   const isCodex = isCodexRuntime(runtime);
   if (!isCodex) {
-    return {
-      isCodex: false,
-      runtime,
-      switchCapable: false,
-      source: null,
-      status: 'unconfirmed',
-      shortLabel: '',
-      rowDetail: '',
-      providerLabel: null,
-      providerId: null,
-    };
+    return buildCodexModelSourceProjection(false, runtime, false, null);
   }
 
   const nodeSnap = isRecord(node?.config_snapshot) ? node.config_snapshot : null;
@@ -313,46 +399,7 @@ export function extractCodexModelSourceProjection(input: {
     source = pickFresherCodexModelSource(source, c);
   }
 
-  if (!source) {
-    return {
-      isCodex: true,
-      runtime,
-      switchCapable,
-      source: null,
-      status: 'unconfirmed',
-      shortLabel: '来源未确认',
-      rowDetail: '来源未确认',
-      providerLabel: null,
-      providerId: null,
-    };
-  }
-
-  if (source.kind === 'hub_provider') {
-    const label = source.provider_label || source.provider_id || '全局 Provider';
-    return {
-      isCodex: true,
-      runtime,
-      switchCapable,
-      source,
-      status: 'hub_provider',
-      shortLabel: label,
-      rowDetail: `全局 Provider · ${label}`,
-      providerLabel: label,
-      providerId: source.provider_id ?? null,
-    };
-  }
-
-  return {
-    isCodex: true,
-    runtime,
-    switchCapable,
-    source,
-    status: 'official_account',
-    shortLabel: '官方',
-    rowDetail: '官方账号',
-    providerLabel: null,
-    providerId: null,
-  };
+  return buildCodexModelSourceProjection(true, runtime, switchCapable, source);
 }
 
 /**

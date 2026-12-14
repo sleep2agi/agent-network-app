@@ -239,6 +239,7 @@ import {
   isCodexSourceWriteLocked,
   isOfficialCodexQuotaExhausted,
   reconcileCodexSourceSnapshot,
+  resolveConfirmedCodexDisplay,
   sanitizeCodexModelSource,
 } from './codex-model-source';
 import { GrokLoginModal } from './GrokLoginCard';
@@ -5292,7 +5293,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     ),
     [codexActiveNode, controlSession, effectiveEntry?.config],
   );
-  const codexSourceProjection = useMemo(
+  const codexRawSourceProjection = useMemo(
     () => extractCodexModelSourceProjection({
       node: codexActiveNode,
       session: controlSession,
@@ -5310,6 +5311,18 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   );
   const codexSourceSwitchState = useCodexSourceSwitchState(codexSourceScopeKey);
   const codexSourceWriteLocked = isCodexSourceWriteLocked(codexSourceScopeKey);
+  // #6198 R1: keep displayed source/model/quota attribution pinned to confirmed previousSource/previousModel
+  // while switching / pending_idle / unconfirmed so conflicting or unverified snapshots never move checkmarks early.
+  const codexConfirmedDisplay = useMemo(
+    () => resolveConfirmedCodexDisplay({
+      rawProjection: codexRawSourceProjection,
+      switchState: codexSourceSwitchState,
+      rawActiveModel: footerDisplayModel || footerModel || null,
+    }),
+    [codexRawSourceProjection, codexSourceSwitchState, footerDisplayModel, footerModel],
+  );
+  const codexSourceProjection = codexConfirmedDisplay.projection;
+  const codexDisplayedModel = codexConfirmedDisplay.activeModel;
   const codexViewerCan = (codexActiveNode as Pick<HubNode, 'viewer_can'> | null | undefined)?.viewer_can ?? targetNode?.viewer_can ?? null;
   // #6198 R1: fail-closed authorization shared across all 3 entries (including external 切回官方账号).
   const codexSourceAuth = useCodexSourceAuth({
@@ -5342,7 +5355,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     [codexQuota, codexRawQuota, codexQuotaNowMs],
   );
   const codexOfficialModels = useMemo(() => {
-    if (codexSourceProjection.status === 'official_account') {
+    if (codexRawSourceProjection.status === 'official_account') {
       const live = effectiveEntry?.config?.codex_models
         ?? (codexActiveNode as Pick<HubNode, 'codex_models'> | null | undefined)?.codex_models
         ?? targetNode?.codex_models
@@ -5350,26 +5363,26 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       if (live && live.length > 0) return live;
     }
     return getCachedOfficialCodexModels(codexSourceScopeKey)?.models ?? [];
-  }, [codexSourceProjection.status, effectiveEntry?.config?.codex_models, codexActiveNode, targetNode?.codex_models, codexSourceScopeKey]);
+  }, [codexRawSourceProjection.status, effectiveEntry?.config?.codex_models, codexActiveNode, targetNode?.codex_models, codexSourceScopeKey]);
 
   // Cache official-source catalog strictly under `(scopeKey, official_account)` so third-party models never leak in.
   useEffect(() => {
-    if (!codexSourceScopeKey || codexSourceProjection.status !== 'official_account') return;
+    if (!codexSourceScopeKey || codexRawSourceProjection.status !== 'official_account') return;
     const liveModels = effectiveEntry?.config?.codex_models
       ?? (codexActiveNode as Pick<HubNode, 'codex_models'> | null | undefined)?.codex_models
       ?? targetNode?.codex_models;
     const liveEfforts = effectiveEntry?.config?.codex_model_efforts
       ?? (codexActiveNode as Pick<HubNode, 'codex_model_efforts'> | null | undefined)?.codex_model_efforts
       ?? targetNode?.codex_model_efforts;
-    cacheOfficialCodexModels(codexSourceScopeKey, codexSourceProjection.source, liveModels, liveEfforts);
-  }, [codexSourceScopeKey, codexSourceProjection.status, codexSourceProjection.source, effectiveEntry?.config?.codex_models, effectiveEntry?.config?.codex_model_efforts, codexActiveNode, targetNode?.codex_models, targetNode?.codex_model_efforts]);
+    cacheOfficialCodexModels(codexSourceScopeKey, codexRawSourceProjection.source, liveModels, liveEfforts);
+  }, [codexSourceScopeKey, codexRawSourceProjection.status, codexRawSourceProjection.source, effectiveEntry?.config?.codex_models, effectiveEntry?.config?.codex_model_efforts, codexActiveNode, targetNode?.codex_models, targetNode?.codex_model_efforts]);
 
-  // Auto-reconcile pending_idle / unconfirmed switch once a fresher snapshot confirms target source + model + generation.
+  // Auto-reconcile pending_idle / unconfirmed switch once a fresher raw snapshot confirms target source + model + generation.
   useEffect(() => {
     if (!codexSourceScopeKey) return;
     const eff = effectiveEntry?.config?.model_effective ?? effectiveEntry?.config?.model ?? footerDisplayModel ?? null;
-    reconcileCodexSourceSnapshot(codexSourceScopeKey, codexSourceProjection.source, eff);
-  }, [codexSourceScopeKey, codexSourceProjection.source, effectiveEntry?.config?.model_effective, effectiveEntry?.config?.model, footerDisplayModel]);
+    reconcileCodexSourceSnapshot(codexSourceScopeKey, codexRawSourceProjection.source, eff);
+  }, [codexSourceScopeKey, codexRawSourceProjection.source, effectiveEntry?.config?.model_effective, effectiveEntry?.config?.model, footerDisplayModel]);
 
   const readCodexSourceSnapshot = useCallback(async () => {
     const startedCfg = cfg;
@@ -5767,7 +5780,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const composerModelLabel = codexUnifiedPickerEnabled
     ? formatCodexComposerSummary({
         projection: codexSourceProjection,
-        effectiveModel: footerDisplayModel || footerModel || null,
+        effectiveModel: codexDisplayedModel,
         fallbackLabel: modelFixedByNode ? t('chat.modelFixed') : t('chat.modelSelect'),
       })
     : (footerDisplayModel || footerModel ? footerShortModel : (modelFixedByNode ? t('chat.modelFixed') : t('chat.modelSelect')));
@@ -7737,7 +7750,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           cfg={cfg}
           nodeId={codexNodeId}
           projection={codexSourceProjection}
-          effectiveModel={footerDisplayModel || footerModel || null}
+          effectiveModel={codexDisplayedModel}
           officialModels={codexOfficialModels}
           codexQuota={codexQuota}
           rawQuota={codexRawQuota}

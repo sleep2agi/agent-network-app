@@ -35,6 +35,7 @@ import {
   resetCodexSourceSwitchStoreForTests,
   resolveCodexSourceAuthorization,
   resolveCodexSourceGate,
+  resolveConfirmedCodexDisplay,
   sanitizeCodexModelSource,
 } from './codex-model-source';
 import { chatInfoGroups, chatInfoRowVisual } from './chat-info-model';
@@ -523,6 +524,81 @@ await (async () => {
     readSnapshot: async () => null,
   });
   ck('external ChatScreen model/variant/agent write lock blocks Codex source switch (mutex)', extBlocked.status === 'blocked');
+
+  // R1 re-review (#88564): resolveConfirmedCodexDisplay holds original checkmark, 3-entry summaries & low-quota banner during switching/pending_idle/unconfirmed even when raw candidate snapshot already shows target!
+  const candidateDeepSeekProj = extractCodexModelSourceProjection({
+    node: {
+      runtime: 'codex-app-server',
+      codex_provider_switch_capable: true,
+      codex_model_source: {
+        kind: 'hub_provider',
+        provider_id: 'p_ds',
+        provider_label: 'DeepSeek',
+        protocol: 'openai-chat-completions',
+        model: 'deepseek-chat',
+        generation: 2,
+        pending: false,
+      },
+    },
+  });
+  const lowWeeklyQuota = parseCodexQuotaSnapshot({
+    status: 'ok',
+    observed_at: new Date().toISOString(),
+    secondary: { used_pct: 92, remaining_pct: 8, window_minutes: CODEX_WEEKLY_MINUTES, resets_at: new Date(Date.now() + 7200_000).toISOString() },
+  });
+  const unconfState = {
+    kind: 'unconfirmed' as const,
+    scopeKey: scopeA,
+    writeGen: 1,
+    targetKind: 'hub_provider' as const,
+    targetProviderId: 'p_ds',
+    targetProviderLabel: 'DeepSeek',
+    targetModel: 'deepseek-chat',
+    previousSource: { kind: 'official_account' as const, provider_id: null, provider_label: null, protocol: null, model: 'gpt-5.4', revision: null, generation: 1, pending: false, updated_at: null },
+    previousModel: 'gpt-5.4',
+    requestId: 'req_conflict',
+    receiptVerified: true,
+    expectedGeneration: 2,
+    reason: 'model_conflict',
+  };
+  const held = resolveConfirmedCodexDisplay({
+    rawProjection: candidateDeepSeekProj,
+    switchState: unconfState,
+    rawActiveModel: 'deepseek-chat',
+  });
+  const heldOffChecked = isCodexSourceModelSelected({
+    activeSource: held.projection.source,
+    activeModel: held.activeModel,
+    candidateKind: 'official_account',
+    candidateModel: 'gpt-5.4',
+  });
+  const heldTargetChecked = isCodexSourceModelSelected({
+    activeSource: held.projection.source,
+    activeModel: held.activeModel,
+    candidateKind: 'hub_provider',
+    candidateProviderId: 'p_ds',
+    candidateModel: 'deepseek-chat',
+  });
+  const heldComposer = formatCodexComposerSummary({ projection: held.projection, effectiveModel: held.activeModel, fallbackLabel: '选择模型' });
+  const heldBanner = evaluateCodexQuotaFallback({ projection: held.projection, codexQuota: lowWeeklyQuota });
+  const idleAfter = resolveConfirmedCodexDisplay({
+    rawProjection: candidateDeepSeekProj,
+    switchState: { kind: 'idle' },
+    rawActiveModel: 'deepseek-chat',
+  });
+  const idleBanner = evaluateCodexQuotaFallback({ projection: idleAfter.projection, codexQuota: lowWeeklyQuota });
+  ck('R1 #88564: during switching/pending_idle/unconfirmed with conflicting candidate snapshot, display pins official checkmark/summary/quota until idle',
+    held.projection.status === 'official_account'
+    && held.projection.rowDetail === '官方账号'
+    && heldComposer === '官方 · gpt-5.4'
+    && heldOffChecked === true
+    && heldTargetChecked === false
+    && heldBanner?.severity === 'low'
+    && heldBanner?.text === '官方周额度剩 8% · 切换全局 Provider'
+    && idleAfter.projection.status === 'hub_provider'
+    && idleAfter.projection.rowDetail === '全局 Provider · DeepSeek'
+    && idleBanner === null,
+    { heldComposer, heldOffChecked, heldTargetChecked, heldBanner: heldBanner?.text, idleDetail: idleAfter.projection.rowDetail });
 })();
 
 // ── 5. ChatInfoPanel row placement (both branches, independent of codexLogin) ──
