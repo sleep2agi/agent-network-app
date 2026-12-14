@@ -232,13 +232,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const formCardRef = useRef<View>(null);
   const formCardYRef = useRef(0);
   const saveStatusRef = useRef<View>(null);
-  const scrollYRef = useRef(0);
-  const viewportHeightRef = useRef(0);
   const revealSaveRef = useRef<{ epoch: number; y: number } | null>(null);
-  // Browsers can scroll the focused field between throttled RN scroll events.
-  const currentScrollY = (): number => isWeb
-    ? scrollRef.current?.getScrollableNode()?.scrollTop ?? scrollYRef.current
-    : scrollYRef.current;
+  const currentScrollY = (): number => scrollRef.current?.getNativeScrollRef()?.scrollTop ?? 0;
   const fieldRefs = useRef<Partial<Record<HubProviderFieldKey, any>>>({});
   const fieldYRef = useRef<Partial<Record<HubProviderFieldKey, number>>>({});
   const pendingFocusFieldRef = useRef<HubProviderFieldKey | null>(null);
@@ -360,22 +355,22 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     const request = revealSaveRef.current;
     if (!request || ['idle', 'saving', 'testing'].includes(saveTest.phase)) return;
     const frame = requestAnimationFrame(() => {
+      if (revealSaveRef.current !== request || saveFlowEpoch.current !== request.epoch) return;
+      revealSaveRef.current = null;
+      const scroll = scrollRef.current;
+      const panel = scroll?.getNativeScrollRef();
       const status = saveStatusRef.current;
-      const card = formCardRef.current;
-      if (!status || !card) return;
-      status.measureLayout(card, (_x, offset, _width, height) => {
-        if (revealSaveRef.current !== request || saveFlowEpoch.current !== request.epoch || saveStatusRef.current !== status) return;
-        revealSaveRef.current = null;
-        const viewport = viewportHeightRef.current;
-        const y = currentScrollY();
-        if (Math.abs(y - request.y) > 2) return;
-        const top = formCardYRef.current + offset;
-        const bottom = top + height;
-        if (viewport <= 0 || top < y || bottom <= y + viewport) return;
-        // For a tall diagnostic keep the first line visible and leave the rest scrollable.
-        const next = Math.min(top - 12, bottom + 12 - viewport);
-        if (next > y) scrollRef.current?.scrollTo({ y: next, animated: false });
-      });
+      if (!scroll || !panel || !status) return;
+      const y = panel.scrollTop;
+      if (Math.abs(y - request.y) > 2) return;
+      // Measure both edges in the same frame and coordinate space. An earlier
+      // onLayout for the row can miss an inset or a change in header height.
+      const view = panel.getBoundingClientRect();
+      const result = status.getBoundingClientRect();
+      if (view.height <= 0 || result.height <= 0 || result.top < view.top || result.bottom <= view.bottom) return;
+      // For a tall diagnostic keep the first line visible and leave the rest scrollable.
+      const delta = Math.min(result.top - view.top - 12, result.bottom - view.bottom + 12);
+      if (delta > 0) scroll.scrollTo({ y: y + delta, animated: false });
     });
     return () => cancelAnimationFrame(frame);
   }, [saveTest]);
@@ -3546,12 +3541,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     <ScrollView
       ref={scrollRef}
       testID="hub-providers-real"
-      onLayout={e => {
-        viewportHeightRef.current = e.nativeEvent.layout.height;
-        setPanelWidth(Math.round(e.nativeEvent.layout.width));
-      }}
-      scrollEventThrottle={16}
-      onScroll={isWeb ? undefined : e => { scrollYRef.current = e.nativeEvent.contentOffset.y; }}
+      onLayout={e => setPanelWidth(Math.round(e.nativeEvent.layout.width))}
       onScrollBeginDrag={() => { revealSaveRef.current = null; }}
       style={{ flex: 1, backgroundColor: colors.bg }}
       keyboardShouldPersistTaps="handled"

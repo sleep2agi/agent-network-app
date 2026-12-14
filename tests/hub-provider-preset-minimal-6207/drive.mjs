@@ -579,7 +579,7 @@ async function checkProviderProtocols() {
 // Cover the real scroll container, including the mobile navigation inset.
 // Check the receipt without locator.click() or scrolling it into view.
 async function checkSaveFeedback() {
-  for (const kind of ['save', 'failed', 'moved', 'visible']) {
+  for (const kind of ['save', 'failed', 'inset', 'moved', 'visible']) {
     const phone = kind === 'visible';
     const { ctx, page, pageErrors } = await openProviderPage(
       phone ? { width: 390, height: 844 } : { width: 1280, height: 860 },
@@ -597,6 +597,11 @@ async function checkSaveFeedback() {
       await get('field-label').fill('团队网关');
       await get('field-key').fill('TEST-ONLY-feedback');
       const button = get(kind === 'failed' ? 'save-and-test' : 'save');
+      // A container inset separates the form's actual origin from the row's
+      // onLayout origin. The receipt must still fit without test-side scrolling.
+      if (kind === 'inset') await get('form-card').evaluate(card => {
+        card.parentElement.style.paddingTop = '32px';
+      });
       await button.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
       await page.evaluate(k => {
         if (k === 'failed') window.__f6207.testMode = 'auth_fail';
@@ -611,11 +616,16 @@ async function checkSaveFeedback() {
       await receipt.getByText(kind === 'failed' ? /已保存，测试未通过/ : /Hub 已确认保存/).waitFor({ timeout: 6000 });
       await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
       if (kind !== 'moved') {
-        await page.waitForFunction(() => {
-          const view = document.querySelector('[data-testid="hub-providers-real"]').getBoundingClientRect();
-          const status = document.querySelector('[data-testid="hub-provider-save-test-status"]').getBoundingClientRect();
-          return status.top >= view.top && status.bottom <= view.bottom + 1;
-        }, undefined, { timeout: 4000 });
+        try {
+          await page.waitForFunction(() => {
+            const view = document.querySelector('[data-testid="hub-providers-real"]').getBoundingClientRect();
+            const status = document.querySelector('[data-testid="hub-provider-save-test-status"]').getBoundingClientRect();
+            return status.top >= view.top && status.bottom <= view.bottom + 1;
+          }, undefined, { timeout: 4000 });
+        } catch (cause) {
+          const geometry = { kind, startY, y: await scrollY(), view: await panel.boundingBox(), result: await receipt.boundingBox() };
+          throw new Error('Save receipt out of view ' + JSON.stringify(geometry), { cause });
+        }
       }
       const y = await scrollY();
       const bounds = await panel.boundingBox();
