@@ -231,6 +231,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const scrollRef = useRef<ScrollView | null>(null);
   const formCardRef = useRef<View>(null);
   const formCardYRef = useRef(0);
+  const saveStatusRef = useRef<View>(null);
+  const saveActionsRef = useRef<View>(null);
+  const revealSaveRef = useRef<number | null>(null);
   const fieldRefs = useRef<Partial<Record<HubProviderFieldKey, any>>>({});
   const fieldYRef = useRef<Partial<Record<HubProviderFieldKey, number>>>({});
   const pendingFocusFieldRef = useRef<HubProviderFieldKey | null>(null);
@@ -344,6 +347,45 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     pendingFocusFieldRef.current = null;
     focusField(pending, { scroll: pending !== 'key' });
   }, [advancedExpanded, credentialMode, form.id, form.revision]);
+
+  // Clearing a credential or updating hints can change the scroll offset
+  // without any input. Cancel on an actual gesture, including small scrolls.
+  useEffect(() => {
+    if (!isWeb) return;
+    const panel = scrollRef.current?.getNativeScrollRef();
+    if (!(panel instanceof HTMLElement)) return;
+    const cancel = () => { revealSaveRef.current = null; };
+    const events = ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const;
+    for (const name of events) panel.addEventListener(name, cancel, { capture: true, passive: true });
+    return () => {
+      for (const name of events) panel.removeEventListener(name, cancel, true);
+    };
+  }, [isWeb]);
+
+  // Only follow a submit or retry while its action area is still in view.
+  useEffect(() => {
+    const request = revealSaveRef.current;
+    if (!request || ['idle', 'saving', 'testing'].includes(saveTest.phase)) return;
+    const frame = requestAnimationFrame(() => {
+      if (revealSaveRef.current !== request || saveFlowEpoch.current !== request) return;
+      revealSaveRef.current = null;
+      const scroll = scrollRef.current;
+      const panel = scroll?.getNativeScrollRef();
+      const actions = saveActionsRef.current;
+      const status = saveStatusRef.current;
+      if (!scroll || !panel || !actions || !status) return;
+      // Measure both edges in the same frame and coordinate space. An earlier
+      // onLayout for the row can miss an inset or a change in header height.
+      const view = panel.getBoundingClientRect();
+      const result = status.getBoundingClientRect();
+      if (view.height <= 0 || result.height <= 0 || result.top < view.top || result.bottom <= view.bottom) return;
+      if (actions.getBoundingClientRect().top >= view.bottom) return;
+      // For a tall diagnostic keep the first line visible and leave the rest scrollable.
+      const delta = Math.min(result.top - view.top - 12, result.bottom - view.bottom + 12);
+      if (delta > 0) scroll.scrollTo({ y: panel.scrollTop + delta, animated: false });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [saveTest]);
 
   const load = async () => {
     if (locked.current) return;
@@ -1203,6 +1245,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     locked.current = true;
     const runEpoch = saveFlowEpoch.current + 1;
     saveFlowEpoch.current = runEpoch;
+    revealSaveRef.current = runEpoch;
     cardTestEpoch.current += 1;
     setBusy(true);
     setActiveSubmitMode(mode);
@@ -1398,6 +1441,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     locked.current = true;
     const runEpoch = saveFlowEpoch.current + 1;
     saveFlowEpoch.current = runEpoch;
+    revealSaveRef.current = runEpoch;
     cardTestEpoch.current += 1;
     setBusy(true);
     setActiveSubmitMode('save_and_test');
@@ -1647,6 +1691,12 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       )
     : null;
 
+  // The form already announces this save. A second live region in the
+  // header both repeats it and moves the form while the response arrives.
+  const inlineSaveNote = saveTest.phase !== 'idle' && (
+    note.startsWith('hubProvider.saveAndTest.') || note === 'hubProvider.saving' || note === 'hubProvider.saved'
+    || (note === 'hubProvider.unconfirmed' && saveTest.phase === 'save_unconfirmed')
+  );
   const editorOpen = !!(activePreset || form.revision || form.id || advancedExpanded || activePendingLock || submitAttempted);
   const shortPhone = winWidth < 600 && winHeight < 800;
   const compactPreset = editorOpen && (winWidth < 370 || shortPhone || (customEditor && winWidth < 600)) && !expandSmallPresets
@@ -2468,7 +2518,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       {customEditor ? credentialsAndSummary : null}
 
       {/* Primary & secondary action buttons */}
-      <View style={{ gap: 10 }}>
+      <View ref={saveActionsRef} collapsable={false} style={{ gap: 10 }}>
         {testAvailability.canSaveAndTest ? (
           <View
             style={{
@@ -2679,6 +2729,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           );
           return (
             <View
+              ref={saveStatusRef}
+              collapsable={false}
               testID="hub-provider-save-test-status"
               accessibilityLiveRegion="polite"
               style={{
@@ -3502,7 +3554,10 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       ref={scrollRef}
       testID="hub-providers-real"
       onLayout={e => setPanelWidth(Math.round(e.nativeEvent.layout.width))}
-      style={{ flex: 1, backgroundColor: colors.bg }}
+      onScrollBeginDrag={() => { revealSaveRef.current = null; }}
+      // A changing hint above the form must not make Chromium move the
+      // viewport. That scroll looks just like the reader leaving the form.
+      style={{ flex: 1, backgroundColor: colors.bg, ...(isWeb ? { overflowAnchor: 'none' } : {}) }}
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={{
         alignSelf: 'center', width: '100%', maxWidth: 1352,
@@ -3542,7 +3597,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             </Text>
           </View>
         )}
-        {!!note && (saveTest.phase === 'idle' || !note.startsWith('hubProvider.saveAndTest.')) && (
+        {!!note && !inlineSaveNote && (
           <Text testID="hub-provider-status" accessibilityLiveRegion="polite" style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
             {t(note)}
           </Text>
