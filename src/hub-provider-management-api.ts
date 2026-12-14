@@ -10,6 +10,7 @@ import {
   resolveHubProviderEndpointForProtocol,
   type HubProvider,
   type HubProviderForm,
+  type HubProviderProtocol,
 } from './hub-provider-management';
 import {
   parseHubProviderBindings,
@@ -97,7 +98,9 @@ export async function saveHubProviderConfig(cfg: HubConfig, form: HubProviderFor
     );
     // Graceful legacy Hub fallback (#6258): pre-#6257 Hubs reject the optional `endpoints` key
     // synchronously with `invalid_hub_provider` before writing storage; retry once without `endpoints`.
-    if (attempt.parsed.kind === 'error' && attempt.errorCode === 'invalid_hub_provider' && input.endpoints) {
+    // A validation error on an edit can be a modern Hub rejecting bad fields.
+    // Never overwrite a shared configuration by re-sending it with fewer endpoints.
+    if (form.revision === 0 && attempt.parsed.kind === 'error' && attempt.errorCode === 'invalid_hub_provider' && input.endpoints) {
       const { endpoints: _ignored, ...legacyInput } = input;
       sentEndpoints = undefined;
       attempt = await rpcWithErrorCode(
@@ -229,11 +232,12 @@ export async function testHubProviderConfig(
   cfg: HubConfig,
   providerId: string,
   signal: AbortSignal,
+  protocol?: HubProviderProtocol,
 ): Promise<HubProviderTestOutcome> {
   const res = await boundedProviderRestFetch(
     cfg,
     `/api/providers/${encodeURIComponent(providerId)}/test`,
-    { method: 'POST', body: '{}' },
+    { method: 'POST', body: JSON.stringify(protocol ? { protocol } : {}) },
     signal,
     20_000,
   );
@@ -251,6 +255,9 @@ export async function testHubProviderConfig(
     }
     return { kind: 'error', error: typeof parsed?.error === 'string' ? parsed.error : undefined };
   }
+  // An old Hub may silently ignore the selector and probe its primary endpoint.
+  // Only attach an explicit protocol test to a matching response.
+  if (protocol && result.probe.protocol !== protocol) return { kind: 'error', error: 'protocol_unconfirmed' };
   return { kind: 'ok', result };
 }
 

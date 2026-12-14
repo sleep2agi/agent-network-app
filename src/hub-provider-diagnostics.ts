@@ -1,7 +1,7 @@
 // #6103 (parent #6097) — Pure diagnostics, parsers & drift helpers for Hub Global Provider
 // connectivity test (/test), cross-runtime bindings (/bindings) and batch sync (/sync).
 // Zero React Native imports so all rules are fast and directly unit-testable.
-import { isValidHubProviderModelId, parseHubProvider, type HubProvider, type HubProviderVerification } from './hub-provider-management';
+import { isHubProviderProtocol, type HubProviderProtocol, isValidHubProviderModelId, parseHubProvider, type HubProvider, type HubProviderVerification } from './hub-provider-management';
 
 export const HUB_PROVIDER_PROBE_REASONS = [
   'ok',
@@ -24,6 +24,7 @@ export const HUB_PROVIDER_PROBE_REASONS = [
 export type HubProviderProbeReason = (typeof HUB_PROVIDER_PROBE_REASONS)[number];
 
 export interface HubProviderTestProbe {
+  protocol?: HubProviderProtocol;
   reachable: boolean;
   endpoint: string;
   http_status: number | null;
@@ -225,6 +226,7 @@ export function parseHubProviderTestResult(
     || typeof value.verification_message !== 'string'
     || typeof value.verification_latency_ms !== 'number' || !Number.isFinite(value.verification_latency_ms)
     || !isObject(value.probe)
+    || (value.probe.protocol !== undefined && !isHubProviderProtocol(value.probe.protocol))
     || typeof value.probe.reachable !== 'boolean'
     || typeof value.probe.endpoint !== 'string'
     || (value.probe.http_status !== null && (typeof value.probe.http_status !== 'number' || !Number.isFinite(value.probe.http_status)))
@@ -255,6 +257,7 @@ export function parseHubProviderTestResult(
     verification_message: value.verification_message,
     verification_latency_ms: Math.max(0, Math.round(value.verification_latency_ms)),
     probe: {
+      ...(value.probe.protocol ? { protocol: value.probe.protocol } : {}),
       reachable: value.probe.reachable,
       endpoint: value.probe.endpoint,
       http_status: value.probe.http_status,

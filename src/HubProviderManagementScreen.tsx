@@ -3,6 +3,7 @@ import { ActivityIndicator, Platform, Pressable, ScrollView, View, useWindowDime
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import ProviderMark from './ProviderMark';
+import HubProviderRoutes from './HubProviderRoutes';
 import { fetchHostSupervisors, fetchHubNodes, fetchNodeStatus, type HubConfig, type HubNode, type HostSupervisorDaemon } from './api';
 import {
   readHubProviderCatalogInfo,
@@ -51,6 +52,10 @@ import { confusableSecretGroups, isInConfusableGroup } from './secret-name-hints
 import { readHubTokenNames } from './hub-token-management-api';
 import {
   EMPTY_HUB_PROVIDER,
+  HUB_PROTOCOL_LABELS,
+  HUB_PROVIDER_PROTOCOLS,
+  isValidHubProviderSecondaryEndpointUrl,
+  switchHubProviderProtocol,
   buildHubProviderPendingSaveIntent,
   checkHubProviderTestRevisionBinding,
   classifyHubProviderSaveTestOutcome,
@@ -77,6 +82,7 @@ import {
   type HubProviderForm,
   type HubProviderPendingSaveIntent,
   type HubProviderProtocol,
+  type HubProviderVerification,
   type HubProviderSaveTestPhase,
   type HubProviderTestCapability,
 } from './hub-provider-management';
@@ -95,6 +101,13 @@ type EditBaseline = {
   baseUrl: string;
   endpoints?: HubProviderEndpoints;
   credentialPresent: boolean;
+};
+
+// Keep results only for this network, provider and revision. The catalog stores one
+// last verification, so it cannot establish which protocols passed after a reload.
+type CardProbes = {
+  latest: HubProviderTestOutcome;
+  byProtocol: Partial<Record<HubProviderProtocol, HubProviderVerification>>;
 };
 
 type SaveTestState = {
@@ -167,6 +180,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const [v2RecheckFeedback, setV2RecheckFeedback] = useState<Record<string, VersionRecheckFeedbackKind>>({});
   const [v2RecheckCompletedIds, setV2RecheckCompletedIds] = useState<Record<string, boolean>>({});
   const [form, setForm] = useState<HubProviderForm>({ ...EMPTY_HUB_PROVIDER });
+  const [expandSmallPresets, setExpandSmallPresets] = useState(false);
   const [selectedPreset, setSelectedPreset] = useState<HubProviderPresetId | null>(null);
   const [advancedExpanded, setAdvancedExpanded] = useState(false);
   const [previewTargets, setPreviewTargets] = useState(false);
@@ -194,7 +208,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const [reconciling, setReconciling] = useState(false);
   const [hubTestCapability, setHubTestCapability] = useState<HubProviderTestCapability>('unknown');
   const [testingId, setTestingId] = useState<string | null>(null);
-  const [testOutcomes, setTestOutcomes] = useState<Record<string, HubProviderTestOutcome>>({});
+  const [testingProtocol, setTestingProtocol] = useState<HubProviderProtocol | null>(null);
+  const [testOutcomes, setTestOutcomes] = useState<Record<string, CardProbes>>({});
   const [discoveredModelsByVersion, setDiscoveredModelsByVersion] = useState<Record<string, string[]>>({});
   const [bindingsLoading, setBindingsLoading] = useState(false);
   const [bindingsOutcome, setBindingsOutcome] = useState<HubProviderBindingsOutcome | null>(null);
@@ -436,7 +451,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       && editBaseline.revision === form.revision
       && editBaseline.credentialPresent
       && (
-        !sameHubProviderEndpoint(form.baseUrl, editBaseline.baseUrl)
+        form.protocol !== editBaseline.protocol
+        || !sameHubProviderEndpoint(form.baseUrl, editBaseline.baseUrl)
         || hasNewCrossOriginHubProviderEndpoint(editBaseline, form)
       ),
   );
@@ -590,6 +606,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       credentialPresent: target.credential_present,
     });
     setCredentialBoundBaseUrl(target.baseUrl);
+    setExpandSmallPresets(false);
     setSelectedPreset(exactPreset);
     setAdvancedExpanded(exactPreset === null);
     resetFormFeedback();
@@ -627,9 +644,29 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     setForm(f => ({ ...f, [name]: nextValue }));
   };
 
-  const secondaryProtocol = secondaryProtocolForPrimary(form.protocol);
-  const secondaryEndpointValue = form.endpoints?.[secondaryProtocol] ?? '';
-  const updateSecondaryEndpoint = (value: string) => {
+  const selectProtocol = (protocol: HubProviderProtocol) => {
+    if (form.protocol === protocol) return;
+    clearStaleFormTestFeedback();
+    const next = switchHubProviderProtocol(form, protocol);
+    const resetKey = !next.baseUrl || hasNewCrossOriginHubProviderEndpoint(form, next)
+      || (credentialBoundBaseUrl && !sameHubProviderEndpoint(next.baseUrl, credentialBoundBaseUrl));
+    if (resetKey) {
+      if (form.key || form.secretKeyRef) setCredentialClearedByEndpointChange(true);
+      setCredentialBoundBaseUrl(null);
+    }
+    setForm(resetKey ? { ...next, key: '', secretKeyRef: undefined } : next);
+  };
+
+  // Keep both non-primary addresses visible. Route validation focus to the first invalid one.
+  const companion = secondaryProtocolForPrimary(form.protocol);
+  const secondaryProtocols = [companion, ...HUB_PROVIDER_PROTOCOLS.filter(
+    p => p !== form.protocol && p !== companion,
+  )];
+  const invalidSecondary = secondaryProtocols.find(p => {
+    const value = form.endpoints?.[p]?.trim();
+    return !!value && !isValidHubProviderSecondaryEndpointUrl(value);
+  });
+  const updateSecondaryEndpoint = (secondaryProtocol: HubProviderProtocol, value: string) => {
     clearStaleFormTestFeedback();
     const nextEndpoints: HubProviderEndpoints = { ...(form.endpoints ?? {}) };
     if (value.trim()) {
@@ -728,6 +765,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     const clearedCreds = switchedToDifferentEndpoint
       && (hadCred || (form.revision > 0 && editBaseline?.credentialPresent));
 
+    setExpandSmallPresets(false);
     setSelectedPreset(presetId);
     setForm(nextForm);
     setCredentialClearedByEndpointChange(Boolean(clearedCreds));
@@ -789,28 +827,26 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     providerId: string,
     outcome: HubProviderTestOutcome,
     expectedRevision: number | null,
+    requested?: HubProviderProtocol,
   ) => {
-    if (outcome.kind === 'unsupported') {
-      const vKey = expectedRevision !== null ? hubProviderVersionCacheKey(scopeKey, providerId, expectedRevision) : null;
-      if (vKey) {
-        setTestOutcomes(old => ({ ...deleteHubProviderVersionCacheForId(old, scopeKey, providerId), [vKey]: outcome }));
-      }
-      setHubTestCapability('unsupported');
-      return;
-    }
-    if (outcome.kind === 'forbidden') {
-      const vKey = expectedRevision !== null ? hubProviderVersionCacheKey(scopeKey, providerId, expectedRevision) : null;
-      if (vKey) {
-        setTestOutcomes(old => ({ ...deleteHubProviderVersionCacheForId(old, scopeKey, providerId), [vKey]: outcome }));
-      }
-      setHubTestCapability('forbidden');
-      return;
-    }
+    const remember = (key: string) => {
+      setTestOutcomes(old => {
+        const byProtocol = { ...old[key]?.byProtocol };
+        if (outcome.kind === 'ok' && outcome.result.probe.protocol) {
+          byProtocol[outcome.result.probe.protocol] = outcome.result.verification;
+        } else if (requested) {
+          delete byProtocol[requested];
+        }
+        return {
+          ...deleteHubProviderVersionCacheForId(old, scopeKey, providerId),
+          [key]: { latest: outcome, byProtocol },
+        };
+      });
+    };
     if (outcome.kind !== 'ok') {
-      const vKey = expectedRevision !== null ? hubProviderVersionCacheKey(scopeKey, providerId, expectedRevision) : null;
-      if (vKey) {
-        setTestOutcomes(old => ({ ...deleteHubProviderVersionCacheForId(old, scopeKey, providerId), [vKey]: outcome }));
-      }
+      const key = expectedRevision !== null ? hubProviderVersionCacheKey(scopeKey, providerId, expectedRevision) : null;
+      if (key) remember(key);
+      if (outcome.kind === 'unsupported' || outcome.kind === 'forbidden') setHubTestCapability(outcome.kind);
       return;
     }
     setHubTestCapability('supported');
@@ -834,7 +870,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     const vKey = boundRevision !== null ? hubProviderVersionCacheKey(scopeKey, providerId, boundRevision) : null;
     if (!vKey) return;
 
-    setTestOutcomes(old => ({ ...deleteHubProviderVersionCacheForId(old, scopeKey, providerId), [vKey]: outcome }));
+    remember(vKey);
     setDiscoveredModelsByVersion(old => {
       const cleaned = deleteHubProviderVersionCacheForId(old, scopeKey, providerId);
       if (outcome.result.discovered_models && outcome.result.discovered_models.length > 0) {
@@ -874,7 +910,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     conflictRemote: HubProvider | null;
   } | null> => {
     if (outcome.kind !== 'ok') {
-      applyTestOutcomeToCatalog(targetId, outcome, expectedRevision);
+      applyTestOutcomeToCatalog(targetId, outcome, expectedRevision, form.endpoints ? form.protocol : undefined);
       const phase = classifyHubProviderSaveTestOutcome(outcome, { providerId: targetId, revision: expectedRevision });
       return { phase, outcome, latencyMs: null, remoteRevision: null, conflictRemote: null };
     }
@@ -1050,7 +1086,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     }
   };
 
-  const runConnectivityTest = async (targetProvider: HubProvider) => {
+  const runConnectivityTest = async (targetProvider: HubProvider, protocol?: HubProviderProtocol) => {
+    if (protocol && !providerSupportsProtocol(targetProvider, protocol)) return;
     if (testingId || busy || reconciling || locked.current || !secure || pendingLockForId(targetProvider.id)) return;
     testingCtrl.current?.abort();
     const ctrl = new AbortController();
@@ -1058,12 +1095,16 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     const epoch = cardTestEpoch.current + 1;
     cardTestEpoch.current = epoch;
     setTestingId(targetProvider.id);
+    setTestingProtocol(protocol ?? null);
     try {
-      const outcome = await testHubProviderConfig(cfg, targetProvider.id, ctrl.signal);
+      const outcome = await testHubProviderConfig(cfg, targetProvider.id, ctrl.signal, protocol);
       if (!live.current || ctrl.signal.aborted || cardTestEpoch.current !== epoch) return;
-      applyTestOutcomeToCatalog(targetProvider.id, outcome, targetProvider.revision);
+      applyTestOutcomeToCatalog(targetProvider.id, outcome, targetProvider.revision, protocol);
     } finally {
-      if (live.current && cardTestEpoch.current === epoch) setTestingId(null);
+      if (live.current && cardTestEpoch.current === epoch) {
+        setTestingId(null);
+        setTestingProtocol(null);
+      }
     }
   };
 
@@ -1201,6 +1242,16 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       setTouchedFields({});
       resetDistribution();
 
+      // A legacy Hub may only acknowledge the primary URL, even after a successful write.
+      if (intent.endpoints && !saved.endpoints) {
+        setNote('hubProvider.saveAndTest.savedPrimaryOnly');
+        setSaveTest({
+          ...IDLE_SAVE_TEST, phase: 'saved_primary_only',
+          providerId: saved.id, revision: saved.revision, remoteRevision: saved.revision,
+        });
+        return;
+      }
+
       if (mode === 'save_only') {
         setNote('hubProvider.saved');
         setSaveTest({
@@ -1271,13 +1322,13 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         latencyMs: null,
         outcome: null,
       });
-      const rawOutcome = await testHubProviderConfig(cfg, saved.id, ctrl.signal);
+      const rawOutcome = await testHubProviderConfig(cfg, saved.id, ctrl.signal, saved.endpoints ? saved.protocol : undefined);
       if (!live.current || ctrl.signal.aborted || saveFlowEpoch.current !== runEpoch) return;
       const resolved = await resolveVersionBoundTestOutcome(saved.id, saved.revision, rawOutcome, ctrl, runEpoch);
       if (!resolved || !live.current || ctrl.signal.aborted || saveFlowEpoch.current !== runEpoch) return;
       setNote(
         resolved.phase === 'verified'
-          ? 'hubProvider.saveAndTest.verified'
+          ? (form.endpoints ? 'hubProvider.saveAndTest.verifiedPrimary' : 'hubProvider.saveAndTest.verified')
           : resolved.phase === 'test_failed'
             ? 'hubProvider.saveAndTest.testFailed'
             : resolved.phase === 'test_uncertain' || resolved.phase === 'test_revision_mismatch'
@@ -1322,13 +1373,14 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     const ctrl = new AbortController();
     testingCtrl.current = ctrl;
     try {
-      const rawOutcome = await testHubProviderConfig(cfg, targetId, ctrl.signal);
+      const saved = rows?.find(row => row.id === targetId && row.revision === expectedRevision);
+      const rawOutcome = await testHubProviderConfig(cfg, targetId, ctrl.signal, saved?.endpoints ? saved.protocol : undefined);
       if (!live.current || ctrl.signal.aborted || saveFlowEpoch.current !== runEpoch) return;
       const resolved = await resolveVersionBoundTestOutcome(targetId, expectedRevision, rawOutcome, ctrl, runEpoch);
       if (!resolved || !live.current || ctrl.signal.aborted || saveFlowEpoch.current !== runEpoch) return;
       setNote(
         resolved.phase === 'verified'
-          ? 'hubProvider.saveAndTest.verified'
+          ? (form.endpoints ? 'hubProvider.saveAndTest.verifiedPrimary' : 'hubProvider.saveAndTest.verified')
           : resolved.phase === 'test_failed'
             ? 'hubProvider.saveAndTest.testFailed'
             : resolved.phase === 'test_uncertain' || resolved.phase === 'test_revision_mismatch'
@@ -1539,11 +1591,17 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     : null;
 
   const editorOpen = !!(activePreset || form.revision || form.id || advancedExpanded || activePendingLock || submitAttempted);
+  const compactPreset = editorOpen && winWidth < 370 && !expandSmallPresets
+    ? getHubProviderPreset(activePreset) : null;
   const shortTiles = editorOpen && (narrowPhone || (wide && panelWidth < 970));
+  const inlineTiles = editorOpen && winWidth >= 370;
   const matchTarget = targetQuery.trim().toLowerCase();
   const visibleHosts = matchTarget
     ? daemons?.filter(d => [d.alias, d.hostname, d.daemon_node_id].some(name => name?.toLowerCase().includes(matchTarget)))
     : daemons;
+  const hiddenTargets = matchTarget
+    ? selectedDaemons.length - (visibleHosts?.filter(d => targets.includes(d.daemon_node_id)).length ?? 0)
+    : 0;
   const formCard = (
     <View
       testID="hub-provider-form-card"
@@ -1587,58 +1645,81 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         </Pressable> : null}
       </View>
 
-      <View testID="hub-provider-presets" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-          {HUB_PROVIDER_PRESETS.map(preset => {
-            const selected = activePreset === preset.presetId;
-            const chipLabel = t(preset.nameKey);
-            const focusKey = `preset-${preset.presetId}`;
-            const presetDisabled = busy || reconciling || writeBlockedByUnconfirmed;
-            return (
-              <Pressable
-                key={preset.presetId}
-                testID={`hub-provider-preset-${preset.presetId}`}
-                accessibilityRole="button"
-                accessibilityState={{ selected, disabled: presetDisabled }}
-                accessibilityLabel={chipLabel}
-                aria-pressed={selected}
-                disabled={presetDisabled}
-                onFocus={() => setFocusedControl(focusKey)}
-                onBlur={() => setFocusedControl(cur => (cur === focusKey ? null : cur))}
-                onPress={() => choosePreset(preset.presetId, chipLabel)}
-                style={({ pressed }) => ({
-                  flexBasis: '31%',
-                  flexGrow: 1,
-                  minWidth: 44,
-                  minHeight: editorOpen ? 44 : 78,
-                  paddingVertical: editorOpen ? 5 : spacing.sm,
-                  paddingHorizontal: 3,
-                  borderRadius: radius.control,
-                  flexDirection: editorOpen ? 'row' : 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: editorOpen ? 4 : 7,
-                  backgroundColor: selected
-                    ? (pressed ? palette.tonalPressedBg : colors.tonalBg)
-                    : (pressed ? colors.rowActive : colors.card),
-                  borderWidth: 1,
-                  borderColor: selected ? colors.accent : colors.border,
-                  ...(presetDisabled ? { opacity: 0.45 } : null),
-                  ...focusRing(focusKey),
-                })}
-              >
-                <ProviderMark id={preset.presetId} size={editorOpen ? (shortTiles ? 15 : 18) : 26} />
-                <Text style={{
-                  color: selected ? colors.accent : colors.text,
-                  fontWeight: selected ? '600' : '500', textAlign: 'center',
-                  fontSize: shortTiles ? 12 : 13, flexShrink: 1,
-                }}>{preset.presetId === 'kimi' ? 'Kimi' : chipLabel}</Text>
-                {selected && !shortTiles ? (
-                  <Ionicons name="checkmark" size={14} color={colors.accent} />
-                ) : null}
-              </Pressable>
-            );
-          })}
-      </View>
+      {compactPreset ? (
+        <Pressable testID="hub-provider-change-preset" accessibilityRole="button"
+          disabled={busy || reconciling || writeBlockedByUnconfirmed}
+          onPress={() => setExpandSmallPresets(true)}
+          style={({ pressed }) => ({
+            flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 12,
+            borderRadius: radius.control, backgroundColor: pressed ? colors.rowActive : colors.tonalBg,
+          })}>
+          <ProviderMark id={compactPreset.presetId} size={20} />
+          <Text style={{ flex: 1, color: colors.text, fontSize: 14, fontWeight: '600' }}>{t(compactPreset.nameKey)}</Text>
+          <Text style={{ color: colors.accent, fontSize: 13 }}>{t('hubProvider.changePreset')}</Text>
+          <Ionicons name="chevron-down" size={15} color={colors.accent} />
+        </Pressable>
+      ) : (
+        <View testID="hub-provider-presets" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {HUB_PROVIDER_PRESETS.map(preset => {
+              const selected = activePreset === preset.presetId;
+              const chipLabel = t(preset.nameKey);
+              const focusKey = `preset-${preset.presetId}`;
+              const presetDisabled = busy || reconciling || writeBlockedByUnconfirmed;
+              return (
+                <Pressable
+                  key={preset.presetId}
+                  testID={`hub-provider-preset-${preset.presetId}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected, disabled: presetDisabled }}
+                  accessibilityLabel={chipLabel}
+                  aria-pressed={selected}
+                  disabled={presetDisabled}
+                  onFocus={() => setFocusedControl(focusKey)}
+                  onBlur={() => setFocusedControl(cur => (cur === focusKey ? null : cur))}
+                  onPress={() => choosePreset(preset.presetId, chipLabel)}
+                  style={({ pressed }) => ({
+                    flexBasis: '31%',
+                    flexGrow: 1,
+                    minWidth: 44,
+                    minHeight: inlineTiles ? 44 : wide ? 99 : 78,
+                    paddingVertical: inlineTiles ? 5 : spacing.sm,
+                    paddingHorizontal: 3,
+                    borderRadius: radius.control,
+                    flexDirection: inlineTiles ? 'row' : 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: inlineTiles ? 4 : 7,
+                    backgroundColor: selected
+                      ? (pressed ? palette.tonalPressedBg : colors.tonalBg)
+                      : (pressed ? colors.rowActive : colors.card),
+                    borderWidth: 1,
+                    borderColor: selected ? colors.accent : colors.border,
+                    ...(presetDisabled ? { opacity: 0.45 } : null),
+                    ...focusRing(focusKey),
+                  })}
+                >
+                  <View style={{ flexShrink: 0 }}>
+                    <ProviderMark id={preset.presetId} size={inlineTiles ? (shortTiles ? 16 : 20) : wide ? 30 : 26} />
+                  </View>
+                  <Text style={{
+                    color: selected ? colors.accent : colors.text,
+                    fontWeight: selected ? '600' : '500', textAlign: 'center',
+                    fontSize: shortTiles ? 12 : wide && !inlineTiles ? 14 : 13, flexShrink: 1,
+                  }}>{preset.presetId === 'kimi' ? 'Kimi' : chipLabel}</Text>
+                  {wide && !inlineTiles && panelWidth >= 1000 ? (
+                    <Text numberOfLines={1} style={{ color: colors.textSecondary, fontSize: 11 }}>
+                      {preset.presetId === 'custom' ? t('hubProvider.routes.custom')
+                        : listHubProviderSupportedProtocols(preset).map(p => p === 'openai-chat-completions' ? 'Chat' : HUB_PROTOCOL_LABELS[p]).join(' · ')}
+                    </Text>
+                  ) : null}
+                  {selected && !shortTiles ? (
+                    <Ionicons name="checkmark" size={14} color={colors.accent} />
+                  ) : null}
+                </Pressable>
+              );
+            })}
+        </View>
+      )}
 
       {editorOpen ? <>
       {/* Duplicate ID banner on create */}
@@ -1827,7 +1908,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
               onFocus={() => setFocusedControl('field-key')}
               onBlur={() => {
                 setFocusedControl(cur => (cur === 'field-key' ? null : cur));
-                setTouchedFields(prev => ({ ...prev, key: true }));
+                if (form.key) setTouchedFields(prev => ({ ...prev, key: true }));
               }}
               placeholder={t('hubProvider.keyPlaceholder')}
               placeholderTextColor={colors.textMuted}
@@ -2134,7 +2215,10 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             nativeID="hub-provider-advanced-panel"
             style={{ gap: 14, paddingTop: 4 }}
           >
-            {(['id', 'label', 'baseUrl', 'models'] as const).map(name => {
+            {(['id', 'label', 'models', 'baseUrl'] as const).map(name => {
+              const fieldLabel = name === 'baseUrl'
+                ? t('hubProvider.primaryUrl', { protocol: HUB_PROTOCOL_LABELS[form.protocol] })
+                : t(`providerManagement.field.${name}`);
               const lockedId = name === 'id' && (form.revision > 0 || writeBlockedByUnconfirmed);
               const focusKey = `field-${name}`;
               const hasErr = Boolean(visibleErrors[name]);
@@ -2142,15 +2226,86 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                 <View
                   key={name}
                   style={{ gap: 6 }}
-                  onLayout={e => { fieldYRef.current[name] = e.nativeEvent.layout.y; }}
+                  onLayout={e => {
+                    fieldYRef.current[name] = e.nativeEvent.layout.y;
+                    if (name === 'baseUrl') fieldYRef.current.protocol = e.nativeEvent.layout.y;
+                  }}
                 >
+                  {name === 'baseUrl' ? (
+                    <View
+                      style={{ gap: 8 }}
+                    >
+                      <Text style={{ color: colors.textSecondary, fontSize: 13, fontWeight: '500' }}>
+                        {t('hubProvider.protocol')}
+                      </Text>
+                      <View accessibilityRole="radiogroup" accessibilityLabel={t('hubProvider.protocol')}
+                        style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                        {HUB_PROVIDER_PROTOCOLS.map(protocol => {
+                          const selected = form.protocol === protocol;
+                          const focusKey = `protocol-${protocol}`;
+                          return (
+                            <Pressable
+                              key={protocol}
+                              ref={protocol === 'openai-responses' ? ((el: any) => { fieldRefs.current.protocol = el; }) : undefined}
+                              testID={`hub-provider-protocol-${protocol}`}
+                              accessibilityLabel={HUB_PROTOCOL_LABELS[protocol]}
+                              accessibilityRole="radio"
+                              accessibilityState={{ selected, disabled: busy || reconciling || writeBlockedByUnconfirmed }}
+                              aria-checked={selected}
+                              disabled={busy || reconciling || writeBlockedByUnconfirmed}
+                              onFocus={() => setFocusedControl(focusKey)}
+                              onBlur={() => setFocusedControl(cur => (cur === focusKey ? null : cur))}
+                              onPress={() => selectProtocol(protocol)}
+                              style={({ pressed }) => ({
+                                flexGrow: 1, justifyContent: 'center',
+                                minHeight: 44,
+                                paddingHorizontal: narrowPhone ? 5 : 12,
+                                paddingVertical: 10,
+                                borderRadius: radius.control,
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                gap: narrowPhone ? 4 : 8,
+                                backgroundColor: selected
+                                  ? (pressed ? palette.tonalPressedBg : colors.tonalBg)
+                                  : (pressed ? colors.rowActive : colors.inputBg),
+                                borderWidth: 1,
+                                borderColor: selected ? colors.accent : colors.border,
+                                ...focusRing(focusKey),
+                              })}
+                            >
+                              {({ pressed }) => (
+                                <>
+                                  <Ionicons
+                                    name={selected ? 'checkmark-circle' : 'ellipse-outline'}
+                                    size={18}
+                                    color={selected ? (pressed ? palette.accentPressedText : colors.accent) : colors.textSecondary}
+                                  />
+                                  <Text
+                                    style={{
+                                      color: selected ? (pressed ? palette.accentPressedText : colors.accent) : colors.text,
+                                      fontSize: 13,
+                                      fontWeight: selected ? '600' : '500',
+                                      flexShrink: 1,
+                                    }}
+                                  >
+                                    {narrowPhone && protocol === 'openai-chat-completions' ? 'Chat' : HUB_PROTOCOL_LABELS[protocol]}
+                                  </Text>
+                                </>
+                              )}
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                      {renderFieldError('protocol')}
+                    </View>
+                  ) : null}
                   <Text style={{ color: colors.textSecondary, fontSize: 13, fontWeight: '500' }}>
-                    {t(`providerManagement.field.${name}`)}
+                    {fieldLabel}
                   </Text>
                   <TextInput
                     ref={(el: any) => { fieldRefs.current[name] = el; }}
                     testID={`hub-provider-field-${name}`}
-                    accessibilityLabel={t(`providerManagement.field.${name}`)}
+                    accessibilityLabel={fieldLabel}
                     value={form[name]}
                     editable={!busy && !reconciling && !lockedId}
                     onChangeText={value => field(name, value)}
@@ -2242,130 +2397,61 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
               );
             })}
 
-            {/* Protocol picker */}
-            <View
-              style={{ gap: 8 }}
-              onLayout={e => { fieldYRef.current.protocol = e.nativeEvent.layout.y; }}
-            >
-              <Text style={{ color: colors.textSecondary, fontSize: 13, fontWeight: '500' }}>
-                {t('hubProvider.protocol')}
-              </Text>
-              <View accessibilityRole="radiogroup" accessibilityLabel={t('hubProvider.protocol')} style={{ gap: 8 }}>
-                {(['openai-responses', 'openai-chat-completions', 'anthropic-messages'] as const).map(protocol => {
-                  const selected = form.protocol === protocol;
-                  const focusKey = `protocol-${protocol}`;
-                  return (
-                    <Pressable
-                      key={protocol}
-                      ref={protocol === 'openai-responses' ? ((el: any) => { fieldRefs.current.protocol = el; }) : undefined}
-                      testID={`hub-provider-protocol-${protocol}`}
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected, disabled: busy }}
-                      aria-checked={selected}
-                      disabled={busy}
-                      onFocus={() => setFocusedControl(focusKey)}
-                      onBlur={() => setFocusedControl(cur => (cur === focusKey ? null : cur))}
-                      onPress={() => {
-                        clearStaleFormTestFeedback();
-                        setForm(f => {
-                          if (!f.endpoints) return { ...f, protocol };
-                          const nextEndpoints: HubProviderEndpoints = { ...f.endpoints };
-                          delete nextEndpoints[protocol];
-                          const hasSecondary = Object.entries(nextEndpoints).some(
-                            ([k, v]) => k !== protocol && typeof v === 'string' && v.trim().length > 0,
-                          );
-                          return { ...f, protocol, endpoints: hasSecondary ? nextEndpoints : undefined };
-                        });
-                      }}
-                      style={({ pressed }) => ({
-                        minHeight: 44,
-                        paddingHorizontal: 12,
-                        paddingVertical: 10,
-                        borderRadius: radius.control,
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 8,
-                        backgroundColor: selected
-                          ? (pressed ? palette.tonalPressedBg : colors.tonalBg)
-                          : (pressed ? colors.rowActive : colors.inputBg),
-                        borderWidth: 1,
-                        borderColor: selected ? colors.accent : colors.border,
-                        ...focusRing(focusKey),
-                      })}
-                    >
-                      {({ pressed }) => (
-                        <>
-                          <Ionicons
-                            name={selected ? 'checkmark-circle' : 'ellipse-outline'}
-                            size={18}
-                            color={selected ? (pressed ? palette.accentPressedText : colors.accent) : colors.textSecondary}
-                          />
-                          <Text
-                            style={{
-                              color: selected ? (pressed ? palette.accentPressedText : colors.accent) : colors.text,
-                              fontSize: 13,
-                              fontWeight: selected ? '600' : '500',
-                              flexShrink: 1,
-                            }}
-                          >
-                            {protocol}
-                          </Text>
-                        </>
-                      )}
-                    </Pressable>
-                  );
-                })}
-              </View>
-              {renderFieldError('protocol')}
-            </View>
-
-            {/* Optional secondary protocol endpoint (#6258) */}
+            {/* Each optional API keeps its own address as the primary protocol changes. */}
             <View
               testID="hub-provider-secondary-endpoints"
               style={{ gap: 6 }}
               onLayout={e => { fieldYRef.current.secondaryEndpoint = e.nativeEvent.layout.y; }}
             >
-              <Text style={{ color: colors.textSecondary, fontSize: 13, fontWeight: '500' }}>
-                {t('hubProvider.secondaryEndpoint.label', { protocol: secondaryProtocol })}
-              </Text>
-              <TextInput
-                ref={(el: any) => { fieldRefs.current.secondaryEndpoint = el; }}
-                testID="hub-provider-field-secondary-endpoint"
-                accessibilityLabel={t('hubProvider.secondaryEndpoint.label', { protocol: secondaryProtocol })}
-                value={secondaryEndpointValue}
-                placeholder={t('hubProvider.secondaryEndpoint.placeholder')}
-                placeholderTextColor={colors.textMuted}
-                editable={!busy && !reconciling && !writeBlockedByUnconfirmed}
-                onChangeText={updateSecondaryEndpoint}
-                onFocus={() => setFocusedControl('field-secondaryEndpoint')}
-                onBlur={() => {
-                  setFocusedControl(cur => (cur === 'field-secondaryEndpoint' ? null : cur));
-                  setTouchedFields(prev => ({ ...prev, secondaryEndpoint: true }));
-                }}
-                autoCapitalize="none"
-                autoCorrect={false}
-                {...(isWeb ? {
-                  'aria-invalid': Boolean(visibleErrors.secondaryEndpoint),
-                  'aria-describedby': visibleErrors.secondaryEndpoint ? 'hub-provider-error-secondaryEndpoint' : undefined,
-                } as any : null)}
-                style={{
-                  minHeight: 44,
-                  color: colors.text,
-                  fontSize: 14,
-                  lineHeight: 20,
-                  backgroundColor: colors.inputBg,
-                  borderWidth: 1,
-                  borderColor: visibleErrors.secondaryEndpoint
-                    ? palette.errorText
-                    : focusedControl === 'field-secondaryEndpoint'
-                      ? (isWeb ? colors.border : colors.accent)
-                      : colors.border,
-                  borderRadius: radius.control,
-                  paddingHorizontal: 12,
-                  paddingVertical: 10,
-                  ...focusRing('field-secondaryEndpoint'),
-                }}
-              />
+              {secondaryProtocols.map(protocol => {
+                const focusKey = 'secondary-' + protocol;
+                const showError = protocol === invalidSecondary && !!visibleErrors.secondaryEndpoint;
+                return (
+                  <View key={protocol} style={{ gap: 6, marginBottom: 6 }}>
+                    <Text style={{ color: colors.textSecondary, fontSize: 13, fontWeight: '500' }}>
+                      {t('hubProvider.secondaryEndpoint.label', { protocol: HUB_PROTOCOL_LABELS[protocol] })}
+                    </Text>
+                    <TextInput
+                      ref={protocol === (invalidSecondary ?? companion) ? (el: any) => { fieldRefs.current.secondaryEndpoint = el; } : undefined}
+                      testID={protocol === companion ? 'hub-provider-field-secondary-endpoint' : 'hub-provider-field-other-endpoint'}
+                      accessibilityLabel={t('hubProvider.secondaryEndpoint.label', { protocol: HUB_PROTOCOL_LABELS[protocol] })}
+                      value={form.endpoints?.[protocol] ?? ''}
+                      placeholder={t('hubProvider.secondaryEndpoint.placeholder')}
+                      placeholderTextColor={colors.textMuted}
+                      editable={!busy && !reconciling && !writeBlockedByUnconfirmed}
+                      onChangeText={text => updateSecondaryEndpoint(protocol, text)}
+                      onFocus={() => setFocusedControl(focusKey)}
+                      onBlur={() => {
+                        setFocusedControl(cur => (cur === focusKey ? null : cur));
+                        setTouchedFields(prev => ({ ...prev, secondaryEndpoint: true }));
+                      }}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      {...(isWeb ? {
+                        'aria-invalid': Boolean(showError),
+                        'aria-describedby': showError ? 'hub-provider-error-secondaryEndpoint' : undefined,
+                      } as any : null)}
+                      style={{
+                        minHeight: 44,
+                        color: colors.text,
+                        fontSize: 14,
+                        lineHeight: 20,
+                        backgroundColor: colors.inputBg,
+                        borderWidth: 1,
+                        borderColor: showError
+                          ? palette.errorText
+                          : focusedControl === focusKey
+                            ? (isWeb ? colors.border : colors.accent)
+                            : colors.border,
+                        borderRadius: radius.control,
+                        paddingHorizontal: 12,
+                        paddingVertical: 10,
+                        ...focusRing(focusKey),
+                      }}
+                    />
+                  </View>
+                );
+              })}
               <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>
                 {t('hubProvider.secondaryEndpoint.hint')}
               </Text>
@@ -2547,7 +2633,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           const isErrorPhase = displayedSaveTest.phase === 'test_failed'
             || displayedSaveTest.phase === 'save_unconfirmed'
             || displayedSaveTest.phase === 'reconciled_conflict';
-          const isWarnPhase = displayedSaveTest.phase === 'test_uncertain'
+          const isWarnPhase = displayedSaveTest.phase === 'saved_primary_only'
+            || displayedSaveTest.phase === 'test_uncertain'
             || displayedSaveTest.phase === 'test_revision_mismatch'
             || displayedSaveTest.phase === 'test_unsupported'
             || displayedSaveTest.phase === 'test_forbidden'
@@ -2566,7 +2653,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
               : isWarnPhase
                 ? palette.warnText
                 : colors.text;
-          const phaseTitle = displayedSaveTest.phase === 'saving'
+          const phaseTitle = displayedSaveTest.phase === 'saved_primary_only'
+            ? t('hubProvider.saveAndTest.savedPrimaryOnly')
+            : displayedSaveTest.phase === 'saving'
             ? t('hubProvider.saveAndTest.saving')
             : displayedSaveTest.phase === 'testing'
               ? t('hubProvider.saveAndTest.testing')
@@ -2645,6 +2734,11 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                   {reconciling ? t('hubProvider.saveAndTest.reconciling') : phaseTitle}
                 </Text>
               </View>
+              {displayedSaveTest.phase === 'verified' && form.endpoints ? (
+                <Text testID="hub-provider-tested-protocol" style={{ fontSize: 13, color: phaseFg }}>
+                  {t('hubProvider.saveAndTest.testedProtocol', { protocol: HUB_PROTOCOL_LABELS[form.protocol] })}
+                </Text>
+              ) : null}
               {saveTestDiag && displayedSaveTest === saveTest ? (
                 <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
                   {saveTestDiag.advice}
@@ -2800,6 +2894,11 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
 
   const managementColumn = (
     <View style={{ flex: 1, minWidth: 0, gap: 16 }}>
+      {!provider && !previewTargets && (!rows?.length || (editorOpen && (wide || !form.revision))) ? (
+        <View style={surfaceCardStyle}>
+          <HubProviderRoutes draft={editorOpen ? form : null} />
+        </View>
+      ) : null}
       <View style={surfaceCardStyle}>
         <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center' }}>
           <Ionicons name="layers-outline" color={colors.accent} size={18} />
@@ -2823,9 +2922,19 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
               : t('hubProvider.verification.not_checked');
           const rowUnconfirmedLocked = Boolean(pendingLockForId(p.id));
           const cardVersionKey = hubProviderVersionCacheKey(scopeKey, p.id, p.revision);
-          const liveTest = cardVersionKey ? testOutcomes[cardVersionKey] : undefined;
+          const probes = cardVersionKey ? testOutcomes[cardVersionKey] : undefined;
+          const liveTest = probes?.latest;
           const cardDiscoveredModels = cardVersionKey ? (discoveredModelsByVersion[cardVersionKey] ?? []) : [];
           const isTesting = testingId === p.id;
+          const availableProtocols = listHubProviderSupportedProtocols(p);
+          const multi = availableProtocols.length > 1;
+          const verifiedCount = availableProtocols.filter(key => probes?.byProtocol[key] === 'verified').length;
+          const total = availableProtocols.length;
+          const showCount = multi && !!probes;
+          const statusColor = !showCount ? badgeColor
+            : verifiedCount === total ? palette.okText : colors.textSecondary;
+          const testedProtocol = liveTest?.kind === 'ok' ? liveTest.result.probe.protocol : undefined;
+          const testDisabled = busy || reconciling || Boolean(testingId) || !secure || rowUnconfirmedLocked;
           const liveDiag = liveTest?.kind === 'ok'
             ? formatProbeDiagnostic(
                 liveTest.result.probe,
@@ -2847,7 +2956,10 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
               }}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xs }}>
-                <Text style={{ color: colors.text, fontWeight: '600', flexShrink: 1 }}>{p.label}</Text>
+                <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <ProviderMark id={detectHubProviderPresetId(p) ?? 'custom'} size={21} />
+                  <Text numberOfLines={2} style={{ color: colors.text, fontWeight: '600', flexShrink: 1 }}>{p.label}</Text>
+                </View>
                 <View
                   testID={`hub-provider-verification-${p.id}`}
                   style={{
@@ -2855,42 +2967,61 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                     paddingVertical: 3,
                     borderRadius: radius.pill,
                     borderWidth: 1,
-                    borderColor: badgeColor,
+                    borderColor: statusColor,
                     backgroundColor: colors.card,
                   }}
                 >
-                  <Text style={{ color: badgeColor, fontSize: 11, fontWeight: '600' }}>
-                    {badge.status === 'verified' ? '✓ ' : badge.status === 'failed' ? '✕ ' : ''}{badgeText}
+                  <Text style={{ color: statusColor, fontSize: 11, fontWeight: '600' }}>
+                    {showCount
+                      ? t('hubProvider.card.verifiedCount', { count: verifiedCount, total })
+                      : (badge.status === 'verified' ? '✓ ' : badge.status === 'failed' ? '✕ ' : '') + badgeText
+                        + (multi && badge.status !== 'not_checked' ? ' · ' + t('hubProvider.card.lastTest') : '')}
                   </Text>
                 </View>
               </View>
-              <Text style={{ color: colors.textSecondary }}>
-                {listHubProviderSupportedProtocols(p).join(' + ')} · {p.models.length} {t('hubProvider.models')}
-              </Text>
-              {providerHasDualOpenAiAndAnthropic(p) ? (
-                <View
-                  testID={`hub-provider-protocols-${p.id}`}
-                  style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs }}
-                >
-                  <View
-                    style={{
-                      paddingHorizontal: spacing.sm,
-                      paddingVertical: 2,
-                      borderRadius: radius.pill,
-                      backgroundColor: colors.tonalBg,
-                    }}
-                  >
-                    <Text style={{ color: colors.accent, fontSize: 11, fontWeight: '600' }}>
-                      {t('hubProvider.card.dualProtocolBadge')}
-                    </Text>
-                  </View>
-                  <Text style={{ color: colors.textMuted, fontSize: 11 }}>
-                    {t('hubProvider.card.dualProtocolRuntimes')}
+              {multi ? (
+                <View testID={`hub-provider-protocols-${p.id}`} style={{ gap: 6 }}>
+                  <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
+                    {t(isTesting ? 'hubProvider.testing' : 'hubProvider.testByProtocol')}
                   </Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    {availableProtocols.map(protocol => {
+                      const key = protocol === p.protocol ? `hub-provider-test-${p.id}` : `hub-provider-probe-${p.id}-${protocol}`;
+                      const compact = protocol === 'openai-chat-completions' ? 'Chat' : HUB_PROTOCOL_LABELS[protocol];
+                      const result = probes?.byProtocol[protocol];
+                      const pending = isTesting && testingProtocol === protocol;
+                      const icon = result === 'verified' ? 'checkmark-circle-outline'
+                        : result === 'failed' ? 'alert-circle-outline' : 'play-outline';
+                      const tint = result === 'verified' ? palette.okText : result === 'failed' ? palette.errorText : colors.accent;
+                      const status = pending ? t('hubProvider.testing') : result === 'verified' ? t('hubProvider.verification.verified')
+                        : result === 'failed' ? t('hubProvider.verification.failed') : t('hubProvider.verification.not_checked');
+                      return (
+                        <Pressable key={protocol} testID={key} accessibilityRole="button"
+                          accessibilityLabel={t('hubProvider.testNamed', { protocol: HUB_PROTOCOL_LABELS[protocol] }) + ' · ' + status}
+                          accessibilityState={{ disabled: testDisabled, busy: pending }} disabled={testDisabled}
+                          onFocus={() => setFocusedControl(key)}
+                          onBlur={() => setFocusedControl(cur => cur === key ? null : cur)}
+                          onPress={() => void runConnectivityTest(p, protocol)}
+                          style={({ pressed }) => ({
+                            minHeight: compactLayout ? 54 : 44, paddingHorizontal: compactLayout ? 3 : 5, gap: 3,
+                            flexDirection: compactLayout ? 'column' : 'row', flexGrow: 1, minWidth: 44,
+                            alignItems: 'center', justifyContent: 'center', borderRadius: radius.control,
+                            backgroundColor: pressed ? colors.rowActive : colors.card, opacity: testDisabled && !pending ? 0.7 : 1,
+                            ...focusRing(key),
+                          })}>
+                          {pending ? <ActivityIndicator color={colors.accent} size="small" />
+                            : <Ionicons name={icon} size={15} color={tint} />}
+                          <Text style={{ color: tint, fontWeight: '500', fontSize: 12 }}>{compact}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
                 </View>
-              ) : null}
-              <Text style={{ color: colors.textMuted }}>
-                {badge.status === 'not_checked'
+              ) : (
+                <Text style={{ color: colors.textSecondary, fontSize: 13 }}>{HUB_PROTOCOL_LABELS[p.protocol]}</Text>
+              )}
+              <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
+                {p.models.length} {t('hubProvider.models')} · {badge.status === 'not_checked'
                   ? t('hubProvider.source', { revision: p.revision })
                   : t('hubProvider.sourceRevision', { revision: p.revision })}
               </Text>
@@ -2899,12 +3030,10 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                 {button(chosen === p.id ? 'hubProvider.distributionSelected' : 'hubProvider.startDistribution', () => {
                   choose(p.id); setTargets([]); setConfirm(false); setReceipts({}); setV2Receipts({}); setTargetQuery('');
                 }, busy, chosen === p.id, `hub-provider-choose-${p.id}`)}
-                {button(
+                {!multi && button(
                   isTesting ? 'hubProvider.testing' : 'hubProvider.test',
                   () => void runConnectivityTest(p),
-                  busy || reconciling || Boolean(testingId) || !secure || rowUnconfirmedLocked,
-                  false,
-                  `hub-provider-test-${p.id}`,
+                  testDisabled, false, `hub-provider-test-${p.id}`,
                 )}
               </View>
               {liveDiag ? (
@@ -2933,7 +3062,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                         fontWeight: '600',
                       }}
                     >
-                      {liveDiag.title}
+                      {testedProtocol && multi ? HUB_PROTOCOL_LABELS[testedProtocol] + ' · ' : ''}{liveDiag.title}
                     </Text>
                     {liveDiag.meta ? <Text style={{ color: colors.textMuted, fontSize: 11 }}>{liveDiag.meta}</Text> : null}
                   </View>
@@ -3012,7 +3141,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                         ? 'hubProvider.testForbidden'
                         : liveTest.kind === 'not_found'
                           ? 'hubProvider.testNotFound'
-                          : 'hubProvider.testError',
+                          : liveTest.kind === 'error' && liveTest.error === 'protocol_unconfirmed'
+                            ? 'hubProvider.testProtocolUnconfirmed'
+                            : 'hubProvider.testError',
                   )}
                 </Text>
               ) : badge.status === 'failed' && badge.message ? (
@@ -3227,11 +3358,6 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             </Text>
             <Ionicons name={previewTargets ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textSecondary} />
           </Pressable>
-          {editorOpen && !previewTargets ? (
-            <Text testID="hub-provider-compatibility-note" style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 18 }}>
-              {t('hubProvider.compatibility')}
-            </Text>
-          ) : null}
         </View>
       ) : null}
 
@@ -3240,7 +3366,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         {heading('hubProvider.distribute')}
         <Text style={{ color: colors.textSecondary }}>{provider?.label ?? t('hubProvider.choose')}</Text>
         <Text testID="hub-provider-compatibility-note" style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 18 }}>
-          {t('hubProvider.compatibility')}
+          {t(provider ? 'hubProvider.daemonProtocol' : 'hubProvider.compatibility')}
         </Text>
         {provider && !canBind ? (
           <Text testID="hub-provider-daemon-unavailable" style={{ color: colors.textSecondary, fontSize: 13 }}>
@@ -3267,6 +3393,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             </View>
             {canBind ? <Text testID="hub-provider-target-total" style={{ color: colors.textSecondary, fontSize: 12 }}>
               {t('hubProvider.targetSelection', { count: selectedDaemons.length, total: daemons.length })}
+              {hiddenTargets > 0 ? ' · ' + t('hubProvider.hiddenTargets', { count: hiddenTargets }) : null}
             </Text> : null}
             {visibleHosts?.length === 0 ? <Text style={{ color: colors.textSecondary }}>{t('hubProvider.noMatchingHosts')}</Text> : null}
           </View>
@@ -3302,7 +3429,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           >
             <Text style={{ color: colors.text, fontWeight: '600' }}>{t('hubProvider.reviewTitle')}</Text>
             <Text style={{ color: colors.text }}>{provider.label} · {provider.id}</Text>
-            <Text style={{ color: colors.textSecondary }}>{t('hubProvider.reviewRevision', { revision: provider.revision })} · {listHubProviderSupportedProtocols(provider).join(' + ')}</Text>
+            <Text style={{ color: colors.textSecondary }}>{t('hubProvider.reviewRevision', { revision: provider.revision })} · Codex TUI · openai-responses</Text>
             <Text style={{ color: colors.textSecondary }}>{t('hubProvider.reviewModels', { models: provider.models.join(', ') })}</Text>
             <Text style={{ color: colors.textSecondary }}>{t('hubProvider.reviewTargets', { count: selectedDaemons.length })}</Text>
             {selectedDaemons.map(d => <Text key={d.daemon_node_id} style={{ color: colors.text }}>{d.alias} · {d.daemon_node_id}</Text>)}
@@ -3310,7 +3437,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           </View>
         )}
         {!confirm
-          ? button('hubProvider.distribute', () => setConfirm(true), busy || !canBind || !targets.length, false, 'hub-provider-review-distribution')
+          ? button('hubProvider.reviewTitle', () => setConfirm(true), busy || !canBind || !targets.length, false, 'hub-provider-review-distribution')
           : button('hubProvider.confirm', () => void distribute(), busy || !canBind || !targets.length, true, 'hub-provider-confirm-distribution')}
         </>}
       </View>
@@ -3318,7 +3445,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       <View style={surfaceCardStyle} testID="hub-provider-opencode-v2-apply">
         {heading('hubProvider.opencodeV2Title')}
         <Text style={{ color: colors.textSecondary }}>
-          {provider ? `${provider.label} · ${listHubProviderSupportedProtocols(provider).join(' + ')}` : t('hubProvider.opencodeV2ChooseFirst')}
+          {provider ? `${provider.label} · ${HUB_PROTOCOL_LABELS[provider.protocol]}` : t('hubProvider.opencodeV2ChooseFirst')}
         </Text>
         <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>{t('hubProvider.opencodeV2Hint')}</Text>
         {provider && !canApplyV2 ? (
@@ -3387,6 +3514,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       style={{ flex: 1, backgroundColor: colors.bg }}
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={{
+        alignSelf: 'center', width: '100%', maxWidth: 1352,
         paddingHorizontal: wide ? spacing.xl : 16,
         paddingVertical: wide ? spacing.lg : spacing.sm,
         gap: wide ? 16 : 12,
@@ -3395,7 +3523,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       <View style={{ gap: wide ? 8 : 6 }}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           {onBack && button('hubProvider.back', onBack)}
-          <Text style={{ color: colors.text, fontSize: type.title, fontWeight: '600', flexShrink: 1 }}>
+          <Text style={{ color: colors.text, fontSize: wide ? 23 : type.title, fontWeight: '600', flexShrink: 1 }}>
             {t('hubProvider.title')}
           </Text>
           {button(
@@ -3423,7 +3551,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             </Text>
           </View>
         )}
-        {!!note && (
+        {!!note && (saveTest.phase === 'idle' || !note.startsWith('hubProvider.saveAndTest.')) && (
           <Text testID="hub-provider-status" accessibilityLiveRegion="polite" style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
             {t(note)}
           </Text>
