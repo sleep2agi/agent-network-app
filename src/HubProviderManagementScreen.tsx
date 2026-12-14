@@ -3523,7 +3523,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       <View style={{ gap: wide ? 8 : 6 }}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           {onBack && button('hubProvider.back', onBack)}
-          <Text style={{ color: colors.text, fontSize: wide ? 23 : type.title, fontWeight: '700', flexShrink: 1 }}>
+          <Text style={{ color: colors.text, fontSize: wide ? 23 : type.title, fontWeight: '600', flexShrink: 1 }}>
             {t('hubProvider.title')}
           </Text>
           {button(
