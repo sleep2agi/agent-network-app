@@ -658,6 +658,54 @@ for (const vp of VIEWPORTS) {
   ck(`${vp.name}: true empty list shows 还没有服务器 + 刷新 button`,
     (await page.locator(q('picker-empty')).textContent()).includes('还没有服务器') && (await page.locator(q('picker-empty-refresh')).count()) === 1);
 
+  // #6256: use actual runtime IDs. A family can have multiple probes on one host.
+  const hosts = ['studio', 'dev', 'edge-01', 'office', 'macbook', 'cloud', 'build', 'design', 'qa', 'web', 'linux', 'windows', 'archive'];
+  const runtimes = [
+    ['codex-app-server', 'codex-sdk', 'opencode-cli', 'claude-code-cli'],
+    ['codex-app-server', 'opencode-cli', 'antigravity-acp', 'grok-build-acp', 'claude-code-cli'],
+    ['opencode-cli'], ['claude-code-cli'], ['codex-app-server', 'antigravity-acp'], ['grok-build-acp'], ['claude-code-cli'],
+  ];
+  const branded = hosts.map((name, i) => {
+    const ids = runtimes[i % runtimes.length];
+    return {
+      ...MIXED_13[0], alias: 'daemon-' + name, hostname: name + '.local', daemon_node_id: 'brand-' + i,
+      host_telemetry: { alert_level: 'green', cpu_cores: i % 2 ? 8 : 16, mem_gb: i % 3 ? 32 : 16 },
+      runtimes_supported: ids,
+      runtime_readiness: i === 8 ? undefined : Object.fromEntries(ids.map(id => [id, { ok: true, state: 'ready' }])),
+      online: i !== 7, can_create_nodes: i !== 11,
+    };
+  });
+  await reopenPicker(branded);
+  const pick = suffix => page.getByTestId('picker-runtime-' + suffix);
+  await pick('codex').waitFor();
+  const studio = page.getByTestId('daemon-card-brand-0');
+  const geometry = await studio.boundingBox();
+  const tags = await page.getByTestId('picker-runtime-filters').getByRole('button').evaluateAll(btns =>
+    btns.map(b => b.getBoundingClientRect().height));
+  ck(vp.name + ': filters hit areas, row stays compact and shows ready brands', tags.length === 6 && tags.every(h => h >= 44)
+    && geometry.height <= (vp.mobile ? 86 : 76) && (await studio.innerText()).includes('OpenCode')
+    && (await page.getByTestId('daemon-card-brand-1').innerText()).includes(vp.mobile ? '+2' : 'Grok'), { tags, geometry });
+  await shot('ready');
+  await pick('codex').click();
+  ck(vp.name + ': exactly three ready hosts despite duplicate, missing, offline and denied probes',
+    await page.locator('[data-testid^="daemon-card-brand-"]').count() === 3 && (await pick('codex').innerText()).includes('3'));
+  await searchInput.fill('studio');
+  await studio.click();
+  await page.getByPlaceholder('例如 my-agent-1').waitFor({ timeout: 5000 });
+  await page.getByText('返回服务器', { exact: true }).first().click();
+  await pick('codex').waitFor();
+  ck(vp.name + ': back from wizard restores brand and query without creating nodes',
+    (await pick('codex').getAttribute('aria-pressed')) === 'true' && await searchInput.inputValue() === 'studio'
+    && await page.evaluate(() => window.__pickerFixture.createCalls === 0));
+  await searchInput.fill('edge-01');
+  await page.getByTestId('picker-clear-search-btn').click();
+  ck(vp.name + ': clear resets both filters', (await searchInput.inputValue()) === ''
+    && await page.locator('[data-testid^="daemon-card-brand-"]').count() === 13);
+  await pick('opencode').click();
+  await shot('opencode');
+  await page.keyboard.press('Escape');
+  ck(vp.name + ': Escape removes an active runtime filter', await page.locator('[data-testid^="daemon-card-brand-"]').count() === 13);
+
   ck(`${vp.name}: zero page errors`, pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
   await ctx.close();
 }

@@ -27,6 +27,7 @@ import {
   hostPickerRestoreKey,
   isHostPickerAuthLossError,
   loadHostPickerRestoreState,
+  readyHostCounts,
   saveHostPickerRestoreState,
   shouldShowHostPickerSearch,
   type HostPickerDotTone,
@@ -38,9 +39,14 @@ import { LOCAL_HUB_PROFILE_ID } from './local-hub';
 import { shouldCollapsePickerCli, type LocalDaemonInitialFailure } from './first-run-local-recovery';
 import { PANE_BACK_TEST_ID, paneShowsBack } from './pane-header';
 import { pointerUi } from './pointer-ui';
+import RuntimeLogo from './RuntimeLogo';
+import { runtimeBrandMeta, type RuntimeBrand } from './runtime-brand';
 import { colors, onThemeChange, radius, spacing } from './theme';
 import { Text, TextInput } from './ui-text';
 import { usePoll } from './usePoll';
+
+const BRAND_ORDER: RuntimeBrand[] = ['codex', 'opencode', 'claude', 'antigravity', 'grok'];
+const brandTitle = (brand: RuntimeBrand) => brand === 'antigravity' ? 'AGY' : runtimeBrandMeta(brand).label;
 
 // #6160 — Compact Apple-grouped single-tap server picker ("选服务器"):
 // - Single-tap row enters the create-node wizard directly (no radio, no bottom footer, no auto-pick).
@@ -115,6 +121,7 @@ export default function HostSupervisorPickerScreen({
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [query, setQuery] = useState(initialRestore?.query ?? '');
+  const [readyBrand, setReadyBrand] = useState<RuntimeBrand | null>(initialRestore?.readyBrand ?? null);
   const [searchFocused, setSearchFocused] = useState(false);
   const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
   const [expandedDetailIds, setExpandedDetailIds] = useState<Record<string, boolean>>({});
@@ -144,10 +151,11 @@ export default function HostSupervisorPickerScreen({
     queryRef.current = query;
     saveHostPickerRestoreState(restoreKey, {
       query,
+      readyBrand,
       scrollOffset: scrollOffsetRef.current,
       focusedDaemonId: pendingRestoreFocusIdRef.current,
     });
-  }, [query, restoreKey]);
+  }, [query, readyBrand, restoreKey]);
 
   useEffect(() => {
     const prev = prevScopeRef.current;
@@ -164,6 +172,12 @@ export default function HostSupervisorPickerScreen({
         token: cfg.token,
       };
       loadGateRef.current.invalidate();
+      setReadyBrand(null);
+      setQuery('');
+      setExpandedDetailIds({});
+      scrollOffsetRef.current = 0;
+      pendingRestoreScrollRef.current = null;
+      pendingRestoreFocusIdRef.current = null;
       daemonsRef.current = [];
       hasGoodDataRef.current = false;
       setResult(null);
@@ -231,15 +245,16 @@ export default function HostSupervisorPickerScreen({
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && queryRef.current.length > 0) {
+      if (e.key === 'Escape' && (queryRef.current.length > 0 || readyBrand)) {
         e.preventDefault();
         e.stopPropagation();
-        setQuery('');
+        if (queryRef.current) setQuery('');
+        else setReadyBrand(null);
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, []);
+  }, [readyBrand]);
 
   const pointer = pointerUi(desktop);
   const refresh = useCallback(() => {
@@ -258,9 +273,10 @@ export default function HostSupervisorPickerScreen({
     [daemons, desktop, onPicked],
   );
   const showSearch = shouldShowHostPickerSearch(daemons.length);
+  const totals = useMemo(() => readyHostCounts(allRows), [allRows]);
   const filteredRows = useMemo(
-    () => (showSearch ? filterHostPickerRows(allRows, query) : allRows),
-    [allRows, query, showSearch],
+    () => (showSearch ? filterHostPickerRows(allRows, query, readyBrand) : allRows),
+    [allRows, query, readyBrand, showSearch],
   );
   const hasBlockedRow = useMemo(
     () => allRows.some((r) => r.statusKind === 'blocked'),
@@ -307,12 +323,13 @@ export default function HostSupervisorPickerScreen({
       if (!fresh) return;
       saveHostPickerRestoreState(restoreKey, {
         query: queryRef.current,
+        readyBrand,
         scrollOffset: scrollOffsetRef.current,
         focusedDaemonId: fresh.daemon_node_id,
       });
       onPicked(fresh);
     },
-    [onPicked, restoreKey],
+    [onPicked, readyBrand, restoreKey],
   );
 
   const toggleDiagnostic = useCallback((id: string) => {
@@ -480,6 +497,7 @@ export default function HostSupervisorPickerScreen({
 
   // ── 5. Main grouped server list (1 or many servers; no auto-pick, no radio, no bottom footer) ──
   const compactSecretBudget = desktop || listWidth >= 340;
+  const compactFilters = listWidth < 610 && totals.size >= 3;
 
   return (
     <View style={styles.root}>
@@ -547,7 +565,7 @@ export default function HostSupervisorPickerScreen({
                 testID="picker-search-input"
                 value={query}
                 onChangeText={setQuery}
-                placeholder={`搜索 ${daemons.length} 台服务器`}
+                placeholder={totals.size ? '搜索服务器、主机名或运行时' : `搜索 ${daemons.length} 台服务器`}
                 placeholderTextColor={colors.textSecondary}
                 autoFocus={false}
                 autoCapitalize="none"
@@ -580,15 +598,48 @@ export default function HostSupervisorPickerScreen({
             </View>
           ) : null}
 
+          {showSearch && (totals.size > 0 || readyBrand) ? (
+            <View testID="picker-runtime-filters" style={[styles.filterStrip, compactFilters && styles.filterCompact]}>
+              {[null, ...BRAND_ORDER.filter(b => totals.has(b) || readyBrand === b)].map(brand => {
+                const active = brand === readyBrand;
+                const count = brand ? totals.get(brand) ?? 0 : allRows.length;
+                const label = brand ? brandTitle(brand) : '全部';
+                return (
+                  <Pressable key={brand ?? 'all'} testID={`picker-runtime-${brand ?? 'all'}`}
+                    accessibilityRole="button" accessibilityState={{ selected: active }} aria-pressed={active}
+                    accessibilityLabel={brand ? `${runtimeBrandMeta(brand).label} 就绪，${count} 台服务器` : `全部 ${count} 台服务器`}
+                    onPress={() => setReadyBrand(active ? null : brand)}
+                    style={({ focused, hovered, pressed }: any) => [
+                      styles.filterHit, compactFilters && styles.filterTile,
+                      compactFilters && brand === 'opencode' && { flexGrow: 1.4 },
+                      compactFilters && brand === 'claude' && { flexGrow: 1.1 },
+                      (hovered || pressed) && styles.rowHover,
+                      active && styles.filterSelected, focused && focusRingStyle(rowFocusRing, true),
+                    ]}>
+                    <View style={styles.filterTop}>
+                      {brand ? <RuntimeLogo brand={brand} size={compactFilters ? 16 : 15} />
+                        : compactFilters ? <Ionicons name="grid-outline" size={15} color={colors.textSecondary} /> : null}
+                      {!compactFilters ? <Text style={[styles.filterText, active && styles.filterStrong]}>{label}</Text> : null}
+                      <Text style={styles.filterCount}>{count}</Text>
+                    </View>
+                    {compactFilters ? <Text style={[styles.tileText, active && styles.filterStrong]}>{label}</Text> : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+
           {filteredRows.length === 0 ? (
             <View testID="picker-search-empty" style={styles.stateCard}>
               <Text style={styles.stateTitle}>没有匹配的服务器</Text>
-              <Text style={styles.stateBody}>未找到包含「{query.trim()}」的服务器。</Text>
+              <Text style={styles.stateBody}>{readyBrand
+                ? `暂时没有${query.trim() ? `符合「${query.trim()}」且 ` : ' '}${brandTitle(readyBrand)} 已就绪的服务器。`
+                : `未找到包含「${query.trim()}」的服务器。`}</Text>
               <Pressable
                 testID="picker-clear-search-btn"
                 accessibilityRole="button"
-                accessibilityLabel="清空搜索"
-                onPress={() => setQuery('')}
+                accessibilityLabel={readyBrand ? '清除筛选' : '清空搜索'}
+                onPress={() => { setQuery(''); setReadyBrand(null); }}
                 style={({ pressed, hovered, focused }: any) => [
                   styles.primaryBtn,
                   hovered && styles.primaryBtnHover,
@@ -596,7 +647,7 @@ export default function HostSupervisorPickerScreen({
                   focused && focusRingStyle(rowFocusRing, false),
                 ]}
               >
-                <Text style={styles.primaryBtnText}>清空搜索</Text>
+                <Text style={styles.primaryBtnText}>{readyBrand ? '清除筛选' : '清空搜索'}</Text>
               </Pressable>
             </View>
           ) : (
@@ -606,6 +657,8 @@ export default function HostSupervisorPickerScreen({
                   {idx > 0 ? <View style={styles.divider} /> : null}
                   <ServerRow
                     row={row}
+                    readyBrand={showSearch ? readyBrand : null}
+                    width={listWidth}
                     desktop={desktop}
                     pointer={pointer}
                     compactSecretBudget={compactSecretBudget}
@@ -641,6 +694,8 @@ export default function HostSupervisorPickerScreen({
 
 function ServerRow({
   row,
+  readyBrand,
+  width,
   desktop,
   pointer,
   compactSecretBudget,
@@ -654,6 +709,8 @@ function ServerRow({
   registerRef,
 }: {
   row: HostPickerRowModel;
+  readyBrand: RuntimeBrand | null;
+  width: number;
   desktop: boolean;
   pointer: boolean;
   compactSecretBudget: boolean;
@@ -671,7 +728,35 @@ function ServerRow({
   const rowSizeStyle = desktop ? styles.rowDesktop : styles.rowPhone;
   const titleSizeStyle = desktop ? styles.rowTitleDesktop : styles.rowTitlePhone;
 
-  const body = (
+  const brands = BRAND_ORDER.filter(b => row.readyBrands.includes(b));
+  if (readyBrand && brands.includes(readyBrand)) {
+    brands.splice(brands.indexOf(readyBrand), 1);
+    brands.unshift(readyBrand);
+  }
+  // Leave room for status, chevron and the remaining count on a narrow phone.
+  const visible = brands.slice(0, width >= 560 ? 5 : width >= 416 ? 4 : width >= 338 ? 3 : 2);
+  const body = brands.length ? (
+    <View style={styles.rowBody}>
+      <View style={styles.hostHeading}>
+        <Text testID="daemon-card-title" style={[styles.rowTitle, titleSizeStyle, styles.hostTitle]} numberOfLines={2}>{row.displayName}</Text>
+        {row.hardware ? <Text style={styles.hostSpecs}>{row.hardware}</Text> : null}
+      </View>
+      <View testID="daemon-row-subtitle" style={styles.readyLine}>
+        <View style={styles.readyMark}>
+          <View testID="daemon-health-dot" style={[styles.dot, { marginTop: 0, backgroundColor: dotColor }]} />
+          <Text style={styles.hostSpecs}>{row.healthLabel}</Text>
+        </View>
+        {visible.map(brand => (
+          <View key={brand} style={styles.readyName}>
+            <RuntimeLogo brand={brand} size={14} />
+            <Text style={styles.readyText}>{brandTitle(brand)}</Text>
+          </View>
+        ))}
+        {visible.length < brands.length ? <Text style={styles.hostSpecs}>+{brands.length - visible.length}</Text> : null}
+        {showSecretNote ? <Text style={styles.hostSpecs}>{row.secretNote}</Text> : null}
+      </View>
+    </View>
+  ) : (
     <View style={styles.rowBody}>
       <Text testID="daemon-card-title" style={[styles.rowTitle, titleSizeStyle]} numberOfLines={2}>
         {row.displayName}
@@ -939,6 +1024,23 @@ const makeStyles = () =>
 
     // Search bar (marginTop handled by container top=8 on phone, marginBottom=12;
     // full 44px height belongs to the interactive input + independent 44x44 clear button)
+    filterStrip: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs, marginBottom: spacing.sm, marginTop: -spacing.xs },
+    filterCompact: { gap: 0, marginHorizontal: -spacing.xs },
+    filterHit: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 8, borderRadius: radius.control, borderWidth: 1, borderColor: 'transparent' },
+    filterTile: { flexGrow: 1, flexBasis: 0, paddingHorizontal: 0, paddingVertical: 5, gap: 3 },
+    filterTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+    tileText: { color: colors.text, fontSize: 11, lineHeight: 15, fontWeight: '500' },
+    filterSelected: { backgroundColor: colors.tonalBg, borderColor: colors.accent },
+    filterText: { color: colors.text, fontSize: 13, fontWeight: '500' },
+    filterStrong: { fontWeight: '600' },
+    filterCount: { color: colors.textSecondary, fontSize: 12, fontVariant: ['tabular-nums'] },
+    hostHeading: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center' },
+    hostTitle: { flex: 1, minWidth: 0 },
+    hostSpecs: { color: colors.textSecondary, fontSize: 12, lineHeight: 18, fontVariant: ['tabular-nums'] },
+    readyLine: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 10, rowGap: spacing.xs, marginTop: 5 },
+    readyMark: { flexDirection: 'row', alignItems: 'center' },
+    readyName: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+    readyText: { color: colors.textSecondary, fontSize: 13, lineHeight: 18 },
     searchWrap: {
       position: 'relative',
       flexDirection: 'row',

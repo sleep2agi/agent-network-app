@@ -15,6 +15,7 @@ import {
   isHostDaemonEnterable,
   isHostPickerAuthLossError,
   loadHostPickerRestoreState,
+  readyHostCounts,
   middleTruncate,
   saveHostPickerRestoreState,
   selectEnterableHostDaemon,
@@ -53,6 +54,37 @@ function makeDaemon(overrides: Partial<HostSupervisorDaemon> & { daemon_node_id:
     runtimes_supported: ['claude-code-cli', 'codex-app-server'],
     ...overrides,
   };
+}
+
+// #6256 — Count hosts rather than probes, and only when a daemon could create the runtime.
+{
+  const ready = { ok: true, state: 'ready' };
+  const ids = ['codex-app-server', 'codex-sdk', 'claude-code-cli', 'antigravity-acp', 'opencode-cli'];
+  const base = { runtime_readiness: Object.fromEntries(ids.map(id => [id, ready])), runtimes_supported: ids };
+  const stale = makeDaemon({ ...base, daemon_node_id: 'windows', host_platform: 'win32',
+    runtimes_supported: ['codex-app-server'], windows_runtime_boundaries: {
+      'codex-app-server': { runtime: 'codex-app-server', kind: 'cli_only', daemon_create_supported: false, cli_path_available: true, reason: 'CLI only' },
+    } });
+  const rows = buildHostPickerRows([
+    makeDaemon({ ...base, daemon_node_id: 'a', alias: 'daemon-studio' }),
+    makeDaemon({ ...base, daemon_node_id: 'b', runtimes_supported: ['opencode-cli'] }),
+    makeDaemon({ ...base, daemon_node_id: 'c', online: false }),
+    makeDaemon({ ...base, daemon_node_id: 'd', can_create_nodes: false, create_nodes_blocked_reason: 'no_permission' }),
+    makeDaemon({ ...base, daemon_node_id: 'e', runtime_readiness: undefined }),
+    makeDaemon({ ...base, daemon_node_id: 'f', runtime_readiness: { 'codex-sdk': { state: 'ready', ok: false } } }),
+    makeDaemon({ ...base, daemon_node_id: 'g', can_create_nodes: undefined }),
+    stale,
+  ], NOW, { hasOnPicked: true });
+  const totals = readyHostCounts(rows);
+  check('two Codex backends count as one host', totals.get('codex') === 1 && totals.get('opencode') === 2);
+  check('runtime and host queries compose', filterHostPickerRows(rows, 'STUDIO', 'opencode').length === 1 && !filterHostPickerRows(rows, 'other', 'codex').length);
+  check('only positive, declared, creatable probes qualify', filterHostPickerRows(rows, '', 'codex').map(r => r.id).join(',') === 'a');
+  check('Windows explicit deny overrides positive ready probe', !rows.find(r => r.id === 'windows')?.readyBrands.length);
+  check('OpenCode CLI is searchable by backend ID', filterHostPickerRows(rows, 'opencode-cli').length === 2);
+  for (const query of ['codex', 'Claude Code', 'AGY', '反重力', 'codex-app-server']) {
+    check('ready alias ' + query + ' is searchable', filterHostPickerRows(rows, query).map(r => r.id).join(',') === 'a');
+  }
+  check('ready brand names are read aloud', rows.some(r => r.id === 'a' && r.accessibilityLabel.includes('Codex')));
 }
 
 // 1. Display name stripping, fallback, disambiguation, middle truncation (never mutates original daemon)
