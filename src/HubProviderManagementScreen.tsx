@@ -50,9 +50,12 @@ import { confusableSecretGroups, isInConfusableGroup } from './secret-name-hints
 import { readHubTokenNames } from './hub-token-management-api';
 import {
   EMPTY_HUB_PROVIDER,
+  buildHubProviderPendingSaveIntent,
+  checkHubProviderTestRevisionBinding,
   classifyHubProviderSaveTestOutcome,
   hubProviderInput,
   parseHubProviderModelsInput,
+  reconcileUnconfirmedHubProviderSave,
   resolveHubProviderTestAvailability,
   sanitizeHubProviderKey,
   shouldTriggerPostSaveTest,
@@ -61,6 +64,7 @@ import {
   type HubProvider,
   type HubProviderFieldKey,
   type HubProviderForm,
+  type HubProviderPendingSaveIntent,
   type HubProviderSaveTestPhase,
   type HubProviderTestCapability,
 } from './hub-provider-management';
@@ -83,6 +87,8 @@ type SaveTestState = {
   phase: HubProviderSaveTestPhase;
   providerId: string | null;
   revision: number | null;
+  remoteRevision: number | null;
+  conflictRemote: HubProvider | null;
   latencyMs: number | null;
   outcome: HubProviderTestOutcome | null;
 };
@@ -91,6 +97,8 @@ const IDLE_SAVE_TEST: SaveTestState = {
   phase: 'idle',
   providerId: null,
   revision: null,
+  remoteRevision: null,
+  conflictRemote: null,
   latencyMs: null,
   outcome: null,
 };
@@ -156,6 +164,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const [busy, setBusy] = useState(false);
   const [activeSubmitMode, setActiveSubmitMode] = useState<'save_and_test' | 'save_only' | null>(null);
   const [saveTest, setSaveTest] = useState<SaveTestState>(IDLE_SAVE_TEST);
+  const [pendingUnconfirmedSave, setPendingUnconfirmedSave] = useState<HubProviderPendingSaveIntent | null>(null);
+  const [reconciling, setReconciling] = useState(false);
   const [hubTestCapability, setHubTestCapability] = useState<HubProviderTestCapability>('unknown');
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testOutcomes, setTestOutcomes] = useState<Record<string, HubProviderTestOutcome>>({});
@@ -428,8 +438,24 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     setSubmitAttempted(false);
     setTouchedFields({});
     setSaveTest(IDLE_SAVE_TEST);
+    setPendingUnconfirmedSave(null);
     setCredentialClearedByEndpointChange(false);
   };
+
+  /** Clear stale test/save banner whenever the user edits form fields (#6207 R1 #88608). */
+  const clearStaleFormTestFeedback = () => {
+    if (pendingUnconfirmedSave !== null) return;
+    if (saveTest.phase !== 'idle') {
+      saveFlowEpoch.current += 1;
+      setSaveTest(IDLE_SAVE_TEST);
+    }
+    if (note.startsWith('hubProvider.saveAndTest.') || note === 'hubProvider.saved') {
+      setNote('');
+    }
+  };
+
+  const writeBlockedByUnconfirmed = pendingUnconfirmedSave !== null;
+  const submitDisabled = busy || reconciling || writeBlockedByUnconfirmed || !secure || rows === null;
 
   const startNewConfig = () => {
     saveFlowEpoch.current += 1;
@@ -468,6 +494,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   };
 
   const field = (name: keyof HubProviderForm, value: string) => {
+    clearStaleFormTestFeedback();
     const nextValue = name === 'key' ? sanitizeHubProviderKey(value) : value;
     if (name === 'key') {
       if (nextValue.length > 0) {
@@ -498,11 +525,13 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   };
 
   const toggleFormDiscoveredModel = (modelId: string) => {
+    clearStaleFormTestFeedback();
     setForm(f => ({ ...f, models: toggleHubProviderModel(f.models, modelId) }));
   };
 
   const toggleCardDiscoveredModel = (targetProvider: HubProvider, modelId: string) => {
     if (form.id === targetProvider.id && form.revision === targetProvider.revision) {
+      clearStaleFormTestFeedback();
       setForm(f => ({ ...f, models: toggleHubProviderModel(f.models, modelId) }));
       setAdvancedExpanded(true);
       return;
@@ -531,6 +560,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const choosePreset = (presetId: HubProviderPresetId, localizedLabel?: string) => {
     saveFlowEpoch.current += 1;
     setSaveTest(IDLE_SAVE_TEST);
+    setPendingUnconfirmedSave(null);
     setSubmitAttempted(false);
     setTouchedFields({});
 
@@ -601,37 +631,248 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     setAdvancedExpanded(true);
   };
 
-  const applyTestOutcomeToCatalog = (providerId: string, outcome: HubProviderTestOutcome) => {
-    setTestOutcomes(old => ({ ...old, [providerId]: outcome }));
+  const applyTestOutcomeToCatalog = (
+    providerId: string,
+    outcome: HubProviderTestOutcome,
+    expectedRevision: number | null,
+  ) => {
     if (outcome.kind === 'unsupported') {
+      setTestOutcomes(old => ({ ...old, [providerId]: outcome }));
       setHubTestCapability('unsupported');
       return;
     }
     if (outcome.kind === 'forbidden') {
+      setTestOutcomes(old => ({ ...old, [providerId]: outcome }));
       setHubTestCapability('forbidden');
       return;
     }
-    if (outcome.kind === 'ok') {
-      setHubTestCapability('supported');
-      if (outcome.result.discovered_models && outcome.result.discovered_models.length > 0) {
-        setDiscoveredModelsById(old => ({ ...old, [providerId]: outcome.result.discovered_models! }));
+    if (outcome.kind !== 'ok') {
+      setTestOutcomes(old => ({ ...old, [providerId]: outcome }));
+      return;
+    }
+    setHubTestCapability('supported');
+    const revCheck = checkHubProviderTestRevisionBinding(outcome.result, providerId, expectedRevision);
+    if (revCheck.status === 'mismatched') {
+      // Never attach mismatched-revision discovered models or test card outcome to an older revision.
+      setDiscoveredModelsById(old => {
+        if (!(providerId in old)) return old;
+        const next = { ...old };
+        delete next[providerId];
+        return next;
+      });
+      if (outcome.result.provider) {
+        const remoteProvider = outcome.result.provider;
+        setRows(old => (old ?? []).map(item => (
+          item.id === providerId && remoteProvider.revision > item.revision ? remoteProvider : item
+        )));
       }
-      setRows(old => (old ?? []).map(item => {
-        if (item.id !== providerId) return item;
-        if (outcome.result.provider) return outcome.result.provider;
-        return {
-          ...item,
-          verification: outcome.result.verification,
-          verified_at: outcome.result.verified_at,
-          verification_message: outcome.result.verification_message,
-          verification_latency_ms: outcome.result.verification_latency_ms,
+      return;
+    }
+    if (revCheck.status === 'missing_revision' && expectedRevision !== null && expectedRevision >= 1) {
+      return;
+    }
+    setTestOutcomes(old => ({ ...old, [providerId]: outcome }));
+    if (outcome.result.discovered_models && outcome.result.discovered_models.length > 0) {
+      setDiscoveredModelsById(old => ({ ...old, [providerId]: outcome.result.discovered_models! }));
+    }
+    setRows(old => (old ?? []).map(item => {
+      if (item.id !== providerId) return item;
+      if (outcome.result.provider) return outcome.result.provider;
+      return {
+        ...item,
+        verification: outcome.result.verification,
+        verified_at: outcome.result.verified_at,
+        verification_message: outcome.result.verification_message,
+        verification_latency_ms: outcome.result.verification_latency_ms,
+      };
+    }));
+  };
+
+  /**
+   * Bind a test RPC response strictly to (same scope, providerId, expectedRevision).
+   * If Hub omits revision, performs a read-only catalog readback before accepting `verified`.
+   */
+  const resolveVersionBoundTestOutcome = async (
+    targetId: string,
+    expectedRevision: number | null,
+    outcome: HubProviderTestOutcome,
+    ctrl: AbortController,
+    runEpoch: number,
+  ): Promise<{
+    phase: HubProviderSaveTestPhase;
+    outcome: HubProviderTestOutcome | null;
+    latencyMs: number | null;
+    remoteRevision: number | null;
+    conflictRemote: HubProvider | null;
+  } | null> => {
+    if (outcome.kind !== 'ok') {
+      applyTestOutcomeToCatalog(targetId, outcome, expectedRevision);
+      const phase = classifyHubProviderSaveTestOutcome(outcome, { providerId: targetId, revision: expectedRevision });
+      return { phase, outcome, latencyMs: null, remoteRevision: null, conflictRemote: null };
+    }
+    const revCheck = checkHubProviderTestRevisionBinding(outcome.result, targetId, expectedRevision);
+    if (revCheck.status === 'matched') {
+      applyTestOutcomeToCatalog(targetId, outcome, expectedRevision);
+      const phase = classifyHubProviderSaveTestOutcome(outcome, { providerId: targetId, revision: expectedRevision });
+      return {
+        phase,
+        outcome,
+        latencyMs: outcome.result.verification_latency_ms,
+        remoteRevision: revCheck.returnedRevision,
+        conflictRemote: null,
+      };
+    }
+    if (revCheck.status === 'mismatched') {
+      applyTestOutcomeToCatalog(targetId, outcome, expectedRevision);
+      return {
+        phase: 'test_revision_mismatch',
+        outcome: null,
+        latencyMs: null,
+        remoteRevision: revCheck.returnedRevision,
+        conflictRemote: outcome.result.provider ?? null,
+      };
+    }
+    // Missing revision in /test payload -> read-only catalog check before trusting verification.
+    const readback = await readHubProviderCatalogInfo(cfg, ctrl.signal);
+    if (!live.current || ctrl.signal.aborted || saveFlowEpoch.current !== runEpoch) return null;
+    if (readback?.providers) {
+      setRows(readback.providers);
+      setSecretReferences(readback.secretReferences === true);
+    }
+    const fresh = readback?.providers.find(p => p.id === targetId) ?? null;
+    if (fresh && expectedRevision !== null && fresh.revision !== expectedRevision) {
+      return {
+        phase: 'test_revision_mismatch',
+        outcome: null,
+        latencyMs: null,
+        remoteRevision: fresh.revision,
+        conflictRemote: fresh,
+      };
+    }
+    if (fresh && expectedRevision !== null && fresh.revision === expectedRevision && fresh.verification === outcome.result.verification) {
+      const enriched: HubProviderTestOutcome = {
+        kind: 'ok',
+        result: { ...outcome.result, provider: fresh, provider_revision: fresh.revision },
+      };
+      applyTestOutcomeToCatalog(targetId, enriched, expectedRevision);
+      const phase = classifyHubProviderSaveTestOutcome(enriched, { providerId: targetId, revision: expectedRevision });
+      return {
+        phase,
+        outcome: enriched,
+        latencyMs: enriched.result.verification_latency_ms,
+        remoteRevision: fresh.revision,
+        conflictRemote: null,
+      };
+    }
+    return {
+      phase: 'test_uncertain',
+      outcome: null,
+      latencyMs: null,
+      remoteRevision: null,
+      conflictRemote: null,
+    };
+  };
+
+  /** Read-only reconciliation for a pending `save_unconfirmed` intent (0 writes, 0 tests). */
+  const reconcileUnconfirmedSave = async () => {
+    const intent = pendingUnconfirmedSave;
+    if (!intent || locked.current || reconciling) return;
+    reading.current?.abort();
+    const ctrl = new AbortController();
+    reading.current = ctrl;
+    saveFlowEpoch.current += 1;
+    cardTestEpoch.current += 1;
+    setReconciling(true);
+    setNote('hubProvider.saveAndTest.reconciling');
+    try {
+      const [catalog, names] = await Promise.all([
+        readHubProviderCatalogInfo(cfg, ctrl.signal),
+        readHubTokenNames(cfg, ctrl.signal),
+      ]);
+      if (ctrl.signal.aborted || !live.current) return;
+      if (catalog?.providers) {
+        setRows(catalog.providers);
+        setSecretReferences(catalog.secretReferences === true);
+      }
+      if (names !== null) setSecretNames(names);
+
+      const rec = reconcileUnconfirmedHubProviderSave(intent, catalog?.providers ?? null);
+      if (rec.kind === 'read_failed') {
+        setNote('hubProvider.unconfirmed');
+        return;
+      }
+      if (rec.kind === 'committed') {
+        setPendingUnconfirmedSave(null);
+        const committed = rec.remote;
+        const nextForm: HubProviderForm = {
+          ...committed,
+          models: committed.models.join(', '),
+          key: '',
+          ...(committed.secret_key_ref ? { secretKeyRef: committed.secret_key_ref } : {}),
         };
-      }));
+        setForm(nextForm);
+        setEditBaseline({
+          id: committed.id,
+          revision: committed.revision,
+          baseUrl: committed.baseUrl,
+          credentialPresent: committed.credential_present,
+        });
+        setCredentialBoundBaseUrl(committed.baseUrl);
+        setCredentialClearedByEndpointChange(false);
+        setSubmitAttempted(false);
+        setTouchedFields({});
+        setNote('hubProvider.saved');
+        setSaveTest({
+          phase: 'reconciled_committed',
+          providerId: committed.id,
+          revision: committed.revision,
+          remoteRevision: committed.revision,
+          conflictRemote: null,
+          latencyMs: null,
+          outcome: null,
+        });
+        return;
+      }
+      if (rec.kind === 'not_committed') {
+        setPendingUnconfirmedSave(null);
+        if (rec.remote) {
+          setEditBaseline({
+            id: rec.remote.id,
+            revision: rec.remote.revision,
+            baseUrl: rec.remote.baseUrl,
+            credentialPresent: rec.remote.credential_present,
+          });
+        }
+        setNote('');
+        setSaveTest({
+          phase: 'reconciled_not_committed',
+          providerId: intent.id,
+          revision: intent.baseRevision,
+          remoteRevision: rec.remote?.revision ?? null,
+          conflictRemote: null,
+          latencyMs: null,
+          outcome: null,
+        });
+        return;
+      }
+      // Concurrent revision conflict: keep write lock active and offer explicit remote version load.
+      setNote('hubProvider.unconfirmed');
+      setSaveTest({
+        phase: 'reconciled_conflict',
+        providerId: intent.id,
+        revision: intent.baseRevision,
+        remoteRevision: rec.remote?.revision ?? null,
+        conflictRemote: rec.remote,
+        latencyMs: null,
+        outcome: null,
+      });
+    } finally {
+      if (live.current) setReconciling(false);
     }
   };
 
   const runConnectivityTest = async (targetProvider: HubProvider) => {
-    if (testingId || busy || locked.current || !secure) return;
+    if (testingId || busy || reconciling || locked.current || !secure) return;
     testingCtrl.current?.abort();
     const ctrl = new AbortController();
     testingCtrl.current = ctrl;
@@ -641,7 +882,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     try {
       const outcome = await testHubProviderConfig(cfg, targetProvider.id, ctrl.signal);
       if (!live.current || ctrl.signal.aborted || cardTestEpoch.current !== epoch) return;
-      applyTestOutcomeToCatalog(targetProvider.id, outcome);
+      applyTestOutcomeToCatalog(targetProvider.id, outcome, targetProvider.revision);
     } finally {
       if (live.current && cardTestEpoch.current === epoch) setTestingId(null);
     }
@@ -683,7 +924,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   };
 
   const submitForm = async (mode: 'save_and_test' | 'save_only') => {
-    if (locked.current || !secure || rows === null) return;
+    if (locked.current || reconciling || pendingUnconfirmedSave !== null || !secure || rows === null) return;
     setSubmitAttempted(true);
 
     if (!validation.valid) {
@@ -702,7 +943,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       return;
     }
 
-    if (!hubProviderInput(form)) return;
+    const intent = buildHubProviderPendingSaveIntent(form, mode);
+    if (!intent) return;
 
     locked.current = true;
     const runEpoch = saveFlowEpoch.current + 1;
@@ -715,6 +957,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       phase: 'saving',
       providerId: form.id,
       revision: form.revision,
+      remoteRevision: null,
+      conflictRemote: null,
       latencyMs: null,
       outcome: null,
     });
@@ -732,11 +976,14 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       if (!live.current || ctrl.signal.aborted || saveFlowEpoch.current !== runEpoch) return;
 
       if (!saved) {
+        setPendingUnconfirmedSave(intent);
         setNote('hubProvider.unconfirmed');
         setSaveTest({
           phase: 'save_unconfirmed',
           providerId: captured.id,
           revision: captured.revision,
+          remoteRevision: null,
+          conflictRemote: null,
           latencyMs: null,
           outcome: null,
         });
@@ -744,8 +991,15 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       }
 
       // Update catalog & form to the confirmed Hub revision.
+      setPendingUnconfirmedSave(null);
       setRows(old => [...(old ?? []).filter(p => p.id !== saved.id), saved]);
       setTestOutcomes(old => {
+        const next = { ...old };
+        delete next[saved.id];
+        return next;
+      });
+      setDiscoveredModelsById(old => {
+        if (!(saved.id in old)) return old;
         const next = { ...old };
         delete next[saved.id];
         return next;
@@ -778,6 +1032,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           phase: 'saved_only',
           providerId: saved.id,
           revision: saved.revision,
+          remoteRevision: saved.revision,
+          conflictRemote: null,
           latencyMs: null,
           outcome: null,
         });
@@ -790,6 +1046,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           phase: 'saved_disabled_no_test',
           providerId: saved.id,
           revision: saved.revision,
+          remoteRevision: saved.revision,
+          conflictRemote: null,
           latencyMs: null,
           outcome: null,
         });
@@ -819,43 +1077,48 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           phase: degradedPhase,
           providerId: saved.id,
           revision: saved.revision,
+          remoteRevision: saved.revision,
+          conflictRemote: null,
           latencyMs: null,
           outcome: null,
         });
         return;
       }
 
-      // Serial step 2: exact confirmed revision -> run test ONCE.
+      // Serial step 2: exact confirmed revision -> run test ONCE and bind response strictly to saved.revision.
       setNote('hubProvider.saveAndTest.testing');
       setSaveTest({
         phase: 'testing',
         providerId: saved.id,
         revision: saved.revision,
+        remoteRevision: null,
+        conflictRemote: null,
         latencyMs: null,
         outcome: null,
       });
-      const outcome = await testHubProviderConfig(cfg, saved.id, ctrl.signal);
+      const rawOutcome = await testHubProviderConfig(cfg, saved.id, ctrl.signal);
       if (!live.current || ctrl.signal.aborted || saveFlowEpoch.current !== runEpoch) return;
-      applyTestOutcomeToCatalog(saved.id, outcome);
-      const nextPhase = classifyHubProviderSaveTestOutcome(outcome);
-      const latencyMs = outcome.kind === 'ok' ? outcome.result.verification_latency_ms : null;
+      const resolved = await resolveVersionBoundTestOutcome(saved.id, saved.revision, rawOutcome, ctrl, runEpoch);
+      if (!resolved || !live.current || ctrl.signal.aborted || saveFlowEpoch.current !== runEpoch) return;
       setNote(
-        nextPhase === 'verified'
+        resolved.phase === 'verified'
           ? 'hubProvider.saveAndTest.verified'
-          : nextPhase === 'test_failed'
+          : resolved.phase === 'test_failed'
             ? 'hubProvider.saveAndTest.testFailed'
-            : nextPhase === 'test_uncertain'
+            : resolved.phase === 'test_uncertain' || resolved.phase === 'test_revision_mismatch'
               ? 'hubProvider.saveAndTest.testUncertain'
-              : nextPhase === 'test_unsupported'
+              : resolved.phase === 'test_unsupported'
                 ? 'hubProvider.saveAndTest.savedUnsupported'
                 : 'hubProvider.saveAndTest.savedForbidden',
       );
       setSaveTest({
-        phase: nextPhase,
+        phase: resolved.phase,
         providerId: saved.id,
         revision: saved.revision,
-        latencyMs,
-        outcome,
+        remoteRevision: resolved.remoteRevision,
+        conflictRemote: resolved.conflictRemote,
+        latencyMs: resolved.latencyMs,
+        outcome: resolved.outcome,
       });
     } finally {
       captured.key = '';
@@ -870,7 +1133,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   /** Retry connectivity test ONLY (0 writes + 1 test) on the already-saved provider revision. */
   const retryFormTest = async () => {
     const targetId = saveTest.providerId;
-    if (!targetId || locked.current || testingId || !secure) return;
+    const expectedRevision = saveTest.revision;
+    if (!targetId || !expectedRevision || locked.current || reconciling || pendingUnconfirmedSave !== null || testingId || !secure) return;
     locked.current = true;
     const runEpoch = saveFlowEpoch.current + 1;
     saveFlowEpoch.current = runEpoch;
@@ -878,32 +1142,33 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     setBusy(true);
     setActiveSubmitMode('save_and_test');
     setNote('hubProvider.saveAndTest.testing');
-    setSaveTest(prev => ({ ...prev, phase: 'testing', outcome: null }));
+    setSaveTest(prev => ({ ...prev, phase: 'testing', outcome: null, remoteRevision: null, conflictRemote: null }));
     testingCtrl.current?.abort();
     const ctrl = new AbortController();
     testingCtrl.current = ctrl;
     try {
-      const outcome = await testHubProviderConfig(cfg, targetId, ctrl.signal);
+      const rawOutcome = await testHubProviderConfig(cfg, targetId, ctrl.signal);
       if (!live.current || ctrl.signal.aborted || saveFlowEpoch.current !== runEpoch) return;
-      applyTestOutcomeToCatalog(targetId, outcome);
-      const nextPhase = classifyHubProviderSaveTestOutcome(outcome);
-      const latencyMs = outcome.kind === 'ok' ? outcome.result.verification_latency_ms : null;
+      const resolved = await resolveVersionBoundTestOutcome(targetId, expectedRevision, rawOutcome, ctrl, runEpoch);
+      if (!resolved || !live.current || ctrl.signal.aborted || saveFlowEpoch.current !== runEpoch) return;
       setNote(
-        nextPhase === 'verified'
+        resolved.phase === 'verified'
           ? 'hubProvider.saveAndTest.verified'
-          : nextPhase === 'test_failed'
+          : resolved.phase === 'test_failed'
             ? 'hubProvider.saveAndTest.testFailed'
-            : nextPhase === 'test_uncertain'
+            : resolved.phase === 'test_uncertain' || resolved.phase === 'test_revision_mismatch'
               ? 'hubProvider.saveAndTest.testUncertain'
-              : nextPhase === 'test_unsupported'
+              : resolved.phase === 'test_unsupported'
                 ? 'hubProvider.saveAndTest.savedUnsupported'
                 : 'hubProvider.saveAndTest.savedForbidden',
       );
       setSaveTest(prev => ({
         ...prev,
-        phase: nextPhase,
-        latencyMs,
-        outcome,
+        phase: resolved.phase,
+        remoteRevision: resolved.remoteRevision,
+        conflictRemote: resolved.conflictRemote,
+        latencyMs: resolved.latencyMs,
+        outcome: resolved.outcome,
       }));
     } finally {
       locked.current = false;
@@ -1091,6 +1356,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         t,
         saveTest.outcome.result.verification_message,
         saveTest.outcome.result.verification_latency_ms,
+        saveTest.outcome.result.verification,
       )
     : null;
 
@@ -1314,12 +1580,13 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                 onFocus={() => setFocusedControl(focusKey)}
                 onBlur={() => setFocusedControl(cur => (cur === focusKey ? null : cur))}
                 onPress={() => {
+                  clearStaleFormTestFeedback();
                   setCredentialMode(mode);
                   setForm(f => ({ ...f, key: '', secretKeyRef: undefined }));
                   setTouchedFields(prev => ({ ...prev, key: false, secretKeyRef: false }));
                   if (mode === 'key') {
                     pendingFocusFieldRef.current = 'key';
-                    focusField('key');
+                    focusField('key', { scroll: false });
                   }
                 }}
                 style={({ pressed }) => ({
@@ -1527,6 +1794,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                   onFocus={() => setFocusedControl(focusKey)}
                   onBlur={() => setFocusedControl(cur => (cur === focusKey ? null : cur))}
                   onPress={() => {
+                    clearStaleFormTestFeedback();
                     setForm(f => ({ ...f, secretKeyRef: name, key: '' }));
                     setCredentialBoundBaseUrl(form.baseUrl.trim() || null);
                     setCredentialClearedByEndpointChange(false);
@@ -1727,9 +1995,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                   />
                   {renderFieldError(name)}
                   {name === 'models' && formDiscoveredModels.length > 0 ? (
-                    <View testID="hub-provider-discovered-models" style={{ gap: 6, paddingTop: 2 }}>
+                    <View testID="hub-provider-discovered-models" style={{ gap: 8, paddingTop: 2 }}>
                       <Text style={{ color: colors.textMuted, fontSize: 12 }}>{t('hubProvider.discoveredModelsTitle')}</Text>
-                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                         {formDiscoveredModels.slice(0, 40).map(modelId => {
                           const included = formModelsList.includes(modelId);
                           const mFocusKey = `discovered-${modelId}`;
@@ -1744,12 +2012,14 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                               onBlur={() => setFocusedControl(cur => (cur === mFocusKey ? null : cur))}
                               onPress={() => toggleFormDiscoveredModel(modelId)}
                               style={({ pressed }) => ({
-                                minHeight: 36,
-                                paddingHorizontal: 10,
-                                paddingVertical: 6,
+                                minHeight: 44,
+                                minWidth: 44,
+                                paddingHorizontal: 12,
+                                paddingVertical: 10,
                                 borderRadius: radius.pill,
                                 flexDirection: 'row',
                                 alignItems: 'center',
+                                justifyContent: 'center',
                                 gap: 4,
                                 backgroundColor: included
                                   ? (pressed ? palette.tonalPressedBg : colors.tonalBg)
@@ -1803,7 +2073,10 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                       disabled={busy}
                       onFocus={() => setFocusedControl(focusKey)}
                       onBlur={() => setFocusedControl(cur => (cur === focusKey ? null : cur))}
-                      onPress={() => setForm(f => ({ ...f, protocol }))}
+                      onPress={() => {
+                        clearStaleFormTestFeedback();
+                        setForm(f => ({ ...f, protocol }));
+                      }}
                       style={({ pressed }) => ({
                         minHeight: 44,
                         paddingHorizontal: 12,
@@ -1854,7 +2127,10 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
               disabled={busy}
               onFocus={() => setFocusedControl('field-enabled')}
               onBlur={() => setFocusedControl(cur => (cur === 'field-enabled' ? null : cur))}
-              onPress={() => setForm(f => ({ ...f, enabled: !f.enabled }))}
+              onPress={() => {
+                clearStaleFormTestFeedback();
+                setForm(f => ({ ...f, enabled: !f.enabled }));
+              }}
               style={({ pressed }) => ({
                 minHeight: 44,
                 paddingHorizontal: 10,
@@ -1893,8 +2169,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             <Pressable
               testID="hub-provider-save-and-test"
               accessibilityRole="button"
-              accessibilityState={{ disabled: busy || !secure || rows === null, busy: busy && activeSubmitMode === 'save_and_test' }}
-              disabled={busy || !secure || rows === null}
+              accessibilityState={{ disabled: submitDisabled, busy: busy && activeSubmitMode === 'save_and_test' }}
+              disabled={submitDisabled}
               onFocus={() => setFocusedControl('save-and-test')}
               onBlur={() => setFocusedControl(cur => (cur === 'save-and-test' ? null : cur))}
               onPress={() => void submitForm('save_and_test')}
@@ -1908,8 +2184,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: 8,
-                backgroundColor: pressed && !busy ? palette.primaryPressedBg : colors.accent,
-                ...((busy || !secure || rows === null) ? { opacity: 0.45 } : null),
+                backgroundColor: pressed && !submitDisabled ? palette.primaryPressedBg : colors.accent,
+                ...(submitDisabled ? { opacity: 0.45 } : null),
                 ...focusRing('save-and-test'),
               })}
             >
@@ -1928,8 +2204,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             <Pressable
               testID="hub-provider-save"
               accessibilityRole="button"
-              accessibilityState={{ disabled: busy || !secure || rows === null }}
-              disabled={busy || !secure || rows === null}
+              accessibilityState={{ disabled: submitDisabled }}
+              disabled={submitDisabled}
               onFocus={() => setFocusedControl('save-only')}
               onBlur={() => setFocusedControl(cur => (cur === 'save-only' ? null : cur))}
               onPress={() => void submitForm('save_only')}
@@ -1940,15 +2216,15 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                 borderRadius: radius.control,
                 alignItems: 'center',
                 justifyContent: 'center',
-                backgroundColor: pressed && !busy ? colors.rowHover : 'transparent',
-                ...((busy || !secure || rows === null) ? { opacity: 0.45 } : null),
+                backgroundColor: pressed && !submitDisabled ? colors.rowHover : 'transparent',
+                ...(submitDisabled ? { opacity: 0.45 } : null),
                 ...focusRing('save-only'),
               })}
             >
               {({ pressed }) => (
                 <Text
                   style={{
-                    color: pressed && !busy ? palette.accentPressedText : colors.accent,
+                    color: pressed && !submitDisabled ? palette.accentPressedText : colors.accent,
                     fontSize: 14,
                     fontWeight: '600',
                   }}
@@ -1963,8 +2239,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             <Pressable
               testID="hub-provider-save"
               accessibilityRole="button"
-              accessibilityState={{ disabled: busy || !secure || rows === null }}
-              disabled={busy || !secure || rows === null}
+              accessibilityState={{ disabled: submitDisabled }}
+              disabled={submitDisabled}
               onFocus={() => setFocusedControl('save-only')}
               onBlur={() => setFocusedControl(cur => (cur === 'save-only' ? null : cur))}
               onPress={() => void submitForm('save_only')}
@@ -1975,8 +2251,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                 borderRadius: radius.control,
                 alignItems: 'center',
                 justifyContent: 'center',
-                backgroundColor: pressed && !busy ? palette.primaryPressedBg : colors.accent,
-                ...((busy || !secure || rows === null) ? { opacity: 0.45 } : null),
+                backgroundColor: pressed && !submitDisabled ? palette.primaryPressedBg : colors.accent,
+                ...(submitDisabled ? { opacity: 0.45 } : null),
                 ...focusRing('save-only'),
               })}
             >
@@ -1996,155 +2272,245 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         )}
 
         {/* Inline Save-and-Test progress & result area */}
-        {saveTest.phase !== 'idle' ? (
-          <View
-            testID="hub-provider-save-test-status"
-            accessibilityLiveRegion="polite"
-            style={{
-              gap: 8,
-              padding: 12,
-              borderRadius: radius.control,
-              backgroundColor: saveTest.phase === 'verified' || saveTest.phase === 'saved_only' || saveTest.phase === 'saved_disabled_no_test'
-                ? palette.okSurface
-                : saveTest.phase === 'test_failed' || saveTest.phase === 'save_unconfirmed'
-                  ? palette.errorSurface
-                  : saveTest.phase === 'test_uncertain' || saveTest.phase === 'test_unsupported' || saveTest.phase === 'test_forbidden'
-                    ? palette.warnSurface
-                    : colors.inputBg,
-            }}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              {saveTest.phase === 'saving' || saveTest.phase === 'testing' ? (
-                <ActivityIndicator size="small" color={colors.accent} />
-              ) : (
-                <Ionicons
-                  name={
-                    saveTest.phase === 'verified' || saveTest.phase === 'saved_only' || saveTest.phase === 'saved_disabled_no_test'
-                      ? 'checkmark-circle'
-                      : saveTest.phase === 'test_failed' || saveTest.phase === 'save_unconfirmed'
-                        ? 'close-circle'
-                        : 'time-outline'
-                  }
-                  size={16}
-                  color={
-                    saveTest.phase === 'verified' || saveTest.phase === 'saved_only' || saveTest.phase === 'saved_disabled_no_test'
-                      ? palette.okText
-                      : saveTest.phase === 'test_failed' || saveTest.phase === 'save_unconfirmed'
-                        ? palette.errorText
-                        : palette.warnText
-                  }
-                />
-              )}
-              <Text
-                style={{
-                  flex: 1,
-                  fontSize: 13,
-                  lineHeight: 18,
-                  fontWeight: '600',
-                  color: saveTest.phase === 'verified' || saveTest.phase === 'saved_only' || saveTest.phase === 'saved_disabled_no_test'
-                    ? palette.okText
-                    : saveTest.phase === 'test_failed' || saveTest.phase === 'save_unconfirmed'
-                      ? palette.errorText
-                      : saveTest.phase === 'test_uncertain' || saveTest.phase === 'test_unsupported' || saveTest.phase === 'test_forbidden'
-                        ? palette.warnText
-                        : colors.text,
-                }}
-              >
-                {saveTest.phase === 'saving'
-                  ? t('hubProvider.saveAndTest.saving')
-                  : saveTest.phase === 'testing'
-                    ? t('hubProvider.saveAndTest.testing')
-                    : saveTest.phase === 'saved_only'
-                      ? t('hubProvider.saved')
-                      : saveTest.phase === 'saved_disabled_no_test'
-                        ? t('hubProvider.saveAndTest.savedDisabled')
+        {saveTest.phase !== 'idle' ? (() => {
+          const isOkPhase = saveTest.phase === 'verified'
+            || saveTest.phase === 'saved_only'
+            || saveTest.phase === 'saved_disabled_no_test'
+            || saveTest.phase === 'reconciled_committed';
+          const isErrorPhase = saveTest.phase === 'test_failed'
+            || saveTest.phase === 'save_unconfirmed'
+            || saveTest.phase === 'reconciled_conflict';
+          const isWarnPhase = saveTest.phase === 'test_uncertain'
+            || saveTest.phase === 'test_revision_mismatch'
+            || saveTest.phase === 'test_unsupported'
+            || saveTest.phase === 'test_forbidden'
+            || saveTest.phase === 'reconciled_not_committed';
+          const phaseSurface = isOkPhase
+            ? palette.okSurface
+            : isErrorPhase
+              ? palette.errorSurface
+              : isWarnPhase
+                ? palette.warnSurface
+                : colors.inputBg;
+          const phaseFg = isOkPhase
+            ? palette.okText
+            : isErrorPhase
+              ? palette.errorText
+              : isWarnPhase
+                ? palette.warnText
+                : colors.text;
+          const phaseTitle = saveTest.phase === 'saving'
+            ? t('hubProvider.saveAndTest.saving')
+            : saveTest.phase === 'testing'
+              ? t('hubProvider.saveAndTest.testing')
+              : saveTest.phase === 'saved_only'
+                ? t('hubProvider.saved')
+                : saveTest.phase === 'saved_disabled_no_test'
+                  ? t('hubProvider.saveAndTest.savedDisabled')
+                  : saveTest.phase === 'reconciled_committed'
+                    ? t('hubProvider.saveAndTest.reconciledCommitted', { revision: saveTest.revision ?? 1 })
+                    : saveTest.phase === 'reconciled_not_committed'
+                      ? (saveTest.remoteRevision !== null
+                        ? t('hubProvider.saveAndTest.reconciledNotCommitted', { revision: saveTest.remoteRevision })
+                        : t('hubProvider.saveAndTest.reconciledNotCommittedNew'))
+                      : saveTest.phase === 'reconciled_conflict'
+                        ? (saveTest.remoteRevision !== null
+                          ? t('hubProvider.saveAndTest.reconciledConflict', { revision: saveTest.remoteRevision })
+                          : t('hubProvider.saveAndTest.reconciledConflictRemoved'))
                         : saveTest.phase === 'verified'
                           ? (saveTest.latencyMs !== null
                             ? t('hubProvider.saveAndTest.verifiedWithLatency', { ms: saveTest.latencyMs })
                             : t('hubProvider.saveAndTest.verified'))
                           : saveTest.phase === 'test_failed'
                             ? t('hubProvider.saveAndTest.testFailed')
-                            : saveTest.phase === 'test_uncertain'
-                              ? t('hubProvider.saveAndTest.testUncertain')
-                              : saveTest.phase === 'test_unsupported'
-                                ? t('hubProvider.saveAndTest.savedUnsupported')
-                                : saveTest.phase === 'test_forbidden'
-                                  ? t('hubProvider.saveAndTest.savedForbidden')
-                                  : t('hubProvider.saveAndTest.saveUnconfirmed')}
-              </Text>
+                            : saveTest.phase === 'test_revision_mismatch'
+                              ? t('hubProvider.saveAndTest.revisionMismatch', {
+                                  remote: saveTest.remoteRevision ?? '?',
+                                  expected: saveTest.revision ?? '?',
+                                })
+                              : saveTest.phase === 'test_uncertain'
+                                ? t('hubProvider.saveAndTest.testUncertain')
+                                : saveTest.phase === 'test_unsupported'
+                                  ? t('hubProvider.saveAndTest.savedUnsupported')
+                                  : saveTest.phase === 'test_forbidden'
+                                    ? t('hubProvider.saveAndTest.savedForbidden')
+                                    : t('hubProvider.saveAndTest.saveUnconfirmed');
+          const canRetryTest = Boolean(
+            saveTest.providerId
+            && saveTest.revision
+            && !writeBlockedByUnconfirmed
+            && (
+              saveTest.phase === 'test_failed'
+              || saveTest.phase === 'test_uncertain'
+              || (saveTest.phase === 'reconciled_committed' && testAvailability.canSaveAndTest)
+            ),
+          );
+          return (
+            <View
+              testID="hub-provider-save-test-status"
+              accessibilityLiveRegion="polite"
+              style={{
+                gap: 8,
+                padding: 12,
+                borderRadius: radius.control,
+                backgroundColor: phaseSurface,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                {saveTest.phase === 'saving' || saveTest.phase === 'testing' || reconciling ? (
+                  <ActivityIndicator size="small" color={colors.accent} />
+                ) : (
+                  <Ionicons
+                    name={isOkPhase ? 'checkmark-circle' : isErrorPhase ? 'close-circle' : 'time-outline'}
+                    size={16}
+                    color={phaseFg}
+                  />
+                )}
+                <Text
+                  style={{
+                    flex: 1,
+                    fontSize: 13,
+                    lineHeight: 18,
+                    fontWeight: '600',
+                    color: phaseFg,
+                  }}
+                >
+                  {reconciling ? t('hubProvider.saveAndTest.reconciling') : phaseTitle}
+                </Text>
+              </View>
+              {saveTestDiag ? (
+                <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
+                  {saveTestDiag.advice}
+                </Text>
+              ) : saveTest.phase === 'test_uncertain' ? (
+                <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
+                  {saveTest.outcome === null ? t('hubProvider.saveAndTest.revisionMissing') : t('hubProvider.testError')}
+                </Text>
+              ) : null}
+              {canRetryTest ? (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  <Pressable
+                    testID="hub-provider-retry-test"
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: busy || reconciling || Boolean(testingId) || !secure }}
+                    disabled={busy || reconciling || Boolean(testingId) || !secure}
+                    onFocus={() => setFocusedControl('retry-test')}
+                    onBlur={() => setFocusedControl(cur => (cur === 'retry-test' ? null : cur))}
+                    onPress={() => void retryFormTest()}
+                    style={({ pressed }) => ({
+                      minHeight: 44,
+                      minWidth: 44,
+                      paddingHorizontal: 14,
+                      borderRadius: radius.control,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6,
+                      backgroundColor: pressed ? colors.rowActive : colors.card,
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                      ...focusRing('retry-test'),
+                    })}
+                  >
+                    <Ionicons name="refresh" size={14} color={colors.accent} />
+                    <Text style={{ color: colors.accent, fontSize: 13, fontWeight: '600' }}>
+                      {saveTest.phase === 'reconciled_committed' ? t('hubProvider.test') : t('hubProvider.retryTest')}
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null}
+              {saveTest.phase === 'save_unconfirmed' || saveTest.phase === 'reconciled_conflict' || saveTest.phase === 'test_revision_mismatch' ? (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {saveTest.conflictRemote ? (
+                    <Pressable
+                      testID="hub-provider-load-remote-conflict"
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: busy || reconciling }}
+                      disabled={busy || reconciling}
+                      onFocus={() => setFocusedControl('load-remote-conflict')}
+                      onBlur={() => setFocusedControl(cur => (cur === 'load-remote-conflict' ? null : cur))}
+                      onPress={() => { if (saveTest.conflictRemote) loadRowForEdit(saveTest.conflictRemote); }}
+                      style={({ pressed }) => ({
+                        minHeight: 44,
+                        minWidth: 44,
+                        paddingHorizontal: 14,
+                        borderRadius: radius.control,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: pressed ? palette.primaryPressedBg : colors.accent,
+                        ...focusRing('load-remote-conflict'),
+                      })}
+                    >
+                      <Text style={{ color: colors.onAccent, fontSize: 13, fontWeight: '600' }}>
+                        {t('hubProvider.saveAndTest.loadRemoteVersion')}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                  {saveTest.phase === 'save_unconfirmed' || saveTest.phase === 'test_revision_mismatch' ? (
+                    <Pressable
+                      testID="hub-provider-unconfirmed-refresh"
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: busy || reconciling }}
+                      disabled={busy || reconciling}
+                      onFocus={() => setFocusedControl('unconfirmed-refresh')}
+                      onBlur={() => setFocusedControl(cur => (cur === 'unconfirmed-refresh' ? null : cur))}
+                      onPress={() => {
+                        if (pendingUnconfirmedSave !== null) {
+                          void reconcileUnconfirmedSave();
+                        } else {
+                          void load();
+                        }
+                      }}
+                      style={({ pressed }) => ({
+                        minHeight: 44,
+                        minWidth: 44,
+                        paddingHorizontal: 14,
+                        borderRadius: radius.control,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: pressed ? colors.rowActive : colors.card,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                        ...focusRing('unconfirmed-refresh'),
+                      })}
+                    >
+                      <Text style={{ color: colors.accent, fontSize: 13, fontWeight: '600' }}>
+                        {t('hubProvider.saveAndTest.reconcileRefresh')}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                  {writeBlockedByUnconfirmed ? (
+                    <Pressable
+                      testID="hub-provider-unconfirmed-discard"
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: busy || reconciling }}
+                      disabled={busy || reconciling}
+                      onFocus={() => setFocusedControl('unconfirmed-discard')}
+                      onBlur={() => setFocusedControl(cur => (cur === 'unconfirmed-discard' ? null : cur))}
+                      onPress={startNewConfig}
+                      style={({ pressed }) => ({
+                        minHeight: 44,
+                        minWidth: 44,
+                        paddingHorizontal: 14,
+                        borderRadius: radius.control,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: pressed ? colors.rowActive : colors.card,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                        ...focusRing('unconfirmed-discard'),
+                      })}
+                    >
+                      <Text style={{ color: colors.text, fontSize: 13, fontWeight: '500' }}>
+                        {t('hubProvider.saveAndTest.discardDraft')}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
             </View>
-            {saveTestDiag ? (
-              <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
-                {saveTestDiag.advice}
-              </Text>
-            ) : saveTest.phase === 'test_uncertain' ? (
-              <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
-                {t('hubProvider.testError')}
-              </Text>
-            ) : null}
-            {(saveTest.phase === 'test_failed' || saveTest.phase === 'test_uncertain') && saveTest.providerId ? (
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                <Pressable
-                  testID="hub-provider-retry-test"
-                  accessibilityRole="button"
-                  accessibilityState={{ disabled: busy || Boolean(testingId) || !secure }}
-                  disabled={busy || Boolean(testingId) || !secure}
-                  onFocus={() => setFocusedControl('retry-test')}
-                  onBlur={() => setFocusedControl(cur => (cur === 'retry-test' ? null : cur))}
-                  onPress={() => void retryFormTest()}
-                  style={({ pressed }) => ({
-                    minHeight: 44,
-                    minWidth: 44,
-                    paddingHorizontal: 14,
-                    borderRadius: radius.control,
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 6,
-                    backgroundColor: pressed ? colors.rowActive : colors.card,
-                    borderWidth: 1,
-                    borderColor: colors.border,
-                    ...focusRing('retry-test'),
-                  })}
-                >
-                  <Ionicons name="refresh" size={14} color={colors.accent} />
-                  <Text style={{ color: colors.accent, fontSize: 13, fontWeight: '600' }}>
-                    {t('hubProvider.retryTest')}
-                  </Text>
-                </Pressable>
-              </View>
-            ) : null}
-            {saveTest.phase === 'save_unconfirmed' ? (
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                <Pressable
-                  testID="hub-provider-unconfirmed-refresh"
-                  accessibilityRole="button"
-                  accessibilityState={{ disabled: busy }}
-                  disabled={busy}
-                  onFocus={() => setFocusedControl('unconfirmed-refresh')}
-                  onBlur={() => setFocusedControl(cur => (cur === 'unconfirmed-refresh' ? null : cur))}
-                  onPress={() => void load()}
-                  style={({ pressed }) => ({
-                    minHeight: 44,
-                    minWidth: 44,
-                    paddingHorizontal: 14,
-                    borderRadius: radius.control,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    backgroundColor: pressed ? colors.rowActive : colors.card,
-                    borderWidth: 1,
-                    borderColor: colors.border,
-                    ...focusRing('unconfirmed-refresh'),
-                  })}
-                >
-                  <Text style={{ color: colors.accent, fontSize: 13, fontWeight: '600' }}>
-                    {t('providerManagement.refresh')}
-                  </Text>
-                </Pressable>
-              </View>
-            ) : null}
-          </View>
-        ) : null}
+          );
+        })() : null}
       </View>
     </View>
   );
@@ -2167,7 +2533,13 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           const liveTest = testOutcomes[p.id];
           const isTesting = testingId === p.id;
           const liveDiag = liveTest?.kind === 'ok'
-            ? formatProbeDiagnostic(liveTest.result.probe, t, liveTest.result.verification_message, liveTest.result.verification_latency_ms)
+            ? formatProbeDiagnostic(
+                liveTest.result.probe,
+                t,
+                liveTest.result.verification_message,
+                liveTest.result.verification_latency_ms,
+                liveTest.result.verification,
+              )
             : null;
           return (
             <View
@@ -2247,14 +2619,15 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                   </View>
                   <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>{liveDiag.advice}</Text>
                   {liveTest?.kind === 'ok' && liveTest.result.discovered_models && liveTest.result.discovered_models.length > 0 ? (
-                    <View testID={`hub-provider-card-discovered-${p.id}`} style={{ gap: spacing.xs, marginTop: 4 }}>
+                    <View testID={`hub-provider-card-discovered-${p.id}`} style={{ gap: 8, marginTop: 6 }}>
                       <Text style={{ color: colors.textMuted, fontSize: 11 }}>
                         {t('hubProvider.discoveredModelsCardHint', { count: liveTest.result.discovered_models.length })}
                       </Text>
-                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                         {liveTest.result.discovered_models.slice(0, 24).map(modelId => {
                           const activeModels = form.id === p.id ? formModelsList : p.models;
                           const included = activeModels.includes(modelId);
+                          const cardModelFocusKey = `card-discovered-${p.id}-${modelId}`;
                           return (
                             <Pressable
                               key={modelId}
@@ -2262,22 +2635,39 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                               accessibilityRole="checkbox"
                               accessibilityState={{ checked: included, disabled: busy }}
                               disabled={busy}
+                              onFocus={() => setFocusedControl(cardModelFocusKey)}
+                              onBlur={() => setFocusedControl(cur => (cur === cardModelFocusKey ? null : cur))}
                               onPress={() => toggleCardDiscoveredModel(p, modelId)}
                               style={({ pressed }) => ({
-                                paddingHorizontal: spacing.sm,
-                                paddingVertical: 4,
+                                minHeight: 44,
+                                minWidth: 44,
+                                paddingHorizontal: 12,
+                                paddingVertical: 10,
                                 borderRadius: radius.pill,
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: 4,
                                 backgroundColor: included
                                   ? (pressed ? palette.tonalPressedBg : colors.tonalBg)
                                   : (pressed ? colors.rowActive : colors.inputBg),
                                 borderWidth: 1,
                                 borderColor: included ? colors.accent : colors.border,
                                 ...(busy ? { opacity: 0.45 } : null),
+                                ...focusRing(cardModelFocusKey),
                               })}
                             >
-                              <Text style={{ color: included ? colors.accent : colors.textSecondary, fontSize: 11, fontWeight: included ? '600' : '500' }}>
-                                {included ? '✓ ' : '+ '}{modelId}
-                              </Text>
+                              {({ pressed }) => (
+                                <Text
+                                  style={{
+                                    color: included ? (pressed ? palette.accentPressedText : colors.accent) : colors.text,
+                                    fontSize: 12,
+                                    fontWeight: included ? '600' : '500',
+                                  }}
+                                >
+                                  {included ? '✓ ' : '+ '}{modelId}
+                                </Text>
+                              )}
                             </Pressable>
                           );
                         })}
@@ -2623,7 +3013,19 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           <Text style={{ color: colors.text, fontSize: type.title, fontWeight: '600', flexShrink: 1 }}>
             {t('hubProvider.title')}
           </Text>
-          {button('providerManagement.refresh', () => void load(), busy, false, 'hub-provider-refresh')}
+          {button(
+            'providerManagement.refresh',
+            () => {
+              if (pendingUnconfirmedSave !== null) {
+                void reconcileUnconfirmedSave();
+              } else {
+                void load();
+              }
+            },
+            busy || reconciling,
+            false,
+            'hub-provider-refresh',
+          )}
         </View>
         <Text style={{ color: colors.textSecondary, fontSize: wide ? 13 : 12, lineHeight: wide ? 18 : 17 }}>{t('hubProvider.boundary')}</Text>
         {!secure && <Text style={{ color: palette.errorText }}>{t('providerManagement.insecure')}</Text>}

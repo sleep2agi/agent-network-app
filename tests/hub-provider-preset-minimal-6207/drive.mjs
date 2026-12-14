@@ -104,6 +104,50 @@ const installFixture = (cfg) => {
       if (f.testMode === 'forbidden') return { __status: 403, error: 'forbidden' };
       if (f.testMode === 'network_error') return { __status: 502, error: 'bad_gateway' };
       if (!target) return { __status: 404, error: 'hub_provider_not_found' };
+      if (f.testMode === 'revision_mismatch') {
+        const remoteNewer = {
+          ...target,
+          revision: target.revision + 1,
+          verification: 'verified',
+          verified_at: Date.now(),
+          verification_message: 'Verified on newer remote revision',
+          verification_latency_ms: 95,
+        };
+        f.providers = f.providers.map(p => (p.id === providerId ? remoteNewer : p));
+        return {
+          ok: true,
+          network_id: f.networkId,
+          provider_id: providerId,
+          verification: 'verified',
+          verified_at: remoteNewer.verified_at,
+          verification_message: remoteNewer.verification_message,
+          verification_latency_ms: 95,
+          probe: { reachable: true, endpoint: '/models', http_status: 200, reason: 'ok' },
+          provider: remoteNewer,
+          discovered_models: ['stale-rev-model'],
+        };
+      }
+      if (f.testMode === 'failed_but_reachable') {
+        const updated = {
+          ...target,
+          verification: 'failed',
+          verified_at: Date.now(),
+          verification_message: 'Hub rejected verification despite reachable probe',
+          verification_latency_ms: 110,
+        };
+        f.providers = f.providers.map(p => (p.id === providerId ? updated : p));
+        return {
+          ok: false,
+          network_id: f.networkId,
+          provider_id: providerId,
+          verification: 'failed',
+          verified_at: updated.verified_at,
+          verification_message: updated.verification_message,
+          verification_latency_ms: 110,
+          probe: { reachable: true, endpoint: '/models', http_status: 200, reason: 'ok' },
+          provider: updated,
+        };
+      }
       if (f.testMode === 'auth_fail') {
         const updated = { ...target, verification: 'failed', verified_at: Date.now(), verification_message: 'HTTP 401 unauthorized', verification_latency_ms: 145 };
         f.providers = f.providers.map(p => (p.id === providerId ? updated : p));
@@ -191,6 +235,20 @@ const installFixture = (cfg) => {
         if (f.saveMode === 'unconfirmed') {
           return { __status: 409, error: 'revision_conflict' };
         }
+        if (f.saveMode === 'conflict_409') {
+          const existing = f.providers.find(p => p.id === a.provider.id);
+          if (existing) {
+            const concurrent = {
+              ...existing,
+              label: `${existing.label} (远端并发更新)`,
+              models: ['remote-concurrent-model'],
+              revision: existing.revision + 1,
+              updated_at: Date.now(),
+            };
+            f.providers = [...f.providers.filter(p => p.id !== concurrent.id), concurrent];
+          }
+          return { __status: 409, error: 'revision_conflict' };
+        }
         const { key: _k, secretKeyRef, ...pub } = a.provider;
         const saved = {
           ...pub,
@@ -203,6 +261,9 @@ const installFixture = (cfg) => {
           ...(secretKeyRef ? { secret_key_ref: secretKeyRef } : {}),
         };
         f.providers = [...f.providers.filter(p => p.id !== saved.id), saved];
+        if (f.saveMode === 'committed_but_dropped') {
+          return { __status: 502, error: 'gateway_timeout' };
+        }
         return envelope({ ok: true, network_id: a.network_id, provider: saved });
       }
     }
@@ -793,7 +854,7 @@ try {
       const testsBeforeConflict = await page.evaluate(() => window.__f6207.tests.length);
       await page.evaluate(() => { window.__f6207.saveMode = 'unconfirmed'; });
       await page.getByTestId('hub-provider-save').click();
-      await page.waitForFunction(() => (document.querySelector('[data-testid="hub-provider-save-test-status"]')?.textContent || '').includes('保存未确认'), null, { timeout: 8000 });
+      await page.waitForFunction(() => (document.querySelector('[data-testid="hub-provider-save-test-status"]')?.textContent || '').includes('保存待确认'), null, { timeout: 8000 });
       const testsAfterConflict = await page.evaluate(() => window.__f6207.tests.length);
       ck('DoD3 unconfirmed save runs 0 tests and prompts refresh', testsAfterConflict === testsBeforeConflict);
       ck('PNG16+17 zero page errors', pageErrors.length === 0);
@@ -1012,11 +1073,288 @@ try {
     }
   }
 
+  // ═══════════════════════════════════════════════════════════════════════════
+  // 9. R1 #88608 Mandatory Regression Suite:
+  //    (A) Version-bound test result (rev 2 saved, rev 3 returned -> 0 false verified),
+  //        authoritative verification='failed' with reachable=true -> failed + retry (0 writes + 1 test),
+  //        editing baseUrl after verified clears stale success banner immediately.
+  //    (B) save_unconfirmed write protection + read-only reconciliation:
+  //        (i) edit committed on Hub but receipt dropped -> repeat clicks + refresh = 1 write, 0 tests -> synced baseline + can test (0 writes + 1 test);
+  //        (ii) 409 concurrent revision conflict -> repeat clicks + refresh = 1 write, 0 tests -> conflict banner blocks silent overwrite -> explicit Load Remote Version.
+  //    (C) Discovered-model chips at BOTH 1280×900 & 390×844 (left card + expanded form):
+  //        real Pressable >= 44×44, 0 overlaps, real edge-click toggle, 2px keyboard focus ring >= 3:1.
+  // ═══════════════════════════════════════════════════════════════════════════
+  {
+    const { ctx, page, pageErrors } = await openProviderPage(
+      { width: 1280, height: 900 },
+      makeFixture({
+        themeStyle: 'neutral',
+        themeMode: 'light',
+        initialProviders: [{
+          id: 'deepseek',
+          label: 'DeepSeek',
+          enabled: true,
+          protocol: 'openai-chat-completions',
+          baseUrl: 'https://api.deepseek.com/v1',
+          models: ['deepseek-chat', 'deepseek-reasoner'],
+          revision: 1,
+          updated_at: Date.now() - 5000,
+          source: 'hub',
+          credential_present: true,
+          verification: 'not_checked',
+          compatible_runtimes: [],
+        }],
+      }),
+    );
+    try {
+      // (A1) Revision mismatch: edit rev 1 -> save rev 2, /test returns rev 3 verified -> MUST NOT report verified!
+      await page.getByTestId('hub-provider-edit-deepseek').click();
+      await page.evaluate(() => { window.__f6207.testMode = 'revision_mismatch'; });
+      await page.getByTestId('hub-provider-save-and-test').click();
+      await page.waitForFunction(() => {
+        const txt = document.querySelector('[data-testid="hub-provider-save-test-status"]')?.textContent || '';
+        return txt.includes('不一致') || txt.includes('v3');
+      }, null, { timeout: 8000 });
+      const mismatchStatus = await page.getByTestId('hub-provider-save-test-status').innerText();
+      const staleModelChipCount = await page.getByTestId('hub-provider-card-discovered-model-deepseek-stale-rev-model').count();
+      ck('R1-1a revision mismatch (saved rev 2, test returned rev 3) reports 0 false verified and rejects stale discovered models',
+        !mismatchStatus.includes('验证通过') && mismatchStatus.includes('v3') && mismatchStatus.includes('v2') && staleModelChipCount === 0,
+        `status="${mismatchStatus}" staleChips=${staleModelChipCount}`);
+
+      // (A2) Authoritative verification='failed' with probe.reachable=true & reason='ok' -> MUST report test_failed (0 false verified), Retry = 0 writes + 1 test!
+      await page.getByTestId('hub-provider-new').click();
+      await page.getByTestId('hub-provider-preset-kimi').click();
+      await page.getByTestId('hub-provider-field-key').fill('TEST-ONLY-r1-kimi');
+      await page.evaluate(() => { window.__f6207.testMode = 'failed_but_reachable'; });
+      await page.getByTestId('hub-provider-save-and-test').click();
+      await page.waitForFunction(() => (document.querySelector('[data-testid="hub-provider-save-test-status"]')?.textContent || '').includes('测试未通过'), null, { timeout: 8000 });
+      const failReachStatus = await page.getByTestId('hub-provider-save-test-status').innerText();
+      ck('R1-1b authoritative verification=failed overrides reachable=true/reason=ok (0 false verified)',
+        !failReachStatus.includes('验证通过') && failReachStatus.includes('测试未通过') && failReachStatus.includes('Hub rejected verification'),
+        `status="${failReachStatus}"`);
+
+      // Retry Test executes 0 writes + 1 test and succeeds when Hub returns verified on matching revision
+      const preRetryCounts = await page.evaluate(() => ({ writes: window.__f6207.writes.length, tests: window.__f6207.tests.length }));
+      await page.evaluate(() => { window.__f6207.testMode = 'verified'; });
+      await page.getByTestId('hub-provider-retry-test').click();
+      await page.waitForFunction(() => (document.querySelector('[data-testid="hub-provider-save-test-status"]')?.textContent || '').includes('验证通过'), null, { timeout: 8000 });
+      const postRetryCounts = await page.evaluate(() => ({ writes: window.__f6207.writes.length, tests: window.__f6207.tests.length }));
+      ck('R1-1b retry after failed-but-reachable executes 0 writes + 1 test and verifies cleanly',
+        postRetryCounts.writes === preRetryCounts.writes && postRetryCounts.tests === preRetryCounts.tests + 1,
+        JSON.stringify({ preRetryCounts, postRetryCounts }));
+
+      // (A3) Editing baseUrl after verified immediately clears stale verified banner
+      await page.getByTestId('hub-provider-advanced-toggle').click();
+      await page.getByTestId('hub-provider-field-baseUrl').fill('https://other-gateway.example.test/v1');
+      await page.waitForTimeout(80);
+      const staleBannerAfterEdit = await page.getByTestId('hub-provider-save-test-status').count();
+      const reauthVisibleAfterEdit = await page.getByTestId('hub-provider-endpoint-reauth').count();
+      ck('R1-1c editing baseUrl after verified clears stale verified/retry banner immediately and requires fresh credential',
+        staleBannerAfterEdit === 0 && reauthVisibleAfterEdit === 1,
+        `statusCount=${staleBannerAfterEdit} reauthCount=${reauthVisibleAfterEdit}`);
+
+      // (B1) save_unconfirmed: edit committed on Hub but HTTP receipt dropped (502) -> write locked, repeat clicks + refresh = 1 write, 0 tests -> reconcile syncs baseline + offers test
+      await page.getByTestId('hub-provider-edit-kimi').click();
+      await page.getByTestId('hub-provider-advanced-toggle').click();
+      await page.getByTestId('hub-provider-field-label').fill('Kimi Edited Drop');
+      await page.evaluate(() => {
+        window.__f6207.writes = [];
+        window.__f6207.tests = [];
+        window.__f6207.saveMode = 'committed_but_dropped';
+      });
+      await page.getByTestId('hub-provider-save-and-test').click();
+      await page.waitForFunction(() => (document.querySelector('[data-testid="hub-provider-save-test-status"]')?.textContent || '').includes('保存待确认'), null, { timeout: 8000 });
+      const saveBtnDisabledOnUnconfirmed = await page.getByTestId('hub-provider-save-and-test').getAttribute('aria-disabled');
+      const saveOnlyDisabledOnUnconfirmed = await page.getByTestId('hub-provider-save').getAttribute('aria-disabled');
+      // Forced repeat clicks while save_unconfirmed MUST produce 0 extra writes & 0 tests
+      await page.getByTestId('hub-provider-save-and-test').click({ force: true }).catch(() => {});
+      await page.getByTestId('hub-provider-save').click({ force: true }).catch(() => {});
+      await page.waitForTimeout(80);
+      await page.getByTestId('hub-provider-unconfirmed-refresh').click();
+      await page.waitForFunction(() => (document.querySelector('[data-testid="hub-provider-save-test-status"]')?.textContent || '').includes('已核对：配置已保存到 Hub'), null, { timeout: 8000 });
+      const dropCounts = await page.evaluate(() => ({ writes: window.__f6207.writes.length, tests: window.__f6207.tests.length }));
+      const recCommittedText = await page.getByTestId('hub-provider-save-test-status').innerText();
+      const saveReenabledAfterReconcile = await page.getByTestId('hub-provider-save-and-test').getAttribute('aria-disabled');
+      ck('R1-2a save_unconfirmed (committed but dropped): write locked during unconfirmed, repeat clicks + reconcile = 1 write + 0 tests, synced to v2',
+        saveBtnDisabledOnUnconfirmed === 'true'
+          && saveOnlyDisabledOnUnconfirmed === 'true'
+          && dropCounts.writes === 1
+          && dropCounts.tests === 0
+          && recCommittedText.includes('v2')
+          && saveReenabledAfterReconcile !== 'true',
+        JSON.stringify({ saveBtnDisabledOnUnconfirmed, saveOnlyDisabledOnUnconfirmed, dropCounts, recCommittedText, saveReenabledAfterReconcile }));
+
+      // Optional test after committed reconcile executes 0 writes + 1 test!
+      await page.getByTestId('hub-provider-retry-test').click();
+      await page.waitForFunction(() => (document.querySelector('[data-testid="hub-provider-save-test-status"]')?.textContent || '').includes('验证通过'), null, { timeout: 8000 });
+      const afterDropTest = await page.evaluate(() => ({ writes: window.__f6207.writes.length, tests: window.__f6207.tests.length }));
+      ck('R1-2a testing reconciled committed revision runs 0 extra writes + 1 test',
+        afterDropTest.writes === 1 && afterDropTest.tests === 1,
+        JSON.stringify(afterDropTest));
+
+      // (B2) save_unconfirmed: 409 concurrent revision conflict -> write locked, refresh shows conflict + keeps write locked -> explicit Load Existing Version
+      await page.getByTestId('hub-provider-edit-kimi').click();
+      await page.getByTestId('hub-provider-field-label').fill('Kimi Stale Local Edit');
+      await page.evaluate(() => {
+        window.__f6207.writes = [];
+        window.__f6207.tests = [];
+        window.__f6207.saveMode = 'conflict_409';
+      });
+      await page.getByTestId('hub-provider-save').click();
+      await page.waitForFunction(() => (document.querySelector('[data-testid="hub-provider-save-test-status"]')?.textContent || '').includes('保存待确认'), null, { timeout: 8000 });
+      await page.getByTestId('hub-provider-save').click({ force: true }).catch(() => {});
+      await page.getByTestId('hub-provider-unconfirmed-refresh').click();
+      await page.waitForFunction(() => (document.querySelector('[data-testid="hub-provider-save-test-status"]')?.textContent || '').includes('版本冲突'), null, { timeout: 8000 });
+      const stillBlockedOnConflict = await page.getByTestId('hub-provider-save').getAttribute('aria-disabled');
+      await page.getByTestId('hub-provider-save').click({ force: true }).catch(() => {});
+      const conflictCountsBeforeLoad = await page.evaluate(() => ({ writes: window.__f6207.writes.length, tests: window.__f6207.tests.length }));
+      await page.getByTestId('hub-provider-load-remote-conflict').click();
+      await page.waitForTimeout(100);
+      const loadedRemoteLabel = await page.getByTestId('hub-provider-field-label').inputValue();
+      const loadedRemoteModels = await page.getByTestId('hub-provider-field-models').inputValue();
+      const conflictCountsAfterLoad = await page.evaluate(() => ({ writes: window.__f6207.writes.length, tests: window.__f6207.tests.length }));
+      ck('R1-2b save_unconfirmed (409 conflict): write stays locked across repeat clicks & refresh (1 write, 0 tests, 0 silent overwrite) and explicit Load Remote Version loads v3',
+        stillBlockedOnConflict === 'true'
+          && conflictCountsBeforeLoad.writes === 1 && conflictCountsBeforeLoad.tests === 0
+          && conflictCountsAfterLoad.writes === 1 && conflictCountsAfterLoad.tests === 0
+          && loadedRemoteLabel.includes('远端并发更新')
+          && loadedRemoteModels.includes('remote-concurrent-model'),
+        JSON.stringify({ stillBlockedOnConflict, conflictCountsBeforeLoad, conflictCountsAfterLoad, loadedRemoteLabel, loadedRemoteModels }));
+
+      // (C) Discovered-model chips at 1280×900: left card + expanded form >= 44×44, 0 overlaps, edge click, 2px focus ring
+      await page.evaluate(() => { window.__f6207.saveMode = 'ok'; window.__f6207.testMode = 'verified'; });
+      await page.getByTestId('hub-provider-new').click();
+      await page.getByTestId('hub-provider-preset-openai').click();
+      await page.getByTestId('hub-provider-field-key').fill('TEST-ONLY-openai-chips');
+      await page.getByTestId('hub-provider-save-and-test').click();
+      await page.waitForFunction(() => (document.querySelector('[data-testid="hub-provider-save-test-status"]')?.textContent || '').includes('验证通过'), null, { timeout: 8000 });
+      await page.getByTestId('hub-provider-advanced-toggle').click();
+      await page.getByTestId('hub-provider-discovered-models').waitFor();
+
+      const measureChips = async (containerTestId, chipPrefix) => page.evaluate(([cid, prefix]) => {
+        const container = document.querySelector(`[data-testid="${cid}"]`);
+        const els = [...(container?.querySelectorAll(`[data-testid^="${prefix}"]`) || [])];
+        const rects = els.map(el => {
+          const r = el.getBoundingClientRect();
+          return { tid: el.getAttribute('data-testid'), x: r.left, y: r.top, w: Math.round(r.width), h: Math.round(r.height) };
+        });
+        const tooSmall = rects.filter(r => r.w < 44 || r.h < 44);
+        const overlaps = [];
+        for (let i = 0; i < rects.length; i += 1) {
+          for (let j = i + 1; j < rects.length; j += 1) {
+            const a = rects[i], b = rects[j];
+            const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+            const oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+            if (ox > 1 && oy > 1) overlaps.push([a.tid, b.tid, Math.round(ox), Math.round(oy)]);
+          }
+        }
+        return { count: rects.length, minW: Math.min(...rects.map(r => r.w)), minH: Math.min(...rects.map(r => r.h)), tooSmall, overlaps };
+      }, [containerTestId, chipPrefix]);
+
+      const cardChips1280 = await measureChips('hub-provider-card-discovered-openai', 'hub-provider-card-discovered-model-openai-');
+      const formChips1280 = await measureChips('hub-provider-discovered-models', 'hub-provider-discovered-model-');
+      ck('R1-3 1280px left-card discovered-model chips >= 44x44 with 0 overlaps',
+        cardChips1280.count === 4 && cardChips1280.tooSmall.length === 0 && cardChips1280.overlaps.length === 0,
+        JSON.stringify(cardChips1280));
+      ck('R1-3 1280px expanded-form discovered-model chips >= 44x44 with 0 overlaps',
+        formChips1280.count === 4 && formChips1280.tooSmall.length === 0 && formChips1280.overlaps.length === 0,
+        JSON.stringify(formChips1280));
+
+      // Edge click on left-card discovered chip (3px inside top-left edge) actually toggles model out of form!
+      const cardChip = page.getByTestId('hub-provider-card-discovered-model-openai-o4-mini');
+      await cardChip.scrollIntoViewIfNeeded();
+      await cardChip.focus();
+      await page.waitForTimeout(50);
+      const cardChipRing = await page.evaluate(() => {
+        const el = document.activeElement;
+        const cs = el ? getComputedStyle(el) : null;
+        return { tid: el?.getAttribute('data-testid'), widthPx: parseFloat(cs?.outlineWidth || '0') || 0, style: cs?.outlineStyle, color: cs?.outlineColor };
+      });
+      ck('R1-3 left-card discovered-model chip renders 2px solid keyboard focus ring',
+        cardChipRing.tid === 'hub-provider-card-discovered-model-openai-o4-mini' && cardChipRing.widthPx >= 2 && cardChipRing.style === 'solid',
+        JSON.stringify(cardChipRing));
+      const cBox = await cardChip.boundingBox();
+      await page.mouse.click(cBox.x + cBox.width / 2, cBox.y + 3);
+      await page.waitForTimeout(80);
+      const modelsAfterCardEdgeClick = await page.getByTestId('hub-provider-field-models').inputValue();
+      ck('R1-3 top-edge click (y+3) on 44px left-card discovered chip toggles model in form', !modelsAfterCardEdgeClick.includes('o4-mini'), `models="${modelsAfterCardEdgeClick}"`);
+
+      // Focus + edge click on expanded-form discovered chip toggles model back in!
+      const formChip = page.getByTestId('hub-provider-discovered-model-o4-mini');
+      await formChip.scrollIntoViewIfNeeded();
+      await formChip.focus();
+      await page.waitForTimeout(50);
+      const formChipRing = await page.evaluate(() => {
+        const el = document.activeElement;
+        const cs = el ? getComputedStyle(el) : null;
+        return { tid: el?.getAttribute('data-testid'), widthPx: parseFloat(cs?.outlineWidth || '0') || 0, style: cs?.outlineStyle, color: cs?.outlineColor };
+      });
+      ck('R1-3 expanded-form discovered-model chip renders 2px solid keyboard focus ring',
+        formChipRing.tid === 'hub-provider-discovered-model-o4-mini' && formChipRing.widthPx >= 2 && formChipRing.style === 'solid',
+        JSON.stringify(formChipRing));
+      const fBox = await formChip.boundingBox();
+      await page.mouse.click(fBox.x + fBox.width / 2, fBox.y + fBox.height - 3);
+      await page.waitForTimeout(80);
+      const modelsAfterFormEdgeClick = await page.getByTestId('hub-provider-field-models').inputValue();
+      ck('R1-3 bottom-edge click (y+h-3) on 44px expanded-form discovered chip toggles model back in', modelsAfterFormEdgeClick.includes('o4-mini'), `models="${modelsAfterFormEdgeClick}"`);
+
+      ck('R1-1/2/3 1280px zero page errors', pageErrors.length === 0);
+    } finally {
+      await ctx.close();
+    }
+  }
+
+  // R1-3 at 390×844 phone viewport: verify BOTH left-card & expanded-form discovered chips >= 44×44 with 0 overlaps & 2px focus ring
+  {
+    const { ctx, page, pageErrors } = await openProviderPage({ width: 390, height: 844 }, makeFixture({ themeStyle: 'warm-glow', themeMode: 'light' }));
+    try {
+      await page.getByTestId('hub-provider-preset-openai').click();
+      await page.getByTestId('hub-provider-field-key').fill('TEST-ONLY-phone-chips');
+      await page.getByTestId('hub-provider-save-and-test').click();
+      await page.waitForFunction(() => (document.querySelector('[data-testid="hub-provider-save-test-status"]')?.textContent || '').includes('验证通过'), null, { timeout: 8000 });
+      await page.getByTestId('hub-provider-advanced-toggle').click();
+      await page.getByTestId('hub-provider-discovered-models').waitFor();
+
+      const phoneChips = await page.evaluate(() => {
+        const inspect = (cid, prefix) => {
+          const container = document.querySelector(`[data-testid="${cid}"]`);
+          const els = [...(container?.querySelectorAll(`[data-testid^="${prefix}"]`) || [])];
+          const rects = els.map(el => {
+            const r = el.getBoundingClientRect();
+            return { tid: el.getAttribute('data-testid'), x: r.left, y: r.top, w: Math.round(r.width), h: Math.round(r.height) };
+          });
+          const tooSmall = rects.filter(r => r.w < 44 || r.h < 44);
+          const overlaps = [];
+          for (let i = 0; i < rects.length; i += 1) {
+            for (let j = i + 1; j < rects.length; j += 1) {
+              const a = rects[i], b = rects[j];
+              const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+              const oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+              if (ox > 1 && oy > 1) overlaps.push([a.tid, b.tid, Math.round(ox), Math.round(oy)]);
+            }
+          }
+          return { count: rects.length, tooSmall, overlaps };
+        };
+        return {
+          form: inspect('hub-provider-discovered-models', 'hub-provider-discovered-model-'),
+          card: inspect('hub-provider-card-discovered-openai', 'hub-provider-card-discovered-model-openai-'),
+          overflowX: document.documentElement.scrollWidth - window.innerWidth,
+        };
+      });
+      ck('R1-3 390px phone both form & card discovered-model chips >= 44x44, 0 overlaps, 0 overflow',
+        phoneChips.form.count === 4 && phoneChips.form.tooSmall.length === 0 && phoneChips.form.overlaps.length === 0
+          && phoneChips.card.count === 4 && phoneChips.card.tooSmall.length === 0 && phoneChips.card.overlaps.length === 0
+          && phoneChips.overflowX <= 0 && pageErrors.length === 0,
+        JSON.stringify(phoneChips));
+    } finally {
+      await ctx.close();
+    }
+  }
+
+  ck(`Total captured sanitized HD PNGs >= 18`, savedShots.length >= 18, `count=${savedShots.length}`);
   interactionSummary.shots = savedShots;
   writeFileSync(join(OUT, 'contrast-10themes.json'), `${JSON.stringify(interactionSummary.tenThemeContrast, null, 2)}\n`);
   writeFileSync(join(OUT, 'summary.json'), `${JSON.stringify({ passed, shotsCount: savedShots.length, ...interactionSummary }, null, 2)}\n`);
-
-  ck(`Total captured sanitized HD PNGs >= 18`, savedShots.length >= 18, `count=${savedShots.length}`);
   console.log(`\nPASS #6207 Hub Provider preset minimal drive: ${passed} assertions, ${savedShots.length} PNGs, 10 themes contrast verified`);
 } finally {
   await browser.close();

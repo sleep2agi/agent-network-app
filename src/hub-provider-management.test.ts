@@ -2,18 +2,25 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   EMPTY_HUB_PROVIDER,
+  buildHubProviderPendingSaveIntent,
+  checkHubProviderTestRevisionBinding,
   classifyHubProviderSaveTestOutcome,
   hubProviderInput,
   isValidHubProviderModelId,
   parseHubProvider,
   parseHubProviderCatalog,
   parseHubProviderModelsInput,
+  reconcileUnconfirmedHubProviderSave,
   resolveHubProviderTestAvailability,
   sanitizeHubProviderKey,
   shouldTriggerPostSaveTest,
   toggleHubProviderModel,
   validateHubProviderForm,
 } from './hub-provider-management';
+import {
+  formatProbeDiagnostic,
+  parseHubProviderTestResult,
+} from './hub-provider-diagnostics';
 import {
   HUB_PROVIDER_PRESETS,
   applyHubProviderPreset,
@@ -362,6 +369,116 @@ test('serial Save-and-Test state machine gates post-save test strictly and class
   assert.equal(classifyHubProviderSaveTestOutcome({ kind: 'error' }), 'test_uncertain');
   assert.equal(classifyHubProviderSaveTestOutcome({ kind: 'unsupported' }), 'test_unsupported');
   assert.equal(classifyHubProviderSaveTestOutcome({ kind: 'forbidden' }), 'test_forbidden');
+
+  // R1 #88608: authoritative verification wins over probe.reachable / reason='ok', and revision must match
+  assert.equal(
+    classifyHubProviderSaveTestOutcome(
+      { kind: 'ok', result: { provider_id: 'deepseek', verification: 'failed', probe: { reachable: true, reason: 'ok' }, provider: { id: 'deepseek', revision: 2, verification: 'failed' } } },
+      { providerId: 'deepseek', revision: 2 },
+    ),
+    'test_failed',
+  );
+  assert.equal(
+    classifyHubProviderSaveTestOutcome(
+      { kind: 'ok', result: { provider_id: 'deepseek', verification: 'not_checked', probe: { reachable: true, reason: 'ok' }, provider: { id: 'deepseek', revision: 2, verification: 'not_checked' } } },
+      { providerId: 'deepseek', revision: 2 },
+    ),
+    'test_uncertain',
+  );
+  assert.equal(
+    classifyHubProviderSaveTestOutcome(
+      { kind: 'ok', result: { provider_id: 'deepseek', verification: 'verified', probe: { reachable: true, reason: 'ok' }, provider: { id: 'deepseek', revision: 3, verification: 'verified' } } },
+      { providerId: 'deepseek', revision: 2 },
+    ),
+    'test_revision_mismatch',
+  );
+  assert.equal(
+    classifyHubProviderSaveTestOutcome(
+      { kind: 'ok', result: { provider_id: 'deepseek', verification: 'verified', probe: { reachable: true, reason: 'ok' }, provider: null } },
+      { providerId: 'deepseek', revision: 2 },
+    ),
+    'test_uncertain',
+  );
+  assert.equal(
+    checkHubProviderTestRevisionBinding({ provider_id: 'deepseek', provider: { id: 'deepseek', revision: 2 } }, 'deepseek', 2).status,
+    'matched',
+  );
+  assert.equal(
+    checkHubProviderTestRevisionBinding({ provider_id: 'deepseek', provider: { id: 'deepseek', revision: 3 } }, 'deepseek', 2).status,
+    'mismatched',
+  );
+
+  // formatProbeDiagnostic with authoritativeVerification='failed' never reports green verified
+  const failedReachableDiag = formatProbeDiagnostic(
+    { reachable: true, endpoint: '/models', http_status: 200, reason: 'ok' },
+    translate,
+    'Hub rejected verification',
+    120,
+    'failed',
+  );
+  assert.equal(failedReachableDiag.tone, 'failed');
+  assert.equal(failedReachableDiag.advice, 'Hub rejected verification');
+
+  // parseHubProviderTestResult rejects mismatched embedded provider.id or conflicting provider_revision
+  assert.equal(
+    parseHubProviderTestResult(
+      {
+        ok: true,
+        network_id: 'net-a',
+        provider_id: 'deepseek',
+        verification: 'verified',
+        verified_at: 100,
+        verification_message: 'ok',
+        verification_latency_ms: 50,
+        probe: { reachable: true, endpoint: '/models', http_status: 200, reason: 'ok' },
+        provider: { ...row(), id: 'other-id', revision: 2 },
+      },
+      'net-a',
+      'deepseek',
+    ),
+    null,
+  );
+});
+test('save_unconfirmed pending intent strips plaintext key and reconciles committed, not_committed, and conflict states', () => {
+  const editForm = {
+    ...EMPTY_HUB_PROVIDER,
+    id: 'deepseek',
+    label: 'DeepSeek Pro',
+    protocol: 'openai-chat-completions' as const,
+    baseUrl: 'https://api.deepseek.com/v1',
+    models: 'deepseek-chat, deepseek-reasoner',
+    key: 'TEST-ONLY-secret-never-retained',
+    revision: 1,
+  };
+  const intent = buildHubProviderPendingSaveIntent(editForm, 'save_and_test')!;
+  assert.equal(intent.id, 'deepseek');
+  assert.equal(intent.baseRevision, 1);
+  assert.equal(intent.expectedRevision, 2);
+  assert.equal('key' in intent, false);
+
+  const remoteCommitted = parseHubProvider({
+    ...row(),
+    id: 'deepseek',
+    label: 'DeepSeek Pro',
+    protocol: 'openai-chat-completions',
+    baseUrl: 'https://api.deepseek.com/v1',
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+    revision: 2,
+    compatible_runtimes: [],
+  })!;
+  assert.equal(reconcileUnconfirmedHubProviderSave(intent, null).kind, 'read_failed');
+  assert.equal(reconcileUnconfirmedHubProviderSave(intent, [remoteCommitted]).kind, 'committed');
+
+  const remoteUnchanged = { ...remoteCommitted, label: 'DeepSeek Old', revision: 1 };
+  assert.equal(reconcileUnconfirmedHubProviderSave(intent, [remoteUnchanged]).kind, 'not_committed');
+
+  const remoteConflictSameRevDiffConfig = { ...remoteCommitted, label: 'Edited by colleague', models: ['other-model'] };
+  const conflict1 = reconcileUnconfirmedHubProviderSave(intent, [remoteConflictSameRevDiffConfig]);
+  assert.equal(conflict1.kind, 'conflict');
+  if (conflict1.kind === 'conflict') assert.equal(conflict1.remote?.revision, 2);
+
+  const remoteConflictNewerRev = { ...remoteCommitted, revision: 3 };
+  assert.equal(reconcileUnconfirmedHubProviderSave(intent, [remoteConflictNewerRev]).kind, 'conflict');
 });
 test('zh/en protocol compatibility copy splits Codex source-switching, OpenCode V2 and legacy daemon honestly', () => {
   setLanguagePreference('zh');
@@ -381,4 +498,4 @@ test('zh/en protocol compatibility copy splits Codex source-switching, OpenCode 
   const minimax = HUB_PROVIDER_PRESETS.find(p => p.presetId === 'minimax')!;
   assert.equal(minimax.protocol, 'anthropic-messages');
 });
-console.log(`${passed}/13 core tests passed`);
+console.log(`${passed}/14 core tests passed`);

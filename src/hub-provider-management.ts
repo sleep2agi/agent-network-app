@@ -244,15 +244,132 @@ export type HubProviderSaveTestPhase =
   | 'saving'
   | 'saved_only'
   | 'save_unconfirmed'
+  | 'reconciled_committed'
+  | 'reconciled_not_committed'
+  | 'reconciled_conflict'
   | 'testing'
   | 'verified'
   | 'test_failed'
   | 'test_uncertain'
+  | 'test_revision_mismatch'
   | 'test_unsupported'
   | 'test_forbidden'
   | 'saved_disabled_no_test';
 
 export type HubProviderTestCapability = 'unknown' | 'supported' | 'unsupported' | 'forbidden';
+
+/** Non-sensitive snapshot of a submitted save used to reconcile an unconfirmed write on read-only refresh (#6207 R1). */
+export interface HubProviderPendingSaveIntent {
+  id: string;
+  baseRevision: number;
+  expectedRevision: number;
+  label: string;
+  baseUrl: string;
+  protocol: HubProvider['protocol'];
+  models: string[];
+  enabled: boolean;
+  secretKeyRef?: string;
+  submittedMode: 'save_and_test' | 'save_only';
+}
+
+export type HubProviderReconcileOutcome =
+  | { kind: 'read_failed' }
+  | { kind: 'committed'; remote: HubProvider }
+  | { kind: 'not_committed'; remote: HubProvider | null }
+  | { kind: 'conflict'; remote: HubProvider | null };
+
+/** Build a non-sensitive pending-save intent from a validated form (never retains plaintext API keys). */
+export function buildHubProviderPendingSaveIntent(
+  form: HubProviderForm,
+  submittedMode: 'save_and_test' | 'save_only',
+): HubProviderPendingSaveIntent | null {
+  const input = hubProviderInput(form);
+  if (!input) return null;
+  return {
+    id: input.id,
+    baseRevision: form.revision,
+    expectedRevision: form.revision + 1,
+    label: input.label,
+    baseUrl: input.baseUrl,
+    protocol: input.protocol,
+    models: [...input.models],
+    enabled: input.enabled,
+    ...(input.secretKeyRef ? { secretKeyRef: input.secretKeyRef } : {}),
+    submittedMode,
+  };
+}
+
+function remoteMatchesPendingIntent(remote: HubProvider, intent: HubProviderPendingSaveIntent): boolean {
+  if (remote.id !== intent.id) return false;
+  if (remote.label !== intent.label) return false;
+  if (remote.protocol !== intent.protocol) return false;
+  if (remote.baseUrl.trim() !== intent.baseUrl.trim()) return false;
+  if (remote.enabled !== intent.enabled) return false;
+  if (!remote.credential_present) return false;
+  if (remote.models.length !== intent.models.length) return false;
+  for (let i = 0; i < intent.models.length; i += 1) {
+    if (remote.models[i] !== intent.models[i]) return false;
+  }
+  if (intent.secretKeyRef && remote.secret_key_ref !== intent.secretKeyRef) return false;
+  return true;
+}
+
+/**
+ * Reconcile a `save_unconfirmed` intent against a fresh read-only Hub catalog (#6207 R1):
+ * - `committed`: remote matches exact id + expectedRevision + all non-sensitive config fields -> safe to sync edit baseline.
+ * - `not_committed`: remote is still at `baseRevision` (or absent for create) -> write did not land, safe to unblock retry.
+ * - `conflict`: remote advanced or diverged concurrently -> must load remote revision explicitly, never silently overwrite.
+ */
+export function reconcileUnconfirmedHubProviderSave(
+  intent: HubProviderPendingSaveIntent,
+  remoteProviders: readonly HubProvider[] | null,
+): HubProviderReconcileOutcome {
+  if (remoteProviders === null) return { kind: 'read_failed' };
+  const remote = remoteProviders.find(p => p.id === intent.id) ?? null;
+  if (remote && remote.revision === intent.expectedRevision && remoteMatchesPendingIntent(remote, intent)) {
+    return { kind: 'committed', remote };
+  }
+  if (intent.baseRevision === 0 && remote === null) {
+    return { kind: 'not_committed', remote: null };
+  }
+  if (intent.baseRevision > 0 && remote && remote.revision === intent.baseRevision) {
+    return { kind: 'not_committed', remote };
+  }
+  return { kind: 'conflict', remote };
+}
+
+/** Verify whether a test response matches the expected provider id and revision (#6207 R1). */
+export function checkHubProviderTestRevisionBinding(
+  result: {
+    provider_id?: string;
+    provider?: Pick<HubProvider, 'id' | 'revision'> | null;
+    provider_revision?: number;
+  } | null | undefined,
+  expectedId: string,
+  expectedRevision: number | null,
+): { status: 'matched' | 'missing_revision' | 'mismatched'; returnedRevision: number | null } {
+  if (!result) return { status: 'mismatched', returnedRevision: null };
+  if (result.provider_id && result.provider_id !== expectedId) {
+    return { status: 'mismatched', returnedRevision: null };
+  }
+  if (result.provider && result.provider.id !== expectedId) {
+    return { status: 'mismatched', returnedRevision: result.provider.revision };
+  }
+  const returnedRevision = result.provider?.revision
+    ?? (typeof result.provider_revision === 'number' && Number.isSafeInteger(result.provider_revision) && result.provider_revision >= 1
+      ? result.provider_revision
+      : null);
+  if (expectedRevision === null || expectedRevision < 1) {
+    return { status: returnedRevision !== null ? 'matched' : 'missing_revision', returnedRevision };
+  }
+  if (returnedRevision === null) {
+    return { status: 'missing_revision', returnedRevision: null };
+  }
+  if (returnedRevision !== expectedRevision) {
+    return { status: 'mismatched', returnedRevision };
+  }
+  return { status: 'matched', returnedRevision };
+}
 
 /** Whether the form should offer serial "Save & Test" or fall back to Save-only with an explicit reason. */
 export function resolveHubProviderTestAvailability(opts: {
@@ -287,19 +404,52 @@ export function shouldTriggerPostSaveTest(opts: {
   return true;
 }
 
-/** Map a live test RPC outcome into the serial Save-and-Test form state (#6207). */
-export function classifyHubProviderSaveTestOutcome(outcome: {
-  kind: 'ok' | 'unsupported' | 'forbidden' | 'not_found' | 'error';
-  result?: { verification: HubProviderVerification; probe: { reachable: boolean; reason: string } };
-}): 'verified' | 'test_failed' | 'test_uncertain' | 'test_unsupported' | 'test_forbidden' {
+/**
+ * Map a live test RPC outcome into the serial Save-and-Test form state (#6207 & R1 #88608):
+ * - Strictly trusts the Hub's authoritative `verification` field — NEVER overrides `failed` or `not_checked`
+ *   using `probe.reachable === true` or `probe.reason === 'ok'`.
+ * - When `expected.providerId` / `expected.revision` are supplied, rejects mismatched or missing revisions
+ *   instead of reporting `verified`.
+ */
+export function classifyHubProviderSaveTestOutcome(
+  outcome: {
+    kind: 'ok' | 'unsupported' | 'forbidden' | 'not_found' | 'error';
+    result?: {
+      provider_id?: string;
+      verification: HubProviderVerification;
+      probe: { reachable: boolean; reason: string };
+      provider?: Pick<HubProvider, 'id' | 'revision' | 'verification'> | null;
+      provider_revision?: number;
+    };
+  },
+  expected?: { providerId?: string; revision?: number | null },
+): 'verified' | 'test_failed' | 'test_uncertain' | 'test_revision_mismatch' | 'test_unsupported' | 'test_forbidden' {
   if (outcome.kind === 'unsupported') return 'test_unsupported';
   if (outcome.kind === 'forbidden') return 'test_forbidden';
   if (outcome.kind === 'error' || outcome.kind === 'not_found' || !outcome.result) return 'test_uncertain';
-  const reason = typeof outcome.result.probe.reason === 'string' ? outcome.result.probe.reason.trim() : '';
-  if (outcome.result.verification === 'verified' || outcome.result.probe.reachable === true || reason === 'ok' || reason === 'ok_fallback') {
+
+  if (expected?.providerId) {
+    const revCheck = checkHubProviderTestRevisionBinding(outcome.result, expected.providerId, expected.revision ?? null);
+    if (revCheck.status === 'mismatched') return 'test_revision_mismatch';
+    if (revCheck.status === 'missing_revision' && expected.revision != null && expected.revision >= 1) {
+      return 'test_uncertain';
+    }
+  }
+
+  const authoritative = outcome.result.verification;
+  const embeddedVerification = outcome.result.provider?.verification;
+  if (authoritative === 'verified') {
+    if (embeddedVerification && embeddedVerification !== 'verified') {
+      return embeddedVerification === 'failed' ? 'test_failed' : 'test_uncertain';
+    }
     return 'verified';
   }
-  if (reason === 'timeout' || reason === 'host_not_allowlisted') {
+  if (authoritative === 'not_checked') {
+    return 'test_uncertain';
+  }
+  // authoritative === 'failed'
+  const reason = typeof outcome.result.probe.reason === 'string' ? outcome.result.probe.reason.trim() : '';
+  if (reason === 'timeout') {
     return 'test_uncertain';
   }
   return 'test_failed';

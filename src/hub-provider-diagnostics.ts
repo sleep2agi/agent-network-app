@@ -34,6 +34,8 @@ export interface HubProviderTestResult {
   ok: boolean;
   network_id: string;
   provider_id: string;
+  /** Optional revision reported by the Hub (from embedded `provider.revision` or top-level `provider_revision`). */
+  provider_revision?: number;
   verification: HubProviderVerification;
   verified_at: number;
   verification_message: string;
@@ -131,20 +133,26 @@ export function formatProbeDiagnostic(
   translate: (key: string, values?: Record<string, string | number>) => string,
   fallbackMessage?: string,
   latencyMs?: number | null,
+  authoritativeVerification?: HubProviderVerification,
 ): ProbeDiagnosticDisplay {
   const reason = typeof probe.reason === 'string' ? probe.reason.trim() : '';
-  const isOk = probe.reachable === true || reason === 'ok' || reason === 'ok_fallback';
-  const isNotChecked = !isOk && reason === 'host_not_allowlisted';
-  const isWarn = !isOk && (reason === 'rate_limit' || reason === 'timeout' || reason === 'host_not_allowlisted');
+  const isOk = authoritativeVerification !== undefined
+    ? authoritativeVerification === 'verified'
+    : (probe.reachable === true || reason === 'ok' || reason === 'ok_fallback');
+  const isNotChecked = authoritativeVerification !== undefined
+    ? authoritativeVerification === 'not_checked'
+    : (!isOk && reason === 'host_not_allowlisted');
+  const isWarn = !isOk && (isNotChecked || reason === 'rate_limit' || reason === 'timeout' || reason === 'host_not_allowlisted');
   const tone: 'ok' | 'warn' | 'failed' = isOk ? 'ok' : isWarn ? 'warn' : 'failed';
-  const key = probeReasonI18nKey(reason);
+  const conflictingOkReason = !isOk && (reason === 'ok' || reason === 'ok_fallback');
+  const key = conflictingOkReason ? 'hubProvider.probeReason.unknown' : probeReasonI18nKey(reason);
   const translated = translate(key, {
     endpoint: probe.endpoint || '/',
     status: probe.http_status ?? '—',
   });
-  const advice = translated !== key
-    ? translated
-    : (fallbackMessage?.trim() || translate('hubProvider.probeReason.unknown'));
+  const advice = conflictingOkReason
+    ? (fallbackMessage?.trim() || translated)
+    : (translated !== key ? translated : (fallbackMessage?.trim() || translate('hubProvider.probeReason.unknown')));
   const title = isOk
     ? (typeof latencyMs === 'number' && Number.isFinite(latencyMs)
       ? translate('hubProvider.verification.verifiedWithLatency', { ms: Math.round(latencyMs) })
@@ -223,13 +231,25 @@ export function parseHubProviderTestResult(
     || typeof value.probe.reason !== 'string') {
     return null;
   }
-  const provider = value.provider !== undefined && value.provider !== null ? parseHubProvider(value.provider) : null;
+  const hasEmbeddedProvider = value.provider !== undefined && value.provider !== null;
+  const provider = hasEmbeddedProvider ? parseHubProvider(value.provider) : null;
+  if (hasEmbeddedProvider && (!provider || provider.id !== expectedProviderId)) {
+    return null;
+  }
+  const topRevision = typeof value.provider_revision === 'number' && Number.isSafeInteger(value.provider_revision) && value.provider_revision >= 1
+    ? value.provider_revision
+    : undefined;
+  if (provider && topRevision !== undefined && provider.revision !== topRevision) {
+    return null;
+  }
+  const providerRevision = provider?.revision ?? topRevision;
   const discoveredModels = sanitizeDiscoveredModels(value.discovered_models)
     ?? sanitizeDiscoveredModels(value.probe.discovered_models);
   return {
     ok: value.ok,
     network_id: value.network_id,
     provider_id: value.provider_id,
+    ...(providerRevision !== undefined ? { provider_revision: providerRevision } : {}),
     verification: value.verification,
     verified_at: value.verified_at,
     verification_message: value.verification_message,
