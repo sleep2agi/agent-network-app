@@ -10,11 +10,17 @@ let passed = 0;
 const entryOnly = process.env.ENTRY_ONLY === '1';
 const httpOnly = process.env.HTTP_ONLY === '1';
 const cases = entryOnly
-  ? [['light', { width: 390, height: 844 }], ['dark', { width: 390, height: 844 }]]
+  ? [
+      ['light', { width: 390, height: 844 }], ['dark', { width: 390, height: 844 }],
+      ['light', { width: 320, height: 690 }],
+      ['light', { width: 1280, height: 800 }], ['dark', { width: 1280, height: 800 }],
+    ]
   : [['light', { width: 1200, height: 900 }], ['dark', { width: 390, height: 844 }]];
 try {
   for (const [theme, viewport] of cases) {
-    const ctx = await browser.newContext({ locale: TEST_LOCALE, viewport, colorScheme: theme }); const page = await ctx.newPage();
+    const desktopEntry = entryOnly && viewport.width >= 1200;
+    const english = viewport.width === 320 || (desktopEntry && theme === 'dark');
+    const ctx = await browser.newContext({ locale: english ? 'en-US' : TEST_LOCALE, viewport, colorScheme: theme }); const page = await ctx.newPage();
     const errors = []; page.on('pageerror', e => errors.push(String(e)));
     const fixture = httpOnly ? initScript : initScript.toString().replace('http://mock-hub.invalid', 'http://127.0.0.1:9200');
     await page.addInitScript({ content: `(${fixture})({theme:${JSON.stringify(theme)}});` });
@@ -79,22 +85,40 @@ try {
     await page.goto(`${web.url}?safeAreaSim=0,0,0,0`);
     await page.waitForFunction(() => !!window.__anetLayoutSweep);
     await page.getByText('示例-A', { exact: true }).first().waitFor();
-    if (viewport.width === 390) {
+    if (entryOnly || viewport.width === 390) {
       await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'server' }));
       const entry = page.getByTestId('server-action-providers');
       await entry.waitFor();
       const box = await entry.boundingBox();
       assert(box && box.y >= 0 && box.y + box.height <= viewport.height,
         `Provider entry must be in the first viewport, without scrolling: ${JSON.stringify(box)}`); passed++;
-      assert.equal(await page.getByTestId('server-one-column').count(), 1); passed++;
+      assert.equal(await page.getByTestId(desktopEntry ? 'server-two-column' : 'server-one-column').count(), 1); passed++;
+      if (viewport.width === 320) {
+        assert.equal(await entry.getAttribute('aria-label'), 'Model providers'); passed++;
+        assert(box.height >= 44 && box.height <= 52, `Compact touch target: ${box.height}`); passed++;
+      }
+      const sidebar = page.getByTestId('server-nav-hubProviders');
+      if (desktopEntry) {
+        const label = english ? 'Model providers' : '模型服务商';
+        assert.equal(await entry.getAttribute('aria-label'), label); passed++;
+        assert((await sidebar.innerText()).includes(label)); passed++;
+        assert.equal(await sidebar.getAttribute('aria-selected'), 'false'); passed++;
+        const details = await page.getByTestId('server-connection').innerText();
+        assert(details.includes(english ? 'Network' : '网络') && details.includes(english ? 'Duration' : '已连接')); passed++;
+      }
       mkdirSync('/tmp/hub-provider-screenshots', { recursive: true });
-      await page.screenshot({ path: `/tmp/hub-provider-screenshots/phone-entry-${theme}.png` });
+      await page.screenshot({ path: `/tmp/hub-provider-screenshots/${desktopEntry ? 'desktop' : viewport.width === 320 ? 'compact' : 'phone'}-entry-${theme}.png` });
       // Real viewport tap: locator.click() would auto-scroll and hide this regression.
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
       await page.getByTestId('hub-providers-real').waitFor(); passed++;
       assert.equal(await page.evaluate(() => window.__hubWrites.length), 0); passed++;
       assert.equal(await page.evaluate(() => window.__hubBindings.length), 0); passed++;
-      await page.getByRole('button', { name: '返回', exact: true }).click();
+      if (desktopEntry) {
+        assert.equal(await sidebar.getAttribute('aria-selected'), 'true'); passed++;
+        await page.getByTestId('server-nav-overview').click();
+      } else {
+        await page.getByRole('button', { name: english ? 'Back' : '返回', exact: true }).click();
+      }
       await page.getByTestId('server-header').waitFor(); passed++;
       assert.deepEqual(await page.evaluate(() => [window.__hubWrites.length, window.__hubBindings.length]), [0, 0]); passed++;
       if (entryOnly) { assert.deepEqual(errors, []); passed++; await ctx.close(); continue; }
@@ -286,6 +310,6 @@ try {
   }
   console.log(httpOnly ? `PASS HTTP Provider core: ${passed} assertions, HTTP advisory/save/confirm/bind/readback, synthetic transport`
     : entryOnly
-    ? `PASS phone Provider entry: ${passed}/16 assertions, light + dark, visible/tap/back/zero writes`
+    ? `PASS phone + desktop Provider entry: ${passed}/52 assertions, light + dark, visible/tap/selection/back/zero writes`
     : `PASS Hub Provider real page: ${passed}/106 assertions, desktop/light + phone/dark (entry + palette asserted)`);
 } finally { await browser.close(); web.close(); }

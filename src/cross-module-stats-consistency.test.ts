@@ -219,7 +219,7 @@ const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8'
     && mapNative.includes('liveAgentsFromPlaced(p.placed, status)')
     && !mapNative.includes('filter(a => !a.demo)'));
   ck('ServerScreen 渲染 serverOverviewScopeNote 口径说明（testID="server-overview-scope"）',
-    serverScreen.includes('testID="server-overview-scope"') && serverScreen.includes('serverOverviewScopeNote(stats)'));
+    serverScreen.includes('testID="server-overview-scope"') && serverScreen.includes('serverOverviewScopeNote(stats, language)'));
   ck('TaskDashboard 手机端 PhoneKpi 展示 dash.doingNoteShort 口径提示',
     dashScreen.includes("note={tr('dash.doingNoteShort')}") && dashScreen.includes('testID={`${testID}-note`}'));
 }

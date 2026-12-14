@@ -26,6 +26,7 @@ import { colors, mixHex, onThemeChange, radius, spacing, type, weight } from './
 import { usePoll } from './usePoll';
 import { elevated, buttonStyle, buttonTextStyle } from './elevation';
 import { useTranslation } from './i18n-react';
+import './i18n-server-overview';
 import './i18n-hub-provider-management';
 import './i18n-hub-token-management';
 
@@ -87,7 +88,7 @@ export default function ServerScreen({
   /** 手机:从 设置 → 服务器 推进来的二级页,左上角「‹」回设置(Vincent 2026-09-29 底部 tab 换成 任务)。宽屏 / 桌面不传。 */
   onBack?: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [version, setVersion] = useState<string | undefined>();
   const [reachable, setReachable] = useState<boolean | null>(null);
@@ -138,7 +139,7 @@ export default function ServerScreen({
       ok = true;
     } catch (e) {
       if (seq !== loadSeqRef.current) return;
-      setFailure(describeFailure(e));
+      setFailure(describeFailure(e, language));
     }
     const probe = ok ? await probePromise : { ms: null, version: undefined };
     if (seq !== loadSeqRef.current) return;
@@ -165,7 +166,7 @@ export default function ServerScreen({
         setVersion(legacy);
       }
     }
-  }, [cfg]);
+  }, [cfg, language]);
 
   usePoll(load, 10000, [load]);
 
@@ -218,7 +219,7 @@ export default function ServerScreen({
   }
 
   const stats = summarize(sessions);
-  const cards = statusCards(stats);
+  const cards = statusCards(stats, language);
   const groups = groupHealth(sessions);
   const shownGroups = allGroups ? groups : groups.slice(0, GROUPS_COLLAPSED);
   const host = displayHubAddress(cfg.serverUrl, revealHost);
@@ -229,7 +230,7 @@ export default function ServerScreen({
   const toneColor = { good: colors.running, fair: colors.blocked, slow: colors.blocked, unknown: colors.textMuted }[latencyTone(latency)];
   const otherProfiles = profiles.filter(p => p.profileId !== cfg.profileId);
   const retry = () => { setRetrying(true); void load(); };
-  const { hosts, active: activeHosts, offline: offlineHosts, unreported } = hostLevels(hostRows ?? [], Date.now(), daemons);
+  const { hosts, active: activeHosts, offline: offlineHosts, unreported } = hostLevels(hostRows ?? [], Date.now(), daemons, language);
   const shownHosts = allHosts ? activeHosts : activeHosts.slice(0, HOSTS_COLLAPSED);
   const openHost = (h: HostLevel) => {
     if (h.daemonAlias) onOpenDaemon?.(h.daemonAlias);
@@ -245,7 +246,7 @@ export default function ServerScreen({
             key={card.key}
             testID={`server-card-${card.key}`}
             accessibilityRole="button"
-            accessibilityLabel={`${card.label} ${card.value}${card.of != null ? ` / ${card.of}` : ''},查看列表`}
+            accessibilityLabel={`${card.label} ${card.value}${card.of != null ? ` / ${card.of}` : ''},${t('server.list')}`}
             disabled={!onOpenAgents}
             onPress={() => onOpenAgents?.(card.filter)}
             style={({ pressed }) => [styles.statCard, index > 0 && styles.columnDivider, pressed && styles.pressedRow]}
@@ -273,13 +274,13 @@ export default function ServerScreen({
             onPress={() => setScopeOpen(v => !v)}
             style={({ pressed }) => [styles.scopeRow, pressed && styles.pressed]}
           >
-            <Text style={styles.scopeSummary}>{`已注册 ${stats.total} 个会话 · 空闲 ${stats.idle}`}</Text>
-            <Text style={styles.linkText}>统计说明</Text>
+            <Text style={styles.scopeSummary}>{t('server.summary', { total: stats.total, idle: stats.idle })}</Text>
+            <Text style={styles.linkText}>{t('server.details')}</Text>
             <Ionicons name={scopeOpen ? 'chevron-up' : 'chevron-down'} size={13} color={colors.accent} />
           </Pressable>
           {scopeOpen ? (
             <Text style={styles.overviewScope} testID="server-overview-scope">
-              {serverOverviewScopeNote(stats)}
+              {serverOverviewScopeNote(stats, language)}
             </Text>
           ) : null}
         </>
@@ -290,17 +291,18 @@ export default function ServerScreen({
   const hostPanel = hosts.length ? (
     <View style={styles.section}>
       <View style={styles.sectionHead}>
-        <Text style={styles.sectionTitle}>机器</Text>
-        <Text style={styles.sectionMeta} numberOfLines={1} testID="server-hosts-summary">
-          {`在线机器 ${activeHosts.length} 台 · 离线 ${offlineHosts.length} 台${unreported ? ` · ${unreported} 个节点未上报` : ''}`}
+        <Text style={styles.sectionTitle}>{t('server.hosts')}</Text>
+        <Text style={styles.sectionMeta} numberOfLines={2} testID="server-hosts-summary">
+          {t('server.hostSummary', { online: activeHosts.length, offline: offlineHosts.length })}
+          {unreported ? ' · ' + t('server.unreported', { n: unreported }) : ''}
         </Text>
       </View>
       <View style={styles.panel} testID="server-hosts">
         {wide && (shownHosts.length > 0 || showOfflineHosts) ? (
           <View style={[styles.hostRowWide, styles.hostTableHead]}>
-            <Text style={[styles.hostNameCol, styles.meterLabel]}>名称与节点</Text>
+            <Text style={[styles.hostNameCol, styles.meterLabel]}>{t('server.hostName')}</Text>
             <View style={styles.hostMetersWide}>
-              {METERS.map(m => <Text key={m.key} style={[styles.meterColWide, styles.meterLabel]}>{m.label}</Text>)}
+              {METERS.map(m => <Text key={m.key} style={[styles.meterColWide, styles.meterLabel]}>{t(m.label)}</Text>)}
             </View>
           </View>
         ) : null}
@@ -313,7 +315,7 @@ export default function ServerScreen({
             onPress={() => setAllHosts(v => !v)}
             style={({ pressed }) => [styles.groupRow, styles.groupRowBorder, styles.groupMore, pressed && styles.pressedRow]}
           >
-            <Text style={styles.linkText}>{allHosts ? '收起' : `全部 ${activeHosts.length} 台`}</Text>
+            <Text style={styles.linkText}>{allHosts ? t('server.collapse') : t('server.allHosts', { n: activeHosts.length })}</Text>
           </Pressable>
         ) : null}
         {offlineHosts.length ? (
@@ -325,7 +327,7 @@ export default function ServerScreen({
             style={({ pressed }) => [styles.groupRow, activeHosts.length > 0 && styles.groupRowBorder, pressed && styles.pressedRow]}
           >
             <Ionicons name="moon-outline" size={14} color={colors.textMuted} />
-            <Text style={styles.offlineHostsLabel} numberOfLines={1}>{`离线机器 ${offlineHosts.length} 台`}</Text>
+            <Text style={styles.offlineHostsLabel} numberOfLines={1}>{t('server.offlineHosts', { n: offlineHosts.length })}</Text>
             <Ionicons name={showOfflineHosts ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} style={styles.offlineHostsChevron} />
           </Pressable>
         ) : null}
@@ -341,8 +343,8 @@ export default function ServerScreen({
   const groupPanel = groups.length ? (
     <View style={styles.section}>
       <View style={styles.sectionHead}>
-        <Text style={styles.sectionTitle}>分组</Text>
-        <Text style={styles.sectionMeta}>{groups.length} 个分组 · 在线 / 总数</Text>
+        <Text style={styles.sectionTitle}>{t('server.groups')}</Text>
+        <Text style={styles.sectionMeta}>{t('server.groupSummary', { n: groups.length })}</Text>
       </View>
       <View style={styles.panel} testID="server-groups">
         {shownGroups.map((g, i) => (
@@ -350,7 +352,7 @@ export default function ServerScreen({
             key={g.title}
             testID={`server-group-${g.title}`}
             accessibilityRole="button"
-            accessibilityLabel={`${g.title} ${g.online}/${g.total} 在线`}
+            accessibilityLabel={`${g.title} ${t('server.online', { online: g.online, total: g.total })}`}
             disabled={!onOpenAgents}
             onPress={() => onOpenAgents?.({ group: g.title })}
             style={({ pressed }) => [styles.groupRow, i > 0 && styles.groupRowBorder, pressed && styles.pressedRow]}
@@ -373,7 +375,7 @@ export default function ServerScreen({
             onPress={() => setAllGroups(v => !v)}
             style={({ pressed }) => [styles.groupRow, styles.groupRowBorder, styles.groupMore, pressed && styles.pressedRow]}
           >
-            <Text style={styles.linkText}>{allGroups ? '收起' : `全部 ${groups.length} 个分组`}</Text>
+            <Text style={styles.linkText}>{allGroups ? t('server.collapse') : t('server.allGroups', { n: groups.length })}</Text>
           </Pressable>
         ) : null}
       </View>
@@ -383,13 +385,13 @@ export default function ServerScreen({
   const connection = (
     <View style={styles.section}>
       <View style={styles.sectionHead}>
-        <Text style={styles.sectionTitle}>连接信息</Text>
+        <Text style={styles.sectionTitle}>{t('server.connection')}</Text>
         <Text style={styles.sectionMeta} testID="server-version">{version ? 'v' + version : '—'}</Text>
       </View>
       <View style={styles.panel} testID="server-connection">
         <InfoRow
           icon="globe-outline"
-          label="地址"
+          label={t('server.address')}
           value={host}
           testID="server-address"
           // 复制的永远是完整地址,和是否展开无关。
@@ -400,7 +402,7 @@ export default function ServerScreen({
         />
         <InfoRow
           icon="git-network-outline"
-          label="网络"
+          label={t('server.network')}
           value={compactId(cfg.networkId)}
           mono
           onCopy={cfg.networkId ? () => copy('net', cfg.networkId!) : undefined}
@@ -408,15 +410,15 @@ export default function ServerScreen({
         />
         <InfoRow
           icon="speedometer-outline"
-          label="延迟"
+          label={t('server.latency')}
           value={formatLatency(latency)}
           valueColor={latency == null ? undefined : toneColor}
           testID="server-latency"
         />
         <InfoRow
           icon="time-outline"
-          label="已连接"
-          value={reachable ? formatDuration(since == null ? null : Date.now() - since) : '—'}
+          label={t('server.uptime')}
+          value={reachable ? formatDuration(since == null ? null : Date.now() - since, language) : '—'}
           last
         />
       </View>
@@ -424,19 +426,20 @@ export default function ServerScreen({
   );
 
   const actions = [
-    { key: 'nodes', label: '节点管理', icon: 'git-network-outline' as const, onPress: onOpenNodes },
-    { key: 'create', label: '新建节点', icon: 'add-circle-outline' as const, onPress: onCreateNode },
-    { key: 'scheduled', label: '定时任务', icon: 'time-outline' as const, onPress: onOpenScheduled },
+    { key: 'nodes', label: t('server.manageNodes'), icon: 'git-network-outline' as const, onPress: onOpenNodes },
+    { key: 'create', label: t('server.create'), icon: 'add-circle-outline' as const, onPress: onCreateNode },
+    { key: 'scheduled', label: t('nav.scheduled'), icon: 'time-outline' as const, onPress: onOpenScheduled },
     { key: 'providers', label: t('hubProvider.title'), icon: 'options-outline' as const, onPress: onOpenProviders },
     { key: 'secrets', label: t('hubToken.entryGrant'), icon: 'shield-checkmark-outline' as const, onPress: onOpenSecrets },
     { key: 'tokens', label: t('hubToken.entryVault'), icon: 'key-outline' as const, onPress: onOpenTokens },
   ].filter(a => a.onPress);
 
+  const compactActions = width < 360 && language === 'en';
   const singleActions = actions.length % 2 === 1;
   const actionPanel = actions.length ? (
     <View style={styles.section}>
       <View style={styles.sectionHead}>
-        <Text style={styles.sectionTitle}>常用操作</Text>
+        <Text style={styles.sectionTitle}>{t('server.actions')}</Text>
       </View>
       <View style={[styles.panel, styles.actionGrid]}>
         {actions.map((a, index) => (
@@ -448,6 +451,7 @@ export default function ServerScreen({
             onPress={a.onPress}
             style={({ pressed }) => [
               styles.actionTile,
+              compactActions && styles.actionTileCompact,
               singleActions && styles.actionSingle,
               index >= (singleActions ? 1 : 2) && styles.groupRowBorder,
               !singleActions && index % 2 === 1 && styles.columnDivider,
@@ -455,7 +459,7 @@ export default function ServerScreen({
             ]}
           >
             <Ionicons name={a.icon} size={18} color={colors.accent} />
-            <Text dense style={styles.actionLabel}>{a.label}</Text>
+            <Text dense style={[styles.actionLabel, compactActions && styles.actionLabelCompact]}>{a.label}</Text>
           </Pressable>
         ))}
       </View>
@@ -465,7 +469,7 @@ export default function ServerScreen({
   const switcher = onSwitchProfile && otherProfiles.length ? (
     <View style={styles.section}>
       <View style={styles.sectionHead}>
-        <Text style={styles.sectionTitle}>切换 Hub</Text>
+        <Text style={styles.sectionTitle}>{t('server.switch')}</Text>
       </View>
       <View style={styles.panel} testID="server-switch">
         {otherProfiles.map((p, i) => (
@@ -478,14 +482,14 @@ export default function ServerScreen({
             <Ionicons name="server-outline" size={16} color={colors.textSecondary} />
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={styles.profileHost} numberOfLines={1}>{p.displayName || maskHubAddress(p.serverUrl.replace(/^https?:\/\//, '').replace(/\/$/, ''))}</Text>
-              <Text style={styles.profileUser} numberOfLines={1}>{p.username}{p.requiresReauth ? ' · 需要重新登录' : ''}</Text>
+              <Text style={styles.profileUser} numberOfLines={1}>{p.username}{p.requiresReauth ? ' · ' + t('server.reauth') : ''}</Text>
             </View>
             <Ionicons name="swap-horizontal" size={16} color={colors.textMuted} />
           </Pressable>
         ))}
         {onAddServer ? (
           <Pressable onPress={onAddServer} style={({ pressed }) => [styles.groupRow, styles.groupRowBorder, styles.groupMore, pressed && styles.pressedRow]}>
-            <Text style={styles.linkText}>添加 Hub</Text>
+            <Text style={styles.linkText}>{t('server.add')}</Text>
           </Pressable>
         ) : null}
       </View>
@@ -510,25 +514,25 @@ export default function ServerScreen({
     >
       <View style={styles.header} testID="server-header">
         {onBack ? (
-          <Pressable onPress={onBack} hitSlop={8} accessibilityRole="button" accessibilityLabel="返回设置" testID={PANE_BACK_TEST_ID} style={({ pressed }) => pressed && styles.pressed}>
+          <Pressable onPress={onBack} hitSlop={8} accessibilityRole="button" accessibilityLabel={t('server.backSettings')} testID={PANE_BACK_TEST_ID} style={({ pressed }) => pressed && styles.pressed}>
             <Ionicons name="chevron-back" size={24} color={colors.text} />
           </Pressable>
         ) : null}
         <Text style={styles.title}>Hub</Text>
         <View style={styles.pill} testID="server-status-pill">
           <View style={[styles.dot, { backgroundColor: reachable ? colors.running : colors.failed }]} />
-          <Text dense style={[styles.pillText, !reachable && styles.pillFailure]}>{reachable ? '已连接' : '连接失败'}</Text>
+          <Text dense style={[styles.pillText, !reachable && styles.pillFailure]}>{t(reachable ? 'server.connected' : 'server.failed')}</Text>
         </View>
         {onOpenLogs ? (
           <Pressable
             testID="server-action-logs"
             accessibilityRole="button"
-            accessibilityLabel="事件与日志"
+            accessibilityLabel={t('server.logs')}
             onPress={onOpenLogs}
             style={({ pressed }) => [styles.logsBtn, pressed && styles.pressed]}
           >
             <Ionicons name="pulse-outline" size={17} color={colors.accent} />
-            <Text dense style={styles.logsText}>{width >= 360 ? '事件与日志' : '日志'}</Text>
+            <Text dense style={styles.logsText}>{t(width >= (language === 'en' ? 460 : 360) ? 'server.logs' : 'server.shortLogs')}</Text>
           </Pressable>
         ) : null}
       </View>
@@ -537,9 +541,9 @@ export default function ServerScreen({
         <View style={styles.failBox} testID="server-disconnected">
           <Ionicons name="alert-circle" size={18} color={colors.failed} />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={styles.failTitle}>连接已断开</Text>
-            <Text style={styles.failReason}>{failure ?? '无法访问 Hub'}</Text>
-            {hasData ? <Text style={styles.failHint}>下面的数字是最后一次成功读取的结果</Text> : null}
+            <Text style={styles.failTitle}>{t('server.disconnected')}</Text>
+            <Text style={styles.failReason}>{failure ?? t('server.unreachable')}</Text>
+            {hasData ? <Text style={styles.failHint}>{t('server.lastKnown')}</Text> : null}
           </View>
           <Pressable
             testID="server-retry"
@@ -548,7 +552,7 @@ export default function ServerScreen({
             disabled={retrying}
             style={({ pressed }) => [styles.retryBtn, (pressed || retrying) && styles.pressed]}
           >
-            {retrying ? <ActivityIndicator size="small" color={colors.onAccent} /> : <Text style={styles.retryText}>重试</Text>}
+            {retrying ? <ActivityIndicator size="small" color={colors.onAccent} /> : <Text style={styles.retryText}>{t('server.retry')}</Text>}
           </Pressable>
         </View>
       ) : null}
@@ -579,9 +583,9 @@ export default function ServerScreen({
 }
 
 const METERS = [
-  { key: 'cpu', label: 'CPU' },
-  { key: 'mem', label: '内存' },
-  { key: 'disk', label: '磁盘' },
+  { key: 'cpu', label: 'server.cpu' },
+  { key: 'mem', label: 'server.mem' },
+  { key: 'disk', label: 'server.disk' },
 ] as const;
 
 /**
@@ -618,6 +622,7 @@ function MeterBar({ meter, stale, testID, grow }: { meter: Meter; stale: boolean
  * 窄屏:名字一行,下面三行「标签 | 条 | 百分比 · 细节」,标签列定宽 —— 两种布局里条的左边缘逐行对齐。
  */
 function HostRow({ host: h, wide, first, onPress }: { host: HostLevel; wide: boolean; first: boolean; onPress?: () => void }) {
+  const { t } = useTranslation();
   const pctColor = (m: Meter) => (h.stale ? colors.textMuted : m.tone === 'danger' ? colors.blocked : colors.text);
   // 完整 hostname:桌面悬停出提示条;手机点名字展开第二行(灰字)。显示名 = hostname 时都不需要。
   const [hovered, setHovered] = useState(false);
@@ -627,12 +632,12 @@ function HostRow({ host: h, wide, first, onPress }: { host: HostLevel; wide: boo
   );
   const nameLine = (
     <View style={styles.hostNameLine}>
-      {h.alert ? <View style={styles.alertDot} testID={`server-host-alert-${h.hostname}`} accessibilityLabel="告警" /> : null}
+      {h.alert ? <View style={styles.alertDot} testID={`server-host-alert-${h.hostname}`} accessibilityLabel={t('server.alert')} /> : null}
       {h.renamed ? (
         <Pressable
           testID={`server-host-namebtn-${h.hostname}`}
           accessibilityRole="button"
-          accessibilityLabel={`完整主机名 ${h.hostname}`}
+          accessibilityLabel={t('server.fullHost', { name: h.hostname })}
           onPress={wide ? onPress : () => setExpanded(v => !v)}
           onHoverIn={() => setHovered(true)}
           onHoverOut={() => setHovered(false)}
@@ -652,8 +657,8 @@ function HostRow({ host: h, wide, first, onPress }: { host: HostLevel; wide: boo
   );
   const counts = (
     <Text style={styles.hostNodes} numberOfLines={1} testID={`server-host-count-${h.hostname}`}>
-      <Text style={styles.groupOnline}>{`${h.online} 在线`}</Text>
-      <Text>{` · 共 ${h.total}`}</Text>
+      <Text style={styles.groupOnline}>{t('server.hostOnline', { n: h.online })}</Text>
+      <Text>{' · ' + t('server.hostTotal', { n: h.total })}</Text>
     </Text>
   );
   const staleTag = h.staleLabel ? (
@@ -682,7 +687,14 @@ function HostRow({ host: h, wide, first, onPress }: { host: HostLevel; wide: boo
       ) : null}
     </View>
   );
-  const a11y = `${h.displayName}${h.renamed ? `(${h.hostname})` : ''}${h.alert ? ' 告警' : ''} ${h.online} 在线 · 共 ${h.total} 节点 · ${METERS.map(m => `${m.label} ${h[m.key].value}`).join(' · ')}${h.staleLabel ? ` · ${h.staleLabel}` : ''},${h.daemonAlias ? '查看守护进程' : '查看节点'}`;
+  const a11y = [
+    h.renamed ? `${h.displayName} (${h.hostname})` : h.displayName,
+    h.alert ? t('server.alert') : null,
+    t('server.hostCount', { online: h.online, total: h.total }),
+    ...METERS.map(m => `${t(m.label)} ${h[m.key].value}`),
+    h.staleLabel,
+    t(h.daemonAlias ? 'server.viewDaemon' : 'server.viewNodes'),
+  ].filter(Boolean).join(' · ');
   return (
     <Pressable
       testID={`server-hostrow-${h.hostname}`}
@@ -710,7 +722,7 @@ function HostRow({ host: h, wide, first, onPress }: { host: HostLevel; wide: boo
         <View style={styles.hostMetersPhone}>
           {METERS.map(m => (
             <View key={m.key} style={styles.meterLinePhone}>
-              <Text style={styles.meterLabelPhone}>{m.label}</Text>
+              <Text style={styles.meterLabelPhone}>{t(m.label)}</Text>
               <MeterBar meter={h[m.key]} stale={h.stale} grow testID={`server-host-bar-${m.key}-${h.hostname}`} />
               {/* #5429: 手机单列窄屏同样允许折两行，避免「load 33.16 / 16 核」截断丢掉「核」字。 */}
               <Text style={styles.meterValuePhone} numberOfLines={2} testID={`server-host-detail-${m.key}-${h.hostname}`}>
@@ -739,6 +751,7 @@ function InfoRow({ icon, label, value, onCopy, copied, mono, valueColor, last, t
   last?: boolean;
   testID?: string;
 }) {
+  const { t } = useTranslation();
   const body = (
     <>
       <Ionicons name={icon} size={15} color={colors.textMuted} />
@@ -754,7 +767,7 @@ function InfoRow({ icon, label, value, onCopy, copied, mono, valueColor, last, t
         <Pressable
           testID={testID ? `${testID}-reveal` : undefined}
           accessibilityRole="button"
-          accessibilityLabel={revealed ? `隐藏${label}` : `显示完整${label}`}
+          accessibilityLabel={t(revealed ? 'server.hideField' : 'server.showField', { field: label })}
           accessibilityState={{ selected: !!revealed }}
           hitSlop={8}
           onPress={onToggleReveal}
@@ -771,7 +784,7 @@ function InfoRow({ icon, label, value, onCopy, copied, mono, valueColor, last, t
   return onCopy ? (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`复制${label}`}
+      accessibilityLabel={t('server.copyField', { field: label })}
       onPress={onCopy}
       style={({ pressed }) => [styles.row, !last && styles.rowBorder, pressed && styles.pressedRow]}
     >
@@ -884,7 +897,7 @@ const makeStyles = () =>
 
     row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, minHeight: 44 },
     rowBorder: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
-    rowLabel: { color: colors.textSecondary, fontSize: type.body, width: 52 },
+    rowLabel: { color: colors.textSecondary, fontSize: type.body, minWidth: 52 },
     rowValue: { flex: 1, color: colors.text, fontSize: type.body, textAlign: 'right' },
     revealBtn: { paddingHorizontal: 2, alignItems: 'center', justifyContent: 'center' },
     mono: { fontFamily: 'monospace', fontSize: type.small },
@@ -915,6 +928,8 @@ const makeStyles = () =>
       paddingVertical: spacing.sm,
       minHeight: 48,
     },
+    actionTileCompact: { paddingHorizontal: spacing.sm, gap: spacing.xs },
+    actionLabelCompact: { fontSize: type.body - 1 },
     actionSingle: { flexBasis: '100%' },
     actionLabel: { flexShrink: 1, color: colors.text, fontSize: type.body, fontWeight: weight.medium },
 

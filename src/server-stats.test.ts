@@ -23,6 +23,7 @@ import {
   isFilterActive,
   latencyTone,
   nextConnectedSince,
+  serverOverviewScopeNote,
   statusCards,
   summarize,
 } from './server-stats';
@@ -90,6 +91,10 @@ ck('未知状态算在线空闲(与列表 isOffline 同:只有 offline 才离线
 {
   const st = summarize(fleet);
   const cards = statusCards(st);
+  const english = statusCards(st, 'en');
+  ck('English status cards retain the same filters and values', english.map(c => c.label).join() === 'Online,Busy,Issues,Offline' &&
+    english.every((card, i) => card.value === cards[i].value && card.filter.status === cards[i].key));
+  ck('English count details', serverOverviewScopeNote(st, 'en').includes(`${st.idle} idle`));
   ck('四张卡:在线/工作中/异常/离线', cards.map(c => c.label).join() === '在线,工作中,异常,离线');
   ck('在线卡带总数', cards[0].of === st.total && cards[0].value === st.online);
   ck('每张卡的筛选状态 = 卡片自己', cards.every(c => c.filter.status === c.key && !c.filter.group));
@@ -120,6 +125,9 @@ ck('latency 0.2 → 1 ms(不显示 0 ms)', formatLatency(0.2) === '1 ms');
 ck('latency null / NaN / 负数 → —', formatLatency(null) === '—' && formatLatency(NaN) === '—' && formatLatency(-5) === '—');
 ck('tone 299 good / 300 fair / 1000 slow', latencyTone(299) === 'good' && latencyTone(300) === 'fair' && latencyTone(999) === 'fair' && latencyTone(1000) === 'slow');
 ck('tone null unknown', latencyTone(null) === 'unknown');
+ck('English duration', formatDuration(52 * 3600_000, 'en') === '2d 4h' && formatDuration(0, 'en') === 'Just now');
+ck('English Hub error', describeFailure(new Error('HTTP 503'), 'en') === 'Hub error (HTTP 503)');
+ck('English error masks addresses', !describeFailure(new Error('https://hub.private.invalid/a'), 'en').includes('hub.private.invalid'));
 ck('duration 59s → 刚刚', formatDuration(59_000) === '刚刚');
 ck('duration 60s → 1 分钟', formatDuration(60_000) === '1 分钟');
 ck('duration 3h5m', formatDuration((3 * 60 + 5) * 60_000) === '3 小时 5 分', formatDuration((3 * 60 + 5) * 60_000));

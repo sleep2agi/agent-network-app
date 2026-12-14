@@ -1742,6 +1742,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
       onOpenNodes={() => setScreen({ name: 'serverNodes' })}
       onCreateNode={() => setScreen({ name: 'picker' })}
       onOpenScheduled={() => setScreen({ name: 'scheduled' })}
+      onOpenProviders={() => setScreen({ name: 'hubProviders' })}
       onSwitchProfile={onSwitchProfile}
       onAddServer={onAddAccount}
     />
