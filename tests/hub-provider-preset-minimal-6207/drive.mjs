@@ -732,12 +732,35 @@ try {
     const { ctx, page, pageErrors } = await openProviderPage({ width: 390, height: 844 }, makeFixture({ themeStyle: 'warm-glow', themeMode: 'light' }));
     try {
       await page.getByTestId('hub-provider-preset-deepseek').click();
-      await page.getByTestId('hub-provider-credential-reference').click();
+      const key = page.getByTestId('hub-provider-field-key');
+      await key.fill('TEST-ONLY-draft');
+      const choose = page.getByTestId('hub-provider-credential-reference');
+      await choose.click();
+      await page.getByTestId('hub-provider-key-dialog-close').click();
+      ck('Canceling the picker keeps the pasted draft', await key.inputValue() === 'TEST-ONLY-draft');
+      await choose.click();
       await page.getByTestId('hub-provider-secret-picker').waitFor();
       ck('PNG10 reference mode replaces key input in-place', (await page.getByTestId('hub-provider-field-key').count()) === 0);
       ck('PNG10 confusable secret names warning visible', (await page.getByTestId('hub-provider-secret-confusable').count()) === 1);
+      const search = page.getByTestId('hub-provider-secret-search');
+      await search.fill('no-such-entry');
+      await page.getByTestId('hub-provider-no-matching-secret').waitFor();
+      await search.fill('deepseekkey');
+      ck('Separator-insensitive search retains both exact spellings',
+        await page.getByTestId('hub-provider-secret-DEEPSEEK_KEY').isVisible()
+        && await page.getByTestId('hub-provider-secret-DEEPSEEKKEY').isVisible()
+        && await page.getByTestId('hub-provider-secret-SHARED_API_KEY').count() === 0);
       await page.getByTestId('hub-provider-secret-DEEPSEEK_KEY').click();
-      await page.waitForTimeout(100);
+      const chosen = page.getByTestId('hub-provider-choose-secret');
+      ck('The form only shows the chosen name and one similar-name hint',
+        (await chosen.innerText()).includes('DEEPSEEK_KEY')
+        && (await page.getByTestId('hub-provider-secret-selection-hint').innerText()).includes('DEEPSEEKKEY')
+        && await page.getByTestId('hub-provider-key-results').count() === 0);
+      await chosen.click();
+      assert.equal(await search.inputValue(), '');
+      await page.keyboard.press('Escape');
+      await search.waitFor({ state: 'detached' });
+      ck('Cancel retains the exact reference', (await chosen.innerText()).includes('DEEPSEEK_KEY'));
       await shot(page, '10-saved-hub-vault-key.png', '390x844 Saved Hub Vault key mode with confusable-name warning & selection');
 
       // Save with Vault reference -> verifies hadKey=false, secretKeyRef='DEEPSEEK_KEY'
@@ -974,9 +997,13 @@ try {
       const beforeRetry = await page.evaluate(() => ({ writes: window.__f6207.writes.length, tests: window.__f6207.tests.length }));
       await page.evaluate(() => { window.__f6207.testMode = 'timeout'; });
       await page.getByTestId('hub-provider-retry-test').click();
-      await page.waitForFunction(() => (document.querySelector('[data-testid="hub-provider-save-test-status"]')?.textContent || '').includes('待确认'), null, { timeout: 8000 });
+      await page.getByTestId('hub-provider-saved-before-timeout').waitFor({ timeout: 8000 });
+      const timeoutStatus = await page.getByTestId('hub-provider-save-test-status').innerText();
+      ck('Timeout separates a confirmed save from the affected API',
+        timeoutStatus.includes('已保存到 Hub') && timeoutStatus.includes('OpenAI Responses 连接超时')
+        && timeoutStatus.includes('无需重新保存') && !timeoutStatus.includes('验证通过'));
       const afterRetry = await page.evaluate(() => ({ writes: window.__f6207.writes.length, tests: window.__f6207.tests.length }));
-      ck('PNG17 Retry Test executes 0 writes + 1 test and timeout renders 待确认',
+      ck('PNG17 Retry Test executes 0 writes + 1 test and timeout names the affected protocol',
         afterRetry.writes === beforeRetry.writes && afterRetry.tests === beforeRetry.tests + 1,
         JSON.stringify({ beforeRetry, afterRetry }));
       interactionSummary.requestCounts.retryTestDelta = {
