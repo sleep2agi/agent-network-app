@@ -130,6 +130,11 @@ import {
   runFirstRunLocalDaemonSetup,
   type LocalDaemonInitialFailure,
 } from './src/first-run-local-recovery';
+import {
+  detectClientOs,
+  recordOnboardingFunnelEvent,
+  recordOnboardingFunnelOnce,
+} from './src/onboarding-funnel';
 import UnreadBadgeFixtureScreen, { readWebFixture } from './src/UnreadBadgeFixtureScreen';
 import NotifySettingsFixtureScreen, { readNotifyFixture } from './src/NotifySettingsFixtureScreen';
 import UpdatePromptFixtureScreen, { readUpdatePromptFixture } from './src/UpdatePromptFixtureScreen';
@@ -225,6 +230,13 @@ const DESKTOP_SETTINGS_TAB = DESKTOP_TABS.find(tab => tab.key === 'settings')!;
 
 export default function App() {
   useEffect(() => { installLanguageRuntime(); }, []);
+  useEffect(() => {
+    recordOnboardingFunnelOnce('app_started', {
+      stage: 'app_started',
+      outcome: 'ok',
+      os: detectClientOs(tauriShellPlatform() ?? Platform.OS),
+    });
+  }, []);
   // 🔴 冷启动时用户存的主题原先只在一个 **await 了 loadConfig()/loadThemeMode() 的
   // useEffect** 里恢复(见下方 "Restore the saved session on cold start")——
   // 那意味着**首帧一定是默认 DARK**,存了 light 的用户每次冷启动都会闪一下深色。
@@ -1149,6 +1161,11 @@ function AppRoot() {
                   onInstallStage: () => setLocalHubStage('daemon'),
                 });
                 setLocalDaemonFailure(daemonSetup.failure);
+                recordOnboardingFunnelEvent({
+                  stage: 'runtime_ready',
+                  outcome: daemonSetup.failure ? 'failed' : 'ok',
+                  os: detectClientOs(tauriShellPlatform() ?? Platform.OS),
+                });
                 setCfg(local.session);
                 setScreen(daemonSetup.landing === 'picker' ? { name: 'picker' } : { name: 'agents' });
                 prefetchStatus(local.session);
