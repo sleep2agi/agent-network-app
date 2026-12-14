@@ -3543,7 +3543,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       testID="hub-providers-real"
       onLayout={e => setPanelWidth(Math.round(e.nativeEvent.layout.width))}
       onScrollBeginDrag={() => { revealSaveRef.current = null; }}
-      style={{ flex: 1, backgroundColor: colors.bg }}
+      // A changing hint above the form must not make Chromium move the
+      // viewport. That scroll looks just like the reader leaving the form.
+      style={{ flex: 1, backgroundColor: colors.bg, ...(isWeb ? { overflowAnchor: 'none' } : {}) }}
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={{
         alignSelf: 'center', width: '100%', maxWidth: 1352,

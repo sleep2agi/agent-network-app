@@ -579,7 +579,7 @@ async function checkProviderProtocols() {
 // Cover the real scroll container, including the mobile navigation inset.
 // Check the receipt without locator.click() or scrolling it into view.
 async function checkSaveFeedback() {
-  for (const kind of ['save', 'failed', 'inset', 'moved', 'visible']) {
+  for (const kind of ['save', 'failed', 'inset', 'reflow', 'moved', 'visible']) {
     const phone = kind === 'visible';
     const { ctx, page, pageErrors } = await openProviderPage(
       phone ? { width: 390, height: 844 } : { width: 1280, height: 860 },
@@ -602,10 +602,18 @@ async function checkSaveFeedback() {
       if (kind === 'inset') await get('form-card').evaluate(card => {
         card.parentElement.style.paddingTop = '32px';
       });
+      // A one-line hint can disappear above the form while the Hub responds.
+      // Force a layout change after submit without a wheel or drag gesture.
+      if (kind === 'reflow') await get('form-card').evaluate(card => {
+        const hint = document.createElement('div');
+        hint.id = 'temporary-header-hint';
+        hint.style.height = '17px';
+        card.parentElement.previousElementSibling.appendChild(hint);
+      });
       await button.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
       await page.evaluate(k => {
         if (k === 'failed') window.__f6207.testMode = 'auth_fail';
-        if (k === 'moved') window.__stubDelayMs = 600;
+        if (k === 'moved' || k === 'reflow') window.__stubDelayMs = 600;
       }, kind);
       await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
       const box = await button.boundingBox();
@@ -613,6 +621,10 @@ async function checkSaveFeedback() {
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
       if (kind === 'moved') await panel.evaluate(el => { el.scrollTop = 0; });
       const receipt = get('save-test-status');
+      if (kind === 'reflow') {
+        await receipt.waitFor({ timeout: 4000 });
+        await page.locator('#temporary-header-hint').evaluate(hint => hint.remove());
+      }
       await receipt.getByText(kind === 'failed' ? /已保存，测试未通过/ : /Hub 已确认保存/).waitFor({ timeout: 6000 });
       await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
       if (kind !== 'moved') {
