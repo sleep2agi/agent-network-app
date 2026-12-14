@@ -221,6 +221,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const [syncReceipts, setSyncReceipts] = useState<Record<string, HubProviderSyncItemResult>>({});
 
   const scrollRef = useRef<ScrollView | null>(null);
+  const formCardRef = useRef<View>(null);
   const formCardYRef = useRef(0);
   const fieldRefs = useRef<Partial<Record<HubProviderFieldKey, any>>>({});
   const fieldYRef = useRef<Partial<Record<HubProviderFieldKey, number>>>({});
@@ -305,12 +306,22 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         target.scrollIntoView({ block: 'center', behavior: 'instant' });
         return;
       }
-      if (scrollRef.current) {
+      const scroll = scrollRef.current;
+      if (!scroll) return;
+      const fallback = () => {
         const offset = fieldYRef.current[fieldKey];
         if (typeof offset === 'number') {
-          scrollRef.current.scrollTo({ y: Math.max(0, formCardYRef.current + offset - 24), animated: true });
+          scroll.scrollTo({ y: Math.max(0, formCardYRef.current + offset - 24), animated: true });
         }
-      }
+      };
+      // Native field offsets are relative to nested panels. Measure against the
+      // card so the keyboard does not cover the first required input.
+      const content = formCardRef.current;
+      if (content && target?.measureLayout) {
+        target.measureLayout(content, (_x: number, y: number) => {
+          if (fieldRefs.current[fieldKey] === target) scroll.scrollTo({ y: Math.max(0, formCardYRef.current + y - 54), animated: true });
+        }, fallback);
+      } else fallback();
     };
     requestAnimationFrame(() => run());
   };
@@ -426,6 +437,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   // 只差大小写/下划线的密钥名（TM_PAT 与 TMPAT）在这里是「选错就换了一把钥匙」：标出来。
   const detectedPreset = useMemo(() => detectHubProviderPresetId(form), [form.id, form.baseUrl]);
   const activePreset = selectedPreset ?? detectedPreset;
+  // Keep the layout stable while typing an address that happens to match a preset.
+  const customEditor = selectedPreset === 'custom'
+    || (!selectedPreset && editBaseline !== null && detectHubProviderPresetId(editBaseline) === 'custom');
   const exactMatchedPreset = useMemo(
     () => findExactMatchingHubProviderPreset(form, extraLabelsByPreset),
     [form, extraLabelsByPreset],
@@ -746,6 +760,12 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const choosePreset = (presetId: HubProviderPresetId, localizedLabel?: string) => {
     // Never allow preset clicks (including re-selecting the active preset or Custom) to clear/bypass an unconfirmed write lock.
     if (busy || reconciling || writeBlockedByUnconfirmed) return;
+    if (presetId === 'custom' && selectedPreset === 'custom') {
+      // Re-selecting Custom must not erase a partially filled form.
+      setExpandSmallPresets(false);
+      focusField('baseUrl');
+      return;
+    }
     saveFlowEpoch.current += 1;
     setSaveTest(IDLE_SAVE_TEST);
     setSubmitAttempted(false);
@@ -777,11 +797,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     }
 
     if (presetId === 'custom') {
-      setAdvancedExpanded(true);
-      if (nextForm.revision === 0) {
-        pendingFocusFieldRef.current = 'id';
-        focusField('id');
-      }
+      setAdvancedExpanded(Boolean(nextForm.revision && nextForm.endpoints));
+      pendingFocusFieldRef.current = null;
+      focusField('baseUrl');
       return;
     }
 
@@ -800,13 +818,16 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
 
   const toggleAdvanced = () => {
     if (advancedExpanded) {
-      // If collapsing while an advanced field already has an error, keep expanded and focus first offending field.
+      // Custom keeps every required input visible when optional URLs are closed.
+      if (customEditor) {
+        if (validation.errors.secondaryEndpoint) {
+          setTouchedFields(prev => ({ ...prev, secondaryEndpoint: true }));
+          focusField('secondaryEndpoint');
+        } else setAdvancedExpanded(false);
+        return;
+      }
       const hasDraftContent = Boolean(form.id.trim() || form.label.trim() || form.baseUrl.trim() || form.models.trim());
-      // Custom focuses the blank ID automatically. Leaving that untouched field to close
-      // the panel should not trap focus. Saving still validates and reopens on error.
-      const onlyAutoFocusedId = activePreset === 'custom' && !form.revision && !hasDraftContent
-        && !form.key && !form.secretKeyRef && Object.keys(touchedFields).every(k => k === 'id');
-      if (validation.hasAdvancedError && (submitAttempted || hasDraftContent || (!onlyAutoFocusedId && Object.keys(touchedFields).length > 0))) {
+      if (validation.hasAdvancedError && (submitAttempted || hasDraftContent || Object.keys(touchedFields).length > 0)) {
         const nextTouched: Partial<Record<HubProviderFieldKey, boolean>> = { ...touchedFields };
         for (const k of ['id', 'label', 'baseUrl', 'models', 'protocol', 'secondaryEndpoint'] as const) {
           if (validation.errors[k]) nextTouched[k] = true;
@@ -1153,12 +1174,14 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         scrollToForm();
         return;
       }
-      if (validation.hasAdvancedError) {
-        setAdvancedExpanded(true);
-      }
-      const targetField = validation.firstErrorField;
+      const expand = customEditor ? Boolean(validation.errors.secondaryEndpoint) : validation.hasAdvancedError;
+      if (expand) setAdvancedExpanded(true);
+      const targetField = customEditor
+        ? (['baseUrl', 'protocol', 'models', 'id', 'label', 'secondaryEndpoint', 'key', 'secretKeyRef'] as const)
+            .find(name => validation.errors[name])
+        : validation.firstErrorField;
       if (targetField) {
-        pendingFocusFieldRef.current = targetField;
+        pendingFocusFieldRef.current = expand && !advancedExpanded ? targetField : null;
         focusField(targetField);
       }
       return;
@@ -1593,7 +1616,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
 
   const editorOpen = !!(activePreset || form.revision || form.id || advancedExpanded || activePendingLock || submitAttempted);
   const shortPhone = winWidth < 600 && winHeight < 800;
-  const compactPreset = editorOpen && (winWidth < 370 || shortPhone) && !expandSmallPresets
+  const compactPreset = editorOpen && (winWidth < 370 || shortPhone || (customEditor && winWidth < 600)) && !expandSmallPresets
     ? getHubProviderPreset(activePreset) : null;
   const shortTiles = editorOpen && (narrowPhone || (wide && panelWidth < 970));
   const inlineTiles = editorOpen && winWidth >= 370;
@@ -1604,15 +1627,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const hiddenTargets = matchTarget
     ? selectedDaemons.length - (visibleHosts?.filter(d => targets.includes(d.daemon_node_id)).length ?? 0)
     : 0;
-  const formCard = (
-    <View
-      testID="hub-provider-form-card"
-      onLayout={e => { formCardYRef.current = e.nativeEvent.layout.y; }}
-      style={[
-        surfaceCardStyle,
-        wide ? { flex: 1.18, alignSelf: 'flex-start' } : { width: '100%' },
-      ]}
-    >
+  const presetPicker = (
+    <>
       {/* Header row */}
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
@@ -1723,9 +1739,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         </View>
       )}
 
-      {editorOpen ? <>
       {/* Duplicate ID banner on create */}
-      {duplicateExistingRow ? (
+      {editorOpen && duplicateExistingRow ? (
         <View
           testID="hub-provider-duplicate-banner"
           accessibilityLiveRegion="polite"
@@ -1802,7 +1817,11 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           </View>
         </View>
       ) : null}
+    </>
+  );
 
+  const credentialsAndSummary = (
+    <>
       {/* Credential source segmented control (visual 36, hit target 44) */}
       <View style={{ gap: 8 }}>
         <View
@@ -2011,12 +2030,12 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
 
       {/* Real-time prefill / live configuration summary (13/18) + advisories */}
       <View style={{ gap: 6 }}>
-        <Text
+        {(!customEditor || form.baseUrl.trim()) ? <Text
           testID="hub-provider-summary"
           style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 18 }}
         >
           {summary.text}
-        </Text>
+        </Text> : null}
         <HubProviderProtocolSummary protocols={summary.supportedProtocols} primary={form.protocol} stacked={panelWidth < 576} />
         {showMiniMaxProtocolHint ? (
           <Text testID="hub-provider-minimax-note" style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>
@@ -2035,81 +2054,168 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           </View>
         ) : null}
       </View>
+    </>
+  );
 
-      {/* Full-width 52px progressive disclosure row */}
-      <View style={{ gap: 12 }}>
-        <Pressable
-          testID="hub-provider-advanced-toggle"
-          accessibilityRole="button"
-          accessibilityState={{ expanded: advancedExpanded }}
-          onFocus={() => setFocusedControl('advanced-toggle')}
-          onBlur={() => setFocusedControl(cur => (cur === 'advanced-toggle' ? null : cur))}
-          onPress={toggleAdvanced}
-          {...(isWeb ? {
-            'aria-expanded': advancedExpanded,
-            'aria-controls': 'hub-provider-advanced-panel',
-            onKeyDown: (e: any) => {
-              if (e?.key === ' ' || e?.key === 'Spacebar') {
-                e.preventDefault?.();
-                toggleAdvanced();
-              }
-            },
-          } as any : null)}
-          style={({ pressed }) => ({
-            minHeight: 52,
-            paddingHorizontal: 14,
-            paddingVertical: 10,
-            borderRadius: radius.control,
-            backgroundColor: pressed ? colors.rowActive : colors.inputBg,
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
-            ...focusRing('advanced-toggle'),
-          })}
+  const advancedToggle = (
+    <Pressable
+      testID="hub-provider-advanced-toggle"
+      accessibilityRole="button"
+      accessibilityState={{ expanded: advancedExpanded }}
+      onFocus={() => setFocusedControl('advanced-toggle')}
+      onBlur={() => setFocusedControl(cur => (cur === 'advanced-toggle' ? null : cur))}
+      onPress={toggleAdvanced}
+      {...(isWeb ? {
+        'aria-expanded': advancedExpanded,
+        'aria-controls': 'hub-provider-advanced-panel',
+        onKeyDown: (e: any) => {
+          if (e?.key === ' ' || e?.key === 'Spacebar') {
+            e.preventDefault?.();
+            toggleAdvanced();
+          }
+        },
+      } as any : null)}
+      style={({ pressed }) => ({
+        minHeight: 52,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        borderRadius: radius.control,
+        backgroundColor: pressed ? colors.rowActive : colors.inputBg,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 8,
+        ...focusRing('advanced-toggle'),
+      })}
+    >
+      <View
+        style={{
+          flex: 1,
+          minWidth: 0,
+          flexDirection: compactLayout ? 'column' : 'row',
+          flexWrap: 'wrap',
+          alignItems: compactLayout ? 'flex-start' : 'center',
+          columnGap: 10,
+          rowGap: 2,
+        }}
+      >
+        <Text style={{ color: colors.text, fontSize: 14, fontWeight: '600' }}>
+          {t(customEditor ? 'hubProvider.customOther' : 'hubProvider.advancedTitle')}
+        </Text>
+        <Text
+          testID="hub-provider-advanced-subtitle"
+          style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 18, flexShrink: 1 }}
         >
-          <View
-            style={{
-              flex: 1,
-              minWidth: 0,
-              flexDirection: compactLayout ? 'column' : 'row',
-              flexWrap: 'wrap',
-              alignItems: compactLayout ? 'flex-start' : 'center',
-              columnGap: 10,
-              rowGap: 2,
-            }}
-          >
-            <Text style={{ color: colors.text, fontSize: 14, fontWeight: '600' }}>
-              {t('hubProvider.advancedTitle')}
-            </Text>
-            <Text
-              testID="hub-provider-advanced-subtitle"
-              style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 18, flexShrink: 1 }}
-            >
-              {advancedSubtitle}
-            </Text>
-          </View>
-          <Ionicons
-            name={advancedExpanded ? 'chevron-down' : 'chevron-forward'}
-            size={18}
-            color={colors.textSecondary}
-          />
-        </Pressable>
+          {customEditor ? t('hubProvider.customOptional') : advancedSubtitle}
+        </Text>
+      </View>
+      <Ionicons
+        name={advancedExpanded ? 'chevron-down' : 'chevron-forward'}
+        size={18}
+        color={colors.textSecondary}
+      />
+    </Pressable>
+  );
 
-        {/* Expanded Advanced Settings (unmounted when collapsed so hidden fields are not focusable) */}
-        {advancedExpanded ? (
+  const formCard = (
+    <View
+      testID="hub-provider-form-card"
+      ref={formCardRef}
+      collapsable={false}
+      style={[
+        surfaceCardStyle,
+        wide ? { flex: 1.18, alignSelf: 'flex-start' } : { width: '100%' },
+      ]}
+    >
+      {presetPicker}
+      {editorOpen ? <>
+      {!customEditor ? credentialsAndSummary : null}
+      <View style={{ gap: 12 }}>
+        {!customEditor ? advancedToggle : null}
+
+        {/* A custom gateway has no preset values. Its connection fields are always visible. */}
+        {customEditor || advancedExpanded ? (
           <View
-            testID="hub-provider-advanced-panel"
-            nativeID="hub-provider-advanced-panel"
+            testID={customEditor ? 'hub-provider-custom-fields' : 'hub-provider-advanced-panel'}
+            nativeID={customEditor ? 'hub-provider-custom-fields' : 'hub-provider-advanced-panel'}
             style={{ gap: 14, paddingTop: 4 }}
           >
-            {(['id', 'label', 'models', 'baseUrl'] as const).map(name => {
+            {(customEditor
+              ? ['baseUrl', 'models', 'id', 'label'] as const
+              : ['id', 'label', 'models', 'baseUrl'] as const
+            ).map(name => {
               const fieldLabel = name === 'baseUrl'
-                ? t('hubProvider.primaryUrl', { protocol: HUB_PROTOCOL_LABELS[form.protocol] })
+                ? (customEditor ? t('hubProvider.customUrl') : t('hubProvider.primaryUrl', { protocol: HUB_PROTOCOL_LABELS[form.protocol] }))
                 : t(`providerManagement.field.${name}`);
               const lockedId = name === 'id' && (form.revision > 0 || writeBlockedByUnconfirmed);
               const focusKey = `field-${name}`;
               const hasErr = Boolean(visibleErrors[name]);
+              const protocolChoices = name === 'baseUrl' ? (
+                <View style={{ gap: 8, marginTop: customEditor ? 6 : 0 }}>
+                  <Text style={{ color: colors.textSecondary, fontSize: 13, fontWeight: '500' }}>
+                    {t('hubProvider.protocol')}
+                  </Text>
+                  <View accessibilityRole="radiogroup" accessibilityLabel={t('hubProvider.protocol')}
+                    style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    {HUB_PROVIDER_PROTOCOLS.map(protocol => {
+                      const selected = form.protocol === protocol;
+                      const focusKey = `protocol-${protocol}`;
+                      return (
+                        <Pressable
+                          key={protocol}
+                          ref={protocol === 'openai-responses' ? ((el: any) => { fieldRefs.current.protocol = el; }) : undefined}
+                          testID={`hub-provider-protocol-${protocol}`}
+                          accessibilityLabel={HUB_PROTOCOL_LABELS[protocol]}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected, disabled: busy || reconciling || writeBlockedByUnconfirmed }}
+                          aria-checked={selected}
+                          disabled={busy || reconciling || writeBlockedByUnconfirmed}
+                          onFocus={() => setFocusedControl(focusKey)}
+                          onBlur={() => setFocusedControl(cur => (cur === focusKey ? null : cur))}
+                          onPress={() => selectProtocol(protocol)}
+                          style={({ pressed }) => ({
+                            flexGrow: 1, flexBasis: narrowPhone ? '100%' : 224, justifyContent: 'center',
+                            minHeight: 44,
+                            paddingHorizontal: narrowPhone ? 5 : 12,
+                            paddingVertical: 10,
+                            borderRadius: radius.control,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: narrowPhone ? 4 : 8,
+                            backgroundColor: selected
+                              ? (pressed ? palette.tonalPressedBg : colors.tonalBg)
+                              : (pressed ? colors.rowActive : colors.inputBg),
+                            borderWidth: 1,
+                            borderColor: selected ? colors.accent : colors.border,
+                            ...focusRing(focusKey),
+                          })}
+                        >
+                          {({ pressed }) => (
+                            <>
+                              <Ionicons
+                                name={selected ? 'checkmark-circle' : 'ellipse-outline'}
+                                size={18}
+                                color={selected ? (pressed ? palette.accentPressedText : colors.accent) : colors.textSecondary}
+                              />
+                              <Text
+                                style={{
+                                  color: selected ? (pressed ? palette.accentPressedText : colors.accent) : colors.text,
+                                  fontSize: 13,
+                                  fontWeight: selected ? '600' : '500',
+                                  flexShrink: 1,
+                                }}
+                              >
+                                {HUB_PROTOCOL_LABELS[protocol]}
+                              </Text>
+                            </>
+                          )}
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  {renderFieldError('protocol')}
+                </View>
+              ) : null;
               return (
                 <View
                   key={name}
@@ -2119,74 +2225,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                     if (name === 'baseUrl') fieldYRef.current.protocol = e.nativeEvent.layout.y;
                   }}
                 >
-                  {name === 'baseUrl' ? (
-                    <View
-                      style={{ gap: 8 }}
-                    >
-                      <Text style={{ color: colors.textSecondary, fontSize: 13, fontWeight: '500' }}>
-                        {t('hubProvider.protocol')}
-                      </Text>
-                      <View accessibilityRole="radiogroup" accessibilityLabel={t('hubProvider.protocol')}
-                        style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                        {HUB_PROVIDER_PROTOCOLS.map(protocol => {
-                          const selected = form.protocol === protocol;
-                          const focusKey = `protocol-${protocol}`;
-                          return (
-                            <Pressable
-                              key={protocol}
-                              ref={protocol === 'openai-responses' ? ((el: any) => { fieldRefs.current.protocol = el; }) : undefined}
-                              testID={`hub-provider-protocol-${protocol}`}
-                              accessibilityLabel={HUB_PROTOCOL_LABELS[protocol]}
-                              accessibilityRole="radio"
-                              accessibilityState={{ selected, disabled: busy || reconciling || writeBlockedByUnconfirmed }}
-                              aria-checked={selected}
-                              disabled={busy || reconciling || writeBlockedByUnconfirmed}
-                              onFocus={() => setFocusedControl(focusKey)}
-                              onBlur={() => setFocusedControl(cur => (cur === focusKey ? null : cur))}
-                              onPress={() => selectProtocol(protocol)}
-                              style={({ pressed }) => ({
-                                flexGrow: 1, flexBasis: narrowPhone ? '100%' : 224, justifyContent: 'center',
-                                minHeight: 44,
-                                paddingHorizontal: narrowPhone ? 5 : 12,
-                                paddingVertical: 10,
-                                borderRadius: radius.control,
-                                flexDirection: 'row',
-                                alignItems: 'center',
-                                gap: narrowPhone ? 4 : 8,
-                                backgroundColor: selected
-                                  ? (pressed ? palette.tonalPressedBg : colors.tonalBg)
-                                  : (pressed ? colors.rowActive : colors.inputBg),
-                                borderWidth: 1,
-                                borderColor: selected ? colors.accent : colors.border,
-                                ...focusRing(focusKey),
-                              })}
-                            >
-                              {({ pressed }) => (
-                                <>
-                                  <Ionicons
-                                    name={selected ? 'checkmark-circle' : 'ellipse-outline'}
-                                    size={18}
-                                    color={selected ? (pressed ? palette.accentPressedText : colors.accent) : colors.textSecondary}
-                                  />
-                                  <Text
-                                    style={{
-                                      color: selected ? (pressed ? palette.accentPressedText : colors.accent) : colors.text,
-                                      fontSize: 13,
-                                      fontWeight: selected ? '600' : '500',
-                                      flexShrink: 1,
-                                    }}
-                                  >
-                                    {HUB_PROTOCOL_LABELS[protocol]}
-                                  </Text>
-                                </>
-                              )}
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                      {renderFieldError('protocol')}
-                    </View>
-                  ) : null}
+                  {!customEditor ? protocolChoices : null}
                   <Text style={{ color: colors.textSecondary, fontSize: 13, fontWeight: '500' }}>
                     {fieldLabel}
                   </Text>
@@ -2195,6 +2234,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                     testID={`hub-provider-field-${name}`}
                     accessibilityLabel={fieldLabel}
                     value={form[name]}
+                    keyboardType={name === 'baseUrl' ? 'url' : 'default'}
+                    placeholder={customEditor ? t('hubProvider.customExample.' + name) : undefined}
+                    placeholderTextColor={colors.textMuted}
                     editable={!busy && !reconciling && !lockedId}
                     onChangeText={value => field(name, value)}
                     onFocus={() => setFocusedControl(focusKey)}
@@ -2228,6 +2270,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                     }}
                   />
                   {renderFieldError(name)}
+                  {customEditor ? protocolChoices : null}
                   {name === 'models' && formDiscoveredModels.length > 0 ? (
                     <View testID="hub-provider-discovered-models" style={{ gap: 8, paddingTop: 2 }}>
                       <Text style={{ color: colors.textMuted, fontSize: 12 }}>{t('hubProvider.discoveredModelsTitle')}</Text>
@@ -2285,103 +2328,111 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
               );
             })}
 
-            {/* Each optional API keeps its own address as the primary protocol changes. */}
-            <View
-              testID="hub-provider-secondary-endpoints"
-              style={{ gap: 6 }}
-              onLayout={e => { fieldYRef.current.secondaryEndpoint = e.nativeEvent.layout.y; }}
-            >
-              {secondaryProtocols.map(protocol => {
-                const focusKey = 'secondary-' + protocol;
-                const showError = protocol === invalidSecondary && !!visibleErrors.secondaryEndpoint;
-                return (
-                  <View key={protocol} style={{ gap: 6, marginBottom: 6 }}>
-                    <Text style={{ color: colors.textSecondary, fontSize: 13, fontWeight: '500' }}>
-                      {t('hubProvider.secondaryEndpoint.label', { protocol: HUB_PROTOCOL_LABELS[protocol] })}
-                    </Text>
-                    <TextInput
-                      ref={protocol === (invalidSecondary ?? companion) ? (el: any) => { fieldRefs.current.secondaryEndpoint = el; } : undefined}
-                      testID={protocol === companion ? 'hub-provider-field-secondary-endpoint' : 'hub-provider-field-other-endpoint'}
-                      accessibilityLabel={t('hubProvider.secondaryEndpoint.label', { protocol: HUB_PROTOCOL_LABELS[protocol] })}
-                      value={form.endpoints?.[protocol] ?? ''}
-                      placeholder={t('hubProvider.secondaryEndpoint.placeholder')}
-                      placeholderTextColor={colors.textMuted}
-                      editable={!busy && !reconciling && !writeBlockedByUnconfirmed}
-                      onChangeText={text => updateSecondaryEndpoint(protocol, text)}
-                      onFocus={() => setFocusedControl(focusKey)}
-                      onBlur={() => {
-                        setFocusedControl(cur => (cur === focusKey ? null : cur));
-                        setTouchedFields(prev => ({ ...prev, secondaryEndpoint: true }));
-                      }}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      {...(isWeb ? {
-                        'aria-invalid': Boolean(showError),
-                        'aria-describedby': showError ? 'hub-provider-error-secondaryEndpoint' : undefined,
-                      } as any : null)}
-                      style={{
-                        minHeight: 44,
-                        color: colors.text,
-                        fontSize: 14,
-                        lineHeight: 20,
-                        backgroundColor: colors.inputBg,
-                        borderWidth: 1,
-                        borderColor: showError
-                          ? palette.errorText
-                          : focusedControl === focusKey
-                            ? (isWeb ? colors.border : colors.accent)
-                            : colors.border,
-                        borderRadius: radius.control,
-                        paddingHorizontal: 12,
-                        paddingVertical: 10,
-                        ...focusRing(focusKey),
-                      }}
-                    />
-                  </View>
-                );
-              })}
-              <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>
-                {t('hubProvider.secondaryEndpoint.hint')}
-              </Text>
-              {renderFieldError('secondaryEndpoint')}
-            </View>
+            {customEditor ? advancedToggle : null}
+            {advancedExpanded ? (
+              <View style={{ gap: 12 }}
+                testID={customEditor ? 'hub-provider-advanced-panel' : undefined}
+                nativeID={customEditor ? 'hub-provider-advanced-panel' : undefined}>
+                {/* Each optional API keeps its own address as the primary protocol changes. */}
+                <View
+                  testID="hub-provider-secondary-endpoints"
+                  style={{ gap: 6 }}
+                  onLayout={e => { fieldYRef.current.secondaryEndpoint = e.nativeEvent.layout.y; }}
+                >
+                  {secondaryProtocols.map(protocol => {
+                    const focusKey = 'secondary-' + protocol;
+                    const showError = protocol === invalidSecondary && !!visibleErrors.secondaryEndpoint;
+                    return (
+                      <View key={protocol} style={{ gap: 6, marginBottom: 6 }}>
+                        <Text style={{ color: colors.textSecondary, fontSize: 13, fontWeight: '500' }}>
+                          {t('hubProvider.secondaryEndpoint.label', { protocol: HUB_PROTOCOL_LABELS[protocol] })}
+                        </Text>
+                        <TextInput
+                          ref={protocol === (invalidSecondary ?? companion) ? (el: any) => { fieldRefs.current.secondaryEndpoint = el; } : undefined}
+                          testID={protocol === companion ? 'hub-provider-field-secondary-endpoint' : 'hub-provider-field-other-endpoint'}
+                          accessibilityLabel={t('hubProvider.secondaryEndpoint.label', { protocol: HUB_PROTOCOL_LABELS[protocol] })}
+                          value={form.endpoints?.[protocol] ?? ''}
+                          placeholder={t('hubProvider.secondaryEndpoint.placeholder')}
+                          placeholderTextColor={colors.textMuted}
+                          editable={!busy && !reconciling && !writeBlockedByUnconfirmed}
+                          onChangeText={text => updateSecondaryEndpoint(protocol, text)}
+                          onFocus={() => setFocusedControl(focusKey)}
+                          onBlur={() => {
+                            setFocusedControl(cur => (cur === focusKey ? null : cur));
+                            setTouchedFields(prev => ({ ...prev, secondaryEndpoint: true }));
+                          }}
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                          {...(isWeb ? {
+                            'aria-invalid': Boolean(showError),
+                            'aria-describedby': showError ? 'hub-provider-error-secondaryEndpoint' : undefined,
+                          } as any : null)}
+                          style={{
+                            minHeight: 44,
+                            color: colors.text,
+                            fontSize: 14,
+                            lineHeight: 20,
+                            backgroundColor: colors.inputBg,
+                            borderWidth: 1,
+                            borderColor: showError
+                              ? palette.errorText
+                              : focusedControl === focusKey
+                                ? (isWeb ? colors.border : colors.accent)
+                                : colors.border,
+                            borderRadius: radius.control,
+                            paddingHorizontal: 12,
+                            paddingVertical: 10,
+                            ...focusRing(focusKey),
+                          }}
+                        />
+                      </View>
+                    );
+                  })}
+                  <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>
+                    {t('hubProvider.secondaryEndpoint.hint')}
+                  </Text>
+                  {renderFieldError('secondaryEndpoint')}
+                </View>
 
-            {/* Enabled toggle */}
-            <Pressable
-              testID="hub-provider-field-enabled"
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: form.enabled, disabled: busy }}
-              disabled={busy}
-              onFocus={() => setFocusedControl('field-enabled')}
-              onBlur={() => setFocusedControl(cur => (cur === 'field-enabled' ? null : cur))}
-              onPress={() => {
-                clearStaleFormTestFeedback();
-                setForm(f => ({ ...f, enabled: !f.enabled }));
-              }}
-              style={({ pressed }) => ({
-                minHeight: 44,
-                paddingHorizontal: 10,
-                paddingVertical: 10,
-                borderRadius: radius.control,
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 8,
-                backgroundColor: pressed ? colors.rowHover : 'transparent',
-                ...focusRing('field-enabled'),
-              })}
-            >
-              <Ionicons
-                name={form.enabled ? 'checkbox' : 'square-outline'}
-                size={20}
-                color={form.enabled ? colors.accent : colors.textSecondary}
-              />
-              <Text style={{ color: colors.text, fontSize: 14, fontWeight: '500' }}>
-                {t('providerManagement.enable')}
-              </Text>
-            </Pressable>
+                {/* Enabled toggle */}
+                <Pressable
+                  testID="hub-provider-field-enabled"
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: form.enabled, disabled: busy }}
+                  disabled={busy}
+                  onFocus={() => setFocusedControl('field-enabled')}
+                  onBlur={() => setFocusedControl(cur => (cur === 'field-enabled' ? null : cur))}
+                  onPress={() => {
+                    clearStaleFormTestFeedback();
+                    setForm(f => ({ ...f, enabled: !f.enabled }));
+                  }}
+                  style={({ pressed }) => ({
+                    minHeight: 44,
+                    paddingHorizontal: 10,
+                    paddingVertical: 10,
+                    borderRadius: radius.control,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 8,
+                    backgroundColor: pressed ? colors.rowHover : 'transparent',
+                    ...focusRing('field-enabled'),
+                  })}
+                >
+                  <Ionicons
+                    name={form.enabled ? 'checkbox' : 'square-outline'}
+                    size={20}
+                    color={form.enabled ? colors.accent : colors.textSecondary}
+                  />
+                  <Text style={{ color: colors.text, fontSize: 14, fontWeight: '500' }}>
+                    {t('providerManagement.enable')}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
           </View>
         ) : null}
       </View>
+      {customEditor ? credentialsAndSummary : null}
 
       {/* Primary & secondary action buttons */}
       <View style={{ gap: 10 }}>
@@ -3459,17 +3510,13 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         )}
       </View>
 
-      {wide ? (
-        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 16 }}>
-          {formCard}
-          {managementColumn}
-        </View>
-      ) : (
-        <View style={{ flexDirection: 'column', alignItems: 'stretch', gap: 16 }}>
-          {formCard}
-          {managementColumn}
-        </View>
-      )}
+      <View
+        onLayout={e => { formCardYRef.current = e.nativeEvent.layout.y; }}
+        style={{ flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'flex-start' : 'stretch', gap: 16 }}
+      >
+        {formCard}
+        {managementColumn}
+      </View>
     </ScrollView>
   );
 }
