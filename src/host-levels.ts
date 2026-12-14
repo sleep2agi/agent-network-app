@@ -29,6 +29,7 @@
 //   - 告警:未过期且任一条 > 90% ⇒ alert,排最前、名字旁一个红点。
 
 import type { Session } from './api';
+import type { Language } from './i18n';
 import { isOffline } from './agents-list';
 
 /** 过期阈值:最新心跳早于这个时长 ⇒ 数字不再当作「现在」。 */
@@ -210,7 +211,7 @@ export function fmtGb(v: number): string {
 }
 const fmtLoad = (v: number): string => String(Math.round(v * 100) / 100);
 
-export function cpuMeter(t: Pick<HostTelemetry, 'cpu_load_1min' | 'cpu_cores'>): Meter {
+export function cpuMeter(t: Pick<HostTelemetry, 'cpu_load_1min' | 'cpu_cores'>, language: Language = 'zh'): Meter {
   const load = t.cpu_load_1min, cores = t.cpu_cores;
   const raw = load != null && cores != null && cores > 0 && load >= 0 ? (load / cores) * 100 : null;
   const pct = clampPct(raw);
@@ -218,7 +219,7 @@ export function cpuMeter(t: Pick<HostTelemetry, 'cpu_load_1min' | 'cpu_cores'>):
     pct,
     tone: levelTone(raw),
     value: fmtPct(pct),
-    detail: load != null && cores != null && cores > 0 ? `load ${fmtLoad(load)} / ${cores} 核` : load != null ? `load ${fmtLoad(load)}` : '—',
+    detail: load != null && cores != null && cores > 0 ? `load ${fmtLoad(load)} / ${cores} ${language === 'zh' ? '核' : cores === 1 ? 'core' : 'cores'}` : load != null ? `load ${fmtLoad(load)}` : '—',
   };
 }
 
@@ -234,13 +235,14 @@ export function sizeMeter(used: number | null, total: number | null): Meter {
 }
 
 /** 「数据 N 分钟前」:< 60 分钟按分钟,< 48 小时按小时,其余按天。 */
-export function ageLabel(ageMs: number | null): string {
-  if (ageMs == null || !Number.isFinite(ageMs)) return '数据时间未知';
+export function ageLabel(ageMs: number | null, language: Language = 'zh'): string {
+  const en = language === 'en';
+  if (ageMs == null || !Number.isFinite(ageMs)) return en ? 'Time unknown' : '数据时间未知';
   const min = Math.max(0, Math.floor(ageMs / 60_000));
-  if (min < 60) return `数据 ${min} 分钟前`;
+  if (min < 60) return en ? `${min}m ago` : `数据 ${min} 分钟前`;
   const h = Math.floor(min / 60);
-  if (h < 48) return `数据 ${h} 小时前`;
-  return `数据 ${Math.floor(h / 24)} 天前`;
+  if (h < 48) return en ? `${h}h ago` : `数据 ${h} 小时前`;
+  return en ? `${Math.floor(h / 24)}d ago` : `数据 ${Math.floor(h / 24)} 天前`;
 }
 
 /** 过期判定:心跳读不出、早于 HOST_STALE_MS,或节点全部离线。 */
@@ -269,7 +271,7 @@ export function isDeadNode(s: Session, now: number): boolean {
   return ms > 0 && now - ms > HOST_DEAD_MS;
 }
 
-export function hostLevels(sessions: readonly Session[], now: number, daemons: readonly HostDaemonRef[] = []): HostLevelsResult {
+export function hostLevels(sessions: readonly Session[], now: number, daemons: readonly HostDaemonRef[] = [], language: Language = 'zh'): HostLevelsResult {
   type Acc = { newest: HostTelemetry | null; newestMs: number; online: number; total: number; dead: number; aliases: string[] };
   const by = new Map<string, Acc>();
   let unreported = 0;
@@ -300,14 +302,14 @@ export function hostLevels(sessions: readonly Session[], now: number, daemons: r
     if (!t) { deadHosts++; continue; }
     const ageMs = acc.newestMs > 0 ? Math.max(0, now - acc.newestMs) : null;
     const stale = isStale(ageMs, acc.online);
-    const cpu = cpuMeter(t);
+    const cpu = cpuMeter(t, language);
     const mem = sizeMeter(t.mem_used_gb, t.mem_total_gb);
     const disk = sizeMeter(t.disk_used_gb, t.disk_total_gb);
     const staleLabel = !stale
       ? null
       : ageMs != null && ageMs <= HOST_STALE_MS
-        ? '节点均离线'
-        : ageLabel(ageMs);
+        ? (language === 'en' ? 'All nodes offline' : '节点均离线')
+        : ageLabel(ageMs, language);
     const displayName = hostDisplayName(hostname, daemons);
     const daemonAlias = hostDaemonAlias(hostname, daemons);
     const worst = stale ? 'none' : worstOf(cpu, mem, disk);

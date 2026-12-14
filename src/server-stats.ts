@@ -7,6 +7,7 @@
 // 不要在这个文件里另写一套 status 判断,也不要回到 `.length`。
 
 import type { Session } from './api';
+import type { Language } from './i18n';
 import { maskUrlsInText } from './mask-hub-address';
 import { buildSections, isOffline, isWorking, teamOf } from './agents-list';
 
@@ -107,12 +108,17 @@ export type StatusCard = {
   filter: AgentListFilter;
 };
 
-export function statusCards(stats: ServerStats): StatusCard[] {
+const EN_STATUS_LABEL: Record<AgentStatusFilter, string> = {
+  online: 'Online', working: 'Busy', error: 'Issues', offline: 'Offline',
+};
+
+export function statusCards(stats: ServerStats, language: Language = 'zh'): StatusCard[] {
+  const label = language === 'en' ? EN_STATUS_LABEL : STATUS_FILTER_LABEL;
   return [
-    { key: 'online', label: '在线', value: stats.online, of: stats.total, tone: 'running', filter: { status: 'online' } },
-    { key: 'working', label: '工作中', value: stats.working, tone: 'accent', filter: { status: 'working' } },
-    { key: 'error', label: '异常', value: stats.error, tone: 'failed', filter: { status: 'error' } },
-    { key: 'offline', label: '离线', value: stats.offline, tone: 'rest', filter: { status: 'offline' } },
+    { key: 'online', label: label.online, value: stats.online, of: stats.total, tone: 'running', filter: { status: 'online' } },
+    { key: 'working', label: label.working, value: stats.working, tone: 'accent', filter: { status: 'working' } },
+    { key: 'error', label: label.error, value: stats.error, tone: 'failed', filter: { status: 'error' } },
+    { key: 'offline', label: label.offline, value: stats.offline, tone: 'rest', filter: { status: 'offline' } },
   ];
 }
 
@@ -121,7 +127,10 @@ export function statusCards(stats: ServerStats): StatusCard[] {
  * 明确区分「已注册会话总数（含离线、守护进程、跨网络与未分部门节点）」与组织页「当前网络去重 Agent 数」，
  * 同时说明「在线 = 空闲 + 工作中 + 异常」，消除「在线 151 vs 工作中 7」「总数 464 vs 组织 392」的歧义。
  */
-export function serverOverviewScopeNote(stats: ServerStats): string {
+export function serverOverviewScopeNote(stats: ServerStats, language: Language = 'zh'): string {
+  if (language === 'en') {
+    return `All ${stats.total} registered sessions count, including offline and unassigned nodes. Online includes ${stats.idle} idle, ${stats.working} busy and ${stats.error} with issues.`;
+  }
   return `按已注册会话统计（共 ${stats.total}，含离线与未分部门节点）· 在线含空闲 ${stats.idle}、工作中 ${stats.working}、异常 ${stats.error}`;
 }
 
@@ -160,9 +169,16 @@ export function latencyTone(ms: number | null | undefined): 'good' | 'fair' | 's
 }
 
 /** 已连接时长:「刚刚」「12 分钟」「3 小时 5 分」「2 天 4 小时」。 */
-export function formatDuration(ms: number | null | undefined): string {
+export function formatDuration(ms: number | null | undefined, language: Language = 'zh'): string {
   if (ms == null || !Number.isFinite(ms) || ms < 0) return '—';
   const min = Math.floor(ms / 60_000);
+  if (language === 'en') {
+    if (min < 1) return 'Just now';
+    const h = Math.floor(min / 60);
+    if (h < 1) return `${min}m`;
+    if (h < 24) return `${h}h` + (min % 60 ? ` ${min % 60}m` : '');
+    return `${Math.floor(h / 24)}d` + (h % 24 ? ` ${h % 24}h` : '');
+  }
   if (min < 1) return '刚刚';
   if (min < 60) return `${min} 分钟`;
   const h = Math.floor(min / 60);
@@ -182,18 +198,20 @@ export function compactId(id: string | null | undefined, head = 8, tail = 4): st
  * 连接失败的原因:把 fetch 抛出的错误翻成人话。
  * api.ts 的 get() 抛 `HTTP <code> on <path>`;超时是 AbortError;其余是网络层错误。
  */
-export function describeFailure(err: unknown): string {
+export function describeFailure(err: unknown, language: Language = 'zh'): string {
+  const en = language === 'en';
   const msg = err instanceof Error ? err.message : String(err ?? '');
   const name = err instanceof Error ? err.name : '';
   const http = /HTTP (\d{3})/.exec(msg);
   if (http) {
     const code = Number(http[1]);
-    if (code === 401 || code === 403) return `登录已失效（HTTP ${code}）`;
-    if (code >= 500) return `Hub 内部错误（HTTP ${code}）`;
-    return `Hub 拒绝了请求（HTTP ${code}）`;
+    if (code === 401 || code === 403) return en ? `Sign in again (HTTP ${code})` : `登录已失效（HTTP ${code}）`;
+    if (code >= 500) return en ? `Hub error (HTTP ${code})` : `Hub 内部错误（HTTP ${code}）`;
+    return en ? `Hub rejected the request (HTTP ${code})` : `Hub 拒绝了请求（HTTP ${code}）`;
   }
-  if (name === 'AbortError' || /abort|timeout|timed out/i.test(msg)) return '请求超时（12 秒无响应）';
-  return msg ? `无法访问 Hub：${maskUrlsInText(msg)}` : '无法访问 Hub';
+  if (name === 'AbortError' || /abort|timeout|timed out/i.test(msg)) return en ? 'No response after 12 seconds' : '请求超时（12 秒无响应）';
+  const reason = en ? 'Cannot reach Hub' : '无法访问 Hub';
+  return msg ? reason + (en ? ' — ' : '：') + maskUrlsInText(msg) : reason;
 }
 
 /**

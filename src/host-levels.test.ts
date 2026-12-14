@@ -276,6 +276,13 @@ ck('null / NaN → none', levelTone(null) === 'none' && levelTone(NaN) === 'none
   ck('同档内按显示名排序', compareHosts({ ...r.active[1], hostname: 'z', displayName: 'a', online: 1, total: 1, alert: false }, { ...r.active[1], hostname: 'a', displayName: 'b', online: 1, total: 1, alert: false }) < 0);
 }
 
+{
+  const data = hostLevels([row('runner', 'idle', 30, full('host-x', { cpu_cores: 2, cpu_load_1min: 1 }))], NOW, [], 'en');
+  ck('English offline host report', data.offline[0].staleLabel === '30m ago');
+  ck('English CPU detail', data.offline[0].cpu.detail === 'load 1 / 2 cores');
+  ck('English single core', cpuMeter({ cpu_cores: 1, cpu_load_1min: 0 }, 'en').detail === 'load 0 / 1 core');
+}
+
 // ── 8. 接线(源码契约) ──
 {
   const root = path.join(import.meta.dir ?? path.dirname(new URL(import.meta.url).pathname), '..');
@@ -288,8 +295,8 @@ ck('null / NaN → none', levelTone(null) === 'none' && levelTone(NaN) === 'none
   ck('App 把 Hub 概览机器行接到 chat(daemon 管理页 + daemonMgmt)', app.includes('onOpenDaemon={alias => setScreen(openDaemonFromHub(alias))}') && app.includes('daemonMgmt: true'));
   ck('Hub 侧栏集成分组标题走 server.integrations', fs.readFileSync(path.join(root, 'src/ServerSidebar.tsx'), 'utf8').includes('testID="server-integrations-label"') && fs.readFileSync(path.join(root, 'src/ServerSidebar.tsx'), 'utf8').includes("t('server.integrations')"));
   ck('主列表默认最多 HOSTS_COLLAPSED 台(只数在线机器)', server.includes('activeHosts.slice(0, HOSTS_COLLAPSED)'));
-  ck('离线机器折叠在「离线机器 N 台」后面', server.includes('`离线机器 ${offlineHosts.length} 台`') && server.includes('showOfflineHosts'));
-  ck('服务器页把 daemon 列表交给 hostLevels(起显示名)', server.includes('hostLevels(hostRows ?? [], Date.now(), daemons)') && server.includes('fetchHostSupervisors(cfg)'));
+  ck('离线机器折叠在「离线机器 N 台」后面', server.includes("t('server.offlineHosts', { n: offlineHosts.length })") && server.includes('showOfflineHosts'));
+  ck('服务器页把 daemon 列表交给 hostLevels(起显示名)', server.includes('hostLevels(hostRows ?? [], Date.now(), daemons, language)') && server.includes('fetchHostSupervisors(cfg)'));
   ck('机器名显示 displayName,完整 hostname 只在提示条 / 展开行', server.includes('{h.displayName}</Text>') && server.includes('server-host-full-'));
   ck('节点列表筛选条显示机器显示名', agents.includes('`机器 ${activeFilter.hostLabel || activeFilter.host}`'));
 }

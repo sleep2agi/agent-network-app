@@ -96,6 +96,9 @@ export default function ServerSidebar({ cfg, active, onSelect }: {
             <Pressable
               key={item.key}
               testID={`server-nav-${item.key}`}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active === item.key }}
+              aria-selected={active === item.key}
               accessibilityLabel={t('server.navLabel', { label: t(item.label) })}
               onPress={() => onSelect(item.key)}
               style={({ pressed }) => [styles.item, active === item.key && styles.itemActive, pressed && { opacity: 0.65 }]}
@@ -144,6 +147,9 @@ export default function ServerSidebar({ cfg, active, onSelect }: {
             <Pressable
               key={item.key}
               testID={`server-nav-${item.key}`}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active === item.key }}
+              aria-selected={active === item.key}
               accessibilityLabel={t('server.navLabel', { label: t(item.label) })}
               onPress={() => onSelect(item.key)}
               style={({ pressed }) => [styles.item, active === item.key && styles.itemActive, pressed && { opacity: 0.65 }]}

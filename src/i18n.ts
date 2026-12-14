@@ -90,7 +90,7 @@ const tables: TranslationTable = {
   'server.hub.skills': ['技能', 'Skills'],
   'server.hub.tokens': ['令牌', 'Tokens'],
   'server.hub.env': ['环境变量', 'Environment'],
-  'server.hub.providers': ['Provider', 'Provider'],
+  'server.hub.providers': ['模型服务商', 'Model providers'],
   'server.navLabel': ['Hub：{label}', 'Hub: {label}'],
   'server.network': ['网络', 'Network'],
   'server.integrations': ['Hub 域集成', 'Hub integrations'],
