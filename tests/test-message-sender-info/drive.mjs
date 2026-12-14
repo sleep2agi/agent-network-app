@@ -8,9 +8,9 @@ mkdirSync(OUT, { recursive: true });
 const web = await serveExport(WEB_DIR);
 const browser = await chromium.launch({ headless: true, executablePath: findChromium() });
 try {
-  for (const width of [1024, 1440, 390]) for (const theme of ['light', 'dark']) {
-    const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme, locale: TEST_LOCALE,
-      ...(width === 390 ? { userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36' } : {}) });
+  for (const width of [390, 1024, 1440, 320]) for (const theme of ['light', 'dark']) {
+    const ctx = await browser.newContext({ viewport: { width, height: width === 320 ? 568 : 900 }, colorScheme: theme, locale: TEST_LOCALE,
+      ...(width <= 390 ? { userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36' } : {}) });
     const page = await ctx.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
@@ -20,12 +20,17 @@ try {
       window.__chatTasksFixture.push({ task_id: 'human-card', from_name: 'tester', to_name: '示例-A', content: '人类发送方消息', status: 'delivered', created_at: new Date().toISOString() });
       window.__routeOverride = u => {
         if (window.__senderDirectoryFailure && u.pathname.endsWith('/members')) return { ok: false, error: 'permission_denied' };
+        if (window.__withSenderProfile && u.pathname.endsWith('/n_sweep_b/profile-card')) return {
+          ok: true, node_id: 'n_sweep_b', alias: '示例-B', status: 'idle', has_managed_profile: true,
+          department_path: '产品 / 工程', profile_source: 'rules_live',
+          governance: { rev: 'demo', standard_name: '客户端工程师', employee_id: 'DEMO-17', category_label: '开发', grade_line: 'P6', mission: '交付桌面应用' },
+        };
         if (u.pathname === '/api/nodes') return { nodes: [
-          { node_id: 'n_sweep_a', alias: '示例-A', department_id: null },
+          { node_id: 'n_sweep_a', alias: '示例-A', department_id: 'd-anet' },
           { node_id: 'n_sweep_b', alias: '示例-B', node_name: '发送方显示名', department_id: null },
         ] };
         if (u.pathname.endsWith('/members')) return { members: [{ user_id: 'user-tester', username: 'tester', role: 'admin' }] };
-        if (u.pathname.endsWith('/departments')) return { departments: [], members: [] };
+        if (u.pathname.endsWith('/departments')) return { departments: [{ id: 'd-anet', name: 'ANet', parent_id: null }], members: [] };
         return undefined;
       };
     });
@@ -41,14 +46,27 @@ try {
     const message = page.getByTestId('chat-sender-message');
     await message.waitFor({ timeout: 15000 });
     assert.equal(await page.getByTestId('chat-info-row-search').count(), 0);
-    if (width === 390) {
+    const checkBounds = async () => {
       await page.waitForFunction(() => {
         const panel = document.querySelector('[data-testid="chat-info-panel"]');
-        return panel && Math.abs(panel.getBoundingClientRect().top) < 1;
-      });
-    }
-    await page.screenshot({ path: `${OUT}/${width}-${theme}-sender.png` });
-    if (width !== 390) {
+        if (!panel) return false;
+        for (let el = panel; el; el = el.parentElement) {
+          if (Number(getComputedStyle(el).opacity) < 1) return false;
+        }
+        return getComputedStyle(panel).backgroundColor.startsWith('rgb(');
+      }, null, { timeout: 4000 });
+      const rect = await page.getByTestId('chat-info-panel').boundingBox();
+      const { height } = page.viewportSize();
+      assert.ok(rect.y > 0 && rect.height < height * 0.7, 'sender card must fit its content and leave the chat visible');
+      assert.ok(rect.x >= 0 && rect.x + rect.width <= width + 1 && rect.y + rect.height <= height + 1);
+      const button = await page.getByTestId('chat-info-panel-close').boundingBox();
+      assert.ok(button.width >= 44 && button.height >= 44);
+    };
+    await checkBounds();
+    await card.getByText('@示例-B', { exact: true }).waitFor();
+    await card.getByText('未归属部门', { exact: true }).waitFor();
+    await page.screenshot({ animations: 'disabled', path: `${OUT}/${width}-${theme}-sender.png` });
+    if (width > 390) {
       const layers = await page.evaluate(() => {
         const panel = document.querySelector('[data-testid="chat-info-panel"]');
         const rect = panel.getBoundingClientRect();
@@ -67,7 +85,7 @@ try {
       assert.equal(layers.panelOwnsBottom, true);
     }
     const closeCard = async () => {
-      if (width === 390) await page.getByTestId('chat-info-back').click();
+      if (width <= 390) await page.getByTestId('chat-info-panel-close').click();
       else await page.keyboard.press('Escape');
       await card.waitFor({ state: 'detached' });
     };
@@ -83,20 +101,33 @@ try {
     await card.getByText('示例-A', { exact: true }).waitFor();
     assert.equal(await message.count(), 0, 'current node profile must not offer a redundant chat jump');
     assert.equal(await card.getByText('发送方显示名', { exact: true }).count(), 0);
-    await closeCard();
+    for (const text of ['角色', 'Agent', '所属部门', 'ANet', '当前会话']) {
+      await card.getByText(text, { exact: true }).waitFor({ timeout: 5000 });
+    }
+    await checkBounds();
+    await page.screenshot({ animations: 'disabled', path: OUT + '/' + width + '-' + theme + '-current.png' });
+    await page.getByTestId('chat-sender-return').click();
+    await card.waitFor({ state: 'detached' });
+    await page.getByTestId('chat-header').getByText('示例-A', { exact: true }).first().waitFor();
     await page.evaluate(() => { window.__senderDirectoryFailure = true; });
     await sourceAvatar.click();
-    await card.getByText('无法确认发送方身份，请关闭后重试', { exact: true }).waitFor();
+    await card.getByText('暂时无法确认发送者身份', { exact: true }).waitFor();
     assert.equal(await message.count(), 0, 'directory failure must not expose a guessed navigation target');
-    await closeCard();
-    await page.evaluate(() => { window.__senderDirectoryFailure = false; });
-    await sourceAvatar.click();
+    assert.equal(await page.getByTestId('chat-sender-return').count(), 0);
+    await page.evaluate(() => { window.__senderDirectoryFailure = false; window.__withSenderProfile = true; });
+    await page.getByTestId('chat-sender-retry').click();
     await card.getByText('发送方显示名', { exact: true }).waitFor();
+    await card.getByText('客户端工程师', { exact: true }).waitFor({ timeout: 5000 });
+    await card.getByText('DEMO-17', { exact: true }).waitFor();
+    assert.equal(await card.getByText('产品 / 工程', { exact: true }).count(), 1);
+    assert.equal(await card.getByText('未归属部门', { exact: true }).count(), 0);
+    assert.equal(await page.getByTestId('chat-info-panel-close').count(), 1);
+    await page.screenshot({ animations: 'disabled', path: OUT + '/' + width + '-' + theme + '-managed.png' });
     await message.click();
     await page.getByTestId('chat-header').getByText('示例-B', { exact: true }).first().waitFor({ timeout: 10000 });
     assert.equal(await card.count(), 0);
     assert.deepEqual(errors, []);
-    console.log(`PASS ${width} ${theme}: identity, close preserves chat, target switch, self has no message action, directory error, reopen recovery, message navigation`);
+    console.log(`PASS ${width} ${theme}: identity, close preserves chat, target switch, self has no message action, directory error, retry recovery, message navigation`);
     await ctx.close();
   }
 } finally {

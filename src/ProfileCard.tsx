@@ -76,12 +76,15 @@ export function ProfileCard({
   actions,
   compact,
   showMessage = true,
+  embedded = false,
 }: {
   view: ProfileCardView;
   actions: ProfileCardActions;
   compact: boolean;
   /** 浮层宿主会把「发消息」放在 ScrollView 之外（弹窗规则：按钮行在正文之后、之外），此时传 false。 */
   showMessage?: boolean;
+  /** 聊天名片已有头像和关闭按钮，嵌入时只补充岗位和组织资料。 */
+  embedded?: boolean;
 }) {
   const [openDuties, setOpenDuties] = useState(false);
   const [openOkrs, setOpenOkrs] = useState(false);
@@ -121,31 +124,30 @@ export function ProfileCard({
   const perfBadge = perf?.badge;
 
   return (
-    <View style={[styles.card, compact ? styles.cardCompact : styles.cardWide]}>
+    <View style={embedded ? null : [styles.card, compact ? styles.cardCompact : styles.cardWide]}>
       {/* 头部：头像 + 在线态 + 标准岗位名 + 编制/职级 */}
       <View style={styles.header}>
-        <View style={styles.avatarWrap}>
-          {view.avatarUrl ? (
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        {embedded ? <Dot status={view.status} /> : (
+          <View style={styles.avatarWrap}>
             <View style={styles.avatar}><Text style={styles.avatarFallback}>{(view.alias || '?').slice(0, 1)}</Text></View>
-          ) : (
-            <View style={styles.avatar}><Text style={styles.avatarFallback}>{(view.alias || '?').slice(0, 1)}</Text></View>
-          )}
-          <View style={styles.dotAnchor}><Dot status={view.status} /></View>
-        </View>
+            <View style={styles.dotAnchor}><Dot status={view.status} /></View>
+          </View>
+        )}
         <View style={styles.headerBody}>
           <Text style={styles.name} numberOfLines={1}>{view.standardName || view.alias}</Text>
           <Text style={styles.sub} numberOfLines={1}>
             {[view.categoryLabel || view.category, view.gradeLine].filter(Boolean).join(' · ') || view.alias}
           </Text>
         </View>
-        <Pressable onPress={actions.onClose} style={styles.close} accessibilityRole="button" accessibilityLabel={t('profileCard.close')}>
-          <Ionicons name="close" size={16} color={colors.textMuted} />
-        </Pressable>
+        {!embedded ? (
+          <Pressable onPress={actions.onClose} style={styles.close} accessibilityRole="button" accessibilityLabel={t('profileCard.close')}>
+            <Ionicons name="close" size={16} color={colors.textMuted} />
+          </Pressable>
+        ) : null}
       </View>
 
       {/* 部门完整路径 */}
-      {view.departmentPath.length > 0 ? (
+      {!embedded && view.departmentPath.length > 0 ? (
         <Row icon="business-outline">
           <Text style={styles.rowText} numberOfLines={2}>{view.departmentPath.join(' / ')}</Text>
         </Row>

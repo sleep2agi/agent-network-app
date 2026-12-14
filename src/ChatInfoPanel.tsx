@@ -14,6 +14,7 @@ import { useTranslation } from './i18n-react';
 import './i18n-chat';
 import { Ionicons } from './icons';
 import AliasAvatar from './AliasAvatar';
+import DialogFrame from './DialogFrame';
 import MobileWindowGlow from './MobileWindowGlow';
 import { mobileGlowActive } from './glow-mode';
 import { useModalSafePadding } from './safe-area-runtime';
@@ -186,7 +187,10 @@ export default function ChatInfoPanel({
   identity?: {
     avatar: ReactNode;
     name: string;
-    details: string[];
+    handle?: string;
+    current: boolean;
+    facts?: { role: string; department: string };
+    status?: string;
     message?: { label: string; onPress: () => void };
     retry?: { label: string; onPress: () => void };
   };
@@ -392,61 +396,67 @@ export default function ChatInfoPanel({
     };
   }, [visible, drawer]);
 
+  const senderAction = identity?.message ? (
+    <SenderAction styles={styles} testID="chat-sender-message" icon="chatbubble-ellipses-outline" {...identity.message} />
+  ) : identity?.retry ? (
+    <SenderAction styles={styles} testID="chat-sender-retry" icon="refresh-outline" {...identity.retry} />
+  ) : identity?.current ? (
+    <SenderAction styles={styles} testID="chat-sender-return" icon="arrow-back" label={t('chat.sender.return')} onPress={onClose} />
+  ) : null;
+
+  const senderCard = identity ? (
+    <View style={styles.senderCard} testID="chat-sender-identity">
+      <View style={styles.senderHeading}>
+        {identity.avatar}
+        <View style={styles.profileText}>
+          <Text style={styles.profileName} numberOfLines={2}>{identity.name}</Text>
+          {identity.handle ? <Text style={styles.senderHandle} numberOfLines={1}>@{identity.handle}</Text> : null}
+          {identity.current ? (
+            <View style={styles.senderTag}>
+              <Text style={styles.senderTagText}>{t('chat.sender.current')}</Text>
+            </View>
+          ) : null}
+          {identity.status ? <Text style={styles.senderHandle} accessibilityLiveRegion="polite">{identity.status}</Text> : null}
+        </View>
+      </View>
+      {identity.facts ? (
+        <View style={styles.senderFacts}>
+          <View style={styles.senderFact}>
+            <Ionicons name="person-outline" size={16} color={colors.textSecondary} />
+            <Text style={styles.senderKey}>{t('chat.sender.role')}</Text>
+            <Text style={styles.senderValue}>{identity.facts.role}</Text>
+          </View>
+          <View style={styles.senderDivider} />
+          <View style={styles.senderFact}>
+            <Ionicons name="git-network-outline" size={16} color={colors.textSecondary} />
+            <Text style={styles.senderKey}>{t('chat.sender.department')}</Text>
+            <Text style={styles.senderValue}>{identity.facts.department}</Text>
+          </View>
+        </View>
+      ) : null}
+      {cardSlot}
+    </View>
+  ) : null;
+
+  // A sender has a small, read-only profile. Keep the conversation behind it.
+  // The normal chat settings page still uses full-screen navigation.
+  if (identity && !drawer) {
+    return visible ? (
+      <DialogFrame title={t('chat.sender.title')} closeLabel={t('chat.back')} onClose={onClose}
+        testID="chat-info-panel" compact trapFocus maxWidth={420} footer={senderAction}>
+        {senderCard}
+      </DialogFrame>
+    ) : null;
+  }
+
   const body = (
     <ScrollView
-      style={[styles.scroll, Platform.OS === 'web' ? ({ scrollbarWidth: 'none' } as any) : null]}
-      contentContainerStyle={styles.scrollContent}
+      style={[identity ? styles.senderScroll : styles.scroll, Platform.OS === 'web' ? ({ scrollbarWidth: 'none' } as any) : null]}
+      contentContainerStyle={identity ? styles.senderContent : styles.scrollContent}
       showsVerticalScrollIndicator={false}
       testID="chat-info-list"
     >
-      {identity ? (
-        <>
-          <View style={styles.groupCard} testID="chat-sender-identity">
-            <View style={[styles.row, styles.profileRow]}>
-              {identity.avatar}
-              <View style={styles.profileText}>
-                <Text style={styles.profileName} numberOfLines={1}>{identity.name}</Text>
-                {identity.details.map((detail, index) => (
-                  <Text key={index} style={styles.profileMeta}>{detail}</Text>
-                ))}
-              </View>
-            </View>
-          </View>
-          {identity.message ? (
-            <View style={styles.groupCard}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={identity.message.label}
-                onPress={identity.message.onPress}
-                style={({ pressed }) => [styles.row, WEB_PRESSABLE_RESET, pressed && styles.pressed]}
-                testID="chat-sender-message"
-              >
-                <View style={[styles.iconBadge, styles.iconBadgeAccent]}>
-                  <Ionicons name="chatbubble-ellipses-outline" size={16} color={colors.accent} />
-                </View>
-                <Text style={[styles.label, styles.accentLabel]}>{identity.message.label}</Text>
-                <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-              </Pressable>
-            </View>
-          ) : identity.retry ? (
-            <View style={styles.groupCard}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={identity.retry.label}
-                onPress={identity.retry.onPress}
-                style={({ pressed }) => [styles.row, WEB_PRESSABLE_RESET, pressed && styles.pressed]}
-                testID="chat-sender-retry"
-              >
-                <View style={[styles.iconBadge, styles.iconBadgeAccent]}>
-                  <Ionicons name="refresh-outline" size={16} color={colors.accent} />
-                </View>
-                <Text style={[styles.label, styles.accentLabel]}>{identity.retry.label}</Text>
-              </Pressable>
-            </View>
-          ) : null}
-          {cardSlot}
-        </>
-      ) : groups.length ? groups.map((rows, gi) => {
+      {identity ? senderCard : groups.length ? groups.map((rows, gi) => {
         const titleKey = chatInfoGroupTitleKey(rows);
         return (
           <Fragment key={rows[0]?.key ?? gi}>
@@ -532,11 +542,18 @@ export default function ChatInfoPanel({
           accessibilityLabel={t('chat.closeInfo')}
           testID="chat-info-backdrop"
         />
-        <View ref={drawerRef} style={[styles.drawer, { width: chatInfoDrawerWidth(paneWidth) }]} testID="chat-info-panel" accessibilityViewIsModal {...({ dataSet: { glassOpaque: 'true' } } as any)}>
-          <View style={[styles.drawerHeader, headerHeight ? { minHeight: headerHeight } : null]} testID="chat-info-header">
+        <View ref={drawerRef} style={[styles.drawer, { width: chatInfoDrawerWidth(paneWidth) }, identity && styles.senderDrawer]} testID="chat-info-panel" accessibilityViewIsModal {...({ dataSet: { glassOpaque: 'true' } } as any)}>
+          <View style={[styles.drawerHeader, identity ? styles.senderHeader : headerHeight ? { minHeight: headerHeight } : null]} testID="chat-info-header">
             <Text style={styles.headerTitle} testID="chat-info-title">{t(identity ? 'chat.sender.title' : 'chat.info')}</Text>
+            {identity ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={t('chat.back')} onPress={onClose}
+                style={({ pressed }) => [styles.senderClose, WEB_PRESSABLE_RESET, pressed && styles.pressed]} testID="chat-info-panel-close">
+                <Ionicons name="close" size={19} color={colors.textSecondary} />
+              </Pressable>
+            ) : null}
           </View>
           {body}
+          {senderAction ? <View style={styles.senderFooter}>{senderAction}</View> : null}
         </View>
       </View>
     );
@@ -555,7 +572,7 @@ export default function ChatInfoPanel({
         >
           <Ionicons name="chevron-back" size={20} color={colors.text} />
         </Pressable>
-        <Text style={styles.headerTitle} testID="chat-info-title">{t(identity ? 'chat.sender.title' : 'chat.info')}</Text>
+        <Text style={styles.headerTitle} testID="chat-info-title">{t('chat.info')}</Text>
         {/* Balances the back button so the title sits in the true centre. */}
         <View style={styles.backSpacer} />
       </View>
@@ -573,6 +590,22 @@ export default function ChatInfoPanel({
         </View>
       )}
     </Modal>
+  );
+}
+
+function SenderAction({ testID, icon, label, onPress, styles }: {
+  styles: ReturnType<typeof makeStyles>;
+  testID: string;
+  icon: 'chatbubble-ellipses-outline' | 'refresh-outline' | 'arrow-back';
+  label: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
+      style={({ pressed }) => [styles.senderAction, WEB_PRESSABLE_RESET, pressed && styles.pressed]}>
+      <Ionicons name={icon} size={18} color={colors.onAccent} />
+      <Text style={styles.senderActionText}>{label}</Text>
+    </Pressable>
   );
 }
 
@@ -795,6 +828,36 @@ const makeStyles = () => StyleSheet.create({
     fontSize: type.heading,
     fontWeight: weight.strong,
   },
+  senderDrawer: {
+    position: 'absolute', top: spacing.sm, right: spacing.sm, height: 'auto', maxHeight: '95%', maxWidth: '95%',
+    borderRadius: radius.surface, backgroundColor: colors.floatingBg, overflow: 'hidden',
+  },
+  senderHeader: {
+    justifyContent: 'space-between', paddingLeft: spacing.lg, paddingRight: spacing.xs, minHeight: 48,
+    borderBottomWidth: 0, backgroundColor: colors.floatingBg,
+  },
+  senderClose: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center', borderRadius: radius.item },
+  senderScroll: { flexShrink: 1, flexGrow: 0, minHeight: 0 },
+  senderContent: { paddingHorizontal: spacing.lg, paddingBottom: spacing.lg },
+  senderFooter: { paddingHorizontal: spacing.lg, paddingBottom: spacing.lg },
+  senderCard: { gap: spacing.lg },
+  senderHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingTop: spacing.xs },
+  senderHandle: { fontSize: type.body, color: colors.textSecondary },
+  senderTag: {
+    alignSelf: 'flex-start', paddingHorizontal: spacing.sm, paddingVertical: 3,
+    backgroundColor: colors.tonalBg, borderRadius: radius.pill,
+  },
+  senderTagText: { color: pickAccessibleColor(colors.accent, colors.tonalBg, 4.5, colors.text), fontSize: type.small, fontWeight: weight.medium },
+  senderFacts: { backgroundColor: colors.bg, borderRadius: radius.item, paddingHorizontal: spacing.md },
+  senderFact: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 44, paddingVertical: spacing.sm },
+  senderDivider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
+  senderKey: { color: colors.textSecondary, fontSize: type.body, maxWidth: '44%' },
+  senderValue: { color: colors.text, fontSize: type.body, fontWeight: weight.medium, textAlign: 'right', flex: 1, minWidth: 0 },
+  senderAction: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm,
+    minHeight: 44, padding: spacing.sm, borderRadius: radius.item, backgroundColor: colors.accent,
+  },
+  senderActionText: { color: colors.onAccent, fontSize: type.title, fontWeight: weight.strong },
   scroll: { flex: 1 },
   scrollContent: {
     paddingTop: spacing.xs,
