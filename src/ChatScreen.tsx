@@ -6610,7 +6610,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                       style={styles.replyPressable}
                     >
                       {(() => { const foreignBody = stripRenderedAttachmentBoilerplate(hideGridImageLines(cleanAttachmentDebugText(sentQuoted.body || (sentQuoted.quote ? '' : '—')), sentGridNames), sentRenderedNames) || (sentQuoted.quote || sentRenderedNames.length > 0 ? '' : '—'); return (
-                      <View style={[styles.bubble, styles.replyBubble, desktop && styles.replyBubbleDesktop]} ref={bubbleRef(`${msgKey(item)}:sent`)}>
+                      <View style={[styles.bubble, styles.replyBubble,
+                        (desktop || (Platform.OS !== 'web' && sentEnriched.some(a => a.needsAuth && a.isAudio))) && styles.replyBubbleDesktop,
+                      ]} ref={bubbleRef(`${msgKey(item)}:sent`)}>
                         {pointer && hoverKey === `${msgKey(item)}:sent` && item.content ? (
                           <MessageHoverActions side="reply" styles={styles} onCopy={() => void copyMessage(item.content ?? '')} onMore={at => openMenuAt(at, { item, text: item.content ?? '', author: sender.alias })} />
                         ) : null}

@@ -1,8 +1,11 @@
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import React from 'react';
+import { formatFileSize } from './attachment-file-model';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import Yoga, { Align, Direction, Edge, FlexDirection, Gutter, MeasureMode, type Node } from 'yoga-layout';
+import { bubbleLayout, replyOuterWidth } from './bubble-layout';
 import {
   activeAudioPlaybackId,
   audioMimeFor,
@@ -197,8 +200,10 @@ const flattenStyle = (style: any): Record<string, any> | undefined => {
   const flat = Array.isArray(style) ? Object.assign({}, ...style.flat(Infinity).filter(Boolean)) : style;
   return flat && typeof flat === 'object' ? flat : undefined;
 };
+let capturedCard: React.ReactElement<any> | undefined;
 const stubTag = (tag: string) => ({ children, testID, style, accessibilityLabel, numberOfLines, ...rest }: any) => {
   const resolvedStyle = typeof style === 'function' ? style({ pressed: false }) : style;
+  if (testID === 'audio-layout') capturedCard = React.createElement('div', { style: resolvedStyle }, children);
   return React.createElement(tag, {
     'data-testid': testID,
     'aria-label': accessibilityLabel,
@@ -246,6 +251,7 @@ const cardRequire = (id: string) => {
     weight: { strong: '600' },
   };
   if (id === './attachment-audio-model') return { clampAudioProgress, formatAudioTime, formatPlaybackRate };
+  if (id === './attachment-file-model') return { formatFileSize };
   if (id === './i18n-react') return { useTranslation: () => ({ t: (k: string) => k }) };
   if (id === './i18n-chat') return {};
   throw new Error(`Unexpected import in AttachmentAudioCard.tsx: ${id}`);
@@ -335,4 +341,85 @@ const dlHtml = renderToStaticMarkup(React.createElement(AttachmentAudioCard, {
 assert.ok(dlHtml.includes('data-icon="download-outline"'), 'unsaved download action uses download icon');
 assert.ok(desktopAudio.includes('detailError={!!note}'), 'AttachmentAudioDesktop marks reveal failure detail as error');
 
+// 10. Measure the actual native JSX and styles in Yoga. A browser-only test
+// misses iOS measuring a percentage card from its two fixed buttons (#6263).
+function checkAudioLayout(pane: number, flow: 'reply' | 'sent' | 'dm', withText: boolean) {
+  const b = bubbleLayout();
+  const byId = new Map<string, Node>();
+  const align = { 'flex-start': Align.FlexStart, center: Align.Center, 'flex-end': Align.FlexEnd };
+  const view = (style: Record<string, any>, kids: Node[] = []) => {
+    const n = Yoga.Node.create();
+    for (const k of ['width', 'height', 'minWidth', 'minHeight', 'maxWidth', 'flex', 'flexShrink']) {
+      if (style[k] != null) (n as any)['set' + k[0].toUpperCase() + k.slice(1)](style[k]);
+    }
+    if (style.flexDirection === 'row') n.setFlexDirection(FlexDirection.Row);
+    if (style.alignItems) n.setAlignItems(align[style.alignItems as keyof typeof align]);
+    if (style.alignSelf) n.setAlignSelf(align[style.alignSelf as keyof typeof align]);
+    if (style.gap) n.setGap(Gutter.All, style.gap);
+    if (style.marginTop) n.setMargin(Edge.Top, style.marginTop);
+    if (style.paddingHorizontal) n.setPadding(Edge.Horizontal, style.paddingHorizontal);
+    if (style.paddingVertical) n.setPadding(Edge.Vertical, style.paddingVertical);
+    if (style.paddingLeft) n.setPadding(Edge.Left, style.paddingLeft);
+    if (style.borderWidth) n.setBorder(Edge.All, style.borderWidth);
+    kids.forEach((c, i) => n.insertChild(c, i));
+    return n;
+  };
+  const build = ({ props }: React.ReactElement<any>): Node => {
+    const { children, testID, style } = props;
+    const s = flattenStyle(typeof style === 'function' ? style({ pressed: false }) : style) ?? {};
+    const node = view(s, React.Children.toArray(children).filter(React.isValidElement).map(build));
+    if (typeof children === 'string') {
+      node.setMeasureFunc((width, mode) => ({
+        width: mode === MeasureMode.Undefined ? measure(children) : Math.min(width, measure(children)),
+        height: s.lineHeight ?? 18,
+      }));
+    }
+    if (testID) byId.set(testID, node);
+    return node;
+  };
+  const makeCard = (loaded: boolean) => {
+    const html = renderToStaticMarkup(React.createElement(AttachmentAudioCard, {
+      ...baseProps, testID: 'audio-layout', loaded, size: 2097152, playbackRate: 1.25,
+      actions: [{ key: 'share', label: 'Share', onPress: noop, testID: 'attachment-audio-save' }],
+    }));
+    assert.ok(html.includes(loaded ? '0:12 / 1:04' : '2.0 MB'));
+    const card = build(capturedCard!);
+    return { card, nodes: new Map(byId) };
+  };
+  const cards = [makeCard(false), makeCard(true)];
+  const cap = replyOuterWidth(pane, pane, 76);
+  const sent = flow === 'sent';
+  const bubble = view({ ...b.bubble, ...(!sent && b.replyBubble), ...(!sent && b.replyBubbleDesktop) },
+    [...(withText ? [view({ width: '100%', height: 42 })] : []), ...cards.map(c => c.card)]);
+  const content = view({ ...b.messageContent, ...(sent && b.sentContent), ...(flow === 'reply' && { maxWidth: cap }) },
+    [flow === 'dm' ? bubble : view(sent ? b.bubblePressable : b.replyPressable, [bubble])]);
+  const root = view({ width: pane, paddingHorizontal: 16 }, [view(b.messageRow, [view({ width: 36 }), content])]);
+  root.calculateLayout(pane, undefined, Direction.LTR);
+  for (const { card, nodes } of cards) {
+    const get = (key: string) => nodes.get('attachment-audio-' + key)!;
+    const width = card.getComputedWidth();
+    assert.ok(width <= bubble.getComputedWidth() - 32 + 1 && width <= 420 && width > 160, flow + ' card ' + width);
+    assert.ok(get('name').getComputedWidth() >= 90, 'filename remains visible');
+    assert.ok(get('time').getComputedWidth() >= 65, 'size or time remains visible');
+    for (const key of ['save', 'play', 'seek', 'rate']) {
+      const n = get(key);
+      assert.ok(n.getComputedWidth() >= 44 && n.getComputedHeight() >= 44, key + ' reachable at ' + pane);
+    }
+    assert.ok(get('seek').getComputedLeft() >= get('play').getComputedLeft() + get('play').getComputedWidth());
+    assert.ok(get('rate').getComputedLeft() >= get('seek').getComputedLeft() + get('seek').getComputedWidth());
+    assert.ok(get('rate').getComputedLeft() + get('rate').getComputedWidth() <= width);
+    assert.ok(get('seek').getComputedWidth() >= width - 130);
+  }
+  assert.ok(cards[1].card.getComputedTop() >= cards[0].card.getComputedTop() + cards[0].card.getComputedHeight());
+  root.freeRecursive();
+}
+assert.ok(dm.includes('!out && (desktop || wideAudio) && styles.replyBubbleDesktop'), 'no double width cap for native audio DMs');
+for (const width of [320, 375, 390, 425, 768]) {
+  for (const flow of ['reply', 'sent', 'dm'] as const) {
+    checkAudioLayout(width, flow, false);
+    checkAudioLayout(width, flow, true);
+  }
+}
+
 console.log('attachment audio: model, bus, i18n, render, and cross-platform wiring checks passed');
+process.exit(0);
