@@ -6627,7 +6627,17 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                             return (
                               <>
                                 {secretCard ? (
-                                  <ChatSecretCard cfg={cfg} alias={alias} request={secretCard} alreadySaved={secretSavedAfter(secretConfirmRows, secretCard.key, item.completed_at ?? item.created_at)} onSaved={sendPlainText} />
+                                  <ChatSecretCard
+                                    cfg={cfg}
+                                    alias={alias}
+                                    request={secretCard}
+                                    cardId={msgKey(item)}
+                                    desktop={desktop}
+                                    availableWidth={Math.max(1, replyCap.maxWidth - 2 * spacing.lg - (item.late ? spacing.sm + 3 : 0))}
+                                    canWriteNode={targetNode?.node_id === secretCard.nodeId ? (targetNode.viewer_can?.permission_mode ?? null) : null}
+                                    alreadySaved={secretSavedAfter(secretConfirmRows, secretCard.key, item.completed_at ?? item.created_at)}
+                                    onSaved={sendPlainText}
+                                  />
                                 ) : replyBody ? (
                                   <MarkdownMessage foldLong contentWidth={Math.max(1, replyCap.maxWidth - 2 * spacing.lg - (item.late ? spacing.sm + 3 : 0))}
                                     mouse={pointer || (Platform.OS === 'web' && globalThis.matchMedia?.('(pointer: fine)').matches)}>{replyBody}</MarkdownMessage>
