@@ -22,9 +22,10 @@ const OUT = process.env.OUT_DIR || '/tmp/org-workspace-ux';
 mkdirSync(OUT, { recursive: true });
 const browser = await chromium.launch({ headless: true, executablePath: findChromium(), args: ['--no-sandbox'] });
 
-const fixture = () => {
+const fixture = (large = false) => {
   const NET = 'net-org';
   const kids = ['TMWork', 'TM智能体空间', 'TMWork云+TMBot团队', 'TM门户', 'TM知识库', 'TM基建', 'TMAI网关团队', 'OODA', 'TM安全团队'];
+  if (large) kids.push('合同管理', '云盘', '数字化', '部署', '知识库团队（样板间）', '制造执行系统与数据平台联合协作团队');
   const departments = [
     { id: 'd_tmai', name: 'TMAI', parent_id: null, sort: 0 },
     ...kids.map((name, i) => ({ id: `d_k${i}`, name, parent_id: 'd_tmai', sort: i })),
@@ -38,6 +39,10 @@ const fixture = () => {
   const spread = ['d_k0', 'd_k0', 'd_k1', 'd_k2', 'd_k4', 'd_k5', 'd_k6', 'd_k8', 'd_anet', 'd_anet', 'd_a'];
   const mine = names.map((n, i) => agent(n, i, i >= 12 ? spread[i % spread.length] : null)).filter((_, i) => i !== 2 && i !== 5);
   const assigned = [agent('基建甲', 100, 'd_k5'), agent('基建乙', 101, 'd_k5'), agent('门户甲', 102, 'd_k3')];
+  if (large) {
+    assigned.push(agent('回归助手', 111, 'd_tmai'), agent('发布助手', 112, 'd_tmai'), agent('数据分析', 113, 'd_tmai'));
+    for (let i = 0; i < 120; i++) assigned.push(agent('协作-' + i, 200 + i, 'd_k' + [0, 5, 1, 4, 3, 0, 13, 5, 11, 0, 8, 14, 6][i % 13]));
+  }
   window.__puts = [];
   window.__routeOverride = (u, body, method) => {
     const p = u.pathname;
@@ -111,14 +116,14 @@ const fixture = () => {
 const results = [];
 const record = (name, ok, detail) => { results.push(ok); console.log(`${ok ? '✓' : '✗'} ${name}${ok ? '' : ' ' + JSON.stringify(detail)}`); };
 
-const open = async (theme, ctx0) => {
+const open = async (theme, ctx0, large = false) => {
   const ctx = ctx0 ?? await browser.newContext({ locale: 'zh-CN', viewport: { width: 1240, height: 920 }, colorScheme: theme });
   const page = await ctx.newPage();
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   await page.addInitScript(initScript, { theme });
-  await page.addInitScript(fixture);
+  await page.addInitScript(fixture, large);
   await page.goto(`${web.url}?safeAreaSim=0,0,0,0`);
   await page.locator('[data-testid="desktop-rail"]').waitFor({ timeout: 20000 });
   await page.getByRole('tab', { name: '组织', exact: true }).click();
@@ -126,6 +131,58 @@ const open = async (theme, ctx0) => {
   await page.waitForTimeout(400);
   return { ctx, page, errors };
 };
+
+// #6260: a parent with fifteen teams should still show its own agents above the fold.
+for (const theme of ['light', 'dark']) {
+  const { page, ctx, errors } = await open(theme, undefined, true);
+  const org = suffix => page.getByTestId('agent-org-' + suffix);
+  await page.setViewportSize({ width: 1436, height: 880 });
+  await org('dept-d_tmai').click();
+  const tiles = page.locator('[data-testid^="agent-org-child-d_k"]');
+  await org('child-d_k14').waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const geometry = () => tiles.evaluateAll(items => {
+    const boxes = items.map(el => el.getBoundingClientRect());
+    return {
+      columns: new Set(boxes.map(b => Math.round(b.left))).size,
+      within: boxes.every(b => b.width > 0 && b.height >= 44 && b.right <= innerWidth),
+      count: boxes.length,
+    };
+  });
+  const waitForColumns = min => page.waitForFunction(n => {
+    const rects = [...document.querySelectorAll('[data-testid^="agent-org-child-d_k"]')].map(el => el.getBoundingClientRect());
+    return new Set(rects.map(r => Math.round(r.left))).size === n;
+  }, min);
+  await waitForColumns(4);
+  const wide = await geometry();
+  const first = await page.locator('[data-testid="agent-org-member-list"] [data-testid^="agent-org-agent-n_"]').first().boundingBox();
+  record(theme + ' ⑫ 15 个子部门分栏，首个直属 Agent 在首屏', wide.columns >= 3 && wide.within && wide.count === 15 && first && first.y + first.height <= 880, { wide, first });
+  await page.screenshot({ path: OUT + '/overview-' + theme + '.png' });
+  if (theme === 'light') {
+    await page.setViewportSize({ width: 974, height: 768 });
+    await waitForColumns(2);
+    const compact = await geometry();
+    record('⑫ 窄桌面 2 列不溢出，空部门仍可点', compact.columns === 2 && compact.within && (await org('child-d_k9').innerText()).includes('0'), compact);
+    await org('child-d_k9').click();
+    await org('no-agents').waitFor();
+    await org('dept-d_tmai').click();
+    await org('children-toggle').press('Enter');
+    await org('children-grid').waitFor({ state: 'detached' });
+    record('⑫ 键盘折叠子部门保留直属成员', await org('agent-n_111').isVisible(), null);
+    await org('children-toggle').click();
+    await org('member-search').fill('回归助手');
+    await org('children-grid').waitFor({ state: 'detached' });
+    record('⑫ 搜索直属 Agent 隐藏子部门', await org('agent-n_111').isVisible() && !await org('agent-n_112').count(), null);
+    await org('member-search').fill('no-such-agent');
+    await org('no-results').waitFor();
+    await org('member-search').fill('');
+    await org('child-d_k5').click();
+    await org('agent-n_100').waitFor();
+    record('⑫ 清空搜索可下钻至同一棵树', (await org('dept-d_k5').getAttribute('aria-selected')) === 'true', null);
+  }
+  record(theme + ' ⑫ 页面无异常', errors.length === 0, errors);
+  await ctx.close();
+}
 
 {
   const { ctx, page, errors } = await open('light');
