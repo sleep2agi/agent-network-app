@@ -66,7 +66,7 @@ const VAULT_PAGE_STEP = 8;
 function isKeyboardFocus(e: any): boolean {
   if (Platform.OS !== 'web') return true;
   try {
-    const target = e?.target ?? e?.currentTarget;
+    const target = e?.nativeEvent?.target ?? e?.target ?? e?.currentTarget;
     if (target && typeof target.matches === 'function') {
       return target.matches(':focus-visible');
     }
@@ -613,7 +613,8 @@ export default function SecretRequestCard({
                       ? ({
                           'aria-selected': active,
                           onKeyDown: (e: any) => {
-                            if (e?.key === 'ArrowRight' || e?.key === 'ArrowLeft') {
+                            const key = e?.key ?? e?.nativeEvent?.key;
+                            if (key === 'ArrowRight' || key === 'ArrowLeft') {
                               e.preventDefault?.();
                               const nextIdx = idx === 0 ? 1 : 0;
                               const nextMode = nextIdx === 0 ? 'manual' : 'vault';
@@ -1315,10 +1316,11 @@ export default function SecretRequestCard({
                               ? ({
                                   'aria-checked': selected,
                                   onKeyDown: (e: any) => {
-                                    if (e?.key === 'ArrowDown') {
+                                    const key = e?.key ?? e?.nativeEvent?.key;
+                                    if (key === 'ArrowDown') {
                                       e.preventDefault?.();
                                       moveVaultRowFocus(idx, 1);
-                                    } else if (e?.key === 'ArrowUp') {
+                                    } else if (key === 'ArrowUp') {
                                       e.preventDefault?.();
                                       moveVaultRowFocus(idx, -1);
                                     } else if (e?.key === ' ' || e?.key === 'Spacebar' || e?.key === 'Enter') {

@@ -349,7 +349,17 @@ const fixtureInit = (opts) => {
   };
   window.__s6230 = state;
 
-  // Delay vault fetch hook when vaultStatus === 'delayed'
+  // Delay vault fetch hook when vaultStatus === 'delayed' (covers both window.fetch and Tauri plugin:http)
+  if (typeof window.fetch === 'function') {
+    const origFetch = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const urlStr = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : '');
+      if (urlStr.includes('/api/secrets') && state.vaultStatus === 'delayed') {
+        await new Promise((resolve) => { state.releaseDelayedVault = resolve; });
+      }
+      return origFetch(input, init);
+    };
+  }
   if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function') {
     const origInvoke = window.__TAURI_INTERNALS__.invoke;
     const reqUrls = new Map();
@@ -425,7 +435,8 @@ const fixtureInit = (opts) => {
       try { body = JSON.parse(bodyText || '{}'); } catch {}
       state.sentMessages.push(body);
       const taskId = `t_wake_${state.sentMessages.length}`;
-      return { ok: true, task_id: taskId, task: { task_id: taskId, from_name: 'tester', to_name: body.to || '示例-A', content: body.content || '', status: 'delivered', created_at: new Date().toISOString() } };
+      const msgContent = body.task || body.content || '';
+      return { ok: true, task_id: taskId, task: { task_id: taskId, from_name: 'tester', to_name: body.alias || body.to || '示例-A', content: msgContent, status: 'delivered', created_at: new Date().toISOString() } };
     }
     if (p === '/mcp' && method === 'POST') {
       let parsed = {};
@@ -662,6 +673,7 @@ try {
       const puts = await page.evaluate(() => window.__s6230.putCalls);
       const restarts = await page.evaluate(() => window.__s6230.restartCalls.length);
       const wakes = await page.evaluate(() => window.__s6230.sentMessages);
+      const exactWakeText = String(wakes[0]?.task ?? wakes[0]?.content ?? '');
       ck('DoD 1/2/3 exact vault 1-tap: sends from_vault=true, omits vault_key & value, 0 restart, 1 clean wake',
         puts.length === 1
         && puts[0].from_vault === true
@@ -669,7 +681,8 @@ try {
         && puts[0].has_value === false
         && restarts === 0
         && wakes.length === 1
-        && !String(wakes[0].content || '').includes('下次启动'),
+        && exactWakeText.includes('DASHSCOPE_API_KEY')
+        && !exactWakeText.includes('下次启动'),
         JSON.stringify({ puts, restarts, wakes }));
     }
     ck(`PNG ${idx}: zero page errors`, pageErrors.length === 0, pageErrors.join('; '));
@@ -750,7 +763,7 @@ try {
       await page.locator(tid(`${baseId}-saved`)).waitFor({ timeout: 8000 });
       const puts = await page.evaluate(() => window.__s6230.putCalls);
       const wakes = await page.evaluate(() => window.__s6230.sentMessages);
-      const wakeText = String(wakes[0]?.content || '');
+      const wakeText = String(wakes[0]?.task ?? wakes[0]?.content ?? '');
       ck('DoD 1/2/3 cross-name mapping: put sends vault_key=HUB_ALI_BAILIAN & no value; wake omits source name & query',
         puts.length === 1
         && puts[0].from_vault === true
