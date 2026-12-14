@@ -33,9 +33,15 @@ import { readinessFor, readinessSelectable } from './runtime-readiness';
 import {
   buildWindowsWizardGuidance,
   daemonForWizardPartition,
+  daemonHostPlatform,
   describeWindowsRuntimeRefusalError,
   isRuntimeBlockedByWindowsBoundary,
 } from './windows-runtime-boundaries';
+import {
+  detectClientOs,
+  recordOnboardingFunnelEvent,
+  recordOnboardingFunnelOnce,
+} from './onboarding-funnel';
 import { describeOpenCodeCreateError, opencodeCreateError, OPENCODE_GENERATION_LABELS, OPENCODE_V1_NOTE, OPENCODE_V2_WARNING, type OpenCodeGeneration } from './opencode-create-options';
 import CodexProviderFields from './CodexProviderFields';
 import { ProviderConfigDemo } from './BackendPendingDemo';
@@ -592,6 +598,12 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
           lastVerdict = createRequestVerdict(row, want);
           if (lastVerdict.kind === 'failed') {
             const winRefusal = describeWindowsRuntimeRefusalError(lastVerdict.text);
+            recordOnboardingFunnelEvent({
+              stage: 'node_created',
+              outcome: 'failed',
+              os: daemonHostPlatform(daemon) ?? detectClientOs(Platform.OS),
+              runtime: runtimeId,
+            });
             setPhase('error');
             setMsg(winRefusal ? `创建失败：${winRefusal}` : `创建失败:${lastVerdict.text}`);
             return;
@@ -609,6 +621,12 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
           lastVerdict = createRequestVerdict(latest, want);
           if (lastVerdict.kind === 'failed') {
             const winRefusal = describeWindowsRuntimeRefusalError(lastVerdict.text);
+            recordOnboardingFunnelEvent({
+              stage: 'node_created',
+              outcome: 'failed',
+              os: daemonHostPlatform(daemon) ?? detectClientOs(Platform.OS),
+              runtime: runtimeId,
+            });
             setPhase('error');
             setMsg(winRefusal ? `创建失败：${winRefusal}` : `创建失败:${lastVerdict.text}`);
             return;
@@ -640,6 +658,12 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
             }
             setChildUp(true);
             setPhase('done');
+            recordOnboardingFunnelEvent({
+              stage: 'node_created',
+              outcome: 'ok',
+              os: daemonHostPlatform(daemon) ?? detectClientOs(Platform.OS),
+              runtime: runtimeId,
+            });
             return;
           }
           if (lastVerdict.kind === 'waiting') setMsg(lastVerdict.text);
@@ -739,6 +763,17 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
   const workdirErr = workdirRoot ? workdirError(workdir, workdirRoot) : null;
   const worktreeValidation = validateWorktreeForm(worktreeForm, workdirRoot ? workdir : undefined);
   const canSubmit = !workdirErr && !openCodeError && nameValid && isRuntimeAllowed(runtimeId) && (!managedMode || !!managedSelection);
+
+  const daemonPlatformForFunnel = daemonHostPlatform(daemon) ?? detectClientOs(Platform.OS);
+  useEffect(() => {
+    if (!hasUsableRuntime || !isRuntimeAllowed(runtimeId)) return;
+    recordOnboardingFunnelOnce(`runtime_ready:${daemon.daemon_node_id}:${runtimeId}`, {
+      stage: 'runtime_ready',
+      outcome: 'ok',
+      os: daemonPlatformForFunnel,
+      runtime: runtimeId,
+    });
+  }, [daemon.daemon_node_id, daemonPlatformForFunnel, hasUsableRuntime, isRuntimeAllowed, runtimeId]);
 
   // #6197 — 原行触发一键安装 Codex CLI（严格门槛 + 同步单在途去重 + generation 绑定）。
   const handleStartCodexInstall = async () => {
@@ -1027,10 +1062,22 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
       setMsg('创建请求已下发，正在监测子节点注册…');
     } else if (res.unconfirmed) {
       pendingHubProviderRef.current = null;
+      recordOnboardingFunnelEvent({
+        stage: 'node_created',
+        outcome: 'offline',
+        os: daemonHostPlatform(daemon) ?? detectClientOs(Platform.OS),
+        runtime: runtimeId,
+      });
       setPhase('error');
       setMsg(scrubSecret(`服务器未就绪：${res.error}`, providerForm.apiKey));
     } else {
       pendingHubProviderRef.current = null;
+      recordOnboardingFunnelEvent({
+        stage: 'node_created',
+        outcome: 'failed',
+        os: daemonHostPlatform(daemon) ?? detectClientOs(Platform.OS),
+        runtime: runtimeId,
+      });
       setPhase('error');
       setMsg(scrubSecret(`创建失败：${describeWindowsRuntimeRefusalError(res.error) ?? describeGitWorktreeError(res.error) ?? describeProviderCreateError(res) ?? describeOpenCodeCreateError(res) ?? describeNodeNameRejection(res.error, name, 'hub') ?? describeCopresenceError({ error: res.error, field: res.field, runtime: runtimeId }) ?? describeWorkdirError(res.error) ?? res.error}`, providerForm.apiKey));
     }

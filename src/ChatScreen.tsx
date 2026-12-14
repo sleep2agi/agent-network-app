@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop } from 'react-native-svg';
-import { t } from './i18n';
+import { currentLanguage, t } from './i18n';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
 import './i18n-tasks';
@@ -301,6 +301,9 @@ import { chatSearchState, isHighlighted, isStaleSearch, matchCountLabel, searchI
 import { extractChatSearchIndex, type ChatSearchSourceMessage, type ChatSearchTab } from './chat-search-media';
 import ChatSearchPanel from './ChatSearchPanel';
 import { ChatOnlyMeEmptyState, ChatOnlyMeToggle } from './ChatOnlyMeControl';
+import { ChatStarterEmptyState } from './ChatStarterEmptyState';
+import { isValidFirstReplyMessage, shouldShowFirstChatStarter, starterTaskForLanguage } from './first-chat-starter';
+import { detectClientOs, hasPendingFirstReply, markFirstMessageSent, recordFirstReplyReceived } from './onboarding-funnel';
 import { filterOnlyMeMessages, onlyMeAccountScope, readOnlyMeSync } from './chat-only-me-filter';
 import { loadChatOnlyMe, saveChatOnlyMe } from './storage';
 import './i18n-chat-only-me';
@@ -3090,6 +3093,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     // PR3 判据C:id 跨次启动唯一(重开恢复的旧 local-N 不能和新 id 撞车);
     // 🔴 提交即落盘(网络尝试之前)——发送中被杀,重开后它还在。
     const localId = createDashboardRequestId();
+    if (messages.length === 0) {
+      markFirstMessageSent(conversationKeyFor, {
+        os: detectClientOs(Platform.OS),
+        runtime: targetRuntimeRef.current,
+        source: 'manual',
+      });
+    }
     outboxAdd({ id: localId, alias, content, createdAt: Date.now(), state: 'pending', hadImage: imgs.length > 0, priority, original }, imgs);
     setMessages(prev => [
       { content, created_at: new Date().toISOString(), _localId: localId, _pending: true, _imgs: imgs, _priority: priority, _original: original },
@@ -3105,6 +3115,17 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     outboxAdd({ id: localId, alias, content, createdAt: Date.now(), state: 'pending', hadImage: false, priority: 'normal', original: false }, []);
     setMessages(prev => [{ content, created_at: new Date().toISOString(), _localId: localId, _pending: true, _imgs: [], _priority: 'normal', _original: false }, ...prev]);
     doSend(content, localId, [], 'normal', false);
+  };
+  // #6242 — 空会话一键发送只读验证短任务（不改文件、任意空目录可用，记录脱敏漏斗与首回起点）。
+  const handleSendStarterTask = () => {
+    if (sending) return;
+    const spec = starterTaskForLanguage(currentLanguage(), alias);
+    markFirstMessageSent(conversationKeyFor, {
+      os: detectClientOs(Platform.OS),
+      runtime: targetRuntimeRef.current,
+      source: 'starter_cta',
+    });
+    sendPlainText(spec.prompt);
   };
   // 只认**本人**在**这张卡之后**发的「已在卡片里保存 X」：旧确认不会吞掉后来同名的换钥请求（Dash 欧评审 #463）。
   const secretConfirmRows = useMemo(() => messages.map(m => ({ content: m.content, at: m.created_at, own: !m._failed && (!!m._localId || resolveSender(m, currentUsername).isCurrentUser) })), [messages, currentUsername]);
@@ -5079,6 +5100,17 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     : null;
   latestWaitingTaskIdRef.current = activeExecutingMsg?.task_id ?? latestWaitingMsg?.task_id ?? null;
   targetRuntimeRef.current = targetRuntime;
+  // #6242 — 首条消息发出后监测首个有效回复到达并记录脱敏首回耗时（零消息正文，单次去重，静默降级）。
+  useEffect(() => {
+    if (!hasPendingFirstReply(conversationKeyFor)) return;
+    if (messages.some(m => isValidFirstReplyMessage(m, alias))) {
+      recordFirstReplyReceived(conversationKeyFor, {
+        os: detectClientOs(Platform.OS),
+        runtime: targetRuntime,
+        outcome: 'ok',
+      });
+    }
+  }, [messages, conversationKeyFor, alias, targetRuntime]);
 
   // 同步记录远程等待态过程，并在收到回复时自动收口存档（触发「运行中 → 已思考 N 秒」自动收起）
   const activeRemoteProcess = useMemo(() => {
@@ -6434,6 +6466,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         </View>
       ) : onlyMe && messages.length > 0 && visibleMessages.length === 0 ? (
         <ChatOnlyMeEmptyState hiddenCount={messages.length} onShowAll={() => toggleOnlyMe(false)} />
+      ) : shouldShowFirstChatStarter({ loaded, messageCount: messages.length, onlyMe }) ? (
+        <ChatStarterEmptyState alias={alias} sending={sending} onSendStarter={handleSendStarterTask} />
       ) : (
         <View style={styles.listViewport}>
         <FlatList
