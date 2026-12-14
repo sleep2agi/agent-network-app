@@ -102,14 +102,17 @@ export default function ChatSecretCard({
   const wokeRef = useRef(initialSaved);
   const scopeKeyRef = useRef(scopeKey);
   scopeKeyRef.current = scopeKey;
+  const alreadySavedRef = useRef(alreadySaved);
+  alreadySavedRef.current = alreadySaved;
 
-  // Reset card state cleanly when scope (Hub / account / network / node / cardId) changes; drop late responses!
+  // Reset card state cleanly ONLY when scope (Hub / account / network / node / cardId) changes; drop late responses!
+  // Note: alreadySaved flipping false -> true right after our own live wake MUST NOT wipe applyState or vaultNote.
   useEffect(() => {
     commitGenRef.current += 1;
     submittingRef.current = false;
     live.current?.abort();
     autoApplyCtrl.current?.abort();
-    const savedNow = alreadySaved || isChatSecretSavedLocally(scopeKey, request.nodeId, request.key, cardId);
+    const savedNow = alreadySavedRef.current || isChatSecretSavedLocally(scopeKey, request.nodeId, request.key, cardId);
     wokeRef.current = savedNow;
     setPhase(savedNow ? 'saved' : 'idle');
     setError(undefined);
@@ -118,12 +121,12 @@ export default function ChatSecretCard({
     setVaultNote(null);
     setSaveToVault(false);
     setInvalidatedVaultKey(null);
-  }, [scopeKey, request.nodeId, request.key, cardId, alreadySaved]);
+  }, [scopeKey, request.nodeId, request.key, cardId]);
 
   useEffect(() => {
     if (alreadySaved) {
       wokeRef.current = true;
-      setPhase('saved');
+      setPhase(prev => (prev === 'saved' ? prev : 'saved'));
     }
   }, [alreadySaved]);
 
@@ -136,10 +139,11 @@ export default function ChatSecretCard({
   }, []);
 
   const readOnly = canWriteNode === false;
+  const needCatalog = phase !== 'saved' && !readOnly && Boolean(cfg.networkId);
 
   // 只读本网络 Hub 保险库全量键名与安全用途元数据（永不含明文）；分态处理 loading / 403 / 404-501 / 网络失败。
   useEffect(() => {
-    if (phase === 'saved' || readOnly || !cfg.networkId) return;
+    if (!needCatalog) return;
     const gen = ++catalogGenRef.current;
     const startedScope = catalogScopeKey;
     setVaultCatalogStatus('loading');
@@ -169,7 +173,7 @@ export default function ChatSecretCard({
       setVaultRawItems([]);
       setVaultCatalogStatus('error');
     });
-  }, [cfg.serverUrl, cfg.token, cfg.networkId, catalogScopeKey, catalogAttempt, phase, readOnly]);
+  }, [cfg.serverUrl, cfg.token, cfg.networkId, catalogScopeKey, catalogAttempt, needCatalog]);
 
   const allVaultEntries = useMemo(
     () => buildVaultCatalogEntries(request.key, vaultRawItems),

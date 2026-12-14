@@ -243,6 +243,10 @@ async function main() {
       && chatCardSrc.includes('buildVaultCatalogEntries(')
       && chatCardSrc.includes('fetchHubNode(cfg, { nodeId: request.nodeId })')
       && !chatCardSrc.includes('matchVaultKeysForRequest('));
+    ck('Wiring: ChatSecretCard preserves applyState & vaultNote on live alreadySaved flip and avoids catalog refetch across saving/error',
+      chatCardSrc.includes('}, [scopeKey, request.nodeId, request.key, cardId]);')
+      && chatCardSrc.includes('const needCatalog = phase !== \'saved\' && !readOnly && Boolean(cfg.networkId);')
+      && chatCardSrc.includes('}, [cfg.serverUrl, cfg.token, cfg.networkId, catalogScopeKey, catalogAttempt, needCatalog]);'));
     ck('Wiring: ChatScreen passes cardId, desktop, availableWidth & scoped canWriteNode to ChatSecretCard',
       chatScreenSrc.includes('cardId={msgKey(item)}')
       && chatScreenSrc.includes('availableWidth={Math.max(1, replyCap.maxWidth')
