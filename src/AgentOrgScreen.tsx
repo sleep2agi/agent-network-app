@@ -852,6 +852,58 @@ function DepartmentRow(p: { testID: string; label: string; depth?: number; selec
   </Pressable>;
 }
 
+// Measure the actual panel: the sidebar, split view and display density can all
+// change its width without changing the window size. Keep a single scroll owner.
+function DepartmentOverview(p: {
+  departments: Department[]; data: AgentOrgData; placed: PlacedAgent[];
+  onFocus: (id: string) => void; direct: number; searching: boolean; fill?: boolean;
+}) {
+  const { t } = useTranslation();
+  const [width, setWidth] = useState(0);
+  const [collapsed, setCollapsed] = useState(false);
+  const counts = useMemo(() => new Map(p.departments.map(d => [d.id, agentCount(p.placed, p.data, d.id)])), [p.departments, p.placed, p.data]);
+  const columns = Math.min(4, Math.max(1, Math.floor(width / 256)));
+  const label = t('agentOrg.subdepartments');
+  return (
+    <View style={p.fill && styles.overviewInset} onLayout={e => setWidth(Math.floor(e.nativeEvent.layout.width))}>
+      {!p.searching ? <>
+        <Pressable testID="agent-org-children-toggle" accessibilityRole="button" accessibilityState={{ expanded: !collapsed }}
+          onPress={() => setCollapsed(value => !value)}
+          style={({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [styles.overviewTitle, (hovered || pressed) && { backgroundColor: colors.rowHover }]}>
+          <Ionicons name={collapsed ? 'chevron-forward' : 'chevron-down'} size={15} color={colors.textSecondary} />
+          <Text style={styles.overviewLabel}>{label}</Text>
+          <Text style={styles.overviewCount}>{p.departments.length}</Text>
+          <Text numberOfLines={1} style={styles.overviewHint}>{t('agentOrg.childCounts')}</Text>
+        </Pressable>
+        {!collapsed ? <View testID="agent-org-children-grid" style={styles.folderGrid}>
+          {p.departments.map(child => {
+            const count = counts.get(child.id) ?? 0;
+            return <View key={child.id} style={[styles.folderCell, { width: `${100 / columns}%` }]}>
+              <Pressable testID={`agent-org-child-${child.id}`} accessibilityRole="button"
+                accessibilityLabel={`${child.name} · ${t('agentOrg.agentsCount', { count })}`} onPress={() => p.onFocus(child.id)}
+                style={({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
+                  styles.folderButton, mobileGlowActive() && { backgroundColor: colors.card + '80', borderColor: colors.border + '88' },
+                  (hovered || pressed) && { backgroundColor: colors.tonalBg, borderColor: colors.accent },
+                ]}>
+                <Ionicons name="folder-outline" size={18} color={colors.accent} />
+                <Text numberOfLines={2} style={styles.folderName}>{child.name}</Text>
+                <Text style={styles.folderCount}>{count}</Text>
+                <Ionicons name="chevron-forward" size={14} color={colors.textMuted} />
+              </Pressable>
+            </View>;
+          })}
+        </View> : null}
+      </> : null}
+      <View testID="agent-org-direct-heading" style={styles.overviewTitle} accessibilityRole="header">
+        <Ionicons name="sparkles-outline" size={15} color={colors.textSecondary} />
+        <Text style={styles.overviewLabel}>{t(p.searching ? 'agentOrg.directResults' : 'agentOrg.directAgents')}</Text>
+        <Text style={styles.overviewCount}>{p.direct}</Text>
+        <View style={styles.overviewRule} />
+      </View>
+    </View>
+  );
+}
+
 function DepartmentDetail(p: { data: AgentOrgData; placed: PlacedAgent[]; focus: string | null; phone: boolean; onFocus: (id: string) => void; onBack: () => void; actions: ReactNode; onBulkAssign?: (departmentId: string, nodeIds: string[]) => void; bulkBusy?: boolean;
   fill?: boolean; note?: string; onMove?: (nodeId: string, departmentId: string | null) => void; moveBusy?: boolean; onOpenAgent?: (alias: string) => void; onOpenChat?: (alias: string) => void;
   tab?: 'agents' | 'people'; onTab?: (tab: 'agents' | 'people') => void; people?: ReactNode }) {
@@ -875,7 +927,14 @@ function DepartmentDetail(p: { data: AgentOrgData; placed: PlacedAgent[]; focus:
   const ROW_CAP = 60;
   const shown = filtered.slice(0, ROW_CAP);
   const hidden = filtered.length - shown.length;
-  const children = p.focus ? childrenOf(orgTree(p.data), p.focus) : [];
+  const children = useMemo(() => p.focus ? childrenOf(orgTree(p.data), p.focus) : [], [p.focus, p.data]);
+  const overview = children.length ? <DepartmentOverview departments={children} data={p.data} placed={p.placed}
+    onFocus={p.onFocus} direct={filtered.length} searching={!!needle} fill={p.fill} /> : null;
+  const empty = children.length && !needle ? <Text testID="agent-org-no-agents" style={[styles.note, { padding: spacing.sm }]}>{t('agentOrg.noDirectAgents')}</Text>
+    : <View testID={needle ? 'agent-org-no-results' : 'agent-org-no-agents'} style={styles.empty}>
+      <Ionicons name={needle ? 'search-outline' : 'people-outline'} size={30} color={colors.textMuted} />
+      <Text style={styles.note}>{t(needle ? 'agentOrg.noResults' : 'agentOrg.noAgents')}</Text>
+    </View>;
   const countLabel = children.length ? t('agentOrg.agentsInclusive', { count: agentCount(p.placed, p.data, p.focus) }) : t('agentOrg.agentsCount', { count: agents.length });
   const deptPath = p.focus ? deptPathLabel(orgTree(p.data), p.focus) : '';
   if (p.fill) return (
@@ -886,7 +945,7 @@ function DepartmentDetail(p: { data: AgentOrgData; placed: PlacedAgent[]; focus:
             <Text numberOfLines={1} style={[styles.title, { flexShrink: 1 }]}>{title}</Text>
             <Text testID="agent-org-member-count" style={styles.countDense}>{countLabel}</Text>
           </View>
-          <Text numberOfLines={1} style={styles.treeHeadSub}>{deptPath && deptPath !== title ? `${deptPath} · ` : ''}{p.tab === 'people' ? t('agentOrg.people.sub') : t('agentOrg.directMembers')}</Text>
+          <Text numberOfLines={1} style={styles.treeHeadSub}>{deptPath && deptPath !== title ? `${deptPath} · ` : ''}{p.tab === 'people' ? t('agentOrg.people.sub') : children.length ? t('agentOrg.departmentSummary', { children: children.length, direct: agents.length }) : t('agentOrg.directMembers')}</Text>
         </View>
         {p.onTab ? (
           <View style={styles.segTabs} accessibilityRole="tablist" testID="agent-org-dept-tabs">
@@ -901,7 +960,7 @@ function DepartmentDetail(p: { data: AgentOrgData; placed: PlacedAgent[]; focus:
         ) : null}
         {p.tab !== 'people' ? <View style={[styles.search, styles.searchFill]}>
           <Ionicons name="search-outline" size={15} color={colors.textMuted} />
-          <TextInput testID="agent-org-member-search" value={query} onChangeText={setQuery} placeholder={t('agentOrg.searchAgents')} accessibilityLabel={t('agentOrg.searchAgents')} placeholderTextColor={colors.textMuted} style={[styles.searchInput, { minHeight: 34, paddingVertical: 0 }]} />
+          <TextInput testID="agent-org-member-search" value={query} onChangeText={setQuery} placeholder={t(children.length ? 'agentOrg.searchDirect' : 'agentOrg.searchAgents')} accessibilityLabel={t(children.length ? 'agentOrg.searchDirect' : 'agentOrg.searchAgents')} placeholderTextColor={colors.textMuted} style={[styles.searchInput, { minHeight: 34, paddingVertical: 0 }]} />
         </View> : null}
         {p.tab !== 'people' && p.focus === null && filtered.length > 0 && p.onBulkAssign && p.data.departments.length > 0 ? (
           <View style={styles.bulkAction}>
@@ -930,20 +989,8 @@ function DepartmentDetail(p: { data: AgentOrgData; placed: PlacedAgent[]; focus:
         onPick={id => { const agent = moving; setMoving(null); if (id !== agent.departmentId) p.onMove!(agent.nodeId, id); }} /> : null}
       {p.tab === 'people' ? <View style={{ flex: 1, minHeight: 0 }} testID="agent-org-dept-people">{p.people}</View> : null}
       {p.tab !== 'people' ? <ScrollView ref={memberScroll} testID="agent-org-member-list" style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingHorizontal: spacing.sm, paddingBottom: spacing.md }} keyboardShouldPersistTaps="handled">
-        {children.map(child => (
-          <Pressable key={child.id} testID={`agent-org-child-${child.id}`} accessibilityRole="button" onPress={() => p.onFocus(child.id)}
-            style={({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [styles.agentRowFill, (hovered || pressed) && { backgroundColor: colors.rowHover }]}>
-            <View style={styles.folderBadge}><Ionicons name="folder-outline" size={16} color={colors.textSecondary} /></View>
-            <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: colors.text, fontSize: typeScale.body, fontWeight: '500' }}>{child.name}</Text>
-            <Text style={styles.note}>{t('agentOrg.agentsCount', { count: agentCount(p.placed, p.data, child.id) })}</Text>
-            <Ionicons name="chevron-forward" size={15} color={colors.textMuted} />
-          </Pressable>
-        ))}
-        {children.length && filtered.length ? <View style={[styles.treeDivider, { marginHorizontal: spacing.sm }]} /> : null}
-        {filtered.length ? shown.map(agent => <AgentLine key={agent.nodeId} agent={agent} fill onMove={p.onMove && !p.moveBusy ? () => setMoving(agent) : undefined} onOpen={p.onOpenAgent ? () => p.onOpenAgent!(agent.alias) : undefined} onChat={p.onOpenChat ? () => p.onOpenChat!(agent.alias) : undefined} />) : (children.length ? null : <View testID={agents.length ? 'agent-org-no-results' : 'agent-org-no-agents'} style={styles.empty}>
-          <Ionicons name={agents.length ? 'search-outline' : 'people-outline'} size={30} color={colors.textMuted} />
-          <Text style={styles.note}>{t(agents.length ? 'agentOrg.noResults' : 'agentOrg.noAgents')}</Text>
-        </View>)}
+        {overview}
+        {filtered.length ? shown.map(agent => <AgentLine key={agent.nodeId} agent={agent} fill onMove={p.onMove && !p.moveBusy ? () => setMoving(agent) : undefined} onOpen={p.onOpenAgent ? () => p.onOpenAgent!(agent.alias) : undefined} onChat={p.onOpenChat ? () => p.onOpenChat!(agent.alias) : undefined} />) : empty}
         {hidden > 0 ? <Text testID="agent-org-more" style={[styles.note, { padding: spacing.md }]}>{t('agentOrg.moreAgents', { count: hidden })}</Text> : null}
       </ScrollView> : null}
     </View>
@@ -986,32 +1033,13 @@ function DepartmentDetail(p: { data: AgentOrgData; placed: PlacedAgent[]; focus:
       </DialogFrame> : null}
       <View style={styles.search}>
         <Ionicons name="search-outline" size={17} color={colors.textMuted} />
-        <TextInput testID="agent-org-member-search" value={query} onChangeText={setQuery} placeholder={t('agentOrg.searchAgents')} accessibilityLabel={t('agentOrg.searchAgents')} placeholderTextColor={colors.textMuted} style={styles.searchInput} />
+        <TextInput testID="agent-org-member-search" value={query} onChangeText={setQuery} placeholder={t(children.length ? 'agentOrg.searchDirect' : 'agentOrg.searchAgents')} accessibilityLabel={t(children.length ? 'agentOrg.searchDirect' : 'agentOrg.searchAgents')} placeholderTextColor={colors.textMuted} style={styles.searchInput} />
       </View>
       {(() => {
         const listBody = (
           <>
-            {children.map(child => p.phone ? (
-              <Pressable key={child.id} testID={`agent-org-child-${child.id}`} accessibilityRole="button" onPress={() => p.onFocus(child.id)}
-                style={({ pressed }) => [styles.agentRow, pressed && { backgroundColor: colors.rowHover }]}>
-                <View style={styles.folderBadge}><Ionicons name="folder-outline" size={18} color={colors.textSecondary} /></View>
-                <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: colors.text, fontSize: typeScale.body, fontWeight: '500' }}>{child.name}</Text>
-                <Text style={styles.note}>{t('agentOrg.agentsCount', { count: agentCount(p.placed, p.data, child.id) })}</Text>
-                <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-              </Pressable>
-            ) : (
-              <SettingsRow
-                key={child.id}
-                testID={`agent-org-child-${child.id}`}
-                label={child.name}
-                value={t('agentOrg.agentsCount', { count: agentCount(p.placed, p.data, child.id) })}
-                onPress={() => p.onFocus(child.id)}
-              />
-            ))}
-            {filtered.length ? shown.map(agent => <AgentLine key={agent.nodeId} agent={agent} onOpen={p.onOpenAgent ? () => p.onOpenAgent!(agent.alias) : undefined} onChat={p.onOpenChat ? () => p.onOpenChat!(agent.alias) : undefined} />) : children.length ? null : <View testID={agents.length ? 'agent-org-no-results' : 'agent-org-no-agents'} style={styles.empty}>
-              <Ionicons name={agents.length ? 'search-outline' : 'people-outline'} size={30} color={colors.textMuted} />
-              <Text style={styles.note}>{t(agents.length ? 'agentOrg.noResults' : 'agentOrg.noAgents')}</Text>
-            </View>}
+            {overview}
+            {filtered.length ? shown.map(agent => <AgentLine key={agent.nodeId} agent={agent} onOpen={p.onOpenAgent ? () => p.onOpenAgent!(agent.alias) : undefined} onChat={p.onOpenChat ? () => p.onOpenChat!(agent.alias) : undefined} />) : empty}
             {hidden > 0 ? <Text testID="agent-org-more" style={[styles.note, { paddingVertical: spacing.md }]}>{t('agentOrg.moreAgents', { count: hidden })}</Text> : null}
           </>
         );
@@ -1339,7 +1367,17 @@ const makeStyles = () => StyleSheet.create({
   detailHeadFill: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.md, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   searchFill: { width: 260, maxWidth: '100%', minHeight: 34, paddingHorizontal: spacing.sm },
   agentRowFill: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 48, paddingHorizontal: spacing.sm, borderRadius: radius.item },
-  folderBadge: { width: 30, height: 30, borderRadius: radius.pill, backgroundColor: colors.subtleFill, alignItems: 'center', justifyContent: 'center' },
+  overviewInset: { marginHorizontal: spacing.sm },
+  overviewTitle: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: spacing.sm, borderRadius: radius.item },
+  overviewLabel: { color: colors.text, fontSize: typeScale.body, fontWeight: '600' },
+  overviewCount: { color: colors.textSecondary, fontSize: typeScale.small, fontWeight: '500', fontVariant: ['tabular-nums'], paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: colors.subtleFill },
+  overviewHint: { flexShrink: 1, marginLeft: 'auto', color: colors.textMuted, fontSize: typeScale.small },
+  overviewRule: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
+  folderGrid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -spacing.xs },
+  folderCell: { paddingHorizontal: spacing.xs, paddingBottom: spacing.sm },
+  folderButton: { flexDirection: 'row', flex: 1, minHeight: 46, alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, backgroundColor: colors.card, borderColor: colors.border, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.control },
+  folderName: { flex: 1, minWidth: 0, color: colors.text, fontSize: typeScale.body, fontWeight: '500' },
+  folderCount: { color: colors.textSecondary, fontSize: typeScale.small, fontVariant: ['tabular-nums'], fontWeight: '500' },
   liveDot: { position: 'absolute', right: -1, bottom: -1, width: 10, height: 10, borderRadius: radius.pill, borderWidth: 2, borderColor: colors.card },
   ownerCol: { maxWidth: 120, flexShrink: 1, color: colors.textMuted, fontSize: typeScale.small, textAlign: 'right' },
   rowActionSlot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6, flexShrink: 0 },
