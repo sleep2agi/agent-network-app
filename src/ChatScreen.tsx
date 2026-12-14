@@ -3746,6 +3746,23 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }
     if (prefetched && prefetched.node_id === wanted) {
       setResolvedTarget({ scope: scopeToken, node: prefetched });
+      // #6225：命中预取后 0ms 秒开且不闪 loading，同时后台发单节点定向 force 刷新，
+      // 拿到最新 opencode_catalog 立即同步给 resolvedTarget 与 authorizedTarget（失败静默保留 prefetched）。
+      const startedScope = typeof effectiveScope !== 'undefined' ? effectiveScope : null;
+      void (async () => {
+        try {
+          const { matches } = await fetchHubNode(cfg, { nodeId: wanted, force: true });
+          if (!live || (startedScope !== null && typeof effectiveScopeRef !== 'undefined' && effectiveScopeRef.current !== startedScope)) return;
+          if (matches.length !== 1 || matches[0].node_id !== wanted) return;
+          const fresh = matches[0];
+          setResolvedTarget({ scope: scopeToken, node: fresh });
+          if (typeof setAuthorizedTarget === 'function') {
+            setAuthorizedTarget({ scope: scopeToken, node: fresh, status: 'ready' });
+          }
+        } catch {
+          // 静默忽略后台刷新失败，保留已有 prefetched 画面不回闪错误
+        }
+      })();
       return () => { live = false; };
     }
     (async () => {

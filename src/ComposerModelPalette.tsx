@@ -81,6 +81,8 @@ import {
   paletteCatalogModels,
   paletteCurrentKey,
   paletteView,
+  resolvePaletteCatalogBaseline,
+  resolvePaletteCatalogFailureFallback,
   setScopedCatalogCache,
   setScopedRuntimeModelsCache,
   type CatalogCacheScope,
@@ -298,22 +300,23 @@ export default function ComposerModelPalette({
     node && isOpenCodeV2Node(node) ? runtimeModelsScope : null
   ), [node?.node_id, node?.runtime, node?.opencode_generation, node?.config_snapshot?.flags?.opencodeGeneration, runtimeModelsScope]);
 
+  // #6225：非空节点自报清单优先作为最新首帧基线（避免 24h 旧缓存反杀新渠道），自报为空时才用同域缓存 0ms 兜底。
+  const initialCatalogSeed = useMemo(() => {
+    const cachedCatalog = catalogCacheScope ? getScopedCatalogCache(catalogCacheScope) : null;
+    const reported = node && isOpenCodeV2Node(node)
+      ? reportedCatalogWithVariants(node.opencode_catalog, node.opencode_catalog_variants)
+      : [];
+    const reportedSnapshot = reported.length ? ({ models: reported } as PaletteCatalogSnapshot) : null;
+    return resolvePaletteCatalogBaseline({ cachedCatalog, reportedSnapshot });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Frame-0 initial seed only; subsequent updates flow through the catalog effect.
+  }, []);
   // 清单不是这台节点自己的（来自同类节点）时的说明；null = 来源就是这台节点。
-  const [catalogNote, setCatalogNote] = useState<string | null>(() => (
-    catalogCacheScope ? (getScopedCatalogCache(catalogCacheScope)?.note ?? null) : null
-  ));
-  // #6164：同域会话级目录缓存优先秒开（零白屏等待 queue/poll），其次用节点自报清单首帧直出。
-  const [catalog, setCatalog] = useState<{ snapshot: PaletteCatalogSnapshot | null; loading: boolean; error: string | null }>(() => {
-    if (catalogCacheScope) {
-      const cached = getScopedCatalogCache(catalogCacheScope);
-      if (cached) return { snapshot: cached.snapshot, loading: false, error: null };
-    }
-    if (node && isOpenCodeV2Node(node)) {
-      const reported = reportedCatalogWithVariants(node.opencode_catalog, node.opencode_catalog_variants);
-      if (reported.length) return { snapshot: { models: reported } as PaletteCatalogSnapshot, loading: false, error: null };
-    }
-    return { snapshot: null, loading: true, error: null };
-  });
+  const [catalogNote, setCatalogNote] = useState<string | null>(() => initialCatalogSeed.note);
+  const [catalog, setCatalog] = useState<{ snapshot: PaletteCatalogSnapshot | null; loading: boolean; error: string | null }>(() => ({
+    snapshot: initialCatalogSeed.snapshot,
+    loading: initialCatalogSeed.loading,
+    error: null,
+  }));
   // #4976 —— 终态是错误时必须能重来一次（超时/节点暂时没回），不要求用户关掉面板重开。
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   // 2026-11-21 admin：ACP runtime 没有目录可读，改为「输入模型 id + 写节点配置」。
@@ -497,27 +500,41 @@ export default function ComposerModelPalette({
     // 档位也来自节点自报（opencode_catalog_variants，admin 2026-11-11「有没有让他正常上报」）。
     const reported = reportedCatalogWithVariants(node.opencode_catalog, node.opencode_catalog_variants);
     const reportedSnapshot = reported.length ? { models: reported } as PaletteCatalogSnapshot : null;
-    if (cachedCatalog) {
-      setCatalogNote(cachedCatalog.note);
-      setCatalog(prev => (!prev.loading && !prev.error && catalogSnapshotsEqual(prev.snapshot, cachedCatalog.snapshot)
+    // #6225：reportedSnapshot 非空时作为最新基线（若与 24h 旧缓存不同则立即更新画面并回写缓存、清除旧 peer note）；
+    // cachedCatalog 仅在 reportedSnapshot 为空时用于 0ms 首帧兜底。
+    const baseline = resolvePaletteCatalogBaseline({ cachedCatalog, reportedSnapshot });
+    setCatalogNote(baseline.note);
+    if (reportedSnapshot) setCatalog({ snapshot: reportedSnapshot, loading: false, error: null });
+    else if (baseline.snapshot) {
+      const baseSnapshot = baseline.snapshot;
+      setCatalog(prev => (!prev.loading && !prev.error && catalogSnapshotsEqual(prev.snapshot, baseSnapshot)
         ? prev
-        : { snapshot: cachedCatalog.snapshot, loading: false, error: null }));
+        : { snapshot: baseSnapshot, loading: false, error: null }));
     } else {
-      setCatalogNote(null);
       setCatalog({ snapshot: null, loading: true, error: null });
     }
-    // daemon 代读失败时：有同域缓存优先保留缓存（失权除外），其次用节点自报清单，没有才显示翻译过的原因。
+    if (baseline.shouldPersist && baseline.snapshot && catalogCacheScope) {
+      setScopedCatalogCache(catalogCacheScope, baseline.snapshot, { note: baseline.note });
+    }
+    // daemon 代读失败或无 daemon 绑定时：非失权错误优先回退到非空 reportedSnapshot（并回写缓存），
+    // 仅当 reportedSnapshot 为空时才保留 cachedCatalog；都没有才退到同类节点或翻译过的原因。
     const failWith = (error: string | undefined) => {
-      if (catalogCacheScope && isConfigAuthLossError(error)) {
+      const authLoss = isConfigAuthLossError(error);
+      if (catalogCacheScope && authLoss) {
         clearScopedCatalogCache(catalogCacheScope);
-      } else if (cachedCatalog) {
-        setCatalog(prev => (!prev.loading && !prev.error && catalogSnapshotsEqual(prev.snapshot, cachedCatalog.snapshot)
+      }
+      const fallback = resolvePaletteCatalogFailureFallback({ cachedCatalog, reportedSnapshot, authLoss });
+      if (fallback) {
+        setCatalogNote(fallback.note);
+        if (fallback.shouldPersist && catalogCacheScope) {
+          setScopedCatalogCache(catalogCacheScope, fallback.snapshot, { note: fallback.note });
+        }
+        if (reportedSnapshot) { setCatalog({ snapshot: reportedSnapshot, loading: false, error: null }); return; }
+        setCatalog(prev => (!prev.loading && !prev.error && catalogSnapshotsEqual(prev.snapshot, fallback.snapshot)
           ? prev
-          : { snapshot: cachedCatalog.snapshot, loading: false, error: null }));
-        setCatalogNote(cachedCatalog.note);
+          : { snapshot: fallback.snapshot, loading: false, error: null }));
         return;
       }
-      if (reportedSnapshot) { setCatalog({ snapshot: reportedSnapshot, loading: false, error: null }); return; }
       // admin 2026-11-11（天马总运维截图）：手动启动、旧版本的节点既没人代读也没自报，面板只剩一段红字，
       // 连换模型都做不到。先用同 runtime 其他节点自报的清单兜底，并写明来源；都没有才显示原因。
       void fetchHubNodes(cfgRef.current).then(result => {
@@ -531,12 +548,6 @@ export default function ComposerModelPalette({
         }
       }).catch(() => { if (live) setCatalog({ snapshot: null, loading: false, error: catalogErrorText(error) }); });
     };
-    // admin 2026-11-13 / #6176 PR 2B：V2 节点有 daemon 时代读要排队 + 轮询（最长 15s），转圈很久。
-    // 节点自报清单或本地持久化目录优先 0ms 秒出，代读回来静默更新并写入持久化缓存；代读失败保持自报/缓存清单。
-    if (!cachedCatalog) {
-      if (reportedSnapshot) setCatalog({ snapshot: reportedSnapshot, loading: false, error: null });
-      if (reportedSnapshot && catalogCacheScope) setScopedCatalogCache(catalogCacheScope, reportedSnapshot, { note: null });
-    }
     const daemonNodeId = nodeProviderDaemon(node);
     if (!daemonNodeId) {
       // A node started by hand (`anet node start`, opencode-cli co-presence) has no daemon
