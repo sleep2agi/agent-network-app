@@ -56,7 +56,7 @@ import NavRailFixtureScreen, { readNavRailFixture } from './src/NavRailFixtureSc
 import { hubSectionForScreen, screenForHubSection, type HubSection } from './src/hub-scope-demo';
 import HostSupervisorPickerScreen from './src/HostSupervisorPickerScreen';
 import CreateNodeWizardScreen from './src/CreateNodeWizardScreen';
-import LocalQuickCreateScreen from './src/LocalQuickCreateScreen';
+import LocalQuickCreateScreen, { type QuickCreateDraft } from './src/LocalQuickCreateScreen';
 import SettingsScreen from './src/SettingsScreen';
 import { rememberSettingsCategory, requestSettingsDetail, settingsDetailFromQuery } from './src/settings-model';
 import AgentsScreen from './src/AgentsScreen';
@@ -154,7 +154,7 @@ import { elevated, buttonStyle, buttonTextStyle } from './src/elevation';
 const PHONE_BANNER_SCREENS: ReadonlySet<string> = new Set(['agents', 'tasks', 'messages', 'server', 'scheduled']);
 
 type Screen =
-  | { name: 'login' }
+  | { name: 'login'; fromQuickCreate?: QuickCreateDraft }
   | { name: 'org' }
   | { name: 'agents'; filter?: AgentListFilter }  // filter: 服务器页的状态卡片 / 分组行带过来的
   | { name: 'tasks' }
@@ -178,7 +178,7 @@ type Screen =
   | { name: 'hubEnv' }                      // 服务器管理侧栏 · Hub 环境变量/密钥名（真实 GET /api/secrets；只显示名字）
   | { name: 'hubProviders'; back?: Screen }  // 当前网络的真实 Hub Provider 配置及显式 Daemon 下发
   | { name: 'picker' }       // #338 RFC-026 §9.4 host_supervisor picker (modal-style, back returns to agents)
-  | { name: 'quickCreate' }  // #5997 桌面端一屏本机极速创建节点（2 次点击直达聊天）
+  | { name: 'quickCreate'; draft?: QuickCreateDraft }  // #5997 桌面端一屏本机极速创建节点（2 次点击直达聊天）
   | { name: 'wizard'; daemon: HostSupervisorDaemon; back?: Screen };  // back: 从某台 daemon 的管理页进来时,返回回到那一页
 
 /** Hub 服务器概览点机器行:进该 daemon 的管理域(节点设置 + 虚拟机域设置)。 */
@@ -1137,7 +1137,7 @@ function AppRoot() {
       {/* 0.2.107 手机系统通知:登出(cfg=null)也要挂着,好让运行时停掉轮询和前台服务。 */}
       {Platform.OS === 'android' || Platform.OS === 'ios' ? <MobileNotifier cfg={cfg} onOpenChat={(alias, messageId) => setScreen({ name: 'chat', alias, ...(messageId ? { focusTaskId: messageId, focusSilent: true } : {}) })} onOpenTask={taskId => setScreen({ name: 'taskDetail', taskId })} onOpenRequirement={(requirementId, networkId) => openTaskRef(requirementId, networkId, cfg, setScreen)} /> : null}
       {screen.name === 'login' || !cfg ? (
-        tauriDesktop && !reauthProfile && !showRemoteLogin ? (
+        tauriDesktop && !reauthProfile && !showRemoteLogin && !(cfg && screen.name === 'login' && screen.fromQuickCreate) ? (
           <FirstRunScreen
             busy={localHubStarting}
             stage={localHubStage}
@@ -1189,8 +1189,12 @@ function AppRoot() {
             setReauthProfile(null);
             await activateProfile(fallback.profileId);
           } : undefined}
-          // 「添加账号」:当前账号还登录着(cfg 在)→ 可以取消,回到设置;登录成功时 saveConfig 新增账号、不动当前这个。
-          onCancelAdd={cfg && !reauthProfile ? () => setScreen({ name: 'settings' }) : undefined}
+          // 添加账号取消后回到原入口，不登出或重建当前的本地工作区。
+          onCancelAdd={cfg && !reauthProfile ? () => setScreen(
+            screen.name === 'login' && screen.fromQuickCreate
+              ? { name: 'quickCreate', draft: screen.fromQuickCreate }
+              : { name: 'settings' },
+          ) : undefined}
           // #6241: 首次桌面端误选「使用已有 Hub 登录」后，提供一键返回「本机试用 / 本地模式」入口。
           onBackToLocal={canReturnToLocalFromLogin({
             isDesktop: tauriDesktop,
@@ -1390,6 +1394,8 @@ function AppRoot() {
                 // #6166 — keep LocalQuickCreateScreen mounted when desktop window narrows <860px.
                 <LocalQuickCreateScreen
                   cfg={cfg}
+                  initialDraft={screen.draft}
+                  onConnectHub={draft => setScreen({ name: 'login', fromQuickCreate: draft })}
                   onClose={() => setScreen({ name: 'agents' })}
                   onCreated={(alias, networkId) => setScreen({ name: 'chat', alias, networkId })}
                   onOpenWizard={daemon => setScreen({ name: 'wizard', daemon, back: { name: 'quickCreate' } })}
@@ -1753,6 +1759,8 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
   : screen.name === 'quickCreate' ? (
     <LocalQuickCreateScreen
       cfg={cfg}
+      initialDraft={screen.draft}
+      onConnectHub={draft => setScreen({ name: 'login', fromQuickCreate: draft })}
       onClose={() => setScreen({ name: 'agents' })}
       onCreated={(alias, networkId) => setScreen({ name: 'chat', alias, networkId })}
       onOpenWizard={daemon => setScreen({ name: 'wizard', daemon, back: { name: 'quickCreate' } })}

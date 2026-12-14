@@ -84,6 +84,8 @@ import {
 } from './create-node-workdir';
 import { describeDaemonCapability } from './daemon-capability';
 import { isTauriDesktop } from './desktop-download';
+import { isWindowsTauriShell } from './window-shell';
+import { describeWindowsRuntimeRefusalError } from './windows-runtime-boundaries';
 import {
   installLocalDaemonForHub,
   scanLocalDaemonForHub,
@@ -111,14 +113,27 @@ import {
   shortUnavailableRuntimeReason,
   shouldShowNameError,
   suggestDefaultNodeName,
+  windowsQuickCreateAlternatives,
   type ClassifiedQuickRuntime,
 } from './local-quick-create';
 import { checkNodeName, describeNodeNameRejection, normalizeNodeName } from './node-name';
 import { colors, onThemeChange, radius } from './theme';
 
+/** Kept only in this window while the user considers signing in to another Hub. */
+export interface QuickCreateDraft {
+  scopeKey: string;
+  daemonId: string;
+  name: string | null;
+  workdir: string | null;
+}
+
+const WINDOWS_GUIDE = 'https://www.anet.sh/guide/getting-started#local-runtimes';
+
 export interface LocalQuickCreateScreenProps {
   cfg: HubConfig;
   onClose: () => void;
+  initialDraft?: QuickCreateDraft;
+  onConnectHub: (draft: QuickCreateDraft) => void;
   /** 节点创建并确认上线后，直接打开新节点聊天页。 */
   onCreated: (alias: string, networkId?: string) => void;
   /** 「更多选项」里提供的高级向导入口（需要自定义 Provider / 高级 flags 时使用）。 */
@@ -143,6 +158,8 @@ function insetFocusRingStyle(ringColor: string) {
 export default function LocalQuickCreateScreen({
   cfg,
   onClose,
+  initialDraft,
+  onConnectHub,
   onCreated,
   onOpenWizard,
 }: LocalQuickCreateScreenProps) {
@@ -214,6 +231,8 @@ export default function LocalQuickCreateScreen({
   const [existingAliases, setExistingAliases] = useState<string[]>([]);
   const [selectedDaemonId, setSelectedDaemonId] = useState<string | null>(null);
   const [hostMenuOpen, setHostMenuOpen] = useState(false);
+  const pendingDraft = useRef(initialDraft);
+  const [guideUnavailable, setGuideUnavailable] = useState(false);
 
   // ── 2. 本机 daemon 一键启动（含首次安装 1 句人话确认 + 同步防连点锁）──
   const [installConfirmed, setInstallConfirmed] = useState(() => loadLocalDaemonInstallConfirmed());
@@ -322,6 +341,18 @@ export default function LocalQuickCreateScreen({
         setDaemons([]);
       } else {
         setDaemons(supRes.daemons);
+        const draft = pendingDraft.current;
+        pendingDraft.current = undefined;
+        if (draft && draft.scopeKey === targetScope
+          && supRes.daemons.some(d => d.daemon_node_id === draft.daemonId)) {
+          setSelectedDaemonId(draft.daemonId);
+          if (draft.name !== null) {
+            setName(draft.name);
+            setNameManuallyEdited(true);
+          }
+          setWorkdirEdited(draft.workdir);
+          if (draft.workdir) setMoreOpen(true);
+        }
       }
       setLocalScan(scanRes);
       setAuthMe(meRes);
@@ -405,6 +436,11 @@ export default function LocalQuickCreateScreen({
     () => classifyRuntimesForDaemon(selectedDaemon),
     [selectedDaemon],
   );
+  const unavailableOnWindows = windowsQuickCreateAlternatives(
+    selectedDaemon, classifiedRuntimes, localScan, isWindowsTauriShell(Platform.OS),
+  );
+  // A pre-capability Hub can still return a Windows refusal on submit or on poll.
+  const windowsRefusal = phase === 'error' && !!describeWindowsRuntimeRefusalError(statusMsg);
   const { primaryItems, advancedSelectable, onlyCompatibleSelectable } = useMemo(
     () => partitionQuickCreateRuntimes(classifiedRuntimes),
     [classifiedRuntimes],
@@ -457,9 +493,8 @@ export default function LocalQuickCreateScreen({
 
   useEffect(() => {
     if (nameManuallyEdited) return;
-    const targetRt = activeRuntime?.def.id ?? runtimeId;
-    setName(suggestDefaultNodeName(targetRt, existingAliases));
-  }, [activeRuntime?.def.id, runtimeId, existingAliases, nameManuallyEdited]);
+    setName(suggestDefaultNodeName(activeRuntime?.def.id ?? '', existingAliases));
+  }, [activeRuntime?.def.id, existingAliases, nameManuallyEdited]);
 
   // ── 轮询新节点上线：确认上线后再自动进入聊天页 ──
   useEffect(() => {
@@ -932,10 +967,12 @@ export default function LocalQuickCreateScreen({
       } else {
         submittingRef.current = false;
         setPhase('error');
-        const humanErr = describeNodeNameRejection(res.error, cleanName, 'hub')
-          ?? describeCopresenceError({ error: res.error, field: res.field, runtime: activeRuntime.def.id })
-          ?? describeWorkdirError(res.error)
-          ?? res.error;
+        const humanErr = describeWindowsRuntimeRefusalError(res.error)
+          ? res.error
+          : describeNodeNameRejection(res.error, cleanName, 'hub')
+            ?? describeCopresenceError({ error: res.error, field: res.field, runtime: activeRuntime.def.id })
+            ?? describeWorkdirError(res.error)
+            ?? res.error;
         setStatusMsg(`创建失败：${humanErr}`);
       }
     } catch (err) {
@@ -1502,6 +1539,48 @@ export default function LocalQuickCreateScreen({
                       >
                         {primaryItems.map((item, idx) => renderRuntimeRow(item, primaryItems, idx))}
                       </View>
+                    </View>
+                  ) : null}
+
+                  {(unavailableOnWindows.length > 0 || windowsRefusal) ? (
+                    <View style={styles.windowsGuidance} testID="quick-create-windows-guidance">
+                      <Text style={[styles.softNoticeBody, { color: palette.textSecondary }]}>
+                        {unavailableOnWindows.length
+                          ? `Windows 快速创建暂不支持 ${unavailableOnWindows.join(' 和 ')}，可连接团队的已有节点。`
+                          : '这台 Windows 电脑不支持当前创建方式，可连接团队的已有节点。'}
+                      </Text>
+                      <View style={styles.noticeActions}>
+                        <Pressable
+                          accessibilityRole="button"
+                          testID="quick-create-connect-hub"
+                          onPress={() => onConnectHub({
+                            scopeKey,
+                            daemonId: selectedDaemon.daemon_node_id,
+                            name: nameManuallyEdited ? name : null,
+                            workdir: workdirEdited,
+                          })}
+                          disabled={busy || codexInstallBusy || rechecking || codexLoginBusy}
+                          style={styles.inlineTextBtn}
+                        >
+                          <Text style={[styles.inlineTextBtnLabel, { color: palette.link }]}>连接已有 Hub</Text>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="link"
+                          testID="quick-create-windows-guide"
+                          onPress={async () => {
+                            const opened = await openExternal(WINDOWS_GUIDE).catch(() => false);
+                            if (aliveRef.current) setGuideUnavailable(!opened);
+                          }}
+                          style={styles.inlineTextBtn}
+                        >
+                          <Text style={[styles.inlineTextBtnLabel, { color: palette.link }]}>Windows 接入指南 ↗</Text>
+                        </Pressable>
+                      </View>
+                      {guideUnavailable ? (
+                        <Text selectable style={[styles.softNoticeBody, { color: palette.text }]} accessibilityLiveRegion="polite">
+                          浏览器未能打开，请复制链接访问 {WINDOWS_GUIDE}
+                        </Text>
+                      ) : null}
                     </View>
                   ) : null}
 
@@ -2135,7 +2214,7 @@ export default function LocalQuickCreateScreen({
                           },
                         ]}
                       >
-                        {statusMsg}
+                        {windowsRefusal ? '无法在当前主机上创建，请换一台主机或连接已有 Hub。' : statusMsg}
                       </Text>
                     </View>
                   ) : null}
@@ -2308,6 +2387,13 @@ const makeStyles = () => StyleSheet.create({
     borderRadius: radius.control,
     padding: 16,
     gap: 12,
+  },
+  windowsGuidance: {
+    gap: 2,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    borderRadius: radius.control,
+    backgroundColor: colors.subtleFill,
   },
   softNoticeTitle: {
     fontSize: 15,

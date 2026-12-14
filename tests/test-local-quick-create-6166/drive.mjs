@@ -1056,6 +1056,56 @@ try {
     await ctx.close();
   }
 
+  // #6251: stale readiness must not enable a runtime rejected by this Windows host.
+  {
+    const local = {
+      ...DAEMON_LOCAL_5,
+      host_platform: 'win32',
+      default_workdir_root: 'C:/workspace',
+      runtimes_supported: ['claude-agent-sdk', 'codex-app-server', 'codex-sdk', 'opencode-cli'],
+      windows_runtime_boundaries: Object.fromEntries(['codex-app-server', 'codex-sdk', 'opencode-cli'].map(runtime =>
+        [runtime, { runtime, daemon_create_supported: false, cli_path_available: true }])),
+      runtime_readiness: {
+        ...DAEMON_LOCAL_5.runtime_readiness,
+        'claude-agent-sdk': { state: 'not_logged_in' },
+      },
+    };
+    const { ctx, page } = await openQuickCreate(browser, {
+      url: server.url, fixture: { daemons: [local, DAEMON_REMOTE_GPU], scan: LOCAL_SCAN_BASE },
+    });
+    const byId = id => page.locator(`[data-testid="${id}"]`);
+    await byId('quick-create-connect-hub').waitFor();
+    assert((await byId('quick-create-submit').innerText()).trim() === '登录'
+      && !(await byId('quick-create-runtime-codex-app-server').count())
+      && !(await byId('quick-create-runtime-opencode-cli').count()),
+      '#6251 Windows blocks stale ready and missing CLI entries before create/install');
+    await byId('quick-create-name-input').fill('测试工作区');
+    await page.evaluate(() => { window.__qc.pickedDir = 'C:/workspace/demo'; });
+    await byId('quick-create-more-toggle').click();
+    await byId('quick-create-pick-dir').click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="quick-create-workdir-value"]')?.textContent === 'C:/workspace/demo');
+    await byId('quick-create-connect-hub').click();
+    await byId('login-cancel-add').click();
+    await byId('quick-create-workdir-value').waitFor();
+    assert(await byId('quick-create-name-input').inputValue() === '测试工作区'
+      && await byId('quick-create-workdir-value').textContent() === 'C:/workspace/demo'
+      && await page.evaluate(() => !window.__qc.createCalls.length && !window.__qc.installStartCalls),
+      '#6251 Cancel Hub sign-in returns to the original host and draft without side effects');
+    await byId('quick-create-host-toggle').click();
+    await byId('quick-create-host-opt-d_remote_gpu').click();
+    await byId('quick-create-runtime-codex-app-server').click();
+    assert(!(await byId('quick-create-windows-guidance').count())
+      && await byId('quick-create-workdir-value').textContent() === '自动',
+      '#6251 Remote selection removes local Windows guidance and the local path');
+    await byId('quick-create-submit').click();
+    await page.waitForFunction(() => window.__qc.createCalls.length > 0);
+    const calls = await page.evaluate(() => window.__qc.createCalls);
+    assert(calls.length === 1 && calls[0].daemon_node_id === 'd_remote_gpu'
+      && calls[0].node_spec.runtime === 'codex-app-server' && calls[0].node_spec.name === '测试工作区',
+      '#6251 A supporting remote host receives exactly one Codex request');
+    await ctx.close();
+  }
+
   console.log('\nALL #6166 + #6237 PLAYWRIGHT DRIVE ASSERTIONS PASSED!');
 } finally {
   await browser.close();
