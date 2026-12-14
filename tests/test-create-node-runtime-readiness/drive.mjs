@@ -161,32 +161,33 @@ for (const vp of VIEWPORTS) {
 
       const sdk0 = await runtimeRow(page, 'claude-agent-sdk');
       ck(`${tag} wizard: initial runtime is the first usable one (Claude Agent SDK, checked)`, !!sdk0?.checked && !sdk0.disabled);
-      const group = page.getByRole('button', { name: /这台机器上暂时用不了/ });
+      // #6197 R0 (#88437): 不可用 AI 直接以「尚未启用 · M」默认展开展示，单项点「如何启用」按需展开建议与可选命令，当前选择不变。
+      const groupHeader = page.locator(q('create-runtime-group-unavailable'));
       const unavailable = [
-        { name: 'Grok', reason: '未安装', command: null },
-        { name: 'Codex SDK（兼容模式）', reason: '未登录', command: 'codex login --device-auth' },
+        { id: 'grok-build-acp', name: 'Grok', reason: '未安装 CLI', command: null },
+        { id: 'codex-sdk', name: 'Codex SDK（兼容模式）', reason: '未登录', command: 'codex login --device-auth' },
       ];
-      const help = page.getByText('怎么解决', { exact: true });
-      const copy = page.getByRole('button', { name: '复制', exact: true });
-      ck(`${tag} wizard: unavailable group is visible`, await group.isVisible());
-      for (const { name } of unavailable) ck(`${tag} wizard: ${name} initially hidden`, !await page.getByText(name, { exact: true }).isVisible());
-      await group.click();
-      for (const { name, reason, command } of unavailable) {
-        const row = page.getByRole('button').filter({ has: page.getByText(name, { exact: true }) });
-        const why = row.getByText(reason, { exact: true });
+      ck(`${tag} wizard: unavailable group is visible`, await groupHeader.isVisible() && ((await groupHeader.textContent()) || '').includes('尚未启用 · 2'));
+      for (const { id, name, reason, command } of unavailable) {
+        const row = page.locator(q(`unavailable-row-${id}`));
+        const why = page.locator(q(`unavailable-reason-${id}`));
+        const toggle = page.locator(q(`unavailable-help-toggle-${id}`));
+        const panel = page.locator(q(`unavailable-help-panel-${id}`));
+        const copy = page.locator(q(`unavailable-help-copy-${id}`));
         await why.waitFor();
-        ck(`${tag} wizard: ${name} shows short reason only`, await why.isVisible() && !await help.isVisible() && !await copy.isVisible());
+        ck(`${tag} wizard: ${name} visible directly with short reason`,
+          await row.isVisible() && ((await why.textContent()) || '') === reason && !await panel.isVisible());
         const rb = await row.boundingBox(), wb = await why.boundingBox();
         ck(`${tag} wizard: ${name} reason fits row`, rb && wb && wb.x >= rb.x - 1 && wb.x + wb.width <= rb.x + rb.width + 1);
-        await row.click();
-        await help.waitFor();
-        ck(`${tag} wizard: ${name} command availability`, command ? await page.getByText(command, { exact: true }).isVisible() && await copy.isVisible() : !await copy.isVisible());
+        await toggle.click();
+        await panel.waitFor();
+        ck(`${tag} wizard: ${name} command availability`,
+          command ? await page.getByText(command, { exact: true }).isVisible() && await copy.isVisible() : await copy.count() === 0);
         ck(`${tag} wizard: opening ${name} keeps Claude selected`, !!(await runtimeRow(page, 'claude-agent-sdk'))?.checked && await page.getByRole('radio', { checked: true }).count() === 1);
-        await row.click();
-        await help.waitFor({ state: 'hidden' });
+        await toggle.click();
+        await panel.waitFor({ state: 'hidden' });
       }
       ck(`${tag} wizard: no horizontal overflow`, await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      await group.click();
       // (6) 未检测:可选
       ck(`${tag} wizard: unknown runtime shows 「未检测」`, ((await textOf(page, 'runtime-unchecked-claude-code-cli')) || '').includes('未检测'));
       await page.locator(q('runtime-row-claude-code-cli')).click();
