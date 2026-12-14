@@ -832,6 +832,7 @@ try {
 
     // Release hold -> hot_applied completes (saveToVault fails -> light note, node STILL succeeds!)
     await page.evaluate(() => {
+      window.__s6230.putMode = 'ok';
       for (const rec of window.__s6230.pendingReqs.values()) rec.hold = false;
     });
     await page.locator(tid(`${baseId}-saved`)).waitFor({ timeout: 8000 });
@@ -1182,6 +1183,7 @@ try {
       }
 
       await page.evaluate(() => {
+        window.__s6230.putMode = 'ok';
         for (const rec of window.__s6230.pendingReqs.values()) rec.hold = false;
       });
       await page.locator(tid(`${baseId}-saved`)).waitFor({ timeout: 8000 });
