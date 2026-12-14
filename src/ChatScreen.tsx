@@ -39,6 +39,8 @@ import {
 } from './local-node-attachments';
 import { ensureLocalNodesForScope, localNodeLogsScope, peekNodeIdForAlias } from './local-node-logs';
 import ChatProcessPanel from './ChatProcessPanel';
+import PeerTaskActivity from './PeerTaskActivity';
+import { isPeerDispatch } from './peer-task-activity';
 import {
   activateChatProcessScope,
   buildRemoteProcessTurn,
@@ -6628,6 +6630,15 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                     </Pressable>
                   </View>
                 </View>
+                ) : null}
+                {!sender.isCurrentUser && !secretCard && isPeerDispatch(item, outgoing) ? (
+                  <PeerTaskActivity
+                    key={item.task_id}
+                    task={item}
+                    outgoing={outgoing}
+                    request={stripRenderedAttachmentBoilerplate(cleanAttachmentDebugText(sentQuoted.body), sentRenderedNames)}
+                    result={stripRenderedAttachmentBoilerplate(cleanAttachmentDebugText(replyQuoted.body), replyRenderedNames)}
+                  />
                 ) : null}
                 </>
                 )}
