@@ -49,6 +49,13 @@ export function switchHubProviderProtocol(form: HubProviderForm, protocol: HubPr
 }
 
 export const HUB_PROTOCOL_LABELS = {
+  'openai-responses': 'OpenAI Responses',
+  'openai-chat-completions': 'OpenAI Chat Completions',
+  'anthropic-messages': 'Anthropic Messages',
+} satisfies Record<HubProviderProtocol, string>;
+
+// Where the service name already labels a tile, retain both OpenAI API names.
+export const HUB_PROTOCOL_SHORT_LABELS = {
   'openai-responses': 'Responses',
   'openai-chat-completions': 'Chat Completions',
   'anthropic-messages': 'Messages',

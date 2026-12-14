@@ -455,7 +455,16 @@ async function checkProviderProtocols() {
   const { ctx, page, pageErrors } = await openProviderPage({ width: 1280, height: 900 }, makeFixture({}));
   const get = id => page.getByTestId('hub-provider-' + id);
   try {
+    const summaryNames = async () => get('protocol-summary').innerText();
+    const names = ['OpenAI Responses', 'OpenAI Chat Completions', 'Anthropic Messages'];
+    await get('preset-openai').click();
+    const openai = await summaryNames();
+    ck('OpenAI names both APIs without claiming Messages',
+      names.slice(0, 2).every(name => openai.includes(name)) && !openai.includes('Messages'));
     await get('preset-deepseek').click();
+    const configured = await summaryNames();
+    ck('DeepSeek lists three distinct APIs on the collapsed form',
+      names.every(name => configured.includes(name)) && configured.includes('3 种协议') && !configured.includes('双协议'));
     await get('advanced-toggle').click();
     await get('protocol-anthropic-messages').click();
     assert.equal(await get('field-baseUrl').inputValue(), 'https://api.deepseek.com/anthropic');
@@ -476,13 +485,14 @@ async function checkProviderProtocols() {
     ck('Three protocol URLs survive primary changes and one save', (await get('tested-protocol').innerText()).includes('Responses'));
     const card = get('test-result-deepseek');
     const tests = [
-      ['probe-deepseek-anthropic-messages', 'Messages'],
-      ['probe-deepseek-openai-chat-completions', 'Chat Completions'],
-      ['test-deepseek', 'Responses'],
+      ['probe-deepseek-anthropic-messages', 'Anthropic Messages'],
+      ['probe-deepseek-openai-chat-completions', 'OpenAI Chat Completions'],
+      ['test-deepseek', 'OpenAI Responses'],
     ];
     const summary = get('verification-deepseek');
     await summary.getByText('已验证 1/3').waitFor({ timeout: 4500 });
     for (const [button, name] of tests) {
+      assert((await get(button).innerText()).includes(name));
       await get(button).click();
       await card.getByText(new RegExp('^' + name + ' ·')).waitFor({ timeout: 4500 });
     }

@@ -3,7 +3,7 @@ import { ActivityIndicator, Platform, Pressable, ScrollView, View, useWindowDime
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import ProviderMark from './ProviderMark';
-import HubProviderRoutes from './HubProviderRoutes';
+import HubProviderRoutes, { HubProviderProtocolSummary } from './HubProviderRoutes';
 import { fetchHostSupervisors, fetchHubNodes, fetchNodeStatus, type HubConfig, type HubNode, type HostSupervisorDaemon } from './api';
 import {
   readHubProviderCatalogInfo,
@@ -53,6 +53,7 @@ import { readHubTokenNames } from './hub-token-management-api';
 import {
   EMPTY_HUB_PROVIDER,
   HUB_PROTOCOL_LABELS,
+  HUB_PROTOCOL_SHORT_LABELS,
   HUB_PROVIDER_PROTOCOLS,
   isValidHubProviderSecondaryEndpointUrl,
   switchHubProviderProtocol,
@@ -147,7 +148,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const { t } = useTranslation();
   const [themeTick, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
-  const { width: winWidth } = useWindowDimensions();
+  const { width: winWidth, height: winHeight } = useWindowDimensions();
   // The desktop navigation consumes part of the window, especially in split view.
   const [panelWidth, setPanelWidth] = useState(winWidth);
   const wide = panelWidth >= 808;
@@ -1591,7 +1592,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     : null;
 
   const editorOpen = !!(activePreset || form.revision || form.id || advancedExpanded || activePendingLock || submitAttempted);
-  const compactPreset = editorOpen && winWidth < 370 && !expandSmallPresets
+  const shortPhone = winWidth < 600 && winHeight < 800;
+  const compactPreset = editorOpen && (winWidth < 370 || shortPhone) && !expandSmallPresets
     ? getHubProviderPreset(activePreset) : null;
   const shortTiles = editorOpen && (narrowPhone || (wide && panelWidth < 970));
   const inlineTiles = editorOpen && winWidth >= 370;
@@ -1707,9 +1709,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                     fontSize: shortTiles ? 12 : wide && !inlineTiles ? 14 : 13, flexShrink: 1,
                   }}>{preset.presetId === 'kimi' ? 'Kimi' : chipLabel}</Text>
                   {wide && !inlineTiles && panelWidth >= 1000 ? (
-                    <Text numberOfLines={1} style={{ color: colors.textSecondary, fontSize: 11 }}>
+                    <Text style={{ color: colors.textSecondary, fontSize: 11, textAlign: 'center' }}>
                       {preset.presetId === 'custom' ? t('hubProvider.routes.custom')
-                        : listHubProviderSupportedProtocols(preset).map(p => p === 'openai-chat-completions' ? 'Chat' : HUB_PROTOCOL_LABELS[p]).join(' · ')}
+                        : listHubProviderSupportedProtocols(preset).map(p => HUB_PROTOCOL_SHORT_LABELS[p]).join(' · ')}
                     </Text>
                   ) : null}
                   {selected && !shortTiles ? (
@@ -2110,26 +2112,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         >
           {summary.text}
         </Text>
-        {summary.dualProtocolText ? (
-          <View
-            testID="hub-provider-dual-protocol-summary"
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 6,
-              alignSelf: 'flex-start',
-              paddingHorizontal: 10,
-              paddingVertical: 4,
-              borderRadius: radius.pill,
-              backgroundColor: colors.tonalBg,
-            }}
-          >
-            <Ionicons name="git-compare-outline" size={14} color={colors.accent} />
-            <Text style={{ color: colors.accent, fontSize: 12, lineHeight: 17, fontWeight: '500', flexShrink: 1 }}>
-              {summary.dualProtocolText}
-            </Text>
-          </View>
-        ) : null}
+        <HubProviderProtocolSummary protocols={summary.supportedProtocols} primary={form.protocol} stacked={panelWidth < 576} />
         {showMiniMaxProtocolHint ? (
           <Text testID="hub-provider-minimax-note" style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>
             {t(providerHasDualOpenAiAndAnthropic(form) ? 'hubProvider.minimaxDualProtocolHint' : 'hubProvider.minimaxProtocolHint')}
@@ -2257,7 +2240,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                               onBlur={() => setFocusedControl(cur => (cur === focusKey ? null : cur))}
                               onPress={() => selectProtocol(protocol)}
                               style={({ pressed }) => ({
-                                flexGrow: 1, justifyContent: 'center',
+                                flexGrow: 1, flexBasis: narrowPhone ? '100%' : 224, justifyContent: 'center',
                                 minHeight: 44,
                                 paddingHorizontal: narrowPhone ? 5 : 12,
                                 paddingVertical: 10,
@@ -2288,7 +2271,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                                       flexShrink: 1,
                                     }}
                                   >
-                                    {narrowPhone && protocol === 'openai-chat-completions' ? 'Chat' : HUB_PROTOCOL_LABELS[protocol]}
+                                    {HUB_PROTOCOL_LABELS[protocol]}
                                   </Text>
                                 </>
                               )}
@@ -2987,7 +2970,6 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
                     {availableProtocols.map(protocol => {
                       const key = protocol === p.protocol ? `hub-provider-test-${p.id}` : `hub-provider-probe-${p.id}-${protocol}`;
-                      const compact = protocol === 'openai-chat-completions' ? 'Chat' : HUB_PROTOCOL_LABELS[protocol];
                       const result = probes?.byProtocol[protocol];
                       const pending = isTesting && testingProtocol === protocol;
                       const icon = result === 'verified' ? 'checkmark-circle-outline'
@@ -3003,15 +2985,15 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                           onBlur={() => setFocusedControl(cur => cur === key ? null : cur)}
                           onPress={() => void runConnectivityTest(p, protocol)}
                           style={({ pressed }) => ({
-                            minHeight: compactLayout ? 54 : 44, paddingHorizontal: compactLayout ? 3 : 5, gap: 3,
-                            flexDirection: compactLayout ? 'column' : 'row', flexGrow: 1, minWidth: 44,
+                            minHeight: 44, paddingHorizontal: 6, gap: 6,
+                            flexDirection: 'row', flexGrow: 1, flexBasis: narrowPhone ? '100%' : 210, minWidth: 44,
                             alignItems: 'center', justifyContent: 'center', borderRadius: radius.control,
                             backgroundColor: pressed ? colors.rowActive : colors.card, opacity: testDisabled && !pending ? 0.7 : 1,
                             ...focusRing(key),
                           })}>
                           {pending ? <ActivityIndicator color={colors.accent} size="small" />
                             : <Ionicons name={icon} size={15} color={tint} />}
-                          <Text style={{ color: tint, fontWeight: '500', fontSize: 12 }}>{compact}</Text>
+                          <Text style={{ color: tint, fontWeight: '500', fontSize: 12, flexShrink: 1 }}>{HUB_PROTOCOL_LABELS[protocol]}</Text>
                         </Pressable>
                       );
                     })}
