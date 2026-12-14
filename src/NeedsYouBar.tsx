@@ -2,17 +2,18 @@
  * #6134 / #6158 — 桌面 + 手机端「Needs You（需要你）」零噪音聚合顶栏（折叠看总量，展开只筛一次）。
  *
  * 设计与工程护栏（对照 #88004）：
- * - 当 total === 0 或老 Hub（0.9.3 等）不支持 `/api/needs-you` 时，整块 return null 零占位、零噪音、零报错；
+ * - 当 total === 0 或老 Hub（0.9.3 等）不支持 `/api/needs-you` 时，不显示待办控件，手机筛选仍可用。
  * - 仅在组件挂载 + 页面可见（visibilitychange / AppState）+ 窗口聚焦时按 30s 低频增量轮询（ETag 304 零 JSON.parse）；
  *   切后台 / 失焦 / 卸载立即清理定时器并 AbortController 中断在途请求；
- * - 折叠为极简单行（无外框、无阴影、无彩色胶囊）：「需要你  N 项  ⌄」；展开头仅留「需要你  ⌃」（零重复计数），
+ * - 手机端与会话筛选同排，桌面端保留独立入口。展开时总数仅在分类里显示。
  *   内容区为 colors.card 实底、圆角 12（radius.control）、无描边；
  * - 展开态仅 1 行无底色文字筛选（选中半粗 + 2px accent 下划线），按实测宽度整项分组滑动停靠，首尾内距 ≥ 12、
  *   可滑方向预留 44×44 轻箭头不盖字、点选与键盘聚焦自动滚至整项可见、宽度足够则全部平铺；
  * - 切分类请求 `?kind=reply|alert|approval|failed_task`，按 `(Hub/账号/网络/分类)` 缓存 + 递增 `requestSeq` 丢弃迟到乱序响应；
  *   老 Hub 忽略/不支持 kind 且 `count > 0` 匹配 0 行时保留选中并展示清晰兜底与「重新加载 / 查看全部」，绝不空白。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { formatTabCount } from './conversation-tab';
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -56,6 +57,9 @@ export interface NeedsYouBarProps {
   horizontalInset?: number;
   /** 上方是否有分段条：有则距分段条热区底部 4px（+44px 折叠高 +8px 下距 = 56px），无则 8px。 */
   belowTabs?: boolean;
+  /** 手机端的会话筛选条。0 项时筛选条独占整行，展开面板不占用筛选条宽度。 */
+  inlineTabs?: ReactElement | null;
+  iconOnly?: boolean;
   /** 可见性变化通知（0 条或不支持时返回 false，供列表决定首组顶距为 8px 还是由本条承接 56px）。 */
   onVisibilityChange?: (visible: boolean) => void;
   onOpenChat: (alias: string, networkId?: string) => void;
@@ -117,6 +121,8 @@ export default function NeedsYouBar({
   compact = false,
   horizontalInset,
   belowTabs = true,
+  inlineTabs,
+  iconOnly = false,
   onVisibilityChange,
   onOpenChat,
   onOpenNodeDetail,
@@ -475,8 +481,14 @@ export default function NeedsYouBar({
   }, [hasVisibleBar, onVisibilityChange]);
   useEffect(() => () => { onVisibilityChange?.(false); }, [onVisibilityChange]);
 
-  // 零噪音：0 条或老 Hub 不支持时完全不渲染、不占位
-  if (!snapshot || snapshot.total <= 0) return null;
+  // 0 条或老 Hub 不支持时只保留会话筛选，不为操作按钮预留空位。
+  if (!snapshot || snapshot.total <= 0) {
+    return inlineTabs ? (
+      <View testID="conversation-tabs-bar" style={[styles.inlineRow, { marginHorizontal: horizontalInset, marginTop: spacing.xs }]}>
+        {inlineTabs}
+      </View>
+    ) : null;
+  }
 
   const activeKindCache = filter === 'all' ? undefined : kindCache[needsYouKindCacheKey(scopeKey, filter)];
   const panelState = resolveNeedsYouPanelState({
@@ -603,6 +615,9 @@ export default function NeedsYouBar({
     );
   };
 
+  const actionColor = pickAccessibleOnSurfaces(colors.accent, [colors.railActiveBg, colors.rowHover, colors.groupedRowPressed], 4.5, colors.text);
+  // 收起或展开时给计数留同样宽度，避免旁边的筛选按钮跳动。
+  const toggleWidth = iconOnly ? 74 : t('needsYou.title').length > 3 ? 124 : 102;
   const canPrev = overflows && safeGroupIdx > 0;
   const canNext = overflows && safeGroupIdx < groups.length - 1;
   const pageW = scrollViewportWidth > 0 ? scrollViewportWidth : Math.max(120, filterBarWidth - (canPrev ? ARROW_SLOT_W : 0) - (canNext ? ARROW_SLOT_W : 0));
@@ -614,7 +629,7 @@ export default function NeedsYouBar({
         styles.wrap,
         {
           paddingHorizontal: sidePad,
-          marginTop: belowTabs ? AGENT_LIST_SEAM_METRICS.needsYouTopGapBelowTabs : spacing.sm,
+          marginTop: inlineTabs ? spacing.xs : belowTabs ? AGENT_LIST_SEAM_METRICS.needsYouTopGapBelowTabs : spacing.sm,
           marginBottom: AGENT_LIST_SEAM_METRICS.needsYouBottomGap,
         },
       ]}
@@ -629,46 +644,66 @@ export default function NeedsYouBar({
         <Text>{announcement}</Text>
       </View>
 
-      {/* #6179 单层内嵌卡片（colors.card、圆角 12 radius.control、无阴影、无外描边）：折叠为 44px 单行，展开在同一张卡内延伸，零水平位移 */}
-      <View testID="needs-you-card" style={[styles.card, { backgroundColor: colors.card }]}>
-        <Pressable
-          ref={toggleRef}
-          testID="needs-you-toggle"
-          accessibilityRole="button"
-          accessibilityLabel={t(expanded ? 'needsYou.collapse' : 'needsYou.expand', { count: snapshot.total })}
-          accessibilityState={{ expanded }}
-          {...({ 'aria-expanded': expanded } as any)}
-          onPress={handleToggleExpand}
-          style={({ pressed, hovered, focused }: any) => [
-            styles.header,
-            { paddingHorizontal: innerPadX },
-            hovered && { backgroundColor: colors.rowHover },
-            pressed && { backgroundColor: colors.groupedRowPressed },
-            focused && [styles.focusRing, { borderColor: focusRingColor }],
-          ]}
-        >
-          <View style={styles.headerLeft}>
-            <Text dense numberOfLines={1} style={[styles.title, { color: colors.text }]}>
-              {t('needsYou.title')}
-            </Text>
-            {!expanded ? (
-              <Text dense numberOfLines={1} testID="needs-you-total" style={[styles.totalCount, { color: secondaryTextColor }]}>
-                {t('needsYou.totalCount', { count: snapshot.total })}
-              </Text>
-            ) : null}
-          </View>
-          <Ionicons
-            name={expanded ? 'chevron-up' : 'chevron-down'}
-            size={16}
-            color={chevronColor}
-          />
-        </Pressable>
+      <View testID="needs-you-card" style={!inlineTabs && [styles.card, { backgroundColor: colors.card }]}>
+        <View testID={inlineTabs ? 'conversation-tabs-bar' : undefined} style={inlineTabs ? styles.inlineRow : undefined}>
+          {inlineTabs}
+          <Pressable
+            ref={toggleRef}
+            testID="needs-you-toggle"
+            accessibilityRole="button"
+            accessibilityLabel={t(expanded ? 'needsYou.collapse' : 'needsYou.expand', { count: snapshot.total })}
+            accessibilityState={{ expanded }}
+            {...({ 'aria-expanded': expanded } as any)}
+            onPress={handleToggleExpand}
+            style={({ pressed, hovered, focused }: any) => [
+              styles.header,
+              inlineTabs ? [styles.inlineToggle, { width: toggleWidth }] : { paddingHorizontal: innerPadX },
+              hovered && { backgroundColor: colors.rowHover },
+              pressed && { backgroundColor: colors.groupedRowPressed },
+              focused && [styles.focusRing, { borderColor: focusRingColor }],
+            ]}
+          >
+            {inlineTabs ? (
+              <View style={[styles.inlineAction, { backgroundColor: colors.railActiveBg }]}>
+                {iconOnly ? (
+                  <Ionicons name="notifications-outline" color={actionColor} size={16} />
+                ) : (
+                  <Text dense numberOfLines={1} style={[styles.inlineText, { color: actionColor }]}>{t('needsYou.title')}</Text>
+                )}
+                {!expanded ? (
+                  <Text dense numberOfLines={1} testID="needs-you-total" style={[styles.inlineText, { color: actionColor }]}>
+                    {formatTabCount(snapshot.total)}
+                  </Text>
+                ) : null}
+                <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={12} color={actionColor} />
+              </View>
+            ) : (
+              <>
+                <View style={styles.headerLeft}>
+                  <Text dense numberOfLines={1} style={[styles.title, { color: colors.text }]}>
+                    {t('needsYou.title')}
+                  </Text>
+                  {!expanded ? (
+                    <Text dense numberOfLines={1} testID="needs-you-total" style={[styles.totalCount, { color: secondaryTextColor }]}>
+                      {t('needsYou.totalCount', { count: snapshot.total })}
+                    </Text>
+                  ) : null}
+                </View>
+                <Ionicons
+                  name={expanded ? 'chevron-up' : 'chevron-down'}
+                  size={16}
+                  color={chevronColor}
+                />
+              </>
+            )}
+          </Pressable>
+        </View>
 
-        {/* 展开态仅在同卡内加入一条内缩细分割线（折叠态零残留线），接着复用 #6158 单行筛选条与条目 */}
+        {/* 两种入口共用同一份筛选、键盘和列表状态，面板始终使用整行宽度。 */}
         {expanded ? (
           <>
             <View testID="needs-you-sep" style={[styles.cardSep, { backgroundColor: colors.border }]} />
-            <View testID="needs-you-panel" style={[styles.panel, { backgroundColor: colors.card }]}>
+            <View testID="needs-you-panel" style={[styles.panel, inlineTabs && styles.card, { backgroundColor: colors.card }]}>
           {filterTabs.length > 1 ? (
             <View
               testID="needs-you-filter-bar"
@@ -952,6 +987,24 @@ const makeStyles = () => StyleSheet.create({
     opacity: 0,
     pointerEvents: 'none',
   },
+  inlineRow: {
+    minHeight: AGENT_LIST_SEAM_METRICS.tabsTouchHeight,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  inlineToggle: { minWidth: 44, justifyContent: 'center', flexShrink: 0 },
+  inlineAction: {
+    width: '100%',
+    justifyContent: 'center',
+    height: AGENT_LIST_SEAM_METRICS.tabsTrackHeight,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: spacing.xs,
+    borderRadius: radius.pill,
+  },
+  inlineText: { fontSize: 13, lineHeight: 18, fontWeight: weight.strong, fontVariant: ['tabular-nums'] },
   card: {
     borderRadius: radius.control,
     overflow: 'hidden',

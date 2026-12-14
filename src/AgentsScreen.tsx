@@ -86,7 +86,6 @@ import {
 } from './agy-quota-model';
 import { mobileGlowActive } from './glow-mode';
 import { useGlassChrome } from './glass-chrome';
-import { shadowOnly } from './elevation';
 import { ds, fs, listText, uiScale } from './ui-scale';
 import { denserRowPitch, publishListFirstRowTop } from './list-rail-align';
 import { usePoll } from './usePoll';
@@ -121,7 +120,7 @@ import {
 import { activateLocalIpcScope } from './local-ipc';
 import { activateChatProcessScope } from './chat-process';
 import { styles } from './app-styles';
-import { applyCollapsed, buildSections, countShown, holdWhileActive, SORT_BY_ACTIVITY, toggleCollapsed } from './agents-list';
+import { applyCollapsed, buildSections, countShown, holdWhileActive, NEW_MESSAGES_TITLE, SORT_BY_ACTIVITY, toggleCollapsed } from './agents-list';
 import { AGENT_ROW_AVATAR, AGENT_ROW_DOT, AGENT_ROW_GAP, AGENT_ROW_HEIGHT, AGENT_ROW_PAD_X, AGENT_ROW_PAD_Y, AGENT_ROW_SEPARATOR_INSET, AGENT_ROW_TOUCH_MIN, agentRowGeometry, agentRowModel, latestForAgentRow, latestMessageByAgent, rowActivity, rowStatus } from './agent-row-model';
 import { GROUP_BY_CYCLE, GROUP_CHIP_VISUAL_HEIGHT, GROUP_OPTION_MIN_HEIGHT, GROUP_TOGGLE_HIT_SLOP, effectiveGroupBy as effectiveGroupByFor, groupByHint, groupByLabel, groupCountLabel, groupHeaderHint, groupUnlockHint, headerViewSuffix, runtimeGroupOf, runtimeGroupRank, statusGroupOf, statusGroupRank, type GroupBy } from './agent-list-grouping';
 import { loadCollapsedGroups, loadConversationTab, peekConversationTab, saveCollapsedGroups, saveConversationTab, loadGroupBy, saveGroupBy } from './agent-list-prefs';
@@ -1372,6 +1371,94 @@ export default function AgentsScreen({
     colors.text,
   );
   const compactHeaderWidth = compact || isNarrow || (listWidth > 0 && listWidth <= AGENT_LIST_SEAM_METRICS.narrowHeaderThresholdPx);
+  // #6236 手机单栏将「需要你」与筛选并排。展开时仍使用原来的整宽列表。
+  const inlineNeedsYou = !compact && !isNarrow && showTabs && !filtering && !preview && !!onOpenPerson;
+  const conversationTabs = showTabs && !isNarrow ? (
+    <View testID="conversation-tabs" accessibilityRole="tablist" accessibilityLabel={t('chat.tabsLabel')} style={[rowStyles.tabsTrack, { backgroundColor: colors.subtleFill }]}>
+      {CONVERSATION_TABS.map(k => {
+        const on = effectiveTab === k;
+        const n = k === 'unread' ? formatTabCount(unreadTabCount) : '';
+        const label = k === 'all' ? t('chat.tabAll') : k === 'working' ? t('chat.tabWorking') : t('chat.tabUnread');
+        return (
+          <Pressable
+            key={k}
+            testID={`conversation-tab-${k}`}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+            {...({ 'aria-selected': on } as any)}
+            accessibilityLabel={k === 'unread' && unreadTabCount > 0 ? `${label} ${unreadTabCount}` : label}
+            onPress={() => setTab(k)}
+            onFocus={() => setFocusedTab(k)}
+            onBlur={() => setFocusedTab(prev => (prev === k ? null : prev))}
+            style={[rowStyles.tabSegTouch, inlineNeedsYou && k === 'unread' && unreadTabCount > 0 && rowStyles.tabWithCount]}
+          >
+            {({ hovered, pressed, focused }: any) => (
+              <View
+                style={[
+                  rowStyles.tabSeg,
+                  hasLocalNodes && rowStyles.tabSegFour,
+                  inlineNeedsYou && rowStyles.tabSegInline,
+                  on
+                    ? [rowStyles.tabSegOn, { backgroundColor: activeTabBg }]
+                    : pressed
+                      ? { backgroundColor: colors.groupedRowPressed }
+                      : hovered
+                        ? { backgroundColor: colors.rowHover }
+                        : null,
+                  (focused || focusedTab === k) && { borderColor: tabFocusRingColor },
+                ]}
+              >
+                <View style={rowStyles.tabLabel}>
+                  <Text dense selectable={false} numberOfLines={1} style={[rowStyles.tabText, { color: on ? activeTabTextColor : inactiveTabTextColor }, on && rowStyles.tabTextOn]}>{label}</Text>
+                  {n ? <Text dense selectable={false} numberOfLines={1} testID={`conversation-tab-${k}-count`} style={[rowStyles.tabText, rowStyles.tabCountText, { color: on ? activeTabTextColor : inactiveTabTextColor }, on && rowStyles.tabTextOn]}>{n}</Text> : null}
+                </View>
+              </View>
+            )}
+          </Pressable>
+        );
+      })}
+      {hasLocalNodes ? (() => {
+        const on = effectiveTab === 'local';
+        const label = t('chat.tabLocal');
+        return (
+          <Pressable
+            key="local"
+            testID="conversation-tab-local"
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+            {...({ 'aria-selected': on } as any)}
+            accessibilityLabel={label}
+            onPress={() => setTab('local')}
+            onFocus={() => setFocusedTab('local')}
+            onBlur={() => setFocusedTab(prev => (prev === 'local' ? null : prev))}
+            style={rowStyles.tabSegTouch}
+          >
+            {({ hovered, pressed, focused }: any) => (
+              <View
+                style={[
+                  rowStyles.tabSeg,
+                  rowStyles.tabSegFour,
+                  inlineNeedsYou && rowStyles.tabSegInline,
+                  on
+                    ? [rowStyles.tabSegOn, { backgroundColor: activeTabBg }]
+                    : pressed
+                      ? { backgroundColor: colors.groupedRowPressed }
+                      : hovered
+                        ? { backgroundColor: colors.rowHover }
+                        : null,
+                  (focused || focusedTab === 'local') && { borderColor: tabFocusRingColor },
+                ]}
+              >
+                <View style={rowStyles.tabLabel}>
+                  <Text dense selectable={false} numberOfLines={1} style={[rowStyles.tabText, { color: on ? activeTabTextColor : inactiveTabTextColor }, on && rowStyles.tabTextOn]}>{label}</Text>
+                </View>
+              </View>
+            )}
+          </Pressable>
+        );
+      })() : null}
+    </View>
+  ) : null;
   return (
     <View style={{ flex: 1, backgroundColor: listChromeBg }} onLayout={onListContainerLayout} {...({ dataSet: { narrow: isNarrow ? '1' : '0' } } as any)}>
       {/* Everything above the list (head + filter bar): its height is where the first group header starts. */}
@@ -1407,7 +1494,6 @@ export default function AgentsScreen({
                   borderWidth: StyleSheet.hairlineWidth,
                   borderColor: colors.border,
                 },
-                themeMode() === 'light' && shadowOnly('raised'),
               ]}>
                 <Ionicons name="search" size={16} color={colors.textMuted} />
                 <TextInput
@@ -1438,16 +1524,11 @@ export default function AgentsScreen({
               style={({ pressed }) => [
                 styles.addBtn,
                 !isNarrow && rowStyles.phoneAddBtn,
-                !isNarrow && {
-                  backgroundColor: themeMode() === 'light' ? colors.card : colors.subtleFill,
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: colors.border,
-                },
-                !isNarrow && themeMode() === 'light' && shadowOnly('raised'),
+                !isNarrow && { backgroundColor: colors.accent },
                 pressed && { opacity: 0.6 },
               ]}
             >
-              <Ionicons name="add" size={isNarrow ? 22 : 20} color={colors.accent} />
+              <Ionicons name="add" size={22} color={isNarrow ? colors.accent : colors.onAccent} />
             </Pressable>
           </View>
           {!isNarrow && groupMenuOpen ? <GroupByOptions groupBy={viewGroupBy} onPress={selectGroupBy} onClose={() => setGroupMenuOpen(false)} /> : null}
@@ -1461,92 +1542,12 @@ export default function AgentsScreen({
           {groupNote}
         </Text>
       ) : null}
-      {showTabs && !isNarrow ? (
-        // #6179：搜索框下 8px，等宽轨道与搜索栏/需要你/分组卡片外缘精准对齐；视觉轨道高 36px，整行触控热区高 44px。
-        <View testID="conversation-tabs-bar" style={[rowStyles.tabsBar, { paddingHorizontal: outerInset, backgroundColor: listChromeBg }]}>
-          <View testID="conversation-tabs" accessibilityRole="tablist" accessibilityLabel={t('chat.tabsLabel')} style={[rowStyles.tabsTrack, { backgroundColor: colors.subtleFill }]}>
-            {CONVERSATION_TABS.map(k => {
-              const on = effectiveTab === k;
-              const n = k === 'unread' ? formatTabCount(unreadTabCount) : '';
-              const label = k === 'all' ? t('chat.tabAll') : k === 'working' ? t('chat.tabWorking') : t('chat.tabUnread');
-              return (
-                <Pressable
-                  key={k}
-                  testID={`conversation-tab-${k}`}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: on }}
-                  {...({ 'aria-selected': on } as any)}
-                  accessibilityLabel={k === 'unread' && unreadTabCount > 0 ? `${label} ${unreadTabCount}` : label}
-                  onPress={() => setTab(k)}
-                  onFocus={() => setFocusedTab(k)}
-                  onBlur={() => setFocusedTab(prev => (prev === k ? null : prev))}
-                  style={rowStyles.tabSegTouch}
-                >
-                  {({ hovered, pressed, focused }: any) => (
-                    <View
-                      style={[
-                        rowStyles.tabSeg,
-                        hasLocalNodes && rowStyles.tabSegFour,
-                        on
-                          ? [rowStyles.tabSegOn, { backgroundColor: activeTabBg }]
-                          : pressed
-                            ? { backgroundColor: colors.groupedRowPressed }
-                            : hovered
-                              ? { backgroundColor: colors.rowHover }
-                              : null,
-                        (focused || focusedTab === k) && { borderColor: tabFocusRingColor },
-                      ]}
-                    >
-                      <View style={rowStyles.tabLabel}>
-                        <Text dense selectable={false} numberOfLines={1} style={[rowStyles.tabText, { color: on ? activeTabTextColor : inactiveTabTextColor }, on && rowStyles.tabTextOn]}>{label}</Text>
-                        {n ? <Text dense selectable={false} numberOfLines={1} testID={`conversation-tab-${k}-count`} style={[rowStyles.tabText, rowStyles.tabCountText, { color: on ? activeTabTextColor : inactiveTabTextColor }, on && rowStyles.tabTextOn]}>{n}</Text> : null}
-                      </View>
-                    </View>
-                  )}
-                </Pressable>
-              );
-            })}
-            {hasLocalNodes ? (() => {
-              const on = effectiveTab === 'local';
-              const label = t('chat.tabLocal');
-              return (
-                <Pressable
-                  key="local"
-                  testID="conversation-tab-local"
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: on }}
-                  {...({ 'aria-selected': on } as any)}
-                  accessibilityLabel={label}
-                  onPress={() => setTab('local')}
-                  onFocus={() => setFocusedTab('local')}
-                  onBlur={() => setFocusedTab(prev => (prev === 'local' ? null : prev))}
-                  style={rowStyles.tabSegTouch}
-                >
-                  {({ hovered, pressed, focused }: any) => (
-                    <View
-                      style={[
-                        rowStyles.tabSeg,
-                        rowStyles.tabSegFour,
-                        on
-                          ? [rowStyles.tabSegOn, { backgroundColor: activeTabBg }]
-                          : pressed
-                            ? { backgroundColor: colors.groupedRowPressed }
-                            : hovered
-                              ? { backgroundColor: colors.rowHover }
-                              : null,
-                        (focused || focusedTab === 'local') && { borderColor: tabFocusRingColor },
-                      ]}
-                    >
-                      <View style={rowStyles.tabLabel}>
-                        <Text dense selectable={false} numberOfLines={1} style={[rowStyles.tabText, { color: on ? activeTabTextColor : inactiveTabTextColor }, on && rowStyles.tabTextOn]}>{label}</Text>
-                      </View>
-                    </View>
-                  )}
-                </Pressable>
-              );
-            })() : null}
+      {conversationTabs ? (
+        inlineNeedsYou ? null : (
+          <View testID="conversation-tabs-bar" style={[rowStyles.tabsBar, { paddingHorizontal: outerInset, backgroundColor: listChromeBg }]}>
+            {conversationTabs}
           </View>
-        </View>
+        )
       ) : showTabs && isNarrow && effectiveTab !== 'all' ? (
         <View testID="conversation-tabs-narrow-bar" style={[rowStyles.narrowTabBar, { backgroundColor: listChromeBg }]}>
           <Pressable
@@ -1628,6 +1629,8 @@ export default function AgentsScreen({
           compact={compact}
           horizontalInset={outerInset}
           belowTabs={showTabs}
+          inlineTabs={inlineNeedsYou ? conversationTabs : null}
+          iconOnly={hasLocalNodes || compactHeaderWidth || fs(14) >= AGENT_LIST_SEAM_METRICS.largeFontWrapThresholdPx}
           onVisibilityChange={setNeedsYouVisible}
           onOpenChat={onOpenChat}
           onOpenNodeDetail={onOpenNodeDetail}
@@ -1744,6 +1747,7 @@ export default function AgentsScreen({
                 {...(Platform.OS === 'web' ? { title: section.title } : {})}
                 style={({ hovered, pressed }: any) => [
                   rowStyles.deptListRow,
+                  section.title === NEW_MESSAGES_TITLE && rowStyles.newMessagesSummary,
                   depth > 0 ? rowStyles.deptSubListRow : null,
                   caps.headerRoundTop && rowStyles.cardCapTop,
                   caps.headerRoundBottom && rowStyles.cardCapBottom,
@@ -2420,18 +2424,15 @@ function ToggleGroupBy({ groupBy, open, onToggle, prefixFallback = false, phoneS
                 flexDirection: 'row',
                 alignItems: 'center',
                 gap: 4,
-                paddingHorizontal: 11,
-                borderRadius: radius.pill,
-                backgroundColor: open ? colors.tonalBg : themeMode() === 'light' ? colors.card : colors.subtleFill,
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: open ? colors.accent : colors.border,
-                ...(themeMode() === 'light' ? shadowOnly('raised') : null),
+                paddingHorizontal: spacing.sm,
+                borderRadius: radius.control,
+                backgroundColor: open ? colors.tonalBg : 'transparent',
               }
             : { height: GROUP_CHIP_VISUAL_HEIGHT, justifyContent: 'center', paddingHorizontal: 8, borderRadius: radius.pill, backgroundColor: colors.subtleFill },
           pressed && { opacity: 0.6 },
         ]}
       >
-        <Text style={{ color: open ? colors.accent : colors.textSecondary, fontSize: phoneStyle ? 12 : 11, fontWeight: phoneStyle ? weight.medium : weight.regular }} numberOfLines={1}>{label}</Text>
+        <Text style={{ color: open ? colors.accent : colors.textSecondary, fontSize: phoneStyle ? 13 : 11, fontWeight: phoneStyle ? weight.medium : weight.regular }} numberOfLines={1}>{phoneStyle ? label.replace('分组 · ', '') : label}</Text>
         {phoneStyle ? <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={12} color={open ? colors.accent : colors.textMuted} /> : null}
       </Pressable>
     </View>
@@ -2475,7 +2476,7 @@ const makeRowStyles = () => ({
   machine: { fontSize: type.small, flexShrink: 1 },
   // #5501 —— 节点职责/签名摘要：只吃名字与时间之间的剩余空白，不挤名字、不挤时间戳。
   desc: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, ...listText('meta') },
-  head: { paddingHorizontal: ds(AGENT_ROW_PAD_X), paddingTop: spacing.sm, paddingBottom: spacing.xs },
+  head: { paddingHorizontal: ds(AGENT_ROW_PAD_X), paddingTop: spacing.xs, paddingBottom: spacing.xs },
   headNarrow: { paddingHorizontal: ds(10), paddingTop: spacing.xs, paddingBottom: spacing.xs },
   headRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: ds(36) },
   narrowTabBar: { flexDirection: 'row', paddingHorizontal: ds(10), paddingBottom: spacing.xs },
@@ -2506,6 +2507,8 @@ const makeRowStyles = () => ({
     gap: spacing.sm,
     borderWidth: 2,
   },
+  // 「新消息」不可折叠，只是摘要。其他分组仍有完整的 44px 点击高度。
+  newMessagesSummary: { minHeight: 28, paddingTop: 4, paddingBottom: 2 },
   deptSubListRow: {
     minHeight: AGENT_LIST_SEAM_METRICS.groupHeaderMinHeight,
     paddingVertical: 10,
@@ -2556,7 +2559,9 @@ const makeRowStyles = () => ({
   tabsTrack: { flex: 1, flexDirection: 'row', alignItems: 'center', height: AGENT_LIST_SEAM_METRICS.tabsTrackHeight, borderRadius: radius.pill, padding: 3, gap: 2, overflow: 'visible' as const },
   tabSegTouch: { flex: 1, minHeight: AGENT_LIST_SEAM_METRICS.tabsTouchHeight, marginVertical: -7, alignItems: 'center' as const, justifyContent: 'center' as const },
   tabSeg: { width: '100%' as const, height: 30, paddingHorizontal: 8, borderRadius: radius.pill, borderWidth: 2, borderColor: 'transparent', alignItems: 'center' as const, justifyContent: 'center' as const },
+  tabWithCount: { flex: 1.22 },
   tabSegFour: { paddingHorizontal: 4 },
+  tabSegInline: { paddingHorizontal: 2 },
   tabSegOn: {},
   tabLabel: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
   tabText: { fontSize: 13, lineHeight: 18, fontWeight: weight.medium },

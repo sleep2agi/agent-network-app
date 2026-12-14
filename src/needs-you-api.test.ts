@@ -255,8 +255,8 @@ const ck = (name: string, cond: boolean, detail?: unknown) => {
   const agentsSrc = readFileSync(join(import.meta.dir, 'AgentsScreen.tsx'), 'utf8');
   const appSrc = readFileSync(join(import.meta.dir, '..', 'App.tsx'), 'utf8');
 
-  ck('NeedsYouBar 在 total <= 0 或不支持时 return null 零占位，并具备可见性/焦点/AppState/AbortController/Esc回焦/无障碍护栏',
-    barSrc.includes('if (!snapshot || snapshot.total <= 0) return null;')
+  ck('NeedsYouBar 在 total <= 0 或不支持时只保留筛选，操作入口零占位，并具备可见性/焦点/AppState/AbortController/Esc回焦/无障碍护栏',
+    /if \(!snapshot \|\| snapshot.total <= 0\) \{\s*return inlineTabs \? \(\s*<View testID="conversation-tabs-bar"[^>]*>\s*\{inlineTabs\}\s*<\/View>\s*\) : null;/.test(barSrc)
     && !barSrc.includes('needs-you-badge-')
     && barSrc.includes('visibilitychange')
     && barSrc.includes('AbortController')
