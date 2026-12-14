@@ -1599,6 +1599,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const visibleHosts = matchTarget
     ? daemons?.filter(d => [d.alias, d.hostname, d.daemon_node_id].some(name => name?.toLowerCase().includes(matchTarget)))
     : daemons;
+  const hiddenTargets = matchTarget
+    ? selectedDaemons.length - (visibleHosts?.filter(d => targets.includes(d.daemon_node_id)).length ?? 0)
+    : 0;
   const formCard = (
     <View
       testID="hub-provider-form-card"
@@ -3363,7 +3366,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         {heading('hubProvider.distribute')}
         <Text style={{ color: colors.textSecondary }}>{provider?.label ?? t('hubProvider.choose')}</Text>
         <Text testID="hub-provider-compatibility-note" style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 18 }}>
-          {t('hubProvider.compatibility')}
+          {t(provider ? 'hubProvider.daemonProtocol' : 'hubProvider.compatibility')}
         </Text>
         {provider && !canBind ? (
           <Text testID="hub-provider-daemon-unavailable" style={{ color: colors.textSecondary, fontSize: 13 }}>
@@ -3390,6 +3393,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             </View>
             {canBind ? <Text testID="hub-provider-target-total" style={{ color: colors.textSecondary, fontSize: 12 }}>
               {t('hubProvider.targetSelection', { count: selectedDaemons.length, total: daemons.length })}
+              {hiddenTargets > 0 ? ' · ' + t('hubProvider.hiddenTargets', { count: hiddenTargets }) : null}
             </Text> : null}
             {visibleHosts?.length === 0 ? <Text style={{ color: colors.textSecondary }}>{t('hubProvider.noMatchingHosts')}</Text> : null}
           </View>
@@ -3425,7 +3429,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           >
             <Text style={{ color: colors.text, fontWeight: '600' }}>{t('hubProvider.reviewTitle')}</Text>
             <Text style={{ color: colors.text }}>{provider.label} · {provider.id}</Text>
-            <Text style={{ color: colors.textSecondary }}>{t('hubProvider.reviewRevision', { revision: provider.revision })} · {listHubProviderSupportedProtocols(provider).join(' + ')}</Text>
+            <Text style={{ color: colors.textSecondary }}>{t('hubProvider.reviewRevision', { revision: provider.revision })} · Codex TUI · openai-responses</Text>
             <Text style={{ color: colors.textSecondary }}>{t('hubProvider.reviewModels', { models: provider.models.join(', ') })}</Text>
             <Text style={{ color: colors.textSecondary }}>{t('hubProvider.reviewTargets', { count: selectedDaemons.length })}</Text>
             {selectedDaemons.map(d => <Text key={d.daemon_node_id} style={{ color: colors.text }}>{d.alias} · {d.daemon_node_id}</Text>)}
@@ -3433,7 +3437,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           </View>
         )}
         {!confirm
-          ? button('hubProvider.distribute', () => setConfirm(true), busy || !canBind || !targets.length, false, 'hub-provider-review-distribution')
+          ? button('hubProvider.reviewTitle', () => setConfirm(true), busy || !canBind || !targets.length, false, 'hub-provider-review-distribution')
           : button('hubProvider.confirm', () => void distribute(), busy || !canBind || !targets.length, true, 'hub-provider-confirm-distribution')}
         </>}
       </View>
@@ -3441,7 +3445,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       <View style={surfaceCardStyle} testID="hub-provider-opencode-v2-apply">
         {heading('hubProvider.opencodeV2Title')}
         <Text style={{ color: colors.textSecondary }}>
-          {provider ? `${provider.label} · ${listHubProviderSupportedProtocols(provider).join(' + ')}` : t('hubProvider.opencodeV2ChooseFirst')}
+          {provider ? `${provider.label} · ${HUB_PROTOCOL_LABELS[provider.protocol]}` : t('hubProvider.opencodeV2ChooseFirst')}
         </Text>
         <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>{t('hubProvider.opencodeV2Hint')}</Text>
         {provider && !canApplyV2 ? (

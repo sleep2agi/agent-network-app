@@ -507,6 +507,14 @@ async function checkProviderProtocols() {
     ck('One failure cannot wipe the Responses result or leave Chat green',
       (await get('test-deepseek').getAttribute('aria-label')).endsWith('已验证')
       && (await get('probe-deepseek-openai-chat-completions').getAttribute('aria-label')).endsWith('验证失败'));
+    await get('choose-deepseek').click();
+    await get('target-d_sweep_1').click();
+    await get('review-distribution').click();
+    const daemonReview = await get('distribution-review').innerText();
+    ck('Daemon review only lists the actual Codex TUI endpoint',
+      daemonReview.includes('Codex TUI · openai-responses')
+      && !/anthropic-messages|openai-chat-completions/.test(daemonReview));
+    await get('cancel-distribution').click();
     await get('edit-deepseek').click();
     await get('advanced-toggle').click();
     assert.equal(await get('field-secondary-endpoint').inputValue(), urls['anthropic-messages']);
