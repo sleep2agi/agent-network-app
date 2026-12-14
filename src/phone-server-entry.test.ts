@@ -1,10 +1,12 @@
 // Vincent 2026-09-29 (Android phone): 「底部 tab 的 服务器 换成 任务」. 服务器 left the phone bottom bar,
-// so it must still be reachable: a 「服务器」 row at the top of the 设置 list pushes the existing server
+// so it must still be reachable: a 「服务器」 row in the 设置 list pushes the existing server
 // page, which then has a back arrow to 设置 (and system back goes there too). The two-pane rail and the
 // desktop keep 服务器 as a destination, so none of this applies there.
 import { readFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { t as translate, setLanguagePreference } from './i18n';
+import './i18n-server-overview';
 import { PHONE_SETTINGS_PUSHED_SCREENS, PHONE_SETTINGS_SERVER_ENTRY, navChromeFor, navActiveKey, phoneSettingsBackTarget, screenForNavPress } from './nav-chrome';
 
 let p = 0, t = 0;
@@ -65,7 +67,12 @@ ck('Settings: the row renders in its own group after the category groups', serve
 // #427 v2:列表行是设置积木的 SettingsRow(有 onPress 就画 ›),和其他分类行同一套。
 ck('Settings: the row uses the grouped-list row style and chevron', /<SettingsRow\s+testID=\{`settings-row-\$\{PHONE_SETTINGS_SERVER_ENTRY\.key\}`\}[\s\S]*?onPress=\{onOpenServer\}/.test(settings.slice(serverRowAt - 80, firstGroups)));
 const server = read('src/ServerScreen.tsx');
-ck('Server: back arrow only when onBack is passed, tagged pane-back', /\{onBack \? \(\s*<Pressable onPress=\{onBack\}[^>]*accessibilityLabel="返回设置" testID=\{PANE_BACK_TEST_ID\}/.test(server));
+ck('Server: back arrow only when onBack is passed, tagged pane-back', /\{onBack \? \(\s*<Pressable onPress=\{onBack\}[^>]*accessibilityLabel=\{t\('server\.backSettings'\)\} testID=\{PANE_BACK_TEST_ID\}/.test(server));
+
+setLanguagePreference('zh');
+ck('Server: back label in Chinese', translate('server.backSettings') === '返回设置');
+setLanguagePreference('en');
+ck('Server: back label in English', translate('server.backSettings') === 'Back to settings');
 
 console.log(`${p}/${t} passed`);
 process.exit(p === t ? 0 : 1);
