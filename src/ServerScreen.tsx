@@ -39,7 +39,7 @@ import './i18n-hub-token-management';
 //   3. 连接本身(地址、hub 版本、网络 id、实测延迟、已连接多久;断开时给原因和重试);
 //   4. 常用入口(节点管理 / 新建节点 / 定时任务 / 事件与日志),复用已有的屏。
 //   5. 「机器」(#618):节点所在每台机器的 CPU / 内存 / 磁盘水位(host-levels.ts 定规则,点一台进该机器的守护进程管理页;没有 daemon 时退回节点列表筛到它)。
-// 宽屏(≥ WIDE_MIN)分两栏:左 = 概况 + 机器 + 分组,右 = 连接 + 操作。
+// 概况横跨整屏。宽屏下方分两栏:左 = 机器 + 分组,右 = 操作 + 连接。
 // 窄屏先放管理入口,避免机器列表把 Provider 等操作埋到页面底部。
 // 机器放主栏:三根条要横向长度才读得出差别,右栏 ~440px 放三列条每列不到 100px。
 
@@ -99,6 +99,7 @@ export default function ServerScreen({
   const [loaded, setLoaded] = useState(false);
   const [width, setWidth] = useState(0);
   const [allGroups, setAllGroups] = useState(false);
+  const [scopeOpen, setScopeOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   // #649:地址默认打码。只放在本屏的 state 里:离开这一屏(组件卸载)就回到打码;切服务器也收回。
   const [revealHost, setRevealHost] = useState(false);
@@ -223,6 +224,8 @@ export default function ServerScreen({
   const host = displayHubAddress(cfg.serverUrl, revealHost);
   const wide = width >= WIDE_MIN;
   const hasData = sessions.length > 0;
+  // 折叠屏以实际内容宽度为准。手机上分母移到下方，四个筛选键仍然同一行。
+  const showDenominator = width >= 600;
   const toneColor = { good: colors.running, fair: colors.blocked, slow: colors.blocked, unknown: colors.textMuted }[latencyTone(latency)];
   const otherProfiles = profiles.filter(p => p.profileId !== cfg.profileId);
   const retry = () => { setRetrying(true); void load(); };
@@ -235,9 +238,9 @@ export default function ServerScreen({
   const hostPressable = !!(onOpenDaemon || onOpenAgents);
 
   const overview = (
-    <View style={styles.section} testID="server-overview">
-      <View style={styles.cardGrid}>
-        {cards.map(card => (
+    <View style={styles.overview} testID="server-overview">
+      <View style={[styles.panel, styles.cardGrid]}>
+        {cards.map((card, index) => (
           <Pressable
             key={card.key}
             testID={`server-card-${card.key}`}
@@ -245,26 +248,41 @@ export default function ServerScreen({
             accessibilityLabel={`${card.label} ${card.value}${card.of != null ? ` / ${card.of}` : ''},查看列表`}
             disabled={!onOpenAgents}
             onPress={() => onOpenAgents?.(card.filter)}
-            style={({ pressed }) => [styles.statCard, wide ? styles.statCardWide : styles.statCardPhone, pressed && styles.pressed]}
+            style={({ pressed }) => [styles.statCard, index > 0 && styles.columnDivider, pressed && styles.pressedRow]}
           >
             <View style={styles.statHead}>
               <View style={[styles.statDot, { backgroundColor: colors[card.tone] }]} />
-              <Text style={styles.statLabel}>{card.label}</Text>
-              {onOpenAgents ? <Ionicons name="chevron-forward" size={14} color={colors.textMuted} style={styles.statChevron} /> : null}
+              <Text dense style={styles.statLabel}>{card.label}</Text>
+              {wide && onOpenAgents ? <Ionicons name="chevron-forward" size={14} color={colors.textMuted} /> : null}
             </View>
-            <Text style={styles.statValueLine} numberOfLines={1}>
-              <Text style={[styles.statValue, card.key === 'error' && card.value > 0 && { color: colors.failed }]}>
+            <Text dense style={styles.statValueLine} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+              <Text style={[styles.statValue, !showDenominator && styles.statValuePhone, card.key === 'error' && card.value > 0 && { color: colors.failed }]}>
                 {hasData || reachable ? String(card.value) : '—'}
               </Text>
-              {card.of != null ? <Text style={styles.statOf}>{` / ${card.of}`}</Text> : null}
+              {showDenominator && (hasData || reachable) && card.of != null ? <Text style={styles.statOf}>{` / ${card.of}`}</Text> : null}
             </Text>
           </Pressable>
         ))}
       </View>
       {hasData || reachable ? (
-        <Text style={styles.overviewScope} testID="server-overview-scope">
-          {serverOverviewScopeNote(stats)}
-        </Text>
+        <>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: scopeOpen }}
+            testID="server-scope-toggle"
+            onPress={() => setScopeOpen(v => !v)}
+            style={({ pressed }) => [styles.scopeRow, pressed && styles.pressed]}
+          >
+            <Text style={styles.scopeSummary}>{`已注册 ${stats.total} 个会话 · 空闲 ${stats.idle}`}</Text>
+            <Text style={styles.linkText}>统计说明</Text>
+            <Ionicons name={scopeOpen ? 'chevron-up' : 'chevron-down'} size={13} color={colors.accent} />
+          </Pressable>
+          {scopeOpen ? (
+            <Text style={styles.overviewScope} testID="server-overview-scope">
+              {serverOverviewScopeNote(stats)}
+            </Text>
+          ) : null}
+        </>
       ) : null}
     </View>
   );
@@ -278,6 +296,14 @@ export default function ServerScreen({
         </Text>
       </View>
       <View style={styles.panel} testID="server-hosts">
+        {wide && (shownHosts.length > 0 || showOfflineHosts) ? (
+          <View style={[styles.hostRowWide, styles.hostTableHead]}>
+            <Text style={[styles.hostNameCol, styles.meterLabel]}>名称与节点</Text>
+            <View style={styles.hostMetersWide}>
+              {METERS.map(m => <Text key={m.key} style={[styles.meterColWide, styles.meterLabel]}>{m.label}</Text>)}
+            </View>
+          </View>
+        ) : null}
         {shownHosts.map((h, i) => (
           <HostRow key={h.hostname} host={h} wide={wide} first={i === 0} onPress={hostPressable ? () => openHost(h) : undefined} />
         ))}
@@ -357,28 +383,10 @@ export default function ServerScreen({
   const connection = (
     <View style={styles.section}>
       <View style={styles.sectionHead}>
-        <Text style={styles.sectionTitle}>连接</Text>
+        <Text style={styles.sectionTitle}>连接信息</Text>
+        <Text style={styles.sectionMeta} testID="server-version">{version ? 'v' + version : '—'}</Text>
       </View>
       <View style={styles.panel} testID="server-connection">
-        {reachable === false ? (
-          <View style={styles.failBox} testID="server-disconnected">
-            <Ionicons name="alert-circle" size={18} color={colors.failed} />
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={styles.failTitle}>连接已断开</Text>
-              <Text style={styles.failReason}>{failure ?? '无法访问 Hub'}</Text>
-              {hasData ? <Text style={styles.failHint}>下面的数字是最后一次成功读取的结果</Text> : null}
-            </View>
-            <Pressable
-              testID="server-retry"
-              accessibilityRole="button"
-              onPress={retry}
-              disabled={retrying}
-              style={({ pressed }) => [styles.retryBtn, (pressed || retrying) && styles.pressed]}
-            >
-              {retrying ? <ActivityIndicator size="small" color={colors.onAccent} /> : <Text style={styles.retryText}>重试</Text>}
-            </Pressable>
-          </View>
-        ) : null}
         <InfoRow
           icon="globe-outline"
           label="地址"
@@ -390,7 +398,6 @@ export default function ServerScreen({
           revealed={revealHost}
           onToggleReveal={() => setRevealHost(v => !v)}
         />
-        <InfoRow icon="pricetag-outline" label="版本" value={version ? `v${version}` : '—'} testID="server-version" />
         <InfoRow
           icon="git-network-outline"
           label="网络"
@@ -423,28 +430,32 @@ export default function ServerScreen({
     { key: 'providers', label: t('hubProvider.title'), icon: 'options-outline' as const, onPress: onOpenProviders },
     { key: 'secrets', label: t('hubToken.entryGrant'), icon: 'shield-checkmark-outline' as const, onPress: onOpenSecrets },
     { key: 'tokens', label: t('hubToken.entryVault'), icon: 'key-outline' as const, onPress: onOpenTokens },
-    { key: 'logs', label: '事件与日志', icon: 'pulse-outline' as const, onPress: onOpenLogs },
   ].filter(a => a.onPress);
 
+  const singleActions = actions.length % 2 === 1;
   const actionPanel = actions.length ? (
     <View style={styles.section}>
       <View style={styles.sectionHead}>
-        <Text style={styles.sectionTitle}>操作</Text>
+        <Text style={styles.sectionTitle}>常用操作</Text>
       </View>
-      <View style={styles.actionGrid}>
-        {actions.map(a => (
+      <View style={[styles.panel, styles.actionGrid]}>
+        {actions.map((a, index) => (
           <Pressable
             key={a.key}
             testID={`server-action-${a.key}`}
             accessibilityRole="button"
             accessibilityLabel={a.label}
             onPress={a.onPress}
-            style={({ pressed }) => [styles.actionTile, pressed && styles.pressed]}
+            style={({ pressed }) => [
+              styles.actionTile,
+              singleActions && styles.actionSingle,
+              index >= (singleActions ? 1 : 2) && styles.groupRowBorder,
+              !singleActions && index % 2 === 1 && styles.columnDivider,
+              pressed && styles.pressedRow,
+            ]}
           >
-            <View style={styles.actionIcon}>
-              <Ionicons name={a.icon} size={18} color={colors.accent} />
-            </View>
-            <Text style={styles.actionLabel} numberOfLines={1}>{a.label}</Text>
+            <Ionicons name={a.icon} size={18} color={colors.accent} />
+            <Text dense style={styles.actionLabel}>{a.label}</Text>
           </Pressable>
         ))}
       </View>
@@ -503,36 +514,63 @@ export default function ServerScreen({
             <Ionicons name="chevron-back" size={24} color={colors.text} />
           </Pressable>
         ) : null}
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={styles.title}>Hub</Text>
-          <Text style={styles.subtitle} numberOfLines={1} testID="server-subtitle">{host}</Text>
-        </View>
-        <View style={[styles.pill, { backgroundColor: colors.subtleFill }]} testID="server-status-pill">
+        <Text style={styles.title}>Hub</Text>
+        <View style={styles.pill} testID="server-status-pill">
           <View style={[styles.dot, { backgroundColor: reachable ? colors.running : colors.failed }]} />
-          <Text style={[styles.pillText, { color: reachable ? colors.text : colors.failed }]}>{reachable ? '已连接' : '连接失败'}</Text>
+          <Text dense style={[styles.pillText, !reachable && styles.pillFailure]}>{reachable ? '已连接' : '连接失败'}</Text>
         </View>
+        {onOpenLogs ? (
+          <Pressable
+            testID="server-action-logs"
+            accessibilityRole="button"
+            accessibilityLabel="事件与日志"
+            onPress={onOpenLogs}
+            style={({ pressed }) => [styles.logsBtn, pressed && styles.pressed]}
+          >
+            <Ionicons name="pulse-outline" size={17} color={colors.accent} />
+            <Text dense style={styles.logsText}>{width >= 360 ? '事件与日志' : '日志'}</Text>
+          </Pressable>
+        ) : null}
       </View>
 
+      {reachable === false ? (
+        <View style={styles.failBox} testID="server-disconnected">
+          <Ionicons name="alert-circle" size={18} color={colors.failed} />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.failTitle}>连接已断开</Text>
+            <Text style={styles.failReason}>{failure ?? '无法访问 Hub'}</Text>
+            {hasData ? <Text style={styles.failHint}>下面的数字是最后一次成功读取的结果</Text> : null}
+          </View>
+          <Pressable
+            testID="server-retry"
+            accessibilityRole="button"
+            onPress={retry}
+            disabled={retrying}
+            style={({ pressed }) => [styles.retryBtn, (pressed || retrying) && styles.pressed]}
+          >
+            {retrying ? <ActivityIndicator size="small" color={colors.onAccent} /> : <Text style={styles.retryText}>重试</Text>}
+          </Pressable>
+        </View>
+      ) : null}
+      {overview}
       {wide ? (
         <View style={styles.columns} testID="server-two-column">
           <View style={styles.colMain}>
-            {overview}
             {hostPanel}
             {groupPanel}
           </View>
           <View style={styles.colSide}>
-            {connection}
             {actionPanel}
+            {connection}
             {switcher}
           </View>
         </View>
       ) : (
         <View testID="server-one-column">
           {actionPanel}
-          {overview}
-          {hostPanel}
           {connection}
           {switcher}
+          {hostPanel}
           {groupPanel}
         </View>
       )}
@@ -660,10 +698,9 @@ function HostRow({ host: h, wide, first, onPress }: { host: HostLevel; wide: boo
           {METERS.map(m => (
             <View key={m.key} style={styles.meterColWide}>
               <View style={styles.meterHead}>
-                <Text style={styles.meterLabel}>{m.label}</Text>
-                <Text style={[styles.meterPct, { color: pctColor(h[m.key]) }]}>{h[m.key].value}</Text>
+                <MeterBar grow meter={h[m.key]} stale={h.stale} testID={`server-host-bar-${m.key}-${h.hostname}`} />
+                <Text dense style={[styles.meterPct, styles.meterPctWide, { color: pctColor(h[m.key]) }]}>{h[m.key].value}</Text>
               </View>
-              <MeterBar meter={h[m.key]} stale={h.stale} testID={`server-host-bar-${m.key}-${h.hostname}`} />
               {/* #5429:宽屏一行三列,「load 33.16 / 16 核」放不下时以前截成「16...」丢了单位;允许折到第二行。 */}
               <Text style={styles.meterDetail} numberOfLines={2} testID={`server-host-detail-${m.key}-${h.hostname}`}>{h[m.key].detail}</Text>
             </View>
@@ -748,51 +785,46 @@ function InfoRow({ icon, label, value, onCopy, copied, mono, valueColor, last, t
 const makeStyles = () =>
   StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.bg },
-    content: { padding: spacing.lg, paddingBottom: spacing.xl, width: '100%', maxWidth: 720, alignSelf: 'center' },
+    content: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.xl, width: '100%', maxWidth: 720, alignSelf: 'center' },
     // 两栏:整体上限 1180,再宽就留白居中,不让「地址」和它的值隔着半个屏。
-    contentWide: { maxWidth: 1180, paddingHorizontal: spacing.xl, paddingTop: spacing.xl },
+    contentWide: { maxWidth: 1180, paddingHorizontal: spacing.xl, paddingTop: spacing.md },
     center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg },
     pressed: { opacity: 0.7 },
     pressedRow: { backgroundColor: colors.rowHover },
 
-    header: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginBottom: spacing.lg },
+    header: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: spacing.md, marginBottom: spacing.sm },
     title: { color: colors.text, fontSize: type.heading, fontWeight: weight.strong },
-    subtitle: { color: colors.textMuted, fontSize: type.small, marginTop: 2 },
-    pill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, height: 28, borderRadius: radius.pill },
-    dot: { width: 8, height: 8, borderRadius: radius.pill },
-    pillText: { fontSize: type.small, fontWeight: weight.medium },
+    pill: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    dot: { width: 7, height: 7, borderRadius: radius.pill },
+    pillText: { color: colors.textSecondary, fontSize: type.small, fontWeight: weight.medium },
+    pillFailure: { color: colors.failed },
+    logsBtn: { marginLeft: 'auto', minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 },
+    logsText: { color: colors.accent, fontSize: type.body, fontWeight: weight.medium },
 
     columns: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xl },
     colMain: { flex: 3, minWidth: 0 },
     colSide: { flex: 2, minWidth: 0 },
 
     section: { marginBottom: spacing.lg },
-    sectionHead: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm, marginBottom: spacing.sm },
-    sectionTitle: { color: colors.textSecondary, fontSize: type.small, fontWeight: weight.medium },
-    sectionMeta: { color: colors.textMuted, fontSize: type.caption, marginLeft: 'auto' },
+    sectionHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
+    sectionTitle: { color: colors.text, fontSize: type.body, fontWeight: weight.strong },
+    sectionMeta: { color: colors.textMuted, fontSize: type.caption, marginLeft: 'auto', flexShrink: 1, textAlign: 'right' },
     panel: { backgroundColor: colors.card, borderRadius: radius.surface, overflow: 'hidden', ...elevated('raised') },
 
-    cardGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-    statCard: {
-      backgroundColor: colors.card,
-      borderRadius: radius.surface,
-      paddingHorizontal: spacing.md,
-      paddingVertical: spacing.md,
-      minHeight: 84,
-      justifyContent: 'space-between',
-      ...elevated('raised'),
-    },
-    // 手机 2×2;宽屏一行 4 张。gap 是 8,所以 2 列各让出 4。
-    statCardPhone: { flexBasis: '48%', flexGrow: 1 },
-    statCardWide: { flexBasis: 0, flexGrow: 1, minWidth: 120 },
-    statHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    statDot: { width: 7, height: 7, borderRadius: radius.pill },
-    statLabel: { color: colors.textSecondary, fontSize: type.small },
-    statChevron: { marginLeft: 'auto' },
-    statValueLine: { marginTop: spacing.sm },
-    statValue: { color: colors.text, fontSize: 28, fontWeight: weight.strong, fontVariant: ['tabular-nums'] },
-    statOf: { color: colors.textMuted, fontSize: type.title, fontWeight: weight.regular },
-    overviewScope: { color: colors.textMuted, fontSize: type.caption, lineHeight: 16, marginTop: spacing.sm, fontVariant: ['tabular-nums'] },
+    overview: { marginBottom: spacing.sm },
+    cardGrid: { flexDirection: 'row', paddingVertical: spacing.sm },
+    statCard: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center', paddingVertical: spacing.xs },
+    columnDivider: { borderLeftColor: colors.border, borderLeftWidth: StyleSheet.hairlineWidth },
+    statHead: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+    statDot: { width: 6, height: 6, borderRadius: radius.pill },
+    statLabel: { color: colors.textSecondary, fontSize: type.small, fontWeight: weight.medium },
+    statValueLine: { marginTop: 2, maxWidth: '100%' },
+    statValue: { color: colors.text, fontSize: 24, fontWeight: weight.strong, fontVariant: ['tabular-nums'] },
+    statValuePhone: { fontSize: type.heading },
+    statOf: { color: colors.textMuted, fontSize: type.body, fontWeight: weight.regular },
+    scopeRow: { flexDirection: 'row', alignItems: 'center', minHeight: 40, gap: spacing.xs },
+    scopeSummary: { flex: 1, color: colors.textMuted, fontSize: type.small, fontVariant: ['tabular-nums'] },
+    overviewScope: { color: colors.textSecondary, fontSize: type.small, lineHeight: 19, marginBottom: spacing.md, fontVariant: ['tabular-nums'] },
 
     groupRow: {
       flexDirection: 'row',
@@ -809,9 +841,10 @@ const makeStyles = () =>
     groupCount: { color: colors.textMuted, fontSize: type.small, minWidth: 52, textAlign: 'right', fontVariant: ['tabular-nums'] },
     groupOnline: { color: colors.text, fontWeight: weight.medium },
     groupMore: { justifyContent: 'center' },
-    hostRowWide: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg, paddingHorizontal: spacing.md, paddingVertical: spacing.md },
+    hostRowWide: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.md, paddingVertical: spacing.md },
+    hostTableHead: { paddingVertical: spacing.sm, backgroundColor: colors.subtleFill },
     hostRowPhone: { paddingHorizontal: spacing.md, paddingVertical: spacing.md, gap: spacing.sm },
-    hostNameCol: { width: 128, gap: 2, zIndex: 2 },
+    hostNameCol: { width: 114, gap: 2, zIndex: 2 },
     hostRowRaised: { zIndex: 5 },
     hostNameLine: { flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0, flexShrink: 1 },
     hostNameBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 0, flexShrink: 1 },
@@ -830,10 +863,11 @@ const makeStyles = () =>
     hostNodes: { color: colors.textMuted, fontSize: type.small, fontVariant: ['tabular-nums'] },
     staleTag: { flexDirection: 'row', alignItems: 'center', gap: 3, alignSelf: 'flex-start', paddingHorizontal: 6, height: 18, borderRadius: radius.pill, backgroundColor: colors.subtleFill },
     staleText: { color: colors.textMuted, fontSize: type.caption },
-    hostMetersWide: { flex: 1, minWidth: 0, flexDirection: 'row', gap: spacing.lg },
+    hostMetersWide: { flex: 1, minWidth: 0, flexDirection: 'row', gap: spacing.md },
     meterColWide: { flex: 1, flexBasis: 0, minWidth: 0, gap: 4 },
-    meterHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.xs },
+    meterHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
     meterLabel: { color: colors.textSecondary, fontSize: type.small },
+    meterPctWide: { minWidth: 33, textAlign: 'right' },
     meterPct: { fontSize: type.small, fontWeight: weight.medium, fontVariant: ['tabular-nums'] },
     meterDetail: { color: colors.textMuted, fontSize: type.caption, fontVariant: ['tabular-nums'] },
     meterTrackGrow: { flex: 1, minWidth: 0 },
@@ -860,8 +894,8 @@ const makeStyles = () =>
       alignItems: 'center',
       gap: spacing.sm,
       padding: spacing.md,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: colors.border,
+      borderRadius: radius.control,
+      marginBottom: spacing.md,
       backgroundColor: colors.subtleFill,
     },
     failTitle: { color: colors.failed, fontSize: type.body, fontWeight: weight.strong },
@@ -870,20 +904,18 @@ const makeStyles = () =>
     retryBtn: { ...buttonStyle('primary'), minWidth: 56 },
     retryText: { ...buttonTextStyle('primary') },
 
-    actionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    actionGrid: { flexDirection: 'row', flexWrap: 'wrap' },
     actionTile: {
-      flexBasis: '48%',
+      flexBasis: '50%',
       flexGrow: 1,
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.sm,
-      backgroundColor: colors.card,
-      borderRadius: radius.surface,
       paddingHorizontal: spacing.md,
-      minHeight: 52,
-      ...elevated('raised'),
+      paddingVertical: spacing.sm,
+      minHeight: 48,
     },
-    actionIcon: { width: 30, height: 30, borderRadius: radius.item, backgroundColor: colors.subtleFill, alignItems: 'center', justifyContent: 'center' },
+    actionSingle: { flexBasis: '100%' },
     actionLabel: { flexShrink: 1, color: colors.text, fontSize: type.body, fontWeight: weight.medium },
 
     profileHost: { color: colors.text, fontSize: type.body },

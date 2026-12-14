@@ -6,9 +6,9 @@
 //
 // 布局:桌面 1200×850(桌面工作区,带服务器侧栏)与窄屏 390×844(安卓 UA),浅色 / 深色各一遍。
 // 检查:
-//   mask    默认:地址行、标题下副标题、桌面侧栏都显示 m****.invalid;整页文字里没有完整主机名
+//   mask    默认:地址行、桌面侧栏显示 m****.invalid,标题栏不重复地址;整页文字里没有完整主机名
 //   eye     眼睛按钮在地址行内、在值的右边、在复制图标左边;图标颜色 = 主题 accent
-//   reveal  点眼睛 → 地址行和副标题显示完整 mock-hub.invalid;侧栏仍打码
+//   reveal  点眼睛 → 只有地址行显示完整 mock-hub.invalid;侧栏仍打码
 //   copy    展开前点地址行 → 剪贴板里是完整 http://mock-hub.invalid(不是打码值)
 //   leave   离开服务器页再回来 → 回到打码
 //   fit     窄屏:地址行右边缘不超出视口、文档没有横向滚动
@@ -81,8 +81,8 @@ for (const layout of ['desktop', 'phone']) {
     // mask
     const addr = await text(page, 'server-address');
     ck(`${tag}: 地址行默认打码`, addr === MASKED, JSON.stringify(addr));
-    const sub = await text(page, 'server-subtitle');
-    ck(`${tag}: 副标题默认打码`, sub === MASKED, JSON.stringify(sub));
+    const head = await text(page, 'server-header');
+    ck(`${tag}: 标题栏不重复地址`, !!head && !head.includes(MASKED) && !head.includes(FULL_HOST), JSON.stringify(head));
     if (!phone) {
       const side = await text(page, 'server-sidebar-host');
       ck(`${tag}: 桌面侧栏打码`, side === MASKED, JSON.stringify(side));
@@ -125,8 +125,8 @@ for (const layout of ['desktop', 'phone']) {
     await page.waitForTimeout(200);
     const shown = await text(page, 'server-address');
     ck(`${tag}: 点眼睛后地址行显示完整值`, shown === FULL_HOST, JSON.stringify(shown));
-    const subShown = await text(page, 'server-subtitle');
-    ck(`${tag}: 点眼睛后副标题显示完整值`, subShown === FULL_HOST, JSON.stringify(subShown));
+    const revealedPage = await page.locator('body').innerText();
+    ck(`${tag}: 展开后仅地址行出现完整主机名`, revealedPage.split(FULL_HOST).length === 2 && !revealedPage.includes(OTHER_FULL));
     const label = await page.locator('[data-testid="server-address-reveal"]').first().getAttribute('aria-label');
     ck(`${tag}: 展开后按钮读作「隐藏地址」`, label === '隐藏地址', String(label));
     if (!phone) {

@@ -110,12 +110,13 @@ const COLORS = Object.fromEntries(Object.entries(TOKENS).map(([k, T]) => [k, {
 
 async function open({ layout, theme, manyHosts = false, hotLoad = false }) {
   const phone = layout === 'phone';
+  const fold = layout === 'fold';
   const ctx = await browser.newContext({
-    viewport: phone ? { width: 390, height: 844 } : { width: 1200, height: 850 },
+    viewport: fold ? { width: 853, height: 604 } : phone ? { width: 390, height: 844 } : { width: 1200, height: 850 },
     deviceScaleFactor: 1,
     colorScheme: theme,
     locale: TEST_LOCALE,
-    ...(phone ? { userAgent: ANDROID_UA } : {}),
+    ...(phone || fold ? { userAgent: ANDROID_UA } : {}),
   });
   const page = await ctx.newPage();
   const errors = [];
@@ -357,6 +358,34 @@ for (const layout of ['desktop', 'phone']) {
     }
     await ctx.close();
   }
+}
+
+// #6284：安卓折叠屏原来把离线卡挤成单独一排。直接量实际内容列，保留左侧导航。
+if (!BASELINE) {
+  const { ctx, page, errors } = await open({ layout: 'fold', theme: 'light' });
+  await page.getByTestId('server-two-column').waitFor({ timeout: 5000 });
+  await page.getByTestId('server-hosts').waitFor({ timeout: 5000 });
+  const cards = await page.getByTestId('server-overview').locator('[data-testid^="server-card-"]').evaluateAll(els =>
+    els.map(el => { const { y, width, height } = el.getBoundingClientRect(); return { y, width, height }; }));
+  ck('fold: 四项同排等宽，可点击范围足够', cards.length === 4 && cards.every(c =>
+    Math.abs(c.y - cards[0].y) < 1 && Math.abs(c.width - cards[0].width) <= 1 && c.height >= 44), JSON.stringify(cards));
+  const hosts = await page.getByTestId('server-hosts').boundingBox();
+  const entry = await page.getByTestId('server-action-providers').boundingBox();
+  ck('fold: 机器与常用操作在首屏并排', hosts && entry && hosts.y < 260 &&
+    hosts.x + hosts.width <= entry.x && entry.y + entry.height <= 604, JSON.stringify({ hosts, entry }));
+  const scope = page.getByTestId('server-overview-scope');
+  ck('fold: 默认收起长说明', !await scope.count());
+  await page.getByTestId('server-scope-toggle').click();
+  ck('fold: 展开可查看在线与会话统计范围', (await scope.textContent({ timeout: 3000 })).includes('在线含空闲'));
+  await page.getByTestId('server-scope-toggle').click();
+  ck('fold: 收起后恢复紧凑视图', !await scope.count());
+  await page.getByTestId('server-card-offline').click();
+  await page.getByTestId('agent-filter-offline').waitFor({ timeout: 5000 });
+  const present = await page.getByText('示例-B3', { exact: true }).first().waitFor({ timeout: 5000 }).then(() => true, () => false);
+  ck('fold: 点离线进入已筛选的节点列表，离线 B3 可见、工作中 B1 不出现',
+    present && !await page.getByText('示例-B1', { exact: true }).count());
+  ck('fold: 无页面错误', !errors.length, errors.join(', '));
+  await ctx.close();
 }
 
 // more:11 台在线机器 → 8 行 +「全部 11 台」(离线的两台不占这 8 行)
