@@ -9,6 +9,8 @@ import type { HostSupervisorDaemon } from './api';
 import { describeDaemonCapability, type DaemonCapabilityView } from './daemon-capability';
 import { describeAllowedSecretKeys, type AllowedSecretKeysView } from './daemon-secret-keys';
 import { hasReadiness, readinessChips } from './runtime-readiness';
+import { resolveRuntimeBrand, runtimeBrandMeta, type RuntimeBrand } from './runtime-brand';
+import { daemonWindowsRuntimeBoundaries } from './windows-runtime-boundaries';
 
 export const HOST_PICKER_SEARCH_THRESHOLD = 5;
 export const HOST_PICKER_DEFAULT_MAX_NAME_CHARS = 34;
@@ -44,6 +46,11 @@ export interface HostPickerRowModel {
   secretKeysView: AllowedSecretKeysView;
   /** Preserved 3-state model from daemon-capability.ts. */
   capabilityView: DaemonCapabilityView;
+  /** Searchable only when an enterable host reports real readiness. */
+  readyRuntimeIds: string[];
+  readyBrands: RuntimeBrand[];
+  hardware: string;
+  healthLabel: string;
   /** Optional expandable diagnostic detail for blocked/non-enterable rows. */
   diagnosticDetail: string | null;
   /** Complete screen-reader announcement (name + status/reason + action). */
@@ -59,6 +66,7 @@ export interface HostPickerBuildOptions {
 
 export interface HostPickerRestorableState {
   query: string;
+  readyBrand?: RuntimeBrand | null;
   scrollOffset: number;
   focusedDaemonId: string | null;
 }
@@ -112,25 +120,22 @@ function formatMemGb(memGb: number): string {
   return Number.isInteger(rounded) ? `${rounded} GB` : `${rounded.toFixed(1)} GB`;
 }
 
-/**
- * Summarize runtime availability for the compact server picker subtitle:
- * - When `runtime_readiness` is reported: counts ONLY deduplicated `ready` entries
- *   (unmeasured / `unknown` / `blocked` never count as ready).
- * - When only `runtimes_supported` is declared: writes `支持 N 种运行时`.
- * - When neither has data: returns null (omitted).
- */
-export function summarizeDaemonRuntimes(daemon: HostSupervisorDaemon): string | null {
-  if (hasReadiness(daemon)) {
-    const rawMap = daemon.runtime_readiness ?? {};
-    if (Object.keys(rawMap).length > 0) {
-      const chips = readinessChips(daemon) ?? [];
-      const readyIds = new Set<string>();
-      for (const c of chips) {
-        const clean = c.runtime.trim();
-        if (clean && c.view.state === 'ready') readyIds.add(clean);
-      }
-      return readyIds.size > 0 ? `${readyIds.size} 种运行时就绪` : '暂无就绪运行时';
-    }
+// A declaration says what the daemon supports. A positive probe says what
+// is ready now. An explicit Windows creation restriction overrides stale probes.
+function readyRuntimeIds(daemon: HostSupervisorDaemon): string[] {
+  const boundaries = daemonWindowsRuntimeBoundaries(daemon);
+  const ids = new Set<string>();
+  for (const { runtime, view } of readinessChips(daemon) ?? []) {
+    const id = runtime.trim();
+    if (id && view.state === 'ready' && daemon.runtime_readiness?.[runtime]?.ok !== false
+      && boundaries?.[id]?.daemon_create_supported !== false) ids.add(id);
+  }
+  return Array.from(ids);
+}
+
+export function summarizeDaemonRuntimes(daemon: HostSupervisorDaemon, ready = readyRuntimeIds(daemon)): string | null {
+  if (hasReadiness(daemon) && Object.keys(daemon.runtime_readiness ?? {}).length > 0) {
+    return ready.length ? `${ready.length} 种运行时就绪` : '暂无就绪运行时';
   }
   if (Array.isArray(daemon.runtimes_supported)) {
     const unique = new Set(
@@ -430,7 +435,13 @@ export function buildHostPickerRows(
     const displayName = nameEntry?.display ?? middleTruncate(fallbackName, maxNameChars);
     const capabilityView = describeDaemonCapability(daemon, nowMs);
     const { view: secretKeysView, note: secretNote } = summarizeDaemonSecretKeys(daemon.allowed_secret_keys);
-    const runtimeSummary = summarizeDaemonRuntimes(daemon);
+    const probed = readyRuntimeIds(daemon);
+    const declared = daemon.runtimes_supported;
+    // Match the create wizard. A probe may survive a change in the advertised catalog.
+    const eligible = declared?.length ? probed.filter(id => declared.includes(id)) : probed;
+    const runtimeSummary = summarizeDaemonRuntimes(daemon, probed);
+    const alert = daemon.host_telemetry?.alert_level;
+    const healthLabel = alert ? (ALERT_STATUS_LABEL[alert] ?? '在线') : '在线';
 
     const specs: string[] = [];
     if (daemon.host_telemetry?.cpu_cores != null && Number.isFinite(daemon.host_telemetry.cpu_cores)) {
@@ -470,22 +481,20 @@ export function buildHostPickerRows(
     } else if (capabilityView.kind === 'unknown') {
       statusKind = 'unknown_capability';
       enterable = true;
-      const alert = daemon.host_telemetry?.alert_level;
       dotTone = alert === 'yellow' ? 'blocked' : alert === 'red' ? 'failed' : alert === 'gray' ? 'rest' : 'running';
-      const statusText = alert ? (ALERT_STATUS_LABEL[alert] ?? '在线') : '在线';
-      subtitle = [statusText, '创建能力未上报', ...specs, runtimeSummary].filter(Boolean).join(' · ');
+      subtitle = [healthLabel, '创建能力未上报', ...specs, runtimeSummary].filter(Boolean).join(' · ');
       diagnosticDetail = null;
     } else {
       statusKind = 'online';
       enterable = true;
-      const alert = daemon.host_telemetry?.alert_level;
       dotTone = alert === 'yellow' ? 'blocked' : alert === 'red' ? 'failed' : alert === 'gray' ? 'rest' : 'running';
-      const statusText = alert ? (ALERT_STATUS_LABEL[alert] ?? '在线') : '在线';
-      subtitle = [statusText, ...specs, runtimeSummary].filter(Boolean).join(' · ');
+      subtitle = [healthLabel, ...specs, runtimeSummary].filter(Boolean).join(' · ');
       diagnosticDetail = null;
     }
 
     const interactive = options.hasOnPicked && enterable;
+    const readyIds = statusKind === 'online' ? eligible : [];
+    const readyBrands = Array.from(new Set(readyIds.map(resolveRuntimeBrand).filter((b): b is RuntimeBrand => !!b)));
     const actionLabel = interactive
       ? '进入创建向导'
       : options.hasOnPicked
@@ -494,6 +503,7 @@ export function buildHostPickerRows(
     const a11yParts = [
       fullDisplayName,
       subtitle,
+      readyBrands.map(b => runtimeBrandMeta(b).label).join('、'),
       enterable && secretNote ? secretNote : '',
       diagnosticDetail ?? '',
       actionLabel,
@@ -509,6 +519,10 @@ export function buildHostPickerRows(
       statusKind,
       dotTone,
       subtitle,
+      healthLabel,
+      readyRuntimeIds: readyIds,
+      readyBrands,
+      hardware: specs.join(' · '),
       secretNote: enterable ? secretNote : null,
       secretKeysView,
       capabilityView,
@@ -523,15 +537,29 @@ export function shouldShowHostPickerSearch(unfilteredCount: number): boolean {
   return unfilteredCount >= HOST_PICKER_SEARCH_THRESHOLD;
 }
 
-/** Local case-insensitive trimmed search across displayName, original alias, and hostname. */
-export function filterHostPickerRows(rows: HostPickerRowModel[], rawQuery: string): HostPickerRowModel[] {
+export function readyHostCounts(rows: HostPickerRowModel[]): Map<RuntimeBrand, number> {
+  const totals = new Map<RuntimeBrand, number>();
+  for (const row of rows) {
+    for (const brand of row.readyBrands) totals.set(brand, (totals.get(brand) ?? 0) + 1);
+  }
+  return totals;
+}
+
+/** Name/hostname matches still work for unavailable rows. Runtime filters require positive probes. */
+export function filterHostPickerRows(rows: HostPickerRowModel[], rawQuery: string, brand?: RuntimeBrand | null): HostPickerRowModel[] {
   const q = rawQuery.trim().toLowerCase();
-  if (!q) return rows;
+  if (!q && !brand) return rows;
   return rows.filter((row) => {
+    if (brand && !row.readyBrands.includes(brand)) return false;
+    if (!q) return true;
     if (row.fullDisplayName.toLowerCase().includes(q)) return true;
     if (row.displayName.toLowerCase().includes(q)) return true;
     if (typeof row.daemon.alias === 'string' && row.daemon.alias.toLowerCase().includes(q)) return true;
     if (typeof row.daemon.hostname === 'string' && row.daemon.hostname.toLowerCase().includes(q)) return true;
+    if (row.readyRuntimeIds.some(id => id.toLowerCase().includes(q))) return true;
+    if (row.readyBrands.some(b => runtimeBrandMeta(b).label.toLowerCase().includes(q))) return true;
+    if (row.readyBrands.includes('antigravity') && (q === 'agy' || q === '反重力')) return true;
+    if (row.readyBrands.includes('claude') && q === 'claude code') return true;
     return false;
   });
 }

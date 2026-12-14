@@ -7,12 +7,8 @@
 //
 // 视口 手机 390×844 / 平板 1024×768 / 窄桌面 1000×700 / 桌面 1200×800 × 主题 浅 / 深:
 //   选服务器
-//     (1) daemon-example 卡片:默认只露 ✓ 的胶囊,✗ / ? 收成一颗「+3」(Vincent 2026-11-10);
-//         点开后每个 runtime 一颗胶囊,✓ / ✗ / ? 与 state 一致;「可建节点」那一行被胶囊排替掉
-//     (1b) 整卡是选择目标:点「+3」不会选中卡片;点卡片 → 选中描边 + 底栏「下一步」从灰变实心、写着将在哪台上创建
-//     (2) 原因:桌面悬停 ✗ 胶囊 → 提示条,写着 hub 给的原因;手机点按 → 胶囊排下面展开同一句,再点收起
-//     (3) 🔴 旧 daemon(没 runtime_readiness):和以前一样 —— 没有胶囊排、「可建节点」行还在、runtime 名 chip 还在
-//     (4) 几何:每颗胶囊都在自己的卡片里(左右不出界),卡片在视口里,页面没有横向滚动(手机 390 尤其)
+//     已就绪的运行时按品牌去重。读屏保留就绪数量，旧 daemon 仅显示支持数。
+//     点击整行进入向导。手机和桌面都不出现旧胶囊、单选按钮或横向滚动。
 //   向导 Runtime 步
 //     (5) 🔴 不可用 AI 默认折叠；展开看短原因，点行看修法与可选命令，当前选择不变
 //     (6) 未检测(hub unknown)仍可选,带「未检测」;共用登录 → 「与 3 个节点共用登录」,仍可选
@@ -49,8 +45,6 @@ const LEGACY = {
   daemon_node_id: 'd_legacy_1', alias: 'daemon-legacy', hostname: 'host-legacy', online: true, last_seen_at: new Date().toISOString(),
   runtimes_supported: ['claude-agent-sdk', 'grok-build-acp'], can_create_nodes: true, create_capability_observed_ms_ago: 1000,
 };
-const EXPECT_ICON = { 'claude-agent-sdk': '✓', 'codex-sdk': '✗', 'grok-build-acp': '✗', 'claude-code-cli': '?', 'codex-app-server': '✓' };
-const EXPECT_SHOWN = Object.keys(EXPECT_ICON).filter(k => EXPECT_ICON[k] === '✓');
 
 // 选服务器页的验收尺寸(admin 2026-10-21 三档 + Vincent 2026-11-10 的平板 1024):手机 390×844 / 平板 1024×768 / 窄桌面 1000×700 / 桌面 1200×800。
 const VIEWPORTS = [
@@ -114,6 +108,8 @@ for (const vp of VIEWPORTS) {
           if (!c) { out[id] = null; continue; }
           out[id] = {
             box: box(c), text: c.textContent || '',
+            label: c.getAttribute('aria-label') || '',
+            summary: c.querySelector('[data-testid="daemon-row-subtitle"]')?.textContent || '',
             chips: c.querySelectorAll('[data-testid^="readiness-chip-"]').length,
             more: c.querySelectorAll('[data-testid="readiness-more"]').length,
           };
@@ -130,10 +126,13 @@ for (const vp of VIEWPORTS) {
       const m = cards.d_example_1, l = cards.d_legacy_1;
       ck(`${tag} picker: both daemon rows render`, !!m && !!l);
       if (m && l) {
-        ck(`🔴 ${tag} picker: mixed readiness summarizes only ready count (2 种运行时就绪) with no chips/+N`, m.text.includes('2 种运行时就绪') && m.chips === 0 && m.more === 0, m.text);
-        ck(`${tag} picker: status + specs sit on one compact meta line`, m.text.includes('在线') && m.text.includes('16 核') && m.text.includes('126.6 GB'), m.text);
+        ck(`${tag} picker: show exactly the ready brands, keeping counts for screen readers`,
+          m.label.includes('2 种运行时就绪') && m.summary.includes('Codex') && m.summary.includes('Claude')
+          && !/Grok|OpenCode|AGY|Antigravity|\+\d/.test(m.summary)
+          && m.chips === 0 && m.more === 0, JSON.stringify({ summary: m.summary, label: m.label }));
+        ck(`${tag} picker: compact row keeps status and machine specs`, m.text.includes('在线') && m.text.includes('16 核') && m.text.includes('126.6 GB'), m.text);
         ck(`${tag} picker: removes 机器 ID, 未授权任何密钥, radio, and 下一步 footer`, !m.text.includes('机器 ID') && !m.text.includes('未授权任何密钥') && cards.radios === 0 && cards.footerNext === 0);
-        ck(`🔴 ${tag} picker: legacy daemon (no runtime_readiness) summarizes 支持 2 种运行时 without slugs`, l.text.includes('支持 2 种运行时') && !l.text.includes('claude-agent-sdk') && l.chips === 0, l.text);
+        ck(`🔴 ${tag} picker: legacy daemon (no runtime_readiness) summarizes 支持 2 种运行时 without slugs`, l.text.includes('支持 2 种运行时') && !/Codex|Claude|Grok|claude-agent-sdk/.test(l.text) && l.chips === 0, l.text);
         ck(`${tag} picker: header says 服务器, not host_supervisor`, cards.header.includes('服务器') && !cards.header.includes('host_supervisor'), cards.header);
         ck(`${tag} picker: row inside viewport (${Math.round(m.box.x)}..${Math.round(m.box.r)} / ${vp.w})`, m.box.x >= 0 && m.box.r <= vp.w + 0.5);
         ck(`${tag} picker: no horizontal page scroll (${cards.scrollW} ≤ ${cards.innerW})`, cards.scrollW <= cards.innerW);
