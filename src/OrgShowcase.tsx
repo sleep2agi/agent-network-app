@@ -259,7 +259,7 @@ function AgentWall(p: { agents: PlacedAgent[]; statusByAlias?: ReadonlyMap<strin
             accessibilityRole="button"
             accessibilityLabel={t('profileCard.open', { name: agent.alias })}
             hitSlop={4}
-            onPress={e => { e.stopPropagation?.(); requestProfileCard(agent.alias, agent.nodeId); }}
+            onPress={e => { e.stopPropagation?.(); requestProfileCard(agent.alias, agent.nodeId, e); }}
             style={({ focused, pressed }: PressableStateCallbackType & { focused?: boolean }) => [
               styles.agentAvatarHit,
               focused && styles.agentAvatarFocused,

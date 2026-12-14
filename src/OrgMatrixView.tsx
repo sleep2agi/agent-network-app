@@ -365,7 +365,7 @@ export default function OrgMatrixView(p: {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t('profileCard.open', { name: item.agent.alias })}
-            onPress={e => { e.stopPropagation?.(); requestProfileCard(item.agent.alias, item.agent.nodeId); }}
+            onPress={e => { e.stopPropagation?.(); requestProfileCard(item.agent.alias, item.agent.nodeId, e); }}
           >
             <AliasAvatar alias={item.agent.alias} size={28} />
           </Pressable>

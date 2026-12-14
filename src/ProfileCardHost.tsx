@@ -1,6 +1,6 @@
-// 名片的全局宿主（#6140 part 2）。挂在 AppRoot 一次，负责取数并渲染浮层。
+// 名片的全局宿主（#6140 part 2 + 1:1 桌面 Popover 锚定）。挂在 AppRoot 一次，负责取数并渲染浮层。
 //
-// 入口：任何头像处调用 `requestProfileCard(alias, nodeId)`（见 profile-card-bus.ts）。
+// 入口：任何头像处调用 `requestProfileCard(alias, nodeId, anchorOrEvent)`（见 profile-card-bus.ts）。
 // 这样「聊天气泡头像 / 会话列表头像 / 组织架构节点头像」都不需要各自挂 Modal，
 // 也不会出现三个浮层同时存在的状态。
 import { useEffect } from 'react';
@@ -15,7 +15,7 @@ export default function ProfileCardHost({
   onOpenRules,
 }: {
   cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'> | null;
-  /** 名片底部「发消息」：交给 App 的会话导航。 */
+  /** 名片底部「发消息 / 派任务」：交给 App 的会话导航。 */
   onMessage?: (alias: string) => void;
   /** 「查看原始 AGENTS.md」：交给节点详情的只读规则区。 */
   onOpenRules?: (alias: string) => void;
@@ -29,9 +29,17 @@ export default function ProfileCardHost({
 
   useEffect(() => {
     if (!cfg) return;
-    setProfileCardListener(req => card.open(req.alias, req.nodeId));
+    setProfileCardListener(req => card.open(req.alias, req.nodeId, req.anchorRect));
     return () => setProfileCardListener(null);
   }, [cfg?.serverUrl, cfg?.token, cfg?.networkId, card.open]);
 
-  return <ProfileCardModal view={card.view} actions={card.actions} visible={card.visible} />;
+  return (
+    <ProfileCardModal
+      view={card.view}
+      actions={card.actions}
+      visible={card.visible}
+      anchorRect={card.anchorRect}
+      stackDepth={card.stack.length}
+    />
+  );
 }
