@@ -502,6 +502,7 @@ test('zh/en protocol compatibility copy splits Codex source-switching, OpenCode 
   assert.equal(translate('hubProvider.presetsHint'), 'Pick a provider and enter a key');
   const enCompat = translate('hubProvider.compatibility');
   assert(enCompat.includes('openai-responses') && enCompat.includes('openai-chat-completions') && enCompat.includes('anthropic-messages'));
+  assert(enCompat.includes('Codex nodes with source switching'));
   assert(enCompat.includes('Legacy daemon'));
   setLanguagePreference('zh');
 
@@ -723,6 +724,7 @@ test('#6258: summary dualProtocolText, bilingual i18n copy and screen wiring sta
     'hubProvider.secondaryEndpoint.label',
     'hubProvider.secondaryEndpoint.placeholder',
     'hubProvider.secondaryEndpoint.hint',
+    'hubProvider.minimaxDualProtocolHint',
     'hubProvider.error.secondary_endpoint_invalid',
   ]) {
     setLanguagePreference('zh');

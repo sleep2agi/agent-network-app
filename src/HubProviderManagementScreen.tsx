@@ -497,9 +497,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     [form.enabled, hubTestCapability],
   );
 
-  const showMiniMaxProtocolHint = !providerHasDualOpenAiAndAnthropic(form)
-    && (activePreset === 'minimax'
-      || (form.protocol === 'anthropic-messages' && /minimax/i.test(`${form.id} ${form.label}`)));
+  const showMiniMaxProtocolHint = activePreset === 'minimax'
+    || (form.protocol === 'anthropic-messages' && /minimax/i.test(`${form.id} ${form.label}`));
 
   const formPendingLock = pendingLockForId(form.id);
   const baselinePendingLock = editBaseline ? pendingLockForId(editBaseline.id) : null;
@@ -2052,7 +2051,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         ) : null}
         {showMiniMaxProtocolHint ? (
           <Text testID="hub-provider-minimax-note" style={{ color: colors.textMuted, fontSize: 12, lineHeight: 17 }}>
-            {t('hubProvider.minimaxProtocolHint')}
+            {t(providerHasDualOpenAiAndAnthropic(form) ? 'hubProvider.minimaxDualProtocolHint' : 'hubProvider.minimaxProtocolHint')}
           </Text>
         ) : null}
         {providerHttpWarning(form.baseUrl) ? (
