@@ -724,6 +724,10 @@
     "hub-provider-preset-minimal-6207/drive.mjs": {
       "kind": "stub",
       "secs": 90
+    },
+    "secret-request-card-6230/drive.mjs": {
+      "kind": "stub",
+      "secs": 95
     }
   }
 }
