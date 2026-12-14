@@ -5,6 +5,13 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.722:",
+  "模型列表不再被 24 小时旧缓存挡住，打开时会按节点当前目录刷新（#6225 / PR #2054）",
+  "",
+  "- 节点上新加了 Provider 后，再打开模型选择会看到新的，不再停在昨天的列表。",
+  "- 节点自己报上来的目录优先于本机缓存。",
+  "- 没报上来时，才用缓存先显示。",
+  "",
   "What's new in 0.2.721:",
   "Codex 可以在官方账号和全局 Provider 之间切换，额度不足时会提示（#6198 / PR #2050）",
   "",
