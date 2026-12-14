@@ -4,7 +4,7 @@
 // Zero React Native imports so all rules are fast and directly unit-testable.
 import type { HubNode } from './api';
 import type { PaletteCatalogSnapshot } from './composer-model-palette';
-import type { HubProvider } from './hub-provider-management';
+import { HUB_PROTOCOL_LABELS, type HubProvider } from './hub-provider-management';
 import { isOpenCodeV2Node } from './opencode-v2-model-list';
 import {
   OPENCODE_V2_CUSTOM_PROVIDER_PACKAGES,
@@ -28,27 +28,29 @@ import {
   type OpenCodeV2IntegrationSummary,
   type OpenCodeV2UpsertCustomProviderRequest,
 } from './opencode-v2-provider-api';
+import type { HubProviderCommonPresetId } from './hub-provider-presets';
 
 interface PopularEntry {
+  mark?: HubProviderCommonPresetId;
   ids: readonly string[];
   aliases: readonly string[];
   zhLabel?: string;
 }
 
 export const POPULAR_OPENCODE_PROVIDERS: readonly PopularEntry[] = [
-  { ids: ['deepseek'], aliases: ['deepseek', '深度求索', 'ds'], zhLabel: 'DeepSeek' },
-  { ids: ['openai'], aliases: ['openai', 'chatgpt', 'gpt'], zhLabel: 'OpenAI' },
-  { ids: ['anthropic'], aliases: ['anthropic', 'claude'], zhLabel: 'Anthropic' },
-  { ids: ['alibaba-cn', 'alibaba', 'dashscope', 'bailian'], aliases: ['alibaba', '阿里云', '百炼', '通义', '千问', 'qwen', 'dashscope'], zhLabel: '阿里云百炼' },
-  { ids: ['minimax-cn', 'minimax'], aliases: ['minimax', '稀宇', '海螺'], zhLabel: 'MiniMax' },
-  { ids: ['moonshotai-cn', 'moonshotai', 'moonshot', 'kimi'], aliases: ['kimi', 'moonshot', '月之暗面'], zhLabel: 'Kimi' },
-  { ids: ['openrouter'], aliases: ['openrouter', 'or'], zhLabel: 'OpenRouter' },
+  { mark: 'deepseek', ids: ['deepseek'], aliases: ['deepseek', '深度求索', 'ds'], zhLabel: 'DeepSeek' },
+  { mark: 'openai', ids: ['openai'], aliases: ['openai', 'chatgpt', 'gpt'], zhLabel: 'OpenAI' },
+  { mark: 'anthropic', ids: ['anthropic'], aliases: ['anthropic', 'claude'], zhLabel: 'Anthropic' },
+  { mark: 'dashscope', ids: ['alibaba-cn', 'alibaba', 'dashscope', 'bailian'], aliases: ['alibaba', '阿里云', '百炼', '通义', '千问', 'qwen', 'dashscope'], zhLabel: '阿里云百炼' },
+  { mark: 'minimax', ids: ['minimax-cn', 'minimax'], aliases: ['minimax', '稀宇', '海螺'], zhLabel: 'MiniMax' },
+  { mark: 'kimi', ids: ['moonshotai-cn', 'moonshotai', 'moonshot', 'kimi'], aliases: ['kimi', 'moonshot', '月之暗面'], zhLabel: 'Kimi' },
+  { mark: 'openrouter', ids: ['openrouter'], aliases: ['openrouter', 'or'], zhLabel: 'OpenRouter' },
   { ids: ['google', 'google-ai', 'gemini'], aliases: ['google', 'gemini', '谷歌'], zhLabel: 'Google' },
   { ids: ['xai'], aliases: ['xai', 'grok'], zhLabel: 'xAI' },
   { ids: ['opencode', 'opencode-console', 'opencode-zen'], aliases: ['opencode', 'console', 'zen'], zhLabel: 'OpenCode Console' },
   { ids: ['azure', 'azure-openai'], aliases: ['azure', '微软'], zhLabel: 'Azure' },
   { ids: ['amazon-bedrock', 'bedrock'], aliases: ['bedrock', 'aws'], zhLabel: 'Bedrock' },
-  { ids: ['zhipuai-cn', 'zhipuai', 'zhipu', 'zai'], aliases: ['zhipu', '智谱', 'glm'], zhLabel: '智谱' },
+  { mark: 'zhipu', ids: ['zhipuai-cn', 'zhipuai', 'zhipu', 'zai'], aliases: ['zhipu', '智谱', 'glm'], zhLabel: '智谱' },
   { ids: ['volcengine', 'ark', 'doubao'], aliases: ['volcengine', '火山', '豆包', 'ark'], zhLabel: '火山引擎' },
   { ids: ['ollama'], aliases: ['ollama', '本地'], zhLabel: 'Ollama' },
 ];
@@ -67,6 +69,11 @@ export function providerAliasesForId(id: string): readonly string[] {
     if (entry.ids.includes(low)) return entry.aliases;
   }
   return [];
+}
+
+export function openCodeProviderMark(id: string): HubProviderCommonPresetId | undefined {
+  const low = id.trim().toLowerCase();
+  return POPULAR_OPENCODE_PROVIDERS.find(entry => entry.ids.includes(low))?.mark;
 }
 
 export function providerPopularBadge(id: string): string | null {
@@ -506,17 +513,34 @@ export function formatDegradedNotice(
 
 // ── Custom Provider (opencode.json `providers`) form validation & Hub Provider apply (#6077) ──
 
-export const OPENCODE_V2_CUSTOM_PACKAGE_OPTIONS: ReadonlyArray<{
-  value: OpenCodeV2CustomProviderPackage;
-  label: string;
-}> = [
-  { value: '@opencode/ai/providers/openai-compatible', label: 'OpenAI Compatible' },
-  { value: '@opencode/ai/providers/openai-compatible/responses', label: 'OpenAI Compatible (Responses)' },
-  { value: '@opencode/ai/providers/openai', label: 'OpenAI' },
-  { value: '@opencode/ai/providers/openai/chat', label: 'OpenAI Chat' },
-  { value: '@opencode/ai/providers/openai/responses', label: 'OpenAI Responses' },
-  { value: '@opencode/ai/providers/anthropic', label: 'Anthropic' },
-];
+// New profiles use adapters that can stream on both the pinned 2.0.22
+// CLI and 2.5.1. Keep all six package spellings for existing JSON files.
+export const CUSTOM_PROVIDER_PROTOCOLS = [
+  { id: 'openai-chat-completions', adapter: '@opencode/ai/providers/openai-compatible', suffix: '/chat/completions' },
+  { id: 'openai-responses', adapter: '@opencode/ai/providers/openai/responses', suffix: '/responses' },
+  { id: 'anthropic-messages', adapter: '@opencode/ai/providers/anthropic', suffix: '/messages' },
+] as const satisfies ReadonlyArray<{
+  id: HubProvider['protocol']; adapter: OpenCodeV2CustomProviderPackage; suffix: string;
+}>;
+
+type ProtocolOption = typeof CUSTOM_PROVIDER_PROTOCOLS[number];
+const PROTOCOL_FOR_PACKAGE = {
+  '@opencode/ai/providers/openai-compatible': 'openai-chat-completions',
+  '@opencode/ai/providers/openai/chat': 'openai-chat-completions',
+  '@opencode/ai/providers/openai-compatible/responses': 'openai-responses',
+  '@opencode/ai/providers/openai': 'openai-responses',
+  '@opencode/ai/providers/openai/responses': 'openai-responses',
+  '@opencode/ai/providers/anthropic': 'anthropic-messages',
+} satisfies Record<OpenCodeV2CustomProviderPackage, HubProvider['protocol']>;
+
+export function customProviderProtocol(pkg: OpenCodeV2CustomProviderPackage): ProtocolOption {
+  return CUSTOM_PROVIDER_PROTOCOLS.find(p => p.id === PROTOCOL_FOR_PACKAGE[pkg])!;
+}
+
+export const OPENCODE_V2_CUSTOM_PACKAGE_OPTIONS = OPENCODE_V2_CUSTOM_PROVIDER_PACKAGES.map(value => ({
+  value,
+  label: value.replace('@opencode/ai/providers/', ''),
+}));
 
 export const OPENCODE_V2_HUB_PROTOCOLS = [
   'openai-responses',
@@ -526,7 +550,8 @@ export const OPENCODE_V2_HUB_PROTOCOLS = [
 
 export function customPackageShortLabel(pkg: string | undefined): string {
   if (!pkg) return 'Custom';
-  return OPENCODE_V2_CUSTOM_PACKAGE_OPTIONS.find(o => o.value === pkg)?.label ?? pkg;
+  const known = OPENCODE_V2_CUSTOM_PROVIDER_PACKAGES.find(candidate => candidate === pkg);
+  return known ? HUB_PROTOCOL_LABELS[customProviderProtocol(known).id] : pkg;
 }
 
 export function isValidCustomProviderId(raw: string): boolean {
@@ -555,6 +580,24 @@ export function isValidCustomProviderBaseUrl(raw: string): boolean {
   } catch {
     return false;
   }
+}
+
+// Preview only. A custom gateway may intentionally omit /v1. Never
+// rewrite a user's address during selection, validation or submission.
+export function customProviderRoute(raw: string, pkg: OpenCodeV2CustomProviderPackage) {
+  const base = raw.trim().replace(/\/+$/, '');
+  if (!isValidCustomProviderBaseUrl(raw) || /[?#\\\s]/.test(raw.trim())) return null;
+  const { id, suffix } = customProviderProtocol(pkg);
+  const path = new URL(base).pathname.replace(/\/+$/, '');
+  const route = path + suffix;
+  const endpoint = CUSTOM_PROVIDER_PROTOCOLS.find(p => path.endsWith(p.suffix));
+  if (endpoint && base.endsWith(endpoint.suffix)) {
+    return { route, hint: 'endpoint' as const, suggestion: base.slice(0, -endpoint.suffix.length) };
+  }
+  if (id === 'anthropic-messages' && !/\/v1$/i.test(path)) {
+    return { route, hint: 'version' as const, suggestion: base + '/v1' };
+  }
+  return { route, hint: null, suggestion: null };
 }
 
 export function isLoopbackCustomProviderBaseUrl(raw: string): boolean {
