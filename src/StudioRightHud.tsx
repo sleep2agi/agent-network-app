@@ -7,8 +7,8 @@
 // Selected-member mode (consumes PR 2's selectedMemberId):
 //  Flips smoothly into the Employee Inspector Drawer (270° progress ring, role/code, assigned tasks,
 //  real delivery/commit records, upstream/downstream collaboration chain, one-click back to HUD).
-import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { createElement, useEffect, useMemo, useState } from 'react';
+import { Platform, Pressable, ScrollView, View } from 'react-native';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-studio';
@@ -23,11 +23,13 @@ import {
   formatHonestTestSummary,
   resolveScreenPageRevision,
   sliceHandoffFeedForReplay,
+  type StudioReplayClockState,
 } from './studio-hud-board-model';
 import type {
   StudioExternalPageRef,
   StudioExternalSnapshot,
   StudioMetrics,
+  StudioPageAtResult,
   StudioRequirementItem,
 } from './studio-model';
 import { colors, mixHex, radius, spacing } from './theme';
@@ -47,6 +49,15 @@ export interface StudioRightHudProps {
   onSelectMember: (nodeId: string | null) => void;
   onSelectBoardCard: (item: StudioRequirementItem) => void;
   onOpenScreenPreview: (page: StudioExternalPageRef, commit: string | null) => void;
+  timelineMode: 'live' | 'replay';
+  replayPlaying: boolean;
+  replaySpeed: 1 | 5 | 20;
+  replayClock: StudioReplayClockState;
+  onTimelineModeChange: (mode: 'live' | 'replay') => void;
+  onToggleReplayPlay: () => void;
+  onReplaySpeedChange: (speed: 1 | 5 | 20) => void;
+  onReplaySeek: (progress01: number) => void;
+  fetchPageAt?: (screen: string, ts: string, signal: AbortSignal) => Promise<StudioPageAtResult | null>;
 }
 
 const REPLAY_SPEEDS = [1, 5, 20] as const;
@@ -65,30 +76,19 @@ export default function StudioRightHud({
   onSelectMember,
   onSelectBoardCard,
   onOpenScreenPreview,
+  timelineMode,
+  replayPlaying,
+  replaySpeed,
+  replayClock,
+  onTimelineModeChange,
+  onToggleReplayPlay,
+  onReplaySpeedChange,
+  onReplaySeek,
+  fetchPageAt,
 }: StudioRightHudProps) {
   const { t } = useTranslation();
-
-  const [timelineMode, setTimelineMode] = useState<'live' | 'replay'>('live');
-  const [replayPlaying, setReplayPlaying] = useState(false);
-  const [replaySpeed, setReplaySpeed] = useState<(typeof REPLAY_SPEEDS)[number]>(5);
-  const [replayProgress, setReplayProgress] = useState(1);
-
-  useEffect(() => {
-    if (timelineMode !== 'replay' || !replayPlaying) return;
-    const stepMs = 400;
-    const delta = (replaySpeed / 90) * (stepMs / 1000);
-    const timer = setInterval(() => {
-      setReplayProgress(prev => {
-        const next = prev + delta;
-        if (next >= 1) {
-          setReplayPlaying(false);
-          return 1;
-        }
-        return Number(next.toFixed(3));
-      });
-    }, stepMs);
-    return () => clearInterval(timer);
-  }, [timelineMode, replayPlaying, replaySpeed]);
+  const [trackWidth, setTrackWidth] = useState(0);
+  const [pageAtMeta, setPageAtMeta] = useState<StudioPageAtResult | null>(null);
 
   const panelBg = useMemo(() => {
     void themeTick;
@@ -117,13 +117,18 @@ export default function StudioRightHud({
   );
 
   const fullFeed = useMemo(
-    () => buildStudioHandoffFeed({ liveFlowEvents, externalSnapshot, limit: 12 }),
-    [liveFlowEvents, externalSnapshot],
+    () => buildStudioHandoffFeed({
+      liveFlowEvents,
+      externalSnapshot,
+      useReplayEvents: timelineMode === 'replay',
+      limit: 24,
+    }),
+    [liveFlowEvents, externalSnapshot, timelineMode],
   );
 
   const visibleFeed = useMemo(
-    () => sliceHandoffFeedForReplay(fullFeed, timelineMode, replayProgress),
-    [fullFeed, timelineMode, replayProgress],
+    () => sliceHandoffFeedForReplay(fullFeed, timelineMode, replayClock.progress01, replayClock.tsIso),
+    [fullFeed, timelineMode, replayClock.progress01, replayClock.tsIso],
   );
 
   const testSummary = useMemo(() => formatHonestTestSummary(externalSnapshot), [externalSnapshot]);
@@ -139,6 +144,20 @@ export default function StudioRightHud({
     const secondary = pages.find(p => p.id !== primary.id) ?? null;
     return secondary ? [primary, secondary] : [primary];
   }, [pages, latestChanged]);
+
+  // Sync primary live screen revision via legion-v4 page-at when scrubbing/playing replay.
+  const primaryScreenRef = dualScreens[0]?.path || dualScreens[0]?.id || null;
+  useEffect(() => {
+    if (timelineMode !== 'replay' || !replayClock.tsIso || !primaryScreenRef || !fetchPageAt) {
+      setPageAtMeta(null);
+      return;
+    }
+    const ctrl = new AbortController();
+    void fetchPageAt(primaryScreenRef, replayClock.tsIso, ctrl.signal).then(res => {
+      if (!ctrl.signal.aborted) setPageAtMeta(res);
+    });
+    return () => { ctrl.abort(); };
+  }, [timelineMode, replayClock.tsIso, primaryScreenRef, fetchPageAt]);
 
   const hudStyle = {
     width: wide ? 448 : undefined,
@@ -483,93 +502,155 @@ export default function StudioRightHud({
           })}
         </View>
 
-        {/* Honest LIVE vs Replay control strip */}
+        {/* Honest LIVE vs Replay control strip with real-time clock highlight & scrubbable timeline */}
         <View
           style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
             gap: 6,
-            paddingTop: 4,
+            paddingTop: 6,
             borderTopWidth: 1,
             borderTopColor: colors.border,
           }}
         >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-            <Pressable
-              testID="studio-hud-mode-live"
-              accessibilityRole="button"
-              onPress={() => {
-                setTimelineMode('live');
-                setReplayPlaying(false);
-                setReplayProgress(1);
-              }}
-              style={{
-                paddingHorizontal: 7,
-                paddingVertical: 2,
-                borderRadius: radius.pill,
-                borderWidth: 1,
-                borderColor: timelineMode === 'live' ? colors.running : colors.border,
-                backgroundColor: timelineMode === 'live' ? colors.tonalBg : panelBg,
-              }}
-            >
-              <Text style={{ color: timelineMode === 'live' ? colors.running : colors.textMuted, fontSize: 10, fontWeight: '600' }}>
-                {t('studio.hudPulseLive')}
-              </Text>
-            </Pressable>
-            <Pressable
-              testID="studio-hud-replay-toggle"
-              accessibilityRole="button"
-              accessibilityLabel={replayPlaying ? t('studio.hudPulsePause') : t('studio.hudPulsePlay')}
-              onPress={() => {
-                if (timelineMode === 'live') {
-                  setTimelineMode('replay');
-                  setReplayProgress(0.2);
-                  setReplayPlaying(true);
-                } else {
-                  if (replayProgress >= 1) setReplayProgress(0.15);
-                  setReplayPlaying(p => !p);
-                }
-              }}
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+              <Pressable
+                testID="studio-hud-mode-live"
+                accessibilityRole="button"
+                onPress={() => onTimelineModeChange('live')}
+                style={{
+                  paddingHorizontal: 7,
+                  paddingVertical: 2,
+                  borderRadius: radius.pill,
+                  borderWidth: 1,
+                  borderColor: timelineMode === 'live' ? colors.running : colors.border,
+                  backgroundColor: timelineMode === 'live' ? colors.tonalBg : panelBg,
+                }}
+              >
+                <Text style={{ color: timelineMode === 'live' ? colors.running : colors.textMuted, fontSize: 10, fontWeight: '600' }}>
+                  {t('studio.hudPulseLive')}
+                </Text>
+              </Pressable>
+              <Pressable
+                testID="studio-hud-replay-toggle"
+                accessibilityRole="button"
+                accessibilityLabel={replayPlaying ? t('studio.hudPulsePause') : t('studio.hudPulsePlay')}
+                onPress={onToggleReplayPlay}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 3,
+                  paddingHorizontal: 7,
+                  paddingVertical: 2,
+                  borderRadius: radius.pill,
+                  borderWidth: 1,
+                  borderColor: timelineMode === 'replay' ? colors.accent : colors.border,
+                  backgroundColor: timelineMode === 'replay' ? colors.tonalBg : panelBg,
+                }}
+              >
+                <Ionicons name={replayPlaying ? 'pause' : 'play'} size={10} color={timelineMode === 'replay' ? colors.accent : colors.textSecondary} />
+                <Text style={{ color: timelineMode === 'replay' ? colors.accent : colors.textSecondary, fontSize: 10, fontWeight: '500' }}>
+                  {t('studio.hudPulseReplay')}
+                </Text>
+              </Pressable>
+            </View>
+
+            {/* Highlighted real timestamp badge for presenter pause-and-explain */}
+            <View
+              testID="studio-replay-real-time"
               style={{
                 flexDirection: 'row',
                 alignItems: 'center',
-                gap: 3,
+                gap: 4,
                 paddingHorizontal: 7,
                 paddingVertical: 2,
                 borderRadius: radius.pill,
                 borderWidth: 1,
-                borderColor: timelineMode === 'replay' ? colors.accent : colors.border,
+                borderColor: timelineMode === 'replay' ? colors.blocked : colors.border,
                 backgroundColor: timelineMode === 'replay' ? colors.tonalBg : panelBg,
               }}
             >
-              <Ionicons name={replayPlaying ? 'pause' : 'play'} size={10} color={timelineMode === 'replay' ? colors.accent : colors.textSecondary} />
-              <Text style={{ color: timelineMode === 'replay' ? colors.accent : colors.textSecondary, fontSize: 10, fontWeight: '500' }}>
-                {t('studio.hudPulseReplay')}
+              <Ionicons name="time-outline" size={11} color={timelineMode === 'replay' ? colors.blocked : colors.textMuted} />
+              <Text fixedSize style={{ color: timelineMode === 'replay' ? colors.blocked : colors.textSecondary, fontSize: 10, fontWeight: '600' }}>
+                {replayClock.displayTime}
               </Text>
-            </Pressable>
+            </View>
+
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              {REPLAY_SPEEDS.map(sp => (
+                <Pressable
+                  key={sp}
+                  accessibilityRole="button"
+                  onPress={() => onReplaySpeedChange(sp)}
+                  style={{
+                    paddingHorizontal: 5,
+                    paddingVertical: 1,
+                    borderRadius: radius.mark,
+                    borderWidth: 1,
+                    borderColor: replaySpeed === sp ? colors.accent : colors.border,
+                    backgroundColor: replaySpeed === sp ? colors.tonalBg : panelBg,
+                  }}
+                >
+                  <Text style={{ color: replaySpeed === sp ? colors.accent : colors.textMuted, fontSize: 9, fontWeight: '500' }}>
+                    {sp}×
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
           </View>
 
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-            {REPLAY_SPEEDS.map(sp => (
-              <Pressable
-                key={sp}
-                accessibilityRole="button"
-                onPress={() => setReplaySpeed(sp)}
-                style={{
-                  paddingHorizontal: 5,
-                  paddingVertical: 1,
-                  borderRadius: radius.mark,
-                  borderWidth: 1,
-                  borderColor: replaySpeed === sp ? colors.accent : colors.border,
-                  backgroundColor: replaySpeed === sp ? colors.tonalBg : panelBg,
-                }}
-              >
-                <Text style={{ color: replaySpeed === sp ? colors.accent : colors.textMuted, fontSize: 9, fontWeight: '500' }}>
-                  {sp}×
-                </Text>
-              </Pressable>
-            ))}
+          {/* Scrubbable 60-min compressed replay timeline bar */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Pressable
+              testID="studio-replay-scrubber"
+              accessibilityLabel={t('studio.replayScrubA11y')}
+              onLayout={e => setTrackWidth(e.nativeEvent.layout.width)}
+              onPress={e => {
+                if (trackWidth > 0) {
+                  const ratio = Math.max(0, Math.min(1, e.nativeEvent.locationX / trackWidth));
+                  onReplaySeek(ratio);
+                }
+              }}
+              style={{ flex: 1, height: 18, justifyContent: 'center', position: 'relative' }}
+            >
+              <View style={{ height: 5, borderRadius: radius.pill, backgroundColor: colors.subtleFill, overflow: 'hidden' }}>
+                <View
+                  style={{
+                    width: `${Math.round(replayClock.progress01 * 100)}%`,
+                    height: '100%',
+                    borderRadius: radius.pill,
+                    backgroundColor: timelineMode === 'replay' ? colors.blocked : colors.accent,
+                  }}
+                />
+              </View>
+              {Platform.OS === 'web'
+                ? createElement('input', {
+                  type: 'range',
+                  min: 0,
+                  max: 1000,
+                  value: Math.round(replayClock.progress01 * 1000),
+                  'aria-label': t('studio.replayScrubA11y'),
+                  onChange: (ev: any) => {
+                    const v = Number(ev?.target?.value ?? 0) / 1000;
+                    onReplaySeek(Math.max(0, Math.min(1, v)));
+                  },
+                  style: {
+                    position: 'absolute',
+                    inset: 0,
+                    width: '100%',
+                    height: '100%',
+                    opacity: 0,
+                    cursor: 'pointer',
+                    margin: 0,
+                  },
+                })
+                : null}
+            </Pressable>
+            <Text fixedSize style={{ color: colors.textMuted, fontSize: 9, fontWeight: '500' }}>
+              {t('studio.replayProgressMeta', {
+                elapsed: replayClock.elapsedMinutes,
+                total: replayClock.targetMinutes,
+              })}
+            </Text>
           </View>
         </View>
       </View>
@@ -600,10 +681,13 @@ export default function StudioRightHud({
           </View>
           <View style={{ flexDirection: 'row', gap: 8 }}>
             {dualScreens.map((page, idx) => {
-              const isAuto = idx === 0 && Boolean(latestChanged?.triggeredByEvent);
-              const rev = idx === 0 && latestChanged?.commit
-                ? latestChanged.commit
-                : resolveScreenPageRevision(page, null);
+              const isPageAt = idx === 0 && timelineMode === 'replay' && Boolean(pageAtMeta?.commit);
+              const isAuto = idx === 0 && (isPageAt || Boolean(latestChanged?.triggeredByEvent));
+              const rev = isPageAt && pageAtMeta?.commit
+                ? pageAtMeta.commit
+                : idx === 0 && latestChanged?.commit
+                  ? latestChanged.commit
+                  : resolveScreenPageRevision(page, null);
               return (
                 <Pressable
                   key={page.id}
@@ -631,7 +715,11 @@ export default function StudioRightHud({
                   </Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                     <Text style={{ color: isAuto ? colors.blocked : colors.accent, fontSize: 9, fontWeight: '500' }} numberOfLines={1}>
-                      {isAuto ? t('studio.hudScreenAutoSwitch') : t('studio.hudScreenOpen')}
+                      {isPageAt && pageAtMeta?.commit
+                        ? t('studio.replayPageAtSynced', { commit: pageAtMeta.commit.slice(0, 7) })
+                        : isAuto
+                          ? t('studio.hudScreenAutoSwitch')
+                          : t('studio.hudScreenOpen')}
                     </Text>
                     <Ionicons name="open-outline" size={11} color={colors.accent} />
                   </View>

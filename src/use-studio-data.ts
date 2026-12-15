@@ -19,6 +19,7 @@ import {
   type StudioMember,
   type StudioMetrics,
   type StudioOrgOption,
+  type StudioPageAtResult,
   type StudioRequirementItem,
 } from './studio-model';
 
@@ -42,6 +43,8 @@ export interface StudioDataState {
   liveFlowEdges: OrgLiveFlowEdge[];
   metrics: StudioMetrics;
   externalSnapshot: StudioExternalSnapshot | null;
+  /** Optional legion-v4 page-at lookup on the active external adapter (returns null on fallback). */
+  fetchPageAt: (screen: string, ts: string, signal: AbortSignal) => Promise<StudioPageAtResult | null>;
   loading: boolean;
   refreshing: boolean;
   error: string | null;
@@ -154,6 +157,11 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     };
   }, [loadBase, pollMs]);
 
+  const matchedAdapter = useMemo(
+    () => adapters.find(a => a.matchDepartment(selectedOrg)) ?? null,
+    [adapters, selectedOrg],
+  );
+
   // Fetch department-scoped live nodes/requirements and optional external adapter on org switch.
   useEffect(() => {
     const ctrl = new AbortController();
@@ -183,7 +191,6 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
       });
     }
 
-    const matchedAdapter = adapters.find(a => a.matchDepartment(selectedOrg));
     if (matchedAdapter) {
       void matchedAdapter.fetchSnapshot(ctrl.signal).then(snap => {
         if (!ctrl.signal.aborted) setExternalSnapshot(snap);
@@ -191,7 +198,15 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     }
 
     return () => { ctrl.abort(); };
-  }, [cfg, selectedOrgId, selectedOrg, adapters]);
+  }, [cfg, selectedOrgId, matchedAdapter]);
+
+  const fetchPageAt = useCallback(
+    async (screen: string, ts: string, signal: AbortSignal): Promise<StudioPageAtResult | null> => {
+      if (!matchedAdapter?.fetchPageAt) return null;
+      return matchedAdapter.fetchPageAt(screen, ts, signal);
+    },
+    [matchedAdapter],
+  );
 
   const members = useMemo(
     () => normalizeStudioMembers(nodes, sessions, orgData, selectedOrgId, deptNodeIds ?? undefined, degradedByNodeId ?? undefined),
@@ -224,6 +239,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     liveFlowEdges: liveFlow?.edges ?? [],
     metrics,
     externalSnapshot,
+    fetchPageAt,
     loading,
     refreshing,
     error,

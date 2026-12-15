@@ -116,6 +116,22 @@ export interface StudioExternalEdge {
   label?: string;
 }
 
+export interface StudioReplayPlan {
+  targetMinutes: number;
+  startTs?: string;
+  endTs?: string;
+  totalEvents?: number;
+  compressionRatio?: number;
+}
+
+export interface StudioPageAtResult {
+  screen: string;
+  ts: string;
+  url: string;
+  commit: string | null;
+  pageTs: string | null;
+}
+
 export interface StudioExternalSnapshot {
   source: 'external';
   adapterId: string;
@@ -135,6 +151,8 @@ export interface StudioExternalSnapshot {
   hourlyPulse?: StudioHourlyBucket[];
   screenCount?: number;
   revisionCount?: number;
+  replayPlan?: StudioReplayPlan;
+  replayEvents?: StudioExternalEvent[];
   stages?: StudioExternalStage[];
   groups?: StudioExternalGroup[];
   members?: StudioMember[];
@@ -148,6 +166,8 @@ export interface StudioExternalAdapter {
   id: string;
   matchDepartment: (opt: Pick<StudioOrgOption, 'id' | 'name' | 'pathLabel' | 'isAll'>) => boolean;
   fetchSnapshot: (signal: AbortSignal) => Promise<StudioExternalSnapshot | null>;
+  /** Optional legion-v4 page-at endpoint (`GET /api/screen/page-at?screen=&ts=`), returns null on fallback. */
+  fetchPageAt?: (screen: string, ts: string, signal: AbortSignal) => Promise<StudioPageAtResult | null>;
 }
 
 export interface StudioMetrics {
@@ -578,7 +598,13 @@ export function createHttpStudioAdapter(opts: {
               label: typeof r.label === 'string' ? r.label : typeof r.summary === 'string' ? r.summary : typeof r.message === 'string' ? r.message : undefined,
               artifact: typeof r.artifact === 'string' ? r.artifact : typeof r.branch === 'string' ? r.branch : undefined,
               weight: typeof r.weight === 'number' && Number.isFinite(r.weight) ? r.weight : undefined,
-              at: typeof r.at === 'string' ? r.at : typeof r.created_at === 'string' ? r.created_at : undefined,
+              at: typeof r.at === 'string'
+                ? r.at
+                : typeof r.ts === 'string'
+                  ? r.ts
+                  : typeof r.created_at === 'string'
+                    ? r.created_at
+                    : undefined,
             });
           }
           return out.length > 0 ? out : undefined;
@@ -674,6 +700,36 @@ export function createHttpStudioAdapter(opts: {
         const testsPassedConfirmed = raw.tests_passed === true || ledger.tests_passed === true || Boolean(passEvent);
         const testsPassedCount = numOrUndef(raw.tests_passed_count ?? ledger.tests_passed_count);
 
+        // Optional legion-v4 compressed replay endpoints (graceful fallback when absent/unreachable).
+        let replayPlan: StudioReplayPlan | undefined;
+        let replayEvents: StudioExternalEvent[] | undefined;
+        try {
+          const [planRes, replayEvRes] = await Promise.allSettled([
+            doFetch(`${cleanBase}/api/screen/replay-plan?target_minutes=60`, { signal: ctrl.signal }),
+            doFetch(`${cleanBase}/api/screen/events?mode=replay&duration_minutes=60`, { signal: ctrl.signal }),
+          ]);
+          if (planRes.status === 'fulfilled' && planRes.value.ok) {
+            const p: any = await planRes.value.json();
+            if (p && typeof p === 'object') {
+              const tm = numOrUndef(p.target_minutes ?? p.targetMinutes) ?? 60;
+              replayPlan = {
+                targetMinutes: Math.max(1, Math.round(tm)),
+                startTs: typeof (p.start_ts ?? p.startTs ?? p.from) === 'string' ? String(p.start_ts ?? p.startTs ?? p.from) : undefined,
+                endTs: typeof (p.end_ts ?? p.endTs ?? p.to) === 'string' ? String(p.end_ts ?? p.endTs ?? p.to) : undefined,
+                totalEvents: numOrUndef(p.total_events ?? p.totalEvents),
+                compressionRatio: numOrUndef(p.compression_ratio ?? p.compressionRatio),
+              };
+            }
+          }
+          if (replayEvRes.status === 'fulfilled' && replayEvRes.value.ok) {
+            const evJson: any = await replayEvRes.value.json();
+            const list = Array.isArray(evJson) ? evJson : Array.isArray(evJson?.events) ? evJson.events : [];
+            replayEvents = parseExternalEvents(list);
+          }
+        } catch {
+          // Optional legion-v4 replay endpoints: keep base snapshot on failure.
+        }
+
         const rawOverall = typeof raw.overall_progress_pct === 'number' ? raw.overall_progress_pct : typeof raw.progress_pct === 'number' ? raw.progress_pct : undefined;
         const commanderNodeId = typeof raw.commander_id === 'string'
           ? raw.commander_id
@@ -700,6 +756,8 @@ export function createHttpStudioAdapter(opts: {
           hourlyPulse: parseExternalHourly(raw.hourly_pulse ?? raw.pulse ?? raw.sprint_hours),
           screenCount: pages?.length,
           revisionCount: pages?.reduce((n, p) => n + (p.revisions?.length ?? 0), 0),
+          replayPlan,
+          replayEvents,
           stages: parseExternalStages(raw.stages ?? raw.milestones),
           groups: parseExternalGroups(raw.groups),
           members: parseExternalMembers(raw.members ?? raw.nodes),
@@ -707,6 +765,32 @@ export function createHttpStudioAdapter(opts: {
           events: parsedEvents,
           edges: parseExternalEdges(raw.edges ?? raw.handoffs),
           pages,
+        };
+      } catch {
+        return null;
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', onAbort);
+      }
+    },
+    async fetchPageAt(screen: string, ts: string, signal: AbortSignal): Promise<StudioPageAtResult | null> {
+      if (!screen.trim() || !ts.trim()) return null;
+      const ctrl = new AbortController();
+      const onAbort = () => ctrl.abort();
+      signal.addEventListener('abort', onAbort, { once: true });
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      const doFetch = opts.fetcher ?? globalThis.fetch;
+      const q = new URLSearchParams({ screen: screen.trim(), ts: ts.trim() });
+      const url = `${cleanBase}/api/screen/page-at?${q.toString()}`;
+      try {
+        const res = await doFetch(url, { signal: ctrl.signal });
+        if (!res.ok) return null;
+        return {
+          screen: screen.trim(),
+          ts: ts.trim(),
+          url,
+          commit: res.headers.get('x-page-commit')?.trim() || null,
+          pageTs: res.headers.get('x-page-ts')?.trim() || null,
         };
       } catch {
         return null;

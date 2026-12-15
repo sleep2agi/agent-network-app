@@ -10,6 +10,7 @@ import type {
   StudioExternalPageRef,
   StudioExternalSnapshot,
   StudioHourlyBucket,
+  StudioReplayPlan,
   StudioRequirementItem,
 } from './studio-model';
 
@@ -81,6 +82,15 @@ export interface StudioActiveScreenTarget {
   page: StudioExternalPageRef;
   commit: string | null;
   triggeredByEvent: boolean;
+}
+
+export interface StudioReplayClockState {
+  tsIso: string | null;
+  /** Human-readable real timestamp highlighted on the replay bar, e.g. `2026-12-15 01:14`. */
+  displayTime: string;
+  elapsedMinutes: number;
+  targetMinutes: number;
+  progress01: number;
 }
 
 export function isP0Priority(priority?: string | null): boolean {
@@ -258,12 +268,17 @@ function classifyFeedAction(rawType: string, rawStatus?: string, hasArtifact?: b
 export function buildStudioHandoffFeed(input: {
   liveFlowEvents: readonly OrgLiveFlowEvent[];
   externalSnapshot?: StudioExternalSnapshot | null;
+  useReplayEvents?: boolean;
   limit?: number;
 }): StudioHandoffEntry[] {
   const limit = input.limit ?? 12;
   const out: StudioHandoffEntry[] = [];
 
-  for (const ev of input.externalSnapshot?.events ?? []) {
+  const extList = (input.useReplayEvents && input.externalSnapshot?.replayEvents?.length)
+    ? input.externalSnapshot.replayEvents
+    : (input.externalSnapshot?.events ?? []);
+
+  for (const ev of extList) {
     const action = classifyFeedAction(ev.type, ev.status, Boolean(ev.artifact));
     const summary = ev.label || ev.artifact || ev.type;
     out.push({
@@ -298,13 +313,88 @@ export function buildStudioHandoffFeed(input: {
     .slice(0, limit);
 }
 
-/** Slice real feed entries for replay progress (0..1) without fabricating events. */
+function parseTzOffsetMinutes(raw?: string | null): number {
+  if (!raw) return 0;
+  const m = raw.match(/([+-])(\d{2}):?(\d{2})$/);
+  if (!m) return 0;
+  const sign = m[1] === '-' ? -1 : 1;
+  return sign * (Number(m[2]) * 60 + Number(m[3]));
+}
+
+function formatRealClockDisplay(ms: number, offsetMinutes: number): string {
+  const shifted = new Date(ms + offsetMinutes * 60_000);
+  const yyyy = shifted.getUTCFullYear();
+  const mm = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(shifted.getUTCDate()).padStart(2, '0');
+  const hh = String(shifted.getUTCHours()).padStart(2, '0');
+  const mi = String(shifted.getUTCMinutes()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd} ${hh}:${mi}`;
+}
+
+/**
+ * Compute the real engineering timestamp for the current compressed replay cursor (0..1)
+ * using legion-v4 `replayPlan` bounds or real telemetry timestamps.
+ */
+export function computeReplayRealTime(input: {
+  replayPlan?: StudioReplayPlan | null;
+  feed: readonly StudioHandoffEntry[];
+  progress01: number;
+}): StudioReplayClockState {
+  const progress01 = Math.max(0, Math.min(1, Number.isFinite(input.progress01) ? input.progress01 : 0));
+  const targetMinutes = Math.max(1, Math.round(input.replayPlan?.targetMinutes ?? 60));
+  const elapsedMinutes = Math.round(progress01 * targetMinutes);
+
+  const planStart = input.replayPlan?.startTs ? Date.parse(input.replayPlan.startTs) : NaN;
+  const planEnd = input.replayPlan?.endTs ? Date.parse(input.replayPlan.endTs) : NaN;
+  let startMs = Number.isFinite(planStart) ? planStart : NaN;
+  let endMs = Number.isFinite(planEnd) ? planEnd : NaN;
+  let offsetSource = input.replayPlan?.startTs ?? input.replayPlan?.endTs ?? '';
+
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) {
+    const valid = input.feed
+      .map(e => ({ ms: Date.parse(e.rawAt), raw: e.rawAt }))
+      .filter(v => Number.isFinite(v.ms))
+      .sort((a, b) => a.ms - b.ms);
+    if (valid.length > 0) {
+      startMs = valid[0].ms;
+      endMs = valid[valid.length - 1].ms;
+      offsetSource = valid[0].raw;
+    }
+  }
+
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+    return { tsIso: null, displayTime: '--', elapsedMinutes, targetMinutes, progress01 };
+  }
+
+  const currentMs = Math.round(startMs + (endMs - startMs) * progress01);
+  const offsetMin = parseTzOffsetMinutes(offsetSource);
+  return {
+    tsIso: new Date(currentMs).toISOString(),
+    displayTime: formatRealClockDisplay(currentMs, offsetMin),
+    elapsedMinutes,
+    targetMinutes,
+    progress01,
+  };
+}
+
+/** Slice real feed entries for replay progress (0..1) or real clock `atTsIso` without fabricating events. */
 export function sliceHandoffFeedForReplay(
   feed: readonly StudioHandoffEntry[],
   mode: 'live' | 'replay',
   progress01: number,
+  atTsIso?: string | null,
 ): StudioHandoffEntry[] {
   if (mode === 'live' || feed.length === 0) return [...feed];
+  if (atTsIso) {
+    const targetMs = Date.parse(atTsIso);
+    if (Number.isFinite(targetMs)) {
+      const timed = feed.filter(e => {
+        const ms = Date.parse(e.rawAt);
+        return Number.isFinite(ms) && ms <= targetMs;
+      });
+      if (timed.length > 0) return timed;
+    }
+  }
   const clamped = Math.max(0, Math.min(1, progress01));
   // Feed is newest-first; replay walks from oldest to newest.
   const chronological = [...feed].reverse();
@@ -379,6 +469,23 @@ export function buildSafeScreenPageUrl(
   if (page.path) params.set('path', page.path);
   if (validCommit) params.set('commit', validCommit);
   return `${trimmed}/api/screen/page?${params.toString()}`;
+}
+
+/**
+ * Construct a safe legion-v4 `/api/screen/page-at?screen=&ts=` URL with http(s)-only scheme check.
+ */
+export function buildSafePageAtUrl(
+  baseUrl: string | undefined,
+  screen: string | null | undefined,
+  ts: string | null | undefined,
+): string | null {
+  if (!baseUrl || !screen || !ts) return null;
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  const cleanScreen = screen.trim();
+  const cleanTs = ts.trim();
+  if (!/^https?:\/\/[^/\s]+/i.test(trimmed) || !cleanScreen || !cleanTs) return null;
+  const params = new URLSearchParams({ screen: cleanScreen, ts: cleanTs });
+  return `${trimmed}/api/screen/page-at?${params.toString()}`;
 }
 
 /** Aggregate Employee Inspector Drawer data for the currently selected node (PR 2 -> PR 3 handoff). */

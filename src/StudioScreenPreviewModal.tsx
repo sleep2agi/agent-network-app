@@ -9,10 +9,12 @@ import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-studio';
 import {
+  buildSafePageAtUrl,
   buildSafeScreenPageUrl,
   resolveScreenPageRevision,
+  type StudioReplayClockState,
 } from './studio-hud-board-model';
-import type { StudioExternalPageRef } from './studio-model';
+import type { StudioExternalPageRef, StudioPageAtResult } from './studio-model';
 import { colors, mixHex, radius, spacing } from './theme';
 import { Text } from './ui-text';
 
@@ -23,6 +25,13 @@ export interface StudioScreenPreviewModalProps {
   initialPageId?: string | null;
   initialCommit?: string | null;
   onClose: () => void;
+  /** Optional legion-v4 compressed replay sync props. */
+  timelineMode?: 'live' | 'replay';
+  replayPlaying?: boolean;
+  replayClock?: StudioReplayClockState;
+  onToggleReplayPlay?: () => void;
+  onReplaySeek?: (progress01: number) => void;
+  fetchPageAt?: (screen: string, ts: string, signal: AbortSignal) => Promise<StudioPageAtResult | null>;
 }
 
 export default function StudioScreenPreviewModal({
@@ -32,12 +41,20 @@ export default function StudioScreenPreviewModal({
   initialPageId,
   initialCommit,
   onClose,
+  timelineMode = 'live',
+  replayPlaying = false,
+  replayClock,
+  onToggleReplayPlay,
+  onReplaySeek,
+  fetchPageAt,
 }: StudioScreenPreviewModalProps) {
   const { t } = useTranslation();
   const { height: winHeight } = useWindowDimensions();
 
   const [activePageId, setActivePageId] = useState<string>(() => initialPageId ?? pages[0]?.id ?? '');
   const [selectedCommit, setSelectedCommit] = useState<string | null>(() => initialCommit ?? null);
+  const [pageAtMeta, setPageAtMeta] = useState<StudioPageAtResult | null>(null);
+  const [trackWidth, setTrackWidth] = useState(0);
 
   useEffect(() => {
     if (!visible) return;
@@ -56,10 +73,27 @@ export default function StudioScreenPreviewModal({
     [activePage, selectedCommit],
   );
 
-  const safeUrl = useMemo(
-    () => buildSafeScreenPageUrl(baseUrl, activePage, validCommit),
-    [baseUrl, activePage, validCommit],
-  );
+  // Sync preview screen with replay clock via legion-v4 `GET /api/screen/page-at?screen=&ts=`.
+  const screenKey = activePage?.path || activePage?.id || null;
+  useEffect(() => {
+    if (!visible || timelineMode !== 'replay' || !replayClock?.tsIso || !screenKey || !fetchPageAt) {
+      setPageAtMeta(null);
+      return;
+    }
+    const ctrl = new AbortController();
+    void fetchPageAt(screenKey, replayClock.tsIso, ctrl.signal).then(res => {
+      if (!ctrl.signal.aborted) setPageAtMeta(res);
+    });
+    return () => { ctrl.abort(); };
+  }, [visible, timelineMode, replayClock?.tsIso, screenKey, fetchPageAt]);
+
+  const safeUrl = useMemo(() => {
+    if (timelineMode === 'replay' && replayClock?.tsIso && screenKey && pageAtMeta) {
+      const pageAtUrl = buildSafePageAtUrl(baseUrl, screenKey, replayClock.tsIso);
+      if (pageAtUrl) return pageAtUrl;
+    }
+    return buildSafeScreenPageUrl(baseUrl, activePage, pageAtMeta?.commit ?? validCommit);
+  }, [timelineMode, replayClock?.tsIso, screenKey, pageAtMeta, baseUrl, activePage, validCommit]);
 
   if (!visible) return null;
 
@@ -178,6 +212,122 @@ export default function StudioScreenPreviewModal({
               );
             })}
           </ScrollView>
+        </View>
+
+        {/* Persistent toolbar: Replay scrubber + highlighted real timestamp + permanent demo notice */}
+        <View
+          testID="studio-preview-toolbar"
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: spacing.sm,
+            paddingHorizontal: spacing.sm + 2,
+            paddingVertical: 6,
+            borderRadius: radius.item,
+            borderWidth: 1,
+            borderColor: colors.border,
+            backgroundColor: colors.card,
+          }}
+        >
+          {replayClock && onToggleReplayPlay && onReplaySeek ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 260 }}>
+              <Pressable
+                testID="studio-preview-replay-toggle"
+                accessibilityRole="button"
+                accessibilityLabel={replayPlaying ? t('studio.hudPulsePause') : t('studio.hudPulsePlay')}
+                onPress={onToggleReplayPlay}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 4,
+                  paddingHorizontal: 8,
+                  paddingVertical: 3,
+                  borderRadius: radius.pill,
+                  borderWidth: 1,
+                  borderColor: colors.accent,
+                  backgroundColor: colors.tonalBg,
+                }}
+              >
+                <Ionicons name={replayPlaying ? 'pause' : 'play'} size={11} color={colors.accent} />
+                <Text style={{ color: colors.accent, fontSize: 10, fontWeight: '600' }}>
+                  {t('studio.hudPulseReplay')}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                testID="studio-preview-replay-scrubber"
+                accessibilityLabel={t('studio.replayScrubA11y')}
+                onLayout={e => setTrackWidth(e.nativeEvent.layout.width)}
+                onPress={e => {
+                  if (trackWidth > 0) {
+                    onReplaySeek(Math.max(0, Math.min(1, e.nativeEvent.locationX / trackWidth)));
+                  }
+                }}
+                style={{ flex: 1, height: 18, justifyContent: 'center', position: 'relative' }}
+              >
+                <View style={{ height: 5, borderRadius: radius.pill, backgroundColor: colors.subtleFill, overflow: 'hidden' }}>
+                  <View
+                    style={{
+                      width: `${Math.round(replayClock.progress01 * 100)}%`,
+                      height: '100%',
+                      borderRadius: radius.pill,
+                      backgroundColor: colors.blocked,
+                    }}
+                  />
+                </View>
+                {Platform.OS === 'web'
+                  ? createElement('input', {
+                    type: 'range',
+                    min: 0,
+                    max: 1000,
+                    value: Math.round(replayClock.progress01 * 1000),
+                    'aria-label': t('studio.replayScrubA11y'),
+                    onChange: (ev: any) => {
+                      const v = Number(ev?.target?.value ?? 0) / 1000;
+                      onReplaySeek(Math.max(0, Math.min(1, v)));
+                    },
+                    style: {
+                      position: 'absolute',
+                      inset: 0,
+                      width: '100%',
+                      height: '100%',
+                      opacity: 0,
+                      cursor: 'pointer',
+                      margin: 0,
+                    },
+                  })
+                  : null}
+              </Pressable>
+
+              <View
+                testID="studio-preview-replay-time"
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 4,
+                  paddingHorizontal: 8,
+                  paddingVertical: 2,
+                  borderRadius: radius.pill,
+                  borderWidth: 1,
+                  borderColor: colors.blocked,
+                  backgroundColor: colors.tonalBg,
+                }}
+              >
+                <Ionicons name="time-outline" size={11} color={colors.blocked} />
+                <Text fixedSize style={{ color: colors.blocked, fontSize: 10, fontWeight: '600' }}>
+                  {replayClock.displayTime}
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
+          <Text testID="studio-preview-demo-badge" style={{ color: colors.textMuted, fontSize: 11, fontWeight: '500' }}>
+            {pageAtMeta?.commit
+              ? `${t('studio.replayPageAtSynced', { commit: pageAtMeta.commit.slice(0, 8) })} · ${t('studio.demoNotice')}`
+              : t('studio.demoNotice')}
+          </Text>
         </View>
 
         {/* Sandboxed preview stage */}
