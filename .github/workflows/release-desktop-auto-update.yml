@@ -642,6 +642,11 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.739:
+
+            - 节点任务详情先显示回复摘要和总用时。展开执行记录可以查看时间线，点任务 ID 就能复制完整编号。
+            - 桌面 Studio 新增协作画布和项目看板。点击头像可以查看协作关系和成员任务。
+
             What's new in 0.2.738:
 
             - 桌面可以单独进 Studio，切换多个组织，并看到实时数据。
