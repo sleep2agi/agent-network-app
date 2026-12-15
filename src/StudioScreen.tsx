@@ -1,8 +1,8 @@
-// #6329 + #6330 (parent #6289) — Independent Desktop Collaboration Studio screen:
+// #6329 + #6330 + #6331 (parent #6289) — Independent Desktop Collaboration Studio screen:
 // PR 1: Top header + searchable multi-org architecture switcher + dark three-zone skeleton.
-// PR 2: Dynamic 42px delivery progress strip + upper "people-only" topology canvas
-//       (Left Hub card, glassmorphic specialist groups, 270° open-bottom progress arcs,
-//       weighted glowing SVG Sankey links + legion-v3 4-action coupling, click highlight).
+// PR 2: Dynamic 42px delivery progress strip + upper "people-only" topology canvas.
+// PR 3: Lower 2x5 pure project board + right 448px Live HUD <-> Employee Inspector Drawer
+//       + sandboxed Live Screen Preview Modal.
 // Zero coupling to existing OrgWorkspace / Legion screens.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
@@ -10,9 +10,22 @@ import type { HubConfig } from './api';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-studio';
+import StudioProjectBoard from './StudioProjectBoard';
+import StudioRightHud from './StudioRightHud';
+import StudioScreenPreviewModal from './StudioScreenPreviewModal';
 import StudioTopologyCanvas from './StudioTopologyCanvas';
 import { buildStudioTopology, computeStudioProgressStages } from './studio-canvas-model';
-import { filterStudioOrgOptions, type StudioExternalAdapter, type StudioMember } from './studio-model';
+import {
+  resolveBoardCardTarget,
+  type StudioBoardFilter,
+} from './studio-hud-board-model';
+import {
+  filterStudioOrgOptions,
+  type StudioExternalAdapter,
+  type StudioExternalPageRef,
+  type StudioMember,
+  type StudioRequirementItem,
+} from './studio-model';
 import { colors, mixHex, onThemeChange, radius, spacing } from './theme';
 import { Text, TextInput } from './ui-text';
 import { useStudioData } from './use-studio-data';
@@ -33,6 +46,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [orgQuery, setOrgQuery] = useState('');
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  const [boardFilter, setBoardFilter] = useState<StudioBoardFilter>('all');
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<{ pageId: string; commit: string | null } | null>(null);
 
   const allLabel = t('studio.orgAll');
   const data = useStudioData(cfg, { allLabel, externalAdapters });
@@ -42,9 +58,12 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
     [data.orgOptions, orgQuery],
   );
 
-  // Clear node selection when switching organizations so stale highlights never persist.
+  // Clear selections when switching organizations so stale highlights never persist.
   useEffect(() => {
     setSelectedMemberId(null);
+    setSelectedCardId(null);
+    setBoardFilter('all');
+    setPreviewTarget(null);
     onSelectMember?.(null);
   }, [data.selectedOrgId, onSelectMember]);
 
@@ -84,19 +103,46 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
     ],
   );
 
-  const selectedMember = useMemo(
-    () => (selectedMemberId ? topology.allNodes.find(n => n.nodeId === selectedMemberId)?.member ?? null : null),
-    [topology.allNodes, selectedMemberId],
+  const boardItems = useMemo(
+    () => (data.externalSnapshot?.items?.length ? data.externalSnapshot.items : data.requirements),
+    [data.externalSnapshot?.items, data.requirements],
+  );
+
+  const selectedCard = useMemo(
+    () => (selectedCardId ? boardItems.find(i => i.id === selectedCardId) ?? null : null),
+    [boardItems, selectedCardId],
+  );
+
+  const boardHighlight = useMemo(
+    () => resolveBoardCardTarget(selectedCard, topology),
+    [selectedCard, topology],
   );
 
   const handleSelectMember = useCallback(
     (nodeId: string | null) => {
       setSelectedMemberId(nodeId);
+      if (nodeId) setSelectedCardId(null);
       const found = nodeId ? topology.allNodes.find(n => n.nodeId === nodeId)?.member ?? null : null;
       onSelectMember?.(found);
     },
     [topology.allNodes, onSelectMember],
   );
+
+  const handleSelectBoardCard = useCallback((item: StudioRequirementItem | null) => {
+    setSelectedCardId(item?.id ?? null);
+    if (item) {
+      setSelectedMemberId(null);
+      onSelectMember?.(null);
+    }
+  }, [onSelectMember]);
+
+  const handleClearCanvasSelection = useCallback(() => {
+    setSelectedCardId(null);
+  }, []);
+
+  const handleOpenScreenPreview = useCallback((page: StudioExternalPageRef, commit: string | null) => {
+    setPreviewTarget({ pageId: page.id, commit });
+  }, []);
 
   // Dark command-center surfaces derived from theme tokens (no hardcoded hex).
   const palette = useMemo(() => {
@@ -109,7 +155,6 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   }, [themeTick]);
 
   const wide = winWidth >= 1080;
-  const hudWidth = wide ? 448 : undefined;
   const deptCount = Math.max(0, data.orgOptions.length - 1);
 
   return (
@@ -441,153 +486,58 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               <StudioTopologyCanvas
                 topology={topology}
                 selectedMemberId={selectedMemberId}
+                boardHighlightedNodeId={boardHighlight?.ownerNodeId ?? null}
+                boardHighlightedGroupId={boardHighlight?.groupId ?? null}
                 onSelectMember={handleSelectMember}
+                onClearCanvasSelection={handleClearCanvasSelection}
                 orgLabel={data.selectedOrg.pathLabel}
                 themeTick={themeTick}
               />
             )}
           </View>
 
-          {/* Lower zone: 226px Project Delivery Board placeholder (PR 3 #6331) */}
-          <View
+          {/* Lower zone: 226px Pure 2x5 Project Delivery Board (PR 3 #6331) */}
+          <StudioProjectBoard
             testID="studio-board-zone"
-            style={{
-              height: 226,
-              borderTopWidth: 1,
-              borderTopColor: palette.borderSubtle,
-              backgroundColor: palette.panelBg,
-              padding: spacing.sm + 4,
-              gap: spacing.sm,
-            }}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xs }}>
-              <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600' }}>
-                {t('studio.boardTitle', { org: data.selectedOrg.name })}
-              </Text>
-              <Text style={{ color: colors.textMuted, fontSize: 11 }}>
-                {t('studio.boardSubtitle', { total: data.requirements.length })}
-              </Text>
-            </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }}>
-              {data.requirements.length === 0 ? (
-                <Text style={{ color: colors.textMuted, fontSize: 12, alignSelf: 'center' }}>{t('studio.boardEmpty')}</Text>
-              ) : data.requirements.slice(0, 10).map(item => (
-                <View
-                  key={item.id}
-                  testID={`studio-req-${item.id}`}
-                  style={{
-                    width: 220,
-                    padding: spacing.sm + 2,
-                    borderRadius: radius.item,
-                    borderWidth: 1,
-                    borderColor: palette.borderSubtle,
-                    backgroundColor: palette.cardBg,
-                    justifyContent: 'space-between',
-                    gap: 6,
-                  }}
-                >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <Text style={{ color: colors.accent, fontSize: 11, fontWeight: '600' }}>
-                      {item.seq ? `#${item.seq}` : item.priority.toUpperCase()}
-                    </Text>
-                    <Text style={{ color: colors.textMuted, fontSize: 11 }}>{item.column}</Text>
-                  </View>
-                  <Text style={{ color: colors.text, fontSize: 12, fontWeight: '500' }} numberOfLines={2}>
-                    {item.title}
-                  </Text>
-                  <View style={{ height: 4, borderRadius: radius.pill, backgroundColor: colors.subtleFill, overflow: 'hidden' }}>
-                    <View style={{ width: `${item.progressPct}%`, height: '100%', backgroundColor: colors.accent }} />
-                  </View>
-                </View>
-              ))}
-            </ScrollView>
-          </View>
+            orgName={data.selectedOrg.name}
+            items={boardItems}
+            externalSnapshot={data.externalSnapshot}
+            filter={boardFilter}
+            onFilterChange={setBoardFilter}
+            selectedCardId={selectedCardId}
+            onSelectCard={handleSelectBoardCard}
+            wide={wide}
+            themeTick={themeTick}
+          />
         </View>
 
-        {/* Right column: 448px Persistent Live HUD placeholder (PR 3 #6331) */}
-        <ScrollView
+        {/* Right column: 448px Persistent Live HUD <-> Employee Inspector Drawer (PR 3 #6331) */}
+        <StudioRightHud
           testID="studio-hud-zone"
-          style={{
-            width: hudWidth,
-            borderLeftWidth: wide ? 1 : 0,
-            borderTopWidth: wide ? 0 : 1,
-            borderColor: palette.borderSubtle,
-            backgroundColor: palette.panelBg,
-          }}
-          contentContainerStyle={{ padding: spacing.md, gap: spacing.sm + 4 }}
-        >
-          <View style={{ gap: 2 }}>
-            <Text style={{ color: colors.text, fontSize: 14, fontWeight: '600' }}>{t('studio.hudTitle')}</Text>
-            <Text style={{ color: selectedMember ? colors.accent : colors.textMuted, fontSize: 11 }}>
-              {selectedMember
-                ? t('studio.hudSelectedMember', { name: selectedMember.displayName })
-                : t('studio.hudSubtitle')}
-            </Text>
-          </View>
-
-          <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-            {[
-              { label: t('studio.hudOnline'), value: `${data.metrics.onlineCount}/${data.metrics.totalMembers}` },
-              { label: t('studio.hudWorking'), value: String(data.metrics.workingCount) },
-              { label: t('studio.hudActiveReqs'), value: String(data.metrics.activeItems) },
-              { label: t('studio.hudDoneReqs'), value: String(data.metrics.doneItems) },
-            ].map(cell => (
-              <View
-                key={cell.label}
-                style={{
-                  flex: 1,
-                  padding: spacing.sm,
-                  borderRadius: radius.item,
-                  borderWidth: 1,
-                  borderColor: palette.borderSubtle,
-                  backgroundColor: palette.cardBg,
-                  gap: 2,
-                }}
-              >
-                <Text style={{ color: colors.text, fontSize: 16, fontWeight: '600' }}>{cell.value}</Text>
-                <Text style={{ color: colors.textMuted, fontSize: 11 }}>{cell.label}</Text>
-              </View>
-            ))}
-          </View>
-
-          {data.externalSnapshot ? (
-            <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-              {[
-                { label: t('studio.hudCommits'), value: String(data.externalSnapshot.totalCommits ?? 0) },
-                { label: t('studio.hudHandoffs'), value: String(data.externalSnapshot.totalHandoffs ?? 0) },
-                { label: t('studio.hudArtifacts'), value: String(data.externalSnapshot.totalArtifacts ?? 0) },
-              ].map(cell => (
-                <View
-                  key={cell.label}
-                  style={{
-                    flex: 1,
-                    padding: spacing.sm,
-                    borderRadius: radius.item,
-                    borderWidth: 1,
-                    borderColor: colors.accent,
-                    backgroundColor: colors.tonalBg,
-                    gap: 2,
-                  }}
-                >
-                  <Text style={{ color: colors.accent, fontSize: 15, fontWeight: '600' }}>{cell.value}</Text>
-                  <Text style={{ color: colors.textSecondary, fontSize: 11 }}>{cell.label}</Text>
-                </View>
-              ))}
-            </View>
-          ) : null}
-
-          <View style={{ padding: spacing.md, borderRadius: radius.control, borderWidth: 1, borderColor: palette.borderSubtle, backgroundColor: palette.cardBg }}>
-            <Text style={{ color: colors.textMuted, fontSize: 12 }}>{t('studio.hudPulseSlot')}</Text>
-          </View>
-          <View style={{ padding: spacing.md, borderRadius: radius.control, borderWidth: 1, borderColor: palette.borderSubtle, backgroundColor: palette.cardBg }}>
-            <Text style={{ color: colors.textMuted, fontSize: 12 }}>{t('studio.hudStreamSlot')}</Text>
-          </View>
-
-          {data.metrics.mode === 'external' ? (
-            <Text style={{ color: colors.textMuted, fontSize: 11 }}>{t('studio.demoNotice')}</Text>
-          ) : null}
-        </ScrollView>
+          wide={wide}
+          themeTick={themeTick}
+          orgLabel={data.selectedOrg.pathLabel}
+          topology={topology}
+          requirements={boardItems}
+          liveFlowEvents={data.liveFlowEvents}
+          metrics={data.metrics}
+          externalSnapshot={data.externalSnapshot}
+          selectedMemberId={selectedMemberId}
+          onSelectMember={handleSelectMember}
+          onSelectBoardCard={handleSelectBoardCard}
+          onOpenScreenPreview={handleOpenScreenPreview}
+        />
       </View>
+
+      {/* Sandboxed Live Screen Preview Modal (PR 3 #6331) */}
+      <StudioScreenPreviewModal
+        visible={Boolean(previewTarget)}
+        baseUrl={data.externalSnapshot?.baseUrl}
+        pages={data.externalSnapshot?.pages ?? []}
+        initialPageId={previewTarget?.pageId ?? null}
+        initialCommit={previewTarget?.commit ?? null}
+        onClose={() => setPreviewTarget(null)}
+      />
     </View>
   );
 }
