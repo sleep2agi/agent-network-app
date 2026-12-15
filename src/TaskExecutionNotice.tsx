@@ -61,7 +61,7 @@ export default function TaskExecutionNotice({
       );
     }
     const label = waiting.stage === 'delivered'
-      ? t('chat.waiting.delivered')
+      ? (waiting.runtimeName === 'OpenCode' ? t('chat.receipt.got') : t('chat.waiting.delivered'))
       : waiting.stage === 'queued'
         ? (waiting.runtimeName === 'OpenCode' ? t('chat.waiting.openCodeQueued') : t('chat.waiting.queued'))
         : waiting.stage === 'starting'
