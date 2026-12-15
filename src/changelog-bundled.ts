@@ -5,6 +5,11 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.741:",
+  "",
+  "- 手机 Agent 列表把分组和新建节点放在搜索框右侧。点分组切换视图，点加号选择服务器。",
+  "- Provider 的「保存并测试」和「仅保存到 Hub」更容易区分，配置读取失败时会提示原因。节点协议预览按行列出各运行时使用的协议。",
+  "",
   "What's new in 0.2.740:",
   "",
   "- Studio 回放可以按 60 分钟压缩播放，能暂停，也能拖动进度。",
@@ -3120,6 +3125,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.739": "2026-12-15T12:47:19Z",
   "0.2.738": "2026-12-15T11:56:16Z",
   "0.2.737": "2026-12-15T09:38:18Z",
   "0.2.736": "2026-12-15T08:25:49Z",
