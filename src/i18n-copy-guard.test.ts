@@ -98,7 +98,7 @@ migrated.push('src/ChatOnlyMeControl.tsx');
 migrated.push('src/DraftVideoTile.tsx');
 migrated.push('src/ImageAnnotatorModal.tsx');
 migrated.push('src/ComposerVariantPicker.tsx');
-migrated.push('src/StudioScreen.tsx');
+migrated.push('src/StudioScreen.tsx', 'src/StudioTopologyCanvas.tsx');
 function untranslated(file: string, raw: string): string[] {
   const source = raw.replace(/\r\n?/g, '\n');
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);

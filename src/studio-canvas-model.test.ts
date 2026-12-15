@@ -1,0 +1,372 @@
+// #6330 (parent #6289) — Unit tests for Studio PR 2 topology canvas model:
+// 270° open-bottom arc geometry, dynamic progress stages, multi-org + MES 8-group 21-node
+// zero-overlap layout, weighted Sankey links, legion-v3 4-action coupling, honest fault-gray
+// degradation, and click-avatar highlight/dimming.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import type { OrgLiveFlowEvent } from './org-live-flow';
+import type { OrgData } from './org-model';
+import {
+  STUDIO_DIM_OPACITY,
+  buildStudioTopology,
+  computeFitScale,
+  computeOpenArc270,
+  computeSankeyPath,
+  computeStudioHighlight,
+  computeStudioProgressStages,
+} from './studio-canvas-model';
+import {
+  computeStudioMetrics,
+  type StudioExternalSnapshot,
+  type StudioMember,
+  type StudioRequirementItem,
+} from './studio-model';
+
+let passed = 0;
+const test = (name: string, fn: () => void) => {
+  fn();
+  passed += 1;
+  console.log(`PASS ${name}`);
+};
+
+function boxesOverlap(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): boolean {
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+}
+
+test('computeOpenArc270 computes exact 270-degree open-bottom arc with rotate(135) and non-overlapping pill gap', () => {
+  const g0 = computeOpenArc270(64, 4, 0);
+  const g50 = computeOpenArc270(64, 4, 50);
+  const g100 = computeOpenArc270(64, 4, 100);
+  const gClamp = computeOpenArc270(64, 4, 140);
+
+  assert.equal(g50.rotationDeg, 135);
+  assert.equal(g50.center, 32);
+  assert.equal(g50.radius, 30);
+  assert(Math.abs(g50.arcLength - 0.75 * g50.circumference) < 1e-6);
+  assert(Math.abs(g50.gapLength - 0.25 * g50.circumference) < 1e-6);
+  assert.equal(g0.progressLength, 0);
+  assert(Math.abs(g50.progressLength - 0.5 * g50.arcLength) < 1e-6);
+  assert(Math.abs(g100.progressLength - g100.arcLength) < 1e-6);
+  assert.equal(gClamp.progressPct, 100);
+  assert(g50.innerAvatarSize < g50.size - g50.strokeWidth * 2);
+  assert(g50.pillTop > g50.center + g50.innerAvatarSize / 2 - 6);
+});
+
+test('computeStudioProgressStages derives stages dynamically from live requirements or external snapshot with zero hardcoded counts', () => {
+  const members: StudioMember[] = [
+    { nodeId: 'n1', alias: 'dev-a', displayName: 'Dev A', status: 'working', departmentId: 'd1', runtime: null, model: null, progressPct: 70 },
+    { nodeId: 'n2', alias: 'dev-b', displayName: 'Dev B', status: 'online', departmentId: 'd1', runtime: null, model: null, progressPct: 100 },
+  ];
+  const reqs: StudioRequirementItem[] = [
+    { id: 'r1', title: 'Task 1', column: 'done', priority: 'high', progressPct: 100, ownerLabel: 'dev-b', departmentId: 'd1' },
+    { id: 'r2', title: 'Task 2', column: 'doing', priority: 'high', progressPct: 50, ownerLabel: 'dev-a', departmentId: 'd1' },
+    { id: 'r3', title: 'Task 3', column: 'todo', priority: 'normal', progressPct: 10, ownerLabel: 'dev-a', departmentId: 'd1' },
+  ];
+  const stages = computeStudioProgressStages({
+    members,
+    requirements: reqs,
+    liveFlowEvents: [],
+    externalSnapshot: null,
+  });
+  assert.equal(stages.length, 4);
+  assert.equal(stages[0]?.status, 'done');
+  assert.equal(stages[0]?.countText, '2/2');
+  assert.equal(stages[1]?.status, 'active');
+  assert.equal(stages[1]?.countText, '1');
+  assert.equal(stages[2]?.status, 'pending');
+  assert.equal(stages[2]?.countText, '0');
+  assert.equal(stages[3]?.status, 'active');
+  assert.equal(stages[3]?.countText, '1/3');
+
+  const extSnap: StudioExternalSnapshot = {
+    source: 'external',
+    adapterId: 'mes',
+    stages: [
+      { id: 's1', label: 'Architecture', status: 'done', detail: '12c' },
+      { id: 's2', label: 'Core Services', status: 'active', detail: '34c' },
+    ],
+  };
+  const extStages = computeStudioProgressStages({
+    members,
+    requirements: reqs,
+    liveFlowEvents: [],
+    externalSnapshot: extSnap,
+  });
+  assert.equal(extStages.length, 2);
+  assert.equal(extStages[0]?.label, 'Architecture (12c)');
+  assert.equal(extStages[1]?.status, 'active');
+});
+
+test('MES 8-group 21-node enhanced mode places Left Commander independently with zero bounding-box overlaps', () => {
+  const members: StudioMember[] = [
+    {
+      nodeId: 'cmd-01',
+      alias: 'MES-Commander',
+      displayName: 'MES-Commander',
+      status: 'working',
+      departmentId: 'dept_mes',
+      runtime: 'claude',
+      model: null,
+      progressPct: 91,
+      code: 'CMD-01',
+      role: 'Chief Coordinator',
+      isCommander: true,
+    },
+  ];
+  const groups = Array.from({ length: 8 }, (_, gIdx) => {
+    const count = gIdx < 4 ? 3 : 2; // 4*3 + 4*2 = 20 specialist nodes + 1 commander = 21 total
+    const memberIds: string[] = [];
+    for (let m = 0; m < count; m++) {
+      const id = `mes-g${gIdx + 1}-n${m + 1}`;
+      memberIds.push(id);
+      members.push({
+        nodeId: id,
+        alias: id,
+        displayName: `Specialist ${gIdx + 1}-${m + 1}`,
+        status: m === 0 ? 'working' : 'online',
+        departmentId: 'dept_mes',
+        runtime: 'codex',
+        model: null,
+        progressPct: 60 + ((gIdx * 5 + m * 7) % 41),
+        groupId: `grp-${gIdx + 1}`,
+        groupName: `Group ${gIdx + 1}`,
+        code: `G${gIdx + 1}-0${m + 1}`,
+      });
+    }
+    return { id: `grp-${gIdx + 1}`, name: `Group ${gIdx + 1}`, commits: 10 + gIdx, memberIds };
+  });
+
+  const externalSnapshot: StudioExternalSnapshot = {
+    source: 'external',
+    adapterId: 'mes-8811',
+    commanderNodeId: 'cmd-01',
+    overallProgressPct: 84,
+    totalCommits: 120,
+    totalHandoffs: 48,
+    totalArtifacts: 75,
+    groups,
+    members,
+    events: [
+      { id: 'e1', type: 'task.dispatch', from: 'cmd-01', to: 'mes-g1-n1', status: 'pending', weight: 2 },
+      { id: 'e2', type: 'task.ack', from: 'cmd-01', to: 'mes-g2-n1', status: 'working', weight: 3 },
+      { id: 'e3', type: 'git.push', from: 'mes-g3-n1', to: 'mes-g4-n1', artifact: 'feat/wip', weight: 2 },
+      { id: 'e4', type: 'git.merge', from: 'mes-g1-n1', to: 'cmd-01', label: 'merge core', weight: 6 },
+    ],
+  };
+
+  const metrics = computeStudioMetrics([], [], externalSnapshot);
+  const layout = buildStudioTopology({
+    members: [],
+    requirements: [],
+    metrics,
+    orgData: null,
+    selectedOrgId: 'dept_mes',
+    liveFlowEvents: [],
+    liveFlowEdges: [],
+    externalSnapshot,
+    defaultGroupName: 'Team',
+  });
+
+  assert(layout.hub);
+  assert.equal(layout.hub.node.nodeId, 'cmd-01');
+  assert.equal(layout.groups.length, 8);
+  assert.equal(layout.allNodes.length, 21);
+  assert.equal(layout.hub.mergePulse, true);
+  assert.equal(layout.activeActions.dispatch, 1);
+  assert.equal(layout.activeActions.ack, 1);
+  assert.equal(layout.activeActions.push_branch, 1);
+  assert.equal(layout.activeActions.merge, 1);
+  assert(layout.allNodes.find(n => n.nodeId === 'mes-g3-n1')?.artifactBadge?.label === 'feat/wip');
+  assert.equal(layout.allNodes.find(n => n.nodeId === 'mes-g2-n1')?.isWorkingLive, true);
+
+  // Zero AABB overlap between Left Hub and any specialist group, and between any pair of groups
+  for (const g of layout.groups) {
+    assert.equal(boxesOverlap(layout.hub, g), false, `hub overlaps group ${g.id}`);
+  }
+  for (let i = 0; i < layout.groups.length; i++) {
+    for (let j = i + 1; j < layout.groups.length; j++) {
+      assert.equal(
+        boxesOverlap(layout.groups[i], layout.groups[j]),
+        false,
+        `groups ${layout.groups[i].id} and ${layout.groups[j].id} overlap`,
+      );
+    }
+  }
+  // Zero AABB overlap between any two placed member nodes
+  for (let i = 0; i < layout.allNodes.length; i++) {
+    for (let j = i + 1; j < layout.allNodes.length; j++) {
+      assert.equal(
+        boxesOverlap(layout.allNodes[i], layout.allNodes[j]),
+        false,
+        `nodes ${layout.allNodes[i].nodeId} and ${layout.allNodes[j].nodeId} overlap`,
+      );
+    }
+  }
+});
+
+test('generic CommHub clustering, legion-v3 actions, honest fault-gray degradation, and weighted Sankey scaling', () => {
+  const orgData: OrgData = {
+    departments: [
+      { id: 'd_root', name: 'ANet', parent_id: null, leader_user_id: 'u_lead', sort: 1 },
+      { id: 'd_be', name: 'Backend', parent_id: 'd_root', leader_user_id: null, sort: 2 },
+      { id: 'd_fe', name: 'Client', parent_id: 'd_root', leader_user_id: null, sort: 3 },
+    ],
+    members: [{ user_id: 'u_lead', department_id: 'd_root' }],
+  };
+  const members: StudioMember[] = [
+    { nodeId: 'n_lead', alias: 'pigeon-lead', displayName: 'Lead', status: 'online', departmentId: 'd_root', ownerUserId: 'u_lead', runtime: null, model: null, progressPct: 90 },
+    { nodeId: 'n_be1', alias: 'pigeon-be', displayName: 'BE Worker', status: 'working', departmentId: 'd_be', runtime: null, model: null, progressPct: 75 },
+    { nodeId: 'n_fe1', alias: 'pigeon-fe', displayName: 'FE Worker', status: 'offline', departmentId: 'd_fe', runtime: null, model: null, progressPct: 45, faultReason: 'disconnected' },
+  ];
+  const liveEvents: OrgLiveFlowEvent[] = [
+    {
+      task_id: 't1',
+      from_name: 'pigeon-lead',
+      from_node_id: 'n_lead',
+      to_name: 'pigeon-be',
+      to_node_id: 'n_be1',
+      status: 'running',
+      created_at: '2026-12-15T10:00:00Z',
+      completed_at: null,
+      message_preview: 'Build API',
+      reply_preview: '',
+      deliverables: [],
+    },
+    {
+      task_id: 't2',
+      from_name: 'pigeon-lead',
+      from_node_id: 'n_lead',
+      to_name: 'pigeon-fe',
+      to_node_id: 'n_fe1',
+      status: 'failed',
+      created_at: '2026-12-15T10:01:00Z',
+      completed_at: null,
+      message_preview: 'Build UI',
+      reply_preview: '',
+      deliverables: [],
+    },
+  ];
+  const metrics = computeStudioMetrics(members, [], null);
+  const layout = buildStudioTopology({
+    members,
+    requirements: [],
+    metrics,
+    orgData,
+    selectedOrgId: 'd_root',
+    liveFlowEvents: liveEvents,
+    liveFlowEdges: [],
+    externalSnapshot: null,
+    defaultGroupName: 'Team',
+  });
+
+  assert.equal(layout.hub?.node.nodeId, 'n_lead');
+  assert.equal(layout.groups.length, 2);
+
+  // Faulted / offline node turns gray honestly, never masked as green/working
+  const faultNode = layout.allNodes.find(n => n.nodeId === 'n_fe1');
+  assert(faultNode);
+  assert.equal(faultNode.isFaulted, true);
+  assert.equal(faultNode.tone, 'fault');
+  assert.equal(faultNode.isWorkingLive, false);
+
+  // Acked / running link turns green
+  const ackLink = layout.links.find(l => l.fromNodeId === 'n_lead' && l.toNodeId === 'n_be1');
+  assert(ackLink);
+  assert.equal(ackLink.action, 'ack');
+  assert.equal(ackLink.tone, 'running');
+
+  // Higher weight yields strictly wider stroke width
+  const thin = computeSankeyPath({ cx: 100, cy: 100 }, { cx: 400, cy: 200 }, 1);
+  const thick = computeSankeyPath({ cx: 100, cy: 100 }, { cx: 400, cy: 200 }, 24);
+  assert(thick.strokeWidth > thin.strokeWidth);
+  assert(thick.glowWidth > thin.glowWidth);
+  assert(thin.pathD.startsWith('M '));
+  assert(thin.arrowPoints.split(' ').length === 3);
+});
+
+test('click-avatar highlight keeps selected + direct neighbors at 100% and dims unrelated nodes/links to 25%', () => {
+  const members: StudioMember[] = [
+    { nodeId: 'a', alias: 'a', displayName: 'A', status: 'online', departmentId: 'd1', runtime: null, model: null, progressPct: 100, isCommander: true },
+    { nodeId: 'b', alias: 'b', displayName: 'B', status: 'working', departmentId: 'd1', runtime: null, model: null, progressPct: 80, groupName: 'G1' },
+    { nodeId: 'c', alias: 'c', displayName: 'C', status: 'online', departmentId: 'd2', runtime: null, model: null, progressPct: 90, groupName: 'G2' },
+    { nodeId: 'd', alias: 'd', displayName: 'D', status: 'online', departmentId: 'd3', runtime: null, model: null, progressPct: 70, groupName: 'G3' },
+  ];
+  const ext: StudioExternalSnapshot = {
+    source: 'external',
+    adapterId: 'test',
+    commanderNodeId: 'a',
+    members,
+    edges: [
+      { from: 'a', to: 'b', weight: 3, kind: 'task.ack' },
+      { from: 'b', to: 'c', weight: 2, kind: 'git.merge' },
+      { from: 'a', to: 'd', weight: 1, kind: 'task.dispatch' },
+    ],
+  };
+  const layout = buildStudioTopology({
+    members: [],
+    requirements: [],
+    metrics: computeStudioMetrics([], [], ext),
+    orgData: null,
+    selectedOrgId: 'd1',
+    liveFlowEvents: [],
+    liveFlowEdges: [],
+    externalSnapshot: ext,
+    defaultGroupName: 'Team',
+  });
+
+  // Select 'b': direct neighbors are 'a' (upstream) and 'c' (downstream); 'd' is unrelated
+  const hi = computeStudioHighlight(layout, 'b');
+  assert.equal(hi.selectedNodeId, 'b');
+  assert.equal(hi.dimOpacity, STUDIO_DIM_OPACITY);
+  assert.equal(hi.dimOpacity, 0.25);
+  assert.equal(hi.activeNodeIds.has('a'), true);
+  assert.equal(hi.activeNodeIds.has('b'), true);
+  assert.equal(hi.activeNodeIds.has('c'), true);
+  assert.equal(hi.activeNodeIds.has('d'), false);
+  assert.equal(hi.activeLinkIds.size, 2);
+
+  // Blank canvas click clears selection and restores 100% brightness
+  const cleared = computeStudioHighlight(layout, null);
+  assert.equal(cleared.selectedNodeId, null);
+  assert.equal(cleared.dimOpacity, 1);
+  assert.equal(cleared.activeNodeIds.size, 4);
+  assert.equal(cleared.activeLinkIds.size, 3);
+
+  // Responsive fit scale stays bounded
+  assert.equal(computeFitScale(1000, 500, 1200, 600), 1.15);
+  assert.equal(computeFitScale(2000, 1000, 600, 300), 0.55);
+});
+
+test('source guard enforces zero hardcoded 199/200/86%, copy redlines, and canvas wiring', () => {
+  const files = [
+    'StudioScreen.tsx',
+    'StudioTopologyCanvas.tsx',
+    'studio-canvas-model.ts',
+    'i18n-studio.ts',
+  ];
+  for (const name of files) {
+    const src = readFileSync(new URL(`./${name}`, import.meta.url), 'utf8');
+    assert.equal(src.includes('数据是真的'), false, `${name} must not contain forbidden copy`);
+    assert.equal(/\b199\b/.test(src), false, `${name} must not hardcode 199`);
+    assert.equal(/\b200\b/.test(src), false, `${name} must not hardcode 200`);
+    assert.equal(src.includes('86%'), false, `${name} must not hardcode 86%`);
+  }
+
+  const screenSrc = readFileSync(new URL('./StudioScreen.tsx', import.meta.url), 'utf8');
+  assert(screenSrc.includes('computeStudioProgressStages'));
+  assert(screenSrc.includes('buildStudioTopology'));
+  assert(screenSrc.includes('<StudioTopologyCanvas'));
+  assert(screenSrc.includes('onSelectMember'));
+
+  const canvasSrc = readFileSync(new URL('./StudioTopologyCanvas.tsx', import.meta.url), 'utf8');
+  assert(canvasSrc.includes('computeOpenArc270'));
+  assert(canvasSrc.includes('computeStudioHighlight'));
+  assert(canvasSrc.includes('studio-hub-card'));
+  assert(canvasSrc.includes('studio-sankey-svg'));
+  assert(canvasSrc.includes('studio-canvas-bg'));
+});
+
+console.log(`${passed}/6 studio canvas model tests passed`);

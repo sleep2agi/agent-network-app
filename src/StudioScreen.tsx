@@ -1,14 +1,18 @@
-// #6329 (parent #6289) — Independent Desktop Collaboration Studio screen (PR 1/3):
-// Top header + searchable multi-org architecture dropdown switcher + dark three-zone skeleton
-// (42px progress strip, upper topology canvas slot, lower 226px board slot, right 448px HUD slot).
+// #6329 + #6330 (parent #6289) — Independent Desktop Collaboration Studio screen:
+// PR 1: Top header + searchable multi-org architecture switcher + dark three-zone skeleton.
+// PR 2: Dynamic 42px delivery progress strip + upper "people-only" topology canvas
+//       (Left Hub card, glassmorphic specialist groups, 270° open-bottom progress arcs,
+//       weighted glowing SVG Sankey links + legion-v3 4-action coupling, click highlight).
 // Zero coupling to existing OrgWorkspace / Legion screens.
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import type { HubConfig } from './api';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-studio';
-import { filterStudioOrgOptions, type StudioExternalAdapter } from './studio-model';
+import StudioTopologyCanvas from './StudioTopologyCanvas';
+import { buildStudioTopology, computeStudioProgressStages } from './studio-canvas-model';
+import { filterStudioOrgOptions, type StudioExternalAdapter, type StudioMember } from './studio-model';
 import { colors, mixHex, onThemeChange, radius, spacing } from './theme';
 import { Text, TextInput } from './ui-text';
 import { useStudioData } from './use-studio-data';
@@ -16,9 +20,11 @@ import { useStudioData } from './use-studio-data';
 export interface StudioScreenProps {
   cfg: HubConfig;
   externalAdapters?: readonly StudioExternalAdapter[];
+  /** Exposed for PR 3 (#6331) right-side Employee Inspector Drawer handoff. */
+  onSelectMember?: (member: StudioMember | null) => void;
 }
 
-export default function StudioScreen({ cfg, externalAdapters }: StudioScreenProps) {
+export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: StudioScreenProps) {
   const { t } = useTranslation();
   const { width: winWidth } = useWindowDimensions();
   const [themeTick, setThemeTick] = useState(0);
@@ -26,6 +32,7 @@ export default function StudioScreen({ cfg, externalAdapters }: StudioScreenProp
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [orgQuery, setOrgQuery] = useState('');
+  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
 
   const allLabel = t('studio.orgAll');
   const data = useStudioData(cfg, { allLabel, externalAdapters });
@@ -33,6 +40,62 @@ export default function StudioScreen({ cfg, externalAdapters }: StudioScreenProp
   const filteredOrgs = useMemo(
     () => filterStudioOrgOptions(data.orgOptions, orgQuery),
     [data.orgOptions, orgQuery],
+  );
+
+  // Clear node selection when switching organizations so stale highlights never persist.
+  useEffect(() => {
+    setSelectedMemberId(null);
+    onSelectMember?.(null);
+  }, [data.selectedOrgId, onSelectMember]);
+
+  const progressStages = useMemo(
+    () => computeStudioProgressStages({
+      members: data.members,
+      requirements: data.requirements,
+      liveFlowEvents: data.liveFlowEvents,
+      externalSnapshot: data.externalSnapshot,
+    }),
+    [data.members, data.requirements, data.liveFlowEvents, data.externalSnapshot],
+  );
+
+  const defaultGroupName = t('studio.canvasDefaultGroup');
+  const topology = useMemo(
+    () => buildStudioTopology({
+      members: data.members,
+      requirements: data.requirements,
+      metrics: data.metrics,
+      orgData: data.orgData,
+      selectedOrgId: data.selectedOrgId,
+      liveFlowEvents: data.liveFlowEvents,
+      liveFlowEdges: data.liveFlowEdges,
+      externalSnapshot: data.externalSnapshot,
+      defaultGroupName,
+    }),
+    [
+      data.members,
+      data.requirements,
+      data.metrics,
+      data.orgData,
+      data.selectedOrgId,
+      data.liveFlowEvents,
+      data.liveFlowEdges,
+      data.externalSnapshot,
+      defaultGroupName,
+    ],
+  );
+
+  const selectedMember = useMemo(
+    () => (selectedMemberId ? topology.allNodes.find(n => n.nodeId === selectedMemberId)?.member ?? null : null),
+    [topology.allNodes, selectedMemberId],
+  );
+
+  const handleSelectMember = useCallback(
+    (nodeId: string | null) => {
+      setSelectedMemberId(nodeId);
+      const found = nodeId ? topology.allNodes.find(n => n.nodeId === nodeId)?.member ?? null : null;
+      onSelectMember?.(found);
+    },
+    [topology.allNodes, onSelectMember],
   );
 
   // Dark command-center surfaces derived from theme tokens (no hardcoded hex).
@@ -286,7 +349,7 @@ export default function StudioScreen({ cfg, externalAdapters }: StudioScreenProp
         </View>
       ) : null}
 
-      {/* 42px Global Delivery Progress Strip */}
+      {/* 42px Dynamic Global Delivery Progress Strip (strictly computed from live data) */}
       <View
         testID="studio-progress-strip"
         style={{
@@ -302,7 +365,7 @@ export default function StudioScreen({ cfg, externalAdapters }: StudioScreenProp
         }}
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1, minWidth: 0 }}>
-          <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '600' }}>
+          <Text testID="studio-progress-pct" style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '600' }}>
             {t('studio.progressLabel', { pct: data.metrics.overallProgressPct })}
           </Text>
           <View style={{ flex: 1, maxWidth: 280, height: 6, borderRadius: radius.pill, backgroundColor: colors.subtleFill, overflow: 'hidden' }}>
@@ -311,29 +374,44 @@ export default function StudioScreen({ cfg, externalAdapters }: StudioScreenProp
                 width: `${Math.max(0, Math.min(100, data.metrics.overallProgressPct))}%`,
                 height: '100%',
                 borderRadius: radius.pill,
-                backgroundColor: colors.accent,
+                backgroundColor: data.metrics.overallProgressPct >= 100 ? colors.running : colors.accent,
               }}
             />
           </View>
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          {(['studio.stage1', 'studio.stage2', 'studio.stage3', 'studio.stage4'] as const).map((stageKey, idx) => (
-            <View
-              key={stageKey}
-              style={{
-                paddingHorizontal: spacing.sm,
-                paddingVertical: 3,
-                borderRadius: radius.pill,
-                borderWidth: 1,
-                borderColor: idx === 0 ? colors.running : palette.borderSubtle,
-                backgroundColor: idx === 0 ? colors.tonalBg : palette.cardBg,
-              }}
-            >
-              <Text style={{ color: idx === 0 ? colors.running : colors.textMuted, fontSize: 11, fontWeight: '500' }}>
-                {t(stageKey)}
-              </Text>
-            </View>
-          ))}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          {progressStages.map(stage => {
+            const isDone = stage.status === 'done';
+            const isActive = stage.status === 'active';
+            const stageColor = isDone ? colors.running : isActive ? colors.blocked : colors.textMuted;
+            const stageText = stage.label
+              ? stage.label
+              : stage.labelKey
+                ? `${t(stage.labelKey)}${stage.countText ? ` (${stage.countText})` : ''}`
+                : '';
+            return (
+              <View
+                key={stage.id}
+                testID={`studio-stage-${stage.id}`}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 4,
+                  paddingHorizontal: spacing.sm,
+                  paddingVertical: 3,
+                  borderRadius: radius.pill,
+                  borderWidth: 1,
+                  borderColor: isDone || isActive ? stageColor : palette.borderSubtle,
+                  backgroundColor: isDone || isActive ? colors.tonalBg : palette.cardBg,
+                }}
+              >
+                <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: stageColor }} />
+                <Text style={{ color: stageColor, fontSize: 11, fontWeight: '500' }} numberOfLines={1}>
+                  {stageText}
+                </Text>
+              </View>
+            );
+          })}
         </View>
       </View>
 
@@ -347,57 +425,28 @@ export default function StudioScreen({ cfg, externalAdapters }: StudioScreenProp
       <View style={{ flex: 1, flexDirection: wide ? 'row' : 'column', minHeight: 0 }}>
         {/* Left column: upper canvas + lower 226px board */}
         <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-          {/* Upper zone: Collaboration Topology Canvas placeholder (PR 2 #6330) */}
-          <ScrollView
-            testID="studio-canvas-zone"
-            style={{ flex: 1 }}
-            contentContainerStyle={{ padding: spacing.md, gap: spacing.sm }}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xs }}>
-              <Text style={{ color: colors.text, fontSize: 14, fontWeight: '600' }}>{t('studio.canvasTitle')}</Text>
-              <Text style={{ color: colors.textMuted, fontSize: 12 }}>
-                {t('studio.canvasSubtitle', { org: data.selectedOrg.pathLabel, count: data.members.length })}
-              </Text>
-            </View>
+          {/* Upper zone: People-only Collaboration Topology Canvas (PR 2 #6330) */}
+          <View testID="studio-canvas-zone" style={{ flex: 1, minHeight: 260 }}>
             {data.loading ? (
-              <ActivityIndicator color={colors.accent} style={{ marginTop: spacing.lg }} />
-            ) : data.members.length === 0 ? (
-              <View style={{ padding: spacing.lg, borderRadius: radius.control, borderWidth: 1, borderColor: palette.borderSubtle, backgroundColor: palette.panelBg }}>
-                <Text style={{ color: colors.textMuted, fontSize: 13 }}>{t('studio.canvasEmpty')}</Text>
+              <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+                <ActivityIndicator color={colors.accent} />
+              </View>
+            ) : topology.allNodes.length === 0 ? (
+              <View style={{ flex: 1, padding: spacing.md, justifyContent: 'center' }}>
+                <View style={{ padding: spacing.lg, borderRadius: radius.control, borderWidth: 1, borderColor: palette.borderSubtle, backgroundColor: palette.panelBg }}>
+                  <Text style={{ color: colors.textMuted, fontSize: 13 }}>{t('studio.canvasEmpty')}</Text>
+                </View>
               </View>
             ) : (
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-                {data.members.slice(0, 24).map(member => {
-                  const dotColor = member.status === 'working'
-                    ? colors.blocked
-                    : member.status === 'online'
-                      ? colors.running
-                      : colors.textMuted;
-                  return (
-                    <View
-                      key={member.nodeId}
-                      testID={`studio-member-${member.nodeId}`}
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: spacing.xs,
-                        paddingHorizontal: spacing.sm + 2,
-                        paddingVertical: 6,
-                        borderRadius: radius.item,
-                        borderWidth: 1,
-                        borderColor: palette.borderSubtle,
-                        backgroundColor: palette.panelBg,
-                      }}
-                    >
-                      <View style={{ width: 8, height: 8, borderRadius: radius.pill, backgroundColor: dotColor }} />
-                      <Text style={{ color: colors.text, fontSize: 12, fontWeight: '500' }}>{member.displayName}</Text>
-                      <Text style={{ color: colors.textMuted, fontSize: 11 }}>{member.progressPct}%</Text>
-                    </View>
-                  );
-                })}
-              </View>
+              <StudioTopologyCanvas
+                topology={topology}
+                selectedMemberId={selectedMemberId}
+                onSelectMember={handleSelectMember}
+                orgLabel={data.selectedOrg.pathLabel}
+                themeTick={themeTick}
+              />
             )}
-          </ScrollView>
+          </View>
 
           {/* Lower zone: 226px Project Delivery Board placeholder (PR 3 #6331) */}
           <View
@@ -469,7 +518,11 @@ export default function StudioScreen({ cfg, externalAdapters }: StudioScreenProp
         >
           <View style={{ gap: 2 }}>
             <Text style={{ color: colors.text, fontSize: 14, fontWeight: '600' }}>{t('studio.hudTitle')}</Text>
-            <Text style={{ color: colors.textMuted, fontSize: 11 }}>{t('studio.hudSubtitle')}</Text>
+            <Text style={{ color: selectedMember ? colors.accent : colors.textMuted, fontSize: 11 }}>
+              {selectedMember
+                ? t('studio.hudSelectedMember', { name: selectedMember.displayName })
+                : t('studio.hudSubtitle')}
+            </Text>
           </View>
 
           <View style={{ flexDirection: 'row', gap: spacing.sm }}>
