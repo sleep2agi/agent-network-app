@@ -314,6 +314,8 @@ const copy = [
   ['服务器统一语音服务', 'Hub-managed voice service'],
   ['服务器统一语音', 'Hub voice service'],
   ['文件存储中转', 'External file storage relay'],
+  // 末尾追加(编号按位置):#6329 桌面左侧「协同作战台」入口快捷键。
+  ['切换到 协同作战台', 'Go to Studio'],
 ] as const;
 export const settingsTranslations = Object.fromEntries(copy.map((pair, index) => [`settings.copy.${index}`, pair]));
 registerTranslations(settingsTranslations);
