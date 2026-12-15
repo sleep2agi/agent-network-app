@@ -669,26 +669,18 @@ export default function CodexModelSourcePicker({
           root.querySelectorAll<HTMLElement>(
             'button:not([disabled]), [role="button"]:not([aria-disabled="true"]), [role="radio"]:not([aria-disabled="true"]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
           ),
-        ).filter(el => el.offsetParent !== null || el.getClientRects().length > 0);
+        ).filter(el => el.tabIndex >= 0 && !el.matches(':disabled, [aria-disabled="true"]')
+          && (el.offsetParent !== null || el.getClientRects().length > 0));
         if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        const active = document.activeElement as HTMLElement | null;
-        if (!active || !root.contains(active)) {
-          e.preventDefault();
-          (e.shiftKey ? last : first).focus();
-          return;
-        }
-        if (e.shiftKey && active === first) {
-          e.preventDefault();
-          last.focus();
-          return;
-        }
-        if (!e.shiftKey && active === last) {
-          e.preventDefault();
-          first.focus();
-          return;
-        }
+        // Native Tab traversal can reach the modal's outer focus bracket while
+        // the opening animation or an async catalog refresh is still settling.
+        const index = focusables.findIndex(el => el === document.activeElement);
+        const count = focusables.length;
+        const next = index < 0 ? (e.shiftKey ? count - 1 : 0)
+          : (index + (e.shiftKey ? -1 : 1) + count) % count;
+        e.preventDefault();
+        focusables[next].focus();
+        return;
       }
 
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -1111,13 +1103,23 @@ export default function CodexModelSourcePicker({
       onRequestClose={() => handleClose(true)}
     >
       <ModalKeyboardAvoider scrim="rgba(0,0,0,0.42)" style={desktop ? styles.desktopBackdrop : styles.sheetBackdrop}>
-        <Pressable
-          style={StyleSheet.absoluteFill}
-          onPress={() => handleClose(true)}
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          testID="codex-source-picker-backdrop"
-        />
+        {/* The web modal may focus its first descendant even at tabIndex -1.
+            Keep the backdrop pointer-only. Close and Escape stay accessible. */}
+        {Platform.OS === 'web' ? (
+          <View
+            style={StyleSheet.absoluteFill}
+            testID="codex-source-picker-backdrop"
+            {...({ 'aria-hidden': true, onClick: () => handleClose(true) } as object)}
+          />
+        ) : (
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => handleClose(true)}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            testID="codex-source-picker-backdrop"
+          />
+        )}
         <View
           ref={panelRef}
           testID="codex-source-picker"

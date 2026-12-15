@@ -164,7 +164,10 @@ ck('nodeInfo 返回原 chat（保留 daemonMgmt）；taskDetail 返回 tasks；l
 ck('server 返回 settings；hubTokens / wizard / scheduled 遵循 back 上一级',
   phoneEdgeSwipeBackTarget({ name: 'server' })?.name === 'settings' &&
   phoneEdgeSwipeBackTarget({ name: 'hubTokens' })?.name === 'server' &&
-  phoneEdgeSwipeBackTarget({ name: 'hubTokens', back: 'hubEnv' })?.name === 'hubEnv' &&
+  phoneEdgeSwipeBackTarget({ name: 'hubTokens', back: { name: 'hubEnv' } })?.name === 'hubEnv' &&
+  phoneEdgeSwipeBackTarget({ name: 'hubProviders', back: { name: 'settings' } })?.name === 'settings' &&
+  phoneEdgeSwipeBackTarget({ name: 'hubTokens', back: { name: 'settings' } })?.name === 'settings' &&
+  phoneEdgeSwipeBackTarget({ name: 'hubEnv', back: { name: 'settings' } })?.name === 'settings' &&
   phoneEdgeSwipeBackTarget({ name: 'wizard' })?.name === 'picker' &&
   phoneEdgeSwipeBackTarget({ name: 'wizard', back: { name: 'chat', alias: 'A' } })?.name === 'chat' &&
   phoneEdgeSwipeBackTarget({ name: 'scheduled', back: { name: 'nodeDetail', alias: 'A' } })?.name === 'nodeDetail',

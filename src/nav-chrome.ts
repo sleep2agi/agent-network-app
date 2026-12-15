@@ -9,7 +9,7 @@
 // destinations move from a full-width bottom bar into a left rail, the same place the
 // desktop app keeps its rail. The rail also has 任务 (Vincent 2026-09-29 「左侧加回去」).
 // The phone bottom bar is Agent / 任务 / 定时任务 / 设置 (Vincent 2026-09-29 「服务器 换成 任务」);
-// 服务器 is a row at the top of 设置 there. The Tauri desktop workspace does not change.
+// 设置 has shortcuts to Hub tools and a separate 服务器 row. The Tauri desktop workspace does not change.
 
 import type { AppLayout } from './wide-layout';
 
@@ -22,7 +22,7 @@ export type NavChrome = 'rail' | 'bottomTabs' | 'none';
  * existed; login never had navigation.
  */
 export const PHONE_LEAF_SCREENS: readonly string[] = [
-  'login', 'chat', 'dm', 'group', 'nodeInfo', 'nodeDetail', 'picker', 'wizard', 'taskDetail', 'logs', 'serverDaemon', 'hubTokens', 'hubEnv',
+  'login', 'chat', 'dm', 'group', 'nodeInfo', 'nodeDetail', 'picker', 'wizard', 'taskDetail', 'logs', 'serverDaemon', 'hubTokens', 'hubEnv', 'hubProviders',
 ];
 
 /**
@@ -57,11 +57,13 @@ export function phoneSettingsBackTarget(layout: AppLayout, screenName: string): 
   return layout === 'phone' && PHONE_SETTINGS_PUSHED_SCREENS.includes(screenName) ? 'settings' : null;
 }
 
-/** Pages pushed from 服务器: where back (on-screen arrow or system back) goes; null = not one. */
-export function serverLeafBackTarget(screen: { name: string; back?: unknown }): 'server' | 'hubEnv' | null {
+/** Preserve the whole caller, including 设置 → 密钥授权 → 密钥库 and a provider opened from a chat. */
+export function serverLeafBackTarget<T extends { name: string }>(
+  screen: { name: string; back?: T },
+): T | { name: 'server' } | null {
   switch (screen.name) {
-    case 'hubTokens': return screen.back === 'hubEnv' ? 'hubEnv' : 'server';
-    case 'logs': case 'serverDaemon': case 'hubEnv': case 'hubProviders': return 'server';
+    case 'hubTokens': case 'hubEnv': case 'hubProviders': return screen.back ?? { name: 'server' };
+    case 'logs': case 'serverDaemon': return { name: 'server' };
     default: return null;
   }
 }

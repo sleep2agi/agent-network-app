@@ -1041,12 +1041,22 @@ try {
     const postsAfterArrows = await page.evaluate(() => window.__f6198.postCalls.length);
     ck('keyboard ArrowDown moves focus without submitting switch', postsAfterArrows === postsBefore);
 
-    for (let i = 0; i < 12; i++) await page.keyboard.press('Tab');
-    const trappedInside = await page.evaluate(() => {
-      const dlg = document.querySelector('[data-testid="codex-source-picker"]');
-      return !!(dlg && dlg.contains(document.activeElement));
-    });
-    ck('keyboard Tab traps focus inside modal/sheet', trappedInside);
+    const backdrop = page.locator(tid('codex-source-picker-backdrop'));
+    ck('the backdrop never participates in the focus order', await backdrop.evaluate(el => el.tabIndex < 0));
+    for (const key of ['Tab', 'Shift+Tab']) {
+      const visited = new Set();
+      for (let i = 0; i < 12; i++) {
+        await page.keyboard.press(key);
+        const active = await page.evaluate(() => {
+          const dlg = document.querySelector('[data-testid="codex-source-picker"]');
+          return dlg?.contains(document.activeElement) && document.activeElement?.getAttribute('data-testid');
+        });
+        assert.ok(active, `${key} escaped at step ${i + 1}`);
+        visited.add(active);
+      }
+      ck(`keyboard ${key} cycles through search and close inside modal/sheet`,
+        visited.has('codex-source-picker-close') && visited.has('codex-source-picker-search'));
+    }
 
     const liveAttr = await page.locator(tid('codex-source-live-region')).getAttribute('aria-live');
     ck('stable aria-live="polite" status region present', liveAttr === 'polite', String(liveAttr));
@@ -1057,6 +1067,10 @@ try {
     const restoredTestId = await page.evaluate(() => document.activeElement?.getAttribute?.('data-testid') || '');
     ck('Esc closes selector and restores focus to trigger',
       restoredTestId === 'chat-codex-quota-fallback' || restoredTestId === 'composer-model-entry', restoredTestId);
+    await page.locator(tid('chat-codex-quota-fallback')).click();
+    await backdrop.click({ position: { x: 8, y: 8 }, timeout: 6000 });
+    await page.locator(tid('codex-source-picker')).waitFor({ state: 'hidden', timeout: 5000 });
+    ck('clicking the backdrop still closes without a switch', await page.evaluate(() => window.__f6198.postCalls.length) === postsBefore);
     const autoResends13 = await page.evaluate(() => window.__f6198.messageSendCalls.length);
     ck('PNG 13: autoResendCount === 0 & zero page errors', autoResends13 === 0 && errors.length === 0, errors.join('; '));
     await ctx.close();
