@@ -5,6 +5,10 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.737:",
+  "",
+  "- Windows 上的 Codex 用户能走到第一次聊天。",
+  "",
   "What's new in 0.2.736:",
   "",
   "- 未保存的规则可以分清是放弃，还是继续编辑。",
@@ -3101,6 +3105,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.736": "2026-12-15T08:25:49Z",
   "0.2.735": "2026-12-15T04:58:05Z",
   "0.2.734": "2026-12-15T03:40:17Z",
   "0.2.733": "2026-12-15T01:27:58Z",
