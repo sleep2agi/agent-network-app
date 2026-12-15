@@ -200,10 +200,10 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
 
   const requirements = useMemo(() => {
     if (selectedOrgId !== STUDIO_ALL_ORG_ID && deptRequirements !== null) {
-      return normalizeStudioRequirements(deptRequirements, members, false);
+      return normalizeStudioRequirements(deptRequirements, members, false, orgData);
     }
-    return normalizeStudioRequirements(allRequirements, members, selectedOrgId !== STUDIO_ALL_ORG_ID);
-  }, [allRequirements, deptRequirements, members, selectedOrgId]);
+    return normalizeStudioRequirements(allRequirements, members, selectedOrgId !== STUDIO_ALL_ORG_ID, orgData);
+  }, [allRequirements, deptRequirements, members, selectedOrgId, orgData]);
 
   const metrics = useMemo(
     () => computeStudioMetrics(members, requirements, externalSnapshot),

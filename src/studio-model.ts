@@ -45,11 +45,15 @@ export interface StudioMember {
 export interface StudioRequirementItem {
   id: string;
   seq?: number;
+  code?: string;
   title: string;
   column: string;
   priority: string;
   progressPct: number;
   ownerLabel: string;
+  ownerNodeId?: string | null;
+  groupName?: string | null;
+  evidence?: string | null;
   departmentId: string | null;
 }
 
@@ -58,6 +62,22 @@ export interface StudioExternalPageRef {
   name: string;
   path?: string;
   revisions?: string[];
+  updatedAt?: string;
+}
+
+export interface StudioHourlyBucket {
+  hour: string;
+  count: number;
+  isPeak?: boolean;
+}
+
+export interface StudioFileBreakdown {
+  docs?: number;
+  tests?: number;
+  api?: number;
+  scripts?: number;
+  screens?: number;
+  contracts?: number;
 }
 
 export interface StudioExternalStage {
@@ -99,12 +119,20 @@ export interface StudioExternalEdge {
 export interface StudioExternalSnapshot {
   source: 'external';
   adapterId: string;
+  baseUrl?: string;
   title?: string;
   overallProgressPct?: number;
   commanderNodeId?: string;
   totalCommits?: number;
   totalHandoffs?: number;
   totalArtifacts?: number;
+  /** Test file/suite count from dev_ledger.files.tests — NEVER equate with passed count. */
+  testFileCount?: number;
+  /** Only true when telemetry explicitly emits a test-pass confirmation event/field. */
+  testsPassedConfirmed?: boolean;
+  testsPassedCount?: number;
+  fileBreakdown?: StudioFileBreakdown;
+  hourlyPulse?: StudioHourlyBucket[];
   screenCount?: number;
   revisionCount?: number;
   stages?: StudioExternalStage[];
@@ -318,27 +346,43 @@ export function normalizeStudioRequirements(
   rows: readonly Requirement[],
   members: readonly StudioMember[],
   filterByMembers: boolean,
+  org?: OrgData | null,
 ): StudioRequirementItem[] {
   const memberNodeIds = new Set(members.map(m => m.nodeId));
   const memberAliases = new Set(members.map(m => m.alias));
+  const memberByNodeId = new Map(members.map(m => [m.nodeId, m]));
+  const memberByAlias = new Map(members.map(m => [m.alias, m]));
+  const deptNameById = new Map((org?.departments ?? []).map(d => [d.id, d.name]));
   const out: StudioRequirementItem[] = [];
   for (const r of rows) {
     if (r.archived || r.column === 'abandoned') continue;
+    const ownerNodeId = r.agentOwner?.kind === 'node' ? r.agentOwner.id : null;
     if (filterByMembers && memberNodeIds.size > 0) {
-      const ownerNodeId = r.agentOwner?.kind === 'node' ? r.agentOwner.id : null;
       const matchesNode = Boolean(ownerNodeId && memberNodeIds.has(ownerNodeId));
       const matchesAssignee = Boolean(r.assignee && memberAliases.has(r.assignee));
       if (!matchesNode && !matchesAssignee) continue;
     }
+    const ownerMember = (ownerNodeId ? memberByNodeId.get(ownerNodeId) : undefined)
+      ?? (r.assignee ? memberByAlias.get(r.assignee) : undefined);
+    const deptId = ownerMember?.departmentId ?? null;
+    const groupName = ownerMember?.groupName
+      ?? (deptId ? deptNameById.get(deptId) ?? null : null);
+    const totalChk = r.checklistCount?.total ?? r.checklist?.length ?? 0;
+    const doneChk = r.checklistCount?.done ?? r.checklist?.filter(c => c.done).length ?? 0;
+    const evidence = totalChk > 0 ? `${doneChk}/${totalChk}` : null;
     out.push({
       id: r.id,
       seq: typeof r.seq === 'number' ? r.seq : undefined,
+      code: typeof r.seq === 'number' ? `#${r.seq}` : undefined,
       title: r.name,
       column: r.column,
       priority: r.priority ?? 'normal',
       progressPct: requirementProgressPct(r),
-      ownerLabel: r.assignee || (r.agentOwner?.kind === 'node' ? r.agentOwner.id : ''),
-      departmentId: null,
+      ownerLabel: ownerMember?.displayName || r.assignee || ownerNodeId || '',
+      ownerNodeId: ownerMember?.nodeId ?? ownerNodeId,
+      groupName,
+      evidence,
+      departmentId: deptId,
     });
   }
   return out;
@@ -561,6 +605,75 @@ export function createHttpStudioAdapter(opts: {
           return out.length > 0 ? out : undefined;
         };
 
+        const parseExternalItems = (src: unknown): StudioRequirementItem[] | undefined => {
+          if (!Array.isArray(src)) return undefined;
+          const out: StudioRequirementItem[] = [];
+          for (let i = 0; i < src.length; i++) {
+            const item = src[i];
+            if (!item || typeof item !== 'object') continue;
+            const r = item as Record<string, unknown>;
+            const title = typeof r.title === 'string' ? r.title : typeof r.name === 'string' ? r.name : '';
+            if (!title.trim()) continue;
+            const id = typeof r.id === 'string' && r.id ? r.id : `ext-item-${i}`;
+            const rawStatus = String(r.column ?? r.status ?? 'doing').toLowerCase();
+            const column = /done|pass|accept|release|complete/.test(rawStatus)
+              ? 'done'
+              : /todo|queue|pending|plan/.test(rawStatus)
+                ? 'todo'
+                : 'doing';
+            const rawPct = typeof r.progress_pct === 'number' ? r.progress_pct : typeof r.progress === 'number' ? r.progress : undefined;
+            const progressPct = typeof rawPct === 'number' && Number.isFinite(rawPct)
+              ? Math.max(0, Math.min(100, Math.round(rawPct)))
+              : column === 'done' ? 100 : column === 'doing' ? 60 : 10;
+            out.push({
+              id,
+              seq: typeof r.seq === 'number' ? r.seq : undefined,
+              code: typeof r.code === 'string' ? r.code : typeof r.seq === 'number' ? `#${r.seq}` : undefined,
+              title: title.trim(),
+              column,
+              priority: typeof r.priority === 'string' ? r.priority : 'normal',
+              progressPct,
+              ownerLabel: typeof r.owner === 'string' ? r.owner : typeof r.owner_label === 'string' ? r.owner_label : '',
+              ownerNodeId: typeof r.owner_node_id === 'string' ? r.owner_node_id : null,
+              groupName: typeof r.group === 'string' ? r.group : typeof r.group_name === 'string' ? r.group_name : null,
+              evidence: typeof r.evidence === 'string' ? r.evidence : typeof r.delivery === 'string' ? r.delivery : null,
+              departmentId: typeof r.department_id === 'string' ? r.department_id : null,
+            });
+          }
+          return out.length > 0 ? out : undefined;
+        };
+
+        const parseExternalHourly = (src: unknown): StudioHourlyBucket[] | undefined => {
+          if (!Array.isArray(src)) return undefined;
+          const out: StudioHourlyBucket[] = [];
+          for (const item of src) {
+            if (!item || typeof item !== 'object') continue;
+            const r = item as Record<string, unknown>;
+            const hour = typeof r.hour === 'string' ? r.hour : typeof r.label === 'string' ? r.label : '';
+            const count = typeof r.count === 'number' && Number.isFinite(r.count) ? Math.max(0, Math.round(r.count)) : -1;
+            if (!hour || count < 0) continue;
+            out.push({ hour, count, isPeak: r.is_peak === true || r.peak === true });
+          }
+          return out.length > 0 ? out : undefined;
+        };
+
+        const filesObj = ledger.files && typeof ledger.files === 'object' ? ledger.files as Record<string, unknown> : null;
+        const numOrUndef = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+        const fileBreakdown: StudioFileBreakdown | undefined = filesObj
+          ? {
+            docs: numOrUndef(filesObj.docs),
+            tests: numOrUndef(filesObj.tests),
+            api: numOrUndef(filesObj.api),
+            scripts: numOrUndef(filesObj.scripts),
+            screens: numOrUndef(filesObj.screens),
+            contracts: numOrUndef(filesObj.contracts),
+          }
+          : undefined;
+        const parsedEvents = parseExternalEvents(raw.events);
+        const passEvent = parsedEvents?.find(e => /test\.pass|tests\.passed/i.test(e.type));
+        const testsPassedConfirmed = raw.tests_passed === true || ledger.tests_passed === true || Boolean(passEvent);
+        const testsPassedCount = numOrUndef(raw.tests_passed_count ?? ledger.tests_passed_count);
+
         const rawOverall = typeof raw.overall_progress_pct === 'number' ? raw.overall_progress_pct : typeof raw.progress_pct === 'number' ? raw.progress_pct : undefined;
         const commanderNodeId = typeof raw.commander_id === 'string'
           ? raw.commander_id
@@ -573,18 +686,25 @@ export function createHttpStudioAdapter(opts: {
         return {
           source: 'external',
           adapterId: opts.id,
+          baseUrl: cleanBase,
           title: typeof raw.title === 'string' ? raw.title : undefined,
           overallProgressPct: typeof rawOverall === 'number' && Number.isFinite(rawOverall) ? rawOverall : undefined,
           commanderNodeId,
           totalCommits: typeof ledger.commits === 'number' ? ledger.commits : undefined,
           totalHandoffs: typeof ledger.handoffs === 'number' ? ledger.handoffs : undefined,
           totalArtifacts: typeof ledger.artifacts === 'number' ? ledger.artifacts : undefined,
+          testFileCount: fileBreakdown?.tests,
+          testsPassedConfirmed,
+          testsPassedCount,
+          fileBreakdown,
+          hourlyPulse: parseExternalHourly(raw.hourly_pulse ?? raw.pulse ?? raw.sprint_hours),
           screenCount: pages?.length,
           revisionCount: pages?.reduce((n, p) => n + (p.revisions?.length ?? 0), 0),
           stages: parseExternalStages(raw.stages ?? raw.milestones),
           groups: parseExternalGroups(raw.groups),
           members: parseExternalMembers(raw.members ?? raw.nodes),
-          events: parseExternalEvents(raw.events),
+          items: parseExternalItems(raw.items ?? raw.tasks ?? raw.requirements),
+          events: parsedEvents,
           edges: parseExternalEdges(raw.edges ?? raw.handoffs),
           pages,
         };

@@ -31,7 +31,12 @@ import { Text } from './ui-text';
 export interface StudioTopologyCanvasProps {
   topology: StudioTopologyLayout;
   selectedMemberId: string | null;
+  /** Optional reverse-highlight node ID from clicking a Project Board card. */
+  boardHighlightedNodeId?: string | null;
+  /** Optional reverse-highlight specialist group ID from clicking a Project Board card. */
+  boardHighlightedGroupId?: string | null;
   onSelectMember: (nodeId: string | null) => void;
+  onClearCanvasSelection?: () => void;
   orgLabel: string;
   themeTick: number;
 }
@@ -69,7 +74,7 @@ function linkToneToColor(tone: StudioSankeyLink['tone']): string {
 }
 
 /** 270° open-bottom progress arc around a centered digital-employee portrait + bottom-gap % pill. */
-const StudioOpenArcAvatar = memo(function StudioOpenArcAvatar({
+export const StudioOpenArcAvatar = memo(function StudioOpenArcAvatar({
   alias,
   size,
   strokeWidth,
@@ -446,12 +451,14 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
 const SpecialistGroupBox = memo(function SpecialistGroupBox({
   group,
   dimmed,
+  highlighted,
 }: {
   group: StudioCanvasGroup;
   dimmed: boolean;
+  highlighted: boolean;
 }) {
   const glassBg = mixHex(colors.card, colors.bg, 0.45);
-  const borderCol = mixHex(colors.border, colors.accent, 0.2);
+  const borderCol = highlighted ? colors.accent : mixHex(colors.border, colors.accent, 0.2);
 
   return (
     <View
@@ -464,7 +471,7 @@ const SpecialistGroupBox = memo(function SpecialistGroupBox({
         width: group.width,
         height: group.height,
         borderRadius: radius.control,
-        borderWidth: 1,
+        borderWidth: highlighted ? 1.5 : 1,
         borderColor: borderCol,
         backgroundColor: glassBg,
         opacity: dimmed ? 0.35 : 0.96,
@@ -507,7 +514,10 @@ const SpecialistGroupBox = memo(function SpecialistGroupBox({
 export default function StudioTopologyCanvas({
   topology,
   selectedMemberId,
+  boardHighlightedNodeId,
+  boardHighlightedGroupId,
   onSelectMember,
+  onClearCanvasSelection,
   orgLabel,
   themeTick,
 }: StudioTopologyCanvasProps) {
@@ -515,9 +525,10 @@ export default function StudioTopologyCanvas({
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [manualScale, setManualScale] = useState<number | null>(null);
 
+  const effectiveSelectedId = selectedMemberId ?? boardHighlightedNodeId ?? null;
   const highlight = useMemo(
-    () => computeStudioHighlight(topology, selectedMemberId),
-    [topology, selectedMemberId],
+    () => computeStudioHighlight(topology, effectiveSelectedId),
+    [topology, effectiveSelectedId],
   );
 
   const fitScale = useMemo(
@@ -649,7 +660,10 @@ export default function StudioTopologyCanvas({
         >
           <Pressable
             testID="studio-canvas-bg"
-            onPress={() => onSelectMember(null)}
+            onPress={() => {
+              onSelectMember(null);
+              onClearCanvasSelection?.();
+            }}
             style={{
               width: scaledW,
               height: scaledH,
@@ -701,13 +715,16 @@ export default function StudioTopologyCanvas({
               </Svg>
 
               {topology.groups.map(group => {
-                const groupHasActive = !highlight.selectedNodeId
+                const isBoardGroup = Boolean(boardHighlightedGroupId && group.id === boardHighlightedGroupId);
+                const groupHasActive = isBoardGroup
+                  || (!highlight.selectedNodeId && !boardHighlightedGroupId)
                   || group.nodes.some(n => highlight.activeNodeIds.has(n.nodeId));
                 return (
                   <SpecialistGroupBox
                     key={group.id}
                     group={group}
                     dimmed={!groupHasActive}
+                    highlighted={isBoardGroup}
                   />
                 );
               })}
