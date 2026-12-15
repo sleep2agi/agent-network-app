@@ -16,7 +16,16 @@ try {
     page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(initScript, { theme });
     await page.addInitScript(() => {
-      window.__chatTasksFixture = [{ task_id: 'sender-card', from_name: '示例-B', from_node_id: 'n_sweep_b', to_name: '示例-A', content: '来自另一节点的消息', result: '当前节点回复', status: 'replied', created_at: new Date().toISOString() }];
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async value => { window.__copiedPeerId = value; },
+      } });
+      const end = Date.now(), at = seconds => new Date(end - seconds * 1000).toISOString();
+      window.__chatTasksFixture = [{
+        task_id: 'sender-card-' + 'a'.repeat(60), from_name: '示例-B', from_node_id: 'n_sweep_b', to_name: '示例-A',
+        content: '来自另一节点的消息，请检查 `Toolbar.tsx`', result: '当前节点回复，已修复 **#128**', status: 'replied',
+        created_at: at(360), delivered_at: at(360), started_at: at(329),
+        runtime_submitted_at: at(325), consumed_at: at(293), completed_at: at(0),
+      }];
       window.__chatTasksFixture.push({ task_id: 'human-card', from_name: 'tester', to_name: '示例-A', content: '人类发送方消息', status: 'delivered', created_at: new Date().toISOString() });
       window.__routeOverride = u => {
         if (window.__senderDirectoryFailure && u.pathname.endsWith('/members')) return { ok: false, error: 'permission_denied' };
@@ -48,6 +57,39 @@ try {
     assert(body.includes('示例-B → 示例-A') && body.includes('来自另一节点的消息') && body.includes('当前节点回复'));
     assert(body.includes('已回复') && body.includes('sender-card'));
     assert.equal(await detail.locator('[data-testid*="stop"]').count(), 0);
+    assert(body.includes('总用时 6 分钟') && body.includes('Toolbar.tsx') && body.includes('#128'));
+    assert(!body.includes('**') && !body.includes('`'));
+    const reply = await page.getByTestId('chat-peer-result').boundingBox();
+    const request = await page.getByTestId('chat-peer-request').boundingBox();
+    assert(reply.y + reply.height <= request.y + 1);
+    const scroll = page.getByTestId('chat-peer-task-body');
+    const original = 'sender-card-' + 'a'.repeat(60);
+    assert(body.includes('sender-card-…aaaaaa') && !body.includes(original));
+    const toggle = page.getByTestId('chat-peer-events-toggle');
+    const events = page.getByTestId('chat-peer-events');
+    assert.equal(await events.count(), 0);
+    await page.screenshot({ animations: 'disabled', path: `${OUT}/${width}-${theme}-peer.png` });
+    const copy = page.getByTestId('chat-peer-id-copy');
+    assert.equal(await page.evaluate(() => window.__copiedPeerId), undefined);
+    await copy.click();
+    await copy.getByText('已复制', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.__copiedPeerId), original);
+    await toggle.click();
+    await events.waitFor();
+    assert.equal(await page.getByTestId('chat-peer-id').innerText(), original);
+    assert(await scroll.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'long task ID must wrap within the dialog');
+    const log = await events.innerText();
+    for (const label of ['已派发', '送达节点', '开始执行', '提交给运行时', '运行时已接收', '结束']) assert(log.includes(label));
+    assert.equal(log.match(/\d\d:\d\d:\d\d/g)?.length, 6);
+    await toggle.click();
+    await events.waitFor({ state: 'detached' });
+    if (width === 320) {
+      await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('denied'); }; });
+      await copy.click();
+      await detail.getByText('请选中下方的任务 ID 手动复制。', { exact: true }).waitFor();
+      assert.equal(await page.getByTestId('chat-peer-id').innerText(), original);
+      assert(!(await copy.innerText()).includes('已复制'));
+    }
     await page.getByTestId('chat-peer-task-close').click();
     await detail.waitFor({ state: 'detached' });
     const sourceImage = await sourceAvatar.locator('img').getAttribute('src');

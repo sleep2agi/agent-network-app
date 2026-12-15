@@ -1,9 +1,37 @@
 import type { HubTask } from './api';
 import { parseHubTimestampMs, resolveChatWaitingState, STALE_WAITING_MS } from './chat-waiting-stage';
 import { parseRemoteToolStepDetail } from './chat-process';
+import { inlinePlainText, parseInline } from './markdown-model';
 import { normalizeRemoteStageDetail, normalizeRemoteStepCount } from './reply-wake';
 
 type PeerRow = HubTask & { _proactive?: boolean; _pending?: boolean; _failed?: boolean };
+
+// Work only on the existing bounded, redacted preview. Keep link labels as
+// inert text. Stripping formatting must not join pieces into a visible token.
+export function peerPreview(source: string): string {
+  const safe = normalizeRemoteStageDetail(source);
+  if (!safe) return '';
+  // Redaction or truncation can also consume the closing parenthesis of a URL.
+  const text = safe.replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]*$/i, '$1');
+  return normalizeRemoteStageDetail(inlinePlainText(parseInline(text))) ?? '';
+}
+
+const eventFields = [
+  ['created_at', 'created'], ['delivered_at', 'arrived'], ['started_at', 'started'],
+  ['runtime_submitted_at', 'submitted'], ['consumed_at', 'consumed'],
+  ['stage_updated_at', 'latest'], ['completed_at', 'finished'],
+] as const;
+
+export function peerTimeline(task: HubTask) {
+  const stamps = eventFields.flatMap(([field, key]) => {
+    const ms = parseHubTimestampMs(task[field]);
+    return ms === null ? [] : [{ key, ms }];
+  }).sort((a, b) => a.ms - b.ms);
+  const start = stamps.find(item => item.key === 'created')?.ms;
+  const end = stamps.find(item => item.key === 'finished')?.ms;
+  const durationMs = start !== undefined && end !== undefined && end >= start ? end - start : null;
+  return { stamps, durationMs };
+}
 
 // Human messages, local echoes and synthetic notifications keep their own presentation.
 export function isPeerDispatch(row: PeerRow, outgoing: boolean): boolean {
