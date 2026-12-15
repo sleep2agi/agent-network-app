@@ -1,6 +1,7 @@
 import { useEffect, useId, useReducer, useRef, useState, type ComponentProps } from 'react';
 import { AccessibilityInfo, Animated, Easing, Modal, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useModalSafePadding } from './safe-area-runtime';
+import { withBasePadding } from './modal-safe-area';
 import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import AliasAvatar from './AliasAvatar';
 import { callStep, callView, initialCall, phaseDelay } from './agent-call-demo';
@@ -108,13 +109,15 @@ function Control({ icon, label, active, disabled, end, onPress, testID }: {
 export default function AgentCallDemo({ alias, runtime, model, onEnd }: Props) {
   const { t } = useTranslation();
   const { width, height } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
+  const safe = useModalSafePadding('fullScreen');
   const foreground = useChatForeground();
   const [state, dispatch] = useReducer(callStep, initialCall);
   const { phase, muted } = state;
   const { status, caption, action, canTalk } = callView(state);
   const detail = [runtime, model].filter(Boolean).join(' · ');
-  const size = Math.max(132, Math.min(width - 44, Math.round((height - insets.top - insets.bottom) * 0.34), 292));
+  const landscape = width >= 480 && height < 540 && width > height;
+  const size = Math.max(132, Math.min(width - safe.paddingLeft - safe.paddingRight - 44,
+    Math.round((height - safe.paddingTop - safe.paddingBottom) * 0.34), 292));
   useEffect(() => {
     if (!foreground || !phaseDelay[phase]) return;
     const id = setTimeout(() => dispatch({ elapsed: phase }), phaseDelay[phase]);
@@ -124,24 +127,27 @@ export default function AgentCallDemo({ alias, runtime, model, onEnd }: Props) {
     if (Platform.OS === 'web' && isHarmonyShell()) return registerHarmonyBackHandler(() => { onEnd(); return true; });
   }, [onEnd]);
 
+  const identity = (
+    <View style={styles.identity}>
+      <Text style={[styles.name, { color: colors.text }, landscape && styles.smallName]} numberOfLines={1}>{alias}</Text>
+      {detail ? <Text style={[styles.detail, { color: colors.textSecondary }]} numberOfLines={1}>{detail}</Text> : null}
+    </View>
+  );
   return (
     <Modal visible presentationStyle="fullScreen" animationType={Platform.OS === 'web' ? 'none' : 'fade'} onRequestClose={onEnd} statusBarTranslucent>
-      <View testID="agent-call-demo" accessibilityViewIsModal style={[styles.screen, {
-        paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12,
-        paddingHorizontal: Math.max(insets.left, insets.right, 12),
-      }]}>
+      <View testID="agent-call-demo" accessibilityViewIsModal style={[styles.screen, withBasePadding(safe, 12)]}>
         <View style={styles.header}>
           <Ionicons name="call-outline" size={16} color={colors.textSecondary} />
           <Text style={styles.time}>{t('chat.plusHint.call')}</Text>
           {phase !== 'connecting' ? <CallTimer /> : null}
         </View>
-        <ScrollView contentContainerStyle={styles.stage} showsVerticalScrollIndicator={false}>
-          <Text style={[styles.name, { color: colors.text }]} numberOfLines={1}>{alias}</Text>
-          {detail ? <Text style={[styles.detail, { color: colors.textSecondary }]} numberOfLines={1}>{detail}</Text> : null}
+        <ScrollView style={styles.scroll} contentContainerStyle={[styles.stage, landscape && styles.landscape]} showsVerticalScrollIndicator={false}>
+          {!landscape ? identity : null}
           <VoicePortrait alias={alias} size={size} quiet={!foreground || status === 'muted'} speaking={phase === 'asking' || phase === 'speaking'} />
-          <View style={styles.caption} accessibilityLiveRegion="polite">
+          <View style={[styles.caption, landscape && styles.sideCaption]} accessibilityLiveRegion="polite">
+            {landscape ? identity : null}
             <Text testID="call-phase" style={[styles.status, { color: colors.accent }]}>{t(`chat.call.${status}`)}</Text>
-            <Text testID="call-caption" style={[styles.words, { color: colors.text }]}>{caption ? t(`chat.call.${caption}`) : ''}</Text>
+            <Text testID="call-caption" style={[styles.words, { color: colors.text }, landscape && styles.smallWords]}>{caption ? t(`chat.call.${caption}`) : ''}</Text>
           </View>
         </ScrollView>
         <View style={styles.controls}>
@@ -159,10 +165,16 @@ export default function AgentCallDemo({ alias, runtime, model, onEnd }: Props) {
 
 const makeStyles = () => StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
+  scroll: { flex: 1 },
   center: { justifyContent: 'center', alignItems: 'center' },
   header: { flexDirection: 'row', gap: 8, justifyContent: 'center', alignItems: 'center', minHeight: 32 },
   time: { fontSize: 14, color: colors.textSecondary, fontVariant: ['tabular-nums'], fontWeight: '500' },
   stage: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 10, paddingVertical: 12 },
+  landscape: { flexDirection: 'row', paddingVertical: 0, gap: 12 },
+  identity: { alignItems: 'center', maxWidth: '100%' },
+  smallName: { fontSize: 20 },
+  smallWords: { fontSize: 16, lineHeight: 22 },
+  sideCaption: { flex: 1, gap: 5 },
   name: { fontSize: 28, fontWeight: '600', textAlign: 'center', maxWidth: '100%' },
   detail: { fontSize: 14, marginTop: 6, maxWidth: '100%' },
   wave: { position: 'absolute', height: 30, borderRadius: radius.pill, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 3 },
