@@ -1484,7 +1484,9 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
           {onBack ? <Pressable testID={PANE_BACK_TEST_ID} accessibilityRole="button" accessibilityLabel={t('chat.back')} onPress={onBack} style={styles.back}>
             <Ionicons name="chevron-back" size={24} color={colors.text} />
           </Pressable> : null}
-          <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>{t('hubToken.entryGrant')}</Text>
+          <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>
+            {onBack ? t('hubToken.entryGrant') : `${t('server.hub.env')} · ${t('hubToken.entryGrant')}`}
+          </Text>
           {batchMode && view.kind === 'list' ? (
             <Pressable testID="hub-secrets-batch-toggle" accessibilityRole="button" onPress={exitBatchMode}
               disabled={distributing || batchRunning} style={[styles.action, (distributing || batchRunning) && { opacity: 0.45 }]}>
