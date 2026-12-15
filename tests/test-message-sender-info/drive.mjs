@@ -16,6 +16,9 @@ try {
     page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(initScript, { theme });
     await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async value => { window.__copiedPeerId = value; },
+      } });
       const end = Date.now(), at = seconds => new Date(end - seconds * 1000).toISOString();
       window.__chatTasksFixture = [{
         task_id: 'sender-card-' + 'a'.repeat(60), from_name: '示例-B', from_node_id: 'n_sweep_b', to_name: '示例-A',
@@ -60,18 +63,33 @@ try {
     const request = await page.getByTestId('chat-peer-request').boundingBox();
     assert(reply.y + reply.height <= request.y + 1);
     const scroll = page.getByTestId('chat-peer-task-body');
-    assert(await scroll.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'long task ID must wrap within the dialog');
+    const original = 'sender-card-' + 'a'.repeat(60);
+    assert(body.includes('sender-card-…aaaaaa') && !body.includes(original));
     const toggle = page.getByTestId('chat-peer-events-toggle');
     const events = page.getByTestId('chat-peer-events');
     assert.equal(await events.count(), 0);
     await page.screenshot({ animations: 'disabled', path: `${OUT}/${width}-${theme}-peer.png` });
+    const copy = page.getByTestId('chat-peer-id-copy');
+    assert.equal(await page.evaluate(() => window.__copiedPeerId), undefined);
+    await copy.click();
+    await copy.getByText('已复制', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.__copiedPeerId), original);
     await toggle.click();
     await events.waitFor();
+    assert.equal(await page.getByTestId('chat-peer-id').innerText(), original);
+    assert(await scroll.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'long task ID must wrap within the dialog');
     const log = await events.innerText();
     for (const label of ['已派发', '送达节点', '开始执行', '提交给运行时', '运行时已接收', '结束']) assert(log.includes(label));
     assert.equal(log.match(/\d\d:\d\d:\d\d/g)?.length, 6);
     await toggle.click();
     await events.waitFor({ state: 'detached' });
+    if (width === 320) {
+      await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('denied'); }; });
+      await copy.click();
+      await detail.getByText('请选中下方的任务 ID 手动复制。', { exact: true }).waitFor();
+      assert.equal(await page.getByTestId('chat-peer-id').innerText(), original);
+      assert(!(await copy.innerText()).includes('已复制'));
+    }
     await page.getByTestId('chat-peer-task-close').click();
     await detail.waitFor({ state: 'detached' });
     const sourceImage = await sourceAvatar.locator('img').getAttribute('src');

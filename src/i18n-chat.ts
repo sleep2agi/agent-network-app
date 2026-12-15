@@ -43,6 +43,8 @@ export const chatTranslations = {
   'chat.peer.count': ['{n} 步', '{n} steps'],
   'chat.peer.ahead': ['前面还有 {n} 个任务', '{n} tasks ahead'],
   'chat.peer.id': ['任务 ID', 'Task ID'],
+  'chat.peer.copyId': ['复制完整任务 ID', 'Copy full task ID'],
+  'chat.peer.manualCopy': ['请选中下方的任务 ID 手动复制。', 'Select the task ID below and copy it manually.'],
   'chat.peer.created': ['已派发', 'Sent'],
   'chat.peer.arrived': ['送达节点', 'Delivered to node'],
   'chat.peer.started': ['开始执行', 'Started'],

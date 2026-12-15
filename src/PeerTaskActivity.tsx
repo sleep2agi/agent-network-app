@@ -6,6 +6,7 @@ import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
 import { peerActivity, peerPreview, peerTimeline, recordPeerReport, type PeerToolReport } from './peer-task-activity';
+import { compactId } from './server-stats';
 import { colors, radius, weight } from './theme';
 import { Text } from './ui-text';
 
@@ -28,47 +29,97 @@ function elapsed(ms: number, t: ReturnType<typeof useTranslation>['t']) {
 
 type Stamps = ReturnType<typeof peerTimeline>['stamps'];
 
-function ExecutionLog({ stamps, initiallyOpen, tone }: { stamps: Stamps; initiallyOpen: boolean; tone: string }) {
+function TaskReference({ id, expanded }: { id: string; expanded: boolean }) {
   const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(initiallyOpen);
-  const reveal = useDialogReveal();
   const s = useMemo(makeStyles, []);
-  const firstDay = new Date(stamps[0].ms).toDateString();
-  const sameDay = stamps.every(row => new Date(row.ms).toDateString() === firstDay);
+  const reveal = useDialogReveal();
+  const [copy, setCopy] = useState<'idle' | 'copied' | 'manual'>('idle');
+  useEffect(() => {
+    if (copy !== 'copied') return;
+    const timer = setTimeout(() => setCopy('idle'), 1600);
+    return () => clearTimeout(timer);
+  }, [copy]);
+  async function copyFullId() {
+    try {
+      // The legacy web fallback can report success even when execCommand returns false.
+      if (Platform.OS === 'web') {
+        await navigator.clipboard.writeText(id);
+      } else {
+        const clipboard = await import('expo-clipboard');
+        if (!(await clipboard.setStringAsync(id))) throw new Error('clipboard');
+      }
+      setCopy('copied');
+    } catch {
+      setCopy('manual');
+      reveal();
+    }
+  }
+  const full = expanded || copy === 'manual';
+  const copied = copy === 'copied';
   return (
-    <View style={s.log}>
-      <Pressable testID="chat-peer-events-toggle" accessibilityRole="button" accessibilityState={{ expanded }}
-        onPress={() => { setExpanded(!expanded); if (!expanded) reveal(); }}
-        style={({ pressed }) => [s.logHeader, pressed && { opacity: 0.7 }]}>
-        <Ionicons name="list-outline" size={17} color={colors.textSecondary} />
-        <Text style={s.heading}>{t('chat.peer.events')}</Text>
-        <Text dense style={s.counter}>{stamps.length}</Text>
-        <View style={{ flex: 1 }} />
-        {sameDay ? <Text dense style={s.time}>{localTimestamp(stamps[0].ms).slice(0, 5)}</Text> : null}
-        <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textSecondary} />
-      </Pressable>
-      {expanded ? (
-        <View testID="chat-peer-events" style={{ paddingBottom: 8 }}>
-          {stamps.map(({ key, ms }, i) => {
-            const last = i === stamps.length - 1;
-            return (
-              <View key={key} style={s.event}>
-                <View style={s.track}>
-                  {!last ? <View style={s.stem} /> : null}
-                  <View style={[s.dot, { backgroundColor: last ? tone : colors.textMuted }]} />
-                </View>
-                <Text style={s.eventText}>{t('chat.peer.' + key)}</Text>
-                <Text dense style={s.time}>{sameDay ? localTimestamp(ms).slice(-8) : localTimestamp(ms)}</Text>
-              </View>
-            );
-          })}
-        </View>
-      ) : null}
+    <View>
+      <View style={s.idRow}>
+        <Text dense style={s.muted}>{t('chat.peer.id')}</Text>
+        <Pressable onPress={copyFullId} testID="chat-peer-id-copy" accessibilityRole="button"
+          accessibilityLabel={t(copied ? 'chat.copied' : 'chat.peer.copyId')}
+          style={({ pressed }) => [s.copy, pressed && { opacity: 0.7 }]}>
+          <Text dense numberOfLines={1} accessibilityLiveRegion="polite" style={[s.muted, { flexShrink: 1 }]}>
+            {copied ? t('chat.copied') : full ? t('chat.menu.copy') : compactId(id, 12, 6)}
+          </Text>
+          <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={15} color={copied ? colors.running : colors.textSecondary} />
+        </Pressable>
+      </View>
+      {copy === 'manual' ? <Text style={s.muted} accessibilityLiveRegion="polite">{t('chat.peer.manualCopy')}</Text> : null}
+      {full ? <Text selectable dense testID="chat-peer-id" style={[s.muted, s.id]}>{id}</Text> : null}
     </View>
   );
 }
 
-// Read only the task already visible to this viewer. No extra polling, controls,
+function ExecutionLog({ stamps, initiallyOpen, tone, id }: { stamps: Stamps; initiallyOpen: boolean; tone: string; id?: string }) {
+  const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(initiallyOpen);
+  const reveal = useDialogReveal();
+  const s = useMemo(makeStyles, []);
+  if (!stamps.length) return id ? <TaskReference id={id} expanded /> : null;
+  const firstDay = new Date(stamps[0].ms).toDateString();
+  const sameDay = stamps.every(row => new Date(row.ms).toDateString() === firstDay);
+  return (
+    <View>
+      <View style={s.log}>
+        <Pressable testID="chat-peer-events-toggle" accessibilityRole="button" accessibilityState={{ expanded }}
+          onPress={() => { setExpanded(!expanded); if (!expanded) reveal(); }}
+          style={({ pressed }) => [s.logHeader, pressed && { opacity: 0.7 }]}>
+          <Ionicons name="list-outline" size={17} color={colors.textSecondary} />
+          <Text style={s.heading}>{t('chat.peer.events')}</Text>
+          <Text dense style={s.counter}>{stamps.length}</Text>
+          <View style={{ flex: 1 }} />
+          {sameDay ? <Text dense style={s.time}>{localTimestamp(stamps[0].ms).slice(0, 5)}</Text> : null}
+          <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textSecondary} />
+        </Pressable>
+        {expanded ? (
+          <View testID="chat-peer-events" style={{ paddingBottom: 8 }}>
+            {stamps.map(({ key, ms }, i) => {
+              const last = i === stamps.length - 1;
+              return (
+                <View key={key} style={s.event}>
+                  <View style={s.track}>
+                    {!last ? <View style={s.stem} /> : null}
+                    <View style={[s.dot, { backgroundColor: last ? tone : colors.textMuted }]} />
+                  </View>
+                  <Text style={s.eventText}>{t('chat.peer.' + key)}</Text>
+                  <Text dense style={s.time}>{sameDay ? localTimestamp(ms).slice(-8) : localTimestamp(ms)}</Text>
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
+      </View>
+      {id ? <TaskReference id={id} expanded={expanded} /> : null}
+    </View>
+  );
+}
+
+// Read only the task already visible to this viewer. No extra polling, task controls,
 // guessed runtime state, or access to local process streams from other sessions.
 function PeerTaskActivity({ task, outgoing, request, result }: {
   task: HubTask; outgoing: boolean; request: string; result: string;
@@ -164,11 +215,7 @@ function PeerTaskActivity({ task, outgoing, request, result }: {
                 ))}
               </View>
             ) : !action && !replyText ? <Text style={s.muted}>{t('chat.peer.noSteps')}</Text> : null}
-            {timeline.stamps.length ? <ExecutionLog stamps={timeline.stamps} initiallyOpen={!final} tone={tone} /> : null}
-            <View style={s.idRow}>
-              <Text dense style={s.muted}>{t('chat.peer.id')}</Text>
-              <Text selectable dense testID="chat-peer-id" style={[s.muted, s.id]}>{task.task_id}</Text>
-            </View>
+            <ExecutionLog key={task.task_id} stamps={timeline.stamps} initiallyOpen={!final} tone={tone} id={task.task_id} />
           </View>
         </DialogFrame>
       ) : null}
@@ -200,8 +247,9 @@ const makeStyles = () => StyleSheet.create({
   stem: { position: 'absolute', top: 11, bottom: -11, width: 1, backgroundColor: colors.border },
   dot: { width: 7, height: 7, borderRadius: radius.mark, marginTop: 7 },
   time: { color: colors.textSecondary, fontSize: 12, lineHeight: 21, fontVariant: ['tabular-nums'] },
-  idRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
-  id: { flex: 1, minWidth: 0, textAlign: 'right', ...Platform.select({ web: { overflowWrap: 'anywhere' as const } }) },
+  idRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  copy: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', flexShrink: 1, minHeight: 44, minWidth: 44, gap: 7 },
+  id: { minWidth: 0, ...Platform.select({ web: { overflowWrap: 'anywhere' as const } }) },
 });
 
 export default memo(PeerTaskActivity);
