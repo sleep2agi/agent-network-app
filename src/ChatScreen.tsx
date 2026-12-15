@@ -279,6 +279,8 @@ import { chatComposerKind, isHostSupervisorAlias, nodeRolesVersion, subscribeNod
 import DaemonManagementScreen from './DaemonManagementScreen';
 import ListPaneToggleButton from './ListPaneToggleButton';
 import { echoSupersededByFetched } from './chat-echo';
+import DecisionAction from './DecisionAction';
+import { useDecisionPlugin } from './DecisionPluginPanel';
 import { messageMenuGroups, selectionBarActions, type MessageMenuKey } from './message-menu-model';
 import { agentStatusLabel, buildQuote, compactQuoteText, confirmedOutboxIds, copyTextOf, copiedToastVisible, COPIED_TOAST_MS, parseQuoted, quoteLabel, type QuoteRef, mergeMessagesNewestFirst, msgKey, removeMessage, shouldShowJumpPill, nextUnread, jumpPillLabel, canSend, shouldSendOnEnter, composerShortcutHint } from './chat-actions';
 import { isMacKeyboard, sendKeyPref, shortcutBindings, shortcutCaptureActive, subscribeShortcuts } from './shortcuts-store';
@@ -684,6 +686,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   useTranslation();
   // #769: everything below is agent-scoped — use THIS agent's network, not the account's current one.
   const cfg = useMemo(() => cfgForAgent(accountCfg, alias, networkId), [accountCfg, alias, networkId]);
+  const plugin = useDecisionPlugin(cfg);
   const localChatScope = useMemo(() => localNodeLogsScope(cfg), [cfg.profileId, cfg.username, cfg.serverUrl, cfg.token, cfg.networkId]);
   const [remoteStepsVer, setRemoteStepsVer] = useState(0);
   const localAttachmentEnvRef = useRef<{ isLocal: boolean; nodeId: string | null; nodeCapable: boolean }>({
@@ -6610,6 +6613,10 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                         </View>
                       ) : null}
                     </Pressable>
+                    {plugin?.features.skill && !selectionMode && !secretCard && item.content ? (
+                      <DecisionAction key={plugin.revision + alias + msgKey(item)} cfg={cfg} active={plugin} scene="skill" text={item.content}
+                        useCandidate={choice => { setDraft(('/' + choice.label + ' ' + draftRef.current)); mainComposerRef.current?.focus?.(); }} />
+                    ) : null}
                   </View>
                   <Pressable accessibilityRole="button" accessibilityLabel={sender.alias} testID="chat-sender-avatar-mine" onPress={() => setSenderProfile(messageAvatarAuthor({ part: 'sent', outgoing, currentAlias: alias, currentUserId, row: item }))}>
                     <AliasAvatar alias={sender.alias} size={36} />
@@ -6747,6 +6754,10 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                           </Pressable>
                         ) : null}
                       </Pressable>
+                      {plugin?.features.review && !selectionMode && !secretCard && !replyOutgoing && !item._proactive && (item.result || item.reply) ? (
+                        <DecisionAction key={plugin.revision + alias + msgKey(item)} cfg={cfg} active={plugin} scene="review"
+                          exclude={alias} text={item.content || ''} evidence={item.result || item.reply || ''} />
+                      ) : null}
                       {(() => {
                         const diag = !replyOutgoing ? detectChatItemProviderError(item) : null;
                         return diag ? renderProviderErrorBar(diag, `reply-${msgKey(item)}`) : null;

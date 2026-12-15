@@ -437,13 +437,14 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
     return () => { alive = false; off?.(); };
   }, [cfg.profileId, cfg.serverUrl, cfg.networkId]);
 
-  const loadPeople = async (): Promise<boolean> => {
+  const loadPeople = async (suggestedNodeId?: string): Promise<boolean> => {
     if (peopleLoading) return false;
     setPeopleLoading(true);
     setPeopleError('');
     try {
-      patchTaskBoard(scope, { people: await listRequirementPeople(cfg) });
-      return true;
+      const available = await listRequirementPeople(cfg);
+      patchTaskBoard(scope, { people: available });
+      return !suggestedNodeId || available.some(p => p.kind === 'node' && p.id === suggestedNodeId && !p.unavailable);
     } catch (e) {
       setPeopleError(e instanceof Error ? e.message : tr('tasks.copy.19'));
       return false;
@@ -1541,6 +1542,7 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
   ) : null);
   const createDialog = (
       <TaskCreateDialog
+        cfg={cfg}
         draft={draft}
         tagsCapable={tagsCapable}
         twoRoles={twoRoles}
