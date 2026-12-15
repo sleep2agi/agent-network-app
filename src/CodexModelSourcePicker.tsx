@@ -27,11 +27,13 @@ import {
 } from 'react-native';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
-import { colors, onThemeChange, radius, spacing, type as typeScale, weight } from './theme';
+import { colors, onThemeChange, radius, spacing, weight } from './theme';
 import { elevated } from './elevation';
 import { uiScale } from './ui-scale';
 import { useModalSafePadding } from './safe-area-runtime';
 import ModalKeyboardAvoider from './ModalKeyboardAvoider';
+import ProviderMark from './ProviderMark';
+import { detectHubProviderPresetId, type HubProviderPresetId } from './hub-provider-presets';
 import type {
   CodexModelSourceSnapshot,
   CodexQuotaSnapshot,
@@ -41,6 +43,7 @@ import type {
 import { inspectCodexQuotaDue, pickAccessibleColor, type ParsedCodexQuota } from './codex-quota-model';
 import {
   codexModelSourceScopeKey,
+  codexSourceSummary,
   executeCodexModelSourceSwitch,
   filterCodexCompatibleHubProviders,
   formatOfficialQuotaGroupSuffix,
@@ -380,6 +383,8 @@ interface PickerOptionItem {
   providerId: string | null;
   providerLabel: string | null;
   model: string;
+  restoreOfficial?: boolean;
+  providerMark?: HubProviderPresetId;
   selected: boolean;
   testID: string;
   searchHaystack: string;
@@ -426,6 +431,10 @@ export default function CodexModelSourcePicker({
   );
   const projection = confirmedDisplay.projection;
   const effectiveModel = confirmedDisplay.activeModel;
+  const current = codexSourceSummary(projection, effectiveModel);
+  const showCatalog = projection.switchCapable;
+  const [readStatus, setReadStatus] = useState<'idle' | 'reading' | 'done' | 'failed'>('idle');
+  const readSequence = useRef(0);
   const [query, setQuery] = useState('');
   const [providersState, setProvidersState] = useState<
     | { kind: 'loading' }
@@ -452,14 +461,16 @@ export default function CodexModelSourcePicker({
   useEffect(() => {
     if (visible) {
       setQuery('');
+      setReadStatus('idle');
       setSameSourceError(null);
       setFocusedKey(null);
     }
+    return () => { readSequence.current++; };
   }, [visible, scopeKey]);
 
   // Load network-scoped Hub Global Providers whenever picker is open or reloaded, updating shared auth store.
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || !showCatalog) return;
     let active = true;
     const ctrl = new AbortController();
     setProvidersState({ kind: 'loading' });
@@ -483,7 +494,7 @@ export default function CodexModelSourcePicker({
       active = false;
       ctrl.abort();
     };
-  }, [visible, cfg.serverUrl, cfg.token, cfg.networkId, nodeId, projection.providerId, providerReloadTick]);
+  }, [visible, showCatalog, cfg.serverUrl, cfg.token, cfg.networkId, nodeId, projection.providerId, providerReloadTick]);
 
   const effectiveAuthorized = authorized && providersState.kind !== 'forbidden';
   const gate = useMemo(
@@ -518,9 +529,14 @@ export default function CodexModelSourcePicker({
       seen.add(m);
       list.push(m);
     }
-    if (list.length === 0) {
-      // Honest minimal official fallback option (allows switching back to official without guessing catalog)
-      list.push('gpt-5.4');
+    if (!list.length && projection.status === 'hub_provider') {
+      // A cold catalog is not a model. Restore the node's own account default
+      // with the same model-free request as the dedicated return action.
+      return [{
+        key: 'official:restore', kind: 'official_account', providerId: null, providerLabel: null,
+        model: '切回官方账号', restoreOfficial: true, selected: false,
+        testID: 'codex-source-restore-official', searchHaystack: '切回官方账号 official',
+      }];
     }
     return list.map(model => ({
       key: `official:${model}`,
@@ -559,12 +575,14 @@ export default function CodexModelSourcePicker({
         seen.add(m);
         orderedModels.push(m);
       }
+      const providerMark = detectHubProviderPresetId(provider) ?? 'custom';
       for (const model of orderedModels) {
         out.push({
           key: `hub:${provider.id}:${model}`,
           kind: 'hub_provider',
           providerId: provider.id,
           providerLabel: provider.label,
+          providerMark,
           model,
           selected: isCodexSourceModelSelected({
             activeSource: projection.source,
@@ -592,10 +610,10 @@ export default function CodexModelSourcePicker({
   );
 
   const orderedVisibleOptions = useMemo(
-    () => (prioritizeAlternatives
+    () => !showCatalog ? [] : (prioritizeAlternatives
       ? [...filteredProviders, ...filteredOfficial]
       : [...filteredOfficial, ...filteredProviders]),
-    [prioritizeAlternatives, filteredProviders, filteredOfficial],
+    [showCatalog, prioritizeAlternatives, filteredProviders, filteredOfficial],
   );
 
   const isLocked = externalWriteLocked || isCodexSourceWriteLocked(scopeKey) || !!sameSourceBusyModel;
@@ -745,7 +763,7 @@ export default function CodexModelSourcePicker({
       targetKind: opt.kind,
       targetProviderId: opt.providerId,
       targetProviderLabel: opt.providerLabel,
-      targetModel: opt.model,
+      targetModel: opt.restoreOfficial ? null : opt.model,
       previousSource: projection.source,
       previousModel: effectiveModel,
       readSnapshot,
@@ -755,8 +773,21 @@ export default function CodexModelSourcePicker({
       isExternallyLocked: () => externalWriteLocked,
     });
     if (res.status === 'confirmed') {
-      setLiveMessage(`已切换至 ${opt.providerLabel ?? '官方账号'} ${opt.model}`);
+      setLiveMessage(opt.restoreOfficial ? '已切回官方账号' : `已切换至 ${opt.providerLabel ?? '官方账号'} ${opt.model}`);
       handleClose(true);
+    }
+  };
+
+  const refreshCurrentSource = async () => {
+    if (readStatus === 'reading') return;
+    const seq = ++readSequence.current;
+    setReadStatus('reading');
+    // Plain snapshot read only. This must never enter the switch/POST path.
+    try {
+      const latest = await readSnapshot();
+      if (seq === readSequence.current) setReadStatus(latest ? 'done' : 'failed');
+    } catch {
+      if (seq === readSequence.current) setReadStatus('failed');
     }
   };
 
@@ -909,6 +940,9 @@ export default function CodexModelSourcePicker({
             const rowCheckColor = pickAccessibleColor(colors.accent, bg, 3, colors.text);
             return (
               <>
+                <View accessible={false} style={styles.optionIcon}>
+                  <ProviderMark id={opt.kind === 'official_account' ? 'openai' : opt.providerMark ?? 'custom'} size={20} />
+                </View>
                 <View style={styles.optionMain}>
                   <Text
                     style={[styles.optionPrimary, { color: rowTitleColor }]}
@@ -981,7 +1015,9 @@ export default function CodexModelSourcePicker({
           filteredOfficial.map((opt, idx) => renderOptionRow(opt, idx === 0))
         ) : (
           <View style={styles.emptyBox}>
-            <Text style={[styles.emptyText, { color: textSecondary }]}>无匹配的官方模型</Text>
+            <Text style={[styles.emptyText, { color: textSecondary }]}>
+              {q ? '无匹配的官方模型' : '节点未上报官方模型列表'}
+            </Text>
           </View>
         )}
       </View>
@@ -1087,7 +1123,7 @@ export default function CodexModelSourcePicker({
           testID="codex-source-picker"
           accessibilityViewIsModal
           {...(Platform.OS === 'web'
-            ? ({ role: 'dialog', 'aria-modal': true, 'aria-label': '模型来源与模型' } as object)
+            ? ({ role: 'dialog', 'aria-modal': true, 'aria-label': '模型与来源' } as object)
             : {})}
           style={[
             desktop
@@ -1107,11 +1143,13 @@ export default function CodexModelSourcePicker({
           <View style={styles.header}>
             <View style={styles.headerTextCol}>
               <Text style={[styles.title, { color: textPrimary }]} testID="codex-source-picker-title">
-                模型来源与模型
+                模型与来源
               </Text>
-              <Text style={[styles.subtitle, { color: textSecondary }]} testID="codex-source-picker-subtitle">
-                切换会影响此节点之后的请求
-              </Text>
+              {showCatalog && gate.allowed ? (
+                <Text style={[styles.subtitle, { color: textSecondary }]} testID="codex-source-picker-subtitle">
+                  切换会影响此节点之后的请求
+                </Text>
+              ) : null}
             </View>
             <Pressable
               ref={closeBtnRef}
@@ -1141,7 +1179,7 @@ export default function CodexModelSourcePicker({
           </View>
 
           {/* Gate / Degraded / Switch Status Banners (zero fake checkmarks, zero blind retries) */}
-          {!gate.allowed && gate.message ? (
+          {showCatalog && !gate.allowed && gate.message ? (
             <View
               style={[styles.noticeBanner, { backgroundColor: subtleBg, borderColor: colors.border }]}
               testID={gate.reason === 'unauthorized' ? 'codex-source-readonly-notice' : 'codex-source-upgrade-notice'}
@@ -1158,13 +1196,15 @@ export default function CodexModelSourcePicker({
             </View>
           ) : null}
 
-          {projection.status === 'unconfirmed' ? (
+          {showCatalog && projection.status === 'unconfirmed' && switchState.kind === 'idle' ? (
             <View
               style={[styles.noticeBanner, { backgroundColor: subtleBg, borderColor: colors.border }]}
               testID="codex-source-unconfirmed-source"
             >
               <Ionicons name="help-circle-outline" size={16} color={subtleMutedIcon} testID="codex-source-unconfirmed-icon" />
-              <Text style={[styles.noticeText, { color: subtleTextPrimary }]}>来源未确认</Text>
+              <Text style={[styles.noticeText, { color: subtleTextPrimary }]}>
+                {current.model ? `当前模型 ${current.model} · ` : ''}{current.source}
+              </Text>
             </View>
           ) : null}
 
@@ -1252,8 +1292,7 @@ export default function CodexModelSourcePicker({
             </View>
           ) : null}
 
-          {/* Search box */}
-          <View style={[styles.searchRow, { backgroundColor: colors.subtleFill, borderColor: colors.border }]}>
+          {showCatalog ? <View style={[styles.searchRow, { backgroundColor: colors.subtleFill, borderColor: colors.border }]}>
             <Ionicons name="search-outline" size={16} color={mutedIcon} testID="codex-source-picker-search-icon" />
             <TextInput
               testID="codex-source-picker-search"
@@ -1276,7 +1315,7 @@ export default function CodexModelSourcePicker({
                 <Ionicons name="close-circle" size={16} color={mutedIcon} testID="codex-source-picker-search-clear-icon" />
               </Pressable>
             ) : null}
-          </View>
+          </View> : null}
 
           {/* Single ScrollView layer */}
           <ScrollView
@@ -1285,7 +1324,50 @@ export default function CodexModelSourcePicker({
             keyboardShouldPersistTaps="handled"
             testID="codex-source-picker-scroll"
           >
-            {prioritizeAlternatives ? (
+            {!showCatalog ? (
+              <View testID="codex-source-current" style={styles.currentBlock}>
+                <View style={[styles.currentRow, { borderColor: colors.border }]}>
+                  <View style={[styles.modelGlyph, { backgroundColor: colors.tonalBg }]}>
+                    <Ionicons name="cube-outline" size={22} color={tonalAccentIcon} />
+                  </View>
+                  <View style={styles.currentMain}>
+                    <Text style={[styles.currentCaption, { color: textSecondary }]}>当前模型</Text>
+                    <Text selectable style={[styles.currentName, { color: textPrimary }]} testID="codex-source-current-model">
+                      {current.model ?? '节点未上报模型'}
+                    </Text>
+                  </View>
+                </View>
+                <View style={styles.sourceLine} testID="codex-source-availability">
+                  <View style={styles.currentMain}>
+                    <Text style={[styles.sourceLabel, { color: textPrimary }]} testID="codex-source-current-label">
+                      {current.source}
+                    </Text>
+                    <Text accessibilityLiveRegion="polite" style={[styles.currentNote, { color: readStatus === 'failed' ? errorText : textSecondary }]}>
+                      {readStatus === 'failed' ? '刷新失败，请检查节点连接后重试。'
+                        : readStatus === 'reading' ? '正在读取节点状态…'
+                        : readStatus === 'done' ? '已刷新，节点暂未提供来源切换。'
+                        : '暂无法切换，节点更新后请刷新。'}
+                    </Text>
+                  </View>
+                  <Pressable
+                    testID="codex-source-refresh-current"
+                    accessibilityRole="button"
+                    accessibilityLabel="刷新模型来源"
+                    disabled={readStatus === 'reading'}
+                    onPress={() => void refreshCurrentSource()}
+                    style={({ pressed, hovered }: any) => [
+                      styles.readButton, { borderColor: colors.border, backgroundColor: pressed || hovered ? colors.subtleFill : surfaceBg },
+                      WEB_PRESSABLE_RESET,
+                    ]}
+                  >
+                    {readStatus === 'reading'
+                      ? <ActivityIndicator size="small" color={accentIcon} />
+                      : <Ionicons name="refresh-outline" size={16} color={accentIcon} />}
+                    <Text style={[styles.inlineActionText, { color: accentText }]}>刷新</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : prioritizeAlternatives ? (
               <>
                 {renderGlobalProvidersSection()}
                 {renderOfficialSection()}
@@ -1315,6 +1397,7 @@ export default function CodexModelSourcePicker({
 
 export interface CodexModelSourceRowCardProps {
   projection: CodexModelSourceProjection;
+  effectiveModel?: string | null;
   switchState: CodexSourceSwitchPhase;
   canSwitch: boolean;
   officialExhausted?: boolean;
@@ -1330,6 +1413,7 @@ export interface CodexModelSourceRowCardProps {
  */
 export function CodexModelSourceRowCard({
   projection: rawProjection,
+  effectiveModel,
   switchState,
   canSwitch,
   officialExhausted = false,
@@ -1343,7 +1427,8 @@ export function CodexModelSourceRowCard({
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
   const fallbackStyles = useMemo(makeFallbackStyles, [colors.bg, colors.card, colors.border]);
 
-  const { projection } = resolveConfirmedCodexDisplay({ rawProjection, switchState });
+  const { projection, activeModel } = resolveConfirmedCodexDisplay({ rawProjection, switchState, rawActiveModel: effectiveModel });
+  const detail = codexSourceSummary(projection, activeModel).detail;
   if (!projection.isCodex) return null;
 
   const surfaceBg = colors.card;
@@ -1372,7 +1457,7 @@ export function CodexModelSourceRowCard({
         <Pressable
           testID={`${testID}-row`}
           accessibilityRole="button"
-          accessibilityLabel={`模型来源，${projection.rowDetail}`}
+          accessibilityLabel={`模型与来源，${detail}`}
           onPress={onOpenPicker}
           onFocus={(e: any) => setKbFocused(isKeyboardFocusEvent(e))}
           onBlur={() => setKbFocused(false)}
@@ -1414,7 +1499,7 @@ export function CodexModelSourceRowCard({
                 ellipsizeMode="tail"
                 testID={`${testID}-detail`}
               >
-                {projection.rowDetail}
+                {detail}
               </Text>
             </View>
           </View>
@@ -1608,14 +1693,30 @@ const makeStyles = () => StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingBottom: spacing.sm,
   },
+  currentBlock: { gap: spacing.lg },
+  currentRow: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.md,
+    paddingTop: spacing.sm, paddingBottom: spacing.lg, borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  currentMain: { flex: 1, minWidth: 0, gap: 3 },
+  modelGlyph: { width: 44, height: 44, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' },
+  currentCaption: { fontSize: 13, lineHeight: 18 },
+  currentName: { fontSize: 18, lineHeight: 24, fontWeight: '600' },
+  sourceLine: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  sourceLabel: { fontSize: 14, lineHeight: 20, fontWeight: '600' },
+  currentNote: { fontSize: 13, lineHeight: 19 },
+  readButton: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs,
+    minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.control, borderWidth: 1,
+  },
   headerTextCol: {
     flex: 1,
     minWidth: 0,
     gap: 2,
   },
   title: {
-    fontSize: typeScale.body,
-    lineHeight: 22,
+    fontSize: 17,
+    lineHeight: 24,
     fontWeight: weight.strong,
   },
   subtitle: {
@@ -1717,8 +1818,9 @@ const makeStyles = () => StyleSheet.create({
   rowDivider: {
     height: StyleSheet.hairlineWidth,
     backgroundColor: colors.border,
-    marginLeft: spacing.md,
+    marginLeft: spacing.md + 24 + spacing.sm,
   },
+  optionIcon: { width: 24, alignItems: 'center', justifyContent: 'center' },
   optionRow: {
     minHeight: 52,
     flexDirection: 'row',

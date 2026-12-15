@@ -233,6 +233,7 @@ import CodexModelSourcePicker, {
 import {
   cacheOfficialCodexModels,
   codexModelSourceScopeKey,
+  codexSourceSummary,
   evaluateCodexQuotaFallback,
   executeCodexModelSourceSwitch,
   extractCodexModelSourceProjection,
@@ -5368,9 +5369,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     () => resolveConfirmedCodexDisplay({
       rawProjection: codexRawSourceProjection,
       switchState: codexSourceSwitchState,
-      rawActiveModel: footerDisplayModel || footerModel || null,
+      rawActiveModel: footerModel || null,
     }),
-    [codexRawSourceProjection, codexSourceSwitchState, footerDisplayModel, footerModel],
+    [codexRawSourceProjection, codexSourceSwitchState, footerModel],
   );
   const codexSourceProjection = codexConfirmedDisplay.projection;
   const codexDisplayedModel = codexConfirmedDisplay.activeModel;
@@ -5444,8 +5445,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       loadScopedNodeConfig({ force: true, nodeIdOverride: nid }),
       fetchHubNode(startedCfg, { nodeId: nid, force: true }).catch(() => ({ node: null, matches: [] })),
     ]);
-    const matched = nodeRes.node ?? (nodeRes.matches ?? []).find(n => n.node_id === nid) ?? null;
-    if (codexScopeRef.current.cfg === startedCfg && codexScopeRef.current.alias === startedAlias && matched) {
+    const matched = nodeRes.node?.node_id === nid ? nodeRes.node : (nodeRes.matches ?? []).find(n => n.node_id === nid) ?? null;
+    if (!afterCfg && !matched) return null;
+    if (codexScopeRef.current.cfg === startedCfg && codexScopeRef.current.alias === startedAlias && codexScopeRef.current.nodeId === nid && matched) {
       setCodexNodeInfo({
         alias: startedAlias,
         node: {
@@ -5866,7 +5868,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         }
       : null,
     codexModelSource: codexSourceProjection.isCodex && !!codexNodeId
-      ? { detail: codexSourceProjection.rowDetail }
+      ? { detail: codexSourceSummary(codexSourceProjection, codexDisplayedModel).detail }
       : null,
     grokLogin: grokCapable
       ? {

@@ -334,7 +334,7 @@ const fixtureInit = ({
     runtime,
     quota: buildQuota(quotaMode),
     source: buildSource(sourceMode, 1),
-    model: sourceMode === 'deepseek' ? 'deepseek-chat' : sourceMode === 'minimax' ? 'MiniMax-M2.5' : 'gpt-5.4',
+    model: sourceMode === 'unconfirmed' ? 'gpt-6.3-astra' : sourceMode === 'deepseek' ? 'deepseek-chat' : sourceMode === 'minimax' ? 'MiniMax-M2.5' : 'gpt-5.4',
     effectiveModelOverride: null,
     lastOfficialModel: 'gpt-5.4',
     officialModels: ['gpt-5.4', 'gpt-5.3-codex'],
@@ -1486,23 +1486,49 @@ try {
     await ctx.close();
   }
 
+  // A cold Hub-active node has no official catalog. Never send a made-up model.
+  {
+    const { ctx, page } = await openChatPage({
+      width: 390, height: 740, themeStyle: 'warm-glow', themeMode: 'dark',
+      quotaMode: 'healthy', sourceMode: 'deepseek',
+    });
+    await page.locator(tid('chat-header-more')).first().click();
+    await page.locator(tid('chat-info-row-codexModelSource')).click();
+    const restore = page.locator(tid('codex-source-restore-official'));
+    await restore.waitFor({ timeout: 6000 });
+    ck('cold official catalog does not invent gpt-5.4', !(await page.locator(tid('codex-source-opt-official-gpt-5.4')).count()));
+    await restore.click();
+    await restore.waitFor({ state: 'hidden', timeout: 6000 });
+    const calls = await page.evaluate(() => window.__f6198.postCalls);
+    const detail = await page.locator(tid('chat-info-row-codexModelSource-detail')).textContent();
+    ck('restore sends a single request without a model and confirms the account',
+      calls.length === 1 && !('model' in calls[0]) && detail?.trim() === '官方账号');
+    await ctx.close();
+  }
+
   // Legacy node (`codex_provider_switch_capable: null`) + missing `codex_model_source`
   {
     const { ctx, page } = await openChatPage({
       width: 390, height: 844, themeStyle: 'neutral', themeMode: 'light',
-      quotaMode: 'none', sourceMode: 'unconfirmed', switchCapable: false,
+      quotaMode: 'healthy', sourceMode: 'unconfirmed', switchCapable: false,
     });
     await page.locator(tid('chat-header-more')).first().click();
     await page.locator(tid('chat-info-row-codexModelSource')).waitFor({ timeout: 8000 });
     const unconfDetail = (await page.locator(tid('chat-info-row-codexModelSource-detail')).textContent() || '').trim();
-    ck('legacy node missing codex_model_source shows 来源未确认 in ChatInfoPanel', unconfDetail === '来源未确认', unconfDetail);
+    ck('legacy node shows the reported model in ChatInfoPanel', unconfDetail === 'gpt-6.3-astra', unconfDetail);
     await page.locator(tid('chat-info-row-codexModelSource')).click();
-    await page.locator(tid('codex-source-upgrade-notice')).waitFor({ timeout: 8000 });
-    const upgText = (await page.locator(tid('codex-source-upgrade-notice')).textContent() || '').trim();
-    ck('legacy node selector shows 请升级节点后切换 & 来源未确认 with 0 fake checkmarks',
-      upgText.includes('请升级节点后切换')
-      && (await page.locator(tid('codex-source-unconfirmed-source')).isVisible())
-      && (await page.locator(tid('codex-source-opt-official-gpt-5.4-check')).count()) === 0, upgText);
+    await page.locator(tid('codex-source-current-model')).waitFor({ timeout: 8000 });
+    const text = await page.locator(tid('codex-source-picker')).innerText();
+    ck('legacy summary separates current model and unreported source without guessing official from login or quota',
+      text.includes('gpt-6.3-astra') && text.includes('节点未上报来源') && !text.includes('gpt-5.4')
+      && !text.includes('官方账号') && !text.includes('请升级节点后切换')
+      && !(await page.locator(tid('codex-source-picker-search')).count())
+      && !(await page.locator('[data-testid^="codex-source-opt-"]').count()), text);
+    const reads = await page.evaluate(() => window.__f6198.nodesReadCount);
+    await page.locator(tid('codex-source-refresh-current')).click();
+    await page.waitForFunction(n => window.__f6198.nodesReadCount > n, reads, { timeout: 6000 });
+    ck('refresh reads this node without posting a source change',
+      await page.evaluate(() => window.__f6198.postCalls.length === 0 && window.__f6198.messageSendCalls.length === 0));
     await ctx.close();
   }
 
