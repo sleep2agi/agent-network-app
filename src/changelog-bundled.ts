@@ -5,6 +5,11 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.739:",
+  "",
+  "- 节点任务详情先显示回复摘要和总用时。展开执行记录可以查看时间线，点任务 ID 就能复制完整编号。",
+  "- 桌面 Studio 新增协作画布和项目看板。点击头像可以查看协作关系和成员任务。",
+  "",
   "What's new in 0.2.738:",
   "",
   "- 桌面可以单独进 Studio，切换多个组织，并看到实时数据。",
@@ -3110,6 +3115,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.738": "2026-12-15T11:56:16Z",
   "0.2.737": "2026-12-15T09:38:18Z",
   "0.2.736": "2026-12-15T08:25:49Z",
   "0.2.735": "2026-12-15T04:58:05Z",
