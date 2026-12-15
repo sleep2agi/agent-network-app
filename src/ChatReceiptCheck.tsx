@@ -58,7 +58,7 @@ export default function ChatReceiptCheck({ cfg, taskId }: { cfg: HubConfig; task
           {hint ? <Text style={{ color: colors.textSecondary, lineHeight: 18, fontSize: 12 }}>{hint}</Text> : null}
         </View>
       ) : null}
-      <Pressable testID="chat-receipt-check" accessibilityRole="button" onPress={check} disabled={busy}
+      <Pressable testID="chat-receipt-inspect" accessibilityRole="button" onPress={check} disabled={busy}
         accessibilityState={{ disabled: busy, busy }} hitSlop={5}
         style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 30, paddingHorizontal: 2 }}>
         <Ionicons name={status ? 'refresh-outline' : 'pulse-outline'} size={14} color={colors.accent} />

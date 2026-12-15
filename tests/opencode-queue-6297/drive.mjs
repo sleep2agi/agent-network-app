@@ -97,7 +97,7 @@ async function check(scenario, width, height, theme, language = 'zh') {
     }
     if (scenario === 'withdrawn') assert.match(body, /排队超时，未执行/);
     assert.deepEqual(await page.evaluate(() => window.checks), []);
-    assert.equal(await id('chat-receipt-check').count(), scenario === 'tool' ? 0 : 1);
+    assert.equal(await id('chat-receipt-inspect').count(), scenario === 'tool' ? 0 : 1);
     if (scenario === 'lost') {
       assert.match(body, /OpenCode 服务已退出/);
       assert.doesNotMatch(body, /serve exited/);
@@ -118,7 +118,7 @@ async function check(scenario, width, height, theme, language = 'zh') {
     }
     await snap('view');
     if (scenario === 'lost' || scenario === 'awaiting') {
-      await id('chat-receipt-check').click();
+      await id('chat-receipt-inspect').click();
       const result = id('chat-receipt-result');
       await result.waitFor();
       assert.match(await result.innerText(), /接收连接已断开|Node connection lost/);
@@ -126,7 +126,7 @@ async function check(scenario, width, height, theme, language = 'zh') {
       assert.deepEqual(await page.evaluate(() => window.checks), [['GET', '/api/tasks/' + key, 'net-sweep']]);
       assert.ok(await result.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
       await snap('checked');
-      await id('chat-receipt-check').click();
+      await id('chat-receipt-inspect').click();
       await result.waitFor();
       assert.match(await result.innerText(), /Hub 已收到|At Hub/);
       assert.equal(await page.evaluate(() => window.checks.length), 2);
