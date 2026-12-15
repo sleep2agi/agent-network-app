@@ -1,4 +1,4 @@
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import ProviderMark from './ProviderMark';
@@ -29,7 +29,7 @@ export default function HubProviderRoutes({ draft }: { draft: Draft | null }) {
   ] as const;
 
   return (
-    <View testID="hub-provider-routes" style={{ gap: spacing.md }}>
+    <View testID="hub-provider-routes" style={{ gap: spacing.sm }}>
       <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center' }}>
         <Ionicons name="git-branch-outline" color={colors.accent} size={18} />
         <Text style={{ color: colors.text, fontSize: 16, fontWeight: '600', flex: 1 }}>{t('hubProvider.routes.title')}</Text>
@@ -37,26 +37,22 @@ export default function HubProviderRoutes({ draft }: { draft: Draft | null }) {
       <Text style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 19 }}>
         {t(draft ? 'hubProvider.routes.preview' : 'hubProvider.routes.initial')}
       </Text>
-      <View style={{ gap: spacing.sm }}>
-        {routes.map(({ brand, name, label }) => {
-          const active = Boolean(draft && label);
-          return (
-            <View key={brand} testID={`hub-provider-route-${brand}`}
-              style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm, minHeight: 40 }}>
-              <View style={{ flexDirection: 'row', flexGrow: 1, gap: 10, alignItems: 'center' }}>
-                <RuntimeLogo brand={brand} size={21} />
-                <Text style={{ fontSize: 14, fontWeight: '500', color: colors.text }}>{name}</Text>
-              </View>
-              <View style={{ flexDirection: 'row', maxWidth: '100%', gap: 6, alignItems: 'center', paddingVertical: 5,
-                paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: active ? colors.tonalBg : colors.subtleFill }}>
-                {active ? <Ionicons name="link-outline" size={14} color={colors.accent} /> : null}
-                <Text style={{ flexShrink: 1, color: active ? colors.accent : colors.textSecondary, fontSize: 12, lineHeight: 17, fontWeight: '500' }}>
-                  {label || t('hubProvider.routes.unset')}
-                </Text>
-              </View>
+      <View>
+        {routes.map(({ brand, name, label }, index) => (
+          <View key={brand} testID={`hub-provider-route-${brand}`}
+            style={{
+              flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 44, paddingVertical: 8,
+              borderTopWidth: index ? StyleSheet.hairlineWidth : 0, borderColor: colors.border,
+            }}>
+            <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center', maxWidth: '48%' }}>
+              <RuntimeLogo brand={brand} size={20} />
+              <Text style={{ flexShrink: 1, fontSize: 14, fontWeight: '500', color: colors.text }}>{name}</Text>
             </View>
-          );
-        })}
+            <Text style={{ flex: 1, textAlign: 'right', color: colors.textSecondary, fontSize: 13, lineHeight: 19 }}>
+              {label || t('hubProvider.routes.unset')}
+            </Text>
+          </View>
+        ))}
       </View>
       <Text style={{ fontSize: 12, lineHeight: 17, color: colors.textSecondary }}>
         {t('hubProvider.routes.responsesOnly')}

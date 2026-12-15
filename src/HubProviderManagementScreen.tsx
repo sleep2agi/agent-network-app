@@ -2200,6 +2200,62 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     </Pressable>
   );
 
+  const canTest = testAvailability.canSaveAndTest;
+  const stackActions = compactLayout || panelWidth <= 350;
+  const saveBlockedHint = !secure ? t('providerManagement.insecure')
+    : rows === null ? t(loading ? 'hubProvider.loading' : 'hubProvider.catalogRequired')
+      : null;
+
+  const saveAction = (mode: 'save_and_test' | 'save_only') => {
+    const test = mode === 'save_and_test';
+    const primary = test || !canTest;
+    const working = busy && activeSubmitMode === mode;
+    const muted = submitDisabled && !working;
+    const ink = muted ? colors.textSecondary : primary ? colors.onAccent : colors.text;
+    const control = test ? 'save-and-test' : 'save-only';
+    const label = working
+      ? t(test && saveTest.phase === 'testing' ? 'hubProvider.saveAndTest.testing' : 'hubProvider.saveAndTest.saving')
+      : t(test ? 'hubProvider.saveAndTest' : canTest ? 'hubProvider.saveOnly' : 'hubProvider.save');
+    return (
+      <Pressable
+        testID={test ? 'hub-provider-save-and-test' : 'hub-provider-save'}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ disabled: submitDisabled, busy: working }}
+        disabled={submitDisabled}
+        onFocus={() => setFocusedControl(control)}
+        onBlur={() => setFocusedControl(cur => (cur === control ? null : cur))}
+        onPress={() => void submitForm(mode)}
+        style={({ pressed }) => ({
+          ...(!stackActions && canTest ? { flex: primary ? 1.25 : 1 } : null),
+          minHeight: 48,
+          paddingVertical: 8,
+          paddingHorizontal: 10,
+          borderRadius: radius.control,
+          borderWidth: 1,
+          borderColor: primary ? 'transparent' : colors.border,
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 6,
+          backgroundColor: primary
+            ? muted ? colors.subtleFill : pressed ? palette.primaryPressedBg : colors.accent
+            : pressed && !submitDisabled ? colors.rowHover : colors.card,
+          ...focusRing(control),
+        })}
+      >
+        {working ? (
+          <ActivityIndicator size="small" color={ink} />
+        ) : (
+          <Ionicons name={test ? 'pulse-outline' : 'cloud-upload-outline'} color={ink} size={18} />
+        )}
+        <Text style={{ flexShrink: 1, textAlign: 'center', color: ink, fontSize: 14, fontWeight: '600' }}>
+          {label}
+        </Text>
+      </Pressable>
+    );
+  };
+
   const formCard = (
     <View
       testID="hub-provider-form-card"
@@ -2517,120 +2573,33 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       </View>
       {customEditor ? credentialsAndSummary : null}
 
-      {/* Primary & secondary action buttons */}
       <View ref={saveActionsRef} collapsable={false} style={{ gap: 10 }}>
-        {testAvailability.canSaveAndTest ? (
-          <View
-            style={{
-              flexDirection: compactLayout ? 'column' : 'row',
-              alignItems: compactLayout ? 'stretch' : 'center',
-              gap: 8,
-            }}
+        <View style={{
+          flexDirection: stackActions || !canTest ? 'column' : 'row',
+          alignSelf: 'flex-end',
+          width: '100%',
+          maxWidth: canTest || panelWidth < 550 ? 440 : 240,
+          gap: 10,
+        }}>
+          {canTest && saveAction('save_and_test')}
+          {saveAction('save_only')}
+        </View>
+        {saveBlockedHint ? (
+          <View testID="hub-provider-save-blocked" style={{ flexDirection: 'row', gap: 6, alignItems: 'flex-start' }}>
+            <Ionicons name="information-circle-outline" size={16} color={colors.textSecondary} />
+            <Text style={{ flex: 1, color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
+              {saveBlockedHint}
+            </Text>
+          </View>
+        ) : null}
+        {!canTest && testAvailability.unavailableReasonKey ? (
+          <Text
+            testID="hub-provider-test-unavailable-reason"
+            style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}
           >
-            <Pressable
-              testID="hub-provider-save-and-test"
-              accessibilityRole="button"
-              accessibilityState={{ disabled: submitDisabled, busy: busy && activeSubmitMode === 'save_and_test' }}
-              disabled={submitDisabled}
-              onFocus={() => setFocusedControl('save-and-test')}
-              onBlur={() => setFocusedControl(cur => (cur === 'save-and-test' ? null : cur))}
-              onPress={() => void submitForm('save_and_test')}
-              style={({ pressed }) => ({
-                ...(compactLayout ? null : { flex: 1 }),
-                minHeight: 48,
-                minWidth: 44,
-                paddingHorizontal: 18,
-                borderRadius: radius.control,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 8,
-                backgroundColor: pressed && !submitDisabled ? palette.primaryPressedBg : colors.accent,
-                ...(submitDisabled ? { opacity: 0.45 } : null),
-                ...focusRing('save-and-test'),
-              })}
-            >
-              {busy && activeSubmitMode === 'save_and_test' ? (
-                <ActivityIndicator size="small" color={colors.onAccent} />
-              ) : null}
-              <Text style={{ color: colors.onAccent, fontSize: 15, fontWeight: '600' }}>
-                {saveTest.phase === 'saving' && activeSubmitMode === 'save_and_test'
-                  ? t('hubProvider.saveAndTest.saving')
-                  : saveTest.phase === 'testing'
-                    ? t('hubProvider.saveAndTest.testing')
-                    : t('hubProvider.saveAndTest')}
-              </Text>
-            </Pressable>
-
-            <Pressable
-              testID="hub-provider-save"
-              accessibilityRole="button"
-              accessibilityState={{ disabled: submitDisabled }}
-              disabled={submitDisabled}
-              onFocus={() => setFocusedControl('save-only')}
-              onBlur={() => setFocusedControl(cur => (cur === 'save-only' ? null : cur))}
-              onPress={() => void submitForm('save_only')}
-              style={({ pressed }) => ({
-                minHeight: 44,
-                minWidth: 44,
-                paddingHorizontal: 14,
-                borderRadius: radius.control,
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: pressed && !submitDisabled ? colors.rowHover : 'transparent',
-                ...(submitDisabled ? { opacity: 0.45 } : null),
-                ...focusRing('save-only'),
-              })}
-            >
-              {({ pressed }) => (
-                <Text
-                  style={{
-                    color: pressed && !submitDisabled ? palette.accentPressedText : colors.accent,
-                    fontSize: 14,
-                    fontWeight: '600',
-                  }}
-                >
-                  {t('hubProvider.saveOnly')}
-                </Text>
-              )}
-            </Pressable>
-          </View>
-        ) : (
-          <View style={{ gap: 8 }}>
-            <Pressable
-              testID="hub-provider-save"
-              accessibilityRole="button"
-              accessibilityState={{ disabled: submitDisabled }}
-              disabled={submitDisabled}
-              onFocus={() => setFocusedControl('save-only')}
-              onBlur={() => setFocusedControl(cur => (cur === 'save-only' ? null : cur))}
-              onPress={() => void submitForm('save_only')}
-              style={({ pressed }) => ({
-                minHeight: 48,
-                minWidth: 44,
-                paddingHorizontal: 18,
-                borderRadius: radius.control,
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: pressed && !submitDisabled ? palette.primaryPressedBg : colors.accent,
-                ...(submitDisabled ? { opacity: 0.45 } : null),
-                ...focusRing('save-only'),
-              })}
-            >
-              <Text style={{ color: colors.onAccent, fontSize: 15, fontWeight: '600' }}>
-                {t('hubProvider.save')}
-              </Text>
-            </Pressable>
-            {testAvailability.unavailableReasonKey ? (
-              <Text
-                testID="hub-provider-test-unavailable-reason"
-                style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}
-              >
-                {t(testAvailability.unavailableReasonKey)}
-              </Text>
-            ) : null}
-          </View>
-        )}
+            {t(testAvailability.unavailableReasonKey)}
+          </Text>
+        ) : null}
 
         {/* Inline Save-and-Test progress & result area */}
         {(() => {
