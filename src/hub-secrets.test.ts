@@ -70,20 +70,41 @@ const withFetch = async (fn: (url: string) => Response | Promise<Response>) => {
   ck('抛错 → 错误文本，不外抛', r.ok === false && String((r as any).error).includes('boom'));
 }
 
-console.log(`\n${pass}/${total} passed`);
-if (pass !== total) process.exit(1);
+for (const [status, reason] of [
+  [401, 'signIn'], [403, 'forbidden'], [404, 'unsupported'], [501, 'unsupported'], [503, 'unavailable'],
+] as const) {
+  const { r } = await withFetch(() => new Response('{}', { status }));
+  const v = hubSecretsView(r);
+  ck(`${status} → ${reason}`, v.kind === 'error' && v.reason === reason && v.retryable === (reason !== 'unsupported'));
+}
+for (const [error, reason] of [
+  [new TypeError('Network request failed'), 'network'],
+  [Object.assign(new Error('aborted'), { name: 'AbortError' }), 'timeout'],
+  [new Error('unexpected private endpoint https://private.example.test'), 'unavailable'],
+] as const) {
+  const { r } = await withFetch(() => { throw error; });
+  const v = hubSecretsView(r);
+  ck(`${reason} → 只给界面可重试的状态，不显示请求细节`,
+    v.kind === 'error' && v.reason === reason && v.retryable && !JSON.stringify(v).includes(error.message));
+}
 
 // ── admin 2026-10-19：环境变量页「只读」得像只读页，并且要能一步走到能写的地方 ──
 {
   const read = (f: string) => readFileSync(new URL(`./${f}`, import.meta.url), 'utf8');
   const pane = read('HubSecretsPane.tsx');
+  const status = read('HubSecretStatus.tsx');
+  const copy = read('i18n-hub-token-management.ts');
   const app = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
   ck('环境变量页说明不显示明文并指向令牌页',
-    pane.includes('把密钥授权给节点。密钥的值不会显示。') && pane.includes('Hub 令牌 · API 密钥库'));
+    pane.includes('<HubSecretHelp') && status.includes("t('keyAccess.private')") && copy.includes('密钥值始终隐藏') && pane.includes("t('hubToken.entryVault')"));
   ck('环境变量页有跳到令牌页的入口（testID 固定）',
-    pane.includes('testID="hub-secrets-open-tokens"') && pane.includes('onOpenTokens'));
+    pane.includes('testID="hub-secrets-open-tokens"') && pane.includes('onPress={onOpenTokens}') && pane.includes('onAdd={isOwner ? onOpenTokens : undefined}'));
   ck('入口文案说明写入在哪、需要什么权限',
-    pane.includes('添加 / 替换密钥') && pane.includes('网络所有者或管理员权限'));
+    status.includes("t('keyAccess.help.grant')") && status.includes("t('keyAccess.help.vault')") &&
+    copy.includes('网络所有者和管理员可以授权') && copy.includes('只有网络所有者可以在密钥库添加、替换或删除密钥'));
   ck('App 把 hubEnv 的入口接到 hubTokens（不是死链）',
     /screen\.name === 'hubEnv' \? <HubSecretsPane cfg=\{cfg\} onOpenTokens=\{\(\) => setScreen\(\{ name: 'hubTokens' \}\)\} \/>/.test(app));
 }
+
+console.log(`\n${pass}/${total} passed`);
+if (pass !== total) process.exit(1);
