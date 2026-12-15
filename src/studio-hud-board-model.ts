@@ -183,19 +183,82 @@ export function formatHonestTestSummary(
   return null;
 }
 
-function formatHourBucket(tsMs: number): string {
-  const d = new Date(tsMs);
-  return String(d.getHours()).padStart(2, '0');
+/**
+ * Defensively compute scrubber seek ratio from Pressable `locationX` / `trackWidth`.
+ * Returns `null` when `locationX` is undefined or non-finite (e.g. bubbled WebView click)
+ * so callers ignore the event instead of clamping `NaN` to `0` (#6343).
+ */
+export function resolveScrubberPressRatio(locationX: unknown, trackWidth: number): number | null {
+  if (typeof locationX !== 'number' || !Number.isFinite(locationX)) return null;
+  if (!Number.isFinite(trackWidth) || trackWidth <= 0) return null;
+  return Math.max(0, Math.min(1, locationX / trackWidth));
 }
 
-function formatShortTime(rawAt?: string | null): string {
+/** Parse `<input type="range">` numeric value into `[0, 1]`, returning `null` if invalid. */
+export function resolveScrubberRangeValue(rawValue: unknown, max = 1000): number | null {
+  if (!Number.isFinite(max) || max <= 0) return null;
+  const num = typeof rawValue === 'number' ? rawValue : Number(rawValue);
+  if (!Number.isFinite(num)) return null;
+  return Math.max(0, Math.min(1, num / max));
+}
+
+const NAIVE_UTC_RE = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::(\d{2}(?:\.\d+)?))?$/;
+const EXPLICIT_OFFSET_RE = /([+-])(\d{2}):?(\d{2})$/;
+
+/**
+ * Parse timestamps consistently across CommHub SQLite UTC strings (e.g. `2026-12-15 22:53:12`
+ * with no timezone suffix) and ISO-8601 strings with explicit `Z` or `±HH:MM` offsets
+ * (e.g. legion-v4 `2026-12-15T01:14:00+08:00`) (#6343).
+ */
+export function parseStudioTimestampMs(raw?: string | null): number {
+  if (!raw) return NaN;
+  const trimmed = raw.trim();
+  if (!trimmed) return NaN;
+  const naive = trimmed.match(NAIVE_UTC_RE);
+  if (naive) {
+    const [, datePart, hmPart, secPart] = naive;
+    return Date.parse(`${datePart}T${hmPart}:${secPart ?? '00'}Z`);
+  }
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(trimmed)
+    ? trimmed.replace(' ', 'T')
+    : trimmed;
+  return Date.parse(normalized);
+}
+
+function parseExplicitTzOffsetMinutes(raw?: string | null): number | null {
+  if (!raw) return null;
+  const m = raw.trim().match(EXPLICIT_OFFSET_RE);
+  if (!m) return null;
+  const sign = m[1] === '-' ? -1 : 1;
+  return sign * (Number(m[2]) * 60 + Number(m[3]));
+}
+
+function resolveDisplayOffsetMinutes(
+  raw: string | null | undefined,
+  ms: number,
+  tzOffsetMinutes?: number,
+): number {
+  const explicit = parseExplicitTzOffsetMinutes(raw);
+  if (explicit !== null) return explicit;
+  if (typeof tzOffsetMinutes === 'number' && Number.isFinite(tzOffsetMinutes)) return tzOffsetMinutes;
+  return -new Date(ms).getTimezoneOffset();
+}
+
+function formatHourBucket(tsMs: number, offsetMinutes: number): string {
+  const shifted = new Date(tsMs + offsetMinutes * 60_000);
+  return String(shifted.getUTCHours()).padStart(2, '0');
+}
+
+function formatShortTime(rawAt?: string | null, tzOffsetMinutes?: number): string {
   if (!rawAt) return '';
+  const ms = parseStudioTimestampMs(rawAt);
+  if (Number.isFinite(ms)) {
+    const offsetMin = resolveDisplayOffsetMinutes(rawAt, ms, tzOffsetMinutes);
+    const shifted = new Date(ms + offsetMin * 60_000);
+    return `${String(shifted.getUTCHours()).padStart(2, '0')}:${String(shifted.getUTCMinutes()).padStart(2, '0')}`;
+  }
   const m = rawAt.match(/(\d{2}:\d{2})/);
-  if (m) return m[1];
-  const ms = Date.parse(rawAt);
-  if (!Number.isFinite(ms)) return '';
-  const d = new Date(ms);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return m ? m[1] : '';
 }
 
 /**
@@ -206,6 +269,7 @@ export function buildStudioHourlyPulse(input: {
   liveFlowEvents: readonly OrgLiveFlowEvent[];
   externalSnapshot?: StudioExternalSnapshot | null;
   nowMs?: number;
+  tzOffsetMinutes?: number;
 }): StudioPulseSummary {
   const extPulse = input.externalSnapshot?.hourlyPulse;
   let buckets: StudioHourlyBucket[];
@@ -215,11 +279,19 @@ export function buildStudioHourlyPulse(input: {
   } else {
     const now = input.nowMs ?? Date.now();
     const hourMs = 3_600_000;
-    const baseHour = Math.floor(now / hourMs) * hourMs;
+    const offsetMin = typeof input.tzOffsetMinutes === 'number' && Number.isFinite(input.tzOffsetMinutes)
+      ? input.tzOffsetMinutes
+      : -new Date(now).getTimezoneOffset();
+    const offsetMs = offsetMin * 60_000;
+    const baseHourShifted = Math.floor((now + offsetMs) / hourMs) * hourMs;
+    const baseHourUtc = baseHourShifted - offsetMs;
+    const windowStartUtc = baseHourUtc - 7 * hourMs;
+    const windowEndUtc = baseHourUtc + hourMs;
+
     const slots = new Map<string, number>();
     const order: string[] = [];
     for (let i = 7; i >= 0; i--) {
-      const label = formatHourBucket(baseHour - i * hourMs);
+      const label = formatHourBucket(baseHourUtc - i * hourMs, offsetMin);
       order.push(label);
       slots.set(label, 0);
     }
@@ -233,9 +305,10 @@ export function buildStudioHourlyPulse(input: {
     }
 
     for (const raw of timestamps) {
-      const ms = Date.parse(raw);
+      const ms = parseStudioTimestampMs(raw);
       if (!Number.isFinite(ms)) continue;
-      const label = formatHourBucket(ms);
+      if (ms < windowStartUtc || ms >= windowEndUtc) continue;
+      const label = formatHourBucket(ms, offsetMin);
       if (slots.has(label)) {
         slots.set(label, (slots.get(label) ?? 0) + 1);
       }
@@ -270,6 +343,7 @@ export function buildStudioHandoffFeed(input: {
   externalSnapshot?: StudioExternalSnapshot | null;
   useReplayEvents?: boolean;
   limit?: number;
+  tzOffsetMinutes?: number;
 }): StudioHandoffEntry[] {
   const limit = input.limit ?? 12;
   const out: StudioHandoffEntry[] = [];
@@ -287,7 +361,7 @@ export function buildStudioHandoffFeed(input: {
       toLabel: ev.to || 'main',
       action,
       summary,
-      timeLabel: formatShortTime(ev.at),
+      timeLabel: formatShortTime(ev.at, input.tzOffsetMinutes),
       rawAt: ev.at || '',
       pageHint: ev.artifact,
     });
@@ -303,22 +377,14 @@ export function buildStudioHandoffFeed(input: {
       toLabel: ev.to_name || ev.to_node_id || 'node',
       action,
       summary: ev.reply_preview || ev.message_preview || firstDeliv?.label || ev.status,
-      timeLabel: formatShortTime(rawAt),
+      timeLabel: formatShortTime(rawAt, input.tzOffsetMinutes),
       rawAt,
     });
   }
 
   return out
-    .sort((a, b) => (Date.parse(b.rawAt) || 0) - (Date.parse(a.rawAt) || 0))
+    .sort((a, b) => (parseStudioTimestampMs(b.rawAt) || 0) - (parseStudioTimestampMs(a.rawAt) || 0))
     .slice(0, limit);
-}
-
-function parseTzOffsetMinutes(raw?: string | null): number {
-  if (!raw) return 0;
-  const m = raw.match(/([+-])(\d{2}):?(\d{2})$/);
-  if (!m) return 0;
-  const sign = m[1] === '-' ? -1 : 1;
-  return sign * (Number(m[2]) * 60 + Number(m[3]));
 }
 
 function formatRealClockDisplay(ms: number, offsetMinutes: number): string {
@@ -339,20 +405,21 @@ export function computeReplayRealTime(input: {
   replayPlan?: StudioReplayPlan | null;
   feed: readonly StudioHandoffEntry[];
   progress01: number;
+  tzOffsetMinutes?: number;
 }): StudioReplayClockState {
   const progress01 = Math.max(0, Math.min(1, Number.isFinite(input.progress01) ? input.progress01 : 0));
   const targetMinutes = Math.max(1, Math.round(input.replayPlan?.targetMinutes ?? 60));
   const elapsedMinutes = Math.round(progress01 * targetMinutes);
 
-  const planStart = input.replayPlan?.startTs ? Date.parse(input.replayPlan.startTs) : NaN;
-  const planEnd = input.replayPlan?.endTs ? Date.parse(input.replayPlan.endTs) : NaN;
+  const planStart = parseStudioTimestampMs(input.replayPlan?.startTs);
+  const planEnd = parseStudioTimestampMs(input.replayPlan?.endTs);
   let startMs = Number.isFinite(planStart) ? planStart : NaN;
   let endMs = Number.isFinite(planEnd) ? planEnd : NaN;
   let offsetSource = input.replayPlan?.startTs ?? input.replayPlan?.endTs ?? '';
 
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) {
     const valid = input.feed
-      .map(e => ({ ms: Date.parse(e.rawAt), raw: e.rawAt }))
+      .map(e => ({ ms: parseStudioTimestampMs(e.rawAt), raw: e.rawAt }))
       .filter(v => Number.isFinite(v.ms))
       .sort((a, b) => a.ms - b.ms);
     if (valid.length > 0) {
@@ -367,7 +434,7 @@ export function computeReplayRealTime(input: {
   }
 
   const currentMs = Math.round(startMs + (endMs - startMs) * progress01);
-  const offsetMin = parseTzOffsetMinutes(offsetSource);
+  const offsetMin = resolveDisplayOffsetMinutes(offsetSource, currentMs, input.tzOffsetMinutes);
   return {
     tsIso: new Date(currentMs).toISOString(),
     displayTime: formatRealClockDisplay(currentMs, offsetMin),
@@ -386,10 +453,10 @@ export function sliceHandoffFeedForReplay(
 ): StudioHandoffEntry[] {
   if (mode === 'live' || feed.length === 0) return [...feed];
   if (atTsIso) {
-    const targetMs = Date.parse(atTsIso);
+    const targetMs = parseStudioTimestampMs(atTsIso);
     if (Number.isFinite(targetMs)) {
       const timed = feed.filter(e => {
-        const ms = Date.parse(e.rawAt);
+        const ms = parseStudioTimestampMs(e.rawAt);
         return Number.isFinite(ms) && ms <= targetMs;
       });
       if (timed.length > 0) return timed;
@@ -427,7 +494,7 @@ export function detectLatestChangedScreen(
   if (pages.length === 0) return null;
   const events = externalSnapshot?.events ?? [];
   // Walk events newest-first (or reverse order if timestamps missing)
-  const ordered = [...events].sort((a, b) => (Date.parse(b.at || '') || 0) - (Date.parse(a.at || '') || 0));
+  const ordered = [...events].sort((a, b) => (parseStudioTimestampMs(b.at) || 0) - (parseStudioTimestampMs(a.at) || 0));
   for (const ev of ordered) {
     const haystack = `${ev.artifact ?? ''} ${ev.label ?? ''} ${ev.type}`.toLowerCase();
     for (const page of pages) {

@@ -18,8 +18,11 @@ import {
   detectLatestChangedScreen,
   filterStudioBoardItems,
   formatHonestTestSummary,
+  parseStudioTimestampMs,
   resolveBoardCardTarget,
   resolveScreenPageRevision,
+  resolveScrubberPressRatio,
+  resolveScrubberRangeValue,
   sliceHandoffFeedForReplay,
 } from './studio-hud-board-model';
 import {
@@ -255,6 +258,110 @@ test('PR 3 redline guard verifies zero avatars on project board, zero forbidden 
   const hudSrc = readFileSync(new URL('./StudioRightHud.tsx', import.meta.url), 'utf8');
   assert.equal(hudSrc.includes('studio-replay-real-time'), true);
   assert.equal(hudSrc.includes('studio-replay-scrubber'), true);
+  assert.equal(hudSrc.includes('resolveScrubberPressRatio'), true);
+  assert.equal(hudSrc.includes('stopPropagation'), true);
+  assert.equal(modalSrc.includes('resolveScrubberPressRatio'), true);
+  assert.equal(modalSrc.includes('stopPropagation'), true);
+});
+
+test('#6343 scrubber ignores undefined/non-finite locationX and seeks accurately on click/drag', () => {
+  assert.equal(resolveScrubberPressRatio(undefined, 280), null);
+  assert.equal(resolveScrubberPressRatio(NaN, 280), null);
+  assert.equal(resolveScrubberPressRatio(Infinity, 280), null);
+  assert.equal(resolveScrubberPressRatio(120, 0), null);
+  assert.equal(resolveScrubberPressRatio(130, 200), 0.65);
+  assert.equal(resolveScrubberPressRatio(-12, 200), 0);
+  assert.equal(resolveScrubberPressRatio(240, 200), 1);
+
+  assert.equal(resolveScrubberRangeValue('650', 1000), 0.65);
+  assert.equal(resolveScrubberRangeValue(0, 1000), 0);
+  assert.equal(resolveScrubberRangeValue('not-a-number', 1000), null);
+});
+
+test('#6343 SQLite timezone-less UTC aligns feed, replay clock and 8h pulse while preserving legion-v4 +08:00', () => {
+  // SQLite UTC strings without timezone suffix parse strictly as UTC
+  const expectedUtc = Date.parse('2026-12-15T22:53:12Z');
+  assert.equal(parseStudioTimestampMs('2026-12-15 22:53:12'), expectedUtc);
+  assert.equal(parseStudioTimestampMs('2026-12-15 22:53'), Date.parse('2026-12-15T22:53:00Z'));
+  // Explicit offset (legion-v4) preserved verbatim
+  assert.equal(parseStudioTimestampMs('2026-12-15T01:14:00+08:00'), Date.parse('2026-12-14T17:14:00Z'));
+
+  // Simulate macOS Asia/Shanghai (UTC+8 => +480m) at UTC 22:55 (local 2026-12-16 06:55)
+  const sqliteEvents: OrgLiveFlowEvent[] = [
+    {
+      task_id: 'sq-recent',
+      from_name: 'a',
+      from_node_id: null,
+      to_name: 'b',
+      to_node_id: null,
+      status: 'replied',
+      created_at: '2026-12-15 22:53:12',
+      completed_at: '2026-12-15 22:53:40',
+      message_preview: 'recent task',
+      reply_preview: 'done',
+      deliverables: [],
+    },
+    {
+      task_id: 'sq-stale-24h',
+      from_name: 'a',
+      from_node_id: null,
+      to_name: 'b',
+      to_node_id: null,
+      status: 'replied',
+      created_at: '2026-12-14 22:53:00',
+      completed_at: '2026-12-14 22:53:00',
+      message_preview: 'yesterday same hour',
+      reply_preview: 'old',
+      deliverables: [],
+    },
+  ];
+
+  const feedUtc8 = buildStudioHandoffFeed({
+    liveFlowEvents: sqliteEvents,
+    externalSnapshot: null,
+    tzOffsetMinutes: 480,
+  });
+  assert.equal(feedUtc8[0]?.timeLabel, '06:53');
+
+  const clockUtc8 = computeReplayRealTime({
+    replayPlan: null,
+    feed: [feedUtc8[0]],
+    progress01: 1,
+    tzOffsetMinutes: 480,
+  });
+  assert.equal(clockUtc8.displayTime, '2026-12-16 06:53');
+
+  const pulseUtc8 = buildStudioHourlyPulse({
+    liveFlowEvents: sqliteEvents,
+    externalSnapshot: null,
+    nowMs: Date.parse('2026-12-15T22:55:00Z'),
+    tzOffsetMinutes: 480,
+  });
+  assert.equal(pulseUtc8.totalEvents, 1, 'only recent event within 8h window counted, 24h-old excluded');
+  assert.deepEqual(pulseUtc8.peakHours, ['06']);
+
+  // legion-v4 explicit +08:00 keeps 01:14 even on a UTC-5 host (-300m)
+  const v4Snap: StudioExternalSnapshot = {
+    source: 'external',
+    adapterId: 'mes-v4',
+    replayPlan: {
+      targetMinutes: 60,
+      startTs: '2026-12-14T22:00:00+08:00',
+      endTs: '2026-12-15T06:00:00+08:00',
+    },
+    events: [
+      { id: 'v4-1', type: 'git.merge', from: 'be1', to: 'cmd', at: '2026-12-15T01:14:00+08:00', label: 'merge' },
+    ],
+  };
+  const v4Feed = buildStudioHandoffFeed({ liveFlowEvents: [], externalSnapshot: v4Snap, tzOffsetMinutes: -300 });
+  assert.equal(v4Feed[0]?.timeLabel, '01:14');
+  const v4Clock = computeReplayRealTime({
+    replayPlan: v4Snap.replayPlan,
+    feed: v4Feed,
+    progress01: (3 * 60 + 14) / (8 * 60),
+    tzOffsetMinutes: -300,
+  });
+  assert.equal(v4Clock.displayTime, '2026-12-15 01:14');
 });
 
 await (async () => {
@@ -338,4 +445,4 @@ await (async () => {
   console.log('PASS legion-v4 replay-plan, real-time clock, replay events, page-at headers and fallback');
 })();
 
-console.log(`${passed}/8 studio HUD & board tests passed`);
+console.log(`${passed}/10 studio HUD & board tests passed`);
