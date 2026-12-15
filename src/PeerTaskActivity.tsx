@@ -198,7 +198,7 @@ const makeStyles = () => StyleSheet.create({
   eventText: { fontSize: 13, color: colors.text, lineHeight: 21, minWidth: 0, flex: 1 },
   track: { width: 16, alignSelf: 'stretch', alignItems: 'center' },
   stem: { position: 'absolute', top: 11, bottom: -11, width: 1, backgroundColor: colors.border },
-  dot: { width: 7, height: 7, borderRadius: 4, marginTop: 7 },
+  dot: { width: 7, height: 7, borderRadius: radius.mark, marginTop: 7 },
   time: { color: colors.textSecondary, fontSize: 12, lineHeight: 21, fontVariant: ['tabular-nums'] },
   idRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
   id: { flex: 1, minWidth: 0, textAlign: 'right', ...Platform.select({ web: { overflowWrap: 'anywhere' as const } }) },
