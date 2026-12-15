@@ -3,8 +3,7 @@
 // 关键口径（2026-12-06 / 2026-12-07 / 2026-12-08 定版）：
 //   1. 阶段判定以本条任务的时间戳与远程实时 stage 优先，绝不把「节点正忙上一条任务（working）+ 本条仍 delivered 且 started_at 为空」
 //      误判成「正在启动 <AI>」；该场景严格判定为 `queued`（排队中）并关闭慢启动提示；
-//   2. 只要 `runtime_submitted_at` 已落盘（节点已完成冷启动并把本轮提交给 runtime），哪怕老 .238 节点尚未
-//      回写 `consumed_at`，也立刻切为 `thinking` 并关闭「这类 AI 启动较慢，通常 10–30 秒」，彻底消灭「正在启动 8 分钟」；
+//   2. 已提交即结束启动提示。OpenCode 共享会话可能只接受了排队，等消费回执或实际进度再显示执行。
 //   3. 仅在本条任务本身真正进入启动阶段（`!runtime_submitted_at && !consumed_at` 且本条 `started_at` 非空 / `acked` / `running` / 远程 `stage === 'starting'`）
 //      才显示「正在启动 <友好运行时名>…」及按 `started_at` 起算的超 5 秒慢启动说明；
 //   4. 合并 `task_stage` 与轮询快照时严格单调递增，并保留 `started_at` 与可选远程进展字段（`stage`/`detail`/`step_count`/`stage_updated_at`）。
@@ -19,7 +18,7 @@ import {
   type RemoteTaskStageKind,
 } from './reply-wake';
 
-export type ChatWaitingStage = 'delivered' | 'queued' | 'starting' | 'thinking' | 'failed' | 'ended';
+export type ChatWaitingStage = 'delivered' | 'queued' | 'awaiting' | 'submitted' | 'starting' | 'thinking' | 'failed' | 'ended';
 
 export interface ChatWaitingState {
   stage: ChatWaitingStage;
@@ -201,9 +200,12 @@ function executingStartOrderMs(task: WaitingTaskCandidate): number {
  */
 export function selectActiveExecutingMessage<T extends WaitingTaskCandidate>(
   waitingMessages: ReadonlyArray<T>,
+  runtime?: string | null,
 ): T | null {
   if (waitingMessages.length === 0) return null;
+  const openCode = friendlyChatRuntimeName(runtime) === 'OpenCode';
   let picked: T | null = null;
+  let pickedRank = -1;
   let pickedOrderMs = Number.POSITIVE_INFINITY;
   let pickedIdx = -1;
   let firstNonTerminal: T | null = null;
@@ -213,10 +215,17 @@ export function selectActiveExecutingMessage<T extends WaitingTaskCandidate>(
     if (stamped(m.result) || stamped(m.reply) || isTerminalTaskStatus(m.status)) continue;
     if (!firstNonTerminal) firstNonTerminal = m;
     if (!isExecutingWaitingTask(m)) continue;
+    // Legacy Hubs may give an identical queued message the previous turn's
+    // running status. Prefer progress tied to a specific OpenCode message.
+    const rank = !openCode ? 0
+      : stamped(m.consumed_at) || isRemoteExecutingStage(normalizeRemoteStageKind(m.stage)) ? 2
+      : stamped(m.runtime_submitted_at) ? 1 : 0;
     const orderMs = executingStartOrderMs(m);
     // waitingMessages 按最新在前排列：时间戳更早优先；同时间戳时下标更大（更老消息）优先
-    if (!picked || orderMs < pickedOrderMs || (orderMs === pickedOrderMs && i > pickedIdx)) {
+    if (!picked || rank > pickedRank || (rank === pickedRank &&
+        (orderMs < pickedOrderMs || (orderMs === pickedOrderMs && i > pickedIdx)))) {
       picked = m;
+      pickedRank = rank;
       pickedOrderMs = orderMs;
       pickedIdx = i;
     }
@@ -287,7 +296,7 @@ export function hasEarlierActiveTaskInMessages<
 /**
  * 解析聊天等待态阶段（本条任务时间戳与远程 stage 优先，精确区分「排队中」与「真正启动中」）：
  *   1) 终态（replied/result → null；failed/timeout/expired → failed；cancelled → ended）
- *   2) 远程实时 `stage` 为 `thinking`/`tool`/`responding`，或 `consumed_at` / `runtime_submitted_at` 已落盘
+ *   2) 远程实时进展、已消费或非 OpenCode 已提交
  *      → `thinking`（立即关闭「通常 10–30 秒」慢启动提示，老 .238 节点立刻生效）
  *   3) 本条任务本身已真正进入启动/执行（远程 `stage === 'starting'` 或 `started_at` 非空或 `acked`/`running`）
  *      → `starting`（真启动阶段，超 5 秒展示慢启动提示，计时以 `started_at` 优先起算）
@@ -345,8 +354,18 @@ export function resolveChatWaitingState(input: {
   const hasSubmitted = stamped(task.consumed_at) || stamped(task.runtime_submitted_at);
 
   let stage: ChatWaitingStage;
-  if (isRemoteExecutingStage(remoteStage) || hasSubmitted) {
+  if (isRemoteExecutingStage(remoteStage) || stamped(task.consumed_at)) {
     stage = 'thinking';
+  } else if (runtimeName === 'OpenCode' && hasSubmitted) {
+    stage = 'submitted';
+  } else if (hasSubmitted) {
+    stage = 'thinking';
+  } else if (runtimeName === 'OpenCode' && hasTaskStartedExecution(task, status, remoteStage)) {
+    // #6297 Even a running row may still be waiting behind another turn.
+    // Only a task-specific, recent startup event proves an actual launch.
+    if (hasEarlierActiveTask) stage = 'queued';
+    else if (remoteStage === 'starting' && startingElapsedMs !== null && startingElapsedMs < SLOW_START_HINT_MS) stage = 'starting';
+    else stage = 'awaiting';
   } else if (hasTaskStartedExecution(task, status, remoteStage)) {
     stage = 'starting';
   } else if (
@@ -362,7 +381,11 @@ export function resolveChatWaitingState(input: {
     stage = 'delivered';
   }
 
-  const elapsedMs = stage === 'starting' || stage === 'thinking' ? startingElapsedMs : waitingElapsedMs;
+  const ackMs = runtimeName === 'OpenCode' && (stage === 'thinking' || stage === 'submitted')
+    ? parseHubTimestampMs(task.consumed_at) ?? parseHubTimestampMs(task.runtime_submitted_at)
+    : null;
+  const elapsedMs = ackMs !== null ? Math.max(0, nowMs - ackMs)
+    : stage === 'starting' || stage === 'thinking' ? startingElapsedMs : waitingElapsedMs;
   const showSlowHint =
     stage === 'starting'
     && !hasSubmitted
@@ -378,7 +401,7 @@ export function resolveChatWaitingState(input: {
     elapsedMs,
     queueAhead,
     remoteStage,
-    detail,
+    detail: runtimeName === 'OpenCode' && remoteStage === 'starting' && stage !== 'starting' ? null : detail,
     stepCount,
     stageUpdatedAt,
   };
