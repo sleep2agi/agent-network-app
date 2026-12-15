@@ -411,9 +411,11 @@ const DOM_CONTRAST_FN = () => {
   };
 
   const primaryBtn = document.querySelector('[data-testid="hub-provider-save-and-test"]');
-  const primaryText = primaryBtn ? [...primaryBtn.querySelectorAll('div,span')].find(e => e.textContent?.trim() && e.children.length === 0) || primaryBtn : null;
+  const buttonLabel = btn => btn && [...btn.querySelectorAll('div,span')].find(e =>
+    e.children.length === 0 && e.textContent?.trim() === btn.getAttribute('aria-label'));
+  const primaryText = buttonLabel(primaryBtn);
   const secondaryBtn = document.querySelector('[data-testid="hub-provider-save"]');
-  const secondaryText = secondaryBtn ? [...secondaryBtn.querySelectorAll('div,span')].find(e => e.textContent?.trim() && e.children.length === 0) || secondaryBtn : null;
+  const secondaryText = buttonLabel(secondaryBtn);
   const dsChip = document.querySelector('[data-testid="hub-provider-preset-deepseek"]');
   const dsChipText = dsChip ? [...dsChip.querySelectorAll('div,span')].find(e => e.textContent?.trim() === 'DeepSeek') : null;
   const advToggle = document.querySelector('[data-testid="hub-provider-advanced-toggle"]');
@@ -741,8 +743,8 @@ try {
       }, vp.height);
 
       ck(`${file}: Key & Primary Save-and-Test visible in first viewport above tab bar without scroll`, geom.headerTop >= 0 && geom.keyVisible && geom.primaryVisible, JSON.stringify(geom));
-      ck(`${file}: Control heights meet R0 spec (key>=48, primary>=48, secondary>=44, toggle>=52, seg>=44)`,
-        geom.keyHeight >= 48 && geom.primaryHeight >= 48 && geom.secondaryHeight >= 44 && geom.toggleHeight >= 52 && geom.segHitHeight >= 44,
+      ck(`${file}: Equal save button heights (key>=48, both actions>=48, toggle>=52, seg>=44)`,
+        geom.keyHeight >= 48 && geom.primaryHeight >= 48 && geom.secondaryHeight === geom.primaryHeight && geom.toggleHeight >= 52 && geom.segHitHeight >= 44,
         JSON.stringify(geom));
       if (vp.width === 390) {
         ck(`${file}: Phone card width=358, padding=16, radius=16, compact summary`,
