@@ -5,6 +5,10 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.734:",
+  "",
+  "- 聊天里能分清 OpenCode 是在排队、等待执行，还是回复超时。",
+  "",
   "What's new in 0.2.733:",
   "已合入的客户端改动进这一版。",
   "",
@@ -3089,6 +3093,10 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.733": "2026-12-15T01:27:58Z",
+  "0.2.732": "2026-12-14T18:21:40Z",
+  "0.2.731": "2026-12-14T13:38:22Z",
+  "0.2.730": "2026-12-14T12:59:19Z",
   "0.2.729": "2026-12-14T11:41:22Z",
   "0.2.728": "2026-12-14T10:52:34Z",
   "0.2.725": "2026-12-14T08:57:48Z",
