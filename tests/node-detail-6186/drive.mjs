@@ -821,6 +821,21 @@ try {
       await page.locator(tid('node-section-picker-trigger')).click();
       await page.locator(tid('node-section-option-overview')).click();
       await page.getByText('放弃未保存的修改？').waitFor({ state: 'visible', timeout: 5000 });
+      const leaveDialog = page.locator(tid('rules-leave'));
+      const keepTone = await measureRealDomContrast(page, tid('rules-leave-keep-label'));
+      const discardTone = await measureRealDomContrast(page, tid('rules-leave-discard-label'));
+      ck('rules leave choices have distinct surfaces and readable labels',
+        keepTone.bg !== discardTone.bg && keepTone.ratio >= 4.5 && discardTone.ratio >= 4.5);
+      for (const choice of ['keep', 'discard']) {
+        const box = await page.locator(tid('rules-leave-' + choice)).boundingBox();
+        ck('rules leave ' + choice + ' fits phone and has a 44px target',
+          box && box.height >= 44 && box.x >= 0 && box.x + box.width <= 390);
+      }
+      await page.keyboard.press('Escape');
+      await leaveDialog.waitFor({ state: 'hidden' });
+      ck('Escape preserves the unsaved rules draft', (await ta.inputValue()).includes('未保存草稿-6186'));
+      await page.locator(tid('node-section-picker-trigger')).click();
+      await page.locator(tid('node-section-option-overview')).click();
       await page.getByText('继续编辑', { exact: true }).click();
       await page.waitForTimeout(200);
       const stayedDraft = await ta.inputValue();
