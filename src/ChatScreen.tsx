@@ -303,6 +303,7 @@ import {
   type TaskStagePatch,
 } from './chat-waiting-stage';
 import { fetchAuthMe } from './user-admin-api';
+import { pickDefaultNetworkId } from './user-admin';
 import { recallConversation, rememberConversation } from './swr-cache';
 import { chatSearchState, isHighlighted, isStaleSearch, matchCountLabel, searchItems, shouldLoadOlderForSearch, stepHit, type SearchHit } from './chat-search';
 import { extractChatSearchIndex, type ChatSearchSourceMessage, type ChatSearchTab } from './chat-search-media';
@@ -1377,8 +1378,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           const username = data?.user?.username;
           if (!alive) return;
           setCurrentUserId(data?.user?.user_id);
-          const resolvedNet = (data as { current_network?: string | null } | null)?.current_network || data?.networks?.[0]?.network_id || undefined;
-          if (resolvedNet) setFallbackNetworkId(resolvedNet);
+          // current_network may be an object. Never pass the raw value to a chat or usage query.
+          setFallbackNetworkId(pickDefaultNetworkId(data));
           if (typeof username === 'string' && username.trim()) { setCurrentUsername(username.trim()); return; }
           schedule();
         })
@@ -5337,7 +5338,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     cfg.networkId,
   );
   const chatNodeId = controlSession?.node_id ?? (agyNodeMatchesAlias ? agyNodeInfo.nodeId : null) ?? chatTokenUsage?.node_id ?? null;
-  const chatNetworkId = controlSession?.network_id ?? fallbackNetworkId ?? cfg.networkId ?? null;
+  const chatNetworkId = controlSession?.network_id ?? cfg.networkId ?? fallbackNetworkId ?? null;
   const codexNodeMatchesAlias = codexNodeInfo.alias === alias;
   const codexActiveNode = codexNodeMatchesAlias ? (codexNodeInfo.node ?? targetNode) : targetNode;
   const codexProjection = useMemo(
