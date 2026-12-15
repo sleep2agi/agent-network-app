@@ -274,7 +274,12 @@ function quickCreateInit({ mode = 'light', style = 'neutral', fixture }) {
         const alias = last?.node_spec?.name || 'Codex助手1';
         sessions.push({ alias, status: 'idle', agent: 'codex', runtime: last?.node_spec?.runtime || 'codex-app-server', node_id: 'n_created_1', hostname: 'my-macbook.local', updated_at: new Date().toISOString() });
       }
+      if (window.__qc.codexLookup) sessions.push(...window.__qc.codexLookup.sessions);
       return { ok: true, sessions };
+    }
+    if (p === '/api/nodes' && window.__qc.codexLookup) {
+      window.__qc.lookupNetwork = u.searchParams.get('network_id');
+      return { ok: true, nodes: window.__qc.codexLookup.nodes };
     }
     return undefined;
   };
@@ -1081,7 +1086,31 @@ try {
       && !(await byId('quick-create-runtime-codex-app-server').count())
       && !(await byId('quick-create-runtime-opencode-cli').count()),
       '#6251 Windows blocks stale ready and missing CLI entries before create/install');
+    await shot(page, 'windows-entry.png');
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true,
+        value: { writeText: async text => { window.__qc.copied = text; } } });
+      window.__qc.codexLookup = { sessions: [], nodes: [] };
+    });
     await byId('quick-create-name-input').fill('测试工作区');
+    await byId('win-codex-setup').click();
+    assert(!await byId('quick-create-submit').count() && !await byId('quick-create-name-input').count(),
+      '#6311 opening the Codex path hides the unrelated runtime login and create controls');
+    const text = await byId('win-codex-details').innerText();
+    assert(text.includes('独立 CLI') && text.includes('完整访问权限') && text.includes('回信'),
+      '#6311 local Windows guidance covers separate sign-in, full access and checking a reply');
+    await shot(page, 'windows-codex.png');
+    await byId('win-codex-copy').click();
+    await page.waitForFunction(() => !!window.__qc.copied);
+    const prompt = await page.evaluate(() => window.__qc.copied);
+    assert(prompt.includes('codex-copresence#windows') && prompt.includes('明确同意') && prompt.includes('第一条回复')
+      && !/mock-hub|placeholder-token|net-sweep|测试工作区|C:\/workspace|my-macbook/.test(prompt),
+      '#6311 setup task includes the official Windows guide and no profile, host or draft');
+    await byId('win-codex-find').click();
+    await byId('win-codex-notice').waitFor();
+    assert((await byId('win-codex-notice').innerText()).includes('同一个 Hub') && !await byId('win-codex-open').count(),
+      '#6311 an empty lookup offers the correct recovery step');
+    await byId('win-codex-setup').click();
     await page.evaluate(() => { window.__qc.pickedDir = 'C:/workspace/demo'; });
     await byId('quick-create-more-toggle').click();
     await byId('quick-create-pick-dir').click();
@@ -1097,6 +1126,7 @@ try {
     await byId('quick-create-host-opt-d_remote_gpu').click();
     await byId('quick-create-runtime-codex-app-server').click();
     assert(!(await byId('quick-create-windows-guidance').count())
+      && !(await byId('win-codex-setup').count())
       && await byId('quick-create-workdir-value').textContent() === '自动',
       '#6251 Remote selection removes local Windows guidance and the local path');
     await byId('quick-create-submit').click();
@@ -1106,6 +1136,46 @@ try {
       && calls[0].node_spec.runtime === 'codex-app-server' && calls[0].node_spec.name === '测试工作区',
       '#6251 A supporting remote host receives exactly one Codex request');
     await ctx.close();
+
+    const { ctx: ctx2, page: trial } = await openQuickCreate(browser, {
+      url: server.url, mode: 'dark', fixture: { daemons: [local], scan: LOCAL_SCAN_BASE },
+    });
+    const trialId = id => trial.locator(`[data-testid="${id}"]`);
+    await trial.evaluate(() => {
+      const names = ['我的开发助手', '其他主机', '其他网络', '已停止', '已离线', '其他运行时'];
+      window.__qc.codexLookup = {
+        nodes: names.map((alias, i) => ({ alias, node_id: 'local-' + i, lifecycle_state: i === 3 ? 'stopped' : 'active',
+          hostname: i === 1 ? 'elsewhere' : 'my-macbook.local' })),
+        sessions: names.map((alias, i) => ({ alias, runtime: i === 5 ? 'claude-code-cli' : 'codex-app-server',
+          status: i === 4 ? 'offline' : 'idle', network_id: i === 2 ? 'other' : 'net-sweep' })),
+      };
+    });
+    await trialId('win-codex-setup').click();
+    await trialId('win-codex-find').click();
+    const chat = trialId('win-codex-open');
+    await chat.first().waitFor({ timeout: 5000 });
+    assert(await chat.count() === 1 && (await chat.innerText()).includes('我的开发助手')
+      && await trial.evaluate(() => window.__qc.lookupNetwork === 'net-sweep' && !window.__qc.createCalls.length && !window.__qc.installStartCalls),
+      '#6311 discovery only offers a local matching Codex session on this network, without mutations');
+    await shot(trial, 'windows-codex-result.png');
+    for (const width of [390, 320]) {
+      await trial.setViewportSize({ width, height: 844 });
+      await trial.waitForFunction(w => window.innerWidth === w, width);
+      await trialId('win-codex-setup').waitFor({ state: 'visible', timeout: 5000 });
+      // The desktop/mobile layout boundary can remount the quick-create sheet.
+      if (!(await trialId('win-codex-details').count())) await trialId('win-codex-setup').click();
+      if (!(await chat.count())) await trialId('win-codex-find').click();
+      await chat.scrollIntoViewIfNeeded({ timeout: 5000 });
+      const fits = await trialId('win-codex-details').evaluate(el => el.scrollWidth <= el.clientWidth + 1);
+      assert(fits, '#6311 Windows setup fits width ' + width);
+      await shot(trial, 'windows-codex-' + width + '.png');
+    }
+    await chat.click();
+    await trialId('local-quick-create-screen').waitFor({ state: 'hidden', timeout: 6000 });
+    await trialId('chat-header-title').filter({ hasText: '我的开发助手' }).first().waitFor({ timeout: 6000 });
+    assert(!(await trial.getByText('出错了', { exact: true }).count()), '#6311 object-valued current_network opens the chosen conversation');
+    await shot(trial, 'windows-codex-chat.png');
+    await ctx2.close();
   }
 
   console.log('=== #6240: OpenCode V2-only generation guard (0 V1 requests -> wizard) & Codex explicit permission consent ===');

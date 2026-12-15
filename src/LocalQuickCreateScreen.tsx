@@ -86,6 +86,7 @@ import { describeDaemonCapability } from './daemon-capability';
 import { isTauriDesktop } from './desktop-download';
 import { isWindowsTauriShell } from './window-shell';
 import { describeWindowsRuntimeRefusalError } from './windows-runtime-boundaries';
+import WindowsCodexSetup from './WindowsCodexSetup';
 import {
   installLocalDaemonForHub,
   scanLocalDaemonForHub,
@@ -275,6 +276,7 @@ export default function LocalQuickCreateScreen({
   const [rechecking, setRechecking] = useState(false);
   const [recheckFeedback, setRecheckFeedback] = useState<{ tone: 'ok' | 'info' | 'error'; text: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [codexSetupKey, setCodexSetupKey] = useState<string | null>(null);
   const [installEntry, setInstallEntry] = useState<RuntimeInstallEntry>(() => idleInstallEntry(0));
   const [codexLoginSession, setCodexLoginSession] = useState<string | null>(null);
   const [codexLoginView, setCodexLoginView] = useState<LoginView | null>(null);
@@ -454,6 +456,9 @@ export default function LocalQuickCreateScreen({
   const unavailableOnWindows = windowsQuickCreateAlternatives(
     selectedDaemon, classifiedRuntimes, localScan, isWindowsTauriShell(Platform.OS),
   );
+  const showWindowsCodex = !!selectedItem?.isLocal && unavailableOnWindows.includes('Codex');
+  const windowsHostKey = scopeKey + '|' + selectedDaemon?.daemon_node_id;
+  const inCodexSetup = showWindowsCodex && codexSetupKey === windowsHostKey;
   // A pre-capability Hub can still return a Windows refusal on submit or on poll.
   const windowsRefusal = phase === 'error' && !!describeWindowsRuntimeRefusalError(statusMsg);
   const { primaryItems, advancedSelectable, onlyCompatibleSelectable } = useMemo(
@@ -613,6 +618,7 @@ export default function LocalQuickCreateScreen({
     setCodexLoginNote(null);
     setRecoveryOpen(false);
     setRecheckFeedback(null);
+    setCodexSetupKey(null);
     setSelectedDaemonId(daemonId);
     setCodexPermissionMode(DEFAULT_QUICK_CREATE_CODEX_PERMISSION);
     setHostMenuOpen(false);
@@ -1550,7 +1556,7 @@ export default function LocalQuickCreateScreen({
               {hostView.canShowForm && selectedDaemon ? (
                 <View style={styles.formFlow} testID="quick-create-form">
                   {/* 1. 选择 AI（等宽单列苹果分组白卡，零绿药丸、零蓝框） */}
-                  {primaryItems.length > 0 ? (
+                  {!inCodexSetup && primaryItems.length > 0 ? (
                     <View style={styles.section}>
                       <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>选择 AI</Text>
                       <View
@@ -1564,10 +1570,21 @@ export default function LocalQuickCreateScreen({
                     </View>
                   ) : null}
 
+                  {showWindowsCodex ? (
+                    <WindowsCodexSetup key={windowsHostKey} cfg={cfg} hostname={selectedDaemon.hostname}
+                      expanded={inCodexSetup} toggle={() => setCodexSetupKey(inCodexSetup ? null : windowsHostKey)}
+                      copy={copyCommand} copiedKey={copiedKey} onOpen={onCreated}
+                      busy={busy || codexInstallBusy || rechecking || codexLoginBusy} />
+                  ) : null}
+
                   {(unavailableOnWindows.length > 0 || windowsRefusal) ? (
                     <View style={styles.windowsGuidance} testID="quick-create-windows-guidance">
                       <Text style={[styles.softNoticeBody, { color: palette.textSecondary }]}>
-                        {unavailableOnWindows.length
+                        {showWindowsCodex
+                          ? (unavailableOnWindows.includes('OpenCode')
+                            ? '团队已有 Codex 或 OpenCode？登录后直接聊天，无需在本机重复创建。'
+                            : '团队已有 Codex？登录后直接聊天，无需在本机重复创建。')
+                          : unavailableOnWindows.length
                           ? `Windows 快速创建暂不支持 ${unavailableOnWindows.join(' 和 ')}，可连接团队的已有节点。`
                           : '这台 Windows 电脑不支持当前创建方式，可连接团队的已有节点。'}
                       </Text>
@@ -1606,6 +1623,8 @@ export default function LocalQuickCreateScreen({
                     </View>
                   ) : null}
 
+                  {/* The remaining fields and primary action belong to the daemon runtime, not standalone Codex. */}
+                  {!inCodexSetup && <>
                   {/* #6240 OpenCode 仅 V2 代际提示：绝不混发 V1 请求、绝不自动授权，直达高级向导 */}
                   {opencodeV2Info ? (
                     <View style={styles.softNoticeCard} testID="quick-create-opencode-v2-card">
@@ -2428,6 +2447,7 @@ export default function LocalQuickCreateScreen({
                       </Pressable>
                     );
                   })()}
+                  </>}
                 </View>
               ) : null}
             </>
