@@ -133,6 +133,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   }, [timelineMode, replayProgress]);
 
   const handleReplaySeek = useCallback((progress01: number) => {
+    if (!Number.isFinite(progress01)) return;
     setTimelineMode('replay');
     setReplayProgress(Math.max(0, Math.min(1, progress01)));
   }, []);

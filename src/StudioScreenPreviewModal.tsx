@@ -12,6 +12,8 @@ import {
   buildSafePageAtUrl,
   buildSafeScreenPageUrl,
   resolveScreenPageRevision,
+  resolveScrubberPressRatio,
+  resolveScrubberRangeValue,
   type StudioReplayClockState,
 } from './studio-hud-board-model';
 import type { StudioExternalPageRef, StudioPageAtResult } from './studio-model';
@@ -261,9 +263,8 @@ export default function StudioScreenPreviewModal({
                 accessibilityLabel={t('studio.replayScrubA11y')}
                 onLayout={e => setTrackWidth(e.nativeEvent.layout.width)}
                 onPress={e => {
-                  if (trackWidth > 0) {
-                    onReplaySeek(Math.max(0, Math.min(1, e.nativeEvent.locationX / trackWidth)));
-                  }
+                  const ratio = resolveScrubberPressRatio(e?.nativeEvent?.locationX, trackWidth);
+                  if (ratio !== null) onReplaySeek(ratio);
                 }}
                 style={{ flex: 1, height: 18, justifyContent: 'center', position: 'relative' }}
               >
@@ -284,9 +285,16 @@ export default function StudioScreenPreviewModal({
                     max: 1000,
                     value: Math.round(replayClock.progress01 * 1000),
                     'aria-label': t('studio.replayScrubA11y'),
+                    onClick: (ev: any) => { ev?.stopPropagation?.(); },
+                    onMouseDown: (ev: any) => { ev?.stopPropagation?.(); },
+                    onPointerDown: (ev: any) => { ev?.stopPropagation?.(); },
+                    onInput: (ev: any) => {
+                      const ratio = resolveScrubberRangeValue(ev?.target?.value, 1000);
+                      if (ratio !== null) onReplaySeek(ratio);
+                    },
                     onChange: (ev: any) => {
-                      const v = Number(ev?.target?.value ?? 0) / 1000;
-                      onReplaySeek(Math.max(0, Math.min(1, v)));
+                      const ratio = resolveScrubberRangeValue(ev?.target?.value, 1000);
+                      if (ratio !== null) onReplaySeek(ratio);
                     },
                     style: {
                       position: 'absolute',
