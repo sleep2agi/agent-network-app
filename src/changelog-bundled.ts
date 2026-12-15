@@ -8,6 +8,7 @@ export const BUNDLED_RELEASE_BODY: string = [
   "What's new in 0.2.738:",
   "",
   "- 桌面可以单独进 Studio，切换多个组织，并看到实时数据。",
+  "- 手机上的密钥授权能看清怎么恢复，列表也更紧凑。",
   "",
   "What's new in 0.2.737:",
   "",
