@@ -16,6 +16,8 @@ import StudioScreenPreviewModal from './StudioScreenPreviewModal';
 import StudioTopologyCanvas from './StudioTopologyCanvas';
 import { buildStudioTopology, computeStudioProgressStages } from './studio-canvas-model';
 import {
+  buildStudioHandoffFeed,
+  computeReplayRealTime,
   resolveBoardCardTarget,
   type StudioBoardFilter,
 } from './studio-hud-board-model';
@@ -49,6 +51,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   const [boardFilter, setBoardFilter] = useState<StudioBoardFilter>('all');
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [previewTarget, setPreviewTarget] = useState<{ pageId: string; commit: string | null } | null>(null);
+  const [timelineMode, setTimelineMode] = useState<'live' | 'replay'>('live');
+  const [replayPlaying, setReplayPlaying] = useState(false);
+  const [replaySpeed, setReplaySpeed] = useState<1 | 5 | 20>(5);
+  const [replayProgress, setReplayProgress] = useState(1);
 
   const allLabel = t('studio.orgAll');
   const data = useStudioData(cfg, { allLabel, externalAdapters });
@@ -64,8 +70,72 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
     setSelectedCardId(null);
     setBoardFilter('all');
     setPreviewTarget(null);
+    setTimelineMode('live');
+    setReplayPlaying(false);
+    setReplayProgress(1);
     onSelectMember?.(null);
   }, [data.selectedOrgId, onSelectMember]);
+
+  const replayFeedForClock = useMemo(
+    () => buildStudioHandoffFeed({
+      liveFlowEvents: data.liveFlowEvents,
+      externalSnapshot: data.externalSnapshot,
+      useReplayEvents: true,
+      limit: 120,
+    }),
+    [data.liveFlowEvents, data.externalSnapshot],
+  );
+
+  const replayClock = useMemo(
+    () => computeReplayRealTime({
+      replayPlan: data.externalSnapshot?.replayPlan ?? null,
+      feed: replayFeedForClock,
+      progress01: replayProgress,
+    }),
+    [data.externalSnapshot?.replayPlan, replayFeedForClock, replayProgress],
+  );
+
+  useEffect(() => {
+    if (timelineMode !== 'replay' || !replayPlaying) return;
+    const stepMs = 400;
+    const durationSec = Math.max(60, replayClock.targetMinutes * 60);
+    const delta = (replaySpeed / durationSec) * (stepMs / 1000);
+    const timer = setInterval(() => {
+      setReplayProgress(prev => {
+        const next = prev + delta;
+        if (next >= 1) {
+          setReplayPlaying(false);
+          return 1;
+        }
+        return Number(next.toFixed(4));
+      });
+    }, stepMs);
+    return () => clearInterval(timer);
+  }, [timelineMode, replayPlaying, replaySpeed, replayClock.targetMinutes]);
+
+  const handleTimelineModeChange = useCallback((mode: 'live' | 'replay') => {
+    setTimelineMode(mode);
+    if (mode === 'live') {
+      setReplayPlaying(false);
+      setReplayProgress(1);
+    }
+  }, []);
+
+  const handleToggleReplayPlay = useCallback(() => {
+    if (timelineMode === 'live') {
+      setTimelineMode('replay');
+      setReplayProgress(0.15);
+      setReplayPlaying(true);
+    } else {
+      if (replayProgress >= 1) setReplayProgress(0.1);
+      setReplayPlaying(p => !p);
+    }
+  }, [timelineMode, replayProgress]);
+
+  const handleReplaySeek = useCallback((progress01: number) => {
+    setTimelineMode('replay');
+    setReplayProgress(Math.max(0, Math.min(1, progress01)));
+  }, []);
 
   const progressStages = useMemo(
     () => computeStudioProgressStages({
@@ -511,7 +581,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
           />
         </View>
 
-        {/* Right column: 448px Persistent Live HUD <-> Employee Inspector Drawer (PR 3 #6331) */}
+        {/* Right column: 448px Persistent Live HUD <-> Employee Inspector Drawer (PR 3 #6331 + PR 4 #6337) */}
         <StudioRightHud
           testID="studio-hud-zone"
           wide={wide}
@@ -526,10 +596,19 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
           onSelectMember={handleSelectMember}
           onSelectBoardCard={handleSelectBoardCard}
           onOpenScreenPreview={handleOpenScreenPreview}
+          timelineMode={timelineMode}
+          replayPlaying={replayPlaying}
+          replaySpeed={replaySpeed}
+          replayClock={replayClock}
+          onTimelineModeChange={handleTimelineModeChange}
+          onToggleReplayPlay={handleToggleReplayPlay}
+          onReplaySpeedChange={setReplaySpeed}
+          onReplaySeek={handleReplaySeek}
+          fetchPageAt={data.fetchPageAt}
         />
       </View>
 
-      {/* Sandboxed Live Screen Preview Modal (PR 3 #6331) */}
+      {/* Sandboxed Live Screen Preview Modal (PR 3 #6331 + PR 4 #6337 replay page-at sync) */}
       <StudioScreenPreviewModal
         visible={Boolean(previewTarget)}
         baseUrl={data.externalSnapshot?.baseUrl}
@@ -537,6 +616,12 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
         initialPageId={previewTarget?.pageId ?? null}
         initialCommit={previewTarget?.commit ?? null}
         onClose={() => setPreviewTarget(null)}
+        timelineMode={timelineMode}
+        replayPlaying={replayPlaying}
+        replayClock={replayClock}
+        onToggleReplayPlay={handleToggleReplayPlay}
+        onReplaySeek={handleReplaySeek}
+        fetchPageAt={data.fetchPageAt}
       />
     </View>
   );

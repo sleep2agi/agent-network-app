@@ -8,11 +8,13 @@ import type { OrgLiveFlowEvent } from './org-live-flow';
 import { buildStudioTopology } from './studio-canvas-model';
 import {
   buildEmployeeInspectorData,
+  buildSafePageAtUrl,
   buildSafeScreenPageUrl,
   buildStudioHandoffFeed,
   buildStudioHourlyPulse,
   checkStudioCopyRedlines,
   computeBoardFilterCounts,
+  computeReplayRealTime,
   detectLatestChangedScreen,
   filterStudioBoardItems,
   formatHonestTestSummary,
@@ -244,8 +246,96 @@ test('PR 3 redline guard verifies zero avatars on project board, zero forbidden 
   const modalSrc = readFileSync(new URL('./StudioScreenPreviewModal.tsx', import.meta.url), 'utf8');
   assert(modalSrc.includes('DialogFrame'));
   assert(modalSrc.includes('resolveScreenPageRevision'));
-  assert(modalSrc.includes('buildSafeScreenPageUrl'));
-  assert(modalSrc.includes('sandbox'));
+  assert.equal(modalSrc.includes('buildSafeScreenPageUrl'), true);
+  assert.equal(modalSrc.includes('buildSafePageAtUrl'), true);
+  assert.equal(modalSrc.includes('studio-preview-demo-badge'), true);
+  assert.equal(modalSrc.includes('studio-preview-replay-time'), true);
+  assert.equal(modalSrc.includes('sandbox'), true);
+
+  const hudSrc = readFileSync(new URL('./StudioRightHud.tsx', import.meta.url), 'utf8');
+  assert.equal(hudSrc.includes('studio-replay-real-time'), true);
+  assert.equal(hudSrc.includes('studio-replay-scrubber'), true);
 });
 
-console.log(`${passed}/7 studio HUD & board tests passed`);
+await (async () => {
+  // legion-v4: replay-plan, replay events, real-time clock interpolation, page-at X-Page-Commit/X-Page-Ts & fallback
+  const v4Adapter = createHttpStudioAdapter({
+    id: 'mes-v4',
+    baseUrl: 'http://127.0.0.1:8811',
+    fetcher: (async (url: any) => {
+      const s = String(url);
+      if (s.endsWith('/api/screen/snapshot')) {
+        return new Response(JSON.stringify({ title: 'MES', dev_ledger: { commits: 42, handoffs: 18, artifacts: 31 } }), { status: 200 });
+      }
+      if (s.endsWith('/api/screen/pages')) {
+        return new Response(JSON.stringify({ pages: [{ id: 'wo', name: 'Workorder', path: '/workorder.html', revisions: ['c1', 'c2'] }] }), { status: 200 });
+      }
+      if (s.includes('/api/screen/replay-plan?target_minutes=60')) {
+        return new Response(JSON.stringify({
+          target_minutes: 60,
+          start_ts: '2026-12-14T22:00:00+08:00',
+          end_ts: '2026-12-15T06:00:00+08:00',
+          total_events: 80,
+          compression_ratio: 8,
+        }), { status: 200 });
+      }
+      if (s.includes('/api/screen/events?mode=replay&duration_minutes=60')) {
+        return new Response(JSON.stringify({
+          events: [
+            { id: 'r1', type: 'task.dispatch', from: 'cmd', to: 'be1', ts: '2026-12-14T22:30:00+08:00', label: 'Start shift' },
+            { id: 'r2', type: 'git.merge', from: 'be1', to: 'cmd', ts: '2026-12-15T01:14:00+08:00', label: 'Merge core' },
+          ],
+        }), { status: 200 });
+      }
+      if (s.includes('/api/screen/page-at?')) {
+        return new Response('<html>ok</html>', {
+          status: 200,
+          headers: { 'X-Page-Commit': 'abc12345', 'X-Page-Ts': '2026-12-15T01:14:00+08:00' },
+        });
+      }
+      return new Response('', { status: 404 });
+    }) as typeof fetch,
+  });
+
+  const snap = await v4Adapter.fetchSnapshot(new AbortController().signal);
+  assert(snap);
+  assert.equal(snap.replayPlan?.targetMinutes, 60);
+  assert.equal(snap.replayPlan?.startTs, '2026-12-14T22:00:00+08:00');
+  assert.equal(snap.replayEvents?.length, 2);
+
+  // Clock interpolation at 40.4167% between 22:00 and 06:00 (+08:00) lands cleanly on 2026-12-15 01:14
+  const feed = buildStudioHandoffFeed({ liveFlowEvents: [], externalSnapshot: snap, useReplayEvents: true });
+  const clock = computeReplayRealTime({
+    replayPlan: snap.replayPlan,
+    feed,
+    progress01: (3 * 60 + 14) / (8 * 60),
+  });
+  assert.equal(clock.displayTime, '2026-12-15 01:14');
+  assert.equal(clock.targetMinutes, 60);
+  assert(clock.tsIso);
+
+  // Time-based replay slicing respects real timestamp clock
+  const sliced = sliceHandoffFeedForReplay(feed, 'replay', 0.5, '2026-12-15T00:00:00+08:00');
+  assert.equal(sliced.length, 1);
+  assert.equal(sliced[0]?.id, 'ext-r1');
+
+  // page-at parses X-Page-Commit & X-Page-Ts headers and builds safe URL
+  const pageAt = await v4Adapter.fetchPageAt!('/workorder.html', clock.tsIso!, new AbortController().signal);
+  assert.equal(pageAt?.commit, 'abc12345');
+  assert.equal(pageAt?.pageTs, '2026-12-15T01:14:00+08:00');
+  assert.equal(buildSafePageAtUrl('javascript:alert(1)', '/workorder.html', clock.tsIso), null);
+  assert(buildSafePageAtUrl('http://127.0.0.1:8811', '/workorder.html', clock.tsIso)?.includes('/api/screen/page-at?screen=%2Fworkorder.html'));
+
+  // Graceful null fallback when page-at is unreachable
+  const downAdapter = createHttpStudioAdapter({
+    id: 'mes-down',
+    baseUrl: 'http://127.0.0.1:8811',
+    fetcher: (async () => { throw new Error('ECONNREFUSED'); }) as typeof fetch,
+  });
+  assert.equal(await downAdapter.fetchPageAt!('/workorder.html', clock.tsIso!, new AbortController().signal), null);
+
+  passed += 1;
+  console.log('PASS legion-v4 replay-plan, real-time clock, replay events, page-at headers and fallback');
+})();
+
+console.log(`${passed}/8 studio HUD & board tests passed`);
