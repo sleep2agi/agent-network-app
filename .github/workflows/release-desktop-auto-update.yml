@@ -642,6 +642,10 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.743:
+            - Studio 回放进度条在桌面点击时不再跳回开头。
+            - CommHub SQLite 的时间戳按 UTC 读取。
+
             What's new in 0.2.742:
             - 手机端在节点聊天中点「＋」→「语音通话」，即可体验通话演示。点「模拟提问」查看示例回答，回答时可插话，也可以静音或挂断。
             - 演示只在本机播放示例字幕，不录音、不向节点发送指令。挂断后，之前的聊天草稿会保留。
