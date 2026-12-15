@@ -336,7 +336,7 @@ export const chatTranslations = {
   'chat.info.agyLoginState.needs_login': ['未登录 · 去登录', 'Sign in required'],
   'chat.info.agyLoginState.unknown': ['状态未知 · 登录/切号', 'Unknown · Sign in'],
   'chat.info.codexLogin': ['Codex 账号', 'Codex account'],
-  'chat.info.codexModelSource': ['模型来源', 'Model source'],
+  'chat.info.codexModelSource': ['模型与来源', 'Model & source'],
   'chat.info.codexSourceNote': ['本节点使用 {provider}（官方额度暂不消耗）', 'Using {provider} (official quota not consumed)'],
   'chat.info.codexReturnOfficial': ['切回官方账号', 'Switch back to official account'],
   'chat.info.codexReturnOfficialResetA11y': ['切回官方账号，官方额度仍需等待重置', 'Switch back to official account, official quota still waiting for reset'],

@@ -358,6 +358,18 @@ export function resolveConfirmedCodexDisplay(input: {
   };
 }
 
+/** Keep the confirmed model visible even on older nodes that report no source.
+ * Account login, quota and a model name do not prove who handles requests. */
+export function codexSourceSummary(projection: CodexModelSourceProjection, activeModel?: string | null) {
+  const model = activeModel?.trim() || projection.source?.model?.trim() || null;
+  const known = projection.status !== 'unconfirmed';
+  return {
+    model,
+    detail: known ? projection.rowDetail : (model ?? '节点未上报'),
+    source: known ? projection.rowDetail : '节点未上报来源',
+  };
+}
+
 /**
  * Extract the authoritative Codex model source & switch capability across `/api/nodes/:id/config`,
  * `/api/nodes`, and `/api/status`.
@@ -428,7 +440,7 @@ export function resolveCodexSourceGate(input: {
     return {
       allowed: false,
       reason: 'upgrade_node',
-      message: '请升级节点后切换',
+      message: '节点暂未提供来源切换',
     };
   }
   if (input.requireConfirmedSource && !input.projection.source) {
