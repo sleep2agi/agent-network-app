@@ -48,6 +48,13 @@ check(keys({ os: 'android', desktop: false, attachEnabled: true, btwEntry: true 
 check(keys({ os: 'web', desktop: true, attachEnabled: true, btwEntry: true }) === 'album,file,btw', 'btwEntry on, desktop: 图片/文件/旁路提问');
 check(keys({ os: 'android', desktop: false, attachEnabled: false, btwEntry: true }) === 'btw', 'btwEntry on, attach off: only 旁路提问');
 check(cameraAvailable('android') && cameraAvailable('ios') && !cameraAvailable('web') && !cameraAvailable('windows'), 'camera only on native');
+for (const os of ['ios', 'android', 'web']) {
+  const env = { os, desktop: false, attachEnabled: true };
+  const base = cameraAvailable(os) ? 'album,file,camera' : 'album,file';
+  check(keys({ ...env, callDemo: true }) === base + ',call', os + ': agent call follows existing actions');
+  check(keys({ ...env, btwEntry: false }) === base, os + ': human chats have no call demo');
+  check(keys({ ...env, desktop: true, callDemo: true }) === 'album,file', os + ': desktop picker unchanged');
+}
 {
   const items = plusPanelItems({ os: 'android', desktop: false, attachEnabled: true, btwEntry: true });
   const byKey = Object.fromEntries(items.map(i => [i.key, i]));
@@ -72,6 +79,7 @@ check(!/Alert\.alert\([^)]*\[\s*\{\s*text:\s*'图片'/.test(chat), 'no 图片/�
   check(/key === 'album'\) \{[\s\S]*?pickGalleryMedia\(slots\)[\s\S]*?\.then\(appendAttachments\)/.test(run), '相册 multi-selects (pickGalleryMedia with the remaining slots) straight into the draft');
   check(run.includes("key === 'file') pickInto(pickDocument)"), '文件 calls pickDocument directly');
   check(run.includes("key === 'camera') pickInto(pickCameraPhoto)"), '拍照 calls pickCameraPhoto directly');
+  check(run.includes("key === 'call') setCallDemoOpen(true)"), 'call opens the local demo instead of a side thread');
   check(run.includes('appendAttachment(item)'), 'picked items land in the main composer draft');
   check(run.includes("plusEvent('itemPicked')"), 'a tap closes the panel');
   check(!run.includes('Alert.alert(\'发送'), 'no chooser inside runPlusItem');
