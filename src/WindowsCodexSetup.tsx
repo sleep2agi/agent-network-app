@@ -138,7 +138,7 @@ const s = StyleSheet.create({
   body: { fontSize: 13, lineHeight: 20 },
   details: { paddingTop: 14, paddingBottom: 10, borderTopWidth: 1, marginHorizontal: 14, gap: 12 },
   step: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  number: { width: 21, height: 21, lineHeight: 21, borderRadius: 11, overflow: 'hidden', fontSize: 12, fontWeight: '600', textAlign: 'center' },
+  number: { width: 21, height: 21, lineHeight: 21, borderRadius: radius.pill, overflow: 'hidden', fontSize: 12, fontWeight: '600', textAlign: 'center' },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   action: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, minHeight: 44, maxWidth: '100%', gap: 6, borderRadius: radius.control },
   label: { flexShrink: 1, fontSize: 13, lineHeight: 19, fontWeight: '600' },
