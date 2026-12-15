@@ -46,6 +46,11 @@ assert.deepEqual(parse(queue), { kind: 'openCodeQueue', milliseconds: 1800000 })
 assert.deepEqual(parse(reply), { kind: 'openCodeReply', milliseconds: 20000 });
 assert.deepEqual(parse(reply.replace('20 秒', '1500ms')), { kind: 'openCodeReply', milliseconds: 1500 });
 assert.equal(parse(queue, 'replied'), null);
+const exit = '[demo] opencode 错误: OpenCode v2 serve exited while the network turn was pending';
+assert.deepEqual(parse(exit), { kind: 'openCodeExited' });
+assert.equal(parse(exit, 'replied'), null);
+assert.equal(parse(exit.replace('demo', 'other')), null);
+assert.equal(parse(exit + ' extra'), null);
 for (const raw of [queue + ' extra', '引用 ' + reply, queue.replace('demo', 'other'), reply.replace('没有被中止', '已经中止'), 'queue timeout']) {
   assert.equal(parse(raw), null);
 }

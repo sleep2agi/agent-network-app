@@ -23,6 +23,7 @@ function describeWait(notice: WaitNotice) {
     case 'notSubmitted': return [t('chat.codexIdle.unsent'), t('chat.codexIdle.unsentNote')];
     case 'openCodeQueue': return [t('chat.openCodeWait.queue'), t('chat.openCodeWait.queueNote', { time: duration(notice.milliseconds) })];
     case 'openCodeReply': return [t('chat.openCodeWait.reply'), t('chat.openCodeWait.replyNote', { time: duration(notice.milliseconds) })];
+    case 'openCodeExited': return [t('chat.openCodeWait.exited'), t('chat.openCodeWait.exitedNote')];
   }
 }
 
@@ -30,7 +31,7 @@ export default function ChatWaitNotice({ notice, original }: { notice: WaitNotic
   useTranslation();
   const [expanded, setExpanded] = useState(false);
   const waiting = notice.kind === 'idle' || notice.kind === 'openCodeReply';
-  const prefix = 'milliseconds' in notice ? 'chat-opencode-wait' : 'chat-codex-wait';
+  const prefix = notice.kind.startsWith('openCode') ? 'chat-opencode-wait' : 'chat-codex-wait';
   const [title, reason] = describeWait(notice);
   return (
     <View testID={`${prefix}-notice`} style={{ gap: 6 }}>

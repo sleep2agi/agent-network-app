@@ -5,6 +5,7 @@ import { useTranslation } from './i18n-react';
 import './i18n-chat';
 import './i18n-tasks';
 import TaskExecutionNotice from './TaskExecutionNotice';
+import ChatReceiptCheck from './ChatReceiptCheck';
 import { taskExecutionState } from './task-execution';
 import ModalKeyboardAvoider from './ModalKeyboardAvoider';
 import { PanResponder, ActivityIndicator, Alert, AppState, BackHandler, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StatusBar, StyleSheet, useWindowDimensions, View } from 'react-native';
@@ -5215,7 +5216,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     ? t('chat.waiting.openCodeAwaitingTitle')
     : subtitleWaitingState?.stage === 'submitted'
       ? t('chat.waiting.openCodeSubmittedTitle')
-      : null;
+      : subtitleWaitingState?.stage === 'delivered' && subtitleWaitingState.runtimeName === 'OpenCode'
+        ? t('chat.receipt.open')
+        : null;
   const subtitle = openCodeQueueTitle ?? (subtitleWaitingState?.stage === 'thinking'
     ? (subtitleWaitingState.detail
       ? stripInternalProcessJargon(subtitleWaitingState.detail, t('chat.waiting.thinking'))
@@ -6833,6 +6836,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                     return (
                       <>
                         <TaskExecutionNotice task={item} chatMode runtime={targetRuntime} sessionStatus={sessionStatus} isLatestWaiting={rowKey === activeExecutingKey || isLatestRow} hasEarlierActiveTask={rowHasEarlierActive} nowMs={waitingNowMs} />
+                        {isLatestRow && item.task_id && latestWaitingState?.runtimeName === 'OpenCode'
+                          && ['delivered', 'queued', 'submitted', 'awaiting'].includes(latestWaitingState.stage) ? (
+                          <ChatReceiptCheck key={JSON.stringify([localChatScope, rowKey, latestWaitingState.stage, item.status])}
+                            cfg={cfg} taskId={item.task_id} />
+                        ) : null}
                         {failedTaskDiag ? renderProviderErrorBar(failedTaskDiag, `task-${rowKey}`) : null}
                       </>
                     );

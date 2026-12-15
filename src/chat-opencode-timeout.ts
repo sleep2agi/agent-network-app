@@ -1,4 +1,6 @@
-export type OpenCodeWaitNotice = { kind: 'openCodeQueue' | 'openCodeReply'; milliseconds: number };
+export type OpenCodeWaitNotice =
+  | { kind: 'openCodeQueue' | 'openCodeReply'; milliseconds: number }
+  | { kind: 'openCodeExited' };
 
 // Only translate complete failures from the OpenCode bridge. An aborted
 // session, partial answer, quote or different sender must retain its own text.
@@ -10,6 +12,9 @@ export function openCodeWaitNotice(
   const raw = (item.result ?? item.reply ?? '').trim();
   const tag = `[${alias}] `;
   const text = raw.startsWith(tag) ? raw.slice(tag.length) : raw;
+  if (text === 'opencode 错误: OpenCode v2 serve exited while the network turn was pending') {
+    return { kind: 'openCodeExited' };
+  }
   const suffix = '可用 OPENCODE_TIMEOUT_MS 或 config.json flags.timeout / flags.opencodeTimeoutMs 调整（单位 ms，0 = 不设上限）。';
   if (!text.endsWith(suffix)) return null;
   const body = text.slice(0, -suffix.length);
