@@ -549,6 +549,15 @@ for (const cfg of matrix) {
     if (cfg.phone && m.headRowRect) {
       lefts.push(m.headRowRect.left);
       rights.push(m.headRowRect.right);
+      const group = page.getByTestId('agents-group-by-toggle');
+      const create = page.getByTestId('agents-create-node');
+      const [g, a] = await Promise.all([group.boundingBox(), create.boundingBox()]);
+      ck(`${cfg.tag}: 分组和新建各有独立的 44px 触控区`,
+        g && a && [g, a].every(r => r.width >= 44 && r.height >= 44) && a.x - g.x - g.width >= 8);
+      await group.tap({ position: { x: Math.floor(g.width) - 2, y: 22 } });
+      await page.getByTestId('agents-group-by-options').waitFor();
+      await group.tap();
+      await page.getByTestId('agents-group-by-options').waitFor({ state: 'hidden' });
     } else if (!cfg.phone && m.searchRect) {
       lefts.push(m.searchRect.left);
       rights.push(m.searchRect.right);

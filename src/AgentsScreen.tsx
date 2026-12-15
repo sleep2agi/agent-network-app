@@ -1326,6 +1326,12 @@ export default function AgentsScreen({
 
   // #6179：搜索框到最后一组共用一张连续画布（warm-glow 保持透光让出，其余主题实底 colors.bg）。
   const listChromeBg = glass || mobileGlowActive() ? 'transparent' : colors.bg;
+  const phoneField = {
+    backgroundColor: themeMode() === 'light' ? colors.card : colors.subtleFill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    borderRadius: radius.pill,
+  };
   const outerInset = agentListOuterInset({
     compact,
     isNarrow,
@@ -1487,14 +1493,7 @@ export default function AgentsScreen({
             {isNarrow && !query ? (
               <Text style={[styles.listHeader, { flex: 1 }]} numberOfLines={1}>{`${sessions.length} 个`}</Text>
             ) : sessions.length > 10 || query ? (
-              <View style={[
-                rowStyles.searchBox,
-                {
-                  backgroundColor: themeMode() === 'light' ? colors.card : colors.subtleFill,
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: colors.border,
-                },
-              ]}>
+              <View style={[rowStyles.searchBox, phoneField]}>
                 <Ionicons name="search" size={16} color={colors.textMuted} />
                 <TextInput
                   style={[rowStyles.searchInput, { color: colors.text }]}
@@ -1515,21 +1514,29 @@ export default function AgentsScreen({
             ) : (
               <Text style={[styles.listHeader, { flex: 1 }]}>{`${sessions.length} 个 agent${headerViewSuffix(viewGroupBy)}`}</Text>
             )}
-            {/* 分组视图切换(0.477):窄态自动隐藏以给头像与名称留空间。 */}
-            {!isNarrow ? <ToggleGroupBy groupBy={viewGroupBy} open={groupMenuOpen} onToggle={() => setGroupMenuOpen(v => !v)} prefixFallback={viewGroupBy === 'department' && !deptTreeView} phoneStyle /> : null}
-            <Pressable
-              onPress={onOpenPicker}
-              hitSlop={10}
-              accessibilityLabel="新建节点"
-              style={({ pressed }) => [
-                styles.addBtn,
-                !isNarrow && rowStyles.phoneAddBtn,
-                !isNarrow && { backgroundColor: colors.accent },
-                pressed && { opacity: 0.6 },
-              ]}
-            >
-              <Ionicons name="add" size={22} color={isNarrow ? colors.accent : colors.onAccent} />
-            </Pressable>
+            {/* 搜索和工具栏等高。底板不接收点击，分组和新建各有独立的触控区。 */}
+            <View style={rowStyles.phoneTools}>
+              {!isNarrow ? (
+                <>
+                  <View pointerEvents="none" style={[rowStyles.phoneToolsSurface, phoneField]} />
+                  <ToggleGroupBy groupBy={viewGroupBy} open={groupMenuOpen} onToggle={() => setGroupMenuOpen(v => !v)} prefixFallback={viewGroupBy === 'department' && !deptTreeView} phoneStyle />
+                  <View pointerEvents="none" style={[rowStyles.phoneToolDivider, { backgroundColor: colors.border }]} />
+                </>
+              ) : null}
+              <Pressable
+                testID="agents-create-node"
+                onPress={onOpenPicker}
+                accessibilityRole="button"
+                accessibilityLabel="新建节点"
+                style={rowStyles.phoneAddBtn}
+              >
+                {({ pressed }) => (
+                  <View style={[rowStyles.phoneAddIcon, pressed && { backgroundColor: colors.tonalBg }]}>
+                    <Ionicons name="add" size={21} color={colors.accent} />
+                  </View>
+                )}
+              </Pressable>
+            </View>
           </View>
           {!isNarrow && groupMenuOpen ? <GroupByOptions groupBy={viewGroupBy} onPress={selectGroupBy} onClose={() => setGroupMenuOpen(false)} /> : null}
           {q ? <Text style={[styles.listHeader, rowStyles.searchCount]} testID="agents-search-count">{searchCountLabel(q, shownCount, sessions.length, registeredRows.length)}</Text> : null}
@@ -2416,24 +2423,16 @@ function ToggleGroupBy({ groupBy, open, onToggle, prefixFallback = false, phoneS
         accessibilityLabel={`${label}（${groupByHint(groupBy)}）`}
         accessibilityState={{ expanded: open }}
         onPress={onToggle}
-        hitSlop={GROUP_TOGGLE_HIT_SLOP}
+        hitSlop={phoneStyle ? 0 : GROUP_TOGGLE_HIT_SLOP}
         style={({ pressed }) => [
           phoneStyle
-            ? {
-                height: ds(34),
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 4,
-                paddingHorizontal: spacing.sm,
-                borderRadius: radius.control,
-                backgroundColor: open ? colors.tonalBg : 'transparent',
-              }
+            ? rowStyles.phoneGroupBtn
             : { height: GROUP_CHIP_VISUAL_HEIGHT, justifyContent: 'center', paddingHorizontal: 8, borderRadius: radius.pill, backgroundColor: colors.subtleFill },
           pressed && { opacity: 0.6 },
         ]}
       >
         <Text style={{ color: open ? colors.accent : colors.textSecondary, fontSize: phoneStyle ? 13 : 11, fontWeight: phoneStyle ? weight.medium : weight.regular }} numberOfLines={1}>{phoneStyle ? label.replace('分组 · ', '') : label}</Text>
-        {phoneStyle ? <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={12} color={open ? colors.accent : colors.textMuted} /> : null}
+        {phoneStyle ? <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={13} color={open ? colors.accent : colors.textSecondary} /> : null}
       </Pressable>
     </View>
   );
@@ -2471,19 +2470,26 @@ function GroupByOptions({ groupBy, onPress, onClose }: { groupBy: GroupBy; onPre
   );
 }
 
+const phoneFieldHeight = () => Math.max(ds(36), fs(type.body) + 14);
 const makeRowStyles = () => ({
   // Hub #3711 —— 机器别名：行内一小段弱化文字，不抢名字。
   machine: { fontSize: type.small, flexShrink: 1 },
   // #5501 —— 节点职责/签名摘要：只吃名字与时间之间的剩余空白，不挤名字、不挤时间戳。
   desc: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, ...listText('meta') },
-  head: { paddingHorizontal: ds(AGENT_ROW_PAD_X), paddingTop: spacing.xs, paddingBottom: spacing.xs },
+  head: { paddingHorizontal: ds(AGENT_ROW_PAD_X), paddingBottom: spacing.xs },
   headNarrow: { paddingHorizontal: ds(10), paddingTop: spacing.xs, paddingBottom: spacing.xs },
   headRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: ds(36) },
   narrowTabBar: { flexDirection: 'row', paddingHorizontal: ds(10), paddingBottom: spacing.xs },
   narrowTabResetTouch: { minHeight: AGENT_LIST_SEAM_METRICS.tabsTouchHeight, minWidth: AGENT_LIST_SEAM_METRICS.tabsTouchHeight, justifyContent: 'center', alignItems: 'flex-start' },
   narrowTabChip: { minHeight: ds(28), borderRadius: radius.pill, paddingHorizontal: ds(10), alignItems: 'center', justifyContent: 'center' },
-  searchBox: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: ds(6), minHeight: ds(36), borderRadius: radius.pill, paddingHorizontal: ds(12) },
-  phoneAddBtn: { width: ds(34), height: ds(34), borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', padding: 0 },
+  searchBox: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: ds(6), paddingHorizontal: ds(12) },
+  phoneTools: { flexDirection: 'row', alignItems: 'center' },
+  phoneToolsSurface: { position: 'absolute', left: 0, right: 0, height: phoneFieldHeight() + 2 * StyleSheet.hairlineWidth },
+  phoneGroupBtn: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: ds(12), paddingRight: ds(6) },
+  // 触控浏览器会把贴边落点吸附到相邻按钮，分隔线两边留出空隙。
+  phoneToolDivider: { width: 1, height: ds(16), marginHorizontal: 4 },
+  phoneAddBtn: { minWidth: 44, minHeight: 44, paddingRight: 4, alignItems: 'center', justifyContent: 'center' },
+  phoneAddIcon: { width: ds(30), height: ds(30), borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   deptListShell: {
     overflow: 'visible' as const,
   },
@@ -2546,7 +2552,7 @@ const makeRowStyles = () => ({
   deptSubCardTitle: { fontSize: 13, lineHeight: 19, fontWeight: weight.medium },
   deptUnreadText: { fontSize: 12, lineHeight: 18, fontWeight: weight.medium, fontVariant: ['tabular-nums'] as Array<'tabular-nums'>, flexShrink: 0 },
   deptCountText: { fontSize: 12, lineHeight: 18, fontWeight: weight.regular, fontVariant: ['tabular-nums'] as Array<'tabular-nums'>, flexShrink: 0, marginLeft: 'auto' as const },
-  searchInput: { flex: 1, minWidth: 0, fontSize: type.body, paddingVertical: 0, height: Math.max(ds(36), fs(type.body) + 14) },
+  searchInput: { flex: 1, minWidth: 0, fontSize: type.body, paddingVertical: 0, height: phoneFieldHeight() },
   searchCount: { marginTop: spacing.xs },
   // 服务器页带来的筛选:一行小胶囊,只在有筛选时出现(平时列表不变)。
   filterBar: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, paddingHorizontal: ds(AGENT_ROW_PAD_X), paddingVertical: spacing.xs },
