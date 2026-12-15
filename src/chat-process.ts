@@ -1179,17 +1179,22 @@ export function buildRemoteProcessTurn(input: {
   const submittedMs = parseHubTimestampMs(task.runtime_submitted_at);
   const consumedMs = parseHubTimestampMs(task.consumed_at);
   const rt = waiting.runtimeName;
-  const remoteStage = waiting.remoteStage ?? normalizeRemoteStageKind(task.stage);
-  const remoteDetail = waiting.detail ?? normalizeRemoteStageDetail(task.detail);
+  const reportedStage = waiting.remoteStage ?? normalizeRemoteStageKind(task.stage);
+  const staleStart = rt === 'OpenCode' && reportedStage === 'starting' && consumedMs !== null;
+  const remoteStage = staleStart ? 'thinking' : reportedStage;
+  const remoteDetail = staleStart ? null : waiting.detail ?? normalizeRemoteStageDetail(task.detail);
   const reportedStepCount = waiting.stepCount ?? normalizeRemoteStepCount(task.step_count);
   const isRemoteExecuting = remoteStage === 'thinking' || remoteStage === 'tool' || remoteStage === 'responding';
   // #6006 根治「假正在启动」：只要 runtime_submitted_at / consumed_at 已落盘或收到远程执行态，
   // 绝不可再回显「正在启动」或慢启动提示（即使调用方误传 starting，也强制按已提交执行处理）。
   const hasSubmitted = Boolean(submittedMs !== null || consumedMs !== null || waiting.stage === 'thinking' || isRemoteExecuting);
-  const effectiveStage = hasSubmitted ? 'thinking' : waiting.stage;
+  const awaitingOpenCode = rt === 'OpenCode' && consumedMs === null && !isRemoteExecuting
+    && (waiting.stage === 'submitted' || waiting.stage === 'awaiting');
+  const effectiveStage = hasSubmitted && !awaitingOpenCode ? 'thinking' : waiting.stage;
   const slowStartHint = effectiveStage === 'starting' && !hasSubmitted && waiting.showSlowHint;
   // #6025: 一旦任务真正进入执行（带 started_at），计时起点锚定在 started_at，不把排队等待时间算进启动/思考耗时。
-  const runOriginMs = effectiveStage === 'starting' || effectiveStage === 'thinking'
+  const runOriginMs = rt === 'OpenCode' && consumedMs !== null ? consumedMs
+    : effectiveStage === 'starting' || effectiveStage === 'thinking'
     ? (startedMs ?? createdMs)
     : createdMs;
 
@@ -1332,8 +1337,10 @@ export function buildRemoteProcessTurn(input: {
       },
     ];
     headline = startLabel;
-  } else if (effectiveStage === 'queued') {
-    const queuedLabel = t('chat.waiting.queued');
+  } else if (effectiveStage === 'queued' || awaitingOpenCode) {
+    const queuedLabel = effectiveStage === 'submitted' ? t('chat.waiting.openCodeSubmitted')
+      : effectiveStage === 'awaiting' ? t('chat.waiting.openCodeAwaiting')
+      : rt === 'OpenCode' ? t('chat.waiting.openCodeQueued') : t('chat.waiting.queued');
     steps = [
       {
         id: `${taskId}-queued`,

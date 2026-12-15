@@ -9,6 +9,8 @@ import { taskExecutionState, type TaskDiagnostic } from './task-execution';
 import { resolveChatWaitingState } from './chat-waiting-stage';
 import { stripInternalProcessJargon } from './chat-process';
 import { colors, spacing } from './theme';
+import { parseHubTime } from './time';
+import { Ionicons } from './icons';
 
 /** Pure receipt view: chat/list reuse their existing poll, only detail reads diagnostic. */
 export default function TaskExecutionNotice({
@@ -37,10 +39,31 @@ export default function TaskExecutionNotice({
   if (chatMode) {
     const waiting = resolveChatWaitingState({ task, runtime, sessionStatus, isLatestWaiting, hasEarlierActiveTask, nowMs });
     if (!waiting) return null;
+    if (waiting.stage === 'awaiting' || waiting.stage === 'submitted') {
+      const submitted = waiting.stage === 'submitted';
+      const stamp = submitted ? parseHubTime(task.runtime_submitted_at ?? undefined) : null;
+      const clock = stamp && [stamp.getHours(), stamp.getMinutes()].map(v => String(v).padStart(2, '0')).join(':');
+      const label = submitted ? t('chat.waiting.openCodeSubmitted') : t('chat.waiting.openCodeAwaiting');
+      return (
+        <View testID={`chat-waiting-stage-${waiting.stage}`} style={{ marginTop: 5, alignItems: 'flex-end', gap: 3 }}>
+          <View style={{ flexDirection: 'row', gap: 4, alignItems: 'center' }}>
+            <Ionicons name="time-outline" size={14} color={colors.accent} />
+            <Text style={{ color: colors.textSecondary, fontSize: 12, textAlign: 'right', flexShrink: 1 }}>
+              {clock ? `${clock} · ${label}` : label}
+            </Text>
+          </View>
+          {isLatestWaiting ? (
+            <Text style={{ color: colors.textMuted, fontSize: 12, textAlign: 'right' }}>
+              {t('chat.waiting.openCodeConfirm')}
+            </Text>
+          ) : null}
+        </View>
+      );
+    }
     const label = waiting.stage === 'delivered'
       ? t('chat.waiting.delivered')
       : waiting.stage === 'queued'
-        ? t('chat.waiting.queued')
+        ? (waiting.runtimeName === 'OpenCode' ? t('chat.waiting.openCodeQueued') : t('chat.waiting.queued'))
         : waiting.stage === 'starting'
           ? (waiting.runtimeName ? t('chat.waiting.starting', { runtime: waiting.runtimeName }) : t('chat.waiting.startingGeneric'))
           : waiting.stage === 'thinking'

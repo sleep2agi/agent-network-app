@@ -77,8 +77,9 @@ import { layoutOs, useModalSafePadding } from './safe-area-runtime';
 import { withBasePadding } from './modal-safe-area';
 import { Ionicons } from './icons';
 import ChatSecretCard from './ChatSecretCard';
-import ChatCodexWaitNotice from './ChatCodexWaitNotice';
+import ChatWaitNotice from './ChatWaitNotice';
 import { codexWaitNotice } from './chat-codex-timeout';
+import { openCodeWaitNotice } from './chat-opencode-timeout';
 import { chatSecretRequestFromMeta, secretSavedAfter } from './chat-secret-request';
 import PromptPendingCard from './PromptPendingCard';
 import { nextPromptPendingOnPoll, type ParsedPromptPending } from './prompt-pending';
@@ -5086,8 +5087,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     : null;
   // #6056 — 解耦「当前正在执行消息」与「最新排队消息」：后续补发排队消息绝不顶掉正在执行消息的详细过程面板。
   const activeExecutingMsg = useMemo(
-    () => selectActiveExecutingMessage(waitingUserMsgs),
-    [waitingUserMsgs],
+    () => selectActiveExecutingMessage(waitingUserMsgs, targetRuntime),
+    [waitingUserMsgs, targetRuntime],
   );
   const activeExecutingKey = activeExecutingMsg ? msgKey(activeExecutingMsg) : null;
   const executingHasEarlierActive = activeExecutingMsg
@@ -5210,7 +5211,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       Date.now() - new Date(`${m.created_at.replace(' ', 'T')}Z`).getTime() < 10 * 60 * 1000,
   );
   const subtitleWaitingState = executingWaitingState ?? latestWaitingState;
-  const subtitle = subtitleWaitingState?.stage === 'thinking'
+  const openCodeQueueTitle = subtitleWaitingState?.stage === 'awaiting'
+    ? t('chat.waiting.openCodeAwaitingTitle')
+    : subtitleWaitingState?.stage === 'submitted'
+      ? t('chat.waiting.openCodeSubmittedTitle')
+      : null;
+  const subtitle = openCodeQueueTitle ?? (subtitleWaitingState?.stage === 'thinking'
     ? (subtitleWaitingState.detail
       ? stripInternalProcessJargon(subtitleWaitingState.detail, t('chat.waiting.thinking'))
       : t('chat.waiting.thinking'))
@@ -5224,7 +5230,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           ? t('chat.processing')
           : sessionStatus
             ? t(sessionStatus === 'working' || sessionStatus === 'running' ? 'chat.statusWorking' : sessionStatus === 'offline' ? 'chat.statusOffline' : 'chat.statusOnline')
-            : '';
+            : '');
   const backgroundTarget = sessionControlTarget(cfg, controlSession, alias);
 
   // One tap = one action (no intermediate 「发送附件」 Alert any more). Picked items go
@@ -6184,7 +6190,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                           styles.subtitle,
                           headerLayout.isPhone && styles.subtitleMobile,
                           { marginTop: 0, flexShrink: headerLayout.isPhone ? 1 : 0 },
-                          processing && { color: colors.accent },
+                          (processing || !!openCodeQueueTitle) && { color: colors.accent },
                           sessionStatus === 'offline' && !processing && { color: colors.textMuted },
                         ]}
                         numberOfLines={1}
@@ -6676,7 +6682,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                             const replyBody = stripRenderedAttachmentBoilerplate(stripAttachmentPlaceholder(cleanAttachmentDebugText(replyQuoted.body), replyViews.length > 0), replyRenderedNames);
                             const att = renderAttachments(replyViews);
                             const waitNotice = !replyOutgoing && !item._proactive && !item.late && !replyViews.length
-                              ? codexWaitNotice(item, alias) : null;
+                              ? codexWaitNotice(item, alias) ?? openCodeWaitNotice(item, alias) : null;
                             return (
                               <>
                                 {secretCard ? (
@@ -6700,7 +6706,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                                     onSaved={sendPlainText}
                                   />
                                 ) : waitNotice ? (
-                                  <ChatCodexWaitNotice key={item.task_id} notice={waitNotice} original={item.result ?? item.reply ?? ''} />
+                                  <ChatWaitNotice key={item.task_id} notice={waitNotice} original={item.result ?? item.reply ?? ''} />
                                 ) : replyBody ? (
                                   <MarkdownMessage foldLong contentWidth={Math.max(1, replyCap.maxWidth - 2 * spacing.lg - (item.late ? spacing.sm + 3 : 0))}
                                     mouse={pointer || (Platform.OS === 'web' && globalThis.matchMedia?.('(pointer: fine)').matches)}>{replyBody}</MarkdownMessage>
