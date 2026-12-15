@@ -4,7 +4,7 @@ import { Text, TextInput } from './ui-text';
 import { colors, onThemeChange, spacing, type as typeScale, radius, weight } from './theme';
 import { Ionicons } from './icons';
 import AliasAvatar from './AliasAvatar';
-import { requestProfileCard } from './profile-card-bus';
+import { requestProfileCard, setProfileCardDepartmentListener } from './profile-card-bus';
 import DialogFrame from './DialogFrame';
 import { listenEscapeClose } from './escape-close';
 import { fetchScopedStatus, type HubConfig } from './api';
@@ -117,6 +117,16 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
   // 部门详情页签:Agent / 成员(人)。换部门时保持在同一个页签。
   const [deptTab, setDeptTab] = useState<'agents' | 'people'>('agents');
   const focusDept = (id: string | null) => { setView('dept'); setFocus(id); };
+  // #6140：名片内点击「部门」蓝链时直接定位到组织树对应部门。
+  useEffect(() => {
+    setProfileCardDepartmentListener((deptId) => {
+      if (!deptId) return false;
+      setView('dept');
+      setFocus(deptId);
+      return true;
+    });
+    return () => setProfileCardDepartmentListener(null);
+  }, []);
   // #6128 — 手机端外层单列滚动，切换部门或切页（列表 ↔ 部门详情 ↔ 架构图）时将外层 ScrollView 滚回顶。
   useEffect(() => {
     if (p.phone) p.onScrollTop?.();
@@ -692,7 +702,7 @@ function PhoneDepartmentList(p: { data: AgentOrgData; placed: PlacedAgent[]; onF
         accessibilityRole="button"
         accessibilityLabel={t('profileCard.open', { name: a.alias })}
         hitSlop={6}
-        onPress={e => { e.stopPropagation?.(); requestProfileCard(a.alias, a.nodeId); }}
+        onPress={e => { e.stopPropagation?.(); requestProfileCard(a.alias, a.nodeId, e); }}
         style={({ focused, pressed }: PressableStateCallbackType & { focused?: boolean }) => [
           styles.phoneAgentAvatarHit,
           focused && styles.agentAvatarFocused,
@@ -1084,7 +1094,7 @@ function AgentLine(p: { agent: PlacedAgent; fill?: boolean; onMove?: () => void;
             accessibilityRole="button"
             accessibilityLabel={t('profileCard.open', { name: agent.alias })}
             hitSlop={7}
-            onPress={e => { e.stopPropagation?.(); requestProfileCard(agent.alias, agent.nodeId); }}
+            onPress={e => { e.stopPropagation?.(); requestProfileCard(agent.alias, agent.nodeId, e); }}
             style={({ focused, pressed }: PressableStateCallbackType & { focused?: boolean }) => [
               styles.agentAvatarFillHit,
               focused && styles.agentAvatarFocused,
@@ -1124,7 +1134,7 @@ function AgentLine(p: { agent: PlacedAgent; fill?: boolean; onMove?: () => void;
       accessibilityRole="button"
       accessibilityLabel={t('profileCard.open', { name: agent.alias })}
       hitSlop={4}
-      onPress={e => { e.stopPropagation?.(); requestProfileCard(agent.alias, agent.nodeId); }}
+      onPress={e => { e.stopPropagation?.(); requestProfileCard(agent.alias, agent.nodeId, e); }}
       style={({ focused, pressed }: PressableStateCallbackType & { focused?: boolean }) => [
         styles.agentAvatarHit,
         stale !== null && { opacity: 0.45 },

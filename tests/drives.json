@@ -653,6 +653,10 @@
       "kind": "stub",
       "secs": 40
     },
+    "profile-card-feishu-6140/drive.mjs": {
+      "kind": "stub",
+      "secs": 45
+    },
     "node-permission-simple/drive.mjs": {
       "kind": "stub",
       "secs": 45

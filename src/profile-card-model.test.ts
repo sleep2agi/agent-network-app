@@ -8,7 +8,12 @@ import {
   performanceView,
   hasDuties,
   hasPerformanceDetails,
+  isProfileOnlineStatus,
+  formatDimensionWeight,
+  buildProfileNodeLink,
+  computeProfilePopoverPosition,
 } from './profile-card-model';
+import { extractAnchorRect } from './profile-card-bus';
 
 let pass = 0;
 let total = 0;
@@ -132,6 +137,42 @@ ck('无 tier 无 score → 空徽章', performanceBadge({}) === '');
 ck('只有 tier', performanceBadge({ tier: 'S' }) === 'S');
 ck('只有 score', performanceBadge({ score: 100 }) === '100');
 ck('维度存在但无徽章 → 仍生成视图', performanceView({ dimensions: [{ name: '质量', score: 1 }] })?.badge === '—');
+
+// #6140 1:1 飞书重构补充断言
+ck('grade 字段独立保留供 Header 副标展示', v.grade === 'P6' && v.gradeLine === 'P6 · 中级');
+ck('departmentId 与飞书风格部门路径保留', v.departmentId === 'd_1' && v.departmentDisplay === '知识库团队-工程-前端');
+const realDashPath = parseProfileCard({ ...full, department_path: 'TMAI-知识库团队（样板间）-产品设计组' });
+ck('现网连字符部门路径原样保留', realDashPath.departmentDisplay === 'TMAI-知识库团队（样板间）-产品设计组');
+ck('直属上级 displayName 优先取岗位名 alias', v.supervisor?.displayName === '通信牛' && v.supervisor?.label === 'A-1001');
+ck('在线态判定：online/idle/working 为绿，offline/空 为灰',
+  isProfileOnlineStatus('online')
+  && isProfileOnlineStatus('idle')
+  && isProfileOnlineStatus('working')
+  && !isProfileOnlineStatus('offline')
+  && !isProfileOnlineStatus(null),
+);
+const strPerf = performanceView({ tier: 'A', score: 88.5, fpy: '92%', dimensions: [{ name: '产出', weight: 35, score: 90 }] });
+ck('fpy 兼容字符串 "92%" 与权重整数 35', strPerf?.fpyLabel === '92%' && formatDimensionWeight(35) === '35%' && formatDimensionWeight(0.35) === '35%');
+ck('fpy 兼容小数 0.88 转 "88%"', v.performance?.fpyLabel === '88%');
+ck('个人链接格式对齐 anet://node/:id?emp=:empId', buildProfileNodeLink(v) === 'anet://node/n_1?emp=A-1024');
+
+// 桌面 Popover 锚定几何
+const pRight = computeProfilePopoverPosition({ viewportWidth: 1280, viewportHeight: 840, anchorRect: { x: 320, y: 400, width: 32, height: 32 } });
+ck('桌面 Popover 优先贴头像右侧', pRight.placement === 'right' && pRight.left === 362 && pRight.width === 416 && pRight.top >= 12);
+const pLeft = computeProfilePopoverPosition({ viewportWidth: 1280, viewportHeight: 840, anchorRect: { x: 1180, y: 200, width: 32, height: 32 } });
+ck('右侧空间不足自动翻到左侧', pLeft.placement === 'left' && pLeft.left === 754);
+const pBottom = computeProfilePopoverPosition({ viewportWidth: 1280, viewportHeight: 840, anchorRect: { x: 320, y: 780, width: 32, height: 32 } });
+ck('头像靠底时 Popover 自动上移避免裁切', pBottom.top + pBottom.maxHeight <= 828 && pBottom.maxHeight >= 400);
+const pCenter = computeProfilePopoverPosition({ viewportWidth: 1280, viewportHeight: 840, anchorRect: null });
+ck('无 anchorRect 时居中回退且宽度 416', pCenter.placement === 'center' && pCenter.left === 432 && pCenter.width === 416);
+
+// 锚点提取
+ck('extractAnchorRect 支持显式 rect / DOM currentTarget / pageX 回退',
+  extractAnchorRect({ x: 10, y: 20, width: 30, height: 30 })?.x === 10
+  && extractAnchorRect({ currentTarget: { getBoundingClientRect: () => ({ left: 50, top: 60, width: 32, height: 32 }) } })?.x === 50
+  && extractAnchorRect({ nativeEvent: { pageX: 100, pageY: 200 } })?.x === 82
+  && extractAnchorRect(null) === null,
+);
 
 console.log(`profile-card-model: ${pass}/${total} passed`);
 process.exit(pass === total ? 0 : 1);
