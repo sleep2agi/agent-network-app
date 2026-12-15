@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { HubTask } from './api';
-import { isPeerDispatch, peerActivity, peerHistory, recordPeerReport } from './peer-task-activity';
+import { isPeerDispatch, peerActivity, peerHistory, peerPreview, peerTimeline, recordPeerReport } from './peer-task-activity';
 
 const now = Date.parse('2026-12-14T15:00:00Z');
 const peer: HubTask = {
@@ -12,6 +12,18 @@ assert(isPeerDispatch(peer, true));
 assert(!isPeerDispatch({ ...peer, _proactive: true }, true));
 assert(!isPeerDispatch({ ...peer, from_node_id: null }, false));
 assert(!isPeerDispatch({ ...peer, task_id: '' }, true));
+assert.equal(peerPreview('已合入 **#128**，修改了 `app.ts`。'), '已合入 #128，修改了 app.ts。');
+assert.equal(peerPreview('见[进展](https://example.test/log?token=hidden_test_value)'), '见进展');
+assert(!peerPreview('token=TEST_PRIVATE_1234').includes('TEST_PRIVATE'));
+assert(!peerPreview('/home/sample/private/notes.md').includes('/home'));
+assert.equal(peerPreview('x'.repeat(500)), 'x'.repeat(119) + '…');
+assert.equal(peerPreview('  \n  '), '');
+assert.equal(peerTimeline(peer).durationMs, null);
+assert.equal(peerTimeline({ ...peer, completed_at: '2026-12-14 14:58:59' }).durationMs, null);
+const log = peerTimeline({ ...peer, started_at: '2026-12-14 14:59:01', runtime_submitted_at: 'invalid',
+  completed_at: '2026-12-14 15:05:00' });
+assert.deepEqual(log.stamps.map(entry => entry.key), ['created', 'started', 'arrived', 'finished']);
+assert.equal(log.durationMs, 360_000);
 assert(!isPeerDispatch({ ...peer, _failed: true }, true));
 assert(!isPeerDispatch({ ...peer, _pending: true }, false));
 const phase = (patch: Partial<HubTask>) => peerActivity({ ...peer, ...patch }, now).state;
