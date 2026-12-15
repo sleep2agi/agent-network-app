@@ -9,12 +9,12 @@
 //
 // 形态：<700dp 单屏聚焦（主形态）；≥700dp 单屏 + 右侧详情栏（部门 agent 列表 + 最近派活）。
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AppState, Platform, Pressable, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
+import { AppState, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Circle, G, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { Text } from './ui-text';
 import { fetchScopedStatus, fetchTasks, type HubConfig, type HubTask } from './api';
 import type { AgentOrgData, PlacedAgent } from './agent-org-model';
-import { buildClusters, buildEdges, breathRadius, clusterLabelLayout, clusterLabelScrim, clusterTintHex, corePosition, edgeEnds, fitClustersToCanvas, dotPositions, dotRadius, CORE, UNASSIGNED, type Cluster, type LiveAgent } from './live-org-model';
+import { buildClusters, buildEdges, buildNarrowClusters, breathRadius, clusterHaloRadius, clusterLabelLayout, clusterLabelScrim, clusterTintHex, corePosition, edgeEnds, fitClustersToCanvas, dotPositions, dotRadius, CORE, UNASSIGNED, type Cluster, type LiveAgent } from './live-org-model';
 import { buildStatusByAlias, liveAgentsFromPlaced } from './org-showcase-model';
 import { colors, radius, spacing, themeMode, type as typeScale, weight } from './theme';
 
@@ -74,17 +74,28 @@ export default function LiveOrgMapNative(p: {
   const agents: LiveAgent[] = useMemo(() => liveAgentsFromPlaced(p.placed, status), [p.placed, status]);
 
   const W = size.w, H = Math.max(0, size.h);
-  const clusters = useMemo(() => (W > 0 && H > 0 ? fitClustersToCanvas(buildClusters(p.data.departments, agents, root, W, H, { unassigned: '未归属', direct: '直属' }, 12), W, H) : []), [p.data.departments, agents, root, W, H]);
+  // ≥700dp：单屏 + 右侧详情栏（负责人 2026-11-20 定：<700 只单屏，600 时右栏会把簇压到 300 宽）。
+  const wide = (p.besideSidebar ? win.width - 272 : win.width) >= 700;
+  // #6340: 窄屏竖屏用无重叠竖屏行流布局（单人部门不画大空圈、标签不压圆点与邻簇、减少上下空白）；宽屏保留原布局。
+  const { clusters, canvasH } = useMemo(() => {
+    if (W <= 0 || H <= 0) return { clusters: [] as Cluster[], canvasH: H };
+    if (!wide) {
+      const res = buildNarrowClusters(p.data.departments, agents, root, W, H, { unassigned: '未归属', direct: '直属' });
+      return { clusters: res.clusters, canvasH: res.canvasHeight };
+    }
+    return {
+      clusters: fitClustersToCanvas(buildClusters(p.data.departments, agents, root, W, H, { unassigned: '未归属', direct: '直属' }, 12), W, H),
+      canvasH: H,
+    };
+  }, [p.data.departments, agents, root, W, H, wide]);
   const flow = useMemo(() => buildEdges(tasks, clusters, now, WINDOW_MS, TASK_LIMIT), [tasks, clusters, now]);
   const online = agents.filter(a => a.online).length;
   const dark = themeMode() === 'dark';
   const labelScrim = useMemo(() => clusterLabelScrim(dark), [dark]);
   const byId = useMemo(() => new Map(clusters.map(c => [c.id, c])), [clusters]);
-  const core = useMemo(() => corePosition(clusters, W, H), [clusters, W, H]);
+  const core = useMemo(() => corePosition(clusters, W, canvasH), [clusters, W, canvasH]);
   const maxCount = Math.max(1, ...flow.edges.map(e => e.count));
   const countLabel = flow.truncated ? `≥${flow.total}` : String(flow.total);
-  // ≥700dp：单屏 + 右侧详情栏（负责人 2026-11-20 定：<700 只单屏，600 时右栏会把簇压到 300 宽）。
-  const wide = (p.besideSidebar ? win.width - 272 : win.width) >= 700;
   const detailAgents = useMemo(() => clusters.flatMap(c => c.agents), [clusters]);
   const recent = flow.edges.slice(0, 3).map(e => ({
     key: `${e.from}>${e.to}`,
@@ -150,18 +161,21 @@ export default function LiveOrgMapNative(p: {
       {clusters.map(c => {
         const tint = clusterTint(c.hue, dark);
         return (
-          <Circle
-            key={`ring-${c.id}`}
-            cx={c.x}
-            cy={c.y}
-            r={c.r}
-            fill={colors.card}
-            fillOpacity={0.9}
-            stroke={tint}
-            strokeOpacity={0.65}
-            strokeWidth={1.2}
-            onPress={() => openCluster(c)}
-          />
+          <G key={`ring-${c.id}`} onPress={() => openCluster(c)}>
+            {!wide && c.r < 24 ? (
+              <Circle cx={c.x} cy={c.y} r={24} fill="transparent" />
+            ) : null}
+            <Circle
+              cx={c.x}
+              cy={c.y}
+              r={c.r}
+              fill={colors.card}
+              fillOpacity={0.9}
+              stroke={tint}
+              strokeOpacity={0.65}
+              strokeWidth={1.2}
+            />
+          </G>
         );
       })}
       {clusters.flatMap(c => dotPositions(c.agents.length, c.r).map((pos, i) => {
@@ -183,7 +197,7 @@ export default function LiveOrgMapNative(p: {
       {/* #5425: 标签图层严格置于所有圆点与光晕之后，配浅/深色半透明底板（scrim）与自适应字号/截断，
           避免大气泡圆点或邻簇光晕遮挡部门名与计数，也避免小气泡（如 SF 0/0 在跑）文案溢出。 */}
       {clusters.map(c => {
-        const lbl = clusterLabelLayout(c, `${c.online}/${c.agents.length} 在跑`, { width: W, height: H });
+        const lbl = clusterLabelLayout(c, `${c.online}/${c.agents.length} 在跑`, { width: W, height: canvasH });
         return (
           <G key={`label-${c.id}`} onPress={() => openCluster(c)}>
             <Rect
@@ -222,44 +236,50 @@ export default function LiveOrgMapNative(p: {
         );
       })}
     </>
-  ), [clusters, dark, labelScrim, W, H, openCluster, onOpenAgent]);
+  ), [clusters, dark, labelScrim, W, canvasH, wide, openCluster, onOpenAgent]);
+
+  const svgElement = W > 0 && canvasH > 0 ? (
+    <Svg width={W} height={canvasH} viewBox={`0 0 ${W} ${canvasH}`}>
+      {/* 派活线：静态虚线（不做持续流光） */}
+      {staticEdges}
+
+      {/* 部门簇呼吸光环（仅此层随低频节拍更新） */}
+      {clusters.map(c => {
+        const tint = clusterTint(c.hue, dark);
+        const r = c.online > 0 ? breathRadius(c.r, breath) : c.r;
+        return (
+          <Circle
+            key={`halo-${c.id}`}
+            cx={c.x}
+            cy={c.y}
+            r={clusterHaloRadius(r, !wide)}
+            fill={tint}
+            fillOpacity={dark ? 0.10 : 0.08}
+            onPress={() => openCluster(c)}
+          />
+        );
+      })}
+      {staticClustersAndDots}
+    </Svg>
+  ) : null;
 
   return (
-    <View style={{ flex: 1, minHeight: 0, paddingHorizontal: spacing.lg, paddingTop: spacing.lg }} testID="live-org-map-native">
-      <View style={{ flex: 1, minHeight: 0, flexDirection: wide ? 'row' : 'column', gap: spacing.lg }}>
+    <View style={{ flex: 1, minHeight: 0, paddingHorizontal: wide ? spacing.lg : spacing.md, paddingTop: wide ? spacing.lg : spacing.md }} testID="live-org-map-native">
+      <View style={{ flex: 1, minHeight: 0, flexDirection: wide ? 'row' : 'column', gap: wide ? spacing.lg : spacing.sm }}>
       <View style={{ flex: 1, minHeight: 0 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: spacing.md, flexWrap: 'wrap' }}>
+      <View style={{ flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'baseline' : 'flex-start', gap: wide ? spacing.md : 4, flexWrap: wide ? 'wrap' : 'nowrap' }}>
         <Text style={{ fontSize: 20, fontWeight: weight.strong, color: colors.text }}>组织在运转</Text>
         <Text style={{ color: colors.textSecondary, fontSize: typeScale.small }} testID="live-org-native-summary">
           <Text style={{ color: colors.text, fontWeight: weight.strong }}>{online}</Text> 在跑 · <Text style={{ color: colors.text, fontWeight: weight.strong }}>{agents.length}</Text> 个 Agent · 近 10 分钟 <Text style={{ color: colors.text, fontWeight: weight.strong }}>{countLabel}</Text> 次派活
         </Text>
       </View>
 
-      <View style={{ flex: wide ? 1 : 1, minHeight: 320 }} onLayout={onLayout} testID="live-org-native-canvas">
-        {W > 0 && H > 0 ? (
-          <Svg width={W} height={H} viewBox={`0 0 ${W} ${H}`}>
-            {/* 派活线：静态虚线（不做持续流光） */}
-            {staticEdges}
-
-            {/* 部门簇呼吸光环（仅此层随低频节拍更新） */}
-            {clusters.map(c => {
-              const tint = clusterTint(c.hue, dark);
-              const r = c.online > 0 ? breathRadius(c.r, breath) : c.r;
-              return (
-                <Circle
-                  key={`halo-${c.id}`}
-                  cx={c.x}
-                  cy={c.y}
-                  r={r + Math.max(8, r * 0.35)}
-                  fill={tint}
-                  fillOpacity={dark ? 0.10 : 0.08}
-                  onPress={() => openCluster(c)}
-                />
-              );
-            })}
-            {staticClustersAndDots}
-          </Svg>
-        ) : null}
+      <View style={{ flex: 1, minHeight: 320 }} onLayout={onLayout} testID="live-org-native-canvas">
+        {!wide && canvasH > H ? (
+          <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
+            {svgElement}
+          </ScrollView>
+        ) : svgElement}
       </View>
 
       </View>

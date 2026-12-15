@@ -141,6 +141,8 @@ export function dotRadius(clusterR: number, online: boolean): number {
 }
 
 export function dotPositions(n: number, r: number): { x: number; y: number }[] {
+  if (n <= 0) return [];
+  if (n === 1) return [{ x: 0, y: 0 }];
   const out: { x: number; y: number }[] = [];
   const inner = Math.max(4, r * 0.78);
   for (let i = 0; i < n; i++) {
@@ -148,6 +150,12 @@ export function dotPositions(n: number, r: number): { x: number; y: number }[] {
     out.push({ x: Math.cos(a) * rr, y: Math.sin(a) * rr });
   }
   return out;
+}
+
+/** 呼吸光晕半径：窄屏收紧光晕厚度避免相邻簇光晕互叠，宽屏/桌面保持原样（#6340）。 */
+export function clusterHaloRadius(r: number, narrow = false): number {
+  if (narrow) return r + Math.min(10, Math.max(5, r * 0.18));
+  return r + Math.max(8, r * 0.35);
 }
 
 // ── 原生（安卓/折叠屏）版共用的小几何：颜色与呼吸 ────────────────────────────
@@ -298,4 +306,152 @@ export function clusterLabelLayout(
       rx: Math.min(8, Math.round(height / 3)),
     },
   };
+}
+
+/**
+ * #6340 手机竖屏专用布局（不影响桌面 LiveOrgMap / buildClusters）：
+ * 1. 按真实人数比例给半径，0/1 人部门保持紧凑小圆（≤20dp），不再画成大空圈；
+ * 2. 每个部门按「光晕外径 + 下方双行标签底板」真实包围盒排布到竖屏行流里，保证圆圈、光晕、标签零重叠；
+ * 3. 自动利用竖屏高度，减少上下大片空白；部门过多时自然撑高 canvasHeight 交由 ScrollView 滚动。
+ */
+export function buildNarrowClusters(
+  depts: readonly LiveDept[],
+  agents: readonly LiveAgent[],
+  root: string | null,
+  width: number,
+  height: number,
+  labels: { unassigned: string; direct: string },
+): { clusters: Cluster[]; canvasHeight: number } {
+  if (width <= 0 || height <= 0) return { clusters: [], canvasHeight: Math.max(0, height) };
+
+  const byId = new Map(depts.map(d => [d.id, d]));
+  const hues = hueTable(depts);
+  const groups = new Map<string, LiveAgent[]>();
+  for (const a of agents) {
+    const b = bucketOf(a.departmentId, root, byId);
+    if (b === null) continue;
+    (groups.get(b) ?? groups.set(b, []).get(b)!).push(a);
+  }
+  for (const d of depts) if (d.parent_id === root && !groups.has(d.id)) groups.set(d.id, []);
+  if (!groups.size) return { clusters: [], canvasHeight: height };
+
+  const edgePad = 12;
+  const gapX = 16;
+  const gapY = 18;
+  const usableW = Math.max(120, width - edgePad * 2);
+  const maxLargeR = Math.min(64, Math.max(42, Math.floor((usableW - gapX) * 0.21)));
+
+  const radiusForCount = (n: number): number => {
+    if (n <= 0) return 15;
+    if (n === 1) return 18;
+    if (n <= 4) return Math.min(maxLargeR, 20 + (n - 1) * 3);
+    return Math.min(maxLargeR, Math.round(20 + Math.sqrt(n) * 3.8));
+  };
+
+  interface MeasuredItem {
+    id: string;
+    name: string;
+    hue: number;
+    r: number;
+    haloR: number;
+    agents: LiveAgent[];
+    online: number;
+    hasChildren: boolean;
+    halfW: number;
+    unitW: number;
+    aboveH: number;
+    belowH: number;
+  }
+
+  const measureCanvas = { width, height: Math.max(height, 1200) };
+  const items: MeasuredItem[] = [...groups.entries()].map(([id, list]) => {
+    const dept = byId.get(id.replace(/::direct$/, ''));
+    const name = id === UNASSIGNED
+      ? labels.unassigned
+      : id.endsWith('::direct')
+        ? `${dept?.name ?? ''} · ${labels.direct}`
+        : dept?.name ?? id;
+    const hue = id === UNASSIGNED ? -1 : hues.get(id.replace(/::direct$/, '')) ?? 190;
+    const online = list.filter(a => a.online).length;
+    const hasChildren = !!dept && !id.endsWith('::direct') && depts.some(d => d.parent_id === dept.id);
+    const r = radiusForCount(list.length);
+    const haloR = clusterHaloRadius(r, true);
+    const probeY = 200;
+    const lbl = clusterLabelLayout({ x: width / 2, y: probeY, r, name }, `${online}/${list.length} 在跑`, measureCanvas);
+    const halfW = Math.ceil(Math.max(haloR, lbl.scrim.width / 2));
+    const aboveH = Math.ceil(haloR);
+    const belowH = Math.ceil(Math.max(haloR, (lbl.scrim.y - probeY) + lbl.scrim.height));
+    return { id, name, hue, r, haloR, agents: list, online, hasChildren, halfW, unitW: halfW * 2, aboveH, belowH };
+  });
+
+  // 按人数从大到小排序，大簇先占视觉重心，小簇自然配对或收底。
+  items.sort((a, b) => b.agents.length - a.agents.length || a.name.localeCompare(b.name, 'zh'));
+
+  // 竖屏行流配对：每行最多 2 个常规簇（或最多 3 个 ≤24dp 的小簇），严格满足行宽 ≤ usableW。
+  const remaining = [...items];
+  const rows: MeasuredItem[][] = [];
+  while (remaining.length > 0) {
+    const first = remaining.shift()!;
+    const row: MeasuredItem[] = [first];
+    let usedW = first.unitW;
+    const maxPerRow = first.r <= 24 ? 3 : 2;
+    while (row.length < maxPerRow && remaining.length > 0) {
+      const idx = remaining.findIndex(cand => usedW + gapX + cand.unitW <= usableW);
+      if (idx < 0) break;
+      const [picked] = remaining.splice(idx, 1);
+      row.push(picked);
+      usedW += gapX + picked.unitW;
+    }
+    rows.push(row);
+  }
+
+  const rowMetrics = rows.map(row => {
+    const above = Math.max(...row.map(i => i.aboveH));
+    const below = Math.max(...row.map(i => i.belowH));
+    return { row, above, below, height: above + below };
+  });
+
+  const topPad = 14;
+  const bottomPad = 14;
+  const sumRowH = rowMetrics.reduce((s, rm) => s + rm.height, 0);
+  const minNeededH = topPad + bottomPad + sumRowH + gapY * Math.max(0, rowMetrics.length - 1);
+  const canvasHeight = Math.max(height, Math.ceil(minNeededH));
+
+  // 在竖屏可用高度内均匀舒展各行，既不挤在中间也不留上下大片空白。
+  const availInnerH = canvasHeight - topPad - bottomPad;
+  const extraH = Math.max(0, availInnerH - sumRowH);
+  const rowGap = rowMetrics.length > 1
+    ? Math.max(gapY, Math.min(72, Math.floor(extraH / (rowMetrics.length - 1))))
+    : 0;
+  const totalBlockH = sumRowH + rowGap * Math.max(0, rowMetrics.length - 1);
+  const startY = topPad + Math.min(Math.round(height * 0.08), Math.max(0, Math.floor((availInnerH - totalBlockH) / 2)));
+
+  const placed: Cluster[] = [];
+  let cursorY = startY;
+  for (const rm of rowMetrics) {
+    const rowCenterY = cursorY + rm.above;
+    const sumUnitW = rm.row.reduce((s, it) => s + it.unitW, 0);
+    const freeX = Math.max(0, usableW - sumUnitW);
+    const slotGap = freeX / (rm.row.length + 1);
+    let cursorX = edgePad + slotGap;
+
+    for (const it of rm.row) {
+      const cx = Math.min(width - edgePad - it.halfW, Math.max(edgePad + it.halfW, cursorX + it.halfW));
+      placed.push({
+        id: it.id,
+        name: it.name,
+        hue: it.hue,
+        x: Math.round(cx * 10) / 10,
+        y: Math.round(rowCenterY * 10) / 10,
+        r: it.r,
+        agents: it.agents,
+        online: it.online,
+        hasChildren: it.hasChildren,
+      });
+      cursorX += it.unitW + slotGap;
+    }
+    cursorY += rm.height + rowGap;
+  }
+
+  return { clusters: placed, canvasHeight };
 }
