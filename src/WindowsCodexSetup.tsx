@@ -7,7 +7,7 @@ import { useTranslation } from './i18n-react';
 import { resolveQuickCreateContrastPalette } from './local-quick-create';
 import { openExternal } from './open-external';
 import RuntimeLogo from './RuntimeLogo';
-import { colors, radius } from './theme';
+import { colors, onThemeChange, radius } from './theme';
 import { Text } from './ui-text';
 
 const GUIDE = 'https://www.anet.sh/guide/codex-copresence#windows';
@@ -69,7 +69,7 @@ export default function WindowsCodexSetup({ copy, copiedKey, cfg, hostname, onOp
     }
   };
   return (
-    <View style={[s.box, { backgroundColor: colors.card, borderColor: colors.border }]}>
+    <View style={s.box}>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
         testID="win-codex-setup" onPress={toggle} disabled={busy && !expanded}
         style={({ pressed }) => [s.row, pressed && { backgroundColor: colors.subtleFill }]}>
@@ -80,7 +80,7 @@ export default function WindowsCodexSetup({ copy, copiedKey, cfg, hostname, onOp
         </View>
         <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={17} color={p.icon} />
       </Pressable>
-      {expanded ? <View testID="win-codex-details" style={[s.details, { borderColor: colors.border }]}>
+      {expanded ? <View testID="win-codex-details" style={s.details}>
         {['account', 'connect', 'verify'].map((step, i) => (
           <View key={step} style={s.step}>
             <Text style={[s.number, { color: p.text, backgroundColor: colors.subtleFill }]}>{i + 1}</Text>
@@ -130,16 +130,18 @@ export default function WindowsCodexSetup({ copy, copiedKey, cfg, hostname, onOp
   );
 }
 
-const s = StyleSheet.create({
-  box: { borderWidth: 1, borderRadius: radius.control },
+const makeStyles = () => StyleSheet.create({
+  box: { borderWidth: 1, borderRadius: radius.control, backgroundColor: colors.card, borderColor: colors.border },
   flex: { flex: 1, minWidth: 0, gap: 2 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12, borderRadius: radius.control },
   title: { fontSize: 15, lineHeight: 22, fontWeight: '600' },
   body: { fontSize: 13, lineHeight: 20 },
-  details: { paddingTop: 14, paddingBottom: 10, borderTopWidth: 1, marginHorizontal: 14, gap: 12 },
+  details: { paddingTop: 14, paddingBottom: 10, borderTopWidth: 1, borderColor: colors.border, marginHorizontal: 14, gap: 12 },
   step: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   number: { width: 21, height: 21, lineHeight: 21, borderRadius: radius.pill, overflow: 'hidden', fontSize: 12, fontWeight: '600', textAlign: 'center' },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   action: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, minHeight: 44, maxWidth: '100%', gap: 6, borderRadius: radius.control },
   label: { flexShrink: 1, fontSize: 13, lineHeight: 19, fontWeight: '600' },
 });
+let s = makeStyles();
+onThemeChange(() => { s = makeStyles(); });
