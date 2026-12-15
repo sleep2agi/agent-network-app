@@ -1,5 +1,15 @@
 import { registerTranslations } from './i18n';
 export const chatTranslations = {
+  'chat.codexIdle.title': ['回复超时', 'Reply timed out'],
+  'chat.codexIdle.note': ['Codex 已有 {time}未返回进度。任务可能还在运行，请先确认，避免重复发送。', 'No update from Codex for {time}. The task may still be running. Check the node before sending again.'],
+  'chat.codexIdle.minutes': ['{n} 分钟', '{n} min'],
+  'chat.codexIdle.seconds': ['{n} 秒', '{n} s'],
+  'chat.codexIdle.unsent': ['消息未提交', 'Message not sent'],
+  'chat.codexIdle.unsentNote': ['上个任务超时，可能还在执行。这条消息未交给 Codex，请先查看节点进度。', 'The previous task timed out and may still be running. This message was not sent to Codex. Check the node first.'],
+  'chat.codexIdle.more': ['详情', 'Details'],
+  'chat.codexIdle.less': ['收起', 'Hide'],
+  'chat.codexIdle.expand': ['查看原始报错', 'Show original error'],
+  'chat.codexIdle.collapse': ['收起原始报错', 'Hide original error'],
   'chat.peer.title': ['节点任务详情', 'Node task details'],
   'chat.peer.close': ['关闭任务详情', 'Close task details'],
   'chat.peer.more': ['详情', 'Details'],
