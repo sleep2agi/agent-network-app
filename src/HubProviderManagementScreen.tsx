@@ -3,7 +3,7 @@ import { ActivityIndicator, Platform, Pressable, ScrollView, View, useWindowDime
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import ProviderMark from './ProviderMark';
-import DecisionPluginPanel from './DecisionPluginPanel';
+import { DecisionPluginPanel } from './DecisionEntries';
 import HubProviderRoutes, { HubProviderProtocolSummary } from './HubProviderRoutes';
 import { fetchHostSupervisors, fetchHubNodes, fetchNodeStatus, type HubConfig, type HubNode, type HostSupervisorDaemon } from './api';
 import {

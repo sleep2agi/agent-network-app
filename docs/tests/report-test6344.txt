@@ -9,7 +9,11 @@ Verification
 - oven/bun:1.3.14, offline. Direct execution of the following src/*.test.ts
   scripts passed. decision-plugin, desktop-message-consume, ui-scale-wiring,
   safe-area-rule, hub-provider-management, daemon-provider-management,
-  task-tag-create, task-participants-create.
+  task-tag-create, task-participants-create, modal-footer-rule, modal-scrim-rule,
+  radius-tokens, human-avatar, user-avatar-api, auth-me-shared, settings-model,
+  drive-registry. The requirement-details Dockerfile also passed all 59 tests.
+- Verified install, ask, use and removal confirmation controls stay inside
+  the viewport after the slide transition without a scroll.
 - Expo 56 web export in Chromium. The decision API and the user-stream events
   used an isolated Bun 1.3.14 Docker Hub, no external network. The Tauri bridge,
   task board, chat messages, people and group UI data were fixtures. Only local

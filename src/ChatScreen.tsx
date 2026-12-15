@@ -279,8 +279,7 @@ import { chatComposerKind, isHostSupervisorAlias, nodeRolesVersion, subscribeNod
 import DaemonManagementScreen from './DaemonManagementScreen';
 import ListPaneToggleButton from './ListPaneToggleButton';
 import { echoSupersededByFetched } from './chat-echo';
-import DecisionAction from './DecisionAction';
-import { useDecisionPlugin } from './DecisionPluginPanel';
+import { DecisionAction, useDecisionPlugin } from './DecisionEntries';
 import { messageMenuGroups, selectionBarActions, type MessageMenuKey } from './message-menu-model';
 import { agentStatusLabel, buildQuote, compactQuoteText, confirmedOutboxIds, copyTextOf, copiedToastVisible, COPIED_TOAST_MS, parseQuoted, quoteLabel, type QuoteRef, mergeMessagesNewestFirst, msgKey, removeMessage, shouldShowJumpPill, nextUnread, jumpPillLabel, canSend, shouldSendOnEnter, composerShortcutHint } from './chat-actions';
 import { isMacKeyboard, sendKeyPref, shortcutBindings, shortcutCaptureActive, subscribeShortcuts } from './shortcuts-store';

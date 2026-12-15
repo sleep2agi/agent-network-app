@@ -67,8 +67,7 @@ import { COMPOSER_CARD_INSET, COMPOSER_DIVIDER_HEIGHT, COMPOSER_HEIGHT_DEFAULT }
 import { dmSendBody, mergeDm, newClientRequestId, taskNoticeOf, unackedIncomingIds, type DmAttachment, type DmMessage, type Human } from './human-dm';
 import { fetchDmMessages, fetchHumans, sendDm } from './human-dm-api';
 import { canPostInGroup, groupSendBody, readTarget, senderOf, type GroupMessage } from './group-chat';
-import DecisionAction from './DecisionAction';
-import { useDecisionPlugin } from './DecisionPluginPanel';
+import { DecisionAction, useDecisionPlugin } from './DecisionEntries';
 import { fetchGroup, fetchGroupMessages, markGroupRead, sendGroupMessage } from './group-chat-api';
 import { emitGroupChat, setActiveGroup, subscribeGroupChat } from './group-chat-bus';
 import { emitHumanDm, setActiveDmPeer, subscribeHumanDm } from './human-dm-bus';

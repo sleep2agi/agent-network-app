@@ -1,6 +1,5 @@
 import type { HubConfig } from './api';
-import DecisionAction from './DecisionAction';
-import { useDecisionPlugin } from './DecisionPluginPanel';
+import { DecisionAction, useDecisionPlugin } from './DecisionEntries';
 import { personName } from './i18n-task-presentation';
 import { t as tr } from './i18n';
 import { validationText } from './i18n-task-presentation';

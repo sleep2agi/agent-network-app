@@ -3,7 +3,7 @@ import { Pressable, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import type { HubConfig } from './api';
 import { Text } from './ui-text';
-import { colors } from './theme';
+import { colors, radius } from './theme';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { Hint, PluginButton, PluginInput, PluginSheet, failureText } from './DecisionPluginPanel';
@@ -24,7 +24,7 @@ export default function DecisionAction(props: Props) {
   return <>
     <Pressable accessibilityRole="button" testID={'decision-open-' + props.scene} onPress={() => show(true)}
       style={({ pressed }) => ({ alignSelf: 'flex-start', flexDirection: 'row', gap: 5, alignItems: 'center',
-        paddingHorizontal: 9, paddingVertical: 7, marginTop: 4, backgroundColor: colors.tonalBg, borderRadius: 9, opacity: pressed ? 0.7 : 1 })}>
+        paddingHorizontal: 9, paddingVertical: 7, marginTop: 4, backgroundColor: colors.tonalBg, borderRadius: radius.item, opacity: pressed ? 0.7 : 1 })}>
       <Ionicons name="sparkles-outline" size={14} color={colors.accent} />
       <Text style={{ color: colors.accent, fontWeight: '500', fontSize: 13 }}>{t('dec.' + props.scene)}</Text>
     </Pressable>
@@ -82,17 +82,21 @@ function Suggestion({ cfg, active, scene, text, evidence, exclude, projectId, gr
   };
   const pick = result?.candidate;
   const long = text.length > 1200 || (evidence?.length ?? 0) > 1200;
-  return <PluginSheet title={t('dec.' + scene)} close={close}>
+  const footer = <>
+    {error ? <Hint error>{error}</Hint> : null}
+    {pick ? <PluginButton id="decision-use" disabled={busy}
+      label={t(scene === 'assignment' ? 'dec.adopt' : scene === 'skill' ? 'dec.insert' : copied ? 'dec.copied' : 'dec.copy')} action={() => void apply()} />
+      : <PluginButton id="decision-ask" label={busy ? '…' : remote ? t('dec.external', { provider: t('dec.' + active.engine) }) : t('dec.suggest')}
+          disabled={busy || !excerpt.trim() || (review && !proof.trim())} action={() => void ask()} />}
+  </>;
+  return <PluginSheet title={t('dec.' + scene)} close={close} footer={footer} revealEnd={!!result}>
     <Hint>{t(long ? 'dec.trim' : 'dec.preview')}</Hint>
     <PluginInput id="decision-excerpt" multiline label={t(review ? 'dec.criteria' : 'dec.input')} value={excerpt}
       disabled={busy} change={v => { changed(); setExcerpt(v); }} />
     {review ? <PluginInput id="decision-evidence" multiline label={t('dec.evidence')} value={proof}
       disabled={busy} change={v => { changed(); setProof(v); }} /> : null}
     <Hint>{remote ? t('dec.remote') : t('dec.local.note')}</Hint>
-    <PluginButton id="decision-ask" kind={result ? 'secondary' : 'primary'} label={busy ? '…' : remote ? t('dec.external', { provider: t('dec.' + active.engine) }) : t('dec.suggest')}
-      disabled={busy || !excerpt.trim() || (review && !proof.trim())} action={() => void ask()} />
-    {error ? <Hint error>{error}</Hint> : null}
-    {result ? <View testID="decision-result" accessibilityLiveRegion="polite" style={{ backgroundColor: colors.subtleFill, padding: 14, gap: 9, borderRadius: 14 }}>
+    {result ? <View testID="decision-result" accessibilityLiveRegion="polite" style={{ backgroundColor: colors.subtleFill, padding: 14, gap: 9, borderRadius: radius.surface }}>
       {review ? <Text style={{ fontWeight: '600', color: colors.text, lineHeight: 21 }}>
         {t(remote ? 'dec.' + result.verdict : result.verdict === 'missing' ? 'dec.localMissing' : 'dec.localUnclear')}</Text> : null}
       {pick ? <>
@@ -101,7 +105,6 @@ function Suggestion({ cfg, active, scene, text, evidence, exclude, projectId, gr
         {pick.detail ? <Hint>{pick.detail}</Hint> : null}
         {result.count === 1 ? <Hint>{t('dec.sole')}</Hint> : null}
         {scene === 'group' ? <Hint>{t('dec.notSent')}</Hint> : null}
-        <PluginButton id="decision-use" disabled={busy} label={t(scene === 'assignment' ? 'dec.adopt' : scene === 'skill' ? 'dec.insert' : copied ? 'dec.copied' : 'dec.copy')} action={() => void apply()} />
       </> : <Hint>{t(scene === 'skill' ? 'dec.noSkill' : result.count ? 'dec.uncertain' : remote ? 'dec.noTag' : 'dec.empty')}</Hint>}
     </View> : null}
   </PluginSheet>;
