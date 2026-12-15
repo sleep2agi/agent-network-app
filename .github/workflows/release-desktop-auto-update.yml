@@ -642,6 +642,10 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.737:
+
+            - Windows 上的 Codex 用户能走到第一次聊天。
+
             What's new in 0.2.736:
 
             - 未保存的规则可以分清是放弃，还是继续编辑。
