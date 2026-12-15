@@ -28,6 +28,18 @@ export interface StudioMember {
   runtime: string | null;
   model: string | null;
   progressPct: number;
+  /** Optional enriched metadata consumed by PR 2 topology canvas & PR 3 inspector. */
+  code?: string | null;
+  role?: string | null;
+  ownerUserId?: string | null;
+  avatarUrl?: string | null;
+  groupId?: string | null;
+  groupName?: string | null;
+  statusDetail?: string | null;
+  commits?: number;
+  artifactCount?: number;
+  faultReason?: string | null;
+  isCommander?: boolean;
 }
 
 export interface StudioRequirementItem {
@@ -48,17 +60,59 @@ export interface StudioExternalPageRef {
   revisions?: string[];
 }
 
+export interface StudioExternalStage {
+  id: string;
+  label: string;
+  status: 'done' | 'active' | 'pending';
+  detail?: string;
+}
+
+export interface StudioExternalGroup {
+  id: string;
+  name: string;
+  badge?: string;
+  commits?: number;
+  artifacts?: number;
+  memberIds?: string[];
+}
+
+export interface StudioExternalEvent {
+  id: string;
+  type: string;
+  from?: string;
+  to?: string;
+  status?: string;
+  label?: string;
+  artifact?: string;
+  weight?: number;
+  at?: string;
+}
+
+export interface StudioExternalEdge {
+  from: string;
+  to: string;
+  weight: number;
+  kind?: string;
+  label?: string;
+}
+
 export interface StudioExternalSnapshot {
   source: 'external';
   adapterId: string;
   title?: string;
+  overallProgressPct?: number;
+  commanderNodeId?: string;
   totalCommits?: number;
   totalHandoffs?: number;
   totalArtifacts?: number;
   screenCount?: number;
   revisionCount?: number;
+  stages?: StudioExternalStage[];
+  groups?: StudioExternalGroup[];
   members?: StudioMember[];
   items?: StudioRequirementItem[];
+  events?: StudioExternalEvent[];
+  edges?: StudioExternalEdge[];
   pages?: StudioExternalPageRef[];
 }
 
@@ -183,6 +237,18 @@ function classifyStatus(lifecycle?: string | null, sessionStatus?: string | null
   return 'idle';
 }
 
+function detectFaultReason(lifecycle?: string | null, sessionStatus?: string | null, degraded?: readonly { reason?: string; label?: string }[]): string | null {
+  if (degraded && degraded.length > 0) {
+    const first = degraded[0];
+    return (first.reason || first.label || 'degraded').trim() || 'degraded';
+  }
+  const s = `${sessionStatus ?? ''} ${lifecycle ?? ''}`.toLowerCase();
+  if (/\b(error|failed|crashed|fault|replaced|disconnected)\b/.test(s)) {
+    return (sessionStatus || lifecycle || 'fault').trim();
+  }
+  return null;
+}
+
 /** Merge Hub nodes + live status sessions and filter by the selected organization subtree. */
 export function normalizeStudioMembers(
   nodes: readonly HubNode[],
@@ -190,6 +256,7 @@ export function normalizeStudioMembers(
   org: OrgData | null,
   orgId: string,
   extraDeptNodeIds?: ReadonlySet<string>,
+  degradedByNodeId?: ReadonlyMap<string, readonly { reason?: string; label?: string }[]>,
 ): StudioMember[] {
   const sessionById = new Map<string, Session>();
   const sessionByAlias = new Map<string, Session>();
@@ -212,7 +279,9 @@ export function normalizeStudioMembers(
       if (!inSubtree && !inExtra) continue;
     }
     const sess = sessionById.get(n.node_id) ?? sessionByAlias.get(n.alias);
-    const status = classifyStatus(n.lifecycle_state, sess?.status);
+    const degraded = degradedByNodeId?.get(n.node_id);
+    const faultReason = detectFaultReason(n.lifecycle_state, sess?.status, degraded);
+    const status: StudioMemberStatus = faultReason ? 'offline' : classifyStatus(n.lifecycle_state, sess?.status);
     const progressPct = status === 'working' ? 75 : status === 'online' ? 100 : status === 'idle' ? 40 : 0;
     out.push({
       nodeId: n.node_id,
@@ -223,6 +292,10 @@ export function normalizeStudioMembers(
       runtime: n.runtime ?? null,
       model: n.model ?? sess?.model ?? null,
       progressPct,
+      role: n.role ?? null,
+      ownerUserId: n.owner_user_id ?? null,
+      avatarUrl: n.avatar_url ?? null,
+      faultReason,
     });
   }
   return out.sort((a, b) => {
@@ -284,11 +357,13 @@ export function computeStudioMetrics(
   const onlineCount = effectiveMembers.filter(m => m.status === 'working' || m.status === 'online').length;
   const doneItems = effectiveItems.filter(i => i.column === 'done').length;
   const activeItems = effectiveItems.filter(i => i.column !== 'done').length;
-  const overallProgressPct = effectiveItems.length > 0
-    ? Math.round(effectiveItems.reduce((sum, item) => sum + item.progressPct, 0) / effectiveItems.length)
-    : totalMembers > 0
-      ? Math.round((onlineCount / totalMembers) * 100)
-      : 0;
+  const overallProgressPct = typeof external?.overallProgressPct === 'number' && Number.isFinite(external.overallProgressPct)
+    ? Math.max(0, Math.min(100, Math.round(external.overallProgressPct)))
+    : effectiveItems.length > 0
+      ? Math.round(effectiveItems.reduce((sum, item) => sum + item.progressPct, 0) / effectiveItems.length)
+      : totalMembers > 0
+        ? Math.round(effectiveMembers.reduce((sum, m) => sum + m.progressPct, 0) / totalMembers)
+        : 0;
   return {
     totalMembers,
     workingCount,
@@ -348,15 +423,169 @@ export function createHttpStudioAdapter(opts: {
         } catch {
           // Optional pages endpoint: keep snapshot even if pages is unavailable.
         }
+        const parseExternalMembers = (src: unknown): StudioMember[] | undefined => {
+          if (!Array.isArray(src)) return undefined;
+          const mapped: StudioMember[] = [];
+          for (const item of src) {
+            if (!item || typeof item !== 'object') continue;
+            const r = item as Record<string, unknown>;
+            const nodeId = typeof r.node_id === 'string' ? r.node_id : typeof r.id === 'string' ? r.id : '';
+            const alias = typeof r.alias === 'string' ? r.alias : typeof r.name === 'string' ? r.name : nodeId;
+            if (!nodeId && !alias) continue;
+            const rawStatus = typeof r.status === 'string' ? r.status : 'online';
+            const faultReason = typeof r.fault_reason === 'string' && r.fault_reason.trim()
+              ? r.fault_reason.trim()
+              : (r.degraded === true || /fault|fail|error|replaced/i.test(rawStatus) ? rawStatus : null);
+            const status: StudioMemberStatus = faultReason ? 'offline' : classifyStatus(rawStatus, rawStatus);
+            const rawPct = typeof r.progress_pct === 'number' ? r.progress_pct : typeof r.progress === 'number' ? r.progress : undefined;
+            const progressPct = typeof rawPct === 'number' && Number.isFinite(rawPct)
+              ? Math.max(0, Math.min(100, Math.round(rawPct)))
+              : status === 'working' ? 75 : status === 'online' ? 100 : status === 'idle' ? 40 : 0;
+            mapped.push({
+              nodeId: nodeId || alias,
+              alias,
+              displayName: (typeof r.display_name === 'string' && r.display_name.trim()) || (typeof r.name === 'string' && r.name.trim()) || alias,
+              status,
+              departmentId: typeof r.department_id === 'string' ? r.department_id : null,
+              runtime: typeof r.runtime === 'string' ? r.runtime : null,
+              model: typeof r.model === 'string' ? r.model : null,
+              progressPct,
+              code: typeof r.code === 'string' ? r.code : null,
+              role: typeof r.role === 'string' ? r.role : null,
+              avatarUrl: typeof r.avatar_url === 'string' ? r.avatar_url : null,
+              groupId: typeof r.group_id === 'string' ? r.group_id : typeof r.group === 'string' ? r.group : null,
+              groupName: typeof r.group_name === 'string' ? r.group_name : typeof r.group === 'string' ? r.group : null,
+              statusDetail: typeof r.status_line === 'string' ? r.status_line : typeof r.action === 'string' ? r.action : null,
+              commits: typeof r.commits === 'number' && Number.isFinite(r.commits) ? r.commits : undefined,
+              artifactCount: typeof r.artifacts === 'number' && Number.isFinite(r.artifacts) ? r.artifacts : undefined,
+              faultReason,
+              isCommander: r.is_commander === true || r.commander === true,
+            });
+          }
+          return mapped.length > 0 ? mapped : undefined;
+        };
+
+        const parseExternalStages = (src: unknown): StudioExternalStage[] | undefined => {
+          if (!Array.isArray(src)) return undefined;
+          const out: StudioExternalStage[] = [];
+          for (let i = 0; i < src.length; i++) {
+            const item = src[i];
+            if (!item || typeof item !== 'object') continue;
+            const r = item as Record<string, unknown>;
+            const label = typeof r.label === 'string' ? r.label : typeof r.name === 'string' ? r.name : '';
+            if (!label.trim()) continue;
+            const st = String(r.status ?? '').toLowerCase();
+            const status: StudioExternalStage['status'] = /done|pass|complete|finish/.test(st)
+              ? 'done'
+              : /active|doing|current|sprint|peak|running/.test(st)
+                ? 'active'
+                : 'pending';
+            out.push({
+              id: typeof r.id === 'string' && r.id ? r.id : `stage-${i}`,
+              label: label.trim(),
+              status,
+              detail: typeof r.detail === 'string' ? r.detail : undefined,
+            });
+          }
+          return out.length > 0 ? out : undefined;
+        };
+
+        const parseExternalGroups = (src: unknown): StudioExternalGroup[] | undefined => {
+          if (!Array.isArray(src)) return undefined;
+          const out: StudioExternalGroup[] = [];
+          for (let i = 0; i < src.length; i++) {
+            const item = src[i];
+            if (!item || typeof item !== 'object') continue;
+            const r = item as Record<string, unknown>;
+            const name = typeof r.name === 'string' ? r.name : typeof r.title === 'string' ? r.title : '';
+            if (!name.trim()) continue;
+            const id = typeof r.id === 'string' && r.id ? r.id : `grp-${i}`;
+            const rawMembers = Array.isArray(r.member_ids) ? r.member_ids : Array.isArray(r.members) ? r.members : undefined;
+            const memberIds = rawMembers
+              ?.map((m: unknown) => (typeof m === 'string' ? m : (m && typeof m === 'object' && typeof (m as any).node_id === 'string' ? (m as any).node_id : (m && typeof m === 'object' && typeof (m as any).id === 'string' ? (m as any).id : ''))))
+              .filter(Boolean);
+            out.push({
+              id,
+              name: name.trim(),
+              badge: typeof r.badge === 'string' ? r.badge : undefined,
+              commits: typeof r.commits === 'number' && Number.isFinite(r.commits) ? r.commits : undefined,
+              artifacts: typeof r.artifacts === 'number' && Number.isFinite(r.artifacts) ? r.artifacts : undefined,
+              memberIds: memberIds && memberIds.length > 0 ? memberIds : undefined,
+            });
+          }
+          return out.length > 0 ? out : undefined;
+        };
+
+        const parseExternalEvents = (src: unknown): StudioExternalEvent[] | undefined => {
+          if (!Array.isArray(src)) return undefined;
+          const out: StudioExternalEvent[] = [];
+          for (let i = 0; i < src.length; i++) {
+            const item = src[i];
+            if (!item || typeof item !== 'object') continue;
+            const r = item as Record<string, unknown>;
+            const type = typeof r.type === 'string' ? r.type : typeof r.kind === 'string' ? r.kind : typeof r.action === 'string' ? r.action : '';
+            if (!type.trim()) continue;
+            out.push({
+              id: typeof r.id === 'string' && r.id ? r.id : `ev-${i}`,
+              type: type.trim(),
+              from: typeof r.from === 'string' ? r.from : typeof r.from_node === 'string' ? r.from_node : typeof r.from_alias === 'string' ? r.from_alias : undefined,
+              to: typeof r.to === 'string' ? r.to : typeof r.to_node === 'string' ? r.to_node : typeof r.to_alias === 'string' ? r.to_alias : undefined,
+              status: typeof r.status === 'string' ? r.status : undefined,
+              label: typeof r.label === 'string' ? r.label : typeof r.summary === 'string' ? r.summary : typeof r.message === 'string' ? r.message : undefined,
+              artifact: typeof r.artifact === 'string' ? r.artifact : typeof r.branch === 'string' ? r.branch : undefined,
+              weight: typeof r.weight === 'number' && Number.isFinite(r.weight) ? r.weight : undefined,
+              at: typeof r.at === 'string' ? r.at : typeof r.created_at === 'string' ? r.created_at : undefined,
+            });
+          }
+          return out.length > 0 ? out : undefined;
+        };
+
+        const parseExternalEdges = (src: unknown): StudioExternalEdge[] | undefined => {
+          if (!Array.isArray(src)) return undefined;
+          const out: StudioExternalEdge[] = [];
+          for (const item of src) {
+            if (!item || typeof item !== 'object') continue;
+            const r = item as Record<string, unknown>;
+            const from = typeof r.from === 'string' ? r.from : '';
+            const to = typeof r.to === 'string' ? r.to : '';
+            if (!from || !to) continue;
+            const weight = typeof r.weight === 'number' && Number.isFinite(r.weight) ? r.weight : typeof r.count === 'number' && Number.isFinite(r.count) ? r.count : 1;
+            out.push({
+              from,
+              to,
+              weight: Math.max(1, weight),
+              kind: typeof r.kind === 'string' ? r.kind : undefined,
+              label: typeof r.label === 'string' ? r.label : undefined,
+            });
+          }
+          return out.length > 0 ? out : undefined;
+        };
+
+        const rawOverall = typeof raw.overall_progress_pct === 'number' ? raw.overall_progress_pct : typeof raw.progress_pct === 'number' ? raw.progress_pct : undefined;
+        const commanderNodeId = typeof raw.commander_id === 'string'
+          ? raw.commander_id
+          : typeof raw.hub_node_id === 'string'
+            ? raw.hub_node_id
+            : raw.commander && typeof raw.commander === 'object' && typeof raw.commander.node_id === 'string'
+              ? raw.commander.node_id
+              : undefined;
+
         return {
           source: 'external',
           adapterId: opts.id,
           title: typeof raw.title === 'string' ? raw.title : undefined,
+          overallProgressPct: typeof rawOverall === 'number' && Number.isFinite(rawOverall) ? rawOverall : undefined,
+          commanderNodeId,
           totalCommits: typeof ledger.commits === 'number' ? ledger.commits : undefined,
           totalHandoffs: typeof ledger.handoffs === 'number' ? ledger.handoffs : undefined,
           totalArtifacts: typeof ledger.artifacts === 'number' ? ledger.artifacts : undefined,
           screenCount: pages?.length,
           revisionCount: pages?.reduce((n, p) => n + (p.revisions?.length ?? 0), 0),
+          stages: parseExternalStages(raw.stages ?? raw.milestones),
+          groups: parseExternalGroups(raw.groups),
+          members: parseExternalMembers(raw.members ?? raw.nodes),
+          events: parseExternalEvents(raw.events),
+          edges: parseExternalEdges(raw.edges ?? raw.handoffs),
           pages,
         };
       } catch {

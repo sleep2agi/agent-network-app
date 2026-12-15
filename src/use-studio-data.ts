@@ -3,7 +3,8 @@
 // plus optional external snapshot adapters that degrade gracefully to generic CommHub mode.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchHubNodes, fetchNodeStatus, type HubConfig, type HubNode, type Session } from './api';
-import { fetchDepartmentNodes, fetchDepartmentRequirements, fetchOrg } from './org-api';
+import { fetchDepartmentNodes, fetchDepartmentRequirements, fetchOrg, type DepartmentNode } from './org-api';
+import { fetchOrgLiveFlow, type OrgLiveFlowEdge, type OrgLiveFlowEvent, type OrgLiveFlowSnapshot } from './org-live-flow';
 import type { OrgData } from './org-model';
 import { listRequirementsFull } from './requirements-hub';
 import type { Requirement } from './requirements-model';
@@ -34,8 +35,11 @@ export interface StudioDataState {
   setSelectedOrgId: (orgId: string) => void;
   orgOptions: StudioOrgOption[];
   selectedOrg: StudioOrgOption;
+  orgData: OrgData | null;
   members: StudioMember[];
   requirements: StudioRequirementItem[];
+  liveFlowEvents: OrgLiveFlowEvent[];
+  liveFlowEdges: OrgLiveFlowEdge[];
   metrics: StudioMetrics;
   externalSnapshot: StudioExternalSnapshot | null;
   loading: boolean;
@@ -55,7 +59,10 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
   const [sessions, setSessions] = useState<Session[]>([]);
   const [allRequirements, setAllRequirements] = useState<Requirement[]>([]);
   const [deptNodeIds, setDeptNodeIds] = useState<ReadonlySet<string> | null>(null);
+  const [degradedByNodeId, setDegradedByNodeId] = useState<ReadonlyMap<string, DepartmentNode['degraded']> | null>(null);
   const [deptRequirements, setDeptRequirements] = useState<Requirement[] | null>(null);
+  const [liveFlow, setLiveFlow] = useState<OrgLiveFlowSnapshot | null>(null);
+  const liveFlowRef = useRef<OrgLiveFlowSnapshot | null>(null);
   const [externalSnapshot, setExternalSnapshot] = useState<StudioExternalSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -73,7 +80,10 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     setSessions([]);
     setAllRequirements([]);
     setDeptNodeIds(null);
+    setDegradedByNodeId(null);
     setDeptRequirements(null);
+    setLiveFlow(null);
+    liveFlowRef.current = null;
     setExternalSnapshot(null);
     setLoading(true);
   }, [cfg.serverUrl, cfg.networkId]);
@@ -102,11 +112,12 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     if (isManual) setRefreshing(true);
     try {
       const networkId = cfg.networkId ?? '';
-      const [orgRes, nodesRes, statusRes, reqsRes] = await Promise.allSettled([
+      const [orgRes, nodesRes, statusRes, reqsRes, flowRes] = await Promise.allSettled([
         networkId ? fetchOrg(cfg, networkId) : Promise.resolve(null),
         fetchHubNodes(cfg, { light: true }),
         fetchNodeStatus(cfg),
         listRequirementsFull(cfg, { summary: true }),
+        fetchOrgLiveFlow(cfg, { prev: liveFlowRef.current, signal: ctrl.signal }),
       ]);
       if (ctrl.signal.aborted || epochRef.current !== run) return;
 
@@ -114,6 +125,10 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
       if (nodesRes.status === 'fulfilled') setNodes(nodesRes.value.nodes ?? []);
       if (statusRes.status === 'fulfilled') setSessions(statusRes.value.sessions ?? []);
       if (reqsRes.status === 'fulfilled') setAllRequirements(reqsRes.value.rows ?? []);
+      if (flowRes.status === 'fulfilled' && flowRes.value.kind === 'ok') {
+        liveFlowRef.current = flowRes.value.snapshot;
+        setLiveFlow(flowRes.value.snapshot);
+      }
 
       const allFailed = orgRes.status === 'rejected'
         && nodesRes.status === 'rejected'
@@ -144,6 +159,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     const ctrl = new AbortController();
     const networkId = cfg.networkId ?? '';
     setDeptNodeIds(null);
+    setDegradedByNodeId(null);
     setDeptRequirements(null);
     setExternalSnapshot(null);
 
@@ -155,6 +171,11 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
         if (ctrl.signal.aborted) return;
         if (dNodes.status === 'fulfilled') {
           setDeptNodeIds(new Set(dNodes.value.map(n => n.node_id)));
+          const degMap = new Map<string, DepartmentNode['degraded']>();
+          for (const dn of dNodes.value) {
+            if (dn.degraded.length > 0) degMap.set(dn.node_id, dn.degraded);
+          }
+          setDegradedByNodeId(degMap);
         }
         if (dReqs.status === 'fulfilled') {
           setDeptRequirements(dReqs.value);
@@ -173,8 +194,8 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
   }, [cfg, selectedOrgId, selectedOrg, adapters]);
 
   const members = useMemo(
-    () => normalizeStudioMembers(nodes, sessions, orgData, selectedOrgId, deptNodeIds ?? undefined),
-    [nodes, sessions, orgData, selectedOrgId, deptNodeIds],
+    () => normalizeStudioMembers(nodes, sessions, orgData, selectedOrgId, deptNodeIds ?? undefined, degradedByNodeId ?? undefined),
+    [nodes, sessions, orgData, selectedOrgId, deptNodeIds, degradedByNodeId],
   );
 
   const requirements = useMemo(() => {
@@ -196,8 +217,11 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     setSelectedOrgId,
     orgOptions,
     selectedOrg,
+    orgData,
     members,
     requirements,
+    liveFlowEvents: liveFlow?.events ?? [],
+    liveFlowEdges: liveFlow?.edges ?? [],
     metrics,
     externalSnapshot,
     loading,
