@@ -38,6 +38,7 @@ import './i18n-hub-storage';
 import './i18n-prompt-pending';
 import './i18n-needs-you';
 import './i18n-codex-login';
+import './i18n-studio';
 import './i18n-git-worktree';
 import './i18n-theme-styles';
 import './i18n-chat-only-me';
@@ -97,6 +98,7 @@ migrated.push('src/ChatOnlyMeControl.tsx');
 migrated.push('src/DraftVideoTile.tsx');
 migrated.push('src/ImageAnnotatorModal.tsx');
 migrated.push('src/ComposerVariantPicker.tsx');
+migrated.push('src/StudioScreen.tsx');
 function untranslated(file: string, raw: string): string[] {
   const source = raw.replace(/\r\n?/g, '\n');
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);

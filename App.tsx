@@ -1,6 +1,7 @@
 import ProfileCardHost from './src/ProfileCardHost';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import OrgWorkspace from './src/OrgWorkspace';
+const StudioScreen = lazy(() => import('./src/StudioScreen'));
 import { HttpAddressHint } from './src/HttpAddressHint';
 import { useRailHidden, visibleRailTabs } from './src/rail-prefs';
 import { useTranslation } from './src/i18n-react';
@@ -156,6 +157,7 @@ const PHONE_BANNER_SCREENS: ReadonlySet<string> = new Set(['agents', 'tasks', 'm
 type Screen =
   | { name: 'login'; fromQuickCreate?: QuickCreateDraft }
   | { name: 'org' }
+  | { name: 'studio' }
   | { name: 'agents'; filter?: AgentListFilter }  // filter: 服务器页的状态卡片 / 分组行带过来的
   | { name: 'tasks' }
   | { name: 'scheduled'; open?: ScheduleOpenRequest; back?: Screen }  // open/back: 从节点页「定时任务」分区来 —— 落点 + 返回回节点页
@@ -198,6 +200,8 @@ const DESKTOP_TABS = [
   { key: 'server', label: 'nav.server', icon: 'server-outline', iconActive: 'server' },
   // 2026-11-15 管理员「移到一级啊」:组织与权限进一级栏,在 Hub 下面。设置 → 外观 →「左侧栏」可以关掉(rail-prefs.ts)。
   { key: 'org', label: 'nav.org', icon: 'git-network-outline', iconActive: 'git-network' },
+  // #6329 (parent #6289): 独立桌面端「协同作战台」入口，与现有 org 军团完全解耦。
+  { key: 'studio', label: 'nav.studio', icon: 'pulse-outline', iconActive: 'pulse' },
   { key: 'settings', label: 'nav.settings', icon: 'settings-outline', iconActive: 'settings' },
 ] as const;
 
@@ -1649,6 +1653,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
   const taskWorkspace = screen.name === 'tasks' || screen.name === 'taskDetail';
   // 一级栏「组织」:整页占满右侧,不要会话侧栏。
   const orgWorkspace = screen.name === 'org';
+  const studioWorkspace = screen.name === 'studio';
   // 定时任务页也不要会话侧栏(admin 2026-11-16「定时任务也丑」):左边一整列 agent 和这页无关,占掉四分之一宽度。
   const scheduledWorkspace = screen.name === 'scheduled';
   const railHidden = useRailHidden();
@@ -1668,7 +1673,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
   const serverWorkspaceRef = useRef(serverWorkspace);
   // 任务页的左栏也不是会话列表(TaskFilterSidebar):⌘K 同样先切回 Agents —— 除非任务页自己的搜索框接走了
   // (列表 / 看板 / 甘特图上 ⌘K 聚焦任务搜索,RequirementBoard 在 window 捕获阶段 preventDefault;派发记录上照旧)。
-  serverWorkspaceRef.current = serverWorkspace || taskWorkspace || daemonWorkspace;
+  serverWorkspaceRef.current = serverWorkspace || taskWorkspace || daemonWorkspace || studioWorkspace;
   useEffect(() => {
     const doc = (globalThis as any).document;
     if (!doc?.addEventListener) return;
@@ -1773,6 +1778,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
   : screen.name === 'hubProviders' ? <HubProviderManagementScreen cfg={cfg} />
   : screen.name === 'hubTokens' ? <HubTokenManagementScreen cfg={cfg} />
   : screen.name === 'org' ? <OrgWorkspace cfg={cfg} onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenAgentChat={target => setScreen({ name: 'chat', alias: target.alias, networkId: target.networkId })} />
+  : screen.name === 'studio' ? <Suspense fallback={null}><StudioScreen cfg={cfg} /></Suspense>
   : hubSectionForScreen(screen.name) ? <HubScopeScreen key={screen.name} section={hubSectionForScreen(screen.name)!} />
   : (
     <View style={desktopStyles.empty}>
@@ -1826,7 +1832,8 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
         {/* 连接状态(App战线①):不再是顶部全宽横幅,是版本号左边一个小圆点,悬停/点按看全文(ConnectivityIndicator)。 */}
         <ConnectivityIndicator placement="rail" label={`v${APP_VERSION}`} labelStyle={desktopStyles.railVersionText} style={desktopStyles.railVersion} />
       </View>
-      {!daemonWorkspace && !orgWorkspace && !scheduledWorkspace ? <View testID="desktop-workspace-sidebar" style={[desktopStyles.conversations, taskWorkspace && desktopStyles.taskSidebar]}>
+      {studioWorkspace ? null : (
+      <>{!daemonWorkspace && !orgWorkspace && !scheduledWorkspace ? <View testID="desktop-workspace-sidebar" style={[desktopStyles.conversations, taskWorkspace && desktopStyles.taskSidebar]}>
         {taskWorkspace ? (
           // 任务页的左栏是筛选(全部 / 我负责的 / 按节点 / 派发记录),不是会话列表。
           <TaskFilterSidebar onNavigate={() => { if (screen.name !== 'tasks') setScreen({ name: 'tasks' }); }} />
@@ -1846,7 +1853,8 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
         ) : (
           <AgentsScreen cfg={cfg} compact selectedAlias={screen.name === 'chat' || screen.name === 'nodeInfo' ? screen.alias : undefined} pinnedAliases={pinnedAliases} onTogglePin={togglePin} mutedAliases={mutedAliases} onToggleMute={toggleMute} onOpenChatWindow={alias => { void openRememberedChatWindow(alias, cfg.profileId, cfg.username || maskedHubHost(cfg.serverUrl)); }} onOpenChat={(alias, networkId) => setScreen({ name: 'chat', alias, networkId })} onOpenPerson={p => setScreen(dmScreenFor(p))} selectedPerson={screen.name === 'dm' ? screen.alias : undefined} onOpenGroup={g => setScreen(groupScreenFor(g))} selectedGroup={screen.name === 'group' ? screen.alias : undefined} onOpenPicker={() => setScreen({ name: 'quickCreate' })} onOpenNodeDetail={alias => setScreen({ name: 'nodeDetail', alias })} onOpenCodexLoginNode={alias => setScreen({ name: 'nodeDetail', alias, focusCodexLogin: true })} onOpenSkillReview={() => setScreen({ name: 'hubSkills', tab: 'pending' })} />
         )}
-      </View> : null}
+      </View> : null}</>
+      )}
       <GlassContent style={desktopStyles.content}>
         {/* #653 弱密码横幅:右侧内容栏顶上;点了打开设置窗口的「修改密码」(没有桌面壳时嵌在主窗口)。 */}
         {pinCarry ? (
