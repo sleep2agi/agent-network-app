@@ -77,6 +77,8 @@ import { layoutOs, useModalSafePadding } from './safe-area-runtime';
 import { withBasePadding } from './modal-safe-area';
 import { Ionicons } from './icons';
 import ChatSecretCard from './ChatSecretCard';
+import ChatCodexWaitNotice from './ChatCodexWaitNotice';
+import { codexWaitNotice } from './chat-codex-timeout';
 import { chatSecretRequestFromMeta, secretSavedAfter } from './chat-secret-request';
 import PromptPendingCard from './PromptPendingCard';
 import { nextPromptPendingOnPoll, type ParsedPromptPending } from './prompt-pending';
@@ -6673,6 +6675,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                           {(() => {
                             const replyBody = stripRenderedAttachmentBoilerplate(stripAttachmentPlaceholder(cleanAttachmentDebugText(replyQuoted.body), replyViews.length > 0), replyRenderedNames);
                             const att = renderAttachments(replyViews);
+                            const waitNotice = !replyOutgoing && !item._proactive && !item.late && !replyViews.length
+                              ? codexWaitNotice(item, alias) : null;
                             return (
                               <>
                                 {secretCard ? (
@@ -6695,6 +6699,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                                     alreadySaved={secretSavedAfter(secretConfirmRows, secretCard.key, item.completed_at ?? item.created_at)}
                                     onSaved={sendPlainText}
                                   />
+                                ) : waitNotice ? (
+                                  <ChatCodexWaitNotice key={item.task_id} notice={waitNotice} original={item.result ?? item.reply ?? ''} />
                                 ) : replyBody ? (
                                   <MarkdownMessage foldLong contentWidth={Math.max(1, replyCap.maxWidth - 2 * spacing.lg - (item.late ? spacing.sm + 3 : 0))}
                                     mouse={pointer || (Platform.OS === 'web' && globalThis.matchMedia?.('(pointer: fine)').matches)}>{replyBody}</MarkdownMessage>
