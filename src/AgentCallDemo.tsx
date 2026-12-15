@@ -8,7 +8,7 @@ import { useChatForeground } from './chat-foreground';
 import { isHarmonyShell, registerHarmonyBackHandler } from './harmony-bridge';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
-import { colors } from './theme';
+import { colors, onThemeChange, radius } from './theme';
 import { Text } from './ui-text';
 import { formatElapsed } from './voice-input-model';
 
@@ -21,7 +21,7 @@ function CallTimer() {
     const id = setInterval(() => setElapsed(Date.now() - start), 1000);
     return () => clearInterval(id);
   }, [start]);
-  return <Text style={[styles.time, { color: colors.textSecondary }]}>{formatElapsed(elapsed)}</Text>;
+  return <Text style={styles.time}>{formatElapsed(elapsed)}</Text>;
 }
 
 function VoicePortrait({ alias, size, speaking, quiet }: {
@@ -65,13 +65,13 @@ function VoicePortrait({ alias, size, speaking, quiet }: {
           ))}
         </Svg>
       </Animated.View>
-      <View style={{ padding: 4, borderRadius: size, backgroundColor: colors.card }}>
+      <View style={{ padding: 4, borderRadius: radius.pill, backgroundColor: colors.card }}>
         <AliasAvatar alias={alias} size={Math.round(size * 0.42)} fixedSize borderless />
       </View>
       <View style={[styles.wave, { bottom: size * 0.16, backgroundColor: quiet ? colors.subtleFill : colors.accent }]}>
         {[6, 11, 17, 10, 14, 8, 5].map((height, i) => (
           <Animated.View key={i} style={{
-            width: 2.5, height: quiet ? 3 : height, borderRadius: 2, backgroundColor: quiet ? colors.textMuted : colors.onAccent,
+            width: 2.5, height: quiet ? 3 : height, borderRadius: radius.pill, backgroundColor: quiet ? colors.textMuted : colors.onAccent,
             transform: [{ scaleY: pulse.interpolate({
               inputRange: [0, 0.25, 0.5, 0.75, 1],
               outputRange: i % 2 ? [1, 0.55, 1, 0.65, 1] : [0.72, 1.1, 0.65, 1, 0.72],
@@ -127,12 +127,12 @@ export default function AgentCallDemo({ alias, runtime, model, onEnd }: Props) {
   return (
     <Modal visible presentationStyle="fullScreen" animationType={Platform.OS === 'web' ? 'none' : 'fade'} onRequestClose={onEnd} statusBarTranslucent>
       <View testID="agent-call-demo" accessibilityViewIsModal style={[styles.screen, {
-        backgroundColor: colors.bg, paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12,
+        paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12,
         paddingHorizontal: Math.max(insets.left, insets.right, 12),
       }]}>
         <View style={styles.header}>
           <Ionicons name="call-outline" size={16} color={colors.textSecondary} />
-          <Text style={[styles.time, { color: colors.textSecondary }]}>{t('chat.plusHint.call')}</Text>
+          <Text style={styles.time}>{t('chat.plusHint.call')}</Text>
           {phase !== 'connecting' ? <CallTimer /> : null}
         </View>
         <ScrollView contentContainerStyle={styles.stage} showsVerticalScrollIndicator={false}>
@@ -157,21 +157,23 @@ export default function AgentCallDemo({ alias, runtime, model, onEnd }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1 },
+const makeStyles = () => StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.bg },
   center: { justifyContent: 'center', alignItems: 'center' },
   header: { flexDirection: 'row', gap: 8, justifyContent: 'center', alignItems: 'center', minHeight: 32 },
-  time: { fontSize: 14, fontVariant: ['tabular-nums'], fontWeight: '500' },
+  time: { fontSize: 14, color: colors.textSecondary, fontVariant: ['tabular-nums'], fontWeight: '500' },
   stage: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 10, paddingVertical: 12 },
   name: { fontSize: 28, fontWeight: '600', textAlign: 'center', maxWidth: '100%' },
   detail: { fontSize: 14, marginTop: 6, maxWidth: '100%' },
-  wave: { position: 'absolute', height: 30, borderRadius: 15, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 3 },
+  wave: { position: 'absolute', height: 30, borderRadius: radius.pill, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 3 },
   caption: { minHeight: 100, alignItems: 'center', maxWidth: 320, gap: 10 },
   status: { fontSize: 15, fontWeight: '600' },
   words: { fontSize: 19, lineHeight: 28, fontWeight: '500', textAlign: 'center' },
   controls: { flexDirection: 'row', width: '100%', maxWidth: 360, alignSelf: 'center', justifyContent: 'space-between', paddingTop: 6 },
   control: { alignItems: 'center', flex: 1, gap: 9, paddingVertical: 6 },
-  disc: { width: 64, height: 64, borderRadius: 32, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
+  disc: { width: 64, height: 64, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
   label: { fontSize: 14, textAlign: 'center' },
   note: { fontSize: 12, textAlign: 'center', marginTop: 12 },
 });
+let styles = makeStyles();
+onThemeChange(() => { styles = makeStyles(); });
