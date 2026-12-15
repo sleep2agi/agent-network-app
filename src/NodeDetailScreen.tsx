@@ -66,6 +66,7 @@ import { takeNodeSectionRequest } from './node-section-request';
 import { ActivityIndicator, BackHandler, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StatusBar, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from './ui-text';
 import MachineAliasCard from './MachineAliasCard';
+import RulesDiscardDialog from './RulesDiscardDialog';
 import { Ionicons } from './icons';
 
 import AliasAvatar from './AliasAvatar';
@@ -2036,24 +2037,12 @@ export default function NodeDetailScreen({
       </View>
 
       {/* 规则文件有没保存的草稿,又要切分区 / 返回。 */}
-      <Modal transparent visible={!!pendingLeave} onRequestClose={() => setPendingLeave(null)} animationType="fade">
-        <View style={[{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' }, withBasePadding(dialogSafe, spacing.xl)]}>
-          <View style={{ width: '100%', maxWidth: 420, borderRadius: radius.surface, backgroundColor: colors.card, padding: spacing.xl, gap: spacing.md, ...elevated('floating') }} accessibilityViewIsModal>
-            <Text style={{ color: colors.text, fontSize: 17, fontWeight: '600' }}>放弃未保存的修改？</Text>
-            <Text style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 19 }}>规则文件的改动还没有保存到节点。离开后这些改动会丢失。</Text>
-            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.sm, flexWrap: 'wrap' }}>
-              <Pressable style={styles.retryBtn} accessibilityRole="button" onPress={() => setPendingLeave(null)}><Text style={styles.retryBtnText}>继续编辑</Text></Pressable>
-              <Pressable
-                style={[styles.retryBtn, { borderColor: colors.failed }]}
-                accessibilityRole="button"
-                onPress={() => { const go = pendingLeave; setPendingLeave(null); setRulesDirty(false); go?.(); }}
-              >
-                <Text style={{ color: colors.failed, fontWeight: '600' }}>放弃修改</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
+      {pendingLeave && (
+        <RulesDiscardDialog
+          onKeep={() => setPendingLeave(null)}
+          onDiscard={() => { setPendingLeave(null); setRulesDirty(false); pendingLeave(); }}
+        />
+      )}
 
       <Modal transparent visible={!!pendingAction && (!readOnly || OVERVIEW_ACTIONS.includes(pendingAction))} onRequestClose={() => { setPendingAction(null); setRemoveWorktree(false); }} animationType="fade">
         <ModalKeyboardAvoider scrim="rgba(0,0,0,0.55)">

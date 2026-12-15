@@ -69,6 +69,7 @@ export default function DialogFrame({
   title,
   subtitle,
   subtitleLayout = 'inline',
+  titleLines = 1,
   closeLabel,
   onClose,
   footer,
@@ -87,6 +88,8 @@ export default function DialogFrame({
   subtitle?: string;
   /** 局部可选：inline（默认全局行为）或 stacked（标题 17/22 与次行 13/18 分行，长名中截）。 */
   subtitleLayout?: 'inline' | 'stacked';
+  /** A short confirmation may wrap on small screens without a subtitle. */
+  titleLines?: 1 | 2;
   closeLabel: string;
   onClose: () => void;
   /** 钉在卡片底部的按钮行(取消 / 确认)。 */
@@ -249,7 +252,7 @@ export default function DialogFrame({
                   ) : null}
                 </View>
               ) : (
-                <Text style={styles.title} numberOfLines={1} testID={`${testID}-title`}>
+                <Text style={styles.title} numberOfLines={titleLines} testID={`${testID}-title`}>
                   {title}
                   {subtitle ? <Text style={styles.subtitle}>{`  ${subtitle}`}</Text> : null}
                 </Text>
