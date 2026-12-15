@@ -5,6 +5,12 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.740:",
+  "What's new in 0.2.740:",
+  "",
+  "- Studio 回放可以按 60 分钟压缩播放，能暂停，也能拖动进度。",
+  "- 回放时钟会标出真实时间，并按时间点同步当时的页面。",
+  "",
   "What's new in 0.2.739:",
   "",
   "- 节点任务详情先显示回复摘要和总用时。展开执行记录可以查看时间线，点任务 ID 就能复制完整编号。",
