@@ -7,7 +7,7 @@ import type { HubSecretKey, HubSecretsResult } from './api';
 
 export type SecretsView =
   | { kind: 'loading' }
-  | { kind: 'error'; text: string; retryable: boolean }
+  | { kind: 'error'; reason: 'unsupported' | 'forbidden' | 'signIn' | 'network' | 'timeout' | 'unavailable'; retryable: boolean }
   | { kind: 'empty'; text: string }
   | { kind: 'list'; rows: HubSecretKey[] };
 
@@ -17,7 +17,11 @@ const KEY_RE = /^[A-Z_][A-Z0-9_]{0,63}$/;
 
 export function hubSecretsView(result: HubSecretsResult | null): SecretsView {
   if (result === null) return { kind: 'loading' };
-  if (!result.ok) return { kind: 'error', text: result.error, retryable: !result.unsupported };
+  if (!result.ok) {
+    // Exception text can contain a request URL. Only pass a known state to the UI.
+    const reason = result.unsupported ? 'unsupported' : result.forbidden ? 'forbidden' : result.issue ?? 'unavailable';
+    return { kind: 'error', reason, retryable: !result.unsupported };
+  }
   // 只留下看起来像 key 名的行；上游（Hub）已经保证了这一点，这里是第二道。
   const rows = result.keys
     .filter(k => k && typeof k.key === 'string' && KEY_RE.test(k.key))

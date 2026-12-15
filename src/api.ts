@@ -3493,7 +3493,7 @@ export type HubSecretKey = {
 };
 export type HubSecretsResult =
   | { ok: true; keys: HubSecretKey[]; groupSupported?: boolean }
-  | { ok: false; error: string; unsupported?: boolean; forbidden?: boolean };
+  | { ok: false; error: string; unsupported?: boolean; forbidden?: boolean; issue?: 'network' | 'timeout' | 'signIn' };
 
 export type SecretGrantUsageScope = 'runtime_env' | 'broker_deploy_vercel';
 
@@ -4308,6 +4308,7 @@ export const fetchHubSecrets = async (
     if (res.status === 404 || res.status === 501) {
       return { ok: false, unsupported: true, error: '当前 Hub 版本还没有密钥目录接口，请先升级 Hub' };
     }
+    if (res.status === 401) return { ok: false, issue: 'signIn', error: 'HTTP 401' };
     if (res.status === 403) return { ok: false, forbidden: true, error: '没有权限查看这个网络的密钥' };
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
     const body = await readJsonOrNull(res);
@@ -4318,7 +4319,8 @@ export const fetchHubSecrets = async (
     return { ok: true, keys, groupSupported };
   } catch (e: any) {
     const friendly = friendlyNetworkErrorText(e, '');
-    return { ok: false, error: friendly || String(e?.message ?? e) };
+    if (friendly) return { ok: false, issue: isAbortOrCancelError(e) ? 'timeout' : 'network', error: friendly };
+    return { ok: false, error: String(e?.message ?? e) };
   }
 };
 

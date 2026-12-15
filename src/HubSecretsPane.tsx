@@ -85,6 +85,7 @@ import {
   type BatchGrantSessionState,
 } from './secret-batch-session';
 import HubBatchGrantPane, { TARGET_ROW_HEIGHT } from './HubBatchGrantPane';
+import { HubSecretHelp, HubSecretStatus } from './HubSecretStatus';
 import { colors, onThemeChange, radius, spacing, type, weight } from './theme';
 
 const WEB_NO_OUTLINE = Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null;
@@ -92,19 +93,22 @@ const WEB_NO_OUTLINE = Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any)
 const makeStyles = () => StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   header: {
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.md,
-    borderBottomWidth: 1,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
-    gap: spacing.xs,
     backgroundColor: colors.bg,
   },
-  headerRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  title: { color: colors.text, fontSize: type.title, fontWeight: weight.strong, flex: 1, minWidth: 0, lineHeight: 24 },
-  hint: { color: colors.textSecondary, fontSize: type.small, lineHeight: 19 },
+  headerRow: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: spacing.xs },
+  back: { width: 44, height: 44, marginLeft: -10, alignItems: 'center', justifyContent: 'center' },
+  title: { color: colors.text, fontSize: 18, fontWeight: weight.strong, flex: 1, minWidth: 0, lineHeight: 26 },
+  action: { flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 44, paddingHorizontal: 4 },
+  actionText: { color: colors.accent, fontSize: type.body, fontWeight: weight.strong, lineHeight: 20 },
   scroll: { flex: 1 },
-  scrollInner: { padding: spacing.xl, gap: spacing.md },
+  scrollInner: { flexGrow: 1, paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.lg, gap: spacing.md },
+  catalog: { width: '100%', maxWidth: 820, alignSelf: 'center', gap: spacing.sm },
+  toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xs },
+  count: { fontSize: type.body, fontWeight: weight.strong, color: colors.textSecondary },
   batchBody: { flex: 1, minHeight: 0, paddingHorizontal: spacing.xl, paddingTop: spacing.md, gap: spacing.md },
   splitLayout: { flex: 1, minHeight: 0, flexDirection: 'row', gap: spacing.lg },
   splitLeft: { flex: 1, minWidth: 0, minHeight: 0 },
@@ -153,17 +157,8 @@ const makeStyles = () => StyleSheet.create({
   error: { color: colors.failed, fontSize: type.small, lineHeight: 18 },
   link: { color: colors.accent, fontSize: type.small, fontWeight: weight.strong, lineHeight: 18 },
   dangerLink: { color: colors.blocked, fontSize: type.small, fontWeight: weight.strong, lineHeight: 18 },
-  entry: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.control,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    gap: spacing.xs,
-    backgroundColor: colors.card,
-  },
-  entryTitle: { color: colors.accent, fontSize: type.body, fontWeight: weight.strong, lineHeight: 20 },
-  entryHint: { color: colors.textSecondary, fontSize: type.small, lineHeight: 18 },
+  keyIcon: { width: 34, height: 34, borderRadius: radius.control, backgroundColor: colors.tonalBg, alignItems: 'center', justifyContent: 'center' },
+  disclosure: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 4, minHeight: 44, minWidth: 44, justifyContent: 'center' },
   pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, alignItems: 'center' },
   pill: {
     minHeight: 30,
@@ -204,7 +199,7 @@ const makeStyles = () => StyleSheet.create({
     paddingHorizontal: 2,
   },
   groupTitleBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 },
-  groupTitle: { color: colors.text, fontSize: type.small, fontWeight: weight.strong, lineHeight: 18 },
+  groupTitle: { color: colors.text, fontSize: type.small, fontWeight: weight.strong, lineHeight: 18, flexShrink: 1 },
   groupCount: { color: colors.textMuted, fontSize: type.caption, lineHeight: 16 },
   badge: {
     minHeight: 20,
@@ -433,7 +428,7 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
   cfg: HubConfig;
   /** 手机 / 平板:回到「服务器」。桌面由侧栏导航,不传。 */
   onBack?: () => void;
-  /** 跳到「Hub 令牌 · API 密钥库」—— 新增 / 替换密钥只在那里。不传就只显示说明文字。 */
+  /** Open the vault. Editing key values stays in the owner-only flow. */
   onOpenTokens?: () => void;
 }) {
   const { t } = useTranslation();
@@ -444,9 +439,11 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
 
   const [result, setResult] = useState<HubSecretsResult | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [roleRetry, setRoleRetry] = useState(0);
+  const scroll = useRef<ScrollView>(null);
 
   // 分组筛选 & 折叠状态（仅当 Hub 返回 group_name 字段时显示）
-  const [activeGroupFilter, setActiveGroupFilter] = useState<string>(ALL_GROUPS_FILTER);
+  const [selectedGroup, setSelectedGroup] = useState<string>(ALL_GROUPS_FILTER);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
   // 批量授权状态 + 持久化会话（切页/返回不丢进度与结果）
@@ -569,7 +566,7 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
       if (active) setOwnerState('error');
     });
     return () => { active = false; };
-  }, [cfg.serverUrl, cfg.token, cfg.networkId]);
+  }, [cfg.serverUrl, cfg.token, cfg.networkId, roleRetry]);
 
   const loadTargetsAndContext = useCallback(async () => {
     setTargetsError(null);
@@ -903,14 +900,20 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
     }
   }, [cfg, loadGrantsForKey, updatingPolicyKey]);
 
-  const retry = useCallback(() => setReloadKey(k => k + 1), []);
-  const view = hubSecretsView(result);
+  const retry = useCallback(() => {
+    setRoleRetry(k => k + 1);
+    setReloadKey(k => k + 1);
+  }, []);
+  const view = useMemo(() => hubSecretsView(result), [result]);
   const groupSupported = result?.ok === true && result.groupSupported === true;
 
   const groupMeta = useMemo(
     () => (view.kind === 'list' && groupSupported ? extractSecretGroups(view.rows) : { groups: [], ungroupedCount: 0 }),
     [groupSupported, view],
   );
+  const groupExists = selectedGroup === UNGROUPED_FILTER
+    ? groupMeta.ungroupedCount > 0 : groupMeta.groups.some(group => group.name === selectedGroup);
+  const activeGroupFilter = groupExists ? selectedGroup : ALL_GROUPS_FILTER;
   const sections = useMemo(() => {
     if (view.kind !== 'list') return [];
     if (!groupSupported) {
@@ -928,18 +931,24 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
     const isOpen = expandedKey === row.key;
     const versionTag = typeof row.version === 'number' && row.version > 0 ? `v${row.version}` : '';
     const fpTag = row.fingerprint ? `#${row.fingerprint}` : '';
-    const modeTag = row.delivery_mode === 'memory_only' ? '只放内存' : '';
-    const grantSummary = typeof row.active_grants_count === 'number' && row.active_grants_count > 0
-      ? `${row.synced_grants_count ?? 0}/${row.active_grants_count} 已同步`
-      : '';
-    const metaLine = [versionTag, fpTag, modeTag, grantSummary, when ? `更新于 ${when}` : '更新时间未知'].filter(Boolean).join(' · ');
+    const modeTag = row.delivery_mode === 'memory_only' ? t('keyAccess.memory') : '';
+    const grantSummary = typeof row.active_grants_count !== 'number' ? ''
+      : row.active_grants_count === 0 ? t('keyAccess.pending')
+      : t('keyAccess.synced', { done: row.synced_grants_count ?? 0, total: row.active_grants_count });
+    const updated = when ? t('keyAccess.updated', { date: when }) : t('keyAccess.unknown');
+    const metaLine = [grantSummary, modeTag].filter(Boolean).join(' · ') || updated;
 
     return (
-      <View key={row.key} testID={`hub-secret-${row.key}`} style={styles.rowCard}>
+      <View key={row.key} testID={`hub-secret-${row.key}`} style={[styles.rowCard, isOpen && styles.rowCardSelected]}>
         <View style={styles.row}>
+          {paneWidth >= 366 ? (
+            <View style={styles.keyIcon}>
+              <Ionicons name="key-outline" size={18} color={colors.accent} />
+            </View>
+          ) : null}
           <View style={styles.rowMain}>
             <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-              <Text style={styles.keyName}>{row.key}</Text>
+              <Text dense style={[styles.keyName, { maxWidth: '100%' }]} selectable>{row.key}</Text>
               {groupSupported && !insideNamedGroup && row.group_name ? (
                 <View style={styles.badge}>
                   <Text style={styles.badgeText}>{row.group_name}</Text>
@@ -947,23 +956,27 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
               ) : null}
             </View>
             {row.description ? (
-              <Text testID={`hub-secret-desc-${row.key}`} style={styles.meta}>{row.description}</Text>
+              <Text testID={`hub-secret-desc-${row.key}`} numberOfLines={isOpen ? undefined : 2} style={styles.meta}>{row.description}</Text>
             ) : null}
             <Text style={styles.muted}>{metaLine}</Text>
           </View>
           <Pressable
             testID={`hub-secret-distribute-${row.key}`}
             accessibilityRole="button"
+            accessibilityLabel={`${t(isOpen ? 'keyAccess.collapse' : 'keyAccess.grant')} ${row.key}`}
+            accessibilityState={{ expanded: isOpen, disabled: distributing && !isOpen }}
             disabled={distributing && !isOpen}
             onPress={() => toggleExpand(row.key)}
-            style={{ paddingHorizontal: spacing.sm, paddingVertical: 6 }}
+            style={styles.disclosure}
           >
-            <Text style={styles.link}>{isOpen ? '收起' : '授权分发'}</Text>
+            <Text style={styles.actionText}>{t(isOpen ? 'keyAccess.collapse' : 'keyAccess.grant')}</Text>
+            <Ionicons name={isOpen ? 'chevron-up' : 'chevron-down'} size={14} color={colors.accent} />
           </Pressable>
         </View>
 
         {isOpen ? (
           <View testID={`hub-secret-drawer-${row.key}`} style={styles.drawer}>
+            <Text style={styles.muted}>{[versionTag, fpTag, updated].filter(Boolean).join(' · ')}</Text>
             {grantsSupported ? (
               <View testID={`hub-secret-policy-${row.key}`} style={styles.sectionBox}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm }}>
@@ -1378,13 +1391,22 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
   const renderSingleKeyListBlock = () => {
     if (view.kind !== 'list') return null;
     return (
-      <View style={{ gap: spacing.md }}>
-        {groupSupported ? (
+      <View style={styles.catalog}>
+        <View style={styles.toolbar}>
+          <Text style={styles.count}>{t('keyAccess.count', { n: view.rows.length })}</Text>
+          <Pressable testID="hub-secrets-batch-toggle" accessibilityRole="button"
+            disabled={distributing || batchRunning} onPress={() => enterBatchMode()}
+            style={[styles.action, (distributing || batchRunning) && { opacity: 0.45 }]}>
+            <Ionicons name="layers-outline" size={17} color={colors.accent} />
+            <Text style={styles.actionText}>{t('keyAccess.batch')}</Text>
+          </Pressable>
+        </View>
+        {groupSupported && groupMeta.groups.length > 0 ? (
           <View testID="hub-secrets-group-filters" style={styles.pillRow}>
             {[
-              { id: ALL_GROUPS_FILTER, label: `全部 (${view.rows.length})` },
+              { id: ALL_GROUPS_FILTER, label: t('keyAccess.all') },
               ...groupMeta.groups.map(g => ({ id: g.name, label: `${g.name} (${g.count})` })),
-              ...(groupMeta.ungroupedCount > 0 ? [{ id: UNGROUPED_FILTER, label: `未分组 (${groupMeta.ungroupedCount})` }] : []),
+              ...(groupMeta.ungroupedCount > 0 ? [{ id: UNGROUPED_FILTER, label: `${t('keyAccess.ungrouped')} (${groupMeta.ungroupedCount})` }] : []),
             ].map(chip => {
               const active = activeGroupFilter === chip.id;
               return (
@@ -1393,7 +1415,7 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
                   testID={`hub-secrets-group-chip-${chip.id}`}
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
-                  onPress={() => setActiveGroupFilter(chip.id)}
+                  onPress={() => setSelectedGroup(chip.id)}
                   style={[styles.pill, active ? styles.pillActive : null]}
                 >
                   <Text style={active ? styles.pillTextActive : styles.pillText}>{chip.label}</Text>
@@ -1404,11 +1426,12 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
         ) : null}
 
         {sections.map(sec => {
-          const isCollapsed = Boolean(sec.label && collapsedGroups[sec.id]);
+          const showGroup = Boolean(sec.label && groupMeta.groups.length);
+          const isCollapsed = showGroup && collapsedGroups[sec.id];
           const insideNamedGroup = Boolean(sec.label && !sec.isUngrouped);
           return (
             <View key={sec.id} testID={`hub-secrets-section-${sec.id}`} style={{ gap: spacing.xs }}>
-              {sec.label ? (
+              {showGroup ? (
                 <View style={styles.groupHeader}>
                   <Pressable
                     testID={`hub-secrets-group-toggle-${sec.id}`}
@@ -1421,8 +1444,8 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
                       size={15}
                       color={colors.textSecondary}
                     />
-                    <Text style={styles.groupTitle}>{sec.label}</Text>
-                    <Text style={styles.groupCount}>· {sec.rows.length} 项</Text>
+                    <Text style={styles.groupTitle}>{sec.isUngrouped ? t('keyAccess.ungrouped') : sec.label}</Text>
+                    <Text style={styles.groupCount}>· {sec.rows.length}</Text>
                   </Pressable>
                   <Pressable
                     testID={`hub-secrets-group-select-all-${sec.id}`}
@@ -1431,12 +1454,12 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
                     onPress={() => toggleGroupBatchKeys(view.rows, sec.id)}
                     style={styles.pill}
                   >
-                    <Text style={styles.pillText}>整组全选</Text>
+                    <Text style={styles.pillText}>{t('keyAccess.selectGroup')}</Text>
                   </Pressable>
                 </View>
               ) : null}
               {!isCollapsed ? (
-                <View style={{ gap: spacing.xs }}>
+                <View style={{ gap: spacing.sm }}>
                   {sec.rows.map(row => renderSingleSecretRow(row, insideNamedGroup))}
                 </View>
               ) : null}
@@ -1458,57 +1481,31 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
     >
       <View style={styles.header}>
         <View style={styles.headerRow}>
-          {onBack ? <Pressable testID={PANE_BACK_TEST_ID} accessibilityRole="button" accessibilityLabel={t('chat.back')} onPress={onBack} hitSlop={8}>
+          {onBack ? <Pressable testID={PANE_BACK_TEST_ID} accessibilityRole="button" accessibilityLabel={t('chat.back')} onPress={onBack} style={styles.back}>
             <Ionicons name="chevron-back" size={24} color={colors.text} />
           </Pressable> : null}
-          <Text numberOfLines={1} style={styles.title}>{onBack ? t('hubToken.entryGrant') : 'ANet Hub 环境变量 / 密钥'}</Text>
-          {view.kind === 'list' ? (
-            <Pressable
-              testID="hub-secrets-batch-toggle"
-              accessibilityRole="button"
-              disabled={distributing || batchRunning}
-              onPress={() => (batchMode ? exitBatchMode() : enterBatchMode())}
-              style={[batchMode ? styles.secondaryBtn : styles.primaryBtn, (distributing || batchRunning) ? { opacity: 0.45 } : null]}
-            >
-              <Text style={batchMode ? styles.secondaryBtnText : styles.primaryBtnText}>
-                {batchMode ? '退出批量' : '批量授权'}
-              </Text>
+          <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>{t('hubToken.entryGrant')}</Text>
+          {batchMode && view.kind === 'list' ? (
+            <Pressable testID="hub-secrets-batch-toggle" accessibilityRole="button" onPress={exitBatchMode}
+              disabled={distributing || batchRunning} style={[styles.action, (distributing || batchRunning) && { opacity: 0.45 }]}>
+              <Text style={styles.actionText}>{t('keyAccess.exit')}</Text>
+            </Pressable>
+          ) : onOpenTokens ? (
+            <Pressable testID="hub-secrets-open-tokens" accessibilityRole="button" accessibilityLabel={t('hubToken.entryVault')}
+              onPress={onOpenTokens} style={styles.action}>
+              <Ionicons name="file-tray-full-outline" size={17} color={colors.accent} />
+              <Text style={styles.actionText}>{t('hubToken.entryVault')}</Text>
             </Pressable>
           ) : null}
         </View>
-        <Text style={styles.hint}>把密钥授权给节点。密钥的值不会显示。</Text>
       </View>
 
-      {/* 非批量态或加载/空/错态：整页 ScrollView */}
       {!batchMode || view.kind !== 'list' ? (
-        <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={styles.scrollInner}>
-          <Pressable
-            testID="hub-secrets-open-tokens"
-            accessibilityRole="button"
-            onPress={onOpenTokens}
-            disabled={!onOpenTokens}
-            style={styles.entry}
-          >
-            <Text style={styles.entryTitle}>添加 / 替换密钥 → {onBack ? t('hubToken.entryVault') : 'Hub 令牌'}</Text>
-            <Text style={styles.entryHint}>
-              密钥的写入与删除在「Hub 令牌 · API 密钥库」（仅网络所有者 Owner）；本页的查看与授权分发需网络所有者或管理员权限，替换密钥后已授权节点会自动滚动轮换。
-            </Text>
-          </Pressable>
-
-          {view.kind === 'loading' ? <ActivityIndicator testID="hub-secrets-loading" color={colors.accent} /> : null}
-          {view.kind === 'empty' ? <Text testID="hub-secrets-empty" style={styles.meta}>{view.text}</Text> : null}
-          {view.kind === 'error' ? (
-            <View style={{ gap: spacing.sm }}>
-              <Text testID="hub-secrets-error" style={styles.error}>{view.text}</Text>
-              {view.retryable ? (
-                <Pressable testID="hub-secrets-retry" onPress={retry}>
-                  <Text style={styles.link}>重试</Text>
-                </Pressable>
-              ) : null}
-            </View>
-          ) : null}
-
-          {view.kind === 'list' ? renderSingleKeyListBlock() : null}
+        <ScrollView ref={scroll} style={styles.scroll} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={styles.scrollInner}>
+          {view.kind === 'list' ? renderSingleKeyListBlock() : (
+            <HubSecretStatus view={view} onRetry={retry} onAdd={isOwner ? onOpenTokens : undefined} />
+          )}
+          <HubSecretHelp onReveal={() => scroll.current?.scrollToEnd({ animated: true })} />
         </ScrollView>
       ) : (
         <HubBatchGrantPane
@@ -1521,7 +1518,7 @@ export default function HubSecretsPane({ cfg, onBack, onOpenTokens }: {
           groupMeta={groupMeta}
           sections={sections}
           activeGroupFilter={activeGroupFilter}
-          onChangeGroupFilter={setActiveGroupFilter}
+          onChangeGroupFilter={setSelectedGroup}
           collapsedGroups={collapsedGroups}
           onToggleGroupCollapsed={toggleGroupCollapsed}
           targets={targets}
