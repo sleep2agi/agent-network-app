@@ -225,6 +225,12 @@ export default function AgentsScreen({
   const narrowAvatarSize = Math.min(rowGeom().avatar, ds(34));
   const rowAvatarSize = isNarrow ? narrowAvatarSize : rowGeom().avatar;
   const glass = useGlassChrome();
+  const phoneField = {
+    backgroundColor: themeMode() === 'light' ? colors.card : colors.subtleFill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    borderRadius: radius.pill,
+  };
   // #632 草稿(微信同款):有没发出去的字的会话,行上用红色「[草稿]」+ 开头几个字代替最后一条消息预览。
   // 正开着的那个会话不画(双栏里一边打字一边看自己的草稿行跳没有意义)。
   useDraftsVersion();
@@ -1326,12 +1332,6 @@ export default function AgentsScreen({
 
   // #6179：搜索框到最后一组共用一张连续画布（warm-glow 保持透光让出，其余主题实底 colors.bg）。
   const listChromeBg = glass || mobileGlowActive() ? 'transparent' : colors.bg;
-  const phoneField = {
-    backgroundColor: themeMode() === 'light' ? colors.card : colors.subtleFill,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    borderRadius: radius.pill,
-  };
   const outerInset = agentListOuterInset({
     compact,
     isNarrow,
