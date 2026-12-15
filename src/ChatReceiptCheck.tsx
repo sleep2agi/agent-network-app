@@ -8,7 +8,7 @@ import { t } from './i18n';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
 import './i18n-tasks';
-import { colors } from './theme';
+import { colors, radius } from './theme';
 
 type Snapshot = { state: TaskExecutionState; at: string; disconnected: boolean };
 
@@ -51,7 +51,7 @@ export default function ChatReceiptCheck({ cfg, taskId }: { cfg: HubConfig; task
     <View style={{ alignItems: 'flex-end', marginTop: 2, maxWidth: '100%' }}>
       {snapshot || status === 'error' ? (
         <View testID="chat-receipt-result" accessibilityLiveRegion="polite"
-          style={{ backgroundColor: colors.card, maxWidth: 300, width: '100%', padding: 10, gap: 4, borderRadius: 12 }}>
+          style={{ backgroundColor: colors.card, maxWidth: 300, width: '100%', padding: 10, gap: 4, borderRadius: radius.control }}>
           <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>
             {snapshot ? `${snapshot.at} · ${label}` : t('chat.receipt.failed')}
           </Text>
