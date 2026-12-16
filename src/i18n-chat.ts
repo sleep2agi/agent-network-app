@@ -449,7 +449,7 @@ export const chatTranslations = {
   'agy.login.copyCommand': ['复制命令', 'Copy command'],
   'agy.login.copyHelp': ['复制问题说明', 'Copy details'],
   'agy.login.copied': ['已复制', 'Copied'],
-  'agy.login.copyFailed': ['复制失败，请长按或选中文字手动复制。', 'Copy failed. Select the text to copy it manually.'],
+  'agy.login.copyFailed': ['复制失败，请选中文字后手动复制。', 'Copy failed. Select the text to copy it manually.'],
   'agy.login.expired': ['登录链接已失效。请获取新链接，重新授权。', 'The link has expired. Get a new link and authorize again.'],
   'agy.login.invalid': ['授权码无效。请获取新链接，使用新页面中的授权码。', 'Invalid code. Get a new link and use the code from the new page.'],
   'agy.login.denied': ['当前账号没有此节点的登录权限，请联系管理员。', 'Ask your administrator for permission to sign in on this node.'],
