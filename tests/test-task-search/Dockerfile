@@ -6,7 +6,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY . .
-CMD ["sh","-c","bun src/task-list-pagination.test.ts && npm run typecheck"]
+CMD ["sh","-c","bun src/task-list-pagination.test.ts && bun src/task-search.test.ts && bun src/task-dashboard-model.test.ts && npm run typecheck"]
 FROM core AS web
 ENV CI=1 EXPO_NO_TELEMETRY=1
 RUN npx --no-install expo export -p web --output-dir /web
@@ -14,7 +14,7 @@ FROM mcr.microsoft.com/playwright:v1.58.2-noble@sha256:6446946a1d9fd62d9ae501312
 WORKDIR /app
 RUN npm install --prefix /qa-tools --no-save --no-audit --no-fund playwright@1.58.2
 COPY --from=web /web /web
-COPY tests/test-task-search/drive.mjs /app/tests/test-task-search/drive.mjs
+COPY tests/test-task-search/drive.mjs tests/test-task-search/report.mjs /app/tests/test-task-search/
 COPY tests/test-layout-sweep/harness.mjs /app/tests/test-layout-sweep/harness.mjs
 ENV WEB_DIR=/web PLAYWRIGHT_MODULE=/qa-tools/node_modules/playwright/index.mjs OUT=/output
-CMD ["node","tests/test-task-search/drive.mjs"]
+CMD ["sh","-c","node tests/test-task-search/report.mjs && node tests/test-task-search/drive.mjs"]

@@ -1,10 +1,10 @@
 // 任务页搜索的界面件(逻辑在 task-search.ts)。桌面和手机是两套交互,不共用一个形状:
 //   · 桌面(鼠标 + 键盘):头部工具栏里一个常驻搜索框;「/」或 Ctrl/⌘+K 聚焦,Esc 清空(空了再按 Esc 失焦)
 //   · 手机 / 平板(触屏):标题栏一个放大镜,点开变成微信那样的搜索条(圆角灰底输入框 + 右边「取消」)
-// 两边的「包含已归档」都在搜索框右端的选项按钮弹出的小菜单里(只有 Hub 支持归档时才有这个按钮)。默认开;
+// 「包含已归档」默认开；结果栏与搜索框右端的选项菜单共享同一状态。
 // 关掉(不是默认)时搜索框描一圈强调色、选项按钮变色 —— 提醒「现在搜得比平常少」。
 import { forwardRef, useRef, useState, type ReactNode } from 'react';
-import { Modal, Pressable, View, useWindowDimensions, type TextInput as RNTextInput } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, View, useWindowDimensions, type TextInput as RNTextInput } from 'react-native';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import { t as tr } from './i18n';
@@ -13,7 +13,7 @@ import { useTranslation } from './i18n-react';
 import { colors, radius, spacing, themeMode } from './theme';
 import { elevated } from './elevation';
 import { useModalSafePadding } from './safe-area-runtime';
-import { highlightSegments } from './task-search';
+import { highlightSegments, type NumberMatch } from './task-search';
 import { CONTROL_H, a11yState, type TaskStyles } from './TaskBoardParts';
 import { readOnlyLabelKey, type TaskEditField } from './task-access';
 
@@ -186,13 +186,32 @@ export function SearchCancel({ onPress }: { onPress: () => void }) {
 }
 
 /** 搜索没有结果:「没有找到包含 “xxx” 的任务」+ 清除搜索。 */
-export function SearchEmpty({ q, s, onClear, filtered, partial }: { q: string; s: TaskStyles; onClear: () => void; filtered: boolean; /** 旧 Hub、表被截断:只搜了最近的 500 个。 */ partial?: boolean }) {
+export function SearchMatchHint({ source }: { source?: NumberMatch }) {
+  if (!source) return null;
+  return <Text numberOfLines={1} style={{ color: colors.textMuted, fontSize: 11, flexShrink: 1 }} testID={`task-match-${source}`}>{tr(`taskSearch.match.${source}`)}</Text>;
+}
+
+export function SearchEmpty({ q, s, onClear, filtered, partial, loading, failed, more, suggestion, onSuggest }: {
+  q: string; s: TaskStyles; onClear: () => void; filtered: boolean; partial?: boolean;
+  loading: boolean; failed: boolean; more: boolean; suggestion: string | null; onSuggest: (value: string) => void;
+}) {
   useTranslation();
+  if (loading || failed || more) return (
+    <View style={s.center} testID="task-search-incomplete">
+      {loading ? <ActivityIndicator color={colors.accent} /> : <Ionicons name={failed ? 'cloud-offline-outline' : 'search-outline'} size={26} color={colors.textMuted} />}
+      <Text style={[s.muted, { textAlign: 'center' }]}>{tr(loading ? 'taskSearch.searching' : failed ? 'taskSearch.failed' : 'taskSearch.moreFiltered')}</Text>
+    </View>
+  );
   return (
     <View style={[s.center, { gap: spacing.sm }]} testID="task-search-empty">
       <Ionicons name="search-outline" size={28} color={colors.textMuted} />
       <Text style={{ color: colors.textSecondary, fontSize: 14, fontWeight: '600', textAlign: 'center' }} testID="task-search-empty-text">{tr('taskSearch.empty', { q: q.trim() })}</Text>
-      {filtered ? <Text style={s.muted}>{tr('taskSearch.emptyFiltered')}</Text> : null}
+      {filtered ? <Text style={s.muted}>{tr('taskSearch.emptyFiltered')}</Text> : suggestion ? (
+        <Pressable accessibilityRole="button" onPress={() => onSuggest(suggestion)} testID="task-search-suggest"
+          style={({ pressed }) => ({ maxWidth: '100%', minHeight: 36, justifyContent: 'center', paddingHorizontal: spacing.md, backgroundColor: pressed ? colors.rowActive : colors.subtleFill, borderRadius: radius.control })}>
+          <Text numberOfLines={2} style={s.link}>{tr('taskSearch.suggest', { q: suggestion })}</Text>
+        </Pressable>
+      ) : <Text style={[s.muted, { textAlign: 'center' }]}>{tr('taskSearch.spelling')}</Text>}
       {partial ? <Text style={s.muted} testID="task-search-partial">{tr('taskSearch.partial')}</Text> : null}
       <Pressable accessibilityRole="button" onPress={onClear} style={{ height: 32, justifyContent: 'center', paddingHorizontal: spacing.md }} testID="task-search-empty-clear">
         <Text style={s.link}>{tr('taskSearch.clear')}</Text>
@@ -205,7 +224,23 @@ export function SearchEmpty({ q, s, onClear, filtered, partial }: { q: string; s
  * 搜索时结果上方的一行:「找到 N 个」+(筛选挡住了一些时)「另有 M 个被筛选隐藏 · 清除筛选」+(服务端还有下一页时)「加载更多」。
  * 以前只有一个结果都没剩时才提一句筛选,剩下几个时被挡住的那些就悄悄没了。
  */
-export function SearchStatusBar({ shown, hidden, more, loading, onClearFilters, onLoadMore, phone, abandonedHidden = 0, onShowAbandoned }: {
+function ScopeOption({ id, label, checked, toggle, phone }: {
+  id: string; label: string; checked: boolean; toggle: () => void; phone: boolean;
+}) {
+  const color = checked ? colors.accent : colors.textSecondary;
+  return (
+    <Pressable accessibilityRole="checkbox" accessibilityLabel={label} {...a11yState({ checked })} onPress={toggle} testID={id}
+      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', minHeight: phone ? 36 : 28, gap: 4, opacity: pressed ? 0.65 : 1 })}>
+      <Ionicons name={checked ? 'checkbox' : 'square-outline'} size={phone ? 17 : 15} color={color} />
+      <Text style={{ fontSize: 12, color, fontWeight: checked ? '600' : '400' }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+export function SearchStatusBar({ shown, hidden, more, loading, onRetry, archiveScope, numberScope, onClearFilters, onLoadMore, phone, abandonedHidden = 0, onShowAbandoned }: {
+  onRetry?: () => void;
+  archiveScope?: { checked: boolean; toggle: () => void; count: number };
+  numberScope?: { checked: boolean; toggle: () => void; seq: number };
   shown: number; hidden: number; more: boolean; loading: boolean; onClearFilters: () => void; onLoadMore: () => void; phone: boolean;
   /** 被「全部」默认藏起来的废弃命中。和 hidden 一样多时,「清除筛选」清不出来,改成「显示已废弃」。 */
   abandonedHidden?: number;
@@ -216,7 +251,13 @@ export function SearchStatusBar({ shown, hidden, more, loading, onClearFilters, 
   const onlyAbandoned = !!onShowAbandoned && abandonedHidden > 0 && hidden > 0 && hidden === abandonedHidden;
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.md, rowGap: 2, minHeight: 28, paddingHorizontal: phone ? spacing.lg : spacing.xl, paddingVertical: 4 }} accessibilityLiveRegion="polite" testID="task-search-status">
-      <Text style={{ color: colors.textSecondary, fontSize: 12 }} testID="task-search-count">{tr('taskSearch.count', { n: more ? `${shown}+` : shown })}</Text>
+      {shown || !(loading || more || onRetry) ? (
+        <Text style={{ color: colors.textSecondary, fontSize: 12 }} testID="task-search-count">
+          {tr(onRetry && !more ? 'taskSearch.localCount' : 'taskSearch.count', { n: more || loading ? `${shown}+` : shown })}
+        </Text>
+      ) : null}
+      {numberScope ? <ScopeOption id="task-search-only-seq" label={tr('taskSearch.onlySeq', { n: numberScope.seq })} checked={numberScope.checked} toggle={numberScope.toggle} phone={phone} /> : null}
+      {archiveScope ? <ScopeOption id="task-search-scope" label={archiveScope.checked && archiveScope.count ? tr('taskSearch.archivedCount', { n: archiveScope.count }) : tr('taskSearch.includeArchived')} checked={archiveScope.checked} toggle={archiveScope.toggle} phone={phone} /> : null}
       {hidden > 0 && !onlyAbandoned ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Text style={{ color: colors.textMuted, fontSize: 12 }} testID="task-search-hidden">{tr('taskSearch.hiddenByFilter', { n: hidden })}</Text>
@@ -230,7 +271,13 @@ export function SearchStatusBar({ shown, hidden, more, loading, onClearFilters, 
           <Text style={link}>{tr('abandoned.showList', { n: abandonedHidden })}</Text>
         </Pressable>
       ) : null}
-      {loading ? <Text style={{ color: colors.textMuted, fontSize: 12 }} testID="task-search-loading">{tr('taskSearch.loadingMore')}</Text>
+      {onRetry ? (
+        <Pressable accessibilityRole="button" onPress={onRetry} hitSlop={6} testID="task-search-retry" style={{ flexDirection: 'row', alignItems: 'center', minHeight: 30, gap: 5 }}>
+          <Text style={{ color: colors.textSecondary, fontSize: 12 }}>{tr('taskSearch.incomplete')}</Text>
+          <Ionicons name="refresh-outline" color={colors.accent} size={14} />
+          <Text style={link}>{tr('taskSearch.retry')}</Text>
+        </Pressable>
+      ) : loading ? <Text style={{ color: colors.textMuted, fontSize: 12 }} testID="task-search-loading">{tr(shown ? 'taskSearch.loadingMore' : 'taskSearch.searching')}</Text>
         : more ? (
           <Pressable accessibilityRole="button" onPress={onLoadMore} hitSlop={8} testID="task-search-load-more">
             <Text style={link}>{tr('taskSearch.loadMore')}</Text>

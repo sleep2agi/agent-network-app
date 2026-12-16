@@ -240,6 +240,10 @@ export const initScript = ({ theme }) => {
           // window.__olderDelayMs: only a chat "older page" read (before= cursor) answers that much later.
           if (window.__olderDelayMs && /[?&]before=/.test(c.url)) await new Promise(r => setTimeout(r, window.__olderDelayMs));
           const routed = route(c.url, c.data ? new TextDecoder().decode(new Uint8Array(c.data)) : '', c.method || 'GET');
+          // Task drives may hold an individual response after the snapshot has been taken.
+          if (window.__tasksFixture?.beforeReply && new URL(c.url).pathname.startsWith('/api/requirements')) {
+            await window.__tasksFixture.beforeReply(new URL(c.url), routed);
+          }
           // A route may answer with a non-200 status: return { __status: 409, ...body } (the key is stripped from the body).
           const forced = routed && typeof routed === 'object' && typeof routed.__status === 'number' ? routed.__status : null;
           const body = forced === null ? routed : (({ __status, ...rest }) => rest)(routed);

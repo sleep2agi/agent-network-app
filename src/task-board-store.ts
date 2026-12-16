@@ -106,7 +106,7 @@ export const noteTagsUsed = (tags: readonly string[]) => {
   emit();
 };
 export const setTaskFilter = (filter: BoardFilter) => { state = { ...state, filter }; emit(); };
-export const setTaskSearch = (search: TaskSearch) => { if (state.search.q !== search.q || state.search.archived !== search.archived) { state = { ...state, search }; emit(); } };
+export const setTaskSearch = (search: TaskSearch) => { if (state.search.q !== search.q || state.search.archived !== search.archived || !!state.search.seqOnly !== !!search.seqOnly) { state = { ...state, search }; emit(); } };
 
 export function useTaskBoard<T>(pick: (s: TaskBoardState) => T): T {
   return useSyncExternalStore(subscribeTaskBoard, () => pick(state), () => pick(state));

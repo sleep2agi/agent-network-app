@@ -266,8 +266,9 @@ export const SEARCH_PAGE = 200;
  * includeArchived = 连归档的一起搜(?include_archived=1,行上 archived: true 的标出来);cursor = 上一页的 next_cursor。
  * next = 还有下一页时的 cursor(Hub capability paging 的 has_more / next_cursor;没有就是 null)。
  */
-export async function searchRequirementsOnHub(cfg: HubConfig, q: string, opts: { includeArchived?: boolean; cursor?: string | null } = {}): Promise<{ rows: Requirement[]; next: string | null }> {
-  const qs = `q=${encodeURIComponent(q)}&limit=${SEARCH_PAGE}${opts.includeArchived ? '&include_archived=1' : ''}${opts.cursor ? `&cursor=${encodeURIComponent(opts.cursor)}` : ''}`;
+export async function searchRequirementsOnHub(cfg: HubConfig, q: string, opts: { includeArchived?: boolean; seq?: number | null; cursor?: string | null } = {}): Promise<{ rows: Requirement[]; next: string | null }> {
+  // 同时传 q，旧 Hub 忽略 seq 时仍可分页查找；客户端会再次按短号过滤。
+  const qs = `q=${encodeURIComponent(q)}&limit=${SEARCH_PAGE}${opts.seq ? '&seq=' + opts.seq : ''}${opts.includeArchived ? '&include_archived=1' : ''}${opts.cursor ? `&cursor=${encodeURIComponent(opts.cursor)}` : ''}`;
   const data = await call(cfg, scoped(cfg, `/api/requirements?${qs}`)) as { requirements?: unknown; has_more?: unknown; next_cursor?: unknown };
   const raw = Array.isArray(data.requirements) ? data.requirements : [];
   const rows = raw.map(row => {

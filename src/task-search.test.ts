@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import {
   EMPTY_SEARCH, SEARCH_DEBOUNCE_MS, descriptionText, focusKindOf, highlightRanges, highlightSegments, isSearchShortcut,
-  filterHiddenCount, matchesSearch, needsServerSearch, taskIdQuery, searchFields, searchPool, searchTerms, searchedTasks, visibleTasks, type SearchContext,
+  filterHiddenCount, matchesSearch, needsServerSearch, numberMatch, searchSequence, titleSuggestion, taskIdQuery, searchFields, searchPool, searchTerms, searchedTasks, visibleTasks, type SearchContext,
 } from './task-search';
 import { HUB_LIST_CAP, listTruncated } from './requirements-hub';
 import { applyFilter, boardColumns, EMPTY_FILTER, NO_PROJECT } from './task-board-model';
@@ -92,6 +92,26 @@ ck('「#12 portal」整句不是 ID,照文字「且」匹配(不把 ID 和文字
 
 ck('ID 命中和服务端结果一起:本机 ID 命中在前,服务端更老的卡并在后面', ids(searchedTasks(withSeq, [], q('#12'), ctx, [R('old9', '更老的卡')])) === 'req_0a1b2c3d4e5f,old9');
 
+console.log('\n编号范围与拼写建议');
+const ref = R('ref', '复核', { seq: 22, description: '关联 #12' });
+const oldRef = R('oldRef', '跟进', { seq: 32, description: '关联 #120', archived: true });
+const idOnly = { ...q('＃１２'), seqOnly: true };
+ck('编号的前导符、全角、首尾空白', searchSequence(' ＃１２ ') === 12 && searchSequence('12') === 12);
+ck('无效短号和多词保持普通全文检索', ['0', '#', '1234567890123456', '12 文档', '1e3'].every(x => searchSequence(x) === null));
+ck('全文保留编号引用', ids(searchedTasks([withSeq[0], ref], [], q('#12'), ctx)) === withSeq[0].id + ',ref');
+ck('只看编号排除标题、描述和服务端的误命中', ids(searchedTasks([...withSeq, ref], [], idOnly, ctx, [oldRef])) === withSeq[0].id);
+ck('精确查询也能找到第二批、已归档的卡', ids(searchedTasks([], [], idOnly, ctx, [{ ...withSeq[0], archived: true }])) === withSeq[0].id);
+ck('关掉归档时不混入 Hub 返回的归档行', searchedTasks([], [], { ...q('12'), archived: false }, ctx, [oldRef]).length === 0);
+ck('编号匹配优先，标题高亮不重复', numberMatch(withSeq[0], '12') === 'seq' && numberMatch(withSeq[1], '12') === undefined);
+ck('精简行只用同 id 正文判定匹配来源', numberMatch({ ...ref, description: undefined }, '#12', ref) === 'description' && numberMatch({ ...ref, description: undefined }, '#12', oldRef) !== 'description');
+ck('标签和图片 URL 的数字不同', numberMatch({ ...ref, tags: ['#12'] }, '#12') === 'tag' && numberMatch({ ...ref, description: '![](/api/files/12)' }, '12') !== 'description');
+const en = [R('en', '【Moonlight E2E 案例】', { description: 'Sapphire' })];
+ck('标题建议保留原词大小写和其他词', titleSuggestion(en, 'moonligt E2E') === 'Moonlight E2E');
+ck('多一个字母、替换、已命中的前缀不提示', ['Moonllight', 'Moonlighs'].every(x => titleSuggestion(en, x) === 'Moonlight') && titleSuggestion(en, 'Moonligh') === null);
+ck('不自动模糊命中', searchedTasks(en, [], q('moonligt E2E'), ctx).length === 0);
+ck('不建议正文里的词、短词、编号、超过一个错误或无关标题', ['Saphire', 'E2', '#42', 'monlit', 'moonligt demo'].every(x => titleSuggestion(en, x) === null));
+ck('多个不同候选时不猜', titleSuggestion([R('a', 'project'), R('b', 'protect')], 'prosect') === null);
+
 console.log('\n包含已归档');
 const arch = [R('z1', '归档的组织树旧方案', { archived: true }), R('r1', '同 id:本机那份优先', { archived: true })];
 // Owner 2026-10-01「经常…搜不到那个历史任务」:做完的卡常被归档,「包含已归档」默认开。
@@ -157,7 +177,7 @@ ck('旧 Hub(没有 search):归档只在勾选 + 有搜索词时整表读一次',
 ck('列表标题高亮', /highlight\((item\.name|titleText\(item\)), terms\)/.test(src('./TaskListTable.tsx')));
 ck('甘特图标题高亮(四处)', (src('./TaskGantt.tsx').match(/highlight\([a-z.]*name, terms\)/g) ?? []).length === 4);
 ck('共享状态里有 search,换网络清空', /search: EMPTY_SEARCH/.test(src('./task-board-store.ts')));
-ck('Hub 支持 search 时问服务端(连归档的一起),结果并进 searchedTasks', board.includes('needsServerSearch(serverSearchCap') && board.includes('searchRequirementsOnHub(cfg, search.q, { includeArchived: includeArchivedOnServer })') && /searchedTasks\(items, archived, search, \{ people, projects \}, extraHits\)/.test(board));
+ck('Hub 支持 search 时问服务端(连归档的一起),结果并进 searchedTasks', board.includes('needsServerSearch(serverSearchCap') && board.includes('searchRequirementsOnHub(cfg, search.q, { includeArchived: includeArchivedOnServer, seq: exactSeq })') && /searchedTasks\(items, archived, search, \{ people, projects \}, extraHits\)/.test(board));
 ck('「加载更多」带上一页的 cursor,按 key 丢掉换词前的回包', board.includes('cursor: next })') && board.includes('if (cur.key !== key) return cur;'));
 ck('搜索时结果上方有状态行:被筛选挡住的个数 + 清除筛选 + 加载更多', board.includes('<SearchStatusBar') && board.includes('hidden={filterHiddenCount(searched, visible)}') && board.includes('more={serverCurrent && !!serverHits.next}'));
 ck('请求带 include_archived=1 / cursor,回包按 has_more + next_cursor 给下一页', /include_archived=1/.test(src('./requirements-hub.ts')) && /data\.has_more === true && typeof data\.next_cursor === 'string'/.test(src('./requirements-hub.ts')));
@@ -166,7 +186,7 @@ ck('首屏和轮询都更新 truncated', (board.match(/truncated: cut \}\);/g) ?
 console.log('\n文案');
 for (const lang of ['zh', 'en'] as const) {
   setLanguagePreference(lang);
-  ck(`${lang}:搜索文案都有翻译`, ['taskSearch.placeholder', 'taskSearch.cancel', 'taskSearch.clear', 'taskSearch.includeArchived', 'taskSearch.archived', 'taskSearch.empty', 'taskSearch.hint', 'taskSearch.hiddenByFilter', 'taskSearch.clearFilters', 'taskSearch.loadMore', 'taskSearch.loadingMore'].every(k => t(k) !== k));
+  ck(`${lang}:搜索文案都有翻译`, ['taskSearch.placeholder', 'taskSearch.cancel', 'taskSearch.clear', 'taskSearch.includeArchived', 'taskSearch.archived', 'taskSearch.empty', 'taskSearch.hint', 'taskSearch.hiddenByFilter', 'taskSearch.clearFilters', 'taskSearch.loadMore', 'taskSearch.loadingMore', 'taskSearch.onlySeq', 'taskSearch.archivedCount', 'taskSearch.match.description', 'taskSearch.suggest', 'taskSearch.retry', 'dash.waitHint', 'dash.refreshFailed'].every(k => t(k) !== k));
 }
 setLanguagePreference('zh');
 ck('没找到的原话', t('taskSearch.empty', { q: '发布' }) === '没有找到包含 “发布” 的任务');
