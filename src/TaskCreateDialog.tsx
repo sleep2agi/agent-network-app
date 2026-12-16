@@ -1,3 +1,5 @@
+import type { HubConfig } from './api';
+import { DecisionAction, useDecisionPlugin } from './DecisionEntries';
 import { personName } from './i18n-task-presentation';
 import { t as tr } from './i18n';
 import { validationText } from './i18n-task-presentation';
@@ -242,7 +244,8 @@ export function ParticipantsField({ value, people, networkId, loading, onLoadPeo
   );
 }
 
-export default function TaskCreateDialog({ draft, sheet, twoRoles, parentName, projects, dueDatetime, priorities, pointer, networkId, people, peopleLoading, peopleError, onLoadPeople, onChange, onSubmit, onClose, tagsCapable = false, participantsCapable = false }: {
+export default function TaskCreateDialog({ cfg, draft, sheet, twoRoles, parentName, projects, dueDatetime, priorities, pointer, networkId, people, peopleLoading, peopleError, onLoadPeople, onChange, onSubmit, onClose, tagsCapable = false, participantsCapable = false }: {
+  cfg: HubConfig;
   draft: CreateDraft | null;
   /** Hub 的 POST 收参与人(#2065 起;行里带 participants 字段)。旧 Hub 不显示这一栏 —— 发了也会被忽略。 */
   participantsCapable?: boolean;
@@ -265,7 +268,7 @@ export default function TaskCreateDialog({ draft, sheet, twoRoles, parentName, p
   people: readonly RequirementPerson[];
   peopleLoading: boolean;
   peopleError: string;
-  onLoadPeople: () => Promise<boolean>;
+  onLoadPeople: (suggestedNodeId?: string) => Promise<boolean>;
   onChange: (d: CreateDraft) => void;
   onSubmit: () => Promise<string | null>;
   onClose: () => void;
@@ -273,6 +276,7 @@ export default function TaskCreateDialog({ draft, sheet, twoRoles, parentName, p
   useTranslation();
   const s = useTaskStyles();
   const f = fieldStyles();
+  const plugin = useDecisionPlugin(cfg);
   const safe = useModalSafePadding(sheet ? 'fullScreen' : 'overlay');
   const [error, setError] = useState<{ field: 'name' | 'due' | 'submit'; message: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -346,6 +350,11 @@ export default function TaskCreateDialog({ draft, sheet, twoRoles, parentName, p
                 idBase="req-assignee"
                 pointer={pointer && !sheet}
               />
+              {plugin?.features.assignment && twoRoles && !draft.agentOwner && draft.name.trim() && !saving ? (
+                <DecisionAction key={JSON.stringify([plugin.revision, draft.name, draft.projectId])} cfg={cfg} active={plugin}
+                  scene="assignment" text={draft.name} projectId={draft.projectId} verifyCandidate={onLoadPeople}
+                  useCandidate={candidate => set({ agentOwner: { kind: 'node', id: candidate.id } })} />
+              ) : null}
               {participantsCapable ? (
                 <View style={{ gap: spacing.sm }} testID="req-create-participants">
                   <Text style={f.label}>{tr('tasks.copy.53')}</Text>

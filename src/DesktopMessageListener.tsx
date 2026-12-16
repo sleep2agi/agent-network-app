@@ -13,6 +13,7 @@ import { isHumanDmNotice, parseMemberPresence } from './human-dm';
 import { activeDmPeer, emitHumanDm, emitMemberPresence } from './human-dm-bus';
 import { parseGroupEvent } from './group-chat';
 import { emitGroupChat } from './group-chat-bus';
+import { decisionEvent, disconnectDecisions } from './decision-plugin';
 
 const SEEN_CAP = 200;
 
@@ -33,7 +34,9 @@ export default function DesktopMessageListener({ cfg, onOpenTask }: { cfg: HubCo
     if (!canOpenUserEventStream(cfg)) return;
     const ctx = { networkId: cfg.networkId };
     const close = openUserEventStream(cfg, {
+      onState: state => { if (state === 'disconnected') disconnectDecisions(cfg); },
       onEvent: (raw) => {
+        decisionEvent(cfg, raw);
         const presence = parseMemberPresence(raw);
         if (presence) { emitMemberPresence(presence); return; }
         // 群聊(RFC-042,Hub ≥ .93):group_message / group_read 不是 desktop_message,不弹顶部提示,
@@ -62,7 +65,7 @@ export default function DesktopMessageListener({ cfg, onOpenTask }: { cfg: HubCo
         setNotice(result.notice);
       },
     });
-    return close;
+    return () => { close(); disconnectDecisions(cfg); };
   }, [cfg.serverUrl, cfg.token, cfg.networkId]);
 
   if (!notice) return null;

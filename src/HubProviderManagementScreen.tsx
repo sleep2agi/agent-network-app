@@ -3,6 +3,7 @@ import { ActivityIndicator, Platform, Pressable, ScrollView, View, useWindowDime
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import ProviderMark from './ProviderMark';
+import { DecisionPluginPanel } from './DecisionEntries';
 import HubProviderRoutes, { HubProviderProtocolSummary } from './HubProviderRoutes';
 import { fetchHostSupervisors, fetchHubNodes, fetchNodeStatus, type HubConfig, type HubNode, type HostSupervisorDaemon } from './api';
 import {
@@ -3536,11 +3537,12 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       }}
     >
       <View style={{ gap: wide ? 8 : 6 }}>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           {onBack && button('hubProvider.back', onBack)}
           <Text style={{ color: colors.text, fontSize: wide ? 23 : type.title, fontWeight: '600', flexShrink: 1 }}>
             {t('hubProvider.title')}
           </Text>
+          <DecisionPluginPanel cfg={cfg} />
           {button(
             'providerManagement.refresh',
             () => {

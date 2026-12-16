@@ -67,6 +67,7 @@ import { COMPOSER_CARD_INSET, COMPOSER_DIVIDER_HEIGHT, COMPOSER_HEIGHT_DEFAULT }
 import { dmSendBody, mergeDm, newClientRequestId, taskNoticeOf, unackedIncomingIds, type DmAttachment, type DmMessage, type Human } from './human-dm';
 import { fetchDmMessages, fetchHumans, sendDm } from './human-dm-api';
 import { canPostInGroup, groupSendBody, readTarget, senderOf, type GroupMessage } from './group-chat';
+import { DecisionAction, useDecisionPlugin } from './DecisionEntries';
 import { fetchGroup, fetchGroupMessages, markGroupRead, sendGroupMessage } from './group-chat-api';
 import { emitGroupChat, setActiveGroup, subscribeGroupChat } from './group-chat-bus';
 import { emitHumanDm, setActiveDmPeer, subscribeHumanDm } from './human-dm-bus';
@@ -109,6 +110,8 @@ export default function DmChatScreen({ cfg, networkId, peer: peerProp, group, on
   useTranslation();
   const peer: Human = peerProp ?? { user_id: '', username: group?.name ?? '' };
   const isGroup = !!group;
+  const pluginCfg = { ...cfg, networkId };
+  const plugin = useDecisionPlugin(pluginCfg);
   const groupId = group?.group_id ?? '';
   const name = isGroup ? group!.name : (peer.display_name ?? '').trim() || peer.username;
   // 群:发信人的显示名(人员表)和群人数(群资料)。读不到就用消息里的用户名、不写人数。
@@ -634,6 +637,10 @@ export default function DmChatScreen({ cfg, networkId, peer: peerProp, group, on
                       ) : null}
                       </MineBubble>
                     </View>
+                    {isGroup && canPost && plugin?.features.group && item.content && !item.pending && !item.failed ? (
+                      <DecisionAction key={plugin.revision + groupId + item.message_id} cfg={pluginCfg} active={plugin}
+                        scene="group" groupId={groupId} text={item.content} />
+                    ) : null}
                     {item.pending ? <Text style={styles.statusMark}>{t('dm.sending')}</Text> : item.failed ? (
                       <Pressable onPress={() => retry(item)} accessibilityRole="button" accessibilityLabel={t('dm.retry')} hitSlop={6} testID="dm-retry">
                         <Text style={[styles.statusMark, { color: colors.failed }]}>{t('dm.failed')} · {t('dm.retry')}</Text>

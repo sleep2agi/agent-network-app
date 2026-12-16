@@ -118,7 +118,8 @@ for (const f of files) {
 // 2026-11-20 — agy 登录弹层（AgyLoginCard）有输入框，包了 ModalKeyboardAvoider → 12 处。
 // 2026-12-13 — #6159 移动端模型选择器（ComposerModelPalette）统一原生 Modal 底部 Sheet，带搜索框并包了 ModalKeyboardAvoider → 13 处。
 // 2026-12-14 — #6198 Codex 模型来源与模型共享选择器（CodexModelSourcePicker）带搜索框，包了 ModalKeyboardAvoider 且遮罩由 scrim 画在避让层外 → 14 处。
-const EXPECTED_AVOIDERS = 14;
+// #6344 决策助手的安装、设置和建议共用一个 ModalKeyboardAvoider，遮罩只在外层。
+const EXPECTED_AVOIDERS = 15;
 ck(`取集:src 下 <ModalKeyboardAvoider> 共 ${avoiders} 处(审过的是 ${EXPECTED_AVOIDERS})`, avoiders === EXPECTED_AVOIDERS);
 ck(`遮罩都画在避让层外面${bad.length ? ` —— ${bad.join('; ')}` : ''}`, bad.length === 0);
 

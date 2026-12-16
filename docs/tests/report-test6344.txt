@@ -1,0 +1,40 @@
+ANet 6344 · Experimental decision plugin
+
+Requires an updated Hub with sleep2agi/agent-network#4333. The plugin is built in
+and installed per network. There is no runtime download or automatic inference.
+Only a management session gets Model providers > Experimental plugins. Legacy
+Hubs and read-only users have the ordinary provider and conversation surfaces.
+
+Verification
+- oven/bun:1.3.14, offline. Direct execution of the following src/*.test.ts
+  scripts passed. decision-plugin, desktop-message-consume, ui-scale-wiring,
+  safe-area-rule, hub-provider-management, daemon-provider-management,
+  task-tag-create, task-participants-create, modal-footer-rule, modal-scrim-rule,
+  radius-tokens, human-avatar, user-avatar-api, auth-me-shared, settings-model,
+  drive-registry. The requirement-details Dockerfile also passed all 59 tests.
+- Verified install, ask, use and removal confirmation controls stay inside
+  the viewport after the slide transition without a scroll.
+- Expo 56 web export in Chromium. The decision API and the user-stream events
+  used an isolated Bun 1.3.14 Docker Hub, no external network. The Tauri bridge,
+  task board, chat messages, people and group UI data were fixtures. Only local
+  matching used real suggestion requests. No customer data or vendor calls.
+
+Repeat with a scratch network, two online nodes (one tagged Android) and one
+published Android skill. Open a second admin session for the remote toggle.
+1. Start off, check no plugin requests or actions. Install, verify five off
+   switches. Enable all four scenes with master off. No active suggestions.
+2. Enable the master. Preview Jev / Gemini forms, leave local selected. There
+   must be no automatic POST. For an unassigned Android task, ask for a node
+   and fill the draft. If the person disappears, keep the draft untouched.
+3. From a group question, ask for a responder. From a sent task insert a skill
+   into the composer. In a reply, check evidence against the original request.
+   Expect exactly four POSTs to the decision route, no sends or task creations.
+4. While the review is open, switch off from the other session. The review
+   sheet and entry points disappear. The unsent skill draft remains. Re-enable
+   to restore the scene choices. Uninstall, then read installed=false.
+5. Simulate a legacy connection, then a non-admin member. No management entry.
+
+Passed at 390x844 (Chinese, dark), 1180x900 (Chinese, light) and 320x680
+(English, light), including a second-device per-scene change and a withdrawn
+node on the 390px case. This is web evidence. Native installation, production
+activation and paid model calls are outside this check.
