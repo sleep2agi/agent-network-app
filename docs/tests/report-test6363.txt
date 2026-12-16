@@ -32,3 +32,11 @@ Cross-component smoke on 2026-12-16
 - No production traffic, actual provider credentials, inference, native
   installation or external network path was tested. These results cannot
   identify where a reported real-world connection is blocked.
+
+Protocol labels
+- Reproduced the #6207 browser timeout on the deepseek card. The previous
+  selector expected a protocol at the start of the result. The title now
+  starts with its source. Require the exact "Hub · <protocol> · " prefix
+  for all three protocol actions. The local Chromium drive passed those
+  checks with one write and exactly four protocol tests.
+  Full #6207 run passed 304 assertions with 19 PNGs and 10 themes.
