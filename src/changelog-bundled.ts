@@ -5,6 +5,10 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.749:",
+  "- 协同作战台的流程图改成从左到右分层排列。",
+  "- 单跨连线改成纯贝塞尔 S 曲线。",
+  "",
   "What's new in 0.2.748:",
   "- 协同作战台恢复深色作战台外观。浅色模式下也不变白，没有回放控件。",
   "- 右侧实时数据和底部项目板改成独立的深色卡片。",
@@ -3161,6 +3165,11 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.748": "2026-12-16T10:16:33Z",
+  "0.2.747": "2026-12-16T06:45:50Z",
+  "0.2.746": "2026-12-16T05:36:40Z",
+  "0.2.744": "2026-12-16T02:45:42Z",
+  "0.2.742": "2026-12-15T18:14:30Z",
   "0.2.741": "2026-12-15T16:38:55Z",
   "0.2.739": "2026-12-15T12:47:19Z",
   "0.2.738": "2026-12-15T11:56:16Z",
