@@ -1,0 +1,35 @@
+ANet 6372 · Inspect per-node Token usage from Hub management
+
+Base main aafc2afe (0.2.748). The changes are for review, outside that release.
+Use Servers > Hub > Token usage, or the phone Settings shortcut. Check a node
+to see its ID, turns, cache reads and per-model totals if available.
+
+App checks
+- Node 22, npm run typecheck and expo export -p web.
+- src/hub-usage-model.test.ts checks network, node, period, input + output,
+  cache, duplicate identifiers, directory coverage, sorting, model data and navigation.
+- ui-scale 66/66, ui-scale-wiring 48/48, nav-chrome 309/309, hub-scope 39/39, edge-swipe-back 30/30, pane-header 53/53,
+  mobile-hub-secrets 34/34, drive-registry 12/12, radius-tokens 30/30,
+  i18n-copy-guard 114/114, token-usage 25/25 and token-usage-viz 17/17.
+
+Chromium against the exported app with synthetic HTTP responses
+- WEB_DIR=<export> node tests/hub-usage-6372/drive.mjs. Passed at 320 (dark EN),
+  390 (light ZH), 1050 (dark ZH), 1420 (light ZH). Enter from Settings and Servers.
+  Check totals, a real zero, no report, search without changing totals, sort,
+  model details only on expansion, stale replies, period changes without
+  a fresh directory read, HTTP 403/404, wrong network, empty report and recovery.
+- Regression on a 320 px display with a 12-digit total. RN Web previously
+  ellipsized 297,061,689,000. The exact number now fits on one line.
+  An extra local run with 245 directory entries checked searching with a
+  stable total. A single node expansion made one breakdown request.
+- test-server-host-levels 233/233, hub-provider-management ENTRY_ONLY=1 52/52
+  and mobile-hub-shortcuts all passed, including two-pane isolation.
+
+Local cross-repository check
+- Read the real HTTP fixture responses from an isolated Hub at 161c700a
+  (sleep2agi/agent-network#4344) with this app's usage model in Docker.
+  Two of three nodes reported. Totals were 1515 for 24h and 6515 for 7d/30d.
+  Cache reads stayed separate and node n_tu_a had 1500 and 6500 for m1.
+  The 10 Hub HTTP tests and the extra local client check passed (140 assertions).
+
+No production data, credentials, model calls, native installation or release.

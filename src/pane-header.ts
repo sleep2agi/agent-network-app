@@ -28,4 +28,5 @@ export const PANE_SCREENS_WITH_BACK: Readonly<Record<string, string>> = {
   HostSupervisorPickerScreen: 'src/HostSupervisorPickerScreen.tsx',
   CreateNodeWizardScreen: 'src/CreateNodeWizardScreen.tsx',
   HubDaemonEntryScreen: 'src/HubDaemonEntryScreen.tsx',
+  HubUsageScreen: 'src/HubUsageScreen.tsx',
 };

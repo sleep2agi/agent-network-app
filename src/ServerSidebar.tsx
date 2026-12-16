@@ -16,7 +16,7 @@ import { useTranslation } from './i18n-react';
 import { PendingSegmentedTabs, pendingUiStyles, type PendingTab } from './backend-pending-ui';
 import { HUB_NAV, type HubScreen, type HubSection } from './hub-scope-demo';
 
-export type ServerSection = 'overview' | 'nodes' | 'create' | 'logs' | PendingTab | 'daemon' | HubScreen;
+export type ServerSection = 'overview' | 'nodes' | 'create' | 'logs' | PendingTab | 'daemon' | 'hubUsage' | HubScreen;
 
 const MANAGEMENT: Array<{ key: 'overview' | 'nodes' | 'create' | 'logs'; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
   { key: 'overview', label: 'server.overview', icon: 'grid-outline' },
@@ -38,11 +38,14 @@ const HUB_ICONS: Record<HubSection, keyof typeof Ionicons.glyphMap> = {
   providers: 'cloud-outline',
 };
 
-const HUB_ITEMS: Array<{ key: HubScreen; label: string; icon: keyof typeof Ionicons.glyphMap }> = HUB_NAV.map(item => ({
-  key: item.screen,
-  label: item.labelKey,
-  icon: HUB_ICONS[item.section],
-}));
+const HUB_ITEMS: Array<{ key: HubScreen | 'hubUsage'; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
+  ...HUB_NAV.map(item => ({
+    key: item.screen,
+    label: item.labelKey,
+    icon: HUB_ICONS[item.section],
+  })),
+  { key: 'hubUsage', label: 'server.hub.usage', icon: 'bar-chart-outline' },
+];
 
 export default function ServerSidebar({ cfg, active, onSelect }: {
   cfg: HubConfig;

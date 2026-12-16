@@ -171,7 +171,7 @@ export default function SettingsScreen({
   /** 手机列表底部保留「服务器」，用于访问其余操作。 */
   onOpenServer?: () => void;
   /** 手机首页直达当前网络，入口本身不加载服务商或密钥。 */
-  onOpenHubTool?: (tool: 'hubProviders' | 'hubTokens' | 'hubEnv') => void;
+  onOpenHubTool?: (tool: 'hubProviders' | 'hubTokens' | 'hubEnv' | 'hubUsage') => void;
 }) {
   const { language } = useTranslation();
   const [me, setMe] = useState<Me>({});
@@ -603,6 +603,7 @@ export default function SettingsScreen({
                     { name: 'hubProviders', icon: 'options-outline', label: tr('hubProvider.title') },
                     { name: 'hubTokens', icon: 'key-outline', label: tr('hubToken.entryVault') },
                     { name: 'hubEnv', icon: 'shield-checkmark-outline', label: tr('hubToken.entryGrant') },
+                    { name: 'hubUsage', icon: 'bar-chart-outline', label: tr('server.hub.usage') },
                   ] as const).map(({ name, icon, label }, index) => (
                     <Pressable
                       key={name}
@@ -616,7 +617,7 @@ export default function SettingsScreen({
                       <View style={styles.hubToolIcon}>
                         <Ionicons name={icon} size={21} color={colors.accent} />
                       </View>
-                      <Text style={styles.hubToolLabel}>{label}</Text>
+                      <Text style={[styles.hubToolLabel, width < 390 && { fontSize: 12 }]}>{label}</Text>
                     </Pressable>
                   ))}
                 </View>

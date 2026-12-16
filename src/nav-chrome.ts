@@ -22,7 +22,7 @@ export type NavChrome = 'rail' | 'bottomTabs' | 'none';
  * existed; login never had navigation.
  */
 export const PHONE_LEAF_SCREENS: readonly string[] = [
-  'login', 'chat', 'dm', 'group', 'nodeInfo', 'nodeDetail', 'picker', 'wizard', 'taskDetail', 'logs', 'serverDaemon', 'hubTokens', 'hubEnv', 'hubProviders',
+  'login', 'chat', 'dm', 'group', 'nodeInfo', 'nodeDetail', 'picker', 'wizard', 'taskDetail', 'logs', 'serverDaemon', 'hubTokens', 'hubEnv', 'hubProviders', 'hubUsage',
 ];
 
 /**
@@ -62,7 +62,7 @@ export function serverLeafBackTarget<T extends { name: string }>(
   screen: { name: string; back?: T },
 ): T | { name: 'server' } | null {
   switch (screen.name) {
-    case 'hubTokens': case 'hubEnv': case 'hubProviders': return screen.back ?? { name: 'server' };
+    case 'hubTokens': case 'hubEnv': case 'hubProviders': case 'hubUsage': return screen.back ?? { name: 'server' };
     case 'logs': case 'serverDaemon': return { name: 'server' };
     default: return null;
   }
@@ -85,7 +85,7 @@ export function navActiveKey(screenName: string): string {
     case 'agents': case 'chat': case 'dm': case 'group': case 'nodeInfo': case 'nodeDetail': case 'picker': case 'wizard':
       return 'agents';
     case 'server': case 'serverPending': case 'serverDaemon': case 'serverNodes': case 'serverNodeDetail': case 'logs':
-    case 'hubSkills': case 'hubTokens': case 'hubEnv': case 'hubProviders':
+    case 'hubSkills': case 'hubTokens': case 'hubEnv': case 'hubProviders': case 'hubUsage':
       return 'server';
     case 'taskDetail':
       return 'tasks';
