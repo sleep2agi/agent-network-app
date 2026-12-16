@@ -7115,7 +7115,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                 <Ionicons name="close" size={20} color={colors.textMuted} />
               </Pressable>
             </View>
-            {expandFor ? <SpeechPlayback cfg={cfg} text={cleanAttachmentDebugText(parseQuoted(expandFor.text).body || expandFor.text)} /> : null}
+            {expandFor ? <SpeechPlayback cfg={cfg} inset={spacing.lg} text={cleanAttachmentDebugText(parseQuoted(expandFor.text).body || expandFor.text)} /> : null}
             <ScrollView style={styles.expandScroll} contentContainerStyle={styles.expandContent}>
               <MarkdownMessage>{cleanAttachmentDebugText(parseQuoted(expandFor?.text ?? '').body || (expandFor?.text ?? ''))}</MarkdownMessage>
             </ScrollView>

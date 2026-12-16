@@ -61,7 +61,7 @@ async function play(data: string, signal: AbortSignal, finish: (failed: boolean)
 
 // Render only on an authorized network. The text leaves the client on a
 // deliberate tap, never when a message arrives or its menu opens.
-export function SpeechPlayback({ cfg, text }: { cfg: HubConfig; text: string }) {
+export function SpeechPlayback({ cfg, text, inset = 0 }: { cfg: HubConfig; text: string; inset?: number }) {
   const { t } = useTranslation();
   const id = useId();
   const hub = useSyncExternalStore(subscribeHubVoice, getHubVoiceSnapshot, getHubVoiceSnapshot);
@@ -104,7 +104,7 @@ export function SpeechPlayback({ cfg, text }: { cfg: HubConfig; text: string }) 
   const busy = phase === 'loading' || phase === 'playing';
   const label = t(phase === 'loading' ? 'speech.cancel' : busy ? 'speech.stop' : 'speech.listen');
   const disabled = !busy && (!text.trim() || tooLong);
-  return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 }}>
+  return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: inset, paddingVertical: 8 }}>
     <Pressable testID="speech-play" accessibilityRole="button" accessibilityLabel={label} disabled={disabled}
       onPress={busy ? stop : () => void start()}
       style={({ pressed }) => ({ minHeight: 44, paddingHorizontal: 12, borderRadius: radius.control, backgroundColor: colors.tonalBg,
