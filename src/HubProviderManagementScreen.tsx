@@ -3592,6 +3592,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       </View>
 
       <HubSubscriptionAccountsSection
+        key={scopeKey}
         cfg={cfg}
         authMe={authMe}
         wide={wide}
