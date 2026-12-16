@@ -1798,16 +1798,16 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
     <GlassChromeProvider value={true}>
     {/* admin 2026-11-19「左侧也需要一样的」「学学这个配色」：整窗一层渐变（chat-glow-gradient.ts），
         侧栏 / 会话列表 / 内容区底色都让出来，光连成一片。 */}
-    <View style={[desktopStyles.shell, { backgroundColor: 'transparent' }]} testID="desktop-shell">
+    <View style={[desktopStyles.shell, { backgroundColor: studioWorkspace ? STUDIO_PALETTE.shellBg : 'transparent' }]} testID="desktop-shell">
       <View style={[desktopStyles.rail, studioWorkspace && {
-        backgroundColor: STUDIO_PALETTE.panelBg, borderRightColor: STUDIO_PALETTE.border,
+        backgroundColor: STUDIO_PALETTE.railBg, borderRightColor: STUDIO_PALETTE.railBorder,
       }]} testID="desktop-rail">
         {/* The rail carries the theme mark, not the plated app icon. Scheme 16's
             plate is bright blue; at 36px it still reads as a tile and collides
             with the active-tab pill. mark-light / mark-dark are the stroke on
             transparency. The box stays oversized so the stroke matches the
             22px nav icons. */}
-        <View style={desktopStyles.railBrand}>
+        <View style={[desktopStyles.railBrand, studioWorkspace && themeMode() === 'light' && Platform.OS === 'web' && ({ filter: 'brightness(0) invert(1) opacity(0.92)' } as any)]}>
           <BrandMark size={22} style={desktopStyles.railBrandMark} />
         </View>
         <View style={desktopStyles.railTabs}>
@@ -1930,7 +1930,7 @@ function RailButton({ tab, active, studio, hovered, onHover, onPress, styles, ex
           return [styles.railButton,
             surface === 'active' && styles.railButtonActive,
             surface === 'hover' && styles.railButtonHover,
-            studio && surface === 'active' && { backgroundColor: STUDIO_PALETTE.blueSoft },
+            studio && surface === 'active' && { backgroundColor: STUDIO_PALETTE.cyanSoft },
             studio && surface === 'hover' && { backgroundColor: STUDIO_PALETTE.cardHoverBg }];
         }}
       >

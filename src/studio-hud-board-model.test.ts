@@ -19,6 +19,7 @@ import {
   parseStudioTimestampMs,
   resolveBoardCardTarget,
   resolveScreenPageRevision,
+  resolveStudioCorridorArtifacts,
   resolveTopSearchNodeId,
   selectLiveDualScreens,
 } from './studio-hud-board-model';
@@ -353,6 +354,23 @@ test('#6349 strict pure-live guard verifies ZERO replay UI, ZERO demo notices, a
   assert.equal(hudSrc.includes("width: '78%'"), false, 'StudioRightHud must not render fake 78% wireframe placeholder');
   assert.equal(hudSrc.includes("type: 'range'"), false, 'StudioRightHud must not render replay slider');
 
+  // #6349 1:1 spec visual fidelity guard (spec1_mes_dropdown.html / spec2_anet_org.html)
+  assert.equal(STUDIO_PALETTE.canvasBg, '#080B12');
+  assert.equal(STUDIO_PALETTE.topbarBg, '#0C1019');
+  assert.equal(STUDIO_PALETTE.railBg, '#0D111A');
+  assert.equal(STUDIO_PALETTE.cardBg, '#111726');
+  assert.equal(STUDIO_PALETTE.insetBg, '#0A0F1A');
+  assert.equal(STUDIO_PALETTE.arcPillBg, '#0A0F1C');
+  const canvasSrc = readFileSync(new URL('./StudioTopologyCanvas.tsx', import.meta.url), 'utf8');
+  assert.equal(canvasSrc.includes('<AliasAvatar'), false, 'StudioTopologyCanvas must not render white-background AliasAvatar stickers');
+  assert(canvasSrc.includes('LinearGradient'), 'StudioTopologyCanvas must render gradient 270-degree progress arcs');
+  const overviewSrc = readFileSync(new URL('./StudioOverview.tsx', import.meta.url), 'utf8');
+  assert.equal(overviewSrc.includes('strokeDasharray'), false, 'StudioOverview must not render concentric radial radar circles');
+  assert(overviewSrc.includes('LayeredGroupLane'), 'StudioOverview must use left-to-right layered flow lanes');
+  const screenSrc = readFileSync(new URL('./StudioScreen.tsx', import.meta.url), 'utf8');
+  assert(screenSrc.includes('rainbowProgressGradient'), 'StudioScreen must render rainbow gradient progress bar');
+  assert(hudSrc.includes('glassCardStyle'), 'StudioRightHud must render 4 separate #111726 glass cards');
+
   // Adapter source must have ZERO replay endpoints, default to Hub /api/studio/mes/* with format=json, and App.tsx wires default authenticated adapters
   const modelSrc = readFileSync(new URL('./studio-model.ts', import.meta.url), 'utf8');
   assert.equal(modelSrc.includes('replay-plan'), false, 'studio-model.ts must not call replay-plan');
@@ -646,6 +664,121 @@ await (async () => {
 
   passed += 1;
   console.log('PASS #6349 P0/P1-1 authenticated pure-LIVE MES adapter (0 replay requests, /now dual screens, 403 unauthorized)');
+
+  // 11. #6349 P0-2 Shuffle-invariant corridor artifact binding (zero cross-person mismatch + neutral screen fallback)
+  {
+    const nodes = [
+      { nodeId: 'n_cmd', alias: '通信鸽', displayName: '通信鸽' },
+      { nodeId: 'n_p2', alias: '通信鸽2号', displayName: '通信鸽2号' },
+      { nodeId: 'n_p3', alias: '通信鸽3号', displayName: '通信鸽3号' },
+    ] as any[];
+    const links = [
+      { id: 'link-n_cmd->n_p3', fromNodeId: 'n_cmd', toNodeId: 'n_p3', label: '下发作战台 1:1 视觉精修与实渲核验', dashed: false },
+      { id: 'link-n_cmd->n_p2', fromNodeId: 'n_cmd', toNodeId: 'n_p2', label: '合入 Hub 受信代理 /api/studio/mes/*', dashed: false },
+    ] as any[];
+    const events: OrgLiveFlowEvent[] = [
+      {
+        task_id: 'ev1', from_node_id: 'n_cmd', to_node_id: 'n_p3', from_name: '通信鸽', to_name: '通信鸽3号',
+        status: 'working', created_at: '2026-12-16T07:00:00Z', completed_at: null,
+        message_preview: '下发作战台 1:1 视觉精修与实渲核验', reply_preview: '',
+        deliverables: [{ kind: 'pr', label: '#2138' }],
+      },
+      {
+        task_id: 'ev2', from_node_id: 'n_cmd', to_node_id: 'n_p2', from_name: '通信鸽', to_name: '通信鸽2号',
+        status: 'working', created_at: '2026-12-16T06:55:00Z', completed_at: null,
+        message_preview: '合入 Hub 受信代理 /api/studio/mes/*', reply_preview: '',
+        deliverables: [{ kind: 'pr', label: '#4338' }],
+      },
+    ];
+    const reqs: StudioRequirementItem[] = [
+      { id: 'r1', seq: 6349, title: '作战台 1:1 暗黑视觉还原与流光曲线', column: 'doing', priority: 'high', progressPct: 90, ownerLabel: '通信鸽3号', ownerNodeId: 'n_p3', departmentId: 'd_cli' },
+      { id: 'r2', seq: 6355, title: 'Hub 受信只读代理 /api/studio/mes/*', column: 'done', priority: 'high', progressPct: 100, ownerLabel: '通信鸽2号', ownerNodeId: 'n_p2', departmentId: 'd_be' },
+    ];
+
+    const normal = resolveStudioCorridorArtifacts({ links, allNodes: nodes, liveFlowEvents: events, requirements: reqs });
+    const shuffled = resolveStudioCorridorArtifacts({
+      links: [...links].reverse(),
+      allNodes: nodes,
+      liveFlowEvents: [...events].reverse(),
+      requirements: [...reqs].reverse(),
+    });
+    assert.deepEqual(shuffled, normal, 'shuffling links/events/requirements must produce identical corridor binding');
+    assert.equal(normal.toastLinkId, 'link-n_cmd->n_p3');
+    assert.equal(normal.previewLinkId, 'link-n_cmd->n_p2');
+    assert.equal(normal.previewArtifact?.fromName, '通信鸽');
+    assert.equal(normal.previewArtifact?.toName, '通信鸽2号');
+    assert.equal(normal.previewArtifact?.badge, '#4338');
+    assert.equal(normal.previewArtifact?.title, 'Hub 受信只读代理 /api/studio/mes/*');
+    assert.equal(normal.previewArtifact?.subtitle, '合入 Hub 受信代理 /api/studio/mes/*');
+
+    // External dual-screen strict proof:
+    //   1. Two screens both containing generic "大屏" + events=[] -> ZERO misattribution (neutral)
+    //   2. Reversed screen order -> ZERO misattribution (neutral)
+    //   3. Exact screen ref with STALE commit SHA -> ZERO misattribution (neutral)
+    //   4. Exact screen ref with CURRENT commit SHA (normal & reversed page order) -> exact verified attribution!
+    const dualSameWord: StudioExternalPageRef[] = [
+      { id: 'a.html', name: '设备大屏', path: 'a.html', latestCommit: 'aaaaaaa111', liveUrl: '/api/studio/mes/page-at?screen=a.html' },
+      { id: 'b.html', name: '质检大屏', path: 'b.html', latestCommit: 'ccccccc333', liveUrl: '/api/studio/mes/page-at?screen=b.html' },
+    ];
+    const genericLink = [
+      { id: 'link-a->b', fromNodeId: 'n_cmd', toNodeId: 'n_p3', label: '修改大屏文案', dashed: false },
+    ] as any[];
+    for (const orderedPages of [dualSameWord, [...dualSameWord].reverse()]) {
+      const noEventRes = resolveStudioCorridorArtifacts({
+        links: genericLink, allNodes: nodes, liveFlowEvents: [], requirements: [],
+        externalSnapshot: { sourceId: 'mes', title: 'MES', baseUrl: 'https://hub.example.com', pages: orderedPages, events: [] },
+        externalStatus: 'ready',
+      });
+      assert.equal(noEventRes.previewLinkId, null, 'generic keyword with no event must NOT attribute handoff');
+      assert.equal(noEventRes.previewArtifact?.fromName, undefined);
+      assert.equal(noEventRes.previewArtifact?.toName, undefined);
+      assert.equal(noEventRes.previewArtifact?.badge, 'LIVE');
+
+      // Stale commit SHA on exact screen ref -> still neutral (0 misattribution!)
+      const staleShaRes = resolveStudioCorridorArtifacts({
+        links: genericLink, allNodes: nodes, liveFlowEvents: [], requirements: [],
+        externalSnapshot: {
+          sourceId: 'mes', title: 'MES', baseUrl: 'https://hub.example.com', pages: orderedPages,
+          events: [{ id: 'e_old', type: 'git.push', from: 'n_cmd', to: 'n_p3', artifact: 'a.html', commit: 'bbbbbbb', label: '更新设备大屏', at: '2026-12-16T07:00:00Z' }],
+        },
+        externalStatus: 'ready',
+      });
+      assert.equal(staleShaRes.previewLinkId, null, 'stale commit SHA must NOT attribute handoff to current screen');
+      assert.equal(staleShaRes.previewArtifact?.fromName, undefined);
+      assert.equal(staleShaRes.previewArtifact?.toName, undefined);
+
+      // Exact unambiguous screen ref + matching CURRENT commit SHA -> exact verified attribution regardless of page order!
+      const verifiedRes = resolveStudioCorridorArtifacts({
+        links: genericLink, allNodes: nodes, liveFlowEvents: [], requirements: [],
+        externalSnapshot: {
+          sourceId: 'mes', title: 'MES', baseUrl: 'https://hub.example.com', pages: orderedPages,
+          events: [{ id: 'e_cur', type: 'git.push', from: 'n_cmd', to: 'n_p3', artifact: 'b.html', commit: 'ccccccc', label: '合入质检大屏指标', at: '2026-12-16T07:10:00Z' }],
+        },
+        externalStatus: 'ready',
+      });
+      assert.equal(verifiedRes.previewLinkId, 'link-a->b');
+      assert.equal(verifiedRes.previewArtifact?.pageId, 'b.html');
+      assert.equal(verifiedRes.previewArtifact?.fromName, '通信鸽');
+      assert.equal(verifiedRes.previewArtifact?.toName, '通信鸽3号');
+      assert.equal(verifiedRes.previewArtifact?.badge, 'ccccccc');
+      assert.equal(verifiedRes.previewArtifact?.subtitle, '合入质检大屏指标');
+    }
+
+    // Ambiguous event mentioning BOTH screens -> neutral (0 misattribution)
+    const ambigRes = resolveStudioCorridorArtifacts({
+      links: genericLink, allNodes: nodes, liveFlowEvents: [], requirements: [],
+      externalSnapshot: {
+        sourceId: 'mes', title: 'MES', baseUrl: 'https://hub.example.com', pages: dualSameWord,
+        events: [{ id: 'e_both', type: 'git.push', from: 'n_cmd', to: 'n_p3', artifact: 'a.html b.html', commit: 'aaaaaaa', label: '同步两屏', at: '2026-12-16T07:15:00Z' }],
+      },
+      externalStatus: 'ready',
+    });
+    assert.equal(ambigRes.previewLinkId, null);
+    assert.equal(ambigRes.previewArtifact?.fromName, undefined);
+
+    passed += 1;
+    console.log('PASS #6349 P0-2 strict screen/commit matching, shuffle-invariance & neutral fallback');
+  }
 })();
 
-console.log(`${passed}/10 studio HUD, dark tactical & resilient data tests passed`);
+console.log(`${passed}/11 studio HUD, dark tactical & resilient data tests passed`);

@@ -2,7 +2,7 @@
 // Locked to deep-space dark tactical visual styling (STUDIO_PALETTE) regardless of App light/dark theme.
 // 100% pure real-time LIVE system (zero replay controls, zero demo notices, zero coupling to OrgWorkspace).
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import type { HubConfig } from './api';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
@@ -202,6 +202,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
     setPreviewPageId(page.id);
   }, []);
 
+  const handleOpenScreenPreviewById = useCallback((pageId: string) => {
+    setPreviewPageId(pageId);
+  }, []);
+
   const mapControls = topology.allNodes.length > 0 && !data.loading && (largeNetwork || graphMode !== null) ? (
     <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: wide ? 0 : 12, gap: 12,
       height: wide ? 36 : 44 }}>
@@ -244,17 +248,17 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
         const { width, height } = e.nativeEvent.layout;
         if (width > 0 && height > 0 && (width !== size.width || height !== size.height)) setSize({ width, height });
       }}>
-      {/* Keep navigation, map mode and search on a single desktop row. */}
+      {/* Keep navigation, map mode and search on a single desktop row (48px #0C1019). */}
       <View
         testID="studio-topbar"
         style={{
-          height: 56,
+          height: 48,
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: spacing.sm,
           paddingHorizontal: spacing.md,
-          paddingVertical: 8,
+          paddingVertical: 6,
           borderBottomWidth: 1,
           borderBottomColor: P.border,
           backgroundColor: P.topbarBg,
@@ -271,17 +275,17 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               flexDirection: 'row',
               alignItems: 'center',
               gap: 7,
-              minHeight: 34,
-              paddingHorizontal: 6,
-              paddingVertical: 6,
+              minHeight: 32,
+              paddingHorizontal: 10,
+              paddingVertical: 5,
               borderRadius: radius.item,
               borderWidth: 1,
-              borderColor: dropdownOpen ? P.cyanBorder : 'transparent',
-              backgroundColor: pressed || dropdownOpen ? P.cardHoverBg : 'transparent',
+              borderColor: dropdownOpen ? P.cyanBorder : P.border,
+              backgroundColor: pressed || dropdownOpen ? P.cardHoverBg : P.cardBg,
             })}
           >
-            <Ionicons name="git-network-outline" size={19} color={P.cyan} />
-            <Text style={{ color: P.textBright, fontSize: wide ? 16 : 14, fontWeight: '600', maxWidth: Math.min(220, size.width * 0.17) }} numberOfLines={1}>
+            <Ionicons name="git-network-outline" size={16} color={P.cyan} />
+            <Text style={{ color: P.textBright, fontSize: wide ? 14 : 13, fontWeight: '600', maxWidth: Math.min(240, size.width * 0.2) }} numberOfLines={1}>
               {data.selectedOrg.pathLabel}
             </Text>
             <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={13} color={P.cyan} />
@@ -337,9 +341,22 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           {!empty && !data.error && data.externalStatus !== 'unauthorized' && data.externalStatus !== 'offline' && (
-            <View testID="studio-live-pill" style={{ flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 6 }}>
-              <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: P.emerald }} />
-              {size.width >= 640 && <Text style={{ color: P.textSecondary, fontSize: 12, fontVariant: ['tabular-nums'] }}>
+            <View
+              testID="studio-live-pill"
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+                paddingHorizontal: 9,
+                paddingVertical: 4,
+                borderRadius: radius.pill,
+                borderWidth: 1,
+                borderColor: P.emeraldBorder,
+                backgroundColor: P.emeraldSoft,
+              }}
+            >
+              <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.emerald }} />
+              {size.width >= 640 && <Text style={{ color: P.emerald, fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
                 {data.latencyMs !== null ? t('studio.liveLatency', { ms: data.latencyMs }) : t('studio.liveTag')}
               </Text>}
             </View>
@@ -373,8 +390,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
       {showResults && matches.length > 0 && (
         <>
           <Pressable accessible={false} onPress={() => setShowResults(false)}
-            style={{ position: 'absolute', top: 56, bottom: 0, left: 0, right: 0, zIndex: 21 }} />
-          <View testID="studio-results" style={{ position: 'absolute', top: 56, left: Math.min(searchX, size.width - Math.min(336, size.width * 0.7) - 8),
+            style={{ position: 'absolute', top: 48, bottom: 0, left: 0, right: 0, zIndex: 21 }} />
+          <View testID="studio-results" style={{ position: 'absolute', top: 48, left: Math.min(searchX, size.width - Math.min(336, size.width * 0.7) - 8),
             width: Math.min(336, size.width * 0.7), borderWidth: 1, borderColor: P.borderBright,
             borderRadius: radius.control, padding: 6, backgroundColor: P.dropdownBg, zIndex: 25 }}>
             {matches.map(node => (
@@ -396,7 +413,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
           testID="studio-org-dropdown"
           style={{
             position: 'absolute',
-            top: 56,
+            top: 48,
             left: spacing.md,
             width: 372,
             maxWidth: Math.max(280, size.width - 32),
@@ -503,15 +520,16 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
         <View
           testID="studio-progress-strip"
           style={{
-            height: 36,
+            height: 42,
             flexDirection: 'row',
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: spacing.md,
-            paddingHorizontal: 20,
+            paddingHorizontal: 18,
             borderBottomWidth: 1,
             borderBottomColor: P.border,
             backgroundColor: P.progressBg,
+            ...(Platform.OS === 'web' ? ({ backgroundImage: P.progressStripGradient } as any) : null),
           }}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
@@ -519,27 +537,36 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               <Text style={{ color: P.textSecondary, fontSize: 12, fontWeight: '500' }}>
                 {t('studio.progressLabel')}
               </Text>
-              <Text testID="studio-progress-pct" style={{ color: P.cyan, fontSize: 13, fontWeight: '600' }}>
+              <Text testID="studio-progress-pct" style={{ color: P.cyan, fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
                 {pct}%
               </Text>
             </View>
-            <View style={{ flex: 1, maxWidth: 320, height: 4, borderRadius: radius.pill, backgroundColor: P.trackBg, overflow: 'hidden' }}>
+            <View style={{ flex: 1, maxWidth: 340, height: 6, borderRadius: radius.pill, backgroundColor: P.trackBg, overflow: 'hidden', borderWidth: 0.5, borderColor: P.border }}>
               <View
+                testID="studio-progress-fill"
                 style={{
                   width: `${pct}%`,
                   height: '100%',
                   borderRadius: radius.pill,
-                  backgroundColor: pct >= 90 ? P.emerald : P.cyan,
+                  backgroundColor: pct >= 90 ? P.emeraldStrong : P.cyanStrong,
+                  ...(Platform.OS === 'web'
+                    ? ({
+                      backgroundImage: P.rainbowProgressGradient,
+                      boxShadow: '0 0 10px rgba(34, 211, 238, 0.45)',
+                    } as any)
+                    : null),
                 }}
               />
             </View>
           </View>
           {size.width >= 910 && (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, maxWidth: '76%' }}>
-              {progressStages.map(stage => {
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, maxWidth: '72%' }}>
+              {progressStages.slice(0, 4).map(stage => {
                 const isDone = stage.status === 'done';
                 const isActive = stage.status === 'active';
-                const stageColor = isActive ? P.blue : P.textMuted;
+                const stageBg = isDone ? P.emeraldSoft : isActive ? P.amberSoft : 'rgba(148, 163, 184, 0.08)';
+                const stageBorder = isDone ? P.emeraldBorder : isActive ? P.amberBorder : P.border;
+                const stageColor = isDone ? P.emerald : isActive ? P.amber : P.textSecondary;
                 const stageText = stage.label
                   ? stage.label
                   : stage.labelKey
@@ -552,19 +579,37 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                     style={{
                       flexDirection: 'row',
                       alignItems: 'center',
-                      gap: 5, flexShrink: 1, minWidth: 0,
-                      paddingHorizontal: 8,
-                      paddingVertical: 3,
+                      gap: 5,
+                      flexShrink: 1,
+                      minWidth: 0,
+                      paddingHorizontal: 10,
+                      paddingVertical: 4,
+                      borderRadius: radius.pill,
+                      borderWidth: 1,
+                      borderColor: stageBorder,
+                      backgroundColor: stageBg,
+                      ...(Platform.OS === 'web' && (isDone || isActive)
+                        ? ({
+                          boxShadow: isDone
+                            ? '0 0 10px rgba(16, 185, 129, 0.16)'
+                            : '0 0 12px rgba(245, 158, 11, 0.22)',
+                        } as any)
+                        : null),
                     }}
                   >
-                    {stage.label && (
-                      <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: isDone ? P.emerald : stageColor }} />
-                    )}
-                    <Text style={{ color: P.textSecondary, flexShrink: 1, fontSize: 11, fontWeight: '500' }} numberOfLines={1}>
+                    <View
+                      style={{
+                        width: 6,
+                        height: 6,
+                        borderRadius: radius.pill,
+                        backgroundColor: stageColor,
+                      }}
+                    />
+                    <Text style={{ color: stageColor, flexShrink: 1, fontSize: 11, fontWeight: '600' }} numberOfLines={1}>
                       {stageText}
                     </Text>
                     {!stage.label && stage.countText && (
-                      <Text style={{ color: P.text, fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'] }}>{stage.countText}</Text>
+                      <Text style={{ color: P.textBright, fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] }}>{stage.countText}</Text>
                     )}
                   </View>
                 );
@@ -668,7 +713,12 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                     <StudioOverview topology={topology}
                       selectedId={selectedMemberId ?? boardHighlight?.ownerNodeId ?? searchHighlightNodeId}
                       onSelect={nodeId => nodeId === selectedMemberId ? handleClearCanvasSelection() : handleSelectMember(nodeId)}
-                      onClear={handleClearCanvasSelection} />
+                      onClear={handleClearCanvasSelection}
+                      liveFlowEvents={data.liveFlowEvents}
+                      requirements={boardItems}
+                      externalSnapshot={data.externalSnapshot}
+                      externalStatus={data.externalStatus}
+                      onOpenScreenPreview={handleOpenScreenPreviewById} />
                   ) : (
                     <StudioTopologyCanvas
                       topology={topology}
@@ -677,6 +727,11 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                       boardHighlightedGroupId={boardHighlight?.groupId ?? null}
                       onSelectMember={handleSelectMember}
                       onClearCanvasSelection={handleClearCanvasSelection}
+                      onOpenScreenPreview={handleOpenScreenPreviewById}
+                      liveFlowEvents={data.liveFlowEvents}
+                      requirements={boardItems}
+                      externalSnapshot={data.externalSnapshot}
+                      externalStatus={data.externalStatus}
                       orgLabel={data.selectedOrg.pathLabel}
                     />
                   )}

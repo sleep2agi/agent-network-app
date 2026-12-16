@@ -6,8 +6,9 @@
 //  - Pure-live & no-replay/no-demo copy redline guards
 // Zero react-native imports for direct deterministic Bun unit tests.
 import type { OrgLiveFlowEvent } from './org-live-flow';
-import type { StudioCanvasNode, StudioLegionActionKind, StudioTopologyLayout } from './studio-canvas-model';
+import type { StudioCanvasNode, StudioLegionActionKind, StudioSankeyLink, StudioTopologyLayout } from './studio-canvas-model';
 import type {
+  StudioExternalAdapterStatus,
   StudioExternalPageRef,
   StudioExternalSnapshot,
   StudioHourlyBucket,
@@ -623,6 +624,288 @@ export function buildEmployeeInspectorData(input: {
     upstream,
     downstream,
     records: records.slice(0, 10),
+  };
+}
+
+export interface StudioCorridorArtifact {
+  kind: 'screen' | 'doc';
+  linkId: string | null;
+  fromName?: string;
+  toName?: string;
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  page?: StudioExternalPageRef | null;
+  safeUrl?: string | null;
+  pageId?: string;
+}
+
+export interface StudioCorridorResolution {
+  toastLinkId: string | null;
+  previewLinkId: string | null;
+  previewArtifact: StudioCorridorArtifact | null;
+}
+
+function extractMatchTokens(text: string): string[] {
+  const lower = text.toLowerCase();
+  const ascii = lower.match(/[a-z0-9/_-]{3,}/g) ?? [];
+  const cjk = lower.match(/[\u4e00-\u9fff]{2,}/g) ?? [];
+  const cjkGrams: string[] = [];
+  for (const run of cjk) {
+    if (run.length <= 3) cjkGrams.push(run);
+    else {
+      for (let i = 0; i <= run.length - 2; i++) cjkGrams.push(run.slice(i, i + 2));
+    }
+  }
+  return [...new Set([...ascii, ...cjkGrams])];
+}
+
+function matchesExactScreenRef(refText: string, page: StudioExternalPageRef): boolean {
+  const hay = refText.trim().toLowerCase();
+  if (!hay) return false;
+  const boundaryMatch = (needle: string): boolean => {
+    const clean = needle.trim().toLowerCase();
+    if (!clean) return false;
+    const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // ASCII ids/paths must match whole path segment / token boundaries; full CJK names match verbatim.
+    if (/^[a-z0-9._/-]+$/i.test(clean)) {
+      return new RegExp(`(?:^|[^a-z0-9_-])${escaped}(?:$|[^a-z0-9_-])`, 'i').test(hay);
+    }
+    return hay.includes(clean);
+  };
+  if (page.path && boundaryMatch(page.path)) return true;
+  if (page.id && boundaryMatch(page.id)) return true;
+  if (page.name && page.name.trim().length >= 2 && boundaryMatch(page.name)) return true;
+  return false;
+}
+
+function eventMatchesCurrentPageCommit(
+  ev: { commit?: string; artifact?: string; label?: string },
+  latestCommit?: string | null,
+): boolean {
+  const target = latestCommit?.trim().toLowerCase() ?? '';
+  if (!target) return true;
+  const sources = [ev.commit, ev.artifact, ev.label].filter(Boolean).join(' ').toLowerCase();
+  const hexTokens = sources.match(/\b[0-9a-f]{7,40}\b/g) ?? [];
+  if (hexTokens.length === 0) return false;
+  return hexTokens.some(tok => target.startsWith(tok) || tok.startsWith(target));
+}
+
+/**
+ * #6349 P0-2 — Atomically resolve the corridor `edge-toast` link and `mini-win` preview artifact
+ * for a given canvas's visible links.
+ * - For external live screens (MES): ONLY attributes a handoff (`from → to` + summary) when a real
+ *   external event unambiguously references THAT exact screen (`page.id` / `page.path` / exact full
+ *   `page.name`, match count === 1) AND matches the screen's current `latestCommit` SHA. Generic
+ *   keywords (like "大屏"), ambiguous multi-screen matches, missing refs, or stale commit SHAs ALWAYS
+ *   stay strictly neutral (zero handoff attribution).
+ * - For CommHub / ANet / All Networks: strictly binds direction, badge, title, and summary to ONE
+ *   real matching event (100% invariant to shuffling links, events, requirements, or dual screens).
+ */
+export function resolveStudioCorridorArtifacts(input: {
+  links: readonly StudioSankeyLink[];
+  allNodes: readonly StudioCanvasNode[];
+  liveFlowEvents: readonly OrgLiveFlowEvent[];
+  requirements: readonly StudioRequirementItem[];
+  externalSnapshot?: StudioExternalSnapshot | null;
+  externalStatus?: StudioExternalAdapterStatus;
+}): StudioCorridorResolution {
+  const nameOf = (nodeId: string) => input.allNodes.find(n => n.nodeId === nodeId)?.displayName ?? nodeId;
+  const visibleLabeled = input.links.filter(l => Boolean(l.label?.trim()) && !l.dashed);
+
+  // 1. External live screen mode (e.g. MES dual live screens)
+  if (
+    input.externalSnapshot?.pages?.length
+    && input.externalStatus !== 'unauthorized'
+    && input.externalStatus !== 'offline'
+  ) {
+    const livePages = selectLiveDualScreens(input.externalSnapshot.pages)
+      .map(page => ({ page, safeUrl: buildSafeScreenPageUrl(input.externalSnapshot!.baseUrl, page) }))
+      .filter((entry): entry is { page: StudioExternalPageRef; safeUrl: string } => Boolean(entry.safeUrl))
+      .sort((a, b) => a.page.id.localeCompare(b.page.id));
+
+    if (livePages.length > 0) {
+      const extEvents = [...(input.externalSnapshot.events ?? [])].sort((a, b) => {
+        const ta = parseStudioTimestampMs(a.at) ?? 0;
+        const tb = parseStudioTimestampMs(b.at) ?? 0;
+        return tb - ta || a.id.localeCompare(b.id);
+      });
+      const linkEvents = new Map<string, typeof extEvents>();
+      for (const link of visibleLabeled) {
+        const matching = extEvents.filter(ev => {
+          const fromMatch = ev.from === link.fromNodeId || ev.from === nameOf(link.fromNodeId);
+          const toMatch = ev.to === link.toNodeId || ev.to === nameOf(link.toNodeId);
+          return fromMatch && toMatch;
+        });
+        linkEvents.set(link.id, matching);
+      }
+
+      const sortedOtherLinks = [...visibleLabeled].sort((a, b) => {
+        const ta = linkEvents.get(a.id)?.[0] ? (parseStudioTimestampMs(linkEvents.get(a.id)![0].at) ?? 0) : 0;
+        const tb = linkEvents.get(b.id)?.[0] ? (parseStudioTimestampMs(linkEvents.get(b.id)![0].at) ?? 0) : 0;
+        return tb - ta || a.id.localeCompare(b.id);
+      });
+
+      // Strictly require a real external event with unambiguous screen ref + matching current commit SHA!
+      let verified: {
+        link: StudioSankeyLink;
+        ev: NonNullable<StudioExternalSnapshot['events']>[number];
+        page: StudioExternalPageRef;
+        safeUrl: string;
+        ts: number;
+      } | null = null;
+
+      for (const link of sortedOtherLinks) {
+        for (const ev of linkEvents.get(link.id) ?? []) {
+          const refText = `${ev.artifact ?? ''} ${ev.label ?? ''}`.trim();
+          if (!refText) continue;
+          const matchedPages = livePages.filter(({ page }) => matchesExactScreenRef(refText, page));
+          // Ambiguous (2+ screens match) or unmatched (0 screens match) -> reject attribution!
+          if (matchedPages.length !== 1) continue;
+          const candidate = matchedPages[0];
+          // Must prove association with the screen's CURRENT commit revision (reject missing or stale SHA!)
+          if (!eventMatchesCurrentPageCommit(ev, candidate.page.latestCommit)) continue;
+          const ts = parseStudioTimestampMs(ev.at) ?? 0;
+          if (!verified || ts > verified.ts || (ts === verified.ts && `${link.id}|${candidate.page.id}`.localeCompare(`${verified.link.id}|${verified.page.id}`) < 0)) {
+            verified = { link, ev, page: candidate.page, safeUrl: candidate.safeUrl, ts };
+          }
+        }
+      }
+
+      if (verified) {
+        const toastCandidate = sortedOtherLinks.find(l => l.id !== verified!.link.id) ?? null;
+        const commitTag = verified.page.latestCommit ? verified.page.latestCommit.slice(0, 7) : 'LIVE';
+        return {
+          toastLinkId: toastCandidate?.id ?? null,
+          previewLinkId: verified.link.id,
+          previewArtifact: {
+            kind: 'screen',
+            linkId: verified.link.id,
+            fromName: nameOf(verified.link.fromNodeId),
+            toName: nameOf(verified.link.toNodeId),
+            title: verified.page.name || verified.page.id,
+            subtitle: verified.ev.label?.trim() || verified.link.label,
+            badge: commitTag,
+            page: verified.page,
+            safeUrl: verified.safeUrl,
+            pageId: verified.page.id,
+          },
+        };
+      }
+
+      // No verified same-screen + current-version event -> strictly neutral live screen card (ZERO handoff attribution!)
+      const neutralPage = livePages[0];
+      return {
+        toastLinkId: sortedOtherLinks[0]?.id ?? null,
+        previewLinkId: null,
+        previewArtifact: {
+          kind: 'screen',
+          linkId: null,
+          title: neutralPage.page.name || neutralPage.page.id,
+          subtitle: neutralPage.page.latestCommit ? neutralPage.page.latestCommit.slice(0, 7) : undefined,
+          badge: 'LIVE',
+          page: neutralPage.page,
+          safeUrl: neutralPage.safeUrl,
+          pageId: neutralPage.page.id,
+        },
+      };
+    }
+  }
+
+  // 2. Generic CommHub / ANet / All Networks mode: strict same-event binding (shuffle-invariant)
+  const sortedEvents = [...input.liveFlowEvents].sort((a, b) => {
+    const ta = parseStudioTimestampMs(a.completed_at || a.created_at) ?? 0;
+    const tb = parseStudioTimestampMs(b.completed_at || b.created_at) ?? 0;
+    return tb - ta || a.task_id.localeCompare(b.task_id);
+  });
+  const sortedReqs = [...input.requirements].sort((a, b) =>
+    (a.seq ?? Number.MAX_SAFE_INTEGER) - (b.seq ?? Number.MAX_SAFE_INTEGER) || a.id.localeCompare(b.id),
+  );
+
+  interface BoundLinkEvent {
+    link: StudioSankeyLink;
+    ev: OrgLiveFlowEvent;
+    ts: number;
+  }
+
+  const bound: BoundLinkEvent[] = [];
+  for (const link of visibleLabeled) {
+    const ev = sortedEvents.find(e => e.from_node_id === link.fromNodeId && e.to_node_id === link.toNodeId);
+    if (!ev) continue;
+    bound.push({
+      link,
+      ev,
+      ts: parseStudioTimestampMs(ev.completed_at || ev.created_at) ?? 0,
+    });
+  }
+  bound.sort((a, b) => b.ts - a.ts || a.link.id.localeCompare(b.link.id));
+
+  if (bound.length === 0) {
+    return {
+      toastLinkId: visibleLabeled[0]?.id ?? null,
+      previewLinkId: null,
+      previewArtifact: null,
+    };
+  }
+
+  // Pick the latest event for `edge-toast`, and the latest distinct event with a real deliverable for `mini-win`
+  let toastEntry: BoundLinkEvent | null = bound[0];
+  let previewEntry: BoundLinkEvent | null = bound.slice(1).find(b => b.ev.deliverables.length > 0) ?? null;
+  if (!previewEntry && bound[0].ev.deliverables.length > 0) {
+    previewEntry = bound[0];
+    toastEntry = bound[1] ?? null;
+  }
+  if (!previewEntry && bound.length >= 2) {
+    previewEntry = bound[1];
+  }
+
+  if (!previewEntry) {
+    return {
+      toastLinkId: toastEntry?.link.id ?? null,
+      previewLinkId: null,
+      previewArtifact: null,
+    };
+  }
+
+  const { link: pLink, ev: pEv } = previewEntry;
+  const fromName = pEv.from_name || nameOf(pLink.fromNodeId);
+  const toName = pEv.to_name || nameOf(pLink.toNodeId);
+  const msg = pEv.message_preview?.trim() || pLink.label?.trim() || '';
+  const reply = pEv.reply_preview?.trim() || '';
+  const delivLabel = pEv.deliverables[0]?.label;
+
+  // Match a requirement ONLY if explicitly referenced (#seq) OR owned by this handoff's receiver with shared topic token
+  const msgTokens = extractMatchTokens(`${msg} ${reply}`);
+  const matchedReq = sortedReqs.find(r => {
+    if (r.seq != null && new RegExp(`#${r.seq}\\b`).test(`${msg} ${reply}`)) return true;
+    const ownedByTarget = Boolean(
+      (r.ownerNodeId && r.ownerNodeId === pEv.to_node_id)
+      || (r.ownerLabel && r.ownerLabel === toName),
+    );
+    if (!ownedByTarget) return false;
+    const reqTokens = extractMatchTokens(r.title);
+    return reqTokens.some(tok => msgTokens.includes(tok));
+  }) ?? null;
+
+  const title = matchedReq ? matchedReq.title : (msg || `${fromName} → ${toName}`);
+  const subtitle = (reply && reply !== title)
+    ? reply
+    : (msg && msg !== title)
+      ? msg
+      : undefined;
+
+  return {
+    toastLinkId: toastEntry && toastEntry.link.id !== pLink.id ? toastEntry.link.id : null,
+    previewLinkId: pLink.id,
+    previewArtifact: {
+      kind: 'doc',
+      linkId: pLink.id,
+      fromName,
+      toName,
+      badge: delivLabel || (matchedReq?.seq != null ? `#${matchedReq.seq}` : undefined),
+      title,
+      subtitle,
+    },
   };
 }
 

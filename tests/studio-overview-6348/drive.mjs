@@ -10,8 +10,12 @@ function mapGeometry() {
   const stage = rect(byPrefix('canvas-zone')[0]);
   const nodes = byPrefix('node-n_').filter(el => !el.dataset.testid.endsWith('-pct'));
   const boxes = [...nodes, ...byPrefix('hub-card'), ...byPrefix('overview-node-'),
-    ...byPrefix('link-callout-'), ...byPrefix('overview-event-'), ...byPrefix('node-artifact-')].map(el => ({
+    ...byPrefix('link-callout-'), ...byPrefix('overview-event-')].map(el => ({
     name: el.dataset.testid.replace(/^studio-(overview-)?node-/, '').replace('studio-hub-card', 'n_0'), bounds: rect(el),
+  }));
+  // Endpoint text (name + status) and artifact badges are NEVER excluded even for their own from/to endpoints!
+  const strictTextBoxes = [...byPrefix('node-label-'), ...byPrefix('node-artifact-')].map(el => ({
+    name: el.dataset.testid, bounds: rect(el),
   }));
   for (const group of byPrefix('group-')) boxes.push({ name: group.dataset.testid, bounds: rect(group.lastElementChild) });
   const outside = boxes.filter(({ bounds: b }) =>
@@ -21,8 +25,10 @@ function mapGeometry() {
   for (const edge of edges) {
     const id = edge.getAttribute('data-testid');
     const [from, to] = id.replace(/^studio-(edge|spoke)-(link|hier)-/, '').split('->');
-    const obstacles = boxes.filter(b => b.name !== from && b.name !== to &&
-      b.name !== 'artifact-' + from && b.name !== 'artifact-' + to);
+    const obstacles = [
+      ...boxes.filter(b => b.name !== from && b.name !== to),
+      ...strictTextBoxes,
+    ];
     const matrix = edge.getScreenCTM();
     const length = edge.getTotalLength();
     const half = Number(edge.getAttribute('stroke-width')) / 2;
@@ -129,9 +135,9 @@ try {
   }
 
   const surface = await item('screen').evaluate(el => getComputedStyle(el).backgroundColor);
-  assert.equal(surface, 'rgb(16, 21, 30)', 'Studio keeps its own dark palette in light mode');
+  assert.equal(surface, 'rgb(8, 11, 18)', 'Studio keeps its own #080B12 dark palette in light mode');
   const rail = await page.getByTestId('desktop-rail').evaluate(el => getComputedStyle(el).backgroundColor);
-  assert.equal(rail, 'rgb(21, 28, 39)', 'no light rail against Studio');
+  assert.equal(rail, 'rgb(13, 17, 26)', 'no light rail against Studio (#0D111A)');
   const recent = await page.evaluate(mapGeometry);
   assert.equal(recent.nodes, 7);
   assert(recent.edges > 0);
@@ -247,7 +253,7 @@ try {
   }, version);
   await waitForStock(1);
   const modal = item('screen-preview-modal');
-  assert.equal(await modal.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(21, 28, 39)');
+  assert.equal(await modal.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(10, 14, 23)');
   assert((await stage.boundingBox()).height > (await modal.boundingBox()).height * 0.70);
   // Drive the refresh handler without changing the current screen.
   const refresh = async next => {

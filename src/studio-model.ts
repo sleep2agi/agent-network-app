@@ -118,6 +118,7 @@ export interface StudioExternalEvent {
   status?: string;
   label?: string;
   artifact?: string;
+  commit?: string;
   weight?: number;
   at?: string;
 }
@@ -968,6 +969,7 @@ export function createHttpStudioAdapter(opts: {
             status: first(r.status, r.to_status),
             label,
             artifact: first(r.artifact, artifact.screen, artifact.path, r.screen, r.branch),
+            commit: first(r.commit, r.sha, r.revision, artifact.commit, artifact.sha, artifact.revision),
             weight: typeof r.weight === 'number' && Number.isFinite(r.weight) ? r.weight : undefined,
             at,
           });

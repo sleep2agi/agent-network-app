@@ -56,14 +56,19 @@ const RECORD_LABELS = {
   merge: 'studio.recordMerge',
 } as const;
 
-const sectionStyle = {
-  paddingVertical: 17,
-  borderBottomColor: P.border,
-  borderBottomWidth: 1,
-  gap: 12,
+const glassCardStyle = {
+  backgroundColor: P.cardBg,
+  borderRadius: radius.control,
+  borderWidth: 1,
+  borderColor: P.border,
+  padding: 14,
+  gap: 11,
+  ...(Platform.OS === 'web'
+    ? ({ boxShadow: '0 4px 18px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.04)' } as any)
+    : null),
 } as const;
 
-const LEDGER_VALUE_COLORS = [P.textBright, P.cyan, P.emerald, P.amber] as const;
+const LEDGER_VALUE_COLORS = [P.cyan, P.emerald, P.amber, P.purple] as const;
 
 /** Live sandboxed screen preview thumbnail card — zero fake rectangles or hardcoded percentages. */
 const LiveScreenThumbnailCard = memo(function LiveScreenThumbnailCard({
@@ -339,8 +344,9 @@ export default function StudioRightHud({
           >
             <StudioOpenArcAvatar
               alias={node.alias}
+              avatarUrl={node.member.avatarUrl}
               size={74}
-              strokeWidth={5}
+              strokeWidth={4.5}
               progressPct={node.progressPct}
               tone={node.tone}
               isFaulted={node.isFaulted}
@@ -522,15 +528,35 @@ export default function StudioRightHud({
     <View testID={testID} style={hudContainerStyle}>
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingHorizontal: wide && width >= 400 ? 22 : 18, paddingBottom: 16 }}
+        contentContainerStyle={{ padding: wide && width >= 400 ? 14 : 12, gap: 12, paddingBottom: 18 }}
       >
-      {/* Section 1: Live Engineering / Organization Ledger */}
+      {/* Card 1: Live Engineering / Organization Ledger (#111726 glass card + 3 inset #0A0F1A KPI cells + ● LIVE) */}
       <View
         testID="studio-hud-ledger"
-        style={sectionStyle}
+        style={glassCardStyle}
       >
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Text style={{ color: P.textBright, fontSize: 14, fontWeight: '600' }}>{t(externalSnapshot ? 'studio.hudDeliveryTitle' : 'studio.hudTitle')}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <Text style={{ color: P.textBright, fontSize: 13, fontWeight: '600' }}>
+            {t(externalSnapshot ? 'studio.hudDeliveryTitle' : 'studio.hudTitle')}
+          </Text>
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 5,
+              paddingHorizontal: 8,
+              paddingVertical: 2,
+              borderRadius: radius.pill,
+              borderWidth: 1,
+              borderColor: P.emeraldBorder,
+              backgroundColor: P.emeraldSoft,
+            }}
+          >
+            <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.emerald }} />
+            <Text style={{ color: P.emerald, fontSize: 11, fontWeight: '600', letterSpacing: 0.4 }}>
+              LIVE
+            </Text>
+          </View>
         </View>
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {ledgerCells.map((cell, idx) => (
@@ -538,20 +564,29 @@ export default function StudioRightHud({
               key={cell.key}
               style={{
                 flex: 1,
-                paddingLeft: idx ? 10 : 0,
-                paddingVertical: 4,
-                borderLeftWidth: idx ? 1 : 0,
-                borderColor: P.border,
+                minWidth: 0,
+                paddingHorizontal: 8,
+                paddingVertical: 10,
+                borderRadius: radius.item,
+                borderWidth: 1,
+                borderColor: P.borderSubtle,
+                backgroundColor: P.insetBg,
+                alignItems: 'center',
                 gap: 4,
               }}
             >
               <Text
-                style={{ color: LEDGER_VALUE_COLORS[idx % LEDGER_VALUE_COLORS.length], fontSize: wide && width >= 400 ? 25 : 22, fontVariant: ['tabular-nums'], fontWeight: '600' }}
+                style={{
+                  color: LEDGER_VALUE_COLORS[idx % LEDGER_VALUE_COLORS.length],
+                  fontSize: wide && width >= 400 ? 22 : 19,
+                  fontVariant: ['tabular-nums'],
+                  fontWeight: '600',
+                }}
                 numberOfLines={1}
               >
                 {cell.value}
               </Text>
-              <Text style={{ color: P.textMuted, fontSize: 11 }} numberOfLines={1}>
+              <Text style={{ color: P.textSecondary, fontSize: 11, fontWeight: '500' }} numberOfLines={1}>
                 {cell.label}
               </Text>
             </View>
@@ -559,55 +594,102 @@ export default function StudioRightHud({
         </View>
       </View>
 
-      {/* Activity in the last eight hours */}
+      {/* Card 2: 8-Hour Live Collaboration Pulse Glowing Bar Chart (Pure LIVE, recessed #0A0F1A trough) */}
       <View
         testID="studio-hud-pulse"
-        style={sectionStyle}
+        style={glassCardStyle}
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-          <Text style={{ color: P.textBright, fontSize: 14, fontWeight: '600' }}>{t(showCommits ? 'studio.hudCommitPulse' : 'studio.hudPulseTitle')}</Text>
+          <Text style={{ color: P.textBright, fontSize: 13, fontWeight: '600' }}>
+            {t(showCommits ? 'studio.hudCommitPulse' : 'studio.hudPulseTitle')}
+          </Text>
           {pulse.peakHours.length > 0 ? (
-            <View>
-              <Text testID="studio-hud-pulse-peak" style={{ color: P.amber, fontSize: 11, fontWeight: '600' }}>
-                {t('studio.hudPulsePeak', { hour: pulse.peakHours[0], count: pulse.maxCount })}
+            <View
+              style={{
+                paddingHorizontal: 8,
+                paddingVertical: 2,
+                borderRadius: radius.pill,
+                borderWidth: 1,
+                borderColor: P.amberBorder,
+                backgroundColor: P.amberSoft,
+              }}
+            >
+              <Text testID="studio-hud-pulse-peak" style={{ color: P.amber, fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
+                {t('studio.hudPulsePeak', { hour: pulse.peakHours[0].replace(/:00$/, ''), count: pulse.maxCount })}
               </Text>
             </View>
           ) : (
-            <Text style={{ color: P.cyan, fontSize: 11, fontWeight: '500' }}>{t('studio.hudPulseLive')}</Text>
+            <View
+              style={{
+                paddingHorizontal: 8,
+                paddingVertical: 2,
+                borderRadius: radius.pill,
+                borderWidth: 1,
+                borderColor: P.cyanBorder,
+                backgroundColor: P.cyanSoft,
+              }}
+            >
+              <Text style={{ color: P.cyan, fontSize: 11, fontWeight: '600' }}>{t('studio.hudPulseLive')}</Text>
+            </View>
           )}
         </View>
 
-        {pulse.totalEvents > 0 && (
-          <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', height: 86, gap: 7, paddingTop: 10 }}>
+        <View
+          style={{
+            borderRadius: radius.item,
+            borderWidth: 1,
+            borderColor: P.borderSubtle,
+            backgroundColor: P.insetBg,
+            paddingHorizontal: 10,
+            paddingTop: 12,
+            paddingBottom: 8,
+            gap: 8,
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', height: 84, gap: 6 }}>
             {pulse.buckets.map(b => {
               const barH = pulse.maxCount > 0 && b.count > 0
                 ? Math.max(10, Math.round((b.count / pulse.maxCount) * 52))
                 : 6;
-              const barColor = b.isPeak ? P.amber : b.count > 0 ? P.blue : P.trackBg;
+              const barColor = b.isPeak ? P.amberStrong : b.count > 0 ? P.blueStrong : P.trackBg;
+              const webBarBg = b.isPeak
+                ? 'linear-gradient(180deg, #FBBF24 0%, #F59E0B 100%)'
+                : b.count > 0
+                  ? 'linear-gradient(180deg, #22D3EE 0%, #3B82F6 100%)'
+                  : undefined;
+              const webBarGlow = b.isPeak
+                ? '0 0 12px rgba(245, 158, 11, 0.45)'
+                : b.count > 0
+                  ? '0 0 10px rgba(34, 211, 238, 0.30)'
+                  : undefined;
               return (
                 <View key={b.hour} style={{ flex: 1, alignItems: 'center', gap: 4 }}>
                   {b.count > 0 ? (
-                    <Text fixedSize style={{ color: b.isPeak ? P.amber : P.textSecondary, fontSize: 11, fontWeight: '600' }}>
+                    <Text fixedSize style={{ color: b.isPeak ? P.amber : P.cyan, fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
                       {b.count}
                     </Text>
                   ) : (
-                    <View style={{ height: 11 }} />
+                    <View style={{ height: 13 }} />
                   )}
                   <View
                     style={{
-                      width: '55%',
-                      maxWidth: 26,
+                      width: '62%',
+                      maxWidth: 24,
                       height: barH,
                       borderRadius: radius.mark,
                       backgroundColor: barColor,
+                      ...(Platform.OS === 'web' && webBarBg
+                        ? ({ backgroundImage: webBarBg, boxShadow: webBarGlow } as any)
+                        : null),
                     }}
                   />
-                  <Text fixedSize style={{ color: P.textMuted, fontSize: 11 }}>{b.hour}</Text>
+                  <Text fixedSize style={{ color: b.isPeak ? P.amber : P.textMuted, fontSize: 11, fontVariant: ['tabular-nums'] }}>{b.hour}</Text>
                 </View>
               );
             })}
           </View>
-        )}
+        </View>
+
         <View
           testID="studio-hud-pulse-live-bar"
           style={{
@@ -615,29 +697,30 @@ export default function StudioRightHud({
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 8,
-            paddingTop: 2,
           }}
         >
           <Text style={{ color: P.textSecondary, fontSize: 11, fontWeight: '500' }} numberOfLines={1}>
             {t(showCommits ? 'studio.hudCommitSummary' : 'studio.hudPulseLiveSummary', { count: pulse.totalEvents })}
           </Text>
-          <Ionicons name="pulse-outline" size={14} color={P.blue} />
+          <Ionicons name="pulse-outline" size={14} color={P.cyan} />
         </View>
       </View>
 
-      {/* Section 3: Real Live Dual-Screen Output (External mode) / Explicit Status / 2x2 Generic Telemetry */}
+      {/* Card 3: Real Live Dual-Screen Output (MES mode) / Explicit Status / Refined 2x2 Org & Service Status Cards */}
       {dualScreens.length > 0 ? (
         <View
           testID="studio-hud-screens"
-          style={sectionStyle}
+          style={glassCardStyle}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-            <Text style={{ color: P.textBright, fontSize: 14, fontWeight: '600' }}>
+            <Text style={{ color: P.textBright, fontSize: 13, fontWeight: '600' }}>
               {t('studio.hudScreensTitle')}
             </Text>
-            <Text style={{ color: P.emerald, fontSize: 11, fontWeight: '600' }}>
-              {t('studio.hudScreensMeta', { screens: pages.length })}
-            </Text>
+            <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.pill, borderWidth: 1, borderColor: P.emeraldBorder, backgroundColor: P.emeraldSoft }}>
+              <Text style={{ color: P.emerald, fontSize: 11, fontWeight: '600' }}>
+                {t('studio.hudScreensMeta', { screens: pages.length })}
+              </Text>
+            </View>
           </View>
           <View style={{ flexDirection: 'row', gap: 8 }}>
             {dualScreens.map(page => (
@@ -655,7 +738,7 @@ export default function StudioRightHud({
       ) : externalStatus === 'loading' ? (
         <View
           testID="studio-hud-screens-loading"
-          style={[sectionStyle, { flexDirection: 'row', alignItems: 'center' }]}
+          style={[glassCardStyle, { flexDirection: 'row', alignItems: 'center' }]}
         >
           <ActivityIndicator size="small" color={P.cyan} />
           <Text style={{ color: P.textSecondary, fontSize: 12 }}>{t('studio.hudScreenLoading')}</Text>
@@ -663,7 +746,7 @@ export default function StudioRightHud({
       ) : externalStatus === 'empty' || externalStatus === 'unauthorized' || externalStatus === 'offline' ? (
         <View
           testID={`studio-hud-screens-${externalStatus}`}
-          style={sectionStyle}
+          style={glassCardStyle}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
@@ -672,7 +755,7 @@ export default function StudioRightHud({
                 size={15}
                 color={externalStatus === 'empty' ? P.textMuted : P.amber}
               />
-              <Text style={{ color: P.textBright, fontSize: 14, fontWeight: '600' }} numberOfLines={1}>
+              <Text style={{ color: P.textBright, fontSize: 13, fontWeight: '600' }} numberOfLines={1}>
                 {t('studio.hudScreensTitle')}
               </Text>
             </View>
@@ -683,9 +766,11 @@ export default function StudioRightHud({
                 onPress={onRetryExternal}
                 hitSlop={5}
                 style={({ pressed }) => ({
-                  paddingHorizontal: 9,
-                  paddingVertical: 6,
-                  borderRadius: radius.item,
+                  paddingHorizontal: 10,
+                  paddingVertical: 4,
+                  borderRadius: radius.pill,
+                  borderWidth: 1,
+                  borderColor: P.cyanBorder,
                   backgroundColor: pressed ? P.cardHoverBg : P.cyanSoft,
                 })}
               >
@@ -693,141 +778,171 @@ export default function StudioRightHud({
               </Pressable>
             ) : null}
           </View>
-          <Text style={{ color: P.textSecondary, fontSize: 12 }}>
-            {t(
-              externalStatus === 'unauthorized'
-                ? 'studio.hudScreenUnauthorized'
-                : externalStatus === 'empty'
-                  ? 'studio.hudScreenEmpty'
-                  : 'studio.hudScreenOffline',
-            )}
-          </Text>
+          <View style={{ padding: 10, borderRadius: radius.item, backgroundColor: P.insetBg, borderWidth: 1, borderColor: P.borderSubtle }}>
+            <Text style={{ color: P.textSecondary, fontSize: 12, lineHeight: 17 }}>
+              {t(
+                externalStatus === 'unauthorized'
+                  ? 'studio.hudScreenUnauthorized'
+                  : externalStatus === 'empty'
+                    ? 'studio.hudScreenEmpty'
+                    : 'studio.hudScreenOffline',
+              )}
+            </Text>
+          </View>
         </View>
       ) : (
         <View
           testID="studio-hud-org-status"
-          style={sectionStyle}
+          style={glassCardStyle}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-            <Text style={{ color: P.textBright, fontSize: 14, fontWeight: '600' }}>
+            <Text style={{ color: P.textBright, fontSize: 13, fontWeight: '600' }}>
               {t('studio.hudOrgStatusTitle')}
             </Text>
-            <Text style={{ color: P.textSecondary, flexShrink: 1, fontSize: 12 }} numberOfLines={1}>
+            <Text style={{ color: P.cyan, flexShrink: 1, fontSize: 11, fontWeight: '600' }} numberOfLines={1}>
               {orgLabel}
             </Text>
           </View>
 
-          {/* 2x2 dark telemetry status grid matching design-2.png */}
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 10, rowGap: 4 }}>
+          {/* 2x2 dark #0A0F1A recessed status cards (zero fake bar-chart placeholders) */}
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {[
               {
                 key: 'groups',
                 title: t('studio.hudOrgCardGroups'),
                 val: `${topology.groups.length}`,
+                dot: P.cyan,
               },
               {
                 key: 'links',
                 title: t('studio.hudOrgCardLinks'),
                 val: `${topology.links.filter(edge => edge.action !== 'hierarchy').length}`,
+                dot: P.blue,
               },
               {
                 key: 'events',
                 title: t('studio.hudOrgCardEvents'),
                 val: `${liveFlowEvents.length}`,
+                dot: P.purple,
               },
               {
                 key: 'sync',
                 title: t('studio.hudOrgCardSync'),
                 val: t(degraded ? 'studio.hudOrgCardPartial' : 'studio.hudOrgCardSyncOk'),
+                dot: degraded ? P.amber : P.emerald,
               },
             ].map(card => (
               <View
                 key={card.key}
                 style={{
                   width: '48%',
+                  flexGrow: 1,
                   flexDirection: 'row',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  paddingVertical: 4,
-                  paddingRight: 3,
-                  gap: 4,
+                  paddingHorizontal: 10,
+                  paddingVertical: 8,
+                  borderRadius: radius.item,
+                  borderWidth: 1,
+                  borderColor: P.borderSubtle,
+                  backgroundColor: P.insetBg,
+                  gap: 6,
                 }}
               >
-                <Text style={{ flex: 1, color: P.textSecondary, fontSize: 12 }} numberOfLines={1}>{card.title}</Text>
-                <Text style={{ color: card.key === 'sync' ? (degraded ? P.amber : P.emerald) : P.textBright, fontVariant: ['tabular-nums'],
-                  fontSize: 12, fontWeight: '600', maxWidth: '58%' }} numberOfLines={1}>{card.val}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>
+                  <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: card.dot }} />
+                  <Text style={{ flex: 1, color: P.textSecondary, fontSize: 11, fontWeight: '500' }} numberOfLines={1}>{card.title}</Text>
+                </View>
+                <Text
+                  style={{
+                    color: card.key === 'sync' ? card.dot : P.textBright,
+                    fontVariant: ['tabular-nums'],
+                    fontSize: 12,
+                    fontWeight: '600',
+                    maxWidth: '54%',
+                  }}
+                  numberOfLines={1}
+                >
+                  {card.val}
+                </Text>
               </View>
             ))}
           </View>
         </View>
       )}
 
-      {/* Section 4: Recent Cross-Group Handoff Live Stream */}
+      {/* Card 4: Recent Cross-Group Handoff Live Stream (individual #0A0F1A cards with left semantic bar) */}
       <View
         testID="studio-hud-stream"
-        style={{ paddingTop: 18, gap: 10 }}
+        style={glassCardStyle}
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Text style={{ color: P.textBright, fontSize: 14, fontWeight: '600' }}>
+          <Text style={{ color: P.textBright, fontSize: 13, fontWeight: '600' }}>
             {t('studio.hudStreamTitle')}
           </Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Text style={{ color: P.cyan, fontSize: 11, fontWeight: '600' }}>
               {t('studio.hudStreamLiveTail')}
             </Text>
-            <Text style={{ color: P.textMuted, fontSize: 11 }}>
+            <Text style={{ color: P.textMuted, fontSize: 11, fontVariant: ['tabular-nums'] }}>
               {t('studio.hudStreamCount', { count: visibleFeed.length })}
             </Text>
           </View>
         </View>
 
         {visibleFeed.length === 0 ? (
-          <View style={{ padding: 10, borderRadius: radius.item, borderWidth: 1, borderColor: P.border, backgroundColor: P.hubCellBg }}>
+          <View style={{ padding: 10, borderRadius: radius.item, borderWidth: 1, borderColor: P.borderSubtle, backgroundColor: P.insetBg }}>
             <Text style={{ color: P.textMuted, fontSize: 11 }}>{t('studio.hudStreamEmpty')}</Text>
           </View>
-        ) : visibleFeed.map((ev, index) => {
-          const target = ev.targetId && topology.allNodes.some(n => n.nodeId === ev.targetId) ? ev.targetId : null;
-          const actionColor = ev.action === 'ack'
-            ? P.emerald
-            : ev.action === 'merge'
-              ? P.amber
-              : ev.action === 'push_branch'
-                ? P.purple
-                : P.cyan;
-          return (
-            <Pressable
-              key={ev.id}
-              testID={`studio-event-${ev.id}`}
-              accessibilityRole={target ? 'button' : undefined}
-              disabled={!target}
-              onPress={() => onSelectMember(target)}
-              style={({ pressed }) => ({
-                paddingHorizontal: 2,
-                paddingVertical: 7,
-                borderRadius: radius.item,
-                backgroundColor: pressed ? P.blueSoft : 'transparent',
-                gap: 6,
-              })}
-            >
-              {index < visibleFeed.length - 1 && (
-                <View pointerEvents="none" style={{ position: 'absolute', width: 1, left: 5, top: 22, bottom: -16, backgroundColor: P.border }} />
-              )}
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: actionColor }} />
-                <Text style={{ color: P.text, fontSize: 12, fontWeight: '600', flex: 1 }} numberOfLines={1}>
-                  {ev.fromLabel} → {ev.toLabel}
-                </Text>
-                {ev.timeLabel ? (
-                  <Text style={{ color: P.textMuted, fontVariant: ['tabular-nums'], fontSize: 11 }}>{ev.timeLabel}</Text>
-                ) : null}
-                {target ? <Ionicons name="chevron-forward" size={12} color={P.textMuted} /> : null}
-              </View>
-              <Text style={{ color: P.textSecondary, fontSize: 12, lineHeight: 18, paddingLeft: 15 }} numberOfLines={2}>
-                {ev.summary}
-              </Text>
-            </Pressable>
-          );
-        })}
+        ) : (
+          <View style={{ gap: 7 }}>
+            {visibleFeed.map(ev => {
+              const target = ev.targetId && topology.allNodes.some(n => n.nodeId === ev.targetId) ? ev.targetId : null;
+              const actionColor = ev.action === 'ack'
+                ? P.emerald
+                : ev.action === 'merge'
+                  ? P.amber
+                  : ev.action === 'push_branch'
+                    ? P.purple
+                    : P.blue;
+              return (
+                <Pressable
+                  key={ev.id}
+                  testID={`studio-event-${ev.id}`}
+                  accessibilityRole={target ? 'button' : undefined}
+                  disabled={!target}
+                  onPress={() => onSelectMember(target)}
+                  style={({ pressed }) => ({
+                    flexDirection: 'row',
+                    borderRadius: radius.item,
+                    borderWidth: 1,
+                    borderColor: P.borderSubtle,
+                    backgroundColor: pressed ? P.cardHoverBg : P.insetBg,
+                    overflow: 'hidden',
+                  })}
+                >
+                  {/* Left 3px colored semantic accent bar */}
+                  <View style={{ width: 3, backgroundColor: actionColor }} />
+                  <View style={{ flex: 1, minWidth: 0, paddingHorizontal: 10, paddingVertical: 8, gap: 3 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: actionColor }} />
+                      <Text style={{ color: P.textBright, fontSize: 11, fontWeight: '600', flex: 1 }} numberOfLines={1}>
+                        {ev.fromLabel} → {ev.toLabel}
+                      </Text>
+                      {ev.timeLabel ? (
+                        <Text style={{ color: P.textMuted, fontVariant: ['tabular-nums'], fontSize: 11 }}>{ev.timeLabel}</Text>
+                      ) : null}
+                      {target ? <Ionicons name="chevron-forward" size={12} color={P.textMuted} /> : null}
+                    </View>
+                    <Text style={{ color: P.textSecondary, fontSize: 11, lineHeight: 16 }} numberOfLines={2}>
+                      {ev.summary}
+                    </Text>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
       </View>
       </ScrollView>
     </View>
