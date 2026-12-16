@@ -60,6 +60,7 @@ export default function ServerScreen({
   onCreateNode,
   onOpenScheduled,
   onOpenProviders,
+  onOpenUsage,
   onOpenSecrets,
   onOpenTokens,
   onOpenDaemon,
@@ -77,6 +78,7 @@ export default function ServerScreen({
   onCreateNode?: () => void;
   onOpenScheduled?: () => void;
   onOpenProviders?: () => void;
+  onOpenUsage?: () => void;
   /** 手机 / 平板:密钥授权、密钥库(桌面在左侧栏,不传)。 */
   onOpenSecrets?: () => void;
   onOpenTokens?: () => void;
@@ -432,6 +434,7 @@ export default function ServerScreen({
     { key: 'providers', label: t('hubProvider.title'), icon: 'options-outline' as const, onPress: onOpenProviders },
     { key: 'secrets', label: t('hubToken.entryGrant'), icon: 'shield-checkmark-outline' as const, onPress: onOpenSecrets },
     { key: 'tokens', label: t('hubToken.entryVault'), icon: 'key-outline' as const, onPress: onOpenTokens },
+    { key: 'usage', label: t('server.hub.usage'), icon: 'bar-chart-outline' as const, onPress: onOpenUsage },
   ].filter(a => a.onPress);
 
   const compactActions = width < 360 && language === 'en';
@@ -452,9 +455,9 @@ export default function ServerScreen({
             style={({ pressed }) => [
               styles.actionTile,
               compactActions && styles.actionTileCompact,
-              singleActions && styles.actionSingle,
-              index >= (singleActions ? 1 : 2) && styles.groupRowBorder,
-              !singleActions && index % 2 === 1 && styles.columnDivider,
+              singleActions && index === actions.length - 1 && styles.actionSingle,
+              index >= 2 && styles.groupRowBorder,
+              index % 2 === 1 && styles.columnDivider,
               pressed && styles.pressedRow,
             ]}
           >

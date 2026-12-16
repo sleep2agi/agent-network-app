@@ -174,6 +174,10 @@
       "kind": "stub",
       "secs": 90
     },
+    "hub-usage-6372/drive.mjs": {
+      "kind": "stub",
+      "secs": 45
+    },
     "test-message-sender-info/drive.mjs": {
       "kind": "stub",
       "secs": 60

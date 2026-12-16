@@ -49,6 +49,7 @@ import type { PendingTab } from './src/backend-pending-ui';
 import HubScopeScreen from './src/HubScopeScreen';
 import HubTokenManagementScreen from './src/HubTokenManagementScreen';
 import HubProviderManagementScreen from './src/HubProviderManagementScreen';
+import HubUsageScreen from './src/HubUsageScreen';
 import HubSkillsPane from './src/HubSkillsPane';
 import HubSecretsPane from './src/HubSecretsPane';
 import HubScopeFixtureScreen, { readHubScopeFixture } from './src/HubScopeFixtureScreen';
@@ -178,7 +179,7 @@ type Screen =
   | { name: 'nodeDetail'; alias: string; focusCodexLogin?: boolean; focusRules?: boolean }  // issue #8 row 4 (V1) — 会话行菜单「节点详情」(以前是直接长按); back returns to agents
   | { name: 'logs' }                        // row 6 — network event stream leaf reached from Server tab; back returns to server
   | { name: 'hubSkills'; tab?: 'published' | 'pending' }                   // 服务器管理侧栏 · Hub SKILLS（真实 GET /api/skills）
-  | { name: 'hubTokens' | 'hubEnv' | 'hubProviders'; back?: Screen }  // 当前网络的密钥库、密钥授权和模型服务商
+  | { name: 'hubTokens' | 'hubEnv' | 'hubProviders' | 'hubUsage'; back?: Screen }  // 当前网络的密钥库、密钥授权、模型服务商和 Token 用量
   | { name: 'picker' }       // #338 RFC-026 §9.4 host_supervisor picker (modal-style, back returns to agents)
   | { name: 'quickCreate'; draft?: QuickCreateDraft }  // #5997 桌面端一屏本机极速创建节点（2 次点击直达聊天）
   | { name: 'wizard'; daemon: HostSupervisorDaemon; back?: Screen };  // back: 从某台 daemon 的管理页进来时,返回回到那一页
@@ -1460,10 +1461,13 @@ function AppRoot() {
                       onCreateNode={() => setScreen({ name: 'picker' })}
                       onOpenScheduled={() => setScreen({ name: 'scheduled' })}
                       onOpenProviders={() => setScreen({ name: 'hubProviders' })}
+                      onOpenUsage={() => setScreen({ name: 'hubUsage' })}
                       onOpenSecrets={() => setScreen({ name: 'hubEnv' })}
                       onOpenTokens={() => setScreen({ name: 'hubTokens' })}
                       onBack={phoneSettingsBackTarget(layout, screen.name) ? () => setScreen({ name: 'settings' }) : undefined}
                     />
+                  ) : screen.name === 'hubUsage' ? (
+                    <HubUsageScreen cfg={cfg} onBack={backFromHubTool} />
                   ) : screen.name === 'hubProviders' || (screen.name === 'serverPending' && screen.tab === 'provider') ? (
                     <HubProviderManagementScreen cfg={cfg} onBack={backFromHubTool} />
                   ) : screen.name === 'hubEnv' ? (
@@ -1655,7 +1659,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
   const notifyKey = notifyProfileKey(cfg);
   const mutedAliases = mutedAgents(notifySettings, notifyKey);
   const toggleMute = (alias: string) => { saveNotifySettings(toggleAgentMuted(loadNotifySettings(), notifyKey, alias)); };
-  const serverWorkspace = ['server', 'serverPending', 'serverDaemon', 'serverNodes', 'serverNodeDetail', 'logs', 'picker', 'wizard', 'hubSkills', 'hubTokens', 'hubEnv', 'hubProviders'].includes(screen.name);
+  const serverWorkspace = ['server', 'serverPending', 'serverDaemon', 'serverNodes', 'serverNodeDetail', 'logs', 'picker', 'wizard', 'hubSkills', 'hubTokens', 'hubEnv', 'hubProviders', 'hubUsage'].includes(screen.name);
   const taskWorkspace = screen.name === 'tasks' || screen.name === 'taskDetail';
   // 一级栏「组织」:整页占满右侧,不要会话侧栏。
   const orgWorkspace = screen.name === 'org';
@@ -1754,6 +1758,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
       onCreateNode={() => setScreen({ name: 'picker' })}
       onOpenScheduled={() => setScreen({ name: 'scheduled' })}
       onOpenProviders={() => setScreen({ name: 'hubProviders' })}
+      onOpenUsage={() => setScreen({ name: 'hubUsage' })}
       onSwitchProfile={onSwitchProfile}
       onAddServer={onAddAccount}
     />
@@ -1781,6 +1786,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
   : screen.name === 'wizard' ? <CreateNodeWizardScreen cfg={cfg} daemon={screen.daemon} onBack={() => setScreen(screen.back ?? { name: 'picker' })} onExit={() => setScreen(screen.back ?? { name: 'serverNodes' })} onOpenHubProviders={() => setScreen({ name: 'hubProviders', back: screen })} desktop />
   : screen.name === 'hubSkills' ? <HubSkillsPane key={screen.tab ?? 'published'} cfg={cfg} initialTab={screen.tab} />
   : screen.name === 'hubEnv' ? <HubSecretsPane cfg={cfg} onOpenTokens={() => setScreen({ name: 'hubTokens' })} />
+  : screen.name === 'hubUsage' ? <HubUsageScreen cfg={cfg} desktop />
   : screen.name === 'hubProviders' ? <HubProviderManagementScreen cfg={cfg} />
   : screen.name === 'hubTokens' ? <HubTokenManagementScreen cfg={cfg} />
   : screen.name === 'org' ? <OrgWorkspace cfg={cfg} onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenAgentChat={target => setScreen({ name: 'chat', alias: target.alias, networkId: target.networkId })} />
@@ -1855,6 +1861,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
             else if (section === 'logs') setScreen({ name: 'logs' });
             else if (isHubPendingSection(section)) setScreen({ name: 'serverPending', tab: section });
             else if (section === 'daemon') setScreen({ name: 'serverDaemon' });
+            else if (section === 'hubUsage') setScreen({ name: 'hubUsage' });
             else {
               const hub = hubSectionForScreen(section);
               if (hub) openHubSection(hub, setScreen);
@@ -1959,6 +1966,7 @@ function openHubSection(section: HubSection, setScreen: (screen: Screen) => void
 function serverSectionForScreen(screen: Screen): ServerSection {
   if (screen.name === 'serverPending') return screen.tab;
   if (screen.name === 'serverDaemon') return 'daemon';
+  if (screen.name === 'hubUsage') return 'hubUsage';
   const hub = hubSectionForScreen(screen.name);
   if (hub) return screenForHubSection(hub);
   if (screen.name === 'serverNodes' || screen.name === 'serverNodeDetail') return 'nodes';

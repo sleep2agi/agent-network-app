@@ -193,7 +193,7 @@ export type EdgeSwipeScreenLike =
   | { name: 'logs' }
   | { name: 'server' }
   | { name: 'serverDaemon' | 'serverPending' }
-  | { name: 'hubProviders' | 'hubEnv' | 'hubTokens'; back?: EdgeSwipeScreenLike }
+  | { name: 'hubProviders' | 'hubEnv' | 'hubTokens' | 'hubUsage'; back?: EdgeSwipeScreenLike }
   | { name: 'scheduled'; back?: EdgeSwipeScreenLike };
 
 /**
@@ -224,6 +224,7 @@ export function phoneEdgeSwipeBackTarget(screen: EdgeSwipeScreenLike): EdgeSwipe
     case 'taskDetail':
       return { name: 'tasks' };
     case 'logs':
+    case 'hubUsage':
     case 'hubProviders':
     case 'hubEnv':
     case 'serverDaemon':
