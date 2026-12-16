@@ -11,7 +11,7 @@ import { useTranslation } from './i18n-react';
 import { t } from './i18n';
 import './i18n-decision-plugin';
 import type { HubConfig } from './api';
-import { engines, scenes, type Settings, type Engine } from './decision-plugin';
+import { engines, scenes, type Settings, type Engine, type Scene } from './decision-plugin';
 import { manageDecisions } from './decision-plugin-api';
 import { providerHttpWarning } from './daemon-provider-management-api';
 
@@ -89,6 +89,7 @@ function Configuration({ cfg, revision, close }: { cfg: HubConfig; revision: str
   const [project, setProject] = useState('');
   const [busy, setBusy] = useState(true);
   const [remove, confirmRemove] = useState(false);
+  const [example, setExample] = useState<Scene | null>(null);
   const [problem, report] = useState('');
   const ref = useRef<AbortController | null>(null);
   const [, theme] = useState(0);
@@ -147,15 +148,40 @@ function Configuration({ cfg, revision, close }: { cfg: HubConfig; revision: str
       <Hint>{t('dec.before')}</Hint>
     </> : row ? <>
       <View style={[s.row, { borderRadius: radius.surface, padding: 14, backgroundColor: row.enabled ? colors.tonalBg : colors.subtleFill }]}>
-        <View style={{ flex: 1, gap: 3 }}>{title(t('dec.master'))}<Hint>{t(!row.enabled ? 'dec.off' : scenes.some(k => row.features[k]) ? 'dec.on' : 'dec.chooseScene')}</Hint></View>
+        <View style={{ flex: 1, gap: 3 }}>{title(t('dec.master'))}
+          <Hint>{t(scenes.some(k => row.features[k])
+            ? row.enabled ? 'dec.on' : 'dec.paused'
+            : row.enabled ? 'dec.chooseScene' : 'dec.off')}</Hint>
+        </View>
         {toggle(row.enabled)}
       </View>
       <View style={{ gap: 3 }}>
-        <Hint>{t('dec.uses')}</Hint>
-        {scenes.map((k, i) => <View key={k} style={[s.row, { paddingVertical: 9, borderTopWidth: i ? StyleSheet.hairlineWidth : 0, borderTopColor: colors.border }]}>
-          <Ionicons name={icons[k]} size={20} color={row.features[k] && row.enabled ? colors.accent : colors.textMuted} />
-          <View style={{ flex: 1, gap: 2 }}>{title(t('dec.' + k))}<Hint>{t('dec.' + k + '.hint')}</Hint></View>
-          {toggle(row.features[k], k)}
+        <View style={[s.row, { flexWrap: 'wrap', justifyContent: 'space-between' }]}>
+          {title(t('dec.uses'))}<Hint>{t('dec.examples')}</Hint>
+        </View>
+        {scenes.map((k, i) => <View key={k} style={{ borderTopWidth: i ? StyleSheet.hairlineWidth : 0, borderTopColor: colors.border }}>
+          <View style={s.row}>
+            <Pressable accessibilityRole="button" testID={'decision-example-' + k} accessibilityState={{ expanded: example === k }}
+              accessibilityLabel={t('dec.showExample', { scene: t('dec.' + k) })}
+              style={({ pressed }) => [s.row, { flex: 1, paddingVertical: 11, opacity: pressed ? 0.7 : 1 }]}
+              onPress={() => setExample(example === k ? null : k)}>
+              <Ionicons name={icons[k]} size={19} color={row.features[k] && row.enabled ? colors.accent : colors.textMuted} />
+              <View style={{ flex: 1, gap: 3 }}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
+                  {title(t('dec.' + k))}
+                  <Ionicons name={example === k ? 'chevron-up' : 'chevron-down'} size={13} color={colors.textMuted} />
+                </View>
+                <Hint>{t('dec.' + k + '.hint')}</Hint>
+              </View>
+            </Pressable>
+            {toggle(row.features[k], k)}
+          </View>
+          {example === k ? <View testID="decision-example-body" style={{ gap: 7, marginBottom: 12, padding: 12, backgroundColor: colors.subtleFill, borderRadius: radius.control }}>
+            {row.enabled && row.features[k] ? null : <Hint>{t('dec.try.off')}</Hint>}
+            <Text style={{ fontSize: 14, lineHeight: 21, color: colors.text }}>{t('dec.example.' + k)}</Text>
+            <Hint>{t(changed ? 'dec.try.unsaved' : row.engine === 'local' ? 'dec.try.local' : 'dec.try.remote',
+              { provider: t('dec.' + row.engine) })}</Hint>
+          </View> : null}
         </View>)}
       </View>
       <View style={{ gap: 9 }}>
