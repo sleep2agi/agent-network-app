@@ -390,8 +390,9 @@ export function tryDirectCubicBezierLink(
     }
   }
 
-  // Tier 3: Smooth G1-continuous 3-span flowing spline (vertical gutter -> central horizontal river -> vertical gutter)
-  // Eliminates multi-turn PCB walls for inner nodes boxed on both sides!
+  // Tier 3: Strictly G1-tangent-continuous 3-span flowing spline (vertical gutter -> central river -> vertical gutter).
+  // Junctions w1 & w2 are offset by `lead` into the river while (vx1, laneY) and (vx2, laneY) serve as
+  // horizontal control points, guaranteeing 0° tangent break (ZERO sharp 90° corners!) everywhere.
   if (hLanes.length && vLanes.length) {
     const uniqueV = distinct(corridors?.vertical ?? vLanes);
     const nearFromV = [...uniqueV].sort((a, b) => Math.abs(a - from.cx) - Math.abs(b - from.cx)).slice(0, 4);
@@ -401,23 +402,31 @@ export function tryDirectCubicBezierLink(
       for (const vx1 of nearFromV) {
         const dir0: -1 | 1 = from.isCommander ? 1 : vx1 >= from.cx ? 1 : -1;
         const p0 = endpointAnchor(from, dir0, from.isCommander ? cmdYOffset : 0);
-        const w1: StudioPoint = { x: vx1, y: laneY };
-        const span1C1: StudioPoint = { x: p0.x + dir0 * Math.max(18, Math.abs(vx1 - p0.x) * 0.78), y: p0.y };
-        const span1C2: StudioPoint = { x: vx1, y: p0.y + (laneY - p0.y) * 0.62 };
-        if (cubicHitsObstacles(p0, span1C1, span1C2, w1, allObstacles, pad, bounds)) continue;
 
         for (const vx2 of nearToV) {
-          if (Math.abs(vx2 - vx1) < 20) continue;
+          const distX = Math.abs(vx2 - vx1);
+          if (distX < 36) continue;
           const dir1: -1 | 1 = to.isCommander ? 1 : vx2 >= to.cx ? 1 : -1;
           const p1 = endpointAnchor(to, dir1, 0);
-          const w2: StudioPoint = { x: vx2, y: laneY };
           const hDir = vx2 >= vx1 ? 1 : -1;
-          const hPull = Math.min(96, Math.abs(vx2 - vx1) * 0.36);
-          const riverBow = (edgeIndex % 2 === 0 ? -1 : 1) * Math.min(8, Math.abs(vx2 - vx1) * 0.025);
-          const span2C1: StudioPoint = { x: vx1 + hDir * hPull, y: laneY + riverBow };
-          const span2C2: StudioPoint = { x: vx2 - hDir * hPull, y: laneY + riverBow };
-          const span3C1: StudioPoint = { x: vx2, y: p1.y + (laneY - p1.y) * 0.62 };
-          const span3C2: StudioPoint = { x: p1.x + dir1 * Math.max(18, Math.abs(vx2 - p1.x) * 0.78), y: p1.y };
+          const lead = Math.min(44, Math.max(18, distX * 0.24));
+          const w1: StudioPoint = { x: vx1 + hDir * lead, y: laneY };
+          const w2: StudioPoint = { x: vx2 - hDir * lead, y: laneY };
+
+          // Span 1: p0 -> w1, arrives at w1 with exact horizontal tangent (hDir, 0)
+          const span1C1: StudioPoint = { x: p0.x + dir0 * Math.max(16, Math.abs(vx1 - p0.x)), y: p0.y };
+          const span1C2: StudioPoint = { x: vx1, y: laneY };
+          if (cubicHitsObstacles(p0, span1C1, span1C2, w1, allObstacles, pad, bounds)) continue;
+
+          // Span 2: w1 -> w2, departs w1 and arrives w2 with exact horizontal tangent (hDir, 0)
+          const span2Len = Math.max(12, Math.abs(w2.x - w1.x));
+          const hPull = Math.min(96, Math.max(14, span2Len * 0.38));
+          const span2C1: StudioPoint = { x: w1.x + hDir * hPull, y: laneY };
+          const span2C2: StudioPoint = { x: w2.x - hDir * hPull, y: laneY };
+
+          // Span 3: w2 -> p1, departs w2 with exact horizontal tangent (hDir, 0) and curves into p1
+          const span3C1: StudioPoint = { x: vx2, y: laneY };
+          const span3C2: StudioPoint = { x: p1.x + dir1 * Math.max(16, Math.abs(vx2 - p1.x)), y: p1.y };
           if (
             !cubicHitsObstacles(w1, span2C1, span2C2, w2, allObstacles, pad, bounds)
             && !cubicHitsObstacles(w2, span3C1, span3C2, p1, allObstacles, pad, bounds)
@@ -466,7 +475,8 @@ export function studioPath(
     const span2C1 = { x: pMid.x + (pEnd.x - pMid.x) * 0.35, y: pMid.y };
     const span2C2 = { x: pEnd.x - (pEnd.x - pMid.x) * 0.55, y: pEnd.y };
     if (
-      !cubicHitsObstacles(p0, span1C1, span1C2, pMid, obstacles, pad)
+      (pMid.x - p0.x) * (pEnd.x - pMid.x) > 0
+      && !cubicHitsObstacles(p0, span1C1, span1C2, pMid, obstacles, pad)
       && !cubicHitsObstacles(pMid, span2C1, span2C2, pEnd, obstacles, pad)
     ) {
       const nearEnd = cubicPoint(pMid, span2C1, span2C2, pEnd, 0.94);

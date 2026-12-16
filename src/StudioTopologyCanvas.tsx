@@ -8,7 +8,17 @@
 import { studioPortrait, studioStage } from './studio-stage';
 import { createElement, memo, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Image, Platform, Pressable, ScrollView, View } from 'react-native';
-import type { StudioExternalPageRef } from './studio-model';
+import type { OrgLiveFlowEvent } from './org-live-flow';
+import type {
+  StudioExternalAdapterStatus,
+  StudioExternalPageRef,
+  StudioExternalSnapshot,
+  StudioRequirementItem,
+} from './studio-model';
+import {
+  resolveStudioCorridorArtifacts,
+  type StudioCorridorArtifact,
+} from './studio-hud-board-model';
 import { useStudioFrame } from './use-studio-frame';
 import Svg, {
   Circle,
@@ -49,15 +59,7 @@ import { Text } from './ui-text';
 
 const P = STUDIO_PALETTE;
 
-export interface StudioCanvasPreviewArtifact {
-  kind: 'screen' | 'doc';
-  title: string;
-  subtitle?: string;
-  badge?: string;
-  page?: StudioExternalPageRef | null;
-  safeUrl?: string | null;
-  pageId?: string;
-}
+export type StudioCanvasPreviewArtifact = StudioCorridorArtifact;
 
 const StudioMiniScreenThumb = memo(function StudioMiniScreenThumb({
   page,
@@ -134,7 +136,10 @@ export interface StudioTopologyCanvasProps {
   onSelectMember: (nodeId: string | null) => void;
   onClearCanvasSelection?: () => void;
   onOpenScreenPreview?: (pageId: string) => void;
-  previewArtifact?: StudioCanvasPreviewArtifact | null;
+  liveFlowEvents?: readonly OrgLiveFlowEvent[];
+  requirements?: readonly StudioRequirementItem[];
+  externalSnapshot?: StudioExternalSnapshot | null;
+  externalStatus?: StudioExternalAdapterStatus;
   orgLabel: string;
 }
 
@@ -668,41 +673,47 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
         ) : null}
       </View>
 
-      {/* Line 1: Crisp bright employee name */}
-      <Text
-        fixedSize
-        numberOfLines={1}
-        style={{
-          color: node.isFaulted ? P.textSecondary : P.textBright,
-          fontSize: node.width < 76 ? 11 : 12,
-          lineHeight: 14,
-          fontWeight: '600',
-          marginTop: 1,
-          maxWidth: node.width - 4,
-          textAlign: 'center',
-        }}
-      >
-        {node.displayName}
-      </Text>
-
-      {/* Line 2: Live action / status */}
+      {/* Name + status block tagged for strict Playwright endpoint-text 0-crossing assertions */}
       <View
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 3,
-          maxWidth: node.width - 6,
-          paddingHorizontal: 1,
-        }}
+        testID={`studio-node-label-${node.nodeId}`}
+        style={{ alignItems: 'center', maxWidth: node.width - 2 }}
       >
-        {node.isWorkingLive ? (
-          <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: P.emerald }} />
-        ) : node.isFaulted ? (
-          <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: P.fault }} />
-        ) : null}
-        <Text fixedSize numberOfLines={1} style={{ color: statusColor, fontSize: 11, lineHeight: 14, flexShrink: 1 }}>
-          {statusDisplay}
+        {/* Line 1: Crisp bright employee name */}
+        <Text
+          fixedSize
+          numberOfLines={1}
+          style={{
+            color: node.isFaulted ? P.textSecondary : P.textBright,
+            fontSize: node.width < 76 ? 11 : 12,
+            lineHeight: 14,
+            fontWeight: '600',
+            marginTop: 1,
+            maxWidth: node.width - 4,
+            textAlign: 'center',
+          }}
+        >
+          {node.displayName}
         </Text>
+
+        {/* Line 2: Live action / status */}
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 3,
+            maxWidth: node.width - 6,
+            paddingHorizontal: 1,
+          }}
+        >
+          {node.isWorkingLive ? (
+            <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: P.emerald }} />
+          ) : node.isFaulted ? (
+            <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: P.fault }} />
+          ) : null}
+          <Text fixedSize numberOfLines={1} style={{ color: statusColor, fontSize: 11, lineHeight: 14, flexShrink: 1 }}>
+            {statusDisplay}
+          </Text>
+        </View>
       </View>
     </Pressable>
   );
@@ -823,18 +834,37 @@ export default function StudioTopologyCanvas({
   onSelectMember,
   onClearCanvasSelection,
   onOpenScreenPreview,
-  previewArtifact,
+  liveFlowEvents = [],
+  requirements = [],
+  externalSnapshot = null,
+  externalStatus,
 }: StudioTopologyCanvasProps) {
   const { t } = useTranslation();
   const gridId = useId().replace(/[^a-zA-Z0-9]/g, '') + 'grid';
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [manualScale, setManualScale] = useState<number | null>(null);
 
+  const corridor = useMemo(
+    () => resolveStudioCorridorArtifacts({
+      links: source.links,
+      allNodes: source.allNodes,
+      liveFlowEvents,
+      requirements,
+      externalSnapshot,
+      externalStatus,
+    }),
+    [source.links, source.allNodes, liveFlowEvents, requirements, externalSnapshot, externalStatus],
+  );
+  const previewArtifact = corridor.previewArtifact;
+
   const topology = useMemo(
     () => studioStage(source, Math.max(0, viewport.width - 20), Math.max(0, viewport.height - 54), {
       hasPreviewArtifact: Boolean(previewArtifact),
+      toastLinkId: corridor.toastLinkId,
+      previewLinkId: corridor.previewLinkId,
+      hasNeutralPreview: Boolean(previewArtifact && !corridor.previewLinkId),
     }),
-    [source, viewport.width, viewport.height, previewArtifact],
+    [source, viewport.width, viewport.height, previewArtifact, corridor.toastLinkId, corridor.previewLinkId],
   );
   const effectiveSelectedId = selectedMemberId ?? boardHighlightedNodeId ?? null;
   const highlight = useMemo(
@@ -1049,26 +1079,33 @@ export default function StudioTopologyCanvas({
 
               {/* Layer 2B: Floating dark glass `edge-toast` & real-artifact `mini-win` cards in inter-group handoff corridors */}
               {topology.callouts.map(({ link, kind, x, y, width, height }) => {
-                const isActive = highlight.activeLinkIds.has(link.id);
-                const accentCol = linkToneToColor(link.tone);
+                const isActive = link ? highlight.activeLinkIds.has(link.id) : !highlight.selectedNodeId;
+                const accentCol = link ? linkToneToColor(link.tone) : P.cyan;
                 const nameOf = (id: string) => topology.allNodes.find(n => n.nodeId === id)?.displayName ?? id;
-                const fromName = nameOf(link.fromNodeId);
-                const toName = nameOf(link.toNodeId);
-                const label = `${fromName} → ${toName}`;
+                const fromName = kind === 'preview' && previewArtifact?.fromName
+                  ? previewArtifact.fromName
+                  : (link ? nameOf(link.fromNodeId) : '');
+                const toName = kind === 'preview' && previewArtifact?.toName
+                  ? previewArtifact.toName
+                  : (link ? nameOf(link.toNodeId) : '');
+                const hasDirection = Boolean(fromName && toName);
+                const directionLabel = hasDirection ? `${fromName} → ${toName}` : (previewArtifact?.title ?? '');
                 const isMiniWin = kind === 'preview' && width >= 140;
                 const showLiveScreen = isMiniWin && height >= 58 && previewArtifact?.kind === 'screen' && Boolean(previewArtifact.page && previewArtifact.safeUrl);
                 const showDocExcerpt = isMiniWin && height >= 58 && previewArtifact?.kind === 'doc';
+                const calloutKey = link ? `callout-${link.id}-${kind}` : `callout-neutral-${kind}`;
+                const calloutTestId = link ? `studio-link-callout-${link.id}` : `studio-link-callout-neutral-${kind}`;
                 return (
                   <Pressable
-                    key={`callout-${link.id}-${kind}`}
-                    testID={`studio-link-callout-${link.id}`}
+                    key={calloutKey}
+                    testID={calloutTestId}
                     accessibilityRole="button"
-                    accessibilityLabel={`${label} · ${previewArtifact?.title ?? link.label}`}
+                    accessibilityLabel={hasDirection ? `${directionLabel} · ${previewArtifact?.title ?? link?.label ?? ''}` : (previewArtifact?.title ?? '')}
                     onPress={e => {
                       e?.stopPropagation?.();
                       if (showLiveScreen && previewArtifact?.pageId && onOpenScreenPreview) {
                         onOpenScreenPreview(previewArtifact.pageId);
-                      } else {
+                      } else if (link) {
                         onSelectMember(link.toNodeId);
                       }
                     }}
@@ -1109,7 +1146,7 @@ export default function StudioTopologyCanvas({
                           <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: P.amberStrong }} />
                           <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: P.emeraldStrong }} />
                           <Text fixedSize numberOfLines={1} style={{ color: accentCol, fontSize: 11, fontWeight: '600', marginLeft: 3, flex: 1 }}>
-                            {fromName} → {toName}
+                            {directionLabel}
                           </Text>
                           {previewArtifact?.badge ? (
                             <View style={{ paddingHorizontal: 4, paddingVertical: 0.5, borderRadius: radius.inline, backgroundColor: P.purpleSoft, borderWidth: 1, borderColor: P.purpleBorder }}>
@@ -1131,9 +1168,11 @@ export default function StudioTopologyCanvas({
                               <Text fixedSize numberOfLines={1} style={{ color: P.textBright, fontSize: 11, lineHeight: 14, fontWeight: '600' }}>
                                 {previewArtifact.title}
                               </Text>
-                              <Text fixedSize numberOfLines={2} style={{ color: P.textSecondary, fontSize: 11, lineHeight: 13 }}>
-                                {previewArtifact.subtitle || link.label}
-                              </Text>
+                              {previewArtifact.subtitle ? (
+                                <Text fixedSize numberOfLines={2} style={{ color: P.textSecondary, fontSize: 11, lineHeight: 13 }}>
+                                  {previewArtifact.subtitle}
+                                </Text>
+                              ) : null}
                             </View>
                           </View>
                         ) : showDocExcerpt && previewArtifact ? (
@@ -1157,15 +1196,17 @@ export default function StudioTopologyCanvas({
                               <Text fixedSize numberOfLines={1} style={{ color: P.textBright, fontSize: 11, lineHeight: 14, fontWeight: '600' }}>
                                 {previewArtifact.title}
                               </Text>
-                              <Text fixedSize numberOfLines={2} style={{ color: P.textSecondary, fontSize: 11, lineHeight: 13 }}>
-                                {previewArtifact.subtitle || link.label}
-                              </Text>
+                              {previewArtifact.subtitle ? (
+                                <Text fixedSize numberOfLines={2} style={{ color: P.textSecondary, fontSize: 11, lineHeight: 13 }}>
+                                  {previewArtifact.subtitle}
+                                </Text>
+                              ) : null}
                             </View>
                           </View>
                         ) : (
                           <View style={{ flex: 1, paddingHorizontal: 8, justifyContent: 'center' }}>
                             <Text fixedSize numberOfLines={1} style={{ color: P.text, fontSize: 11, fontWeight: '500' }}>
-                              {link.label}
+                              {link?.label ?? previewArtifact?.title ?? ''}
                             </Text>
                           </View>
                         )}
@@ -1181,7 +1222,7 @@ export default function StudioTopologyCanvas({
                             <Text fixedSize numberOfLines={1} style={{ color: accentCol, flexShrink: 1, fontSize: 11, fontWeight: '600' }}>{toName}</Text>
                           </View>
                           <Text fixedSize numberOfLines={1} style={{ color: P.text, fontSize: 11, fontWeight: '500' }}>
-                            {link.label}
+                            {link?.label ?? ''}
                           </Text>
                         </View>
                       </>

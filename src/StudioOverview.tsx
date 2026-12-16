@@ -5,11 +5,18 @@
 import { useId, useMemo, useState } from 'react';
 import { Platform, Pressable, View } from 'react-native';
 import Svg, { Circle, Defs, G, Line, Path, Pattern, Polygon, RadialGradient, Rect, Stop } from 'react-native-svg';
-import { StudioOpenArcAvatar, type StudioCanvasPreviewArtifact } from './StudioTopologyCanvas';
+import { StudioOpenArcAvatar } from './StudioTopologyCanvas';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { studioOverview } from './studio-layout';
+import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { StudioCanvasNode, StudioTopologyLayout } from './studio-canvas-model';
+import { resolveStudioCorridorArtifacts } from './studio-hud-board-model';
+import type {
+  StudioExternalAdapterStatus,
+  StudioExternalSnapshot,
+  StudioRequirementItem,
+} from './studio-model';
 import { STUDIO_PALETTE as P, pickStudioGroupAccent } from './studio-palette';
 import { radius } from './theme';
 import { Text } from './ui-text';
@@ -56,14 +63,20 @@ export default function StudioOverview({
   selectedId,
   onSelect,
   onClear,
-  previewArtifact,
+  liveFlowEvents = [],
+  requirements = [],
+  externalSnapshot = null,
+  externalStatus,
   onOpenScreenPreview,
 }: {
   topology: StudioTopologyLayout;
   selectedId: string | null;
   onSelect: (id: string) => void;
   onClear: () => void;
-  previewArtifact?: StudioCanvasPreviewArtifact | null;
+  liveFlowEvents?: readonly OrgLiveFlowEvent[];
+  requirements?: readonly StudioRequirementItem[];
+  externalSnapshot?: StudioExternalSnapshot | null;
+  externalStatus?: StudioExternalAdapterStatus;
   onOpenScreenPreview?: (pageId: string) => void;
 }) {
   const { t } = useTranslation();
@@ -72,6 +85,19 @@ export default function StudioOverview({
   const [{ width, height }, setSize] = useState({ width: 0, height: 0 });
   const { visible, links } = useMemo(() => studioOverview(topology, selectedId), [topology, selectedId]);
   const groupNames = useMemo(() => new Map(topology.groups.map(g => [g.id, g.name])), [topology.groups]);
+
+  const corridor = useMemo(
+    () => resolveStudioCorridorArtifacts({
+      links,
+      allNodes: visible,
+      liveFlowEvents,
+      requirements,
+      externalSnapshot,
+      externalStatus,
+    }),
+    [links, visible, liveFlowEvents, requirements, externalSnapshot, externalStatus],
+  );
+  const previewArtifact = corridor.previewArtifact;
 
   const commander = visible[0] ?? null;
   const peers = useMemo(() => visible.slice(1), [visible]);
@@ -262,15 +288,24 @@ export default function StudioOverview({
       );
     }
 
+    // Bind each slot strictly to its own resolved event link (or neutral artifact when unassociated)
+    const toastLink = corridor.toastLinkId ? links.find(l => l.id === corridor.toastLinkId) ?? null : null;
+    const previewLink = corridor.previewLinkId ? links.find(l => l.id === corridor.previewLinkId) ?? null : null;
     for (const slot of corridorSlots) {
-      const link = labeledLinks[callouts.length];
-      if (!link) break;
+      const link = slot.isMiniWin ? previewLink : toastLink;
+      if (!link) continue;
       if (slot.y < 8 || slot.y + slot.h > height - 8) continue;
       const peer = link.fromNodeId === commander.nodeId ? link.toNodeId : link.fromNodeId;
+      const from = slot.isMiniWin && previewArtifact?.fromName
+        ? previewArtifact.fromName
+        : (nameMap.get(link.fromNodeId) ?? link.fromNodeId);
+      const to = slot.isMiniWin && previewArtifact?.toName
+        ? previewArtifact.toName
+        : (nameMap.get(link.toNodeId) ?? link.toNodeId);
       callouts.push({
         link,
-        from: nameMap.get(link.fromNodeId) ?? link.fromNodeId,
-        to: nameMap.get(link.toNodeId) ?? link.toNodeId,
+        from,
+        to,
         peer,
         x: slot.x,
         y: slot.y,
@@ -281,7 +316,7 @@ export default function StudioOverview({
     }
 
     return { cmdBox, lanes, nodeCenters, callouts };
-  }, [width, height, commander, peers, links, visible, groupNames, portrait, t]);
+  }, [width, height, commander, peers, links, visible, groupNames, portrait, t, corridor.toastLinkId, corridor.previewLinkId, previewArtifact]);
 
   // Build glowing cubic Bézier edges strictly routed along clean channels between columns
   const edges = useMemo(() => {
@@ -300,6 +335,17 @@ export default function StudioOverview({
     const staticBoxes = [
       ...layout.lanes.map(l => ({ id: `hdr-${l.id}`, x: l.x, y: l.y, w: l.width, h: 28 })),
       ...layout.callouts.map((c, i) => ({ id: `co-${i}`, x: c.x, y: c.y, w: c.width, h: c.height })),
+      // Keep endpoint name/status text areas strictly off-limits for EVERY edge (including self endpoints!)
+      ...layout.lanes.flatMap(l => l.nodes.map(n => {
+        const labelTop = n.cy + Math.round(n.ringSize / 2) - 6;
+        return {
+          id: `lbl-${n.node.nodeId}`,
+          x: n.tileX,
+          y: labelTop,
+          w: n.tileW,
+          h: Math.max(24, n.tileY + n.tileH - labelTop),
+        };
+      })),
     ];
 
     const cubicPt = (x0: number, y0: number, cx1: number, cy1: number, cx2: number, cy2: number, x1: number, y1: number, tt: number) => {
@@ -621,9 +667,11 @@ export default function StudioOverview({
                           <Text fixedSize numberOfLines={1} style={{ color: P.textBright, fontSize: 11, lineHeight: 13, fontWeight: '600' }}>
                             {previewArtifact.title}
                           </Text>
-                          <Text fixedSize numberOfLines={1} style={{ color: P.textSecondary, fontSize: 11, lineHeight: 13 }}>
-                            {previewArtifact.subtitle || link.label}
-                          </Text>
+                          {previewArtifact.subtitle ? (
+                            <Text fixedSize numberOfLines={1} style={{ color: P.textSecondary, fontSize: 11, lineHeight: 13 }}>
+                              {previewArtifact.subtitle}
+                            </Text>
+                          ) : null}
                         </View>
                       </View>
                     ) : (
@@ -765,14 +813,16 @@ export default function StudioOverview({
                   isSelected={selected || hovered}
                   testIDPrefix={`studio-focus-arc-${node.nodeId}`}
                 />
-                <Text fixedSize numberOfLines={1} style={{ color: hovered ? P.cyan : P.textBright, fontSize: 12, lineHeight: 15, fontWeight: '600', maxWidth: tileW - 4, textAlign: 'center', marginTop: 1 }}>
-                  {node.displayName}
-                </Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: tileW - 6 }}>
-                  <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: dotColor }} />
-                  <Text fixedSize numberOfLines={1} style={{ color: P.textSecondary, fontSize: 11, lineHeight: 14, flexShrink: 1 }}>
-                    {statusText}
+                <View testID={`studio-node-label-${node.nodeId}`} style={{ alignItems: 'center', maxWidth: tileW - 2 }}>
+                  <Text fixedSize numberOfLines={1} style={{ color: hovered ? P.cyan : P.textBright, fontSize: 12, lineHeight: 15, fontWeight: '600', maxWidth: tileW - 4, textAlign: 'center', marginTop: 1 }}>
+                    {node.displayName}
                   </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: tileW - 6 }}>
+                    <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: dotColor }} />
+                    <Text fixedSize numberOfLines={1} style={{ color: P.textSecondary, fontSize: 11, lineHeight: 14, flexShrink: 1 }}>
+                      {statusText}
+                    </Text>
+                  </View>
                 </View>
               </Pressable>
             );

@@ -8,8 +8,58 @@ import {
 } from './studio-routing';
 
 export interface StudioStageCallout extends StudioBox {
-  link: StudioSankeyLink;
+  link: StudioSankeyLink | null;
   kind: 'toast' | 'preview';
+}
+
+/**
+ * Exact keepout boxes for an endpoint node's own text, bottom `%` pill, code tag, and artifact badge.
+ * Only the outer 270° ring port zone is left open so curves NEVER slice through their own endpoint's name/status!
+ */
+export function endpointKeepoutBoxes(node: StudioCanvasNode): StudioBox[] {
+  const boxes: StudioBox[] = [];
+  if (node.isCommander) {
+    // Keepout below commander's avatar ring (title, role, KPI grid)
+    const belowRingY = node.cy + 44;
+    if (belowRingY < node.y + node.height) {
+      boxes.push({
+        x: node.x,
+        y: belowRingY,
+        width: node.width,
+        height: node.y + node.height - belowRingY,
+      });
+    }
+    return boxes;
+  }
+  const r = Math.round(studioPortrait(node.height) / 2);
+  // 1. Bottom `%` pill + displayName + status line (starts slightly inside lower arc to guard % pill!)
+  const labelTop = node.cy + r - 8;
+  boxes.push({
+    x: node.x - 2,
+    y: labelTop,
+    width: node.width + 4,
+    height: Math.max(24, node.y + node.height - labelTop + 2),
+  });
+  // 2. Top-left lightweight code tag (visible when height >= 108)
+  if (node.height >= 108) {
+    boxes.push({
+      x: node.x,
+      y: node.y,
+      width: Math.min(node.width, 48),
+      height: 15,
+    });
+  }
+  // 3. Top-right artifact badge pill (e.g. `#2138`, `screen-1`)
+  if (node.artifactBadge) {
+    const bw = Math.min(node.width, 76);
+    boxes.push({
+      x: Math.max(node.x, node.x + node.width - bw),
+      y: node.y,
+      width: bw,
+      height: 22,
+    });
+  }
+  return boxes;
 }
 
 const gap = 14;
@@ -102,7 +152,12 @@ export function studioStage(
   source: StudioTopologyLayout,
   width: number,
   height: number,
-  options?: { hasPreviewArtifact?: boolean },
+  options?: {
+    hasPreviewArtifact?: boolean;
+    toastLinkId?: string | null;
+    previewLinkId?: string | null;
+    hasNeutralPreview?: boolean;
+  },
 ) {
   const { scene, cols, rows, rowGap } = pack(source, width, height);
   const { hub, groups, allNodes } = scene;
@@ -113,6 +168,15 @@ export function studioStage(
 
   const callouts: StudioStageCallout[] = [];
   const labeled = scene.links.filter(l => l.label && !l.dashed);
+  const explicitBinding = options !== undefined
+    && (options.toastLinkId !== undefined || options.previewLinkId !== undefined || options.hasNeutralPreview !== undefined);
+  const resolvedToastLink = explicitBinding
+    ? (options?.toastLinkId ? scene.links.find(l => l.id === options.toastLinkId) ?? null : null)
+    : (labeled[0] ?? null);
+  const resolvedPreviewLink = explicitBinding
+    ? (options?.previewLinkId ? scene.links.find(l => l.id === options.previewLinkId) ?? null : null)
+    : (labeled[1] ?? (options?.hasPreviewArtifact ? labeled[0] ?? null : null));
+  const wantPreviewCard = Boolean(resolvedPreviewLink || options?.hasNeutralPreview);
 
   // Build real open inter-group corridors for both embedded floating cards and sweeping S-curves.
   const horizontalCorridors: number[] = [];
@@ -143,30 +207,31 @@ export function studioStage(
 
     // Place floating handoff toast & real-artifact preview card INSIDE the lower pocket of the central corridor,
     // preserving a full 24px-36px unobstructed upper river for sweeping S-curves above them!
-    if (corridorH >= 74 && labeled.length > 0) {
+    if (corridorH >= 74 && (resolvedToastLink || wantPreviewCard)) {
       const areaLeft = Math.min(...groups.map(g => g.x));
       const areaRight = Math.max(...groups.map(g => g.x + g.width));
       const areaW = areaRight - areaLeft;
 
       // Slot 1: Left-mid inter-group `edge-toast` bubble along upstream handoff flow
-      const toastW = Math.min(216, Math.max(168, Math.round(areaW * 0.25)));
-      const toastH = 44;
-      const toastX = Math.round(areaLeft + areaW * 0.08);
-      const toastY = Math.round(row1Top - toastH - 7);
-      if (toastX + toastW <= areaRight - 8 && toastY >= row0Bottom + 26) {
-        callouts.push({
-          link: labeled[0],
-          kind: labeled.length === 1 && options?.hasPreviewArtifact ? 'preview' : 'toast',
-          x: toastX,
-          y: toastY,
-          width: toastW,
-          height: toastH,
-        });
+      if (resolvedToastLink) {
+        const toastW = Math.min(216, Math.max(168, Math.round(areaW * 0.25)));
+        const toastH = 44;
+        const toastX = Math.round(areaLeft + areaW * 0.08);
+        const toastY = Math.round(row1Top - toastH - 7);
+        if (toastX + toastW <= areaRight - 8 && toastY >= row0Bottom + 26) {
+          callouts.push({
+            link: resolvedToastLink,
+            kind: 'toast',
+            x: toastX,
+            y: toastY,
+            width: toastW,
+            height: toastH,
+          });
+        }
       }
 
-      // Slot 2: Mid-right inter-group `mini-win` real screen/doc artifact preview card
-      const previewLink = labeled[1] ?? (options?.hasPreviewArtifact ? labeled[0] : null);
-      if (previewLink && (labeled.length >= 2 || options?.hasPreviewArtifact)) {
+      // Slot 2: Mid-right inter-group `mini-win` real screen/doc artifact preview card (bound strictly to its own link or neutral)
+      if (wantPreviewCard) {
         const previewW = Math.min(264, Math.max(204, Math.round(areaW * 0.30)));
         const previewH = corridorH >= 96 ? 66 : 58;
         const previewX = Math.round(areaLeft + areaW * 0.54);
@@ -174,7 +239,7 @@ export function studioStage(
         const clearsSlot1 = callouts.every(c => previewX >= c.x + c.width + 32);
         if (clearsSlot1 && previewX + previewW <= areaRight - 4 && previewY >= row0Bottom + 24) {
           callouts.push({
-            link: previewLink,
+            link: resolvedPreviewLink,
             kind: 'preview',
             x: previewX,
             y: previewY,
@@ -205,16 +270,18 @@ export function studioStage(
 
   // Fallback for compact viewports (< 500px height or single-row layout) where central corridor isn't tall enough
   if (callouts.length === 0 && hub) {
-    const slots = [hub.y - 60, hub.y + hub.height + 12];
-    for (let idx = 0; idx < slots.length; idx++) {
-      const y = slots[idx];
-      const link = labeled[idx];
-      if (!link || y < margin || y + 48 > scene.canvasHeight - margin) continue;
+    const slots = [
+      { y: hub.y - 60, link: resolvedToastLink, kind: 'toast' as const },
+      { y: hub.y + hub.height + 12, link: resolvedPreviewLink, kind: 'preview' as const },
+    ];
+    for (const slot of slots) {
+      if (!slot.link && !(slot.kind === 'preview' && options?.hasNeutralPreview)) continue;
+      if (slot.y < margin || slot.y + 48 > scene.canvasHeight - margin) continue;
       callouts.push({
-        link,
-        kind: idx === 1 ? 'preview' : 'toast',
+        link: slot.link,
+        kind: slot.kind,
         x: hub.x,
-        y,
+        y: slot.y,
         width: hub.width,
         height: 48,
       });
@@ -239,8 +306,12 @@ export function studioStage(
     const from = nodes.get(link.fromNodeId);
     const to = nodes.get(link.toNodeId);
     if (!from || !to) return [];
+    // Include endpoint keepout boxes for name, status, bottom % pill, code tag, and artifact badge
+    // so curves can ONLY touch the outer 270° ring and NEVER slice through endpoint text!
     const nonEndpointObstacles: StudioBox[] = [
       ...allNodes.filter(n => n.nodeId !== from.nodeId && n.nodeId !== to.nodeId),
+      ...endpointKeepoutBoxes(from),
+      ...endpointKeepoutBoxes(to),
       ...reserved,
       ...callouts,
     ];

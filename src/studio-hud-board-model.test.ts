@@ -19,6 +19,7 @@ import {
   parseStudioTimestampMs,
   resolveBoardCardTarget,
   resolveScreenPageRevision,
+  resolveStudioCorridorArtifacts,
   resolveTopSearchNodeId,
   selectLiveDualScreens,
 } from './studio-hud-board-model';
@@ -663,6 +664,93 @@ await (async () => {
 
   passed += 1;
   console.log('PASS #6349 P0/P1-1 authenticated pure-LIVE MES adapter (0 replay requests, /now dual screens, 403 unauthorized)');
+
+  // 11. #6349 P0-2 Shuffle-invariant corridor artifact binding (zero cross-person mismatch + neutral screen fallback)
+  {
+    const nodes = [
+      { nodeId: 'n_cmd', alias: '通信鸽', displayName: '通信鸽' },
+      { nodeId: 'n_p2', alias: '通信鸽2号', displayName: '通信鸽2号' },
+      { nodeId: 'n_p3', alias: '通信鸽3号', displayName: '通信鸽3号' },
+    ] as any[];
+    const links = [
+      { id: 'link-n_cmd->n_p3', fromNodeId: 'n_cmd', toNodeId: 'n_p3', label: '下发作战台 1:1 视觉精修与实渲核验', dashed: false },
+      { id: 'link-n_cmd->n_p2', fromNodeId: 'n_cmd', toNodeId: 'n_p2', label: '合入 Hub 受信代理 /api/studio/mes/*', dashed: false },
+    ] as any[];
+    const events: OrgLiveFlowEvent[] = [
+      {
+        task_id: 'ev1', from_node_id: 'n_cmd', to_node_id: 'n_p3', from_name: '通信鸽', to_name: '通信鸽3号',
+        status: 'working', created_at: '2026-12-16T07:00:00Z', completed_at: null,
+        message_preview: '下发作战台 1:1 视觉精修与实渲核验', reply_preview: '',
+        deliverables: [{ kind: 'pr', label: '#2138' }],
+      },
+      {
+        task_id: 'ev2', from_node_id: 'n_cmd', to_node_id: 'n_p2', from_name: '通信鸽', to_name: '通信鸽2号',
+        status: 'working', created_at: '2026-12-16T06:55:00Z', completed_at: null,
+        message_preview: '合入 Hub 受信代理 /api/studio/mes/*', reply_preview: '',
+        deliverables: [{ kind: 'pr', label: '#4338' }],
+      },
+    ];
+    const reqs: StudioRequirementItem[] = [
+      { id: 'r1', seq: 6349, title: '作战台 1:1 暗黑视觉还原与流光曲线', column: 'doing', priority: 'high', progressPct: 90, ownerLabel: '通信鸽3号', ownerNodeId: 'n_p3', departmentId: 'd_cli' },
+      { id: 'r2', seq: 6355, title: 'Hub 受信只读代理 /api/studio/mes/*', column: 'done', priority: 'high', progressPct: 100, ownerLabel: '通信鸽2号', ownerNodeId: 'n_p2', departmentId: 'd_be' },
+    ];
+
+    const normal = resolveStudioCorridorArtifacts({ links, allNodes: nodes, liveFlowEvents: events, requirements: reqs });
+    const shuffled = resolveStudioCorridorArtifacts({
+      links: [...links].reverse(),
+      allNodes: nodes,
+      liveFlowEvents: [...events].reverse(),
+      requirements: [...reqs].reverse(),
+    });
+    assert.deepEqual(shuffled, normal, 'shuffling links/events/requirements must produce identical corridor binding');
+    assert.equal(normal.toastLinkId, 'link-n_cmd->n_p3');
+    assert.equal(normal.previewLinkId, 'link-n_cmd->n_p2');
+    assert.equal(normal.previewArtifact?.fromName, '通信鸽');
+    assert.equal(normal.previewArtifact?.toName, '通信鸽2号');
+    assert.equal(normal.previewArtifact?.badge, '#4338');
+    assert.equal(normal.previewArtifact?.title, 'Hub 受信只读代理 /api/studio/mes/*');
+    assert.equal(normal.previewArtifact?.subtitle, '合入 Hub 受信代理 /api/studio/mes/*');
+
+    // External dual-screen shuffle invariance: reversing pages still binds the SMT screen link to SMT screen
+    const mesPages: StudioExternalPageRef[] = [
+      { id: 'line', name: 'SMT 产线大屏', latestCommit: 'abc1234567', liveUrl: '/api/studio/mes/page-at?screen=line' },
+      { id: 'wms', name: 'WMS 仓储齐套', latestCommit: 'def9876543', liveUrl: '/api/studio/mes/page-at?screen=wms' },
+    ];
+    const mesLinks = [
+      { id: 'link-a->b', fromNodeId: 'n_cmd', toNodeId: 'n_p3', label: '派发工单状态机架构', dashed: false },
+      { id: 'link-b->c', fromNodeId: 'n_p3', toNodeId: 'n_p2', label: '推送产线实时大屏指标接口', dashed: false },
+    ] as any[];
+    const mesNormal = resolveStudioCorridorArtifacts({
+      links: mesLinks, allNodes: nodes, liveFlowEvents: [], requirements: [],
+      externalSnapshot: { sourceId: 'mes', title: 'MES', baseUrl: 'https://hub.example.com', pages: mesPages },
+      externalStatus: 'ready',
+    });
+    const mesReversed = resolveStudioCorridorArtifacts({
+      links: [...mesLinks].reverse(), allNodes: nodes, liveFlowEvents: [], requirements: [],
+      externalSnapshot: { sourceId: 'mes', title: 'MES', baseUrl: 'https://hub.example.com', pages: [...mesPages].reverse() },
+      externalStatus: 'ready',
+    });
+    assert.equal(mesNormal.previewArtifact?.pageId, 'line');
+    assert.equal(mesNormal.previewArtifact?.linkId, 'link-b->c');
+    assert.equal(mesReversed.previewArtifact?.pageId, 'line');
+    assert.equal(mesReversed.previewArtifact?.linkId, 'link-b->c');
+    assert.equal(mesReversed.previewArtifact?.badge, 'abc1234');
+
+    // Unassociated screen -> neutral artifact (NO handoff attribution!)
+    const neutral = resolveStudioCorridorArtifacts({
+      links: [{ id: 'link-x->y', fromNodeId: 'n_cmd', toNodeId: 'n_p3', label: '普通巡检任务', dashed: false }] as any[],
+      allNodes: nodes, liveFlowEvents: [], requirements: [],
+      externalSnapshot: { sourceId: 'mes', title: 'MES', baseUrl: 'https://hub.example.com', pages: mesPages },
+      externalStatus: 'ready',
+    });
+    assert.equal(neutral.previewLinkId, null);
+    assert.equal(neutral.previewArtifact?.fromName, undefined);
+    assert.equal(neutral.previewArtifact?.toName, undefined);
+    assert.equal(neutral.previewArtifact?.pageId, 'line');
+
+    passed += 1;
+    console.log('PASS #6349 P0-2 shuffle-invariant corridor artifact binding & neutral fallback');
+  }
 })();
 
-console.log(`${passed}/10 studio HUD, dark tactical & resilient data tests passed`);
+console.log(`${passed}/11 studio HUD, dark tactical & resilient data tests passed`);

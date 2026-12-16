@@ -10,8 +10,12 @@ function mapGeometry() {
   const stage = rect(byPrefix('canvas-zone')[0]);
   const nodes = byPrefix('node-n_').filter(el => !el.dataset.testid.endsWith('-pct'));
   const boxes = [...nodes, ...byPrefix('hub-card'), ...byPrefix('overview-node-'),
-    ...byPrefix('link-callout-'), ...byPrefix('overview-event-'), ...byPrefix('node-artifact-')].map(el => ({
+    ...byPrefix('link-callout-'), ...byPrefix('overview-event-')].map(el => ({
     name: el.dataset.testid.replace(/^studio-(overview-)?node-/, '').replace('studio-hub-card', 'n_0'), bounds: rect(el),
+  }));
+  // Endpoint text (name + status) and artifact badges are NEVER excluded even for their own from/to endpoints!
+  const strictTextBoxes = [...byPrefix('node-label-'), ...byPrefix('node-artifact-')].map(el => ({
+    name: el.dataset.testid, bounds: rect(el),
   }));
   for (const group of byPrefix('group-')) boxes.push({ name: group.dataset.testid, bounds: rect(group.lastElementChild) });
   const outside = boxes.filter(({ bounds: b }) =>
@@ -21,8 +25,10 @@ function mapGeometry() {
   for (const edge of edges) {
     const id = edge.getAttribute('data-testid');
     const [from, to] = id.replace(/^studio-(edge|spoke)-(link|hier)-/, '').split('->');
-    const obstacles = boxes.filter(b => b.name !== from && b.name !== to &&
-      b.name !== 'artifact-' + from && b.name !== 'artifact-' + to);
+    const obstacles = [
+      ...boxes.filter(b => b.name !== from && b.name !== to),
+      ...strictTextBoxes,
+    ];
     const matrix = edge.getScreenCTM();
     const length = edge.getTotalLength();
     const half = Number(edge.getAttribute('stroke-width')) / 2;
