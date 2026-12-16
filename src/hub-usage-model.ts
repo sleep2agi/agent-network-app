@@ -9,7 +9,9 @@ export interface UsageRow {
 export type UsageDirectory = ReadonlyArray<{
   node_id: string; alias: string; node_name?: string | null; network_id?: string | null;
 }>;
-export type UsageSummary = { rows: UsageRow[]; totals: Counts; reported: number };
+export type UsageFilter = 'reported' | 'missing' | 'all';
+export type RankedUsageRow = UsageRow & { rank: number | null };
+export type UsageSummary = { rows: RankedUsageRow[]; totals: Counts; reported: number };
 
 const clean = (v: unknown) => typeof v === 'string' ? v.trim() : '';
 const object = (v: unknown): Record<string, unknown> | null =>
@@ -59,7 +61,13 @@ export function summarizeUsage(reports: readonly UsageRow[], directory: UsageDir
     const previous = byId.get(id);
     byId.set(id, { id, alias: clean(node.alias) || previous?.alias || '', name: clean(node.node_name), counts: previous?.counts ?? null });
   }
-  const rows = [...byId.values()];
+  // Rank once per network snapshot. Search and sort never change a node's rank.
+  const ordered = [...byId.values()].sort((a, b) => {
+    if (!!a.counts !== !!b.counts) return a.counts ? -1 : 1;
+    return (b.counts?.total ?? 0) - (a.counts?.total ?? 0)
+      || (a.name || a.alias || a.id).localeCompare(b.name || b.alias || b.id) || a.id.localeCompare(b.id);
+  });
+  const rows = ordered.map((r, i) => ({ ...r, rank: r.counts ? i + 1 : null }));
   const totals = { input: 0, output: 0, total: 0, cache: 0, turns: 0 };
   let reported = 0;
   for (const { counts } of rows) {
@@ -74,14 +82,40 @@ export function summarizeUsage(reports: readonly UsageRow[], directory: UsageDir
   return { rows, totals, reported };
 }
 
-export function visibleUsageRows(rows: readonly UsageRow[], search: string, ascending: boolean): UsageRow[] {
+export function visibleUsageRows(
+  rows: readonly RankedUsageRow[], search: string, ascending: boolean, filter: UsageFilter = 'all',
+): RankedUsageRow[] {
   const query = search.trim().toLowerCase();
-  return rows.filter(row => !query || [row.name, row.alias, row.id].some(s => s.toLowerCase().includes(query)))
-    .sort((a, b) => {
-      if (!!a.counts !== !!b.counts) return a.counts ? -1 : 1;
-      const diff = (a.counts?.total ?? 0) - (b.counts?.total ?? 0);
-      return (ascending ? diff : -diff) || (a.name || a.alias || a.id).localeCompare(b.name || b.alias || b.id);
-    });
+  const reported: RankedUsageRow[] = [];
+  const missing: RankedUsageRow[] = [];
+  for (const row of rows) {
+    if ((filter === 'reported' && !row.counts) || (filter === 'missing' && row.counts)) continue;
+    if (query && ![row.name, row.alias, row.id].some(s => s.toLowerCase().includes(query))) continue;
+    (row.counts ? reported : missing).push(row);
+  }
+  // Only reported nodes participate in sorting, including genuine zeroes.
+  if (ascending) reported.reverse();
+  return reported.concat(missing);
+}
+
+const units = {
+  zh: [[1e12, ' 万亿'], [1e8, ' 亿'], [1e4, ' 万']],
+  en: [[1e15, 'Q'], [1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']],
+} as const;
+
+// Keep the compact label to one line. Promote at the rounding boundary
+// (e.g. 999.96K → 1M). Calculations and drill-downs always use the integers.
+export function compactUsage(value: number, language: 'zh' | 'en'): string {
+  const scales = units[language];
+  for (const [index, [scale, suffix]] of scales.entries()) {
+    if (value < scale) continue;
+    const precision = value >= 100 * scale ? 10 : 100;
+    const rounded = Math.round(value / (scale / precision)) / precision;
+    const next = scales[index - 1];
+    if (next && rounded * scale >= next[0]) return '1' + next[1];
+    return rounded + suffix;
+  }
+  return value.toLocaleString('en-US');
 }
 
 export function parseUsageModels(raw: unknown, networkId: string, hours: UsageHours, nodeId: string) {

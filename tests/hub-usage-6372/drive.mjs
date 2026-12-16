@@ -40,6 +40,7 @@ function fixture({ theme, language }) {
     if (u.pathname === '/api/auth/me') return { ok: true, current_network: network_id,
       user: { username: 'tester', role: 'member' }, networks: [{ network_id, member_role: 'member' }] };
     if (u.pathname === '/api/nodes' && u.searchParams.get('light') === '1') window.usageDirectoryReads++;
+    if (u.pathname === '/api/nodes' && window.usageScenario === 'directory') return { __status: 503, ok: false };
     if (u.pathname === '/api/nodes') return { nodes: [
       ...reports.map(([node_id, alias]) => ({ node_id, alias })),
       { node_id: 'unknown', alias: '设计助手' },
@@ -92,44 +93,62 @@ async function check(width, theme, language = 'zh') {
       await get('desktop-rail').getByRole('tab', { name: '服务器', exact: true }).click();
       await get('server-nav-hubUsage').click();
     }
-    await usage('row-unknown').waitFor();
+    await usage('filter-all').waitFor();
     await page.evaluate(() => document.fonts.ready);
-    assert.equal(await usage('total').innerText(), '2,229,500');
-    assert.equal(await usage('cache').innerText(), '8,426,300');
+    const expectExact = async (total, close = true) => {
+      await usage('exact').click();
+      assert.equal(await usage('exact-total').innerText(), total);
+      if (close) await usage('exact').click();
+    };
+    const label = language === 'zh' ? '223 万' : '2.23M';
+    assert.equal(await usage('total').innerText(), label);
+    assert.equal(await usage('cache').innerText(), language === 'zh' ? '842.6 万' : '8.43M');
+    await expectExact('2,229,500', false);
+    assert.equal(await usage('exact-cache').innerText(), '8,426,300');
+    await usage('exact').click();
+    assert.equal(await usage('row-unknown').count(), 0);
+    await usage('filter-all').click();
+    await usage('row-unknown').waitFor();
     assert.equal(await usage('amount-zero').innerText(), '0');
     assert.equal(await usage('amount-unknown').count(), 0);
     assert.equal(await usage('row-omitted').count(), 0);
     assert.equal(await page.evaluate(() => window.usageReads.some(r => r.node_id)), false);
-    const checkWidth = async () => assert(await get('hub-usage').evaluate(el => [...el.querySelectorAll('*')].every(n =>
-      !n.clientWidth || n.tagName === 'INPUT' || getComputedStyle(n).whiteSpace === 'nowrap' || n.scrollWidth <= n.clientWidth + 1)));
+    const checkWidth = async () => assert.deepEqual(await get('hub-usage').evaluate(el => [...el.querySelectorAll('*')]
+      .filter(n => n.clientWidth && n.tagName !== 'INPUT' && getComputedStyle(n).whiteSpace !== 'nowrap' && n.scrollWidth > n.clientWidth + 1)
+      .map(n => [n.dataset?.testid, n.clientWidth, n.scrollWidth, n.textContent.slice(0, 55)])), []);
     await checkWidth();
+    await usage('filter-reported').click();
     await snap('summary');
     await usage('row-alpha').click();
     await usage('detail-alpha').getByText('model-a', { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.usageReads.filter(r => r.node_id === 'alpha' && r.models === '1').length), 1);
     await checkWidth();
+    assert.equal(await usage('node-exact-total').innerText(), '1,602,000');
     await snap('models');
+    if (phone) await usage('toggle-search').click();
     await usage('search').fill('beta');
     assert.equal(await usage('row-alpha').count(), 0);
-    assert.equal(await usage('total').innerText(), '2,229,500');
-    await usage('search').fill('');
+    assert.equal(await usage('total').innerText(), label);
+    await usage('clear').click();
+    if (phone) await usage('toggle-search').click();
     await usage('sort').click();
     assert((await usage('row-zero').boundingBox()).y < (await usage('row-alpha').boundingBox()).y);
     const directoryReads = await page.evaluate(() => window.usageDirectoryReads);
     await usage('period-168').click();
-    await usage('total').getByText('15,606,500', { exact: true }).waitFor();
+    await expectExact('15,606,500');
     await usage('period-720').click();
-    await usage('total').getByText('66,885,000', { exact: true }).waitFor();
+    await expectExact('66,885,000');
     await checkWidth();
     await snap('month');
     assert.equal(await page.evaluate(() => window.usageDirectoryReads), directoryReads);
     if (width === 320) {
       await page.evaluate(() => { window.usageScenario = 'large'; });
       await usage('refresh').click();
-      await usage('total').getByText('297,061,689,000', { exact: true }).waitFor();
+      await expectExact('297,061,689,000', false);
+      assert.equal(await usage('total').innerText(), '297.1B');
       await snap('large');
       // RN Web can silently ellipsize a value despite adjustsFontSizeToFit.
-      assert(await usage('total').evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
+      assert(await usage('exact-total').evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
         el.clientHeight < 1.6 * parseFloat(getComputedStyle(el).fontSize)), 'show every digit of a large total on one line');
       await page.evaluate(() => { window.usageScenario = ''; });
     }
@@ -138,17 +157,23 @@ async function check(width, theme, language = 'zh') {
       await usage('period-24').click();
       await page.waitForFunction(() => !!window.releasePeriod);
       await usage('period-168').click();
-      await usage('total').getByText('15,606,500', { exact: true }).waitFor();
+      await expectExact('15,606,500', false);
       await page.evaluate(() => window.releasePeriod());
       await page.waitForFunction(() => window.oldPeriodReleased);
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      assert.equal(await usage('total').innerText(), '15,606,500');
-      for (const scenario of ['denied', 'unsupported', 'wrong', 'empty']) {
+      assert.equal(await usage('exact-total').innerText(), '15,606,500');
+      for (const scenario of ['denied', 'unsupported', 'wrong', 'empty', 'directory']) {
         await page.evaluate(v => { window.usageScenario = v; }, scenario);
         await usage('refresh').click();
         if (scenario === 'empty') {
           await usage('row-unknown').waitFor();
           assert.equal(await usage('total').innerText(), '—');
+          assert.equal(await usage('filter-all').getAttribute('aria-selected'), 'true');
+        } else if (scenario === 'directory') {
+          await usage('row-alpha').waitFor();
+          await page.getByText('节点目录暂不可用，仅显示已上报的节点。', { exact: true }).waitFor();
+          assert.equal(await usage('filter-missing').count(), 0);
+          assert.equal(await usage('filter-all').count(), 0);
         } else {
           await usage('error').waitFor();
           assert.equal(await usage('row-alpha').count(), 0);
