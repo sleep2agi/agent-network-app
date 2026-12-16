@@ -26,7 +26,7 @@ export function NodeTaskShortcut({ title, onPress, narrow }: { title: string; on
         flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, paddingHorizontal: 6, marginLeft: -6,
         borderRadius: radius.item, backgroundColor: pressed || hovered ? colors.subtleFill : 'transparent',
       })}>
-      {!narrow && <View style={{ width: 36, height: 36, backgroundColor: colors.tonalBg, borderRadius: 10, alignItems: 'center', justifyContent: 'center' }}>
+      {!narrow && <View style={{ width: 36, height: 36, backgroundColor: colors.tonalBg, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center' }}>
         <Ionicons name="list-outline" size={20} color={colors.accent} />
       </View>}
       <View style={{ gap: 3, flexShrink: 1 }}>
