@@ -17,6 +17,7 @@ export type StreamSessionLike = { push(pcm: Int16Array): void; finish(): Promise
 
 export type UtteranceDeps = {
   route: VoiceMode;
+  onCancel?: () => void;
   loadCreds: () => Promise<VoiceCredentials | null>;
   openSession: (creds: VoiceCredentials | null, onInterim: (text: string) => void) => StreamSessionLike;
   onInterim: (text: string) => void;
@@ -62,6 +63,7 @@ export class Utterance {
   cancel(): void {
     if (this.cancelled) return;
     this.cancelled = true;
+    this.deps.onCancel?.();
     this.early = [];
     this.session?.cancel();
   }

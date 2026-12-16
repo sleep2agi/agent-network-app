@@ -3,6 +3,7 @@ import { ActivityIndicator, Platform, Pressable, ScrollView, View, useWindowDime
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import ProviderMark from './ProviderMark';
+import { HubVoiceModels } from './HubVoiceModels';
 import { DecisionPluginPanel } from './DecisionEntries';
 import HubProviderRoutes, { HubProviderProtocolSummary } from './HubProviderRoutes';
 import { fetchHostSupervisors, fetchHubNodes, fetchNodeStatus, type HubConfig, type HubNode, type HostSupervisorDaemon } from './api';
@@ -3549,7 +3550,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           <Text style={{ color: colors.text, fontSize: wide ? 23 : type.title, fontWeight: '600', flexShrink: 1 }}>
             {t('hubProvider.title')}
           </Text>
-          <DecisionPluginPanel cfg={cfg} />
+
           {button(
             'providerManagement.refresh',
             () => {
@@ -3576,6 +3577,10 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             </Text>
           </View>
         )}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <HubVoiceModels cfg={cfg} />
+          <DecisionPluginPanel cfg={cfg} />
+        </View>
         {!!note && !inlineSaveNote && (
           <Text testID="hub-provider-status" accessibilityLiveRegion="polite" style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
             {t(note)}

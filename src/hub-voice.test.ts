@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs';
 import type { HubConfig } from './api';
 import {
   __resetHubVoiceForTest,
+  captureSpeech,
+  speechForAccount,
+  hasHubVoiceSettings,
   clearHubVoiceConfig,
   EMPTY_HUB_VOICE,
   ensureHubVoiceCredentials,
@@ -280,6 +283,65 @@ async function run() {
     ck('非语音接口返回的裸 { ok: true } 不误判为 supported', !getHubVoiceSnapshot().supported && !hubVoiceReady());
   }
 
+  // Managed speech uses a permission, never the direct-client credential route.
+  {
+    __resetHubVoiceForTest();
+    let keyRequests = 0;
+    let revision = 'r1';
+    let granted = true;
+    const permission = () => ({ available: granted, model: 'speech-fixture', label: 'Demo', host: 'api.openai.com', revision });
+    const fetchImpl = async (url: string) => {
+      if (url.includes('/credentials')) keyRequests++;
+      return { status: 200, json: async () => ({
+        ok: true, network_id: cfgA.networkId, enabled: true, configured: true, can_use: true, can_manage: false,
+        speech: { asr: permission(), tts: permission() },
+      }) };
+    };
+    setActiveHubVoiceConfig(cfgA, { fetchImpl });
+    await refreshHubVoiceConfig(cfgA, { fetchImpl });
+    const asr = captureSpeech('asr');
+    const tts = captureSpeech('tts');
+    ck('当前用户和网络可用 Hub 识别及朗读', !!asr?.current() && !!tts?.current() && hubVoiceReady() && hasHubVoiceSettings(getHubVoiceSnapshot()));
+    ck('切到另一个网络不能使用当前授权', !speechForAccount({ ...cfgA, networkId: 'other' }));
+    ck('即使旧字段为 true 也不请求共享密钥', await ensureHubVoiceCredentials(cfgA, { fetchImpl }) === null && keyRequests === 0);
+    const { runSpeechModel } = await import('./hub-speech-api');
+    const real = globalThis.fetch;
+    let calls = 0;
+    let changeDuringCall = false;
+    try {
+      globalThis.fetch = (async (target: unknown, init?: RequestInit) => {
+        calls++;
+        const sent = JSON.parse(String(init?.body));
+        ck('语音发给当前 Hub，禁止跟随重定向', String(target) === cfgA.serverUrl + '/api/voice/models?network_id=net_a' && init?.redirect === 'error');
+        ck('不下发服务商密钥，不允许客户端传 URL 或模型', Object.keys(sent).sort().join(',') === (sent.channel === 'asr' ? 'audio,channel,revision' : 'channel,revision,text'));
+        if (changeDuringCall) {
+          revision = 'r2';
+          await refreshHubVoiceConfig(cfgA, { fetchImpl });
+        }
+        return Response.json({ ok: true, channel: sent.channel, revision: sent.revision,
+          network_id: cfgA.networkId, text: '  识别后的草稿  ', audio: 'SUQzAAAA', mime: 'audio/mpeg' });
+      }) as typeof fetch;
+      ck('识别文本去掉服务端空白', await runSpeechModel(asr!, 'UklG') === '识别后的草稿');
+      ck('手动朗读返回 MP3 内容', await runSpeechModel(tts!, '请朗读') === 'SUQzAAAA');
+      const stop = new AbortController();
+      stop.abort();
+      ck('取消后没有请求', await runSpeechModel(asr!, 'UklG', stop.signal).catch(() => '') === '' && calls === 2);
+      changeDuringCall = true;
+      ck('请求过程中授权版本变更，丢弃旧结果', await runSpeechModel(asr!, 'UklG').catch(() => '') === '' && !asr?.current());
+      const latest = captureSpeech('asr');
+      granted = false;
+      await refreshHubVoiceConfig(cfgA, { fetchImpl });
+      ck('撤销后立即不可用，也不转为旧密钥模式', !!latest && !latest.current() && !captureSpeech('asr') && !hubVoiceReady() && !keyRequests);
+      granted = true;
+      await refreshHubVoiceConfig(cfgA, { fetchImpl });
+      const again = captureSpeech('asr');
+      setActiveHubVoiceConfig(null);
+      setActiveHubVoiceConfig(cfgA, { fetchImpl });
+      await refreshHubVoiceConfig(cfgA, { fetchImpl });
+      ck('重新登录同一账号后旧录音也不能提交', !!again && await runSpeechModel(again, 'UklG').catch(() => '') === '' && calls === 3);
+    } finally { globalThis.fetch = real; __resetHubVoiceForTest(); }
+  }
+
   // ── 4. Web / HarmonyOS settings-model unlock & static safety guards ──
   {
     ck('纯网页默认（无 Hub 语音）仍隐藏语音设置', !filterSettings('', {}, undefined, 'web').some(c => c.key === 'voice'));
@@ -296,7 +358,7 @@ async function run() {
     const hookSrc = readFileSync('src/useVoiceInput.ts', 'utf8');
     ck('useVoiceInput 按下守卫与识别链路均包含 hubVoiceReady（零配置按住说话直接开录）',
       hookSrc.includes('hubVoiceReady(hubVoice)')
-      && hookSrc.includes('configured: getConfigured() || hubVoiceReady()')
+      && hookSrc.includes('configured: getConfigured() || (sameNetwork && hubVoiceReady())')
       && hookSrc.includes('loadCreds: loadEffectiveVoiceCredentials')
       && hookSrc.includes('transcribeCaptured(await loadEffectiveVoiceCredentials(), captured)'));
   }

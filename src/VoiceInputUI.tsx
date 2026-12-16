@@ -142,7 +142,7 @@ export function VoiceRecordingOverlay({ voice, bottom, hidden }: { voice: VoiceI
           // 流式中间结果:只显示最后几行(长句时看的是正在说的那截),终稿松手后才进输入框。
           <Text style={[styles.interim, cancel && styles.interimCancel]} numberOfLines={5} ellipsizeMode="head" testID="voice-interim">{voice.interim}</Text>
         ) : (
-          <Text style={styles.interimPlaceholder}>{phase === 'transcribing' ? t('voice.transcribing') : t('voice.speak')}</Text>
+          <Text style={styles.interimPlaceholder}>{phase === 'transcribing' ? t('voice.transcribing') : voice.sourceLabel || t('voice.speak')}</Text>
         )}
         {phase === 'transcribing' ? (
           <ActivityIndicator color="#fff" style={{ marginTop: 10 }} />
@@ -284,7 +284,7 @@ export function VoiceHoldOverlay({ voice, layout, sends = false }: { voice: Voic
           <Rect x="0" y="0" width="100%" height="100%" fill="url(#voiceGlow)" />
         </Svg>
       </Animated.View>
-      {voice.interim || phase === 'transcribing' ? (
+      {voice.interim || phase === 'transcribing' || (!!voice.sourceLabel && !cancel) ? (
         <Animated.View testID="voice-hold-bubble" style={[styles.holdBubbleBox, { right: spacing.lg, maxWidth: Math.min(layout.width - 64, 340), bottom: bubbleBottom, opacity: appear }]}>
           <View style={[styles.holdBubble, { backgroundColor: cancel ? colors.failed : colors.voiceBubble }]}>
             {voice.interim ? (
@@ -297,7 +297,9 @@ export function VoiceHoldOverlay({ voice, layout, sends = false }: { voice: Voic
               >
                 <Text style={[styles.holdInterim, { color: colors.onVoiceBubble }, cancel && styles.interimCancel]} testID="voice-interim">{voice.interim}</Text>
               </ScrollView>
-            ) : <ActivityIndicator color={colors.onVoiceBubble} />}
+            ) : phase === 'transcribing' ? <ActivityIndicator color={colors.onVoiceBubble} /> : (
+              <Text numberOfLines={2} style={{ fontSize: 13, lineHeight: 18, color: colors.onVoiceBubble }} testID="voice-hold-source">{voice.sourceLabel}</Text>
+            )}
           </View>
         </Animated.View>
       ) : null}

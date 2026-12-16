@@ -1,4 +1,4 @@
-// #5653 — Hub 统一配置语音输入（ASR）客户端逻辑与模块级状态（直接发放 Key，不做音频转发）。
+// #6379 Hub 托管语音走用户授权的识别/朗读接口。未接管的网络沿用 #5653 的客户端直连。
 //
 // 设计要点：
 // - GET /api/voice/config 读取脱敏状态（enabled / configured / keyHint / canManage / updatedAt）。
@@ -18,7 +18,28 @@ import { checkEndpoint, checkStreamEndpoint, type VoiceCredentials } from './voi
 
 export type HubVoiceAuthMode = 'api-key' | 'app-token';
 
+export type SpeechPermission = { available: false } | {
+  available: true;
+  revision: string;
+  model: string;
+  label: string;
+  host: string;
+};
+export type SpeechGrant = Extract<SpeechPermission, { available: true }>;
+export type SpeechChannel = 'asr' | 'tts';
+
+function permission(value: unknown): SpeechPermission | null {
+  if (value == null) return null;
+  const item = value as Record<string, unknown>;
+  const { revision, model, label, host } = item;
+  if (item.available !== true || typeof revision !== 'string' || !revision ||
+      typeof model !== 'string' || !model || typeof label !== 'string' || !label ||
+      typeof host !== 'string' || !host) return { available: false };
+  return { available: true, revision, model, label, host };
+}
+
 export type HubVoiceConfigState = {
+  speech?: { networkId: string; asr: SpeechPermission | null; tts: SpeechPermission | null };
   scopeKey: string;
   supported: boolean;
   loaded: boolean;
@@ -116,6 +137,9 @@ function parsePublicConfig(scopeKey: string, body: unknown): HubVoiceConfigState
   if (!body || typeof body !== 'object') return null;
   const o = body as Record<string, unknown>;
   if (o.ok !== true || typeof o.configured !== 'boolean' || typeof o.enabled !== 'boolean') return null;
+  const raw = o.speech && typeof o.speech === 'object' ? o.speech as Record<string, unknown> : null;
+  const speech = raw && typeof o.network_id === 'string' && o.network_id
+    ? { networkId: o.network_id, asr: permission(raw.asr), tts: permission(raw.tts) } : undefined;
   const configured = o.configured;
   const enabled = configured && o.enabled;
   const authMode: HubVoiceAuthMode = o.auth_mode === 'app-token' ? 'app-token' : 'api-key';
@@ -134,7 +158,8 @@ function parsePublicConfig(scopeKey: string, body: unknown): HubVoiceConfigState
     endpoint: typeof o.endpoint === 'string' ? o.endpoint : '',
     streamEndpoint: typeof o.stream_endpoint === 'string' ? o.stream_endpoint : '',
     streamResourceId: isStreamResourceId(rawStreamRid) ? rawStreamRid : '',
-    canUse: o.can_use !== false,
+    speech,
+    canUse: !speech?.asr && o.can_use !== false,
     canManage: o.can_manage === true,
     vaultReady: o.vault_ready !== false,
     updatedAt: typeof o.updated_at === 'number' && Number.isFinite(o.updated_at) ? o.updated_at : null,
@@ -272,7 +297,8 @@ function setSnapshot(next: HubVoiceConfigState): void {
     snapshot.canUse === next.canUse &&
     snapshot.canManage === next.canManage &&
     snapshot.vaultReady === next.vaultReady &&
-    snapshot.updatedAt === next.updatedAt
+    snapshot.updatedAt === next.updatedAt &&
+    JSON.stringify(snapshot.speech) === JSON.stringify(next.speech)
   ) {
     return;
   }
@@ -289,13 +315,48 @@ export function getHubVoiceSnapshot(): HubVoiceConfigState {
 }
 
 export function getHubVoiceCredentials(): VoiceCredentials | null {
-  if (!hubVoiceReady(snapshot) || !cachedCreds) return null;
+  if (!directReady(snapshot) || !cachedCreds) return null;
   if (cachedCreds.scopeKey !== snapshot.scopeKey) return null;
   return cachedCreds.creds;
 }
 
 export function hubVoiceReady(s: HubVoiceConfigState = snapshot): boolean {
-  return s.supported && s.enabled && s.configured && s.canUse;
+  return s.speech?.asr?.available === true || directReady(s);
+}
+
+function directReady(s: HubVoiceConfigState): boolean {
+  return !s.speech?.asr && s.supported && s.enabled && s.configured && s.canUse;
+}
+
+export function hasHubVoiceSettings(s: HubVoiceConfigState): boolean {
+  return s.supported && (s.canManage || hubVoiceReady(s) || !!s.speech?.tts?.available);
+}
+
+export function sameVoiceAccount(cfg: HubConfig | null): boolean {
+  return !!cfg && !!activeCfg && cfg.serverUrl === activeCfg.serverUrl && cfg.token === activeCfg.token &&
+    cfg.networkId === activeCfg.networkId && cfg.profileId === activeCfg.profileId;
+}
+
+export function speechForAccount(cfg: HubConfig): boolean {
+  const network = snapshot.speech?.networkId;
+  return !!activeCfg && !!network && activeCfg.serverUrl === cfg.serverUrl && activeCfg.token === cfg.token &&
+    activeCfg.profileId === cfg.profileId && (!cfg.networkId || cfg.networkId === network) &&
+    (!activeCfg.networkId || activeCfg.networkId === network);
+}
+
+// Bind one gesture to a single user, Hub, network and permission revision.
+export function captureSpeech(channel: SpeechChannel) {
+  const cfg = activeCfg && { ...activeCfg };
+  const grant = snapshot.speech?.[channel];
+  const networkId = snapshot.speech?.networkId;
+  if (!cfg || !networkId || !grant?.available || (cfg.networkId && cfg.networkId !== networkId)) return null;
+  const epoch = storeEpoch;
+  const current = () => {
+    const now = snapshot.speech?.[channel];
+    return epoch === storeEpoch && sameVoiceAccount(cfg) && now?.available === true &&
+      snapshot.speech?.networkId === networkId && grant.revision === now.revision;
+  };
+  return { current, cfg: { ...cfg, networkId }, grant, channel };
 }
 
 export function subscribeHubVoice(cb: () => void): () => void {
@@ -317,6 +378,7 @@ export function __resetHubVoiceForTest(): void {
 export function setActiveHubVoiceConfig(cfg: HubConfig | null, opts?: { fetchImpl?: HubVoiceFetchLike }): void {
   const nextScope = hubVoiceScopeKey(cfg);
   const prevScope = hubVoiceScopeKey(activeCfg);
+  const same = sameVoiceAccount(cfg);
   activeCfg = cfg;
   if (!cfg || !nextScope) {
     storeEpoch++;
@@ -324,7 +386,7 @@ export function setActiveHubVoiceConfig(cfg: HubConfig | null, opts?: { fetchImp
     setSnapshot(EMPTY_HUB_VOICE);
     return;
   }
-  if (nextScope !== prevScope) {
+  if (!same || nextScope !== prevScope) {
     storeEpoch++;
     clearCachedCreds();
     setSnapshot({ ...EMPTY_HUB_VOICE, scopeKey: nextScope });
@@ -357,7 +419,7 @@ export async function fetchHubVoiceConfig(
     }
     const body = await res.json().catch(() => null);
     const parsed = parsePublicConfig(scopeKey, body);
-    if (!parsed) return { ...EMPTY_HUB_VOICE, scopeKey, loaded: true };
+    if (!parsed || (cfg.networkId && parsed.speech && parsed.speech.networkId !== cfg.networkId)) return { ...EMPTY_HUB_VOICE, scopeKey, loaded: true };
     unsupportedScopes.delete(scopeKey);
     return parsed;
   } catch {
@@ -403,8 +465,8 @@ export async function fetchHubVoiceCredentials(
     }
     const body = await res.json().catch(() => null);
     const parsed = parseIssuedCredentials(body);
-    if (!parsed) return null;
-    if (hubVoiceScopeKey(activeCfg) === scopeKey && reqEpoch === storeEpoch) {
+    if (!parsed || reqEpoch !== storeEpoch || snapshot.speech?.asr) return null;
+    if (sameVoiceAccount(cfg)) {
       cachedCreds = { scopeKey, updatedAt: parsed.updatedAt ?? snapshot.updatedAt, creds: parsed.creds };
     }
     return parsed.creds;
@@ -420,7 +482,7 @@ export async function ensureHubVoiceCredentials(
 ): Promise<VoiceCredentials | null> {
   const target = cfg ?? activeCfg;
   const scopeKey = hubVoiceScopeKey(target);
-  if (!target || !scopeKey || !hubVoiceReady(snapshot) || snapshot.scopeKey !== scopeKey) return null;
+  if (!target || !scopeKey || !directReady(snapshot) || snapshot.scopeKey !== scopeKey) return null;
   if (cachedCreds && cachedCreds.scopeKey === scopeKey && cachedCreds.updatedAt === snapshot.updatedAt) {
     return cachedCreds.creds;
   }
@@ -454,7 +516,7 @@ export async function refreshHubVoiceConfig(
   if (hubVoiceScopeKey(activeCfg) === scopeKey && reqEpoch === storeEpoch) {
     setSnapshot(next);
     // Warm in-memory credentials in the background so pressing hold-to-talk has zero extra Hub RTT.
-    if (hubVoiceReady(next) && (!cachedCreds || cachedCreds.scopeKey !== scopeKey || cachedCreds.updatedAt !== next.updatedAt)) {
+    if (directReady(next) && (!cachedCreds || cachedCreds.scopeKey !== scopeKey || cachedCreds.updatedAt !== next.updatedAt)) {
       void ensureHubVoiceCredentials(target, opts);
     }
   }
@@ -486,7 +548,7 @@ export async function saveHubVoiceConfig(
           storeEpoch++;
           clearCachedCreds();
           setSnapshot(parsed);
-          if (hubVoiceReady(parsed)) void ensureHubVoiceCredentials(cfg, opts);
+          if (directReady(parsed)) void ensureHubVoiceCredentials(cfg, opts);
         }
         return { ok: true, state: parsed };
       }

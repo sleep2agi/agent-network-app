@@ -64,6 +64,9 @@ export function DesktopVoiceBar({ voice, onDone, onCancel, hint }: { voice: Voic
   }, []);
   return (
     <>
+      {voice.sourceLabel && !voice.interim && live ? (
+        <Text style={styles.ghost} numberOfLines={1} testID="voice-bar-source">{voice.sourceLabel}</Text>
+      ) : null}
       {voice.interim ? (
         <Text style={styles.ghost} numberOfLines={2} ellipsizeMode="head" testID="voice-bar-interim">{voice.interim}</Text>
       ) : null}
