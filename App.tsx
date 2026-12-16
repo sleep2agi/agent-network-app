@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, 
 import OrgWorkspace from './src/OrgWorkspace';
 import { STUDIO_PALETTE } from './src/studio-palette';
 const StudioScreen = lazy(() => import('./src/StudioScreen'));
+import { createDefaultStudioExternalAdapters } from './src/studio-model';
 import { HttpAddressHint } from './src/HttpAddressHint';
 import { useRailHidden, visibleRailTabs } from './src/rail-prefs';
 import { useTranslation } from './src/i18n-react';
@@ -1623,6 +1624,10 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
   // switch. Build desktop styles on that mount instead of freezing the dark
   // palette once at module import time.
   const desktopStyles = useMemo(makeDesktopStyles, []);
+  const studioExternalAdapters = useMemo(
+    () => createDefaultStudioExternalAdapters(cfg),
+    [cfg.serverUrl, cfg.token, cfg.networkId],
+  );
   // 导航栏悬停提示(微信/飞书式):只记当前悬停的 tab key,提示条挂在按钮右侧。
   const [railHover, setRailHover] = useState<string | null>(null);
   const taskUnread = useTaskUnreadCount();
@@ -1779,7 +1784,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
   : screen.name === 'hubProviders' ? <HubProviderManagementScreen cfg={cfg} />
   : screen.name === 'hubTokens' ? <HubTokenManagementScreen cfg={cfg} />
   : screen.name === 'org' ? <OrgWorkspace cfg={cfg} onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenAgentChat={target => setScreen({ name: 'chat', alias: target.alias, networkId: target.networkId })} />
-  : screen.name === 'studio' ? <Suspense fallback={null}><StudioScreen cfg={cfg} /></Suspense>
+  : screen.name === 'studio' ? <Suspense fallback={null}><StudioScreen cfg={cfg} externalAdapters={studioExternalAdapters} /></Suspense>
   : hubSectionForScreen(screen.name) ? <HubScopeScreen key={screen.name} section={hubSectionForScreen(screen.name)!} />
   : (
     <View style={desktopStyles.empty}>

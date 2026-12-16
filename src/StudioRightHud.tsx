@@ -1,12 +1,13 @@
-// #6331 + #6349 (parent #6289) — Right Fixed 448px Persistent Dark Tactical Live HUD <-> Employee Inspector Drawer.
-// 100% pure real-time LIVE system (ZERO replay controls, ZERO demo notices, locked STUDIO_PALETTE):
+// #6331 + #6349 (parent #6289) — Right Persistent Dark Tactical Live HUD <-> Employee Inspector Drawer.
+// 100% pure real-time LIVE system (ZERO replay controls, ZERO demo notices, ZERO fake placeholder bars):
 //  1) Live Engineering / Org Ledger (large luminous KPI numbers + emerald LIVE badge)
 //  2) 8-Hour Activity Pulse Bar Chart (amber-gold peak bars + cyan active bars + pure LIVE summary strip)
-//  3) Live Dual-Screen Output (external mode) or 2x2 Dark Telemetry Cards (generic CommHub mode)
-//  4) Recent Cross-Team Handoff Live Stream (LIVE TAIL badge + compact clickable rows)
+//  3) Real Live Dual-Screen Sandboxed Preview (when matched external live screens exist, with loading/error/empty/unauthorized/offline states)
+//     or 2x2 Dark Telemetry Cards (generic CommHub mode)
+//  4) Recent Cross-Team Handoff Live Stream (LIVE TAIL badge + colored left-accent dark cards)
 //  5) Employee Inspector Drawer when a canvas avatar is clicked
-import { useMemo } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { createElement, memo, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Platform, Pressable, ScrollView, View } from 'react-native';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-studio';
@@ -15,13 +16,15 @@ import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { StudioTopologyLayout } from './studio-canvas-model';
 import {
   buildEmployeeInspectorData,
+  buildSafeScreenPageUrl,
   buildStudioHandoffFeed,
   buildStudioHourlyPulse,
   detectLatestChangedScreen,
   formatHonestTestSummary,
-  resolveScreenPageRevision,
+  selectLiveDualScreens,
 } from './studio-hud-board-model';
 import type {
+  StudioExternalAdapterStatus,
   StudioExternalPageRef,
   StudioExternalSnapshot,
   StudioMetrics,
@@ -44,10 +47,12 @@ export interface StudioRightHudProps {
   liveFlowEvents: readonly OrgLiveFlowEvent[];
   metrics: StudioMetrics;
   externalSnapshot: StudioExternalSnapshot | null;
+  externalStatus?: StudioExternalAdapterStatus;
+  onRetryExternal?: () => void;
   selectedMemberId: string | null;
   onSelectMember: (nodeId: string | null) => void;
   onSelectBoardCard: (item: StudioRequirementItem) => void;
-  onOpenScreenPreview: (page: StudioExternalPageRef, commit: string | null) => void;
+  onOpenScreenPreview: (page: StudioExternalPageRef) => void;
 }
 
 const RECORD_LABELS = {
@@ -59,11 +64,158 @@ const RECORD_LABELS = {
 
 const LEDGER_VALUE_COLORS = [P.textBright, P.cyan, P.emerald, P.amber] as const;
 
+/** Live sandboxed screen preview thumbnail card — zero fake rectangles or hardcoded percentages. */
+const LiveScreenThumbnailCard = memo(function LiveScreenThumbnailCard({
+  page,
+  baseUrl,
+  isLiveUpdated,
+  onOpen,
+}: {
+  page: StudioExternalPageRef;
+  baseUrl?: string;
+  isLiveUpdated: boolean;
+  onOpen: () => void;
+}) {
+  const { t } = useTranslation();
+  const [frameState, setFrameState] = useState<'loading' | 'loaded' | 'error'>('loading');
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  const safeUrl = useMemo(
+    () => buildSafeScreenPageUrl(baseUrl, page, page.latestCommit),
+    [baseUrl, page],
+  );
+
+  useEffect(() => {
+    setFrameState(safeUrl ? 'loading' : 'error');
+  }, [safeUrl, reloadNonce]);
+
+  return (
+    <Pressable
+      testID={`studio-hud-screen-${page.id}`}
+      accessibilityRole="button"
+      onPress={onOpen}
+      style={({ pressed }) => ({
+        flex: 1,
+        minWidth: 0,
+        padding: 8,
+        borderRadius: radius.item,
+        borderWidth: 1,
+        borderColor: isLiveUpdated ? P.cyanBorder : P.borderBright,
+        backgroundColor: pressed ? P.cardHoverBg : P.hubCellBg,
+        gap: 6,
+      })}
+    >
+      {/* Real sandboxed live screen viewport (16:10 scaled live iframe on Web/Tauri) */}
+      <View
+        testID={`studio-hud-screen-frame-${page.id}`}
+        style={{
+          height: 112,
+          borderRadius: radius.mark,
+          borderWidth: 1,
+          borderColor: P.border,
+          backgroundColor: P.shellBg,
+          overflow: 'hidden',
+          position: 'relative',
+        }}
+      >
+        {Platform.OS === 'web' && safeUrl && frameState !== 'error' ? (
+          createElement('iframe', {
+            key: `${safeUrl}#${reloadNonce}`,
+            src: safeUrl,
+            title: page.name,
+            sandbox: 'allow-scripts allow-forms',
+            referrerPolicy: 'no-referrer',
+            onLoad: () => setFrameState('loaded'),
+            onError: () => setFrameState('error'),
+            style: {
+              width: '222%',
+              height: '222%',
+              border: 'none',
+              transform: 'scale(0.45)',
+              transformOrigin: '0 0',
+              pointerEvents: 'none',
+              backgroundColor: P.shellBg,
+            },
+          })
+        ) : null}
+
+        {frameState === 'loading' && Platform.OS === 'web' && safeUrl ? (
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: P.hubCellBg,
+              gap: 6,
+            }}
+          >
+            <ActivityIndicator size="small" color={P.cyan} />
+            <Text style={{ color: P.textSecondary, fontSize: 11 }}>{t('studio.hudScreenLoading')}</Text>
+          </View>
+        ) : null}
+
+        {frameState === 'error' || !safeUrl || Platform.OS !== 'web' ? (
+          <View
+            style={{
+              flex: 1,
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 8,
+              gap: 5,
+            }}
+          >
+            <Ionicons name="alert-circle-outline" size={18} color={P.amber} />
+            <Text style={{ color: P.textSecondary, fontSize: 11, textAlign: 'center' }} numberOfLines={2}>
+              {t('studio.hudScreenError')}
+            </Text>
+            {safeUrl && Platform.OS === 'web' ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={e => {
+                  e?.stopPropagation?.();
+                  setReloadNonce(n => n + 1);
+                }}
+                style={{
+                  paddingHorizontal: 8,
+                  paddingVertical: 2,
+                  borderRadius: radius.pill,
+                  borderWidth: 1,
+                  borderColor: P.cyanBorder,
+                  backgroundColor: P.cyanSoft,
+                }}
+              >
+                <Text style={{ color: P.cyan, fontSize: 11, fontWeight: '600' }}>{t('studio.hudScreenRetry')}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flex: 1, minWidth: 0 }}>
+          <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: isLiveUpdated ? P.amber : P.emerald }} />
+          <Text style={{ color: P.textBright, fontSize: 11, fontWeight: '600', flexShrink: 1 }} numberOfLines={1}>
+            {page.name}
+          </Text>
+        </View>
+        <Ionicons name="open-outline" size={13} color={isLiveUpdated ? P.amber : P.cyan} />
+      </View>
+    </Pressable>
+  );
+});
+
 export default function StudioRightHud({
   testID = 'studio-hud-zone',
   width,
   wide,
   degraded,
+  externalStatus = 'idle',
+  onRetryExternal,
   orgLabel,
   topology,
   requirements,
@@ -109,12 +261,10 @@ export default function StudioRightHud({
     [pages, externalSnapshot],
   );
 
-  const dualScreens = useMemo(() => {
-    if (pages.length === 0) return [];
-    const primary = latestChanged?.page ?? pages[0];
-    const secondary = pages.find(p => p.id !== primary.id) ?? null;
-    return secondary ? [primary, secondary] : [primary];
-  }, [pages, latestChanged]);
+  const dualScreens = useMemo(
+    () => selectLiveDualScreens(pages, externalSnapshot),
+    [pages, externalSnapshot],
+  );
 
   const hudContainerStyle = {
     width: wide ? width : undefined,
@@ -508,12 +658,12 @@ export default function StudioRightHud({
         </View>
       </View>
 
-      {/* Section 3: Live Dual-Screen Output (External mode) or 2x2 Dark Telemetry Grid (Generic mode) */}
+      {/* Section 3: Real Live Dual-Screen Output (External mode) / Explicit Status / 2x2 Generic Telemetry */}
       {dualScreens.length > 0 ? (
         <View
           testID="studio-hud-screens"
           style={{
-            padding: 12,
+            padding: 11,
             borderRadius: radius.control,
             borderWidth: 1,
             borderColor: P.border,
@@ -526,75 +676,89 @@ export default function StudioRightHud({
               {t('studio.hudScreensTitle')}
             </Text>
             <Text style={{ color: P.emerald, fontSize: 11, fontWeight: '600' }}>
-              {t('studio.hudScreensMeta', {
-                screens: pages.length,
-                revisions: externalSnapshot?.revisionCount ?? 0,
-              })}
+              {t('studio.hudScreensMeta', { screens: pages.length })}
             </Text>
           </View>
           <View style={{ flexDirection: 'row', gap: 8 }}>
-            {dualScreens.map((page, idx) => {
-              const isAuto = idx === 0 && Boolean(latestChanged?.triggeredByEvent);
-              const rev = idx === 0 && latestChanged?.commit
-                ? latestChanged.commit
-                : resolveScreenPageRevision(page, null);
-              return (
-                <Pressable
-                  key={page.id}
-                  testID={`studio-hud-screen-${page.id}`}
-                  accessibilityRole="button"
-                  onPress={() => onOpenScreenPreview(page, rev)}
-                  style={({ pressed }) => ({
-                    flex: 1,
-                    padding: 9,
-                    borderRadius: radius.item,
-                    borderWidth: 1,
-                    borderColor: isAuto ? P.cyanBorder : P.borderBright,
-                    backgroundColor: pressed ? P.cardHoverBg : P.hubCellBg,
-                    gap: 7,
-                  })}
-                >
-                  {/* Mini dark screen frame preview */}
-                  <View
-                    style={{
-                      height: 62,
-                      borderRadius: radius.mark,
-                      borderWidth: 1,
-                      borderColor: P.border,
-                      backgroundColor: P.shellBg,
-                      padding: 6,
-                      justifyContent: 'space-between',
-                    }}
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <View style={{ flexDirection: 'row', gap: 3 }}>
-                        <View style={{ width: 4, height: 4, borderRadius: radius.pill, backgroundColor: P.cyan }} />
-                        <View style={{ width: 4, height: 4, borderRadius: radius.pill, backgroundColor: P.emerald }} />
-                        <View style={{ width: 4, height: 4, borderRadius: radius.pill, backgroundColor: P.amber }} />
-                      </View>
-                      <Text fixedSize style={{ color: P.emerald, fontSize: 8, fontWeight: '600' }}>
-                        {rev ? rev.slice(0, 7) : t('studio.liveTag')}
-                      </Text>
-                    </View>
-                    <View style={{ gap: 4 }}>
-                      <View style={{ height: 4, width: '78%', borderRadius: radius.inline, backgroundColor: P.blueSoft }} />
-                      <View style={{ flexDirection: 'row', gap: 4 }}>
-                        <View style={{ flex: 1, height: 14, borderRadius: radius.inline, backgroundColor: P.cardBg }} />
-                        <View style={{ flex: 1, height: 14, borderRadius: radius.inline, backgroundColor: P.cardBg }} />
-                      </View>
-                    </View>
-                  </View>
-
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
-                    <Text style={{ color: P.textBright, fontSize: 11, fontWeight: '600', flex: 1 }} numberOfLines={1}>
-                      {page.name}
-                    </Text>
-                    <Ionicons name="open-outline" size={12} color={isAuto ? P.amber : P.cyan} />
-                  </View>
-                </Pressable>
-              );
-            })}
+            {dualScreens.map((page, idx) => (
+              <LiveScreenThumbnailCard
+                key={page.id}
+                page={page}
+                baseUrl={externalSnapshot?.baseUrl}
+                isLiveUpdated={idx === 0 && Boolean(latestChanged?.triggeredByEvent)}
+                onOpen={() => onOpenScreenPreview(page)}
+              />
+            ))}
           </View>
+        </View>
+      ) : externalStatus === 'loading' ? (
+        <View
+          testID="studio-hud-screens-loading"
+          style={{
+            padding: 14,
+            borderRadius: radius.control,
+            borderWidth: 1,
+            borderColor: P.cyanBorder,
+            backgroundColor: P.cardBg,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 8,
+          }}
+        >
+          <ActivityIndicator size="small" color={P.cyan} />
+          <Text style={{ color: P.textSecondary, fontSize: 12 }}>{t('studio.hudScreenLoading')}</Text>
+        </View>
+      ) : externalStatus === 'empty' || externalStatus === 'unauthorized' || externalStatus === 'offline' ? (
+        <View
+          testID={`studio-hud-screens-${externalStatus}`}
+          style={{
+            padding: 12,
+            borderRadius: radius.control,
+            borderWidth: 1,
+            borderColor: externalStatus === 'unauthorized' ? P.roseBorder : P.amberBorder,
+            backgroundColor: P.cardBg,
+            gap: 8,
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+              <Ionicons
+                name={externalStatus === 'unauthorized' ? 'lock-closed-outline' : 'cloud-offline-outline'}
+                size={15}
+                color={externalStatus === 'unauthorized' ? P.rose : P.amber}
+              />
+              <Text style={{ color: P.textBright, fontSize: 12, fontWeight: '600' }} numberOfLines={1}>
+                {t('studio.hudScreensTitle')}
+              </Text>
+            </View>
+            {onRetryExternal ? (
+              <Pressable
+                testID="studio-hud-screens-retry"
+                accessibilityRole="button"
+                onPress={onRetryExternal}
+                style={{
+                  paddingHorizontal: 9,
+                  paddingVertical: 3,
+                  borderRadius: radius.pill,
+                  borderWidth: 1,
+                  borderColor: P.cyanBorder,
+                  backgroundColor: P.cyanSoft,
+                }}
+              >
+                <Text style={{ color: P.cyan, fontSize: 11, fontWeight: '600' }}>{t('studio.hudScreenRetry')}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+          <Text style={{ color: P.textSecondary, fontSize: 11 }}>
+            {t(
+              externalStatus === 'unauthorized'
+                ? 'studio.hudScreenUnauthorized'
+                : externalStatus === 'empty'
+                  ? 'studio.hudScreenEmpty'
+                  : 'studio.hudScreenOffline',
+            )}
+          </Text>
         </View>
       ) : (
         <View

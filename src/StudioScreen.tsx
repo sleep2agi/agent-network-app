@@ -21,6 +21,7 @@ import {
 } from './studio-hud-board-model';
 import {
   filterStudioOrgOptions,
+  createDefaultStudioExternalAdapters,
   type StudioExternalAdapter,
   type StudioExternalPageRef,
   type StudioMember,
@@ -57,10 +58,14 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   const [boardAnchor, setBoardAnchor] = useState(0);
   const [boardFilter, setBoardFilter] = useState<StudioBoardFilter>('all');
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
-  const [previewTarget, setPreviewTarget] = useState<{ pageId: string; commit: string | null } | null>(null);
+  const [previewPageId, setPreviewPageId] = useState<string | null>(null);
 
   const allLabel = t('studio.orgAll');
-  const data = useStudioData(cfg, { allLabel, externalAdapters });
+  const effectiveAdapters = useMemo(
+    () => externalAdapters ?? createDefaultStudioExternalAdapters(cfg),
+    [externalAdapters, cfg.serverUrl, cfg.token, cfg.networkId],
+  );
+  const data = useStudioData(cfg, { allLabel, externalAdapters: effectiveAdapters });
 
   const filteredOrgs = useMemo(
     () => filterStudioOrgOptions(data.orgOptions, orgQuery),
@@ -72,7 +77,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
     setSelectedMemberId(null);
     setSelectedCardId(null);
     setBoardFilter('all');
-    setPreviewTarget(null);
+    setPreviewPageId(null);
     setTopSearch('');
     setPane('map');
     setGraphMode(null);
@@ -191,8 +196,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
     handleSelectMember(null);
   }, [handleSelectMember]);
 
-  const handleOpenScreenPreview = useCallback((page: StudioExternalPageRef, commit: string | null) => {
-    setPreviewTarget({ pageId: page.id, commit });
+  const handleOpenScreenPreview = useCallback((page: StudioExternalPageRef) => {
+    setPreviewPageId(page.id);
   }, []);
 
   const deptCount = Math.max(0, data.orgOptions.length - 1);
@@ -766,6 +771,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               testID="studio-hud-zone"
               wide={wide}
               degraded={Boolean(data.error)}
+              externalStatus={data.externalStatus}
+              onRetryExternal={data.retryExternal}
               orgLabel={data.selectedOrg.pathLabel}
               topology={topology}
               requirements={boardItems}
@@ -782,12 +789,11 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
       )}
       {/* Sandboxed Live Output Preview Modal */}
       <StudioScreenPreviewModal
-        visible={Boolean(previewTarget)}
+        visible={Boolean(previewPageId)}
         baseUrl={data.externalSnapshot?.baseUrl}
         pages={data.externalSnapshot?.pages ?? []}
-        initialPageId={previewTarget?.pageId ?? null}
-        initialCommit={previewTarget?.commit ?? null}
-        onClose={() => setPreviewTarget(null)}
+        initialPageId={previewPageId}
+        onClose={() => setPreviewPageId(null)}
       />
     </View>
   );

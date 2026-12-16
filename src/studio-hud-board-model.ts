@@ -427,8 +427,45 @@ export function detectLatestChangedScreen(
 }
 
 /**
- * Construct a safe `/api/screen/page` URL with http(s)-only scheme check and
- * strictly validated `commit` from `page.revisions`.
+ * Select up to 2 distinct live screens for the right-HUD dual-screen live preview,
+ * prioritizing `/api/screen/now` `displayScreenIds` and the latest event-updated screen.
+ */
+export function selectLiveDualScreens(
+  pages: readonly StudioExternalPageRef[],
+  externalSnapshot?: StudioExternalSnapshot | null,
+): StudioExternalPageRef[] {
+  if (pages.length === 0) return [];
+  const chosen: StudioExternalPageRef[] = [];
+  const seen = new Set<string>();
+  const add = (p: StudioExternalPageRef | undefined | null) => {
+    if (!p || seen.has(p.id)) return;
+    if (p.path && chosen.some(c => c.path && c.path === p.path)) return;
+    seen.add(p.id);
+    chosen.push(p);
+  };
+
+  for (const hint of externalSnapshot?.liveNow?.displayScreenIds ?? []) {
+    const norm = hint.trim().toLowerCase();
+    const hit = pages.find(p => p.id.toLowerCase() === norm || (p.path && p.path.toLowerCase() === norm));
+    add(hit);
+    if (chosen.length >= 2) return chosen;
+  }
+
+  const latest = detectLatestChangedScreen(pages, externalSnapshot);
+  add(latest?.page);
+
+  for (const p of pages) {
+    add(p);
+    if (chosen.length >= 2) break;
+  }
+  return chosen;
+}
+
+/**
+ * Construct a safe live screen URL with http(s)-only scheme check.
+ * Prefers `/api/screen/now` `page-at` or `page.liveUrl` (validated same-origin/http(s))
+ * so the HUD and fullscreen modal always render the current real-time output without
+ * exposing historical commit pickers.
  */
 export function buildSafeScreenPageUrl(
   baseUrl: string | undefined,
@@ -438,7 +475,14 @@ export function buildSafeScreenPageUrl(
   if (!baseUrl || !page) return null;
   const trimmed = baseUrl.trim().replace(/\/+$/, '');
   if (!/^https?:\/\/[^/\s]+/i.test(trimmed)) return null;
-  const validCommit = resolveScreenPageRevision(page, requestedCommit);
+
+  if (page.liveUrl) {
+    const rawLive = page.liveUrl.trim();
+    if (/^https?:\/\/[^/\s]+/i.test(rawLive)) return rawLive;
+    if (rawLive.startsWith('/')) return `${trimmed}${rawLive}`;
+  }
+
+  const validCommit = resolveScreenPageRevision(page, requestedCommit ?? page.latestCommit);
   const params = new URLSearchParams({ id: page.id });
   if (page.path) params.set('path', page.path);
   if (validCommit) params.set('commit', validCommit);

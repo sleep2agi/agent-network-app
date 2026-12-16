@@ -1,0 +1,18 @@
+ANet 6346 · Antigravity sign-in dialog
+
+Chat information and node details share a capped 424 px dialog. Start by opening
+Google in a browser. The single-line secure field accepts a code or callback URL.
+New links, closing, expiry, and submission discard the previous input.
+The client classifies errors using local messages. It never displays a raw error.
+
+Verified locally with Node 22, Bun 1.3.14 and Expo web export
+- npm run typecheck passed
+- login 13/13 and quota 34/34, modal footer 179/179, scrim 11/11,
+  UI scale 48/48, radius 30/30
+- Playwright with synthetic sessions in the chat menu at 1365x910 light (424x397),
+  390x844 dark (366x397), 320x680 English (296x438). Checked password field,
+  explicit paste, legacy Hub error, fresh link clearing old input, Enter to
+  submit and close, one submit per attempt, no JS errors.
+
+The Hub delivery fix is sleep2agi/agent-network#4335. Google sign-in, real
+accounts, actual node credentials and native installers were outside this check.

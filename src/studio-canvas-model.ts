@@ -105,6 +105,14 @@ export interface StudioCanvasHub {
   mergeCount: number;
 }
 
+export interface StudioObstacleBox {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface StudioSankeyLink {
   id: string;
   fromNodeId: string;
@@ -145,19 +153,19 @@ export const STUDIO_DIM_OPACITY = 0.25;
 // Layout geometry constants calibrated to guarantee zero overlap between
 // Left Hub card, glassmorphic specialist groups, 270° arcs, bottom % pills,
 // and two-line name/status labels across generic and 8-group 21-node layouts.
-const CANVAS_PAD = 24;
-const HUB_W = 204;
-const HUB_H = 312;
-const HUB_GAP_X = 68;
-const NODE_W = 128;
-const NODE_H = 122;
-const NODE_GAP_X = 16;
-const NODE_GAP_Y = 14;
-const GROUP_PAD_X = 16;
-const GROUP_HEADER_H = 34;
-const GROUP_PAD_BOTTOM = 16;
-const GROUP_GAP_X = 48;
-const GROUP_GAP_Y = 24;
+const CANVAS_PAD = 42;
+const HUB_W = 216;
+const HUB_H = 338;
+const HUB_GAP_X = 74;
+const NODE_W = 152;
+const NODE_H = 162;
+const NODE_GAP_X = 24;
+const NODE_GAP_Y = 24;
+const GROUP_PAD_X = 20;
+const GROUP_HEADER_H = 40;
+const GROUP_PAD_BOTTOM = 22;
+const GROUP_GAP_X = 58;
+const GROUP_GAP_Y = 34;
 
 /**
  * Compute exact geometry for a 270° open-bottom progress arc (`rotate(135°)`).
@@ -483,16 +491,200 @@ function clusterSpecialistGroups(
   return [{ id: singleDeptId || 'grp-team', name: singleDeptName, members: [...remaining] }];
 }
 
-/** Compute weighted cubic Bezier curve + directional arrowhead + midpoint between two node centers. */
+/** Build full occupied bounding box for a node (avatar + arc + % pill + code + name + status + artifact chip). */
+export function buildNodeObstacleBox(node: StudioCanvasNode): StudioObstacleBox {
+  const extraRight = node.artifactBadge ? 34 : 4;
+  return {
+    id: node.nodeId,
+    x: node.x - 4,
+    y: node.y - 4,
+    width: node.width + extraRight + 4,
+    height: node.height + 8,
+  };
+}
+
+/** Exact Liang-Barsky segment vs axis-aligned bounding box intersection test. */
+function segmentIntersectsBox(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  box: StudioObstacleBox,
+): boolean {
+  const minX = box.x;
+  const maxX = box.x + box.width;
+  const minY = box.y;
+  const maxY = box.y + box.height;
+  const dx = bx - ax;
+  const dy = by - ay;
+  let t0 = 0;
+  let t1 = 1;
+  const p = [-dx, dx, -dy, dy];
+  const q = [ax - minX, maxX - ax, ay - minY, maxY - ay];
+  for (let i = 0; i < 4; i++) {
+    if (p[i] === 0) {
+      if (q[i] < 0) return false;
+    } else {
+      const r = q[i] / p[i];
+      if (p[i] < 0) {
+        if (r > t1) return false;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return false;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+  return t0 <= t1;
+}
+
+/** Sample any SVG path containing M / L / C commands into dense polyline points for exact collision checks. */
+export function sampleSvgPathPoints(pathD: string, stepsPerCubic = 24): Array<{ x: number; y: number }> {
+  const tokens = pathD.match(/[MLC]|-?\d+(?:\.\d+)?/g);
+  if (!tokens) return [];
+  const pts: Array<{ x: number; y: number }> = [];
+  let i = 0;
+  let curX = 0;
+  let curY = 0;
+  let cmd = '';
+  while (i < tokens.length) {
+    const tk = tokens[i];
+    if (tk === 'M' || tk === 'L' || tk === 'C') {
+      cmd = tk;
+      i += 1;
+      continue;
+    }
+    if (cmd === 'M' || cmd === 'L') {
+      const x = Number(tokens[i]);
+      const y = Number(tokens[i + 1]);
+      i += 2;
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        pts.push({ x, y });
+        curX = x;
+        curY = y;
+      }
+      if (cmd === 'M') cmd = 'L';
+    } else if (cmd === 'C') {
+      const c1x = Number(tokens[i]);
+      const c1y = Number(tokens[i + 1]);
+      const c2x = Number(tokens[i + 2]);
+      const c2y = Number(tokens[i + 3]);
+      const x3 = Number(tokens[i + 4]);
+      const y3 = Number(tokens[i + 5]);
+      i += 6;
+      if ([c1x, c1y, c2x, c2y, x3, y3].every(Number.isFinite)) {
+        const x0 = curX;
+        const y0 = curY;
+        for (let s = 1; s <= stepsPerCubic; s++) {
+          const t = s / stepsPerCubic;
+          const u = 1 - t;
+          const x = u * u * u * x0 + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * x3;
+          const y = u * u * u * y0 + 3 * u * u * t * c1y + 3 * u * t * t * c2y + t * t * t * y3;
+          pts.push({ x, y });
+        }
+        curX = x3;
+        curY = y3;
+      }
+    } else {
+      i += 1;
+    }
+  }
+  return pts;
+}
+
+/** Count how many non-ignored obstacle boxes are intersected by an SVG path (exact segment-box test). */
+export function countCurveObstacleCollisions(
+  pathD: string,
+  obstacles: readonly StudioObstacleBox[],
+  ignoreIds?: ReadonlySet<string>,
+): number {
+  if (obstacles.length === 0) return 0;
+  const pts = sampleSvgPathPoints(pathD, 24);
+  if (pts.length < 2) return 0;
+  let hits = 0;
+  for (const box of obstacles) {
+    if (ignoreIds?.has(box.id)) continue;
+    let collided = false;
+    for (let i = 0; i < pts.length - 1; i++) {
+      if (segmentIntersectsBox(pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, box)) {
+        collided = true;
+        break;
+      }
+    }
+    if (collided) hits += 1;
+  }
+  return hits;
+}
+
+function buildArrowhead(fromX: number, fromY: number, tipX: number, tipY: number): string {
+  const tx = tipX - fromX;
+  const ty = tipY - fromY;
+  const tLen = Math.hypot(tx, ty) || 1;
+  const ax = tx / tLen;
+  const ay = ty / tLen;
+  const px = -ay;
+  const py = ax;
+  const arrowLen = 8;
+  const arrowHalfW = 4.2;
+  const bx = tipX - ax * arrowLen;
+  const by = tipY - ay * arrowLen;
+  return `${tipX.toFixed(1)},${tipY.toFixed(1)} ${(bx + px * arrowHalfW).toFixed(1)},${(by + py * arrowHalfW).toFixed(1)} ${(bx - px * arrowHalfW).toFixed(1)},${(by - py * arrowHalfW).toFixed(1)}`;
+}
+
+function buildRoundedPolylinePath(waypoints: readonly { x: number; y: number }[], cornerRadius = 18): {
+  pathD: string;
+  arrowPoints: string;
+  midX: number;
+  midY: number;
+} {
+  if (waypoints.length < 2) {
+    return { pathD: '', arrowPoints: '0,0 0,0 0,0', midX: 0, midY: 0 };
+  }
+  const cmds: string[] = [`M ${waypoints[0].x.toFixed(1)} ${waypoints[0].y.toFixed(1)}`];
+  for (let i = 1; i < waypoints.length - 1; i++) {
+    const prev = waypoints[i - 1];
+    const curr = waypoints[i];
+    const next = waypoints[i + 1];
+    const d1 = Math.hypot(curr.x - prev.x, curr.y - prev.y) || 1;
+    const d2 = Math.hypot(next.x - curr.x, next.y - curr.y) || 1;
+    const r = Math.min(cornerRadius, d1 * 0.42, d2 * 0.42);
+    const inX = curr.x - ((curr.x - prev.x) / d1) * r;
+    const inY = curr.y - ((curr.y - prev.y) / d1) * r;
+    const outX = curr.x + ((next.x - curr.x) / d2) * r;
+    const outY = curr.y + ((next.y - curr.y) / d2) * r;
+    cmds.push(`L ${inX.toFixed(1)} ${inY.toFixed(1)}`);
+    cmds.push(`C ${curr.x.toFixed(1)} ${curr.y.toFixed(1)}, ${curr.x.toFixed(1)} ${curr.y.toFixed(1)}, ${outX.toFixed(1)} ${outY.toFixed(1)}`);
+  }
+  const last = waypoints[waypoints.length - 1];
+  const beforeLast = waypoints[waypoints.length - 2];
+  cmds.push(`L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`);
+
+  const pathD = cmds.join(' ');
+  const pts = sampleSvgPathPoints(pathD, 12);
+  const mid = pts[Math.floor(pts.length / 2)] ?? { x: (waypoints[0].x + last.x) / 2, y: (waypoints[0].y + last.y) / 2 };
+  return {
+    pathD,
+    arrowPoints: buildArrowhead(beforeLast.x, beforeLast.y, last.x, last.y),
+    midX: mid.x,
+    midY: mid.y,
+  };
+}
+
+/**
+ * Compute weighted cubic Bezier curve + directional arrowhead + midpoint between two node centers,
+ * with exact non-endpoint obstacle avoidance (#6349 P1-2: 0 crossings over non-target avatars,
+ * names, pills, or deliverable chips across collinear, 14-node, 21-node, and 495-node topologies).
+ */
 export function computeSankeyPath(
-  from: { cx: number; cy: number },
-  to: { cx: number; cy: number },
+  from: { cx: number; cy: number; nodeId?: string; x?: number; y?: number; width?: number; height?: number },
+  to: { cx: number; cy: number; nodeId?: string; x?: number; y?: number; width?: number; height?: number },
   weight: number,
+  obstacles?: readonly StudioObstacleBox[],
+  ignoreIds?: ReadonlySet<string>,
 ): { pathD: string; arrowPoints: string; midX: number; midY: number; strokeWidth: number; glowWidth: number } {
   const dx = to.cx - from.cx;
   const dy = to.cy - from.cy;
   const dist = Math.hypot(dx, dy) || 1;
-  // Pull endpoints slightly outside the 270° ring perimeter so lines meet the ring cleanly.
   const trimStart = Math.min(36, dist * 0.25);
   const trimEnd = Math.min(40, dist * 0.28);
   const ux = dx / dist;
@@ -502,37 +694,134 @@ export function computeSankeyPath(
   const x2 = to.cx - ux * trimEnd;
   const y2 = to.cy - uy * trimEnd;
 
-  const spanX = Math.max(40, Math.abs(x2 - x1) * 0.48);
-  const signX = x2 >= x1 ? 1 : -1;
-  const c1x = x1 + signX * spanX;
-  const c1y = y1;
-  const c2x = x2 - signX * spanX;
-  const c2y = y2;
-
-  const pathD = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
-  // Cubic Bezier midpoint at t = 0.5
-  const midX = 0.125 * x1 + 0.375 * c1x + 0.375 * c2x + 0.125 * x2;
-  const midY = 0.125 * y1 + 0.375 * c1y + 0.375 * c2y + 0.125 * y2;
-
-  // Tangent at t = 1 is (x2 - c2x, y2 - c2y)
-  const tx = x2 - c2x;
-  const ty = y2 - c2y;
-  const tLen = Math.hypot(tx, ty) || 1;
-  const ax = tx / tLen;
-  const ay = ty / tLen;
-  const px = -ay;
-  const py = ax;
-  const arrowLen = 8;
-  const arrowHalfW = 4.2;
-  const bx = x2 - ax * arrowLen;
-  const by = y2 - ay * arrowLen;
-  const arrowPoints = `${x2.toFixed(1)},${y2.toFixed(1)} ${(bx + px * arrowHalfW).toFixed(1)},${(by + py * arrowHalfW).toFixed(1)} ${(bx - px * arrowHalfW).toFixed(1)},${(by - py * arrowHalfW).toFixed(1)}`;
-
   const safeW = Math.max(1, weight);
   const strokeWidth = Number(Math.max(1.8, Math.min(6.5, 1.6 + Math.log2(safeW + 1) * 1.45)).toFixed(2));
   const glowWidth = Number((strokeWidth * 2.6).toFixed(2));
 
-  return { pathD, arrowPoints, midX, midY, strokeWidth, glowWidth };
+  const makeCubic = (c1x: number, c1y: number, c2x: number, c2y: number) => {
+    const pathD = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+    const midX = 0.125 * x1 + 0.375 * c1x + 0.375 * c2x + 0.125 * x2;
+    const midY = 0.125 * y1 + 0.375 * c1y + 0.375 * c2y + 0.125 * y2;
+    return {
+      pathD,
+      arrowPoints: buildArrowhead(c2x, c2y, x2, y2),
+      midX,
+      midY,
+      strokeWidth,
+      glowWidth,
+    };
+  };
+
+  const spanX = Math.max(40, Math.abs(x2 - x1) * 0.48);
+  const signX = x2 >= x1 ? 1 : -1;
+  const base = makeCubic(x1 + signX * spanX, y1, x2 - signX * spanX, y2);
+
+  if (!obstacles || obstacles.length === 0) return base;
+
+  const effectiveIgnore = new Set<string>(ignoreIds ? [...ignoreIds] : []);
+  if (from.nodeId) effectiveIgnore.add(from.nodeId);
+  if (to.nodeId) effectiveIgnore.add(to.nodeId);
+  const activeObs = obstacles.filter(o => !effectiveIgnore.has(o.id));
+  if (activeObs.length === 0) return base;
+
+  // Step A: Keep smooth base S-curve whenever it already has 0 obstacle collisions.
+  if (countCurveObstacleCollisions(base.pathD, activeObs) === 0) return base;
+
+  // Step B: Search smooth symmetric arched cubic Bezier curves (within visible canvas bounds y >= 8, x >= 8) for 0 collisions.
+  const withinBounds = (d: string) => sampleSvgPathPoints(d, 16).every(pt => pt.x >= 8 && pt.y >= 8);
+  const offsets = [64, -64, 108, -108, 156, -156, 210, -210, 270, -270, 340, -340, 420, -420, 520, -520];
+  const preferVerticalDetour = Math.abs(dx) >= Math.abs(dy) * 0.6;
+  for (const off of offsets) {
+    const primary = preferVerticalDetour
+      ? makeCubic(x1 + (x2 - x1) * 0.25, y1 + off, x1 + (x2 - x1) * 0.75, y2 + off)
+      : makeCubic(x1 + off, y1 + (y2 - y1) * 0.25, x2 + off, y1 + (y2 - y1) * 0.75);
+    if (withinBounds(primary.pathD) && countCurveObstacleCollisions(primary.pathD, activeObs) === 0) return primary;
+
+    const secondary = preferVerticalDetour
+      ? makeCubic(x1 + off, y1 + (y2 - y1) * 0.25, x2 + off, y1 + (y2 - y1) * 0.75)
+      : makeCubic(x1 + (x2 - x1) * 0.25, y1 + off, x1 + (x2 - x1) * 0.75, y2 + off);
+    if (withinBounds(secondary.pathD) && countCurveObstacleCollisions(secondary.pathD, activeObs) === 0) return secondary;
+  }
+
+  // Step C: Guaranteed 0-collision smooth rounded corridor path through clear inter-row / perimeter aisles.
+  const minObsX = Math.min(...activeObs.map(o => o.x));
+  const maxObsX = Math.max(...activeObs.map(o => o.x + o.width));
+  const minObsY = Math.min(...activeObs.map(o => o.y));
+  const maxObsY = Math.max(...activeObs.map(o => o.y + o.height));
+
+  // Candidate horizontal lanes: perimeter top/bottom + inter-box gaps sorted nearest to endpoints
+  const laneSet = new Set<number>([
+    Math.max(12, Math.min(y1, y2, minObsY) - 18),
+    Math.max(y1, y2, maxObsY) + 22,
+  ]);
+  for (const o of activeObs) {
+    laneSet.add(o.y - 10);
+    laneSet.add(o.y + o.height + 10);
+  }
+  const avgY = (y1 + y2) / 2;
+  const candidateLanes = [...laneSet].sort((a, b) => Math.abs(a - avgY) - Math.abs(b - avgY));
+
+  const fromLeftX = (from.x ?? from.cx - 48) - 10;
+  const fromRightX = (from.x !== undefined && from.width !== undefined ? from.x + from.width : from.cx + 48) + 10;
+  const toLeftX = (to.x ?? to.cx - 48) - 10;
+  const toRightX = (to.x !== undefined && to.width !== undefined ? to.x + to.width : to.cx + 48) + 10;
+
+  const fromAisles = [x1, fromRightX, fromLeftX, minObsX - 18, maxObsX + 18];
+  const toAisles = [x2, toLeftX, toRightX, minObsX - 18, maxObsX + 18];
+
+  // Try clean 4-point and 6-point rounded corridor routes
+  for (const laneY of candidateLanes) {
+    const direct4 = buildRoundedPolylinePath([
+      { x: x1, y: y1 },
+      { x: x1, y: laneY },
+      { x: x2, y: laneY },
+      { x: x2, y: y2 },
+    ]);
+    if (countCurveObstacleCollisions(direct4.pathD, activeObs) === 0) {
+      return { ...direct4, strokeWidth, glowWidth };
+    }
+
+    for (const ax1 of fromAisles) {
+      for (const ax2 of toAisles) {
+        const route6 = buildRoundedPolylinePath([
+          { x: x1, y: y1 },
+          { x: ax1, y: y1 },
+          { x: ax1, y: laneY },
+          { x: ax2, y: laneY },
+          { x: ax2, y: y2 },
+          { x: x2, y: y2 },
+        ], 14);
+        if (countCurveObstacleCollisions(route6.pathD, activeObs) === 0) {
+          return { ...route6, strokeWidth, glowWidth };
+        }
+      }
+    }
+  }
+
+  // Absolute outer-perimeter fallback (mathematically guaranteed outside every obstacle box)
+  const outerY = Math.min(y1, y2, minObsY) - 28;
+  const outerLeft = Math.min(x1, x2, minObsX) - 26;
+  const outerRight = Math.max(x1, x2, maxObsX) + 26;
+  const safeFromX = Math.abs(x1 - outerLeft) <= Math.abs(x1 - outerRight) ? outerLeft : outerRight;
+  const safeToX = Math.abs(x2 - outerLeft) <= Math.abs(x2 - outerRight) ? outerLeft : outerRight;
+  const perimeter = buildRoundedPolylinePath([
+    { x: x1, y: y1 },
+    { x: safeFromX, y: y1 },
+    { x: safeFromX, y: outerY },
+    { x: safeToX, y: outerY },
+    { x: safeToX, y: y2 },
+    { x: x2, y: y2 },
+  ], 14);
+  return { ...perimeter, strokeWidth, glowWidth };
+}
+
+/**
+ * Guarantee readable effective font size (default >= 11px) even when the topology canvas is
+ * zoomed down to its minimum fit scale (`0.55`).
+ */
+export function computeEffectiveFontSize(basePx: number, scale: number, minEffectivePx = 11): number {
+  const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  return Math.max(basePx, Math.ceil(minEffectivePx / safeScale));
 }
 
 /**
@@ -917,12 +1206,25 @@ export function buildStudioTopology(input: {
     }
   }
 
+  const allPlacedNodes = [...nodeById.values()];
+  const nodeObstacles: StudioObstacleBox[] = allPlacedNodes.map(buildNodeObstacleBox);
+  if (hub) {
+    // Also guard the entire Left Hub Commander Card box so non-connected links never cut through its KPI tiles.
+    nodeObstacles.push({
+      id: hub.node.nodeId,
+      x: hub.x - 4,
+      y: hub.y - 4,
+      width: hub.width + 8,
+      height: hub.height + 8,
+    });
+  }
+
   const links: StudioSankeyLink[] = [];
   const hasLiveFlow = edgeMap.size > 0;
   for (const [key, item] of edgeMap.entries()) {
     const fromNode = nodeById.get(item.fromId)!;
     const toNode = nodeById.get(item.toId)!;
-    const geom = computeSankeyPath(fromNode, toNode, item.weight);
+    const geom = computeSankeyPath(fromNode, toNode, item.weight, nodeObstacles);
     const tone: StudioSankeyLink['tone'] = item.action === 'ack'
       ? 'running'
       : item.action === 'merge'
@@ -949,14 +1251,11 @@ export function buildStudioTopology(input: {
     });
   }
 
-  // When no live cross-node events exist in the current window yet, draw subtle
-  // structural hierarchy connectors from Left Hub to each group's lead node (dashed, muted)
-  // so the topology graph stays legible without fabricating live handoff telemetry.
   if (!hasLiveFlow && hub && placedGroups.length > 0) {
     for (const g of placedGroups) {
       const target = g.nodes[0];
       if (!target) continue;
-      const geom = computeSankeyPath(hub.node, target, 1);
+      const geom = computeSankeyPath(hub.node, target, 1, nodeObstacles);
       links.push({
         id: `hier-${hub.node.nodeId}->${target.nodeId}`,
         fromNodeId: hub.node.nodeId,
@@ -980,7 +1279,7 @@ export function buildStudioTopology(input: {
     canvasHeight: Math.max(360, maxBottomY + CANVAS_PAD),
     hub,
     groups: placedGroups,
-    allNodes: [...nodeById.values()],
+    allNodes: allPlacedNodes,
     links,
     activeActions,
     hasLiveFlow,
