@@ -6,8 +6,10 @@
 //   - Silky glowing cubic Bézier handoff curves with ambient glow + bright flow beads + refined chevrons
 //   - Floating `edge-toast` callouts (left semantic bar) & `mini-win` deliverable preview window (macOS 3-dot bar)
 import { studioPortrait, studioStage } from './studio-stage';
-import { memo, useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { createElement, memo, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Image, Platform, Pressable, ScrollView, View } from 'react-native';
+import type { StudioExternalPageRef } from './studio-model';
+import { useStudioFrame } from './use-studio-frame';
 import Svg, {
   Circle,
   Defs,
@@ -47,6 +49,83 @@ import { Text } from './ui-text';
 
 const P = STUDIO_PALETTE;
 
+export interface StudioCanvasPreviewArtifact {
+  kind: 'screen' | 'doc';
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  page?: StudioExternalPageRef | null;
+  safeUrl?: string | null;
+  pageId?: string;
+}
+
+const StudioMiniScreenThumb = memo(function StudioMiniScreenThumb({
+  page,
+  safeUrl,
+  title,
+  height,
+}: {
+  page: StudioExternalPageRef;
+  safeUrl: string;
+  title: string;
+  height: number;
+}) {
+  const frame = useStudioFrame(page, safeUrl, true);
+  if (Platform.OS !== 'web' || !frame.source) {
+    return (
+      <View
+        style={{
+          width: 76,
+          height,
+          borderRadius: radius.mark,
+          borderWidth: 1,
+          borderColor: P.border,
+          backgroundColor: P.insetBg,
+          alignItems: 'center',
+          justifyContent: 'center',
+          flexShrink: 0,
+        }}
+      >
+        <Ionicons name="tv-outline" size={14} color={P.cyan} />
+      </View>
+    );
+  }
+  return (
+    <View
+      pointerEvents="none"
+      style={{
+        width: 76,
+        height,
+        borderRadius: radius.mark,
+        overflow: 'hidden',
+        borderWidth: 1,
+        borderColor: P.borderBright,
+        backgroundColor: P.shellBg,
+        flexShrink: 0,
+      }}
+    >
+      {createElement('iframe', {
+        key: frame.key,
+        title,
+        ...frame.source,
+        sandbox: 'allow-scripts',
+        referrerPolicy: 'no-referrer',
+        onLoad: frame.onLoad,
+        onError: frame.onError,
+        style: {
+          width: 380,
+          height: 220,
+          border: 'none',
+          transform: 'scale(0.2)',
+          transformOrigin: 'top left',
+          pointerEvents: 'none',
+          backgroundColor: '#080B12',
+        },
+      })}
+    </View>
+  );
+});
+
 export interface StudioTopologyCanvasProps {
   topology: StudioTopologyLayout;
   selectedMemberId: string | null;
@@ -54,7 +133,19 @@ export interface StudioTopologyCanvasProps {
   boardHighlightedGroupId?: string | null;
   onSelectMember: (nodeId: string | null) => void;
   onClearCanvasSelection?: () => void;
+  onOpenScreenPreview?: (pageId: string) => void;
+  previewArtifact?: StudioCanvasPreviewArtifact | null;
   orgLabel: string;
+}
+
+/** Deterministic pixel-width estimate (CJK ~ 1.04em, Latin/digits ~ 0.62em) so we drop secondary
+ *  metadata before ellipsis truncation ever occurs — without shrinking font sizes. */
+function estTextWidth(text: string, fontSize: number): number {
+  let w = 0;
+  for (const ch of text) {
+    w += ch.charCodeAt(0) > 0xff ? fontSize * 1.04 : fontSize * 0.62;
+  }
+  return Math.ceil(w);
 }
 
 function toneToColor(tone: StudioArcTone): string {
@@ -465,15 +556,24 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
   onPress: () => void;
 }) {
   const { t } = useTranslation();
-  const statusDisplay = node.isFaulted
-    ? (node.member.faultReason ? `${t('studio.nodeFaulted')} · ${node.member.faultReason}` : t('studio.nodeFaulted'))
-    : node.isWorkingLive
-      ? (node.member.statusDetail ? `${t('studio.nodeWorkingLive')} · ${node.member.statusDetail}` : t('studio.nodeWorkingLive'))
-      : node.member.statusDetail
-        ? node.member.statusDetail
-        : node.member.status === 'online'
-          ? t('studio.nodeStatusOnline')
-          : t('studio.nodeStatusIdle');
+  const hasDot = node.isWorkingLive || node.isFaulted;
+  const maxStatusW = Math.max(24, node.width - 6 - (hasDot ? 8 : 0));
+  const fitsStatus = (txt: string) => estTextWidth(txt, 11) <= maxStatusW;
+  const statusDisplay = (() => {
+    if (node.isFaulted) {
+      const base = t('studio.nodeFaulted');
+      const full = node.member.faultReason ? `${base} · ${node.member.faultReason}` : base;
+      return fitsStatus(full) ? full : base;
+    }
+    if (node.isWorkingLive) {
+      const base = t('studio.nodeWorkingLive');
+      const full = node.member.statusDetail ? `${base} · ${node.member.statusDetail}` : base;
+      return fitsStatus(full) ? full : base;
+    }
+    const fallback = node.member.status === 'online' ? t('studio.nodeStatusOnline') : t('studio.nodeStatusIdle');
+    if (node.member.statusDetail && fitsStatus(node.member.statusDetail)) return node.member.statusDetail;
+    return fallback;
+  })();
 
   const statusColor = node.isFaulted
     ? P.fault
@@ -661,45 +761,55 @@ const SpecialistGroupBox = memo(function SpecialistGroupBox({
       <View
         style={{
           height: headingHeight,
-          paddingHorizontal: group.width < 180 ? 8 : 12,
+          paddingHorizontal: group.width < 220 ? 8 : 12,
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 8,
+          gap: group.width < 220 ? 4 : 8,
         }}
       >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flex: 1, minWidth: 0 }}>
           <View style={{ width: 3, height: 12, borderRadius: radius.inline, backgroundColor: accent.bar }} />
           <Text fixedSize numberOfLines={1} style={{ color: P.textBright, flexShrink: 1, fontSize: 12, fontWeight: '600' }}>
             {group.name}
           </Text>
         </View>
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 4,
-            paddingHorizontal: 7,
-            paddingVertical: 1,
-            borderRadius: radius.pill,
-            maxWidth: '45%',
-            backgroundColor: P.insetBg,
-            borderWidth: 1,
-            borderColor: P.borderSubtle,
-          }}
-        >
-          <View
-            style={{
-              width: 5,
-              height: 5,
-              borderRadius: radius.pill,
-              backgroundColor: group.onlineCount > 0 ? P.emerald : P.fault,
-            }}
-          />
-          <Text fixedSize numberOfLines={1} style={{ color: P.textSecondary, flexShrink: 1, fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
-            {group.width < 180 ? `${group.onlineCount}/${group.totalCount}` : group.badge}
-          </Text>
-        </View>
+        {(() => {
+          const onlineOnly = `${group.onlineCount}/${group.totalCount}`;
+          const padH = group.width < 220 ? 16 : 24;
+          const availHeaderW = group.width - padH - 12;
+          const titleW = estTextWidth(group.name, 12) + 8;
+          const fullBadgeW = estTextWidth(group.badge, 11) + 24;
+          const badgeText = titleW + fullBadgeW + 6 <= availHeaderW ? group.badge : onlineOnly;
+          return (
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 4,
+                paddingHorizontal: 6,
+                paddingVertical: 1,
+                borderRadius: radius.pill,
+                flexShrink: 0,
+                backgroundColor: P.insetBg,
+                borderWidth: 1,
+                borderColor: P.borderSubtle,
+              }}
+            >
+              <View
+                style={{
+                  width: 5,
+                  height: 5,
+                  borderRadius: radius.pill,
+                  backgroundColor: group.onlineCount > 0 ? P.emerald : P.fault,
+                }}
+              />
+              <Text fixedSize numberOfLines={1} style={{ color: P.textSecondary, fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
+                {badgeText}
+              </Text>
+            </View>
+          );
+        })()}
       </View>
     </View>
   );
@@ -712,14 +822,20 @@ export default function StudioTopologyCanvas({
   boardHighlightedGroupId,
   onSelectMember,
   onClearCanvasSelection,
+  onOpenScreenPreview,
+  previewArtifact,
 }: StudioTopologyCanvasProps) {
   const { t } = useTranslation();
   const gridId = useId().replace(/[^a-zA-Z0-9]/g, '') + 'grid';
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [manualScale, setManualScale] = useState<number | null>(null);
 
-  const topology = useMemo(() => studioStage(source, Math.max(0, viewport.width - 20),
-    Math.max(0, viewport.height - 54)), [source, viewport.width, viewport.height]);
+  const topology = useMemo(
+    () => studioStage(source, Math.max(0, viewport.width - 20), Math.max(0, viewport.height - 54), {
+      hasPreviewArtifact: Boolean(previewArtifact),
+    }),
+    [source, viewport.width, viewport.height, previewArtifact],
+  );
   const effectiveSelectedId = selectedMemberId ?? boardHighlightedNodeId ?? null;
   const highlight = useMemo(
     () => computeStudioHighlight(topology, effectiveSelectedId),
@@ -931,24 +1047,30 @@ export default function StudioTopologyCanvas({
                 })}
               </Svg>
 
-              {/* Layer 2B: Floating dark glass `edge-toast` callouts (left semantic bar) & `mini-win` card */}
-              {topology.callouts.map(({ link, x, y, width, height }, idx) => {
+              {/* Layer 2B: Floating dark glass `edge-toast` & real-artifact `mini-win` cards in inter-group handoff corridors */}
+              {topology.callouts.map(({ link, kind, x, y, width, height }) => {
                 const isActive = highlight.activeLinkIds.has(link.id);
                 const accentCol = linkToneToColor(link.tone);
                 const nameOf = (id: string) => topology.allNodes.find(n => n.nodeId === id)?.displayName ?? id;
                 const fromName = nameOf(link.fromNodeId);
                 const toName = nameOf(link.toNodeId);
                 const label = `${fromName} → ${toName}`;
-                const isMiniWin = idx === 1 && width >= 140;
+                const isMiniWin = kind === 'preview' && width >= 140;
+                const showLiveScreen = isMiniWin && height >= 58 && previewArtifact?.kind === 'screen' && Boolean(previewArtifact.page && previewArtifact.safeUrl);
+                const showDocExcerpt = isMiniWin && height >= 58 && previewArtifact?.kind === 'doc';
                 return (
                   <Pressable
-                    key={`callout-${link.id}`}
+                    key={`callout-${link.id}-${kind}`}
                     testID={`studio-link-callout-${link.id}`}
                     accessibilityRole="button"
-                    accessibilityLabel={`${label} · ${link.label}`}
+                    accessibilityLabel={`${label} · ${previewArtifact?.title ?? link.label}`}
                     onPress={e => {
                       e?.stopPropagation?.();
-                      onSelectMember(link.toNodeId);
+                      if (showLiveScreen && previewArtifact?.pageId && onOpenScreenPreview) {
+                        onOpenScreenPreview(previewArtifact.pageId);
+                      } else {
+                        onSelectMember(link.toNodeId);
+                      }
                     }}
                     style={({ pressed }) => ({
                       position: 'absolute',
@@ -960,11 +1082,11 @@ export default function StudioTopologyCanvas({
                       borderWidth: 1,
                       borderColor: isMiniWin ? P.borderBright : P.border,
                       backgroundColor: pressed ? P.cardHoverBg : P.calloutCardBg,
-                      opacity: isActive ? 0.97 : highlight.dimOpacity,
+                      opacity: isActive ? 0.98 : highlight.dimOpacity,
                       overflow: 'hidden',
                       flexDirection: isMiniWin ? 'column' : 'row',
                       ...(Platform.OS === 'web'
-                        ? ({ boxShadow: '0 6px 20px rgba(0, 0, 0, 0.45)' } as any)
+                        ? ({ boxShadow: '0 8px 22px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(148,163,184,0.08)' } as any)
                         : null),
                     })}
                   >
@@ -973,7 +1095,7 @@ export default function StudioTopologyCanvas({
                         {/* macOS 3-dot mini-win topbar */}
                         <View
                           style={{
-                            height: 18,
+                            height: 20,
                             paddingHorizontal: 7,
                             flexDirection: 'row',
                             alignItems: 'center',
@@ -989,18 +1111,70 @@ export default function StudioTopologyCanvas({
                           <Text fixedSize numberOfLines={1} style={{ color: accentCol, fontSize: 11, fontWeight: '600', marginLeft: 3, flex: 1 }}>
                             {fromName} → {toName}
                           </Text>
+                          {previewArtifact?.badge ? (
+                            <View style={{ paddingHorizontal: 4, paddingVertical: 0.5, borderRadius: radius.inline, backgroundColor: P.purpleSoft, borderWidth: 1, borderColor: P.purpleBorder }}>
+                              <Text fixedSize numberOfLines={1} style={{ color: P.purple, fontSize: 11, lineHeight: 13, fontWeight: '600' }}>
+                                {previewArtifact.badge}
+                              </Text>
+                            </View>
+                          ) : null}
                         </View>
-                        <View style={{ flex: 1, paddingHorizontal: 8, justifyContent: 'center' }}>
-                          <Text fixedSize numberOfLines={1} style={{ color: P.text, fontSize: 11, fontWeight: '500' }}>
-                            {link.label}
-                          </Text>
-                        </View>
+                        {showLiveScreen && previewArtifact?.page && previewArtifact.safeUrl ? (
+                          <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 7, paddingVertical: 4 }}>
+                            <StudioMiniScreenThumb
+                              page={previewArtifact.page}
+                              safeUrl={previewArtifact.safeUrl}
+                              title={previewArtifact.title}
+                              height={Math.max(36, height - 28)}
+                            />
+                            <View style={{ flex: 1, minWidth: 0, justifyContent: 'center', gap: 2 }}>
+                              <Text fixedSize numberOfLines={1} style={{ color: P.textBright, fontSize: 11, lineHeight: 14, fontWeight: '600' }}>
+                                {previewArtifact.title}
+                              </Text>
+                              <Text fixedSize numberOfLines={2} style={{ color: P.textSecondary, fontSize: 11, lineHeight: 13 }}>
+                                {previewArtifact.subtitle || link.label}
+                              </Text>
+                            </View>
+                          </View>
+                        ) : showDocExcerpt && previewArtifact ? (
+                          <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, paddingVertical: 4 }}>
+                            <View
+                              style={{
+                                width: 24,
+                                height: 28,
+                                borderRadius: radius.mark,
+                                backgroundColor: P.insetBg,
+                                borderWidth: 1,
+                                borderColor: P.borderBright,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                flexShrink: 0,
+                              }}
+                            >
+                              <Ionicons name="document-text-outline" size={13} color={accentCol} />
+                            </View>
+                            <View style={{ flex: 1, minWidth: 0, justifyContent: 'center', gap: 1 }}>
+                              <Text fixedSize numberOfLines={1} style={{ color: P.textBright, fontSize: 11, lineHeight: 14, fontWeight: '600' }}>
+                                {previewArtifact.title}
+                              </Text>
+                              <Text fixedSize numberOfLines={2} style={{ color: P.textSecondary, fontSize: 11, lineHeight: 13 }}>
+                                {previewArtifact.subtitle || link.label}
+                              </Text>
+                            </View>
+                          </View>
+                        ) : (
+                          <View style={{ flex: 1, paddingHorizontal: 8, justifyContent: 'center' }}>
+                            <Text fixedSize numberOfLines={1} style={{ color: P.text, fontSize: 11, fontWeight: '500' }}>
+                              {link.label}
+                            </Text>
+                          </View>
+                        )}
                       </>
                     ) : (
                       <>
                         {/* Left 3px colored semantic accent strip (`edge-toast`) */}
                         <View style={{ width: 3, backgroundColor: accentCol }} />
-                        <View style={{ flex: 1, minWidth: 0, paddingHorizontal: 8, paddingVertical: 6, justifyContent: 'center', gap: 2 }}>
+                        <View style={{ flex: 1, minWidth: 0, paddingHorizontal: 8, paddingVertical: 5, justifyContent: 'center', gap: 2 }}>
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                             <Text fixedSize numberOfLines={1} style={{ color: accentCol, flexShrink: 1, fontSize: 11, fontWeight: '600' }}>{fromName}</Text>
                             <Ionicons name="arrow-forward" size={11} color={accentCol} />

@@ -5,7 +5,7 @@
 import { useId, useMemo, useState } from 'react';
 import { Platform, Pressable, View } from 'react-native';
 import Svg, { Circle, Defs, G, Line, Path, Pattern, Polygon, RadialGradient, Rect, Stop } from 'react-native-svg';
-import { StudioOpenArcAvatar } from './StudioTopologyCanvas';
+import { StudioOpenArcAvatar, type StudioCanvasPreviewArtifact } from './StudioTopologyCanvas';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { studioOverview } from './studio-layout';
@@ -51,11 +51,20 @@ function buildArrowChevron(endX: number, endY: number, fromX: number, fromY: num
   return `${f(endX)},${f(endY)} ${f(bx + px * halfW)},${f(by + py * halfW)} ${f(bx + ux * 1.4)},${f(by + uy * 1.4)} ${f(bx - px * halfW)},${f(by - py * halfW)}`;
 }
 
-export default function StudioOverview({ topology, selectedId, onSelect, onClear }: {
+export default function StudioOverview({
+  topology,
+  selectedId,
+  onSelect,
+  onClear,
+  previewArtifact,
+  onOpenScreenPreview,
+}: {
   topology: StudioTopologyLayout;
   selectedId: string | null;
   onSelect: (id: string) => void;
   onClear: () => void;
+  previewArtifact?: StudioCanvasPreviewArtifact | null;
+  onOpenScreenPreview?: (pageId: string) => void;
 }) {
   const { t } = useTranslation();
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -121,7 +130,7 @@ export default function StudioOverview({ topology, selectedId, onSelect, onClear
     const laneCols = col2Peers.length > 0 ? 2 : 1;
     const laneW = Math.floor((rightAreaW - (laneCols - 1) * colGap) / laneCols);
     const headerH = 28;
-    const laneGapY = 14;
+    const laneGapY = height >= 480 ? 74 : 14;
 
     const buildColLanes = (colPeers: StudioCanvasNode[], colIndex: 1 | 2): LayeredGroupLane[] => {
       if (colPeers.length === 0) return [];
@@ -171,11 +180,13 @@ export default function StudioOverview({ topology, selectedId, onSelect, onClear
           const tileY = curY + headerH + innerPadY + Math.max(0, Math.floor((innerH - totalGridH) / 2)) + r * (tileH + 8);
           const cx = tileX + tileW / 2;
           const cy = tileY + Math.round(ringSize / 2) + 4;
+          // Anchor endpoints right on the visible 270° outer ring edge (+4px) instead of transparent tile margin.
+          const ringR = Math.round(ringSize / 2) + 4;
           nodeCenters.set(n.nodeId, {
             x: cx,
             y: cy,
-            leftPort: tileX - 2,
-            rightPort: tileX + tileW + 2,
+            leftPort: cx - ringR,
+            rightPort: cx + ringR,
             topPort: tileY,
             bottomPort: tileY + tileH,
           });
@@ -198,18 +209,60 @@ export default function StudioOverview({ topology, selectedId, onSelect, onClear
       return out;
     };
 
-    const lanes = [...buildColLanes(col1Peers, 1), ...buildColLanes(col2Peers, 2)];
+    const col1Lanes = buildColLanes(col1Peers, 1);
+    const col2Lanes = buildColLanes(col2Peers, 2);
+    const lanes = [...col1Lanes, ...col2Lanes];
 
-    // Place up to 2 crisp floating callouts strictly in the open space above/below the Left Commander Card
-    // (guaranteed ZERO overlap with any node, group box, or horizontal Bézier curve!).
+    // Place floating `edge-toast` & real-artifact `mini-win` inside the inter-lane handoff corridors
+    // (NOT pinned rigidly above/below the Left Commander Card), strictly 0 overlap with nodes/headers.
     const callouts: Array<{ link: typeof links[number]; from: string; to: string; peer: string; x: number; y: number; width: number; height: number; isMiniWin: boolean }> = [];
     const nameMap = new Map(visible.map(n => [n.nodeId, n.displayName]));
     const labeledLinks = links.filter(l => l.label && (l.fromNodeId === commander.nodeId || l.toNodeId === commander.nodeId));
-    const calloutSlots = [
-      { y: cmdBox.y - 58, h: 48, isMiniWin: false },
-      { y: cmdBox.y + cmdBox.height + 10, h: 52, isMiniWin: cmdBox.width >= 164 },
-    ];
-    for (const slot of calloutSlots) {
+
+    const corridorSlots: Array<{ x: number; y: number; w: number; h: number; isMiniWin: boolean }> = [];
+    if (laneGapY >= 64) {
+      if (col1Lanes.length >= 2) {
+        const gapTop = col1Lanes[0].y + col1Lanes[0].height;
+        const gapH = col1Lanes[1].y - gapTop;
+        const w = Math.min(232, Math.max(168, col1Lanes[0].width - 32));
+        const h = 44;
+        if (gapH >= h + 16) {
+          corridorSlots.push({
+            x: Math.round(col1Lanes[0].x + (col1Lanes[0].width - w) / 2),
+            // Seat in the lower half of the inter-lane gap, leaving a 24px+ unobstructed curve lane above
+            y: Math.round(gapTop + gapH - h - 5),
+            w,
+            h,
+            isMiniWin: false,
+          });
+        }
+      }
+      if (col2Lanes.length >= 2) {
+        const gapTop = col2Lanes[0].y + col2Lanes[0].height;
+        const gapH = col2Lanes[1].y - gapTop;
+        const w = Math.min(258, Math.max(188, col2Lanes[0].width - 20));
+        const h = Math.min(64, gapH - 10);
+        if (h >= 48) {
+          corridorSlots.push({
+            x: Math.round(col2Lanes[0].x + (col2Lanes[0].width - w) / 2),
+            y: Math.round(gapTop + (gapH - h) / 2),
+            w,
+            h,
+            isMiniWin: true,
+          });
+        }
+      }
+    }
+
+    // Fallback to open Commander top/bottom space only when viewport is too short for inter-lane corridors
+    if (corridorSlots.length === 0) {
+      corridorSlots.push(
+        { x: cmdBox.x, y: cmdBox.y - 58, w: cmdBox.width, h: 48, isMiniWin: false },
+        { x: cmdBox.x, y: cmdBox.y + cmdBox.height + 10, w: cmdBox.width, h: 52, isMiniWin: cmdBox.width >= 164 },
+      );
+    }
+
+    for (const slot of corridorSlots) {
       const link = labeledLinks[callouts.length];
       if (!link) break;
       if (slot.y < 8 || slot.y + slot.h > height - 8) continue;
@@ -219,9 +272,9 @@ export default function StudioOverview({ topology, selectedId, onSelect, onClear
         from: nameMap.get(link.fromNodeId) ?? link.fromNodeId,
         to: nameMap.get(link.toNodeId) ?? link.toNodeId,
         peer,
-        x: cmdBox.x,
+        x: slot.x,
         y: slot.y,
-        width: cmdBox.width,
+        width: slot.w,
         height: slot.h,
         isMiniWin: slot.isMiniWin,
       });
@@ -300,7 +353,7 @@ export default function StudioOverview({ topology, selectedId, onSelect, onClear
       const pull = Math.max(36, Math.abs(endX - startX) * 0.45);
       const dir = forward ? 1 : -1;
 
-      const bends = [0, -26, 26, -54, 54, -88, 88, -124, 124, -162, 162];
+      const bends = [0, -26, 26, -54, 54, -88, 88, -124, 124, -162, 162, -204, 204];
       let chosen: { cx1: number; cy1: number; cx2: number; cy2: number } | null = null;
       for (const b of bends) {
         const cx1 = startX + dir * pull;
@@ -312,12 +365,60 @@ export default function StudioOverview({ topology, selectedId, onSelect, onClear
           break;
         }
       }
-      if (!chosen) continue;
+      // Asymmetric S-curve fallback (lets cross-column curves glide cleanly over/under corridor cards!)
+      if (!chosen) {
+        const asym: Array<[number, number]> = [
+          [-32, -32], [-18, -48], [24, -42], [72, -36], [108, -20], [140, 10], [-72, 36], [-108, 20], [160, 60], [-140, -60], [200, 110],
+        ];
+        for (const [b1, b2] of asym) {
+          const cx1 = startX + dir * pull;
+          const cy1 = startY + b1;
+          const cx2 = endX - dir * pull;
+          const cy2 = endY + b2;
+          if (!hitsAny(startX, startY, cx1, cy1, cx2, cy2, endX, endY, link.fromNodeId, link.toNodeId)) {
+            chosen = { cx1, cy1, cx2, cy2 };
+            break;
+          }
+        }
+      }
+      // 2-span smooth cubic spline through the open Col 1 inter-lane corridor if single-arc is blocked
+      let customD: string | null = null;
+      let customMid: { x: number; y: number } | null = null;
+      let customNearEnd: { x: number; y: number } | null = null;
+      if (!chosen) {
+        const col1 = layout.lanes.filter(l => l.column === 1);
+        const riverYs = col1.length >= 2
+          ? [col1[0].y + col1[0].height + 10, col1[0].y + col1[0].height + 16, Math.round(height * 0.5)]
+          : [Math.round(height * 0.5), 14, height - 14];
+        const midXs = col1.length >= 2
+          ? [col1[0].x + col1[0].width * 0.5, (startX + endX) / 2, col1[0].x + col1[0].width + 24]
+          : [(startX + endX) / 2];
+        outerRiver: for (const ry of riverYs) {
+          for (const midX of midXs) {
+            const p1x = startX + dir * Math.max(24, Math.abs(midX - startX) * 0.35);
+            const p2x = midX - dir * Math.max(28, Math.abs(midX - startX) * 0.55);
+            const p3x = midX + dir * Math.max(28, Math.abs(endX - midX) * 0.45);
+            const p4x = endX - dir * Math.max(24, Math.abs(endX - midX) * 0.45);
+            // Lift straight into the open upper river lane BEFORE crossing the corridor card
+            if (
+              !hitsAny(startX, startY, p1x, ry, p2x, ry, midX, ry, link.fromNodeId, link.toNodeId)
+              && !hitsAny(midX, ry, p3x, ry, p4x, endY + (ry - endY) * 0.25, endX, endY, link.fromNodeId, link.toNodeId)
+            ) {
+              const f2 = (n: number) => Number(n.toFixed(1));
+              customD = `M ${f2(startX)} ${f2(startY)} C ${f2(p1x)} ${f2(ry)}, ${f2(p2x)} ${f2(ry)}, ${f2(midX)} ${f2(ry)} C ${f2(p3x)} ${f2(ry)}, ${f2(p4x)} ${f2(endY + (ry - endY) * 0.25)}, ${f2(endX)} ${f2(endY)}`;
+              customMid = { x: midX, y: ry };
+              customNearEnd = cubicPt(midX, ry, p3x, ry, p4x, endY + (ry - endY) * 0.25, endX, endY, 0.94);
+              break outerRiver;
+            }
+          }
+        }
+      }
+      if (!chosen && !customD) continue;
 
-      const mid = cubicPt(startX, startY, chosen.cx1, chosen.cy1, chosen.cx2, chosen.cy2, endX, endY, 0.5);
-      const nearEnd = cubicPt(startX, startY, chosen.cx1, chosen.cy1, chosen.cx2, chosen.cy2, endX, endY, 0.94);
+      const mid = customMid ?? cubicPt(startX, startY, chosen!.cx1, chosen!.cy1, chosen!.cx2, chosen!.cy2, endX, endY, 0.5);
+      const nearEnd = customNearEnd ?? cubicPt(startX, startY, chosen!.cx1, chosen!.cy1, chosen!.cx2, chosen!.cy2, endX, endY, 0.94);
       const f = (n: number) => Number(n.toFixed(1));
-      const d = `M ${f(startX)} ${f(startY)} C ${f(chosen.cx1)} ${f(chosen.cy1)}, ${f(chosen.cx2)} ${f(chosen.cy2)}, ${f(endX)} ${f(endY)}`;
+      const d = customD ?? `M ${f(startX)} ${f(startY)} C ${f(chosen!.cx1)} ${f(chosen!.cy1)}, ${f(chosen!.cx2)} ${f(chosen!.cy2)}, ${f(endX)} ${f(endY)}`;
       const color = link.action === 'ack' || link.action === 'merge'
         ? P.emerald
         : link.action === 'push_branch'
@@ -460,16 +561,25 @@ export default function StudioOverview({ topology, selectedId, onSelect, onClear
             })}
           </Svg>
 
-          {/* Layer 4: Floating `edge-toast` & `mini-win` Callouts in open slots above/below Commander */}
+          {/* Layer 4: Floating `edge-toast` & real-artifact `mini-win` cards in inter-lane handoff corridors */}
           {layout.callouts.map(({ link, peer, from, to, x, y, width: cw, height: ch, isMiniWin }, index) => {
             const accentCol = link.action === 'ack' || link.action === 'merge' ? P.emerald : link.action === 'push_branch' ? P.purple : P.blue;
+            const showDocPreview = isMiniWin && ch >= 56 && previewArtifact?.kind === 'doc';
+            const showScreenPreview = isMiniWin && ch >= 56 && previewArtifact?.kind === 'screen' && Boolean(previewArtifact.page && previewArtifact.safeUrl);
             return (
               <Pressable
                 key={link.id}
                 testID={`studio-overview-event-${index}`}
                 accessibilityRole="button"
-                accessibilityLabel={`${from} → ${to} · ${link.label}`}
-                onPress={e => { e?.stopPropagation?.(); onSelect(peer); }}
+                accessibilityLabel={`${from} → ${to} · ${previewArtifact?.title ?? link.label}`}
+                onPress={e => {
+                  e?.stopPropagation?.();
+                  if (showScreenPreview && previewArtifact?.pageId && onOpenScreenPreview) {
+                    onOpenScreenPreview(previewArtifact.pageId);
+                  } else {
+                    onSelect(peer);
+                  }
+                }}
                 style={({ pressed }) => ({
                   position: 'absolute',
                   left: x,
@@ -482,22 +592,45 @@ export default function StudioOverview({ topology, selectedId, onSelect, onClear
                   backgroundColor: pressed ? P.cardHoverBg : P.calloutCardBg,
                   overflow: 'hidden',
                   flexDirection: isMiniWin ? 'column' : 'row',
-                  ...(Platform.OS === 'web' ? ({ boxShadow: '0 6px 18px rgba(0,0,0,0.45)' } as any) : null),
+                  ...(Platform.OS === 'web' ? ({ boxShadow: '0 8px 20px rgba(0,0,0,0.5)' } as any) : null),
                 })}
               >
                 {isMiniWin ? (
                   <>
-                    <View style={{ height: 18, paddingHorizontal: 7, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: P.insetBg, borderBottomWidth: 1, borderBottomColor: P.borderSubtle }}>
+                    <View style={{ height: 20, paddingHorizontal: 7, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: P.insetBg, borderBottomWidth: 1, borderBottomColor: P.borderSubtle }}>
                       <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: P.roseStrong }} />
                       <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: P.amberStrong }} />
                       <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: P.emeraldStrong }} />
                       <Text fixedSize numberOfLines={1} style={{ color: accentCol, fontSize: 11, fontWeight: '600', marginLeft: 3, flex: 1 }}>
                         {from} → {to}
                       </Text>
+                      {previewArtifact?.badge ? (
+                        <View style={{ paddingHorizontal: 4, paddingVertical: 0.5, borderRadius: radius.inline, backgroundColor: P.purpleSoft, borderWidth: 1, borderColor: P.purpleBorder }}>
+                          <Text fixedSize numberOfLines={1} style={{ color: P.purple, fontSize: 11, lineHeight: 13, fontWeight: '600' }}>
+                            {previewArtifact.badge}
+                          </Text>
+                        </View>
+                      ) : null}
                     </View>
-                    <View style={{ flex: 1, paddingHorizontal: 8, justifyContent: 'center' }}>
-                      <Text fixedSize numberOfLines={1} style={{ color: P.text, fontSize: 11, fontWeight: '500' }}>{link.label}</Text>
-                    </View>
+                    {showDocPreview && previewArtifact ? (
+                      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, paddingVertical: 3 }}>
+                        <View style={{ width: 22, height: 26, borderRadius: radius.mark, backgroundColor: P.insetBg, borderWidth: 1, borderColor: P.borderBright, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                          <Ionicons name="document-text-outline" size={12} color={accentCol} />
+                        </View>
+                        <View style={{ flex: 1, minWidth: 0, justifyContent: 'center', gap: 1 }}>
+                          <Text fixedSize numberOfLines={1} style={{ color: P.textBright, fontSize: 11, lineHeight: 13, fontWeight: '600' }}>
+                            {previewArtifact.title}
+                          </Text>
+                          <Text fixedSize numberOfLines={1} style={{ color: P.textSecondary, fontSize: 11, lineHeight: 13 }}>
+                            {previewArtifact.subtitle || link.label}
+                          </Text>
+                        </View>
+                      </View>
+                    ) : (
+                      <View style={{ flex: 1, paddingHorizontal: 8, justifyContent: 'center' }}>
+                        <Text fixedSize numberOfLines={1} style={{ color: P.text, fontSize: 11, fontWeight: '500' }}>{link.label}</Text>
+                      </View>
+                    )}
                   </>
                 ) : (
                   <>

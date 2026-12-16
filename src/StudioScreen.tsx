@@ -10,13 +10,15 @@ import './i18n-studio';
 import StudioProjectBoard from './StudioProjectBoard';
 import StudioRightHud from './StudioRightHud';
 import StudioScreenPreviewModal from './StudioScreenPreviewModal';
-import StudioTopologyCanvas from './StudioTopologyCanvas';
+import StudioTopologyCanvas, { type StudioCanvasPreviewArtifact } from './StudioTopologyCanvas';
 import StudioOverview from './StudioOverview';
 import { studioLayout } from './studio-layout';
 import { buildStudioTopology, computeStudioProgressStages } from './studio-canvas-model';
 import {
+  buildSafeScreenPageUrl,
   resolveBoardCardTarget,
   resolveTopSearchNodeId,
+  selectLiveDualScreens,
   type StudioBoardFilter,
 } from './studio-hud-board-model';
 import {
@@ -201,6 +203,69 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   const handleOpenScreenPreview = useCallback((page: StudioExternalPageRef) => {
     setPreviewPageId(page.id);
   }, []);
+
+  const handleOpenScreenPreviewById = useCallback((pageId: string) => {
+    setPreviewPageId(pageId);
+  }, []);
+
+  // Derive an authentic, zero-fabrication canvas corridor preview artifact:
+  //   1. When external live screens are available (e.g. MES), embed the real sandboxed live screen thumbnail.
+  //   2. Otherwise, when live handoff events carry a real deliverable or requirement excerpt, embed a doc/PR snippet.
+  //   3. When no trusted association exists, return null (never fabricate).
+  const canvasPreviewArtifact = useMemo<StudioCanvasPreviewArtifact | null>(() => {
+    if (
+      data.externalSnapshot?.pages?.length
+      && data.externalStatus !== 'unauthorized'
+      && data.externalStatus !== 'offline'
+    ) {
+      const livePage = selectLiveDualScreens(data.externalSnapshot.pages)[0];
+      const safeUrl = livePage ? buildSafeScreenPageUrl(data.externalSnapshot.baseUrl, livePage) : null;
+      if (livePage && safeUrl) {
+        const labeledLinks = topology.links.filter(l => l.label && !l.dashed);
+        const linkedSummary = labeledLinks[1]?.label ?? labeledLinks[0]?.label;
+        return {
+          kind: 'screen',
+          title: livePage.name || livePage.id,
+          subtitle: linkedSummary,
+          badge: 'LIVE',
+          page: livePage,
+          safeUrl,
+          pageId: livePage.id,
+        };
+      }
+    }
+    const activeReq = boardItems.find(it => it.column === 'doing') ?? boardItems[0];
+    const evWithDeliverable = data.liveFlowEvents.find(ev => ev.deliverables && ev.deliverables.length > 0);
+    if (evWithDeliverable) {
+      const d = evWithDeliverable.deliverables[0];
+      const msg = evWithDeliverable.message_preview?.trim() || '';
+      const reply = evWithDeliverable.reply_preview?.trim() || '';
+      const reqTitle = activeReq?.title?.trim() || '';
+      const title = reqTitle || msg || `${evWithDeliverable.from_name} → ${evWithDeliverable.to_name}`;
+      const subtitle = (reply && reply !== title)
+        ? reply
+        : (msg && msg !== title)
+          ? msg
+          : `${evWithDeliverable.from_name} → ${evWithDeliverable.to_name}`;
+      return {
+        kind: 'doc',
+        badge: d.label,
+        title,
+        subtitle,
+      };
+    }
+    if (activeReq && data.liveFlowEvents.length > 0) {
+      const ev = data.liveFlowEvents[0];
+      const msg = ev.message_preview?.trim() || '';
+      return {
+        kind: 'doc',
+        badge: activeReq.seq != null ? `#${activeReq.seq}` : activeReq.code,
+        title: activeReq.title,
+        subtitle: (msg && msg !== activeReq.title) ? msg : activeReq.ownerLabel || undefined,
+      };
+    }
+    return null;
+  }, [data.externalSnapshot, data.externalStatus, data.liveFlowEvents, boardItems, topology.links]);
 
   const mapControls = topology.allNodes.length > 0 && !data.loading && (largeNetwork || graphMode !== null) ? (
     <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: wide ? 0 : 12, gap: 12,
@@ -709,7 +774,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                     <StudioOverview topology={topology}
                       selectedId={selectedMemberId ?? boardHighlight?.ownerNodeId ?? searchHighlightNodeId}
                       onSelect={nodeId => nodeId === selectedMemberId ? handleClearCanvasSelection() : handleSelectMember(nodeId)}
-                      onClear={handleClearCanvasSelection} />
+                      onClear={handleClearCanvasSelection}
+                      previewArtifact={canvasPreviewArtifact}
+                      onOpenScreenPreview={handleOpenScreenPreviewById} />
                   ) : (
                     <StudioTopologyCanvas
                       topology={topology}
@@ -718,6 +785,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                       boardHighlightedGroupId={boardHighlight?.groupId ?? null}
                       onSelectMember={handleSelectMember}
                       onClearCanvasSelection={handleClearCanvasSelection}
+                      onOpenScreenPreview={handleOpenScreenPreviewById}
+                      previewArtifact={canvasPreviewArtifact}
                       orgLabel={data.selectedOrg.pathLabel}
                     />
                   )}
