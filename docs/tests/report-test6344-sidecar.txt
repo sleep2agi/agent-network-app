@@ -1,0 +1,26 @@
+ANet #6344 | Desktop local Hub version embedding
+
+The existing sidecar builder only rewrote an inline SERVER_VERSION IIFE.
+Reproduced with npm pack from the merged Hub commit 5f221662bc0638d04bfac78540de4026afcc1956:
+  Error: CommHub version block changed; refusing an unversioned sidecar build
+This is a private dry run of main. The candidate tarball is not the published
+0.9.7, which predates the plugin. Nothing was published or installed for users.
+
+The new build changes only the shared version input in the temporary copy.
+The server's version-source diagnostics stay intact. Pins, manifest, signature
+and size checks, native supervisor and database migration code are unchanged.
+
+Isolated Linux x86_64 Docker, Node 22, Bun 1.3.14, no network, throwaway HOME:
+- src/local-hub-sidecar.test.ts passed for the inline and new resolver, unknown,
+  duplicate and commented hooks and non-exact version. No production DB used.
+- npm ci from the unchanged lock: preview.128 compiled at 96,336,000 bytes.
+- Disposable fixture substituting the tarball and its matching integrity:
+  main above compiled at 97,826,944 bytes. Both below 110 MiB.
+- Started both compiled executables with a conflicting runtime version variable.
+  Both returned the pinned version, secured and v3. The newer one reported
+  embedded_env. A test local-admin registered on the old sidecar, then logged
+  in twice on the newer one with the same database and network.
+- Plugin absent after upgrade. Install and scene toggle alone stayed inactive.
+  Master on/off and uninstall passed. Still absent on restart.
+- This is not a signed Windows/macOS installer, Rust keyring or production test.
+  Moving the actual pin waits for a published Hub built from compatible main.
