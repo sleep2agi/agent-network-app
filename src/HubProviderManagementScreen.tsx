@@ -179,8 +179,10 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const [rows, setRows] = useState<HubProvider[] | null>(null);
   const [authMe, setAuthMe] = useState<AuthMe | null>(null);
   const [subRefreshNonce, setSubRefreshNonce] = useState(0);
-  const [daemons, setDaemons] = useState<HostSupervisorDaemon[] | null>(null);
-  const [v2Nodes, setV2Nodes] = useState<HubNode[] | null>(null);
+  // undefined = pending, null = unavailable, [] = confirmed empty.
+  const [daemons, setDaemons] = useState<HostSupervisorDaemon[] | null>();
+  const [v2Nodes, setV2Nodes] = useState<HubNode[] | null>();
+  const [versionsReady, setVersionsReady] = useState(false);
   const [v2ApplyingId, setV2ApplyingId] = useState<string | null>(null);
   const v2Delivery = useRef<AbortController | null>(null);
   const [v2RecheckingIds, setV2RecheckingIds] = useState<Record<string, boolean>>({});
@@ -217,7 +219,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   };
   const [loading, setLoading] = useState(true);
   const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [writing, setBusy] = useState(false);
+  // Keep the previous rows in place during a refresh, with stale actions disabled.
+  const busy = writing || (loading && rows !== null);
   const [activeSubmitMode, setActiveSubmitMode] = useState<'save_and_test' | 'save_only' | null>(null);
   const [saveTest, setSaveTest] = useState<SaveTestState>(IDLE_SAVE_TEST);
   const [pendingUnconfirmedByKey, setPendingUnconfirmedByKey] = useState<Record<string, PendingUnconfirmedLock>>({});
@@ -245,6 +249,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const pendingFocusFieldRef = useRef<HubProviderFieldKey | null>(null);
   const controller = useRef<AbortController | null>(null);
   const reading = useRef<AbortController | null>(null);
+  const inventoryEpoch = useRef(0);
   const secretsReading = useRef<AbortController | null>(null);
   const bindingsReading = useRef<AbortController | null>(null);
   const testingCtrl = useRef<AbortController | null>(null);
@@ -401,9 +406,12 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     saveFlowEpoch.current += 1;
     cardTestEpoch.current += 1;
     setLoading(true);
-    setRows(null);
-    setDaemons(null);
-    setV2Nodes(null);
+    setDaemons(undefined);
+    setV2Nodes(undefined);
+    setVersionsReady(false);
+    setAuthMe(null);
+    setSecretNames(null);
+    setSecretReferences(false);
     choose(null);
     setPreviewTargets(false);
     setTargetQuery('');
@@ -421,27 +429,47 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     setSyncSelection([]);
     setSyncSummaryNote(null);
     setSyncReceipts({});
-    const [catalog, hosts, names, nodeList, statusRes, meRes] = await Promise.all([
-      readHubProviderCatalogInfo(cfg, ctrl.signal),
-      fetchHostSupervisors(cfg),
-      readHubTokenNames(cfg, ctrl.signal),
-      fetchHubNodes(cfg, { light: true }).catch(() => null),
-      Promise.resolve().then(() => fetchNodeStatus(cfg)).catch(() => null),
-      fetchAuthMe(cfg).catch(() => null),
-    ]);
+    // The catalog has its own request. A host timeout, a slow directory, or
+    // a permissions lookup must never hide configurations already returned.
+    const catalogRead = readHubProviderCatalogInfo(cfg, ctrl.signal);
+    const epoch = ++inventoryEpoch.current;
+    const current = () => live.current && inventoryEpoch.current === epoch;
+    void fetchAuthMe(cfg).catch(() => null).then(me => {
+      if (current()) setAuthMe(me);
+    });
+    void loadSecretNames();
+    void fetchHostSupervisors(cfg).catch(() => null).then(hosts => {
+      if (!current()) return;
+      setDaemons(hosts?.ok ? hosts.daemons.filter(d => d.online === true && typeof d.daemon_node_id === 'string') : null);
+    });
+    void fetchHubNodes(cfg, { light: true }).catch(() => null).then(list => {
+      if (current()) setV2Nodes(list ? filterOpenCodeV2Nodes(list.nodes) : null);
+    });
+
+    const catalog = await catalogRead;
     if (ctrl.signal.aborted || !live.current) return;
-    setAuthMe(meRes);
     commitCatalogRows(catalog?.providers ?? null);
     setSecretReferences(catalog?.secretReferences === true);
-    setSecretNames(names);
-    setDaemons(hosts.ok ? hosts.daemons.filter(d => d.online === true && typeof d.daemon_node_id === 'string') : null);
-    setV2Nodes(nodeList ? enrichNodesWithStatusVersions(filterOpenCodeV2Nodes(nodeList.nodes), statusRes?.sessions) : []);
     setLoading(false);
-    setNote(catalog === null ? 'hubProvider.unconfirmed' : '');
+    setNote('');
   };
 
-  const refreshSecretListOnly = async () => {
-    if (refreshingSecrets || busy) return;
+  // Full session status can be large. Only read it for visible V2 targets,
+  // and keep the version gate closed until that read settles.
+  const needVersions = !!(provider || previewTargets) && !!v2Nodes?.length && !versionsReady;
+  useEffect(() => {
+    if (!needVersions) return;
+    let cancelled = false;
+    const epoch = inventoryEpoch.current;
+    void Promise.resolve().then(() => fetchNodeStatus(cfg)).catch(() => null).then(status => {
+      if (cancelled || !live.current || inventoryEpoch.current !== epoch) return;
+      setV2Nodes(current => current && enrichNodesWithStatusVersions(current, status?.sessions));
+      setVersionsReady(true);
+    });
+    return () => { cancelled = true; };
+  }, [needVersions]);
+
+  const loadSecretNames = async () => {
     secretsReading.current?.abort();
     const ctrl = new AbortController();
     secretsReading.current = ctrl;
@@ -451,7 +479,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       if (ctrl.signal.aborted || !live.current) return;
       setSecretNames(names);
     } finally {
-      if (live.current) setRefreshingSecrets(false);
+      if (live.current && secretsReading.current === ctrl) setRefreshingSecrets(false);
     }
   };
 
@@ -1062,7 +1090,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   /** Read-only reconciliation for a pending `save_unconfirmed` intent (0 writes, 0 tests). */
   const reconcileUnconfirmedSave = async (overrideIntent?: HubProviderPendingSaveIntent) => {
     const intent = overrideIntent ?? activePendingLock?.intent ?? anyPendingLockInScope?.intent ?? null;
-    if (!intent || locked.current || reconciling) return;
+    if (!intent || locked.current || reconciling || loading) return;
+    secretsReading.current?.abort();
+    setRefreshingSecrets(false);
     reading.current?.abort();
     const ctrl = new AbortController();
     reading.current = ctrl;
@@ -2088,7 +2118,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
               busy={busy || reconciling || writeBlockedByUnconfirmed} refreshing={refreshingSecrets}
               warnColor={palette.warnText}
               triggerRef={el => { fieldRefs.current.secretKeyRef = el; }}
-              onRefresh={refreshSecretListOnly}
+              onRefresh={() => { if (!refreshingSecrets && !busy) void loadSecretNames(); }}
               onOpen={() => setSecretPickerOpen(true)}
               onClose={() => setSecretPickerOpen(false)}
               onChoose={name => {
@@ -2909,18 +2939,29 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
 
   const managementColumn = (
     <View style={{ flex: 1, minWidth: 0, gap: 16 }}>
-      {!provider && !previewTargets && (!rows?.length || (editorOpen && (wide || !form.revision))) ? (
+      {!provider && !previewTargets && (rows?.length === 0 || (editorOpen && (wide || !form.revision))) ? (
         <View style={surfaceCardStyle}>
           <HubProviderRoutes draft={editorOpen ? form : null} />
         </View>
       ) : null}
-      <View style={surfaceCardStyle}>
+      <View testID="hub-provider-catalog" style={surfaceCardStyle}>
         <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center' }}>
           <Ionicons name="layers-outline" color={colors.accent} size={18} />
           {heading('hubProvider.catalog')}
           {rows && <Text style={{ color: colors.textSecondary, fontSize: type.small }}>{rows.length}</Text>}
         </View>
-        {loading ? <ActivityIndicator color={colors.accent} /> : rows?.length === 0 ? (
+        {loading ? (
+          <View testID="hub-provider-catalog-loading" accessibilityLiveRegion="polite"
+            style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+            <ActivityIndicator size="small" color={colors.accent} />
+            <Text style={{ color: colors.textSecondary, flex: 1, fontSize: 13 }}>{t('hubProvider.loading')}</Text>
+          </View>
+        ) : rows === null ? (
+          <View testID="hub-provider-catalog-error" style={{ alignItems: 'flex-start', gap: spacing.sm }}>
+            <Text style={{ color: palette.errorText, fontSize: 13 }}>{t('hubProvider.catalogRequired')}</Text>
+            {button('providerManagement.refresh', () => void load(), busy || reconciling, false, 'hub-provider-retry-catalog')}
+          </View>
+        ) : rows.length === 0 ? (
           <Text testID="hub-provider-empty-catalog" style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 19 }}>
             {t('hubProvider.empty')}
           </Text>
@@ -3161,7 +3202,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                   )}
                 </Text>
               ) : badge.status === 'failed' && badge.message ? (
-                <Text style={{ color: palette.errorText, fontSize: 12, lineHeight: 17 }}>{badge.message}</Text>
+                <Text style={{ color: palette.errorText, fontSize: 12, lineHeight: 17 }}>
+                  {badge.message === 'Connectivity probe timed out' ? t('hubProvider.savedProbeTimeout') : badge.message}
+                </Text>
               ) : badge.status === 'not_checked' && badge.message ? (
                 <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>{badge.message}</Text>
               ) : null}
@@ -3387,7 +3430,11 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
             {t('hubProvider.daemonRequirements')}
           </Text>
         ) : <>
-        {daemons === null && !loading ? <Text style={{ color: palette.errorText }}>{t('hubProvider.unconfirmed')}</Text> : daemons?.length === 0 ? <Text style={{ color: colors.textSecondary }}>{t('hubProvider.noDaemons')}</Text> : null}
+        {daemons === undefined ? (
+          <Text testID="hub-provider-hosts-loading" style={{ color: colors.textSecondary }}>{t('hubProvider.loadingHosts')}</Text>
+        ) : daemons === null ? (
+          <Text style={{ color: palette.errorText }}>{t('hubProvider.hostsUnavailable')}</Text>
+        ) : daemons.length === 0 ? <Text style={{ color: colors.textSecondary }}>{t('hubProvider.noDaemons')}</Text> : null}
         {daemons && daemons.length >= 5 ? (
           <View style={{ gap: spacing.sm }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, borderRadius: radius.control, backgroundColor: colors.inputBg }}>
@@ -3468,10 +3515,14 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         {provider && !canApplyV2 ? (
           <Text testID="hub-provider-opencode-v2-disabled" style={{ color: palette.errorText }}>{t('hubProvider.opencodeV2Disabled')}</Text>
         ) : null}
-        {!loading && (!v2Nodes || v2Nodes.length === 0) ? (
+        {v2Nodes === undefined || needVersions ? (
+          <Text testID="hub-provider-nodes-loading" style={{ color: colors.textSecondary }}>{t('hubProvider.loadingNodes')}</Text>
+        ) : v2Nodes === null ? (
+          <Text style={{ color: palette.errorText }}>{t('hubProvider.nodesUnavailable')}</Text>
+        ) : v2Nodes.length === 0 ? (
           <Text style={{ color: colors.textSecondary }}>{t('hubProvider.opencodeV2NoNodes')}</Text>
         ) : null}
-        {v2Nodes?.map(n => {
+        {versionsReady && v2Nodes?.map(n => {
           const key = provider ? deliveryKey(provider, 'opencode', n.node_id) : null;
           const receipt = key ? receipts[key] : undefined;
           const pendingRequest = receipt?.pendingRequest;

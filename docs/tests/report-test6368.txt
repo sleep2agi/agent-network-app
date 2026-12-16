@@ -1,0 +1,16 @@
+ANet 6368 | Render the provider catalog independently of node inventory
+Base desktop-v0.2.747 (03468f06). Synthetic Hub replies, Chromium, 390 x 844.
+
+The control and candidate each received the same catalog with two saved providers.
+In a local sample the hosts reply was held for 1600 ms. First catalog row insertion
+from opening the provider screen was 1619 ms before and 113 ms after. The sample
+is illustrative. The regression drive uses response ordering, not a timing cutoff.
+
+PASS  TypeScript project build check, Expo web export
+PASS  Provider model 20/20, diagnostics 36/36, V2 gate 58/58, drive registry 12/12
+PASS  Existing provider drive 106/106
+PASS  tests/hub-provider-first-paint-6368/drive.mjs
+      Catalog appears while the hosts reply is blocked. V2 targets work independently.
+      On refresh, the previous rows remain visible and edit stays disabled.
+      A failed catalog is distinct from an empty catalog and can be retried in place.
+No native device, production traffic, new connectivity probe or real provider data.
