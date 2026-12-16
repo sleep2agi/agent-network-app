@@ -171,6 +171,11 @@ try {
   await item('req-r20').waitFor();
   await item('next').click();
   const pageTwo = page.locator('[data-testid^="studio-req-"]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid^="studio-req-"]').length === 10);
+  const compactCards = await pageTwo.evaluateAll(els => els.map(el => el.getBoundingClientRect().toJSON()));
+  assert.equal(new Set(compactCards.map(card => card.y)).size, 2);
+  assert.equal(new Set(compactCards.map(card => card.x)).size, 5);
+  assert(compactCards.every(card => card.height >= 130 && card.bottom <= 560 && card.right <= 1024));
   const anchor = await pageTwo.last().getAttribute('data-testid');
   await pageTwo.last().click();
   await item('overview').waitFor();
@@ -248,6 +253,8 @@ try {
   };
   await refresh({ revision: 2 });
   await waitForStock(2);
+  await refresh({ revision: 3 });
+  await waitForStock(3);
   await item('preview-live-badge').waitFor();
   await refresh({ denied: true });
   await item('preview-retry-btn').waitFor();
@@ -256,7 +263,7 @@ try {
   assert.equal(await page.locator('iframe').count(), 0);
   await page.evaluate(() => { window.__screens.denied = false; });
   await item('preview-retry-btn').click();
-  await waitForStock(2);
+  await waitForStock(3);
   await item('screen-preview-modal-close').click();
   assert(requested.length >= 3 && requested.every(r => !r.authorized && !r.url.includes('token')));
   assert.deepEqual(errors, []);

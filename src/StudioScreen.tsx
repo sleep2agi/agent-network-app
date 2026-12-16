@@ -687,7 +687,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                   anchor={boardAnchor}
                   onPageChange={setBoardAnchor}
                   width={size.width - side}
-                  rows={wide ? boardRows : Math.min(5, Math.max(1, Math.floor((size.height - 240) / 84)))}
+                  rows={boardRows}
                   expanded={!wide}
                   testID="studio-board-zone"
                   orgName={data.selectedOrg.name}
