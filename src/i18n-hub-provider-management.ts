@@ -399,7 +399,7 @@ registerTranslations({
   'hubSub.deleteAction': ['清理记录', 'Remove record'],
   'hubSub.deleteModalTitle': ['清理废弃订阅账号记录', 'Remove stale subscription record'],
   'hubSub.deleteModalClose': ['关闭清理确认弹窗', 'Close removal confirmation'],
-  'hubSub.deleteModalBody': ['确定从 Hub 登记表中移除 {provider} 账号「{account}」吗？此操作仅清理历史登记记录，不会登出在线节点；若仍有节点继续使用该账号，下次心跳会自动重新登记。', 'Remove the {provider} account "{account}" from the Hub registry? This only clears the stored registry record and does not sign out live nodes; any active node using it will re-register on its next heartbeat.'],
+  'hubSub.deleteModalBody': ['确定从 Hub 登记表中移除 {provider} 账号「{account}」吗？此操作仅清理 Hub 历史登记记录，不会登出在线节点；Hub 会保留删除标记，移除后不会再因旧节点心跳自动恢复。', 'Remove the {provider} account "{account}" from the Hub registry? This only clears the Hub registry record and does not sign out live nodes; the Hub keeps a deletion tombstone so it will not reappear automatically on subsequent heartbeats.'],
   'hubSub.deleteCancel': ['取消', 'Cancel'],
   'hubSub.deleteConfirm': ['确认清理', 'Remove'],
   'hubSub.deleting': ['清理中…', 'Removing…'],
