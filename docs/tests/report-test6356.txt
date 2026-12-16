@@ -1,0 +1,30 @@
+ANet 6356 · Antigravity sign-in recovery
+
+The pre-enqueue Hub error and an uncertain post-submit result need different
+actions. Only invalid or expired credentials lead directly to a fresh link.
+When Hub delivery fails, the client can copy static troubleshooting text or
+the fixed terminal command. No identifier, code, callback URL or server text
+is added to the copied help.
+
+Local verification on the app tree based on main 896c3af0
+- Node 22 / Bun 1.3.14, npm run typecheck, Expo web export.
+- Login card 19/19, quota 34/34, chat info 77/77, UI scale 66/66, scale
+  wiring 48/48, radius 30/30, modal footer 179/179, scrim 11/11.
+- Playwright through the chat information panel. Chromium viewports and
+  recovery dialog sizes in CSS pixels
+    zh-CN 1365x900 light   424x389
+    zh-CN  390x844 dark    366x389
+    en-US  320x568 light   296x476
+  Checked clipboard actions, no blind retry, reopen with a cleared field,
+  fresh links on expiration, denial, incompatible replies, offline, in-flight,
+  timeout before and after dispatch, focus after closing the chat panel,
+  Enter and click submission, one submit per attempt, no page errors.
+- Separate disposable Docker runs with networking disabled, temporary databases,
+  Chromium, Hub HTTP/MCP, the agent-node request handler and a fake Google adapter.
+  The ordinary-node path on commhub-server@v0.9.7 (d7c8a642) failed before queue
+  insertion. One login started, zero callbacks delivered, zero acknowledgments.
+  With sleep2agi/agent-network main e434fda1 (includes #4335) the same flow
+  completed with one callback and one acknowledgment. The stored content was
+  null and a second pull returned no work.
+
+No live Google sign-in, real user credentials or native package testing.
