@@ -1,6 +1,6 @@
 // agy 登录弹层：只在节点上报能力时出现；没有能力就保留「复制命令」那条路。
 import { readFileSync } from 'node:fs';
-import { agyLoginProblem, agyLoginSession } from './agy-login-model';
+import { AGY_TERMINAL_LOGIN, agyLoginProblem, agyLoginRecovery, agyLoginSession } from './agy-login-model';
 let p = 0, t = 0;
 const ck = (n: string, ok: boolean) => { t++; if (ok) { p++; console.log('✅', n); } else console.log('❌', n); };
 
@@ -26,6 +26,21 @@ ck('旧 Hub alias 异常转换为升级提示，服务端细节不展示', agyLo
 ck('过期、无效授权码与超时提示区分', agyLoginProblem('agy login submit failed: expired', 'submit') === 'agy.login.expired' &&
   agyLoginProblem('agy login submit failed: invalid_code', 'submit') === 'agy.login.invalid' &&
   agyLoginProblem('timeout', 'start') === 'agy.login.timeout');
+const action = (message: string, stage: 'start' | 'submit' | 'confirm') => agyLoginRecovery(agyLoginProblem(message, stage));
+ck('只在提交尚未入队时报 alias 缺失才确定需升级 Hub', action('ReferenceError: alias is not defined', 'submit') === 'hub' &&
+  agyLoginProblem('alias is not defined', 'start') === 'agy.login.startFailed' &&
+  action('alias is not defined', 'confirm') === 'check');
+ck('工具缺失、HTTP 404、响应不兼容不武断要求升级', ['unknown tool', 'HTTP 404', '当前 Hub 不支持节点规则文件，请先升级 Hub',
+  '当前 Hub 未返回兼容的响应'].every(error => agyLoginProblem(error, 'start') === 'agy.login.unavailable'));
+ck('授权不足不提供终端命令或重试', ['HTTP 401', 'HTTP 403', 'permission_denied', 'cross_network_node', 'rules_write_not_granted']
+  .every(error => action(error, 'start') === 'permission'));
+ck('过期或无效才换链接', ['expired', 'login_request_not_found', 'invalid_code', 'invalid_login_code_payload']
+  .every(error => action(error, 'submit') === 'renew'));
+ck('离线、取链接超时可重试，提交后结果不明先核对状态', agyLoginProblem('node_offline', 'start') === 'agy.login.offline' &&
+  agyLoginProblem('Hub 10 秒内没有返回完整响应', 'start') === 'agy.login.timeout' &&
+  action('timeout', 'start') === 'retry' && action('timeout', 'submit') === 'check' &&
+  action('timeout', 'confirm') === 'check' && action('request_in_flight', 'start') === 'check');
+ck('终端命令固定，不拼接内容或身份', AGY_TERMINAL_LOGIN === 'agy login --no-browser');
 ck('授权码默认遮盖并禁用自动填充', /secureTextEntry/.test(card) && /autoComplete="off"/.test(card));
 console.log(`agy-login-card: ${p}/${t} passed`);
 process.exit(p === t ? 0 : 1);

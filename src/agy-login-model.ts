@@ -1,13 +1,42 @@
 /** Values in an error can include callback URLs or codes. Only these keys reach the UI. */
-export function agyLoginProblem(reason: unknown, stage: 'start' | 'submit') {
+export function agyLoginProblem(reason: unknown, stage: 'start' | 'submit' | 'confirm') {
   const message = typeof reason === 'string' ? reason : '';
-  if (/alias is not defined|unknown tool|not supported|不支持节点规则文件|升级 Hub/i.test(message)) return 'agy.login.upgrade';
-  if (/expired|cancelled|已过期|已失效/i.test(message)) return 'agy.login.expired';
-  if (/invalid_code|invalid code/i.test(message)) return 'agy.login.invalid';
-  if (/permission|forbidden|unauthorized|401|403|权限不足|无权/i.test(message)) return 'agy.login.denied';
-  if (/offline|timeout|timed out|离线|超时/i.test(message)) return 'agy.login.timeout';
-  return stage === 'start' ? 'agy.login.startFailed' : 'agy.login.submitFailed';
+  // Only the pre-enqueue submit error identifies the broken Hub handler (#4335).
+  if (stage === 'submit' && /\balias is not defined\b/i.test(message)) return 'agy.login.upgrade';
+  if (/permission|forbidden|unauthorized|\b40[13]\b|not_granted|cross_network_node|权限不足|无权/i.test(message)) return 'agy.login.denied';
+  if (/login_request_not_found|expired|cancelled|已过期|已失效/i.test(message)) return 'agy.login.expired';
+  if (/invalid_login_code_payload|invalid_code|invalid code/i.test(message)) return 'agy.login.invalid';
+  if (/request_in_flight/i.test(message)) return 'agy.login.busy';
+  // After hand-off we can't tell if the node has signed in. Do not repeat the action.
+  if (stage === 'confirm') return 'agy.login.submitFailed';
+  if (/unknown tool|not supported|HTTP (404|501)\b|不支持节点规则文件|未返回兼容的响应|升级 Hub/i.test(message)) return 'agy.login.unavailable';
+  if (stage === 'submit') return 'agy.login.submitFailed';
+  if (/offline|离线/i.test(message)) return 'agy.login.offline';
+  if (/timeout|timed out|超时|秒内没有.*响应/i.test(message)) return 'agy.login.timeout';
+  return 'agy.login.startFailed';
 }
+
+export type AgyLoginIssue = ReturnType<typeof agyLoginProblem>;
+
+export function agyLoginRecovery(issue: AgyLoginIssue) {
+  switch (issue) {
+    case 'agy.login.upgrade':
+    case 'agy.login.unavailable':
+      return 'hub';
+    case 'agy.login.denied':
+      return 'permission';
+    case 'agy.login.expired':
+    case 'agy.login.invalid':
+      return 'renew';
+    case 'agy.login.busy':
+    case 'agy.login.submitFailed':
+      return 'check';
+    default:
+      return 'retry';
+  }
+}
+
+export const AGY_TERMINAL_LOGIN = 'agy login --no-browser';
 
 export type AgyLoginSession = {
   requestId: string;

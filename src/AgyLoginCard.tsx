@@ -1,10 +1,10 @@
 // 登录只在节点声明 agy_login_capable 时可用。授权码经 Hub 转发给这台节点一次，不经过对话模型、不落日志。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { Text, TextInput } from './ui-text';
 import { fetchAgyLoginResult, startAgyLogin, submitAgyLoginCode, type HubConfig } from './api';
-import { agyLoginProblem, agyLoginSession, type AgyLoginSession } from './agy-login-model';
+import { AGY_TERMINAL_LOGIN, agyLoginProblem, agyLoginRecovery, agyLoginSession, type AgyLoginIssue, type AgyLoginSession } from './agy-login-model';
 import type { AgyLoginDisplayState } from './chat-info-model';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
@@ -19,7 +19,61 @@ import ModalKeyboardAvoider from './ModalKeyboardAvoider';
 const POLL_MS = 1500;
 type ToolResponse = Awaited<ReturnType<typeof fetchAgyLoginResult>>;
 const value = (r: ToolResponse) => r.kind === 'payload' ? r.payload : r;
-type Problem = ReturnType<typeof agyLoginProblem> | 'agy.login.openFailed' | 'agy.login.pasteFailed';
+type Problem = AgyLoginIssue | 'agy.login.openFailed' | 'agy.login.pasteFailed';
+
+function HubLoginHelp({ upgrade, onClose }: {
+  upgrade: boolean;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const [copied, setCopied] = useState<'command' | 'help' | 'failed' | null>(null);
+  const issue = upgrade ? 'agy.login.upgrade' : 'agy.login.unavailable';
+  const hint = t(upgrade ? 'agy.login.upgradeHint' : 'agy.login.unavailableHint');
+  const copy = async (which: 'command' | 'help') => {
+    // Only fixed instructions. Never include a node identifier, raw error, URL or code.
+    const text = which === 'command' ? AGY_TERMINAL_LOGIN : [t('agy.login.title'), t(issue), hint].join('\n');
+    const ok = await Clipboard.setStringAsync(text).catch(() => false);
+    setCopied(ok ? which : 'failed');
+  };
+
+  return (
+    <>
+      <ScrollView style={s.body} contentContainerStyle={s.content}>
+        <View style={s.explanation} testID="agy-login-error" accessibilityRole="alert">
+          <Text selectable style={s.explanationTitle}>{t(issue)}</Text>
+          <Text selectable style={s.detail}>{hint}</Text>
+        </View>
+        <View style={s.explanation}>
+          <View style={s.row}>
+            <Ionicons name="terminal-outline" size={17} color={colors.textSecondary} />
+            <Text style={s.label}>{t('agy.login.terminal')}</Text>
+          </View>
+          <Text style={s.detail}>{t('agy.login.terminalHint')}</Text>
+          <View style={s.command}>
+            <Text style={s.commandText} selectable>{AGY_TERMINAL_LOGIN}</Text>
+            <Pressable testID="agy-login-copy-command" accessibilityRole="button"
+              accessibilityLabel={t(copied === 'command' ? 'agy.login.copied' : 'agy.login.copyCommand')}
+              onPress={() => void copy('command')} style={({ pressed }) => [s.clip, pressed && s.pressed]}>
+              <Ionicons name={copied === 'command' ? 'checkmark' : 'copy-outline'} size={17} color={colors.textSecondary} />
+            </Pressable>
+          </View>
+        </View>
+        {copied === 'failed' ? <Text accessibilityRole="alert" style={s.detail}>{t('agy.login.copyFailed')}</Text> : null}
+      </ScrollView>
+      <View style={s.actions}>
+        <Pressable testID="agy-login-copy-help" accessibilityRole="button" onPress={() => void copy('help')}
+          style={({ pressed }) => [s.secondary, pressed && s.pressed]}>
+          <Ionicons name={copied === 'help' ? 'checkmark' : 'copy-outline'} size={16} color={colors.textSecondary} />
+          <Text accessibilityLiveRegion="polite" style={s.actionText}>{t(copied === 'help' ? 'agy.login.copied' : 'agy.login.copyHelp')}</Text>
+        </Pressable>
+        <Pressable testID="agy-login-dismiss" accessibilityRole="button" onPress={onClose}
+          style={({ pressed }) => [s.dismiss, pressed && s.pressed]}>
+          <Text style={s.dismissText}>{t('agy.login.cancel')}</Text>
+        </Pressable>
+      </View>
+    </>
+  );
+}
 
 export default function AgyLoginCard({
   cfg, alias, nodeId, loginState, hideTrigger, open: controlledOpen, onClose, onDone,
@@ -146,7 +200,7 @@ export default function AgyLoginCard({
         closeModal(); onDone?.();
         return;
       }
-      setProblem(agyLoginProblem(result?.error, 'submit'));
+      setProblem(agyLoginProblem(result?.error, sent?.request_id ? 'confirm' : 'submit'));
     } catch {
       if (seq === run.current) setProblem('agy.login.submitFailed');
     } finally {
@@ -157,7 +211,15 @@ export default function AgyLoginCard({
 
   const ready = !!session && stage === 'idle';
   const canSubmit = ready && !!code.trim();
-  const retry = !session && stage === 'idle' && !!problem;
+  const stopped = !session && stage === 'idle' && !!problem;
+  const recovery = stopped && problem !== 'agy.login.openFailed' && problem !== 'agy.login.pasteFailed'
+    ? agyLoginRecovery(problem) : null;
+  const retry = recovery === 'renew' || recovery === 'retry';
+  const dismiss = recovery === 'check' || recovery === 'permission';
+  const disabled = !dismiss && !retry && !canSubmit;
+  const actionLabel = dismiss ? 'agy.login.cancel' : recovery === 'renew' ? 'agy.login.retry'
+    : retry ? 'agy.login.tryAgain' : stage === 'submit' ? 'agy.login.verifying'
+    : isSwitch ? 'agy.login.switchSubmit' : 'agy.login.submit';
   return (
     <>
       {hideTrigger ? null : (
@@ -166,7 +228,8 @@ export default function AgyLoginCard({
           <Text style={s.btnText}>{t(isSwitch ? 'agy.login.switchOpen' : 'agy.login.open')}</Text>
         </Pressable>
       )}
-      <Modal visible={open} transparent animationType="fade" onRequestClose={closeModal}>
+      {/* On web a fading modal defers its focus trap until the chat panel has reclaimed focus. */}
+      <Modal visible={open} transparent animationType={Platform.OS === 'web' ? 'none' : 'fade'} onRequestClose={closeModal}>
         <ModalKeyboardAvoider scrim="rgba(0,0,0,0.40)" style={{
           justifyContent: 'center', paddingTop: (safe.paddingTop ?? 0) + spacing.md,
           paddingBottom: (safe.paddingBottom ?? 0) + spacing.md,
@@ -184,71 +247,79 @@ export default function AgyLoginCard({
                 <Ionicons name="close" size={20} color={colors.textSecondary} />
               </Pressable>
             </View>
-            <ScrollView style={s.body} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
-              {retry ? null : (
-                <>
-                  <View style={s.group}>
-                    <View style={s.row}>
-                      <Text style={s.step}>1</Text>
-                      <Text style={s.label}>{t(isSwitch ? 'agy.login.switchHint' : 'agy.login.hint')}</Text>
-                    </View>
-                    <Pressable testID="agy-login-url" accessibilityRole="link" disabled={!ready} onPress={visit}
-                      style={({ pressed }) => [s.google, pressed && s.pressed]}>
-                      {stage === 'start' ? <ActivityIndicator size="small" color={colors.textSecondary} /> :
-                        <Ionicons name="logo-google" size={18} color={colors.text} />}
-                      <Text style={s.googleLabel}>{t(stage === 'start' ? 'agy.login.loading' : 'agy.login.openUrl')}</Text>
-                      {stage === 'start' ? null : <Ionicons name="open-outline" size={16} color={colors.textSecondary} />}
-                    </Pressable>
-                  </View>
-                  <View style={s.group}>
-                    <View style={s.row}>
-                      <Text style={s.step}>2</Text>
-                      <Text style={s.label}>{t('agy.login.code')}</Text>
-                      {ready ? (
-                        <Pressable accessibilityRole="button" testID="agy-login-renew" hitSlop={6}
-                          onPress={begin} style={({ pressed }) => pressed && s.pressed}>
-                          <Text style={s.renew}>{t('agy.login.retry')}</Text>
+            {recovery === 'hub' ? (
+              <HubLoginHelp upgrade={problem === 'agy.login.upgrade'} onClose={closeModal} />
+            ) : (
+              <>
+                <ScrollView style={s.body} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
+                  {stopped ? null : (
+                    <>
+                      <View style={s.group}>
+                        <View style={s.row}>
+                          <Text style={s.step}>1</Text>
+                          <Text style={s.label}>{t(isSwitch ? 'agy.login.switchHint' : 'agy.login.hint')}</Text>
+                        </View>
+                        <Pressable testID="agy-login-url" accessibilityRole="link" disabled={!ready} onPress={visit}
+                          style={({ pressed }) => [s.google, pressed && s.pressed]}>
+                          {stage === 'start' ? <ActivityIndicator size="small" color={colors.textSecondary} /> :
+                            <Ionicons name="logo-google" size={18} color={colors.text} />}
+                          <Text style={s.googleLabel}>{t(stage === 'start' ? 'agy.login.loading' : 'agy.login.openUrl')}</Text>
+                          {stage === 'start' ? null : <Ionicons name="open-outline" size={16} color={colors.textSecondary} />}
                         </Pressable>
-                      ) : null}
+                      </View>
+                      <View style={s.group}>
+                        <View style={s.row}>
+                          <Text style={s.step}>2</Text>
+                          <Text style={s.label}>{t('agy.login.code')}</Text>
+                          {ready ? (
+                            <Pressable accessibilityRole="button" testID="agy-login-renew" hitSlop={6}
+                              onPress={begin} style={({ pressed }) => pressed && s.pressed}>
+                              <Text style={s.renew}>{t('agy.login.retry')}</Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
+                        <View style={[s.field, focused && s.active]}>
+                          <TextInput testID="agy-login-code" editable={ready} value={code} secureTextEntry
+                            autoCapitalize="none" autoCorrect={false} autoComplete="off" textContentType="none" spellCheck={false}
+                            onChangeText={v => { setCode(v); setProblem(null); }} onSubmitEditing={submit} returnKeyType="done"
+                            placeholder={t('agy.login.codePlaceholder')} placeholderTextColor={colors.textMuted}
+                            accessibilityLabel={t('agy.login.code')} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+                            style={s.input} />
+                          <Pressable testID="agy-login-clipboard" accessibilityRole="button" disabled={!ready}
+                            accessibilityLabel={t(code ? 'agy.login.clear' : 'agy.login.paste')} onPress={code ? () => setCode('') : paste}
+                            style={({ pressed }) => [s.clip, pressed && s.pressed]}>
+                            <Ionicons name={code ? 'close-circle' : 'clipboard-outline'} size={18} color={colors.textSecondary} />
+                          </Pressable>
+                        </View>
+                      </View>
+                    </>
+                  )}
+                  {problem ? (
+                    <View style={s.notice} testID="agy-login-error" accessibilityRole="alert">
+                      <Ionicons name={dismiss ? 'information-circle-outline' : 'alert-circle-outline'} size={18} color={dismiss ? colors.textSecondary : colors.failed} />
+                      <Text style={s.error}>{t(problem)}</Text>
                     </View>
-                    <View style={[s.field, focused && s.active]}>
-                      <TextInput testID="agy-login-code" editable={ready} value={code} secureTextEntry
-                        autoCapitalize="none" autoCorrect={false} autoComplete="off" textContentType="none" spellCheck={false}
-                        onChangeText={v => { setCode(v); setProblem(null); }} onSubmitEditing={submit} returnKeyType="done"
-                        placeholder={t('agy.login.codePlaceholder')} placeholderTextColor={colors.textMuted}
-                        accessibilityLabel={t('agy.login.code')} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-                        style={s.input} />
-                      <Pressable testID="agy-login-clipboard" accessibilityRole="button" disabled={!ready}
-                        accessibilityLabel={t(code ? 'agy.login.clear' : 'agy.login.paste')} onPress={code ? () => setCode('') : paste}
-                        style={({ pressed }) => [s.clip, pressed && s.pressed]}>
-                        <Ionicons name={code ? 'close-circle' : 'clipboard-outline'} size={18} color={colors.textSecondary} />
-                      </Pressable>
+                  ) : null}
+                </ScrollView>
+                <View style={s.footer}>
+                  <Pressable testID={dismiss ? 'agy-login-dismiss' : retry ? 'agy-login-retry' : 'agy-login-submit'} accessibilityRole="button"
+                    accessibilityState={{ disabled, busy: stage === 'submit' }}
+                    disabled={disabled} onPress={dismiss ? closeModal : retry ? begin : submit}
+                    style={({ pressed }) => [s.primary, dismiss && s.dismiss, disabled && s.disabled, pressed && s.pressed]}>
+                    {stage === 'submit' ? <ActivityIndicator size="small" color={colors.textSecondary} /> : null}
+                    <Text style={[s.primaryText, dismiss && s.dismissText, disabled && s.muted]}>
+                      {t(actionLabel)}
+                    </Text>
+                  </Pressable>
+                  {stopped ? null : (
+                    <View style={s.privacy}>
+                      <Ionicons name="lock-closed-outline" size={13} color={colors.textMuted} />
+                      <Text style={s.privacyText}>{t('agy.login.privacy')}</Text>
                     </View>
-                  </View>
-                </>
-              )}
-              {problem ? (
-                <View style={s.notice} testID="agy-login-error" accessibilityRole="alert">
-                  <Ionicons name="alert-circle-outline" size={18} color={colors.failed} />
-                  <Text style={s.error}>{t(problem)}</Text>
+                  )}
                 </View>
-              ) : null}
-            </ScrollView>
-            <View style={s.footer}>
-              <Pressable testID={retry ? 'agy-login-retry' : 'agy-login-submit'} accessibilityRole="button"
-                accessibilityState={{ disabled: !retry && !canSubmit, busy: stage === 'submit' }}
-                disabled={!retry && !canSubmit} onPress={retry ? begin : submit}
-                style={({ pressed }) => [s.primary, !retry && !canSubmit && s.disabled, pressed && s.pressed]}>
-                {stage === 'submit' ? <ActivityIndicator size="small" color={colors.textSecondary} /> : null}
-                <Text style={[s.primaryText, !retry && !canSubmit && s.muted]}>
-                  {t(retry ? 'agy.login.retry' : stage === 'submit' ? 'agy.login.verifying' : isSwitch ? 'agy.login.switchSubmit' : 'agy.login.submit')}
-                </Text>
-              </Pressable>
-              <View style={s.privacy}>
-                <Ionicons name="lock-closed-outline" size={13} color={colors.textMuted} />
-                <Text style={s.privacyText}>{t('agy.login.privacy')}</Text>
-              </View>
-            </View>
+              </>
+            )}
           </View>
         </ModalKeyboardAvoider>
       </Modal>
@@ -279,6 +350,16 @@ const makeStyles = () => StyleSheet.create({
   active: { borderColor: colors.accent },
   input: { flex: 1, minWidth: 0, paddingLeft: 13, paddingVertical: 10, fontSize: 14, color: colors.text },
   clip: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  explanation: { gap: 6 },
+  explanationTitle: { color: colors.text, fontSize: 16, lineHeight: 22, fontWeight: '600' },
+  detail: { color: colors.textSecondary, fontSize: 14, lineHeight: 21 },
+  command: { marginTop: 4, paddingLeft: 12, flexDirection: 'row', alignItems: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, backgroundColor: colors.inputBg, borderRadius: radius.control },
+  commandText: { flex: 1, minWidth: 0, color: colors.text, fontSize: 13, lineHeight: 19, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
+  actions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, padding: 20 },
+  secondary: { flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, minHeight: 44, borderRadius: radius.control, borderColor: colors.border, borderWidth: 1, flexShrink: 1 },
+  actionText: { color: colors.text, fontSize: 14, fontWeight: '500', flexShrink: 1 },
+  dismiss: { minWidth: 76, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 15, borderRadius: radius.control, backgroundColor: colors.text },
+  dismissText: { color: colors.card, fontSize: 14, fontWeight: '600' },
   notice: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   error: { flex: 1, fontSize: 14, lineHeight: 20, color: colors.text },
   footer: { padding: 20, paddingBottom: 16, gap: 12 },
