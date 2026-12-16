@@ -1025,52 +1025,64 @@ export default function StudioTopologyCanvas({
                 {topology.links.map(link => {
                   const isActive = highlight.activeLinkIds.has(link.id);
                   const strokeCol = linkToneToColor(link.tone);
-                  const coreOpacity = isActive ? (link.dashed ? 0.50 : 0.90) : highlight.dimOpacity;
-                  const glowOpacity = isActive ? (link.dashed ? 0.06 : 0.18) : 0.04;
+                  // Restrained default view (1:1 with design spec): backward/return/fallback edges stay
+                  // whisper-light dashed hairlines by default, and light up cleanly when an endpoint is selected.
+                  const isSubtleSecondary = Boolean(link.secondary) && !highlight.selectedNodeId;
+                  const coreOpacity = !isActive
+                    ? highlight.dimOpacity
+                    : isSubtleSecondary
+                      ? 0.16
+                      : (link.dashed ? 0.48 : 0.94);
+                  const glowOpacity = !isActive
+                    ? 0.03
+                    : isSubtleSecondary
+                      ? 0
+                      : (link.dashed ? 0.06 : 0.22);
+                  const strokeW = isSubtleSecondary
+                    ? 1.25
+                    : Math.min(2.8, Math.max(2.0, link.strokeWidth * 0.68)) + (isActive && highlight.selectedNodeId ? 0.6 : 0);
+                  const dashArray = link.dashed ? '6,5' : isSubtleSecondary ? '4,6' : undefined;
+                  const showBeads = !link.dashed && !isSubtleSecondary && isActive;
                   return (
                     <G key={link.id}>
                       {/* Ambient outer luminous glow beam */}
-                      <Path
-                        d={link.pathD}
-                        fill="none"
-                        stroke={strokeCol}
-                        strokeWidth={Math.min(9.5, Math.max(6, link.glowWidth + 1.5))}
-                        strokeOpacity={glowOpacity}
-                        strokeLinecap="round"
-                      />
+                      {glowOpacity > 0 ? (
+                        <Path
+                          d={link.pathD}
+                          fill="none"
+                          stroke={strokeCol}
+                          strokeWidth={Math.min(9.5, Math.max(6.5, link.glowWidth + 2))}
+                          strokeOpacity={glowOpacity}
+                          strokeLinecap="round"
+                        />
+                      ) : null}
                       <Path
                         testID={`studio-edge-${link.id}`}
                         d={link.pathD}
                         fill="none"
                         stroke={strokeCol}
-                        strokeWidth={Math.min(3.2, Math.max(1.6, link.strokeWidth * 0.62)) + (isActive && highlight.selectedNodeId ? 0.6 : 0)}
+                        strokeWidth={strokeW}
                         strokeOpacity={coreOpacity}
                         strokeLinecap="round"
-                        strokeDasharray={link.dashed ? '6,5' : undefined}
+                        strokeDasharray={dashArray}
                       />
-                      {/* Bright flowing light bead along curve */}
-                      {!link.dashed && isActive ? (
+                      {/* 1-2 bright flowing light beads along primary single-span S-curve */}
+                      {showBeads ? (
                         <G>
-                          <Circle
-                            cx={link.midX}
-                            cy={link.midY}
-                            r={4.5}
-                            fill={strokeCol}
-                            fillOpacity={0.38}
-                          />
-                          <Circle
-                            cx={link.midX}
-                            cy={link.midY}
-                            r={1.9}
-                            fill={P.textBright}
-                            fillOpacity={0.98}
-                          />
+                          <Circle cx={link.midX} cy={link.midY} r={4.6} fill={strokeCol} fillOpacity={0.38} />
+                          <Circle cx={link.midX} cy={link.midY} r={1.9} fill={P.textBright} fillOpacity={0.98} />
+                          {link.bead2X != null && link.bead2Y != null ? (
+                            <>
+                              <Circle cx={link.bead2X} cy={link.bead2Y} r={3.6} fill={strokeCol} fillOpacity={0.30} />
+                              <Circle cx={link.bead2X} cy={link.bead2Y} r={1.5} fill={P.textBright} fillOpacity={0.92} />
+                            </>
+                          ) : null}
                         </G>
                       ) : null}
                       <Polygon
                         points={link.arrowPoints}
                         fill={strokeCol}
-                        fillOpacity={coreOpacity}
+                        fillOpacity={isSubtleSecondary ? 0.22 : coreOpacity}
                       />
                     </G>
                   );

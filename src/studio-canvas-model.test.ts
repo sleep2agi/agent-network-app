@@ -660,4 +660,56 @@ test('#6349 P0-1 every routed edge has non-degenerate curves and G1-continuous a
   }
 });
 
-console.log(`${passed}/12 studio canvas model tests passed`);
+test('#6349 DAG left-to-right layering routes primary handoffs as pure single-span Bézier S-curves and marks reverse/return links secondary', () => {
+  const mesGroups = Array.from({ length: 8 }, (_, idx) => ({
+    id: `g${idx + 1}`,
+    name: `MES组${idx + 1}`,
+    badge: `20c · ${idx < 4 ? '2/2' : '3/3'}`,
+    commits: 20,
+    artifacts: 4,
+    memberIds: idx < 4 ? [`m_${idx}_1`, `m_${idx}_2`] : [`m_${idx}_1`, `m_${idx}_2`, `m_${idx}_3`],
+  }));
+  const members: StudioMember[] = [
+    { nodeId: 'm_cmd', alias: 'MES总控', displayName: 'MES总控', status: 'working', departmentId: 'd_mes', runtime: null, model: null, progressPct: 88, isCommander: true },
+    ...mesGroups.flatMap(g => g.memberIds.map(id => ({
+      nodeId: id, alias: id, displayName: id, status: 'working' as const, departmentId: 'd_mes',
+      groupId: g.id, groupName: g.name, runtime: null, model: null, progressPct: 80,
+    }))),
+  ];
+  const extSnap: StudioExternalSnapshot = {
+    sourceId: 'mes', title: 'MES', baseUrl: 'https://hub.example.com', commanderId: 'm_cmd',
+    groups: mesGroups, members,
+    events: [
+      { id: 'e1', type: 'task.dispatch', from: 'm_cmd', to: 'm_4_1', label: '派发工单内核' },
+      { id: 'e2', type: 'git.push', from: 'm_4_1', to: 'm_5_1', label: '推送大屏接口' },
+      { id: 'e3', type: 'task.ack', from: 'm_5_1', to: 'm_0_1', label: '提请端到端验收' },
+      { id: 'e4', type: 'git.push', from: 'm_6_1', to: 'm_7_1', label: '边缘采集增量流' },
+      { id: 'e5', type: 'git.merge', from: 'm_0_1', to: 'm_cmd', label: '合入总控验收' },
+    ],
+  };
+  const base = buildStudioTopology({
+    members, requirements: [], metrics: computeStudioMetrics(members, [], extSnap),
+    orgData: null, selectedOrgId: 'd_mes', liveFlowEvents: [], liveFlowEdges: [],
+    externalSnapshot: extSnap, defaultGroupName: 'MES',
+  });
+  const staged = studioStage(base, 1450, 700);
+  const groupX = new Map(staged.groups.map(g => [g.id, g.x]));
+  // DAG left-to-right chain: g5 (m_4_1) < g6 (m_5_1) < g1 (m_0_1), and g7 (m_6_1) < g8 (m_7_1)
+  assert((groupX.get('g5') ?? 0) < (groupX.get('g6') ?? 0), 'upstream g5 must sit left of mid g6');
+  assert((groupX.get('g6') ?? 0) < (groupX.get('g1') ?? 0), 'mid g6 must sit left of downstream g1');
+  assert((groupX.get('g7') ?? 0) < (groupX.get('g8') ?? 0), 'upstream g7 must sit left of downstream g8');
+
+  const primary = staged.links.filter(l => !l.secondary);
+  assert(primary.length >= 4, `expected >= 4 primary forward S-curves, got ${primary.length}`);
+  for (const link of primary) {
+    const cCount = (link.pathD.match(/\bC\b/g) || []).length;
+    const lCount = (link.pathD.match(/\bL\b/g) || []).length;
+    assert.equal(cCount, 1, `primary link ${link.id} must be a single-span cubic Bézier S-curve: ${link.pathD}`);
+    assert.equal(lCount, 0, `primary link ${link.id} must have zero straight pipe segments: ${link.pathD}`);
+    assert(typeof link.bead2X === 'number' && typeof link.bead2Y === 'number', `primary link ${link.id} must carry dual beads`);
+  }
+  const returnLink = staged.links.find(l => l.fromNodeId === 'm_0_1' && l.toNodeId === 'm_cmd');
+  assert(returnLink?.secondary === true, 'return-to-commander link must default to secondary');
+});
+
+console.log(`${passed}/13 studio canvas model tests passed`);
