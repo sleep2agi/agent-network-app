@@ -6,9 +6,9 @@ export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
   "What's new in 0.2.750:",
-  "- Hub 管理里可以按节点查看 Token 用量，并展开到模型。",
-  "- 需要连接已包含多会话去重的 Hub。当前生产仍是 0.9.8，去重版以实际上线版本为准。",
-  "- 旧的内置 Hub 没有用量接口，会提示升级，不会把同一会话算两次。",
+  "- 打开「Token 用量」查看近 24 小时、7 天或 30 天的节点排行，点开节点可看各模型用量。",
+  "- 电脑端从「服务器 → Hub」进入，手机端在「设置」中打开。",
+  "- 建议连接 Hub 0.9.9 或更高版本，避免同一节点的多次会话被重复统计。旧版内置 Hub 不支持用量查询。",
   "",
   "What's new in 0.2.749:",
   "- 协同作战台的流程图改成从左到右分层排列。",
@@ -3170,6 +3170,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.749": "2026-12-16T11:54:21Z",
   "0.2.748": "2026-12-16T10:16:33Z",
   "0.2.747": "2026-12-16T06:45:50Z",
   "0.2.746": "2026-12-16T05:36:40Z",
