@@ -166,6 +166,18 @@ ck('头像靠底时 Popover 自动上移避免裁切', pBottom.top + pBottom.max
 const pCenter = computeProfilePopoverPosition({ viewportWidth: 1280, viewportHeight: 840, anchorRect: null });
 ck('无 anchorRect 时居中回退且宽度 416', pCenter.placement === 'center' && pCenter.left === 432 && pCenter.width === 416);
 
+const compact = (cardHeight: number) => computeProfilePopoverPosition({
+  viewportWidth: 660, viewportHeight: 570, margin: 8, cardWidth: 360, cardHeight,
+  anchorRect: { x: 12, y: 440, width: 36, height: 36 },
+});
+ck('发送者预览贴近头像，不为未加载的详情预留空白', compact(82).top === 424 && compact(82).left === 58);
+ck('部门和托管名片加载后重新避让底边', compact(420).top + 420 === 562);
+const narrow = computeProfilePopoverPosition({
+  viewportWidth: 310, viewportHeight: 260, margin: 8, cardWidth: 262, cardHeight: 220,
+  anchorRect: { x: 250, y: 210, width: 36, height: 36 },
+});
+ck('窄窗按实测宽高夹紧名片', narrow.left + narrow.width <= 302 && narrow.top + 220 <= 252);
+
 // 锚点提取
 ck('extractAnchorRect 支持显式 rect / DOM currentTarget / pageX 回退',
   extractAnchorRect({ x: 10, y: 20, width: 30, height: 30 })?.x === 10

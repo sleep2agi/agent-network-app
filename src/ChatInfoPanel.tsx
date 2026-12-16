@@ -5,8 +5,8 @@ import { AppSwitch } from './AppSwitch';
 //            Esc(web)、点左侧遮罩、安卓返回键关闭。
 //   page   — 手机单栏:推进来的一整页(Modal,自己的窗口 ⇒ useModalSafePadding),‹ / 系统返回关闭;
 //            web 导出里再压一条 history,让浏览器「后退」也只关这一页。
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { BackHandler, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ActivityIndicator, BackHandler, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { isHarmonyShell, registerHarmonyBackHandler } from './harmony-bridge';
 import { useEdgeSwipeBackBlock } from './edge-swipe-back-store';
 import { Text } from './ui-text';
@@ -15,6 +15,7 @@ import './i18n-chat';
 import { Ionicons } from './icons';
 import AliasAvatar from './AliasAvatar';
 import DialogFrame from './DialogFrame';
+import { computeProfilePopoverPosition, type ProfileCardAnchorRect } from './profile-card-model';
 import MobileWindowGlow from './MobileWindowGlow';
 import { mobileGlowActive } from './glow-mode';
 import { useModalSafePadding } from './safe-area-runtime';
@@ -185,6 +186,8 @@ export default function ChatInfoPanel({
   sessionControlTarget?: SessionControlTarget | null;
   /** Sender profile mode: omit conversation actions entirely. Labels are localized by the caller. */
   identity?: {
+    anchor: ProfileCardAnchorRect | null;
+    loading: boolean;
     avatar: ReactNode;
     name: string;
     handle?: string;
@@ -209,6 +212,40 @@ export default function ChatInfoPanel({
   onCloseRef.current = onClose;
   const drawer = presentation === 'drawer';
   const drawerRef = useRef<any>(null);
+  const drawerRoot = useRef<View>(null);
+  const senderOpen = visible && drawer && !!identity;
+  const senderAnchor = senderOpen ? identity?.anchor : null;
+  useLayoutEffect(() => {
+    if (!senderOpen || Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const trigger = document.activeElement;
+    if (!(trigger instanceof HTMLElement) || !trigger.matches(':focus-visible')) return;
+    drawerRef.current?.focus({ preventScroll: true });
+    return () => { if (trigger.isConnected) trigger.focus({ preventScroll: true }); };
+  }, [senderOpen]);
+  const [senderPosition, setSenderPosition] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!senderAnchor || Platform.OS !== 'web') return;
+    const root = drawerRoot.current as unknown as HTMLElement | null;
+    const panel = drawerRef.current as HTMLElement | null;
+    if (!root || !panel) return;
+    // Events use window coordinates. This overlay is confined to the chat pane.
+    const place = () => {
+      const pane = root.getBoundingClientRect();
+      const card = panel.getBoundingClientRect();
+      const { left, top } = computeProfilePopoverPosition({
+        viewportWidth: pane.width, viewportHeight: pane.height,
+        anchorRect: { ...senderAnchor, x: senderAnchor.x - pane.left, y: senderAnchor.y - pane.top },
+        cardWidth: card.width, cardHeight: card.height, margin: 8,
+      });
+      setSenderPosition(prev => prev?.left === left && prev.top === top ? prev : { left, top });
+    };
+    place();
+    // The directory and an optional managed profile may arrive in different frames.
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
+    observer?.observe(root);
+    observer?.observe(panel);
+    return () => observer?.disconnect();
+  }, [senderAnchor]);
   const [contextKbFocused, setContextKbFocused] = useState(false);
   useEdgeSwipeBackBlock(visible);
 
@@ -407,16 +444,25 @@ export default function ChatInfoPanel({
   const senderCard = identity ? (
     <View style={styles.senderCard} testID="chat-sender-identity">
       <View style={styles.senderHeading}>
-        {identity.avatar}
-        <View style={styles.profileText}>
-          <Text style={styles.profileName} numberOfLines={2}>{identity.name}</Text>
+        {identity.avatar ?? (
+          <View style={styles.senderPlaceholder}>
+            <Ionicons name="person-outline" size={23} color={colors.textSecondary} />
+          </View>
+        )}
+        <View style={[styles.profileText, drawer && styles.senderTextInset]}>
+          <Text style={styles.senderName} numberOfLines={2}>{identity.name}</Text>
           {identity.handle ? <Text style={styles.senderHandle} numberOfLines={1}>@{identity.handle}</Text> : null}
           {identity.current ? (
             <View style={styles.senderTag}>
               <Text style={styles.senderTagText}>{t('chat.sender.current')}</Text>
             </View>
           ) : null}
-          {identity.status ? <Text style={styles.senderHandle} accessibilityLiveRegion="polite">{identity.status}</Text> : null}
+          {identity.status ? (
+            <View style={styles.senderStatus}>
+              {identity.loading ? <ActivityIndicator size={14} color={colors.textSecondary} /> : null}
+              <Text style={styles.senderHandle} accessibilityLiveRegion="polite">{identity.status}</Text>
+            </View>
+          ) : null}
         </View>
       </View>
       {identity.facts ? (
@@ -534,26 +580,35 @@ export default function ChatInfoPanel({
   if (drawer) {
     if (!visible) return null;
     return (
-      <View style={styles.drawerRoot} testID="chat-info-drawer">
+      <View ref={drawerRoot} style={styles.drawerRoot} testID="chat-info-drawer">
         <Pressable
-          style={styles.backdrop}
+          style={identity ? styles.senderBackdrop : styles.backdrop}
           onPress={onClose}
           accessibilityRole="button"
           accessibilityLabel={t('chat.closeInfo')}
           testID="chat-info-backdrop"
         />
-        <View ref={drawerRef} style={[styles.drawer, { width: chatInfoDrawerWidth(paneWidth) }, identity && styles.senderDrawer]} testID="chat-info-panel" accessibilityViewIsModal {...({ dataSet: { glassOpaque: 'true' } } as any)}>
-          <View style={[styles.drawerHeader, identity ? styles.senderHeader : headerHeight ? { minHeight: headerHeight } : null]} testID="chat-info-header">
-            <Text style={styles.headerTitle} testID="chat-info-title">{t(identity ? 'chat.sender.title' : 'chat.info')}</Text>
-            {identity ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={t('chat.back')} onPress={onClose}
-                style={({ pressed }) => [styles.senderClose, WEB_PRESSABLE_RESET, pressed && styles.pressed]} testID="chat-info-panel-close">
-                <Ionicons name="close" size={19} color={colors.textSecondary} />
-              </Pressable>
-            ) : null}
-          </View>
+        <View ref={drawerRef}
+          style={[identity ? styles.senderDrawer : styles.drawer, { width: effectivePanelWidth },
+            identity && (senderAnchor && senderPosition ? senderPosition : styles.senderFallback)]}
+          testID="chat-info-panel" accessibilityViewIsModal
+          accessibilityLabel={identity ? t('chat.sender.title') : undefined}
+          {...(identity && Platform.OS === 'web' ? { role: 'dialog', tabIndex: -1 } as const : {})}
+          {...({ dataSet: { glassOpaque: 'true' } } as any)}>
+          {!identity ? (
+            <View style={[styles.drawerHeader, headerHeight ? { minHeight: headerHeight } : null]} testID="chat-info-header">
+              <Text style={styles.headerTitle} testID="chat-info-title">{t('chat.info')}</Text>
+            </View>
+          ) : null}
           {body}
           {senderAction ? <View style={styles.senderFooter}>{senderAction}</View> : null}
+          {identity ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={t('chat.back')} onPress={onClose}
+              style={({ pressed, hovered }: any) => [styles.senderClose, hovered && styles.senderCloseHover, pressed && styles.pressed]}
+              testID="chat-info-panel-close">
+              <Ionicons name="close" size={19} color={colors.textSecondary} />
+            </Pressable>
+          ) : null}
         </View>
       </View>
     );
@@ -828,21 +883,31 @@ const makeStyles = () => StyleSheet.create({
     fontSize: type.heading,
     fontWeight: weight.strong,
   },
+  senderBackdrop: { flex: 1, backgroundColor: 'transparent' },
   senderDrawer: {
-    position: 'absolute', top: spacing.sm, right: spacing.sm, height: 'auto', maxHeight: '95%', maxWidth: '95%',
+    position: 'absolute', maxHeight: '95%', maxWidth: '95%',
     borderRadius: radius.surface, backgroundColor: colors.floatingBg, overflow: 'hidden',
+    ...elevated('floating'),
   },
-  senderHeader: {
-    justifyContent: 'space-between', paddingLeft: spacing.lg, paddingRight: spacing.xs, minHeight: 48,
-    borderBottomWidth: 0, backgroundColor: colors.floatingBg,
+  senderFallback: { top: spacing.sm, right: spacing.sm },
+  senderClose: {
+    position: 'absolute', right: spacing.sm, top: spacing.sm, width: 44, height: 44,
+    justifyContent: 'center', alignItems: 'center', borderRadius: radius.item,
   },
-  senderClose: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center', borderRadius: radius.item },
+  senderCloseHover: { backgroundColor: colors.bg },
+  senderTextInset: { paddingRight: 36 },
+  senderPlaceholder: {
+    width: 48, height: 48, alignItems: 'center', justifyContent: 'center',
+    borderRadius: radius.pill, backgroundColor: colors.bg,
+  },
   senderScroll: { flexShrink: 1, flexGrow: 0, minHeight: 0 },
-  senderContent: { paddingHorizontal: spacing.lg, paddingBottom: spacing.lg },
+  senderContent: { padding: spacing.lg },
   senderFooter: { paddingHorizontal: spacing.lg, paddingBottom: spacing.lg },
   senderCard: { gap: spacing.lg },
-  senderHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingTop: spacing.xs },
-  senderHandle: { fontSize: type.body, color: colors.textSecondary },
+  senderHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  senderName: { color: colors.text, fontSize: type.title, fontWeight: weight.strong },
+  senderStatus: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs + 2 },
+  senderHandle: { fontSize: type.body - 1, color: colors.textSecondary, flexShrink: 1 },
   senderTag: {
     alignSelf: 'flex-start', paddingHorizontal: spacing.sm, paddingVertical: 3,
     backgroundColor: colors.tonalBg, borderRadius: radius.pill,

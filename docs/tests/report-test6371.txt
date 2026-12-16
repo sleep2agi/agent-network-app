@@ -1,0 +1,16 @@
+ANet 6371 | Chat sender profile
+Base 6b1efd80, Node 22.22.2, Bun 1.3.14, Chromium and a synthetic Hub.
+
+PASS  tests/test-message-sender-info/drive.mjs, 8 cases across 320, 390, 1024
+      and 1440 CSS px with light and dark themes.
+      Hold the members response. The sender name and original avatar appear,
+      with no message shortcut. Release it and verify the displayed identity.
+      Delay department lookup independently. Current chat and roles stay usable.
+      Verify desktop placement, opaque panel, clear backdrop, keyboard focus,
+      Escape, phone close, failed lookup, retry, managed profile and navigation.
+PASS  Target resolution 10, author 11, navigation 8, profile model 49,
+      attribution 34, chat panel 26, light node lookup 18, chat info model,
+      copy guard 114, radius tokens 30 and translation tests 20.
+PASS  Expo web export and npm run typecheck.
+
+No live users, live messages, native installation or production changes.

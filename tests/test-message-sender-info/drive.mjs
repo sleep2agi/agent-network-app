@@ -93,8 +93,47 @@ try {
     await page.getByTestId('chat-peer-task-close').click();
     await detail.waitFor({ state: 'detached' });
     const sourceImage = await sourceAvatar.locator('img').getAttribute('src');
+    // Hold the first directory lookup open to exercise the actual pre-verification screen.
+    await page.evaluate(() => {
+      const tauri = window.__TAURI_INTERNALS__, original = tauri.invoke;
+      const gate = new Promise(resolve => { window.__releaseMembers = resolve; });
+      tauri.invoke = async (cmd, args) => {
+        if (cmd === 'plugin:http|fetch') {
+          const path = new URL(args.clientConfig.url).pathname;
+          if (path.endsWith('/members')) {
+            window.__waitingMembers = true;
+            await gate;
+          }
+          if (window.__departmentGate && path.endsWith('/departments')) {
+            window.__waitingDepartment = true;
+            await window.__departmentGate;
+          }
+        }
+        return original(cmd, args);
+      };
+    });
     await sourceAvatar.click();
     const card = page.getByTestId('chat-sender-identity');
+    const panel = page.getByTestId('chat-info-panel');
+    await page.waitForFunction(() => window.__waitingMembers, null, { timeout: 4500 });
+    await card.getByText('示例-B', { exact: true }).waitFor({ timeout: 3500 });
+    assert.equal(await card.locator('img').getAttribute('src'), sourceImage, 'avatar is visible during lookup');
+    assert(!(await card.innerText()).includes('发送者名片'), 'do not repeat the dialog title as a name');
+    assert.equal(await page.getByTestId('chat-sender-message').count(), 0, 'no action from unverified preview');
+    const checkAnchor = async () => {
+      if (width <= 390) return;
+      const [p, a, pane] = await Promise.all([panel.boundingBox(), sourceAvatar.boundingBox(),
+        page.getByTestId('chat-info-drawer').boundingBox()]);
+      assert(p.x >= pane.x && p.x + p.width <= pane.x + pane.width + 1);
+      assert(p.y >= pane.y && p.y + p.height <= pane.y + pane.height + 1);
+      assert(Math.abs(p.x - a.x - a.width - 10) <= 2 || Math.abs(a.x - p.x - p.width - 10) <= 2,
+        JSON.stringify({ p, a, pane }));
+      assert(p.y < a.y + a.height && p.y + p.height > a.y, 'card should follow the clicked avatar vertically');
+      assert.equal(await page.getByTestId('chat-info-backdrop').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+    };
+    await checkAnchor();
+    await panel.screenshot({ animations: 'disabled', path: `${OUT}/${width}-${theme}-preview.png` });
+    await page.evaluate(() => window.__releaseMembers());
     await card.getByText('发送方显示名', { exact: true }).waitFor();
     assert.equal(await card.locator('img').getAttribute('src'), sourceImage, 'display name must not change avatar identity');
     const message = page.getByTestId('chat-sender-message');
@@ -117,6 +156,8 @@ try {
       assert.ok(button.width >= 44 && button.height >= 44);
     };
     await checkBounds();
+    await checkAnchor();
+    await panel.screenshot({ animations: 'disabled', path: `${OUT}/${width}-${theme}-profile.png` });
     await card.getByText('@示例-B', { exact: true }).waitFor();
     await card.getByText('未归属部门', { exact: true }).waitFor();
     await page.screenshot({ animations: 'disabled', path: `${OUT}/${width}-${theme}-sender.png` });
@@ -145,14 +186,30 @@ try {
     };
     await closeCard();
     await page.getByTestId('chat-header').getByText('示例-A', { exact: true }).first().waitFor();
-    await page.getByTestId('chat-sender-avatar-mine').first().click();
+    const ownAvatar = page.getByTestId('chat-sender-avatar-mine').first();
+    if (width > 390) {
+      await ownAvatar.press('Enter');
+      await card.waitFor();
+      assert(await panel.evaluate(el => document.activeElement === el), 'keyboard open moves focus to the sender card');
+    } else {
+      await ownAvatar.click();
+    }
     await card.getByText('tester', { exact: true }).waitFor();
     await card.getByText('管理员', { exact: true }).waitFor();
     assert.equal(await message.count(), 0, 'human sender profile is read-only in this release');
     await closeCard();
+    if (width > 390) assert(await ownAvatar.evaluate(el => document.activeElement === el), 'Escape returns focus to the avatar');
     // Change profile targets without leaving the conversation: no stale sender action.
-    await page.getByTestId('chat-sender-avatar-reply').first().click();
+    await page.evaluate(() => {
+      window.__departmentGate = new Promise(resolve => { window.__releaseDepartment = resolve; });
+    });
+    const replyAvatar = page.getByTestId('chat-sender-avatar-reply').first();
+    await replyAvatar.click();
+    await page.waitForFunction(() => window.__waitingDepartment, null, { timeout: 4500 });
     await card.getByText('示例-A', { exact: true }).waitFor();
+    await card.getByText('当前会话', { exact: true }).waitFor({ timeout: 3000 });
+    await card.getByText('查询中…', { exact: true }).waitFor({ timeout: 3000 });
+    await page.evaluate(() => window.__releaseDepartment());
     assert.equal(await message.count(), 0, 'current node profile must not offer a redundant chat jump');
     assert.equal(await card.getByText('发送方显示名', { exact: true }).count(), 0);
     for (const text of ['角色', 'Agent', '所属部门', 'ANet', '当前会话']) {

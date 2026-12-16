@@ -9,15 +9,16 @@ import { fetchOrg } from './org-api';
 export async function fetchMessageAvatarData(cfg: HubConfig, networkId: string) {
   if (!networkId.trim()) throw new Error('network_id_required');
   const scoped = { ...cfg, networkId };
-  const [nodeData, members, org] = await Promise.all([
+  // Start optional metadata in parallel without holding the verified profile open on a slow org.
+  const orgPromise = fetchOrg(scoped, networkId).catch(() => null);
+  const [nodeData, members] = await Promise.all([
     fetchHubNodes(scoped, { light: true }),
     fetchNetworkMembers(scoped, networkId),
-    fetchOrg(scoped, networkId).catch(() => null),
   ]);
   return {
     networkId,
     nodes: nodeData.nodes ?? [],
     members,
-    org,
+    orgPromise,
   };
 }
