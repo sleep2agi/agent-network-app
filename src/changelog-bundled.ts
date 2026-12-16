@@ -5,6 +5,11 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.746:",
+  "- 协同作战台固定为深色，不再跟着应用的浅色模式变白。",
+  "- 去掉回放和演示控件，只显示实时数据。",
+  "- Windows 上作战台取实时数据不再整页为 0。",
+  "",
   "What's new in 0.2.745:",
   "- 模型服务商页可以看到已登录的 OpenAI、Grok、Antigravity 订阅账号和剩余额度。",
   "- 老 Hub 没有这个接口时不报错。只有所有者或管理员能清理账号。",
