@@ -6,7 +6,7 @@
 //   2. 会变长的内容在一个**能收缩**的 ScrollView 里(flexGrow:0 + flexShrink:1,且是卡片的直接子节点);
 //   3. 按钮行是卡片里 ScrollView 后面的兄弟节点 —— 内容再长,按钮也在卡片底上,永远可见;
 //   4. 有输入框的弹窗包一层 ModalKeyboardAvoider,键盘弹起时整张卡片跟着收。
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
@@ -81,6 +81,7 @@ export default function DialogFrame({
   compact = false,
   cardPadding,
   trapFocus = false,
+  palette,
   testID,
 }: {
   title: string;
@@ -114,8 +115,12 @@ export default function DialogFrame({
   cardPadding?: number;
   /** 局部可选：Web 端启用焦点圈禁（Tab 不逃出弹窗）、Esc 关闭并回焦触发入口。 */
   trapFocus?: boolean;
+  /** Keep dialogs inside a themed workspace consistent with their parent. */
+  palette?: FramePalette;
   testID: string;
 }) {
+  const customStyles = useMemo(() => palette && makeStyles(palette), [palette]);
+  const styles = customStyles ?? defaultStyles;
   const safe = useModalSafePadding('fullScreen');
   const scrollRef = useRef<ScrollView>(null);
   const cardRef = useRef<View>(null);
@@ -270,14 +275,14 @@ export default function DialogFrame({
                     ? ({
                         outlineStyle: closeFocused ? 'solid' : 'none',
                         outlineWidth: closeFocused ? 2 : 0,
-                        outlineColor: colors.accent,
+                        outlineColor: palette?.accent ?? colors.accent,
                         outlineOffset: 2,
                       } as object)
                     : null,
                 ]}
                 testID={`${testID}-close`}
               >
-                <Ionicons name="close" size={18} color={colors.textSecondary} />
+                <Ionicons name="close" size={18} color={palette?.textSecondary ?? colors.textSecondary} />
               </Pressable>
             </View>
             {scroll ? (
@@ -303,7 +308,9 @@ export default function DialogFrame({
   );
 }
 
-const makeStyles = () => StyleSheet.create({
+type FramePalette = Pick<typeof colors, 'card' | 'floatingBg' | 'text' | 'textMuted' | 'textSecondary' | 'accent' | 'border'>;
+
+const makeStyles = (colors: FramePalette) => StyleSheet.create({
   backdrop: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   card: { width: '100%', maxHeight: '100%', flexShrink: 1, backgroundColor: colors.card, borderRadius: radius.surface, padding: spacing.lg, gap: spacing.md, ...elevated('floating') },
   cardCompact: { backgroundColor: colors.floatingBg, maxHeight: '75%', gap: spacing.md },
@@ -327,5 +334,5 @@ const makeStyles = () => StyleSheet.create({
   footerCompact: { paddingTop: spacing.xs },
 });
 
-let styles = makeStyles();
-onThemeChange(() => { styles = makeStyles(); });
+let defaultStyles = makeStyles(colors);
+onThemeChange(() => { defaultStyles = makeStyles(colors); });

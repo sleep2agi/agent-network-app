@@ -6,7 +6,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
+import { makeStudioRouter } from './studio-routing';
+import { studioStage } from './studio-stage';
+import { studioLayout, studioOverview, studioBoardPage } from './studio-layout';
 import {
+  type StudioCanvasNode,
   STUDIO_DIM_OPACITY,
   buildNodeObstacleBox,
   buildStudioTopology,
@@ -186,6 +190,15 @@ test('MES 8-group 21-node enhanced mode places Left Commander independently with
   assert(layout.allNodes.find(n => n.nodeId === 'mes-g3-n1')?.artifactBadge?.label === 'feat/wip');
   assert.equal(layout.allNodes.find(n => n.nodeId === 'mes-g2-n1')?.isWorkingLive, true);
 
+  for (const [width, height] of [[787, 462], [1068, 568], [1708, 888]]) {
+    const scene = studioStage(layout, width, height);
+    assert(scene.canvasWidth <= width && scene.canvasHeight <= height);
+    assert.equal(scene.links.length, layout.links.length);
+    assert.equal(scene.allNodes.length, layout.allNodes.length);
+    assert(scene.callouts.length > 0);
+    for (const label of scene.callouts) assert(!scene.allNodes.some(n => boxesOverlap(n, label)));
+  }
+
   // Zero AABB overlap between Left Hub and any specialist group, and between any pair of groups
   for (const g of layout.groups) {
     assert.equal(boxesOverlap(layout.hub, g), false, `hub overlaps group ${g.id}`);
@@ -321,6 +334,11 @@ test('click-avatar highlight keeps selected + direct neighbors at 100% and dims 
     defaultGroupName: 'Team',
   });
 
+  const view = studioOverview(layout, 'b');
+  assert.equal(view.visible[0].nodeId, 'b');
+  assert.deepEqual(view.visible.map(n => n.nodeId).sort(), ['a', 'b', 'c']);
+  assert.deepEqual(view.links.map(l => [l.fromNodeId, l.toNodeId]), [['a', 'b'], ['b', 'c']]);
+
   // Select 'b': direct neighbors are 'a' (upstream) and 'c' (downstream); 'd' is unrelated
   const hi = computeStudioHighlight(layout, 'b');
   assert.equal(hi.selectedNodeId, 'b');
@@ -341,7 +359,7 @@ test('click-avatar highlight keeps selected + direct neighbors at 100% and dims 
 
   // Responsive fit scale stays bounded
   assert.equal(computeFitScale(1000, 500, 1200, 600), 1.15);
-  assert.equal(computeFitScale(2000, 1000, 600, 300), 0.55);
+  assert.equal(computeFitScale(2000, 1000, 600, 300), 1);
 });
 
 test('#6349 P1-2 obstacle-avoiding curves clear collinear middle node, 21-node MES, and 495-node org with 0 collisions, and keep effective font >= 11px', () => {
@@ -485,4 +503,67 @@ test('source guard enforces zero hardcoded 199/200/86%, copy redlines, and canva
   assert(canvasSrc.includes('studio-canvas-bg'));
 });
 
-console.log(`${passed}/6 studio canvas model tests passed`);
+test('the workspace owns the activity width and short windows use tabs', () => {
+  const desktop = studioLayout(1136, 834);
+  assert.equal(desktop.wide, true);
+  assert.equal(desktop.side, 329);
+  assert.equal(desktop.boardRows, 2);
+  assert.equal(studioLayout(1440, 710).boardRows, 1);
+  assert.equal(studioLayout(1536, 940).side, 448);
+  assert.equal(studioLayout(2560, 1280).side, 448);
+  assert.equal(studioLayout(896, 768).wide, false);
+  assert.equal(studioLayout(960, 560).wide, false);
+});
+
+test('a large network keeps all members available without introducing fake activity', () => {
+  const members: StudioMember[] = Array.from({ length: 495 }, (_, i) => ({
+    nodeId: 'n' + i, alias: 'alias' + i, displayName: 'Node ' + i, status: 'online',
+    departmentId: null, runtime: null, model: null, progressPct: 0,
+  }));
+  const graph = buildStudioTopology({
+    members, requirements: [], metrics: computeStudioMetrics(members, [], null), orgData: null,
+    selectedOrgId: 'all', liveFlowEvents: [], liveFlowEdges: [], defaultGroupName: 'Team',
+  });
+  assert.equal(studioOverview(graph).visible.length, 7);
+  assert.equal(studioOverview(graph).links.length, 0);
+  assert.equal(studioOverview(graph, 'n406').visible[0].nodeId, 'n406');
+  assert.equal(studioOverview(graph, 'removed').visible.length, 7);
+  assert.equal(graph.allNodes.length, 495);
+});
+
+test('the board includes all matching cards and never wraps a partial column', () => {
+  for (const width of [604, 687.5, 807, 896, 1120, 1678]) {
+    const first = studioBoardPage(width, 2, 495, 0);
+    assert(first.columns * first.cardWidth + (first.columns - 1) * 8 <= width - 24);
+    assert.equal(first.perPage, 2 * first.columns);
+    const last = studioBoardPage(width, 2, 495, 1000);
+    assert.equal(last.current, last.pages - 1);
+    assert(last.current * last.perPage < 495 && last.pages * last.perPage >= 495);
+  }
+  assert.equal(studioBoardPage(807, 2, 495, 12).current, 1);
+  assert.equal(studioBoardPage(1408, 2, 495, 12).current, 1);
+  assert.equal(studioBoardPage(807, 2, 495, 0).perPage, 10);
+  assert.equal(studioBoardPage(1678, 2, 10, 0).perPage, 10);
+  assert.equal(studioBoardPage(770, 1, 0, 2).current, 0);
+});
+
+test('same-row handoffs avoid the person in between and an adjacent output card in either direction', () => {
+  const [left, middle, right] = [100, 300, 500].map(cx => ({
+    x: cx - 56, y: 110, cx, cy: 150, width: 112, height: 114,
+  } as StudioCanvasNode));
+  const card = { x: 220, y: 52, width: 160, height: 48 };
+  const route = makeStudioRouter([left, middle, right], [card]);
+  for (const [from, to] of [[left, right], [right, left]]) {
+    const points = route(from, to);
+    assert(points.length > 2);
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i];
+      assert(a.x === b.x || a.y === b.y);
+      const stroke = { x: Math.min(a.x, b.x) - 4, y: Math.min(a.y, b.y) - 4,
+        width: Math.abs(a.x - b.x) + 8, height: Math.abs(a.y - b.y) + 8 };
+      for (const box of [middle, card]) assert.equal(boxesOverlap(stroke, box), false);
+    }
+  }
+});
+
+console.log(`${passed}/11 studio canvas model tests passed`);

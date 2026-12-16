@@ -103,6 +103,7 @@ export interface StudioCanvasHub {
   kpis: StudioHubKpi[];
   mergePulse: boolean;
   mergeCount: number;
+  hasMergeLedger?: boolean;
 }
 
 export interface StudioObstacleBox {
@@ -306,7 +307,7 @@ function deriveNodeCode(member: StudioMember, index: number, isCommander: boolea
   if (member.code && member.code.trim()) return member.code.trim();
   if (isCommander) return 'CMD-01';
   const ascii = member.alias.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-  if (ascii.length >= 2) return `${ascii.slice(0, 3)}-${String(index + 1).padStart(2, '0')}`;
+  if (/^[A-Z][A-Z0-9]/.test(ascii)) return `${ascii.slice(0, 3)}-${String(index + 1).padStart(2, '0')}`;
   return `AG-${String(index + 1).padStart(2, '0')}`;
 }
 
@@ -839,6 +840,8 @@ export function buildStudioTopology(input: {
   liveFlowEdges: readonly OrgLiveFlowEdge[];
   externalSnapshot?: StudioExternalSnapshot | null;
   defaultGroupName: string;
+  /** The responsive canvas routes after viewport layout. Skip the discarded obstacle pass there. */
+  deferRouting?: boolean;
 }): StudioTopologyLayout {
   const hasExternalMembers = Boolean(input.externalSnapshot?.members?.length);
   const effectiveMembers = hasExternalMembers
@@ -1159,14 +1162,16 @@ export function buildStudioTopology(input: {
     nodeById.set(hubNode.nodeId, hubNode);
 
     const ext = input.externalSnapshot;
-    const mergeCount = activeActions.merge;
+    const mergeCount = ext?.totalMerges ?? activeActions.merge;
     const handoffMetric = ext?.totalHandoffs ?? rawLinks.reduce((s, l) => s + l.weight, 0);
     const kpis: StudioHubKpi[] = ext
       ? [
-        { key: 'commits', labelKey: 'studio.hubKpiCommits', value: String(ext.totalCommits ?? mergeCount) },
+        { key: 'commits', labelKey: 'studio.hubKpiCommits', value: String(ext.totalCommits ?? '—') },
         { key: 'handoffs', labelKey: 'studio.hubKpiHandoffs', value: String(handoffMetric) },
         { key: 'online', labelKey: 'studio.hubKpiOnline', value: String(input.metrics.onlineCount) },
-        { key: 'artifacts', labelKey: 'studio.hubKpiArtifacts', value: String(ext.totalArtifacts ?? 0) },
+        ext.totalFiles != null
+          ? { key: 'files', labelKey: 'studio.hudFiles', value: String(ext.totalFiles) }
+          : { key: 'artifacts', labelKey: 'studio.hubKpiArtifacts', value: String(ext.totalArtifacts ?? '—') },
       ]
       : [
         { key: 'reqs', labelKey: 'studio.hubKpiReqs', value: String(input.metrics.activeItems) },
@@ -1184,6 +1189,7 @@ export function buildStudioTopology(input: {
       roleLine: commander.role?.trim() || `${hubNode.code}`,
       kpis,
       mergePulse: mergeCount > 0,
+      hasMergeLedger: ext?.totalMerges != null,
       mergeCount,
     };
     maxBottomY = Math.max(maxBottomY, hubY + HUB_H);
@@ -1207,8 +1213,8 @@ export function buildStudioTopology(input: {
   }
 
   const allPlacedNodes = [...nodeById.values()];
-  const nodeObstacles: StudioObstacleBox[] = allPlacedNodes.map(buildNodeObstacleBox);
-  if (hub) {
+  const nodeObstacles: StudioObstacleBox[] = input.deferRouting ? [] : allPlacedNodes.map(buildNodeObstacleBox);
+  if (hub && !input.deferRouting) {
     // Also guard the entire Left Hub Commander Card box so non-connected links never cut through its KPI tiles.
     nodeObstacles.push({
       id: hub.node.nodeId,
@@ -1322,7 +1328,7 @@ export function computeStudioHighlight(
   };
 }
 
-/** Compute responsive fit scale so the entire topology fits comfortably inside the viewport. */
+/** Packing handles smaller windows. Never shrink the 11px text with a transform. */
 export function computeFitScale(
   canvasWidth: number,
   canvasHeight: number,
@@ -1332,5 +1338,5 @@ export function computeFitScale(
   if (canvasWidth <= 0 || canvasHeight <= 0 || viewportWidth <= 0 || viewportHeight <= 0) return 1;
   const sx = (viewportWidth - 16) / canvasWidth;
   const sy = (viewportHeight - 16) / canvasHeight;
-  return Number(Math.max(0.55, Math.min(1.15, Math.min(sx, sy))).toFixed(3));
+  return Number(Math.max(1, Math.min(1.15, Math.min(sx, sy))).toFixed(3));
 }

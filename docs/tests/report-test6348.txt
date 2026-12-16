@@ -1,0 +1,58 @@
+ANet 6348 · Desktop Studio
+
+This extends the live Studio in #2129. In the reference 1200 × 834 window
+the activity column took 792 px and left only 344 for the collaboration map.
+After the 64 px navigation rail, the measured map and activity panes now use
+807 and 329 px. The 807 × 226 board fits two rows of five. At 1600 × 940 the
+map is 1088 px wide, the side pane is 448 px, and ten cards still fit.
+
+Reproduction
+- Node 22, npm run typecheck, Expo web export, headless Chromium.
+- WEB_DIR=<web-export> node tests/studio-overview-6348/drive.mjs
+- Synthetic Hub responses only. The drive uses the desktop shell with the
+  global theme set to light. The dark Studio palette includes the rail.
+- Open the map with 21 people in 8 groups, then 14 in 6. At both widths
+  there are 14 handoffs, a deliverable badge, two complete rows, no page
+  overflow, no clipped nodes and no type smaller than 11 px on the map.
+  Check the SVG paths after applying screen transforms at 1.5 px intervals
+  including the stroke against other nodes, group headers and event cards.
+  Open the recipient from a handoff, inspect the node, and return.
+- For the large case, open 495 people and 495 tasks in 45 groups. Verify
+  the seven-person overview, the 495-person scrollable map, actual link
+  count, agent 406 by search, paging, P0 and done filters, task owner,
+  and short-window tab navigation at 1024 × 560. Check both rows of five,
+  select the last card on page two, switch panes, then restore 1200 × 834.
+  The selected card and its visual highlight survive both changes.
+- Switch between a team with two screens and a regular team in the desktop
+  app. Open the second screen and refresh twice. Check the frame advances on
+  the selected screen, occupies over 70% of the dark dialog and disappears
+  on a catalog denial. Verify retry and clear the previous team's data.
+  Check a second catalog with screen names and timestamped revisions.
+  The host fetches each current document through a scoped Hub request.
+  The sandbox gets only inline HTML with a content policy. Mismatched
+  versions and denied documents stop the preview. Retry after restoring
+  access and verify both thumbnails and the selected screen recover.
+  An offline node must also appear dimmed. A team with its own activity
+  feed should list each handoff once. Check that the names are readable,
+  the recipient opens the inspector, and the merge count matches the ledger.
+  The documents, responses and accounts are local fixtures. No session
+  credential is included in a frame request.
+- Run the desktop adapter against Hub 5dfac5ad in an isolated Docker
+  network with SQLite, a test member and a local MES origin. Verify both
+  screens over three revisions, named titles, one handoff, offline state,
+  a mismatched commit, 403, unavailable upstream and recovery. Check the
+  upstream receives no session header, cookie or local scope identifiers.
+  The desktop client requests /api/studio/mes/events?mode=live&format=json.
+- Test finite JSON and open SSE streams including split CRLF records,
+  numeric IDs, later batches and cancellation. Use the MES wall clock to
+  discard future and invalid versions. Check commit and file metrics.
+- Additional manual fixtures include 960 × 680 English, a failed request
+  followed by recovery, an empty network and 2240 × 1260.
+- Bun checks include the three-person inline routing regression in both
+  directions, an adjacent output card, and layout of the 21-person external
+  fixture. Studio model 6/6, canvas 11/11, HUD and data 10/10, drive registry
+  12/12, UI scale 48/48 and radius tokens 30/30.
+
+No production traffic, installed Windows client or private MES server was
+used for this pass. MES entry and live previews follow #6349. Design review
+and release are separate from these results.

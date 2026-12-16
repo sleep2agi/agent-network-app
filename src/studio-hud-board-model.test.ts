@@ -164,6 +164,12 @@ test('screen preview modal strictly validates commit against page.revisions and 
   assert.equal(latest?.triggeredByEvent, true);
 
   assert.equal(buildSafeScreenPageUrl('javascript:alert(1)', pages[0], 'rev100'), null);
+  const preview = (liveUrl: string) => buildSafeScreenPageUrl('https://hub.example.com', { ...pages[0], liveUrl });
+  assert.equal(preview('/api/screen/page-at?id=1'), 'https://hub.example.com/api/screen/page-at?id=1');
+  assert.equal(preview('https://hub.example.com/view'), 'https://hub.example.com/view');
+  for (const url of ['https://another.example.com/view', '//another.example.com', 'http://hub.example.com/view']) {
+    assert.equal(preview(url), null);
+  }
   const url = buildSafeScreenPageUrl('http://127.0.0.1:8811/', pages[1], 'rev222');
   assert.equal(url, 'http://127.0.0.1:8811/api/screen/page?id=wo&path=%2Fworkorder.html&commit=rev222');
 });
@@ -195,6 +201,11 @@ test('employee inspector drawer aggregates 270-arc node, owned tasks, upstream/d
   assert.deepEqual(inspector.upstream.map(c => c.nodeId), ['cmd']);
   assert.deepEqual(inspector.downstream.map(c => c.nodeId), ['fe1']);
   assert.equal(inspector.records.length, 2);
+  assert.deepEqual(inspector.records.map(record => record.peerLabel), ['Commander', 'Frontend Dev']);
+  const feed = buildStudioHandoffFeed({ externalSnapshot: sampleSnap, liveFlowEvents: [] });
+  assert.equal(feed[0].fromLabel, 'Frontend Dev');
+  assert.equal(feed[0].toLabel, 'Commander');
+  assert.equal(feed[0].targetId, 'cmd');
 });
 
 test('#6343 SQLite timezone-less UTC aligns feed and 8h pulse while preserving explicit +08:00 offsets', () => {
@@ -281,6 +292,7 @@ test('#6349 locked dark tactical palette stays deep-space dark even when global 
   // Verify NO Studio UI .tsx file reads light-sensitive colors.bg / colors.card / colors.text
   const studioUiFiles = [
     'StudioScreen.tsx',
+    'StudioOverview.tsx',
     'StudioTopologyCanvas.tsx',
     'StudioProjectBoard.tsx',
     'StudioRightHud.tsx',
@@ -515,6 +527,122 @@ await (async () => {
   });
   const unauthOutcome = await unauthAdapter.fetchSnapshotWithStatus!(new AbortController().signal);
   assert.deepEqual(unauthOutcome, { kind: 'unauthorized', status: 403 });
+  for (const status of [403, 503]) {
+    const adapter = createHttpStudioAdapter({
+      id: 'pages-error', baseUrl: 'https://hub.example.com', networkId: 'original',
+      fetcher: (async (url: string) => {
+        const target = new URL(url);
+        assert.equal(target.searchParams.get('network_id'), 'recovered');
+        return Response.json({}, { status: target.pathname.endsWith('/pages') ? status : 200 });
+      }) as typeof fetch,
+    });
+    const result = await adapter.fetchSnapshotWithStatus!(new AbortController().signal, {
+      id: 'team', name: 'MES', pathLabel: 'MES', networkId: 'recovered',
+    });
+    assert.equal(result.kind, status === 403 ? 'unauthorized' : 'offline');
+  }
+
+
+  // Dashboard catalog, server wall clock, and an event stream that never ends.
+  let body!: ReadableStreamDefaultController<Uint8Array>;
+  const send = (s: string) => body.enqueue(new TextEncoder().encode(s));
+  let closed = 0;
+  let pageStatus = 200;
+  let pageHash = 'b'.repeat(8);
+  const controller = new AbortController();
+  const scope = { id: 'production', name: 'MES', pathLabel: 'Manufacturing / MES', networkId: 'recovered' };
+  const catalog = createHttpStudioAdapter({
+    id: 'catalog', baseUrl: 'https://hub.example.com', token: 'test-only',
+    fetcher: (async (url: string, init: any) => {
+      const u = new URL(url);
+      assert.equal(u.origin, 'https://hub.example.com');
+      assert.equal(u.searchParams.get('network_id'), scope.networkId);
+      assert.equal(u.searchParams.get('department_id'), scope.id);
+      assert.equal(init.headers.Authorization, 'Bearer test-only');
+      if (u.pathname.endsWith('/snapshot')) return Response.json({
+        hub_ok: true, groups: [],
+        nodes: [{ alias: 'test-agent', state: 'offline', status: 'online' }],
+        dev_ledger: {
+          commits: 20, merges: 3, files: { total: 16 }, top_authors: [{ who: 'test-agent', commits: 14 }],
+          hourly: [{ hour: '2026-12-16 09', commits: 7 }],
+        },
+        events: [{ id: 9, event_type: 'task.dispatch', title: 'Assigned' }],
+      });
+      if (u.pathname.endsWith('/now')) return Response.json({ display: '2026-12-16 09:30' });
+      if (u.pathname.endsWith('/pages')) return Response.json({ screens: [
+        { screen: 'stock.html', url: 'https://other.invalid', revisions: [
+          { commit: 'f'.repeat(40), ts: '2026-12-16 09:31' },
+          { commit: 'b'.repeat(40), ts: '2026-12-16T01:29:00Z' },
+          { commit: 'a'.repeat(40), ts: '2026-12-16 09:12' },
+        ] },
+        { screen: 'line.html', revisions: [{ commit: 'c'.repeat(40), ts: '2026-12-16 09:25' }] },
+        { screen: 'line.html', revisions: [{ commit: 'd'.repeat(40), ts: '2026-12-16 09:00' }] },
+        { screen: 'invalid.html', revisions: [{ commit: '..', ts: '2026-12-16 09:25' }] },
+      ] });
+      if (u.pathname.endsWith('/page-at')) {
+        assert.equal(u.searchParams.get('ts'), '2026-12-16 09:30');
+        assert.equal(u.searchParams.get('screen'), 'stock.html');
+        assert.equal(init.redirect, 'error');
+        return new Response('<h1>Current page</h1>', { status: pageStatus, headers: {
+          'Content-Type': 'text/html; charset=utf-8', 'X-Page-Commit': pageHash,
+        } });
+      }
+      assert.equal(u.pathname, '/api/studio/mes/events');
+      assert.equal(u.searchParams.get('format'), 'json');
+      assert.equal(init.bypassPool, true);
+      assert.equal(u.searchParams.get('mode'), 'live');
+      return new Response(new ReadableStream<Uint8Array>({
+        start(stream) {
+          body = stream;
+          send(': connected\r\n\r\nevent: ping\ndata: {}\n\ndata: invalid\n\n');
+          send('event: task.deliver\r\nid: 10\r\ndata: {"from_node":"test-agent",\r\n');
+          send('data: "summary":"已交付","artifact":{"screen":"stock"}}\r\n\r');
+          send('\n');
+        },
+        cancel() { closed++; },
+      }), { headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } });
+    }) as typeof fetch,
+  });
+  const updates: string[] = [];
+  const first = await catalog.fetchSnapshotWithStatus!(controller.signal, scope, batch => {
+    updates.push(...batch.map(e => e.type));
+  });
+  assert.equal(first.kind, 'ok');
+  if (first.kind === 'ok') {
+    const { pages: active, members, hourlyPulse, events } = first.snapshot;
+    assert.deepEqual(active?.map(p => p.id), ['stock.html', 'line.html']);
+    assert.equal(active?.[0].latestCommit, 'b'.repeat(40));
+    assert.equal(active?.[1].latestCommit, 'c'.repeat(40));
+    assert.equal(members?.[0].status, 'offline');
+    assert.equal(first.snapshot.hasTeamFeed, true);
+    assert.equal(first.snapshot.totalMerges, 3);
+    assert.equal(first.snapshot.totalFiles, 16);
+    assert.equal(first.snapshot.pulseUnit, 'commits');
+    assert.equal(members?.[0].commits, 14);
+    assert.equal(hourlyPulse?.[0]?.count, 7);
+    assert.equal(hourlyPulse?.[0]?.hour, '09');
+    assert.deepEqual(events?.map(e => e.id), ['9', '10']);
+    assert.equal(events?.[1]?.artifact, 'stock');
+    assert.equal(events?.[1]?.label, '已交付');
+    assert.equal(events?.[1]?.type, 'task.deliver');
+    const load = active?.[0].loadDocument;
+    assert(load);
+    const frame = await load(controller.signal);
+    assert.equal(frame.kind, 'ok');
+    if (frame.kind === 'ok') assert(frame.html.startsWith('<meta http-equiv="Content-Security-Policy"'));
+    pageHash = 'a'.repeat(8);
+    assert.equal((await load(controller.signal)).kind, 'unavailable');
+    pageStatus = 403;
+    assert.equal((await load(controller.signal)).kind, 'unauthorized');
+  }
+  send('data: {"event_type":"task.progress"}\n\ndata: {"type":"page.changed"}\n\n');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(updates, ['task.progress', 'page.changed']);
+  controller.abort();
+  assert.equal(closed, 1);
+  const once = await catalog.fetchSnapshot(new AbortController().signal, scope);
+  assert.equal(once?.events?.length, 2);
+  assert.equal(closed, 2);
 
   passed += 1;
   console.log('PASS #6349 P0/P1-1 authenticated pure-LIVE MES adapter (0 replay requests, /now dual screens, 403 unauthorized)');

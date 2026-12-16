@@ -24,12 +24,14 @@ import {
   normalizeStudioRequirements,
   type StudioExternalAdapter,
   type StudioExternalAdapterStatus,
+  type StudioExternalEvent,
   type StudioExternalSnapshot,
   type StudioMember,
   type StudioMetrics,
   type StudioOrgOption,
   type StudioRequirementItem,
 } from './studio-model';
+import { mergeStudioEvents } from './studio-live-feed';
 import { pickDefaultNetworkId } from './user-admin';
 import { fetchAuthMe } from './user-admin-api';
 
@@ -376,8 +378,8 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
         setError(null);
         setLastUpdatedAt(Date.now());
         setLatencyMs(res.latencyMs);
-      } else if (!hasGoodDataRef.current) {
-        if (!isManual && !retryDoneRef.current) {
+      } else {
+        if (!hasGoodDataRef.current && !isManual && !retryDoneRef.current) {
           retryDoneRef.current = true;
           retryTimerRef.current = setTimeout(() => {
             void loadBase(false);
@@ -387,7 +389,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
         }
       }
     } catch {
-      if (!ctrl.signal.aborted && epochRef.current === run && !hasGoodDataRef.current) {
+      if (!ctrl.signal.aborted && epochRef.current === run) {
         setError('fetch_failed');
       }
     } finally {
@@ -419,79 +421,99 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     [adapters, selectedOrg],
   );
 
-  // Fetch department-scoped live nodes/requirements and live external adapter on org switch + live poll.
+  // The base poll replaces every org object. Use the scope fields so a
+  // refresh of the same team won't clear the preview or start a second poll.
+  const scope = useMemo(() => ({
+    id: selectedOrg.id,
+    name: selectedOrg.name,
+    pathLabel: selectedOrg.pathLabel,
+    networkId: resolvedNetworkId ?? cfg.networkId,
+  }), [selectedOrg.id, selectedOrg.name, selectedOrg.pathLabel, resolvedNetworkId, cfg.networkId]);
+
   useEffect(() => {
-    const ctrl = new AbortController();
-    const activeCfg = cfgRef.current;
-    const networkId = resolvedNetworkId ?? activeCfg.networkId ?? '';
     setDeptNodeIds(null);
     setDegradedByNodeId(null);
     setDeptRequirements(null);
     setExternalSnapshot(null);
     setExternalStatus(matchedAdapter ? 'loading' : 'idle');
+  }, [cfgKey, scope, selectedOrgId, matchedAdapter]);
 
-    if (selectedOrgId !== STUDIO_ALL_ORG_ID && networkId) {
-      const deptCfg = { ...activeCfg, networkId };
-      void Promise.allSettled([
+  useEffect(() => {
+    const { networkId } = scope;
+    if (selectedOrgId === STUDIO_ALL_ORG_ID || !networkId) return;
+    const deptCfg = { ...cfgRef.current, networkId };
+    let active = true;
+    let loadingDept = false;
+    const loadDepartment = async () => {
+      if (loadingDept) return;
+      loadingDept = true;
+      const [dNodes, dReqs] = await Promise.allSettled([
         fetchDepartmentNodes(deptCfg, networkId, selectedOrgId),
         fetchDepartmentRequirements(deptCfg, networkId, selectedOrgId),
-      ]).then(([dNodes, dReqs]) => {
-        if (ctrl.signal.aborted) return;
-        if (dNodes.status === 'fulfilled') {
-          setDeptNodeIds(new Set(dNodes.value.map(n => n.node_id)));
-          const degMap = new Map<string, DepartmentNode['degraded']>();
-          for (const dn of dNodes.value) {
-            if (dn.degraded.length > 0) degMap.set(dn.node_id, dn.degraded);
-          }
-          setDegradedByNodeId(degMap);
+      ]);
+      loadingDept = false;
+      if (!active) return;
+      if (dNodes.status === 'fulfilled') {
+        setDeptNodeIds(new Set(dNodes.value.map(n => n.node_id)));
+        const degMap = new Map<string, DepartmentNode['degraded']>();
+        for (const dn of dNodes.value) {
+          if (dn.degraded.length > 0) degMap.set(dn.node_id, dn.degraded);
         }
-        if (dReqs.status === 'fulfilled') {
-          setDeptRequirements(dReqs.value);
-        }
-      });
-    }
-
-    let extPollTimer: ReturnType<typeof setInterval> | null = null;
-    if (matchedAdapter) {
-      const runAdapterFetch = async (showLoading: boolean) => {
-        if (showLoading) setExternalStatus('loading');
-        if (matchedAdapter.fetchSnapshotWithStatus) {
-          const outcome = await matchedAdapter.fetchSnapshotWithStatus(ctrl.signal, selectedOrg);
-          if (ctrl.signal.aborted) return;
-          if (outcome.kind === 'ok') {
-            setExternalSnapshot(outcome.snapshot);
-            setExternalStatus((outcome.snapshot.pages?.length ?? 0) > 0 ? 'ready' : 'empty');
-          } else if (outcome.kind === 'unauthorized') {
-            setExternalSnapshot(null);
-            setExternalStatus('unauthorized');
-          } else {
-            setExternalStatus(prev => (prev === 'ready' ? 'ready' : 'offline'));
-          }
-        } else {
-          const snap = await matchedAdapter.fetchSnapshot(ctrl.signal, selectedOrg);
-          if (ctrl.signal.aborted) return;
-          if (snap) {
-            setExternalSnapshot(snap);
-            setExternalStatus((snap.pages?.length ?? 0) > 0 ? 'ready' : 'empty');
-          } else {
-            setExternalStatus(prev => (prev === 'ready' ? 'ready' : 'offline'));
-          }
-        }
-      };
-
-      void runAdapterFetch(true);
-      if (pollMs > 0) {
-        extPollTimer = setInterval(() => {
-          void runAdapterFetch(false);
-        }, pollMs);
+        setDegradedByNodeId(degMap);
       }
-    }
-
-    return () => {
-      if (extPollTimer) clearInterval(extPollTimer);
-      ctrl.abort();
+      if (dReqs.status === 'fulfilled') setDeptRequirements(dReqs.value);
     };
-  }, [cfgKey, resolvedNetworkId, selectedOrgId, selectedOrg, matchedAdapter, pollMs, externalRefreshTick]);
+    void loadDepartment();
+    const timer = pollMs > 0 ? setInterval(loadDepartment, pollMs) : null;
+    return () => {
+      active = false;
+      if (timer !== null) clearInterval(timer);
+    };
+  }, [cfgKey, scope, selectedOrgId, pollMs, externalRefreshTick]);
+
+  useEffect(() => {
+    if (!matchedAdapter || scope.id !== selectedOrgId) return;
+    let stream: AbortController | undefined;
+    let pending = false;
+    const run = async () => {
+      if (pending) return;
+      pending = true;
+      stream?.abort();
+      const ctrl = new AbortController();
+      stream = ctrl;
+      let early: StudioExternalEvent[] = [];
+      const onEvents = (batch: StudioExternalEvent[]) => {
+        if (ctrl.signal.aborted) return;
+        if (pending) early = mergeStudioEvents(early, batch);
+        else setExternalSnapshot(prev => prev ? { ...prev, events: mergeStudioEvents(prev.events, batch) } : null);
+      };
+      let snapshot: StudioExternalSnapshot | null = null;
+      let status: StudioExternalAdapterStatus = 'offline';
+      try {
+        if (matchedAdapter.fetchSnapshotWithStatus) {
+          const outcome = await matchedAdapter.fetchSnapshotWithStatus(ctrl.signal, scope, onEvents);
+          if (outcome.kind === 'ok') snapshot = outcome.snapshot;
+          else status = outcome.kind;
+        } else {
+          snapshot = await matchedAdapter.fetchSnapshot(ctrl.signal, scope);
+        }
+      } catch {
+        // An unavailable feed must not leave a previous page marked as live.
+      } finally {
+        pending = false;
+      }
+      if (ctrl.signal.aborted) return;
+      if (snapshot && early.length) snapshot = { ...snapshot, events: mergeStudioEvents(snapshot.events, early) };
+      setExternalSnapshot(snapshot);
+      setExternalStatus(snapshot ? (snapshot.pages?.length ? 'ready' : 'empty') : status);
+    };
+    void run();
+    const timer = pollMs > 0 ? setInterval(run, pollMs) : null;
+    return () => {
+      if (timer !== null) clearInterval(timer);
+      stream?.abort();
+    };
+  }, [cfgKey, scope, selectedOrgId, matchedAdapter, pollMs, externalRefreshTick]);
 
   const members = useMemo(
     () => normalizeStudioMembers(nodes, sessions, orgData, selectedOrgId, deptNodeIds ?? undefined, degradedByNodeId ?? undefined),
@@ -505,19 +527,36 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     return normalizeStudioRequirements(allRequirements, members, selectedOrgId !== STUDIO_ALL_ORG_ID, orgData);
   }, [allRequirements, deptRequirements, members, selectedOrgId, orgData]);
 
+  // Hub live flow is network-wide. Keep incoming and outgoing handoffs
+  // for this team, and exclude exchanges between two unrelated teams.
+  const flow = useMemo(() => {
+    // The dedicated team ledger includes its own handoffs. The network
+    // summary would repeat messages and double the corresponding edges.
+    if (externalSnapshot?.hasTeamFeed) return null;
+    if (!liveFlow || selectedOrgId === STUDIO_ALL_ORG_ID) return liveFlow;
+    const ids = new Set(members.map(m => m.nodeId));
+    const names = new Set(members.flatMap(m => [m.alias, m.displayName]).filter(Boolean));
+    const inside = (id: string | null, name: string) => id ? ids.has(id) : names.has(name);
+    return {
+      events: liveFlow.events.filter(e => inside(e.from_node_id, e.from_name) || inside(e.to_node_id, e.to_name)),
+      edges: liveFlow.edges.filter(e => names.has(e.from_name) || names.has(e.to_name)),
+    };
+  }, [liveFlow, members, selectedOrgId, externalSnapshot?.hasTeamFeed]);
+
   const metrics = useMemo(
     () => computeStudioMetrics(members, requirements, externalSnapshot),
     [members, requirements, externalSnapshot],
   );
 
   const retryExternal = useCallback(() => {
+    setExternalStatus('loading');
     setExternalRefreshTick(t => t + 1);
   }, []);
 
   const refresh = useCallback(() => {
     void loadBase(true);
-    if (matchedAdapter) setExternalRefreshTick(t => t + 1);
-  }, [loadBase, matchedAdapter]);
+    if (selectedOrgId !== STUDIO_ALL_ORG_ID) setExternalRefreshTick(t => t + 1);
+  }, [loadBase, selectedOrgId]);
 
   return {
     selectedOrgId,
@@ -527,8 +566,8 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     orgData,
     members,
     requirements,
-    liveFlowEvents: liveFlow?.events ?? [],
-    liveFlowEdges: liveFlow?.edges ?? [],
+    liveFlowEvents: flow?.events ?? [],
+    liveFlowEdges: flow?.edges ?? [],
     metrics,
     externalSnapshot,
     externalStatus,

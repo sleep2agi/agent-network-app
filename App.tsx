@@ -1,6 +1,7 @@
 import ProfileCardHost from './src/ProfileCardHost';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import OrgWorkspace from './src/OrgWorkspace';
+import { STUDIO_PALETTE } from './src/studio-palette';
 const StudioScreen = lazy(() => import('./src/StudioScreen'));
 import { createDefaultStudioExternalAdapters } from './src/studio-model';
 import { HttpAddressHint } from './src/HttpAddressHint';
@@ -1798,7 +1799,9 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
     {/* admin 2026-11-19「左侧也需要一样的」「学学这个配色」：整窗一层渐变（chat-glow-gradient.ts），
         侧栏 / 会话列表 / 内容区底色都让出来，光连成一片。 */}
     <View style={[desktopStyles.shell, { backgroundColor: 'transparent' }]} testID="desktop-shell">
-      <View style={desktopStyles.rail} testID="desktop-rail">
+      <View style={[desktopStyles.rail, studioWorkspace && {
+        backgroundColor: STUDIO_PALETTE.panelBg, borderRightColor: STUDIO_PALETTE.border,
+      }]} testID="desktop-rail">
         {/* The rail carries the theme mark, not the plated app icon. Scheme 16's
             plate is bright blue; at 36px it still reads as a tile and collides
             with the active-tab pill. mark-light / mark-dark are the stroke on
@@ -1810,6 +1813,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
         <View style={desktopStyles.railTabs}>
           {visibleRailTabs(DESKTOP_MAIN_TABS, railHidden).map(tab => (
             <RailButton
+              studio={studioWorkspace}
               key={tab.key}
               tab={tab}
               active={active === tab.key}
@@ -1826,6 +1830,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
           ))}
         </View>
         <RailButton
+          studio={studioWorkspace}
           tab={DESKTOP_SETTINGS_TAB}
           active={active === DESKTOP_SETTINGS_TAB.key}
           hovered={railHover === DESKTOP_SETTINGS_TAB.key}
@@ -1835,7 +1840,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
           extraStyle={desktopStyles.railSettings}
         />
         {/* 连接状态(App战线①):不再是顶部全宽横幅,是版本号左边一个小圆点,悬停/点按看全文(ConnectivityIndicator)。 */}
-        <ConnectivityIndicator placement="rail" label={`v${APP_VERSION}`} labelStyle={desktopStyles.railVersionText} style={desktopStyles.railVersion} />
+        <ConnectivityIndicator placement="rail" label={`v${APP_VERSION}`} labelStyle={studioWorkspace ? { ...desktopStyles.railVersionText, color: STUDIO_PALETTE.textSecondary } : desktopStyles.railVersionText} style={desktopStyles.railVersion} />
       </View>
       {studioWorkspace ? null : (
       <>{!daemonWorkspace && !orgWorkspace && !scheduledWorkspace ? <View testID="desktop-workspace-sidebar" style={[desktopStyles.conversations, taskWorkspace && desktopStyles.taskSidebar]}>
@@ -1895,12 +1900,13 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
 
 // 桌面左侧导航栏按钮:40×40 命中区、激活=淡 accent 底 + accent 图标、悬停/聚焦=浅底、
 // 悬停时右侧弹出文字提示(触屏没有悬停,不显示)。角标是图标右上角的小圆标,不是行内文字。
-function RailButton({ tab, active, hovered, onHover, onPress, styles, extraStyle, badge, badgeHint }: {
+function RailButton({ tab, active, studio, hovered, onHover, onPress, styles, extraStyle, badge, badgeHint }: {
   tab: { key: string; label: string; icon: string; iconActive: string };
   active: boolean;
   hovered: boolean;
   onHover: (key: string | null) => void;
   onPress: () => void;
+  studio?: boolean;
   styles: ReturnType<typeof makeDesktopStyles>;
   extraStyle?: object;
   badge?: number | null;
@@ -1921,10 +1927,15 @@ function RailButton({ tab, active, hovered, onHover, onPress, styles, extraStyle
         onHoverOut={() => onHover(null)}
         style={state => {
           const surface = railSurface({ active, hovered: (state as { hovered?: boolean }).hovered, focused: (state as { focused?: boolean }).focused, pressed: state.pressed });
-          return [styles.railButton, surface === 'active' && styles.railButtonActive, surface === 'hover' && styles.railButtonHover];
+          return [styles.railButton,
+            surface === 'active' && styles.railButtonActive,
+            surface === 'hover' && styles.railButtonHover,
+            studio && surface === 'active' && { backgroundColor: STUDIO_PALETTE.blueSoft },
+            studio && surface === 'hover' && { backgroundColor: STUDIO_PALETTE.cardHoverBg }];
         }}
       >
-        <Ionicons name={railIconFor(tab, active ? tab.key : '') as keyof typeof Ionicons.glyphMap} size={22} color={active ? colors.accent : colors.textSecondary} />
+        <Ionicons name={railIconFor(tab, active ? tab.key : '') as keyof typeof Ionicons.glyphMap} size={22}
+          color={studio ? (active ? STUDIO_PALETTE.cyan : STUDIO_PALETTE.textSecondary) : active ? colors.accent : colors.textSecondary} />
         {badgeText ? (
           <View style={styles.railBadge} testID={`desktop-rail-badge-${tab.key}`}><Text style={styles.railBadgeText}>{badgeText}</Text></View>
         ) : null}

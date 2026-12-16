@@ -125,6 +125,7 @@ test('switching org filters members and requirements by department subtree immed
   const cliMembers = normalizeStudioMembers(sampleNodes, sampleSessions, sampleOrg, 'dept_client');
   assert.deepEqual(cliMembers.map(m => m.nodeId), ['n_cli_1']);
 
+  assert.deepEqual(normalizeStudioRequirements(sampleReqs, [], true), [], 'an empty team must not show all network tasks');
   const cliReqs = normalizeStudioRequirements(sampleReqs, cliMembers, true);
   assert.equal(cliReqs.length, 1);
   assert.equal(cliReqs[0]?.seq, 6329);
@@ -230,6 +231,7 @@ await (async () => {
   );
   assert.equal(fromLegionScreens.length, 2);
   assert.equal(fromLegionScreens[0].id, 'dashboard.html');
+  assert.equal(fromLegionScreens[0].name, 'dashboard');
   assert.equal(fromLegionScreens[0].latestCommit, '2222bbb');
   assert.deepEqual(fromLegionScreens[0].revisions, ['1111aaa', '2222bbb']);
   assert.equal(fromLegionScreens[0].updatedAt, '2026-12-16T02:00:00Z');
@@ -241,6 +243,7 @@ await (async () => {
   );
   assert.equal(fromDataEnvelope.length, 1);
   assert.equal(fromDataEnvelope[0].id, 'quality');
+  assert.equal(fromDataEnvelope[0].name, '良率看板');
   assert.equal(fromDataEnvelope[0].liveUrl, '/api/studio/mes/page-at?screen=quality.html');
 
   // 2. Full adapter flow against Hub /api/studio/mes/*
@@ -304,7 +307,14 @@ await (async () => {
   if (outcome.kind === 'ok') {
     const snap = outcome.snapshot;
     assert.equal(snap.screenCount, 2);
-    assert.equal(snap.pages?.[0]?.liveUrl, '/api/studio/mes/page-at?screen=dashboard.html&ts=2026-12-16T03:05:00Z');
+    const dashboard = snap.pages?.find(p => p.id === 'dashboard.html');
+    assert(dashboard?.liveUrl && dashboard.loadDocument);
+    const url = new URL(dashboard.liveUrl, 'https://hub.example.test');
+    assert.equal(url.pathname, '/api/studio/mes/page-at');
+    assert.equal(url.searchParams.get('screen'), 'dashboard.html');
+    assert.equal(url.searchParams.get('ts'), '2026-12-16T03:05:00Z');
+    assert.equal(url.searchParams.get('network_id'), 'net_tmai');
+    assert.equal(url.searchParams.get('department_id'), 'dept_mes');
     assert.equal(snap.events?.length, 1);
     const byId = new Map((snap.members ?? []).map(m => [m.nodeId, m]));
     assert.equal(byId.get('m_work')?.status, 'working');
