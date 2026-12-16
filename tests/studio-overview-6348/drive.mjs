@@ -87,15 +87,15 @@ try {
     if (count === 14) departments[0].name = 'MES';
     window.__screens = { revision: 1, denied: false };
     window.__routeOverride = url => {
-      if (url.pathname.startsWith('/api/screen/')) {
+      if (url.pathname.startsWith('/api/studio/mes/')) {
         if (url.searchParams.get('network_id') !== 'net-sweep' || url.searchParams.get('department_id') !== 'd0') return null;
         const { revision, denied } = window.__screens;
         if (url.pathname.endsWith('/snapshot')) return { title: 'MES' };
         if (url.pathname.endsWith('/pages')) return denied ? { __status: 403 } : { pages: [{ id: 'line' }, { id: 'stock' }] };
         if (url.pathname.endsWith('/now')) return { display: ['line', 'stock'].map(id => ({
-          id, page_at: '/api/screen/page-at?screen=' + id + '&v=' + revision,
+          id, page_at: '/api/studio/mes/page-at?screen=' + id + '&v=' + revision,
         })) };
-        if (url.pathname.endsWith('/events') && url.searchParams.get('mode') === 'live') return { events: [] };
+        if (url.pathname.endsWith('/events') && url.searchParams.get('mode') === 'live' && url.searchParams.get('format') === 'json') return { events: [] };
         return null;
       }
       if (url.pathname.endsWith('/departments')) return { ok: true, departments, members: [] };
@@ -221,7 +221,7 @@ try {
   // Change teams through the desktop entry. The synthetic origin below
   // serves only the sandboxed document, never a real MES or Hub.
   const requested = [];
-  await page.route('http://mock-hub.invalid/api/screen/**', async route => {
+  await page.route('http://mock-hub.invalid/api/studio/mes/**', async route => {
     const request = route.request();
     requested.push({ authorized: Boolean(request.headers().authorization), url: request.url() });
     await route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Current screen</title>' });
@@ -280,17 +280,17 @@ try {
     const prior = window.__routeOverride;
     window.__routeOverride = url => {
       const current = window.__screens;
-      if (url.pathname === '/api/screen/snapshot') return {
+      if (url.pathname === '/api/studio/mes/snapshot') return {
         hub_ok: true, commander_id: 'main', groups: [{ name: 'QA' }],
         dev_ledger: { commits: 10, merges: 8, files: { total: 32 } },
         events: [{ id: 'handoff', from_node: 'main', to_node: 'satellite', event_type: 'task.dispatch', title: 'QA review' }],
         nodes: [{ id: 'main', alias: 'Lead', state: 'online' },
           { id: 'satellite', alias: 'Away', state: 'offline', group: 'QA' }],
       };
-      if (url.pathname === '/api/screen/pages') return { screens: ['line', 'stock'].map((screen, i) => ({
-        screen, revisions: [{ ts: '2026-12-16 09:30', commit: String(current.revision + i).repeat(40) }],
+      if (url.pathname === '/api/studio/mes/pages') return { screens: ['line', 'stock'].map((screen, i) => ({
+        screen: screen + '.html', title: screen === 'stock' ? 'Stock overview' : 'Production line', revisions: [{ ts: '2026-12-16 09:30', commit: String(current.revision + i).repeat(40) }],
       })) };
-      if (url.pathname === '/api/screen/now') return { display: '2026-12-16 09:31' };
+      if (url.pathname === '/api/studio/mes/now') return { display: '2026-12-16 09:31' };
       return prior(url);
     };
     const shell = window.__TAURI_INTERNALS__;
@@ -304,7 +304,7 @@ try {
         return bytes;
       }
       const res = await invoke(cmd, args);
-      if (cmd === 'plugin:http|fetch' && args.clientConfig.url.includes('/api/screen/page-at?')) {
+      if (cmd === 'plugin:http|fetch' && args.clientConfig.url.includes('/api/studio/mes/page-at?')) {
         requests.set(res, args.clientConfig);
       }
       if (cmd !== 'plugin:http|fetch_send' || !requests.has(args.rid)) return res;
@@ -315,7 +315,7 @@ try {
           url.searchParams.get('network_id') !== 'net-sweep') return { ...res, status: 403 };
       const screen = url.searchParams.get('screen');
       const { revision, blocked, mismatch } = window.__screens;
-      const hash = String(mismatch ? 0 : revision + Number(screen === 'stock')).repeat(9);
+      const hash = String(mismatch ? 0 : revision + Number(screen === 'stock.html')).repeat(9);
       const html = '<h1>' + screen + ' ' + revision + '</h1>';
       parts.set(res.rid, [...new TextEncoder().encode(html), 0]);
       return { ...res, status: blocked ? 403 : 200, headers: [['Content-Type', 'text/html'], ['X-Page-Commit', hash]] };
@@ -323,8 +323,8 @@ try {
   });
   await refresh({ revision: 4 });
   const protectedScreen = version => page.waitForFunction(v =>
-    document.querySelector('[data-testid="studio-preview-stage"] iframe')?.srcdoc.includes('stock ' + v), version);
-  await page.waitForFunction(() => document.querySelector('[data-testid="studio-hud-screen-stock"] iframe')?.srcdoc.includes('stock 4'));
+    document.querySelector('[data-testid="studio-preview-stage"] iframe')?.srcdoc.includes('stock.html ' + v), version);
+  await page.waitForFunction(() => document.querySelector('[data-testid="studio-hud-screen-stock.html"] iframe')?.srcdoc.includes('stock.html 4'));
   assert(await item('node-satellite').evaluate(el => [...el.querySelectorAll('*')].some(n => getComputedStyle(n).opacity === '0.42')));
   const handoff = item('event-ext-handoff');
   assert.match(await handoff.innerText(), /Lead\s*→\s*Away/);
@@ -333,7 +333,8 @@ try {
   await handoff.click();
   await item('inspector-drawer').waitFor();
   await item('inspector-back').click();
-  await item('hud-screen-stock').click();
+  assert.match(await item('hud-screen-stock.html').innerText(), /Stock overview/);
+  await item('hud-screen-stock.html').click();
   await protectedScreen(4);
   await refresh({ revision: 5 });
   await protectedScreen(5);

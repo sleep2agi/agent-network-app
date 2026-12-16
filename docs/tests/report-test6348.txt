@@ -37,6 +37,12 @@ Reproduction
   the recipient opens the inspector, and the merge count matches the ledger.
   The documents, responses and accounts are local fixtures. No session
   credential is included in a frame request.
+- Run the desktop adapter against Hub 5dfac5ad in an isolated Docker
+  network with SQLite, a test member and a local MES origin. Verify both
+  screens over three revisions, named titles, one handoff, offline state,
+  a mismatched commit, 403, unavailable upstream and recovery. Check the
+  upstream receives no session header, cookie or local scope identifiers.
+  The desktop client requests /api/studio/mes/events?mode=live&format=json.
 - Test finite JSON and open SSE streams including split CRLF records,
   numeric IDs, later batches and cancellation. Use the MES wall clock to
   discard future and invalid versions. Check commit and file metrics.
@@ -44,7 +50,7 @@ Reproduction
   followed by recovery, an empty network and 2240 × 1260.
 - Bun checks include the three-person inline routing regression in both
   directions, an adjacent output card, and layout of the 21-person external
-  fixture. Studio model 5/5, canvas 11/11, HUD and data 10/10, drive registry
+  fixture. Studio model 6/6, canvas 11/11, HUD and data 10/10, drive registry
   12/12, UI scale 48/48 and radius tokens 30/30.
 
 No production traffic, installed Windows client or private MES server was

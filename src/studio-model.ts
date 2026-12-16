@@ -12,6 +12,9 @@ import type { Requirement } from './requirements-model';
 
 export const STUDIO_ALL_ORG_ID = '__all__';
 
+/** Default Hub trusted read-only proxy prefix aligned with `agent-network@5dfac5ad` (#6355). */
+export const DEFAULT_STUDIO_MES_API_PREFIX = '/api/studio/mes';
+
 export type StudioMemberStatus = 'working' | 'online' | 'idle' | 'offline';
 
 export interface StudioOrgOption {
@@ -66,7 +69,7 @@ export interface StudioExternalPageRef {
   id: string;
   name: string;
   path?: string;
-  /** Optional direct live page URL or page-at path returned by `/api/screen/now` or `/api/screen/pages`. */
+  /** Optional direct live page URL or page-at path returned by `/api/studio/mes/now` or `/api/studio/mes/pages`. */
   liveUrl?: string;
   /** Only for a locally constructed, authenticated page-at endpoint. */
   loadDocument?: (signal: AbortSignal) => Promise<StudioDocument>;
@@ -561,9 +564,168 @@ function parseLiveNowPayload(raw: unknown): StudioLiveNowState | undefined {
   return { ts, displayAt, displayScreenIds, pageAtByScreen };
 }
 
+function normalizeStudioApiPrefix(raw?: string): string {
+  const trimmed = (raw ?? DEFAULT_STUDIO_MES_API_PREFIX).trim().replace(/\/+$/, '');
+  if (!trimmed) return DEFAULT_STUDIO_MES_API_PREFIX;
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
+
+function studioDirectory(src: unknown): { items: unknown[]; versioned: boolean } | null {
+  const nested = src && typeof src === 'object' && 'data' in src ? src.data : undefined;
+  for (const data of [src, nested]) {
+    if (Array.isArray(data)) return { items: data, versioned: false };
+    if (!data || typeof data !== 'object') continue;
+    if ('screens' in data && Array.isArray(data.screens)) return { items: data.screens, versioned: true };
+    if ('pages' in data && Array.isArray(data.pages)) return { items: data.pages, versioned: false };
+  }
+  return null;
+}
+
+const VALID_MES_SCREEN_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,122}\.html$/i;
+
+function extractSafeScreenFileName(raw?: string): string | null {
+  if (!raw) return null;
+  const candidate = raw.trim().replace(/^\/+/, '');
+  if (!candidate || candidate.includes('/') || candidate.includes('\\') || candidate.includes('..') || candidate.includes('%')) {
+    return null;
+  }
+  return VALID_MES_SCREEN_FILE_RE.test(candidate) ? candidate : null;
+}
+
+function rewritePageUrlPrefix(rawUrl: string, apiPrefix: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return trimmed;
+  if (apiPrefix !== '/api/screen' && trimmed.startsWith('/api/screen/')) {
+    return `${apiPrefix}/${trimmed.slice('/api/screen/'.length)}`;
+  }
+  return trimmed;
+}
+
 /**
- * Create a pure-LIVE authenticated HTTP enhanced adapter (talks ONLY to pure LIVE endpoints:
- * `/api/screen/snapshot`, `/api/screen/pages`, `/api/screen/now`, `/api/screen/events?mode=live`).
+ * Parse external pages directory from multiple upstream shapes:
+ * - `{ pages: [...] }`
+ * - `{ data: [...] }` or `{ data: { screens: [...] } }` / `{ data: { pages: [...] } }`
+ * - `legion-v6` raw `{ screens: [{ screen, revisions: [{ commit, ts }] }] }`
+ * - bare array `[...]`
+ */
+export function parseStudioExternalPages(
+  pJson: unknown,
+  opts?: {
+    liveNow?: StudioLiveNowState;
+    apiPrefix?: string;
+    networkId?: string;
+  },
+): StudioExternalPageRef[] {
+  const apiPrefix = normalizeStudioApiPrefix(opts?.apiPrefix);
+  const liveNow = opts?.liveNow;
+  const list = studioDirectory(pJson)?.items ?? [];
+  const out: StudioExternalPageRef[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const p = item as Record<string, unknown>;
+    const rawId = typeof p.id === 'string' && p.id.trim()
+      ? p.id.trim()
+      : typeof p.screen === 'string' && p.screen.trim()
+        ? p.screen.trim()
+        : typeof p.file === 'string' && p.file.trim()
+          ? p.file.trim()
+          : typeof p.path === 'string' && p.path.trim()
+            ? p.path.trim()
+            : '';
+    if (!rawId) continue;
+
+    const rawPath = typeof p.path === 'string' && p.path.trim()
+      ? p.path.trim()
+      : typeof p.screen === 'string' && p.screen.trim()
+        ? p.screen.trim()
+        : typeof p.file === 'string' && p.file.trim()
+          ? p.file.trim()
+          : undefined;
+    const screenFile = extractSafeScreenFileName(typeof p.screen === 'string' ? p.screen : rawPath ?? rawId);
+
+    let revisions: string[] | undefined;
+    let latestRevTs: string | undefined;
+    if (Array.isArray(p.revisions)) {
+      const parsedRevs: string[] = [];
+      for (const rev of p.revisions) {
+        if (typeof rev === 'string' && rev.trim()) {
+          parsedRevs.push(rev.trim());
+        } else if (rev && typeof rev === 'object') {
+          const rObj = rev as Record<string, unknown>;
+          const commit = typeof rObj.commit === 'string' && rObj.commit.trim()
+            ? rObj.commit.trim()
+            : typeof rObj.sha === 'string' && rObj.sha.trim()
+              ? rObj.sha.trim()
+              : typeof rObj.rev === 'string' && rObj.rev.trim()
+                ? rObj.rev.trim()
+                : '';
+          if (commit) parsedRevs.push(commit);
+          const revTs = typeof rObj.ts === 'string' && rObj.ts.trim()
+            ? rObj.ts.trim()
+            : typeof rObj.updated_at === 'string' && rObj.updated_at.trim()
+              ? rObj.updated_at.trim()
+              : undefined;
+          if (revTs) latestRevTs = revTs;
+        }
+      }
+      if (parsedRevs.length > 0) revisions = parsedRevs;
+    }
+
+    const pageAtHit = liveNow?.pageAtByScreen?.[rawId]
+      ?? (rawPath ? liveNow?.pageAtByScreen?.[rawPath] : undefined)
+      ?? (screenFile ? liveNow?.pageAtByScreen?.[screenFile] : undefined);
+    const explicitLive = typeof p.live_url === 'string' && p.live_url.trim()
+      ? p.live_url.trim()
+      : typeof p.url === 'string' && p.url.trim()
+        ? p.url.trim()
+        : pageAtHit;
+
+    let liveUrl: string | undefined;
+    if (explicitLive) {
+      liveUrl = rewritePageUrlPrefix(explicitLive, apiPrefix);
+    } else if (screenFile) {
+      const q = new URLSearchParams({ screen: screenFile });
+      const ts = liveNow?.ts ?? latestRevTs;
+      if (ts) q.set('ts', ts);
+      if (opts?.networkId?.trim()) q.set('network_id', opts.networkId.trim());
+      liveUrl = `${apiPrefix}/page-at?${q.toString()}`;
+    }
+
+    const latestCommit = typeof p.commit === 'string' && p.commit.trim()
+      ? p.commit.trim()
+      : (revisions && revisions.length > 0 ? revisions[revisions.length - 1] : null);
+    const name = typeof p.name === 'string' && p.name.trim()
+      ? p.name.trim()
+      : typeof p.title === 'string' && p.title.trim()
+        ? p.title.trim()
+        : typeof p.label === 'string' && p.label.trim()
+          ? p.label.trim()
+          : rawId.replace(/\.html$/i, '').replace(/[_-]+/g, ' ').trim() || rawId;
+    const updatedAt = typeof p.updated_at === 'string' && p.updated_at.trim()
+      ? p.updated_at.trim()
+      : typeof p.ts === 'string' && p.ts.trim()
+        ? p.ts.trim()
+        : latestRevTs ?? liveNow?.ts ?? undefined;
+
+    out.push({
+      id: rawId,
+      name,
+      path: rawPath,
+      liveUrl,
+      latestCommit,
+      revisions,
+      updatedAt,
+    });
+  }
+  return out;
+}
+
+/**
+ * Create a pure-LIVE authenticated HTTP enhanced adapter.
+ * Defaults to Hub trusted read-only proxy endpoints (`agent-network@5dfac5ad`):
+ * `/api/studio/mes/snapshot`, `/api/studio/mes/pages`, `/api/studio/mes/now`,
+ * `/api/studio/mes/events?mode=live&format=json`.
+ * Supports optional `apiPrefix` override (e.g. `/api/screen` for direct-host tests).
  * Strictly ZERO replay endpoints. Distinguishes unauthorized (401/403) vs offline vs ready.
  */
 export function createHttpStudioAdapter(opts: {
@@ -571,11 +733,13 @@ export function createHttpStudioAdapter(opts: {
   baseUrl: string;
   token?: string;
   networkId?: string;
+  apiPrefix?: string;
   matchPattern?: RegExp;
   timeoutMs?: number;
   fetcher?: typeof fetch;
 }): StudioExternalAdapter {
   const cleanBase = opts.baseUrl.trim().replace(/\/+$/, '');
+  const apiPrefix = normalizeStudioApiPrefix(opts.apiPrefix);
   const timeoutMs = opts.timeoutMs ?? 4000;
   const pattern = opts.matchPattern ?? /\bmes\b|mes系统/i;
   const authHeaders: Record<string, string> = {
@@ -601,11 +765,12 @@ export function createHttpStudioAdapter(opts: {
     // The pooled desktop transport buffers responses. The plugin can stream
     // them and supports disabling redirects, as does the web transport.
     const direct = { bypassPool: true, maxRedirections: 0, redirect: 'error' as const };
-    const scopeQs = buildScopeQuery(dept?.networkId ?? opts.networkId, dept?.id);
-    const liveEventsQs = buildScopeQuery(dept?.networkId ?? opts.networkId, dept?.id, { mode: 'live' });
+    const networkId = dept?.networkId ?? opts.networkId;
+    const scopeQs = buildScopeQuery(networkId, dept?.id);
+    const liveEventsQs = buildScopeQuery(networkId, dept?.id, { mode: 'live', format: 'json' });
 
     try {
-      const res = await doFetch(`${cleanBase}/api/screen/snapshot${scopeQs}`, {
+      const res = await doFetch(`${cleanBase}${apiPrefix}/snapshot${scopeQs}`, {
         headers: authHeaders,
         signal: ctrl.signal,
       });
@@ -622,12 +787,12 @@ export function createHttpStudioAdapter(opts: {
       if (raw.hub_ok === false) return { kind: 'offline', reason: 'hub_unavailable' };
       const ledger = raw.dev_ledger ?? raw.ledger ?? {};
 
-      // Fetch pure-LIVE companion endpoints in parallel: pages, now (display + page-at), events?mode=live
+      // Fetch pure-LIVE companion endpoints in parallel: pages, now (display + page-at), events?mode=live&format=json
       const [pagesRes, nowRes, liveEvRes] = await Promise.allSettled([
-        doFetch(`${cleanBase}/api/screen/pages${scopeQs}`, { headers: authHeaders, signal: ctrl.signal }),
-        doFetch(`${cleanBase}/api/screen/now${scopeQs}`, { headers: authHeaders, signal: ctrl.signal }),
-        doFetch(`${cleanBase}/api/screen/events${liveEventsQs}`, {
-          ...direct, headers: { ...authHeaders, Accept: 'text/event-stream, application/json' }, signal: ctrl.signal,
+        doFetch(`${cleanBase}${apiPrefix}/pages${scopeQs}`, { headers: authHeaders, signal: ctrl.signal }),
+        doFetch(`${cleanBase}${apiPrefix}/now${scopeQs}`, { headers: authHeaders, signal: ctrl.signal }),
+        doFetch(`${cleanBase}${apiPrefix}/events${liveEventsQs}`, {
+          ...direct, headers: authHeaders, signal: ctrl.signal,
         }),
       ]);
       if (liveEvRes.status === 'fulfilled') eventResponse = liveEvRes.value;
@@ -652,49 +817,31 @@ export function createHttpStudioAdapter(opts: {
         }
       }
 
-      const pJson: any = await pagesRes.value.json();
-      const hasScreens = Array.isArray(pJson?.screens);
-      const frames = hasScreens ? currentStudioFrames(pJson.screens, liveNow?.displayAt) : [];
-      if (!frames) return { kind: 'offline', reason: 'invalid_display_time' };
-      const list = hasScreens ? [] : Array.isArray(pJson) ? pJson : pJson?.pages;
-      if (!Array.isArray(list)) return { kind: 'offline', reason: 'invalid_pages' };
-      const pages: StudioExternalPageRef[] = list
-        .filter((p: any) => p && typeof p.id === 'string')
-        .map((p: any) => {
-          const revisions = Array.isArray(p.revisions)
-            ? p.revisions.filter((r: unknown): r is string => typeof r === 'string' && r.trim().length > 0)
-            : undefined;
-          const pageAtHit = liveNow?.pageAtByScreen?.[p.id]
-            ?? (typeof p.path === 'string' ? liveNow?.pageAtByScreen?.[p.path] : undefined);
-          const liveUrl = typeof p.live_url === 'string' && p.live_url.trim()
-            ? p.live_url.trim()
-            : typeof p.url === 'string' && p.url.trim()
-              ? p.url.trim()
-              : pageAtHit;
-          const latestCommit = typeof p.commit === 'string' && p.commit.trim()
-            ? p.commit.trim()
-            : (revisions && revisions.length > 0 ? revisions[revisions.length - 1] : null);
-          return {
-            id: p.id,
-            name: typeof p.name === 'string' ? p.name : p.id,
-            path: typeof p.path === 'string' ? p.path : undefined,
-            liveUrl,
-            latestCommit,
-            revisions,
-            updatedAt: typeof p.updated_at === 'string' ? p.updated_at : liveNow?.ts ?? undefined,
-          };
-        });
-
-      for (const { screen, display, commit, at } of frames) {
-        const query = buildScopeQuery(dept?.networkId ?? opts.networkId, dept?.id, { screen, ts: display });
-        // Never attach the session header to a URL supplied by a screen.
-        const url = `${cleanBase}/api/screen/page-at${query}`;
-        pages.push({
-          id: screen, name: screen, path: screen, latestCommit: commit, updatedAt: new Date(at).toISOString(), liveUrl: url,
-          loadDocument: async pageSignal => readStudioDocument(await doFetch(url, {
-            ...direct, signal: pageSignal, headers: { ...authHeaders, Accept: 'text/html' }, cache: 'no-store',
-          }), commit),
-        });
+      const directory = studioDirectory(await pagesRes.value.json());
+      if (!directory) return { kind: 'offline', reason: 'invalid_pages' };
+      const { items, versioned: hasScreens } = directory;
+      const pages = parseStudioExternalPages(items, { liveNow, apiPrefix, networkId });
+      if (hasScreens && items.length) {
+        // A versioned catalog can contain a future revision, repeated rows or
+        // out-of-order changes. Only render the current server-side frame.
+        const frames = currentStudioFrames(items, liveNow?.displayAt ?? liveNow?.ts ?? undefined);
+        if (!frames) return { kind: 'offline', reason: 'invalid_display_time' };
+        const byFile = new Map(pages.map(p => [p.path ?? p.id, p]));
+        pages.length = 0;
+        for (const { screen, display, commit, at } of frames) {
+          if (extractSafeScreenFileName(screen) !== screen) continue;
+          const meta = byFile.get(screen);
+          const query = buildScopeQuery(networkId, dept?.id, { screen, ts: display });
+          const liveUrl = `${apiPrefix}/page-at${query}`;
+          pages.push({
+            id: screen, name: meta?.name ?? screen, path: screen, latestCommit: commit,
+            updatedAt: new Date(at).toISOString(), liveUrl,
+            // Never attach the session header to a URL supplied by a screen.
+            loadDocument: async pageSignal => readStudioDocument(await doFetch(cleanBase + liveUrl, {
+              ...direct, signal: pageSignal, headers: { ...authHeaders, Accept: 'text/html' }, cache: 'no-store',
+            }), commit),
+          });
+        }
       }
 
       const commitsByAuthor = new Map<string, number>();
@@ -712,7 +859,10 @@ export function createHttpStudioAdapter(opts: {
           const nodeId = typeof r.node_id === 'string' ? r.node_id : typeof r.id === 'string' ? r.id : '';
           const alias = typeof r.alias === 'string' ? r.alias : typeof r.name === 'string' ? r.name : nodeId;
           if (!nodeId && !alias) continue;
-          const rawStatus = typeof r.state === 'string' && r.state.trim() ? r.state : typeof r.status === 'string' ? r.status : '';
+          const reported = [r.state, r.status, r.lifecycle_state].find(
+            (value): value is string => typeof value === 'string' && !!value.trim(),
+          );
+          const rawStatus = r.online === false ? 'offline' : reported?.trim() ?? 'online';
           const faultReason = typeof r.fault_reason === 'string' && r.fault_reason.trim()
             ? r.fault_reason.trim()
             : (r.degraded === true || /fault|fail|error|replaced|离线|故障|异常/i.test(rawStatus) ? rawStatus || 'degraded' : null);
@@ -999,7 +1149,7 @@ export function createHttpStudioAdapter(opts: {
  */
 export function createDefaultStudioExternalAdapters(
   cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'>,
-  opts?: { fetcher?: typeof fetch },
+  opts?: { fetcher?: typeof fetch; apiPrefix?: string },
 ): StudioExternalAdapter[] {
   const serverUrl = cfg.serverUrl?.trim() ?? '';
   const token = cfg.token?.trim() ?? '';
@@ -1010,6 +1160,7 @@ export function createDefaultStudioExternalAdapters(
       baseUrl: serverUrl,
       token,
       networkId: cfg.networkId,
+      apiPrefix: opts?.apiPrefix ?? DEFAULT_STUDIO_MES_API_PREFIX,
       matchPattern: /\bmes\b|mes系统/i,
       timeoutMs: 4500,
       fetcher: opts?.fetcher,

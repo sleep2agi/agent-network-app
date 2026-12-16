@@ -8,7 +8,7 @@ export function studioWallTime(value: string): number {
 }
 
 export function currentStudioFrames(screens: unknown[], display?: string) {
-  if (!display || !/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(display)) return null;
+  if (!display || !/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?(?:Z|[+-]\d\d:\d\d)?$/.test(display)) return null;
   const cutoff = studioWallTime(display);
   if (!Number.isFinite(cutoff)) return null;
   const frames = new Map<string, { screen: string; commit: string; display: string; at: number }>();
@@ -17,7 +17,7 @@ export function currentStudioFrames(screens: unknown[], display?: string) {
     const { screen, revisions } = item as Record<string, unknown>;
     if (typeof screen !== 'string' || !screen.trim() || !Array.isArray(revisions)) continue;
     for (const rev of revisions) {
-      if (typeof rev?.commit !== 'string' || !/^[a-f0-9]{40}$/.test(rev.commit) || typeof rev.ts !== 'string') continue;
+      if (typeof rev?.commit !== 'string' || !/^[a-f0-9]{7,40}$/i.test(rev.commit) || typeof rev.ts !== 'string') continue;
       const at = studioWallTime(rev.ts);
       if (at <= cutoff && at >= (frames.get(screen)?.at ?? -Infinity)) {
         frames.set(screen, { screen, commit: rev.commit, display, at });
@@ -121,7 +121,8 @@ export async function readStudioDocument(response: Response, expected: string): 
   if (response.status === 401 || response.status === 403) return { kind: 'unauthorized' };
   const hash = response.headers.get('X-Page-Commit');
   if (!response.ok || response.redirected || !/^text\/html(?:;|$)/i.test(response.headers.get('Content-Type') || '') ||
-      !hash || !/^[a-f0-9]{7,40}$/.test(hash) || !expected.startsWith(hash)) {
+      !hash || !/^[a-f0-9]{7,40}$/i.test(hash) || !/^[a-f0-9]{7,40}$/i.test(expected) ||
+      !(expected.toLowerCase().startsWith(hash.toLowerCase()) || hash.toLowerCase().startsWith(expected.toLowerCase()))) {
     return { kind: 'unavailable' };
   }
   const html = await response.text();
