@@ -338,6 +338,12 @@ test('REST client degrades gracefully on legacy Hub 404/405/501/HTML and forward
   });
   assert.deepEqual(delNotFound, { kind: 'not_found' });
 
+  const delHubNotFound = await deleteHubSubscriptionAccount(cfg, 'sub_missing_2', {
+    signal: ctrl.signal,
+    fetchFn: async () => new Response(JSON.stringify({ ok: false, error: 'subscription_account_not_found' }), { status: 404, headers: { 'content-type': 'application/json' } }),
+  });
+  assert.deepEqual(delHubNotFound, { kind: 'not_found' });
+
   const delForbidden = await deleteHubSubscriptionAccount(cfg, 'sub_grok_1', {
     signal: ctrl.signal,
     fetchFn: async () => new Response(JSON.stringify({ ok: false, error: 'permission_denied' }), { status: 403, headers: { 'content-type': 'application/json' } }),
@@ -400,6 +406,15 @@ test('UI source guard: zero hardcoded hex, theme-aware, DialogFrame confirmation
       assert(rendered && rendered !== key, `missing ${lang} translation for ${key}`);
     }
   }
+  // Delete confirmation copy must reflect Hub tombstone behavior (never claim heartbeat resurrection)
+  setLanguagePreference('zh');
+  const zhBody = translate('hubSub.deleteModalBody', { provider: 'Grok', account: 'a***@x.com' });
+  assert.equal(zhBody.includes('自动重新登记'), false, 'zh delete copy must not promise auto re-registration');
+  assert(zhBody.includes('删除标记'), 'zh delete copy should mention Hub deletion tombstone');
+  setLanguagePreference('en');
+  const enBody = translate('hubSub.deleteModalBody', { provider: 'Grok', account: 'a***@x.com' });
+  assert.equal(enBody.includes('will re-register'), false, 'en delete copy must not promise auto re-registration');
+  assert(enBody.includes('tombstone'), 'en delete copy should mention Hub deletion tombstone');
   setLanguagePreference('zh');
 });
 

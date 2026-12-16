@@ -175,7 +175,7 @@ export async function deleteHubSubscriptionAccount(
   const res = await boundedSubscriptionRestFetch(cfg, url, 'DELETE', options.signal, 15_000, options.fetchFn);
   if (!res) return { kind: 'error' };
   const parsed = tryParseJsonObject(res.text);
-  if (isLegacyUnsupportedResponse(res.status, res.contentType, res.text, parsed, ['not_found', 'account_not_found'])) {
+  if (isLegacyUnsupportedResponse(res.status, res.contentType, res.text, parsed, ['not_found', 'account_not_found', 'subscription_account_not_found'])) {
     return { kind: 'unsupported' };
   }
   if (res.status === 401 || res.status === 403) {
