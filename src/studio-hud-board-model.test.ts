@@ -711,45 +711,73 @@ await (async () => {
     assert.equal(normal.previewArtifact?.title, 'Hub 受信只读代理 /api/studio/mes/*');
     assert.equal(normal.previewArtifact?.subtitle, '合入 Hub 受信代理 /api/studio/mes/*');
 
-    // External dual-screen shuffle invariance: reversing pages still binds the SMT screen link to SMT screen
-    const mesPages: StudioExternalPageRef[] = [
-      { id: 'line', name: 'SMT 产线大屏', latestCommit: 'abc1234567', liveUrl: '/api/studio/mes/page-at?screen=line' },
-      { id: 'wms', name: 'WMS 仓储齐套', latestCommit: 'def9876543', liveUrl: '/api/studio/mes/page-at?screen=wms' },
+    // External dual-screen strict proof:
+    //   1. Two screens both containing generic "大屏" + events=[] -> ZERO misattribution (neutral)
+    //   2. Reversed screen order -> ZERO misattribution (neutral)
+    //   3. Exact screen ref with STALE commit SHA -> ZERO misattribution (neutral)
+    //   4. Exact screen ref with CURRENT commit SHA (normal & reversed page order) -> exact verified attribution!
+    const dualSameWord: StudioExternalPageRef[] = [
+      { id: 'a.html', name: '设备大屏', path: 'a.html', latestCommit: 'aaaaaaa111', liveUrl: '/api/studio/mes/page-at?screen=a.html' },
+      { id: 'b.html', name: '质检大屏', path: 'b.html', latestCommit: 'ccccccc333', liveUrl: '/api/studio/mes/page-at?screen=b.html' },
     ];
-    const mesLinks = [
-      { id: 'link-a->b', fromNodeId: 'n_cmd', toNodeId: 'n_p3', label: '派发工单状态机架构', dashed: false },
-      { id: 'link-b->c', fromNodeId: 'n_p3', toNodeId: 'n_p2', label: '推送产线实时大屏指标接口', dashed: false },
+    const genericLink = [
+      { id: 'link-a->b', fromNodeId: 'n_cmd', toNodeId: 'n_p3', label: '修改大屏文案', dashed: false },
     ] as any[];
-    const mesNormal = resolveStudioCorridorArtifacts({
-      links: mesLinks, allNodes: nodes, liveFlowEvents: [], requirements: [],
-      externalSnapshot: { sourceId: 'mes', title: 'MES', baseUrl: 'https://hub.example.com', pages: mesPages },
-      externalStatus: 'ready',
-    });
-    const mesReversed = resolveStudioCorridorArtifacts({
-      links: [...mesLinks].reverse(), allNodes: nodes, liveFlowEvents: [], requirements: [],
-      externalSnapshot: { sourceId: 'mes', title: 'MES', baseUrl: 'https://hub.example.com', pages: [...mesPages].reverse() },
-      externalStatus: 'ready',
-    });
-    assert.equal(mesNormal.previewArtifact?.pageId, 'line');
-    assert.equal(mesNormal.previewArtifact?.linkId, 'link-b->c');
-    assert.equal(mesReversed.previewArtifact?.pageId, 'line');
-    assert.equal(mesReversed.previewArtifact?.linkId, 'link-b->c');
-    assert.equal(mesReversed.previewArtifact?.badge, 'abc1234');
+    for (const orderedPages of [dualSameWord, [...dualSameWord].reverse()]) {
+      const noEventRes = resolveStudioCorridorArtifacts({
+        links: genericLink, allNodes: nodes, liveFlowEvents: [], requirements: [],
+        externalSnapshot: { sourceId: 'mes', title: 'MES', baseUrl: 'https://hub.example.com', pages: orderedPages, events: [] },
+        externalStatus: 'ready',
+      });
+      assert.equal(noEventRes.previewLinkId, null, 'generic keyword with no event must NOT attribute handoff');
+      assert.equal(noEventRes.previewArtifact?.fromName, undefined);
+      assert.equal(noEventRes.previewArtifact?.toName, undefined);
+      assert.equal(noEventRes.previewArtifact?.badge, 'LIVE');
 
-    // Unassociated screen -> neutral artifact (NO handoff attribution!)
-    const neutral = resolveStudioCorridorArtifacts({
-      links: [{ id: 'link-x->y', fromNodeId: 'n_cmd', toNodeId: 'n_p3', label: '普通巡检任务', dashed: false }] as any[],
-      allNodes: nodes, liveFlowEvents: [], requirements: [],
-      externalSnapshot: { sourceId: 'mes', title: 'MES', baseUrl: 'https://hub.example.com', pages: mesPages },
+      // Stale commit SHA on exact screen ref -> still neutral (0 misattribution!)
+      const staleShaRes = resolveStudioCorridorArtifacts({
+        links: genericLink, allNodes: nodes, liveFlowEvents: [], requirements: [],
+        externalSnapshot: {
+          sourceId: 'mes', title: 'MES', baseUrl: 'https://hub.example.com', pages: orderedPages,
+          events: [{ id: 'e_old', type: 'git.push', from: 'n_cmd', to: 'n_p3', artifact: 'a.html', commit: 'bbbbbbb', label: '更新设备大屏', at: '2026-12-16T07:00:00Z' }],
+        },
+        externalStatus: 'ready',
+      });
+      assert.equal(staleShaRes.previewLinkId, null, 'stale commit SHA must NOT attribute handoff to current screen');
+      assert.equal(staleShaRes.previewArtifact?.fromName, undefined);
+      assert.equal(staleShaRes.previewArtifact?.toName, undefined);
+
+      // Exact unambiguous screen ref + matching CURRENT commit SHA -> exact verified attribution regardless of page order!
+      const verifiedRes = resolveStudioCorridorArtifacts({
+        links: genericLink, allNodes: nodes, liveFlowEvents: [], requirements: [],
+        externalSnapshot: {
+          sourceId: 'mes', title: 'MES', baseUrl: 'https://hub.example.com', pages: orderedPages,
+          events: [{ id: 'e_cur', type: 'git.push', from: 'n_cmd', to: 'n_p3', artifact: 'b.html', commit: 'ccccccc', label: '合入质检大屏指标', at: '2026-12-16T07:10:00Z' }],
+        },
+        externalStatus: 'ready',
+      });
+      assert.equal(verifiedRes.previewLinkId, 'link-a->b');
+      assert.equal(verifiedRes.previewArtifact?.pageId, 'b.html');
+      assert.equal(verifiedRes.previewArtifact?.fromName, '通信鸽');
+      assert.equal(verifiedRes.previewArtifact?.toName, '通信鸽3号');
+      assert.equal(verifiedRes.previewArtifact?.badge, 'ccccccc');
+      assert.equal(verifiedRes.previewArtifact?.subtitle, '合入质检大屏指标');
+    }
+
+    // Ambiguous event mentioning BOTH screens -> neutral (0 misattribution)
+    const ambigRes = resolveStudioCorridorArtifacts({
+      links: genericLink, allNodes: nodes, liveFlowEvents: [], requirements: [],
+      externalSnapshot: {
+        sourceId: 'mes', title: 'MES', baseUrl: 'https://hub.example.com', pages: dualSameWord,
+        events: [{ id: 'e_both', type: 'git.push', from: 'n_cmd', to: 'n_p3', artifact: 'a.html b.html', commit: 'aaaaaaa', label: '同步两屏', at: '2026-12-16T07:15:00Z' }],
+      },
       externalStatus: 'ready',
     });
-    assert.equal(neutral.previewLinkId, null);
-    assert.equal(neutral.previewArtifact?.fromName, undefined);
-    assert.equal(neutral.previewArtifact?.toName, undefined);
-    assert.equal(neutral.previewArtifact?.pageId, 'line');
+    assert.equal(ambigRes.previewLinkId, null);
+    assert.equal(ambigRes.previewArtifact?.fromName, undefined);
 
     passed += 1;
-    console.log('PASS #6349 P0-2 shuffle-invariant corridor artifact binding & neutral fallback');
+    console.log('PASS #6349 P0-2 strict screen/commit matching, shuffle-invariance & neutral fallback');
   }
 })();
 

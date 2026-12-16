@@ -359,19 +359,21 @@ export function tryDirectCubicBezierLink(
     if (dy < 40) continue;
     for (const laneX of vLanes) {
       if (bounds && (laneX < 10 || laneX > bounds.width - 10)) continue;
+      // Only use a vertical gutter that lies in the direction of port exit (never shoot backwards through the node!)
+      if ((laneX - p0.x) * dir0 < -4 || (laneX - p1.x) * dir1 < -4) continue;
       for (const frac of [0.5, 0.35, 0.65]) {
         const pMid: StudioPoint = { x: laneX, y: p0.y + (p1.y - p0.y) * frac };
         const dy1 = Math.max(24, Math.abs(pMid.y - p0.y));
         const dy2 = Math.max(24, Math.abs(p1.y - pMid.y));
         const c1: StudioPoint = {
-          x: p0.x + dir0 * Math.min(72, Math.max(24, Math.abs(laneX - p0.x) * 0.65)),
-          y: p0.y + (pMid.y - p0.y) * 0.12,
+          x: laneX,
+          y: p0.y + (pMid.y - p0.y) * 0.14,
         };
         const c2: StudioPoint = { x: laneX, y: pMid.y - vertDir * Math.min(80, dy1 * 0.48) };
         const c3: StudioPoint = { x: laneX, y: pMid.y + vertDir * Math.min(80, dy2 * 0.48) };
         const c4: StudioPoint = {
-          x: p1.x + dir1 * Math.min(72, Math.max(24, Math.abs(laneX - p1.x) * 0.65)),
-          y: p1.y + (pMid.y - p1.y) * 0.12,
+          x: laneX,
+          y: p1.y + (pMid.y - p1.y) * 0.14,
         };
         if (
           !cubicHitsObstacles(p0, c1, c2, pMid, allObstacles, pad, bounds)
@@ -508,89 +510,107 @@ export function studioPath(
     };
   }
 
+  // Fallback corner filleting: NEVER emit a degenerate 0-length cubic or sharp 90° corner.
+  // Uses asymmetric smooth cubic fillets (up to 88% of short port stubs + lush 18-48px sweep along long corridors)
+  // while keeping exact G1 tangent continuity at every single entry/exit junction!
   let pathD = `M ${xy(points[0])}`;
   let longest = 0;
   let midX = (points[0].x + points[1].x) / 2;
   let midY = (points[0].y + points[1].y) / 2;
   let prevAnchor = points[0];
+  const strictPad = Math.max(1.2, link.strokeWidth * 0.5);
 
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1];
     const b = points[i];
     const c = points[i + 1];
-    const segLen = Math.hypot(b.x - a.x, b.y - a.y);
+    const availIn = Math.hypot(b.x - prevAnchor.x, b.y - prevAnchor.y);
 
     if (!c) {
-      if (segLen > longest) {
-        longest = segLen;
+      if (availIn > longest) {
+        longest = availIn;
         midX = (prevAnchor.x + b.x) / 2;
         midY = (prevAnchor.y + b.y) / 2;
       }
-      const c1 = {
-        x: prevAnchor.x + (b.x - prevAnchor.x) * 0.45,
-        y: prevAnchor.y + (b.y - prevAnchor.y) * 0.45,
-      };
-      const c2 = {
-        x: prevAnchor.x + (b.x - prevAnchor.x) * 0.72,
-        y: b.y,
-      };
-      if (obstacles.length === 0 || !cubicHitsObstacles(prevAnchor, c1, c2, b, obstacles, pad)) {
-        pathD += ` C ${xy(c1)}, ${xy(c2)}, ${xy(b)}`;
-      } else {
+      if (availIn > 0.5) {
+        // Keep final segment strictly collinear with prevAnchor -> b so tangent at prevAnchor is 100% continuous!
         pathD += ` L ${xy(b)}`;
       }
       break;
     }
 
     const nextLen = Math.hypot(c.x - b.x, c.y - b.y);
-    const maxR = Math.min(64, segLen * 0.48, nextLen * 0.48);
-    const radii = [maxR, Math.min(40, maxR), Math.min(24, maxR), Math.min(14, maxR), Math.min(7, maxR)];
+    const uxIn = (prevAnchor.x - b.x) / (availIn || 1);
+    const uyIn = (prevAnchor.y - b.y) / (availIn || 1);
+    const uxOut = (c.x - b.x) / (nextLen || 1);
+    const uyOut = (c.y - b.y) / (nextLen || 1);
 
-    let chosenR = Math.min(7, maxR);
-    let entry = b;
-    let exit = b;
-    for (const r of radii) {
-      const e1 = {
-        x: b.x + ((a.x - b.x) / (segLen || 1)) * r,
-        y: b.y + ((a.y - b.y) / (segLen || 1)) * r,
-      };
-      const e2 = {
-        x: b.x + ((c.x - b.x) / (nextLen || 1)) * r,
-        y: b.y + ((c.y - b.y) / (nextLen || 1)) * r,
-      };
-      const k = 0.62;
-      const cp1 = { x: e1.x + (b.x - e1.x) * k, y: e1.y + (b.y - e1.y) * k };
-      const cp2 = { x: e2.x + (b.x - e2.x) * k, y: e2.y + (b.y - e2.y) * k };
-      if (
-        obstacles.length === 0
-        || (!segmentHitsObstacles(prevAnchor, e1, obstacles, pad) && !cubicHitsObstacles(e1, cp1, cp2, e2, obstacles, pad))
-      ) {
-        chosenR = r;
-        entry = e1;
-        exit = e2;
-        break;
+    // Allow generous asymmetric corner sweep when entering/exiting a short ring port stub (i === 1 or i === points.length - 2)
+    const maxRIn = i === 1 ? availIn * 0.9 : availIn * 0.48;
+    const maxROut = i === points.length - 2 ? nextLen * 0.9 : nextLen * 0.48;
+    const targetPairs: Array<[number, number]> = [
+      [Math.min(56, maxRIn), Math.min(56, maxROut)],
+      [Math.min(36, maxRIn), Math.min(36, maxROut)],
+      [Math.min(24, maxRIn), Math.min(24, maxROut)],
+      [Math.min(16, maxRIn), Math.min(28, maxROut)],
+      [Math.min(12, maxRIn), Math.min(22, maxROut)],
+      [Math.min(8, maxRIn), Math.min(16, maxROut)],
+      [Math.min(6, maxRIn), Math.min(10, maxROut)],
+      [Math.max(2.5, Math.min(5, maxRIn)), Math.max(2.5, Math.min(5, maxROut))],
+    ];
+
+    let chosenEntry: StudioPoint | null = null;
+    let chosenExit: StudioPoint | null = null;
+    const k = 0.62;
+
+    outerFillet: for (const checkPad of [pad, strictPad]) {
+      for (const [rInRaw, rOutRaw] of targetPairs) {
+        const rIn = Math.min(rInRaw, availIn * 0.92);
+        const rOut = Math.min(rOutRaw, nextLen * 0.92);
+        if (rIn < 1.5 || rOut < 1.5) continue;
+        const e1 = { x: b.x + uxIn * rIn, y: b.y + uyIn * rIn };
+        const e2 = { x: b.x + uxOut * rOut, y: b.y + uyOut * rOut };
+        const cp1 = { x: e1.x + (b.x - e1.x) * k, y: e1.y + (b.y - e1.y) * k };
+        const cp2 = { x: e2.x + (b.x - e2.x) * k, y: e2.y + (b.y - e2.y) * k };
+        if (
+          obstacles.length === 0
+          || (!segmentHitsObstacles(prevAnchor, e1, obstacles, checkPad)
+            && !cubicHitsObstacles(e1, cp1, cp2, e2, obstacles, checkPad))
+        ) {
+          chosenEntry = e1;
+          chosenExit = e2;
+          break outerFillet;
+        }
       }
     }
 
-    const spanLen = Math.hypot(entry.x - prevAnchor.x, entry.y - prevAnchor.y);
-    if (spanLen > longest) {
-      longest = spanLen;
-      midX = (prevAnchor.x + entry.x) / 2;
-      midY = (prevAnchor.y + entry.y) / 2;
+    // Guaranteed non-degenerate minimum smooth arc (never emit a 0-length C b, b, b corner!)
+    if (!chosenEntry || !chosenExit) {
+      const rIn = Math.max(2.5, Math.min(6, availIn * 0.85));
+      const rOut = Math.max(2.5, Math.min(6, nextLen * 0.85));
+      chosenEntry = { x: b.x + uxIn * rIn, y: b.y + uyIn * rIn };
+      chosenExit = { x: b.x + uxOut * rOut, y: b.y + uyOut * rOut };
     }
 
-    const k = 0.62;
-    const cp1 = { x: entry.x + (b.x - entry.x) * k, y: entry.y + (b.y - entry.y) * k };
-    const cp2 = { x: exit.x + (b.x - exit.x) * k, y: exit.y + (b.y - exit.y) * k };
-    if (spanLen > 0.5) pathD += ` L ${xy(entry)}`;
-    pathD += ` C ${xy(cp1)}, ${xy(cp2)}, ${xy(exit)}`;
-    if (chosenR > 0 && Math.hypot(exit.x - entry.x, exit.y - entry.y) > longest) {
-      const m = cubicPoint(entry, cp1, cp2, exit, 0.5);
-      longest = Math.hypot(exit.x - entry.x, exit.y - entry.y);
+    const spanLen = Math.hypot(chosenEntry.x - prevAnchor.x, chosenEntry.y - prevAnchor.y);
+    if (spanLen > longest) {
+      longest = spanLen;
+      midX = (prevAnchor.x + chosenEntry.x) / 2;
+      midY = (prevAnchor.y + chosenEntry.y) / 2;
+    }
+
+    const cp1 = { x: chosenEntry.x + (b.x - chosenEntry.x) * k, y: chosenEntry.y + (b.y - chosenEntry.y) * k };
+    const cp2 = { x: chosenExit.x + (b.x - chosenExit.x) * k, y: chosenExit.y + (b.y - chosenExit.y) * k };
+    if (spanLen > 0.5) pathD += ` L ${xy(chosenEntry)}`;
+    pathD += ` C ${xy(cp1)}, ${xy(cp2)}, ${xy(chosenExit)}`;
+    const arcSpan = Math.hypot(chosenExit.x - chosenEntry.x, chosenExit.y - chosenEntry.y);
+    if (arcSpan > longest) {
+      const m = cubicPoint(chosenEntry, cp1, cp2, chosenExit, 0.5);
+      longest = arcSpan;
       midX = m.x;
       midY = m.y;
     }
-    prevAnchor = exit;
+    prevAnchor = chosenExit;
   }
 
   const end = points[points.length - 1];

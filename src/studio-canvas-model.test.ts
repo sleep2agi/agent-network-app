@@ -566,4 +566,98 @@ test('same-row handoffs avoid the person in between and an adjacent output card 
   }
 });
 
-console.log(`${passed}/11 studio canvas model tests passed`);
+test('#6349 P0-1 every routed edge has non-degenerate curves and G1-continuous adjacent tangents (ZERO 90° corners)', () => {
+  type Seg = { inTan: [number, number]; outTan: [number, number]; len: number; kind: 'L' | 'C' };
+  const norm = (dx: number, dy: number): [number, number] => {
+    const m = Math.hypot(dx, dy) || 1;
+    return [dx / m, dy / m];
+  };
+  const parsePath = (d: string): Seg[] => {
+    const tokens = d.match(/[MLC]|-?\d+(?:\.\d+)?/g) ?? [];
+    const segs: Seg[] = [];
+    let i = 0;
+    let cur = { x: 0, y: 0 };
+    while (i < tokens.length) {
+      const cmd = tokens[i++];
+      if (cmd === 'M') {
+        cur = { x: Number(tokens[i++]), y: Number(tokens[i++]) };
+      } else if (cmd === 'L') {
+        const p = { x: Number(tokens[i++]), y: Number(tokens[i++]) };
+        const len = Math.hypot(p.x - cur.x, p.y - cur.y);
+        if (len > 0.25) {
+          const t = norm(p.x - cur.x, p.y - cur.y);
+          segs.push({ inTan: t, outTan: t, len, kind: 'L' });
+        }
+        cur = p;
+      } else if (cmd === 'C') {
+        const c1 = { x: Number(tokens[i++]), y: Number(tokens[i++]) };
+        const c2 = { x: Number(tokens[i++]), y: Number(tokens[i++]) };
+        const p = { x: Number(tokens[i++]), y: Number(tokens[i++]) };
+        const len = Math.hypot(p.x - cur.x, p.y - cur.y);
+        // Reject degenerate 0-length cubic bends (causes hard 90° corners!)
+        assert(len >= 2, `degenerate cubic segment length ${len} in path: ${d}`);
+        const tIn = Math.hypot(c1.x - cur.x, c1.y - cur.y) > 0.1
+          ? norm(c1.x - cur.x, c1.y - cur.y)
+          : norm(p.x - cur.x, p.y - cur.y);
+        const tOut = Math.hypot(p.x - c2.x, p.y - c2.y) > 0.1
+          ? norm(p.x - c2.x, p.y - c2.y)
+          : norm(p.x - cur.x, p.y - cur.y);
+        segs.push({ inTan: tIn, outTan: tOut, len, kind: 'C' });
+        cur = p;
+      }
+    }
+    return segs;
+  };
+
+  // Build 8-group 21-node MES scene at both 1440×900 (960×540) and 1920×1080 (1450×700)
+  const mesGroups = Array.from({ length: 8 }, (_, idx) => ({
+    id: `g${idx + 1}`,
+    name: `MES组${idx + 1}`,
+    badge: `20c · ${idx < 4 ? '2/2' : '3/3'}`,
+    commits: 20,
+    artifacts: 4,
+    memberIds: idx < 4 ? [`m_${idx}_1`, `m_${idx}_2`] : [`m_${idx}_1`, `m_${idx}_2`, `m_${idx}_3`],
+  }));
+  const members: StudioMember[] = [
+    { nodeId: 'm_cmd', alias: 'MES总控', displayName: 'MES总控', status: 'working', departmentId: 'd_mes', runtime: null, model: null, progressPct: 88, isCommander: true },
+    ...mesGroups.flatMap(g => g.memberIds.map(id => ({
+      nodeId: id, alias: id, displayName: id, status: 'working' as const, departmentId: 'd_mes',
+      groupId: g.id, groupName: g.name, runtime: null, model: null, progressPct: 80,
+    }))),
+  ];
+  const extSnap: StudioExternalSnapshot = {
+    sourceId: 'mes', title: 'MES', baseUrl: 'https://hub.example.com', commanderId: 'm_cmd',
+    groups: mesGroups, members,
+    events: [
+      { id: 'e1', type: 'task.dispatch', from: 'm_cmd', to: 'm_3_1', label: '派发工单内核' },
+      { id: 'e2', type: 'git.push', from: 'm_3_1', to: 'm_4_1', label: '推送大屏接口' },
+      { id: 'e3', type: 'git.push', from: 'm_6_1', to: 'm_2_1', label: '边缘采集增量流' },
+      { id: 'e4', type: 'task.ack', from: 'm_4_1', to: 'm_7_1', label: '提请端到端验收' },
+    ],
+  };
+  const base = buildStudioTopology({
+    members, requirements: [], metrics: computeStudioMetrics(members, [], extSnap),
+    orgData: null, selectedOrgId: 'd_mes', liveFlowEvents: [], liveFlowEdges: [],
+    externalSnapshot: extSnap, defaultGroupName: 'MES',
+  });
+
+  for (const [w, h] of [[960, 540], [1450, 700]]) {
+    const staged = studioStage(base, w, h);
+    assert(staged.links.length >= 4);
+    for (const link of staged.links) {
+      const segs = parsePath(link.pathD);
+      assert(segs.length >= 1, `empty path for ${link.id}`);
+      for (let j = 1; j < segs.length; j++) {
+        const prev = segs[j - 1];
+        const curr = segs[j];
+        const dot = prev.outTan[0] * curr.inTan[0] + prev.outTan[1] * curr.inTan[1];
+        assert(
+          dot >= 0.96,
+          `sharp corner (dot=${dot.toFixed(3)}) on ${link.id} at ${w}x${h}: ${link.pathD}`,
+        );
+      }
+    }
+  }
+});
+
+console.log(`${passed}/12 studio canvas model tests passed`);

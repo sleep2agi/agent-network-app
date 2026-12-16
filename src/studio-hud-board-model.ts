@@ -660,37 +660,47 @@ function extractMatchTokens(text: string): string[] {
   return [...new Set([...ascii, ...cjkGrams])];
 }
 
-function scoreLinkToScreenPage(
-  link: StudioSankeyLink,
-  page: StudioExternalPageRef,
-  extEventArtifact?: string | null,
-): number {
-  const haystack = `${link.label ?? ''} ${extEventArtifact ?? ''}`.toLowerCase();
-  const pageId = page.id.toLowerCase();
-  const pageName = (page.name || '').toLowerCase();
-  const pagePath = (page.path || '').toLowerCase();
-  let score = 0;
-  if (pageId && haystack.includes(pageId)) score += 12;
-  if (pageName && haystack.includes(pageName)) score += 14;
-  if (pagePath && haystack.includes(pagePath)) score += 10;
-  const screenKeywords: Array<[RegExp, RegExp]> = [
-    [/大屏|产线|smt|screen|line/i, /大屏|产线|smt|screen|line/i],
-    [/wms|仓储|齐套|stock|物料/i, /wms|仓储|齐套|stock|物料/i],
-  ];
-  for (const [linkRe, pageRe] of screenKeywords) {
-    if (linkRe.test(haystack) && pageRe.test(`${pageId} ${pageName} ${pagePath}`)) {
-      score += 8;
+function matchesExactScreenRef(refText: string, page: StudioExternalPageRef): boolean {
+  const hay = refText.trim().toLowerCase();
+  if (!hay) return false;
+  const boundaryMatch = (needle: string): boolean => {
+    const clean = needle.trim().toLowerCase();
+    if (!clean) return false;
+    const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // ASCII ids/paths must match whole path segment / token boundaries; full CJK names match verbatim.
+    if (/^[a-z0-9._/-]+$/i.test(clean)) {
+      return new RegExp(`(?:^|[^a-z0-9_-])${escaped}(?:$|[^a-z0-9_-])`, 'i').test(hay);
     }
-  }
-  return score;
+    return hay.includes(clean);
+  };
+  if (page.path && boundaryMatch(page.path)) return true;
+  if (page.id && boundaryMatch(page.id)) return true;
+  if (page.name && page.name.trim().length >= 2 && boundaryMatch(page.name)) return true;
+  return false;
+}
+
+function eventMatchesCurrentPageCommit(
+  ev: { commit?: string; artifact?: string; label?: string },
+  latestCommit?: string | null,
+): boolean {
+  const target = latestCommit?.trim().toLowerCase() ?? '';
+  if (!target) return true;
+  const sources = [ev.commit, ev.artifact, ev.label].filter(Boolean).join(' ').toLowerCase();
+  const hexTokens = sources.match(/\b[0-9a-f]{7,40}\b/g) ?? [];
+  if (hexTokens.length === 0) return false;
+  return hexTokens.some(tok => target.startsWith(tok) || tok.startsWith(target));
 }
 
 /**
  * #6349 P0-2 — Atomically resolve the corridor `edge-toast` link and `mini-win` preview artifact
- * for a given canvas's visible links. Strictly binds direction, badge, title, and summary to ONE
- * single matching event or explicitly matched live screen; returns a neutral artifact (no handoff
- * attribution) when no trusted association exists. 100% invariant to shuffling events, requirements,
- * or dual-screen page order.
+ * for a given canvas's visible links.
+ * - For external live screens (MES): ONLY attributes a handoff (`from → to` + summary) when a real
+ *   external event unambiguously references THAT exact screen (`page.id` / `page.path` / exact full
+ *   `page.name`, match count === 1) AND matches the screen's current `latestCommit` SHA. Generic
+ *   keywords (like "大屏"), ambiguous multi-screen matches, missing refs, or stale commit SHAs ALWAYS
+ *   stay strictly neutral (zero handoff attribution).
+ * - For CommHub / ANet / All Networks: strictly binds direction, badge, title, and summary to ONE
+ *   real matching event (100% invariant to shuffling links, events, requirements, or dual screens).
  */
 export function resolveStudioCorridorArtifacts(input: {
   links: readonly StudioSankeyLink[];
@@ -720,63 +730,70 @@ export function resolveStudioCorridorArtifacts(input: {
         const tb = parseStudioTimestampMs(b.at) ?? 0;
         return tb - ta || a.id.localeCompare(b.id);
       });
-      const linkMeta = new Map<string, { ts: number; artifact: string | null }>();
+      const linkEvents = new Map<string, typeof extEvents>();
       for (const link of visibleLabeled) {
-        const hit = extEvents.find(ev => {
+        const matching = extEvents.filter(ev => {
           const fromMatch = ev.from === link.fromNodeId || ev.from === nameOf(link.fromNodeId);
           const toMatch = ev.to === link.toNodeId || ev.to === nameOf(link.toNodeId);
           return fromMatch && toMatch;
         });
-        linkMeta.set(link.id, {
-          ts: hit ? (parseStudioTimestampMs(hit.at) ?? 0) : 0,
-          artifact: hit?.artifact ?? null,
-        });
+        linkEvents.set(link.id, matching);
       }
 
-      let best: { link: StudioSankeyLink; page: StudioExternalPageRef; safeUrl: string; score: number } | null = null;
-      for (const link of visibleLabeled) {
-        const art = linkMeta.get(link.id)?.artifact;
-        for (const { page, safeUrl } of livePages) {
-          const score = scoreLinkToScreenPage(link, page, art);
-          if (score <= 0) continue;
-          if (
-            !best
-            || score > best.score
-            || (score === best.score && `${link.id}|${page.id}`.localeCompare(`${best.link.id}|${best.page.id}`) < 0)
-          ) {
-            best = { link, page, safeUrl, score };
+      const sortedOtherLinks = [...visibleLabeled].sort((a, b) => {
+        const ta = linkEvents.get(a.id)?.[0] ? (parseStudioTimestampMs(linkEvents.get(a.id)![0].at) ?? 0) : 0;
+        const tb = linkEvents.get(b.id)?.[0] ? (parseStudioTimestampMs(linkEvents.get(b.id)![0].at) ?? 0) : 0;
+        return tb - ta || a.id.localeCompare(b.id);
+      });
+
+      // Strictly require a real external event with unambiguous screen ref + matching current commit SHA!
+      let verified: {
+        link: StudioSankeyLink;
+        ev: NonNullable<StudioExternalSnapshot['events']>[number];
+        page: StudioExternalPageRef;
+        safeUrl: string;
+        ts: number;
+      } | null = null;
+
+      for (const link of sortedOtherLinks) {
+        for (const ev of linkEvents.get(link.id) ?? []) {
+          const refText = `${ev.artifact ?? ''} ${ev.label ?? ''}`.trim();
+          if (!refText) continue;
+          const matchedPages = livePages.filter(({ page }) => matchesExactScreenRef(refText, page));
+          // Ambiguous (2+ screens match) or unmatched (0 screens match) -> reject attribution!
+          if (matchedPages.length !== 1) continue;
+          const candidate = matchedPages[0];
+          // Must prove association with the screen's CURRENT commit revision (reject missing or stale SHA!)
+          if (!eventMatchesCurrentPageCommit(ev, candidate.page.latestCommit)) continue;
+          const ts = parseStudioTimestampMs(ev.at) ?? 0;
+          if (!verified || ts > verified.ts || (ts === verified.ts && `${link.id}|${candidate.page.id}`.localeCompare(`${verified.link.id}|${verified.page.id}`) < 0)) {
+            verified = { link, ev, page: candidate.page, safeUrl: candidate.safeUrl, ts };
           }
         }
       }
 
-      const sortedOtherLinks = [...visibleLabeled].sort((a, b) => {
-        const ta = linkMeta.get(a.id)?.ts ?? 0;
-        const tb = linkMeta.get(b.id)?.ts ?? 0;
-        return tb - ta || a.id.localeCompare(b.id);
-      });
-
-      if (best) {
-        const toastCandidate = sortedOtherLinks.find(l => l.id !== best!.link.id) ?? null;
-        const commitTag = best.page.latestCommit ? best.page.latestCommit.slice(0, 7) : 'LIVE';
+      if (verified) {
+        const toastCandidate = sortedOtherLinks.find(l => l.id !== verified!.link.id) ?? null;
+        const commitTag = verified.page.latestCommit ? verified.page.latestCommit.slice(0, 7) : 'LIVE';
         return {
           toastLinkId: toastCandidate?.id ?? null,
-          previewLinkId: best.link.id,
+          previewLinkId: verified.link.id,
           previewArtifact: {
             kind: 'screen',
-            linkId: best.link.id,
-            fromName: nameOf(best.link.fromNodeId),
-            toName: nameOf(best.link.toNodeId),
-            title: best.page.name || best.page.id,
-            subtitle: best.link.label,
+            linkId: verified.link.id,
+            fromName: nameOf(verified.link.fromNodeId),
+            toName: nameOf(verified.link.toNodeId),
+            title: verified.page.name || verified.page.id,
+            subtitle: verified.ev.label?.trim() || verified.link.label,
             badge: commitTag,
-            page: best.page,
-            safeUrl: best.safeUrl,
-            pageId: best.page.id,
+            page: verified.page,
+            safeUrl: verified.safeUrl,
+            pageId: verified.page.id,
           },
         };
       }
 
-      // No link explicitly matched a screen -> render neutral live screen card (no handoff attribution!)
+      // No verified same-screen + current-version event -> strictly neutral live screen card (ZERO handoff attribution!)
       const neutralPage = livePages[0];
       return {
         toastLinkId: sortedOtherLinks[0]?.id ?? null,
