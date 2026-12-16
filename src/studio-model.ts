@@ -9,6 +9,9 @@ import type { Requirement } from './requirements-model';
 
 export const STUDIO_ALL_ORG_ID = '__all__';
 
+/** Default Hub trusted read-only proxy prefix aligned with `agent-network@5dfac5ad` (#6355). */
+export const DEFAULT_STUDIO_MES_API_PREFIX = '/api/studio/mes';
+
 export type StudioMemberStatus = 'working' | 'online' | 'idle' | 'offline';
 
 export interface StudioOrgOption {
@@ -63,7 +66,7 @@ export interface StudioExternalPageRef {
   id: string;
   name: string;
   path?: string;
-  /** Optional direct live page URL or page-at path returned by `/api/screen/now` or `/api/screen/pages`. */
+  /** Optional direct live page URL or page-at path returned by `/api/studio/mes/now` or `/api/studio/mes/pages`. */
   liveUrl?: string;
   /** Latest live commit / revision hash for cache-busting & display only (never a historical switcher). */
   latestCommit?: string | null;
@@ -545,9 +548,172 @@ function parseLiveNowPayload(raw: unknown): StudioLiveNowState | undefined {
   return { ts, displayScreenIds, pageAtByScreen };
 }
 
+function normalizeStudioApiPrefix(raw?: string): string {
+  const trimmed = (raw ?? DEFAULT_STUDIO_MES_API_PREFIX).trim().replace(/\/+$/, '');
+  if (!trimmed) return DEFAULT_STUDIO_MES_API_PREFIX;
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
+
+const VALID_MES_SCREEN_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,122}\.html$/i;
+
+function extractSafeScreenFileName(raw?: string): string | null {
+  if (!raw) return null;
+  const candidate = raw.trim().replace(/^\/+/, '');
+  if (!candidate || candidate.includes('/') || candidate.includes('\\') || candidate.includes('..') || candidate.includes('%')) {
+    return null;
+  }
+  return VALID_MES_SCREEN_FILE_RE.test(candidate) ? candidate : null;
+}
+
+function rewritePageUrlPrefix(rawUrl: string, apiPrefix: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return trimmed;
+  if (apiPrefix !== '/api/screen' && trimmed.startsWith('/api/screen/')) {
+    return `${apiPrefix}/${trimmed.slice('/api/screen/'.length)}`;
+  }
+  return trimmed;
+}
+
 /**
- * Create a pure-LIVE authenticated HTTP enhanced adapter (talks ONLY to pure LIVE endpoints:
- * `/api/screen/snapshot`, `/api/screen/pages`, `/api/screen/now`, `/api/screen/events?mode=live`).
+ * Parse external pages directory from multiple upstream shapes:
+ * - `{ pages: [...] }`
+ * - `{ data: [...] }` or `{ data: { screens: [...] } }` / `{ data: { pages: [...] } }`
+ * - `legion-v6` raw `{ screens: [{ screen, revisions: [{ commit, ts }] }] }`
+ * - bare array `[...]`
+ */
+export function parseStudioExternalPages(
+  pJson: unknown,
+  opts?: {
+    liveNow?: StudioLiveNowState;
+    apiPrefix?: string;
+    networkId?: string;
+  },
+): StudioExternalPageRef[] {
+  const apiPrefix = normalizeStudioApiPrefix(opts?.apiPrefix);
+  const liveNow = opts?.liveNow;
+  const extractArray = (src: unknown): unknown[] => {
+    if (Array.isArray(src)) return src;
+    if (!src || typeof src !== 'object') return [];
+    const rec = src as Record<string, unknown>;
+    if (Array.isArray(rec.pages)) return rec.pages;
+    if (Array.isArray(rec.screens)) return rec.screens;
+    if (Array.isArray(rec.data)) return rec.data;
+    if (rec.data && typeof rec.data === 'object') {
+      const inner = rec.data as Record<string, unknown>;
+      if (Array.isArray(inner.pages)) return inner.pages;
+      if (Array.isArray(inner.screens)) return inner.screens;
+    }
+    return [];
+  };
+
+  const list = extractArray(pJson);
+  const out: StudioExternalPageRef[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const p = item as Record<string, unknown>;
+    const rawId = typeof p.id === 'string' && p.id.trim()
+      ? p.id.trim()
+      : typeof p.screen === 'string' && p.screen.trim()
+        ? p.screen.trim()
+        : typeof p.file === 'string' && p.file.trim()
+          ? p.file.trim()
+          : typeof p.path === 'string' && p.path.trim()
+            ? p.path.trim()
+            : '';
+    if (!rawId) continue;
+
+    const rawPath = typeof p.path === 'string' && p.path.trim()
+      ? p.path.trim()
+      : typeof p.screen === 'string' && p.screen.trim()
+        ? p.screen.trim()
+        : typeof p.file === 'string' && p.file.trim()
+          ? p.file.trim()
+          : undefined;
+    const screenFile = extractSafeScreenFileName(typeof p.screen === 'string' ? p.screen : rawPath ?? rawId);
+
+    let revisions: string[] | undefined;
+    let latestRevTs: string | undefined;
+    if (Array.isArray(p.revisions)) {
+      const parsedRevs: string[] = [];
+      for (const rev of p.revisions) {
+        if (typeof rev === 'string' && rev.trim()) {
+          parsedRevs.push(rev.trim());
+        } else if (rev && typeof rev === 'object') {
+          const rObj = rev as Record<string, unknown>;
+          const commit = typeof rObj.commit === 'string' && rObj.commit.trim()
+            ? rObj.commit.trim()
+            : typeof rObj.sha === 'string' && rObj.sha.trim()
+              ? rObj.sha.trim()
+              : typeof rObj.rev === 'string' && rObj.rev.trim()
+                ? rObj.rev.trim()
+                : '';
+          if (commit) parsedRevs.push(commit);
+          const revTs = typeof rObj.ts === 'string' && rObj.ts.trim()
+            ? rObj.ts.trim()
+            : typeof rObj.updated_at === 'string' && rObj.updated_at.trim()
+              ? rObj.updated_at.trim()
+              : undefined;
+          if (revTs) latestRevTs = revTs;
+        }
+      }
+      if (parsedRevs.length > 0) revisions = parsedRevs;
+    }
+
+    const pageAtHit = liveNow?.pageAtByScreen?.[rawId]
+      ?? (rawPath ? liveNow?.pageAtByScreen?.[rawPath] : undefined)
+      ?? (screenFile ? liveNow?.pageAtByScreen?.[screenFile] : undefined);
+    const explicitLive = typeof p.live_url === 'string' && p.live_url.trim()
+      ? p.live_url.trim()
+      : typeof p.url === 'string' && p.url.trim()
+        ? p.url.trim()
+        : pageAtHit;
+
+    let liveUrl: string | undefined;
+    if (explicitLive) {
+      liveUrl = rewritePageUrlPrefix(explicitLive, apiPrefix);
+    } else if (screenFile) {
+      const q = new URLSearchParams({ screen: screenFile });
+      const ts = liveNow?.ts ?? latestRevTs;
+      if (ts) q.set('ts', ts);
+      if (opts?.networkId?.trim()) q.set('network_id', opts.networkId.trim());
+      liveUrl = `${apiPrefix}/page-at?${q.toString()}`;
+    }
+
+    const latestCommit = typeof p.commit === 'string' && p.commit.trim()
+      ? p.commit.trim()
+      : (revisions && revisions.length > 0 ? revisions[revisions.length - 1] : null);
+    const name = typeof p.name === 'string' && p.name.trim()
+      ? p.name.trim()
+      : typeof p.title === 'string' && p.title.trim()
+        ? p.title.trim()
+        : typeof p.label === 'string' && p.label.trim()
+          ? p.label.trim()
+          : rawId;
+    const updatedAt = typeof p.updated_at === 'string' && p.updated_at.trim()
+      ? p.updated_at.trim()
+      : typeof p.ts === 'string' && p.ts.trim()
+        ? p.ts.trim()
+        : latestRevTs ?? liveNow?.ts ?? undefined;
+
+    out.push({
+      id: rawId,
+      name,
+      path: rawPath,
+      liveUrl,
+      latestCommit,
+      revisions,
+      updatedAt,
+    });
+  }
+  return out;
+}
+
+/**
+ * Create a pure-LIVE authenticated HTTP enhanced adapter.
+ * Defaults to Hub trusted read-only proxy endpoints (`agent-network@5dfac5ad`):
+ * `/api/studio/mes/snapshot`, `/api/studio/mes/pages`, `/api/studio/mes/now`,
+ * `/api/studio/mes/events?mode=live&format=json`.
+ * Supports optional `apiPrefix` override (e.g. `/api/screen` for direct-host tests).
  * Strictly ZERO replay endpoints. Distinguishes unauthorized (401/403) vs offline vs ready.
  */
 export function createHttpStudioAdapter(opts: {
@@ -555,11 +721,13 @@ export function createHttpStudioAdapter(opts: {
   baseUrl: string;
   token?: string;
   networkId?: string;
+  apiPrefix?: string;
   matchPattern?: RegExp;
   timeoutMs?: number;
   fetcher?: typeof fetch;
 }): StudioExternalAdapter {
   const cleanBase = opts.baseUrl.trim().replace(/\/+$/, '');
+  const apiPrefix = normalizeStudioApiPrefix(opts.apiPrefix);
   const timeoutMs = opts.timeoutMs ?? 4000;
   const pattern = opts.matchPattern ?? /\bmes\b|mes系统/i;
   const authHeaders: Record<string, string> = {
@@ -580,10 +748,10 @@ export function createHttpStudioAdapter(opts: {
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const doFetch = opts.fetcher ?? (appFetch as unknown as typeof fetch);
     const scopeQs = buildScopeQuery(opts.networkId, dept?.id);
-    const liveEventsQs = buildScopeQuery(opts.networkId, dept?.id, { mode: 'live' });
+    const liveEventsQs = buildScopeQuery(opts.networkId, dept?.id, { mode: 'live', format: 'json' });
 
     try {
-      const res = await doFetch(`${cleanBase}/api/screen/snapshot${scopeQs}`, {
+      const res = await doFetch(`${cleanBase}${apiPrefix}/snapshot${scopeQs}`, {
         headers: authHeaders,
         signal: ctrl.signal,
       });
@@ -599,11 +767,11 @@ export function createHttpStudioAdapter(opts: {
       }
       const ledger = raw.dev_ledger ?? raw.ledger ?? {};
 
-      // Fetch pure-LIVE companion endpoints in parallel: pages, now (display + page-at), events?mode=live
+      // Fetch pure-LIVE companion endpoints in parallel: pages, now (display + page-at), events?mode=live&format=json
       const [pagesRes, nowRes, liveEvRes] = await Promise.allSettled([
-        doFetch(`${cleanBase}/api/screen/pages${scopeQs}`, { headers: authHeaders, signal: ctrl.signal }),
-        doFetch(`${cleanBase}/api/screen/now${scopeQs}`, { headers: authHeaders, signal: ctrl.signal }),
-        doFetch(`${cleanBase}/api/screen/events${liveEventsQs}`, { headers: authHeaders, signal: ctrl.signal }),
+        doFetch(`${cleanBase}${apiPrefix}/pages${scopeQs}`, { headers: authHeaders, signal: ctrl.signal }),
+        doFetch(`${cleanBase}${apiPrefix}/now${scopeQs}`, { headers: authHeaders, signal: ctrl.signal }),
+        doFetch(`${cleanBase}${apiPrefix}/events${liveEventsQs}`, { headers: authHeaders, signal: ctrl.signal }),
       ]);
 
       let liveNow: StudioLiveNowState | undefined;
@@ -619,33 +787,11 @@ export function createHttpStudioAdapter(opts: {
       if (pagesRes.status === 'fulfilled' && pagesRes.value.ok) {
         try {
           const pJson: any = await pagesRes.value.json();
-          const list = Array.isArray(pJson) ? pJson : Array.isArray(pJson?.pages) ? pJson.pages : [];
-          pages = list
-            .filter((p: any) => p && typeof p.id === 'string')
-            .map((p: any) => {
-              const revisions = Array.isArray(p.revisions)
-                ? p.revisions.filter((r: unknown): r is string => typeof r === 'string' && r.trim().length > 0)
-                : undefined;
-              const pageAtHit = liveNow?.pageAtByScreen?.[p.id]
-                ?? (typeof p.path === 'string' ? liveNow?.pageAtByScreen?.[p.path] : undefined);
-              const liveUrl = typeof p.live_url === 'string' && p.live_url.trim()
-                ? p.live_url.trim()
-                : typeof p.url === 'string' && p.url.trim()
-                  ? p.url.trim()
-                  : pageAtHit;
-              const latestCommit = typeof p.commit === 'string' && p.commit.trim()
-                ? p.commit.trim()
-                : (revisions && revisions.length > 0 ? revisions[revisions.length - 1] : null);
-              return {
-                id: p.id,
-                name: typeof p.name === 'string' ? p.name : p.id,
-                path: typeof p.path === 'string' ? p.path : undefined,
-                liveUrl,
-                latestCommit,
-                revisions,
-                updatedAt: typeof p.updated_at === 'string' ? p.updated_at : liveNow?.ts ?? undefined,
-              };
-            });
+          pages = parseStudioExternalPages(pJson, {
+            liveNow,
+            apiPrefix,
+            networkId: opts.networkId,
+          });
         } catch {
           // Optional pages endpoint
         }
@@ -660,7 +806,15 @@ export function createHttpStudioAdapter(opts: {
           const nodeId = typeof r.node_id === 'string' ? r.node_id : typeof r.id === 'string' ? r.id : '';
           const alias = typeof r.alias === 'string' ? r.alias : typeof r.name === 'string' ? r.name : nodeId;
           if (!nodeId && !alias) continue;
-          const rawStatus = typeof r.status === 'string' ? r.status : 'online';
+          const rawStatus = typeof r.status === 'string' && r.status.trim()
+            ? r.status.trim()
+            : typeof r.state === 'string' && r.state.trim()
+              ? r.state.trim()
+              : typeof r.lifecycle_state === 'string' && r.lifecycle_state.trim()
+                ? r.lifecycle_state.trim()
+                : r.online === false
+                  ? 'offline'
+                  : 'online';
           const faultReason = typeof r.fault_reason === 'string' && r.fault_reason.trim()
             ? r.fault_reason.trim()
             : (r.degraded === true || /fault|fail|error|replaced/i.test(rawStatus) ? rawStatus : null);
@@ -943,7 +1097,7 @@ export function createHttpStudioAdapter(opts: {
  */
 export function createDefaultStudioExternalAdapters(
   cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'>,
-  opts?: { fetcher?: typeof fetch },
+  opts?: { fetcher?: typeof fetch; apiPrefix?: string },
 ): StudioExternalAdapter[] {
   const serverUrl = cfg.serverUrl?.trim() ?? '';
   const token = cfg.token?.trim() ?? '';
@@ -954,6 +1108,7 @@ export function createDefaultStudioExternalAdapters(
       baseUrl: serverUrl,
       token,
       networkId: cfg.networkId,
+      apiPrefix: opts?.apiPrefix ?? DEFAULT_STUDIO_MES_API_PREFIX,
       matchPattern: /\bmes\b|mes系统/i,
       timeoutMs: 4500,
       fetcher: opts?.fetcher,

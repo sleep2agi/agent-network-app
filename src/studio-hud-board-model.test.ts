@@ -341,12 +341,12 @@ test('#6349 strict pure-live guard verifies ZERO replay UI, ZERO demo notices, a
   assert.equal(hudSrc.includes("width: '78%'"), false, 'StudioRightHud must not render fake 78% wireframe placeholder');
   assert.equal(hudSrc.includes("type: 'range'"), false, 'StudioRightHud must not render replay slider');
 
-  // Adapter source must have ZERO replay endpoints, and App.tsx formal desktop entry wires default authenticated adapters
+  // Adapter source must have ZERO replay endpoints, default to Hub /api/studio/mes/* with format=json, and App.tsx wires default authenticated adapters
   const modelSrc = readFileSync(new URL('./studio-model.ts', import.meta.url), 'utf8');
   assert.equal(modelSrc.includes('replay-plan'), false, 'studio-model.ts must not call replay-plan');
   assert.equal(modelSrc.includes('mode=replay'), false, 'studio-model.ts must not call mode=replay');
-  assert(modelSrc.includes('/api/screen/now'), 'studio-model.ts must support live /api/screen/now');
-  assert(modelSrc.includes("mode: 'live'"), 'studio-model.ts must request live events only');
+  assert(modelSrc.includes("'/api/studio/mes'"), 'studio-model.ts must default to Hub /api/studio/mes proxy prefix');
+  assert(modelSrc.includes("mode: 'live', format: 'json'"), 'studio-model.ts must request finite live JSON events');
 
   const appSrc = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
   assert(appSrc.includes('createDefaultStudioExternalAdapters'), 'App.tsx must wire authenticated live adapters into StudioScreen');
@@ -441,13 +441,13 @@ await (async () => {
         const u = String(url);
         seenUrls.push(u);
         if (init?.headers?.Authorization) seenAuthHeaders.push(init.headers.Authorization);
-        if (u.includes('/api/screen/snapshot')) {
+        if (u.includes('/api/studio/mes/snapshot')) {
           return new Response(JSON.stringify({
             title: 'MES',
             dev_ledger: { commits: 55, handoffs: 19, artifacts: 40, files: { docs: 10, tests: 14, api: 8 } },
           }), { status: 200 });
         }
-        if (u.includes('/api/screen/pages')) {
+        if (u.includes('/api/studio/mes/pages')) {
           return new Response(JSON.stringify({
             pages: [
               { id: 'wip', name: 'WIP 看板', path: '/dashboard.html', revisions: ['c1', 'c2'] },
@@ -455,18 +455,21 @@ await (async () => {
             ],
           }), { status: 200 });
         }
-        if (u.includes('/api/screen/now')) {
+        if (u.includes('/api/studio/mes/now')) {
           return new Response(JSON.stringify({
             ts: '2026-12-16T01:40:00Z',
             display: ['wip', 'wo'],
             page_at: {
-              wip: '/api/screen/page-at?screen=%2Fdashboard.html&ts=2026-12-16T01:40:00Z',
-              wo: '/api/screen/page-at?screen=%2Fworkorder.html&ts=2026-12-16T01:40:00Z',
+              wip: '/api/studio/mes/page-at?screen=dashboard.html&ts=2026-12-16T01:40:00Z',
+              wo: '/api/studio/mes/page-at?screen=workorder.html&ts=2026-12-16T01:40:00Z',
             },
           }), { status: 200 });
         }
-        if (u.includes('/api/screen/events')) {
+        if (u.includes('/api/studio/mes/events')) {
           return new Response(JSON.stringify({
+            ok: true,
+            mode: 'live',
+            source: 'events',
             events: [{ id: 'le1', type: 'git.push', from: 'be1', to: 'fe1', artifact: '/workorder.html', label: 'Live update', at: '2026-12-16T01:40:00Z' }],
           }), { status: 200 });
         }
@@ -493,14 +496,14 @@ await (async () => {
     const dual = selectLiveDualScreens(snap.pages ?? [], snap);
     assert.equal(dual.length, 2);
     assert.notEqual(dual[0].id, dual[1].id);
-    assert(buildSafeScreenPageUrl(snap.baseUrl, dual[0])?.includes('/api/screen/page-at?screen=%2Fdashboard.html'));
-    assert(buildSafeScreenPageUrl(snap.baseUrl, dual[1])?.includes('/api/screen/page-at?screen=%2Fworkorder.html'));
+    assert(buildSafeScreenPageUrl(snap.baseUrl, dual[0])?.includes('/api/studio/mes/page-at?screen=dashboard.html'));
+    assert(buildSafeScreenPageUrl(snap.baseUrl, dual[1])?.includes('/api/studio/mes/page-at?screen=workorder.html'));
   }
 
   // Strictly ZERO replay requests and 100% authenticated Bearer header
   assert(seenUrls.every(u => !u.includes('replay-plan') && !u.includes('mode=replay')), 'zero replay requests allowed');
-  assert(seenUrls.some(u => u.includes('/api/screen/now')), 'must fetch live /api/screen/now');
-  assert(seenUrls.some(u => u.includes('mode=live')), 'must fetch live /api/screen/events?mode=live');
+  assert(seenUrls.some(u => u.includes('/api/studio/mes/now')), 'must fetch live /api/studio/mes/now');
+  assert(seenUrls.some(u => u.includes('/api/studio/mes/events') && u.includes('mode=live') && u.includes('format=json')), 'must fetch finite live /api/studio/mes/events?mode=live&format=json');
   assert(seenAuthHeaders.length >= 4 && seenAuthHeaders.every(h => h === 'Bearer tok_live_mes'));
 
   // 401/403 returns explicit unauthorized outcome (never silently faked)
