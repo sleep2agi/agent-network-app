@@ -13,3 +13,8 @@ The 1417 x 1016 read-only case shows one server value, the task shortcut opens
 the task section, and the reported prompt is absent. The copy actions return
 the displayed ID and path. Stop opens the existing confirmation dialog.
 No native installation, live account, remote command or confirmed stop.
+
+Follow-up on the combined web export
+PASS  tests/test-chat-info-panel/drive.mjs 148/148. Desktop verifies the accessible
+      node information label, painted alias and active section for every route.
+      Phone keeps the visible title check. Both layouts verify return to chat.
