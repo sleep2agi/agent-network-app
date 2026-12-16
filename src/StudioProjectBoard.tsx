@@ -56,7 +56,10 @@ const BoardCard = memo(function BoardCard({
   const isDoing = item.column === 'doing';
   const isP0 = isP0Priority(item.priority);
 
-  const statusColor = isDone ? P.emerald : isDoing ? P.cyan : P.textSecondary;
+  const statusColor = isDone ? P.emerald : isDoing ? P.blue : P.amber;
+  const statusBarColor = isDone ? P.emeraldStrong : isDoing ? P.blueStrong : P.amberStrong;
+  const statusBg = isDone ? P.emeraldSoft : isDoing ? P.blueSoft : P.amberSoft;
+  const statusBorder = isDone ? P.emeraldBorder : isDoing ? P.blueBorder : P.amberBorder;
   const statusKey = isDone
     ? 'studio.boardStatusDone'
     : isDoing
@@ -64,7 +67,7 @@ const BoardCard = memo(function BoardCard({
       : 'studio.boardStatusTodo';
 
   const cardBg = selected ? P.cardElevatedBg : P.cardBg;
-  const borderColor = selected ? P.cyan : P.borderSubtle;
+  const borderColor = selected ? P.cyan : P.border;
   const codeText = item.code || (typeof item.seq === 'number' ? `#${item.seq}` : item.id.slice(0, 6).toUpperCase());
 
   return (
@@ -76,68 +79,102 @@ const BoardCard = memo(function BoardCard({
       style={({ pressed }) => ({
         width,
         height,
-        paddingHorizontal: spacious ? 13 : width < 180 ? 8 : 10,
-        paddingVertical: spacious ? 13 : 7,
+        flexDirection: 'row',
         borderRadius: radius.item,
         borderWidth: 1,
         borderColor,
         backgroundColor: pressed ? P.cardHoverBg : cardBg,
-        justifyContent: 'space-between',
+        overflow: 'hidden',
       })}
     >
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-        <Text fixedSize style={{ color: P.textSecondary, fontSize: 11, flexShrink: 1, fontVariant: ['tabular-nums'] }} numberOfLines={1}>
-          {codeText}
-        </Text>
-        {isP0 ? (
-          <Text fixedSize style={{ color: P.rose, fontSize: 11, fontWeight: '600' }}>{t('studio.boardPriorityP0')}</Text>
-        ) : null}
-        <View style={{ flex: 1, minWidth: 0 }}>
-          {!detail && item.groupName && width >= 225 ? (
-            <Text fixedSize style={{ color: P.textMuted, fontSize: 11 }} numberOfLines={1}>{item.groupName}</Text>
-          ) : null}
-        </View>
-        <Text fixedSize numberOfLines={1} style={{ color: statusColor, fontSize: spacious ? 12 : 11, maxWidth: '46%',
-          ...(spacious ? { paddingVertical: 3, paddingHorizontal: 7, borderRadius: radius.pill,
-            backgroundColor: isDoing ? P.cyanSoft : isDone ? P.emeraldSoft : P.trackBg } : {}) }}>
-          {t(statusKey)}
-        </Text>
-      </View>
+      {/* Left 3px colored semantic accent strip (emerald done / blue doing / amber pending) */}
+      <View style={{ width: 3, backgroundColor: statusBarColor }} />
 
-      <Text fixedSize style={{ color: P.textBright, fontSize: spacious ? 15 : 13, fontWeight: '600',
-        ...(spacious ? { lineHeight: 21, flex: 1, marginTop: 8 } : {}),
-      }} numberOfLines={spacious ? 2 : 1}>
-        {item.title}
-      </Text>
-
-      {detail ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 11 }}>
-          <Ionicons name={item.groupName ? 'people-outline' : 'checkbox-outline'} color={P.textMuted} size={14} />
-          <Text fixedSize numberOfLines={1} style={{ color: P.textSecondary, fontSize: 12, flex: 1 }}>{detail}</Text>
-        </View>
-      ) : null}
-      <View style={{ gap: spacious ? 10 : 5 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          {spacious && item.ownerLabel ? <Ionicons name="person-outline" color={P.textMuted} size={14} /> : null}
-          <Text fixedSize style={{ color: P.textSecondary, fontSize: spacious ? 12 : 11, flex: 1 }} numberOfLines={1}>
-            {item.ownerLabel || item.evidence || t('studio.boardEvidencePending')}
+      <View
+        style={{
+          flex: 1,
+          minWidth: 0,
+          paddingHorizontal: spacious ? 12 : width < 180 ? 7 : 9,
+          paddingVertical: spacious ? 12 : 6,
+          justifyContent: 'space-between',
+        }}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+          <Text fixedSize style={{ color: P.textSecondary, fontSize: 11, fontWeight: '600', flexShrink: 1, fontVariant: ['tabular-nums'] }} numberOfLines={1}>
+            {codeText}
           </Text>
-          {item.ownerLabel && item.evidence && item.evidence !== detail && (width >= 215 || (spacious && /^\d+\/\d+$/.test(item.evidence))) ? (
-            <Text fixedSize style={{ color: P.textMuted, fontSize: 11, flexShrink: 1, maxWidth: '42%' }} numberOfLines={1}>
-              {item.evidence}
-            </Text>
+          {isP0 ? (
+            <View style={{ paddingHorizontal: 4, paddingVertical: 1, borderRadius: radius.mark, backgroundColor: P.roseSoft }}>
+              <Text fixedSize style={{ color: P.rose, fontSize: 10, fontWeight: '600' }}>{t('studio.boardPriorityP0')}</Text>
+            </View>
           ) : null}
-          <Text fixedSize style={{ color: P.textSecondary, fontSize: 11, fontVariant: ['tabular-nums'] }}>{item.progressPct}%</Text>
-        </View>
-        <View style={{ height: spacious ? 3 : 2, borderRadius: radius.pill, backgroundColor: P.trackBg, overflow: 'hidden' }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            {!detail && item.groupName && width >= 225 ? (
+              <Text fixedSize style={{ color: P.textMuted, fontSize: 11 }} numberOfLines={1}>{item.groupName}</Text>
+            ) : null}
+          </View>
           <View
             style={{
-              width: `${Math.max(0, Math.min(100, item.progressPct))}%`,
-              height: '100%',
+              paddingVertical: spacious ? 2 : 1,
+              paddingHorizontal: 6,
               borderRadius: radius.pill,
-              backgroundColor: isDone ? P.emerald : isDoing ? P.blue : P.borderBright,
+              borderWidth: 1,
+              borderColor: statusBorder,
+              backgroundColor: statusBg,
+              maxWidth: '48%',
             }}
-          />
+          >
+            <Text fixedSize numberOfLines={1} style={{ color: statusColor, fontSize: 11, fontWeight: '600' }}>
+              {t(statusKey)}
+            </Text>
+          </View>
+        </View>
+
+        <Text
+          fixedSize
+          style={{
+            color: P.textBright,
+            fontSize: spacious ? 14 : 12,
+            fontWeight: '600',
+            ...(spacious ? { lineHeight: 20, flex: 1, marginTop: 6 } : {}),
+          }}
+          numberOfLines={spacious ? 2 : 1}
+        >
+          {item.title}
+        </Text>
+
+        {detail ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 8 }}>
+            <Ionicons name={item.groupName ? 'people-outline' : 'checkbox-outline'} color={P.textMuted} size={13} />
+            <Text fixedSize numberOfLines={1} style={{ color: P.textSecondary, fontSize: 12, flex: 1 }}>{detail}</Text>
+          </View>
+        ) : null}
+
+        <View style={{ gap: spacious ? 8 : 4 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+            {spacious && item.ownerLabel ? <Ionicons name="person-outline" color={P.textMuted} size={13} /> : null}
+            <Text fixedSize style={{ color: P.textSecondary, fontSize: spacious ? 12 : 11, flex: 1 }} numberOfLines={1}>
+              {item.ownerLabel || item.evidence || t('studio.boardEvidencePending')}
+            </Text>
+            {item.ownerLabel && item.evidence && item.evidence !== detail && (width >= 215 || (spacious && /^\d+\/\d+$/.test(item.evidence))) ? (
+              <Text fixedSize style={{ color: P.textMuted, fontSize: 11, flexShrink: 1, maxWidth: '40%' }} numberOfLines={1}>
+                {item.evidence}
+              </Text>
+            ) : null}
+            <Text fixedSize style={{ color: statusColor, fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
+              {item.progressPct}%
+            </Text>
+          </View>
+          <View style={{ height: 3, borderRadius: radius.pill, backgroundColor: P.trackBg, overflow: 'hidden' }}>
+            <View
+              style={{
+                width: `${Math.max(0, Math.min(100, item.progressPct))}%`,
+                height: '100%',
+                borderRadius: radius.pill,
+                backgroundColor: statusBarColor,
+              }}
+            />
+          </View>
         </View>
       </View>
     </Pressable>
@@ -180,11 +217,11 @@ export default function StudioProjectBoard({
   const visibleItems = filtered.slice(current * perPage, (current + 1) * perPage);
   const testSummary = useMemo(() => formatHonestTestSummary(externalSnapshot), [externalSnapshot]);
 
-  const filters: Array<{ id: StudioBoardFilter; label: string; color: string; bg: string }> = [
-    { id: 'all', label: t('studio.boardFilterAll', { count: counts.all }), color: P.cyan, bg: P.cyanSoft },
-    { id: 'p0', label: t('studio.boardFilterP0', { count: counts.p0 }), color: P.purple, bg: P.purpleSoft },
-    { id: 'active', label: t('studio.boardFilterActive', { count: counts.active }), color: P.blue, bg: P.blueSoft },
-    { id: 'done', label: t('studio.boardFilterDone', { count: counts.done }), color: P.emerald, bg: P.emeraldSoft },
+  const filters: Array<{ id: StudioBoardFilter; label: string; color: string; bg: string; border: string }> = [
+    { id: 'all', label: t('studio.boardFilterAll', { count: counts.all }), color: P.cyan, bg: P.cyanSoft, border: P.cyanBorder },
+    { id: 'p0', label: t('studio.boardFilterP0', { count: counts.p0 }), color: P.purple, bg: P.purpleSoft, border: P.purpleBorder },
+    { id: 'active', label: t('studio.boardFilterActive', { count: counts.active }), color: P.blue, bg: P.blueSoft, border: P.blueBorder },
+    { id: 'done', label: t('studio.boardFilterDone', { count: counts.done }), color: P.emerald, bg: P.emeraldSoft, border: P.emeraldBorder },
   ];
 
   return (
@@ -194,7 +231,7 @@ export default function StudioProjectBoard({
         ...(expanded ? { flex: 1 } : { height: 58 + rows * 84 }),
         borderTopWidth: 1,
         borderTopColor: P.border,
-        backgroundColor: P.panelBg,
+        backgroundColor: P.boardBg,
         paddingHorizontal: 12,
         paddingVertical: 9,
         gap: 8,
@@ -221,7 +258,7 @@ export default function StudioProjectBoard({
                   paddingVertical: expanded ? 5 : 4,
                   borderRadius: radius.pill,
                   borderWidth: 1,
-                  borderColor: 'transparent',
+                  borderColor: active ? f.border : 'transparent',
                   backgroundColor: active ? f.bg : pressed ? P.cardHoverBg : 'transparent',
                 })}
               >

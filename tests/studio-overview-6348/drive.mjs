@@ -129,9 +129,9 @@ try {
   }
 
   const surface = await item('screen').evaluate(el => getComputedStyle(el).backgroundColor);
-  assert.equal(surface, 'rgb(16, 21, 30)', 'Studio keeps its own dark palette in light mode');
+  assert.equal(surface, 'rgb(8, 11, 18)', 'Studio keeps its own #080B12 dark palette in light mode');
   const rail = await page.getByTestId('desktop-rail').evaluate(el => getComputedStyle(el).backgroundColor);
-  assert.equal(rail, 'rgb(21, 28, 39)', 'no light rail against Studio');
+  assert.equal(rail, 'rgb(13, 17, 26)', 'no light rail against Studio (#0D111A)');
   const recent = await page.evaluate(mapGeometry);
   assert.equal(recent.nodes, 7);
   assert(recent.edges > 0);
@@ -247,7 +247,7 @@ try {
   }, version);
   await waitForStock(1);
   const modal = item('screen-preview-modal');
-  assert.equal(await modal.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(21, 28, 39)');
+  assert.equal(await modal.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(10, 14, 23)');
   assert((await stage.boundingBox()).height > (await modal.boundingBox()).height * 0.70);
   // Drive the refresh handler without changing the current screen.
   const refresh = async next => {

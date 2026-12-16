@@ -1,14 +1,19 @@
 import type { StudioCanvasNode, StudioSankeyLink, StudioTopologyLayout } from './studio-canvas-model';
-import { makeStudioRouter, studioPath, type StudioBox } from './studio-routing';
+import {
+  makeStudioRouter,
+  studioPath,
+  tryDirectCubicBezierLink,
+  type StudioBox,
+} from './studio-routing';
 
 const gap = 14;
 const margin = 12;
 const header = 26;
 const columnsFor = (count: number) => count < 2 ? 1 : count <= 4 ? 2 : 3;
-export const studioPortrait = (height: number) => Math.min(62, height - (height >= 108 ? 56 : 41));
+export const studioPortrait = (height: number) => Math.min(62, Math.max(36, height - (height >= 108 ? 54 : 41)));
 
-// Pack the groups in screen pixels. Reflow cards before resorting to pan;
-// shrinking a scene containing text made a full row of names unreadable.
+// Pack the groups in screen pixels left-to-right (Left Commander -> Mid Specialist Groups -> Right QA/Delivery).
+// Reflow cards before resorting to pan so names stay crisp and legible.
 function pack(source: StudioTopologyLayout, width: number, height: number): StudioTopologyLayout {
   const { groups, hub } = source;
   if (!groups.length || source.allNodes.length > 24 || !width || !height) return source;
@@ -38,18 +43,25 @@ function pack(source: StudioTopologyLayout, width: number, height: number): Stud
     const col = index % cols, row = Math.floor(index / cols);
     const x = margin + hubSpace + sum(colWidths.slice(0, col)) + col * gap;
     const y = margin + sum(rowHeights.slice(0, row)) + row * gap;
-    const width = colWidths[col], height = rowHeights[row];
+    const groupW = colWidths[col], groupH = rowHeights[row];
     const innerCols = columnsFor(group.nodes.length);
     const innerRows = Math.ceil(group.nodes.length / innerCols);
     const nodes = group.nodes.map((n, i) => {
       const r = Math.floor(i / innerCols);
       const items = Math.min(innerCols, group.nodes.length - r * innerCols);
-      const nx = x + Math.floor((width - items * nodeW - (items - 1) * gap) / 2) + i % innerCols * (nodeW + gap);
+      const nx = x + Math.floor((groupW - items * nodeW - (items - 1) * gap) / 2) + i % innerCols * (nodeW + gap);
       const ny = y + header + Math.floor((heights[row] - innerRows) * (nodeH + gap) / 2) + r * (nodeH + gap);
-      return { ...n, x: nx, y: ny, width: nodeW, height: nodeH,
-        cx: nx + nodeW / 2, cy: ny + (nodeH >= 108 ? 17 : 2) + Math.round(studioPortrait(nodeH) / 2) };
+      return {
+        ...n,
+        x: nx,
+        y: ny,
+        width: nodeW,
+        height: nodeH,
+        cx: nx + nodeW / 2,
+        cy: ny + (nodeH >= 108 ? 16 : 2) + Math.round(studioPortrait(nodeH) / 2),
+      };
     });
-    return { ...group, x, y, width, height, nodes };
+    return { ...group, x, y, width: groupW, height: groupH, nodes };
   });
   const allNodes = packed.flatMap(g => g.nodes);
   let commander = null;
@@ -72,8 +84,7 @@ export function studioStage(source: StudioTopologyLayout, width: number, height:
     ({ x: g.x, y: g.y, width: g.width, height: headingHeight }));
   const callouts: (StudioBox & { link: StudioSankeyLink })[] = [];
   if (hub) {
-    // A reserved slot on either side of the commander's card. Both the card
-    // and the message are obstacles, even if a different handoff is selected.
+    // Open channel slots directly above and below the Left Commander Card (never occludes nodes).
     const slots = [hub.y - 60, hub.y + hub.height + 12];
     const labeled = scene.links.filter(l => l.label && !l.dashed);
     for (const y of slots) {
@@ -84,11 +95,24 @@ export function studioStage(source: StudioTopologyLayout, width: number, height:
   }
   const route = makeStudioRouter(allNodes, [...reserved, ...callouts]);
   const nodes = new Map<string, StudioCanvasNode>(allNodes.map(n => [n.nodeId, n]));
+  const bounds = { width: scene.canvasWidth, height: scene.canvasHeight };
+
   const links = scene.links.flatMap(link => {
-    const from = nodes.get(link.fromNodeId), to = nodes.get(link.toNodeId);
+    const from = nodes.get(link.fromNodeId);
+    const to = nodes.get(link.toNodeId);
     if (!from || !to) return [];
+    // Build obstacle list excluding the two endpoint nodes (and keeping group headers + callouts).
+    const nonEndpointObstacles: StudioBox[] = [
+      ...allNodes.filter(n => n.nodeId !== from.nodeId && n.nodeId !== to.nodeId),
+      ...reserved,
+      ...callouts,
+    ];
+    // 1. Prefer pure silky sweeping cubic Bézier curve whenever obstacle-free!
+    const directCubic = tryDirectCubicBezierLink(link, from, to, nonEndpointObstacles, bounds);
+    if (directCubic) return [directCubic];
+    // 2. Fallback to corridor waypoints smoothed into obstacle-verified cubic Bézier bends.
     const points = route(from, to);
-    return points.length ? [studioPath(link, points)] : [];
+    return points.length ? [studioPath(link, points, nonEndpointObstacles)] : [];
   });
   return { ...scene, links, callouts, headingHeight };
 }

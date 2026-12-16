@@ -353,6 +353,23 @@ test('#6349 strict pure-live guard verifies ZERO replay UI, ZERO demo notices, a
   assert.equal(hudSrc.includes("width: '78%'"), false, 'StudioRightHud must not render fake 78% wireframe placeholder');
   assert.equal(hudSrc.includes("type: 'range'"), false, 'StudioRightHud must not render replay slider');
 
+  // #6349 1:1 spec visual fidelity guard (spec1_mes_dropdown.html / spec2_anet_org.html)
+  assert.equal(STUDIO_PALETTE.canvasBg, '#080B12');
+  assert.equal(STUDIO_PALETTE.topbarBg, '#0C1019');
+  assert.equal(STUDIO_PALETTE.railBg, '#0D111A');
+  assert.equal(STUDIO_PALETTE.cardBg, '#111726');
+  assert.equal(STUDIO_PALETTE.insetBg, '#0A0F1A');
+  assert.equal(STUDIO_PALETTE.arcPillBg, '#0A0F1C');
+  const canvasSrc = readFileSync(new URL('./StudioTopologyCanvas.tsx', import.meta.url), 'utf8');
+  assert.equal(canvasSrc.includes('<AliasAvatar'), false, 'StudioTopologyCanvas must not render white-background AliasAvatar stickers');
+  assert(canvasSrc.includes('LinearGradient'), 'StudioTopologyCanvas must render gradient 270-degree progress arcs');
+  const overviewSrc = readFileSync(new URL('./StudioOverview.tsx', import.meta.url), 'utf8');
+  assert.equal(overviewSrc.includes('strokeDasharray'), false, 'StudioOverview must not render concentric radial radar circles');
+  assert(overviewSrc.includes('LayeredGroupLane'), 'StudioOverview must use left-to-right layered flow lanes');
+  const screenSrc = readFileSync(new URL('./StudioScreen.tsx', import.meta.url), 'utf8');
+  assert(screenSrc.includes('rainbowProgressGradient'), 'StudioScreen must render rainbow gradient progress bar');
+  assert(hudSrc.includes('glassCardStyle'), 'StudioRightHud must render 4 separate #111726 glass cards');
+
   // Adapter source must have ZERO replay endpoints, default to Hub /api/studio/mes/* with format=json, and App.tsx wires default authenticated adapters
   const modelSrc = readFileSync(new URL('./studio-model.ts', import.meta.url), 'utf8');
   assert.equal(modelSrc.includes('replay-plan'), false, 'studio-model.ts must not call replay-plan');
