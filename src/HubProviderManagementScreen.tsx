@@ -50,7 +50,10 @@ import {
   type HubProviderPresetId,
 } from './hub-provider-presets';
 import HubProviderSecretPicker from './HubProviderSecretPicker';
+import HubSubscriptionAccountsSection from './HubSubscriptionAccountsSection';
 import { readHubTokenNames } from './hub-token-management-api';
+import { fetchAuthMe } from './user-admin-api';
+import type { AuthMe } from './user-admin';
 import {
   EMPTY_HUB_PROVIDER,
   HUB_PROTOCOL_LABELS,
@@ -174,6 +177,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   }, [themeTick]);
 
   const [rows, setRows] = useState<HubProvider[] | null>(null);
+  const [authMe, setAuthMe] = useState<AuthMe | null>(null);
+  const [subRefreshNonce, setSubRefreshNonce] = useState(0);
   const [daemons, setDaemons] = useState<HostSupervisorDaemon[] | null>(null);
   const [v2Nodes, setV2Nodes] = useState<HubNode[] | null>(null);
   const [v2ApplyingId, setV2ApplyingId] = useState<string | null>(null);
@@ -416,14 +421,16 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     setSyncSelection([]);
     setSyncSummaryNote(null);
     setSyncReceipts({});
-    const [catalog, hosts, names, nodeList, statusRes] = await Promise.all([
+    const [catalog, hosts, names, nodeList, statusRes, meRes] = await Promise.all([
       readHubProviderCatalogInfo(cfg, ctrl.signal),
       fetchHostSupervisors(cfg),
       readHubTokenNames(cfg, ctrl.signal),
       fetchHubNodes(cfg, { light: true }).catch(() => null),
       Promise.resolve().then(() => fetchNodeStatus(cfg)).catch(() => null),
+      fetchAuthMe(cfg).catch(() => null),
     ]);
     if (ctrl.signal.aborted || !live.current) return;
+    setAuthMe(meRes);
     commitCatalogRows(catalog?.providers ?? null);
     setSecretReferences(catalog?.secretReferences === true);
     setSecretNames(names);
@@ -3551,6 +3558,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                 void reconcileUnconfirmedSave(lockToReconcile.intent);
               } else {
                 void load();
+                setSubRefreshNonce(v => v + 1);
               }
             },
             busy || reconciling,
@@ -3582,6 +3590,13 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
         {formCard}
         {managementColumn}
       </View>
+
+      <HubSubscriptionAccountsSection
+        cfg={cfg}
+        authMe={authMe}
+        wide={wide}
+        refreshNonce={subRefreshNonce}
+      />
     </ScrollView>
   );
 }
