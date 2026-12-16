@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { embedLocalHubVersion } from './embed-local-hub-version.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sidecarRoot = join(root, 'local-hub-sidecar');
@@ -29,9 +30,7 @@ try {
   symlinkSync(join(sidecarRoot, 'node_modules'), join(work, 'node_modules'), 'dir');
   const serverPath = join(packageCopy, 'src/server.ts');
   const source = readFileSync(serverPath, 'utf8');
-  const versionBlock = /const SERVER_VERSION = \(\(\) => \{[\s\S]*?\n\}\)\(\);/;
-  if (!versionBlock.test(source)) throw new Error('CommHub version block changed; refusing an unversioned sidecar build');
-  writeFileSync(serverPath, source.replace(versionBlock, `const SERVER_VERSION = ${JSON.stringify(pinnedVersion)};`));
+  writeFileSync(serverPath, embedLocalHubVersion(source, pinnedVersion));
 
   const outDir = join(root, 'src-tauri/binaries');
   mkdirSync(outDir, { recursive: true });
