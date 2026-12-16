@@ -20,10 +20,12 @@ import {
   resolveBoardCardTarget,
   resolveScreenPageRevision,
   resolveTopSearchNodeId,
+  selectLiveDualScreens,
 } from './studio-hud-board-model';
 import {
   STUDIO_ALL_ORG_ID,
   computeStudioMetrics,
+  createDefaultStudioExternalAdapters,
   createHttpStudioAdapter,
   normalizeStudioMembers,
   type StudioExternalPageRef,
@@ -323,18 +325,32 @@ test('#6349 strict pure-live guard verifies ZERO replay UI, ZERO demo notices, a
   assert.equal(boardSrc.includes('AliasAvatar'), false, 'StudioProjectBoard must not render AliasAvatar');
   assert.equal(boardSrc.includes('<Image'), false, 'StudioProjectBoard must not render avatar Images');
 
-  // Preview modal uses DialogFrame + sandboxed iframe + live badge
+  // Preview modal uses DialogFrame + sandboxed iframe + live badge, ZERO historical commit picker
   const modalSrc = readFileSync(new URL('./StudioScreenPreviewModal.tsx', import.meta.url), 'utf8');
   assert(modalSrc.includes('DialogFrame'));
-  assert(modalSrc.includes('resolveScreenPageRevision'));
   assert(modalSrc.includes('buildSafeScreenPageUrl'));
   assert(modalSrc.includes('sandbox'));
   assert(modalSrc.includes('studio-preview-live-badge'));
+  assert.equal(modalSrc.includes('studio-preview-rev-'), false, 'StudioScreenPreviewModal must not render historical commit picker');
+  assert.equal(modalSrc.includes('previewRevisionLabel'), false, 'StudioScreenPreviewModal must not show revision history bar');
 
-  // Right HUD has pure LIVE footer bar, zero range inputs
+  // Right HUD has pure LIVE footer bar, real sandboxed dual-screen iframe, zero fake 78% bar, zero range slider
   const hudSrc = readFileSync(new URL('./StudioRightHud.tsx', import.meta.url), 'utf8');
   assert(hudSrc.includes('studio-hud-pulse-live-bar'));
+  assert(hudSrc.includes("'iframe'"), 'StudioRightHud must render real sandboxed iframe preview');
+  assert.equal(hudSrc.includes("width: '78%'"), false, 'StudioRightHud must not render fake 78% wireframe placeholder');
   assert.equal(hudSrc.includes("type: 'range'"), false, 'StudioRightHud must not render replay slider');
+
+  // Adapter source must have ZERO replay endpoints, and App.tsx formal desktop entry wires default authenticated adapters
+  const modelSrc = readFileSync(new URL('./studio-model.ts', import.meta.url), 'utf8');
+  assert.equal(modelSrc.includes('replay-plan'), false, 'studio-model.ts must not call replay-plan');
+  assert.equal(modelSrc.includes('mode=replay'), false, 'studio-model.ts must not call mode=replay');
+  assert(modelSrc.includes('/api/screen/now'), 'studio-model.ts must support live /api/screen/now');
+  assert(modelSrc.includes("mode: 'live'"), 'studio-model.ts must request live events only');
+
+  const appSrc = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
+  assert(appSrc.includes('createDefaultStudioExternalAdapters'), 'App.tsx must wire authenticated live adapters into StudioScreen');
+  assert(appSrc.includes('externalAdapters={studioExternalAdapters}'), 'App.tsx must pass externalAdapters to StudioScreen');
 });
 
 await (async () => {
@@ -416,27 +432,89 @@ await (async () => {
 })();
 
 await (async () => {
-  const adapter = createHttpStudioAdapter({
-    id: 'mes-honest',
-    baseUrl: 'http://127.0.0.1:8811',
-    fetcher: (async (url: any) => {
-      if (String(url).endsWith('/api/screen/snapshot')) {
-        return new Response(JSON.stringify({
-          title: 'MES',
-          dev_ledger: { commits: 55, handoffs: 19, artifacts: 40, files: { docs: 10, tests: 14, api: 8 } },
-        }), { status: 200 });
-      }
-      return new Response(JSON.stringify({ pages: [{ id: 'p1', name: 'WIP', path: '/wip.html', revisions: ['c1', 'c2'] }] }), { status: 200 });
-    }) as typeof fetch,
+  const seenUrls: string[] = [];
+  const seenAuthHeaders: string[] = [];
+  const adapters = createDefaultStudioExternalAdapters(
+    { serverUrl: 'https://hub.example.com', token: 'tok_live_mes', networkId: 'net_tmai' },
+    {
+      fetcher: (async (url: any, init?: any) => {
+        const u = String(url);
+        seenUrls.push(u);
+        if (init?.headers?.Authorization) seenAuthHeaders.push(init.headers.Authorization);
+        if (u.includes('/api/screen/snapshot')) {
+          return new Response(JSON.stringify({
+            title: 'MES',
+            dev_ledger: { commits: 55, handoffs: 19, artifacts: 40, files: { docs: 10, tests: 14, api: 8 } },
+          }), { status: 200 });
+        }
+        if (u.includes('/api/screen/pages')) {
+          return new Response(JSON.stringify({
+            pages: [
+              { id: 'wip', name: 'WIP 看板', path: '/dashboard.html', revisions: ['c1', 'c2'] },
+              { id: 'wo', name: '工单追踪', path: '/workorder.html', revisions: ['c3'] },
+            ],
+          }), { status: 200 });
+        }
+        if (u.includes('/api/screen/now')) {
+          return new Response(JSON.stringify({
+            ts: '2026-12-16T01:40:00Z',
+            display: ['wip', 'wo'],
+            page_at: {
+              wip: '/api/screen/page-at?screen=%2Fdashboard.html&ts=2026-12-16T01:40:00Z',
+              wo: '/api/screen/page-at?screen=%2Fworkorder.html&ts=2026-12-16T01:40:00Z',
+            },
+          }), { status: 200 });
+        }
+        if (u.includes('/api/screen/events')) {
+          return new Response(JSON.stringify({
+            events: [{ id: 'le1', type: 'git.push', from: 'be1', to: 'fe1', artifact: '/workorder.html', label: 'Live update', at: '2026-12-16T01:40:00Z' }],
+          }), { status: 200 });
+        }
+        return new Response('', { status: 404 });
+      }) as typeof fetch,
+    },
+  );
+  assert.equal(adapters.length, 1);
+  assert.equal(adapters[0].matchDepartment({ id: 'd_mes', name: 'MES系统团队', pathLabel: 'TMAI / MES系统团队', isAll: false }), true);
+  assert.equal(adapters[0].matchDepartment({ id: 'd_anet', name: '客户端团队', pathLabel: 'ANet / 客户端团队', isAll: false }), false);
+
+  const outcome = await adapters[0].fetchSnapshotWithStatus!(new AbortController().signal, {
+    id: 'd_mes',
+    name: 'MES系统团队',
+    pathLabel: 'TMAI / MES系统团队',
   });
-  const snap = await adapter.fetchSnapshot(new AbortController().signal);
-  assert(snap);
-  assert.equal(snap.baseUrl, 'http://127.0.0.1:8811');
-  assert.equal(snap.testFileCount, 14);
-  assert.equal(snap.testsPassedConfirmed, false);
-  assert.deepEqual(formatHonestTestSummary(snap), { kind: 'files_only', count: 14 });
+  assert.equal(outcome.kind, 'ok');
+  if (outcome.kind === 'ok') {
+    const snap = outcome.snapshot;
+    assert.equal(snap.baseUrl, 'https://hub.example.com');
+    assert.equal(snap.testFileCount, 14);
+    assert.equal(snap.testsPassedConfirmed, false);
+    assert.deepEqual(formatHonestTestSummary(snap), { kind: 'files_only', count: 14 });
+    const dual = selectLiveDualScreens(snap.pages ?? [], snap);
+    assert.equal(dual.length, 2);
+    assert.notEqual(dual[0].id, dual[1].id);
+    assert(buildSafeScreenPageUrl(snap.baseUrl, dual[0])?.includes('/api/screen/page-at?screen=%2Fdashboard.html'));
+    assert(buildSafeScreenPageUrl(snap.baseUrl, dual[1])?.includes('/api/screen/page-at?screen=%2Fworkorder.html'));
+  }
+
+  // Strictly ZERO replay requests and 100% authenticated Bearer header
+  assert(seenUrls.every(u => !u.includes('replay-plan') && !u.includes('mode=replay')), 'zero replay requests allowed');
+  assert(seenUrls.some(u => u.includes('/api/screen/now')), 'must fetch live /api/screen/now');
+  assert(seenUrls.some(u => u.includes('mode=live')), 'must fetch live /api/screen/events?mode=live');
+  assert(seenAuthHeaders.length >= 4 && seenAuthHeaders.every(h => h === 'Bearer tok_live_mes'));
+
+  // 401/403 returns explicit unauthorized outcome (never silently faked)
+  const unauthAdapter = createHttpStudioAdapter({
+    id: 'mes-403',
+    baseUrl: 'https://hub.example.com',
+    token: 'bad_tok',
+    fetcher: (async () => new Response('forbidden', { status: 403 })) as typeof fetch,
+  });
+  const unauthOutcome = await unauthAdapter.fetchSnapshotWithStatus!(new AbortController().signal);
+  assert.deepEqual(unauthOutcome, { kind: 'unauthorized', status: 403 });
+
   passed += 1;
-  console.log('PASS external adapter parses dev_ledger.files.tests honestly and preserves baseUrl');
+  console.log('PASS #6349 P0/P1-1 authenticated pure-LIVE MES adapter (0 replay requests, /now dual screens, 403 unauthorized)');
 })();
 
 console.log(`${passed}/10 studio HUD, dark tactical & resilient data tests passed`);

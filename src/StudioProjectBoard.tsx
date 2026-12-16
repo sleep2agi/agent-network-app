@@ -68,10 +68,10 @@ const BoardCard = memo(function BoardCard({
       accessibilityState={{ selected }}
       onPress={onPress}
       style={({ pressed }) => ({
-        width: wide ? '19.2%' : 220,
-        minWidth: wide ? 150 : 220,
+        width: wide ? '19.1%' : 220,
+        minWidth: wide ? 128 : 220,
         height: 76,
-        paddingHorizontal: 9,
+        paddingHorizontal: 8,
         paddingVertical: 7,
         borderRadius: radius.item,
         borderWidth: selected ? 1.5 : 1,
@@ -83,7 +83,7 @@ const BoardCard = memo(function BoardCard({
       {/* Row 1: Code + P0 Badge + Group Tag + Colored Status Pill (ZERO avatars) */}
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flex: 1, minWidth: 0 }}>
-          <Text fixedSize style={{ color: P.cyan, fontSize: 10, fontWeight: '600', flexShrink: 0 }} numberOfLines={1}>
+          <Text fixedSize style={{ color: P.cyan, fontSize: 11, fontWeight: '600', flexShrink: 0 }} numberOfLines={1}>
             {codeText}
           </Text>
           {isP0 ? (
@@ -98,20 +98,21 @@ const BoardCard = memo(function BoardCard({
                 borderColor: P.purpleBorder,
               }}
             >
-              <Text fixedSize style={{ color: P.purple, fontSize: 8, fontWeight: '600' }}>
+              <Text fixedSize style={{ color: P.purple, fontSize: 10, fontWeight: '600' }}>
                 {t('studio.boardPriorityP0')}
               </Text>
             </View>
           ) : null}
           {item.groupName ? (
-            <Text fixedSize style={{ color: P.textMuted, fontSize: 9, flexShrink: 1 }} numberOfLines={1}>
+            <Text fixedSize style={{ color: P.textMuted, fontSize: 11, flexShrink: 1 }} numberOfLines={1}>
               {item.groupName}
             </Text>
           ) : null}
         </View>
         <View
           style={{
-            paddingHorizontal: 6,
+            flexShrink: 0,
+            paddingHorizontal: 5,
             paddingVertical: 1,
             borderRadius: radius.pill,
             backgroundColor: statusBg,
@@ -119,7 +120,7 @@ const BoardCard = memo(function BoardCard({
             borderColor: statusBorder,
           }}
         >
-          <Text fixedSize style={{ color: statusColor, fontSize: 9, fontWeight: '600' }}>
+          <Text fixedSize style={{ color: statusColor, fontSize: 10, fontWeight: '600' }}>
             {t(statusKey)}
           </Text>
         </View>
@@ -132,11 +133,11 @@ const BoardCard = memo(function BoardCard({
 
       {/* Row 3: Delivery evidence + Owner code + Glowing bottom progress bar */}
       <View style={{ gap: 4 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-          <Text fixedSize style={{ color: P.textMuted, fontSize: 9, flex: 1 }} numberOfLines={1}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 5 }}>
+          <Text fixedSize style={{ color: P.textMuted, fontSize: 11, flex: 1 }} numberOfLines={1}>
             {item.evidence || t('studio.boardEvidencePending')}
           </Text>
-          <Text fixedSize style={{ color: statusColor, fontSize: 9, fontWeight: '600' }} numberOfLines={1}>
+          <Text fixedSize style={{ color: statusColor, fontSize: 11, fontWeight: '600', flexShrink: 0 }} numberOfLines={1}>
             {item.ownerLabel ? `${item.ownerLabel} ${item.progressPct}%` : `${item.progressPct}%`}
           </Text>
         </View>

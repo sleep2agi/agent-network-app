@@ -23,6 +23,7 @@ import {
   normalizeStudioMembers,
   normalizeStudioRequirements,
   type StudioExternalAdapter,
+  type StudioExternalAdapterStatus,
   type StudioExternalSnapshot,
   type StudioMember,
   type StudioMetrics,
@@ -53,6 +54,8 @@ export interface StudioDataState {
   liveFlowEdges: OrgLiveFlowEdge[];
   metrics: StudioMetrics;
   externalSnapshot: StudioExternalSnapshot | null;
+  externalStatus: StudioExternalAdapterStatus;
+  retryExternal: () => void;
   loading: boolean;
   refreshing: boolean;
   error: string | null;
@@ -285,6 +288,8 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
   const retryDoneRef = useRef(false);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [externalSnapshot, setExternalSnapshot] = useState<StudioExternalSnapshot | null>(null);
+  const [externalStatus, setExternalStatus] = useState<StudioExternalAdapterStatus>('idle');
+  const [externalRefreshTick, setExternalRefreshTick] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -310,6 +315,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     hasGoodDataRef.current = false;
     retryDoneRef.current = false;
     setExternalSnapshot(null);
+    setExternalStatus('idle');
     setError(null);
     setLatencyMs(null);
     setLoading(true);
@@ -413,7 +419,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     [adapters, selectedOrg],
   );
 
-  // Fetch department-scoped live nodes/requirements and optional external adapter on org switch.
+  // Fetch department-scoped live nodes/requirements and live external adapter on org switch + live poll.
   useEffect(() => {
     const ctrl = new AbortController();
     const activeCfg = cfgRef.current;
@@ -422,6 +428,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     setDegradedByNodeId(null);
     setDeptRequirements(null);
     setExternalSnapshot(null);
+    setExternalStatus(matchedAdapter ? 'loading' : 'idle');
 
     if (selectedOrgId !== STUDIO_ALL_ORG_ID && networkId) {
       const deptCfg = { ...activeCfg, networkId };
@@ -444,14 +451,47 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
       });
     }
 
+    let extPollTimer: ReturnType<typeof setInterval> | null = null;
     if (matchedAdapter) {
-      void matchedAdapter.fetchSnapshot(ctrl.signal).then(snap => {
-        if (!ctrl.signal.aborted) setExternalSnapshot(snap);
-      });
+      const runAdapterFetch = async (showLoading: boolean) => {
+        if (showLoading) setExternalStatus('loading');
+        if (matchedAdapter.fetchSnapshotWithStatus) {
+          const outcome = await matchedAdapter.fetchSnapshotWithStatus(ctrl.signal, selectedOrg);
+          if (ctrl.signal.aborted) return;
+          if (outcome.kind === 'ok') {
+            setExternalSnapshot(outcome.snapshot);
+            setExternalStatus((outcome.snapshot.pages?.length ?? 0) > 0 ? 'ready' : 'empty');
+          } else if (outcome.kind === 'unauthorized') {
+            setExternalSnapshot(null);
+            setExternalStatus('unauthorized');
+          } else {
+            setExternalStatus(prev => (prev === 'ready' ? 'ready' : 'offline'));
+          }
+        } else {
+          const snap = await matchedAdapter.fetchSnapshot(ctrl.signal, selectedOrg);
+          if (ctrl.signal.aborted) return;
+          if (snap) {
+            setExternalSnapshot(snap);
+            setExternalStatus((snap.pages?.length ?? 0) > 0 ? 'ready' : 'empty');
+          } else {
+            setExternalStatus(prev => (prev === 'ready' ? 'ready' : 'offline'));
+          }
+        }
+      };
+
+      void runAdapterFetch(true);
+      if (pollMs > 0) {
+        extPollTimer = setInterval(() => {
+          void runAdapterFetch(false);
+        }, pollMs);
+      }
     }
 
-    return () => { ctrl.abort(); };
-  }, [cfgKey, resolvedNetworkId, selectedOrgId, matchedAdapter]);
+    return () => {
+      if (extPollTimer) clearInterval(extPollTimer);
+      ctrl.abort();
+    };
+  }, [cfgKey, resolvedNetworkId, selectedOrgId, selectedOrg, matchedAdapter, pollMs, externalRefreshTick]);
 
   const members = useMemo(
     () => normalizeStudioMembers(nodes, sessions, orgData, selectedOrgId, deptNodeIds ?? undefined, degradedByNodeId ?? undefined),
@@ -470,7 +510,14 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     [members, requirements, externalSnapshot],
   );
 
-  const refresh = useCallback(() => { void loadBase(true); }, [loadBase]);
+  const retryExternal = useCallback(() => {
+    setExternalRefreshTick(t => t + 1);
+  }, []);
+
+  const refresh = useCallback(() => {
+    void loadBase(true);
+    if (matchedAdapter) setExternalRefreshTick(t => t + 1);
+  }, [loadBase, matchedAdapter]);
 
   return {
     selectedOrgId,
@@ -484,6 +531,8 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     liveFlowEdges: liveFlow?.edges ?? [],
     metrics,
     externalSnapshot,
+    externalStatus,
+    retryExternal,
     loading,
     refreshing,
     error,
