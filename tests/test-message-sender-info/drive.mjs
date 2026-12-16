@@ -43,6 +43,16 @@ try {
     await part('reports-toggle').click();
     await part('events-toggle').click();
     await part('events').waitFor();
+    assert.equal(await part('report-row').count(), 2);
+    await part('reports-toggle').click();
+    assert.equal(await part('report-row').count(), 8);
+    assert.equal(await part('events').count(), 1);
+    await part('task-close').click();
+    await part('task').waitFor({ state: 'detached' });
+    await part('task-open').click();
+    await part('reports').waitFor();
+    assert.equal(await part('report-row').count(), 2);
+    assert.equal(await part('events').count(), 0);
     await part('task-close').click();
     await part('task').waitFor({ state: 'detached' });
     await ctx.close();

@@ -233,7 +233,7 @@ function PeerTaskActivity({ task, outgoing, request, result }: {
         <PeerDialog title={t('chat.peer.title')} subtitle={[from, to].filter(Boolean).join(' → ')}
           subtitleLayout="stacked" closeLabel={t('chat.peer.close')} onClose={() => setOpen(false)}
           testID="chat-peer-task">
-          <View style={s.body}>
+          <View key={task.task_id} style={s.body}>
             <View style={[s.overview, action && s.activeOverview]}>
               {action ? (
                 <View style={s.activityIcon}>
@@ -282,9 +282,9 @@ function PeerTaskActivity({ task, outgoing, request, result }: {
                 <Text selectable style={s.text}>{requestText}</Text>
               </View>
             ) : null}
-            {observed.length ? <RecentActions key={task.task_id} reports={observed} />
+            {observed.length ? <RecentActions reports={observed} />
               : !action && !replyText ? <Text style={s.muted}>{t('chat.peer.noSteps')}</Text> : null}
-            <ExecutionLog key={task.task_id} stamps={timeline.stamps} tone={tone} id={task.task_id} />
+            <ExecutionLog stamps={timeline.stamps} tone={tone} id={task.task_id} />
           </View>
         </PeerDialog>
       ) : null}
