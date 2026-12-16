@@ -164,6 +164,12 @@ test('screen preview modal strictly validates commit against page.revisions and 
   assert.equal(latest?.triggeredByEvent, true);
 
   assert.equal(buildSafeScreenPageUrl('javascript:alert(1)', pages[0], 'rev100'), null);
+  const preview = (liveUrl: string) => buildSafeScreenPageUrl('https://hub.example.com', { ...pages[0], liveUrl });
+  assert.equal(preview('/api/screen/page-at?id=1'), 'https://hub.example.com/api/screen/page-at?id=1');
+  assert.equal(preview('https://hub.example.com/view'), 'https://hub.example.com/view');
+  for (const url of ['https://another.example.com/view', '//another.example.com', 'http://hub.example.com/view']) {
+    assert.equal(preview(url), null);
+  }
   const url = buildSafeScreenPageUrl('http://127.0.0.1:8811/', pages[1], 'rev222');
   assert.equal(url, 'http://127.0.0.1:8811/api/screen/page?id=wo&path=%2Fworkorder.html&commit=rev222');
 });
@@ -513,6 +519,20 @@ await (async () => {
   });
   const unauthOutcome = await unauthAdapter.fetchSnapshotWithStatus!(new AbortController().signal);
   assert.deepEqual(unauthOutcome, { kind: 'unauthorized', status: 403 });
+  for (const status of [403, 503]) {
+    const adapter = createHttpStudioAdapter({
+      id: 'pages-error', baseUrl: 'https://hub.example.com', networkId: 'original',
+      fetcher: (async (url: string) => {
+        const target = new URL(url);
+        assert.equal(target.searchParams.get('network_id'), 'recovered');
+        return Response.json({}, { status: target.pathname.endsWith('/pages') ? status : 200 });
+      }) as typeof fetch,
+    });
+    const result = await adapter.fetchSnapshotWithStatus!(new AbortController().signal, {
+      id: 'team', name: 'MES', pathLabel: 'MES', networkId: 'recovered',
+    });
+    assert.equal(result.kind, status === 403 ? 'unauthorized' : 'offline');
+  }
 
   passed += 1;
   console.log('PASS #6349 P0/P1-1 authenticated pure-LIVE MES adapter (0 replay requests, /now dual screens, 403 unauthorized)');

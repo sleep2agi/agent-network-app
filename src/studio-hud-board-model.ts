@@ -478,8 +478,14 @@ export function buildSafeScreenPageUrl(
 
   if (page.liveUrl) {
     const rawLive = page.liveUrl.trim();
-    if (/^https?:\/\/[^/\s]+/i.test(rawLive)) return rawLive;
-    if (rawLive.startsWith('/')) return `${trimmed}${rawLive}`;
+    try {
+      const origin = new URL(trimmed).origin;
+      const url = new URL(rawLive, trimmed + '/');
+      if (url.origin !== origin || url.username || url.password || !/^https?:$/.test(url.protocol)) return null;
+      return url.href;
+    } catch {
+      return null;
+    }
   }
 
   const validCommit = resolveScreenPageRevision(page, requestedCommit ?? page.latestCommit);

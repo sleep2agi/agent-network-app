@@ -153,7 +153,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
       .some(value => value?.toLowerCase().includes(query))).slice(0, 6);
   }, [topSearch, topology]);
   const largeNetwork = topology.allNodes.length > 24 && !data.externalSnapshot;
-  const empty = !data.externalSnapshot && !topology.allNodes.length && !boardItems.length && !data.liveFlowEvents.length;
+  const empty = data.externalStatus === 'idle' && !data.externalSnapshot && !topology.allNodes.length && !boardItems.length && !data.liveFlowEvents.length;
   // A failed initial poll gets one automatic retry before the hook reports an error.
   const awaitingFirstPoll = Boolean(cfg.serverUrl && cfg.token && !data.lastUpdatedAt && !data.error);
   const recent = graphMode ? graphMode === 'recent' : largeNetwork;
@@ -601,9 +601,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
             borderBottomColor: P.roseBorder,
           }}
         >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>
             <Ionicons name="warning-outline" size={14} color={P.rose} />
-            <Text style={{ color: P.rose, fontSize: 12, fontWeight: '500' }}>{t('studio.errorHint')}</Text>
+            <Text numberOfLines={2} style={{ flexShrink: 1, color: P.rose, fontSize: 12, fontWeight: '500' }}>{t('studio.errorHint')}</Text>
           </View>
           <Text style={{ color: P.text, fontSize: 11, fontWeight: '600' }}>{t('studio.refresh')}</Text>
         </Pressable>
@@ -727,10 +727,13 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
       )}
       {/* Sandboxed Live Output Preview Modal */}
       <StudioScreenPreviewModal
+        key={previewPageId ?? 'closed'}
         visible={Boolean(previewPageId)}
         baseUrl={data.externalSnapshot?.baseUrl}
         pages={data.externalSnapshot?.pages ?? []}
         initialPageId={previewPageId}
+        status={data.externalStatus}
+        onRetry={data.retryExternal}
         onClose={() => setPreviewPageId(null)}
       />
     </View>

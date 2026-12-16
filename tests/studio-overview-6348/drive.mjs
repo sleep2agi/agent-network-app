@@ -56,8 +56,10 @@ try {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   const item = id => page.getByTestId('studio-' + id);
-  await page.addInitScript(initScript, { theme: 'light' });
+  // Don't install the desktop shell or touch storage inside sandboxed frames.
+  await page.addInitScript({ content: `if (window === window.top) (${initScript})({ theme: 'light' });` });
   await page.addInitScript(() => {
+    if (window !== window.top) return;
     const now = new Date().toISOString();
     const count = Number(new URL(location.href).searchParams.get('people')) || 495;
     const groupCount = count === 21 ? 8 : count === 14 ? 6 : 45;
@@ -82,7 +84,20 @@ try {
       assignee: n.alias, start: '', due: '', network_id: 'net-sweep', tags: [], participants: [], archived: false, createdAt: now, updatedAt: now,
     }));
     window.__tasksFixture = { meId: 'studio-user', requirements, projects: [], people: [], capabilities: ['agent_owner', 'projects', 'description', 'tags'] };
+    if (count === 14) departments[0].name = 'MES';
+    window.__screens = { revision: 1, denied: false };
     window.__routeOverride = url => {
+      if (url.pathname.startsWith('/api/screen/')) {
+        if (url.searchParams.get('network_id') !== 'net-sweep' || url.searchParams.get('department_id') !== 'd0') return null;
+        const { revision, denied } = window.__screens;
+        if (url.pathname.endsWith('/snapshot')) return { title: 'MES' };
+        if (url.pathname.endsWith('/pages')) return denied ? { __status: 403 } : { pages: [{ id: 'line' }, { id: 'stock' }] };
+        if (url.pathname.endsWith('/now')) return { display: ['line', 'stock'].map(id => ({
+          id, page_at: '/api/screen/page-at?screen=' + id + '&v=' + revision,
+        })) };
+        if (url.pathname.endsWith('/events') && url.searchParams.get('mode') === 'live') return { events: [] };
+        return null;
+      }
       if (url.pathname.endsWith('/departments')) return { ok: true, departments, members: [] };
       if (url.pathname.includes('/departments/') && url.pathname.endsWith('/nodes')) {
         return { ok: true, nodes: nodes.filter(n => url.pathname.includes('/' + n.department_id + '/')) };
@@ -193,8 +208,59 @@ try {
       }
     }
   }
+  // Change teams through the desktop entry. The synthetic origin below
+  // serves only the sandboxed document, never a real MES or Hub.
+  const requested = [];
+  await page.route('http://mock-hub.invalid/api/screen/**', async route => {
+    const request = route.request();
+    requested.push({ authorized: Boolean(request.headers().authorization), url: request.url() });
+    await route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Current screen</title>' });
+  });
+  const chooseOrg = async id => {
+    await item('org-switcher').click();
+    await item('org-option-' + id).click();
+  };
+  const frames = item('hud-screens').locator('iframe');
+  await chooseOrg('d0');
+  await item('hud-screen-stock').waitFor();
+  assert.equal(await frames.count(), 2);
+  await chooseOrg('d1');
+  await item('hud-org-status').waitFor();
+  assert.equal(await page.locator('iframe').count(), 0);
+  await chooseOrg('d0');
+  await item('hud-screen-line').click();
+  await item('preview-page-stock').click();
+  const stage = item('preview-stage');
+  const waitForStock = async version => page.waitForFunction(v => {
+    const frame = document.querySelector('[data-testid="studio-preview-stage"] iframe');
+    return frame?.src.endsWith('screen=stock&v=' + v);
+  }, version);
+  await waitForStock(1);
+  const modal = item('screen-preview-modal');
+  assert.equal(await modal.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(21, 28, 39)');
+  assert((await stage.boundingBox()).height > (await modal.boundingBox()).height * 0.70);
+  // Drive the refresh handler without changing the current screen.
+  const refresh = async next => {
+    await page.evaluate(state => {
+      Object.assign(window.__screens, state);
+      document.querySelector('[data-testid="studio-refresh"]').click();
+    }, next);
+  };
+  await refresh({ revision: 2 });
+  await waitForStock(2);
+  await item('preview-live-badge').waitFor();
+  await refresh({ denied: true });
+  await item('preview-retry-btn').waitFor();
+  await item('hud-screens-unauthorized').waitFor({ state: 'attached' });
+  assert.equal(await item('preview-live-badge').count(), 0);
+  assert.equal(await page.locator('iframe').count(), 0);
+  await page.evaluate(() => { window.__screens.denied = false; });
+  await item('preview-retry-btn').click();
+  await waitForStock(2);
+  await item('screen-preview-modal-close').click();
+  assert(requested.length >= 3 && requested.every(r => !r.authorized && !r.url.includes('token')));
   assert.deepEqual(errors, []);
-  console.log('PASS Studio map geometry (14, 21, 495), inspector, search, paging and short-window tabs');
+  console.log('PASS Studio map geometry (14, 21, 495), inspector, search, paging, short-window tabs and live screen refresh');
 } finally {
   await browser.close();
   web.close();

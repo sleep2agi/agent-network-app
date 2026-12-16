@@ -164,11 +164,13 @@ export type StudioExternalFetchOutcome =
   | { kind: 'unauthorized'; status: number }
   | { kind: 'offline'; reason: string };
 
+type StudioFeedScope = Pick<StudioOrgOption, 'id' | 'name' | 'pathLabel'> & { networkId?: string };
+
 export interface StudioExternalAdapter {
   id: string;
   matchDepartment: (opt: Pick<StudioOrgOption, 'id' | 'name' | 'pathLabel' | 'isAll'>) => boolean;
-  fetchSnapshot: (signal: AbortSignal, dept?: Pick<StudioOrgOption, 'id' | 'name' | 'pathLabel'>) => Promise<StudioExternalSnapshot | null>;
-  fetchSnapshotWithStatus?: (signal: AbortSignal, dept?: Pick<StudioOrgOption, 'id' | 'name' | 'pathLabel'>) => Promise<StudioExternalFetchOutcome>;
+  fetchSnapshot: (signal: AbortSignal, dept?: StudioFeedScope) => Promise<StudioExternalSnapshot | null>;
+  fetchSnapshotWithStatus?: (signal: AbortSignal, dept?: StudioFeedScope) => Promise<StudioExternalFetchOutcome>;
 }
 
 export interface StudioMetrics {
@@ -410,7 +412,7 @@ export function normalizeStudioRequirements(
   for (const r of rows) {
     if (r.archived || r.column === 'abandoned') continue;
     const ownerNodeId = r.agentOwner?.kind === 'node' ? r.agentOwner.id : null;
-    if (filterByMembers && memberNodeIds.size > 0) {
+    if (filterByMembers) {
       const matchesNode = Boolean(ownerNodeId && memberNodeIds.has(ownerNodeId));
       const matchesAssignee = Boolean(r.assignee && memberAliases.has(r.assignee));
       if (!matchesNode && !matchesAssignee) continue;
@@ -569,7 +571,7 @@ export function createHttpStudioAdapter(opts: {
 
   const fetchSnapshotWithStatus = async (
     signal: AbortSignal,
-    dept?: Pick<StudioOrgOption, 'id' | 'name' | 'pathLabel'>,
+    dept?: StudioFeedScope,
   ): Promise<StudioExternalFetchOutcome> => {
     if (!/^https?:\/\/[^/\s]+/i.test(cleanBase)) {
       return { kind: 'offline', reason: 'invalid_base_url' };
@@ -579,8 +581,8 @@ export function createHttpStudioAdapter(opts: {
     signal.addEventListener('abort', onAbort, { once: true });
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const doFetch = opts.fetcher ?? (appFetch as unknown as typeof fetch);
-    const scopeQs = buildScopeQuery(opts.networkId, dept?.id);
-    const liveEventsQs = buildScopeQuery(opts.networkId, dept?.id, { mode: 'live' });
+    const scopeQs = buildScopeQuery(dept?.networkId ?? opts.networkId, dept?.id);
+    const liveEventsQs = buildScopeQuery(dept?.networkId ?? opts.networkId, dept?.id, { mode: 'live' });
 
     try {
       const res = await doFetch(`${cleanBase}/api/screen/snapshot${scopeQs}`, {
@@ -606,6 +608,17 @@ export function createHttpStudioAdapter(opts: {
         doFetch(`${cleanBase}/api/screen/events${liveEventsQs}`, { headers: authHeaders, signal: ctrl.signal }),
       ]);
 
+      // The catalog can be denied independently of the ledger. Report that
+      // state instead of claiming there are no pages or showing a stale frame.
+      for (const result of [pagesRes, nowRes, liveEvRes]) {
+        if (result.status === 'fulfilled' && [401, 403].includes(result.value.status)) {
+          return { kind: 'unauthorized', status: result.value.status };
+        }
+      }
+      if (pagesRes.status === 'rejected' || !pagesRes.value.ok) {
+        return { kind: 'offline', reason: 'pages_unavailable' };
+      }
+
       let liveNow: StudioLiveNowState | undefined;
       if (nowRes.status === 'fulfilled' && nowRes.value.ok) {
         try {
@@ -615,41 +628,35 @@ export function createHttpStudioAdapter(opts: {
         }
       }
 
-      let pages: StudioExternalPageRef[] | undefined;
-      if (pagesRes.status === 'fulfilled' && pagesRes.value.ok) {
-        try {
-          const pJson: any = await pagesRes.value.json();
-          const list = Array.isArray(pJson) ? pJson : Array.isArray(pJson?.pages) ? pJson.pages : [];
-          pages = list
-            .filter((p: any) => p && typeof p.id === 'string')
-            .map((p: any) => {
-              const revisions = Array.isArray(p.revisions)
-                ? p.revisions.filter((r: unknown): r is string => typeof r === 'string' && r.trim().length > 0)
-                : undefined;
-              const pageAtHit = liveNow?.pageAtByScreen?.[p.id]
-                ?? (typeof p.path === 'string' ? liveNow?.pageAtByScreen?.[p.path] : undefined);
-              const liveUrl = typeof p.live_url === 'string' && p.live_url.trim()
-                ? p.live_url.trim()
-                : typeof p.url === 'string' && p.url.trim()
-                  ? p.url.trim()
-                  : pageAtHit;
-              const latestCommit = typeof p.commit === 'string' && p.commit.trim()
-                ? p.commit.trim()
-                : (revisions && revisions.length > 0 ? revisions[revisions.length - 1] : null);
-              return {
-                id: p.id,
-                name: typeof p.name === 'string' ? p.name : p.id,
-                path: typeof p.path === 'string' ? p.path : undefined,
-                liveUrl,
-                latestCommit,
-                revisions,
-                updatedAt: typeof p.updated_at === 'string' ? p.updated_at : liveNow?.ts ?? undefined,
-              };
-            });
-        } catch {
-          // Optional pages endpoint
-        }
-      }
+      const pJson: any = await pagesRes.value.json();
+      const list = Array.isArray(pJson) ? pJson : pJson?.pages;
+      if (!Array.isArray(list)) return { kind: 'offline', reason: 'invalid_pages' };
+      const pages: StudioExternalPageRef[] = list
+        .filter((p: any) => p && typeof p.id === 'string')
+        .map((p: any) => {
+          const revisions = Array.isArray(p.revisions)
+            ? p.revisions.filter((r: unknown): r is string => typeof r === 'string' && r.trim().length > 0)
+            : undefined;
+          const pageAtHit = liveNow?.pageAtByScreen?.[p.id]
+            ?? (typeof p.path === 'string' ? liveNow?.pageAtByScreen?.[p.path] : undefined);
+          const liveUrl = typeof p.live_url === 'string' && p.live_url.trim()
+            ? p.live_url.trim()
+            : typeof p.url === 'string' && p.url.trim()
+              ? p.url.trim()
+              : pageAtHit;
+          const latestCommit = typeof p.commit === 'string' && p.commit.trim()
+            ? p.commit.trim()
+            : (revisions && revisions.length > 0 ? revisions[revisions.length - 1] : null);
+          return {
+            id: p.id,
+            name: typeof p.name === 'string' ? p.name : p.id,
+            path: typeof p.path === 'string' ? p.path : undefined,
+            liveUrl,
+            latestCommit,
+            revisions,
+            updatedAt: typeof p.updated_at === 'string' ? p.updated_at : liveNow?.ts ?? undefined,
+          };
+        });
 
       const parseExternalMembers = (src: unknown): StudioMember[] | undefined => {
         if (!Array.isArray(src)) return undefined;
@@ -929,7 +936,7 @@ export function createHttpStudioAdapter(opts: {
     id: opts.id,
     matchDepartment: opt => !opt.isAll && (pattern.test(opt.name) || pattern.test(opt.pathLabel)),
     fetchSnapshotWithStatus,
-    async fetchSnapshot(signal: AbortSignal, dept?: Pick<StudioOrgOption, 'id' | 'name' | 'pathLabel'>): Promise<StudioExternalSnapshot | null> {
+    async fetchSnapshot(signal: AbortSignal, dept?: StudioFeedScope): Promise<StudioExternalSnapshot | null> {
       const outcome = await fetchSnapshotWithStatus(signal, dept);
       return outcome.kind === 'ok' ? outcome.snapshot : null;
     },

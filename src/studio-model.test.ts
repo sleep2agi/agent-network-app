@@ -122,6 +122,7 @@ test('switching org filters members and requirements by department subtree immed
   const cliMembers = normalizeStudioMembers(sampleNodes, sampleSessions, sampleOrg, 'dept_client');
   assert.deepEqual(cliMembers.map(m => m.nodeId), ['n_cli_1']);
 
+  assert.deepEqual(normalizeStudioRequirements(sampleReqs, [], true), [], 'an empty team must not show all network tasks');
   const cliReqs = normalizeStudioRequirements(sampleReqs, cliMembers, true);
   assert.equal(cliReqs.length, 1);
   assert.equal(cliReqs[0]?.seq, 6329);

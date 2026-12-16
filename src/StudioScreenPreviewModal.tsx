@@ -1,9 +1,4 @@
-// #6331 + #6349 (parent #6289) — Pure Live Output Preview Modal for StudioScreen.
-// Uses DialogFrame for bounded safe-area modal behavior.
-// 100% pure real-time LIVE system:
-//  - ONLY current live screen selector + LIVE badge + Close button (ZERO historical commit / revision picker!).
-//  - Automatically follows real-time output updates from `/api/screen/now` & `/api/screen/pages`.
-//  - Explicit loading / error + retry / empty states inside sandboxed iframe (`allow-scripts allow-forms`).
+// The active screen follows its own live updates until the user switches tabs.
 import { createElement, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import DialogFrame from './DialogFrame';
@@ -11,18 +6,24 @@ import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-studio';
 import { buildSafeScreenPageUrl } from './studio-hud-board-model';
-import type { StudioExternalPageRef } from './studio-model';
+import type { StudioExternalAdapterStatus, StudioExternalPageRef } from './studio-model';
 import { STUDIO_PALETTE } from './studio-palette';
 import { radius, spacing } from './theme';
 import { Text } from './ui-text';
 
 const P = STUDIO_PALETTE;
+const framePalette = {
+  card: P.panelBg, floatingBg: P.panelBg, text: P.textBright, textMuted: P.textMuted,
+  textSecondary: P.textSecondary, accent: P.cyan, border: P.border,
+};
 
 export interface StudioScreenPreviewModalProps {
   visible: boolean;
   baseUrl?: string;
   pages: readonly StudioExternalPageRef[];
   initialPageId?: string | null;
+  status?: StudioExternalAdapterStatus;
+  onRetry?: () => void;
   onClose: () => void;
 }
 
@@ -31,6 +32,8 @@ export default function StudioScreenPreviewModal({
   baseUrl,
   pages,
   initialPageId,
+  status,
+  onRetry,
   onClose,
 }: StudioScreenPreviewModalProps) {
   const { t } = useTranslation();
@@ -41,10 +44,9 @@ export default function StudioScreenPreviewModal({
   const [reloadNonce, setReloadNonce] = useState(0);
 
   useEffect(() => {
-    if (!visible) return;
-    const nextPage = pages.find(p => p.id === initialPageId) ?? pages[0] ?? null;
-    setActivePageId(nextPage?.id ?? '');
-  }, [visible, initialPageId, pages]);
+    // A background poll creates a new pages array. Keep the user's screen.
+    if (visible) setActivePageId(initialPageId ?? '');
+  }, [visible, initialPageId]);
 
   const activePage = useMemo(
     () => pages.find(p => p.id === activePageId) ?? pages[0] ?? null,
@@ -65,116 +67,80 @@ export default function StudioScreenPreviewModal({
 
   if (!visible) return null;
 
-  const modalHeight = Math.max(460, Math.min(760, Math.round(winHeight * 0.84)));
+  const modalHeight = Math.min(800, Math.round(winHeight * 0.89));
+  const unavailableLabel = status === 'unauthorized' ? 'studio.hudScreenUnauthorized'
+    : status === 'offline' ? 'studio.hudScreenOffline'
+      : status === 'empty' ? 'studio.hudScreenEmpty' : 'studio.previewUnavailable';
 
   return (
     <DialogFrame
       testID="studio-screen-preview-modal"
       title={t('studio.previewModalTitle')}
-      subtitle={activePage ? `${activePage.name}${activePage.path ? ` · ${activePage.path}` : ''}` : undefined}
+      palette={framePalette}
+      sectioned
+      trapFocus
       closeLabel={t('studio.previewModalClose')}
       onClose={onClose}
       scroll={false}
       maxWidth={1080}
       height={modalHeight}
-      footer={
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flex: 1, gap: spacing.sm }}>
-          <Text style={{ color: P.textSecondary, fontSize: 11 }} numberOfLines={1}>
-            {t('studio.previewLiveNote')}
-          </Text>
-          <Pressable
-            testID="studio-preview-close-btn"
-            accessibilityRole="button"
-            onPress={onClose}
-            style={({ pressed }) => ({
-              paddingHorizontal: spacing.md,
-              paddingVertical: 6,
-              borderRadius: radius.item,
-              borderWidth: 1,
-              borderColor: P.borderBright,
-              backgroundColor: pressed ? P.cardHoverBg : P.cardBg,
-            })}
-          >
-            <Text style={{ color: P.textBright, fontSize: 12, fontWeight: '500' }}>
-              {t('studio.previewModalClose')}
-            </Text>
-          </Pressable>
-        </View>
-      }
     >
       <View
         style={{
           flex: 1,
           gap: spacing.sm,
           minHeight: 0,
-          padding: 10,
-          borderRadius: radius.item,
-          backgroundColor: P.panelBg,
-          borderWidth: 1,
-          borderColor: P.border,
+          paddingHorizontal: spacing.lg,
+          paddingVertical: spacing.md,
         }}
       >
-        {/* Current live screen selector bar + LIVE status badge (ZERO historical commit picker) */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={{ flex: 1 }}
-            contentContainerStyle={{ gap: 6 }}
-          >
-            {pages.map(page => {
-              const active = activePage?.id === page.id;
-              return (
-                <Pressable
-                  key={page.id}
-                  testID={`studio-preview-page-${page.id}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => setActivePageId(page.id)}
-                  style={({ pressed }) => ({
-                    paddingHorizontal: 11,
-                    paddingVertical: 5,
-                    borderRadius: radius.pill,
-                    borderWidth: 1,
-                    borderColor: active ? P.cyan : P.border,
-                    backgroundColor: active ? P.cyanSoft : pressed ? P.cardHoverBg : P.cardBg,
-                  })}
-                >
-                  <Text style={{ color: active ? P.cyan : P.textSecondary, fontSize: 12, fontWeight: '500' }}>
-                    {page.name}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
+        {pages.length > 0 && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ flex: 1, minWidth: 0 }}
+              contentContainerStyle={{ gap: 6 }}
+            >
+              {pages.map(page => {
+                const active = activePage?.id === page.id;
+                return (
+                  <Pressable
+                    key={page.id}
+                    testID={`studio-preview-page-${page.id}`}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => setActivePageId(page.id)}
+                    style={({ pressed }) => ({
+                      paddingHorizontal: 11,
+                      paddingVertical: 8,
+                      borderRadius: radius.item,
+                      backgroundColor: active ? P.cardHoverBg : pressed ? P.cyanSoft : 'transparent',
+                    })}
+                  >
+                    <Text style={{ color: active ? P.textBright : P.textSecondary, fontSize: 13, fontWeight: '600' }}>
+                      {page.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
 
-          <View
-            testID="studio-preview-live-badge"
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 5,
-              paddingHorizontal: 10,
-              paddingVertical: 4,
-              borderRadius: radius.pill,
-              borderWidth: 1,
-              borderColor: P.emeraldBorder,
-              backgroundColor: P.emeraldSoft,
-            }}
-          >
-            <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.emerald }} />
-            <Text style={{ color: P.emerald, fontSize: 11, fontWeight: '600' }}>
-              {t('studio.previewLiveBadge')}
-            </Text>
+            {safeUrl && frameState === 'loaded' && (
+              <View testID="studio-preview-live-badge" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.emerald }} />
+                <Text style={{ color: P.textSecondary, fontSize: 12 }}>{t('studio.previewLiveBadge')}</Text>
+              </View>
+            )}
           </View>
-        </View>
+        )}
 
         {/* Sandboxed live output stage with explicit loading / error / empty states */}
         <View
           testID="studio-preview-stage"
           style={{
             flex: 1,
-            minHeight: 280,
+            minHeight: 0,
             borderRadius: radius.item,
             borderWidth: 1,
             borderColor: P.borderBright,
@@ -201,7 +167,7 @@ export default function StudioScreenPreviewModal({
             })
           ) : null}
 
-          {Platform.OS === 'web' && safeUrl && frameState === 'loading' ? (
+          {status === 'loading' || (Platform.OS === 'web' && safeUrl && frameState === 'loading') ? (
             <View
               pointerEvents="none"
               style={{
@@ -221,17 +187,17 @@ export default function StudioScreenPreviewModal({
             </View>
           ) : null}
 
-          {!safeUrl || Platform.OS !== 'web' || frameState === 'error' ? (
+          {status !== 'loading' && (!safeUrl || Platform.OS !== 'web' || frameState === 'error') ? (
             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.lg, gap: spacing.sm }}>
               <Ionicons name={frameState === 'error' && safeUrl ? 'alert-circle-outline' : 'desktop-outline'} size={28} color={P.amber} />
               <Text style={{ color: P.textSecondary, fontSize: 12, textAlign: 'center' }}>
-                {frameState === 'error' && safeUrl ? t('studio.previewLoadError') : t('studio.previewUnavailable')}
+                {frameState === 'error' && safeUrl ? t('studio.previewLoadError') : t(unavailableLabel)}
               </Text>
-              {safeUrl && Platform.OS === 'web' ? (
+              {(safeUrl || onRetry) && Platform.OS === 'web' ? (
                 <Pressable
                   testID="studio-preview-retry-btn"
                   accessibilityRole="button"
-                  onPress={() => setReloadNonce(n => n + 1)}
+                  onPress={() => safeUrl ? setReloadNonce(n => n + 1) : onRetry?.()}
                   style={{
                     paddingHorizontal: 12,
                     paddingVertical: 5,

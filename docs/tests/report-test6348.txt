@@ -19,13 +19,19 @@ Reproduction
   Open the recipient from a handoff, inspect the node, and return.
 - For the large case, open 495 people and 495 tasks in 45 groups. Verify
   the seven-person overview, the 495-person scrollable map, actual link
-  count, agent 406 by search, paging, P0 and accepted filters, task owner,
+  count, agent 406 by search, paging, P0 and done filters, task owner,
   and short-window tab navigation with page retention at 1024 × 560.
+- Switch between a team with two screens and a regular team in the desktop
+  app. Open the second screen and refresh. Check that the frame advances on
+  the selected screen, occupies over 70% of the dark dialog and disappears
+  on a catalog denial. Verify retry and clear the previous team's data.
+  The documents are isolated local fixtures. No Hub credentials are sent
+  in the frame requests.
 - Additional manual fixtures include 960 × 680 English, a failed request
   followed by recovery, an empty network and 2240 × 1260.
 - Bun checks include the three-person inline routing regression in both
   directions, an adjacent output card, and layout of the 21-person external
-  fixture. Studio model 5/5, canvas 10/10, HUD and data 10/10, drive registry
+  fixture. Studio model 5/5, canvas 11/11, HUD and data 10/10, drive registry
   12/12, UI scale 48/48 and radius tokens 30/30.
 
 No production traffic, installed Windows client or private MES server was
