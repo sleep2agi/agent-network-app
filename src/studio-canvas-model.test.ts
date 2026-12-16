@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
-import { makeStudioRouter } from './studio-routing';
+import { cubicsIntersectInterior, isStrictMidpointHorizontalSCurve, makeStudioRouter, type SingleSpanCubic } from './studio-routing';
 import { studioStage } from './studio-stage';
 import { studioLayout, studioOverview, studioBoardPage } from './studio-layout';
 import {
@@ -660,4 +660,133 @@ test('#6349 P0-1 every routed edge has non-degenerate curves and G1-continuous a
   }
 });
 
-console.log(`${passed}/12 studio canvas model tests passed`);
+test('#6349 DAG left-to-right layering routes all default-visible MES & ANet handoffs as strict midpoint monotonic S-curves with 0 crossings and hides secondary return paths', () => {
+  const parseCubic = (d: string, fromId: string, toId: string): SingleSpanCubic => {
+    const m = d.trim().match(
+      /^M\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+C\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?),?\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?),?\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)$/,
+    );
+    assert(m, `not a single-span cubic Bézier: ${d}`);
+    return {
+      p0: { x: Number(m[1]), y: Number(m[2]) },
+      c1: { x: Number(m[3]), y: Number(m[4]) },
+      c2: { x: Number(m[5]), y: Number(m[6]) },
+      p1: { x: Number(m[7]), y: Number(m[8]) },
+      fromId,
+      toId,
+    };
+  };
+
+  const assertStrictPrimaryCurves = (links: readonly { id: string; fromNodeId: string; toNodeId: string; pathD: string; secondary?: boolean; bead2X?: number; bead2Y?: number }[], minCount: number, label: string) => {
+    const primary = links.filter(l => !l.secondary);
+    assert(primary.length >= minCount, `${label}: expected >= ${minCount} primary S-curves, got ${primary.length}`);
+    const parsed: SingleSpanCubic[] = [];
+    for (const link of primary) {
+      assert(
+        isStrictMidpointHorizontalSCurve(link.pathD),
+        `${label}: primary link ${link.id} must be literal midpoint monotonic S-curve M x1 y1 C mx y1, mx y2, x2 y2: ${link.pathD}`,
+      );
+      assert(typeof link.bead2X === 'number' && typeof link.bead2Y === 'number', `${label}: ${link.id} missing dual beads`);
+      parsed.push(parseCubic(link.pathD, link.fromNodeId, link.toNodeId));
+    }
+    for (let i = 0; i < parsed.length; i++) {
+      for (let j = i + 1; j < parsed.length; j++) {
+        assert.equal(
+          cubicsIntersectInterior(parsed[i], parsed[j]),
+          false,
+          `${label}: primary curves ${parsed[i].fromId}->${parsed[i].toId} and ${parsed[j].fromId}->${parsed[j].toId} intersect!`,
+        );
+      }
+    }
+  };
+
+  // 1. MES 8-group 21-node scene at both 1440×900 (960×560) and 1920×1080 (1450×700)
+  const mesGroups = Array.from({ length: 8 }, (_, idx) => ({
+    id: `g${idx + 1}`,
+    name: `MES组${idx + 1}`,
+    badge: `20c · ${idx < 4 ? '2/2' : '3/3'}`,
+    commits: 20,
+    artifacts: 4,
+    memberIds: idx < 4 ? [`m_${idx}_1`, `m_${idx}_2`] : [`m_${idx}_1`, `m_${idx}_2`, `m_${idx}_3`],
+  }));
+  const members: StudioMember[] = [
+    { nodeId: 'm_cmd', alias: 'MES总控', displayName: 'MES总控', status: 'working', departmentId: 'd_mes', runtime: null, model: null, progressPct: 88, isCommander: true },
+    ...mesGroups.flatMap(g => g.memberIds.map(id => ({
+      nodeId: id, alias: id, displayName: id, status: 'working' as const, departmentId: 'd_mes',
+      groupId: g.id, groupName: g.name, runtime: null, model: null, progressPct: 80,
+    }))),
+  ];
+  const extSnap: StudioExternalSnapshot = {
+    sourceId: 'mes', title: 'MES', baseUrl: 'https://hub.example.com', commanderId: 'm_cmd',
+    groups: mesGroups, members,
+    events: [
+      { id: 'e1', type: 'task.dispatch', from: 'm_cmd', to: 'm_4_1', label: '派发工单内核' },
+      { id: 'e2', type: 'git.push', from: 'm_4_1', to: 'm_5_1', label: '推送大屏接口' },
+      { id: 'e3', type: 'task.ack', from: 'm_5_1', to: 'm_0_1', label: '提请端到端验收' },
+      { id: 'e4', type: 'git.push', from: 'm_6_1', to: 'm_7_1', label: '边缘采集增量流' },
+      { id: 'e5', type: 'git.merge', from: 'm_0_1', to: 'm_cmd', label: '合入总控验收' },
+    ],
+  };
+  const mesBase = buildStudioTopology({
+    members, requirements: [], metrics: computeStudioMetrics(members, [], extSnap),
+    orgData: null, selectedOrgId: 'd_mes', liveFlowEvents: [], liveFlowEdges: [],
+    externalSnapshot: extSnap, defaultGroupName: 'MES',
+  });
+  for (const [w, h] of [[960, 560], [1450, 700]]) {
+    const staged = studioStage(mesBase, w, h);
+    const groupX = new Map(staged.groups.map(g => [g.id, g.x]));
+    assert((groupX.get('g5') ?? 0) < (groupX.get('g6') ?? 0), `MES ${w}x${h}: g5 left of g6`);
+    assert((groupX.get('g6') ?? 0) < (groupX.get('g1') ?? 0), `MES ${w}x${h}: g6 left of g1`);
+    assert((groupX.get('g7') ?? 0) < (groupX.get('g8') ?? 0), `MES ${w}x${h}: g7 left of g8`);
+    assertStrictPrimaryCurves(staged.links, 4, `MES ${w}x${h}`);
+    const returnLink = staged.links.find(l => l.fromNodeId === 'm_0_1' && l.toNodeId === 'm_cmd');
+    assert(returnLink?.secondary === true, `MES ${w}x${h}: return-to-commander must be secondary`);
+  }
+
+  // 2. ANet 4-group 14-node scene at both 1440×900 (960×560) and 1920×1080 (1450×700)
+  const anetSpecs: Array<[string, string, string, string, boolean]> = [
+    ['n_a0', '通信鸽', 'd_anet', 'ANet', true],
+    ['n_a1', '通信鸽2号', 'd_be', '后端架构', false],
+    ['n_a2', '后端架构师', 'd_be', '后端架构', false],
+    ['n_a3', '数据引擎', 'd_be', '后端架构', false],
+    ['n_a4', '通信鸽3号', 'd_cli', '客户端团队', false],
+    ['n_a5', '通信客户端欧', 'd_cli', '客户端团队', false],
+    ['n_a6', '通信设计师', 'd_cli', '客户端团队', false],
+    ['n_a7', '移动体验', 'd_cli', '客户端团队', false],
+    ['n_a8', '通信鸽4号', 'd_sec', '安全与网关', false],
+    ['n_a9', '零信任审计', 'd_sec', '安全与网关', false],
+    ['n_a10', '通信欧', 'd_qa', '质量与发版', false],
+    ['n_a11', '回归测试', 'd_qa', '质量与发版', false],
+    ['n_a12', '真机验收', 'd_qa', '质量与发版', false],
+    ['n_a13', '发布守门', 'd_qa', '质量与发版', false],
+  ];
+  const anetMembers: StudioMember[] = anetSpecs.map(([id, name, gid, gname, isCmd]) => ({
+    nodeId: id, alias: name, displayName: name, status: 'working', departmentId: gid,
+    groupId: gid, groupName: gname, runtime: null, model: null, progressPct: 80, isCommander: isCmd,
+  }));
+  const anetEvents: OrgLiveFlowEvent[] = [
+    { task_id: 'ev1', from_node_id: 'n_a0', to_node_id: 'n_a4', from_name: '通信鸽', to_name: '通信鸽3号', status: 'working', created_at: new Date().toISOString(), message_preview: '派发1', deliverables: [{ kind: 'pr', label: '#2138' }] },
+    { task_id: 'ev2', from_node_id: 'n_a0', to_node_id: 'n_a1', from_name: '通信鸽', to_name: '通信鸽2号', status: 'working', created_at: new Date().toISOString(), message_preview: '派发2', deliverables: [{ kind: 'pr', label: '#4338' }] },
+    { task_id: 'ev4', from_node_id: 'n_a4', to_node_id: 'n_a6', from_name: '通信鸽3号', to_name: '通信设计师', status: 'working', created_at: new Date().toISOString(), message_preview: '设计走查', deliverables: [] },
+    { task_id: 'ev6', from_node_id: 'n_a8', to_node_id: 'n_a1', from_name: '通信鸽4号', to_name: '通信鸽2号', status: 'completed', created_at: new Date().toISOString(), message_preview: '安全复核', deliverables: [] },
+    { task_id: 'ev7', from_node_id: 'n_a4', to_node_id: 'n_a11', from_name: '通信鸽3号', to_name: '回归测试', status: 'working', created_at: new Date().toISOString(), message_preview: 'Playwright 门禁', deliverables: [] },
+    { task_id: 'ev8', from_node_id: 'n_a10', to_node_id: 'n_a5', from_name: '通信欧', to_name: '通信客户端欧', status: 'completed', created_at: new Date().toISOString(), message_preview: '队列审合', deliverables: [] },
+  ];
+  const anetBase = buildStudioTopology({
+    members: anetMembers, requirements: [], metrics: computeStudioMetrics(anetMembers, [], null),
+    orgData: null, selectedOrgId: 'd_anet', liveFlowEvents: anetEvents, liveFlowEdges: [],
+    externalSnapshot: null, defaultGroupName: 'ANet',
+  });
+  for (const [w, h] of [[960, 560], [1450, 700]]) {
+    const staged = studioStage(anetBase, w, h);
+    assertStrictPrimaryCurves(staged.links, 5, `ANet ${w}x${h}`);
+  }
+
+  // 3. Default unselected view must completely omit secondary/return-to-commander paths from rendered SVG
+  const canvasSrc = readFileSync(new URL('./StudioTopologyCanvas.tsx', import.meta.url), 'utf8');
+  assert(
+    canvasSrc.includes('if (link.secondary && !highlight.selectedNodeId) return null;'),
+    'StudioTopologyCanvas must omit secondary/return paths in default unselected view',
+  );
+});
+
+console.log(`${passed}/13 studio canvas model tests passed`);

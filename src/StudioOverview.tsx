@@ -18,6 +18,7 @@ import type {
   StudioRequirementItem,
 } from './studio-model';
 import { STUDIO_PALETTE as P, pickStudioGroupAccent } from './studio-palette';
+import { cubicsIntersectInterior, type SingleSpanCubic } from './studio-routing';
 import { radius } from './theme';
 import { Text } from './ui-text';
 
@@ -99,8 +100,42 @@ export default function StudioOverview({
   );
   const previewArtifact = corridor.previewArtifact;
 
-  const commander = visible[0] ?? null;
-  const peers = useMemo(() => visible.slice(1), [visible]);
+  // Pick Col 0 Left Commander along the actual DAG upstream root in default unselected view
+  // (when the user explicitly clicks/selects a node, keep that selected node as focus in visible[0]).
+  const { commander, peers } = useMemo(() => {
+    if (visible.length === 0) return { commander: null as StudioCanvasNode | null, peers: [] as StudioCanvasNode[] };
+    if (selectedId) {
+      return { commander: visible[0], peers: visible.slice(1) };
+    }
+    const visibleIds = new Set(visible.map(n => n.nodeId));
+    const inDeg = new Map<string, number>();
+    const outDeg = new Map<string, number>();
+    for (const n of visible) {
+      inDeg.set(n.nodeId, 0);
+      outDeg.set(n.nodeId, 0);
+    }
+    for (const l of links) {
+      if (l.dashed || !visibleIds.has(l.fromNodeId) || !visibleIds.has(l.toNodeId)) continue;
+      outDeg.set(l.fromNodeId, (outDeg.get(l.fromNodeId) ?? 0) + 1);
+      inDeg.set(l.toNodeId, (inDeg.get(l.toNodeId) ?? 0) + 1);
+    }
+    const hubInVisible = topology.hub?.node && visibleIds.has(topology.hub.node.nodeId)
+      ? visible.find(n => n.nodeId === topology.hub!.node.nodeId) ?? null
+      : null;
+    let root: StudioCanvasNode | null = null;
+    if (hubInVisible && (outDeg.get(hubInVisible.nodeId) ?? 0) > 0) {
+      root = hubInVisible;
+    } else {
+      const pureRoots = visible
+        .filter(n => (outDeg.get(n.nodeId) ?? 0) > 0 && (inDeg.get(n.nodeId) ?? 0) === 0)
+        .sort((a, b) => (outDeg.get(b.nodeId) ?? 0) - (outDeg.get(a.nodeId) ?? 0));
+      root = pureRoots[0] ?? visible[0];
+    }
+    return {
+      commander: root,
+      peers: visible.filter(n => n.nodeId !== root!.nodeId),
+    };
+  }, [visible, links, selectedId, topology.hub]);
   const portrait = width < 640;
 
   // Compute structured Left-to-Right Layered Flow geometry:
@@ -112,7 +147,7 @@ export default function StudioOverview({
       return {
         cmdBox: null as null | { x: number; y: number; width: number; height: number; cx: number; cy: number; ringSize: number },
         lanes: [] as LayeredGroupLane[],
-        nodeCenters: new Map<string, { x: number; y: number; leftPort: number; rightPort: number; topPort: number; bottomPort: number }>(),
+        nodeCenters: new Map<string, { x: number; y: number; leftPort: number; rightPort: number; topPort: number; bottomPort: number; ringR: number }>(),
         callouts: [] as Array<{ link: typeof links[number]; from: string; to: string; peer: string; x: number; y: number; width: number; height: number; isMiniWin: boolean }>,
       };
     }
@@ -135,21 +170,64 @@ export default function StudioOverview({
       ringSize: cmdRing,
     };
 
-    const nodeCenters = new Map<string, { x: number; y: number; leftPort: number; rightPort: number; topPort: number; bottomPort: number }>();
+    const nodeCenters = new Map<string, { x: number; y: number; leftPort: number; rightPort: number; topPort: number; bottomPort: number; ringR: number }>();
     nodeCenters.set(commander.nodeId, {
       x: cmdBox.cx,
       y: cmdBox.cy,
       leftPort: cmdBox.x,
-      rightPort: cmdBox.x + cmdBox.width + 2,
+      rightPort: cmdBox.x + cmdBox.width + 4,
       topPort: cmdBox.y,
       bottomPort: cmdBox.y + cmdBox.height,
+      ringR: cmdBox.width / 2 + 4,
     });
 
-    // Split peers cleanly into Column 1 (upstream/core) and Column 2 (downstream/QA)
+    // Assign peers into Col 1 (upstream / direct Commander targets) and Col 2 (downstream / QA)
+    // using the actual collaboration DAG so handoffs flow monotonically left -> right without crossings!
     const hasTwoRightCols = !portrait && peers.length >= 2 && width >= 720;
-    const midSplit = hasTwoRightCols ? Math.ceil(peers.length / 2) : peers.length;
-    const col1Peers = peers.slice(0, midSplit);
-    const col2Peers = hasTwoRightCols ? peers.slice(midSplit) : [];
+    const peerIds = new Set(peers.map(p => p.nodeId));
+    const directFromCmd = new Set<string>();
+    const peerOutgoing = new Map<string, Set<string>>();
+    const peerIncoming = new Map<string, Set<string>>();
+    for (const p of peers) {
+      peerOutgoing.set(p.nodeId, new Set());
+      peerIncoming.set(p.nodeId, new Set());
+    }
+    for (const l of links) {
+      if (l.dashed) continue;
+      if (l.fromNodeId === commander.nodeId && peerIds.has(l.toNodeId)) {
+        directFromCmd.add(l.toNodeId);
+      } else if (peerIds.has(l.fromNodeId) && peerIds.has(l.toNodeId) && l.fromNodeId !== l.toNodeId) {
+        peerOutgoing.get(l.fromNodeId)!.add(l.toNodeId);
+        peerIncoming.get(l.toNodeId)!.add(l.fromNodeId);
+      }
+    }
+
+    let col1Peers: StudioCanvasNode[] = [];
+    let col2Peers: StudioCanvasNode[] = [];
+    if (!hasTwoRightCols) {
+      col1Peers = [...peers];
+    } else if (directFromCmd.size > 0 && directFromCmd.size < peers.length) {
+      // Upstream nodes dispatched by Commander stay in Col 1; their downstream targets go to Col 2!
+      const col1Set = new Set<string>(directFromCmd);
+      const col2Set = new Set<string>();
+      for (const id of col1Set) {
+        for (const dst of peerOutgoing.get(id) ?? []) {
+          if (!col1Set.has(dst)) col2Set.add(dst);
+        }
+      }
+      for (const p of peers) {
+        if (col1Set.has(p.nodeId)) col1Peers.push(p);
+        else if (col2Set.has(p.nodeId)) col2Peers.push(p);
+        else if (col1Peers.length < 2) col1Peers.push(p);
+        else col2Peers.push(p);
+      }
+      // Sort Col 1 peers by downstream fanout (top lane gets strongest flow)
+      col1Peers.sort((a, b) => (peerOutgoing.get(b.nodeId)?.size ?? 0) - (peerOutgoing.get(a.nodeId)?.size ?? 0));
+    } else {
+      const midSplit = Math.ceil(peers.length / 2);
+      col1Peers = peers.slice(0, midSplit);
+      col2Peers = peers.slice(midSplit);
+    }
 
     const rightAreaX = cmdX + cmdW + colGap;
     const rightAreaW = Math.max(160, width - rightAreaX - padX);
@@ -158,17 +236,52 @@ export default function StudioOverview({
     const headerH = 28;
     const laneGapY = height >= 480 ? 74 : 14;
 
+    // Track Col 1 parent row index (0 = top, 1 = bottom) so Col 2 lanes align cleanly on the same row!
+    const col1NodeLaneRow = new Map<string, number>();
+
     const buildColLanes = (colPeers: StudioCanvasNode[], colIndex: 1 | 2): LayeredGroupLane[] => {
       if (colPeers.length === 0) return [];
-      // Group by real department (max 2 glass boxes per column so lanes stay spacious & clean)
-      const buckets: Array<{ id: string; name: string; nodes: StudioCanvasNode[] }> = [];
-      for (const n of colPeers) {
-        const gId = n.groupId || `col-${colIndex}`;
-        const gName = (n.groupId && groupNames.get(n.groupId)) || n.member.role || t('studio.canvasDefaultGroup');
-        const hit = buckets.find(b => b.id === gId);
-        if (hit) hit.nodes.push(n);
-        else if (buckets.length < 2) buckets.push({ id: gId, name: gName, nodes: [n] });
-        else buckets[buckets.length - 1].nodes.push(n);
+      const buckets: Array<{ id: string; name: string; nodes: StudioCanvasNode[]; prefRow: number }> = [];
+      if (colIndex === 2 && col1NodeLaneRow.size > 0) {
+        // Group Col 2 peers by their Col-1 parent row (Row 0 top / Row 1 bottom) so cross-column edges never X-cross!
+        const rowBuckets: [StudioCanvasNode[], StudioCanvasNode[]] = [[], []];
+        for (const n of colPeers) {
+          const parentsInCol1 = [...(peerIncoming.get(n.nodeId) ?? [])].filter(pid => col1NodeLaneRow.has(pid));
+          const prefRow = parentsInCol1.length > 0 ? (col1NodeLaneRow.get(parentsInCol1[0]) ?? 0) : 0;
+          rowBuckets[prefRow === 0 ? 0 : 1].push(n);
+        }
+        rowBuckets.forEach((rowNodes, rIdx) => {
+          if (rowNodes.length === 0) return;
+          // Pick dominant department name for this row lane
+          const nameCounts = new Map<string, number>();
+          for (const rn of rowNodes) {
+            const nm = (rn.groupId && groupNames.get(rn.groupId)) || rn.member.role || t('studio.canvasDefaultGroup');
+            nameCounts.set(nm, (nameCounts.get(nm) ?? 0) + 1);
+          }
+          const topName = [...nameCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? t('studio.canvasDefaultGroup');
+          // Order nodes inside Col 2 lane: nodes receiving from Col 1 sit in the LEFT column (index 0, 2)
+          // so multiple incoming S-curves enter cleanly on the left with zero sibling obstruction!
+          const leftIn = rowNodes.filter(rn => [...(peerIncoming.get(rn.nodeId) ?? [])].some(pid => col1NodeLaneRow.has(pid)));
+          const rest = rowNodes.filter(rn => !leftIn.includes(rn));
+          const ordered: StudioCanvasNode[] = [];
+          if (rowNodes.length === 3 && leftIn.length === 2 && rest.length === 1) {
+            // 2x2 grid positions: index 0 (Top-Left) = leftIn[0], index 1 (Top-Right) = rest[0], index 2 (Bot-Left) = leftIn[1]
+            ordered.push(leftIn[0], rest[0], leftIn[1]);
+          } else {
+            ordered.push(...leftIn, ...rest);
+          }
+          buckets.push({ id: `dag-col2-r${rIdx}`, name: topName, nodes: ordered, prefRow: rIdx });
+        });
+      } else {
+        // Group Col 1 peers by real department (max 2 spacious glass boxes)
+        for (const n of colPeers) {
+          const gId = n.groupId || `col-${colIndex}`;
+          const gName = (n.groupId && groupNames.get(n.groupId)) || n.member.role || t('studio.canvasDefaultGroup');
+          const hit = buckets.find(b => b.id === gId);
+          if (hit) hit.nodes.push(n);
+          else if (buckets.length < 2) buckets.push({ id: gId, name: gName, nodes: [n], prefRow: buckets.length });
+          else buckets[buckets.length - 1].nodes.push(n);
+        }
       }
 
       const laneX = rightAreaX + (colIndex - 1) * (laneW + colGap);
@@ -178,7 +291,10 @@ export default function StudioOverview({
       let curY = padY;
 
       buckets.forEach((b, bIdx) => {
-        const share = b.nodes.length / Math.max(1, totalNodes);
+        if (colIndex === 1) {
+          for (const n of b.nodes) col1NodeLaneRow.set(n.nodeId, bIdx);
+        }
+        const share = buckets.length === 2 ? 0.5 : b.nodes.length / Math.max(1, totalNodes);
         const usableH = availH - (buckets.length - 1) * laneGapY;
         const laneH = Math.max(
           112,
@@ -186,7 +302,20 @@ export default function StudioOverview({
             ? Math.max(112, padY + availH - curY)
             : Math.round(usableH * share),
         );
-        const colsInLane = b.nodes.length <= 1 ? 1 : b.nodes.length === 2 ? (laneW >= 240 ? 2 : 1) : (laneW >= 320 ? 3 : 2);
+        // When a lane has 2 nodes that BOTH receive incoming edges from the left column, stack them
+        // vertically (`colsInLane = 1`) whenever there is height so neither blocks the other's left entry!
+        const leftIncomingCount = b.nodes.filter(n =>
+          (colIndex === 1 && directFromCmd.has(n.nodeId))
+          || (colIndex === 2 && [...(peerIncoming.get(n.nodeId) ?? [])].some(pid => col1NodeLaneRow.has(pid))),
+        ).length;
+        const preferVerticalStack = b.nodes.length === 2 && leftIncomingCount >= 2 && laneH >= 196;
+        const colsInLane = preferVerticalStack
+          ? 1
+          : b.nodes.length <= 1
+            ? 1
+            : b.nodes.length === 2
+              ? (laneW >= 240 ? 2 : 1)
+              : 2;
         const rowsInLane = Math.ceil(b.nodes.length / colsInLane);
         const innerPadX = 10;
         const innerPadY = 8;
@@ -199,14 +328,16 @@ export default function StudioOverview({
         const placedNodes = b.nodes.map((n, idx) => {
           const r = Math.floor(idx / colsInLane);
           const c = idx % colsInLane;
-          const itemsInRow = Math.min(colsInLane, b.nodes.length - r * colsInLane);
+          // For 3-node Col-2 lane with 2 left-incoming nodes (indices 0 & 2), keep left-aligned 2-col grid
+          // so index 2 sits cleanly at Bot-Left (c=0) rather than shifting horizontally!
+          const keepGridLeft = colIndex === 2 && b.nodes.length === 3 && colsInLane === 2;
+          const itemsInRow = keepGridLeft ? colsInLane : Math.min(colsInLane, b.nodes.length - r * colsInLane);
           const rowW = itemsInRow * tileW + (itemsInRow - 1) * 10;
           const totalGridH = rowsInLane * tileH + (rowsInLane - 1) * 8;
           const tileX = laneX + Math.floor((laneW - rowW) / 2) + c * (tileW + 10);
           const tileY = curY + headerH + innerPadY + Math.max(0, Math.floor((innerH - totalGridH) / 2)) + r * (tileH + 8);
           const cx = tileX + tileW / 2;
           const cy = tileY + Math.round(ringSize / 2) + 4;
-          // Anchor endpoints right on the visible 270° outer ring edge (+4px) instead of transparent tile margin.
           const ringR = Math.round(ringSize / 2) + 4;
           nodeCenters.set(n.nodeId, {
             x: cx,
@@ -215,6 +346,7 @@ export default function StudioOverview({
             rightPort: cx + ringR,
             topPort: tileY,
             bottomPort: tileY + tileH,
+            ringR,
           });
           return { node: n, cx, cy, tileX, tileY, tileW, tileH, ringSize };
         });
@@ -373,6 +505,8 @@ export default function StudioOverview({
       d: string;
       midX: number;
       midY: number;
+      bead2X: number;
+      bead2Y: number;
       startX: number;
       startY: number;
       endX: number;
@@ -380,91 +514,82 @@ export default function StudioOverview({
       arrowPoints: string;
       color: string;
     }> = [];
+    const acceptedCubics: SingleSpanCubic[] = [];
 
-    for (const link of visibleSpokes) {
+    // Sort forward edges top-to-bottom by target Y per source so fan-out ports match target order monotonically
+    const orderedSpokes = [...visibleSpokes].sort((a, b) => {
+      const fa = layout.nodeCenters.get(a.fromNodeId)!;
+      const fb = layout.nodeCenters.get(b.fromNodeId)!;
+      const ta = layout.nodeCenters.get(a.toNodeId)!;
+      const tb = layout.nodeCenters.get(b.toNodeId)!;
+      const xDiff = fa.x - fb.x;
+      if (Math.abs(xDiff) > 4) return xDiff;
+      return ta.y - tb.y;
+    });
+
+    const ringPoint = (pt: { x: number; y: number; ringR: number }, side: -1 | 1, dy: number) => {
+      const clampedDy = Math.max(-pt.ringR * 0.42, Math.min(pt.ringR * 0.36, dy));
+      const dx = Math.sqrt(Math.max(16, pt.ringR * pt.ringR - clampedDy * clampedDy));
+      return { x: pt.x + side * dx, y: pt.y + clampedDy };
+    };
+
+    for (const link of orderedSpokes) {
       const key = `${link.fromNodeId}->${link.toNodeId}`;
       if (seenPairs.has(key)) continue;
       seenPairs.add(key);
 
       const fromPt = layout.nodeCenters.get(link.fromNodeId)!;
       const toPt = layout.nodeCenters.get(link.toNodeId)!;
-      const forward = toPt.x >= fromPt.x;
-      const isBidir = bidirPairs.has(`${link.toNodeId}->${link.fromNodeId}`);
-      const laneShift = isBidir ? (forward ? -7 : 7) : 0;
+      // Default unselected view: strictly forward left-to-right monotonic midpoint S-curves (`x1 < x2`).
+      // Reverse/return edges stay in event feed & inspector and only appear when focusing a node!
+      const isForward = toPt.x > fromPt.x + 12;
+      if (!isForward) continue;
 
-      const startX = forward ? fromPt.rightPort : fromPt.leftPort;
-      const startY = fromPt.y + laneShift;
-      const endX = forward ? toPt.leftPort : toPt.rightPort;
-      const endY = toPt.y + laneShift;
-      const pull = Math.max(36, Math.abs(endX - startX) * 0.45);
-      const dir = forward ? 1 : -1;
+      const startCandidates: Array<{ x: number; y: number }> = [];
+      if (link.fromNodeId === commander.nodeId && layout.cmdBox) {
+        const minY = layout.cmdBox.y + 28;
+        const maxY = layout.cmdBox.y + layout.cmdBox.height - 28;
+        const idealY = Math.max(minY, Math.min(maxY, toPt.y));
+        const portX = layout.cmdBox.x + layout.cmdBox.width + 4;
+        for (const dy of [0, 10, -10, 20, -20, 32, -32]) {
+          const y = Math.max(minY, Math.min(maxY, idealY + dy));
+          if (!startCandidates.some(p => Math.abs(p.y - y) < 2)) startCandidates.push({ x: portX, y });
+        }
+      } else {
+        // Bias exit vertically toward target Y so upward & downward fan-out edges never cross outside a shared port!
+        const dySeq = toPt.y < fromPt.y - 8
+          ? [-8, -4, 0, -12, 4, 8]
+          : toPt.y > fromPt.y + 8
+            ? [8, 4, 0, 12, -4, -8]
+            : [0, 4, -4, 8, -8];
+        for (const dy of dySeq) startCandidates.push(ringPoint(fromPt, 1, dy));
+      }
 
-      const bends = [0, -26, 26, -54, 54, -88, 88, -124, 124, -162, 162, -204, 204];
-      let chosen: { cx1: number; cy1: number; cx2: number; cy2: number } | null = null;
-      for (const b of bends) {
-        const cx1 = startX + dir * pull;
-        const cy1 = startY + b;
-        const cx2 = endX - dir * pull;
-        const cy2 = endY + b;
-        if (!hitsAny(startX, startY, cx1, cy1, cx2, cy2, endX, endY, link.fromNodeId, link.toNodeId)) {
-          chosen = { cx1, cy1, cx2, cy2 };
-          break;
+      const endCandidates = [0, 4, -4, 8, -8].map(dy => ringPoint(toPt, -1, dy));
+
+      let chosen: SingleSpanCubic | null = null;
+      outerCand: for (const p0 of startCandidates) {
+        for (const p1 of endCandidates) {
+          if (p1.x <= p0.x + 12) continue;
+          const mx = (p0.x + p1.x) / 2;
+          const c1 = { x: mx, y: p0.y };
+          const c2 = { x: mx, y: p1.y };
+          if (hitsAny(p0.x, p0.y, c1.x, c1.y, c2.x, c2.y, p1.x, p1.y, link.fromNodeId, link.toNodeId)) continue;
+          const cand: SingleSpanCubic = { p0, c1, c2, p1, fromId: link.fromNodeId, toId: link.toNodeId };
+          if (acceptedCubics.some(ex => cubicsIntersectInterior(cand, ex))) continue;
+          chosen = cand;
+          break outerCand;
         }
       }
-      // Asymmetric S-curve fallback (lets cross-column curves glide cleanly over/under corridor cards!)
-      if (!chosen) {
-        const asym: Array<[number, number]> = [
-          [-32, -32], [-18, -48], [24, -42], [72, -36], [108, -20], [140, 10], [-72, 36], [-108, 20], [160, 60], [-140, -60], [200, 110],
-        ];
-        for (const [b1, b2] of asym) {
-          const cx1 = startX + dir * pull;
-          const cy1 = startY + b1;
-          const cx2 = endX - dir * pull;
-          const cy2 = endY + b2;
-          if (!hitsAny(startX, startY, cx1, cy1, cx2, cy2, endX, endY, link.fromNodeId, link.toNodeId)) {
-            chosen = { cx1, cy1, cx2, cy2 };
-            break;
-          }
-        }
-      }
-      // 2-span smooth cubic spline through the open Col 1 inter-lane corridor if single-arc is blocked
-      let customD: string | null = null;
-      let customMid: { x: number; y: number } | null = null;
-      let customNearEnd: { x: number; y: number } | null = null;
-      if (!chosen) {
-        const col1 = layout.lanes.filter(l => l.column === 1);
-        const riverYs = col1.length >= 2
-          ? [col1[0].y + col1[0].height + 10, col1[0].y + col1[0].height + 16, Math.round(height * 0.5)]
-          : [Math.round(height * 0.5), 14, height - 14];
-        const midXs = col1.length >= 2
-          ? [col1[0].x + col1[0].width * 0.5, (startX + endX) / 2, col1[0].x + col1[0].width + 24]
-          : [(startX + endX) / 2];
-        outerRiver: for (const ry of riverYs) {
-          for (const midX of midXs) {
-            const p1x = startX + dir * Math.max(24, Math.abs(midX - startX) * 0.35);
-            const p2x = midX - dir * Math.max(28, Math.abs(midX - startX) * 0.55);
-            const p3x = midX + dir * Math.max(28, Math.abs(endX - midX) * 0.45);
-            const p4x = endX - dir * Math.max(24, Math.abs(endX - midX) * 0.45);
-            // Lift straight into the open upper river lane BEFORE crossing the corridor card
-            if (
-              !hitsAny(startX, startY, p1x, ry, p2x, ry, midX, ry, link.fromNodeId, link.toNodeId)
-              && !hitsAny(midX, ry, p3x, ry, p4x, endY + (ry - endY) * 0.25, endX, endY, link.fromNodeId, link.toNodeId)
-            ) {
-              const f2 = (n: number) => Number(n.toFixed(1));
-              customD = `M ${f2(startX)} ${f2(startY)} C ${f2(p1x)} ${f2(ry)}, ${f2(p2x)} ${f2(ry)}, ${f2(midX)} ${f2(ry)} C ${f2(p3x)} ${f2(ry)}, ${f2(p4x)} ${f2(endY + (ry - endY) * 0.25)}, ${f2(endX)} ${f2(endY)}`;
-              customMid = { x: midX, y: ry };
-              customNearEnd = cubicPt(midX, ry, p3x, ry, p4x, endY + (ry - endY) * 0.25, endX, endY, 0.94);
-              break outerRiver;
-            }
-          }
-        }
-      }
-      if (!chosen && !customD) continue;
+      if (!chosen) continue;
 
-      const mid = customMid ?? cubicPt(startX, startY, chosen!.cx1, chosen!.cy1, chosen!.cx2, chosen!.cy2, endX, endY, 0.5);
-      const nearEnd = customNearEnd ?? cubicPt(startX, startY, chosen!.cx1, chosen!.cy1, chosen!.cx2, chosen!.cy2, endX, endY, 0.94);
+      acceptedCubics.push(chosen);
+      const { p0, c1, c2, p1 } = chosen;
+      const b1 = cubicPt(p0.x, p0.y, c1.x, c1.y, c2.x, c2.y, p1.x, p1.y, 0.36);
+      const b2 = cubicPt(p0.x, p0.y, c1.x, c1.y, c2.x, c2.y, p1.x, p1.y, 0.68);
+      const nearEnd = cubicPt(p0.x, p0.y, c1.x, c1.y, c2.x, c2.y, p1.x, p1.y, 0.94);
       const f = (n: number) => Number(n.toFixed(1));
-      const d = customD ?? `M ${f(startX)} ${f(startY)} C ${f(chosen!.cx1)} ${f(chosen!.cy1)}, ${f(chosen!.cx2)} ${f(chosen!.cy2)}, ${f(endX)} ${f(endY)}`;
+      const d = `M ${f(p0.x)} ${f(p0.y)} C ${f(c1.x)} ${f(c1.y)}, ${f(c2.x)} ${f(c2.y)}, ${f(p1.x)} ${f(p1.y)}`;
       const color = link.action === 'ack' || link.action === 'merge'
         ? P.emerald
         : link.action === 'push_branch'
@@ -474,13 +599,15 @@ export default function StudioOverview({
       out.push({
         link,
         d,
-        midX: f(mid.x),
-        midY: f(mid.y),
-        startX: f(startX),
-        startY: f(startY),
-        endX: f(endX),
-        endY: f(endY),
-        arrowPoints: buildArrowChevron(endX, endY, nearEnd.x, nearEnd.y),
+        midX: f(b1.x),
+        midY: f(b1.y),
+        bead2X: f(b2.x),
+        bead2Y: f(b2.y),
+        startX: f(p0.x),
+        startY: f(p0.y),
+        endX: f(p1.x),
+        endY: f(p1.y),
+        arrowPoints: buildArrowChevron(p1.x, p1.y, nearEnd.x, nearEnd.y),
         color,
       });
     }
@@ -601,6 +728,8 @@ export default function StudioOverview({
                   />
                   <Circle cx={edge.midX} cy={edge.midY} r={4.2} fill={edge.color} fillOpacity={0.36} />
                   <Circle cx={edge.midX} cy={edge.midY} r={1.8} fill={P.textBright} />
+                  <Circle cx={edge.bead2X} cy={edge.bead2Y} r={3.4} fill={edge.color} fillOpacity={0.28} />
+                  <Circle cx={edge.bead2X} cy={edge.bead2Y} r={1.4} fill={P.textBright} fillOpacity={0.92} />
                   <Polygon points={edge.arrowPoints} fill={edge.color} fillOpacity={0.92} />
                 </G>
               );

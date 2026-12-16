@@ -128,7 +128,12 @@ export interface StudioSankeyLink {
   arrowPoints: string;
   midX: number;
   midY: number;
+  bead2X?: number;
+  bead2Y?: number;
   dashed: boolean;
+  /** Reverse / return-to-commander / non-primary multi-hop edge: rendered as ultra-light ghost dashed
+   *  hairline by default (zero visual clutter) and lit up to full glow when either endpoint is selected. */
+  secondary?: boolean;
 }
 
 export interface StudioTopologyLayout {
