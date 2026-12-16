@@ -8,6 +8,7 @@ export const BUNDLED_RELEASE_BODY: string = [
   "What's new in 0.2.743:",
   "- Studio 回放进度条在桌面点击时不再跳回开头。",
   "- CommHub SQLite 的时间戳按 UTC 读取。",
+  "- 决策助手默认关闭。四个开关各自独立，不会自动派活或安装。",
   "",
   "What's new in 0.2.742:",
   "- 手机端在节点聊天中点「＋」→「语音通话」，即可体验通话演示。点「模拟提问」查看示例回答，回答时可插话，也可以静音或挂断。",
