@@ -1,8 +1,9 @@
-// #6331 (parent #6289) — Pure data models for StudioScreen PR 3/3:
+// #6331 + #6349 (parent #6289) — Pure real-time data models for StudioScreen:
 //  - Lower 2x5 pure project board filtering, bidirectional canvas owner resolution, honest test summary
-//  - Right 448px Live HUD (8h pulse auto-peak, LIVE/replay slicing, handoff feed, dual-screen sync)
-//  - Employee Inspector Drawer aggregation (consuming PR 2's selectedMemberId)
+//  - Right 448px Live HUD (8h activity pulse auto-peak, live handoff stream, dual-screen live sync)
+//  - Employee Inspector Drawer aggregation (consuming canvas selectedMemberId)
 //  - Safe sandboxed Live Screen Preview URL & strict revisions[] commit validation
+//  - Pure-live & no-replay/no-demo copy redline guards
 // Zero react-native imports for direct deterministic Bun unit tests.
 import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { StudioCanvasNode, StudioLegionActionKind, StudioTopologyLayout } from './studio-canvas-model';
@@ -10,7 +11,6 @@ import type {
   StudioExternalPageRef,
   StudioExternalSnapshot,
   StudioHourlyBucket,
-  StudioReplayPlan,
   StudioRequirementItem,
 } from './studio-model';
 
@@ -84,15 +84,6 @@ export interface StudioActiveScreenTarget {
   triggeredByEvent: boolean;
 }
 
-export interface StudioReplayClockState {
-  tsIso: string | null;
-  /** Human-readable real timestamp highlighted on the replay bar, e.g. `2026-12-15 01:14`. */
-  displayTime: string;
-  elapsedMinutes: number;
-  targetMinutes: number;
-  progress01: number;
-}
-
 export function isP0Priority(priority?: string | null): boolean {
   if (!priority) return false;
   return /^(p0|urgent|critical|high)$/i.test(priority.trim());
@@ -110,16 +101,22 @@ export function computeBoardFilterCounts(items: readonly StudioRequirementItem[]
   return { all: items.length, p0, active, done };
 }
 
-/** Filter items for the 2x5 pure project board (capped at 10 cards). */
+/** Filter items for the 2x5 pure project board (capped at 10 cards), with optional top-bar query. */
 export function filterStudioBoardItems(
   items: readonly StudioRequirementItem[],
   filter: StudioBoardFilter,
   limit = 10,
+  searchQuery = '',
 ): StudioRequirementItem[] {
+  const q = searchQuery.trim().toLowerCase();
   const filtered = items.filter(item => {
-    if (filter === 'p0') return isP0Priority(item.priority);
-    if (filter === 'active') return item.column !== 'done';
-    if (filter === 'done') return item.column === 'done';
+    if (filter === 'p0' && !isP0Priority(item.priority)) return false;
+    if (filter === 'active' && item.column === 'done') return false;
+    if (filter === 'done' && item.column !== 'done') return false;
+    if (q) {
+      const hay = `${item.code ?? ''} ${item.seq ? `#${item.seq}` : ''} ${item.title} ${item.ownerLabel} ${item.groupName ?? ''} ${item.evidence ?? ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
     return true;
   });
   return filtered.slice(0, Math.max(1, limit));
@@ -162,6 +159,22 @@ export function resolveBoardCardTarget(
   };
 }
 
+/** Resolve first matching canvas node for the topbar live search input. */
+export function resolveTopSearchNodeId(
+  query: string,
+  topology: StudioTopologyLayout,
+): string | null {
+  const q = query.trim().toLowerCase();
+  if (!q) return null;
+  const found = topology.allNodes.find(n =>
+    n.displayName.toLowerCase().includes(q)
+    || n.alias.toLowerCase().includes(q)
+    || n.code.toLowerCase().includes(q)
+    || (n.member.role ?? '').toLowerCase().includes(q),
+  );
+  return found?.nodeId ?? null;
+}
+
 /**
  * Honest test suite reporting:
  *  - `dev_ledger.files.tests` ONLY reports stored test suite/file count ("测试套件 N 份").
@@ -183,32 +196,12 @@ export function formatHonestTestSummary(
   return null;
 }
 
-/**
- * Defensively compute scrubber seek ratio from Pressable `locationX` / `trackWidth`.
- * Returns `null` when `locationX` is undefined or non-finite (e.g. bubbled WebView click)
- * so callers ignore the event instead of clamping `NaN` to `0` (#6343).
- */
-export function resolveScrubberPressRatio(locationX: unknown, trackWidth: number): number | null {
-  if (typeof locationX !== 'number' || !Number.isFinite(locationX)) return null;
-  if (!Number.isFinite(trackWidth) || trackWidth <= 0) return null;
-  return Math.max(0, Math.min(1, locationX / trackWidth));
-}
-
-/** Parse `<input type="range">` numeric value into `[0, 1]`, returning `null` if invalid. */
-export function resolveScrubberRangeValue(rawValue: unknown, max = 1000): number | null {
-  if (!Number.isFinite(max) || max <= 0) return null;
-  const num = typeof rawValue === 'number' ? rawValue : Number(rawValue);
-  if (!Number.isFinite(num)) return null;
-  return Math.max(0, Math.min(1, num / max));
-}
-
 const NAIVE_UTC_RE = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::(\d{2}(?:\.\d+)?))?$/;
 const EXPLICIT_OFFSET_RE = /([+-])(\d{2}):?(\d{2})$/;
 
 /**
  * Parse timestamps consistently across CommHub SQLite UTC strings (e.g. `2026-12-15 22:53:12`
- * with no timezone suffix) and ISO-8601 strings with explicit `Z` or `±HH:MM` offsets
- * (e.g. legion-v4 `2026-12-15T01:14:00+08:00`) (#6343).
+ * with no timezone suffix) and ISO-8601 strings with explicit `Z` or `±HH:MM` offsets.
  */
 export function parseStudioTimestampMs(raw?: string | null): number {
   if (!raw) return NaN;
@@ -262,8 +255,8 @@ function formatShortTime(rawAt?: string | null, tzOffsetMinutes?: number): strin
 }
 
 /**
- * Build dynamic 8-hour collaboration / sprint pulse bar chart data and automatically
- * flag the highest non-zero bucket(s) as peak. Zero hardcoded sprint numbers.
+ * Build dynamic 8-hour collaboration pulse bar chart data and automatically
+ * flag the highest non-zero bucket(s) as peak. Zero hardcoded numbers.
  */
 export function buildStudioHourlyPulse(input: {
   liveFlowEvents: readonly OrgLiveFlowEvent[];
@@ -337,22 +330,17 @@ function classifyFeedAction(rawType: string, rawStatus?: string, hasArtifact?: b
   return 'dispatch';
 }
 
-/** Build chronological cross-group handoff / collaboration feed from real telemetry events. */
+/** Build chronological real-time cross-group handoff / collaboration feed from live telemetry. */
 export function buildStudioHandoffFeed(input: {
   liveFlowEvents: readonly OrgLiveFlowEvent[];
   externalSnapshot?: StudioExternalSnapshot | null;
-  useReplayEvents?: boolean;
   limit?: number;
   tzOffsetMinutes?: number;
 }): StudioHandoffEntry[] {
   const limit = input.limit ?? 12;
   const out: StudioHandoffEntry[] = [];
 
-  const extList = (input.useReplayEvents && input.externalSnapshot?.replayEvents?.length)
-    ? input.externalSnapshot.replayEvents
-    : (input.externalSnapshot?.events ?? []);
-
-  for (const ev of extList) {
+  for (const ev of input.externalSnapshot?.events ?? []) {
     const action = classifyFeedAction(ev.type, ev.status, Boolean(ev.artifact));
     const summary = ev.label || ev.artifact || ev.type;
     out.push({
@@ -387,88 +375,6 @@ export function buildStudioHandoffFeed(input: {
     .slice(0, limit);
 }
 
-function formatRealClockDisplay(ms: number, offsetMinutes: number): string {
-  const shifted = new Date(ms + offsetMinutes * 60_000);
-  const yyyy = shifted.getUTCFullYear();
-  const mm = String(shifted.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(shifted.getUTCDate()).padStart(2, '0');
-  const hh = String(shifted.getUTCHours()).padStart(2, '0');
-  const mi = String(shifted.getUTCMinutes()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd} ${hh}:${mi}`;
-}
-
-/**
- * Compute the real engineering timestamp for the current compressed replay cursor (0..1)
- * using legion-v4 `replayPlan` bounds or real telemetry timestamps.
- */
-export function computeReplayRealTime(input: {
-  replayPlan?: StudioReplayPlan | null;
-  feed: readonly StudioHandoffEntry[];
-  progress01: number;
-  tzOffsetMinutes?: number;
-}): StudioReplayClockState {
-  const progress01 = Math.max(0, Math.min(1, Number.isFinite(input.progress01) ? input.progress01 : 0));
-  const targetMinutes = Math.max(1, Math.round(input.replayPlan?.targetMinutes ?? 60));
-  const elapsedMinutes = Math.round(progress01 * targetMinutes);
-
-  const planStart = parseStudioTimestampMs(input.replayPlan?.startTs);
-  const planEnd = parseStudioTimestampMs(input.replayPlan?.endTs);
-  let startMs = Number.isFinite(planStart) ? planStart : NaN;
-  let endMs = Number.isFinite(planEnd) ? planEnd : NaN;
-  let offsetSource = input.replayPlan?.startTs ?? input.replayPlan?.endTs ?? '';
-
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) {
-    const valid = input.feed
-      .map(e => ({ ms: parseStudioTimestampMs(e.rawAt), raw: e.rawAt }))
-      .filter(v => Number.isFinite(v.ms))
-      .sort((a, b) => a.ms - b.ms);
-    if (valid.length > 0) {
-      startMs = valid[0].ms;
-      endMs = valid[valid.length - 1].ms;
-      offsetSource = valid[0].raw;
-    }
-  }
-
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
-    return { tsIso: null, displayTime: '--', elapsedMinutes, targetMinutes, progress01 };
-  }
-
-  const currentMs = Math.round(startMs + (endMs - startMs) * progress01);
-  const offsetMin = resolveDisplayOffsetMinutes(offsetSource, currentMs, input.tzOffsetMinutes);
-  return {
-    tsIso: new Date(currentMs).toISOString(),
-    displayTime: formatRealClockDisplay(currentMs, offsetMin),
-    elapsedMinutes,
-    targetMinutes,
-    progress01,
-  };
-}
-
-/** Slice real feed entries for replay progress (0..1) or real clock `atTsIso` without fabricating events. */
-export function sliceHandoffFeedForReplay(
-  feed: readonly StudioHandoffEntry[],
-  mode: 'live' | 'replay',
-  progress01: number,
-  atTsIso?: string | null,
-): StudioHandoffEntry[] {
-  if (mode === 'live' || feed.length === 0) return [...feed];
-  if (atTsIso) {
-    const targetMs = parseStudioTimestampMs(atTsIso);
-    if (Number.isFinite(targetMs)) {
-      const timed = feed.filter(e => {
-        const ms = parseStudioTimestampMs(e.rawAt);
-        return Number.isFinite(ms) && ms <= targetMs;
-      });
-      if (timed.length > 0) return timed;
-    }
-  }
-  const clamped = Math.max(0, Math.min(1, progress01));
-  // Feed is newest-first; replay walks from oldest to newest.
-  const chronological = [...feed].reverse();
-  const visibleCount = Math.max(1, Math.ceil(chronological.length * clamped));
-  return chronological.slice(0, visibleCount).reverse();
-}
-
 /**
  * Strictly validate a requested git commit SHA against `page.revisions` returned by
  * `/api/screen/pages`. Never accepts arbitrary unvalidated commit strings.
@@ -493,7 +399,6 @@ export function detectLatestChangedScreen(
 ): StudioActiveScreenTarget | null {
   if (pages.length === 0) return null;
   const events = externalSnapshot?.events ?? [];
-  // Walk events newest-first (or reverse order if timestamps missing)
   const ordered = [...events].sort((a, b) => (parseStudioTimestampMs(b.at) || 0) - (parseStudioTimestampMs(a.at) || 0));
   for (const ev of ordered) {
     const haystack = `${ev.artifact ?? ''} ${ev.label ?? ''} ${ev.type}`.toLowerCase();
@@ -538,24 +443,7 @@ export function buildSafeScreenPageUrl(
   return `${trimmed}/api/screen/page?${params.toString()}`;
 }
 
-/**
- * Construct a safe legion-v4 `/api/screen/page-at?screen=&ts=` URL with http(s)-only scheme check.
- */
-export function buildSafePageAtUrl(
-  baseUrl: string | undefined,
-  screen: string | null | undefined,
-  ts: string | null | undefined,
-): string | null {
-  if (!baseUrl || !screen || !ts) return null;
-  const trimmed = baseUrl.trim().replace(/\/+$/, '');
-  const cleanScreen = screen.trim();
-  const cleanTs = ts.trim();
-  if (!/^https?:\/\/[^/\s]+/i.test(trimmed) || !cleanScreen || !cleanTs) return null;
-  const params = new URLSearchParams({ screen: cleanScreen, ts: cleanTs });
-  return `${trimmed}/api/screen/page-at?${params.toString()}`;
-}
-
-/** Aggregate Employee Inspector Drawer data for the currently selected node (PR 2 -> PR 3 handoff). */
+/** Aggregate Employee Inspector Drawer data for the currently selected node. */
 export function buildEmployeeInspectorData(input: {
   selectedMemberId: string | null;
   topology: StudioTopologyLayout;
@@ -666,14 +554,18 @@ export function buildEmployeeInspectorData(input: {
   };
 }
 
-/** Validate text against the 4 Studio copy redlines (no forbidden copy / no hardcoded stats / no launch dates). */
+/** Validate text against Studio copy & pure-live redlines (#6331 + #6349). */
 export function checkStudioCopyRedlines(text: string): string[] {
   const violations: string[] = [];
   const forbiddenRealClaim = ['数据', '是真的'].join('');
+  const forbiddenDemoNotice = ['演示', '系统'].join('');
+  const forbiddenReplayCopy = ['回', '放'].join('');
   const hardcodedStatRe = new RegExp(`\\b(?:1${'99'}|2${'00'})\\b`);
   const hardcodedPct = `8${'6'}%`;
   const launchDateRe = new RegExp(`12[/${'月'}]24|2026-12-${'24'}`);
   if (text.includes(forbiddenRealClaim)) violations.push('forbidden_real_data_claim');
+  if (text.includes(forbiddenDemoNotice)) violations.push('forbidden_demo_system_notice');
+  if (text.includes(forbiddenReplayCopy)) violations.push('forbidden_replay_ui_copy');
   if (hardcodedStatRe.test(text)) violations.push('hardcoded_ledger_number');
   if (text.includes(hardcodedPct)) violations.push('hardcoded_pct');
   if (launchDateRe.test(text)) violations.push('launch_date_reference');
