@@ -642,6 +642,10 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.744:
+            - Antigravity 登录改成两步小窗：先看到目标节点，再分开登录和填写授权码。
+            - 授权码会遮住。格式不对、过期，或旧 Hub 报错时，只显示本地提示。
+
             What's new in 0.2.743:
             - Studio 回放进度条在桌面点击时不再跳回开头。
             - CommHub SQLite 的时间戳按 UTC 读取。
