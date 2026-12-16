@@ -1,10 +1,16 @@
-// #6329 (parent #6289) — Pure data model & optional external adapter contract for the
-// independent desktop Studio command center. Zero react-native imports for direct Bun tests.
-import type { HubNode, Session } from './api';
+// #6329 + #6349 (parent #6289) — Pure live data model & authenticated external live adapter contract
+// for the independent desktop Studio command center.
+// 100% pure real-time LIVE endpoints ONLY.
+// Zero react-native imports for direct deterministic Bun unit tests.
+import { appFetch } from './app-fetch';
+import type { HubConfig, HubNode, Session } from './api';
 import { pathTo, type Department, type OrgData } from './org-model';
 import type { Requirement } from './requirements-model';
 
 export const STUDIO_ALL_ORG_ID = '__all__';
+
+/** Default Hub trusted read-only proxy prefix aligned with `agent-network@5dfac5ad` (#6355). */
+export const DEFAULT_STUDIO_MES_API_PREFIX = '/api/studio/mes';
 
 export type StudioMemberStatus = 'working' | 'online' | 'idle' | 'offline';
 
@@ -28,7 +34,6 @@ export interface StudioMember {
   runtime: string | null;
   model: string | null;
   progressPct: number;
-  /** Optional enriched metadata consumed by PR 2 topology canvas & PR 3 inspector. */
   code?: string | null;
   role?: string | null;
   ownerUserId?: string | null;
@@ -61,6 +66,10 @@ export interface StudioExternalPageRef {
   id: string;
   name: string;
   path?: string;
+  /** Optional direct live page URL or page-at path returned by `/api/studio/mes/now` or `/api/studio/mes/pages`. */
+  liveUrl?: string;
+  /** Latest live commit / revision hash for cache-busting & display only (never a historical switcher). */
+  latestCommit?: string | null;
   revisions?: string[];
   updatedAt?: string;
 }
@@ -116,20 +125,10 @@ export interface StudioExternalEdge {
   label?: string;
 }
 
-export interface StudioReplayPlan {
-  targetMinutes: number;
-  startTs?: string;
-  endTs?: string;
-  totalEvents?: number;
-  compressionRatio?: number;
-}
-
-export interface StudioPageAtResult {
-  screen: string;
-  ts: string;
-  url: string;
-  commit: string | null;
-  pageTs: string | null;
+export interface StudioLiveNowState {
+  ts?: string | null;
+  displayScreenIds?: string[];
+  pageAtByScreen?: Record<string, string>;
 }
 
 export interface StudioExternalSnapshot {
@@ -151,8 +150,7 @@ export interface StudioExternalSnapshot {
   hourlyPulse?: StudioHourlyBucket[];
   screenCount?: number;
   revisionCount?: number;
-  replayPlan?: StudioReplayPlan;
-  replayEvents?: StudioExternalEvent[];
+  liveNow?: StudioLiveNowState;
   stages?: StudioExternalStage[];
   groups?: StudioExternalGroup[];
   members?: StudioMember[];
@@ -162,12 +160,18 @@ export interface StudioExternalSnapshot {
   pages?: StudioExternalPageRef[];
 }
 
+export type StudioExternalAdapterStatus = 'idle' | 'loading' | 'ready' | 'unauthorized' | 'offline' | 'empty';
+
+export type StudioExternalFetchOutcome =
+  | { kind: 'ok'; snapshot: StudioExternalSnapshot }
+  | { kind: 'unauthorized'; status: number }
+  | { kind: 'offline'; reason: string };
+
 export interface StudioExternalAdapter {
   id: string;
   matchDepartment: (opt: Pick<StudioOrgOption, 'id' | 'name' | 'pathLabel' | 'isAll'>) => boolean;
-  fetchSnapshot: (signal: AbortSignal) => Promise<StudioExternalSnapshot | null>;
-  /** Optional legion-v4 page-at endpoint (`GET /api/screen/page-at?screen=&ts=`), returns null on fallback. */
-  fetchPageAt?: (screen: string, ts: string, signal: AbortSignal) => Promise<StudioPageAtResult | null>;
+  fetchSnapshot: (signal: AbortSignal, dept?: Pick<StudioOrgOption, 'id' | 'name' | 'pathLabel'>) => Promise<StudioExternalSnapshot | null>;
+  fetchSnapshotWithStatus?: (signal: AbortSignal, dept?: Pick<StudioOrgOption, 'id' | 'name' | 'pathLabel'>) => Promise<StudioExternalFetchOutcome>;
 }
 
 export interface StudioMetrics {
@@ -238,7 +242,6 @@ export function buildStudioOrgOptions(
   };
   walk(null, 0);
 
-  // Include any orphan/cyclic departments defensively so nothing disappears.
   for (const d of depts) {
     if (visited.has(d.id)) continue;
     const base = { id: d.id, name: d.name, pathLabel: d.name, isAll: false };
@@ -319,6 +322,8 @@ export function normalizeStudioMembers(
   const filterByOrg = orgId !== STUDIO_ALL_ORG_ID;
 
   const out: StudioMember[] = [];
+  const seenIds = new Set<string>();
+  const seenAliases = new Set<string>();
   for (const n of nodes) {
     const deptId = n.department_id ?? (n.owner_user_id ? ownerDept.get(n.owner_user_id) ?? null : null);
     if (filterByOrg) {
@@ -331,21 +336,52 @@ export function normalizeStudioMembers(
     const faultReason = detectFaultReason(n.lifecycle_state, sess?.status, degraded);
     const status: StudioMemberStatus = faultReason ? 'offline' : classifyStatus(n.lifecycle_state, sess?.status);
     const progressPct = status === 'working' ? 75 : status === 'online' ? 100 : status === 'idle' ? 40 : 0;
+    seenIds.add(n.node_id);
+    seenAliases.add(n.alias);
     out.push({
       nodeId: n.node_id,
       alias: n.alias,
       displayName: (n.node_name && n.node_name.trim()) || n.alias,
       status,
       departmentId: deptId,
-      runtime: n.runtime ?? null,
+      runtime: n.runtime ?? sess?.runtime ?? null,
       model: n.model ?? sess?.model ?? null,
       progressPct,
       role: n.role ?? null,
       ownerUserId: n.owner_user_id ?? null,
       avatarUrl: n.avatar_url ?? null,
+      statusDetail: sess?.task?.trim() ? sess.task.trim().slice(0, 32) : null,
       faultReason,
     });
   }
+
+  // Fallback synthesis from live sessions when `/api/nodes` is empty or lags behind `/api/status?light=1`.
+  if (!filterByOrg) {
+    for (const s of sessions) {
+      const alias = s.alias?.trim();
+      const nid = s.node_id?.trim() || (alias ? `sess:${alias}` : '');
+      if (!nid || !alias || seenIds.has(nid) || seenAliases.has(alias)) continue;
+      seenIds.add(nid);
+      seenAliases.add(alias);
+      const faultReason = detectFaultReason(null, s.status, s.degraded ?? undefined);
+      const status: StudioMemberStatus = faultReason ? 'offline' : classifyStatus(null, s.status);
+      const progressPct = status === 'working' ? 75 : status === 'online' ? 100 : status === 'idle' ? 40 : 0;
+      out.push({
+        nodeId: nid,
+        alias,
+        displayName: alias,
+        status,
+        departmentId: null,
+        runtime: s.runtime ?? null,
+        model: s.model ?? null,
+        progressPct,
+        role: s.agent ?? null,
+        statusDetail: s.task?.trim() ? s.task.trim().slice(0, 32) : null,
+        faultReason,
+      });
+    }
+  }
+
   return out.sort((a, b) => {
     const rank = (s: StudioMemberStatus) => (s === 'working' ? 0 : s === 'online' ? 1 : s === 'idle' ? 2 : 3);
     return rank(a.status) - rank(b.status) || a.displayName.localeCompare(b.displayName, 'zh');
@@ -408,7 +444,7 @@ export function normalizeStudioRequirements(
   return out;
 }
 
-/** Compute live summary metrics for the Studio header, progress strip and HUD skeleton. */
+/** Compute live summary metrics for the Studio header, progress strip and HUD. */
 export function computeStudioMetrics(
   members: readonly StudioMember[],
   items: readonly StudioRequirementItem[],
@@ -439,365 +475,643 @@ export function computeStudioMetrics(
   };
 }
 
+function buildScopeQuery(networkId?: string, deptId?: string, extra?: Record<string, string>): string {
+  const params = new URLSearchParams();
+  if (networkId?.trim()) params.set('network_id', networkId.trim());
+  if (deptId?.trim() && deptId !== STUDIO_ALL_ORG_ID) params.set('department_id', deptId.trim());
+  if (extra) {
+    for (const [k, v] of Object.entries(extra)) {
+      if (v) params.set(k, v);
+    }
+  }
+  const qs = params.toString();
+  return qs ? `?${qs}` : '';
+}
+
+function parseLiveNowPayload(raw: unknown): StudioLiveNowState | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const ts = typeof r.ts === 'string' ? r.ts : typeof r.now === 'string' ? r.now : typeof r.at === 'string' ? r.at : null;
+  const displayScreenIds: string[] = [];
+  const pageAtByScreen: Record<string, string> = {};
+
+  const pushScreen = (entry: unknown) => {
+    if (typeof entry === 'string' && entry.trim()) {
+      if (!displayScreenIds.includes(entry.trim())) displayScreenIds.push(entry.trim());
+      return;
+    }
+    if (!entry || typeof entry !== 'object') return;
+    const rec = entry as Record<string, unknown>;
+    const key = typeof rec.id === 'string' && rec.id.trim()
+      ? rec.id.trim()
+      : typeof rec.screen === 'string' && rec.screen.trim()
+        ? rec.screen.trim()
+        : typeof rec.path === 'string' && rec.path.trim()
+          ? rec.path.trim()
+          : '';
+    if (!key) return;
+    if (!displayScreenIds.includes(key)) displayScreenIds.push(key);
+    const pageAt = typeof rec.page_at === 'string'
+      ? rec.page_at
+      : typeof rec.pageAt === 'string'
+        ? rec.pageAt
+        : typeof rec.url === 'string'
+          ? rec.url
+          : '';
+    if (pageAt.trim()) pageAtByScreen[key] = pageAt.trim();
+  };
+
+  const displaySrc = r.display ?? r.screens ?? r.current_screens ?? r.active_screens;
+  if (Array.isArray(displaySrc)) {
+    for (const item of displaySrc) pushScreen(item);
+  } else if (displaySrc && typeof displaySrc === 'object') {
+    const d = displaySrc as Record<string, unknown>;
+    if (Array.isArray(d.screens)) {
+      for (const item of d.screens) pushScreen(item);
+    } else {
+      pushScreen(d.primary);
+      pushScreen(d.secondary);
+      pushScreen(d);
+    }
+  }
+  if (typeof r.active_screen === 'string') pushScreen(r.active_screen);
+
+  if (r.page_at && typeof r.page_at === 'object' && !Array.isArray(r.page_at)) {
+    for (const [k, v] of Object.entries(r.page_at as Record<string, unknown>)) {
+      if (typeof v === 'string' && v.trim()) pageAtByScreen[k] = v.trim();
+    }
+  } else if (typeof r.page_at === 'string' && r.page_at.trim() && displayScreenIds[0]) {
+    pageAtByScreen[displayScreenIds[0]] = r.page_at.trim();
+  }
+
+  if (!ts && displayScreenIds.length === 0 && Object.keys(pageAtByScreen).length === 0) return undefined;
+  return { ts, displayScreenIds, pageAtByScreen };
+}
+
+function normalizeStudioApiPrefix(raw?: string): string {
+  const trimmed = (raw ?? DEFAULT_STUDIO_MES_API_PREFIX).trim().replace(/\/+$/, '');
+  if (!trimmed) return DEFAULT_STUDIO_MES_API_PREFIX;
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
+
+const VALID_MES_SCREEN_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,122}\.html$/i;
+
+function extractSafeScreenFileName(raw?: string): string | null {
+  if (!raw) return null;
+  const candidate = raw.trim().replace(/^\/+/, '');
+  if (!candidate || candidate.includes('/') || candidate.includes('\\') || candidate.includes('..') || candidate.includes('%')) {
+    return null;
+  }
+  return VALID_MES_SCREEN_FILE_RE.test(candidate) ? candidate : null;
+}
+
+function rewritePageUrlPrefix(rawUrl: string, apiPrefix: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return trimmed;
+  if (apiPrefix !== '/api/screen' && trimmed.startsWith('/api/screen/')) {
+    return `${apiPrefix}/${trimmed.slice('/api/screen/'.length)}`;
+  }
+  return trimmed;
+}
+
 /**
- * Create an optional read-only HTTP enhanced adapter (e.g. MES :8811 snapshot/pages).
- * Fails closed to `null` on timeout, network error, or invalid payload so Studio
- * automatically falls back to generic CommHub live mode without error banners.
+ * Parse external pages directory from multiple upstream shapes:
+ * - `{ pages: [...] }`
+ * - `{ data: [...] }` or `{ data: { screens: [...] } }` / `{ data: { pages: [...] } }`
+ * - `legion-v6` raw `{ screens: [{ screen, revisions: [{ commit, ts }] }] }`
+ * - bare array `[...]`
+ */
+export function parseStudioExternalPages(
+  pJson: unknown,
+  opts?: {
+    liveNow?: StudioLiveNowState;
+    apiPrefix?: string;
+    networkId?: string;
+  },
+): StudioExternalPageRef[] {
+  const apiPrefix = normalizeStudioApiPrefix(opts?.apiPrefix);
+  const liveNow = opts?.liveNow;
+  const extractArray = (src: unknown): unknown[] => {
+    if (Array.isArray(src)) return src;
+    if (!src || typeof src !== 'object') return [];
+    const rec = src as Record<string, unknown>;
+    if (Array.isArray(rec.pages)) return rec.pages;
+    if (Array.isArray(rec.screens)) return rec.screens;
+    if (Array.isArray(rec.data)) return rec.data;
+    if (rec.data && typeof rec.data === 'object') {
+      const inner = rec.data as Record<string, unknown>;
+      if (Array.isArray(inner.pages)) return inner.pages;
+      if (Array.isArray(inner.screens)) return inner.screens;
+    }
+    return [];
+  };
+
+  const list = extractArray(pJson);
+  const out: StudioExternalPageRef[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const p = item as Record<string, unknown>;
+    const rawId = typeof p.id === 'string' && p.id.trim()
+      ? p.id.trim()
+      : typeof p.screen === 'string' && p.screen.trim()
+        ? p.screen.trim()
+        : typeof p.file === 'string' && p.file.trim()
+          ? p.file.trim()
+          : typeof p.path === 'string' && p.path.trim()
+            ? p.path.trim()
+            : '';
+    if (!rawId) continue;
+
+    const rawPath = typeof p.path === 'string' && p.path.trim()
+      ? p.path.trim()
+      : typeof p.screen === 'string' && p.screen.trim()
+        ? p.screen.trim()
+        : typeof p.file === 'string' && p.file.trim()
+          ? p.file.trim()
+          : undefined;
+    const screenFile = extractSafeScreenFileName(typeof p.screen === 'string' ? p.screen : rawPath ?? rawId);
+
+    let revisions: string[] | undefined;
+    let latestRevTs: string | undefined;
+    if (Array.isArray(p.revisions)) {
+      const parsedRevs: string[] = [];
+      for (const rev of p.revisions) {
+        if (typeof rev === 'string' && rev.trim()) {
+          parsedRevs.push(rev.trim());
+        } else if (rev && typeof rev === 'object') {
+          const rObj = rev as Record<string, unknown>;
+          const commit = typeof rObj.commit === 'string' && rObj.commit.trim()
+            ? rObj.commit.trim()
+            : typeof rObj.sha === 'string' && rObj.sha.trim()
+              ? rObj.sha.trim()
+              : typeof rObj.rev === 'string' && rObj.rev.trim()
+                ? rObj.rev.trim()
+                : '';
+          if (commit) parsedRevs.push(commit);
+          const revTs = typeof rObj.ts === 'string' && rObj.ts.trim()
+            ? rObj.ts.trim()
+            : typeof rObj.updated_at === 'string' && rObj.updated_at.trim()
+              ? rObj.updated_at.trim()
+              : undefined;
+          if (revTs) latestRevTs = revTs;
+        }
+      }
+      if (parsedRevs.length > 0) revisions = parsedRevs;
+    }
+
+    const pageAtHit = liveNow?.pageAtByScreen?.[rawId]
+      ?? (rawPath ? liveNow?.pageAtByScreen?.[rawPath] : undefined)
+      ?? (screenFile ? liveNow?.pageAtByScreen?.[screenFile] : undefined);
+    const explicitLive = typeof p.live_url === 'string' && p.live_url.trim()
+      ? p.live_url.trim()
+      : typeof p.url === 'string' && p.url.trim()
+        ? p.url.trim()
+        : pageAtHit;
+
+    let liveUrl: string | undefined;
+    if (explicitLive) {
+      liveUrl = rewritePageUrlPrefix(explicitLive, apiPrefix);
+    } else if (screenFile) {
+      const q = new URLSearchParams({ screen: screenFile });
+      const ts = liveNow?.ts ?? latestRevTs;
+      if (ts) q.set('ts', ts);
+      if (opts?.networkId?.trim()) q.set('network_id', opts.networkId.trim());
+      liveUrl = `${apiPrefix}/page-at?${q.toString()}`;
+    }
+
+    const latestCommit = typeof p.commit === 'string' && p.commit.trim()
+      ? p.commit.trim()
+      : (revisions && revisions.length > 0 ? revisions[revisions.length - 1] : null);
+    const name = typeof p.name === 'string' && p.name.trim()
+      ? p.name.trim()
+      : typeof p.title === 'string' && p.title.trim()
+        ? p.title.trim()
+        : typeof p.label === 'string' && p.label.trim()
+          ? p.label.trim()
+          : rawId;
+    const updatedAt = typeof p.updated_at === 'string' && p.updated_at.trim()
+      ? p.updated_at.trim()
+      : typeof p.ts === 'string' && p.ts.trim()
+        ? p.ts.trim()
+        : latestRevTs ?? liveNow?.ts ?? undefined;
+
+    out.push({
+      id: rawId,
+      name,
+      path: rawPath,
+      liveUrl,
+      latestCommit,
+      revisions,
+      updatedAt,
+    });
+  }
+  return out;
+}
+
+/**
+ * Create a pure-LIVE authenticated HTTP enhanced adapter.
+ * Defaults to Hub trusted read-only proxy endpoints (`agent-network@5dfac5ad`):
+ * `/api/studio/mes/snapshot`, `/api/studio/mes/pages`, `/api/studio/mes/now`,
+ * `/api/studio/mes/events?mode=live&format=json`.
+ * Supports optional `apiPrefix` override (e.g. `/api/screen` for direct-host tests).
+ * Strictly ZERO replay endpoints. Distinguishes unauthorized (401/403) vs offline vs ready.
  */
 export function createHttpStudioAdapter(opts: {
   id: string;
   baseUrl: string;
+  token?: string;
+  networkId?: string;
+  apiPrefix?: string;
   matchPattern?: RegExp;
   timeoutMs?: number;
   fetcher?: typeof fetch;
 }): StudioExternalAdapter {
-  const cleanBase = opts.baseUrl.replace(/\/+$/, '');
-  const timeoutMs = opts.timeoutMs ?? 2500;
-  const pattern = opts.matchPattern ?? /mes/i;
+  const cleanBase = opts.baseUrl.trim().replace(/\/+$/, '');
+  const apiPrefix = normalizeStudioApiPrefix(opts.apiPrefix);
+  const timeoutMs = opts.timeoutMs ?? 4000;
+  const pattern = opts.matchPattern ?? /\bmes\b|mes系统/i;
+  const authHeaders: Record<string, string> = {
+    Accept: 'application/json',
+    ...(opts.token?.trim() ? { Authorization: `Bearer ${opts.token.trim()}` } : {}),
+  };
+
+  const fetchSnapshotWithStatus = async (
+    signal: AbortSignal,
+    dept?: Pick<StudioOrgOption, 'id' | 'name' | 'pathLabel'>,
+  ): Promise<StudioExternalFetchOutcome> => {
+    if (!/^https?:\/\/[^/\s]+/i.test(cleanBase)) {
+      return { kind: 'offline', reason: 'invalid_base_url' };
+    }
+    const ctrl = new AbortController();
+    const onAbort = () => ctrl.abort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const doFetch = opts.fetcher ?? (appFetch as unknown as typeof fetch);
+    const scopeQs = buildScopeQuery(opts.networkId, dept?.id);
+    const liveEventsQs = buildScopeQuery(opts.networkId, dept?.id, { mode: 'live', format: 'json' });
+
+    try {
+      const res = await doFetch(`${cleanBase}${apiPrefix}/snapshot${scopeQs}`, {
+        headers: authHeaders,
+        signal: ctrl.signal,
+      });
+      if (res.status === 401 || res.status === 403) {
+        return { kind: 'unauthorized', status: res.status };
+      }
+      if (!res.ok) {
+        return { kind: 'offline', reason: `http_${res.status}` };
+      }
+      const raw: any = await res.json();
+      if (!raw || typeof raw !== 'object') {
+        return { kind: 'offline', reason: 'invalid_payload' };
+      }
+      const ledger = raw.dev_ledger ?? raw.ledger ?? {};
+
+      // Fetch pure-LIVE companion endpoints in parallel: pages, now (display + page-at), events?mode=live&format=json
+      const [pagesRes, nowRes, liveEvRes] = await Promise.allSettled([
+        doFetch(`${cleanBase}${apiPrefix}/pages${scopeQs}`, { headers: authHeaders, signal: ctrl.signal }),
+        doFetch(`${cleanBase}${apiPrefix}/now${scopeQs}`, { headers: authHeaders, signal: ctrl.signal }),
+        doFetch(`${cleanBase}${apiPrefix}/events${liveEventsQs}`, { headers: authHeaders, signal: ctrl.signal }),
+      ]);
+
+      let liveNow: StudioLiveNowState | undefined;
+      if (nowRes.status === 'fulfilled' && nowRes.value.ok) {
+        try {
+          liveNow = parseLiveNowPayload(await nowRes.value.json());
+        } catch {
+          // Optional live-now endpoint
+        }
+      }
+
+      let pages: StudioExternalPageRef[] | undefined;
+      if (pagesRes.status === 'fulfilled' && pagesRes.value.ok) {
+        try {
+          const pJson: any = await pagesRes.value.json();
+          pages = parseStudioExternalPages(pJson, {
+            liveNow,
+            apiPrefix,
+            networkId: opts.networkId,
+          });
+        } catch {
+          // Optional pages endpoint
+        }
+      }
+
+      const parseExternalMembers = (src: unknown): StudioMember[] | undefined => {
+        if (!Array.isArray(src)) return undefined;
+        const mapped: StudioMember[] = [];
+        for (const item of src) {
+          if (!item || typeof item !== 'object') continue;
+          const r = item as Record<string, unknown>;
+          const nodeId = typeof r.node_id === 'string' ? r.node_id : typeof r.id === 'string' ? r.id : '';
+          const alias = typeof r.alias === 'string' ? r.alias : typeof r.name === 'string' ? r.name : nodeId;
+          if (!nodeId && !alias) continue;
+          const rawStatus = typeof r.status === 'string' && r.status.trim()
+            ? r.status.trim()
+            : typeof r.state === 'string' && r.state.trim()
+              ? r.state.trim()
+              : typeof r.lifecycle_state === 'string' && r.lifecycle_state.trim()
+                ? r.lifecycle_state.trim()
+                : r.online === false
+                  ? 'offline'
+                  : 'online';
+          const faultReason = typeof r.fault_reason === 'string' && r.fault_reason.trim()
+            ? r.fault_reason.trim()
+            : (r.degraded === true || /fault|fail|error|replaced/i.test(rawStatus) ? rawStatus : null);
+          const status: StudioMemberStatus = faultReason ? 'offline' : classifyStatus(rawStatus, rawStatus);
+          const rawPct = typeof r.progress_pct === 'number' ? r.progress_pct : typeof r.progress === 'number' ? r.progress : undefined;
+          const progressPct = typeof rawPct === 'number' && Number.isFinite(rawPct)
+            ? Math.max(0, Math.min(100, Math.round(rawPct)))
+            : status === 'working' ? 75 : status === 'online' ? 100 : status === 'idle' ? 40 : 0;
+          mapped.push({
+            nodeId: nodeId || alias,
+            alias,
+            displayName: (typeof r.display_name === 'string' && r.display_name.trim()) || (typeof r.name === 'string' && r.name.trim()) || alias,
+            status,
+            departmentId: typeof r.department_id === 'string' ? r.department_id : null,
+            runtime: typeof r.runtime === 'string' ? r.runtime : null,
+            model: typeof r.model === 'string' ? r.model : null,
+            progressPct,
+            code: typeof r.code === 'string' ? r.code : null,
+            role: typeof r.role === 'string' ? r.role : null,
+            avatarUrl: typeof r.avatar_url === 'string' ? r.avatar_url : null,
+            groupId: typeof r.group_id === 'string' ? r.group_id : typeof r.group === 'string' ? r.group : null,
+            groupName: typeof r.group_name === 'string' ? r.group_name : typeof r.group === 'string' ? r.group : null,
+            statusDetail: typeof r.status_line === 'string' ? r.status_line : typeof r.action === 'string' ? r.action : null,
+            commits: typeof r.commits === 'number' && Number.isFinite(r.commits) ? r.commits : undefined,
+            artifactCount: typeof r.artifacts === 'number' && Number.isFinite(r.artifacts) ? r.artifacts : undefined,
+            faultReason,
+            isCommander: r.is_commander === true || r.commander === true,
+          });
+        }
+        return mapped.length > 0 ? mapped : undefined;
+      };
+
+      const parseExternalStages = (src: unknown): StudioExternalStage[] | undefined => {
+        if (!Array.isArray(src)) return undefined;
+        const out: StudioExternalStage[] = [];
+        for (let i = 0; i < src.length; i++) {
+          const item = src[i];
+          if (!item || typeof item !== 'object') continue;
+          const r = item as Record<string, unknown>;
+          const label = typeof r.label === 'string' ? r.label : typeof r.name === 'string' ? r.name : '';
+          if (!label.trim()) continue;
+          const st = String(r.status ?? '').toLowerCase();
+          const status: StudioExternalStage['status'] = /done|pass|complete|finish/.test(st)
+            ? 'done'
+            : /active|doing|current|sprint|peak|running/.test(st)
+              ? 'active'
+              : 'pending';
+          out.push({
+            id: typeof r.id === 'string' && r.id ? r.id : `stage-${i}`,
+            label: label.trim(),
+            status,
+            detail: typeof r.detail === 'string' ? r.detail : undefined,
+          });
+        }
+        return out.length > 0 ? out : undefined;
+      };
+
+      const parseExternalGroups = (src: unknown): StudioExternalGroup[] | undefined => {
+        if (!Array.isArray(src)) return undefined;
+        const out: StudioExternalGroup[] = [];
+        for (let i = 0; i < src.length; i++) {
+          const item = src[i];
+          if (!item || typeof item !== 'object') continue;
+          const r = item as Record<string, unknown>;
+          const name = typeof r.name === 'string' ? r.name : typeof r.title === 'string' ? r.title : '';
+          if (!name.trim()) continue;
+          const id = typeof r.id === 'string' && r.id ? r.id : `grp-${i}`;
+          const rawMembers = Array.isArray(r.member_ids) ? r.member_ids : Array.isArray(r.members) ? r.members : undefined;
+          const memberIds = rawMembers
+            ?.map((m: unknown) => (typeof m === 'string' ? m : (m && typeof m === 'object' && typeof (m as any).node_id === 'string' ? (m as any).node_id : (m && typeof m === 'object' && typeof (m as any).id === 'string' ? (m as any).id : ''))))
+            .filter(Boolean);
+          out.push({
+            id,
+            name: name.trim(),
+            badge: typeof r.badge === 'string' ? r.badge : undefined,
+            commits: typeof r.commits === 'number' && Number.isFinite(r.commits) ? r.commits : undefined,
+            artifacts: typeof r.artifacts === 'number' && Number.isFinite(r.artifacts) ? r.artifacts : undefined,
+            memberIds: memberIds && memberIds.length > 0 ? memberIds : undefined,
+          });
+        }
+        return out.length > 0 ? out : undefined;
+      };
+
+      const parseExternalEvents = (src: unknown): StudioExternalEvent[] | undefined => {
+        if (!Array.isArray(src)) return undefined;
+        const out: StudioExternalEvent[] = [];
+        for (let i = 0; i < src.length; i++) {
+          const item = src[i];
+          if (!item || typeof item !== 'object') continue;
+          const r = item as Record<string, unknown>;
+          const type = typeof r.type === 'string' ? r.type : typeof r.kind === 'string' ? r.kind : typeof r.action === 'string' ? r.action : '';
+          if (!type.trim()) continue;
+          out.push({
+            id: typeof r.id === 'string' && r.id ? r.id : `ev-${i}`,
+            type: type.trim(),
+            from: typeof r.from === 'string' ? r.from : typeof r.from_node === 'string' ? r.from_node : typeof r.from_alias === 'string' ? r.from_alias : undefined,
+            to: typeof r.to === 'string' ? r.to : typeof r.to_node === 'string' ? r.to_node : typeof r.to_alias === 'string' ? r.to_alias : undefined,
+            status: typeof r.status === 'string' ? r.status : undefined,
+            label: typeof r.label === 'string' ? r.label : typeof r.summary === 'string' ? r.summary : typeof r.message === 'string' ? r.message : undefined,
+            artifact: typeof r.artifact === 'string' ? r.artifact : typeof r.branch === 'string' ? r.branch : undefined,
+            weight: typeof r.weight === 'number' && Number.isFinite(r.weight) ? r.weight : undefined,
+            at: typeof r.at === 'string'
+              ? r.at
+              : typeof r.ts === 'string'
+                ? r.ts
+                : typeof r.created_at === 'string'
+                  ? r.created_at
+                  : undefined,
+          });
+        }
+        return out.length > 0 ? out : undefined;
+      };
+
+      const parseExternalEdges = (src: unknown): StudioExternalEdge[] | undefined => {
+        if (!Array.isArray(src)) return undefined;
+        const out: StudioExternalEdge[] = [];
+        for (const item of src) {
+          if (!item || typeof item !== 'object') continue;
+          const r = item as Record<string, unknown>;
+          const from = typeof r.from === 'string' ? r.from : '';
+          const to = typeof r.to === 'string' ? r.to : '';
+          if (!from || !to) continue;
+          const weight = typeof r.weight === 'number' && Number.isFinite(r.weight) ? r.weight : typeof r.count === 'number' && Number.isFinite(r.count) ? r.count : 1;
+          out.push({
+            from,
+            to,
+            weight: Math.max(1, weight),
+            kind: typeof r.kind === 'string' ? r.kind : undefined,
+            label: typeof r.label === 'string' ? r.label : undefined,
+          });
+        }
+        return out.length > 0 ? out : undefined;
+      };
+
+      const parseExternalItems = (src: unknown): StudioRequirementItem[] | undefined => {
+        if (!Array.isArray(src)) return undefined;
+        const out: StudioRequirementItem[] = [];
+        for (let i = 0; i < src.length; i++) {
+          const item = src[i];
+          if (!item || typeof item !== 'object') continue;
+          const r = item as Record<string, unknown>;
+          const title = typeof r.title === 'string' ? r.title : typeof r.name === 'string' ? r.name : '';
+          if (!title.trim()) continue;
+          const id = typeof r.id === 'string' && r.id ? r.id : `ext-item-${i}`;
+          const rawStatus = String(r.column ?? r.status ?? 'doing').toLowerCase();
+          const column = /done|pass|accept|release|complete/.test(rawStatus)
+            ? 'done'
+            : /todo|queue|pending|plan/.test(rawStatus)
+              ? 'todo'
+              : 'doing';
+          const rawPct = typeof r.progress_pct === 'number' ? r.progress_pct : typeof r.progress === 'number' ? r.progress : undefined;
+          const progressPct = typeof rawPct === 'number' && Number.isFinite(rawPct)
+            ? Math.max(0, Math.min(100, Math.round(rawPct)))
+            : column === 'done' ? 100 : column === 'doing' ? 60 : 10;
+          out.push({
+            id,
+            seq: typeof r.seq === 'number' ? r.seq : undefined,
+            code: typeof r.code === 'string' ? r.code : typeof r.seq === 'number' ? `#${r.seq}` : undefined,
+            title: title.trim(),
+            column,
+            priority: typeof r.priority === 'string' ? r.priority : 'normal',
+            progressPct,
+            ownerLabel: typeof r.owner === 'string' ? r.owner : typeof r.owner_label === 'string' ? r.owner_label : '',
+            ownerNodeId: typeof r.owner_node_id === 'string' ? r.owner_node_id : null,
+            groupName: typeof r.group === 'string' ? r.group : typeof r.group_name === 'string' ? r.group_name : null,
+            evidence: typeof r.evidence === 'string' ? r.evidence : typeof r.delivery === 'string' ? r.delivery : null,
+            departmentId: typeof r.department_id === 'string' ? r.department_id : null,
+          });
+        }
+        return out.length > 0 ? out : undefined;
+      };
+
+      const parseExternalHourly = (src: unknown): StudioHourlyBucket[] | undefined => {
+        if (!Array.isArray(src)) return undefined;
+        const out: StudioHourlyBucket[] = [];
+        for (const item of src) {
+          if (!item || typeof item !== 'object') continue;
+          const r = item as Record<string, unknown>;
+          const hour = typeof r.hour === 'string' ? r.hour : typeof r.label === 'string' ? r.label : '';
+          const count = typeof r.count === 'number' && Number.isFinite(r.count) ? Math.max(0, Math.round(r.count)) : -1;
+          if (!hour || count < 0) continue;
+          out.push({ hour, count, isPeak: r.is_peak === true || r.peak === true });
+        }
+        return out.length > 0 ? out : undefined;
+      };
+
+      let liveEvents: StudioExternalEvent[] | undefined;
+      if (liveEvRes.status === 'fulfilled' && liveEvRes.value.ok) {
+        try {
+          const evJson: any = await liveEvRes.value.json();
+          const list = Array.isArray(evJson) ? evJson : Array.isArray(evJson?.events) ? evJson.events : [];
+          liveEvents = parseExternalEvents(list);
+        } catch {
+          // Optional live events endpoint
+        }
+      }
+
+      const snapshotEvents = parseExternalEvents(raw.events) ?? [];
+      const mergedEventsMap = new Map<string, StudioExternalEvent>();
+      for (const ev of [...snapshotEvents, ...(liveEvents ?? [])]) {
+        mergedEventsMap.set(ev.id, ev);
+      }
+      const parsedEvents = mergedEventsMap.size > 0 ? [...mergedEventsMap.values()] : undefined;
+
+      const filesObj = ledger.files && typeof ledger.files === 'object' ? ledger.files as Record<string, unknown> : null;
+      const numOrUndef = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+      const fileBreakdown: StudioFileBreakdown | undefined = filesObj
+        ? {
+          docs: numOrUndef(filesObj.docs),
+          tests: numOrUndef(filesObj.tests),
+          api: numOrUndef(filesObj.api),
+          scripts: numOrUndef(filesObj.scripts),
+          screens: numOrUndef(filesObj.screens),
+          contracts: numOrUndef(filesObj.contracts),
+        }
+        : undefined;
+      const passEvent = parsedEvents?.find(e => /test\.pass|tests\.passed/i.test(e.type));
+      const testsPassedConfirmed = raw.tests_passed === true || ledger.tests_passed === true || Boolean(passEvent);
+      const testsPassedCount = numOrUndef(raw.tests_passed_count ?? ledger.tests_passed_count);
+
+      const rawOverall = typeof raw.overall_progress_pct === 'number' ? raw.overall_progress_pct : typeof raw.progress_pct === 'number' ? raw.progress_pct : undefined;
+      const commanderNodeId = typeof raw.commander_id === 'string'
+        ? raw.commander_id
+        : typeof raw.hub_node_id === 'string'
+          ? raw.hub_node_id
+          : raw.commander && typeof raw.commander === 'object' && typeof raw.commander.node_id === 'string'
+            ? raw.commander.node_id
+            : undefined;
+
+      const snapshot: StudioExternalSnapshot = {
+        source: 'external',
+        adapterId: opts.id,
+        baseUrl: cleanBase,
+        title: typeof raw.title === 'string' ? raw.title : undefined,
+        overallProgressPct: typeof rawOverall === 'number' && Number.isFinite(rawOverall) ? rawOverall : undefined,
+        commanderNodeId,
+        totalCommits: typeof ledger.commits === 'number' ? ledger.commits : undefined,
+        totalHandoffs: typeof ledger.handoffs === 'number' ? ledger.handoffs : undefined,
+        totalArtifacts: typeof ledger.artifacts === 'number' ? ledger.artifacts : undefined,
+        testFileCount: fileBreakdown?.tests,
+        testsPassedConfirmed,
+        testsPassedCount,
+        fileBreakdown,
+        hourlyPulse: parseExternalHourly(raw.hourly_pulse ?? raw.pulse ?? raw.sprint_hours),
+        screenCount: pages?.length,
+        revisionCount: pages?.reduce((n, p) => n + (p.revisions?.length ?? 0), 0),
+        liveNow,
+        stages: parseExternalStages(raw.stages ?? raw.milestones),
+        groups: parseExternalGroups(raw.groups),
+        members: parseExternalMembers(raw.members ?? raw.nodes),
+        items: parseExternalItems(raw.items ?? raw.tasks ?? raw.requirements),
+        events: parsedEvents,
+        edges: parseExternalEdges(raw.edges ?? raw.handoffs),
+        pages,
+      };
+      return { kind: 'ok', snapshot };
+    } catch (e: unknown) {
+      return { kind: 'offline', reason: e instanceof Error ? e.message : 'network_error' };
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+    }
+  };
+
   return {
     id: opts.id,
     matchDepartment: opt => !opt.isAll && (pattern.test(opt.name) || pattern.test(opt.pathLabel)),
-    async fetchSnapshot(signal: AbortSignal): Promise<StudioExternalSnapshot | null> {
-      const ctrl = new AbortController();
-      const onAbort = () => ctrl.abort();
-      signal.addEventListener('abort', onAbort, { once: true });
-      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-      const doFetch = opts.fetcher ?? globalThis.fetch;
-      try {
-        const res = await doFetch(`${cleanBase}/api/screen/snapshot`, { signal: ctrl.signal });
-        if (!res.ok) return null;
-        const raw: any = await res.json();
-        if (!raw || typeof raw !== 'object') return null;
-        const ledger = raw.dev_ledger ?? raw.ledger ?? {};
-        let pages: StudioExternalPageRef[] | undefined;
-        try {
-          const pagesRes = await doFetch(`${cleanBase}/api/screen/pages`, { signal: ctrl.signal });
-          if (pagesRes.ok) {
-            const pJson: any = await pagesRes.json();
-            const list = Array.isArray(pJson) ? pJson : Array.isArray(pJson?.pages) ? pJson.pages : [];
-            pages = list
-              .filter((p: any) => p && typeof p.id === 'string')
-              .map((p: any) => ({
-                id: p.id,
-                name: typeof p.name === 'string' ? p.name : p.id,
-                path: typeof p.path === 'string' ? p.path : undefined,
-                revisions: Array.isArray(p.revisions) ? p.revisions.filter((r: unknown): r is string => typeof r === 'string') : undefined,
-              }));
-          }
-        } catch {
-          // Optional pages endpoint: keep snapshot even if pages is unavailable.
-        }
-        const parseExternalMembers = (src: unknown): StudioMember[] | undefined => {
-          if (!Array.isArray(src)) return undefined;
-          const mapped: StudioMember[] = [];
-          for (const item of src) {
-            if (!item || typeof item !== 'object') continue;
-            const r = item as Record<string, unknown>;
-            const nodeId = typeof r.node_id === 'string' ? r.node_id : typeof r.id === 'string' ? r.id : '';
-            const alias = typeof r.alias === 'string' ? r.alias : typeof r.name === 'string' ? r.name : nodeId;
-            if (!nodeId && !alias) continue;
-            const rawStatus = typeof r.status === 'string' ? r.status : 'online';
-            const faultReason = typeof r.fault_reason === 'string' && r.fault_reason.trim()
-              ? r.fault_reason.trim()
-              : (r.degraded === true || /fault|fail|error|replaced/i.test(rawStatus) ? rawStatus : null);
-            const status: StudioMemberStatus = faultReason ? 'offline' : classifyStatus(rawStatus, rawStatus);
-            const rawPct = typeof r.progress_pct === 'number' ? r.progress_pct : typeof r.progress === 'number' ? r.progress : undefined;
-            const progressPct = typeof rawPct === 'number' && Number.isFinite(rawPct)
-              ? Math.max(0, Math.min(100, Math.round(rawPct)))
-              : status === 'working' ? 75 : status === 'online' ? 100 : status === 'idle' ? 40 : 0;
-            mapped.push({
-              nodeId: nodeId || alias,
-              alias,
-              displayName: (typeof r.display_name === 'string' && r.display_name.trim()) || (typeof r.name === 'string' && r.name.trim()) || alias,
-              status,
-              departmentId: typeof r.department_id === 'string' ? r.department_id : null,
-              runtime: typeof r.runtime === 'string' ? r.runtime : null,
-              model: typeof r.model === 'string' ? r.model : null,
-              progressPct,
-              code: typeof r.code === 'string' ? r.code : null,
-              role: typeof r.role === 'string' ? r.role : null,
-              avatarUrl: typeof r.avatar_url === 'string' ? r.avatar_url : null,
-              groupId: typeof r.group_id === 'string' ? r.group_id : typeof r.group === 'string' ? r.group : null,
-              groupName: typeof r.group_name === 'string' ? r.group_name : typeof r.group === 'string' ? r.group : null,
-              statusDetail: typeof r.status_line === 'string' ? r.status_line : typeof r.action === 'string' ? r.action : null,
-              commits: typeof r.commits === 'number' && Number.isFinite(r.commits) ? r.commits : undefined,
-              artifactCount: typeof r.artifacts === 'number' && Number.isFinite(r.artifacts) ? r.artifacts : undefined,
-              faultReason,
-              isCommander: r.is_commander === true || r.commander === true,
-            });
-          }
-          return mapped.length > 0 ? mapped : undefined;
-        };
-
-        const parseExternalStages = (src: unknown): StudioExternalStage[] | undefined => {
-          if (!Array.isArray(src)) return undefined;
-          const out: StudioExternalStage[] = [];
-          for (let i = 0; i < src.length; i++) {
-            const item = src[i];
-            if (!item || typeof item !== 'object') continue;
-            const r = item as Record<string, unknown>;
-            const label = typeof r.label === 'string' ? r.label : typeof r.name === 'string' ? r.name : '';
-            if (!label.trim()) continue;
-            const st = String(r.status ?? '').toLowerCase();
-            const status: StudioExternalStage['status'] = /done|pass|complete|finish/.test(st)
-              ? 'done'
-              : /active|doing|current|sprint|peak|running/.test(st)
-                ? 'active'
-                : 'pending';
-            out.push({
-              id: typeof r.id === 'string' && r.id ? r.id : `stage-${i}`,
-              label: label.trim(),
-              status,
-              detail: typeof r.detail === 'string' ? r.detail : undefined,
-            });
-          }
-          return out.length > 0 ? out : undefined;
-        };
-
-        const parseExternalGroups = (src: unknown): StudioExternalGroup[] | undefined => {
-          if (!Array.isArray(src)) return undefined;
-          const out: StudioExternalGroup[] = [];
-          for (let i = 0; i < src.length; i++) {
-            const item = src[i];
-            if (!item || typeof item !== 'object') continue;
-            const r = item as Record<string, unknown>;
-            const name = typeof r.name === 'string' ? r.name : typeof r.title === 'string' ? r.title : '';
-            if (!name.trim()) continue;
-            const id = typeof r.id === 'string' && r.id ? r.id : `grp-${i}`;
-            const rawMembers = Array.isArray(r.member_ids) ? r.member_ids : Array.isArray(r.members) ? r.members : undefined;
-            const memberIds = rawMembers
-              ?.map((m: unknown) => (typeof m === 'string' ? m : (m && typeof m === 'object' && typeof (m as any).node_id === 'string' ? (m as any).node_id : (m && typeof m === 'object' && typeof (m as any).id === 'string' ? (m as any).id : ''))))
-              .filter(Boolean);
-            out.push({
-              id,
-              name: name.trim(),
-              badge: typeof r.badge === 'string' ? r.badge : undefined,
-              commits: typeof r.commits === 'number' && Number.isFinite(r.commits) ? r.commits : undefined,
-              artifacts: typeof r.artifacts === 'number' && Number.isFinite(r.artifacts) ? r.artifacts : undefined,
-              memberIds: memberIds && memberIds.length > 0 ? memberIds : undefined,
-            });
-          }
-          return out.length > 0 ? out : undefined;
-        };
-
-        const parseExternalEvents = (src: unknown): StudioExternalEvent[] | undefined => {
-          if (!Array.isArray(src)) return undefined;
-          const out: StudioExternalEvent[] = [];
-          for (let i = 0; i < src.length; i++) {
-            const item = src[i];
-            if (!item || typeof item !== 'object') continue;
-            const r = item as Record<string, unknown>;
-            const type = typeof r.type === 'string' ? r.type : typeof r.kind === 'string' ? r.kind : typeof r.action === 'string' ? r.action : '';
-            if (!type.trim()) continue;
-            out.push({
-              id: typeof r.id === 'string' && r.id ? r.id : `ev-${i}`,
-              type: type.trim(),
-              from: typeof r.from === 'string' ? r.from : typeof r.from_node === 'string' ? r.from_node : typeof r.from_alias === 'string' ? r.from_alias : undefined,
-              to: typeof r.to === 'string' ? r.to : typeof r.to_node === 'string' ? r.to_node : typeof r.to_alias === 'string' ? r.to_alias : undefined,
-              status: typeof r.status === 'string' ? r.status : undefined,
-              label: typeof r.label === 'string' ? r.label : typeof r.summary === 'string' ? r.summary : typeof r.message === 'string' ? r.message : undefined,
-              artifact: typeof r.artifact === 'string' ? r.artifact : typeof r.branch === 'string' ? r.branch : undefined,
-              weight: typeof r.weight === 'number' && Number.isFinite(r.weight) ? r.weight : undefined,
-              at: typeof r.at === 'string'
-                ? r.at
-                : typeof r.ts === 'string'
-                  ? r.ts
-                  : typeof r.created_at === 'string'
-                    ? r.created_at
-                    : undefined,
-            });
-          }
-          return out.length > 0 ? out : undefined;
-        };
-
-        const parseExternalEdges = (src: unknown): StudioExternalEdge[] | undefined => {
-          if (!Array.isArray(src)) return undefined;
-          const out: StudioExternalEdge[] = [];
-          for (const item of src) {
-            if (!item || typeof item !== 'object') continue;
-            const r = item as Record<string, unknown>;
-            const from = typeof r.from === 'string' ? r.from : '';
-            const to = typeof r.to === 'string' ? r.to : '';
-            if (!from || !to) continue;
-            const weight = typeof r.weight === 'number' && Number.isFinite(r.weight) ? r.weight : typeof r.count === 'number' && Number.isFinite(r.count) ? r.count : 1;
-            out.push({
-              from,
-              to,
-              weight: Math.max(1, weight),
-              kind: typeof r.kind === 'string' ? r.kind : undefined,
-              label: typeof r.label === 'string' ? r.label : undefined,
-            });
-          }
-          return out.length > 0 ? out : undefined;
-        };
-
-        const parseExternalItems = (src: unknown): StudioRequirementItem[] | undefined => {
-          if (!Array.isArray(src)) return undefined;
-          const out: StudioRequirementItem[] = [];
-          for (let i = 0; i < src.length; i++) {
-            const item = src[i];
-            if (!item || typeof item !== 'object') continue;
-            const r = item as Record<string, unknown>;
-            const title = typeof r.title === 'string' ? r.title : typeof r.name === 'string' ? r.name : '';
-            if (!title.trim()) continue;
-            const id = typeof r.id === 'string' && r.id ? r.id : `ext-item-${i}`;
-            const rawStatus = String(r.column ?? r.status ?? 'doing').toLowerCase();
-            const column = /done|pass|accept|release|complete/.test(rawStatus)
-              ? 'done'
-              : /todo|queue|pending|plan/.test(rawStatus)
-                ? 'todo'
-                : 'doing';
-            const rawPct = typeof r.progress_pct === 'number' ? r.progress_pct : typeof r.progress === 'number' ? r.progress : undefined;
-            const progressPct = typeof rawPct === 'number' && Number.isFinite(rawPct)
-              ? Math.max(0, Math.min(100, Math.round(rawPct)))
-              : column === 'done' ? 100 : column === 'doing' ? 60 : 10;
-            out.push({
-              id,
-              seq: typeof r.seq === 'number' ? r.seq : undefined,
-              code: typeof r.code === 'string' ? r.code : typeof r.seq === 'number' ? `#${r.seq}` : undefined,
-              title: title.trim(),
-              column,
-              priority: typeof r.priority === 'string' ? r.priority : 'normal',
-              progressPct,
-              ownerLabel: typeof r.owner === 'string' ? r.owner : typeof r.owner_label === 'string' ? r.owner_label : '',
-              ownerNodeId: typeof r.owner_node_id === 'string' ? r.owner_node_id : null,
-              groupName: typeof r.group === 'string' ? r.group : typeof r.group_name === 'string' ? r.group_name : null,
-              evidence: typeof r.evidence === 'string' ? r.evidence : typeof r.delivery === 'string' ? r.delivery : null,
-              departmentId: typeof r.department_id === 'string' ? r.department_id : null,
-            });
-          }
-          return out.length > 0 ? out : undefined;
-        };
-
-        const parseExternalHourly = (src: unknown): StudioHourlyBucket[] | undefined => {
-          if (!Array.isArray(src)) return undefined;
-          const out: StudioHourlyBucket[] = [];
-          for (const item of src) {
-            if (!item || typeof item !== 'object') continue;
-            const r = item as Record<string, unknown>;
-            const hour = typeof r.hour === 'string' ? r.hour : typeof r.label === 'string' ? r.label : '';
-            const count = typeof r.count === 'number' && Number.isFinite(r.count) ? Math.max(0, Math.round(r.count)) : -1;
-            if (!hour || count < 0) continue;
-            out.push({ hour, count, isPeak: r.is_peak === true || r.peak === true });
-          }
-          return out.length > 0 ? out : undefined;
-        };
-
-        const filesObj = ledger.files && typeof ledger.files === 'object' ? ledger.files as Record<string, unknown> : null;
-        const numOrUndef = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
-        const fileBreakdown: StudioFileBreakdown | undefined = filesObj
-          ? {
-            docs: numOrUndef(filesObj.docs),
-            tests: numOrUndef(filesObj.tests),
-            api: numOrUndef(filesObj.api),
-            scripts: numOrUndef(filesObj.scripts),
-            screens: numOrUndef(filesObj.screens),
-            contracts: numOrUndef(filesObj.contracts),
-          }
-          : undefined;
-        const parsedEvents = parseExternalEvents(raw.events);
-        const passEvent = parsedEvents?.find(e => /test\.pass|tests\.passed/i.test(e.type));
-        const testsPassedConfirmed = raw.tests_passed === true || ledger.tests_passed === true || Boolean(passEvent);
-        const testsPassedCount = numOrUndef(raw.tests_passed_count ?? ledger.tests_passed_count);
-
-        // Optional legion-v4 compressed replay endpoints (graceful fallback when absent/unreachable).
-        let replayPlan: StudioReplayPlan | undefined;
-        let replayEvents: StudioExternalEvent[] | undefined;
-        try {
-          const [planRes, replayEvRes] = await Promise.allSettled([
-            doFetch(`${cleanBase}/api/screen/replay-plan?target_minutes=60`, { signal: ctrl.signal }),
-            doFetch(`${cleanBase}/api/screen/events?mode=replay&duration_minutes=60`, { signal: ctrl.signal }),
-          ]);
-          if (planRes.status === 'fulfilled' && planRes.value.ok) {
-            const p: any = await planRes.value.json();
-            if (p && typeof p === 'object') {
-              const tm = numOrUndef(p.target_minutes ?? p.targetMinutes) ?? 60;
-              replayPlan = {
-                targetMinutes: Math.max(1, Math.round(tm)),
-                startTs: typeof (p.start_ts ?? p.startTs ?? p.from) === 'string' ? String(p.start_ts ?? p.startTs ?? p.from) : undefined,
-                endTs: typeof (p.end_ts ?? p.endTs ?? p.to) === 'string' ? String(p.end_ts ?? p.endTs ?? p.to) : undefined,
-                totalEvents: numOrUndef(p.total_events ?? p.totalEvents),
-                compressionRatio: numOrUndef(p.compression_ratio ?? p.compressionRatio),
-              };
-            }
-          }
-          if (replayEvRes.status === 'fulfilled' && replayEvRes.value.ok) {
-            const evJson: any = await replayEvRes.value.json();
-            const list = Array.isArray(evJson) ? evJson : Array.isArray(evJson?.events) ? evJson.events : [];
-            replayEvents = parseExternalEvents(list);
-          }
-        } catch {
-          // Optional legion-v4 replay endpoints: keep base snapshot on failure.
-        }
-
-        const rawOverall = typeof raw.overall_progress_pct === 'number' ? raw.overall_progress_pct : typeof raw.progress_pct === 'number' ? raw.progress_pct : undefined;
-        const commanderNodeId = typeof raw.commander_id === 'string'
-          ? raw.commander_id
-          : typeof raw.hub_node_id === 'string'
-            ? raw.hub_node_id
-            : raw.commander && typeof raw.commander === 'object' && typeof raw.commander.node_id === 'string'
-              ? raw.commander.node_id
-              : undefined;
-
-        return {
-          source: 'external',
-          adapterId: opts.id,
-          baseUrl: cleanBase,
-          title: typeof raw.title === 'string' ? raw.title : undefined,
-          overallProgressPct: typeof rawOverall === 'number' && Number.isFinite(rawOverall) ? rawOverall : undefined,
-          commanderNodeId,
-          totalCommits: typeof ledger.commits === 'number' ? ledger.commits : undefined,
-          totalHandoffs: typeof ledger.handoffs === 'number' ? ledger.handoffs : undefined,
-          totalArtifacts: typeof ledger.artifacts === 'number' ? ledger.artifacts : undefined,
-          testFileCount: fileBreakdown?.tests,
-          testsPassedConfirmed,
-          testsPassedCount,
-          fileBreakdown,
-          hourlyPulse: parseExternalHourly(raw.hourly_pulse ?? raw.pulse ?? raw.sprint_hours),
-          screenCount: pages?.length,
-          revisionCount: pages?.reduce((n, p) => n + (p.revisions?.length ?? 0), 0),
-          replayPlan,
-          replayEvents,
-          stages: parseExternalStages(raw.stages ?? raw.milestones),
-          groups: parseExternalGroups(raw.groups),
-          members: parseExternalMembers(raw.members ?? raw.nodes),
-          items: parseExternalItems(raw.items ?? raw.tasks ?? raw.requirements),
-          events: parsedEvents,
-          edges: parseExternalEdges(raw.edges ?? raw.handoffs),
-          pages,
-        };
-      } catch {
-        return null;
-      } finally {
-        clearTimeout(timer);
-        signal.removeEventListener('abort', onAbort);
-      }
-    },
-    async fetchPageAt(screen: string, ts: string, signal: AbortSignal): Promise<StudioPageAtResult | null> {
-      if (!screen.trim() || !ts.trim()) return null;
-      const ctrl = new AbortController();
-      const onAbort = () => ctrl.abort();
-      signal.addEventListener('abort', onAbort, { once: true });
-      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-      const doFetch = opts.fetcher ?? globalThis.fetch;
-      const q = new URLSearchParams({ screen: screen.trim(), ts: ts.trim() });
-      const url = `${cleanBase}/api/screen/page-at?${q.toString()}`;
-      try {
-        const res = await doFetch(url, { signal: ctrl.signal });
-        if (!res.ok) return null;
-        return {
-          screen: screen.trim(),
-          ts: ts.trim(),
-          url,
-          commit: res.headers.get('x-page-commit')?.trim() || null,
-          pageTs: res.headers.get('x-page-ts')?.trim() || null,
-        };
-      } catch {
-        return null;
-      } finally {
-        clearTimeout(timer);
-        signal.removeEventListener('abort', onAbort);
-      }
+    fetchSnapshotWithStatus,
+    async fetchSnapshot(signal: AbortSignal, dept?: Pick<StudioOrgOption, 'id' | 'name' | 'pathLabel'>): Promise<StudioExternalSnapshot | null> {
+      const outcome = await fetchSnapshotWithStatus(signal, dept);
+      return outcome.kind === 'ok' ? outcome.snapshot : null;
     },
   };
+}
+
+/**
+ * Build default authenticated Studio live-screen adapters for the signed-in desktop session (#6349 P0).
+ * Uses ONLY the trusted authenticated CommHub / Dashboard server URL (`cfg.serverUrl` + Bearer token);
+ * NEVER hardcodes unauthenticated direct hosts. Gracefully degrades with explicit status on 401/403/offline.
+ */
+export function createDefaultStudioExternalAdapters(
+  cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'>,
+  opts?: { fetcher?: typeof fetch; apiPrefix?: string },
+): StudioExternalAdapter[] {
+  const serverUrl = cfg.serverUrl?.trim() ?? '';
+  const token = cfg.token?.trim() ?? '';
+  if (!/^https?:\/\/[^/\s]+/i.test(serverUrl) || !token) return [];
+  return [
+    createHttpStudioAdapter({
+      id: 'hub-mes-live',
+      baseUrl: serverUrl,
+      token,
+      networkId: cfg.networkId,
+      apiPrefix: opts?.apiPrefix ?? DEFAULT_STUDIO_MES_API_PREFIX,
+      matchPattern: /\bmes\b|mes系统/i,
+      timeoutMs: 4500,
+      fetcher: opts?.fetcher,
+    }),
+  ];
 }

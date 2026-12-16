@@ -8,12 +8,16 @@ import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
 import {
   STUDIO_DIM_OPACITY,
+  buildNodeObstacleBox,
   buildStudioTopology,
+  computeEffectiveFontSize,
   computeFitScale,
   computeOpenArc270,
   computeSankeyPath,
   computeStudioHighlight,
   computeStudioProgressStages,
+  countCurveObstacleCollisions,
+  type StudioObstacleBox,
 } from './studio-canvas-model';
 import {
   computeStudioMetrics,
@@ -338,6 +342,118 @@ test('click-avatar highlight keeps selected + direct neighbors at 100% and dims 
   // Responsive fit scale stays bounded
   assert.equal(computeFitScale(1000, 500, 1200, 600), 1.15);
   assert.equal(computeFitScale(2000, 1000, 600, 300), 0.55);
+});
+
+test('#6349 P1-2 obstacle-avoiding curves clear collinear middle node, 21-node MES, and 495-node org with 0 collisions, and keep effective font >= 11px', () => {
+  // Exact designer algorithm example: 3 collinear points (100,150) -> (500,150) with obstacle at (300,150)
+  const midObstacle: StudioObstacleBox = { id: 'mid', x: 236, y: 89, width: 128, height: 122 };
+  const collinear = computeSankeyPath(
+    { cx: 100, cy: 150, nodeId: 'left', x: 36, y: 89, width: 128, height: 122 },
+    { cx: 500, cy: 150, nodeId: 'right', x: 436, y: 89, width: 128, height: 122 },
+    3,
+    [midObstacle],
+  );
+  assert.equal(
+    countCurveObstacleCollisions(collinear.pathD, [midObstacle]),
+    0,
+    'curve between (100,150) and (500,150) must detour around middle obstacle (300,150) with 0 collisions',
+  );
+
+  // Full 21-node 8-group MES layout: every link must have 0 collisions with non-endpoint nodes
+  const mesNodes: StudioMember[] = [
+    { nodeId: 'cmd', alias: 'MES-负责人', displayName: 'MES-负责人', status: 'working', departmentId: 'd_mes', runtime: null, model: null, progressPct: 92, isCommander: true },
+    ...Array.from({ length: 20 }, (_, i) => ({
+      nodeId: `m_${i + 1}`,
+      alias: `dev-${i + 1}`,
+      displayName: `员工${i + 1}`,
+      status: (i % 3 === 0 ? 'working' : 'online') as 'working' | 'online',
+      departmentId: 'd_mes',
+      runtime: null,
+      model: null,
+      progressPct: 80,
+      groupId: `g_${(i % 8) + 1}`,
+      groupName: `分组${(i % 8) + 1}`,
+    })),
+  ];
+  const mesSnap: StudioExternalSnapshot = {
+    source: 'external',
+    adapterId: 'mes',
+    commanderNodeId: 'cmd',
+    members: mesNodes,
+    edges: [
+      { from: 'cmd', to: 'm_1', weight: 4, kind: 'task.dispatch' },
+      { from: 'm_1', to: 'm_12', weight: 3, kind: 'git.push' },
+      { from: 'm_2', to: 'm_19', weight: 5, kind: 'git.merge' },
+      { from: 'm_5', to: 'm_17', weight: 2, kind: 'task.ack' },
+      { from: 'm_20', to: 'cmd', weight: 6, kind: 'git.merge' },
+    ],
+  };
+  const mesLayout = buildStudioTopology({
+    members: [],
+    requirements: [],
+    metrics: computeStudioMetrics([], [], mesSnap),
+    orgData: null,
+    selectedOrgId: 'd_mes',
+    liveFlowEvents: [],
+    liveFlowEdges: [],
+    externalSnapshot: mesSnap,
+    defaultGroupName: 'Team',
+  });
+  const mesObstacles = mesLayout.allNodes.map(buildNodeObstacleBox);
+  for (const link of mesLayout.links) {
+    const hits = countCurveObstacleCollisions(link.pathD, mesObstacles, new Set([link.fromNodeId, link.toNodeId]));
+    assert.equal(hits, 0, `MES link ${link.id} collided with ${hits} non-endpoint node(s)`);
+  }
+
+  // Large 495-node org smoke check: non-endpoint obstacle collisions stay 0
+  const bigMembers: StudioMember[] = Array.from({ length: 495 }, (_, i) => ({
+    nodeId: `big_${i}`,
+    alias: `big_${i}`,
+    displayName: `节点${i}`,
+    status: i % 4 === 0 ? 'working' : 'online',
+    departmentId: `dept_${i % 12}`,
+    runtime: null,
+    model: null,
+    progressPct: 75,
+    isCommander: i === 0,
+  }));
+  const bigLayout = buildStudioTopology({
+    members: bigMembers,
+    requirements: [],
+    metrics: computeStudioMetrics(bigMembers, [], null),
+    orgData: {
+      departments: Array.from({ length: 12 }, (_, i) => ({
+        id: `dept_${i}`,
+        name: `部门${i}`,
+        parent_id: null,
+        leader_user_id: null,
+        sort: i,
+        member_count: 42,
+      })),
+      members: [],
+    },
+    selectedOrgId: 'all',
+    liveFlowEvents: [],
+    liveFlowEdges: [
+      { from_name: 'big_0', to_name: 'big_120', count: 3, replied_count: 2, deliverable_count: 1, latest_task_id: 't1', latest_at: '2026-12-16T01:00:00Z', latest_preview: 'handoff', latest_status: 'replied' },
+      { from_name: 'big_10', to_name: 'big_350', count: 2, replied_count: 1, deliverable_count: 0, latest_task_id: 't2', latest_at: '2026-12-16T01:05:00Z', latest_preview: 'sync', latest_status: 'working' },
+    ],
+    externalSnapshot: null,
+    defaultGroupName: 'Team',
+  });
+  const bigObstacles = bigLayout.allNodes.map(buildNodeObstacleBox);
+  for (const link of bigLayout.links) {
+    const hits = countCurveObstacleCollisions(link.pathD, bigObstacles, new Set([link.fromNodeId, link.toNodeId]));
+    assert.equal(hits, 0, `495-node link ${link.id} collided with ${hits} non-endpoint node(s)`);
+  }
+
+  // Minimum effective font size >= 11px even at lowest fit scale 0.55
+  for (const sc of [0.55, 0.72, 0.85, 1.0, 1.15]) {
+    const eff10 = computeEffectiveFontSize(10, sc) * sc;
+    const eff11 = computeEffectiveFontSize(11, sc) * sc;
+    assert(eff10 >= 11, `effective font at scale ${sc} must be >= 11px (got ${eff10})`);
+    assert(eff11 >= 11, `effective font at scale ${sc} must be >= 11px (got ${eff11})`);
+  }
 });
 
 test('source guard enforces zero hardcoded 199/200/86%, copy redlines, and canvas wiring', () => {
