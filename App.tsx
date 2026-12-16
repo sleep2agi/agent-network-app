@@ -1923,8 +1923,10 @@ function RailButton({ tab, active, studio, hovered, onHover, onPress, styles, ex
         style={state => {
           const surface = railSurface({ active, hovered: (state as { hovered?: boolean }).hovered, focused: (state as { focused?: boolean }).focused, pressed: state.pressed });
           return [styles.railButton,
-            surface === 'active' && (studio ? { backgroundColor: STUDIO_PALETTE.blueSoft } : styles.railButtonActive),
-            surface === 'hover' && (studio ? { backgroundColor: STUDIO_PALETTE.cardHoverBg } : styles.railButtonHover)];
+            surface === 'active' && styles.railButtonActive,
+            surface === 'hover' && styles.railButtonHover,
+            studio && surface === 'active' && { backgroundColor: STUDIO_PALETTE.blueSoft },
+            studio && surface === 'hover' && { backgroundColor: STUDIO_PALETTE.cardHoverBg }];
         }}
       >
         <Ionicons name={railIconFor(tab, active ? tab.key : '') as keyof typeof Ionicons.glyphMap} size={22}

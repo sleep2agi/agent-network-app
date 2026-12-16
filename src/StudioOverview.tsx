@@ -1,11 +1,11 @@
 import { useId, useMemo, useState } from 'react';
 import { Pressable, View } from 'react-native';
-import Svg, { Circle, Defs, G, Path, Pattern, Polygon, Rect } from 'react-native-svg';
+import Svg, { Circle, Defs, G, Path, Pattern, Polygon, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { StudioOpenArcAvatar } from './StudioTopologyCanvas';
 import { useTranslation } from './i18n-react';
 import { studioOverview } from './studio-layout';
 import type { StudioTopologyLayout } from './studio-canvas-model';
-import { pickStudioGroupAccent, STUDIO_PALETTE as P } from './studio-palette';
+import { STUDIO_PALETTE as P } from './studio-palette';
 import { radius } from './theme';
 import { Text } from './ui-text';
 
@@ -21,34 +21,43 @@ export default function StudioOverview({ topology, selectedId, onSelect, onClear
   const [{ width, height }, setSize] = useState({ width: 0, height: 0 });
   const { visible, links } = useMemo(() => studioOverview(topology, selectedId), [topology, selectedId]);
   const direction = useMemo(() => new Set(links.map(l => JSON.stringify([l.fromNodeId, l.toNodeId]))), [links]);
-  const portrait = width < 530;
-  const compact = height < 338;
-  const tileWidth = Math.floor(Math.min(238, width * (portrait ? 0.3 : 0.266)));
-  const groups = useMemo(() => new Map(topology.groups.map((group, index) =>
-    [group.id, { name: group.name, accent: pickStudioGroupAccent(index) }])), [topology.groups]);
+  const portrait = width < 520;
+  const compact = height < 360;
+  const dense = compact || portrait;
+  const yInset = dense ? 12 : 22;
+  const tileWidth = Math.min(184, Math.floor(width * (portrait ? 0.31 : 0.25)));
+  const peerSize = Math.max(32, Math.floor(Math.min(76, height * (dense ? 0.135 : 0.144), width * 0.15)));
+  const mainSize = Math.min(112, Math.round(peerSize * 1.45));
+  const groups = useMemo(() => new Map(topology.groups.map(g => [g.id, g.name])), [topology.groups]);
   const central = visible[0];
+  const spokes = useMemo(() => links.filter(l => l.fromNodeId === central?.nodeId ||
+    l.toNodeId === central?.nodeId), [central, links]);
   const tileOffsets = useMemo(() => {
-    // Incoming and outgoing neighbors flank the most connected participant.
-    const incoming = new Set(links.filter(l => l.toNodeId === central?.nodeId).map(l => l.fromNodeId));
+    // Keep the center fixed as panels change. Each spoke meets the rim of
+    // a portrait, leaving the name and the entire status line below clear.
+    const incoming = new Set(spokes.filter(l => l.toNodeId === central?.nodeId).map(l => l.fromNodeId));
     const sorted = visible.slice(1).sort((a, b) => Number(incoming.has(b.nodeId)) - Number(incoming.has(a.nodeId)));
     const split = Math.ceil(sorted.length / 2);
-    const positions = new Map<string, { x: number; y: number }>();
-    if (central) positions.set(central.nodeId, { x: width / 2, y: height / 2 });
+    const positions = new Map<string, { x: number; y: number; size: number }>();
+    if (central) positions.set(central.nodeId, { x: width / 2, y: height / 2 - yInset, size: mainSize });
     for (const [side, nodes] of [sorted.slice(0, split), sorted.slice(split)].entries()) {
       nodes.forEach((n, i) => {
         const fraction = (i + 0.5) / nodes.length;
-        const inset = portrait ? Math.min(70, height * 0.17) : tileWidth / 2 + width * 0.05;
+        const x = Math.max(tileWidth / 2 + 8, width * (0.139 + Math.abs(0.5 - fraction) * 0.215));
+        const y = Math.min(height * 0.19, peerSize / 2 + 32);
+        const rowH = peerSize + (dense ? 32 : 54);
+        const offsetY = Math.max(peerSize / 2 + 10, Math.min(height - rowH + peerSize / 2 - 6, height * fraction - yInset));
         positions.set(n.nodeId, portrait
-          ? { x: width * fraction, y: side === 0 ? inset : height - inset }
-          : { x: side === 0 ? inset : width - inset, y: height * fraction });
+          ? { x: width * fraction, y: side === 0 ? y : height - y - 20, size: peerSize }
+          : { x: side === 0 ? x : width - x, y: offsetY, size: peerSize });
       });
     }
     return positions;
-  }, [links, central, visible, width, height, portrait, tileWidth]);
+  }, [spokes, central, visible, width, height, portrait, tileWidth, mainSize, peerSize, dense, yInset]);
   // Use the unused space above and below the focus node for at most two
   // handoffs. Keep their direction, and never infer activity from the org tree.
   const callouts = useMemo(() => {
-    if (height < 430 || width < 760 || !central) return [];
+    if (height < 404 || width < 708 || !central) return [];
     const seen = new Set<string>();
     const names = new Map(visible.map(n => [n.nodeId, n.displayName]));
     return links.flatMap(link => {
@@ -60,7 +69,7 @@ export default function StudioOverview({ topology, selectedId, onSelect, onClear
     });
   }, [central, height, links, visible, width]);
   const lineColor = (action: string) => action === 'ack' ? P.emerald : action === 'push_branch' ? P.purple :
-    action === 'merge' ? P.amber : P.blue;
+    action === 'merge' ? P.emerald : P.blue;
 
   return (
     <Pressable testID="studio-overview" style={{ flex: 1, minHeight: 0, backgroundColor: P.canvasBg, overflow: 'hidden' }}
@@ -71,52 +80,64 @@ export default function StudioOverview({ topology, selectedId, onSelect, onClear
       {width > 0 && height > 0 ? <>
         <Svg width={width} height={height} pointerEvents="none" style={{ position: 'absolute' }}>
           <Defs>
-            <Pattern id={dots} patternUnits="userSpaceOnUse" x="0" y="0" width={28} height={28}>
-              <Path d="M0 28 V0 H28" fill="none" stroke={P.gridLine} strokeWidth={1} />
-              <Circle cx={0} cy={0} r={2} fill={P.gridDot} />
+            <Pattern id={dots} patternUnits="userSpaceOnUse" x="0" y="0" width={22} height={22}>
+              <Circle cx={1} cy={1} r={0.87} fill={P.gridDot} />
             </Pattern>
+            <RadialGradient id={dots + 'field'} cx="50%" cy="50%" r="50%">
+              <Stop offset={0} stopColor={P.blue} stopOpacity={0.155} />
+              <Stop offset={0.65} stopColor={P.blue} stopOpacity={0.045} />
+              <Stop offset={1} stopColor={P.blue} stopOpacity={0} />
+            </RadialGradient>
           </Defs>
+          <Rect width={width} height={height} fill={`url(#${dots}field)`} />
           <Rect width={width} height={height} fill={`url(#${dots})`} />
-          {links.filter(link => link.fromNodeId === central?.nodeId || link.toNodeId === central?.nodeId).map(link => {
+          {central && [0.67, 0.82, 1.46].map((r, i) => (
+            <Circle key={r} cx={width / 2} cy={height / 2 - yInset} r={mainSize * r}
+              stroke={P.cyan} strokeWidth={1} strokeOpacity={i ? 0.09 : 0.18}
+              strokeDasharray={i === 2 ? '2,6' : undefined} fill="none" />
+          ))}
+          {spokes.map(link => {
             const from = tileOffsets.get(link.fromNodeId)!;
             const to = tileOffsets.get(link.toNodeId)!;
-            const dx = to.x - from.x, dy = to.y - from.y;
             const color = lineColor(link.action);
-            const bend = 0.54;
-            // Opposite directions need their own lane to keep the arrowheads legible.
-            const lane = direction.has(JSON.stringify([link.toNodeId, link.fromNodeId])) ? 10 : 0;
-            const length = Math.hypot(dx, dy) || 1;
-            const sx = -dy / length * lane, sy = dx / length * lane;
-            const ax = (portrait ? from.x : from.x + dx * bend) + sx;
-            const ay = (portrait ? from.y + dy * bend : from.y) + sy;
-            const bx = (portrait ? to.x : to.x - dx * bend) + sx;
-            const by = (portrait ? to.y - dy * bend : to.y) + sy;
-            const mid = { x: (from.x + to.x) / 2 + sx * 0.75, y: (from.y + to.y) / 2 + sy * 0.75 };
-            const angle = Math.atan2(dy + by - ay, dx + bx - ax) * 180 / Math.PI;
-            const d = `M ${from.x} ${from.y} C ${ax} ${ay} ${bx} ${by} ${to.x} ${to.y}`;
+            const lit = !hoveredId || link.fromNodeId === hoveredId || link.toNodeId === hoveredId;
+            const lane = direction.has(JSON.stringify([link.toNodeId, link.fromNodeId])) ? 9 : 0;
+            const sign = portrait ? Math.sign(to.y - from.y) : Math.sign(to.x - from.x);
+            const startX = from.x + (portrait ? lane : from.size / 2 + 4) * sign;
+            const endX = to.x + (portrait ? lane : -to.size / 2 - 4) * sign;
+            const startY = from.y + (portrait ? from.size / 2 + 4 : lane) * sign;
+            const endY = to.y + (portrait ? -to.size / 2 - 4 : lane) * sign;
+            const mx = (startX + endX) / 2, my = (startY + endY) / 2;
+            const cx1 = portrait ? startX : mx, cy1 = portrait ? my : startY;
+            const cx2 = portrait ? endX : mx, cy2 = portrait ? my : endY;
+            const angle = Math.atan2(endY + cy2 - startY - cy1, endX + cx2 - startX - cx1) * 180 / Math.PI;
+            const d = `M ${startX} ${startY} C ${cx1} ${cy1} ${cx2} ${cy2} ${endX} ${endY}`;
             return (
-              <G key={link.id}>
-                <Path d={d} fill="none" stroke={color} strokeOpacity={0.09} strokeWidth={Math.min(9, link.glowWidth)} />
-                <Path testID={`studio-spoke-${link.id}`} d={d} fill="none" stroke={color} strokeOpacity={0.85} strokeWidth={Math.min(2.5, 1.2 + link.weight * 0.22)} />
-                <G transform={`translate(${mid.x},${mid.y}) rotate(${angle})`}>
-                  <Circle r={7} fill={P.canvasBg} stroke={color} strokeWidth={1.4} />
-                  <Polygon points="-2.5,-4 4,0 -2.5,4" fill={color} />
+              <G key={link.id} opacity={lit ? 1 : 0.19}>
+                <Path d={d} fill="none" stroke={color} strokeOpacity={0.105} strokeWidth={Math.min(9, link.glowWidth + 2)} />
+                <Path testID={`studio-spoke-${link.id}`} d={d} fill="none" stroke={color}
+                  strokeOpacity={0.85} strokeWidth={Math.min(3, 1.25 + link.weight * 0.2)} />
+                <Circle cx={startX} cy={startY} r={2} fill={color} />
+                <Circle cx={endX} cy={endY} r={3.25} fill={color} />
+                <Circle cx={endX} cy={endY} r={1.6} fill={P.textBright} />
+                <G transform={`translate(${mx},${my}) rotate(${angle})`}>
+                  <Polygon points="-4,-5 5,0 -4,5 -2,0" fill={color} />
                 </G>
               </G>
             );
           })}
         </Svg>
         {callouts.map(({ link, peer, from, to }, index) => {
-          const w = Math.min(298, width * 0.31);
+          const w = Math.min(266, width * 0.296);
           const color = lineColor(link.action);
           return (
             <Pressable key={link.id} testID={`studio-overview-event-${index}`} accessibilityRole="button"
               accessibilityLabel={from + ' → ' + to + ' · ' + link.label}
               onPress={() => onSelect(peer)} style={({ pressed }) => ({
                 position: 'absolute', width: w, left: (width - w) / 2,
-                ...(index === 0 ? { top: 18 } : { bottom: 18 }),
-                borderColor: P.border, borderWidth: 1,
-                borderRadius: radius.item, paddingHorizontal: 10, paddingVertical: 8, gap: 5,
+                ...(index === 0 ? { top: 14 } : { bottom: 16 }),
+                borderColor: P.borderBright, borderWidth: 1,
+                borderRadius: radius.item, paddingHorizontal: 12, paddingVertical: 9, gap: 5,
                 backgroundColor: pressed ? P.cardHoverBg : P.calloutCardBg,
               })}>
               <Text fixedSize numberOfLines={1} style={{ color, fontSize: 11 }}>{from} → {to}</Text>
@@ -137,50 +158,36 @@ export default function StudioOverview({ topology, selectedId, onSelect, onClear
           const working = node.isWorkingLive || node.member.status === 'working';
           const status = node.isFaulted || node.member.status === 'offline' ? t('studio.nodeFaulted') :
             working ? t('studio.nodeWorkingLive') : t('studio.nodeStatusOnline');
-          const group = node.groupId ? groups.get(node.groupId) : undefined;
-          const accent = focus ? pickStudioGroupAccent(4) : group?.accent ?? pickStudioGroupAccent(0);
-          const color = node.isFaulted || node.member.status === 'offline' ? P.textSecondary : working ? P.cyan : P.emerald;
-          const boxWidth = focus ? Math.min(188, width * (portrait ? 0.6 : 0.24)) : tileWidth;
-          const boxHeight = focus ? Math.min(200, height * (portrait ? 0.32 : 0.52)) : Math.min(124, height * 0.276);
-          const vertical = focus || portrait;
-          const showTeam = !portrait && !compact;
-          const avatar = focus ? Math.min(82, boxHeight * 0.45) : compact ? 38 : 52;
+          const team = node.groupId ? groups.get(node.groupId) : node.member.role;
+          const hue = node.isFaulted ? P.fault : working ? P.cyan : P.emerald;
+          const boxWidth = focus ? Math.min(190, width * (portrait ? 0.58 : 0.26)) : tileWidth;
+          const showMeta = focus || !dense;
           return (
             <Pressable key={node.nodeId} testID={`studio-overview-node-${node.nodeId}`}
               accessibilityRole="button" accessibilityState={{ selected }}
-              accessibilityLabel={`${node.displayName} · ${status} · ${node.progressPct}%`}
+              accessibilityLabel={[node.displayName, team, status, node.progressPct + '%'].filter(Boolean).join(' · ')}
               onPress={() => onSelect(node.nodeId)}
               onHoverIn={() => setHoveredId(node.nodeId)} onHoverOut={() => setHoveredId(null)}
               style={({ pressed }) => ({
-                position: 'absolute', left: pos.x - boxWidth / 2, top: pos.y - boxHeight / 2,
-                width: boxWidth, height: boxHeight, overflow: 'hidden',
-                borderRadius: radius.control, borderWidth: 1,
-                borderColor: selected || hovered ? accent.stroke : focus ? P.amberBorder : P.border,
-                backgroundColor: pressed || hovered ? P.cardHoverBg : focus ? P.cardBg : P.panelBg,
+                position: 'absolute', left: pos.x - boxWidth / 2, top: pos.y - pos.size / 2,
+                width: boxWidth, alignItems: 'center', opacity: pressed ? 0.72 : 1,
               })}>
-              {showTeam && (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10,
-                  height: 30, paddingTop: 3 }}>
-                  <View style={{ width: 3, height: 11, borderRadius: radius.mark, backgroundColor: accent.bar }} />
-                  <Text numberOfLines={1} style={{ color: P.textSecondary, fontSize: 12, fontWeight: '500', flex: 1 }}>
-                    {group?.name || node.member.role || (focus ? t('studio.focusNode') : node.code)}
+              <View style={{ borderRadius: radius.pill, backgroundColor: P.canvasBg }}>
+                <StudioOpenArcAvatar alias={node.alias} size={pos.size} strokeWidth={focus ? 4 : 3}
+                  progressPct={node.progressPct} tone={node.tone} isFaulted={node.isFaulted}
+                  isSelected={selected || hovered} testIDPrefix={`studio-focus-arc-${node.nodeId}`} />
+              </View>
+              <Text fixedSize numberOfLines={1} style={{ color: hovered ? P.cyan : P.textBright, maxWidth: '100%',
+                fontWeight: '600', fontSize: focus ? 17 : dense ? 12 : 14, lineHeight: focus ? 24 : dense ? 18 : 21,
+                marginTop: focus ? 6 : dense ? 1 : 3 }}>{node.displayName}</Text>
+              {showMeta && (
+                <View style={{ flexDirection: 'row', marginTop: 3, alignItems: 'center', gap: 5, maxWidth: '100%' }}>
+                  <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: hue }} />
+                  <Text fixedSize numberOfLines={1} style={{ color: P.textSecondary, fontSize: 12, lineHeight: 17, flexShrink: 1 }}>
+                    {team && team !== node.displayName ? team + ' · ' : ''}{status}
                   </Text>
-                  <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: color }} />
                 </View>
               )}
-              <View style={{ flex: 1, flexDirection: vertical ? 'column' : 'row', paddingHorizontal: vertical ? 4 : 10,
-                alignItems: 'center', justifyContent: 'center', gap: vertical ? 5 : 10 }}>
-                <StudioOpenArcAvatar alias={node.alias} size={avatar} strokeWidth={focus ? 4 : 3}
-                  progressPct={node.progressPct} tone={node.tone} isFaulted={node.isFaulted}
-                  isSelected={selected} testIDPrefix={`studio-focus-arc-${node.nodeId}`} />
-                <View style={{ ...(vertical ? { width: '100%' } : { flex: 1 }), minWidth: 0, gap: 4 }}>
-                  <Text fixedSize numberOfLines={1} style={{ color: P.textBright, fontWeight: '600', fontSize: focus ? 16 : 14,
-                    textAlign: vertical ? 'center' : 'left' }}>{node.displayName}</Text>
-                  {!portrait && (
-                    <Text fixedSize numberOfLines={1} style={{ color: P.textSecondary, fontSize: 12, textAlign: vertical ? 'center' : 'left' }}>{status}</Text>
-                  )}
-                </View>
-              </View>
             </Pressable>
           );
         })}
