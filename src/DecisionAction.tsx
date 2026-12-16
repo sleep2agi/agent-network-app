@@ -84,7 +84,14 @@ function Suggestion({ cfg, active, scene, text, evidence, exclude, projectId, gr
   const long = text.length > 1200 || (evidence?.length ?? 0) > 1200;
   const footer = <>
     {error ? <Hint error>{error}</Hint> : null}
-    {pick ? <PluginButton id="decision-use" disabled={busy}
+    {review && result ? <View style={{ flexDirection: 'row', gap: 10 }}>
+      {pick ? <View style={{ flex: 1 }}>
+        <PluginButton id="decision-use" kind="secondary" disabled={busy} label={t(copied ? 'dec.copied' : 'dec.copy')} action={() => void apply()} />
+      </View> : null}
+      <View style={{ flex: 1 }}>
+        <PluginButton id="decision-back-to-chat" label={t('dec.backToChat')} action={close} />
+      </View>
+    </View> : pick ? <PluginButton id="decision-use" disabled={busy}
       label={t(scene === 'assignment' ? 'dec.adopt' : scene === 'skill' ? 'dec.insert' : copied ? 'dec.copied' : 'dec.copy')} action={() => void apply()} />
       : <PluginButton id="decision-ask" label={busy ? '…' : remote ? t('dec.external', { provider: t('dec.' + active.engine) }) : t('dec.suggest')}
           disabled={busy || !excerpt.trim() || (review && !proof.trim())} action={() => void ask()} />}
@@ -95,17 +102,26 @@ function Suggestion({ cfg, active, scene, text, evidence, exclude, projectId, gr
       disabled={busy} change={v => { changed(); setExcerpt(v); }} />
     {review ? <PluginInput id="decision-evidence" multiline label={t('dec.evidence')} value={proof}
       disabled={busy} change={v => { changed(); setProof(v); }} /> : null}
-    <Hint>{remote ? t('dec.remote') : t('dec.local.note')}</Hint>
+    {review && result ? null : <Hint>{remote ? t('dec.remote') : t('dec.local.note')}</Hint>}
     {result ? <View testID="decision-result" accessibilityLiveRegion="polite" style={{ backgroundColor: colors.subtleFill, padding: 14, gap: 9, borderRadius: radius.surface }}>
-      {review ? <Text style={{ fontWeight: '600', color: colors.text, lineHeight: 21 }}>
-        {t(remote ? 'dec.' + result.verdict : result.verdict === 'missing' ? 'dec.localMissing' : 'dec.localUnclear')}</Text> : null}
+      {review ? <>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Ionicons name="document-text-outline" size={16} color={colors.accent} />
+          <Text style={{ fontSize: 13, color: colors.accent, fontWeight: '600', flexShrink: 1 }}>
+            {t('dec.reviewResult', { engine: t('dec.' + active.engine) })}
+          </Text>
+        </View>
+        <Text style={{ fontSize: 15, fontWeight: '600', color: colors.text, lineHeight: 22 }}>
+          {t(remote ? 'dec.' + result.verdict : result.verdict === 'missing' ? 'dec.localMissing' : 'dec.localUnclear')}
+        </Text>
+      </> : null}
       {pick ? <>
         {review ? <Hint>{t('dec.reviewer')}</Hint> : null}
         <Text selectable style={{ fontSize: 17, fontWeight: '600', color: colors.text }}>{pick.label}</Text>
         {pick.detail ? <Hint>{pick.detail}</Hint> : null}
         {result.count === 1 ? <Hint>{t('dec.sole')}</Hint> : null}
         {scene === 'group' ? <Hint>{t('dec.notSent')}</Hint> : null}
-      </> : <Hint>{t(scene === 'skill' ? 'dec.noSkill' : result.count ? 'dec.uncertain' : remote ? 'dec.noTag' : 'dec.empty')}</Hint>}
+      </> : review ? <Hint>{t('dec.noReviewer')}</Hint> : <Hint>{t(scene === 'skill' ? 'dec.noSkill' : result.count ? 'dec.uncertain' : remote ? 'dec.noTag' : 'dec.empty')}</Hint>}
     </View> : null}
   </PluginSheet>;
 }
