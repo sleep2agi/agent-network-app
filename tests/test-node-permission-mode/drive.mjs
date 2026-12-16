@@ -244,7 +244,8 @@ async function run(vp, viewport, ua, theme, phone) {
     oneRow: optsOk && Math.max(...geo.opts.map(o => o.cy)) - Math.min(...geo.opts.map(o => o.cy)) <= 1,
     sameHeight: optsOk && Math.max(...geo.opts.map(o => o.h)) - Math.min(...geo.opts.map(o => o.h)) <= 0.5,
     adjacent: optsOk && Math.abs(geo.opts[0].r - geo.opts[1].l) <= 1.5 && Math.abs(geo.opts[1].r - geo.opts[2].l) <= 1.5,
-    painted: descs.every((d, i) => d?.painted && String(d.text).startsWith(expectDesc[i])),
+    // A sliver below the toggle used to pass even with most of the text clipped.
+    painted: descs.every((d, i) => d?.painted && d.h >= 19 && String(d.text).startsWith(expectDesc[i])),
   };
   record(tag, `2 layout (${phone ? 'phone cards' : 'desktop segmented'})`, { ...layoutChecks, normalChecked: geo.opts[0]?.checked === 'true' }, { opts: geo.opts.map(r), docW: geo.docW, vw: geo.vw });
   await page.screenshot({ path: join(OUT, `${tag}-1-section.png`) });

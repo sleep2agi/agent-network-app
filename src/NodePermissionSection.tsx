@@ -11,7 +11,7 @@
 // 名单里的节点从网络的节点列表里勾,手填只是补充。报表只有网络 owner / admin 读得到(别人 403 ⇒ 不显示那一行)。
 //
 // 样式约定同 NodeModelSection:colors 用 live binding、不解构;卡片 colors.card / radius.surface / spacing.lg。
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
 
@@ -176,6 +176,16 @@ export default function NodePermissionSection({ cfg, node, compact, onChanged }:
   const selected = optionFor(mode);
   const label = (e: string) => entryLabel(e, choices, humans, depts);
   const showInbox = inboxSupported === true;
+  const modePicker = useRef<View>(null);
+  // The advanced toggle can sit on the last visible line. Reveal the newly
+  // opened desktop options and their summary without moving keyboard focus.
+  useEffect(() => {
+    if (!advancedOpen || !showInbox || layout !== 'segmented') return;
+    const el = modePicker.current;
+    if (typeof HTMLElement !== 'undefined' && el instanceof HTMLElement) {
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [advancedOpen, layout, showInbox]);
   const strict = isStrict(inbox);
   const card = { backgroundColor: colors.card, borderRadius: radius.surface, padding: spacing.lg, gap: spacing.md } as const;
 
@@ -226,7 +236,7 @@ export default function NodePermissionSection({ cfg, node, compact, onChanged }:
         <CardHeader icon="arrow-up-circle-outline" title={t('nodePerm.send.title')} hint={t('nodePerm.send.hint')} />
         <Text style={{ color: colors.textMuted, fontSize: typeScale.small }}>{t('nodePerm.mode.label')}</Text>
         {layout === 'segmented' ? (
-          <View style={{ gap: spacing.md }} testID="node-perm-segmented">
+          <View ref={modePicker} style={{ gap: spacing.md }} testID="node-perm-segmented">
             <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', borderWidth: 1, borderColor: colors.border, borderRadius: radius.control, overflow: 'hidden', alignSelf: 'flex-start' }}>
               {options.map((o, i) => {
                 const active = o.mode === mode;

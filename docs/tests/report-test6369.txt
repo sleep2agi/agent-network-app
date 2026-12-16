@@ -18,3 +18,13 @@ Follow-up on the combined web export
 PASS  tests/test-chat-info-panel/drive.mjs 148/148. Desktop verifies the accessible
       node information label, painted alias and active section for every route.
       Phone keeps the visible title check. Both layouts verify return to chat.
+
+Permissions on the shorter desktop header
+The advanced toggle could be on the last visible line at 1440x900. The
+selected mode's summary had 3 of 20 px visible on the base export and
+0 of 20 on the compact header. After expansion the desktop mode picker
+now scrolls just far enough to expose the summary. Measured 20 of 20 px,
+with the test's visibility requirement raised from 1 to 19 px.
+PASS  tests/test-node-permission-mode/drive.mjs split by theme to keep each
+      run short, 30 cases light + 30 dark covering desktop and phone.
+PASS  permission model and presets, pane header, web export and typecheck.
