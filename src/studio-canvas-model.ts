@@ -103,6 +103,7 @@ export interface StudioCanvasHub {
   kpis: StudioHubKpi[];
   mergePulse: boolean;
   mergeCount: number;
+  hasMergeLedger?: boolean;
 }
 
 export interface StudioObstacleBox {
@@ -306,7 +307,7 @@ function deriveNodeCode(member: StudioMember, index: number, isCommander: boolea
   if (member.code && member.code.trim()) return member.code.trim();
   if (isCommander) return 'CMD-01';
   const ascii = member.alias.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
-  if (ascii.length >= 2) return `${ascii.slice(0, 3)}-${String(index + 1).padStart(2, '0')}`;
+  if (/^[A-Z][A-Z0-9]/.test(ascii)) return `${ascii.slice(0, 3)}-${String(index + 1).padStart(2, '0')}`;
   return `AG-${String(index + 1).padStart(2, '0')}`;
 }
 
@@ -1161,7 +1162,7 @@ export function buildStudioTopology(input: {
     nodeById.set(hubNode.nodeId, hubNode);
 
     const ext = input.externalSnapshot;
-    const mergeCount = activeActions.merge;
+    const mergeCount = ext?.totalMerges ?? activeActions.merge;
     const handoffMetric = ext?.totalHandoffs ?? rawLinks.reduce((s, l) => s + l.weight, 0);
     const kpis: StudioHubKpi[] = ext
       ? [
@@ -1188,6 +1189,7 @@ export function buildStudioTopology(input: {
       roleLine: commander.role?.trim() || `${hubNode.code}`,
       kpis,
       mergePulse: mergeCount > 0,
+      hasMergeLedger: ext?.totalMerges != null,
       mergeCount,
     };
     maxBottomY = Math.max(maxBottomY, hubY + HUB_H);

@@ -282,6 +282,8 @@ try {
       const current = window.__screens;
       if (url.pathname === '/api/screen/snapshot') return {
         hub_ok: true, commander_id: 'main', groups: [{ name: 'QA' }],
+        dev_ledger: { commits: 10, merges: 8, files: { total: 32 } },
+        events: [{ id: 'handoff', from_node: 'main', to_node: 'satellite', event_type: 'task.dispatch', title: 'QA review' }],
         nodes: [{ id: 'main', alias: 'Lead', state: 'online' },
           { id: 'satellite', alias: 'Away', state: 'offline', group: 'QA' }],
       };
@@ -324,6 +326,13 @@ try {
     document.querySelector('[data-testid="studio-preview-stage"] iframe')?.srcdoc.includes('stock ' + v), version);
   await page.waitForFunction(() => document.querySelector('[data-testid="studio-hud-screen-stock"] iframe')?.srcdoc.includes('stock 4'));
   assert(await item('node-satellite').evaluate(el => [...el.querySelectorAll('*')].some(n => getComputedStyle(n).opacity === '0.42')));
+  const handoff = item('event-ext-handoff');
+  assert.match(await handoff.innerText(), /Lead\s*→\s*Away/);
+  assert.equal(await page.locator('[data-testid^="studio-event-hub-"]').count(), 0);
+  assert((await item('hub-merge-pulse').innerText()).includes('8'));
+  await handoff.click();
+  await item('inspector-drawer').waitFor();
+  await item('inspector-back').click();
   await item('hud-screen-stock').click();
   await protectedScreen(4);
   await refresh({ revision: 5 });

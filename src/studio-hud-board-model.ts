@@ -11,6 +11,7 @@ import type {
   StudioExternalPageRef,
   StudioExternalSnapshot,
   StudioHourlyBucket,
+  StudioMember,
   StudioRequirementItem,
 } from './studio-model';
 
@@ -331,6 +332,20 @@ function classifyFeedAction(rawType: string, rawStatus?: string, hasArtifact?: b
   return 'dispatch';
 }
 
+// Resolve aliases and IDs to the same people shown on the canvas. A name
+// shared by several people isn't enough to open a particular inspector.
+function participantLookup(members: readonly StudioMember[] = []) {
+  const ids = new Map(members.map(m => [m.nodeId, m]));
+  const names = new Map<string, StudioMember | null>();
+  for (const m of members) {
+    for (const raw of [m.alias, m.displayName]) {
+      const name = raw.trim().toLowerCase();
+      if (name) names.set(name, names.has(name) && names.get(name) !== m ? null : m);
+    }
+  }
+  return (ref?: string) => ref ? ids.get(ref) ?? names.get(ref.trim().toLowerCase()) : undefined;
+}
+
 /** Build chronological real-time cross-group handoff / collaboration feed from live telemetry. */
 export function buildStudioHandoffFeed(input: {
   liveFlowEvents: readonly OrgLiveFlowEvent[];
@@ -340,14 +355,17 @@ export function buildStudioHandoffFeed(input: {
 }): StudioHandoffEntry[] {
   const limit = input.limit ?? 12;
   const out: StudioHandoffEntry[] = [];
+  const participant = participantLookup(input.externalSnapshot?.members);
 
   for (const ev of input.externalSnapshot?.events ?? []) {
+    const recipient = participant(ev.to);
     const action = classifyFeedAction(ev.type, ev.status, Boolean(ev.artifact));
     const summary = ev.label || ev.artifact || ev.type;
     out.push({
       id: `ext-${ev.id}`,
-      fromLabel: ev.from || 'hub',
-      toLabel: ev.to || 'main',
+      targetId: recipient?.nodeId,
+      fromLabel: participant(ev.from)?.displayName || ev.from || 'hub',
+      toLabel: recipient?.displayName || ev.to || 'main',
       action,
       summary,
       timeLabel: formatShortTime(ev.at, input.tzOffsetMinutes),
@@ -572,13 +590,15 @@ export function buildEmployeeInspectorData(input: {
   const matchesNode = (ref?: string | null) => Boolean(ref && names.has(ref.trim().toLowerCase()));
 
   const records: StudioInspectorRecord[] = [];
+  const participant = participantLookup(input.topology.allNodes.map(n => n.member));
   for (const ev of input.externalSnapshot?.events ?? []) {
     if (!matchesNode(ev.from) && !matchesNode(ev.to)) continue;
+    const peer = matchesNode(ev.from) ? ev.to || 'main' : ev.from || 'hub';
     records.push({
       id: `ext-${ev.id}`,
       kind: classifyFeedAction(ev.type, ev.status, Boolean(ev.artifact)),
       summary: ev.label || ev.artifact || ev.type,
-      peerLabel: matchesNode(ev.from) ? (ev.to || 'main') : (ev.from || 'hub'),
+      peerLabel: participant(peer)?.displayName || peer,
       timeLabel: formatShortTime(ev.at),
     });
   }

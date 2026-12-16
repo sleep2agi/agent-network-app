@@ -530,7 +530,7 @@ export default function StudioRightHud({
         style={sectionStyle}
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Text style={{ color: P.textBright, fontSize: 14, fontWeight: '600' }}>{t('studio.hudTitle')}</Text>
+          <Text style={{ color: P.textBright, fontSize: 14, fontWeight: '600' }}>{t(externalSnapshot ? 'studio.hudDeliveryTitle' : 'studio.hudTitle')}</Text>
         </View>
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {ledgerCells.map((cell, idx) => (

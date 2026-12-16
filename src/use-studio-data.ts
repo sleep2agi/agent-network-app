@@ -530,6 +530,9 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
   // Hub live flow is network-wide. Keep incoming and outgoing handoffs
   // for this team, and exclude exchanges between two unrelated teams.
   const flow = useMemo(() => {
+    // The dedicated team ledger includes its own handoffs. The network
+    // summary would repeat messages and double the corresponding edges.
+    if (externalSnapshot?.hasTeamFeed) return null;
     if (!liveFlow || selectedOrgId === STUDIO_ALL_ORG_ID) return liveFlow;
     const ids = new Set(members.map(m => m.nodeId));
     const names = new Set(members.flatMap(m => [m.alias, m.displayName]).filter(Boolean));
@@ -538,7 +541,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
       events: liveFlow.events.filter(e => inside(e.from_node_id, e.from_name) || inside(e.to_node_id, e.to_name)),
       edges: liveFlow.edges.filter(e => names.has(e.from_name) || names.has(e.to_name)),
     };
-  }, [liveFlow, members, selectedOrgId]);
+  }, [liveFlow, members, selectedOrgId, externalSnapshot?.hasTeamFeed]);
 
   const metrics = useMemo(
     () => computeStudioMetrics(members, requirements, externalSnapshot),

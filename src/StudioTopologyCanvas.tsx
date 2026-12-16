@@ -253,7 +253,7 @@ const LeftHubCard = memo(function LeftHubCard({
         >
           <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: P.amber }} />
           <Text fixedSize numberOfLines={1} style={{ color: P.amber, flexShrink: 1, fontSize: 11, fontWeight: '600' }}>
-            {t('studio.hubMergePulse', { count: hub.mergeCount })}
+            {t(hub.hasMergeLedger ? 'studio.hubMergePulse' : 'studio.hubDeliveries', { count: hub.mergeCount })}
           </Text>
         </View>
       ) : null}

@@ -201,6 +201,11 @@ test('employee inspector drawer aggregates 270-arc node, owned tasks, upstream/d
   assert.deepEqual(inspector.upstream.map(c => c.nodeId), ['cmd']);
   assert.deepEqual(inspector.downstream.map(c => c.nodeId), ['fe1']);
   assert.equal(inspector.records.length, 2);
+  assert.deepEqual(inspector.records.map(record => record.peerLabel), ['Commander', 'Frontend Dev']);
+  const feed = buildStudioHandoffFeed({ externalSnapshot: sampleSnap, liveFlowEvents: [] });
+  assert.equal(feed[0].fromLabel, 'Frontend Dev');
+  assert.equal(feed[0].toLabel, 'Commander');
+  assert.equal(feed[0].targetId, 'cmd');
 });
 
 test('#6343 SQLite timezone-less UTC aligns feed and 8h pulse while preserving explicit +08:00 offsets', () => {
@@ -552,7 +557,7 @@ await (async () => {
       assert.equal(u.searchParams.get('department_id'), scope.id);
       assert.equal(init.headers.Authorization, 'Bearer test-only');
       if (u.pathname.endsWith('/snapshot')) return Response.json({
-        hub_ok: true,
+        hub_ok: true, groups: [],
         nodes: [{ alias: 'test-agent', state: 'offline', status: 'online' }],
         dev_ledger: {
           commits: 20, merges: 3, files: { total: 16 }, top_authors: [{ who: 'test-agent', commits: 14 }],
@@ -605,6 +610,7 @@ await (async () => {
     assert.equal(active?.[0].latestCommit, 'b'.repeat(40));
     assert.equal(active?.[1].latestCommit, 'c'.repeat(40));
     assert.equal(members?.[0].status, 'offline');
+    assert.equal(first.snapshot.hasTeamFeed, true);
     assert.equal(first.snapshot.totalMerges, 3);
     assert.equal(first.snapshot.totalFiles, 16);
     assert.equal(first.snapshot.pulseUnit, 'commits');

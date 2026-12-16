@@ -32,8 +32,11 @@ Reproduction
   The sandbox gets only inline HTML with a content policy. Mismatched
   versions and denied documents stop the preview. Retry after restoring
   access and verify both thumbnails and the selected screen recover.
-  An offline node must also appear dimmed. The documents, responses and
-  accounts are isolated fixtures. Frame requests carry no Hub credential.
+  An offline node must also appear dimmed. A team with its own activity
+  feed should list each handoff once. Check that the names are readable,
+  the recipient opens the inspector, and the merge count matches the ledger.
+  The documents, responses and accounts are local fixtures. No session
+  credential is included in a frame request.
 - Test finite JSON and open SSE streams including split CRLF records,
   numeric IDs, later batches and cancellation. Use the MES wall clock to
   discard future and invalid versions. Check commit and file metrics.

@@ -162,6 +162,8 @@ export interface StudioExternalSnapshot {
   members?: StudioMember[];
   items?: StudioRequirementItem[];
   events?: StudioExternalEvent[];
+  /** Dedicated team snapshot already contains this team's activity. */
+  hasTeamFeed?: boolean;
   edges?: StudioExternalEdge[];
   pages?: StudioExternalPageRef[];
 }
@@ -965,6 +967,7 @@ export function createHttpStudioAdapter(opts: {
         members: parseExternalMembers(raw.members ?? raw.nodes),
         items: parseExternalItems(raw.items ?? raw.tasks ?? raw.requirements),
         events: parsedEvents.length ? parsedEvents : undefined,
+        hasTeamFeed: raw.hub_ok === true && Array.isArray(raw.nodes) && Array.isArray(raw.groups) && Array.isArray(raw.events),
         edges: parseExternalEdges(raw.edges ?? raw.handoffs),
         pages,
       };
