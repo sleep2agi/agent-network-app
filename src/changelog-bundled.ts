@@ -5,6 +5,11 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.750:",
+  "- Hub 管理里可以按节点查看 Token 用量，并展开到模型。",
+  "- 需要连接已包含多会话去重的 Hub。当前生产仍是 0.9.8，去重版以实际上线版本为准。",
+  "- 旧的内置 Hub 没有用量接口，会提示升级，不会把同一会话算两次。",
+  "",
   "What's new in 0.2.749:",
   "- 协同作战台的流程图改成从左到右分层排列。",
   "- 单跨连线改成纯贝塞尔 S 曲线。",
