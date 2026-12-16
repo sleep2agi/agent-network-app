@@ -12,7 +12,7 @@ type Entry = DaemonNetworkResult | { kind: 'testing' | 'waiting' };
 type Props = {
   cfg: HubConfig;
   provider: HubProvider;
-  hosts: HostSupervisorDaemon[] | null;
+  hosts: HostSupervisorDaemon[] | null | undefined;
   disabled: boolean;
   denied: boolean;
   warnText: string;
@@ -82,7 +82,7 @@ export default function ProviderDaemonChecks({ cfg, provider, hosts, disabled, d
     }
   };
 
-  const caption = denied ? 'denied' : !hosts ? 'listError' : hosts.length === 0 ? 'empty' : null;
+  const caption = denied ? 'denied' : hosts === undefined ? 'loading' : !hosts ? 'listError' : hosts.length === 0 ? 'empty' : null;
   return (
     <View style={{ borderTopWidth: 1, borderTopColor: colors.border }}>
       <Pressable testID={id} accessibilityRole="button" accessibilityState={{ expanded: open }}
@@ -102,7 +102,7 @@ export default function ProviderDaemonChecks({ cfg, provider, hosts, disabled, d
         <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textMuted} />
       </Pressable>
       {open && (caption ? (
-        <Text style={{ fontSize: 12, color: colors.textSecondary }}>{t('hubProvider.network.' + caption)}</Text>
+        <Text style={{ fontSize: 12, color: colors.textSecondary }}>{t(caption === 'loading' ? 'hubProvider.loadingHosts' : 'hubProvider.network.' + caption)}</Text>
       ) : (
         <View testID={id + '-panel'} style={{ backgroundColor: colors.card, borderRadius: radius.control, padding: spacing.sm, gap: 6 }}>
           <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 18 }}>{t('hubProvider.network.detail')}</Text>
