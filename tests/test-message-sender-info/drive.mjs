@@ -8,6 +8,45 @@ mkdirSync(OUT, { recursive: true });
 const web = await serveExport(WEB_DIR);
 const browser = await chromium.launch({ headless: true, executablePath: findChromium() });
 try {
+  // #6377. A busy node may report the same public action many times.
+  for (const [width, height, theme] of [[1280, 810, 'light'], [390, 844, 'dark']]) {
+    const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: theme, locale: TEST_LOCALE,
+      ...(width === 390 ? { userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36' } : {}) });
+    const page = await ctx.newPage();
+    await page.addInitScript(initScript, { theme });
+    await page.addInitScript(() => {
+      const now = Date.now(), at = n => new Date(now - n * 1000).toISOString();
+      const steps = ['bash', 'bash', 'custom', 'bash', 'custom', 'bash', 'custom', 'bash'].map((tool, i) => ({
+        stage: 'tool', detail: '调用工具：' + tool + ' · PRIVATE_ARGUMENT', at: at(8 - i),
+      }));
+      window.__chatTasksFixture = [{
+        task_id: 'running-node-task', from_name: '示例-B', from_node_id: 'n_sweep_b', to_name: '示例-A',
+        content: '请整理一份周报，列出需要跟进的事项。', status: 'processing', stage: 'tool',
+        created_at: at(90), delivered_at: at(89), started_at: at(88), runtime_submitted_at: at(85),
+        consumed_at: at(80), stage_updated_at: at(1), step_count: 71, detail: steps[7].detail, stage_steps: steps,
+      }];
+    });
+    await page.goto(web.url);
+    await page.locator('[data-agent-alias="示例-A"]').first().click();
+    const part = name => page.getByTestId('chat-peer-' + name);
+    await part('task-open').click();
+    await part('reports').waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    assert.match(await part('task').innerText(), /71 步/);
+    assert.equal(await part('report-row').count(), 2);
+    assert.match(await part('reports').innerText(), /执行命令\s+5 次/);
+    assert.equal(await part('events').count(), 0);
+    assert(await part('task-body').evaluate(el => el.scrollHeight <= el.clientHeight + 1));
+    await part('reports-toggle').click();
+    assert.equal(await part('report-row').count(), 8);
+    assert(!(await part('task').innerText()).includes('PRIVATE_ARGUMENT'));
+    await part('reports-toggle').click();
+    await part('events-toggle').click();
+    await part('events').waitFor();
+    await part('task-close').click();
+    await part('task').waitFor({ state: 'detached' });
+    await ctx.close();
+  }
   for (const width of [390, 1024, 1440, 320]) for (const theme of ['light', 'dark']) {
     const ctx = await browser.newContext({ viewport: { width, height: width === 320 ? 568 : 900 }, colorScheme: theme, locale: TEST_LOCALE,
       ...(width <= 390 ? { userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36' } : {}) });

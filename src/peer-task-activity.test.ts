@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { HubTask } from './api';
-import { isPeerDispatch, peerActivity, peerHistory, peerPreview, peerTimeline, recordPeerReport } from './peer-task-activity';
+import { isPeerDispatch, peerActivity, peerHistory, peerPreview, peerTimeline, recentPeerActions, recordPeerReport } from './peer-task-activity';
 
 const now = Date.parse('2026-12-14T15:00:00Z');
 const peer: HubTask = {
@@ -92,4 +92,24 @@ const oldSnapshot = { ...peer, steps: Array(20).fill({ kind: 'tool', label: 'Rea
 const recent = recordPeerReport([], oldSnapshot);
 assert.equal(recent.length, 8);
 assert.equal(recordPeerReport(recent, oldSnapshot), recent);
+// The compact summary is a view over the existing reports. Opening it restores
+// each timestamp. The two kinds of action can be interleaved, as in #6377.
+const repeated = peerHistory({ steps: ['bash', 'bash', 'custom', 'bash', 'custom', 'bash', 'custom', 'bash']
+  .map((tool, i) => ({ stage: 'tool', detail: '调用工具：' + tool + ' · ' + privateText,
+    at: new Date(now + i * 1000).toISOString() })) });
+assert.deepEqual(recentPeerActions(repeated, false).map(({ report, count }) => [report.action, count, report.at]),
+  [['bash', 5, now + 7000], ['other', 3, now + 6000]]);
+const detailed = recentPeerActions(repeated, true);
+assert.deepEqual(detailed.map(row => row.report), [...repeated].reverse());
+assert.equal(repeated[0]?.at, now);
+assert(!JSON.stringify(detailed).includes(privateText));
+const first = { ...seen[0]!, phase: 'error' as const };
+const distinct = [first, ...seen, { ...seen[2]!, target: 'another.md' }];
+const preview = recentPeerActions(distinct, false);
+assert.equal(preview.length, 3);
+assert.deepEqual(preview.map(row => row.report.target), ['another.md', 'install.md', first.target]);
+assert.equal(preview[2]?.report.phase, 'error');
+assert.deepEqual(recentPeerActions([], false), []);
+assert.equal(recentPeerActions(recent, false)[0]?.count, 8);
+
 console.log('PASS peer tasks: visibility, actual lifecycle, live reports, terminal priority, bounded public activity');

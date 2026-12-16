@@ -88,6 +88,24 @@ export function peerActivity(task: HubTask, nowMs = Date.now()) {
 
 export type PeerToolReport = NonNullable<ReturnType<typeof peerTool>> & { at: number | null };
 
+// Count only the redacted reports visible on this chat row, not the task's
+// lifetime step count. Keep the latest occurrence first and errors separate.
+export function recentPeerActions(history: readonly PeerToolReport[], expanded: boolean) {
+  const rows: { report: PeerToolReport; count: number }[] = [];
+  for (const report of [...history].reverse()) {
+    const match = !expanded && rows.find(({ report: prev }) =>
+      prev.action === report.action && prev.target === report.target
+      && (prev.phase === 'error') === (report.phase === 'error'));
+    if (match) match.count++;
+    else rows.push({ report, count: 1 });
+  }
+  if (expanded || rows.length <= 3) return rows;
+  const recent = rows.slice(0, 3);
+  const error = rows.find(row => row.report.phase === 'error');
+  if (error && !recent.includes(error)) recent[2] = error;
+  return recent;
+}
+
 function appendReport(history: PeerToolReport[], report: PeerToolReport, fromSnapshot = false): PeerToolReport[] {
   const { at, ...action } = report;
   const prev = history.at(-1);
