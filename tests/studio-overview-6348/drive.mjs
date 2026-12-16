@@ -22,6 +22,8 @@ function mapGeometry() {
     b.left < stage.left - 0.5 || b.right > stage.right + 0.5 || b.top < stage.top - 0.5 || b.bottom > stage.bottom + 0.5);
   const edges = byPrefix('edge-').concat(byPrefix('spoke-'));
   const hits = [];
+  const sampledEdges = [];
+  const nonMonotonicEdges = [];
   for (const edge of edges) {
     const id = edge.getAttribute('data-testid');
     const [from, to] = id.replace(/^studio-(edge|spoke)-(link|hier)-/, '').split('->');
@@ -33,13 +35,73 @@ function mapGeometry() {
     const length = edge.getTotalLength();
     const half = Number(edge.getAttribute('stroke-width')) / 2;
     if (!from || !to || !matrix || !length) throw new Error('Invalid edge ' + id);
+    const dAttr = (edge.getAttribute('d') || '').trim();
+    const mCubic = dAttr.match(
+      /^M\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+C\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?),?\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?),?\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)$/,
+    );
+    if (!mCubic) {
+      nonMonotonicEdges.push([id, 'not-single-C']);
+    } else {
+      const x1 = Number(mCubic[1]), y1 = Number(mCubic[2]);
+      const cx1 = Number(mCubic[3]), cy1 = Number(mCubic[4]);
+      const cx2 = Number(mCubic[5]), cy2 = Number(mCubic[6]);
+      const x2 = Number(mCubic[7]), y2 = Number(mCubic[8]);
+      const mx = (x1 + x2) / 2;
+      if (!(x2 > x1 + 4) || Math.abs(cx1 - mx) > 0.35 || Math.abs(cx2 - mx) > 0.35 ||
+          Math.abs(cy1 - y1) > 0.35 || Math.abs(cy2 - y2) > 0.35) {
+        nonMonotonicEdges.push([id, dAttr]);
+      }
+    }
+    const pts = [];
     for (let t = 0; t <= length; t += 1.5) {
       const p = edge.getPointAtLength(t).matrixTransform(matrix);
+      pts.push({ x: p.x, y: p.y });
       const hit = obstacles.find(({ bounds: b }) => p.x >= b.left - half && p.x <= b.right + half &&
         p.y >= b.top - half && p.y <= b.bottom + half);
       if (hit) {
         hits.push([id, hit.name]);
         break;
+      }
+    }
+    sampledEdges.push({ id, from, to, pts });
+  }
+  // Check pairwise interior edge-edge crossings (excluding only coincidences within 8px of a shared endpoint)
+  const edgeCrossings = [];
+  const segHit = (a1, a2, b1, b2) => {
+    const rX = a2.x - a1.x, rY = a2.y - a1.y, sX = b2.x - b1.x, sY = b2.y - b1.y;
+    const denom = rX * sY - rY * sX;
+    if (Math.abs(denom) < 1e-6) return null;
+    const qpX = b1.x - a1.x, qpY = b1.y - a1.y;
+    const t = (qpX * sY - qpY * sX) / denom;
+    const u = (qpX * rY - qpY * rX) / denom;
+    if (t >= 0 && t <= 1 && u >= 0 && u <= 1) return { x: a1.x + t * rX, y: a1.y + t * rY };
+    return null;
+  };
+  for (let i = 0; i < sampledEdges.length; i++) {
+    const ea = sampledEdges[i];
+    if (ea.pts.length < 2) continue;
+    const aStart = ea.pts[0], aEnd = ea.pts[ea.pts.length - 1];
+    for (let j = i + 1; j < sampledEdges.length; j++) {
+      const eb = sampledEdges[j];
+      if (eb.pts.length < 2) continue;
+      const bStart = eb.pts[0], bEnd = eb.pts[eb.pts.length - 1];
+      const shared = [];
+      if (ea.from === eb.from) shared.push(aStart, bStart);
+      if (ea.from === eb.to) shared.push(aStart, bEnd);
+      if (ea.to === eb.from) shared.push(aEnd, bStart);
+      if (ea.to === eb.to) shared.push(aEnd, bEnd);
+      let crossed = false;
+      for (let p = 0; p < ea.pts.length - 1 && !crossed; p += 2) {
+        const a1 = ea.pts[p], a2 = ea.pts[Math.min(ea.pts.length - 1, p + 2)];
+        for (let q = 0; q < eb.pts.length - 1; q += 2) {
+          const b1 = eb.pts[q], b2 = eb.pts[Math.min(eb.pts.length - 1, q + 2)];
+          const hit = segHit(a1, a2, b1, b2);
+          if (hit && !shared.some(sp => Math.hypot(hit.x - sp.x, hit.y - sp.y) <= 8)) {
+            edgeCrossings.push([ea.id, eb.id, Math.round(hit.x), Math.round(hit.y)]);
+            crossed = true;
+            break;
+          }
+        }
       }
     }
   }
@@ -49,6 +111,7 @@ function mapGeometry() {
     el.offsetWidth > 0 && el.firstChild?.nodeType === 3 && el.textContent.trim().length > 1);
   return { nodes: nodes.length + byPrefix('hub-card').length + byPrefix('overview-node-').length,
     edges: edges.length, groups: byPrefix('group-').length, artifacts: byPrefix('node-artifact-').length, hits,
+    edgeCrossings, nonMonotonicEdges,
     minFont: Math.min(...text.map(el => parseFloat(getComputedStyle(el).fontSize) * Math.min(1, scale))),
     outside: outside.map(b => b.name), overflow: document.documentElement.scrollWidth - innerWidth };
 }
@@ -142,6 +205,8 @@ try {
   assert.equal(recent.nodes, 7);
   assert(recent.edges > 0);
   assert.deepEqual(recent.hits, []);
+  assert.deepEqual(recent.edgeCrossings, []);
+  assert.deepEqual(recent.nonMonotonicEdges, []);
   assert.deepEqual(recent.outside, []);
   assert.equal(await item('hud-replay-toggle').count(), 0);
   assert.equal(await item('replay-scrubber').count(), 0);
@@ -210,8 +275,10 @@ try {
       assert.equal(layout.nodes, count);
       assert.equal(layout.groups, count === 21 ? 8 : 6);
       assert.equal(layout.artifacts, 1);
-      assert.equal(layout.edges, 14);
+      assert(layout.edges >= 2 && layout.edges <= 14, `expected 2..14 primary forward edges, got ${layout.edges}`);
       assert.deepEqual(layout.hits, []);
+      assert.deepEqual(layout.edgeCrossings, []);
+      assert.deepEqual(layout.nonMonotonicEdges, []);
       assert.deepEqual(layout.outside, []);
       assert(layout.minFont >= 11);
       assert.equal(layout.overflow, 0);

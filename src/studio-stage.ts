@@ -3,6 +3,7 @@ import {
   makeStudioRouter,
   studioPath,
   tryDirectCubicBezierLink,
+  type SingleSpanCubic,
   type StudioBox,
   type StudioCorridors,
 } from './studio-routing';
@@ -126,9 +127,9 @@ function orderGroupsByDagFlow(
   const hasFlow = (id: string) =>
     hubTargets.has(id) || (outgoing.get(id)?.length ?? 0) > 0 || (incoming.get(id)?.length ?? 0) > 0;
 
-  // Compute unclamped DAG topological depth (0 = upstream/source, 1 = mid, 2+ = downstream/QA).
-  // When cols <= 2, a group directly dispatched by the Commander that ALSO dispatches downstream
-  // stays in Layer 0 (upstream) so both Hub dispatches sit cleanly in Col 0 without crossing over siblings!
+  // Compute DAG topological depth (0 = upstream/source, 1 = mid, 2+ = downstream/QA).
+  // Groups directly dispatched by the Left Commander are pinned at Layer 0 (breaking any cyclic
+  // back-edges from pushing Commander targets away from the Commander!).
   const depth = new Map<string, number>();
   for (const g of groups) {
     if (hasFlow(g.id)) depth.set(g.id, 0);
@@ -139,9 +140,7 @@ function orderGroupsByDagFlow(
       const d = depth.get(g.id);
       if (d === undefined) continue;
       for (const edge of outgoing.get(g.id) ?? []) {
-        if (cols <= 2 && hubTargets.has(edge.to) && (outgoing.get(edge.to)?.length ?? 0) > 0) {
-          continue;
-        }
+        if (hubTargets.has(edge.to)) continue;
         const nextD = Math.min(cols - 1, d + 1);
         const cur = depth.get(edge.to) ?? 0;
         if (nextD > cur) {
@@ -242,9 +241,9 @@ function orderGroupNodesByFlow(
   nodeToGroup: ReadonlyMap<string, string>,
   links: readonly StudioSankeyLink[],
   hubId: string | null,
-): StudioCanvasNode[] {
+): { nodes: StudioCanvasNode[]; hasRelay: boolean } {
   const count = group.nodes.length;
-  if (count <= 1) return group.nodes;
+  if (count <= 1) return { nodes: group.nodes, hasRelay: false };
 
   const inLeft = new Map<string, number>();
   const outRight = new Map<string, number>();
@@ -318,15 +317,28 @@ function orderGroupNodesByFlow(
   for (const n of rightSenders) {
     place(n, count === 4 ? [1, 3, 0, 2] : [1, 2, 0]);
   }
-  // Intra-group targets sit to the right of their sender so intra-group flow also runs left -> right!
+  // Intra-group targets sit directly to the right of their sender on the SAME inner row
+  // so intra-group flow also runs cleanly left -> right as a horizontal S-curve!
   for (const n of intraTargets) {
-    place(n, count === 4 ? [3, 1, 2, 0] : [1, 2, 0]);
+    const sender = links.find(l => !l.dashed && l.toNodeId === n.nodeId && inLeft.has(l.fromNodeId))?.fromNodeId;
+    const senderSlot = sender ? slots.findIndex(s => s?.nodeId === sender) : -1;
+    const pref = senderSlot === 0
+      ? [1, 3, 2, 0]
+      : senderSlot === 2
+        ? [3, 1, 2, 0]
+        : count === 4
+          ? [3, 1, 2, 0]
+          : [1, 2, 0];
+    place(n, pref);
   }
   for (const n of neutral) {
     place(n, Array.from({ length: count }, (_, i) => i));
   }
 
-  return slots.filter((n): n is StudioCanvasNode => Boolean(n));
+  return {
+    nodes: slots.filter((n): n is StudioCanvasNode => Boolean(n)),
+    hasRelay: relays.length > 0,
+  };
 }
 
 // Pack specialist groups left-to-right in DAG flow layers with generous deep-space column corridors
@@ -397,13 +409,22 @@ function pack(source: StudioTopologyLayout, width: number, height: number): {
     const x = margin + hubSpace + sum(colWidths.slice(0, col)) + col * colGap;
     const y = margin + sum(rowHeights.slice(0, row)) + row * rowGap;
     const groupW = colWidths[col], groupH = rowHeights[row];
-    const orderedNodes = orderGroupNodesByFlow(group, col, groupColMap, nodeToGroup, source.links, hub?.node.nodeId ?? null);
+    const ordered = orderGroupNodesByFlow(group, col, groupColMap, nodeToGroup, source.links, hub?.node.nodeId ?? null);
+    // For a 3-node group in Row 1+ containing a relay (e.g. `通信鸽2号` in 后端架构), place the relay
+    // centered on the TOP inner row (facing Commander & open mid-corridor) and the 2 support nodes on bottom!
+    const flipRelayToTop = ordered.nodes.length === 3 && row >= 1 && ordered.hasRelay;
+    const orderedNodes = flipRelayToTop
+      ? [ordered.nodes[2], ordered.nodes[0], ordered.nodes[1]]
+      : ordered.nodes;
     const innerCols = columnsFor(orderedNodes.length);
     const innerRows = Math.ceil(orderedNodes.length / innerCols);
     const nodes = orderedNodes.map((n, i) => {
-      const r = Math.floor(i / innerCols);
-      const items = Math.min(innerCols, orderedNodes.length - r * innerCols);
-      const nx = x + Math.floor((groupW - items * nodeW - (items - 1) * gap) / 2) + i % innerCols * (nodeW + gap);
+      const r = flipRelayToTop ? (i === 0 ? 0 : 1) : Math.floor(i / innerCols);
+      const colInRow = flipRelayToTop ? (i === 0 ? 0 : i - 1) : i % innerCols;
+      const items = flipRelayToTop
+        ? (r === 0 ? 1 : 2)
+        : Math.min(innerCols, orderedNodes.length - r * innerCols);
+      const nx = x + Math.floor((groupW - items * nodeW - (items - 1) * gap) / 2) + colInRow * (nodeW + gap);
       const ny = y + header + Math.floor((heights[row] - innerRows) * (nodeH + gap) / 2) + r * (nodeH + gap);
       return {
         ...n,
@@ -581,7 +602,21 @@ export function studioStage(
   const route = makeStudioRouter(allNodes, [...reserved, ...callouts]);
   const bounds = { width: scene.canvasWidth, height: scene.canvasHeight };
 
-  const links = scene.links.flatMap((link, edgeIndex) => {
+  const existingPrimaryCubics: SingleSpanCubic[] = [];
+  // Route primary forward edges in top-to-bottom target order per source so ports fan out monotonically
+  const orderedLinks = [...scene.links].sort((a, b) => {
+    const fa = nodes.get(a.fromNodeId);
+    const fb = nodes.get(b.fromNodeId);
+    const ta = nodes.get(a.toNodeId);
+    const tb = nodes.get(b.toNodeId);
+    const cmdDiff = (fa?.isCommander ? 0 : 1) - (fb?.isCommander ? 0 : 1);
+    if (cmdDiff !== 0) return cmdDiff;
+    const xDiff = (fa?.cx ?? 0) - (fb?.cx ?? 0);
+    if (Math.abs(xDiff) > 4) return xDiff;
+    return (ta?.cy ?? 0) - (tb?.cy ?? 0);
+  });
+
+  const links = orderedLinks.flatMap((link, edgeIndex) => {
     const from = nodes.get(link.fromNodeId);
     const to = nodes.get(link.toNodeId);
     if (!from || !to) return [];
@@ -592,19 +627,25 @@ export function studioStage(
       ...reserved,
       ...callouts,
     ];
-    // 1. Prefer pure single-span horizontal cubic Bézier S-curve `M x1 y1 C mx y1, mx y2, x2 y2`!
-    const directCubic = tryDirectCubicBezierLink(link, from, to, nonEndpointObstacles, bounds, corridors, edgeIndex);
-    if (directCubic) return [directCubic];
-    // 2. Fallback to collision-free smooth corridor path (marked secondary so default view stays pure S-curves;
-    // direct Commander dispatches that achieve a pure 0-straight smooth curve stay primary!)
+    // 1. Prefer literal design-spec midpoint S-curve `M x1 y1 C mx y1, mx y2, x2 y2` with 0 crossings!
+    const directCubic = tryDirectCubicBezierLink(
+      link,
+      from,
+      to,
+      nonEndpointObstacles,
+      bounds,
+      corridors,
+      edgeIndex,
+      existingPrimaryCubics,
+    );
+    if (directCubic) return [small ? directCubic : { ...directCubic, secondary: false }];
+    // 2. Fallback to collision-free G1-smooth corridor path:
+    // On small DAG workspaces (<= 24 nodes, MES / ANet), ALWAYS mark secondary (hidden in default view,
+    // revealed on node selection) so default canvas stays 100% pure single-span midpoint S-curves.
+    // On large (> 24 nodes) explicit "Full Graph" tab, keep all routed edges visible (`!small`).
     const points = route(from, to);
     if (!points.length) return [];
-    const isForward = to.cx > from.cx + 8 && !to.isCommander;
-    const routed = studioPath(link, points, nonEndpointObstacles, !isForward || points.length > 3);
-    if (from.isCommander && isForward && !/\bL\b/.test(routed.pathD)) {
-      return [{ ...routed, secondary: false }];
-    }
-    return [routed];
+    return [studioPath(link, points, nonEndpointObstacles, Boolean(small))];
   });
   return { ...scene, links, callouts, headingHeight, rowGap };
 }

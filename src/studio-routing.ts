@@ -10,6 +10,14 @@ export interface StudioCorridors {
   horizontal: number[];
   vertical: number[];
 }
+export interface SingleSpanCubic {
+  p0: StudioPoint;
+  c1: StudioPoint;
+  c2: StudioPoint;
+  p1: StudioPoint;
+  fromId: string;
+  toId: string;
+}
 
 const clearance = 8;
 const distance = (a: StudioPoint, b: StudioPoint) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
@@ -29,6 +37,96 @@ function cubicPoint(p0: StudioPoint, c1: StudioPoint, c2: StudioPoint, p1: Studi
     x: uuu * p0.x + 3 * uu * t * c1.x + 3 * u * tt * c2.x + ttt * p1.x,
     y: uuu * p0.y + 3 * uu * t * c1.y + 3 * u * tt * c2.y + ttt * p1.y,
   };
+}
+
+function segmentsIntersectPoint(
+  a1: StudioPoint,
+  a2: StudioPoint,
+  b1: StudioPoint,
+  b2: StudioPoint,
+): StudioPoint | null {
+  const rX = a2.x - a1.x;
+  const rY = a2.y - a1.y;
+  const sX = b2.x - b1.x;
+  const sY = b2.y - b1.y;
+  const denom = rX * sY - rY * sX;
+  if (Math.abs(denom) < 1e-6) return null;
+  const qpX = b1.x - a1.x;
+  const qpY = b1.y - a1.y;
+  const t = (qpX * sY - qpY * sX) / denom;
+  const u = (qpX * rY - qpY * rX) / denom;
+  if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
+    return { x: a1.x + t * rX, y: a1.y + t * rY };
+  }
+  return null;
+}
+
+/**
+ * Exact pairwise interior intersection check between two single-span cubic Bézier curves.
+ * Ignores only coincidences within 8px of an actual shared endpoint (same from/to node);
+ * any interior crossing (including crossings outside a shared port) returns `true`.
+ */
+export function cubicsIntersectInterior(a: SingleSpanCubic, b: SingleSpanCubic, steps = 40): boolean {
+  const aMinX = Math.min(a.p0.x, a.c1.x, a.c2.x, a.p1.x);
+  const aMaxX = Math.max(a.p0.x, a.c1.x, a.c2.x, a.p1.x);
+  const bMinX = Math.min(b.p0.x, b.c1.x, b.c2.x, b.p1.x);
+  const bMaxX = Math.max(b.p0.x, b.c1.x, b.c2.x, b.p1.x);
+  if (aMaxX < bMinX - 1 || bMaxX < aMinX - 1) return false;
+  const aMinY = Math.min(a.p0.y, a.c1.y, a.c2.y, a.p1.y);
+  const aMaxY = Math.max(a.p0.y, a.c1.y, a.c2.y, a.p1.y);
+  const bMinY = Math.min(b.p0.y, b.c1.y, b.c2.y, b.p1.y);
+  const bMaxY = Math.max(b.p0.y, b.c1.y, b.c2.y, b.p1.y);
+  if (aMaxY < bMinY - 1 || bMaxY < aMinY - 1) return false;
+
+  const sharedEndpoints: StudioPoint[] = [];
+  if (a.fromId === b.fromId) sharedEndpoints.push(a.p0, b.p0);
+  if (a.fromId === b.toId) sharedEndpoints.push(a.p0, b.p1);
+  if (a.toId === b.fromId) sharedEndpoints.push(a.p1, b.p0);
+  if (a.toId === b.toId) sharedEndpoints.push(a.p1, b.p1);
+
+  const ptsA: StudioPoint[] = [];
+  const ptsB: StudioPoint[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    ptsA.push(cubicPoint(a.p0, a.c1, a.c2, a.p1, t));
+    ptsB.push(cubicPoint(b.p0, b.c1, b.c2, b.p1, t));
+  }
+
+  for (let i = 0; i < steps; i++) {
+    const a1 = ptsA[i];
+    const a2 = ptsA[i + 1];
+    for (let j = 0; j < steps; j++) {
+      const hit = segmentsIntersectPoint(a1, a2, ptsB[j], ptsB[j + 1]);
+      if (!hit) continue;
+      const nearShared = sharedEndpoints.some(sp => Math.hypot(hit.x - sp.x, hit.y - sp.y) <= 8);
+      if (!nearShared) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Verify a rendered SVG path string is strictly the design spec's monotonic midpoint S-curve:
+ * `M x1 y1 C mx y1, mx y2, x2 y2` with `x1 < x2`, single `C`, zero `L`, and monotonic `y` in `[min(y1,y2), max(y1,y2)]`.
+ */
+export function isStrictMidpointHorizontalSCurve(pathD: string): boolean {
+  const m = pathD.trim().match(
+    /^M\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+C\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?),?\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?),?\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)$/,
+  );
+  if (!m) return false;
+  const [, x1s, y1s, cx1s, cy1s, cx2s, cy2s, x2s, y2s] = m;
+  const x1 = Number(x1s), y1 = Number(y1s);
+  const cx1 = Number(cx1s), cy1 = Number(cy1s);
+  const cx2 = Number(cx2s), cy2 = Number(cy2s);
+  const x2 = Number(x2s), y2 = Number(y2s);
+  if (!(x2 > x1 + 4)) return false;
+  const mx = (x1 + x2) / 2;
+  return (
+    Math.abs(cx1 - mx) <= 0.35
+    && Math.abs(cx2 - mx) <= 0.35
+    && Math.abs(cy1 - y1) <= 0.35
+    && Math.abs(cy2 - y2) <= 0.35
+  );
 }
 
 function cubicHitsObstacles(
@@ -92,7 +190,7 @@ function buildArrowPolygon(end: StudioPoint, tangentFrom: StudioPoint): string {
 }
 
 function ringRadius(n: StudioCanvasNode): number {
-  return n.isCommander ? n.width / 2 + 2 : Math.min(n.width / 2 - 2, n.height < 108 ? 24 : 33);
+  return n.isCommander ? n.width / 2 + 4 : Math.min(n.width / 2 - 2, n.height < 108 ? 24 : 33);
 }
 
 function endpointAnchor(n: StudioCanvasNode, side: -1 | 1, yOffset = 0): StudioPoint {
@@ -192,8 +290,11 @@ export function makeStudioRouter(nodes: StudioCanvasNode[], reserved: StudioBox[
 
 /**
  * Route an edge strictly preferring the original design spec's pure single-span horizontal
- * cubic Bézier S-curve: `M x1 y1 C mx y1, mx y2, x2 y2` (mx = (x1 + x2) / 2, flowing left-to-right).
- * NEVER builds multi-segment central cable trunks!
+ * midpoint cubic Bézier S-curve: `M x1 y1 C mx y1, mx y2, x2 y2` (`mx = (x1 + x2) / 2`, `x1 < x2`).
+ *
+ * ONLY exact collision-free, crossing-free forward midpoint S-curves are marked primary (`secondary: false`).
+ * Any reverse, return-to-commander, bent, or 2-span fallback edge is strictly marked `secondary: true`
+ * so the default canvas stays 100% monotonic, unobstructed, and crossing-free.
  */
 export function tryDirectCubicBezierLink(
   link: StudioSankeyLink,
@@ -203,6 +304,7 @@ export function tryDirectCubicBezierLink(
   bounds?: { width: number; height: number },
   corridors?: StudioCorridors,
   edgeIndex = 0,
+  existingPrimaryCubics?: SingleSpanCubic[],
 ): StudioSankeyLink | null {
   const isForward = to.cx > from.cx + 8 && !to.isCommander;
   const forward = to.cx >= from.cx;
@@ -212,65 +314,67 @@ export function tryDirectCubicBezierLink(
 
   const spreadSeq = [0, -7, 7, -14, 14, -20, 20];
   const edgeOffset = spreadSeq[edgeIndex % spreadSeq.length];
-  const cmdYOffset = from.isCommander
-    ? Math.max(-36, Math.min(36, (to.cy - from.cy) * 0.22 + edgeOffset * 0.35))
-    : 0;
 
-  // 1. Primary left-to-right horizontal ports (exact spec geometry: right of source -> left of target)
-  const p0Primary = endpointAnchor(from, from.isCommander ? 1 : forward ? 1 : -1, cmdYOffset);
-  const p1Primary = endpointAnchor(to, to.isCommander ? 1 : forward ? -1 : 1, 0);
-  const dir0Primary = from.isCommander ? 1 : forward ? 1 : -1;
-  const dir1Primary = to.isCommander ? 1 : forward ? -1 : 1;
-
-  // Tier 1A: Exact spec single-span S-curve `M x1 y1 C mx y1, mx y2, x2 y2`!
-  const dxPrimary = Math.abs(p1Primary.x - p0Primary.x);
-  if (dxPrimary >= 12) {
-    const mx = (p0Primary.x + p1Primary.x) / 2;
-    const pureCandidates: Array<[StudioPoint, StudioPoint]> = [
-      // Literal spec formula: mx = (x1 + x2) / 2, pure horizontal tangents at both ends
-      [{ x: mx, y: p0Primary.y }, { x: mx, y: p1Primary.y }],
-      // Slight tension variants still keeping pure horizontal S-curve silhouette
-      [{ x: p0Primary.x + dir0Primary * dxPrimary * 0.42, y: p0Primary.y }, { x: p1Primary.x + dir1Primary * dxPrimary * 0.42, y: p1Primary.y }],
-      [{ x: p0Primary.x + dir0Primary * dxPrimary * 0.58, y: p0Primary.y }, { x: p1Primary.x + dir1Primary * dxPrimary * 0.58, y: p1Primary.y }],
-    ];
-    // Open vertical-corridor S-curves: `M x1 y1 C vX y1, vX y2, x2 y2` (still 100% pure single-span horizontal S-curve!)
-    if (corridors?.vertical.length) {
-      const minX = Math.min(p0Primary.x, p1Primary.x) + 8;
-      const maxX = Math.max(p0Primary.x, p1Primary.x) - 8;
-      for (const vx of corridors.vertical) {
-        if (vx > minX && vx < maxX) {
-          const midY = (p0Primary.y + p1Primary.y) / 2;
-          pureCandidates.push(
-            [{ x: vx, y: p0Primary.y }, { x: vx, y: p1Primary.y }],
-            [{ x: vx + 8, y: p0Primary.y }, { x: vx - 10, y: p1Primary.y }],
-            [{ x: vx, y: p0Primary.y + (p1Primary.y - p0Primary.y) * 0.32 }, { x: vx, y: p1Primary.y }],
-            [{ x: vx, y: midY }, { x: vx, y: p1Primary.y }],
-            [{ x: vx, y: p0Primary.y + (p1Primary.y - p0Primary.y) * 0.72 }, { x: vx, y: p1Primary.y }],
-            [{ x: vx, y: p0Primary.y }, { x: vx, y: midY }],
-          );
+  // Tier 1A (THE ONLY PRIMARY TIER): Literal design-spec midpoint S-curve `M x1 y1 C mx y1, mx y2, x2 y2`
+  // with strictly monotonic X (`x1 < x2`), monotonic Y in `[min(y1,y2), max(y1,y2)]`, 0 obstacle hits,
+  // and 0 pairwise interior crossings against all already-accepted primary curves!
+  if (isForward) {
+    const startPorts: StudioPoint[] = [];
+    if (from.isCommander) {
+      const minY = from.y + 14;
+      const maxY = from.y + from.height - 14;
+      const idealY = Math.max(minY, Math.min(maxY, to.cy));
+      const portX = from.x + from.width + 4;
+      for (const dy of [0, 12, -12, 24, -24, 36, -36, 48, -48]) {
+        const y = Math.max(minY, Math.min(maxY, idealY + dy));
+        if (!startPorts.some(p => Math.abs(p.y - y) < 2)) {
+          startPorts.push({ x: portX, y });
         }
       }
+    } else {
+      for (const dy of [0, 4, -4, 8, -8]) {
+        startPorts.push(endpointAnchor(from, 1, dy));
+      }
     }
-    for (const [c1, c2] of pureCandidates) {
-      if (!cubicHitsObstacles(p0Primary, c1, c2, p1Primary, allObstacles, pad, bounds)) {
-        const b1 = cubicPoint(p0Primary, c1, c2, p1Primary, 0.36);
-        const b2 = cubicPoint(p0Primary, c1, c2, p1Primary, 0.68);
-        const nearEnd = cubicPoint(p0Primary, c1, c2, p1Primary, 0.94);
+
+    const endPorts: StudioPoint[] = [0, 4, -4, 8, -8].map(dy => endpointAnchor(to, -1, dy));
+
+    for (const p0 of startPorts) {
+      for (const p1 of endPorts) {
+        if (p1.x <= p0.x + 12) continue;
+        const mx = (p0.x + p1.x) / 2;
+        const c1: StudioPoint = { x: mx, y: p0.y };
+        const c2: StudioPoint = { x: mx, y: p1.y };
+        if (cubicHitsObstacles(p0, c1, c2, p1, allObstacles, pad, bounds)) continue;
+        const cand: SingleSpanCubic = { p0, c1, c2, p1, fromId: from.nodeId, toId: to.nodeId };
+        if (existingPrimaryCubics?.some(ex => cubicsIntersectInterior(cand, ex))) continue;
+        existingPrimaryCubics?.push(cand);
+        const b1 = cubicPoint(p0, c1, c2, p1, 0.36);
+        const b2 = cubicPoint(p0, c1, c2, p1, 0.68);
+        const nearEnd = cubicPoint(p0, c1, c2, p1, 0.94);
         return {
           ...link,
-          pathD: `M ${xy(p0Primary)} C ${xy(c1)}, ${xy(c2)}, ${xy(p1Primary)}`,
+          pathD: `M ${xy(p0)} C ${xy(c1)}, ${xy(c2)}, ${xy(p1)}`,
           midX: f(b1.x),
           midY: f(b1.y),
           bead2X: f(b2.x),
           bead2Y: f(b2.y),
-          arrowPoints: buildArrowPolygon(p1Primary, nearEnd),
-          secondary: !isForward,
+          arrowPoints: buildArrowPolygon(p1, nearEnd),
+          secondary: false,
         };
       }
     }
   }
 
-  // Tier 1B: Gently arched single-span cubic Bézier S-curves (still ONE clean `M ... C ...` arc!)
+  // Secondary-only smooth fallback (never rendered in default unselected view; revealed only on node selection!)
+  const cmdYOffset = from.isCommander
+    ? Math.max(-36, Math.min(36, (to.cy - from.cy) * 0.22 + edgeOffset * 0.35))
+    : 0;
+  const p0Primary = endpointAnchor(from, from.isCommander ? 1 : forward ? 1 : -1, cmdYOffset);
+  const p1Primary = endpointAnchor(to, to.isCommander ? 1 : forward ? -1 : 1, 0);
+  const dir0Primary = from.isCommander ? 1 : forward ? 1 : -1;
+  const dir1Primary = to.isCommander ? 1 : forward ? -1 : 1;
+
   const portPairs: Array<[StudioPoint, StudioPoint, number, number]> = [
     [p0Primary, p1Primary, dir0Primary, dir1Primary],
     [
@@ -293,26 +397,17 @@ export function tryDirectCubicBezierLink(
     const pull = Math.max(44, Math.min(220, absDx * 0.48));
     const candidates: Array<[StudioPoint, StudioPoint]> = [];
 
-    // Symmetric gentle arches
-    for (const bend of [-24, 24, -48, 48, -76, 76, -108, 108, -142, 142]) {
+    for (const bend of [0, -24, 24, -48, 48, -76, 76, -108, 108, -142, 142]) {
       candidates.push([
         { x: p0.x + dir0 * pull, y: p0.y + bend },
         { x: p1.x + dir1 * pull, y: p1.y + bend },
       ]);
     }
-    // Single-span S-curve gliding smoothly through open mid-row breathing space
     for (const laneY of hLanes.slice(0, 4)) {
       const riverPull = Math.max(44, absDx * 0.42);
       candidates.push([
         { x: p0.x + dir0 * riverPull, y: laneY },
         { x: p1.x + dir1 * riverPull, y: laneY },
-      ]);
-    }
-    // Asymmetric single-span S-curves (glides gently above one node & below another)
-    for (const [b1, b2] of [[-46, 22], [46, -22], [-80, 32], [80, -32], [-110, -24], [110, 24]] as Array<[number, number]>) {
-      candidates.push([
-        { x: p0.x + dir0 * pull, y: p0.y + b1 },
-        { x: p1.x + dir1 * pull, y: p1.y + b2 },
       ]);
     }
 
@@ -329,14 +424,13 @@ export function tryDirectCubicBezierLink(
           bead2X: f(b2.x),
           bead2Y: f(b2.y),
           arrowPoints: buildArrowPolygon(p1, nearEnd),
-          secondary: !isForward,
+          secondary: true,
         };
       }
     }
   }
 
-  // Tier 2: Gentle G1-continuous 2-span curve ONLY when single-span cannot clear an obstacle.
-  // Forward cross-column edges remain primary if they flow cleanly left-to-right; reverse/same-col become secondary.
+  // Tier 2 (focus-only secondary fallback): G1-continuous 2-span curve
   for (const [p0, p1, dir0, dir1] of portPairs) {
     const spanDir = p1.x >= p0.x ? 1 : -1;
     const dx = Math.abs(p1.x - p0.x);
@@ -374,7 +468,7 @@ export function tryDirectCubicBezierLink(
             midX: f(pMid.x),
             midY: f(pMid.y),
             arrowPoints: buildArrowPolygon(p1, nearEnd),
-            secondary: !isForward,
+            secondary: true,
           };
         }
       }

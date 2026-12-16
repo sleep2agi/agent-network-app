@@ -1023,26 +1023,21 @@ export default function StudioTopologyCanvas({
                 style={{ position: 'absolute', top: 0, left: 0 }}
               >
                 {topology.links.map(link => {
+                  // Restrained default view (1:1 with design spec & Web dashboard#487):
+                  // Hide return-to-commander / reverse / multi-hop secondary edges when no node is selected;
+                  // reveal them cleanly when the user selects a connected node (events & inspector stay intact).
+                  if (link.secondary && !highlight.selectedNodeId) return null;
                   const isActive = highlight.activeLinkIds.has(link.id);
                   const strokeCol = linkToneToColor(link.tone);
-                  // Restrained default view (1:1 with design spec): backward/return/fallback edges stay
-                  // whisper-light dashed hairlines by default, and light up cleanly when an endpoint is selected.
-                  const isSubtleSecondary = Boolean(link.secondary) && !highlight.selectedNodeId;
                   const coreOpacity = !isActive
                     ? highlight.dimOpacity
-                    : isSubtleSecondary
-                      ? 0.16
-                      : (link.dashed ? 0.48 : 0.94);
+                    : (link.dashed ? 0.48 : 0.94);
                   const glowOpacity = !isActive
                     ? 0.03
-                    : isSubtleSecondary
-                      ? 0
-                      : (link.dashed ? 0.06 : 0.22);
-                  const strokeW = isSubtleSecondary
-                    ? 1.25
-                    : Math.min(2.8, Math.max(2.0, link.strokeWidth * 0.68)) + (isActive && highlight.selectedNodeId ? 0.6 : 0);
-                  const dashArray = link.dashed ? '6,5' : isSubtleSecondary ? '4,6' : undefined;
-                  const showBeads = !link.dashed && !isSubtleSecondary && isActive;
+                    : (link.dashed ? 0.06 : 0.22);
+                  const strokeW = Math.min(2.8, Math.max(2.0, link.strokeWidth * 0.68)) + (isActive && highlight.selectedNodeId ? 0.6 : 0);
+                  const dashArray = link.dashed ? '6,5' : (link.secondary ? '5,4' : undefined);
+                  const showBeads = !link.dashed && !link.secondary && isActive;
                   return (
                     <G key={link.id}>
                       {/* Ambient outer luminous glow beam */}
@@ -1082,7 +1077,7 @@ export default function StudioTopologyCanvas({
                       <Polygon
                         points={link.arrowPoints}
                         fill={strokeCol}
-                        fillOpacity={isSubtleSecondary ? 0.22 : coreOpacity}
+                        fillOpacity={coreOpacity}
                       />
                     </G>
                   );
