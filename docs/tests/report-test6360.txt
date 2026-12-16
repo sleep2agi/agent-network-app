@@ -42,6 +42,11 @@ Checks
 - Existing Chromium drives passed: search 76/76, dashboard 38/38 (both
   split by theme to fit the local runtime limit), archive 16/16, pagination
   21/21 with 495 synthetic tasks. The new report drive passed on both widths.
+- Additional fixture drives passed for Gantt (98 distinct checks) and
+  calendar (80), including drag, date edits, rejection and month boundaries.
+- Docker table checks passed, with zero unchanged rows redrawn on idle polls.
+  The pinned b1ddd6d2 control still failed as expected with 1,800 redraws.
+  Hovering in a 1,000-row table redrew only the entered row.
 - Through the isolated Hub, created a task, searched, changed status and
   priority, reloaded and checked the saved fields. Also exercised archive,
   restore and deletion. A private task was hidden from an unrelated member,
