@@ -5,6 +5,10 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.745:",
+  "- 模型服务商页可以看到已登录的 OpenAI、Grok、Antigravity 订阅账号和剩余额度。",
+  "- 老 Hub 没有这个接口时不报错。只有所有者或管理员能清理账号。",
+  "",
   "What's new in 0.2.744:",
   "- Antigravity 登录改成两步小窗：先看到目标节点，再分开登录和填写授权码。",
   "- 授权码会遮住。格式不对、过期，或旧 Hub 报错时，只显示本地提示。",
