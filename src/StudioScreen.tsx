@@ -336,7 +336,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
           </View>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          {!empty && !data.error && (
+          {!empty && !data.error && data.externalStatus !== 'unauthorized' && data.externalStatus !== 'offline' && (
             <View testID="studio-live-pill" style={{ flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 6 }}>
               <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: P.emerald }} />
               {size.width >= 640 && <Text style={{ color: P.textSecondary, fontSize: 12, fontVariant: ['tabular-nums'] }}>

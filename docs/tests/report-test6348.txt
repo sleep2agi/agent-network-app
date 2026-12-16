@@ -20,13 +20,23 @@ Reproduction
 - For the large case, open 495 people and 495 tasks in 45 groups. Verify
   the seven-person overview, the 495-person scrollable map, actual link
   count, agent 406 by search, paging, P0 and done filters, task owner,
-  and short-window tab navigation with page retention at 1024 × 560.
+  and short-window tab navigation at 1024 × 560. Check both rows of five,
+  select the last card on page two, switch panes, then restore 1200 × 834.
+  The selected card and its visual highlight survive both changes.
 - Switch between a team with two screens and a regular team in the desktop
-  app. Open the second screen and refresh. Check that the frame advances on
+  app. Open the second screen and refresh twice. Check the frame advances on
   the selected screen, occupies over 70% of the dark dialog and disappears
   on a catalog denial. Verify retry and clear the previous team's data.
-  The documents are isolated local fixtures. No Hub credentials are sent
-  in the frame requests.
+  Check a second catalog with screen names and timestamped revisions.
+  The host fetches each current document through a scoped Hub request.
+  The sandbox gets only inline HTML with a content policy. Mismatched
+  versions and denied documents stop the preview. Retry after restoring
+  access and verify both thumbnails and the selected screen recover.
+  An offline node must also appear dimmed. The documents, responses and
+  accounts are isolated fixtures. Frame requests carry no Hub credential.
+- Test finite JSON and open SSE streams including split CRLF records,
+  numeric IDs, later batches and cancellation. Use the MES wall clock to
+  discard future and invalid versions. Check commit and file metrics.
 - Additional manual fixtures include 960 × 680 English, a failed request
   followed by recovery, an empty network and 2240 × 1260.
 - Bun checks include the three-person inline routing regression in both

@@ -1165,10 +1165,12 @@ export function buildStudioTopology(input: {
     const handoffMetric = ext?.totalHandoffs ?? rawLinks.reduce((s, l) => s + l.weight, 0);
     const kpis: StudioHubKpi[] = ext
       ? [
-        { key: 'commits', labelKey: 'studio.hubKpiCommits', value: String(ext.totalCommits ?? mergeCount) },
+        { key: 'commits', labelKey: 'studio.hubKpiCommits', value: String(ext.totalCommits ?? '—') },
         { key: 'handoffs', labelKey: 'studio.hubKpiHandoffs', value: String(handoffMetric) },
         { key: 'online', labelKey: 'studio.hubKpiOnline', value: String(input.metrics.onlineCount) },
-        { key: 'artifacts', labelKey: 'studio.hubKpiArtifacts', value: String(ext.totalArtifacts ?? 0) },
+        ext.totalFiles != null
+          ? { key: 'files', labelKey: 'studio.hudFiles', value: String(ext.totalFiles) }
+          : { key: 'artifacts', labelKey: 'studio.hubKpiArtifacts', value: String(ext.totalArtifacts ?? '—') },
       ]
       : [
         { key: 'reqs', labelKey: 'studio.hubKpiReqs', value: String(input.metrics.activeItems) },

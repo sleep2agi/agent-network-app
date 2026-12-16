@@ -177,13 +177,18 @@ try {
   assert.equal(new Set(compactCards.map(card => card.x)).size, 5);
   assert(compactCards.every(card => card.height >= 130 && card.bottom <= 560 && card.right <= 1024));
   const anchor = await pageTwo.last().getAttribute('data-testid');
+  const border = () => page.getByTestId(anchor).evaluate(el => getComputedStyle(el).borderTopColor);
+  const before = await border();
   await pageTwo.last().click();
   await item('overview').waitFor();
   await item('tab-board').click();
   assert.equal(await pageTwo.last().getAttribute('data-testid'), anchor, 'switching panes must retain the current page');
+  const selected = await border();
+  assert.notEqual(selected, before, 'selected task remains highlighted after tab switch');
   await page.setViewportSize({ width: 1200, height: 834 });
   await item('tab-board').waitFor({ state: 'detached' });
   await page.getByTestId(anchor).waitFor();
+  assert.equal(await border(), selected);
   for (const count of [21, 14]) {
     await page.goto(web.url + '?safeAreaSim=0,0,0,0&people=' + count);
     await page.waitForFunction(() => !!window.__anetLayoutSweep);
@@ -246,6 +251,7 @@ try {
   assert((await stage.boundingBox()).height > (await modal.boundingBox()).height * 0.70);
   // Drive the refresh handler without changing the current screen.
   const refresh = async next => {
+    await page.waitForFunction(() => document.querySelector('[data-testid="studio-refresh"]')?.getAttribute('aria-disabled') !== 'true');
     await page.evaluate(state => {
       Object.assign(window.__screens, state);
       document.querySelector('[data-testid="studio-refresh"]').click();
@@ -260,12 +266,84 @@ try {
   await item('preview-retry-btn').waitFor();
   await item('hud-screens-unauthorized').waitFor({ state: 'attached' });
   assert.equal(await item('preview-live-badge').count(), 0);
+  assert.equal(await item('live-pill').count(), 0);
   assert.equal(await page.locator('iframe').count(), 0);
   await page.evaluate(() => { window.__screens.denied = false; });
   await item('preview-retry-btn').click();
   await waitForStock(3);
   await item('screen-preview-modal-close').click();
   assert(requested.length >= 3 && requested.every(r => !r.authorized && !r.url.includes('token')));
+
+  // Versioned screen directory and protected HTML served by the host. No
+  // bearer header, session or raw Hub URL belongs in either sandbox.
+  await page.evaluate(() => {
+    const prior = window.__routeOverride;
+    window.__routeOverride = url => {
+      const current = window.__screens;
+      if (url.pathname === '/api/screen/snapshot') return {
+        hub_ok: true, commander_id: 'main', groups: [{ name: 'QA' }],
+        nodes: [{ id: 'main', alias: 'Lead', state: 'online' },
+          { id: 'satellite', alias: 'Away', state: 'offline', group: 'QA' }],
+      };
+      if (url.pathname === '/api/screen/pages') return { screens: ['line', 'stock'].map((screen, i) => ({
+        screen, revisions: [{ ts: '2026-12-16 09:30', commit: String(current.revision + i).repeat(40) }],
+      })) };
+      if (url.pathname === '/api/screen/now') return { display: '2026-12-16 09:31' };
+      return prior(url);
+    };
+    const shell = window.__TAURI_INTERNALS__;
+    const invoke = shell.invoke;
+    const requests = new Map();
+    const parts = new Map();
+    shell.invoke = async (cmd, args) => {
+      if (cmd === 'plugin:http|fetch_read_body' && parts.has(args.rid)) {
+        const bytes = parts.get(args.rid);
+        parts.set(args.rid, [1]);
+        return bytes;
+      }
+      const res = await invoke(cmd, args);
+      if (cmd === 'plugin:http|fetch' && args.clientConfig.url.includes('/api/screen/page-at?')) {
+        requests.set(res, args.clientConfig);
+      }
+      if (cmd !== 'plugin:http|fetch_send' || !requests.has(args.rid)) return res;
+      const config = requests.get(args.rid);
+      const url = new URL(config.url);
+      if (!new Headers(config.headers).has('authorization') || config.maxRedirections !== 0 ||
+          url.origin !== 'http://mock-hub.invalid' || url.searchParams.get('department_id') !== 'd0' ||
+          url.searchParams.get('network_id') !== 'net-sweep') return { ...res, status: 403 };
+      const screen = url.searchParams.get('screen');
+      const { revision, blocked, mismatch } = window.__screens;
+      const hash = String(mismatch ? 0 : revision + Number(screen === 'stock')).repeat(9);
+      const html = '<h1>' + screen + ' ' + revision + '</h1>';
+      parts.set(res.rid, [...new TextEncoder().encode(html), 0]);
+      return { ...res, status: blocked ? 403 : 200, headers: [['Content-Type', 'text/html'], ['X-Page-Commit', hash]] };
+    };
+  });
+  await refresh({ revision: 4 });
+  const protectedScreen = version => page.waitForFunction(v =>
+    document.querySelector('[data-testid="studio-preview-stage"] iframe')?.srcdoc.includes('stock ' + v), version);
+  await page.waitForFunction(() => document.querySelector('[data-testid="studio-hud-screen-stock"] iframe')?.srcdoc.includes('stock 4'));
+  assert(await item('node-satellite').evaluate(el => [...el.querySelectorAll('*')].some(n => getComputedStyle(n).opacity === '0.42')));
+  await item('hud-screen-stock').click();
+  await protectedScreen(4);
+  await refresh({ revision: 5 });
+  await protectedScreen(5);
+  await item('preview-live-badge').waitFor();
+  assert(await stage.locator('iframe').evaluate(f => !f.hasAttribute('src') &&
+    f.sandbox.value === 'allow-scripts' && f.srcdoc.startsWith('<meta http-equiv="Content-Security-Policy"')));
+  await refresh({ mismatch: true, revision: 6 });
+  await item('preview-unavailable').waitFor();
+  assert.equal(await stage.locator('iframe').count(), 0);
+  await refresh({ mismatch: false, blocked: true, revision: 7 });
+  await item('preview-unauthorized').waitFor();
+  await page.waitForFunction(() => !document.querySelector('iframe') &&
+    !document.querySelector('[data-testid="studio-preview-live-badge"]'));
+  await page.evaluate(() => { window.__screens.blocked = false; });
+  await item('preview-retry-btn').click();
+  await protectedScreen(7);
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="studio-hud-screens"] iframe').length === 2);
+  assert.equal(await page.locator('iframe').count(), 3);
+  await item('screen-preview-modal-close').click();
   assert.deepEqual(errors, []);
   console.log('PASS Studio map geometry (14, 21, 495), inspector, search, paging, short-window tabs and live screen refresh');
 } finally {

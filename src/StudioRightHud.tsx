@@ -1,6 +1,7 @@
 // Studio activity, live screens and the selected member's work share one rail.
-import { createElement, memo, useEffect, useMemo, useState } from 'react';
+import { createElement, memo, useMemo } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, View } from 'react-native';
+import { useStudioFrame } from './use-studio-frame';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-studio';
@@ -69,25 +70,22 @@ const LiveScreenThumbnailCard = memo(function LiveScreenThumbnailCard({
   page,
   baseUrl,
   isLiveUpdated,
+  onRetry,
   onOpen,
 }: {
   page: StudioExternalPageRef;
   baseUrl?: string;
   isLiveUpdated: boolean;
+  onRetry?: () => void;
   onOpen: () => void;
 }) {
   const { t } = useTranslation();
-  const [frameState, setFrameState] = useState<'loading' | 'loaded' | 'error'>('loading');
-  const [reloadNonce, setReloadNonce] = useState(0);
-
   const safeUrl = useMemo(
     () => buildSafeScreenPageUrl(baseUrl, page, page.latestCommit),
     [baseUrl, page],
   );
 
-  useEffect(() => {
-    setFrameState(safeUrl ? 'loading' : 'error');
-  }, [safeUrl, page.updatedAt, reloadNonce]);
+  const { frameState, denied, source, key, onLoad, onError, retry } = useStudioFrame(page, safeUrl);
 
   return (
     <Pressable
@@ -119,15 +117,14 @@ const LiveScreenThumbnailCard = memo(function LiveScreenThumbnailCard({
           position: 'relative',
         }}
       >
-        {Platform.OS === 'web' && safeUrl && frameState !== 'error' ? (
+        {Platform.OS === 'web' && safeUrl && source && frameState !== 'error' ? (
           createElement('iframe', {
-            key: `${safeUrl}#${page.updatedAt ?? ''}#${reloadNonce}`,
-            src: safeUrl,
+            key,
+            ...source,
             title: page.name,
-            sandbox: 'allow-scripts allow-forms',
+            sandbox: 'allow-scripts',
             referrerPolicy: 'no-referrer',
-            onLoad: () => setFrameState('loaded'),
-            onError: () => setFrameState('error'),
+            onLoad, onError,
             style: {
               position: 'absolute',
               inset: 0,
@@ -174,14 +171,15 @@ const LiveScreenThumbnailCard = memo(function LiveScreenThumbnailCard({
           >
             <Ionicons name="alert-circle-outline" size={18} color={P.amber} />
             <Text style={{ color: P.textSecondary, fontSize: 11, textAlign: 'center' }} numberOfLines={2}>
-              {t('studio.hudScreenError')}
+              {t(denied ? 'studio.hudScreenUnauthorized' : 'studio.hudScreenError')}
             </Text>
             {safeUrl && Platform.OS === 'web' ? (
               <Pressable
                 accessibilityRole="button"
                 onPress={e => {
                   e?.stopPropagation?.();
-                  setReloadNonce(n => n + 1);
+                  if (page.loadDocument && onRetry) onRetry();
+                  else retry();
                 }}
                 style={{
                   paddingHorizontal: 8,
@@ -496,11 +494,16 @@ export default function StudioRightHud({
   }
 
   // ── Mode A: Persistent Dark Tactical Live HUD (Default) ──
+  const showCommits = externalSnapshot?.pulseUnit === 'commits';
   const ledgerCells = externalSnapshot
     ? [
-      { key: 'commits', label: t('studio.hudCommits'), value: String(externalSnapshot.totalCommits ?? 0) },
-      { key: 'handoffs', label: t('studio.hudHandoffs'), value: String(externalSnapshot.totalHandoffs ?? visibleFeed.length) },
-      { key: 'artifacts', label: t('studio.hudArtifacts'), value: String(externalSnapshot.totalArtifacts ?? 0) },
+      { key: 'commits', label: t('studio.hudCommits'), value: String(externalSnapshot.totalCommits ?? '—') },
+      externalSnapshot.totalMerges != null
+        ? { key: 'merges', label: t('studio.hudMerges'), value: String(externalSnapshot.totalMerges) }
+        : { key: 'handoffs', label: t('studio.hudHandoffs'), value: String(externalSnapshot.totalHandoffs ?? '—') },
+      externalSnapshot.totalFiles != null
+        ? { key: 'files', label: t('studio.hudFiles'), value: String(externalSnapshot.totalFiles) }
+        : { key: 'artifacts', label: t('studio.hudArtifacts'), value: String(externalSnapshot.totalArtifacts ?? '—') },
       ...(testSummary
         ? [{
           key: 'tests',
@@ -562,7 +565,7 @@ export default function StudioRightHud({
         style={sectionStyle}
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-          <Text style={{ color: P.textBright, fontSize: 14, fontWeight: '600' }}>{t('studio.hudPulseTitle')}</Text>
+          <Text style={{ color: P.textBright, fontSize: 14, fontWeight: '600' }}>{t(showCommits ? 'studio.hudCommitPulse' : 'studio.hudPulseTitle')}</Text>
           {pulse.peakHours.length > 0 ? (
             <View>
               <Text testID="studio-hud-pulse-peak" style={{ color: P.amber, fontSize: 11, fontWeight: '600' }}>
@@ -616,7 +619,7 @@ export default function StudioRightHud({
           }}
         >
           <Text style={{ color: P.textSecondary, fontSize: 11, fontWeight: '500' }} numberOfLines={1}>
-            {t('studio.hudPulseLiveSummary', { count: pulse.totalEvents })}
+            {t(showCommits ? 'studio.hudCommitSummary' : 'studio.hudPulseLiveSummary', { count: pulse.totalEvents })}
           </Text>
           <Ionicons name="pulse-outline" size={14} color={P.blue} />
         </View>
@@ -643,6 +646,7 @@ export default function StudioRightHud({
                 page={page}
                 baseUrl={externalSnapshot?.baseUrl}
                 isLiveUpdated={Boolean(latestChanged?.triggeredByEvent && latestChanged.page.id === page.id)}
+                onRetry={onRetryExternal}
                 onOpen={() => onOpenScreenPreview(page)}
               />
             ))}

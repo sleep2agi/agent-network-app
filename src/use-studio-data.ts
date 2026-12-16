@@ -24,12 +24,14 @@ import {
   normalizeStudioRequirements,
   type StudioExternalAdapter,
   type StudioExternalAdapterStatus,
+  type StudioExternalEvent,
   type StudioExternalSnapshot,
   type StudioMember,
   type StudioMetrics,
   type StudioOrgOption,
   type StudioRequirementItem,
 } from './studio-model';
+import { mergeStudioEvents } from './studio-live-feed';
 import { pickDefaultNetworkId } from './user-admin';
 import { fetchAuthMe } from './user-admin-api';
 
@@ -471,16 +473,25 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
 
   useEffect(() => {
     if (!matchedAdapter || scope.id !== selectedOrgId) return;
-    const ctrl = new AbortController();
+    let stream: AbortController | undefined;
     let pending = false;
     const run = async () => {
       if (pending) return;
       pending = true;
+      stream?.abort();
+      const ctrl = new AbortController();
+      stream = ctrl;
+      let early: StudioExternalEvent[] = [];
+      const onEvents = (batch: StudioExternalEvent[]) => {
+        if (ctrl.signal.aborted) return;
+        if (pending) early = mergeStudioEvents(early, batch);
+        else setExternalSnapshot(prev => prev ? { ...prev, events: mergeStudioEvents(prev.events, batch) } : null);
+      };
       let snapshot: StudioExternalSnapshot | null = null;
       let status: StudioExternalAdapterStatus = 'offline';
       try {
         if (matchedAdapter.fetchSnapshotWithStatus) {
-          const outcome = await matchedAdapter.fetchSnapshotWithStatus(ctrl.signal, scope);
+          const outcome = await matchedAdapter.fetchSnapshotWithStatus(ctrl.signal, scope, onEvents);
           if (outcome.kind === 'ok') snapshot = outcome.snapshot;
           else status = outcome.kind;
         } else {
@@ -492,6 +503,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
         pending = false;
       }
       if (ctrl.signal.aborted) return;
+      if (snapshot && early.length) snapshot = { ...snapshot, events: mergeStudioEvents(snapshot.events, early) };
       setExternalSnapshot(snapshot);
       setExternalStatus(snapshot ? (snapshot.pages?.length ? 'ready' : 'empty') : status);
     };
@@ -499,7 +511,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     const timer = pollMs > 0 ? setInterval(run, pollMs) : null;
     return () => {
       if (timer !== null) clearInterval(timer);
-      ctrl.abort();
+      stream?.abort();
     };
   }, [cfgKey, scope, selectedOrgId, matchedAdapter, pollMs, externalRefreshTick]);
 

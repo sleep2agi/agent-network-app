@@ -534,6 +534,106 @@ await (async () => {
     assert.equal(result.kind, status === 403 ? 'unauthorized' : 'offline');
   }
 
+
+  // Dashboard catalog, server wall clock, and an event stream that never ends.
+  let body!: ReadableStreamDefaultController<Uint8Array>;
+  const send = (s: string) => body.enqueue(new TextEncoder().encode(s));
+  let closed = 0;
+  let pageStatus = 200;
+  let pageHash = 'b'.repeat(8);
+  const controller = new AbortController();
+  const scope = { id: 'production', name: 'MES', pathLabel: 'Manufacturing / MES', networkId: 'recovered' };
+  const catalog = createHttpStudioAdapter({
+    id: 'catalog', baseUrl: 'https://hub.example.com', token: 'test-only',
+    fetcher: (async (url: string, init: any) => {
+      const u = new URL(url);
+      assert.equal(u.origin, 'https://hub.example.com');
+      assert.equal(u.searchParams.get('network_id'), scope.networkId);
+      assert.equal(u.searchParams.get('department_id'), scope.id);
+      assert.equal(init.headers.Authorization, 'Bearer test-only');
+      if (u.pathname.endsWith('/snapshot')) return Response.json({
+        hub_ok: true,
+        nodes: [{ alias: 'test-agent', state: 'offline', status: 'online' }],
+        dev_ledger: {
+          commits: 20, merges: 3, files: { total: 16 }, top_authors: [{ who: 'test-agent', commits: 14 }],
+          hourly: [{ hour: '2026-12-16 09', commits: 7 }],
+        },
+        events: [{ id: 9, event_type: 'task.dispatch', title: 'Assigned' }],
+      });
+      if (u.pathname.endsWith('/now')) return Response.json({ display: '2026-12-16 09:30' });
+      if (u.pathname.endsWith('/pages')) return Response.json({ screens: [
+        { screen: 'stock', url: 'https://other.invalid', revisions: [
+          { commit: 'f'.repeat(40), ts: '2026-12-16 09:31' },
+          { commit: 'b'.repeat(40), ts: '2026-12-16T01:29:00Z' },
+          { commit: 'a'.repeat(40), ts: '2026-12-16 09:12' },
+        ] },
+        { screen: 'line', revisions: [{ commit: 'c'.repeat(40), ts: '2026-12-16 09:25' }] },
+        { screen: 'line', revisions: [{ commit: 'd'.repeat(40), ts: '2026-12-16 09:00' }] },
+        { screen: 'invalid', revisions: [{ commit: '..', ts: '2026-12-16 09:25' }] },
+      ] });
+      if (u.pathname.endsWith('/page-at')) {
+        assert.equal(u.searchParams.get('ts'), '2026-12-16 09:30');
+        assert.equal(u.searchParams.get('screen'), 'stock');
+        assert.equal(init.redirect, 'error');
+        return new Response('<h1>Current page</h1>', { status: pageStatus, headers: {
+          'Content-Type': 'text/html; charset=utf-8', 'X-Page-Commit': pageHash,
+        } });
+      }
+      assert.equal(u.pathname, '/api/screen/events');
+      assert.equal(init.bypassPool, true);
+      assert.equal(u.searchParams.get('mode'), 'live');
+      return new Response(new ReadableStream<Uint8Array>({
+        start(stream) {
+          body = stream;
+          send(': connected\r\n\r\nevent: ping\ndata: {}\n\ndata: invalid\n\n');
+          send('event: task.deliver\r\nid: 10\r\ndata: {"from_node":"test-agent",\r\n');
+          send('data: "summary":"已交付","artifact":{"screen":"stock"}}\r\n\r');
+          send('\n');
+        },
+        cancel() { closed++; },
+      }), { headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } });
+    }) as typeof fetch,
+  });
+  const updates: string[] = [];
+  const first = await catalog.fetchSnapshotWithStatus!(controller.signal, scope, batch => {
+    updates.push(...batch.map(e => e.type));
+  });
+  assert.equal(first.kind, 'ok');
+  if (first.kind === 'ok') {
+    const { pages: active, members, hourlyPulse, events } = first.snapshot;
+    assert.deepEqual(active?.map(p => p.id), ['stock', 'line']);
+    assert.equal(active?.[0].latestCommit, 'b'.repeat(40));
+    assert.equal(active?.[1].latestCommit, 'c'.repeat(40));
+    assert.equal(members?.[0].status, 'offline');
+    assert.equal(first.snapshot.totalMerges, 3);
+    assert.equal(first.snapshot.totalFiles, 16);
+    assert.equal(first.snapshot.pulseUnit, 'commits');
+    assert.equal(members?.[0].commits, 14);
+    assert.equal(hourlyPulse?.[0]?.count, 7);
+    assert.equal(hourlyPulse?.[0]?.hour, '09');
+    assert.deepEqual(events?.map(e => e.id), ['9', '10']);
+    assert.equal(events?.[1]?.artifact, 'stock');
+    assert.equal(events?.[1]?.label, '已交付');
+    assert.equal(events?.[1]?.type, 'task.deliver');
+    const load = active?.[0].loadDocument;
+    assert(load);
+    const frame = await load(controller.signal);
+    assert.equal(frame.kind, 'ok');
+    if (frame.kind === 'ok') assert(frame.html.startsWith('<meta http-equiv="Content-Security-Policy"'));
+    pageHash = 'a'.repeat(8);
+    assert.equal((await load(controller.signal)).kind, 'unavailable');
+    pageStatus = 403;
+    assert.equal((await load(controller.signal)).kind, 'unauthorized');
+  }
+  send('data: {"event_type":"task.progress"}\n\ndata: {"type":"page.changed"}\n\n');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.deepEqual(updates, ['task.progress', 'page.changed']);
+  controller.abort();
+  assert.equal(closed, 1);
+  const once = await catalog.fetchSnapshot(new AbortController().signal, scope);
+  assert.equal(once?.events?.length, 2);
+  assert.equal(closed, 2);
+
   passed += 1;
   console.log('PASS #6349 P0/P1-1 authenticated pure-LIVE MES adapter (0 replay requests, /now dual screens, 403 unauthorized)');
 })();

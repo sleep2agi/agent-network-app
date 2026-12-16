@@ -2,6 +2,7 @@
 import { createElement, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import DialogFrame from './DialogFrame';
+import { useStudioFrame } from './use-studio-frame';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-studio';
@@ -40,9 +41,6 @@ export default function StudioScreenPreviewModal({
   const { height: winHeight } = useWindowDimensions();
 
   const [activePageId, setActivePageId] = useState<string>(() => initialPageId ?? pages[0]?.id ?? '');
-  const [frameState, setFrameState] = useState<'loading' | 'loaded' | 'error'>('loading');
-  const [reloadNonce, setReloadNonce] = useState(0);
-
   useEffect(() => {
     // A background poll creates a new pages array. Keep the user's screen.
     if (visible) setActivePageId(initialPageId ?? '');
@@ -58,12 +56,7 @@ export default function StudioScreenPreviewModal({
     [baseUrl, activePage],
   );
 
-  // Automatically follow live screen updates whenever safeUrl or live timestamp changes.
-  const liveSyncKey = `${safeUrl ?? ''}#${activePage?.updatedAt ?? ''}#${reloadNonce}`;
-  useEffect(() => {
-    if (!visible) return;
-    setFrameState(safeUrl ? 'loading' : 'error');
-  }, [visible, liveSyncKey, safeUrl]);
+  const { frameState, denied, source, key, onLoad, onError, retry } = useStudioFrame(activePage, safeUrl, visible);
 
   if (!visible) return null;
 
@@ -149,15 +142,14 @@ export default function StudioScreenPreviewModal({
             position: 'relative',
           }}
         >
-          {Platform.OS === 'web' && safeUrl && frameState !== 'error' ? (
+          {Platform.OS === 'web' && safeUrl && source && frameState !== 'error' ? (
             createElement('iframe', {
-              key: liveSyncKey,
-              src: safeUrl,
+              key,
+              ...source,
               title: activePage?.name || 'Studio Live Output Preview',
-              sandbox: 'allow-scripts allow-forms',
+              sandbox: 'allow-scripts',
               referrerPolicy: 'no-referrer',
-              onLoad: () => setFrameState('loaded'),
-              onError: () => setFrameState('error'),
+              onLoad, onError,
               style: {
                 width: '100%',
                 height: '100%',
@@ -189,15 +181,19 @@ export default function StudioScreenPreviewModal({
 
           {status !== 'loading' && (!safeUrl || Platform.OS !== 'web' || frameState === 'error') ? (
             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.lg, gap: spacing.sm }}>
-              <Ionicons name={frameState === 'error' && safeUrl ? 'alert-circle-outline' : 'desktop-outline'} size={28} color={P.amber} />
-              <Text style={{ color: P.textSecondary, fontSize: 12, textAlign: 'center' }}>
-                {frameState === 'error' && safeUrl ? t('studio.previewLoadError') : t(unavailableLabel)}
+              <Ionicons name={denied || status === 'unauthorized' ? 'lock-closed-outline' : safeUrl ? 'alert-circle-outline' : 'desktop-outline'} size={28} color={P.amber} />
+              <Text testID={denied || status === 'unauthorized' ? 'studio-preview-unauthorized' : 'studio-preview-unavailable'}
+                accessibilityLiveRegion="polite" style={{ color: P.textSecondary, fontSize: 12, textAlign: 'center' }}>
+                {frameState === 'error' && safeUrl ? t(denied ? 'studio.hudScreenUnauthorized' : 'studio.previewLoadError') : t(unavailableLabel)}
               </Text>
               {(safeUrl || onRetry) && Platform.OS === 'web' ? (
                 <Pressable
                   testID="studio-preview-retry-btn"
                   accessibilityRole="button"
-                  onPress={() => safeUrl ? setReloadNonce(n => n + 1) : onRetry?.()}
+                  onPress={() => {
+                    if (onRetry && (!safeUrl || activePage?.loadDocument)) onRetry();
+                    else retry();
+                  }}
                   style={{
                     paddingHorizontal: 12,
                     paddingVertical: 5,
