@@ -19,6 +19,7 @@ import {
   readHubProviderBindings,
   syncHubProviderBindings,
   testHubProviderConfig,
+  testProviderDaemonNetwork,
 } from './hub-provider-management-api';
 import { setLanguagePreference, t } from './i18n';
 import './i18n-hub-provider-management';
@@ -437,6 +438,49 @@ for (const reason of HUB_PROVIDER_PROBE_REASONS) {
         && bindingsNull.data.bindings[0]?.runtime === 'claude-agent-sdk',
       JSON.stringify(bindingsNull),
     );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+// A keyless HTTP status is evidence from one route only. No mismatch may
+// produce a "responded" row for another network, host or provider revision.
+{
+  const originalFetch = globalThis.fetch;
+  const cfg = { serverUrl: 'https://hub.example.test', token: 'utok_fixture', networkId: 'net-a' };
+  const signal = new AbortController().signal;
+  const provider = { id: 'bailian', revision: 4 };
+  const input = { daemon_node_id: 'd1', revision: 4, protocol: 'openai-chat-completions' };
+  const run = () => testProviderDaemonNetwork(cfg, provider, 'd1', 'openai-chat-completions', signal);
+  const output = { ...input, ok: true, provider_id: 'bailian', network_id: 'net-a', source: 'daemon',
+    status: 'http', http_status: 401, latency_ms: 62 };
+  const serve = (data: object, status = 200) => {
+    globalThis.fetch = (async (url: unknown, options: RequestInit) => {
+      assert.equal(url, cfg.serverUrl + '/api/providers/bailian/daemon-test?network_id=net-a');
+      assert.equal(options.method, 'POST');
+      assert.deepEqual(JSON.parse(String(options.body)), input);
+      return Response.json(data, { status });
+    }) as typeof fetch;
+  };
+  try {
+    serve(output);
+    assert.deepEqual(await run(), { kind: 'http', code: 401, ms: 62 });
+    for (const patch of [{ daemon_node_id: 'd2' }, { revision: 3 }, { network_id: 'net-b' }, { source: 'hub' },
+      { provider_id: 'other' }, { protocol: 'openai-responses' }, { latency_ms: -2 }, { http_status: '200' }]) {
+      serve({ ...output, ...patch });
+      assert.deepEqual(await run(), { kind: 'hubError' });
+    }
+    serve({ ...output, status: 'timeout', http_status: null });
+    assert.deepEqual(await run(), { kind: 'timeout' });
+    for (const [status, error, kind] of [
+      [404, 'not_found', 'upgrade'], [404, 'daemon_not_found', 'unavailable'], [403, 'provider_access_denied', 'denied'],
+      [409, 'daemon_offline', 'offline'], [409, 'hub_provider_revision_conflict', 'stale'],
+      [504, 'daemon_probe_no_reply', 'noReply'], [422, 'daemon_probe_target_unsupported', 'unsupported'],
+    ] as const) {
+      serve({ ok: false, error }, status);
+      assert.deepEqual(await run(), { kind });
+    }
+    ck('daemon responses, Hub errors and revision context are separated', true);
   } finally {
     globalThis.fetch = originalFetch;
   }

@@ -53,7 +53,8 @@ import HubProviderSecretPicker from './HubProviderSecretPicker';
 import HubSubscriptionAccountsSection from './HubSubscriptionAccountsSection';
 import { readHubTokenNames } from './hub-token-management-api';
 import { fetchAuthMe } from './user-admin-api';
-import type { AuthMe } from './user-admin';
+import { currentNetworkRow, type AuthMe } from './user-admin';
+import ProviderDaemonChecks from './ProviderDaemonChecks';
 import {
   EMPTY_HUB_PROVIDER,
   HUB_PROTOCOL_LABELS,
@@ -179,6 +180,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   const [rows, setRows] = useState<HubProvider[] | null>(null);
   const [authMe, setAuthMe] = useState<AuthMe | null>(null);
   const [subRefreshNonce, setSubRefreshNonce] = useState(0);
+  const [networkHosts, setNetworkHosts] = useState<HostSupervisorDaemon[] | null>(null);
   const [daemons, setDaemons] = useState<HostSupervisorDaemon[] | null>(null);
   const [v2Nodes, setV2Nodes] = useState<HubNode[] | null>(null);
   const [v2ApplyingId, setV2ApplyingId] = useState<string | null>(null);
@@ -291,6 +293,8 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
   };
 
   const secure = providerWriteTransportAllowed(cfg.serverUrl);
+  const memberRole = currentNetworkRow(authMe, cfg.networkId)?.member_role;
+  const probeDenied = authMe?.user?.role !== 'admin' && (memberRole === 'viewer' || memberRole === 'member');
   const provider = rows?.find(p => p.id === chosen);
   const selectedVersion = provider ? hubProviderVersionCacheKey(scopeKey, provider.id, provider.revision) : null;
   const visibleVersion = useRef(selectedVersion);
@@ -402,6 +406,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     cardTestEpoch.current += 1;
     setLoading(true);
     setRows(null);
+    setNetworkHosts(null);
     setDaemons(null);
     setV2Nodes(null);
     choose(null);
@@ -434,7 +439,9 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
     commitCatalogRows(catalog?.providers ?? null);
     setSecretReferences(catalog?.secretReferences === true);
     setSecretNames(names);
-    setDaemons(hosts.ok ? hosts.daemons.filter(d => d.online === true && typeof d.daemon_node_id === 'string') : null);
+    const known = hosts.ok ? hosts.daemons.filter(d => typeof d.daemon_node_id === 'string' && d.daemon_node_id.trim()) : null;
+    setNetworkHosts(known);
+    setDaemons(known?.filter(d => d.online === true) ?? null);
     setV2Nodes(nodeList ? enrichNodesWithStatusVersions(filterOpenCodeV2Nodes(nodeList.nodes), statusRes?.sessions) : []);
     setLoading(false);
     setNote(catalog === null ? 'hubProvider.unconfirmed' : '');
@@ -2938,7 +2945,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           const rowUnconfirmedLocked = Boolean(pendingLockForId(p.id));
           const cardVersionKey = hubProviderVersionCacheKey(scopeKey, p.id, p.revision);
           const probes = cardVersionKey ? testOutcomes[cardVersionKey] : undefined;
-          const liveTest = probes?.latest;
+          const liveTest = testingId === p.id ? undefined : probes?.latest;
           const cardDiscoveredModels = cardVersionKey ? (discoveredModelsByVersion[cardVersionKey] ?? []) : [];
           const isTesting = testingId === p.id;
           const availableProtocols = listHubProviderSupportedProtocols(p);
@@ -2946,10 +2953,14 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           const verifiedCount = availableProtocols.filter(key => probes?.byProtocol[key] === 'verified').length;
           const total = availableProtocols.length;
           const showCount = multi && !!probes;
-          const statusColor = !showCount ? badgeColor
-            : verifiedCount === total ? palette.okText : colors.textSecondary;
           const testedProtocol = liveTest?.kind === 'ok' ? liveTest.result.probe.protocol : undefined;
           const testDisabled = busy || reconciling || Boolean(testingId) || !secure || rowUnconfirmedLocked;
+          const hubTimeout = liveTest?.kind === 'ok'
+            ? liveTest.result.probe.reason === 'timeout'
+            : badge.status === 'failed' && /timed?\s*out|timeout|超时/i.test(badge.message ?? '');
+          const statusColor = isTesting ? colors.accent
+            : showCount ? (verifiedCount === total ? palette.okText : colors.textSecondary)
+              : hubTimeout ? palette.warnText : badgeColor;
           const liveDiag = liveTest?.kind === 'ok'
             ? formatProbeDiagnostic(
                 liveTest.result.probe,
@@ -2987,17 +2998,17 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                   }}
                 >
                   <Text style={{ color: statusColor, fontSize: 11, fontWeight: '600' }}>
-                    {showCount
-                      ? t('hubProvider.card.verifiedCount', { count: verifiedCount, total })
-                      : (badge.status === 'verified' ? '✓ ' : badge.status === 'failed' ? '✕ ' : '') + badgeText
-                        + (multi && badge.status !== 'not_checked' ? ' · ' + t('hubProvider.card.lastTest') : '')}
+                    {isTesting ? t('hubProvider.network.hubTesting') : t('hubProvider.network.hubOrigin', {
+                      result: showCount ? t('hubProvider.card.verifiedCount', { count: verifiedCount, total })
+                        : (hubTimeout ? t('hubProvider.network.timedOut') : badgeText) + (multi && badge.status !== 'not_checked' ? ' · ' + t('hubProvider.card.lastTest') : ''),
+                    })}
                   </Text>
                 </View>
               </View>
               {multi ? (
                 <View testID={`hub-provider-protocols-${p.id}`} style={{ gap: 6 }}>
                   <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>
-                    {t(isTesting ? 'hubProvider.testing' : 'hubProvider.testByProtocol')}
+                    {t(isTesting ? 'hubProvider.network.hubTesting' : 'hubProvider.testByProtocol')}
                   </Text>
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
                     {availableProtocols.map(protocol => {
@@ -3045,12 +3056,12 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                   choose(p.id); setTargets([]); setConfirm(false); setTargetQuery('');
                 }, busy, chosen === p.id, `hub-provider-choose-${p.id}`)}
                 {!multi && button(
-                  isTesting ? 'hubProvider.testing' : 'hubProvider.test',
+                  isTesting ? 'hubProvider.network.hubTesting' : 'hubProvider.network.hubTest',
                   () => void runConnectivityTest(p),
                   testDisabled, false, `hub-provider-test-${p.id}`,
                 )}
               </View>
-              {liveDiag ? (
+              {isTesting ? null : liveDiag ? (
                 <View
                   testID={`hub-provider-test-result-${p.id}`}
                   style={{
@@ -3076,11 +3087,11 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                         fontWeight: '600',
                       }}
                     >
-                      {testedProtocol && multi ? HUB_PROTOCOL_LABELS[testedProtocol] + ' · ' : ''}{liveDiag.title}
+                      {t('hubProvider.network.hubOrigin', { result: (testedProtocol && multi ? HUB_PROTOCOL_LABELS[testedProtocol] + ' · ' : '') + (hubTimeout ? t('hubProvider.network.timedOut') : liveDiag.title) })}
                     </Text>
                     {liveDiag.meta ? <Text style={{ color: colors.textMuted, fontSize: 11 }}>{liveDiag.meta}</Text> : null}
                   </View>
-                  <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>{liveDiag.advice}</Text>
+                  <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>{hubTimeout ? t('hubProvider.network.hubAdvice') : liveDiag.advice}</Text>
                   {cardDiscoveredModels.length > 0 ? (
                     <View testID={`hub-provider-card-discovered-${p.id}`} style={{ gap: 8, marginTop: 6 }}>
                       <Text style={{ color: colors.textMuted, fontSize: 11 }}>
@@ -3161,10 +3172,16 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                   )}
                 </Text>
               ) : badge.status === 'failed' && badge.message ? (
-                <Text style={{ color: palette.errorText, fontSize: 12, lineHeight: 17 }}>{badge.message}</Text>
+                <Text style={{ color: hubTimeout ? palette.warnText : palette.errorText, fontSize: 12, lineHeight: 17 }}>
+                  {hubTimeout ? t('hubProvider.network.hubTimeout') : t('hubProvider.network.hubOrigin', { result: badge.message })}
+                </Text>
               ) : badge.status === 'not_checked' && badge.message ? (
-                <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>{badge.message}</Text>
+                <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 17 }}>{t('hubProvider.network.hubOrigin', { result: badge.message })}</Text>
               ) : null}
+              {p.enabled && cardVersionKey && (
+                <ProviderDaemonChecks key={cardVersionKey} cfg={cfg} provider={p} hosts={networkHosts}
+                  disabled={busy || reconciling || !secure || rowUnconfirmedLocked} denied={probeDenied} warnText={palette.warnText} />
+              )}
             </View>
           );
         })}
