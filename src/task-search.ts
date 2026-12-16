@@ -19,6 +19,8 @@ export interface TaskSearch {
   q: string;
   /** 「包含已归档」:只在有搜索词时生效。默认开。 */
   archived: boolean;
+  /** 仅在用户点选「只看 #N」时生效。输入新词自动退回全文检索。 */
+  seqOnly?: boolean;
 }
 
 export const EMPTY_SEARCH: TaskSearch = { q: '', archived: true };
@@ -41,6 +43,41 @@ export function searchTerms(q: string): string[] {
 
 export const searching = (search: Pick<TaskSearch, 'q'>): boolean => searchTerms(search.q).length > 0;
 
+/** 裸数字和 #N 默认同时搜索文字。单独的编号筛选对应 Hub 的 seq 参数。 */
+export function searchSequence(q: string): number | null {
+  const n = /^#?(\d{1,15})$/.exec(taskIdQuery(q));
+  return n && Number(n[1]) > 0 ? Number(n[1]) : null;
+}
+
+/** 只比较一次插入、删除或替换。候选词均为短 ASCII 单词。 */
+function oneEdit(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1 || a === b) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  return a.slice(i + Number(a.length >= b.length)) === b.slice(i + Number(b.length >= a.length));
+}
+
+/** 结果确实为空才调用。只用当前列表可见的标题给出唯一候选，既不上传近似词，也不自动替换。 */
+export function titleSuggestion(items: readonly Requirement[], q: string): string | null {
+  const words = q.trim().split(/\s+/);
+  if (words.length > 8 || q.length > 128) return null;
+  const terms = words.map(fold);
+  if (!terms.some(t => /^[a-z]{5,40}$/.test(t))) return null;
+  let suggestion: string | null = null;
+  for (const { name } of items) {
+    const title = fold(name);
+    const missing = terms.filter(t => !title.includes(t));
+    if (missing.length !== 1 || !/^[a-z]{5,40}$/.test(missing[0])) continue;
+    for (const word of name.normalize('NFKC').match(/[a-z]+/gi) ?? []) {
+      if (!oneEdit(missing[0], fold(word))) continue;
+      const next = words.map((s, i) => terms[i] === missing[0] ? word : s).join(' ');
+      if (suggestion && fold(suggestion) !== fold(next)) return null;
+      suggestion = next;
+    }
+  }
+  return suggestion;
+}
+
 /** 描述是 markdown:图片 / 链接的地址不参与搜索(否则搜「api」会命中所有带截图的任务),链接文字保留。 */
 export function descriptionText(md: string | undefined): string {
   if (!md) return '';
@@ -62,6 +99,21 @@ export function searchFields(item: Requirement, ctx: SearchContext): string[] {
     project ?? '',
     ...(item.tags ?? []),
   ].filter(Boolean);
+}
+
+export type NumberMatch = 'seq' | 'description' | 'tag' | 'details';
+
+/** 全文检索数字时，标题已高亮，其他命中标明来源。不在结果行泄露描述原文。 */
+export function numberMatch(item: Requirement, q: string, hit?: Requirement): NumberMatch | undefined {
+  const seq = searchSequence(q);
+  if (!seq) return;
+  if (item.seq === seq) return 'seq';
+  const term = taskIdQuery(q);
+  if (fold(item.name).includes(term)) return;
+  if (item.tags?.some(t => fold(t).includes(term))) return 'tag';
+  const md = item.description ?? (hit?.id === item.id ? hit.description : undefined);
+  if (fold(descriptionText(md)).includes(term)) return 'description';
+  return 'details';
 }
 
 export function matchesSearch(item: Requirement, terms: readonly string[], ctx: SearchContext): boolean {
@@ -90,7 +142,9 @@ export function searchedTasks(items: readonly Requirement[], archived: readonly 
   // 任务 ID(#563):整句当一个 ID 去对(「#12」「12」对短号,完整 id / 8 位以上前缀对主键),和文字匹配「或」——
   // 「#12 portal」不把 ID 和文字拆开「且」。全角「＃１２」先归一成半角。
   const idQuery = taskIdQuery(search.q);
-  const local = searchPool(items, archived, search).filter(item => (!!idQuery && matchesTaskId(item, idQuery)) || matchesSearch(item, terms, ctx));
+  const only = search.seqOnly ? searchSequence(search.q) : null;
+  const local = searchPool(items, archived, search).filter(item =>
+    only ? item.seq === only : (!!idQuery && matchesTaskId(item, idQuery)) || matchesSearch(item, terms, ctx));
   if (!serverHits.length) return local;
   const have = new Set(local.map(i => i.id));
   const known = new Map(items.map(i => [i.id, i]));
@@ -98,7 +152,8 @@ export function searchedTasks(items: readonly Requirement[], archived: readonly 
   // 除非本机那一行是精简行(board-sync.ts,没有描述正文,本机判定不了):那就信服务端,并进来的是本机那一行。
   const extra: Requirement[] = [];
   for (const h of serverHits) {
-    if (have.has(h.id)) continue;
+    // 旧 Hub 可能忽略 seq 或归档范围，客户端也按当前请求收窄。
+    if (have.has(h.id) || (!search.archived && h.archived) || (only && h.seq !== only)) continue;
     const mine = known.get(h.id);
     if (!mine) extra.push(h);
     else if (mine.summary && mine.description === undefined) extra.push(mine);
@@ -115,6 +170,29 @@ export const taskIdQuery = (q: string): string => q.trim().normalize('NFKC');
  */
 export const needsServerSearch = (capabilities: readonly string[], search: Pick<TaskSearch, 'q'>): boolean =>
   capabilities.includes('search') && searching(search);
+
+/**
+ * 看板轮询和全文结果各有一份数据。远端归档/删除后，主列表移除了卡，旧的命中却会被当作
+ * 「本机没加载的历史卡」合并回来。只在命中的成员关系改变时作废；Hub 会重放游标边界行。
+ * 整读缺少归档和删除标记，只能对比前后两次确实在表内的卡，不能把截断之外的卡当作删除。
+ */
+export function searchMembershipChanged(
+  hits: readonly Requirement[], pending: boolean,
+  before: readonly Requirement[], after: readonly Requirement[],
+  delta?: { rows: readonly Requirement[]; deleted: readonly string[] },
+): boolean {
+  if (delta) {
+    if (!delta.rows.length && !delta.deleted.length) return false;
+    const archived = new Map(hits.map(h => [h.id, !!h.archived]));
+    return delta.deleted.some(id => pending || archived.has(id))
+      || delta.rows.some(r => (pending && r.archived) || (archived.has(r.id) && archived.get(r.id) !== !!r.archived));
+  }
+  if (before === after) return false;
+  const current = new Set(after.map(r => r.id));
+  const previous = new Set(before.map(r => r.id));
+  return (pending && before.some(r => !current.has(r.id)))
+    || hits.some(r => r.archived ? current.has(r.id) : previous.has(r.id) && !current.has(r.id));
+}
 
 /** 搜到了、但被看板的筛选(负责人 / 状态 / 项目 / 只看顶层…)挡住的有几个:搜索条上说出来,点一下清掉筛选。 */
 export const filterHiddenCount = (searched: readonly Requirement[], visible: readonly Requirement[]): number =>

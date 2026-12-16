@@ -72,8 +72,8 @@ import { SelectMenu } from './TaskSelectMenu';
 import { changeConcernsMe, parseTaskChanged } from './task-window-model';
 import { currentWindowLabel, emitTaskChanged, listenTaskChanged, openTaskWindow } from './task-window';
 import { menuMaxHeight } from './modal-bounds';
-import { EMPTY_SEARCH, filterHiddenCount, focusKindOf, isSearchShortcut, needsServerSearch, SEARCH_DEBOUNCE_MS, searchedTasks, searchTerms } from './task-search';
-import { ArchivedTag, ReadOnlyTag, highlight, SearchCancel, SearchEmpty, SearchField, SearchIconButton, SearchStatusBar } from './TaskSearch';
+import { EMPTY_SEARCH, filterHiddenCount, focusKindOf, isSearchShortcut, needsServerSearch, SEARCH_DEBOUNCE_MS, searchedTasks, searchTerms, searchSequence, titleSuggestion, numberMatch, searchMembershipChanged } from './task-search';
+import { ArchivedTag, ReadOnlyTag, highlight, SearchCancel, SearchMatchHint, SearchEmpty, SearchField, SearchIconButton, SearchStatusBar } from './TaskSearch';
 import { comboFromEvent, shortcutForCombo } from './shortcuts-model';
 import { isMacKeyboard, shortcutBindings, shortcutCaptureActive } from './shortcuts-store';
 import { anchorRightAligned, isSelectClick, NO_SELECTION, pruneSelection, runBulk, selectClick, toggleSelected, type BulkProgress, type SelectAnchor, type Selection } from './task-select-model';
@@ -92,6 +92,7 @@ const POLL_MS = 15_000;
 const keyName = (key: string, people: readonly { kind: string; id: string; name: string }[]) =>
   people.find(p => `${p.kind}:${p.id}` === key)?.name || key.split(':').slice(1).join(':') || tr('tasks.copy.15');
 
+const NO_SEARCH_ROWS: Requirement[] = [];
 const moveErrorText = (e: unknown) => (e instanceof RequirementsHubError && e.status === 403 ? tr('tasks.copy.16') : tr('tasks.copy.17'));
 
 /** 「在新窗口打开」的任务窗口:只画这一个任务的详情(整窗),关掉 = 关窗口(TaskWindow.tsx)。 */
@@ -245,52 +246,68 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
   const searchRef = useRef<any>(null);
   useEffect(() => {
     if (searchText === search.q) return;
-    const t = setTimeout(() => setTaskSearch({ ...search, q: searchText }), SEARCH_DEBOUNCE_MS);
+    const t = setTimeout(() => setTaskSearch({ q: searchText, archived: search.archived }), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [searchText, search]);
-  const clearSearch = () => { setSearchText(''); setTaskSearch({ ...search, q: '' }); };
+  const changeQuery = (q: string) => { setSearchText(q); setTaskSearch({ q, archived: search.archived }); };
+  const clearSearch = () => changeQuery('');
+  const toggleArchived = () => setTaskSearch({ q: searchText, archived: !search.archived, seqOnly: searchText === search.q && search.seqOnly });
   // Hub 支持服务端搜索(capability search):有搜索词就问服务端(归档的一起,?include_archived=1),一页一页读;
   // 旧 Hub:「包含已归档」照旧读一次归档的整张表,本机搜。
   const serverSearchCap = useTaskBoard(st => st.scope === scope && st.capabilities.includes('search'));
   const truncated = useTaskBoard(st => st.scope === scope && st.truncated);
   const wantArchived = archivedCapable && search.archived && !!searchTerms(search.q).length && !serverSearchCap;
+  const [searchRetry, setSearchRetry] = useState(0);
+  const [archiveState, setArchiveState] = useState<'loading' | 'ready' | 'failed'>('loading');
   useEffect(() => {
-    if (!wantArchived) return;
+    if (!wantArchived) { setArchiveState('loading'); return; }
     let dead = false;
+    setArchiveState('loading');
     listArchivedRequirements(cfg)
-      .then(rows => { if (!dead) setArchivedRows(rows); })
-      .catch(e => { if (!dead) setBanner(tr('taskSearch.archivedFailed') + (e instanceof Error ? e.message : String(e))); });
+      .then(rows => { if (!dead) { setArchivedRows(rows); setArchiveState('ready'); } })
+      .catch(() => { if (!dead) setArchiveState('failed'); });
     return () => { dead = true; };
-  }, [wantArchived, cfg.serverUrl, cfg.token, cfg.networkId]);
-  const archived = wantArchived ? archivedRows : [];
-  // 服务端的结果按「搜索词 + 含不含归档」记;换了词,旧词晚到的回包丢掉(key 对不上)。next = 下一页的 cursor(「加载更多」)。
+  }, [wantArchived, cfg.serverUrl, cfg.token, cfg.networkId, searchRetry]);
+  const archived = wantArchived ? archivedRows : NO_SEARCH_ROWS;
   const askServer = needsServerSearch(serverSearchCap ? ['search'] : [], search);
   const includeArchivedOnServer = archivedCapable && search.archived;
-  const serverKey = `${search.q}\u0000${includeArchivedOnServer ? 1 : 0}`;
-  const [serverHits, setServerHits] = useState<{ key: string; rows: Requirement[]; next: string | null; loading: boolean }>({ key: '', rows: [], next: null, loading: false });
+  const numberQuery = seqCapable ? searchSequence(search.q) : null;
+  const exactSeq = search.seqOnly ? numberQuery : null;
+  const serverKey = JSON.stringify([search.q, includeArchivedOnServer, exactSeq, searchRetry]);
+  const [serverHits, setServerHits] = useState<{ key: string; rows: Requirement[]; next: string | null; loading: boolean; failed?: boolean }>({ key: '', rows: [], next: null, loading: false });
+  const generation = useRef(0);
   useEffect(() => {
-    if (!askServer) return;
+    generation.current++;
+    if (!askServer) {
+      setServerHits(prev => prev.key ? { key: '', rows: [], next: null, loading: false } : prev);
+      return;
+    }
     let dead = false;
     const key = serverKey;
     setServerHits({ key, rows: [], next: null, loading: true });
-    searchRequirementsOnHub(cfg, search.q, { includeArchived: includeArchivedOnServer })
+    searchRequirementsOnHub(cfg, search.q, { includeArchived: includeArchivedOnServer, seq: exactSeq })
       .then(r => { if (!dead) setServerHits({ key, rows: r.rows, next: r.next, loading: false }); })
-      .catch(() => { if (!dead) setServerHits({ key, rows: [], next: null, loading: false }); /* 本机的结果照样显示 */ });
+      .catch(() => { if (!dead) setServerHits({ key, rows: [], next: null, loading: false, failed: true }); });
     return () => { dead = true; };
   }, [askServer, serverKey, cfg.serverUrl, cfg.token, cfg.networkId]);
   const serverCurrent = askServer && serverHits.key === serverKey;
-  const extraHits = serverCurrent ? serverHits.rows : [];
+  const extraHits = serverCurrent ? serverHits.rows : NO_SEARCH_ROWS;
+  const searchLoading = askServer ? !serverCurrent || serverHits.loading : wantArchived && archiveState === 'loading';
+  const searchFailed = serverCurrent ? !!serverHits.failed : wantArchived && archiveState === 'failed';
   const loadMoreHits = () => {
-    const { key, next, rows } = serverHits;
+    const { key, next } = serverHits;
     if (!serverCurrent || !next || serverHits.loading) return;
-    setServerHits(cur => ({ ...cur, loading: true }));
-    searchRequirementsOnHub(cfg, search.q, { includeArchived: includeArchivedOnServer, cursor: next })
+    const started = generation.current;
+    setServerHits(cur => ({ ...cur, loading: true, failed: false }));
+    searchRequirementsOnHub(cfg, search.q, { includeArchived: includeArchivedOnServer, seq: exactSeq, cursor: next })
       .then(r => setServerHits(cur => {
         if (cur.key !== key) return cur;
-        const have = new Set(rows.map(row => row.id));
-        return { key, rows: [...rows, ...r.rows.filter(row => !have.has(row.id))], next: r.next, loading: false };
+        if (generation.current !== started || cur.next !== next) return cur;
+        const have = new Set(cur.rows.map(row => row.id));
+        return { key, rows: [...cur.rows, ...r.rows.filter(row => !have.has(row.id))], next: r.next, loading: false };
       }))
-      .catch(e => { setServerHits(cur => (cur.key === key ? { ...cur, loading: false } : cur)); setBanner(e instanceof Error ? e.message : String(e)); });
+      .catch(() => setServerHits(cur => cur.key === key && generation.current === started && cur.next === next
+        ? { ...cur, loading: false, failed: true } : cur));
   };
   // 仪表盘点开的卡可能不在看板里(归档的 / 列表截断之外的):按 id 读一张来开详情。
   const [dashRow, setDashRow] = useState<Requirement | null>(null);
@@ -381,6 +398,8 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
     return () => { dead = true; };
   }, [openNeedsText, openId, openAt, cfg.serverUrl, cfg.token, cfg.networkId, scope]);
 
+  // 读到变化时使用当前搜索，不能让每次输入都重新启动看板轮询。
+  const syncSearch = useRef<(before: Requirement[], after: Requirement[], delta?: { rows: Requirement[]; deleted: string[] }) => void>(() => {});
   const refresh = useCallback(async (force?: boolean) => {
     // 首次加载失败(连不上 / 超时)后不能只靠用户点「重试」:跟着轮询(失败时自动退避)再试一次首次加载。
     if (phase === 'error') { setReloadKey(n => n + 1); return; }
@@ -397,8 +416,10 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
         if (!delta.hasMore) {
           lastListAt.current = Date.now();
           // 读的时候本机改过卡:这一拍不并(游标也不动),下一拍从同一个游标再读一次。
+          const previous = taskBoardState().items;
           if (gen !== mutations.current || inFlight.current !== 0) return;
-          const list = applyChanges(taskBoardState().items, delta.rows, delta.deleted);
+          const list = applyChanges(previous, delta.rows, delta.deleted);
+          syncSearch.current(previous, list, delta);
           if (delta.serverTime) sync.current = { ...sync.current, cursor: delta.serverTime };
           // 增量响应带了 capabilities(含空数组)就覆盖。Hub 降级后不再声明 column_abandoned,菜单不能还写「废弃」。
           patchTaskBoard(scope, { items: list, ...(delta.capabilitiesKnown ? { capabilities: delta.capabilities } : {}) });
@@ -411,7 +432,9 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
       const { rows: fetched, capabilities, truncated: cut } = await listRequirementsFull(cfg, { summary: plan.kind === 'list' ? plan.summary : true });
       lastListAt.current = Date.now();
       if (gen === mutations.current && inFlight.current === 0) {
-        const list = mergeListRows(taskBoardState().items, fetched);
+        const previous = taskBoardState().items;
+        const list = mergeListRows(previous, fetched);
+        syncSearch.current(previous, list);
         sync.current = { cursor: cursorAfterList(list), fullAt: Date.now() };
         // Hub 升级 / 降级后能力会变。空数组也要写回:降级后的 Hub 不带 column_abandoned,再写「废弃」会 400。
         patchTaskBoard(scope, { items: list, capabilities, truncated: cut });
@@ -731,6 +754,8 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
         setArchivedRows(rs => rs.filter(r => r.id !== id));
       }
       setServerHits(h => (h.rows.some(r => r.id === id) ? { ...h, rows: h.rows.map(r => (r.id === id ? row : r)) } : h));
+      // 早于归档写入发出的请求可能带回旧状态，重新读一次，不能把已归档行放回普通结果。
+      if ((askServer && (serverHits.loading || !serverHits.rows.some(r => r.id === id))) || (wantArchived && archiveState === 'loading')) setSearchRetry(n => n + 1);
       setArchUndo(fromUndo ? null : { id, name: name || row.name, archived });
     } catch (e) {
       setBanner(`「${name}」${e instanceof Error ? e.message : String(e)}`);
@@ -782,8 +807,29 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
   // 搜索先挑、筛选再筛(两个都是逐行判断,顺序不影响结果);列表 / 看板 / 甘特图都只从这两个取。
   const terms = useMemo(() => searchTerms(search.q), [search.q]);
   const searched = useMemo(() => searchedTasks(items, archived, search, { people, projects }, extraHits), [items, archived, search, people, projects, extraHits]);
+  useLayoutEffect(() => {
+    syncSearch.current = (before, after, delta) => {
+      if (delta?.deleted.length) {
+        setSelectedId(id => id && delta.deleted.includes(id) ? null : id);
+        setDashRow(row => row && delta.deleted.includes(row.id) ? null : row);
+      }
+      if (!(askServer || wantArchived) || !searchMembershipChanged(searched, searchLoading, before, after, delta)) return;
+      // 重新执行当前检索，让 Hub 重新判定正文匹配和可见范围。旧请求按 serverKey 丢弃。
+      if (wantArchived) { setArchivedRows([]); setArchiveState('loading'); }
+      setSearchRetry(n => n + 1);
+    };
+  }, [askServer, wantArchived, searched, searchLoading]);
   const visible = useMemo(() => applyFilter(searched, filter), [searched, filter]);
   const columns = useMemo(() => boardColumns(searched, filter), [searched, filter]);
+  const suggestion = useMemo(() => {
+    if (!terms.length || searched.length || searchLoading || searchFailed || serverHits.next || filterActive(filter)) return null;
+    return titleSuggestion(applyFilter(items, filter), search.q);
+  }, [terms, searched, searchLoading, searchFailed, serverHits.next, filter, items, search.q]);
+  const matchSources = useMemo(() => {
+    if (!numberQuery || exactSeq) return undefined;
+    const hits = new Map(extraHits.map(row => [row.id, row]));
+    return new Map(visible.map(row => [row.id, numberMatch(row, search.q, hits.get(row.id))]));
+  }, [numberQuery, exactSeq, extraHits, visible, search.q]);
   // 收起的「废弃」:看板上的折叠列 / 列表底部的「显示」开关都用这个数(与展开后看到的张数同源)。
   const abandonedHidden = useMemo(() => hiddenAbandonedCount(searched, filter), [searched, filter]);
   const showAbandoned = abandonedShown(filter);
@@ -797,7 +843,7 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
   const draggingItem = dragView.phase === 'dragging' ? items.find(row => row.id === dragView.id) || null : null;
   const listRows = useMemo(() => sortRows(visible, sort, people, projects ?? []), [visible, sort, people, projects]);
   // Bound mounted rows without changing the existing loaded-data/filter/count contract.
-  const listQueryKey = JSON.stringify([scope, filter, sort, search.q, search.archived, narrow]);
+  const listQueryKey = JSON.stringify([scope, filter, sort, search.q, search.archived, narrow, exactSeq]);
   const orderedListRows = useMemo(() => narrow ? columns.flatMap(col => col.items) : listRows, [narrow, columns, listRows]);
   const listWindow = taskListPage(orderedListRows.length, listPaging.key === listQueryKey ? listPaging.page : 0);
   const pageRows = useMemo(() => orderedListRows.slice(listWindow.start, listWindow.end), [orderedListRows, listWindow.start, listWindow.end]);
@@ -1040,7 +1086,7 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
       onEscapeEmpty={() => (inlineSearch ? searchRef.current?.blur?.() : setSearchOpen(false))}
       archivedCapable={archivedCapable}
       includeArchived={search.archived}
-      onToggleArchived={() => setTaskSearch({ q: searchText, archived: !search.archived })}
+      onToggleArchived={toggleArchived}
       touch={!pointer}
       autoFocus={autoFocus}
       style={style}
@@ -1135,6 +1181,7 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
           <CardSeqBadge item={item} s={s} />
         </View>
         {item.archived ? <ArchivedTag /> : null}
+        {matchSources ? <SearchMatchHint source={matchSources.get(item.id)} /> : null}
         {item.readOnly ? <ReadOnlyTag editFields={item.editFields} /> : null}
         <ParentLine item={item} items={items} />
         <CardMeta item={item} people={people} today={today} s={s} compact={compactCards} project={projects && item.projectId ? projectById.get(item.projectId) : undefined} />
@@ -1411,6 +1458,7 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
                         <CardSeqBadge item={item} s={s} />
                       </View>
                       {item.archived ? <ArchivedTag /> : null}
+                      {matchSources ? <SearchMatchHint source={matchSources.get(item.id)} /> : null}
                       <ParentLine item={item} items={items} />
                       <CardMeta item={item} people={people} today={today} s={s} project={projects && item.projectId ? projectById.get(item.projectId) : undefined} />
                       <CardFooter item={item} people={people} s={s} touch={!pointer} onParticipants={onParticipants(item)} canAssign={canAssignPeople(item)} meId={meId} compact />
@@ -1426,7 +1474,7 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
       );
     }
     const rows = pageRows;
-    return <View style={{ flex: 1, minHeight: 0 }}><TaskListTable rows={rows} pageKey={`${listQueryKey}:${listWindow.page}`} terms={terms} people={people} projects={projects} sort={sort} setSort={setSort} s={s} today={today} selectedId={selectedId} onOpen={openDetail} touch={!pointer} onMenu={openMenuAt} filtered={filterActive(filter)} needsUpdateUpgrade={items.some(item => item.updatedAt === undefined)} items={items}
+    return <View style={{ flex: 1, minHeight: 0 }}><TaskListTable rows={rows} matchSources={matchSources} pageKey={`${listQueryKey}:${listWindow.page}`} terms={terms} people={people} projects={projects} sort={sort} setSort={setSort} s={s} today={today} selectedId={selectedId} onOpen={openDetail} touch={!pointer} onMenu={openMenuAt} filtered={filterActive(filter)} needsUpdateUpgrade={items.some(item => item.updatedAt === undefined)} items={items}
       selection={pointer ? { ids: sel.ids, onToggle: id => setSel(cur => toggleSelected(cur, id)), onPress: (id, e) => onCardPress(id, e as { nativeEvent?: any }) } : undefined}
       onProject={(id, pid) => { void setProject(id, pid); }} seqCapable={seqCapable}
       edit={{ onEdit: editCell, onLoadPeople: () => { void loadPeople(); }, ctx: { people, peopleLoading, projects, networkId: cfg.networkId || '', twoRoles, lowestPriority, allowTime: dueDatetime, tagChoices: tagCatalog?.tags ?? [...new Set(items.flatMap(it => it.tags ?? []))], tagColors: tagCatalog?.colors } }} />{abandonedToggle()}{pager}</View>;
@@ -1438,7 +1486,10 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
       shown={visible.length}
       hidden={filterHiddenCount(searched, visible)}
       more={serverCurrent && !!serverHits.next}
-      loading={serverCurrent && serverHits.loading}
+      loading={searchLoading}
+      onRetry={searchFailed ? (serverCurrent && serverHits.next ? loadMoreHits : () => setSearchRetry(n => n + 1)) : undefined}
+      archiveScope={archivedCapable ? { checked: search.archived, toggle: toggleArchived, count: visible.filter(item => item.archived).length } : undefined}
+      numberScope={numberQuery ? { seq: numberQuery, checked: !!exactSeq, toggle: () => setTaskSearch({ ...search, seqOnly: !exactSeq }) } : undefined}
       abandonedHidden={abandonedOk ? abandonedHidden : 0}
       onShowAbandoned={abandonedOk && abandonedHidden > 0 ? () => setShowAbandoned(true) : undefined}
       onClearFilters={() => setTaskFilter({ ...EMPTY_FILTER, project: '', projectDescendants: undefined, statuses: [] })}
@@ -1457,7 +1508,10 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
               ? <Text style={s.muted} testID="req-retrying">{tr('tasks.copy.56')}</Text>
               : <Pressable onPress={() => setReloadKey(n => n + 1)} testID="req-retry" accessibilityRole="button"><Text style={s.link}>{tr('tasks.copy.57')}</Text></Pressable>}
           </View>
-        ) : section !== 'dashboard' && section !== 'activity' && section !== 'doc' && terms.length && !visible.length && !searchBlockedByAbandoned ? <SearchEmpty q={search.q} s={s} filtered={filterActive(filter)} partial={truncated && !serverSearchCap} onClear={closeSearch} />
+        ) : section !== 'dashboard' && section !== 'activity' && section !== 'doc' && terms.length && !visible.length && !searchBlockedByAbandoned ? (
+          <SearchEmpty q={search.q} s={s} filtered={filterActive(filter)} partial={truncated && !serverSearchCap} onClear={closeSearch}
+            loading={searchLoading} failed={searchFailed} more={serverCurrent && !!serverHits.next} suggestion={suggestion} onSuggest={changeQuery} />
+        )
         : section === 'doc' && selectedProject && projectDocCapable ? (
           <ProjectDocPanel
             cfg={cfg}

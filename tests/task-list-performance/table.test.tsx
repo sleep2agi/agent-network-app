@@ -21,7 +21,7 @@ mock.module('./src/TaskIssueBindings', () => ({ TaskIssueCount: none }));
 mock.module('./src/TaskListFields', () => ({ default: none }));
 mock.module('./src/TaskTimeCell', () => ({ default: none }));
 mock.module('./src/TaskFieldPickers', () => ({ ParentLine: none, ProjectSelect: none }));
-mock.module('./src/TaskSearch', () => ({ ArchivedTag: none, ReadOnlyTag: none, highlight: (s: string) => s }));
+mock.module('./src/TaskSearch', () => ({ ArchivedTag: none, ReadOnlyTag: none, SearchMatchHint: none, highlight: (s: string) => s }));
 mock.module('./src/TaskListCellEditor', () => ({ CellEditor: none }));
 const { default: Table } = await import('./src/TaskListTable');
 const { enterTaskScope, patchTaskBoard, taskBoardState, updateTaskItems, useTaskBoard } = await import('./src/task-board-store');

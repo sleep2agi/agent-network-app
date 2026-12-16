@@ -8,7 +8,7 @@ import { useTranslation } from './i18n-react';
 // - 桌面 1280px+：居中 maxWidth 1200、一行 4 张等高摘要卡 → 12 列网格（7+5 / 6+6 / 整行热力图 / 标签分布），按实际内容区宽度优雅降级。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as ReactNative from 'react-native';
-import { Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import AliasAvatar from './AliasAvatar';
@@ -56,6 +56,7 @@ import { Dot, SelectMenu, type SelectOption } from './TaskSelectMenu';
 import type { SelectAnchor } from './task-select-model';
 
 const POLL_MS = 15_000;
+const WAIT_HINT_MS = 2500;
 const CLIENT_POLL_MS = 60_000;
 const PERIOD_KEY: Record<DashPeriod, string> = {
   today: 'dash.today',
@@ -97,10 +98,21 @@ export function useDashData(
   current.current = key;
   const [hub, setHub] = useState<{ key: string; period: DashPeriod; raw: unknown } | null>(null);
   const [all, setAll] = useState<{ key: string; rows: Requirement[]; partial: boolean } | null>(null);
-  const [error, setError] = useState('');
+  // 周期 A → B → A 时两次 A 的 key 相同，只有最后发出的请求能更新统计和错误。
+  const requestId = useRef(0);
+  const [notice, setNotice] = useState<{ key: string; error?: string; waiting?: boolean } | null>(null);
+  const error = notice?.key === key ? notice.error ?? '' : '';
+  const waiting = notice?.key === key && !!notice.waiting;
   const [now, setNow] = useState(() => Date.now());
   const useHub = statsCapable && !(hub && hub.key === key && parseHubStats(hub.raw) === null);
+  useEffect(() => () => { requestId.current++; }, [key, useHub]);
   const load = useCallback(async () => {
+    const request = ++requestId.current;
+    const latest = () => current.current === key && requestId.current === request;
+    setNotice(null);
+    const timer = setTimeout(() => {
+      if (latest()) setNotice({ key, waiting: true });
+    }, WAIT_HINT_MS);
     try {
       if (useHub) {
         const raw = await fetchRequirementStats(cfg, {
@@ -110,18 +122,20 @@ export function useDashData(
           recent: DASH_RECENT,
           projectId: projectFilter,
         });
-        if (current.current !== key) return;
+        if (!latest()) return;
         setHub({ key, period, raw });
       } else {
         const result = await listAllRequirementsForDashboard(cfg);
-        if (current.current !== key) return;
+        if (!latest()) return;
         setAll({ key, ...result });
       }
       setNow(Date.now());
-      setError('');
+      setNotice(null);
     } catch (e) {
-      if (current.current !== key) return;
-      setError(e instanceof Error ? e.message : String(e));
+      if (!latest()) return;
+      setNotice({ key, error: e instanceof Error ? e.message : String(e) });
+    } finally {
+      clearTimeout(timer);
     }
   }, [cfg.serverUrl, cfg.token, cfg.networkId, period, projectFilter, key, useHub]);
   usePoll(load, useHub ? POLL_MS : CLIENT_POLL_MS, [load]);
@@ -148,7 +162,7 @@ export function useDashData(
     () => parseTagSnapshot(hub?.key === key ? hub.raw : null, projectFilter) ?? loadedTagSnapshot(storeItems, projectFilter),
     [hub, key, storeItems, projectFilter],
   );
-  return { data, tagSnapshot, error, now, reload: load };
+  return { data, tagSnapshot, error, waiting, now, reload: load };
 }
 
 /** Respect OS / browser reduced-motion preference (DoD #7). */
@@ -250,7 +264,7 @@ export default function TaskDashboard(props: Props) {
   const reduced = useReduceMotion();
   const [period, setPeriodState] = useState<DashPeriod>(lastPeriod);
   const setPeriod = (p: DashPeriod) => { lastPeriod = p; setPeriodState(p); };
-  const { data, tagSnapshot, error, now, reload } = useDashData(
+  const { data, tagSnapshot, error, waiting, now, reload } = useDashData(
     props.cfg,
     period,
     props.statsCapable,
@@ -297,7 +311,11 @@ export default function TaskDashboard(props: Props) {
               </Pressable>
             </View>
           ) : (
-            <Text style={c.loadingText}>{tr('dash.loading')}</Text>
+            <View style={c.waiting} accessibilityLiveRegion="polite">
+              <ActivityIndicator color={colors.accent} />
+              <Text style={c.loadingText}>{tr('dash.loading')}</Text>
+              {waiting ? <Text style={c.waitHint} testID="dash-wait-hint">{tr('dash.waitHint')}</Text> : null}
+            </View>
           )}
         </View>
       </View>
@@ -307,6 +325,17 @@ export default function TaskDashboard(props: Props) {
   const view: ViewProps = { ...props, data, hero, tagSnapshot, period, now, reduced, c };
   return (
     <View style={c.root} testID="task-dashboard" {...({ dataSet: { dashSource: data.source, dashPeriod: period } } as object)}>
+      {error || waiting ? (
+        <View style={c.refreshNotice} testID="dash-refresh-notice" accessibilityLiveRegion="polite">
+          {error ? <Ionicons name="cloud-offline-outline" size={16} color={colors.textSecondary} /> : <ActivityIndicator color={colors.accent} />}
+          <Text style={[c.waitHint, { flexShrink: 1 }]}>{tr(error ? 'dash.refreshFailed' : 'dash.refreshWaiting', { time: new Date(now).toLocaleTimeString() })}</Text>
+          {error ? (
+            <Pressable accessibilityRole="button" onPress={() => { void reload(); }} testID="dash-retry" style={c.retryBtn}>
+              <Text style={c.retryText}>{tr('dash.retry')}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
       {props.phone ? <DashPhone {...view} toolbar={toolbar} /> : <DashDesktop {...view} toolbar={toolbar} />}
     </View>
   );
@@ -1437,7 +1466,10 @@ const makeDashStyles = () => {
   const st = StyleSheet.create({
     root: { flex: 1 },
     center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl },
-    loadingText: { color: colors.textMuted, fontSize: typeScale.body },
+    waiting: { alignItems: 'center', gap: spacing.sm },
+    loadingText: { color: colors.textSecondary, fontSize: typeScale.body },
+    waitHint: { color: colors.textMuted, fontSize: typeScale.small, textAlign: 'center' },
+    refreshNotice: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.lg, paddingVertical: spacing.xs, gap: spacing.sm, backgroundColor: colors.subtleFill },
     errorCard: { alignItems: 'center', gap: spacing.md, padding: spacing.lg, maxWidth: 360, width: '100%' },
     errorText: { color: colors.textSecondary, fontSize: typeScale.body, textAlign: 'center' },
     retryBtn: {
