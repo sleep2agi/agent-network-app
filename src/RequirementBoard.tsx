@@ -72,7 +72,7 @@ import { SelectMenu } from './TaskSelectMenu';
 import { changeConcernsMe, parseTaskChanged } from './task-window-model';
 import { currentWindowLabel, emitTaskChanged, listenTaskChanged, openTaskWindow } from './task-window';
 import { menuMaxHeight } from './modal-bounds';
-import { EMPTY_SEARCH, filterHiddenCount, focusKindOf, isSearchShortcut, needsServerSearch, SEARCH_DEBOUNCE_MS, searchedTasks, searchTerms, searchSequence, titleSuggestion, numberMatch } from './task-search';
+import { EMPTY_SEARCH, filterHiddenCount, focusKindOf, isSearchShortcut, needsServerSearch, SEARCH_DEBOUNCE_MS, searchedTasks, searchTerms, searchSequence, titleSuggestion, numberMatch, searchMembershipChanged } from './task-search';
 import { ArchivedTag, ReadOnlyTag, highlight, SearchCancel, SearchMatchHint, SearchEmpty, SearchField, SearchIconButton, SearchStatusBar } from './TaskSearch';
 import { comboFromEvent, shortcutForCombo } from './shortcuts-model';
 import { isMacKeyboard, shortcutBindings, shortcutCaptureActive } from './shortcuts-store';
@@ -398,6 +398,8 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
     return () => { dead = true; };
   }, [openNeedsText, openId, openAt, cfg.serverUrl, cfg.token, cfg.networkId, scope]);
 
+  // 读到变化时使用当前搜索，不能让每次输入都重新启动看板轮询。
+  const syncSearch = useRef<(before: Requirement[], after: Requirement[], delta?: { rows: Requirement[]; deleted: string[] }) => void>(() => {});
   const refresh = useCallback(async (force?: boolean) => {
     // 首次加载失败(连不上 / 超时)后不能只靠用户点「重试」:跟着轮询(失败时自动退避)再试一次首次加载。
     if (phase === 'error') { setReloadKey(n => n + 1); return; }
@@ -414,8 +416,10 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
         if (!delta.hasMore) {
           lastListAt.current = Date.now();
           // 读的时候本机改过卡:这一拍不并(游标也不动),下一拍从同一个游标再读一次。
+          const previous = taskBoardState().items;
           if (gen !== mutations.current || inFlight.current !== 0) return;
-          const list = applyChanges(taskBoardState().items, delta.rows, delta.deleted);
+          const list = applyChanges(previous, delta.rows, delta.deleted);
+          syncSearch.current(previous, list, delta);
           if (delta.serverTime) sync.current = { ...sync.current, cursor: delta.serverTime };
           // 增量响应带了 capabilities(含空数组)就覆盖。Hub 降级后不再声明 column_abandoned,菜单不能还写「废弃」。
           patchTaskBoard(scope, { items: list, ...(delta.capabilitiesKnown ? { capabilities: delta.capabilities } : {}) });
@@ -428,7 +432,9 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
       const { rows: fetched, capabilities, truncated: cut } = await listRequirementsFull(cfg, { summary: plan.kind === 'list' ? plan.summary : true });
       lastListAt.current = Date.now();
       if (gen === mutations.current && inFlight.current === 0) {
-        const list = mergeListRows(taskBoardState().items, fetched);
+        const previous = taskBoardState().items;
+        const list = mergeListRows(previous, fetched);
+        syncSearch.current(previous, list);
         sync.current = { cursor: cursorAfterList(list), fullAt: Date.now() };
         // Hub 升级 / 降级后能力会变。空数组也要写回:降级后的 Hub 不带 column_abandoned,再写「废弃」会 400。
         patchTaskBoard(scope, { items: list, capabilities, truncated: cut });
@@ -801,6 +807,18 @@ function ScopedRequirementBoard({ cfg, desktop, dispatch, onOpenVoiceSettings, s
   // 搜索先挑、筛选再筛(两个都是逐行判断,顺序不影响结果);列表 / 看板 / 甘特图都只从这两个取。
   const terms = useMemo(() => searchTerms(search.q), [search.q]);
   const searched = useMemo(() => searchedTasks(items, archived, search, { people, projects }, extraHits), [items, archived, search, people, projects, extraHits]);
+  useLayoutEffect(() => {
+    syncSearch.current = (before, after, delta) => {
+      if (delta?.deleted.length) {
+        setSelectedId(id => id && delta.deleted.includes(id) ? null : id);
+        setDashRow(row => row && delta.deleted.includes(row.id) ? null : row);
+      }
+      if (!(askServer || wantArchived) || !searchMembershipChanged(searched, searchLoading, before, after, delta)) return;
+      // 重新执行当前检索，让 Hub 重新判定正文匹配和可见范围。旧请求按 serverKey 丢弃。
+      if (wantArchived) { setArchivedRows([]); setArchiveState('loading'); }
+      setSearchRetry(n => n + 1);
+    };
+  }, [askServer, wantArchived, searched, searchLoading]);
   const visible = useMemo(() => applyFilter(searched, filter), [searched, filter]);
   const columns = useMemo(() => boardColumns(searched, filter), [searched, filter]);
   const suggestion = useMemo(() => {

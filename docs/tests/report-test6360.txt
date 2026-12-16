@@ -23,6 +23,13 @@ What was reproducible
   Label secondary matches without copying the description into the result.
 - The regular board excludes archived rows. Search includes them by default.
   The scope is now visible beside results and can be changed in one press.
+- With a search open, archive the matching task from a second browser. The
+  old app received the update but merged the stale search hit back into the
+  board as active. Deleting an archived hit left it in the results as well.
+  Revalidate on relevant list changes and tombstones. With a desktop window
+  and a phone viewport on the same isolated account, archive, restore,
+  archive again and delete all appeared on the next normal poll (~13–15 s).
+  The delete used the isolated Hub API. No poll interval was shortened.
 - An unfinished search or an HTTP 503 used to render a final zero. Preserve
   local hits, distinguish partial results, offer retry and defer the empty
   state. The list can use two lines for matching titles.
@@ -51,6 +58,12 @@ Checks
   priority, reloaded and checked the saved fields. Also exercised archive,
   restore and deletion. A private task was hidden from an unrelated member,
   forbidden to a viewer for edits and inaccessible across networks.
+- Activity (30 checks) and the two update UI drives (32 and 219) used test
+  data. Set the activity browser to zh-CN for its Chinese text assertions.
+- Send one message from the desktop browser to the isolated Hub and real
+  agent-node 2.5.6 using a deterministic local Codex App Server stand-in.
+  Verified delivery, submission to the runtime, one completed turn and the
+  same reply in a second browser with a mobile viewport.
 
-No claim of native macOS verification, real device synchronization, agent
-execution, installer update or rollback. All fixture IDs and counts are local.
+No native macOS or physical device verification, live model inference,
+installer update or rollback. All fixture IDs and counts are local.

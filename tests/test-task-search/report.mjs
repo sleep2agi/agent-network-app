@@ -79,6 +79,26 @@ try {
     await click('task-search-scope');
     await hide('task-archived-tag');
     await show('req-row-demo42');
+    if (!phone) {
+      // A second client archives the live hit. The next ordinary board refresh
+      // must not merge the old search response back as an unlisted live task.
+      await page.waitForFunction(() => window.__tasksQueries.some(s => {
+        const q = new URLSearchParams(s);
+        return q.get('q') === 'Moonlight' && q.get('include_archived') !== '1';
+      }));
+      await hide('task-search-loading');
+      await page.evaluate(() => {
+        const f = window.__tasksFixture;
+        const live = f.requirements.find(row => row.seq === 42);
+        f.requirements = f.requirements.filter(row => row.seq !== 42);
+        f.archived.push({ ...live, archived: true });
+      });
+      await show('task-search-empty-text');
+      await hide('req-row-demo42');
+      await click('task-search-scope');
+      await show('req-row-demo42');
+      assert.equal(await page.getByTestId('task-archived-tag').count(), 2);
+    }
     await search('remote');
     await page.waitForFunction(() => !!window.__releaseSearch);
     await show('task-search-loading');

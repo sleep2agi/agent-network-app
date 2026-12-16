@@ -97,7 +97,7 @@ for (const [name, V] of Object.entries(VIEWPORTS)) {
   for (const theme of ['light', 'dark']) {
     for (const events of theme === 'light' ? [true, false] : [true]) {
       const where = `${name}/${theme}${events ? '' : '/old-hub'}`;
-      const ctx = await browser.newContext({ viewport: { width: V.w, height: V.h }, ...(V.ua ? { userAgent: V.ua } : {}), colorScheme: theme, deviceScaleFactor: 2 });
+      const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: V.w, height: V.h }, ...(V.ua ? { userAgent: V.ua } : {}), colorScheme: theme, deviceScaleFactor: 2 });
       const page = await ctx.newPage();
       const errors = [];
       page.on('pageerror', e => errors.push(e.message.split('\n')[0]));

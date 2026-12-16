@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import {
   EMPTY_SEARCH, SEARCH_DEBOUNCE_MS, descriptionText, focusKindOf, highlightRanges, highlightSegments, isSearchShortcut,
-  filterHiddenCount, matchesSearch, needsServerSearch, numberMatch, searchSequence, titleSuggestion, taskIdQuery, searchFields, searchPool, searchTerms, searchedTasks, visibleTasks, type SearchContext,
+  filterHiddenCount, matchesSearch, needsServerSearch, numberMatch, searchMembershipChanged, searchSequence, titleSuggestion, taskIdQuery, searchFields, searchPool, searchTerms, searchedTasks, visibleTasks, type SearchContext,
 } from './task-search';
 import { HUB_LIST_CAP, listTruncated } from './requirements-hub';
 import { applyFilter, boardColumns, EMPTY_FILTER, NO_PROJECT } from './task-board-model';
@@ -121,6 +121,17 @@ ck('勾了但没有搜索词:不混进来', searchPool(items, arch, { q: '', arc
 ck('同一个 id 用本机那份', searchPool(items, arch, { q: 'x', archived: true }).filter(r => r.id === 'r1').length === 1 && !searchPool(items, arch, { q: 'x', archived: true }).find(r => r.id === 'r1')!.archived);
 ck('归档的也受筛选管', ids(visibleTasks(items, arch, { ...EMPTY_FILTER, priorities: ['high'] }, { q: '组织树', archived: true }, ctx)) === 'r1');
 ck('Hub 行里 archived 不影响普通解析(没有这个字段)', requirementFromHub({ id: 'h', name: 'x', archived: true })?.archived === undefined);
+
+console.log('\n跨窗口归档和删除');
+const liveHit = R('x', '跨端任务');
+const archivedHit = { ...liveHit, archived: true };
+const justArchived = { rows: [archivedHit], deleted: [] };
+ck('远端归档使本机仍标为活动的命中失效', searchMembershipChanged([liveHit], false, [liveHit], [], justArchived));
+ck('远端恢复也刷新归档命中', searchMembershipChanged([archivedHit], false, [], [liveHit], { rows: [liveHit], deleted: [] }));
+ck('已归档任务的删除不动普通列表，仍然作废搜索', searchMembershipChanged([archivedHit], false, [], [], { rows: [], deleted: ['x'] }));
+ck('尚在读取的旧响应不能覆盖删除', searchMembershipChanged([], true, [], [], { rows: [], deleted: ['x'] }));
+ck('无关删除、重复归档和空拍均不重新搜索', !searchMembershipChanged([archivedHit], false, [], [], { ...justArchived, deleted: ['else'] }) && !searchMembershipChanged([liveHit], false, [], [], { rows: [], deleted: [] }));
+ck('整读时只对从主表消失或恢复的命中重搜', searchMembershipChanged([liveHit], false, [liveHit], []) && searchMembershipChanged([archivedHit], false, [], [liveHit]) && !searchMembershipChanged([liveHit], false, [], [ref]));
 
 console.log('\n服务端搜索');
 ck('新 Hub:has_more 说了算', listTruncated({ has_more: true }, 3) && !listTruncated({ has_more: false }, 500));

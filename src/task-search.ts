@@ -171,6 +171,29 @@ export const taskIdQuery = (q: string): string => q.trim().normalize('NFKC');
 export const needsServerSearch = (capabilities: readonly string[], search: Pick<TaskSearch, 'q'>): boolean =>
   capabilities.includes('search') && searching(search);
 
+/**
+ * 看板轮询和全文结果各有一份数据。远端归档/删除后，主列表移除了卡，旧的命中却会被当作
+ * 「本机没加载的历史卡」合并回来。只在命中的成员关系改变时作废；Hub 会重放游标边界行。
+ * 整读缺少归档和删除标记，只能对比前后两次确实在表内的卡，不能把截断之外的卡当作删除。
+ */
+export function searchMembershipChanged(
+  hits: readonly Requirement[], pending: boolean,
+  before: readonly Requirement[], after: readonly Requirement[],
+  delta?: { rows: readonly Requirement[]; deleted: readonly string[] },
+): boolean {
+  if (delta) {
+    if (!delta.rows.length && !delta.deleted.length) return false;
+    const archived = new Map(hits.map(h => [h.id, !!h.archived]));
+    return delta.deleted.some(id => pending || archived.has(id))
+      || delta.rows.some(r => (pending && r.archived) || (archived.has(r.id) && archived.get(r.id) !== !!r.archived));
+  }
+  if (before === after) return false;
+  const current = new Set(after.map(r => r.id));
+  const previous = new Set(before.map(r => r.id));
+  return (pending && before.some(r => !current.has(r.id)))
+    || hits.some(r => r.archived ? current.has(r.id) : previous.has(r.id) && !current.has(r.id));
+}
+
 /** 搜到了、但被看板的筛选(负责人 / 状态 / 项目 / 只看顶层…)挡住的有几个:搜索条上说出来,点一下清掉筛选。 */
 export const filterHiddenCount = (searched: readonly Requirement[], visible: readonly Requirement[]): number =>
   Math.max(0, searched.length - visible.length);
