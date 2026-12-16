@@ -1,5 +1,5 @@
 // The 2 x 5 board scales down by column, never by clipping a card.
-import { memo, useMemo, useState } from 'react';
+import { memo, useMemo } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { Ionicons } from './icons';
 import { studioBoardPage } from './studio-layout';
@@ -32,6 +32,8 @@ export interface StudioProjectBoardProps {
   rows: number;
   width: number;
   expanded: boolean;
+  anchor: number;
+  onPageChange: (index: number) => void;
 }
 
 const BoardCard = memo(function BoardCard({
@@ -171,9 +173,10 @@ export default function StudioProjectBoard({
   rows,
   width,
   expanded,
+  anchor,
+  onPageChange,
 }: StudioProjectBoardProps) {
   const { t } = useTranslation();
-  const [page, setPage] = useState(0);
   const matches = useMemo(
     () => filterStudioBoardItems(items, 'all', items.length, searchQuery),
     [items, searchQuery],
@@ -183,7 +186,7 @@ export default function StudioProjectBoard({
     () => filter === 'all' ? matches : filterStudioBoardItems(matches, filter, matches.length),
     [matches, filter],
   );
-  const { current, pages, perPage, cardWidth } = studioBoardPage(width, rows, filtered.length, page);
+  const { current, pages, perPage, cardWidth } = studioBoardPage(width, rows, filtered.length, anchor);
   const visibleItems = filtered.slice(current * perPage, (current + 1) * perPage);
   const testSummary = useMemo(() => formatHonestTestSummary(externalSnapshot), [externalSnapshot]);
 
@@ -266,11 +269,11 @@ export default function StudioProjectBoard({
         </ScrollView>
         {pages > 1 ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-            <PageButton forward={false} disabled={current === 0} onPress={() => setPage(current - 1)} />
+            <PageButton forward={false} disabled={current === 0} onPress={() => onPageChange((current - 1) * perPage)} />
             <Text testID="studio-page" style={{ color: P.textSecondary, fontSize: 12, fontVariant: ['tabular-nums'] }}>
               {current + 1} / {pages}
             </Text>
-            <PageButton forward disabled={current === pages - 1} onPress={() => setPage(current + 1)} />
+            <PageButton forward disabled={current === pages - 1} onPress={() => onPageChange((current + 1) * perPage)} />
           </View>
         ) : null}
       </View>
@@ -280,13 +283,16 @@ export default function StudioProjectBoard({
         </View>
       ) : (
         <View testID="studio-board-grid" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {visibleItems.map(item => (
+          {visibleItems.map((item, index) => (
             <BoardCard
               key={item.id}
               item={item}
               width={cardWidth}
               selected={selectedCardId === item.id}
-              onPress={() => onSelectCard(selectedCardId === item.id ? null : item)}
+              onPress={() => {
+                onPageChange(current * perPage + index);
+                onSelectCard(selectedCardId === item.id ? null : item);
+              }}
             />
           ))}
         </View>

@@ -3,7 +3,7 @@ import type { StudioTopologyLayout } from './studio-canvas-model';
 /** Measure the workspace after the navigation rail, window controls and split panes. */
 export function studioLayout(width: number, height: number) {
   const wide = width >= 912 && height >= 636;
-  const side = wide ? Math.min(448, Math.max(308, Math.round(width * 0.29))) : 0;
+  const side = !wide ? 0 : width >= 1536 ? 448 : Math.max(308, Math.round(width * 0.29));
   const boardRows = height >= 744 ? 2 : 1;
   return { wide, side, boardRows };
 }
@@ -50,12 +50,12 @@ export function studioOverview(topology: StudioTopologyLayout, targetId?: string
 
 // 12px insets and 8px gaps. Floor fractional widths so Windows display scaling
 // cannot push the last column onto an invisible third row.
-export function studioBoardPage(width: number, rows: number, length: number, page: number) {
+export function studioBoardPage(width: number, rows: number, length: number, anchor: number) {
   const content = Math.max(1, width - 24);
   const columns = Math.max(1, Math.min(5, Math.floor((content + 8) / 210)));
   const cardWidth = Math.floor((content - (columns - 1) * 8) / columns);
   const perPage = columns * rows;
   const pages = Math.max(1, Math.ceil(length / perPage));
-  const current = Math.min(Math.max(0, page), pages - 1);
+  const current = Math.min(Math.max(0, Math.floor(anchor / perPage)), pages - 1);
   return { columns, cardWidth, perPage, pages, current };
 }

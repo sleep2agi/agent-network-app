@@ -83,6 +83,16 @@ try {
   await item('hud-pulse').waitFor();
   await item('tab-board').click();
   await item('req-r20').waitFor();
+  await item('next').click();
+  const pageTwo = page.locator('[data-testid^="studio-req-"]');
+  const anchor = await pageTwo.last().getAttribute('data-testid');
+  await pageTwo.last().click();
+  await item('overview').waitFor();
+  await item('tab-board').click();
+  assert.equal(await pageTwo.last().getAttribute('data-testid'), anchor, 'switching panes must retain the current page');
+  await page.setViewportSize({ width: 1200, height: 834 });
+  await item('tab-board').waitFor({ state: 'detached' });
+  await page.getByTestId(anchor).waitFor();
   assert.deepEqual(errors, []);
   console.log('PASS Studio layout, search, paging, owner focus and short-window tabs');
 } finally {

@@ -385,8 +385,11 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
         opacity,
       }}
     >
-      {/* Top tiny role/code label */}
-      <Text fixedSize numberOfLines={1} style={{ color: P.textMuted, fontSize: 9, fontWeight: '500', marginBottom: 2 }}>
+      {/* Keep cross-group links visible up to the labels, never through the text. */}
+      <Text fixedSize numberOfLines={1} style={{
+        color: P.textSecondary, fontSize: 9, fontWeight: '500', marginBottom: 2,
+        backgroundColor: P.panelBg, borderRadius: radius.mark, paddingHorizontal: 3,
+      }}>
         {node.code}
       </Text>
 
@@ -434,7 +437,10 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
         fixedSize
         numberOfLines={1}
         style={{
-          color: node.isFaulted ? P.textMuted : P.textBright,
+          color: node.isFaulted ? P.textSecondary : P.textBright,
+          backgroundColor: P.panelBg,
+          borderRadius: radius.mark,
+          paddingHorizontal: 4,
           fontSize: 11,
           fontWeight: '600',
           marginTop: 2,
@@ -446,13 +452,16 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
       </Text>
 
       {/* Line 2: Live action / status */}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, maxWidth: node.width - 6 }}>
+      <View style={{
+        flexDirection: 'row', alignItems: 'center', gap: 3, maxWidth: node.width - 6,
+        backgroundColor: P.panelBg, borderRadius: radius.mark, paddingHorizontal: 4,
+      }}>
         {node.isWorkingLive ? (
           <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: P.emerald }} />
         ) : node.isFaulted ? (
           <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: P.fault }} />
         ) : null}
-        <Text fixedSize numberOfLines={1} style={{ color: statusColor, fontSize: 10 }}>
+        <Text fixedSize numberOfLines={1} style={{ color: statusColor, fontSize: 10, flexShrink: 1 }}>
           {statusDisplay}
         </Text>
       </View>

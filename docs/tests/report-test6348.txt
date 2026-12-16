@@ -20,5 +20,8 @@ Reproduction and checks
   the test connection and clicking Try again restored the map and board.
 - Studio model 5/5, canvas 9/9, HUD and data 10/10. Drive registry 12/12,
   UI scale 48/48, radius tokens 30/30. Node 22 typecheck and Expo export.
+- 1600 × 940 and 2240 × 1260 kept a 448 px rail and ten complete cards.
+  Regression first reproduced page loss after opening an owner in a short
+  window. Page state now survives switching tabs and a change in column count.
 - No production network messages, credentials or installations used.
   Native Windows, real Hub access and design sign-off are separate checks.

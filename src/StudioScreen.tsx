@@ -52,6 +52,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   const [orgQuery, setOrgQuery] = useState('');
   const [topSearch, setTopSearch] = useState('');
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  // Keep the selected item (or the first one on a new page) in view even
+  // when a pane unmounts or a resize changes the column count.
+  const [boardAnchor, setBoardAnchor] = useState(0);
   const [boardFilter, setBoardFilter] = useState<StudioBoardFilter>('all');
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [previewTarget, setPreviewTarget] = useState<{ pageId: string; commit: string | null } | null>(null);
@@ -76,6 +79,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
     setShowResults(false);
     onSelectMember?.(null);
   }, [data.selectedOrgId, onSelectMember]);
+
+  useEffect(() => {
+    setBoardAnchor(0);
+  }, [data.selectedOrgId, boardFilter, topSearch]);
 
   const progressStages = useMemo(
     () => computeStudioProgressStages({
@@ -750,7 +757,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               )}
               {(wide || pane === 'board') && (
                 <StudioProjectBoard
-                  key={JSON.stringify([data.selectedOrgId, boardFilter, topSearch, size.width, size.height])}
+                  anchor={boardAnchor}
+                  onPageChange={setBoardAnchor}
                   width={size.width - side}
                   rows={wide ? boardRows : Math.min(5, Math.max(1, Math.floor((size.height - 240) / 84)))}
                   expanded={!wide}

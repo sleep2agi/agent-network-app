@@ -381,6 +381,7 @@ test('the workspace owns the activity width and short windows use tabs', () => {
   assert.equal(desktop.side, 329);
   assert.equal(desktop.boardRows, 2);
   assert.equal(studioLayout(1440, 710).boardRows, 1);
+  assert.equal(studioLayout(1536, 940).side, 448);
   assert.equal(studioLayout(2560, 1280).side, 448);
   assert.equal(studioLayout(896, 768).wide, false);
   assert.equal(studioLayout(960, 560).wide, false);
@@ -411,6 +412,8 @@ test('the board includes all matching cards and never wraps a partial column', (
     assert.equal(last.current, last.pages - 1);
     assert(last.current * last.perPage < 495 && last.pages * last.perPage >= 495);
   }
+  assert.equal(studioBoardPage(807, 2, 495, 12).current, 2);
+  assert.equal(studioBoardPage(1408, 2, 495, 12).current, 1);
   assert.equal(studioBoardPage(807, 2, 495, 0).perPage, 6);
   assert.equal(studioBoardPage(1678, 2, 10, 0).perPage, 10);
   assert.equal(studioBoardPage(770, 1, 0, 2).current, 0);
