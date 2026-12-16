@@ -77,13 +77,12 @@ export default function StudioOverview({ topology, selectedId, onSelect, onClear
             </Pattern>
           </Defs>
           <Rect width={width} height={height} fill={`url(#${dots})`} />
-          {links.map(link => {
+          {links.filter(link => link.fromNodeId === central?.nodeId || link.toNodeId === central?.nodeId).map(link => {
             const from = tileOffsets.get(link.fromNodeId)!;
             const to = tileOffsets.get(link.toNodeId)!;
-            const isSpoke = link.fromNodeId === central?.nodeId || link.toNodeId === central?.nodeId;
             const dx = to.x - from.x, dy = to.y - from.y;
             const color = lineColor(link.action);
-            const bend = isSpoke ? 0.54 : 0;
+            const bend = 0.54;
             // Opposite directions need their own lane to keep the arrowheads legible.
             const lane = direction.has(JSON.stringify([link.toNodeId, link.fromNodeId])) ? 10 : 0;
             const length = Math.hypot(dx, dy) || 1;
@@ -96,15 +95,13 @@ export default function StudioOverview({ topology, selectedId, onSelect, onClear
             const angle = Math.atan2(dy + by - ay, dx + bx - ax) * 180 / Math.PI;
             const d = `M ${from.x} ${from.y} C ${ax} ${ay} ${bx} ${by} ${to.x} ${to.y}`;
             return (
-              <G key={link.id} opacity={isSpoke ? 1 : 0.4}>
-                <Path d={d} fill="none" stroke={color} strokeOpacity={0.2} strokeWidth={Math.min(12, link.glowWidth)} />
-                <Path d={d} fill="none" stroke={color} strokeWidth={Math.min(3, 1.4 + link.weight * 0.26)} />
-                {isSpoke && (
-                  <G transform={`translate(${mid.x},${mid.y}) rotate(${angle})`}>
-                    <Circle r={8} fill={color} />
-                    <Polygon points="-2.5,-4 4,0 -2.5,4" fill={P.textBright} />
-                  </G>
-                )}
+              <G key={link.id}>
+                <Path d={d} fill="none" stroke={color} strokeOpacity={0.09} strokeWidth={Math.min(9, link.glowWidth)} />
+                <Path testID={`studio-spoke-${link.id}`} d={d} fill="none" stroke={color} strokeOpacity={0.85} strokeWidth={Math.min(2.5, 1.2 + link.weight * 0.22)} />
+                <G transform={`translate(${mid.x},${mid.y}) rotate(${angle})`}>
+                  <Circle r={7} fill={P.canvasBg} stroke={color} strokeWidth={1.4} />
+                  <Polygon points="-2.5,-4 4,0 -2.5,4" fill={color} />
+                </G>
               </G>
             );
           })}
@@ -114,14 +111,15 @@ export default function StudioOverview({ topology, selectedId, onSelect, onClear
           const color = lineColor(link.action);
           return (
             <Pressable key={link.id} testID={`studio-overview-event-${index}`} accessibilityRole="button"
+              accessibilityLabel={from + ' → ' + to + ' · ' + link.label}
               onPress={() => onSelect(peer)} style={({ pressed }) => ({
                 position: 'absolute', width: w, left: (width - w) / 2,
                 ...(index === 0 ? { top: 18 } : { bottom: 18 }),
-                borderColor: P.borderBright, borderWidth: 1, borderLeftColor: color, borderLeftWidth: 3,
+                borderColor: P.border, borderWidth: 1,
                 borderRadius: radius.item, paddingHorizontal: 10, paddingVertical: 8, gap: 5,
                 backgroundColor: pressed ? P.cardHoverBg : P.calloutCardBg,
               })}>
-              <Text fixedSize numberOfLines={1} style={{ color: P.textSecondary, fontSize: 11 }}>{from} → {to}</Text>
+              <Text fixedSize numberOfLines={1} style={{ color, fontSize: 11 }}>{from} → {to}</Text>
               <Text fixedSize numberOfLines={1} style={{ color: P.text, fontSize: 12, fontWeight: '500' }}>{link.label}</Text>
             </Pressable>
           );
@@ -157,14 +155,14 @@ export default function StudioOverview({ topology, selectedId, onSelect, onClear
                 position: 'absolute', left: pos.x - boxWidth / 2, top: pos.y - boxHeight / 2,
                 width: boxWidth, height: boxHeight, overflow: 'hidden',
                 borderRadius: radius.control, borderWidth: 1,
-                borderColor: selected || hovered ? accent.stroke : focus ? P.amberBorder : P.borderBright,
+                borderColor: selected || hovered ? accent.stroke : focus ? P.amberBorder : P.border,
                 backgroundColor: pressed || hovered ? P.cardHoverBg : focus ? P.cardBg : P.panelBg,
               })}>
               {showTeam && (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10,
-                  height: 26, backgroundColor: accent.glow, borderBottomWidth: 1, borderBottomColor: accent.border }}>
+                  height: 30, paddingTop: 3 }}>
                   <View style={{ width: 3, height: 11, borderRadius: radius.mark, backgroundColor: accent.bar }} />
-                  <Text numberOfLines={1} style={{ color: P.text, fontSize: 11, fontWeight: '600', flex: 1 }}>
+                  <Text numberOfLines={1} style={{ color: P.textSecondary, fontSize: 12, fontWeight: '500', flex: 1 }}>
                     {group?.name || node.member.role || (focus ? t('studio.focusNode') : node.code)}
                   </Text>
                   <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: color }} />
@@ -176,10 +174,10 @@ export default function StudioOverview({ topology, selectedId, onSelect, onClear
                   progressPct={node.progressPct} tone={node.tone} isFaulted={node.isFaulted}
                   isSelected={selected} testIDPrefix={`studio-focus-arc-${node.nodeId}`} />
                 <View style={{ ...(vertical ? { width: '100%' } : { flex: 1 }), minWidth: 0, gap: 4 }}>
-                  <Text fixedSize numberOfLines={1} style={{ color: P.textBright, fontWeight: '600', fontSize: focus ? 15 : 13,
+                  <Text fixedSize numberOfLines={1} style={{ color: P.textBright, fontWeight: '600', fontSize: focus ? 16 : 14,
                     textAlign: vertical ? 'center' : 'left' }}>{node.displayName}</Text>
                   {!portrait && (
-                    <Text fixedSize numberOfLines={1} style={{ color, fontSize: 11, textAlign: vertical ? 'center' : 'left' }}>{status}</Text>
+                    <Text fixedSize numberOfLines={1} style={{ color: P.textSecondary, fontSize: 12, textAlign: vertical ? 'center' : 'left' }}>{status}</Text>
                   )}
                 </View>
               </View>

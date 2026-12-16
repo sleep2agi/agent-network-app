@@ -1,11 +1,6 @@
-// #6330 + #6349 (parent #6289) — Upper "people-only" deep-space tactical topology canvas.
-// Locked to STUDIO_PALETTE regardless of App light/dark theme:
-//  - Deep navy-black micro-grid canvas (#070C17)
-//  - Amber-gold glowing Left Hub Commander Card (82px portrait + 270° arc + 2x2 KPI tiles)
-//  - Semi-transparent glassmorphic specialist group boxes with per-group glowing colored borders
-//  - Circular digital employee portraits + 270° glowing progress arcs + centered bottom % pill
-//  - Glowing colored cubic-Bezier Sankey links + white flow core beads + floating live event callout cards
-//  - Click-avatar highlight (selected + direct neighbors 100%, unrelated dimmed to 25%; click blank to restore)
+// Full collaboration map. Geometry and type stay in screen pixels even
+// when the network is larger than the available desktop workspace.
+import { studioPortrait, studioStage } from './studio-stage';
 import { memo, useMemo, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import Svg, { Circle, G, Line, Path, Polygon } from 'react-native-svg';
@@ -168,11 +163,11 @@ export const StudioOpenArcAvatar = memo(function StudioOpenArcAvatar({
           paddingVertical: 1,
           borderRadius: radius.pill,
           borderWidth: 1,
-          borderColor: arcColor,
+          borderColor: P.borderBright,
           backgroundColor: P.arcPillBg,
         }}
       >
-        <Text fixedSize style={{ color: arcColor, fontSize: 10, fontWeight: '600', lineHeight: 13 }}>
+        <Text fixedSize style={{ color: arcColor, fontSize: 11, fontWeight: '600', lineHeight: 13 }}>
           {geom.progressPct}%
         </Text>
       </View>
@@ -194,7 +189,8 @@ const LeftHubCard = memo(function LeftHubCard({
   onPress: () => void;
 }) {
   const { t } = useTranslation();
-  const borderColor = isSelected ? P.cyan : P.amber;
+  const borderColor = isSelected ? P.cyan : P.amberBorder;
+  const compact = hub.width < 165;
 
   return (
     <Pressable
@@ -215,7 +211,7 @@ const LeftHubCard = memo(function LeftHubCard({
         borderWidth: 1.5,
         borderColor,
         backgroundColor: P.hubCardBg,
-        padding: 12,
+        padding: compact ? 8 : 12,
         alignItems: 'center',
         justifyContent: 'space-between',
         opacity,
@@ -242,7 +238,8 @@ const LeftHubCard = memo(function LeftHubCard({
           style={{
             position: 'absolute',
             top: 8,
-            right: 8,
+            right: 6,
+            maxWidth: hub.width - 12,
             flexDirection: 'row',
             alignItems: 'center',
             gap: 4,
@@ -255,16 +252,16 @@ const LeftHubCard = memo(function LeftHubCard({
           }}
         >
           <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: P.amber }} />
-          <Text fixedSize style={{ color: P.amber, fontSize: 9, fontWeight: '600' }}>
+          <Text fixedSize numberOfLines={1} style={{ color: P.amber, flexShrink: 1, fontSize: 11, fontWeight: '600' }}>
             {t('studio.hubMergePulse', { count: hub.mergeCount })}
           </Text>
         </View>
       ) : null}
 
-      <View style={{ alignItems: 'center', gap: 3, width: '100%', paddingTop: hub.mergePulse ? 14 : 6 }}>
+      <View style={{ alignItems: 'center', gap: 3, width: '100%', paddingTop: hub.mergePulse ? (compact ? 26 : 21) : 6 }}>
         <StudioOpenArcAvatar
           alias={hub.node.alias}
-          size={82}
+          size={compact ? 68 : 80}
           strokeWidth={5}
           progressPct={hub.node.progressPct}
           tone={hub.node.tone}
@@ -288,16 +285,18 @@ const LeftHubCard = memo(function LeftHubCard({
         </Text>
       </View>
 
-      {/* 2x2 dark recessed KPI tiles with vivid colored values */}
-      <View style={{ width: '100%', flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+      {/* Keep KPI pairs readable when the command card is narrow. */}
+      <View style={{ width: '100%', flexDirection: compact ? 'column' : 'row', flexWrap: 'wrap', gap: 5 }}>
         {hub.kpis.slice(0, 4).map((kpi, idx) => (
           <View
             key={kpi.key}
             testID={`studio-hub-kpi-${kpi.key}`}
             style={{
-              width: '47%',
-              paddingVertical: 6,
-              paddingHorizontal: 6,
+              width: compact ? '100%' : '47%',
+              flexDirection: compact ? 'row-reverse' : 'column',
+              justifyContent: 'space-between',
+              paddingVertical: compact ? 4 : 6,
+              paddingHorizontal: 5,
               borderRadius: radius.item,
               borderWidth: 1,
               borderColor: P.border,
@@ -308,12 +307,12 @@ const LeftHubCard = memo(function LeftHubCard({
           >
             <Text
               fixedSize
-              style={{ color: HUB_KPI_COLORS[idx % HUB_KPI_COLORS.length], fontSize: 15, fontWeight: '600' }}
+              style={{ color: HUB_KPI_COLORS[idx % HUB_KPI_COLORS.length], fontSize: compact ? 12 : 15, fontWeight: '600' }}
               numberOfLines={1}
             >
               {kpi.value}
             </Text>
-            <Text fixedSize style={{ color: P.textMuted, fontSize: 10 }} numberOfLines={1}>
+            <Text fixedSize style={{ color: P.textSecondary, fontSize: 11, flexShrink: 1 }} numberOfLines={1}>
               {t(kpi.labelKey)}
             </Text>
           </View>
@@ -351,6 +350,8 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
       ? P.emerald
       : P.textSecondary;
 
+  const portrait = studioPortrait(node.height);
+  const compact = node.height < 108;
   const artifactIcon = node.artifactBadge?.kind === 'pr'
     ? 'git-pull-request-outline'
     : node.artifactBadge?.kind === 'doc'
@@ -385,19 +386,17 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
         opacity,
       }}
     >
-      {/* Keep cross-group links visible up to the labels, never through the text. */}
-      <Text fixedSize numberOfLines={1} style={{
-        color: P.textSecondary, fontSize: 9, fontWeight: '500', marginBottom: 2,
-        backgroundColor: P.panelBg, borderRadius: radius.mark, paddingHorizontal: 3,
-      }}>
-        {node.code}
-      </Text>
+      {!compact && (
+        <Text fixedSize numberOfLines={1} style={{ color: P.textMuted, fontSize: 11, lineHeight: 13, marginBottom: 2 }}>
+          {node.code}
+        </Text>
+      )}
 
       <View style={{ position: 'relative', alignItems: 'center' }}>
         <StudioOpenArcAvatar
           alias={node.alias}
-          size={62}
-          strokeWidth={4}
+          size={portrait}
+          strokeWidth={compact ? 2.5 : 3.5}
           progressPct={node.progressPct}
           tone={node.tone}
           isFaulted={node.isFaulted}
@@ -411,7 +410,7 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
             style={{
               position: 'absolute',
               top: -2,
-              right: -28,
+              right: -Math.max(0, (node.width - portrait) / 2 - 1),
               flexDirection: 'row',
               alignItems: 'center',
               gap: 3,
@@ -421,13 +420,15 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
               borderWidth: 1,
               borderColor: P.purpleBorder,
               backgroundColor: P.calloutCardBg,
-              maxWidth: 68,
+              maxWidth: Math.min(node.width, 68),
             }}
           >
             <Ionicons name={artifactIcon} size={9} color={P.purple} />
-            <Text fixedSize numberOfLines={1} style={{ color: P.text, fontSize: 8, fontWeight: '500' }}>
-              {node.artifactBadge.label}
-            </Text>
+            {node.width >= 98 && (
+              <Text fixedSize numberOfLines={1} style={{ color: P.text, flexShrink: 1, fontSize: 11, fontWeight: '500' }}>
+                {node.artifactBadge.label}
+              </Text>
+            )}
           </View>
         ) : null}
       </View>
@@ -438,13 +439,10 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
         numberOfLines={1}
         style={{
           color: node.isFaulted ? P.textSecondary : P.textBright,
-          backgroundColor: P.panelBg,
-          borderRadius: radius.mark,
-          paddingHorizontal: 4,
-          fontSize: 11,
+          fontSize: node.width < 76 ? 11 : 12, lineHeight: 14,
           fontWeight: '600',
-          marginTop: 2,
-          maxWidth: node.width - 6,
+          marginTop: 1,
+          maxWidth: node.width - 4,
           textAlign: 'center',
         }}
       >
@@ -454,14 +452,14 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
       {/* Line 2: Live action / status */}
       <View style={{
         flexDirection: 'row', alignItems: 'center', gap: 3, maxWidth: node.width - 6,
-        backgroundColor: P.panelBg, borderRadius: radius.mark, paddingHorizontal: 4,
+        paddingHorizontal: 1,
       }}>
         {node.isWorkingLive ? (
           <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: P.emerald }} />
         ) : node.isFaulted ? (
           <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: P.fault }} />
         ) : null}
-        <Text fixedSize numberOfLines={1} style={{ color: statusColor, fontSize: 10, flexShrink: 1 }}>
+        <Text fixedSize numberOfLines={1} style={{ color: statusColor, fontSize: 11, lineHeight: 14, flexShrink: 1 }}>
           {statusDisplay}
         </Text>
       </View>
@@ -471,11 +469,13 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
 
 const SpecialistGroupBox = memo(function SpecialistGroupBox({
   group,
+  headingHeight,
   accent,
   dimmed,
   highlighted,
 }: {
   group: StudioCanvasGroup;
+  headingHeight: number;
   accent: StudioGroupAccent;
   dimmed: boolean;
   highlighted: boolean;
@@ -512,8 +512,8 @@ const SpecialistGroupBox = memo(function SpecialistGroupBox({
       />
       <View
         style={{
-          height: 32,
-          paddingHorizontal: 12,
+          height: headingHeight,
+          paddingHorizontal: group.width < 180 ? 7 : 12,
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -522,7 +522,7 @@ const SpecialistGroupBox = memo(function SpecialistGroupBox({
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>
           <View style={{ width: 3, height: 12, borderRadius: radius.inline, backgroundColor: accent.bar }} />
-          <Text fixedSize numberOfLines={1} style={{ color: P.textBright, fontSize: 12, fontWeight: '600' }}>
+          <Text fixedSize numberOfLines={1} style={{ color: P.textBright, flexShrink: 1, fontSize: 12, fontWeight: '600' }}>
             {group.name}
           </Text>
         </View>
@@ -534,7 +534,8 @@ const SpecialistGroupBox = memo(function SpecialistGroupBox({
             paddingHorizontal: 6,
             paddingVertical: 1,
             borderRadius: radius.pill,
-            backgroundColor: accent.pillBg,
+            maxWidth: '45%',
+            backgroundColor: P.hubCellBg,
           }}
         >
           <View
@@ -545,8 +546,8 @@ const SpecialistGroupBox = memo(function SpecialistGroupBox({
               backgroundColor: group.onlineCount > 0 ? P.emerald : P.fault,
             }}
           />
-          <Text fixedSize style={{ color: P.textSecondary, fontSize: 10, fontWeight: '500' }}>
-            {group.badge}
+          <Text fixedSize numberOfLines={1} style={{ color: P.textSecondary, flexShrink: 1, fontSize: 11, fontWeight: '500' }}>
+            {group.width < 180 ? `${group.onlineCount}/${group.totalCount}` : group.badge}
           </Text>
         </View>
       </View>
@@ -555,7 +556,7 @@ const SpecialistGroupBox = memo(function SpecialistGroupBox({
 });
 
 export default function StudioTopologyCanvas({
-  topology,
+  topology: source,
   selectedMemberId,
   boardHighlightedNodeId,
   boardHighlightedGroupId,
@@ -566,6 +567,8 @@ export default function StudioTopologyCanvas({
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [manualScale, setManualScale] = useState<number | null>(null);
 
+  const topology = useMemo(() => studioStage(source, Math.max(0, viewport.width - 20),
+    Math.max(0, viewport.height - 54)), [source, viewport.width, viewport.height]);
   const effectiveSelectedId = selectedMemberId ?? boardHighlightedNodeId ?? null;
   const highlight = useMemo(
     () => computeStudioHighlight(topology, effectiveSelectedId),
@@ -573,7 +576,7 @@ export default function StudioTopologyCanvas({
   );
 
   const fitScale = useMemo(
-    () => computeFitScale(topology.canvasWidth, topology.canvasHeight, viewport.width, viewport.height),
+    () => computeFitScale(topology.canvasWidth, topology.canvasHeight, viewport.width, viewport.height - 38),
     [topology.canvasWidth, topology.canvasHeight, viewport.width, viewport.height],
   );
   const scale = manualScale ?? fitScale;
@@ -585,29 +588,6 @@ export default function StudioTopologyCanvas({
     () => (highlight.selectedNodeId ? topology.allNodes.find(n => n.nodeId === highlight.selectedNodeId) ?? null : null),
     [topology.allNodes, highlight.selectedNodeId],
   );
-
-  // Pick up to 2 distinct active labeled links whose midpoint sits in clear space (never overlapping a node/group).
-  const linkCallouts = useMemo(() => {
-    const out: StudioSankeyLink[] = [];
-    const calloutW = 184;
-    const calloutH = 44;
-    const overlapsBox = (cx: number, cy: number, box: { x: number; y: number; width: number; height: number }) =>
-      cx - calloutW / 2 < box.x + box.width + 6
-      && cx + calloutW / 2 > box.x - 6
-      && cy - calloutH / 2 < box.y + box.height + 6
-      && cy + calloutH / 2 > box.y - 6;
-
-    for (const link of topology.links) {
-      if (!link.label || link.dashed) continue;
-      if (topology.hub && overlapsBox(link.midX, link.midY, topology.hub)) continue;
-      if (topology.groups.some(g => overlapsBox(link.midX, link.midY, g))) continue;
-      const tooClose = out.some(prev => Math.hypot(prev.midX - link.midX, prev.midY - link.midY) < 190);
-      if (tooClose) continue;
-      out.push(link);
-      if (out.length >= 2) break;
-    }
-    return out;
-  }, [topology.links, topology.groups, topology.hub]);
 
   const gridStep = 40;
   const verticalLines = useMemo(() => {
@@ -624,7 +604,7 @@ export default function StudioTopologyCanvas({
   const adjustZoom = (delta: number) => {
     setManualScale(prev => {
       const base = prev ?? fitScale;
-      return Number(Math.max(0.55, Math.min(1.4, base + delta)).toFixed(2));
+      return Number(Math.max(1, Math.min(1.5, base + delta)).toFixed(2));
     });
   };
 
@@ -716,6 +696,7 @@ export default function StudioTopologyCanvas({
                   <SpecialistGroupBox
                     key={group.id}
                     group={group}
+                    headingHeight={topology.headingHeight}
                     accent={pickStudioGroupAccent(idx)}
                     dimmed={!groupHasActive}
                     highlighted={isBoardGroup}
@@ -723,7 +704,7 @@ export default function StudioTopologyCanvas({
                 );
               })}
 
-              {/* Layer 2: Multi-layer glowing SVG cubic-Bezier Sankey collaboration links */}
+              {/* Weighted handoffs routed through free lanes between people and labels. */}
               <Svg
                 testID="studio-sankey-svg"
                 width={topology.canvasWidth}
@@ -735,8 +716,8 @@ export default function StudioTopologyCanvas({
                 {topology.links.map(link => {
                   const isActive = highlight.activeLinkIds.has(link.id);
                   const strokeCol = linkToneToColor(link.tone);
-                  const coreOpacity = isActive ? (link.dashed ? 0.55 : 0.94) : highlight.dimOpacity;
-                  const glowOpacity = isActive ? (link.dashed ? 0.1 : 0.28) : 0.04;
+                  const coreOpacity = isActive ? (link.dashed ? 0.46 : 0.86) : highlight.dimOpacity;
+                  const glowOpacity = isActive ? (link.dashed ? 0.04 : 0.10) : 0.04;
                   return (
                     <G key={link.id}>
                       {/* Ambient outer glow beam */}
@@ -744,16 +725,16 @@ export default function StudioTopologyCanvas({
                         d={link.pathD}
                         fill="none"
                         stroke={strokeCol}
-                        strokeWidth={link.glowWidth + 2}
+                        strokeWidth={Math.min(8, link.glowWidth)}
                         strokeOpacity={glowOpacity}
                         strokeLinecap="round"
                       />
-                      {/* Vivid core Bezier beam */}
                       <Path
+                        testID={`studio-edge-${link.id}`}
                         d={link.pathD}
                         fill="none"
                         stroke={strokeCol}
-                        strokeWidth={isActive && highlight.selectedNodeId ? link.strokeWidth + 0.8 : link.strokeWidth}
+                        strokeWidth={Math.min(3.5, link.strokeWidth * 0.62) + (isActive && highlight.selectedNodeId ? 0.6 : 0)}
                         strokeOpacity={coreOpacity}
                         strokeLinecap="round"
                         strokeDasharray={link.dashed ? '6,5' : undefined}
@@ -764,14 +745,14 @@ export default function StudioTopologyCanvas({
                           <Circle
                             cx={link.midX}
                             cy={link.midY}
-                            r={Math.min(7, 4 + link.strokeWidth * 0.45)}
+                            r={4}
                             fill={strokeCol}
                             fillOpacity={0.35}
                           />
                           <Circle
                             cx={link.midX}
                             cy={link.midY}
-                            r={Math.min(3.8, 2.2 + link.strokeWidth * 0.25)}
+                            r={1.8}
                             fill={P.textBright}
                             fillOpacity={0.98}
                           />
@@ -788,39 +769,44 @@ export default function StudioTopologyCanvas({
               </Svg>
 
               {/* Layer 2B: Floating dark glass live event / deliverable callout cards on active links */}
-              {linkCallouts.map(link => {
+              {topology.callouts.map(({ link, x, y, width, height }) => {
                 const isActive = highlight.activeLinkIds.has(link.id);
                 const accentCol = linkToneToColor(link.tone);
+                const nameOf = (id: string) => topology.allNodes.find(n => n.nodeId === id)?.displayName ?? id;
+                const fromName = nameOf(link.fromNodeId), toName = nameOf(link.toNodeId);
+                const label = fromName + ' → ' + toName;
                 return (
-                  <View
+                  <Pressable
                     key={`callout-${link.id}`}
                     testID={`studio-link-callout-${link.id}`}
-                    pointerEvents="none"
-                    style={{
+                    accessibilityRole="button"
+                    accessibilityLabel={label + ' · ' + link.label}
+                    onPress={e => {
+                      e?.stopPropagation?.();
+                      onSelectMember(link.toNodeId);
+                    }}
+                    style={({ pressed }) => ({
                       position: 'absolute',
-                      left: Math.max(12, Math.min(topology.canvasWidth - 196, Math.round(link.midX - 92))),
-                      top: Math.max(8, Math.min(topology.canvasHeight - 54, Math.round(link.midY - 26))),
-                      width: 184,
-                      paddingHorizontal: 9,
-                      paddingVertical: 6,
+                      left: x, top: y, width, height,
+                      paddingHorizontal: 6,
+                      paddingVertical: 7,
                       borderRadius: radius.item,
                       borderWidth: 1,
-                      borderColor: accentCol,
-                      backgroundColor: P.calloutCardBg,
+                      borderColor: P.borderBright,
+                      backgroundColor: pressed ? P.cardHoverBg : P.calloutCardBg,
                       opacity: isActive ? 0.96 : highlight.dimOpacity,
-                      gap: 2,
-                    }}
+                      gap: 3,
+                    })}
                   >
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                      <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: accentCol }} />
-                      <Text fixedSize numberOfLines={1} style={{ color: accentCol, fontSize: 9, fontWeight: '600' }}>
-                        {link.action.toUpperCase()}
-                      </Text>
+                      <Text fixedSize numberOfLines={1} style={{ color: accentCol, flexShrink: 1, fontSize: 11 }}>{fromName}</Text>
+                      <Ionicons name="arrow-forward" size={11} color={accentCol} />
+                      <Text fixedSize numberOfLines={1} style={{ color: accentCol, flexShrink: 1, fontSize: 11 }}>{toName}</Text>
                     </View>
-                    <Text fixedSize numberOfLines={1} style={{ color: P.text, fontSize: 10, fontWeight: '500' }}>
+                    <Text fixedSize numberOfLines={1} style={{ color: P.text, fontSize: 11, fontWeight: '500' }}>
                       {link.label}
                     </Text>
-                  </View>
+                  </Pressable>
                 );
               })}
 
@@ -873,10 +859,11 @@ export default function StudioTopologyCanvas({
           testID="studio-zoom-out"
           accessibilityRole="button"
           accessibilityLabel={t('studio.canvasZoomOut')}
+          disabled={scale <= 1}
           onPress={() => adjustZoom(-0.1)}
           style={{ paddingHorizontal: 4 }}
         >
-          <Ionicons name="remove-outline" size={14} color={P.textSecondary} />
+          <Ionicons name="remove-outline" size={14} color={scale <= 1 ? P.borderBright : P.textSecondary} />
         </Pressable>
         <Pressable
           testID="studio-zoom-fit"
@@ -892,15 +879,17 @@ export default function StudioTopologyCanvas({
           testID="studio-zoom-in"
           accessibilityRole="button"
           accessibilityLabel={t('studio.canvasZoomIn')}
+          disabled={scale >= 1.5}
           onPress={() => adjustZoom(0.1)}
           style={{ paddingHorizontal: 4 }}
         >
           <Ionicons name="add-outline" size={14} color={P.textSecondary} />
         </Pressable>
-        <View style={{ width: 1, height: 12, backgroundColor: P.borderBright, marginHorizontal: 2 }} />
-        <Text fixedSize style={{ color: P.textSecondary, fontSize: 10 }}>
-          {t('studio.canvasArcLegend')}
-        </Text>
+        {viewport.width >= 600 && (
+          <Text fixedSize style={{ color: P.textSecondary, fontSize: 11, paddingLeft: 4 }}>
+            {t('studio.canvasArcLegend')}
+          </Text>
+        )}
       </View>
 
       {/* Floating bottom-right telemetry / selection hint pill */}
@@ -922,7 +911,7 @@ export default function StudioTopologyCanvas({
         }}
       >
         <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: selectedNode ? P.cyan : P.emerald }} />
-        <Text fixedSize numberOfLines={1} style={{ color: selectedNode ? P.cyan : P.textSecondary, fontSize: 10 }}>
+        <Text fixedSize numberOfLines={1} style={{ color: selectedNode ? P.cyan : P.textSecondary, fontSize: 11 }}>
           {selectedNode
             ? t('studio.canvasSelectedHint', { name: selectedNode.displayName })
             : t('studio.canvasClickHint')}

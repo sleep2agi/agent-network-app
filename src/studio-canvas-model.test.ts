@@ -6,8 +6,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
+import { makeStudioRouter } from './studio-routing';
+import { studioStage } from './studio-stage';
 import { studioLayout, studioOverview, studioBoardPage } from './studio-layout';
 import {
+  type StudioCanvasNode,
   STUDIO_DIM_OPACITY,
   buildStudioTopology,
   computeFitScale,
@@ -183,6 +186,15 @@ test('MES 8-group 21-node enhanced mode places Left Commander independently with
   assert(layout.allNodes.find(n => n.nodeId === 'mes-g3-n1')?.artifactBadge?.label === 'feat/wip');
   assert.equal(layout.allNodes.find(n => n.nodeId === 'mes-g2-n1')?.isWorkingLive, true);
 
+  for (const [width, height] of [[787, 462], [1068, 568], [1708, 888]]) {
+    const scene = studioStage(layout, width, height);
+    assert(scene.canvasWidth <= width && scene.canvasHeight <= height);
+    assert.equal(scene.links.length, layout.links.length);
+    assert.equal(scene.allNodes.length, layout.allNodes.length);
+    assert(scene.callouts.length > 0);
+    for (const label of scene.callouts) assert(!scene.allNodes.some(n => boxesOverlap(n, label)));
+  }
+
   // Zero AABB overlap between Left Hub and any specialist group, and between any pair of groups
   for (const g of layout.groups) {
     assert.equal(boxesOverlap(layout.hub, g), false, `hub overlaps group ${g.id}`);
@@ -343,7 +355,7 @@ test('click-avatar highlight keeps selected + direct neighbors at 100% and dims 
 
   // Responsive fit scale stays bounded
   assert.equal(computeFitScale(1000, 500, 1200, 600), 1.15);
-  assert.equal(computeFitScale(2000, 1000, 600, 300), 0.55);
+  assert.equal(computeFitScale(2000, 1000, 600, 300), 1);
 });
 
 test('source guard enforces zero hardcoded 199/200/86%, copy redlines, and canvas wiring', () => {
@@ -412,11 +424,30 @@ test('the board includes all matching cards and never wraps a partial column', (
     assert.equal(last.current, last.pages - 1);
     assert(last.current * last.perPage < 495 && last.pages * last.perPage >= 495);
   }
-  assert.equal(studioBoardPage(807, 2, 495, 12).current, 2);
+  assert.equal(studioBoardPage(807, 2, 495, 12).current, 1);
   assert.equal(studioBoardPage(1408, 2, 495, 12).current, 1);
-  assert.equal(studioBoardPage(807, 2, 495, 0).perPage, 6);
+  assert.equal(studioBoardPage(807, 2, 495, 0).perPage, 10);
   assert.equal(studioBoardPage(1678, 2, 10, 0).perPage, 10);
   assert.equal(studioBoardPage(770, 1, 0, 2).current, 0);
 });
 
-console.log(`${passed}/9 studio canvas model tests passed`);
+test('same-row handoffs avoid the person in between and an adjacent output card in either direction', () => {
+  const [left, middle, right] = [100, 300, 500].map(cx => ({
+    x: cx - 56, y: 110, cx, cy: 150, width: 112, height: 114,
+  } as StudioCanvasNode));
+  const card = { x: 220, y: 52, width: 160, height: 48 };
+  const route = makeStudioRouter([left, middle, right], [card]);
+  for (const [from, to] of [[left, right], [right, left]]) {
+    const points = route(from, to);
+    assert(points.length > 2);
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i];
+      assert(a.x === b.x || a.y === b.y);
+      const stroke = { x: Math.min(a.x, b.x) - 4, y: Math.min(a.y, b.y) - 4,
+        width: Math.abs(a.x - b.x) + 8, height: Math.abs(a.y - b.y) + 8 };
+      for (const box of [middle, card]) assert.equal(boxesOverlap(stroke, box), false);
+    }
+  }
+});
+
+console.log(`${passed}/10 studio canvas model tests passed`);

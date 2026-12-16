@@ -295,14 +295,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
           {!empty && size.width >= 1050 ? (
             <View
               testID="studio-stats-pill"
-              style={{
-                paddingHorizontal: 10,
-                paddingVertical: 5,
-                borderRadius: radius.pill,
-                backgroundColor: P.cardBg,
-                borderWidth: 1,
-                borderColor: P.border,
-              }}
+              style={{ paddingHorizontal: 8 }}
             >
               <Text style={{ color: P.textSecondary, fontSize: 11, fontWeight: '500' }}>
                 {t('studio.statsMembers', {
@@ -343,13 +336,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                 paddingHorizontal: 11,
                 paddingVertical: 5,
                 borderRadius: radius.pill,
-                backgroundColor: P.emeraldSoft,
-                borderWidth: 1,
-                borderColor: P.emeraldBorder,
               }}
             >
               <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: P.emerald }} />
-              <Text style={{ color: P.emerald, fontSize: 11, fontWeight: '600' }}>
+              <Text style={{ color: P.textSecondary, fontSize: 11, fontWeight: '500' }}>
                 {size.width < 785 ? 'LIVE' : data.latencyMs !== null
                   ? t('studio.liveLatency', {
                     ms: data.latencyMs,
@@ -562,7 +552,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                 {pct}%
               </Text>
             </View>
-            <View style={{ flex: 1, maxWidth: 420, height: 7, borderRadius: radius.pill, backgroundColor: P.trackBg, overflow: 'hidden' }}>
+            <View style={{ flex: 1, maxWidth: 420, height: 5, borderRadius: radius.pill, backgroundColor: P.trackBg, overflow: 'hidden' }}>
               <View
                 style={{
                   width: `${pct}%`,
@@ -578,9 +568,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               {progressStages.map(stage => {
                 const isDone = stage.status === 'done';
                 const isActive = stage.status === 'active';
-                const stageColor = isDone ? P.emerald : isActive ? P.amber : P.textMuted;
-                const stageBg = isDone ? P.emeraldSoft : isActive ? P.amberSoft : P.cardBg;
-                const stageBorder = isDone ? P.emeraldBorder : isActive ? P.amberBorder : P.border;
+                const stageColor = isActive ? P.blue : P.textMuted;
                 const stageText = stage.label
                   ? stage.label
                   : stage.labelKey
@@ -594,12 +582,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                       flexDirection: 'row',
                       alignItems: 'center',
                       gap: 5, flexShrink: 1, minWidth: 0,
-                      paddingHorizontal: 9,
-                      paddingVertical: 3,
-                      borderRadius: radius.pill,
-                      borderWidth: 1,
-                      borderColor: stageBorder,
-                      backgroundColor: stageBg,
+                      paddingHorizontal: 7,
+                      paddingVertical: 4,
                     }}
                   >
                     {isDone ? (
@@ -607,7 +591,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                     ) : (
                       <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: stageColor }} />
                     )}
-                    <Text style={{ color: stageColor, flexShrink: 1, fontSize: 11, fontWeight: '500' }} numberOfLines={1}>
+                    <Text style={{ color: P.textSecondary, flexShrink: 1, fontSize: 11, fontWeight: '500' }} numberOfLines={1}>
                       {stageText}
                     </Text>
                   </View>
@@ -781,6 +765,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               width={side}
               testID="studio-hud-zone"
               wide={wide}
+              degraded={Boolean(data.error)}
               orgLabel={data.selectedOrg.pathLabel}
               topology={topology}
               requirements={boardItems}

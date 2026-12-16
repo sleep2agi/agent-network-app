@@ -52,9 +52,7 @@ const BoardCard = memo(function BoardCard({
   const isDoing = item.column === 'doing';
   const isP0 = isP0Priority(item.priority);
 
-  const statusColor = isDone ? P.emerald : isDoing ? P.cyan : P.amber;
-  const statusBg = isDone ? P.emeraldSoft : isDoing ? P.cyanSoft : P.amberSoft;
-  const statusBorder = isDone ? P.emeraldBorder : isDoing ? P.cyanBorder : P.amberBorder;
+  const statusColor = isDone ? P.emerald : isDoing ? P.cyan : P.textSecondary;
   const statusKey = isDone
     ? 'studio.boardStatusDone'
     : isDoing
@@ -74,84 +72,55 @@ const BoardCard = memo(function BoardCard({
       style={({ pressed }) => ({
         width,
         height: 76,
-        paddingHorizontal: 9,
+        paddingHorizontal: width < 180 ? 8 : 10,
         paddingVertical: 7,
         borderRadius: radius.item,
         borderWidth: 1,
-        borderLeftWidth: 3,
-        borderLeftColor: selected ? P.cyan : statusColor,
         borderColor,
         backgroundColor: pressed ? P.cardHoverBg : cardBg,
         justifyContent: 'space-between',
       })}
     >
-      {/* Row 1: Code + P0 Badge + Group Tag + Colored Status Pill (ZERO avatars) */}
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flex: 1, minWidth: 0 }}>
-          <Text fixedSize style={{ color: P.cyan, fontSize: 10, fontWeight: '600', flexShrink: 0 }} numberOfLines={1}>
-            {codeText}
-          </Text>
-          {isP0 ? (
-            <View
-              style={{
-                flexShrink: 0,
-                paddingHorizontal: 4,
-                paddingVertical: 1,
-                borderRadius: radius.mark,
-                backgroundColor: P.roseSoft,
-                borderWidth: 1,
-                borderColor: P.roseBorder,
-              }}
-            >
-              <Text fixedSize style={{ color: P.rose, fontSize: 10, fontWeight: '600' }}>
-                {t('studio.boardPriorityP0')}
-              </Text>
-            </View>
-          ) : null}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+        <Text fixedSize style={{ color: P.textSecondary, fontSize: 11, flexShrink: 1, fontVariant: ['tabular-nums'] }} numberOfLines={1}>
+          {codeText}
+        </Text>
+        {isP0 ? (
+          <Text fixedSize style={{ color: P.rose, fontSize: 11, fontWeight: '600' }}>{t('studio.boardPriorityP0')}</Text>
+        ) : null}
+        <View style={{ flex: 1, minWidth: 0 }}>
           {item.groupName && width >= 225 ? (
-            <Text fixedSize style={{ color: P.textSecondary, fontSize: 10, flexShrink: 1 }} numberOfLines={1}>
-              {item.groupName}
-            </Text>
+            <Text fixedSize style={{ color: P.textMuted, fontSize: 11 }} numberOfLines={1}>{item.groupName}</Text>
           ) : null}
         </View>
-        <View
-          style={{
-            paddingHorizontal: 6,
-            paddingVertical: 1,
-            borderRadius: radius.pill,
-            backgroundColor: statusBg,
-            borderWidth: 1,
-            borderColor: statusBorder,
-          }}
-        >
-          <Text fixedSize style={{ color: statusColor, fontSize: 10, flexShrink: 1, fontWeight: '600' }}>
-            {t(statusKey)}
-          </Text>
-        </View>
+        <Text fixedSize numberOfLines={1} style={{ color: statusColor, fontSize: 11, maxWidth: '46%' }}>
+          {t(statusKey)}
+        </Text>
       </View>
 
-      {/* Row 2: Crisp white task title */}
       <Text fixedSize style={{ color: P.textBright, fontSize: 12, fontWeight: '600' }} numberOfLines={1}>
         {item.title}
       </Text>
 
-      {/* Row 3: Delivery evidence + Owner code + Glowing bottom progress bar */}
-      <View style={{ gap: 4 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-          <Text fixedSize style={{ color: P.textSecondary, fontSize: 10, flex: 1 }} numberOfLines={1}>
-            {item.evidence || t('studio.boardEvidencePending')}
+      <View style={{ gap: 5 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Text fixedSize style={{ color: P.textSecondary, fontSize: 11, flex: 1 }} numberOfLines={1}>
+            {item.ownerLabel || item.evidence || t('studio.boardEvidencePending')}
           </Text>
-          <Text fixedSize style={{ color: statusColor, fontSize: 10, flexShrink: 1, fontWeight: '600' }} numberOfLines={1}>
-            {item.ownerLabel ? `${item.ownerLabel} ${item.progressPct}%` : `${item.progressPct}%`}
-          </Text>
+          {item.ownerLabel && item.evidence && width >= 215 ? (
+            <Text fixedSize style={{ color: P.textMuted, fontSize: 11, flexShrink: 1, maxWidth: '42%' }} numberOfLines={1}>
+              {item.evidence}
+            </Text>
+          ) : null}
+          <Text fixedSize style={{ color: P.textSecondary, fontSize: 11, fontVariant: ['tabular-nums'] }}>{item.progressPct}%</Text>
         </View>
-        <View style={{ height: 3, borderRadius: radius.pill, backgroundColor: P.trackBg, overflow: 'hidden' }}>
+        <View style={{ height: 2, borderRadius: radius.pill, backgroundColor: P.trackBg, overflow: 'hidden' }}>
           <View
             style={{
               width: `${Math.max(0, Math.min(100, item.progressPct))}%`,
               height: '100%',
               borderRadius: radius.pill,
-              backgroundColor: statusColor,
+              backgroundColor: isDone ? P.emerald : isDoing ? P.blue : P.borderBright,
             }}
           />
         </View>
@@ -231,8 +200,8 @@ export default function StudioProjectBoard({
                   paddingVertical: 4,
                   borderRadius: radius.pill,
                   borderWidth: 1,
-                  borderColor: active ? f.border : P.border,
-                  backgroundColor: active ? f.bg : pressed ? P.cardHoverBg : P.cardBg,
+                  borderColor: 'transparent',
+                  backgroundColor: active ? f.bg : pressed ? P.cardHoverBg : 'transparent',
                 })}
               >
                 <Text style={{ color: active ? f.color : P.textSecondary, fontSize: 11, fontWeight: '600' }}>
@@ -256,7 +225,7 @@ export default function StudioProjectBoard({
               <Text
                 style={{
                   color: testSummary.kind === 'passed' ? P.emerald : P.textSecondary,
-                  fontSize: 10,
+                  fontSize: 11,
                   fontWeight: '600',
                 }}
               >

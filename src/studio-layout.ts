@@ -52,7 +52,7 @@ export function studioOverview(topology: StudioTopologyLayout, targetId?: string
 // cannot push the last column onto an invisible third row.
 export function studioBoardPage(width: number, rows: number, length: number, anchor: number) {
   const content = Math.max(1, width - 24);
-  const columns = Math.max(1, Math.min(5, Math.floor((content + 8) / 210)));
+  const columns = Math.max(1, Math.min(5, Math.floor((content + 8) / 157)));
   const cardWidth = Math.floor((content - (columns - 1) * 8) / columns);
   const perPage = columns * rows;
   const pages = Math.max(1, Math.ceil(length / perPage));

@@ -1,27 +1,33 @@
-ANet 6348 · Studio desktop overview
+ANet 6348 · Desktop Studio
 
-This change extends the live Studio from #2129 (47368bb9). The original
-1200 × 834 regression took 792 px for activity, leaving 344 for the graph
-and a clipped board. In the same viewport a 64 px app rail now leaves an
-807 px map and a 329 px activity pane. The 807 × 226 board fits six complete
-cards per page. Wider boards show up to ten. All 495 items are reachable.
+This extends the live Studio in #2129. In the reference 1200 × 834 window
+the activity column took 792 px and left only 344 for the collaboration map.
+After the 64 px navigation rail, the measured map and activity panes now use
+807 and 329 px. The 807 × 226 board fits two rows of five. At 1600 × 940 the
+map is 1088 px wide, the side pane is 448 px, and ten cards still fit.
 
-Reproduction and checks
-- Expo web export with Chromium and synthetic Hub responses only.
+Reproduction
+- Node 22, npm run typecheck, Expo web export, headless Chromium.
 - WEB_DIR=<web-export> node tests/studio-overview-6348/drive.mjs
-  Navigation, all card bounds, locked dark surface, no playback controls,
-  node 406 by click, paging, priority and accepted filters, task owner,
-  return to overview, full graph and short-window tabs.
-- 495 members, 45 groups, 495 tasks, 13 events in the visual fixture.
-  1200 × 834 light, 1024 × 560 dark and 960 × 680 English.
-  Checked no node overlap, keyboard search, inspector, live feed, zoom,
-  switching departments, back to overview and no page exceptions.
-- Also checked an empty network and an initial network outage. Restoring
-  the test connection and clicking Try again restored the map and board.
-- Studio model 5/5, canvas 9/9, HUD and data 10/10. Drive registry 12/12,
-  UI scale 48/48, radius tokens 30/30. Node 22 typecheck and Expo export.
-- 1600 × 940 and 2240 × 1260 kept a 448 px rail and ten complete cards.
-  Regression first reproduced page loss after opening an owner in a short
-  window. Page state now survives switching tabs and a change in column count.
-- No production network messages, credentials or installations used.
-  Native Windows, real Hub access and design sign-off are separate checks.
+- Synthetic Hub responses only. The drive uses the desktop shell with the
+  global theme set to light. The dark Studio palette includes the rail.
+- Open the map with 21 people in 8 groups, then 14 in 6. At both widths
+  there are 14 handoffs, a deliverable badge, two complete rows, no page
+  overflow, no clipped nodes and no type smaller than 11 px on the map.
+  Check the SVG paths after applying screen transforms at 1.5 px intervals
+  including the stroke against other nodes, group headers and event cards.
+  Open the recipient from a handoff, inspect the node, and return.
+- For the large case, open 495 people and 495 tasks in 45 groups. Verify
+  the seven-person overview, the 495-person scrollable map, actual link
+  count, agent 406 by search, paging, P0 and accepted filters, task owner,
+  and short-window tab navigation with page retention at 1024 × 560.
+- Additional manual fixtures include 960 × 680 English, a failed request
+  followed by recovery, an empty network and 2240 × 1260.
+- Bun checks include the three-person inline routing regression in both
+  directions, an adjacent output card, and layout of the 21-person external
+  fixture. Studio model 5/5, canvas 10/10, HUD and data 10/10, drive registry
+  12/12, UI scale 48/48 and radius tokens 30/30.
+
+No production traffic, installed Windows client or private MES server was
+used for this pass. MES entry and live previews follow #6349. Design review
+and release are separate from these results.

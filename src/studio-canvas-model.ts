@@ -1023,7 +1023,7 @@ export function computeStudioHighlight(
   };
 }
 
-/** Compute responsive fit scale so the entire topology fits comfortably inside the viewport. */
+/** Packing handles smaller windows. Never shrink the 11px text with a transform. */
 export function computeFitScale(
   canvasWidth: number,
   canvasHeight: number,
@@ -1033,5 +1033,5 @@ export function computeFitScale(
   if (canvasWidth <= 0 || canvasHeight <= 0 || viewportWidth <= 0 || viewportHeight <= 0) return 1;
   const sx = (viewportWidth - 16) / canvasWidth;
   const sy = (viewportHeight - 16) / canvasHeight;
-  return Number(Math.max(0.55, Math.min(1.15, Math.min(sx, sy))).toFixed(3));
+  return Number(Math.max(1, Math.min(1.15, Math.min(sx, sy))).toFixed(3));
 }
