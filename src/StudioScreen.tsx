@@ -1,4 +1,6 @@
-// Desktop Studio uses the available workspace rather than the outer window width.
+// #6329 + #6330 + #6331 + #6349 (parent #6289) — Independent Desktop Collaboration Studio screen.
+// Locked to deep-space dark tactical visual styling (STUDIO_PALETTE) regardless of App light/dark theme.
+// 100% pure real-time LIVE system (zero replay controls, zero demo notices, zero coupling to OrgWorkspace).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import type { HubConfig } from './api';
@@ -9,11 +11,12 @@ import StudioProjectBoard from './StudioProjectBoard';
 import StudioRightHud from './StudioRightHud';
 import StudioScreenPreviewModal from './StudioScreenPreviewModal';
 import StudioTopologyCanvas from './StudioTopologyCanvas';
+import StudioOverview from './StudioOverview';
+import { studioLayout } from './studio-layout';
 import { buildStudioTopology, computeStudioProgressStages } from './studio-canvas-model';
 import {
-  buildStudioHandoffFeed,
-  computeReplayRealTime,
   resolveBoardCardTarget,
+  resolveTopSearchNodeId,
   type StudioBoardFilter,
 } from './studio-hud-board-model';
 import {
@@ -23,17 +26,18 @@ import {
   type StudioMember,
   type StudioRequirementItem,
 } from './studio-model';
-import { colors, mixHex, onThemeChange, radius, spacing } from './theme';
+import { STUDIO_PALETTE } from './studio-palette';
+import { radius, spacing } from './theme';
 import { Text, TextInput } from './ui-text';
-import { studioLayout } from './studio-layout';
 import { useStudioData } from './use-studio-data';
 
 export interface StudioScreenProps {
   cfg: HubConfig;
   externalAdapters?: readonly StudioExternalAdapter[];
-  /** Exposed for PR 3 (#6331) right-side Employee Inspector Drawer handoff. */
   onSelectMember?: (member: StudioMember | null) => void;
 }
+
+const P = STUDIO_PALETTE;
 
 export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: StudioScreenProps) {
   const { t } = useTranslation();
@@ -41,19 +45,16 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   const [size, setSize] = useState({ width: winWidth, height: winHeight });
   const { wide, side, boardRows } = studioLayout(size.width, size.height);
   const [pane, setPane] = useState<'map' | 'board' | 'activity'>('map');
-  const [themeTick, setThemeTick] = useState(0);
-  useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
+  const [graphMode, setGraphMode] = useState<'recent' | 'full' | null>(null);
+  const [showResults, setShowResults] = useState(false);
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [orgQuery, setOrgQuery] = useState('');
+  const [topSearch, setTopSearch] = useState('');
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [boardFilter, setBoardFilter] = useState<StudioBoardFilter>('all');
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [previewTarget, setPreviewTarget] = useState<{ pageId: string; commit: string | null } | null>(null);
-  const [timelineMode, setTimelineMode] = useState<'live' | 'replay'>('live');
-  const [replayPlaying, setReplayPlaying] = useState(false);
-  const [replaySpeed, setReplaySpeed] = useState<1 | 5 | 20>(5);
-  const [replayProgress, setReplayProgress] = useState(1);
 
   const allLabel = t('studio.orgAll');
   const data = useStudioData(cfg, { allLabel, externalAdapters });
@@ -68,75 +69,13 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
     setSelectedMemberId(null);
     setSelectedCardId(null);
     setBoardFilter('all');
-    setPane('map');
     setPreviewTarget(null);
-    setTimelineMode('live');
-    setReplayPlaying(false);
-    setReplayProgress(1);
+    setTopSearch('');
+    setPane('map');
+    setGraphMode(null);
+    setShowResults(false);
     onSelectMember?.(null);
   }, [data.selectedOrgId, onSelectMember]);
-
-  const replayFeedForClock = useMemo(
-    () => buildStudioHandoffFeed({
-      liveFlowEvents: data.liveFlowEvents,
-      externalSnapshot: data.externalSnapshot,
-      useReplayEvents: true,
-      limit: 120,
-    }),
-    [data.liveFlowEvents, data.externalSnapshot],
-  );
-
-  const replayClock = useMemo(
-    () => computeReplayRealTime({
-      replayPlan: data.externalSnapshot?.replayPlan ?? null,
-      feed: replayFeedForClock,
-      progress01: replayProgress,
-    }),
-    [data.externalSnapshot?.replayPlan, replayFeedForClock, replayProgress],
-  );
-
-  useEffect(() => {
-    if (timelineMode !== 'replay' || !replayPlaying) return;
-    const stepMs = 400;
-    const durationSec = Math.max(60, replayClock.targetMinutes * 60);
-    const delta = (replaySpeed / durationSec) * (stepMs / 1000);
-    const timer = setInterval(() => {
-      setReplayProgress(prev => {
-        const next = prev + delta;
-        if (next >= 1) {
-          setReplayPlaying(false);
-          return 1;
-        }
-        return Number(next.toFixed(4));
-      });
-    }, stepMs);
-    return () => clearInterval(timer);
-  }, [timelineMode, replayPlaying, replaySpeed, replayClock.targetMinutes]);
-
-  const handleTimelineModeChange = useCallback((mode: 'live' | 'replay') => {
-    setTimelineMode(mode);
-    if (mode === 'live') {
-      setReplayPlaying(false);
-      setReplayProgress(1);
-    }
-  }, []);
-
-  const handleToggleReplayPlay = useCallback(() => {
-    if (timelineMode === 'live') {
-      setTimelineMode('replay');
-      setReplayProgress(0.15);
-      setReplayPlaying(true);
-    } else {
-      if (replayProgress >= 1) setReplayProgress(0.1);
-      setReplayPlaying(p => !p);
-    }
-  }, [timelineMode, replayProgress]);
-
-  const handleReplaySeek = useCallback((progress01: number) => {
-    if (!Number.isFinite(progress01)) return;
-    setTimelineMode('replay');
-    setReplayProgress(Math.max(0, Math.min(1, progress01)));
-  }, []);
 
   const progressStages = useMemo(
     () => computeStudioProgressStages({
@@ -189,118 +128,325 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
     [selectedCard, topology],
   );
 
+  const searchHighlightNodeId = useMemo(
+    () => (topSearch.trim() ? resolveTopSearchNodeId(topSearch, topology) : null),
+    [topSearch, topology],
+  );
+  const matches = useMemo(() => {
+    const query = topSearch.trim().toLowerCase();
+    if (!query) return [];
+    return topology.allNodes.filter(n => [n.displayName, n.alias, n.code, n.member.role]
+      .some(value => value?.toLowerCase().includes(query))).slice(0, 6);
+  }, [topSearch, topology]);
+  const largeNetwork = topology.allNodes.length > 24 && !data.externalSnapshot;
+  const empty = !data.externalSnapshot && !topology.allNodes.length && !boardItems.length && !data.liveFlowEvents.length;
+  // A failed initial poll gets one automatic retry before the hook reports an error.
+  const awaitingFirstPoll = Boolean(cfg.serverUrl && cfg.token && !data.lastUpdatedAt && !data.error);
+  const recent = graphMode ? graphMode === 'recent' : largeNetwork;
+  const tabs = [
+    { id: 'map', label: t('studio.mapTab') },
+    { id: 'board', label: t('studio.boardTab') },
+    { id: 'activity', label: t('studio.activityTab') },
+  ] as const;
+
   const handleSelectMember = useCallback(
     (nodeId: string | null) => {
       setSelectedMemberId(nodeId);
+      setShowResults(false);
+      setPane(nodeId ? 'activity' : 'map');
       if (nodeId) setSelectedCardId(null);
-      if (!wide) setPane(nodeId ? 'activity' : 'map');
       const found = nodeId ? topology.allNodes.find(n => n.nodeId === nodeId)?.member ?? null : null;
       onSelectMember?.(found);
     },
-    [topology.allNodes, onSelectMember, wide],
+    [topology.allNodes, onSelectMember],
   );
 
   const handleSelectBoardCard = useCallback((item: StudioRequirementItem | null) => {
     setSelectedCardId(item?.id ?? null);
     if (item) {
-      const target = resolveBoardCardTarget(item, topology);
-      if (target?.ownerNodeId || target?.groupId) setPane('map');
+      if (largeNetwork && resolveBoardCardTarget(item, topology)?.ownerNodeId) setGraphMode('recent');
+      setPane('map');
+      setShowResults(false);
       setSelectedMemberId(null);
       onSelectMember?.(null);
     }
-  }, [onSelectMember, topology]);
+  }, [largeNetwork, topology, onSelectMember]);
+
+  function chooseNode(nodeId: string) {
+    setTopSearch('');
+    setGraphMode('recent');
+    handleSelectMember(nodeId);
+  }
 
   const handleClearCanvasSelection = useCallback(() => {
     setSelectedCardId(null);
-  }, []);
+    setTopSearch('');
+    handleSelectMember(null);
+  }, [handleSelectMember]);
 
   const handleOpenScreenPreview = useCallback((page: StudioExternalPageRef, commit: string | null) => {
     setPreviewTarget({ pageId: page.id, commit });
   }, []);
 
-  // Dark command-center surfaces derived from theme tokens (no hardcoded hex).
-  const palette = useMemo(() => {
-    void themeTick;
-    const shellBg = mixHex(colors.bg, colors.card, 0.25);
-    const panelBg = mixHex(colors.card, colors.bg, 0.35);
-    const cardBg = mixHex(colors.card, colors.subtleFill, 0.4);
-    const borderSubtle = colors.border;
-    return { shellBg, panelBg, cardBg, borderSubtle };
-  }, [themeTick]);
-
-  const { metrics } = data;
-  const compact = size.width < 660;
-  const sections = [
-    { id: 'map', label: t('studio.canvasTitle') },
-    { id: 'board', label: t('studio.boardTitle') },
-    { id: 'activity', label: selectedMemberId ? t('studio.inspectorTitle') : t('studio.hudTitle') },
-  ] as const;
   const deptCount = Math.max(0, data.orgOptions.length - 1);
+  const pct = Math.max(0, Math.min(100, data.metrics.overallProgressPct));
 
   return (
-    <View testID="studio-screen" style={{ flex: 1, minWidth: 0, backgroundColor: palette.shellBg }}
+    <View testID="studio-screen" style={{ flex: 1, backgroundColor: P.shellBg }}
       onLayout={e => {
         const { width, height } = e.nativeEvent.layout;
         if (width > 0 && height > 0 && (width !== size.width || height !== size.height)) setSize({ width, height });
       }}>
-      <View testID="studio-topbar" style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 16, backgroundColor: colors.card, zIndex: 20 }}>
-        <Pressable testID="studio-org-switcher" accessibilityRole="button" accessibilityState={{ expanded: dropdownOpen }}
-          onPress={() => setDropdownOpen(v => !v)}
-          style={({ pressed }) => ({
-            flexDirection: 'row', flexShrink: 1, minWidth: 0, alignItems: 'center', gap: 8, minHeight: 38,
-            borderRadius: radius.item, backgroundColor: pressed || dropdownOpen ? colors.rowHover : 'transparent',
-          })}>
-          <Ionicons name="git-network-outline" size={21} color={colors.accent} />
-          <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.text, fontSize: 18, fontWeight: '600' }}>{data.selectedOrg.pathLabel}</Text>
-          <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textSecondary} />
-        </Pressable>
-        <View style={{ flex: 1 }} />
-        {compact ? null : (
-          <View testID="studio-stats-pill" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: data.error ? colors.failed : colors.running }} />
-            <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
-              {t('studio.runningCount', { count: metrics.workingCount })}
+      {/* Top command bar: org switcher + inline search + live stats + emerald LIVE pill */}
+      <View
+        testID="studio-topbar"
+        style={{
+          minHeight: 50,
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: spacing.sm,
+          paddingHorizontal: spacing.md,
+          paddingVertical: 7,
+          borderBottomWidth: 1,
+          borderBottomColor: P.border,
+          backgroundColor: P.topbarBg,
+          zIndex: 20,
+        }}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
+          <Pressable
+            testID="studio-org-switcher"
+            accessibilityRole="button"
+            accessibilityState={{ expanded: dropdownOpen }}
+            onPress={() => { setShowResults(false); setDropdownOpen(v => !v); }}
+            style={({ pressed }) => ({
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 7,
+              minHeight: 34,
+              paddingHorizontal: 11,
+              paddingVertical: 5,
+              borderRadius: radius.item,
+              borderWidth: 1,
+              borderColor: dropdownOpen ? P.cyan : P.borderBright,
+              backgroundColor: pressed ? P.cardHoverBg : P.cardBg,
+            })}
+          >
+            <Ionicons name="pulse-outline" size={15} color={P.cyan} />
+            <Text style={{ color: P.textBright, fontSize: 13, fontWeight: '600', maxWidth: Math.min(224, size.width * 0.21) }} numberOfLines={1}>
+              {data.selectedOrg.pathLabel}
             </Text>
+            <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={13} color={P.cyan} />
+          </Pressable>
+
+          {/* Inline dark search input matching tactical command bar */}
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 6,
+              height: 34,
+              flex: 1, minWidth: 0, maxWidth: 300,
+              paddingHorizontal: 10,
+              borderRadius: radius.item,
+              borderWidth: 1,
+              borderColor: topSearch.trim() ? P.cyanBorder : P.border,
+              backgroundColor: P.inputBg,
+            }}
+          >
+            <Ionicons name="search-outline" size={13} color={P.textMuted} />
+            <TextInput
+              testID="studio-top-search"
+              value={topSearch}
+              onChangeText={value => { setTopSearch(value); setShowResults(true); }}
+              onFocus={() => { setShowResults(true); setDropdownOpen(false); }}
+              onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Escape') setShowResults(false); }}
+              onSubmitEditing={() => {
+                if (searchHighlightNodeId) chooseNode(searchHighlightNodeId);
+                else if (topSearch.trim()) setPane('board');
+              }}
+              accessibilityLabel={t('studio.topSearchPlaceholder')}
+              placeholder={t('studio.topSearchPlaceholder')}
+              placeholderTextColor={P.textMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                color: P.text,
+                fontSize: 12,
+                paddingVertical: 0,
+              }}
+            />
+            {topSearch.length > 0 ? (
+              <Pressable testID="studio-clear-search" accessibilityRole="button" accessibilityLabel={t('studio.clear')} onPress={() => { setTopSearch(''); setShowResults(false); }}>
+                <Ionicons name="close-circle" size={14} color={P.textMuted} />
+              </Pressable>
+            ) : null}
           </View>
-        )}
-        <Pressable testID="studio-refresh" accessibilityRole="button" accessibilityLabel={t('studio.refresh')}
-          onPress={data.refresh} disabled={data.refreshing}
-          style={({ pressed }) => ({
-            flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, minWidth: 36, minHeight: 34,
-            paddingHorizontal: compact ? 6 : 11, borderWidth: 1, borderColor: palette.borderSubtle, borderRadius: radius.item,
-            backgroundColor: pressed ? colors.rowHover : colors.card,
-          })}>
-          {data.refreshing ? <ActivityIndicator size="small" color={colors.accent} /> :
-            <Ionicons name="refresh-outline" size={16} color={colors.textSecondary} />}
-          {!compact && <Text style={{ fontSize: 13, color: colors.textSecondary }}>{t('studio.refresh')}</Text>}
-        </Pressable>
+          {!empty && size.width >= 1050 ? (
+            <View
+              testID="studio-stats-pill"
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: radius.pill,
+                backgroundColor: P.cardBg,
+                borderWidth: 1,
+                borderColor: P.border,
+              }}
+            >
+              <Text style={{ color: P.textSecondary, fontSize: 11, fontWeight: '500' }}>
+                {t('studio.statsMembers', {
+                  total: data.metrics.totalMembers,
+                  working: data.metrics.workingCount,
+                  online: data.metrics.onlineCount,
+                })}
+              </Text>
+            </View>
+          ) : null}
+          {!empty && size.width >= 1510 ? (
+            <View
+              testID="studio-mode-badge"
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: radius.pill,
+                backgroundColor: P.blueSoft,
+                borderWidth: 1,
+                borderColor: P.blueBorder,
+              }}
+            >
+              <Text style={{ color: P.cyan, fontSize: 11, fontWeight: '500' }}>
+                {t(data.metrics.mode === 'external' ? 'studio.modeExternal' : 'studio.modeGeneric')}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {!empty && !data.error && (
+            <View
+              testID="studio-live-pill"
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+                paddingHorizontal: 11,
+                paddingVertical: 5,
+                borderRadius: radius.pill,
+                backgroundColor: P.emeraldSoft,
+                borderWidth: 1,
+                borderColor: P.emeraldBorder,
+              }}
+            >
+              <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: P.emerald }} />
+              <Text style={{ color: P.emerald, fontSize: 11, fontWeight: '600' }}>
+                {size.width < 785 ? 'LIVE' : data.latencyMs !== null
+                  ? t('studio.liveLatency', {
+                    ms: data.latencyMs,
+                    online: data.metrics.onlineCount,
+                    total: data.metrics.totalMembers,
+                  })
+                  : t('studio.liveOnline', {
+                    online: data.metrics.onlineCount,
+                    total: data.metrics.totalMembers,
+                  })}
+              </Text>
+            </View>
+          )}
+          {!empty && size.width >= 1310 ? (
+            <View
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: radius.pill,
+                backgroundColor: P.cardBg,
+                borderWidth: 1,
+                borderColor: P.border,
+              }}
+            >
+              <Text style={{ color: P.textSecondary, fontSize: 11, fontWeight: '500' }}>
+                {t('studio.statsReqs', { active: data.metrics.activeItems, done: data.metrics.doneItems })}
+              </Text>
+            </View>
+          ) : null}
+
+          <Pressable
+            testID="studio-refresh"
+            accessibilityRole="button"
+            accessibilityLabel={t('studio.refresh')}
+            onPress={data.refresh}
+            disabled={data.refreshing}
+            style={({ pressed }) => ({
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 5,
+              minHeight: 32,
+              paddingHorizontal: 10,
+              borderRadius: radius.item,
+              borderWidth: 1,
+              borderColor: P.borderBright,
+              backgroundColor: pressed ? P.cardHoverBg : P.cardBg,
+              opacity: data.refreshing ? 0.55 : 1,
+            })}
+          >
+            {data.refreshing ? (
+              <ActivityIndicator size="small" color={P.cyan} />
+            ) : (
+              <Ionicons name="refresh-outline" size={14} color={P.cyan} />
+            )}
+            {size.width >= 785 && <Text style={{ color: P.text, fontSize: 11, fontWeight: '500' }}>{t('studio.refresh')}</Text>}
+          </Pressable>
+        </View>
       </View>
 
-      {/* Multi-org dropdown overlay */}
+      {showResults && matches.length > 0 && (
+        <>
+          <Pressable accessible={false} onPress={() => setShowResults(false)}
+            style={{ position: 'absolute', top: 50, bottom: 0, left: 0, right: 0, zIndex: 21 }} />
+          <View testID="studio-results" style={{ position: 'absolute', top: 50, left: Math.min(218, size.width * 0.25),
+            width: Math.min(336, size.width * 0.7), borderWidth: 1, borderColor: P.borderBright,
+            borderRadius: radius.control, padding: 6, backgroundColor: P.dropdownBg, zIndex: 25 }}>
+            {matches.map(node => (
+              <Pressable key={node.nodeId} testID={`studio-found-${node.nodeId}`} accessibilityRole="button"
+                onPress={() => chooseNode(node.nodeId)}
+                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8,
+                  padding: 9, borderRadius: radius.item, backgroundColor: pressed ? P.blueSoft : P.dropdownBg })}>
+                <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: node.isFaulted ? P.fault : P.emerald }} />
+                <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, color: P.text }}>{node.displayName}</Text>
+                <Text numberOfLines={1} style={{ maxWidth: '45%', fontSize: 11, color: P.textSecondary }}>{node.member.role || node.code}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </>
+      )}
+      {/* Multi-org dark glass dropdown overlay */}
       {dropdownOpen ? (
         <View
           testID="studio-org-dropdown"
           style={{
             position: 'absolute',
-            top: 54,
+            top: 50,
             left: spacing.md,
-            width: 360,
-            maxWidth: Math.max(0, size.width - 28),
-            maxHeight: Math.min(380, size.height - 72),
+            width: 372,
+            maxWidth: Math.max(280, size.width - 32),
+            maxHeight: Math.min(400, size.height - 58),
             borderRadius: radius.control,
             borderWidth: 1,
-            borderColor: colors.floatingBorder,
-            backgroundColor: colors.floatingBg,
-            padding: spacing.sm + 2,
-            gap: spacing.sm,
+            borderColor: P.cyanBorder,
+            backgroundColor: P.dropdownBg,
+            padding: 12,
+            gap: 8,
             zIndex: 50,
           }}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '500' }}>
+            <Text style={{ color: P.textSecondary, fontSize: 11, fontWeight: '500' }}>
               {t('studio.orgSwitchTitle')}
             </Text>
-            <Text style={{ color: colors.textMuted, fontSize: 11 }}>
+            <Text style={{ color: P.cyan, fontSize: 11, fontWeight: '500' }}>
               {t('studio.orgDeptCount', { count: deptCount })}
             </Text>
           </View>
@@ -310,24 +456,24 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
             value={orgQuery}
             onChangeText={setOrgQuery}
             placeholder={t('studio.orgSearchPlaceholder')}
-            placeholderTextColor={colors.textMuted}
+            placeholderTextColor={P.textMuted}
             autoCapitalize="none"
             autoCorrect={false}
             style={{
-              minHeight: 36,
-              paddingHorizontal: spacing.sm + 2,
+              minHeight: 34,
+              paddingHorizontal: 10,
               borderRadius: radius.item,
               borderWidth: 1,
-              borderColor: palette.borderSubtle,
-              backgroundColor: colors.inputBg,
-              color: colors.text,
-              fontSize: 13,
+              borderColor: P.borderBright,
+              backgroundColor: P.inputBg,
+              color: P.text,
+              fontSize: 12,
             }}
           />
 
-          <ScrollView style={{ maxHeight: 270 }} contentContainerStyle={{ gap: 6 }}>
+          <ScrollView style={{ maxHeight: 290 }} contentContainerStyle={{ gap: 6 }}>
             {filteredOrgs.length === 0 ? (
-              <Text style={{ color: colors.textMuted, fontSize: 12, paddingVertical: spacing.sm }}>
+              <Text style={{ color: P.textMuted, fontSize: 12, paddingVertical: spacing.sm }}>
                 {t('studio.orgEmpty')}
               </Text>
             ) : filteredOrgs.map(opt => {
@@ -348,31 +494,33 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     gap: spacing.sm,
-                    paddingHorizontal: spacing.sm + 2,
-                    paddingVertical: spacing.sm,
+                    paddingHorizontal: 10,
+                    paddingVertical: 8,
                     borderRadius: radius.item,
                     borderWidth: 1,
-                    borderColor: selected ? colors.accent : palette.borderSubtle,
-                    backgroundColor: selected ? colors.tonalBg : pressed ? colors.rowHover : palette.cardBg,
+                    borderColor: selected ? P.cyan : P.border,
+                    backgroundColor: selected ? P.cyanSoft : pressed ? P.cardHoverBg : P.cardBg,
                   })}
                 >
                   <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                    <Text style={{ color: colors.text, fontSize: 13, fontWeight: selected ? '600' : '500' }} numberOfLines={1}>
+                    <Text style={{ color: P.textBright, fontSize: 13, fontWeight: selected ? '600' : '500' }} numberOfLines={1}>
                       {opt.pathLabel}
                     </Text>
-                    <Text style={{ color: colors.textMuted, fontSize: 11 }} numberOfLines={1}>
+                    <Text style={{ color: P.textSecondary, fontSize: 11 }} numberOfLines={1}>
                       {t('studio.orgMembersMeta', { count: opt.memberCount, groups: opt.childCount })}
                     </Text>
                   </View>
                   <View
                     style={{
-                      paddingHorizontal: spacing.sm,
+                      paddingHorizontal: 8,
                       paddingVertical: 2,
                       borderRadius: radius.pill,
-                      backgroundColor: selected ? colors.accent : colors.subtleFill,
+                      borderWidth: 1,
+                      borderColor: selected ? P.cyan : P.borderBright,
+                      backgroundColor: selected ? P.cyan : P.panelBg,
                     }}
                   >
-                    <Text style={{ color: selected ? colors.onAccent : colors.textSecondary, fontSize: 11, fontWeight: '500' }}>
+                    <Text style={{ color: selected ? P.shellBg : P.textSecondary, fontSize: 10, fontWeight: '600' }}>
                       {t(selected ? 'studio.orgCurrent' : opt.isAll ? 'studio.orgAllBadge' : 'studio.orgSwitchable')}
                     </Text>
                   </View>
@@ -383,130 +531,263 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
         </View>
       ) : null}
 
-      <View testID="studio-progress-strip" style={{ flexDirection: 'row', alignItems: 'center', gap: compact ? 12 : 20,
-        paddingHorizontal: compact ? 16 : 20, paddingBottom: 14, paddingTop: 4, borderBottomWidth: 1,
-        borderBottomColor: palette.borderSubtle, backgroundColor: colors.card }}>
-        <View style={{ width: compact ? 84 : '22%', maxWidth: 264, gap: 8 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-            <Text style={{ color: colors.textSecondary, fontSize: 12, flexShrink: 1 }}>{t('studio.progressShort')}</Text>
-            <Text testID="studio-progress-pct" style={{ color: colors.text, fontSize: 16, fontWeight: '600' }}>{metrics.overallProgressPct}%</Text>
+      {!empty && (
+        <View
+          testID="studio-progress-strip"
+          style={{
+            height: 42,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: spacing.md,
+            paddingHorizontal: spacing.md,
+            borderBottomWidth: 1,
+            borderBottomColor: P.border,
+            backgroundColor: P.progressBg,
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text style={{ color: P.textSecondary, fontSize: 12, fontWeight: '500' }}>
+                {t('studio.progressLabel')}
+              </Text>
+              <Text testID="studio-progress-pct" style={{ color: P.cyan, fontSize: 13, fontWeight: '600' }}>
+                {pct}%
+              </Text>
+            </View>
+            <View style={{ flex: 1, maxWidth: 420, height: 7, borderRadius: radius.pill, backgroundColor: P.trackBg, overflow: 'hidden' }}>
+              <View
+                style={{
+                  width: `${pct}%`,
+                  height: '100%',
+                  borderRadius: radius.pill,
+                  backgroundColor: pct >= 90 ? P.emerald : P.cyan,
+                }}
+              />
+            </View>
           </View>
-          <View style={{ height: 6, backgroundColor: colors.subtleFill, borderRadius: radius.pill, overflow: 'hidden' }}>
-            <View style={{ width: `${Math.min(100, Math.max(0, metrics.overallProgressPct))}%`, height: '100%', backgroundColor: colors.accent, borderRadius: radius.pill }} />
-          </View>
-        </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }}>
-          {progressStages.map(stage => {
-            const [value, total] = (stage.countText || '').split('/');
-            return (
-              <View key={stage.id} testID={`studio-stage-${stage.id}`}
-                style={{ flex: 1, minWidth: compact ? 98 : 114, paddingHorizontal: compact ? 12 : 20, justifyContent: 'center',
-                  borderLeftColor: palette.borderSubtle, borderLeftWidth: 1, gap: 2 }}>
-                {stage.labelKey ? (
-                  <>
-                    <Text numberOfLines={1} style={{ fontSize: 12, color: colors.textSecondary }}>{t(stage.labelKey)}</Text>
-                    <Text numberOfLines={1} style={{ fontSize: 19, fontWeight: '600', color: colors.text, fontVariant: ['tabular-nums'] }}>
-                      {value}{total ? <Text style={{ fontSize: 13, fontWeight: '400', color: colors.textMuted }}> / {total}</Text> : null}
+          {size.width >= 910 && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, maxWidth: '76%' }}>
+              {progressStages.map(stage => {
+                const isDone = stage.status === 'done';
+                const isActive = stage.status === 'active';
+                const stageColor = isDone ? P.emerald : isActive ? P.amber : P.textMuted;
+                const stageBg = isDone ? P.emeraldSoft : isActive ? P.amberSoft : P.cardBg;
+                const stageBorder = isDone ? P.emeraldBorder : isActive ? P.amberBorder : P.border;
+                const stageText = stage.label
+                  ? stage.label
+                  : stage.labelKey
+                    ? `${t(stage.labelKey)}${stage.countText ? ` (${stage.countText})` : ''}`
+                    : '';
+                return (
+                  <View
+                    key={stage.id}
+                    testID={`studio-stage-${stage.id}`}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 5, flexShrink: 1, minWidth: 0,
+                      paddingHorizontal: 9,
+                      paddingVertical: 3,
+                      borderRadius: radius.pill,
+                      borderWidth: 1,
+                      borderColor: stageBorder,
+                      backgroundColor: stageBg,
+                    }}
+                  >
+                    {isDone ? (
+                      <Ionicons name="checkmark-circle" size={11} color={P.emerald} />
+                    ) : (
+                      <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: stageColor }} />
+                    )}
+                    <Text style={{ color: stageColor, flexShrink: 1, fontSize: 11, fontWeight: '500' }} numberOfLines={1}>
+                      {stageText}
                     </Text>
-                  </>
-                ) : (
-                  <Text numberOfLines={2} style={{ fontSize: 13, color: stage.status === 'done' ? colors.running : colors.text }}>{stage.label}</Text>
-                )}
-              </View>
-            );
-          })}
-        </ScrollView>
-      </View>
-
-      {!wide && (
+                  </View>
+                );
+              })}
+            </View>
+          )}
+        </View>
+      )}
+      {!empty && !wide && (
         <View style={{ flexDirection: 'row', padding: 5, gap: 5 }}>
-          {sections.map(section => (
+          {tabs.map(section => (
             <Pressable key={section.id} testID={`studio-tab-${section.id}`} accessibilityRole="tab"
               accessibilityState={{ selected: pane === section.id }} onPress={() => setPane(section.id)}
               style={{ flex: 1, minHeight: 36, justifyContent: 'center', alignItems: 'center', borderRadius: radius.item,
-                backgroundColor: pane === section.id ? colors.card : 'transparent' }}>
-              <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: '600', color: pane === section.id ? colors.accent : colors.textSecondary }}>{section.label}</Text>
+                backgroundColor: pane === section.id ? P.blueSoft : 'transparent' }}>
+              <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: '600', color: pane === section.id ? P.cyan : P.textSecondary }}>{section.label}</Text>
             </Pressable>
           ))}
         </View>
       )}
-
-      {data.error ? (
-        <View style={{ paddingHorizontal: spacing.md, paddingVertical: 6, backgroundColor: colors.subtleFill }}>
-          <Text style={{ color: colors.failed, fontSize: 12 }}>{t('studio.errorHint')}</Text>
-        </View>
+      {data.error && !empty ? (
+        <Pressable
+          testID="studio-error-banner"
+          accessibilityRole="button"
+          onPress={data.refresh}
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            paddingHorizontal: spacing.md,
+            paddingVertical: 7,
+            backgroundColor: P.roseSoft,
+            borderBottomWidth: 1,
+            borderBottomColor: P.roseBorder,
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Ionicons name="warning-outline" size={14} color={P.rose} />
+            <Text style={{ color: P.rose, fontSize: 12, fontWeight: '500' }}>{t('studio.errorHint')}</Text>
+          </View>
+          <Text style={{ color: P.text, fontSize: 11, fontWeight: '600' }}>{t('studio.refresh')}</Text>
+        </Pressable>
       ) : null}
 
-      <View style={{ flex: 1, flexDirection: 'row', minHeight: 0, minWidth: 0, gap: 12, padding: compact ? 6 : 12, paddingTop: wide ? 12 : 0 }}>
-        <View style={{ flex: 1, minWidth: 0, minHeight: 0, gap: 12, display: wide || pane !== 'activity' ? 'flex' : 'none' }}>
-          <View testID="studio-canvas-zone" style={{ flex: 1, minHeight: 0, borderWidth: 1, borderColor: colors.border, borderRadius: radius.surface, overflow: 'hidden',
-            backgroundColor: colors.card, display: wide || pane === 'map' ? 'flex' : 'none' }}>
-            {data.loading ? (
-              <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                <ActivityIndicator color={colors.accent} />
-              </View>
-            ) : topology.allNodes.length === 0 ? (
-              <View style={{ flex: 1, padding: spacing.md, justifyContent: 'center' }}>
-                <View style={{ padding: spacing.lg, borderRadius: radius.control, borderWidth: 1, borderColor: palette.borderSubtle, backgroundColor: palette.panelBg }}>
-                  <Text style={{ color: colors.textMuted, fontSize: 13 }}>{t('studio.canvasEmpty')}</Text>
+      {empty ? (
+        <View testID="studio-empty" style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 }}>
+          {data.loading || data.refreshing || awaitingFirstPoll ? <ActivityIndicator color={P.cyan} /> : (
+            <>
+              <Ionicons name={data.error ? 'cloud-offline-outline' : 'git-network-outline'} size={32} color={data.error ? P.amber : P.cyan} />
+              <Text style={{ color: P.textBright, fontSize: 17, fontWeight: '600' }}>
+                {t(data.error ? 'studio.loadFailed' : 'studio.emptyTitle')}
+              </Text>
+              <Text style={{ maxWidth: 400, textAlign: 'center', color: P.textSecondary, fontSize: 13 }}>
+                {t(data.error ? 'studio.loadAdvice' : 'studio.emptyAdvice')}
+              </Text>
+              <Pressable testID="studio-empty-action" accessibilityRole="button"
+                onPress={() => data.error ? data.refresh() : setDropdownOpen(true)}
+                style={({ pressed }) => ({
+                  marginTop: 6, paddingHorizontal: 16, paddingVertical: 10, borderRadius: radius.item,
+                  backgroundColor: pressed ? P.cardHoverBg : P.blueSoft, borderWidth: 1, borderColor: P.blueBorder,
+                })}>
+                <Text style={{ color: P.cyan, fontSize: 13, fontWeight: '600' }}>
+                  {t(data.error ? 'studio.retry' : 'studio.switchOrg')}
+                </Text>
+              </Pressable>
+            </>
+          )}
+        </View>
+      ) : (
+        <View style={{ flex: 1, flexDirection: 'row', minHeight: 0, backgroundColor: P.shellBg }}>
+          {(wide || pane !== 'activity') && (
+            <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+              {(wide || pane === 'map') && (
+                <View testID="studio-canvas-zone" style={{ flex: 1, minHeight: 0, backgroundColor: P.canvasBg }}>
+                  {topology.allNodes.length > 0 && !data.loading && (largeNetwork || graphMode !== null) && (
+                    <View style={{ height: 42, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, gap: 8 }}>
+                      {(['recent', 'full'] as const).map(mode => {
+                        const active = mode === 'recent' ? recent : !recent;
+                        return (
+                          <Pressable key={mode} accessibilityRole="tab" accessibilityState={{ selected: active }}
+                            testID={`studio-${mode}`} onPress={() => { setGraphMode(mode); handleClearCanvasSelection(); }}
+                            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', height: 30, gap: 5,
+                              paddingHorizontal: 10, borderRadius: radius.item, backgroundColor: active || pressed ? P.blueSoft : P.canvasBg })}>
+                            <Ionicons name={mode === 'recent' ? 'pulse-outline' : 'git-network-outline'}
+                              size={15} color={active ? P.cyan : P.textSecondary} />
+                            <Text style={{ color: active ? P.cyan : P.textSecondary, fontSize: 12, fontWeight: '600' }}>
+                              {mode === 'recent' ? t('studio.recent') : t('studio.full', { count: topology.allNodes.length })}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                      {recent && (selectedMemberId || boardHighlight?.ownerNodeId || searchHighlightNodeId) ? (
+                        <Pressable testID="studio-clear-focus" accessibilityRole="button" onPress={handleClearCanvasSelection}
+                          style={{ marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 5, padding: 6 }}>
+                          <Ionicons name="close-circle-outline" color={P.textSecondary} size={15} />
+                          <Text style={{ color: P.textSecondary, fontSize: 12 }}>{t('studio.clearFocus')}</Text>
+                        </Pressable>
+                      ) : (
+                        <Text numberOfLines={1} style={{ flex: 1, fontSize: 11, color: P.textSecondary, textAlign: 'right' }}>
+                          {recent ? t('studio.inspectHint') : ''}
+                        </Text>
+                      )}
+                    </View>
+                  )}
+                  {data.loading ? (
+                    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+                      <ActivityIndicator color={P.cyan} />
+                    </View>
+                  ) : topology.allNodes.length === 0 ? (
+                    <View style={{ flex: 1, padding: spacing.lg, justifyContent: 'center', alignItems: 'center' }}>
+                      <View
+                        style={{
+                          maxWidth: 460,
+                          padding: spacing.lg,
+                          borderRadius: radius.control,
+                          borderWidth: 1,
+                          borderColor: P.borderBright,
+                          backgroundColor: P.panelBg,
+                          alignItems: 'center',
+                          gap: 8,
+                        }}
+                      >
+                        <Ionicons name="planet-outline" size={26} color={P.cyan} />
+                        <Text style={{ color: P.textSecondary, fontSize: 13, textAlign: 'center' }}>
+                          {t('studio.canvasEmpty')}
+                        </Text>
+                      </View>
+                    </View>
+                  ) : recent ? (
+                    <StudioOverview topology={topology}
+                      selectedId={selectedMemberId ?? boardHighlight?.ownerNodeId ?? searchHighlightNodeId}
+                      onSelect={nodeId => nodeId === selectedMemberId ? handleClearCanvasSelection() : handleSelectMember(nodeId)}
+                      onClear={handleClearCanvasSelection} />
+                  ) : (
+                    <StudioTopologyCanvas
+                      topology={topology}
+                      selectedMemberId={selectedMemberId}
+                      boardHighlightedNodeId={boardHighlight?.ownerNodeId ?? searchHighlightNodeId}
+                      boardHighlightedGroupId={boardHighlight?.groupId ?? null}
+                      onSelectMember={handleSelectMember}
+                      onClearCanvasSelection={handleClearCanvasSelection}
+                      orgLabel={data.selectedOrg.pathLabel}
+                    />
+                  )}
                 </View>
-              </View>
-            ) : (
-              <StudioTopologyCanvas key={data.selectedOrgId}
-                topology={topology}
-                selectedMemberId={selectedMemberId}
-                boardHighlightedNodeId={boardHighlight?.ownerNodeId ?? null}
-                boardHighlightedGroupId={boardHighlight?.groupId ?? null}
-                onSelectMember={handleSelectMember}
-                onClearCanvasSelection={handleClearCanvasSelection}
-                themeTick={themeTick}
-              />
-            )}
-          </View>
-
-          <View style={{ display: wide || pane === 'board' ? 'flex' : 'none', flex: wide ? undefined : 1, minHeight: 0 }}>
-            <StudioProjectBoard
-              key={data.selectedOrgId}
-              testID="studio-board-zone"
-              rows={wide ? boardRows : null}
-              items={boardItems}
+              )}
+              {(wide || pane === 'board') && (
+                <StudioProjectBoard
+                  key={JSON.stringify([data.selectedOrgId, boardFilter, topSearch, size.width, size.height])}
+                  width={size.width - side}
+                  rows={wide ? boardRows : Math.min(5, Math.max(1, Math.floor((size.height - 240) / 84)))}
+                  expanded={!wide}
+                  testID="studio-board-zone"
+                  orgName={data.selectedOrg.name}
+                  items={boardItems}
+                  externalSnapshot={data.externalSnapshot}
+                  filter={boardFilter}
+                  onFilterChange={setBoardFilter}
+                  searchQuery={topSearch}
+                  selectedCardId={selectedCardId}
+                  onSelectCard={handleSelectBoardCard}
+                />
+              )}
+            </View>
+          )}
+          {(wide || pane === 'activity') && (
+            <StudioRightHud
+              key={selectedMemberId ?? 'live'}
+              width={side}
+              testID="studio-hud-zone"
+              wide={wide}
+              orgLabel={data.selectedOrg.pathLabel}
+              topology={topology}
+              requirements={boardItems}
+              liveFlowEvents={data.liveFlowEvents}
+              metrics={data.metrics}
               externalSnapshot={data.externalSnapshot}
-              filter={boardFilter}
-              onFilterChange={setBoardFilter}
-              selectedCardId={selectedCardId}
-              onSelectCard={handleSelectBoardCard}
+              selectedMemberId={selectedMemberId}
+              onSelectMember={handleSelectMember}
+              onSelectBoardCard={handleSelectBoardCard}
+              onOpenScreenPreview={handleOpenScreenPreview}
             />
-          </View>
+          )}
         </View>
-
-        <View style={{ width: wide ? side : '100%', flexShrink: 0, minHeight: 0, display: wide || pane === 'activity' ? 'flex' : 'none',
-          borderRadius: radius.surface, overflow: 'hidden', borderColor: colors.border, borderWidth: 1, backgroundColor: colors.card }}>
-          <StudioRightHud
-            testID="studio-hud-zone"
-            themeTick={themeTick}
-            topology={topology}
-            requirements={boardItems}
-            liveFlowEvents={data.liveFlowEvents}
-            metrics={data.metrics}
-            externalSnapshot={data.externalSnapshot}
-            selectedMemberId={selectedMemberId}
-            onSelectMember={handleSelectMember}
-            onSelectBoardCard={handleSelectBoardCard}
-            onOpenScreenPreview={handleOpenScreenPreview}
-            timelineMode={timelineMode}
-            replayPlaying={replayPlaying}
-            replaySpeed={replaySpeed}
-            replayClock={replayClock}
-            onTimelineModeChange={handleTimelineModeChange}
-            onToggleReplayPlay={handleToggleReplayPlay}
-            onReplaySpeedChange={setReplaySpeed}
-            onReplaySeek={handleReplaySeek}
-            fetchPageAt={data.fetchPageAt}
-          />
-        </View>
-      </View>
-
-      {/* Sandboxed Live Screen Preview Modal (PR 3 #6331 + PR 4 #6337 replay page-at sync) */}
+      )}
+      {/* Sandboxed Live Output Preview Modal */}
       <StudioScreenPreviewModal
         visible={Boolean(previewTarget)}
         baseUrl={data.externalSnapshot?.baseUrl}
@@ -514,12 +795,6 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
         initialPageId={previewTarget?.pageId ?? null}
         initialCommit={previewTarget?.commit ?? null}
         onClose={() => setPreviewTarget(null)}
-        timelineMode={timelineMode}
-        replayPlaying={replayPlaying}
-        replayClock={replayClock}
-        onToggleReplayPlay={handleToggleReplayPlay}
-        onReplaySeek={handleReplaySeek}
-        fetchPageAt={data.fetchPageAt}
       />
     </View>
   );

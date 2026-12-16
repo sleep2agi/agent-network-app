@@ -1,156 +1,310 @@
-import { useMemo, useState } from 'react';
+// The 2 x 5 board scales down by column, never by clipping a card.
+import { memo, useMemo, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { Ionicons } from './icons';
+import { studioBoardPage } from './studio-layout';
 import { useTranslation } from './i18n-react';
 import './i18n-studio';
 import {
-  computeBoardFilterCounts, filterStudioBoardItems, formatHonestTestSummary, isP0Priority,
+  computeBoardFilterCounts,
+  filterStudioBoardItems,
+  formatHonestTestSummary,
+  isP0Priority,
   type StudioBoardFilter,
 } from './studio-hud-board-model';
 import type { StudioExternalSnapshot, StudioRequirementItem } from './studio-model';
-import { colors, radius } from './theme';
+import { STUDIO_PALETTE } from './studio-palette';
+import { radius } from './theme';
 import { Text } from './ui-text';
+
+const P = STUDIO_PALETTE;
 
 export interface StudioProjectBoardProps {
   testID?: string;
+  orgName: string;
   items: readonly StudioRequirementItem[];
   externalSnapshot: StudioExternalSnapshot | null;
   filter: StudioBoardFilter;
   onFilterChange: (next: StudioBoardFilter) => void;
+  searchQuery?: string;
   selectedCardId: string | null;
   onSelectCard: (item: StudioRequirementItem | null) => void;
-  rows: number | null;
+  rows: number;
+  width: number;
+  expanded: boolean;
 }
 
-const GAP = 9;
-const CARD_HEIGHT = 88;
-
-function BoardCard({ item, selected, width, onPress }: {
+const BoardCard = memo(function BoardCard({
+  item,
+  selected,
+  width,
+  onPress,
+}: {
   item: StudioRequirementItem;
   selected: boolean;
   width: number;
   onPress: () => void;
 }) {
   const { t } = useTranslation();
-  const done = item.column === 'done';
-  const doing = item.column === 'doing';
-  const statusColor = done ? colors.running : doing ? colors.accent : colors.textMuted;
-  const status = t(done ? 'studio.boardStatusDone' : doing ? 'studio.boardStatusDoing' : 'studio.boardStatusTodo');
-  const code = item.code || (typeof item.seq === 'number' ? '#' + item.seq : item.id.slice(0, 6).toUpperCase());
-  const owner = [item.groupName, item.ownerLabel].filter(Boolean).join(' · ');
+  const isDone = item.column === 'done';
+  const isDoing = item.column === 'doing';
+  const isP0 = isP0Priority(item.priority);
+
+  const statusColor = isDone ? P.emerald : isDoing ? P.cyan : P.amber;
+  const statusBg = isDone ? P.emeraldSoft : isDoing ? P.cyanSoft : P.amberSoft;
+  const statusBorder = isDone ? P.emeraldBorder : isDoing ? P.cyanBorder : P.amberBorder;
+  const statusKey = isDone
+    ? 'studio.boardStatusDone'
+    : isDoing
+      ? 'studio.boardStatusDoing'
+      : 'studio.boardStatusTodo';
+
+  const cardBg = selected ? P.cardElevatedBg : P.cardBg;
+  const borderColor = selected ? P.cyan : P.border;
+  const codeText = item.code || (typeof item.seq === 'number' ? `#${item.seq}` : item.id.slice(0, 6).toUpperCase());
+
   return (
-    <Pressable testID={`studio-req-${item.id}`} accessibilityRole="button" accessibilityState={{ selected }}
-      accessibilityLabel={[code, item.title, status, owner, item.evidence, item.progressPct + '%'].filter(Boolean).join(', ')}
-      onPress={onPress} style={({ pressed }) => ({
-        width, minHeight: CARD_HEIGHT, borderRadius: radius.control, paddingHorizontal: 12, paddingVertical: 9,
-        borderColor: selected ? colors.accent : colors.border, borderWidth: 1, gap: 5, justifyContent: 'space-between',
-        backgroundColor: selected ? colors.tonalBg : pressed ? colors.rowHover : colors.card,
-      })}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-        <Text numberOfLines={1} style={{ color: colors.textSecondary, fontSize: 12, flexShrink: 1 }}>{code}</Text>
-        {isP0Priority(item.priority) && (
-          <Text style={{ fontSize: 11, fontWeight: '600', color: colors.failed }}>{t('studio.boardPriorityP0')}</Text>
-        )}
-        <View style={{ flex: 1 }} />
-        <View style={{ height: 6, width: 6, backgroundColor: statusColor, borderRadius: radius.pill }} />
-        <Text style={{ fontSize: 11, color: colors.textSecondary }}>{status}</Text>
+    <Pressable
+      testID={`studio-req-${item.id}`}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        width,
+        height: 76,
+        paddingHorizontal: 9,
+        paddingVertical: 7,
+        borderRadius: radius.item,
+        borderWidth: 1,
+        borderLeftWidth: 3,
+        borderLeftColor: selected ? P.cyan : statusColor,
+        borderColor,
+        backgroundColor: pressed ? P.cardHoverBg : cardBg,
+        justifyContent: 'space-between',
+      })}
+    >
+      {/* Row 1: Code + P0 Badge + Group Tag + Colored Status Pill (ZERO avatars) */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flex: 1, minWidth: 0 }}>
+          <Text fixedSize style={{ color: P.cyan, fontSize: 10, fontWeight: '600', flexShrink: 0 }} numberOfLines={1}>
+            {codeText}
+          </Text>
+          {isP0 ? (
+            <View
+              style={{
+                flexShrink: 0,
+                paddingHorizontal: 4,
+                paddingVertical: 1,
+                borderRadius: radius.mark,
+                backgroundColor: P.roseSoft,
+                borderWidth: 1,
+                borderColor: P.roseBorder,
+              }}
+            >
+              <Text fixedSize style={{ color: P.rose, fontSize: 10, fontWeight: '600' }}>
+                {t('studio.boardPriorityP0')}
+              </Text>
+            </View>
+          ) : null}
+          {item.groupName && width >= 225 ? (
+            <Text fixedSize style={{ color: P.textSecondary, fontSize: 10, flexShrink: 1 }} numberOfLines={1}>
+              {item.groupName}
+            </Text>
+          ) : null}
+        </View>
+        <View
+          style={{
+            paddingHorizontal: 6,
+            paddingVertical: 1,
+            borderRadius: radius.pill,
+            backgroundColor: statusBg,
+            borderWidth: 1,
+            borderColor: statusBorder,
+          }}
+        >
+          <Text fixedSize style={{ color: statusColor, fontSize: 10, flexShrink: 1, fontWeight: '600' }}>
+            {t(statusKey)}
+          </Text>
+        </View>
       </View>
-      <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: '600', color: colors.text }}>{item.title}</Text>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-        <Text numberOfLines={1} style={{ color: colors.textSecondary, fontSize: 11, flex: 1 }}>{owner || t('studio.boardNoOwner')}</Text>
-        {item.evidence ? <Text numberOfLines={1} style={{ color: colors.textMuted, fontSize: 11, maxWidth: '32%' }}>{item.evidence}</Text> : null}
-        <Text style={{ fontSize: 11, color: colors.textSecondary, fontVariant: ['tabular-nums'] }}>{item.progressPct}%</Text>
-      </View>
-      <View style={{ height: 3, borderRadius: radius.pill, overflow: 'hidden', backgroundColor: colors.subtleFill }}>
-        <View style={{ width: `${Math.max(0, Math.min(100, item.progressPct))}%`, height: '100%', backgroundColor: statusColor }} />
+
+      {/* Row 2: Crisp white task title */}
+      <Text fixedSize style={{ color: P.textBright, fontSize: 12, fontWeight: '600' }} numberOfLines={1}>
+        {item.title}
+      </Text>
+
+      {/* Row 3: Delivery evidence + Owner code + Glowing bottom progress bar */}
+      <View style={{ gap: 4 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+          <Text fixedSize style={{ color: P.textSecondary, fontSize: 10, flex: 1 }} numberOfLines={1}>
+            {item.evidence || t('studio.boardEvidencePending')}
+          </Text>
+          <Text fixedSize style={{ color: statusColor, fontSize: 10, flexShrink: 1, fontWeight: '600' }} numberOfLines={1}>
+            {item.ownerLabel ? `${item.ownerLabel} ${item.progressPct}%` : `${item.progressPct}%`}
+          </Text>
+        </View>
+        <View style={{ height: 3, borderRadius: radius.pill, backgroundColor: P.trackBg, overflow: 'hidden' }}>
+          <View
+            style={{
+              width: `${Math.max(0, Math.min(100, item.progressPct))}%`,
+              height: '100%',
+              borderRadius: radius.pill,
+              backgroundColor: statusColor,
+            }}
+          />
+        </View>
       </View>
     </Pressable>
   );
-}
+});
 
 export default function StudioProjectBoard({
-  testID = 'studio-board-zone', items, externalSnapshot, filter, onFilterChange, selectedCardId, onSelectCard, rows,
+  testID = 'studio-board-zone',
+  orgName,
+  items,
+  externalSnapshot,
+  filter,
+  onFilterChange,
+  searchQuery = '',
+  selectedCardId,
+  onSelectCard,
+  rows,
+  width,
+  expanded,
 }: StudioProjectBoardProps) {
   const { t } = useTranslation();
-  const [width, setWidth] = useState(0);
-  const [offset, setOffset] = useState(0);
-  const counts = useMemo(() => computeBoardFilterCounts(items), [items]);
-  const filtered = useMemo(() => filterStudioBoardItems(items, filter, items.length), [items, filter]);
-  const summary = formatHonestTestSummary(externalSnapshot);
-  const filters: Array<{ id: StudioBoardFilter; label: string }> = [
-    { id: 'all', label: t('studio.boardFilterAll', { count: counts.all }) },
-    { id: 'p0', label: t('studio.boardFilterP0', { count: counts.p0 }) },
-    { id: 'active', label: t('studio.boardFilterActive', { count: counts.active }) },
-    { id: 'done', label: t('studio.boardFilterDone', { count: counts.done }) },
-  ];
-  // A fixed 5-column grid left entire rows beyond the bottom of a small window.
-  const available = Math.max(0, width - 30);
-  const columns = Math.max(1, Math.min(5, Math.floor((available + GAP) / (212 + GAP))));
-  const cardWidth = Math.floor((available + GAP) / columns) - GAP;
-  const limit = columns * (rows ?? 8);
-  const pages = Math.max(1, Math.ceil(filtered.length / limit));
-  const page = Math.min(pages - 1, Math.floor(offset / limit));
-  const visible = filtered.slice(page * limit, (page + 1) * limit);
-  const narrow = width < 640;
-  const filterTabs = (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 1 }}
-      contentContainerStyle={{ gap: 2, alignItems: 'center' }}>
-      {filters.map(f => {
-        const active = filter === f.id;
-        return (
-          <Pressable key={f.id} testID={`studio-board-filter-${f.id}`} accessibilityRole="tab"
-            accessibilityState={{ selected: active }} onPress={() => {
-              onFilterChange(f.id); setOffset(0); onSelectCard(null);
-            }}
-            style={({ pressed }) => ({ paddingHorizontal: 9, minHeight: 30, justifyContent: 'center', borderRadius: radius.item,
-              backgroundColor: active ? colors.tonalBg : pressed ? colors.rowHover : 'transparent' })}>
-            <Text style={{ fontSize: 12, fontWeight: active ? '600' : '400', color: active ? colors.accent : colors.textSecondary }}>{f.label}</Text>
-          </Pressable>
-        );
-      })}
-    </ScrollView>
+  const [page, setPage] = useState(0);
+  const matches = useMemo(
+    () => filterStudioBoardItems(items, 'all', items.length, searchQuery),
+    [items, searchQuery],
   );
+  const counts = useMemo(() => computeBoardFilterCounts(matches), [matches]);
+  const filtered = useMemo(
+    () => filter === 'all' ? matches : filterStudioBoardItems(matches, filter, matches.length),
+    [matches, filter],
+  );
+  const { current, pages, perPage, cardWidth } = studioBoardPage(width, rows, filtered.length, page);
+  const visibleItems = filtered.slice(current * perPage, (current + 1) * perPage);
+  const testSummary = useMemo(() => formatHonestTestSummary(externalSnapshot), [externalSnapshot]);
+
+  const filters: Array<{ id: StudioBoardFilter; label: string; color: string; bg: string; border: string }> = [
+    { id: 'all', label: t('studio.boardFilterAll', { count: counts.all }), color: P.cyan, bg: P.cyanSoft, border: P.cyanBorder },
+    { id: 'p0', label: t('studio.boardFilterP0', { count: counts.p0 }), color: P.purple, bg: P.purpleSoft, border: P.purpleBorder },
+    { id: 'active', label: t('studio.boardFilterActive', { count: counts.active }), color: P.blue, bg: P.blueSoft, border: P.blueBorder },
+    { id: 'done', label: t('studio.boardFilterDone', { count: counts.done }), color: P.emerald, bg: P.emeraldSoft, border: P.emeraldBorder },
+  ];
 
   return (
-    <View testID={testID} onLayout={e => { if (e.nativeEvent.layout.width > 0) setWidth(e.nativeEvent.layout.width); }}
-      style={{ flex: rows ? undefined : 1, minHeight: 0, paddingHorizontal: 14, paddingVertical: 12, gap: 10,
-        borderRadius: radius.surface, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 30 }}>
-        <Text style={{ fontSize: 15, color: colors.text, fontWeight: '600' }}>{t('studio.boardTitle')}</Text>
-        {!narrow && filterTabs}
-        <View style={{ flex: 1 }} />
-        {summary && width >= 880 ? (
-          <Text testID="studio-board-test-summary" style={{ fontSize: 12, color: summary.kind === 'passed' ? colors.running : colors.textSecondary }}>
-            {t(summary.kind === 'passed' ? 'studio.boardTestsPassed' : 'studio.boardTestSuites', { count: summary.count })}
+    <View
+      testID={testID}
+      style={{
+        ...(expanded ? { flex: 1 } : { height: 58 + rows * 84 }),
+        borderTopWidth: 1,
+        borderTopColor: P.border,
+        backgroundColor: P.panelBg,
+        paddingHorizontal: 12,
+        paddingVertical: 9,
+        gap: 8,
+      }}
+    >
+      <View style={{ flexDirection: 'row', alignItems: 'center', height: 30, gap: 8 }}>
+        {width >= 710 ? (
+          <Text numberOfLines={1} style={{ color: P.textBright, fontSize: 13, fontWeight: '600', maxWidth: width >= 1020 ? 260 : 96 }}>
+            {width >= 1020 ? t('studio.boardTitle', { org: orgName }) : t('studio.boardTab')}
           </Text>
         ) : null}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ alignItems: 'center', gap: 5 }}>
+          {filters.map(f => {
+            const active = filter === f.id;
+            return (
+              <Pressable
+                key={f.id}
+                testID={`studio-board-filter-${f.id}`}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                onPress={() => onFilterChange(f.id)}
+                style={({ pressed }) => ({
+                  paddingHorizontal: 8,
+                  paddingVertical: 4,
+                  borderRadius: radius.pill,
+                  borderWidth: 1,
+                  borderColor: active ? f.border : P.border,
+                  backgroundColor: active ? f.bg : pressed ? P.cardHoverBg : P.cardBg,
+                })}
+              >
+                <Text style={{ color: active ? f.color : P.textSecondary, fontSize: 11, fontWeight: '600' }}>
+                  {f.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+          {testSummary ? (
+            <View
+              testID="studio-board-test-summary"
+              style={{
+                paddingHorizontal: 8,
+                paddingVertical: 2,
+                borderRadius: radius.pill,
+                borderWidth: 1,
+                borderColor: testSummary.kind === 'passed' ? P.emeraldBorder : P.borderBright,
+                backgroundColor: testSummary.kind === 'passed' ? P.emeraldSoft : P.cardBg,
+              }}
+            >
+              <Text
+                style={{
+                  color: testSummary.kind === 'passed' ? P.emerald : P.textSecondary,
+                  fontSize: 10,
+                  fontWeight: '600',
+                }}
+              >
+                {testSummary.kind === 'passed'
+                  ? t('studio.boardTestsPassed', { count: testSummary.count })
+                  : t('studio.boardTestSuites', { count: testSummary.count })}
+              </Text>
+            </View>
+          ) : null}
+        </ScrollView>
         {pages > 1 ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
-            {([-1, 1] as const).map(step => {
-              const enabled = page + step >= 0 && page + step < pages;
-              return (
-                <Pressable key={step} testID={step < 0 ? 'studio-prev' : 'studio-next'} accessibilityRole="button"
-                  accessibilityLabel={t(step < 0 ? 'studio.boardPrev' : 'studio.boardNext')} disabled={!enabled}
-                  onPress={() => setOffset((page + step) * limit)}
-                  style={({ pressed }) => ({ minWidth: 30, minHeight: 30, alignItems: 'center', justifyContent: 'center',
-                    backgroundColor: pressed ? colors.rowHover : colors.subtleFill, borderRadius: radius.item, opacity: enabled ? 1 : 0.45 })}>
-                  <Ionicons name={step < 0 ? 'chevron-back' : 'chevron-forward'} size={15} color={colors.textSecondary} />
-                </Pressable>
-              );
-            })}
-            <Text style={{ marginLeft: 4, fontSize: 12, color: colors.textSecondary }}>{page + 1} / {pages}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+            <PageButton forward={false} disabled={current === 0} onPress={() => setPage(current - 1)} />
+            <Text testID="studio-page" style={{ color: P.textSecondary, fontSize: 12, fontVariant: ['tabular-nums'] }}>
+              {current + 1} / {pages}
+            </Text>
+            <PageButton forward disabled={current === pages - 1} onPress={() => setPage(current + 1)} />
           </View>
         ) : null}
       </View>
-      {narrow && filterTabs}
-      <ScrollView testID="studio-board-grid" key={filter + page} style={rows ? { height: rows * (CARD_HEIGHT + GAP) - GAP, flexGrow: 0 } : { flex: 1 }}
-        contentContainerStyle={{ flexDirection: 'row', gap: GAP, flexWrap: 'wrap', alignContent: 'flex-start' }}>
-        {!visible.length ? <Text style={{ color: colors.textMuted, padding: 10, fontSize: 13 }}>{t('studio.boardEmpty')}</Text> :
-          cardWidth > 0 && visible.map(item => (
-            <BoardCard key={item.id} width={cardWidth} item={item} selected={selectedCardId === item.id}
-              onPress={() => onSelectCard(selectedCardId === item.id ? null : item)} />
+      {visibleItems.length === 0 ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ color: P.textSecondary, fontSize: 12 }}>{t('studio.boardEmpty')}</Text>
+        </View>
+      ) : (
+        <View testID="studio-board-grid" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {visibleItems.map(item => (
+            <BoardCard
+              key={item.id}
+              item={item}
+              width={cardWidth}
+              selected={selectedCardId === item.id}
+              onPress={() => onSelectCard(selectedCardId === item.id ? null : item)}
+            />
           ))}
-      </ScrollView>
+        </View>
+      )}
     </View>
+  );
+}
+
+function PageButton({ forward, disabled, onPress }: { forward: boolean; disabled: boolean; onPress: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <Pressable testID={forward ? 'studio-next' : 'studio-previous'} accessibilityRole="button"
+      accessibilityLabel={t(forward ? 'studio.next' : 'studio.previous')} disabled={disabled} onPress={onPress}
+      style={({ pressed }) => ({
+        width: 30, height: 30, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.38 : 1,
+        borderRadius: radius.item, backgroundColor: pressed ? P.blueSoft : P.cardBg, borderWidth: 1, borderColor: P.borderBright,
+      })}>
+      <Ionicons size={15} name={forward ? 'chevron-forward' : 'chevron-back'} color={P.text} />
+    </Pressable>
   );
 }

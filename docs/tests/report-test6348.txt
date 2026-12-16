@@ -1,23 +1,24 @@
-ANet 6348 · Studio large-network overview
+ANet 6348 · Studio desktop overview
 
-Reproduced a 344 px canvas and 792 px activity rail at 1200 × 834 in Chromium
-with 495 synthetic members in 45 groups, 495 requirements, and recent activity.
-The navigation rail accounts for 64 px. After the fix the map is 771 px wide
-and the activity content is 327 px wide. The remaining space is gaps and edges.
+This change extends the live Studio from #2129 (47368bb9). The original
+1200 × 834 regression took 792 px for activity, leaving 344 for the graph
+and a clipped board. In the same viewport a 64 px app rail now leaves an
+807 px map and a 329 px activity pane. The 807 × 226 board fits six complete
+cards per page. Wider boards show up to ten. All 495 items are reachable.
 
-Checks
-- npm run typecheck (Node 22) and Expo production web export passed.
-- Bun 1.3.14: Studio 5/5, canvas 8/8, activity and board 10/10, drive registry
-  12/12, UI scale 48/48, radius 30/30.
-- Registered Chromium drive tests/studio-overview-6348/drive.mjs passed with
-  synthetic sessions and 495 cards. It exercises the layout ratio, first-page
-  bounds, search, inspector, pagination, filter reset, offscreen owner focus and
-  switching to tabs in a short window.
-- Separate browser runs at 1200 × 834 light, 1440 × 900 dark, 960 × 640 English
-  and 1024 × 560 checked task paging, search via Enter, member and feed actions,
-  replay, zoom and the organization switcher. Also checked empty/no-event cases.
-- Overview uses up to seven members and only observed links. All members remain
-  accessible via search and the full map. Filters page the records returned by
-  the Hub. No changes to Hub APIs or client release metadata.
-
-Synthetic data only. No live telemetry, real accounts or native installers used.
+Reproduction and checks
+- Expo web export with Chromium and synthetic Hub responses only.
+- WEB_DIR=<web-export> node tests/studio-overview-6348/drive.mjs
+  Navigation, all card bounds, locked dark surface, no playback controls,
+  node 406 by click, paging, priority and accepted filters, task owner,
+  return to overview, full graph and short-window tabs.
+- 495 members, 45 groups, 495 tasks, 13 events in the visual fixture.
+  1200 × 834 light, 1024 × 560 dark and 960 × 680 English.
+  Checked no node overlap, keyboard search, inspector, live feed, zoom,
+  switching departments, back to overview and no page exceptions.
+- Also checked an empty network and an initial network outage. Restoring
+  the test connection and clicking Try again restored the map and board.
+- Studio model 5/5, canvas 9/9, HUD and data 10/10. Drive registry 12/12,
+  UI scale 48/48, radius tokens 30/30. Node 22 typecheck and Expo export.
+- No production network messages, credentials or installations used.
+  Native Windows, real Hub access and design sign-off are separate checks.

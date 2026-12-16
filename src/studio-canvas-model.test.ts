@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
-import { studioLayout, studioOverview } from './studio-layout';
+import { studioLayout, studioOverview, studioBoardPage } from './studio-layout';
 import {
   STUDIO_DIM_OPACITY,
   buildStudioTopology,
@@ -381,7 +381,7 @@ test('the workspace owns the activity width and short windows use tabs', () => {
   assert.equal(desktop.side, 329);
   assert.equal(desktop.boardRows, 2);
   assert.equal(studioLayout(1440, 710).boardRows, 1);
-  assert.equal(studioLayout(2560, 1280).side, 384);
+  assert.equal(studioLayout(2560, 1280).side, 448);
   assert.equal(studioLayout(896, 768).wide, false);
   assert.equal(studioLayout(960, 560).wide, false);
 });
@@ -402,4 +402,18 @@ test('a large network keeps all members available without introducing fake activ
   assert.equal(graph.allNodes.length, 495);
 });
 
-console.log(`${passed}/8 studio canvas model tests passed`);
+test('the board includes all matching cards and never wraps a partial column', () => {
+  for (const width of [604, 687.5, 807, 896, 1120, 1678]) {
+    const first = studioBoardPage(width, 2, 495, 0);
+    assert(first.columns * first.cardWidth + (first.columns - 1) * 8 <= width - 24);
+    assert.equal(first.perPage, 2 * first.columns);
+    const last = studioBoardPage(width, 2, 495, 1000);
+    assert.equal(last.current, last.pages - 1);
+    assert(last.current * last.perPage < 495 && last.pages * last.perPage >= 495);
+  }
+  assert.equal(studioBoardPage(807, 2, 495, 0).perPage, 6);
+  assert.equal(studioBoardPage(1678, 2, 10, 0).perPage, 10);
+  assert.equal(studioBoardPage(770, 1, 0, 2).current, 0);
+});
+
+console.log(`${passed}/9 studio canvas model tests passed`);

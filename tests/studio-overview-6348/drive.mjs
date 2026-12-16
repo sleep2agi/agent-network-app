@@ -54,8 +54,11 @@ try {
     assert(card.right <= board.x + board.width && card.bottom <= board.y + board.height, 'all cards fit');
   }
 
-  await item('find').click();
-  await item('find-input').fill('Agent 406');
+  const surface = await item('screen').evaluate(el => getComputedStyle(el).backgroundColor);
+  assert.equal(surface, 'rgb(7, 11, 20)', 'Studio keeps its own dark palette in light mode');
+  assert.equal(await item('hud-replay-toggle').count(), 0);
+  assert.equal(await item('replay-scrubber').count(), 0);
+  await item('top-search').fill('Agent 406');
   await item('found-n_406').click();
   await item('inspector-drawer').waitFor();
   await item('overview-node-n_406').waitFor();
@@ -67,7 +70,14 @@ try {
   assert.equal(await item('req-r1').count(), 0);
   await item('board-filter-done').click();
   await item('req-r20').click();
-  await item('overview-node-n_20').waitFor();
+  await item('overview-node-n_20').click();
+  await item('inspector-drawer').waitFor();
+  await item('clear-focus').click();
+  await item('overview-node-n_0').waitFor();
+  await item('full').click();
+  await item('zoom-in').waitFor();
+  await item('recent').click();
+  await item('overview-node-n_0').waitFor();
   await page.setViewportSize({ width: 1024, height: 560 });
   await item('tab-activity').click();
   await item('hud-pulse').waitFor();

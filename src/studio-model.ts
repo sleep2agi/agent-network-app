@@ -319,6 +319,8 @@ export function normalizeStudioMembers(
   const filterByOrg = orgId !== STUDIO_ALL_ORG_ID;
 
   const out: StudioMember[] = [];
+  const seenIds = new Set<string>();
+  const seenAliases = new Set<string>();
   for (const n of nodes) {
     const deptId = n.department_id ?? (n.owner_user_id ? ownerDept.get(n.owner_user_id) ?? null : null);
     if (filterByOrg) {
@@ -331,21 +333,52 @@ export function normalizeStudioMembers(
     const faultReason = detectFaultReason(n.lifecycle_state, sess?.status, degraded);
     const status: StudioMemberStatus = faultReason ? 'offline' : classifyStatus(n.lifecycle_state, sess?.status);
     const progressPct = status === 'working' ? 75 : status === 'online' ? 100 : status === 'idle' ? 40 : 0;
+    seenIds.add(n.node_id);
+    seenAliases.add(n.alias);
     out.push({
       nodeId: n.node_id,
       alias: n.alias,
       displayName: (n.node_name && n.node_name.trim()) || n.alias,
       status,
       departmentId: deptId,
-      runtime: n.runtime ?? null,
+      runtime: n.runtime ?? sess?.runtime ?? null,
       model: n.model ?? sess?.model ?? null,
       progressPct,
       role: n.role ?? null,
       ownerUserId: n.owner_user_id ?? null,
       avatarUrl: n.avatar_url ?? null,
+      statusDetail: sess?.task?.trim() ? sess.task.trim().slice(0, 32) : null,
       faultReason,
     });
   }
+
+  // Fallback synthesis from live sessions when `/api/nodes` is empty or lags behind `/api/status?light=1`.
+  if (!filterByOrg) {
+    for (const s of sessions) {
+      const alias = s.alias?.trim();
+      const nid = s.node_id?.trim() || (alias ? `sess:${alias}` : '');
+      if (!nid || !alias || seenIds.has(nid) || seenAliases.has(alias)) continue;
+      seenIds.add(nid);
+      seenAliases.add(alias);
+      const faultReason = detectFaultReason(null, s.status, s.degraded ?? undefined);
+      const status: StudioMemberStatus = faultReason ? 'offline' : classifyStatus(null, s.status);
+      const progressPct = status === 'working' ? 75 : status === 'online' ? 100 : status === 'idle' ? 40 : 0;
+      out.push({
+        nodeId: nid,
+        alias,
+        displayName: alias,
+        status,
+        departmentId: null,
+        runtime: s.runtime ?? null,
+        model: s.model ?? null,
+        progressPct,
+        role: s.agent ?? null,
+        statusDetail: s.task?.trim() ? s.task.trim().slice(0, 32) : null,
+        faultReason,
+      });
+    }
+  }
+
   return out.sort((a, b) => {
     const rank = (s: StudioMemberStatus) => (s === 'working' ? 0 : s === 'online' ? 1 : s === 'idle' ? 2 : 3);
     return rank(a.status) - rank(b.status) || a.displayName.localeCompare(b.displayName, 'zh');
