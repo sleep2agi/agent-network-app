@@ -3,6 +3,7 @@ import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-
 import { fetchHubNodes, type HubConfig } from './api';
 import { colors, onThemeChange, radius, spacing, type, weight } from './theme';
 import { Text, TextInput } from './ui-text';
+import { uiScale } from './ui-scale';
 import { useTranslation } from './i18n-react';
 import './i18n-hub-usage';
 import './i18n-chat';
@@ -89,7 +90,13 @@ function UsagePage({ cfg, onBack, desktop }: Props) {
   const { reported, totals } = report;
   const missing = report.rows.length - reported;
   const busy = !rows && !error;
-  const stackedMetrics = width < 440 && Math.max(totals.input, totals.output, totals.cache) >= 10000000;
+  const totalLabel = reported ? integer(totals.total) : '—';
+  const { fontMultiplier } = uiScale();
+  // RN Web ignores adjustsFontSizeToFit. Leave room for the card and page padding.
+  const innerWidth = width - 4 * spacing.lg;
+  const totalSize = Math.min(30, Math.max(type.small, Math.floor(innerWidth / (0.74 * totalLabel.length * fontMultiplier))));
+  const metricDigits = integer(Math.max(totals.input, totals.output, totals.cache)).length;
+  const stackedMetrics = innerWidth < 3 * metricDigits * type.body * 0.74 * fontMultiplier + 2 * spacing.sm;
   const periods = (
     <View style={[s.segments, wide && s.segmentsWide]}>
       {ranges.map(n => (
@@ -128,9 +135,7 @@ function UsagePage({ cfg, onBack, desktop }: Props) {
           <Text style={s.muted} testID="usage-coverage">{t('hubUsage.reported', { count: reported })}
             {missing ? ' · ' + t('hubUsage.missing', { count: missing }) : ''}</Text>
         </View>
-        <Text style={s.total} testID="usage-total" numberOfLines={1} adjustsFontSizeToFit>
-          {reported ? integer(totals.total) : '—'}
-        </Text>
+        <Text style={[s.total, { fontSize: totalSize }]} testID="usage-total" selectable>{totalLabel}</Text>
         {reported ? (
           <View style={[s.metrics, stackedMetrics && s.stacked]}>
             {(['input', 'output', 'cache'] as const).map(k => (
@@ -283,7 +288,7 @@ const makeStyles = () => StyleSheet.create({
   list: { paddingBottom: spacing.xl * 2 },
   overview: { gap: spacing.sm, paddingBottom: spacing.md },
   card: { padding: spacing.lg, borderRadius: radius.surface, backgroundColor: colors.card, gap: spacing.sm },
-  total: { color: colors.text, fontSize: 30, fontWeight: weight.strong, fontVariant: ['tabular-nums'] },
+  total: { color: colors.text, fontWeight: weight.strong, fontVariant: ['tabular-nums'] },
   tableLabels: { flexDirection: 'row', gap: spacing.md, paddingHorizontal: spacing.md, paddingTop: spacing.sm },
   heading: { width: '15%', textAlign: 'right' },
   tableRow: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },

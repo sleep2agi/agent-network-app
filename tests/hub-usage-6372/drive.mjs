@@ -56,6 +56,9 @@ function fixture({ theme, language }) {
     if (window.usageScenario === 'denied') return { __status: 403, ok: false, error: 'forbidden' };
     if (window.usageScenario === 'unsupported') return null;
     if (window.usageScenario === 'wrong') return { ok: true, network_id: 'net-other', since_hours: hours, nodes };
+    if (window.usageScenario === 'large') return { ok: true, network_id, since_hours: hours, nodes: [
+      { ...nodes[0], input_tokens: 249544737000, output_tokens: 47516952000, cache_read_tokens: 30067708299 },
+    ] };
     if (window.usageScenario === 'empty') return { ok: true, network_id, since_hours: hours, nodes: [] };
     if (node_id) return { ok: true, network_id, node_id, since_hours: hours, nodes: nodes.filter(n => n.node_id === node_id),
       by_model: [{ model: 'model-a', input_tokens: 1075000, output_tokens: 225000 },
@@ -120,6 +123,16 @@ async function check(width, theme, language = 'zh') {
     await checkWidth();
     await snap('month');
     assert.equal(await page.evaluate(() => window.usageDirectoryReads), directoryReads);
+    if (width === 320) {
+      await page.evaluate(() => { window.usageScenario = 'large'; });
+      await usage('refresh').click();
+      await usage('total').getByText('297,061,689,000', { exact: true }).waitFor();
+      await snap('large');
+      // RN Web can silently ellipsize a value despite adjustsFontSizeToFit.
+      assert(await usage('total').evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
+        el.clientHeight < 1.6 * parseFloat(getComputedStyle(el).fontSize)), 'show every digit of a large total on one line');
+      await page.evaluate(() => { window.usageScenario = ''; });
+    }
     if (width === 390) {
       await page.evaluate(() => { window.holdNextPeriod = true; });
       await usage('period-24').click();
