@@ -7,6 +7,7 @@
 import { useState, type ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 import { Text } from './ui-text';
+import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { colors, radius, spacing, type as typeScale, weight } from './theme';
 import { nodeActionVisual, type NodeActionTone } from './node-action-visual';
@@ -30,7 +31,7 @@ function ControlButton({ testID, label, tone, enabled, hint, onPress, compact }:
       style={({ pressed }) => [
         {
           borderWidth: 1, borderRadius: radius.control, borderColor: visual.borderColor, backgroundColor: visual.backgroundColor,
-          alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md,
+          flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md,
         },
         compact ? { flex: 1, minHeight: 44 } : { minWidth: ds(92), height: ds(34) },
         enabled && hovered && { backgroundColor: colors.inputBg },
@@ -38,13 +39,15 @@ function ControlButton({ testID, label, tone, enabled, hint, onPress, compact }:
         !enabled && { opacity: 0.35 },
       ]}
     >
+      {!compact && <Ionicons name={tone === 'caution' ? 'stop-circle-outline' : 'refresh-outline'} size={16} color={visual.textColor} />}
       <Text style={{ color: visual.textColor, fontSize: 13, lineHeight: 18, fontWeight: '600' }}>{label}</Text>
     </Pressable>
   );
 }
 
-export default function NodeControlCard({ view, compact, onRestart, onStop, onAdopt, adoptOpen, adoptSlot, message }: {
+export default function NodeControlCard({ view, compact, leading, onRestart, onStop, onAdopt, adoptOpen, adoptSlot, message }: {
   view: NodeControlView;
+  leading?: ReactNode;
   /** 手机 / 窄窗:触屏尺寸。 */
   compact: boolean;
   onRestart: () => void;
@@ -59,11 +62,18 @@ export default function NodeControlCard({ view, compact, onRestart, onStop, onAd
 }) {
   const { t } = useTranslation();
   const [linkHover, setLinkHover] = useState(false);
+  const stackControls = !!leading && (view.mode === 'unmanaged' || !!view.restart.reason || !!view.stop.reason);
   return (
-    <View testID="node-control-card" style={{ backgroundColor: colors.card, borderRadius: radius.surface, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.sm }}>
-      <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center' }}>
-        <ControlButton testID="node-control-restart" label={t('nodeControl.restart')} tone="neutral" enabled={view.restart.enabled} hint={view.restart.reason} onPress={onRestart} compact={compact} />
-        <ControlButton testID="node-control-stop" label={t('nodeControl.stop')} tone="caution" enabled={view.stop.enabled} hint={view.stop.reason} onPress={onStop} compact={compact} />
+    <View testID="node-control-card" style={[{ backgroundColor: colors.card, borderRadius: radius.surface, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.sm },
+      !!leading && { borderWidth: 1, borderColor: colors.border }]}>
+      <View style={{ flexDirection: stackControls ? 'column' : 'row', gap: spacing.sm,
+        alignItems: stackControls ? 'flex-start' : 'center', flexWrap: 'wrap' }}>
+        {leading}
+        <View accessibilityLabel={t('nodeControl.title')} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+          ...(leading ? { marginLeft: stackControls ? 0 : 'auto', flexWrap: 'wrap' } : { flex: 1 }) }}>
+          <ControlButton testID="node-control-restart" label={t('nodeControl.restart')} tone="neutral" enabled={view.restart.enabled} hint={view.restart.reason} onPress={onRestart} compact={compact} />
+          <ControlButton testID="node-control-stop" label={t('nodeControl.stop')} tone="caution" enabled={view.stop.enabled} hint={view.stop.reason} onPress={onStop} compact={compact} />
+        </View>
       </View>
       {view.notice ? (
         <Text testID="node-control-notice" style={{ color: colors.textMuted, fontSize: typeScale.small, lineHeight: 18 }}>{view.notice}</Text>

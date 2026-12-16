@@ -1,0 +1,15 @@
+ANet 6369 | Desktop node overview
+Base desktop-v0.2.747 (03468f06). Synthetic sessions only.
+
+PASS  Expo web export and npm run typecheck
+PASS  Page model, node identity, control access, node facts, description, action
+      styling, department editing, popout controls, task privacy and back button
+PASS  tests/node-detail-6186/drive.mjs 52/52, 16 captures, 10 theme combinations
+PASS  tests/test-node-control-card/drive.mjs 24/24, desktop and phone, light and dark
+PASS  tests/node-description/drive.mjs 11/11
+
+Manual Chromium checks at 1417, 1280, 1170 and 980 CSS px with stub replies.
+The 1417 x 1016 read-only case shows one server value, the task shortcut opens
+the task section, and the reported prompt is absent. The copy actions return
+the displayed ID and path. Stop opens the existing confirmation dialog.
+No native installation, live account, remote command or confirmed stop.

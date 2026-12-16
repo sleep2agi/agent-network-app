@@ -36,6 +36,7 @@ export default function NodeDescriptionCard(p: {
   cfg: HubConfig;
   node: HubNode;
   canEdit: boolean;
+  desktopOverview?: boolean;
   onSaved: (description: string | null, attrsRevision: number) => void;
   onConflict?: () => void;
 }) {
@@ -118,6 +119,27 @@ export default function NodeDescriptionCard(p: {
 
   // ── 1. 空态：单行 52px「职责介绍　　＋ 添加」（无编辑权显纯文字「未填写」）──
   if (!editing && !current) {
+    if (p.canEdit && p.desktopOverview) {
+      return (
+        <View testID="node-description">
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xs }}>
+            <Text accessibilityRole="header" style={{ color: colors.text, fontSize: typeScale.heading, fontWeight: '600' }}>{t('nodeOverview.title')}</Text>
+            <Pressable testID="node-description-edit" accessibilityRole="button" accessibilityLabel={t('nodeOverview.addIntro')}
+              onFocus={(e: any) => isKeyboardFocusEvent(e) && setFocusedKey('add')} onBlur={() => setFocusedKey(null)}
+              onPress={openEditor} style={({ hovered, pressed }: any) => [
+                { minHeight: 44, justifyContent: 'center', borderRadius: radius.item, paddingHorizontal: 8, marginRight: -8,
+                  backgroundColor: hovered || pressed ? colors.tonalBg : 'transparent' }, WEB_PRESSABLE_RESET, focusStyle('add'),
+              ]}>
+              <View testID="node-description-empty" style={styles.addActionWrap}>
+                <Ionicons name="add" size={16} color={colors.accent} />
+                <Text testID="node-description-add-text" style={[styles.addActionText, { color: colors.accent }]}>{t('nodeOverview.addIntro')}</Text>
+              </View>
+            </Pressable>
+          </View>
+          {noteEl}
+        </View>
+      );
+    }
     if (p.canEdit) {
       return (
         <View testID="node-description">
