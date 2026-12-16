@@ -103,10 +103,16 @@ export default function StudioOverview({ topology, selectedId, onSelect, onClear
             const lit = !hoveredId || link.fromNodeId === hoveredId || link.toNodeId === hoveredId;
             const lane = direction.has(JSON.stringify([link.toNodeId, link.fromNodeId])) ? 9 : 0;
             const sign = portrait ? Math.sign(to.y - from.y) : Math.sign(to.x - from.x);
-            const startX = from.x + (portrait ? lane : from.size / 2 + 4) * sign;
-            const endX = to.x + (portrait ? lane : -to.size / 2 - 4) * sign;
-            const startY = from.y + (portrait ? from.size / 2 + 4 : lane) * sign;
-            const endY = to.y + (portrait ? -to.size / 2 - 4 : lane) * sign;
+            const port = (end: typeof from, other: typeof from, outward: number) => {
+              const radius = end.size / 2 + 4;
+              const axis = portrait ? other.x - end.x : other.y - end.y;
+              const slope = Math.max(-1, Math.min(1, axis / (portrait ? width : height) * 3));
+              const shift = (end === tileOffsets.get(visible[0].nodeId) ? slope * radius * 0.57 : 0) + sign * lane;
+              const length = Math.sqrt(Math.max(0, radius * radius - shift * shift));
+              return { x: end.x + (portrait ? shift : length * outward), y: end.y + (portrait ? length * outward : shift) };
+            };
+            const { x: startX, y: startY } = port(from, to, sign);
+            const { x: endX, y: endY } = port(to, from, -sign);
             const mx = (startX + endX) / 2, my = (startY + endY) / 2;
             const cx1 = portrait ? startX : mx, cy1 = portrait ? my : startY;
             const cx2 = portrait ? endX : mx, cy2 = portrait ? my : endY;

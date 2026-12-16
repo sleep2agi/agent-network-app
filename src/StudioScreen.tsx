@@ -47,6 +47,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   const { wide, side, boardRows } = studioLayout(size.width, size.height);
   const [pane, setPane] = useState<'map' | 'board' | 'activity'>('map');
   const [graphMode, setGraphMode] = useState<'recent' | 'full' | null>(null);
+  const [searchX, setSearchX] = useState(126);
   const [showResults, setShowResults] = useState(false);
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -102,6 +103,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   const defaultGroupName = t('studio.canvasDefaultGroup');
   const topology = useMemo(
     () => buildStudioTopology({
+      deferRouting: true,
       members: data.members,
       requirements: data.requirements,
       metrics: data.metrics,
@@ -200,6 +202,39 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
     setPreviewPageId(page.id);
   }, []);
 
+  const mapControls = topology.allNodes.length > 0 && !data.loading && (largeNetwork || graphMode !== null) ? (
+    <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: wide ? 0 : 12, gap: 12,
+      height: wide ? 36 : 44 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: radius.control, padding: 3,
+        backgroundColor: P.inputBg, borderWidth: 1, borderColor: P.border }}>
+        {(['recent', 'full'] as const).map(mode => {
+          const active = mode === 'recent' ? recent : !recent;
+          return (
+            <Pressable key={mode} accessibilityRole="tab" accessibilityState={{ selected: active }}
+              testID={`studio-${mode}`} onPress={() => { setGraphMode(mode); handleClearCanvasSelection(); }}
+              style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', height: 28, gap: 6,
+                paddingHorizontal: 10, borderRadius: radius.item,
+                backgroundColor: active ? P.cardHoverBg : pressed ? P.blueSoft : 'transparent' })}>
+              <Ionicons name={mode === 'recent' ? 'pulse-outline' : 'git-network-outline'}
+                size={15} color={active ? P.cyan : P.textSecondary} />
+              <Text style={{ color: active ? P.textBright : P.textSecondary, fontSize: 12, fontWeight: active ? '600' : '500' }}>
+                {mode === 'recent' ? t('studio.recent') : t('studio.full', { count: topology.allNodes.length })}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      {recent && (selectedMemberId || boardHighlight?.ownerNodeId || searchHighlightNodeId) && (
+        <Pressable testID="studio-clear-focus" accessibilityRole="button" onPress={handleClearCanvasSelection}
+          accessibilityLabel={t('studio.clearFocus')}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 6 }}>
+          <Ionicons name="close-circle-outline" color={P.cyan} size={16} />
+          {size.width >= 1020 && <Text style={{ color: P.cyan, fontSize: 12 }}>{t('studio.clearFocus')}</Text>}
+        </Pressable>
+      )}
+    </View>
+  ) : null;
+
   const deptCount = Math.max(0, data.orgOptions.length - 1);
   const pct = Math.max(0, Math.min(100, data.metrics.overallProgressPct));
 
@@ -209,24 +244,24 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
         const { width, height } = e.nativeEvent.layout;
         if (width > 0 && height > 0 && (width !== size.width || height !== size.height)) setSize({ width, height });
       }}>
-      {/* Top command bar: org switcher + inline search + live stats + emerald LIVE pill */}
+      {/* Keep navigation, map mode and search on a single desktop row. */}
       <View
         testID="studio-topbar"
         style={{
-          minHeight: 50,
+          height: 56,
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: spacing.sm,
           paddingHorizontal: spacing.md,
-          paddingVertical: 7,
+          paddingVertical: 8,
           borderBottomWidth: 1,
           borderBottomColor: P.border,
           backgroundColor: P.topbarBg,
           zIndex: 20,
         }}
       >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: wide ? 16 : 8, flex: 1, minWidth: 0 }}>
           <Pressable
             testID="studio-org-switcher"
             accessibilityRole="button"
@@ -237,29 +272,31 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               alignItems: 'center',
               gap: 7,
               minHeight: 34,
-              paddingHorizontal: 11,
-              paddingVertical: 5,
+              paddingHorizontal: 6,
+              paddingVertical: 6,
               borderRadius: radius.item,
               borderWidth: 1,
-              borderColor: dropdownOpen ? P.cyan : P.borderBright,
-              backgroundColor: pressed ? P.cardHoverBg : P.cardBg,
+              borderColor: dropdownOpen ? P.cyanBorder : 'transparent',
+              backgroundColor: pressed || dropdownOpen ? P.cardHoverBg : 'transparent',
             })}
           >
-            <Ionicons name="pulse-outline" size={15} color={P.cyan} />
-            <Text style={{ color: P.textBright, fontSize: 13, fontWeight: '600', maxWidth: Math.min(224, size.width * 0.21) }} numberOfLines={1}>
+            <Ionicons name="git-network-outline" size={19} color={P.cyan} />
+            <Text style={{ color: P.textBright, fontSize: wide ? 16 : 14, fontWeight: '600', maxWidth: Math.min(220, size.width * 0.17) }} numberOfLines={1}>
               {data.selectedOrg.pathLabel}
             </Text>
             <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={13} color={P.cyan} />
           </Pressable>
 
-          {/* Inline dark search input matching tactical command bar */}
+          {wide && mapControls}
+          {wide && <View style={{ flex: 1 }} />}
           <View
+            onLayout={e => setSearchX(e.nativeEvent.layout.x + spacing.md)}
             style={{
               flexDirection: 'row',
               alignItems: 'center',
               gap: 6,
               height: 34,
-              flex: 1, minWidth: 0, maxWidth: 300,
+              flex: wide ? undefined : 1, minWidth: 0, width: wide ? Math.min(320, size.width * 0.235) : undefined,
               paddingHorizontal: 10,
               borderRadius: radius.item,
               borderWidth: 1,
@@ -297,84 +334,16 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               </Pressable>
             ) : null}
           </View>
-          {!empty && size.width >= 1050 ? (
-            <View
-              testID="studio-stats-pill"
-              style={{ paddingHorizontal: 8 }}
-            >
-              <Text style={{ color: P.textSecondary, fontSize: 11, fontWeight: '500' }}>
-                {t('studio.statsMembers', {
-                  total: data.metrics.totalMembers,
-                  working: data.metrics.workingCount,
-                  online: data.metrics.onlineCount,
-                })}
-              </Text>
-            </View>
-          ) : null}
-          {!empty && size.width >= 1510 ? (
-            <View
-              testID="studio-mode-badge"
-              style={{
-                paddingHorizontal: 10,
-                paddingVertical: 5,
-                borderRadius: radius.pill,
-                backgroundColor: P.blueSoft,
-                borderWidth: 1,
-                borderColor: P.blueBorder,
-              }}
-            >
-              <Text style={{ color: P.cyan, fontSize: 11, fontWeight: '500' }}>
-                {t(data.metrics.mode === 'external' ? 'studio.modeExternal' : 'studio.modeGeneric')}
-              </Text>
-            </View>
-          ) : null}
         </View>
-
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           {!empty && !data.error && (
-            <View
-              testID="studio-live-pill"
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 6,
-                paddingHorizontal: 11,
-                paddingVertical: 5,
-                borderRadius: radius.pill,
-              }}
-            >
+            <View testID="studio-live-pill" style={{ flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 6 }}>
               <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: P.emerald }} />
-              <Text style={{ color: P.textSecondary, fontSize: 11, fontWeight: '500' }}>
-                {size.width < 785 ? 'LIVE' : data.latencyMs !== null
-                  ? t('studio.liveLatency', {
-                    ms: data.latencyMs,
-                    online: data.metrics.onlineCount,
-                    total: data.metrics.totalMembers,
-                  })
-                  : t('studio.liveOnline', {
-                    online: data.metrics.onlineCount,
-                    total: data.metrics.totalMembers,
-                  })}
-              </Text>
+              {size.width >= 640 && <Text style={{ color: P.textSecondary, fontSize: 12, fontVariant: ['tabular-nums'] }}>
+                {data.latencyMs !== null ? t('studio.liveLatency', { ms: data.latencyMs }) : t('studio.liveTag')}
+              </Text>}
             </View>
           )}
-          {!empty && size.width >= 1310 ? (
-            <View
-              style={{
-                paddingHorizontal: 10,
-                paddingVertical: 5,
-                borderRadius: radius.pill,
-                backgroundColor: P.cardBg,
-                borderWidth: 1,
-                borderColor: P.border,
-              }}
-            >
-              <Text style={{ color: P.textSecondary, fontSize: 11, fontWeight: '500' }}>
-                {t('studio.statsReqs', { active: data.metrics.activeItems, done: data.metrics.doneItems })}
-              </Text>
-            </View>
-          ) : null}
-
           <Pressable
             testID="studio-refresh"
             accessibilityRole="button"
@@ -388,18 +357,15 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               minHeight: 32,
               paddingHorizontal: 10,
               borderRadius: radius.item,
-              borderWidth: 1,
-              borderColor: P.borderBright,
-              backgroundColor: pressed ? P.cardHoverBg : P.cardBg,
+              backgroundColor: pressed ? P.cardHoverBg : 'transparent',
               opacity: data.refreshing ? 0.55 : 1,
             })}
           >
             {data.refreshing ? (
               <ActivityIndicator size="small" color={P.cyan} />
             ) : (
-              <Ionicons name="refresh-outline" size={14} color={P.cyan} />
+              <Ionicons name="refresh-outline" size={17} color={P.textSecondary} />
             )}
-            {size.width >= 785 && <Text style={{ color: P.text, fontSize: 11, fontWeight: '500' }}>{t('studio.refresh')}</Text>}
           </Pressable>
         </View>
       </View>
@@ -407,8 +373,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
       {showResults && matches.length > 0 && (
         <>
           <Pressable accessible={false} onPress={() => setShowResults(false)}
-            style={{ position: 'absolute', top: 50, bottom: 0, left: 0, right: 0, zIndex: 21 }} />
-          <View testID="studio-results" style={{ position: 'absolute', top: 50, left: Math.min(218, size.width * 0.25),
+            style={{ position: 'absolute', top: 56, bottom: 0, left: 0, right: 0, zIndex: 21 }} />
+          <View testID="studio-results" style={{ position: 'absolute', top: 56, left: Math.min(searchX, size.width - Math.min(336, size.width * 0.7) - 8),
             width: Math.min(336, size.width * 0.7), borderWidth: 1, borderColor: P.borderBright,
             borderRadius: radius.control, padding: 6, backgroundColor: P.dropdownBg, zIndex: 25 }}>
             {matches.map(node => (
@@ -430,7 +396,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
           testID="studio-org-dropdown"
           style={{
             position: 'absolute',
-            top: 50,
+            top: 56,
             left: spacing.md,
             width: 372,
             maxWidth: Math.max(280, size.width - 32),
@@ -537,12 +503,12 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
         <View
           testID="studio-progress-strip"
           style={{
-            height: 42,
+            height: 36,
             flexDirection: 'row',
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: spacing.md,
-            paddingHorizontal: spacing.md,
+            paddingHorizontal: 20,
             borderBottomWidth: 1,
             borderBottomColor: P.border,
             backgroundColor: P.progressBg,
@@ -557,7 +523,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                 {pct}%
               </Text>
             </View>
-            <View style={{ flex: 1, maxWidth: 420, height: 5, borderRadius: radius.pill, backgroundColor: P.trackBg, overflow: 'hidden' }}>
+            <View style={{ flex: 1, maxWidth: 320, height: 4, borderRadius: radius.pill, backgroundColor: P.trackBg, overflow: 'hidden' }}>
               <View
                 style={{
                   width: `${pct}%`,
@@ -577,7 +543,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                 const stageText = stage.label
                   ? stage.label
                   : stage.labelKey
-                    ? `${t(stage.labelKey)}${stage.countText ? ` (${stage.countText})` : ''}`
+                    ? t(stage.labelKey)
                     : '';
                 return (
                   <View
@@ -587,18 +553,19 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                       flexDirection: 'row',
                       alignItems: 'center',
                       gap: 5, flexShrink: 1, minWidth: 0,
-                      paddingHorizontal: 7,
-                      paddingVertical: 4,
+                      paddingHorizontal: 8,
+                      paddingVertical: 3,
                     }}
                   >
-                    {isDone ? (
-                      <Ionicons name="checkmark-circle" size={11} color={P.emerald} />
-                    ) : (
-                      <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: stageColor }} />
+                    {stage.label && (
+                      <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: isDone ? P.emerald : stageColor }} />
                     )}
                     <Text style={{ color: P.textSecondary, flexShrink: 1, fontSize: 11, fontWeight: '500' }} numberOfLines={1}>
                       {stageText}
                     </Text>
+                    {!stage.label && stage.countText && (
+                      <Text style={{ color: P.text, fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'] }}>{stage.countText}</Text>
+                    )}
                   </View>
                 );
               })}
@@ -672,36 +639,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
             <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
               {(wide || pane === 'map') && (
                 <View testID="studio-canvas-zone" style={{ flex: 1, minHeight: 0, backgroundColor: P.canvasBg }}>
-                  {topology.allNodes.length > 0 && !data.loading && (largeNetwork || graphMode !== null) && (
-                    <View style={{ height: 42, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, gap: 8 }}>
-                      {(['recent', 'full'] as const).map(mode => {
-                        const active = mode === 'recent' ? recent : !recent;
-                        return (
-                          <Pressable key={mode} accessibilityRole="tab" accessibilityState={{ selected: active }}
-                            testID={`studio-${mode}`} onPress={() => { setGraphMode(mode); handleClearCanvasSelection(); }}
-                            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', height: 30, gap: 5,
-                              paddingHorizontal: 10, borderRadius: radius.item, backgroundColor: active || pressed ? P.blueSoft : P.canvasBg })}>
-                            <Ionicons name={mode === 'recent' ? 'pulse-outline' : 'git-network-outline'}
-                              size={15} color={active ? P.cyan : P.textSecondary} />
-                            <Text style={{ color: active ? P.cyan : P.textSecondary, fontSize: 12, fontWeight: '600' }}>
-                              {mode === 'recent' ? t('studio.recent') : t('studio.full', { count: topology.allNodes.length })}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                      {recent && (selectedMemberId || boardHighlight?.ownerNodeId || searchHighlightNodeId) ? (
-                        <Pressable testID="studio-clear-focus" accessibilityRole="button" onPress={handleClearCanvasSelection}
-                          style={{ marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 5, padding: 6 }}>
-                          <Ionicons name="close-circle-outline" color={P.textSecondary} size={15} />
-                          <Text style={{ color: P.textSecondary, fontSize: 12 }}>{t('studio.clearFocus')}</Text>
-                        </Pressable>
-                      ) : (
-                        <Text numberOfLines={1} style={{ flex: 1, fontSize: 11, color: P.textSecondary, textAlign: 'right' }}>
-                          {recent ? t('studio.inspectHint') : ''}
-                        </Text>
-                      )}
-                    </View>
-                  )}
+                  {!wide && mapControls}
                   {data.loading ? (
                     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
                       <ActivityIndicator color={P.cyan} />

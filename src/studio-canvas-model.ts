@@ -839,6 +839,8 @@ export function buildStudioTopology(input: {
   liveFlowEdges: readonly OrgLiveFlowEdge[];
   externalSnapshot?: StudioExternalSnapshot | null;
   defaultGroupName: string;
+  /** The responsive canvas routes after viewport layout. Skip the discarded obstacle pass there. */
+  deferRouting?: boolean;
 }): StudioTopologyLayout {
   const hasExternalMembers = Boolean(input.externalSnapshot?.members?.length);
   const effectiveMembers = hasExternalMembers
@@ -1207,8 +1209,8 @@ export function buildStudioTopology(input: {
   }
 
   const allPlacedNodes = [...nodeById.values()];
-  const nodeObstacles: StudioObstacleBox[] = allPlacedNodes.map(buildNodeObstacleBox);
-  if (hub) {
+  const nodeObstacles: StudioObstacleBox[] = input.deferRouting ? [] : allPlacedNodes.map(buildNodeObstacleBox);
+  if (hub && !input.deferRouting) {
     // Also guard the entire Left Hub Commander Card box so non-connected links never cut through its KPI tiles.
     nodeObstacles.push({
       id: hub.node.nodeId,

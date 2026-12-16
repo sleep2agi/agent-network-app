@@ -60,7 +60,7 @@ const BoardCard = memo(function BoardCard({
       : 'studio.boardStatusTodo';
 
   const cardBg = selected ? P.cardElevatedBg : P.cardBg;
-  const borderColor = selected ? P.cyan : P.border;
+  const borderColor = selected ? P.cyan : P.borderSubtle;
   const codeText = item.code || (typeof item.seq === 'number' ? `#${item.seq}` : item.id.slice(0, 6).toUpperCase());
 
   return (
@@ -98,7 +98,7 @@ const BoardCard = memo(function BoardCard({
         </Text>
       </View>
 
-      <Text fixedSize style={{ color: P.textBright, fontSize: 12, fontWeight: '600' }} numberOfLines={1}>
+      <Text fixedSize style={{ color: P.textBright, fontSize: 13, fontWeight: '600' }} numberOfLines={1}>
         {item.title}
       </Text>
 
