@@ -1,12 +1,4 @@
-// #6331 (parent #6289) — Right Fixed 448px Persistent Live HUD <-> Employee Inspector Drawer.
-// Default mode (Live HUD):
-//  1) Live Engineering Ledger (100% dynamic, honest test suite count)
-//  2) 8-Hour Activity / Sprint Pulse Bar Chart (auto-peak highlight + LIVE/Replay controls)
-//  3) Live Dual-Screen Preview (external mode, auto-switches on page update events) or Org Status (generic)
-//  4) Recent Cross-Group Handoff Live Stream
-// Selected-member mode (consumes PR 2's selectedMemberId):
-//  Flips smoothly into the Employee Inspector Drawer (270° progress ring, role/code, assigned tasks,
-//  real delivery/commit records, upstream/downstream collaboration chain, one-click back to HUD).
+// Activity and member details share a bounded sidebar. The parent owns its width.
 import { createElement, useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, View } from 'react-native';
 import { Ionicons } from './icons';
@@ -39,9 +31,7 @@ import { Text } from './ui-text';
 
 export interface StudioRightHudProps {
   testID?: string;
-  wide: boolean;
   themeTick: number;
-  orgLabel: string;
   topology: StudioTopologyLayout;
   requirements: readonly StudioRequirementItem[];
   liveFlowEvents: readonly OrgLiveFlowEvent[];
@@ -66,9 +56,7 @@ const REPLAY_SPEEDS = [1, 5, 20] as const;
 
 export default function StudioRightHud({
   testID = 'studio-hud-zone',
-  wide,
   themeTick,
-  orgLabel,
   topology,
   requirements,
   liveFlowEvents,
@@ -161,13 +149,16 @@ export default function StudioRightHud({
     return () => { ctrl.abort(); };
   }, [timelineMode, replayClock.tsIso, primaryScreenRef, fetchPageAt]);
 
-  const hudStyle = {
-    width: wide ? 448 : undefined,
-    borderLeftWidth: wide ? 1 : 0,
-    borderTopWidth: wide ? 0 : 1,
-    borderColor: colors.border,
-    backgroundColor: panelBg,
-  };
+  const hudStyle = { flex: 1, minHeight: 0, width: '100%' as const, backgroundColor: colors.card };
+  const membersByName = useMemo(() => {
+    const byName = new Map<string, string>();
+    for (const node of topology.allNodes) {
+      byName.set(node.nodeId, node.nodeId);
+      byName.set(node.alias, node.nodeId);
+      byName.set(node.displayName, node.nodeId);
+    }
+    return byName;
+  }, [topology.allNodes]);
 
   // ── Mode B: Employee Inspector Drawer (consumes PR 2's selectedMemberId) ──
   if (inspector) {
@@ -179,20 +170,19 @@ export default function StudioRightHud({
         : colors.accent;
 
     return (
-      <ScrollView
+      <ScrollView key={node.nodeId}
         testID={testID}
         style={hudStyle}
-        contentContainerStyle={{ padding: spacing.md, gap: spacing.sm + 4 }}
+        contentContainerStyle={{ padding: 16, gap: 16 }}
       >
         <View
           testID="studio-inspector-drawer"
-          style={{ gap: spacing.sm + 4 }}
+          style={{ gap: 16 }}
         >
           {/* Top header + One-click back to Live HUD */}
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Ionicons name="person-circle-outline" size={16} color={colors.accent} />
-              <Text style={{ color: colors.text, fontSize: 14, fontWeight: '600' }}>
+              <Text style={{ color: colors.text, fontSize: 16, fontWeight: '600' }}>
                 {t('studio.inspectorTitle')}
               </Text>
             </View>
@@ -205,11 +195,9 @@ export default function StudioRightHud({
                 alignItems: 'center',
                 gap: 4,
                 paddingHorizontal: 9,
-                paddingVertical: 4,
-                borderRadius: radius.pill,
-                borderWidth: 1,
-                borderColor: colors.border,
-                backgroundColor: pressed ? colors.rowHover : cardBg,
+                minHeight: 32,
+                borderRadius: radius.item,
+                backgroundColor: pressed ? colors.rowHover : colors.subtleFill,
               })}
             >
               <Ionicons name="arrow-back" size={12} color={colors.textSecondary} />
@@ -228,7 +216,7 @@ export default function StudioRightHud({
               padding: spacing.sm + 4,
               borderRadius: radius.control,
               borderWidth: 1,
-              borderColor: node.isFaulted ? colors.rest : colors.accent,
+              borderColor: colors.border,
               backgroundColor: cardBg,
             }}
           >
@@ -331,15 +319,14 @@ export default function StudioRightHud({
                           alignItems: 'center',
                           gap: 4,
                           paddingHorizontal: 8,
-                          paddingVertical: 3,
-                          borderRadius: radius.pill,
-                          borderWidth: 1,
-                          borderColor: row.tone,
-                          backgroundColor: pressed ? colors.rowHover : cardBg,
+                          minHeight: 30,
+                          maxWidth: '100%',
+                          borderRadius: radius.item,
+                          backgroundColor: pressed ? colors.rowHover : colors.subtleFill,
                         })}
                       >
-                        <Text style={{ color: colors.text, fontSize: 10, fontWeight: '500' }}>{peer.displayName}</Text>
-                        <Text style={{ color: row.tone, fontSize: 9 }}>×{peer.weight}</Text>
+                        <Text numberOfLines={1} style={{ color: colors.text, fontSize: 12, flexShrink: 1 }}>{peer.displayName}</Text>
+                        <Text style={{ color: colors.textMuted, fontSize: 11 }}>×{peer.weight}</Text>
                       </Pressable>
                     ))}
                   </View>
@@ -361,28 +348,26 @@ export default function StudioRightHud({
               <View
                 key={rec.id}
                 style={{
-                  padding: spacing.sm,
-                  borderRadius: radius.item,
-                  borderWidth: 1,
-                  borderColor: colors.border,
-                  backgroundColor: cardBg,
-                  gap: 2,
+                  paddingVertical: 9,
+                  borderBottomWidth: 1,
+                  borderBottomColor: colors.border,
+                  gap: 5,
                 }}
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                  <Text style={{ color: colors.accent, fontSize: 10, fontWeight: '500' }} numberOfLines={1}>
-                    {rec.kind} · {rec.peerLabel}
+                  <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600', flex: 1 }} numberOfLines={1}>
+                    {t('studio.event.' + rec.kind)} · {rec.peerLabel}
                   </Text>
                   {rec.timeLabel ? (
                     <Text style={{ color: colors.textMuted, fontSize: 10 }}>{rec.timeLabel}</Text>
                   ) : null}
                 </View>
-                <Text style={{ color: colors.text, fontSize: 11 }} numberOfLines={2}>{rec.summary}</Text>
+                <Text style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 20 }} numberOfLines={2}>{rec.summary}</Text>
               </View>
             ))}
           </View>
 
-          <Text style={{ color: colors.textMuted, fontSize: 10 }}>{t('studio.demoNotice')}</Text>
+          {!!externalSnapshot && <Text style={{ color: colors.textMuted, fontSize: 11 }}>{t('studio.demoNotice')}</Text>}
         </View>
       </ScrollView>
     );
@@ -405,88 +390,47 @@ export default function StudioRightHud({
         }]
         : [{ key: 'online', label: t('studio.hudOnline'), value: `${metrics.onlineCount}/${metrics.totalMembers}`, accent: false }]),
     ]
-    : [
-      { key: 'online', label: t('studio.hudOnline'), value: `${metrics.onlineCount}/${metrics.totalMembers}`, accent: true },
-      { key: 'working', label: t('studio.hudWorking'), value: String(metrics.workingCount), accent: false },
-      { key: 'active', label: t('studio.hudActiveReqs'), value: String(metrics.activeItems), accent: false },
-      { key: 'done', label: t('studio.hudDoneReqs'), value: String(metrics.doneItems), accent: false },
-    ];
+    : [];
 
   return (
-    <ScrollView
-      testID={testID}
-      style={hudStyle}
-      contentContainerStyle={{ padding: spacing.md, gap: spacing.sm + 4 }}
-    >
-      {/* Section 1: Live Engineering Ledger */}
-      <View testID="studio-hud-ledger" style={{ gap: 8 }}>
+    <ScrollView testID={testID} style={hudStyle} contentContainerStyle={{ padding: 16, gap: 16 }}>
+      <View testID="studio-hud-ledger" style={{ gap: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600' }}>{t('studio.hudTitle')}</Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-            <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: colors.running }} />
-            <Text style={{ color: colors.running, fontSize: 10, fontWeight: '600' }}>{t('studio.liveTag')}</Text>
+          <Text style={{ color: colors.text, fontSize: 16, fontWeight: '600' }}>{t('studio.hudTitle')}</Text>
+          <Text testID="studio-mode-badge" style={{ color: colors.textMuted, fontSize: 12 }}>
+            {t(externalSnapshot ? 'studio.modeExternal' : 'studio.modeGeneric')}
+          </Text>
+        </View>
+        {ledgerCells.length > 0 && (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {ledgerCells.map(cell => (
+              <View key={cell.key} style={{ flexBasis: '46%', flexGrow: 1, backgroundColor: cardBg, borderRadius: radius.item, padding: 9, gap: 3 }}>
+                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>{cell.label}</Text>
+                <Text style={{ fontSize: 15, fontWeight: '600', color: cell.accent ? colors.accent : colors.text }}>{cell.value}</Text>
+              </View>
+            ))}
           </View>
-        </View>
-        <View style={{ flexDirection: 'row', gap: 6 }}>
-          {ledgerCells.map(cell => (
-            <View
-              key={cell.key}
-              style={{
-                flex: 1,
-                padding: spacing.sm,
-                borderRadius: radius.item,
-                borderWidth: 1,
-                borderColor: cell.accent ? colors.accent : colors.border,
-                backgroundColor: cell.accent ? colors.tonalBg : cardBg,
-                gap: 2,
-              }}
-            >
-              <Text
-                style={{ color: cell.accent ? colors.accent : colors.text, fontSize: 13, fontWeight: '600' }}
-                numberOfLines={1}
-              >
-                {cell.value}
-              </Text>
-              <Text style={{ color: colors.textMuted, fontSize: 10 }} numberOfLines={1}>
-                {cell.label}
-              </Text>
-            </View>
-          ))}
-        </View>
+        )}
       </View>
 
-      {/* Section 2: 8-Hour Collaboration Pulse Chart + LIVE / Replay Controls */}
-      <View
-        testID="studio-hud-pulse"
-        style={{
-          padding: spacing.sm + 2,
-          borderRadius: radius.control,
-          borderWidth: 1,
-          borderColor: colors.border,
-          backgroundColor: cardBg,
-          gap: 8,
-        }}
-      >
+      <View testID="studio-hud-pulse" style={{ gap: 9 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-          <Text style={{ color: colors.text, fontSize: 12, fontWeight: '600' }}>{t('studio.hudPulseTitle')}</Text>
-          {pulse.peakHours.length > 0 ? (
-            <Text testID="studio-hud-pulse-peak" style={{ color: colors.blocked, fontSize: 10, fontWeight: '600' }}>
+          <Text style={{ color: colors.textSecondary, fontSize: 12 }}>{t('studio.hudPulseTitle')}</Text>
+          {pulse.peakHours.length > 0 && (
+            <Text testID="studio-hud-pulse-peak" style={{ color: colors.accent, fontSize: 12, fontWeight: '500' }}>
               {t('studio.hudPulsePeak', { hour: pulse.peakHours[0], count: pulse.maxCount })}
             </Text>
-          ) : (
-            <Text style={{ color: colors.textMuted, fontSize: 10 }}>{t('studio.hudPulseEmpty')}</Text>
           )}
         </View>
-
-        {/* 8-bar dynamic pulse chart */}
-        <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', height: 68, gap: 6, paddingTop: 12 }}>
+        {pulse.maxCount > 0 ? (
+        <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', height: 78, gap: 6, paddingTop: 8 }}>
           {pulse.buckets.map(b => {
             const barH = pulse.maxCount > 0 ? Math.max(4, Math.round((b.count / pulse.maxCount) * 44)) : 4;
-            const barColor = b.isPeak ? colors.blocked : b.count > 0 ? colors.accent : colors.subtleFill;
+            const barColor = b.isPeak ? colors.accent : b.count > 0 ? mixHex(colors.accent, colors.card, 0.48) : colors.subtleFill;
             return (
               <View key={b.hour} style={{ flex: 1, alignItems: 'center', gap: 3 }}>
                 {b.count > 0 ? (
-                  <Text fixedSize style={{ color: b.isPeak ? colors.blocked : colors.textSecondary, fontSize: 9, fontWeight: '500' }}>
+                  <Text fixedSize style={{ color: b.isPeak ? colors.accent : colors.textSecondary, fontSize: 11, fontWeight: '500' }}>
                     {b.count}
                   </Text>
                 ) : null}
@@ -498,108 +442,48 @@ export default function StudioRightHud({
                     backgroundColor: barColor,
                   }}
                 />
-                <Text fixedSize style={{ color: colors.textMuted, fontSize: 9 }}>{b.hour}</Text>
+                <Text fixedSize style={{ color: colors.textMuted, fontSize: 11 }}>{b.hour}</Text>
               </View>
             );
           })}
         </View>
 
-        {/* Honest LIVE vs Replay control strip with real-time clock highlight & scrubbable timeline */}
-        <View
-          style={{
-            gap: 6,
-            paddingTop: 6,
-            borderTopWidth: 1,
-            borderTopColor: colors.border,
-          }}
-        >
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-              <Pressable
-                testID="studio-hud-mode-live"
-                accessibilityRole="button"
-                onPress={() => onTimelineModeChange('live')}
-                style={{
-                  paddingHorizontal: 7,
-                  paddingVertical: 2,
-                  borderRadius: radius.pill,
-                  borderWidth: 1,
-                  borderColor: timelineMode === 'live' ? colors.running : colors.border,
-                  backgroundColor: timelineMode === 'live' ? colors.tonalBg : panelBg,
-                }}
-              >
-                <Text style={{ color: timelineMode === 'live' ? colors.running : colors.textMuted, fontSize: 10, fontWeight: '600' }}>
-                  {t('studio.hudPulseLive')}
-                </Text>
-              </Pressable>
-              <Pressable
-                testID="studio-hud-replay-toggle"
-                accessibilityRole="button"
-                accessibilityLabel={replayPlaying ? t('studio.hudPulsePause') : t('studio.hudPulsePlay')}
-                onPress={onToggleReplayPlay}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 3,
-                  paddingHorizontal: 7,
-                  paddingVertical: 2,
-                  borderRadius: radius.pill,
-                  borderWidth: 1,
-                  borderColor: timelineMode === 'replay' ? colors.accent : colors.border,
-                  backgroundColor: timelineMode === 'replay' ? colors.tonalBg : panelBg,
-                }}
-              >
-                <Ionicons name={replayPlaying ? 'pause' : 'play'} size={10} color={timelineMode === 'replay' ? colors.accent : colors.textSecondary} />
-                <Text style={{ color: timelineMode === 'replay' ? colors.accent : colors.textSecondary, fontSize: 10, fontWeight: '500' }}>
-                  {t('studio.hudPulseReplay')}
-                </Text>
-              </Pressable>
-            </View>
-
-            {/* Highlighted real timestamp badge for presenter pause-and-explain */}
-            <View
-              testID="studio-replay-real-time"
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 4,
-                paddingHorizontal: 7,
-                paddingVertical: 2,
-                borderRadius: radius.pill,
-                borderWidth: 1,
-                borderColor: timelineMode === 'replay' ? colors.blocked : colors.border,
-                backgroundColor: timelineMode === 'replay' ? colors.tonalBg : panelBg,
-              }}
-            >
-              <Ionicons name="time-outline" size={11} color={timelineMode === 'replay' ? colors.blocked : colors.textMuted} />
-              <Text fixedSize style={{ color: timelineMode === 'replay' ? colors.blocked : colors.textSecondary, fontSize: 10, fontWeight: '600' }}>
-                {replayClock.displayTime}
+        ) : <Text style={{ color: colors.textMuted, fontSize: 12 }}>{t('studio.hudPulseEmpty')}</Text>}
+        <View style={{ gap: 6, paddingTop: 5 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+            <Pressable testID="studio-hud-mode-live" accessibilityRole="button"
+              accessibilityState={{ selected: timelineMode === 'live' }} onPress={() => onTimelineModeChange('live')}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32, paddingHorizontal: 9,
+                borderRadius: radius.item, backgroundColor: timelineMode === 'live' ? colors.subtleFill : 'transparent' }}>
+              <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: timelineMode === 'live' ? colors.running : colors.textMuted }} />
+              <Text style={{ color: colors.text, fontSize: 12, fontWeight: '500' }}>{t('studio.hudPulseLive')}</Text>
+            </Pressable>
+            <Pressable testID="studio-hud-replay-toggle" accessibilityRole="button" onPress={onToggleReplayPlay}
+              accessibilityLabel={replayPlaying ? t('studio.hudPulsePause') : t('studio.hudPulsePlay')}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 8, minHeight: 32,
+                borderRadius: radius.item, backgroundColor: timelineMode === 'replay' ? colors.tonalBg : 'transparent' }}>
+              <Ionicons name={replayPlaying ? 'pause' : 'play'} size={12} color={timelineMode === 'replay' ? colors.accent : colors.textSecondary} />
+              <Text style={{ color: timelineMode === 'replay' ? colors.accent : colors.textSecondary, fontSize: 12 }}>
+                {t(replayPlaying ? 'studio.pause' : 'studio.hudPulseReplay')}
               </Text>
-            </View>
-
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            </Pressable>
+            <View style={{ flex: 1 }} />
+            <Text testID="studio-replay-real-time" style={{ color: colors.textSecondary, fontSize: 12, fontVariant: ['tabular-nums'] }}>
+              {replayClock.displayTime}
+            </Text>
+          </View>
+          {timelineMode === 'replay' && (
+            <View style={{ flexDirection: 'row', gap: 4 }}>
               {REPLAY_SPEEDS.map(sp => (
-                <Pressable
-                  key={sp}
-                  accessibilityRole="button"
-                  onPress={() => onReplaySpeedChange(sp)}
-                  style={{
-                    paddingHorizontal: 5,
-                    paddingVertical: 1,
-                    borderRadius: radius.mark,
-                    borderWidth: 1,
-                    borderColor: replaySpeed === sp ? colors.accent : colors.border,
-                    backgroundColor: replaySpeed === sp ? colors.tonalBg : panelBg,
-                  }}
-                >
-                  <Text style={{ color: replaySpeed === sp ? colors.accent : colors.textMuted, fontSize: 9, fontWeight: '500' }}>
-                    {sp}×
-                  </Text>
+                <Pressable key={sp} onPress={() => onReplaySpeedChange(sp)} accessibilityRole="button"
+                  accessibilityState={{ selected: sp === replaySpeed }}
+                  style={{ borderRadius: radius.item, paddingHorizontal: 12, minHeight: 28, justifyContent: 'center',
+                    backgroundColor: sp === replaySpeed ? colors.tonalBg : panelBg }}>
+                  <Text style={{ fontSize: 12, color: sp === replaySpeed ? colors.accent : colors.textSecondary }}>{sp}×</Text>
                 </Pressable>
               ))}
             </View>
-          </View>
-
+          )}
           {/* Scrubbable 60-min compressed replay timeline bar */}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Pressable
@@ -652,7 +536,7 @@ export default function StudioRightHud({
                 })
                 : null}
             </Pressable>
-            <Text fixedSize style={{ color: colors.textMuted, fontSize: 9, fontWeight: '500' }}>
+            <Text fixedSize style={{ color: colors.textMuted, fontSize: 11, fontWeight: '500' }}>
               {t('studio.replayProgressMeta', {
                 elapsed: replayClock.elapsedMinutes,
                 total: replayClock.targetMinutes,
@@ -735,90 +619,39 @@ export default function StudioRightHud({
             })}
           </View>
         </View>
-      ) : (
-        <View
-          testID="studio-hud-org-status"
-          style={{
-            padding: spacing.sm + 2,
-            borderRadius: radius.control,
-            borderWidth: 1,
-            borderColor: colors.border,
-            backgroundColor: cardBg,
-            gap: 4,
-          }}
-        >
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Text style={{ color: colors.text, fontSize: 12, fontWeight: '600' }}>
-              {t('studio.hudOrgStatusTitle')}
-            </Text>
-            <Text style={{ color: colors.accent, fontSize: 10, fontWeight: '500' }} numberOfLines={1}>
-              {orgLabel}
-            </Text>
-          </View>
-          <Text style={{ color: colors.textSecondary, fontSize: 11 }}>
-            {t('studio.hudOrgStatusGroups', {
-              groups: topology.groups.length,
-              links: topology.links.length,
-            })}
-          </Text>
-          <Text style={{ color: colors.textMuted, fontSize: 10 }}>
-            {t('studio.hudOrgStatusMode')}
-          </Text>
-        </View>
-      )}
+      ) : null}
 
-      {/* Section 4: Recent Cross-Group Handoff Live Stream */}
-      <View testID="studio-hud-stream" style={{ gap: 6 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Text style={{ color: colors.text, fontSize: 12, fontWeight: '600' }}>
-            {t('studio.hudStreamTitle')}
-          </Text>
-          <Text style={{ color: colors.textMuted, fontSize: 10 }}>
-            {t('studio.hudStreamCount', { count: visibleFeed.length })}
-          </Text>
+      <View testID="studio-hud-stream" style={{ paddingTop: 15, borderTopWidth: 1, borderTopColor: colors.border }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+          <Text style={{ color: colors.text, fontSize: 14, fontWeight: '600' }}>{t('studio.hudStreamTitle')}</Text>
+          <Text style={{ color: colors.textMuted, fontSize: 12 }}>{t('studio.hudStreamCount', { count: visibleFeed.length })}</Text>
         </View>
         {visibleFeed.length === 0 ? (
-          <View style={{ padding: spacing.sm + 2, borderRadius: radius.item, borderWidth: 1, borderColor: colors.border, backgroundColor: cardBg }}>
-            <Text style={{ color: colors.textMuted, fontSize: 11 }}>{t('studio.hudStreamEmpty')}</Text>
-          </View>
-        ) : visibleFeed.slice(0, 6).map(ev => {
-          const actionColor = ev.action === 'ack'
-            ? colors.running
-            : ev.action === 'merge'
-              ? colors.blocked
-              : ev.action === 'push_branch'
-                ? colors.broadcast
-                : colors.accent;
+          <Text style={{ paddingVertical: 16, color: colors.textMuted, fontSize: 13 }}>{t('studio.hudStreamEmpty')}</Text>
+        ) : visibleFeed.map((ev, i) => {
+          const color = ev.action === 'ack' ? colors.running : ev.action === 'merge' ? colors.broadcast :
+            ev.action === 'push_branch' ? colors.blocked : colors.accent;
+          const member = membersByName.get(ev.toLabel) ?? membersByName.get(ev.fromLabel);
           return (
-            <View
-              key={ev.id}
-              style={{
-                paddingHorizontal: spacing.sm + 2,
-                paddingVertical: 7,
-                borderRadius: radius.item,
-                borderWidth: 1,
-                borderColor: colors.border,
-                backgroundColor: cardBg,
-                gap: 2,
-              }}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                <Text style={{ color: actionColor, fontSize: 10, fontWeight: '600', flex: 1 }} numberOfLines={1}>
-                  {ev.fromLabel} → {ev.toLabel}
-                </Text>
-                {ev.timeLabel ? (
-                  <Text style={{ color: colors.textMuted, fontSize: 9 }}>{ev.timeLabel}</Text>
-                ) : null}
+            <Pressable key={ev.id} disabled={!member} accessibilityRole={member ? 'button' : undefined}
+              testID={`studio-event-${ev.id}`} onPress={() => { if (member) onSelectMember(member); }}
+              style={({ pressed }) => ({ flexDirection: 'row', gap: 10, borderTopColor: colors.border,
+                borderTopWidth: i ? 1 : 0, paddingVertical: 12, backgroundColor: pressed ? colors.rowHover : 'transparent' })}>
+              <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: color, marginTop: 6 }} />
+              <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600', flex: 1 }} numberOfLines={1}>
+                    {ev.fromLabel} → {ev.toLabel}
+                  </Text>
+                  {!!ev.timeLabel && <Text style={{ fontSize: 11, color: colors.textMuted }}>{ev.timeLabel}</Text>}
+                </View>
+                <Text style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 20 }} numberOfLines={2}>{ev.summary}</Text>
               </View>
-              <Text style={{ color: colors.text, fontSize: 11 }} numberOfLines={2}>
-                {ev.summary}
-              </Text>
-            </View>
+            </Pressable>
           );
         })}
       </View>
-
-      <Text style={{ color: colors.textMuted, fontSize: 10 }}>{t('studio.demoNotice')}</Text>
+      {!!externalSnapshot && <Text style={{ color: colors.textMuted, fontSize: 11 }}>{t('studio.demoNotice')}</Text>}
     </ScrollView>
   );
 }

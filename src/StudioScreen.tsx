@@ -1,9 +1,4 @@
-// #6329 + #6330 + #6331 (parent #6289) — Independent Desktop Collaboration Studio screen:
-// PR 1: Top header + searchable multi-org architecture switcher + dark three-zone skeleton.
-// PR 2: Dynamic 42px delivery progress strip + upper "people-only" topology canvas.
-// PR 3: Lower 2x5 pure project board + right 448px Live HUD <-> Employee Inspector Drawer
-//       + sandboxed Live Screen Preview Modal.
-// Zero coupling to existing OrgWorkspace / Legion screens.
+// Desktop Studio uses the available workspace rather than the outer window width.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import type { HubConfig } from './api';
@@ -30,6 +25,7 @@ import {
 } from './studio-model';
 import { colors, mixHex, onThemeChange, radius, spacing } from './theme';
 import { Text, TextInput } from './ui-text';
+import { studioLayout } from './studio-layout';
 import { useStudioData } from './use-studio-data';
 
 export interface StudioScreenProps {
@@ -41,7 +37,10 @@ export interface StudioScreenProps {
 
 export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: StudioScreenProps) {
   const { t } = useTranslation();
-  const { width: winWidth } = useWindowDimensions();
+  const { width: winWidth, height: winHeight } = useWindowDimensions();
+  const [size, setSize] = useState({ width: winWidth, height: winHeight });
+  const { wide, side, boardRows } = studioLayout(size.width, size.height);
+  const [pane, setPane] = useState<'map' | 'board' | 'activity'>('map');
   const [themeTick, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(v => v + 1)), []);
 
@@ -69,6 +68,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
     setSelectedMemberId(null);
     setSelectedCardId(null);
     setBoardFilter('all');
+    setPane('map');
     setPreviewTarget(null);
     setTimelineMode('live');
     setReplayPlaying(false);
@@ -193,19 +193,22 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
     (nodeId: string | null) => {
       setSelectedMemberId(nodeId);
       if (nodeId) setSelectedCardId(null);
+      if (!wide) setPane(nodeId ? 'activity' : 'map');
       const found = nodeId ? topology.allNodes.find(n => n.nodeId === nodeId)?.member ?? null : null;
       onSelectMember?.(found);
     },
-    [topology.allNodes, onSelectMember],
+    [topology.allNodes, onSelectMember, wide],
   );
 
   const handleSelectBoardCard = useCallback((item: StudioRequirementItem | null) => {
     setSelectedCardId(item?.id ?? null);
     if (item) {
+      const target = resolveBoardCardTarget(item, topology);
+      if (target?.ownerNodeId || target?.groupId) setPane('map');
       setSelectedMemberId(null);
       onSelectMember?.(null);
     }
-  }, [onSelectMember]);
+  }, [onSelectMember, topology]);
 
   const handleClearCanvasSelection = useCallback(() => {
     setSelectedCardId(null);
@@ -225,137 +228,52 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
     return { shellBg, panelBg, cardBg, borderSubtle };
   }, [themeTick]);
 
-  const wide = winWidth >= 1080;
+  const { metrics } = data;
+  const compact = size.width < 660;
+  const sections = [
+    { id: 'map', label: t('studio.canvasTitle') },
+    { id: 'board', label: t('studio.boardTitle') },
+    { id: 'activity', label: selectedMemberId ? t('studio.inspectorTitle') : t('studio.hudTitle') },
+  ] as const;
   const deptCount = Math.max(0, data.orgOptions.length - 1);
 
   return (
-    <View testID="studio-screen" style={{ flex: 1, backgroundColor: palette.shellBg }}>
-      {/* Top command bar: multi-org switcher + live counters + mode badge + refresh */}
-      <View
-        testID="studio-topbar"
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: spacing.sm,
-          paddingHorizontal: spacing.md,
-          paddingVertical: spacing.sm,
-          borderBottomWidth: 1,
-          borderBottomColor: palette.borderSubtle,
-          backgroundColor: palette.panelBg,
-          zIndex: 20,
-        }}
-      >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
-          <Pressable
-            testID="studio-org-switcher"
-            accessibilityRole="button"
-            accessibilityState={{ expanded: dropdownOpen }}
-            onPress={() => setDropdownOpen(v => !v)}
-            style={({ pressed }) => ({
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: spacing.xs,
-              minHeight: 36,
-              paddingHorizontal: spacing.sm + 4,
-              paddingVertical: 6,
-              borderRadius: radius.item,
-              borderWidth: 1,
-              borderColor: dropdownOpen ? colors.accent : palette.borderSubtle,
-              backgroundColor: pressed ? colors.rowHover : palette.cardBg,
-            })}
-          >
-            <Ionicons name="pulse-outline" size={16} color={colors.accent} />
-            <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600', maxWidth: 260 }} numberOfLines={1}>
-              {data.selectedOrg.pathLabel}
-            </Text>
-            <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textSecondary} />
-          </Pressable>
-
-          <View
-            testID="studio-stats-pill"
-            style={{
-              paddingHorizontal: spacing.sm + 2,
-              paddingVertical: 5,
-              borderRadius: radius.pill,
-              backgroundColor: palette.cardBg,
-              borderWidth: 1,
-              borderColor: palette.borderSubtle,
-            }}
-          >
-            <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '500' }}>
-              {t('studio.statsMembers', {
-                total: data.metrics.totalMembers,
-                working: data.metrics.workingCount,
-                online: data.metrics.onlineCount,
-              })}
+    <View testID="studio-screen" style={{ flex: 1, minWidth: 0, backgroundColor: palette.shellBg }}
+      onLayout={e => {
+        const { width, height } = e.nativeEvent.layout;
+        if (width > 0 && height > 0 && (width !== size.width || height !== size.height)) setSize({ width, height });
+      }}>
+      <View testID="studio-topbar" style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 16, backgroundColor: colors.card, zIndex: 20 }}>
+        <Pressable testID="studio-org-switcher" accessibilityRole="button" accessibilityState={{ expanded: dropdownOpen }}
+          onPress={() => setDropdownOpen(v => !v)}
+          style={({ pressed }) => ({
+            flexDirection: 'row', flexShrink: 1, minWidth: 0, alignItems: 'center', gap: 8, minHeight: 38,
+            borderRadius: radius.item, backgroundColor: pressed || dropdownOpen ? colors.rowHover : 'transparent',
+          })}>
+          <Ionicons name="git-network-outline" size={21} color={colors.accent} />
+          <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.text, fontSize: 18, fontWeight: '600' }}>{data.selectedOrg.pathLabel}</Text>
+          <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={15} color={colors.textSecondary} />
+        </Pressable>
+        <View style={{ flex: 1 }} />
+        {compact ? null : (
+          <View testID="studio-stats-pill" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: data.error ? colors.failed : colors.running }} />
+            <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
+              {t('studio.runningCount', { count: metrics.workingCount })}
             </Text>
           </View>
-
-          <View
-            testID="studio-mode-badge"
-            style={{
-              paddingHorizontal: spacing.sm + 2,
-              paddingVertical: 5,
-              borderRadius: radius.pill,
-              backgroundColor: colors.tonalBg,
-            }}
-          >
-            <Text style={{ color: colors.accent, fontSize: 12, fontWeight: '500' }}>
-              {t(data.metrics.mode === 'external' ? 'studio.modeExternal' : 'studio.modeGeneric')}
-            </Text>
-          </View>
-        </View>
-
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 6,
-              paddingHorizontal: spacing.sm + 2,
-              paddingVertical: 5,
-              borderRadius: radius.pill,
-              backgroundColor: palette.cardBg,
-              borderWidth: 1,
-              borderColor: palette.borderSubtle,
-            }}
-          >
-            <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: colors.running }} />
-            <Text style={{ color: colors.running, fontSize: 11, fontWeight: '600' }}>{t('studio.liveTag')}</Text>
-            <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
-              {t('studio.statsReqs', { active: data.metrics.activeItems, done: data.metrics.doneItems })}
-            </Text>
-          </View>
-
-          <Pressable
-            testID="studio-refresh"
-            accessibilityRole="button"
-            accessibilityLabel={t('studio.refresh')}
-            onPress={data.refresh}
-            disabled={data.refreshing}
-            style={({ pressed }) => ({
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 4,
-              minHeight: 34,
-              paddingHorizontal: spacing.sm + 2,
-              borderRadius: radius.item,
-              borderWidth: 1,
-              borderColor: palette.borderSubtle,
-              backgroundColor: pressed ? colors.rowHover : palette.cardBg,
-              opacity: data.refreshing ? 0.55 : 1,
-            })}
-          >
-            {data.refreshing ? (
-              <ActivityIndicator size="small" color={colors.accent} />
-            ) : (
-              <Ionicons name="refresh-outline" size={14} color={colors.textSecondary} />
-            )}
-            <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '500' }}>{t('studio.refresh')}</Text>
-          </Pressable>
-        </View>
+        )}
+        <Pressable testID="studio-refresh" accessibilityRole="button" accessibilityLabel={t('studio.refresh')}
+          onPress={data.refresh} disabled={data.refreshing}
+          style={({ pressed }) => ({
+            flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, minWidth: 36, minHeight: 34,
+            paddingHorizontal: compact ? 6 : 11, borderWidth: 1, borderColor: palette.borderSubtle, borderRadius: radius.item,
+            backgroundColor: pressed ? colors.rowHover : colors.card,
+          })}>
+          {data.refreshing ? <ActivityIndicator size="small" color={colors.accent} /> :
+            <Ionicons name="refresh-outline" size={16} color={colors.textSecondary} />}
+          {!compact && <Text style={{ fontSize: 13, color: colors.textSecondary }}>{t('studio.refresh')}</Text>}
+        </Pressable>
       </View>
 
       {/* Multi-org dropdown overlay */}
@@ -364,11 +282,11 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
           testID="studio-org-dropdown"
           style={{
             position: 'absolute',
-            top: 52,
+            top: 54,
             left: spacing.md,
             width: 360,
-            maxWidth: Math.max(280, winWidth - 32),
-            maxHeight: 380,
+            maxWidth: Math.max(0, size.width - 28),
+            maxHeight: Math.min(380, size.height - 72),
             borderRadius: radius.control,
             borderWidth: 1,
             borderColor: colors.floatingBorder,
@@ -465,71 +383,53 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
         </View>
       ) : null}
 
-      {/* 42px Dynamic Global Delivery Progress Strip (strictly computed from live data) */}
-      <View
-        testID="studio-progress-strip"
-        style={{
-          height: 42,
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: spacing.md,
-          paddingHorizontal: spacing.md,
-          borderBottomWidth: 1,
-          borderBottomColor: palette.borderSubtle,
-          backgroundColor: palette.panelBg,
-        }}
-      >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1, minWidth: 0 }}>
-          <Text testID="studio-progress-pct" style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '600' }}>
-            {t('studio.progressLabel', { pct: data.metrics.overallProgressPct })}
-          </Text>
-          <View style={{ flex: 1, maxWidth: 280, height: 6, borderRadius: radius.pill, backgroundColor: colors.subtleFill, overflow: 'hidden' }}>
-            <View
-              style={{
-                width: `${Math.max(0, Math.min(100, data.metrics.overallProgressPct))}%`,
-                height: '100%',
-                borderRadius: radius.pill,
-                backgroundColor: data.metrics.overallProgressPct >= 100 ? colors.running : colors.accent,
-              }}
-            />
+      <View testID="studio-progress-strip" style={{ flexDirection: 'row', alignItems: 'center', gap: compact ? 12 : 20,
+        paddingHorizontal: compact ? 16 : 20, paddingBottom: 14, paddingTop: 4, borderBottomWidth: 1,
+        borderBottomColor: palette.borderSubtle, backgroundColor: colors.card }}>
+        <View style={{ width: compact ? 84 : '22%', maxWidth: 264, gap: 8 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+            <Text style={{ color: colors.textSecondary, fontSize: 12, flexShrink: 1 }}>{t('studio.progressShort')}</Text>
+            <Text testID="studio-progress-pct" style={{ color: colors.text, fontSize: 16, fontWeight: '600' }}>{metrics.overallProgressPct}%</Text>
+          </View>
+          <View style={{ height: 6, backgroundColor: colors.subtleFill, borderRadius: radius.pill, overflow: 'hidden' }}>
+            <View style={{ width: `${Math.min(100, Math.max(0, metrics.overallProgressPct))}%`, height: '100%', backgroundColor: colors.accent, borderRadius: radius.pill }} />
           </View>
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }}>
           {progressStages.map(stage => {
-            const isDone = stage.status === 'done';
-            const isActive = stage.status === 'active';
-            const stageColor = isDone ? colors.running : isActive ? colors.blocked : colors.textMuted;
-            const stageText = stage.label
-              ? stage.label
-              : stage.labelKey
-                ? `${t(stage.labelKey)}${stage.countText ? ` (${stage.countText})` : ''}`
-                : '';
+            const [value, total] = (stage.countText || '').split('/');
             return (
-              <View
-                key={stage.id}
-                testID={`studio-stage-${stage.id}`}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 4,
-                  paddingHorizontal: spacing.sm,
-                  paddingVertical: 3,
-                  borderRadius: radius.pill,
-                  borderWidth: 1,
-                  borderColor: isDone || isActive ? stageColor : palette.borderSubtle,
-                  backgroundColor: isDone || isActive ? colors.tonalBg : palette.cardBg,
-                }}
-              >
-                <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: stageColor }} />
-                <Text style={{ color: stageColor, fontSize: 11, fontWeight: '500' }} numberOfLines={1}>
-                  {stageText}
-                </Text>
+              <View key={stage.id} testID={`studio-stage-${stage.id}`}
+                style={{ flex: 1, minWidth: compact ? 98 : 114, paddingHorizontal: compact ? 12 : 20, justifyContent: 'center',
+                  borderLeftColor: palette.borderSubtle, borderLeftWidth: 1, gap: 2 }}>
+                {stage.labelKey ? (
+                  <>
+                    <Text numberOfLines={1} style={{ fontSize: 12, color: colors.textSecondary }}>{t(stage.labelKey)}</Text>
+                    <Text numberOfLines={1} style={{ fontSize: 19, fontWeight: '600', color: colors.text, fontVariant: ['tabular-nums'] }}>
+                      {value}{total ? <Text style={{ fontSize: 13, fontWeight: '400', color: colors.textMuted }}> / {total}</Text> : null}
+                    </Text>
+                  </>
+                ) : (
+                  <Text numberOfLines={2} style={{ fontSize: 13, color: stage.status === 'done' ? colors.running : colors.text }}>{stage.label}</Text>
+                )}
               </View>
             );
           })}
-        </View>
+        </ScrollView>
       </View>
+
+      {!wide && (
+        <View style={{ flexDirection: 'row', padding: 5, gap: 5 }}>
+          {sections.map(section => (
+            <Pressable key={section.id} testID={`studio-tab-${section.id}`} accessibilityRole="tab"
+              accessibilityState={{ selected: pane === section.id }} onPress={() => setPane(section.id)}
+              style={{ flex: 1, minHeight: 36, justifyContent: 'center', alignItems: 'center', borderRadius: radius.item,
+                backgroundColor: pane === section.id ? colors.card : 'transparent' }}>
+              <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: '600', color: pane === section.id ? colors.accent : colors.textSecondary }}>{section.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
 
       {data.error ? (
         <View style={{ paddingHorizontal: spacing.md, paddingVertical: 6, backgroundColor: colors.subtleFill }}>
@@ -537,12 +437,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
         </View>
       ) : null}
 
-      {/* Main three-zone skeleton: left (canvas + 226px board) + right (448px HUD) */}
-      <View style={{ flex: 1, flexDirection: wide ? 'row' : 'column', minHeight: 0 }}>
-        {/* Left column: upper canvas + lower 226px board */}
-        <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-          {/* Upper zone: People-only Collaboration Topology Canvas (PR 2 #6330) */}
-          <View testID="studio-canvas-zone" style={{ flex: 1, minHeight: 260 }}>
+      <View style={{ flex: 1, flexDirection: 'row', minHeight: 0, minWidth: 0, gap: 12, padding: compact ? 6 : 12, paddingTop: wide ? 12 : 0 }}>
+        <View style={{ flex: 1, minWidth: 0, minHeight: 0, gap: 12, display: wide || pane !== 'activity' ? 'flex' : 'none' }}>
+          <View testID="studio-canvas-zone" style={{ flex: 1, minHeight: 0, borderWidth: 1, borderColor: colors.border, borderRadius: radius.surface, overflow: 'hidden',
+            backgroundColor: colors.card, display: wide || pane === 'map' ? 'flex' : 'none' }}>
             {data.loading ? (
               <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
                 <ActivityIndicator color={colors.accent} />
@@ -554,59 +452,58 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                 </View>
               </View>
             ) : (
-              <StudioTopologyCanvas
+              <StudioTopologyCanvas key={data.selectedOrgId}
                 topology={topology}
                 selectedMemberId={selectedMemberId}
                 boardHighlightedNodeId={boardHighlight?.ownerNodeId ?? null}
                 boardHighlightedGroupId={boardHighlight?.groupId ?? null}
                 onSelectMember={handleSelectMember}
                 onClearCanvasSelection={handleClearCanvasSelection}
-                orgLabel={data.selectedOrg.pathLabel}
                 themeTick={themeTick}
               />
             )}
           </View>
 
-          {/* Lower zone: 226px Pure 2x5 Project Delivery Board (PR 3 #6331) */}
-          <StudioProjectBoard
-            testID="studio-board-zone"
-            orgName={data.selectedOrg.name}
-            items={boardItems}
-            externalSnapshot={data.externalSnapshot}
-            filter={boardFilter}
-            onFilterChange={setBoardFilter}
-            selectedCardId={selectedCardId}
-            onSelectCard={handleSelectBoardCard}
-            wide={wide}
-            themeTick={themeTick}
-          />
+          <View style={{ display: wide || pane === 'board' ? 'flex' : 'none', flex: wide ? undefined : 1, minHeight: 0 }}>
+            <StudioProjectBoard
+              key={data.selectedOrgId}
+              testID="studio-board-zone"
+              rows={wide ? boardRows : null}
+              items={boardItems}
+              externalSnapshot={data.externalSnapshot}
+              filter={boardFilter}
+              onFilterChange={setBoardFilter}
+              selectedCardId={selectedCardId}
+              onSelectCard={handleSelectBoardCard}
+            />
+          </View>
         </View>
 
-        {/* Right column: 448px Persistent Live HUD <-> Employee Inspector Drawer (PR 3 #6331 + PR 4 #6337) */}
-        <StudioRightHud
-          testID="studio-hud-zone"
-          wide={wide}
-          themeTick={themeTick}
-          orgLabel={data.selectedOrg.pathLabel}
-          topology={topology}
-          requirements={boardItems}
-          liveFlowEvents={data.liveFlowEvents}
-          metrics={data.metrics}
-          externalSnapshot={data.externalSnapshot}
-          selectedMemberId={selectedMemberId}
-          onSelectMember={handleSelectMember}
-          onSelectBoardCard={handleSelectBoardCard}
-          onOpenScreenPreview={handleOpenScreenPreview}
-          timelineMode={timelineMode}
-          replayPlaying={replayPlaying}
-          replaySpeed={replaySpeed}
-          replayClock={replayClock}
-          onTimelineModeChange={handleTimelineModeChange}
-          onToggleReplayPlay={handleToggleReplayPlay}
-          onReplaySpeedChange={setReplaySpeed}
-          onReplaySeek={handleReplaySeek}
-          fetchPageAt={data.fetchPageAt}
-        />
+        <View style={{ width: wide ? side : '100%', flexShrink: 0, minHeight: 0, display: wide || pane === 'activity' ? 'flex' : 'none',
+          borderRadius: radius.surface, overflow: 'hidden', borderColor: colors.border, borderWidth: 1, backgroundColor: colors.card }}>
+          <StudioRightHud
+            testID="studio-hud-zone"
+            themeTick={themeTick}
+            topology={topology}
+            requirements={boardItems}
+            liveFlowEvents={data.liveFlowEvents}
+            metrics={data.metrics}
+            externalSnapshot={data.externalSnapshot}
+            selectedMemberId={selectedMemberId}
+            onSelectMember={handleSelectMember}
+            onSelectBoardCard={handleSelectBoardCard}
+            onOpenScreenPreview={handleOpenScreenPreview}
+            timelineMode={timelineMode}
+            replayPlaying={replayPlaying}
+            replaySpeed={replaySpeed}
+            replayClock={replayClock}
+            onTimelineModeChange={handleTimelineModeChange}
+            onToggleReplayPlay={handleToggleReplayPlay}
+            onReplaySpeedChange={setReplaySpeed}
+            onReplaySeek={handleReplaySeek}
+            fetchPageAt={data.fetchPageAt}
+          />
+        </View>
       </View>
 
       {/* Sandboxed Live Screen Preview Modal (PR 3 #6331 + PR 4 #6337 replay page-at sync) */}

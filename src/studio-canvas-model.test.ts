@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
+import { studioLayout, studioOverview } from './studio-layout';
 import {
   STUDIO_DIM_OPACITY,
   buildStudioTopology,
@@ -317,6 +318,11 @@ test('click-avatar highlight keeps selected + direct neighbors at 100% and dims 
     defaultGroupName: 'Team',
   });
 
+  const view = studioOverview(layout, 'b');
+  assert.equal(view.visible[0].nodeId, 'b');
+  assert.deepEqual(view.visible.map(n => n.nodeId).sort(), ['a', 'b', 'c']);
+  assert.deepEqual(view.links.map(l => [l.fromNodeId, l.toNodeId]), [['a', 'b'], ['b', 'c']]);
+
   // Select 'b': direct neighbors are 'a' (upstream) and 'c' (downstream); 'd' is unrelated
   const hi = computeStudioHighlight(layout, 'b');
   assert.equal(hi.selectedNodeId, 'b');
@@ -369,4 +375,31 @@ test('source guard enforces zero hardcoded 199/200/86%, copy redlines, and canva
   assert(canvasSrc.includes('studio-canvas-bg'));
 });
 
-console.log(`${passed}/6 studio canvas model tests passed`);
+test('the workspace owns the activity width and short windows use tabs', () => {
+  const desktop = studioLayout(1136, 834);
+  assert.equal(desktop.wide, true);
+  assert.equal(desktop.side, 329);
+  assert.equal(desktop.boardRows, 2);
+  assert.equal(studioLayout(1440, 710).boardRows, 1);
+  assert.equal(studioLayout(2560, 1280).side, 384);
+  assert.equal(studioLayout(896, 768).wide, false);
+  assert.equal(studioLayout(960, 560).wide, false);
+});
+
+test('a large network keeps all members available without introducing fake activity', () => {
+  const members: StudioMember[] = Array.from({ length: 495 }, (_, i) => ({
+    nodeId: 'n' + i, alias: 'alias' + i, displayName: 'Node ' + i, status: 'online',
+    departmentId: null, runtime: null, model: null, progressPct: 0,
+  }));
+  const graph = buildStudioTopology({
+    members, requirements: [], metrics: computeStudioMetrics(members, [], null), orgData: null,
+    selectedOrgId: 'all', liveFlowEvents: [], liveFlowEdges: [], defaultGroupName: 'Team',
+  });
+  assert.equal(studioOverview(graph).visible.length, 7);
+  assert.equal(studioOverview(graph).links.length, 0);
+  assert.equal(studioOverview(graph, 'n406').visible[0].nodeId, 'n406');
+  assert.equal(studioOverview(graph, 'removed').visible.length, 7);
+  assert.equal(graph.allNodes.length, 495);
+});
+
+console.log(`${passed}/8 studio canvas model tests passed`);

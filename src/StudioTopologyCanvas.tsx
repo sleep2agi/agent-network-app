@@ -8,9 +8,10 @@
 //  - Click-avatar highlight (selected + direct neighbors 100%, unrelated dimmed to 25%;
 //    click blank canvas to restore 100%)
 import { memo, useMemo, useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { Platform, Pressable, ScrollView, View } from 'react-native';
 import Svg, { Circle, G, Line, Path, Polygon } from 'react-native-svg';
 import AliasAvatar from './AliasAvatar';
+import StudioOverview from './StudioOverview';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-studio';
@@ -26,7 +27,7 @@ import {
   type StudioTopologyLayout,
 } from './studio-canvas-model';
 import { colors, mixHex, radius, spacing } from './theme';
-import { Text } from './ui-text';
+import { Text, TextInput } from './ui-text';
 
 export interface StudioTopologyCanvasProps {
   topology: StudioTopologyLayout;
@@ -37,7 +38,6 @@ export interface StudioTopologyCanvasProps {
   boardHighlightedGroupId?: string | null;
   onSelectMember: (nodeId: string | null) => void;
   onClearCanvasSelection?: () => void;
-  orgLabel: string;
   themeTick: number;
 }
 
@@ -518,21 +518,34 @@ export default function StudioTopologyCanvas({
   boardHighlightedGroupId,
   onSelectMember,
   onClearCanvasSelection,
-  orgLabel,
   themeTick,
 }: StudioTopologyCanvasProps) {
   const { t } = useTranslation();
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
+  const [showAll, setShowAll] = useState(false);
+  const [search, setSearch] = useState<string | null>(null);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const matches = useMemo(() => {
+    if (search === null) return [];
+    const query = search.trim().toLowerCase();
+    return topology.allNodes.filter(n => [n.displayName, n.alias, n.nodeId].some(value =>
+      value.toLowerCase().includes(query))).slice(0, 12);
+  }, [topology.allNodes, search]);
+  const focusNode = (nodeId: string) => {
+    setSearch(null); setShowAll(false); onSelectMember(nodeId);
+  };
   const [manualScale, setManualScale] = useState<number | null>(null);
 
   const effectiveSelectedId = selectedMemberId ?? boardHighlightedNodeId ?? null;
+  const full = (!boardHighlightedNodeId && showAll) || (!!boardHighlightedGroupId && !effectiveSelectedId);
+  const clear = () => { onSelectMember(null); onClearCanvasSelection?.(); };
   const highlight = useMemo(
     () => computeStudioHighlight(topology, effectiveSelectedId),
     [topology, effectiveSelectedId],
   );
 
   const fitScale = useMemo(
-    () => computeFitScale(topology.canvasWidth, topology.canvasHeight, viewport.width, viewport.height),
+    () => computeFitScale(topology.canvasWidth, topology.canvasHeight, viewport.width, viewport.height - 102),
     [topology.canvasWidth, topology.canvasHeight, viewport.width, viewport.height],
   );
   const scale = manualScale ?? fitScale;
@@ -586,64 +599,99 @@ export default function StudioTopologyCanvas({
       }}
       style={{ flex: 1, backgroundColor: canvasBg, position: 'relative', overflow: 'hidden' }}
     >
-      {/* Compact top overlay header inside canvas */}
-      <View
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: spacing.xs,
-          paddingHorizontal: spacing.md,
-          paddingVertical: 6,
-          borderBottomWidth: 1,
-          borderBottomColor: colors.border,
-          backgroundColor: mixHex(colors.card, colors.bg, 0.4),
-        }}
-      >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexShrink: 1 }}>
-          <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600' }}>
-            {t('studio.canvasTitle')}
-          </Text>
-          <Text style={{ color: colors.textMuted, fontSize: 11 }} numberOfLines={1}>
-            {t('studio.canvasSubtitle', {
-              org: orgLabel,
-              count: topology.allNodes.length,
-              groups: topology.groups.length,
-            })}
-          </Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap',
+        gap: 8, paddingHorizontal: 15, minHeight: 54, paddingVertical: 9, borderBottomWidth: 1,
+        borderBottomColor: colors.border, backgroundColor: colors.card }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>{t('studio.canvasTitle')}</Text>
+          {viewport.width >= 556 && (
+            <Text style={{ color: colors.textMuted, fontSize: 12 }}>
+              {t('studio.focusMeta', { count: topology.allNodes.length, groups: topology.groups.length })}
+            </Text>
+          )}
         </View>
-
-        {/* Live legion-v3 4-action telemetry badges */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          {[
-            { key: 'dispatch', label: t('studio.actionDispatch', { count: topology.activeActions.dispatch }), color: colors.accent },
-            { key: 'ack', label: t('studio.actionAck', { count: topology.activeActions.ack }), color: colors.running },
-            { key: 'push', label: t('studio.actionPush', { count: topology.activeActions.push_branch }), color: colors.broadcast },
-            { key: 'merge', label: t('studio.actionMerge', { count: topology.activeActions.merge }), color: colors.blocked },
-          ].map(badge => (
-            <View
-              key={badge.key}
-              testID={`studio-action-pill-${badge.key}`}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 4,
-                paddingHorizontal: 7,
-                paddingVertical: 2,
-                borderRadius: radius.pill,
-                borderWidth: 1,
-                borderColor: colors.border,
-                backgroundColor: colors.card,
-              }}
-            >
-              <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: badge.color }} />
-              <Text style={{ color: colors.textSecondary, fontSize: 10, fontWeight: '500' }}>{badge.label}</Text>
-            </View>
-          ))}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Pressable testID="studio-find" accessibilityLabel={t('studio.find')} accessibilityRole="button"
+            accessibilityState={{ expanded: search !== null }} onPress={() => setSearch(search === null ? '' : null)}
+            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+              gap: 6, minHeight: 34, minWidth: 34, borderRadius: radius.item, paddingHorizontal: 8,
+              backgroundColor: pressed || search !== null ? colors.subtleFill : 'transparent' })}>
+            <Ionicons name="search-outline" size={16} color={colors.textSecondary} />
+            {viewport.width >= 700 && <Text style={{ color: colors.textSecondary, fontSize: 12 }}>{t('studio.find')}</Text>}
+          </Pressable>
+          <View style={{ flexDirection: 'row', alignItems: 'center', padding: 3, gap: 2,
+            backgroundColor: colors.subtleFill, borderRadius: radius.item }}>
+            {[false, true].map(all => (
+              <Pressable key={String(all)} testID={all ? 'studio-all' : 'studio-focus'} accessibilityRole="tab"
+                accessibilityState={{ selected: full === all }} onPress={() => { if (full !== all) { clear(); setShowAll(all); } }}
+                style={{ paddingHorizontal: 11, minHeight: 28, justifyContent: 'center',
+                  borderRadius: radius.item, backgroundColor: full === all ? colors.card : 'transparent' }}>
+                <Text style={{ color: full === all ? colors.text : colors.textSecondary, fontWeight: full === all ? '600' : '400', fontSize: 12 }}>
+                  {all ? t('studio.allNodes', { count: topology.allNodes.length }) : t('studio.focus')}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
         </View>
       </View>
+      {search !== null && (
+        <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 4, padding: 10 }}>
+          <Pressable onPress={() => setSearch(null)} accessible={false} style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 }} />
+          <View style={{ width: '100%', maxWidth: 348, alignSelf: 'flex-end', maxHeight: '100%', backgroundColor: colors.floatingBg,
+            borderRadius: radius.control, borderColor: colors.border, borderWidth: 1, padding: 8, gap: 6 }}>
+            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', paddingHorizontal: 9, backgroundColor: colors.subtleFill, borderRadius: radius.item,
+              borderWidth: 1, borderColor: searchFocused ? colors.accent : colors.border }}>
+              <Ionicons name="search-outline" size={16} color={colors.textSecondary} />
+              <TextInput testID="studio-find-input" value={search} autoFocus autoCapitalize="none" autoCorrect={false}
+                style={{ flex: 1, minWidth: 0, minHeight: 36, fontSize: 14, color: colors.text,
+                  ...(Platform.OS === 'web' ? { outlineStyle: 'none' } as object : {}) }}
+                onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)}
+                accessibilityLabel={t('studio.find')} placeholderTextColor={colors.textMuted} placeholder={t('studio.findHint')}
+                onChangeText={setSearch} onKeyPress={e => { if (e.nativeEvent.key === 'Escape') setSearch(null); }}
+                onSubmitEditing={() => { if (matches.length) focusNode(matches[0].nodeId); }} />
+              <Pressable accessibilityLabel={t('studio.closeSearch')} onPress={() => setSearch(null)} accessibilityRole="button" hitSlop={8}>
+                <Ionicons name="close" size={18} color={colors.textSecondary} />
+              </Pressable>
+            </View>
+            <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">
+              {matches.length ? matches.map(n => (
+                <Pressable key={n.nodeId} testID={`studio-found-${n.nodeId}`} accessibilityRole="button" onPress={() => focusNode(n.nodeId)}
+                  style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', minHeight: 42, gap: 10,
+                    paddingHorizontal: 9, borderRadius: radius.item, backgroundColor: pressed ? colors.rowHover : 'transparent' })}>
+                  <AliasAvatar alias={n.alias} size={26} fixedSize />
+                  <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, color: colors.text }}>{n.displayName}</Text>
+                  <Text numberOfLines={1} style={{ fontSize: 12, maxWidth: '42%', color: colors.textMuted }}>{n.alias === n.displayName ? n.code : n.alias}</Text>
+                </Pressable>
+              )) : <Text style={{ padding: 10, fontSize: 13, color: colors.textMuted }}>{t('studio.findEmpty')}</Text>}
+            </ScrollView>
+          </View>
+        </View>
+      )}
 
+      {!full ? (
+        <>
+          <StudioOverview topology={topology} selectedId={effectiveSelectedId} onSelect={onSelectMember} onClear={clear} />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, flexWrap: 'wrap',
+            paddingHorizontal: 16, paddingVertical: 11, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.card }}>
+            {[
+              { key: 'dispatch', label: t('studio.actionDispatch', { count: topology.activeActions.dispatch }), color: colors.accent },
+              { key: 'ack', label: t('studio.actionAck', { count: topology.activeActions.ack }), color: colors.running },
+              { key: 'push', label: t('studio.actionPush', { count: topology.activeActions.push_branch }), color: colors.broadcast },
+              { key: 'merge', label: t('studio.actionMerge', { count: topology.activeActions.merge }), color: colors.blocked },
+            ].map(badge => (
+              <View key={badge.key} testID={`studio-action-pill-${badge.key}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: badge.color }} />
+                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>{badge.label}</Text>
+              </View>
+            ))}
+            {viewport.width >= 540 ? (
+              <Text numberOfLines={1} style={{ color: colors.textMuted, fontSize: 12, flex: 1, textAlign: 'right' }}>
+                {t(topology.hasLiveFlow ? 'studio.focusHelp' : 'studio.focusEmpty')}
+              </Text>
+            ) : null}
+          </View>
+        </>
+      ) : <>
       {/* Scrollable + auto-scaled people-only topology stage */}
       <ScrollView
         style={{ flex: 1 }}
@@ -904,6 +952,7 @@ export default function StudioTopologyCanvas({
             : t('studio.canvasClickHint')}
         </Text>
       </View>
+      </>}
     </View>
   );
 }

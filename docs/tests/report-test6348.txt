@@ -1,0 +1,23 @@
+ANet 6348 · Studio large-network overview
+
+Reproduced a 344 px canvas and 792 px activity rail at 1200 × 834 in Chromium
+with 495 synthetic members in 45 groups, 495 requirements, and recent activity.
+The navigation rail accounts for 64 px. After the fix the map is 771 px wide
+and the activity content is 327 px wide. The remaining space is gaps and edges.
+
+Checks
+- npm run typecheck (Node 22) and Expo production web export passed.
+- Bun 1.3.14: Studio 5/5, canvas 8/8, activity and board 10/10, drive registry
+  12/12, UI scale 48/48, radius 30/30.
+- Registered Chromium drive tests/studio-overview-6348/drive.mjs passed with
+  synthetic sessions and 495 cards. It exercises the layout ratio, first-page
+  bounds, search, inspector, pagination, filter reset, offscreen owner focus and
+  switching to tabs in a short window.
+- Separate browser runs at 1200 × 834 light, 1440 × 900 dark, 960 × 640 English
+  and 1024 × 560 checked task paging, search via Enter, member and feed actions,
+  replay, zoom and the organization switcher. Also checked empty/no-event cases.
+- Overview uses up to seven members and only observed links. All members remain
+  accessible via search and the full map. Filters page the records returned by
+  the Hub. No changes to Hub APIs or client release metadata.
+
+Synthetic data only. No live telemetry, real accounts or native installers used.
