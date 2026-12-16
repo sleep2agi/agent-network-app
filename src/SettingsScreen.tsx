@@ -67,7 +67,7 @@ import { useEdgeSwipeBackBlock, useEdgeSwipeBackOverride } from './edge-swipe-ba
 import XiaomiGuideModal from './XiaomiGuideModal';
 import VoiceSettingsSection from './VoiceSettingsSection';
 import { HubStorageSettingsCard } from './HubStorageSettingsCard';
-import { getHubVoiceSnapshot, subscribeHubVoice } from './hub-voice';
+import { getHubVoiceSnapshot, hasHubVoiceSettings, subscribeHubVoice } from './hub-voice';
 import UiScaleSettings from './UiScaleSettings';
 import LanguageSettings from './LanguageSettings';
 import ThemeStylePicker from './ThemeStylePicker';
@@ -429,7 +429,7 @@ export default function SettingsScreen({
   const [manageDeptOpen, setManageDeptOpen] = useState(false);
   const hubVoice = useSyncExternalStore(subscribeHubVoice, getHubVoiceSnapshot, getHubVoiceSnapshot);
   const harmonyVoiceLocal = isHarmonyShell();
-  const voiceAvailableOnWeb = harmonyVoiceLocal || (hubVoice.supported && ((hubVoice.enabled && hubVoice.canUse) || hubVoice.canManage));
+  const voiceAvailableOnWeb = harmonyVoiceLocal || hasHubVoiceSettings(hubVoice);
   const filtered = useMemo(() => filterSettings(query, { localHub: !!localHub, users: usersAvailable, voice: voiceAvailableOnWeb, voiceLocal: harmonyVoiceLocal }, undefined, platform), [query, localHub, usersAvailable, voiceAvailableOnWeb, harmonyVoiceLocal, platform, language]);
   const searching = query.trim().length > 0;
   const visible = useMemo(() => visibleRowKeys(query, filtered), [query, filtered]);

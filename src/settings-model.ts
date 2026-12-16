@@ -122,7 +122,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
     label: '语音输入',
     icon: 'mic-outline',
     rows: [
-      { key: 'hub', label: '服务器统一语音服务', keywords: ['服务器', '统一', '共享', 'hub', '免配', '零配置', '语音', '语音识别', '豆包', 'asr', 'voice'], platforms: ['android', 'ios', 'desktop'] },
+      { key: 'hub', label: '服务器统一语音服务', keywords: ['服务器', '统一', '共享', 'hub', '免配', '零配置', '语音', '语音识别', '豆包', 'asr', 'voice', '语音模型', '语音生成', '朗读', '音色', 'tts', 'speech'], platforms: ['android', 'ios', 'desktop'] },
       { key: 'mode', label: '识别模型', keywords: ['流式', '边说边出字', '实时', '极速版', '录音文件', '识别模型', '识别模式', 'streaming', 'stream', 'flash', '语音'], platforms: ['android', 'ios', 'desktop'] },
       { key: 'credentials', label: '豆包语音 API Key', keywords: ['语音', '语音识别', '豆包', '火山', '火山引擎', 'asr', 'voice', 'api key', 'app id', 'access token', '旧版控制台', '开通', '麦克风', '按住说话'], platforms: ['android', 'ios', 'desktop'] },
       // 麦克风选择(MicDeviceSetting):桌面 webview 才有 getUserMedia 设备;手机原生录音不给选。

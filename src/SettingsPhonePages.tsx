@@ -43,6 +43,8 @@ import NotifyDiagnosticsPanel from './NotifyDiagnosticsPanel';
 import { persistUiScale, UiScalePreview } from './UiScaleSettings';
 import { DENSITY_OPTIONS, FONT_SIZE_OPTIONS, uiScale, uiScaleLayoutWide, uiScaleSummary } from './ui-scale';
 import { CONSOLE_HELP, useVoiceSettings, VOICE_UNSUPPORTED_TEXT } from './VoiceSettingsSection';
+import { hasHubVoiceSettings } from './hub-voice';
+import { SpeechSettings } from './SpeechSettings';
 import { HubVoiceEditPage, HubVoicePhoneGroup } from './HubVoiceSettingsCard';
 import { HubStorageEditPage, HubStoragePhoneGroup } from './HubStorageSettingsCard';
 import MicDeviceSetting from './MicDeviceSetting';
@@ -514,20 +516,23 @@ function VoicePhonePage({ ctx }: { ctx: PhonePagesCtx }) {
   if (ctx.detail === 'voiceHub') return <HubVoiceEditPage />;
   if (ctx.detail === 'voiceApiKey') return <VoiceApiKeyEditPage v={v} ctx={ctx} />;
   if (ctx.detail === 'voiceAdvanced') return <VoiceAdvancedEditPage v={v} ctx={ctx} />;
-  const hubAvailable = v.hubVoice.supported && (v.hubVoice.enabled || v.hubVoice.canManage);
+  const hubAvailable = hasHubVoiceSettings(v.hubVoice);
   const { show } = ctx;
   const { status } = v;
   const t = v.test;
   const testValue = t.kind === 'recording' ? tr('settings.copy.195', { v0: v.secondsLeft }) : t.kind === 'transcribing' ? tr('settings.copy.121') : '';
   const testFooter = (t.kind === 'recording' || t.kind === 'transcribing') && v.interim ? v.interim
-    : t.kind === 'done' ? `${t.text ? tr('settings.copy.196', { v0: t.via === 'stream' ? tr('settings.copy.122') : tr('settings.copy.123'), v1: t.text }) : tr('settings.copy.124')}${t.note ? `\n${t.note}` : ''}`
+    : t.kind === 'done' ? `${t.text ? tr('settings.copy.196', { v0: v.managed ? tr('speech.relayResult') : t.via === 'stream' ? tr('settings.copy.122') : tr('settings.copy.123'), v1: t.text }) : tr('settings.copy.124')}${t.note ? `\n${t.note}` : ''}`
       : t.kind === 'error' ? t.message
         : v.canTest ? tr('settings.copy.125') : tr('settings.copy.126');
   if (v.storage === 'unsupported') {
     if (!hubAvailable) return <SettingsGroup testID="voice-settings-unsupported" footer={tr(VOICE_UNSUPPORTED_TEXT)} />;
     return (
       <>
-        {show('voice', 'hub') ? <HubVoicePhoneGroup onOpenEdit={() => ctx.openDetail('voiceHub')} /> : null}
+        {show('voice', 'hub') ? <>
+          <SpeechSettings key={v.hubVoice.speech?.networkId} hub={v.hubVoice} personal={status.configured} />
+          {!v.hubVoice.speech?.asr && <HubVoicePhoneGroup onOpenEdit={() => ctx.openDetail('voiceHub')} />}
+        </> : null}
         {show('voice', 'mic') && Platform.OS === 'web' ? <MicDeviceSetting phone /> : null}
         {show('voice', 'test') ? (
           <SettingsGroup footer={testFooter} footerTone={t.kind === 'error' ? 'danger' : undefined} testID="voice-test-group">
@@ -547,15 +552,24 @@ function VoicePhonePage({ ctx }: { ctx: PhonePagesCtx }) {
     : tr('settings.copy.120');
   return (
     <>
-      {show('voice', 'hub') ? <HubVoicePhoneGroup onOpenEdit={() => ctx.openDetail('voiceHub')} /> : null}
-      {show('voice', 'mode') ? (
+      {show('voice', 'hub') ? <>
+          <SpeechSettings key={v.hubVoice.speech?.networkId} hub={v.hubVoice} personal={status.configured} />
+          {!v.hubVoice.speech?.asr && <HubVoicePhoneGroup onOpenEdit={() => ctx.openDetail('voiceHub')} />}
+        </> : null}
+      {show('voice', 'mode') && (!v.hubVoice.speech?.asr?.available || status.configured) ? (
         <SettingsGroup title={tr('settings.copy.127')} footer={modeNote.text} footerTone={modeNote.tone} testID="voice-mode">
           {v.choices.map(m => (
             <SettingsChoiceRow key={m} testID={`voice-mode-${m}`} label={settingsText(MODE_LABELS[m])} selected={v.mode === m || v.choices.length === 1} onPress={() => v.onPickMode(m)} />
           ))}
         </SettingsGroup>
       ) : null}
-      {show('voice', 'credentials') ? (
+      {show('voice', 'credentials') && v.managed ? (
+        <SettingsGroup footer={tr('speech.optionalNote')}>
+          <SettingsRow testID="speech-personal" label={tr('speech.optional')} value={tr(v.personalOpen ? 'speech.hide' : 'speech.open')}
+            onPress={() => v.openPersonal(!v.personalOpen)} />
+        </SettingsGroup>
+      ) : null}
+      {show('voice', 'credentials') && (!v.managed || v.personalOpen) ? (
         <>
           <SettingsGroup title={tr('settings.copy.128')} footer={credNote}>
             <SettingsRow

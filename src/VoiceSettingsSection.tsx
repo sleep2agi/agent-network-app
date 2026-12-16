@@ -23,8 +23,9 @@ import { openExternal } from './open-external';
 import { finishUtteranceWith, newUtterance } from './useVoiceInput';
 import { useVoiceRecorder } from './useVoiceRecorder';
 import MicDeviceSetting from './MicDeviceSetting';
+import { SpeechSettings } from './SpeechSettings';
 import { HubVoiceSettingsCard } from './HubVoiceSettingsCard';
-import { getHubVoiceSnapshot, hubVoiceReady, subscribeHubVoice } from './hub-voice';
+import { getHubVoiceSnapshot, hasHubVoiceSettings, hubVoiceReady, subscribeHubVoice } from './hub-voice';
 import { SettingsActionRow, SettingsCardContent, SettingsChoiceRow, SettingsControlRow, SettingsGroup } from './settings-kit';
 import { STREAM_DEFAULT_RESOURCE_ID, STREAM_RESOURCE_IDS } from './doubao-stream-protocol';
 import { MODE_LABELS, STREAM_UNAVAILABLE_HINT, streamingSupported, testFallbackNote, type VoiceMode, type VoicePlatform } from './voice-stream-policy';
@@ -67,6 +68,7 @@ export function useVoiceSettings() {
   const [creds, setCreds] = useState<VoiceCredentials | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [form, setForm] = useState<VoiceForm>(initialForm(null));
+  const [personalOpen, openPersonal] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const [saveMsg, setSaveMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -92,6 +94,8 @@ export function useVoiceSettings() {
   const status = voiceConfigStatus(creds);
   const credMode = creds ? authMode(creds) : (hubReady ? hubVoice.authMode : undefined);
   const canTest = status.configured || hubReady;
+  const managed = !status.configured && !!hubVoice.speech?.asr?.available;
+  useEffect(() => { openPersonal(false); }, [hubVoice.scopeKey]);
 
   const onSave = async () => {
     const r = mergeOnSave(creds, form);
@@ -125,7 +129,7 @@ export function useVoiceSettings() {
     // 测试按**所选识别模型**走,且流式不看「本次已记住不可用」:用户点测试就是想确认现在通不通。
     const route: VoiceMode = mode === 'stream' && streamingSupported(platform) ? 'stream' : 'flash';
     setInterim('');
-    const u = newUtterance(route, setInterim);
+    const u = newUtterance(route, setInterim, status.configured);
     utteranceRef.current = u;
     u.start();
     recorder.setChunkListener(u.route === 'stream' ? u.onChunk : null);
@@ -143,7 +147,7 @@ export function useVoiceSettings() {
         try {
           const r = await finishUtteranceWith(u, captured);
           if (route === 'stream' && r.via === 'stream') clearStreamUnavailable();
-          setTest({ kind: 'done', text: r.text, via: r.via, note: testFallbackNote(route, r, status.configured ? status.streamResourceId : (hubVoice.streamResourceId || STREAM_DEFAULT_RESOURCE_ID), credMode) });
+          setTest({ kind: 'done', text: r.text, via: r.via, note: testFallbackNote(u.route, r, status.configured ? status.streamResourceId : (hubVoice.streamResourceId || STREAM_DEFAULT_RESOURCE_ID), credMode) });
         } catch (e) {
           const err = e instanceof AsrError ? e : new AsrError('upstream_error');
           setTest({ kind: 'error', message: asrErrorMessage(err.code, err.upstream, credMode) });
@@ -160,7 +164,7 @@ export function useVoiceSettings() {
   const testBusy = test.kind === 'recording' || test.kind === 'transcribing';
   const secondsLeft = test.kind === 'recording' ? Math.max(0, Math.ceil((test.until - Date.now()) / 1000)) : 0;
 
-  return { storage, platform, hubVoice, hubReady, canTest, mode, unavailable, interim, creds, loaded, form, setForm, advanced, setAdvanced, saveMsg, busy, test, status, onSave, onClear, onTest, onPickMode, choices, setConsole, savedIs, testBusy, secondsLeft };
+  return { storage, platform, hubVoice, hubReady, canTest, managed, personalOpen, openPersonal, mode, unavailable, interim, creds, loaded, form, setForm, advanced, setAdvanced, saveMsg, busy, test, status, onSave, onClear, onTest, onPickMode, choices, setConsole, savedIs, testBusy, secondsLeft };
 }
 
 export const VOICE_UNSUPPORTED_TEXT = 'settings.copy.228';
@@ -168,10 +172,10 @@ export const voiceStorageLabel = (storage: string) => storage === 'keychain' ? t
 
 export default function VoiceSettingsSection({ showHub = true, showCredentials = true, showTest = true, showMode = true, showMic = true }: { showHub?: boolean; showCredentials?: boolean; showTest?: boolean; showMode?: boolean; showMic?: boolean }) {
   useTranslation();
-  const { storage, platform, hubVoice, canTest, mode, unavailable, interim, loaded, form, setForm, advanced, setAdvanced, saveMsg, busy, test, status, onSave, onClear, onTest, onPickMode, choices, setConsole, savedIs, testBusy, secondsLeft } = useVoiceSettings();
+  const { storage, platform, hubVoice, canTest, managed, personalOpen, openPersonal, mode, unavailable, interim, loaded, form, setForm, advanced, setAdvanced, saveMsg, busy, test, status, onSave, onClear, onTest, onPickMode, choices, setConsole, savedIs, testBusy, secondsLeft } = useVoiceSettings();
 
   if (storage === 'unsupported') {
-    const hubAvailable = hubVoice.supported && (hubVoice.enabled || hubVoice.canManage);
+    const hubAvailable = hasHubVoiceSettings(hubVoice);
     if (!hubAvailable) {
       return (
         <SettingsGroup testID="voice-settings-unsupported">
@@ -181,7 +185,10 @@ export default function VoiceSettingsSection({ showHub = true, showCredentials =
     }
     return (
       <View testID="voice-settings">
-        {showHub ? <HubVoiceSettingsCard /> : null}
+        {showHub ? <>
+          <SpeechSettings key={hubVoice.speech?.networkId} hub={hubVoice} personal={status.configured} />
+          {!hubVoice.speech?.asr && <HubVoiceSettingsCard />}
+        </> : null}
         {showMic && Platform.OS === 'web' ? <SettingsGroup><SettingsCardContent><MicDeviceSetting /></SettingsCardContent></SettingsGroup> : null}
         {showTest ? (
           <SettingsGroup testID="voice-test-group">
@@ -196,7 +203,7 @@ export default function VoiceSettingsSection({ showHub = true, showCredentials =
             />
             {test.kind === 'done' ? (
               <SettingsCardContent>
-                <Text style={styles.result} testID="voice-test-result">{test.text ? tr('settings.copy.196', { v0: tr('settings.copy.123'), v1: test.text }) : tr('settings.copy.124')}</Text>
+                <Text style={styles.result} testID="voice-test-result">{test.text ? tr('settings.copy.196', { v0: managed ? tr('speech.relayResult') : tr('settings.copy.123'), v1: test.text }) : tr('settings.copy.124')}</Text>
               </SettingsCardContent>
             ) : null}
             {test.kind === 'error' ? <SettingsCardContent><Text style={[styles.result, styles.error]} testID="voice-test-error">{test.message}</Text></SettingsCardContent> : null}
@@ -208,7 +215,8 @@ export default function VoiceSettingsSection({ showHub = true, showCredentials =
 
   return (
     <View testID="voice-settings">
-      {showMode ? (
+      {showHub && <SpeechSettings key={hubVoice.speech?.networkId} hub={hubVoice} personal={status.configured} />}
+      {showMode && (!hubVoice.speech?.asr?.available || status.configured) ? (
         // v2(#427):识别方式 = 设置积木的单选行(✓ 在右侧同一列),说明放在卡片下面。
         <SettingsGroup
           title={tr('settings.copy.127')}
@@ -224,8 +232,13 @@ export default function VoiceSettingsSection({ showHub = true, showCredentials =
         </SettingsGroup>
       ) : null}
 
-      {showCredentials ? (
-        <SettingsGroup footer={`${tr('settings.copy.242')}${voiceStorageLabel(storage)}${tr('settings.copy.243')}`} testID="voice-credentials">
+      {showCredentials && managed ? <SettingsGroup>
+        <SettingsActionRow label={tr('speech.optional')} subtitle={tr('speech.optionalNote')}
+          action={tr(personalOpen ? 'speech.hide' : 'speech.open')} onPress={() => openPersonal(!personalOpen)}
+          buttonTestID="speech-personal" testID="speech-personal-row" />
+      </SettingsGroup> : null}
+      {showCredentials && (!managed || personalOpen) ? (
+        <SettingsGroup title={managed ? tr('speech.personalHeading') : undefined} footer={`${tr('settings.copy.242')}${voiceStorageLabel(storage)}${tr('settings.copy.243')}`} testID="voice-credentials">
           <SettingsControlRow
             label={tr('settings.copy.24')}
             subtitle={status.configured && (status.console === 'old' || status.customEndpoint || status.customStreamEndpoint)
@@ -372,7 +385,7 @@ export default function VoiceSettingsSection({ showHub = true, showCredentials =
         <SettingsGroup testID="voice-test-group">
           <SettingsActionRow
             label={tr('settings.copy.133')}
-            subtitle={`${tr('settings.copy.245')}${mode === 'stream' && streamingSupported(platform) ? tr('settings.copy.246') : ''}。`}
+            subtitle={`${tr('settings.copy.245')}${!managed && mode === 'stream' && streamingSupported(platform) ? tr('settings.copy.246') : ''}。`}
             action={test.kind === 'recording' ? tr('settings.copy.195', { v0: secondsLeft }) : test.kind === 'transcribing' ? tr('settings.copy.121') : tr('settings.copy.244')}
             disabled={testBusy || !canTest}
             onPress={() => void onTest()}
@@ -382,7 +395,7 @@ export default function VoiceSettingsSection({ showHub = true, showCredentials =
           {(test.kind === 'recording' || test.kind === 'transcribing') && interim ? <SettingsCardContent><Text style={[styles.result, styles.interim]} testID="voice-test-interim">{interim}</Text></SettingsCardContent> : null}
           {test.kind === 'done' ? (
             <SettingsCardContent>
-              <Text style={styles.result} testID="voice-test-result">{test.text ? tr('settings.copy.196', { v0: test.via === 'stream' ? tr('settings.copy.122') : tr('settings.copy.123'), v1: test.text }) : tr('settings.copy.124')}</Text>
+              <Text style={styles.result} testID="voice-test-result">{test.text ? tr('settings.copy.196', { v0: managed ? tr('speech.relayResult') : test.via === 'stream' ? tr('settings.copy.122') : tr('settings.copy.123'), v1: test.text }) : tr('settings.copy.124')}</Text>
               {test.note ? <Text style={[styles.hint, styles.warn]} testID="voice-test-note">{test.note}</Text> : null}
             </SettingsCardContent>
           ) : null}
@@ -391,7 +404,7 @@ export default function VoiceSettingsSection({ showHub = true, showCredentials =
       ) : null}
 
       {/* 服务器统一语音服务放在桌面语音区块底部，避免管理员表单或状态卡片挤占上方麦克风选择行的视口空间。 */}
-      {showHub ? <HubVoiceSettingsCard /> : null}
+      {showHub && !hubVoice.speech?.asr ? <HubVoiceSettingsCard /> : null}
     </View>
   );
 }

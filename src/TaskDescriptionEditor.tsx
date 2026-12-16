@@ -265,6 +265,7 @@ export default function TaskDescriptionEditor({ cfg, value, onChange, pointer, t
   const measureOriginRef = useRef<(() => void) | null>(null);
   const showNotice = (text: string) => setNotice(pointer ? desktopVoiceNotice(text) : text);
   const voice = useVoiceInput({
+    cfg,
     onInsert: text => {
       const source = sourceRef.current;
       const rich = richActive.current ? richRef.current : null;

@@ -360,6 +360,7 @@ import SideThreadDrawer, { type SideThreadLaunch } from './SideThreadDrawer';
 import { nextPlusPanel, plusPanelHeight, plusPanelItems, type PlusItemKey, type PlusPanelEvent } from './composer-plus-panel';
 import { useVoiceInput } from './useVoiceInput';
 import { afterRecognized, showVoiceDraftCard, toggleComposerInputMode, type ComposerInputMode, type ComposerModeTransition } from './voice-input-model';
+import { SpeechPlayback } from './SpeechPlayback';
 import { ComposerModeToggle, VOICE_DRAFT_CARD_BLOCK_MAX, VoiceDraftCard, VoiceHoldBar, VoiceHoldOverlay, VoiceRecordingOverlay, VoiceSettingsPrompt } from './VoiceInputUI';
 import { DesktopMicButton, DesktopVoiceBar } from './DesktopVoiceBar';
 import { DESKTOP_CLICK_EVENT, desktopVoiceNotice, micClickAction, showVoiceBar, voiceSurface } from './desktop-voice-bar-model';
@@ -1477,6 +1478,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const rootOriginRef = useRef({ x: 0, y: 0 });
   const measureRootOrigin = () => originProbeRef.current?.measureInWindow((x, y) => { rootOriginRef.current = { x, y }; });
   const voice = useVoiceInput({
+    cfg,
     onInsert: text => {
       insertVoiceText(text);
     },
@@ -7113,6 +7115,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                 <Ionicons name="close" size={20} color={colors.textMuted} />
               </Pressable>
             </View>
+            {expandFor ? <SpeechPlayback cfg={cfg} inset={spacing.lg} text={cleanAttachmentDebugText(parseQuoted(expandFor.text).body || expandFor.text)} /> : null}
             <ScrollView style={styles.expandScroll} contentContainerStyle={styles.expandContent}>
               <MarkdownMessage>{cleanAttachmentDebugText(parseQuoted(expandFor?.text ?? '').body || (expandFor?.text ?? ''))}</MarkdownMessage>
             </ScrollView>

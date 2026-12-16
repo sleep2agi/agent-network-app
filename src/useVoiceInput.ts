@@ -17,14 +17,18 @@ import { installVoiceSim, voiceSimStore } from './voice-sim';
 import * as Haptics from 'expo-haptics';
 import { Platform } from 'react-native';
 import { useVoiceRecorder, type Captured } from './useVoiceRecorder';
-import { pcmChunksToWav } from './voice-wav';
+import { bytesToBase64, pcmChunksToWav } from './voice-wav';
 import type { VoiceCredentials } from './voice-credentials-model';
 import { StreamingAsrSession, type WsFactory, type WsLike } from './doubao-stream';
 import { Utterance } from './voice-utterance';
 import { chooseRoute, STREAM_UNAVAILABLE_HINT, type UtteranceResult, type VoiceMode } from './voice-stream-policy';
 import { authMode } from './voice-credentials-model';
 import { currentVoiceMode, loadVoiceMode, markStreamUnavailable, streamUnavailable, voicePlatform } from './voice-prefs';
-import { ensureHubVoiceCredentials, getHubVoiceSnapshot, hubVoiceReady, subscribeHubVoice } from './hub-voice';
+import { t } from './i18n';
+import './i18n-hub-voice';
+import { runSpeechModel, type SpeechUse } from './hub-speech-api';
+import type { HubConfig } from './api';
+import { speechForAccount, captureSpeech, ensureHubVoiceCredentials, getHubVoiceSnapshot, hubVoiceReady, subscribeHubVoice } from './hub-voice';
 
 export const LIMITS = { minSeconds: MIN_UTTERANCE_SECONDS, maxSeconds: MAX_UTTERANCE_SECONDS };
 
@@ -61,14 +65,40 @@ export function currentRoute(mode: VoiceMode = currentVoiceMode()): VoiceMode {
   return chooseRoute({ mode, platform: voicePlatform(), streamUnavailable: !!streamUnavailable() });
 }
 
+const managed = new WeakMap<Utterance, { session: SpeechUse; stop: AbortController }>();
+
+async function recognizeViaHub(use: { session: SpeechUse; stop: AbortController }, captured: Captured) {
+  const { wav, seconds } = pcmChunksToWav(captured.chunks, captured.sampleRate, captured.channels);
+  if (seconds > MAX_UTTERANCE_SECONDS + 1) throw new AsrError('too_long');
+  if (seconds < MIN_UTTERANCE_SECONDS) throw new AsrError('too_short');
+  try {
+    // A personal credential may have finished loading after the press.
+    // Never send this recording to a different route in that case.
+    if (await loadVoiceCredentials()) throw Error('voice_changed');
+    return await runSpeechModel(use.session, bytesToBase64(wav), use.stop.signal);
+  } catch (e) {
+    const code = e instanceof Error ? e.message : '';
+    if (code === 'rate_limited') throw new AsrError('rate_limited');
+    if (code === 'timed_out') throw new AsrError('timeout');
+    const reason = code === 'no_speech' ? 'silent' :
+      code === 'permission_denied' || code === 'voice_changed' ? 'changed' : 'asrError';
+    throw new AsrError('upstream_error', t('speech.' + reason));
+  }
+}
+
 /** 新建一句话的编排器。设置页「测试」和聊天页共用（流式与极速版均自动兼容 Hub 发放 Key）。 */
-export function newUtterance(route: VoiceMode, onInterim: (text: string) => void): Utterance {
-  return new Utterance({
-    route,
+export function newUtterance(route: VoiceMode, onInterim: (text: string) => void, personal = getConfigured()): Utterance {
+  const session = !personal && captureSpeech('asr');
+  const stop = new AbortController();
+  const u = new Utterance({
+    route: session ? 'flash' : route,
+    onCancel: () => stop.abort(),
     loadCreds: loadEffectiveVoiceCredentials,
     openSession: (creds, cb) => new StreamingAsrSession(creds, { wsFactory: nativeWsFactory, onInterim: cb }),
     onInterim,
   });
+  if (session) managed.set(u, { session, stop });
+  return u;
 }
 
 /** 松手:流式终稿,失败则用整段录音走极速版。失败原因要记住时顺手记下。 */
@@ -77,6 +107,8 @@ export async function finishUtteranceWith(u: Utterance, captured: Captured | nul
   const r = await u.finish(
     async () => {
       if (!captured) throw new AsrError('too_short');
+      const use = managed.get(u);
+      if (use) return recognizeViaHub(use, captured);
       return transcribeCaptured(await loadEffectiveVoiceCredentials(), captured);
     },
     (failure, upstream) => markStreamUnavailable(failure, upstream),
@@ -97,6 +129,7 @@ export type VoiceInput = {
   /** 本平台是否提供语音输入(纯网页没有安全存储 → 不显示麦克风)。 */
   available: boolean;
   configured: boolean;
+  sourceLabel?: string;
   state: VoiceState;
   level: number;
   elapsedMs: number;
@@ -128,6 +161,7 @@ const simSnapshot = () => voiceSimStore.get();
 export type VoiceZoneAt = (pageX: number, pageY: number, prev: VoiceZone) => VoiceZone | null;
 
 export function useVoiceInput(opts: {
+  cfg?: HubConfig;
   onInsert: (text: string) => void;
   onNotice: (text: string) => void;
   zoneAt?: VoiceZoneAt;
@@ -140,7 +174,8 @@ export function useVoiceInput(opts: {
   const sim = useSyncExternalStore(VOICE_SIM ? voiceSimStore.subscribe : noSim, simSnapshot, simSnapshot);
   const localConfigured = useSyncExternalStore(subscribeConfigured, getConfigured, getConfigured);
   const hubVoice = useSyncExternalStore(subscribeHubVoice, getHubVoiceSnapshot, getHubVoiceSnapshot);
-  const hubConfigured = hubVoiceReady(hubVoice);
+  const sameNetwork = !hubVoice.speech?.asr || !opts.cfg || speechForAccount(opts.cfg);
+  const hubConfigured = sameNetwork && hubVoiceReady(hubVoice);
   const configured = localConfigured || hubConfigured;
   const [state, setState] = useState<VoiceState>(IDLE);
   const stateRef = useRef<VoiceState>(IDLE);
@@ -231,6 +266,14 @@ export function useVoiceInput(opts: {
     return () => clearInterval(id);
   }, [recording]);
 
+  useEffect(() => {
+    const u = utteranceRef.current;
+    if (u && managed.has(u) && (!sameNetwork || !managed.get(u)?.session.current())) {
+      u.cancel();
+      dispatch({ type: 'terminate' });
+    }
+  }, [sameNetwork, hubVoice.speech]);
+
   // 预读模式(第一句之前就把存储里的选择读进内存,currentRoute 同步可用)。
   useEffect(() => { void loadVoiceMode(); }, []);
   // 离开聊天页时关掉还开着的连接。
@@ -247,6 +290,8 @@ export function useVoiceInput(opts: {
   return {
     available,
     configured,
+    sourceLabel: sameNetwork && !localConfigured && hubVoice.speech?.asr?.available
+      ? t('speech.recording', { name: hubVoice.speech.asr.label }) : undefined,
     state,
     level: VOICE_SIM && sim.level !== null ? sim.level : recorder.level,
     elapsedMs: recording ? Math.max(0, now - state.startedAt) : 0,
@@ -261,7 +306,7 @@ export function useVoiceInput(opts: {
       onResponderGrant: (e) => {
         startYRef.current = e.nativeEvent.pageY;
         setSettingsPrompt(false);
-        dispatch({ type: 'press', configured: getConfigured() || hubVoiceReady(), now: Date.now() });
+        dispatch({ type: 'press', configured: getConfigured() || (sameNetwork && hubVoiceReady()), now: Date.now() });
       },
       onResponderMove: (e) => {
         const zone = optsRef.current.zoneAt?.(e.nativeEvent.pageX, e.nativeEvent.pageY, zoneOfPhase(stateRef.current.phase)) ?? null;
