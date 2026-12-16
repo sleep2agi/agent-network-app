@@ -65,7 +65,7 @@ registerTranslations({
   'speech.silent': ['没有听清，请靠近麦克风再说一次', 'No speech detected. Try speaking closer to the microphone.'],
   'speech.changed': ['语音授权已变化，请重新检查设置', 'Voice access changed. Check your settings.'],
   'speech.asrError': ['Hub 识别失败，请管理员检查服务和模型', 'Hub transcription failed. Ask your admin to check the service and model.'],
-  'speech.asrIntro': ['成员按住麦克风说话，松手后得到文字。有个人配置时优先使用个人配置。', 'Hold the mic and release to transcribe. Personal settings take priority.'],
+  'speech.asrIntro': ['成员在聊天框录音，文字先填入草稿。如已配置个人语音服务，会优先使用它。', 'Record in chat to insert a transcript into the draft. Personal settings take priority.'],
   'speech.ttsIntro': ['成员打开消息的「放大阅读」，点「朗读」即可听到 AI 合成语音。', 'Open a message in expanded view and tap Read aloud to hear AI-generated speech.'],
   'speech.source': ['语音服务', 'Service'],
   'speech.model': ['模型', 'Model'],
