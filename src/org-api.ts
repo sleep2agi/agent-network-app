@@ -62,8 +62,10 @@ const net = (id: string) => encodeURIComponent(id);
 /** null = 这个 Hub 还没有组织架构(旧 Hub)。 */
 export async function fetchOrg(cfg: HubConfig, networkId: string): Promise<OrgData | null> {
   try {
-    const d = await call<{ departments?: Department[]; members?: OrgData['members'] }>(cfg, `/api/networks/${net(networkId)}/departments`);
-    return { departments: Array.isArray(d.departments) ? d.departments : [], members: Array.isArray(d.members) ? d.members : [] };
+    const d = await call<{ network_id?: string; departments?: Department[]; members?: OrgData['members'] }>(cfg, `/api/networks/${net(networkId)}/departments`);
+    if (d.network_id != null && d.network_id !== networkId) throw new Error('wrong_org_network');
+    if (!Array.isArray(d.departments) || d.departments.some(dept => !dept?.id || typeof dept.name !== 'string')) throw new Error('invalid_departments');
+    return { departments: d.departments, members: Array.isArray(d.members) ? d.members : [] };
   } catch (e) {
     if (e instanceof OrgRequestError && (e.status === 404 || e.status === 405)) return null;
     throw e;

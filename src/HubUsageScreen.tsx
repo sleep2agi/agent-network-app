@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { fetchHubNodes, type HubConfig } from './api';
@@ -10,10 +10,12 @@ import './i18n-hub-usage';
 import './i18n-chat';
 import { Ionicons } from './icons';
 import { PANE_BACK_TEST_ID, paneShowsBack } from './pane-header';
+import { UsageScopeBar, UsageScopePicker, useUsageTrees } from './HubUsageScope';
+import { allUsage, groupUsage, scopeUsage, type UsageAxis, type UsageItem, type UsageSelection, type UsageView } from './hub-usage-groups';
 import { readUsage, resolveUsageNetwork, UsageHttpError } from './hub-usage-api';
 import {
   compactUsage, parseUsageModels, parseUsageReport, summarizeUsage, visibleUsageRows,
-  type Counts, type RankedUsageRow, type UsageDirectory, type UsageFilter, type UsageHours, type UsageRow,
+  type Counts, type UsageDirectory, type UsageFilter, type UsageHours, type UsageRow,
 } from './hub-usage-model';
 
 type Props = { cfg: HubConfig; onBack?: () => void; desktop?: boolean };
@@ -41,6 +43,7 @@ function UsagePage({ cfg, onBack, desktop }: Props) {
   const [tick, setTick] = useState(0);
   const [width, setWidth] = useState(0);
   const [network, setNetwork] = useState('');
+  const lastNetwork = useRef('');
   const [directory, setDirectory] = useState<UsageDirectory | null>();
   const [rows, setRows] = useState<UsageRow[] | null>(null);
   const [error, setError] = useState('');
@@ -49,6 +52,9 @@ function UsagePage({ cfg, onBack, desktop }: Props) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [filter, setFilter] = useState<UsageFilter>('reported');
   const [searching, setSearching] = useState(false);
+  const [view, setView] = useState<UsageView>('node');
+  const [picker, setPicker] = useState<UsageAxis | null>(null);
+  const [selection, setSelection] = useState<UsageSelection>(allUsage);
   const [showExact, setShowExact] = useState(false);
   const { fontMultiplier, denseFontMultiplier } = uiScale();
   const wide = width >= (language === 'zh' ? 660 : 740) * denseFontMultiplier;
@@ -75,6 +81,12 @@ function UsagePage({ cfg, onBack, desktop }: Props) {
       if (!active) return;
       if (!id) { setError('hubUsage.choose'); return; }
       if (id !== network) setDirectory(undefined);
+      // Implicit network selection may change on refresh without remounting this page.
+      if (lastNetwork.current && lastNetwork.current !== id) {
+        clear();
+        setAscending(false);
+      }
+      lastNetwork.current = id;
       setNetwork(id);
       const raw = await readUsage(cfg, id, hours, ctrl.signal);
       if (active) setRows(parseUsageReport(raw, id, hours));
@@ -96,13 +108,35 @@ function UsagePage({ cfg, onBack, desktop }: Props) {
     return () => { active = false; };
   }, [cfg.serverUrl, cfg.token, network, tick]);
 
-  const report = useMemo(() => summarizeUsage(rows ?? [], directory ?? [], network), [rows, directory, network]);
+  const full = useMemo(() => summarizeUsage(rows ?? [], directory ?? [], network), [rows, directory, network]);
+  const { trees, problem, unavailable } = useUsageTrees(cfg, network, tick, directory, full.rows, selection, view);
+  const scoped = !!(selection.org || selection.team);
+  const report = useMemo(() => scopeUsage(full, trees, selection), [full, trees, selection]);
+  const byNode = view === 'node';
+  const ranked = useMemo<UsageItem[]>(() => {
+    if (byNode) return report.rows;
+    const tree = trees[view];
+    return tree ? groupUsage(report, tree, selection[view]) : [];
+  }, [report, view, trees, selection]);
+  const changeView = (next: UsageView) => {
+    setView(next);
+    setExpanded(null);
+    setQuery('');
+    setSearching(false);
+    setFilter('reported');
+  };
+  const pick = (axis: UsageAxis, key: string | null) => {
+    setPicker(null);
+    setSelection(prev => ({ ...prev, [axis]: key }));
+    changeView(view);
+  };
+  const clear = () => { setPicker(null); setSelection(allUsage); changeView('node'); };
   const { reported, totals } = report;
   // The directory loads independently. Never imply "0 missing" before it arrives.
   const count = { reported, all: report.rows.length, missing: report.rows.length - reported };
   const scope: UsageFilter = !directory ? 'reported' : count[filter] ? filter : 'all';
-  const visible = useMemo(() => visibleUsageRows(report.rows, query, ascending, scope),
-    [report.rows, query, ascending, scope]);
+  const visible = useMemo(() => visibleUsageRows(ranked, query, ascending, byNode ? scope : 'all'),
+    [ranked, query, ascending, byNode, scope]);
   const busy = !rows && !error;
   const selectFilter = (next: UsageFilter) => {
     setExpanded(null);
@@ -140,12 +174,13 @@ function UsagePage({ cfg, onBack, desktop }: Props) {
     </View>
   );
 
+  const searchLabel = t(byNode ? 'hubUsage.search' : 'hubUsage.search.' + view);
   const search = (
     <View style={[s.search, wide && s.searchWide]}>
       <Ionicons name="search-outline" size={17} color={colors.textSecondary} />
       <TextInput testID="usage-search" style={[s.flex, s.field]} value={query} autoFocus={!wide}
         onChangeText={text => { setQuery(text); setExpanded(null); }} returnKeyType="search"
-        autoCorrect={false} autoCapitalize="none" placeholder={t('hubUsage.search')} accessibilityLabel={t('hubUsage.search')}
+        autoCorrect={false} autoCapitalize="none" placeholder={searchLabel} accessibilityLabel={searchLabel}
         placeholderTextColor={colors.textSecondary} />
       {!!query && <Pressable style={s.icon} accessibilityRole="button" accessibilityLabel={t('hubUsage.clear')}
         testID="usage-clear" onPress={() => setQuery('')}>
@@ -157,14 +192,14 @@ function UsagePage({ cfg, onBack, desktop }: Props) {
   const actions = (
     <View style={s.actions}>
       {wide ? search : <Pressable accessibilityRole="button" testID="usage-toggle-search"
-        accessibilityLabel={t(searchVisible ? 'hubUsage.cancelSearch' : 'hubUsage.search')}
+        accessibilityLabel={searchVisible ? t('hubUsage.cancelSearch') : searchLabel}
         accessibilityState={{ expanded: searchVisible }} aria-expanded={searchVisible}
         onPress={() => { setSearching(!searchVisible); setQuery(''); }}
         style={({ pressed }) => [s.icon, pressed && s.pressed]}>
         <Ionicons name={searchVisible ? 'close' : 'search-outline'} size={19}
           color={searchVisible ? colors.accent : colors.textSecondary} />
       </Pressable>}
-      {scope !== 'missing' && reported > 1 ? (
+      {(byNode ? scope !== 'missing' && reported > 1 : ranked.filter(r => r.counts).length > 1) ? (
         <Pressable accessibilityRole="button" accessibilityLabel={sortLabel} testID="usage-sort"
           onPress={() => setAscending(a => !a)} style={({ pressed }) => [s.sort, pressed && s.pressed]}>
           {wide && <Text dense style={s.muted}>{sortLabel}</Text>}
@@ -180,11 +215,27 @@ function UsagePage({ cfg, onBack, desktop }: Props) {
   );
   const summary = (
     <View style={s.overview}>
-      <Overview totals={totals} reported={reported} wide={wide} narrow={narrow} s={s}
+      <UsageScopeBar view={view} selection={selection} trees={trees} width={width} wide={wide}
+        changeView={changeView} setPicker={setPicker} clear={clear} />
+      {problem ? <View style={s.message} testID="usage-scope-problem">
+        <Text style={s.notice}>{t(problem)}</Text>
+        {problem !== 'hubUsage.scopeLoading' && <View style={s.line}>
+          <Pressable style={s.retry} onPress={clear} accessibilityRole="button" testID="usage-return-all">
+            <Text style={s.activeLabel}>{t('hubUsage.returnToNodes')}</Text>
+          </Pressable>
+          <Pressable style={s.retry} onPress={() => refresh(hours)} accessibilityRole="button">
+            <Text style={s.activeLabel}>{t('hubUsage.retry')}</Text>
+          </Pressable>
+        </View>}
+      </View> : <>
+      <Overview scoped={scoped} totals={totals} reported={reported} wide={wide} width={width} s={s}
         expanded={showExact} toggle={() => setShowExact(v => !v)} />
       {!directory && <Text style={s.muted}>{t(directory === null ? 'hubUsage.directory' : 'hubUsage.directoryLoading')}</Text>}
       <View style={s.toolbar}>
-        <View testID="usage-coverage" accessibilityRole="tablist" style={[s.filters, wide && s.filtersWide, narrow && s.filtersTight]}>
+        {!byNode ? <View style={[s.flex, s.nameColumn]}>
+          <Text dense style={s.name} testID="usage-group-coverage">{t('hubUsage.coverage', { reported, total: count.all })}</Text>
+          <Text dense style={s.muted}>{t('hubUsage.includingChildren')}</Text>
+        </View> : <View testID="usage-coverage" accessibilityRole="tablist" style={[s.filters, wide && s.filtersWide, narrow && s.filtersTight]}>
           {(directory ? filters : filters.slice(0, 1)).map(key => {
             const active = key === scope;
             const disabled = !count[key];
@@ -198,37 +249,49 @@ function UsagePage({ cfg, onBack, desktop }: Props) {
               </Pressable>
             );
           })}
-        </View>
+        </View>}
         {actions}
       </View>
       {!wide && searchVisible ? <View style={s.searchWrap}>{search}</View> : null}
       {wide && visible.length > 0 ? <View style={s.tableLabels}>
-        <Text style={[s.flex, s.muted]}>{t('hubUsage.node')}</Text>
+        <Text style={[s.flex, s.muted]}>{t('hubUsage.view.' + view)}</Text>
         {([...metrics, 'amount'] as const).map(k => (
           <Text dense key={k} style={[s.muted, s.heading]}>{t(`hubUsage.${k}`)}</Text>
         ))}
-        <Text dense style={[s.muted, s.shareColumn, s.right]}>{t('hubUsage.share')}</Text>
+        <Text dense style={[s.muted, s.shareColumn, s.right]}>{t(scoped ? 'hubUsage.inScope' : 'hubUsage.share')}</Text>
         <View style={s.chevron} />
       </View> : null}
+      </>}
     </View>
   );
   return (
     <View testID="hub-usage" style={s.root} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
       <View style={[s.page, narrow && s.narrowPage]}>
         {header}
-        {rows ? <FlatList<RankedUsageRow> testID="usage-list" keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
-          style={s.flex} contentContainerStyle={s.list} data={visible} keyExtractor={row => row.id}
+        {rows ? <FlatList<UsageItem> key={JSON.stringify([view, selection.org, selection.team])} testID="usage-list" keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+          style={s.flex} contentContainerStyle={s.list} data={problem ? [] : visible} keyExtractor={row => view + ':' + row.id}
           ListHeaderComponent={summary}
-          ListEmptyComponent={query.trim() ? <View style={s.message}>
+          ListEmptyComponent={problem ? null : query.trim() ? <View style={s.message}>
             <Text style={s.notice}>{t('hubUsage.empty')}</Text>
-            {!visible.length && directory && scope !== 'all' && visibleUsageRows(report.rows, query, false).length > 0 &&
+            {byNode && !visible.length && directory && scope !== 'all' && visibleUsageRows(report.rows, query, false).length > 0 &&
               <Pressable style={s.retry} testID="usage-search-all" accessibilityRole="button" onPress={() => selectFilter('all')}>
                 <Text style={s.activeLabel}>{t('hubUsage.searchAll')}</Text>
               </Pressable>}
+          </View> : scoped ? <View style={s.message} testID="usage-empty-scope">
+            <Text style={s.notice}>{t('hubUsage.noMembers')}</Text>
+            <Pressable accessibilityRole="button" style={s.retry} onPress={clear}>
+              <Text style={s.activeLabel}>{t('hubUsage.returnToNodes')}</Text>
+            </Pressable>
           </View> : null}
           renderItem={({ item, index }) => <NodeRow row={item} network={network} hours={hours} cfg={cfg} total={totals.total}
             s={s} wide={wide} first={index === 0} last={index === visible.length - 1} open={expanded === item.id}
-            toggle={() => setExpanded(v => v === item.id ? null : item.id)} />}
+            toggle={() => {
+              if (!byNode && item.group) {
+                setSelection(prev => ({ ...prev, [view]: item.id }));
+                changeView('node');
+                if (!item.counts) setFilter('all');
+              } else setExpanded(v => v === item.id ? null : item.id);
+            }} />}
         /> : (
           <View style={s.message} testID={error ? 'usage-error' : 'usage-loading'}>
             <Text accessibilityLiveRegion="polite" style={s.notice}>{t(error || 'hubUsage.loading')}</Text>
@@ -238,26 +301,30 @@ function UsagePage({ cfg, onBack, desktop }: Props) {
           </View>
         )}
       </View>
+      {picker && <UsageScopePicker picker={picker} selection={selection} trees={trees} unavailable={unavailable}
+        close={() => setPicker(null)} pick={pick} />}
     </View>
   );
 }
 
-
-function Overview({ totals, reported, wide, narrow, expanded, toggle, s }: {
-  totals: Counts; reported: number; wide: boolean; narrow: boolean; expanded: boolean; toggle: () => void; s: Styles;
+function Overview({ scoped, totals, reported, wide, width, expanded, toggle, s }: {
+  scoped: boolean; totals: Counts; reported: number; wide: boolean; width: number; expanded: boolean; toggle: () => void; s: Styles;
 }) {
   const { t, language } = useTranslation();
   const { total, input } = totals;
-  const diameter = wide ? 64 : narrow ? 46 : 54;
+  const space = width / uiScale().denseFontMultiplier;
+  const narrow = space < 366;
+  const compact = wide && space < 800;
+  const diameter = wide && !compact ? 64 : narrow ? 46 : 54;
   const outputColor = mixHex(colors.accent, colors.card, 0.56);
   const circumference = 2 * Math.PI * 24;
-  const stacked = !wide && (language === 'en' || narrow);
+  const stacked = compact || (!wide && (language === 'en' || narrow));
   return (
     <View style={[s.card, wide && s.cardWide]}>
       <View style={[s.summaryContent, wide && s.summaryWide]}>
         <Pressable testID="usage-exact" accessibilityRole="button" accessibilityState={{ expanded, disabled: !reported }} aria-expanded={expanded}
           disabled={!reported} onPress={toggle} style={({ pressed }) => [s.summaryLine, pressed && s.pressed]}>
-          {!!reported && <View accessible={false}>
+          {!!reported && space >= 300 && <View accessible={false}>
             <Svg width={diameter} height={diameter} viewBox="0 0 56 56">
               <Circle cx={28} cy={28} r={24} stroke={total ? outputColor : colors.subtleFill} strokeWidth={7} fill="none" />
               {input > 0 && <Circle cx={28} cy={28} r={24} stroke={colors.accent} strokeWidth={7} fill="none"
@@ -266,8 +333,8 @@ function Overview({ totals, reported, wide, narrow, expanded, toggle, s }: {
             <View style={[StyleSheet.absoluteFill, s.ringIcon]}><Ionicons name="pulse-outline" size={wide ? 25 : 20} color={colors.accent} /></View>
           </View>}
           <View style={wide ? undefined : s.flex}>
-            <Text style={s.muted}>{t('hubUsage.total')}</Text>
-            <Text testID="usage-total" style={[s.total, narrow && s.totalSmall]} dense
+            <Text style={s.muted}>{t(scoped ? 'hubUsage.scoped' : 'hubUsage.total')}</Text>
+            <Text testID="usage-total" style={[s.total, (narrow || compact) && s.totalSmall]} dense
               accessibilityLabel={reported ? integer(total) : t('hubUsage.none')}>
               {reported ? compactUsage(total, language) : '—'}
             </Text>
@@ -289,7 +356,7 @@ function Overview({ totals, reported, wide, narrow, expanded, toggle, s }: {
                 {!stacked && caption}
               </View>
               <Text testID={`usage-${key}`} dense accessibilityLabel={integer(totals[key])}
-                style={[s.metricValue, wide && s.metricLarge, narrow && s.metricSmall]}>
+                style={[s.metricValue, wide && !compact && s.metricLarge, narrow && s.metricSmall]}>
                 {compactUsage(totals[key], language)}
               </Text>
               {stacked && caption}
@@ -320,7 +387,7 @@ function ExactCounts({ counts, s, wide, node }: { counts: Counts; s: Styles; wid
 }
 
 function NodeRow({ row, total, cfg, network, hours, s, wide, open, first, last, toggle }: Scope & {
-  row: RankedUsageRow; total: number; s: Styles; wide: boolean; open: boolean;
+  row: UsageItem; total: number; s: Styles; wide: boolean; open: boolean;
   first: boolean; last: boolean; toggle: () => void;
 }) {
   const { t, language } = useTranslation();
@@ -334,7 +401,8 @@ function NodeRow({ row, total, cfg, network, hours, s, wide, open, first, last, 
   ) : null;
   return (
     <View style={[s.row, first && s.first, last && s.last]}>
-      <Pressable testID={`usage-row-${row.id}`} accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open} onPress={toggle}
+      <Pressable testID={`usage-${row.group ? 'group' : 'row'}-${row.id}`} accessibilityRole="button"
+        accessibilityState={row.group ? undefined : { expanded: open }} aria-expanded={row.group ? undefined : open} onPress={toggle}
         style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) =>
           [s.node, (hovered || open) && s.hover, pressed && s.pressed]}>
         <View style={[s.rankBox, top && s.rankTop]}>
@@ -342,6 +410,9 @@ function NodeRow({ row, total, cfg, network, hours, s, wide, open, first, last, 
         </View>
         <View style={[s.flex, s.nameColumn]}>
           <Text style={s.name} numberOfLines={open ? undefined : 1}>{name}</Text>
+          {row.group && <Text dense style={s.muted} numberOfLines={1}>
+            {t('hubUsage.coverage', { reported: row.group.reported, total: row.group.size })}
+          </Text>}
           {wide && row.alias && row.alias !== name ? <Text numberOfLines={1} style={s.muted}>@{row.alias}</Text> : null}
           {!wide && meter}
         </View>
@@ -361,7 +432,7 @@ function NodeRow({ row, total, cfg, network, hours, s, wide, open, first, last, 
           <Text dense style={[s.muted, s.shareNumber]}>{c ? share(c.total, total) : '—'}</Text>
         </View>}
         <View style={s.chevron}>
-          <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={15} color={open ? colors.accent : colors.textMuted} />
+          <Ionicons name={row.group ? 'chevron-forward' : open ? 'chevron-up' : 'chevron-down'} size={15} color={open ? colors.accent : colors.textMuted} />
         </View>
       </Pressable>
       {open ? <View style={s.details} testID={`usage-detail-${row.id}`}>
@@ -447,7 +518,7 @@ const makeStyles = () => StyleSheet.create({
   tiny: { fontSize: type.caption },
   metricValue: { color: colors.text, fontSize: type.title, fontWeight: weight.strong, fontVariant: ['tabular-nums'] },
   metricLarge: { fontSize: type.heading - 2 },
-  metricSmall: { fontSize: type.body },
+  metricSmall: { fontSize: type.small },
   exact: { paddingTop: spacing.md, borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth, gap: spacing.sm },
   exactLines: { gap: spacing.xs },
   toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

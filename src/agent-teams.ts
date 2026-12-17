@@ -51,8 +51,11 @@ const base = (net: string) => `/api/networks/${encodeURIComponent(net)}`;
 /** null = 旧 Hub(没有这条路由:404 / 405,且不是「网络不存在」)。 */
 export async function fetchAgentTeams(cfg: HubConfig, net: string): Promise<AgentTeam[] | null> {
   try {
-    const d = await call<{ teams?: AgentTeam[] }>(cfg, `${base(net)}/agent-teams`);
-    return Array.isArray(d.teams) ? d.teams : [];
+    const d = await call<{ network_id?: string; teams?: AgentTeam[] }>(cfg, `${base(net)}/agent-teams`);
+    if (d.network_id != null && d.network_id !== net) throw new Error('wrong_team_network');
+    if (!Array.isArray(d.teams) || d.teams.some(team => !team?.id || typeof team.name !== 'string' ||
+      !Array.isArray(team.members) || team.members.some(member => !member?.node_id))) throw new Error('invalid_teams');
+    return d.teams;
   } catch (e) {
     if (e instanceof TeamRequestError && (e.status === 404 || e.status === 405) && e.code !== 'network_not_found') return null;
     throw e;

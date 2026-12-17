@@ -8,6 +8,7 @@ export interface UsageRow {
 }
 export type UsageDirectory = ReadonlyArray<{
   node_id: string; alias: string; node_name?: string | null; network_id?: string | null;
+  department_id?: string | null;
 }>;
 export type UsageFilter = 'reported' | 'missing' | 'all';
 export type RankedUsageRow = UsageRow & { rank: number | null };
@@ -61,8 +62,13 @@ export function summarizeUsage(reports: readonly UsageRow[], directory: UsageDir
     const previous = byId.get(id);
     byId.set(id, { id, alias: clean(node.alias) || previous?.alias || '', name: clean(node.node_name), counts: previous?.counts ?? null });
   }
-  // Rank once per network snapshot. Search and sort never change a node's rank.
-  const ordered = [...byId.values()].sort((a, b) => {
+  return rankUsage([...byId.values()]);
+}
+
+// Recompute ranks only when the underlying population changes. Text search,
+// sort order and the reporting-status tabs do not change the denominator.
+export function rankUsage(population: readonly UsageRow[]): UsageSummary {
+  const ordered = [...population].sort((a, b) => {
     if (!!a.counts !== !!b.counts) return a.counts ? -1 : 1;
     return (b.counts?.total ?? 0) - (a.counts?.total ?? 0)
       || (a.name || a.alias || a.id).localeCompare(b.name || b.alias || b.id) || a.id.localeCompare(b.id);
