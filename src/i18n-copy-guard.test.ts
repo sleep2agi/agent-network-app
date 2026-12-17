@@ -65,6 +65,7 @@ migrated.push('src/ManageDepartment.tsx');
 migrated.push('src/ChangePasswordPanel.tsx', 'src/WeakPasswordBanner.tsx');
 migrated.push('src/NodeAdoptionControls.tsx');
 migrated.push('src/ChatForkPalette.tsx');
+migrated.push('src/ManualNodeFork.tsx');
 migrated.push('src/NodeControlCard.tsx');
 migrated.push('src/CodexProviderFields.tsx');
 migrated.push('src/OpenCodeProviderNote.tsx');

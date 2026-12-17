@@ -7958,7 +7958,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           }}
         />
       ) : null}
-      {forkOpenScope === composerModelScope ? <ChatForkPalette cfg={cfg} alias={alias} onClose={() => setForkOpenScope(null)} /> : null}
+      {forkOpenScope === composerModelScope ? <ChatForkPalette cfg={cfg} alias={alias} onChat={onOpenSenderChat} onClose={() => setForkOpenScope(null)} /> : null}
     </KeyboardAvoidingView>
   );
 }
