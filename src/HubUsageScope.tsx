@@ -138,7 +138,7 @@ const makeStyles = () => StyleSheet.create({
   fill: { flex: 1, minWidth: 0 },
   picker: { flex: 1, minWidth: 0, minHeight: 38, paddingHorizontal: 6, gap: 4, flexDirection: 'row', alignItems: 'center',
     justifyContent: 'center', borderRadius: radius.control, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
-  iconButton: { flex: 0, minWidth: 46 },
+  iconButton: { flex: -1, minWidth: 46 },
   desktopPicker: { maxWidth: 178, minHeight: 40, paddingHorizontal: spacing.md, gap: spacing.sm },
   selected: { borderColor: colors.accent, backgroundColor: colors.tonalBg },
   shrink: { flexShrink: 1 },
