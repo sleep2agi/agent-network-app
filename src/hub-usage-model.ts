@@ -11,8 +11,14 @@ export type UsageDirectory = ReadonlyArray<{
   department_id?: string | null;
 }>;
 export type UsageFilter = 'reported' | 'missing' | 'all';
+export type UsageAccessScopeLevel = 'network' | 'scoped';
+export interface UsageAccessScope {
+  level: UsageAccessScopeLevel;
+  visibleNodeCount: number;
+}
 export type RankedUsageRow = UsageRow & { rank: number | null };
 export type UsageSummary = { rows: RankedUsageRow[]; totals: Counts; reported: number };
+export type UsageResponse = { rows: UsageRow[]; scope: UsageAccessScope | null };
 
 const clean = (v: unknown) => typeof v === 'string' ? v.trim() : '';
 const object = (v: unknown): Record<string, unknown> | null =>
@@ -54,7 +60,34 @@ export function parseUsageReport(raw: unknown, networkId: string, hours: UsageHo
   });
 }
 
-export function summarizeUsage(reports: readonly UsageRow[], directory: UsageDirectory, networkId: string): UsageSummary {
+export function parseUsageScope(raw: unknown): UsageAccessScope | null {
+  const data = object(raw);
+  const scope = object(data?.scope);
+  if (!scope) return null;
+  const level = scope.level;
+  if (level !== 'network' && level !== 'scoped') return null;
+  const visible = scope.visible_node_count;
+  if (typeof visible !== 'number' || !Number.isSafeInteger(visible) || visible < 0) return null;
+  return { level, visibleNodeCount: visible };
+}
+
+export function parseUsageResponse(raw: unknown, networkId: string, hours: UsageHours): UsageResponse {
+  return {
+    rows: parseUsageReport(raw, networkId, hours),
+    scope: parseUsageScope(raw),
+  };
+}
+
+export function usageNodeErrorKey(status: number): 'hubUsage.nodeDenied' | 'hubUsage.modelFailed' {
+  return status === 401 || status === 403 ? 'hubUsage.nodeDenied' : 'hubUsage.modelFailed';
+}
+
+export function summarizeUsage(
+  reports: readonly UsageRow[], directory: UsageDirectory, networkId: string, accessScope?: UsageAccessScope | null,
+): UsageSummary {
+  if (accessScope?.level === 'scoped' && accessScope.visibleNodeCount === 0 && reports.length === 0) {
+    return rankUsage([]);
+  }
   const byId = new Map(reports.map(row => [row.id, row]));
   for (const node of directory) {
     const id = clean(node?.node_id);
