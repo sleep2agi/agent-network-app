@@ -193,6 +193,7 @@ export interface CreateNodeWizardScreenProps {
   onExit: () => void;       // close wizard entirely (after done or cancel)
   /** #6105 — jump straight to Global Hub Provider management from the wizard picker. */
   onOpenHubProviders?: () => void;
+  suggestedName?: string;
   /** Tauri desktop workspace: the server sidebar selects this page — no phone back in the header
    *  (pane-header.ts). The footer's 「返回服务器」 step button stays: it is part of the flow. */
   desktop?: boolean;
@@ -212,7 +213,7 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
     setWindowsCliGuideOpen(false);
   }, [props.daemon]);
   const [step, setStep] = useState<WizardStepKey>('name');
-  const [name, setName] = useState('');
+  const [name, setName] = useState(props.suggestedName ?? '');
   // Initial runtime: first supported (and, #623, not reported unusable) by the daemon; else default.
   const [runtimeId, setRuntimeId] = useState(() => initialRuntime(daemon).id);
   // Initialize model to the runtime's first model (NEVER ''). Hub

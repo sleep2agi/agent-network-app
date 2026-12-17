@@ -18,6 +18,7 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import { randomUUID } from 'expo-crypto';
 import { Text, TextInput } from './ui-text';
+import { GuideEntry } from './GuidedSetupControls';
 import { Ionicons } from './icons';
 import {
   createNode,
@@ -142,6 +143,7 @@ export interface LocalQuickCreateScreenProps {
   cfg: HubConfig;
   onClose: () => void;
   initialDraft?: QuickCreateDraft;
+  onGuide?: () => void;
   onConnectHub: (draft: QuickCreateDraft) => void;
   /** 节点创建并确认上线后，直接打开新节点聊天页。 */
   onCreated: (alias: string, networkId?: string) => void;
@@ -167,6 +169,7 @@ function insetFocusRingStyle(ringColor: string) {
 export default function LocalQuickCreateScreen({
   cfg,
   onClose,
+  onGuide,
   initialDraft,
   onConnectHub,
   onCreated,
@@ -1182,6 +1185,7 @@ export default function LocalQuickCreateScreen({
             </View>
           </View>
 
+          {onGuide && phase === 'idle' && !initialDraft && <GuideEntry onPress={onGuide} />}
           {hostView.phase === 'loading' ? (
             <View style={styles.loadingBox} testID="quick-create-loading">
               <ActivityIndicator color={palette.checkmark} />
