@@ -90,7 +90,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
       { key: 'theme', label: '主题', keywords: ['深色', '浅色', '暗色', '跟随系统', '系统', '自动', '主题风格', '风格', '配色', '极简中性', '暖光', '发光', '冷雾蓝', '松烟绿', '石墨紫', 'dark', 'light', 'system', 'auto', 'theme', 'style', 'neutral', 'warm', 'glow', 'mist', 'sage', 'dusk'] },
       { key: 'language', label: '语言', keywords: ['language', '中文', 'english', 'system', '跟随系统'] },
       // 字体大小 / 界面密度(src/ui-scale.ts)。「图标大小」是 Vincent 的原话,归在界面密度里。
-      { key: 'fontSize', label: '字体大小', keywords: ['字号', '文字大小', '字体', '大字', 'font', 'font size', 'text size'] },
+      { key: 'fontSize', label: '字体大小', keywords: ['字号', '文字大小', '字体', '大字', '字号大小', '界面缩放', '放大', '缩小', 'zoom', 'font', 'font size', 'text size'] },
       { key: 'density', label: '界面密度', keywords: ['图标大小', '图标', '紧凑', '更紧凑', '宽松', '间距', '行高', '头像大小', 'density', 'icon', 'compact', 'spacing'] },
       // 2026-11-15 管理员「设置里面可以设置一级是否显示」:桌面左侧一级栏每项一个开关(rail-prefs.ts)。
       { key: 'rail', label: '左侧栏', keywords: ['一级', '导航', '侧栏', '左侧', '隐藏', '显示', '组织', '任务', '定时', '消息', 'sidebar', 'rail', 'navigation'] },

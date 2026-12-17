@@ -1,3 +1,4 @@
+import { DesktopZoomSettings } from './DesktopZoom';
 import * as Clipboard from 'expo-clipboard';
 import { RAIL_HIDEABLE, setRailVisible, useRailHidden } from './rail-prefs';
 import ModalKeyboardAvoider from './ModalKeyboardAvoider';
@@ -1182,6 +1183,11 @@ export default function SettingsScreen({
           {sectionsToRender.includes('appearance') ? (
             <View style={sectionStyle}>
               {heading('appearance')}
+              {show('appearance', 'fontSize') ? <DesktopZoomSettings /> : null}
+              <WideCard>
+                {/* 字体大小 / 界面密度 + 预览 + 恢复默认 (src/UiScaleSettings.tsx, src/ui-scale.ts). */}
+                <UiScaleSettings s={styles} showFont={show('appearance', 'fontSize')} showDensity={show('appearance', 'density')} />
+              </WideCard>
               <SettingsGroup>
                 {show('appearance', 'theme') ? (
                   // 0.2.101:三选一分段控件(浅色 / 深色 / 跟随系统)。说明行写明当前生效的主题。
@@ -1218,10 +1224,6 @@ export default function SettingsScreen({
               </SettingsGroup>
               {/* 语言本身就是一组积木卡片(LanguageSettings):放在两张卡中间,不套进卡里。 */}
               {show('appearance', 'language') ? <LanguageSettings /> : null}
-              <WideCard>
-                {/* 字体大小 / 界面密度 + 预览 + 恢复默认 (src/UiScaleSettings.tsx, src/ui-scale.ts). */}
-                <UiScaleSettings s={styles} showFont={show('appearance', 'fontSize')} showDensity={show('appearance', 'density')} />
-              </WideCard>
               {/* 2026-11-15 管理员「设置里面可以设置一级是否显示和展示」:桌面主窗口左侧一级栏,每项一个开关。手机没有这条栏 ⇒ 不出现。 */}
               {!compact && Platform.OS === 'web' && show('appearance', 'rail') ? (
                 <SettingsGroup title={tr('settings.copy.299')} footer={tr('settings.copy.300')} testID="settings-rail-group">
