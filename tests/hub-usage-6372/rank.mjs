@@ -10,7 +10,7 @@ const web = await serveExport(WEB_DIR);
 const browser = await chromium.launch({ executablePath: findChromium(), headless: true });
 if (OUT) mkdirSync(OUT, { recursive: true });
 
-function seed({ theme, language, large }) {
+function seed({ theme, language, large, groups }) {
   localStorage.setItem('theme_mode_v1', theme);
   localStorage.setItem('anet.language.v1', language);
   if (large) localStorage.setItem('ui_scale_v1', JSON.stringify({ font: 'xlarge' }));
@@ -39,8 +39,34 @@ function seed({ theme, language, large }) {
   for (const [key, target] of Object.entries({ input_tokens: 92736800, output_tokens: 8734300, cache_read_tokens: 10087633800 })) {
     reports[0][key] += target - sum(reports, row => row[key]);
   }
+  const group = (id, name, parent_id = null, sort = 0) => ({ id, name, parent_id, sort });
+  const teams = [group('rd', '产品研发'), group('client', '客户端', 'rd'), group('infra', '基础设施', 'rd', 1),
+    group('data', '数据洞察', null, 1), group('content', '内容创作', null, 2), group('qa', '质量保障', null, 3),
+    group('growth', '用户增长', null, 4), group('design', '创意设计', null, 5), group('ops', '运维支持', null, 6)];
+  const departments = [group('studio', '产品中心'), group('mobile', '移动应用部', 'studio'), group('web', '网站部', 'studio', 1),
+    group('cloud', '云平台中心', null, 1), group('media', '内容中心', null, 2), group('research', '数据中心', null, 3)];
+  window.membershipReads = [];
+  if (groups) {
+    const membership = ['client', 'client', 'data', 'content', 'qa', 'infra', 'rd', 'growth', 'design', 'content'];
+    const organization = ['web', 'mobile', 'research', 'media', 'mobile', 'cloud', 'studio', 'media', 'web', 'media'];
+    const teamIds = ['infra', 'data', 'content', 'qa', 'growth', 'design', null, 'rd', 'ops'];
+    for (const t of teams) t.members = [];
+    nodes.forEach((node, i) => {
+      const team = i < 10 ? membership[i] : i === 48 ? 'client' : teamIds[i % (i < 48 ? 8 : 9)];
+      teams.find(t => t.id === team)?.members.push({ node_id: node.node_id, alias: node.alias });
+      node.department_id = i < 10 ? organization[i] : i === 48 ? 'mobile' : ['cloud', 'media', 'research', 'studio', null, 'web'][i % 6];
+    });
+  }
   window.reads = [];
   window.__routeOverride = (u) => {
+    if (groups && u.pathname === '/api/networks/net-sweep/agent-teams') {
+      window.membershipReads.push('teams');
+      return { ok: true, network_id, teams };
+    }
+    if (groups && u.pathname === '/api/networks/net-sweep/departments') {
+      window.membershipReads.push('org');
+      return { ok: true, network_id: window.foreignOrg ? 'another-network' : network_id, departments, members: [] };
+    }
     if (u.pathname === '/api/auth/me') return { ok: true, current_network: network_id,
       user: { username: 'tester', role: 'member' }, networks: [{ network_id, member_role: 'member' }] };
     if (u.pathname === '/api/nodes') return { nodes };
@@ -53,7 +79,7 @@ function seed({ theme, language, large }) {
   };
 }
 
-async function scene(width, height, theme, language = 'zh', large = false) {
+async function scene(width, height, theme, language = 'zh', large = false, groups = false) {
   const phone = width < 700;
   const ctx = await browser.newContext({
     viewport: { width, height }, colorScheme: theme, locale: language === 'zh' ? 'zh-CN' : 'en-US',
@@ -64,7 +90,7 @@ async function scene(width, height, theme, language = 'zh', large = false) {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.setDefaultTimeout(8500);
-  const settings = JSON.stringify({ theme, language, large });
+  const settings = JSON.stringify({ theme, language, large, groups });
   const stub = initScript.toString().replaceAll('http://mock-hub.invalid', 'https://hub.example.test');
   await page.addInitScript({ content: '(' + stub + ')(' + settings + ');(' + seed + ')(' + settings + ');' });
   const get = id => page.getByTestId(id);
@@ -90,7 +116,7 @@ async function scene(width, height, theme, language = 'zh', large = false) {
       return { first: Math.round(rows[0].top), bottom: Math.round(list.bottom),
         height: Math.round(rows[0].height), complete: rows.filter(r => r.top >= list.top && r.bottom <= list.bottom + 0.5).length };
     });
-    await snap('summary');
+    if (!groups) await snap('summary');
     console.log('first screen', width, theme, JSON.stringify(metrics));
     // Opening Settings can also warm the separate agent list poller.
     const initial = await page.evaluate(() => window.reads);
@@ -101,6 +127,10 @@ async function scene(width, height, theme, language = 'zh', large = false) {
     const usage = name => get('usage-' + name);
     assert(await usage('title').evaluate(el => el.clientHeight < parseFloat(getComputedStyle(el).fontSize) * 1.65),
       'title must stay on one line');
+    for (const key of ['total', 'input', 'output', 'cache']) {
+      assert(await usage(key).evaluate(el => el.clientHeight < parseFloat(getComputedStyle(el).fontSize) * 1.65),
+        key + ' must fit on one line');
+    }
     const aligned = await Promise.all(['input', 'output', 'cache'].map(async id => Math.round((await usage(id).boundingBox()).y)));
     assert(Math.max(...aligned) - Math.min(...aligned) <= 1, 'misaligned amounts ' + aligned);
     const overflow = await get('hub-usage').evaluate(el => [...el.querySelectorAll('*')]
@@ -109,6 +139,80 @@ async function scene(width, height, theme, language = 'zh', large = false) {
     assert.deepEqual(overflow, []);
     for (const [key, count] of [['reported', 48], ['missing', 457], ['all', 505]]) {
       assert((await usage('filter-' + key).innerText()).endsWith(String(count)));
+    }
+    if (groups) {
+      await usage('view-team').click();
+      await usage('group-group:rd').waitFor();
+      await snap('teams');
+      await usage('group-group:rd').click();
+      assert.equal(await usage('view-node').getAttribute('aria-selected'), 'true');
+      await usage('row-demo-1').waitFor();
+      assert.equal(await usage('row-demo-4').count(), 0);
+      await usage('view-team').click();
+      await usage('group-direct:rd').waitFor();
+      assert.equal(await usage('amount-group:client').getAttribute('aria-label'), '27,631,400');
+      await usage('group-group:client').click();
+      assert((await usage('filter-all').innerText()).endsWith(' 3'));
+      await usage('exact').click();
+      assert.equal(await usage('exact-total').innerText(), '27,631,400');
+      await usage('exact').click();
+      await usage('reset-scope').click();
+      await usage('view-org').click();
+      await usage('group-group:studio').waitFor();
+      await snap('organizations');
+      await usage('group-group:studio').click();
+      await usage('view-team').click();
+      await usage('group-group:rd').waitFor();
+      await snap('organization-teams');
+      await usage('pick-org').click();
+      await usage('option-group:mobile').waitFor();
+      const scrolls = await get('agent-org-selector-body').evaluate(el => Array.from(el.querySelectorAll('*'))
+        .some(n => n.scrollHeight > n.clientHeight && ['auto', 'scroll'].includes(getComputedStyle(n).overflowY)));
+      assert(scrolls, 'The organization picker must scroll within its own dialog');
+      await snap('picker');
+      await usage('option-unassigned').scrollIntoViewIfNeeded();
+      const option = await usage('option-unassigned').boundingBox();
+      const dialog = await get('agent-org-selector').boundingBox();
+      assert(option.y + option.height <= dialog.y + dialog.height, 'Last choice overflows the picker');
+      await get('agent-org-selector-search').fill('移动');
+      await usage('option-group:mobile').click();
+      await usage('group-group:rd').click();
+      // The department spans multiple teams. Intersecting with R&D leaves one
+      // reported node plus one missing node, with the entire share going to #2.
+      await usage('row-demo-2').getByText('100%', { exact: true }).waitFor();
+      assert((await usage('filter-reported').innerText()).endsWith(' 1'));
+      assert((await usage('filter-missing').innerText()).endsWith(' 1'));
+      assert((await usage('filter-all').innerText()).endsWith(' 2'));
+      await usage('filter-all').click();
+      await usage('row-demo-49').waitFor();
+      await usage('exact').click();
+      assert.equal(await usage('exact-total').innerText(), '9,257,200');
+      await snap('intersection');
+      assert.deepEqual(await page.evaluate(() => window.reads), initial);
+      const memberships = await page.evaluate(() => window.membershipReads);
+      await usage('period-168').click();
+      await usage('row-demo-49').waitFor();
+      assert.deepEqual(await page.evaluate(() => window.membershipReads), memberships);
+      assert.deepEqual(await page.evaluate(() => window.reads), [...initial, null]);
+      await usage('pick-team').click();
+      assert((await usage('option-group:content').innerText()).includes('0 个节点'));
+      assert((await usage('option-group:rd').innerText()).includes('2 个节点'));
+      await usage('option-group:content').click();
+      await usage('empty-scope').waitFor();
+      await usage('pick-team').click();
+      await usage('option-all').click();
+      await usage('row-demo-5').waitFor();
+      await page.evaluate(() => { window.foreignOrg = true; });
+      await usage('refresh').click();
+      await usage('return-all').waitFor();
+      assert.equal(await usage('total').count(), 0);
+      assert.equal(await usage('row-demo-1').count(), 0);
+      await usage('return-all').click();
+      await usage('row-demo-1').waitFor();
+      assert.equal(await usage('total').innerText(), '1.01 亿');
+      assert.deepEqual(errors, []);
+      console.log('PASS', width, 'team totals, organization picker, drill-down, intersection, period, missing, empty, network guard');
+      return;
     }
     assert.equal(await usage('filter-reported').getAttribute('aria-selected'), 'true');
     assert.equal(await usage('total').innerText(), language === 'zh' ? '1.01 亿' : '101.5M');
@@ -156,6 +260,10 @@ async function scene(width, height, theme, language = 'zh', large = false) {
 }
 
 try {
+  if (!baseline) {
+    await scene(1440, 900, 'light', 'zh', false, true);
+    await scene(390, 844, 'dark', 'zh', false, true);
+  }
   await scene(424, 622, 'light');
   await scene(1440, 900, 'light');
   await scene(390, 844, 'dark');
