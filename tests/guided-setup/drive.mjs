@@ -117,6 +117,11 @@ async function run(phone) {
       assert.equal(create[0].checklist.length, 3);
       assert(create[0].client_id && create[0].network_id === 'net-sweep');
       assert.equal(sends.length + models.length, 0);
+      await el('saved-step-2').waitFor();
+      assert((await el('saved-step-0').innerText()).includes(create[0].checklist[0].text));
+      await screenshot('phone-created');
+      await el('checklist').click();
+      assert.equal(await el('saved-step-0').count(), 0);
       await el('new').click();
       await page.getByTestId('setup-result').waitFor({ state: 'detached' });
       assert.equal(await el('entry').count(), 0);
@@ -143,6 +148,9 @@ async function run(phone) {
       await screenshot('desktop-review');
       await el('next').click();
       await el('target-writer').waitFor();
+      assert.equal(await el('saved-step-0').count(), 0);
+      await el('checklist').click();
+      await el('saved-step-2').waitFor();
       assert.equal(await page.locator('[data-testid^="setup-target-"]').count(), 1);
       await page.evaluate(() => { window.__guide.interrupt = true; });
       await el('run').click();
@@ -178,9 +186,35 @@ async function run(phone) {
       assert.equal(fx.sends[0].network_id, 'net-sweep');
       assert(!JSON.stringify([fx.models, fx.create, fx.sends, await page.evaluate(() => ({ ...localStorage }))]).includes('fixture-only-secret'));
       assert(!JSON.stringify(fx.create).includes('untrusted'));
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => {
+          if (!window.__allowCopy) throw new Error('denied');
+          window.__copied = text;
+        } } });
+        document.execCommand = () => false;
+      });
+      await el('chat').click();
+      await el('stay').click();
+      await el('draft-2').waitFor();
+      await el('close').click();
+      await el('leave').waitFor();
+      await page.keyboard.press('Escape');
+      await el('leave').waitFor({ state: 'detached' });
       await el('open').click();
+      await el('copy-leave').click();
+      await el('leave').locator('[role=alert]').waitFor();
+      assert.equal(await page.getByTestId('req-edit-name').count(), 0);
+      await el('stay').click();
+      await el('draft-2').waitFor();
+      await page.evaluate(() => { window.__allowCopy = true; });
+      await el('open').click();
+      await el('copy-leave').click();
       await page.getByTestId('req-edit-name').first().waitFor();
       assert.equal(await page.getByTestId('req-edit-name').first().inputValue(), fx.row.name);
+      const copy = await page.evaluate(() => window.__copied);
+      for (const n of [1, 2, 3]) assert(copy.includes('draft-result-' + n));
+      assert(!copy.includes('fixture-only-secret'));
+      assert.deepEqual(await page.evaluate(() => [window.__guide.create.length, window.__guide.sends.length]), [1, 1]);
     }
     assert.deepEqual(errors, []);
     console.log('PASS', phone ? 'Phone, template, manual edits, lost receipt and retry' : 'Desktop, model, fallback, draft resume, save, scoped handoff');

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, BackHandler, Pressable, ScrollView, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Platform, Pressable, ScrollView, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import { colors } from './theme';
+import DialogFrame from './DialogFrame';
 import { t } from './i18n';
 import { createDashboardRequestId, type HostSupervisorDaemon } from './api';
 import { fetchAuthMe } from './user-admin-api';
@@ -16,6 +17,28 @@ import { draftPrompt, handoff, type Plan, type SetupModel, type Target } from '.
 import { useSetupJob } from './use-setup-job';
 import HostSupervisorPickerScreen from './HostSupervisorPickerScreen';
 import CreateNodeWizardScreen from './CreateNodeWizardScreen';
+
+type Destination = 'task' | 'chat' | 'close';
+
+function SavedSteps({ steps, expanded }: { steps: string[]; expanded: boolean }) {
+  const [open, setOpen] = useState(expanded);
+  const caption = t('setup.stepCount', { n: steps.length });
+  return <View>
+    <Pressable testID="setup-checklist" accessibilityRole="button" accessibilityLabel={caption}
+      accessibilityState={{ expanded: open }} onPress={() => setOpen(value => !value)}
+      style={{ flexDirection: 'row', gap: 8, alignItems: 'center', minHeight: 44 }}>
+      <Ionicons name="list-outline" size={18} color={colors.textSecondary} />
+      <Text style={{ flex: 1, color: colors.textSecondary, fontSize: 14, fontWeight: '600' }}>{caption}</Text>
+      <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={16} color={colors.textSecondary} />
+    </Pressable>
+    {open && <View style={{ gap: 10 }}>{steps.map((step, i) =>
+      <View key={i} testID={'setup-saved-step-' + i} style={{ flexDirection: 'row', gap: 9 }}>
+        <Text style={{ minWidth: 17, color: colors.accent, lineHeight: 22, fontWeight: '600' }}>{i + 1}.</Text>
+        <Text selectable style={{ flex: 1, color: colors.text, fontSize: 15, lineHeight: 22 }}>{step}</Text>
+      </View>
+    )}</View>}
+  </View>;
+}
 
 type Props = GuideProps & { row: Requirement; plan: Plan; model: SetupModel | null };
 
@@ -32,6 +55,7 @@ export default function SetupResult({ cfg, row, plan, model, onOpenTask, onClose
   const [saved, setSaved] = useState(false);
   const [results, setResults] = useState<string[]>([]);
   const [copied, setCopied] = useState(false);
+  const [destination, setDestination] = useState<Destination | null>(null);
   const [ids] = useState(() => ({ provider: 'guide-' + createDashboardRequestId(), send: createDashboardRequestId() }));
   const { busy, error, setError, run, cancel } = useSetupJob();
   const verified = matchesPlan(row, plan);
@@ -59,11 +83,12 @@ export default function SetupResult({ cfg, row, plan, model, onOpenTask, onClose
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (picker) setPicker(picker === 'pick' ? null : 'pick');
       else if (busy === 'draft') cancel();
-      else if (!busy) onClose();
+      else if (destination) stay();
+      else if (!busy) leave('close');
       return true;
     });
     return () => sub.remove();
-  }, [picker, busy, onClose]);
+  }, [picker, busy, onClose, destination, copied, results.length]);
 
   if (picker === 'pick') return <HostSupervisorPickerScreen cfg={cfg} onBack={() => setPicker(null)} onPicked={setPicker} />;
   if (picker) return <CreateNodeWizardScreen cfg={cfg} daemon={picker} onBack={() => setPicker('pick')}
@@ -83,6 +108,37 @@ export default function SetupResult({ cfg, row, plan, model, onOpenTask, onClose
     }, () => {});
   }
 
+  function navigate(to: Destination) {
+    if (to === 'task') onOpenTask(row.id);
+    else if (to === 'chat' && target) onChat(target.alias, cfg.networkId!);
+    else onClose();
+  }
+
+  function leave(to: Destination) {
+    if (results.length && !copied) setDestination(to);
+    else navigate(to);
+  }
+
+  function stay() {
+    if (busy === 'copy') cancel();
+    setDestination(null);
+  }
+
+  function copyDrafts(to?: Destination) {
+    const text = results.map((s, i) => plan.steps[i] + '\n' + s).join('\n\n');
+    void run('copy', async () => {
+      if (Platform.OS !== 'web') return Clipboard.setStringAsync(text);
+      // A rejected clipboard request can fall through to execCommand() in
+      // Expo Web. It reports success even when the browser returns false.
+      await navigator.clipboard.writeText(text);
+      return true;
+    }, ok => {
+      if (!ok) { setError('copy'); return; }
+      setCopied(true);
+      if (to) navigate(to);
+    });
+  }
+
   function save() {
     if (!model || !canSave || saved) return;
     void run('save', signal => addSetupProvider(cfg, model, ids.provider, signal), provider => {
@@ -99,15 +155,15 @@ export default function SetupResult({ cfg, row, plan, model, onOpenTask, onClose
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <Ionicons name="checkmark-circle" size={26} color={colors.running} />
           <View style={{ flex: 1 }}><Heading>{t('setup.ready')}</Heading></View>
-          <Pressable testID="setup-close" accessibilityRole="button" accessibilityLabel={t('setup.close')} disabled={!!busy} onPress={onClose}
+          <Pressable testID="setup-close" accessibilityRole="button" accessibilityLabel={t('setup.close')} disabled={!!busy} onPress={() => leave('close')}
             style={{ padding: 12, opacity: busy ? 0.4 : 1 }}>
             <Ionicons name="close" size={21} color={colors.text} />
           </Pressable>
         </View>
         <Panel>
           <Text style={{ fontSize: 17, fontWeight: '600', color: colors.text }}>{number + row.name}</Text>
-          {!verified && <Note error>{t('setup.partial')}</Note>}
-          <Action primary id="open" label={t('setup.open')} disabled={!!busy} icon="open-outline" onPress={() => onOpenTask(row.id)} />
+          {verified ? <SavedSteps steps={plan.steps} expanded={!model} /> : <Note error>{t('setup.partial')}</Note>}
+          <Action primary id="open" label={t('setup.open')} disabled={!!busy} icon="open-outline" onPress={() => leave('task')} />
         </Panel>
         {verified && <>
           <Note>{t('setup.start')}</Note>
@@ -118,8 +174,7 @@ export default function SetupResult({ cfg, row, plan, model, onOpenTask, onClose
               <Text selectable style={{ fontSize: 15, lineHeight: 23, color: colors.text }}>{answer}</Text>
             </View>)}
             {results.length > 0 && <Action id="copy" label={t(copied ? 'setup.copied' : 'setup.copy')} icon="copy-outline"
-              onPress={() => { void Clipboard.setStringAsync(results.map((s, i) => plan.steps[i] + '\n' + s).join('\n\n'))
-                .then(ok => { if (ok) setCopied(true); else setError('copy'); }).catch(() => setError('copy')); }} />}
+              busy={busy === 'copy'} disabled={!!busy} onPress={() => copyDrafts()} />}
             {!!error && !sendError && error !== 'save' && <Note error>{t('setup.err.' + error)}</Note>}
             {results.length < plan.steps.length && <>
               <Note>{t('setup.runHint', { host: new URL(model.baseUrl).host, n: plan.steps.length - results.length })}</Note>
@@ -138,7 +193,7 @@ export default function SetupResult({ cfg, row, plan, model, onOpenTask, onClose
             <Text style={{ fontSize: 17, fontWeight: '600', color: colors.text }}>{t('setup.sendTo')}</Text>
             {sent && target ? <>
               <Note>{t('setup.' + sent, { agent: target.alias })}</Note>
-              <Action id="chat" label={t('setup.chat')} disabled={!!busy} onPress={() => onChat(target.alias, cfg.networkId!)} />
+              <Action id="chat" label={t('setup.chat')} disabled={!!busy} onPress={() => leave('chat')} />
             </> : <>
               {loadError ? <Note error>{t('setup.loadError')}</Note> : !targets ? <ActivityIndicator /> : !targets.length
                 ? <Note>{t('setup.empty')}</Note> : <>
@@ -165,6 +220,17 @@ export default function SetupResult({ cfg, row, plan, model, onOpenTask, onClose
           </Panel>
         </>}
       </View>
+      {destination && <DialogFrame testID="setup-leave" title={t('setup.leaveTitle')} closeLabel={t('setup.keep')}
+        trapFocus compact maxWidth={420} onClose={stay}>
+        <View style={{ gap: 10 }}>
+          <Note>{t('setup.leaveHint')}</Note>
+          {error === 'copy' && <Note error>{t('setup.err.copy')}</Note>}
+          <Action primary id="copy-leave" icon="copy-outline" label={t('setup.copyLeave')}
+            busy={busy === 'copy'} onPress={() => copyDrafts(destination)} />
+          <Action id="stay" label={t('setup.keep')} onPress={stay} />
+          <Action id="discard" disabled={!!busy} label={t('setup.discard')} onPress={() => navigate(destination)} />
+        </View>
+      </DialogFrame>}
     </ScrollView>
   );
 }
