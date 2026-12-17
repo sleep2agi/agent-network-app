@@ -642,6 +642,10 @@ jobs:
           releaseBody: |-
             ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。
 
+            What's new in 0.2.752:
+            - 手动启动的 Antigravity 和 OpenCode V2 节点，可以在明确选定的机器上复制出独立配置，并校验本地 Antigravity 克隆命令。
+            - Studio 的 /api/studio/mes/now 会先解开 {ok,data} 包络再解析实时数据。
+
             What's new in 0.2.751:
             - 写明 Hub 0.9.9 的 Token 用量要求。
             - 聊天里把重复的节点任务动作收成一组，任务详情更短。
