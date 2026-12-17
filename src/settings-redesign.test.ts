@@ -40,7 +40,8 @@ console.log('# 1 宽屏右栏:每一段都在卡片里');
   ck('WideCard = SettingsGroup 卡片(不自带分隔,旧行自己画),空的不画', /function WideCard[\s\S]*?if \(!Children\.toArray\(children\)\.length\) return null;[\s\S]*?<SettingsGroup separators=\{false\}/.test(settings));
   ck('登录设备子页也在卡片里', /testID="settings-section-devices">\s*<WideCard>/.test(settings));
   ck('右栏内容收成居中一列(最宽 760)', /content: \{[^}]*maxWidth: 760, alignSelf: 'center'/.test(settings));
-  ck('语言(本身就是一组卡片)不套进别的卡片', /<\/SettingsGroup>\s*\{show\('appearance', 'language'\) \? <LanguageSettings \/> : null\}\s*<WideCard>/.test(settings));
+  ck('语言(本身就是一组卡片)不套进别的卡片', /<\/SettingsGroup>\s*\{show\('appearance', 'language'\) \? <LanguageSettings \/> : null\}\s*\{!compact && Platform\.OS === 'web' && show\('appearance', 'rail'\)/.test(settings));
+  ck('缩放和字号在主题上面', /<DesktopZoomSettings \/>[\s\S]*?<UiScaleSettings [\s\S]*?testID="settings-theme-row"/.test(settings) && /<DesktopZoomSettings \/>[\s\S]*?testID="settings-font-size-row"[\s\S]*?testID="settings-theme-row"/.test(phone));
   ck('那两个组件确实自己画成积木卡片', /<SettingsGroup/.test(code(read('./VoiceSettingsSection.tsx'))) && /<SettingsGroup/.test(code(read('./UserManagementPanel.tsx'))));
 }
 

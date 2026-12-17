@@ -340,3 +340,13 @@ const languageOptionCopy = {
 } as const;
 Object.assign(settingsTranslations, languageOptionCopy);
 registerTranslations(languageOptionCopy);
+
+registerTranslations({
+  'zoom.label': ['界面缩放', 'Interface zoom'],
+  'zoom.keys': ['{mod} + 加号或减号调整，{mod} + 0 还原', 'Use {mod} + plus or minus, {mod} + 0 to reset'],
+  'zoom.in': ['放大界面', 'Zoom in'],
+  'zoom.out': ['缩小界面', 'Zoom out'],
+  'zoom.reset': ['还原', 'Reset'],
+  'zoom.apply': ['此窗口无法缩放，请重试或在下方调整字体大小。', 'Could not zoom this window. Try again or adjust text size.'],
+  'zoom.store': ['已调整当前窗口，未能保存缩放比例。', 'Zoom changed for this window but could not be saved.'],
+});

@@ -1,3 +1,5 @@
+import { connectZoom } from './src/desktop-zoom';
+import { DesktopZoomNotice } from './src/DesktopZoom';
 import ProfileCardHost from './src/ProfileCardHost';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import OrgWorkspace from './src/OrgWorkspace';
@@ -268,6 +270,13 @@ export default function App() {
     if (earlyScale !== undefined) setUiScalePrefs(parseStoredUiScale(earlyScale));
   }
 
+  // Install above the route split, including detached chats, settings and task windows.
+  useLayoutEffect(() => {
+    const shell = tauriShellPlatform(Platform.OS);
+    if (!shell || readTrayPanelRoute() || readImageWindowRoute(window.location.search)) return;
+    return connectZoom(shell === 'mac', shortcutCaptureActive);
+  }, []);
+
   // One-time cleanup of attachment caches written before the download fix.
   // Versions before it wrote HTTP error bodies to the real filename, and a
   // non-empty error body is indistinguishable from a valid cached file, so
@@ -423,6 +432,7 @@ export default function App() {
           </FatalBoundary>
           {/* 分离聊天窗(Windows):页头兼当标题栏,– □ × 浮在右上角 —— 见 src/popout-window-controls.tsx */}
           <PopoutWindowControls />
+          {tauriShellPlatform(Platform.OS) && <DesktopZoomNotice />}
         </WindowGlowRoot>
         {updatePromptMode ? <DesktopUpdatePrompt manualOnly={updatePromptMode === 'manual'} /> : null}
         {Platform.OS === 'android' ? <AndroidUpdatePrompt /> : null}

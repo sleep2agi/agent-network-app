@@ -1,3 +1,4 @@
+import { DesktopZoomSettings } from './DesktopZoom';
 import OrgAccessPage from './OrgAccessPage';
 import { accountRowDetail, groupProfilesByHub } from './account-groups';
 import { t as tr } from './i18n';
@@ -377,6 +378,15 @@ function AppearancePage({ ctx }: { ctx: PhonePagesCtx }) {
   const anyStored = !r.fontIsDefault || !r.densityIsDefault;
   return (
     <>
+      {ctx.show('appearance', 'fontSize') ? <DesktopZoomSettings /> : null}
+      {ctx.show('appearance', 'fontSize') ? (
+        <SettingsGroup title={tr('settings.copy.99')} footer={[summary.font, summary.osNote].filter(Boolean).join(' · ')} testID="settings-font-size-row">
+          {FONT_SIZE_OPTIONS.map(o => (
+            // 选「只是默认」的那项 = 显式存下来(折叠/展开不再改它);选已存的那项不动。同宽屏 Segmented。
+            <SettingsChoiceRow key={o.key} testID={`settings-font-size-${o.key}`} label={settingsText(o.label)} selected={r.font === o.key} onPress={() => { if (r.font !== o.key || r.fontIsDefault) persistUiScale({ font: o.key }); }} />
+          ))}
+        </SettingsGroup>
+      ) : null}
       {ctx.show('appearance', 'theme') ? (
         <SettingsGroup title={tr('settings.copy.40')} footer={localizedThemeSummary(ctx.themePref, ctx.themeModeNow)} testID="settings-theme-row">
           {THEME_PREFERENCES.map(option => (
@@ -402,14 +412,6 @@ function AppearancePage({ ctx }: { ctx: PhonePagesCtx }) {
         </SettingsGroup>
       ) : null}
       {ctx.show('appearance', 'language') ? <LanguageSettings /> : null}
-      {ctx.show('appearance', 'fontSize') ? (
-        <SettingsGroup title={tr('settings.copy.99')} footer={[summary.font, summary.osNote].filter(Boolean).join(' · ')} testID="settings-font-size-row">
-          {FONT_SIZE_OPTIONS.map(o => (
-            // 选「只是默认」的那项 = 显式存下来(折叠/展开不再改它);选已存的那项不动。同宽屏 Segmented。
-            <SettingsChoiceRow key={o.key} testID={`settings-font-size-${o.key}`} label={settingsText(o.label)} selected={r.font === o.key} onPress={() => { if (r.font !== o.key || r.fontIsDefault) persistUiScale({ font: o.key }); }} />
-          ))}
-        </SettingsGroup>
-      ) : null}
       {ctx.show('appearance', 'density') ? (
         <SettingsGroup title={tr('settings.copy.100')} footer={tr('settings.copy.192', { v0: summary.density })} testID="settings-density-row">
           {DENSITY_OPTIONS.map(o => (

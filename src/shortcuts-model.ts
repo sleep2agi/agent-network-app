@@ -184,6 +184,7 @@ export const RESERVED_COMBOS: Readonly<Record<string, string>> = {
   'Mod+A': '全选', 'Mod+C': '复制', 'Mod+V': '粘贴', 'Mod+X': '剪切', 'Mod+Z': '撤销', 'Mod+Shift+Z': '重做', 'Mod+Y': '重做',
   'Mod+Q': '退出应用', 'Mod+W': '关闭窗口', 'Mod+H': '隐藏窗口', 'Mod+M': '最小化',
   'Mod+Enter': '发送 / 换行',
+  'Mod+=': '放大界面', 'Mod+Shift+=': '放大界面', 'Mod+-': '缩小界面', 'Mod+0': '还原界面缩放',
 };
 
 /**
