@@ -34,6 +34,11 @@ registerTranslations({
   'hubUsage.window168': ['近 7 天', '7 days'],
   'hubUsage.window720': ['近 30 天', '30 days'],
   'hubUsage.total': ['当前网络总用量', 'Network total'],
+  'hubUsage.visibleTotal': ['可见范围总用量', 'Visible scope total'],
+  'hubUsage.accessScope': ['按当前权限范围统计 · 可见 {count} 个节点', 'Scoped to your access · {count} visible nodes'],
+  'hubUsage.accessScopeOne': ['按当前权限范围统计 · 可见 1 个节点', 'Scoped to your access · 1 visible node'],
+  'hubUsage.noVisibleNodes': ['当前权限范围内暂无可见节点', 'No visible nodes in your access scope'],
+  'hubUsage.scopeShare': ['范围内占比', 'Scope share'],
   'hubUsage.amount': ['总用量', 'Total'],
   'hubUsage.share': ['网络占比', 'Share'],
   'hubUsage.short24': ['24 小时', '24h'],
@@ -73,4 +78,5 @@ registerTranslations({
   'hubUsage.id': ['节点 ID', 'Node ID'],
   'hubUsage.clear': ['清空搜索', 'Clear search'],
   'hubUsage.modelFailed': ['模型明细暂不可用', 'Model breakdown unavailable'],
+  'hubUsage.nodeDenied': ['无权查看该节点用量', "No permission to view this node's usage"],
 });

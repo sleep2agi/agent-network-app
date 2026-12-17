@@ -1,5 +1,10 @@
 import { strict as assert } from 'node:assert';
-import { compactUsage, parseUsageModels, parseUsageReport, summarizeUsage, visibleUsageRows } from './hub-usage-model';
+import {
+  compactUsage, parseUsageModels, parseUsageReport, parseUsageResponse, parseUsageScope,
+  summarizeUsage, usageNodeErrorKey, visibleUsageRows,
+} from './hub-usage-model';
+import { setLanguagePreference, t as translate } from './i18n';
+import './i18n-hub-usage';
 import { navActiveKey, navChromeFor, serverLeafBackTarget } from './nav-chrome';
 import { phoneEdgeSwipeBackTarget } from './edge-swipe-back-model';
 
@@ -59,4 +64,61 @@ assert.equal(navActiveKey('hubUsage'), 'server');
 assert.equal(navChromeFor('phone', 'hubUsage'), 'none');
 assert.equal(serverLeafBackTarget({ name: 'hubUsage' })?.name, 'server');
 assert.equal(phoneEdgeSwipeBackTarget({ name: 'hubUsage', back: { name: 'settings' } })?.name, 'settings');
-console.log('PASS hub usage scope, totals, missing vs zero, sort, search, models and navigation');
+// #6405: Hub permission scope contract (`network` / `scoped` / 0 visible nodes / legacy Hub fallback / 403)
+assert.equal(parseUsageScope(raw), null, 'legacy Hub response without scope falls back to null');
+assert.equal(parseUsageScope({ ...raw, scope: null }), null);
+assert.equal(parseUsageScope({ ...raw, scope: [] }), null);
+assert.equal(parseUsageScope({ ...raw, scope: { level: 'unknown', visible_node_count: 3 } }), null);
+assert.equal(parseUsageScope({ ...raw, scope: { level: 'scoped', visible_node_count: -1 } }), null);
+assert.equal(parseUsageScope({ ...raw, scope: { level: 'scoped', visible_node_count: 1.5 } }), null);
+assert.equal(parseUsageScope({ ...raw, scope: { level: 'scoped' } }), null);
+
+const netResp = parseUsageResponse({ ...raw, scope: { level: 'network', visible_node_count: 12 } }, 'a', 24);
+assert.deepEqual(netResp.scope, { level: 'network', visibleNodeCount: 12 });
+assert.equal(netResp.rows.length, 2);
+
+const scopedResp = parseUsageResponse({ ...raw, nodes: [first], scope: { level: 'scoped', visible_node_count: 2 } }, 'a', 24);
+assert.deepEqual(scopedResp.scope, { level: 'scoped', visibleNodeCount: 2 });
+const scopedDir = [
+  { node_id: 'n1', alias: 'new-name', node_name: 'Design Agent', network_id: 'a' },
+  { node_id: 'n3', alias: 'other', network_id: 'a' },
+];
+const scopedSummary = summarizeUsage(scopedResp.rows, scopedDir, 'a', scopedResp.scope);
+assert.equal(scopedSummary.reported, 1);
+assert.equal(scopedSummary.rows.length, 2);
+assert.equal(Math.max(0, scopedSummary.rows.length - scopedSummary.reported), 1);
+
+// Scoped + 0 visible nodes: never leak stale directory entries or report negative missing count
+const zeroResp = parseUsageResponse({ ...raw, nodes: [], scope: { level: 'scoped', visible_node_count: 0 } }, 'a', 24);
+assert.deepEqual(zeroResp.scope, { level: 'scoped', visibleNodeCount: 0 });
+const zeroSummary = summarizeUsage(zeroResp.rows, directory, 'a', zeroResp.scope);
+assert.equal(zeroSummary.rows.length, 0);
+assert.equal(zeroSummary.reported, 0);
+assert.equal(zeroSummary.totals.total, 0);
+
+// Legacy Hub (no scope field) keeps identical network behavior
+const legacyResp = parseUsageResponse(raw, 'a', 24);
+assert.equal(legacyResp.scope, null);
+assert.equal(summarizeUsage(legacyResp.rows, directory, 'a', legacyResp.scope).rows.length, 3);
+
+// Per-node 403 / 401 vs generic breakdown failure mapping
+assert.equal(usageNodeErrorKey(403), 'hubUsage.nodeDenied');
+assert.equal(usageNodeErrorKey(401), 'hubUsage.nodeDenied');
+assert.equal(usageNodeErrorKey(500), 'hubUsage.modelFailed');
+assert.equal(usageNodeErrorKey(0), 'hubUsage.modelFailed');
+
+// Bilingual zh/en copy verification for #6405 scoped states
+setLanguagePreference('zh');
+assert.equal(translate('hubUsage.visibleTotal'), '可见范围总用量');
+assert.equal(translate('hubUsage.accessScope', { count: 5 }), '按当前权限范围统计 · 可见 5 个节点');
+assert.equal(translate('hubUsage.noVisibleNodes'), '当前权限范围内暂无可见节点');
+assert.equal(translate('hubUsage.nodeDenied'), '无权查看该节点用量');
+setLanguagePreference('en');
+assert.equal(translate('hubUsage.visibleTotal'), 'Visible scope total');
+assert.equal(translate('hubUsage.accessScope', { count: 5 }), 'Scoped to your access · 5 visible nodes');
+assert.equal(translate('hubUsage.accessScopeOne'), 'Scoped to your access · 1 visible node');
+assert.equal(translate('hubUsage.noVisibleNodes'), 'No visible nodes in your access scope');
+assert.equal(translate('hubUsage.nodeDenied'), "No permission to view this node's usage");
+setLanguagePreference('zh');
+
+console.log('PASS hub usage scope, totals, missing vs zero, sort, search, models, permission scope and navigation');

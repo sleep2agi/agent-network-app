@@ -14,8 +14,8 @@ import { UsageScopeBar, UsageScopePicker, useUsageTrees } from './HubUsageScope'
 import { allUsage, groupUsage, scopeUsage, type UsageAxis, type UsageItem, type UsageSelection, type UsageView } from './hub-usage-groups';
 import { readUsage, resolveUsageNetwork, UsageHttpError } from './hub-usage-api';
 import {
-  compactUsage, parseUsageModels, parseUsageReport, summarizeUsage, visibleUsageRows,
-  type Counts, type UsageDirectory, type UsageFilter, type UsageHours, type UsageRow,
+  compactUsage, parseUsageModels, parseUsageResponse, summarizeUsage, usageNodeErrorKey, visibleUsageRows,
+  type Counts, type UsageAccessScope, type UsageDirectory, type UsageFilter, type UsageHours, type UsageRow,
 } from './hub-usage-model';
 
 type Props = { cfg: HubConfig; onBack?: () => void; desktop?: boolean };
@@ -46,6 +46,7 @@ function UsagePage({ cfg, onBack, desktop }: Props) {
   const lastNetwork = useRef('');
   const [directory, setDirectory] = useState<UsageDirectory | null>();
   const [rows, setRows] = useState<UsageRow[] | null>(null);
+  const [accessScope, setAccessScope] = useState<UsageAccessScope | null>(null);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [ascending, setAscending] = useState(false);
@@ -65,6 +66,7 @@ function UsagePage({ cfg, onBack, desktop }: Props) {
     setExpanded(null);
     setShowExact(false);
     setRows(null);
+    setAccessScope(null);
     setError('');
     if (next !== hours) setHours(next);
     else {
@@ -89,7 +91,11 @@ function UsagePage({ cfg, onBack, desktop }: Props) {
       lastNetwork.current = id;
       setNetwork(id);
       const raw = await readUsage(cfg, id, hours, ctrl.signal);
-      if (active) setRows(parseUsageReport(raw, id, hours));
+      if (active) {
+        const parsed = parseUsageResponse(raw, id, hours);
+        setRows(parsed.rows);
+        setAccessScope(parsed.scope);
+      }
     }).catch(e => {
       if (!active) return;
       const code = e instanceof UsageHttpError ? e.status : 0;
@@ -108,8 +114,10 @@ function UsagePage({ cfg, onBack, desktop }: Props) {
     return () => { active = false; };
   }, [cfg.serverUrl, cfg.token, network, tick]);
 
-  const full = useMemo(() => summarizeUsage(rows ?? [], directory ?? [], network), [rows, directory, network]);
+  const full = useMemo(() => summarizeUsage(rows ?? [], directory ?? [], network, accessScope), [rows, directory, network, accessScope]);
   const { trees, problem, unavailable } = useUsageTrees(cfg, network, tick, directory, full.rows, selection, view);
+  const isPermissionScoped = accessScope?.level === 'scoped';
+  const isZeroVisibleScope = isPermissionScoped && accessScope.visibleNodeCount === 0 && full.rows.length === 0;
   const scoped = !!(selection.org || selection.team);
   const report = useMemo(() => scopeUsage(full, trees, selection), [full, trees, selection]);
   const byNode = view === 'node';
@@ -133,7 +141,7 @@ function UsagePage({ cfg, onBack, desktop }: Props) {
   const clear = () => { setPicker(null); setSelection(allUsage); changeView('node'); };
   const { reported, totals } = report;
   // The directory loads independently. Never imply "0 missing" before it arrives.
-  const count = { reported, all: report.rows.length, missing: report.rows.length - reported };
+  const count = { reported, all: report.rows.length, missing: Math.max(0, report.rows.length - reported) };
   const scope: UsageFilter = !directory ? 'reported' : count[filter] ? filter : 'all';
   const visible = useMemo(() => visibleUsageRows(ranked, query, ascending, byNode ? scope : 'all'),
     [ranked, query, ascending, byNode, scope]);
@@ -228,10 +236,11 @@ function UsagePage({ cfg, onBack, desktop }: Props) {
           </Pressable>
         </View>}
       </View> : <>
-      <Overview scoped={scoped} totals={totals} reported={reported} wide={wide} width={width} s={s}
+      <Overview scoped={scoped} accessScope={accessScope} zeroVisible={isZeroVisibleScope}
+        totals={totals} reported={reported} wide={wide} width={width} s={s}
         expanded={showExact} toggle={() => setShowExact(v => !v)} />
-      {!directory && <Text style={s.muted}>{t(directory === null ? 'hubUsage.directory' : 'hubUsage.directoryLoading')}</Text>}
-      <View style={s.toolbar}>
+      {!directory && !isZeroVisibleScope && <Text style={s.muted}>{t(directory === null ? 'hubUsage.directory' : 'hubUsage.directoryLoading')}</Text>}
+      {!isZeroVisibleScope && <View style={s.toolbar}>
         {!byNode ? <View style={[s.flex, s.nameColumn]}>
           <Text dense style={s.name} testID="usage-group-coverage">{t('hubUsage.coverage', { reported, total: count.all })}</Text>
           <Text dense style={s.muted}>{t('hubUsage.includingChildren')}</Text>
@@ -251,14 +260,16 @@ function UsagePage({ cfg, onBack, desktop }: Props) {
           })}
         </View>}
         {actions}
-      </View>
-      {!wide && searchVisible ? <View style={s.searchWrap}>{search}</View> : null}
+      </View>}
+      {!wide && !isZeroVisibleScope && searchVisible ? <View style={s.searchWrap}>{search}</View> : null}
       {wide && visible.length > 0 ? <View style={s.tableLabels}>
         <Text style={[s.flex, s.muted]}>{t('hubUsage.view.' + view)}</Text>
         {([...metrics, 'amount'] as const).map(k => (
           <Text dense key={k} style={[s.muted, s.heading]}>{t(`hubUsage.${k}`)}</Text>
         ))}
-        <Text dense style={[s.muted, s.shareColumn, s.right]}>{t(scoped ? 'hubUsage.inScope' : 'hubUsage.share')}</Text>
+        <Text dense style={[s.muted, s.shareColumn, s.right]}>
+          {t(scoped ? 'hubUsage.inScope' : isPermissionScoped ? 'hubUsage.scopeShare' : 'hubUsage.share')}
+        </Text>
         <View style={s.chevron} />
       </View> : null}
       </>}
@@ -307,8 +318,9 @@ function UsagePage({ cfg, onBack, desktop }: Props) {
   );
 }
 
-function Overview({ scoped, totals, reported, wide, width, expanded, toggle, s }: {
-  scoped: boolean; totals: Counts; reported: number; wide: boolean; width: number; expanded: boolean; toggle: () => void; s: Styles;
+function Overview({ scoped, accessScope, zeroVisible, totals, reported, wide, width, expanded, toggle, s }: {
+  scoped: boolean; accessScope: UsageAccessScope | null; zeroVisible: boolean;
+  totals: Counts; reported: number; wide: boolean; width: number; expanded: boolean; toggle: () => void; s: Styles;
 }) {
   const { t, language } = useTranslation();
   const { total, input } = totals;
@@ -319,6 +331,18 @@ function Overview({ scoped, totals, reported, wide, width, expanded, toggle, s }
   const outputColor = mixHex(colors.accent, colors.card, 0.56);
   const circumference = 2 * Math.PI * 24;
   const stacked = compact || (!wide && (language === 'en' || narrow));
+  const isPermissionScoped = accessScope?.level === 'scoped';
+  const totalTitleKey = scoped
+    ? 'hubUsage.scoped'
+    : isPermissionScoped
+      ? 'hubUsage.visibleTotal'
+      : 'hubUsage.total';
+  const scopeCaption = isPermissionScoped
+    ? (accessScope.visibleNodeCount === 1
+      ? t('hubUsage.accessScopeOne')
+      : t('hubUsage.accessScope', { count: accessScope.visibleNodeCount }))
+    : '';
+  const emptyKey = zeroVisible ? 'hubUsage.noVisibleNodes' : 'hubUsage.none';
   return (
     <View style={[s.card, wide && s.cardWide]}>
       <View style={[s.summaryContent, wide && s.summaryWide]}>
@@ -333,9 +357,9 @@ function Overview({ scoped, totals, reported, wide, width, expanded, toggle, s }
             <View style={[StyleSheet.absoluteFill, s.ringIcon]}><Ionicons name="pulse-outline" size={wide ? 25 : 20} color={colors.accent} /></View>
           </View>}
           <View style={wide ? undefined : s.flex}>
-            <Text style={s.muted}>{t(scoped ? 'hubUsage.scoped' : 'hubUsage.total')}</Text>
+            <Text testID="usage-total-label" style={s.muted}>{t(totalTitleKey)}</Text>
             <Text testID="usage-total" style={[s.total, (narrow || compact) && s.totalSmall]} dense
-              accessibilityLabel={reported ? integer(total) : t('hubUsage.none')}>
+              accessibilityLabel={reported ? integer(total) : t(emptyKey)}>
               {reported ? compactUsage(total, language) : '—'}
             </Text>
           </View>
@@ -362,8 +386,14 @@ function Overview({ scoped, totals, reported, wide, width, expanded, toggle, s }
               {stacked && caption}
             </View>;
           })}
-        </View> : <Text style={s.notice}>{t('hubUsage.none')}</Text>}
+        </View> : <Text testID={zeroVisible ? 'usage-no-visible-nodes' : 'usage-empty-period'} style={s.notice}>{t(emptyKey)}</Text>}
       </View>
+      {isPermissionScoped && (
+        <View testID="usage-access-scope" style={s.scopeBanner}>
+          <Ionicons name="shield-checkmark-outline" size={14} color={colors.accent} />
+          <Text dense style={[s.scopeBannerText, s.flex]}>{scopeCaption}</Text>
+        </View>
+      )}
       {!!reported && expanded && <View style={s.exact} testID="usage-exact-panel">
         <Text style={s.muted}>{t('hubUsage.note')}</Text>
         <ExactCounts counts={totals} s={s} wide={wide} />
@@ -452,19 +482,25 @@ function NodeRow({ row, total, cfg, network, hours, s, wide, open, first, last, 
 function ModelDetail({ cfg, network, hours, id, s }: Scope & { id: string; s: Styles }) {
   const { t } = useTranslation();
   const [models, setModels] = useState<ReturnType<typeof parseUsageModels>>();
-  const [failed, setFailed] = useState(false);
+  const [errorKey, setErrorKey] = useState<'hubUsage.nodeDenied' | 'hubUsage.modelFailed' | ''>('');
   useEffect(() => {
     const ctrl = new AbortController();
     let active = true;
     const timer = setTimeout(() => ctrl.abort(), 12000);
+    setErrorKey('');
+    setModels(undefined);
     void readUsage(cfg, network, hours, ctrl.signal, id)
       .then(raw => { if (active) setModels(parseUsageModels(raw, network, hours, id)); })
-      .catch(() => { if (active) setFailed(true); })
+      .catch(err => {
+        if (!active) return;
+        const status = err instanceof UsageHttpError ? err.status : 0;
+        setErrorKey(usageNodeErrorKey(status));
+      })
       .finally(() => clearTimeout(timer));
     return () => { active = false; clearTimeout(timer); ctrl.abort(); };
   }, [cfg.serverUrl, cfg.token, network, hours, id]);
-  if (!models?.length) return <Text style={s.muted}>
-    {t(failed ? 'hubUsage.modelFailed' : models === undefined ? 'hubUsage.loading' : 'hubUsage.modelNone')}
+  if (!models?.length) return <Text testID={errorKey ? `usage-model-error-${id}` : undefined} style={s.muted}>
+    {t(errorKey || (models === undefined ? 'hubUsage.loading' : 'hubUsage.modelNone'))}
   </Text>;
   return <View style={s.models}>
     <Text style={s.muted}>{t('hubUsage.model')}</Text>
@@ -520,6 +556,13 @@ const makeStyles = () => StyleSheet.create({
   metricLarge: { fontSize: type.heading - 2 },
   metricSmall: { fontSize: type.small },
   exact: { paddingTop: spacing.md, borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth, gap: spacing.sm },
+  scopeBanner: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.xs,
+    paddingHorizontal: spacing.sm, paddingVertical: 6,
+    borderRadius: radius.item, backgroundColor: colors.tonalBg,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border,
+  },
+  scopeBannerText: { color: colors.textSecondary, fontSize: type.caption, lineHeight: 16 },
   exactLines: { gap: spacing.xs },
   toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   filters: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, flexShrink: 1 },
