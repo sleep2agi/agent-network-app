@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop } from 'react-native-svg';
 import { currentLanguage, t } from './i18n';
 import { useTranslation } from './i18n-react';
@@ -375,7 +375,9 @@ import { elevated } from './elevation';
 import { CHAT_PAGE, mergeNewestPage, mergeOlderPage, newestPageParams, olderPageHasMore, olderPageParams } from './chat-history-pages';
 import { cfgForAgent } from './agent-network';
 import { loadChatSources, mergeChatSource, type ChatSource } from './chat-source-load';
+import ChatProviderNotice from './ChatProviderNotice';
 import {
+  providerFailureParts,
   classifyChatProviderError,
   detectChatItemProviderError,
   type ChatProviderErrorDiagnosis,
@@ -5944,46 +5946,19 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }
   };
 
-  const openProviderSwitchOrCheck = useCallback(() => {
-    if (controlSession?.node_id || targetNode) {
-      setModelSheetOpen(true);
-      return;
-    }
-    if (onOpenHubProviders) {
-      onOpenHubProviders();
-      return;
-    }
-    onOpenNodeSettings?.();
-  }, [controlSession?.node_id, targetNode, setModelSheetOpen, onOpenHubProviders, onOpenNodeSettings]);
-
-  const renderProviderErrorBar = (diag: ChatProviderErrorDiagnosis, keySuffix: string) => (
-    <View
+  const providerNoticeWidth = Math.max(1, Math.min(280, replyCap.maxWidth - 2 * spacing.lg));
+  const renderProviderNotice = (diag: ChatProviderErrorDiagnosis, keySuffix: string, details?: ReactNode) => (
+    <ChatProviderNotice
+      key={keySuffix}
       testID={`chat-provider-error-${keySuffix}`}
-      style={styles.providerErrorCard}
+      diagnosis={diag}
+      availableWidth={providerNoticeWidth}
+      onSwitchModel={controlSession?.node_id || targetNode ? () => setModelSheetOpen(true) : undefined}
+      onOpenProviders={onOpenHubProviders}
+      onOpenNodeSettings={onOpenNodeSettings}
     >
-      <Text style={styles.providerErrorTitle}>{t(diag.titleKey)}</Text>
-      <Text style={styles.providerErrorHint}>{t(diag.hintKey)}</Text>
-      <View style={styles.providerErrorActions}>
-        <Pressable
-          accessibilityRole="button"
-          testID="chat-provider-error-action"
-          onPress={openProviderSwitchOrCheck}
-          style={({ pressed }) => [styles.providerErrorPrimaryBtn, pressed && { opacity: 0.78 }]}
-        >
-          <Text style={styles.providerErrorPrimaryText}>{t('chat.providerError.action')}</Text>
-        </Pressable>
-        {onOpenHubProviders ? (
-          <Pressable
-            accessibilityRole="button"
-            testID="chat-provider-error-hub-link"
-            onPress={onOpenHubProviders}
-            style={({ pressed }) => [styles.providerErrorSecondaryBtn, pressed && { opacity: 0.72 }]}
-          >
-            <Text style={styles.providerErrorSecondaryText}>{t('chat.providerError.openGlobal')}</Text>
-          </Pressable>
-        ) : null}
-      </View>
-    </View>
+      {details}
+    </ChatProviderNotice>
   );
 
   // 浮层只挂一次：桌面挂在输入卡片上方，手机挂在输入行 + 模型行上方（bottom:100%），
@@ -6549,6 +6524,10 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             const replyRenderedNames = enrichAttachments(replyViews).map(a => a.name);
             // admin 2026-11-24 —— AI 调 request_secret 回的那条：画成密钥卡，代替兜底文字。
             const secretCard = chatSecretRequestFromMeta((item as any).meta_json);
+            const providerDiag = !replyOutgoing && !secretCard && (item.result || item.reply)
+              ? detectChatItemProviderError(item) : null;
+            const cleanedReply = stripRenderedAttachmentBoilerplate(stripAttachmentPlaceholder(cleanAttachmentDebugText(replyQuoted.body), replyViews.length > 0), replyRenderedNames);
+            const failure = providerDiag ? providerFailureParts(cleanedReply, item.status === 'failed' || item.status === 'error') : null;
             // 2026-09-17 Vincent:「Agent 节点回复人类也要这个引用啊」—— 回复没自带引用行时,
             // 挂一条指向它所回的那条请求的引用条,点击定位原文。
             const replyQuote = replyQuoted.quote ? null : replyQuoteFor(item, currentUsername, byTaskId);
@@ -6689,15 +6668,21 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                         {...(pointer ? ({ dataSet: { messageKey: msgKey(item), messagePart: 'reply' }, onMouseEnter: () => setHoverKey(`${msgKey(item)}:reply`), onMouseLeave: () => setHoverKey(null) } as any) : {})}
                         onLongPress={pointer ? undefined : () => openSelect(`${msgKey(item)}:reply`, { item, text: item.result ?? item.reply ?? '', author: alias }, 'reply')}
                         delayLongPress={300}
+                        accessible={providerDiag ? false : undefined}
                         style={styles.replyPressable}
                       >
-                        <View style={[styles.bubble, styles.replyBubble, styles.replyBubbleDesktop]} ref={bubbleRef(`${msgKey(item)}:reply`)}>
+                        <View style={[styles.bubble, styles.replyBubble, styles.replyBubbleDesktop, failure && !failure.partial && !replyViews.length && styles.providerReply]} ref={bubbleRef(`${msgKey(item)}:reply`)}>
                           {pointer && hoverKey === `${msgKey(item)}:reply` ? (
                             <MessageHoverActions side="reply" styles={styles} onCopy={() => void copyMessage(item.result ?? item.reply ?? '')} onMore={at => openMenuAt(at, { item, text: item.result ?? item.reply ?? '', author: alias })} />
                           ) : null}
                           {(() => {
-                            const replyBody = stripRenderedAttachmentBoilerplate(stripAttachmentPlaceholder(cleanAttachmentDebugText(replyQuoted.body), replyViews.length > 0), replyRenderedNames);
+                            const replyBody = failure?.partial ?? cleanedReply;
                             const att = renderAttachments(replyViews);
+                            const replyWidth = Math.max(1, replyCap.maxWidth - 2 * spacing.lg - (item.late ? spacing.sm + 3 : 0));
+                            const markdown = (body: string, width = replyWidth) => (
+                              <MarkdownMessage foldLong contentWidth={width}
+                                mouse={pointer || (Platform.OS === 'web' && globalThis.matchMedia?.('(pointer: fine)').matches)}>{body}</MarkdownMessage>
+                            );
                             const waitNotice = !replyOutgoing && !item._proactive && !item.late && !replyViews.length
                               ? codexWaitNotice(item, alias) ?? openCodeWaitNotice(item, alias) : null;
                             return (
@@ -6724,9 +6709,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                                   />
                                 ) : waitNotice ? (
                                   <ChatWaitNotice key={item.task_id} notice={waitNotice} original={item.result ?? item.reply ?? ''} />
-                                ) : replyBody ? (
-                                  <MarkdownMessage foldLong contentWidth={Math.max(1, replyCap.maxWidth - 2 * spacing.lg - (item.late ? spacing.sm + 3 : 0))}
-                                    mouse={pointer || (Platform.OS === 'web' && globalThis.matchMedia?.('(pointer: fine)').matches)}>{replyBody}</MarkdownMessage>
+                                ) : replyBody ? markdown(replyBody) : null}
+                                {providerDiag && !waitNotice ? (
+                                  <View style={replyBody ? { marginTop: spacing.sm } : undefined}>
+                                    {renderProviderNotice(providerDiag, `reply-${msgKey(item)}`, failure ? markdown(failure.header, providerNoticeWidth) : null)}
+                                  </View>
                                 ) : null}
                                 {!secretCard && !replyBody && replyRenderedNames.length > 0 ? <View style={styles.attachOnlyTop}>{att}</View> : att}
                               </>
@@ -6759,10 +6746,6 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                         <DecisionAction key={plugin.revision + alias + msgKey(item)} cfg={cfg} active={plugin} scene="review"
                           exclude={alias} text={item.content || ''} evidence={item.result || item.reply || ''} />
                       ) : null}
-                      {(() => {
-                        const diag = !replyOutgoing ? detectChatItemProviderError(item) : null;
-                        return diag ? renderProviderErrorBar(diag, `reply-${msgKey(item)}`) : null;
-                      })()}
                     </View>
                   </View>
                 ) : null}
@@ -6851,6 +6834,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                     // 后者红字带重试。服务器行(无 _localId 标志)= hub 已收 = 已送达。
                     // #5998: 统一展示分阶段等待提示（已送达 → 节点已收到，正在启动 <AI>… → 正在思考… + 超 5 秒温和说明）。
                     const failedTaskDiag = detectChatItemProviderError(item);
+                    if (failedTaskDiag) return (
+                      <View style={styles.providerNotice}>{renderProviderNotice(failedTaskDiag, `task-${rowKey}`)}</View>
+                    );
                     return (
                       <>
                         <TaskExecutionNotice task={item} chatMode runtime={targetRuntime} sessionStatus={sessionStatus} isLatestWaiting={rowKey === activeExecutingKey || isLatestRow} hasEarlierActiveTask={rowHasEarlierActive} nowMs={waitingNowMs} />
@@ -6859,7 +6845,6 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                           <ChatReceiptCheck key={JSON.stringify([localChatScope, rowKey, latestWaitingState.stage, item.status])}
                             cfg={cfg} taskId={item.task_id} />
                         ) : null}
-                        {failedTaskDiag ? renderProviderErrorBar(failedTaskDiag, `task-${rowKey}`) : null}
                       </>
                     );
                   })()
@@ -7047,13 +7032,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         const noticeDiag = classifyChatProviderError({ source: 'banner', text: composerNotice });
         return (
           <View
-            style={styles.composerNotice}
+            style={[styles.composerNotice, noticeDiag && styles.providerNotice]}
             pointerEvents={noticeDiag ? 'box-none' : 'none'}
             accessibilityLiveRegion="polite"
             testID="composer-notice"
           >
-            <Text style={styles.composerNoticeText}>{desktop ? desktopVoiceNotice(composerNotice) : composerNotice}</Text>
-            {noticeDiag ? renderProviderErrorBar(noticeDiag, 'banner') : null}
+            {noticeDiag ? renderProviderNotice(noticeDiag, 'banner', <Text style={styles.composerNoticeText}>{composerNotice}</Text>)
+              : <Text style={styles.composerNoticeText}>{desktop ? desktopVoiceNotice(composerNotice) : composerNotice}</Text>}
           </View>
         );
       })() : null}
@@ -8279,14 +8264,8 @@ const makeStyles = (B = bubbleLayout()) =>
   originProbe: { position: 'absolute', left: 0, top: 0, width: 0, height: 0 },
   composerNotice: { alignSelf: 'center', marginVertical: 4, paddingVertical: 5, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.card, maxWidth: '92%', ...elevated('floating') },
   composerNoticeText: { color: colors.text, fontSize: 12 },
-  providerErrorCard: { marginTop: spacing.xs + 2, padding: spacing.sm + 2, borderRadius: radius.md, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.failed, gap: 4 },
-  providerErrorTitle: { color: colors.failed, fontSize: 12, fontWeight: '600' },
-  providerErrorHint: { color: colors.textSecondary, fontSize: 12, lineHeight: 17 },
-  providerErrorActions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.xs + 2, marginTop: 4 },
-  providerErrorPrimaryBtn: { paddingHorizontal: spacing.sm + 4, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: colors.accent },
-  providerErrorPrimaryText: { color: colors.onAccent, fontSize: 12, fontWeight: '600' },
-  providerErrorSecondaryBtn: { paddingHorizontal: spacing.sm + 2, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: colors.subtleFill, borderWidth: 1, borderColor: colors.border },
-  providerErrorSecondaryText: { color: colors.accent, fontSize: 12, fontWeight: '600' },
+  providerNotice: { width: 312, maxWidth: '100%', paddingHorizontal: spacing.lg, paddingVertical: 2, borderRadius: radius.bubble, backgroundColor: colors.card },
+  providerReply: { paddingVertical: 2 },
   // 多图气泡:3 列方格(微信式),每格 84,间距 4
   imageGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: spacing.sm, maxWidth: 3 * 84 + 2 * 4 },
   gridCell: { width: 84, height: 84, borderRadius: radius.thumb, overflow: 'hidden', backgroundColor: colors.inputBg },

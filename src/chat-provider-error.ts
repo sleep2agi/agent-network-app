@@ -44,6 +44,20 @@ function matchKind(text: string): ChatProviderErrorKind | null {
   return null;
 }
 
+// agent-node appends partial output to the OpenCode failure. Never diagnose that
+// output as part of the error or hide it (it may itself contain code or links).
+const PARTIAL_OUTPUT = /\r?\n\r?\n失败前已产出的部分文本[:：]\r?\n/;
+const MODEL_FAILURE = /^(?:(?:opencode(?:-v2)?|grok)\s*错误[:：]\s*)?(?:模型)?调用失败[（(].+[）)]$/i;
+
+export function providerFailureParts(text: string, failed = false) {
+  // Do not scan whole transcripts for a marker after an already oversized header.
+  const marker = PARTIAL_OUTPUT.exec(text.slice(0, 640));
+  const header = text.slice(0, marker?.index).trim();
+  if (header.length > 600 || /[\r\n]|```|~~~/.test(header)) return null;
+  if (!MODEL_FAILURE.test(header) && !(failed && RUNTIME_ENVELOPE_PREFIX_RE.test(header))) return null;
+  return { header, partial: marker ? text.slice(marker.index + marker[0].length) : '' };
+}
+
 /**
  * Classify a chat error text into a human-readable Provider diagnosis.
  * - Never matches `user_message`.
@@ -58,16 +72,20 @@ export function classifyChatProviderError(input: {
   const raw = typeof input.text === 'string' ? input.text.trim() : '';
   if (!raw) return null;
 
-  if (input.source === 'normal_reply') {
-    if (raw.length > 600 || raw.includes('```')) return null;
+  const failure = providerFailureParts(raw);
+  if (input.source === 'normal_reply' && !failure) {
+    if (raw.length > 600 || raw.includes('```') || raw.includes('~~~')) return null;
     if (!RUNTIME_ENVELOPE_PREFIX_RE.test(raw)) return null;
   }
 
-  const kind = matchKind(raw);
+  const reason = failure?.header ?? raw;
+  const kind = matchKind(reason);
   if (!kind) return null;
   return {
     kind,
-    titleKey: `chat.providerError.${kind}.title`,
+    // A historical failure belongs to its original provider, even after a model switch.
+    titleKey: kind === 'quota_exceeded' && /\bGrok subscription\b|https:\/\/grok\.com\//i.test(reason)
+      ? 'chat.providerError.grokQuota.title' : `chat.providerError.${kind}.title`,
     hintKey: `chat.providerError.${kind}.hint`,
   };
 }
@@ -99,7 +117,8 @@ export function detectChatItemProviderError(
   const detailText = (item.detail ?? '').trim();
 
   if (isFailedStatus || isSystemError || item._failed) {
-    const combined = [replyText, detailText, item._uploadError ?? ''].filter(Boolean).join('\n');
+    const reason = providerFailureParts(replyText, true)?.header ?? replyText;
+    const combined = [reason, detailText, item._uploadError ?? ''].filter(Boolean).join('\n');
     return classifyChatProviderError({
       source: isSystemError ? 'system_alert' : 'task_failed',
       text: combined,
