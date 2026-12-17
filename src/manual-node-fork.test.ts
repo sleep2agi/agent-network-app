@@ -23,7 +23,7 @@ assert.equal(source.model, session.model);
 assert.equal(suggestManualForkName(alias, [alias, '设计助手2号']), '设计助手3号');
 assert.deepEqual(manualForkName(' 设计助手 ', [alias]), { error: 'taken' });
 assert.deepEqual(manualForkName('🙂', []), { error: 'invalid' });
-const intent = { source, name: '设计助手2号', host, allowTools: false };
+const intent = { source, name: '设计助手2号', host, allowTools: false, suffix: 'e3a2c0' };
 const plan = (nodes = [sourceNode], hosts = [host], sessions = [session]) =>
   planManualFork(intent, 'net', sessions, nodes, hosts);
 assert.deepEqual(plan(), { request: {
@@ -41,6 +41,14 @@ assert.deepEqual(plan([{ ...sourceNode, department_id: 'other' }]), { error: 'ch
 assert.deepEqual(plan([{ ...sourceNode, node_id: 'swapped' }], [host], [{ ...session, node_id: 'swapped' }]), { error: 'changed' });
 assert.deepEqual(plan(undefined, [{ ...host, hostname: 'swapped' }]), { error: 'target' });
 assert.deepEqual(plan(undefined, [host, host]), { error: 'target' });
+for (const root of ['C:\\Users\\sample', '/home/fixture']) {
+  const machine = { ...host, default_workdir_root: root };
+  const copy = planManualFork({ ...intent, host: machine, name: 'Demo' }, 'net', [session], [sourceNode], [machine]);
+  assert('request' in copy);
+  assert.equal(copy.request.node_spec.workdir, root + (root.startsWith('/') ? '/' : '\\') + 'fork-demo-e3a2c0');
+  assert.deepEqual(plan(undefined, [machine]), { error: 'target' });
+  assert.deepEqual(planManualFork({ ...intent, host: machine, suffix: '../bad' }, 'net', [session], [sourceNode], [machine]), { error: 'target' });
+}
 assert.deepEqual(plan(undefined, []), { error: 'target' });
 for (const changes of [
   { online: false }, { online: undefined }, { can_create_nodes: false },

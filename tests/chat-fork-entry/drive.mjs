@@ -29,6 +29,7 @@ function fixture() {
       if (p === '/api/host-supervisors') return { ok: true, daemons: [
         { daemon_node_id: 'same', alias: '本机', hostname: 'work-pc', online: false, runtimes_supported: [runtime] },
         { daemon_node_id: 'other', alias: '创作工作站', hostname: 'studio', online: fx.machines, can_create_nodes: true,
+          default_workdir_root: v2 ? undefined : '/projects',
           runtimes_supported: [runtime], runtime_readiness: { [runtime]: { state: 'ready' } } },
         ...(v2 ? [{ daemon_node_id: 'another', alias: '测试机器', hostname: 'test', online: true, runtimes_supported: [runtime] }] : []),
       ] };
@@ -206,9 +207,11 @@ try {
     await by('create').click();
     await page.waitForFunction(() => window.__chatFork.statusReads > 0);
     await by('waiting').waitFor();
-    assert.deepEqual(await page.evaluate(() => window.__chatFork.registrations[1]), {
+    const sent = await page.evaluate(() => window.__chatFork.registrations[1]);
+    assert.match(sent.node_spec.workdir, /^\/projects\/fork-[a-z0-9-]+-[a-f0-9]{6}$/);
+    assert.deepEqual(sent, {
       network_id: 'net-sweep', daemon_node_id: 'other', department_id: 'design',
-      node_spec: { name: 'A3号', runtime: 'antigravity-acp', model: 'gemini-4-neon-high' },
+      node_spec: { name: 'A3号', runtime: 'antigravity-acp', model: 'gemini-4-neon-high', workdir: sent.node_spec.workdir },
     });
     await page.getByTestId('source-fork-frame-close').click();
     await page.evaluate(() => { window.__chatFork.online = true; });
@@ -222,6 +225,7 @@ try {
     await page.getByTestId('chat-header-more').waitFor();
     await open(page);
     await by('machine-other').click();
+    ck(name + ': default folder is explicit when the host cannot isolate', (await by('workdir').innerText()).includes('共享'));
     ck(name + ': V2 has no unsupported CLI option and requires explicit consent',
       !await by('local').count() && await by('create').isDisabled());
     await by('consent').click();

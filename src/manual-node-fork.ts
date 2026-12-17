@@ -1,5 +1,6 @@
 import type { CreateNodeRequest, HostSupervisorDaemon, HubNode, Session } from './api';
 import { chatForkSource, isAgyForkRuntime } from './chat-fork-source';
+import { defaultWorkdir, workdirError, workdirRootOf, workdirSlug } from './create-node-workdir';
 import { checkNodeName, normalizeNodeName } from './node-name';
 import { suggestForkChildName } from './node-source-palette';
 import { opencodeCreateError, opencodeCreateFlags } from './opencode-create-options';
@@ -57,6 +58,15 @@ export function localCloneCommand(source: ManualForkSource, name: string): strin
   return `anet node clone '${source.alias}' '${name}' --start`;
 }
 
+// Without a workdir the daemon uses its own cwd. Only send this field to
+// hosts that advertise support, and preview the same path we submit.
+export function forkWorkdir(host: HostSupervisorDaemon, name: string, suffix: string) {
+  const root = workdirRootOf(host);
+  if (!root) return undefined;
+  const slug = workdirSlug(name, 'node').slice(0, 52).replace(/-+$/, '');
+  return defaultWorkdir(root, `fork-${slug}-${suffix}`);
+}
+
 export function forkHosts(daemons: readonly HostSupervisorDaemon[], runtime: ManualForkSource['runtime']) {
   const counts = new Map<string, number>();
   for (const { daemon_node_id: id } of daemons) counts.set(id, (counts.get(id) ?? 0) + 1);
@@ -79,6 +89,7 @@ export type ManualForkIntent = {
   host: HostSupervisorDaemon;
   name: string;
   allowTools: boolean;
+  suffix: string;
 };
 
 /** Revalidate the selected identities against fresh, network-scoped reads at submit. */
@@ -92,11 +103,15 @@ export function planManualFork(
     || current.runtime !== source.runtime || current.model !== source.model
     || current.departmentId !== source.departmentId) return { error: 'changed' };
   const target = forkHosts(daemons, source.runtime).find(d => d.daemon_node_id === host.daemon_node_id);
-  if (!target || target.hostname !== host.hostname || target.alias !== host.alias) return { error: 'target' };
+  if (!target || target.hostname !== host.hostname || target.alias !== host.alias
+    || workdirRootOf(host) !== workdirRootOf(target)) return { error: 'target' };
   const checked = manualForkName(intent.name, nodes.map(n => n.alias));
   if (checked.error) return { error: checked.error };
   if (!manualForkModelValid(source)) return { error: 'model' };
   const { model, runtime } = source;
+  if (!/^[a-f0-9]{6}$/.test(intent.suffix)) return { error: 'target' };
+  const workdir = forkWorkdir(target, checked.name, intent.suffix);
+  if (workdir && workdirError(workdir, workdirRootOf(target)!)) return { error: 'target' };
   const v2 = runtime === 'opencode-cli';
   if (v2 && !allowTools) return { error: 'consent' };
   return { request: {
@@ -105,6 +120,7 @@ export function planManualFork(
     ...(source.departmentId ? { department_id: source.departmentId } : {}),
     node_spec: {
       name: checked.name, runtime,
+      ...(workdir ? { workdir } : {}),
       ...(model ? { model } : {}),
       ...(v2 ? { flags: opencodeCreateFlags({ runtimeId: runtime, model, opencodeGeneration: 'v2', opencodeUnsafeTools: allowTools }) } : {}),
     },

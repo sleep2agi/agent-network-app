@@ -2,11 +2,12 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { fetchHostSupervisors, type HostSupervisorDaemon, type HubConfig } from './api';
+import { randomHex6 } from './create-node-workdir';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { adoptScopeKey, getAdoptOp, subscribeAdoptOp } from './node-adoption';
 import {
-  canCloneLocally, forkHosts, localCloneCommand, manualForkModelValid, manualForkName, suggestManualForkName,
+  canCloneLocally, forkHosts, forkWorkdir, localCloneCommand, manualForkModelValid, manualForkName, suggestManualForkName,
   type ManualForkSource,
 } from './manual-node-fork';
 import {
@@ -30,10 +31,6 @@ interface Props {
 }
 
 type Mode = 'template' | 'local' | 'host';
-const row = { flexDirection: 'row', alignItems: 'center', gap: spacing.sm } as const;
-const label = { fontSize: size.body, fontWeight: weight.strong } as const;
-const active = { minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.control } as const;
-
 export default function ManualNodeFork({ cfg, source, aliases, hostname, projectDir, onChat, onClose, children }: Props) {
   const { t } = useTranslation();
   useSyncExternalStore(onThemeChange, themeVisualKey);
@@ -43,6 +40,7 @@ export default function ManualNodeFork({ cfg, source, aliases, hostname, project
   const v2 = source.runtime === 'opencode-cli';
   const runtime = v2 ? 'OpenCode V2' : 'Antigravity';
   const [mode, setMode] = useState<Mode>(adopting ? 'host' : 'template');
+  const [suffix] = useState(() => randomHex6());
   const [draft, setDraft] = useState(() => suggestManualForkName(source.alias, aliases));
   const [copied, setCopied] = useState<'copied' | 'copyFailed' | null>(null);
   const [revision, refresh] = useState(0);
@@ -91,6 +89,9 @@ export default function ManualNodeFork({ cfg, source, aliases, hostname, project
     return () => { ignore = true; clearTimeout(timer); };
   }, [cfg, source.nodeId, op, key, retry]);
 
+  const row = { flexDirection: 'row', alignItems: 'center', gap: spacing.sm } as const;
+  const label = { fontSize: size.body, fontWeight: weight.strong } as const;
+  const active = { minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.control } as const;
   const detail = { fontSize: size.small, lineHeight: 18, color: colors.textSecondary };
   const title = { ...label, color: colors.text };
   const line = { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: radius.control };
@@ -130,6 +131,7 @@ export default function ManualNodeFork({ cfg, source, aliases, hostname, project
 
   const checked = manualForkName(draft, aliases);
   const modelValid = manualForkModelValid(source);
+  const workdir = host && checked.name ? forkWorkdir(host, checked.name, suffix) : undefined;
   const command = checked.name && localCloneCommand(source, checked.name);
   const modes: Mode[] = canCloneLocally(source)
     ? ['template', 'local', 'host'] : ['template', 'host'];
@@ -211,6 +213,9 @@ export default function ManualNodeFork({ cfg, source, aliases, hostname, project
               </Pressable>}
             </View>}
         </View>
+        {host && checked.name && <Text selectable style={detail} testID="manual-fork-workdir">
+          {workdir ? t('manualFork.workdir', { path: workdir }) : t('manualFork.shared')}
+        </Text>}
         {!modelValid && <Text style={[detail, { color: colors.failed }]}>{t('manualFork.model')}</Text>}
         {v2 && host && modelValid && <View style={{ gap: spacing.xs }}>
           <Text style={detail}>{t('manualFork.v2')}</Text>
@@ -220,8 +225,8 @@ export default function ManualNodeFork({ cfg, source, aliases, hostname, project
             <Text style={[detail, { flex: 1, color: colors.text }]}>{t('manualFork.consent')}</Text>
           </Pressable>
         </View>}
-        {Array.isArray(hosts) && hosts.length > 0 && primary('manual-fork-create', t('manualFork.create'), () => {
-          if (host && checked.name) void submitManualFork(cfg, { source, host, name: checked.name, allowTools }, () => live.current);
+        {Array.isArray(hosts) && hosts.length > 0 && primary('manual-fork-create', t(host && !workdir ? 'manualFork.createShared' : 'manualFork.create'), () => {
+          if (host && checked.name) void submitManualFork(cfg, { source, host, name: checked.name, allowTools, suffix }, () => live.current);
         }, !host || !!checked.error || !modelValid || (v2 && !allowTools))}
       </>}
     </>}
