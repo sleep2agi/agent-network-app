@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { parseUsageModels, parseUsageReport, summarizeUsage, visibleUsageRows } from './hub-usage-model';
+import { compactUsage, parseUsageModels, parseUsageReport, summarizeUsage, visibleUsageRows } from './hub-usage-model';
 import { navActiveKey, navChromeFor, serverLeafBackTarget } from './nav-chrome';
 import { phoneEdgeSwipeBackTarget } from './edge-swipe-back-model';
 
@@ -27,6 +27,23 @@ assert.deepEqual(visibleUsageRows(summary.rows, '', false).map(r => r.id), ['n1'
 for (const term of ['N1', 'design', 'NEW-name']) {
   assert.deepEqual(visibleUsageRows(summary.rows, term, true).map(r => r.id), ['n1']);
 }
+assert.deepEqual(visibleUsageRows(summary.rows, '', false, 'reported').map(r => [r.id, r.rank]), [['n1', 1], ['n2', 2]]);
+assert.deepEqual(visibleUsageRows(summary.rows, '', true, 'missing').map(r => [r.id, r.rank]), [['n3', null]]);
+assert.equal(visibleUsageRows(summary.rows, ' N2 ', true, 'reported')[0].rank, 2);
+assert.equal(visibleUsageRows(summary.rows, 'other', true, 'reported').length, 0);
+assert.equal(visibleUsageRows(summary.rows, 'design', true, 'missing').length, 0);
+assert.equal(compactUsage(0, 'zh'), '0');
+assert.equal(compactUsage(9999, 'zh'), '9,999');
+assert.equal(compactUsage(10000, 'zh'), '1 万');
+assert.equal(compactUsage(92736757, 'zh'), '9273.7 万');
+assert.equal(compactUsage(99999999, 'zh'), '1 亿');
+assert.equal(compactUsage(101471057, 'zh'), '1.01 亿');
+assert.equal(compactUsage(10087633809, 'zh'), '100.9 亿');
+assert.equal(compactUsage(1e12, 'zh'), '1 万亿');
+assert.equal(compactUsage(18374231, 'en'), '18.37M');
+assert.equal(compactUsage(101471057, 'en'), '101.5M');
+assert.equal(compactUsage(10087633809, 'en'), '10.09B');
+assert.equal(compactUsage(999960, 'en'), '1M');
 assert.throws(() => parseUsageReport(raw, 'b', 24));
 assert.throws(() => parseUsageReport(raw, 'a', 168));
 assert.throws(() => parseUsageReport({ ...raw, node_id: 'n1' }, 'a', 24));
