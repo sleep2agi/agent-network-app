@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
   classifyChatProviderError,
   detectChatItemProviderError,
+  providerFailureParts,
 } from './chat-provider-error';
 import { setLanguagePreference, t } from './i18n';
 import './i18n-chat';
@@ -108,11 +109,39 @@ for (const text of falsePositiveTexts) {
   ck('user-sent message mentioning 401 is NOT falsely detected', detectChatItemProviderError(userOnlySentWithErrorText) === null);
 }
 
+// Only hide the diagnostic. Preserve the rest even when a node returned a partial Markdown reply.
+{
+  const error = 'opencode 错误: 模型调用失败（provider.internal: personal-team-blocked:spending-limit: gRPC error: You have run out of credits or need a Grok subscription.）';
+  const partial = '已写好前两段。\n\n```ts\nconst reason = "missing API key";\n```';
+  const result = error + '\n\n失败前已产出的部分文本：\n' + partial;
+  const parts = providerFailureParts(result);
+  ck('OpenCode header is separated from Markdown without losing partial output', parts?.header === error && parts.partial === partial);
+  for (const status of ['replied', 'failed']) {
+    const diag = detectChatItemProviderError({ status, result });
+    ck(`${status} uses the failure provider, never words from partial output`, diag?.titleKey === 'chat.providerError.grokQuota.title');
+  }
+  ck('only the partial mentions quota', !detectChatItemProviderError({ status: 'failed',
+    result: 'opencode 错误: 模型调用失败（network timeout）\n\n失败前已产出的部分文本：\ninsufficient_quota' }));
+  ck('anonymous quota errors retain generic title', detectChatItemProviderError({ status: 'failed', result: 'Error: insufficient_quota' })?.titleKey === 'chat.providerError.quota_exceeded.title');
+  ck('never fold prose, multi-line explanations, code or quoted examples',
+    [...falsePositiveTexts, '示例 ' + error, error + '\n后面是建议', 'APIError: ```invalid_api_key```', 'Error: ' + 'x'.repeat(610)]
+      .every(text => providerFailureParts(text) === null));
+  ck('plain error examples stay visible unless the task actually failed',
+    providerFailureParts('APIError: invalid_api_key') === null
+      && providerFailureParts('APIError: invalid_api_key', true)?.header === 'APIError: invalid_api_key');
+  ck('a multi-line legacy runtime warning still offers help without hiding the text',
+    classifyChatProviderError({ source: 'normal_reply', text: 'Error: HTTP 401\ninvalid_api_key' })?.kind === 'auth_invalid'
+      && providerFailureParts('Error: HTTP 401\ninvalid_api_key', true) === null);
+  ck('an exact runtime error sent by a human stays ordinary content', classifyChatProviderError({ source: 'user_message', text: error }) === null);
+}
+
 // ── 4. Bilingual zh/en i18n keys exist for every diagnosis kind + actions ──
 {
   for (const key of [
     'chat.providerError.action',
     'chat.providerError.openGlobal',
+    'chat.providerError.openNode',
+    'chat.providerError.grokQuota.title',
     'chat.providerError.auth_invalid.title',
     'chat.providerError.auth_invalid.hint',
     'chat.providerError.key_missing.title',
@@ -137,13 +166,17 @@ for (const text of falsePositiveTexts) {
 {
   const root = join(import.meta.dir, '..');
   const chatSrc = readFileSync(join(root, 'src/ChatScreen.tsx'), 'utf8');
+  const notice = readFileSync(join(root, 'src/ChatProviderNotice.tsx'), 'utf8');
   const appSrc = readFileSync(join(root, 'App.tsx'), 'utf8');
   ck(
     'ChatScreen wires detectChatItemProviderError, classifyChatProviderError & jump actions, and App passes onOpenHubProviders',
     chatSrc.includes('detectChatItemProviderError')
       && chatSrc.includes('classifyChatProviderError')
-      && chatSrc.includes('chat-provider-error-action')
-      && chatSrc.includes('onOpenHubProviders')
+      && chatSrc.includes('<ChatProviderNotice')
+      && chatSrc.includes('onOpenProviders={onOpenHubProviders}')
+      && notice.includes('chat-provider-error-action')
+      && notice.includes('chat-provider-error-hub-link')
+      && notice.includes('chat-provider-error-toggle')
       && appSrc.includes("onOpenHubProviders={() => setScreen({ name: 'hubProviders' })}"),
   );
 }
