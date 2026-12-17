@@ -4783,6 +4783,7 @@ export const createNode = async (cfg: HubConfig, req: CreateNodeRequest): Promis
       daemon_node_id: req.daemon_node_id,
       ...(networkId ? { network_id: networkId } : {}),
       node_spec: req.node_spec,
+      ...(req.department_id ? { department_id: req.department_id } : {}),
     };
     const envelope = {
       jsonrpc: '2.0',
@@ -4805,6 +4806,8 @@ export const createNode = async (cfg: HubConfig, req: CreateNodeRequest): Promis
     if (res.status === 404 || res.status === 501) {
       return { ok: false, unconfirmed: true, error: NEEDS_UPGRADE_HINT };
     }
+    // A gateway timeout can arrive after the daemon request has been queued.
+    if (res.status === 408 || res.status >= 500) return { ok: false, unconfirmed: true, error: `HTTP ${res.status}` };
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       try {
@@ -4830,14 +4833,14 @@ export const createNode = async (cfg: HubConfig, req: CreateNodeRequest): Promis
     }
     // payload kind
     const payload = parsed.payload as { ok?: boolean; error?: string; field?: unknown; request_id?: string; result?: unknown } | null;
-    if (!payload) return { ok: false, error: 'empty hub response' };
+    if (!payload) return { ok: false, unconfirmed: true, error: 'empty hub response' };
     if (payload.ok === false) {
       // Tool returned ok:false in its content payload — also business.
       return { ok: false, error: payload.error || 'create_node failed', ...(typeof payload.field === 'string' ? { field: payload.field } : {}) };
     }
     return { ok: true, request_id: payload.request_id, result: payload.result ?? payload };
   } catch (e: unknown) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    return { ok: false, unconfirmed: true, error: e instanceof Error ? e.message : String(e) };
   }
 };
 

@@ -543,7 +543,7 @@ ck('NodeDetailScreen passes node/session hostname to both NodeAdoptionControls s
 
   setLanguagePreference('zh');
   ck('#6152 DoD4: zh copy uses plain hosting terms per spec #87853',
-    tr('chat.forkAdoptHint') === '这个节点是手动启动的，需要先启用托管才能从它创建副本。'
+    tr('chat.forkAdoptHint') === '先给原节点启用托管，确认后再选择 Fork 方式。'
     && tr('adopt.title') === '节点托管'
     && tr('adopt.entry') === '设置托管'
     && tr('adopt.confirm') === '启用托管'

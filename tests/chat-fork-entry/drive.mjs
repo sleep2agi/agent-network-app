@@ -10,10 +10,44 @@ const browser = await chromium.launch({ headless: true, executablePath: process.
 let checks = 0;
 const ck = (name, result) => { assert.ok(result, name); checks++; console.log(`PASS ${name}`); };
 function fixture() {
-  window.__chatFork = { mode: 'fail', missing: false, unmanaged: false, prevRefused: false, adoptCapable: true, hostMissing: false, adoptMode: 'ok', adoptCalls: 0, calls: [], directory: 0, creates: 0, gets: 0 };
+  window.__chatFork = { mode: 'fail', missing: false, unmanaged: false, prevRefused: false, adoptCapable: true, hostMissing: false, manual: false, machines: true, registrations: [], receipt: true, online: false, adoptMode: 'ok', adoptCalls: 0, calls: [], directory: 0, creates: 0, gets: 0 };
   window.__routeOverride = (url, raw, method) => {
     const p = new URL(url).pathname;
     const fx = window.__chatFork;
+    // Independent configuration copy with an unmanaged Windows source and no local service.
+    if (fx.manual) {
+      const v2 = fx.manual === 'v2';
+      const runtime = v2 ? 'opencode-cli' : 'antigravity-acp';
+      const source = { alias: 'A', node_id: 'manual_a', network_id: 'net-sweep', status: 'idle',
+        hostname: 'work-pc', runtime: v2 ? 'opencode-sdk' : 'antigravity', opencode_generation: v2 ? 'v2' : undefined,
+        model: v2 ? 'demo/sample' : 'gemini-4-neon-high', managed: 'none',
+        department_id: 'design', project_dir: 'C:\\work\\project', session_id: 'private-source' };
+      const name = 'A3号';
+      if (p === '/api/status') return { sessions: [source, { ...source, alias: name, node_id: fx.online ? 'new_id' : 'unrelated' }] };
+      if (p === '/api/nodes') return { nodes: [source, { alias: 'A2号', node_id: 'used' }] };
+      if (p === '/health') return { ok: true, capabilities: ['create_node_department'] };
+      if (p === '/api/host-supervisors') return { ok: true, daemons: [
+        { daemon_node_id: 'same', alias: '本机', hostname: 'work-pc', online: false, runtimes_supported: [runtime] },
+        { daemon_node_id: 'other', alias: '创作工作站', hostname: 'studio', online: fx.machines, can_create_nodes: true,
+          default_workdir_root: v2 ? undefined : '/projects',
+          runtimes_supported: [runtime], runtime_readiness: { [runtime]: { state: 'ready' } } },
+        ...(v2 ? [{ daemon_node_id: 'another', alias: '测试机器', hostname: 'test', online: true, runtimes_supported: [runtime] }] : []),
+      ] };
+      if (p === '/mcp' && method === 'POST') {
+        const body = JSON.parse(raw);
+        if (body.params?.name === 'create_node') {
+          fx.registrations.push(body.params.arguments);
+          const reply = v2 ? { ok: false, error: 'insufficient_role_for_create_node' }
+            : fx.receipt ? { ok: true, request_id: 'req_new' } : { ok: true };
+          return { result: { content: [{ type: 'text', text: JSON.stringify(reply) }] } };
+        }
+      }
+      if (p === '/api/node-create-requests') {
+        fx.statusReads = (fx.statusReads || 0) + 1;
+        return { ok: true, request: { status: 'succeeded', request_id: 'req_new', child_name: name,
+          runtime: 'antigravity-acp', child_node_id: 'new_id' } };
+      }
+    }
     if (p === '/api/status') return { ok: true, sessions: ['A', 'B'].map(alias => ({
       alias, node_id: `n_${alias}`, network_id: 'net-sweep', runtime: 'opencode-cli', status: 'idle',
       session_id: fx.missing ? undefined : `ses_${alias}123`, project_dir: '/work/current-project',
@@ -132,14 +166,89 @@ try {
       && await page.getByTestId('source-fork-submit').count() === 0
       && await page.locator('[data-testid$="-check"]').count() === 0);
     await page.getByTestId('source-fork-frame-close').click();
+    await page.evaluate(() => { window.__chatFork.manual = true; window.__chatFork.machines = false; });
+    const by = id => page.getByTestId('manual-fork-' + id);
+    await open(page);
+    await by('host-state').filter({ hasText: '暂无可用' }).waitFor();
+    ck(name + ': local CLI remains usable with no service', await by('local').isVisible() && !await by('create').count());
+    await by('local').click();
+    ck(name + ': local command uses only valid names, no path or session',
+      await by('command').innerText() === "anet node clone 'A' 'A3号' --start");
+    await by('name').fill('A && x');
+    ck(name + ': invalid arguments disable copy', (await by('command').count()) === 0 && await by('copy').isDisabled());
+    await by('name').fill('A3号');
+    await page.evaluate(() => { window.__chatFork.machines = true; });
+    await by('template').click();
+    await by('machine-other').waitFor();
+    ck(name + ': single remote must be selected; offline source machine is absent',
+      await by('create').isDisabled() && !await by('machine-same').count());
+    await by('machine-other').click();
+    await by('name').fill('A2号');
+    ck(name + ': name collision blocked', await by('create').isDisabled());
+    await by('name').fill('A3号');
+    await bounds(page, viewport);
+    await page.screenshot({ path: out + '/' + name + '-manual-copy.png' });
+    await page.evaluate(() => { window.__chatFork.machines = false; });
+    await by('create').click();
+    await by('failed').waitFor();
+    ck(name + ': host goes offline before submission, no write', !await page.evaluate(() => window.__chatFork.registrations.length));
+    await page.evaluate(() => { window.__chatFork.machines = true; window.__chatFork.receipt = false; });
+    await by('back').click();
+    await by('machine-other').click();
+    await by('create').click();
+    await by('unknown').waitFor();
+    await page.getByTestId('source-fork-frame-close').click();
+    await open(page);
+    await by('unknown').waitFor();
+    ck(name + ': missing receipt survives reopen with one POST', await page.evaluate(() => window.__chatFork.registrations.length === 1));
+    await by('back').click();
+    await page.evaluate(() => { window.__chatFork.receipt = true; });
+    await by('machine-other').click();
+    await by('create').click();
+    await page.waitForFunction(() => window.__chatFork.statusReads > 0);
+    await by('waiting').waitFor();
+    const sent = await page.evaluate(() => window.__chatFork.registrations[1]);
+    assert.match(sent.node_spec.workdir, /^\/projects\/fork-[a-z0-9-]+-[a-f0-9]{6}$/);
+    assert.deepEqual(sent, {
+      network_id: 'net-sweep', daemon_node_id: 'other', department_id: 'design',
+      node_spec: { name: 'A3号', runtime: 'antigravity-acp', model: 'gemini-4-neon-high', workdir: sent.node_spec.workdir },
+    });
+    await page.getByTestId('source-fork-frame-close').click();
+    await page.evaluate(() => { window.__chatFork.online = true; });
+    await open(page);
+    await by('done').waitFor();
+    ck(name + ': confirm only registered identity; reopen reads the receipt without a new write',
+      await page.evaluate(() => window.__chatFork.registrations.length === 2 && window.__chatFork.adoptCalls === 0));
+    await by('open').click();
+    await page.getByTestId('source-fork-frame').waitFor({ state: 'hidden' });
+    await page.evaluate(() => { window.__chatFork.manual = 'v2'; window.__anetLayoutSweep.setScreen({ name: 'chat', alias: 'A' }); });
+    await page.getByTestId('chat-header-more').waitFor();
+    await open(page);
+    await by('machine-other').click();
+    ck(name + ': default folder is explicit when the host cannot isolate', (await by('workdir').innerText()).includes('共享'));
+    ck(name + ': V2 has no unsupported CLI option and requires explicit consent',
+      !await by('local').count() && await by('create').isDisabled());
+    await by('consent').click();
+    await by('machine-another').click();
+    ck(name + ': changing machines clears tool consent', await by('create').isDisabled());
+    await by('consent').click();
+    await by('create').click();
+    await by('failed').filter({ hasText: '管理员' }).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.__chatFork.registrations[2]?.node_spec), {
+      name: 'A3号', runtime: 'opencode-cli', model: 'demo/sample', flags: { opencodeGeneration: 'v2', opencodeUnsafeTools: true },
+    });
+    await page.getByTestId('source-fork-frame-close').click();
+    await page.evaluate(() => { window.__chatFork.manual = false; });
+    await page.getByTestId('chat-header-more').waitFor();
     // #6152：手动启动的节点 fork 时直接就地启用托管：普通说明文字（非红框）、无重复入口/取消按钮、单候选免选。
     await page.evaluate(() => { window.__chatFork.missing = false; window.__chatFork.unmanaged = true; window.__chatFork.adoptCapable = true; });
     await open(page);
+    await page.getByTestId('manual-fork-host').click();
     await page.getByTestId('chat-fork-adopt-hint').waitFor();
     await page.getByTestId('adopt-confirm').waitFor();
     const unmanagedText = await page.getByTestId('source-fork-frame').innerText();
     ck(`${name}: unmanaged source explains plainly and offers single-close embedded hosting`,
-      unmanagedText.includes('这个节点是手动启动的，需要先启用托管才能从它创建副本。')
+      unmanagedText.includes('先给原节点启用托管，确认后再选择 Fork 方式。')
       && await page.getByTestId('chat-fork-source-error').count() === 0
       && await page.getByTestId('source-palette-cancel').count() === 0
       && await page.getByTestId('adopt-cancel').count() === 0
@@ -160,6 +269,7 @@ try {
     // #6152 DoD 1/2 (11746 reproduction): 同机服务未开放托管时零目录框、零灰置提交、零底部取消，仅给「重新检查」。
     await page.evaluate(() => { window.__chatFork.adoptCapable = false; });
     await open(page);
+    await page.getByTestId('manual-fork-host').click();
     await page.getByTestId('adopt-daemons-empty').waitFor();
     ck(`${name}: unsupported host hides workdir input and submit button, keeps only recheck + header close`,
       await page.getByTestId('adopt-daemons-retry').count() === 1
@@ -174,6 +284,7 @@ try {
     // #6152 DoD 2: 缺失主机名 + 存在外机服务时返回 host_unknown，绝不自动选中外机服务、零输入框/提交按钮。
     await page.evaluate(() => { window.__chatFork.adoptCapable = true; window.__chatFork.hostMissing = true; });
     await open(page);
+    await page.getByTestId('manual-fork-host').click();
     await page.getByTestId('adopt-daemons-empty').waitFor();
     const unknownText = await page.getByTestId('adopt-daemons-empty').innerText();
     ck(`${name}: missing hostname rejects foreign daemon with host_unknown and zero form`,
@@ -187,6 +298,7 @@ try {
     const forkCallsBeforeAdopt = await page.evaluate(() => window.__chatFork.calls.length);
     await page.evaluate(() => { window.__chatFork.hostMissing = false; window.__chatFork.adoptCapable = true; window.__chatFork.prevRefused = true; window.__chatFork.adoptMode = 'drop_receipt'; });
     await open(page);
+    await page.getByTestId('manual-fork-host').click();
     await page.getByTestId('adopt-confirm').waitFor();
     await page.getByTestId('adopt-confirm').click();
     await page.getByTestId('adopt-refresh-status').waitFor();

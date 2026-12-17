@@ -5,21 +5,25 @@ import { fetchHubNodes, fetchNodeStatus, type HubConfig, type HubNode } from './
 import { chatForkSource, describeForkSourceError } from './chat-fork-source';
 import NodeSourcePalette from './NodeSourcePalette';
 import NodeAdoptionControls from './NodeAdoptionControls';
+import ManualNodeFork from './ManualNodeFork';
+import { manualForkSource, type ManualForkSource } from './manual-node-fork';
 import { PaletteLoading, PaletteOverlay } from './palette-kit';
 import { useTranslation } from './i18n-react';
 import { colors, spacing, type as typeScale } from './theme';
 import './i18n-node-source';
 
 /**
- * 2026-11-27 / #6152：手动启动、尚未托管的节点在 Fork 弹窗内直接就地启用托管：
- * - 宿主仅显示唯一一句普通说明文字（不用红色错误条）；
- * - 内嵌 NodeAdoptionControls(embedded) 无外框、不重复标题/入口/取消按钮；
- * - 确认绑定成功并刷新后自动回到 Fork 选择步骤，创建副本仍由用户确认。
+ * Manual sources can explicitly create an independent copy or opt into
+ * hosting first. A native fork error never triggers ordinary creation.
  */
-export default function ChatForkPalette({ cfg, alias, onClose }: { cfg: HubConfig; alias: string; onClose: () => void }) {
+export default function ChatForkPalette({ cfg, alias, onClose, onChat }: {
+  cfg: HubConfig; alias: string; onClose: () => void;
+  onChat?: (target: { alias: string; networkId: string }) => void;
+}) {
   const { t } = useTranslation();
   const [result, setResult] = useState<ReturnType<typeof chatForkSource> | null>(null);
   const [sourceNode, setSourceNode] = useState<HubNode | null>(null);
+  const [manual, setManual] = useState<{ source: ManualForkSource; aliases: string[] } | null>(null);
   const [online, setOnline] = useState(false);
   const [projectDir, setProjectDir] = useState<string | null>(null);
   const [sessionHostname, setSessionHostname] = useState<string | null>(null);
@@ -30,7 +34,11 @@ export default function ChatForkPalette({ cfg, alias, onClose }: { cfg: HubConfi
       if (!live) return;
       const sessions = status.sessions ?? [];
       const all = nodes.nodes ?? [];
-      setResult(chatForkSource(sessions, all, cfg.networkId, alias));
+      const resolved = chatForkSource(sessions, all, cfg.networkId, alias);
+      setResult(resolved);
+      const source = !resolved.ok && resolved.error === 'fork_source_not_managed'
+        ? manualForkSource(sessions, all, cfg.networkId, alias) : null;
+      setManual(source ? { source, aliases: all.map(n => n.alias) } : null);
       const session = sessions.find(row => row.alias === alias && row.network_id === cfg.networkId);
       setSourceNode(session?.node_id ? all.find(n => n.node_id === session.node_id) ?? null : null);
       setOnline(!!session && session.status !== 'offline');
@@ -42,7 +50,7 @@ export default function ChatForkPalette({ cfg, alias, onClose }: { cfg: HubConfi
   if (!result) return <PaletteOverlay testID="chat-fork-loading-frame" onClose={onClose}><PaletteLoading testID="chat-fork-loading" text={t('chat.forkLoading')} /></PaletteOverlay>;
   const notManaged = !result.ok && result.error === 'fork_source_not_managed' && sourceNode;
   const adoptAction = notManaged ? (
-    <View style={{ gap: spacing.md, paddingHorizontal: spacing.lg, paddingTop: spacing.xs, paddingBottom: spacing.lg }}>
+    <View style={{ gap: spacing.md, ...(!manual ? { paddingHorizontal: spacing.lg, paddingTop: spacing.xs, paddingBottom: spacing.lg } : {}) }}>
       <Text style={{ color: colors.textSecondary, fontSize: typeScale.body, lineHeight: 20 }} testID="chat-fork-adopt-hint">{t('chat.forkAdoptHint')}</Text>
       <NodeAdoptionControls
         key={JSON.stringify(['fork-adopt', cfg.serverUrl, cfg.token, cfg.networkId, sourceNode!.node_id])}
@@ -57,6 +65,13 @@ export default function ChatForkPalette({ cfg, alias, onClose }: { cfg: HubConfi
       />
     </View>
   ) : null;
+  const action = adoptAction && manual ? (
+    <ManualNodeFork key={JSON.stringify([cfg.serverUrl, cfg.token, cfg.networkId, manual.source.nodeId])}
+      cfg={cfg} source={manual.source} aliases={manual.aliases} hostname={sourceNode?.hostname ?? sessionHostname}
+      projectDir={projectDir} onClose={onClose} onChat={onChat}>
+      {adoptAction}
+    </ManualNodeFork>
+  ) : adoptAction;
   return <NodeSourcePalette cfg={cfg} title={t('chat.info.fork')} forkOnly
     sourceNodeId={result.ok ? result.nodeId : ''} networkId={cfg.networkId ?? null}
     sessionId={result.ok ? result.sessionId : null}
@@ -67,5 +82,5 @@ export default function ChatForkPalette({ cfg, alias, onClose }: { cfg: HubConfi
       path: result.path,
       ...('forkMode' in result ? { forkMode: result.forkMode } : {}),
     }] : []}
-    forkSourceError={notManaged ? null : result.ok ? null : describeForkSourceError(result.error)} forkSourceAction={adoptAction} onClose={onClose} />;
+    forkSourceError={notManaged ? null : result.ok ? null : describeForkSourceError(result.error)} forkSourceAction={action} onClose={onClose} />;
 }

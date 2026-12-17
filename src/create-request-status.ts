@@ -12,6 +12,8 @@ export type CreateRequestStatus = 'pending' | 'delivered' | 'started' | 'failed'
 
 export interface CreateRequestRow {
   request_id?: string;
+  daemon_node_id?: string | null;
+  network_id?: string | null;
   status?: CreateRequestStatus;
   error?: string | null;
   runtime?: string | null;
