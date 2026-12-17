@@ -36,8 +36,15 @@ function fixture() {
       const req = JSON.parse(raw);
       fx.create.push(req);
       if (fx.lose) { fx.lose = false; return { __status: 503 }; }
-      return { ok: true, requirement: { ...req, id: 'req_first', seq: 7, createdAt: new Date().toISOString(),
-        checklist: req.checklist.map((s, i) => ({ ...s, id: 'item-' + i })) } };
+      fx.row = { ...req, id: 'req_first', seq: 7, createdAt: new Date().toISOString(),
+        checklist: req.checklist.map((s, i) => ({ ...s, id: 'item-' + i })) };
+      return { ok: true, requirement: fx.row };
+    }
+    if (path === '/api/requirements' && method === 'GET') {
+      return { ok: true, requirements: fx.row ? [fx.row] : [], capabilities: ['description', 'checklist', 'requirement_seq'] };
+    }
+    if (path === '/api/requirements/req_first' && method === 'GET') {
+      return { ok: true, requirement: fx.row };
     }
     if (path === '/api/task' && method === 'POST') {
       fx.sends.push(JSON.parse(raw));
@@ -171,6 +178,9 @@ async function run(phone) {
       assert.equal(fx.sends[0].network_id, 'net-sweep');
       assert(!JSON.stringify([fx.models, fx.create, fx.sends, await page.evaluate(() => ({ ...localStorage }))]).includes('fixture-only-secret'));
       assert(!JSON.stringify(fx.create).includes('untrusted'));
+      await el('open').click();
+      await page.getByTestId('req-edit-name').first().waitFor();
+      assert.equal(await page.getByTestId('req-edit-name').first().inputValue(), fx.row.name);
     }
     assert.deepEqual(errors, []);
     console.log('PASS', phone ? 'Phone, template, manual edits, lost receipt and retry' : 'Desktop, model, fallback, draft resume, save, scoped handoff');

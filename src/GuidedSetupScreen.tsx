@@ -6,6 +6,7 @@ import { colors } from './theme';
 import { t } from './i18n';
 import { createDashboardRequestId, type HubConfig } from './api';
 import type { Requirement } from './requirements-model';
+import { taskScopeKey, updateTaskItems } from './task-board-store';
 import { Action, Choice, Field, Heading, Note, Panel } from './GuidedSetupControls';
 import { askModel, createPlan } from './guided-setup-api';
 import { containsCredential, normalizeModel, parsePlan, planPrompt, recipes, templatePlan, validPlan,
@@ -93,7 +94,11 @@ export default function GuidedSetupScreen(props: GuideProps) {
       const id = requestId || createDashboardRequestId();
       setRequestId(id);
       setPlan(clean);
-      void run('create', () => createPlan(scope, clean, id), setCreated);
+      void run('create', () => createPlan(scope, clean, id), row => {
+        updateTaskItems(taskScopeKey(scope), rows => [row, ...rows.filter(item => item.id !== row.id)]);
+        if (!ai) setModel(null);
+        setCreated(row);
+      });
     }
   }
 

@@ -1400,7 +1400,7 @@ function AppRoot() {
               ) : screen.name === 'guidedSetup' ? (
                 <GuidedSetupScreen cfg={cfg} key={JSON.stringify([cfg.profileId, cfg.serverUrl, cfg.networkId, cfg.username])}
                   onClose={() => setScreen({ name: 'agents' })}
-                  onOpenTask={taskId => setScreen({ name: 'taskDetail', taskId })}
+                  onOpenTask={id => openTaskRef(id, cfg.networkId ?? null, cfg, setScreen)}
                   onChat={(alias, networkId) => setScreen({ name: 'chat', alias, networkId })} />
               ) : screen.name === 'picker' ? (
                 // #338 RFC-026 §9.4 — modal-style screen, hides tab bar to keep
@@ -1797,7 +1797,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
   : screen.name === 'logs' ? <LogsScreen cfg={cfg} onBack={() => setScreen({ name: 'server' })} onOpenChat={(alias, focusTaskId) => setScreen({ name: 'chat', alias, focusTaskId })} onOpenTask={taskId => setScreen({ name: 'taskDetail', taskId })} desktop />
   : screen.name === 'guidedSetup' ? <GuidedSetupScreen cfg={cfg} key={JSON.stringify([cfg.profileId, cfg.serverUrl, cfg.networkId, cfg.username])}
       onClose={() => setScreen({ name: 'agents' })}
-      onOpenTask={taskId => setScreen({ name: 'taskDetail', taskId })}
+      onOpenTask={id => openTaskRef(id, cfg.networkId ?? null, cfg, setScreen)}
       onChat={(alias, networkId) => setScreen({ name: 'chat', alias, networkId })} />
   : screen.name === 'picker' ? <HostSupervisorPickerScreen cfg={cfg} onGuide={() => setScreen({ name: 'guidedSetup' })} onBack={() => setScreen({ name: 'server' })} onPicked={d => setScreen({ name: 'wizard', daemon: d })} desktop initialDaemonFailure={initialDaemonFailure} onClearDaemonFailure={onClearDaemonFailure} />
   : screen.name === 'quickCreate' ? (
