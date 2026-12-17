@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
-import { colors } from './theme';
+import { colors, radius } from './theme';
 import { t } from './i18n';
 import { HUB_PROVIDER_PROTOCOLS } from './hub-provider-management';
 import { HUB_PROVIDER_PRESETS } from './hub-provider-presets';
@@ -45,7 +45,7 @@ export default function SetupModelFields({ model, onChange, onSkip }: {
         placeholder={t('setup.modelHint')} onChangeText={value => onChange({ ...model, model: value })} />
       <Pressable testID="setup-protocol" accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(v => !v)}
         style={{ minHeight: 46, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, justifyContent: 'space-between',
-          paddingVertical: 9, paddingHorizontal: 12, backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1, borderRadius: 12 }}>
+          paddingVertical: 9, paddingHorizontal: 12, backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1, borderRadius: radius.control }}>
         <Text style={{ fontSize: 13, fontWeight: '600', color: colors.textSecondary }}>{t('setup.protocol')}</Text>
         <Text style={{ flexShrink: 1, fontSize: 14, color: colors.text }}>{protocolLabels[model.protocol]}</Text>
         <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} color={colors.accent} size={17} />

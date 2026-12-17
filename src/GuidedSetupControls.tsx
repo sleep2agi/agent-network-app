@@ -2,7 +2,7 @@ import { useState, type ComponentProps, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
-import { colors } from './theme';
+import { colors, radius } from './theme';
 import { t } from './i18n';
 import './i18n-guided-setup';
 
@@ -12,8 +12,8 @@ export function GuideEntry({ onPress, compact }: { onPress: () => void; compact?
   return (
     <Pressable testID="setup-entry" accessibilityRole="button" accessibilityLabel={t('setup.entry')} onPress={onPress}
       style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, padding: compact ? 12 : 15,
-        maxWidth: 586, width: '100%', borderRadius: 16, backgroundColor: pressed ? colors.railActiveBg : colors.tonalBg })}>
-      <View style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.card, borderRadius: 11 }}>
+        maxWidth: 586, width: '100%', borderRadius: radius.surface, backgroundColor: pressed ? colors.railActiveBg : colors.tonalBg })}>
+      <View style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.card, borderRadius: radius.control }}>
         <Ionicons name="sparkles-outline" size={19} color={colors.accent} />
       </View>
       <View style={{ flex: 1, gap: 3 }}>
@@ -32,7 +32,7 @@ export function Action({ id, label, onPress, primary, disabled, busy, icon }: {
   return (
     <Pressable testID={'setup-' + id} accessibilityRole="button" disabled={disabled || busy}
       accessibilityState={{ disabled: !!(disabled || busy), busy: !!busy }} onPress={onPress}
-      style={({ pressed }) => ({ minHeight: 46, borderRadius: 13, paddingHorizontal: 12, paddingVertical: 10,
+      style={({ pressed }) => ({ minHeight: 46, borderRadius: radius.control, paddingHorizontal: 12, paddingVertical: 10,
         backgroundColor: primary ? colors.accent : pressed ? colors.railActiveBg : 'transparent',
         flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, opacity: disabled ? 0.52 : pressed ? 0.82 : 1 })}>
       {busy ? <ActivityIndicator color={fg} /> : icon && <Ionicons name={icon} color={fg} size={18} />}
@@ -48,7 +48,7 @@ export function Choice({ id, label, selected, onPress, icon, detail, pill }: {
     <Pressable testID={'setup-' + id} accessibilityRole="radio" accessibilityState={{ checked: selected }}
       onPress={onPress} style={({ pressed }) => ({ minHeight: 44, flexGrow: pill ? 1 : 0, flexBasis: pill ? '44%' : undefined, maxWidth: '100%',
         flexDirection: 'row', justifyContent: pill ? 'center' : 'flex-start', alignItems: 'center', gap: 10,
-        paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderRadius: 13,
+        paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderRadius: radius.control,
         borderColor: selected ? colors.accent : colors.border, backgroundColor: selected ? colors.tonalBg : pressed ? colors.rowHover : colors.card })}>
       {icon && <Ionicons name={icon} size={19} color={selected ? colors.accent : colors.textSecondary} />}
       <View style={{ flexShrink: 1, flexGrow: pill ? 0 : 1, gap: 4 }}>
@@ -69,7 +69,7 @@ export function Field({ id, title, hideLabel, ...input }: ComponentProps<typeof 
         autoComplete="off" importantForAutofill="no" placeholderTextColor={colors.textMuted} selectionColor={colors.accent}
         onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
         style={{ color: colors.text, fontSize: 16, lineHeight: 22, minHeight: input.multiline ? 78 : 46,
-          textAlignVertical: input.multiline ? 'top' : 'center', borderRadius: 12, paddingHorizontal: 13, paddingVertical: 11,
+          textAlignVertical: input.multiline ? 'top' : 'center', borderRadius: radius.control, paddingHorizontal: 13, paddingVertical: 11,
           backgroundColor: colors.card, borderWidth: 1, borderColor: focus ? colors.accent : colors.border }} {...input} />
     </View>
   );
@@ -80,9 +80,9 @@ export function Note({ children, error = false }: { children: ReactNode; error?:
 }
 
 export function Heading({ children }: { children: ReactNode }) {
-  return <Text accessibilityRole="header" style={{ color: colors.text, fontSize: 24, fontWeight: '700', lineHeight: 33 }}>{children}</Text>;
+  return <Text accessibilityRole="header" style={{ color: colors.text, fontSize: 24, fontWeight: '600', lineHeight: 33 }}>{children}</Text>;
 }
 
 export function Panel({ children }: { children: ReactNode }) {
-  return <View style={{ gap: 12, padding: 16, borderRadius: 18, backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 }}>{children}</View>;
+  return <View style={{ gap: 12, padding: 16, borderRadius: radius.surface, backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 }}>{children}</View>;
 }

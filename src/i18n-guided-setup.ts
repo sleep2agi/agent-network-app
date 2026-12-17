@@ -87,7 +87,7 @@ registerTranslations({
   'setup.resume': ['从第 {n} 步继续', 'Resume at step {n}'],
   'setup.copy': ['复制全部草稿', 'Copy all drafts'],
   'setup.copied': ['已复制', 'Copied'],
-  'setup.err.copy': ['无法访问剪贴板。可长按或选中文字复制。', 'Could not use the clipboard. Select the draft text to copy it.'],
+  'setup.err.copy': ['无法访问剪贴板。请选中草稿文字复制。', 'Could not use the clipboard. Select the draft text to copy it.'],
   'setup.err.save': ['未确认保存。请核对 Hub 服务商列表、密钥库配置和网络所有者权限。任务已保留。', 'Check the Hub provider list, vault setup and owner permissions. Your task is safe.'],
   'setup.err.send': ['未确认发送。请先查看会话，或使用同一编号重试。', 'Delivery not confirmed. Check the chat first or retry with the same request ID.'],
   'setup.err.target_changed': ['节点已离线或发生变更。请刷新后重新选择。', 'The agent went offline or changed. Refresh and choose again.'],

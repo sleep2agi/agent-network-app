@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
 import { Ionicons } from './icons';
 import { Text } from './ui-text';
-import { colors } from './theme';
+import { colors, radius } from './theme';
 import { t } from './i18n';
 import { createDashboardRequestId, type HubConfig } from './api';
 import type { Requirement } from './requirements-model';
@@ -117,7 +117,7 @@ export default function GuidedSetupScreen(props: GuideProps) {
         </View>
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {phases.map((name, i) => <View key={name} style={{ flex: 1, gap: 6 }}>
-            <View style={{ height: 3, borderRadius: 2, backgroundColor: i <= step ? colors.accent : colors.border }} />
+            <View style={{ height: 3, borderRadius: radius.inline, backgroundColor: i <= step ? colors.accent : colors.border }} />
             <Text style={{ fontSize: 13, fontWeight: i === step ? '600' : '400', color: i === step ? colors.accent : colors.textSecondary }}>{t('setup.' + name)}</Text>
           </View>)}
         </View>
@@ -146,7 +146,7 @@ export default function GuidedSetupScreen(props: GuideProps) {
               onChangeText={title => { setPlan({ ...plan, title }); setError(''); }} />
             <Note>{t('setup.order')}</Note>
             {plan.steps.map((s, i) => <View key={i} style={{ flexDirection: 'row', gap: 11, alignItems: 'flex-start' }}>
-              <View style={{ width: 27, height: 27, borderRadius: 14, backgroundColor: colors.tonalBg, marginTop: 9, alignItems: 'center', justifyContent: 'center' }}>
+              <View style={{ width: 27, height: 27, borderRadius: radius.pill, backgroundColor: colors.tonalBg, marginTop: 9, alignItems: 'center', justifyContent: 'center' }}>
                 <Text style={{ fontSize: 14, fontWeight: '600', color: colors.accent }}>{i + 1}</Text>
               </View>
               <View style={{ flex: 1 }}>
