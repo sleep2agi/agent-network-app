@@ -504,9 +504,25 @@ function buildScopeQuery(networkId?: string, deptId?: string, extra?: Record<str
   return qs ? `?${qs}` : '';
 }
 
-function parseLiveNowPayload(raw: unknown): StudioLiveNowState | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const r = raw as Record<string, unknown>;
+export function parseLiveNowPayload(raw: unknown): StudioLiveNowState | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const outer = raw as Record<string, unknown>;
+  const hasTopLevelNow =
+    outer.display !== undefined ||
+    outer.ts !== undefined ||
+    outer.now !== undefined ||
+    outer.at !== undefined ||
+    outer.screens !== undefined ||
+    outer.current_screens !== undefined ||
+    outer.active_screens !== undefined ||
+    outer.active_screen !== undefined ||
+    outer.page_at !== undefined;
+  let r = outer;
+  if (!hasTopLevelNow) {
+    if (outer.ok === false) return undefined;
+    if (!outer.data || typeof outer.data !== 'object' || Array.isArray(outer.data)) return undefined;
+    r = outer.data as Record<string, unknown>;
+  }
   const ts = typeof r.ts === 'string' ? r.ts : typeof r.now === 'string' ? r.now : typeof r.at === 'string' ? r.at : null;
   const displayScreenIds: string[] = [];
   const pageAtByScreen: Record<string, string> = {};

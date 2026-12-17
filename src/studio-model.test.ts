@@ -18,6 +18,7 @@ import {
   filterStudioOrgOptions,
   normalizeStudioMembers,
   normalizeStudioRequirements,
+  parseLiveNowPayload,
   parseStudioExternalPages,
 } from './studio-model';
 
@@ -345,4 +346,128 @@ await (async () => {
   console.log('PASS #6355 /api/studio/mes/* routes, format=json events, legion-v6 screens, state=offline & 401/403/404 semantics');
 })();
 
-console.log(`${passed}/6 studio tests passed`);
+await (async () => {
+  // #6392: real legion-v7 :8811/api/screen/now returns { ok: true, data: { ts, display } } envelope.
+  // 1. Direct parseLiveNowPayload unit coverage (envelope, +08:00, timezone-less display, screens/page_at inside data,
+  //    flat backward-compatibility, ok:false and non-object data boundaries).
+  const envNow = parseLiveNowPayload({
+    ok: true,
+    data: { ts: '2026-12-17T11:15:26+08:00', display: '2026-12-17 11:15' },
+  });
+  assert.deepEqual(envNow, {
+    ts: '2026-12-17T11:15:26+08:00',
+    displayAt: '2026-12-17 11:15',
+    displayScreenIds: [],
+    pageAtByScreen: {},
+  });
+
+  const envOffsetOnly = parseLiveNowPayload({
+    ok: true,
+    data: { ts: '2026-12-17T11:15:26+08:00' },
+  });
+  assert.equal(envOffsetOnly?.ts, '2026-12-17T11:15:26+08:00');
+  assert.equal(envOffsetOnly?.displayAt, undefined);
+
+  const envWithScreens = parseLiveNowPayload({
+    data: {
+      ts: '2026-12-17T11:15:26+08:00',
+      display: ['line.html', 'wms.html'],
+      page_at: { 'line.html': '/api/screen/page-at?screen=line.html&ts=2026-12-17+11:15' },
+    },
+  });
+  assert.equal(envWithScreens?.ts, '2026-12-17T11:15:26+08:00');
+  assert.deepEqual(envWithScreens?.displayScreenIds, ['line.html', 'wms.html']);
+  assert.equal(envWithScreens?.pageAtByScreen['line.html'], '/api/screen/page-at?screen=line.html&ts=2026-12-17+11:15');
+
+  // Flat legacy payload stays 100% compatible even if an unrelated `data` field exists
+  const flatNow = parseLiveNowPayload({
+    ts: '2026-12-17T11:15:26+08:00',
+    display: '2026-12-17 11:15',
+    data: { ts: '1999-01-01T00:00:00Z' },
+  });
+  assert.equal(flatNow?.ts, '2026-12-17T11:15:26+08:00');
+  assert.equal(flatNow?.displayAt, '2026-12-17 11:15');
+
+  // Boundary guards: ok:false, null/primitive/array data, non-object raw
+  assert.equal(parseLiveNowPayload({ ok: false, data: { ts: '2026-12-17T11:15:26+08:00', display: '2026-12-17 11:15' } }), undefined);
+  assert.equal(parseLiveNowPayload({ ok: true, data: null }), undefined);
+  assert.equal(parseLiveNowPayload({ ok: true, data: '2026-12-17 11:15' }), undefined);
+  assert.equal(parseLiveNowPayload({ ok: true, data: ['2026-12-17 11:15'] }), undefined);
+  assert.equal(parseLiveNowPayload({ ok: true, data: 12345 }), undefined);
+  assert.equal(parseLiveNowPayload([]), undefined);
+
+  // 2. End-to-end Hub /api/studio/mes/now envelope -> currentStudioFrames resolves dual live screens (no invalid_display_time)
+  for (const [label, nowBody, expectedTsParam] of [
+    [
+      'timezone-less display inside {ok,data}',
+      { ok: true, data: { ts: '2026-12-17T11:15:26+08:00', display: '2026-12-17 11:15' } },
+      '2026-12-17 11:15',
+    ],
+    [
+      '+08:00 ts fallback inside {ok,data}',
+      { ok: true, data: { ts: '2026-12-17T11:15:26+08:00' } },
+      '2026-12-17T11:15:26+08:00',
+    ],
+  ] as const) {
+    const adapters = createDefaultStudioExternalAdapters(
+      { serverUrl: 'https://hub.example.test', token: 'tok_human', networkId: 'net_tmai' },
+      {
+        fetcher: (async (url: any) => {
+          const u = String(url);
+          if (u.includes('/api/studio/mes/snapshot')) {
+            return new Response(JSON.stringify({ title: 'MES v7', members: [{ id: 'm1', name: 'A', state: 'working' }] }), { status: 200 });
+          }
+          if (u.includes('/api/studio/mes/pages')) {
+            return new Response(JSON.stringify({
+              ok: true,
+              data: {
+                screens: [
+                  {
+                    screen: 'line.html',
+                    revisions: [
+                      { commit: 'aaaa111', ts: '2026-12-17T11:00:00+08:00' },
+                      { commit: 'bbbb222', ts: '2026-12-17T11:10:00+08:00' },
+                      { commit: 'ffff999', ts: '2026-12-17T12:00:00+08:00' },
+                    ],
+                  },
+                  {
+                    screen: 'wms.html',
+                    revisions: [
+                      { commit: 'cccc333', ts: '2026-12-17 11:12' },
+                    ],
+                  },
+                ],
+              },
+            }), { status: 200 });
+          }
+          if (u.includes('/api/studio/mes/now')) {
+            return new Response(JSON.stringify(nowBody), { status: 200 });
+          }
+          if (u.includes('/api/studio/mes/events')) {
+            return new Response(JSON.stringify({ ok: true, events: [] }), { status: 200 });
+          }
+          return new Response('not found', { status: 404 });
+        }) as typeof fetch,
+      },
+    );
+    const outcome = await adapters[0].fetchSnapshotWithStatus!(new AbortController().signal, {
+      id: 'dept_mes',
+      name: 'MES系统团队',
+      pathLabel: 'TMAI / MES系统团队',
+    });
+    assert.equal(outcome.kind, 'ok', `${label}: must not fail with invalid_display_time`);
+    if (outcome.kind === 'ok') {
+      assert.equal(outcome.snapshot.pages?.length, 2, `${label}: expected dual live screens`);
+      const byId = new Map((outcome.snapshot.pages ?? []).map(p => [p.id, p]));
+      assert.equal(byId.get('line.html')?.latestCommit, 'bbbb222', `${label}: must pick revision <= server display time`);
+      assert.equal(byId.get('wms.html')?.latestCommit, 'cccc333', `${label}: must resolve timezone-less revision at +08:00`);
+      const lineUrl = new URL(byId.get('line.html')!.liveUrl!, 'https://hub.example.test');
+      assert.equal(lineUrl.searchParams.get('ts'), expectedTsParam);
+    }
+  }
+
+  passed += 1;
+  console.log('PASS #6392 parseLiveNowPayload unwraps {ok,data} envelope for legion-v7 /now and resolves dual live frames');
+})();
+
+console.log(`${passed}/7 studio tests passed`);
