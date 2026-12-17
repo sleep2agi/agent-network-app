@@ -5,6 +5,13 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.753:",
+  "- 桌面会记住窗口缩放比例，也更方便调整文字大小。",
+  "- 首次使用时，可以从目标或模板开始创建第一个工作流。",
+  "- 新手引导会显示已验证的步骤，并保护尚未保存的草稿。",
+  "- 用量页可查看哪些节点上报了用量，网络 Token 总量也会以更紧凑的格式显示。",
+  "- 用量页新增团队排名，可按组织筛选 Token 用量。",
+  "",
   "What's new in 0.2.752:",
   "- 手动启动的 Antigravity 和 OpenCode V2 节点，可以在明确选定的机器上复制出独立配置，并校验本地 Antigravity 克隆命令。",
   "- Studio 的 /api/studio/mes/now 会先解开 {ok,data} 包络再解析实时数据。",
@@ -3181,6 +3188,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.752": "2026-12-17T05:21:34Z",
   "0.2.751": "2026-12-16T16:42:43Z",
   "0.2.750": "2026-12-16T14:16:49Z",
   "0.2.749": "2026-12-16T11:54:21Z",
