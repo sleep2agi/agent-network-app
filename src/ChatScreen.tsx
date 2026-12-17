@@ -6695,7 +6695,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                                     request={secretCard}
                                     cardId={msgKey(item)}
                                     desktop={desktop}
-                                    availableWidth={replyWidth}
+                                    availableWidth={Math.max(1, replyCap.maxWidth - 2 * spacing.lg - (item.late ? spacing.sm + 3 : 0))}
                                     canWriteNode={
                                       (targetNode?.node_id ?? wantedNodeId ?? null)
                                       && (targetNode?.node_id ?? wantedNodeId ?? null) !== secretCard.nodeId
