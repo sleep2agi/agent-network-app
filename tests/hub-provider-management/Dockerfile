@@ -6,7 +6,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY . .
-CMD ["sh", "-c", "bun src/hub-provider-management.test.ts && npm run typecheck"]
+CMD ["sh", "-c", "bun src/hub-provider-management.test.ts && bun src/hub-provider-diagnostics.test.ts && npm run typecheck"]
 
 FROM core AS web
 ENV CI=1 EXPO_NO_TELEMETRY=1
@@ -16,7 +16,7 @@ FROM mcr.microsoft.com/playwright:v1.58.2-noble@sha256:6446946a1d9fd62d9ae501312
 WORKDIR /app
 RUN npm install --prefix /qa-tools --no-save --no-audit --no-fund playwright@1.58.2
 COPY --from=web /web /web
-COPY tests/hub-provider-management/drive.mjs tests/hub-provider-management/drive.mjs
+COPY tests/hub-provider-management/drive.mjs tests/hub-provider-management/daemon.mjs tests/hub-provider-management/
 COPY tests/test-layout-sweep/harness.mjs tests/test-layout-sweep/harness.mjs
 ENV WEB_DIR=/web PLAYWRIGHT_MODULE=/qa-tools/node_modules/playwright/index.mjs
-CMD ["node", "tests/hub-provider-management/drive.mjs"]
+CMD ["sh", "-c", "node tests/hub-provider-management/drive.mjs && node tests/hub-provider-management/daemon.mjs"]

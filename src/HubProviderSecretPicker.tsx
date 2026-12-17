@@ -114,7 +114,7 @@ function NamePicker({ names, value, busy, refreshing, warnColor, onClose, onRefr
         {results.length === 0 ? (
           <Text testID="hub-provider-no-matching-secret" style={{ color: colors.textSecondary, paddingVertical: 15,
             fontSize: 14, lineHeight: 20, textAlign: 'center' }}>
-            {t(!names ? 'hubProvider.secretListError' : names.length ? 'hubProvider.secretNoMatch' : 'hubProvider.noSavedKeys')}
+            {t(refreshing ? 'hubProvider.loading' : !names ? 'hubProvider.secretListError' : names.length ? 'hubProvider.secretNoMatch' : 'hubProvider.noSavedKeys')}
           </Text>
         ) : null}
         {results.map(name => {
