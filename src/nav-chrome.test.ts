@@ -21,7 +21,7 @@ const chrome = (os: string, width: number, screen = 'agents', opts: { tauri?: bo
 
 // 'server' is no longer a phone tab (Vincent 2026-09-29 「服务器 换成 任务」): it is pushed from 设置.
 const TAB_SCREENS = ['agents', 'scheduled', 'settings', 'tasks', 'messages'];
-const ALL_SCREENS = [...TAB_SCREENS, 'server', 'serverDaemon', 'chat', 'nodeInfo', 'nodeDetail', 'picker', 'wizard', 'taskDetail', 'logs', 'serverNodes', 'serverNodeDetail'];
+const ALL_SCREENS = [...TAB_SCREENS, 'server', 'serverDaemon', 'chat', 'nodeInfo', 'nodeDetail', 'picker', 'wizard', 'guidedSetup', 'taskDetail', 'logs', 'serverNodes', 'serverNodeDetail'];
 
 // ── Android wide (unfolded / tablet / landscape): rail everywhere once signed in ──
 for (const w of [700, 800, 850, 880, 1200, 1280]) {
@@ -33,7 +33,7 @@ ck('web export with an Android UA @850 (unfolded portrait) → rail', chrome('we
 // ── Android narrow (folded cover / phone portrait): bottom tabs, leaves bare, exactly as before ──
 for (const w of [360, 390, 392, 480, 600, 699]) {
   for (const s of TAB_SCREENS) ck(`android @${w} ${s} → bottomTabs`, chrome('android', w, s) === 'bottomTabs');
-  for (const s of ['chat', 'nodeInfo', 'nodeDetail', 'picker', 'wizard', 'taskDetail', 'logs']) {
+  for (const s of ['chat', 'nodeInfo', 'nodeDetail', 'picker', 'wizard', 'guidedSetup', 'taskDetail', 'logs']) {
     ck(`android @${w} leaf ${s} → none`, chrome('android', w, s) === 'none');
   }
   ck(`android @${w} server (pushed from 设置) → none`, chrome('android', w, 'server') === 'none');
@@ -74,10 +74,10 @@ ck('tauri @800 agents → bottomTabs (narrow desktop window = phone stack, uncha
 }
 
 // ── phone leaves = exactly the screens App rendered without mobileTabBar before ──
-ck('phone leaf set', JSON.stringify([...PHONE_LEAF_SCREENS].sort()) === JSON.stringify(['chat', 'dm', 'group', 'hubEnv', 'hubProviders', 'hubTokens', 'hubUsage', 'login', 'logs', 'nodeDetail', 'nodeInfo', 'picker', 'serverDaemon', 'taskDetail', 'wizard']));
+ck('phone leaf set', JSON.stringify([...PHONE_LEAF_SCREENS].sort()) === JSON.stringify(['chat', 'dm', 'group', 'guidedSetup', 'hubEnv', 'hubProviders', 'hubTokens', 'hubUsage', 'login', 'logs', 'nodeDetail', 'nodeInfo', 'picker', 'serverDaemon', 'taskDetail', 'wizard']));
 
 // ── active destination ──
-for (const s of ['agents', 'chat', 'nodeInfo', 'nodeDetail', 'picker', 'wizard']) ck(`${s} lights Agent`, navActiveKey(s) === 'agents');
+for (const s of ['agents', 'chat', 'nodeInfo', 'nodeDetail', 'picker', 'wizard', 'guidedSetup']) ck(`${s} lights Agent`, navActiveKey(s) === 'agents');
 for (const s of ['server', 'serverPending', 'serverDaemon', 'serverNodes', 'serverNodeDetail', 'logs', 'hubSkills', 'hubTokens', 'hubEnv', 'hubProviders']) ck(`${s} lights 服务器`, navActiveKey(s) === 'server');
 ck('scheduled lights 定时任务', navActiveKey('scheduled') === 'scheduled');
 ck('settings lights 设置', navActiveKey('settings') === 'settings');

@@ -54,7 +54,10 @@ const brandTitle = (brand: RuntimeBrand) => brand === 'antigravity' ? 'AGY' : ru
 // - Search bar appears automatically when unfiltered server count >= 5.
 // - Strict WCAG contrast across all 5 themes x light/dark; zero opacity dimming on disabled rows.
 
+import { GuideEntry } from './GuidedSetupControls';
+
 export interface HostSupervisorPickerScreenProps {
+  onGuide?: () => void;
   cfg: HubConfig;
   onBack: () => void;
   /** Called once when the user actively picks an enterable server row. Absent = static browse-only rows. */
@@ -109,6 +112,7 @@ export default function HostSupervisorPickerScreen({
   cfg,
   onBack,
   onPicked,
+  onGuide,
   desktop = false,
   initialDaemonFailure = null,
   onClearDaemonFailure,
@@ -336,6 +340,9 @@ export default function HostSupervisorPickerScreen({
     setExpandedDetailIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
+  const entry = onGuide && <View style={{ paddingHorizontal: 16, paddingBottom: 10, alignItems: 'center' }}>
+    <GuideEntry compact onPress={onGuide} />
+  </View>;
   const contentWrapStyle = desktop ? styles.contentWrapDesktop : styles.contentWrapPhone;
   const searchFocusRing = resolveFocusRingColor([colors.subtleFill, colors.bg, colors.card]);
   const rowFocusRing = resolveFocusRingColor([colors.card, colors.rowHover]);
@@ -347,6 +354,7 @@ export default function HostSupervisorPickerScreen({
     return (
       <View style={styles.root}>
         <Header onBack={handleBack} showBack={paneShowsBack(desktop)} title="选服务器" focusRingColor={rowFocusRing} {...headerRefresh} />
+        {entry}
         <ScrollView contentContainerStyle={contentWrapStyle}>
           <View style={styles.column}>
             <View testID="picker-skeleton" style={styles.groupCard} accessibilityLabel="正在加载服务器列表">
@@ -373,6 +381,7 @@ export default function HostSupervisorPickerScreen({
     return (
       <View style={styles.root}>
         <Header onBack={handleBack} showBack={paneShowsBack(desktop)} title="选服务器" focusRingColor={rowFocusRing} {...headerRefresh} />
+        {entry}
         <ScrollView contentContainerStyle={contentWrapStyle}>
           <View style={styles.column}>
             <View style={styles.warnCard}>
@@ -393,6 +402,7 @@ export default function HostSupervisorPickerScreen({
     return (
       <View style={styles.root}>
         <Header onBack={handleBack} showBack={paneShowsBack(desktop)} title="选服务器" focusRingColor={rowFocusRing} {...headerRefresh} />
+        {entry}
         <ScrollView contentContainerStyle={contentWrapStyle}>
           <View style={styles.column}>
             <View testID="picker-error" style={styles.stateCard}>
@@ -424,6 +434,7 @@ export default function HostSupervisorPickerScreen({
     return (
       <View style={styles.root}>
         <Header onBack={handleBack} showBack={paneShowsBack(desktop)} title="选服务器" focusRingColor={rowFocusRing} {...headerRefresh} />
+        {entry}
         <ScrollView
           contentContainerStyle={contentWrapStyle}
           refreshControl={
@@ -502,6 +513,7 @@ export default function HostSupervisorPickerScreen({
   return (
     <View style={styles.root}>
       <Header onBack={handleBack} showBack={paneShowsBack(desktop)} title="选服务器" focusRingColor={rowFocusRing} {...headerRefresh} />
+      {entry}
       {refreshError ? (
         <View style={[styles.refreshErrorShell, desktop ? styles.refreshErrorShellDesktop : styles.refreshErrorShellPhone]}>
           <View style={styles.column}>

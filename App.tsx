@@ -60,6 +60,7 @@ import CloneNodeFixtureScreen, { readCloneNodeFixture } from './src/CloneNodeFix
 import ChatSessionStripFixtureScreen, { readChatSessionStripFixture } from './src/ChatSessionStripFixtureScreen';
 import NavRailFixtureScreen, { readNavRailFixture } from './src/NavRailFixtureScreen';
 import { hubSectionForScreen, screenForHubSection, type HubSection } from './src/hub-scope-demo';
+import GuidedSetupScreen from './src/GuidedSetupScreen';
 import HostSupervisorPickerScreen from './src/HostSupervisorPickerScreen';
 import CreateNodeWizardScreen from './src/CreateNodeWizardScreen';
 import LocalQuickCreateScreen, { type QuickCreateDraft } from './src/LocalQuickCreateScreen';
@@ -161,6 +162,7 @@ const PHONE_BANNER_SCREENS: ReadonlySet<string> = new Set(['agents', 'tasks', 'm
 
 type Screen =
   | { name: 'login'; fromQuickCreate?: QuickCreateDraft }
+  | { name: 'guidedSetup' }
   | { name: 'org' }
   | { name: 'studio' }
   | { name: 'agents'; filter?: AgentListFilter }  // filter: 服务器页的状态卡片 / 分组行带过来的
@@ -929,6 +931,7 @@ function AppRoot() {
   useEffect(() => {
     if (Platform.OS === 'web') installHarmonyBackHandlerShim(BackHandler);
     const sub = BackHandler.addEventListener('hardwareBackPress', markHarmonyRootBackHandler(() => {
+      if (screen.name === 'guidedSetup') return false; // Handled by the guide (including cancel/back).
       // taskDetail is a full-screen leaf under the tasks tab — hardware
       // back should return to the tasks list, not skip past it back to
       // agents (that would lose the user's place in the task list).
@@ -1290,6 +1293,7 @@ function AppRoot() {
                       selectedPerson={screen.name === 'dm' ? screen.alias : undefined}
                       onOpenGroup={g => setScreen(groupScreenFor(g))}
                       selectedGroup={screen.name === 'group' ? screen.alias : undefined}
+                      onGuide={() => setScreen({ name: 'guidedSetup' })}
                       onOpenPicker={() => setScreen({ name: 'picker' })}
                       onOpenNodeDetail={alias => setScreen({ name: 'nodeDetail', alias })}
                       onOpenCodexLoginNode={alias => setScreen({ name: 'nodeDetail', alias, focusCodexLogin: true })}
@@ -1393,12 +1397,18 @@ function AppRoot() {
                   onOpenChat={(a, net) => setScreen({ name: 'chat', alias: a, networkId: net })}
                   onOpenHubProviders={() => setScreen({ name: 'hubProviders' })}
                 />
+              ) : screen.name === 'guidedSetup' ? (
+                <GuidedSetupScreen cfg={cfg} key={JSON.stringify([cfg.profileId, cfg.serverUrl, cfg.networkId, cfg.username])}
+                  onClose={() => setScreen({ name: 'agents' })}
+                  onOpenTask={id => openTaskRef(id, cfg.networkId ?? null, cfg, setScreen)}
+                  onChat={(alias, networkId) => setScreen({ name: 'chat', alias, networkId })} />
               ) : screen.name === 'picker' ? (
                 // #338 RFC-026 §9.4 — modal-style screen, hides tab bar to keep
                 // the wizard flow focused. System back / on-screen back returns
                 // to the agents tab.
                 <HostSupervisorPickerScreen
                   cfg={cfg}
+                  onGuide={() => setScreen({ name: 'guidedSetup' })}
                   onBack={() => setScreen({ name: 'agents' })}
                   // #338 wizard rest (Plan B) — replaces the previous Alert TODO
                   // with a real navigation into the create-node wizard.
@@ -1410,6 +1420,7 @@ function AppRoot() {
                 // #6166 — keep LocalQuickCreateScreen mounted when desktop window narrows <860px.
                 <LocalQuickCreateScreen
                   cfg={cfg}
+                  onGuide={() => setScreen({ name: 'guidedSetup' })}
                   initialDraft={screen.draft}
                   onConnectHub={draft => setScreen({ name: 'login', fromQuickCreate: draft })}
                   onClose={() => setScreen({ name: 'agents' })}
@@ -1513,6 +1524,7 @@ function AppRoot() {
                       onOpenChat={(alias, networkId) => setScreen({ name: 'chat', alias, networkId })}
                       onOpenPerson={p => setScreen(dmScreenFor(p))}
                       onOpenGroup={g => setScreen(groupScreenFor(g))}
+                      onGuide={() => setScreen({ name: 'guidedSetup' })}
                       onOpenPicker={() => setScreen({ name: 'picker' })}
                       onOpenNodeDetail={alias => setScreen({ name: 'nodeDetail', alias })}
                       onOpenCodexLoginNode={alias => setScreen({ name: 'nodeDetail', alias, focusCodexLogin: true })}
@@ -1547,6 +1559,7 @@ export function FirstRunScreen({ busy, stage, error, onStartLocal, onRemote }: {
   onStartLocal: () => Promise<void>;
   onRemote: () => void;
 }) {
+  const { t } = useTranslation();
   const entryStyles = useMemo(makeEntryStyles, []);
   const { width } = useWindowDimensions();
   const compact = width < 520;
@@ -1556,7 +1569,7 @@ export function FirstRunScreen({ busy, stage, error, onStartLocal, onRemote }: {
       <View style={[entryStyles.card, compact && entryStyles.cardCompact]}>
         <BrandMark size={96} style={entryStyles.logo} />
         <Text style={entryStyles.title}>ANet</Text>
-        <Text style={entryStyles.copy}>在这台电脑创建本地工作区，数据留在本机；也可以登录已有 Hub。</Text>
+        <Text style={entryStyles.copy}>{t('setup.localIntro')}</Text>
         {error ? <View style={entryStyles.errorBox}><Ionicons name="alert-circle-outline" size={17} color={colors.failed} /><Text style={entryStyles.error}>{maskUrlsInText(error)}</Text></View> : null}
         <Pressable
           accessibilityRole="button"
@@ -1782,10 +1795,15 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
   : screen.name === 'nodeDetail' ? <NodeDetailScreen cfg={cfg} alias={screen.alias} highlightCodexLogin={screen.focusCodexLogin} initialSection={screen.focusRules ? 'rules' : undefined} onBack={() => setScreen({ name: 'agents' })} desktop onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenChat={(a, net) => setScreen({ name: 'chat', alias: a, networkId: net })} onOpenHubProviders={() => setScreen({ name: 'hubProviders', back: screen })} />
   : screen.name === 'nodeInfo' ? <NodeDetailScreen cfg={cfg} alias={screen.alias} onBack={() => setScreen(chatBackFromNodeInfo(screen))} readOnly desktop onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenHubProviders={() => setScreen({ name: 'hubProviders', back: screen })} />
   : screen.name === 'logs' ? <LogsScreen cfg={cfg} onBack={() => setScreen({ name: 'server' })} onOpenChat={(alias, focusTaskId) => setScreen({ name: 'chat', alias, focusTaskId })} onOpenTask={taskId => setScreen({ name: 'taskDetail', taskId })} desktop />
-  : screen.name === 'picker' ? <HostSupervisorPickerScreen cfg={cfg} onBack={() => setScreen({ name: 'server' })} onPicked={d => setScreen({ name: 'wizard', daemon: d })} desktop initialDaemonFailure={initialDaemonFailure} onClearDaemonFailure={onClearDaemonFailure} />
+  : screen.name === 'guidedSetup' ? <GuidedSetupScreen cfg={cfg} key={JSON.stringify([cfg.profileId, cfg.serverUrl, cfg.networkId, cfg.username])}
+      onClose={() => setScreen({ name: 'agents' })}
+      onOpenTask={id => openTaskRef(id, cfg.networkId ?? null, cfg, setScreen)}
+      onChat={(alias, networkId) => setScreen({ name: 'chat', alias, networkId })} />
+  : screen.name === 'picker' ? <HostSupervisorPickerScreen cfg={cfg} onGuide={() => setScreen({ name: 'guidedSetup' })} onBack={() => setScreen({ name: 'server' })} onPicked={d => setScreen({ name: 'wizard', daemon: d })} desktop initialDaemonFailure={initialDaemonFailure} onClearDaemonFailure={onClearDaemonFailure} />
   : screen.name === 'quickCreate' ? (
     <LocalQuickCreateScreen
       cfg={cfg}
+      onGuide={() => setScreen({ name: 'guidedSetup' })}
       initialDraft={screen.draft}
       onConnectHub={draft => setScreen({ name: 'login', fromQuickCreate: draft })}
       onClose={() => setScreen({ name: 'agents' })}
@@ -1878,7 +1896,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
             }
           }} />
         ) : (
-          <AgentsScreen cfg={cfg} compact selectedAlias={screen.name === 'chat' || screen.name === 'nodeInfo' ? screen.alias : undefined} pinnedAliases={pinnedAliases} onTogglePin={togglePin} mutedAliases={mutedAliases} onToggleMute={toggleMute} onOpenChatWindow={alias => { void openRememberedChatWindow(alias, cfg.profileId, cfg.username || maskedHubHost(cfg.serverUrl)); }} onOpenChat={(alias, networkId) => setScreen({ name: 'chat', alias, networkId })} onOpenPerson={p => setScreen(dmScreenFor(p))} selectedPerson={screen.name === 'dm' ? screen.alias : undefined} onOpenGroup={g => setScreen(groupScreenFor(g))} selectedGroup={screen.name === 'group' ? screen.alias : undefined} onOpenPicker={() => setScreen({ name: 'quickCreate' })} onOpenNodeDetail={alias => setScreen({ name: 'nodeDetail', alias })} onOpenCodexLoginNode={alias => setScreen({ name: 'nodeDetail', alias, focusCodexLogin: true })} onOpenSkillReview={() => setScreen({ name: 'hubSkills', tab: 'pending' })} />
+          <AgentsScreen cfg={cfg} compact onGuide={() => setScreen({ name: 'guidedSetup' })} selectedAlias={screen.name === 'chat' || screen.name === 'nodeInfo' ? screen.alias : undefined} pinnedAliases={pinnedAliases} onTogglePin={togglePin} mutedAliases={mutedAliases} onToggleMute={toggleMute} onOpenChatWindow={alias => { void openRememberedChatWindow(alias, cfg.profileId, cfg.username || maskedHubHost(cfg.serverUrl)); }} onOpenChat={(alias, networkId) => setScreen({ name: 'chat', alias, networkId })} onOpenPerson={p => setScreen(dmScreenFor(p))} selectedPerson={screen.name === 'dm' ? screen.alias : undefined} onOpenGroup={g => setScreen(groupScreenFor(g))} selectedGroup={screen.name === 'group' ? screen.alias : undefined} onOpenPicker={() => setScreen({ name: 'quickCreate' })} onOpenNodeDetail={alias => setScreen({ name: 'nodeDetail', alias })} onOpenCodexLoginNode={alias => setScreen({ name: 'nodeDetail', alias, focusCodexLogin: true })} onOpenSkillReview={() => setScreen({ name: 'hubSkills', tab: 'pending' })} />
         )}
       </View> : null}</>
       )}
@@ -2045,6 +2063,7 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
 }) {
   const { t } = useTranslation();
   const [serverUrl, setServerUrl] = useState(initialProfile?.serverUrl ?? '');
+  const [showAddressGuide, setShowAddressGuide] = useState(false);
   const [username, setUsername] = useState(initialProfile?.username ?? '');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -2130,7 +2149,14 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
         </View>
         <View style={loginStyles.form}>
           <View style={loginStyles.field}>
-            <Text style={loginStyles.label}>Hub 地址</Text>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Text style={loginStyles.label}>Hub 地址</Text>
+              <Pressable testID="login-address-guide" accessibilityRole="button" accessibilityState={{ expanded: showAddressGuide }}
+                hitSlop={8} onPress={() => setShowAddressGuide(v => !v)}>
+                <Text style={{ color: colors.accent, fontSize: 13, fontWeight: '600' }}>{t('setup.addressHelp')}</Text>
+              </Pressable>
+            </View>
+            {showAddressGuide && <Text style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 20 }}>{t('setup.addressGuide')}</Text>}
             <View style={loginStyles.inputShell}>
               <Ionicons name="server-outline" size={18} color={colors.textMuted} />
               <TextInput

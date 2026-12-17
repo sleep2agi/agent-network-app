@@ -155,6 +155,7 @@ import { descriptionByAlias } from './node-description';
 import { getSharedTaskTimeResolver, recallAgentQuery, recallAgentScroll, recallLiveSessions, rememberAgentQuery, rememberAgentScroll, rememberLiveSessions, shouldApplyDiskSessionsCache } from './warm-resume-state';
 import { agentListInitialRenderCount, shouldPersistAgentScroll } from './edge-swipe-back-model';
 import NeedsYouBar from './NeedsYouBar';
+import { GuideEntry } from './GuidedSetupControls';
 
 // 受限成员的空态文案比「还没有 agent」长,窄屏会折行:居中并留出与列表同宽的边距。
 const restrictedEmptyCopy = () => ({ textAlign: 'center' as const, paddingHorizontal: spacing.xl });
@@ -164,6 +165,7 @@ export default function AgentsScreen({
   cfg,
   onOpenChat,
   onOpenPicker,
+  onGuide,
   onOpenNodeDetail,
   onOpenCodexLoginNode,
   onOpenSkillReview,
@@ -187,6 +189,7 @@ export default function AgentsScreen({
   onOpenChat: (alias: string, networkId?: string) => void;
   /** #338 — top-right `+` opens the host_supervisor picker modal. */
   onOpenPicker: () => void;
+  onGuide?: () => void;
   /** 会话行菜单里的「节点详情」(2026-09-26 起长按改成弹菜单,以前长按直接进这里)。
    *  没有 onTogglePin 的列表(桌面「服务器 → 节点」)没有菜单,长按仍直接进节点详情。
    *  `onPress` remains the high-frequency path to chat and is NOT changed (通信龙 red-line 71ee862d). */
@@ -2161,6 +2164,7 @@ export default function AgentsScreen({
               ? `已在 ${sessions.length} 个 agent 里搜过(支持拼音 zf、node_id n_xxx、模型名如 deepseek、runtime 如 codex、状态如离线;也认 model= / runtime= / status= / node_id= / net=12 / agent=2.5 这些前缀写法,以及 missing/未上报 查模型清单)`
               : restricted && !filtering ? t('agents.restrictedHint') : '用右上角 + 新建一个'}
           </Text>
+          {!q && !filtering && !restricted && onGuide && <View style={{ padding: 16, width: '100%', alignItems: 'center' }}><GuideEntry compact={compact} onPress={onGuide} /></View>}
           {q ? (
             <Pressable style={styles.retryBtn} onPress={() => setQuery('')}>
               <Text style={styles.retryBtnText}>清空搜索</Text>

@@ -5,6 +5,10 @@
       "kind": "stub",
       "secs": 8
     },
+    "guided-setup/drive.mjs": {
+      "kind": "stub",
+      "secs": 14
+    },
     "test-report-readability/drive.mjs": {
       "kind": "manual",
       "why": "Before/after screenshot capture for report tables at 390/960/1440 in light and dark; writes PNGs to /out and needs PHASE, so it is run by hand for visual review, not as a CI shard. The layout rules it shows are asserted in src/mobile-table.test.ts and src/markdown-model.test.ts."
