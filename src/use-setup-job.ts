@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { withDeadline } from './deadline';
 
-type Job = 'plan' | 'create' | 'draft' | 'save' | 'send';
+type Job = 'plan' | 'create' | 'draft' | 'save' | 'send' | 'copy';
 const known = new Set(['bad_response', 'unavailable', 'credentials', 'target_changed']);
 
 export function useSetupJob() {
@@ -25,7 +25,7 @@ export function useSetupJob() {
         kind === 'draft' ? 180000 : kind === 'plan' ? 60000 : 45000, () => { ctrl.abort(); return null; });
       if (ctrl !== ref.current) return;
       if (result) done(result.value);
-      else setError(kind === 'create' || kind === 'save' || kind === 'send' ? kind : 'timeout');
+      else setError(kind === 'plan' || kind === 'draft' ? 'timeout' : kind);
     } catch (e) {
       if (ctrl === ref.current) setError(e instanceof Error && known.has(e.message) ? e.message
         : kind === 'plan' || kind === 'draft' ? 'unavailable' : kind);
