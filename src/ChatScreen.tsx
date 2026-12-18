@@ -7425,6 +7425,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               {voice.available ? <DesktopMicButton voice={voice} onPress={desktopMicClick} /> : null}
               <Pressable
                 style={({ pressed }) => [styles.desktopSend, !canSend(draft, attached.length > 0, sending) && styles.desktopSendDisabled, pressed && { opacity: 0.7 }]}
+                testID="desktop-composer-send"
                 accessibilityRole="button"
                 accessibilityLabel={t('chat.send')}
                 onPress={() => void submit()}

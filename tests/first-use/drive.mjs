@@ -9,11 +9,25 @@ mkdirSync(out, { recursive: true });
 const web = await serveExport(process.env.WEB_DIR);
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
 
-function fixture({ state, theme }) {
+function fixture({ state, theme, freshDesktop }) {
   localStorage.setItem('theme_mode_v1', theme);
   const fx = window.__tips = { state, sends: [], writes: 0 };
   const network_id = 'net-sweep';
   const alias = '创作助手';
+  if (freshDesktop) {
+    // Fresh desktop workspace. The other runs restore an existing account.
+    const original = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === 'load_active_desktop_profile') return null;
+      if (cmd === 'local_hub_status') return JSON.stringify({ state: 'stopped', requiresMigration: false });
+      if (cmd === 'start_local_hub') {
+        const profile = JSON.parse(await original('load_active_desktop_profile'));
+        return JSON.stringify({ state: 'running', session: { ...profile, profileId: 'local-workspace' } });
+      }
+      if (cmd === 'local_daemon_scan') return JSON.stringify({ supported: true, profileExists: true, anetCompatible: true, agentNodeCompatible: true });
+      return original(cmd, args);
+    };
+  }
   const viewer = state === 'viewer';
   const restricted = state === 'restricted';
   const member = restricted || state === 'member';
@@ -61,7 +75,7 @@ async function run(state, width, height, theme) {
   try {
     if (state !== 'login') {
       await page.addInitScript({ content: '(' + initScript.toString() + ')(' + JSON.stringify({ theme }) +
-        '); (' + fixture.toString() + ')(' + JSON.stringify({ state, theme }) + ');' });
+        '); (' + fixture.toString() + ')(' + JSON.stringify({ state, theme, freshDesktop: !phone && state === 'empty' }) + ');' });
     }
     await page.goto(web.url + (phone ? '?safeAreaSim=0,0,0,0' : ''));
     if (state === 'login') {
@@ -78,8 +92,20 @@ async function run(state, width, height, theme) {
       await el('login-loopback-hint').waitFor({ state: 'detached' });
       assert.equal(await url.inputValue(), 'http://192.168.1.20:9200');
     } else if (state === 'empty') {
+      if (!phone) await page.getByText('创建本地工作区', { exact: true }).click();
       await el('setup-add-agent').waitFor();
-      if (!phone) await el('first-message-route').waitFor();
+      if (!phone) {
+        await el('first-message-route').waitFor();
+        await el('tour-next').click();
+        await page.locator('[data-testid="desktop-tour-spot"][data-step="create"]').waitFor();
+        await shot('-tour');
+        await el('tour-skip').click();
+        await page.reload();
+        await page.getByText('创建本地工作区', { exact: true }).click();
+        await el('setup-add-agent').waitFor();
+      }
+      assert.equal(await el('desktop-tour').count(), 0);
+      assert.equal(await el('desktop-tour-help').count(), phone ? 0 : 1);
       await shot();
       await el('setup-template-entry').click();
       await el('setup-none').waitFor();
@@ -106,6 +132,13 @@ async function run(state, width, height, theme) {
       assert.equal(await el('setup-add-agent').count(), 0);
       assert.equal(await page.getByLabel('新建节点', { exact: true }).count(), 0);
       await el('setup-template-entry').waitFor();
+      if (!phone) {
+        assert.equal(await el('desktop-tour').count(), 0);
+        await el('desktop-tour-help').click();
+        await el('tour-next').click();
+        await page.locator('[data-testid="desktop-tour-spot"][data-step="invite"]').waitFor();
+        await page.keyboard.press('Escape');
+      }
       await shot();
       await page.evaluate(() => { window.__tips.state = 'idle'; });
       await el('setup-refresh-agents').click();
@@ -139,6 +172,24 @@ async function run(state, width, height, theme) {
         } else {
           await input.fill('保留我的草稿');
           await example.waitFor({ state: 'detached' });
+          if (!phone) {
+            await el('desktop-tour-help').click();
+            await el('tour-next').waitFor();
+            await page.keyboard.press('ArrowRight');
+            await el('tour-back').click();
+            await page.setViewportSize({ width: 912, height: 610 });
+            await page.waitForFunction(() => {
+              const r = id => document.querySelector('[data-testid="' + id + '"]').getBoundingClientRect();
+              const a = r('desktop-tour-card'), b = r('desktop-tour-spot');
+              return a.right <= innerWidth && a.bottom <= innerHeight
+                && (a.left >= b.right || a.right <= b.left || a.bottom <= b.top || a.top >= b.bottom);
+            });
+            await shot('-tour');
+            for (let i = 0; i < 5 && await el('tour-next').isVisible(); i++) await el('tour-next').click();
+            await el('desktop-tour').waitFor({ state: 'detached' });
+            await page.setViewportSize({ width, height });
+            assert.equal((await sends()).length, 0);
+          }
           assert.equal(await readonly.count(), 0);
           assert.equal(await input.inputValue(), '保留我的草稿');
           await input.fill('');
