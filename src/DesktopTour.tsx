@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Modal, Pressable, View } from 'react-native';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
-import { colors, themeMode } from './theme';
+import { useModalSafePadding } from './safe-area-runtime';
+import { colors, radius, themeMode } from './theme';
 import { ds } from './ui-scale';
 import { Text } from './ui-text';
 import { offerDesktopTour, tourCorner, tourPlan, tourSelector, tourText, type TargetBox, type TourStep } from './desktop-tour';
@@ -22,11 +23,11 @@ export function DesktopTour({ fresh, page, studio }: { fresh: boolean; page: str
         onPress={() => { setHover(false); setActive(true); }}
         onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)}
         onFocus={() => setHover(true)} onBlur={() => setHover(false)}
-        style={{ flex: 1, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: hover ? colors.railHover : 'transparent' }}>
+        style={{ flex: 1, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center', backgroundColor: hover ? colors.railHover : 'transparent' }}>
         <Ionicons name="help-circle-outline" size={22} color={studio ? '#b0bdcd' : colors.textSecondary} />
       </Pressable>
       {hover && !active && (
-        <View pointerEvents="none" style={{ position: 'absolute', left: ds(48), top: 6, borderRadius: 7, backgroundColor: colors.railTooltipBg, paddingHorizontal: 10, paddingVertical: 6 }}>
+        <View pointerEvents="none" style={{ position: 'absolute', left: ds(48), top: 6, borderRadius: radius.item, backgroundColor: colors.railTooltipBg, paddingHorizontal: 10, paddingVertical: 6 }}>
           <Text numberOfLines={1} style={{ color: colors.railTooltipText, fontSize: 13 }}>{label}</Text>
         </View>
       )}
@@ -46,6 +47,7 @@ function targetBox(id: TourStep): TargetBox | null {
 }
 
 function TourOverlay({ page, en, close }: { page: string; en: boolean; close: () => void }) {
+  const safe = useModalSafePadding('fullScreen');
   const [current, setCurrent] = useState<TourStep>();
   const [layout, setLayout] = useState<{ steps: TourStep[]; box: TargetBox }>();
   const card = useRef<HTMLDivElement>(null);
@@ -129,7 +131,7 @@ function TourOverlay({ page, en, close }: { page: string; en: boolean; close: ()
       <div data-testid="desktop-tour" style={{ position: 'fixed', inset: 0, overflow: 'hidden', fontFamily: 'system-ui, sans-serif' }}>
         <style>{`
           .anet-tour button { font: inherit; font-size: 13px; font-weight: 550; border: none; cursor: pointer;
-            padding: 0 12px; height: 36px; color: ${muted}; background: transparent; border-radius: 10px; }
+            padding: 0 12px; height: 36px; color: ${muted}; background: transparent; border-radius: ${radius.control}px; }
           .anet-tour button:hover { background: ${line}; }
           .anet-tour button:focus-visible { outline: 2px solid ${accent}; outline-offset: 3px; }
           .anet-tour button.primary { min-width: 82px; color: ${dark ? '#17191e' : '#fff'}; background: ${dark ? '#f4f5f6' : '#20242b'}; }
@@ -139,35 +141,38 @@ function TourOverlay({ page, en, close }: { page: string; en: boolean; close: ()
           }
         `}</style>
         <div aria-hidden className="anet-tour-spot" data-testid="desktop-tour-spot" data-step={id}
-          style={{ position: 'absolute', ...layout.box, borderRadius: 12,
+          style={{ position: 'absolute', ...layout.box, borderRadius: radius.control,
             boxShadow: `0 0 0 2px ${accent}, 0 0 0 9999px rgba(10,14,23,${dark ? '.67' : '.46'})` }} />
         <div className="anet-tour" ref={card} data-testid="desktop-tour-card" style={{
-          position: 'absolute', [corner.top ? 'top' : 'bottom']: 20, [corner.left ? 'left' : 'right']: 20,
-          width: corner.left ? Math.min(388, layout.box.left - 32) : 388,
-          maxWidth: 'calc(100vw - 40px)', maxHeight: 'calc(100vh - 40px)', overflow: 'auto',
-          boxSizing: 'border-box', borderRadius: 18, background: dark ? '#21252d' : '#fff', color: dark ? '#f6f7fa' : '#191d23',
+          position: 'absolute', display: 'flex', flexDirection: 'column', overflow: 'hidden',
+          [corner.top ? 'top' : 'bottom']: 20 + (corner.top ? safe.paddingTop : safe.paddingBottom),
+          [corner.left ? 'left' : 'right']: 20 + (corner.left ? safe.paddingLeft : safe.paddingRight),
+          width: corner.left ? Math.min(388, layout.box.left - safe.paddingLeft - 32) : 388,
+          maxWidth: `calc(100vw - ${40 + safe.paddingLeft + safe.paddingRight}px)`,
+          maxHeight: `calc(100vh - ${40 + safe.paddingTop + safe.paddingBottom}px)`,
+          boxSizing: 'border-box', borderRadius: radius.surface, background: dark ? '#21252d' : '#fff', color: dark ? '#f6f7fa' : '#191d23',
           border: '1px solid ' + (dark ? '#484d57' : '#fff'), boxShadow: '0 16px 52px rgba(10,14,24,.24)',
         }}>
-          <div style={{ height: 6, background: 'linear-gradient(100deg,#f4c276,#e7a361 54%,#c48c70)' }} />
-          <div aria-live="polite" aria-atomic style={{ padding: '18px 23px 17px' }}>
+          <div style={{ height: 6, flexShrink: 0, background: 'linear-gradient(100deg,#f4c276,#e7a361 54%,#c48c70)' }} />
+          <div aria-live="polite" aria-atomic style={{ padding: '18px 23px 15px', minHeight: 0, overflowY: 'auto' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
               <div style={{ flex: 1, color: muted, fontSize: 12, fontWeight: 600 }}>
                 {en ? `Step ${index + 1} of ${steps.length}` : `第 ${index + 1} / ${steps.length} 步`}
                 <div style={{ display: 'flex', gap: 6, marginTop: 9 }}>
-                  {steps.map((key, i) => <span key={key} style={{ height: 4, borderRadius: 9, flex: 1, background: i <= index ? accent : line }} />)}
+                  {steps.map((key, i) => <span key={key} style={{ height: 4, borderRadius: radius.pill, flex: 1, background: i <= index ? accent : line }} />)}
                 </div>
               </div>
               <div aria-hidden style={{ fontSize: 33, fontWeight: 750, lineHeight: 1, color: line }}>{String(index + 1).padStart(2, '0')}</div>
             </div>
             <h2 style={{ fontSize: 20, lineHeight: 1.35, margin: '16px 0 7px' }}>{title}</h2>
             <div style={{ fontSize: 14, lineHeight: 1.65, color: muted }}>{body}</div>
+            <div style={{ fontSize: 12, color: muted, marginTop: 17 }}>
+              {page === 'agents' && id === 'open'
+                ? (en ? 'In a chat, use ? at the bottom left for model and message tips.' : '进入对话后，点左下角「?」了解怎么选模型、发消息。')
+                : (en ? 'Replay with the ? button at the bottom left.' : '点左下角的「?」可重新查看当前页面的指南。')}
+            </div>
           </div>
-          <div style={{ fontSize: 12, color: muted, padding: '0 23px 15px' }}>
-            {page === 'agents' && id === 'open'
-              ? (en ? 'In a chat, use ? at the bottom left for model and message tips.' : '进入对话后，点左下角「?」了解怎么选模型、发消息。')
-              : (en ? 'Replay with the ? button at the bottom left.' : '点左下角的「?」可重新查看当前页面的指南。')}
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, borderTop: '1px solid ' + line, padding: '13px 20px 13px 12px' }}>
+          <div style={{ display: 'flex', flexShrink: 0, alignItems: 'center', gap: 8, borderTop: '1px solid ' + line, padding: '13px 20px 13px 12px' }}>
             <button data-testid="tour-skip" onClick={close} style={{ marginRight: 'auto' }}>{en ? 'Skip tour' : '跳过引导'}</button>
             {index > 0 && <button data-testid="tour-back" onClick={back}>{en ? 'Back' : '上一步'}</button>}
             <button className="primary" ref={next} data-testid="tour-next" onClick={advance}>
