@@ -20,21 +20,32 @@ export interface LoginFailureCopy {
 export const LOGIN_FAILURE_COPY: Record<LoginFailureKind, LoginFailureCopy> = {
   'bad-url': {
     what: 'Hub 地址格式不对',
-    next: '检查地址拼写,例如 https://your-hub.example.com（可省略 https://,会自动补上）',
+    next: '请填 Hub 地址，例如 https://hub.example.com。省略协议时默认使用 HTTPS。',
   },
   unreachable: {
     what: '连不上 Hub',
-    next: '检查网络连接和 Hub 地址是否可达;如在内网,确认已连 VPN;若为内网地址,试试显式填 http://',
+    next: '核对地址和端口。连接内网 Hub 时，先连上同一局域网或团队 VPN。',
   },
   'bad-credentials': {
     what: '用户名或密码不对',
-    next: '核对后重新输入;忘记密码请联系管理员',
+    next: '请用这个 Hub 的账号登录。忘记密码可以联系管理员。',
   },
   'server-error': {
     what: 'Hub 响应异常',
-    next: '确认地址指向 Hub 服务;若地址无误,稍后再试或联系管理员',
+    next: '请确认填的是 Hub 地址。如果地址正确，请稍后重试或联系管理员。',
   },
 };
+
+const EN_LOGIN_FAILURE_COPY: Record<LoginFailureKind, LoginFailureCopy> = {
+  'bad-url': { what: 'Check the Hub URL', next: 'Enter an address such as https://hub.example.com. HTTPS is the default.' },
+  unreachable: { what: 'Cannot reach the Hub', next: 'Check the address and port. For a private Hub, join the same local network or your team VPN.' },
+  'bad-credentials': { what: 'Incorrect username or password', next: 'Use the account for this Hub. Ask your admin if you forgot your password.' },
+  'server-error': { what: 'Unexpected Hub response', next: 'Check that the address points to a Hub, then try again or contact your admin.' },
+};
+
+export function loginFailureCopy(kind: LoginFailureKind, en: boolean) {
+  return (en ? EN_LOGIN_FAILURE_COPY : LOGIN_FAILURE_COPY)[kind];
+}
 
 /** 规范化服务器地址:trim、自动补 https://、去尾斜杠;不合法 → bad-url。 */
 export function normalizeServerUrl(raw: string): { ok: true; url: string } | { ok: false; kind: 'bad-url' } {

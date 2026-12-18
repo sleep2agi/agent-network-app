@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { offerDesktopTour, TOUR_KEY, tourCorner, tourPlan, tourSelector, tourText, type TourStep } from './desktop-tour';
+import { entryTourPosition, offerDesktopTour, TOUR_KEY, tourCorner, tourPlan, tourSelector, tourText, type TourStep } from './desktop-tour';
 
 const entries = new Map<string, string>();
 const storage = {
@@ -43,3 +43,20 @@ assert.deepEqual(corner(225, 535), { top: false, left: false });
 assert.deepEqual(corner(760, 535), { top: true, left: false });
 assert.deepEqual(tourCorner({ left: 650, top: 245, width: 75, height: 92 }, 920, 570, 388, 267), { top: false, left: true });
 console.log('desktop tour OK');
+
+assert.deepEqual(plan('welcome', 'local', 'team', 'agents'), ['local', 'team']);
+assert.deepEqual(plan('login', 'address', 'account', 'signin', 'agents'), ['address', 'account', 'signin']);
+assert.deepEqual(plan('register', 'address', 'signup', 'join', 'account'), ['address', 'signup', 'join']);
+assert.deepEqual(plan('login', 'address', 'signin'), ['address', 'signin']);
+assert.deepEqual(plan('login', 'agents'), []);
+const edges = { top: 32, left: 0, right: 0, bottom: 0 };
+const target = { left: 416, top: 164, width: 356, height: 52 };
+const side = entryTourPosition(target, 860, 600, edges);
+assert.ok(side.left + side.width < target.left);
+for (const top of [50, 178, 328]) {
+  const box = { ...target, top, left: 30, width: 290 };
+  const pos = entryTourPosition(box, 350, 420, edges);
+  assert.ok(pos.left > 0 && pos.left + pos.width < 350 && pos.maxHeight > 115);
+  if (pos.top !== undefined) assert.ok(pos.top > top + box.height);
+  else assert.ok(420 - pos.bottom < top);
+}

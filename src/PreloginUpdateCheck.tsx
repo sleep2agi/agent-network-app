@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { ActivityIndicator, Platform, Pressable, View } from 'react-native';
 import { Text } from './ui-text';
+import { useTranslation } from './i18n-react';
 import { APP_VERSION } from './version';
 import { colors } from './theme';
 import { checkDesktopUpdate, desktopUpdateLastCheckedAt, desktopUpdateSnapshot, subscribeDesktopUpdates } from './desktop-updater';
@@ -12,6 +13,7 @@ import { describeAndroidUpdateRow } from './android-update-core';
 export default function PreloginUpdateCheck() {
   const desktop = useSyncExternalStore(subscribeDesktopUpdates, desktopUpdateSnapshot, desktopUpdateSnapshot);
   const android = useSyncExternalStore(subscribeAndroidUpdates, androidUpdateSnapshot, androidUpdateSnapshot);
+  const en = useTranslation().language === 'en';
   const isAndroid = Platform.OS === 'android';
   if (!isAndroid && !(Platform.OS === 'web' && (globalThis as any).__TAURI_INTERNALS__)) {
     return <Text style={{ color: colors.textMuted, fontSize: 12, textAlign: 'center' }}>v{APP_VERSION}</Text>;
@@ -20,17 +22,18 @@ export default function PreloginUpdateCheck() {
   const row = isAndroid
     ? describeAndroidUpdateRow(android, { ...options, lastCheckedAt: androidUpdateLastCheckedAt() })
     : describeUpdateRow(desktop, { ...options, lastCheckedAt: desktopUpdateLastCheckedAt() });
+  const label = en && row.label === '检查更新' ? 'Check for updates' : row.label;
   const color = row.tone === 'danger' ? colors.failed : row.tone === 'accent' ? colors.accent : colors.textSecondary;
   return (
-    <View testID="prelogin-update" style={{ alignItems: 'center', gap: 5, paddingTop: 8 }}>
+    <View testID="prelogin-update" style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 4, paddingTop: 6, borderTopWidth: 1, borderTopColor: colors.border }}>
       <Text style={{ color: colors.textMuted, fontSize: 12 }}>ANet v{APP_VERSION}</Text>
       <Pressable
         testID="prelogin-update-check"
         accessibilityRole="button"
-        accessibilityLabel="检查更新"
+        accessibilityLabel={en ? 'Check for updates' : '检查更新'}
         accessibilityState={{ busy: row.busy, disabled: !row.actionable }}
         disabled={!row.actionable}
-        style={{ minHeight: 40, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', gap: 4 }}
+        style={{ minHeight: isAndroid ? 40 : 32, maxWidth: '100%', alignItems: 'center', justifyContent: 'center', gap: 4 }}
         onPress={() => {
           if (isAndroid) void checkAndroidUpdate(APP_VERSION);
           else void checkDesktopUpdate(undefined, { manual: true });
@@ -38,7 +41,7 @@ export default function PreloginUpdateCheck() {
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
           {row.busy ? <ActivityIndicator size="small" color={color} /> : null}
-          <Text testID="prelogin-update-result" style={{ color, fontSize: 13, textAlign: 'center' }}>{row.label}</Text>
+          <Text testID="prelogin-update-result" style={{ color, fontSize: 13, textAlign: 'center' }}>{label}</Text>
         </View>
         {row.detail ? <Text style={{ color: colors.textMuted, fontSize: 12, textAlign: 'center' }}>{row.detail}</Text> : null}
       </Pressable>
