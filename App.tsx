@@ -61,6 +61,7 @@ import ChatSessionStripFixtureScreen, { readChatSessionStripFixture } from './sr
 import NavRailFixtureScreen, { readNavRailFixture } from './src/NavRailFixtureScreen';
 import { hubSectionForScreen, screenForHubSection, type HubSection } from './src/hub-scope-demo';
 import GuidedSetupScreen from './src/GuidedSetupScreen';
+import { DesktopTour } from './src/DesktopTour';
 import { FirstMessageRoute } from './src/GuidedSetupControls';
 import HostSupervisorPickerScreen from './src/HostSupervisorPickerScreen';
 import CreateNodeWizardScreen from './src/CreateNodeWizardScreen';
@@ -514,6 +515,7 @@ function AppRoot() {
   const mutedAliases = mutedAgents(notifySettings, notifyKey);
   const toggleMute = (alias: string) => { saveNotifySettings(toggleAgentMuted(loadNotifySettings(), notifyKey, alias)); };
   const [booting, setBooting] = useState(true);
+  const [newDesktopUser, setNewDesktopUser] = useState(false);
   const [reauthProfile, setReauthProfile] = useState<Pick<HubProfile, 'profileId' | 'serverUrl' | 'username' | 'displayName'> | null>(null);
   const [showRemoteLogin, setShowRemoteLogin] = useState(false);
   const [localHubStarting, setLocalHubStarting] = useState(false);
@@ -872,6 +874,7 @@ function AppRoot() {
   useEffect(() => {
     // 分离聊天窗 / 工作区窗都按窗口借用账号(以前聊天窗用 switchHubProfile,会把主窗口的「当前账号」一起切走)。
     Promise.all([borrowedProfile ? loadHubProfile(borrowedProfile).catch(() => loadConfig()) : loadConfig(), loadThemeMode(), loadThemeStyle()]).then(async ([stored, mode, style]) => {
+      if (trayWindow && !stored) setNewDesktopUser(true);
       let saved = stored;
       if (tauriDesktop && stored?.profileId === LOCAL_HUB_PROFILE_ID) {
         const local = await startLocalHub();
@@ -901,7 +904,7 @@ function AppRoot() {
       console.error('Failed to restore desktop session', error);
       setBooting(false);
     });
-  }, [initialChat, borrowedProfile, initialWorkspaceProfile, tauriDesktop]);
+  }, [initialChat, borrowedProfile, initialWorkspaceProfile, tauriDesktop, trayWindow]);
 
   // R1 avatar (通信龙 07-31): hydrate the hub avatar layer from GET /api/nodes
   // so node-backed aliases render their cross-device avatar_url (Vincent changed
@@ -1138,7 +1141,7 @@ function AppRoot() {
       // 桌面主窗口这层让出底色：最外层的整窗渐变（window-glow-root.tsx）才能从窗口最顶上（含 macOS 红黄绿灯那条）透出来。
       <SafeAreaView key={workspaceKey} edges={rootSafeEdges} style={[styles.root, rootInset, { backgroundColor: 'transparent' }]}>
         <StatusBar barStyle={themeMode() === 'light' ? 'dark-content' : 'light-content'} backgroundColor={colors.bg} />
-        <DesktopWorkspace cfg={cfg} screen={screen} setScreen={setScreen} onSelectAgentsTab={() => onNavPress('agents')} onLogout={removeActiveProfile} onLocalDataDeleted={finishLocalDataDeletion} onAddAccount={() => { setReauthProfile(null); setScreen({ name: 'login' }); }} onSwitchProfile={activateProfile} onReauthProfile={requestProfileReauth} onProfileEdited={reloadEditedProfile} initialDaemonFailure={cfg.profileId === LOCAL_HUB_PROFILE_ID ? localDaemonFailure : null} onClearDaemonFailure={() => setLocalDaemonFailure(null)} />
+        <DesktopWorkspace mainWindow={trayWindow} newUser={newDesktopUser} cfg={cfg} screen={screen} setScreen={setScreen} onSelectAgentsTab={() => onNavPress('agents')} onLogout={removeActiveProfile} onLocalDataDeleted={finishLocalDataDeletion} onAddAccount={() => { setReauthProfile(null); setScreen({ name: 'login' }); }} onSwitchProfile={activateProfile} onReauthProfile={requestProfileReauth} onProfileEdited={reloadEditedProfile} initialDaemonFailure={cfg.profileId === LOCAL_HUB_PROFILE_ID ? localDaemonFailure : null} onClearDaemonFailure={() => setLocalDaemonFailure(null)} />
         {profileCardHost}
         <DesktopMessageListener cfg={cfg} onOpenTask={id => openTaskNotice(id, cfg, setScreen)} />
         {trayWindow ? <DesktopNotifier onOpenChat={(alias, messageId) => setScreen({ name: 'chat', alias, ...(messageId ? { focusTaskId: messageId, focusSilent: true } : {}) })} onOpenTask={(id, net) => openTaskRef(id, net, cfg, setScreen)} profileKey={notifyProfileKey(cfg)} /> : null}
@@ -1635,10 +1638,12 @@ const makeBootStyles = () => StyleSheet.create({
 let bootStyles = makeBootStyles();
 onThemeChange(() => { bootStyles = makeBootStyles(); });
 
-function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout, onLocalDataDeleted, onAddAccount, onSwitchProfile, onReauthProfile, onProfileEdited, initialDaemonFailure, onClearDaemonFailure }: {
+function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelectAgentsTab, onLogout, onLocalDataDeleted, onAddAccount, onSwitchProfile, onReauthProfile, onProfileEdited, initialDaemonFailure, onClearDaemonFailure }: {
   cfg: HubConfig;
   screen: Screen;
   setScreen: (screen: Screen) => void;
+  mainWindow: boolean;
+  newUser: boolean;
   /** #5428: 从组织/定时等 tab 点回 Agent 时还原上次打开的会话，而非重置为空态。 */
   onSelectAgentsTab?: () => void;
   onLogout: () => void | Promise<void>;
@@ -1695,6 +1700,8 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
   // 定时任务页也不要会话侧栏(admin 2026-11-16「定时任务也丑」):左边一整列 agent 和这页无关,占掉四分之一宽度。
   const scheduledWorkspace = screen.name === 'scheduled';
   const railHidden = useRailHidden();
+  // Leave room for Help above Settings in a short window at comfortable density.
+  const compactDesktopRail = useWindowDimensions().height < ds(608);
   useSyncExternalStore(subscribeNodeRoles, nodeRolesVersion, nodeRolesVersion);
   // Daemon management has its own navigation; unrelated conversations should
   // not take a second sidebar. Keep the rail so returning to Agents is one click.
@@ -1849,7 +1856,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
         <View style={[desktopStyles.railBrand, studioWorkspace && themeMode() === 'light' && Platform.OS === 'web' && ({ filter: 'brightness(0) invert(1) opacity(0.92)' } as any)]}>
           <BrandMark size={22} style={desktopStyles.railBrandMark} />
         </View>
-        <View style={desktopStyles.railTabs}>
+        <View style={[desktopStyles.railTabs, compactDesktopRail && { paddingTop: ds(8), gap: ds(3) }]}>
           {visibleRailTabs(DESKTOP_MAIN_TABS, railHidden).map(tab => (
             <RailButton
               studio={studioWorkspace}
@@ -1868,6 +1875,7 @@ function DesktopWorkspace({ cfg, screen, setScreen, onSelectAgentsTab, onLogout,
             />
           ))}
         </View>
+        {mainWindow && <DesktopTour fresh={newUser} page={screen.name} studio={studioWorkspace} />}
         <RailButton
           studio={studioWorkspace}
           tab={DESKTOP_SETTINGS_TAB}
@@ -1959,6 +1967,7 @@ function RailButton({ tab, active, studio, hovered, onHover, onPress, styles, ex
   return (
     <View style={[styles.railSlot, extraStyle]}>
       <Pressable
+        testID={`desktop-rail-${tab.key}`}
         accessibilityLabel={badgeText && badgeHint ? `${t(tab.label)}, ${t(badgeHint, { count: badgeText })}` : t(tab.label)}
         accessibilityRole="tab"
         accessibilityState={{ selected: active }}
