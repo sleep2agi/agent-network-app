@@ -284,23 +284,56 @@ test('R1 P0: 1280 & 1440 split-pane show 17/17 labels, zero arc crossings, zero 
   const { members, orgData, events, edges } = make583Fixture();
   const scene = buildPanorama3DScene({ members, orgData, liveFlowEvents: events, liveFlowEdges: edges });
 
-  // Test ACTUAL split-pane canvas sizes from #90163: 864x484 (1280), 978x584 (1440), 810x520 (1194 iPad), 390x580 (narrow)
+  // Test ACTUAL split-pane canvas sizes from #90163 & #90165:
+  // 864x484 (1280), 978x584 (1440), 810x520 / 803x518 (1194 iPad), 390x580 / 390x606 (narrow)
   for (const [w, h, yawDeltaDeg] of [
     [864, 484, 0],
     [864, 484, 35],
     [978, 584, 0],
     [978, 584, 35],
     [810, 520, 0],
+    [810, 520, 35],
+    [803, 518, 0],
+    [803, 518, 35],
     [390, 580, 0],
     [390, 580, 35],
+    [390, 606, 0],
+    [390, 606, 35],
   ] as const) {
     const cam = clampPanorama3DCamera({ ...PANORAMA_3D_HOME_CAMERA, yaw: PANORAMA_3D_HOME_CAMERA.yaw + (yawDeltaDeg * Math.PI) / 180 });
     const frame = projectPanorama3DFrame({ scene, camera: cam, width: w, height: h });
+
+    const fgClusters = frame.clusters.filter(c => !c.cluster.isUngrouped);
+    const visibleDomainBoxes = frame.domains
+      .filter(d => d.showLabel)
+      .map(d => ({ name: d.domain.name, x: d.labelX, y: d.labelY, width: d.labelWidth, height: d.labelHeight }));
 
     // Every label strictly inside safe bounds (bottom bar never clips!)
     for (const lbl of frame.labels) {
       assert(lbl.x >= frame.safe.left - 0.5 && lbl.x + lbl.width <= frame.safe.right + 0.5, `Label ${lbl.name} X out of bounds at ${w}x${h}`);
       assert(lbl.y >= frame.safe.top - 0.5 && lbl.y + lbl.height <= frame.safe.bottom + 0.5, `Label ${lbl.name} Y clipped at ${w}x${h}`);
+      // Model width must include actual pill chrome (border 2 + padH 16 + dot 6 + 2*gap 10 + countPad 10 = 44px + count digits)
+      const minChromeW = 44 + Math.ceil(String(lbl.count).length * 7.2);
+      assert(lbl.width >= minChromeW + 24, `Label ${lbl.name} width ${lbl.width} underestimates pill chrome (${minChromeW}) at ${w}x${h}`);
+      // Distance from team label rect to EVERY foreground cluster core >= coreRadius + 6px
+      for (const pc of fgClusters) {
+        const cx = Math.max(lbl.x, Math.min(pc.x, lbl.x + lbl.width));
+        const cy = Math.max(lbl.y, Math.min(pc.y, lbl.y + lbl.height));
+        const dist = Math.hypot(pc.x - cx, pc.y - cy);
+        assert(dist >= pc.coreRadius + 6 - 0.01, `Label ${lbl.name} covers core ${pc.cluster.name} (dist=${dist.toFixed(2)} < ${(pc.coreRadius + 6).toFixed(2)}) at ${w}x${h} (yaw+${yawDeltaDeg}°)`);
+      }
+    }
+
+    // R2 P0 (#90165): Every visible domain badge MUST ALSO clear EVERY foreground cluster core by >= coreRadius + 6px
+    for (const domBox of visibleDomainBoxes) {
+      assert(domBox.x >= frame.safe.left - 0.5 && domBox.x + domBox.width <= frame.safe.right + 0.5, `Domain ${domBox.name} X out of bounds at ${w}x${h}`);
+      assert(domBox.y >= frame.safe.top - 0.5 && domBox.y + domBox.height <= frame.safe.bottom + 0.5, `Domain ${domBox.name} Y clipped at ${w}x${h}`);
+      for (const pc of fgClusters) {
+        const cx = Math.max(domBox.x, Math.min(pc.x, domBox.x + domBox.width));
+        const cy = Math.max(domBox.y, Math.min(pc.y, domBox.y + domBox.height));
+        const dist = Math.hypot(pc.x - cx, pc.y - cy);
+        assert(dist >= pc.coreRadius + 6 - 0.01, `Domain badge ${domBox.name} covers core ${pc.cluster.name} (dist=${dist.toFixed(2)} < ${(pc.coreRadius + 6).toFixed(2)}) at ${w}x${h} (yaw+${yawDeltaDeg}°)`);
+      }
     }
 
     // Pairwise label separation >= 8px
@@ -318,12 +351,18 @@ test('R1 P0: 1280 & 1440 split-pane show 17/17 labels, zero arc crossings, zero 
       }
     }
 
-    // BOTH 1280 split-pane (864x484) AND 1440 split-pane (978x584) home views MUST display ALL 17/17 foreground teams!
-    if ((w === 864 || w === 978) && yawDeltaDeg === 0) {
+    // 1280 (864x484), 1440 (978x584), and 1194 iPad (810x520 / 803x518) home views MUST display ALL 17/17 foreground teams
+    // AND both domain badges (TMAI, 其他) with zero core overlap!
+    if ((w === 864 || w === 978 || w === 810 || w === 803) && yawDeltaDeg === 0) {
       assert.equal(
         frame.labels.length,
         17,
         `Expected ALL 17/17 foreground labels visible at ${w}x${h} home, got ${frame.labels.length} (missing: ${scene.clusters.filter(c => !c.isUngrouped && !frame.labels.some(l => l.clusterId === c.id)).map(c => c.name).join(', ')})`,
+      );
+      assert.equal(
+        visibleDomainBoxes.length,
+        2,
+        `Expected both domain badges (TMAI, 其他) cleanly placed at ${w}x${h} home, got ${visibleDomainBoxes.map(d => d.name).join(', ')}`,
       );
       assert(frame.arcs.length >= 1, `Expected >=1 feasible collaboration arc at ${w}x${h} home, got ${frame.arcs.length}`);
     }
@@ -344,8 +383,8 @@ test('R1 P0: 1280 & 1440 split-pane show 17/17 labels, zero arc crossings, zero 
         const forwardDot = (cur.x - prev.x) * sdx + (cur.y - prev.y) * sdy;
         assert(forwardDot > 0, `Arc ${arc.id} stepped backwards at seg ${k} in ${w}x${h} (yaw+${yawDeltaDeg}°)`);
 
-        // 2. Zero label piercing across ALL visible labels (INCLUDING endpoint labels!)
-        for (const lbl of frame.labels) {
+        // 2. Zero label piercing across ALL visible team labels AND domain badges (INCLUDING endpoint labels!)
+        for (const lbl of [...frame.labels, ...visibleDomainBoxes]) {
           const hit = !(
             Math.max(prev.x, cur.x) < lbl.x - 6
             || Math.min(prev.x, cur.x) > lbl.x + lbl.width + 6

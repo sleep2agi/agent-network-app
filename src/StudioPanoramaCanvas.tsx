@@ -300,7 +300,7 @@ function drawPanorama3DWebCanvas(
     const cx = lbl.x + lbl.width / 2;
     const cy = lbl.y + lbl.height / 2;
     const d = Math.hypot(cx - lbl.anchorX, cy - lbl.anchorY);
-    if (d > 24 && d < 220) {
+    if (d > 24 && d < 265) {
       ctx.save();
       ctx.beginPath();
       ctx.moveTo(lbl.anchorX, lbl.anchorY);
@@ -875,10 +875,14 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           <View
             key={`dom-lbl-${dom.domain.id}`}
             testID={`panorama-domain-badge-${dom.domain.id}`}
+            {...(Platform.OS === 'web'
+              ? ({ dataSet: { modelW: String(dom.labelWidth), modelH: String(dom.labelHeight) } } as object)
+              : null)}
             style={{
               position: 'absolute',
               left: dom.labelX,
               top: dom.labelY,
+              maxWidth: dom.labelWidth,
               flexDirection: 'row',
               alignItems: 'center',
               gap: 5,
@@ -890,8 +894,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               borderColor: hexToRgba(dom.domain.tintHex, 0.28),
             }}
           >
-            <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: dom.domain.tintHex }} />
-            <Text style={{ fontSize: 10, fontWeight: '500', color: '#B7CAE6' }} numberOfLines={1}>
+            <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: dom.domain.tintHex, flexShrink: 0 }} />
+            <Text style={{ fontSize: 10, lineHeight: 14, fontWeight: '500', color: '#B7CAE6' }} numberOfLines={1}>
               {t('studio.panoramaDomainBadge', { name: dom.domain.name, count: dom.domain.totalCount })}
             </Text>
           </View>
@@ -903,6 +907,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         {frame.labels.map(lbl => {
           const cluster = clusterMap.get(lbl.clusterId);
           if (!cluster) return null;
+          const projCluster = frame.clusters.find(c => c.cluster.id === lbl.clusterId);
           const hot = hoveredClusterId === lbl.clusterId || (focusActive && highlightedClusterIds.has(lbl.clusterId));
           const dim = focusActive && !hot;
           return (
@@ -911,7 +916,17 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               testID={`panorama-team-label-${lbl.clusterId}`}
               accessibilityRole="button"
               accessibilityLabel={t('studio.panoramaTeamHoverHint', { name: lbl.name, count: lbl.count })}
-              {...(Platform.OS === 'web' ? ({ dataSet: { coreX: String(Math.round(lbl.anchorX)), coreY: String(Math.round(lbl.anchorY)) } } as object) : null)}
+              {...(Platform.OS === 'web'
+                ? ({
+                    dataSet: {
+                      coreX: String(Math.round(lbl.anchorX)),
+                      coreY: String(Math.round(lbl.anchorY)),
+                      coreR: String(Number((projCluster?.coreRadius ?? 10).toFixed(2))),
+                      modelW: String(lbl.width),
+                      modelH: String(lbl.height),
+                    },
+                  } as object)
+                : null)}
               onHoverIn={() => setHoveredClusterId(lbl.clusterId)}
               onHoverOut={() => setHoveredClusterId(cur => (cur === lbl.clusterId ? null : cur))}
               onPress={() => {
@@ -923,7 +938,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 position: 'absolute',
                 left: lbl.x,
                 top: lbl.y,
-                maxWidth: narrow ? 132 : frame.width < 940 ? 148 : 176,
+                maxWidth: lbl.width,
                 flexDirection: 'row',
                 alignItems: 'center',
                 gap: 5,
@@ -959,7 +974,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   flexShrink: 0,
                 }}
               >
-                <Text style={{ fontSize: 10.5, fontWeight: '600', color: '#E8F2FF' }}>
+                <Text style={{ fontSize: 10.5, lineHeight: 14, fontWeight: '600', color: '#E8F2FF' }}>
                   {lbl.count}
                 </Text>
               </View>

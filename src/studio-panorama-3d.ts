@@ -1092,19 +1092,50 @@ export function buildPanorama3DScene(input: BuildPanorama3DSceneInput): Panorama
   return { clusters, domains, stars, teamFlows, stats, fitWorldRadiusX, fitWorldRadiusY };
 }
 
-function estimateLabelBoxSize(name: string, count: number, widthMode: 'narrow' | 'compactDesktop' | 'wide'): { width: number; height: number } {
-  // CJK characters ~11.5px wide at 11.5px font; ASCII ~6.8px wide; count pill protected separately
-  let visualUnits = 0;
-  for (let i = 0; i < name.length; i++) {
-    visualUnits += name.charCodeAt(i) > 255 ? 11.5 : 6.8;
+function estimateTextAdvancePx(text: string, fontSize: number): number {
+  const cjkAdvance = fontSize * 1.06;
+  const upperAdvance = fontSize * 0.70;
+  const lowerAdvance = fontSize * 0.59;
+  let units = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code > 255) {
+      units += cjkAdvance;
+    } else if ((code >= 65 && code <= 90) || code === 43 || code === 38) {
+      units += upperAdvance;
+    } else {
+      units += lowerAdvance;
+    }
   }
-  const badgeW = 14 + String(count).length * 7.2;
-  const maxNameW = widthMode === 'narrow' ? 84 : widthMode === 'compactDesktop' ? 92 : 118;
-  const twoLines = visualUnits > maxNameW;
-  const nameW = twoLines ? Math.min(maxNameW, Math.max(60, visualUnits * 0.56)) : Math.max(28, visualUnits);
-  const width = Math.ceil(nameW + badgeW + 20);
-  const height = twoLines ? 34 : 24;
+  return units;
+}
+
+function estimateLabelBoxSize(name: string, count: number, widthMode: 'narrow' | 'compactDesktop' | 'wide'): { width: number; height: number } {
+  // Exact match to StudioPanoramaCanvas team label pill CSS:
+  // borderWidth:1 (2) + paddingHorizontal:8 (16) + dot:6 (6) + 2*gap:5 (10) + countPill paddingHorizontal:5 (10) = 44px
+  const countDigitsW = Math.ceil(String(count).length * 7.2 + 2);
+  const chromeW = 44 + countDigitsW;
+  const rawNameW = estimateTextAdvancePx(name, 11);
+  const maxNameW = widthMode === 'narrow' ? 78 : widthMode === 'compactDesktop' ? 88 : 114;
+  const twoLines = rawNameW > maxNameW;
+  // For 2-line wrapping, preserve full long names (e.g. 知识库团队（样板间）, TMWork云+TMBot) without ellipsis while
+  // matching the exact CSS maxWidth bound enforced on the rendered pill.
+  const nameW = twoLines
+    ? Math.min(maxNameW, Math.max(66, Math.ceil(rawNameW * 0.76) + 6))
+    : Math.max(24, Math.ceil(rawNameW) + 2);
+  const width = Math.ceil(chromeW + nameW);
+  // border:2 + paddingVertical:4 (8) + 1 line (14, count pill 16) = 26 -> 28; 2 lines (28) = 38 -> 40
+  const height = twoLines ? 40 : 28;
   return { width, height };
+}
+
+function estimateDomainBadgeSize(name: string, totalCount: number): { width: number; height: number } {
+  // Exact match to StudioPanoramaCanvas domain badge CSS:
+  // borderWidth:1 (2) + paddingHorizontal:7 (14) + dot:5 (5) + gap:5 (5) + safety (4) = 30px
+  const badgeText = `${name} · ${totalCount}`;
+  const width = Math.max(68, Math.ceil(estimateTextAdvancePx(badgeText, 10) + 30));
+  // border:2 + paddingVertical:2 (4) + lineHeight:14 + safety (2) = 22px
+  return { width, height: 22 };
 }
 
 function boxesOverlap(
@@ -1225,7 +1256,7 @@ function projectArc3DWithAvoidance(
   fromCoreR: number,
   toCoreR: number,
   project: (p: Vec3) => ProjectedPoint3D,
-  labels: readonly ProjectedLabelBox[],
+  labels: readonly { x: number; y: number; width: number; height: number }[],
   accepted: readonly ProjectedArc3D[],
   pulsePhase: number,
 ): ProjectedArc3D | null {
@@ -1459,23 +1490,35 @@ export function projectPanorama3DFrame(input: ProjectPanorama3DFrameInput): Pano
     });
 
   const labels: ProjectedLabelBox[] = [];
+  // Keep +7px clearance (1px safety cushion above >= coreRadius + 6px contract)
   const fgCoreObstacles = clusters
     .filter(c => !c.cluster.isUngrouped)
-    .map(c => ({ id: c.cluster.id, x: c.x, y: c.y, r: c.coreRadius + 6 }));
+    .map(c => ({ id: c.cluster.id, x: c.x, y: c.y, r: c.coreRadius + 7 }));
+  const boxHitsAnyCore = (box: { x: number; y: number; width: number; height: number }): boolean =>
+    fgCoreObstacles.some(obs => {
+      const cx = Math.max(box.x, Math.min(obs.x, box.x + box.width));
+      const cy = Math.max(box.y, Math.min(obs.y, box.y + box.height));
+      return Math.hypot(obs.x - cx, obs.y - cy) < obs.r;
+    });
 
   for (let i = 0; i < labelOrder.length; i++) {
     const pc = labelOrder[i];
     const { width: lw, height: lh } = estimateLabelBoxSize(pc.cluster.name, pc.cluster.count, widthMode);
-    const yOff = Math.min(narrow ? 30 : 38, pc.coreRadius + 9);
-    const xOff = Math.min(narrow ? 32 : 42, pc.coreRadius + 10);
+    const yOff = Math.min(narrow ? 30 : 38, pc.coreRadius + 10);
+    const xOff = Math.min(narrow ? 32 : 42, pc.coreRadius + 11);
 
     // Candidate anchor placements around cluster core: tight cardinal/diagonal first, then
-    // staggered leader-line slots utilizing desktop left/right/top/bottom margins so 1280/1440 never silently drop labels!
+    // side-margin whitespace leader-line slots so 1280/1440/1194 keep all 17/17 labels with full names!
+    const preferRightSide = pc.x >= width * 0.5;
     const candidates: Array<{ x: number; y: number }> = [
       { x: pc.x - lw / 2, y: pc.y - yOff - lh },
       { x: pc.x - lw / 2, y: pc.y + yOff },
-      { x: pc.x + xOff, y: pc.y - lh / 2 },
-      { x: pc.x - xOff - lw, y: pc.y - lh / 2 },
+      preferRightSide
+        ? { x: pc.x + xOff, y: pc.y - lh / 2 }
+        : { x: pc.x - xOff - lw, y: pc.y - lh / 2 },
+      preferRightSide
+        ? { x: pc.x - xOff - lw, y: pc.y - lh / 2 }
+        : { x: pc.x + xOff, y: pc.y - lh / 2 },
       { x: pc.x + xOff * 0.72, y: pc.y - yOff - lh },
       { x: pc.x - xOff * 0.72 - lw, y: pc.y - yOff - lh },
       { x: pc.x + xOff * 0.72, y: pc.y + yOff },
@@ -1488,8 +1531,17 @@ export function projectPanorama3DFrame(input: ProjectPanorama3DFrameInput): Pano
       { x: pc.x - xOff - lw - 24, y: pc.y - yOff - lh - 20 },
       { x: pc.x + xOff + 24, y: pc.y + yOff + 20 },
       { x: pc.x - xOff - lw - 24, y: pc.y + yOff + 20 },
-      // Extended desktop whitespace leader-line slots (capped <= 155px from core)
+      // Extended desktop side/top/bottom whitespace leader-line slots
       ...(!narrow ? [
+        preferRightSide
+          ? { x: safe.right - lw - 2, y: pc.y - lh / 2 }
+          : { x: safe.left + 2, y: pc.y - lh / 2 },
+        preferRightSide
+          ? { x: safe.right - lw - 2, y: pc.y - lh / 2 - 34 }
+          : { x: safe.left + 2, y: pc.y - lh / 2 - 34 },
+        preferRightSide
+          ? { x: safe.right - lw - 2, y: pc.y - lh / 2 + 34 }
+          : { x: safe.left + 2, y: pc.y - lh / 2 + 34 },
         { x: pc.x - lw / 2, y: safe.top + 2 },
         { x: pc.x - lw / 2, y: safe.bottom - lh - 2 },
         { x: safe.left + 2, y: pc.y - lh / 2 },
@@ -1502,29 +1554,57 @@ export function projectPanorama3DFrame(input: ProjectPanorama3DFrameInput): Pano
         { x: pc.x - lw / 2 + 48, y: pc.y - yOff - lh - 46 },
         { x: pc.x - lw / 2 - 48, y: pc.y + yOff + 46 },
         { x: pc.x - lw / 2 + 48, y: pc.y + yOff + 46 },
+        { x: safe.left + 2, y: pc.y - lh / 2 - 68 },
+        { x: safe.left + 2, y: pc.y - lh / 2 + 68 },
+        { x: safe.right - lw - 2, y: pc.y - lh / 2 - 68 },
+        { x: safe.right - lw - 2, y: pc.y - lh / 2 + 68 },
+        { x: pc.x - lw / 2 - 86, y: safe.top + 2 },
+        { x: pc.x - lw / 2 + 86, y: safe.top + 2 },
+        { x: pc.x - lw / 2 - 86, y: safe.bottom - lh - 2 },
+        { x: pc.x - lw / 2 + 86, y: safe.bottom - lh - 2 },
       ] : []),
     ];
 
     let placed: { x: number; y: number } | null = null;
-    for (const cand of candidates) {
-      const clampedX = Math.max(safe.left, Math.min(safe.right - lw, cand.x));
-      const clampedY = Math.max(safe.top, Math.min(safe.bottom - lh, cand.y));
-      // Keep leader-line distance reasonable so label clearly belongs to its cluster
-      if (Math.hypot(clampedX + lw / 2 - pc.x, clampedY + lh / 2 - pc.y) > (narrow ? 115 : 195)) continue;
+    const tryPlace = (candX: number, candY: number, maxLeaderDist: number): { x: number; y: number } | null => {
+      const clampedX = Math.max(safe.left, Math.min(safe.right - lw, candX));
+      const clampedY = Math.max(safe.top, Math.min(safe.bottom - lh, candY));
+      if (Math.hypot(clampedX + lw / 2 - pc.x, clampedY + lh / 2 - pc.y) > maxLeaderDist) return null;
       const box = { x: clampedX, y: clampedY, width: lw, height: lh };
+      if (boxHitsAnyCore(box)) return null;
+      if (labels.some(existing => boxesOverlap(box, existing, PANORAMA_3D_LABEL_GAP_PX))) return null;
+      return { x: clampedX, y: clampedY };
+    };
 
-      // Ensure label never covers its own or another cluster's core center
-      const hitsCore = fgCoreObstacles.some(obs => {
-        const cx = Math.max(box.x, Math.min(obs.x, box.x + box.width));
-        const cy = Math.max(box.y, Math.min(obs.y, box.y + box.height));
-        return Math.hypot(obs.x - cx, obs.y - cy) < obs.r;
-      });
-      if (hitsCore) continue;
+    for (const cand of candidates) {
+      placed = tryPlace(cand.x, cand.y, narrow ? 115 : 215);
+      if (placed) break;
+    }
 
-      const hitsLabel = labels.some(existing => boxesOverlap(box, existing, PANORAMA_3D_LABEL_GAP_PX));
-      if (!hitsLabel) {
-        placed = { x: clampedX, y: clampedY };
-        break;
+    // Deterministic fine-ring & side-whitespace fallback for desktop/tablet so crowded 1280/1194 views
+    // never silently drop any foreground team label while strictly preserving core & label clearance.
+    if (!placed && !narrow) {
+      const fallbackPts: Array<{ x: number; y: number; dist: number }> = [];
+      for (let r = 38; r <= 245; r += 26) {
+        for (let a = 0; a < 16; a++) {
+          const ang = (a * Math.PI * 2) / 16;
+          const x = pc.x + Math.cos(ang) * r - lw / 2;
+          const y = pc.y + Math.sin(ang) * r - lh / 2;
+          const cx = Math.max(safe.left, Math.min(safe.right - lw, x));
+          const cy = Math.max(safe.top, Math.min(safe.bottom - lh, y));
+          fallbackPts.push({ x: cx, y: cy, dist: Math.hypot(cx + lw / 2 - pc.x, cy + lh / 2 - pc.y) });
+        }
+      }
+      // Also probe left/right/top/bottom clean margin rails
+      for (let sy = safe.top + 2; sy <= safe.bottom - lh - 2; sy += 22) {
+        for (const sx of [safe.left + 2, safe.right - lw - 2]) {
+          fallbackPts.push({ x: sx, y: sy, dist: Math.hypot(sx + lw / 2 - pc.x, sy + lh / 2 - pc.y) });
+        }
+      }
+      fallbackPts.sort((a, b) => a.dist - b.dist);
+      for (const fp of fallbackPts) {
+        placed = tryPlace(fp.x, fp.y, 260);
+        if (placed) break;
       }
     }
 
@@ -1568,26 +1648,39 @@ export function projectPanorama3DFrame(input: ProjectPanorama3DFrameInput): Pano
     const rx = Math.max(64, (maxX - minX) / 2 + 28);
     const ry = Math.max(48, (maxY - minY) / 2 + 24);
 
-    const badgeText = `${dom.name} · ${dom.totalCount}`;
-    const labelWidth = Math.max(66, badgeText.length * 8.2 + 16);
-    const labelHeight = 20;
+    const { width: labelWidth, height: labelHeight } = estimateDomainBadgeSize(dom.name, dom.totalCount);
     const domCandidates = [
-      { x: minX + 4, y: minY - 24 },
-      { x: maxX - labelWidth - 4, y: minY - 24 },
+      { x: minX + 4, y: minY - labelHeight - 6 },
+      { x: maxX - labelWidth - 4, y: minY - labelHeight - 6 },
       { x: maxX - labelWidth - 4, y: maxY + 6 },
       { x: minX + 4, y: maxY + 6 },
-      { x: cx - labelWidth / 2, y: minY - 24 },
+      { x: cx - labelWidth / 2, y: minY - labelHeight - 6 },
+      { x: cx - labelWidth / 2, y: maxY + 6 },
+      { x: maxX + 8, y: cy - labelHeight / 2 },
+      { x: minX - labelWidth - 8, y: cy - labelHeight / 2 },
+      { x: maxX + 8, y: minY + 4 },
+      { x: maxX + 8, y: maxY - labelHeight - 4 },
+      { x: minX - labelWidth - 8, y: minY + 4 },
+      { x: minX - labelWidth - 8, y: maxY - labelHeight - 4 },
+      { x: safe.right - labelWidth - 2, y: Math.max(safe.top + 2, Math.min(safe.bottom - labelHeight - 2, cy - labelHeight / 2)) },
+      { x: safe.left + 2, y: Math.max(safe.top + 2, Math.min(safe.bottom - labelHeight - 2, cy - labelHeight / 2)) },
+      { x: safe.right - labelWidth - 2, y: safe.bottom - labelHeight - 2 },
+      { x: safe.left + 2, y: safe.top + 2 },
     ];
     let chosenDom = {
       x: Math.max(safe.left, Math.min(safe.right - labelWidth, minX + 4)),
-      y: Math.max(safe.top, Math.min(safe.bottom - labelHeight, minY - 24)),
+      y: Math.max(safe.top, Math.min(safe.bottom - labelHeight, minY - labelHeight - 6)),
     };
     let showLabel = false;
     for (const c of domCandidates) {
       const lx = Math.max(safe.left, Math.min(safe.right - labelWidth, c.x));
       const ly = Math.max(safe.top, Math.min(safe.bottom - labelHeight, c.y));
       const box = { x: lx, y: ly, width: labelWidth, height: labelHeight };
-      if (!labels.some(l => boxesOverlap(box, l, 4)) && !domains.some(d => d.showLabel && boxesOverlap(box, { x: d.labelX, y: d.labelY, width: d.labelWidth, height: d.labelHeight }, 4))) {
+      if (
+        !boxHitsAnyCore(box)
+        && !labels.some(l => boxesOverlap(box, l, 5))
+        && !domains.some(d => d.showLabel && boxesOverlap(box, { x: d.labelX, y: d.labelY, width: d.labelWidth, height: d.labelHeight }, 5))
+      ) {
         chosenDom = { x: lx, y: ly };
         showLabel = true;
         break;
@@ -1597,9 +1690,13 @@ export function projectPanorama3DFrame(input: ProjectPanorama3DFrameInput): Pano
   }
 
   // 5. Project 3D cubic Bézier collaboration arcs with exact segment de-crossing,
-  //    strict all-label avoidance (including endpoint labels), and zero reverse-stepping.
+  //    strict all-label avoidance (including endpoint team labels AND domain badges), and zero reverse-stepping.
   const clusterWorldById = new Map(input.scene.clusters.map(c => [c.id, c]));
   const pulsePhase = input.pulsePhase ?? 0.58;
+  const arcObstacleBoxes: Array<{ x: number; y: number; width: number; height: number }> = [
+    ...labels,
+    ...domains.filter(d => d.showLabel).map(d => ({ x: d.labelX, y: d.labelY, width: d.labelWidth, height: d.labelHeight })),
+  ];
   const arcs: ProjectedArc3D[] = [];
   for (let i = 0; i < input.scene.teamFlows.length; i++) {
     const flow = input.scene.teamFlows[i];
@@ -1616,7 +1713,7 @@ export function projectPanorama3DFrame(input: ProjectPanorama3DFrameInput): Pano
       fromProj.coreRadius,
       toProj.coreRadius,
       project,
-      labels,
+      arcObstacleBoxes,
       arcs,
       phase,
     );
