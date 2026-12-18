@@ -8,7 +8,7 @@ import DialogFrame from './DialogFrame';
 import { t } from './i18n';
 import { createDashboardRequestId, type HostSupervisorDaemon } from './api';
 import { fetchAuthMe } from './user-admin-api';
-import { currentNetworkRow } from './user-admin';
+import { currentNetworkRow, firstAgentActions } from './user-admin';
 import type { Requirement } from './requirements-model';
 import type { GuideProps } from './GuidedSetupScreen';
 import { Action, Choice, Field, Heading, Note, Panel } from './GuidedSetupControls';
@@ -52,6 +52,7 @@ export default function SetupResult({ cfg, row, plan, model, onOpenTask, onClose
   const [picker, setPicker] = useState<'pick' | HostSupervisorDaemon | null>(null);
   const [showSave, setShowSave] = useState(false);
   const [canSave, setCanSave] = useState(false);
+  const [canCreateAgent, setCanCreateAgent] = useState(false);
   const [saved, setSaved] = useState(false);
   const [results, setResults] = useState<string[]>([]);
   const [copied, setCopied] = useState(false);
@@ -63,9 +64,14 @@ export default function SetupResult({ cfg, row, plan, model, onOpenTask, onClose
   const shown = (targets ?? []).filter(r => r.alias.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 6);
 
   useEffect(() => {
-    if (!verified || !model || !canSaveModel(cfg, model)) return;
+    if (!verified) return;
     let alive = true;
-    void fetchAuthMe(cfg).then(me => { if (alive) setCanSave(me.user?.role === 'admin' || currentNetworkRow(me, cfg.networkId)?.member_role === 'owner'); }).catch(() => {});
+    void fetchAuthMe(cfg).then(me => {
+      if (!alive) return;
+      setCanCreateAgent(firstAgentActions(me, cfg.networkId).create);
+      setCanSave(!!model && canSaveModel(cfg, model)
+        && (me.user?.role === 'admin' || currentNetworkRow(me, cfg.networkId)?.member_role === 'owner'));
+    }).catch(() => {});
     return () => { alive = false; };
   }, [cfg, verified, model]);
 
@@ -196,7 +202,7 @@ export default function SetupResult({ cfg, row, plan, model, onOpenTask, onClose
               <Action id="chat" label={t('setup.chat')} disabled={!!busy} onPress={() => leave('chat')} />
             </> : <>
               {loadError ? <Note error>{t('setup.loadError')}</Note> : !targets ? <ActivityIndicator /> : !targets.length
-                ? <Note>{t('setup.empty')}</Note> : <>
+                ? <Note>{t(canCreateAgent ? 'setup.empty' : 'setup.noAgentHint')}</Note> : <>
                   <Note>{t('setup.sendHint')}</Note>
                   {targets.length > 6 && <Field id="search" title={t('setup.search')} value={query} editable={!busy}
                     onChangeText={v => { setQuery(v); setTarget(null); setError(''); }} />}
@@ -214,7 +220,7 @@ export default function SetupResult({ cfg, row, plan, model, onOpenTask, onClose
                 </>}
               <View style={{ flexDirection: 'row', justifyContent: 'space-around', flexWrap: 'wrap' }}>
                 <Action id="refresh" label={t('setup.refresh')} icon="refresh-outline" disabled={!!busy} onPress={() => { setRefresh(v => v + 1); setError(''); }} />
-                <Action id="new" label={t('setup.newNode')} icon="add" disabled={!!busy} onPress={() => setPicker('pick')} />
+                {canCreateAgent && <Action id="new" label={t('setup.newNode')} icon="add" disabled={!!busy} onPress={() => setPicker('pick')} />}
               </View>
             </>}
           </Panel>

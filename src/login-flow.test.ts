@@ -1,11 +1,19 @@
 // 纯逻辑单测(bun/node 可跑)。run: bun src/login-flow.test.ts
 // 登录失败分类+URL 规范化(App战线① PR4)。断的是分叉本身,不耦合文案(通信龙 08-18)。
 import http from 'node:http';
-import { classifyLoginFailure, LOGIN_FAILURE_COPY, normalizeServerUrl, type LoginFailureKind } from './login-flow';
+import { classifyLoginFailure, LOGIN_FAILURE_COPY, normalizeServerUrl, showPhoneLoopbackHint, type LoginFailureKind } from './login-flow';
 import { login } from './api';
 
 let p = 0, t = 0;
 const ck = (n: string, c: boolean) => { t++; if (c) { p++; console.log('✅', n); } else console.log('❌', n); };
+
+ck('phone flags loopback URLs even without a scheme',
+  ['localhost:9200', 'HTTP://LOCALHOST.:9200', 'http://127.0.0.1:9200', 'https://[::1]/'].every(url =>
+    showPhoneLoopbackHint(url, 'android') && showPhoneLoopbackHint(url, 'ios')));
+ck('desktop, emulator host, LAN, incomplete and remote URLs are unaffected',
+  !showPhoneLoopbackHint('localhost', 'web') &&
+  ['', 'http://', 'https://localhost.example.com', 'http://10.0.2.2:9200', 'http://192.168.1.20:9200'].every(url =>
+    !showPhoneLoopbackHint(url, 'android')));
 
 // ── 🔴 分叉本身:四种 kind 两两不同(合并任何两种=用户动作被误导) ─────────────────
 const kinds: LoginFailureKind[] = [

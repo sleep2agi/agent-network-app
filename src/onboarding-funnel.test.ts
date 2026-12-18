@@ -6,6 +6,7 @@ import {
   READONLY_STARTER_PROMPT_EN,
   READONLY_STARTER_PROMPT_ZH,
   shouldShowFirstChatStarter,
+  starterActions,
   starterTaskForLanguage,
 } from './first-chat-starter';
 import {
@@ -79,12 +80,28 @@ const ALLOWED_EVENT_KEYS = new Set([
     && en.title.includes('my-agent'));
 
   ck('blank alias falls back cleanly to Agent', fallback.title.includes('Agent'));
+  ck('both languages have editable, distinct examples and no promised response time',
+    [zh, en].every(s => s.examples.length === 2 && new Set(s.examples.map(e => e.id)).size === 2
+      && s.examples.every(e => e.text.trim() && e.text !== s.prompt) && !s.subtitle.includes('10')));
+  ck('only an available agent gets a direct check',
+    ['idle', 'online'].every(status => starterActions(status, false).check)
+    && ['', 'unknown', 'working', 'running', 'offline', 'down', 'error', 'failed'].every(status => !starterActions(status, false).check));
+  ck('offline and busy hints still allow drafting',
+    ['offline', 'down', 'error', 'failed'].every(status => starterActions(status, false).hint === 'offline' && starterActions(status, false).examples)
+    && ['running', 'working'].every(status => starterActions(status, false).hint === 'busy' && starterActions(status, false).examples));
+  ck('viewer has no write actions, identity lookup does not send', !starterActions('idle', false, 'viewer').examples
+    && !starterActions('online', false, 'viewer').check && !starterActions('idle', false, 'pending').check);
+  ck('typed, voice and attachment drafts hide all starter actions',
+    ['idle', 'running', 'offline', ''].every(status => !starterActions(status, true).examples && !starterActions(status, true).check));
 }
 
 // 3. 首个有效回复判定（仅返回布尔值，排除未送达/失败/撤回/空白）
 {
   ck('detects completed task result reply',
     isValidFirstReplyMessage({ status: 'completed', result: '目录为空，环境正常' }, 'bot-1'));
+  ck('counts a Hub replied receipt only once it contains the actual answer',
+    isValidFirstReplyMessage({ from_name: 'user', to_name: 'bot-1', status: 'replied', result: 'Ready' }, 'bot-1')
+    && !isValidFirstReplyMessage({ from_name: 'user', to_name: 'bot-1', status: 'replied', result: '  ' }, 'bot-1'));
   ck('detects proactive agent reply',
     isValidFirstReplyMessage({ _proactive: true, from_name: 'bot-1', content: 'Ready' }, 'bot-1'));
   ck('detects separate agent-authored reply row',
@@ -323,7 +340,8 @@ const ALLOWED_EVENT_KEYS = new Set([
     wizardSrc.includes("stage: 'runtime_ready'") && wizardSrc.includes("stage: 'node_created'"));
   ck('ChatScreen.tsx renders ChatStarterEmptyState for empty conversations and tracks first_reply_received',
     chatSrc.includes('shouldShowFirstChatStarter({ loaded, messageCount: messages.length, onlyMe })')
-    && chatSrc.includes('<ChatStarterEmptyState alias={alias} sending={sending} onSendStarter={handleSendStarterTask} />')
+    && chatSrc.includes('<ChatStarterEmptyState alias={alias} status={sessionStatus} composing={starterComposing}')
+    && chatSrc.includes('onExample={fillStarterExample} onSendStarter={handleSendStarterTask}')
     && chatSrc.includes("source: 'starter_cta'")
     && chatSrc.includes('recordFirstReplyReceived(conversationKeyFor'));
   ck('ChatStarterEmptyState.tsx exposes stable testID and accessible one-tap CTA',

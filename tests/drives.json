@@ -5,6 +5,10 @@
       "kind": "stub",
       "secs": 8
     },
+    "first-use/drive.mjs": {
+      "kind": "stub",
+      "secs": 20
+    },
     "guided-setup/drive.mjs": {
       "kind": "stub",
       "secs": 14

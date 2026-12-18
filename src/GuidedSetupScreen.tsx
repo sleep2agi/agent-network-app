@@ -21,6 +21,7 @@ export const column = { width: '100%', maxWidth: 630, alignSelf: 'center', paddi
 
 export type GuideProps = {
   cfg: HubConfig;
+  preferTemplates?: boolean;
   onClose: () => void;
   onOpenTask: (id: string) => void;
   onChat: (alias: string, networkId: string) => void;
@@ -29,7 +30,7 @@ export type GuideProps = {
 export default function GuidedSetupScreen(props: GuideProps) {
   const { cfg, onClose } = props;
   const scope = useMemo(() => ({ ...cfg }), [cfg.serverUrl, cfg.networkId, cfg.profileId, cfg.token, cfg.username]);
-  const [model, setModel] = useState<SetupModel | null>(defaultModel);
+  const [model, setModel] = useState<SetupModel | null>(props.preferTemplates ? null : defaultModel);
   const [step, setStep] = useState(0);
   const [goal, setGoal] = useState('');
   const [recipe, setRecipe] = useState<Recipe | null>(null);

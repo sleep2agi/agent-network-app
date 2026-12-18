@@ -49,6 +49,15 @@ export function isRestrictedIn(me: AuthMe | null | undefined, networkId: string 
   return currentNetworkRow(me, networkId)?.agent_access === 'granted';
 }
 
+/** Empty-list shortcuts only. Node creation requires network admin; human members
+ * can still write task cards. The Hub remains authoritative for both operations. */
+export function firstAgentActions(me: AuthMe | null | undefined, networkId: string | undefined) {
+  const network = networkId || pickDefaultNetworkId(me);
+  const role = myNetworkRole(me, network);
+  const create = role === 'admin' || role === 'owner' || (!role && me?.user?.role === 'admin');
+  return { create, plan: !!networkId && (create || role === 'member') };
+}
+
 /**
  * 登录后默认进哪个网络。旧规则 = Hub 给的 current_network,否则 networks[0](自己的个人网络排第一)。
  * 新规则只多一条:用户在某个网络里是受限成员 ⇒ 默认进那个网络 —— 管理员把人建进自己的网络、再授权 Agent,
