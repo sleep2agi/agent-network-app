@@ -4,11 +4,12 @@
 // Zero react-native imports so Bun unit tests execute directly and deterministically.
 import type { OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
-import type {
-  StudioExternalSnapshot,
-  StudioMember,
-  StudioMetrics,
-  StudioRequirementItem,
+import {
+  compareStudioMembersByGrade,
+  type StudioExternalSnapshot,
+  type StudioMember,
+  type StudioMetrics,
+  type StudioRequirementItem,
 } from './studio-model';
 
 export type StudioArcTone = 'accent' | 'running' | 'broadcast' | 'blocked' | 'fault';
@@ -475,7 +476,9 @@ function clusterSpecialistGroups(
       if (existing) existing.members.push(m);
       else map.set(id, { id, name, members: [m] });
     }
-    return [...map.values()].sort((a, b) => b.members.length - a.members.length || a.name.localeCompare(b.name, 'zh'));
+    return [...map.values()]
+      .map(b => ({ ...b, members: [...b.members].sort(compareStudioMembersByGrade) }))
+      .sort((a, b) => b.members.length - a.members.length || a.name.localeCompare(b.name, 'zh'));
   }
 
   // Leaf department with multiple members: cluster by role if meaningful, else single clean group.
@@ -489,12 +492,12 @@ function clusterSpecialistGroups(
       if (existing) existing.members.push(m);
       else map.set(id, { id, name: role, members: [m] });
     }
-    return [...map.values()];
+    return [...map.values()].map(b => ({ ...b, members: [...b.members].sort(compareStudioMembersByGrade) }));
   }
 
   const singleDeptId = remaining[0]?.departmentId;
   const singleDeptName = (singleDeptId && deptById.get(singleDeptId)?.name) || defaultGroupName;
-  return [{ id: singleDeptId || 'grp-team', name: singleDeptName, members: [...remaining] }];
+  return [{ id: singleDeptId || 'grp-team', name: singleDeptName, members: [...remaining].sort(compareStudioMembersByGrade) }];
 }
 
 /** Build full occupied bounding box for a node (avatar + arc + % pill + code + name + status + artifact chip). */

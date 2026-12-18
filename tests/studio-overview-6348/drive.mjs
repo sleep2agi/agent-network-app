@@ -179,6 +179,9 @@ try {
   await page.goto(web.url + '?safeAreaSim=0,0,0,0');
   await page.waitForFunction(() => !!window.__anetLayoutSweep);
   await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'studio' }));
+  // #6414: All-network default lands on Panorama with one-click fallback to Classic view.
+  await page.getByTestId('studio-panorama-canvas').waitFor();
+  await item('view-classic').click();
   await item('overview-node-n_0').waitFor();
   await item('req-r0').waitFor();
   await page.evaluate(() => document.fonts.ready);
@@ -264,6 +267,8 @@ try {
     await page.goto(web.url + '?safeAreaSim=0,0,0,0&people=' + count);
     await page.waitForFunction(() => !!window.__anetLayoutSweep);
     await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'studio' }));
+    await page.getByTestId('studio-panorama-canvas').waitFor();
+    await item('view-classic').click();
     await item('edge-link-n_0->n_1').waitFor({ state: 'attached' });
     await page.evaluate(() => document.fonts.ready);
     for (const [width, height] of [[1200, 834], [1600, 940]]) {
