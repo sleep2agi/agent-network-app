@@ -544,6 +544,8 @@ for (const cfg of matrix) {
     await page.screenshot({ path: `${OUT}/${cfg.tag}.png` });
 
     const firstCard = m.groupCards[0];
+    ck(`${cfg.tag}: 单栏保留分组卡片，桌面侧栏透出窗体底色`,
+      m.groupCards.every(card => (card.bg === 'rgba(0, 0, 0, 0)') === !cfg.phone));
     const lefts = [m.tabsTrack.left, m.needsYouCard.left, firstCard.left];
     const rights = [cfg.phone ? m.needsYouToggle.right : m.tabsTrack.right, m.needsYouCard.right, firstCard.right];
     if (cfg.phone && m.headRowRect) {
@@ -1014,6 +1016,29 @@ for (const themeStyle of ALL_THEMES) {
   }
 }
 
+// #6420: the tablet's two-pane list uses phone rows, not the compact desktop branch.
+for (const theme of ['light', 'dark']) {
+  const { ctx, page } = await openApp({
+    viewport: { width: 940, height: 665 }, phone: true, theme, themeStyle: 'warm-glow',
+  });
+  try {
+    const pane = page.getByTestId('two-pane-list');
+    const shells = pane.locator('[data-testid^="agent-group-card-"], [data-testid^="agent-dept-card-row-"], [data-testid^="agent-row-indent-"]');
+    const clear = () => shells.evaluateAll(rows => rows.length > 1
+      && rows.every(el => getComputedStyle(el).backgroundColor === 'rgba(0, 0, 0, 0)'));
+    await pane.getByTestId('agent-row-通信客户端欧').waitFor();
+    ck(`tablet ${theme}: 分组和会话行外层透明`, await clear());
+    await pane.getByTestId('agent-row-通信客户端欧').tap();
+    const selected = pane.locator('[data-testid^="agent-row-"][aria-selected="true"]').first();
+    await selected.waitFor();
+    ck(`tablet ${theme}: 打开会话后只高亮选中行`, await clear()
+      && await selected.evaluate(el => getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)')
+      && await pane.getByTestId('agent-row-通信鸽2号').evaluate(el => getComputedStyle(el).backgroundColor === 'rgba(0, 0, 0, 0)'));
+    await page.screenshot({ path: `${OUT}/tablet-940-warm-glow-${theme}.png` });
+  } finally {
+    await ctx.close();
+  }
+}
 await browser.close();
 await web.close();
 console.log(`\nALL ${checks} CHECKS PASSED — shots in ${OUT}`);

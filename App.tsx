@@ -1287,6 +1287,7 @@ function AppRoot() {
                   >
                     <AgentsScreen
                       cfg={cfg}
+                      sidebar
                       narrow={paneNarrow}
                       onEmptyScope={setEmptyScope}
                       filter={screen.name === 'agents' ? screen.filter : undefined}

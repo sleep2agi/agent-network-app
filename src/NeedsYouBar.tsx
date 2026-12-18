@@ -6,7 +6,7 @@
  * - 仅在组件挂载 + 页面可见（visibilitychange / AppState）+ 窗口聚焦时按 30s 低频增量轮询（ETag 304 零 JSON.parse）；
  *   切后台 / 失焦 / 卸载立即清理定时器并 AbortController 中断在途请求；
  * - 手机端与会话筛选同排，桌面端保留独立入口。展开时总数仅在分类里显示。
- *   内容区为 colors.card 实底、圆角 12（radius.control）、无描边；
+ *   内容区跟随列表表面，圆角 12（radius.control）、无描边；
  * - 展开态仅 1 行无底色文字筛选（选中半粗 + 2px accent 下划线），按实测宽度整项分组滑动停靠，首尾内距 ≥ 12、
  *   可滑方向预留 44×44 轻箭头不盖字、点选与键盘聚焦自动滚至整项可见、宽度足够则全部平铺；
  * - 切分类请求 `?kind=reply|alert|approval|failed_task`，按 `(Hub/账号/网络/分类)` 缓存 + 递增 `requestSeq` 丢弃迟到乱序响应；
@@ -53,6 +53,7 @@ import {
 export interface NeedsYouBarProps {
   cfg: HubConfig;
   compact?: boolean;
+  surface?: string;
   /** 左右外边距，与上方分段条精准对齐（默认手机 16px，桌面侧栏 20px）。 */
   horizontalInset?: number;
   /** 上方是否有分段条：有则距分段条热区底部 4px（+44px 折叠高 +8px 下距 = 56px），无则 8px。 */
@@ -119,6 +120,7 @@ function useReduceMotion(): boolean {
 export default function NeedsYouBar({
   cfg,
   compact = false,
+  surface = colors.card,
   horizontalInset,
   belowTabs = true,
   inlineTabs,
@@ -506,19 +508,19 @@ export default function NeedsYouBar({
   const innerPadX = AGENT_LIST_SEAM_METRICS.needsYouHeaderPadX;
   const secondaryTextColor = pickAccessibleOnSurfaces(
     colors.textSecondary,
-    [colors.card, colors.rowHover, colors.groupedRowPressed],
+    [surface, colors.rowHover, colors.groupedRowPressed],
     4.5,
     colors.text,
   );
   const chevronColor = pickAccessibleOnSurfaces(
     colors.textSecondary,
-    [colors.card, colors.rowHover, colors.groupedRowPressed],
+    [surface, colors.rowHover, colors.groupedRowPressed],
     3.0,
     colors.text,
   );
   const focusRingColor = pickAccessibleOnSurfaces(
     colors.accent,
-    [colors.card, colors.rowHover],
+    [surface, colors.rowHover],
     3.0,
     colors.text,
   );
@@ -644,7 +646,7 @@ export default function NeedsYouBar({
         <Text>{announcement}</Text>
       </View>
 
-      <View testID="needs-you-card" style={!inlineTabs && [styles.card, { backgroundColor: colors.card }]}>
+      <View testID="needs-you-card" style={!inlineTabs && [styles.card, { backgroundColor: surface }]}>
         <View testID={inlineTabs ? 'conversation-tabs-bar' : undefined} style={inlineTabs ? styles.inlineRow : undefined}>
           {inlineTabs}
           <Pressable
@@ -703,7 +705,7 @@ export default function NeedsYouBar({
         {expanded ? (
           <>
             <View testID="needs-you-sep" style={[styles.cardSep, { backgroundColor: colors.border }]} />
-            <View testID="needs-you-panel" style={[styles.panel, inlineTabs && styles.card, { backgroundColor: colors.card }]}>
+            <View testID="needs-you-panel" style={[styles.panel, inlineTabs && styles.card, { backgroundColor: surface }]}>
           {filterTabs.length > 1 ? (
             <View
               testID="needs-you-filter-bar"
