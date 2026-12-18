@@ -139,6 +139,7 @@ export const SWIPE_FILES: Readonly<Record<string, { alternative: RegExp | null; 
   'src/EdgeSwipeBack.tsx': { alternative: null, why: '仅在 iOS 手机单栏(Platform.OS === ios && layout === phone)启用；各二级页均有左上角 ‹ 返回按钮，桌面/网页走按钮与 Esc，安卓走系统 BackHandler' },
   'src/ImageAnnotatorModal.tsx': { alternative: /resolveAnnotatorKeyAction[\s\S]*pointerdown/, why: '#6147 图片标注画布：原生触屏用 PanResponder 单指绘制；Web / 桌面用 DOM PointerEvent 鼠标/触控笔拖拽画线，并支持 Esc 取消与 Ctrl/Cmd+Z 撤销' },
   'src/palette-kit.tsx': { alternative: /testID=\{`\$\{testID\}-scrim`\}|key === 'Escape'/, why: '#6151 手机底部 Sheet 顶部把手下拉关闭仅在手机态(width < 560)启用；点遮罩 / Esc / 头部关闭键全端可用，桌面是居中命令面板' },
+  'src/StudioPanoramaCanvas.tsx': { alternative: /handleWebPointerDown[\s\S]*panorama-reset-view/, why: '#6426 Studio 3D 星团画布：原生触屏用 PanResponder 单指旋转/双指捏合缩放；Web/桌面用 PointerEvent 拖拽、滚轮缩放与放大/缩小/自旋/复位按钮' },
 };
 
 /** 手势词:出现在界面文案里就是在叫用户用手指。「点按钮」「节点按…」不是手势词,其余照字面。 */
