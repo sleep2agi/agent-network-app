@@ -54,6 +54,12 @@ import { versionPairHint } from './node-version-pair';
 import NodeControlCard from './NodeControlCard';
 import { NodeMcpHealthCard } from './NodeMcpHealthCard';
 import { buildNodeMcpPanelView, type NodeConfigLoadState } from './node-mcp-health-model';
+import {
+  buildNodeMcpEditDraft,
+  executeNodeMcpConfigSave,
+  resolveNodeMcpEditAvailability,
+  type NodeMcpEditPlan,
+} from './node-mcp-config-edit-model';
 import './i18n-node-mcp';
 import NodeSessionControl from './NodeSessionControl';
 import { sessionControlTarget } from './node-session-control';
@@ -82,7 +88,7 @@ import NodeDescriptionCard from './NodeDescriptionCard';
 import PromptPendingCard from './PromptPendingCard';
 import { promptPendingFromNode } from './prompt-pending';
 import { useEdgeSwipeBackOverride } from './edge-swipe-back-store';
-import { fetchHostSupervisors, fetchHubNode, fetchHubNodes, fetchNodeConfig, fetchNodeLifecycleRequest, fetchNodeStatus, peekCachedHubNode, peekCachedHubNodeNames, peekCachedSession, runNodeLifecycleAction, type HostSupervisorDaemon, type HubConfig, type HubNode, type NodeConfigRead, type NodeLifecycleAction, type Session } from './api';
+import { fetchHostSupervisors, fetchHubNode, fetchHubNodes, fetchNodeConfig, fetchNodeLifecycleRequest, fetchNodeStatus, peekCachedHubNode, peekCachedHubNodeNames, peekCachedSession, putNodePeerAllowlist, putNodePermissionMode, runNodeLifecycleAction, updateNodeConfig, type HostSupervisorDaemon, type HubConfig, type HubNode, type NodeConfigRead, type NodeLifecycleAction, type Session } from './api';
 import { styles } from './app-styles';
 import { colors, onThemeChange, radius, spacing, statusColor, themeMode, type as typeScale, weight } from './theme';
 import { popoutHeaderChrome, type PopoutChrome } from './window-shell';
@@ -1663,7 +1669,7 @@ export default function NodeDetailScreen({
             />
           </View>
         ) : null}
-        {/* #6389 PR5a —— MCP 健康与通信权限只读面板 + 异常标红与一键重建会话/重启节点入口。 */}
+        {/* #6389 PR5a/5b —— MCP 健康与通信/权限/上传白名单可视化配置面板。 */}
         <View testID="node-overview-mcp-section">
           <SectionTitle title={t('nodeMcp.title')} hint={t('nodeMcp.sectionHint')} />
           <NodeMcpHealthCard
@@ -1681,6 +1687,40 @@ export default function NodeDetailScreen({
             onOpenPermissions={
               !readOnly && sectionMeta.some(item => item.key === 'permissions')
                 ? () => setActiveSection('permissions')
+                : undefined
+            }
+            editAvailability={resolveNodeMcpEditAvailability({ readOnly, node, nodeConfig, configState: nodeConfigState })}
+            initialEditDraft={buildNodeMcpEditDraft({ node, nodeConfig })}
+            peerSuggestions={knownNames.filter(name => name !== alias)}
+            onSaveConfig={
+              !readOnly && node
+                ? async (plan: NodeMcpEditPlan) => {
+                    const outcome = await executeNodeMcpConfigSave(plan, {
+                      putPermissionMode: async (mode) => {
+                        const res = await putNodePermissionMode(effectiveCfg, node.node_id, mode);
+                        if (res.ok) setNode(prev => (prev ? { ...prev, permission_mode: mode } : prev));
+                        return res;
+                      },
+                      putPeerAllowlist: async (peers) => {
+                        const res = await putNodePeerAllowlist(effectiveCfg, node.node_id, peers);
+                        if (res.ok) setNode(prev => (prev ? { ...prev, peer_allowlist: res.peers } : prev));
+                        return res;
+                      },
+                      updateConfig: async (patch) => {
+                        const baseRevision = nodeConfig?.config_revision ?? node.config_revision ?? 0;
+                        return updateNodeConfig(effectiveCfg, {
+                          nodeId: node.node_id,
+                          baseRevision,
+                          patch,
+                        });
+                      },
+                    });
+                    if (outcome.ok || outcome.errorKind === 'conflict' || outcome.partialApplied.length > 0) {
+                      void load();
+                      setNodeConfigRefreshSeq(n => n + 1);
+                    }
+                    return outcome;
+                  }
                 : undefined
             }
           />
