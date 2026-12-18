@@ -6,7 +6,7 @@ import { useModalSafePadding } from './safe-area-runtime';
 import { colors, radius, themeMode } from './theme';
 import { ds } from './ui-scale';
 import { Text } from './ui-text';
-import { offerDesktopTour, tourCorner, tourPlan, tourSelector, tourText, type TargetBox, type TourStep } from './desktop-tour';
+import { entryTourPosition, isEntryPage, offerDesktopTour, tourCorner, tourPlan, tourSelector, tourText, type TargetBox, type TourStep } from './desktop-tour';
 
 // Only mounted in the main Tauri WebView, never the phone layout or a detached chat.
 export function DesktopTour({ fresh, page, studio }: { fresh: boolean; page: string; studio: boolean }) {
@@ -46,7 +46,7 @@ function targetBox(id: TourStep): TargetBox | null {
   return { left: r.left - pad, top: r.top - pad, width: r.width + pad * 2, height: r.height + pad * 2 };
 }
 
-function TourOverlay({ page, en, close }: { page: string; en: boolean; close: () => void }) {
+export function TourOverlay({ page, en, close }: { page: string; en: boolean; close: () => void }) {
   const safe = useModalSafePadding('fullScreen');
   const [current, setCurrent] = useState<TourStep>();
   const [layout, setLayout] = useState<{ steps: TourStep[]; box: TargetBox }>();
@@ -61,7 +61,8 @@ function TourOverlay({ page, en, close }: { page: string; en: boolean; close: ()
   // The list, host picker and composer all load asynchronously. Observe the shell,
   // not the modal portal, so drawing the highlight doesn't trigger another pass.
   useLayoutEffect(() => {
-    const shell = document.querySelector('[data-testid="desktop-shell"]');
+    const rootId = isEntryPage(page) ? (page === 'welcome' ? 'first-run-local-hub' : 'login-screen') : 'desktop-shell';
+    const shell = document.querySelector(`[data-testid="${rootId}"]`);
     if (!shell) return;
     let frame = 0;
     let last = '';
@@ -97,7 +98,7 @@ function TourOverlay({ page, en, close }: { page: string; en: boolean; close: ()
   }, [page, current]);
 
   useLayoutEffect(() => {
-    if (!layout || !card.current) return;
+    if (!layout || !card.current || isEntryPage(page)) return;
     setCorner(tourCorner(layout.box, innerWidth, innerHeight, card.current.offsetWidth, card.current.offsetHeight));
   }, [layout, en]);
   useEffect(() => { next.current?.focus({ preventScroll: true }); }, [id]);
@@ -105,6 +106,8 @@ function TourOverlay({ page, en, close }: { page: string; en: boolean; close: ()
   const advance = () => index + 1 < steps.length ? setCurrent(steps[index + 1]) : close();
   const back = () => { if (index > 0) setCurrent(steps[index - 1]); };
   useEffect(() => {
+    // A resized or scrolled form may have no visible target. Leave its arrow keys alone.
+    if (!layout || !id) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
       if (event.key === 'ArrowRight' || event.key === 'ArrowLeft' || event.key === 'Escape') {
@@ -123,6 +126,7 @@ function TourOverlay({ page, en, close }: { page: string; en: boolean; close: ()
   if (!layout || !id) return null;
   const { title, body } = tourText(id, en);
   const last = index === steps.length - 1;
+  const entry = isEntryPage(page);
   const accent = dark ? '#f2b777' : '#c67835';
   const muted = dark ? '#b5bbc6' : '#5c636d';
   const line = dark ? '#434853' : '#e6e7e9';
@@ -145,11 +149,15 @@ function TourOverlay({ page, en, close }: { page: string; en: boolean; close: ()
             boxShadow: `0 0 0 2px ${accent}, 0 0 0 9999px rgba(10,14,23,${dark ? '.67' : '.46'})` }} />
         <div className="anet-tour" ref={card} data-testid="desktop-tour-card" style={{
           position: 'absolute', display: 'flex', flexDirection: 'column', overflow: 'hidden',
-          [corner.top ? 'top' : 'bottom']: 20 + (corner.top ? safe.paddingTop : safe.paddingBottom),
-          [corner.left ? 'left' : 'right']: 20 + (corner.left ? safe.paddingLeft : safe.paddingRight),
-          width: corner.left ? Math.min(388, layout.box.left - safe.paddingLeft - 32) : 388,
-          maxWidth: `calc(100vw - ${40 + safe.paddingLeft + safe.paddingRight}px)`,
-          maxHeight: `calc(100vh - ${40 + safe.paddingTop + safe.paddingBottom}px)`,
+          ...(entry ? entryTourPosition(layout.box, innerWidth, innerHeight, {
+            top: safe.paddingTop, right: safe.paddingRight, bottom: safe.paddingBottom, left: safe.paddingLeft,
+          }) : {
+            [corner.top ? 'top' : 'bottom']: 20 + (corner.top ? safe.paddingTop : safe.paddingBottom),
+            [corner.left ? 'left' : 'right']: 20 + (corner.left ? safe.paddingLeft : safe.paddingRight),
+            width: corner.left ? Math.min(388, layout.box.left - safe.paddingLeft - 32) : 388,
+            maxWidth: `calc(100vw - ${40 + safe.paddingLeft + safe.paddingRight}px)`,
+            maxHeight: `calc(100vh - ${40 + safe.paddingTop + safe.paddingBottom}px)`,
+          }),
           boxSizing: 'border-box', borderRadius: radius.surface, background: dark ? '#21252d' : '#fff', color: dark ? '#f6f7fa' : '#191d23',
           border: '1px solid ' + (dark ? '#484d57' : '#fff'), boxShadow: '0 16px 52px rgba(10,14,24,.24)',
         }}>
@@ -166,11 +174,11 @@ function TourOverlay({ page, en, close }: { page: string; en: boolean; close: ()
             </div>
             <h2 style={{ fontSize: 20, lineHeight: 1.35, margin: '16px 0 7px' }}>{title}</h2>
             <div style={{ fontSize: 14, lineHeight: 1.65, color: muted }}>{body}</div>
-            <div style={{ fontSize: 12, color: muted, marginTop: 17 }}>
+            {!entry && <div style={{ fontSize: 12, color: muted, marginTop: 17 }}>
               {page === 'agents' && id === 'open'
                 ? (en ? 'In a chat, use ? at the bottom left for model and message tips.' : '进入对话后，点左下角「?」了解怎么选模型、发消息。')
                 : (en ? 'Replay with the ? button at the bottom left.' : '点左下角的「?」可重新查看当前页面的指南。')}
-            </div>
+            </div>}
           </div>
           <div style={{ display: 'flex', flexShrink: 0, alignItems: 'center', gap: 8, borderTop: '1px solid ' + line, padding: '13px 20px 13px 12px' }}>
             <button data-testid="tour-skip" onClick={close} style={{ marginRight: 'auto' }}>{en ? 'Skip tour' : '跳过引导'}</button>

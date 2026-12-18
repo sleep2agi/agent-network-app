@@ -1,8 +1,11 @@
 import { registerTranslations } from './i18n';
 
 registerTranslations({
-  'setup.localIntro': ['自己试用，选「创建本地工作区」，这台电脑会自动启动 Hub。加入团队，用已有 Hub 登录。', 'Trying ANet on your own? Create a local workspace to start the Hub on this computer. For a team, sign in to its Hub.'],
-  'setup.loginIntro': ['Hub 把消息转给电脑上的 Agent。加入团队时，请向管理员获取地址和账号。', 'The Hub connects you to Agents on computers. Ask your team admin for the Hub URL and an account.'],
+  'setup.loginIntro': ['请向管理员获取 Hub 地址和账号，或使用自己搭建的 Hub。', 'Use your team’s Hub address and account, or your own Hub.'],
+  'setup.teamTitle': ['加入团队', 'Join a team'],
+  'setup.teamAddress': ['向管理员获取地址，例如 https://hub.example.com。模型 API 地址不能用于登录。', 'Ask your admin for a URL like https://hub.example.com. A model API URL will not work here.'],
+  'setup.localBack': ['点「返回选择」，在这台电脑上创建本地工作区，无需注册。', 'Choose Back and create a local workspace on this computer. No account needed.'],
+  'setup.addressHide': ['收起帮助', 'Hide help'],
   'setup.addressHelp': ['地址怎么填？', 'Find your Hub URL'],
   'setup.noHubTitle': ['还没有 Hub', 'No Hub yet'],
   'setup.noHub': ['先在 ANet 电脑端创建本地工作区。手机接入时，Hub 需要允许外部设备访问。', 'Create a local workspace in the desktop app. Your Hub must accept connections from other devices to use it on a phone.'],

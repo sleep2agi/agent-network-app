@@ -33,7 +33,7 @@ import { groupNameFor, rememberGroupName } from './src/group-chat-bus';
 import type { Human } from './src/human-dm';
 import { reconcileNetworkId, validateNewUser } from './src/user-admin';
 import './src/i18n-users';
-import { LOGIN_FAILURE_COPY, normalizeServerUrl, showPhoneLoopbackHint, type LoginFailureKind } from './src/login-flow';
+import { loginFailureCopy, normalizeServerUrl, showPhoneLoopbackHint, type LoginFailureKind } from './src/login-flow';
 import { hydrateHubAvatars, initLocalAvatars } from './src/lib/avatars';
 import { hydrateNodeRoles, isHostSupervisorAlias, nodeRolesVersion, subscribeNodeRoles } from './src/daemon-node';
 import { refreshHubVoiceConfig, setActiveHubVoiceConfig } from './src/hub-voice';
@@ -62,6 +62,7 @@ import NavRailFixtureScreen, { readNavRailFixture } from './src/NavRailFixtureSc
 import { hubSectionForScreen, screenForHubSection, type HubSection } from './src/hub-scope-demo';
 import GuidedSetupScreen from './src/GuidedSetupScreen';
 import { DesktopTour } from './src/DesktopTour';
+import { AddressGuide, EntryFrame, EntryOption, useEntryLayout } from './src/EntryGuide';
 import { FirstMessageRoute } from './src/GuidedSetupControls';
 import HostSupervisorPickerScreen from './src/HostSupervisorPickerScreen';
 import CreateNodeWizardScreen from './src/CreateNodeWizardScreen';
@@ -157,7 +158,7 @@ import MobileNavRail from './src/MobileNavRail';
 import { comboFromEvent, shortcutAction, shortcutForCombo } from './src/shortcuts-model';
 import { isMacKeyboard, requestAgentSearchFocus, shortcutBindings, shortcutCaptureActive } from './src/shortcuts-store';
 import { contentWidthBesideRail, iconRailWidth, mobileRailWidth, navActiveKey, navChromeFor, phoneInPageLeaf, phoneSettingsBackTarget, serverLeafBackTarget, railIconsOnly, railShowsBrand, screenForNavPress, agentTabReturnScreen, agentQueryScope, rememberAgentPane, type AgentPaneMemory } from './src/nav-chrome';
-import { elevated, buttonStyle, buttonTextStyle } from './src/elevation';
+import { buttonStyle, buttonTextStyle } from './src/elevation';
 
 // #653 弱密码横幅在手机上出现的页面(各 tab 的首页)。
 const PHONE_BANNER_SCREENS: ReadonlySet<string> = new Set(['agents', 'tasks', 'messages', 'server', 'scheduled']);
@@ -1568,67 +1569,53 @@ export function FirstRunScreen({ busy, stage, error, onStartLocal, onRemote }: {
   onStartLocal: () => Promise<void>;
   onRemote: () => void;
 }) {
-  const { t } = useTranslation();
+  const { language } = useTranslation();
+  const en = language === 'en';
   const entryStyles = useMemo(makeEntryStyles, []);
-  const { width } = useWindowDimensions();
-  const compact = width < 520;
+  const status = en
+    ? stage === 'migrating' ? 'Backing up and migrating…' : stage === 'starting' ? 'Starting local services…' : stage === 'daemon' ? 'Preparing this computer for Agents…' : 'Preparing your workspace…'
+    : stage === 'migrating' ? '正在备份并迁移…' : stage === 'starting' ? '正在启动本地服务…' : stage === 'daemon' ? '正在准备本机 Agent 环境…' : '正在准备本地工作区…';
   return (
     <View style={entryStyles.root} testID="first-run-local-hub">
-      <ScrollView style={loginStylesShared.scrollView} contentContainerStyle={loginStylesShared.scrollContent} showsVerticalScrollIndicator={false}>
-      <View style={[entryStyles.card, compact && entryStyles.cardCompact]}>
-        <BrandMark size={96} style={entryStyles.logo} />
-        <Text style={entryStyles.title}>ANet</Text>
-        <Text style={entryStyles.copy}>{t('setup.localIntro')}</Text>
-        {error ? <View style={entryStyles.errorBox}><Ionicons name="alert-circle-outline" size={17} color={colors.failed} /><Text style={entryStyles.error}>{maskUrlsInText(error)}</Text></View> : null}
-        <Pressable
-          accessibilityRole="button"
-          disabled={busy}
-          style={({ pressed }) => [entryStyles.primary, busy && entryStyles.disabled, pressed && entryStyles.pressed]}
-          onPress={() => { void onStartLocal(); }}
-        >
-          {busy ? (
-            <View style={entryStyles.busyRow} testID={`local-hub-stage-${stage ?? 'preparing'}`}>
-              <ActivityIndicator color={colors.onAccent} />
-              <Text style={entryStyles.primaryText}>{stage === 'migrating' ? '正在备份并迁移…' : stage === 'starting' ? '正在启动本地服务…' : stage === 'daemon' ? '正在准备本机 Agent 环境…' : '正在准备本地工作区…'}</Text>
-            </View>
-          ) : <Text style={entryStyles.primaryText}>创建本地工作区</Text>}
-        </Pressable>
-        {stage === 'daemon' ? <Text testID="local-hub-daemon-note" style={entryStyles.copy}>第一次会下载一个私有 Node 和 ANet 运行时（约 1–3 分钟），不改动系统设置。好了会直接进入。</Text> : null}
-        <Pressable accessibilityRole="button" disabled={busy} style={({ pressed }) => [entryStyles.secondary, pressed && entryStyles.secondaryPressed]} onPress={onRemote}>
-          <Ionicons name="globe-outline" size={17} color={colors.textSecondary} />
-          <Text style={entryStyles.secondaryText}>使用已有 Hub 登录</Text>
-        </Pressable>
-        <PreloginUpdateCheck />
-      </View>
+      <ScrollView style={entryStyles.scrollView} contentContainerStyle={entryStyles.scrollContent} showsVerticalScrollIndicator={false}>
+        <EntryFrame page="welcome" busy={busy}>
+          <Text style={entryStyles.title}>{en ? 'Choose a workspace' : '你想怎么开始？'}</Text>
+          {error ? <View accessibilityRole="alert" style={entryStyles.errorBox}><Ionicons name="alert-circle-outline" size={17} color={colors.failed} /><Text style={entryStyles.error}>{maskUrlsInText(error)}</Text></View> : null}
+          <EntryOption local disabled={busy} onPress={() => { void onStartLocal(); }}
+            title={busy ? status : en ? 'Create a local workspace' : '创建本地工作区'}
+            detail={en ? 'Try ANet on this computer. No account required.' : '自己试用，本机自动启动 Hub，无需注册。'}>
+            {busy ? <View style={entryStyles.busyRow} testID={`local-hub-stage-${stage ?? 'preparing'}`} accessibilityLiveRegion="polite">
+              <ActivityIndicator color={colors.accent} /><Text style={[entryStyles.primaryText, { color: colors.text, flexShrink: 1 }]}>{status}</Text>
+            </View> : null}
+          </EntryOption>
+          {stage === 'daemon' && <Text testID="local-hub-daemon-note" style={entryStyles.copy}>{en ? 'The first setup downloads Node and the ANet runtime. It usually takes 1–3 minutes. Your workspace opens automatically.' : '首次会下载专用的 Node 和 ANet 运行环境，约需 1–3 分钟。准备好后自动进入工作区。'}</Text>}
+          <EntryOption disabled={busy} onPress={onRemote}
+            title={en ? 'Sign in to an existing Hub' : '使用已有 Hub 登录'}
+            detail={en ? 'Have a Hub URL and account? Use them here.' : '加入团队，需准备 Hub 地址和账号。'} />
+          <PreloginUpdateCheck />
+        </EntryFrame>
       </ScrollView>
     </View>
   );
 }
 
 const makeEntryStyles = () => StyleSheet.create({
-  root: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: 'transparent' },
-  card: { width: '100%', maxWidth: 440, gap: 14, paddingHorizontal: 32, paddingVertical: 32, borderRadius: radius.surface, backgroundColor: colors.card, ...elevated('floating') },
-  cardCompact: { paddingHorizontal: 22, paddingVertical: 26, borderRadius: radius.surface },
-  logo: { width: 72, height: 72, borderRadius: appIconRadius(72), alignSelf: 'center' },
-  title: { color: colors.text, fontSize: 24, lineHeight: 32, fontWeight: '600', letterSpacing: -0.2, textAlign: 'center' },
-  copy: { color: colors.textSecondary, fontSize: 14, lineHeight: 22, textAlign: 'center', maxWidth: 390, alignSelf: 'center' },
+  root: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, backgroundColor: 'transparent' },
+  scrollView: { width: '100%' },
+  scrollContent: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 18, paddingHorizontal: 4 },
+  title: { color: colors.text, fontSize: 25, lineHeight: 33, fontWeight: '600', letterSpacing: -0.4 },
+  copy: { color: colors.textSecondary, fontSize: 14, lineHeight: 21 },
   errorBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 11, borderRadius: radius.control, backgroundColor: themeMode() === 'light' ? '#fff1f2' : '#291417', borderWidth: 1, borderColor: themeMode() === 'light' ? '#fecdd3' : '#552329' },
   error: { flex: 1, color: colors.failed, fontSize: 12, lineHeight: 18 },
-  primary: { ...buttonStyle('primary') },
-  disabled: { backgroundColor: colors.border },
-  pressed: { transform: [{ scale: 0.99 }], opacity: 0.9 },
+  primary: { ...buttonStyle('primary'), minHeight: 42 },
+  pressed: { opacity: 0.85 },
   primaryText: { ...buttonTextStyle('primary') },
   busyRow: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   primaryTextDisabled: { color: colors.textMuted },
-  buttonRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   secondary: { ...buttonStyle('secondary'), flexDirection: 'row', gap: 8 },
-  secondaryPressed: { backgroundColor: colors.border },
   secondaryText: { ...buttonTextStyle('secondary') },
-});
-
-const loginStylesShared = StyleSheet.create({
-  scrollView: { width: '100%' },
-  scrollContent: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 20 },
+  back: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 32 },
+  link: { color: colors.accent, fontSize: 13, fontWeight: '600' },
 });
 
 // #193 机制:模块级 StyleSheet 引用主题值必须随主题重建,否则冻在导入时的那套颜色。
@@ -2077,7 +2064,8 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
   /** #6241: 桌面端首次误选「使用已有 Hub 登录」时，一键回到「本机试用 / 本地模式」。 */
   onBackToLocal?: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
+  const en = language === 'en';
   const [serverUrl, setServerUrl] = useState(initialProfile?.serverUrl ?? '');
   const [showAddressGuide, setShowAddressGuide] = useState(false);
   const [username, setUsername] = useState(initialProfile?.username ?? '');
@@ -2095,8 +2083,9 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
   const registering = mode === 'register' && !initialProfile;
   const entryStyles = useMemo(makeEntryStyles, []);
   const loginStyles = useMemo(makeLoginStyles, []);
-  const { width } = useWindowDimensions();
-  const compact = width < 520;
+  const simple = !!initialProfile || !!onCancelAdd;
+  const { wide } = useEntryLayout(simple);
+  const addressGuide = showAddressGuide ? <AddressGuide wide={wide} canGoBack={!!onBackToLocal} /> : null;
   // LoginScreen renders directly inside root SafeAreaView (outside navContent / mobileTabBar):
   // pad Android edge-to-edge bottom gesture bar and landscape side cutouts explicitly (#5426).
   const loginSafeInsets = rootDirectContentInsets(layoutOs(), useSafeAreaInsets());
@@ -2106,8 +2095,16 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
   const [failKind, setFailKind] = useState<LoginFailureKind | null>(null);
   const [failDetail, setFailDetail] = useState('');
 
+  const [focused, setFocused] = useState<'address' | 'username' | 'password' | 'display'>();
+  const usernameInput = useRef<TextInput>(null);
+  const passwordInput = useRef<TextInput>(null);
+  const ready = !!serverUrl.trim() && !!username.trim() && !!password && !busy;
+  const failure = failKind && loginFailureCopy(failKind, en);
+  const resetFailure = () => { setFailKind(null); setFailDetail(''); setError(''); };
+
   const submit = async () => {
-    setFailKind(null); setFailDetail(''); setError('');
+    if (!ready) return;
+    resetFailure();
     // 预检:URL 规范化(自动补 https://·去尾斜杠);不合法 → bad-url,不发网络请求。
     const norm = normalizeServerUrl(serverUrl);
     if (!norm.ok) { setFailKind('bad-url'); return; }
@@ -2148,38 +2145,42 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
       style={[
         entryStyles.root,
         {
-          paddingLeft: 24 + loginSafeInsets.paddingLeft,
-          paddingRight: 24 + loginSafeInsets.paddingRight,
-          paddingBottom: 24 + loginSafeInsets.paddingBottom,
+          paddingLeft: 16 + loginSafeInsets.paddingLeft,
+          paddingRight: 16 + loginSafeInsets.paddingRight,
+          ...(layoutOs() === 'android'
+            ? { paddingBottom: 24 + loginSafeInsets.paddingBottom }
+            : { paddingBottom: loginSafeInsets.paddingBottom }),
         },
       ]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       testID="login-screen"
     >
-      <ScrollView style={loginStyles.scrollView} contentContainerStyle={loginStyles.scrollContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-      <View style={[entryStyles.card, loginStyles.card, compact && entryStyles.cardCompact]}>
-        <BrandMark size={96} style={entryStyles.logo} />
+      <ScrollView style={entryStyles.scrollView} contentContainerStyle={entryStyles.scrollContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+      <EntryFrame page={registering ? 'register' : 'login'} busy={busy} simple={simple} addressGuide={addressGuide}
+        onGuideOpen={() => { if (!wide) setShowAddressGuide(false); }}
+        back={onBackToLocal && !simple ? (
+          <Pressable testID="login-back-to-local" accessibilityRole="button"
+            accessibilityLabel={en ? 'Back to local setup' : '返回本机试用'} disabled={busy}
+            style={entryStyles.back} onPress={onBackToLocal}>
+            <Ionicons name="arrow-back" size={16} color={colors.textSecondary} />
+            <Text style={[entryStyles.link, { color: colors.textSecondary }]}>{en ? 'Back' : '返回选择'}</Text>
+          </Pressable>
+        ) : undefined}>
         <View style={loginStyles.heading}>
-          <Text style={entryStyles.title} testID={expired ? 'login-expired-title' : onCancelAdd && !initialProfile && !registering ? 'login-add-account-title' : undefined}>{expired ? t('sessions.expiredTitle') : initialProfile ? '重新验证账号' : registering ? t('login.registerTitle') : onCancelAdd ? t('accounts.addTitle') : '连接你的工作区'}</Text>
-          <Text style={entryStyles.copy}>{expired ? t('sessions.expiredCopy') : initialProfile ? '登录状态已失效。重新验证只会更新这个账号，其他工作区不会受到影响。' : registering ? t('login.registerCopy') : onCancelAdd ? t('accounts.addCopy') : t('setup.loginIntro')}</Text>
+          <Text style={entryStyles.title} testID={expired ? 'login-expired-title' : onCancelAdd && !initialProfile && !registering ? 'login-add-account-title' : undefined}>{expired ? t('sessions.expiredTitle') : initialProfile ? (en ? 'Sign in again' : '重新验证账号') : registering ? t('login.registerTitle') : onCancelAdd ? t('accounts.addTitle') : en ? 'Connect to your Hub' : '连接你的工作区'}</Text>
+          <Text style={entryStyles.copy}>{expired ? t('sessions.expiredCopy') : initialProfile ? (en ? 'Sign in to refresh this account. Other workspaces are unaffected.' : '登录状态已失效。重新验证只会更新这个账号，其他工作区不会受到影响。') : registering ? t('login.registerCopy') : onCancelAdd ? t('accounts.addCopy') : t('setup.loginIntro')}</Text>
         </View>
         <View style={loginStyles.form}>
           <View style={loginStyles.field}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Text style={loginStyles.label}>Hub 地址</Text>
+              <Text style={loginStyles.label}>{en ? 'Hub URL' : 'Hub 地址'}</Text>
               <Pressable testID="login-address-guide" accessibilityRole="button" accessibilityState={{ expanded: showAddressGuide }}
                 hitSlop={8} onPress={() => setShowAddressGuide(v => !v)}>
-                <Text style={{ color: colors.accent, fontSize: 13, fontWeight: '600' }}>{t('setup.addressHelp')}</Text>
+                <Text style={{ color: colors.accent, fontSize: 13, fontWeight: '600' }}>{t(showAddressGuide ? 'setup.addressHide' : 'setup.addressHelp')}</Text>
               </Pressable>
             </View>
-            {showAddressGuide && <View testID="login-address-examples" style={{ backgroundColor: colors.subtleFill, padding: 12, borderRadius: radius.control, gap: 5 }}>
-              <Text style={loginStyles.label}>{t('setup.noHubTitle')}</Text>
-              <Text style={loginStyles.guideText}>{t('setup.noHub')}</Text>
-              <Text style={[loginStyles.label, { marginTop: 5 }]}>{t('setup.lanTitle')}</Text>
-              <Text style={loginStyles.guideText}>{t('setup.addressGuide')}</Text>
-              {layoutOs() === 'android' && <Text style={loginStyles.guideText}>{t('setup.emulator')}</Text>}
-            </View>}
-            <View style={loginStyles.inputShell}>
+            {!wide && addressGuide}
+            <View testID="entry-address" style={[loginStyles.inputShell, focused === 'address' && loginStyles.focused]}>
               <Ionicons name="server-outline" size={18} color={colors.textMuted} />
               <TextInput
                 style={loginStyles.input}
@@ -2189,8 +2190,12 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
                 autoCorrect={false}
                 keyboardType="url"
                 value={serverUrl}
-                onChangeText={setServerUrl}
-                accessibilityLabel="Hub 地址"
+                returnKeyType="next" onSubmitEditing={() => usernameInput.current?.focus()}
+                editable={!busy}
+                onFocus={() => setFocused('address')}
+                onBlur={() => setFocused(undefined)}
+                onChangeText={value => { resetFailure(); setServerUrl(value); }}
+                accessibilityLabel={en ? 'Hub URL' : 'Hub 地址'}
               />
             </View>
             {showPhoneLoopbackHint(serverUrl, layoutOs()) &&
@@ -2198,38 +2203,47 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
             <HttpAddressHint address={serverUrl} />
           </View>
           <View style={loginStyles.field}>
-            <Text style={loginStyles.label}>用户名</Text>
-            <View style={loginStyles.inputShell}>
+            <Text style={loginStyles.label}>{en ? 'Username' : '用户名'}</Text>
+            <View testID="entry-username" style={[loginStyles.inputShell, focused === 'username' && loginStyles.focused]}>
               <Ionicons name="person-outline" size={18} color={colors.textMuted} />
               <TextInput
                 style={loginStyles.input}
-                placeholder="输入用户名"
+                placeholder={en ? 'Enter your username' : '输入用户名'}
                 placeholderTextColor={colors.textMuted}
                 autoCapitalize="none"
                 autoCorrect={false}
                 value={username}
-                onChangeText={setUsername}
-                accessibilityLabel="用户名"
+                ref={usernameInput}
+                returnKeyType="next" onSubmitEditing={() => passwordInput.current?.focus()}
+                editable={!busy}
+                onFocus={() => setFocused('username')}
+                onBlur={() => setFocused(undefined)}
+                onChangeText={value => { resetFailure(); setUsername(value); }}
+                accessibilityLabel={en ? 'Username' : '用户名'}
               />
             </View>
           </View>
           <View style={loginStyles.field}>
-            <Text style={loginStyles.label}>密码</Text>
-            <View style={loginStyles.inputShell}>
+            <Text style={loginStyles.label}>{en ? 'Password' : '密码'}</Text>
+            <View style={[loginStyles.inputShell, focused === 'password' && loginStyles.focused]}>
               <Ionicons name="lock-closed-outline" size={18} color={colors.textMuted} />
               <TextInput
                 style={loginStyles.input}
-                placeholder={registering ? t('users.passwordHint') : '输入密码'}
+                placeholder={registering ? t('users.passwordHint') : en ? 'Enter your password' : '输入密码'}
                 placeholderTextColor={colors.textMuted}
                 autoCapitalize="none"
                 secureTextEntry={!passwordVisible}
                 value={password}
-                onChangeText={setPassword}
-                accessibilityLabel="密码"
+                ref={passwordInput}
+                editable={!busy}
+                onFocus={() => setFocused('password')}
+                onBlur={() => setFocused(undefined)}
+                onChangeText={value => { resetFailure(); setPassword(value); }}
+                accessibilityLabel={en ? 'Password' : '密码'}
               />
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={passwordVisible ? '隐藏密码' : '显示密码'}
+                accessibilityLabel={en ? (passwordVisible ? 'Hide password' : 'Show password') : (passwordVisible ? '隐藏密码' : '显示密码')}
                 hitSlop={8}
                 onPress={() => setPasswordVisible(current => !current)}
                 style={loginStyles.eyeButton}
@@ -2241,14 +2255,17 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
           {registering ? (
             <View style={loginStyles.field}>
               <Text style={loginStyles.label}>{t('login.displayName')}</Text>
-              <View style={loginStyles.inputShell}>
+              <View style={[loginStyles.inputShell, focused === 'display' && loginStyles.focused]}>
                 <Ionicons name="happy-outline" size={18} color={colors.textMuted} />
                 <TextInput
                   style={loginStyles.input}
                   placeholderTextColor={colors.textMuted}
                   autoCorrect={false}
                   value={displayName}
-                  onChangeText={setDisplayName}
+                  editable={!busy}
+                  onFocus={() => setFocused('display')}
+                  onBlur={() => setFocused(undefined)}
+                  onChangeText={value => { resetFailure(); setDisplayName(value); }}
                   accessibilityLabel={t('login.displayName')}
                   testID="register-display-name"
                 />
@@ -2258,12 +2275,12 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
         </View>
       {/* 每种失败分开渲染:testID=login-error-<kind>(结构可断言·不耦合文案);
           文案=发生了什么+下一步做什么;服务器原始信息作小字辅助不当主文案。 */}
-      {failKind ? (
+      {failKind && failure ? (
         <View testID={`login-error-${failKind}`} style={loginStyles.errorBox} accessibilityRole="alert">
           <Ionicons name="alert-circle-outline" size={18} color={colors.failed} />
           <View style={loginStyles.errorCopy}>
-          <Text style={loginStyles.errorTitle}>{LOGIN_FAILURE_COPY[failKind].what}</Text>
-          <Text style={loginStyles.errorNext}>{LOGIN_FAILURE_COPY[failKind].next}</Text>
+          <Text style={loginStyles.errorTitle}>{failure.what}</Text>
+          <Text style={loginStyles.errorNext}>{failure.next}</Text>
           {failDetail ? (
             <Text style={loginStyles.errorDetail} numberOfLines={2}>{maskUrlsInText(failDetail)}</Text>
           ) : null}
@@ -2273,55 +2290,45 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
         <View style={loginStyles.errorBox} accessibilityRole="alert"><Ionicons name="alert-circle-outline" size={18} color={colors.failed} /><Text style={loginStyles.errorTitle}>{maskUrlsInText(error)}</Text></View>
       ) : null}
       <Pressable
-        style={({ pressed }) => [entryStyles.primary, (!serverUrl || !username || !password) && loginStyles.inactive, pressed && entryStyles.pressed]}
+        style={({ pressed }) => [entryStyles.primary, !ready && loginStyles.inactive, pressed && entryStyles.pressed]}
         onPress={submit}
-        disabled={busy || !serverUrl || !username || !password}
+        disabled={!ready}
+        accessibilityRole="button"
         testID="login-submit"
       >
         {busy ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }} testID="login-busy">
             <ActivityIndicator color={colors.onAccent} />
-            <Text style={entryStyles.primaryText}>正在安全连接…</Text>
+            <Text style={entryStyles.primaryText}>{en ? 'Connecting…' : '正在连接…'}</Text>
           </View>
         ) : (
-          <Text style={[entryStyles.primaryText, (busy || !serverUrl || !username || !password) && entryStyles.primaryTextDisabled]}>{registering ? t('login.registerSubmit') : '登录工作区'}</Text>
+          <Text style={[entryStyles.primaryText, !ready && entryStyles.primaryTextDisabled]}>{registering ? t('login.registerSubmit') : en ? 'Sign in' : '登录工作区'}</Text>
         )}
       </Pressable>
       {!initialProfile ? (
         <Pressable
-          style={entryStyles.secondary}
+          disabled={busy}
+          style={{ alignSelf: 'center', justifyContent: 'center', minHeight: 28 }}
           accessibilityRole="button"
-          onPress={() => { setMode(registering ? 'login' : 'register'); setError(''); setFailKind(null); }}
+          onPress={() => { setMode(registering ? 'login' : 'register'); resetFailure(); }}
           testID="login-mode-toggle"
         >
-          <Text style={entryStyles.secondaryText}>{registering ? t('login.haveAccount') : t('login.noAccount')}</Text>
+          <Text style={entryStyles.link}>{registering ? t('login.haveAccount') : t('login.noAccount')}</Text>
         </Pressable>
       ) : null}
       {onCancelReauth ? (
         <Pressable style={entryStyles.secondary} onPress={() => { void onCancelReauth().catch(cancelError => setError(String(cancelError))); }}>
-          <Text style={entryStyles.secondaryText}>暂不处理，切换其他账号</Text>
+          <Text style={entryStyles.secondaryText}>{en ? 'Switch to another account' : '暂不处理，切换其他账号'}</Text>
         </Pressable>
       ) : onCancelAdd ? (
         <Pressable testID="login-cancel-add" style={entryStyles.secondary} onPress={onCancelAdd}>
           <Text style={entryStyles.secondaryText}>{t('accounts.cancelAdd')}</Text>
         </Pressable>
-      ) : onBackToLocal ? (
-        <Pressable
-          testID="login-back-to-local"
-          accessibilityRole="button"
-          accessibilityLabel="返回本机试用"
-          disabled={busy}
-          style={({ pressed }) => [entryStyles.secondary, busy && { opacity: 0.5 }, pressed && entryStyles.secondaryPressed]}
-          onPress={onBackToLocal}
-        >
-          <Ionicons name="laptop-outline" size={17} color={colors.textSecondary} />
-          <Text style={entryStyles.secondaryText}>返回本机试用（本地模式）</Text>
-        </Pressable>
       ) : null}
       {/* Version on the login page so device screenshots are
           unambiguous about which build is installed (tg 692). */}
       <PreloginUpdateCheck />
-      </View>
+      </EntryFrame>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -2329,21 +2336,19 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
 
 const makeLoginStyles = () => StyleSheet.create({
   guideText: { color: colors.textSecondary, fontSize: 13, lineHeight: 20 },
-  scrollView: { width: '100%' },
-  scrollContent: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 20 },
-  card: { maxWidth: 450, gap: 18 },
-  heading: { gap: 7 },
-  form: { gap: 13, marginTop: 1 },
-  field: { gap: 7 },
+  heading: { gap: 6 },
+  form: { gap: 10 },
+  field: { gap: 5 },
   label: { color: colors.textSecondary, fontSize: 12, fontWeight: '600', marginLeft: 2 },
-  inputShell: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, borderRadius: radius.control, backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.border },
-  input: { flex: 1, minWidth: 0, color: colors.text, fontSize: 14, paddingVertical: 12, ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : {}) },
+  focused: { borderColor: colors.accent },
+  inputShell: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, borderRadius: radius.control, backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.border },
+  input: { flex: 1, minWidth: 0, color: colors.text, fontSize: 14, paddingVertical: 10, ...(Platform.OS === 'web' ? { outlineWidth: 0 } : {}) },
   eyeButton: { width: 28, height: 34, alignItems: 'center', justifyContent: 'center' },
   inactive: { backgroundColor: colors.border },
   errorBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 9, padding: 11, borderRadius: radius.control, backgroundColor: themeMode() === 'light' ? '#fff1f2' : '#291417', borderWidth: 1, borderColor: themeMode() === 'light' ? '#fecdd3' : '#552329' },
   errorCopy: { flex: 1 },
-  errorTitle: { flex: 1, color: colors.failed, fontSize: 12, lineHeight: 18, fontWeight: '600' },
-  errorNext: { color: colors.textSecondary, fontSize: 11, lineHeight: 16, marginTop: 2 },
+  errorTitle: { color: colors.failed, fontSize: 13, lineHeight: 18, fontWeight: '600' },
+  errorNext: { color: colors.textSecondary, fontSize: 13, lineHeight: 19, marginTop: 2 },
   errorDetail: { color: colors.textMuted, fontSize: 10, lineHeight: 14, marginTop: 3 },
   securityNote: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center', gap: 5, marginTop: -3 },
   version: { color: colors.textMuted, fontSize: 10 },

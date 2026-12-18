@@ -11,7 +11,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PAT
 
 function fixture({ state, theme, freshDesktop }) {
   localStorage.setItem('theme_mode_v1', theme);
-  const fx = window.__tips = { state, sends: [], writes: 0 };
+  const fx = window.__tips = { state, sends: [], writes: 0, signIns: 0, localStarts: 0 };
   const network_id = 'net-sweep';
   const alias = '创作助手';
   if (freshDesktop) {
@@ -21,6 +21,7 @@ function fixture({ state, theme, freshDesktop }) {
       if (cmd === 'load_active_desktop_profile') return null;
       if (cmd === 'local_hub_status') return JSON.stringify({ state: 'stopped', requiresMigration: false });
       if (cmd === 'start_local_hub') {
+        fx.localStarts++;
         const profile = JSON.parse(await original('load_active_desktop_profile'));
         return JSON.stringify({ state: 'running', session: { ...profile, profileId: 'local-workspace' } });
       }
@@ -37,6 +38,10 @@ function fixture({ state, theme, freshDesktop }) {
       { alias, status, runtime: 'codex-app-server', node_id: 'n_writer', network_id, updated_at: new Date().toISOString() },
     ];
     const path = url.pathname;
+    if (state === 'entry' && path === '/api/auth/login') {
+      fx.signIns++;
+      return fx.allowLogin ? { ok: true, token: 'fixture-session' } : { __status: 401, ok: false, error: 'invalid credentials' };
+    }
     if (path === '/api/auth/me') return { ok: true, user: { username: 'tester', role: 'user' }, current_network: network_id,
       networks: [{ network_id, member_role: viewer ? 'viewer' : member ? 'member' : 'owner', agent_access: restricted ? 'granted' : 'all' }] };
     if (path === '/api/status') return { ok: true, sessions };
@@ -75,10 +80,75 @@ async function run(state, width, height, theme) {
   try {
     if (state !== 'login') {
       await page.addInitScript({ content: '(' + initScript.toString() + ')(' + JSON.stringify({ theme }) +
-        '); (' + fixture.toString() + ')(' + JSON.stringify({ state, theme, freshDesktop: !phone && state === 'empty' }) + ');' });
+        '); (' + fixture.toString() + ')(' + JSON.stringify({ state, theme, freshDesktop: !phone && (state === 'empty' || state === 'entry') }) + ');' });
     }
     await page.goto(web.url + (phone ? '?safeAreaSim=0,0,0,0' : ''));
-    if (state === 'login') {
+    if (state === 'entry') {
+      const step = async name => {
+        await page.locator(`[data-testid="desktop-tour-spot"][data-step="${name}"]`).waitFor();
+        await page.waitForFunction(() => {
+          const spot = document.querySelector('[data-testid="desktop-tour-spot"]')?.getBoundingClientRect();
+          const card = document.querySelector('[data-testid="desktop-tour-card"]')?.getBoundingClientRect();
+          return spot && card && card.left >= 0 && card.right <= innerWidth && card.bottom <= innerHeight &&
+            (spot.left > card.right || spot.bottom < card.top || spot.top > card.bottom);
+        });
+      };
+      await el('entry-remote').waitFor();
+      await shot('-welcome');
+      await el('entry-tour-help').click();
+      await step('local');
+      await page.keyboard.press('ArrowRight');
+      await step('team');
+      await el('tour-next').click();
+      await el('entry-remote').click();
+      const addr = page.getByLabel('Hub 地址', { exact: true });
+      await addr.fill('https://mock-hub.invalid');
+      await addr.press('Enter');
+      const user = page.getByLabel('用户名', { exact: true });
+      assert(await user.evaluate(node => document.activeElement === node));
+      await user.fill('tester');
+      await page.getByLabel('密码', { exact: true }).fill('demo-input');
+      const top = (await addr.boundingBox()).y;
+      await el('login-address-guide').click();
+      await el('login-address-examples').waitFor();
+      assert(Math.abs((await addr.boundingBox()).y - top) < 2);
+      await shot('-help');
+      await el('login-address-guide').click();
+      await el('entry-tour-help').click();
+      await step('address');
+      await el('tour-next').click();
+      await step('account');
+      await el('tour-next').click();
+      await step('signin');
+      await page.keyboard.press('Escape');
+      assert.equal(await addr.inputValue(), 'https://mock-hub.invalid');
+      assert.equal(await user.inputValue(), 'tester');
+      assert.equal(await page.getByLabel('密码', { exact: true }).inputValue(), 'demo-input');
+      await el('login-mode-toggle').click();
+      await el('entry-tour-help').click();
+      await step('address');
+      await el('tour-next').click();
+      await step('signup');
+      await el('tour-skip').click();
+      await el('login-mode-toggle').click();
+      await addr.fill('not a url');
+      await el('login-submit').click();
+      await el('login-error-bad-url').waitFor();
+      assert.deepEqual(await page.evaluate(() => [window.__tips.signIns, window.__tips.localStarts]), [0, 0]);
+      await addr.fill('https://mock-hub.invalid');
+      await page.evaluate(() => { window.__stubFail = true; });
+      await el('login-submit').click();
+      await el('login-error-unreachable').waitFor();
+      await page.evaluate(() => { window.__stubFail = false; });
+      await el('login-submit').click();
+      await el('login-error-bad-credentials').waitFor();
+      await page.evaluate(() => { window.__tips.allowLogin = true; });
+      await el('login-submit').click();
+      await el('desktop-shell').waitFor();
+      await page.locator('[data-testid="desktop-tour-spot"][data-step="agents"]').waitFor();
+      assert.equal(await page.evaluate(() => window.__tips.signIns), 2);
+      assert.deepEqual(await sends(), []);
+    } else if (state === 'login') {
       const guide = el('login-address-guide');
       await guide.click();
       await el('login-address-examples').waitFor();
@@ -226,6 +296,7 @@ async function run(state, width, height, theme) {
 }
 
 try {
+  if (!process.env.CASE || process.env.CASE === 'entry') await run('entry', 960, 650, 'light');
   for (const state of ['empty', 'ready', 'restricted', 'other']) {
     if (process.env.CASE && process.env.CASE !== state) continue;
     if (state === 'other') {

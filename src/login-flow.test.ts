@@ -1,7 +1,7 @@
 // 纯逻辑单测(bun/node 可跑)。run: bun src/login-flow.test.ts
 // 登录失败分类+URL 规范化(App战线① PR4)。断的是分叉本身,不耦合文案(通信龙 08-18)。
 import http from 'node:http';
-import { classifyLoginFailure, LOGIN_FAILURE_COPY, normalizeServerUrl, showPhoneLoopbackHint, type LoginFailureKind } from './login-flow';
+import { classifyLoginFailure, LOGIN_FAILURE_COPY, loginFailureCopy, normalizeServerUrl, showPhoneLoopbackHint, type LoginFailureKind } from './login-flow';
 import { login } from './api';
 
 let p = 0, t = 0;
@@ -31,6 +31,9 @@ ck('边界:200 但业务失败(!data.ok 非 401/403)→ server-error 而非 cred
 // ── 文案契约:每种都有「发生了什么」+「下一步」,且不是「出错了请重试」式空话 ────────
 for (const k of kinds) {
   const c = LOGIN_FAILURE_COPY[k];
+  const en = loginFailureCopy(k, true);
+  ck(k + ': localized recovery instructions', loginFailureCopy(k, false) === c &&
+    en.what.length > 4 && en.next.length > 10 && !/[一-龥]/.test(en.what + en.next));
   ck(`${k}: what+next 都非空且 next 是具体动作(≥8字)`, !!c && c.what.length >= 4 && c.next.length >= 8 && !/^出错|^请重试$/.test(c.next));
 }
 
