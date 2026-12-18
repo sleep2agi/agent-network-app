@@ -106,6 +106,7 @@ migrated.push(
   'src/StudioProjectBoard.tsx',
   'src/StudioRightHud.tsx',
   'src/StudioScreenPreviewModal.tsx',
+  'src/StudioPanoramaCanvas.tsx',
 );
 migrated.push('src/ProfileCard.tsx');
 function untranslated(file: string, raw: string): string[] {
