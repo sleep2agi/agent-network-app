@@ -300,7 +300,7 @@ function drawPanorama3DWebCanvas(
     const cx = lbl.x + lbl.width / 2;
     const cy = lbl.y + lbl.height / 2;
     const d = Math.hypot(cx - lbl.anchorX, cy - lbl.anchorY);
-    if (d > 26 && d < 120) {
+    if (d > 24 && d < 220) {
       ctx.save();
       ctx.beginPath();
       ctx.moveTo(lbl.anchorX, lbl.anchorY);
@@ -923,7 +923,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 position: 'absolute',
                 left: lbl.x,
                 top: lbl.y,
-                maxWidth: narrow ? 132 : 176,
+                maxWidth: narrow ? 132 : frame.width < 940 ? 148 : 176,
                 flexDirection: 'row',
                 alignItems: 'center',
                 gap: 5,

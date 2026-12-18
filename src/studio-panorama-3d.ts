@@ -281,6 +281,7 @@ export function clampPanorama3DCamera(cam: Panorama3DCamera): Panorama3DCamera {
 
 export function defaultSafeInsets(width: number, height: number): Panorama3DSafeInsets {
   const narrow = width < 640;
+  const widthMode: 'narrow' | 'compactDesktop' | 'wide' = narrow ? 'narrow' : width < 940 ? 'compactDesktop' : 'wide';
   return {
     top: narrow ? 62 : 58,
     bottom: narrow ? 74 : 54,
@@ -1091,17 +1092,17 @@ export function buildPanorama3DScene(input: BuildPanorama3DSceneInput): Panorama
   return { clusters, domains, stars, teamFlows, stats, fitWorldRadiusX, fitWorldRadiusY };
 }
 
-function estimateLabelBoxSize(name: string, count: number, narrow: boolean): { width: number; height: number } {
+function estimateLabelBoxSize(name: string, count: number, widthMode: 'narrow' | 'compactDesktop' | 'wide'): { width: number; height: number } {
   // CJK characters ~11.5px wide at 11.5px font; ASCII ~6.8px wide; count pill protected separately
   let visualUnits = 0;
   for (let i = 0; i < name.length; i++) {
     visualUnits += name.charCodeAt(i) > 255 ? 11.5 : 6.8;
   }
   const badgeW = 14 + String(count).length * 7.2;
-  const maxNameW = narrow ? 88 : 118;
+  const maxNameW = widthMode === 'narrow' ? 84 : widthMode === 'compactDesktop' ? 92 : 118;
   const twoLines = visualUnits > maxNameW;
-  const nameW = twoLines ? Math.min(maxNameW, Math.max(66, visualUnits * 0.56)) : Math.max(30, visualUnits);
-  const width = Math.ceil(nameW + badgeW + 22);
+  const nameW = twoLines ? Math.min(maxNameW, Math.max(60, visualUnits * 0.56)) : Math.max(28, visualUnits);
+  const width = Math.ceil(nameW + badgeW + 20);
   const height = twoLines ? 34 : 24;
   return { width, height };
 }
@@ -1134,14 +1135,76 @@ function segmentIntersectsRect(
   if (Math.max(x1, x2) < minX || Math.min(x1, x2) > maxX || Math.max(y1, y2) < minY || Math.min(y1, y2) > maxY) {
     return false;
   }
-  // Sample 5 points along segment — fast & exact enough for small segments
-  for (let i = 0; i <= 4; i++) {
-    const t = i / 4;
-    const px = x1 + (x2 - x1) * t;
-    const py = y1 + (y2 - y1) * t;
-    if (px >= minX && px <= maxX && py >= minY && py <= maxY) return true;
+  // Liang-Barsky exact segment vs padded AABB intersection
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  let t0 = 0;
+  let t1 = 1;
+  const p = [-dx, dx, -dy, dy];
+  const q = [x1 - minX, maxX - x1, y1 - minY, maxY - y1];
+  for (let i = 0; i < 4; i++) {
+    if (Math.abs(p[i]) < 1e-9) {
+      if (q[i] < 0) return false;
+    } else {
+      const t = q[i] / p[i];
+      if (p[i] < 0) {
+        if (t > t1) return false;
+        if (t > t0) t0 = t;
+      } else {
+        if (t < t0) return false;
+        if (t < t1) t1 = t;
+      }
+    }
   }
-  return false;
+  return t0 <= t1;
+}
+
+/**
+ * Exact 2D segment-segment intersection outside explicitly shared cluster-core identity centers
+ * (aligned with Dashboard #492 final `star-screen.ts`: distinct clusters overlapping in perspective
+ * are NEVER treated as shared endpoints; collinear retraces are also rejected).
+ */
+export function segmentsIntersectOutsideShared(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+  c: { x: number; y: number },
+  d: { x: number; y: number },
+  sharedCenters: readonly { x: number; y: number; r: number }[],
+): boolean {
+  if (
+    Math.max(a.x, b.x) < Math.min(c.x, d.x) - 1e-6
+    || Math.max(c.x, d.x) < Math.min(a.x, b.x) - 1e-6
+    || Math.max(a.y, b.y) < Math.min(c.y, d.y) - 1e-6
+    || Math.max(c.y, d.y) < Math.min(a.y, b.y) - 1e-6
+  ) {
+    return false;
+  }
+  const rx = b.x - a.x;
+  const ry = b.y - a.y;
+  const sx = d.x - c.x;
+  const sy = d.y - c.y;
+  const dx = c.x - a.x;
+  const dy = c.y - a.y;
+  const det = rx * sy - ry * sx;
+  const outsideShared = (t: number) => {
+    const px = a.x + t * rx;
+    const py = a.y + t * ry;
+    return !sharedCenters.some(sc => (px - sc.x) ** 2 + (py - sc.y) ** 2 <= sc.r * sc.r);
+  };
+  if (Math.abs(det) > 1e-8) {
+    const t = (dx * sy - dy * sx) / det;
+    const u = (dx * ry - dy * rx) / det;
+    return t >= -1e-7 && t <= 1 + 1e-7 && u >= -1e-7 && u <= 1 + 1e-7 && outsideShared(t);
+  }
+  // Collinear overlap check
+  if (Math.abs(dx * ry - dy * rx) > 1e-6) return false;
+  const lenSq = rx * rx + ry * ry;
+  if (lenSq < 1e-9) return false;
+  const t0 = (dx * rx + dy * ry) / lenSq;
+  const t1 = t0 + (sx * rx + sy * ry) / lenSq;
+  const lo = Math.max(0, Math.min(t0, t1));
+  const hi = Math.min(1, Math.max(t0, t1));
+  return lo <= hi + 1e-7 && (outsideShared(lo) || outsideShared(hi) || outsideShared((lo + hi) * 0.5));
 }
 
 function evalCubic3D(p0: Vec3, c1: Vec3, c2: Vec3, p1: Vec3, t: number): Vec3 {
@@ -1159,87 +1222,137 @@ function projectArc3DWithAvoidance(
   flow: Panorama3DTeamFlow,
   from: Panorama3DCluster,
   to: Panorama3DCluster,
+  fromCoreR: number,
+  toCoreR: number,
   project: (p: Vec3) => ProjectedPoint3D,
   labels: readonly ProjectedLabelBox[],
+  accepted: readonly ProjectedArc3D[],
   pulsePhase: number,
 ): ProjectedArc3D | null {
   const p0 = from.center;
   const p1 = to.center;
+  const start2 = project(p0);
+  const end2 = project(p1);
+  const sdx = end2.x - start2.x;
+  const sdy = end2.y - start2.y;
+  if (sdx * sdx + sdy * sdy < 100) return null;
+
   const dx = p1.x - p0.x;
   const dy = p1.y - p0.y;
   const dz = p1.z - p0.z;
-  const dist = Math.max(1, Math.hypot(dx, dy, dz));
-  const perpX = -dy / Math.max(1, Math.hypot(dx, dy));
-  const perpY = dx / Math.max(1, Math.hypot(dx, dy));
+  const dist3 = Math.max(1, Math.hypot(dx, dy, dz));
+  const horiz = Math.max(1, Math.hypot(dx, dy));
+  const perpX = -dy / horiz;
+  const perpY = dx / horiz;
 
-  const candidates: Array<{ zLift: number; sideBend: number }> = [
-    { zLift: Math.min(220, dist * 0.28), sideBend: dist * 0.12 },
-    { zLift: Math.min(250, dist * 0.34), sideBend: -dist * 0.14 },
-    { zLift: Math.min(180, dist * 0.20), sideBend: dist * 0.22 },
-    { zLift: Math.min(180, dist * 0.20), sideBend: -dist * 0.22 },
+  // Prepare accepted-arc obstacles with legal shared-core exceptions ONLY by cluster identity
+  const obstacles = accepted.map(edge => {
+    const shared: Array<{ x: number; y: number; r: number }> = [];
+    if (flow.fromClusterId === edge.fromClusterId || flow.fromClusterId === edge.toClusterId) {
+      shared.push({ x: start2.x, y: start2.y, r: Math.max(6, fromCoreR + 2) });
+    }
+    if (flow.toClusterId === edge.fromClusterId || flow.toClusterId === edge.toClusterId) {
+      shared.push({ x: end2.x, y: end2.y, r: Math.max(6, toCoreR + 2) });
+    }
+    return { points: edge.points, shared };
+  });
+
+  // Try true 3D lifted cubics first, then screen-plane monotonic bends (aligned with Dashboard #492 `routeFlow`)
+  const STEPS = 28;
+  type ArcCandidate =
+    | { mode: '3d'; zLift: number; sideBend: number }
+    | { mode: '2d'; bend: number };
+
+  const candidates: ArcCandidate[] = [
+    { mode: '3d', zLift: Math.min(200, dist3 * 0.24), sideBend: dist3 * 0.10 },
+    { mode: '3d', zLift: Math.min(200, dist3 * 0.24), sideBend: -dist3 * 0.10 },
+    { mode: '3d', zLift: Math.min(240, dist3 * 0.30), sideBend: dist3 * 0.18 },
+    { mode: '3d', zLift: Math.min(240, dist3 * 0.30), sideBend: -dist3 * 0.18 },
+    { mode: '2d', bend: 0.45 },
+    { mode: '2d', bend: -0.45 },
+    { mode: '2d', bend: 0.85 },
+    { mode: '2d', bend: -0.85 },
+    { mode: '2d', bend: 1.25 },
+    { mode: '2d', bend: -1.25 },
+    { mode: '2d', bend: 0 },
   ];
 
-  const otherLabels = labels.filter(l => l.clusterId !== from.id && l.clusterId !== to.id);
-  const STEPS = 18;
+  const LABEL_CLEARANCE_PAD = 9; // covers arc stroke + pulse glow halo
 
   let bestPts: Array<{ x: number; y: number; zCam: number }> | null = null;
-  let bestScore = Infinity;
-
   for (const cand of candidates) {
-    const c1: Vec3 = {
-      x: p0.x + dx * 0.33 + perpX * cand.sideBend,
-      y: p0.y + dy * 0.33 + perpY * cand.sideBend,
-      z: p0.z + dz * 0.33 + cand.zLift,
-    };
-    const c2: Vec3 = {
-      x: p0.x + dx * 0.67 + perpX * cand.sideBend,
-      y: p0.y + dy * 0.67 + perpY * cand.sideBend,
-      z: p0.z + dz * 0.67 + cand.zLift,
-    };
+    const pts: Array<{ x: number; y: number; zCam: number }> = [{ x: start2.x, y: start2.y, zCam: start2.zCam }];
+    let valid = true;
 
-    const pts: Array<{ x: number; y: number; zCam: number }> = [];
-    for (let i = 0; i <= STEPS; i++) {
-      const pr = project(evalCubic3D(p0, c1, c2, p1, i / STEPS));
-      pts.push({ x: pr.x, y: pr.y, zCam: pr.zCam });
+    let c1: Vec3 | null = null;
+    let c2: Vec3 | null = null;
+    if (cand.mode === '3d') {
+      c1 = {
+        x: p0.x + dx * 0.33 + perpX * cand.sideBend,
+        y: p0.y + dy * 0.33 + perpY * cand.sideBend,
+        z: p0.z + dz * 0.33 + cand.zLift,
+      };
+      c2 = {
+        x: p0.x + dx * 0.67 + perpX * cand.sideBend,
+        y: p0.y + dy * 0.67 + perpY * cand.sideBend,
+        z: p0.z + dz * 0.67 + cand.zLift,
+      };
     }
 
-    // Check sharp fold-back (cusp/hook) in projected 2D space
-    let hasFoldBack = false;
-    for (let i = 1; i < pts.length - 1; i++) {
-      const ax = pts[i].x - pts[i - 1].x;
-      const ay = pts[i].y - pts[i - 1].y;
-      const bx = pts[i + 1].x - pts[i].x;
-      const by = pts[i + 1].y - pts[i].y;
-      const la = Math.hypot(ax, ay);
-      const lb = Math.hypot(bx, by);
-      if (la > 1.5 && lb > 1.5) {
-        const dot = (ax * bx + ay * by) / (la * lb);
-        if (dot < 0.3) {
-          hasFoldBack = true;
+    for (let i = 1; i <= STEPS; i++) {
+      const t = i / STEPS;
+      let cur: { x: number; y: number; zCam: number };
+      if (cand.mode === '3d') {
+        const pr = project(evalCubic3D(p0, c1!, c2!, p1, t));
+        cur = { x: pr.x, y: pr.y, zCam: pr.zCam };
+      } else {
+        const k = t * (1 - t) * cand.bend;
+        cur = {
+          x: start2.x + t * sdx - k * sdy,
+          y: start2.y + t * sdy + k * sdx,
+          zCam: start2.zCam + (end2.zCam - start2.zCam) * t + 110 * t * (1 - t),
+        };
+      }
+      const prev = pts[i - 1];
+
+      // 1. Strict monotonic forward progress along start->end vector (0 reverse steps / 0 hooks!)
+      if ((cur.x - prev.x) * sdx + (cur.y - prev.y) * sdy <= 0) {
+        valid = false;
+        break;
+      }
+
+      // 2. Zero label piercing across ALL visible labels (INCLUDING endpoint teams' labels!)
+      for (const lbl of labels) {
+        if (segmentIntersectsRect(prev.x, prev.y, cur.x, cur.y, lbl, LABEL_CLEARANCE_PAD)) {
+          valid = false;
           break;
         }
       }
-    }
-    if (hasFoldBack) continue;
+      if (!valid) break;
 
-    // Count label piercings (ignore first/last 2 segments right at source/target endpoints)
-    let labelHits = 0;
-    for (let i = 2; i < pts.length - 2; i++) {
-      for (const lbl of otherLabels) {
-        if (segmentIntersectsRect(pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, lbl, 5)) {
-          labelHits += 1;
+      // 3. Zero segment intersection with any previously accepted arc outside shared cluster core
+      for (const obs of obstacles) {
+        for (let j = 1; j < obs.points.length; j++) {
+          if (segmentsIntersectOutsideShared(prev, cur, obs.points[j - 1], obs.points[j], obs.shared)) {
+            valid = false;
+            break;
+          }
         }
+        if (!valid) break;
       }
+      if (!valid) break;
+
+      pts.push(cur);
     }
-    if (labelHits < bestScore) {
-      bestScore = labelHits;
+
+    if (valid && pts.length === STEPS + 1) {
       bestPts = pts;
-      if (labelHits === 0) break;
+      break;
     }
   }
 
-  // Strictly suppress any arc that still pierces a team label (Rule 4 / Anti-Pitfall #2)
-  if (!bestPts || bestScore > 0) return null;
+  // Strictly suppress any arc with no clean crossing-free / label-free / monotonic path
+  if (!bestPts) return null;
 
   const pathD = bestPts
     .map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
@@ -1288,6 +1401,7 @@ export function projectPanorama3DFrame(input: ProjectPanorama3DFrameInput): Pano
   const camera = clampPanorama3DCamera(input.camera);
   const project = createProjector(camera, safe, input.scene.fitWorldRadiusX, input.scene.fitWorldRadiusY);
   const narrow = width < 640;
+  const widthMode: 'narrow' | 'compactDesktop' | 'wide' = narrow ? 'narrow' : width < 940 ? 'compactDesktop' : 'wide';
 
   // 1. Project all stars & sort far -> near (painter order)
   const stars: ProjectedStar3D[] = input.scene.stars.map(star => {
@@ -1351,11 +1465,12 @@ export function projectPanorama3DFrame(input: ProjectPanorama3DFrameInput): Pano
 
   for (let i = 0; i < labelOrder.length; i++) {
     const pc = labelOrder[i];
-    const { width: lw, height: lh } = estimateLabelBoxSize(pc.cluster.name, pc.cluster.count, narrow);
-    const yOff = Math.min(narrow ? 34 : 44, pc.coreRadius + 10);
-    const xOff = Math.min(narrow ? 36 : 48, pc.coreRadius + 12);
+    const { width: lw, height: lh } = estimateLabelBoxSize(pc.cluster.name, pc.cluster.count, widthMode);
+    const yOff = Math.min(narrow ? 30 : 38, pc.coreRadius + 9);
+    const xOff = Math.min(narrow ? 32 : 42, pc.coreRadius + 10);
 
-    // Candidate anchor placements around cluster core (above, below, right, left, and 4 diagonals)
+    // Candidate anchor placements around cluster core: tight cardinal/diagonal first, then
+    // staggered leader-line slots utilizing desktop left/right/top/bottom margins so 1280/1440 never silently drop labels!
     const candidates: Array<{ x: number; y: number }> = [
       { x: pc.x - lw / 2, y: pc.y - yOff - lh },
       { x: pc.x - lw / 2, y: pc.y + yOff },
@@ -1365,15 +1480,37 @@ export function projectPanorama3DFrame(input: ProjectPanorama3DFrameInput): Pano
       { x: pc.x - xOff * 0.72 - lw, y: pc.y - yOff - lh },
       { x: pc.x + xOff * 0.72, y: pc.y + yOff },
       { x: pc.x - xOff * 0.72 - lw, y: pc.y + yOff },
-      { x: pc.x - lw / 2, y: pc.y - yOff - lh - 20 },
-      { x: pc.x - lw / 2, y: pc.y + yOff + 20 },
+      { x: pc.x - lw / 2, y: pc.y - yOff - lh - 22 },
+      { x: pc.x - lw / 2, y: pc.y + yOff + 22 },
+      { x: pc.x + xOff + 34, y: pc.y - lh / 2 },
+      { x: pc.x - xOff - lw - 34, y: pc.y - lh / 2 },
+      { x: pc.x + xOff + 24, y: pc.y - yOff - lh - 20 },
+      { x: pc.x - xOff - lw - 24, y: pc.y - yOff - lh - 20 },
+      { x: pc.x + xOff + 24, y: pc.y + yOff + 20 },
+      { x: pc.x - xOff - lw - 24, y: pc.y + yOff + 20 },
+      // Extended desktop whitespace leader-line slots (capped <= 155px from core)
+      ...(!narrow ? [
+        { x: pc.x - lw / 2, y: safe.top + 2 },
+        { x: pc.x - lw / 2, y: safe.bottom - lh - 2 },
+        { x: safe.left + 2, y: pc.y - lh / 2 },
+        { x: safe.right - lw - 2, y: pc.y - lh / 2 },
+        { x: pc.x + xOff + 76, y: pc.y - lh / 2 - 26 },
+        { x: pc.x - xOff - lw - 76, y: pc.y - lh / 2 - 26 },
+        { x: pc.x + xOff + 76, y: pc.y - lh / 2 + 26 },
+        { x: pc.x - xOff - lw - 76, y: pc.y - lh / 2 + 26 },
+        { x: pc.x - lw / 2 - 48, y: pc.y - yOff - lh - 46 },
+        { x: pc.x - lw / 2 + 48, y: pc.y - yOff - lh - 46 },
+        { x: pc.x - lw / 2 - 48, y: pc.y + yOff + 46 },
+        { x: pc.x - lw / 2 + 48, y: pc.y + yOff + 46 },
+      ] : []),
     ];
 
     let placed: { x: number; y: number } | null = null;
     for (const cand of candidates) {
-      // Clamp horizontally inside safe rect, strictly check vertical inside safe rect (never clipped by bottom bar!)
       const clampedX = Math.max(safe.left, Math.min(safe.right - lw, cand.x));
       const clampedY = Math.max(safe.top, Math.min(safe.bottom - lh, cand.y));
+      // Keep leader-line distance reasonable so label clearly belongs to its cluster
+      if (Math.hypot(clampedX + lw / 2 - pc.x, clampedY + lh / 2 - pc.y) > (narrow ? 115 : 195)) continue;
       const box = { x: clampedX, y: clampedY, width: lw, height: lh };
 
       // Ensure label never covers its own or another cluster's core center
@@ -1459,7 +1596,8 @@ export function projectPanorama3DFrame(input: ProjectPanorama3DFrameInput): Pano
     domains.push({ domain: dom, cx, cy, rx, ry, labelX: chosenDom.x, labelY: chosenDom.y, labelWidth, labelHeight, showLabel });
   }
 
-  // 5. Project 3D cubic Bézier collaboration arcs with label-piercing & fold-back avoidance
+  // 5. Project 3D cubic Bézier collaboration arcs with exact segment de-crossing,
+  //    strict all-label avoidance (including endpoint labels), and zero reverse-stepping.
   const clusterWorldById = new Map(input.scene.clusters.map(c => [c.id, c]));
   const pulsePhase = input.pulsePhase ?? 0.58;
   const arcs: ProjectedArc3D[] = [];
@@ -1467,9 +1605,21 @@ export function projectPanorama3DFrame(input: ProjectPanorama3DFrameInput): Pano
     const flow = input.scene.teamFlows[i];
     const from = clusterWorldById.get(flow.fromClusterId);
     const to = clusterWorldById.get(flow.toClusterId);
-    if (!from || !to) continue;
+    const fromProj = clusterById.get(flow.fromClusterId);
+    const toProj = clusterById.get(flow.toClusterId);
+    if (!from || !to || !fromProj || !toProj) continue;
     const phase = (pulsePhase + i * 0.17) % 1;
-    const projected = projectArc3DWithAvoidance(flow, from, to, project, labels, phase);
+    const projected = projectArc3DWithAvoidance(
+      flow,
+      from,
+      to,
+      fromProj.coreRadius,
+      toProj.coreRadius,
+      project,
+      labels,
+      arcs,
+      phase,
+    );
     if (projected) arcs.push(projected);
   }
 

@@ -19,6 +19,7 @@ import {
   hitTestPanorama3D,
   projectPanorama3DFrame,
   resolvePanoramaClusters,
+  segmentsIntersectOutsideShared,
 } from './studio-panorama-3d';
 import { PANORAMA_UNGROUPED_ID } from './studio-panorama-model';
 
@@ -207,14 +208,20 @@ test('non-circular 3D depth stratification and guaranteed >=24px cross-cluster s
   const zs = fg.map(c => c.center.z);
   assert(Math.max(...zs) - Math.min(...zs) >= 240, `Expected Z spread >= 240, got ${Math.max(...zs) - Math.min(...zs)}`);
 
-  // Verify >= 24px cross-cluster solid-dot edge clearance at 1280x800, 1440x900, and 1920x1080 home views
-  for (const [w, h] of [[1280, 800], [1440, 900], [1920, 1080]] as const) {
+  // Verify >= 24px cross-cluster solid-dot edge clearance at BOTH full-window AND actual split-pane canvas sizes!
+  for (const [w, h, tag] of [
+    [864, 484, '1280x800 split-pane canvas'],
+    [978, 584, '1440x900 split-pane canvas'],
+    [1280, 800, '1280x800 full'],
+    [1440, 900, '1440x900 full'],
+    [1920, 1080, '1920x1080 full'],
+  ] as const) {
     const frame = projectPanorama3DFrame({ scene, camera: PANORAMA_3D_HOME_CAMERA, width: w, height: h });
     const { minEdgeClearancePx, worstPair } = computeCrossClusterMinClearance(frame);
-    console.log(`  [${w}x${h}] cross-cluster min solid-dot clearance = ${minEdgeClearancePx.toFixed(2)}px (worst: ${worstPair?.clusterA} <-> ${worstPair?.clusterB})`);
+    console.log(`  [${tag} ${w}x${h}] cross-cluster min solid-dot clearance = ${minEdgeClearancePx.toFixed(2)}px (worst: ${worstPair?.clusterA} <-> ${worstPair?.clusterB})`);
     assert(
       minEdgeClearancePx >= PANORAMA_3D_MIN_CLEARANCE_PX,
-      `Expected >=${PANORAMA_3D_MIN_CLEARANCE_PX}px clearance at ${w}x${h}, got ${minEdgeClearancePx.toFixed(2)}px (${JSON.stringify(worstPair)})`,
+      `Expected >=${PANORAMA_3D_MIN_CLEARANCE_PX}px clearance at ${tag} (${w}x${h}), got ${minEdgeClearancePx.toFixed(2)}px (${JSON.stringify(worstPair)})`,
     );
   }
 });
@@ -273,11 +280,20 @@ test('Anti-Pitfall #1: searching an off-screen ungrouped node at 2x zoom brings 
   );
 });
 
-test('Anti-Pitfall #2 & #3: labels never overlap (>=8px gap), never clip at 390x844, and arcs never pierce labels', () => {
+test('R1 P0: 1280 & 1440 split-pane show 17/17 labels, zero arc crossings, zero label piercings (incl endpoints), zero reverse steps', () => {
   const { members, orgData, events, edges } = make583Fixture();
   const scene = buildPanorama3DScene({ members, orgData, liveFlowEvents: events, liveFlowEdges: edges });
 
-  for (const [w, h, yawDeltaDeg] of [[1440, 900, 0], [1440, 900, 35], [390, 844, 0], [390, 844, 35]] as const) {
+  // Test ACTUAL split-pane canvas sizes from #90163: 864x484 (1280), 978x584 (1440), 810x520 (1194 iPad), 390x580 (narrow)
+  for (const [w, h, yawDeltaDeg] of [
+    [864, 484, 0],
+    [864, 484, 35],
+    [978, 584, 0],
+    [978, 584, 35],
+    [810, 520, 0],
+    [390, 580, 0],
+    [390, 580, 35],
+  ] as const) {
     const cam = clampPanorama3DCamera({ ...PANORAMA_3D_HOME_CAMERA, yaw: PANORAMA_3D_HOME_CAMERA.yaw + (yawDeltaDeg * Math.PI) / 180 });
     const frame = projectPanorama3DFrame({ scene, camera: cam, width: w, height: h });
 
@@ -302,19 +318,65 @@ test('Anti-Pitfall #2 & #3: labels never overlap (>=8px gap), never clip at 390x
       }
     }
 
-    // Desktop home shows all 17 foreground team labels (including all 13 TMAI, 闻星, SF, ANet, 特殊通道)
-    if (w === 1440 && yawDeltaDeg === 0) {
-      assert.equal(frame.labels.length, 17, `Expected all 17 foreground labels visible at 1440x900, got ${frame.labels.length}`);
+    // BOTH 1280 split-pane (864x484) AND 1440 split-pane (978x584) home views MUST display ALL 17/17 foreground teams!
+    if ((w === 864 || w === 978) && yawDeltaDeg === 0) {
+      assert.equal(
+        frame.labels.length,
+        17,
+        `Expected ALL 17/17 foreground labels visible at ${w}x${h} home, got ${frame.labels.length} (missing: ${scene.clusters.filter(c => !c.isUngrouped && !frame.labels.some(l => l.clusterId === c.id)).map(c => c.name).join(', ')})`,
+      );
+      assert(frame.arcs.length >= 1, `Expected >=1 feasible collaboration arc at ${w}x${h} home, got ${frame.arcs.length}`);
     }
 
-    // Zero collaboration arc segments pierce any non-endpoint team label
-    for (const arc of frame.arcs) {
-      for (let k = 2; k < arc.points.length - 2; k++) {
-        const p = arc.points[k];
+    // STRICT arc checks (NO endpoint label exemption!):
+    const clusterById = new Map(frame.clusters.map(c => [c.cluster.id, c]));
+    for (let aIdx = 0; aIdx < frame.arcs.length; aIdx++) {
+      const arc = frame.arcs[aIdx];
+      const pStart = arc.points[0];
+      const pEnd = arc.points[arc.points.length - 1];
+      const sdx = pEnd.x - pStart.x;
+      const sdy = pEnd.y - pStart.y;
+
+      for (let k = 1; k < arc.points.length; k++) {
+        const prev = arc.points[k - 1];
+        const cur = arc.points[k];
+        // 1. Strict forward monotonicity (0 reverse steps / 0 hooks!)
+        const forwardDot = (cur.x - prev.x) * sdx + (cur.y - prev.y) * sdy;
+        assert(forwardDot > 0, `Arc ${arc.id} stepped backwards at seg ${k} in ${w}x${h} (yaw+${yawDeltaDeg}°)`);
+
+        // 2. Zero label piercing across ALL visible labels (INCLUDING endpoint labels!)
         for (const lbl of frame.labels) {
-          if (lbl.clusterId === arc.fromClusterId || lbl.clusterId === arc.toClusterId) continue;
-          const inside = p.x >= lbl.x - 4 && p.x <= lbl.x + lbl.width + 4 && p.y >= lbl.y - 4 && p.y <= lbl.y + lbl.height + 4;
-          assert(!inside, `Arc ${arc.id} pierced label ${lbl.name} at ${w}x${h} (yaw+${yawDeltaDeg}°)`);
+          const hit = !(
+            Math.max(prev.x, cur.x) < lbl.x - 6
+            || Math.min(prev.x, cur.x) > lbl.x + lbl.width + 6
+            || Math.max(prev.y, cur.y) < lbl.y - 6
+            || Math.min(prev.y, cur.y) > lbl.y + lbl.height + 6
+          );
+          if (hit) {
+            // Exact midpoint / endpoint check inside padded box
+            const mx = (prev.x + cur.x) * 0.5;
+            const my = (prev.y + cur.y) * 0.5;
+            const inside = mx >= lbl.x - 5 && mx <= lbl.x + lbl.width + 5 && my >= lbl.y - 5 && my <= lbl.y + lbl.height + 5;
+            assert(!inside, `Arc ${arc.id} pierced label ${lbl.name} at ${w}x${h} (yaw+${yawDeltaDeg}°)`);
+          }
+        }
+      }
+
+      // 3. Zero pairwise arc crossings outside explicitly shared cluster cores
+      for (let bIdx = aIdx + 1; bIdx < frame.arcs.length; bIdx++) {
+        const other = frame.arcs[bIdx];
+        const shared: Array<{ x: number; y: number; r: number }> = [];
+        for (const cid of [arc.fromClusterId, arc.toClusterId]) {
+          if (cid === other.fromClusterId || cid === other.toClusterId) {
+            const pc = clusterById.get(cid)!;
+            shared.push({ x: pc.x, y: pc.y, r: Math.max(6, pc.coreRadius + 2) });
+          }
+        }
+        for (let i = 1; i < arc.points.length; i++) {
+          for (let j = 1; j < other.points.length; j++) {
+            const crosses = segmentsIntersectOutsideShared(arc.points[i - 1], arc.points[i], other.points[j - 1], other.points[j], shared);
+            assert(!crosses, `Arcs ${arc.id} and ${other.id} cross outside shared core at ${w}x${h} (yaw+${yawDeltaDeg}°)`);
+          }
         }
       }
     }
@@ -356,6 +418,24 @@ test('P0 Drill-Down Hit-Test: clicking MES, TMWork, and ANet cluster cores hits 
     const fringeHit = hitTestPanorama3D(frame, fringeStar.x, fringeStar.y);
     assert(fringeHit && fringeHit.kind === 'star', `Expected fringe star hit for A/B inspection, got ${JSON.stringify(fringeHit)}`);
   }
+});
+
+test('segmentsIntersectOutsideShared detects exterior crossings & collinear retraces while allowing legal shared-core fan-out', () => {
+  // Exterior X-crossing outside shared core -> MUST return true
+  assert.equal(
+    segmentsIntersectOutsideShared({ x: 0, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }, { x: 100, y: 0 }, []),
+    true,
+  );
+  // Legal fan-out inside shared cluster core -> returns false
+  assert.equal(
+    segmentsIntersectOutsideShared({ x: 50, y: 50 }, { x: 120, y: 80 }, { x: 50, y: 50 }, { x: 120, y: 20 }, [{ x: 50, y: 50, r: 10 }]),
+    false,
+  );
+  // Collinear retrace extending beyond shared core -> returns true
+  assert.equal(
+    segmentsIntersectOutsideShared({ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 0, y: 0 }, { x: 60, y: 0 }, [{ x: 0, y: 0, r: 8 }]),
+    true,
+  );
 });
 
 console.log(`ALL ${passed} studio-panorama-3d tests passed`);
