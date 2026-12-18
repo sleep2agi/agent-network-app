@@ -94,7 +94,7 @@ export function isValidFirstReplyMessage(item: ReplyCandidateLike | null | undef
   }
   // 2) 普通任务回执：挂在任务上的非空 result / reply
   const replyText = (item.result ?? item.reply ?? '').trim();
-  if (replyText.length > 0 && (item.status === 'completed' || item.status === 'done' || !item.status)) {
+  if (replyText.length > 0 && (item.status === 'replied' || item.status === 'completed' || item.status === 'done' || !item.status)) {
     return true;
   }
   // 3) Agent 另发的消息行（from_name === agentAlias 且非空白）

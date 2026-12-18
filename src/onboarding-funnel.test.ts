@@ -99,6 +99,9 @@ const ALLOWED_EVENT_KEYS = new Set([
 {
   ck('detects completed task result reply',
     isValidFirstReplyMessage({ status: 'completed', result: '目录为空，环境正常' }, 'bot-1'));
+  ck('counts a Hub replied receipt only once it contains the actual answer',
+    isValidFirstReplyMessage({ from_name: 'user', to_name: 'bot-1', status: 'replied', result: 'Ready' }, 'bot-1')
+    && !isValidFirstReplyMessage({ from_name: 'user', to_name: 'bot-1', status: 'replied', result: '  ' }, 'bot-1'));
   ck('detects proactive agent reply',
     isValidFirstReplyMessage({ _proactive: true, from_name: 'bot-1', content: 'Ready' }, 'bot-1'));
   ck('detects separate agent-authored reply row',
