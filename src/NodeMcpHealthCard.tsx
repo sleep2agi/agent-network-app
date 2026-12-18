@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
@@ -12,6 +12,13 @@ import {
   type NodeMcpPanelView,
   type NodeMcpServerRow,
 } from './node-mcp-health-model';
+import {
+  type NodeMcpConfigEditDraft,
+  type NodeMcpEditAvailability,
+  type NodeMcpEditPlan,
+  type NodeMcpSaveOutcome,
+} from './node-mcp-config-edit-model';
+import { NodeMcpConfigEditor } from './NodeMcpConfigEditor';
 
 export interface NodeMcpHealthCardProps {
   view: NodeMcpPanelView;
@@ -21,6 +28,10 @@ export interface NodeMcpHealthCardProps {
   onRestart?: () => void;
   onRefresh?: () => void;
   onOpenPermissions?: () => void;
+  editAvailability?: NodeMcpEditAvailability;
+  initialEditDraft?: NodeMcpConfigEditDraft;
+  peerSuggestions?: readonly string[];
+  onSaveConfig?: (plan: NodeMcpEditPlan) => Promise<NodeMcpSaveOutcome>;
   refreshing?: boolean;
   readOnly?: boolean;
   testID?: string;
@@ -188,11 +199,25 @@ export function NodeMcpHealthCard({
   onRestart,
   onRefresh,
   onOpenPermissions,
+  editAvailability,
+  initialEditDraft,
+  peerSuggestions,
+  onSaveConfig,
   refreshing = false,
   readOnly = false,
   testID = 'node-mcp-health-card',
 }: NodeMcpHealthCardProps) {
   const { t } = useTranslation();
+  const [editing, setEditing] = useState(false);
+  const [saveSuccessNotice, setSaveSuccessNotice] = useState<string | null>(null);
+
+  const canEnterEdit = !readOnly && Boolean(editAvailability?.canEditAny && initialEditDraft && onSaveConfig);
+  const showDisabledEditHint = !readOnly && Boolean(editAvailability && !editAvailability.canEditAny && editAvailability.disabledReasonKey);
+
+  useEffect(() => {
+    if (!canEnterEdit && editing) setEditing(false);
+  }, [canEnterEdit, editing]);
+
   const tone = statusTone(view.mcp.status);
   const checkedShort = formatMcpCheckedAtShort(view.mcp.checkedAt);
   const phaseLabel = view.mcp.phase === 'session_init'
@@ -210,11 +235,27 @@ export function NodeMcpHealthCard({
 
   const failedSoft = mixHex(colors.card, colors.failed, 0.12);
   const blockedSoft = mixHex(colors.card, colors.blocked, 0.13);
+  const runningSoft = mixHex(colors.card, colors.running, 0.12);
+  const accentSoft = mixHex(colors.card, colors.accent, 0.14);
   const accentText = pickAccessibleColor(colors.accent, colors.card, 4.5, colors.text);
+  const accentTextOnSoft = pickAccessibleColor(colors.accent, accentSoft, 4.5, colors.text);
+  const runningTextOnSoft = pickAccessibleColor(colors.running, runningSoft, 4.5, colors.text);
   const dangerTextOnSoft = pickAccessibleColor(colors.failed, failedSoft, 4.5, colors.text);
   const warnTextOnSoft = pickAccessibleColor(colors.blocked, blockedSoft, 4.5, colors.text);
   const secondaryText = pickAccessibleColor(colors.textSecondary, colors.card, 4.5, colors.text);
   const halfWidthStyle = compact ? staticStyles.cellFull : staticStyles.cellHalf;
+
+  const handleSave = async (plan: NodeMcpEditPlan): Promise<NodeMcpSaveOutcome> => {
+    if (!onSaveConfig) {
+      return { ok: false, errorKind: 'unsupported', rawError: 'No save handler', partialApplied: [] };
+    }
+    const outcome = await onSaveConfig(plan);
+    if (outcome.ok) {
+      setEditing(false);
+      setSaveSuccessNotice(outcome.requiresRestart ? t('nodeMcp.edit.savedRestart') : t('nodeMcp.edit.savedOk'));
+    }
+    return outcome;
+  };
 
   return (
     <View
@@ -250,35 +291,108 @@ export function NodeMcpHealthCard({
               {t('nodeMcp.toolCount', { count: view.mcp.totalTools })}
             </Text>
           ) : null}
-          <View style={[staticStyles.miniTag, { backgroundColor: colors.subtleFill, borderColor: colors.border }]}>
-            <Text style={{ color: secondaryText, fontSize: 11, fontWeight: weight.medium }}>
-              {t('nodeMcp.readOnlyTag')}
-            </Text>
-          </View>
-        </View>
-        {onRefresh ? (
-          <Pressable
-            testID="node-mcp-refresh-btn"
-            accessibilityRole="button"
-            accessibilityLabel={t('nodeMcp.refreshA11y')}
-            disabled={refreshing}
-            onPress={onRefresh}
-            style={({ pressed }) => [
-              staticStyles.refreshBtn,
+          <View
+            testID="node-mcp-mode-tag"
+            style={[
+              staticStyles.miniTag,
               {
-                borderColor: colors.border,
-                backgroundColor: pressed ? colors.rowActive : colors.subtleFill,
-                opacity: refreshing ? 0.55 : 1,
+                backgroundColor: editing ? accentSoft : colors.subtleFill,
+                borderColor: editing ? colors.accent : colors.border,
               },
             ]}
           >
-            <Ionicons name="refresh-outline" size={13} color={colors.textSecondary} />
-            <Text style={{ color: colors.textSecondary, fontSize: typeScale.small, fontWeight: weight.medium }}>
-              {t('nodeMcp.refresh')}
+            <Text style={{ color: editing ? accentTextOnSoft : secondaryText, fontSize: 11, fontWeight: weight.medium }}>
+              {editing
+                ? t('nodeMcp.edit.tagEditing')
+                : canEnterEdit
+                  ? t('nodeMcp.edit.tagEditable')
+                  : t('nodeMcp.readOnlyTag')}
             </Text>
-          </Pressable>
-        ) : null}
+          </View>
+        </View>
+        <View style={staticStyles.headerActions}>
+          {!readOnly && editAvailability ? (
+            <Pressable
+              testID="node-mcp-edit-btn"
+              accessibilityRole="button"
+              disabled={!canEnterEdit}
+              onPress={() => {
+                setSaveSuccessNotice(null);
+                setEditing(prev => !prev);
+              }}
+              style={({ pressed }) => [
+                staticStyles.refreshBtn,
+                {
+                  borderColor: editing ? colors.accent : colors.border,
+                  backgroundColor: editing ? accentSoft : pressed ? colors.rowActive : colors.subtleFill,
+                  opacity: !canEnterEdit ? 0.5 : 1,
+                },
+              ]}
+            >
+              <Ionicons
+                name={editing ? 'close-outline' : 'create-outline'}
+                size={13}
+                color={editing ? accentTextOnSoft : canEnterEdit ? accentText : colors.textMuted}
+              />
+              <Text
+                style={{
+                  color: editing ? accentTextOnSoft : canEnterEdit ? accentText : colors.textMuted,
+                  fontSize: typeScale.small,
+                  fontWeight: weight.strong,
+                }}
+              >
+                {editing ? t('nodeMcp.edit.closeBtn') : t('nodeMcp.edit.openBtn')}
+              </Text>
+            </Pressable>
+          ) : null}
+          {onRefresh ? (
+            <Pressable
+              testID="node-mcp-refresh-btn"
+              accessibilityRole="button"
+              accessibilityLabel={t('nodeMcp.refreshA11y')}
+              disabled={refreshing}
+              onPress={onRefresh}
+              style={({ pressed }) => [
+                staticStyles.refreshBtn,
+                {
+                  borderColor: colors.border,
+                  backgroundColor: pressed ? colors.rowActive : colors.subtleFill,
+                  opacity: refreshing ? 0.55 : 1,
+                },
+              ]}
+            >
+              <Ionicons name="refresh-outline" size={13} color={colors.textSecondary} />
+              <Text style={{ color: colors.textSecondary, fontSize: typeScale.small, fontWeight: weight.medium }}>
+                {t('nodeMcp.refresh')}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
       </View>
+
+      {showDisabledEditHint && editAvailability?.disabledReasonKey ? (
+        <Text testID="node-mcp-edit-disabled-reason" style={{ color: colors.textMuted, fontSize: 11, lineHeight: 16 }}>
+          {t(editAvailability.disabledReasonKey)}
+        </Text>
+      ) : null}
+
+      {saveSuccessNotice ? (
+        <View
+          testID="node-mcp-save-success"
+          style={[
+            staticStyles.successBanner,
+            {
+              backgroundColor: runningSoft,
+              borderColor: mixHex(colors.border, colors.running, 0.35),
+            },
+          ]}
+        >
+          <Ionicons name="checkmark-circle" size={15} color={colors.running} />
+          <Text style={{ color: runningTextOnSoft, fontSize: typeScale.small, lineHeight: 17, flex: 1 }}>
+            {saveSuccessNotice}
+          </Text>
+        </View>
+      ) : null}
 
       {/* Red alert + one-click recovery banner when MCP is missing or degraded */}
       {view.mcp.isAlert ? (
@@ -381,8 +495,19 @@ export function NodeMcpHealthCard({
       {/* Divider */}
       <View style={[staticStyles.divider, { backgroundColor: colors.border }]} />
 
-      {/* Read-only active config fields: channels, permission_mode, peer_allowlist, uploadAllowlist, flags */}
-      <View style={staticStyles.grid}>
+      {/* Inline visual editor (PR5b) OR read-only active config grid (PR5a) */}
+      {editing && canEnterEdit && editAvailability && initialEditDraft ? (
+        <NodeMcpConfigEditor
+          initialDraft={initialEditDraft}
+          availability={editAvailability}
+          compact={compact}
+          peerSuggestions={peerSuggestions}
+          onSave={handleSave}
+          onCancel={() => setEditing(false)}
+          onReload={onRefresh}
+        />
+      ) : (
+        <View style={staticStyles.grid}>
         {/* 1. Permission mode */}
         <View testID="node-mcp-field-permission-mode" style={[staticStyles.cell, halfWidthStyle]}>
           <View style={staticStyles.fieldLabelRow}>
@@ -556,12 +681,17 @@ export function NodeMcpHealthCard({
           )}
         </View>
       </View>
+      )}
 
       {/* Footer note */}
       <Text testID="node-mcp-footer-note" style={{ color: colors.textMuted, fontSize: 11, lineHeight: 16 }}>
-        {view.configRevision !== null
-          ? t('nodeMcp.footerNote', { rev: view.configRevision })
-          : t('nodeMcp.footerNoteNoRev')}
+        {canEnterEdit
+          ? (view.configRevision !== null
+            ? t('nodeMcp.footerNoteEditable', { rev: view.configRevision })
+            : t('nodeMcp.footerNoteEditableNoRev'))
+          : (view.configRevision !== null
+            ? t('nodeMcp.footerNote', { rev: view.configRevision })
+            : t('nodeMcp.footerNoteNoRev'))}
       </Text>
     </View>
   );
@@ -589,6 +719,21 @@ const makeStaticStyles = () => StyleSheet.create({
     flexWrap: 'wrap',
     minWidth: 0,
     flexShrink: 1,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    flexWrap: 'wrap',
+  },
+  successBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.item,
+    borderWidth: 1,
   },
   statusPill: {
     flexDirection: 'row',

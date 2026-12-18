@@ -2832,7 +2832,15 @@ export interface UpdateNodeConfigRequest {
   nodeId: string;
   baseRevision: number;
   /** #4099：modelVariant 省略=不改档、null=清除、string=选档（序列化见 node-variant-patch.buildConfigPatch）。 */
-  patch: { model?: string; flags?: Record<string, unknown>; modelVariant?: string | null; agent?: string; /** admin 2026-11-21：运行时切换（与 CLI `node edit --runtime` 同一字段）。 */ runtime?: string };
+  patch: {
+    model?: string;
+    channels?: string[];
+    flags?: Record<string, unknown>;
+    modelVariant?: string | null;
+    agent?: string;
+    /** admin 2026-11-21：运行时切换（与 CLI `node edit --runtime` 同一字段）。 */
+    runtime?: string;
+  };
 }
 
 export type UpdateNodeConfigResult =
@@ -2849,6 +2857,7 @@ export const updateNodeConfig = async (cfg: HubConfig, req: UpdateNodeConfigRequ
   }
   if (typeof req.patch.model === 'string') patch.model = req.patch.model;
   if (typeof req.patch.runtime === 'string' && req.patch.runtime.trim()) patch.runtime = req.patch.runtime.trim();
+  if (Array.isArray(req.patch.channels)) patch.channels = req.patch.channels;
   if (req.patch.flags && typeof req.patch.flags === 'object') patch.flags = req.patch.flags;
   // #4099：只有显式给出 modelVariant 才写（省略=不改档，null=清除）—— 语义集中在 buildConfigPatch
   if (Object.prototype.hasOwnProperty.call(req.patch, 'modelVariant')) {
