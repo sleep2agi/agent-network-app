@@ -142,6 +142,34 @@ export interface Session extends TurnCapabilityReport {
   queue_depth?: number | null;
   /** #6012 — node supports direct `.anet/local-attachments/` relative-path attachment reading. */
   local_attachments_capable?: boolean;
+  /** #6385 / #6389 — optional MCP server health snapshot when projected on `/api/status`. */
+  mcp_health?: NodeMcpHealthSnapshot | null;
+  /** #6387 / #6389 — optional node channels when projected on `/api/status`. */
+  channels?: string | string[] | null;
+}
+
+/** #6385 / #6389 — Antigravity ACP / remote MCP server health snapshot (matches agent-node `AgyMcpHealthSummary`). */
+export type NodeMcpServerStatus = 'healthy' | 'degraded' | 'missing' | 'unknown';
+
+export interface NodeMcpServerHealth {
+  name: string;
+  transport?: 'http' | 'stdio' | 'unknown' | string | null;
+  status: NodeMcpServerStatus | string;
+  connected?: boolean | null;
+  tool_count?: number | null;
+  has_send_task?: boolean | null;
+  reason?: string | null;
+  error?: string | null;
+}
+
+export interface NodeMcpHealthSnapshot {
+  status: NodeMcpServerStatus | string;
+  checked_at?: string | null;
+  phase?: 'session_init' | 'session_reuse' | string | null;
+  reused_warm?: boolean | null;
+  session_id_prefix?: string | null;
+  commhub?: NodeMcpServerHealth | null;
+  servers?: NodeMcpServerHealth[] | null;
 }
 
 export type AgyQuotaWindow = 'weekly' | '5h';
@@ -557,6 +585,8 @@ function rememberSessions(cfg: HubConfig, sessions: Session[] | undefined, now =
           codex_model_source: s.codex_model_source !== undefined ? s.codex_model_source : prev.codex_model_source,
           grok_quota: s.grok_quota !== undefined ? s.grok_quota : prev.grok_quota,
           opencode_usage: s.opencode_usage !== undefined ? s.opencode_usage : prev.opencode_usage,
+          mcp_health: s.mcp_health !== undefined ? s.mcp_health : prev.mcp_health,
+          channels: s.channels !== undefined ? s.channels : prev.channels,
         }
       : s;
     const rec = { session: merged, at: now };
@@ -694,6 +724,10 @@ export interface HubNode extends TurnCapabilityReport {
   hostname?: string | null;
   /** /api/nodes 带的节点配置文件路径（真机路径）；只用来显示工作目录，缺失就不显示。 */
   config_path?: string | null;
+  /** #6387 / #6389 — Hub `/api/nodes` 投影的节点通信通道（如 `"server:commhub"` 或字符串数组）。 */
+  channels?: string | string[] | null;
+  /** #6385 / #6389 — 可选 MCP 健康快照（若 Hub 顶层投影）。 */
+  mcp_health?: NodeMcpHealthSnapshot | null;
   role?: string | null;
   /** Authorized governance grade (e.g. D4/D3/D2/D1) when projected by Hub; omitted on legacy Hubs. */
   grade?: string | null;
@@ -784,8 +818,10 @@ export interface HubNode extends TurnCapabilityReport {
     context_usage?: OpencodeUsageSnapshot | null;
     model?: string | null;
     role?: string | null;
-    channels?: unknown[];
+    channels?: unknown[] | string | null;
     flags?: Record<string, unknown>;
+    /** #6385 / #6389 — agent-node 心跳上报的 MCP 健康快照。 */
+    mcp_health?: NodeMcpHealthSnapshot | null;
     /** 节点上报的 OpenCode serve 地址（loopback）。多数节点还没报 → 界面写「端口未上报」。 */
     opencode_server?: string | null;
     external_secret_server?: boolean;
@@ -2647,6 +2683,9 @@ export interface NodeConfigRead {
   model_variant?: string | null;
   /** #4099：节点是否显式声明可写档位（server gate：config_snapshot.opencode_variant_config_capable === true）。 */
   variant_capable?: boolean;
+  /** #6385 / #6389 — 若新版 Hub 在 /api/nodes/:id/config 投影 MCP 健康快照或 channels。 */
+  mcp_health?: NodeMcpHealthSnapshot | null;
+  channels?: string | string[] | null;
 }
 
 /** null = hub 没有这个接口(404/501/非 JSON);其它失败抛错(调用方按「读失败」处理)。 */
@@ -2778,6 +2817,14 @@ export const fetchNodeConfig = async (cfg: HubConfig, nodeId: string): Promise<N
       const snap = (d as { config_snapshot?: { opencode_variant_config_capable?: unknown } }).config_snapshot;
       return snap?.opencode_variant_config_capable === true;
     })(),
+    mcp_health: (d as any).mcp_health && typeof (d as any).mcp_health === 'object' && !Array.isArray((d as any).mcp_health)
+      ? ((d as any).mcp_health as NodeMcpHealthSnapshot)
+      : ((d as any).mcp_health === null ? null : undefined),
+    channels: Array.isArray((d as any).channels)
+      ? (d as any).channels.filter((c: unknown): c is string => typeof c === 'string')
+      : typeof (d as any).channels === 'string'
+        ? (d as any).channels
+        : ((d as any).channels === null ? null : undefined),
   };
 };
 
