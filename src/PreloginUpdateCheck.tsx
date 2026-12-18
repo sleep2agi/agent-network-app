@@ -18,11 +18,10 @@ export default function PreloginUpdateCheck() {
   if (!isAndroid && !(Platform.OS === 'web' && (globalThis as any).__TAURI_INTERNALS__)) {
     return <Text style={{ color: colors.textMuted, fontSize: 12, textAlign: 'center' }}>v{APP_VERSION}</Text>;
   }
-  const options = { currentVersion: APP_VERSION, now: Date.now() };
+  const options = { currentVersion: APP_VERSION, now: Date.now(), en, versionShown: true };
   const row = isAndroid
     ? describeAndroidUpdateRow(android, { ...options, lastCheckedAt: androidUpdateLastCheckedAt() })
     : describeUpdateRow(desktop, { ...options, lastCheckedAt: desktopUpdateLastCheckedAt() });
-  const label = en && row.label === '检查更新' ? 'Check for updates' : row.label;
   const color = row.tone === 'danger' ? colors.failed : row.tone === 'accent' ? colors.accent : colors.textSecondary;
   return (
     <View testID="prelogin-update" style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 4, paddingTop: 6, borderTopWidth: 1, borderTopColor: colors.border }}>
@@ -39,9 +38,9 @@ export default function PreloginUpdateCheck() {
           else void checkDesktopUpdate(undefined, { manual: true });
         }}
       >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', maxWidth: '100%', gap: 7 }}>
           {row.busy ? <ActivityIndicator size="small" color={color} /> : null}
-          <Text testID="prelogin-update-result" style={{ color, fontSize: 13, textAlign: 'center' }}>{label}</Text>
+          <Text testID="prelogin-update-result" accessibilityLiveRegion="polite" style={{ color, flexShrink: 1, fontSize: 13, textAlign: 'center' }}>{row.label}</Text>
         </View>
         {row.detail ? <Text style={{ color: colors.textMuted, fontSize: 12, textAlign: 'center' }}>{row.detail}</Text> : null}
       </Pressable>

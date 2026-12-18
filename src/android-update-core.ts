@@ -1,5 +1,5 @@
 import { downloadEta, formatEta } from './download-eta';
-import { describeUpdateRow, formatCheckedAt, type UpdateRowView } from './update-check-state';
+import { describeUpdateRow, type UpdateRowOptions, type UpdateRowView } from './update-check-state';
 import type { UpdateRoute } from './update-route';
 
 /**
@@ -375,21 +375,20 @@ export const UNKNOWN_SOURCES_SETTINGS_DATA = `package:${ANDROID_PACKAGE}`;
 /** 设置页「软件更新」那一行(安卓)。检查阶段与桌面端同一套文案;下载/安装阶段点一下就把弹窗叫回来。 */
 export function describeAndroidUpdateRow(
   state: AndroidUpdateState,
-  opts: { currentVersion: string; lastCheckedAt?: number; now: number },
+  opts: UpdateRowOptions,
 ): UpdateRowView {
+  const { en } = opts;
   switch (state.kind) {
-    case 'up-to-date': {
-      // 「已是最新版本 v0.2.117」+「刚刚检查」。哪个来源回答的只留在内部,不展示。
-      const base = describeUpdateRow({ kind: 'up-to-date' }, opts);
-      return { ...base, detail: formatCheckedAt(opts.lastCheckedAt, opts.now) };
-    }
+    case 'up-to-date':
+      return describeUpdateRow({ kind: 'up-to-date' }, opts);
     case 'error': {
       // 走到这里 = 国内镜像也没连上(镜像通的时候根本不问 GitHub)。说清楚是哪两个都不行,以及大概多久恢复。
       if (/GitHub (403|429) rate-limited/.test(state.message)) {
         const mins = state.rateLimitResetAt ? Math.max(1, Math.ceil((state.rateLimitResetAt - opts.now) / 60_000)) : undefined;
         return {
-          label: '检查更新失败：国内镜像连不上,GitHub 又被限流(同一网络出口每小时 60 次)',
-          detail: mins ? `约 ${mins} 分钟后恢复,可点击重试` : '请稍后点击重试',
+          label: en ? 'Mirror unreachable and GitHub rate limit reached' : '检查更新失败：国内镜像连不上,GitHub 又被限流(同一网络出口每小时 60 次)',
+          detail: en ? (mins ? `Try again in about ${mins} min` : 'Try again later')
+            : (mins ? `约 ${mins} 分钟后恢复,可点击重试` : '请稍后点击重试'),
           tone: 'danger', busy: false, actionable: true,
         };
       }
@@ -397,21 +396,27 @@ export function describeAndroidUpdateRow(
     }
     case 'available':
       return describeUpdateRow({ kind: 'available', version: state.version, notes: state.notes }, opts);
-    case 'downloading':
-      if (state.verifying) return { label: `正在校验 v${state.version} 安装包`, detail: '点击查看进度', tone: 'accent', busy: true, actionable: true };
-      {
-        // 剩余时长:有开始时间就能算(安卓更新是 77 MB 级,只给百分比用户没法判断还要多久)。
-        const eta = downloadEta(state.written ?? 0, state.total, state.startedAt ? Date.now() - state.startedAt : 0);
-        const left = formatEta(eta.etaSeconds);
-        return {
-          label: `正在下载 v${state.version}${state.percent == null ? '' : ` ${state.percent}%`}${left ? ` · 剩余约 ${left}` : ''}`,
-          detail: '点击查看进度', tone: 'accent', busy: true, actionable: true,
-        };
-      }
+    case 'downloading': {
+      const detail = en ? 'View progress' : '点击查看进度';
+      if (state.verifying) return {
+        label: en ? `Verifying v${state.version}` : `正在校验 v${state.version} 安装包`, detail, tone: 'accent', busy: true, actionable: true,
+      };
+      const eta = downloadEta(state.written ?? 0, state.total, state.startedAt ? opts.now - state.startedAt : 0);
+      const left = formatEta(eta.etaSeconds, en);
+      const remaining = left ? (en ? ` · About ${left} left` : ` · 剩余约 ${left}`) : '';
+      const row = describeUpdateRow({ kind: 'downloading', version: state.version, percent: state.percent }, opts);
+      return { ...row, label: row.label + remaining, detail, actionable: true };
+    }
     case 'download-error':
-      return { label: `下载失败：${state.message}`, detail: '点击重试或在浏览器中下载', tone: 'danger', busy: false, actionable: true };
+      return {
+        label: en ? 'Download failed' : `下载失败：${state.message}`,
+        detail: en ? 'Try again or use your browser' : '点击重试或在浏览器中下载', tone: 'danger', busy: false, actionable: true,
+      };
     case 'ready':
-      return { label: `v${state.version} 安装包已下载`, detail: '点击安装', tone: 'accent', busy: false, actionable: true };
+      return {
+        label: en ? `v${state.version} downloaded` : `v${state.version} 安装包已下载`,
+        detail: en ? 'Install' : '点击安装', tone: 'accent', busy: false, actionable: true,
+      };
     case 'checking':
       return describeUpdateRow({ kind: 'checking' }, opts);
     case 'idle':

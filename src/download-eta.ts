@@ -15,11 +15,12 @@ export function downloadEta(received: number, total: number | undefined, elapsed
 }
 
 /** 「剩余约 1 分 20 秒」/「剩余约 8 秒」；拿不到总量时返回 null（卡片只显示已下载量）。 */
-export function formatEta(seconds: number | null): string | null {
+export function formatEta(seconds: number | null, en = false): string | null {
   if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return null;
-  if (seconds < 1) return '不到 1 秒';
-  if (seconds < 60) return `${Math.round(seconds)} 秒`;
+  if (seconds < 1) return en ? '<1s' : '不到 1 秒';
+  if (seconds < 60) return en ? `${Math.round(seconds)}s` : `${Math.round(seconds)} 秒`;
   const m = Math.floor(seconds / 60), s = Math.round(seconds % 60);
+  if (en) return s ? `${m}m ${s}s` : `${m}m`;
   return s ? `${m} 分 ${s} 秒` : `${m} 分`;
 }
 
