@@ -2,6 +2,18 @@ import { registerTranslations } from './i18n';
 
 // 节点职责介绍(admin 2026-11-15)。
 export const nodeDescTranslations = {
+  'nodeOverview.title': ['节点概览', 'Overview'],
+  'nodeOverview.details': ['节点信息', 'Node details'],
+  'nodeOverview.hostname': ['主机名', 'Hostname'],
+  'nodeOverview.copy': ['复制{label}', 'Copy {label}'],
+  'nodeOverview.updated': ['最后更新 · {time}', 'Updated · {time}'],
+  'nodeOverview.more': ['更多信息（{count}）', 'More details ({count})'],
+  'nodeOverview.collapse': ['收起更多信息', 'Fewer details'],
+  'nodeOverview.openTasks': ['查看任务记录', 'View task history'],
+  'nodeOverview.addIntro': ['添加职责介绍', 'Add responsibilities'],
+  'nodeOverview.copyAlias': ['复制别名', 'Copy alias'],
+  'nodeOverview.copyDiag': ['复制诊断', 'Copy diagnostics'],
+  'nodeOverview.copied': ['已复制', 'Copied'],
   'nodeDesc.title': ['职责介绍', 'Responsibilities'],
   'nodeDesc.hint': ['给其他节点和同事看的：它负责什么、能干什么、什么事找它。别的节点派活前会读到。规则文件（AGENTS.md）是它给自己看的，不一样。', 'For other nodes and people: what it owns, what it can do, when to ask it. Other nodes read this before handing it work. The rules file (AGENTS.md) is for the node itself.'],
   'nodeDesc.editHint': ['告诉同事这个节点负责什么。', 'Tell teammates what this node is responsible for.'],
