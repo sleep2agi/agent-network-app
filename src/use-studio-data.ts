@@ -45,6 +45,7 @@ export interface UseStudioDataOptions {
 }
 
 export interface StudioDataState {
+  resolvedNetworkId: string | null;
   selectedOrgId: string;
   setSelectedOrgId: (orgId: string) => void;
   orgOptions: StudioOrgOption[];
@@ -559,6 +560,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
   }, [loadBase, selectedOrgId]);
 
   return {
+    resolvedNetworkId,
     selectedOrgId,
     setSelectedOrgId,
     orgOptions,

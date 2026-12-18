@@ -1,17 +1,27 @@
 // #6329 + #6330 + #6331 + #6349 (parent #6289) — Independent Desktop Collaboration Studio screen.
 // Locked to deep-space dark tactical visual styling (STUDIO_PALETTE) regardless of App light/dark theme.
 // 100% pure real-time LIVE system (zero replay controls, zero demo notices, zero coupling to OrgWorkspace).
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import type { HubConfig } from './api';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-studio';
+import StudioPanoramaCanvas from './StudioPanoramaCanvas';
 import StudioProjectBoard from './StudioProjectBoard';
 import StudioRightHud from './StudioRightHud';
 import StudioScreenPreviewModal from './StudioScreenPreviewModal';
 import StudioTopologyCanvas from './StudioTopologyCanvas';
 import StudioOverview from './StudioOverview';
+import {
+  EMPTY_PANORAMA_SELECTION,
+  fetchStudioPermissionCheck,
+  swapPanoramaSelection,
+  swapPermissionOutcome,
+  type PanoramaPairSelection,
+  type PanoramaPermissionUiState,
+} from './studio-panorama-interaction';
+import type { PanoramaStatusFilter, PanoramaTeamDisc } from './studio-panorama-model';
 import { studioLayout } from './studio-layout';
 import { buildStudioTopology, computeStudioProgressStages } from './studio-canvas-model';
 import {
@@ -20,6 +30,7 @@ import {
   type StudioBoardFilter,
 } from './studio-hud-board-model';
 import {
+  STUDIO_ALL_ORG_ID,
   filterStudioOrgOptions,
   createDefaultStudioExternalAdapters,
   type StudioExternalAdapter,
@@ -60,6 +71,15 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   const [boardFilter, setBoardFilter] = useState<StudioBoardFilter>('all');
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [previewPageId, setPreviewPageId] = useState<string | null>(null);
+  // #6414: All-network default panorama entry with instant fallback switch & stateful team drill-down.
+  const [allViewMode, setAllViewMode] = useState<'panorama' | 'classic'>('panorama');
+  const [panoramaSearch, setPanoramaSearch] = useState('');
+  const [panoramaFilter, setPanoramaFilter] = useState<PanoramaStatusFilter>('all');
+  const [panoramaSelection, setPanoramaSelection] = useState<PanoramaPairSelection>(EMPTY_PANORAMA_SELECTION);
+  const [drilledFromPanorama, setDrilledFromPanorama] = useState(false);
+  const [permissionState, setPermissionState] = useState<PanoramaPermissionUiState>({ phase: 'idle' });
+  const savedPanoramaRef = useRef<{ search: string; filter: PanoramaStatusFilter; selection: PanoramaPairSelection } | null>(null);
+  const pendingDrillRef = useRef(false);
 
   const allLabel = t('studio.orgAll');
   const effectiveAdapters = useMemo(
@@ -75,13 +95,16 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
 
   // Clear selections when switching organizations so stale highlights never persist.
   useEffect(() => {
+    const isDrill = pendingDrillRef.current;
+    pendingDrillRef.current = false;
     setSelectedMemberId(null);
     setSelectedCardId(null);
     setBoardFilter('all');
     setPreviewPageId(null);
     setTopSearch('');
     setPane('map');
-    setGraphMode(null);
+    setGraphMode(isDrill ? 'full' : null);
+    if (!isDrill && data.selectedOrgId !== STUDIO_ALL_ORG_ID) setDrilledFromPanorama(false);
     setShowResults(false);
     onSelectMember?.(null);
   }, [data.selectedOrgId, onSelectMember]);
@@ -152,11 +175,70 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
     return topology.allNodes.filter(n => [n.displayName, n.alias, n.code, n.member.role]
       .some(value => value?.toLowerCase().includes(query))).slice(0, 6);
   }, [topSearch, topology]);
+  const isAllOrg = data.selectedOrgId === STUDIO_ALL_ORG_ID;
+  const showPanorama = isAllOrg && !data.externalSnapshot && allViewMode === 'panorama';
   const largeNetwork = topology.allNodes.length > 24 && !data.externalSnapshot;
   const empty = data.externalStatus === 'idle' && !data.externalSnapshot && !topology.allNodes.length && !boardItems.length && !data.liveFlowEvents.length;
   // A failed initial poll gets one automatic retry before the hook reports an error.
   const awaitingFirstPoll = Boolean(cfg.serverUrl && cfg.token && !data.lastUpdatedAt && !data.error);
   const recent = graphMode ? graphMode === 'recent' : largeNetwork;
+
+  // Read-only Hub permission check when both A and B stars are selected in Panorama (#6414 + Hub #6417).
+  const permFromId = showPanorama ? panoramaSelection.nodeAId : null;
+  const permToId = showPanorama ? panoramaSelection.nodeBId : null;
+  useEffect(() => {
+    if (!permFromId || !permToId) {
+      setPermissionState({ phase: 'idle' });
+      return;
+    }
+    if (
+      permissionState.phase === 'ready'
+      && permissionState.outcome.kind === 'ok'
+      && permissionState.outcome.fromNodeId === permFromId
+      && permissionState.outcome.toNodeId === permToId
+    ) {
+      return;
+    }
+    const ctrl = new AbortController();
+    setPermissionState({ phase: 'loading', fromNodeId: permFromId, toNodeId: permToId });
+    void fetchStudioPermissionCheck(cfg, permFromId, permToId, {
+      networkId: data.resolvedNetworkId,
+      signal: ctrl.signal,
+    }).then(outcome => {
+      if (!ctrl.signal.aborted) setPermissionState({ phase: 'ready', outcome });
+    });
+    return () => ctrl.abort();
+  }, [permFromId, permToId, cfg.serverUrl, cfg.token, cfg.networkId, data.resolvedNetworkId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleEnterTeamFromPanorama = useCallback((team: PanoramaTeamDisc) => {
+    if (team.isUngrouped) return;
+    savedPanoramaRef.current = {
+      search: panoramaSearch,
+      filter: panoramaFilter,
+      selection: panoramaSelection,
+    };
+    pendingDrillRef.current = true;
+    setDrilledFromPanorama(true);
+    setGraphMode('full');
+    data.setSelectedOrgId(team.id);
+  }, [panoramaSearch, panoramaFilter, panoramaSelection, data.setSelectedOrgId]);
+
+  const handleBackToPanorama = useCallback(() => {
+    const saved = savedPanoramaRef.current;
+    setDrilledFromPanorama(false);
+    setAllViewMode('panorama');
+    if (saved) {
+      setPanoramaSearch(saved.search);
+      setPanoramaFilter(saved.filter);
+      setPanoramaSelection(saved.selection);
+    }
+    data.setSelectedOrgId(STUDIO_ALL_ORG_ID);
+  }, [data.setSelectedOrgId]);
+
+  const handleSwapPanoramaPair = useCallback(() => {
+    setPanoramaSelection(prev => swapPanoramaSelection(prev));
+    setPermissionState(prev => (prev.phase === 'ready' ? { phase: 'ready', outcome: swapPermissionOutcome(prev.outcome) } : prev));
+  }, []);
   const tabs = [
     { id: 'map', label: t('studio.mapTab') },
     { id: 'board', label: t('studio.boardTab') },
@@ -206,7 +288,29 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
     setPreviewPageId(pageId);
   }, []);
 
-  const mapControls = topology.allNodes.length > 0 && !data.loading && (largeNetwork || graphMode !== null) ? (
+  const allViewToggle = isAllOrg && !data.externalSnapshot && topology.allNodes.length > 0 && !data.loading ? (
+    <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: radius.control, padding: 3,
+      backgroundColor: P.inputBg, borderWidth: 1, borderColor: P.border }}>
+      {(['panorama', 'classic'] as const).map(mode => {
+        const active = allViewMode === mode;
+        return (
+          <Pressable key={mode} accessibilityRole="tab" accessibilityState={{ selected: active }}
+            testID={`studio-view-${mode}`} onPress={() => setAllViewMode(mode)}
+            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', height: 28, gap: 5,
+              paddingHorizontal: 9, borderRadius: radius.item,
+              backgroundColor: active ? P.cardHoverBg : pressed ? P.blueSoft : 'transparent' })}>
+            <Ionicons name={mode === 'panorama' ? 'planet-outline' : 'git-network-outline'}
+              size={14} color={active ? P.cyan : P.textSecondary} />
+            <Text style={{ color: active ? P.textBright : P.textSecondary, fontSize: 12, fontWeight: active ? '600' : '500' }}>
+              {t(mode === 'panorama' ? 'studio.viewPanorama' : 'studio.viewClassic')}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  ) : null;
+
+  const mapControls = !showPanorama && topology.allNodes.length > 0 && !data.loading && (largeNetwork || graphMode !== null) ? (
     <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: wide ? 0 : 12, gap: 12,
       height: wide ? 36 : 44 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: radius.control, padding: 3,
@@ -291,6 +395,28 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
             <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={13} color={P.cyan} />
           </Pressable>
 
+          {drilledFromPanorama && !isAllOrg && (
+            <Pressable
+              testID="studio-back-panorama"
+              accessibilityRole="button"
+              onPress={handleBackToPanorama}
+              style={({ pressed }) => ({
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 5,
+                minHeight: 32,
+                paddingHorizontal: 10,
+                borderRadius: radius.item,
+                borderWidth: 1,
+                borderColor: P.cyanBorder,
+                backgroundColor: pressed ? P.cardHoverBg : P.cyanSoft,
+              })}
+            >
+              <Ionicons name="arrow-back-outline" size={14} color={P.cyan} />
+              <Text style={{ color: P.cyan, fontSize: 12, fontWeight: '600' }}>{t('studio.backToPanorama')}</Text>
+            </Pressable>
+          )}
+          {wide && allViewToggle}
           {wide && mapControls}
           {wide && <View style={{ flex: 1 }} />}
           <View
@@ -684,7 +810,12 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
             <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
               {(wide || pane === 'map') && (
                 <View testID="studio-canvas-zone" style={{ flex: 1, minHeight: 0, backgroundColor: P.canvasBg }}>
-                  {!wide && mapControls}
+                  {!wide && (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, paddingHorizontal: 12, paddingTop: 6 }}>
+                      {allViewToggle}
+                      {mapControls}
+                    </View>
+                  )}
                   {data.loading ? (
                     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
                       <ActivityIndicator color={P.cyan} />
@@ -709,6 +840,22 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                         </Text>
                       </View>
                     </View>
+                  ) : showPanorama ? (
+                    <StudioPanoramaCanvas
+                      members={data.members}
+                      orgData={data.orgData}
+                      liveFlowEvents={data.liveFlowEvents}
+                      liveFlowEdges={data.liveFlowEdges}
+                      searchQuery={panoramaSearch}
+                      onSearchQueryChange={setPanoramaSearch}
+                      statusFilter={panoramaFilter}
+                      onStatusFilterChange={setPanoramaFilter}
+                      selection={panoramaSelection}
+                      onSelectionChange={setPanoramaSelection}
+                      permissionState={permissionState}
+                      onSwapPair={handleSwapPanoramaPair}
+                      onSelectTeam={handleEnterTeamFromPanorama}
+                    />
                   ) : recent ? (
                     <StudioOverview topology={topology}
                       selectedId={selectedMemberId ?? boardHighlight?.ownerNodeId ?? searchHighlightNodeId}

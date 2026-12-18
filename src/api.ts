@@ -695,6 +695,9 @@ export interface HubNode extends TurnCapabilityReport {
   /** /api/nodes 带的节点配置文件路径（真机路径）；只用来显示工作目录，缺失就不显示。 */
   config_path?: string | null;
   role?: string | null;
+  /** Authorized governance grade (e.g. D4/D3/D2/D1) when projected by Hub; omitted on legacy Hubs. */
+  grade?: string | null;
+  governance?: { grade?: string | null } | null;
   /** 节点显式归属的部门(Hub nodes.department_id;/api/nodes 已带)。旧 Hub 没有 ⇒ undefined。 */
   department_id?: string | null;
   /** 节点主人(Hub nodes.owner_user_id;/api/nodes 已带)。权限「只有主人 / 本部门」靠它写收件名单。 */

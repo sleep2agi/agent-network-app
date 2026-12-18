@@ -39,6 +39,8 @@ export interface StudioMember {
   progressPct: number;
   code?: string | null;
   role?: string | null;
+  /** Authorized governance grade (e.g. D4/D3/D2/D1) when available; never inferred from message volume. */
+  grade?: string | null;
   ownerUserId?: string | null;
   avatarUrl?: string | null;
   groupId?: string | null;
@@ -316,6 +318,31 @@ function detectFaultReason(lifecycle?: string | null, sessionStatus?: string | n
   return null;
 }
 
+function extractAuthorizedGrade(node: Pick<HubNode, 'grade' | 'governance'>): string | null {
+  const raw = (node.governance?.grade ?? node.grade ?? '').trim();
+  return raw || null;
+}
+
+/** Parse explicit D4/D3/D2/D1 rank (4..1); returns 0 when grade is absent or unrecognized. */
+export function parseStudioGradeRank(grade?: string | null): number {
+  const m = typeof grade === 'string' ? /\bD([1-4])\b/i.exec(grade.trim()) : null;
+  return m ? Number(m[1]) : 0;
+}
+
+/** Sort department members by authorized grade D4 -> D3 -> D2 -> D1, leaving ungraded after graded. */
+export function compareStudioMembersByGrade(
+  a: Pick<StudioMember, 'grade' | 'status' | 'displayName' | 'nodeId'>,
+  b: Pick<StudioMember, 'grade' | 'status' | 'displayName' | 'nodeId'>,
+): number {
+  const ga = parseStudioGradeRank(a.grade);
+  const gb = parseStudioGradeRank(b.grade);
+  if (ga !== gb) return gb - ga;
+  const statusRank = (s: StudioMemberStatus) => (s === 'working' ? 0 : s === 'online' ? 1 : s === 'idle' ? 2 : 3);
+  return statusRank(a.status) - statusRank(b.status)
+    || a.displayName.localeCompare(b.displayName, 'zh')
+    || a.nodeId.localeCompare(b.nodeId);
+}
+
 /** Merge Hub nodes + live status sessions and filter by the selected organization subtree. */
 export function normalizeStudioMembers(
   nodes: readonly HubNode[],
@@ -364,6 +391,7 @@ export function normalizeStudioMembers(
       model: n.model ?? sess?.model ?? null,
       progressPct,
       role: n.role ?? null,
+      grade: extractAuthorizedGrade(n),
       ownerUserId: n.owner_user_id ?? null,
       avatarUrl: n.avatar_url ?? null,
       statusDetail: sess?.task?.trim() ? sess.task.trim().slice(0, 32) : null,
