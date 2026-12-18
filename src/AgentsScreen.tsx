@@ -175,6 +175,7 @@ export default function AgentsScreen({
   onOpenGroup,
   selectedGroup,
   compact = false,
+  sidebar = compact,
   narrow = false,
   selectedAlias,
   pinnedAliases = [],
@@ -209,6 +210,8 @@ export default function AgentsScreen({
   /** 当前打开的群(group_id),行高亮。 */
   selectedGroup?: string;
   compact?: boolean;
+  /** Desktop + tablet split views share the window backdrop. Standalone phone lists use cards. */
+  sidebar?: boolean;
   /** Android / tablet two-pane narrow mode (<= 210 dp, down to 180 dp): avatar + alias only, hides search & previews. */
   narrow?: boolean;
   selectedAlias?: string;
@@ -230,8 +233,13 @@ export default function AgentsScreen({
   const narrowAvatarSize = Math.min(rowGeom().avatar, ds(34));
   const rowAvatarSize = isNarrow ? narrowAvatarSize : rowGeom().avatar;
   const glass = useGlassChrome();
+  // #6420: both the header and every virtualized row paint a group shell.
+  // Leave those shells clear in a sidebar, even before a conversation is selected.
+  const groupFill = sidebar ? 'transparent' : colors.card;
+  const groupSurface = sidebar ? colors.bg : colors.card;
+  const contactFill = sidebar ? 'transparent' : colors.bg;
   const phoneField = {
-    backgroundColor: themeMode() === 'light' ? colors.card : colors.subtleFill,
+    backgroundColor: themeMode() === 'light' ? groupSurface : colors.subtleFill,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
     borderRadius: radius.pill,
@@ -1156,7 +1164,7 @@ export default function AgentsScreen({
         {...({ 'aria-selected': selected } as any)}
         accessibilityLabel={t('people.a11y', { name: p.name }) + presenceA11y}
         onPress={() => onOpenPerson?.(p)}
-        style={({ pressed }) => [rowStyles.row, isNarrow && rowStyles.rowNarrow, { backgroundColor: selected ? colors.rowActive : pressed ? colors.rowHover : colors.bg }]}
+        style={({ pressed }) => [rowStyles.row, isNarrow && rowStyles.rowNarrow, sidebar && rowStyles.sidebarRow, { backgroundColor: selected ? colors.rowActive : pressed ? colors.rowHover : contactFill }]}
       >
         <View style={[rowStyles.avatar, isNarrow && { width: narrowAvatarSize, height: narrowAvatarSize }]}>
           <HumanAvatar hubUrl={cfg.serverUrl} token={cfg.token} person={p} size={rowAvatarSize} fixedSize />
@@ -1230,7 +1238,7 @@ export default function AgentsScreen({
         {...({ 'aria-selected': selected } as any)}
         accessibilityLabel={t('group.a11y', { name: g.name })}
         onPress={open}
-        style={({ pressed }) => [rowStyles.row, isNarrow && rowStyles.rowNarrow, { backgroundColor: selected ? colors.rowActive : pressed ? colors.rowHover : colors.bg }]}
+        style={({ pressed }) => [rowStyles.row, isNarrow && rowStyles.rowNarrow, sidebar && rowStyles.sidebarRow, { backgroundColor: selected ? colors.rowActive : pressed ? colors.rowHover : contactFill }]}
       >
         <View style={[rowStyles.avatar, isNarrow && { width: narrowAvatarSize, height: narrowAvatarSize }]}>
           <GroupAvatar size={rowAvatarSize} fixedSize />
@@ -1280,6 +1288,7 @@ export default function AgentsScreen({
         style={({ pressed, hovered }: any) => [
           rowStyles.row,
           isNarrow && rowStyles.rowNarrow,
+          sidebar && rowStyles.sidebarRow,
           // 菜单开着时,被按住的那一行保持按压/悬停态的底色(微信同款:看得出菜单是对哪一行的)。
           { backgroundColor: selected ? colors.rowActive : pressed ? colors.groupedRowPressed : (hovered || menuFor?.alias === item.alias) ? colors.rowHover : (phoneDeptCards || mobileGlowActive()) ? 'transparent' : colors.bg },
         ]}
@@ -1297,7 +1306,7 @@ export default function AgentsScreen({
           </View>
           <View
             testID={`agent-dot-${item.alias}`}
-            style={[rowStyles.dot, { backgroundColor: colors[model.status.dot], borderColor: selected ? colors.rowActive : phoneDeptCards ? colors.card : rowBg }]}
+            style={[rowStyles.dot, { backgroundColor: colors[model.status.dot], borderColor: selected ? colors.rowActive : phoneDeptCards ? groupSurface : rowBg }]}
           />
         </View>
         <View style={rowStyles.body}>
@@ -1358,7 +1367,7 @@ export default function AgentsScreen({
     outerInset,
     compactListPadX: spacing.sm,
   });
-  const activeTabBg = themeMode() === 'dark' ? colors.rowActive : colors.card;
+  const activeTabBg = themeMode() === 'dark' ? colors.rowActive : groupSurface;
   const activeTabTextColor = pickAccessibleOnSurfaces(colors.text, [activeTabBg], 4.5, colors.text);
   const inactiveTabTextColor = pickAccessibleOnSurfaces(
     colors.textSecondary,
@@ -1374,19 +1383,19 @@ export default function AgentsScreen({
   );
   const groupHeaderMetaColor = pickAccessibleOnSurfaces(
     colors.textSecondary,
-    [colors.card, colors.rowHover, colors.groupedRowPressed],
+    [groupSurface, colors.rowHover, colors.groupedRowPressed],
     4.5,
     colors.text,
   );
   const groupHeaderChevronColor = pickAccessibleOnSurfaces(
     colors.textSecondary,
-    [colors.card, colors.rowHover, colors.groupedRowPressed],
+    [groupSurface, colors.rowHover, colors.groupedRowPressed],
     3.0,
     colors.text,
   );
   const groupHeaderFocusRingColor = pickAccessibleOnSurfaces(
     colors.accent,
-    [colors.card, colors.rowHover],
+    [groupSurface, colors.rowHover],
     3.0,
     colors.text,
   );
@@ -1648,6 +1657,7 @@ export default function AgentsScreen({
         <NeedsYouBar
           cfg={cfg}
           compact={compact}
+          surface={groupSurface}
           horizontalInset={outerInset}
           belowTabs={showTabs}
           inlineTabs={inlineNeedsYou ? conversationTabs : null}
@@ -1739,7 +1749,7 @@ export default function AgentsScreen({
                 {
                   marginHorizontal: cardMarginH,
                   marginTop: cardTopMargin,
-                  backgroundColor: colors.card,
+                  backgroundColor: groupFill,
                 },
               ]}
             >
@@ -1917,7 +1927,7 @@ export default function AgentsScreen({
             useCardChrome && {
               marginHorizontal: cardMarginH,
               marginTop: cardTopMargin,
-              backgroundColor: colors.card,
+              backgroundColor: groupFill,
             },
           ]}
         >
@@ -2215,7 +2225,7 @@ export default function AgentsScreen({
                 isBottomCap && rowStyles.cardCapBottom,
                 {
                   marginHorizontal: cardMarginH,
-                  backgroundColor: colors.card,
+                  backgroundColor: groupFill,
                 },
               ]}
             >
@@ -2253,7 +2263,7 @@ export default function AgentsScreen({
                 isBottomCap && rowStyles.cardCapBottom,
                 {
                   marginHorizontal: cardMarginH,
-                  backgroundColor: colors.card,
+                  backgroundColor: groupFill,
                 },
               ]}
             >
@@ -2619,6 +2629,7 @@ const makeRowStyles = () => ({
     paddingHorizontal: rowGeom().padX,
     paddingVertical: rowGeom().padY,
   },
+  sidebarRow: { borderRadius: radius.control },
   rowNarrow: {
     paddingHorizontal: ds(10),
     paddingVertical: ds(7),
