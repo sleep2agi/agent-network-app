@@ -4,6 +4,8 @@
 // 不同(改密码 vs 等网络/查地址),必须结构可分(kind),不许合并成一句「登录失败」。
 // witnessed-red:pre-fix 两种失败同为 {ok:false,error:<散文>},结构不可分(已录红)。
 
+import { isLoopbackHost } from './provider-create-options';
+
 export type LoginFailureKind = 'bad-url' | 'unreachable' | 'bad-credentials' | 'server-error';
 
 export interface LoginFailureCopy {
@@ -62,6 +64,13 @@ export function normalizeServerUrl(raw: string): { ok: true; url: string } | { o
     return { ok: false, kind: 'bad-url' };
   }
   return { ok: true, url: u };
+}
+
+/** Advisory only. Keep local test Hubs, tunnels and ordinary sign-in available. */
+export function showPhoneLoopbackHint(raw: string, os: string): boolean {
+  if (os !== 'android' && os !== 'ios') return false;
+  const normalized = normalizeServerUrl(raw);
+  return normalized.ok && isLoopbackHost(new URL(normalized.url).hostname.replace(/\.$/, ''));
 }
 
 /** 把 login() 的失败原料分类成 kind。

@@ -49,8 +49,8 @@ import { ensureMachineAliases, machineAliasFor, subscribeMachineAliases } from '
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
 import './i18n-users';
-import { agentsEmptyKind, isRestrictedIn } from './user-admin';
-import { fetchAuthMe } from './user-admin-api';
+import { agentsEmptyKind, firstAgentActions, isRestrictedIn, pickDefaultNetworkId } from './user-admin';
+import { fetchAuthMe, forgetAuthMeFor } from './user-admin-api';
 import { applyMemberPresence, noteHumanUsernames, PEOPLE_GROUP_KEY, peopleRows, personPresence, shownPeople, type Human, type PersonPresence, type PersonRow } from './human-dm';
 import { fetchHumans } from './human-dm-api';
 import { applyConversationTabToGroups, applyGroupEvent, groupRows, groupSubtitle, shownGroups, type GroupRow } from './group-chat';
@@ -155,7 +155,7 @@ import { descriptionByAlias } from './node-description';
 import { getSharedTaskTimeResolver, recallAgentQuery, recallAgentScroll, recallLiveSessions, rememberAgentQuery, rememberAgentScroll, rememberLiveSessions, shouldApplyDiskSessionsCache } from './warm-resume-state';
 import { agentListInitialRenderCount, shouldPersistAgentScroll } from './edge-swipe-back-model';
 import NeedsYouBar from './NeedsYouBar';
-import { GuideEntry } from './GuidedSetupControls';
+import { FirstAgentHint } from './GuidedSetupControls';
 
 // 受限成员的空态文案比「还没有 agent」长,窄屏会折行:居中并留出与列表同宽的边距。
 const restrictedEmptyCopy = () => ({ textAlign: 'center' as const, paddingHorizontal: spacing.xl });
@@ -166,6 +166,7 @@ export default function AgentsScreen({
   onOpenChat,
   onOpenPicker,
   onGuide,
+  onEmptyScope,
   onOpenNodeDetail,
   onOpenCodexLoginNode,
   onOpenSkillReview,
@@ -190,6 +191,7 @@ export default function AgentsScreen({
   /** #338 — top-right `+` opens the host_supervisor picker modal. */
   onOpenPicker: () => void;
   onGuide?: () => void;
+  onEmptyScope?: (scope: string | null) => void;
   /** 会话行菜单里的「节点详情」(2026-09-26 起长按改成弹菜单,以前长按直接进这里)。
    *  没有 onTogglePin 的列表(桌面「服务器 → 节点」)没有菜单,长按仍直接进节点详情。
    *  `onPress` remains the high-frequency path to chat and is NOT changed (通信龙 red-line 71ee862d). */
@@ -322,7 +324,9 @@ export default function AgentsScreen({
     setQueryState(recallAgentQuery(queryScope));
   }, [queryScope]);
   // 多用户 Agent 权限:当前网络里我是不是受限成员(只看管理员分配的 Agent)。决定空列表说什么。
-  const [restricted, setRestricted] = useState(false);
+  const [access, setAccess] = useState<{ scope: string; restricted: boolean; create: boolean; plan: boolean } | null>(null);
+  const restricted = access?.scope === queryScope && access.restricted;
+  const [accessRetry, setAccessRetry] = useState(0);
   const [selfUserId, setSelfUserId] = useState<string | undefined>(undefined);
   // 部门分组用的网络:登录档案里没有 networkId(手机上的旧登录)时,用 /api/auth/me 的当前网络补上。
   // admin 2026-11-16「手机端的组织架构没出来」:手机列表的「分组 · 部门」退回了前缀分组。
@@ -336,14 +340,15 @@ export default function AgentsScreen({
     let live = true;
     void fetchAuthMe(cfg).then(me => {
       if (!live) return;
-      setRestricted(isRestrictedIn(me, cfg.networkId));
+      const network = cfg.networkId || pickDefaultNetworkId(me);
+      setAccess({ scope: queryScope, restricted: isRestrictedIn(me, network), ...firstAgentActions(me, cfg.networkId) });
       setSelfUserId(me?.user?.user_id ?? undefined);
       setOrgNetworkId(cfg.networkId || (me as any)?.current_network || me?.networks?.[0]?.network_id || undefined);
       const net = (me?.networks ?? []).find(n => n.network_id === cfg.networkId);
       setManagedDepts({ ids: managedDepartmentIds(me, cfg.networkId), networkName: net?.network_name ?? '' });
     }).catch(() => {});
     return () => { live = false; };
-  }, [cfg.serverUrl, cfg.token, cfg.networkId, preview]);
+  }, [cfg.serverUrl, cfg.token, cfg.networkId, preview, queryScope, accessRetry]);
   // 人员(hub#2086):同网络的其他人 + 各自私信未读。旧 hub 没有这些接口 → 空,区块不出现。
   const [people, setPeople] = useState<PersonRow[]>([]);
   // 组织架构(board #419):有部门、且有人分了部门时,「人员」按部门分小组(部门路径做小标题,未分配的最后)。
@@ -807,6 +812,12 @@ export default function AgentsScreen({
   const groupsSectionHRef = useRef<number | null>(null);
   // 节点职责/签名摘要（#5501）、创建谱系（#5975）与 Antigravity 额度（#6022）：复用 /api/nodes，不依赖是否配置了组织部门。
   const hasSessions = sessions.length > 0;
+  const emptyWorkspace = !loading && !failed && !hasSessions && !registeredRows.length && !q && !filtering && effectiveTab === 'all';
+  const canAddFirst = access?.scope === queryScope && access.create && !restricted;
+  const showAdd = !emptyWorkspace || !onGuide || canAddFirst;
+  useEffect(() => {
+    onEmptyScope?.(emptyWorkspace ? queryScope : null);
+  }, [emptyWorkspace, queryScope, onEmptyScope]);
   useEffect(() => {
     if (preview) return;
     let alive = true;
@@ -1480,9 +1491,9 @@ export default function AgentsScreen({
           </Text>
           {/* 分组视图切换(0.477):一眼看出现在按什么分区,点一下换另一种;选择按设备记住。 */}
           <ToggleGroupBy groupBy={viewGroupBy} open={groupMenuOpen} onToggle={() => setGroupMenuOpen(v => !v)} prefixFallback={viewGroupBy === 'department' && !deptTreeView} />
-          <Pressable onPress={onOpenPicker} hitSlop={10} accessibilityLabel="新建节点" style={({ pressed }) => [styles.addBtn, pressed && { opacity: 0.6 }]}>
+          {showAdd && <Pressable onPress={onOpenPicker} hitSlop={10} accessibilityLabel="新建节点" style={({ pressed }) => [styles.addBtn, pressed && { opacity: 0.6 }]}>
             <Ionicons name="add" size={24} color={colors.accent} />
-          </Pressable>
+          </Pressable>}
         </View>
         {groupMenuOpen ? <GroupByOptions groupBy={viewGroupBy} onPress={selectGroupBy} onClose={() => setGroupMenuOpen(false)} /> : null}
         {sessions.length > 10 || searchOpen || query ? (
@@ -1523,10 +1534,10 @@ export default function AgentsScreen({
                 <>
                   <View pointerEvents="none" style={[rowStyles.phoneToolsSurface, phoneField]} />
                   <ToggleGroupBy groupBy={viewGroupBy} open={groupMenuOpen} onToggle={() => setGroupMenuOpen(v => !v)} prefixFallback={viewGroupBy === 'department' && !deptTreeView} phoneStyle />
-                  <View pointerEvents="none" style={[rowStyles.phoneToolDivider, { backgroundColor: colors.border }]} />
+                  {showAdd && <View pointerEvents="none" style={[rowStyles.phoneToolDivider, { backgroundColor: colors.border }]} />}
                 </>
               ) : null}
-              <Pressable
+              {showAdd && <Pressable
                 testID="agents-create-node"
                 onPress={onOpenPicker}
                 accessibilityRole="button"
@@ -1538,7 +1549,7 @@ export default function AgentsScreen({
                     <Ionicons name="add" size={21} color={colors.accent} />
                   </View>
                 )}
-              </Pressable>
+              </Pressable>}
             </View>
           </View>
           {!isNarrow && groupMenuOpen ? <GroupByOptions groupBy={viewGroupBy} onPress={selectGroupBy} onClose={() => setGroupMenuOpen(false)} /> : null}
@@ -2152,6 +2163,14 @@ export default function AgentsScreen({
           </View>
         )
       ) : registeredRows.length > 0 ? null :
+        !q && !filtering && hiddenSessions.length > 0 ? null :
+        emptyWorkspace && onGuide ? (
+          <FirstAgentHint compact={compact} restricted={restricted} refreshing={refreshing}
+            canManage={canAddFirst}
+            canPlan={access?.scope === queryScope && access.plan}
+            onGuide={onGuide} onOpenPicker={onOpenPicker}
+            onRefresh={() => { forgetAuthMeFor(cfg); setAccessRetry(n => n + 1); setRefreshing(true); void load(); }} />
+        ) :
         // 搜不到时必须说出"为什么空",否则用户分不清「搜挂了」和「真没有」
         // ——空白屏是这两种情况唯一相同的表现。加载中/加载失败在上面的
         // early return 里已经各自有屏,走到这里必然是"数据到了但没有匹配"。
@@ -2164,7 +2183,6 @@ export default function AgentsScreen({
               ? `已在 ${sessions.length} 个 agent 里搜过(支持拼音 zf、node_id n_xxx、模型名如 deepseek、runtime 如 codex、状态如离线;也认 model= / runtime= / status= / node_id= / net=12 / agent=2.5 这些前缀写法,以及 missing/未上报 查模型清单)`
               : restricted && !filtering ? t('agents.restrictedHint') : '用右上角 + 新建一个'}
           </Text>
-          {!q && !filtering && !restricted && onGuide && <View style={{ padding: 16, width: '100%', alignItems: 'center' }}><GuideEntry compact={compact} onPress={onGuide} /></View>}
           {q ? (
             <Pressable style={styles.retryBtn} onPress={() => setQuery('')}>
               <Text style={styles.retryBtnText}>清空搜索</Text>

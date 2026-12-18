@@ -431,6 +431,7 @@ export default function HostSupervisorPickerScreen({
 
   // ── 4. True empty list (count === 0) ──
   if (daemons.length === 0) {
+    const localHub = cfg.profileId === LOCAL_HUB_PROFILE_ID && isTauriDesktop();
     return (
       <View style={styles.root}>
         <Header onBack={handleBack} showBack={paneShowsBack(desktop)} title="选服务器" focusRingColor={rowFocusRing} {...headerRefresh} />
@@ -451,16 +452,16 @@ export default function HostSupervisorPickerScreen({
             <View testID="picker-empty" style={styles.stateCard}>
               <Text style={styles.stateTitle}>还没有服务器</Text>
               <Text style={styles.stateBody}>
-                {shouldCollapsePickerCli(cfg.profileId === LOCAL_HUB_PROFILE_ID && isTauriDesktop())
+                {localHub
                   ? `请优先使用上方本机服务卡片完成启动，就绪后可${pointer ? '点「刷新」' : '下拉刷新'}查看。`
-                  : `在目标机器运行初始化命令即可接入，接入后可${pointer ? '点右上角「刷新」' : '下拉刷新'}查看。`}
+                  : `服务器可以是你的电脑。在电脑端登录同一个 Hub，点「+」并启动本机服务，再回到这里${pointer ? '点右上角「刷新」' : '下拉刷新'}。`}
               </Text>
-              {shouldCollapsePickerCli(cfg.profileId === LOCAL_HUB_PROFILE_ID && isTauriDesktop()) ? (
+              {!desktop || shouldCollapsePickerCli(localHub) ? (
                 <View style={styles.cliDisclosureWrap}>
                   <Pressable
                     testID="picker-cli-disclosure-toggle"
                     accessibilityRole="button"
-                    accessibilityState={{ expanded: cliDisclosureOpen }}
+                    accessibilityState={{ expanded: cliDisclosureOpen }} aria-expanded={cliDisclosureOpen}
                     onPress={() => setCliDisclosureOpen(v => !v)}
                     style={({ hovered, focused }: any) => [
                       styles.cliDisclosureToggle,
@@ -473,7 +474,7 @@ export default function HostSupervisorPickerScreen({
                       size={15}
                       color={resolveChevronColor()}
                     />
-                    <Text style={styles.cliDisclosureText}>高级排查：手动命令行接入</Text>
+                    <Text style={styles.cliDisclosureText}>用命令行接入电脑</Text>
                   </Pressable>
                   {cliDisclosureOpen ? (
                     <View testID="picker-cli-disclosure-body" style={{ width: '100%', marginTop: 8 }}>

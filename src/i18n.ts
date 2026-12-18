@@ -22,7 +22,7 @@ const tables: TranslationTable = {
   'nav.server': ['服务器', 'Server'],
   'nav.scheduled': ['定时任务', 'Schedules'],
   'chat.empty': ['选择一个 agent 开始聊天', 'Select an agent to start chatting'],
-  'chat.emptyHint': ['会话显示在右侧，列表始终保留', 'Chat opens on the right; your conversation list stays visible'],
+  'chat.emptyHint': ['从左侧打开 Agent，选一个示例或直接告诉它你的目标。', 'Open an Agent on the left, then choose an example or describe your goal.'],
   'chat.reportedModel': ['节点上报：{model}', 'Node-reported: {model}'],
   'chat.modelCatalogSeeBelow': ['模型目录见下方「节点模型」区（同一份受权读取，不重复查询）', 'Model catalog is in the node-model section below (same authorized read, no duplicate query)'],
   'chat.forkNoNodeId': ['此会话尚未关联可配置的节点，暂时无法切换模型', 'This session is not linked to a configurable node yet. Model switching is unavailable.'],

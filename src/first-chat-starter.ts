@@ -1,16 +1,5 @@
-// #6242 — 空会话首次对话一键只读验证短任务定义与显示/首回判定（纯逻辑，零 react-native 依赖）。
-
-export interface FirstChatStarterSpec {
-  readonly badge: string;
-  readonly title: string;
-  readonly subtitle: string;
-  readonly taskPreviewTitle: string;
-  readonly taskPreviewBody: string;
-  readonly ctaLabel: string;
-  readonly footnote: string;
-  /** 点击一键发送时实际发出的只读验证短任务（明确不改文件、任意空目录可执行）。 */
-  readonly prompt: string;
-}
+// #6242 / #6408 — empty chat actions. Only the explicit read-only check sends a task.
+import { statusGroupOf } from './agent-list-grouping';
 
 export const READONLY_STARTER_PROMPT_ZH =
   '【只读验证】请不要修改、创建或删除任何文件。直接检查当前工作目录状态（是否为空目录）并确认你的运行时与基础环境信息，用 3 条简短要点回复我，让我确认连接已就绪。';
@@ -18,30 +7,50 @@ export const READONLY_STARTER_PROMPT_ZH =
 export const READONLY_STARTER_PROMPT_EN =
   '[Read-only check] Do not modify, create, or delete any files. Check the current working directory status (including whether it is empty) and confirm your runtime and basic environment info, then reply in 3 short bullet points so I can verify everything is ready.';
 
-export function starterTaskForLanguage(lang: 'zh' | 'en', alias: string): FirstChatStarterSpec {
-  const safeAlias = alias.trim() || 'Agent';
-  if (lang === 'en') {
-    return {
-      badge: 'Read-only · No file edits · Works in empty folders',
-      title: `Start your first chat with ${safeAlias}`,
-      subtitle: 'Run a quick read-only check in any empty directory and get your first verified reply in ~10 seconds.',
-      taskPreviewTitle: 'Quick read-only verification task',
-      taskPreviewBody: 'Inspects current working directory status & runtime info without changing any files, and replies in 3 short bullets.',
-      ctaLabel: 'Send read-only check',
-      footnote: 'Or type any message below to start right away.',
-      prompt: READONLY_STARTER_PROMPT_EN,
-    };
-  }
-  return {
-    badge: '只读验证 · 不改文件 · 空目录可用',
-    title: `和 ${safeAlias} 开始首次对话`,
-    subtitle: '无需准备代码仓库，在任意空目录都能一键验证，约 10 秒拿到首条有效回复。',
-    taskPreviewTitle: '只读环境验证短任务',
-    taskPreviewBody: '核查当前工作目录状态（含空目录）与运行时环境信息，明确不修改任何文件，并用 3 条简短要点回复。',
-    ctaLabel: '一键发送只读验证任务',
-    footnote: '也可以直接在下方输入框发送任何内容。',
+export function starterTaskForLanguage(lang: 'zh' | 'en', alias: string) {
+  const name = alias.trim() || 'Agent';
+  return lang === 'en' ? {
+    title: `Chat with ${name}`,
+    subtitle: 'Pick an example to edit, then send it when ready.',
+    viewer: 'You have read-only access. Ask an admin for permission to send messages.',
+    editing: 'Describe what you need and the format you want. Send it when ready.',
+    offline: 'This Agent is unavailable. Check that its computer is on and connected to the Hub, or draft a message for later.',
+    busy: 'This Agent is busy. You can draft a message while you wait.',
+    examples: [
+      { id: 'plan', label: 'Plan a project', text: 'Help me plan a product launch. List three steps and the result of each step.' },
+      { id: 'write', label: 'Draft a post', text: 'Draft a post about using ANet to control a computer from a phone. Do not publish.' },
+    ],
+    ctaLabel: 'Send read-only check',
+    preview: 'Ask about the working folder and runtime without changing files.',
+    prompt: READONLY_STARTER_PROMPT_EN,
+  } : {
+    title: `和 ${name} 聊聊`,
+    subtitle: '点一个示例填入输入框，改好后再发送。',
+    viewer: '你的账号只能查看对话。想发消息，请联系管理员开通权限。',
+    editing: '说清想做什么、希望得到什么结果，确认后再发送。',
+    offline: '节点暂不可用。请检查电脑是否开机、节点是否连上 Hub。你可以先写好草稿。',
+    busy: '节点正在忙，可以先写好草稿，等它忙完再发。',
+    examples: [
+      { id: 'plan', label: '拆解任务', text: '我要准备一场产品发布会。请拆成 3 个步骤，列出每一步要交付什么。' },
+      { id: 'write', label: '写公众号', text: '写一段公众号开场白，介绍如何用手机指挥电脑上的 AI。只写草稿，不发布。' },
+    ],
+    ctaLabel: '发送只读检查',
+    preview: '让它报告工作目录和运行环境，要求不改文件。',
     prompt: READONLY_STARTER_PROMPT_ZH,
   };
+}
+
+export type StarterAccess = 'pending' | 'viewer' | 'ready';
+
+export function starterActions(status: string, composing: boolean, access: StarterAccess = 'ready') {
+  if (access === 'viewer') return { hint: 'viewer', examples: false, check: false } as const;
+  const group = statusGroupOf(status);
+  const offline = group === '离线' || group === '异常';
+  return {
+    hint: offline ? 'offline' : group === '正在工作' ? 'busy' : composing ? 'editing' : 'subtitle',
+    examples: !composing,
+    check: access === 'ready' && !composing && group === '在线',
+  } as const;
 }
 
 /**

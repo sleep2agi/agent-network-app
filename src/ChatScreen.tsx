@@ -133,7 +133,7 @@ import { canAnnotateDraftItem, replaceDraftAttachment } from './image-annotator-
 import { getHubStorageSnapshot } from './hub-storage';
 import { checkPickedOversize, effectiveHubUploadMaxBytes, VIDEO_EXT_RE } from './media-picker-model';
 import { attachmentsFromClipboard, isTauriDesktop, releaseClipboardAttachment } from './clipboard-attachment';
-import { conversationDraftKey, stashDraftAttachments, takeDraftAttachments, useComposerDraft } from './composer-drafts';
+import { composerDrafts, conversationDraftKey, draftTextFor, stashDraftAttachments, takeDraftAttachments, useComposerDraft } from './composer-drafts';
 import { pointerUi } from './pointer-ui';
 import { attachmentsFromFiles, filesFromTransfer, plusPressAction, transferHasFiles } from './desktop-file-intake';
 import { addToDraft, draftCountLabel, draftImageCount, isDraftImage, isDraftVideo, MAX_DRAFT_IMAGES, MAX_UPLOAD_BYTES, oversizeMessage, remainingImageSlots, removeFromDraft, sendBlocker, willCompressBeforeUpload } from './image-draft';
@@ -306,14 +306,14 @@ import {
   type TaskStagePatch,
 } from './chat-waiting-stage';
 import { fetchAuthMe } from './user-admin-api';
-import { pickDefaultNetworkId } from './user-admin';
+import { myNetworkRole, pickDefaultNetworkId, showsCanMessage } from './user-admin';
 import { recallConversation, rememberConversation } from './swr-cache';
 import { chatSearchState, isHighlighted, isStaleSearch, matchCountLabel, searchItems, shouldLoadOlderForSearch, stepHit, type SearchHit } from './chat-search';
 import { extractChatSearchIndex, type ChatSearchSourceMessage, type ChatSearchTab } from './chat-search-media';
 import ChatSearchPanel from './ChatSearchPanel';
 import { ChatOnlyMeEmptyState, ChatOnlyMeToggle } from './ChatOnlyMeControl';
 import { ChatStarterEmptyState } from './ChatStarterEmptyState';
-import { isValidFirstReplyMessage, shouldShowFirstChatStarter, starterTaskForLanguage } from './first-chat-starter';
+import { isValidFirstReplyMessage, shouldShowFirstChatStarter, starterActions, starterTaskForLanguage, type StarterAccess } from './first-chat-starter';
 import { detectClientOs, hasPendingFirstReply, markFirstMessageSent, recordFirstReplyReceived } from './onboarding-funnel';
 import { filterOnlyMeMessages, onlyMeAccountScope, readOnlyMeSync } from './chat-only-me-filter';
 import { loadChatOnlyMe, saveChatOnlyMe } from './storage';
@@ -739,6 +739,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // 旧登录档案缺 cfg.networkId（或从推送通知无 networkId 进入会话）时，用 /api/auth/me 补齐，
   // 避免消息头像身份卡 / 部门选择器直接拿空字符串报错「无法确认发送方身份」。
   const [fallbackNetworkId, setFallbackNetworkId] = useState<string | undefined>();
+  const [starterAccess, setStarterAccess] = useState<StarterAccess>('pending');
   const [senderProfile, setSenderProfile] = useState<{ nodeId?: string; userId?: string; label?: string } | null>(null);
   useEffect(() => { setSenderProfile(null); }, [alias, cfg.networkId, cfg.serverUrl, cfg.profileId, cfg.token]);
   useEffect(() => { setCurrentUserId(undefined); setFallbackNetworkId(undefined); }, [cfg.serverUrl, cfg.profileId, cfg.token]);
@@ -1381,6 +1382,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     let alive = true;
     let attempt = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    setStarterAccess('pending');
     const lookup = () => {
       fetchAuthMe(cfg)
         .then(data => {
@@ -1389,6 +1391,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           setCurrentUserId(data?.user?.user_id);
           // current_network may be an object. Never pass the raw value to a chat or usage query.
           setFallbackNetworkId(pickDefaultNetworkId(data));
+          const role = myNetworkRole(data, cfg.networkId || pickDefaultNetworkId(data));
+          setStarterAccess(showsCanMessage(role) ? 'ready' : 'viewer');
           if (typeof username === 'string' && username.trim()) { setCurrentUsername(username.trim()); return; }
           schedule();
         })
@@ -1400,7 +1404,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     };
     lookup();
     return () => { alive = false; if (timer) clearTimeout(timer); };
-  }, [cfg.serverUrl, cfg.token]);
+  }, [cfg.serverUrl, cfg.token, cfg.networkId]);
 
   // #745:往上翻只拉「比已加载最老一条更早的一页」,接在末尾(inverted 列表的视觉顶部 ⇒ 当前可视区不跳)。
   const loadOlder = async () => {
@@ -3134,9 +3138,22 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     setMessages(prev => [{ content, created_at: new Date().toISOString(), _localId: localId, _pending: true, _imgs: [], _priority: 'normal', _original: false }, ...prev]);
     doSend(content, localId, [], 'normal', false);
   };
-  // #6242 — 空会话一键发送只读验证短任务（不改文件、任意空目录可用，记录脱敏漏斗与首回起点）。
+  // An example is an ordinary editable draft. Recheck refs at press time in case typing
+  // or a voice/attachment handoff overtook the render that showed the examples.
+  const starterComposing = !!draft || attached.length > 0 || voiceBusy || sending;
+  const canStart = () => starterAccess !== 'viewer' && !starterComposing && !draftRef.current && !attachedRef.current.length
+    && composerDrafts.isHydrated() && !draftTextFor(composerDraftKey)
+    && loaded && !messages.length && visibleConversationKeyRef.current === conversationKeyFor;
+  const fillStarterExample = (text: string) => {
+    if (!canStart()) return;
+    draftRef.current = text;
+    setDraft(text);
+    placeCursor(text.length);
+    if (!voiceMode) mainComposerRef.current?.focus();
+  };
+  // Only the explicit read-only check sends immediately and starts first-reply timing.
   const handleSendStarterTask = () => {
-    if (sending) return;
+    if (!canStart() || !starterActions(sessionStatus, starterComposing, starterAccess).check) return;
     const spec = starterTaskForLanguage(currentLanguage(), alias);
     markFirstMessageSent(conversationKeyFor, {
       os: detectClientOs(Platform.OS),
@@ -6467,7 +6484,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       ) : onlyMe && messages.length > 0 && visibleMessages.length === 0 ? (
         <ChatOnlyMeEmptyState hiddenCount={messages.length} onShowAll={() => toggleOnlyMe(false)} />
       ) : shouldShowFirstChatStarter({ loaded, messageCount: messages.length, onlyMe }) ? (
-        <ChatStarterEmptyState alias={alias} sending={sending} onSendStarter={handleSendStarterTask} />
+        <ChatStarterEmptyState alias={alias} status={sessionStatus} composing={starterComposing}
+          access={starterAccess} onExample={fillStarterExample} onSendStarter={handleSendStarterTask} />
       ) : (
         <View style={styles.listViewport}>
         <FlatList

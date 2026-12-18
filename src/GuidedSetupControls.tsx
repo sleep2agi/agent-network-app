@@ -1,5 +1,5 @@
 import { useState, type ComponentProps, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import { colors, radius } from './theme';
@@ -7,6 +7,79 @@ import { t } from './i18n';
 import './i18n-guided-setup';
 
 type Icon = ComponentProps<typeof Ionicons>['name'];
+
+// Explain the route once, in the unused detail pane. Keep it out of the phone list.
+export function FirstMessageRoute() {
+  const route = [
+    ['phone-portrait-outline', 'setup.flowClient'],
+    ['git-network-outline', 'setup.flowHub'],
+    ['desktop-outline', 'setup.flowAgent'],
+  ] as const;
+  return (
+    <ScrollView testID="first-message-route" style={{ flex: 1 }}
+      contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+      <View style={{ width: '100%', maxWidth: 372 }}>
+        <Text accessibilityRole="header" style={{ color: colors.text, fontWeight: '600', fontSize: 22, lineHeight: 30, marginBottom: 24 }}>
+          {t('setup.flowTitle')}
+        </Text>
+        {route.map(([icon, key], i) => (
+          <View key={key} style={{ flexDirection: 'row', gap: 15 }}>
+            <View style={{ alignItems: 'center' }}>
+              <View style={{ backgroundColor: colors.card, borderRadius: radius.control, borderColor: colors.border, borderWidth: 1,
+                width: 42, height: 42, alignItems: 'center', justifyContent: 'center' }}>
+                <Ionicons name={icon} size={22} color={colors.accent} />
+              </View>
+              {i < route.length - 1 && <View style={{ flex: 1, width: 1, backgroundColor: colors.border }} />}
+            </View>
+            <View style={{ flex: 1, gap: 4, paddingBottom: i < route.length - 1 ? 25 : 0 }}>
+              <Text style={{ color: colors.text, fontWeight: '600', fontSize: 16 }}>{t(key)}</Text>
+              <Text style={{ color: colors.textSecondary, fontSize: 14, lineHeight: 21 }}>{t(key + 'Hint')}</Text>
+            </View>
+          </View>
+        ))}
+      </View>
+    </ScrollView>
+  );
+}
+
+// Empty list only. Use the same picker and setup flows as the toolbar.
+export function FirstAgentHint({ compact, restricted, canManage, canPlan, refreshing, onGuide, onOpenPicker, onRefresh }: {
+  compact?: boolean; restricted: boolean; canManage: boolean; canPlan: boolean; refreshing: boolean;
+  onGuide: () => void; onOpenPicker: () => void; onRefresh: () => void;
+}) {
+  return (
+    <View testID={restricted ? 'agents-empty-restricted' : 'agents-empty-none'}
+      style={{ alignSelf: 'center', width: '100%', maxWidth: 440, paddingHorizontal: compact ? 8 : 16, paddingTop: compact ? 24 : 32, gap: 14 }}>
+      <View style={{ gap: 9, alignItems: 'center', paddingHorizontal: 5 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+          <Ionicons name="checkmark-circle" size={16} color={colors.accent} />
+          <Text style={{ color: colors.accent, fontWeight: '600', fontSize: 13 }}>{t('setup.connected')}</Text>
+        </View>
+        <Text accessibilityRole="header" style={{ color: colors.text, fontSize: compact ? 18 : 21, fontWeight: '600', textAlign: 'center' }}>
+          {canManage ? t('setup.addFirst') : restricted ? t('setup.assigned') : t('setup.noAgent')}
+        </Text>
+        <Text style={{ textAlign: 'center', color: colors.textSecondary, fontSize: 14, lineHeight: 21 }}>
+          {canManage ? t('setup.addFirstHint') : restricted ? t('setup.assignedHint') : t('setup.noAgentHint')}
+        </Text>
+      </View>
+      {canManage
+        ? <Action id="add-agent" primary icon="add" label={t(compact ? 'setup.createAgent' : 'setup.pickHost')} onPress={onOpenPicker} />
+        : <Action id="refresh-agents" icon="refresh" label={t('setup.refresh')} onPress={onRefresh} busy={refreshing} />}
+      {canPlan && (
+        <Pressable testID="setup-template-entry" accessibilityRole="button" onPress={onGuide}
+          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 13,
+            backgroundColor: pressed ? colors.tonalBg : colors.card, borderColor: colors.border, borderWidth: 1, borderRadius: radius.surface })}>
+          <Ionicons name="list-outline" size={20} color={colors.accent} />
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text style={{ color: colors.text, fontWeight: '600', fontSize: 14 }}>{t('setup.tryTemplate')}</Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 18 }}>{t('setup.tryTemplateHint')}</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={15} color={colors.textMuted} />
+        </Pressable>
+      )}
+    </View>
+  );
+}
 
 export function GuideEntry({ onPress, compact }: { onPress: () => void; compact?: boolean }) {
   return (
@@ -45,7 +118,7 @@ export function Choice({ id, label, selected, onPress, icon, detail, pill }: {
   id: string; label: string; selected: boolean; onPress: () => void; icon?: Icon; detail?: string; pill?: boolean;
 }) {
   return (
-    <Pressable testID={'setup-' + id} accessibilityRole="radio" accessibilityState={{ checked: selected }}
+    <Pressable testID={'setup-' + id} accessibilityRole="radio" accessibilityState={{ checked: selected }} aria-checked={selected}
       onPress={onPress} style={({ pressed }) => ({ minHeight: 44, flexGrow: pill ? 1 : 0, flexBasis: pill ? '44%' : undefined, maxWidth: '100%',
         flexDirection: 'row', justifyContent: pill ? 'center' : 'flex-start', alignItems: 'center', gap: 10,
         paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderRadius: radius.control,

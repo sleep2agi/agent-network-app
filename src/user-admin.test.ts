@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import {
   ASSIGNABLE_ROLES, accessSummaryText, agentsEmptyKind, groupEditChanged, groupGrantsPayload, groupSelectionFromGrants, validGroupName, groupAgents, selectAgents, selectionState, toggleAgents, aliasOnlyGrants, canManageUsers, filterPickable, grantsChanged, grantsEditable, grantsPayload,
-  initialAccessMode, isRestrictedIn, memberAccessSummary, memberActions, memberSavePlan, pickDefaultNetworkId, prefillOnRestrict,
+  initialAccessMode, firstAgentActions, isRestrictedIn, memberAccessSummary, memberActions, memberSavePlan, pickDefaultNetworkId, prefillOnRestrict,
   selectionFromGrants, setCanMessage, showsCanMessage, toggleAgent, validateNewUser,
   type AuthMe,
 } from './user-admin';
@@ -17,6 +17,13 @@ const ck = (name: string, ok: boolean) => { n++; if (ok) { p++; console.log(`  �
 {
   const net = 'net_a';
   const me = (role: string, memberRole: string, access?: 'all' | 'granted'): AuthMe => ({ user: { role }, networks: [{ network_id: net, member_role: memberRole, agent_access: access }, { network_id: 'net_b', member_role: 'owner' }] });
+  ck('新手 · 只用当前网络权限，不借另一个网络的 owner', !firstAgentActions(me('user', 'member'), net).create);
+  ck('新手 · 有授权的普通成员能先做清单，不能新建节点', firstAgentActions(me('user', 'member', 'granted'), net).plan && !firstAgentActions(me('user', 'member', 'granted'), net).create);
+  ck('新手 · viewer 和未取得身份时隐藏写操作', [me('user', 'viewer'), null].every(v => {
+    const a = firstAgentActions(v, net);
+    return !a.create && !a.plan;
+  }));
+  ck('新手 · 管理员可添加 Agent，缺少目标网络时不引导建卡', firstAgentActions(me('user', 'admin'), net).create && !firstAgentActions(me('user', 'owner'), undefined).plan);
   ck('Hub 管理员(任何网络角色)能管', canManageUsers(me('admin', 'member'), net));
   ck('当前网络 owner 能管', canManageUsers(me('user', 'owner'), net));
   ck('当前网络 admin 能管', canManageUsers(me('user', 'admin'), net));
