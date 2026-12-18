@@ -5,6 +5,14 @@
 export const BUNDLED_RELEASE_BODY: string = [
   "ANet 桌面版有 macOS（Apple Silicon）与 Windows（x64）安装包；Ubuntu 24.04 在提供安装包的版本里才会出现。",
   "",
+  "What's new in 0.2.754:",
+  "- 协同作战台新增全网全景星图，按团队分层展示节点，可一键切回传统视图。",
+  "- 点击团队盘可展开现有拓扑并按 D4 到 D1 排序；点击星点可查看往来记录、关联文件和当前派单权限。",
+  "- 派单权限校验需要 Hub 0.9.10 或更高版本；旧版 Hub 会提示暂未校验，不会根据历史记录推断权限。",
+  "- Token 用量页会按当前可见范围统计总量和占比；没有可见节点时显示空态，单节点无权查看时给出提示。",
+  "- 模型服务商的共享配置不再等待节点列表；读取守护节点失败时会提示刷新。",
+  "- 新手引导会从连接 Hub 到收到第一条回复，按当前进度给出下一步提示。",
+  "",
   "What's new in 0.2.753:",
   "- 桌面会记住窗口缩放比例，也更方便调整文字大小。",
   "- 首次使用时，可以从目标或模板开始创建第一个工作流。",
@@ -3188,6 +3196,7 @@ export const BUNDLED_RELEASE_BODY: string = [
 
 /** Release date (published_at) per version, as far as it was known when this file was generated. */
 export const BUNDLED_RELEASE_DATES: Record<string, string> = {
+  "0.2.753": "2026-12-17T13:24:13Z",
   "0.2.752": "2026-12-17T05:21:34Z",
   "0.2.751": "2026-12-16T16:42:43Z",
   "0.2.750": "2026-12-16T14:16:49Z",
