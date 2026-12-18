@@ -106,6 +106,8 @@ export function TourOverlay({ page, en, close }: { page: string; en: boolean; cl
   const advance = () => index + 1 < steps.length ? setCurrent(steps[index + 1]) : close();
   const back = () => { if (index > 0) setCurrent(steps[index - 1]); };
   useEffect(() => {
+    // A resized or scrolled form may have no visible target. Leave its arrow keys alone.
+    if (!layout || !id) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
       if (event.key === 'ArrowRight' || event.key === 'ArrowLeft' || event.key === 'Escape') {

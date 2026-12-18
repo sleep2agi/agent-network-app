@@ -1603,7 +1603,7 @@ const makeEntryStyles = () => StyleSheet.create({
   root: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, backgroundColor: 'transparent' },
   scrollView: { width: '100%' },
   scrollContent: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 18, paddingHorizontal: 4 },
-  title: { color: colors.text, fontSize: 25, lineHeight: 33, fontWeight: '700', letterSpacing: -0.4 },
+  title: { color: colors.text, fontSize: 25, lineHeight: 33, fontWeight: '600', letterSpacing: -0.4 },
   copy: { color: colors.textSecondary, fontSize: 14, lineHeight: 21 },
   errorBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 11, borderRadius: radius.control, backgroundColor: themeMode() === 'light' ? '#fff1f2' : '#291417', borderWidth: 1, borderColor: themeMode() === 'light' ? '#fecdd3' : '#552329' },
   error: { flex: 1, color: colors.failed, fontSize: 12, lineHeight: 18 },
@@ -2147,7 +2147,9 @@ export function LoginScreen({ onLogin, initialProfile, onCancelReauth, onCancelA
         {
           paddingLeft: 16 + loginSafeInsets.paddingLeft,
           paddingRight: 16 + loginSafeInsets.paddingRight,
-          paddingBottom: loginSafeInsets.paddingBottom,
+          ...(layoutOs() === 'android'
+            ? { paddingBottom: 24 + loginSafeInsets.paddingBottom }
+            : { paddingBottom: loginSafeInsets.paddingBottom }),
         },
       ]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}

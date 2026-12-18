@@ -93,7 +93,7 @@ export function EntryFrame({ page, busy, back, children, simple = false, address
   const { width, wide, tight, guide } = useEntryLayout(simple);
   const brand = <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
     <BrandMark size={wide ? 36 : 28} />
-    <Text style={{ color: colors.text, fontSize: wide ? 23 : 19, fontWeight: '700', letterSpacing: -0.6 }}>ANet</Text>
+    <Text style={{ color: colors.text, fontSize: wide ? 23 : 19, fontWeight: '600', letterSpacing: -0.6 }}>ANet</Text>
   </View>;
   return <View style={{ width: '100%', maxWidth: wide ? 900 : 448, flexDirection: 'row',
     backgroundColor: colors.card, borderRadius: radius.sheet, ...elevated('floating') }}>
