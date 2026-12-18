@@ -52,6 +52,9 @@ import ModalKeyboardAvoider from './ModalKeyboardAvoider';
 import NodeAdoptionControls from './NodeAdoptionControls';
 import { versionPairHint } from './node-version-pair';
 import NodeControlCard from './NodeControlCard';
+import { NodeMcpHealthCard } from './NodeMcpHealthCard';
+import { buildNodeMcpPanelView, type NodeConfigLoadState } from './node-mcp-health-model';
+import './i18n-node-mcp';
 import NodeSessionControl from './NodeSessionControl';
 import { sessionControlTarget } from './node-session-control';
 import { nodeControlView } from './node-control-access';
@@ -79,7 +82,7 @@ import NodeDescriptionCard from './NodeDescriptionCard';
 import PromptPendingCard from './PromptPendingCard';
 import { promptPendingFromNode } from './prompt-pending';
 import { useEdgeSwipeBackOverride } from './edge-swipe-back-store';
-import { fetchHostSupervisors, fetchHubNode, fetchHubNodes, fetchNodeConfig, fetchNodeLifecycleRequest, fetchNodeStatus, peekCachedHubNode, peekCachedHubNodeNames, peekCachedSession, runNodeLifecycleAction, type HostSupervisorDaemon, type HubConfig, type HubNode, type NodeLifecycleAction, type Session } from './api';
+import { fetchHostSupervisors, fetchHubNode, fetchHubNodes, fetchNodeConfig, fetchNodeLifecycleRequest, fetchNodeStatus, peekCachedHubNode, peekCachedHubNodeNames, peekCachedSession, runNodeLifecycleAction, type HostSupervisorDaemon, type HubConfig, type HubNode, type NodeConfigRead, type NodeLifecycleAction, type Session } from './api';
 import { styles } from './app-styles';
 import { colors, onThemeChange, radius, spacing, statusColor, themeMode, type as typeScale, weight } from './theme';
 import { popoutHeaderChrome, type PopoutChrome } from './window-shell';
@@ -609,23 +612,43 @@ export default function NodeDetailScreen({
     return () => { live = false; };
   }, [alias, cfg.networkId, effectiveCfg, effectiveNetworkId]);
 
-  // board #586 —— 手动启动的节点(lifecycle_controllable=false)重启不需要 daemon:节点上报了
-  // config_update_capable 就会自己 exit 75 重启。这个能力只在 GET /api/nodes/:id/config 里有
-  // (/api/nodes 的列表把 config_snapshot 去掉了),所以进「危险操作」时单独读一次。
-  // undefined = 读取中,null = Hub 没这个接口或读失败(按不支持说)。
-  const [configUpdateCapable, setConfigUpdateCapable] = useState<boolean | null | undefined>(undefined);
+  // board #586 / #6389 —— 「概览」「危险操作」「密钥」都需要从 GET /api/nodes/:id/config 读取
+  // config_update_capable、flags（含 uploadAllowlist）及可选 mcp_health/channels。
+  // 统一在这里按 nodeId 读取一次并缓存到 nodeConfig，避免重复请求。
+  const [nodeConfig, setNodeConfig] = useState<NodeConfigRead | null>(null);
+  const [nodeConfigState, setNodeConfigState] = useState<NodeConfigLoadState>('idle');
+  const [nodeConfigRefreshSeq, setNodeConfigRefreshSeq] = useState(0);
+  const configTargetNodeId = node?.node_id ?? (state.kind === 'ready' ? (state.session.node_id ?? null) : null);
   const handStartedNodeId = node?.lifecycle_controllable === false ? node.node_id : null;
-  // board #694 / #5505 —— 「概览」「危险操作」「密钥」都需要知道节点能否自己重启。
   const onDangerTab = activeSection === 'danger' || activeSection === 'overview' || activeSection === 'secrets';
   useEffect(() => {
-    setConfigUpdateCapable(undefined);
-    if (!handStartedNodeId || !onDangerTab) return;
+    setNodeConfig(null);
+    if (!configTargetNodeId || !onDangerTab) {
+      setNodeConfigState('idle');
+      return;
+    }
     let live = true;
-    fetchNodeConfig(effectiveCfg, handStartedNodeId)
-      .then(c => { if (live) setConfigUpdateCapable(c ? c.config_update_capable : null); })
-      .catch(() => { if (live) setConfigUpdateCapable(null); });
+    setNodeConfigState('loading');
+    fetchNodeConfig(effectiveCfg, configTargetNodeId)
+      .then(c => {
+        if (!live) return;
+        setNodeConfig(c);
+        setNodeConfigState(c ? 'loaded' : 'unavailable');
+      })
+      .catch(() => {
+        if (!live) return;
+        setNodeConfig(null);
+        setNodeConfigState('error');
+      });
     return () => { live = false; };
-  }, [effectiveCfg, handStartedNodeId, onDangerTab]);
+  }, [effectiveCfg, configTargetNodeId, onDangerTab, nodeConfigRefreshSeq]);
+  const configUpdateCapable: boolean | null | undefined = !handStartedNodeId
+    ? undefined
+    : nodeConfigState === 'loading' || nodeConfigState === 'idle'
+      ? undefined
+      : nodeConfig
+        ? nodeConfig.config_update_capable
+        : null;
 
   // board #694 —— 手动启动的节点:这台机器上有没有能收编它的 daemon(决定「交给守护进程管理」还是「还没有守护进程」)。
   // undefined = 读取中 / 读失败 ⇒ 卡片不下结论。只在概览、且节点是手动启动时读一次。
@@ -1640,6 +1663,28 @@ export default function NodeDetailScreen({
             />
           </View>
         ) : null}
+        {/* #6389 PR5a —— MCP 健康与通信权限只读面板 + 异常标红与一键重建会话/重启节点入口。 */}
+        <View testID="node-overview-mcp-section">
+          <SectionTitle title={t('nodeMcp.title')} hint={t('nodeMcp.sectionHint')} />
+          <NodeMcpHealthCard
+            view={buildNodeMcpPanelView({ node, session: s, nodeConfig, configState: nodeConfigState })}
+            compact={compact}
+            readOnly={readOnly}
+            canRestart={control?.restart.enabled === true}
+            restartDisabledReason={control?.restart.reason}
+            onRestart={control ? () => setPendingAction('restart_node') : undefined}
+            refreshing={nodeConfigState === 'loading'}
+            onRefresh={() => {
+              void load();
+              setNodeConfigRefreshSeq(n => n + 1);
+            }}
+            onOpenPermissions={
+              !readOnly && sectionMeta.some(item => item.key === 'permissions')
+                ? () => setActiveSection('permissions')
+                : undefined
+            }
+          />
+        </View>
         {/* Hub #3711 —— 机器别名（按 hostname）。放在「重启/停止」之后：那张卡是主人上来就要点的，
             手机上别被一张低频设置卡挤到首屏之外。只读页（聊天里的节点信息）不出现编辑入口。 */}
         {!readOnly && node?.hostname ? <MachineAliasCard cfg={cfg} hostname={node.hostname} /> : null}
