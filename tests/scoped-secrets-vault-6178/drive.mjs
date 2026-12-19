@@ -36,6 +36,9 @@ function installVaultFixtures({
   secretGrantsCapable = true,
   externalSecretServer = false,
   initialVaultKeys = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY'],
+  initialNodeKeys = ['EXISTING_NODE_KEY'],
+  pending = [],
+  groups = {},
   initialGrants = [],
   alias = '通信牛测试',
   nodeId = 'n_cow_test',
@@ -116,7 +119,7 @@ function installVaultFixtures({
       if (mode === 'empty') return { ok: true, keys: [] };
       return {
         ok: true,
-        keys: keys.map((k) => ({ key: k, description: `synthetic ${k}`, group_name: '默认分组' })),
+        keys: keys.map((k) => ({ key: k, description: `synthetic ${k}`, group_name: groups[k] ?? '默认分组' })),
       };
     }
     if (p === '/api/secrets/grants' || p === '/api/secret-grants' || p === '/api/secrets/grants/batch') {
@@ -127,8 +130,8 @@ function installVaultFixtures({
       if (window.__s6178.secretsMode === 'forbidden') return { __status: 403, ok: false };
       return { ok: true, grants: window.__s6178.initialGrants };
     }
-    if (p === `/api/nodes/${nodeId}/secret-requests`) {
-      return { ok: true, requests: [] };
+    if (p === `/api/nodes/${nodeId}/secrets`) {
+      return { ok: true, pending };
     }
     if (p === '/mcp') {
       let rpc = {};
@@ -153,7 +156,7 @@ function installVaultFixtures({
             node_id: nodeId,
             revision: 1,
             activation: 'hot_applied',
-            keys: [{ key: 'EXISTING_NODE_KEY', source: 'node' }],
+            keys: initialNodeKeys.map(key => ({ key, source: 'node' })),
           },
         };
         return { jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } };
@@ -164,7 +167,7 @@ function installVaultFixtures({
 }
 
 async function openNodeSecrets(browser, opts) {
-  const ctx = await browser.newContext({ viewport: { width: 1200, height: 860 }, locale: TEST_LOCALE });
+  const ctx = await browser.newContext({ viewport: opts.viewport ?? { width: 1200, height: 860 }, locale: TEST_LOCALE });
   await ctx.addInitScript(initScript, { theme: opts.themeMode || 'light' });
   await ctx.addInitScript(installVaultFixtures, opts);
   const page = await ctx.newPage();
@@ -174,7 +177,12 @@ async function openNodeSecrets(browser, opts) {
   await page.waitForFunction(() => Boolean(window.__anetLayoutSweep), null, { timeout: 15_000 });
   await page.evaluate((alias) => window.__anetLayoutSweep.setScreen({ name: 'nodeDetail', alias }), opts.alias || '通信牛测试');
   await page.getByTestId('node-section-nav').waitFor({ timeout: 15_000 });
-  await page.getByTestId('node-section-nav').getByText('密钥', { exact: true }).first().click();
+  if (await page.getByTestId('node-section-picker-trigger').count()) {
+    await page.getByTestId('node-section-picker-trigger').click();
+    await page.getByTestId('node-section-option-secrets').click();
+  } else {
+    await page.getByTestId('node-section-rail-secrets').click();
+  }
   await page.getByTestId('scoped-secrets').waitFor({ timeout: 15_000 });
   await page.getByTestId('scoped-secret-vault-import').waitFor({ timeout: 15_000 });
   return { ctx, page, pageErrors };
@@ -367,6 +375,76 @@ try {
           && grantWrites === 0,
         `toggle=${toggleCount} cb=${checkboxCount} apply=${applyCount} retry=${retryCount} writes=${grantWrites}`,
       );
+    } finally {
+      await ctx.close();
+    }
+  }
+  // Long environment names, selection across groups and delete review use only mock data.
+  for (const [width, height, themeMode] of [[1664, 1008, 'light'], [390, 844, 'light'], [320, 700, 'dark']]) {
+    const long = 'BUILD_' + 'A'.repeat(122);
+    const { ctx, page, pageErrors } = await openNodeSecrets(browser, {
+      viewport: { width, height }, themeMode, initialNodeKeys: [long, 'CLOUD_REGION', 'RELEASE_KEY'],
+      pending: width === 1664 ? [{key: 'PENDING_TEST'}] : [],
+      initialVaultKeys: [long, 'CI_TEAM', 'DEPLOY_PROJECT'],
+      groups: { [long]: 'CI', CI_TEAM: 'CI', DEPLOY_PROJECT: 'Deploy' },
+    });
+    try {
+      const id = name => page.getByTestId('scoped-secret-' + name);
+      const tag = 'layout-' + width;
+      await id('list').waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      const row = await id('row-CLOUD_REGION').boundingBox();
+      const remove = await id('delete-CLOUD_REGION').boundingBox();
+      ck(tag, 'Delete stays on the trailing edge of its row', remove.x > row.x + row.width / 2
+        && remove.y + remove.height <= row.y + row.height + 1 && (width >= 700 ? row.height < 56 : remove.width >= 44 && remove.height >= 44));
+      await id('details').click();
+      ck(tag, 'Apply and storage details remain accessible', (await id('boundary').innerText()).includes('值不回显'));
+      await id('details').click();
+      await id('vault-toggle').click();
+      const filters = id('vault-group-filters');
+      await filters.getByText(/^CI /).click();
+      await id('vault-group-all-CI').click();
+      await filters.getByText(/^Deploy /).click();
+      await id('vault-key-DEPLOY_PROJECT').click();
+      await id('unselect-CI_TEAM').click();
+      await id('unselect-DEPLOY_PROJECT').click();
+      await id('vault-toggle').click();
+      ck(tag, 'Removing selections from other groups keeps the remaining selection on collapse',
+        (await id('vault-toggle').innerText()).includes('已选 1 把') && !(await id('vault-confirm-box').count()));
+      await id('vault-toggle').click();
+      await filters.getByText(/^CI /).click();
+      await id('vault-apply').waitFor();
+      const overflow = await page.getByTestId('scoped-secrets').evaluate(root => [root, ...root.querySelectorAll('*')]
+        .filter(el => el.tagName !== 'INPUT' && el.clientWidth && el.scrollWidth > el.clientWidth + 2)
+        .map(el => el.closest('[data-testid]')?.dataset.testid?.slice(0, 25)));
+      ck(tag, '128-character keys fit the list, picker and review', overflow.length === 0, JSON.stringify(overflow));
+      ck(tag, 'Checkboxes remain accurate and selection alone never submits',
+        await id('vault-key-' + long).getAttribute('aria-checked') === 'true'
+        && await id('vault-key-CI_TEAM').getAttribute('aria-checked') === 'false'
+        && await page.evaluate(() => window.__s6178.grantWrites === 0) && pageErrors.length === 0);
+      if (width === 1664) {
+        const request = suffix => page.getByTestId('secret-request-PENDING_TEST-' + suffix);
+        await request('input').fill('synthetic-draft');
+        ck(tag, 'Request draft starts editable', await request('submit').isEnabled());
+        await id('vault-key-CI_TEAM').click();
+        await id('delete-CLOUD_REGION').click();
+        await id('confirm-delete').waitFor();
+        await page.evaluate(() => { window.__stubDelayMs = 1500; });
+        await id('vault-apply').click();
+        await id('vault-progress').waitFor({ timeout: 5000 });
+        const locked = await page.evaluate(() => {
+          const el = id => document.querySelector('[data-testid="scoped-secret-' + id + '"]');
+          return el('save')?.getAttribute('aria-disabled') === 'true'
+            && el('delete-CLOUD_REGION')?.getAttribute('aria-disabled') === 'true'
+            && !el('confirm-delete');
+        });
+        ck(tag, 'Batch grants cancel a pending deletion and lock manual writes', locked && await request('submit').isDisabled());
+        await page.evaluate(() => { window.__stubDelayMs = 0; });
+        await id('vault-progress').waitFor({state:'detached'});
+        await id('delete-CLOUD_REGION').waitFor();
+        ck(tag, 'Writes are available again when the batch ends', await id('save').isEnabled() && await id('delete-CLOUD_REGION').isEnabled()
+          && await request('submit').isEnabled() && await request('input').inputValue() === 'synthetic-draft');
+      }
     } finally {
       await ctx.close();
     }

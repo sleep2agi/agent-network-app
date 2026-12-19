@@ -87,6 +87,7 @@ export default function SecretRequestCard({
   nodeAlias,
   readOnly = false,
   readOnlyReason,
+  manualSaveDisabled = false,
   desktop: desktopProp,
   availableWidth,
   savingAction = 'manual',
@@ -114,6 +115,8 @@ export default function SecretRequestCard({
   /** 明确无节点写权时展示只读提示并禁止全部写入入口。 */
   readOnly?: boolean;
   readOnlyReason?: string;
+  /** Temporarily block submission while another write is active, keeping the local draft. */
+  manualSaveDisabled?: boolean;
   desktop?: boolean;
   /** 宿主气泡可用净宽（桌面按 min(440, availableWidth)，手机填满 replyCap 扣内距）。 */
   availableWidth?: number;
@@ -363,7 +366,7 @@ export default function SecretRequestCard({
   };
 
   const handleManualSubmit = () => {
-    if (saving || saved || readOnly) return;
+    if (saving || saved || readOnly || manualSaveDisabled) return;
     const check = validateManualSecretDraft(request.key, value);
     if (!check.ok) {
       setLocalError(check.reason);
@@ -389,7 +392,7 @@ export default function SecretRequestCard({
     vaultOptions.onAuthorizeFromVault(selectedVaultKey);
   };
 
-  const canSubmitManual = !saved && !saving && !readOnly && value.trim().length > 0;
+  const canSubmitManual = !saved && !saving && !readOnly && !manualSaveDisabled && value.trim().length > 0;
   const canSubmitVault = !saved && !saving && !readOnly && catalogStatus === 'ready' && !!selectedVaultKey;
   const activeError = localError || (phase === 'error' ? error : undefined);
   const errorId = `${testID}-error`;
