@@ -503,32 +503,13 @@ const LeftHubCard = memo(function LeftHubCard({
         >
           {hub.node.displayName}
         </Text>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
-          {hub.node.member.grade && /^D[1-4]$/.test(hub.node.member.grade) ? (
-            <View
-              testID={`studio-node-grade-${hub.node.nodeId}`}
-              style={{
-                paddingHorizontal: 5,
-                paddingVertical: 1,
-                borderRadius: radius.pill,
-                backgroundColor: P.amberSoft,
-                borderWidth: 1,
-                borderColor: P.amberBorder,
-              }}
-            >
-              <Text fixedSize style={{ color: P.amber, fontSize: 10, lineHeight: 12, fontWeight: '600' }}>
-                {hub.node.member.grade}
-              </Text>
-            </View>
-          ) : null}
-          <Text
-            fixedSize
-            numberOfLines={1}
-            style={{ color: P.amber, fontSize: 11, fontWeight: '600', textAlign: 'center' }}
-          >
-            {hub.roleLine}
-          </Text>
-        </View>
+        <Text
+          fixedSize
+          numberOfLines={1}
+          style={{ color: P.amber, fontSize: 11, fontWeight: '600', textAlign: 'center' }}
+        >
+          {hub.roleLine}
+        </Text>
       </View>
 
       {/* Recessed #0A0F1A KPI cells */}
@@ -641,68 +622,14 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
         opacity,
       }}
     >
-      {/* Subtle top-left lightweight code tag + explicit authorized D4..D1 governance grade badge */}
+      {/* Subtle top-left lightweight code tag */}
       {!compact && (
-        <View style={{ width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 2, marginBottom: 1 }}>
-          <Text fixedSize numberOfLines={1} style={{ color: P.textMuted, fontSize: 11, lineHeight: 13, fontWeight: '500', opacity: 0.85, flexShrink: 1 }}>
+        <View style={{ width: '100%', flexDirection: 'row', justifyContent: 'flex-start', paddingLeft: 2, marginBottom: 1 }}>
+          <Text fixedSize numberOfLines={1} style={{ color: P.textMuted, fontSize: 11, lineHeight: 13, fontWeight: '500', opacity: 0.85 }}>
             {node.code}
           </Text>
-          {node.member.grade && /^D[1-4]$/.test(node.member.grade) ? (
-            <View
-              testID={`studio-node-grade-${node.nodeId}`}
-              style={{
-                paddingHorizontal: 4,
-                paddingVertical: 0.5,
-                borderRadius: radius.pill,
-                backgroundColor: node.member.grade === 'D4' ? P.amberSoft : node.member.grade === 'D3' ? P.cyanSoft : P.blueSoft,
-                borderWidth: 1,
-                borderColor: node.member.grade === 'D4' ? P.amberBorder : node.member.grade === 'D3' ? P.cyanBorder : P.borderBright,
-              }}
-            >
-              <Text
-                fixedSize
-                style={{
-                  color: node.member.grade === 'D4' ? P.amber : node.member.grade === 'D3' ? P.cyan : P.textSecondary,
-                  fontSize: 9.5,
-                  lineHeight: 11,
-                  fontWeight: '600',
-                }}
-              >
-                {node.member.grade}
-              </Text>
-            </View>
-          ) : null}
         </View>
       )}
-      {compact && node.member.grade && /^D[1-4]$/.test(node.member.grade) ? (
-        <View
-          testID={`studio-node-grade-${node.nodeId}`}
-          style={{
-            position: 'absolute',
-            top: 2,
-            right: 4,
-            zIndex: 2,
-            paddingHorizontal: 4,
-            paddingVertical: 0.5,
-            borderRadius: radius.pill,
-            backgroundColor: node.member.grade === 'D4' ? P.amberSoft : node.member.grade === 'D3' ? P.cyanSoft : P.blueSoft,
-            borderWidth: 1,
-            borderColor: node.member.grade === 'D4' ? P.amberBorder : node.member.grade === 'D3' ? P.cyanBorder : P.borderBright,
-          }}
-        >
-          <Text
-            fixedSize
-            style={{
-              color: node.member.grade === 'D4' ? P.amber : node.member.grade === 'D3' ? P.cyan : P.textSecondary,
-              fontSize: 9.5,
-              lineHeight: 11,
-              fontWeight: '600',
-            }}
-          >
-            {node.member.grade}
-          </Text>
-        </View>
-      ) : null}
 
       <View style={{ position: 'relative', alignItems: 'center' }}>
         <StudioOpenArcAvatar
@@ -1339,95 +1266,84 @@ export default function StudioTopologyCanvas({
         </ScrollView>
       </ScrollView>
 
-      {/* Docked bottom footer bar: zoom controls + selection hint pill (never overlaps member names!) */}
+      {/* Floating bottom-left zoom controls & 270° arc legend */}
       <View
-        testID="studio-topology-footer"
         style={{
+          position: 'absolute',
+          left: 12,
+          bottom: 10,
           flexDirection: 'row',
           alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 8,
-          paddingHorizontal: 12,
-          paddingVertical: 6,
-          borderTopWidth: 1,
-          borderTopColor: P.borderSubtle,
-          backgroundColor: P.canvasBg,
+          gap: 6,
+          paddingHorizontal: 10,
+          paddingVertical: 4,
+          borderRadius: radius.pill,
+          borderWidth: 1,
+          borderColor: P.borderBright,
+          backgroundColor: P.floatingPillBg,
         }}
       >
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 6,
-            paddingHorizontal: 10,
-            paddingVertical: 4,
-            borderRadius: radius.pill,
-            borderWidth: 1,
-            borderColor: P.borderBright,
-            backgroundColor: P.floatingPillBg,
-            flexShrink: 0,
-          }}
+        <Pressable
+          testID="studio-zoom-out"
+          accessibilityRole="button"
+          accessibilityLabel={t('studio.canvasZoomOut')}
+          disabled={scale <= 1}
+          onPress={() => adjustZoom(-0.1)}
+          style={{ paddingHorizontal: 4 }}
         >
-          <Pressable
-            testID="studio-zoom-out"
-            accessibilityRole="button"
-            accessibilityLabel={t('studio.canvasZoomOut')}
-            disabled={scale <= 1}
-            onPress={() => adjustZoom(-0.1)}
-            style={{ paddingHorizontal: 4 }}
-          >
-            <Ionicons name="remove-outline" size={14} color={scale <= 1 ? P.textMuted : P.textSecondary} />
-          </Pressable>
-          <Pressable
-            testID="studio-zoom-fit"
-            accessibilityRole="button"
-            accessibilityLabel={t('studio.canvasZoomFit')}
-            onPress={() => setManualScale(null)}
-          >
-            <Text fixedSize style={{ color: P.textBright, fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
-              {zoomPct}%
-            </Text>
-          </Pressable>
-          <Pressable
-            testID="studio-zoom-in"
-            accessibilityRole="button"
-            accessibilityLabel={t('studio.canvasZoomIn')}
-            disabled={scale >= 1.5}
-            onPress={() => adjustZoom(0.1)}
-            style={{ paddingHorizontal: 4 }}
-          >
-            <Ionicons name="add-outline" size={14} color={P.textSecondary} />
-          </Pressable>
-          {viewport.width >= 600 && (
-            <Text fixedSize style={{ color: P.textSecondary, fontSize: 11, paddingLeft: 4 }}>
-              {t('studio.canvasArcLegend')}
-            </Text>
-          )}
-        </View>
-
-        <View
-          testID="studio-topology-hint-pill"
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 6,
-            paddingHorizontal: 10,
-            paddingVertical: 4,
-            borderRadius: radius.pill,
-            borderWidth: 1,
-            borderColor: selectedNode ? P.cyanBorder : P.border,
-            backgroundColor: P.floatingPillBg,
-            maxWidth: '46%',
-            flexShrink: 1,
-          }}
+          <Ionicons name="remove-outline" size={14} color={scale <= 1 ? P.textMuted : P.textSecondary} />
+        </Pressable>
+        <Pressable
+          testID="studio-zoom-fit"
+          accessibilityRole="button"
+          accessibilityLabel={t('studio.canvasZoomFit')}
+          onPress={() => setManualScale(null)}
         >
-          <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: selectedNode ? P.cyan : P.emerald, flexShrink: 0 }} />
-          <Text fixedSize numberOfLines={1} style={{ color: selectedNode ? P.cyan : P.textSecondary, fontSize: 11, flexShrink: 1 }}>
-            {selectedNode
-              ? t('studio.canvasSelectedHint', { name: selectedNode.displayName })
-              : t('studio.canvasClickHint')}
+          <Text fixedSize style={{ color: P.textBright, fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
+            {zoomPct}%
           </Text>
-        </View>
+        </Pressable>
+        <Pressable
+          testID="studio-zoom-in"
+          accessibilityRole="button"
+          accessibilityLabel={t('studio.canvasZoomIn')}
+          disabled={scale >= 1.5}
+          onPress={() => adjustZoom(0.1)}
+          style={{ paddingHorizontal: 4 }}
+        >
+          <Ionicons name="add-outline" size={14} color={P.textSecondary} />
+        </Pressable>
+        {viewport.width >= 600 && (
+          <Text fixedSize style={{ color: P.textSecondary, fontSize: 11, paddingLeft: 4 }}>
+            {t('studio.canvasArcLegend')}
+          </Text>
+        )}
+      </View>
+
+      {/* Floating bottom-right telemetry / selection hint pill */}
+      <View
+        style={{
+          position: 'absolute',
+          right: 12,
+          bottom: 10,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 6,
+          paddingHorizontal: 10,
+          paddingVertical: 4,
+          borderRadius: radius.pill,
+          borderWidth: 1,
+          borderColor: selectedNode ? P.cyanBorder : P.border,
+          backgroundColor: P.floatingPillBg,
+          maxWidth: '44%',
+        }}
+      >
+        <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: selectedNode ? P.cyan : P.emerald }} />
+        <Text fixedSize numberOfLines={1} style={{ color: selectedNode ? P.cyan : P.textSecondary, fontSize: 11 }}>
+          {selectedNode
+            ? t('studio.canvasSelectedHint', { name: selectedNode.displayName })
+            : t('studio.canvasClickHint')}
+        </Text>
       </View>
     </View>
   );
