@@ -36,6 +36,20 @@ export const STUDIO_PALETTE = {
   floatingPillBg: 'rgba(13, 18, 30, 0.92)',
   calloutCardBg: 'rgba(17, 23, 38, 0.95)',
 
+  // The workspace surrounding the map shares one accent. Reserve other hues for status.
+  workspace: {
+    surface: '#0D121E',
+    line: '#253044',
+    secondary: '#A3B2C8',
+    label: '#C8D4E6',
+    accent: '#ADC9F4',
+    activeBg: '#21314A',
+    activeBorder: '#7898C3',
+    bar: '#59779F',
+    success: '#8CC7B1',
+    attention: '#E6BB8A',
+  },
+
   // Subtle tactical micro-grid & borders
   gridLine: 'rgba(56, 189, 248, 0.042)',
   gridDot: 'rgba(148, 163, 184, 0.16)',
@@ -90,7 +104,7 @@ export const STUDIO_PALETTE = {
   arcTrack: 'rgba(148, 163, 184, 0.18)',
   arcPillBg: '#0A0F1C',
   progressStripGradient: 'linear-gradient(90deg, #0B101D 0%, #0E1526 100%)',
-  rainbowProgressGradient: 'linear-gradient(90deg, #06B6D4 0%, #3B82F6 44%, #F59E0B 74%, #10B981 100%)',
+  rainbowProgressGradient: 'linear-gradient(90deg, #739AC4 0%, #9BB4DF 44%, #A8B9DC 74%, #91BEBB 100%)',
 } as const;
 
 // Distinct dark-integrated circular avatar gradients (eliminates bright white cartoon patches).

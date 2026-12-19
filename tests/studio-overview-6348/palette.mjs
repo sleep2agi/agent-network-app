@@ -1,0 +1,133 @@
+// ANet 6486. Capture the actual workspace with synthetic data only. Run against a web export.
+import { mkdir } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import { serveExport, initScript, findChromium, TEST_LOCALE } from '../test-layout-sweep/harness.mjs';
+
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const web = await serveExport(process.env.WEB_DIR);
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || findChromium(), headless: true });
+
+try {
+  const out = process.env.OUT || '/tmp/anet-studio-6486';
+  await mkdir(out, { recursive: true });
+  const page = await browser.newPage({ locale: TEST_LOCALE, viewport: { width: 1240, height: 818 } });
+  page.setDefaultTimeout(9000);
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const item = id => page.getByTestId('studio-' + id);
+  // Don't install the desktop shell or touch storage inside sandboxed frames.
+  await page.addInitScript({ content: `if (window === window.top) (${initScript})({ theme: '${process.env.DARK ? 'dark' : 'light'}' });` });
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const now = new Date().toISOString();
+    const count = 507;
+    const groupCount = 50;
+    const teams = ['研发', '设计', '运营', '客服', '内容', '视频', '测试', '前端', '移动端', '后端'];
+    const departments = Array.from({ length: groupCount }, (_, i) => ({
+      id: 'd' + i, name: teams[i] || '团队 ' + i, parent_id: null, sort: i, network_id: 'net-sweep',
+    }));
+    const nodes = Array.from({ length: count }, (_, i) => ({
+      department_id: 'd' + i % groupCount, node_id: 'n_' + i, alias: teams[i % 10] + ' ' + (i + 1), network_id: 'net-sweep', runtime: 'codex',
+      lifecycle_state: i < 6 ? 'running' : 'idle', config_revision: 1, config_snapshot: {},
+    }));
+    const titles = [
+      '跟进桌面端新用户引导', '首页和下载页深色主题适配', '优化每周简报排版', '整理近期用户反馈',
+      '更新团队知识库', '三分钟上手视频剪辑', '验证跨端登录与通知', '管理端增加按团队筛选',
+      '移动端消息列表回归测试', '附件传输进度与断点续传',
+    ];
+    const events = [3, 6, 1, 10, 0, 3, 8, 4].flatMap((n, h) => Array.from({ length: n }, (_, i) => ({
+      task_id: 'event-' + h + '-' + i, from_name: nodes[i].alias, to_name: nodes[i + 1].alias,
+      from_node_id: nodes[i].node_id, to_node_id: nodes[i + 1].node_id, status: 'working',
+      created_at: new Date(Date.now() - (7 - h) * 3600000 - i * 1000).toISOString(),
+      message_preview: titles[i],
+    })));
+    const requirements = nodes.map((n, i) => ({
+      id: 'r' + i, seq: 1000 + i, name: titles[i % 10], column: i < 6 ? 'doing' : 'done',
+      checklist_count: i === 1 ? { done: 3, total: 8 } : undefined,
+      owner: null, agent_owner: { kind: 'node', id: n.node_id }, priority: i % 4 ? 'normal' : 'high',
+      assignee: n.alias, start: '', due: '', network_id: 'net-sweep', tags: [], participants: [], archived: false, createdAt: now, updatedAt: now,
+    }));
+    window.__tasksFixture = { meId: 'studio-user', requirements, projects: [], people: [], capabilities: ['agent_owner', 'projects', 'description', 'tags'] };
+    window.__routeOverride = url => {
+      if (url.pathname.endsWith('/departments')) return { ok: true, departments, members: [] };
+      if (url.pathname.includes('/departments/') && url.pathname.endsWith('/nodes')) {
+        return { ok: true, nodes: nodes.filter(n => url.pathname.includes('/' + n.department_id + '/')) };
+      }
+      if (url.pathname === '/api/nodes') return { ok: true, nodes };
+      if (url.pathname === '/api/status') return { ok: true, sessions: [] };
+      if (url.pathname === '/api/org/live-flow') return { ok: true, events, edges: [] };
+    };
+  });
+  await page.goto(web.url + '?safeAreaSim=0,0,0,0');
+  await page.waitForFunction(() => !!window.__anetLayoutSweep);
+  await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'studio' }));
+  await page.getByTestId('studio-panorama-canvas').waitFor();
+  await item('req-r0').waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: out + '/workspace.png' });
+  assert(!/\d+%/.test(await item('req-r0').innerText()), 'unknown progress must not be shown');
+  assert.match(await item('req-r1').innerText(), /38%/);
+  assert(!/100%/.test(await item('req-r6').innerText()), 'no duplicated progress for done tasks');
+  const checkLayout = async () => {
+    const result = await page.evaluate(() => {
+      const byId = id => document.querySelector('[data-testid="studio-' + id + '"]');
+      const board = byId('board-zone')?.getBoundingClientRect();
+      const hud = byId('hud-zone')?.getBoundingClientRect();
+      const cards = Array.from(document.querySelectorAll('[data-testid^="studio-req-"]'));
+      const issues = cards.filter(el => {
+        const box = el.getBoundingClientRect();
+        return !board || box.right > board.right + 1 || box.bottom > board.bottom + 1
+          || box.left < board.left - 1 || el.scrollHeight > el.clientHeight + 1;
+      }).map(el => el.dataset.testid);
+      const status = byId('hud-org-status');
+      if (status) {
+        for (const el of status.querySelectorAll('div')) {
+          if (!el.childElementCount && el.scrollWidth > el.clientWidth + 1) issues.push(el.textContent);
+        }
+      }
+      return { issues, overflow: Math.max(0, document.documentElement.scrollWidth - innerWidth),
+        hudOverflow: hud ? Math.max(0, hud.right - innerWidth) : 0, count: cards.length };
+    });
+    assert.deepEqual(result.issues, []);
+    assert.equal(result.overflow, 0);
+    assert.equal(result.hudOverflow, 0);
+    return result.count;
+  };
+  assert.equal(await checkLayout(), 10);
+  const bg = () => item('req-r0').evaluate(el => getComputedStyle(el).backgroundColor);
+  const rest = await bg();
+  await item('req-r0').hover();
+  await page.waitForFunction(before => getComputedStyle(document.querySelector('[data-testid="studio-req-r0"]')).backgroundColor !== before, rest);
+  await item('req-r0').focus();
+  assert.equal(await item('req-r0').evaluate(el => document.activeElement === el), true);
+  await item('next').click();
+  await item('req-r0').waitFor({ state: 'detached' });
+  await item('board-filter-p0').click();
+  await item('req-r0').waitFor();
+  assert.equal(await item('req-r1').count(), 0);
+  await item('board-filter-done').click();
+  await item('req-r6').waitFor();
+  await item('board-filter-all').click();
+  await item('req-r1').waitFor();
+  for (const [width, height, id] of [[1520, 920, 'wide'], [1024, 700, 'short'], [1024, 560, 'tabs'], [900, 680, 'narrow']]) {
+    await page.setViewportSize({ width, height });
+    if (height < 636 || width < 912) {
+      await item('tab-activity').click();
+      await item('hud-ledger').waitFor();
+      await item('hud-pulse-live-bar').waitFor();
+      await page.screenshot({ path: out + '/' + id + '-hud.png' });
+      await checkLayout();
+      await item('tab-board').click();
+    }
+    await item('req-r0').waitFor();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const count = await checkLayout();
+    assert(count > 0);
+    await page.screenshot({ path: out + '/' + id + '.png' });
+    console.log(id, count, 'cards visible');
+  }
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+  web.close();
+}

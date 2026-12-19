@@ -115,7 +115,7 @@ registerTranslations({
   'studio.hudScreenRetry': ['重试连接', 'Retry'],
   'studio.hudOrgStatusMode': ['CommHub 实时通道已连接', 'CommHub live channels connected'],
   'studio.hudOrgStatusGroups': ['专业分组 {groups} · 实时连线 {links}', '{groups} groups · {links} active links'],
-  'studio.hudOrgCardGroups': ['专业分组', 'Specialist Groups'],
+  'studio.hudOrgCardGroups': ['专业分组', 'Groups'],
   'studio.hudOrgCardLinks': ['活跃连线', 'Active Links'],
   'studio.hudOrgCardEvents': ['实时事件', 'Live Events'],
   'studio.hudOrgCardSync': ['数据同步', 'Sync'],

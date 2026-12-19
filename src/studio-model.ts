@@ -60,6 +60,8 @@ export interface StudioRequirementItem {
   column: string;
   priority: string;
   progressPct: number;
+  /** Stage weights are used for the overview only. Render percentages on tasks with actual evidence. */
+  progressMeasured?: boolean;
   ownerLabel: string;
   ownerNodeId?: string | null;
   groupName?: string | null;
@@ -478,6 +480,7 @@ export function normalizeStudioRequirements(
       column: r.column,
       priority: r.priority ?? 'normal',
       progressPct: requirementProgressPct(r),
+      progressMeasured: totalChk > 0 || r.column === 'done',
       ownerLabel: ownerMember?.displayName || r.assignee || ownerNodeId || '',
       ownerNodeId: ownerMember?.nodeId ?? ownerNodeId,
       groupName,
@@ -1070,6 +1073,7 @@ export function createHttpStudioAdapter(opts: {
             column,
             priority: typeof r.priority === 'string' ? r.priority : 'normal',
             progressPct,
+            progressMeasured: Number.isFinite(rawPct) || column === 'done',
             ownerLabel: typeof r.owner === 'string' ? r.owner : typeof r.owner_label === 'string' ? r.owner_label : '',
             ownerNodeId: typeof r.owner_node_id === 'string' ? r.owner_node_id : null,
             groupName: typeof r.group === 'string' ? r.group : typeof r.group_name === 'string' ? r.group_name : null,

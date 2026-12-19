@@ -1879,7 +1879,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                       <Text numberOfLines={1} style={{ fontSize: 11.2, fontWeight: '600', color: '#E2E8F0', flex: 1 }}>
                         {req.code ? `${req.code} · ${req.title}` : req.title}
                       </Text>
-                      <Text style={{ fontSize: 10.2, fontWeight: '600', color: '#38BDF8' }}>{`${req.progressPct}%`}</Text>
+                      {req.progressMeasured ? <Text style={{ fontSize: 10.2, fontWeight: '600', color: '#38BDF8' }}>{`${req.progressPct}%`}</Text> : null}
                     </View>
                     {req.ownerLabel ? (
                       <Text numberOfLines={1} style={{ fontSize: 10, color: '#94A3B8' }}>

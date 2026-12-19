@@ -663,7 +663,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               <Text style={{ color: P.textSecondary, fontSize: 12, fontWeight: '500' }}>
                 {t('studio.progressLabel')}
               </Text>
-              <Text testID="studio-progress-pct" style={{ color: P.cyan, fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
+              <Text testID="studio-progress-pct" style={{ color: P.workspace.accent, fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
                 {pct}%
               </Text>
             </View>
@@ -674,13 +674,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                   width: `${pct}%`,
                   height: '100%',
                   borderRadius: radius.pill,
-                  backgroundColor: pct >= 90 ? P.emeraldStrong : P.cyanStrong,
-                  ...(Platform.OS === 'web'
-                    ? ({
-                      backgroundImage: P.rainbowProgressGradient,
-                      boxShadow: '0 0 10px rgba(34, 211, 238, 0.45)',
-                    } as any)
-                    : null),
+                  backgroundColor: P.workspace.accent,
+                  ...(Platform.OS === 'web' ? ({ backgroundImage: P.rainbowProgressGradient } as any) : null),
                 }}
               />
             </View>
@@ -690,9 +685,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               {progressStages.slice(0, 4).map(stage => {
                 const isDone = stage.status === 'done';
                 const isActive = stage.status === 'active';
-                const stageBg = isDone ? P.emeraldSoft : isActive ? P.amberSoft : 'rgba(148, 163, 184, 0.08)';
-                const stageBorder = isDone ? P.emeraldBorder : isActive ? P.amberBorder : P.border;
-                const stageColor = isDone ? P.emerald : isActive ? P.amber : P.textSecondary;
+                const stageColor = isDone ? P.workspace.success : isActive ? P.workspace.accent : P.workspace.secondary;
                 const stageText = stage.label
                   ? stage.label
                   : stage.labelKey
@@ -708,19 +701,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                       gap: 5,
                       flexShrink: 1,
                       minWidth: 0,
-                      paddingHorizontal: 10,
+                      paddingHorizontal: 6,
                       paddingVertical: 4,
-                      borderRadius: radius.pill,
-                      borderWidth: 1,
-                      borderColor: stageBorder,
-                      backgroundColor: stageBg,
-                      ...(Platform.OS === 'web' && (isDone || isActive)
-                        ? ({
-                          boxShadow: isDone
-                            ? '0 0 10px rgba(16, 185, 129, 0.16)'
-                            : '0 0 12px rgba(245, 158, 11, 0.22)',
-                        } as any)
-                        : null),
                     }}
                   >
                     <View
@@ -731,7 +713,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                         backgroundColor: stageColor,
                       }}
                     />
-                    <Text style={{ color: stageColor, flexShrink: 1, fontSize: 11, fontWeight: '600' }} numberOfLines={1}>
+                    <Text style={{ color: P.workspace.label, flexShrink: 1, fontSize: 11, fontWeight: '500' }} numberOfLines={1}>
                       {stageText}
                     </Text>
                     {!stage.label && stage.countText && (
