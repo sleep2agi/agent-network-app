@@ -295,7 +295,7 @@ const hasNoJargon = (s: string) => FORBIDDEN_JARGON.every(w => !s.toLowerCase().
     && chat.includes('describeProcessControlDegrade('));
 
   ck('ChatProcessPanel 具备运行中自动展开/完成后自动收起、最近 3 步折叠、工具展开、stdout 展开全部与缺失占位',
-    panel.includes('selectVisibleRunningSteps(')
+    panel.includes('processActivityRows(turn, showEarlier)')
     && panel.includes('sliceStdoutTail(')
     && panel.includes('formatRunningSummary(')
     && panel.includes('formatCompletedSummary(')
@@ -526,9 +526,9 @@ const hasNoJargon = (s: string) => FORBIDDEN_JARGON.every(w => !s.toLowerCase().
     && richTurn.steps[0]?.label === '读取 报销汇总.xlsx'
     && richTurn.steps[0]?.durationMs === 1100
     && richTurn.steps[1]?.status === 'error'
-    && richTurn.steps[1]?.actionLabel === '执行'
-    && richTurn.steps[1]?.targetLabel === 'python3 check_invoice.py'
-    && richTurn.steps[1]?.label === '执行 python3 check_invoice.py'
+    && richTurn.steps[1]?.actionLabel === '运行脚本'
+    && richTurn.steps[1]?.targetLabel === 'check_invoice.py'
+    && richTurn.steps[1]?.label === '运行脚本 check_invoice.py'
     && richTurn.steps[1]?.durationMs === 2300
     && richTurn.steps[2]?.status === 'running'
     && richTurn.steps[2]?.actionLabel === '正在搜索'
@@ -629,9 +629,9 @@ const hasNoJargon = (s: string) => FORBIDDEN_JARGON.every(w => !s.toLowerCase().
   const parsedJargon = parseRemoteToolStepDetail('调用工具: tool_start read · ACP phase 报销汇总.xlsx');
   const fmtJargon = formatRemoteToolStepDisplay(parsedJargon, 'done');
   ck('#6250 兼容老节点裸命令、自动收敛绝对路径、映射 web 工具并彻底剥离内部词',
-    fmtPy.label === '执行 python3 check.py'
-    && fmtPy.actionLabel === '执行'
-    && fmtPy.targetLabel === 'python3 check.py'
+    fmtPy.label === '运行脚本 check.py'
+    && fmtPy.actionLabel === '运行脚本'
+    && fmtPy.targetLabel === 'check.py'
     && fmtPath.label === '读取 报销汇总.xlsx'
     && !fmtPath.label.includes('/Users/')
     && fmtWeb.label === '正在查询 example.com'
