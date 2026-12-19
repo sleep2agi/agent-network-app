@@ -124,7 +124,7 @@ export default function SetupModelFields({ model, directory, manager, networkId,
       {[...(hasSaved ? ['savedTab'] : []), 'api', 'none'].map(id =>
         <Pressable key={id} testID={'setup-' + id} accessibilityRole="tab" accessibilityState={{ selected: tab === id }}
           style={{ minHeight: 40, flex: 1, paddingHorizontal: 3, justifyContent: 'center', alignItems: 'center',
-            borderRadius: radius.control - 2, backgroundColor: tab === id ? colors.card : 'transparent' }}
+            borderRadius: radius.item, backgroundColor: tab === id ? colors.card : 'transparent' }}
           onPress={() => {
             if (id === tab) return;
             setPicker(false);
@@ -169,6 +169,6 @@ export default function SetupModelFields({ model, directory, manager, networkId,
     </View>}
     {manager === false && <Note>{t('setup.askOwner')}</Note>}
     {directory === null && <Action id="reload" onPress={reload} icon="refresh" label={t('setup.retryList')} />}
-    {model && <Action id="skip" label={t('setup.skip')} onPress={onSkip} />}
+    {model && !model.saved?.viaHub && <Action id="skip" label={t('setup.skip')} onPress={onSkip} />}
   </>;
 }

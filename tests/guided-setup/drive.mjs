@@ -101,6 +101,7 @@ async function run(phone, scenario = 'usual') {
   // Same mock Hub, with an HTTPS URL so the opt-in shared model action is available.
   await page.addInitScript({ content: '(' + initScript.toString().replace('http://mock-hub.invalid', 'https://mock-hub.invalid')
     + ')(' + JSON.stringify({ theme: phone ? 'light' : 'dark' }) + '); (' + fixture.toString() + ')();' });
+  if (!phone) await page.addInitScript(() => localStorage.setItem('theme_mode_v1', 'dark'));
   const el = id => page.getByTestId('setup-' + id);
   const screenshot = async name => {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'No horizontal overflow');
@@ -164,6 +165,9 @@ async function run(phone, scenario = 'usual') {
       await page.getByTestId('hub-tokens-real').waitFor();
       await page.getByTestId('pane-back').last().click();
       await el('savedTab').waitFor();
+      await el('savedTab').click();
+      await screenshot('phone-saved');
+      await el('api').click();
       await el('key').fill('only-here');
       await el('minimax').click();
       assert.equal(await el('key').inputValue(), '');
@@ -176,6 +180,12 @@ async function run(phone, scenario = 'usual') {
       await el('more').click();
     } else {
       await screenshot('desktop-providers');
+      await el('manage-keys').click();
+      await page.getByTestId('hub-tokens-real').waitFor();
+      await page.getByTestId('pane-back').last().click();
+      await el('manage-providers').click();
+      await page.getByTestId('hub-providers-real').getByRole('button', { name: '返回', exact: true }).click();
+      await el('savedTab').waitFor();
     }
     if (phone) {
       await screenshot('phone-model');
