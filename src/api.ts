@@ -284,6 +284,8 @@ export interface HubTask {
   updated_at?: string;
   delivered_at?: string;
   started_at?: string;
+  /** Only present when this exact task has a node queue receipt. */
+  queue?: import('./task-queue-receipt').TaskQueueReceipt | null;
   /** #6025 — optional count of earlier tasks queued ahead on the target node (omitted by older Hubs). */
   queue_ahead?: number | null;
   runtime_submitted_at?: string;

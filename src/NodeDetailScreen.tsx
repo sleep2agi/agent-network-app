@@ -2017,7 +2017,6 @@ export default function NodeDetailScreen({
     );
     if (section === 'tasks') return (
       <View>
-        <SectionTitle title="任务" hint="发给这个节点的任务。自己发给自己的定时提醒单独一组,不算运行中。" />
         {/* app#157 —— 这个节点正在跑什么、前面排着几条(只读视图也显示,它不改任何东西) */}
         <NodeTasksSection cfg={cfg} alias={alias} embedded />
       </View>
