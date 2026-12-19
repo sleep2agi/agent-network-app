@@ -107,6 +107,8 @@ import { rulesFileTarget } from './node-rules';
 import NodeModelSection from './NodeModelSection';
 import { resolveNodeHotConfig } from './node-hot-config';
 import AgyLoginCard from './AgyLoginCard';
+import { agyAccountView } from './agy-account';
+import { normalizeAgyLoginState } from './chat-info-model';
 import AgyQuotaCard, { AgyQuotaSummaryPill } from './AgyQuotaCard';
 import CodexLoginCard, { CodexLoginModal } from './CodexLoginCard';
 import { extractCodexLoginProjection } from './codex-login-api';
@@ -397,6 +399,8 @@ export default function NodeDetailScreen({
   const [orgTree, setOrgTree] = useState<OrgLike>(null);
   const [deptPickerOpen, setDeptPickerOpen] = useState(false);
   const [agyLoginOpen, setAgyLoginOpen] = useState(false);
+  const [agySwitch, setAgySwitch] = useState<{ scope: object; observedAt: string } | null>(null);
+  const agyScope = useMemo(() => ({}), [effectiveCfg, effectiveNodeId, alias]);
   useEffect(() => { setAgyLoginOpen(false); }, [alias]);
   const [codexLoginOpen, setCodexLoginOpen] = useState(false);
   const [codexSourcePickerOpen, setCodexSourcePickerOpen] = useState(false);
@@ -957,11 +961,12 @@ export default function NodeDetailScreen({
 
   const canOpenChat = !!onOpenChat && !(node ? isHostSupervisorNode(node) : false);
   const openNodeChat = () => onOpenChat?.(s.alias, s.network_id ?? cfg.networkId);
-  const agyQuota = pickFresherAgyQuota(extractAgyQuota(node), extractAgyQuota(s));
+  const agySnapshot = pickFresherAgyQuota(extractAgyQuota(node), extractAgyQuota(s));
   const canAgyRelogin = isAgyRuntime(node?.runtime ?? s.runtime) && agyLoginCapable(node, s);
-  const agyLoginState = node?.agy_login_state === 'logged_in' || s.agy_login_state === 'logged_in'
-    ? 'logged_in'
-    : (node?.agy_login_state === 'needs_login' || node?.agy_login_state === 'not_logged_in' || s.agy_login_state === 'needs_login' || s.agy_login_state === 'not_logged_in' ? 'needs_login' : 'unknown');
+  const agyAccount = agyAccountView(
+    normalizeAgyLoginState(node?.agy_login_state ?? node?.config_snapshot?.agy_login_state ?? s.agy_login_state),
+    agySnapshot, s.version, agySwitch?.scope === agyScope ? agySwitch.observedAt : null, t);
+  const { quota: agyQuota, state: agyLoginState } = agyAccount;
   const codexProjection = extractCodexLoginProjection(node, s);
   const codexQuota = extractCodexQuota(node, s);
   const codexRawSourceProjection = extractCodexModelSourceProjection({ node, session: s });
@@ -2208,10 +2213,14 @@ export default function NodeDetailScreen({
           nodeId={effectiveNodeId ?? undefined}
           alias={s.alias}
           loginState={agyLoginState}
+          account={agyAccount.account}
           hideTrigger
           open={agyLoginOpen}
           onClose={() => setAgyLoginOpen(false)}
-          onDone={() => { void load(); }}
+          onDone={() => {
+            if (agySnapshot) setAgySwitch({ scope: agyScope, observedAt: agySnapshot.observed_at });
+            void load();
+          }}
         />
       ) : null}
       {canCodexLogin && effectiveNodeId ? (

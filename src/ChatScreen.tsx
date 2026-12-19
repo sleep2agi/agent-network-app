@@ -225,6 +225,7 @@ import { mobileGlowActive } from './glow-mode';
 import { useGlassChrome } from './glass-chrome';
 import ChatInfoPanel from './ChatInfoPanel';
 import AgyLoginCard from './AgyLoginCard';
+import { agyAccountView } from './agy-account';
 import { CodexLoginModal } from './CodexLoginCard';
 import { extractCodexLoginProjection } from './codex-login-api';
 import { CodexQuotaBadge } from './CodexQuotaCard';
@@ -1049,7 +1050,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const [deptInfo, setDeptInfo] = useState<{ label: string; nodeId: string | null; departmentId: string | null; org: OrgLike; editable: boolean; permissionsAllowed: boolean } | null>(null);
   const [deptPickerOpen, setDeptPickerOpen] = useState(false);
   const [agyLoginOpen, setAgyLoginOpen] = useState(false);
-  const [agyNodeInfo, setAgyNodeInfo] = useState<{ alias: string; capable: boolean; state: AgyLoginDisplayState; nodeId: string | null; quota: AgyQuotaSnapshot | null; opencodeUsage?: OpencodeUsageSnapshot | null }>({ alias: '', capable: false, state: 'unknown', nodeId: null, quota: null, opencodeUsage: null });
+  const [agySwitch, setAgySwitch] = useState<{ scope: object; observedAt: string } | null>(null);
+  const [agyNodeInfo, setAgyNodeInfo] = useState<{ scope?: object; alias: string; capable: boolean; state: AgyLoginDisplayState; nodeId: string | null; quota: AgyQuotaSnapshot | null; opencodeUsage?: OpencodeUsageSnapshot | null }>({ alias: '', capable: false, state: 'unknown', nodeId: null, quota: null, opencodeUsage: null });
   const [codexLoginOpen, setCodexLoginOpen] = useState(false);
   const [codexQuotaAutoExpand, setCodexQuotaAutoExpand] = useState(false);
   const [codexSourcePickerOpen, setCodexSourcePickerOpen] = useState(false);
@@ -4935,6 +4937,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             generation: matched?.opencode_generation ?? (typeof matchedFlagGen === 'string' ? matchedFlagGen : null),
           });
           setAgyNodeInfo({
+            scope: effectiveScope,
             alias,
             capable: hasAgyLoginCapability(matched, null),
             state: normalizeAgyLoginState(matched?.agy_login_state ?? matched?.config_snapshot?.agy_login_state),
@@ -4992,7 +4995,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     pollNodes();
     const timer = setInterval(pollNodes, 15_000);
     return () => { live = false; clearInterval(timer); };
-  }, [cfg, alias, matchedControlNodeId, infoOpen, foreground, hasActiveTurnTask]);
+  }, [cfg, alias, matchedControlNodeId, infoOpen, foreground, hasActiveTurnTask, effectiveScope]);
   useEffect(() => {
     let live = true;
     setControlState(prev => ({
@@ -5069,6 +5072,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         permissionsAllowed: canShowPermissionSection(node),
       });
       setAgyNodeInfo({
+        scope: effectiveScope,
         alias,
         capable: hasAgyLoginCapability(node, null),
         state: normalizeAgyLoginState(node?.agy_login_state ?? node?.config_snapshot?.agy_login_state),
@@ -5078,7 +5082,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       });
     })();
     return () => { live = false; };
-  }, [cfg, alias, infoOpen, controlSession?.node_id]);
+  }, [cfg, alias, infoOpen, controlSession?.node_id, effectiveScope]);
 
   // "正在处理…" only while a real (non-echo) task is still in a pre-result
   // state AND was created within the last 10 min. The 10-min cutoff is a
@@ -5347,15 +5351,20 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }
     : undefined;
 
-  const agyNodeMatchesAlias = agyNodeInfo.alias === alias;
+  const agyNodeMatchesAlias = agyNodeInfo.scope === effectiveScope && agyNodeInfo.alias === alias
+    && (!matchedControlNodeId || agyNodeInfo.nodeId === matchedControlNodeId);
+  const agyLoginNodeId = matchedControlNodeId ?? (agyNodeMatchesAlias ? agyNodeInfo.nodeId : null);
   const agyCapable = (agyNodeMatchesAlias && agyNodeInfo.capable) || hasAgyLoginCapability(null, controlSession);
-  const agyLoginState: AgyLoginDisplayState = (agyNodeMatchesAlias && agyNodeInfo.state !== 'unknown')
+  const reportedAgyLogin: AgyLoginDisplayState = (agyNodeMatchesAlias && agyNodeInfo.state !== 'unknown')
     ? agyNodeInfo.state
     : normalizeAgyLoginState(controlSession?.agy_login_state);
-  const agyQuota = pickFresherAgyQuota(
+  const agySnapshot = pickFresherAgyQuota(
     agyNodeMatchesAlias ? agyNodeInfo.quota : null,
     extractAgyQuota(controlSession),
   );
+  const agyAccount = agyAccountView(reportedAgyLogin, agySnapshot, controlSession?.version,
+    agySwitch?.scope === effectiveScope ? agySwitch.observedAt : null, t);
+  const { quota: agyQuota, state: agyLoginState } = agyAccount;
   const chatTokenUsage = resolveSessionTokenUsage(
     {
       node_id: controlSession?.node_id ?? (agyNodeMatchesAlias ? agyNodeInfo.nodeId : null),
@@ -5894,7 +5903,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     secretsCapable: sessionCaps.secrets,
     permissionsAllowed: deptInfo?.permissionsAllowed === true,
     department: deptInfo ? { label: deptInfo.label, editable: deptInfo.editable } : null,
-    agyLogin: agyCapable ? { state: agyLoginState, detail: t(`chat.info.agyLoginState.${agyLoginState}`) } : null,
+    agyLogin: agyCapable ? { state: agyLoginState, detail: agyAccount.detail } : null,
     codexLogin: codexCapable
       ? {
           state: codexProjection.state,
@@ -7813,18 +7822,22 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       {agyCapable ? (
         <AgyLoginCard
           cfg={cfg}
-          nodeId={agyNodeInfo.nodeId ?? controlSession?.node_id ?? undefined}
+          nodeId={agyLoginNodeId ?? undefined}
           alias={alias}
           loginState={agyLoginState}
+          account={agyAccount.account}
           hideTrigger
           open={agyLoginOpen}
           onClose={() => setAgyLoginOpen(false)}
           onDone={() => {
             setAgyLoginOpen(false);
-            const wantedId = agyNodeInfo.nodeId ?? controlSession?.node_id ?? null;
+            if (effectiveScopeRef.current !== effectiveScope) return;
+            if (agySnapshot) setAgySwitch({ scope: effectiveScope, observedAt: agySnapshot.observed_at });
+            const wantedId = agyLoginNodeId;
             void fetchHubNode(cfg, wantedId ? { nodeId: wantedId, force: true } : { alias, force: true }).then(({ node: n }) => {
-              if (n) {
+              if (n && effectiveScopeRef.current === effectiveScope && (!wantedId || n.node_id === wantedId)) {
                 setAgyNodeInfo({
+                  scope: effectiveScope,
                   alias,
                   capable: hasAgyLoginCapability(n, null),
                   state: normalizeAgyLoginState(n.agy_login_state ?? n.config_snapshot?.agy_login_state),

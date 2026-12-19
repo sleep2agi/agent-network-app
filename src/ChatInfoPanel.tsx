@@ -697,9 +697,9 @@ function Row({
       </Pressable>
     );
   }
-  if (row.key === 'codexModelSource') {
-    const a11yText = row.detail ? `${label}，${row.detail}` : label;
-    const stackLongSource = (row.detail?.length ?? 0) > 14;
+  if (row.key === 'codexModelSource' || row.agySignedIn) {
+    const a11yText = [label, row.detail, row.agySignedIn && t('agy.quota.switchAccount')].filter(Boolean).join('，');
+    const stackLongSource = row.agySignedIn || (row.detail?.length ?? 0) > 14;
     return (
       <Pressable
         accessibilityRole="button"
@@ -724,7 +724,7 @@ function Row({
             {row.detail ? (
               <Text
                 style={styles.codexSourceDetailStacked}
-                numberOfLines={2}
+                numberOfLines={row.agySignedIn ? 3 : 2}
                 ellipsizeMode="tail"
                 testID={`${testID}-detail`}
               >
@@ -747,6 +747,7 @@ function Row({
             ) : null}
           </>
         )}
+        {row.agySignedIn ? <Text style={styles.accountAction}>{t('chat.info.agySwitch')}</Text> : null}
         <Ionicons name="chevron-forward" size={16} color={colors.textMuted} testID={`${testID}-chevron`} />
       </Pressable>
     );
@@ -1014,6 +1015,7 @@ const makeStyles = () => StyleSheet.create({
     fontWeight: weight.medium,
   },
   accentLabel: { color: colors.accent, fontWeight: weight.strong },
+  accountAction: { color: colors.accent, fontWeight: weight.medium, fontSize: type.small },
   detail: {
     color: colors.textMuted,
     fontSize: type.small,
