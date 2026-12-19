@@ -51,7 +51,7 @@ const ck = (name, ok, extra = '') => {
 };
 
 // 页内夹具:全量 /api/status 带 host 对象 + 平铺字段(与 Hub 同形);light 只给 8 个字段(没有 host)。
-const fixtureScript = ({ manyHosts, hotLoad }) => {
+const fixtureScript = ({ manyHosts, hotLoad, noHosts }) => {
   const now = Date.now();
   const iso = (minAgo) => new Date(now - minAgo * 60000).toISOString().replace('T', ' ').slice(0, 19);
   const host = (hostname, o = {}) => ({ hostname, ip: '192.0.2.1', cpu_load_1min: 3, cpu_cores: 16, mem_total_gb: 62.6, mem_used_gb: 20, mem_avail_gb: 42.6, disk_total_gb: 500, disk_used_gb: 120, disk_avail_gb: 380, ...o });
@@ -82,6 +82,11 @@ const fixtureScript = ({ manyHosts, hotLoad }) => {
     })),
   ];
   window.__routeOverride = (u) => {
+    if (noHosts) {
+      if (u.pathname === '/api/host-supervisors') return { ok: true, count: 0, daemons: [] };
+      if (u.pathname === '/api/nodes') return { ok: true, count: 0, nodes: [] };
+      if (u.pathname === '/api/status') return { ok: true, sessions: rows.filter(row => row.node_id === 'n_x') };
+    }
     if (u.pathname === '/health') return { ok: true, status: 'ok', version: '0.9.4' };
     if (u.pathname === '/api/host-supervisors') return { ok: true, count: daemons.length, daemons };
     if (u.pathname === '/api/nodes') return { ok: true, nodes: daemonNodes, count: daemonNodes.length };
@@ -108,7 +113,7 @@ const COLORS = Object.fromEntries(Object.entries(TOKENS).map(([k, T]) => [k, {
   failed: mixRgb(T.failed, T.card, SOFTEN), blocked: mixRgb(T.blocked, T.card, SOFTEN), muted: rgb(T.muted), rowHover: rgb(T.rowHover),
 }]));
 
-async function open({ layout, theme, manyHosts = false, hotLoad = false }) {
+async function open({ layout, theme, manyHosts = false, hotLoad = false, noHosts = false }) {
   const phone = layout === 'phone';
   const fold = layout === 'fold';
   const ctx = await browser.newContext({
@@ -122,7 +127,7 @@ async function open({ layout, theme, manyHosts = false, hotLoad = false }) {
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   await page.addInitScript(initScript, { theme });
-  await page.addInitScript(fixtureScript, { manyHosts, hotLoad });
+  await page.addInitScript(fixtureScript, { manyHosts, hotLoad, noHosts });
   await page.goto(`${web.url}?safeAreaSim=0,0,0,0`);
   await page.waitForFunction(() => !!window.__anetLayoutSweep, null, { timeout: 20000 });
   await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'server' }));
@@ -138,6 +143,17 @@ const fillOf = (page, id) => page.evaluate((sel) => {
 }, `[data-testid="${id}"]`);
 
 const measurements = [];
+if (!BASELINE) {
+  const { ctx, page, errors } = await open({ layout: 'desktop', theme: 'light', noHosts: true });
+  await page.getByTestId('server-scope-toggle').waitFor();
+  const summary = await page.getByTestId('server-overview').boundingBox();
+  const connection = await page.getByTestId('server-connection').boundingBox();
+  ck('没有机器上报时，宽屏概览不留空列', await page.getByTestId('server-one-column').isVisible()
+    && !await page.getByTestId('server-hosts').count() && !await page.getByTestId('server-two-column').count());
+  ck('没有机器时连接信息与概览卡片同宽', connection && summary && Math.abs(connection.width - summary.width) < 2 && !errors.length);
+  if (OUT) await page.screenshot({path: OUT + '/desktop-no-hosts.png'});
+  await ctx.close();
+}
 for (const layout of ['desktop', 'phone']) {
   for (const theme of ['light', 'dark']) {
     const tag = `${layout}-${theme}`;
@@ -151,6 +167,7 @@ for (const layout of ['desktop', 'phone']) {
     if (BASELINE) { console.log(`baseline ${tag}: 机器分区 ${hasPanel ? '有' : '没有'}`); await ctx.close(); continue; }
 
     ck(`${tag}: 「机器」分区出现`, hasPanel);
+    ck(`${tag}: 概览不再展示分组统计`, await page.getByTestId("server-groups").count() === 0);
     // #5429: Hub 连接卡片版本与延迟不再恒显示「—」
     const hubVer = await page.locator('[data-testid="server-version"]').textContent({ timeout: 3000 }).catch(() => null);
     const hubLat = await page.locator('[data-testid="server-latency"]').textContent({ timeout: 3000 }).catch(() => null);

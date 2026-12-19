@@ -149,7 +149,7 @@ ck('connectedSince: 连续成功不重置', nextConnectedSince(100, true, 500) =
 ck('connectedSince: 失败清空', nextConnectedSince(100, false, 500) === null);
 ck('connectedSince: 失败后成功重新计时', nextConnectedSince(nextConnectedSince(100, false, 500), true, 900) === 900);
 
-// ── 6. 接线(源码契约):卡片/分组 → 列表带筛选;列表真的用了这个筛选 ──
+// ── 6. 接线(源码契约):卡片 → 列表带筛选;列表真的用了这个筛选 ──
 {
   const root = path.join(import.meta.dir, '..');
   const app = fs.readFileSync(path.join(root, 'App.tsx'), 'utf8');
@@ -164,7 +164,7 @@ ck('connectedSince: 失败后成功重新计时', nextConnectedSince(nextConnect
   ck('列表用 applyAgentFilter 过滤后再分组', agents.includes('applyConversationTab(visibleSessions, effectiveTab,') && agents.includes('buildSections(applyAgentFilter(tabbedSessions, activeFilter), query'));
   ck('列表在 filter 变化时重新应用', agents.includes('useEffect(() => { if (filter) setActiveFilter(filter); }, [filter]);'));
   ck('卡片 onPress 传 card.filter', server.includes('onPress={() => onOpenAgents?.(card.filter)}'));
-  ck('分组 onPress 传 group', server.includes('onPress={() => onOpenAgents?.({ group: g.title })}'));
+  ck('概览不再计算分组统计', !server.includes('groupHealth('));
   ck('服务器页不再用 sessions.length 当在线数', !/online\s*=\s*sessions\.length/.test(server) && server.includes('summarize(sessions)'));
   ck('侧栏不再用 sessions.length 当在线数', !sidebar.includes('sessions?.length') && sidebar.includes('summarize('));
 }
