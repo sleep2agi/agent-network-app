@@ -27,7 +27,7 @@ import OrgShowcase from './OrgShowcase';
 import OrgMatrixView from './OrgMatrixView';
 import LiveOrgMap from './LiveOrgMap';
 import LiveOrgMapNative, { nativeOrgMapActive } from './LiveOrgMapNative';
-import { attentionAgents, needsAttention, PHONE_AVATAR_STACK, phoneDeptFacts, phoneLevel, phoneSearch } from './org-phone-list';
+import { attentionAgents, needsAttention, PHONE_AVATAR_STACK, phoneDeptFacts, phoneLevel, PHONE_SEARCH_CAP, phoneSearch } from './org-phone-list';
 import { buildStatusByAlias, isAgentLive } from './org-showcase-model';
 import { agentQueryScope } from './nav-chrome';
 import { peekOrg, peekOrgStatus, recallOrg, rememberOrg, rememberOrgStatus } from './swr-cache';
@@ -90,7 +90,12 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
   const narrowFill = !!p.fill && win.width < 920;
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState<{ kind: 'loading' } | { kind: 'error'; reason: string } | { kind: 'ready'; data: AgentOrgData | null }>({ kind: 'loading' });
-  const [focus, setFocus] = useState<string | null | undefined>(undefined);
+  const [focus, setFocusedDepartment] = useState<string | null | undefined>(undefined);
+  const [memberQuery, setMemberQuery] = useState('');
+  const setFocus = useCallback((id: string | null | undefined) => {
+    setFocusedDepartment(id);
+    setMemberQuery('');
+  }, []);
   const [moves, setMoves] = useState<DemoMove[]>([]);
   const [pickAgent, setPickAgent] = useState<string | null>(null);
   const [pickDept, setPickDept] = useState<string | null | undefined>(undefined);
@@ -117,6 +122,13 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
   // 部门详情页签:Agent / 成员(人)。换部门时保持在同一个页签。
   const [deptTab, setDeptTab] = useState<'agents' | 'people'>('agents');
   const focusDept = (id: string | null) => { setView('dept'); setFocus(id); };
+  // The settings window has no node detail route. Filter the target department instead,
+  // including hits below its initial row limit or hidden by an earlier member search.
+  const selectDirectoryAgent = (agent: PlacedAgent) => {
+    focusDept(agent.departmentId);
+    setDeptTab('agents');
+    setMemberQuery(agent.alias);
+  };
   // #6140：名片内点击「部门」蓝链时直接定位到组织树对应部门。
   useEffect(() => {
     setProfileCardDepartmentListener((deptId) => {
@@ -309,7 +321,7 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
           {showTree ? (
             <View testID="agent-org-navigation" style={!p.phone ? [styles.navigation, p.fill && styles.navigationFill, narrowFill && { width: 216 }, p.fill && mobileGlowActive() && { backgroundColor: 'transparent', borderRightColor: colors.border + '66' }] : undefined}>
               {p.fill ? <>
-                <DepartmentTree fill title={p.title} data={data} placed={placed} focus={view !== 'dept' ? undefined : focus} onFocus={focusDept} collapsed={collapsed} onToggle={toggleCollapsed}
+                <DepartmentTree fill onOpenAgent={p.onOpenAgent} onSelectAgent={selectDirectoryAgent} title={p.title} data={data} placed={placed} focus={view !== 'dept' ? undefined : focus} onFocus={focusDept} collapsed={collapsed} onToggle={toggleCollapsed}
                   nav={[
                     // 管理员 2026-11-15「组织架构图做好看一点，还需要有那种宣传效果」:侧栏第一项「架构图」。
                     { key: 'chart', label: t('agentOrg.showcase.nav'), icon: 'git-network-outline', selected: view === 'chart', onPress: () => setView('chart') },
@@ -408,7 +420,7 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
             </View>
           ) : showDetail ? (
             <View style={!p.phone ? { flex: 1, minWidth: 0, minHeight: 0 } : undefined} testID="agent-org-detail">
-              <DepartmentDetail key={focus ?? 'unassigned'} data={data} placed={placed} focus={focus ?? null} phone={p.phone} onFocus={setFocus} onBack={() => setFocus(undefined)}
+              <DepartmentDetail key={focus ?? 'unassigned'} query={memberQuery} setQuery={setMemberQuery} data={data} placed={placed} focus={focus ?? null} phone={p.phone} onFocus={setFocus} onBack={() => setFocus(undefined)}
                 fill={p.fill}
                 note=""
                 onMove={p.fill && data.agentDepartmentSupported ? moveOne : undefined}
@@ -582,10 +594,14 @@ function DepartmentEditor(p: { cfg: HubConfig; networkId: string; data: AgentOrg
 
 function DepartmentTree(p: { data: AgentOrgData; placed: PlacedAgent[]; focus: string | null | undefined; onFocus: (id: string | null) => void; onMenu?: (dept: Department | null, x: number, y: number) => void;
   /** 一级栏整页:列头带统计 / 新建,未归属置顶,可折叠,行更紧,树撑满列高。 */
-  fill?: boolean; collapsed?: ReadonlySet<string>; onToggle?: (id: string) => void; summary?: string; onCreateRoot?: () => void;
+  fill?: boolean; onOpenAgent?: (alias: string) => void; onSelectAgent?: (agent: PlacedAgent) => void; collapsed?: ReadonlySet<string>; onToggle?: (id: string) => void; summary?: string; onCreateRoot?: () => void;
   title?: string; nav?: { key: string; label: string; icon: 'git-network-outline' | 'people-outline'; selected: boolean; onPress: () => void }[] }) {
   const { t } = useTranslation();
-  const rows = flattenTree(orgTree(p.data), p.fill ? { collapsed: p.collapsed } : {});
+  const [query, setQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const tree = useMemo(() => orgTree(p.data), [p.data]);
+  const found = useMemo(() => phoneSearch(p.data, p.placed, query, undefined, Infinity), [p.data, p.placed, query]);
+  const rows = found ? [] : flattenTree(tree, p.fill ? { collapsed: p.collapsed } : {});
   const unowned = agentCount(p.placed, p.data, null);
   const unassignedRow = showUnassigned(unowned) ? (
     <DepartmentRow
@@ -633,22 +649,67 @@ function DepartmentTree(p: { data: AgentOrgData; placed: PlacedAgent[]; focus: s
         </View>
         {p.onCreateRoot ? <IconAction testID="agent-org-create-root" icon="add" label={t('agentOrg.newDepartmentAction')} onPress={() => p.onCreateRoot!()} /> : null}
       </View>
-      <ScrollView style={{ flex: 1, minHeight: 0 }} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: spacing.sm, paddingBottom: spacing.md }}>
-        {p.nav?.length ? <>
-          {p.nav.map(item => (
-            <Pressable key={item.key} testID={`agent-org-nav-${item.key}`} accessibilityRole="button" accessibilityState={{ selected: item.selected }} aria-selected={item.selected} onPress={item.onPress}
-              style={({ pressed, hovered }: PressableStateCallbackType & { hovered?: boolean }) => [styles.departmentRowDense, { paddingLeft: 2 }, (pressed || hovered) && { backgroundColor: colors.rowHover }, item.selected && { backgroundColor: colors.railActiveBg }]}>
-              <View style={styles.treeChevron} />
-              <Ionicons name={item.icon} size={16} color={item.selected ? colors.accent : colors.textMuted} />
-              <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: item.selected ? colors.accent : colors.text, fontSize: typeScale.small, fontWeight: '600' }}>{item.label}</Text>
-            </Pressable>
-          ))}
-          <Text style={styles.treeSection}>{t('agentOrg.departments')}</Text>
-        </> : null}
-        {unassignedRow}
-        {unassignedRow ? <View style={styles.treeDivider} /> : null}
-        {deptRows}
-      </ScrollView>
+      <View style={[styles.search, styles.directorySearch, searchFocused && { borderColor: colors.accent }]}>
+        <Ionicons name="search-outline" size={15} color={colors.textMuted} />
+        <TextInput testID="agent-org-search" value={query} onChangeText={setQuery}
+          placeholder={t('agentOrg.phone.searchPlaceholder')} accessibilityLabel={t('agentOrg.phone.searchPlaceholder')}
+          placeholderTextColor={colors.textMuted} autoCorrect={false} autoCapitalize="none"
+          onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)}
+          onKeyPress={e => { if (e.nativeEvent.key === 'Escape') setQuery(''); }}
+          style={[styles.searchInput, { minHeight: 34, paddingVertical: 0 }, Platform.OS === 'web' && { outlineStyle: 'none' } as object]} />
+        {query ? <Pressable testID="agent-org-search-clear" accessibilityRole="button" accessibilityLabel={t('agentOrg.phone.searchClear')} hitSlop={6} onPress={() => setQuery('')}>
+          <Ionicons name="close-circle" size={16} color={colors.textMuted} />
+        </Pressable> : null}
+      </View>
+      {found ? <ScrollView key={query} testID="agent-org-search-results" keyboardShouldPersistTaps="handled" style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingHorizontal: spacing.sm }}>
+        {found.departments.length ? <Text style={styles.treeSection}>{t('agentOrg.departments')} · {found.departments.length}</Text> : null}
+        {found.departments.slice(0, PHONE_SEARCH_CAP).map(d => (
+          <Pressable key={d.id} testID={`agent-org-search-dept-${d.id}`} accessibilityRole="button"
+            onPress={() => { p.onFocus(d.id); setQuery(''); }}
+            style={({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [styles.directoryHit, (pressed || hovered) && { backgroundColor: colors.rowHover }]}>
+            <Ionicons name="folder-outline" size={18} color={colors.accent} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text numberOfLines={1} style={styles.hitLabel}>{d.name}</Text>
+              {d.parent_id ? <Text numberOfLines={1} style={styles.treeHeadSub}>{deptPathLabel(tree, d.parent_id)}</Text> : null}
+            </View>
+          </Pressable>
+        ))}
+        {found.agents.length ? <Text style={styles.treeSection}>Agent · {found.agents.length}</Text> : null}
+        {found.agents.slice(0, PHONE_SEARCH_CAP).map(a => (
+          <Pressable key={a.nodeId} testID={`agent-org-search-agent-${a.nodeId}`} accessibilityRole="button"
+            onPress={() => {
+              if (p.onOpenAgent) return p.onOpenAgent(a.alias);
+              p.onSelectAgent?.(a);
+              setQuery('');
+            }}
+            style={({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [styles.directoryHit, (pressed || hovered) && { backgroundColor: colors.rowHover }]}>
+            <AliasAvatar alias={a.alias} size={26} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text numberOfLines={1} style={styles.hitLabel}>{a.alias}</Text>
+              <Text numberOfLines={1} style={styles.treeHeadSub}>{[a.departmentId ? deptPathLabel(tree, a.departmentId) : t('agentOrg.unowned'), a.ownerName].filter(Boolean).join(' · ')}</Text>
+            </View>
+          </Pressable>
+        ))}
+        {!found.agents.length && !found.departments.length ? <Text testID="agent-org-search-empty" style={styles.phoneHint}>{t('agentOrg.noResults')}</Text> : null}
+        {Math.max(found.agents.length, found.departments.length) > PHONE_SEARCH_CAP ? <Text style={styles.phoneHint}>{t('agentOrg.narrowSearch', { count: PHONE_SEARCH_CAP })}</Text> : null}
+      </ScrollView> : (
+        <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1, minHeight: 0 }} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: spacing.sm, paddingBottom: spacing.md }}>
+          {p.nav?.length ? <>
+            {p.nav.map(item => (
+              <Pressable key={item.key} testID={`agent-org-nav-${item.key}`} accessibilityRole="button" accessibilityState={{ selected: item.selected }} aria-selected={item.selected} onPress={item.onPress}
+                style={({ pressed, hovered }: PressableStateCallbackType & { hovered?: boolean }) => [styles.departmentRowDense, { paddingLeft: 2 }, (pressed || hovered) && { backgroundColor: colors.rowHover }, item.selected && { backgroundColor: colors.railActiveBg }]}>
+                <View style={styles.treeChevron} />
+                <Ionicons name={item.icon} size={16} color={item.selected ? colors.accent : colors.textMuted} />
+                <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: item.selected ? colors.accent : colors.text, fontSize: typeScale.small, fontWeight: '600' }}>{item.label}</Text>
+              </Pressable>
+            ))}
+            <Text style={styles.treeSection}>{t('agentOrg.departments')}</Text>
+          </> : null}
+          {unassignedRow}
+          {unassignedRow ? <View style={styles.treeDivider} /> : null}
+          {deptRows}
+        </ScrollView>
+      )}
     </View>
   );
 }
@@ -916,9 +977,10 @@ function DepartmentOverview(p: {
 
 function DepartmentDetail(p: { data: AgentOrgData; placed: PlacedAgent[]; focus: string | null; phone: boolean; onFocus: (id: string) => void; onBack: () => void; actions: ReactNode; onBulkAssign?: (departmentId: string, nodeIds: string[]) => void; bulkBusy?: boolean;
   fill?: boolean; note?: string; onMove?: (nodeId: string, departmentId: string | null) => void; moveBusy?: boolean; onOpenAgent?: (alias: string) => void; onOpenChat?: (alias: string) => void;
+  query: string; setQuery: (value: string) => void;
   tab?: 'agents' | 'people'; onTab?: (tab: 'agents' | 'people') => void; people?: ReactNode }) {
   const { t } = useTranslation();
-  const [query, setQuery] = useState('');
+  const { query, setQuery } = p;
   const [moving, setMoving] = useState<PlacedAgent | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkSelection, setBulkSelection] = useState<{ departmentId: string; nodeIds: string[] } | null>(null);
@@ -950,12 +1012,12 @@ function DepartmentDetail(p: { data: AgentOrgData; placed: PlacedAgent[]; focus:
   if (p.fill) return (
     <View testID="agent-org-detail-card" style={styles.detailFill}>
       <View style={[styles.detailHeadFill, mobileGlowActive() && { borderBottomColor: colors.border + '66' }]}>
-        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <View style={{ flexGrow: 1, flexBasis: 180, minWidth: 0, gap: 2 }}>
           <View style={styles.memberTitle}>
             <Text numberOfLines={1} style={[styles.title, { flexShrink: 1 }]}>{title}</Text>
             <Text testID="agent-org-member-count" style={styles.countDense}>{countLabel}</Text>
           </View>
-          <Text numberOfLines={1} style={styles.treeHeadSub}>{deptPath && deptPath !== title ? `${deptPath} · ` : ''}{p.tab === 'people' ? t('agentOrg.people.sub') : children.length ? t('agentOrg.departmentSummary', { children: children.length, direct: agents.length }) : t('agentOrg.directMembers')}</Text>
+          <Text numberOfLines={1} style={styles.treeHeadSub}>{deptPath && deptPath !== title ? `${deptPath} · ` : ''}{p.tab === 'people' ? t('agentOrg.people.sub') : p.focus === null ? t('agentOrg.unassignedHint') : children.length ? t('agentOrg.departmentSummary', { children: children.length, direct: agents.length }) : t('agentOrg.directMembers')}</Text>
         </View>
         {p.onTab ? (
           <View style={styles.segTabs} accessibilityRole="tablist" testID="agent-org-dept-tabs">
@@ -1079,8 +1141,8 @@ function AgentLine(p: { agent: PlacedAgent; fill?: boolean; onMove?: () => void;
   const owner = agent.ownerName ? t('agentOrg.owner', { name: agent.ownerName }) : t('agentOrg.noOwner');
   const subtitle = stale !== null ? `${owner} · ${t('agentOrg.staleDays', { days: stale })}` : owner;
   if (p.fill) {
-    // 整页:一行 48 高;负责人放右侧一列(以前每行第二行都是「负责人 admin」);
-    // 有 lifecycle 的 Hub 在头像角上标运行 / 未运行;行尾提供「发消息」「管理」快捷按钮，悬停出「移动到…」。
+    // 负责人在名称下方，头像角标表示运行状态。行尾固定「发消息」「管理」，
+    // 触屏、悬停或键盘聚焦时显示「移动到…」。
     const live = agent.lifecycleState == null ? null : agent.lifecycleState === 'active' && stale === null;
     const pointer = pointerUi();
     // 整行可点 → 节点页(落在「权限」)。以前行不可点,点上去只会选中文字。
@@ -1105,9 +1167,16 @@ function AgentLine(p: { agent: PlacedAgent; fill?: boolean; onMove?: () => void;
           </Pressable>
           {live !== null ? <View pointerEvents="none" accessibilityLabel={t(live ? 'agentOrg.lifecycleActive' : 'agentOrg.lifecycleIdle')} style={[styles.liveDot, { backgroundColor: live ? colors.running : colors.rest }]} /> : null}
         </View>
-        <Text testID={`agent-org-agent-${agent.nodeId}-label`} numberOfLines={1} style={{ flex: 1, minWidth: 0, color: stale !== null ? colors.textMuted : colors.text, fontSize: typeScale.body, fontWeight: '500' }}>{agent.alias}{stale !== null ? <Text style={{ color: colors.textMuted, fontSize: typeScale.small, fontWeight: '400' }}>{`  ${t('agentOrg.staleDays', { days: stale })}`}</Text> : null}</Text>
-        <Text numberOfLines={1} style={[styles.ownerCol, !agent.ownerName && { fontStyle: 'italic' }]}>{agent.ownerName ?? t('agentOrg.noOwner')}</Text>
+        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+          <Text testID={`agent-org-agent-${agent.nodeId}-label`} numberOfLines={1} style={{ color: stale !== null ? colors.textMuted : colors.text, fontSize: typeScale.body, fontWeight: '500' }}>{agent.alias}{stale !== null ? <Text style={{ color: colors.textMuted, fontSize: typeScale.small, fontWeight: '400' }}>{`  ${t('agentOrg.staleDays', { days: stale })}`}</Text> : null}</Text>
+          <Text numberOfLines={1} style={styles.treeHeadSub}>{owner}</Text>
+        </View>
         <View style={styles.rowActionSlot}>
+          {p.onMove ? <Pressable testID={`agent-org-agent-${agent.nodeId}-move`} accessibilityRole="button" accessibilityLabel={`${t('agentOrg.moveTo')} ${agent.alias}`} onPress={e => { e.stopPropagation?.(); p.onMove!(); }}
+            style={({ hovered: h, pressed, focused }: PressableStateCallbackType & { hovered?: boolean; focused?: boolean }) => [styles.moveButton, { opacity: !pointer || hovered || h || focused ? 1 : 0 }, (h || pressed) && { backgroundColor: colors.rowActive }]}>
+            <Ionicons name="return-up-forward-outline" size={14} color={colors.accent} />
+            <Text style={{ color: colors.accent, fontSize: typeScale.small, fontWeight: '500' }}>{t('agentOrg.moveTo')}</Text>
+          </Pressable> : null}
           {p.onChat ? <Pressable testID={`agent-org-chat-${agent.nodeId}`} accessibilityRole="button" accessibilityLabel={t('agentOrg.messageAgent', { name: agent.alias })} onPress={e => { e.stopPropagation?.(); p.onChat!(); }}
             style={({ hovered: h, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [styles.rowChatAction, (h || pressed) && { backgroundColor: colors.railActiveBg }]}>
             <Ionicons name="chatbubble-ellipses-outline" size={14} color={colors.accent} />
@@ -1117,11 +1186,6 @@ function AgentLine(p: { agent: PlacedAgent; fill?: boolean; onMove?: () => void;
             style={({ hovered: h, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [styles.rowManageAction, (h || pressed) && { backgroundColor: colors.rowActive }]}>
             <Ionicons name="settings-outline" size={14} color={colors.textSecondary} />
             <Text style={styles.rowManageActionText}>{t('agentOrg.manage')}</Text>
-          </Pressable> : null}
-          {p.onMove ? <Pressable testID={`agent-org-agent-${agent.nodeId}-move`} accessibilityRole="button" accessibilityLabel={`${t('agentOrg.moveTo')} ${agent.alias}`} onPress={e => { e.stopPropagation?.(); p.onMove!(); }}
-            style={({ hovered: h, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [styles.moveButton, { opacity: !pointer || hovered || h ? 1 : 0 }, (h || pressed) && { backgroundColor: colors.rowActive }]}>
-            <Ionicons name="return-up-forward-outline" size={14} color={colors.accent} />
-            <Text style={{ color: colors.accent, fontSize: typeScale.small, fontWeight: '500' }}>{t('agentOrg.moveTo')}</Text>
           </Pressable> : null}
         </View>
       </>}
@@ -1357,6 +1421,9 @@ const makeStyles = () => StyleSheet.create({
   treeHeadTitle: { color: colors.text, fontSize: typeScale.body, fontWeight: '600' },
   treeHeadSub: { color: colors.textMuted, fontSize: typeScale.small - 1, marginTop: 1 },
   treeDivider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginVertical: spacing.xs, marginHorizontal: spacing.xs },
+  directorySearch: { marginHorizontal: spacing.md, marginBottom: spacing.sm, paddingHorizontal: spacing.sm },
+  directoryHit: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.sm, minHeight: 46, borderRadius: radius.item },
+  hitLabel: { color: colors.text, fontSize: typeScale.small, fontWeight: '500' },
   treeFooterHint: { paddingBottom: spacing.xs },
   treeFooter: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingHorizontal: spacing.md, paddingVertical: spacing.xs, gap: spacing.xs },
   treeFooterToggle: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 32 },
@@ -1376,7 +1443,7 @@ const makeStyles = () => StyleSheet.create({
   detailFill: { flex: 1, minHeight: 0, minWidth: 0 },
   detailHeadFill: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.md, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   searchFill: { width: 260, maxWidth: '100%', minHeight: 34, paddingHorizontal: spacing.sm },
-  agentRowFill: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 48, paddingHorizontal: spacing.sm, borderRadius: radius.item },
+  agentRowFill: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 54, paddingHorizontal: spacing.sm, borderRadius: radius.item },
   overviewInset: { marginHorizontal: spacing.sm },
   overviewTitle: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: spacing.sm, borderRadius: radius.item },
   overviewLabel: { color: colors.text, fontSize: typeScale.body, fontWeight: '600' },
@@ -1389,7 +1456,6 @@ const makeStyles = () => StyleSheet.create({
   folderName: { flex: 1, minWidth: 0, color: colors.text, fontSize: typeScale.body, fontWeight: '500' },
   folderCount: { color: colors.textSecondary, fontSize: typeScale.small, fontVariant: ['tabular-nums'], fontWeight: '500' },
   liveDot: { position: 'absolute', right: -1, bottom: -1, width: 10, height: 10, borderRadius: radius.pill, borderWidth: 2, borderColor: colors.card },
-  ownerCol: { maxWidth: 120, flexShrink: 1, color: colors.textMuted, fontSize: typeScale.small, textAlign: 'right' },
   rowActionSlot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6, flexShrink: 0 },
   rowChatAction: { flexDirection: 'row', alignItems: 'center', gap: 4, height: 28, paddingHorizontal: 10, borderRadius: radius.item, backgroundColor: colors.tonalBg, flexShrink: 0 },
   rowChatActionText: { color: colors.accent, fontSize: typeScale.small, fontWeight: '500' },

@@ -70,12 +70,13 @@ export function phoneSearch(
   placed: readonly PlacedAgent[],
   query: string,
   statusByAlias?: ReadonlyMap<string, string> | null,
+  limit = PHONE_SEARCH_CAP,
 ) {
   const q = query.trim().toLowerCase();
   if (!q) return null;
-  const departments = data.departments.filter(d => d.name.toLowerCase().includes(q)).slice(0, PHONE_SEARCH_CAP);
+  const departments = data.departments.filter(d => d.name.toLowerCase().includes(q)).slice(0, limit);
   const agents = placed.filter(a => a.alias.toLowerCase().includes(q) || (a.ownerName ?? '').toLowerCase().includes(q))
     .sort((a, b) => Number(isAgentLive(b, statusByAlias)) - Number(isAgentLive(a, statusByAlias)) || a.alias.localeCompare(b.alias, 'zh'))
-    .slice(0, PHONE_SEARCH_CAP);
+    .slice(0, limit);
   return { departments, agents };
 }
