@@ -106,7 +106,7 @@ import NodeRulesSection from './NodeRulesSection';
 import { rulesFileTarget } from './node-rules';
 import NodeModelSection from './NodeModelSection';
 import { resolveNodeHotConfig } from './node-hot-config';
-import AgyLoginCard from './AgyLoginCard';
+import AgyLoginCard, { useAgyLoginDialog } from './AgyLoginCard';
 import { agyAccountView } from './agy-account';
 import { normalizeAgyLoginState } from './chat-info-model';
 import AgyQuotaCard, { AgyQuotaSummaryPill } from './AgyQuotaCard';
@@ -398,10 +398,9 @@ export default function NodeDetailScreen({
   const [department, setDepartment] = useState<string | null>(null);
   const [orgTree, setOrgTree] = useState<OrgLike>(null);
   const [deptPickerOpen, setDeptPickerOpen] = useState(false);
-  const [agyLoginOpen, setAgyLoginOpen] = useState(false);
+  const agyDialog = useAgyLoginDialog(effectiveCfg, alias, effectiveNodeId);
   const [agySwitch, setAgySwitch] = useState<{ scope: object; observedAt: string } | null>(null);
   const agyScope = useMemo(() => ({}), [effectiveCfg, effectiveNodeId, alias]);
-  useEffect(() => { setAgyLoginOpen(false); }, [alias]);
   const [codexLoginOpen, setCodexLoginOpen] = useState(false);
   const [codexSourcePickerOpen, setCodexSourcePickerOpen] = useState(false);
   const [codexSourcePickerFocus, setCodexSourcePickerFocus] = useState<'default' | 'alternatives'>('default');
@@ -1517,7 +1516,7 @@ export default function NodeDetailScreen({
             onConflict={() => { void load(); }} />
         ) : null}
         {/* #6022 / #6027 / #6115 —— Antigravity 极简双列额度卡片前移至概览首屏可见位置（展示脱敏账号并透传一键切号/重登）。 */}
-        <AgyQuotaCard quota={agyQuota} testID="node-overview-agy-quota" onRelogin={canAgyRelogin ? () => setAgyLoginOpen(true) : undefined} />
+        <AgyQuotaCard quota={agyQuota} testID="node-overview-agy-quota" onRelogin={canAgyRelogin ? agyDialog.show : undefined} />
         {/* #5937 —— Codex 5h/周额度苹果极简卡片（同 AGY 槽位、位于 Token 用量上方，无数据静默不占位）。 */}
         <CodexQuotaCard quota={codexQuota} agyQuota={agyQuota} variant="card" onRefreshQuota={() => { void load(); }} testID="node-overview-codex-quota" />
         {/* #6174 —— Grok 诚实额度卡片（同槽位于 Token 用量上方，无数据静默不占位）。 */}
@@ -1864,7 +1863,7 @@ export default function NodeDetailScreen({
           <Pressable
             testID="agy-login-open"
             accessibilityRole="button"
-            onPress={() => setAgyLoginOpen(true)}
+            onPress={agyDialog.show}
             style={({ pressed }) => [
               {
                 marginTop: spacing.sm,
@@ -1883,7 +1882,7 @@ export default function NodeDetailScreen({
           </Pressable>
         ) : null}
         {/* #6022 / #6115 —— 展示 Antigravity 周/5 小时剩余额度、脱敏账号与一键重新登录/切换账号。 */}
-        <AgyQuotaCard quota={agyQuota} testID="node-model-agy-quota" onRelogin={canAgyRelogin ? () => setAgyLoginOpen(true) : undefined} />
+        <AgyQuotaCard quota={agyQuota} testID="node-model-agy-quota" onRelogin={canAgyRelogin ? agyDialog.show : undefined} />
         {/* #5937 / #6198 —— Codex 5h/周额度卡片（与 AGY 同槽位、位于 Token 用量上方；切到全局 Provider 时提示暂不消耗并提供切回入口）。 */}
         <CodexQuotaCard
           quota={codexQuota}
@@ -2207,16 +2206,16 @@ export default function NodeDetailScreen({
           }}
         />
       ) : null}
-      {canAgyRelogin ? (
+      {agyDialog.open ? (
         <AgyLoginCard
           cfg={effectiveCfg}
-          nodeId={effectiveNodeId ?? undefined}
+          nodeId={agyDialog.nodeId}
           alias={s.alias}
           loginState={agyLoginState}
           account={agyAccount.account}
           hideTrigger
-          open={agyLoginOpen}
-          onClose={() => setAgyLoginOpen(false)}
+          open={agyDialog.open}
+          onClose={agyDialog.close}
           onDone={() => {
             if (agySnapshot) setAgySwitch({ scope: agyScope, observedAt: agySnapshot.observed_at });
             void load();
