@@ -3,7 +3,8 @@ import { Pressable, View } from 'react-native';
 import { Text } from './ui-text';
 import AttachmentFileCard from './AttachmentFileCard';
 import AttachmentTextPreview, { TextPreviewLink } from './AttachmentTextPreview';
-import { isTextPreviewable } from './attachment-file-model';
+import AttachmentPdfPreview from './AttachmentPdfPreview';
+import { isPdfPreviewable, isTextPreviewable } from './attachment-file-model';
 import { appFetch } from './app-fetch';
 import { chooseSavePath, displayDownloadPath, downloadAuthedBytes, isTauriDesktop, revealInFolder, saveBrowserDownload, saveToDownloads } from './desktop-download';
 import { harmonyDownloadFile, harmonyOpenLocalFile, hasHarmonyFileBridge } from './harmony-bridge';
@@ -42,6 +43,7 @@ export default function AttachmentFileDesktop({
   const linkInk = useBubbleInk('link');
   const busy = useRef(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [pdfPreviewOpen, setPdfPreviewOpen] = useState(false);
   const [localFallback, setLocalFallback] = useState(false);
   const [runtimeBlockedRelPath, setRuntimeBlockedRelPath] = useState<string | null>(null);
   const activeLocal = localFile && !localFallback ? localFile : undefined;
@@ -53,6 +55,7 @@ export default function AttachmentFileDesktop({
     ),
   );
   const previewable = isTextPreviewable(name, mime, size) && (Boolean(activeLocal) || hasHubCopy);
+  const pdfPreviewable = isPdfPreviewable(name, mime, size) && (Boolean(activeLocal) || hasHubCopy);
   // 下载任务挂在模块级任务表里(download-jobs.ts):切会话卸载这张卡,下载照样跑完,回来还能看到进度/结果。
   const jobKey = `desktop|${attachmentCacheScope(uri || name, token)}`;
   const job = useDownloadJob(jobKey);
@@ -154,6 +157,7 @@ export default function AttachmentFileDesktop({
             <Text style={[{ color: colors.accent, fontSize: 12 }, linkInk]}>{t('chat.file.reveal')}</Text>
           </Pressable>
           {previewable ? <TextPreviewLink name={name} onPress={() => setPreviewOpen(true)} /> : null}
+          {pdfPreviewable ? <TextPreviewLink name={name} onPress={() => setPdfPreviewOpen(true)} /> : null}
         </View>
         {previewOpen ? (
           <AttachmentTextPreview
@@ -163,6 +167,15 @@ export default function AttachmentFileDesktop({
             mime={mime}
             localFile={activeLocal}
             onClose={() => setPreviewOpen(false)}
+          />
+        ) : null}
+        {pdfPreviewOpen ? (
+          <AttachmentPdfPreview
+            url={hasHubCopy ? uri : ''}
+            token={token}
+            name={name}
+            localFile={activeLocal}
+            onClose={() => setPdfPreviewOpen(false)}
           />
         ) : null}
       </View>
@@ -235,9 +248,10 @@ export default function AttachmentFileDesktop({
       <AttachmentFileCard name={name} mime={mime} size={size} status={state.kind} progress={state.eta}
         detail={state.messageKey ? t(state.messageKey, { error: state.message ?? '' }) : state.message ?? (state.path ? displayDownloadPath(state.path) : t(harmony ? 'chat.file.harmonyHint' : isTauriDesktop() ? 'chat.file.saveHint' : 'chat.file.browserHint'))}
         onPress={state.kind === 'saved' ? () => { void reveal(); } : (e: any) => { void download(!!(e?.nativeEvent?.altKey ?? e?.altKey), 'open'); }} />
-      {previewable || state.kind === 'saved' || harmony ? (
+      {previewable || pdfPreviewable || state.kind === 'saved' || harmony ? (
         <View style={{ flexDirection: 'row', gap: 16, paddingVertical: 8 }}>
           {previewable ? <TextPreviewLink name={name} onPress={() => setPreviewOpen(true)} /> : null}
+          {pdfPreviewable && !harmony ? <TextPreviewLink name={name} onPress={() => setPdfPreviewOpen(true)} /> : null}
           {state.kind === 'saved' ? (
             <Pressable accessibilityRole="button" accessibilityLabel={`${t(harmony ? 'chat.file.harmonyOpen' : 'chat.file.reveal')} ${name}`} testID="attachment-file-reveal" onPress={() => { void reveal(); }}><Text style={[{ color: colors.accent, fontSize: 12 }, linkInk]}>{t(harmony ? 'chat.file.harmonyOpen' : 'chat.file.reveal')}</Text></Pressable>
           ) : null}
@@ -247,6 +261,7 @@ export default function AttachmentFileDesktop({
         </View>
       ) : null}
       {previewOpen ? <AttachmentTextPreview url={uri} token={token} name={name} mime={mime} onClose={() => setPreviewOpen(false)} /> : null}
+      {pdfPreviewOpen ? <AttachmentPdfPreview url={uri} token={token} name={name} onClose={() => setPdfPreviewOpen(false)} /> : null}
     </View>
   );
 }
