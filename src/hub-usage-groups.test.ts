@@ -3,7 +3,7 @@ import { allUsage, groupUsage, matchingCounts, scopeUsage, usageTree } from './h
 import { summarizeUsage, visibleUsageRows, type UsageDirectory, type UsageRow } from './hub-usage-model';
 
 const node = (id: string, total: number): UsageRow => ({
-  id, alias: 'same alias', name: '', counts: { input: total, output: total, total: total * 2, cache: total * 19, turns: 1 },
+  id, alias: 'same alias', name: '', counts: { input: total, output: total, total: total * 21, cache: total * 19, turns: 1 },
 });
 const directory: UsageDirectory = [
   { node_id: 'a', alias: 'same alias', department_id: 'studio' },
@@ -34,7 +34,7 @@ assert.equal(see('unassigned', null).rows[0].id, 'none');
 assert.deepEqual(see('unknown', null).rows.map(r => r.id), ['gone', 'legacy']);
 assert.equal(see(null, 'unknown').rows[0].id, 'gone');
 assert.deepEqual(see('group:studio', 'group:red').rows.map(r => [r.id, r.rank]), [['b', 1], ['a', 2], ['missing', null]]);
-assert.deepEqual(see('group:studio', 'group:red').totals, { input: 10, output: 10, total: 20, cache: 190, turns: 2 });
+assert.deepEqual(see('group:studio', 'group:red').totals, { input: 10, output: 10, total: 210, cache: 190, turns: 2 });
 assert.equal(see('group:mobile', 'group:blue').reported, 1);
 assert.equal(see('group:mobile', 'group:blue').totals.total, 0);
 assert.equal(see('group:else', 'group:blue').rows.length, 0);
@@ -46,7 +46,7 @@ assert.equal(matchingCounts(trees, { org: 'group:studio', team: 'group:client' }
 assert.deepEqual([...team.choices.keys()].slice(0, 4), ['group:blue', 'group:red', 'direct:red', 'group:client']);
 const children = groupUsage(see('group:studio', null), org, 'group:studio');
 assert.deepEqual(children.map(c => [c.name, c.group?.size, c.group?.reported, c.counts?.total]), [
-  ['mobile', 3, 2, 16], ['studio · Direct', 1, 1, 4],
+  ['mobile', 3, 2, 168], ['studio · Direct', 1, 1, 42],
 ]);
 const picked = groupUsage(see('group:mobile', 'group:red'), team, 'group:red');
 assert.equal(picked[1].counts, null);

@@ -20,8 +20,25 @@ const directory = [
 const parsed = parseUsageReport(raw, 'a', 24);
 const summary = summarizeUsage(parsed, directory, 'a');
 assert.equal(summary.reported, 2);
-assert.deepEqual(summary.totals, { input: 21, output: 9, total: 30, cache: 900, turns: 3 });
+assert.deepEqual(summary.totals, { input: 21, output: 9, total: 930, cache: 900, turns: 3 });
 assert.equal(summary.rows.length, 3);
+// Cache-only reports count. Ignore the wire total even when it already includes
+// cache, and tolerate older Hubs that omit cache_read_tokens.
+const volumes = parseUsageReport({ ...raw, nodes: [
+  { ...first, total_tokens: 930 },
+  { ...second, cache_read_tokens: 1100, total_tokens: 0 },
+  { ...first, node_id: 'n3', cache_read_tokens: undefined },
+] }, 'a', 24);
+const inclusive = summarizeUsage(volumes, [], 'a');
+assert.deepEqual(inclusive.rows.map(row => [row.id, row.counts?.total]), [['n2', 1100], ['n1', 930], ['n3', 30]]);
+assert.equal(inclusive.totals.total, 2060);
+assert.equal(inclusive.totals.total, inclusive.totals.input + inclusive.totals.output + inclusive.totals.cache);
+// Representative 24h report. Only abbreviate after summing raw integers.
+const sample = parseUsageReport({ ...raw, nodes: [{
+  ...first, input_tokens: 25706000, output_tokens: 3891000, cache_read_tokens: 3770000000, total_tokens: 29597000,
+}] }, 'a', 24);
+assert.equal(sample[0].counts?.total, 3799597000);
+assert.equal(compactUsage(sample[0].counts!.total, 'zh'), '38 亿');
 assert.equal(summary.rows[0].alias, 'new-name');
 assert.equal(summary.rows[1].counts?.total, 0);
 assert.equal(summary.rows[2].counts, null);
@@ -56,7 +73,7 @@ assert.throws(() => parseUsageReport({ ...raw, nodes: [first, first] }, 'a', 24)
 assert.throws(() => parseUsageReport({ ...raw, nodes: [{ ...first, network_id: 'b' }] }, 'a', 24));
 assert.throws(() => parseUsageReport({ ...raw, nodes: [{ ...first, input_tokens: -1 }] }, 'a', 24));
 const detail = { ...raw, node_id: 'n1', by_model: [{ ...first, model: 'foo' }] };
-assert.deepEqual(parseUsageModels(detail, 'a', 24, 'n1'), [{ model: 'foo', total: 30 }]);
+assert.deepEqual(parseUsageModels(detail, 'a', 24, 'n1'), [{ model: 'foo', total: 930 }]);
 assert.throws(() => parseUsageModels(detail, 'a', 24, 'n2'));
 assert.throws(() => parseUsageModels(raw, 'a', 24, 'n1'));
 assert.equal(parseUsageModels({ ...raw, node_id: 'n1' }, 'a', 24, 'n1'), null);
