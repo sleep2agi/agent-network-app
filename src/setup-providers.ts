@@ -42,6 +42,13 @@ export function selectSavedProvider(directory: SetupDirectory, networkId: string
     saved: { id: p.id, revision: p.revision, networkId, viaHub: directory.allowed.has(p.id) && p.credential_present } };
 }
 
+// Undefined means the guide is untouched. Even a late directory response
+// must never replace an explicit template choice or a personal key draft.
+export function initialSetupModel(directory: SetupDirectory | null | undefined, networkId: string) {
+  const saved = directory && selectSavedProvider(directory, networkId);
+  return saved?.saved?.viaHub ? saved : defaultModel;
+}
+
 export function availableSetupProviders(providers: HubProvider[], ids: unknown): SetupDirectory {
   // A provider list is public metadata. Never treat credential_present as an API key.
   const enabled = providers.filter(p => p.enabled && p.models.length);

@@ -11,9 +11,10 @@ export function useSetupDirectory(cfg: HubConfig, tool: SetupTool | null) {
   const [manager, setManager] = useState<boolean | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    setDirectory(undefined);
+    setManager(null);
     if (tool || !cfg.networkId) return;
     const ctrl = new AbortController();
-    setDirectory(undefined);
     void fetchAuthMe(cfg).then(me => {
       if (ctrl.signal.aborted) return;
       const role = currentNetworkRow(me, cfg.networkId)?.member_role;

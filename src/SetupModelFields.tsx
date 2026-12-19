@@ -74,12 +74,12 @@ function ModelInput({ model, models, onChange }: { model: SetupModel; models: re
   const preset = model.source && setupPreset(model.source);
   const manual = !preset && !model.saved;
   const showFields = manual || details;
-  const key = <Field id="key" title={t('setup.key')} value={model.key} secureTextEntry maxLength={8192}
+  const key = <Field id="key" title={t('setup.key')} value={model.key} secureTextEntry maxLength={8192} onFocus={() => onChange(model)}
     placeholder={manual ? t('setup.keyHint') : t('setup.pasteKey')} onChangeText={value => onChange({ ...model, key: value })} />;
   return <>
     {!manual && <>
       <Line id="choose-model" title={t('setup.chooseModel')} value={model.model} open={list === 'models'}
-        onPress={() => setList(list === 'models' ? null : 'models')} />
+        onPress={() => { onChange(model); setList(list === 'models' ? null : 'models'); }} />
       {list === 'models' && <View style={{ gap: 5 }}>{models.map((m, i) => <Choice key={m} id={'model-' + i}
         selected={m === model.model} label={m} onPress={() => { onChange({ ...model, model: m }); setList(null); }} />)}</View>}
     </>}
@@ -90,7 +90,7 @@ function ModelInput({ model, models, onChange }: { model: SetupModel; models: re
       {!manual && <>
         {key}
         <Line id="advanced" title={t('setup.advanced')} value={new URL(preset!.baseUrl).host} open={details}
-          onPress={() => { setDetails(!details); setList(null); }} />
+          onPress={() => { onChange(model); setDetails(!details); setList(null); }} />
       </>}
       {showFields && <>
         <Field id="base" title={t('setup.address')} value={model.baseUrl} keyboardType="url" maxLength={2048}
@@ -120,13 +120,14 @@ export default function SetupModelFields({ model, directory, manager, networkId,
   const tab = !model ? 'none' : saved ? 'savedTab' : 'api';
   return <>
     <Heading>{t('setup.modelTitle')}</Heading>
-    <View style={{ flexDirection: 'row', backgroundColor: colors.border, padding: 3, borderRadius: radius.control }}>
+    <View accessibilityRole="tablist" accessibilityLabel={t('setup.modelTitle')}
+      style={{ flexDirection: 'row', backgroundColor: colors.border, padding: 3, borderRadius: radius.control }}>
       {[...(hasSaved ? ['savedTab'] : []), 'api', 'none'].map(id =>
-        <Pressable key={id} testID={'setup-' + id} accessibilityRole="tab" accessibilityState={{ selected: tab === id }}
-          style={{ minHeight: 40, flex: 1, paddingHorizontal: 3, justifyContent: 'center', alignItems: 'center',
+        <Pressable key={id} testID={'setup-' + id} accessibilityRole="tab" accessibilityState={{ selected: tab === id }} aria-selected={tab === id}
+          style={{ minHeight: 44, flex: 1, paddingHorizontal: 3, justifyContent: 'center', alignItems: 'center',
             borderRadius: radius.item, backgroundColor: tab === id ? colors.card : 'transparent' }}
           onPress={() => {
-            if (id === tab) return;
+            if (id === tab) { onChange(model); return; }
             setPicker(false);
             onChange(id === 'none' ? null : id === 'api' ? defaultModel : selectSavedProvider(directory!, networkId));
           }}>
@@ -152,7 +153,7 @@ export default function SetupModelFields({ model, directory, manager, networkId,
             </View>
             {saved.id === p.id && <Ionicons name="checkmark" size={17} color={colors.accent} />}
           </Pressable>))}</View>}
-      </> : <Presets source={source} choose={id => id !== source && onChange(freshSetupModel(id))} />}
+      </> : <Presets source={source} choose={id => onChange(id === source ? model : freshSetupModel(id))} />}
       <ModelInput key={saved?.id ?? 'personal'} model={model} models={active?.models ?? setupPreset(source)?.models ?? []} onChange={onChange} />
     </>}
     {manager && <View style={{ ...row, gap: 0, backgroundColor: colors.card, borderRadius: radius.control }}>

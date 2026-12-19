@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { normalizeModel, modelRequest } from './guided-setup';
 import { canSaveModel } from './guided-setup-api';
 import { setupHubRequest } from './setup-provider-api';
-import { availableSetupProviders, freshSetupModel, moreSources, needsKey, primarySources, selectSavedProvider } from './setup-providers';
+import { availableSetupProviders, freshSetupModel, initialSetupModel, moreSources, needsKey, primarySources, selectSavedProvider } from './setup-providers';
 import type { HubProvider } from './hub-provider-management';
 
 const cfg = { serverUrl: 'https://hub.example.test/', networkId: 'network', token: 'only-an-example' };
@@ -31,6 +31,9 @@ assert.equal(selectSavedProvider(catalog, '', 'company'), null);
 assert(needsKey(selectSavedProvider(catalog, 'network', 'empty')!));
 const configured = normalizeModel(selectSavedProvider(catalog, 'network')!)!;
 assert(!needsKey(configured));
+assert.equal(initialSetupModel(catalog, 'network').saved?.id, 'company');
+assert.equal(initialSetupModel(availableSetupProviders([sample], []), 'network').source, 'deepseek');
+assert.equal(initialSetupModel(null, 'network').source, 'deepseek');
 assert(!JSON.stringify(configured).includes('SHOULD_NOT_APPEAR'));
 assert(!normalizeModel({ ...configured, key: 'unwanted' }));
 assert.throws(() => modelRequest(configured, 'test', 12));

@@ -16,7 +16,7 @@ import { createPlan } from './guided-setup-api';
 import { containsCredential, normalizeModel, parsePlan, recipes, templatePlan, validPlan,
   type Plan, type Recipe, type SetupModel } from './guided-setup';
 import SetupModelFields from './SetupModelFields';
-import { defaultModel, needsKey } from './setup-providers';
+import { initialSetupModel, needsKey } from './setup-providers';
 import SetupResult from './SetupResult';
 import { useSetupJob } from './use-setup-job';
 
@@ -41,9 +41,10 @@ export default function GuidedSetupScreen(props: GuideProps) {
 function GuidedSetupFlow(props: GuideProps) {
   const { cfg, onClose } = props;
   const scope = useMemo(() => ({ ...cfg }), [cfg.serverUrl, cfg.networkId, cfg.profileId, cfg.token, cfg.username]);
-  const [model, setModel] = useState<SetupModel | null>(props.preferTemplates ? null : defaultModel);
+  const [choice, setModel] = useState<SetupModel | null | undefined>(props.preferTemplates ? null : undefined);
   const [tool, setTool] = useState<SetupTool | null>(null);
   const catalog = useSetupDirectory(scope, tool);
+  const model = choice === undefined ? initialSetupModel(catalog.directory, scope.networkId ?? '') : choice;
   const [step, setStep] = useState(0);
   const [goal, setGoal] = useState('');
   const [recipe, setRecipe] = useState<Recipe | null>(null);
@@ -63,7 +64,7 @@ function GuidedSetupFlow(props: GuideProps) {
   }
   function openTool(destination: SetupTool) {
     // Leaving the form clears the temporary key. Reload the catalog on return.
-    if (model) setModel(model.saved ? defaultModel : { ...model, key: '' });
+    if (model) setModel(model.saved || !choice ? undefined : { ...model, key: '' });
     setError('');
     setTool(destination);
   }

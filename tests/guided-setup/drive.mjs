@@ -16,6 +16,9 @@ function fixture() {
   ipc.invoke = (cmd, args, ...rest) => {
     if (cmd === 'plugin:http|fetch') {
       const c = args.clientConfig;
+      if (fx.hold && c.data && new TextDecoder().decode(new Uint8Array(c.data)).includes('include_guided_setup')) {
+        return new Promise(resolve => { fx.resume = () => resolve(invoke(cmd, args, ...rest)); });
+      }
       if (c.url.includes('model.example.test')) fx.requests.push({ headers: c.headers, redirects: c.maxRedirections });
     }
     return invoke(cmd, args, ...rest);
@@ -111,9 +114,25 @@ async function run(phone, scenario = 'usual') {
     await page.goto(web.url + '?safeAreaSim=0,0,0,0' + (scenario === 'member' ? '&asMember=1' : ''));
     await page.waitForFunction(() => !!window.__anetLayoutSweep);
     await page.evaluate(phone => window.__anetLayoutSweep.setScreen({ name: phone ? 'picker' : 'quickCreate' }), phone);
+    if (scenario === 'slow') await page.evaluate(() => { window.__guide.hold = true; });
     await el('entry').first().click();
     await el('api').waitFor();
+    if (scenario === 'slow') {
+      await page.waitForFunction(() => !!window.__guide.resume);
+      await el('minimax').click();
+      await el('key').fill('only-a-draft');
+      await page.evaluate(() => window.__guide.resume());
+      await el('savedTab').waitFor();
+      assert.equal(await el('api').getAttribute('aria-selected'), 'true');
+      assert.equal(await el('key').inputValue(), 'only-a-draft');
+      assert.match(await el('choose-model').innerText(), /MiniMax-M4/);
+      assert.equal(await page.evaluate(() => window.__guide.setupCalls.length + window.__guide.models.length), 0);
+      assert.deepEqual(errors, []);
+      console.log('PASS late provider directory preserves the personal provider and draft');
+      return;
+    }
     await el('savedTab').waitFor();
+    assert.equal(await el(scenario === 'member' ? 'api' : 'savedTab').getAttribute('aria-selected'), 'true');
     if (scenario === 'member') {
       await el('savedTab').click();
       await el('key').waitFor();
@@ -129,7 +148,7 @@ async function run(phone, scenario = 'usual') {
       return;
     }
     if (scenario === 'hub') {
-      await el('savedTab').click();
+      await el('choose-saved').waitFor();
       assert.equal(await el('key').count(), 0);
       await el('choose-saved').click();
       assert.equal(await el('saved-disabled').count(), 0);
@@ -179,6 +198,7 @@ async function run(phone, scenario = 'usual') {
       await el('dashscope').waitFor();
       await el('more').click();
     } else {
+      await el('api').click();
       await screenshot('desktop-providers');
       await el('manage-keys').click();
       await page.getByTestId('hub-tokens-real').waitFor();
@@ -217,6 +237,7 @@ async function run(phone, scenario = 'usual') {
       await page.getByTestId('setup-result').waitFor({ state: 'detached' });
       assert.equal(await el('entry').count(), 0);
     } else {
+      await el('api').click();
       await el('custom').click();
       await el('base').fill('https://model.example.test/v1');
       await el('model').fill('my-model');
@@ -315,4 +336,4 @@ async function run(phone, scenario = 'usual') {
     throw error;
   } finally { await ctx.close(); }
 }
-try { await run(true); await run(false); await run(false, 'hub'); await run(true, 'member'); } finally { await browser.close(); web.close(); }
+try { await run(true); await run(false); await run(false, 'hub'); await run(true, 'member'); await run(true, 'slow'); } finally { await browser.close(); web.close(); }
