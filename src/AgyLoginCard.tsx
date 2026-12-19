@@ -6,6 +6,7 @@ import { Text, TextInput } from './ui-text';
 import { fetchAgyLoginResult, startAgyLogin, submitAgyLoginCode, type HubConfig } from './api';
 import { AGY_TERMINAL_LOGIN, agyLoginProblem, agyLoginRecovery, agyLoginSession, type AgyLoginIssue, type AgyLoginSession } from './agy-login-model';
 import type { AgyLoginDisplayState } from './chat-info-model';
+import { maskAgyAccount } from './agy-quota-model';
 import { useTranslation } from './i18n-react';
 import './i18n-chat';
 import { colors, onThemeChange, radius, spacing } from './theme';
@@ -76,12 +77,13 @@ function HubLoginHelp({ upgrade, onClose }: {
 }
 
 export default function AgyLoginCard({
-  cfg, alias, nodeId, loginState, hideTrigger, open: controlledOpen, onClose, onDone,
+  cfg, alias, nodeId, loginState, account, hideTrigger, open: controlledOpen, onClose, onDone,
 }: {
   cfg: HubConfig;
   alias: string;
   nodeId?: string;
   loginState?: AgyLoginDisplayState | null;
+  account?: string | null;
   hideTrigger?: boolean;
   open?: boolean;
   onClose?: () => void;
@@ -92,6 +94,7 @@ export default function AgyLoginCard({
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
   const isSwitch = loginState === 'logged_in';
+  const currentAccount = isSwitch ? maskAgyAccount(account) : null;
   const [stage, setStage] = useState<'start' | 'idle' | 'submit'>('idle');
   const [session, setSession] = useState<AgyLoginSession | null>(null);
   const [code, setCode] = useState('');
@@ -241,6 +244,11 @@ export default function AgyLoginCard({
               <View style={s.copy}>
                 <Text style={s.title} accessibilityRole="header">{t(isSwitch ? 'agy.login.switchTitle' : 'agy.login.title')}</Text>
                 <Text style={s.subtitle} numberOfLines={1} ellipsizeMode="middle">{t('agy.login.target', { alias })}</Text>
+                {currentAccount ? (
+                  <Text testID="agy-login-current" style={s.subtitle} numberOfLines={2}>
+                    {t('agy.login.current', { account: currentAccount })}
+                  </Text>
+                ) : null}
               </View>
               <Pressable testID="agy-login-cancel" accessibilityRole="button" accessibilityLabel={t('agy.login.cancel')}
                 onPress={closeModal} hitSlop={5} style={({ pressed }) => [s.close, pressed && s.pressed]}>

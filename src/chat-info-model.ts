@@ -110,6 +110,8 @@ export interface ChatInfoRow {
   section?: NodeSectionKey;
   /** 右侧附注(例如「所属部门」的路径 / 未归属)。#4863 */
   detail?: string;
+  /** Show account identity and the switch action separately, even on narrow screens. */
+  agySignedIn?: boolean;
 }
 
 export interface ChatInfoInput {
@@ -162,14 +164,14 @@ export function chatInfoGroups(input: ChatInfoInput): ChatInfoRow[][] {
     // #4863 —— 「所属部门」紧跟头像行：**未归属也显示**（label 已是「未归属」）。
     // admin 2026-11-15：节点在「未归属」组时在节点里找不到改归属的入口，就是因为这一行不存在。
     if (input.department) head.push({ key: 'department', kind: 'link', label: '所属部门', detail: input.department.editable === false ? `${input.department.label}（只读）` : input.department.label });
-    if (input.agyLogin) head.push({ key: 'agyLogin', kind: 'link', label: 'Antigravity 账号', detail: input.agyLogin.detail });
+    if (input.agyLogin) head.push({ key: 'agyLogin', kind: 'link', label: 'Antigravity 账号', detail: input.agyLogin.detail, agySignedIn: input.agyLogin.state === 'logged_in' });
     if (input.codexLogin) head.push({ key: 'codexLogin', kind: 'link', label: 'Codex 账号', detail: input.codexLogin.detail });
     if (input.codexModelSource) head.push({ key: 'codexModelSource', kind: 'link', label: '模型来源', detail: input.codexModelSource.detail });
     if (input.grokLogin) head.push({ key: 'grokLogin', kind: 'link', label: 'Grok 账号', detail: input.grokLogin.detail });
     groups.push(head);
   } else if (input.agyLogin || input.codexLogin || input.codexModelSource || input.grokLogin) {
     const authRows: ChatInfoRow[] = [];
-    if (input.agyLogin) authRows.push({ key: 'agyLogin', kind: 'link', label: 'Antigravity 账号', detail: input.agyLogin.detail });
+    if (input.agyLogin) authRows.push({ key: 'agyLogin', kind: 'link', label: 'Antigravity 账号', detail: input.agyLogin.detail, agySignedIn: input.agyLogin.state === 'logged_in' });
     if (input.codexLogin) authRows.push({ key: 'codexLogin', kind: 'link', label: 'Codex 账号', detail: input.codexLogin.detail });
     if (input.codexModelSource) authRows.push({ key: 'codexModelSource', kind: 'link', label: '模型来源', detail: input.codexModelSource.detail });
     if (input.grokLogin) authRows.push({ key: 'grokLogin', kind: 'link', label: 'Grok 账号', detail: input.grokLogin.detail });

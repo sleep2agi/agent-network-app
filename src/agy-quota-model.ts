@@ -101,8 +101,7 @@ function sanitizeIso(raw: unknown): string | null {
   return parseValidIsoMs(trimmed) !== null ? trimmed : null;
 }
 
-const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/g;
-const MAX_AGY_ACCOUNT_LEN = 128;
+const MASKED_ACCOUNT = /^[a-z0-9._%+-]{1,3}\*{3}[a-z0-9._%+-]{0,2}$/i;
 
 /**
  * Third-layer frontend defensive masking for `agy_quota.account` (#6115).
@@ -117,26 +116,18 @@ const MAX_AGY_ACCOUNT_LEN = 128;
  */
 export function maskAgyAccount(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
-  const cleaned = raw.replace(CONTROL_CHARS_RE, '').trim();
-  if (!cleaned) return null;
-  const atIdx = cleaned.lastIndexOf('@');
-  if (atIdx > 0 && atIdx < cleaned.length - 1) {
-    const local = cleaned.slice(0, atIdx).trim();
-    const domain = cleaned.slice(atIdx + 1).trim();
-    if (!local || !domain) return null;
-    if (local.includes('***')) {
-      return `${local}@${domain}`.slice(0, MAX_AGY_ACCOUNT_LEN);
-    }
-    const chars = Array.from(local);
-    const len = chars.length;
-    const maskedLocal = len <= 2
-      ? `${chars[0]}***`
-      : len <= 5
-        ? `${chars.slice(0, 2).join('')}***`
-        : `${chars.slice(0, 3).join('')}***${chars.slice(-2).join('')}`;
-    return `${maskedLocal}@${domain}`.slice(0, MAX_AGY_ACCOUNT_LEN);
-  }
-  return cleaned.slice(0, MAX_AGY_ACCOUNT_LEN);
+  const value = raw.trim();
+  if (!value || value.length > 128 || /[\x00-\x1f\x7f]/.test(raw)) return null;
+  // Only the node's masked ID or an email can be an account. Never echo opaque strings.
+  if (MASKED_ACCOUNT.test(value)) return value;
+  const [local, domain, extra] = value.split('@');
+  if (extra !== undefined || !domain || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(domain)) return null;
+  if (!MASKED_ACCOUNT.test(local) && !/^[a-z0-9._%+-]{1,64}$/i.test(local)) return null;
+  const masked = MASKED_ACCOUNT.test(local) ? local
+    : local.length <= 2 ? `${local[0]}***`
+    : local.length <= 5 ? `${local.slice(0, 2)}***`
+    : `${local.slice(0, 3)}***${local.slice(-2)}`;
+  return `${masked}@${domain}`;
 }
 
 export function isAgyRuntime(runtime?: string | null): boolean {
@@ -184,7 +175,7 @@ export function parseAgyQuotaSnapshot(raw: unknown): (AgyQuotaSnapshot & { accou
   if (!VALID_STATUSES.has(status)) return null;
   const observedAt = sanitizeIso(raw.observed_at);
   if (!observedAt) return null;
-  const account = maskAgyAccount(raw.account);
+  const account = status === 'ok' ? maskAgyAccount(raw.account) : null;
 
   if (status !== 'ok') {
     return {
