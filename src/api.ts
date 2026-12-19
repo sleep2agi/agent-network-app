@@ -2276,6 +2276,8 @@ const sendTaskOnce = async (
 // state must be visible to callers).
 export interface HostSupervisorDaemon {
   adopt_capable?: boolean;
+  /** Reported by the supervisor itself. Older Hub versions omit it. */
+  agent_node_version?: string | null;
   daemon_node_id: string;
   alias: string;
   hostname?: string | null;

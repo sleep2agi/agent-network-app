@@ -205,13 +205,8 @@ export default function DaemonManagementScreen({
     lookup.kind === 'ready' ? lookup.daemon?.online : undefined,
   );
   const hostName = daemon?.hostname?.trim() || (lookup.kind === 'ready' ? lookup.daemon?.hostname?.trim() : '') || '';
-  const daemonVer = daemonSession?.version?.trim() || '';
-  const subtitle = [
-    t('daemon.mgmt.kicker'),
-    daemonStatus.kind === 'reported' ? daemonStatus.text : '',
-    hostName,
-  ].filter(Boolean).join(' · ');
-
+  const daemonVer = daemonSession?.version?.trim()
+    || (lookup.kind === 'ready' ? lookup.daemon?.agent_node_version?.trim() : null) || '';
   const openDomainSettings = useCallback(() => setSection('skills'), [setSection]);
   const domainSettingsActive = section !== 'nodes';
   const desktopHeaderActions = daemonHeaderShowsDesktopActions(layout);
@@ -226,6 +221,7 @@ export default function DaemonManagementScreen({
     : daemonStatus.online === false
       ? t('daemon.mobile.statusOffline')
       : t('daemon.mobile.statusUnknown');
+  const subtitle = [t('daemon.mgmt.kicker'), mobileStatusText, hostName].filter(Boolean).join(' · ');
   const mobileStatusColor = daemonStatus.online === true ? colors.running : colors.textMuted;
   const mobileStatusBg = daemonStatus.online === true
     ? `${colors.running}${isDark ? '24' : '16'}`
@@ -717,7 +713,7 @@ export default function DaemonManagementScreen({
       nodeHostname={daemon?.hostname ?? (lookup.kind === 'ready' ? lookup.daemon?.hostname ?? null : null)}
       supervisor={lookup.kind === 'ready' ? lookup.daemon : null}
       listing={listing}
-      daemonVersion={daemonSession?.version ?? null}
+      daemonVersion={daemonVer || null}
       offline={isDaemonOffline(daemonStatus)}
       refreshTick={refreshTick}
       onRefresh={load}

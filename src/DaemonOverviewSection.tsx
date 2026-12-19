@@ -36,6 +36,9 @@ const RESOURCE_LABEL: Record<ResourceKey, string> = {
   network: 'daemon.overview.network',
 };
 
+// Local inspection only. Never interpolate hostnames, aliases or credentials into clipboard commands.
+const OFFLINE_CHECKS = 'anet daemon list\nanet node ls\nanet doctor';
+
 const OS_LABEL: Record<OsFact['key'], string> = {
   hostname: 'daemon.overview.hostname',
   address: 'daemon.overview.address',
@@ -205,7 +208,22 @@ export default function DaemonOverviewSection({
 
       {model.demo ? <PendingDemoBanner t={t} /> : null}
       {model.offline && !model.pending ? (
-        <Text testID="daemon-overview-offline" style={styles.warn}>{t(model.demo ? 'daemon.overview.offlineNever' : 'daemon.overview.offline')}</Text>
+        <View style={styles.offlineBox}>
+          <Text testID="daemon-overview-offline" style={styles.offlineTitle}>
+            {t(model.demo ? 'daemon.overview.offlineNever' : 'daemon.overview.offline')}
+          </Text>
+          <Text style={styles.note}>{t('daemon.entry.diagnose')}</Text>
+          <View style={styles.header}>
+            <Text selectable style={styles.command}>{OFFLINE_CHECKS}</Text>
+            <Pressable testID="daemon-offline-checks" accessibilityRole="button"
+              onPress={() => void copy('offline-checks', OFFLINE_CHECKS)}
+              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}>
+              <Text style={styles.secondaryBtnText}>
+                {t(copied === 'offline-checks' ? 'daemon.overview.copied' : 'daemon.entry.copyChecks')}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
       ) : null}
       <Text style={styles.statusLine}>{statusLine}</Text>
       {probeError ? <Text testID="daemon-overview-probe-error" style={styles.warn}>{t('daemon.overview.probeFailed')}</Text> : null}
@@ -213,8 +231,8 @@ export default function DaemonOverviewSection({
       {model.ambiguous ? <Text style={styles.warn}>{t('daemon.overview.ambiguous')}</Text> : null}
       {model.hubUnsupported ? <Text style={styles.warn}>{t('daemon.overview.hubUnsupported')}</Text> : null}
       {model.scanMismatch ? <Text testID="daemon-overview-scan-mismatch" style={styles.note}>{t('daemon.overview.scanMismatch')}</Text> : null}
-      {model.capability === 'ready' ? <Text style={styles.note}>{t('daemon.overview.capabilityReady')}</Text> : null}
-      {model.capability === 'unknown' && !model.demo ? <Text style={styles.note}>{t('daemon.overview.capabilityUnknown')}</Text> : null}
+      {!model.offline && model.capability === 'ready' ? <Text style={styles.note}>{t('daemon.overview.capabilityReady')}</Text> : null}
+      {!model.offline && model.capability === 'unknown' && !model.demo ? <Text style={styles.note}>{t('daemon.overview.capabilityUnknown')}</Text> : null}
 
       {model.pending ? (
         <View style={styles.waiting}>
@@ -222,26 +240,28 @@ export default function DaemonOverviewSection({
         </View>
       ) : (
         <>
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>{t('daemon.overview.gaps', { count: model.gaps.length })}</Text>
-            {model.gaps.length === 0 ? <Text testID={model.checkable ? 'daemon-overview-no-gaps' : 'daemon-overview-gaps-unchecked'} style={styles.note}>{t(model.checkable ? 'daemon.overview.noGaps' : 'daemon.overview.gapsUnchecked')}</Text> : (
-              <View style={styles.gapGrid} testID="daemon-overview-gaps">
-                {model.gaps.map(gap => (
-                  <GapCard
-                    key={gap.id}
-                    gap={gap}
-                    wide={wide}
-                    copied={copied === gap.id}
-                    busy={installing || probing}
-                    onCopy={() => { if (gap.command) void copy(gap.id, gap.command); }}
-                    onDocs={() => { void openExternal(gap.docsUrl).catch(() => {}); }}
-                    onInstall={() => { void install(); }}
-                    t={t}
-                  />
-                ))}
-              </View>
-            )}
-          </View>
+          {!model.offline || model.gaps.length > 0 ? (
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>{t('daemon.overview.gaps', { count: model.gaps.length })}</Text>
+              {model.gaps.length === 0 ? <Text testID={model.checkable ? 'daemon-overview-no-gaps' : 'daemon-overview-gaps-unchecked'} style={styles.note}>{t(model.checkable ? 'daemon.overview.noGaps' : 'daemon.overview.gapsUnchecked')}</Text> : (
+                <View style={styles.gapGrid} testID="daemon-overview-gaps">
+                  {model.gaps.map(gap => (
+                    <GapCard
+                      key={gap.id}
+                      gap={gap}
+                      wide={wide}
+                      copied={copied === gap.id}
+                      busy={installing || probing}
+                      onCopy={() => { if (gap.command) void copy(gap.id, gap.command); }}
+                      onDocs={() => { void openExternal(gap.docsUrl).catch(() => {}); }}
+                      onInstall={() => { void install(); }}
+                      t={t}
+                    />
+                  ))}
+                </View>
+              )}
+            </View>
+          ) : null}
 
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>{t('daemon.overview.resources')}</Text>
@@ -473,6 +493,8 @@ const makeStyles = () => StyleSheet.create({
   statusLine: { color: colors.textMuted, fontSize: type.small, lineHeight: 18 },
   note: { color: colors.textMuted, fontSize: type.small, lineHeight: 18 },
   warn: { color: colors.blocked, fontSize: type.small, lineHeight: 18 },
+  offlineBox: { padding: spacing.lg, borderRadius: radius.control, backgroundColor: colors.subtleFill, gap: spacing.sm },
+  offlineTitle: { color: colors.text, fontSize: type.body, fontWeight: weight.strong },
   waiting: { paddingVertical: spacing.xl, alignItems: 'flex-start' },
   section: { gap: spacing.sm },
   sectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
