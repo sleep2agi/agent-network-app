@@ -160,6 +160,8 @@ async function run(scenario, phone = false, width = phone ? 390 : 1280) {
       assert.equal(await get('quick-create-name-input').inputValue(), name);
     } else if (scenario === 'install') {
       await el('primary').filter({ hasText: '安装 Codex' }).click();
+      // "Checking" is optimistic. Wait for the actual bridge request, too.
+      await page.waitForFunction(() => window.__rg.installs.length > 0);
       await el('status').filter({ hasText: '核实安装结果' }).waitFor();
       assert.deepEqual(await page.evaluate(() => window.__rg.installs), [[route, 'codex']]);
       assert.equal(await el('primary').getAttribute('aria-disabled'), 'true');
