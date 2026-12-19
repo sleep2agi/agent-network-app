@@ -1124,8 +1124,8 @@ function AgentLine(p: { agent: PlacedAgent; fill?: boolean; onMove?: () => void;
   const owner = agent.ownerName ? t('agentOrg.owner', { name: agent.ownerName }) : t('agentOrg.noOwner');
   const subtitle = stale !== null ? `${owner} · ${t('agentOrg.staleDays', { days: stale })}` : owner;
   if (p.fill) {
-    // 整页:一行 48 高;负责人放右侧一列(以前每行第二行都是「负责人 admin」);
-    // 有 lifecycle 的 Hub 在头像角上标运行 / 未运行;行尾提供「发消息」「管理」快捷按钮，悬停出「移动到…」。
+    // 负责人在名称下方，头像角标表示运行状态。行尾固定「发消息」「管理」，
+    // 触屏、悬停或键盘聚焦时显示「移动到…」。
     const live = agent.lifecycleState == null ? null : agent.lifecycleState === 'active' && stale === null;
     const pointer = pointerUi();
     // 整行可点 → 节点页(落在「权限」)。以前行不可点,点上去只会选中文字。

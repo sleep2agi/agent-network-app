@@ -252,12 +252,19 @@ for (const theme of ['light', 'dark']) {
   await page.waitForTimeout(200);
 
   const row = page.locator('[data-testid="agent-org-agent-n_1"]');
+  const move = page.getByTestId('agent-org-agent-n_1-move');
+  await page.mouse.move(1, 1);
+  await page.getByTestId('agent-org-avatar-n_1').focus();
+  await page.keyboard.press('Tab');
+  await page.waitForFunction(el => document.activeElement === el && getComputedStyle(el).opacity === '1', await move.elementHandle());
+  record('⑥ 键盘从头像 Tab 到「移动到…」时操作可见', await move.evaluate(el => !el.matches(':hover') && el.matches(':focus')), null);
+  await page.keyboard.press('Shift+Tab');
   await row.hover();
   await page.waitForTimeout(150);
   await page.screenshot({ path: `${OUT}/org-hover.png` });
-  const op = await page.locator('[data-testid="agent-org-agent-n_1-move"]').evaluate(e => getComputedStyle(e).opacity);
+  const op = await move.evaluate(e => getComputedStyle(e).opacity);
   record('⑥ 悬停出「移动到…」', op === '1', op);
-  await page.locator('[data-testid="agent-org-agent-n_1-move"]').click();
+  await move.click();
   await page.locator('[data-testid="agent-org-selector"]').waitFor();
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${OUT}/org-move.png` });
