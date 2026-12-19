@@ -46,7 +46,12 @@ function fixture({ scenario, theme }) {
     if (method !== 'POST') return;
     if (path.endsWith('/runtime-install')) {
       const body = JSON.parse(raw);
-      if (body.action === 'recheck') { fx.rechecks.push(path); return { ok: true }; }
+      if (body.action === 'recheck') {
+        fx.rechecks.push(path);
+        // Only the post-recheck host snapshot may advertise a new ready state.
+        if (scenario === 'mixed') host.runtime_readiness['antigravity-acp'] = { state: 'ready' };
+        return { ok: true };
+      }
       fx.installs.push([path, body.runtime]);
       return { ok: true, request_id: 'ri_6439', runtime: 'codex', state: 'installing', stage: 'npm_install' };
     }
@@ -97,7 +102,7 @@ async function run(scenario, phone = false, width = phone ? 390 : 1280) {
     await page.goto(web.url + '?safeAreaSim=0,0,0,0');
     await page.waitForFunction(() => !!window.__anetLayoutSweep);
     await page.evaluate(mobile => window.__anetLayoutSweep.setScreen(
-      mobile ? { name: 'wizard', daemon: window.__rg.host } : { name: 'quickCreate' }), phone);
+      mobile ? { name: 'wizard', daemon: structuredClone(window.__rg.host) } : { name: 'quickCreate' }), phone);
     if (phone) {
       await get('create-name-input').fill(name);
       await get('create-node-next').click();
@@ -131,7 +136,6 @@ async function run(scenario, phone = false, width = phone ? 390 : 1280) {
       assert.equal(await row('claude-code-cli').getAttribute('aria-checked'), 'true');
       await click('open');
       await click('tab-' + agy);
-      await page.evaluate(() => { window.__rg.host.runtime_readiness['antigravity-acp'] = { state: 'ready' }; });
       await click('recheck');
       await el('primary').filter({ hasText: '选用 Antigravity' }).waitFor();
       assert.deepEqual(await page.evaluate(() => window.__rg.rechecks), [route]);
