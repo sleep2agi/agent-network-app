@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import {
   compactUsage, parseUsageModels, parseUsageReport, parseUsageResponse, parseUsageScope,
-  summarizeUsage, usageNodeErrorKey, visibleUsageRows,
+  summarizeUsage, usageDonutSegments, usageNodeErrorKey, usageShare, visibleUsageRows,
 } from './hub-usage-model';
 import { setLanguagePreference, t as translate } from './i18n';
 import './i18n-hub-usage';
@@ -20,7 +20,7 @@ const directory = [
 const parsed = parseUsageReport(raw, 'a', 24);
 const summary = summarizeUsage(parsed, directory, 'a');
 assert.equal(summary.reported, 2);
-assert.deepEqual(summary.totals, { input: 21, output: 9, total: 30, cache: 900, turns: 3 });
+assert.deepEqual(summary.totals, { input: 21, output: 9, total: 930, cache: 900, turns: 3 });
 assert.equal(summary.rows.length, 3);
 assert.equal(summary.rows[0].alias, 'new-name');
 assert.equal(summary.rows[1].counts?.total, 0);
@@ -56,7 +56,20 @@ assert.throws(() => parseUsageReport({ ...raw, nodes: [first, first] }, 'a', 24)
 assert.throws(() => parseUsageReport({ ...raw, nodes: [{ ...first, network_id: 'b' }] }, 'a', 24));
 assert.throws(() => parseUsageReport({ ...raw, nodes: [{ ...first, input_tokens: -1 }] }, 'a', 24));
 const detail = { ...raw, node_id: 'n1', by_model: [{ ...first, model: 'foo' }] };
-assert.deepEqual(parseUsageModels(detail, 'a', 24, 'n1'), [{ model: 'foo', total: 30 }]);
+assert.deepEqual(parseUsageModels(detail, 'a', 24, 'n1'), [{ model: 'foo', total: 930 }]);
+// #6429: model breakdown sorts by input + output + cache_read_tokens (cache-heavy model ranks first).
+const multiModel = {
+  ...raw,
+  node_id: 'n1',
+  by_model: [
+    { model: 'io-heavy', input_tokens: 500, output_tokens: 200, cache_read_tokens: 0 },
+    { model: 'cache-heavy', input_tokens: 50, output_tokens: 10, cache_read_tokens: 5000 },
+  ],
+};
+assert.deepEqual(parseUsageModels(multiModel, 'a', 24, 'n1'), [
+  { model: 'cache-heavy', total: 5060 },
+  { model: 'io-heavy', total: 700 },
+]);
 assert.throws(() => parseUsageModels(detail, 'a', 24, 'n2'));
 assert.throws(() => parseUsageModels(raw, 'a', 24, 'n1'));
 assert.equal(parseUsageModels({ ...raw, node_id: 'n1' }, 'a', 24, 'n1'), null);
@@ -107,18 +120,58 @@ assert.equal(usageNodeErrorKey(401), 'hubUsage.nodeDenied');
 assert.equal(usageNodeErrorKey(500), 'hubUsage.modelFailed');
 assert.equal(usageNodeErrorKey(0), 'hubUsage.modelFailed');
 
-// Bilingual zh/en copy verification for #6405 scoped states
+// Bilingual zh/en copy verification for #6405 scoped states & #6429 cache-inclusive note
 setLanguagePreference('zh');
 assert.equal(translate('hubUsage.visibleTotal'), '可见范围总用量');
 assert.equal(translate('hubUsage.accessScope', { count: 5 }), '按当前权限范围统计 · 可见 5 个节点');
 assert.equal(translate('hubUsage.noVisibleNodes'), '当前权限范围内暂无可见节点');
 assert.equal(translate('hubUsage.nodeDenied'), '无权查看该节点用量');
+assert.equal(translate('hubUsage.note'), '总量为输入、输出与缓存读取之和。');
 setLanguagePreference('en');
 assert.equal(translate('hubUsage.visibleTotal'), 'Visible scope total');
 assert.equal(translate('hubUsage.accessScope', { count: 5 }), 'Scoped to your access · 5 visible nodes');
 assert.equal(translate('hubUsage.accessScopeOne'), 'Scoped to your access · 1 visible node');
 assert.equal(translate('hubUsage.noVisibleNodes'), 'No visible nodes in your access scope');
 assert.equal(translate('hubUsage.nodeDenied'), "No permission to view this node's usage");
+assert.equal(translate('hubUsage.note'), 'Totals include input, output, and cache reads.');
 setLanguagePreference('zh');
 
-console.log('PASS hub usage scope, totals, missing vs zero, sort, search, models, permission scope and navigation');
+// #6429: cache_read_tokens counted into totals, node rank ordering, shares, and 3-segment donut ring
+const cacheRankRaw = {
+  ok: true,
+  network_id: 'net-6429',
+  since_hours: 24,
+  nodes: [
+    { node_id: 'dash', alias: '通信Dash欧', input_tokens: 7_173_000, output_tokens: 134_100, cache_read_tokens: 44_801_000, turns: 40 },
+    { node_id: 'infra', alias: 'TM空间基建欧', input_tokens: 1_830_000, output_tokens: 1_224_000, cache_read_tokens: 1_525_000_000, turns: 65 },
+    { node_id: 'portal', alias: 'TMA门户欧', input_tokens: 3_423_000, output_tokens: 233_500, cache_read_tokens: 530_000_000, turns: 30 },
+  ],
+};
+const cacheSummary = summarizeUsage(parseUsageReport(cacheRankRaw, 'net-6429', 24), [], 'net-6429');
+assert.deepEqual(cacheSummary.rows.map(r => [r.id, r.rank]), [['infra', 1], ['portal', 2], ['dash', 3]]);
+assert.equal(cacheSummary.rows[0].counts?.total, 1_528_054_000);
+assert.equal(cacheSummary.totals.total, cacheSummary.totals.input + cacheSummary.totals.output + cacheSummary.totals.cache);
+assert.equal(compactUsage(47_225_000 + 4_199_000 + 4_867_000_000, 'zh'), '49.18 亿');
+
+assert.equal(usageShare(0, 100), '0%');
+assert.equal(usageShare(4_199_000, 4_918_424_000), '<0.1%');
+assert.equal(usageShare(47_225_000, 4_918_424_000), '1%');
+assert.equal(usageShare(4_867_000_000, 4_918_424_000), '99%');
+assert.equal(usageShare(999_800, 1_000_000), '99.9%');
+assert.equal(usageShare(1_000_000, 1_000_000), '100%');
+
+assert.deepEqual(usageDonutSegments({ input: 0, output: 0, cache: 0 }), []);
+const singleSeg = usageDonutSegments({ input: 0, output: 0, cache: 500 });
+assert.deepEqual(singleSeg, [{ key: 'cache', value: 500, fraction: 1, start: 0 }]);
+const tinySegs = usageDonutSegments({ input: 47_225_000, output: 4_199_000, cache: 4_867_000_000 });
+assert.deepEqual(tinySegs.map(s => s.key), ['input', 'output', 'cache']);
+assert.ok(tinySegs[0].fraction >= 0.045 - 1e-9, 'tiny input stays visible');
+assert.ok(tinySegs[1].fraction >= 0.045 - 1e-9, 'tiny output stays visible');
+assert.ok(Math.abs(tinySegs.reduce((acc, s) => acc + s.fraction, 0) - 1) < 1e-9);
+assert.ok(Math.abs(tinySegs[2].start - (tinySegs[0].fraction + tinySegs[1].fraction)) < 1e-9);
+const balancedSegs = usageDonutSegments({ input: 500, output: 300, cache: 200 });
+assert.ok(Math.abs(balancedSegs[0].fraction - 0.5) < 1e-9);
+assert.ok(Math.abs(balancedSegs[1].fraction - 0.3) < 1e-9);
+assert.ok(Math.abs(balancedSegs[2].fraction - 0.2) < 1e-9);
+
+console.log('PASS hub usage scope, totals, missing vs zero, sort, search, models, permission scope, cache accounting and navigation');

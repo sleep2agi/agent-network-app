@@ -56,7 +56,7 @@ registerTranslations({
   'hubUsage.output': ['输出', 'Output'],
   'hubUsage.cache': ['缓存读取', 'Cache reads'],
   'hubUsage.turns': ['轮次', 'Turns'],
-  'hubUsage.note': ['总量为输入与输出之和，缓存读取单列。', 'Totals include input and output. Cache reads are listed separately.'],
+  'hubUsage.note': ['总量为输入、输出与缓存读取之和。', 'Totals include input, output, and cache reads.'],
   'hubUsage.unreported': ['未上报', 'No report'],
   'hubUsage.none': ['所选时段暂无节点上报用量。', 'No usage reports for this period.'],
   'hubUsage.search': ['搜索节点名称、别名或 ID', 'Search by name, alias or ID'],

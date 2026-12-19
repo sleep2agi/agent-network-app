@@ -14,7 +14,7 @@ import { UsageScopeBar, UsageScopePicker, useUsageTrees } from './HubUsageScope'
 import { allUsage, groupUsage, scopeUsage, type UsageAxis, type UsageItem, type UsageSelection, type UsageView } from './hub-usage-groups';
 import { readUsage, resolveUsageNetwork, UsageHttpError } from './hub-usage-api';
 import {
-  compactUsage, parseUsageModels, parseUsageResponse, summarizeUsage, usageNodeErrorKey, visibleUsageRows,
+  compactUsage, parseUsageModels, parseUsageResponse, summarizeUsage, usageDonutSegments, usageNodeErrorKey, usageShare, visibleUsageRows,
   type Counts, type UsageAccessScope, type UsageDirectory, type UsageFilter, type UsageHours, type UsageRow,
 } from './hub-usage-model';
 
@@ -25,9 +25,6 @@ const filters: UsageFilter[] = ['reported', 'missing', 'all'];
 const metrics = ['input', 'output', 'cache'] as const;
 const ranges: UsageHours[] = [24, 168, 720];
 const integer = (n: number) => n.toLocaleString('en-US');
-const share = (n: number, total: number) => total > 0 && n > 0
-  ? n / total < 0.001 ? '<0.1%' : (100 * n / total).toFixed(1).replace(/\.0$/, '') + '%'
-  : '0%';
 
 export default function HubUsageScreen({ cfg, onBack, desktop }: Props) {
   // Discard the old network's data immediately, including any expanded per-model request.
@@ -323,13 +320,20 @@ function Overview({ scoped, accessScope, zeroVisible, totals, reported, wide, wi
   totals: Counts; reported: number; wide: boolean; width: number; expanded: boolean; toggle: () => void; s: Styles;
 }) {
   const { t, language } = useTranslation();
-  const { total, input } = totals;
+  const { total } = totals;
   const space = width / uiScale().denseFontMultiplier;
   const narrow = space < 366;
   const compact = wide && space < 800;
   const diameter = wide && !compact ? 64 : narrow ? 46 : 54;
-  const outputColor = mixHex(colors.accent, colors.card, 0.56);
+  // Three-segment ring palette derived strictly from theme tokens (light/dark & all 5 style presets):
+  // input = primary accent, output = softer accent tint, cache = calm emerald (cache hit).
+  const metricColors = {
+    input: colors.accent,
+    output: mixHex(colors.accent, colors.card, 0.48),
+    cache: mixHex(colors.running, colors.card, 0.22),
+  } as const;
   const circumference = 2 * Math.PI * 24;
+  const segments = usageDonutSegments(totals);
   const stacked = compact || (!wide && (language === 'en' || narrow));
   const isPermissionScoped = accessScope?.level === 'scoped';
   const totalTitleKey = scoped
@@ -350,9 +354,23 @@ function Overview({ scoped, accessScope, zeroVisible, totals, reported, wide, wi
           disabled={!reported} onPress={toggle} style={({ pressed }) => [s.summaryLine, pressed && s.pressed]}>
           {!!reported && space >= 300 && <View accessible={false}>
             <Svg width={diameter} height={diameter} viewBox="0 0 56 56">
-              <Circle cx={28} cy={28} r={24} stroke={total ? outputColor : colors.subtleFill} strokeWidth={7} fill="none" />
-              {input > 0 && <Circle cx={28} cy={28} r={24} stroke={colors.accent} strokeWidth={7} fill="none"
-                transform="rotate(-90 28 28)" strokeDasharray={[circumference * input / total, circumference]} />}
+              <Circle cx={28} cy={28} r={24} stroke={colors.subtleFill} strokeWidth={7} fill="none" />
+              {segments.map((seg, idx) => (
+                <Circle
+                  key={seg.key}
+                  cx={28}
+                  cy={28}
+                  r={24}
+                  stroke={metricColors[seg.key]}
+                  strokeWidth={7}
+                  fill="none"
+                  transform={`rotate(${-90 + seg.start * 360} 28 28)`}
+                  strokeDasharray={[
+                    Math.min(circumference, circumference * seg.fraction + (idx < segments.length - 1 ? 0.35 : 0)),
+                    circumference,
+                  ]}
+                />
+              ))}
             </Svg>
             <View style={[StyleSheet.absoluteFill, s.ringIcon]}><Ionicons name="pulse-outline" size={wide ? 25 : 20} color={colors.accent} /></View>
           </View>}
@@ -370,12 +388,12 @@ function Overview({ scoped, accessScope, zeroVisible, totals, reported, wide, wi
         </Pressable>
         {reported ? <View style={[s.metrics, wide && s.metricsWide]}>
           {metrics.map(key => {
-            const caption = <Text dense style={s.percent}>
-              {key === 'cache' ? t('hubUsage.separate') : share(totals[key], total)}
+            const caption = <Text testID={`usage-${key}-share`} dense style={s.percent}>
+              {usageShare(totals[key], total)}
             </Text>;
             return <View key={key} style={[s.metric, key === 'cache' && s.cache]}>
               <View style={s.legend}>
-                {key !== 'cache' && <View style={[s.dot, { backgroundColor: key === 'input' ? colors.accent : outputColor }]} />}
+                <View style={[s.dot, { backgroundColor: metricColors[key] }]} />
                 <Text dense style={[s.muted, narrow && s.tiny]}>{t(`hubUsage.${key}`)}</Text>
                 {!stacked && caption}
               </View>
@@ -454,12 +472,12 @@ function NodeRow({ row, total, cfg, network, hours, s, wide, open, first, last, 
             <Text dense testID={`usage-amount-${row.id}`} accessibilityLabel={integer(c.total)} style={s.value}>
               {compactUsage(c.total, language)}
             </Text>
-            {!wide && <Text dense style={s.muted}>{share(c.total, total)}</Text>}
+            {!wide && <Text dense style={s.muted}>{usageShare(c.total, total)}</Text>}
           </> : <Text dense style={s.muted}>{t('hubUsage.unreported')}</Text>}
         </View>
         {wide && <View style={[s.shareColumn, s.line]}>
           <View style={s.flex}>{meter}</View>
-          <Text dense style={[s.muted, s.shareNumber]}>{c ? share(c.total, total) : '—'}</Text>
+          <Text dense style={[s.muted, s.shareNumber]}>{c ? usageShare(c.total, total) : '—'}</Text>
         </View>}
         <View style={s.chevron}>
           <Ionicons name={row.group ? 'chevron-forward' : open ? 'chevron-up' : 'chevron-down'} size={15} color={open ? colors.accent : colors.textMuted} />
@@ -546,7 +564,7 @@ const makeStyles = () => StyleSheet.create({
   metrics: { flexDirection: 'row', gap: 6 },
   metricsWide: { flex: 1, marginLeft: spacing.sm },
   metric: { flex: 1, minWidth: 0, gap: 3, justifyContent: 'space-between' },
-  cache: { flex: 1.15, borderLeftWidth: StyleSheet.hairlineWidth, paddingLeft: spacing.md, borderLeftColor: colors.border },
+  cache: { flex: 1.2 },
   legend: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs },
   dot: { height: 7, width: 7, borderRadius: radius.pill },
   muted: { color: colors.textSecondary, fontSize: type.small, lineHeight: 18 },

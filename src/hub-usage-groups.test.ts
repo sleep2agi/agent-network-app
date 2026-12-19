@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { allUsage, groupUsage, matchingCounts, scopeUsage, usageTree } from './hub-usage-groups';
 import { summarizeUsage, visibleUsageRows, type UsageDirectory, type UsageRow } from './hub-usage-model';
 
-const node = (id: string, total: number): UsageRow => ({
-  id, alias: 'same alias', name: '', counts: { input: total, output: total, total: total * 2, cache: total * 19, turns: 1 },
+const node = (id: string, unit: number): UsageRow => ({
+  id, alias: 'same alias', name: '', counts: { input: unit, output: unit, total: unit * 21, cache: unit * 19, turns: 1 },
 });
 const directory: UsageDirectory = [
   { node_id: 'a', alias: 'same alias', department_id: 'studio' },
@@ -34,7 +34,7 @@ assert.equal(see('unassigned', null).rows[0].id, 'none');
 assert.deepEqual(see('unknown', null).rows.map(r => r.id), ['gone', 'legacy']);
 assert.equal(see(null, 'unknown').rows[0].id, 'gone');
 assert.deepEqual(see('group:studio', 'group:red').rows.map(r => [r.id, r.rank]), [['b', 1], ['a', 2], ['missing', null]]);
-assert.deepEqual(see('group:studio', 'group:red').totals, { input: 10, output: 10, total: 20, cache: 190, turns: 2 });
+assert.deepEqual(see('group:studio', 'group:red').totals, { input: 10, output: 10, total: 210, cache: 190, turns: 2 });
 assert.equal(see('group:mobile', 'group:blue').reported, 1);
 assert.equal(see('group:mobile', 'group:blue').totals.total, 0);
 assert.equal(see('group:else', 'group:blue').rows.length, 0);
@@ -46,7 +46,7 @@ assert.equal(matchingCounts(trees, { org: 'group:studio', team: 'group:client' }
 assert.deepEqual([...team.choices.keys()].slice(0, 4), ['group:blue', 'group:red', 'direct:red', 'group:client']);
 const children = groupUsage(see('group:studio', null), org, 'group:studio');
 assert.deepEqual(children.map(c => [c.name, c.group?.size, c.group?.reported, c.counts?.total]), [
-  ['mobile', 3, 2, 16], ['studio · Direct', 1, 1, 4],
+  ['mobile', 3, 2, 168], ['studio · Direct', 1, 1, 42],
 ]);
 const picked = groupUsage(see('group:mobile', 'group:red'), team, 'group:red');
 assert.equal(picked[1].counts, null);
@@ -66,3 +66,23 @@ for (const [axis, tree] of Object.entries(trees)) {
   }
 }
 console.log('PASS scoped rankings, hierarchy, overlapping labels, direct members, zeroes, unknowns and drill-down parity');
+
+// #6429: cache-dominant node elevates its team and org to rank #1 in group rollups
+const cacheNodes: UsageRow[] = [
+  { id: 'n_io', alias: 'IO', name: '', counts: { input: 800, output: 200, cache: 0, total: 1000, turns: 2 } },
+  { id: 'n_cache', alias: 'Cache', name: '', counts: { input: 100, output: 50, cache: 10000, total: 10150, turns: 3 } },
+];
+const cacheDir: UsageDirectory = [
+  { node_id: 'n_io', alias: 'IO', department_id: 'dept_io' },
+  { node_id: 'n_cache', alias: 'Cache', department_id: 'dept_cache' },
+];
+const cacheFull = summarizeUsage(cacheNodes, cacheDir, 'net2');
+const cacheTeams = [group('team_io', null, 'n_io'), group('team_cache', null, 'n_cache')];
+const cacheOrgs = [group('dept_io', null), group('dept_cache', null)];
+const cacheTeamTree = usageTree('team', cacheTeams, cacheDir, 'net2', cacheFull.rows, names);
+const cacheOrgTree = usageTree('org', cacheOrgs, cacheDir, 'net2', cacheFull.rows, names);
+const rankedTeams = groupUsage(cacheFull, cacheTeamTree, null);
+const rankedOrgs = groupUsage(cacheFull, cacheOrgTree, null);
+assert.deepEqual(rankedTeams.map(r => [r.name, r.counts?.total, r.rank]), [['team_cache', 10150, 1], ['team_io', 1000, 2]]);
+assert.deepEqual(rankedOrgs.map(r => [r.name, r.counts?.total, r.rank]), [['dept_cache', 10150, 1], ['dept_io', 1000, 2]]);
+console.log('PASS #6429 cache-inclusive team/org rollups and ranking');

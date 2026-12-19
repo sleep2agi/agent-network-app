@@ -100,10 +100,11 @@ async function check(width, theme, language = 'zh') {
       assert.equal(await usage('exact-total').innerText(), total);
       if (close) await usage('exact').click();
     };
-    const label = language === 'zh' ? '223 万' : '2.23M';
+    const label = language === 'zh' ? '1065.6 万' : '10.66M';
     assert.equal(await usage('total').innerText(), label);
     assert.equal(await usage('cache').innerText(), language === 'zh' ? '842.6 万' : '8.43M');
-    await expectExact('2,229,500', false);
+    assert.equal(await usage('cache-share').innerText(), '79.1%');
+    await expectExact('10,655,800', false);
     assert.equal(await usage('exact-cache').innerText(), '8,426,300');
     await usage('exact').click();
     assert.equal(await usage('row-unknown').count(), 0);
@@ -123,7 +124,7 @@ async function check(width, theme, language = 'zh') {
     await usage('detail-alpha').getByText('model-a', { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.usageReads.filter(r => r.node_id === 'alpha' && r.models === '1').length), 1);
     await checkWidth();
-    assert.equal(await usage('node-exact-total').innerText(), '1,602,000');
+    assert.equal(await usage('node-exact-total').innerText(), '9,719,000');
     await snap('models');
     if (phone) await usage('toggle-search').click();
     await usage('search').fill('beta');
@@ -135,17 +136,17 @@ async function check(width, theme, language = 'zh') {
     assert((await usage('row-zero').boundingBox()).y < (await usage('row-alpha').boundingBox()).y);
     const directoryReads = await page.evaluate(() => window.usageDirectoryReads);
     await usage('period-168').click();
-    await expectExact('15,606,500');
+    await expectExact('24,032,800');
     await usage('period-720').click();
-    await expectExact('66,885,000');
+    await expectExact('75,311,300');
     await checkWidth();
     await snap('month');
     assert.equal(await page.evaluate(() => window.usageDirectoryReads), directoryReads);
     if (width === 320) {
       await page.evaluate(() => { window.usageScenario = 'large'; });
       await usage('refresh').click();
-      await expectExact('297,061,689,000', false);
-      assert.equal(await usage('total').innerText(), '297.1B');
+      await expectExact('327,129,397,299', false);
+      assert.equal(await usage('total').innerText(), '327.1B');
       await snap('large');
       // RN Web can silently ellipsize a value despite adjustsFontSizeToFit.
       assert(await usage('exact-total').evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
@@ -157,11 +158,11 @@ async function check(width, theme, language = 'zh') {
       await usage('period-24').click();
       await page.waitForFunction(() => !!window.releasePeriod);
       await usage('period-168').click();
-      await expectExact('15,606,500', false);
+      await expectExact('24,032,800', false);
       await page.evaluate(() => window.releasePeriod());
       await page.waitForFunction(() => window.oldPeriodReleased);
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      assert.equal(await usage('exact-total').innerText(), '15,606,500');
+      assert.equal(await usage('exact-total').innerText(), '24,032,800');
       for (const scenario of ['denied', 'unsupported', 'wrong', 'empty', 'directory']) {
         await page.evaluate(v => { window.usageScenario = v; }, scenario);
         await usage('refresh').click();

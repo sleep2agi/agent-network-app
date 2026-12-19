@@ -30,9 +30,82 @@ function count(value: unknown): number {
 }
 
 // A reported all-zero row is meaningful here, even though a chat badge would hide it.
+// #6429: total usage includes input, output, and cache reads uniformly across summaries, ranks, and models.
 function readCounts(row: Record<string, unknown>): Counts {
-  const input = count(row.input_tokens), output = count(row.output_tokens);
-  return { input, output, total: input + output, cache: count(row.cache_read_tokens ?? 0), turns: count(row.turns ?? 0) };
+  const input = count(row.input_tokens);
+  const output = count(row.output_tokens);
+  const cache = count(row.cache_read_tokens ?? 0);
+  return { input, output, total: input + output + cache, cache, turns: count(row.turns ?? 0) };
+}
+
+function normalizedCounts(counts: Counts): Counts {
+  const total = counts.input + counts.output + counts.cache;
+  return counts.total === total ? counts : { ...counts, total };
+}
+
+export function usageShare(part: number, total: number): string {
+  if (total <= 0 || part <= 0) return '0%';
+  if (part >= total) return '100%';
+  const ratio = part / total;
+  if (ratio < 0.001) return '<0.1%';
+  if (ratio >= 0.9995) return '99.9%';
+  return (100 * ratio).toFixed(1).replace(/\.0$/, '') + '%';
+}
+
+export type DonutSegmentKey = 'input' | 'output' | 'cache';
+export interface DonutSegment {
+  key: DonutSegmentKey;
+  value: number;
+  /** Visual arc fraction in (0, 1]; active segments sum to 1 with a visible floor for tiny >0 shares. */
+  fraction: number;
+  /** Clockwise starting offset in [0, 1) from 12 o'clock. */
+  start: number;
+}
+
+const MIN_VISIBLE_ARC_FRACTION = 0.045;
+
+export function usageDonutSegments(
+  counts: Pick<Counts, 'input' | 'output' | 'cache'>,
+  minFraction = MIN_VISIBLE_ARC_FRACTION,
+): DonutSegment[] {
+  const active = (['input', 'output', 'cache'] as const)
+    .map(key => ({ key, value: counts[key] }))
+    .filter(item => item.value > 0);
+  if (!active.length) return [];
+  if (active.length === 1) {
+    return [{ key: active[0].key, value: active[0].value, fraction: 1, start: 0 }];
+  }
+  const floor = Math.min(minFraction, 1 / active.length);
+  const pinned = new Set<DonutSegmentKey>();
+  const fractions = new Map<DonutSegmentKey, number>();
+  // Water-filling floor allocation so tiny non-zero segments stay visible and fractions sum to 1.
+  for (let pass = 0; pass <= active.length; pass++) {
+    const remainingBudget = 1 - pinned.size * floor;
+    const unpinnedSum = active.reduce((sum, item) => sum + (pinned.has(item.key) ? 0 : item.value), 0);
+    let newlyPinned = false;
+    for (const item of active) {
+      if (pinned.has(item.key)) {
+        fractions.set(item.key, floor);
+        continue;
+      }
+      const share = unpinnedSum > 0 ? (item.value / unpinnedSum) * remainingBudget : 0;
+      if (share < floor) {
+        pinned.add(item.key);
+        fractions.set(item.key, floor);
+        newlyPinned = true;
+      } else {
+        fractions.set(item.key, share);
+      }
+    }
+    if (!newlyPinned) break;
+  }
+  let cursor = 0;
+  return active.map((item, idx) => {
+    const fraction = idx === active.length - 1 ? Math.max(0, 1 - cursor) : (fractions.get(item.key) ?? 0);
+    const seg: DonutSegment = { key: item.key, value: item.value, fraction, start: cursor };
+    cursor += fraction;
+    return seg;
+  });
 }
 
 function checkedPayload(raw: unknown, networkId: string, hours: UsageHours, nodeId?: string) {
@@ -101,7 +174,8 @@ export function summarizeUsage(
 // Recompute ranks only when the underlying population changes. Text search,
 // sort order and the reporting-status tabs do not change the denominator.
 export function rankUsage(population: readonly UsageRow[]): UsageSummary {
-  const ordered = [...population].sort((a, b) => {
+  const normalized = population.map(row => row.counts ? { ...row, counts: normalizedCounts(row.counts) } : row);
+  const ordered = normalized.sort((a, b) => {
     if (!!a.counts !== !!b.counts) return a.counts ? -1 : 1;
     return (b.counts?.total ?? 0) - (a.counts?.total ?? 0)
       || (a.name || a.alias || a.id).localeCompare(b.name || b.alias || b.id) || a.id.localeCompare(b.id);
@@ -114,8 +188,8 @@ export function rankUsage(population: readonly UsageRow[]): UsageSummary {
     reported++;
     totals.input += counts.input;
     totals.output += counts.output;
-    totals.total += counts.total;
     totals.cache += counts.cache;
+    totals.total += counts.total;
     totals.turns += counts.turns;
   }
   return { rows, totals, reported };

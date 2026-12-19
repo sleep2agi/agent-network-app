@@ -120,7 +120,8 @@ export function groupUsage(report: UsageSummary, tree: UsageTree, parent: string
     bucket.size++;
     if (row.counts) {
       bucket.reported++;
-      for (const k of ['input', 'output', 'cache', 'turns', 'total'] as const) bucket.counts[k] += row.counts[k];
+      for (const k of ['input', 'output', 'cache', 'turns'] as const) bucket.counts[k] += row.counts[k];
+      bucket.counts.total = bucket.counts.input + bucket.counts.output + bucket.counts.cache;
     }
     buckets.set(key, bucket);
   }
