@@ -48,12 +48,13 @@ pub const LOGS_LINE_MAX_CHARS: usize = 4_000;
 pub const LOG_REDACTED: &str = "[REDACTED]";
 
 const MAX_CONFIG_JSON_BYTES: u64 = 64 * 1024;
+const MAX_LOCAL_IPC_JSON_BYTES: u64 = 16 * 1024;
 const MAX_SECRETS_ENV_BYTES: u64 = 256 * 1024;
 const MAX_SCAN_ENTRIES: usize = 128;
 const MAX_ACTIVE_WATCHES: usize = 8;
 const ONLINE_VERIFY_TTL_SECS: u64 = 30;
 const OFFLINE_GRANT_TTL_SECS: u64 = 7 * 24 * 3600;
-const HUB_VERIFY_TIMEOUT_MS: u64 = 3_000;
+pub(crate) const HUB_VERIFY_TIMEOUT_MS: u64 = 8_000;
 const LOCAL_LOGS_EVENT_NAME: &str = "local-node-logs-event";
 
 static LINE_RE: LazyLock<Regex> =
@@ -506,7 +507,56 @@ fn extract_hub_config_confinement_root(canonical_cfg: &Path) -> Option<PathBuf> 
     Some(nodes_dir.to_path_buf())
 }
 
-fn resolve_hub_config_path(raw_cfg: &str, expected_node_id: &str) -> Option<VerifiedNode> {
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ExpectedNodeScope<'a> {
+    pub server_url: Option<&'a str>,
+    pub network_id: Option<&'a str>,
+}
+
+/// 从 Hub URL 提取规范化的 RFC 6454 HTTP(S) Origin（`scheme://host[:non_default_port]`）：
+/// - 仅允许 `http` 与 `https`，且必须具备非空 host；
+/// - 自动将主机名转小写、剥除默认端口（http:80 / https:443）、路径、查询串与凭据；
+/// - 与 `agent-node/local-ipc-server.ts#extractHubUrlOrigin` 1:1 对齐。
+pub(crate) fn extract_canonical_hub_origin(raw_url: &str) -> Option<String> {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parsed = reqwest_pool::Url::parse(trimmed).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    if parsed.host_str().map(str::trim).unwrap_or("").is_empty() {
+        return None;
+    }
+    let origin = parsed.origin().ascii_serialization();
+    if origin.is_empty() || origin == "null" {
+        None
+    } else {
+        Some(origin)
+    }
+}
+
+/// 严格按 RFC 6454 精确比对两个 Hub URL / Origin（`scheme + host + effective_port` 必须完全一致）。
+/// 仅兼容同协议默认端口显式写法（如 `https://Y.VANSIN.TOP:443/api` == `https://y.vansin.top`、`http://localhost:80/` == `http://localhost`）；
+/// 跨端口（如 `https://y.vansin.top:9300` vs `https://y.vansin.top`、`http://127.0.0.1:19999` vs `http://127.0.0.1:9200`）
+/// 与跨协议（`http://y.vansin.top` vs `https://y.vansin.top`）一律拒绝。
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn hub_origins_match_exact(expected_url: &str, candidate_url: &str) -> bool {
+    let Some(expected) = extract_canonical_hub_origin(expected_url) else {
+        return false;
+    };
+    let Some(candidate) = extract_canonical_hub_origin(candidate_url) else {
+        return false;
+    };
+    expected == candidate
+}
+
+fn resolve_hub_config_path(
+    raw_cfg: &str,
+    expected_node_id: &str,
+    expected_scope: ExpectedNodeScope<'_>,
+) -> Option<VerifiedNode> {
     let trimmed = raw_cfg.trim();
     if trimmed.is_empty() {
         return None;
@@ -517,7 +567,7 @@ fn resolve_hub_config_path(raw_cfg: &str, expected_node_id: &str) -> Option<Veri
     }
     let canonical_cfg = fs::canonicalize(&cand).ok()?;
     let confinement_root = extract_hub_config_confinement_root(&canonical_cfg)?;
-    verify_confined_config(&cand, &confinement_root, expected_node_id)
+    verify_confined_config(&cand, &confinement_root, expected_node_id, expected_scope)
 }
 
 pub(crate) fn read_bounded_utf8(path: &Path, max_bytes: u64) -> Option<String> {
@@ -578,12 +628,124 @@ fn collect_secrets_env(node_dir: &Path, root_dir: &Path, out: &mut Vec<String>) 
     }
 }
 
+/// 在会话指定了 `ExpectedNodeScope`（`server_url` / `network_id`）时，强制本地节点配置（`config.json` 与可选同级 `local-ipc.json`）
+/// 与当前登录会话保持精确 RFC 6454 `origin`（`scheme + host + port`）+ `network_id` + `node_id` 强一致：
+/// - 任何跨端口、跨协议、跨主机或 `network_id` 不一致均立即拒绝；
+/// - 缺少可核验的本地 Hub origin 字段（且无匹配的受控 `local-ipc.json`）时一律 fail-closed 拒绝，防止异源 Hub 借裸 `node_id` 越权命中。
+fn verify_node_config_scope(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    canonical_dir: &Path,
+    expected_node_id: &str,
+    expected_scope: ExpectedNodeScope<'_>,
+) -> bool {
+    let Some(expected_server_url) = expected_scope.server_url else {
+        return true;
+    };
+    let Some(expected_origin) = extract_canonical_hub_origin(expected_server_url) else {
+        return false;
+    };
+    let expected_net = expected_scope
+        .network_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let mut has_verified_origin = false;
+    for key in ["hub", "hub_url", "server_url", "url"] {
+        if let Some(val) = obj.get(key) {
+            if val.is_null() {
+                continue;
+            }
+            let Some(raw_hub) = val.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                return false;
+            };
+            let Some(cfg_origin) = extract_canonical_hub_origin(raw_hub) else {
+                return false;
+            };
+            if cfg_origin != expected_origin {
+                return false;
+            }
+            has_verified_origin = true;
+        }
+    }
+
+    let mut local_net: Option<String> = None;
+    if let Some(net_val) = obj.get("network_id") {
+        if !net_val.is_null() {
+            let Some(raw_net) = net_val.as_str().map(str::trim) else {
+                return false;
+            };
+            if !raw_net.is_empty() {
+                local_net = Some(raw_net.to_owned());
+            }
+        }
+    }
+
+    let ipc_path = canonical_dir.join("local-ipc.json");
+    if let Ok(ipc_meta) = fs::symlink_metadata(&ipc_path) {
+        if ipc_meta.file_type().is_symlink() || !ipc_meta.is_file() {
+            return false;
+        }
+        let Some(ipc_raw) = read_bounded_utf8(&ipc_path, MAX_LOCAL_IPC_JSON_BYTES) else {
+            return false;
+        };
+        let Ok(ipc_val) = serde_json::from_str::<serde_json::Value>(&ipc_raw) else {
+            return false;
+        };
+        let Some(ipc_obj) = ipc_val.as_object() else {
+            return false;
+        };
+        if let Some(ipc_nid) = ipc_obj.get("node_id").and_then(|v| v.as_str()).map(str::trim) {
+            if !ipc_nid.is_empty() && ipc_nid != expected_node_id {
+                return false;
+            }
+        }
+        let Some(ipc_hub) = ipc_obj
+            .get("hub_url_origin")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return false;
+        };
+        if extract_canonical_hub_origin(ipc_hub).as_deref() != Some(expected_origin.as_str()) {
+            return false;
+        }
+        has_verified_origin = true;
+
+        let ipc_net = ipc_obj
+            .get("network_id")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if ipc_net != expected_net {
+            return false;
+        }
+        if let Some(ref cfg_n) = local_net {
+            if Some(cfg_n.as_str()) != ipc_net {
+                return false;
+            }
+        } else {
+            local_net = ipc_net.map(ToOwned::to_owned);
+        }
+    }
+
+    if !has_verified_origin {
+        return false;
+    }
+    local_net.as_deref() == expected_net
+}
+
 /// 严格在受控 `canonical_root` 下校验单个候选 `config.json`：
 /// - `config.json`、其父目录均非符号链接；
 /// - `canonicalize` 后仍严格位于 `canonical_root` 之内（彻底防 `../` 和软链逃逸）；
-/// - 文件内 JSON `node_id` 与请求完全一致；
+/// - 文件内 JSON `node_id` 与请求完全一致，且在会话作用域下精确匹配 RFC 6454 `origin` 与 `network_id`；
 /// - 若同级 `logs/` 存在，必须非符号链接且 `canonicalize` 后仍在 `canonical_root` 之内。
-fn verify_confined_config(candidate_cfg: &Path, canonical_root: &Path, expected_node_id: &str) -> Option<VerifiedNode> {
+fn verify_confined_config(
+    candidate_cfg: &Path,
+    canonical_root: &Path,
+    expected_node_id: &str,
+    expected_scope: ExpectedNodeScope<'_>,
+) -> Option<VerifiedNode> {
     if !is_config_json_name(candidate_cfg) {
         return None;
     }
@@ -610,6 +772,9 @@ fn verify_confined_config(candidate_cfg: &Path, canonical_root: &Path, expected_
     let parsed: serde_json::Value = serde_json::from_str(&raw).ok()?;
     let obj = parsed.as_object()?;
     if obj.get("node_id").and_then(|v| v.as_str())? != expected_node_id {
+        return None;
+    }
+    if !verify_node_config_scope(obj, &canonical_dir, expected_node_id, expected_scope) {
         return None;
     }
 
@@ -706,7 +871,11 @@ fn extract_verified_workdir(
     }
 }
 
-fn scan_confined_nodes_root(nodes_root: &Path, expected_node_id: &str) -> Option<VerifiedNode> {
+fn scan_confined_nodes_root(
+    nodes_root: &Path,
+    expected_node_id: &str,
+    expected_scope: ExpectedNodeScope<'_>,
+) -> Option<VerifiedNode> {
     let root_meta = fs::symlink_metadata(nodes_root).ok()?;
     if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
         return None;
@@ -714,7 +883,7 @@ fn scan_confined_nodes_root(nodes_root: &Path, expected_node_id: &str) -> Option
     let canonical_root = fs::canonicalize(nodes_root).ok()?;
     // 优先直查 <root>/<node_id>/config.json，再有限扫描其余直接子目录。
     let direct = canonical_root.join(expected_node_id).join("config.json");
-    if let Some(v) = verify_confined_config(&direct, &canonical_root, expected_node_id) {
+    if let Some(v) = verify_confined_config(&direct, &canonical_root, expected_node_id, expected_scope) {
         return Some(v);
     }
     let entries = fs::read_dir(&canonical_root).ok()?;
@@ -727,7 +896,7 @@ fn scan_confined_nodes_root(nodes_root: &Path, expected_node_id: &str) -> Option
             continue;
         }
         let cfg_path = child.join("config.json");
-        if let Some(v) = verify_confined_config(&cfg_path, &canonical_root, expected_node_id) {
+        if let Some(v) = verify_confined_config(&cfg_path, &canonical_root, expected_node_id, expected_scope) {
             return Some(v);
         }
     }
@@ -741,18 +910,18 @@ pub(crate) fn home_dir() -> Option<PathBuf> {
         .filter(|p| p.is_absolute())
 }
 
-/// 仅从 Hub `/api/nodes` 亲口返回的 `config_path`（严格形态 + 整条路径无软链 + 约束在对应 `.anet/nodes` 或 `.anet` 根内），
-/// 或受控的本机 `~/.anet` 节点根目录兜底按 `node_id` 推导节点目录（前端绝不传路径）。
-pub(crate) fn resolve_local_node_by_id(
+/// 在已认证会话作用域（`server_url` + `network_id`）下按 `node_id` 解析并强核验本机节点目录。
+pub(crate) fn resolve_local_node_by_id_scoped(
     node_id: &str,
     hub_config_path: Option<&str>,
     home: Option<&Path>,
+    expected_scope: ExpectedNodeScope<'_>,
 ) -> Option<VerifiedNode> {
     let node_id = validate_node_id(node_id).ok()?;
 
     // 1. 优先解析 Hub /api/nodes 亲口返回的 config_path（覆盖项目目录 `.anet/nodes/<alias>/config.json` 与 `.anet/config.json`）
     if let Some(raw_cfg) = hub_config_path {
-        if let Some(verified) = resolve_hub_config_path(raw_cfg, node_id) {
+        if let Some(verified) = resolve_hub_config_path(raw_cfg, node_id, expected_scope) {
             return Some(verified);
         }
     }
@@ -774,14 +943,16 @@ pub(crate) fn resolve_local_node_by_id(
                             .join("nodes"),
                     ];
                     for root in roots {
-                        if let Some(verified) = scan_confined_nodes_root(&root, node_id) {
+                        if let Some(verified) = scan_confined_nodes_root(&root, node_id, expected_scope) {
                             if verified.node_dir.starts_with(&canonical_anet) {
                                 return Some(verified);
                             }
                         }
                     }
                     let root_cfg = canonical_anet.join("config.json");
-                    if let Some(verified) = verify_confined_config(&root_cfg, &canonical_anet, node_id) {
+                    if let Some(verified) =
+                        verify_confined_config(&root_cfg, &canonical_anet, node_id, expected_scope)
+                    {
                         return Some(verified);
                     }
                 }
@@ -790,6 +961,16 @@ pub(crate) fn resolve_local_node_by_id(
     }
 
     None
+}
+
+/// 仅从 Hub `/api/nodes` 亲口返回的 `config_path`（严格形态 + 整条路径无软链 + 约束在对应 `.anet/nodes` 或 `.anet` 根内），
+/// 或受控的本机 `~/.anet` 节点根目录兜底按 `node_id` 推导节点目录（前端绝不传路径）。
+pub(crate) fn resolve_local_node_by_id(
+    node_id: &str,
+    hub_config_path: Option<&str>,
+    home: Option<&Path>,
+) -> Option<VerifiedNode> {
+    resolve_local_node_by_id_scoped(node_id, hub_config_path, home, ExpectedNodeScope::default())
 }
 
 // ── 双重核验：Hub 当前登录用户可见节点校验 + 断网受限授权缓存 ──
@@ -910,59 +1091,39 @@ fn offline_grant(grants: &PersistedGrants, scope: &str, node_id: &str, now_secs:
         .map(|e| e.hub_config_path.clone())
 }
 
-static HUB_VERIFY_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
-    reqwest::Client::builder()
-        .connect_timeout(Duration::from_millis(HUB_VERIFY_TIMEOUT_MS))
-        .timeout(Duration::from_millis(HUB_VERIFY_TIMEOUT_MS))
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
-});
-
-/// Rust 侧亲自向 Hub 拉取当前登录用户（`token`）可见的全部节点（含 `node_id` / `alias` / `config_path`）。
-async fn query_hub_visible_nodes(
+/// 构造 Hub 可见节点核验 URL：
+/// - 始终附带 `light=1`（省略大模型/Agent 目录数组，保留 `node_id` / `alias` / `config_path`）；
+/// - 单节点核验额外附带 `node_id=<id>`（走 Hub 索引点查，响应 < 2 KB）；
+/// - 兼容带路径前缀的反代地址（如 `https://host/sub` → `https://host/sub/api/nodes?...`）。
+pub(crate) fn build_hub_nodes_verify_url(
     server_url: &str,
-    token: &str,
     network_id: Option<&str>,
-) -> HubNodesListOutcome {
-    let trimmed_token = token.trim();
-    if trimmed_token.is_empty() {
-        return HubNodesListOutcome::Unauthorized;
+    target_node_id: Option<&str>,
+) -> Option<reqwest_pool::Url> {
+    let trimmed = server_url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
     }
-    let Ok(base) = reqwest::Url::parse(server_url.trim()) else {
-        return HubNodesListOutcome::NetworkError;
-    };
-    if !matches!(base.scheme(), "http" | "https") {
-        return HubNodesListOutcome::Unauthorized;
+    let with_slash = format!("{trimmed}/");
+    let base = reqwest_pool::Url::parse(&with_slash).ok()?;
+    if !matches!(base.scheme(), "http" | "https") || base.host_str().map(str::trim).unwrap_or("").is_empty() {
+        return None;
     }
-    let mut url = match base.join("api/nodes") {
-        Ok(u) => u,
-        Err(_) => return HubNodesListOutcome::NetworkError,
-    };
-    if let Some(net) = network_id.map(str::trim).filter(|s| !s.is_empty()) {
-        url.query_pairs_mut().append_pair("network_id", net);
-    }
-
-    let resp = match HUB_VERIFY_CLIENT
-        .get(url)
-        .bearer_auth(trimmed_token)
-        .header("Accept", "application/json")
-        .send()
-        .await
+    let mut url = base.join("api/nodes").ok()?;
     {
-        Ok(r) => r,
-        Err(_) => return HubNodesListOutcome::NetworkError,
-    };
+        let mut qp = url.query_pairs_mut();
+        qp.append_pair("light", "1");
+        if let Some(net) = network_id.map(str::trim).filter(|s| !s.is_empty()) {
+            qp.append_pair("network_id", net);
+        }
+        if let Some(nid) = target_node_id.map(str::trim).filter(|s| !s.is_empty()) {
+            qp.append_pair("node_id", nid);
+        }
+    }
+    Some(url)
+}
 
-    let status = resp.status().as_u16();
-    if status == 401 || status == 403 {
-        return HubNodesListOutcome::Unauthorized;
-    }
-    if !resp.status().is_success() {
-        return HubNodesListOutcome::NetworkError;
-    }
-    let Ok(body) = resp.json::<serde_json::Value>().await else {
-        return HubNodesListOutcome::NetworkError;
-    };
+fn parse_hub_visible_nodes_body(body: &serde_json::Value) -> HubNodesListOutcome {
     let Some(arr) = body.get("nodes").and_then(|v| v.as_array()) else {
         return HubNodesListOutcome::NetworkError;
     };
@@ -997,14 +1158,77 @@ async fn query_hub_visible_nodes(
     HubNodesListOutcome::Visible(out)
 }
 
-/// Rust 侧亲自向 Hub 校验：当前登录用户（`token`）是否能看到目标 `node_id`（并获取 Hub 上报的 alias 与 config_path）。
+/// 复用 `hub_http::shared_client()`（同源 `rustls-tls` + `http2` + `macos-system-configuration` 系统代理 + `gzip` + 热连接池，
+/// 单次核验超时 8s）向 Hub 查询可见节点。
+async fn query_hub_nodes_request(
+    server_url: &str,
+    token: &str,
+    network_id: Option<&str>,
+    target_node_id: Option<&str>,
+) -> HubNodesListOutcome {
+    let trimmed_token = token.trim();
+    if trimmed_token.is_empty() {
+        return HubNodesListOutcome::Unauthorized;
+    }
+    let Ok(base) = reqwest_pool::Url::parse(server_url.trim()) else {
+        return HubNodesListOutcome::NetworkError;
+    };
+    if !matches!(base.scheme(), "http" | "https") {
+        return HubNodesListOutcome::Unauthorized;
+    }
+    let Some(url) = build_hub_nodes_verify_url(server_url, network_id, target_node_id) else {
+        return HubNodesListOutcome::NetworkError;
+    };
+    let Ok(client) = crate::hub_http::shared_client() else {
+        return HubNodesListOutcome::NetworkError;
+    };
+
+    let resp = match client
+        .get(url)
+        .timeout(Duration::from_millis(HUB_VERIFY_TIMEOUT_MS))
+        .header("Authorization", format!("Bearer {trimmed_token}"))
+        .header("Accept", "application/json")
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(_) => return HubNodesListOutcome::NetworkError,
+    };
+
+    let status = resp.status().as_u16();
+    if status == 401 || status == 403 {
+        return HubNodesListOutcome::Unauthorized;
+    }
+    if !resp.status().is_success() {
+        return HubNodesListOutcome::NetworkError;
+    }
+    let Ok(bytes) = resp.bytes().await else {
+        return HubNodesListOutcome::NetworkError;
+    };
+    let Ok(body) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return HubNodesListOutcome::NetworkError;
+    };
+    parse_hub_visible_nodes_body(&body)
+}
+
+/// Rust 侧亲自向 Hub 拉取当前登录用户（`token`）可见的全部节点（`?light=1`，含 `node_id` / `alias` / `config_path`）。
+async fn query_hub_visible_nodes(
+    server_url: &str,
+    token: &str,
+    network_id: Option<&str>,
+) -> HubNodesListOutcome {
+    query_hub_nodes_request(server_url, token, network_id, None).await
+}
+
+/// Rust 侧亲自向 Hub 按单节点过滤（`?node_id=<id>&light=1`）校验当前登录用户是否可见目标 `node_id`。
+/// 若遇到忽略 `node_id` 参数的老 Hub 返回多行，仍严格按 `n.node_id == node_id` 精确匹配，绝不放宽权限。
 async fn query_hub_node_visibility(
     server_url: &str,
     token: &str,
     network_id: Option<&str>,
     node_id: &str,
 ) -> HubVisibilityOutcome {
-    match query_hub_visible_nodes(server_url, token, network_id).await {
+    match query_hub_nodes_request(server_url, token, network_id, Some(node_id)).await {
         HubNodesListOutcome::Visible(nodes) => {
             if let Some(item) = nodes.into_iter().find(|n| n.node_id == node_id) {
                 HubVisibilityOutcome::Visible {
@@ -1104,11 +1328,12 @@ fn sync_grants_with_hub_list(
 
 /// 列出当前账号/网络作用域下**已有有效离线授权且在本机可核验定位**的节点（含项目目录节点与 `~/.anet` 节点）。
 /// 绝不暴露无离线授权或其他账号/网络的本机节点。
-fn list_authorized_local_nodes_in_grants(
+fn list_authorized_local_nodes_in_grants_scoped(
     grants: &PersistedGrants,
     scope: &str,
     now_secs: u64,
     home: Option<&Path>,
+    expected_scope: ExpectedNodeScope<'_>,
 ) -> Vec<AuthorizedLocalNode> {
     let Some(scope_map) = grants.scopes.get(scope) else {
         return Vec::new();
@@ -1118,7 +1343,9 @@ fn list_authorized_local_nodes_in_grants(
         if now_secs.saturating_sub(entry.verified_at) > OFFLINE_GRANT_TTL_SECS {
             continue;
         }
-        let Some(verified) = resolve_local_node_by_id(node_id, entry.hub_config_path.as_deref(), home) else {
+        let Some(verified) =
+            resolve_local_node_by_id_scoped(node_id, entry.hub_config_path.as_deref(), home, expected_scope)
+        else {
             continue;
         };
         let Some(alias) = entry
@@ -1144,6 +1371,16 @@ fn list_authorized_local_nodes_in_grants(
         .collect();
     out.sort_by(|a, b| a.alias.cmp(&b.alias).then_with(|| a.node_id.cmp(&b.node_id)));
     out
+}
+
+#[cfg(test)]
+fn list_authorized_local_nodes_in_grants(
+    grants: &PersistedGrants,
+    scope: &str,
+    now_secs: u64,
+    home: Option<&Path>,
+) -> Vec<AuthorizedLocalNode> {
+    list_authorized_local_nodes_in_grants_scoped(grants, scope, now_secs, home, ExpectedNodeScope::default())
 }
 
 pub(crate) async fn ensure_hub_authorized(
@@ -1827,6 +2064,10 @@ async fn list_authorized_with_auth(
     let Some(auth) = auth else {
         return Vec::new();
     };
+    let expected_scope = ExpectedNodeScope {
+        server_url: Some(&auth.server_url),
+        network_id: auth.network_id.as_deref(),
+    };
     let scope = auth_scope_fingerprint(&auth.server_url, &auth.token, auth.network_id.as_deref());
     if refresh {
         let outcome =
@@ -1834,7 +2075,7 @@ async fn list_authorized_with_auth(
         return with_grant_cache(home, |grants, _| {
             let now = now_epoch_secs();
             sync_grants_with_hub_list(grants, &scope, now, outcome);
-            let found = list_authorized_local_nodes_in_grants(grants, &scope, now, home);
+            let found = list_authorized_local_nodes_in_grants_scoped(grants, &scope, now, home, expected_scope);
             put_discovery_cache(&scope, now, &found);
             found
         });
@@ -1850,7 +2091,7 @@ async fn list_authorized_with_auth(
             .map(load_grants_from_disk)
             .unwrap_or_default()
     });
-    let found = list_authorized_local_nodes_in_grants(grants, &scope, now, home);
+    let found = list_authorized_local_nodes_in_grants_scoped(grants, &scope, now, home, expected_scope);
     put_discovery_cache(&scope, now, &found);
     found
 }
@@ -1877,7 +2118,15 @@ async fn read_local_node_with_auth(
     else {
         return unmatched_read_response();
     };
-    let Some(verified) = resolve_local_node_by_id(node_id, hub_config_path.as_deref(), home) else {
+    let Some(verified) = resolve_local_node_by_id_scoped(
+        node_id,
+        hub_config_path.as_deref(),
+        home,
+        ExpectedNodeScope {
+            server_url: Some(&auth.server_url),
+            network_id: auth.network_id.as_deref(),
+        },
+    ) else {
         return unmatched_read_response();
     };
     let res = read_verified_node_chunked(&verified, filter, cursor);
@@ -1908,8 +2157,16 @@ async fn verify_watch_with_auth(
     )
     .await
     .ok_or_else(|| "local_node_not_verified".to_owned())?;
-    resolve_local_node_by_id(node_id, hub_config_path.as_deref(), home)
-        .ok_or_else(|| "local_node_not_verified".to_owned())
+    resolve_local_node_by_id_scoped(
+        node_id,
+        hub_config_path.as_deref(),
+        home,
+        ExpectedNodeScope {
+            server_url: Some(&auth.server_url),
+            network_id: auth.network_id.as_deref(),
+        },
+    )
+    .ok_or_else(|| "local_node_not_verified".to_owned())
 }
 
 #[tauri::command]
@@ -2617,7 +2874,7 @@ mod tests {
         use std::net::{TcpListener, TcpStream};
 
         let home = tempdir().unwrap();
-        let (_cfg, logs) = write_home_node(home.path(), "alpha-5988", "n_5988_a", "ntok_5988_secret_val");
+        let (cfg_file, logs) = write_home_node(home.path(), "alpha-5988", "n_5988_a", "ntok_5988_secret_val");
         fs::write(
             logs.join("2026-12-11.log"),
             "[10:00:00] [INFO ] [alpha-5988] hello 5988 token=ntok_5988_secret_val\n",
@@ -2653,6 +2910,19 @@ mod tests {
         let token_b = format!("utok_5988_b_{}", uuid::Uuid::new_v4().simple());
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind loopback mock hub");
         let addr = listener.local_addr().unwrap();
+        let server_url = format!("http://{addr}");
+        fs::write(
+            &cfg_file,
+            serde_json::json!({
+                "node_id": "n_5988_a",
+                "token": "ntok_5988_secret_val",
+                "alias": "alpha-5988",
+                "hub": server_url,
+                "network_id": "net_1"
+            })
+            .to_string(),
+        )
+        .unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_srv = Arc::clone(&stop);
         let expected_auth_header = format!("authorization: bearer {token_a}").to_ascii_lowercase();
@@ -2695,7 +2965,6 @@ mod tests {
             }
         });
 
-        let server_url = format!("http://{addr}");
         let auth_a_net1 = crate::TrustedDesktopHubAuth {
             profile_id: "prof-a".into(),
             server_url: server_url.clone(),
@@ -2846,5 +3115,256 @@ mod tests {
             )),
             ReadNodeLogResponse::Read { matched: false, .. }
         ));
+    }
+
+    #[test]
+    fn hub_verify_queries_use_light_projection_single_node_filter_and_legacy_fallback() {
+        use std::net::{TcpListener, TcpStream};
+
+        // 1. URL 构造纯逻辑核验：批量带 light=1，单节点带 light=1 & node_id=<id>，支持子路径反代并拒绝非法协议
+        let batch_url = build_hub_nodes_verify_url("https://y.vansin.top/", Some("net_prod"), None)
+            .expect("valid batch verify url");
+        assert_eq!(
+            batch_url.as_str(),
+            "https://y.vansin.top/api/nodes?light=1&network_id=net_prod"
+        );
+
+        let single_url = build_hub_nodes_verify_url("https://hub.example/subpath", Some("net_prod"), Some("n_mac_1"))
+            .expect("valid single-node verify url");
+        assert_eq!(
+            single_url.as_str(),
+            "https://hub.example/subpath/api/nodes?light=1&network_id=net_prod&node_id=n_mac_1"
+        );
+        assert!(build_hub_nodes_verify_url("ftp://y.vansin.top", Some("net_prod"), None).is_none());
+        assert!(build_hub_nodes_verify_url("   ", None, None).is_none());
+
+        // 2. 真实 loopback HTTP 核验：确认复用 hub_http 连接池（携带 gzip Accept-Encoding）、传递 light=1 与 node_id=，
+        //    且当老 Hub 忽略 node_id= 返回多行时仍严格按 node_id 精确过滤、绝不越权放行其他节点。
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind loopback verify hub");
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_srv = Arc::clone(&stop);
+        let seen_requests = Arc::new(Mutex::new(Vec::<(String, bool)>::new()));
+        let seen_srv = Arc::clone(&seen_requests);
+        let token = format!("utok_5985_{}", uuid::Uuid::new_v4().simple());
+        let expected_auth = format!("authorization: bearer {token}").to_ascii_lowercase();
+
+        let srv = thread::spawn(move || {
+            for incoming in listener.incoming() {
+                if stop_srv.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = incoming else {
+                    break;
+                };
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 1024];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") && buf.len() < 8192 {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let req_text = String::from_utf8_lossy(&buf);
+                let first_line = req_text.lines().next().unwrap_or("").to_owned();
+                let lower = req_text.to_ascii_lowercase();
+                if first_line.is_empty() {
+                    continue;
+                }
+                let accepts_gzip = lower
+                    .lines()
+                    .any(|l| l.starts_with("accept-encoding:") && l.contains("gzip"));
+                seen_srv.lock().unwrap().push((first_line, accepts_gzip));
+
+                let (status_line, body) = if !lower.contains(&expected_auth) {
+                    ("HTTP/1.1 401 Unauthorized", r#"{"error":"unauthorized"}"#)
+                } else {
+                    // 故意模拟忽略 node_id 参数的老 Hub 返回多行，检验客户端严格按精确 node_id 筛选
+                    (
+                        "HTTP/1.1 200 OK",
+                        r#"{"ok":true,"nodes":[{"node_id":"n_other","alias":"other"},{"node_id":"n_target","alias":"target","config_path":"/work/p/.anet/nodes/target/config.json"}]}"#,
+                    )
+                };
+                let resp = format!(
+                    "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+
+        let server_url = format!("http://{addr}");
+        let list_res = tauri::async_runtime::block_on(query_hub_visible_nodes(
+            &server_url,
+            &token,
+            Some("net_5985"),
+        ));
+        match list_res {
+            HubNodesListOutcome::Visible(nodes) => assert_eq!(nodes.len(), 2),
+            other => panic!("expected Visible(2), got {other:?}"),
+        }
+
+        let hit_res = tauri::async_runtime::block_on(query_hub_node_visibility(
+            &server_url,
+            &token,
+            Some("net_5985"),
+            "n_target",
+        ));
+        assert_eq!(
+            hit_res,
+            HubVisibilityOutcome::Visible {
+                alias: Some("target".into()),
+                hub_config_path: Some("/work/p/.anet/nodes/target/config.json".into()),
+            }
+        );
+
+        let miss_res = tauri::async_runtime::block_on(query_hub_node_visibility(
+            &server_url,
+            &token,
+            Some("net_5985"),
+            "n_invisible",
+        ));
+        assert_eq!(miss_res, HubVisibilityOutcome::NotVisible);
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(addr);
+        srv.join().expect("verify mock server stops cleanly");
+
+        let recorded = seen_requests.lock().unwrap().clone();
+        assert_eq!(recorded.len(), 3);
+        assert!(
+            recorded.iter().all(|(_, gz)| *gz),
+            "pooled hub_http client must advertise gzip Accept-Encoding: {recorded:?}"
+        );
+        assert!(
+            recorded[0].0.starts_with("GET /api/nodes?light=1&network_id=net_5985 ")
+                && !recorded[0].0.contains("node_id="),
+            "batch list query must pass light=1 without node_id: {}",
+            recorded[0].0
+        );
+        assert!(
+            recorded[1]
+                .0
+                .starts_with("GET /api/nodes?light=1&network_id=net_5985&node_id=n_target "),
+            "single-node query must pass light=1 and node_id: {}",
+            recorded[1].0
+        );
+        assert!(
+            recorded[2]
+                .0
+                .starts_with("GET /api/nodes?light=1&network_id=net_5985&node_id=n_invisible "),
+            "single-node miss query must pass light=1 and node_id: {}",
+            recorded[2].0
+        );
+    }
+
+    #[test]
+    fn verify_confined_config_enforces_exact_rfc6454_origin_and_network_id() {
+        let home = tempdir().unwrap();
+        let node_dir = home.path().join(".anet").join("nodes").join("mac-mini-ge");
+        fs::create_dir_all(node_dir.join("logs")).unwrap();
+        let cfg_path = node_dir.join("config.json");
+        fs::write(
+            &cfg_path,
+            serde_json::json!({
+                "node_id": "n_mac_5985",
+                "alias": "小苹果测试鸽",
+                "hub": "https://y.vansin.top",
+                "network_id": "net_prod",
+                "token": "ntok_mac_secret_5985"
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        // 1. 精确 RFC 6454 origin 匹配（含大写域名 + 显式默认端口 :443 规范化）+ 同 network_id → 放行
+        assert!(resolve_local_node_by_id_scoped(
+            "n_mac_5985",
+            None,
+            Some(home.path()),
+            ExpectedNodeScope {
+                server_url: Some("https://Y.VANSIN.TOP:443/api"),
+                network_id: Some("net_prod"),
+            },
+        )
+        .is_some());
+
+        // 2. 同主机跨端口（https://y.vansin.top:9300 vs https://y.vansin.top）、跨协议（http vs https）、跨主机 → 一律拒绝
+        for mismatched_url in [
+            "https://y.vansin.top:9300",
+            "http://y.vansin.top:9300",
+            "http://y.vansin.top",
+            "https://other-hub.example",
+            "ftp://y.vansin.top",
+        ] {
+            assert!(
+                resolve_local_node_by_id_scoped(
+                    "n_mac_5985",
+                    None,
+                    Some(home.path()),
+                    ExpectedNodeScope {
+                        server_url: Some(mismatched_url),
+                        network_id: Some("net_prod"),
+                    },
+                )
+                .is_none(),
+                "must reject mismatched hub origin: {mismatched_url}"
+            );
+        }
+
+        // 3. 精确同源但 network_id 不一致或缺失 → 拒绝
+        for bad_net in [Some("net_other"), None] {
+            assert!(
+                resolve_local_node_by_id_scoped(
+                    "n_mac_5985",
+                    None,
+                    Some(home.path()),
+                    ExpectedNodeScope {
+                        server_url: Some("https://y.vansin.top"),
+                        network_id: bad_net,
+                    },
+                )
+                .is_none(),
+                "must reject mismatched network_id: {bad_net:?}"
+            );
+        }
+
+        // 4. 缺少 hub origin 锚点的裸 config.json（无 hub 且无同级 local-ipc.json）在会话作用域下一律 fail-closed 拒绝
+        let (_bare_cfg, _bare_logs) = write_home_node(home.path(), "bare-node", "n_bare_5985", "ntok_bare_123");
+        assert!(resolve_local_node_by_id_scoped(
+            "n_bare_5985",
+            None,
+            Some(home.path()),
+            ExpectedNodeScope {
+                server_url: Some("https://y.vansin.top"),
+                network_id: Some("net_prod"),
+            },
+        )
+        .is_none());
+
+        // 5. 同级 local-ipc.json 若存在端口或 network_id 不一致，同样 fail-closed 拒绝
+        fs::write(
+            node_dir.join("local-ipc.json"),
+            serde_json::json!({
+                "version": 1,
+                "node_id": "n_mac_5985",
+                "hub_url_origin": "https://y.vansin.top:9300",
+                "network_id": "net_prod"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(resolve_local_node_by_id_scoped(
+            "n_mac_5985",
+            None,
+            Some(home.path()),
+            ExpectedNodeScope {
+                server_url: Some("https://y.vansin.top"),
+                network_id: Some("net_prod"),
+            },
+        )
+        .is_none());
     }
 }

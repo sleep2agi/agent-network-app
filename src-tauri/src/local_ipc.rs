@@ -17,11 +17,15 @@
 //!    - 切账号 / 切网络 / 登出时立即断开全部 IPC 连接并清空会话状态。
 //! 5. Windows v1 fail-closed：显式返回 `code: "unsupported"`，供前端静默回退 Hub。
 
-use crate::local_logs::{home_dir, validate_node_id, LocalLogRedactor};
+use crate::local_logs::{
+    extract_canonical_hub_origin, home_dir, validate_node_id, LocalLogRedactor,
+};
+#[cfg(any(unix, test))]
+use crate::local_logs::hub_origins_match_exact;
 #[cfg(unix)]
 use crate::local_logs::{
     auth_scope_fingerprint, ensure_hub_authorized, has_no_symlink_along_path,
-    resolve_local_node_by_id,
+    resolve_local_node_by_id_scoped, ExpectedNodeScope,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -294,51 +298,10 @@ pub type EventSink = Arc<dyn Fn(LocalIpcTauriEvent) + Send + Sync>;
 
 // ── 协议解析与脱敏辅助 ──
 
-/// 从 Hub URL 提取标准 origin（scheme + host + 非默认端口），与 `agent-node/local-ipc-server.ts#extractHubUrlOrigin` 1:1 对齐。
+/// 从 Hub URL 提取规范化的 RFC 6454 origin（`scheme://host[:non_default_port]`），与 `agent-node/local-ipc-server.ts#extractHubUrlOrigin` 1:1 对齐。
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn extract_hub_url_origin(raw_url: &str) -> Option<String> {
-    let trimmed = raw_url.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let parsed = reqwest::Url::parse(trimmed).ok()?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return None;
-    }
-    let origin = parsed.origin().ascii_serialization();
-    if origin.is_empty() || origin == "null" {
-        None
-    } else {
-        Some(origin)
-    }
-}
-
-/// 从 Hub URL / origin 提取规范化的小写主机名（仅允许 http / https，且必须存在非空 host）。
-/// 用于在已通过 Hub 鉴权 + node_id + network_id + 0600 属主/inode + 同 UID 内核校验的前提下，
-/// 兼容同一 Hub 在反代 `https://<host>` 与直连 `http://<host>:<port>` 间的协议/端口差异；
-/// 跨主机（不同域名或 IP）及非法/非 http(s) scheme 一律拒绝。
-#[cfg_attr(not(unix), allow(dead_code))]
-pub(crate) fn extract_hub_url_host(raw_url: &str) -> Option<String> {
-    let origin = extract_hub_url_origin(raw_url)?;
-    let parsed = reqwest::Url::parse(&origin).ok()?;
-    let host = parsed.host_str()?.trim().to_ascii_lowercase();
-    if host.is_empty() {
-        None
-    } else {
-        Some(host)
-    }
-}
-
-/// 判断当前会话 Hub 地址与 `local-ipc.json` 中的 `hub_url_origin` 是否指向同一主机。
-#[cfg_attr(not(unix), allow(dead_code))]
-pub(crate) fn hub_origins_match_same_host(expected_origin: &str, record_origin: &str) -> bool {
-    let Some(expected_host) = extract_hub_url_host(expected_origin) else {
-        return false;
-    };
-    let Some(record_host) = extract_hub_url_host(record_origin) else {
-        return false;
-    };
-    expected_host == record_host
+    extract_canonical_hub_origin(raw_url)
 }
 
 /// 计算与 `agent-node/local-ipc-server.ts#localIpcSocketPath` 1:1 一致的短文件名 `<sha256(node_id)[0..16]>.sock`。
@@ -730,7 +693,7 @@ fn verify_discovery_and_socket(
         ));
     }
 
-    // 2. 强校验 hub_url_origin（同主机 http/https 反代与直连端口兼容，跨主机与非法 scheme 严格拒收）与 network_id 与当前已登录会话一致
+    // 2. 强校验精确 RFC 6454 hub_url_origin（scheme + host + effective_port 强一致；跨端口、跨协议、跨主机与非法 scheme 一律拒收）与 network_id 与当前已登录会话一致
     let Some(expected_origin) = extract_hub_url_origin(expected_server_url) else {
         return Err((
             "invalid_hub_origin",
@@ -738,7 +701,7 @@ fn verify_discovery_and_socket(
         ));
     };
     let rec_origin = record.hub_url_origin.trim();
-    if rec_origin.is_empty() || !hub_origins_match_same_host(&expected_origin, rec_origin) {
+    if rec_origin.is_empty() || !hub_origins_match_exact(&expected_origin, rec_origin) {
         return Err((
             "hub_origin_mismatch",
             "本机节点所属服务器与当前登录账号不一致，拒绝直连".to_owned(),
@@ -1615,9 +1578,15 @@ async fn execute_local_ipc_request(
             else {
                 return LocalIpcResponse::not_matched("unauthorized", "当前账号无权访问该本机节点");
             };
-            let Some(verified) =
-                resolve_local_node_by_id(&clean_id, hub_config_path.as_deref(), Some(&home_path))
-            else {
+            let Some(verified) = resolve_local_node_by_id_scoped(
+                &clean_id,
+                hub_config_path.as_deref(),
+                Some(&home_path),
+                ExpectedNodeScope {
+                    server_url: Some(&server_url),
+                    network_id: network_id.as_deref(),
+                },
+            ) else {
                 return LocalIpcResponse::not_matched("not_local", "目标节点未运行在本机");
             };
             let uid = current_euid();
@@ -1767,9 +1736,15 @@ async fn execute_rpc_command(
         else {
             return LocalIpcResponse::not_matched("unauthorized", "当前账号无权访问该本机节点");
         };
-        let Some(verified) =
-            resolve_local_node_by_id(&clean_id, hub_config_path.as_deref(), Some(&home_path))
-        else {
+        let Some(verified) = resolve_local_node_by_id_scoped(
+            &clean_id,
+            hub_config_path.as_deref(),
+            Some(&home_path),
+            ExpectedNodeScope {
+                server_url: Some(server_url),
+                network_id,
+            },
+        ) else {
             return LocalIpcResponse::not_matched("not_local", "目标节点未运行在本机");
         };
         let uid = current_euid();
@@ -1843,49 +1818,66 @@ mod tests {
         assert_eq!(extract_hub_url_origin("ftp://hub.example.com"), None);
         assert_eq!(extract_hub_url_origin("   "), None);
 
-        // #6003: 同主机 http:<port> 与 https 默认端口互通（大小写不敏感），跨主机与非法 scheme 严格拒绝
-        assert!(hub_origins_match_same_host(
+        // #5985: 严格按 RFC 6454 精确 origin（scheme + host + effective_port）比对；
+        // 仅允许同协议默认端口规范化等价，同主机跨端口、跨协议（http vs https）、跨主机与非法 scheme 一律拒绝
+        assert!(hub_origins_match_exact(
+            "https://Y.VANSIN.TOP:443/api",
+            "https://y.vansin.top"
+        ));
+        assert!(hub_origins_match_exact(
+            "http://127.0.0.1:9200/mcp",
+            "http://127.0.0.1:9200"
+        ));
+        assert!(hub_origins_match_exact(
+            "https://[::1]:443/status",
+            "https://[::1]"
+        ));
+        assert!(!hub_origins_match_exact(
+            "https://y.vansin.top:9300",
+            "https://y.vansin.top"
+        ));
+        assert!(!hub_origins_match_exact(
             "http://y.vansin.top:9300",
             "https://y.vansin.top"
         ));
-        assert!(hub_origins_match_same_host(
-            "https://Y.VANSIN.TOP",
-            "http://y.vansin.top:9300"
+        assert!(!hub_origins_match_exact(
+            "http://y.vansin.top",
+            "https://y.vansin.top"
         ));
-        assert!(hub_origins_match_same_host(
-            "http://127.0.0.1:9300",
-            "https://127.0.0.1"
+        assert!(!hub_origins_match_exact(
+            "http://127.0.0.1:19999",
+            "http://127.0.0.1:9200"
         ));
-        assert!(!hub_origins_match_same_host(
-            "http://y.vansin.top:9300",
+        assert!(!hub_origins_match_exact(
+            "https://y.vansin.top",
             "https://evil.test"
         ));
-        assert!(!hub_origins_match_same_host(
-            "http://y.vansin.top:9300",
+        assert!(!hub_origins_match_exact(
+            "https://y.vansin.top",
             "https://sub.y.vansin.top"
         ));
-        assert!(!hub_origins_match_same_host(
-            "http://y.vansin.top:9300",
+        assert!(!hub_origins_match_exact(
+            "https://y.vansin.top",
             "https://y.vansin.top.evil.test"
         ));
-        assert!(!hub_origins_match_same_host(
-            "http://y.vansin.top:9300",
+        assert!(!hub_origins_match_exact(
+            "https://y.vansin.top",
             "ftp://y.vansin.top"
         ));
-        assert!(!hub_origins_match_same_host(
-            "http://y.vansin.top:9300",
+        assert!(!hub_origins_match_exact(
+            "https://y.vansin.top",
             "   "
         ));
-        assert!(!hub_origins_match_same_host(
-            "http://127.0.0.1:9300",
-            "http://127.0.0.2:9300"
+        assert!(!hub_origins_match_exact(
+            "http://127.0.0.1:9200",
+            "http://127.0.0.2:9200"
         ));
-        assert!(hub_origins_match_same_host(
+        assert!(!hub_origins_match_exact(
             "http://[::1]:9300",
             "https://[::1]"
         ));
-        assert!(!hub_origins_match_same_host(
-            "http://[::1]:9300",
+        assert!(!hub_origins_match_exact(
+            "https://[::1]",
             "https://[::2]"
         ));
     }
@@ -2504,8 +2496,8 @@ mod tests {
         }
 
         #[test]
-        fn verify_discovery_allows_same_host_http_https_and_rejects_cross_host_or_wrong_network() {
-            let env = MockNodeEnv::new("n_samehost_6003");
+        fn verify_discovery_enforces_exact_rfc6454_origin_and_rejects_cross_port_or_scheme() {
+            let env = MockNodeEnv::new("n_exact_origin_5985");
             let (_listener, sock_meta) = env.bind_socket(0o600);
             env.write_discovery(
                 &sock_meta,
@@ -2513,19 +2505,41 @@ mod tests {
             );
             let uid = current_euid();
 
-            // 1. 同主机 http://y.vansin.top:9300 与 https://y.vansin.top + 同 network_id + 同 node_id → 通过
+            // 1. 精确同源（含大写主机名与显式默认端口 :443 规范化）+ 同 network_id + 同 node_id → 通过
             let verified = verify_discovery_and_socket(
                 &env.node_dir,
                 &env.home,
                 &env.node_id,
-                "http://y.vansin.top:9300",
+                "https://Y.VANSIN.TOP:443/api",
                 Some(&env.network_id),
                 uid,
             )
-            .expect("same-host http:9300 vs https must succeed");
+            .expect("exact canonical origin https://y.vansin.top must succeed");
             assert_eq!(verified.node_id, env.node_id);
 
-            // 2. 跨主机 https://evil.test → 拒绝 hub_origin_mismatch
+            // 2. 同主机不同端口（https://y.vansin.top:9300 vs https://y.vansin.top）→ 严格拒绝 hub_origin_mismatch
+            for cross_port_or_scheme in [
+                "https://y.vansin.top:9300",
+                "http://y.vansin.top:9300",
+                "http://y.vansin.top",
+            ] {
+                let err_origin = verify_discovery_and_socket(
+                    &env.node_dir,
+                    &env.home,
+                    &env.node_id,
+                    cross_port_or_scheme,
+                    Some(&env.network_id),
+                    uid,
+                )
+                .err()
+                .expect("cross-port or cross-scheme origin must fail");
+                assert_eq!(
+                    err_origin.0, "hub_origin_mismatch",
+                    "must reject {cross_port_or_scheme}"
+                );
+            }
+
+            // 3. 跨主机 https://evil.test → 拒绝 hub_origin_mismatch
             let err_host = verify_discovery_and_socket(
                 &env.node_dir,
                 &env.home,
@@ -2538,12 +2552,12 @@ mod tests {
             .expect("cross-host origin must fail");
             assert_eq!(err_host.0, "hub_origin_mismatch");
 
-            // 3. 同主机但 network_id 不一致 → 拒绝 network_id_mismatch
+            // 4. 精确同源但 network_id 不一致 → 拒绝 network_id_mismatch
             let err_net = verify_discovery_and_socket(
                 &env.node_dir,
                 &env.home,
                 &env.node_id,
-                "http://y.vansin.top:9300",
+                "https://y.vansin.top",
                 Some("net_wrong"),
                 uid,
             )
@@ -2551,7 +2565,7 @@ mod tests {
             .expect("network mismatch must fail");
             assert_eq!(err_net.0, "network_id_mismatch");
 
-            // 4. local-ipc.json 写入非法 scheme（ftp://y.vansin.top）→ 拒绝 hub_origin_mismatch
+            // 5. local-ipc.json 写入非法 scheme（ftp://y.vansin.top）→ 拒绝 hub_origin_mismatch
             env.write_discovery(
                 &sock_meta,
                 Some(serde_json::json!({ "hub_url_origin": "ftp://y.vansin.top" })),
@@ -2560,7 +2574,7 @@ mod tests {
                 &env.node_dir,
                 &env.home,
                 &env.node_id,
-                "http://y.vansin.top:9300",
+                "https://y.vansin.top",
                 Some(&env.network_id),
                 uid,
             )
