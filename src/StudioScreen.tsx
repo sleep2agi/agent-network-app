@@ -22,7 +22,6 @@ import {
   type PanoramaPermissionUiState,
 } from './studio-panorama-interaction';
 import type { PanoramaStatusFilter, PanoramaTeamDisc } from './studio-panorama-model';
-import { PANORAMA_3D_HOME_CAMERA, type Panorama3DCamera } from './studio-panorama-3d';
 import { studioLayout } from './studio-layout';
 import { buildStudioTopology, computeStudioProgressStages } from './studio-canvas-model';
 import {
@@ -77,11 +76,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   const [panoramaSearch, setPanoramaSearch] = useState('');
   const [panoramaFilter, setPanoramaFilter] = useState<PanoramaStatusFilter>('all');
   const [panoramaSelection, setPanoramaSelection] = useState<PanoramaPairSelection>(EMPTY_PANORAMA_SELECTION);
-  const [panoramaCamera, setPanoramaCamera] = useState<Panorama3DCamera>(PANORAMA_3D_HOME_CAMERA);
-  const [panoramaAutoSpin, setPanoramaAutoSpin] = useState<boolean>(true);
   const [drilledFromPanorama, setDrilledFromPanorama] = useState(false);
   const [permissionState, setPermissionState] = useState<PanoramaPermissionUiState>({ phase: 'idle' });
-  const savedPanoramaRef = useRef<{ search: string; filter: PanoramaStatusFilter; selection: PanoramaPairSelection; camera: Panorama3DCamera; autoSpin: boolean } | null>(null);
+  const savedPanoramaRef = useRef<{ search: string; filter: PanoramaStatusFilter; selection: PanoramaPairSelection } | null>(null);
   const pendingDrillRef = useRef(false);
 
   const allLabel = t('studio.orgAll');
@@ -219,15 +216,12 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
       search: panoramaSearch,
       filter: panoramaFilter,
       selection: panoramaSelection,
-      camera: panoramaCamera,
-      autoSpin: false,
     };
-    setPanoramaAutoSpin(false);
     pendingDrillRef.current = true;
     setDrilledFromPanorama(true);
     setGraphMode('full');
     data.setSelectedOrgId(team.id);
-  }, [panoramaSearch, panoramaFilter, panoramaSelection, panoramaCamera, data.setSelectedOrgId]);
+  }, [panoramaSearch, panoramaFilter, panoramaSelection, data.setSelectedOrgId]);
 
   const handleBackToPanorama = useCallback(() => {
     const saved = savedPanoramaRef.current;
@@ -237,8 +231,6 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
       setPanoramaSearch(saved.search);
       setPanoramaFilter(saved.filter);
       setPanoramaSelection(saved.selection);
-      setPanoramaCamera(saved.camera);
-      setPanoramaAutoSpin(saved.autoSpin);
     }
     data.setSelectedOrgId(STUDIO_ALL_ORG_ID);
   }, [data.setSelectedOrgId]);
@@ -860,14 +852,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                       onStatusFilterChange={setPanoramaFilter}
                       selection={panoramaSelection}
                       onSelectionChange={setPanoramaSelection}
-                      camera={panoramaCamera}
-                      onCameraChange={setPanoramaCamera}
-                      autoSpin={panoramaAutoSpin}
-                      onAutoSpinChange={setPanoramaAutoSpin}
                       permissionState={permissionState}
                       onSwapPair={handleSwapPanoramaPair}
                       onSelectTeam={handleEnterTeamFromPanorama}
-                      disconnected={Boolean(data.error)}
                     />
                   ) : recent ? (
                     <StudioOverview topology={topology}

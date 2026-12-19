@@ -232,13 +232,13 @@ await test('StudioScreen wiring keeps MES untouched, exposes panorama/classic fa
   assert.equal(STUDIO_ALL_ORG_ID, '__all__');
 
   setLanguagePreference('zh');
-  assert.equal(t('studio.viewPanorama'), '全景 3D');
+  assert.equal(t('studio.viewPanorama'), '全景星图');
   assert.equal(t('studio.viewClassic'), '传统视图');
   assert.equal(t('studio.pairPermUnsupported'), '未校验（需新版 Hub）');
   assert(t('studio.permReason.allowlist').startsWith('⊣'));
 
   setLanguagePreference('en');
-  assert.equal(t('studio.viewPanorama'), '3D Panorama');
+  assert.equal(t('studio.viewPanorama'), 'Panorama');
   assert.equal(t('studio.viewClassic'), 'Classic');
   assert.equal(t('studio.pairPermUnsupported'), 'Unverified (newer Hub required)');
   assert(t('studio.permReason.allowlist').startsWith('⊣'));

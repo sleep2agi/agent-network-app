@@ -107,7 +107,6 @@ migrated.push(
   'src/StudioProjectBoard.tsx',
   'src/StudioRightHud.tsx',
   'src/StudioScreenPreviewModal.tsx',
-  'src/StudioPanoramaCanvas.tsx',
 );
 migrated.push('src/ProfileCard.tsx');
 migrated.push('src/NodeMcpHealthCard.tsx');
