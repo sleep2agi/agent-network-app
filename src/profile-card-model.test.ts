@@ -166,6 +166,13 @@ ck('头像靠底时 Popover 自动上移避免裁切', pBottom.top + pBottom.max
 const pCenter = computeProfilePopoverPosition({ viewportWidth: 1280, viewportHeight: 840, anchorRect: null });
 ck('无 anchorRect 时居中回退且宽度 416', pCenter.placement === 'center' && pCenter.left === 432 && pCenter.width === 416);
 
+// 基础名片没有可展开的岗位资料。短窗口也要贴近被点的头像。
+const basicCard = { viewportWidth: 1092, viewportHeight: 716, topSafe: 24, bottomSafe: 24, cardWidth: 320, cardHeight: 124 };
+const beside = computeProfilePopoverPosition({ ...basicCard, anchorRect: { x: 88, y: 226, width: 34, height: 34 } });
+ck('基础名片贴头像，无需预留 680px', beside.top === 210 && beside.left === 132 && beside.width === 320);
+const bottomLeft = computeProfilePopoverPosition({ ...basicCard, anchorRect: { x: 1010, y: 680, width: 34, height: 34 } });
+ck('右下角翻转后实测高度留在安全区', bottomLeft.placement === 'left' && bottomLeft.top + basicCard.cardHeight === 692);
+
 // 锚点提取
 ck('extractAnchorRect 支持显式 rect / DOM currentTarget / pageX 回退',
   extractAnchorRect({ x: 10, y: 20, width: 30, height: 30 })?.x === 10

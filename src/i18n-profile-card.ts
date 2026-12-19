@@ -19,6 +19,8 @@ export const profileCardTranslations: Record<string, readonly [string, string]> 
   'profileCard.copy': ['复制', 'Copy'],
   'profileCard.copied': ['已复制', 'Copied'],
   'profileCard.copiedToast': ['已复制{label}：{value}', 'Copied {label}: {value}'],
+  'profileCard.copyFailed': ['复制失败，请重试', 'Copy failed. Try again.'],
+  'profileCard.linkCopied': ['已复制个人链接', 'Profile link copied'],
   'profileCard.copyLink': ['复制链接', 'Copy link'],
   'profileCard.personalLink': ['个人链接', 'Profile link'],
   'profileCard.okrs': ['OKR', 'OKRs'],
@@ -59,12 +61,12 @@ export const profileCardTranslations: Record<string, readonly [string, string]> 
   'profileCard.message': ['发消息', 'Message'],
   'profileCard.messageAction': ['发消息 / 派任务', 'Message / Assign'],
   'profileCard.degradedNoProfile': [
-    '该节点还没有受管的岗位资料，仅显示基础信息',
-    'This node has no managed profile yet; showing basic info only',
+    '暂无岗位资料',
+    'No role details yet',
   ],
   'profileCard.degradedNotFound': [
-    '没有取到岗位资料，仅显示基础信息',
-    'Profile data is unavailable; showing basic info only',
+    '暂时无法读取岗位资料',
+    'Profile unavailable',
   ],
 };
 
