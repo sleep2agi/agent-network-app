@@ -593,6 +593,17 @@ for (const [width, height, theme] of [[1092, 716, 'light'], [1092, 716, 'dark'],
   await screen.goto(web.url);
   const avatar = screen.getByLabel('查看 知识库-存量节点 的名片').first();
   const card = screen.getByTestId('profile-card-popover');
+  if (width >= 700 && theme === 'dark') {
+    await avatar.focus();
+    await screen.keyboard.press('Enter');
+    await card.waitFor();
+    await screen.waitForFunction(() => document.querySelector('[data-testid="profile-card-popover"]')?.contains(document.activeElement));
+    await screen.keyboard.press('Tab');
+    ck('键盘打开名片后 Tab 保持在卡片操作区', await card.evaluate(el => el.contains(document.activeElement)));
+    await screen.keyboard.press('Escape');
+    await card.waitFor({ state: 'hidden' });
+    ck('Esc 关闭后焦点回到原头像', await avatar.evaluate(el => el === document.activeElement));
+  }
   await avatar.click();
   await card.waitFor();
   await screen.mouse.move(10, 10);
@@ -632,6 +643,14 @@ for (const [width, height, theme] of [[1092, 716, 'light'], [1092, 716, 'dark'],
   }
   await screen.getByTestId('profile-card-share').click();
   await screen.getByText('已复制个人链接', { exact: true }).waitFor();
+  const feedback = await card.getByTestId('profile-card-toast').boundingBox();
+  const afterCopy = await card.boundingBox();
+  ck(id + ' 复制提示在卡片外可见，不遮住标题或移动名片',
+    feedback && feedback.y >= 0 && feedback.y + feedback.height <= height
+    && (feedback.y + feedback.height <= rect.y || feedback.y >= rect.y + rect.height)
+    && Math.abs(afterCopy.y - rect.y) < 1 && Math.abs(afterCopy.height - rect.height) < 1,
+    JSON.stringify({ feedback, rect, afterCopy }));
+  await screen.screenshot({path: OUT + '/' + id + '-copied.png'});
   ck(id + ' 复制个人链接', await screen.evaluate(() => window.__copied6140.at(-1) === 'anet://node/n_legacy_01'));
   if (desktop && theme === 'light') {
     await screen.evaluate(() => {

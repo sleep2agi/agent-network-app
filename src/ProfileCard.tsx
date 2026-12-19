@@ -902,7 +902,7 @@ export function ProfileCard({
       /> : null}
       {showMessage ? <ProfileCardFooter view={view} actions={actions} palette={palette} compact={compact} /> : null}
       {toastMsg ? (
-        <View pointerEvents="none" accessibilityLiveRegion="polite" style={styles.toast} testID="profile-card-toast">
+        <View pointerEvents="none" accessibilityLiveRegion="polite" style={[styles.toast, view.kind === 'basic' ? styles.inlineFeedback : styles.managedFeedback]} testID="profile-card-toast">
           <Text style={styles.toastText} numberOfLines={1}>
             {toastMsg}
           </Text>
@@ -950,6 +950,13 @@ export function ProfileCardModal({
 
   const onCloseRef = useRef(actions.onClose);
   onCloseRef.current = actions.onClose;
+  const dialog = useRef<View>(null);
+  const focusDialog = useCallback(() => {
+    if (Platform.OS !== 'web' || !dialog.current) return;
+    const element = dialog.current as unknown as HTMLElement;
+    // Modal restores the trigger on close. Start inside the card instead of the backdrop.
+    if (!element.contains(document.activeElement)) element.focus({ preventScroll: true });
+  }, []);
   const lastEscAtRef = useRef(0);
   const onModalRequestClose = useCallback(() => {
     // RN Web 的 Modal 在 keyup 也会触发 onRequestClose，防同一次 Escape 连弹两次栈。
@@ -1000,6 +1007,7 @@ export function ProfileCardModal({
       visible={visible}
       transparent
       animationType={compact ? 'slide' : 'fade'}
+      onShow={focusDialog}
       onRequestClose={onModalRequestClose}
     >
       <View
@@ -1015,14 +1023,16 @@ export function ProfileCardModal({
         />
 
         <View
+          ref={dialog}
           testID="profile-card-popover"
           onLayout={basic && !compact ? e => setBasicHeight(Math.ceil(e.nativeEvent.layout.height)) : undefined}
           accessibilityViewIsModal
           {...(Platform.OS === 'web'
-            ? ({ role: 'dialog', 'aria-modal': true, 'aria-label': view.standardName || view.alias } as any)
+            ? ({ role: 'dialog', tabIndex: -1, 'aria-modal': true, 'aria-label': view.standardName || view.alias } as any)
             : {})}
           style={[
             styles.cardShell,
+            basic && styles.basicShell,
             compact
               ? [styles.sheetBottom, { paddingBottom: pad.paddingBottom }]
               : [
@@ -1061,7 +1071,9 @@ export function ProfileCardModal({
           <ProfileCardFooter view={view} actions={actions} palette={palette} compact={compact} />
 
           {toastMsg ? (
-            <View pointerEvents="none" accessibilityLiveRegion="polite" style={styles.toast} testID="profile-card-toast">
+            <View pointerEvents="none" accessibilityLiveRegion="polite" testID="profile-card-toast"
+              style={[styles.toast, !basic ? styles.managedFeedback
+                : compact || pos.top >= pad.paddingTop + 52 ? styles.feedbackAbove : styles.feedbackBelow]}>
               <Text style={styles.toastText} numberOfLines={1}>
                 {toastMsg}
               </Text>
@@ -1092,6 +1104,7 @@ const makeStyles = () => {
       borderColor: p.cardBorder,
       overflow: 'hidden',
     },
+    basicShell: { overflow: 'visible' },
     desktopPopover: {
       position: 'absolute',
       borderRadius: radius.control,
@@ -1602,10 +1615,12 @@ const makeStyles = () => {
       fontWeight: '500',
     },
 
-    // Subtle toast inside card
+    // Copy feedback sits outside short cards without moving their anchor or covering an action.
+    inlineFeedback: { marginBottom: 10 },
+    managedFeedback: { position: 'absolute', bottom: 62 },
+    feedbackAbove: { position: 'absolute', bottom: '100%', marginBottom: 8 },
+    feedbackBelow: { position: 'absolute', top: '100%', marginTop: 8 },
     toast: {
-      position: 'absolute',
-      bottom: 62,
       alignSelf: 'center',
       maxWidth: '90%',
       backgroundColor: p.railTooltipBg,
