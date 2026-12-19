@@ -151,6 +151,7 @@ for (const layout of ['desktop', 'phone']) {
     if (BASELINE) { console.log(`baseline ${tag}: 机器分区 ${hasPanel ? '有' : '没有'}`); await ctx.close(); continue; }
 
     ck(`${tag}: 「机器」分区出现`, hasPanel);
+    ck(`${tag}: 概览不再展示分组统计`, await page.getByTestId("server-groups").count() === 0);
     // #5429: Hub 连接卡片版本与延迟不再恒显示「—」
     const hubVer = await page.locator('[data-testid="server-version"]').textContent({ timeout: 3000 }).catch(() => null);
     const hubLat = await page.locator('[data-testid="server-latency"]').textContent({ timeout: 3000 }).catch(() => null);
