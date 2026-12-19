@@ -66,6 +66,8 @@ export const agentOrgTranslations = {
   'agentOrg.summary': ['{departments} 个部门 · {unowned} 个未归属', '{departments} departments · {unowned} unassigned'],
   'agentOrg.moreAgents': ['还有 {count} 个，用上面的搜索缩小范围', '{count} more. Narrow it with the search above.'],
   'agentOrg.searchAgents': ['搜索 Agent 或负责人', 'Search agents or owners'],
+  'agentOrg.narrowSearch': ['每类最多显示 {count} 条，请输入更具体的关键词', 'Showing up to {count} per category. Refine your search.'],
+  'agentOrg.unassignedHint': ['这些 Agent 尚未分配部门', 'These agents have no department yet'],
   'agentOrg.searchOptions': ['搜索名称', 'Search by name'],
   'agentOrg.noResults': ['没有匹配结果，试试其他关键词', 'No matches. Try another search.'],
   'agentOrg.close': ['关闭', 'Close'],

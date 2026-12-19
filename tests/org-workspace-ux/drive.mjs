@@ -186,6 +186,21 @@ for (const theme of ['light', 'dark']) {
 
 {
   const { ctx, page, errors } = await open('light');
+  const org = suffix => page.getByTestId('agent-org-' + suffix);
+  await page.mouse.move(600, 30);
+  await org('search').fill('基建');
+  await org('search-agent-n_100').waitFor();
+  record('跨部门搜索同时显示部门与 Agent', await org('search-dept-d_k5').isVisible(), null);
+  await page.screenshot({ path: OUT + '/directory.png' });
+  await org('search').fill('无此结果');
+  await org('search-empty').waitFor();
+  await org('search-clear').click();
+  await org('search').fill('基建');
+  await org('search-dept-d_k5').click();
+  await org('agent-n_100').waitFor();
+  record('选中部门后恢复部门树', await org('search').inputValue() === '', null);
+  await org('dept-unassigned').click();
+  await org('agent-n_1').waitFor();
   await page.screenshot({ path: `${OUT}/org-light.png` });
   const body = await page.locator('[data-testid="org-workspace"]').innerText();
   record('① 没有第二层标题「组织管理」', !body.includes('组织管理'), null);
