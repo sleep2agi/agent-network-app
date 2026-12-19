@@ -17,6 +17,7 @@ import {
   hitTestPanorama3D,
   projectPanorama3DFrame,
 } from './studio-panorama-3d';
+import { lightPhase, tracePoint } from './studio-starlight';
 
 let passed = 0;
 const test = async (name: string, fn: () => void | Promise<void>) => {
@@ -327,6 +328,45 @@ await test('click Fly-In centers star-system beside drawer, transitions through 
       assert.equal(overlapX && overlapY, false, `Member labels overlapped: ${a.nameText} vs ${b.nameText}`);
     }
   }
+});
+
+await test('light follows each projected event from sender to recipient without altering star geometry', () => {
+  const { members, orgData, events } = build583Fixture();
+  const scene = buildPanorama3DScene({ members, orgData, liveFlowEvents: events });
+  const frame = projectPanorama3DFrame({ scene, width: 980, height: 600, camera: PANORAMA_3D_HOME_CAMERA });
+  const byId = new Map(frame.stars.map(s => [s.star.nodeId, s]));
+  assert(frame.arcs.length > 0);
+  for (const { points, fromNodeId, toNodeId } of frame.arcs) {
+    const a = byId.get(fromNodeId)!;
+    const b = byId.get(toNodeId)!;
+    assert.deepEqual(tracePoint(points, -0.1), { x: a.x, y: a.y });
+    assert.deepEqual(tracePoint(points, 1), { x: b.x, y: b.y });
+  }
+  assert.deepEqual(tracePoint([{ x: 0, y: 2 }, { x: 8, y: 6 }], 0.25), { x: 2, y: 3 });
+  const phases = members.map(m => lightPhase(m.nodeId));
+  assert(phases.every(p => p >= 0 && p < 1));
+  assert.deepEqual(phases, members.map(m => lightPhase(m.nodeId)));
+  assert.equal(new Set(phases.map(p => Math.floor(p * 12))).size, 12);
+});
+
+await test('a flat 50-team map keeps all 507 hit targets but drops overlapping headings', () => {
+  const { members, orgData } = build583Fixture();
+  orgData.departments = Array.from({ length: 50 }, (_, i) => ({
+    ...orgData.departments[0], id: 'flat' + i, name: 'Team ' + i, parent_id: null, sort: i,
+  }));
+  const nodes = members.slice(0, 507).map((m, i) => ({ ...m, departmentId: 'flat' + i % 50 }));
+  const scene = buildPanorama3DScene({ members: nodes, orgData });
+  const frame = projectPanorama3DFrame({ scene, width: 836, height: 504, camera: PANORAMA_3D_HOME_CAMERA });
+  const headings = frame.domains.filter(d => d.showLabel);
+  assert.equal(frame.domains.length, 50);
+  assert.equal(new Set(frame.stars.map(s => s.star.nodeId)).size, 507);
+  assert(headings.length > 0 && headings.length < frame.domains.length);
+  for (const h of headings) {
+    assert(!frame.stars.some(s => Math.abs(s.x - h.labelX) < 24 && Math.abs(s.y - h.labelY) < s.r + 6));
+  }
+  // The dust used to form a straight line because x/y had correlated seeds.
+  assert(scene.ambientDust.some(p => p.x > 0.3 && p.y < -0.5));
+  assert(scene.ambientDust.some(p => p.x > 0.3 && p.y > 0.5));
 });
 
 console.log(`ALL ${passed}/${passed} checks passed (studio-panorama-3d v4)`);

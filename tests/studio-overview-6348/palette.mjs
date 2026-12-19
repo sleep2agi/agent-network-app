@@ -65,6 +65,20 @@ try {
   await item('req-r0').waitFor();
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: out + '/workspace.png' });
+  const light = page.getByTestId('panorama-stage-hit').locator('canvas[aria-hidden="true"]');
+  assert.equal(await light.evaluate(el => getComputedStyle(el).pointerEvents), 'none');
+  // Sample only the transparent light canvas. Polling the Hub or rebuilding
+  // the base graph should not be necessary to see motion.
+  const moved = () => light.evaluate(async el => {
+    const before = el.toDataURL();
+    for (let i = 0; i < 12; i++) await new Promise(requestAnimationFrame);
+    return before !== el.toDataURL();
+  });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await moved(), false, 'reduced motion keeps a stationary trail');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  assert.equal(await moved(), true, 'live starlight resumes');
   assert(!/\d+%/.test(await item('req-r0').innerText()), 'unknown progress must not be shown');
   assert.match(await item('req-r1').innerText(), /38%/);
   assert(!/100%/.test(await item('req-r6').innerText()), 'no duplicated progress for done tasks');
