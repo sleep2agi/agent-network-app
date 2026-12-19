@@ -14,7 +14,7 @@
 //      「成员与权限」里也不再嵌部门树
 //   ⑨ 下钻:点部门 → 以它为根重画(面包屑可回);叶子部门是 Agent 卡片墙;「在列表中查看」回列表
 import { mkdirSync } from 'node:fs';
-import { serveExport, initScript, findChromium } from '../test-layout-sweep/harness.mjs';
+import { serveExport, initScript, findChromium, openStubWindow } from '../test-layout-sweep/harness.mjs';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const web = await serveExport(process.env.WEB_DIR);
@@ -186,6 +186,24 @@ for (const theme of ['light', 'dark']) {
 
 {
   const { ctx, page, errors } = await open('light');
+  const org = suffix => page.getByTestId('agent-org-' + suffix);
+  await page.mouse.move(600, 30);
+  await org('search').fill('基建');
+  await org('search-agent-n_100').waitFor();
+  record('跨部门搜索同时显示部门与 Agent', await org('search-dept-d_k5').isVisible(), null);
+  await page.screenshot({ path: OUT + '/directory.png' });
+  await org('search-agent-n_100').click();
+  await page.getByTestId('org-agent-detail-back').click();
+  record('主工作区从节点返回后保留搜索结果', await org('search').inputValue() === '基建' && await org('search-agent-n_100').isVisible(), null);
+  await org('search').fill('无此结果');
+  await org('search-empty').waitFor();
+  await org('search-clear').click();
+  await org('search').fill('基建');
+  await org('search-dept-d_k5').click();
+  await org('agent-n_100').waitFor();
+  record('选中部门后恢复部门树', await org('search').inputValue() === '', null);
+  await org('dept-unassigned').click();
+  await org('agent-n_1').waitFor();
   await page.screenshot({ path: `${OUT}/org-light.png` });
   const body = await page.locator('[data-testid="org-workspace"]').innerText();
   record('① 没有第二层标题「组织管理」', !body.includes('组织管理'), null);
@@ -237,12 +255,19 @@ for (const theme of ['light', 'dark']) {
   await page.waitForTimeout(200);
 
   const row = page.locator('[data-testid="agent-org-agent-n_1"]');
+  const move = page.getByTestId('agent-org-agent-n_1-move');
+  await page.mouse.move(1, 1);
+  await page.getByTestId('agent-org-avatar-n_1').focus();
+  await page.keyboard.press('Tab');
+  await page.waitForFunction(el => document.activeElement === el && getComputedStyle(el).opacity === '1', await move.elementHandle());
+  record('⑥ 键盘从头像 Tab 到「移动到…」时操作可见', await move.evaluate(el => !el.matches(':hover') && el.matches(':focus')), null);
+  await page.keyboard.press('Shift+Tab');
   await row.hover();
   await page.waitForTimeout(150);
   await page.screenshot({ path: `${OUT}/org-hover.png` });
-  const op = await page.locator('[data-testid="agent-org-agent-n_1-move"]').evaluate(e => getComputedStyle(e).opacity);
+  const op = await move.evaluate(e => getComputedStyle(e).opacity);
   record('⑥ 悬停出「移动到…」', op === '1', op);
-  await page.locator('[data-testid="agent-org-agent-n_1-move"]').click();
+  await move.click();
   await page.locator('[data-testid="agent-org-selector"]').waitFor();
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${OUT}/org-move.png` });
@@ -384,6 +409,27 @@ for (const theme of ['light', 'dark']) {
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${OUT}/org-chart-dark.png` });
   record('暗色无页面报错', errors.length === 0, errors);
+  await ctx.close();
+}
+{
+  // Settings has no node route. A global hit should replace the local filter even in the same department.
+  const { ctx, page } = await open('light');
+  await page.getByRole('tab', { name: '设置', exact: true }).click();
+  const settings = await openStubWindow(page, 'settings', [[initScript, { theme: 'light' }], [fixture, false]]);
+  await settings.getByRole('button', { name: '设置分类 组织与权限' }).click();
+  await settings.getByTestId('org-access-tab-org').click();
+  const org = suffix => settings.getByTestId('agent-org-' + suffix);
+  await org('search').fill('基建甲');
+  await org('search-agent-n_100').click();
+  await org('agent-n_100').waitFor();
+  record('设置中选中 Agent 后恢复部门树并定位目标', await org('search').inputValue() === ''
+    && await org('dept-d_k5').getAttribute('aria-selected') === 'true', null);
+  await org('member-search').fill('无此结果');
+  await org('search').fill('基建乙');
+  await org('search-agent-n_101').click();
+  await org('agent-n_101').waitFor();
+  record('同部门点击第二个搜索结果替换旧筛选，无写入', await org('member-search').inputValue() === '基建乙'
+    && await settings.evaluate(() => window.__puts.length === 0), null);
   await ctx.close();
 }
 {

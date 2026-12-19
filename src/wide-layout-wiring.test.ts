@@ -98,8 +98,9 @@ ck('org tab uses two-column fullWidth workspace on twoPane (iPad landscape / tab
 ck('AgentOrgScreen phone mode removes 760px cap (no right-side void on portrait iPad) and fill mode stays transparent under mobile glow',
   orgScreen.includes('pagePhone: { maxWidth: \'100%\' }')
   && orgScreen.includes('p.phone && styles.pagePhone')
-  && orgScreen.includes('mobileGlowActive() && { backgroundColor: \'transparent\' }')
-  && orgScreen.includes('!pointer || hovered || h ? 1 : 0'));
+  && orgScreen.includes('mobileGlowActive() && { backgroundColor: \'transparent\' }'));
+ck('AgentOrgScreen move action is visible on touch, pointer hover or keyboard focus',
+  orgScreen.includes('!pointer || hovered || h || focused ? 1 : 0'));
 
 console.log(`${p}/${t} passed`);
 process.exit(p === t ? 0 : 1);
