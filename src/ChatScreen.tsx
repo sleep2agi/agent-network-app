@@ -87,6 +87,7 @@ import { nextPromptPendingOnPoll, type ParsedPromptPending } from './prompt-pend
 import * as Clipboard from 'expo-clipboard';
 import AliasAvatar from './AliasAvatar';
 import AgentCallDemo from './AgentCallDemo';
+import { callEntryLayout } from './agent-call-demo';
 import AttachmentFileDesktop from './AttachmentFileDesktop';
 import AttachmentAudioDesktop from './AttachmentAudioDesktop';
 import AttachmentFileCard from './AttachmentFileCard';
@@ -1044,7 +1045,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alias, localChatScope, desktop]);
   const { height: plusWindowHeight, width: windowWidth } = useWindowDimensions();
-  // 聊天信息(chat-info-model.ts):页头右侧只剩「⋯」,搜索 / 置顶 / 免打扰 / 窗口置顶 / 节点设置都在里面。
+  // 聊天信息(chat-info-model.ts):搜索 / 置顶 / 免打扰 / 窗口置顶 / 节点设置都在「⋯」里。
   const [infoOpen, setInfoOpen] = useState(false);
   const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
   const [contextPopoverAnchor, setContextPopoverAnchor] = useState<PopoverAnchorRect | null>(null);
@@ -1835,12 +1836,18 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const headerChrome = popoutHeaderChrome(windowChrome, spacing.lg);
   // macOS 分离聊天窗:红黄绿灯在左上角,把头像+名字居中到页头正中,并按左右占用差补齐对称留白。
   const centerHeaderIdentity = popoutHeaderCentersIdentity(windowChrome);
+  const callEntry = callEntryLayout(desktop, !!windowChrome, paneWidth || windowWidth, spacing.md, ds(100));
+  const headerContentWidth = callEntry.remaining;
+  const trailingWidth = callEntry.button + (moreInToolRail ? 0 : HEADER_MORE_WIDTH + spacing.md);
   const centerHeaderBalance = popoutHeaderCenterBalanceRight(
     windowChrome,
     spacing.lg,
-    moreInToolRail ? 0 : HEADER_MORE_WIDTH,
+    trailingWidth,
     spacing.md,
   );
+  // When both controls outgrow the Mac traffic-light inset, balance the other side.
+  const centerHeaderLeft = centerHeaderIdentity
+    ? Math.max(0, trailingWidth + spacing.md + spacing.lg - (headerChrome.style?.paddingLeft ?? 0)) : 0;
   // 放大阅读:单条消息的全屏可选中视图(我们的代码块很长,气泡里读不完)。
   const [expandFor, setExpandFor] = useState<MessageSelection | null>(null);
   // #537 手机长按 = 就地选区 + 微信式浮动菜单(MessageSelectOverlay)。null = 没在选。
@@ -2056,7 +2063,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   }, [searchOpen]);
   // #5969 iOS 左边缘右滑返回：上层打开搜索/加号面板/聊天信息/图片预览/弹窗时避让，不穿透误退会话。
   useEdgeSwipeBackBlock(
-    searchOpen || plusMenuOpen || infoOpen || contextPopoverOpen || !!viewer || !!menuFor || !!expandFor || !!forwardFor || deptPickerOpen || !!forkOpenScope,
+    searchOpen || plusMenuOpen || callDemoOpen || infoOpen || contextPopoverOpen || !!viewer || !!menuFor || !!expandFor || !!forwardFor || deptPickerOpen || !!forkOpenScope,
   );
   // 桌面 Ctrl/⌘+F:直接打开「查找聊天内容」(已开就把光标放回搜索框)。登记在 设置 → 快捷键
   // (shortcuts-model.ts FIXED_SHORTCUTS 'chatFind')。只在会话页挂着时生效(节点页的规则文件有自己的 Ctrl/⌘+F)。
@@ -2067,14 +2074,14 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     if (!(desktop || isTauriDesktop()) || !doc?.addEventListener) return;
     const mac = isMacKeyboard();
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || !isChatFindKey(e, mac)) return;
+      if (callDemoOpen || e.defaultPrevented || !isChatFindKey(e, mac)) return;
       e.preventDefault();
       setInfoOpen(false);
       openSearchRef.current();
     };
     doc.addEventListener('keydown', onKey);
     return () => doc.removeEventListener('keydown', onKey);
-  }, [desktop]);
+  }, [desktop, callDemoOpen]);
   // 桌面语音快捷键(设置 → 快捷键 → 输入:按住说话 / 语音输入开关,voice-shortcut-model.ts):走和工具栏麦克风
   // 同一套处理(按下冻结光标处选区、松开识别后插到光标处)。挂在 window 的捕获阶段 —— 先于 DesktopWorkspace 的
   // document 捕获监听:这里接住的它就不再管;这里没挂(没有会话)时它提示「先打开一个会话」。
@@ -2108,6 +2115,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       const shortcut = id === 'input.voiceHold' ? 'hold' : id === 'input.voiceToggle' ? 'toggle' : null;
       const escape = e.key === 'Escape' || e.key === 'Esc';
       if (!shortcut && !escape) return;
+      if (callDemoOpen) {
+        // No microphone capture during the local rehearsal. Escape belongs
+        // to the modal's focus trap, not the voice or chat shortcuts.
+        if (shortcut) { e.preventDefault(); e.stopPropagation(); }
+        return;
+      }
       run(kbdVoiceKeyDown(kbdStateRef.current, { shortcut, combo, repeat: e.repeat, escape }, { composer: true, voiceIdle: kbdVoiceRef.current.voice.state.phase === 'idle' }), e);
     };
     const onKeyUp = (e: KeyboardEvent) => run(kbdVoiceKeyUp(kbdStateRef.current, e, mac), e);
@@ -2124,7 +2137,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       doc?.removeEventListener?.('visibilitychange', onVisibility);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [desktop]);
+  }, [desktop, callDemoOpen]);
   // 录音自己结束了(60 s 上限 / 太短 / 开麦失败 / 未配置):键盘这边也回 idle;整句结束后录音条换回普通提示。
   useEffect(() => {
     kbdStateRef.current = kbdVoiceSync(kbdStateRef.current, voice.state.phase);
@@ -5407,7 +5420,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }),
     [codexActiveNode, controlSession, effectiveEntry?.config],
   );
-  const codexHeaderPillMode = resolveCodexHeaderPillMode({ desktop, windowChrome, paneWidth, windowWidth });
+  const codexHeaderPillMode = resolveCodexHeaderPillMode({ desktop, windowChrome, paneWidth: headerContentWidth, windowWidth });
   const codexScopeRef = useRef<{ cfg: HubConfig; alias: string; nodeId: string | null }>({ cfg, alias, nodeId: null });
   const codexNodeId = (codexNodeMatchesAlias ? codexNodeInfo.node?.node_id : null) ?? chatNodeId ?? targetNode?.node_id ?? null;
   codexScopeRef.current = { cfg, alias, nodeId: codexNodeId };
@@ -5782,7 +5795,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const chatInfoModelSummary = footerModel || null;
   const chatInfoProfileMeta = chatInfoRuntimeName || null;
   const chatInfoStatusTone = resolveChatInfoStatusTone(sessionStatus, processing, subtitle);
-  const headerLayout = resolveChatHeaderLayout({ desktop, windowChrome, paneWidth, windowWidth });
+  const headerLayout = resolveChatHeaderLayout({ desktop, windowChrome, paneWidth: headerContentWidth, windowWidth });
   const scrollFadeGradId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
 
   // #6149 DoD #5 — Restore keyboard focus to the original trigger when ChatInfoPanel / ChatContextPopover closes,
@@ -6284,6 +6297,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                   headerLayout.isPhone && styles.headerIdentityMobile,
                   centerHeaderIdentity && styles.headerIdentityCentered,
                   centerHeaderBalance > 0 ? { paddingRight: centerHeaderBalance } : null,
+                  centerHeaderLeft > 0 ? { paddingLeft: centerHeaderLeft } : null,
                 ]}
                 testID="chat-header-identity"
               >
@@ -6345,6 +6359,28 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             testID="chat-header-context-ring"
           />
         ) : null}
+        {desktop && (
+          <Pressable
+            accessibilityRole="button"
+            testID="chat-header-call"
+            accessibilityLabel={t('chat.plusHint.call')}
+            accessibilityHint={t(voiceBusy ? 'chat.call.busy' : 'chat.call.notice')}
+            accessibilityState={{ disabled: voiceBusy }}
+            disabled={voiceBusy}
+            {...(Platform.OS === 'web' ? { title: t(voiceBusy ? 'chat.call.busy' : 'chat.plusHint.call') } : {})}
+            onPress={() => { if (!voiceBusy) setCallDemoOpen(true); }}
+            style={({ pressed, hovered, focused }: any) => [
+              styles.headerMore,
+              { width: callEntry.button, flexDirection: 'row', gap: 6, flexShrink: 0,
+                opacity: voiceBusy ? 0.45 : 1,
+                backgroundColor: pressed ? colors.rowActive : hovered ? colors.rowHover : callEntry.labeled ? colors.inputBg : 'transparent' },
+              focused && styles.headerFocused,
+            ]}
+          >
+            <Ionicons name="call-outline" size={18} color={colors.textSecondary} />
+            {callEntry.labeled && <Text numberOfLines={1} style={{ color: colors.text, fontWeight: '500', fontSize: 13 }}>{t('chat.call.entry')}</Text>}
+          </Pressable>
+        )}
         {!moreInToolRail ? (
           <Pressable
             accessibilityRole="button"
@@ -7763,8 +7799,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       ) : null}
       </>
       )}
-      {!desktop && callDemoOpen ? (
-        <AgentCallDemo alias={alias} runtime={friendlyChatRuntimeName(resolvedRuntime)} model={footerShortModel} onEnd={() => setCallDemoOpen(false)} />
+      {callDemoOpen ? (
+        <AgentCallDemo desktop={desktop} alias={alias} runtime={friendlyChatRuntimeName(resolvedRuntime)} model={footerShortModel} onEnd={() => setCallDemoOpen(false)} />
       ) : null}
       {voiceSurface(desktop) === 'phoneOverlay' ? <VoiceRecordingOverlay voice={voice} bottom={88 + composerInset} hidden={holdOverlayOn} /> : null}
       {holdOverlayOn ? <VoiceHoldOverlay voice={voice} layout={holdLayout} /> : null}

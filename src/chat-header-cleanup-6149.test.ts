@@ -309,7 +309,9 @@ function contrast(a: string, b: string): number {
   ck('ChatScreen 顶栏：无 NodeSessionControl 通栏、无独立右箭头、沿用壳层背景 colors.bg + 暖光透明、含滚动底边柔和过渡与焦点移交归还',
     !chat.includes('<NodeSessionControl')
     && !chat.includes('import NodeSessionControl')
-    && chat.includes('resolveChatHeaderLayout({ desktop, windowChrome, paneWidth, windowWidth })')
+    && chat.includes('const headerContentWidth = callEntry.remaining;')
+    && chat.includes('resolveChatHeaderLayout({ desktop, windowChrome, paneWidth: headerContentWidth, windowWidth })')
+    && chat.includes('testID="chat-header-call"')
     && chat.includes('headerLayout.showTelemetryBadges')
     && chat.includes('headerLayout.showContextRing')
     && chat.includes("iconOnly={headerLayout.onlyMeMode === 'icon'}")

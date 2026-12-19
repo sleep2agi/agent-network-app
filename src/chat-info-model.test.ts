@@ -102,8 +102,9 @@ const panel = read('ChatInfoPanel.tsx');
   }
   const header = chat.slice(open, end);
   const pressables = header.match(/<Pressable\b/g)?.length ?? 0;
-  // header has back + 头像/名字 + ⋯ (3 Pressables); model/variant controls live in the composer footer.
-  check(pressables === 3, `header has back + 头像/名字 + ⋯ (${pressables} Pressables)`);
+  // The fourth button is desktop-only. Phone calls stay in the composer + panel.
+  check(pressables === 4 && /\{desktop && \(\s*<Pressable\s+accessibilityRole="button"\s+testID="chat-header-call"/.test(header),
+    `header has back + 头像/名字 + desktop call + ⋯ (${pressables} Pressables)`);
   check(/accessibilityLabel=\{t\('chat.info'\)\}[\s\S]*?onPress=\{\(\) => setInfoOpen\(true\)\}[\s\S]*?testID="chat-header-more"/.test(header), '⋯ opens translated 聊天信息');
   check(/name="ellipsis-horizontal"/.test(header), '⋯ uses ellipsis-horizontal');
   check(/testID="chat-header-identity"[\s\S]*?onPress=\{onOpenNodeSettings \? \(\) => setInfoOpen\(true\) : undefined\}/.test(header)
@@ -119,7 +120,7 @@ check(chat.includes("case 'mute': onToggleMute?.(); return;"), 'mute row → onT
 check(chat.includes("case 'windowPin': windowPin.toggle(); return;"), '窗口置顶 row → the shared DesktopWindowPin state');
 check(chat.includes("case 'search': setInfoOpen(false); openSearch(); return;"), '查找聊天内容 closes the panel and opens the in-chat search');
 check(chat.includes('windowPin: desktop && windowPin.available ? { value: windowPin.pinned } : null,'), '窗口置顶 only on the Tauri desktop layout');
-check(/const mac = isMacKeyboard\(\);/.test(chat) && /if \(e\.defaultPrevented \|\| !isChatFindKey\(e, mac\)\) return;\s*e\.preventDefault\(\);\s*setInfoOpen\(false\);\s*openSearchRef\.current\(\);/.test(chat), 'Ctrl/⌘+F opens the search directly');
+check(/const mac = isMacKeyboard\(\);/.test(chat) && /if \(callDemoOpen \|\| e\.defaultPrevented \|\| !isChatFindKey\(e, mac\)\) return;\s*e\.preventDefault\(\);\s*setInfoOpen\(false\);\s*openSearchRef\.current\(\);/.test(chat), 'Ctrl/⌘+F opens the search directly');
 // App: desktop chat gets the list's pin / mute state; the floating 📌 steps aside on chats.
 check(/<ChatScreen[\s\S]*?pinned=\{pinnedAliases\.includes\(screen\.alias\)\}\s*onTogglePin=\{\(\) => togglePin\(screen\.alias\)\}\s*muted=\{mutedAliases\.includes\(screen\.alias\)\}\s*onToggleMute=\{\(\) => toggleMute\(screen\.alias\)\}\s*desktop/.test(app), 'desktop ChatScreen is wired to the list menu\'s pin + mute');
 // Main window: the pin is a rail slot (#447), never over the chat header. Detached chat window: the

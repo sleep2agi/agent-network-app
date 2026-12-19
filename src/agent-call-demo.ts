@@ -1,3 +1,11 @@
+// Reserve header space before deciding which quota and context badges fit.
+// Detached windows use an icon so they keep their draggable titlebar.
+export function callEntryLayout(desktop: boolean, popout: boolean, width: number, gap: number, labelWidth: number) {
+  const labeled = desktop && !popout && width >= 740 + labelWidth + gap;
+  const button = desktop ? (labeled ? labelWidth : 36) : 0;
+  return { labeled, button, remaining: desktop ? Math.max(1, width - button - gap) : width };
+}
+
 // Only example turns. No chat history, recorder, network or task callbacks.
 export type DemoPhase = 'connecting' | 'listening' | 'asking' | 'thinking' | 'speaking';
 export type DemoState = { phase: DemoPhase; muted: boolean; followUp: boolean };
