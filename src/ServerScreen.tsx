@@ -511,7 +511,7 @@ export default function ServerScreen({
         </View>
       ) : null}
       {overview}
-      {wide ? (
+      {wide && hostPanel ? (
         <View style={styles.columns} testID="server-two-column">
           <View style={styles.colMain}>
             {hostPanel}
