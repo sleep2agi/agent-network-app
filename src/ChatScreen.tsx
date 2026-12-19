@@ -1761,7 +1761,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       }
     }
     const inApp = openGallery(gallery, key, resolvedUri);
-    if (imagePreviewSurface(viewerEnv) !== 'window') { setViewer(inApp); return; }
+    if (imagePreviewSurface(viewerEnv) !== 'window' || gallery.some(g => g.editable)) { setViewer(inApp); return; }
     const payload = imageWindowPayload({
       // messages 是倒序(最新在前);会话图库按从旧到新、每条先发出的气泡再回复气泡。
       conversation: conversationGallery([...messages].reverse().map(item => galleryOf([
@@ -6969,21 +6969,39 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           <View style={styles.draftStripHeader}>
             <Text style={styles.draftCount} testID="composer-draft-count">{draftCountLabel(attached)}</Text>
             {draftImageCount(attached) ? (
-              <Pressable
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: sendOriginal }}
-                aria-checked={sendOriginal}
-                accessibilityLabel={t('chat.original')}
-                hitSlop={8}
-                onPress={toggleSendOriginal}
-                style={styles.originalToggle}
-                testID="composer-original-toggle"
-              >
-                <View style={[styles.originalBox, sendOriginal && styles.originalBoxOn]}>
-                  {sendOriginal ? <Ionicons name="checkmark" size={11} color={colors.onAccent} /> : null}
-                </View>
-                <Text style={styles.originalLabel}>{t('chat.original')}</Text>
-              </Pressable>
+              <View style={styles.draftStripActions}>
+                {attached.some(canAnnotateDraftItem) ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t('annotator.editShort')}
+                    hitSlop={8}
+                    onPress={() => {
+                      const first = attached.find(canAnnotateDraftItem);
+                      if (first) setAnnotatingDraft(first);
+                    }}
+                    style={({ pressed }) => [styles.draftHeaderEditBtn, pressed && { opacity: 0.7 }]}
+                    testID="composer-draft-edit-btn"
+                  >
+                    <Ionicons name="create-outline" size={14} color={colors.accent} />
+                    <Text style={styles.draftHeaderEditText}>{t('annotator.editShort')}</Text>
+                  </Pressable>
+                ) : null}
+                <Pressable
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: sendOriginal }}
+                  aria-checked={sendOriginal}
+                  accessibilityLabel={t('chat.original')}
+                  hitSlop={8}
+                  onPress={toggleSendOriginal}
+                  style={styles.originalToggle}
+                  testID="composer-original-toggle"
+                >
+                  <View style={[styles.originalBox, sendOriginal && styles.originalBoxOn]}>
+                    {sendOriginal ? <Ionicons name="checkmark" size={11} color={colors.onAccent} /> : null}
+                  </View>
+                  <Text style={styles.originalLabel}>{t('chat.original')}</Text>
+                </Pressable>
+              </View>
             ) : null}
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.draftStripRow}>
@@ -6996,20 +7014,20 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               if (isDraftImage(item)) {
                 return (
                   <View key={item.uri} style={[styles.draftThumbWrap, tooBig && styles.draftThumbTooBig]} testID="composer-draft-thumb">
-                    <Pressable onPress={() => openViewer(attached.filter(isDraftImage).map(d => ({ key: d.uri, name: d.fileName, uri: d.uri })), item.uri)} accessibilityLabel={t('chat.previewName', { name: item.fileName })}>
+                    <Pressable onPress={() => openViewer(attached.filter(isDraftImage).map(d => ({ key: d.uri, name: d.fileName, uri: d.uri, editable: canAnnotateDraftItem(d) })), item.uri)} accessibilityLabel={t('chat.previewName', { name: item.fileName })}>
                       <Image source={{ uri: item.uri }} style={styles.draftThumb} resizeMode="cover" resizeMethod="resize" />
                     </Pressable>
                     <View style={styles.draftIndex} pointerEvents="none"><Text style={styles.draftIndexText}>{index + 1}</Text></View>
                     {canAnnotateDraftItem(item) ? (
                       <Pressable
                         onPress={() => setAnnotatingDraft(item)}
-                        hitSlop={8}
+                        hitSlop={10}
                         style={styles.draftEdit}
                         testID="composer-draft-edit"
                         accessibilityRole="button"
                         accessibilityLabel={t('annotator.editImage', { name: item.fileName })}
                       >
-                        <Ionicons name="create-outline" size={12} color="#fff" />
+                        <Ionicons name="create-outline" size={14} color="#fff" />
                       </Pressable>
                     ) : null}
                     {tooBig ? <View style={styles.draftTooBigTag} pointerEvents="none"><Text style={styles.draftTooBigText}>{t('chat.tooLargeMb', { mb: draftLimitMb })}</Text></View> : null}
@@ -7075,7 +7093,15 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         <ActualRecipientNotice notice={sendNotice} onDismiss={() => setSendConfirmation(null)} />
       ) : null}
       {/* Android 返回手势 / 桌面 Esc 都走 Modal 的 onRequestClose(见 ImageViewer.tsx)。 */}
-      <ImageViewer state={viewer} onClose={() => setViewer(null)} serverUrl={cfg.serverUrl} token={cfg.token} />
+      <ImageViewer state={viewer}
+        onClose={() => setViewer(null)}
+        serverUrl={cfg.serverUrl}
+        token={cfg.token}
+        onEdit={img => {
+          const matched = attachedRef.current.find(d => d.uri === img.key && canAnnotateDraftItem(d));
+          if (matched) setAnnotatingDraft(matched);
+        }}
+      />
       <ImageAnnotatorModal
         image={annotatingDraft}
         onClose={() => setAnnotatingDraft(null)}
@@ -8276,6 +8302,9 @@ const makeStyles = (B = bubbleLayout()) =>
   // 多图草稿条(微信式):计数 + 原图开关一行,下面横向缩略图,每张右上 ✕、左下序号。
   draftStrip: { paddingTop: spacing.xs, paddingHorizontal: spacing.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   draftStripHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
+  draftStripActions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  draftHeaderEditBtn: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: colors.tonalBg },
+  draftHeaderEditText: { color: colors.accent, fontSize: 12, fontWeight: '600' },
   draftCount: { color: colors.textSecondary, fontSize: 12 },
   originalToggle: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   originalBox: { width: 15, height: 15, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.textMuted, alignItems: 'center', justifyContent: 'center' },
@@ -8287,7 +8316,7 @@ const makeStyles = (B = bubbleLayout()) =>
   draftThumb: { width: 64, height: 64, borderRadius: radius.thumb, backgroundColor: colors.inputBg },
   draftIndex: { position: 'absolute', left: 3, bottom: 3, minWidth: 16, height: 16, borderRadius: radius.pill, paddingHorizontal: 3, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
   draftIndexText: { color: colors.onAccent, fontSize: 10, fontWeight: '600' },
-  draftEdit: { position: 'absolute', right: 3, bottom: 3, width: 20, height: 20, borderRadius: radius.pill, backgroundColor: 'rgba(0,0,0,0.68)', alignItems: 'center', justifyContent: 'center' },
+  draftEdit: { position: 'absolute', right: 2, bottom: 2, width: 24, height: 24, borderRadius: radius.pill, backgroundColor: 'rgba(0,0,0,0.74)', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.45)', alignItems: 'center', justifyContent: 'center' },
   draftTooBigTag: { position: 'absolute', left: 0, right: 0, top: 22, alignItems: 'center' },
   draftTooBigText: { color: '#fff', backgroundColor: colors.failed, fontSize: 10, paddingHorizontal: 3, borderRadius: radius.mark, overflow: 'hidden' },
   draftRemove: { position: 'absolute', top: -6, right: -6, width: 18, height: 18, borderRadius: radius.pill, backgroundColor: 'rgba(0,0,0,0.65)', alignItems: 'center', justifyContent: 'center' },

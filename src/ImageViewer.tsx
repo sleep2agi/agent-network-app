@@ -3,6 +3,7 @@ import { ActivityIndicator, Animated, Image, Modal, PanResponder, Platform, Pres
 import { Text } from './ui-text';
 import { useModalSafePadding } from './safe-area-runtime';
 import { Ionicons } from './icons';
+import { useTranslation } from './i18n-react';
 import { AttachmentFile, downloadAttachment } from './AuthedThumb';
 import { saveObjectUrlOriginal } from './AuthedWebThumb';
 import { appFetch } from './app-fetch';
@@ -44,12 +45,14 @@ import {
  *   neither gesture-handler nor reanimated), so it ships in the JS bundle and
  *   behaves the same on Android, iOS and the desktop web view.
  */
-export default function ImageViewer({ state, onClose, serverUrl, token }: {
+export default function ImageViewer({ state, onClose, serverUrl, token, onEdit }: {
   state: ViewerState | null;
   onClose: () => void;
   serverUrl: string;
   token: string;
+  onEdit?: (image: ViewerImage) => void;
 }) {
+  const { t } = useTranslation();
   const images = state?.images ?? [];
   const count = images.length;
   const [index, setIndex] = useState(state?.index ?? 0);
@@ -328,31 +331,55 @@ export default function ImageViewer({ state, onClose, serverUrl, token }: {
           </>
         ) : null}
 
-        {current?.save ? (
+        {current?.save || (current?.editable && onEdit) ? (
           <View style={[styles.bottomBar, { bottom: safe.paddingBottom + 20 }]} pointerEvents="box-none">
-            {Platform.OS === 'web' ? (
-              currentUri ? (
+            <View style={styles.bottomActions} pointerEvents="box-none">
+              {current?.editable && onEdit ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`下载 ${current.name}`}
-                  hitSlop={8}
-                  onPress={(e: any) => {
-                    const saveTask = hasHarmonyFileBridge() && current.authUri
-                      ? harmonyDownloadFile({ url: current.authUri, token, fileName: current.name, mimeType: current.mime, mode: 'save' }).then(p => p || null)
-                      : saveObjectUrlOriginal(currentUri, current.name, !!(e?.nativeEvent?.altKey ?? e?.altKey));
-                    saveTask
-                      .then(path => setSaveNote(path ? `✓ 已保存到 ${displayDownloadPath(path)}` : null))
-                      .catch(reason => setSaveNote(`保存失败(${reason instanceof Error ? reason.message : String(reason)})`));
+                  accessibilityLabel={t('annotator.editImage', { name: current.name })}
+                  testID="image-viewer-edit"
+                  hitSlop={10}
+                  onPress={() => {
+                    if (tapTimer.current) {
+                      clearTimeout(tapTimer.current);
+                      tapTimer.current = null;
+                    }
+                    onClose();
+                    onEdit(current);
                   }}
+                  style={({ pressed }) => [styles.editBtn, pressed && { opacity: 0.78 }]}
                 >
-                  <Text style={styles.save}>{saveNote ?? '↓ 下载原图'}</Text>
+                  <Ionicons name="create-outline" size={16} color="#fff" />
+                  <Text style={styles.editBtnText}>{t('annotator.editShort')}</Text>
                 </Pressable>
-              ) : null
-            ) : current.fileId ? (
-              <View style={styles.savePill}>
-                <AttachmentFile fileId={current.fileId} name={current.name} mime={current.mime} serverUrl={serverUrl} token={token} label="下载原图" />
-              </View>
-            ) : null}
+              ) : null}
+              {current?.save ? (
+                Platform.OS === 'web' ? (
+                  currentUri ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`下载 ${current.name}`}
+                      hitSlop={8}
+                      onPress={(e: any) => {
+                        const saveTask = hasHarmonyFileBridge() && current.authUri
+                          ? harmonyDownloadFile({ url: current.authUri, token, fileName: current.name, mimeType: current.mime, mode: 'save' }).then(p => p || null)
+                          : saveObjectUrlOriginal(currentUri, current.name, !!(e?.nativeEvent?.altKey ?? e?.altKey));
+                        saveTask
+                          .then(path => setSaveNote(path ? `✓ 已保存到 ${displayDownloadPath(path)}` : null))
+                          .catch(reason => setSaveNote(`保存失败(${reason instanceof Error ? reason.message : String(reason)})`));
+                      }}
+                    >
+                      <Text style={styles.save}>{saveNote ?? '↓ 下载原图'}</Text>
+                    </Pressable>
+                  ) : null
+                ) : current.fileId ? (
+                  <View style={styles.savePill}>
+                    <AttachmentFile fileId={current.fileId} name={current.name} mime={current.mime} serverUrl={serverUrl} token={token} label="下载原图" />
+                  </View>
+                ) : null
+              ) : null}
+            </View>
           </View>
         ) : null}
       </View>
@@ -418,6 +445,20 @@ const styles = StyleSheet.create({
   arrowLeft: { left: 16 },
   arrowRight: { right: 16 },
   bottomBar: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
+  bottomActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12 },
+  editBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 38,
+    paddingVertical: 7,
+    paddingHorizontal: 18,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.65)',
+    backgroundColor: 'rgba(0,0,0,0.62)',
+  },
+  editBtnText: { color: '#fff', fontSize: 14, fontWeight: '600' },
   save: { color: '#fff', fontSize: 13, paddingVertical: 6, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: 1, borderColor: 'rgba(255,255,255,0.5)', backgroundColor: 'rgba(0,0,0,0.45)', overflow: 'hidden' },
   savePill: { paddingVertical: 2, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: 1, borderColor: 'rgba(255,255,255,0.5)', backgroundColor: 'rgba(0,0,0,0.45)' },
 });

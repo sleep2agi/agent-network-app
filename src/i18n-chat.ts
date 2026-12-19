@@ -772,8 +772,9 @@ export const chatTranslations = {
   'chat.providerError.rate_limit.hint': ['请稍后重试，或换个模型继续。', 'Try again shortly or switch models to continue.'],
   'chat.providerError.provider_unavailable.title': ['模型暂不可用', 'Model unavailable'],
   'chat.providerError.provider_unavailable.hint': ['请检查服务商是否已启用、接口地址和模型名称是否正确。', 'Check that the provider is enabled and the endpoint and model name are correct.'],
-  // #6147 —— 全端聊天发图内置图片标注编辑器
+  // #6147 / #6435 —— 全端聊天发图内置图片标注与裁剪编辑器
   'annotator.editImage': ['编辑标注 {name}', 'Annotate {name}'],
+  'annotator.editShort': ['编辑', 'Edit'],
   'annotator.cancel': ['取消', 'Cancel'],
   'annotator.done': ['完成', 'Done'],
   'annotator.undo': ['撤销', 'Undo'],
@@ -782,7 +783,11 @@ export const chatTranslations = {
   'annotator.tool.pen': ['画笔', 'Pen'],
   'annotator.tool.arrow': ['箭头', 'Arrow'],
   'annotator.tool.rect': ['矩形', 'Rect'],
+  'annotator.tool.ellipse': ['圆圈', 'Circle'],
   'annotator.tool.mosaic': ['马赛克', 'Mosaic'],
+  'annotator.tool.crop': ['裁剪', 'Crop'],
+  'annotator.cropHint': ['拖拽边角调整裁剪区域', 'Drag corners or edges to crop'],
+  'annotator.cropReset': ['重置裁剪', 'Reset crop'],
   'annotator.size.thin': ['细线宽', 'Thin stroke'],
   'annotator.size.medium': ['中线宽', 'Medium stroke'],
   'annotator.size.thick': ['粗线宽', 'Thick stroke'],

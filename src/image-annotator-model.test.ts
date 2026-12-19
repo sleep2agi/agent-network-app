@@ -18,14 +18,20 @@ import {
   computeArrowGeometry,
   computeCellAverageColor,
   computeContainRect,
+  computeEllipseGeometry,
   computeMosaicCells,
   createAnnotatorState,
   DEFAULT_ANNOTATOR_COLOR,
   DEFAULT_STROKE_SIZE,
+  FULL_CROP_RECT,
   getRenderableAnnotations,
   hasAnnotations,
+  hasCrop,
+  hitTestCropHandle,
+  isCroppedRect,
   isPointInContainRect,
   MAX_SIMPLIFIED_POINTS,
+  MIN_CROP_SIZE,
   MOSAIC_FALLBACK_COLORS,
   moveStroke,
   normalizedToViewport,
@@ -33,8 +39,10 @@ import {
   pointsToSvgPath,
   redo,
   renderAnnotationsToCanvas,
+  resetCrop,
   resolveMosaicBlockPx,
   resolveMosaicBrushPx,
+  resolvePixelCropRect,
   resolveStrokeWidthPx,
   setColor,
   setStrokeSize,
@@ -56,7 +64,7 @@ const near = (a: number, b: number, eps = 1e-6) => Math.abs(a - b) <= eps;
 
 // ── 1. Presets & resolution-independent scaling ────────────────────────────
 {
-  check(ANNOTATOR_TOOLS.join(',') === 'pen,arrow,rect,mosaic', 'exposes all 4 tools in order');
+  check(ANNOTATOR_TOOLS.join(',') === 'pen,arrow,rect,ellipse,mosaic,crop', 'exposes all 6 tools in order');
   check(ANNOTATOR_COLORS.length === 5, 'exposes 5 high-contrast preset colors');
   check(DEFAULT_ANNOTATOR_COLOR === '#EF4444', 'default color is highlight red #EF4444');
   check(
@@ -217,6 +225,46 @@ const near = (a: number, b: number, eps = 1e-6) => Math.abs(a - b) <= eps;
   check(clearedAgain === cleared, 'clearAll on empty state is a no-op');
   const restored = undo(cleared);
   check(restored.items.length === 4 && hasAnnotations(restored) && canRedo(restored), 'undo after clearAll restores all previous annotations');
+
+  // Ellipse tool (#6435): tiny tap discarded, real drag stores normalized bounding rect.
+  let sEl = setColor(setTool(createAnnotatorState(), 'ellipse'), '#EF4444');
+  check(commitStroke(beginStroke(sEl, { x: 0.4, y: 0.4 })).items.length === 0, 'zero-area ellipse tap is discarded');
+  sEl = commitStroke(moveStroke(beginStroke(sEl, { x: 0.8, y: 0.7 }), { x: 0.2, y: 0.3 }));
+  check(sEl.items.length === 1 && sEl.items[0].tool === 'ellipse', 'ellipse commits cleanly');
+  const elGeom = computeEllipseGeometry({ x: 0.8, y: 0.7 }, { x: 0.2, y: 0.3 }, 1000, 500);
+  check(elGeom.valid && near(elGeom.cx, 500) && near(elGeom.cy, 250) && near(elGeom.rx, 300) && near(elGeom.ry, 100), 'computeEllipseGeometry resolves exact center and radii');
+
+  // Crop tool (#6435): corner drag, interior move, resetCrop, and undo/redo history.
+  let sCrop = setTool(sEl, 'crop');
+  check(!hasCrop(sCrop) && !isCroppedRect(FULL_CROP_RECT), 'default crop is full [0,0,1,1] uncropped');
+  check(hitTestCropHandle({ x: 0.01, y: 0.02 }, FULL_CROP_RECT) === 'nw', 'top-left corner hit-tests as nw');
+  check(hitTestCropHandle({ x: 0.99, y: 0.98 }, FULL_CROP_RECT) === 'se', 'bottom-right corner hit-tests as se');
+  check(hitTestCropHandle({ x: 0.5, y: 0.01 }, FULL_CROP_RECT) === 'n', 'top edge midpoint hit-tests as n');
+  check(hitTestCropHandle({ x: 0.5, y: 0.5 }, FULL_CROP_RECT) === 'move', 'interior hit-tests as move');
+
+  // Drag NW corner inward to (0.2, 0.15) and SE corner inward to (0.85, 0.8)
+  sCrop = commitStroke(moveStroke(beginStroke(sCrop, { x: 0, y: 0 }), { x: 0.2, y: 0.15 }));
+  check(hasCrop(sCrop) && near(sCrop.crop.x, 0.2) && near(sCrop.crop.y, 0.15) && near(sCrop.crop.w, 0.8) && near(sCrop.crop.h, 0.85), 'NW corner drag shrinks crop top-left');
+  sCrop = commitStroke(moveStroke(beginStroke(sCrop, { x: 1, y: 1 }), { x: 0.8, y: 0.75 }));
+  check(near(sCrop.crop.x, 0.2) && near(sCrop.crop.y, 0.15) && near(sCrop.crop.w, 0.6) && near(sCrop.crop.h, 0.6), 'SE corner drag shrinks crop bottom-right');
+
+  // Slide interior crop window right/down, clamped inside [0, 1]
+  sCrop = commitStroke(moveStroke(beginStroke(sCrop, { x: 0.5, y: 0.45 }), { x: 0.9, y: 0.9 }));
+  check(near(sCrop.crop.x, 0.4) && near(sCrop.crop.y, 0.4) && near(sCrop.crop.w, 0.6) && near(sCrop.crop.h, 0.6), 'interior move slides crop and clamps against 1.0 boundary');
+
+  // Minimum crop size guard prevents collapsing below MIN_CROP_SIZE
+  const sCollapsed = commitStroke(moveStroke(beginStroke(sCrop, { x: 0.4, y: 0.4 }), { x: 0.99, y: 0.99 }));
+  check(sCollapsed.crop.w >= MIN_CROP_SIZE - 1e-6 && sCollapsed.crop.h >= MIN_CROP_SIZE - 1e-6, 'crop enforces MIN_CROP_SIZE floor');
+
+  // Pixel crop conversion never exceeds image bounds
+  const pxCrop = resolvePixelCropRect({ x: 0.25, y: 0.1, w: 0.5, h: 0.8 }, 1080, 2400);
+  check(pxCrop.originX === 270 && pxCrop.originY === 240 && pxCrop.width === 540 && pxCrop.height === 1920, 'resolvePixelCropRect computes exact integer pixel box');
+
+  // Reset crop and undo back to cropped state
+  const sReset = resetCrop(sCrop);
+  check(!hasCrop(sReset) && canUndo(sReset), 'resetCrop restores full image and pushes undo entry');
+  const sUndoneCrop = undo(sReset);
+  check(hasCrop(sUndoneCrop) && near(sUndoneCrop.crop.x, 0.4) && near(sUndoneCrop.crop.w, 0.6), 'undo after resetCrop restores previous crop');
 }
 
 // ── 4. Arrow geometry, SVG path, and mosaic cell discretization ────────────
@@ -487,6 +535,24 @@ const near = (a: number, b: number, eps = 1e-6) => Math.abs(a - b) <= eps;
   });
   renderAnnotationsToCanvas(mockNoRead.ctx, imgW, imgH, [st.items[0]]);
   check(unneededReadback === 0, 'non-mosaic strokes skip ctx.getImageData overhead');
+
+  // Verify ellipse stroke rendering on both minimal Canvas2DLike (Bezier fallback) and native ctx.ellipse
+  let elState = setColor(setTool(createAnnotatorState(), 'ellipse'), '#F59E0B');
+  elState = commitStroke(moveStroke(beginStroke(elState, { x: 0.2, y: 0.25 }), { x: 0.8, y: 0.75 }));
+  const mockBezierEllipse = createMockCanvas();
+  renderAnnotationsToCanvas(mockBezierEllipse.ctx, imgW, imgH, elState.items);
+  check(
+    mockBezierEllipse.ops.some(o => o.op === 'quadraticCurveTo')
+      && mockBezierEllipse.ops.some(o => o.op === 'stroke' && o.strokeStyle === '#F59E0B'),
+    'ellipse renders smooth closed Bezier stroke when ctx.ellipse is absent',
+  );
+  let nativeEllipseCalled = false;
+  const mockNativeEllipse = createMockCanvas();
+  mockNativeEllipse.ctx.ellipse = (cx, cy, rx, ry) => {
+    if (near(cx, 50) && near(cy, 50) && near(rx, 30) && near(ry, 25)) nativeEllipseCalled = true;
+  };
+  renderAnnotationsToCanvas(mockNativeEllipse.ctx, imgW, imgH, elState.items);
+  check(nativeEllipseCalled, 'ellipse uses native ctx.ellipse when available');
 }
 
 console.log(`image annotator model: ${ck}/${ck} checks passed`);
