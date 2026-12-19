@@ -323,12 +323,16 @@ function Overview({ scoped, accessScope, zeroVisible, totals, reported, wide, wi
   totals: Counts; reported: number; wide: boolean; width: number; expanded: boolean; toggle: () => void; s: Styles;
 }) {
   const { t, language } = useTranslation();
-  const { total, input } = totals;
+  const { total, input, output } = totals;
   const space = width / uiScale().denseFontMultiplier;
   const narrow = space < 366;
   const compact = wide && space < 800;
   const diameter = wide && !compact ? 64 : narrow ? 46 : 54;
-  const outputColor = mixHex(colors.accent, colors.card, 0.56);
+  const metricColors = {
+    input: colors.accent,
+    output: mixHex(colors.accent, colors.card, 0.48),
+    cache: mixHex(colors.accent, colors.text, 0.54),
+  };
   const circumference = 2 * Math.PI * 24;
   const stacked = compact || (!wide && (language === 'en' || narrow));
   const isPermissionScoped = accessScope?.level === 'scoped';
@@ -350,14 +354,18 @@ function Overview({ scoped, accessScope, zeroVisible, totals, reported, wide, wi
           disabled={!reported} onPress={toggle} style={({ pressed }) => [s.summaryLine, pressed && s.pressed]}>
           {!!reported && space >= 300 && <View accessible={false}>
             <Svg width={diameter} height={diameter} viewBox="0 0 56 56">
-              <Circle cx={28} cy={28} r={24} stroke={total ? outputColor : colors.subtleFill} strokeWidth={7} fill="none" />
-              {input > 0 && <Circle cx={28} cy={28} r={24} stroke={colors.accent} strokeWidth={7} fill="none"
+              <Circle cx={28} cy={28} r={24} stroke={total ? metricColors.cache : colors.subtleFill} strokeWidth={7} fill="none" />
+              {output > 0 && <Circle cx={28} cy={28} r={24} stroke={metricColors.output} strokeWidth={7} fill="none"
+                transform="rotate(-90 28 28)" strokeDasharray={[circumference * (input + output) / total, circumference]} />}
+              {input > 0 && <Circle cx={28} cy={28} r={24} stroke={metricColors.input} strokeWidth={7} fill="none"
                 transform="rotate(-90 28 28)" strokeDasharray={[circumference * input / total, circumference]} />}
             </Svg>
             <View style={[StyleSheet.absoluteFill, s.ringIcon]}><Ionicons name="pulse-outline" size={wide ? 25 : 20} color={colors.accent} /></View>
           </View>}
           <View style={wide ? undefined : s.flex}>
-            <Text testID="usage-total-label" style={s.muted}>{t(totalTitleKey)}</Text>
+            <Text testID="usage-total-label" style={s.muted}>
+              {t(totalTitleKey)}{reported ? t('hubUsage.includesCache') : ''}
+            </Text>
             <Text testID="usage-total" style={[s.total, (narrow || compact) && s.totalSmall]} dense
               accessibilityLabel={reported ? integer(total) : t(emptyKey)}>
               {reported ? compactUsage(total, language) : '—'}
@@ -370,13 +378,17 @@ function Overview({ scoped, accessScope, zeroVisible, totals, reported, wide, wi
         </Pressable>
         {reported ? <View style={[s.metrics, wide && s.metricsWide]}>
           {metrics.map(key => {
-            const caption = <Text dense style={s.percent}>
-              {key === 'cache' ? t('hubUsage.separate') : share(totals[key], total)}
+            const caption = <Text dense testID={`usage-share-${key}`} style={s.percent}>
+              {share(totals[key], total)}
             </Text>;
+            const label = t(`hubUsage.${key}`);
+            const short = key === 'cache' && (space < 300 || (narrow && language === 'en'));
             return <View key={key} style={[s.metric, key === 'cache' && s.cache]}>
               <View style={s.legend}>
-                {key !== 'cache' && <View style={[s.dot, { backgroundColor: key === 'input' ? colors.accent : outputColor }]} />}
-                <Text dense style={[s.muted, narrow && s.tiny]}>{t(`hubUsage.${key}`)}</Text>
+                <View style={[s.dot, { backgroundColor: metricColors[key] }]} />
+                <Text dense accessibilityLabel={label} style={[s.muted, narrow && s.tiny]}>
+                  {short ? t('hubUsage.cacheShort') : label}
+                </Text>
                 {!stacked && caption}
               </View>
               <Text testID={`usage-${key}`} dense accessibilityLabel={integer(totals[key])}
@@ -546,7 +558,7 @@ const makeStyles = () => StyleSheet.create({
   metrics: { flexDirection: 'row', gap: 6 },
   metricsWide: { flex: 1, marginLeft: spacing.sm },
   metric: { flex: 1, minWidth: 0, gap: 3, justifyContent: 'space-between' },
-  cache: { flex: 1.15, borderLeftWidth: StyleSheet.hairlineWidth, paddingLeft: spacing.md, borderLeftColor: colors.border },
+  cache: { flex: 1.24 },
   legend: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs },
   dot: { height: 7, width: 7, borderRadius: radius.pill },
   muted: { color: colors.textSecondary, fontSize: type.small, lineHeight: 18 },

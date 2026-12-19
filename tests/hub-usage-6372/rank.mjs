@@ -35,7 +35,7 @@ function seed({ theme, language, large, groups }) {
     const output_tokens = Math.round(total * (0.05 + (i % 6) * 0.015));
     return { node_id, alias, input_tokens: total - output_tokens, output_tokens, cache_read_tokens: total * 98, turns: Math.round(total / 7210) };
   });
-  // Fix the range so both releases see an identical 9-digit total and 11-digit cache.
+  // Fix the range so both releases see an identical 9-digit non-cache subtotal and 11-digit cache.
   for (const [key, target] of Object.entries({ input_tokens: 92736800, output_tokens: 8734300, cache_read_tokens: 10087633800 })) {
     reports[0][key] += target - sum(reports, row => row[key]);
   }
@@ -150,11 +150,11 @@ async function scene(width, height, theme, language = 'zh', large = false, group
       assert.equal(await usage('row-demo-4').count(), 0);
       await usage('view-team').click();
       await usage('group-direct:rd').waitFor();
-      assert.equal(await usage('amount-group:client').getAttribute('aria-label'), '27,631,400');
+      assert.equal(await usage('amount-group:client').getAttribute('aria-label'), '2,878,974,600');
       await usage('group-group:client').click();
       assert((await usage('filter-all').innerText()).endsWith(' 3'));
       await usage('exact').click();
-      assert.equal(await usage('exact-total').innerText(), '27,631,400');
+      assert.equal(await usage('exact-total').innerText(), '2,878,974,600');
       await usage('exact').click();
       await usage('reset-scope').click();
       await usage('view-org').click();
@@ -186,7 +186,7 @@ async function scene(width, height, theme, language = 'zh', large = false, group
       await usage('filter-all').click();
       await usage('row-demo-49').waitFor();
       await usage('exact').click();
-      assert.equal(await usage('exact-total').innerText(), '9,257,200');
+      assert.equal(await usage('exact-total').innerText(), '916,462,800');
       await snap('intersection');
       assert.deepEqual(await page.evaluate(() => window.reads), initial);
       const memberships = await page.evaluate(() => window.membershipReads);
@@ -209,17 +209,18 @@ async function scene(width, height, theme, language = 'zh', large = false, group
       assert.equal(await usage('row-demo-1').count(), 0);
       await usage('return-all').click();
       await usage('row-demo-1').waitFor();
-      assert.equal(await usage('total').innerText(), '1.01 亿');
+      assert.equal(await usage('total').innerText(), '101.9 亿');
       assert.deepEqual(errors, []);
       console.log('PASS', width, 'team totals, organization picker, drill-down, intersection, period, missing, empty, network guard');
       return;
     }
     assert.equal(await usage('filter-reported').getAttribute('aria-selected'), 'true');
-    assert.equal(await usage('total').innerText(), language === 'zh' ? '1.01 亿' : '101.5M');
+    assert.equal(await usage('total').innerText(), language === 'zh' ? '101.9 亿' : '10.19B');
     assert.equal(await usage('cache').innerText(), language === 'zh' ? '100.9 亿' : '10.09B');
     await usage('exact').click();
-    assert.equal(await usage('exact-total').innerText(), '101,471,100');
+    assert.equal(await usage('exact-total').innerText(), '10,189,104,900');
     assert.equal(await usage('exact-cache').innerText(), '10,087,633,800');
+    assert.equal(await usage('share-cache').innerText(), '99%');
     await snap('exact');
     await usage('exact').click();
     await usage('filter-missing').click();
@@ -240,14 +241,14 @@ async function scene(width, height, theme, language = 'zh', large = false, group
     assert.equal(await usage('amount-demo-48').innerText(), '0');
     await usage('search').fill(language === 'zh' ? '客户端' : 'Mobile eng');
     const second = usage('row-demo-2');
-    await second.getByText('9.1%', { exact: true }).waitFor();
+    await second.getByText('9%', { exact: true }).waitFor();
     await second.getByText('2', { exact: true }).waitFor();
     await usage('clear').click();
     if (phone) await usage('toggle-search').click();
     await usage('filter-reported').click();
     await usage('row-demo-1').click();
     await usage('detail-demo-1').getByText('demo-model', { exact: true }).waitFor();
-    assert.equal(await usage('node-exact-total').innerText(), '18,374,200');
+    assert.equal(await usage('node-exact-total').innerText(), '1,962,511,800');
     assert.deepEqual(await page.evaluate(() => window.reads), [...initial, 'demo-1']);
     await snap('detail');
     assert.deepEqual(errors, []);

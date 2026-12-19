@@ -32,7 +32,10 @@ function count(value: unknown): number {
 // A reported all-zero row is meaningful here, even though a chat badge would hide it.
 function readCounts(row: Record<string, unknown>): Counts {
   const input = count(row.input_tokens), output = count(row.output_tokens);
-  return { input, output, total: input + output, cache: count(row.cache_read_tokens ?? 0), turns: count(row.turns ?? 0) };
+  // Hub reports uncached input and cache reads separately. Build the dashboard
+  // volume from the three counters, never from a runtime's precomputed total.
+  const cache = count(row.cache_read_tokens ?? 0);
+  return { input, output, total: input + output + cache, cache, turns: count(row.turns ?? 0) };
 }
 
 function checkedPayload(raw: unknown, networkId: string, hours: UsageHours, nodeId?: string) {
