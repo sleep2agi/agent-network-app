@@ -1,0 +1,13 @@
+ANet 6366 | One subscription per account in Hub provider management
+Base desktop-v0.2.747 (03468f06). Synthetic records only.
+
+PASS  Node 22.22.2 / Bun 1.3.14, npm ci, npm run typecheck, Expo web export
+PASS  hub-subscription-accounts 10/10, hub-provider-management 20/20, drive registry
+PASS  tests/hub-provider-management/drive.mjs 106/106
+PASS  tests/subscription-accounts-6366/drive.mjs in Chromium
+      390 light zh owner, 320 dark en viewer, 1280 light zh owner
+      Two reports of one account and three anonymous records produce one
+      identified card and one collapsed group, with per-record quota details.
+      Covers provider filter, refresh, anonymous-only state, narrow layout and
+      cancel / one targeted DELETE with the other records retained.
+Not run on native devices or against a production Hub.

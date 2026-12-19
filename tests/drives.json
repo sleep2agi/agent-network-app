@@ -765,6 +765,10 @@
       "kind": "stub",
       "secs": 110
     },
+    "subscription-accounts-6366/drive.mjs": {
+      "kind": "stub",
+      "secs": 6
+    },
     "hub-provider-preset-minimal-6207/drive.mjs": {
       "kind": "stub",
       "secs": 90

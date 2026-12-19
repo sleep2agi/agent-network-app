@@ -13,6 +13,7 @@ import {
   resolveSubscriptionAgyGroups,
   resolveSubscriptionQuotaBars,
   subscriptionAccountTone,
+  subscriptionAccountRows,
   type HubSubscriptionAccountItem,
 } from './hub-subscription-accounts';
 import {
@@ -416,6 +417,59 @@ test('UI source guard: zero hardcoded hex, theme-aware, DialogFrame confirmation
   assert.equal(enBody.includes('will re-register'), false, 'en delete copy must not promise auto re-registration');
   assert(enBody.includes('tombstone'), 'en delete copy should mention Hub deletion tombstone');
   setLanguagePreference('zh');
+});
+
+test('one card per account key, latest quota and unique node list without merging labels, providers or networks', () => {
+  const [account] = parseHubSubscriptionAccountsResponse(samplePayload(), 'net_main')!.accounts;
+  const latest = {
+    ...account, id: 'new', account_key: account.account_key.toUpperCase().replace('ACCT:', 'acct:'),
+    quota: { ...account.quota, observed_at: '2026-12-17T02:00:00Z', weekly: { reset_at: null, used_pct: 79, remaining_pct: 21 } },
+    nodes: [
+      { ...account.nodes[0], online: false, last_seen_at: '2026-12-17T02:00:00Z' },
+      { ...account.nodes[1], node_id: 'extra' },
+    ],
+  };
+  const rows = subscriptionAccountRows([
+    account, latest, { ...account, id: 'distinct', account_key: 'opaque:other' },
+    { ...account, id: 'grok', provider: 'grok' },
+    { ...account, id: 'outside', network_id: 'outside' },
+  ]);
+  assert.equal(rows.length, 4);
+  assert.deepEqual(rows[0].records.map(a => a.id), [account.id, 'new']);
+  assert.equal(rows[0].account?.quota.weekly?.remaining_pct, 21);
+  assert.equal(rows[0].account?.online_node_count, 2);
+  assert.equal(rows[0].account?.total_node_count, 4);
+  assert.equal(subscriptionAccountRows([latest, account])[0].account?.id, 'new');
+  assert.equal(account.nodes[0].online, true, 'do not change the source used for cleanup');
+});
+
+test('anonymous, node-key and redacted records share one provider entry without sharing quota or cleanup', () => {
+  const data = parseHubSubscriptionAccountsResponse(samplePayload(), 'net_main')!;
+  const [, legacy, named] = data.accounts;
+  const second = { ...legacy, id: 'second', account_key: 'node:other', is_anonymous_fallback: false, low_quota: false, status: 'unknown' as const };
+  const redacted = { ...second, id: 'no-key', account_key: 'acct:redacted' };
+  const all = { ...data, accounts: [legacy, second, redacted, { ...legacy, id: 'agy', provider: named.provider }, named] };
+  const rows = subscriptionAccountRows(all.accounts);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].account?.id, named.id);
+  assert.equal(rows[1].account, null);
+  assert.equal(rows[1].records.length, 3);
+  assert.equal(rows[1].lowQuotaCount, 1);
+  assert.equal(rows[2].provider, 'antigravity');
+  const after = subscriptionAccountRows(removeSubscriptionAccountFromResponse(all, legacy.id).accounts);
+  assert.equal(after[1].key, rows[1].key);
+  assert.deepEqual(after[1].records.map(a => a.id), ['second', 'no-key']);
+  assert.equal(after[1].lowQuotaCount, 0);
+  assert.equal(rows[1].records[0].quota.monthly?.remaining_pct, 0);
+});
+
+test('drop foreign subscriptions before collecting IDs even if their IDs collide with a local row', () => {
+  const data = samplePayload();
+  const original = data.accounts[0];
+  const raw = { ...data, accounts: [{ ...original, network_id: 'other' }, ...data.accounts, original] };
+  const parsed = parseHubSubscriptionAccountsResponse(raw, 'net_main')!;
+  assert.equal(parsed.accounts.length, 3);
+  assert(parsed.accounts.every(a => a.network_id === 'net_main'));
 });
 
 async function main() {
