@@ -331,14 +331,23 @@ export function AgentTeamsPhone(p: Props & { onClose: () => void }) {
 }
 
 /** 设置 → 用户管理里的一组:旧 Hub 只有一行提示;桌面就地画左树右详情,手机一行点进全屏页。 */
-export function AgentTeamsSection({ cfg, networkId, me, people, phone }: Omit<Props, 'teams' | 'nodes' | 'reload'> & { phone: boolean }) {
+type TeamSectionProps = Omit<Props, 'teams' | 'nodes' | 'reload'> & {
+  phone: boolean;
+  onAvailable?: (visible: boolean) => void;
+  visible?: boolean;
+};
+
+export function AgentTeamsSection({ cfg, networkId, ...props }: TeamSectionProps) {
   // Remount editors too: an open dialog must not submit the old team's ID to a new scope.
-  return <AgentTeamsScoped key={JSON.stringify([cfg.serverUrl, cfg.token, networkId])} cfg={cfg} networkId={networkId} me={me} people={people} phone={phone} />;
+  return <AgentTeamsScoped key={JSON.stringify([cfg.serverUrl, cfg.token, networkId])} cfg={cfg} networkId={networkId} {...props} />;
 }
-function AgentTeamsScoped({ cfg, networkId, me, people, phone }: Omit<Props, 'teams' | 'nodes' | 'reload'> & { phone: boolean }) {
+function AgentTeamsScoped({ cfg, networkId, me, people, phone, visible = true, onAvailable }: TeamSectionProps) {
   const { t } = useTranslation();
   const { teams, nodes, reload, loadError } = useAgentTeams(cfg, networkId);
   const [open, setOpen] = useState(false);
+  const available = !!loadError || showWhenUsed(teams);
+  useEffect(() => { onAvailable?.(available); }, [available, onAvailable]);
+  if (!visible) return null;
   if (loadError) return <SettingsGroup title={t('teams.title')} testID="team-load-error"><SettingsRow label={t('teams.loadFailed')} value={t('teams.retry')} onPress={reload} testID="team-load-retry" /></SettingsGroup>;
   if (teams === undefined) return null;
   // 2026-11-14「组织与权限」:没人用的机制有数据才出现。生产上 Agent 团队 0 条;旧 Hub(null)也不再占一行提示。

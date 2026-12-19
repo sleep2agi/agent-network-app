@@ -10,9 +10,11 @@
 // 负责人模式(RFC-040,传 head):同一套页面,但只在本部门子树里能动 —— 按钮按 orgPerms(Hub 的 viewer_can)出现,
 // Hub 会拒的操作不画;部门选择器里本部门以外的灰掉;手机先进本部门,桌面多「任务 / Agent」两个页签。
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Modal, Platform, Pressable, ScrollView, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
+import { t as orgText } from './i18n';
+import './i18n-users';
 import AliasAvatar from './AliasAvatar';
 import DialogFrame from './DialogFrame';
 import ModalKeyboardAvoider from './ModalKeyboardAvoider';
@@ -446,6 +448,10 @@ export type OrgPanelEmbed = { selected: DeptKey; onSelect: (id: DeptKey) => void
 export function OrgDesktopPanel({ cfg, networkId, networkName, org, people, onChanged, head, embed }: Common & { embed?: OrgPanelEmbed }) {
   const perms = useMemo(() => orgPerms(org, head?.managed ?? null), [org, head?.managed]);
   const groupsOn = useGroupSupport(cfg, networkId);
+  const { height: windowHeight } = useWindowDimensions();
+  const [panelWidth, setPanelWidth] = useState(0);
+  const standalone = !head && !embed;
+  const narrow = standalone && panelWidth > 0 && panelWidth < 640;
   // 负责人:默认选中自己负责的第一个部门;树上本部门以外的(含网络根)灰掉、点不了。
   const [selState, setSelState] = useState<DeptKey>(() => (head ? managedRoots(org, head.managed)[0]?.id ?? null : null));
   const sel = embed ? embed.selected : selState;
@@ -486,7 +492,7 @@ export function OrgDesktopPanel({ cfg, networkId, networkName, org, people, onCh
     return (
       <View key={id ?? '__root'} style={[{ flexDirection: 'row', alignItems: 'center', borderRadius: radius.item }, on ? { backgroundColor: colors.rowActive } : null]}>
         <Pressable accessibilityRole="button" accessibilityState={{ selected: on, disabled: off }} disabled={off} onPress={() => { setSel(id); setQ(''); }} testID={`org-tree-${id ?? 'root'}`}
-          style={state => [{ flex: 1, minWidth: 0, height: 34, flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: spacing.sm + depth * 16, paddingRight: canAdd ? 2 : spacing.md, borderRadius: radius.item, opacity: off ? 0.45 : 1 }, (state as { hovered?: boolean }).hovered && !off ? { backgroundColor: colors.rowHover } : null]}>
+          style={state => [{ flex: 1, minWidth: 0, height: 34, flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: spacing.sm + Math.min(depth, 5) * 14, paddingRight: canAdd ? 2 : spacing.md, borderRadius: radius.item, opacity: off ? 0.45 : 1 }, (state as { hovered?: boolean }).hovered && !off ? { backgroundColor: colors.rowHover } : null]}>
           {hasChildren && id ? (
             <Pressable accessibilityRole="button" accessibilityLabel={open ? '收起' : '展开'} hitSlop={6} onPress={() => setCollapsed(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; })} testID={`org-tree-toggle-${id}`}>
               <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={12} color={colors.textMuted} />
@@ -510,7 +516,7 @@ export function OrgDesktopPanel({ cfg, networkId, networkName, org, people, onCh
 
   const memberRow = (p: OrgPerson) => (
     <View key={p.user_id} style={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border }} testID={`org-desk-member-${p.username}`}>
-      <PersonLine person={p} leader={!!dept && dept.leader_user_id === p.user_id} subtitle={p.username} />
+      <PersonLine person={p} leader={!!dept && dept.leader_user_id === p.user_id} subtitle={personName(p) === p.username ? undefined : p.username} />
       {perms.canMoveMember(p.user_id) ? btn('调动…', () => { setError(''); setDialog({ kind: 'moveMember', userId: p.user_id }); }, `org-desk-move-${p.username}`) : null}
       {dept && dept.leader_user_id !== p.user_id && perms.canManage(dept.id) ? btn('设为负责人', () => void run(() => updateDepartment(cfg, networkId, dept.id, { leader_user_id: p.user_id })), `org-desk-lead-${p.username}`) : null}
       {sel && perms.canUnassign ? btn('移出', () => void run(() => setMemberDepartment(cfg, networkId, p.user_id, null)), `org-desk-remove-${p.username}`, 'danger') : null}
@@ -575,8 +581,11 @@ export function OrgDesktopPanel({ cfg, networkId, networkName, org, people, onCh
   return (
     // 外框是设置卡片(SettingsGroup)画的,这里只管左右两栏。
     // 负责人模式在「管理本部门」弹窗里,铺满弹窗的高度;管理员在设置卡片里,照旧最少 440。
-    <View style={[{ flexDirection: 'row', minHeight: embed ? 0 : 440 }, head || embed ? { flex: 1 } : null]} testID="org-desktop">
-      {!embed ? <View style={{ width: 240, borderRightWidth: 1, borderRightColor: colors.border }} testID="org-tree">
+    <View onLayout={e => setPanelWidth(e.nativeEvent.layout.width)}
+      style={[{ flexDirection: narrow ? 'column' : 'row', minHeight: embed ? 0 : 440 },
+        standalone ? { height: narrow ? 740 : Math.max(448, Math.min(820, windowHeight - 252)) } : { flex: 1 }]} testID="org-desktop">
+      {!embed ? <View style={[{ borderColor: colors.border, backgroundColor: colors.subtleFill },
+        narrow ? { height: 228, borderBottomWidth: 1 } : { width: standalone ? Math.min(300, Math.max(216, panelWidth * .27)) : 240, borderRightWidth: 1 }]} testID="org-tree">
         <View style={{ padding: spacing.sm }}>
           <TextInput value={q} onChangeText={setQ} placeholder="搜索部门或成员" placeholderTextColor={colors.textMuted} accessibilityLabel="搜索部门或成员" testID="org-search"
             style={{ height: 32, paddingHorizontal: spacing.md, borderRadius: radius.control, backgroundColor: colors.inputBg, color: colors.text, fontSize: typeScale.small, ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : null) } as object} />
@@ -594,7 +603,7 @@ export function OrgDesktopPanel({ cfg, networkId, networkName, org, people, onCh
             </>
           ) : (
             <>
-              {treeRow(null, networkName, 0, false, totalMembers(org, null))}
+              {treeRow(null, standalone ? orgText('users.allDepts') : networkName, 0, false, totalMembers(org, null))}
               {rows.map(r => treeRow(r.dept.id, r.dept.name, r.depth + 1, r.hasChildren, totalMembers(org, r.dept.id)))}
             </>
           )}
@@ -605,10 +614,10 @@ export function OrgDesktopPanel({ cfg, networkId, networkName, org, people, onCh
         </View>
       </View> : null}
       <View style={{ flex: 1, minWidth: 0 }} testID="org-detail">
-        {!embed ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.lg, borderBottomWidth: 1, borderBottomColor: colors.border }}>
-          <View style={{ flex: 1, minWidth: 0 }}>
+        {!embed ? <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm, padding: spacing.lg, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+          <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 116 }}>
             <Text style={{ color: colors.textMuted, fontSize: 11 }} numberOfLines={1} testID="org-detail-crumb">{[networkName, ...pathTo(org, sel).slice(0, -1).map(d => d.name)].join(' › ')}</Text>
-            <Text style={{ color: colors.text, fontSize: typeScale.title, fontWeight: weight.strong }} numberOfLines={1} testID="org-detail-name">{sel ? dept?.name : `${networkName}(未分配部门的成员)`}</Text>
+            <Text style={{ color: colors.text, fontSize: typeScale.title, fontWeight: weight.strong }} numberOfLines={1} testID="org-detail-name">{sel ? dept?.name : orgText('users.departmentOverview')}</Text>
           </View>
           {dept && perms.canManage(dept.id) ? (
             <>
@@ -656,9 +665,13 @@ export function OrgDesktopPanel({ cfg, networkId, networkName, org, people, onCh
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }} testID="org-detail-children">
               {kids.map(k => (
                 <Pressable key={k.id} onPress={() => setSel(k.id)} testID={`org-detail-child-${k.id}`}
-                  style={state => [{ minWidth: 180, padding: spacing.md, borderRadius: radius.control, borderWidth: 1, borderColor: colors.border }, ((state as { hovered?: boolean }).hovered) ? { backgroundColor: colors.rowHover } : null]}>
-                  <Text style={{ color: colors.text, fontSize: typeScale.body }} numberOfLines={1}>{k.name}</Text>
-                  <Text style={{ color: colors.textMuted, fontSize: 11 }}>{totalMembers(org, k.id)} 人{leaderName(org, k, people) ? ` · 负责人 ${leaderName(org, k, people)}` : ''}</Text>
+                  style={state => [{ flexBasis: 164, flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 5, padding: spacing.md, borderRadius: radius.control, borderWidth: 1, borderColor: colors.border }, ((state as { hovered?: boolean }).hovered) ? { backgroundColor: colors.rowHover } : null]}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Ionicons name="folder-outline" size={16} color={colors.accent} />
+                    <Text style={{ flex: 1, minWidth: 0, color: colors.text, fontSize: typeScale.body, fontWeight: weight.medium }} numberOfLines={1}>{k.name}</Text>
+                    <Ionicons name="chevron-forward" size={14} color={colors.textMuted} />
+                  </View>
+                  <Text style={{ color: colors.textSecondary, fontSize: 12 }} numberOfLines={1}>{totalMembers(org, k.id)} 人{leaderName(org, k, people) ? ` · 负责人 ${leaderName(org, k, people)}` : ''}</Text>
                 </Pressable>
               ))}
             </View>

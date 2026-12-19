@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
+import { openExternal } from './open-external';
 import AliasAvatar from './AliasAvatar';
 import { fetchHubNodes, type HubConfig } from './api';
 import { colors, onThemeChange, radius, spacing } from './theme';
@@ -137,12 +138,29 @@ export function MemberDialog({ cfg, me, networkId, member, agentGroups, onClose,
   const tasksShown = ed.accessEditable && ed.tasks.supported;
   // 有任务权限(左栏)且右栏是授权清单 ⇒ 双栏;否则单栏,角色叠在授权上面(旧 Hub 没有任务权限时左栏只剩角色,空一大块)。
   const twoCol = ed.accessEditable && tasksShown;
+  const [showHelp, setShowHelp] = useState(false);
   const left = (
     <>
       {ed.acts.editRole ? <RoleSection ed={ed} /> : null}
       {tasksShown ? (
         <TaskAccessSection variant="desktop" mode={ed.tasks.mode} onModeChange={ed.tasks.setMode} projects={ed.tasks.projects} selection={ed.tasks.selection} onSelectionChange={ed.tasks.setSelection} role={ed.role} />
       ) : null}
+      <View style={styles.section}>
+        <Pressable testID="member-password-help" accessibilityRole="button" accessibilityState={{ expanded: showHelp }} aria-expanded={showHelp}
+          onPress={() => setShowHelp(open => !open)}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36 }}>
+          <Ionicons name="key-outline" size={15} color={colors.textSecondary} />
+          <Text style={styles.hint}>{tr('users.resetHelp')}</Text>
+          <Ionicons name={showHelp ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textSecondary} />
+        </Pressable>
+        {showHelp ? <>
+          <Text style={styles.hint} testID="member-password-help-text">{tr('users.resetExplain')}</Text>
+          <Pressable accessibilityRole="link" onPress={() => void openExternal('https://www.anet.sh/guide/cli').catch(() => {})}
+            style={{ minHeight: 36, justifyContent: 'center' }}>
+            <Text style={[styles.hint, { color: colors.accent }]}>{tr('users.resetGuide')}</Text>
+          </Pressable>
+        </> : null}
+      </View>
     </>
   );
   return (

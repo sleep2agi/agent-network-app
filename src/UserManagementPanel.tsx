@@ -44,11 +44,15 @@ export type PhoneMemberNav = {
 };
 
 /** hideOrg:一级栏「组织」里用 —— 部门树已经在左侧栏,人在部门里的管理在部门详情的「成员」页签;这里不再嵌一棵树(管理员 2026-11-15)。 */
-export default function UserManagementPanel({ cfg, me, networkId, phone, hideOrg }: { cfg: HubConfig; me: AuthMe | null; networkId: string | undefined; phone?: PhoneMemberNav; hideOrg?: boolean }) {
+type MemberSection = 'accounts' | 'departments' | 'agentGroups' | 'agentTeams';
+
+export default function UserManagementPanel({ cfg, me, networkId, phone, hideOrg, onChangePassword }: { cfg: HubConfig; me: AuthMe | null; networkId: string | undefined; phone?: PhoneMemberNav; hideOrg?: boolean; onChangePassword?: () => void }) {
   useTranslation();
   const [members, setMembers] = useState<NetworkMember[] | null>(null);
   const [loadError, setLoadError] = useState('');
   const [notice, setNotice] = useState('');
+  const [section, setSection] = useState<MemberSection>('accounts');
+  const [hasTeams, setHasTeams] = useState(false);
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<NetworkMember | null>(null);
   const [memberQuery, setMemberQuery] = useState('');
@@ -108,26 +112,74 @@ export default function UserManagementPanel({ cfg, me, networkId, phone, hideOrg
   if (phone && groupOpen && editingGroup) {
     return <GroupPage cfg={cfg} networkId={networkId} group={editingGroup === 'new' ? null : editingGroup} onDone={doneGroup} />;
   }
+  const sections: MemberSection[] = ['accounts'];
+  if (org && members && !hideOrg) sections.push('departments');
+  if (showWhenUsed(agentGroups)) sections.push('agentGroups');
+  if (hasTeams && members) sections.push('agentTeams');
+  const active = sections.includes(section) ? section : 'accounts';
+  const newAccount = (
+    <Pressable accessibilityRole="button" onPress={() => { setNotice(''); setCreating(true); }}
+      style={({ pressed }) => [styles.membersNew, pressed && styles.pressed]} testID="user-management-new">
+      <Ionicons name="add" size={18} color={colors.onAccent} />
+      <Text style={styles.btnPrimaryText}>{tr(phone ? 'users.newUser' : 'users.newAccount')}</Text>
+    </Pressable>
+  );
   return (
     <View testID="user-management" onLayout={e => setPanelWidth(e.nativeEvent.layout.width)}>
+      {!phone ? (
+        <View style={styles.directoryBar} testID="user-management-toolbar">
+          <View style={styles.directoryNav} accessibilityRole="tablist" accessibilityLabel={tr('users.memberSections')}>
+            {sections.map(key => {
+              const selected = active === key;
+              return (
+                <Pressable key={key} testID={`member-section-${key}`} accessibilityRole="tab"
+                  accessibilityState={{ selected }} aria-selected={selected}
+                  onPress={() => { setSection(key); setNotice(''); }}
+                  style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [
+                    styles.directoryTab, (hovered || pressed) && styles.memberRowActive, selected && styles.directoryActive,
+                  ]}>
+                  <Text style={[styles.directoryLabel, selected && styles.memberFilterTextOn]}>{tr(`users.${key}`)}</Text>
+                  {key === 'accounts' && members ? <Text style={styles.directoryCount} testID="user-management-count">{members.length}</Text> : null}
+                </Pressable>
+              );
+            })}
+          </View>
+          <View style={styles.directoryActions}>
+            {active === 'accounts' && onChangePassword ? (
+              <Pressable testID="user-management-my-password" accessibilityRole="button" onPress={onChangePassword}
+                style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) =>
+                  [styles.passwordButton, (pressed || hovered) && styles.memberRowActive]}>
+                <Ionicons name="key-outline" size={16} color={colors.textSecondary} />
+                <Text style={styles.passwordLabel}>{tr('users.myPassword')}</Text>
+              </Pressable>
+            ) : null}
+            {active === 'accounts' ? newAccount : null}
+            {active === 'agentGroups' ? (
+              <Pressable accessibilityRole="button" testID="agent-group-new" onPress={() => openGroup('new')}
+                style={({ pressed }) => [styles.membersNew, pressed && styles.pressed]}>
+                <Ionicons name="add" size={18} color={colors.onAccent} />
+                <Text style={styles.btnPrimaryText}>{tr('users.newGroup')}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
+      {phone || active === 'accounts' ? (
       <SettingsGroup
         footer={loadError ? `${tr('users.loadFailed')}: ${loadError}` : notice || tr('users.footer')}
         footerTone={loadError ? 'danger' : notice ? 'accent' : 'muted'}
         testID="user-management-members"
         separators={false}
       >
-        <View style={styles.membersHeader}>
+        {phone ? <View style={styles.membersHeader}>
           <View style={styles.membersHeading}>
             <Text accessibilityRole="header" style={styles.membersTitle} testID="settings-kit-group-title">{tr('users.members')}</Text>
             {members !== null ? <Text style={styles.membersCount} testID="user-management-count">{members.length}</Text> : null}
           </View>
-          <Pressable accessibilityRole="button" onPress={() => { setNotice(''); setCreating(true); }} style={({ pressed }) => [styles.membersNew, pressed && styles.pressed]} testID="user-management-new">
-            <Ionicons name="add" size={18} color={colors.onAccent} />
-            <Text style={styles.btnPrimaryText}>{tr('users.newUser')}</Text>
-          </Pressable>
-        </View>
-        <View style={styles.membersTools}>
-          <View style={[styles.memberSearch, searchFocused && styles.memberSearchFocused]}>
+          {newAccount}
+        </View> : null}
+        <View style={[styles.membersTools, !phone && styles.desktopTools]}>
+          <View style={[styles.memberSearch, !phone && panelWidth >= 760 && styles.wideSearch, searchFocused && styles.memberSearchFocused]}>
             <Ionicons name="search-outline" size={18} color={colors.textMuted} />
             <TextInput value={memberQuery} onChangeText={setMemberQuery} onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)} placeholder={tr('users.searchMembers')} accessibilityLabel={tr('users.searchMembers')} placeholderTextColor={colors.textMuted} autoCapitalize="none" autoCorrect={false} style={styles.memberSearchInput} testID="user-management-search" />
             {memberQuery ? <Pressable accessibilityRole="button" accessibilityLabel={tr('users.clearSearch')} onPress={() => setMemberQuery('')} style={styles.memberClear} testID="user-management-search-clear"><Ionicons name="close" size={18} color={colors.textMuted} /></Pressable> : null}
@@ -144,7 +196,7 @@ export default function UserManagementPanel({ cfg, me, networkId, phone, hideOrg
           <Text style={[styles.memberColumnText, styles.memberIdentity]}>{tr('users.member')}</Text>
           <Text style={[styles.memberColumnText, styles.memberRoleColumn]}>{tr('users.role')}</Text>
           <Text style={[styles.memberColumnText, styles.memberAccessColumn]}>{tr('users.agents')}</Text>
-          <View style={styles.memberAccessory} />
+          <View style={{ width: 44 }} />
         </View> : null}
         {members === null && !loadError ? (
           <SettingsRow label={tr('users.loading')} busy testID="user-management-loading" />
@@ -168,7 +220,7 @@ export default function UserManagementPanel({ cfg, me, networkId, phone, hideOrg
               accessibilityHint={editable ? tr('users.editMember', { name: m.display_name || m.username }) : undefined}
               disabled={!editable}
               onPress={editable ? () => openMember(m) : undefined}
-              style={({ pressed }) => [styles.memberRow, compactMembers && styles.memberRowCompact, pressed && styles.memberRowActive]}
+              style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [styles.memberRow, !phone && styles.desktopRow, compactMembers && styles.memberRowCompact, editable && (pressed || hovered) && styles.memberRowActive]}
             >
               <View style={styles.memberIdentity}>
                 <AliasAvatar alias={m.username} size={36} />
@@ -186,31 +238,34 @@ export default function UserManagementPanel({ cfg, me, networkId, phone, hideOrg
           );
         })}
       </SettingsGroup>
+      ) : null}
       {/* 2026-11-14「组织与权限」:Agent 分组有数据才出现(生产上 1 个分组、0 条授权)。 */}
       {showWhenUsed(agentGroups) ? (
-        <>
-          <SettingsGroup title={tr('users.agentGroups')} footer={tr('users.agentGroupsFooter')} testID="agent-groups">
+        phone || active === 'agentGroups' ? <>
+          <SettingsGroup title={phone ? tr('users.agentGroups') : undefined}
+            footer={(!phone && notice) || tr('users.agentGroupsFooter')} footerTone={!phone && notice ? 'accent' : undefined} testID="agent-groups">
             {agentGroups.map(g => (
               <SettingsRow key={g.group_id} label={g.name} value={tr('users.groupMembers', { count: g.member_count })} onPress={() => openGroup(g)} testID={`agent-group-row-${g.name}`} />
             ))}
           </SettingsGroup>
-          <SettingsButton label={tr('users.newGroup')} variant="plain" onPress={() => openGroup('new')} testID="agent-group-new" />
-        </>
+          {phone ? <SettingsButton label={tr('users.newGroup')} variant="plain" onPress={() => openGroup('new')} testID="agent-group-new" /> : null}
+        </> : null
       ) : null}
-      {org && members && !hideOrg ? (
+      {org && members && !hideOrg && (phone || active === 'departments') ? (
         phone ? (
           <SettingsGroup title={tr('users.org')} footer={tr('users.orgFooter')} testID="org-group">
             <SettingsRow label={tr('users.orgMembersDepts')} value={tr('users.orgCount', { count: org.departments.length })} onPress={() => setOrgOpen(true)} testID="org-open" />
           </SettingsGroup>
         ) : (
-          // 和上面几组同一个设置卡片(同宽、同左右边、同标题样式);面板自己不再画外框。
-          <SettingsGroup title={tr('users.org')} footer={tr('users.orgFooter')} separators={false} testID="org-group">
+          // Reuse the account card's margins and border.
+          <SettingsGroup separators={false} testID="org-group">
             <OrgDesktopPanel cfg={cfg} networkId={networkId} networkName={networkName} org={org} people={members} onChanged={reloadOrg} />
           </SettingsGroup>
         )
       ) : null}
-      {/* Agent 组织(#766):Agent 自己的团队树,紧跟人的组织架构;旧 Hub 只一行版本提示。 */}
-      {members ? <AgentTeamsSection cfg={cfg} networkId={networkId} me={me} people={members} phone={!!phone} /> : null}
+      {/* Keep availability loaded across switches. Older hubs do not expose teams. */}
+      {members ? <AgentTeamsSection cfg={cfg} networkId={networkId} me={me} people={members} phone={!!phone}
+        visible={!!phone || active === 'agentTeams'} onAvailable={phone ? undefined : setHasTeams} /> : null}
       {orgOpen && org && members ? (
         <OrgPhoneModal cfg={cfg} networkId={networkId} networkName={networkName} org={org} people={members} onChanged={reloadOrg} onClose={() => setOrgOpen(false)} />
       ) : null}
@@ -347,7 +402,7 @@ function NewUserDialog({ cfg, me, networkId, networks, onClose, onCreated }: {
   };
   return (
     <DialogFrame
-      title={tr('users.newUser')}
+      title={tr('users.newAccount')}
       closeLabel={tr('users.close')}
       onClose={onClose}
       testID="new-user-dialog"
@@ -622,6 +677,18 @@ function GroupPage({ cfg, networkId, group, onDone }: { cfg: HubConfig; networkI
 }
 
 const makeStyles = () => StyleSheet.create({
+  directoryBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm, marginHorizontal: spacing.md, marginBottom: spacing.md },
+  directoryNav: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 4, maxWidth: '100%' },
+  directoryTab: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: spacing.md, borderRadius: radius.control },
+  directoryActive: { backgroundColor: colors.tonalBg },
+  directoryLabel: { fontSize: 14, color: colors.textSecondary, fontWeight: '500' },
+  directoryCount: { color: colors.textSecondary, fontSize: 12, fontVariant: ['tabular-nums'] },
+  directoryActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap', maxWidth: '100%' },
+  passwordButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: spacing.md, backgroundColor: colors.card, borderRadius: radius.control, borderWidth: 1, borderColor: colors.border },
+  passwordLabel: { color: colors.text, fontSize: 13, fontWeight: '500' },
+  desktopTools: { paddingTop: spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' },
+  desktopRow: { minHeight: 58, paddingVertical: spacing.sm },
+  wideSearch: { width: 'auto', flexGrow: 1, flexShrink: 1, flexBasis: 260 },
   membersHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm, padding: spacing.lg, paddingBottom: spacing.md },
   membersHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   membersTitle: { color: colors.text, fontSize: 17, fontWeight: '600' },

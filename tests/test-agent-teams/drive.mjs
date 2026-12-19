@@ -108,7 +108,10 @@ async function desktop(theme, opts, body) {
     await win.locator(tid('org-access-tab-members')).click({ timeout: 10000 });
     // 2026-11-14:Agent 团队有数据才出现;旧 Hub(teams=null)整块不画。
     if (opts?.oldHub) await win.locator(tid('user-management-search')).waitFor({ timeout: 10000 });
-    else await win.locator(tid('team-group')).scrollIntoViewIfNeeded({ timeout: 10000 });
+    else {
+      await win.locator(tid('member-section-agentTeams')).click({ timeout: 10000 });
+      await win.locator(tid('team-group')).scrollIntoViewIfNeeded({ timeout: 10000 });
+    }
     await win.waitForTimeout(400);
   });
   if (win) await body({ where, win, step });
@@ -120,8 +123,15 @@ for (const theme of ['light', 'dark']) {
   await desktop(theme, { role: 'owner' }, async ({ where, win, step }) => {
     await step('layout', async () => {
       const cards = await win.evaluate(() => [...document.querySelectorAll('[data-testid="settings-kit-card"]')].map(e => { const r = e.getBoundingClientRect(); return { x: r.x, r: r.right, team: !!e.querySelector('[data-testid="team-desktop"]'), org: !!e.querySelector('[data-testid="org-desktop"]') }; }));
-      const team = cards.find(c => c.team), org = cards.find(c => c.org);
-      const order = await win.evaluate(() => { const a = document.querySelector('[data-testid="org-desktop"]'), b = document.querySelector('[data-testid="team-desktop"]'); return !!a && !!b && !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING); });
+      const team = cards.find(c => c.team);
+      await win.locator(tid('member-section-departments')).click();
+      const org = await win.locator(tid('org-group')).locator(tid('settings-kit-card')).evaluate(e => {
+        const r = e.getBoundingClientRect();
+        return { x: r.x, r: r.right };
+      });
+      const separate = !cards.some(c => c.org) && await win.locator(tid('team-group')).count() === 0;
+      await win.locator(tid('member-section-agentTeams')).click();
+      const order = await win.evaluate(() => { const a = document.querySelector('[data-testid="member-section-departments"]'), b = document.querySelector('[data-testid="member-section-agentTeams"]'); return !!a && !!b && !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING); });
       await win.locator(tid('team-tree-t_plat')).click();
       await win.waitForTimeout(300);
       const tree = await win.locator(tid('team-tree')).boundingBox(), detail = await win.locator(tid('team-detail')).boundingBox();
@@ -131,8 +141,8 @@ for (const theme of ['light', 'dark']) {
       const lead = await win.locator(`${tid('team-agent-n1')} ${tid('team-lead-badge')}`).count();
       const heads = (await win.locator(tid('team-heads')).innerText()).replace(/\s+/g, ' ');
       if (OUT) await win.screenshot({ path: `${OUT}/desktop-${theme}-teams.png` });
-      record(where, 'card under 组织架构, left tree + right detail, aligned', {
-        afterOrg: order, cardEdges: !!team && !!org && Math.abs(team.x - org.x) <= 0.5 && Math.abs(team.r - org.r) <= 0.5,
+      record(where, 'teams follow departments in navigation, left tree + right detail, aligned', {
+        afterOrg: order, separate, cardEdges: !!team && !!org && Math.abs(team.x - org.x) <= 0.5 && Math.abs(team.r - org.r) <= 0.5,
         sideBySide: !!tree && !!detail && tree.x + tree.width <= detail.x + 1 && Math.abs(tree.y - detail.y) <= 1,
         tree: treeIds.join() === 'team-tree-t_plat,team-tree-t_api,team-tree-t_ops,team-tree-__none',
         detail: name === '平台' && agentBoxes.length === 2 && lead === 1 && heads.includes('示例负责人') && heads.includes('示例节点1'),
@@ -175,7 +185,7 @@ for (const theme of ['light', 'dark']) {
   await desktop(theme, { role: 'owner', oldHub: true }, async ({ where, win, step }) => {
     await step('old-hub', async () => {
       // 2026-11-14「组织与权限」(#1432):Agent 团队有数据才出现,旧 Hub 不再留一行版本提示,整块不画。
-      record(where, 'old Hub: team block not rendered at all', { noGroup: (await win.locator(tid('team-group')).count()) === 0, noNote: (await win.locator(tid('team-old-hub')).count()) === 0, noPanel: (await win.locator(tid('team-desktop')).count()) === 0 });
+      record(where, 'old Hub: team block not rendered at all', { noTab: await win.locator(tid('member-section-agentTeams')).count() === 0, noGroup: (await win.locator(tid('team-group')).count()) === 0, noNote: (await win.locator(tid('team-old-hub')).count()) === 0, noPanel: (await win.locator(tid('team-desktop')).count()) === 0 });
     });
   });
 }

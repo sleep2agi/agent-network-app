@@ -282,6 +282,10 @@
       "kind": "stub",
       "secs": 60
     },
+    "org-accounts/drive.mjs": {
+      "kind": "stub",
+      "secs": 16
+    },
     "test-desktop-image-window/drive.mjs": {
       "kind": "stub",
       "secs": 20

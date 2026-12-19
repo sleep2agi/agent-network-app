@@ -233,14 +233,19 @@ for (const theme of ['light', 'dark']) {
     await win.setViewportSize({ width: 1440, height: 900 });
     await win.getByRole('button', { name: '设置分类 组织与权限' }).click({ timeout: 20000 });
     await win.locator(tid('org-access-tab-members')).click({ timeout: 10000 });
+    const membersCard = await win.locator(tid('user-management-members')).locator(tid('settings-kit-card')).evaluate(e => {
+      const r = e.getBoundingClientRect();
+      return { x: r.x, r: r.right };
+    });
+    await win.locator(tid('member-section-departments')).click();
     await win.locator(tid('org-desktop')).scrollIntoViewIfNeeded({ timeout: 10000 });
     await win.locator(tid('org-tree-d_infra')).click();
     await win.waitForTimeout(300);
     const name = (await win.locator(tid('org-detail-name')).innerText()).trim();
     const tree = await win.locator(tid('org-tree')).boundingBox(), detail = await win.locator(tid('org-detail')).boundingBox();
-    // 和上面成员那张设置卡片同左右边(同一种 SettingsGroup 卡片)。
+    // The department panel should line up with the accounts panel across tabs.
     const cards = await win.evaluate(() => [...document.querySelectorAll('[data-testid="settings-kit-card"]')].map(e => { const r = e.getBoundingClientRect(); return { x: r.x, r: r.right, org: !!e.querySelector('[data-testid="org-desktop"]') }; }));
-    const orgCard = cards.find(c => c.org), membersCard = cards.find(c => !c.org);
+    const orgCard = cards.find(c => c.org);
     if (OUT) await win.screenshot({ path: `${OUT}/desktop-${theme}-org.png` });
     record(where, 'left tree + right detail', {
       name: name === '军团基建', sideBySide: !!tree && !!detail && tree.x + tree.width <= detail.x + 1 && Math.abs(tree.y - detail.y) <= 1,

@@ -313,7 +313,7 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
                   nav={[
                     // 管理员 2026-11-15「组织架构图做好看一点，还需要有那种宣传效果」:侧栏第一项「架构图」。
                     { key: 'chart', label: t('agentOrg.showcase.nav'), icon: 'git-network-outline', selected: view === 'chart', onPress: () => setView('chart') },
-                    ...(p.renderMembers ? [{ key: 'members', label: t('agentOrg.membersTitle'), icon: 'shield-checkmark-outline' as const, selected: view === 'members', onPress: () => setView('members') }] : []),
+                    ...(p.renderMembers ? [{ key: 'members', label: t('agentOrg.memberAccounts'), icon: 'people-outline' as const, selected: view === 'members', onPress: () => setView('members') }] : []),
                   ]}
                   onMenu={(dept, x, y) => { openDeptMenu(dept, x, y, !pointerUi()); }}
                   summary={t('agentOrg.summary', { departments: data.departments.length, unowned: agentCount(placed, data, null) })}
@@ -403,7 +403,7 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
             </View>
           ) : p.fill && view === 'members' && p.renderMembers ? (
             <View style={{ flex: 1, minWidth: 0, minHeight: 0 }} testID="agent-org-members">
-              <View style={styles.detailHeadFill}><Text style={styles.title}>{t('agentOrg.membersTitle')}</Text></View>
+              <View style={styles.detailHeadFill}><Text style={styles.title}>{t('agentOrg.memberAccounts')}</Text></View>
               <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ padding: spacing.md }}>{p.renderMembers()}</ScrollView>
             </View>
           ) : showDetail ? (
@@ -583,7 +583,7 @@ function DepartmentEditor(p: { cfg: HubConfig; networkId: string; data: AgentOrg
 function DepartmentTree(p: { data: AgentOrgData; placed: PlacedAgent[]; focus: string | null | undefined; onFocus: (id: string | null) => void; onMenu?: (dept: Department | null, x: number, y: number) => void;
   /** 一级栏整页:列头带统计 / 新建,未归属置顶,可折叠,行更紧,树撑满列高。 */
   fill?: boolean; collapsed?: ReadonlySet<string>; onToggle?: (id: string) => void; summary?: string; onCreateRoot?: () => void;
-  title?: string; nav?: { key: string; label: string; icon: 'git-network-outline' | 'shield-checkmark-outline'; selected: boolean; onPress: () => void }[] }) {
+  title?: string; nav?: { key: string; label: string; icon: 'git-network-outline' | 'people-outline'; selected: boolean; onPress: () => void }[] }) {
   const { t } = useTranslation();
   const rows = flattenTree(orgTree(p.data), p.fill ? { collapsed: p.collapsed } : {});
   const unowned = agentCount(p.placed, p.data, null);

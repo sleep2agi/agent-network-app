@@ -991,7 +991,7 @@ export default function SettingsScreen({
         ) : (
         <ScrollView
           ref={paneScrollRef}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[styles.content, active === 'users' && !searching && { maxWidth: 1120 }]}
           showsVerticalScrollIndicator
           onScroll={e => rememberSettingsScroll(e.nativeEvent.contentOffset.y)}
           scrollEventThrottle={100}
@@ -1125,7 +1125,11 @@ export default function SettingsScreen({
                     </View>
                   </View>
                 )}
-                renderMembers={() => <UserManagementPanel cfg={cfg} me={authMe} networkId={me.networkId} />}
+                renderMembers={() => <UserManagementPanel key={orgAccessScope} cfg={cfg} me={authMe} networkId={me.networkId}
+                  onChangePassword={canChangePassword ? () => {
+                    setCategory('account');
+                    openPassword(true);
+                  } : undefined} />}
               />
             </View>
           ) : null}

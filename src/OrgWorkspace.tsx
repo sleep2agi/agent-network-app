@@ -1,7 +1,7 @@
 // 桌面左侧一级栏「组织」(管理员 2026-11-15「移到一级啊」):把设置里的「组织与权限」整页搬到主窗口,
 // 占满右侧(不要会话侧栏)。内容就是设置里那一页(OrgAccessPage:部门与 Agent / 成员与权限),
 // 身份(/api/auth/me)自己读一次,权限判断与设置页同一套(canManageUsers)。
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons } from './icons';
 import NodeDetailScreen from './NodeDetailScreen';
@@ -15,33 +15,39 @@ import AgentOrgScreen from './AgentOrgScreen';
 import UserManagementPanel from './UserManagementPanel';
 import OrgDeptPeople from './OrgDeptPeople';
 import { fetchAuthMe } from './user-admin-api';
-import { canManageUsers, type AuthMe } from './user-admin';
+import { canManageUsers, currentNetworkRow, pickDefaultNetworkId, type AuthMe } from './user-admin';
 import { mobileGlowActive } from './glow-mode';
 import { pointerUi } from './pointer-ui';
 
-export default function OrgWorkspace({ cfg, phone = false, onOpenScheduled, onOpenAgentChat }: { cfg: HubConfig; phone?: boolean; onOpenScheduled?: (request: ScheduleOpenRequest) => void; onOpenAgentChat?: (target: { alias: string; networkId?: string }) => void }) {
+type WorkspaceProps = { cfg: HubConfig; phone?: boolean; onChangePassword?: () => void; onOpenScheduled?: (request: ScheduleOpenRequest) => void; onOpenAgentChat?: (target: { alias: string; networkId?: string }) => void };
+export default function OrgWorkspace(props: WorkspaceProps) {
+  const { cfg } = props;
+  return <OrgScope key={JSON.stringify([cfg.profileId, cfg.serverUrl, cfg.networkId])} {...props} />;
+}
+
+function OrgScope({ cfg, phone = false, onOpenScheduled, onOpenAgentChat, onChangePassword }: WorkspaceProps) {
   useTranslation();
   // 管理员 2026-11-15「点击 AGENT,设置不了权限什么鬼」:点 Agent 行 → 在这一页里打开它的节点页(落在「权限」),
   // 左上「← 组织」回来。组织页不卸载(只藏起来),回来时部门、搜索、滚动位置都还在。
   const [openAlias, setOpenAlias] = useState<string | null>(null);
-  const [authMe, setAuthMe] = useState<AuthMe | null>(null);
-  const [networkId, setNetworkId] = useState<string | undefined>(cfg.networkId);
+  // Discard permissions and open editors when the login changes, without using a token as a React key.
+  const session = useMemo(() => ({}), [cfg.token]);
+  const [identity, setIdentity] = useState<{ session: object; me: AuthMe } | null>(null);
+  const authMe = identity?.session === session ? identity.me : null;
+  const networkId = cfg.networkId || pickDefaultNetworkId(authMe);
   const phoneScroll = useRef<ScrollView>(null);
   const scrollPhoneTop = () => { phoneScroll.current?.scrollTo({ y: 0, animated: false }); };
   useEffect(() => {
     let alive = true;
-    void fetchAuthMe(cfg).then((d: any) => {
-      if (!alive) return;
-      const net = d?.networks?.find((n: any) => n.network_id === cfg.networkId) ?? d?.networks?.[0];
-      setAuthMe(d ?? null);
-      setNetworkId(net?.network_id ?? cfg.networkId);
-    }).catch(() => { /* 读不到身份 ⇒ 按普通成员只读显示 */ });
+    void fetchAuthMe(cfg).then(me => {
+      if (alive) setIdentity({ session, me });
+    }).catch(() => { if (alive) setIdentity(null); });
     return () => { alive = false; };
-  }, [cfg]);
+  }, [cfg, session]);
   const canManage = canManageUsers(authMe, networkId);
   const openChat = onOpenAgentChat ? (alias: string) => onOpenAgentChat({ alias, networkId }) : undefined;
   const scope = `${cfg.serverUrl}|${authMe?.user?.user_id ?? ''}|${networkId ?? ''}`;
-  const networkName = (authMe as any)?.networks?.find((n: any) => n.network_id === networkId)?.network_name || networkId || '';
+  const networkName = currentNetworkRow(authMe, networkId)?.network_name || networkId || '';
   return (
     <View style={[styles.shell, mobileGlowActive() && { backgroundColor: 'transparent' }]} testID="org-workspace">
       {/* 管理员 2026-11-15「做的更好一下」:左边整条侧栏(标题「组织」+「成员与权限」+ 部门树),右边内容;不再套标题行和页签。 */}
@@ -56,7 +62,7 @@ export default function OrgWorkspace({ cfg, phone = false, onOpenScheduled, onOp
         ) : (
         <AgentOrgScreen cfg={cfg} networkId={networkId} phone={false} canManageStructure={canManage} fullWidth onOpenAgent={setOpenAlias} onOpenChat={openChat}
           title={t('nav.org')}
-          renderMembers={canManage ? () => <UserManagementPanel key={scope} cfg={cfg} me={authMe} networkId={networkId} hideOrg /> : undefined}
+          renderMembers={canManage ? () => <UserManagementPanel key={scope} cfg={cfg} me={authMe} networkId={networkId} hideOrg onChangePassword={onChangePassword} /> : undefined}
           renderPeople={canManage && networkId ? (deptId, onSelect) => <OrgDeptPeople key={scope} cfg={cfg} networkId={networkId} networkName={networkName} deptId={deptId} onSelect={onSelect} /> : undefined} />
         )}
       </View>

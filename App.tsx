@@ -1477,7 +1477,9 @@ function AppRoot() {
                   ) : screen.name === 'scheduled' ? (
                     <ScheduledTasksScreen key={screen.open ? `scheduled:${screen.open.seq}` : 'scheduled'} cfg={cfg} open={screen.open} onOpenChat={(alias, focusTaskId) => setScreen({ name: 'chat', alias, focusTaskId })} />
                   ) : screen.name === 'org' ? (
-                    <OrgWorkspace cfg={cfg} phone={layout === 'phone'} onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenAgentChat={target => setScreen({ name: 'chat', alias: target.alias, networkId: target.networkId })} />
+                    <OrgWorkspace cfg={cfg} phone={layout === 'phone'}
+                      onChangePassword={cfg.profileId === LOCAL_HUB_PROFILE_ID ? undefined : () => { requestSettingsDetail('changePassword'); setScreen({ name: 'settings' }); }}
+                      onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenAgentChat={target => setScreen({ name: 'chat', alias: target.alias, networkId: target.networkId })} />
                   ) : screen.name === 'messages' ? (
                     <MessagesScreen cfg={cfg} />
                   ) : screen.name === 'server' ? (
@@ -1816,7 +1818,13 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
   : screen.name === 'hubUsage' ? <HubUsageScreen cfg={cfg} desktop />
   : screen.name === 'hubProviders' ? <HubProviderManagementScreen cfg={cfg} />
   : screen.name === 'hubTokens' ? <HubTokenManagementScreen cfg={cfg} />
-  : screen.name === 'org' ? <OrgWorkspace cfg={cfg} onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenAgentChat={target => setScreen({ name: 'chat', alias: target.alias, networkId: target.networkId })} />
+  : screen.name === 'org' ? <OrgWorkspace cfg={cfg}
+      onChangePassword={cfg.profileId === LOCAL_HUB_PROFILE_ID ? undefined : () => {
+        void openSettingsWindow('account', 'changePassword').then(opened => {
+          if (!opened) { requestSettingsDetail('changePassword'); setScreen({ name: 'settings' }); }
+        });
+      }}
+      onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenAgentChat={target => setScreen({ name: 'chat', alias: target.alias, networkId: target.networkId })} />
   : screen.name === 'studio' ? <Suspense fallback={null}><StudioScreen cfg={cfg} externalAdapters={studioExternalAdapters} /></Suspense>
   : hubSectionForScreen(screen.name) ? <HubScopeScreen key={screen.name} section={hubSectionForScreen(screen.name)!} />
   : emptyScope === agentQueryScope(cfg) ? <FirstMessageRoute /> : (
