@@ -38,6 +38,17 @@ export function agyLoginRecovery(issue: AgyLoginIssue) {
 
 export const AGY_TERMINAL_LOGIN = 'agy login --no-browser';
 
+// A queued code or an old account heartbeat is not a sign-in confirmation.
+// Older Hubs may omit the echoed request id and operation.
+export function agyLoginConfirmed(requestId: unknown, result: {
+  ok?: boolean; request_id?: string; op?: string; status?: string; error?: string | null;
+} | null | undefined): boolean {
+  return typeof requestId === 'string' && requestId.trim().length > 0 &&
+    result?.status === 'done' && !result.error && result.ok !== false &&
+    (result.request_id === undefined || result.request_id === requestId) &&
+    (result.op === undefined || result.op === 'agy_login_submit');
+}
+
 // A foreground refresh can temporarily omit the node. Keep the original binding
 // for that case, but never transfer a live request to a different identity.
 export type AgyLoginTarget = { scope: object; nodeId: string | null };

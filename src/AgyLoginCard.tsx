@@ -4,7 +4,7 @@ import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, 
 import * as Clipboard from 'expo-clipboard';
 import { Text, TextInput } from './ui-text';
 import { fetchAgyLoginResult, startAgyLogin, submitAgyLoginCode, type HubConfig } from './api';
-import { AGY_TERMINAL_LOGIN, agyLoginProblem, agyLoginRecovery, agyLoginSession, currentAgyLoginTarget, type AgyLoginIssue, type AgyLoginSession, type AgyLoginTarget } from './agy-login-model';
+import { AGY_TERMINAL_LOGIN, agyLoginConfirmed, agyLoginProblem, agyLoginRecovery, agyLoginSession, currentAgyLoginTarget, type AgyLoginIssue, type AgyLoginSession, type AgyLoginTarget } from './agy-login-model';
 import type { AgyLoginDisplayState } from './chat-info-model';
 import { maskAgyAccount } from './agy-quota-model';
 import { useTranslation } from './i18n-react';
@@ -82,6 +82,7 @@ export function useAgyLoginDialog(cfg: HubConfig, alias: string, nodeId?: string
   const scope = useMemo(() => ({}), [cfg.serverUrl, cfg.profileId, cfg.username, cfg.token, cfg.networkId, alias]);
   const [target, setTarget] = useState<AgyLoginTarget | null>(null);
   const current = currentAgyLoginTarget(target, scope, nodeId);
+  const close = useCallback(() => setTarget(null), []);
   useEffect(() => {
     if (target && !current) setTarget(null);
   }, [target, current]);
@@ -89,7 +90,7 @@ export function useAgyLoginDialog(cfg: HubConfig, alias: string, nodeId?: string
     open: !!current,
     nodeId: current?.nodeId ?? undefined,
     show: () => setTarget({ scope, nodeId: nodeId ?? null }),
-    close: () => setTarget(null),
+    close,
   };
 }
 
@@ -112,7 +113,8 @@ export default function AgyLoginCard({
   const open = controlledOpen ?? internalOpen;
   const isSwitch = loginState === 'logged_in';
   const currentAccount = isSwitch ? maskAgyAccount(account) : null;
-  const [stage, setStage] = useState<'start' | 'idle' | 'submit'>('idle');
+  const [stage, setStage] = useState<'start' | 'idle' | 'submit' | 'complete'>('idle');
+  const complete = stage === 'complete';
   const [session, setSession] = useState<AgyLoginSession | null>(null);
   const [code, setCode] = useState('');
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -134,15 +136,45 @@ export default function AgyLoginCard({
     onClose?.();
   }, [controlledOpen, onClose, reset]);
 
+  // The node can confirm while the user is still in their browser. Only
+  // dismiss once the desktop window has been visible and focused for 3s.
+  useEffect(() => {
+    if (!open || !complete || Platform.OS !== 'web') return;
+    const seq = run.current;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const foreground = () => !document.hidden && document.hasFocus();
+    const cancel = () => clearTimeout(timer);
+    const schedule = () => {
+      cancel();
+      if (foreground()) timer = setTimeout(() => {
+        if (seq === run.current && foreground()) closeModal();
+      }, 3000);
+    };
+    window.addEventListener('focus', schedule);
+    window.addEventListener('blur', cancel);
+    document.addEventListener('visibilitychange', schedule);
+    schedule();
+    return () => {
+      cancel();
+      window.removeEventListener('focus', schedule);
+      window.removeEventListener('blur', cancel);
+      document.removeEventListener('visibilitychange', schedule);
+    };
+  }, [open, complete, closeModal]);
+
   const waitResult = useCallback(async (id: string, seq: number) => {
     const end = Date.now() + 60_000;
-    while (run.current === seq && Date.now() < end) {
+    while (run.current === seq) {
       const reply = await fetchAgyLoginResult(hub, id);
       if (run.current !== seq) return null;
       const result = value(reply);
       if (!(reply.kind === 'error' && reply.transient) &&
           (result?.error || (result?.status && !['pending', 'in_progress'].includes(result.status)))) return result;
-      await new Promise(resolve => setTimeout(resolve, POLL_MS));
+      // A suspended webview can resume after the deadline. Read the result
+      // of the original request before declaring a timeout. Never resubmit.
+      const remaining = end - Date.now();
+      if (remaining <= 0) break;
+      await new Promise(resolve => setTimeout(resolve, Math.min(POLL_MS, remaining)));
     }
     return { error: 'timeout' };
   }, [hub]);
@@ -216,8 +248,12 @@ export default function AgyLoginCard({
       if (run.current !== seq) return;
       const result = sent?.request_id ? await waitResult(sent.request_id, seq) : sent;
       if (run.current !== seq) return;
-      if (sent?.request_id && result?.status === 'done') {
-        closeModal(); onDone?.();
+      if (agyLoginConfirmed(sent?.request_id, result)) {
+        if (Platform.OS === 'web') {
+          reset();
+          setStage('complete');
+        } else closeModal();
+        onDone?.();
         return;
       }
       setProblem(agyLoginProblem(result?.error, sent?.request_id ? 'confirm' : 'submit'));
@@ -259,9 +295,9 @@ export default function AgyLoginCard({
             <View style={s.header}>
               <RuntimeLogo brand="antigravity" size={36} />
               <View style={s.copy}>
-                <Text style={s.title} accessibilityRole="header">{t(isSwitch ? 'agy.login.switchTitle' : 'agy.login.title')}</Text>
+                <Text style={s.title} accessibilityRole="header">{t(complete ? 'agy.login.success' : isSwitch ? 'agy.login.switchTitle' : 'agy.login.title')}</Text>
                 <Text style={s.subtitle} numberOfLines={1} ellipsizeMode="middle">{t('agy.login.target', { alias })}</Text>
-                {currentAccount ? (
+                {!complete && currentAccount ? (
                   <Text testID="agy-login-current" style={s.subtitle} numberOfLines={2}>
                     {t('agy.login.current', { account: currentAccount })}
                   </Text>
@@ -272,7 +308,18 @@ export default function AgyLoginCard({
                 <Ionicons name="close" size={20} color={colors.textSecondary} />
               </Pressable>
             </View>
-            {recovery === 'hub' ? (
+            {complete ? (
+              <View style={s.footer} testID="agy-login-complete">
+                <View style={s.row}>
+                  <Ionicons name="checkmark-circle" size={22} color={colors.running} />
+                  <Text accessibilityLiveRegion="polite" style={s.label}>{t('agy.login.confirmed')}</Text>
+                </View>
+                <Pressable testID="agy-login-finish" accessibilityRole="button" onPress={closeModal}
+                  style={({ pressed }) => [s.primary, pressed && s.pressed]}>
+                  <Text style={s.primaryText}>{t('agy.login.finish')}</Text>
+                </Pressable>
+              </View>
+            ) : recovery === 'hub' ? (
               <HubLoginHelp upgrade={problem === 'agy.login.upgrade'} onClose={closeModal} />
             ) : (
               <>
