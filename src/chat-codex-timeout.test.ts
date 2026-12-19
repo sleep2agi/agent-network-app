@@ -8,6 +8,15 @@ const current = `${prefix}任务超时（开始处理后连续 10 分钟无活�
 const blocked = `${prefix}上个任务超时，尚未确认结束。这条消息未提交给 Codex。请在节点上确认上个任务结束后再发送。`;
 const failed = { task_id: 'idem_test123', status: 'failed' };
 const parse = (result: string) => codexWaitNotice({ ...failed, result }, alias);
+const queued = `[${alias}] ${prefix}任务 idem_test123 在队列中等待 30 分钟仍未开始`;
+assert.deepEqual(parse(queued), { kind: 'codexQueue', seconds: 1800 });
+assert.deepEqual(parse(queued.replace('30 分钟', '1 秒').slice(alias.length + 3)), { kind: 'codexQueue', seconds: 1 });
+for (const other of ['前文' + queued, queued + ' 后文', queued.replace('idem_test123', 'other'), queued.replace(alias, 'Other'),
+  queued.replace('30 分钟', '0 分钟'), queued.replace('30 分钟', '30 小时')]) assert.equal(parse(other), null);
+for (const override of [{ status: 'replied' }, { late: true }, { runtime_submitted_at: 'now' }, { turn_id: 'started' },
+  { consumed_at: 'now' }, { stage: 'tool' }, { step_count: 2 }, { stage_steps: [{}] }, { steps: [{}] }]) {
+  assert.equal(codexWaitNotice({ ...failed, result: queued, ...override }, alias), null);
+}
 for (const message of [legacy, current, current.replace('任务超时', '任务 idem_test123 超时')]) {
   assert.deepEqual(parse(message), { kind: 'idle', seconds: 600 });
 }

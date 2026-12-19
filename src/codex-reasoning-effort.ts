@@ -59,7 +59,7 @@ export function isCodexModelPaletteRuntime(runtime: string | null | undefined): 
 export function parseCodexModelEfforts(
   raw: readonly string[] | null | undefined,
 ): Record<string, CodexReasoningEffort[]> {
-  const map: Record<string, CodexReasoningEffort[]> = {};
+  const map: Record<string, CodexReasoningEffort[]> = Object.create(null);
   if (!Array.isArray(raw)) return map;
   for (const entry of raw) {
     if (typeof entry !== 'string') continue;
@@ -115,4 +115,46 @@ export function codexModelChoices(
     out.unshift(cur);
   }
   return out;
+}
+
+// "persistent" occupies the same wire field as a normal tier. Never invent
+// support when a model did not advertise it, or send two competing flags.
+export function codexEffortOptions(
+  choices: readonly CodexReasoningEffort[], active: CodexReasoningEffort, prior?: CodexReasoningEffort,
+) {
+  const regular = choices.filter(choice => choice !== 'persistent');
+  const resume = regular.find(e => e === prior) ?? regular.find(e => e === DEFAULT_CODEX_REASONING_EFFORT) ?? regular[0];
+  return { regular, resume, on: active === 'persistent', visible: choices.includes('persistent') || active === 'persistent' };
+}
+
+type CodexConfigStatus = 'pending' | 'applied' | 'rejected' | 'superseded';
+export type CodexChange = { effort: CodexReasoningEffort } | { model: string };
+export type PendingCodexChange = {
+  nodeId: string; revision: number; hot: boolean; updateId?: string; target: CodexChange;
+};
+
+// The Hub write only queues a command. Require this node's value and, when
+// available, this write's terminal acknowledgment. Hot writes can keep the revision.
+export function codexChangeStatus(
+  view: { node_id: string; config_revision: number; flags?: Record<string, unknown>; model?: string | null;
+    last_update?: { update_id?: string | null; status?: string | null; terminal?: boolean } | null } | null,
+  expected: PendingCodexChange,
+): CodexConfigStatus {
+  if (!view || view.node_id !== expected.nodeId || !Number.isSafeInteger(view.config_revision)
+    || view.config_revision < expected.revision) return 'pending';
+  const last = view.last_update;
+  if (expected.updateId) {
+    if (last?.update_id !== expected.updateId) {
+      return last?.terminal && view.config_revision > expected.revision ? 'superseded' : 'pending';
+    }
+    if (!last.terminal) return 'pending';
+    if (last.status === 'rejected' || last.status === 'timeout' || last.status === 'failed') return 'rejected';
+    if (last.status !== 'applied') return 'pending';
+  }
+  if (!expected.hot && view.config_revision === expected.revision) return 'pending';
+  const target = expected.target;
+  const matches = 'effort' in target
+    ? view.flags?.modelReasoningEffort === target.effort
+    : view.model === target.model;
+  return matches ? 'applied' : 'pending';
 }

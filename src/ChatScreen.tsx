@@ -230,6 +230,9 @@ import { CodexLoginModal } from './CodexLoginCard';
 import { extractCodexLoginProjection } from './codex-login-api';
 import { CodexQuotaBadge } from './CodexQuotaCard';
 import { extractCodexQuota, pickAccessibleColor, resolveCodexHeaderPillMode } from './codex-quota-model';
+import CodexComposerEffort from './CodexComposerEffort';
+import { useCodexComposerChange } from './use-codex-composer-change';
+import { isCodexModelPaletteRuntime, isCodexReasoningEffort, parseCodexModelEfforts, type CodexReasoningEffort } from './codex-reasoning-effort';
 import CodexModelSourcePicker, {
   CodexQuotaFallbackBar,
   useCodexQuotaClock,
@@ -1071,6 +1074,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       | 'codex_model_source'
       | 'codex_models'
       | 'codex_model_efforts'
+      | 'codex_hot_config_capable'
       | 'viewer_can'
       | 'config_snapshot'
     > | null;
@@ -4122,7 +4126,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     || activeModelWrite.kind === 'unconfirmed'
     || activeAgentWrite.kind === 'unconfirmed'
     || isCodexSourceWriteLocked(codexMutexScopeKey);
-  const nodeWriteBlocked = isNodeConfigWriteBlocked({
+  const codexWrite = useCodexComposerChange(cfg, effectiveScope, wantedNodeId ?? targetNode?.node_id ?? null, receiveEffectiveConfig);
+  const nodeWriteBlocked = codexWrite.pending || isNodeConfigWriteBlocked({
     writeBusy: nodeConfigWriteBusy || isCodexSourceWriteLocked(codexMutexScopeKey),
     variantWrite: variantWriteState,
     modelWrite: modelWriteState,
@@ -5879,6 +5884,38 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     && !!codexNodeId
     && (codexSourceProjection.switchCapable || codexSourceProjection.source !== null);
   codexUnifiedPickerRef.current = codexUnifiedPickerEnabled;
+  // Only a confirmed selection in this node's scope belongs in the folded composer.
+  // Changing this flag never interrupts the turn already in progress.
+  const effortNode = codexNodeId && codexActiveNode?.node_id === codexNodeId ? codexActiveNode : null;
+  const effortView = codexWrite.before ?? (codexNodeId && effectiveEntry?.config?.node_id === codexNodeId ? effectiveEntry.config : null);
+  const effortModel = (effortView?.model || codexDisplayedModel || '').trim();
+  const effortEntries = effortView?.codex_model_efforts ?? effortNode?.codex_model_efforts;
+  const activeEffort = !!codexNodeId && isCodexModelPaletteRuntime(effortView?.runtime ?? effortNode?.runtime ?? resolvedRuntime)
+    ? (effortView ? effortView.flags : effortNode?.config_snapshot?.flags)?.modelReasoningEffort : null;
+  const persistentSelected = activeEffort === 'persistent';
+  // Keep the previous tier across closing/reopening the picker, never across nodes or models.
+  const priorEffort = useRef<{ scope: object; model: string; value: CodexReasoningEffort } | null>(null);
+  useEffect(() => {
+    if (priorEffort.current?.scope !== effectiveScope || priorEffort.current.model !== effortModel) priorEffort.current = null;
+    if (isCodexReasoningEffort(activeEffort) && activeEffort !== 'persistent') {
+      priorEffort.current = { scope: effectiveScope, model: effortModel, value: activeEffort };
+    }
+  }, [effectiveScope, effortModel, activeEffort]);
+  const codexPrevious = priorEffort.current?.scope === effectiveScope && priorEffort.current.model === effortModel
+    ? priorEffort.current.value : undefined;
+  const effortCatalog = useMemo(() => parseCodexModelEfforts(effortEntries), [effortEntries]);
+  const showSourceEffort = !!effortModel && (persistentSelected || effortCatalog[effortModel]?.includes('persistent'));
+  const needsCodexRefresh = codexWrite.pending && !codexWrite.busy;
+  const persistentBadge = needsCodexRefresh ? (
+    <Text testID="composer-codex-unconfirmed" style={{ color: pillAccentColor, fontSize: 12, fontWeight: '600' }}>
+      {t('chat.persist.pending')}
+    </Text>
+  ) : persistentSelected ? (
+    <View testID="composer-codex-persistent" style={{ flexDirection: 'row', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+      <Ionicons name="infinite-outline" size={16} color={pillAccentColor} />
+      <Text style={{ color: pillAccentColor, fontSize: 12, fontWeight: '600' }}>{t('chat.persist.short')}</Text>
+    </View>
+  ) : null;
   const composerModelLabel = codexUnifiedPickerEnabled
     ? formatCodexComposerSummary({
         projection: codexSourceProjection,
@@ -5886,7 +5923,14 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         fallbackLabel: modelFixedByNode ? t('chat.modelFixed') : t('chat.modelSelect'),
       })
     : (footerDisplayModel || footerModel ? footerShortModel : (modelFixedByNode ? t('chat.modelFixed') : t('chat.modelSelect')));
-  const composerModelSpinning = activeModelWrite.kind === 'pending' || codexSourceSwitchState.kind === 'switching';
+  const codexPillDescription = needsCodexRefresh ? t('chat.persist.unconfirmed')
+    : persistentSelected ? t('chat.persist.title') : '';
+  const modelEntryLabel = codexPillDescription
+    ? t('chat.modelEntryA11y', { value: composerModelLabel + ' · ' + codexPillDescription })
+    : codexUnifiedPickerEnabled || footerDisplayModel
+      ? t('chat.modelEntryA11y', { value: codexUnifiedPickerEnabled ? composerModelLabel : footerDisplayModel || '' })
+      : t('chat.modelSheetOpen');
+  const composerModelSpinning = codexWrite.busy || activeModelWrite.kind === 'pending' || codexSourceSwitchState.kind === 'switching';
   const compactCodexComposerFallback = (paneWidth > 0 ? paneWidth : windowWidth) <= 340 || uiScale().fontMultiplier >= 1.15;
 
   const infoGroups = chatInfoGroups({
@@ -6008,6 +6052,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       desktop={desktop}
       safeBottom={composerInset}
       initialConfig={effectiveEntry?.config ?? null}
+      codexPrevious={codexPrevious}
+      codexWrite={codexWrite}
       node={targetNode}
       targetLoading={targetNodeLoading}
       targetError={switchState.kind === 'unsupported' || switchState.kind === 'error' ? switchState.message ?? '' : null}
@@ -7285,13 +7331,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             </Pressable>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={codexUnifiedPickerEnabled ? t('chat.modelEntryA11y', { value: composerModelLabel }) : (footerDisplayModel ? t('chat.modelEntryA11y', { value: footerDisplayModel }) : t('chat.modelSheetOpen'))}
+                  accessibilityLabel={modelEntryLabel}
                   testID="composer-model-entry"
                   onPress={toggleModelPalette}
                   style={({ pressed }: any) => [styles.desktopPillTouch, pressed && { opacity: 0.7 }]}
                 >
                   {({ hovered }: any) => (
-                    <View style={[styles.desktopModelPill, hovered && styles.desktopChipHover]}>
+                    <View style={[styles.desktopModelPill, persistentSelected && { maxWidth: 286 }, hovered && styles.desktopChipHover]}>
                       {composerModelSpinning ? (
                         <ActivityIndicator size={12} color={pillAccentColor} testID="composer-model-spinner" />
                       ) : (
@@ -7300,6 +7346,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                       <Text style={styles.desktopModelPillText} numberOfLines={1} ellipsizeMode="middle" testID="composer-model">
                         {codexUnifiedPickerEnabled ? composerModelLabel : (footerDisplayModel || footerModel ? footerShortModel : (modelFixedByNode ? t('chat.modelFixed') : t('chat.modelSelect')))}
                       </Text>
+                      {persistentBadge}
                       <Ionicons name="chevron-down" size={14} color={colors.textSecondary} />
                     </View>
                   )}
@@ -7507,7 +7554,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         <View style={styles.composerModelLeft}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={codexUnifiedPickerEnabled ? t('chat.modelEntryA11y', { value: composerModelLabel }) : (footerDisplayModel ? t('chat.modelEntryA11y', { value: footerDisplayModel }) : t('chat.modelSheetOpen'))}
+            accessibilityLabel={modelEntryLabel}
             onPress={toggleModelPalette}
             style={({ pressed }) => [styles.composerModelTouch, pressed && { opacity: 0.65 }]}
             testID="composer-model-entry"
@@ -7519,6 +7566,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               <Text style={styles.composerModelPillText} numberOfLines={1} ellipsizeMode="middle" testID="composer-model">
                 {codexUnifiedPickerEnabled ? composerModelLabel : (footerDisplayModel || footerModel ? footerShortModel : (modelFixedByNode ? t('chat.modelFixed') : t('chat.modelSelect')))}
               </Text>
+              {persistentBadge}
               <Ionicons name="chevron-down" size={14} color={colors.textSecondary} />
             </View>
           </Pressable>
@@ -7901,6 +7949,15 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           authorized={canSwitchCodexSource}
           canManageHubProviders={canManageCodexHubProviders}
           initialFocusGroup={codexSourcePickerFocus}
+          effortPending={codexWrite.pending}
+          officialModelWarning={persistentSelected ? model => effortCatalog[model] && !effortCatalog[model].includes('persistent')
+            ? t('chat.persist.incompatible') : null : undefined}
+          renderEffort={effortView && showSourceEffort ? locked => (
+            <CodexComposerEffort key={codexSourceScopeKey} write={codexWrite} id="codex-source-effort" view={effortView}
+              model={effortModel} entries={effortEntries} previous={codexPrevious}
+              hot={effortView.codex_hot_config_capable === true || effortNode?.codex_hot_config_capable === true}
+              disabled={locked || !canSwitchCodexSource || nodeWriteBlocked} />
+          ) : undefined}
           externalWriteLocked={nodeWriteBlocked}
           onOpenHubProviders={onOpenHubProviders}
           onSwitchOfficialModel={handleSwitchCodexOfficialModel}

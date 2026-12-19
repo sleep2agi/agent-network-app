@@ -19,6 +19,7 @@ function duration(ms: number) {
 
 function describeWait(notice: WaitNotice) {
   switch (notice.kind) {
+    case 'codexQueue': return [t('chat.peer.queueExpired'), t('chat.codexQueue.note', { time: duration(notice.seconds * 1000) })];
     case 'idle': return [t('chat.codexIdle.title'), t('chat.codexIdle.note', { time: duration(notice.seconds * 1000) })];
     case 'notSubmitted': return [t('chat.codexIdle.unsent'), t('chat.codexIdle.unsentNote')];
     case 'openCodeQueue': return [t('chat.openCodeWait.queue'), t('chat.openCodeWait.queueNote', { time: duration(notice.milliseconds) })];
@@ -30,7 +31,7 @@ function describeWait(notice: WaitNotice) {
 export default function ChatWaitNotice({ notice, original }: { notice: WaitNotice; original: string }) {
   useTranslation();
   const [expanded, setExpanded] = useState(false);
-  const waiting = notice.kind === 'idle' || notice.kind === 'openCodeReply';
+  const waiting = notice.kind === 'codexQueue' || notice.kind === 'idle' || notice.kind === 'openCodeReply';
   const prefix = notice.kind.startsWith('openCode') ? 'chat-opencode-wait' : 'chat-codex-wait';
   const [title, reason] = describeWait(notice);
   return (

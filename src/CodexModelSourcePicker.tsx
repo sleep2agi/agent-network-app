@@ -13,7 +13,7 @@
 //     Enter/Space select, Esc close + restore trigger focus (fallback to composer model trigger).
 //   - 10-theme WCAG 2.1 contrast: text/status ≥ 4.5:1 & opacity 1; icons/spinner/2px focus ring ≥ 3:1.
 //   - Explicit testIDs on every icon and status control for real DOM contrast & layout verification.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -366,6 +366,9 @@ export interface CodexModelSourcePickerProps {
   initialFocusGroup?: 'alternatives' | 'default';
   /** External write-lock mutex (e.g. ChatScreen model/variant/agent write lock). */
   externalWriteLocked?: boolean;
+  renderEffort?: (locked: boolean) => ReactNode;
+  effortPending?: boolean;
+  officialModelWarning?: (model: string) => string | null;
   onOpenHubProviders?: () => void;
   /** Optional same-source official model switch handler (uses fast hot model patch when already on official). */
   onSwitchOfficialModel?: (model: string) => Promise<boolean> | void;
@@ -405,6 +408,9 @@ export default function CodexModelSourcePicker({
   canManageHubProviders = false,
   initialFocusGroup = 'default',
   externalWriteLocked = false,
+  renderEffort,
+  effortPending = false,
+  officialModelWarning,
   onOpenHubProviders,
   onSwitchOfficialModel,
   readSnapshot,
@@ -445,6 +451,7 @@ export default function CodexModelSourcePicker({
   const [providerReloadTick, setProviderReloadTick] = useState(0);
   const [sameSourceBusyModel, setSameSourceBusyModel] = useState<string | null>(null);
   const [sameSourceError, setSameSourceError] = useState<string | null>(null);
+  useEffect(() => { if (effortPending) setSameSourceError(null); }, [effortPending]);
   const [refreshingUnconfirmed, setRefreshingUnconfirmed] = useState(false);
   const [liveMessage, setLiveMessage] = useState('');
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
@@ -728,6 +735,12 @@ export default function CodexModelSourcePicker({
       && projection.status === 'official_account'
       && onSwitchOfficialModel
     ) {
+      const warning = officialModelWarning?.(opt.model);
+      if (warning) {
+        setSameSourceError(warning);
+        setLiveMessage(warning);
+        return;
+      }
       setSameSourceBusyModel(opt.model);
       setLiveMessage(`正在切换模型 ${opt.model}`);
       try {
@@ -1282,7 +1295,7 @@ export default function CodexModelSourcePicker({
             </View>
           ) : null}
 
-          {externalWriteLocked && switchState.kind === 'idle' ? (
+          {externalWriteLocked && !effortPending && switchState.kind === 'idle' ? (
             <View
               style={[styles.noticeBanner, { backgroundColor: subtleBg, borderColor: colors.border }]}
               testID="codex-source-external-lock"
@@ -1326,6 +1339,9 @@ export default function CodexModelSourcePicker({
             keyboardShouldPersistTaps="handled"
             testID="codex-source-picker-scroll"
           >
+            {renderEffort && <View style={{ display: q ? 'none' : 'flex', marginBottom: 10 }}>
+              {renderEffort(isLocked || !effectiveAuthorized || projection.status === 'unconfirmed')}
+            </View>}
             {!showCatalog ? (
               <View testID="codex-source-current" style={styles.currentBlock}>
                 <View style={[styles.currentRow, { borderColor: colors.border }]}>
