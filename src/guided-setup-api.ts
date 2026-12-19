@@ -26,7 +26,7 @@ export async function askModel(raw: SetupModel, prompt: string, signal: AbortSig
 export function canSaveModel(cfg: HubConfig, model: SetupModel): boolean {
   try {
     const hub = new URL(cfg.serverUrl);
-    return !!cfg.networkId && !!model.key && !hub.username && !hub.password
+    return !model.saved && !!cfg.networkId && !!model.key && !hub.username && !hub.password
       && (hub.protocol === 'https:' || localHttp(hub, false))
       && new URL(model.baseUrl).protocol === 'https:';
   } catch { return false; }

@@ -179,7 +179,9 @@ async function run(state, width, height, theme) {
       await shot();
       await el('setup-template-entry').click();
       await el('setup-none').waitFor();
-      assert.equal(await el('setup-none').getAttribute('aria-checked'), 'true');
+      assert.equal(await el('setup-none').getAttribute('role'), 'tab');
+      assert.equal(await el('setup-none').getAttribute('aria-selected'), 'true');
+      assert.equal(await el('setup-api').getAttribute('aria-selected'), 'false');
       assert.equal(await el('setup-key').count(), 0);
       await el('setup-next').click();
       await el('setup-publish').click();

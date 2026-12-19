@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { withDeadline } from './deadline';
 
 type Job = 'plan' | 'create' | 'draft' | 'save' | 'send' | 'copy';
-const known = new Set(['bad_response', 'unavailable', 'credentials', 'target_changed']);
+const known = new Set(['bad_response', 'unavailable', 'credentials', 'provider_changed', 'target_changed']);
 
 export function useSetupJob() {
   const [busy, setBusy] = useState<Job | null>(null);

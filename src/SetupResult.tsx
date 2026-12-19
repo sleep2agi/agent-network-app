@@ -12,8 +12,9 @@ import { currentNetworkRow, firstAgentActions } from './user-admin';
 import type { Requirement } from './requirements-model';
 import type { GuideProps } from './GuidedSetupScreen';
 import { Action, Choice, Field, Heading, Note, Panel } from './GuidedSetupControls';
-import { addSetupProvider, askModel, canSaveModel, listTargets, matchesPlan, sendPlan } from './guided-setup-api';
-import { draftPrompt, handoff, type Plan, type SetupModel, type Target } from './guided-setup';
+import { generateSetup } from './setup-provider-api';
+import { addSetupProvider, canSaveModel, listTargets, matchesPlan, sendPlan } from './guided-setup-api';
+import { handoff, type Plan, type SetupModel, type Target } from './guided-setup';
 import { useSetupJob } from './use-setup-job';
 import HostSupervisorPickerScreen from './HostSupervisorPickerScreen';
 import CreateNodeWizardScreen from './CreateNodeWizardScreen';
@@ -105,7 +106,7 @@ export default function SetupResult({ cfg, row, plan, model, onOpenTask, onClose
     void run('draft', async signal => {
       const completed = [...results];
       for (let i = completed.length; i < plan.steps.length; i++) {
-        const answer = await askModel(model, draftPrompt(plan, completed), signal, 1800);
+        const answer = await generateSetup(cfg, model, { plan, previous: completed }, signal);
         if (signal.aborted) return;
         completed.push(answer);
         setResults([...completed]);

@@ -8,10 +8,15 @@ import { createDashboardRequestId, type HubConfig } from './api';
 import type { Requirement } from './requirements-model';
 import { taskScopeKey, updateTaskItems } from './task-board-store';
 import { Action, Choice, Field, Heading, Note, Panel } from './GuidedSetupControls';
-import { askModel, createPlan } from './guided-setup-api';
-import { containsCredential, normalizeModel, parsePlan, planPrompt, recipes, templatePlan, validPlan,
+import HubProviderManagementScreen from './HubProviderManagementScreen';
+import HubTokenManagementScreen from './HubTokenManagementScreen';
+import { useSetupDirectory, type SetupTool } from './use-setup-directory';
+import { generateSetup } from './setup-provider-api';
+import { createPlan } from './guided-setup-api';
+import { containsCredential, normalizeModel, parsePlan, recipes, templatePlan, validPlan,
   type Plan, type Recipe, type SetupModel } from './guided-setup';
-import SetupModelFields, { defaultModel, needsKey } from './SetupModelFields';
+import SetupModelFields from './SetupModelFields';
+import { initialSetupModel, needsKey } from './setup-providers';
 import SetupResult from './SetupResult';
 import { useSetupJob } from './use-setup-job';
 
@@ -28,9 +33,18 @@ export type GuideProps = {
 };
 
 export default function GuidedSetupScreen(props: GuideProps) {
+  const { serverUrl, profileId, token, username, networkId } = props.cfg;
+  const session = useMemo(() => createDashboardRequestId(), [serverUrl, profileId, token, username, networkId]);
+  return <GuidedSetupFlow key={session} {...props} />;
+}
+
+function GuidedSetupFlow(props: GuideProps) {
   const { cfg, onClose } = props;
   const scope = useMemo(() => ({ ...cfg }), [cfg.serverUrl, cfg.networkId, cfg.profileId, cfg.token, cfg.username]);
-  const [model, setModel] = useState<SetupModel | null>(props.preferTemplates ? null : defaultModel);
+  const [choice, setModel] = useState<SetupModel | null | undefined>(props.preferTemplates ? null : undefined);
+  const [tool, setTool] = useState<SetupTool | null>(null);
+  const catalog = useSetupDirectory(scope, tool);
+  const model = choice === undefined ? initialSetupModel(catalog.directory, scope.networkId ?? '') : choice;
   const [step, setStep] = useState(0);
   const [goal, setGoal] = useState('');
   const [recipe, setRecipe] = useState<Recipe | null>(null);
@@ -48,7 +62,14 @@ export default function GuidedSetupScreen(props: GuideProps) {
     setStep(to);
     scroll.current?.scrollTo({ y: 0, animated: false });
   }
+  function openTool(destination: SetupTool) {
+    // Leaving the form clears the temporary key. Reload the catalog on return.
+    if (model) setModel(model.saved || !choice ? undefined : { ...model, key: '' });
+    setError('');
+    setTool(destination);
+  }
   function back() {
+    if (tool) { setTool(null); return; }
     if (busy === 'plan') { cancel(); return; }
     if (!busy) step && !requestId ? go(step - 1) : onClose();
   }
@@ -56,7 +77,10 @@ export default function GuidedSetupScreen(props: GuideProps) {
     if (created) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
     return () => sub.remove();
-  }, [busy, step, requestId, created, onClose]);
+  }, [busy, step, requestId, created, onClose, tool]);
+
+  if (tool === 'providers') return <HubProviderManagementScreen cfg={scope} onBack={back} />;
+  if (tool === 'keys') return <HubTokenManagementScreen cfg={scope} onBack={back} />;
 
   if (created && plan) {
     return <SetupResult {...props} cfg={scope} row={created} plan={plan} model={ai ? normalized : null} />;
@@ -83,7 +107,7 @@ export default function GuidedSetupScreen(props: GuideProps) {
       if (!goal.trim() || containsCredential(goal, model?.key ?? '')) { setError('setup.err.goal'); return; }
       if (!normalized) { chooseTemplate(); return; }
       void run('plan', async signal => {
-        const result = await askModel(normalized, planPrompt(goal.trim()), signal);
+        const result = await generateSetup(scope, normalized, { goal: goal.trim() }, signal);
         const proposal = parsePlan(result, goal.trim(), normalized.key);
         if (!proposal) throw new Error('bad_response');
         return proposal;
@@ -125,7 +149,7 @@ export default function GuidedSetupScreen(props: GuideProps) {
       </View>
       <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={false}>
         <View style={[column, { gap: 13, paddingVertical: 12, paddingBottom: 24 }]}>
-          {step === 0 ? <SetupModelFields model={model} onChange={value => { setModel(value); setError(''); }}
+          {step === 0 ? <SetupModelFields model={model} {...catalog} networkId={scope.networkId ?? ''} onManage={openTool} onChange={value => { setModel(value); setError(''); }}
             onSkip={() => { setModel(null); go(1); }} /> : step === 1 ? <>
             <Heading>{t('setup.goalTitle')}</Heading>
             <Field id="goal" title={t('setup.goalHint')} placeholder={t('setup.prompt')} multiline maxLength={800}
@@ -136,7 +160,7 @@ export default function GuidedSetupScreen(props: GuideProps) {
                 detail={t('setup.' + r + '.goal')} selected={recipe === r}
                 onPress={() => { if (!busy) { setRecipe(r); setGoal(t('setup.' + r + '.goal')); setError(''); } }} />)}
             </View>
-            {normalized && <Note>{t('setup.toHost', { host: new URL(normalized.baseUrl).host })}</Note>}
+            {normalized && <Note>{t(normalized.saved?.viaHub ? 'setup.viaHub' : 'setup.toHost', { host: new URL(normalized.baseUrl).host })}</Note>}
           </> : plan && <>
             <Heading>{t('setup.reviewTitle')}</Heading>
             <Panel>

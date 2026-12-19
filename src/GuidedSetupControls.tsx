@@ -133,14 +133,14 @@ export function Choice({ id, label, selected, onPress, icon, detail, pill }: {
   );
 }
 
-export function Field({ id, title, hideLabel, ...input }: ComponentProps<typeof TextInput> & { id: string; title: string; hideLabel?: boolean }) {
+export function Field({ id, title, hideLabel, onFocus, ...input }: ComponentProps<typeof TextInput> & { id: string; title: string; hideLabel?: boolean }) {
   const [focus, setFocus] = useState(false);
   return (
     <View style={{ gap: 7 }}>
       {!hideLabel && <Text style={{ fontSize: 13, color: colors.textSecondary, fontWeight: '600' }}>{title}</Text>}
       <TextInput testID={'setup-' + id} accessibilityLabel={title} autoCorrect={false} autoCapitalize="none"
         autoComplete="off" importantForAutofill="no" placeholderTextColor={colors.textMuted} selectionColor={colors.accent}
-        onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
+        onFocus={event => { setFocus(true); onFocus?.(event); }} onBlur={() => setFocus(false)}
         style={{ color: colors.text, fontSize: 16, lineHeight: 22, minHeight: input.multiline ? 78 : 46,
           textAlignVertical: input.multiline ? 'top' : 'center', borderRadius: radius.control, paddingHorizontal: 13, paddingVertical: 11,
           backgroundColor: colors.card, borderWidth: 1, borderColor: focus ? colors.accent : colors.border }} {...input} />
