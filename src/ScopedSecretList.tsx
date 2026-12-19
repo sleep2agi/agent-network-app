@@ -14,14 +14,14 @@ type Props = {
   items: MergedSecretKey[];
   node: boolean;
   compact: boolean;
-  writing: boolean;
+  disabled: boolean;
   deleting: string | null;
   onRequestDelete: (key: string | null) => void;
   onConfirmDelete: (item: MergedSecretKey) => void;
 };
 
 /** Only names and their source reach this list. Inherited keys have no delete action. */
-export default function ScopedSecretList({ items, node, compact, writing, deleting, onRequestDelete, onConfirmDelete }: Props) {
+export default function ScopedSecretList({ items, node, compact, disabled, deleting, onRequestDelete, onConfirmDelete }: Props) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState(false);
@@ -37,6 +37,12 @@ export default function ScopedSecretList({ items, node, compact, writing, deleti
     onRequestDelete(null);
   };
   const searchable = items.length > PREVIEW_SIZE;
+  useLayoutEffect(() => {
+    if (!searchable) {
+      setQuery('');
+      setExpanded(false);
+    }
+  }, [searchable]);
   const filter = searchable ? query.trim().toUpperCase() : '';
   const matches = filter ? items.filter(item => item.key.includes(filter)) : items;
   const visible = expanded ? matches : matches.slice(0, PREVIEW_SIZE);
@@ -59,6 +65,7 @@ export default function ScopedSecretList({ items, node, compact, writing, deleti
           <TextInput testID="scoped-secret-search" accessibilityLabel={t('scopedSecrets.search')}
             onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
             value={query} onChangeText={updateQuery} autoCorrect={false} autoCapitalize="none"
+            onKeyPress={e => { if (e.nativeEvent.key === 'Escape') updateQuery(''); }}
             placeholder={t('scopedSecrets.search')} placeholderTextColor={colors.textMuted}
             style={{ flex: 1, minWidth: 0, minHeight: 44, fontSize: type.body, color: colors.text }} />
           {query ? (
@@ -112,13 +119,13 @@ export default function ScopedSecretList({ items, node, compact, writing, deleti
                         button.focus();
                       }
                     }}
-                    accessibilityLabel={t('scopedSecrets.deleteName', { name: item.key })} disabled={writing}
+                    accessibilityLabel={t('scopedSecrets.deleteName', { name: item.key })} disabled={disabled}
                     onPress={() => onRequestDelete(item.key)}
                     style={({ pressed, hovered }: any) => ({
                       flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs,
                       minHeight: compact ? 44 : 32, minWidth: 44, paddingHorizontal: spacing.sm, borderRadius: radius.item,
                       backgroundColor: hovered || pressed ? mixHex(colors.card, colors.failed, 0.09) : undefined,
-                      opacity: writing ? 0.45 : 1,
+                      opacity: disabled ? 0.45 : 1,
                     })}>
                     {({ pressed, hovered }: any) => {
                       const color = pressed || hovered ? colors.failed : colors.textSecondary;
@@ -151,11 +158,11 @@ export default function ScopedSecretList({ items, node, compact, writing, deleti
                     style={{ paddingHorizontal: spacing.md, minHeight: compact ? 44 : 34, justifyContent: 'center' }}>
                     <Text style={{ color: colors.textSecondary, fontSize: type.body }}>{t('scopedSecrets.cancel')}</Text>
                   </Pressable>
-                  <Pressable testID="scoped-secret-confirm-delete" accessibilityRole="button" disabled={writing}
+                  <Pressable testID="scoped-secret-confirm-delete" accessibilityRole="button" disabled={disabled}
                     accessibilityLabel={t('scopedSecrets.confirmDelete') + ' ' + item.key}
                     onPress={() => onConfirmDelete(item)}
                     style={({ pressed }) => ({ paddingHorizontal: spacing.md, minHeight: compact ? 44 : 34, justifyContent: 'center',
-                      borderRadius: radius.item, borderWidth: 1, borderColor: colors.failed, backgroundColor: colors.card, opacity: pressed ? 0.7 : 1 })}>
+                      borderRadius: radius.item, borderWidth: 1, borderColor: colors.failed, backgroundColor: colors.card, opacity: disabled ? 0.45 : pressed ? 0.7 : 1 })}>
                     <Text style={{ color: colors.failed, fontSize: type.body, fontWeight: '600' }}>{t('scopedSecrets.confirmDelete')}</Text>
                   </Pressable>
                 </View>

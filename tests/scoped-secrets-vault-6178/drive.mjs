@@ -37,6 +37,7 @@ function installVaultFixtures({
   externalSecretServer = false,
   initialVaultKeys = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY'],
   initialNodeKeys = ['EXISTING_NODE_KEY'],
+  pending = [],
   groups = {},
   initialGrants = [],
   alias = '通信牛测试',
@@ -129,8 +130,8 @@ function installVaultFixtures({
       if (window.__s6178.secretsMode === 'forbidden') return { __status: 403, ok: false };
       return { ok: true, grants: window.__s6178.initialGrants };
     }
-    if (p === `/api/nodes/${nodeId}/secret-requests`) {
-      return { ok: true, requests: [] };
+    if (p === `/api/nodes/${nodeId}/secrets`) {
+      return { ok: true, pending };
     }
     if (p === '/mcp') {
       let rpc = {};
@@ -383,6 +384,7 @@ try {
     const long = 'BUILD_' + 'A'.repeat(122);
     const { ctx, page, pageErrors } = await openNodeSecrets(browser, {
       viewport: { width, height }, themeMode, initialNodeKeys: [long, 'CLOUD_REGION', 'RELEASE_KEY'],
+      pending: width === 1664 ? [{key: 'PENDING_TEST'}] : [],
       initialVaultKeys: [long, 'CI_TEAM', 'DEPLOY_PROJECT'],
       groups: { [long]: 'CI', CI_TEAM: 'CI', DEPLOY_PROJECT: 'Deploy' },
     });
@@ -420,6 +422,29 @@ try {
         await id('vault-key-' + long).getAttribute('aria-checked') === 'true'
         && await id('vault-key-CI_TEAM').getAttribute('aria-checked') === 'false'
         && await page.evaluate(() => window.__s6178.grantWrites === 0) && pageErrors.length === 0);
+      if (width === 1664) {
+        const request = suffix => page.getByTestId('secret-request-PENDING_TEST-' + suffix);
+        await request('input').fill('synthetic-draft');
+        ck(tag, 'Request draft starts editable', await request('submit').isEnabled());
+        await id('vault-key-CI_TEAM').click();
+        await id('delete-CLOUD_REGION').click();
+        await id('confirm-delete').waitFor();
+        await page.evaluate(() => { window.__stubDelayMs = 1500; });
+        await id('vault-apply').click();
+        await id('vault-progress').waitFor({ timeout: 5000 });
+        const locked = await page.evaluate(() => {
+          const el = id => document.querySelector('[data-testid="scoped-secret-' + id + '"]');
+          return el('save')?.getAttribute('aria-disabled') === 'true'
+            && el('delete-CLOUD_REGION')?.getAttribute('aria-disabled') === 'true'
+            && !el('confirm-delete');
+        });
+        ck(tag, 'Batch grants cancel a pending deletion and lock manual writes', locked && await request('submit').isDisabled());
+        await page.evaluate(() => { window.__stubDelayMs = 0; });
+        await id('vault-progress').waitFor({state:'detached'});
+        await id('delete-CLOUD_REGION').waitFor();
+        ck(tag, 'Writes are available again when the batch ends', await id('save').isEnabled() && await id('delete-CLOUD_REGION').isEnabled()
+          && await request('submit').isEnabled() && await request('input').inputValue() === 'synthetic-draft');
+      }
     } finally {
       await ctx.close();
     }

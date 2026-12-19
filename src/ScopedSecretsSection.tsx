@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, View } from 'react-native';
+import { ActivityIndicator, Dimensions, Platform, Pressable, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import ScopedSecretList from './ScopedSecretList';
@@ -122,7 +122,7 @@ export default function ScopedSecretsSection(props: Props) {
 function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, secretsHotCapable, secretGrantsCapable, externalSecretServer, alias, configUpdateCapable, online }: Props) {
   const { t } = useTranslation();
   // Desktop split panes can be narrower than a phone in landscape.
-  const [panelWidth, setPanelWidth] = useState(0);
+  const [panelWidth, setPanelWidth] = useState(() => Dimensions.get('window').width);
   const compact = panelWidth < 580;
   const [showDetails, setShowDetails] = useState(false);
   const [snapshot, setSnapshot] = useState<SecretSnapshot | null>(null);
@@ -294,7 +294,9 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
       | { action: 'delete'; key: string; revision?: number },
     targetIndependent = false,
   ) => {
-    if (!supported || upgradeRequired || writeCtrl.current) return;
+    if (!supported || upgradeRequired || hardBlock || writeCtrl.current) return;
+    // A grant can start in another panel before this one renders the subscription update.
+    if (getBatchGrantSession(cfg)?.phase === 'running') return;
     listCtrl.current?.abort();
     listCtrl.current = null;
     const ctrl = new AbortController();
@@ -483,6 +485,7 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
       if (!mounted.current) return;
       setBatchSession(next);
       const nextPhase = next?.phase ?? null;
+      if (nextPhase === 'running') setDeleting(null);
       const prevPhase = prevSessionPhaseRef.current;
       prevSessionPhaseRef.current = nextPhase;
       if (vaultPickerAllowed && next && currentTargetId && next.targetIds.includes(currentTargetId)) {
@@ -734,7 +737,8 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
 
   const displayedKeys = snapshot ? mergeNodeSecretKeys(snapshot.keys, independentSnap?.keys ?? []) : [];
   const formEditable = secretFormEditable({ writing, hardBlock });
-  const saveDisabled = secretSaveDisabled({ writing, hardBlock });
+  // A background read leaves the form usable. Batch grants and manual changes share a revision.
+  const saveDisabled = secretSaveDisabled({ writing: writing || vaultBatchBusy, hardBlock });
   const listStatus = secretListStatusText(listState);
   const fieldStyle = (id: string) => ({
     borderWidth: 1,
@@ -755,7 +759,6 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
   const vaultNothingToCreate = Boolean(vaultGrantsState === 'ready' && vaultPreview && vaultPreview.toCreate === 0);
   const vaultSubmitDisabled = !vaultPickerAllowed
     || saveDisabled
-    || vaultBatchBusy
     || vaultGrantsBlocked
     || vaultTtlEval.hubTtlBlocked
     || vaultLegacyUnconfirmed
@@ -846,6 +849,9 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
           testID={`secret-request-${p.key}`}
           request={{ key: p.key, ...(p.label ? { label: p.label } : {}) }}
           phase={requestSaving === p.key ? 'saving' : 'idle'}
+          readOnly={hardBlock !== null}
+          readOnlyReason={hardBlock ? t(`scopedSecrets.${hardBlock}`) : undefined}
+          manualSaveDisabled={saveDisabled}
           onSave={v => {
             setRequestSaving(p.key);
             void runWrite({ action: 'put', key: p.key, value: v, ...(snapshot ? { revision: snapshot.revision } : {}) }).finally(() => setRequestSaving(null));
@@ -861,7 +867,7 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
           <Text style={{ color: colors.blocked, fontSize: type.small }}>{listStatus}</Text>
         </View>
       ) : snapshot ? (
-        <ScopedSecretList items={displayedKeys} node={!!nodeId} compact={compact} writing={writing}
+        <ScopedSecretList items={displayedKeys} node={!!nodeId} compact={compact} disabled={saveDisabled}
           deleting={deleting} onRequestDelete={setDeleting} onConfirmDelete={item => {
             if (item.independentOnly && independentSnap) {
               void runWrite({ action: 'delete', key: item.key, revision: independentSnap.revision }, true);
@@ -1156,11 +1162,11 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
                       ))}
                       {hiddenConfirmVaultKeyCount > 0 ? (
                         <Pressable onPress={() => setShowAllVaultConfirmKeys(true)} style={{ justifyContent: 'center' }}>
-                          <Text style={{ color: colors.accent, fontSize: 12 }}>展开其余 {hiddenConfirmVaultKeyCount} 把</Text>
+                          <Text style={{ color: colors.accent, fontSize: 12 }}>{t('scopedSecrets.moreSelected', { count: hiddenConfirmVaultKeyCount })}</Text>
                         </Pressable>
                       ) : showAllVaultConfirmKeys && selectedVaultKeys.length > 8 ? (
                         <Pressable onPress={() => setShowAllVaultConfirmKeys(false)} style={{ justifyContent: 'center' }}>
-                          <Text style={{ color: colors.textMuted, fontSize: 12 }}>收起</Text>
+                          <Text style={{ color: colors.textMuted, fontSize: 12 }}>{t('scopedSecrets.collapse')}</Text>
                         </Pressable>
                       ) : null}
                     </View>
@@ -1171,7 +1177,7 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
 
                   {singleSelectedVaultKey && vaultDescriptions[singleSelectedVaultKey] ? (
                     <Text testID={`scoped-secret-vault-desc-${singleSelectedVaultKey}`} style={{ color: colors.textSecondary, fontSize: type.small }}>
-                      用途说明：{vaultDescriptions[singleSelectedVaultKey]}
+                      {t('scopedSecrets.purpose', { description: vaultDescriptions[singleSelectedVaultKey] })}
                     </Text>
                   ) : null}
 
@@ -1322,20 +1328,20 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
                     >
                       <Text style={[buttonTextStyle('primary'), { textAlign: 'center', maxWidth: '100%' }]}>
                         {vaultBatchBusy
-                          ? '授权中…'
+                          ? t('scopedSecrets.granting')
                           : vaultGrantsState === 'error'
-                            ? '读不到现有授权'
+                            ? t('scopedSecrets.cannotReadGrants')
                             : vaultTtlEval.hubTtlBlocked
-                              ? '此 Hub 不支持有效期'
+                              ? t('scopedSecrets.noExpirySupport')
                               : vaultLegacyUnconfirmed
-                                ? '请先确认是否继续永久授权'
+                                ? t('scopedSecrets.confirmPermanent')
                                 : vaultHasConflictOnly
-                                  ? '这个名字已被占用，请换个名字'
+                                  ? t('scopedSecrets.aliasTaken')
                                   : vaultNothingToCreate && vaultPreview
                                     ? formatBatchDisabledSubmitLabel(vaultPreview)
                                     : singleSelectedVaultKey
                                       ? t('scopedSecrets.grant')
-                                      : `确认授权（新增 ${vaultPreview?.toCreate ?? selectedVaultKeys.length} 项）`}
+                                      : t('scopedSecrets.confirmBatch', { count: vaultPreview?.toCreate ?? selectedVaultKeys.length })}
                       </Text>
                     </Pressable>
                     <ScopedActionButton

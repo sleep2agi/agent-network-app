@@ -47,8 +47,9 @@ try {
       if(window.__secretUnsupported)return envelope({ok:false,error:'scoped_secrets_upgrade_required'});
       if(args.action==='read')return envelope({ok:true,request_id:id,daemon_node_id:daemon.node_id,node_id:window.__secretNode,status:'succeeded',snapshot:{network_id:'net-sweep',daemon_node_id:daemon.node_id,node_id:window.__secretNode,revision:window.__secretRevision,activation:'next_start',keys:window.__secretKeys}});
       window.__secretNode=args.node_id??null;
-      if(args.action==='put'){assertNotRealKey(args.value);window.__secretRevision++;window.__secretKeys=[{key:args.key,source:args.node_id?'node':'daemon'}];}
-      if(args.action==='delete'){window.__secretRevision++;window.__secretKeys=[];}
+      if (args.action === 'delete' && window.__denyDelete) return envelope({ok:false,error:'secret_admin_required'});
+      if(args.action==='put'){assertNotRealKey(args.value);window.__secretRevision++;window.__secretKeys.push({key:args.key,source:args.node_id?'node':'daemon'});}
+      if(args.action==='delete'){window.__secretRevision++;window.__secretKeys=window.__secretKeys.filter(k=>k.key!==args.key);}
       return envelope({ok:true,request_id:id,status:'pending'});
     };
     function assertNotRealKey(value){if(value!=='TEST-ONLY-ui-1053')throw Error('fixture accepts only synthetic key');}
@@ -115,6 +116,29 @@ try {
   await search.fill('cloud');
   assert.equal(await page.getByTestId('scoped-secret-confirm-delete').count(), 0);
   assert.equal(await page.evaluate(() => window.__secretCalls.filter(c => c.action === 'secret_delete').length), 0); passed++;
+  await search.press('Escape');
+  assert.equal(await search.inputValue(), ''); passed++;
+  const action = suffix => page.getByTestId('scoped-secret-' + suffix);
+  for (const key of ['CLOUD_KEY_0', 'CLOUD_KEY_1']) {
+    await search.fill(key);
+    await action('delete-' + key).click();
+    await action('confirm-delete').click();
+    await action('row-' + key).waitFor({state:'detached'});
+  }
+  assert.equal(await search.count(), 0);
+  await action('name').fill('TEST_REPLACEMENT');
+  await action('value').fill('TEST-ONLY-ui-1053');
+  await action('save').click();
+  await search.waitFor();
+  assert.equal(await search.inputValue(), '');
+  assert.equal(await page.locator('[data-testid^="scoped-secret-row-"]').count(), 8); passed++;
+  await page.evaluate(() => { window.__denyDelete = true; });
+  await search.fill('vendor');
+  await remove.click();
+  await action('confirm-delete').click();
+  await action('notice').getByText(/owner/).waitFor();
+  assert.equal(await remove.getAttribute('aria-disabled'), 'true');
+  assert.equal(await action('save').getAttribute('aria-disabled'), 'true'); passed++;
   await page.evaluate(()=>window.__secretUnsupported=true);await page.getByTestId('scoped-secret-refresh').click();
   await page.getByTestId('scoped-secret-notice').getByText(/尚不支持密钥管理/).waitFor();
   assert.equal(await page.getByTestId('scoped-secret-save').getAttribute('aria-disabled'),'true');passed++;
@@ -124,7 +148,8 @@ try {
   await page.getByTestId('scoped-secret-name').fill('TEST_VENDOR_KEY');await page.getByTestId('scoped-secret-value').fill('TEST-ONLY-ui-1053');await page.getByTestId('scoped-secret-save').click();
   await page.getByTestId('scoped-secret-notice').getByText(/所属机器已确认保存/).waitFor();
   const last=await page.evaluate(()=>window.__secretCalls.filter(c=>c.action==='secret_put').at(-1));
-  assert.equal(last.id,'daemon-fixture');assert.equal(last.provider.node_id,null);assert.equal(last.revision,1);passed++;
+  // One initial write, two deletes and one replacement. The denied delete cannot advance the revision.
+  assert.equal(last.id,'daemon-fixture');assert.equal(last.provider.node_id,null);assert.equal(last.revision,4);passed++;
   assert((await page.getByTestId('scoped-secrets').innerText()).includes('这台机器'));passed++;
   await page.screenshot({path:'/output/daemon-secrets1053.png',fullPage:true});
   assert.deepEqual(errors,[]);passed++;
