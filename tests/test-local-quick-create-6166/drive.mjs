@@ -284,6 +284,21 @@ function quickCreateInit({ mode = 'light', style = 'neutral', fixture }) {
     return undefined;
   };
 
+  // Keep the sidebar and the delayed response in the same large network.
+  if (fixture.largeNetwork) {
+    const original = window.__routeOverride;
+    window.__routeOverride = (url, body, method) => {
+      const result = original(url, body, method);
+      if (url.pathname === '/api/status' && result?.sessions) {
+        for (let i = 1; i < 577; i++) result.sessions.push({
+          alias: 'Demo-' + i, node_id: 'demo-' + i, status: 'idle',
+          runtime: 'codex-app-server', updated_at: new Date().toISOString(),
+        });
+      }
+      return result;
+    };
+  }
+
   // Wrap Tauri invoke to stub local_daemon_scan_for_hub, local_daemon_install_for_hub, and dialog:open
   const origInvoke = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
@@ -340,6 +355,63 @@ const server = await serveExport(WEB);
 const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || findChromium(), headless: true });
 
 try {
+  // Simulate slow metadata without a wall-clock threshold. The form must be
+  // interactive even while the profile-wide alias list is still pending.
+  {
+    const ctx = await browser.newContext({ viewport: {width: 1360, height: 920}, locale: TEST_LOCALE });
+    const page = await ctx.newPage();
+    await page.addInitScript(initScript, { theme: 'light' });
+    await page.addInitScript(quickCreateInit, {
+      mode: 'light', style: 'warm-glow',
+      fixture: { daemons: [DAEMON_LOCAL_6], scan: LOCAL_SCAN_BASE, largeNetwork: true },
+    });
+    await page.goto(server.url, { waitUntil: 'domcontentloaded' });
+    const plus = page.getByTestId('agents-create-node').first();
+    await plus.waitFor({ state: 'visible' });
+    await page.evaluate(() => {
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      const qc = window.__qc;
+      qc.statusPending = false;
+      const gate = new Promise(resolve => { qc.releaseMetadata = resolve; });
+      window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+        if (cmd === 'local_daemon_scan_for_hub') {
+          qc.readIdentity = args?.identityOnly === true && !args.token;
+        }
+        if (cmd === 'plugin:http|fetch') {
+          const path = new URL(args.clientConfig.url).pathname;
+          if (path === '/api/status') {
+            qc.statusPending = true;
+            await gate;
+          }
+        }
+        return invoke(cmd, args);
+      };
+    });
+    await plus.click();
+    const list = page.getByTestId('quick-create-runtime-list');
+    await list.waitFor({ state: 'visible', timeout: 4500 });
+    const state = await page.evaluate(() => [window.__qc.readIdentity, window.__qc.statusPending]);
+    assert(state[0] && state[1], 'quick create reads local identity without credentials or waiting for status', state);
+    const radios = list.getByRole('radio');
+    const marks = list.locator('[data-testid^="quick-create-logo-"] svg');
+    assert(await radios.count() === 6 && await marks.count() === 6, 'all six runtimes have a local brand mark');
+    const name = page.getByTestId('quick-create-name-input');
+    await name.fill('demo-577');
+    const hydrated = page.waitForFunction(() => window.__qc.hydrated === true, undefined, { timeout: 4500 });
+    await page.evaluate(() => {
+      const before = window.__routeOverride;
+      window.__routeOverride = (url, ...args) => {
+        if (url.pathname === '/api/status') window.__qc.hydrated = true;
+        return before(url, ...args);
+      };
+      window.__qc.releaseMetadata();
+    });
+    await hydrated;
+    await shot(page, '00-quick-open-577.png');
+    assert(await name.inputValue() === 'demo-577', 'late status keeps an edited alias');
+    await ctx.close();
+  }
+
   console.log('=== DoD 1 & 2: Desktop 1280x900 Ready (5 items), 4/6 items, Legacy Only, More Expanded, Narrow 390x844 ===');
   {
     const { ctx, page } = await openQuickCreate(browser, {

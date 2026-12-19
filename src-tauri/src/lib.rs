@@ -1450,16 +1450,24 @@ async fn local_daemon_install() -> Result<String, String> {
 
 /// #5997：支持任意已登录 Hub（云端/团队/本地 Hub）的本机 daemon 扫描。
 #[tauri::command]
-fn local_daemon_scan_for_hub(
+async fn local_daemon_scan_for_hub(
     server_url: Option<String>,
     token: Option<String>,
     network_id: Option<String>,
+    identity_only: Option<bool>,
 ) -> Result<String, String> {
-    let session = match local_daemon::session_from_hub_args(server_url, token, network_id)? {
-        Some(s) => Some(s),
-        None => local_hub::local_daemon_session()?,
-    };
-    serde_json::to_string(&local_daemon::scan(session.as_ref())?).map_err(|error| error.to_string())
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        if identity_only == Some(true) {
+            return serde_json::to_string(&local_daemon::identity()?).map_err(|e| e.to_string());
+        }
+        let session = match local_daemon::session_from_hub_args(server_url, token, network_id)? {
+            Some(s) => Some(s),
+            None => local_hub::local_daemon_session()?,
+        };
+        serde_json::to_string(&local_daemon::scan(session.as_ref())?).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// #5997：支持任意已登录 Hub（云端/团队/本地 Hub）的本机 daemon 一键安装/启动，放入阻塞线程池。

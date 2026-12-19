@@ -764,9 +764,35 @@ fn collect_local_daemon_ids(daemon_dir: &Path) -> Vec<String> {
     ids
 }
 
+/// Identifying this computer must not start login shells or run package managers.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonIdentity {
+    pub supported: bool,
+    pub daemon_name: String,
+    pub profile_exists: bool,
+    pub node_id: Option<String>,
+    pub hostname: Option<String>,
+    pub local_daemon_ids: Vec<String>,
+}
+
+pub fn identity() -> Result<DaemonIdentity, String> {
+    let daemon_dir = daemon_root()?;
+    let profile_exists = daemon_profile_path(LOCAL_DAEMON_NAME)?.is_file();
+    Ok(DaemonIdentity {
+        supported: cfg!(any(unix, windows)),
+        daemon_name: LOCAL_DAEMON_NAME.into(),
+        profile_exists,
+        node_id: if profile_exists { node_id_from_profile(LOCAL_DAEMON_NAME) } else { None },
+        hostname: detect_local_hostname(),
+        local_daemon_ids: collect_local_daemon_ids(&daemon_dir),
+    })
+}
+
 pub fn scan(session: Option<&LocalHubSession>) -> Result<DaemonScan, String> {
     let daemon_dir = daemon_root()?;
-    let supported = cfg!(any(unix, windows));
+    let local = identity()?;
+    let supported = local.supported;
     let reason = if supported {
         None
     } else {
@@ -781,7 +807,6 @@ pub fn scan(session: Option<&LocalHubSession>) -> Result<DaemonScan, String> {
     } else {
         (None, None, None)
     };
-    let profile_exists = daemon_profile_path(LOCAL_DAEMON_NAME)?.is_file();
     let private_node = if supported { probe_private_node() } else { None };
     let agent_node = if supported { probe_private_agent_node() } else { None };
     let private_anet = if supported { probe_private_anet() } else { None };
@@ -806,12 +831,12 @@ pub fn scan(session: Option<&LocalHubSession>) -> Result<DaemonScan, String> {
         agent_node,
         agent_node_on_path,
         daemon_dir: daemon_dir.display().to_string(),
-        daemon_name: LOCAL_DAEMON_NAME.into(),
-        profile_exists,
-        node_id: if profile_exists { node_id_from_profile(LOCAL_DAEMON_NAME) } else { None },
+        daemon_name: local.daemon_name,
+        profile_exists: local.profile_exists,
+        node_id: local.node_id,
         hub_endpoint: session.map(|s| s.endpoint.clone()),
-        hostname: detect_local_hostname(),
-        local_daemon_ids: collect_local_daemon_ids(&daemon_dir),
+        hostname: local.hostname,
+        local_daemon_ids: local.local_daemon_ids,
     })
 }
 
@@ -1326,6 +1351,25 @@ fn start_detached_windows(node_exe: &Path, anet_path: &str, name: &str, log: &Pa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_create_identity_excludes_tool_inventory_and_session() {
+        let local = DaemonIdentity {
+            supported: true,
+            daemon_name: "local".into(),
+            profile_exists: true,
+            node_id: Some("node-1".into()),
+            hostname: Some("desktop".into()),
+            local_daemon_ids: vec!["node-1".into(), "node-2".into()],
+        };
+        assert_eq!(
+            serde_json::to_value(local).unwrap(),
+            serde_json::json!({
+                "supported": true, "daemonName": "local", "profileExists": true,
+                "nodeId": "node-1", "hostname": "desktop", "localDaemonIds": ["node-1", "node-2"]
+            })
+        );
+    }
 
     #[test]
     fn windows_daemon_start_uses_the_same_private_home_as_init() {

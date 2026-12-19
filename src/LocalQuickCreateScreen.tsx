@@ -18,6 +18,8 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import { randomUUID } from 'expo-crypto';
 import { Text, TextInput } from './ui-text';
+import RuntimeLogo from './RuntimeLogo';
+import { resolveRuntimeBrand } from './runtime-brand';
 import RuntimeSetupGuide from './RuntimeSetupGuide';
 import { GuideEntry } from './GuidedSetupControls';
 import { Ionicons } from './icons';
@@ -28,6 +30,7 @@ import {
   fetchHubHealthCapabilities,
   fetchNodeStatus,
   fetchScopedStatus,
+  peekCachedHubNodeNames,
   friendlyNetworkErrorText,
   type CreateNodeRequest,
   type HostSupervisorDaemon,
@@ -91,9 +94,9 @@ import { describeWindowsRuntimeRefusalError } from './windows-runtime-boundaries
 import WindowsCodexSetup from './WindowsCodexSetup';
 import {
   installLocalDaemonForHub,
-  scanLocalDaemonForHub,
+  readLocalDaemonIdentity,
   type LocalDaemonInstallReport,
-  type LocalDaemonScan,
+  type LocalDaemonIdentity,
 } from './local-daemon';
 import {
   classifyRuntimesForDaemon,
@@ -240,7 +243,7 @@ export default function LocalQuickCreateScreen({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [daemons, setDaemons] = useState<HostSupervisorDaemon[]>([]);
-  const [localScan, setLocalScan] = useState<LocalDaemonScan | null>(null);
+  const [localScan, setLocalScan] = useState<LocalDaemonIdentity | null>(null);
   const [existingAliases, setExistingAliases] = useState<string[]>([]);
   const [selectedDaemonId, setSelectedDaemonId] = useState<string | null>(null);
   const [hostMenuOpen, setHostMenuOpen] = useState(false);
@@ -338,16 +341,24 @@ export default function LocalQuickCreateScreen({
     const targetScope = scopeKey;
     setLoading(true);
     setLoadError(null);
+    const current = () => aliveRef.current && seq === loadSeqRef.current && scopeKeyRef.current === targetScope;
+    // Names and operator capabilities hydrate independently. Never use a cached
+    // host or a previous account's permissions to decide where we can create.
+    setAuthMe(undefined);
+    setExistingAliases(peekCachedHubNodeNames(cfg));
+    void fetchAuthMe(cfg).catch(() => null).then(me => {
+      if (current()) setAuthMe(me);
+    });
+    void fetchScopedStatus(cfg).catch(() => null).then(status => {
+      if (!current() || submittingRef.current || !Array.isArray(status?.sessions)) return;
+      setExistingAliases(status.sessions.map(s => s.alias).filter((a): a is string => typeof a === 'string' && a.trim().length > 0));
+    });
     try {
-      const [supRes, statusRes, scanRes, meRes] = await Promise.all([
+      const [supRes, scanRes] = await Promise.all([
         fetchHostSupervisors(cfg),
-        fetchScopedStatus(cfg).catch(() => null),
-        isDesktopApp
-          ? scanLocalDaemonForHub({ serverUrl: cfg.serverUrl, token: cfg.token, networkId: cfg.networkId }).catch(() => null)
-          : Promise.resolve(null),
-        fetchAuthMe(cfg).catch(() => null),
+        isDesktopApp ? readLocalDaemonIdentity().catch(() => null) : Promise.resolve(null),
       ]);
-      if (!aliveRef.current || seq !== loadSeqRef.current || scopeKeyRef.current !== targetScope) return;
+      if (!current()) return;
       if (!supRes.ok) {
         const rawErr = supRes.error?.trim();
         setLoadError(
@@ -372,18 +383,11 @@ export default function LocalQuickCreateScreen({
         }
       }
       setLocalScan(scanRes);
-      setAuthMe(meRes);
-      const aliases = Array.isArray(statusRes?.sessions)
-        ? statusRes!.sessions.map(s => s.alias).filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
-        : [];
-      setExistingAliases(aliases);
     } catch (err) {
-      if (!aliveRef.current || seq !== loadSeqRef.current || scopeKeyRef.current !== targetScope) return;
+      if (!current()) return;
       setLoadError(friendlyNetworkErrorText(err, '暂时无法获取主机列表，请稍后重试'));
     } finally {
-      if (aliveRef.current && seq === loadSeqRef.current && scopeKeyRef.current === targetScope) {
-        setLoading(false);
-      }
+      if (current()) setLoading(false);
     }
   }, [cfg, isDesktopApp, scopeKey]);
 
@@ -1063,6 +1067,7 @@ export default function LocalQuickCreateScreen({
     idx: number,
   ) => {
     const selected = activeRuntime?.def.id === item.def.id && item.selectable;
+    const brand = resolveRuntimeBrand(item.def.id);
     const focusKey = `rt:${item.def.id}`;
     const isFocused = focusedKey === focusKey;
     const reasonText = item.selectable ? null : shortUnavailableRuntimeReason(item);
@@ -1106,6 +1111,11 @@ export default function LocalQuickCreateScreen({
             isFocused && insetFocusRingStyle(palette.focusRing),
           ]}
         >
+          {brand && (
+            <View testID={`quick-create-logo-${item.def.id}`} style={styles.runtimeLogo} aria-hidden>
+              <RuntimeLogo brand={brand} size={20} />
+            </View>
+          )}
           <View style={[styles.runtimeRowMain, isNarrow && !item.selectable && styles.runtimeRowMainNarrow]}>
             <Text
               style={[
@@ -2758,6 +2768,12 @@ const makeStyles = () => StyleSheet.create({
   },
   runtimeRowHover: {
     backgroundColor: colors.rowHover,
+  },
+  runtimeLogo: {
+    width: 22,
+    height: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   runtimeRowMain: {
     flex: 1,
