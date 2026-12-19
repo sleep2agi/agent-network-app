@@ -32,6 +32,10 @@ check('delivery alone is unconfirmed', !hasStarted(group({ ...sample, queue: und
 check('receipt is discarded after submission or cancellation', !readQueueReceipt({...sample,runtime_submitted_at:at(0)}) && !readQueueReceipt({...sample,status:'cancelled'}));
 check('untrusted receipt data', !readQueueReceipt({...sample, queue:{...queue,waiting_ahead:-1}}) && !readQueueReceipt({...sample,queue:{...queue,reported_at:'invalid'}}));
 const removed: HubTask = { ...sample, status: 'failed', result: 'timeout', queue: { ...queue, phase: 'not_started' } };
+for (const outcome of ['requeued', 'transferred'] as const) {
+  const replaced = group({ ...removed, queue: { ...removed.queue!, outcome } });
+  check(outcome + ' is history, not waiting', replaced.recent.length === 1 && !replaced.queue.length);
+}
 check('retain confirmed removal beyond recent items', group(removed).queue[0]?.queue?.phase === 'not_started' && group(removed).recent.length === 0);
 check('late completion clears pending notice', !readQueueReceipt({ ...removed, status: 'replied' }) && !readQueueReceipt({ ...removed, consumed_at: at(0) }));
 const caption = taskCaption('检查这张图\n\n📎 附件 示例.jpg（image/jpeg）\n服务器路径: \nAPI: GET /api/files/0123456789abcdef\n第二行');

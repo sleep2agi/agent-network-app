@@ -6636,8 +6636,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             const queueNotice = queue && item.task_id ? (
               <TaskQueueNotice key={JSON.stringify([conversationKeyFor, item.task_id, queue.queued_at, queue.receipt_id])}
                 cfg={cfg} taskId={item.task_id} queue={queue} foreground={foreground}
+                replacement={item.status === 'failed' && item.to_node_id && item.network_id && item.to_name && item.content && item.expires_at
+                  ? { node_id: item.to_node_id, network: item.network_id, alias: item.to_name, content: item.content, expires: item.expires_at }
+                  : undefined}
                 original={queue.phase === 'not_started' ? (item.result ?? item.reply) : undefined}
-                canAct={sender.isCurrentUser && !selectionMode && !!currentUsername && item.from_name === currentUsername}
+                canAct={sender.isCurrentUser && !item.from_node_id && !selectionMode && !!currentUsername && item.from_name === currentUsername}
                 refresh={() => readRound(limitRef.current)} />
             ) : null;
             // 微信式引用条:开头的「@作者: 文本」不进气泡,渲染成气泡下方的灰条

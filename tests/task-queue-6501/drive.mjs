@@ -23,13 +23,19 @@ function fixture({ language, theme, scenario }) {
     ...base, task_id, status: 'delivered', created_at: ago(age), delivered_at: ago(age), ...fields,
   });
   const node = { alias, node_id: 'n_sweep_a', runtime: 'codex-app-server', agent: 'agent-node:codex', status: 'working', updated_at: ago(0) };
+  const replacement = ['retry', 'transfer', 'expired', 'other'].includes(scenario);
   const queue = {
-    version: 1, phase: scenario === 'held' ? 'not_started' : scenario === 'late' ? 'delayed' : 'attention',
+    version: 1, phase: (replacement || scenario === 'held') ? 'not_started' : scenario === 'late' ? 'delayed' : 'attention',
     queued_at: ago(12), reported_at: ago(2), deadline_at: ago(scenario === 'late' ? 1 : -18),
     waiting_ahead: 1, guarded: scenario !== 'v1', receipt_id: 'c56eee4e-887a-44fe-9177-05dae2551751',
   };
   const current = row('q1', 12, { status: 'running', started_at: ago(12), queue });
-  if (scenario === 'held') Object.assign(current, { status: 'failed', completed_at: ago(1),
+  if (replacement) {
+    queue.actions = ['retry', 'transfer'];
+    Object.assign(current, { network_id: 'net-sweep', to_node_id: node.node_id, expires_at: ago(scenario === 'expired' ? 1 : -15) });
+    if (scenario === 'other') current.from_name = 'someone else';
+  }
+  if (replacement || scenario === 'held') Object.assign(current, { status: 'failed', completed_at: ago(1),
     result: '[示例-A] codex-app-server 错误: 任务 q1 在队列中等待 10 分钟仍未开始' });
   if (scenario === 'old') delete current.queue;
   if (scenario === 'claimed') current.consumed_at = ago(1);
@@ -40,10 +46,21 @@ function fixture({ language, theme, scenario }) {
   })];
   window.writes = [];
   window.__routeOverride = (u, body, method) => {
-    if (u.pathname === '/api/status') return { ok: true, sessions: [node] };
+    if (u.pathname === '/api/status') {
+      const target = { ...node, network_id: 'net-sweep', node_id: 'target', alias: '示例-B', status: 'idle' };
+      return { ok: true, sessions: scenario === 'transfer' ? [node, target,
+        ...Array.from({ length: 5 }, (_, i) => ({ ...target, alias: '示例-C' + i, node_id: 'extra-' + i })),
+        { ...target, alias: '忙碌', status: 'busy', node_id: 'busy' },
+        { ...target, alias: '其他网络', network_id: 'another', node_id: 'wrong' }] : [node] };
+    }
     if (u.pathname === '/api/nodes') return { ok: true, count: 1, nodes: [{ ...node, lifecycle_state: 'running' }] };
     if (method === 'POST' && u.pathname.startsWith('/api/task')) {
       window.writes.push([u.pathname, JSON.parse(body || '{}')]);
+      if (replacement && u.pathname === '/api/tasks/q1/queue/' + scenario) {
+        queue.outcome = scenario === 'transfer' ? 'transferred' : 'requeued';
+        delete queue.actions;
+        return { ok: true, task_id: 'replacement' };
+      }
       if (u.pathname === '/api/tasks/q1/queue/cancel') {
         current.status = 'cancelled';
         current.meta_json = JSON.stringify({ recalled: true, recalled_at: ago(0) });
@@ -86,7 +103,34 @@ async function check(scenario, width, height, theme, language = 'zh') {
       }
       await snap('first');
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      if (scenario === 'active') {
+      if (['retry', 'transfer', 'expired', 'other'].includes(scenario)) {
+        await id('task-queue-toggle').click();
+        if (scenario === 'expired' || scenario === 'other') {
+          assert.equal(await id('task-queue-retry').count(), 0);
+          assert.equal(await id('task-queue-transfer').count(), 0);
+        } else {
+          await id('task-queue-' + scenario).click();
+          if (scenario === 'transfer') {
+            const row = id('task-queue-recipient');
+            await row.first().waitFor();
+            assert.equal(await row.count(), 5);
+            await id('task-queue-more').click();
+            assert.equal(await row.count(), 1);
+            await id('task-queue-search').fill('示例-B');
+            await row.first().waitFor();
+            assert.equal(await row.count(), 1);
+            assert.equal(await row.first().innerText().then(text => text.includes('示例-B')), true);
+            await row.first().click();
+          }
+          await id('task-queue-send-once').waitFor();
+          assert.match(await id('task-queue-notice').innerText(), scenario === 'transfer' ? /示例-B/ : /示例-A/);
+          await snap('confirm');
+          assert.deepEqual(await page.evaluate(() => window.writes), []);
+          await id('task-queue-send-once').click();
+          await page.getByText(scenario === 'transfer' ? '已转交其他节点' : '已重新发送').first().waitFor();
+          assert.equal(await id('task-queue-send-once').count(), 0);
+        }
+      } else if (scenario === 'active') {
         await id('task-queue-keep').click();
         assert.equal(await id('task-queue-cancel').count(), 0);
         await id('task-queue-toggle').click();
@@ -101,7 +145,11 @@ async function check(scenario, width, height, theme, language = 'zh') {
       }
     }
     assert.deepEqual(await page.evaluate(() => window.writes), scenario === 'active' ?
-      [['/api/tasks/q1/queue/cancel', { receipt_id: 'c56eee4e-887a-44fe-9177-05dae2551751' }]] : []);
+      [['/api/tasks/q1/queue/cancel', { receipt_id: 'c56eee4e-887a-44fe-9177-05dae2551751' }]] :
+      ['retry', 'transfer'].includes(scenario) ? [['/api/tasks/q1/queue/' + scenario, {
+        receipt_id: 'c56eee4e-887a-44fe-9177-05dae2551751', confirm: true,
+        ...(scenario === 'transfer' ? { target_node_id: 'target' } : {}),
+      }]] : []);
     assert.deepEqual(errors, []);
     console.log('PASS', scenario, width, language);
   } catch (e) {
@@ -115,7 +163,9 @@ try {
   await check('active', 390, 844, 'light');
   await check('active', 320, 640, 'dark', 'en');
   await check('active', 1440, 900, 'dark');
-  for (const state of ['v1', 'late', 'held', 'peer', 'old', 'claimed']) await check(state, 390, 760, 'light');
+  await check('transfer', 390, 844, 'light');
+  await check('retry', 320, 640, 'dark');
+  for (const state of ['expired', 'other', 'v1', 'late', 'held', 'peer', 'old', 'claimed']) await check(state, 390, 760, 'light');
 } finally {
   await browser.close();
   await web.close();
