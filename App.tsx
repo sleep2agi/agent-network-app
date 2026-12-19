@@ -1062,6 +1062,8 @@ function AppRoot() {
   // 0.2.697 只挂在默认分支，桌面主窗口与独立聊天窗提前 return，导致桌面端点头像完全没反应。
   const profileCardHost = cfg ? (
     <ProfileCardHost
+      // A delayed profile response belongs to the screen that requested it.
+      key={JSON.stringify([cfg.profileId, cfg.serverUrl, cfg.networkId, screen.name, 'alias' in screen ? screen.alias : null])}
       cfg={cfg}
       onMessage={(alias: string) => setScreen({ name: 'chat', alias, networkId: cfg.networkId })}
       onOpenRules={(alias: string) => setScreen({ name: 'nodeDetail', alias, focusRules: true })}

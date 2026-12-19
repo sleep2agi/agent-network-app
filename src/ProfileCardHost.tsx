@@ -3,7 +3,11 @@
 // 入口：任何头像处调用 `requestProfileCard(alias, nodeId, anchorOrEvent)`（见 profile-card-bus.ts）。
 // 这样「聊天气泡头像 / 会话列表头像 / 组织架构节点头像」都不需要各自挂 Modal，
 // 也不会出现三个浮层同时存在的状态。
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { useWindowDimensions } from 'react-native';
+import { pointerUi } from './pointer-ui';
+import PhoneProfilePreview from './PhoneProfilePreview';
+import { degradedProfileCard } from './profile-card-model';
 import type { HubConfig } from './api';
 import { ProfileCardModal } from './ProfileCard';
 import { setProfileCardListener } from './profile-card-bus';
@@ -27,15 +31,30 @@ export default function ProfileCardHost({
     onOpenRules: alias => onOpenRules?.(alias),
   });
 
+  const { width } = useWindowDimensions();
+  const phone = width < 700 && !pointerUi();
+  const [expanded, setExpanded] = useState(false);
+
   useEffect(() => {
     if (!cfg) return;
-    setProfileCardListener(req => card.open(req.alias, req.nodeId, req.anchorRect));
+    setProfileCardListener(req => {
+      setExpanded(false);
+      card.open(req.alias, req.nodeId, req.anchorRect);
+    });
     return () => setProfileCardListener(null);
   }, [cfg?.serverUrl, cfg?.token, cfg?.networkId, card.open]);
 
+  const first = card.stack[0];
+  // The user can dismiss the request immediately, without waiting for the Hub.
+  const view = card.view ?? (phone && first && card.stack.length === 1
+    ? degradedProfileCard('no_profile', first) : null);
   return (
     <ProfileCardModal
-      view={card.view}
+      view={view}
+      preview={phone && !expanded && view ? (
+        <PhoneProfilePreview view={view} loading={!card.view} onClose={card.closeAll}
+          onDetails={() => setExpanded(true)} onMessage={card.actions.onMessage} />
+      ) : null}
       actions={card.actions}
       visible={card.visible}
       anchorRect={card.anchorRect}

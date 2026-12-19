@@ -36,6 +36,9 @@ const keys = (s: Partial<AgentRowMenuState>) => agentRowMenuItems({ ...base, ...
 
 ck('phone default: 标为未读 / 置顶 / 消息免打扰 / 复制名称 / 节点详情 / 不显示该对话, in that order',
   JSON.stringify(labels({})) === JSON.stringify(['标为未读', '置顶', '消息免打扰', '复制名称', '节点详情', '不显示该对话']), labels({}));
+ck('touch profile action is explicit and does not replace node details',
+  JSON.stringify(agentRowMenuItems({ ...base, profileLabel: 'View profile' }).slice(-3).map(item => item.key)) === JSON.stringify(['profile', 'detail', 'hide'])
+    && labels({ profileLabel: 'View profile' }).filter(label => label === 'View profile').length === 1);
 ck('unread → 标为已读', labels({ unread: true })[0] === '标为已读');
 ck('read → 标为未读', labels({ unread: false })[0] === '标为未读');
 ck('pinned → 取消置顶', labels({ pinned: true })[1] === '取消置顶');
