@@ -1,42 +1,65 @@
-// #6413 + #6414 (parent #6412, design #6410) — Standalone 500+ node deep-blue concentric-ring
-// Studio Panorama canvas component: team hover linkage, minimalist search & status filter,
-// outer-ring A/B star inspection (<=5 neighbor arcs & right-hand pair detail + permission card).
-import { memo, useCallback, useId, useMemo, useState } from 'react';
-import { Platform, Pressable, View, useWindowDimensions } from 'react-native';
-import Svg, {
-  Circle, Defs, Ellipse, G, Line, LinearGradient, Path, Polygon, RadialGradient, Rect, Stop, Text as SvgText,
-} from 'react-native-svg';
+// #6426 — Studio v4 Unified Observatory Prototype:
+//   1. Organic Continuous Galactic Starfield (eliminates segregated block/island borders; homologous
+//      low-saturation deep-space starlight + subtle far-field cosmetic stardust + cross-dept arcs).
+//   2. Hover / Touch-Move Floating Highlight (~38% gentle background dimming) + Frosted-Glass Summary Float-Card.
+//   3. Click 450ms Cubic Ease-Out Fly-In + Continuous 3-Stage Semantic Zoom (Out -> Mid -> In)
+//      + Right/Bottom Department Detail Drawer (Esc / click empty space / "Back to cosmos" smoothly returns).
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
+import Svg, { Circle, Defs, G, Line, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-studio';
 import type { OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
-import type { StudioMember } from './studio-model';
+import { parseStudioGradeRank, type StudioMember, type StudioRequirementItem } from './studio-model';
 import StudioPanoramaPairCard from './StudioPanoramaPairCard';
+import {
+  PANORAMA_3D_HOME_CAMERA,
+  PANORAMA_GRADE_RADIUS,
+  PANORAMA_PALETTE,
+  buildPanorama3DScene,
+  buildPanoramaClusterSummary,
+  clampPanorama3DCamera,
+  computeFlyInCameraForCluster,
+  computePanorama3DFocus,
+  hitTestPanorama3D,
+  projectPanorama3DFrame,
+  teamNodeToPanoramaDisc,
+  type Panorama3DCamera,
+  type Panorama3DFocusResult,
+  type PanoramaClusterSummary,
+  type PanoramaHomologousTint,
+  type ProjectedPanorama3DFrame,
+} from './studio-panorama-3d';
 import {
   EMPTY_PANORAMA_SELECTION,
   buildPanoramaPairSummary,
   buildPanoramaSelectionOverlay,
   nextPanoramaStarSelection,
-  pickPanoramaStar,
   swapPanoramaSelection,
   type PanoramaPairSelection,
   type PanoramaPermissionUiState,
 } from './studio-panorama-interaction';
 import {
-  PANORAMA_PALETTE, buildStudioPanoramaLayout, computePanoramaFocus,
-  type PanoramaStarStatus, type PanoramaStatusFilter, type PanoramaTeamDisc,
+  buildStudioPanoramaLayout,
+  classifyPanoramaStatus,
+  type PanoramaStarStatus,
+  type PanoramaStatusFilter,
+  type PanoramaTeamDisc,
 } from './studio-panorama-model';
 import { radius } from './theme';
 import { Text, TextInput } from './ui-text';
 
 const C = PANORAMA_PALETTE;
+const FLY_IN_DURATION_MS = 450;
 
 export interface StudioPanoramaCanvasProps {
   members: readonly StudioMember[];
   orgData?: OrgData | null;
   liveFlowEvents?: readonly OrgLiveFlowEvent[];
   liveFlowEdges?: readonly OrgLiveFlowEdge[];
+  requirements?: readonly StudioRequirementItem[];
   width?: number;
   height?: number;
   windowLabel?: string;
@@ -52,278 +75,1387 @@ export interface StudioPanoramaCanvasProps {
   permissionState?: PanoramaPermissionUiState;
   onSwapPair?: () => void;
   onSelectTeam?: (team: PanoramaTeamDisc) => void;
+  onInspectMember?: (nodeId: string) => void;
 }
 
-const starFill = (s: PanoramaStarStatus) =>
-  s === 'working' ? C.starWorking : s === 'idle' ? C.starIdle : s === 'fault' ? C.starFault : s === 'offline' ? C.bgMid : C.starOnline;
+type GlowSpriteKind = 'ice' | 'champagne' | 'periwinkle' | 'working' | 'idle' | 'fault';
 
-function discStyle(tm: PanoramaTeamDisc, active: boolean, dimmed: boolean) {
-  if (tm.tier === 'ungrouped') {
-    return { fill: C.discUngroupedFill, stroke: active ? C.starFocusRing : C.discUngroupedStroke, sw: active ? 1.4 : 1, text: active ? C.textPrimary : C.textMuted, op: dimmed ? 0.34 : active ? 0.96 : 0.78 };
-  }
-  if (tm.tier === 'micro') {
-    return { fill: C.discMicroFill, stroke: active ? C.starFocusRing : C.discMicroStroke, sw: active ? 1.4 : 1, text: active ? C.textPrimary : C.textSecondary, op: dimmed ? 0.34 : active ? 1 : 0.86 };
-  }
-  const prim = tm.tier === 'primary';
-  return {
-    fill: prim ? C.discPrimaryFill : C.discSecondaryFill,
-    stroke: active ? C.starFocusRing : prim ? C.discPrimaryStroke : C.discSecondaryStroke,
-    sw: active ? 1.9 : tm.rank === 0 ? 1.6 : prim ? 1.25 : 1.05,
-    text: C.textPrimary, op: dimmed ? 0.32 : 1,
+let cachedGlowSprites: Record<GlowSpriteKind, HTMLCanvasElement> | null = null;
+
+function getGlowSprites(): Record<GlowSpriteKind, HTMLCanvasElement> | null {
+  if (Platform.OS !== 'web' || typeof document === 'undefined') return null;
+  if (cachedGlowSprites) return cachedGlowSprites;
+
+  const makeSprite = (inner: string, mid: string, outer: string): HTMLCanvasElement => {
+    const cv = document.createElement('canvas');
+    cv.width = 64;
+    cv.height = 64;
+    const gctx = cv.getContext('2d');
+    if (gctx) {
+      const grad = gctx.createRadialGradient(32, 32, 0.8, 32, 32, 31);
+      grad.addColorStop(0, inner);
+      grad.addColorStop(0.28, mid);
+      grad.addColorStop(0.64, outer);
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      gctx.fillStyle = grad;
+      gctx.fillRect(0, 0, 64, 64);
+    }
+    return cv;
   };
+
+  cachedGlowSprites = {
+    ice: makeSprite('rgba(232, 242, 255, 0.92)', 'rgba(176, 208, 250, 0.34)', 'rgba(104, 152, 226, 0.07)'),
+    champagne: makeSprite('rgba(248, 241, 228, 0.90)', 'rgba(226, 210, 182, 0.30)', 'rgba(168, 152, 128, 0.06)'),
+    periwinkle: makeSprite('rgba(236, 239, 255, 0.90)', 'rgba(184, 196, 248, 0.32)', 'rgba(122, 138, 218, 0.07)'),
+    working: makeSprite('rgba(209, 250, 229, 0.96)', 'rgba(52, 211, 153, 0.46)', 'rgba(16, 185, 129, 0.10)'),
+    idle: makeSprite('rgba(254, 243, 199, 0.94)', 'rgba(251, 191, 36, 0.42)', 'rgba(245, 158, 11, 0.09)'),
+    fault: makeSprite('rgba(254, 226, 226, 0.96)', 'rgba(248, 113, 113, 0.45)', 'rgba(239, 68, 68, 0.10)'),
+  };
+  return cachedGlowSprites;
+}
+
+function starCoreColor(status: PanoramaStarStatus, tint: PanoramaHomologousTint): string {
+  if (status === 'working') return '#6EE7B7';
+  if (status === 'idle') return '#FCD34D';
+  if (status === 'fault') return '#FCA5A5';
+  if (status === 'offline') return '#475569';
+  if (tint === 'champagne') return '#EFE7D8';
+  if (tint === 'periwinkle') return '#E2E7FA';
+  return '#DCE8FA';
+}
+
+function gradePillPalette(gradeRank: number): { bg: string; border: string; text: string } {
+  if (gradeRank >= 4) {
+    return { bg: 'rgba(251, 191, 36, 0.18)', border: 'rgba(251, 191, 36, 0.48)', text: '#FDE68A' };
+  }
+  if (gradeRank === 3) {
+    return { bg: 'rgba(56, 189, 248, 0.18)', border: 'rgba(56, 189, 248, 0.45)', text: '#BAE6FD' };
+  }
+  if (gradeRank === 2) {
+    return { bg: 'rgba(52, 211, 153, 0.16)', border: 'rgba(52, 211, 153, 0.40)', text: '#A7F3D0' };
+  }
+  return { bg: 'rgba(148, 163, 184, 0.14)', border: 'rgba(148, 163, 184, 0.28)', text: '#CBD5E1' };
+}
+
+function statusDotColor(status: PanoramaStarStatus): string {
+  if (status === 'working') return '#34D399';
+  if (status === 'idle') return '#FBBF24';
+  if (status === 'fault') return '#F87171';
+  if (status === 'offline') return '#64748B';
+  return '#93C5FD';
+}
+
+function easeOutCubic(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return 1 - Math.pow(1 - c, 3);
+}
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const rr = Math.min(r, w * 0.5, h * 0.5);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
+function renderObservatoryCanvas2D(
+  ctx: CanvasRenderingContext2D,
+  frame: ProjectedPanorama3DFrame,
+  opts: {
+    dpr: number;
+    hoveredTeamId: string | null;
+    activeDrawerTeamId: string | null;
+    focusedMemberId: string | null;
+    baseFocus: Panorama3DFocusResult;
+    selection: PanoramaPairSelection;
+    selRelatedNodeIds: ReadonlySet<string>;
+    selActive: boolean;
+  },
+): void {
+  const { width, height } = frame;
+  const {
+    dpr,
+    hoveredTeamId,
+    activeDrawerTeamId,
+    focusedMemberId,
+    baseFocus,
+    selection,
+    selRelatedNodeIds,
+    selActive,
+  } = opts;
+
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+
+  // 1. Velvet midnight deep-space background (continuous single cosmos — ZERO segmented islands)
+  const bgGrad = ctx.createRadialGradient(
+    width * 0.48,
+    height * 0.48,
+    18,
+    width * 0.50,
+    height * 0.50,
+    Math.max(width, height) * 0.78,
+  );
+  bgGrad.addColorStop(0, '#081226');
+  bgGrad.addColorStop(0.54, '#050A17');
+  bgGrad.addColorStop(1, '#03060E');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, width, height);
+
+  // Ultra-subtle continuous Milky Way diagonal river wash (alpha <= 0.030, binds star-systems naturally)
+  const riverGrad = ctx.createLinearGradient(width * 0.06, height * 0.22, width * 0.94, height * 0.78);
+  riverGrad.addColorStop(0, 'rgba(148, 190, 248, 0.006)');
+  riverGrad.addColorStop(0.32, 'rgba(176, 208, 252, 0.026)');
+  riverGrad.addColorStop(0.66, 'rgba(210, 214, 246, 0.024)');
+  riverGrad.addColorStop(1, 'rgba(148, 190, 248, 0.006)');
+  ctx.fillStyle = riverGrad;
+  ctx.fillRect(0, 0, width, height);
+
+  // Broad overlapping homologous temperature washes (ice / champagne / periwinkle, <= 0.032 alpha -> 0)
+  for (const d of frame.domains) {
+    const rgb =
+      d.domain.tint === 'champagne'
+        ? '224, 210, 184'
+        : d.domain.tint === 'periwinkle'
+          ? '184, 198, 246'
+          : '168, 204, 248';
+    const r = Math.max(180, d.atmoR * 1.42);
+    const g = ctx.createRadialGradient(d.atmoX, d.atmoY, 4, d.atmoX, d.atmoY, r);
+    g.addColorStop(0, `rgba(${rgb}, 0.030)`);
+    g.addColorStop(0.50, `rgba(${rgb}, 0.012)`);
+    g.addColorStop(1, `rgba(${rgb}, 0)`);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(d.atmoX, d.atmoY, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 2. Far-field non-node cosmetic stardust specks
+  for (const ad of frame.ambientDust) {
+    if (ad.alpha <= 0.008) continue;
+    ctx.fillStyle = `rgba(206, 224, 250, ${ad.alpha.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(ad.x, ad.y, ad.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Restrained single-system hover ("其他不用highlight"): gently focus ONLY the hovered star-system itself
+  // without lighting up other star-systems/parent nodes/extra lines or applying heavy dimming contrast.
+  const isHoverHighlight = !selActive && baseFocus.isHoverOnly;
+  const isFilterHighlight = !selActive && baseFocus.active && !baseFocus.isHoverOnly;
+  const nonMatchDim = selActive ? 0.20 : isFilterHighlight ? 0.20 : isHoverHighlight ? 0.92 : 1.0;
+
+  // Soft celestial spotlight halo localized strictly behind the single hovered or flown-in star-system
+  const spotlightTeamId = hoveredTeamId ?? activeDrawerTeamId;
+  if (spotlightTeamId) {
+    const spotTeam = frame.teams.find(t => t.team.id === spotlightTeamId);
+    if (spotTeam) {
+      const isHoverSpot = hoveredTeamId === spotlightTeamId;
+      const haloR = Math.max(38, spotTeam.r * (isHoverSpot ? 1.24 : 1.45));
+      const hg = ctx.createRadialGradient(spotTeam.x, spotTeam.y, 2, spotTeam.x, spotTeam.y, haloR);
+      const peak = isHoverSpot ? 0.105 : 0.085;
+      hg.addColorStop(0, `rgba(125, 211, 252, ${peak})`);
+      hg.addColorStop(0.52, `rgba(56, 189, 248, ${(peak * 0.32).toFixed(3)})`);
+      hg.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = hg;
+      ctx.beginPath();
+      ctx.arc(spotTeam.x, spotTeam.y, haloR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // 3. Downward commander hierarchy threads (D4 -> D3 -> D2) — calm & steady on hover (no extra line highlight)
+  ctx.lineCap = 'round';
+  for (const he of frame.hierarchyEdges) {
+    const inFocusSubtree =
+      frame.focusedSubtreeTeamIds.size > 0
+      && (frame.focusedSubtreeTeamIds.has(he.toTeamId) || frame.focusedSubtreeTeamIds.has(he.fromTeamId));
+    let alpha = he.alpha;
+    if (selActive || isFilterHighlight) alpha *= 0.25;
+    else if (inFocusSubtree && frame.lodT > 0.2) alpha = Math.max(alpha, 0.32);
+
+    ctx.strokeStyle = `rgba(182, 206, 242, ${alpha.toFixed(3)})`;
+    ctx.lineWidth = he.kind === 'cmd-l1-l2' ? 0.85 : 0.72;
+    ctx.beginPath();
+    ctx.moveTo(he.x1, he.y1);
+    ctx.quadraticCurveTo(he.cx, he.cy, he.x2, he.y2);
+    ctx.stroke();
+  }
+
+  // 4. Sun <-> Actively Interacting Planet filaments + flowing pulse photons (no extra hover line boost or heavy dim)
+  for (const sp of frame.sunPlanetLinks) {
+    const hot =
+      (frame.focusedSubtreeTeamIds.has(sp.teamId) && frame.lodT > 0.15)
+      || (selActive && (selRelatedNodeIds.has(sp.sunNodeId) || selRelatedNodeIds.has(sp.planetNodeId)))
+      || (isFilterHighlight && baseFocus.highlightedNodeIds.has(sp.planetNodeId));
+    const dimMult =
+      !hot && (selActive || isFilterHighlight)
+        ? 0.16
+        : !hot && frame.focusedSubtreeTeamIds.size > 0 && frame.lodT > 0
+          ? 1 - 0.68 * frame.lodT
+          : 1.0;
+
+    const rgb = sp.kind === 'delivery' ? '251, 191, 36' : '56, 189, 248';
+    const baseLineAlpha = (hot ? 0.64 : 0.36) * dimMult;
+    if (baseLineAlpha <= 0.02) continue;
+
+    ctx.strokeStyle = `rgba(${rgb}, ${(baseLineAlpha * 0.35).toFixed(3)})`;
+    ctx.lineWidth = hot ? 2.4 : 1.7;
+    ctx.beginPath();
+    ctx.moveTo(sp.x1, sp.y1);
+    ctx.quadraticCurveTo(sp.cx, sp.cy, sp.x2, sp.y2);
+    ctx.stroke();
+
+    ctx.strokeStyle = `rgba(${rgb}, ${baseLineAlpha.toFixed(3)})`;
+    ctx.lineWidth = hot ? 1.08 : 0.78;
+    ctx.beginPath();
+    ctx.moveTo(sp.x1, sp.y1);
+    ctx.quadraticCurveTo(sp.cx, sp.cy, sp.x2, sp.y2);
+    ctx.stroke();
+
+    // Flowing photon pulse along active filament
+    const pulseAlpha = Math.min(1, (hot ? 0.95 : 0.74) * dimMult);
+    ctx.fillStyle = `rgba(${rgb}, ${(pulseAlpha * 0.30).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(sp.pulseX, sp.pulseY, hot ? 3.2 : 2.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = sp.kind === 'delivery' ? `rgba(254, 243, 199, ${pulseAlpha.toFixed(3)})` : `rgba(224, 242, 254, ${pulseAlpha.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(sp.pulseX, sp.pulseY, hot ? 1.35 : 1.05, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 5. Cross-department real collaboration light-arcs (never linked/highlighted by single-team hover)
+  for (const arc of frame.arcs) {
+    const involvesFocus =
+      frame.focusedSubtreeTeamIds.size > 0
+      && (frame.focusedSubtreeTeamIds.has(arc.fromTeamId) || frame.focusedSubtreeTeamIds.has(arc.toTeamId));
+    const involvesSel =
+      selActive && (selRelatedNodeIds.has(arc.fromNodeId) || selRelatedNodeIds.has(arc.toNodeId));
+
+    let mult = 1.0;
+    if (selActive && !involvesSel) mult = 0.15;
+    else if (isFilterHighlight && !baseFocus.highlightedNodeIds.has(arc.fromNodeId) && !baseFocus.highlightedNodeIds.has(arc.toNodeId)) mult = 0.22;
+    else if (frame.focusedSubtreeTeamIds.size > 0 && !involvesFocus) mult = 1 - 0.65 * frame.lodT;
+    if (mult <= 0.04 || arc.points.length < 2) continue;
+
+    const hot = involvesFocus || involvesSel;
+    const rgb = arc.kind === 'delivery' ? '251, 191, 36' : '56, 189, 248';
+
+    // Full guide filament
+    ctx.strokeStyle = `rgba(${rgb}, ${((hot ? 0.30 : 0.19) * mult).toFixed(3)})`;
+    ctx.lineWidth = hot ? 1.15 : 0.85;
+    ctx.beginPath();
+    ctx.moveTo(arc.points[0].x, arc.points[0].y);
+    for (let i = 1; i < arc.points.length; i++) {
+      ctx.lineTo(arc.points[i].x, arc.points[i].y);
+    }
+    ctx.stroke();
+
+    // Multi-segment tapered comet tail
+    const tp = arc.tailPoints;
+    for (let i = 1; i < tp.length; i++) {
+      const frac = i / (tp.length - 1);
+      ctx.strokeStyle = `rgba(${rgb}, ${(frac * frac * (hot ? 0.94 : 0.78) * mult).toFixed(3)})`;
+      ctx.lineWidth = (0.65 + frac * (hot ? 1.75 : 1.35));
+      ctx.beginPath();
+      ctx.moveTo(tp[i - 1].x, tp[i - 1].y);
+      ctx.lineTo(tp[i].x, tp[i].y);
+      ctx.stroke();
+    }
+
+    // Pinpoint optical photon star-head
+    ctx.fillStyle = `rgba(${rgb}, ${(0.32 * mult).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(arc.headX, arc.headY, hot ? 5.2 : 4.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = arc.kind === 'delivery' ? `rgba(255, 248, 220, ${(0.96 * mult).toFixed(3)})` : `rgba(232, 248, 255, ${(0.96 * mult).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(arc.headX, arc.headY, hot ? 1.9 : 1.55, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 6. All 583 Stars — STRICT FIXED GRADE RADIUS (D4 > D3 > D2 > D1; every D1 100% uniform!)
+  const sprites = getGlowSprites();
+  for (const ps of frame.stars) {
+    const s = ps.star;
+    const isSelA = selection.nodeAId === s.nodeId;
+    const isSelB = selection.nodeBId === s.nodeId;
+    const isFocusedMember = focusedMemberId === s.nodeId;
+    const isHoverMember = isHoverHighlight && baseFocus.highlightedNodeIds.has(s.nodeId);
+    const isStrongHot =
+      isSelA
+      || isSelB
+      || isFocusedMember
+      || (selActive && selRelatedNodeIds.has(s.nodeId))
+      || (isFilterHighlight && baseFocus.highlightedNodeIds.has(s.nodeId));
+    const isHot = isStrongHot || isHoverMember;
+
+    const effAlpha = Math.max(0.05, Math.min(1, ps.alpha * (isStrongHot ? 1.16 : isHoverMember ? 1.08 : nonMatchDim)));
+    const drawR = ps.r; // Strictly grade-determined radius — ZERO random size variance!
+
+    // Optical star glow halo
+    if (sprites && s.visualStatus !== 'offline') {
+      const spriteKey: GlowSpriteKind =
+        s.visualStatus === 'working'
+          ? 'working'
+          : s.visualStatus === 'idle'
+            ? 'idle'
+            : s.visualStatus === 'fault'
+              ? 'fault'
+              : s.domainTint;
+      const glowMult =
+        s.gradeRank >= 4
+          ? 4.7
+          : s.gradeRank === 3
+            ? 4.1
+            : s.visualStatus === 'working' || s.visualStatus === 'fault'
+              ? 3.7
+              : isStrongHot
+                ? 3.4
+                : isHoverMember
+                  ? 3.0
+                  : 2.7;
+      const gr = drawR * glowMult;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = effAlpha * (isStrongHot ? 0.94 : isHoverMember ? 0.85 : s.isUngrouped ? 0.56 : 0.76);
+      ctx.drawImage(sprites[spriteKey], ps.x - gr, ps.y - gr, gr * 2, gr * 2);
+      ctx.restore();
+    }
+
+    // Subtle astronomical 4-point cross-glint on D4 / D3 Commander Suns
+    if (s.gradeRank >= 3 && effAlpha > 0.32) {
+      const flare = drawR * (s.gradeRank === 4 ? 2.35 : 1.95);
+      ctx.strokeStyle = `rgba(232, 242, 255, ${(effAlpha * (isHot ? 0.48 : 0.30)).toFixed(3)})`;
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(ps.x - flare, ps.y);
+      ctx.lineTo(ps.x + flare, ps.y);
+      ctx.moveTo(ps.x, ps.y - flare);
+      ctx.lineTo(ps.x, ps.y + flare);
+      ctx.stroke();
+    }
+
+    // Razor-sharp solid star core
+    ctx.save();
+    ctx.globalAlpha = effAlpha;
+    ctx.fillStyle = starCoreColor(s.visualStatus, s.domainTint);
+    ctx.beginPath();
+    ctx.arc(ps.x, ps.y, drawR, 0, Math.PI * 2);
+    ctx.fill();
+    if (s.visualStatus === 'offline') {
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.58)';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Precision reticle ring ONLY on explicitly selected A/B star or clicked drawer member
+    if (isSelA || isSelB || isFocusedMember) {
+      ctx.strokeStyle = isSelB ? '#FBBF24' : '#7DD3FC';
+      ctx.lineWidth = 1.45;
+      ctx.beginPath();
+      ctx.arc(ps.x, ps.y, drawR + 3.4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  // 7. Frameless Zero-Overlap Typography: L1 Domain Headers, L2/L3 Department Titles, Ungrouped Caption
+  ctx.save();
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = 'rgba(3, 6, 15, 0.94)';
+  ctx.shadowBlur = 6;
+
+  // L1 Domain Headers (only focus when directly hovering this L1 core itself or zoomed into its subtree)
+  for (const d of frame.domains) {
+    const domHot =
+      (isHoverHighlight && (hoveredTeamId === d.domain.coreTeamId || hoveredTeamId === d.domain.id))
+      || (frame.focusedSubtreeTeamIds.size > 0 && d.domain.teamIds.some(tid => frame.focusedSubtreeTeamIds.has(tid)));
+    let alpha = 0.94;
+    if ((selActive || isFilterHighlight) && !domHot) alpha = 0.34;
+    else if (frame.focusedSubtreeTeamIds.size > 0 && !domHot) alpha = 1 - 0.66 * frame.lodT;
+
+    const nameStr = d.domain.name;
+    const countStr = ` ${d.domain.count}`;
+    ctx.font = '600 14.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    const wName = ctx.measureText(nameStr).width;
+    ctx.font = '500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    const wCount = ctx.measureText(countStr).width;
+    const startX = d.labelX - (wName + wCount) * 0.5;
+
+    ctx.globalAlpha = Math.max(0.08, alpha);
+    ctx.font = '600 14.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = domHot ? '#FFFFFF' : '#EBF2FC';
+    ctx.textAlign = 'left';
+    ctx.fillText(nameStr, startX, d.labelY);
+
+    ctx.font = '500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = domHot ? '#BAE6FD' : '#96AECB';
+    ctx.fillText(countStr, startX + wName, d.labelY + 0.5);
+  }
+
+  // L2 & L3 Department Titles (on hover, focus ONLY the single hovered department title; keep others calm)
+  for (const td of frame.teams) {
+    if (!td.showLabel) continue;
+    const tm = td.team;
+    const hot =
+      hoveredTeamId === tm.id
+      || activeDrawerTeamId === tm.id
+      || frame.focusedSubtreeTeamIds.has(tm.id);
+    let alpha = tm.orgLevel === 3 ? 0.84 : 0.90;
+    if (hot) alpha = 1.0;
+    else if (isHoverHighlight) alpha *= 0.92;
+    else if (selActive || isFilterHighlight) alpha *= 0.28;
+    else if (frame.focusedSubtreeTeamIds.size > 0) alpha *= 1 - 0.72 * frame.lodT;
+    if (alpha <= 0.08) continue;
+
+    const fs = tm.orgLevel === 3 ? 10.2 : 11.4;
+    const weight = hot ? '600' : '500';
+    const namePart = tm.cleanName;
+    const countPart = ` ${tm.displayCount}`;
+
+    ctx.globalAlpha = alpha;
+    ctx.font = `${weight} ${fs}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+    const wN = ctx.measureText(namePart).width;
+    const wC = ctx.measureText(countPart).width;
+    const sx = td.labelX - (wN + wC) * 0.5;
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = hot ? '#FFFFFF' : tm.orgLevel === 3 ? '#AFC2DC' : '#CEDBF0';
+    ctx.fillText(namePart, sx, td.labelY);
+    ctx.fillStyle = hot ? '#7DD3FC' : '#7D95B6';
+    ctx.fillText(countPart, sx + wN, td.labelY);
+  }
+
+  // Whisper-quiet `未分组 285` galactic stream caption at Zoom Out
+  if (frame.ungroupedCaption) {
+    const uc = frame.ungroupedCaption;
+    const ucAlpha = (selActive || isFilterHighlight ? 0.22 : 0.66) * (1 - frame.lodT);
+    if (ucAlpha > 0.06) {
+      ctx.globalAlpha = ucAlpha;
+      ctx.font = '500 10.8px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#7E95B8';
+      ctx.fillText(`${uc.nameText} ${uc.countText}`, uc.x, uc.y);
+    }
+  }
+
+  // 8. Semantic Zoom Stage 'mid' & 'in': Collision-Free Member Names + Grade Badges + Active Task Chips
+  for (const ml of frame.memberLabels) {
+    if (ml.alpha <= 0.04) continue;
+    const rowY = ml.taskChip ? ml.y - 5.5 : ml.y;
+    ctx.globalAlpha = ml.alpha;
+    ctx.font = '600 10.4px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    const nameW = ctx.measureText(ml.nameText).width;
+    ctx.font = '600 8.8px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    const badgeW = ctx.measureText(ml.badgeText).width + 8;
+    const totalW = nameW + 4 + badgeW;
+    const leftX = ml.x - totalW * 0.5;
+
+    ctx.textAlign = 'left';
+    ctx.font = '600 10.4px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = '#F1F6FF';
+    ctx.fillText(ml.nameText, leftX, rowY);
+
+    // Compact grade pill
+    const gp = gradePillPalette(ml.gradeRank);
+    ctx.save();
+    ctx.shadowBlur = 0;
+    drawRoundedRect(ctx, leftX + nameW + 4, rowY - 6, badgeW, 12, 4);
+    ctx.fillStyle = gp.bg;
+    ctx.fill();
+    ctx.strokeStyle = gp.border;
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+    ctx.font = '600 8.6px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = gp.text;
+    ctx.textAlign = 'center';
+    ctx.fillText(ml.badgeText, leftX + nameW + 4 + badgeW * 0.5, rowY + 0.3);
+    ctx.restore();
+
+    // Active task micro-chip underneath member name
+    if (ml.taskChip) {
+      ctx.save();
+      ctx.shadowBlur = 0;
+      ctx.font = '500 9.0px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      const cw = ctx.measureText(ml.taskChip).width + 10;
+      const cy = ml.y + 6.5;
+      drawRoundedRect(ctx, ml.x - cw * 0.5, cy - 5.8, cw, 11.6, 5.5);
+      ctx.fillStyle = 'rgba(10, 22, 44, 0.86)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.34)';
+      ctx.lineWidth = 0.75;
+      ctx.stroke();
+      ctx.fillStyle = '#BAE6FD';
+      ctx.textAlign = 'center';
+      ctx.fillText(ml.taskChip, ml.x, cy + 0.2);
+      ctx.restore();
+    }
+  }
+
+  ctx.restore();
+  ctx.restore();
 }
 
 const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
-  members, orgData, liveFlowEvents = [], liveFlowEdges = [], width: propW, height: propH, windowLabel,
-  initialHoveredTeamId = null, initialStatusFilter = 'all', initialSearchQuery = '',
-  searchQuery: ctrlQuery, onSearchQueryChange, statusFilter: ctrlFilter, onStatusFilterChange,
-  selection: ctrlSelection, onSelectionChange, permissionState = { phase: 'idle' }, onSwapPair, onSelectTeam,
+  members,
+  orgData,
+  liveFlowEvents = [],
+  liveFlowEdges = [],
+  requirements = [],
+  width: propW,
+  height: propH,
+  windowLabel,
+  initialHoveredTeamId = null,
+  initialStatusFilter = 'all',
+  initialSearchQuery = '',
+  searchQuery: ctrlQuery,
+  onSearchQueryChange,
+  statusFilter: ctrlFilter,
+  onStatusFilterChange,
+  selection: ctrlSelection,
+  onSelectionChange,
+  permissionState = { phase: 'idle' },
+  onSwapPair,
+  onSelectTeam,
+  onInspectMember,
 }: StudioPanoramaCanvasProps) {
   const { t } = useTranslation();
-  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const win = useWindowDimensions();
-  const [measured, setMeasured] = useState({ width: propW ?? win.width, height: propH ?? Math.max(460, win.height - 80) });
+  const [measured, setMeasured] = useState({
+    width: propW ?? win.width,
+    height: propH ?? Math.max(460, win.height - 80),
+  });
   const [hoveredTeamId, setHoveredTeamId] = useState<string | null>(initialHoveredTeamId);
+  const [activeDrawerTeamId, setActiveDrawerTeamId] = useState<string | null>(null);
+  const [focusedMemberId, setFocusedMemberId] = useState<string | null>(null);
+  const [camera, setCamera] = useState<Panorama3DCamera>(PANORAMA_3D_HOME_CAMERA);
+  const [pulsePhase, setPulsePhase] = useState(0.58);
+
   const [innerFilter, setInnerFilter] = useState<PanoramaStatusFilter>(initialStatusFilter);
   const [innerQuery, setInnerQuery] = useState(initialSearchQuery);
   const [innerSel, setInnerSel] = useState<PanoramaPairSelection>(EMPTY_PANORAMA_SELECTION);
 
   const searchQuery = ctrlQuery ?? innerQuery;
-  const setSearchQuery = useCallback((q: string) => {
-    if (onSearchQueryChange) onSearchQueryChange(q);
-    else setInnerQuery(q);
-  }, [onSearchQueryChange]);
+  const setSearchQuery = useCallback(
+    (q: string) => {
+      if (onSearchQueryChange) onSearchQueryChange(q);
+      else setInnerQuery(q);
+    },
+    [onSearchQueryChange],
+  );
 
   const statusFilter = ctrlFilter ?? innerFilter;
-  const setStatusFilter = useCallback((f: PanoramaStatusFilter) => {
-    if (onStatusFilterChange) onStatusFilterChange(f);
-    else setInnerFilter(f);
-  }, [onStatusFilterChange]);
+  const setStatusFilter = useCallback(
+    (f: PanoramaStatusFilter) => {
+      if (onStatusFilterChange) onStatusFilterChange(f);
+      else setInnerFilter(f);
+    },
+    [onStatusFilterChange],
+  );
 
   const selection = ctrlSelection ?? innerSel;
-  const setSelection = useCallback((next: PanoramaPairSelection) => {
-    if (onSelectionChange) onSelectionChange(next);
-    else setInnerSel(next);
-  }, [onSelectionChange]);
-
-  const width = propW ?? measured.width, height = propH ?? measured.height;
-  const ungroupedLabel = t('studio.panoramaUngrouped');
-  const layout = useMemo(
-    () => buildStudioPanoramaLayout({ members, orgData, liveFlowEvents, liveFlowEdges, width, height, ungroupedLabel }),
-    [members, orgData, liveFlowEvents, liveFlowEdges, width, height, ungroupedLabel],
+  const setSelection = useCallback(
+    (next: PanoramaPairSelection) => {
+      if (onSelectionChange) onSelectionChange(next);
+      else setInnerSel(next);
+    },
+    [onSelectionChange],
   );
-  const baseFocus = useMemo(() => computePanoramaFocus(layout, { hoveredTeamId, statusFilter, searchQuery }), [layout, hoveredTeamId, statusFilter, searchQuery]);
+
+  const width = Math.max(320, Math.round(propW ?? measured.width));
+  const height = Math.max(260, Math.round(propH ?? measured.height));
+  const wideDrawer = width >= 680;
+  const ungroupedLabel = t('studio.panoramaUngrouped');
+
+  const scene = useMemo(
+    () =>
+      buildPanorama3DScene({
+        members,
+        orgData,
+        liveFlowEvents,
+        liveFlowEdges,
+        ungroupedLabel,
+      }),
+    [members, orgData, liveFlowEvents, liveFlowEdges, ungroupedLabel],
+  );
+
+  const frame = useMemo(
+    () =>
+      projectPanorama3DFrame({
+        scene,
+        camera,
+        width,
+        height,
+        pulsePhase,
+        requirements,
+      }),
+    [scene, camera, width, height, pulsePhase, requirements],
+  );
+
+  const baseFocus = useMemo(
+    () => computePanorama3DFocus(scene, { hoveredTeamId, statusFilter, searchQuery }),
+    [scene, hoveredTeamId, statusFilter, searchQuery],
+  );
+
+  // Lazy A/B star pair layout compatibility (computed ONLY when an individual star pair is selected)
+  const legacyPairLayout = useMemo(
+    () =>
+      selection.nodeAId
+        ? buildStudioPanoramaLayout({ members, orgData, liveFlowEvents, liveFlowEdges, width, height, ungroupedLabel })
+        : null,
+    [selection.nodeAId, members, orgData, liveFlowEvents, liveFlowEdges, width, height, ungroupedLabel],
+  );
   const selOverlay = useMemo(
-    () => buildPanoramaSelectionOverlay(layout, selection, liveFlowEvents, liveFlowEdges),
-    [layout, selection, liveFlowEvents, liveFlowEdges],
+    () =>
+      legacyPairLayout
+        ? buildPanoramaSelectionOverlay(legacyPairLayout, selection, liveFlowEvents, liveFlowEdges)
+        : { active: false, arcs: [], relatedNodeIds: new Set<string>() },
+    [legacyPairLayout, selection, liveFlowEvents, liveFlowEdges],
   );
   const pairSummary = useMemo(
-    () => buildPanoramaPairSummary(layout, selection, liveFlowEvents, liveFlowEdges),
-    [layout, selection, liveFlowEvents, liveFlowEdges],
+    () =>
+      legacyPairLayout
+        ? buildPanoramaPairSummary(legacyPairLayout, selection, liveFlowEvents, liveFlowEdges)
+        : null,
+    [legacyPairLayout, selection, liveFlowEvents, liveFlowEdges],
   );
 
-  // Merge star selection overlay with hover / filter / search focus
-  const focusActive = selOverlay.active || baseFocus.active;
-  const highlightedNodeIds = selOverlay.active ? selOverlay.relatedNodeIds : baseFocus.highlightedNodeIds;
-  const visibleFlows = selOverlay.active ? selOverlay.arcs : layout.flows;
-  const hoveredTeam = useMemo(() => (hoveredTeamId ? layout.teams.find(tm => tm.id === hoveredTeamId) ?? null : null), [layout.teams, hoveredTeamId]);
-  const selectedStarA = useMemo(() => (selection.nodeAId ? layout.stars.find(s => s.nodeId === selection.nodeAId) ?? null : null), [layout.stars, selection.nodeAId]);
-  const selectedStarB = useMemo(() => (selection.nodeBId ? layout.stars.find(s => s.nodeId === selection.nodeBId) ?? null : null), [layout.stars, selection.nodeBId]);
+  // Hover Summary Float-Card payload (hidden if hovering the exact cluster already open in the drawer)
+  const hoverSummary: PanoramaClusterSummary | null = useMemo(() => {
+    if (!hoveredTeamId || hoveredTeamId === activeDrawerTeamId) return null;
+    return buildPanoramaClusterSummary({
+      scene,
+      frame,
+      teamId: hoveredTeamId,
+      members,
+      requirements,
+      liveFlowEvents,
+    });
+  }, [hoveredTeamId, activeDrawerTeamId, scene, frame, members, requirements, liveFlowEvents]);
 
-  const calloutStars = useMemo(() => {
-    const picked: typeof layout.stars = [];
-    const seen = new Set<string>();
-    const add = (s: (typeof layout.stars)[number] | null | undefined) => {
-      if (s && !seen.has(s.nodeId)) { seen.add(s.nodeId); picked.push(s); }
+  // Clicked Department Detail Drawer payload
+  const drawerSummary: PanoramaClusterSummary | null = useMemo(() => {
+    if (!activeDrawerTeamId) return null;
+    return buildPanoramaClusterSummary({
+      scene,
+      frame,
+      teamId: activeDrawerTeamId,
+      members,
+      requirements,
+      liveFlowEvents,
+    });
+  }, [activeDrawerTeamId, scene, frame, members, requirements, liveFlowEvents]);
+
+  // Smooth 450ms Cubic Ease-Out Camera Fly-In Animator (zero idle CPU drain when stationary!)
+  const cameraRef = useRef(camera);
+  cameraRef.current = camera;
+  const frameRef = useRef(frame);
+  frameRef.current = frame;
+  const sceneRef = useRef(scene);
+  sceneRef.current = scene;
+
+  const animRef = useRef<{
+    from: Panorama3DCamera;
+    to: Panorama3DCamera;
+    startMs: number;
+    durationMs: number;
+    rafId: number | null;
+  }>({
+    from: PANORAMA_3D_HOME_CAMERA,
+    to: PANORAMA_3D_HOME_CAMERA,
+    startMs: 0,
+    durationMs: FLY_IN_DURATION_MS,
+    rafId: null,
+  });
+
+  const stopCameraAnim = useCallback(() => {
+    if (animRef.current.rafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(animRef.current.rafId);
+      animRef.current.rafId = null;
+    }
+  }, []);
+
+  useEffect(() => stopCameraAnim, [stopCameraAnim]);
+
+  const flyToCamera = useCallback(
+    (target: Panorama3DCamera, durationMs = FLY_IN_DURATION_MS) => {
+      stopCameraAnim();
+      const clampedTo = clampPanorama3DCamera(target);
+      if (durationMs <= 0 || typeof requestAnimationFrame !== 'function') {
+        setCamera(clampedTo);
+        return;
+      }
+      const startCam = cameraRef.current;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      animRef.current = {
+        from: startCam,
+        to: clampedTo,
+        startMs: now,
+        durationMs,
+        rafId: null,
+      };
+
+      const step = (ts: number) => {
+        const cur = animRef.current;
+        const elapsed = Math.max(0, ts - cur.startMs);
+        const rawT = Math.min(1, elapsed / Math.max(1, cur.durationMs));
+        const k = easeOutCubic(rawT);
+        const nextCam = clampPanorama3DCamera({
+          yaw: cur.from.yaw + (cur.to.yaw - cur.from.yaw) * k,
+          pitch: cur.from.pitch + (cur.to.pitch - cur.from.pitch) * k,
+          zoom: cur.from.zoom + (cur.to.zoom - cur.from.zoom) * k,
+          panX: cur.from.panX + (cur.to.panX - cur.from.panX) * k,
+          panY: cur.from.panY + (cur.to.panY - cur.from.panY) * k,
+          focusTeamId: cur.to.focusTeamId ?? (rawT < 0.85 ? cur.from.focusTeamId : null),
+        });
+        setCamera(nextCam);
+        setPulsePhase(p => (p + 0.014) % 1);
+        if (rawT < 1) {
+          cur.rafId = requestAnimationFrame(step);
+        } else {
+          cur.rafId = null;
+        }
+      };
+      animRef.current.rafId = requestAnimationFrame(step);
+    },
+    [stopCameraAnim],
+  );
+
+  const flyIntoDepartment = useCallback(
+    (teamId: string) => {
+      setActiveDrawerTeamId(teamId);
+      setHoveredTeamId(null);
+      setFocusedMemberId(null);
+      if (selection.nodeAId || selection.nodeBId) setSelection(EMPTY_PANORAMA_SELECTION);
+      const targetCam = computeFlyInCameraForCluster(sceneRef.current, teamId, width, height, {
+        drawerRightPx: wideDrawer ? 310 : 0,
+        drawerBottomPx: wideDrawer ? 0 : Math.round(height * 0.46),
+        currentYaw: cameraRef.current.yaw,
+        currentPitch: cameraRef.current.pitch,
+      });
+      flyToCamera(targetCam, FLY_IN_DURATION_MS);
+    },
+    [width, height, wideDrawer, selection.nodeAId, selection.nodeBId, setSelection, flyToCamera],
+  );
+
+  const resetToFullPanorama = useCallback(() => {
+    setActiveDrawerTeamId(null);
+    setFocusedMemberId(null);
+    setHoveredTeamId(null);
+    if (selection.nodeAId || selection.nodeBId) setSelection(EMPTY_PANORAMA_SELECTION);
+    flyToCamera(PANORAMA_3D_HOME_CAMERA, FLY_IN_DURATION_MS);
+  }, [selection.nodeAId, selection.nodeBId, setSelection, flyToCamera]);
+
+  const handleStageTapAt = useCallback(
+    (x: number, y: number) => {
+      const hit = hitTestPanorama3D(frameRef.current, x, y);
+      if (hit?.kind === 'team') {
+        flyIntoDepartment(hit.team.team.id);
+        return;
+      }
+      if (hit?.kind === 'star') {
+        const star = hit.star.star;
+        // At macro Zoom Out, clicking a grouped star still smoothly enters its star-system
+        if (!star.isUngrouped && frameRef.current.zoomStage === 'out') {
+          flyIntoDepartment(star.teamId);
+          return;
+        }
+        setFocusedMemberId(star.nodeId);
+        if (activeDrawerTeamId && star.teamId === activeDrawerTeamId && onInspectMember) {
+          onInspectMember(star.nodeId);
+        } else {
+          setSelection(nextPanoramaStarSelection(selection, star.nodeId));
+        }
+        return;
+      }
+      // Clicking empty deep space smoothly returns to full 1.0x panorama
+      if (activeDrawerTeamId || cameraRef.current.zoom > 1.06 || Math.hypot(cameraRef.current.panX, cameraRef.current.panY) > 12) {
+        resetToFullPanorama();
+      } else if (selection.nodeAId || selection.nodeBId) {
+        setSelection(EMPTY_PANORAMA_SELECTION);
+      }
+    },
+    [flyIntoDepartment, activeDrawerTeamId, onInspectMember, selection, setSelection, resetToFullPanorama],
+  );
+
+  const updateHoverAt = useCallback((x: number, y: number) => {
+    const hit = hitTestPanorama3D(frameRef.current, x, y);
+    if (hit?.kind === 'team') {
+      setHoveredTeamId(prev => (prev === hit.team.team.id ? prev : hit.team.team.id));
+    } else if (hit?.kind === 'star' && !hit.star.star.isUngrouped) {
+      setHoveredTeamId(prev => (prev === hit.star.star.teamId ? prev : hit.star.star.teamId));
+    } else {
+      setHoveredTeamId(prev => (prev === null ? prev : null));
+    }
+  }, []);
+
+  // Web 2x DPR Canvas Drawing Effect
+  const webCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const cv = webCanvasRef.current;
+    if (!cv) return;
+    const dpr = Math.min(2.5, Math.max(1, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1));
+    const targetW = Math.round(width * dpr);
+    const targetH = Math.round(height * dpr);
+    if (cv.width !== targetW || cv.height !== targetH) {
+      cv.width = targetW;
+      cv.height = targetH;
+    }
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    renderObservatoryCanvas2D(ctx, frame, {
+      dpr,
+      hoveredTeamId,
+      activeDrawerTeamId,
+      focusedMemberId,
+      baseFocus,
+      selection,
+      selRelatedNodeIds: selOverlay.relatedNodeIds,
+      selActive: selOverlay.active,
+    });
+  }, [frame, width, height, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection, selOverlay]);
+
+  // Web Pointer, Touch-Glide, Pinch, Wheel Semantic Zoom, and Escape Key Listeners
+  const handleStageTapRef = useRef(handleStageTapAt);
+  handleStageTapRef.current = handleStageTapAt;
+  const updateHoverRef = useRef(updateHoverAt);
+  updateHoverRef.current = updateHoverAt;
+  const resetViewRef = useRef(resetToFullPanorama);
+  resetViewRef.current = resetToFullPanorama;
+  const drawerActiveRef = useRef(activeDrawerTeamId);
+  drawerActiveRef.current = activeDrawerTeamId;
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const cv = webCanvasRef.current;
+    if (!cv) return;
+
+    const pointers = new Map<number, { x: number; y: number; startX: number; startY: number; pointerType: string }>();
+    let dragged = false;
+    let pinchStartDist = 0;
+    let pinchStartZoom = 1;
+
+    const getLocalPos = (ev: PointerEvent | WheelEvent) => {
+      const rect = cv.getBoundingClientRect();
+      return { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
     };
-    add(selectedStarA);
-    add(selectedStarB);
-    if (!selOverlay.active && baseFocus.calloutNodeIds.length) {
-      const byId = new Map(layout.stars.map(s => [s.nodeId, s]));
-      for (const id of baseFocus.calloutNodeIds) add(byId.get(id));
-    }
-    return picked;
-  }, [selectedStarA, selectedStarB, selOverlay.active, baseFocus.calloutNodeIds, layout.stars]);
 
-  const handleCanvasPress = useCallback((e: any) => {
-    const ne = e?.nativeEvent ?? {};
-    let x = typeof ne.locationX === 'number' ? ne.locationX : typeof ne.offsetX === 'number' ? ne.offsetX : NaN;
-    let y = typeof ne.locationY === 'number' ? ne.locationY : typeof ne.offsetY === 'number' ? ne.offsetY : NaN;
-    if ((!Number.isFinite(x) || !Number.isFinite(y)) && typeof ne.clientX === 'number' && e?.currentTarget?.getBoundingClientRect) {
-      const rect = e.currentTarget.getBoundingClientRect();
-      x = ne.clientX - rect.left;
-      y = ne.clientY - rect.top;
-    }
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    const hit = pickPanoramaStar(layout.stars, x, y);
-    if (hit) setSelection(nextPanoramaStarSelection(selection, hit.nodeId));
-    else if (selection.nodeAId || selection.nodeBId) setSelection(EMPTY_PANORAMA_SELECTION);
-  }, [layout.stars, selection, setSelection]);
+    const onPointerDown = (ev: PointerEvent) => {
+      if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+      const pt = getLocalPos(ev);
+      pointers.set(ev.pointerId, { x: pt.x, y: pt.y, startX: pt.x, startY: pt.y, pointerType: ev.pointerType });
+      if (pointers.size === 1) {
+        dragged = false;
+        if (ev.pointerType === 'touch') {
+          updateHoverRef.current(pt.x, pt.y);
+        }
+      } else if (pointers.size === 2) {
+        const pts = [...pointers.values()];
+        pinchStartDist = Math.max(20, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        pinchStartZoom = cameraRef.current.zoom;
+        dragged = true;
+      }
+      try {
+        cv.setPointerCapture(ev.pointerId);
+      } catch {
+        // Synthetic test events may omit active pointerId capture
+      }
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      const pt = getLocalPos(ev);
+      const tracked = pointers.get(ev.pointerId);
+      if (!tracked) {
+        // Free mouse / pen hover -> highlight star-system & float summary card
+        updateHoverRef.current(pt.x, pt.y);
+        return;
+      }
+
+      const dx = pt.x - tracked.x;
+      const dy = pt.y - tracked.y;
+      tracked.x = pt.x;
+      tracked.y = pt.y;
+
+      if (pointers.size >= 2) {
+        stopCameraAnim();
+        const pts = [...pointers.values()];
+        const dist = Math.max(20, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const ratio = dist / Math.max(20, pinchStartDist);
+        setCamera(prev =>
+          clampPanorama3DCamera({
+            ...prev,
+            zoom: pinchStartZoom * ratio,
+            panX: prev.panX + dx * 0.5,
+            panY: prev.panY + dy * 0.5,
+          }),
+        );
+        return;
+      }
+
+      const travel = Math.hypot(pt.x - tracked.startX, pt.y - tracked.startY);
+      if (tracked.pointerType === 'touch' && cameraRef.current.zoom < 1.32) {
+        // At macro Zoom Out, 1-finger touch-move glides across star-systems to preview hover cards!
+        if (travel > 8) dragged = true;
+        updateHoverRef.current(pt.x, pt.y);
+        return;
+      }
+
+      if (travel > 6) {
+        dragged = true;
+        stopCameraAnim();
+        setHoveredTeamId(null);
+        setCamera(prev => {
+          if (ev.shiftKey) {
+            return clampPanorama3DCamera({
+              ...prev,
+              yaw: prev.yaw + dx * 0.0045,
+              pitch: prev.pitch + dy * 0.0038,
+            });
+          }
+          return clampPanorama3DCamera({
+            ...prev,
+            panX: prev.panX + dx,
+            panY: prev.panY + dy,
+          });
+        });
+      }
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      const tracked = pointers.get(ev.pointerId);
+      const pt = getLocalPos(ev);
+      pointers.delete(ev.pointerId);
+      try {
+        if (cv.hasPointerCapture(ev.pointerId)) cv.releasePointerCapture(ev.pointerId);
+      } catch {
+        // Ignore synthetic capture release errors
+      }
+      if (tracked && !dragged && pointers.size === 0) {
+        handleStageTapRef.current(pt.x, pt.y);
+      }
+    };
+
+    const onPointerLeave = () => {
+      if (pointers.size === 0) {
+        setHoveredTeamId(null);
+      }
+    };
+
+    const onWheel = (ev: WheelEvent) => {
+      ev.preventDefault();
+      stopCameraAnim();
+      const pt = getLocalPos(ev);
+      const factor = Math.exp(-ev.deltaY * 0.0014);
+      setPulsePhase(p => (p + 0.02) % 1);
+      setCamera(prev => {
+        const nextZoom = Math.max(0.72, Math.min(3.2, prev.zoom * factor));
+        const scaleRatio = nextZoom / Math.max(0.2, prev.zoom);
+        const cx = width * 0.5 + prev.panX;
+        const cy = height * 0.505 + prev.panY;
+        const nextCx = pt.x - (pt.x - cx) * scaleRatio;
+        const nextCy = pt.y - (pt.y - cy) * scaleRatio;
+        const nextCam = clampPanorama3DCamera({
+          ...prev,
+          zoom: nextZoom,
+          panX: nextCx - width * 0.5,
+          panY: nextCy - height * 0.505,
+          focusTeamId: nextZoom <= 1.16 ? null : prev.focusTeamId,
+        });
+        if (nextCam.zoom <= 1.16 && drawerActiveRef.current) {
+          setActiveDrawerTeamId(null);
+        }
+        return nextCam;
+      });
+    };
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        const cam = cameraRef.current;
+        if (drawerActiveRef.current || cam.zoom > 1.06 || Math.hypot(cam.panX, cam.panY) > 10) {
+          resetViewRef.current();
+        }
+      }
+    };
+
+    cv.addEventListener('pointerdown', onPointerDown);
+    cv.addEventListener('pointermove', onPointerMove);
+    cv.addEventListener('pointerup', onPointerUp);
+    cv.addEventListener('pointercancel', onPointerUp);
+    cv.addEventListener('pointerleave', onPointerLeave);
+    cv.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      cv.removeEventListener('pointerdown', onPointerDown);
+      cv.removeEventListener('pointermove', onPointerMove);
+      cv.removeEventListener('pointerup', onPointerUp);
+      cv.removeEventListener('pointercancel', onPointerUp);
+      cv.removeEventListener('pointerleave', onPointerLeave);
+      cv.removeEventListener('wheel', onWheel);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [width, height, stopCameraAnim]);
+
+  // Native Touch Handlers (1-finger glide/pan + 2-finger pinch Semantic Zoom without PanResponder)
+  const nativeTouchRef = useRef<{
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    pinchDist: number;
+    pinchZoom: number;
+    moved: boolean;
+  }>({ startX: 0, startY: 0, lastX: 0, lastY: 0, pinchDist: 0, pinchZoom: 1, moved: false });
+
+  const handleNativeTouchStart = useCallback(
+    (e: any) => {
+      const touches = e?.nativeEvent?.touches ?? [];
+      if (touches.length >= 2) {
+        const d = Math.max(20, Math.hypot(touches[1].locationX - touches[0].locationX, touches[1].locationY - touches[0].locationY));
+        nativeTouchRef.current.pinchDist = d;
+        nativeTouchRef.current.pinchZoom = cameraRef.current.zoom;
+        nativeTouchRef.current.moved = true;
+      } else if (touches.length === 1) {
+        const tx = touches[0].locationX ?? 0;
+        const ty = touches[0].locationY ?? 0;
+        nativeTouchRef.current = {
+          startX: tx,
+          startY: ty,
+          lastX: tx,
+          lastY: ty,
+          pinchDist: 0,
+          pinchZoom: cameraRef.current.zoom,
+          moved: false,
+        };
+        updateHoverAt(tx, ty);
+      }
+    },
+    [updateHoverAt],
+  );
+
+  const handleNativeTouchMove = useCallback(
+    (e: any) => {
+      const touches = e?.nativeEvent?.touches ?? [];
+      const st = nativeTouchRef.current;
+      if (touches.length >= 2 && st.pinchDist > 0) {
+        stopCameraAnim();
+        const d = Math.max(20, Math.hypot(touches[1].locationX - touches[0].locationX, touches[1].locationY - touches[0].locationY));
+        const ratio = d / st.pinchDist;
+        setCamera(prev => clampPanorama3DCamera({ ...prev, zoom: st.pinchZoom * ratio }));
+        return;
+      }
+      if (touches.length === 1) {
+        const tx = touches[0].locationX ?? 0;
+        const ty = touches[0].locationY ?? 0;
+        const dx = tx - st.lastX;
+        const dy = ty - st.lastY;
+        st.lastX = tx;
+        st.lastY = ty;
+        if (Math.hypot(tx - st.startX, ty - st.startY) > 7) st.moved = true;
+        if (cameraRef.current.zoom < 1.32) {
+          updateHoverAt(tx, ty);
+        } else if (st.moved) {
+          stopCameraAnim();
+          setCamera(prev => clampPanorama3DCamera({ ...prev, panX: prev.panX + dx, panY: prev.panY + dy }));
+        }
+      }
+    },
+    [stopCameraAnim, updateHoverAt],
+  );
+
+  const handleNativeTouchEnd = useCallback(
+    (e: any) => {
+      const st = nativeTouchRef.current;
+      if (!st.moved) {
+        const changed = e?.nativeEvent?.changedTouches?.[0];
+        const tx = changed?.locationX ?? st.lastX;
+        const ty = changed?.locationY ?? st.lastY;
+        handleStageTapAt(tx, ty);
+      }
+    },
+    [handleStageTapAt],
+  );
 
   const handleSwap = useCallback(() => {
     if (onSwapPair) onSwapPair();
     else setSelection(swapPanoramaSelection(selection));
   }, [onSwapPair, selection, setSelection]);
 
+  const stepZoom = useCallback(
+    (factor: number) => {
+      const cur = cameraRef.current;
+      const nextZoom = Math.max(0.72, Math.min(3.2, cur.zoom * factor));
+      if (nextZoom <= 1.14 && activeDrawerTeamId) setActiveDrawerTeamId(null);
+      flyToCamera(
+        clampPanorama3DCamera({
+          ...cur,
+          zoom: nextZoom,
+          focusTeamId: nextZoom <= 1.14 ? null : cur.focusTeamId,
+        }),
+        240,
+      );
+    },
+    [activeDrawerTeamId, flyToCamera],
+  );
+
   const filters: ReadonlyArray<{ id: PanoramaStatusFilter; label: string; dot?: string }> = [
     { id: 'all', label: t('studio.panoramaFilterAll') },
-    { id: 'working', label: t('studio.panoramaFilterWorking'), dot: C.starWorking },
-    { id: 'fault', label: t('studio.panoramaFilterFault'), dot: C.starFault },
+    { id: 'working', label: t('studio.panoramaFilterWorking'), dot: '#34D399' },
+    { id: 'fault', label: t('studio.panoramaFilterFault'), dot: '#F87171' },
   ];
+
   const compactBar = width < 820;
   const hasSearchOrFilter = searchQuery.trim().length > 0 || statusFilter !== 'all';
-  const { hub } = layout;
+  const isModifiedView =
+    Boolean(activeDrawerTeamId)
+    || Math.abs(camera.zoom - PANORAMA_3D_HOME_CAMERA.zoom) > 0.06
+    || Math.hypot(camera.panX, camera.panY) > 12;
+
+  const zoomText = camera.zoom.toFixed(1);
+  const zoomStageLabel =
+    frame.zoomStage === 'out'
+      ? t('studio.v4.zoomOutLabel', { zoom: zoomText })
+      : frame.zoomStage === 'mid'
+        ? t('studio.v4.zoomMidLabel', { zoom: zoomText })
+        : t('studio.v4.zoomInLabel', { zoom: zoomText });
+
+  const tierLabelOf = (lvl: 1 | 2 | 3) =>
+    lvl === 1 ? t('studio.v4.tierL1') : lvl === 2 ? t('studio.v4.tierL2') : t('studio.v4.tierL3');
+
+  const memberStatusLabel = (st: PanoramaStarStatus) =>
+    st === 'working'
+      ? t('studio.nodeWorkingLive')
+      : st === 'idle'
+        ? t('studio.nodeStatusIdle')
+        : st === 'fault' || st === 'offline'
+          ? t('studio.nodeFaulted')
+          : t('studio.nodeStatusOnline');
+
+  // Smart Hover Summary Float-Card placement beside the hovered star-system
+  const hoverCardPos = useMemo(() => {
+    if (!hoverSummary) return null;
+    const cardW = 248;
+    const cardH = 152;
+    const rightLimit = width - (activeDrawerTeamId && wideDrawer ? 316 : 16);
+    const offset = Math.min(56, Math.max(22, hoverSummary.clusterR * 0.86)) + 14;
+    let left = hoverSummary.anchorX + offset;
+    if (left + cardW > rightLimit) {
+      left = hoverSummary.anchorX - offset - cardW;
+    }
+    left = Math.max(14, Math.min(rightLimit - cardW, left));
+    const top = Math.max(54, Math.min(height - cardH - 48, hoverSummary.anchorY - cardH * 0.48));
+    return { left, top, width: cardW };
+  }, [hoverSummary, width, height, activeDrawerTeamId, wideDrawer]);
+
+  const selectedStarA = useMemo(
+    () => (selection.nodeAId ? scene.stars.find(s => s.nodeId === selection.nodeAId) ?? null : null),
+    [scene.stars, selection.nodeAId],
+  );
+
+  const webGlassStyle = Platform.OS === 'web' ? ({ backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)' } as object) : null;
+  const stageCursor =
+    Platform.OS === 'web'
+      ? ({ cursor: hoveredTeamId ? 'pointer' : frame.zoomStage !== 'out' ? 'grab' : 'default' } as object)
+      : null;
 
   return (
     <View
       testID="studio-panorama-canvas"
-      style={{ position: 'relative', width: propW ?? '100%', height: propH ?? '100%', minHeight: 360, backgroundColor: C.bgEdge, overflow: 'hidden' }}
+      style={{
+        position: 'relative',
+        width: propW ?? '100%',
+        height: propH ?? '100%',
+        minHeight: 360,
+        backgroundColor: '#040812',
+        overflow: 'hidden',
+      }}
       onLayout={e => {
         if (propW !== undefined && propH !== undefined) return;
         const { width: w, height: h } = e.nativeEvent.layout;
-        if (w > 0 && h > 0 && (Math.abs(w - measured.width) > 1 || Math.abs(h - measured.height) > 1)) setMeasured({ width: w, height: h });
+        if (w > 0 && h > 0 && (Math.abs(w - measured.width) > 1 || Math.abs(h - measured.height) > 1)) {
+          setMeasured({ width: w, height: h });
+        }
       }}
     >
-      <Pressable testID="panorama-stage-hit" accessible={false} onPress={handleCanvasPress} style={{ width: layout.width, height: layout.height }}>
-        <Svg width={layout.width} height={layout.height} viewBox={`0 0 ${layout.width} ${layout.height}`}>
-          <Defs>
-            <RadialGradient id={`bg-${uid}`} cx="50%" cy="54%" r="62%">
-              <Stop offset="0%" stopColor={C.bgCenter} stopOpacity="1" />
-              <Stop offset="52%" stopColor={C.bgMid} stopOpacity="1" />
-              <Stop offset="100%" stopColor={C.bgEdge} stopOpacity="1" />
-            </RadialGradient>
-            <RadialGradient id={`hg-${uid}`} cx="50%" cy="50%" r="50%">
-              <Stop offset="0%" stopColor="#3B7BF7" stopOpacity="0.46" />
-              <Stop offset="60%" stopColor="#1D4ED8" stopOpacity="0.16" />
-              <Stop offset="100%" stopColor="#071636" stopOpacity="0" />
-            </RadialGradient>
-            <LinearGradient id={`an-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
-              <Stop offset="0%" stopColor="#66A6FF" />
-              <Stop offset="100%" stopColor="#2EE5C4" />
-            </LinearGradient>
-          </Defs>
-
-          <Rect x={0} y={0} width={layout.width} height={layout.height} fill={`url(#bg-${uid})`} />
-          <Path d={layout.stage.pathD} fill={C.stageFill} stroke={C.stageOuterRim} strokeWidth={1.2} />
-          <Ellipse cx={layout.stage.cx} cy={layout.stage.cy} rx={layout.stage.rx * 0.94} ry={layout.stage.ry * 0.92} fill="none" stroke={C.stageInnerRim} strokeWidth={0.9} />
-          {layout.rings.map(r => <Path key={`r-${r.ringIndex}`} d={r.pathD} fill="none" stroke={C.orbitStroke} strokeWidth={0.85} />)}
-
-          {layout.teams.map(tm => {
-            const hot = !selOverlay.active && baseFocus.active && baseFocus.highlightedTeamIds.has(tm.id);
-            return (
-              <Line key={`t-${tm.id}`} x1={hub.x} y1={hub.y + hub.r * 0.72} x2={tm.x} y2={tm.y - tm.ry * 0.65}
-                stroke={hot ? C.starFocusRing : tm.tier === 'primary' ? C.tetherPrimary : C.tetherMuted}
-                strokeWidth={hot ? 1.1 : 0.75} strokeDasharray={tm.dashed ? '3 4' : undefined} opacity={focusActive && !hot ? 0.22 : 1} />
-            );
-          })}
-
-          {visibleFlows.map(f => {
-            const stroke = f.kind === 'delivery' ? C.flowDelivery : C.flowDispatch;
-            const d = `M${f.x1.toFixed(1)},${f.y1.toFixed(1)} Q${f.cx.toFixed(1)},${f.cy.toFixed(1)} ${f.x2.toFixed(1)},${f.y2.toFixed(1)}`;
-            const dim = !selOverlay.active && focusActive && !highlightedNodeIds.has(f.fromNodeId) && !highlightedNodeIds.has(f.toNodeId);
-            return (
-              <G key={`f-${f.id}`} opacity={dim ? 0.14 : 0.95}>
-                <Path d={d} fill="none" stroke={stroke} strokeWidth={selOverlay.active ? 4 : 3.2} opacity={selOverlay.active ? 0.24 : 0.18} />
-                <Path d={d} fill="none" stroke={stroke} strokeWidth={selOverlay.active ? 1.6 : 1.15} opacity={0.9} />
-                <G transform={`translate(${f.headX.toFixed(1)}, ${f.headY.toFixed(1)}) rotate(${f.headAngle.toFixed(1)})`}>
-                  {f.kind === 'delivery'
-                    ? (<><Circle cx={0} cy={0} r={7} fill={C.flowDelivery} opacity={0.28} /><Polygon points="0,-4.8 4.8,0 0,4.8 -4.8,0" fill="#FFE699" stroke={C.flowDelivery} strokeWidth={0.9} /></>)
-                    : (<><Circle cx={0} cy={0} r={6.5} fill={C.flowDispatch} opacity={0.30} /><Polygon points="7,0 -4.5,-2.6 -2.2,0 -4.5,2.6" fill="#E6F7FF" /></>)}
-                </G>
+      {/* Main Interactive Observatory Stage: 2x DPR HTML5 Canvas on Web, Svg Fallback on Native */}
+      {Platform.OS === 'web' ? (
+        <View testID="panorama-stage-hit" style={{ width, height }}>
+          <canvas
+            ref={webCanvasRef}
+            style={{
+              width,
+              height,
+              display: 'block',
+              touchAction: 'none',
+              userSelect: 'none',
+              ...(stageCursor as Record<string, string>),
+            }}
+          />
+        </View>
+      ) : (
+        <View
+          testID="panorama-stage-hit"
+          onTouchStart={handleNativeTouchStart}
+          onTouchMove={handleNativeTouchMove}
+          onTouchEnd={handleNativeTouchEnd}
+          style={{ width, height }}
+        >
+          <Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
+            <Defs>
+              <RadialGradient id="v4-bg" cx="50%" cy="50%" r="68%">
+                <Stop offset="0%" stopColor="#081226" stopOpacity="1" />
+                <Stop offset="56%" stopColor="#050A17" stopOpacity="1" />
+                <Stop offset="100%" stopColor="#03060E" stopOpacity="1" />
+              </RadialGradient>
+            </Defs>
+            <Rect x={0} y={0} width={width} height={height} fill="url(#v4-bg)" />
+            {frame.hierarchyEdges.map((he, idx) => (
+              <Path
+                key={`he-${idx}`}
+                d={`M${he.x1.toFixed(1)},${he.y1.toFixed(1)} Q${he.cx.toFixed(1)},${he.cy.toFixed(1)} ${he.x2.toFixed(1)},${he.y2.toFixed(1)}`}
+                fill="none"
+                stroke="#B6CEF2"
+                strokeWidth={0.85}
+                opacity={he.alpha}
+              />
+            ))}
+            {frame.sunPlanetLinks.map(sp => (
+              <G key={sp.id}>
+                <Path
+                  d={`M${sp.x1.toFixed(1)},${sp.y1.toFixed(1)} Q${sp.cx.toFixed(1)},${sp.cy.toFixed(1)} ${sp.x2.toFixed(1)},${sp.y2.toFixed(1)}`}
+                  fill="none"
+                  stroke={sp.kind === 'delivery' ? '#FBBF24' : '#38BDF8'}
+                  strokeWidth={0.9}
+                  opacity={0.48}
+                />
+                <Circle cx={sp.pulseX} cy={sp.pulseY} r={1.4} fill={sp.kind === 'delivery' ? '#FEF3C7' : '#E0F2FE'} />
               </G>
-            );
-          })}
-
-          {layout.teams.map(tm => {
-            const hot = hoveredTeamId === tm.id || (!selOverlay.active && baseFocus.active && baseFocus.highlightedTeamIds.has(tm.id));
-            const st = discStyle(tm, hot, focusActive && !hot);
-            const fs = tm.tier === 'primary' ? (tm.rank === 0 ? Math.max(11, Math.min(15, tm.rx * 0.23)) : Math.max(10.5, Math.min(13.5, tm.rx * 0.22)))
-              : tm.tier === 'micro' ? Math.max(9.5, Math.min(11.5, tm.rx * 0.22)) : Math.max(10, Math.min(12.5, tm.rx * 0.22));
-            const label = tm.name.length > 9 ? `${tm.name.slice(0, 8)}…` : tm.name;
-            return (
-              <G key={`tm-${tm.id}`} opacity={st.op}>
-                {tm.tier === 'primary' && <Ellipse cx={tm.x} cy={tm.y} rx={tm.rx + 4} ry={tm.ry + 3} fill="none" stroke={st.stroke} strokeWidth={hot ? 2.4 : 1.1} opacity={hot ? 0.34 : 0.14} />}
-                <Ellipse cx={tm.x} cy={tm.y} rx={tm.rx} ry={tm.ry} fill={st.fill} stroke={st.stroke} strokeWidth={st.sw} strokeDasharray={tm.dashed ? '4 4' : undefined} />
-                <SvgText x={tm.x} y={tm.y + fs * 0.34} textAnchor="middle" fontSize={fs} fontWeight={tm.tier === 'primary' ? '600' : '400'} fill={st.text}>
-                  {`${label}  ${tm.count}`}
+            ))}
+            {frame.arcs.map(arc => (
+              <G key={arc.id}>
+                <Path
+                  d={arc.pathD}
+                  fill="none"
+                  stroke={arc.kind === 'delivery' ? '#FBBF24' : '#38BDF8'}
+                  strokeWidth={1}
+                  opacity={0.38}
+                />
+                <Circle cx={arc.headX} cy={arc.headY} r={2} fill={arc.kind === 'delivery' ? '#FEF3C7' : '#E0F2FE'} />
+              </G>
+            ))}
+            {frame.stars.map(ps => {
+              const hot = !selOverlay.active && baseFocus.active && baseFocus.highlightedNodeIds.has(ps.star.nodeId);
+              const dimMult = !selOverlay.active && baseFocus.isHoverOnly && !hot ? 0.92 : 1;
+              return (
+                <Circle
+                  key={ps.star.nodeId}
+                  cx={ps.x}
+                  cy={ps.y}
+                  r={ps.r}
+                  fill={starCoreColor(ps.star.visualStatus, ps.star.domainTint)}
+                  opacity={ps.alpha * dimMult}
+                />
+              );
+            })}
+            {frame.domains.map(d => (
+              <SvgText
+                key={`dom-${d.domain.id}`}
+                x={d.labelX}
+                y={d.labelY}
+                textAnchor="middle"
+                fontSize={14}
+                fontWeight="600"
+                fill="#EBF2FC"
+              >
+                {`${d.domain.name} ${d.domain.count}`}
+              </SvgText>
+            ))}
+            {frame.teams
+              .filter(td => td.showLabel)
+              .map(td => (
+                <SvgText
+                  key={`tl-${td.team.id}`}
+                  x={td.labelX}
+                  y={td.labelY}
+                  textAnchor="middle"
+                  fontSize={td.team.orgLevel === 3 ? 10 : 11}
+                  fontWeight="500"
+                  fill="#CEDBF0"
+                >
+                  {td.team.displayLabel}
                 </SvgText>
-              </G>
-            );
-          })}
+              ))}
+          </Svg>
+        </View>
+      )}
 
-          {layout.people.map(p => (
-            <G key={`p-${p.userId}`} opacity={focusActive ? 0.32 : 0.88}>
-              <Circle cx={p.x} cy={p.y} r={p.r} fill="#10254D" stroke="rgba(162, 198, 248, 0.52)" strokeWidth={1.1} />
-              <Circle cx={p.x} cy={p.y - p.r * 0.2} r={p.r * 0.28} fill="#C8DCF8" />
-              <Path d={`M${(p.x - p.r * 0.44).toFixed(1)},${(p.y + p.r * 0.56).toFixed(1)} C${(p.x - p.r * 0.34).toFixed(1)},${(p.y + p.r * 0.14).toFixed(1)} ${(p.x + p.r * 0.34).toFixed(1)},${(p.y + p.r * 0.14).toFixed(1)} ${(p.x + p.r * 0.44).toFixed(1)},${(p.y + p.r * 0.56).toFixed(1)}`} fill="#C8DCF8" />
-            </G>
-          ))}
-
-          {layout.stars.map(s => {
-            const isSelA = selection.nodeAId === s.nodeId, isSelB = selection.nodeBId === s.nodeId;
-            const hot = isSelA || isSelB || (focusActive && highlightedNodeIds.has(s.nodeId));
-            const dim = focusActive && !hot;
-            const drawR = isSelA || isSelB ? s.r * 1.4 : hot ? s.r * 1.18 : s.r, offline = s.visualStatus === 'offline';
-            const ringColor = isSelA ? C.starFocusRing : isSelB ? C.flowDelivery : C.starFocusRing;
-            return (
-              <G key={s.nodeId} opacity={dim ? 0.15 : 1}>
-                {!dim && (s.visualStatus === 'working' || s.visualStatus === 'fault') && (
-                  <Circle cx={s.x} cy={s.y} r={drawR * 1.95} fill={s.visualStatus === 'working' ? C.starWorkingGlow : C.starFaultGlow} opacity={hot ? 0.68 : 0.42} />
-                )}
-                {hot && <Circle cx={s.x} cy={s.y} r={drawR + (isSelA || isSelB ? 3.2 : 1.9)} fill="none" stroke={ringColor} strokeWidth={isSelA || isSelB ? 1.6 : 0.95} opacity={0.95} />}
-                <Circle cx={s.x} cy={s.y} r={drawR} fill={starFill(s.visualStatus)} stroke={offline ? C.starOfflineStroke : hot ? C.textPrimary : 'none'} strokeWidth={offline ? 1.05 : hot ? 0.7 : 0} />
-              </G>
-            );
-          })}
-
-          {calloutStars.map(s => {
-            const right = s.x >= layout.stage.cx;
-            const lx = Math.max(58, Math.min(layout.width - 58, s.x + (right ? 12 : -12)));
-            const ly = Math.max(48, Math.min(layout.height - 14, s.y - 9));
-            const tag = selection.nodeAId === s.nodeId ? 'A · ' : selection.nodeBId === s.nodeId ? 'B · ' : '';
-            const shortName = s.displayName.length > 11 ? `${s.displayName.slice(0, 10)}…` : s.displayName;
-            return (
-              <G key={`co-${s.nodeId}`}>
-                <Line x1={s.x} y1={s.y} x2={lx} y2={ly} stroke={selection.nodeBId === s.nodeId ? C.flowDelivery : C.starFocusRing} strokeWidth={1} opacity={0.85} />
-                <SvgText x={lx + (right ? 4 : -4)} y={ly + 3} textAnchor={right ? 'start' : 'end'} fontSize={10.5} fontWeight="600" fill={C.textPrimary}>
-                  {`${tag}${shortName}`}
-                </SvgText>
-              </G>
-            );
-          })}
-
-          <G>
-            <Circle cx={hub.x} cy={hub.y} r={hub.r * 1.85} fill={`url(#hg-${uid})`} />
-            <Circle cx={hub.x} cy={hub.y} r={hub.r} fill={C.hubFill} stroke={C.hubOuterRing} strokeWidth={1.6} />
-            <Circle cx={hub.x} cy={hub.y} r={hub.r * 0.86} fill="none" stroke="rgba(130, 178, 255, 0.34)" strokeWidth={1} />
-            <Path d={`M${(hub.x - hub.r * 0.88).toFixed(1)},${(hub.y - hub.r * 0.36).toFixed(1)} A${hub.r.toFixed(1)},${hub.r.toFixed(1)} 0 0,1 ${(hub.x + hub.r * 0.25).toFixed(1)},${(hub.y - hub.r * 0.96).toFixed(1)}`} fill="none" stroke={C.hubGoldArc} strokeWidth={1.8} strokeLinecap="round" />
-            <Path d={`M${(hub.x - hub.r * 0.34).toFixed(1)},${(hub.y + hub.r * 0.14).toFixed(1)} L${(hub.x - hub.r * 0.16).toFixed(1)},${(hub.y - hub.r * 0.34).toFixed(1)} L${(hub.x + hub.r * 0.02).toFixed(1)},${(hub.y + hub.r * 0.14).toFixed(1)} M${(hub.x + hub.r * 0.08).toFixed(1)},${(hub.y + hub.r * 0.14).toFixed(1)} L${(hub.x + hub.r * 0.08).toFixed(1)},${(hub.y - hub.r * 0.34).toFixed(1)} L${(hub.x + hub.r * 0.32).toFixed(1)},${(hub.y + hub.r * 0.14).toFixed(1)} L${(hub.x + hub.r * 0.32).toFixed(1)},${(hub.y - hub.r * 0.34).toFixed(1)}`} fill="none" stroke={`url(#an-${uid})`} strokeWidth={Math.max(2, hub.r * 0.078)} strokeLinecap="round" strokeLinejoin="round" />
-            <SvgText x={hub.x} y={hub.y + hub.r * 0.54} textAnchor="middle" fontSize={Math.max(6.8, Math.min(9.5, hub.r * 0.195))} fontWeight="500" fill={C.textPrimary}>
-              {t('studio.panoramaHubSubtitle', { count: hub.totalCount })}
-            </SvgText>
-          </G>
-        </Svg>
-      </Pressable>
-
-      {/* Team disc hover + drill-down hit targets */}
-      <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, top: 0, width: layout.width, height: layout.height }}>
-        {layout.teams.map(tm => (
-          <Pressable key={`hit-${tm.id}`} testID={`panorama-team-disc-${tm.id}`} accessibilityRole="button"
-            accessibilityLabel={t('studio.panoramaTeamHoverHint', { name: tm.name, count: tm.count })}
-            onHoverIn={() => setHoveredTeamId(tm.id)}
-            onHoverOut={() => setHoveredTeamId(cur => (cur === tm.id ? null : cur))}
-            onPress={() => { if (onSelectTeam) onSelectTeam(tm); else setHoveredTeamId(cur => (cur === tm.id ? null : tm.id)); }}
-            style={{ position: 'absolute', left: tm.x - tm.rx, top: tm.y - tm.ry, width: tm.rx * 2, height: tm.ry * 2, borderRadius: radius.pill, ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : null) }}
+      {/* Zero-footprint non-interactive anchor markers for accessibility & E2E coordinate resolution */}
+      <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, width, height }}>
+        {frame.teams.map(td => (
+          <View
+            key={`anchor-${td.team.id}`}
+            testID={`panorama-team-anchor-${td.team.id}`}
+            style={{ position: 'absolute', left: td.x - 2, top: td.y - 2, width: 4, height: 4 }}
           />
         ))}
       </View>
 
-      {/* Minimalist floating top bar */}
-      <View testID="panorama-topbar" pointerEvents="box-none" style={{ position: 'absolute', top: 14, left: 16, right: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, height: 32, borderRadius: radius.pill, backgroundColor: C.barBg, borderWidth: 1, borderColor: searchQuery.trim() ? C.pillActiveBorder : C.barBorder, width: compactBar ? 156 : 196 }}>
+      {/* Minimalist Floating Top Control Bar */}
+      <View
+        testID="panorama-topbar"
+        pointerEvents="box-none"
+        style={{
+          position: 'absolute',
+          top: 12,
+          left: 16,
+          right: 16,
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'flex-end',
+          gap: 8,
+          flexWrap: 'wrap',
+        }}
+      >
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 6,
+            paddingHorizontal: 10,
+            height: 32,
+            borderRadius: radius.pill,
+            backgroundColor: 'rgba(8, 15, 30, 0.78)',
+            borderWidth: 1,
+            borderColor: searchQuery.trim() ? C.pillActiveBorder : 'rgba(148, 184, 240, 0.20)',
+            width: compactBar ? 156 : 196,
+            ...webGlassStyle,
+          }}
+        >
           <Ionicons name="search-outline" size={14} color={C.textSecondary} />
-          <TextInput testID="panorama-search-input" value={searchQuery} onChangeText={setSearchQuery} placeholder={t('studio.panoramaSearchPlaceholder')} placeholderTextColor={C.textMuted}
-            style={{ flex: 1, color: C.textPrimary, fontSize: 12, paddingVertical: 0, outlineStyle: 'none' } as object} />
+          <TextInput
+            testID="panorama-search-input"
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder={t('studio.panoramaSearchPlaceholder')}
+            placeholderTextColor={C.textMuted}
+            style={{ flex: 1, color: C.textPrimary, fontSize: 12, paddingVertical: 0, outlineStyle: 'none' } as object}
+          />
           {searchQuery.length > 0 && (
             <Pressable testID="panorama-search-clear" accessibilityRole="button" onPress={() => setSearchQuery('')}>
               <Ionicons name="close-circle" size={14} color={C.textSecondary} />
@@ -331,22 +1463,68 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           )}
         </View>
 
-        <View testID="panorama-status-filters" style={{ flexDirection: 'row', alignItems: 'center', gap: 2, padding: 3, height: 32, borderRadius: radius.pill, backgroundColor: C.barBg, borderWidth: 1, borderColor: C.barBorder }}>
+        <View
+          testID="panorama-status-filters"
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 2,
+            padding: 3,
+            height: 32,
+            borderRadius: radius.pill,
+            backgroundColor: 'rgba(8, 15, 30, 0.78)',
+            borderWidth: 1,
+            borderColor: 'rgba(148, 184, 240, 0.20)',
+            ...webGlassStyle,
+          }}
+        >
           {filters.map(f => {
             const active = statusFilter === f.id;
             return (
-              <Pressable key={f.id} testID={`panorama-filter-${f.id}`} accessibilityRole="button" accessibilityState={{ selected: active }} onPress={() => setStatusFilter(f.id)}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 5, height: 24, paddingHorizontal: 9, borderRadius: radius.pill, backgroundColor: active ? C.pillActiveBg : 'transparent', borderWidth: active ? 1 : 0, borderColor: active ? C.pillActiveBorder : 'transparent' }}>
+              <Pressable
+                key={f.id}
+                testID={`panorama-filter-${f.id}`}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                onPress={() => setStatusFilter(f.id)}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 5,
+                  height: 24,
+                  paddingHorizontal: 9,
+                  borderRadius: radius.pill,
+                  backgroundColor: active ? 'rgba(56, 189, 248, 0.18)' : 'transparent',
+                  borderWidth: active ? 1 : 0,
+                  borderColor: active ? 'rgba(125, 211, 252, 0.45)' : 'transparent',
+                }}
+              >
                 {f.dot && <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: f.dot }} />}
-                <Text style={{ fontSize: 11.5, fontWeight: active ? '600' : '500', color: active ? C.textPrimary : C.textSecondary }}>{f.label}</Text>
+                <Text style={{ fontSize: 11.5, fontWeight: active ? '600' : '500', color: active ? '#F8FAFC' : C.textSecondary }}>
+                  {f.label}
+                </Text>
               </Pressable>
             );
           })}
         </View>
 
         {!compactBar && (
-          <View testID="panorama-scope-pill" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 32, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: C.barBg, borderWidth: 1, borderColor: C.barBorder }}>
-            <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: C.hubGoldArc }} />
+          <View
+            testID="panorama-scope-pill"
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+              height: 32,
+              paddingHorizontal: 12,
+              borderRadius: radius.pill,
+              backgroundColor: 'rgba(8, 15, 30, 0.78)',
+              borderWidth: 1,
+              borderColor: 'rgba(148, 184, 240, 0.20)',
+              ...webGlassStyle,
+            }}
+          >
+            <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: '#7DD3FC' }} />
             <Text style={{ fontSize: 12, fontWeight: '600', color: C.textPrimary }}>{t('studio.orgAll')}</Text>
             <Text style={{ fontSize: 11, color: C.textMuted }}>|</Text>
             <Text style={{ fontSize: 11.5, color: C.textSecondary }}>{windowLabel || t('studio.panoramaWindowLabel')}</Text>
@@ -354,22 +1532,660 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         )}
       </View>
 
-      {/* Lightweight live status / A-selection hint pill */}
-      {(selectedStarA && !selectedStarB) || hoveredTeam || hasSearchOrFilter ? (
-        <View testID="panorama-focus-pill" pointerEvents="none" style={{ position: 'absolute', left: 16, bottom: 14, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, height: 26, borderRadius: radius.pill, backgroundColor: C.barBg, borderWidth: 1, borderColor: C.pillActiveBorder }}>
-          <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: C.starFocusRing }} />
-          <Text style={{ fontSize: 11.5, color: C.textPrimary }}>
-            {selectedStarA && !selectedStarB
+      {/* Hover / Touch-Move Frosted-Glass Summary Float-Card */}
+      {hoverSummary && hoverCardPos && (
+        <View
+          testID="panorama-hover-card"
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: hoverCardPos.left,
+            top: hoverCardPos.top,
+            width: hoverCardPos.width,
+            paddingHorizontal: 13,
+            paddingVertical: 11,
+            borderRadius: radius.surface,
+            backgroundColor: 'rgba(8, 15, 31, 0.88)',
+            borderWidth: 1,
+            borderColor: 'rgba(125, 211, 252, 0.34)',
+            gap: 6,
+            shadowColor: '#020617',
+            shadowOpacity: 0.55,
+            shadowRadius: 18,
+            shadowOffset: { width: 0, height: 8 },
+            ...webGlassStyle,
+          }}
+        >
+          {/* Tier badge + optional parent subtitle + total member pill */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}>
+              <View
+                style={{
+                  paddingHorizontal: 6,
+                  paddingVertical: 2,
+                  borderRadius: radius.mark,
+                  backgroundColor: 'rgba(56, 189, 248, 0.16)',
+                  borderWidth: 1,
+                  borderColor: 'rgba(125, 211, 252, 0.34)',
+                }}
+              >
+                <Text style={{ fontSize: 10, fontWeight: '600', color: '#BAE6FD' }}>
+                  {tierLabelOf(hoverSummary.orgLevel)}
+                </Text>
+              </View>
+              {hoverSummary.parentDisplayName && (
+                <Text numberOfLines={1} style={{ fontSize: 10.5, color: '#94A3B8', flexShrink: 1 }}>
+                  {t('studio.v4.parentPrefix', { name: hoverSummary.parentDisplayName })}
+                </Text>
+              )}
+            </View>
+            <Text style={{ fontSize: 11.5, fontWeight: '600', color: '#E2E8F0' }}>{hoverSummary.totalCount}</Text>
+          </View>
+
+          {/* Department Name */}
+          <Text numberOfLines={1} style={{ fontSize: 15, fontWeight: '600', color: '#F8FAFC' }}>
+            {hoverSummary.displayName}
+          </Text>
+
+          {/* Commander + Grade Badge */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Text style={{ fontSize: 11, color: '#94A3B8' }}>{t('studio.v4.commander')}</Text>
+            <Text numberOfLines={1} style={{ fontSize: 11.5, fontWeight: '600', color: '#E2E8F0', flexShrink: 1 }}>
+              {hoverSummary.commanderName}
+            </Text>
+            {(() => {
+              const gp = gradePillPalette(parseStudioGradeRank(hoverSummary.commanderGrade));
+              return (
+                <View
+                  style={{
+                    paddingHorizontal: 5,
+                    paddingVertical: 1,
+                    borderRadius: radius.mark,
+                    backgroundColor: gp.bg,
+                    borderWidth: 1,
+                    borderColor: gp.border,
+                  }}
+                >
+                  <Text style={{ fontSize: 9.5, fontWeight: '600', color: gp.text }}>{hoverSummary.commanderGrade}</Text>
+                </View>
+              );
+            })()}
+          </View>
+
+          {/* Live Telemetry Row: Online / Working / Sub-squads / Active tasks & flows */}
+          <View style={{ gap: 3, paddingTop: 2 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: '#34D399' }} />
+              <Text style={{ fontSize: 11, color: '#CBD5E1' }}>
+                {t('studio.v4.onlineBusy', { online: hoverSummary.onlineCount, working: hoverSummary.workingCount })}
+              </Text>
+              {hoverSummary.subTeams.length > 0 && (
+                <>
+                  <Text style={{ fontSize: 10, color: '#475569' }}>·</Text>
+                  <Text style={{ fontSize: 11, color: '#93C5FD' }}>
+                    {hoverSummary.orgLevel === 2
+                      ? t('studio.v4.subGroupsCount', { count: hoverSummary.l3SubGroupCount })
+                      : t('studio.v4.subSystemsCount', { count: hoverSummary.subTeams.length })}
+                  </Text>
+                </>
+              )}
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: '#38BDF8' }} />
+              <Text style={{ fontSize: 11, color: '#CBD5E1' }}>
+                {t('studio.v4.activeTasksCount', {
+                  tasks: hoverSummary.activeTasks.length,
+                  flows: hoverSummary.liveFlows.length,
+                })}
+              </Text>
+            </View>
+          </View>
+
+          {/* Action CTA Hint */}
+          <View
+            style={{
+              marginTop: 2,
+              paddingTop: 6,
+              borderTopWidth: 1,
+              borderTopColor: 'rgba(148, 163, 184, 0.16)',
+            }}
+          >
+            <Text style={{ fontSize: 10.5, fontWeight: '600', color: '#7DD3FC' }}>{t('studio.v4.hoverClickHint')}</Text>
+          </View>
+        </View>
+      )}
+
+      {/* Click Smooth Fly-In Department Detail Drawer (Right Drawer on Desktop, Bottom Sheet on Mobile) */}
+      {drawerSummary && (
+        <View
+          testID="panorama-dept-drawer"
+          style={
+            wideDrawer
+              ? {
+                  position: 'absolute',
+                  top: 48,
+                  right: 14,
+                  bottom: 44,
+                  width: 300,
+                  borderRadius: radius.surface,
+                  backgroundColor: 'rgba(7, 13, 27, 0.90)',
+                  borderWidth: 1,
+                  borderColor: 'rgba(125, 211, 252, 0.28)',
+                  overflow: 'hidden',
+                  shadowColor: '#020617',
+                  shadowOpacity: 0.65,
+                  shadowRadius: 24,
+                  shadowOffset: { width: -4, height: 10 },
+                  ...webGlassStyle,
+                }
+              : {
+                  position: 'absolute',
+                  left: 10,
+                  right: 10,
+                  bottom: 46,
+                  maxHeight: Math.round(height * 0.46),
+                  borderRadius: radius.surface,
+                  backgroundColor: 'rgba(7, 13, 27, 0.92)',
+                  borderWidth: 1,
+                  borderColor: 'rgba(125, 211, 252, 0.28)',
+                  overflow: 'hidden',
+                  ...webGlassStyle,
+                }
+          }
+        >
+          {/* Drawer Header */}
+          <View
+            style={{
+              paddingHorizontal: 13,
+              paddingTop: 10,
+              paddingBottom: 8,
+              borderBottomWidth: 1,
+              borderBottomColor: 'rgba(148, 163, 184, 0.16)',
+              gap: 5,
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}>
+                <View
+                  style={{
+                    paddingHorizontal: 7,
+                    paddingVertical: 2,
+                    borderRadius: radius.mark,
+                    backgroundColor: 'rgba(56, 189, 248, 0.18)',
+                    borderWidth: 1,
+                    borderColor: 'rgba(125, 211, 252, 0.36)',
+                  }}
+                >
+                  <Text style={{ fontSize: 10, fontWeight: '600', color: '#BAE6FD' }}>
+                    {tierLabelOf(drawerSummary.orgLevel)}
+                  </Text>
+                </View>
+                {drawerSummary.parentDisplayName && (
+                  <Text numberOfLines={1} style={{ fontSize: 11, color: '#94A3B8', flexShrink: 1 }}>
+                    {t('studio.v4.parentPrefix', { name: drawerSummary.parentDisplayName })}
+                  </Text>
+                )}
+              </View>
+              <Pressable
+                testID="panorama-drawer-close"
+                accessibilityRole="button"
+                accessibilityLabel={t('studio.pairClose')}
+                onPress={resetToFullPanorama}
+                style={{
+                  width: 24,
+                  height: 24,
+                  borderRadius: radius.pill,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: 'rgba(148, 163, 184, 0.14)',
+                }}
+              >
+                <Ionicons name="close" size={14} color="#CBD5E1" />
+              </Pressable>
+            </View>
+
+            <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
+              <Text numberOfLines={1} style={{ fontSize: 16.5, fontWeight: '600', color: '#F8FAFC', flexShrink: 1 }}>
+                {drawerSummary.displayName}
+              </Text>
+              <Text style={{ fontSize: 11.5, fontWeight: '600', color: '#93C5FD' }}>
+                {t('studio.v4.onlineBusy', { online: drawerSummary.onlineCount, working: drawerSummary.workingCount })}
+              </Text>
+            </View>
+
+            {/* Commander Card inside Header */}
+            <Pressable
+              testID="panorama-drawer-commander"
+              accessibilityRole="button"
+              onPress={() => {
+                if (drawerSummary.commanderMember) {
+                  setFocusedMemberId(drawerSummary.commanderMember.nodeId);
+                  onInspectMember?.(drawerSummary.commanderMember.nodeId);
+                }
+              }}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                paddingHorizontal: 10,
+                paddingVertical: 7,
+                borderRadius: radius.item,
+                backgroundColor: 'rgba(15, 27, 50, 0.72)',
+                borderWidth: 1,
+                borderColor: 'rgba(148, 184, 240, 0.18)',
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1 }}>
+                <View
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: radius.pill,
+                    backgroundColor: drawerSummary.commanderMember
+                      ? statusDotColor(classifyPanoramaStatus(drawerSummary.commanderMember))
+                      : '#93C5FD',
+                  }}
+                />
+                <Text style={{ fontSize: 11, color: '#94A3B8' }}>{t('studio.v4.commander')}</Text>
+                <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '600', color: '#F1F5F9', flexShrink: 1 }}>
+                  {drawerSummary.commanderName}
+                </Text>
+              </View>
+              {(() => {
+                const gp = gradePillPalette(parseStudioGradeRank(drawerSummary.commanderGrade));
+                return (
+                  <View
+                    style={{
+                      paddingHorizontal: 6,
+                      paddingVertical: 1.5,
+                      borderRadius: radius.mark,
+                      backgroundColor: gp.bg,
+                      borderWidth: 1,
+                      borderColor: gp.border,
+                    }}
+                  >
+                    <Text style={{ fontSize: 10, fontWeight: '600', color: gp.text }}>{drawerSummary.commanderGrade}</Text>
+                  </View>
+                );
+              })()}
+            </Pressable>
+          </View>
+
+          {/* Scrollable Body: Sub-squads, Active Tasks, Live Flows, Member Roster */}
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 13, paddingVertical: 9, gap: 9 }}>
+            {/* Sub-Systems / L3 Squads */}
+            {drawerSummary.subTeams.length > 0 && (
+              <View style={{ gap: 4 }}>
+                <Text style={{ fontSize: 10.5, fontWeight: '600', color: '#94A3B8' }}>
+                  {t('studio.v4.drawerSubGroups', { count: drawerSummary.subTeams.length })}
+                </Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  {drawerSummary.subTeams.map(st => (
+                    <Pressable
+                      key={st.id}
+                      testID={`panorama-subteam-${st.id}`}
+                      accessibilityRole="button"
+                      onPress={() => flyIntoDepartment(st.id)}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 5,
+                        paddingHorizontal: 8,
+                        paddingVertical: 3.5,
+                        borderRadius: radius.pill,
+                        backgroundColor: 'rgba(30, 48, 82, 0.55)',
+                        borderWidth: 1,
+                        borderColor: 'rgba(125, 211, 252, 0.24)',
+                      }}
+                    >
+                      <View
+                        style={{
+                          width: 5.5,
+                          height: 5.5,
+                          borderRadius: radius.pill,
+                          backgroundColor: st.workingCount > 0 ? '#34D399' : '#93C5FD',
+                        }}
+                      />
+                      <Text style={{ fontSize: 10.8, fontWeight: '600', color: '#E2E8F0' }}>{st.cleanName}</Text>
+                      <Text style={{ fontSize: 10.2, color: '#7DD3FC' }}>{st.subtreeCount}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            )}
+
+            {/* Current Active Tasks */}
+            <View style={{ gap: 4 }}>
+              <Text style={{ fontSize: 10.5, fontWeight: '600', color: '#94A3B8' }}>
+                {t('studio.v4.drawerTasks', { count: drawerSummary.activeTasks.length })}
+              </Text>
+              {drawerSummary.activeTasks.length === 0 ? (
+                <Text style={{ fontSize: 11, color: '#64748B' }}>{t('studio.v4.drawerTasksEmpty')}</Text>
+              ) : (
+                drawerSummary.activeTasks.slice(0, 2).map(req => (
+                  <View
+                    key={req.id}
+                    style={{
+                      paddingHorizontal: 9,
+                      paddingVertical: 5.5,
+                      borderRadius: radius.item,
+                      backgroundColor: 'rgba(14, 24, 45, 0.78)',
+                      borderWidth: 1,
+                      borderColor: 'rgba(56, 189, 248, 0.18)',
+                      gap: 1.5,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                      <Text numberOfLines={1} style={{ fontSize: 11.2, fontWeight: '600', color: '#E2E8F0', flex: 1 }}>
+                        {req.code ? `${req.code} · ${req.title}` : req.title}
+                      </Text>
+                      <Text style={{ fontSize: 10.2, fontWeight: '600', color: '#38BDF8' }}>{`${req.progressPct}%`}</Text>
+                    </View>
+                    {req.ownerLabel ? (
+                      <Text numberOfLines={1} style={{ fontSize: 10, color: '#94A3B8' }}>
+                        {req.ownerLabel}
+                      </Text>
+                    ) : null}
+                  </View>
+                ))
+              )}
+            </View>
+
+            {/* Live Interaction Stream */}
+            <View style={{ gap: 4 }}>
+              <Text style={{ fontSize: 10.5, fontWeight: '600', color: '#94A3B8' }}>
+                {t('studio.v4.drawerFlows', { count: drawerSummary.liveFlows.length })}
+              </Text>
+              {drawerSummary.liveFlows.length === 0 ? (
+                <Text style={{ fontSize: 11, color: '#64748B' }}>{t('studio.v4.drawerFlowsEmpty')}</Text>
+              ) : (
+                drawerSummary.liveFlows.slice(0, 2).map(ev => {
+                  const isDeliv = (ev.deliverables?.length ?? 0) > 0;
+                  const preview = (ev.reply_preview || ev.message_preview || '').trim();
+                  return (
+                    <View
+                      key={ev.task_id}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 6,
+                        paddingHorizontal: 9,
+                        paddingVertical: 5,
+                        borderRadius: radius.item,
+                        backgroundColor: 'rgba(14, 24, 45, 0.72)',
+                        borderWidth: 1,
+                        borderColor: isDeliv ? 'rgba(251, 191, 36, 0.22)' : 'rgba(56, 189, 248, 0.18)',
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 }}>
+                        <View
+                          style={{
+                            width: 5.5,
+                            height: 5.5,
+                            borderRadius: radius.pill,
+                            backgroundColor: isDeliv ? '#FBBF24' : '#38BDF8',
+                          }}
+                        />
+                        <Text numberOfLines={1} style={{ fontSize: 10.8, fontWeight: '600', color: '#E2E8F0', flexShrink: 1 }}>
+                          {`${ev.from_name} → ${ev.to_name}`}
+                        </Text>
+                      </View>
+                      {preview ? (
+                        <Text numberOfLines={1} style={{ fontSize: 9.8, color: '#94A3B8', maxWidth: 96 }}>
+                          {preview}
+                        </Text>
+                      ) : null}
+                    </View>
+                  );
+                })
+              )}
+            </View>
+
+            {/* Member Roster Sorted D4 -> D3 -> D2 -> D1 */}
+            <View style={{ gap: 4 }}>
+              <Text style={{ fontSize: 10.5, fontWeight: '600', color: '#94A3B8' }}>
+                {t('studio.v4.drawerMembers', { count: drawerSummary.members.length })}
+              </Text>
+              {drawerSummary.members.slice(0, 18).map(m => {
+                const st = classifyPanoramaStatus(m);
+                const gr = parseStudioGradeRank(m.grade) || (m.isCommander ? 4 : 1);
+                const gLabel = `D${Math.max(1, Math.min(4, gr))}`;
+                const gp = gradePillPalette(gr);
+                const activeRow = focusedMemberId === m.nodeId;
+                return (
+                  <Pressable
+                    key={m.nodeId}
+                    testID={`panorama-drawer-member-${m.nodeId}`}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setFocusedMemberId(m.nodeId);
+                      onInspectMember?.(m.nodeId);
+                    }}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      paddingHorizontal: 8.5,
+                      paddingVertical: 4.5,
+                      borderRadius: radius.item,
+                      backgroundColor: activeRow ? 'rgba(56, 189, 248, 0.16)' : 'rgba(14, 24, 42, 0.56)',
+                      borderWidth: 1,
+                      borderColor: activeRow ? 'rgba(125, 211, 252, 0.42)' : 'rgba(148, 163, 184, 0.10)',
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                      <View
+                        style={{
+                          width: 6,
+                          height: 6,
+                          borderRadius: radius.pill,
+                          backgroundColor: statusDotColor(st),
+                        }}
+                      />
+                      <Text numberOfLines={1} style={{ fontSize: 11, fontWeight: '500', color: '#E2E8F0', flexShrink: 1 }}>
+                        {m.displayName || m.alias}
+                      </Text>
+                      <View
+                        style={{
+                          paddingHorizontal: 4.5,
+                          paddingVertical: 0.5,
+                          borderRadius: radius.mark,
+                          backgroundColor: gp.bg,
+                          borderWidth: 1,
+                          borderColor: gp.border,
+                        }}
+                      >
+                        <Text style={{ fontSize: 8.8, fontWeight: '600', color: gp.text }}>{gLabel}</Text>
+                      </View>
+                    </View>
+                    <Text style={{ fontSize: 10.2, color: st === 'working' ? '#6EE7B7' : '#94A3B8' }}>
+                      {memberStatusLabel(st)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </ScrollView>
+
+          {/* Optional Classic Topology Drill-down Footer */}
+          {onSelectTeam && (
+            <Pressable
+              testID="panorama-enter-topology"
+              accessibilityRole="button"
+              onPress={() => {
+                const projTeam = frame.teams.find(pt => pt.team.id === drawerSummary.team.id);
+                if (projTeam) onSelectTeam(teamNodeToPanoramaDisc(projTeam));
+              }}
+              style={{
+                paddingVertical: 9,
+                paddingHorizontal: 14,
+                borderTopWidth: 1,
+                borderTopColor: 'rgba(148, 163, 184, 0.16)',
+                alignItems: 'center',
+                backgroundColor: 'rgba(12, 22, 42, 0.72)',
+              }}
+            >
+              <Text style={{ fontSize: 11.5, fontWeight: '600', color: '#7DD3FC' }}>{t('studio.v4.enterFullTopology')}</Text>
+            </Pressable>
+          )}
+        </View>
+      )}
+
+      {/* Bottom-Left Restrained Grade & Live Status Legend (or Search/Pair Hint Pill) */}
+      {(selectedStarA && !selection.nodeBId) || hasSearchOrFilter ? (
+        <View
+          testID="panorama-focus-pill"
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: 16,
+            bottom: 12,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 6,
+            paddingHorizontal: 11,
+            height: 28,
+            borderRadius: radius.pill,
+            backgroundColor: 'rgba(8, 15, 30, 0.84)',
+            borderWidth: 1,
+            borderColor: 'rgba(125, 211, 252, 0.36)',
+            ...webGlassStyle,
+          }}
+        >
+          <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: '#7DD3FC' }} />
+          <Text style={{ fontSize: 11.5, color: '#F1F5F9' }}>
+            {selectedStarA && !selection.nodeBId
               ? t('studio.pairHintSelectB', { name: selectedStarA.displayName })
-              : hoveredTeam && !hasSearchOrFilter
-                ? t('studio.panoramaTeamHoverHint', { name: hoveredTeam.name, count: hoveredTeam.count })
-                : baseFocus.matchedCount > 0 ? t('studio.panoramaMatches', { count: baseFocus.matchedCount }) : t('studio.panoramaNoMatches')}
+              : baseFocus.matchedCount > 0
+                ? t('studio.panoramaMatches', { count: baseFocus.matchedCount })
+                : t('studio.panoramaNoMatches')}
           </Text>
         </View>
-      ) : null}
+      ) : (
+        <View
+          testID="panorama-grade-legend"
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: 16,
+            bottom: 12,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 10,
+            paddingHorizontal: 11,
+            height: 28,
+            borderRadius: radius.pill,
+            backgroundColor: 'rgba(6, 12, 24, 0.72)',
+            borderWidth: 1,
+            borderColor: 'rgba(148, 184, 240, 0.16)',
+            ...webGlassStyle,
+          }}
+        >
+          {([4, 3, 2, 1] as const).map(g => {
+            const dotSize = Math.round(PANORAMA_GRADE_RADIUS[g] * 1.45);
+            return (
+              <View key={g} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <View
+                  style={{
+                    width: dotSize,
+                    height: dotSize,
+                    borderRadius: radius.pill,
+                    backgroundColor: '#DCE8FA',
+                  }}
+                />
+                <Text style={{ fontSize: 10.5, fontWeight: '600', color: '#94A3B8' }}>{`D${g}`}</Text>
+              </View>
+            );
+          })}
+          <Text style={{ fontSize: 10, color: '#334155' }}>|</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: '#34D399' }} />
+            <Text style={{ fontSize: 10.5, color: '#94A3B8' }}>{t('studio.nodeWorkingLive')}</Text>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <View style={{ width: 10, height: 1.8, borderRadius: radius.inline, backgroundColor: '#38BDF8' }} />
+            <Text style={{ fontSize: 10.5, color: '#94A3B8' }}>{t('studio.v4.legendInteract')}</Text>
+          </View>
+        </View>
+      )}
 
-      {/* Right-hand lightweight A <-> B pair & read-only permission card */}
-      {pairSummary && (
+      {/* Bottom-Right Continuous Semantic Zoom HUD + Smooth "Back to Cosmos" Button */}
+      <View
+        testID="panorama-zoom-controls"
+        pointerEvents="box-none"
+        style={{
+          position: 'absolute',
+          right: 16,
+          bottom: 12,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 7,
+        }}
+      >
+        {isModifiedView && (
+          <Pressable
+            testID="panorama-reset-view"
+            accessibilityRole="button"
+            onPress={resetToFullPanorama}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 5,
+              height: 28,
+              paddingHorizontal: 11,
+              borderRadius: radius.pill,
+              backgroundColor: 'rgba(14, 34, 64, 0.88)',
+              borderWidth: 1,
+              borderColor: 'rgba(125, 211, 252, 0.44)',
+              ...webGlassStyle,
+            }}
+          >
+            <Ionicons name="planet-outline" size={13} color="#7DD3FC" />
+            <Text style={{ fontSize: 11.5, fontWeight: '600', color: '#E0F2FE' }}>{t('studio.panoramaResetView')}</Text>
+          </Pressable>
+        )}
+
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 2,
+            height: 28,
+            paddingHorizontal: 4,
+            borderRadius: radius.pill,
+            backgroundColor: 'rgba(6, 12, 24, 0.78)',
+            borderWidth: 1,
+            borderColor: 'rgba(148, 184, 240, 0.18)',
+            ...webGlassStyle,
+          }}
+        >
+          <Pressable
+            testID="panorama-zoom-out"
+            accessibilityRole="button"
+            accessibilityLabel={t('studio.canvasZoomOut')}
+            onPress={() => stepZoom(1 / 1.28)}
+            style={{ width: 22, height: 22, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' }}
+          >
+            <Ionicons name="remove" size={13} color="#CBD5E1" />
+          </Pressable>
+          <Text testID="panorama-zoom-stage" style={{ fontSize: 10.5, fontWeight: '600', color: '#CBD5E1', paddingHorizontal: 5 }}>
+            {zoomStageLabel}
+          </Text>
+          <Pressable
+            testID="panorama-zoom-in"
+            accessibilityRole="button"
+            accessibilityLabel={t('studio.canvasZoomIn')}
+            onPress={() => stepZoom(1.28)}
+            style={{ width: 22, height: 22, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' }}
+          >
+            <Ionicons name="add" size={13} color="#CBD5E1" />
+          </Pressable>
+        </View>
+      </View>
+
+      {/* Optional A <-> B Pair & Read-Only Permission Card (when 2 individual stars are selected) */}
+      {pairSummary && !activeDrawerTeamId && (
         <StudioPanoramaPairCard
           summary={pairSummary}
           permissionState={permissionState}
@@ -378,9 +2194,14 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         />
       )}
 
-      {layout.stars.length === 0 && (
-        <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}>
-          <Text testID="panorama-empty" style={{ fontSize: 13, color: C.textSecondary }}>{t('studio.panoramaEmpty')}</Text>
+      {scene.stars.length === 0 && (
+        <View
+          pointerEvents="none"
+          style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}
+        >
+          <Text testID="panorama-empty" style={{ fontSize: 13, color: C.textSecondary }}>
+            {t('studio.panoramaEmpty')}
+          </Text>
         </View>
       )}
     </View>

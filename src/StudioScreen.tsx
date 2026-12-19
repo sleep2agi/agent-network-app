@@ -846,6 +846,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                       orgData={data.orgData}
                       liveFlowEvents={data.liveFlowEvents}
                       liveFlowEdges={data.liveFlowEdges}
+                      requirements={boardItems}
                       searchQuery={panoramaSearch}
                       onSearchQueryChange={setPanoramaSearch}
                       statusFilter={panoramaFilter}
@@ -855,6 +856,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                       permissionState={permissionState}
                       onSwapPair={handleSwapPanoramaPair}
                       onSelectTeam={handleEnterTeamFromPanorama}
+                      onInspectMember={handleSelectMember}
                     />
                   ) : recent ? (
                     <StudioOverview topology={topology}

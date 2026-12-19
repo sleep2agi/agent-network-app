@@ -1,0 +1,332 @@
+// #6426 — Unit tests for Studio v4 Unified Observatory Prototype (studio-panorama-3d):
+//   1. Organic continuous galactic layout (583 stars, strict fixed D4>D3>D2>D1 radii, 0 silent-planet lines,
+//      dual-spiral ungrouped interstitial stream, homologous low-saturation tints, cross-dept arcs).
+//   2. Hover focus (isHoverOnly subtree highlight) + buildPanoramaClusterSummary metadata for float-card & drawer.
+//   3. Click Fly-In camera centering + 3-stage Semantic Zoom ('out' -> 'mid' -> 'in') + zero-overlap member labels.
+import assert from 'node:assert/strict';
+import type { OrgLiveFlowEvent } from './org-live-flow';
+import type { OrgData } from './org-model';
+import type { StudioMember, StudioRequirementItem } from './studio-model';
+import {
+  PANORAMA_3D_HOME_CAMERA,
+  PANORAMA_GRADE_RADIUS,
+  buildPanorama3DScene,
+  buildPanoramaClusterSummary,
+  computeFlyInCameraForCluster,
+  computePanorama3DFocus,
+  hitTestPanorama3D,
+  projectPanorama3DFrame,
+} from './studio-panorama-3d';
+
+let passed = 0;
+const test = async (name: string, fn: () => void | Promise<void>) => {
+  await fn();
+  passed += 1;
+  console.log(`PASS ${name}`);
+};
+
+function build583Fixture(): {
+  members: StudioMember[];
+  orgData: OrgData;
+  events: OrgLiveFlowEvent[];
+  requirements: StudioRequirementItem[];
+} {
+  const orgData: OrgData = {
+    departments: [
+      { id: 'd-tmai', name: 'TMAI', parent_id: null, leader_user_id: null, sort: 1, member_count: 213 },
+      { id: 'd-tmwork', name: 'TMWork', parent_id: 'd-tmai', leader_user_id: null, sort: 1, member_count: 52 },
+      { id: 'd-tmwork-fe', name: '前端组', parent_id: 'd-tmwork', leader_user_id: null, sort: 1, member_count: 14 },
+      { id: 'd-tmwork-be', name: '后端组', parent_id: 'd-tmwork', leader_user_id: null, sort: 2, member_count: 14 },
+      { id: 'd-tminfra', name: 'TM基建', parent_id: 'd-tmai', leader_user_id: null, sort: 2, member_count: 42 },
+      { id: 'd-tminfra-rt', name: '运行时组', parent_id: 'd-tminfra', leader_user_id: null, sort: 1, member_count: 14 },
+      { id: 'd-mes', name: 'MES', parent_id: 'd-tmai', leader_user_id: null, sort: 3, member_count: 115 },
+      { id: 'd-anet', name: 'ANet', parent_id: null, leader_user_id: null, sort: 2, member_count: 38 },
+      { id: 'd-anet-cli', name: '客户端团队', parent_id: 'd-anet', leader_user_id: null, sort: 1, member_count: 18 },
+      { id: 'd-anet-desk', name: '桌面端', parent_id: 'd-anet-cli', leader_user_id: null, sort: 1, member_count: 6 },
+      { id: 'd-anet-core', name: '核心引擎', parent_id: 'd-anet', leader_user_id: null, sort: 2, member_count: 18 },
+      { id: 'd-other', name: '其他', parent_id: null, leader_user_id: null, sort: 3, member_count: 47 },
+      { id: 'd-wx', name: '闻星', parent_id: 'd-other', leader_user_id: null, sort: 1, member_count: 23 },
+      { id: 'd-sf', name: 'SF', parent_id: 'd-other', leader_user_id: null, sort: 2, member_count: 22 },
+    ],
+    members: [],
+  };
+
+  const members: StudioMember[] = [];
+  let seq = 1;
+  const addBatch = (
+    deptId: string | undefined,
+    count: number,
+    leadGrade: 'D4' | 'D3' | 'D2' | 'D1',
+    workingEvery = 5,
+  ) => {
+    for (let i = 0; i < count; i++) {
+      const id = `n_${seq++}`;
+      const grade = i === 0 ? leadGrade : 'D1';
+      const status: StudioMember['status'] = i % workingEvery === 0 ? 'working' : i % 11 === 3 ? 'idle' : 'online';
+      members.push({
+        nodeId: id,
+        alias: `agent-${id}`,
+        displayName: `员工-${id}`,
+        status,
+        departmentId: deptId,
+        grade,
+        isCommander: leadGrade === 'D4' && i === 0,
+        runtime: 'codex',
+        model: 'gpt-5',
+        progressPct: status === 'working' ? 76 : 0,
+      });
+    }
+  };
+
+  addBatch('d-tmai', 4, 'D4', 2);
+  addBatch('d-tmwork', 24, 'D3', 4);
+  addBatch('d-tmwork-fe', 14, 'D2', 4);
+  addBatch('d-tmwork-be', 14, 'D2', 5);
+  addBatch('d-tminfra', 28, 'D3', 5);
+  addBatch('d-tminfra-rt', 14, 'D2', 4);
+  addBatch('d-mes', 115, 'D3', 8);
+
+  addBatch('d-anet', 2, 'D4', 1);
+  addBatch('d-anet-cli', 12, 'D3', 3);
+  addBatch('d-anet-desk', 6, 'D2', 2);
+  addBatch('d-anet-core', 18, 'D3', 4);
+
+  addBatch('d-other', 2, 'D4', 2);
+  addBatch('d-wx', 23, 'D3', 5);
+  addBatch('d-sf', 22, 'D3', 5);
+
+  // 285 ungrouped nodes -> total 583
+  addBatch(undefined, 285, 'D1', 19);
+
+  const tmworkLead = members.find(m => m.departmentId === 'd-tmwork' && m.grade === 'D3')!;
+  const anetLead = members.find(m => m.departmentId === 'd-anet-cli' && m.grade === 'D3')!;
+  const wxLead = members.find(m => m.departmentId === 'd-wx' && m.grade === 'D3')!;
+
+  const events: OrgLiveFlowEvent[] = [
+    {
+      task_id: 'ev-cross-1',
+      from_name: tmworkLead.alias,
+      from_node_id: tmworkLead.nodeId,
+      to_name: anetLead.alias,
+      to_node_id: anetLead.nodeId,
+      status: 'running',
+      created_at: '2026-12-19T09:40:00Z',
+      completed_at: null,
+      message_preview: '跨部门联调作战台星空交互',
+      reply_preview: '',
+      deliverables: [],
+    },
+    {
+      task_id: 'ev-cross-2',
+      from_name: anetLead.alias,
+      from_node_id: anetLead.nodeId,
+      to_name: wxLead.alias,
+      to_node_id: wxLead.nodeId,
+      status: 'replied',
+      created_at: '2026-12-19T09:45:00Z',
+      completed_at: '2026-12-19T09:48:00Z',
+      message_preview: '交付 v4 连续星海快照',
+      reply_preview: '验收通过',
+      deliverables: [{ kind: 'pr', label: '#2178', name: 'PR #2178' }],
+    },
+  ];
+
+  const requirements: StudioRequirementItem[] = [
+    {
+      id: 'req-6426',
+      code: '#6426',
+      title: '作战台 3D 连续星海与语义缩放',
+      column: 'doing',
+      priority: 'P0',
+      ownerLabel: tmworkLead.displayName,
+      ownerNodeId: tmworkLead.nodeId,
+      progressPct: 80,
+      departmentId: 'd-tmwork',
+    },
+  ];
+
+  return { members, orgData, events, requirements };
+}
+
+await test('v4 continuous galactic layout preserves 583 stars, strict fixed D4>D3>D2>D1 radii, 0 silent-planet lines, and homologous tints', () => {
+  const { members, orgData, events } = build583Fixture();
+  assert.equal(members.length, 583);
+
+  const scene = buildPanorama3DScene({
+    members,
+    orgData,
+    liveFlowEvents: events,
+  });
+
+  assert.equal(scene.stars.length, 583);
+  assert.equal(scene.ungroupedCount, 285);
+  assert.equal(scene.ambientDust.length, 180);
+  assert.equal(scene.domains.length, 3);
+  assert.deepEqual(
+    scene.domains.map(d => d.tint),
+    ['ice', 'champagne', 'periwinkle'],
+  );
+
+  // Strict fixed grade radii hierarchy: D4 > D3 > D2 > D1, and 100% uniform radius across all D1 nodes!
+  assert(PANORAMA_GRADE_RADIUS[4] > PANORAMA_GRADE_RADIUS[3]);
+  assert(PANORAMA_GRADE_RADIUS[3] > PANORAMA_GRADE_RADIUS[2]);
+  assert(PANORAMA_GRADE_RADIUS[2] > PANORAMA_GRADE_RADIUS[1]);
+
+  const d1BaseRadii = new Set(scene.stars.filter(s => s.gradeRank === 1).map(s => s.baseRadius));
+  assert.equal(d1BaseRadii.size, 1, 'Every D1 employee must share the exact same baseRadius with 0 random jitter');
+
+  const frame = projectPanorama3DFrame({
+    scene,
+    camera: PANORAMA_3D_HOME_CAMERA,
+    width: 1120,
+    height: 560,
+  });
+  assert.equal(frame.zoomStage, 'out');
+  assert.equal(frame.memberLabels.length, 0, 'Macro Zoom Out must render 0 individual employee labels');
+
+  const d1ProjectedRadii = new Set(frame.stars.filter(ps => ps.star.gradeRank === 1).map(ps => ps.r.toFixed(4)));
+  assert.equal(d1ProjectedRadii.size, 1, 'Every D1 star must render with identical projected radius');
+
+  // Silent planets must have 0 lines in sunPlanetLinks
+  const starById = new Map(scene.stars.map(s => [s.nodeId, s]));
+  for (const sp of scene.sunPlanetLinks) {
+    const planet = starById.get(sp.planetNodeId);
+    assert.ok(planet, 'Linked planet must exist');
+    assert.equal(planet.isInteracting, true, 'Silent non-interacting planets must NEVER emit Sun-Planet lines');
+  }
+  const silentPlanets = scene.stars.filter(s => !s.isUngrouped && !s.isSunAnchor && !s.isInteracting);
+  assert(silentPlanets.length > 100);
+  const linkedPlanetIds = new Set(scene.sunPlanetLinks.map(l => l.planetNodeId));
+  for (const sp of silentPlanets) {
+    assert.equal(linkedPlanetIds.has(sp.nodeId), false);
+  }
+
+  // Organic continuous distribution: central galactic corridor (-0.30 <= x <= 0.30) contains bridging stars (no dead black chasm!)
+  const centralBridgeStars = scene.stars.filter(s => s.pos.x >= -0.30 && s.pos.x <= 0.30);
+  assert(centralBridgeStars.length >= 45, `Expected continuous central star bridge, got ${centralBridgeStars.length}`);
+  assert(frame.arcs.length >= 2, 'Cross-department live collaboration light-arcs should stitch distant star-systems');
+});
+
+await test('restrained single-system hover ("其他不用highlight") focuses ONLY the hovered star-system and buildPanoramaClusterSummary populates float-card & drawer metrics', () => {
+  const { members, orgData, events, requirements } = build583Fixture();
+  const scene = buildPanorama3DScene({ members, orgData, liveFlowEvents: events });
+  const frame = projectPanorama3DFrame({
+    scene,
+    camera: PANORAMA_3D_HOME_CAMERA,
+    width: 1120,
+    height: 560,
+    requirements,
+  });
+
+  const focus = computePanorama3DFocus(scene, {
+    hoveredTeamId: 'd-tmwork',
+    statusFilter: 'all',
+    searchQuery: '',
+  });
+  assert.equal(focus.active, true);
+  assert.equal(focus.isHoverOnly, true);
+  assert.deepEqual([...focus.highlightedTeamIds], ['d-tmwork'], 'Hover must focus ONLY the single hovered star-system');
+  assert.equal(focus.highlightedTeamIds.has('d-tmwork-fe'), false, 'Child L3 star-systems must NOT cascade-highlight on hover');
+  assert.equal(focus.highlightedTeamIds.has('d-tmwork-be'), false, 'Child L3 star-systems must NOT cascade-highlight on hover');
+  assert.equal(focus.highlightedTeamIds.has('d-tmai:direct'), false, 'Parent L1 star-system must NOT cascade-highlight on hover');
+  assert.equal(focus.highlightedTeamIds.has('d-anet-cli'), false);
+  assert.equal(focus.matchedCount, 24, 'Only direct members of the single hovered star-system are in hover focus');
+
+  const summary = buildPanoramaClusterSummary({
+    scene,
+    frame,
+    teamId: 'd-tmwork',
+    members,
+    requirements,
+    liveFlowEvents: events,
+  });
+  assert.ok(summary);
+  assert.equal(summary.orgLevel, 2);
+  assert.equal(summary.displayName, 'TMWork');
+  assert.equal(summary.parentDisplayName, 'TMAI');
+  assert.equal(summary.commanderGrade, 'D3');
+  assert.equal(summary.totalCount, 52);
+  assert.equal(summary.l3SubGroupCount, 2);
+  assert.equal(summary.subTeams.length, 2);
+  assert.equal(summary.activeTasks.length, 1);
+  assert.equal(summary.activeTasks[0].code, '#6426');
+  assert.equal(summary.liveFlows.length, 1);
+  // Roster sorted strictly D4 -> D3 -> D2 -> D1
+  assert.equal(summary.members[0].grade, 'D3');
+  assert.equal(summary.members[1].grade, 'D2');
+  assert.equal(summary.members[summary.members.length - 1].grade, 'D1');
+});
+
+await test('click Fly-In centers star-system beside drawer, transitions through Semantic Zoom stages with 0 label overlap, and resets cleanly', () => {
+  const { members, orgData, events, requirements } = build583Fixture();
+  const scene = buildPanorama3DScene({ members, orgData, liveFlowEvents: events });
+  const width = 1120;
+  const height = 560;
+  const drawerRightPx = 310;
+
+  const outFrame = projectPanorama3DFrame({
+    scene,
+    camera: PANORAMA_3D_HOME_CAMERA,
+    width,
+    height,
+    requirements,
+  });
+
+  // Hit-testing TMWork's projected center at Zoom Out hits the TMWork team cluster
+  const tmworkProj = outFrame.teams.find(t => t.team.id === 'd-tmwork')!;
+  const hit = hitTestPanorama3D(outFrame, tmworkProj.x, tmworkProj.y);
+  assert.ok(hit && hit.kind === 'team');
+  assert.equal(hit.team.team.id, 'd-tmwork');
+
+  // Compute Fly-In camera for TMWork next to the right-side Department Detail Drawer
+  const flyCam = computeFlyInCameraForCluster(scene, 'd-tmwork', width, height, { drawerRightPx });
+  assert.equal(flyCam.focusTeamId, 'd-tmwork');
+  assert(flyCam.zoom >= 1.75 && flyCam.zoom <= 2.3);
+
+  const midFrame = projectPanorama3DFrame({
+    scene,
+    camera: flyCam,
+    width,
+    height,
+    requirements,
+  });
+  assert.equal(midFrame.zoomStage, 'mid');
+  assert(midFrame.lodT > 0.5);
+  assert(midFrame.memberLabels.length >= 4, 'Semantic Zoom Mid stage must reveal leader & active member names');
+  assert(midFrame.memberLabels.some(ml => ml.taskChip?.includes('#6426')), 'Active task chip must appear on focused owner');
+
+  // Focused star-system is centered in the visible left stage (avoiding the right 310px drawer!)
+  const focusedProj = midFrame.teams.find(t => t.team.id === 'd-tmwork')!;
+  const expectedStageCenter = (width - drawerRightPx) * 0.49;
+  assert(
+    Math.abs(focusedProj.x - expectedStageCenter) < 95,
+    `Expected focused cluster near visible stage center ${expectedStageCenter}, got ${focusedProj.x}`,
+  );
+
+  // Surrounding unrelated star-systems gently recede into depth-of-field while focused stars stay vivid
+  const focusedStar = midFrame.stars.find(s => s.star.teamId === 'd-tmwork' && s.star.gradeRank === 3)!;
+  const distantStar = midFrame.stars.find(s => s.star.teamId === 'd-anet-core' && s.star.gradeRank === 3)!;
+  assert(focusedStar.alpha > distantStar.alpha * 1.8, 'Non-focused star-systems must recede into soft background depth-of-field');
+
+  // Verify 0 AABB overlap among all visible member labels in Semantic Zoom In (2.6x)
+  const inFrame = projectPanorama3DFrame({
+    scene,
+    camera: { ...flyCam, zoom: 2.6 },
+    width,
+    height,
+    requirements,
+  });
+  assert.equal(inFrame.zoomStage, 'in');
+  assert(inFrame.memberLabels.length >= midFrame.memberLabels.length);
+  for (let i = 0; i < inFrame.memberLabels.length; i++) {
+    for (let j = i + 1; j < inFrame.memberLabels.length; j++) {
+      const a = inFrame.memberLabels[i];
+      const b = inFrame.memberLabels[j];
+      const overlapX = Math.abs(a.x - b.x) < (a.w + b.w) * 0.5;
+      const overlapY = Math.abs(a.y - b.y) < (a.h + b.h) * 0.5;
+      assert.equal(overlapX && overlapY, false, `Member labels overlapped: ${a.nameText} vs ${b.nameText}`);
+    }
+  }
+});
+
+console.log(`ALL ${passed}/${passed} checks passed (studio-panorama-3d v4)`);
