@@ -83,6 +83,7 @@ const AUDIT: Record<string, { count: number; kinds: Kind[]; input?: boolean; key
   'TaskTagManager.tsx': { count: 1, kinds: ['dialog', 'sheet'], keyboard: 'avoider', input: true, note: '面板 85%,列表 ScrollView 可收缩,合并栏 / 操作面板在外;改名、合并输入 ⇒ 键盘避让' },
   'TaskSelectMenu.tsx': { count: 2, kinds: ['sheet', 'menu'], keyboard: 'followup: 选择菜单的搜索框;没有底部按钮', note: '70% / pos.maxHeight,ScrollView 直接子节点' },
   'TaskTimeCell.tsx': { count: 1, kinds: ['menu'], note: '一行提示' },
+  'InfoTip.tsx': { count: 1, kinds: ['menu'], note: 'ⓘ 说明浮层(#5985):measureInWindow 锚定 + 视口四边夹紧,pos.maxHeight ≤ 360 + ScrollView flexGrow:0,无输入框' },
   'AppSelect.tsx': { count: 2, kinds: ['menu', 'sheet'], note: '设置的下拉选择(无输入框):桌面浮层 pos.maxHeight ≤ 320 + ScrollView flexGrow:0;手机动作面板 70%,选项 ScrollView 可收缩,「取消」是它后面的兄弟' },
   'ChangelogScreen.tsx': { count: 1, kinds: ['fullscreen'], keyboard: 'n/a: 搜索框在桌面工具栏,不在复制预览 Modal 里', input: true, note: '手机复制预览整屏页:预览 ScrollView flex:1,复制 / 分享按钮条是它后面的兄弟;桌面预览走 DialogFrame' },
   'ProfileCard.tsx': { count: 1, kinds: ['dialog', 'sheet'], note: '#6140 数字员工飞书名片:桌面端锚定头像旁的透明背景轻量 Popover(宽 380-416, maxHeight ≤ 86%) / 手机底部面板(maxHeight 82%),正文在 ScrollView flexShrink 里;底部操作栏(发消息 / 派任务 + AGENTS.md)在 ScrollView 之后、之外;无文本输入框,不涉及键盘避让' },
