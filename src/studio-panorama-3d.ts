@@ -198,6 +198,7 @@ export interface ProjectedAmbientDust3D {
 
 export interface ProjectedDomainHeader3D {
   domain: Panorama3DDomainInfo;
+  showLabel: boolean;
   sunX: number;
   sunY: number;
   labelX: number;
@@ -1332,16 +1333,18 @@ export function buildPanorama3DScene(input: {
   // Purely decorative ultra-light far-field cosmetic stardust (non-node, 0.55-0.9px, alpha 0.05-0.15)
   const ambientDust: PanoramaAmbientDust[] = [];
   for (let i = 0; i < 180; i++) {
-    const ux = hashUnit(`dust:${i}:x`);
-    const uy = hashUnit(`dust:${i}:y`);
-    const uz = hashUnit(`dust:${i}:z`);
-    const ur = hashUnit(`dust:${i}:r`);
+    // Adjacent trailing letters in a FNV seed give almost identical x/y,
+    // turning faint dust into a single diagonal line at high zoom.
+    const ux = hashUnit(`x:dust:${i}:field`);
+    const uy = hashUnit(`y:dust:${i}:field`);
+    const uz = hashUnit(`z:dust:${i}:field`);
+    const ur = hashUnit(`r:dust:${i}:field`);
     // Bias gently toward the diagonal galactic plane so space feels continuous & natural
     const bandT = (ux - 0.5) * 2;
     const bandY = -bandT * 0.24 + (uy - 0.5) * 1.55;
     ambientDust.push({
-      x: bandT * 1.58,
-      y: Math.max(-0.92, Math.min(0.92, bandY)),
+      x: bandT * 1.8,
+      y: bandY * 1.48,
       z: -0.35 - uz * 0.45,
       r: 0.52 + ur * 0.42,
       alpha: 0.055 + (1 - Math.abs(uy - 0.5) * 1.4) * 0.095,
@@ -1538,6 +1541,7 @@ export function projectPanorama3DFrame(input: {
     const atmoR = edgePr ? Math.hypot(edgePr.x - sunPr.x, edgePr.y - sunPr.y) : 280 * camera.zoom;
     domains.push({
       domain: dom,
+      showLabel: true,
       sunX: sunPr.x,
       sunY: sunPr.y,
       labelX: Math.max(54, Math.min(width - 54, sunPr.x)),
@@ -1688,13 +1692,26 @@ export function projectPanorama3DFrame(input: {
     { x: 255, y: height - 24, w: 500, h: 40 },
     { x: width - 85, y: height - 24, w: 170, h: 40 },
   ];
-  for (const d of domains) {
-    occupied.push({
+  // A flat organisation can have dozens of top-level labels. Reserve space
+  // for the focused system first, then the largest groups. Suppress only
+  // colliding titles, never the stars, team hit areas or search results.
+  const priority = (d: ProjectedDomainHeader3D) => d.domain.teamIds.some(id => focusedSubtreeTeamIds.has(id)) ? 1 : 0;
+  const ranked = [...domains].sort((a, b) => priority(b) - priority(a) || b.domain.count - a.domain.count);
+  for (const d of ranked) {
+    const box = {
       x: d.labelX,
       y: d.labelY,
       w: estimateLabelWidth(`${d.domain.name} ${d.domain.count}`, 15) + 26,
       h: 24,
-    });
+    };
+    if (domains.length > 6 && !priority(d) && (
+      occupied.some(b => Math.abs(b.x - box.x) < (b.w + box.w) / 2 && Math.abs(b.y - box.y) < (b.h + box.h) / 2 + 15)
+      || stars.some(s => Math.abs(s.x - box.x) < box.w / 2 - 10 && Math.abs(s.y - box.y) < s.r + 6)
+    )) {
+      d.showLabel = false;
+      continue;
+    }
+    occupied.push(box);
   }
   for (const ps of stars) {
     if (ps.star.gradeRank >= 3) {
@@ -1829,6 +1846,7 @@ export function projectPanorama3DFrame(input: {
       memberOccupied.push({ x: width - 156, y: height * 0.5, w: 316, h: height - 80 });
     }
     for (const d of domains) {
+      if (!d.showLabel) continue;
       memberOccupied.push({
         x: d.labelX,
         y: d.labelY,

@@ -1,0 +1,140 @@
+// The base canvas owns layout, labels and hit targets. This transparent layer
+// only paints light over their current positions, without reprojecting the graph.
+import type { ProjectedArc3D } from './studio-panorama-3d';
+
+export interface Glint { x: number; y: number; r: number; phase: number; color: string; alpha: number }
+export interface Trace { arc: ProjectedArc3D; alpha: number }
+
+export function lightPhase(id: string): number {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 0x45d9f3b);
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
+  return ((h ^ (h >>> 16)) >>> 0) / 0x100000000;
+}
+
+export function tracePoint(points: ProjectedArc3D['points'], fraction: number) {
+  const u = Math.max(0, Math.min(1, fraction)) * (points.length - 1);
+  const i = Math.floor(u);
+  const a = points[i];
+  const b = points[Math.min(points.length - 1, i + 1)];
+  return { x: a.x + (b.x - a.x) * (u - i), y: a.y + (b.y - a.y) * (u - i) };
+}
+
+// Taper the diffraction spikes to zero at their tips. A glint changes
+// luminance only. The core radius always carries the same grade.
+export function glint(ctx: CanvasRenderingContext2D, x: number, y: number, r: number) {
+  const w = Math.min(1.65, r * 0.095);
+  ctx.beginPath();
+  ctx.moveTo(x - r, y);
+  ctx.lineTo(x - w, y - w);
+  ctx.lineTo(x, y - r * 0.68);
+  ctx.lineTo(x + w, y - w);
+  ctx.lineTo(x + r, y);
+  ctx.lineTo(x + w, y + w);
+  ctx.lineTo(x, y + r * 0.68);
+  ctx.lineTo(x - w, y + w);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha }: Trace, phase: number) {
+  const color = arc.kind === 'delivery' ? '#ffbf70' : '#42d5ff';
+  const { x, y } = tracePoint(arc.points, phase);
+  // Fade before wrapping so a signal never appears to travel backwards.
+  const strength = alpha * Math.min(1, phase * 10, (1 - phase) * 10);
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineCap = 'round';
+  let next = { x, y };
+  for (let i = 1; i <= 12; i++) {
+    const prev = tracePoint(arc.points, phase - i * 0.025);
+    const f = 1 - i / 13;
+    ctx.globalAlpha = strength * f * f;
+    ctx.lineWidth = 0.85 + 1.6 * f;
+    ctx.beginPath();
+    ctx.moveTo(prev.x, prev.y);
+    ctx.lineTo(next.x, next.y);
+    ctx.stroke();
+    next = prev;
+  }
+  ctx.globalAlpha = strength;
+  const halo = ctx.createRadialGradient(x, y, 0, x, y, 12);
+  halo.addColorStop(0, color);
+  halo.addColorStop(0.24, color + '83');
+  halo.addColorStop(1, color + '00');
+  ctx.fillStyle = halo;
+  ctx.fillRect(x - 12, y - 12, 24, 24);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(x, y, 1.75, 0, 2 * Math.PI);
+  ctx.fill();
+}
+
+export function illuminate(
+  canvas: HTMLCanvasElement, width: number, height: number,
+  lights: Glint[], traces: Trace[],
+): (() => void) | undefined {
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const w = Math.round(width * dpr), h = Math.round(height * dpr);
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== h) canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  if (!lights.length && !traces.length) return;
+  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  // Hundreds of simultaneously busy nodes still keep their coloured cores.
+  // Sample only the extra glints, never the actual node or delivery data.
+  const sparkle = lights.length <= 64 ? lights :
+    Array.from({ length: 64 }, (_, i) => lights[Math.floor(i * lights.length / 64)]);
+  const paths = traces.map(trace => ({ trace, offset: lightPhase(trace.arc.id) }));
+  const paint = (seconds: number | null) => {
+    ctx.clearRect(0, 0, width, height);
+    for (const s of sparkle) {
+      const wave = Math.sin(seconds === null ? 0 : seconds * (0.85 + s.phase) + s.phase * 6.28);
+      const peak = Math.pow(0.5 + wave * 0.5, 6);
+      ctx.globalAlpha = s.alpha * (0.15 + 0.85 * peak);
+      ctx.fillStyle = s.color;
+      glint(ctx, s.x, s.y, s.r);
+    }
+    for (const { trace, offset } of paths) {
+      const phase = seconds === null ? 0.44 + offset * 0.27 : (seconds / (2.4 + offset * 1.7) + offset) % 1;
+      drawTrace(ctx, trace, phase);
+    }
+    ctx.globalAlpha = 1;
+  };
+
+  let raf = 0;
+  let last = -Infinity;
+  let visible = true;
+  const tick = (now: number) => {
+    if (now - last >= 1000 / 24 - 1) {
+      paint(now / 1000);
+      last = now;
+    }
+    raf = requestAnimationFrame(tick);
+  };
+  const sync = () => {
+    cancelAnimationFrame(raf);
+    if (document.hidden || !visible) return;
+    if (reduce?.matches) paint(null);
+    else { last = -Infinity; tick(performance.now()); }
+  };
+  const observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(([entry]) => {
+    if (visible !== entry.isIntersecting) {
+      visible = entry.isIntersecting;
+      sync();
+    }
+  }) : null;
+  observer?.observe(canvas);
+  reduce?.addEventListener?.('change', sync);
+  document.addEventListener('visibilitychange', sync);
+  sync();
+  return () => {
+    observer?.disconnect();
+    cancelAnimationFrame(raf);
+    reduce?.removeEventListener?.('change', sync);
+    document.removeEventListener('visibilitychange', sync);
+  };
+}

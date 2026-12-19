@@ -50,6 +50,7 @@ import {
 } from './studio-panorama-model';
 import { radius } from './theme';
 import { Text, TextInput } from './ui-text';
+import { glint, illuminate, lightPhase, type Glint, type Trace } from './studio-starlight';
 
 const C = PANORAMA_PALETTE;
 const FLY_IN_DURATION_MS = 450;
@@ -104,9 +105,9 @@ function getGlowSprites(): Record<GlowSpriteKind, HTMLCanvasElement> | null {
   };
 
   cachedGlowSprites = {
-    ice: makeSprite('rgba(232, 242, 255, 0.92)', 'rgba(176, 208, 250, 0.34)', 'rgba(104, 152, 226, 0.07)'),
-    champagne: makeSprite('rgba(248, 241, 228, 0.90)', 'rgba(226, 210, 182, 0.30)', 'rgba(168, 152, 128, 0.06)'),
-    periwinkle: makeSprite('rgba(236, 239, 255, 0.90)', 'rgba(184, 196, 248, 0.32)', 'rgba(122, 138, 218, 0.07)'),
+    ice: makeSprite('#cdf8ffff', '#3cb9ff91', '#166af520'),
+    champagne: makeSprite('#fff7ccff', '#ffb76376', '#fc89521b'),
+    periwinkle: makeSprite('#ebe9ffff', '#768fff9a', '#523df723'),
     working: makeSprite('rgba(209, 250, 229, 0.96)', 'rgba(52, 211, 153, 0.46)', 'rgba(16, 185, 129, 0.10)'),
     idle: makeSprite('rgba(254, 243, 199, 0.94)', 'rgba(251, 191, 36, 0.42)', 'rgba(245, 158, 11, 0.09)'),
     fault: makeSprite('rgba(254, 226, 226, 0.96)', 'rgba(248, 113, 113, 0.45)', 'rgba(239, 68, 68, 0.10)'),
@@ -119,9 +120,9 @@ function starCoreColor(status: PanoramaStarStatus, tint: PanoramaHomologousTint)
   if (status === 'idle') return '#FCD34D';
   if (status === 'fault') return '#FCA5A5';
   if (status === 'offline') return '#475569';
-  if (tint === 'champagne') return '#EFE7D8';
-  if (tint === 'periwinkle') return '#E2E7FA';
-  return '#DCE8FA';
+  if (tint === 'champagne') return '#FFEBC8';
+  if (tint === 'periwinkle') return '#E2E3FF';
+  return '#CBF0FF';
 }
 
 function gradePillPalette(gradeRank: number): { bg: string; border: string; text: string } {
@@ -181,7 +182,9 @@ function renderObservatoryCanvas2D(
     selRelatedNodeIds: ReadonlySet<string>;
     selActive: boolean;
   },
-): void {
+) {
+  const lights: Glint[] = [];
+  const traces: Trace[] = [];
   const { width, height } = frame;
   const {
     dpr,
@@ -199,55 +202,51 @@ function renderObservatoryCanvas2D(
   ctx.clearRect(0, 0, width, height);
 
   // 1. Velvet midnight deep-space background (continuous single cosmos — ZERO segmented islands)
-  const bgGrad = ctx.createRadialGradient(
-    width * 0.48,
-    height * 0.48,
-    18,
-    width * 0.50,
-    height * 0.50,
-    Math.max(width, height) * 0.78,
-  );
-  bgGrad.addColorStop(0, '#081226');
-  bgGrad.addColorStop(0.54, '#050A17');
-  bgGrad.addColorStop(1, '#03060E');
-  ctx.fillStyle = bgGrad;
+  // Let the sky darken at the edges. A fixed diagonal wash avoids adding
+  // forty overlapping highlights when every team is a top-level domain.
+  const bg = ctx.createLinearGradient(width * 0.32, 0, width * 0.68, height);
+  bg.addColorStop(0, '#040915');
+  bg.addColorStop(0.27, '#07142e');
+  bg.addColorStop(0.46, '#0d2241');
+  bg.addColorStop(0.54, '#101d38');
+  bg.addColorStop(0.72, '#0b1027');
+  bg.addColorStop(1, '#040916');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+  const shade = ctx.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, Math.hypot(width, height) / 2);
+  shade.addColorStop(0.25, 'rgba(1,5,16,0)');
+  shade.addColorStop(1, 'rgba(1,5,16,0.78)');
+  ctx.fillStyle = shade;
   ctx.fillRect(0, 0, width, height);
 
-  // Ultra-subtle continuous Milky Way diagonal river wash (alpha <= 0.030, binds star-systems naturally)
-  const riverGrad = ctx.createLinearGradient(width * 0.06, height * 0.22, width * 0.94, height * 0.78);
-  riverGrad.addColorStop(0, 'rgba(148, 190, 248, 0.006)');
-  riverGrad.addColorStop(0.32, 'rgba(176, 208, 252, 0.026)');
-  riverGrad.addColorStop(0.66, 'rgba(210, 214, 246, 0.024)');
-  riverGrad.addColorStop(1, 'rgba(148, 190, 248, 0.006)');
-  ctx.fillStyle = riverGrad;
-  ctx.fillRect(0, 0, width, height);
-
-  // Broad overlapping homologous temperature washes (ice / champagne / periwinkle, <= 0.032 alpha -> 0)
+  // Only real organisations get a colour accent. Bound total brightness.
+  const strength = Math.min(1, 6 / frame.domains.length);
   for (const d of frame.domains) {
-    const rgb =
-      d.domain.tint === 'champagne'
-        ? '224, 210, 184'
-        : d.domain.tint === 'periwinkle'
-          ? '184, 198, 246'
-          : '168, 204, 248';
-    const r = Math.max(180, d.atmoR * 1.42);
-    const g = ctx.createRadialGradient(d.atmoX, d.atmoY, 4, d.atmoX, d.atmoY, r);
-    g.addColorStop(0, `rgba(${rgb}, 0.030)`);
-    g.addColorStop(0.50, `rgba(${rgb}, 0.012)`);
-    g.addColorStop(1, `rgba(${rgb}, 0)`);
+    const tint = d.domain.tint === 'champagne' ? '#ae6b34' : d.domain.tint === 'ice' ? '#067cc1' : '#5b4acd';
+    const r = Math.min(width, height, d.atmoR * 0.80);
+    if (r < 1) continue;
+    const g = ctx.createRadialGradient(d.atmoX, d.atmoY, 0, d.atmoX, d.atmoY, r);
+    g.addColorStop(0, tint + '38');
+    g.addColorStop(0.45, tint + '15');
+    g.addColorStop(1, tint + '00');
+    ctx.globalAlpha = strength;
     ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(d.atmoX, d.atmoY, r, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillRect(d.atmoX - r, d.atmoY - r, r * 2, r * 2);
   }
+  ctx.globalAlpha = 1;
 
-  // 2. Far-field non-node cosmetic stardust specks
+  // Subpixel grains are deliberately fainter and smaller than the
+  // dimmest node. They share the perspective of the distant dust.
   for (const ad of frame.ambientDust) {
     if (ad.alpha <= 0.008) continue;
-    ctx.fillStyle = `rgba(206, 224, 250, ${ad.alpha.toFixed(3)})`;
+    ctx.fillStyle = `rgba(186, 215, 255, ${(ad.alpha * 1.85).toFixed(3)})`;
     ctx.beginPath();
     ctx.arc(ad.x, ad.y, ad.r, 0, Math.PI * 2);
     ctx.fill();
+    for (let j = 1; j <= 4; j++) {
+      const angle = (ad.r * 51 + j) * 2.4;
+      ctx.fillRect(ad.x + Math.cos(angle) * 22 * j, ad.y + Math.sin(angle) * 17 * j, 0.8, 0.8);
+    }
   }
 
   // Restrained single-system hover ("其他不用highlight"): gently focus ONLY the hovered star-system itself
@@ -352,10 +351,10 @@ function renderObservatoryCanvas2D(
     if (mult <= 0.04 || arc.points.length < 2) continue;
 
     const hot = involvesFocus || involvesSel;
-    const rgb = arc.kind === 'delivery' ? '251, 191, 36' : '56, 189, 248';
+    const rgb = arc.kind === 'delivery' ? '255, 189, 105' : '76, 200, 255';
 
     // Full guide filament
-    ctx.strokeStyle = `rgba(${rgb}, ${((hot ? 0.30 : 0.19) * mult).toFixed(3)})`;
+    ctx.strokeStyle = `rgba(${rgb}, ${((hot ? 0.55 : 0.36) * mult).toFixed(3)})`;
     ctx.lineWidth = hot ? 1.15 : 0.85;
     ctx.beginPath();
     ctx.moveTo(arc.points[0].x, arc.points[0].y);
@@ -364,31 +363,11 @@ function renderObservatoryCanvas2D(
     }
     ctx.stroke();
 
-    // Multi-segment tapered comet tail
-    const tp = arc.tailPoints;
-    for (let i = 1; i < tp.length; i++) {
-      const frac = i / (tp.length - 1);
-      ctx.strokeStyle = `rgba(${rgb}, ${(frac * frac * (hot ? 0.94 : 0.78) * mult).toFixed(3)})`;
-      ctx.lineWidth = (0.65 + frac * (hot ? 1.75 : 1.35));
-      ctx.beginPath();
-      ctx.moveTo(tp[i - 1].x, tp[i - 1].y);
-      ctx.lineTo(tp[i].x, tp[i].y);
-      ctx.stroke();
-    }
-
-    // Pinpoint optical photon star-head
-    ctx.fillStyle = `rgba(${rgb}, ${(0.32 * mult).toFixed(3)})`;
-    ctx.beginPath();
-    ctx.arc(arc.headX, arc.headY, hot ? 5.2 : 4.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = arc.kind === 'delivery' ? `rgba(255, 248, 220, ${(0.96 * mult).toFixed(3)})` : `rgba(232, 248, 255, ${(0.96 * mult).toFixed(3)})`;
-    ctx.beginPath();
-    ctx.arc(arc.headX, arc.headY, hot ? 1.9 : 1.55, 0, Math.PI * 2);
-    ctx.fill();
+    // The light canvas animates the same projected arc in sender order.
+    traces.push({ arc, alpha: mult });
   }
 
-  // 6. All 583 Stars — STRICT FIXED GRADE RADIUS (D4 > D3 > D2 > D1; every D1 100% uniform!)
+  // The star core radius and hit area encode grade, not animation.
   const sprites = getGlowSprites();
   for (const ps of frame.stars) {
     const s = ps.star;
@@ -417,46 +396,39 @@ function renderObservatoryCanvas2D(
             : s.visualStatus === 'fault'
               ? 'fault'
               : s.domainTint;
-      const glowMult =
-        s.gradeRank >= 4
-          ? 4.7
-          : s.gradeRank === 3
-            ? 4.1
-            : s.visualStatus === 'working' || s.visualStatus === 'fault'
-              ? 3.7
-              : isStrongHot
-                ? 3.4
-                : isHoverMember
-                  ? 3.0
-                  : 2.7;
+      const lead = s.gradeRank >= 3;
+      const active = s.visualStatus === 'working' || s.visualStatus === 'fault';
+      const glowMult = lead ? 6.3 : isHot || active ? 5.4 : s.isUngrouped ? 3.1 : 3.6;
       const gr = drawR * glowMult;
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = effAlpha * (isStrongHot ? 0.94 : isHoverMember ? 0.85 : s.isUngrouped ? 0.56 : 0.76);
+      ctx.globalAlpha = effAlpha * (lead || active || isHot ? 0.96 : 0.66);
       ctx.drawImage(sprites[spriteKey], ps.x - gr, ps.y - gr, gr * 2, gr * 2);
+      if (lead || isHot) {
+        ctx.globalAlpha = effAlpha * (lead ? 0.82 : 0.62);
+        ctx.fillStyle = starCoreColor(s.visualStatus, s.domainTint);
+        glint(ctx, ps.x, ps.y, Math.min(24, drawR * (s.gradeRank === 4 ? 4.1 : 3.3)));
+      }
       ctx.restore();
+      const phase = lightPhase(s.nodeId);
+      if (effAlpha > 0.30 && (phase < 0.08 || isHot || lead || active)) {
+        lights.push({ x: ps.x, y: ps.y, r: Math.min(27, drawR * (lead ? 4.3 : 3.9)), phase,
+          color: starCoreColor(s.visualStatus, s.domainTint), alpha: effAlpha });
+      }
     }
 
-    // Subtle astronomical 4-point cross-glint on D4 / D3 Commander Suns
-    if (s.gradeRank >= 3 && effAlpha > 0.32) {
-      const flare = drawR * (s.gradeRank === 4 ? 2.35 : 1.95);
-      ctx.strokeStyle = `rgba(232, 242, 255, ${(effAlpha * (isHot ? 0.48 : 0.30)).toFixed(3)})`;
-      ctx.lineWidth = 0.85;
-      ctx.beginPath();
-      ctx.moveTo(ps.x - flare, ps.y);
-      ctx.lineTo(ps.x + flare, ps.y);
-      ctx.moveTo(ps.x, ps.y - flare);
-      ctx.lineTo(ps.x, ps.y + flare);
-      ctx.stroke();
-    }
-
-    // Razor-sharp solid star core
     ctx.save();
     ctx.globalAlpha = effAlpha;
     ctx.fillStyle = starCoreColor(s.visualStatus, s.domainTint);
     ctx.beginPath();
     ctx.arc(ps.x, ps.y, drawR, 0, Math.PI * 2);
     ctx.fill();
+    if (s.gradeRank >= 3 && s.visualStatus !== 'offline') {
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.arc(ps.x, ps.y, drawR * 0.65, 0, 2 * Math.PI);
+      ctx.fill();
+    }
     if (s.visualStatus === 'offline') {
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.58)';
       ctx.lineWidth = 0.9;
@@ -482,6 +454,7 @@ function renderObservatoryCanvas2D(
 
   // L1 Domain Headers (only focus when directly hovering this L1 core itself or zoomed into its subtree)
   for (const d of frame.domains) {
+    if (!d.showLabel) continue;
     const domHot =
       (isHoverHighlight && (hoveredTeamId === d.domain.coreTeamId || hoveredTeamId === d.domain.id))
       || (frame.focusedSubtreeTeamIds.size > 0 && d.domain.teamIds.some(tid => frame.focusedSubtreeTeamIds.has(tid)));
@@ -609,6 +582,7 @@ function renderObservatoryCanvas2D(
 
   ctx.restore();
   ctx.restore();
+  return { lights, traces };
 }
 
 const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
@@ -796,7 +770,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     (target: Panorama3DCamera, durationMs = FLY_IN_DURATION_MS) => {
       stopCameraAnim();
       const clampedTo = clampPanorama3DCamera(target);
-      if (durationMs <= 0 || typeof requestAnimationFrame !== 'function') {
+      const reduceMotion = Platform.OS === 'web' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (reduceMotion || durationMs <= 0 || typeof requestAnimationFrame !== 'function') {
         setCamera(clampedTo);
         return;
       }
@@ -905,6 +880,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   }, []);
 
   // Web 2x DPR Canvas Drawing Effect
+  const lightCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const webCanvasRef = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
     if (Platform.OS !== 'web') return;
@@ -919,7 +895,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     }
     const ctx = cv.getContext('2d');
     if (!ctx) return;
-    renderObservatoryCanvas2D(ctx, frame, {
+    const { lights, traces } = renderObservatoryCanvas2D(ctx, frame, {
       dpr,
       hoveredTeamId,
       activeDrawerTeamId,
@@ -929,6 +905,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       selRelatedNodeIds: selOverlay.relatedNodeIds,
       selActive: selOverlay.active,
     });
+    if (lightCanvasRef.current) return illuminate(lightCanvasRef.current, width, height, lights, traces);
   }, [frame, width, height, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection, selOverlay]);
 
   // Web Pointer, Touch-Glide, Pinch, Wheel Semantic Zoom, and Escape Key Listeners
@@ -1307,6 +1284,11 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               ...(stageCursor as Record<string, string>),
             }}
           />
+          <canvas
+            ref={lightCanvasRef}
+            aria-hidden="true"
+            style={{ position: 'absolute', top: 0, left: 0, width, height, pointerEvents: 'none' }}
+          />
         </View>
       ) : (
         <View
@@ -1319,12 +1301,19 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           <Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
             <Defs>
               <RadialGradient id="v4-bg" cx="50%" cy="50%" r="68%">
-                <Stop offset="0%" stopColor="#081226" stopOpacity="1" />
-                <Stop offset="56%" stopColor="#050A17" stopOpacity="1" />
+                <Stop offset="0%" stopColor="#0D2241" stopOpacity="1" />
+                <Stop offset="56%" stopColor="#091329" stopOpacity="1" />
                 <Stop offset="100%" stopColor="#03060E" stopOpacity="1" />
+              </RadialGradient>
+              <RadialGradient id="star-light" cx="50%" cy="50%" r="50%">
+                <Stop offset="0%" stopColor="#ccf7ff" stopOpacity={0.85} />
+                <Stop offset="35%" stopColor="#55bdff" stopOpacity={0.42} />
+                <Stop offset="100%" stopColor="#166af5" stopOpacity={0} />
               </RadialGradient>
             </Defs>
             <Rect x={0} y={0} width={width} height={height} fill="url(#v4-bg)" />
+            <Path d={frame.ambientDust.map(p => `M${p.x.toFixed(1)} ${p.y.toFixed(1)}h0.6`).join(' ')}
+              stroke="#bad7ff" strokeWidth={0.85} strokeLinecap="round" opacity={0.23} />
             {frame.hierarchyEdges.map((he, idx) => (
               <Path
                 key={`he-${idx}`}
@@ -1356,7 +1345,17 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   strokeWidth={1}
                   opacity={0.38}
                 />
+                <Path d={arc.tailPoints.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ')}
+                  fill="none" stroke={arc.kind === 'delivery' ? '#ffbf70' : '#42d5ff'} strokeWidth={1.6} opacity={0.85} />
+                <Circle cx={arc.headX} cy={arc.headY} r={7} fill="url(#star-light)" />
                 <Circle cx={arc.headX} cy={arc.headY} r={2} fill={arc.kind === 'delivery' ? '#FEF3C7' : '#E0F2FE'} />
+              </G>
+            ))}
+            {frame.stars.filter(p => p.star.gradeRank >= 3 && p.star.visualStatus !== 'offline').map(p => (
+              <G key={`halo-${p.star.nodeId}`} opacity={p.alpha}>
+                <Circle cx={p.x} cy={p.y} r={p.r * 5} fill="url(#star-light)" />
+                <Path d={`M${p.x - p.r * 3.6} ${p.y}h${p.r * 7.2} M${p.x} ${p.y - p.r * 2}v${p.r * 4}`}
+                  stroke={starCoreColor(p.star.visualStatus, p.star.domainTint)} strokeWidth={0.9} opacity={0.78} />
               </G>
             ))}
             {frame.stars.map(ps => {
@@ -1373,7 +1372,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 />
               );
             })}
-            {frame.domains.map(d => (
+            {frame.domains.filter(d => d.showLabel).map(d => (
               <SvgText
                 key={`dom-${d.domain.id}`}
                 x={d.labelX}
