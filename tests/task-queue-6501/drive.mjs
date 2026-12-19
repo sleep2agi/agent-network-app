@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { serveExport, initScript, findChromium, ANDROID_UA, TEST_LOCALE } from '../test-layout-sweep/harness.mjs';
+
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const { WEB_DIR, OUT } = process.env;
+if (!WEB_DIR) throw new Error('Set WEB_DIR to an Expo web export');
+if (OUT) mkdirSync(OUT, { recursive: true });
+const web = await serveExport(WEB_DIR);
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || findChromium(), args: ['--no-sandbox'] });
+
+function fixture({ language, theme, scenario }) {
+  localStorage.setItem('anet.language.v1', language);
+  localStorage.setItem('theme_mode_v1', theme);
+  localStorage.setItem('theme_style_v1', 'warm-glow');
+  const ago = minutes => new Date(Date.now() - minutes * 60_000).toISOString();
+  const alias = '示例-A';
+  const base = {
+    from_name: 'tester', to_name: alias, priority: 'normal',
+    content: language === 'en' ? 'Review the weekly report.' : '帮我核对一下周报。',
+  };
+  const row = (task_id, age, fields) => ({
+    ...base, task_id, status: 'delivered', created_at: ago(age), delivered_at: ago(age), ...fields,
+  });
+  const node = { alias, node_id: 'n_sweep_a', runtime: 'codex-app-server', agent: 'agent-node:codex', status: 'working', updated_at: ago(0) };
+  const queue = {
+    version: 1, phase: scenario === 'held' ? 'not_started' : scenario === 'late' ? 'delayed' : 'attention',
+    queued_at: ago(12), reported_at: ago(2), deadline_at: ago(scenario === 'late' ? 1 : -18),
+    waiting_ahead: 1, guarded: scenario !== 'v1', receipt_id: 'c56eee4e-887a-44fe-9177-05dae2551751',
+  };
+  const current = row('q1', 12, { status: 'running', started_at: ago(12), queue });
+  if (scenario === 'held') Object.assign(current, { status: 'failed', completed_at: ago(1),
+    result: '[示例-A] codex-app-server 错误: 任务 q1 在队列中等待 10 分钟仍未开始' });
+  if (scenario === 'old') delete current.queue;
+  if (scenario === 'claimed') current.consumed_at = ago(1);
+  if (scenario === 'peer') current.from_name = '示例-B';
+  window.__chatTasksFixture = [current, row('history', 17, {
+    content: '把本周各渠道反馈整理到一份文档里。', status: 'replied', completed_at: ago(14),
+    result: '已按渠道整理好。移动端集中在登录和升级，桌面端主要是多窗口切换。'
+  })];
+  window.writes = [];
+  window.__routeOverride = (u, body, method) => {
+    if (u.pathname === '/api/status') return { ok: true, sessions: [node] };
+    if (u.pathname === '/api/nodes') return { ok: true, count: 1, nodes: [{ ...node, lifecycle_state: 'running' }] };
+    if (method === 'POST' && u.pathname.startsWith('/api/task')) {
+      window.writes.push([u.pathname, JSON.parse(body || '{}')]);
+      if (u.pathname === '/api/tasks/q1/queue/cancel') {
+        current.status = 'cancelled';
+        current.meta_json = JSON.stringify({ recalled: true, recalled_at: ago(0) });
+        delete current.queue;
+        return { ok: true, task_id: 'q1', recalled: true };
+      }
+    }
+  };
+}
+
+async function check(scenario, width, height, theme, language = 'zh') {
+  const phone = width < 700;
+  const ctx = await browser.newContext({
+    viewport: { width, height }, locale: language === 'en' ? 'en-US' : TEST_LOCALE,
+    colorScheme: theme, ...(phone ? { userAgent: ANDROID_UA, hasTouch: true } : {}),
+  });
+  const page = await ctx.newPage(), errors = [];
+  page.setDefaultTimeout(7000);
+  page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(initScript, { theme });
+  await page.addInitScript(fixture, { language, theme, scenario });
+  const snap = async tag => {
+    if (OUT) await page.screenshot({ path: OUT + '/' + [scenario, width, language, tag].join('-') + '.png', animations: 'disabled' });
+  };
+  try {
+    await page.goto(web.url + (phone ? '?safeAreaSim=27,0,17,0' : ''), { waitUntil: 'domcontentloaded' });
+    await page.locator('[data-agent-alias="示例-A"]').first().click();
+    const id = s => page.getByTestId(s);
+    await page.getByText(language === 'en' ? 'Review the weekly report.' : '帮我核对一下周报。').first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    if (scenario === 'old' || scenario === 'claimed') {
+      assert.equal(await id('task-queue-notice').count(), 0);
+    } else {
+      await id('task-queue-toggle').waitFor();
+      const notice = await id('task-queue-toggle').innerText();
+      assert.doesNotMatch(notice, /chat\\.queue|codex-app-server|[0-9a-f]{8}-/);
+      if (scenario === 'late' || scenario === 'held') {
+        assert.match(notice, scenario === 'late' ? /核实/ : /未执行/);
+        await id('task-queue-toggle').click();
+      }
+      await snap('first');
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      if (scenario === 'active') {
+        await id('task-queue-keep').click();
+        assert.equal(await id('task-queue-cancel').count(), 0);
+        await id('task-queue-toggle').click();
+        await id('task-queue-cancel').click();
+        await id('task-queue-back').click();
+        await id('task-queue-cancel').click();
+        assert.deepEqual(await page.evaluate(() => window.writes), []);
+        await id('task-queue-confirm').click();
+        await id('task-queue-notice').waitFor({ state: 'hidden' });
+      } else {
+        assert.equal(await id('task-queue-cancel').count(), 0);
+      }
+    }
+    assert.deepEqual(await page.evaluate(() => window.writes), scenario === 'active' ?
+      [['/api/tasks/q1/queue/cancel', { receipt_id: 'c56eee4e-887a-44fe-9177-05dae2551751' }]] : []);
+    assert.deepEqual(errors, []);
+    console.log('PASS', scenario, width, language);
+  } catch (e) {
+    await snap('error');
+    console.log((await page.locator('body').innerText()).slice(0, 560), errors);
+    throw e;
+  } finally { await ctx.close(); }
+}
+
+try {
+  await check('active', 390, 844, 'light');
+  await check('active', 320, 640, 'dark', 'en');
+  await check('active', 1440, 900, 'dark');
+  for (const state of ['v1', 'late', 'held', 'peer', 'old', 'claimed']) await check(state, 390, 760, 'light');
+} finally {
+  await browser.close();
+  await web.close();
+}

@@ -11,6 +11,7 @@
 import type { HubTask } from './api';
 import { friendlySharedRuntimeName } from './hub-skills';
 import { isRecalledTask } from './message-recall';
+import { readQueueReceipt } from './task-queue-receipt';
 import {
   normalizeRemoteStageDetail,
   normalizeRemoteStageKind,
@@ -313,6 +314,7 @@ export function resolveChatWaitingState(input: {
     | 'delivered_at'
     | 'started_at'
     | 'queue_ahead'
+    | 'queue'
     | 'runtime_submitted_at'
     | 'consumed_at'
     | 'result'
@@ -350,12 +352,15 @@ export function resolveChatWaitingState(input: {
   const detail = normalizeRemoteStageDetail(task.detail);
   const stepCount = normalizeRemoteStepCount(task.step_count);
   const stageUpdatedAt = stamped(task.stage_updated_at) ? task.stage_updated_at.trim() : null;
-  const queueAhead = normalizeQueueAhead(task.queue_ahead);
+  const receipt = readQueueReceipt(task);
+  const queueAhead = receipt?.waiting_ahead ?? normalizeQueueAhead(task.queue_ahead);
   const hasSubmitted = stamped(task.consumed_at) || stamped(task.runtime_submitted_at);
 
   let stage: ChatWaitingStage;
   if (isRemoteExecutingStage(remoteStage) || stamped(task.consumed_at)) {
     stage = 'thinking';
+  } else if (receipt) {
+    stage = receipt.phase === 'not_started' || Date.parse(receipt.deadline_at) <= nowMs ? 'awaiting' : 'queued';
   } else if (runtimeName === 'OpenCode' && hasSubmitted) {
     stage = 'submitted';
   } else if (hasSubmitted) {
