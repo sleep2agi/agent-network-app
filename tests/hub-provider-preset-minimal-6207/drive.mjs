@@ -1278,6 +1278,7 @@ try {
       await toggle.focus();
       ck('DoD4 keyboard: Enter expands Advanced Settings',
         (await (async () => { await page.keyboard.press('Enter'); await page.waitForTimeout(80); return toggle.getAttribute('aria-expanded'); })()) === 'true');
+      ck('DoD4 expanding Advanced Settings keeps focus on the disclosure', await toggle.evaluate(el => document.activeElement === el));
       await toggle.focus();
       ck('DoD4 keyboard: Space collapses Advanced Settings',
         (await (async () => { await page.keyboard.press('Space'); await page.waitForTimeout(80); return toggle.getAttribute('aria-expanded'); })()) === 'false');
@@ -1294,6 +1295,16 @@ try {
       ck('DoD4 keyboard Tab order matches visual flow and never focuses collapsed hidden fields',
         tabTrail[0] === 'hub-provider-advanced-toggle' && tabTrail[1] === 'hub-provider-save-and-test' && tabTrail[2] === 'hub-provider-save' && leakedHidden.length === 0,
         `trail=${JSON.stringify(tabTrail)}`);
+      // Change focus in the same task as the selection, before the next
+      // animation frame. Exercise the race without relying on runner speed.
+      await page.getByTestId('hub-provider-change-preset').click();
+      await page.getByTestId('hub-provider-preset-deepseek').evaluate(el => {
+        el.click();
+        document.querySelector('[data-testid="hub-provider-advanced-toggle"]').focus();
+      });
+      await page.getByTestId('hub-provider-change-preset').waitFor();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+      ck('DoD4 a late preset focus cannot override a new focus choice', await toggle.evaluate(el => document.activeElement === el));
       ck('PNG18+keyboard zero page errors', pageErrors.length === 0);
     } finally {
       await ctx.close();

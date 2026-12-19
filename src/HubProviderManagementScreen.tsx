@@ -322,7 +322,12 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
 
   const focusField = (fieldKey: HubProviderFieldKey, opts?: { scroll?: boolean }) => {
     const shouldScroll = opts?.scroll !== false;
+    // A preset may disappear when the narrow picker closes. Allow the browser
+    // to drop focus to body, but respect Tab or a click on another control.
+    const autoKey = isWeb && fieldKey === 'key' && !shouldScroll;
+    const origin = autoKey ? document.activeElement : null;
     const run = () => {
+      if (autoKey && document.activeElement !== origin && document.activeElement !== document.body) return;
       const target = fieldRefs.current[fieldKey];
       if (target && typeof target.focus === 'function') {
         target.focus({ preventScroll: !shouldScroll });
@@ -350,6 +355,14 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       } else fallback();
     };
     requestAnimationFrame(() => run());
+  };
+
+  const focusKeyAfterSelection = () => {
+    // Web already resolves the input ref on the next frame. If the same
+    // preset was reselected, a second pending request would only fire when
+    // the user opens Advanced Settings, stealing focus from its toggle.
+    pendingFocusFieldRef.current = isWeb ? null : 'key';
+    focusField('key', { scroll: false });
   };
 
   useEffect(() => {
@@ -897,8 +910,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
       setAdvancedExpanded(false);
       const willConflict = Boolean(rows?.some(r => r.id === nextForm.id));
       if (!willConflict && credentialMode === 'key') {
-        pendingFocusFieldRef.current = 'key';
-        focusField('key', { scroll: false });
+        focusKeyAfterSelection();
       }
     } else {
       setAdvancedExpanded(!matchesAllSix);
@@ -1986,8 +1998,7 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
                     setForm(f => ({ ...f, key: '', secretKeyRef: undefined }));
                     setTouchedFields(prev => ({ ...prev, key: false, secretKeyRef: false }));
                   }
-                  pendingFocusFieldRef.current = 'key';
-                  focusField('key', { scroll: false });
+                  focusKeyAfterSelection();
                 }}
                 style={({ pressed }) => ({
                   flex: 1,
