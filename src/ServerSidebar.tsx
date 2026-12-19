@@ -14,6 +14,7 @@ import { badgeOffsetCentered, labelClearanceMargin } from './badge-anchor';
 import { ds } from './ui-scale';
 import { useTranslation } from './i18n-react';
 import { PendingSegmentedTabs, pendingUiStyles, type PendingTab } from './backend-pending-ui';
+import './i18n-hub-token-management';
 import { HUB_NAV, type HubScreen, type HubSection } from './hub-scope-demo';
 
 export type ServerSection = 'overview' | 'nodes' | 'create' | 'logs' | PendingTab | 'daemon' | 'hubUsage' | HubScreen;

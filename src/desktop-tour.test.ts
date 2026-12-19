@@ -17,7 +17,8 @@ assert.equal(offerDesktopTour(true, { ...storage, setItem() { throw Error('denie
 
 function plan(page: string, ...ids: TourStep[]) {
   const steps = tourPlan(page, id => ids.includes(id));
-  assert(steps.length <= 5);
+  assert(steps.length <= (page === 'chat' || page === 'agents' ? 7 : 5));
+  assert(steps.filter(id => id !== 'providers' && id !== 'tokens').length <= 5);
   assert.equal(new Set(steps).size, steps.length);
   for (const id of steps) {
     assert(ids.includes(id) && tourSelector(id).startsWith('[data-testid'));
@@ -37,6 +38,18 @@ assert.deepEqual(plan('picker', 'host', 'runtime', 'agents'), ['host', 'runtime'
 assert.deepEqual(plan('quickCreate', 'tool', 'computer', 'name', 'confirm'), ['computer', 'tool', 'name', 'confirm']);
 assert.deepEqual(plan('settings', 'agents', 'settings'), ['agents', 'settings']);
 assert.deepEqual(plan('chat'), []);
+const hubTopics = ['providers', 'tokens'] as const;
+assert.deepEqual(plan('chat', 'model', 'write', 'file', 'send', 'tasks', 'agents', 'settings', ...hubTopics),
+  ['model', 'write', 'file', 'send', 'tasks', ...hubTopics]);
+assert.deepEqual(plan('agents', 'agents', 'create', 'example', ...hubTopics), ['agents', 'create', 'example', ...hubTopics]);
+assert.deepEqual(plan('agents', 'agents', 'find', 'tabs', 'add', 'tasks', 'open', ...hubTopics),
+  ['agents', 'find', 'tabs', 'add', ...hubTopics, 'open']);
+assert.deepEqual(plan('server', 'agents', 'tasks', ...hubTopics, 'env'), ['providers', 'tokens', 'env', 'agents', 'tasks']);
+assert.deepEqual(plan('hubProviders', 'env', 'providers'), ['providers', 'env']);
+assert.deepEqual(plan('login', 'address', 'account', ...hubTopics), ['address', 'account']);
+assert.deepEqual(plan('quickCreate', 'tool', 'confirm', ...hubTopics), ['tool', 'confirm']);
+assert.equal(tourSelector('tokens'), '[data-testid="server-nav-hubTokens"]');
+assert.equal(tourSelector('providers'), '[data-testid="server-nav-hubProviders"]');
 
 const corner = (left: number, top: number) => tourCorner({ left, top, width: 110, height: 42 }, 920, 610, 388, 267);
 assert.deepEqual(corner(225, 535), { top: false, left: false });

@@ -1862,7 +1862,8 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
             />
           ))}
         </View>
-        {mainWindow && <DesktopTour fresh={newUser} page={screen.name} studio={studioWorkspace} />}
+        {mainWindow && <DesktopTour fresh={newUser} page={screen.name} studio={studioWorkspace}
+          hub={{ cfg, open: section => openHubSection(section, setScreen) }} />}
         <RailButton
           studio={studioWorkspace}
           tab={DESKTOP_SETTINGS_TAB}

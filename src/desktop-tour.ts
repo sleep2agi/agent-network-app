@@ -52,10 +52,17 @@ const steps = {
   file: ['composer-desktop-plus', '附上需要的材料', '用加号选择文件或图片，再告诉 Agent 需要重点看哪里。', 'Add context', 'Use the plus button to attach a file or image. Tell the Agent what to look for.'],
   send: ['desktop-composer-send', '确认后再发送', '输入内容后点发送。你可以在这段对话中跟进进度、补充要求和查看结果。', 'Send when ready', 'Enter a message and click Send. Follow progress, add instructions and read the result in this chat.'],
   tasks: ['desktop-rail-tasks', '集中查看任务', '在任务列表里查看进度。打开一条任务，查看详情和后续更新。', 'Track tasks', 'Check progress in the task list. Open a task to see its details and updates.'],
+  providers: ['server-nav-hubProviders', 'Provider 是模型服务商', '用 Codex 或 Antigravity 的已有登录时，可跳过这一步。想接入 MiniMax、DeepSeek 等模型，先选团队已有配置。新建时选服务商预设，填入它提供的 API Key。', 'Choose a model provider', 'Use an existing Codex or Antigravity login. For MiniMax or DeepSeek, choose a saved team provider. To add one, pick its preset and enter the API key from the provider.'],
+  tokens: ['server-nav-hubTokens', '密钥是访问服务的凭证', '例如，让节点访问 GitHub 时，先在「密钥库」保存令牌，再到「密钥授权」选需要它的节点。不要把密钥发到聊天里。', 'Keep API keys private', 'For example, to let an agent use GitHub, save a token in Key vault. Then use Grant keys to select only the agents that need it. Never paste keys into chat.'],
+  env: ['server-nav-hubEnv', '只授权给需要的节点', '选中一条密钥，检查要使用它的节点和授权期限。任务结束后，可以在这里收回授权。', 'Limit access to a key', 'Choose a saved key, check the target agents and review the grant duration. Revoke access here when the work is done.'],
   settings: ['desktop-rail-settings', '按自己的习惯设置', '在设置中调整外观、语言和快捷键。', 'Make it yours', 'Change appearance, language and keyboard shortcuts in Settings.'],
 } as const;
 
 export type TourStep = keyof typeof steps;
+export type TourHubStep = 'providers' | 'tokens' | 'env';
+export function isHubStep(id: TourStep): id is TourHubStep {
+  return id === 'providers' || id === 'tokens' || id === 'env';
+}
 export function tourSelector(id: TourStep): string {
   const target = steps[id][0];
   return target.startsWith('[') ? target : `[data-testid="${target}"]`;
@@ -71,6 +78,8 @@ export function tourPlan(page: string, visible: (id: TourStep) => boolean): Tour
     choices = ['local', 'team'];
   } else if (page === 'login' || page === 'register') {
     choices = page === 'register' ? ['address', 'signup', 'join'] : ['address', 'account', 'signin'];
+  } else if (['server', 'hubTokens', 'hubEnv', 'hubProviders', 'hubSkills', 'hubUsage'].includes(page)) {
+    choices = ['providers', 'tokens', 'env', 'agents', 'tasks'];
   } else if (page === 'chat') {
     choices = ['model', 'write', 'file', 'send', 'tasks', 'agents', 'settings'];
   } else if (page === 'quickCreate') {
@@ -87,11 +96,14 @@ export function tourPlan(page: string, visible: (id: TourStep) => boolean): Tour
     choices = ['agents', 'tasks', 'settings'];
   }
   const available = choices.filter(visible);
-  // Leave the user at the next concrete action, even in a list with every filter.
+  // Keep the initial task path short. Reserve space for both Hub topics even
+  // with every composer control mounted. Never interrupt login or a create form.
+  const topics: TourStep[] = page === 'agents' || page === 'chat'
+    ? (['providers', 'tokens'] as const).filter(visible) : [];
   if (page === 'agents' && available.includes('open')) {
-    return [...available.filter(id => id !== 'open').slice(0, 4), 'open'];
+    return [...available.filter(id => id !== 'open').slice(0, 4), ...topics, 'open'];
   }
-  return available.slice(0, 5);
+  return [...available.slice(0, 5), ...topics];
 }
 
 export type TargetBox = { left: number; top: number; width: number; height: number };
