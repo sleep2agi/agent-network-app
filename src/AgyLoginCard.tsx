@@ -4,7 +4,7 @@ import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, 
 import * as Clipboard from 'expo-clipboard';
 import { Text, TextInput } from './ui-text';
 import { fetchAgyLoginResult, startAgyLogin, submitAgyLoginCode, type HubConfig } from './api';
-import { AGY_TERMINAL_LOGIN, agyLoginProblem, agyLoginRecovery, agyLoginSession, type AgyLoginIssue, type AgyLoginSession } from './agy-login-model';
+import { AGY_TERMINAL_LOGIN, agyLoginProblem, agyLoginRecovery, agyLoginSession, currentAgyLoginTarget, type AgyLoginIssue, type AgyLoginSession, type AgyLoginTarget } from './agy-login-model';
 import type { AgyLoginDisplayState } from './chat-info-model';
 import { maskAgyAccount } from './agy-quota-model';
 import { useTranslation } from './i18n-react';
@@ -74,6 +74,23 @@ function HubLoginHelp({ upgrade, onClose }: {
       </View>
     </>
   );
+}
+
+// Gate entry on the live capability, then keep the already-open dialog tied to
+// its original node. Neither the code nor the authorization URL leaves the card.
+export function useAgyLoginDialog(cfg: HubConfig, alias: string, nodeId?: string | null) {
+  const scope = useMemo(() => ({}), [cfg.serverUrl, cfg.profileId, cfg.username, cfg.token, cfg.networkId, alias]);
+  const [target, setTarget] = useState<AgyLoginTarget | null>(null);
+  const current = currentAgyLoginTarget(target, scope, nodeId);
+  useEffect(() => {
+    if (target && !current) setTarget(null);
+  }, [target, current]);
+  return {
+    open: !!current,
+    nodeId: current?.nodeId ?? undefined,
+    show: () => setTarget({ scope, nodeId: nodeId ?? null }),
+    close: () => setTarget(null),
+  };
 }
 
 export default function AgyLoginCard({

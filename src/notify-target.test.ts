@@ -53,10 +53,21 @@ const T0 = 1_000_000;
   ck('同一 agent 连发两条 → 仍然跳它,时刻按最新算', targetOnFocus(s, T0 + 800 + FOCUS_ROUTE_WINDOW_MS, null).agent === '通信龙');
 }
 
+{
+  const before = recordNotified(initialNotifyTarget(), '其他节点', T0);
+  const active = targetOnFocus(before, T0 + 1000, '授权中', true);
+  ck('切回授权弹窗不因其他通知跳到另一会话', active.agent === null);
+  ck('旧通知已消费，关闭弹窗后再聚焦也不补跳', targetOnFocus(active.next, T0 + 2000, '授权中').agent === null);
+  const fresh = recordNotified(active.next, '新通知', T0 + 3000);
+  ck('退出对话框后仍能响应新通知', targetOnFocus(fresh, T0 + 4000, '授权中', false).agent === '新通知');
+}
+
 // —— 契约:接线真的在 ——
 const notifier = norm('./DesktopNotifier.tsx');
 ck('通知发出时登记目标(不再传焦点状态)', notifier.includes('recordNotified(target.current, group.agent, Date.now())'));
-ck('激活时查目标并带上正开着的会话', notifier.includes("targetOnFocus(target.current, Date.now(), getUnreadSnapshot().ledger.open)"));
+ck('仅限制没有原生回调的推测跳转，保留真实点击', notifier.includes('if (duringDialog || dialogOpen()) return;')
+  && notifier.includes('openChat.current?.(focus.agent, focus.messageId)'));
+ck('激活时查目标并带上当前会话和弹窗状态', notifier.includes("targetOnFocus(target.current, Date.now(), getUnreadSnapshot().ledger.open, dialogOpen())"));
 ck('focus 与 visibilitychange 两条激活信号都接了', notifier.includes("window.addEventListener('focus', onActivate)") && notifier.includes("document.addEventListener('visibilitychange', onVisible)"));
 ck('拿到目标就调 onOpenChat', notifier.includes('openChat.current?.(picked.agent)'));
 const app = norm('../App.tsx');

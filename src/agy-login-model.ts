@@ -38,6 +38,15 @@ export function agyLoginRecovery(issue: AgyLoginIssue) {
 
 export const AGY_TERMINAL_LOGIN = 'agy login --no-browser';
 
+// A foreground refresh can temporarily omit the node. Keep the original binding
+// for that case, but never transfer a live request to a different identity.
+export type AgyLoginTarget = { scope: object; nodeId: string | null };
+export function currentAgyLoginTarget(target: AgyLoginTarget | null, scope: object, nodeId?: string | null) {
+  if (!target || target.scope !== scope) return null;
+  if (nodeId && nodeId !== target.nodeId) return null;
+  return target;
+}
+
 export type AgyLoginSession = {
   requestId: string;
   loginId: string;

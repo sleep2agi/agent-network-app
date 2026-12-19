@@ -27,6 +27,11 @@ import { chatFocusAlias, parseChatFocusAlias } from './notification-focus';
 
 const isTauri = () => !!(globalThis as any).__TAURI_INTERNALS__;
 
+// RN Web gives only the active Modal role="dialog". A focus event from the browser
+// is not evidence of a notification click while that dialog owns the interaction.
+const dialogOpen = () => typeof document !== 'undefined'
+  && !!document.querySelector('[role="dialog"][aria-modal="true"]');
+
 export function presenceOf(snap: UnreadStoreSnapshot): Presence {
   const focused = typeof document !== 'undefined' && typeof (document as any).hasFocus === 'function'
     ? (document as any).hasFocus() as boolean
@@ -104,7 +109,7 @@ export default function DesktopNotifier({ onOpenChat, onOpenTask, profileKey = '
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
     const onActivate = () => {
-      const picked = targetOnFocus(target.current, Date.now(), getUnreadSnapshot().ledger.open);
+      const picked = targetOnFocus(target.current, Date.now(), getUnreadSnapshot().ledger.open, dialogOpen());
       target.current = picked.next;
       if (picked.agent) openChat.current?.(picked.agent);
     };
@@ -140,6 +145,7 @@ export default function DesktopNotifier({ onOpenChat, onOpenTask, profileKey = '
         // 正文里可能是 Markdown(链接语法 + 绝对路径),toast 只读得下一两行 → 压成纯文本。
         // #1543 —— 桌面壳只回传 alias,所以把消息 id 编进 alias(chatFocusAlias);网页端 Notification.onclick 在下面解回来。
         const focusAlias = group.messageId ? chatFocusAlias(group.agent, group.messageId) : group.agent;
+        const duringDialog = dialogOpen();
         void sendSystemNotification(
           focusAlias,
           notificationTitle(group.agent, group.count),
@@ -150,6 +156,7 @@ export default function DesktopNotifier({ onOpenChat, onOpenTask, profileKey = '
             else openChat.current?.(alias);
           },
         ).then(routed => {
+          if (duringDialog || dialogOpen()) return;
           if (!routed) target.current = recordNotified(target.current, group.agent, Date.now());
         }).catch(() => { /* 权限被拒/平台不支持 */ });
       }

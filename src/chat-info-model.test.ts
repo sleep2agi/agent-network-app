@@ -180,8 +180,10 @@ console.log(`chat info: ${ck}/${ck} checks passed`);
   const agyRow = withAgy[0]?.find(r => r.key === 'agyLogin');
   check(agyRow?.kind === 'link' && agyRow.detail === '已登录 · 切换账号', 'agy-capable node puts agyLogin row in top group with status detail');
   const screen = read('ChatScreen.tsx');
-  check(/case 'agyLogin':[\s\S]*?setInfoOpen\(false\);[\s\S]*?setAgyLoginOpen\(true\);/.test(screen), 'ChatScreen: tapping agyLogin closes ChatInfoPanel and opens AgyLoginCard modal');
-  check(/\{agyCapable \? \(\s*<AgyLoginCard[\s\S]*?hideTrigger[\s\S]*?open=\{agyLoginOpen\}/.test(screen), 'ChatScreen: renders controlled AgyLoginCard only when agyCapable');
+  check(/case 'agyLogin':\s*if \(!agyCapable\) return;\s*setInfoOpen\(false\);\s*agyDialog\.show\(\);/.test(screen)
+    && screen.includes('onOpenAgyLogin={agyCapable ?'), 'ChatScreen: both entry points require capability');
+  check(/\{agyLoginOpen \? \(\s*<AgyLoginCard[\s\S]*?nodeId=\{agyDialog.nodeId\}[\s\S]*?hideTrigger[\s\S]*?open=\{agyLoginOpen\}/.test(screen)
+    && screen.includes('useAgyLoginDialog(cfg, alias, agyLoginNodeId)'), 'ChatScreen: existing login survives a missing capability sample on resume');
   const i18n = read('i18n-chat.ts');
   check(/'chat\.info\.agyLogin': \['Antigravity 账号'/.test(i18n), 'agyLogin row has an i18n label (no raw key)');
 }

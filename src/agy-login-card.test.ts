@@ -1,12 +1,22 @@
 // agy 登录弹层：只在节点上报能力时出现；没有能力就保留「复制命令」那条路。
 import { readFileSync } from 'node:fs';
-import { AGY_TERMINAL_LOGIN, agyLoginProblem, agyLoginRecovery, agyLoginSession } from './agy-login-model';
+import { AGY_TERMINAL_LOGIN, agyLoginProblem, agyLoginRecovery, agyLoginSession, currentAgyLoginTarget } from './agy-login-model';
 let p = 0, t = 0;
 const ck = (n: string, ok: boolean) => { t++; if (ok) { p++; console.log('✅', n); } else console.log('❌', n); };
 
 const detail = readFileSync(new URL('./NodeDetailScreen.tsx', import.meta.url), 'utf8');
 const chat = readFileSync(new URL('./ChatScreen.tsx', import.meta.url), 'utf8');
 const card = readFileSync(new URL('./AgyLoginCard.tsx', import.meta.url), 'utf8');
+const scope = {};
+const target = { scope, nodeId: 'original' };
+ck('未主动打开或已关闭时，能力恢复也不自动发起登录', currentAgyLoginTarget(null, scope, 'original') === null);
+ck('回前台读数缺一帧仍绑定原节点', currentAgyLoginTarget(target, scope, null) === target);
+ck('相同节点刷新保留登录', currentAgyLoginTarget(target, scope, 'original') === target);
+ck('同名异节点、切换身份时不转移旧授权', !currentAgyLoginTarget(target, scope, 'replacement')
+  && !currentAgyLoginTarget(target, {}, 'original') && !currentAgyLoginTarget(target, {}, null));
+ck('旧 Hub 的别名登录不会变成另一个节点的请求', !currentAgyLoginTarget({ scope, nodeId: null }, scope, 'new'));
+ck('确认凭据、Hub、账户、网络与会话共同界定授权范围',
+  card.includes('[cfg.serverUrl, cfg.profileId, cfg.username, cfg.token, cfg.networkId, alias]'));
 ck('只在 config_snapshot.agy_login_capable 为真时渲染', /agy_login_capable === true/.test(detail) && /<AgyLoginCard/.test(detail));
 ck('能力缺失时不渲染（同一条件里没有兜底 true）', !/agy_login_capable \|\| true/.test(detail));
 ck('走 hub 三个工具：start / submit / get_rules_file_result', /start_agy_login|startAgyLogin/.test(card) && /submitAgyLoginCode/.test(card) && /fetchAgyLoginResult/.test(card));

@@ -54,14 +54,17 @@ export function recordNotified(state: NotifyTargetState, agent: string, atMs: nu
  * 窗口刚被激活(拿到焦点 / 变为可见)→ 该跳到哪个会话(null = 不跳)。
  *
  * openConversation = 此刻正开着的会话(null/undefined = 没开会话)。目标就是它 → 不跳。
+ * 对话框里切去浏览器授权也会激活窗口。此时消费掉推测的目标，不能等弹窗关闭后再跳。
  * 返回 `{ agent, next }`:调用方拿 agent 去跳,拿 next 当新状态(一次性,跳完就清)。
  */
 export function targetOnFocus(
   state: NotifyTargetState,
   atMs: number,
   openConversation?: string | null,
+  dialogOpen = false,
 ): { agent: string | null; next: NotifyTargetState } {
   if (!state.agent) return { agent: null, next: state };
+  if (dialogOpen) return { agent: null, next: initialNotifyTarget() };
   if (atMs - state.at > FOCUS_ROUTE_WINDOW_MS) return { agent: null, next: initialNotifyTarget() };
   if (openConversation && openConversation === state.agent) return { agent: null, next: initialNotifyTarget() };
   return { agent: state.agent, next: initialNotifyTarget() };

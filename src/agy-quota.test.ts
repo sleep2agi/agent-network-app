@@ -520,8 +520,9 @@ const sampleOk: AgyQuotaSnapshot = {
 
   ck('#6115 NodeDetailScreen mounts a single controlled AgyLoginCard (using effectiveCfg/effectiveNodeId) and wires gated onRelogin to both overview and model AgyQuotaCard',
     agyLoginCardMatches.length === 1
-    && nodeDetailSrc.includes('const [agyLoginOpen, setAgyLoginOpen] = useState(false)')
-    && /<AgyLoginCard[\s\S]*?cfg=\{effectiveCfg\}[\s\S]*?nodeId=\{effectiveNodeId[\s\S]*?hideTrigger[\s\S]*?open=\{agyLoginOpen\}[\s\S]*?onClose=\{\(\) => setAgyLoginOpen\(false\)\}[\s\S]*?onDone=\{\(\) => \{\s*if \(agySnapshot\) setAgySwitch\([^;]+;\s*void load\(\);\s*\}\}/.test(nodeDetailSrc)
+    && nodeDetailSrc.includes('useAgyLoginDialog(effectiveCfg, alias, effectiveNodeId)')
+    && /<AgyLoginCard[\s\S]*?cfg=\{effectiveCfg\}[\s\S]*?nodeId=\{agyDialog\.nodeId\}[\s\S]*?hideTrigger[\s\S]*?open=\{agyDialog\.open\}[\s\S]*?onClose=\{agyDialog\.close\}[\s\S]*?onDone=\{\(\) => \{\s*if \(agySnapshot\) setAgySwitch\([^;]+;\s*void load\(\);\s*\}\}/.test(nodeDetailSrc)
+    && (nodeDetailSrc.match(/onRelogin=\{canAgyRelogin \? agyDialog\.show : undefined\}/g) ?? []).length === 2
     && /<AgyQuotaCard[^>]*testID="node-overview-agy-quota"[^>]*onRelogin=/.test(nodeDetailSrc)
     && /<AgyQuotaCard[^>]*testID="node-model-agy-quota"[^>]*onRelogin=/.test(nodeDetailSrc)
     && /isAgyRuntime\([^)]*\)\s*&&\s*agyLoginCapable\(node,\s*s\)/.test(nodeDetailSrc));
