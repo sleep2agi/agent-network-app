@@ -8,6 +8,10 @@
 
 export const HOST_SUPERVISOR_ROLE = 'host_supervisor';
 
+/** Last lifecycle outcome is independent of the latest session heartbeat. */
+export const managedFailure = (state?: string | null) =>
+  state === 'stop_failed' || state === 'start_failed' ? state : null;
+
 export type RoleNode = {
   node_id?: string;
   alias?: string;

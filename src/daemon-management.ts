@@ -16,7 +16,7 @@
 // Pure logic. No react-native.
 
 import type { HostSupervisorDaemon, HostSupervisorListResult, HubNode, NodeLifecycleAction } from './api';
-import { isHostSupervisorNode, nodeRole } from './daemon-node';
+import { isHostSupervisorNode, managedFailure, nodeRole } from './daemon-node';
 import { t } from './i18n';
 import './i18n-daemon';
 import { dangerActions } from './node-danger-actions';
@@ -193,10 +193,26 @@ export function runtimeView(session: ManagedSessionInput | undefined, nodeRuntim
   return { kind: 'unreported', text: '', source: 'unreported' };
 }
 
-export const statusLabel = (view: StatusView): string => (view.kind === 'reported' ? view.text : t('daemon.mgmt.unreported'));
+export function statusLabel(view: StatusView): string {
+  if (view.kind === 'unreported' || (view.source === 'lifecycle' && managedFailure(view.text))) return t('daemon.mgmt.unreported');
+  switch (view.text) {
+    case 'idle': return t('daemon.mgmt.idle');
+    case 'working':
+    case 'running': return t('daemon.mgmt.statusWorking');
+    case 'online': return t('daemon.entry.online');
+    case 'offline': return t('daemon.entry.offline');
+    case 'starting': return t('daemon.mgmt.starting');
+    case 'stopping': return t('daemon.mgmt.stopping');
+    case 'stopped': return t('daemon.mgmt.stopped');
+    case 'deleting': return t('daemon.mgmt.deleting');
+    case 'active': return view.source === 'lifecycle' ? t('daemon.mgmt.active') : t('daemon.entry.online');
+    default: return view.text;
+  }
+}
 export const runtimeLabel = (view: RuntimeView): string => (view.kind === 'reported' ? view.text : t('daemon.mgmt.unreported'));
 
 export interface ManagedNodeRow {
+  failure: ReturnType<typeof managedFailure>;
   nodeId: string;
   alias: string;
   name: string;
@@ -211,7 +227,9 @@ export function matchSession(
   node: { node_id: string; alias: string },
 ): ManagedSessionInput | undefined {
   if (!sessions) return undefined;
-  return sessions.find(s => s.node_id && s.node_id === node.node_id) ?? sessions.find(s => s.alias === node.alias);
+  // A recycled alias must not import the heartbeat of a different node.
+  return sessions.find(s => s.node_id && s.node_id === node.node_id)
+    ?? sessions.find(s => !s.node_id && s.alias === node.alias);
 }
 
 export function daemonNodeOf(nodes: readonly HubNode[] | null | undefined, daemonAlias: string): HubNode | null {
@@ -219,7 +237,7 @@ export function daemonNodeOf(nodes: readonly HubNode[] | null | undefined, daemo
   return nodes.find(n => n.alias === daemonAlias && isHostSupervisorNode(n) && !!n.node_id) ?? null;
 }
 
-/** Nodes whose lifecycle_daemon_node_id is this daemon. Sorted by display name. No fabricated rows. */
+/** Bound nodes only. Put failures first and preserve the name order within each group. */
 export function managedRows(
   nodes: readonly HubNode[] | null | undefined,
   sessions: readonly ManagedSessionInput[] | null | undefined,
@@ -238,6 +256,7 @@ export function managedRows(
     const runtime = runtimeView(session, node.runtime);
     rows.push({
       nodeId: node.node_id,
+      failure: managedFailure(node.lifecycle_state),
       alias: node.alias,
       name: node.node_name?.trim() || node.alias,
       node,
@@ -246,7 +265,8 @@ export function managedRows(
       type: nodeTypeView(nodeRole(node), runtime.kind === 'reported' ? runtime.text : null),
     });
   }
-  rows.sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base', numeric: true }) || a.alias.localeCompare(b.alias, 'en'));
+  rows.sort((a, b) => Number(!!b.failure) - Number(!!a.failure)
+    || a.name.localeCompare(b.name, 'en', { sensitivity: 'base', numeric: true }) || a.alias.localeCompare(b.alias, 'en'));
   return rows;
 }
 

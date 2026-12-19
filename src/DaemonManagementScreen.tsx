@@ -187,6 +187,8 @@ export default function DaemonManagementScreen({
   const showBack = !desktop && !hideBack;
   const daemon = daemonNodeOf(nodes, alias);
   const rows = managedRows(nodes, statusUnread ? null : sessions, alias);
+  const failedCount = rows.filter(row => row.failure).length;
+  const liveCount = rows.filter(row => row.status.source === 'session' && row.status.online === true).length;
   const selected = rows.find(row => row.nodeId === selectedId) ?? null;
   const cloneRow = rows.find(row => row.nodeId === cloneRowId) ?? null;
   const lookup = lookupSupervisor(supervisors, daemon ? { node_id: daemon.node_id, alias: daemon.alias } : { alias });
@@ -204,6 +206,7 @@ export default function DaemonManagementScreen({
     statusView(daemonSession, daemon?.lifecycle_state),
     lookup.kind === 'ready' ? lookup.daemon?.online : undefined,
   );
+  const offlineWithLiveNodes = isDaemonOffline(daemonStatus) && liveCount > 0;
   const hostName = daemon?.hostname?.trim() || (lookup.kind === 'ready' ? lookup.daemon?.hostname?.trim() : '') || '';
   const daemonVer = daemonSession?.version?.trim()
     || (lookup.kind === 'ready' ? lookup.daemon?.agent_node_version?.trim() : null) || '';
@@ -471,6 +474,7 @@ export default function DaemonManagementScreen({
           <Text style={{ color: colors.text, fontSize: type.title, fontWeight: weight.strong }}>{selected.name}</Text>
           {selected.name !== selected.alias ? <Text style={{ color: colors.textMuted, fontSize: type.small }}>{selected.alias}</Text> : null}
           <Fact label={t('daemon.mgmt.field.status')} value={statusLabel(selected.status)} dot={selected.status.online === null ? colors.rest : statusColor(selected.status.text, selected.status.online)} />
+          {selected.failure ? <Text style={{ color: colors.failed, fontSize: type.small }}>{t('daemon.mgmt.' + selected.failure)}</Text> : null}
           <Fact label={t('daemon.mgmt.field.runtime')} value={runtimeLabel(selected.runtime)} />
           <Fact label={t('daemon.mgmt.field.type')} value={nodeTypeLabel(selected.type)} testID="daemon-mgmt-detail-type" />
         </View>
@@ -562,6 +566,7 @@ export default function DaemonManagementScreen({
       >
         <Ionicons name="git-network-outline" size={18} color={section === 'nodes' ? colors.accent : colors.textSecondary} />
         <Text style={[screenStyles.sectionItemText, section === 'nodes' && screenStyles.sectionItemTextActive]} numberOfLines={1}>{t('daemon.mgmt.nodesCount', { count: rows.length })}</Text>
+        {failedCount > 0 ? <Ionicons name="alert-circle-outline" color={colors.failed} size={16} /> : null}
       </Pressable>
       <Text style={screenStyles.sectionLabel}>{t('daemon.mgmt.settingsSection')}</Text>
       <DaemonSettingsNavItem
@@ -633,7 +638,9 @@ export default function DaemonManagementScreen({
           testID="daemon-section-nodes"
           icon="git-network-outline"
           label={t('daemon.mobile.managedNodes')}
-          subtitle={t('daemon.mobile.managedNodesHint')}
+          subtitle={failedCount > 0 ? t('daemon.entry.failedChildren', { count: failedCount })
+            : offlineWithLiveNodes ? t('daemon.mgmt.stillOnline', { count: liveCount })
+            : t('daemon.mobile.managedNodesHint')}
           value={String(rows.length)}
           onPress={() => setSection('nodes')}
         />
@@ -730,6 +737,16 @@ export default function DaemonManagementScreen({
         {layout === 'split' ? <Text style={screenStyles.pageTitle}>{t('daemon.mgmt.nodesCount', { count: rows.length })}</Text> : null}
         {daemonActions}
       </View>
+      {offlineWithLiveNodes ? (
+        <Text testID="daemon-mgmt-still-online" style={screenStyles.activityHint}>
+          {t('daemon.mgmt.stillOnline', { count: liveCount })}
+        </Text>
+      ) : null}
+      {failedCount > 0 ? (
+        <Text testID="daemon-mgmt-failed-first" style={screenStyles.activityHint}>
+          {t('daemon.mgmt.failedFirst', { count: failedCount })}
+        </Text>
+      ) : null}
       <View style={[screenStyles.nodeGrid, layout === 'stack' && screenStyles.nodeGridStack]}>
         <PendingPanelCard testID="daemon-managed-list" style={layout === 'stack' ? screenStyles.nodeListStack : screenStyles.nodeList}>
           {list}
@@ -987,6 +1004,7 @@ function Row({ row, selected, compact, opensChat, onPress, onClone }: {
   onClone: () => void;
 }) {
   const dot = row.status.online === null ? colors.rest : statusColor(row.status.text, row.status.online);
+  const failure = row.failure ? t('daemon.mgmt.' + row.failure) : null;
   return (
     <View
       style={{
@@ -1002,7 +1020,8 @@ function Row({ row, selected, compact, opensChat, onPress, onClone }: {
         testID={`daemon-mgmt-row-${row.nodeId}`}
         accessibilityRole="button"
         accessibilityState={{ selected }}
-        accessibilityLabel={`${row.name}, ${statusLabel(row.status)}, ${runtimeLabel(row.runtime)}, ${nodeTypeLabel(row.type)}${opensChat ? `, ${t('daemon.mgmt.openChat')}` : ''}`}
+        accessibilityLabel={[row.name, statusLabel(row.status), failure, runtimeLabel(row.runtime), nodeTypeLabel(row.type),
+          opensChat && t('daemon.mgmt.openChat')].filter(Boolean).join(', ')}
         onPress={onPress}
         style={({ pressed }) => [{ flex: 1, minWidth: 0, gap: spacing.xs }, pressed && { opacity: 0.75 }]}
       >
@@ -1011,6 +1030,7 @@ function Row({ row, selected, compact, opensChat, onPress, onClone }: {
           <Text style={{ color: colors.text, fontSize: type.body, fontWeight: weight.strong, flex: 1 }} numberOfLines={1}>{row.name}</Text>
         </View>
         {row.name !== row.alias ? <Text style={{ color: colors.textMuted, fontSize: type.small, paddingLeft: 15 }} numberOfLines={1}>{row.alias}</Text> : null}
+        {failure ? <Text testID={`daemon-mgmt-issue-${row.nodeId}`} style={{ color: colors.failed, fontSize: type.small, paddingLeft: 15 }}>{failure}</Text> : null}
         <Text style={{ color: colors.textSecondary, fontSize: type.small, paddingLeft: 15 }} numberOfLines={compact ? 1 : 3}>
           {compact
             ? `${statusLabel(row.status)} · ${nodeTypeLabel(row.type)}`
@@ -1024,6 +1044,7 @@ function Row({ row, selected, compact, opensChat, onPress, onClone }: {
 
 const makeScreenStyles = () =>
   StyleSheet.create({
+    activityHint: { color: colors.textSecondary, fontSize: type.small, lineHeight: 19 },
     body: { flex: 1, minHeight: 0, flexDirection: 'row' },
     bodyStack: { flexDirection: 'column' },
     sectionNav: {
