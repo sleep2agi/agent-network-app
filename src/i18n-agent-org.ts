@@ -114,6 +114,7 @@ export const agentOrgTranslations = {
   'agentOrg.people.sub': ['这个部门里的人 · 负责人 · 部门群', 'People in this department · leader · group chat'],
   'agentOrg.people.loading': ['正在读取部门成员…', 'Loading people…'],
   'agentOrg.people.unavailable': ['这个 Hub 没有部门成员接口', 'This Hub has no department members API'],
+  'agentOrg.memberAccounts': ['账号与权限', 'Accounts & access'],
   'agentOrg.membersTitle': ['成员与权限', 'Members & permissions'],
   'agentOrg.openAgent': ['打开 {name} 的设置', 'Open settings for {name}'],
   'agentOrg.message': ['发消息', 'Message'],
