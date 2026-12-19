@@ -31,7 +31,7 @@ export default function PhoneProfilePreview({ view, loading, onClose, onDetails,
               <Text numberOfLines={1} style={{ fontSize: 18, fontWeight: '600', flexShrink: 1, color: colors.text }}>{name}</Text>
               {view.status && (online || view.status === 'offline') ? (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                  <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: online ? colors.running : colors.textMuted }} />
+                  <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: online ? colors.running : colors.textMuted }} />
                   <Text style={{ fontSize: 12, color: colors.textSecondary }}>{t(online ? 'profileCard.statusOnline' : 'profileCard.statusOffline')}</Text>
                 </View>
               ) : null}
