@@ -466,6 +466,19 @@ Expect `200`, `content-type: application/octet-stream`, and a `content-length`
 matching the published asset. Testing this with a token proves nothing: users
 do not have one.
 
+### Hand off the release announcement
+
+Once the public release and download are verified, send the X publisher one
+update per product and version. Check the release record first so retries,
+mirror syncs and later platform uploads do not produce duplicate posts.
+
+- Include the version, the public release URL, the available platforms and
+  one or two user-visible changes verified in this build. Leave out pending
+  store approvals, unreleased changes and private links.
+- Record the handoff against the release. Keep it pending until the publisher
+  returns the public post URL, then add that URL to the same record. If a post
+  already exists, link it instead of requesting another one.
+
 ## 8. When something fails
 
 **Before `tauri-action` has run** — no tag, no draft, no signed asset exists.
