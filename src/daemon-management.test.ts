@@ -78,6 +78,14 @@ const sessions = [
   { alias: 'skills-1', status: 'offline' },
 ];
 const rows = managedRows(nodes, sessions, 'daemon-a');
+const attention = managedRows([...nodes,
+  { node_id: 'f', alias: 'z1', lifecycle_daemon_node_id: 'node_d1', lifecycle_state: 'stop_failed' },
+  { node_id: 'g', alias: 'z2', lifecycle_daemon_node_id: 'node_d1', lifecycle_state: 'start_failed' },
+], [...sessions, { node_id: 'f', alias: 'z1', status: 'idle' }, { node_id: 'old', alias: 'z2', status: 'working' }], 'daemon-a');
+ck('failed stop and active heartbeat are independent and visible first',
+  attention[0].failure === 'stop_failed' && attention[0].status.online === true && statusLabel(attention[0].status) === 'Online · Idle');
+ck('a recycled alias cannot make a failed start look online',
+  attention[1].failure === 'start_failed' && attention[1].status.online === null && statusLabel(attention[1].status) === 'Not reported');
 ck('managed rows are only children of this daemon, sorted by name', rows.map(r => r.alias).join(',') === 'mystery,skills-1,worker-1');
 ck('name prefers node_name; status and runtime come from the session when present', rows[2].name === 'Worker One' && rows[2].status.text === 'working' && rows[2].status.online === true && rows[2].runtime.text === 'codex' && rows[2].runtime.source === 'session');
 ck('SKILLS Provider row uses the reported role and lifecycle when the session is offline', rows[1].type.key === 'skillsProvider' && rows[1].status.text === 'offline' && rows[1].status.source === 'session' && runtimeLabel(rows[1].runtime) === 'Not reported');
@@ -85,7 +93,8 @@ ck('unknown type stays on the row; a node with no lifecycle link is absent', row
 ck('no daemon row means no invented children', managedRows(nodes.filter(n => n.alias !== 'daemon-a'), sessions, 'daemon-a').length === 0);
 ck('a failed node read is an empty list, not a placeholder', managedRows(undefined, sessions, 'daemon-a').length === 0);
 
-ck('session status offline is down', statusView({ alias: 'a', status: 'offline' }, 'active').online === false && statusLabel(statusView({ alias: 'a', status: 'offline' }, 'active')) === 'offline');
+ck('session status offline is down', statusView({ alias: 'a', status: 'offline' }, 'active').online === false && statusLabel(statusView({ alias: 'a', status: 'offline' }, 'active')) === 'Offline');
+ck('enabled without a heartbeat does not say online', statusLabel(statusView(undefined, 'active')) === 'Enabled · Presence unknown');
 ck('lifecycle stopped is down without a session', statusView(undefined, 'stopped').online === false && statusView(undefined, 'stopped').source === 'lifecycle');
 ck('lifecycle active without a session is not treated as online or offline', statusView(undefined, 'active').online === null && statusView(undefined, 'active').text === 'active');
 ck('nothing reported stays unreported', statusView(undefined, null).kind === 'unreported' && statusLabel(statusView(undefined, '  ')) === 'Not reported');
@@ -114,7 +123,9 @@ ck('create stays off when can_create_nodes is false and shows the reported code'
 ck('can_create_nodes omitted is not treated as false', createAction(lookupSupervisor(ready(sup({})), daemon), true).enabled && actionReason(createAction(lookupSupervisor(ready(sup({})), daemon), true)).includes('has not reported'));
 ck('can_create_nodes true enables create with no hint', createAction(lookupSupervisor(ready(sup({ can_create_nodes: true })), daemon), true).enabled && actionReason(createAction(lookupSupervisor(ready(sup({ can_create_nodes: true })), daemon), true)) === '');
 ck('two daemons with the same alias and no id match do not pick one', lookupSupervisor({ ok: true, count: 2, daemons: [sup({ daemon_node_id: 'node_a' }), sup({ daemon_node_id: 'node_b' })] }, { alias: 'daemon-a' }).ambiguous === true);
-ck('probe is visible and disabled: provider probe is not on this page', !probeAction().enabled && probeAction().visible && actionReason(probeAction()).includes('probe_provider_model'));
+ck('disabled probe points to the provider settings without exposing an internal tool name',
+  !probeAction().enabled && probeAction().visible && actionReason(probeAction()).includes('Hub provider settings')
+    && !actionReason(probeAction()).includes('probe_provider_model'));
 
 const child = rows[2].node;
 const up = nodeActions({ node: child, status: rows[2].status, daemons: undefined, networkId: 'net' });

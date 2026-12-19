@@ -5,7 +5,7 @@ import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import { fetchHostSupervisors, fetchHubNodes, type HubConfig } from './api';
 import {
-  daemonEntryTarget, daemonFleet, daemonPresenceKey, heartbeatLabel, indexDaemonChildren,
+  daemonAttention, daemonEntryTarget, daemonFleet, daemonPresenceKey, heartbeatLabel, indexDaemonChildren,
   type DaemonEntryChoice, type DaemonEntryTarget, type DaemonFilter,
 } from './daemon-entry';
 import { useTranslation } from './i18n-react';
@@ -31,7 +31,7 @@ export default function HubDaemonEntryScreen({
   const openRef = useRef(onOpenDaemon);
   openRef.current = onOpenDaemon;
   const [view, setView] = useState<ViewState>({ kind: 'loading' });
-  const [children, setChildren] = useState(new Map<string, string[]>());
+  const [children, setChildren] = useState<ReturnType<typeof indexDaemonChildren>>(() => new Map());
   const [refreshing, setRefreshing] = useState(false);
   const [notice, setNotice] = useState('');
   const [query, setQuery] = useState('');
@@ -109,7 +109,7 @@ export default function HubDaemonEntryScreen({
     const n = children.get(row.id ?? '')?.length;
     const managed = n == null ? null : n === 1 ? t('daemon.entry.node') : t('daemon.entry.nodes', { n });
     const host = row.hostname !== row.alias ? row.hostname : null;
-    const blocked = row.blocked ? t('daemon.entry.blocked') : null;
+    const attention = daemonAttention(row, children.get(row.id ?? ''), t);
     const presence = (
       <View style={styles.presence}>
         <View style={[styles.dot, { backgroundColor: row.online ? colors.running : colors.textMuted }]} />
@@ -121,7 +121,7 @@ export default function HubDaemonEntryScreen({
         key={row.id ?? row.alias}
         testID={`hub-daemon-entry-${row.alias}`}
         accessibilityRole="button"
-        accessibilityLabel={[row.alias, host, status, blocked, managed, t('daemon.entry.version') + ' ' + version,
+        accessibilityLabel={[row.alias, host, status, attention, managed, t('daemon.entry.version') + ' ' + version,
           t('daemon.entry.heartbeat') + ' ' + age].filter(Boolean).join(', ')}
         accessibilityHint={t('daemon.entry.inspect')}
         onPress={() => onOpenDaemon(row.alias)}
@@ -147,7 +147,7 @@ export default function HubDaemonEntryScreen({
                 {age !== '—' ? <Text style={styles.meta}>{age}</Text> : null}
               </View>
             ) : null}
-            {blocked ? <Text style={styles.attention}>{blocked}</Text> : null}
+            {attention ? <Text style={styles.attention} testID={`daemon-attention-${row.alias}`}>{attention}</Text> : null}
           </View>
         </View>
         {wide ? (

@@ -4,7 +4,7 @@
 // 一台就直接打开；多台先列出别名，点一行再走同一条路。
 
 import type { HostSupervisorDaemon } from './api';
-import { isHostSupervisorNode, type RoleNode } from './daemon-node';
+import { isHostSupervisorNode, managedFailure, type RoleNode } from './daemon-node';
 import { heartbeatMs } from './host-levels';
 import type { t } from './i18n';
 
@@ -65,9 +65,10 @@ export function daemonPresenceKey(row: DaemonEntryChoice): Exclude<DaemonFilter,
 }
 
 // Same relationship as the management page. A shared hostname is NOT a binding.
-// Missing lifecycle visibility is distinct from a known zero. Retain only searchable names.
-export function indexDaemonChildren(nodes: readonly (RoleNode & { node_name?: string | null })[]) {
-  const children = new Map<string, string[]>();
+// Missing lifecycle visibility is distinct from a known zero. Do not retain full node records.
+type Child = { name: string; active: boolean; failed: boolean };
+export function indexDaemonChildren(nodes: readonly (RoleNode & { node_name?: string | null; lifecycle_state?: string | null })[]) {
+  const children = new Map<string, Child[]>();
   if (!nodes.some(n => 'lifecycle_daemon_node_id' in n)) return children;
   for (const node of nodes) {
     if (node.node_id && isHostSupervisorNode(node)) children.set(node.node_id, []);
@@ -76,20 +77,34 @@ export function indexDaemonChildren(nodes: readonly (RoleNode & { node_name?: st
   for (const node of nodes) {
     const id = node.lifecycle_daemon_node_id;
     if (!id || !node.node_id || !node.alias || id === node.node_id || seen.has(node.node_id)) continue;
-    children.get(id)?.push([node.alias, node.node_name].filter(Boolean).join(' ').toLowerCase());
+    children.get(id)?.push({
+      name: [node.alias, node.node_name].filter(Boolean).join(' ').toLowerCase(),
+      active: node.lifecycle_state === 'active',
+      failed: !!managedFailure(node.lifecycle_state),
+    });
     seen.add(node.node_id);
   }
   return children;
 }
 
+export function daemonAttention(row: DaemonEntryChoice, children: readonly Child[] | undefined, tr: typeof t): string {
+  const failures = children?.filter(child => child.failed).length ?? 0;
+  const active = row.online === false ? children?.filter(child => child.active).length ?? 0 : 0;
+  return [
+    row.blocked && tr('daemon.entry.blocked'),
+    failures > 0 && tr('daemon.entry.failedChildren', { count: failures }),
+    active > 0 && tr('daemon.entry.checkChildren', { count: active }),
+  ].filter(Boolean).join(' · ');
+}
+
 export function daemonFleet(
-  rows: readonly DaemonEntryChoice[], children: ReadonlyMap<string, string[]>, filter: DaemonFilter, query: string,
+  rows: readonly DaemonEntryChoice[], children: ReadonlyMap<string, Child[]>, filter: DaemonFilter, query: string,
 ) {
   const counts = { all: 0, online: 0, offline: 0, unknown: 0 };
   const term = query.trim().toLowerCase();
   const matches = rows.filter(row => {
     if (term && ![row.alias, row.hostname, row.version].some(s => s?.toLowerCase().includes(term))
-      && !children.get(row.id ?? '')?.some(name => name.includes(term))) return false;
+      && !children.get(row.id ?? '')?.some(child => child.name.includes(term))) return false;
     const state = daemonPresenceKey(row);
     counts.all++;
     counts[state]++;

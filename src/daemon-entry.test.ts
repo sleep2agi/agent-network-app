@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { setLanguagePreference, t } from './i18n';
 import './i18n-daemon';
-import { daemonEntryTarget, daemonFleet, heartbeatLabel, indexDaemonChildren } from './daemon-entry';
+import { daemonAttention, daemonEntryTarget, daemonFleet, heartbeatLabel, indexDaemonChildren } from './daemon-entry';
 
 let passed = 0;
 let total = 0;
@@ -55,6 +55,15 @@ ck('child IDs counted once, excluding self or merely sharing a hostname',
   children.get('d1')?.length === 1 && children.get('d2')?.length === 0);
 ck('no lifecycle data is not a known zero', !indexDaemonChildren([{ node_id: 'd1', role: 'host_supervisor' }]).has('d1'));
 if (fleet.kind !== 'choose') throw new Error('expected a fleet');
+const withIssue = indexDaemonChildren([
+  ...nodes, { node_id: 'x', alias: 'x', lifecycle_daemon_node_id: 'd1', lifecycle_state: 'active' },
+  { node_id: 'y', alias: 'y', lifecycle_daemon_node_id: 'd1', lifecycle_state: 'stop_failed' },
+  { node_id: 'z', alias: 'z', lifecycle_daemon_node_id: 'd1', lifecycle_state: 'stopped' },
+]);
+const attention = daemonAttention(fleet.daemons[0]!, withIssue.get('d1'), t);
+ck('offline caution separates enabled from live and excludes stopped children',
+  attention.includes('1 个节点上次启停失败') && attention.includes('核实 1 个已启用节点') && !attention.includes('在线'));
+ck('unread children do not create warnings', !daemonAttention(fleet.daemons[0]!, undefined, t));
 const all = daemonFleet(fleet.daemons, children, 'all', '');
 ck('counts do not conflate unreported and offline', all.counts.all === 3 && all.counts.online === 1
   && all.counts.offline === 1 && all.counts.unknown === 1);
