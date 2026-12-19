@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable, View, useWindowDimensions } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import { colors, radius } from './theme';
+import { uiScale } from './ui-scale';
 import { t } from './i18n';
 import { HUB_PROVIDER_PROTOCOLS } from './hub-provider-management';
 import { detectHubProviderPresetId } from './hub-provider-presets';
@@ -111,6 +112,29 @@ function ModelInput({ model, models, onChange }: { model: SetupModel; models: re
   </>;
 }
 
+function SetupManagement({ onManage }: Pick<Props, 'onManage'>) {
+  const { width, height } = useWindowDimensions();
+  const scale = uiScale().fontMultiplier;
+  const compact = width < 380 || height < 760 || scale > 1.12;
+  return <View style={{ ...row, gap: 1, backgroundColor: colors.border, borderRadius: radius.control, overflow: 'hidden' }}>
+    {(['providers', 'keys'] as const).map(tool => (
+      <Pressable key={tool} testID={'setup-manage-' + tool}
+        accessibilityRole="button" accessibilityLabel={t('setup.manage.' + tool)}
+        accessibilityHint={t('setup.manage.' + tool + 'Hint')} onPress={() => onManage(tool)}
+        style={({ pressed }) => ({ flexGrow: 1, flexBasis: Math.ceil(130 * scale), minHeight: compact ? 44 : 54,
+          flexDirection: 'row', justifyContent: 'center', gap: 6, padding: compact ? 6 : 10, alignItems: 'center',
+          backgroundColor: pressed ? colors.tonalBg : colors.card })}>
+        <Ionicons name={tool === 'providers' ? 'cube-outline' : 'key-outline'} size={compact ? 16 : 18} color={colors.accent} />
+        <View style={compact ? { flexShrink: 1 } : { flex: 1, gap: 3 }}>
+          <Text style={{ fontSize: compact ? 13 : 14, color: colors.text, fontWeight: '600' }}>{t('setup.manage.' + tool)}</Text>
+          {!compact && <Text style={{ fontSize: 12, color: colors.textSecondary }}>{t('setup.manage.' + tool + 'Hint')}</Text>}
+        </View>
+        {!compact && <Ionicons name="chevron-forward" color={colors.textSecondary} size={14} />}
+      </Pressable>
+    ))}
+  </View>;
+}
+
 export default function SetupModelFields({ model, directory, manager, networkId, onChange, onSkip, onManage, reload }: Props) {
   const saved = model?.saved;
   const source = model?.source ?? 'custom';
@@ -136,6 +160,8 @@ export default function SetupModelFields({ model, directory, manager, networkId,
           </Text>
         </Pressable>)}
     </View>
+    {manager && <SetupManagement onManage={onManage} />}
+    {manager === false && <Note>{t('setup.askOwner')}</Note>}
     {!model ? <Note>{t('setup.noKey')}</Note> : <>
       {saved && active ? <>
         <Line id="choose-saved" title={t('setup.chooseProvider')} value={active.label || active.id} open={picker}
@@ -156,19 +182,6 @@ export default function SetupModelFields({ model, directory, manager, networkId,
       </> : <Presets source={source} choose={id => onChange(id === source ? model : freshSetupModel(id))} />}
       <ModelInput key={saved?.id ?? 'personal'} model={model} models={active?.models ?? setupPreset(source)?.models ?? []} onChange={onChange} />
     </>}
-    {manager && <View style={{ ...row, gap: 0, backgroundColor: colors.card, borderRadius: radius.control }}>
-      {(['providers', 'keys'] as const).map(tool => <Pressable key={tool} testID={'setup-manage-' + tool}
-        accessibilityRole="button" onPress={() => onManage(tool)}
-        style={{ flexGrow: 1, flexBasis: '46%', minHeight: 52, flexDirection: 'row', gap: 6, padding: 10, alignItems: 'center' }}>
-        <Ionicons name={tool === 'providers' ? 'cube-outline' : 'key-outline'} size={18} color={colors.accent} />
-        <View style={{ flex: 1, gap: 3 }}>
-          <Text style={{ fontSize: 14, color: colors.text, fontWeight: '600' }}>{t('setup.manage.' + tool)}</Text>
-          <Text style={{ fontSize: 12, color: colors.textSecondary }}>{t('setup.manage.' + tool + 'Hint')}</Text>
-        </View>
-        <Ionicons name="chevron-forward" color={colors.textMuted} size={14} />
-      </Pressable>)}
-    </View>}
-    {manager === false && <Note>{t('setup.askOwner')}</Note>}
     {directory === null && <Action id="reload" onPress={reload} icon="refresh" label={t('setup.retryList')} />}
     {model && !model.saved?.viaHub && <Action id="skip" label={t('setup.skip')} onPress={onSkip} />}
   </>;
