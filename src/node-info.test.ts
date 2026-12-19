@@ -23,6 +23,15 @@ const facts = nodeInfoFacts({
 }, 'https://hub.example');
 
 check('explicit OS user is displayed', value(facts, '系统用户') === 'runner');
+check('no stream state from a heartbeat alone', value(facts, '任务通道') === undefined);
+const streamTime = '2026-12-18T08:35:30.000Z';
+const streamFacts = nodeInfoFacts({
+  alias: 'tester', status: 'idle', sse_connected: false,
+  last_sse_connected_at: 'bad-date', last_sse_disconnected_at: streamTime,
+}, null, 'https://hub.example');
+check('show the task stream separately from idle', value(streamFacts, '任务通道') === '已断开');
+check('show exact local disconnect time', value(streamFacts, '上次断开') === new Date(streamTime).toLocaleString());
+check('no invented connect time', value(streamFacts, '上次连接') === undefined);
 check('project path is displayed independently', value(facts, '工作路径') === '/home/alice/project');
 check('codex node shows codex_home after the work path, unset until reported', facts.findIndex(f => f.label === 'codex_home') === facts.findIndex(f => f.label === '工作路径') + 1 && value(facts, 'codex_home') === '未上报');
 check('server/hostname/IP are all retained', value(facts, '服务器') === 'edge-a' && value(facts, 'Hostname') === 'host-a' && value(facts, 'IP') === '10.0.0.8');

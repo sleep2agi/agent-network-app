@@ -1,4 +1,11 @@
-import { registerTranslations } from './i18n';
+import { registerTranslations, t } from './i18n';
+
+/** Human status for #3798, kept short enough for a star's team roster. */
+export function studioStreamLabel(reason?: string | null): string | null {
+  if (reason === 'sse_disconnected') return t('studio.streamDown');
+  if (reason === 'sse_reconnecting') return t('studio.streamRetry');
+  return null;
+}
 
 registerTranslations({
   'studio.title': ['协同作战台', 'Collaboration Studio'],
@@ -63,6 +70,8 @@ registerTranslations({
   'studio.hubMergePulse': ['已合并 {count}', '{count} merged'],
   'studio.nodeWorkingLive': ['工作中', 'Working'],
   'studio.nodeFaulted': ['离线/异常', 'Offline / Fault'],
+  'studio.streamDown': ['任务通道已断开', 'Task stream lost'],
+  'studio.streamRetry': ['任务通道重连中', 'Reconnecting'],
   'studio.nodeStatusOnline': ['在线就绪', 'Online'],
   'studio.nodeStatusIdle': ['待命', 'Idle'],
   'studio.actionDispatch': ['派工 {count}', 'Dispatch {count}'],

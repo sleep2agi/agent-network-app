@@ -104,6 +104,10 @@ export interface Session extends TurnCapabilityReport {
   /** #460 — hub ≥ #460: failing health layers, present only when the node's fresh health says a layer is down
    *  (light and full projections). Older hubs omit it; node-degraded.ts then reads `health` (full projection). */
   degraded?: Array<{ layer: string; label: string; reason: string }> | null;
+  /** #3798 Optional full-status observations. Missing means unknown, even with a recent heartbeat. */
+  sse_connected?: boolean;
+  last_sse_connected_at?: string | null;
+  last_sse_disconnected_at?: string | null;
   /** #448 — hub ≥ .84 full projection: the node's last layered health report (null = not reported / stale). */
   health?: Record<string, unknown> | null;
   health_observed_ms_ago?: number | null;

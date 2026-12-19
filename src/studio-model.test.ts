@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setLanguagePreference, t as translate } from './i18n';
-import './i18n-studio';
+import { studioStreamLabel } from './i18n-studio';
 import type { HubNode, Session } from './api';
 import type { OrgData } from './org-model';
 import type { Requirement } from './requirements-model';
@@ -111,6 +111,30 @@ test('org switcher builds All Networks + hierarchical paths including TMAI / MES
   assert.equal(filterStudioOrgOptions(options, 'ANet').map(o => o.id).join(','), 'dept_anet,dept_client');
 });
 
+test('registered stars reflect the task stream even while heartbeats report idle', () => {
+  const n = sampleNodes[0];
+  const down: Session = {
+    ...sampleSessions[0], status: 'idle', network_id: 'local',
+    degraded: [{ layer: 'task_sse', label: '任务通道已断开', reason: 'sse_disconnected' }],
+  };
+  const stars = (...rows: Session[]) =>
+    normalizeStudioMembers([n], rows, sampleOrg, STUDIO_ALL_ORG_ID, undefined, undefined, 'local');
+  const light = { ...down, node_id: undefined };
+  for (const item of [down, light]) {
+    assert.equal(stars(item)[0].faultReason, 'sse_disconnected');
+    assert.equal(computeStudioMetrics(stars(item), []).onlineCount, 0);
+    assert.equal(computeStudioMetrics(stars({ ...item, degraded: undefined }), []).onlineCount, 1);
+  }
+  assert.equal(stars({ ...down, node_id: 'other' })[0].faultReason, null);
+  assert.equal(stars({ ...light, network_id: 'other' })[0].faultReason, null);
+  assert.equal(stars({ ...light, degraded: undefined }, light)[0].faultReason, null);
+  const twins = normalizeStudioMembers([n, { ...n, node_id: 'twin' }], [light], sampleOrg, STUDIO_ALL_ORG_ID);
+  assert.deepEqual(twins.map(m => m.faultReason), [null, null]);
+  const dept = new Map([[n.node_id, [{ reason: 'sse_reconnecting' }]]]);
+  assert.equal(normalizeStudioMembers([n], [down], sampleOrg, 'dept_mes', undefined, dept)[0].faultReason, 'sse_reconnecting');
+  assert.equal(stars({ ...light, degraded: [null] as any })[0].faultReason, null);
+});
+
 test('switching org filters members and requirements by department subtree immediately', () => {
   const tmaiTree = collectDepartmentSubtreeIds(sampleOrg, 'dept_tmai');
   assert.deepEqual([...tmaiTree].sort(), ['dept_mes', 'dept_tmai']);
@@ -167,8 +191,10 @@ test('desktop navigation places independent studio tab right below org and above
 test('bilingual i18n keys exist and obey copy redlines', () => {
   setLanguagePreference('zh');
   assert.equal(translate('nav.studio'), '协同作战台');
+  assert.equal(studioStreamLabel('sse_disconnected'), '任务通道已断开');
   setLanguagePreference('en');
   assert.equal(translate('nav.studio'), 'Studio');
+  assert.equal(studioStreamLabel('sse_reconnecting'), 'Reconnecting');
   setLanguagePreference('zh');
 
   const i18nSrc = readFileSync(new URL('./i18n-studio.ts', import.meta.url), 'utf8');
@@ -480,4 +506,4 @@ await (async () => {
   console.log('PASS #6392 parseLiveNowPayload unwraps {ok,data} envelope for legion-v7 /now and resolves dual live frames');
 })();
 
-console.log(`${passed}/7 studio tests passed`);
+console.log(`${passed} studio tests passed`);

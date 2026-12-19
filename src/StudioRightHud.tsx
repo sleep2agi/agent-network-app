@@ -4,7 +4,7 @@ import { ActivityIndicator, Platform, Pressable, ScrollView, View } from 'react-
 import { useStudioFrame } from './use-studio-frame';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
-import './i18n-studio';
+import { studioStreamLabel } from './i18n-studio';
 import { StudioOpenArcAvatar } from './StudioTopologyCanvas';
 import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { StudioTopologyLayout } from './studio-canvas-model';
@@ -365,7 +365,7 @@ export default function StudioRightHud({
                 <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: statusBadgeColor }} />
                 <Text style={{ color: statusBadgeColor, fontSize: 11, fontWeight: '500' }} numberOfLines={1}>
                   {node.isFaulted
-                    ? `${t('studio.nodeFaulted')}${node.member.faultReason ? ` · ${node.member.faultReason}` : ''}`
+                    ? studioStreamLabel(node.member.faultReason) ?? `${t('studio.nodeFaulted')}${node.member.faultReason ? ` · ${node.member.faultReason}` : ''}`
                     : node.isWorkingLive
                       ? t('studio.nodeWorkingLive')
                       : node.statusLine}
