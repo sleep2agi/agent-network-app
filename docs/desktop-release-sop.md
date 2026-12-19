@@ -475,6 +475,12 @@ mirror syncs and later platform uploads do not produce duplicate posts.
 - Include the version, the public release URL, the available platforms and
   one or two user-visible changes verified in this build. Leave out pending
   store approvals, unreleased changes and private links.
+- Supply one to three screenshots from the released build or that tag's
+  client export. Lead with the most useful change in context. Use sample data,
+  check the image for private names, hosts, and credentials, and give the
+  publisher short alt text for each image. Label simulations and distinguish
+  browser captures from native device tests. Open the final post and check the
+  image count, order, and phone crop. A link preview alone does not count.
 - Record the handoff against the release. Keep it pending until the publisher
   returns the public post URL, then add that URL to the same record. If a post
   already exists, link it instead of requesting another one.
