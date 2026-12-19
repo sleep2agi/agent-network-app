@@ -187,6 +187,7 @@ ck('formatHotEffortLabel maps known tiers to Chinese labels and preserves unknow
   const modelSrc = read('./NodeModelSection.tsx');
   const detailSrc = read('./NodeDetailScreen.tsx');
   const reasoningSrc = read('./NodeCodexReasoningSection.tsx');
+  const selectorSrc = read('./CodexEffortSelector.tsx');
   const executionSrc = read('./NodeCodexExecutionSection.tsx');
 
   ck('NodeModelSection consumes resolveNodeHotConfig, unlocks hotModel, and renders >=44x44 effort chips without opacity drop',
@@ -206,11 +207,14 @@ ck('formatHotEffortLabel maps known tiers to Chinese labels and preserves unknow
 
   ck('NodeCodexReasoningSection recognizes config_snapshot codex_hot_config_capable, hot polling, >=44x44 hit boxes, and AA contrast',
     reasoningSrc.includes('codex_hot_config_capable === true')
-    && reasoningSrc.includes('支持热切换（不重启）')
-    && reasoningSrc.includes('{ hot: codexHotCapable }')
-    && reasoningSrc.includes('minHeight: 44,')
-    && reasoningSrc.includes('minWidth: 44,')
-    && reasoningSrc.includes('pickAccessibleColor('));
+    && reasoningSrc.includes('下一轮对话生效，正在执行的任务不变')
+    && reasoningSrc.includes("res.apply_mode === 'hot' : codexHotCapable")
+    && reasoningSrc.includes('afterSubmit(effort, view.config_revision, res, current, { hot })')
+    && reasoningSrc.includes('<CodexEffortSelector')
+    && reasoningSrc.includes('hot={codexHotCapable}')
+    && selectorSrc.includes('minHeight: 44,')
+    && selectorSrc.includes('minWidth: 44,')
+    && selectorSrc.includes('pickAccessibleColor(colors.accent, colors.tonalBg, 4.5,'));
 
   ck('NodeCodexExecutionSection avoids false 无法远程改模型 hint on codex_hot_config_capable non-managed nodes',
     executionSrc.includes('codex_hot_config_capable === true')

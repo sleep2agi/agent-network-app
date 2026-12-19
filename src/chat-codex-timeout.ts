@@ -1,9 +1,11 @@
-export type CodexWaitNotice = { kind: 'idle'; seconds: number } | { kind: 'notSubmitted' };
+export type CodexWaitNotice = { kind: 'codexQueue'; seconds: number } | { kind: 'idle'; seconds: number } | { kind: 'notSubmitted' };
 
 // Only match complete, failed runtime envelopes. Keep pasted examples, quoted
 // errors and mixed replies on the regular Markdown path.
 export function codexWaitNotice(
-  item: { status?: string | null; task_id?: string | null; result?: string | null; reply?: string | null },
+  item: { status?: string | null; task_id?: string | null; result?: string | null; reply?: string | null;
+    late?: boolean; runtime_submitted_at?: string | null; turn_id?: string | null; consumed_at?: string | null;
+    stage?: string | null; step_count?: number | null; stage_steps?: readonly unknown[] | null; steps?: readonly unknown[] | null },
   alias: string,
 ): CodexWaitNotice | null {
   if (item.status !== 'failed' || !item.task_id) return null;
@@ -13,6 +15,12 @@ export function codexWaitNotice(
   const prefix = 'codex-app-server 错误: ';
   if (!text.startsWith(prefix)) return null;
   const body = text.slice(prefix.length);
+  const queued = /^任务 (\S+) 在队列中等待 ([1-9]\d{0,7}) (分钟|秒)仍未开始$/.exec(body);
+  if (queued) {
+    if (queued[1] !== item.task_id || item.late || item.runtime_submitted_at || item.turn_id || item.consumed_at
+        || (item.stage && item.stage !== 'starting') || (item.step_count ?? 0) > 0 || item.stage_steps?.length || item.steps?.length) return null;
+    return { kind: 'codexQueue', seconds: Number(queued[2]) * (queued[3] === '分钟' ? 60 : 1) };
+  }
   if (body === '上个任务超时，尚未确认结束。这条消息未提交给 Codex。请在节点上确认上个任务结束后再发送。') {
     return { kind: 'notSubmitted' };
   }

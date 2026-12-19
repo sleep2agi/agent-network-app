@@ -1,13 +1,12 @@
 // 节点「模型与运行时」—— Codex 思考程度 (flags.modelReasoningEffort, hot apply)。
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, View } from 'react-native';
 import { Text } from './ui-text';
 
 import { fetchNodeConfig, updateNodeConfig, type HubConfig, type HubNode, type NodeConfigRead } from './api';
-import { styles } from './app-styles';
+import CodexEffortSelector from './CodexEffortSelector';
 import {
-  CODEX_REASONING_EFFORT_LABELS,
-  codexEffortsForModel,
+  codexEffortsForModel, codexChangeStatus, type PendingCodexChange,
   type CodexReasoningEffort,
 } from './codex-reasoning-effort';
 import {
@@ -21,17 +20,18 @@ import {
   type ModelChangePhase,
 } from './node-codex-reasoning';
 import { modelControlAvailability } from './node-model-change';
-import { pickAccessibleColor } from './codex-quota-model';
-import { colors, spacing, radius, type as typeScale, weight } from './theme';
+import { colors, spacing, radius, type as typeScale } from './theme';
 
 export default function NodeCodexReasoningSection({ cfg, node }: { cfg: HubConfig; node: HubNode }) {
   const [view, setView] = useState<NodeConfigRead | null | undefined>(undefined);
   const [readFailed, setReadFailed] = useState(false);
   const [phase, setPhase] = useState<ModelChangePhase>({ kind: 'idle' });
+  const submitted = useRef<PendingCodexChange | null>(null);
 
   const reload = useCallback(async () => {
     try {
       const v = await fetchNodeConfig(cfg, node.node_id);
+      if (v && v.node_id !== node.node_id) return null;
       setView(v);
       setReadFailed(false);
       return v;
@@ -67,9 +67,13 @@ export default function NodeCodexReasoningSection({ cfg, node }: { cfg: HubConfi
       let failed = false;
       try { v = await fetchNodeConfig(cfg, node.node_id); } catch { failed = true; }
       if (!active) return;
-      if (!failed) setView(v);
+      const status = submitted.current ? codexChangeStatus(v, submitted.current) : 'pending';
+      if (!failed && v && status !== 'pending') setView(v);
       setReadFailed(failed);
-      const next = afterPollReasoning(current, v);
+      const next: ModelChangePhase = status === 'rejected'
+        ? { kind: 'error', message: '节点未应用这次设置，已刷新当前档位。' }
+        : status === 'superseded' ? { kind: 'conflict' }
+          : afterPollReasoning(current, status === 'applied' ? v : null);
       setPhase(next);
       if (next.kind === 'restarting') {
         current = next;
@@ -97,14 +101,17 @@ export default function NodeCodexReasoningSection({ cfg, node }: { cfg: HubConfi
   );
 
   const pick = async (effort: CodexReasoningEffort) => {
-    if (!view || busy || effort === current) return;
+    if (!view || view.node_id !== node.node_id || busy || effort === current || !effortChoices.includes(effort)) return;
     setPhase({ kind: 'submitting', requested: effort });
     const res = await updateNodeConfig(cfg, {
       nodeId: node.node_id,
       baseRevision: view.config_revision,
       patch: { flags: { modelReasoningEffort: effort } },
     });
-    const next = afterSubmit(effort, view.config_revision, res, current, { hot: codexHotCapable });
+    const hot = res.ok && res.apply_mode ? res.apply_mode === 'hot' : codexHotCapable;
+    submitted.current = res.ok ? { nodeId: node.node_id, revision: view.config_revision,
+      updateId: res.update_id, target: { effort }, hot } : null;
+    const next = afterSubmit(effort, view.config_revision, res, current, { hot });
     if (next.kind === 'conflict') void reload();
     setPhase(next);
   };
@@ -115,8 +122,8 @@ export default function NodeCodexReasoningSection({ cfg, node }: { cfg: HubConfi
       <View style={{ backgroundColor: colors.card, borderRadius: radius.surface, padding: spacing.lg, gap: spacing.md }}>
         <Text style={{ color: colors.textMuted, fontSize: typeScale.small, lineHeight: 18 }}>
           {codexHotCapable
-            ? '支持热切换（不重启），作用于 Codex 节点（含 TUI 共存）的下一次回合；不经过大模型，由 Hub 下发到节点配置。'
-            : '作用于 Codex 节点（含 TUI 共存）的下一次回合；不经过大模型,由 Hub 下发到节点配置。'}
+            ? '对这个节点的下一轮对话生效，正在执行的任务不变。'
+            : '更改设置需要重启节点，请先确认当前任务已完成。'}
         </Text>
         {readFailed && view === undefined ? (
           <Text style={{ color: colors.failed, fontSize: typeScale.small }}>
@@ -126,44 +133,8 @@ export default function NodeCodexReasoningSection({ cfg, node }: { cfg: HubConfi
         {!availability.enabled ? (
           <Text style={{ color: colors.textMuted, fontSize: typeScale.small, lineHeight: 18 }}>{availability.hint}</Text>
         ) : (
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-            {effortChoices.map(effort => {
-              const active = effort === current;
-              return (
-                <Pressable
-                  key={effort}
-                  testID={`node-reasoning-effort-${effort}`}
-                  disabled={busy}
-                  onPress={() => void pick(effort)}
-                  style={({ pressed }) => [
-                    {
-                      borderWidth: 1,
-                      borderRadius: radius.control,
-                      paddingHorizontal: spacing.md,
-                      minHeight: 44,
-                      minWidth: 44,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      borderColor: active ? colors.accent : colors.border,
-                      backgroundColor: active ? colors.tonalBg : colors.card,
-                    },
-                    pressed && { opacity: 0.7 },
-                    busy && { opacity: 0.5 },
-                  ]}
-                >
-                  <Text style={{
-                    color: active
-                      ? pickAccessibleColor(colors.accent, colors.tonalBg, 4.5, colors.text)
-                      : pickAccessibleColor(colors.text, colors.card, 4.5, colors.text),
-                    fontSize: typeScale.small,
-                    fontWeight: active ? weight.strong : '400',
-                  }}>
-                    {CODEX_REASONING_EFFORT_LABELS[effort]}{active ? '（当前）' : ''}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <CodexEffortSelector key={node.node_id + ':' + activeModel} id="node-reasoning-effort" active={current}
+            choices={effortChoices} disabled={busy} hot={codexHotCapable} onPick={effort => void pick(effort)} />
         )}
         {busy ? <ActivityIndicator size="small" color={colors.accent} style={{ alignSelf: 'flex-start' }} /> : null}
         {phase.kind !== 'idle' ? (

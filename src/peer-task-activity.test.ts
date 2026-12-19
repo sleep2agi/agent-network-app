@@ -7,6 +7,10 @@ const peer: HubTask = {
   task_id: 'example', from_node_id: 'n_a', from_name: 'A', to_name: 'B', status: 'delivered',
   created_at: '2026-12-14 14:59:00', delivered_at: '2026-12-14 14:59:02',
 };
+const expired = { ...peer, status: 'failed' as const, result: '[B] codex-app-server 错误: 任务 example 在队列中等待 30 分钟仍未开始' };
+assert.equal(peerActivity(expired, now).state, 'queueExpired');
+assert.equal(peerActivity({ ...expired, turn_id: 'started' }, now).state, 'failed');
+assert.equal(peerActivity({ ...expired, task_id: 'different' }, now).state, 'failed');
 assert(isPeerDispatch(peer, false));
 assert(isPeerDispatch(peer, true));
 assert(!isPeerDispatch({ ...peer, _proactive: true }, true));

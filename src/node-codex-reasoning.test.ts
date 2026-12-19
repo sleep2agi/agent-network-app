@@ -11,6 +11,13 @@ const restarting = { kind: 'restarting' as const, requested: 'high', baseRevisio
 check('revision + flag match → applied', afterPollReasoning(restarting, { config_revision: 3, model: null, flags: { modelReasoningEffort: 'high' }, config_update_capable: true }).kind === 'applied');
 check('revision bumped but flag wrong → still restarting', afterPollReasoning(restarting, { config_revision: 3, model: null, flags: { modelReasoningEffort: 'low' }, config_update_capable: true }).kind === 'restarting');
 
+check('hot persistent can confirm within one revision', afterPollReasoning({ ...restarting, hot: true, requested: 'persistent' },
+  { config_revision: 2, model: null, flags: { modelReasoningEffort: 'persistent' }, config_update_capable: true }).kind === 'applied');
+check('an omitted low value cannot confirm a requested change', afterPollReasoning({ ...restarting, requested: 'low' },
+  { config_revision: 3, model: null, config_update_capable: true }).kind === 'restarting');
+check('revision regression cannot confirm hot change', afterPollReasoning({ ...restarting, hot: true },
+  { config_revision: 1, model: null, flags: { modelReasoningEffort: 'high' }, config_update_capable: true }).kind === 'restarting');
+
 const api = readFileSync(new URL('./api.ts', import.meta.url), 'utf8');
 check('api sends patch.flags for reasoning', api.includes('patch.flags') && api.includes('req.patch.flags'));
 const detail = readFileSync(new URL('./NodeDetailScreen.tsx', import.meta.url), 'utf8');

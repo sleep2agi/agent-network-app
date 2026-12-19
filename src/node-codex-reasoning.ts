@@ -28,14 +28,18 @@ export function afterPollReasoning(
   if (
     view
     && (view.config_revision > phase.baseRevision || phase.hot === true)
-    && normalizeCodexReasoningEffort(view.flags?.modelReasoningEffort) === requested
+    && view.config_revision >= phase.baseRevision
+    && view.flags?.modelReasoningEffort === requested
   ) {
     return { kind: 'applied', model: requested };
   }
-  return afterPoll(phase, view ? { ...view, model: null } : view, maxPolls);
+  // A model ID must not satisfy an effort change.
+  return afterPoll(phase, null, maxPolls);
 }
 
 export function reasoningPhaseText(phase: ModelChangePhase): string {
+  if (phase.kind === 'applied' && phase.model === 'persistent') return '已开启持续模式，下轮生效。';
+  if (phase.kind === 'submitting' && phase.requested === 'persistent') return '正在开启持续模式…';
   if (phase.kind === 'submitting') return `正在提交思考程度「${phase.requested}」…`;
   if (phase.kind === 'restarting') return `已下发,节点正在应用…(已检查 ${phase.polls} 次)`;
   if (phase.kind === 'applied') return `思考程度已设为 ${phase.model}`;

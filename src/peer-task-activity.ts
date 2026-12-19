@@ -1,4 +1,5 @@
 import type { HubTask } from './api';
+import { codexWaitNotice } from './chat-codex-timeout';
 import { parseHubTimestampMs, resolveChatWaitingState, STALE_WAITING_MS } from './chat-waiting-stage';
 import { parseRemoteToolStepDetail } from './chat-process';
 import { inlinePlainText, parseInline } from './markdown-model';
@@ -41,11 +42,12 @@ export function isPeerDispatch(row: PeerRow, outgoing: boolean): boolean {
 }
 
 export type PeerActivityState =
-  | 'replied' | 'completed' | 'failed' | 'timeout' | 'canceled' | 'stale'
+  | 'replied' | 'completed' | 'failed' | 'queueExpired' | 'timeout' | 'canceled' | 'stale'
   | 'queued' | 'received' | 'delivered' | 'starting' | 'processing' | 'responding' | 'tool' | 'unknown';
 
 function peerState(task: HubTask, nowMs: number): PeerActivityState {
   const status = task.status?.trim().toLowerCase() ?? '';
+  if (status === 'failed' && codexWaitNotice(task, task.to_name?.trim() || '')?.kind === 'codexQueue') return 'queueExpired';
   const waiting = resolveChatWaitingState({ task, nowMs });
   if (!waiting) return task.result || task.reply || status === 'replied' ? 'replied' : 'completed';
   if (waiting.stage === 'failed') return status === 'failed' ? 'failed' : 'timeout';
