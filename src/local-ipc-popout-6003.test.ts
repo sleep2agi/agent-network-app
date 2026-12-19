@@ -213,8 +213,10 @@ const scopeB = localNodeLogsScope(cfgB);
     && chat.includes('findLocalNodeIdForScope(')
     && chat.includes('connectLocalIpc(cfg, localProcessNodeId'));
 
-  ck('Rust local_ipc.rs 保持强安全门禁并使用同主机 origin 兼容校验',
-    rustIpc.includes('hub_origins_match_same_host(')
+  ck('Rust local_ipc.rs 保持强安全门禁并强制精确 RFC 6454 origin（拒绝跨端口/跨协议）+ network_id + node_id 核验',
+    rustIpc.includes('hub_origins_match_exact(')
+    && !rustIpc.includes('hub_origins_match_same_host(')
+    && rustIpc.includes('resolve_local_node_by_id_scoped(')
     && rustIpc.includes('ensure_hub_authorized(')
     && rustIpc.includes('network_id_mismatch')
     && rustIpc.includes('node_id_mismatch')

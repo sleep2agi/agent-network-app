@@ -84,6 +84,12 @@ pub(crate) fn build_client(config: HubHttpConfig) -> Result<reqwest_pool::Client
 static CLIENT: LazyLock<Result<reqwest_pool::Client, String>> =
     LazyLock::new(|| build_client(HubHttpConfig::default()));
 
+/// Process-wide pooled HTTP client (with rustls, HTTP/2 keep-alive, macOS system proxy, and gzip)
+/// shared between JS `pooled_fetch` and Rust local-node Hub visibility verification (#5985).
+pub(crate) fn shared_client() -> Result<&'static reqwest_pool::Client, &'static str> {
+    CLIENT.as_ref().map_err(String::as_str)
+}
+
 // Every error says whether the request can have reached the server, so the JS side knows when
 // retrying through the plugin is safe: `not_sent` → always; `maybe_sent` → only idempotent methods
 // (a POST that may have landed must not be sent twice).

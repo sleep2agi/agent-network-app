@@ -304,6 +304,17 @@ const ck = (name: string, cond: boolean, extra = '') => {
     && rustLib.includes('pub(crate) struct TrustedDesktopHubAuth')
     && rustLib.includes('pub(crate) fn resolve_desktop_hub_auth(')
     && rustLib.includes('fn resolve_trusted_profile_auth_with'));
+
+  const hubHttpRs = readFileSync(new URL('../src-tauri/src/hub_http.rs', import.meta.url), 'utf8');
+  ck('#5985 Rust local_logs.rs 复用 hub_http 连接池（8s 超时 + 系统代理/gzip）、传 light=1 与单节点 node_id=，且 verify_confined_config 强制精确 origin + network_id 校验',
+    hubHttpRs.includes('pub(crate) fn shared_client(')
+    && rustLogs.includes('crate::hub_http::shared_client()')
+    && rustLogs.includes('HUB_VERIFY_TIMEOUT_MS: u64 = 8_000')
+    && !rustLogs.includes('HUB_VERIFY_CLIENT')
+    && rustLogs.includes('append_pair("light", "1")')
+    && rustLogs.includes('append_pair("node_id",')
+    && rustLogs.includes('hub_origins_match_exact(')
+    && rustLogs.includes('ExpectedNodeScope'));
 }
 
 console.log(`\nlocal node logs: ${pass}/${total} checks passed`);
