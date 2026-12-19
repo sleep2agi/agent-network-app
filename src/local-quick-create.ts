@@ -252,7 +252,8 @@ export function classifyRuntimesForDaemon(
     // The host's explicit create restriction takes precedence over stale readiness,
     // including the install/login paths and the compatible Codex SDK row.
     const isSupported = (!declared || supported!.includes(def.id))
-      && boundaries?.[def.id]?.daemon_create_supported !== false;
+      && boundaries?.[def.id]?.daemon_create_supported !== false
+      && daemon.runtime_readiness?.[def.id]?.state !== 'unsupported_version';
     if (!isSupported) {
       return {
         def,

@@ -18,6 +18,7 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import { randomUUID } from 'expo-crypto';
 import { Text, TextInput } from './ui-text';
+import RuntimeSetupGuide from './RuntimeSetupGuide';
 import { GuideEntry } from './GuidedSetupControls';
 import { Ionicons } from './icons';
 import {
@@ -432,6 +433,16 @@ export default function LocalQuickCreateScreen({
   const installScopeKeyRef = useRef<string | null>(installScopeKey);
   installScopeKeyRef.current = installScopeKey;
 
+  // The default host can also change on a refresh without handleSelectHost.
+  useEffect(() => {
+    codexLoginCtrlRef.current?.abort();
+    codexLoginRunningRef.current = false;
+    setCodexLoginBusy(false);
+    setCodexLoginSession(null);
+    setCodexLoginView(null);
+    setCodexLoginNote(null);
+  }, [installScopeKey]);
+
   useEffect(() => {
     if (!installScopeKey) {
       setInstallEntry(idleInstallEntry(0));
@@ -484,6 +495,15 @@ export default function LocalQuickCreateScreen({
     }),
     [classifiedRuntimes, selectedDaemon, operatorAuth, installEntry, allowInAppCodexLogin],
   );
+  // #6439 The page's main action may already be "create" for a different
+  // tool. Keep the per-Codex action subject to exactly the same host gates.
+  const codexSetup = resolveQuickCreatePrimaryAction({
+    classified: primaryItems.filter(item => item.def.id === 'codex-app-server'),
+    daemon: selectedDaemon,
+    auth: operatorAuth,
+    installEntry,
+    allowInAppCodexLogin,
+  });
   const codexInstallBusy = isInstallBusyPhase(installEntry.phase);
 
   // 一旦重检后出现可用 AI，自动收起未就绪引导面板（保留已填名称与工作目录）。
@@ -739,7 +759,7 @@ export default function LocalQuickCreateScreen({
 
   // #6237 一键安装 Codex CLI（复用 #6197 单在途防重与状态机）
   const handleStartCodexInstall = async () => {
-    if (!selectedDaemon || !installScopeKey || !primaryAction.canOneClickCodexInstall) return;
+    if (!selectedDaemon || !installScopeKey || !codexSetup.canOneClickCodexInstall) return;
     const targetScope = installScopeKey;
     const targetDaemonId = selectedDaemon.daemon_node_id;
     const acquired = tryAcquireInstallStart(targetScope);
@@ -840,7 +860,7 @@ export default function LocalQuickCreateScreen({
         setCodexLoginNote(
           result.kind === 'forbidden'
             ? '当前账号无权在这台主机执行登录，请联系管理员或改用其他可用方式'
-            : '当前主机暂不支持应用内设备登录，请复制下方命令在本机终端登录后点击「重新检测」',
+            : '此主机暂不支持应用内登录。请在目标电脑的终端执行下方命令，再重新检测。',
         );
         return;
       }
@@ -857,7 +877,7 @@ export default function LocalQuickCreateScreen({
         await recheckReadiness();
       }
     } finally {
-      codexLoginRunningRef.current = false;
+      if (codexLoginCtrlRef.current === ctrl) codexLoginRunningRef.current = false;
       if (!ctrl.signal.aborted && aliveRef.current) {
         setCodexLoginBusy(false);
       }
@@ -872,7 +892,7 @@ export default function LocalQuickCreateScreen({
       setCodexLoginView(null);
       void runCodexDeviceLogin({ action: 'start', session_id: sessionId });
     } catch {
-      setCodexLoginNote('无法生成登录会话，请复制下方命令在本机终端登录后点击「重新检测」');
+      setCodexLoginNote('无法发起登录。请在目标电脑的终端执行下方命令，再重新检测。');
     }
   };
 
@@ -1562,7 +1582,31 @@ export default function LocalQuickCreateScreen({
                   {/* 1. 选择 AI（等宽单列苹果分组白卡，零绿药丸、零蓝框） */}
                   {!inCodexSetup && primaryItems.length > 0 ? (
                     <View style={styles.section}>
-                      <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>选择 AI</Text>
+                      <RuntimeSetupGuide
+                        key={JSON.stringify([scopeKey, selectedDaemon.daemon_node_id])}
+                        host={selectedDaemon} selected={activeRuntime?.def.id} disabled={busy}
+                        supported={id => primaryItems.some(item => item.def.id === id)}
+                        allowed={id => primaryItems.some(item => item.def.id === id && item.selectable)}
+                        onChoose={id => {
+                          const item = primaryItems.find(row => row.def.id === id && row.selectable);
+                          if (!item || busy || activeRuntime?.def.id === id) return;
+                          setRuntimeId(id);
+                          setModel(item.def.models[0] ?? '');
+                        }}
+                        install={installEntry}
+                        onInstall={codexSetup.canOneClickCodexInstall ? handleStartCodexInstall : undefined}
+                        onRefreshInstall={handleRefreshCodexInstall}
+                        login={codexSetup.canInAppCodexLogin ? {
+                          busy: codexLoginBusy, started: !!codexLoginSession, view: codexLoginView, note: codexLoginNote,
+                          onPress: () => codexLoginSession
+                            ? void runCodexDeviceLogin({ action: 'read', session_id: codexLoginSession })
+                            : handleStartCodexDeviceLogin(),
+                        } : undefined}
+                        checking={rechecking} onRecheck={recheckReadiness}
+                        feedback={recheckFeedback?.tone === 'error' ? recheckFeedback.text : null}
+                      >
+                        <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>选择 AI</Text>
+                      </RuntimeSetupGuide>
                       <View
                         style={styles.groupedCard}
                         testID="quick-create-runtime-list"

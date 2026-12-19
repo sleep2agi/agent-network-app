@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
+import RuntimeSetupGuide from './RuntimeSetupGuide';
 import { Ionicons } from './icons';
 import { createNode, CreateNodeRequest, fetchHostSupervisors, fetchHubHealthCapabilities, fetchHubNodes, fetchNodeStatus, HostSupervisorDaemon, HubConfig, HubNode, Session, fetchCreateRequestStatus } from './api';
 import { filterOpenCodeV2Nodes } from './opencode-v2-provider-model';
@@ -1255,12 +1256,31 @@ export default function CreateNodeWizardScreen(props: CreateNodeWizardScreenProp
               testID="create-runtime-search"
             />
             <View testID="create-runtime-available-group" style={styles.availableGroup}>
-              <View style={styles.runtimeGroupHeader}>
-                <PaletteSectionLabel
-                  title={`可选 AI · ${runtimePartition.availableVisibleCount}`}
-                  testID="create-runtime-group-main"
-                />
-              </View>
+              <RuntimeSetupGuide
+                key={JSON.stringify([cfg.serverUrl, cfg.networkId, daemon.daemon_node_id])}
+                host={daemon} selected={runtimeId} disabled={busy}
+                supported={id => isRuntimeSupported(id) && !isRuntimeBlockedByWindowsBoundary(daemon, id)}
+                allowed={isRuntimeAllowed}
+                onChoose={id => {
+                  const choice = RUNTIMES.find(r => r.id === id);
+                  if (!choice || busy || !isRuntimeAllowed(id)) return;
+                  setChoiceQuery('');
+                  if (id !== runtimeId) selectRuntimeChoice(choice);
+                }}
+                install={installEntry}
+                onInstall={runtimePartition.unavailableItems.some(item =>
+                  item.runtime.id === INSTALLABLE_CODEX_RUNTIME_ID && item.canOneClickInstall)
+                  ? handleStartCodexInstall : undefined}
+                onRefreshInstall={handleRefreshCodexInstall}
+                checking={recheckBusy} onRecheck={handleRecheckReadiness} feedback={recheckNote}
+              >
+                <View style={styles.runtimeGroupHeader}>
+                  <PaletteSectionLabel
+                    title={`可选 AI · ${runtimePartition.availableVisibleCount}`}
+                    testID="create-runtime-group-main"
+                  />
+                </View>
+              </RuntimeSetupGuide>
               {primaryRuntimes(RUNTIMES).map(r => {
                 // 「高级」折叠:只挂在有折叠项的行下面(目前是 Grok → 共存模式·实验性),
                 // 且只在该行(或其折叠项)被选中时出现,不给其他 runtime 添噪音。

@@ -725,6 +725,10 @@
       "kind": "stub",
       "secs": 55
     },
+    "runtime-guide/drive.mjs": {
+      "kind": "stub",
+      "secs": 15
+    },
     "test-local-quick-create-6166/drive.mjs": {
       "kind": "stub",
       "secs": 55
