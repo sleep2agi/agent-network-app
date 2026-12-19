@@ -131,6 +131,16 @@ test('switching org filters members and requirements by department subtree immed
   assert.equal(cliReqs.length, 1);
   assert.equal(cliReqs[0]?.seq, 6329);
   assert.equal(cliReqs[0]?.progressPct, 75);
+  assert.equal(cliReqs[0]?.progressMeasured, true);
+  const [unknown, empty, started] = normalizeStudioRequirements([
+    { ...sampleReqs[0], id: 'unknown', checklistCount: undefined },
+    { ...sampleReqs[0], id: 'empty', checklistCount: { total: 0, done: 0 } },
+    { ...sampleReqs[0], id: 'started', checklistCount: { total: 4, done: 0 } },
+  ], cliMembers, true);
+  assert.equal(unknown.progressMeasured, false);
+  assert.equal(empty.progressMeasured, false);
+  assert.equal(started.progressMeasured, true);
+  assert.equal(started.progressPct, 0);
 
   const metrics = computeStudioMetrics(cliMembers, cliReqs, null);
   assert.equal(metrics.mode, 'generic');
