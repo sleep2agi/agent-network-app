@@ -144,6 +144,34 @@ the App Store Connect REST API to:
 Do not automate the final TestFlight upload or App Store review submission
 until the preceding artifact/runtime gates have succeeded for that exact build.
 
+### Prepare and submit an iOS update
+
+Use the manual `ios-app-store-metadata.yml` workflow on `main`. Check the
+signed IPA, release commit, Apple build number and current iOS store state
+first. The store version is the customer-facing App Store record. The build
+number is the numeric `CFBundleVersion` from the verified IPA.
+
+Run each operation with `dry_run=true` first. Set it to `false` only after
+checking the plan. Leave `phased_release=false` for these operations.
+
+1. If Apple already has a version pending developer release, confirm the
+   exact approved version and build with the owner before changing it.
+   `release-approved` requests release of that pair only. Leave the copy and
+   release type empty. Confirm distribution with a separate status read.
+2. Use `prepare-update` for a new version once the previous one is available.
+   Supply `version`, `build_number`, `release_type` (`MANUAL` or
+   `AFTER_APPROVAL`) and `whats_new` as JSON with nonempty `zh` and `en`
+   strings. Apple carries forward the listing. This operation checks the
+   build and updates localized release notes, leaving reviewer details alone.
+3. Review the prepared version. Use `submit-update` with the same exact
+   inputs and `submit_for_review=true`. The job refuses unrelated review
+   items and changed builds or copy. Verify Apple's queue state and eventual
+   public availability separately. If a request times out, read the store
+   state before retrying.
+
+Use `metadata` only for the separate legacy listing and reviewer-note flow.
+Dispatch inputs are recorded. Keep demo credentials in environment secrets.
+
 ## Failure signals
 
 - Requests registered devices / `iOS App Development`: archive selected the
