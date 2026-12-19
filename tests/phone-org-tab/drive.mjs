@@ -84,7 +84,7 @@ const record = (name, ok, detail) => { results.push(ok); console.log(`${ok ? '�
 const noOverflow = page => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
 
 for (const theme of ['light', 'dark']) {
-  const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 }, colorScheme: theme, isMobile: true, hasTouch: true });
+  const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 }, userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/121 Mobile Safari/537.36', colorScheme: theme, isMobile: true, hasTouch: true });
   const page = await ctx.newPage();
   page.setDefaultTimeout(15000);
   const errors = [];
@@ -133,6 +133,10 @@ for (const theme of ['light', 'dark']) {
   record(`${theme} ③b 部门详情 AgentRow 头像为可点按钮且热区 ≥ 44×44`,
     (await avatarBtn.getAttribute('role')) === 'button' && !!avatarBox && avatarBox.width >= 43.5 && avatarBox.height >= 43.5, avatarBox);
   await avatarBtn.click();
+  const preview = page.locator('[data-testid="profile-card-preview"]');
+  await preview.waitFor();
+  record(`${theme} ③b 首层名片只展示摘要`, !(await page.getByText('DE-TM-0001', { exact: true }).isVisible()), null);
+  await page.locator('[data-testid="profile-preview-details"]').click();
   await page.getByText('DE-TM-0001', { exact: true }).waitFor({ state: 'visible', timeout: 5000 });
   await page.waitForTimeout(320);
   await page.screenshot({ path: `${OUT}/${theme}-2b-profile-card.png` });
@@ -177,7 +181,7 @@ for (const theme of ['light', 'dark']) {
 }
 // ⑥ 登录档案里没有 networkId(手机旧登录):Agent 列表「分组 · 部门」仍按部门分,不退回前缀(admin 2026-11-16)。
 {
-  const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 }, colorScheme: 'light', isMobile: true, hasTouch: true });
+  const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 }, userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/121 Mobile Safari/537.36', colorScheme: 'light', isMobile: true, hasTouch: true });
   const page = await ctx.newPage();
   page.setDefaultTimeout(15000);
   await page.addInitScript(() => { window.__profileNoNetwork = true; });
@@ -192,7 +196,7 @@ for (const theme of ['light', 'dark']) {
 }
 // ⑦ 部门读不到:列表按名字前缀分,标签如实写「名称前缀」,不冒充「部门」。
 {
-  const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 }, colorScheme: 'light', isMobile: true, hasTouch: true });
+  const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 }, userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/121 Mobile Safari/537.36', colorScheme: 'light', isMobile: true, hasTouch: true });
   const page = await ctx.newPage();
   page.setDefaultTimeout(15000);
   await page.addInitScript(() => { window.__noDepts = true; });
@@ -207,7 +211,7 @@ for (const theme of ['light', 'dark']) {
 }
 // ⑧ 读取中:居中转圈,不是设置风格的卡片(admin 2026-11-16「这也特别丑」)。
 {
-  const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 }, colorScheme: 'light', isMobile: true, hasTouch: true });
+  const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 }, userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/121 Mobile Safari/537.36', colorScheme: 'light', isMobile: true, hasTouch: true });
   const page = await ctx.newPage();
   page.setDefaultTimeout(15000);
   await page.addInitScript(initScript, { theme: 'light' });
@@ -229,7 +233,7 @@ for (const theme of ['light', 'dark']) {
 }
 // ⑨ 第二次进「组织」瞬开:先画上次读到的,不再转圈等(admin 2026-11-16「这个UI 加载UI太差了」)。
 {
-  const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 }, colorScheme: 'light', isMobile: true, hasTouch: true });
+  const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 }, userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/121 Mobile Safari/537.36', colorScheme: 'light', isMobile: true, hasTouch: true });
   const page = await ctx.newPage();
   page.setDefaultTimeout(15000);
   await page.addInitScript(initScript, { theme: 'light' });
@@ -251,7 +255,7 @@ for (const theme of ['light', 'dark']) {
 }
 // ⑩ 读不到:居中说明 + 原因 + 「重试」按钮,不是设置风格的一行(admin 2026-11-16「这个感觉也有点太臭了」)。
 {
-  const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 }, colorScheme: 'light', isMobile: true, hasTouch: true });
+  const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 }, userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/121 Mobile Safari/537.36', colorScheme: 'light', isMobile: true, hasTouch: true });
   const page = await ctx.newPage();
   page.setDefaultTimeout(20000);
   await page.addInitScript(initScript, { theme: 'light' });
@@ -306,7 +310,7 @@ for (const theme of ['light', 'dark']) {
       return undefined;
     };
   };
-  const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 }, colorScheme: 'light', isMobile: true, hasTouch: true });
+  const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 }, userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/121 Mobile Safari/537.36', colorScheme: 'light', isMobile: true, hasTouch: true });
   const page = await ctx.newPage();
   page.setDefaultTimeout(15000);
   await page.addInitScript(initScript, { theme: 'light' });

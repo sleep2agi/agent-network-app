@@ -442,6 +442,9 @@ export default function AgentsScreen({
   const rowMenu = !!onTogglePin;
   // 鼠标 + 键盘(pointer-ui.ts,Tauri 壳任何宽度):右键开菜单,不挂长按。
   const pointer = pointerUi();
+  // One touch target for a conversation, including the avatar. Keep direct
+  // profile access on desktop and on screens without a conversation menu.
+  const profileInMenu = !pointer && !compact && rowMenu;
   const [menuFor, setMenuFor] = useState<AgentRowMenuTarget | null>(null);
   const openRowMenu = useCallback((alias: string, x: number, y: number) => setMenuFor({ alias, x, y }), []);
   // 本机的「不显示该对话」「标为未读」(conversation-flags.ts),按账号分。
@@ -962,9 +965,15 @@ export default function AgentsScreen({
     canPin: !!onTogglePin,
     canMute: !!onToggleMute,
     canOpenWindow: !!onOpenChatWindow,
+    profileLabel: profileInMenu ? t('profileCard.preview') : undefined,
   }) : [];
   const onRowMenu = (key: AgentRowMenuKey, alias: string) => {
     switch (key) {
+      case 'profile': {
+        const session = sessionsRef.current.find(row => row.alias === alias);
+        if (session) requestProfileCard(alias, session.node_id ?? undefined);
+        return;
+      }
       case 'read':
         if (rowIsUnread(rowUnreadCount(alias), convFlags.manualUnread.includes(alias))) {
           // 标为已读:手动红点去掉 + 真实未读按「会话渲染到底」同一套清法清掉(本地 + hub ack)。
@@ -1277,6 +1286,11 @@ export default function AgentsScreen({
     const hasDetail = hasAgentDetailLine(model.status.label, model.preview, rowDraft);
     const showDetail = !isNarrow && hasDetail;
     const unread = <AgentUnreadBadge inline badge={badge} testID={`unread-badge-${item.alias}`} />;
+    const avatar = (
+      <AvatarStatusRing status={item.status} active={isRingActive(item.alias)} size={rowAvatarSize} testID={`agent-ring-${item.alias}`}>
+        <AliasAvatar alias={item.alias} size={rowAvatarSize} fixedSize />
+      </AvatarStatusRing>
+    );
     return (
       <Pressable
         testID={`agent-row-${item.alias}`}
@@ -1298,11 +1312,11 @@ export default function AgentsScreen({
       >
         <View style={[rowStyles.avatar, isNarrow && { width: narrowAvatarSize, height: narrowAvatarSize }]}>
           <View style={!model.status.online ? rowStyles.avatarOffline : null}>
-            <Pressable onPress={e => { e.stopPropagation?.(); requestProfileCard(item.alias, item.node_id ?? undefined, e); }} accessibilityRole="button" accessibilityLabel={t('profileCard.open', { name: item.alias })}>
-              <AvatarStatusRing status={item.status} active={isRingActive(item.alias)} size={rowAvatarSize} testID={`agent-ring-${item.alias}`}>
-                <AliasAvatar alias={item.alias} size={rowAvatarSize} fixedSize />
-              </AvatarStatusRing>
-            </Pressable>
+            {profileInMenu ? avatar : (
+              <Pressable onPress={e => { e.stopPropagation?.(); requestProfileCard(item.alias, item.node_id ?? undefined, e); }} accessibilityRole="button" accessibilityLabel={t('profileCard.open', { name: item.alias })}>
+                {avatar}
+              </Pressable>
+            )}
           </View>
           <View
             testID={`agent-dot-${item.alias}`}

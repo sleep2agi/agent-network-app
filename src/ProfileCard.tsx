@@ -1069,12 +1069,14 @@ export function ProfileCard({
  * - 移动端（width < 700）：底部 Sheet，正文在可收缩 ScrollView 中，按钮栏严格在 ScrollView 之外。
  */
 export function ProfileCardModal({
+  preview,
   view,
   actions,
   visible,
   anchorRect = null,
   stackDepth = 1,
 }: {
+  preview?: React.ReactNode;
   view: ProfileCardView | null;
   actions: ProfileCardActions;
   visible: boolean;
@@ -1206,6 +1208,7 @@ export function ProfileCardModal({
                 ],
           ]}
         >
+          {preview ?? (<>
           <ProfileCardHeader
             view={view}
             palette={palette}
@@ -1229,6 +1232,7 @@ export function ProfileCardModal({
           </ScrollView>
 
           <ProfileCardFooter view={view} actions={actions} palette={palette} />
+          </>)}
 
           {toastMsg ? (
             <View pointerEvents="none" style={styles.toast} testID="profile-card-toast">

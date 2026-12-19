@@ -3,6 +3,9 @@ import { registerTranslations } from './i18n';
 // 数字员工个人名片（#6140）。中文在前、英文在后，与仓内其它 i18n 表一致。
 export const profileCardTranslations: Record<string, readonly [string, string]> = {
   'profileCard.open': ['查看 {name} 的名片', "Open {name}'s card"],
+  'profileCard.preview': ['查看名片', 'View profile'],
+  'profileCard.fullProfile': ['详细资料', 'Details'],
+  'profileCard.loading': ['正在读取资料…', 'Loading profile…'],
   'profileCard.close': ['关闭', 'Close'],
   'profileCard.back': ['返回上一张名片', 'Back to previous card'],
   'profileCard.shareLink': ['复制节点个人链接', 'Copy profile link'],
