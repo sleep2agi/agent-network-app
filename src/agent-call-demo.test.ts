@@ -1,6 +1,11 @@
 import { strict as assert } from 'node:assert';
-import { callStep, callView, initialCall, type DemoState } from './agent-call-demo';
+import { callEntryLayout, callStep, callView, initialCall, type DemoState } from './agent-call-demo';
 
+assert.deepEqual(callEntryLayout(false, false, 390, 12, 98), { labeled: false, button: 0, remaining: 390 });
+assert.deepEqual(callEntryLayout(true, false, 920, 12, 98), { labeled: true, button: 98, remaining: 810 });
+assert.deepEqual(callEntryLayout(true, true, 920, 12, 98), { labeled: false, button: 36, remaining: 872 });
+assert.deepEqual(callEntryLayout(true, false, 420, 12, 98), { labeled: false, button: 36, remaining: 372 });
+assert.equal(callEntryLayout(true, false, 860, 12, 128).labeled, false);
 const advance = (s: DemoState) => callStep(s, { elapsed: s.phase });
 assert.equal(callStep(initialCall, 'talk'), initialCall);
 const listening = advance(initialCall);

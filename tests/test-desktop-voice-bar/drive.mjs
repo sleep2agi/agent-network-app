@@ -17,7 +17,7 @@
 //   short    立刻点完成 → 提示「录音太短,没有识别」(不是手机的「说话时间太短」)
 // 任何一条没跑到 = FAIL(不是 skip)。
 import { mkdirSync } from 'node:fs';
-import { serveExport, initScript, findChromium, paintedText } from '../test-layout-sweep/harness.mjs';
+import { serveExport, initScript, findChromium, paintedText, TEST_LOCALE } from '../test-layout-sweep/harness.mjs';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const WEB = process.env.WEB_DIR;
@@ -54,7 +54,7 @@ const asrScript = () => {
 
 const web = await serveExport(WEB);
 const browser = await chromium.launch({ executablePath: findChromium(), args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
-const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1, permissions: ['microphone'] });
+const ctx = await browser.newContext({ locale: TEST_LOCALE, viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1, permissions: ['microphone'] });
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', e => errors.push(String(e).split('\n')[0]));
@@ -132,10 +132,13 @@ try {
   const hintP = await painted('voice-bar-hint');
   ck('recording: 提示「正在录音 · Enter 完成 · Esc 取消」', (await page.locator('[data-testid="voice-bar-hint"]').innerText()) === '正在录音 · Enter 完成 · Esc 取消' && seen(hintP), pd(hintP));
   ck('recording: 录音中输入框焦点不丢、没被改', JSON.stringify(await state()) === JSON.stringify({ value: '明天去公司开会', start: 2, end: 2, focused: true }));
+  const call = page.getByTestId('chat-header-call');
+  ck('recording: 听写中禁用电话演示', await call.isDisabled());
   await shot('1-recording-bar');
   if (OUT) await page.screenshot({ path: `${OUT}/1-recording-bar-composer-crop.png`, clip: { x: cb.x - 8, y: cb.y - 8, width: cb.width + 16, height: cb.height + 16 } });
   await page.locator('[data-testid="voice-bar-done"]').click();
   await settle();
+  ck('done: 完成听写后恢复电话演示', await call.isEnabled());
   let s = await state();
   ck('done: 完成 → 插到光标处', s.value === '明天上午去公司开会', s.value);
   ck('done: 光标在插入文字之后(4)、焦点在输入框', s.start === 4 && s.end === 4 && s.focused, `${s.start} focused=${s.focused}`);

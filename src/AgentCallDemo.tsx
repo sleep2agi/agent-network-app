@@ -4,6 +4,7 @@ import { useModalSafePadding } from './safe-area-runtime';
 import { withBasePadding } from './modal-safe-area';
 import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import AliasAvatar from './AliasAvatar';
+import DialogFrame from './DialogFrame';
 import { callStep, callView, initialCall, phaseDelay } from './agent-call-demo';
 import { useChatForeground } from './chat-foreground';
 import { isHarmonyShell, registerHarmonyBackHandler } from './harmony-bridge';
@@ -13,7 +14,7 @@ import { colors, onThemeChange, radius } from './theme';
 import { Text } from './ui-text';
 import { formatElapsed } from './voice-input-model';
 
-type Props = { alias: string; runtime: string | null; model: string; onEnd: () => void };
+type Props = { desktop?: boolean; alias: string; runtime: string | null; model: string; onEnd: () => void };
 
 function CallTimer() {
   const [start] = useState(Date.now);
@@ -106,7 +107,7 @@ function Control({ icon, label, active, disabled, end, onPress, testID }: {
 }
 
 /** A self-contained rehearsal. Ending a call unmounts its clock, animation and pending turn. */
-export default function AgentCallDemo({ alias, runtime, model, onEnd }: Props) {
+export default function AgentCallDemo({ desktop = false, alias, runtime, model, onEnd }: Props) {
   const { t } = useTranslation();
   const { width, height } = useWindowDimensions();
   const safe = useModalSafePadding('fullScreen');
@@ -115,9 +116,9 @@ export default function AgentCallDemo({ alias, runtime, model, onEnd }: Props) {
   const { phase, muted } = state;
   const { status, caption, action, canTalk } = callView(state);
   const detail = [runtime, model].filter(Boolean).join(' · ');
-  const landscape = width >= 480 && height < 540 && width > height;
+  const landscape = !desktop && width >= 480 && height < 540 && width > height;
   const size = Math.max(132, Math.min(width - safe.paddingLeft - safe.paddingRight - 44,
-    Math.round((height - safe.paddingTop - safe.paddingBottom) * 0.34), 292));
+    Math.round((height - safe.paddingTop - safe.paddingBottom) * 0.34), desktop ? 208 : 292));
   useEffect(() => {
     if (!foreground || !phaseDelay[phase]) return;
     const id = setTimeout(() => dispatch({ elapsed: phase }), phaseDelay[phase]);
@@ -129,10 +130,44 @@ export default function AgentCallDemo({ alias, runtime, model, onEnd }: Props) {
 
   const identity = (
     <View style={styles.identity}>
-      <Text style={[styles.name, { color: colors.text }, landscape && styles.smallName]} numberOfLines={1}>{alias}</Text>
+      <Text style={[styles.name, { color: colors.text }, (desktop || landscape) && styles.smallName]} numberOfLines={1}>{alias}</Text>
       {detail ? <Text style={[styles.detail, { color: colors.textSecondary }]} numberOfLines={1}>{detail}</Text> : null}
     </View>
   );
+  const stage = (
+    <>
+      {!landscape ? identity : null}
+      <VoicePortrait alias={alias} size={size} quiet={!foreground || status === 'muted'} speaking={phase === 'asking' || phase === 'speaking'} />
+      <View style={[styles.caption, landscape && styles.sideCaption]} accessibilityLiveRegion="polite">
+        {landscape ? identity : null}
+        <Text testID="call-phase" style={[styles.status, { color: colors.accent }]}>{t(`chat.call.${status}`)}</Text>
+        <Text testID="call-caption" style={[styles.words, { color: colors.text }, landscape && styles.smallWords]}>{caption ? t(`chat.call.${caption}`) : ''}</Text>
+      </View>
+    </>
+  );
+  const controls = (
+    <>
+      <View style={styles.controls}>
+        <Control testID="call-mute" icon={muted ? 'mic-off' : 'mic-outline'} active={muted}
+          label={t(muted ? 'chat.call.unmute' : 'chat.call.mute')} onPress={() => dispatch('mute')} />
+        <Control testID="call-end" icon="call" label={t('chat.call.end')} end onPress={onEnd} />
+        <Control testID="call-talk" icon={action === 'interrupt' ? 'hand-left-outline' : 'chatbubble-ellipses-outline'}
+          label={t(`chat.call.${action}`)} disabled={!canTalk} onPress={() => dispatch('talk')} />
+      </View>
+      <Text style={[styles.note, { color: colors.textSecondary }]}>{t('chat.call.notice')}</Text>
+    </>
+  );
+  if (desktop) {
+    return (
+      <DialogFrame title={t('chat.plusHint.call')} closeLabel={t('chat.call.close')} testID="desktop-call"
+        trapFocus maxWidth={456} onClose={onEnd} footer={controls}>
+        <View testID="agent-call-demo" style={styles.stage}>
+          {phase !== 'connecting' ? <CallTimer /> : <Text style={styles.time}>00:00</Text>}
+          {stage}
+        </View>
+      </DialogFrame>
+    );
+  }
   return (
     <Modal visible presentationStyle="fullScreen" animationType={Platform.OS === 'web' ? 'none' : 'fade'} onRequestClose={onEnd} statusBarTranslucent>
       <View testID="agent-call-demo" accessibilityViewIsModal style={[styles.screen, withBasePadding(safe, 12)]}>
@@ -142,22 +177,9 @@ export default function AgentCallDemo({ alias, runtime, model, onEnd }: Props) {
           {phase !== 'connecting' ? <CallTimer /> : null}
         </View>
         <ScrollView style={styles.scroll} contentContainerStyle={[styles.stage, landscape && styles.landscape]} showsVerticalScrollIndicator={false}>
-          {!landscape ? identity : null}
-          <VoicePortrait alias={alias} size={size} quiet={!foreground || status === 'muted'} speaking={phase === 'asking' || phase === 'speaking'} />
-          <View style={[styles.caption, landscape && styles.sideCaption]} accessibilityLiveRegion="polite">
-            {landscape ? identity : null}
-            <Text testID="call-phase" style={[styles.status, { color: colors.accent }]}>{t(`chat.call.${status}`)}</Text>
-            <Text testID="call-caption" style={[styles.words, { color: colors.text }, landscape && styles.smallWords]}>{caption ? t(`chat.call.${caption}`) : ''}</Text>
-          </View>
+          {stage}
         </ScrollView>
-        <View style={styles.controls}>
-          <Control testID="call-mute" icon={muted ? 'mic-off' : 'mic-outline'} active={muted}
-            label={t(muted ? 'chat.call.unmute' : 'chat.call.mute')} onPress={() => dispatch('mute')} />
-          <Control testID="call-end" icon="call" label={t('chat.call.end')} end onPress={onEnd} />
-          <Control testID="call-talk" icon={action === 'interrupt' ? 'hand-left-outline' : 'chatbubble-ellipses-outline'}
-            label={t(`chat.call.${action}`)} disabled={!canTalk} onPress={() => dispatch('talk')} />
-        </View>
-        <Text style={[styles.note, { color: colors.textSecondary }]}>{t('chat.call.notice')}</Text>
+        {controls}
       </View>
     </Modal>
   );

@@ -290,6 +290,10 @@
       "kind": "stub",
       "secs": 90
     },
+    "desktop-call/drive.mjs": {
+      "kind": "stub",
+      "secs": 16
+    },
     "test-desktop-voice-bar/drive.mjs": {
       "kind": "stub",
       "secs": 20
