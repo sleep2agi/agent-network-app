@@ -309,9 +309,12 @@ function classifyStatus(lifecycle?: string | null, sessionStatus?: string | null
 }
 
 function detectFaultReason(lifecycle?: string | null, sessionStatus?: string | null, degraded?: readonly { reason?: string; label?: string }[]): string | null {
-  if (degraded && degraded.length > 0) {
-    const first = degraded[0];
-    return (first.reason || first.label || 'degraded').trim() || 'degraded';
+  if (Array.isArray(degraded)) {
+    for (const layer of degraded) {
+      const reason = typeof layer?.reason === 'string' ? layer.reason.trim() : '';
+      const label = typeof layer?.label === 'string' ? layer.label.trim() : '';
+      if (reason || label) return reason || label;
+    }
   }
   const s = `${sessionStatus ?? ''} ${lifecycle ?? ''}`.toLowerCase();
   if (/\b(error|failed|crashed|fault|replaced|disconnected)\b/.test(s)) {
@@ -353,12 +356,21 @@ export function normalizeStudioMembers(
   orgId: string,
   extraDeptNodeIds?: ReadonlySet<string>,
   degradedByNodeId?: ReadonlyMap<string, readonly { reason?: string; label?: string }[]>,
+  networkId?: string | null,
 ): StudioMember[] {
   const sessionById = new Map<string, Session>();
-  const sessionByAlias = new Map<string, Session>();
+  // Light status may omit node_id. Only bind such rows by an unambiguous alias
+  // in the selected network. A stale ID must not mark a new node as faulty.
+  const sessionByAlias = new Map<string, Session | null>();
   for (const s of sessions) {
+    if (networkId && s.network_id && s.network_id !== networkId) continue;
     if (s.node_id) sessionById.set(s.node_id, s);
-    if (s.alias) sessionByAlias.set(s.alias, s);
+    if (s.alias) sessionByAlias.set(s.alias, sessionByAlias.has(s.alias) ? null : s);
+  }
+  const aliases = new Set<string>();
+  for (const n of nodes) {
+    if (aliases.has(n.alias)) sessionByAlias.delete(n.alias);
+    aliases.add(n.alias);
   }
   const ownerDept = new Map<string, string | null>();
   for (const m of org?.members ?? []) ownerDept.set(m.user_id, m.department_id ?? null);
@@ -376,8 +388,9 @@ export function normalizeStudioMembers(
       const inExtra = Boolean(extraDeptNodeIds && extraDeptNodeIds.has(n.node_id));
       if (!inSubtree && !inExtra) continue;
     }
-    const sess = sessionById.get(n.node_id) ?? sessionByAlias.get(n.alias);
-    const degraded = degradedByNodeId?.get(n.node_id);
+    const byAlias = sessionByAlias.get(n.alias);
+    const sess = sessionById.get(n.node_id) ?? (byAlias?.node_id ? undefined : byAlias);
+    const degraded = degradedByNodeId?.get(n.node_id) ?? sess?.degraded ?? undefined;
     const faultReason = detectFaultReason(n.lifecycle_state, sess?.status, degraded);
     const status: StudioMemberStatus = faultReason ? 'offline' : classifyStatus(n.lifecycle_state, sess?.status);
     const progressPct = status === 'working' ? 75 : status === 'online' ? 100 : status === 'idle' ? 40 : 0;

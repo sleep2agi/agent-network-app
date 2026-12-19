@@ -3,6 +3,7 @@ import type { HubStorageConfigState } from './hub-storage';
 import { maskedHubHost } from './mask-hub-address';
 import { nodeDirectStorageStatus, type NodeDirectStorageTone } from './node-direct-storage';
 import { nodeLineageDetail } from './node-lineage';
+import { parseHubTime } from './time';
 
 export interface NodeInfoFact {
   label: string;
@@ -18,6 +19,24 @@ export function resumeSessionId(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/** Task stream observations are independent of the heartbeat's updated_at. */
+function taskStreamFacts(session: Session): NodeInfoFact[] {
+  if (typeof session.sse_connected !== 'boolean') return [];
+  const connected = session.sse_connected;
+  const facts: NodeInfoFact[] = [{
+    label: '任务通道', value: connected ? '已连接' : '已断开', testID: 'node-task-stream',
+    tone: connected ? 'ok' : session.status === 'offline' ? 'muted' : 'warn',
+  }];
+  for (const [label, raw] of [
+    ['上次连接', session.last_sse_connected_at],
+    ['上次断开', session.last_sse_disconnected_at],
+  ] as const) {
+    const at = typeof raw === 'string' && parseHubTime(raw);
+    if (at) facts.push({ label, value: at.toLocaleString() });
+  }
+  return facts;
 }
 
 const TOKEN_SHAPE = /^(?:[aun]tok(?:[_\-.\s]|[A-Za-z0-9]{8})|bearer(?:\s|[_\-.])|sk[-_])\S*/i;
@@ -100,6 +119,7 @@ export function nodeInfoFacts(
     { label: '服务器', value: serverFact(safeServerLabel(node?.server ?? session.server), hubOrigin) ?? serverFact(hubOrigin, hubOrigin) },
     { label: 'Hostname', value: node?.hostname ?? session.hostname },
     { label: 'IP', value: session.ip },
+    ...taskStreamFacts(session),
     // Only explicit runtime-reported identities are accepted. In particular,
     // never parse `/home/alice/...` or `C:\\Users\\alice` from project_dir.
     { label: '系统用户', value: session.os_user ?? session.system_user ?? '未上报' },

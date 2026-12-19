@@ -8,6 +8,7 @@ import Svg, { Circle, Defs, G, Line, Path, Pattern, Polygon, RadialGradient, Rec
 import { StudioOpenArcAvatar } from './StudioTopologyCanvas';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
+import { studioStreamLabel } from './i18n-studio';
 import { studioOverview } from './studio-layout';
 import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { StudioCanvasNode, StudioTopologyLayout } from './studio-canvas-model';
@@ -899,7 +900,7 @@ export default function StudioOverview({
             const hovered = hoveredId === node.nodeId;
             const working = node.isWorkingLive || node.member.status === 'working';
             const statusText = node.isFaulted || node.member.status === 'offline'
-              ? t('studio.nodeFaulted')
+              ? studioStreamLabel(node.member.faultReason) ?? t('studio.nodeFaulted')
               : working
                 ? t('studio.nodeWorkingLive')
                 : t('studio.nodeStatusOnline');

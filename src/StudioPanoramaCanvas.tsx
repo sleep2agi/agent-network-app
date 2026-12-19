@@ -9,7 +9,7 @@ import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'reac
 import Svg, { Circle, Defs, G, Line, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
-import './i18n-studio';
+import { studioStreamLabel } from './i18n-studio';
 import type { OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
 import { parseStudioGradeRank, type StudioMember, type StudioRequirementItem } from './studio-model';
@@ -1998,8 +1998,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                         <Text style={{ fontSize: 8.8, fontWeight: '600', color: gp.text }}>{gLabel}</Text>
                       </View>
                     </View>
-                    <Text style={{ fontSize: 10.2, color: st === 'working' ? '#6EE7B7' : '#94A3B8' }}>
-                      {memberStatusLabel(st)}
+                    <Text numberOfLines={1} style={{ fontSize: 10.2, color: st === 'working' ? '#6EE7B7' : st === 'fault' ? '#FCA5A5' : '#94A3B8' }}>
+                      {studioStreamLabel(m.faultReason) ?? memberStatusLabel(st)}
                     </Text>
                   </Pressable>
                 );

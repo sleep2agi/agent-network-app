@@ -36,7 +36,7 @@ import Svg, {
 import { aliasInitial } from './AliasAvatar';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
-import './i18n-studio';
+import { studioStreamLabel } from './i18n-studio';
 import {
   computeFitScale,
   computeOpenArc270,
@@ -567,6 +567,8 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
   const statusDisplay = (() => {
     if (node.isFaulted) {
       const base = t('studio.nodeFaulted');
+      const stream = studioStreamLabel(node.member.faultReason);
+      if (stream) return fitsStatus(stream) ? stream : base;
       const full = node.member.faultReason ? `${base} · ${node.member.faultReason}` : base;
       return fitsStatus(full) ? full : base;
     }

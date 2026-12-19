@@ -35,6 +35,7 @@ export const LAYER_HINT: Record<string, string> = {
   app_server: '节点的 codex app-server 没有响应,需要在节点所在机器上重启节点',
   tui: '共存 TUI 不在运行,需要在节点所在机器上重新拉起',
   model_auth: '该节点自己的 CODEX_HOME 需要重新登录',
+  task_sse: '节点仍有心跳，任务通道暂未连上。请先查看任务队列，避免重复派单',
 };
 
 type HealthLike = {

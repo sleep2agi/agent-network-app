@@ -517,8 +517,8 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
   }, [cfgKey, scope, selectedOrgId, matchedAdapter, pollMs, externalRefreshTick]);
 
   const members = useMemo(
-    () => normalizeStudioMembers(nodes, sessions, orgData, selectedOrgId, deptNodeIds ?? undefined, degradedByNodeId ?? undefined),
-    [nodes, sessions, orgData, selectedOrgId, deptNodeIds, degradedByNodeId],
+    () => normalizeStudioMembers(nodes, sessions, orgData, selectedOrgId, deptNodeIds ?? undefined, degradedByNodeId ?? undefined, scope.networkId),
+    [nodes, sessions, orgData, selectedOrgId, deptNodeIds, degradedByNodeId, scope.networkId],
   );
 
   const requirements = useMemo(() => {

@@ -14,6 +14,8 @@ const ck = (name: string, cond: boolean, extra = '') => {
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 // ── 不知道 = 不画 ──
+const retry = nodeDegraded({ degraded: [{ layer: 'task_sse', reason: 'sse_reconnecting', label: '任务通道重连中' }] });
+ck('断线提示先看队列，避免重复派单', !!retry && degradedDetailLines(retry)[0].includes('避免重复派单'));
 ck('老 Hub / 老节点:没有 degraded 也没有 health → null', nodeDegraded({ alias: 'a', status: 'idle' }) === null);
 ck('health 为 null → null', nodeDegraded({ health: null, health_observed_ms_ago: null }) === null);
 ck('各层都 ok → null', nodeDegraded({ health: { bridge: 'ok', app_server: { ok: true }, tui: { ok: true, reason: 'running' }, model_auth: 'ok' }, health_observed_ms_ago: 1000 }) === null);
