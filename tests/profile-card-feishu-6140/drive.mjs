@@ -1,13 +1,14 @@
-// #6140 P0 返工 — ANet 桌面客户端飞书名片 1:1 像素级重构 Playwright 实测与高清截图驱动。
+// #6140 P0 返工 — ANet 桌面客户端名片 Playwright 实测与高清截图驱动。
 //
 // 使用真实 `/api/nodes/n_7990fd51/profile-card`（知识库-团队负责人）与 `/api/nodes/n_943666c2/profile-card`（知识库-产品经理）
 // 现网数据结构，另加 1 个含完整四维 performance 分数的样本（n_cbf2a9d9 知识库-研发负责人），在桌面组织架构页（1280×840 @2x）
 // 依次截取并逐项硬断言 5 张高清 PNG：
-//   1. 01-n_7990fd51-cmd-collapsed.png   — 团队负责人桌面组织架构页弹出「折叠态」（无压黑遮罩、锚定头像旁、真实头像、双栏 KV、绩效占位行、蓝色底栏）
+//   1. 01-n_7990fd51-cmd-collapsed.png   — 团队负责人桌面组织架构页弹出「折叠态」（无压黑遮罩、锚定头像旁、真实头像、双栏 KV、绩效占位行、主题底栏）
 //   2. 02-n_7990fd51-cmd-expanded.png    — 团队负责人「展开态」（OKR + 岗位职责含红线框 + 绩效占位展开）
-//   3. 03-n_943666c2-pm-collapsed.png    — 产品经理「折叠态」（含直属上级蓝链「知识库-团队负责人」+ 链式跳转校验）
+//   3. 03-n_943666c2-pm-collapsed.png    — 产品经理「折叠态」（含直属上级链接「知识库-团队负责人」+ 链式跳转校验）
 //   4. 04-n_943666c2-pm-expanded.png     — 产品经理「展开态」
-//   5. 05-n_cbf2a9d9-perf-expanded.png   — 含真实 performance 分数样本「展开态」（四维蓝渐变条 + FPY/抽检双卡 + 周五自进化复盘）
+//   5. 05-n_cbf2a9d9-perf-expanded.png   — 含真实 performance 分数样本「展开态」（四维得分条 + FPY/抽检双卡 + 周五自进化复盘）
+// 另测会话列表的基础名片，覆盖明暗主题、手机大字号、缺少资料、复制反馈和操作跳转。
 //
 // 用法：
 //   WEB_DIR=<expo export dir> [OUT=<png dir>] [PLAYWRIGHT_MODULE=<.../playwright/index.mjs>] node tests/profile-card-feishu-6140/drive.mjs
@@ -36,12 +37,13 @@ const ck = (name, ok, extra = '') => {
 };
 const tid = (id) => `[data-testid="${id}"]`;
 
-const fixture = () => {
+const fixture = ({ theme = 'light', basic = false, large = false } = {}) => {
   try {
     localStorage.setItem('anet.language.v1', 'zh');
-    localStorage.setItem('theme_mode_v1', 'light');
-    localStorage.setItem('theme_style_v1', 'neutral');
-    localStorage.removeItem('ui_scale_v1');
+    localStorage.setItem('theme_mode_v1', theme);
+    localStorage.setItem('theme_style_v1', basic ? 'warm-glow' : 'neutral');
+    if (large) localStorage.setItem('ui_scale_v1', JSON.stringify({ font: 'xlarge' }));
+    else localStorage.removeItem('ui_scale_v1');
   } catch {}
 
   const NET = 'net-kb-6140';
@@ -225,9 +227,10 @@ const fixture = () => {
       profile_source: 'none',
       governance: null,
       performance: null,
-      raw_rules_available: false,
+      raw_rules_available: basic,
     },
   };
+  if (basic) PROFILE_CARDS.n_legacy_01.department_path = large ? 'ANet-国际合作与研发基础设施小组' : 'ANet';
 
   window.__copied6140 = [];
   try {
@@ -386,11 +389,11 @@ ck('2. Popover 宽度 380–416px、白底、12px 圆角、不溢出视口',
 ck('3. Popover 锚定在被点头像旁（右侧贴近）',
   Boolean(cmdAvatarBox) && m1.popLeft >= Math.floor(cmdAvatarBox.x + cmdAvatarBox.width),
   JSON.stringify({ avatarX: cmdAvatarBox?.x, avatarW: cmdAvatarBox?.width, popLeft: m1.popLeft }));
-ck('4. Header 淡蓝径向柔光 + 真实 AliasAvatar 插画与组织行一致 + 在线绿点/胶囊 + D4 副标 + 分享图标无×',
-  m1.headerBgImage.includes('radial-gradient')
+ck('4. Header 无独立渐变 + 真实 AliasAvatar 插画与组织行一致 + 在线绿点/胶囊 + D4 副标 + 分享图标无×',
+  m1.headerBgImage === 'none'
   && m1.avatarLoaded
   && m1.avatarMatchesOrgRow
-  && m1.dotBg === 'rgb(0, 180, 42)'
+  && m1.dotBg === 'rgb(21, 128, 61)'
   && m1.pillText.includes('在线')
   && m1.subText === '业务/职能正式编 · D4 团队负责人'
   && m1.hasShare
@@ -403,8 +406,8 @@ ck('5. 双栏 KV 含绩效占位行「首期考评待生成」且无「运行底
   && m1.fullText.includes('human_kb_owner')
   && !m1.fullText.includes('运行底座'),
   m1.perfPendingText);
-ck('6. 底部双按钮：飞书蓝 #3370FF「发消息 / 派任务」+「AGENTS.md」',
-  m1.msgBg === 'rgb(51, 112, 255)' && m1.msgText === '发消息 / 派任务' && m1.rulesText === 'AGENTS.md',
+ck('6. 底部双按钮：主题浅底「发消息」+「AGENTS.md」',
+  m1.msgBg === 'rgb(238, 241, 253)' && m1.msgText.includes('发消息') && m1.rulesText === 'AGENTS.md',
   JSON.stringify({ msgBg: m1.msgBg, msgText: m1.msgText, rulesText: m1.rulesText }));
 
 // ── 2) n_7990fd51 展开态（OKR + 岗位职责含红线框 + 绩效占位展开）──
@@ -474,10 +477,10 @@ await page.mouse.move(10, 10);
 await page.waitForTimeout(150);
 await page.screenshot({ path: `${OUT}/03-n_943666c2-pm-collapsed.png` });
 
-ck('10. 产品经理折叠态：D3 副标 + 直属上级蓝链「知识库-团队负责人」（人类主管：human_kb_owner）',
+ck('10. 产品经理折叠态：D3 副标 + 直属上级链接「知识库-团队负责人」（人类主管：human_kb_owner）',
   m3.subText === '业务/职能正式编 · D3 组负责人'
   && m3.supText === '知识库-团队负责人'
-  && m3.supColor === 'rgb(51, 112, 255)'
+  && m3.supColor === 'rgb(55, 90, 218)'
   && m3.rowSupText.includes('human_kb_owner'),
   JSON.stringify(m3));
 
@@ -508,10 +511,10 @@ ck('11. 产品经理展开态：OKR / 岗位职责 / 绩效占位三块展开正
   && await page.locator(tid('profile-card-panel-duties')).isVisible()
   && await page.locator(tid('profile-card-panel-perf-pending')).isVisible());
 
-// 验证点击直属上级蓝链丝滑切换至团队负责人名片并自动回到折叠态，随后 Esc 回退再关
+// 验证点击直属上级链接丝滑切换至团队负责人名片并自动回到折叠态，随后 Esc 回退再关
 await page.locator(tid('profile-card-supervisor-link')).click();
 await page.waitForFunction(() => document.querySelector('[data-testid="profile-card-name"]')?.textContent?.trim() === '知识库-团队负责人', null, { timeout: 5000 });
-ck('12. 点直属上级蓝链丝滑切换为团队负责人名片且重置默认折叠态',
+ck('12. 点直属上级链接丝滑切换为团队负责人名片且重置默认折叠态',
   !(await page.locator(tid('profile-card-panel-okr')).isVisible().catch(() => false)));
 await page.keyboard.press('Escape');
 await page.waitForFunction(() => document.querySelector('[data-testid="profile-card-name"]')?.textContent?.trim() === '知识库-产品经理', null, { timeout: 5000 });
@@ -563,13 +566,130 @@ await page.locator(tid('agent-org-avatar-n_legacy_01')).click();
 await page.locator(tid('profile-card-popover')).waitFor({ state: 'visible', timeout: 8000 });
 await page.waitForTimeout(200);
 const legacyPill = await page.locator(tid('profile-card-status-pill')).innerText();
-const legacyDegraded = await page.locator(tid('profile-card-degraded-note')).isVisible();
-ck('15. 存量无托管块离线节点平滑降级（离线灰胶囊 + 降级提示 + 无空折叠区 + 0 报错）',
+const legacy = page.getByTestId('profile-card-popover');
+const legacyText = await legacy.innerText();
+ck('15. 存量无托管块离线节点平滑降级（离线标识 + 部门 + 无重复链接/空折叠区）',
   legacyPill.includes('离线')
-  && legacyDegraded
+  && legacyText.includes('TMAI-知识库团队（样板间）')
+  && legacyText.split('知识库-存量节点').length === 2
+  && !(await legacy.getByTestId('profile-card-degraded-note').count())
+  && !(await legacy.getByTestId('profile-card-rules-btn').count())
+  && !(await legacy.getByTestId('profile-card-body').count())
   && !(await page.locator(tid('profile-card-row-okr')).isVisible().catch(() => false))
   && !(await page.locator(tid('profile-card-row-perf')).isVisible().catch(() => false)),
   legacyPill);
+await legacy.getByTestId('profile-card-department').click();
+await legacy.waitFor({ state: 'hidden' });
+ck('组织页点部门回到相应部门', await page.getByTestId('agent-org-avatar-n_legacy_01').isVisible());
+
+// 会话列表里的基础名片。与资料完整的岗位名片共用宿主，位置跟随头像。
+for (const [width, height, theme] of [[1092, 716, 'light'], [1092, 716, 'dark'], [390, 844, 'light'], [320, 675, 'dark']]) {
+  const context = await browser.newContext({ locale: TEST_LOCALE, viewport: { width, height }, colorScheme: theme, deviceScaleFactor: 2 });
+  const screen = await context.newPage();
+  screen.setDefaultTimeout(10000);
+  screen.on('pageerror', e => pageErrors.push(String(e)));
+  await screen.addInitScript(initScript, { theme });
+  await screen.addInitScript(fixture, { theme, basic: true, large: width === 320 });
+  await screen.goto(web.url);
+  const avatar = screen.getByLabel('查看 知识库-存量节点 的名片').first();
+  const card = screen.getByTestId('profile-card-popover');
+  if (width >= 700 && theme === 'dark') {
+    await avatar.focus();
+    await screen.keyboard.press('Enter');
+    await card.waitFor();
+    await screen.waitForFunction(() => document.querySelector('[data-testid="profile-card-popover"]')?.contains(document.activeElement));
+    await screen.keyboard.press('Tab');
+    ck('键盘打开名片后 Tab 保持在卡片操作区', await card.evaluate(el => el.contains(document.activeElement)));
+    await screen.keyboard.press('Escape');
+    await card.waitFor({ state: 'hidden' });
+    ck('Esc 关闭后焦点回到原头像', await avatar.evaluate(el => el === document.activeElement));
+  }
+  await avatar.click();
+  await card.waitFor();
+  await screen.mouse.move(10, 10);
+  await screen.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations === 1).map(a => a.finished.catch(() => {})));
+  });
+  const rect = await card.boundingBox();
+  const anchor = await avatar.boundingBox();
+  const desktop = width >= 700;
+  const id = 'basic-' + width + '-' + theme;
+  await screen.screenshot({ path: OUT + '/' + id + '.png' });
+  ck(id + ' 名片靠近头像或贴底，无重复操作',
+    (desktop ? rect.width === 320 && Math.abs(rect.y - anchor.y) <= 20 && rect.height < 160
+      : rect.width === width && Math.abs(rect.y + rect.height - height) <= 1)
+    && (await card.getByText('知识库-存量节点', { exact: true }).count()) === 1
+    && (await card.getByText('AGENTS.md', { exact: true }).count()) === 1
+    && (await card.getByTestId('profile-card-row-link').count()) === 0,
+    JSON.stringify({ rect, anchor }));
+  const message = screen.getByTestId('profile-card-message-btn');
+  const rules = screen.getByTestId('profile-card-rules-btn');
+  const surface = await card.evaluate(e => getComputedStyle(e).backgroundColor);
+  const button = await message.evaluate(e => getComputedStyle(e).backgroundColor);
+  ck(id + ' 跟随暖色明暗主题，手机操作高度至少 44',
+    surface === (theme === 'dark' ? 'rgb(33, 29, 25)' : 'rgb(255, 255, 255)')
+    && button === (theme === 'dark' ? 'rgb(46, 34, 20)' : 'rgb(247, 236, 221)')
+    && (desktop || ((await message.boundingBox()).height >= 44 && (await rules.boundingBox()).height >= 44)),
+    JSON.stringify({ surface, button }));
+  if (width === 320) {
+    const name = card.getByTestId('profile-card-name');
+    const department = card.getByTestId('profile-card-department');
+    const fits = element => element.scrollWidth <= element.clientWidth + 1 && element.scrollHeight <= element.clientHeight + 1;
+    ck('窄屏大字号下名称和部门可以换行', await name.evaluate(fits) && await department.getByText('ANet-国际合作与研发基础设施小组').evaluate(fits));
+    await department.click();
+    await card.getByTestId('profile-card-toast').waitFor();
+    ck('会话页可复制完整部门路径', await screen.evaluate(() => window.__copied6140.at(-1) === 'ANet-国际合作与研发基础设施小组'));
+  }
+  await screen.getByTestId('profile-card-share').click();
+  await screen.getByText('已复制个人链接', { exact: true }).waitFor();
+  const feedback = await card.getByTestId('profile-card-toast').boundingBox();
+  const afterCopy = await card.boundingBox();
+  ck(id + ' 复制提示在卡片外可见，不遮住标题或移动名片',
+    feedback && feedback.y >= 0 && feedback.y + feedback.height <= height
+    && (feedback.y + feedback.height <= rect.y || feedback.y >= rect.y + rect.height)
+    && Math.abs(afterCopy.y - rect.y) < 1 && Math.abs(afterCopy.height - rect.height) < 1,
+    JSON.stringify({ feedback, rect, afterCopy }));
+  await screen.screenshot({path: OUT + '/' + id + '-copied.png'});
+  ck(id + ' 复制个人链接', await screen.evaluate(() => window.__copied6140.at(-1) === 'anet://node/n_legacy_01'));
+  if (desktop && theme === 'light') {
+    await screen.evaluate(() => {
+      navigator.clipboard.writeText = async () => { throw new Error('blocked'); };
+      document.execCommand = () => { throw new Error('blocked'); };
+    });
+    await screen.getByTestId('profile-card-share').click();
+    await screen.getByText('复制失败，请重试').waitFor();
+    ck('拒绝剪贴板权限不报成功', await screen.evaluate(() => window.__copied6140.length === 1));
+  }
+  const openRules = theme === 'dark';
+  await (openRules ? rules : message).click();
+  await card.waitFor({ state: 'hidden' });
+  const destination = screen.getByTestId(openRules ? 'node-detail-header-card' : 'chat-header-title');
+  await destination.waitFor();
+  ck(id + (openRules ? ' 进入对应节点详情' : ' 进入对应会话'), (await destination.innerText()).includes('知识库-存量节点'));
+  await context.close();
+}
+
+const missing = await browser.newPage({ locale: TEST_LOCALE, viewport: { width: 390, height: 844 } });
+missing.on('pageerror', e => pageErrors.push(String(e)));
+await missing.addInitScript(initScript, { theme: 'light' });
+await missing.addInitScript(fixture, { basic: true });
+await missing.goto(web.url);
+const unknown = missing.getByLabel('查看 知识库-存量节点 的名片').first();
+await unknown.waitFor();
+await missing.evaluate(() => {
+  const route = window.__routeOverride;
+  window.__routeOverride = url => url.pathname.endsWith('/profile-card') ? { alias: '知识库-存量节点' } : route(url);
+});
+await unknown.click();
+const empty = missing.getByTestId('profile-card-popover');
+await empty.getByText('暂无岗位资料').waitFor();
+ck('资料缺失时保留发消息，不误报离线或显示空规则入口',
+  await empty.getByTestId('profile-card-message-btn').isVisible()
+  && !(await empty.getByTestId('profile-card-status-dot').count())
+  && !(await empty.getByTestId('profile-card-status-pill').count())
+  && !(await empty.getByTestId('profile-card-rules-btn').count()));
+await missing.close();
 
 ck('16. 全程 0 pageerror', pageErrors.length === 0, JSON.stringify(pageErrors));
 
