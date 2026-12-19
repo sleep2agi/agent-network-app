@@ -14,7 +14,7 @@
 //      「成员与权限」里也不再嵌部门树
 //   ⑨ 下钻:点部门 → 以它为根重画(面包屑可回);叶子部门是 Agent 卡片墙;「在列表中查看」回列表
 import { mkdirSync } from 'node:fs';
-import { serveExport, initScript, findChromium } from '../test-layout-sweep/harness.mjs';
+import { serveExport, initScript, findChromium, openStubWindow } from '../test-layout-sweep/harness.mjs';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const web = await serveExport(process.env.WEB_DIR);
@@ -192,6 +192,9 @@ for (const theme of ['light', 'dark']) {
   await org('search-agent-n_100').waitFor();
   record('跨部门搜索同时显示部门与 Agent', await org('search-dept-d_k5').isVisible(), null);
   await page.screenshot({ path: OUT + '/directory.png' });
+  await org('search-agent-n_100').click();
+  await page.getByTestId('org-agent-detail-back').click();
+  record('主工作区从节点返回后保留搜索结果', await org('search').inputValue() === '基建' && await org('search-agent-n_100').isVisible(), null);
   await org('search').fill('无此结果');
   await org('search-empty').waitFor();
   await org('search-clear').click();
@@ -406,6 +409,27 @@ for (const theme of ['light', 'dark']) {
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${OUT}/org-chart-dark.png` });
   record('暗色无页面报错', errors.length === 0, errors);
+  await ctx.close();
+}
+{
+  // Settings has no node route. A global hit should replace the local filter even in the same department.
+  const { ctx, page } = await open('light');
+  await page.getByRole('tab', { name: '设置', exact: true }).click();
+  const settings = await openStubWindow(page, 'settings', [[initScript, { theme: 'light' }], [fixture, false]]);
+  await settings.getByRole('button', { name: '设置分类 组织与权限' }).click();
+  await settings.getByTestId('org-access-tab-org').click();
+  const org = suffix => settings.getByTestId('agent-org-' + suffix);
+  await org('search').fill('基建甲');
+  await org('search-agent-n_100').click();
+  await org('agent-n_100').waitFor();
+  record('设置中选中 Agent 后恢复部门树并定位目标', await org('search').inputValue() === ''
+    && await org('dept-d_k5').getAttribute('aria-selected') === 'true', null);
+  await org('member-search').fill('无此结果');
+  await org('search').fill('基建乙');
+  await org('search-agent-n_101').click();
+  await org('agent-n_101').waitFor();
+  record('同部门点击第二个搜索结果替换旧筛选，无写入', await org('member-search').inputValue() === '基建乙'
+    && await settings.evaluate(() => window.__puts.length === 0), null);
   await ctx.close();
 }
 {

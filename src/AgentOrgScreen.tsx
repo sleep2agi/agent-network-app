@@ -90,7 +90,12 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
   const narrowFill = !!p.fill && win.width < 920;
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState<{ kind: 'loading' } | { kind: 'error'; reason: string } | { kind: 'ready'; data: AgentOrgData | null }>({ kind: 'loading' });
-  const [focus, setFocus] = useState<string | null | undefined>(undefined);
+  const [focus, setFocusedDepartment] = useState<string | null | undefined>(undefined);
+  const [memberQuery, setMemberQuery] = useState('');
+  const setFocus = useCallback((id: string | null | undefined) => {
+    setFocusedDepartment(id);
+    setMemberQuery('');
+  }, []);
   const [moves, setMoves] = useState<DemoMove[]>([]);
   const [pickAgent, setPickAgent] = useState<string | null>(null);
   const [pickDept, setPickDept] = useState<string | null | undefined>(undefined);
@@ -117,6 +122,13 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
   // 部门详情页签:Agent / 成员(人)。换部门时保持在同一个页签。
   const [deptTab, setDeptTab] = useState<'agents' | 'people'>('agents');
   const focusDept = (id: string | null) => { setView('dept'); setFocus(id); };
+  // The settings window has no node detail route. Filter the target department instead,
+  // including hits below its initial row limit or hidden by an earlier member search.
+  const selectDirectoryAgent = (agent: PlacedAgent) => {
+    focusDept(agent.departmentId);
+    setDeptTab('agents');
+    setMemberQuery(agent.alias);
+  };
   // #6140：名片内点击「部门」蓝链时直接定位到组织树对应部门。
   useEffect(() => {
     setProfileCardDepartmentListener((deptId) => {
@@ -309,7 +321,7 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
           {showTree ? (
             <View testID="agent-org-navigation" style={!p.phone ? [styles.navigation, p.fill && styles.navigationFill, narrowFill && { width: 216 }, p.fill && mobileGlowActive() && { backgroundColor: 'transparent', borderRightColor: colors.border + '66' }] : undefined}>
               {p.fill ? <>
-                <DepartmentTree fill onOpenAgent={p.onOpenAgent} title={p.title} data={data} placed={placed} focus={view !== 'dept' ? undefined : focus} onFocus={focusDept} collapsed={collapsed} onToggle={toggleCollapsed}
+                <DepartmentTree fill onOpenAgent={p.onOpenAgent} onSelectAgent={selectDirectoryAgent} title={p.title} data={data} placed={placed} focus={view !== 'dept' ? undefined : focus} onFocus={focusDept} collapsed={collapsed} onToggle={toggleCollapsed}
                   nav={[
                     // 管理员 2026-11-15「组织架构图做好看一点，还需要有那种宣传效果」:侧栏第一项「架构图」。
                     { key: 'chart', label: t('agentOrg.showcase.nav'), icon: 'git-network-outline', selected: view === 'chart', onPress: () => setView('chart') },
@@ -408,7 +420,7 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
             </View>
           ) : showDetail ? (
             <View style={!p.phone ? { flex: 1, minWidth: 0, minHeight: 0 } : undefined} testID="agent-org-detail">
-              <DepartmentDetail key={focus ?? 'unassigned'} data={data} placed={placed} focus={focus ?? null} phone={p.phone} onFocus={setFocus} onBack={() => setFocus(undefined)}
+              <DepartmentDetail key={focus ?? 'unassigned'} query={memberQuery} setQuery={setMemberQuery} data={data} placed={placed} focus={focus ?? null} phone={p.phone} onFocus={setFocus} onBack={() => setFocus(undefined)}
                 fill={p.fill}
                 note=""
                 onMove={p.fill && data.agentDepartmentSupported ? moveOne : undefined}
@@ -582,7 +594,7 @@ function DepartmentEditor(p: { cfg: HubConfig; networkId: string; data: AgentOrg
 
 function DepartmentTree(p: { data: AgentOrgData; placed: PlacedAgent[]; focus: string | null | undefined; onFocus: (id: string | null) => void; onMenu?: (dept: Department | null, x: number, y: number) => void;
   /** 一级栏整页:列头带统计 / 新建,未归属置顶,可折叠,行更紧,树撑满列高。 */
-  fill?: boolean; onOpenAgent?: (alias: string) => void; collapsed?: ReadonlySet<string>; onToggle?: (id: string) => void; summary?: string; onCreateRoot?: () => void;
+  fill?: boolean; onOpenAgent?: (alias: string) => void; onSelectAgent?: (agent: PlacedAgent) => void; collapsed?: ReadonlySet<string>; onToggle?: (id: string) => void; summary?: string; onCreateRoot?: () => void;
   title?: string; nav?: { key: string; label: string; icon: 'git-network-outline' | 'people-outline'; selected: boolean; onPress: () => void }[] }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
@@ -649,7 +661,7 @@ function DepartmentTree(p: { data: AgentOrgData; placed: PlacedAgent[]; focus: s
           <Ionicons name="close-circle" size={16} color={colors.textMuted} />
         </Pressable> : null}
       </View>
-      {found ? <ScrollView key={query} testID="agent-org-search-results" style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingHorizontal: spacing.sm }}>
+      {found ? <ScrollView key={query} testID="agent-org-search-results" keyboardShouldPersistTaps="handled" style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingHorizontal: spacing.sm }}>
         {found.departments.length ? <Text style={styles.treeSection}>{t('agentOrg.departments')} · {found.departments.length}</Text> : null}
         {found.departments.slice(0, PHONE_SEARCH_CAP).map(d => (
           <Pressable key={d.id} testID={`agent-org-search-dept-${d.id}`} accessibilityRole="button"
@@ -665,7 +677,11 @@ function DepartmentTree(p: { data: AgentOrgData; placed: PlacedAgent[]; focus: s
         {found.agents.length ? <Text style={styles.treeSection}>Agent · {found.agents.length}</Text> : null}
         {found.agents.slice(0, PHONE_SEARCH_CAP).map(a => (
           <Pressable key={a.nodeId} testID={`agent-org-search-agent-${a.nodeId}`} accessibilityRole="button"
-            onPress={() => p.onOpenAgent ? p.onOpenAgent(a.alias) : p.onFocus(a.departmentId)}
+            onPress={() => {
+              if (p.onOpenAgent) return p.onOpenAgent(a.alias);
+              p.onSelectAgent?.(a);
+              setQuery('');
+            }}
             style={({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [styles.directoryHit, (pressed || hovered) && { backgroundColor: colors.rowHover }]}>
             <AliasAvatar alias={a.alias} size={26} />
             <View style={{ flex: 1, minWidth: 0 }}>
@@ -677,7 +693,7 @@ function DepartmentTree(p: { data: AgentOrgData; placed: PlacedAgent[]; focus: s
         {!found.agents.length && !found.departments.length ? <Text testID="agent-org-search-empty" style={styles.phoneHint}>{t('agentOrg.noResults')}</Text> : null}
         {Math.max(found.agents.length, found.departments.length) > PHONE_SEARCH_CAP ? <Text style={styles.phoneHint}>{t('agentOrg.narrowSearch', { count: PHONE_SEARCH_CAP })}</Text> : null}
       </ScrollView> : (
-        <ScrollView style={{ flex: 1, minHeight: 0 }} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: spacing.sm, paddingBottom: spacing.md }}>
+        <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1, minHeight: 0 }} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: spacing.sm, paddingBottom: spacing.md }}>
           {p.nav?.length ? <>
             {p.nav.map(item => (
               <Pressable key={item.key} testID={`agent-org-nav-${item.key}`} accessibilityRole="button" accessibilityState={{ selected: item.selected }} aria-selected={item.selected} onPress={item.onPress}
@@ -961,9 +977,10 @@ function DepartmentOverview(p: {
 
 function DepartmentDetail(p: { data: AgentOrgData; placed: PlacedAgent[]; focus: string | null; phone: boolean; onFocus: (id: string) => void; onBack: () => void; actions: ReactNode; onBulkAssign?: (departmentId: string, nodeIds: string[]) => void; bulkBusy?: boolean;
   fill?: boolean; note?: string; onMove?: (nodeId: string, departmentId: string | null) => void; moveBusy?: boolean; onOpenAgent?: (alias: string) => void; onOpenChat?: (alias: string) => void;
+  query: string; setQuery: (value: string) => void;
   tab?: 'agents' | 'people'; onTab?: (tab: 'agents' | 'people') => void; people?: ReactNode }) {
   const { t } = useTranslation();
-  const [query, setQuery] = useState('');
+  const { query, setQuery } = p;
   const [moving, setMoving] = useState<PlacedAgent | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkSelection, setBulkSelection] = useState<{ departmentId: string; nodeIds: string[] } | null>(null);
