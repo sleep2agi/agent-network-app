@@ -1938,7 +1938,6 @@ export default function NodeDetailScreen({
     );
     if (section === 'secrets') return (
       <View>
-        <SectionTitle title="密钥" />
         <ScopedSecretsSection
           cfg={effectiveCfg}
           daemonId={resolvedScope.daemonId}

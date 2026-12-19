@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
+import { Ionicons } from './icons';
+import ScopedSecretList from './ScopedSecretList';
 import {
   fetchHubSecrets,
   fetchNodeSecretRequests,
@@ -78,15 +80,37 @@ import { useTranslation } from './i18n-react';
 import './i18n-scoped-secrets';
 import './i18n-provider-management';
 import { providerHttpWarning } from './daemon-provider-management-api';
-import { colors, spacing, radius, type } from './theme';
+import { colors, mixHex, spacing, radius, type } from './theme';
 import { buttonStyle, buttonTextStyle } from './elevation';
 
 type Props = { cfg: HubConfig; daemonId?: string | null; nodeId?: string | null; nodeRuntimeVersion?: string | null; nodeSecretsCapable?: boolean; secretsHotCapable?: boolean; secretGrantsCapable?: boolean; externalSecretServer?: boolean; alias?: string; configUpdateCapable?: boolean | null | undefined; online?: boolean };
 
-function ScopedActionButton({ title, press, disabled = false, testID }: { title: string; press: () => void; disabled?: boolean; testID?: string }) {
+const mono = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
+const wrapKey = { minWidth: 0, ...(Platform.OS === 'web' ? { overflowWrap: 'anywhere' } : {}) };
+
+function ScopedActionButton({ title, press, disabled = false, testID, variant = 'secondary', label, compact }: {
+  title: string;
+  press: () => void;
+  disabled?: boolean;
+  testID?: string;
+  variant?: 'refresh' | 'primary' | 'secondary';
+  label?: string;
+  compact?: boolean;
+}) {
+  const refresh = variant === 'refresh';
+  const kind = variant === 'primary' ? 'primary' : 'secondary';
   return (
-    <Pressable testID={testID} accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={press} style={[buttonStyle('secondary'), { opacity: disabled ? 0.45 : 1 }]}>
-      <Text style={buttonTextStyle('secondary')}>{title}</Text>
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label ?? title}
+      accessibilityState={{ disabled }} disabled={disabled} onPress={press}
+      style={({ pressed, hovered }: any) => [
+        buttonStyle(kind),
+        { opacity: disabled ? 0.45 : pressed ? 0.7 : 1 },
+        compact && { minHeight: 44 },
+        refresh && { flexDirection: 'row', gap: 6, paddingHorizontal: spacing.sm, borderRadius: radius.item,
+          backgroundColor: hovered || pressed ? colors.rowHover : 'transparent' },
+      ]}>
+      {refresh ? <Ionicons name="refresh-outline" size={16} color={colors.accent} /> : null}
+      <Text style={[buttonTextStyle(kind), refresh && { fontSize: 13, fontWeight: '500' }]}>{title}</Text>
     </Pressable>
   );
 }
@@ -97,6 +121,10 @@ export default function ScopedSecretsSection(props: Props) {
 
 function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, secretsHotCapable, secretGrantsCapable, externalSecretServer, alias, configUpdateCapable, online }: Props) {
   const { t } = useTranslation();
+  // Desktop split panes can be narrower than a phone in landscape.
+  const [panelWidth, setPanelWidth] = useState(0);
+  const compact = panelWidth < 580;
+  const [showDetails, setShowDetails] = useState(false);
   const [snapshot, setSnapshot] = useState<SecretSnapshot | null>(null);
   const [independentSnap, setIndependentSnap] = useState<SecretSnapshot | null>(null);
   const [key, setKey] = useState('');
@@ -713,9 +741,12 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
     borderColor: focusedField === id ? colors.accent : colors.border,
     borderRadius: radius.sm,
     padding: spacing.sm,
+    paddingHorizontal: spacing.md,
+    minHeight: compact ? 44 : 36,
+    minWidth: 0,
     color: colors.text,
     fontSize: type.body,
-    backgroundColor: colors.bg,
+    backgroundColor: colors.inputBg,
     outlineStyle: 'none',
   }) as any;
   const vaultGrantsBlocked = vaultGrantsState === 'error' || vaultGrantsState === 'loading';
@@ -753,16 +784,48 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
     hasCapabilityNotice: Boolean(capabilityNotice),
   });
 
-  return <View testID="scoped-secrets" style={{ gap: spacing.md }}>
-    <Text style={{ fontSize: type.title, fontWeight: '600', color: colors.text }}>{t('scopedSecrets.title')}</Text>
-    <Text style={{ color: colors.textMuted }}>{t(independent ? 'scopedSecrets.nodeIndependent' : nodeId ? 'scopedSecrets.node' : 'scopedSecrets.daemon')}</Text>
-    <Text style={{ color: colors.textMuted, fontSize: type.small }}>{t(secretsHotCapable ? 'scopedSecrets.nodeHotBoundary' : independent ? 'scopedSecrets.nodeBoundary' : 'scopedSecrets.boundary')}</Text>
-    {providerHttpWarning(cfg.serverUrl) ? <Text style={{ color: colors.textMuted }}>{t('providerManagement.httpWarning')}</Text> : null}
+  return <View testID="scoped-secrets" onLayout={e => setPanelWidth(Math.round(e.nativeEvent.layout.width))} style={{ gap: spacing.md }}>
+    <View style={{ gap: spacing.xs }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+        <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+          <Text testID={nodeId ? 'node-section-title' : undefined} accessibilityRole="header" style={{ fontSize: type.title, fontWeight: '600', color: colors.text, flexShrink: 1 }}>{t('scopedSecrets.title')}</Text>
+          {snapshot && listState === 'ready' ? (
+            <View style={{ backgroundColor: colors.subtleFill, paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.pill }}>
+              <Text testID="scoped-secret-count" style={{ color: colors.textSecondary, fontSize: type.small, fontWeight: '600' }}>{displayedKeys.length}</Text>
+            </View>
+          ) : null}
+        </View>
+        {supported && !upgradeRequired ? (
+          <ScopedActionButton title={t('scopedSecrets.refreshShort')} label={t('scopedSecrets.refresh')} variant="refresh" compact={compact}
+            testID="scoped-secret-refresh" disabled={writing || listState === 'loading'} press={handleRefreshAll} />
+        ) : null}
+      </View>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm }}>
+        <Text style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 19 }}>
+          {t(independent ? 'scopedSecrets.nodeIndependent' : nodeId ? 'scopedSecrets.node' : 'scopedSecrets.daemon')}
+        </Text>
+        <Pressable testID="scoped-secret-details" accessibilityRole="button" accessibilityState={{ expanded: showDetails }} aria-expanded={showDetails}
+          onPress={() => setShowDetails(v => !v)} hitSlop={6}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 24 }}>
+          <Text style={{ color: colors.accent, fontSize: 13 }}>{t('scopedSecrets.details')}</Text>
+          <Ionicons name={showDetails ? 'chevron-up' : 'chevron-down'} size={13} color={colors.accent} />
+        </Pressable>
+      </View>
+      {showDetails ? <Text testID="scoped-secret-boundary" style={{ color: colors.textSecondary, fontSize: type.small, lineHeight: 18 }}>
+        {t(secretsHotCapable ? 'scopedSecrets.nodeHotBoundary' : independent ? 'scopedSecrets.nodeBoundary' : 'scopedSecrets.boundary')}
+      </Text> : null}
+    </View>
+    {providerHttpWarning(cfg.serverUrl) ? (
+      <View testID="scoped-secret-http-warning" style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start',
+        borderRadius: radius.item, backgroundColor: mixHex(colors.card, colors.blocked, 0.10), paddingHorizontal: spacing.md, paddingVertical: spacing.sm }}>
+        <Ionicons name="warning-outline" size={17} color={colors.blocked} />
+        <Text style={{ flex: 1, color: colors.textSecondary, fontSize: type.small, lineHeight: 18 }}>{t('providerManagement.httpWarning')}</Text>
+      </View>
+    ) : null}
     {!supported ? <Text>{t('scopedSecrets.unbound')}</Text> : upgradeRequired ? <View testID="scoped-secret-upgrade" style={{ gap: spacing.sm }}>
       {nodeRuntimeVersion ? <Text style={{ color: colors.text }}>{t('scopedSecrets.nodeRuntimeVersion', { version: nodeRuntimeVersion })}</Text> : null}
       <Text style={{ color: colors.textMuted }}>{t('scopedSecrets.nodeUnsupported')}</Text>
     </View> : <>
-      <ScopedActionButton title={t('scopedSecrets.refresh')} testID="scoped-secret-refresh" disabled={writing || listState === 'loading'} press={handleRefreshAll} />
       {writing ? <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'center' }}><ActivityIndicator color={colors.textMuted}/><Text style={{color:colors.textMuted}}>{t(independent ? 'scopedSecrets.nodeSaving' : 'scopedSecrets.saving')}</Text></View> : null}
       {restartChoice ? <View testID="node-secrets-restart-choice" style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.sm, gap: spacing.xs }}>
         <Text testID={`node-secrets-restart-${restartChoice.kind}`} style={{ color: restartChoice.kind === 'busy' ? colors.blocked : colors.textSecondary, fontSize: type.small }}>
@@ -797,20 +860,16 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
         <View testID="scoped-secret-list-status" style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md }}>
           <Text style={{ color: colors.blocked, fontSize: type.small }}>{listStatus}</Text>
         </View>
-      ) : snapshot ? <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, gap: spacing.sm }}>
-        {!displayedKeys.length ? <Text style={{ color: colors.textMuted }}>{t('scopedSecrets.empty')}</Text> : displayedKeys.map(item => <View key={item.key} style={{ gap: spacing.xs }}>
-          <Text style={{ color: colors.text }}>{item.key}</Text><Text style={{ color: colors.textMuted, fontSize: type.small }}>{t(item.source === 'node' ? 'scopedSecrets.sourceNode' : nodeId ? 'scopedSecrets.sourceDaemon' : 'scopedSecrets.sourceOwnDaemon')}</Text>
-          {item.source === (nodeId ? 'node' : 'daemon') ? <ScopedActionButton title={t(deleting === item.key ? 'scopedSecrets.confirmDelete' : 'scopedSecrets.delete')} disabled={writing} press={() => {
-            if (deleting === item.key) {
-              if (item.independentOnly && independentSnap) {
-                void runWrite({ action: 'delete', key: item.key, revision: independentSnap.revision }, true);
-              } else {
-                void runWrite({ action: 'delete', key: item.key, revision: snapshot.revision });
-              }
-            } else setDeleting(item.key);
-          }} /> : null}
-        </View>)}
-      </View> : null}
+      ) : snapshot ? (
+        <ScopedSecretList items={displayedKeys} node={!!nodeId} compact={compact} writing={writing}
+          deleting={deleting} onRequestDelete={setDeleting} onConfirmDelete={item => {
+            if (item.independentOnly && independentSnap) {
+              void runWrite({ action: 'delete', key: item.key, revision: independentSnap.revision }, true);
+            } else {
+              void runWrite({ action: 'delete', key: item.key, revision: snapshot.revision });
+            }
+          }} />
+      ) : null}
       {nodeId ? (() => {
         const brokerNodeGrants = vaultGrants.filter(
           g => g.target_type === 'node'
@@ -857,7 +916,8 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
         );
       })() : null}
       {showVaultCatalogCard ? (
-        <View testID="scoped-secret-vault-import" style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, gap: spacing.sm }}>
+        <View testID="scoped-secret-vault-import" style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.control,
+          paddingHorizontal: compact ? spacing.md : spacing.lg, paddingVertical: spacing.md, gap: spacing.sm, backgroundColor: colors.card }}>
           {capabilityNotice ? (
             <>
               <View
@@ -904,7 +964,7 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
             ) : vaultCatalogState.status === 'forbidden' ? (
               <View testID="scoped-secret-vault-forbidden" style={{ gap: spacing.xs }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm }}>
-                  <Text style={{ color: colors.text, fontWeight: '600', fontSize: type.body }}>从密钥库选择授权</Text>
+                  <Text style={{ color: colors.text, fontWeight: '600', fontSize: type.body }}>{t('scopedSecrets.vaultTitle')}</Text>
                   <Pressable testID="scoped-secret-vault-catalog-retry" accessibilityRole="button" hitSlop={8} onPress={refreshVaultCatalog}>
                     <Text style={{ color: colors.accent, fontSize: type.small, fontWeight: '500' }}>重新检查</Text>
                   </Pressable>
@@ -915,7 +975,7 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
               </View>
             ) : vaultCatalogState.status === 'unsupported' ? (
               <View testID="scoped-secret-vault-unsupported" style={{ gap: spacing.xs }}>
-                <Text style={{ color: colors.text, fontWeight: '600', fontSize: type.body }}>从密钥库选择授权</Text>
+                <Text style={{ color: colors.text, fontWeight: '600', fontSize: type.body }}>{t('scopedSecrets.vaultTitle')}</Text>
                 <Text style={{ color: colors.textSecondary, fontSize: type.small, lineHeight: 18 }}>
                   {vaultCatalogState.message}
                 </Text>
@@ -923,7 +983,7 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
             ) : vaultCatalogState.status === 'error' ? (
               <View testID="scoped-secret-vault-error" style={{ gap: spacing.xs }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm }}>
-                  <Text style={{ color: colors.text, fontWeight: '600', fontSize: type.body }}>从密钥库选择授权</Text>
+                  <Text style={{ color: colors.text, fontWeight: '600', fontSize: type.body }}>{t('scopedSecrets.vaultTitle')}</Text>
                   <Pressable testID="scoped-secret-vault-catalog-retry" accessibilityRole="button" hitSlop={8} onPress={refreshVaultCatalog}>
                     <Text style={{ color: colors.accent, fontSize: type.small, fontWeight: '600' }}>重试</Text>
                   </Pressable>
@@ -935,7 +995,7 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
             ) : (
               <View testID="scoped-secret-vault-empty" style={{ gap: spacing.xs }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm }}>
-                  <Text style={{ color: colors.text, fontWeight: '600', fontSize: type.body }}>从密钥库选择授权</Text>
+                  <Text style={{ color: colors.text, fontWeight: '600', fontSize: type.body }}>{t('scopedSecrets.vaultTitle')}</Text>
                   <Pressable testID="scoped-secret-vault-catalog-retry" accessibilityRole="button" hitSlop={8} onPress={refreshVaultCatalog}>
                     <Text style={{ color: colors.accent, fontSize: type.small, fontWeight: '500' }}>刷新</Text>
                   </Pressable>
@@ -950,15 +1010,23 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
               <Pressable
                 testID="scoped-secret-vault-toggle"
                 accessibilityRole="button"
+                accessibilityState={{ expanded: vaultPickerOpen }}
+                aria-expanded={vaultPickerOpen}
                 onPress={() => setVaultPickerOpen(o => !o)}
-                style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}
+                style={({ pressed }) => ({ flexDirection: 'row', gap: spacing.sm, alignItems: 'center', minHeight: compact ? 44 : 32, opacity: pressed ? 0.7 : 1 })}
               >
-                <Text style={{ color: colors.text, fontWeight: '600', fontSize: type.body }}>
-                  从密钥库选择授权（{vaultRows.length} 把可用）
+                <Ionicons name="lock-closed-outline" size={17} color={colors.textSecondary} />
+                <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: spacing.sm, rowGap: 2 }}>
+                  <Text style={{ color: colors.text, fontWeight: '600', fontSize: type.body }}>{t('scopedSecrets.vaultTitle')}</Text>
+                  <Text style={{ color: colors.textSecondary, fontSize: type.small }}>{t('scopedSecrets.available', { count: vaultRows.length })}</Text>
+                  {selectedVaultKeys.length ? <Text accessibilityLiveRegion="polite" style={{ fontSize: type.small, color: colors.accent, fontWeight: '600' }}>
+                    {t('scopedSecrets.picked', { count: selectedVaultKeys.length })}
+                  </Text> : null}
+                </View>
+                <Text style={{ color: colors.accent, fontSize: 13, fontWeight: '500' }}>
+                  {t(vaultCatalogState.status === 'loading' ? 'scopedSecrets.refreshing' : vaultPickerOpen ? 'scopedSecrets.collapse' : 'scopedSecrets.choose')}
                 </Text>
-                <Text style={{ color: colors.accent, fontSize: type.small }}>
-                  {vaultCatalogState.status === 'loading' ? '刷新中…' : vaultPickerOpen ? '收起' : '展开选择'}
-                </Text>
+                <Ionicons name={vaultPickerOpen ? 'chevron-up' : 'chevron-down'} size={15} color={colors.accent} />
               </Pressable>
               {vaultCatalogState.status === 'error' ? (
                 <View testID="scoped-secret-vault-error" style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm }}>
@@ -971,35 +1039,35 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
                 </View>
               ) : null}
           {vaultPickerOpen ? (
-            <View style={{ gap: spacing.sm }}>
-              <Text style={{ color: colors.textMuted, fontSize: type.small }}>
-                勾选一个或多个密钥，直接授权给当前{nodeId ? '节点' : '机器'}，不用复制密钥值。
+            <View style={{ gap: spacing.md }}>
+              <Text style={{ color: colors.textSecondary, fontSize: type.small }}>
+                {t(nodeId ? 'scopedSecrets.vaultForNode' : 'scopedSecrets.vaultForMachine')}
               </Text>
 
               {vaultGroupSupported ? (
                 <View testID="scoped-secret-vault-group-filters" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
                   {[
-                    { id: ALL_GROUPS_FILTER, label: `全部 (${vaultRows.length})` },
+                    { id: ALL_GROUPS_FILTER, label: `${t('scopedSecrets.allGroups')} (${vaultRows.length})` },
                     ...vaultGroupMeta.groups.map(g => ({ id: g.name, label: `${g.name} (${g.count})` })),
-                    ...(vaultGroupMeta.ungroupedCount > 0 ? [{ id: UNGROUPED_FILTER, label: `未分组 (${vaultGroupMeta.ungroupedCount})` }] : []),
+                    ...(vaultGroupMeta.ungroupedCount > 0 ? [{ id: UNGROUPED_FILTER, label: `${t('scopedSecrets.ungrouped')} (${vaultGroupMeta.ungroupedCount})` }] : []),
                   ].map(chip => {
                     const active = vaultGroupFilter === chip.id;
                     return (
                       <Pressable
                         key={chip.id}
                         accessibilityRole="button"
+                        accessibilityState={{ selected: active }} aria-pressed={active}
                         onPress={() => setVaultGroupFilter(chip.id)}
-                        style={{
-                          minHeight: 28,
+                        style={({ pressed, hovered }: any) => ({
+                          minHeight: compact ? 40 : 30,
+                          maxWidth: '100%',
                           paddingHorizontal: 10,
                           paddingVertical: 4,
-                          borderRadius: radius.pill,
-                          borderWidth: 1,
-                          borderColor: active ? colors.accent : colors.border,
-                          backgroundColor: active ? colors.tonalBg : colors.bg,
+                          borderRadius: radius.item,
+                          backgroundColor: active ? colors.tonalBg : hovered || pressed ? colors.rowHover : 'transparent',
                           justifyContent: 'center',
                           alignItems: 'center',
-                        }}
+                        })}
                       >
                         <Text style={{ color: active ? colors.accent : colors.textSecondary, fontSize: type.small, lineHeight: 17, fontWeight: active ? '600' : '400', includeFontPadding: false }}>
                           {chip.label}
@@ -1016,23 +1084,24 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
                 return (
                   <View key={sec.id} style={{ gap: spacing.xs }}>
                     {sec.label ? (
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <Text style={{ color: colors.textSecondary, fontSize: type.small, fontWeight: '600' }}>
-                          {sec.label} · {sec.rows.length} 把
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm }}>
+                        <Text style={{ flexShrink: 1, color: colors.textSecondary, fontSize: type.small, fontWeight: '600' }}>
+                          {t('scopedSecrets.groupCount', { group: sec.isUngrouped ? t('scopedSecrets.ungrouped') : sec.label, count: sec.rows.length })}
                         </Text>
                         <Pressable
                           testID={`scoped-secret-vault-group-all-${sec.id}`}
                           accessibilityRole="button"
                           disabled={writing || vaultBatchBusy}
+                          style={{ minHeight: compact ? 40 : 28, justifyContent: 'center', opacity: writing || vaultBatchBusy ? 0.45 : 1 }}
                           onPress={() => toggleVaultGroupKeys(sec.id)}
                         >
                           <Text style={{ color: colors.accent, fontSize: type.small }}>
-                            {allSecSelected ? '取消整组' : '整组全选'}
+                            {t(allSecSelected ? 'scopedSecrets.groupNone' : 'scopedSecrets.groupAll')}
                           </Text>
                         </Pressable>
                       </View>
                     ) : null}
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
                       {sec.rows.map(row => {
                         const active = selectedVaultKeys.includes(row.key);
                         return (
@@ -1040,24 +1109,27 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
                             key={row.key}
                             testID={`scoped-secret-vault-key-${row.key}`}
                             accessibilityRole="checkbox"
-                            accessibilityState={{ checked: active }}
+                            accessibilityLabel={row.key}
+                            aria-checked={active}
+                            accessibilityState={{ checked: active, disabled: writing || vaultBatchBusy }}
                             disabled={writing || vaultBatchBusy}
                             onPress={() => toggleVaultKey(row.key)}
-                            style={{
-                              minHeight: 30,
-                              paddingHorizontal: spacing.sm,
-                              paddingVertical: 5,
-                              borderRadius: radius.sm,
+                            style={({ hovered, pressed }: any) => ({
+                              flexDirection: 'row', gap: spacing.sm,
+                              minHeight: compact ? 44 : 38,
+                              width: compact ? '100%' : panelWidth >= 880 ? '32.5%' : '49%',
+                              paddingHorizontal: spacing.md,
+                              paddingVertical: spacing.sm,
+                              borderRadius: radius.item,
                               borderWidth: 1,
                               borderColor: active ? colors.accent : colors.border,
-                              backgroundColor: active ? colors.accent : colors.bg,
-                              justifyContent: 'center',
+                              backgroundColor: active ? colors.tonalBg : hovered || pressed ? colors.rowHover : colors.card,
+                              opacity: writing || vaultBatchBusy ? 0.6 : 1,
                               alignItems: 'center',
-                            }}
+                            })}
                           >
-                            <Text style={{ color: active ? colors.onAccent : colors.text, fontSize: type.small, lineHeight: 17, includeFontPadding: false }}>
-                              {active ? '✓ ' : ''}{row.key}
-                            </Text>
+                            <Ionicons name={active ? 'checkbox' : 'square-outline'} size={17} color={active ? colors.accent : colors.textMuted} />
+                            <Text style={[{ flex: 1, fontFamily: mono, color: active ? colors.accent : colors.text, fontSize: 13, lineHeight: 18 }, wrapKey]}>{row.key}</Text>
                           </Pressable>
                         );
                       })}
@@ -1068,16 +1140,19 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
 
               {/* 确认区（跳过选目标步，明确列出已选密钥名与快照边界） */}
               {selectedVaultKeys.length > 0 ? (
-                <View testID="scoped-secret-vault-confirm-box" style={{ gap: spacing.sm, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border }}>
+                <View testID="scoped-secret-vault-confirm-box" style={{ gap: spacing.md, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.border }}>
                   <View style={{ gap: 6 }}>
-                    <Text style={{ color: colors.textSecondary, fontSize: type.small, fontWeight: '600' }}>
-                      即将授权的密钥（{selectedVaultKeys.length} 把）
-                    </Text>
-                    <View testID="scoped-secret-vault-selected-list" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    <View testID="scoped-secret-vault-selected-list" style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+                      <Text style={{ color: colors.textSecondary, fontSize: type.small, fontWeight: '600' }}>{t('scopedSecrets.review')}</Text>
                       {visibleConfirmVaultKeys.map(k => (
-                        <View key={k} style={{ minHeight: 24, paddingHorizontal: 8, paddingVertical: 3, borderRadius: radius.pill, backgroundColor: colors.tonalBg, justifyContent: 'center', alignItems: 'center' }}>
-                          <Text style={{ color: colors.accent, fontSize: 12, lineHeight: 16, fontWeight: '500', includeFontPadding: false }}>{k}</Text>
-                        </View>
+                        <Pressable key={k} testID={`scoped-secret-unselect-${k}`} accessibilityRole="button"
+                          accessibilityLabel={t('scopedSecrets.unselect', { name: k })} disabled={writing || vaultBatchBusy}
+                          onPress={() => toggleVaultKey(k)}
+                          style={{ maxWidth: '100%', minHeight: compact ? 40 : 28, flexDirection: 'row', alignItems: 'center', gap: 5,
+                            paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.item, backgroundColor: colors.tonalBg }}>
+                          <Text style={[{ flexShrink: 1, color: colors.accent, fontFamily: mono, fontSize: type.small, lineHeight: 17 }, wrapKey]}>{k}</Text>
+                          <Ionicons name="close" size={14} color={colors.accent} />
+                        </Pressable>
                       ))}
                       {hiddenConfirmVaultKeyCount > 0 ? (
                         <Pressable onPress={() => setShowAllVaultConfirmKeys(true)} style={{ justifyContent: 'center' }}>
@@ -1090,7 +1165,7 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
                       ) : null}
                     </View>
                     <Text testID="scoped-secret-vault-snapshot-note" style={{ color: colors.textMuted, fontSize: 12 }}>
-                      以后加进组里的密钥不会自动授权。
+                      {t('scopedSecrets.snapshot')}
                     </Text>
                   </View>
 
@@ -1100,98 +1175,98 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
                     </Text>
                   ) : null}
 
-                  <View style={{ gap: spacing.xs }}>
-                    <Text style={{ color: colors.textMuted, fontSize: type.small }}>
-                      授权有效期（仅对本次新增项生效）：
-                    </Text>
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
-                      {GRANT_TTL_PRESETS.map(p => {
-                        const active = vaultTtlSeconds === p.seconds;
-                        const chipDisabled = writing || vaultBatchBusy || (vaultGrantsState === 'unsupported' && p.seconds !== null);
-                        return (
-                          <Pressable
-                            key={p.label}
-                            testID={`scoped-secret-vault-ttl-${p.seconds ?? 'forever'}`}
-                            accessibilityRole="button"
-                            accessibilityState={{ disabled: chipDisabled, selected: active }}
-                            disabled={chipDisabled}
-                            onPress={() => {
-                              setVaultTtlSeconds(p.seconds);
-                              setConfirmedLegacyTargetIds([]);
-                            }}
-                            style={{
-                              minHeight: 28,
-                              paddingHorizontal: 11,
-                              paddingVertical: 4,
-                              borderRadius: radius.pill,
-                              borderWidth: 1,
-                              borderColor: active ? colors.accent : colors.border,
-                              backgroundColor: active ? colors.accent : colors.bg,
-                              opacity: chipDisabled ? 0.45 : 1,
-                              justifyContent: 'center',
-                              alignItems: 'center',
-                            }}
-                          >
-                            <Text style={{ color: active ? colors.onAccent : colors.text, fontSize: type.small, lineHeight: 17, fontWeight: active ? '600' : '400', includeFontPadding: false }}>
-                              {p.label}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                    {vaultGrantsState === 'unsupported' ? (
-                      <Text testID="scoped-secret-vault-ttl-unsupported" style={{ color: colors.blocked, fontSize: 12 }}>
-                        {HUB_TTL_UNSUPPORTED_MESSAGE}
-                      </Text>
-                    ) : null}
-                    {vaultTtlEval.legacyTargetsWithoutExpiry.length > 0 ? (
-                      <View testID="scoped-secret-vault-legacy-no-expiry" style={{ padding: spacing.sm, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.blocked, gap: 6 }}>
-                        <Text style={{ color: colors.blocked, fontSize: type.small, fontWeight: '600' }}>
-                          {LEGACY_TARGETS_NO_EXPIRY_HEADING}
-                        </Text>
-                        <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
-                          以下目标不支持按所选有效期自动收回，授权后会一直有效，请确认是否仍要授权（默认不勾）：
-                        </Text>
-                        {vaultTtlEval.legacyTargetsWithoutExpiry.map(lt => {
-                          const checked = confirmedLegacyTargetIds.includes(lt.id);
+                  <View style={{ flexDirection: compact ? 'column' : 'row', gap: spacing.md }}>
+                    <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 6 }}>
+                      <Text style={{ color: colors.textSecondary, fontSize: type.small }}>{t('scopedSecrets.ttl')}</Text>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
+                        {GRANT_TTL_PRESETS.map(p => {
+                          const active = vaultTtlSeconds === p.seconds;
+                          const chipDisabled = writing || vaultBatchBusy || (vaultGrantsState === 'unsupported' && p.seconds !== null);
                           return (
                             <Pressable
-                              key={lt.id}
-                              testID={`scoped-secret-legacy-confirm-${lt.id}`}
-                              accessibilityRole="checkbox"
-                              accessibilityState={{ checked }}
-                              disabled={writing || vaultBatchBusy}
-                              onPress={() => setConfirmedLegacyTargetIds(prev => prev.includes(lt.id) ? prev.filter(x => x !== lt.id) : [...prev, lt.id])}
-                              style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 2 }}
+                              key={p.label}
+                              testID={`scoped-secret-vault-ttl-${p.seconds ?? 'forever'}`}
+                              accessibilityRole="button"
+                              accessibilityState={{ disabled: chipDisabled, selected: active }}
+                              aria-pressed={active}
+                              disabled={chipDisabled}
+                              onPress={() => {
+                                setVaultTtlSeconds(p.seconds);
+                                setConfirmedLegacyTargetIds([]);
+                              }}
+                              style={{
+                                minHeight: compact ? 40 : 36,
+                                paddingHorizontal: 11,
+                                paddingVertical: 4,
+                                borderRadius: radius.item,
+                                borderWidth: 1,
+                                borderColor: active ? colors.accent : colors.border,
+                                backgroundColor: active ? colors.tonalBg : colors.card,
+                                opacity: chipDisabled ? 0.45 : 1,
+                                justifyContent: 'center',
+                                alignItems: 'center',
+                              }}
                             >
-                              <Text style={{ color: colors.text, fontSize: type.small }}>
-                                {checked ? '☑' : '☐'} {lt.alias}{lt.kind === 'daemon' ? '（整台机器）' : ''}（将永久生效）
+                              <Text style={{ color: active ? colors.accent : colors.text, fontSize: type.small, lineHeight: 17, fontWeight: active ? '600' : '400', includeFontPadding: false }}>
+                                {p.label}
                               </Text>
                             </Pressable>
                           );
                         })}
                       </View>
+                      {vaultGrantsState === 'unsupported' ? (
+                        <Text testID="scoped-secret-vault-ttl-unsupported" style={{ color: colors.blocked, fontSize: 12 }}>
+                          {HUB_TTL_UNSUPPORTED_MESSAGE}
+                        </Text>
+                      ) : null}
+                      {vaultTtlEval.legacyTargetsWithoutExpiry.length > 0 ? (
+                        <View testID="scoped-secret-vault-legacy-no-expiry" style={{ padding: spacing.sm, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.blocked, gap: 6 }}>
+                          <Text style={{ color: colors.blocked, fontSize: type.small, fontWeight: '600' }}>
+                            {LEGACY_TARGETS_NO_EXPIRY_HEADING}
+                          </Text>
+                          <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+                            以下目标不支持按所选有效期自动收回，授权后会一直有效，请确认是否仍要授权（默认不勾）：
+                          </Text>
+                          {vaultTtlEval.legacyTargetsWithoutExpiry.map(lt => {
+                            const checked = confirmedLegacyTargetIds.includes(lt.id);
+                            return (
+                              <Pressable
+                                key={lt.id}
+                                testID={`scoped-secret-legacy-confirm-${lt.id}`}
+                                accessibilityRole="checkbox"
+                                accessibilityState={{ checked }}
+                                disabled={writing || vaultBatchBusy}
+                                onPress={() => setConfirmedLegacyTargetIds(prev => prev.includes(lt.id) ? prev.filter(x => x !== lt.id) : [...prev, lt.id])}
+                                style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 2 }}
+                              >
+                                <Text style={{ color: colors.text, fontSize: type.small }}>
+                                  {checked ? '☑' : '☐'} {lt.alias}{lt.kind === 'daemon' ? '（整台机器）' : ''}（将永久生效）
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      ) : null}
+                    </View>
+
+                    {singleSelectedVaultKey ? (
+                      <View style={{ gap: 6, flex: compact ? undefined : 1, minWidth: 0 }}>
+                        <Text style={{ color: colors.textSecondary, fontSize: type.small }}>{t('scopedSecrets.alias')}</Text>
+                        <TextInput
+                          testID="scoped-secret-vault-alias"
+                          accessibilityLabel={t('scopedSecrets.alias')}
+                          value={vaultAliasInput}
+                          onChangeText={setVaultAliasInput}
+                          onFocus={() => setFocusedField('vault-alias')}
+                          onBlur={() => setFocusedField(cur => (cur === 'vault-alias' ? null : cur))}
+                          editable={formEditable && !vaultBatchBusy}
+                          autoCapitalize="characters"
+                          autoCorrect={false}
+                          style={fieldStyle('vault-alias')}
+                        />
+                      </View>
                     ) : null}
                   </View>
-
-                  {singleSelectedVaultKey ? (
-                    <View style={{ gap: 4 }}>
-                      <Text style={{ color: colors.textMuted, fontSize: type.small }}>
-                        在节点中使用的变量名（默认同名，单条可按需修改，如 GITHUB_TOKEN）：
-                      </Text>
-                      <TextInput
-                        testID="scoped-secret-vault-alias"
-                        value={vaultAliasInput}
-                        onChangeText={setVaultAliasInput}
-                        onFocus={() => setFocusedField('vault-alias')}
-                        onBlur={() => setFocusedField(cur => (cur === 'vault-alias' ? null : cur))}
-                        editable={formEditable && !vaultBatchBusy}
-                        autoCapitalize="characters"
-                        autoCorrect={false}
-                        style={fieldStyle('vault-alias')}
-                      />
-                    </View>
-                  ) : null}
 
                   {vaultGrantsState === 'error' ? (
                     <View testID="scoped-secret-vault-grants-error" style={{ padding: spacing.sm, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.blocked, gap: 4 }}>
@@ -1215,6 +1290,11 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
                           ? `即将以旧版兼容模式授权 ${selectedVaultKeys.length} 把密钥`
                           : formatBatchConfirmSummary(vaultPreview)}
                       </Text>
+                      {singleSelectedVaultKey ? (
+                        <Text testID="scoped-secret-vault-target" style={[{ fontFamily: mono, fontSize: type.small, lineHeight: 18, color: colors.text }, wrapKey]}>
+                          {singleSelectedVaultKey}{isCustomSingleAlias ? ` → ${vaultAliasInput.trim()}` : ''}
+                        </Text>
+                      ) : null}
                       {vaultPreview.conflictDetails.length > 0 ? (
                         <View testID="scoped-secret-vault-conflict" style={{ gap: 4, paddingTop: 4, borderTopWidth: 0.5, borderTopColor: colors.border }}>
                           {vaultPreview.conflictDetails.map((c, idx) => (
@@ -1238,9 +1318,9 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
                       accessibilityState={{ disabled: vaultSubmitDisabled }}
                       disabled={vaultSubmitDisabled}
                       onPress={() => applyVaultBatchGrant()}
-                      style={[buttonStyle('primary'), { opacity: vaultSubmitDisabled ? 0.45 : 1 }]}
+                      style={[buttonStyle('primary'), { opacity: vaultSubmitDisabled ? 0.45 : 1, maxWidth: '100%', height: 'auto', minHeight: compact ? 44 : 36, paddingVertical: spacing.sm }]}
                     >
-                      <Text style={buttonTextStyle('primary')}>
+                      <Text style={[buttonTextStyle('primary'), { textAlign: 'center', maxWidth: '100%' }]}>
                         {vaultBatchBusy
                           ? '授权中…'
                           : vaultGrantsState === 'error'
@@ -1254,12 +1334,13 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
                                   : vaultNothingToCreate && vaultPreview
                                     ? formatBatchDisabledSubmitLabel(vaultPreview)
                                     : singleSelectedVaultKey
-                                      ? `确认授权 ${singleSelectedVaultKey}${isCustomSingleAlias ? ` → ${vaultAliasInput.trim()}` : ''}`
+                                      ? t('scopedSecrets.grant')
                                       : `确认授权（新增 ${vaultPreview?.toCreate ?? selectedVaultKeys.length} 项）`}
                       </Text>
                     </Pressable>
                     <ScopedActionButton
-                      title="清空选择"
+                      title={t('scopedSecrets.clear')}
+                      compact={compact}
                       testID="scoped-secret-vault-clear"
                       disabled={vaultBatchBusy}
                       press={() => {
@@ -1366,16 +1447,27 @@ function Page({ cfg, daemonId, nodeId, nodeRuntimeVersion, nodeSecretsCapable, s
           )}
         </View>
       ) : null}
-      <Text>{t('scopedSecrets.name')}</Text>
-      <TextInput testID="scoped-secret-name" accessibilityLabel={t('scopedSecrets.name')} value={key} onChangeText={setKey} editable={formEditable} autoCapitalize="characters" autoCorrect={false}
-        onFocus={() => setFocusedField('manual-name')} onBlur={() => setFocusedField(cur => (cur === 'manual-name' ? null : cur))} style={fieldStyle('manual-name')} />
-      <Text>{t('scopedSecrets.value')}</Text>
-      <TextInput testID="scoped-secret-value" accessibilityLabel={t('scopedSecrets.value')} value={value} onChangeText={setValue} editable={formEditable} secureTextEntry autoCapitalize="none" autoCorrect={false}
-        onFocus={() => setFocusedField('manual-value')} onBlur={() => setFocusedField(cur => (cur === 'manual-value' ? null : cur))} style={fieldStyle('manual-value')} />
-      <ScopedActionButton title={t('scopedSecrets.save')} testID="scoped-secret-save" disabled={saveDisabled} press={() => {
-        if (!validSecretInput(key.trim(), value)) { setNotice(t('scopedSecrets.invalid')); return; }
-        void runWrite({ action: 'put', key: key.trim(), value });
-      }} />
+      <View testID="scoped-secret-manual" style={{ gap: spacing.md, marginTop: spacing.sm }}>
+        <Text accessibilityRole="header" style={{ color: colors.text, fontSize: type.body, fontWeight: '600' }}>{t('scopedSecrets.manual')}</Text>
+        <View style={{ flexDirection: compact ? 'column' : 'row', alignItems: compact ? 'stretch' : 'flex-end', gap: spacing.md }}>
+          <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 6 }}>
+            <Text style={{ color: colors.textSecondary, fontSize: type.small }}>{t('scopedSecrets.keyName')}</Text>
+            <TextInput testID="scoped-secret-name" accessibilityLabel={t('scopedSecrets.name')} value={key} onChangeText={setKey} editable={formEditable} autoCapitalize="characters" autoCorrect={false}
+              placeholder={t('scopedSecrets.nameExample')} placeholderTextColor={colors.textMuted}
+              onFocus={() => setFocusedField('manual-name')} onBlur={() => setFocusedField(cur => (cur === 'manual-name' ? null : cur))} style={fieldStyle('manual-name')} />
+          </View>
+          <View style={{ flex: compact ? undefined : 1, minWidth: 0, gap: 6 }}>
+            <Text style={{ color: colors.textSecondary, fontSize: type.small }}>{t('scopedSecrets.valueLabel')}</Text>
+            <TextInput testID="scoped-secret-value" accessibilityLabel={t('scopedSecrets.value')} value={value} onChangeText={setValue} editable={formEditable} secureTextEntry autoCapitalize="none" autoCorrect={false}
+              placeholder={t('scopedSecrets.writeOnly')} placeholderTextColor={colors.textMuted}
+              onFocus={() => setFocusedField('manual-value')} onBlur={() => setFocusedField(cur => (cur === 'manual-value' ? null : cur))} style={fieldStyle('manual-value')} />
+          </View>
+          <ScopedActionButton title={t('scopedSecrets.save')} testID="scoped-secret-save" variant="primary" compact={compact} disabled={saveDisabled} press={() => {
+            if (!validSecretInput(key.trim(), value)) { setNotice(t('scopedSecrets.invalid')); return; }
+            void runWrite({ action: 'put', key: key.trim(), value });
+          }} />
+        </View>
+      </View>
       {notice ? (
         <View
           testID={activationKind ? `scoped-secret-activation-${activationKind}` : undefined}

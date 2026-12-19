@@ -81,6 +81,40 @@ try {
   assert(calls.filter(c=>c.action==='secret_read').every(c=>!Object.hasOwn(c,'provider')));passed++;
   assert((await page.getByTestId('scoped-secret-notice').innerText()).includes('当前运行进程未修改'));passed++;
   await page.screenshot({path:'/output/node-secrets1053.png',fullPage:true});
+  // Synthetic inherited entries are visible, never writable from the node row.
+  await page.evaluate(() => {
+    window.__secretKeys.push({ key: 'SHARED_PROJECT_ID', source: 'daemon' });
+    for (let i = 0; i < 8; i++) window.__secretKeys.push({ key: 'CLOUD_KEY_' + i, source: 'node' });
+  });
+  await page.getByTestId('scoped-secret-refresh').click();
+  const search = page.getByTestId('scoped-secret-search');
+  await search.waitFor();
+  assert.equal(await page.getByTestId('scoped-secret-count').innerText(), '10');
+  assert.equal(await page.locator('[data-testid^="scoped-secret-row-"]').count(), 8);
+  await page.getByTestId('scoped-secret-show-all').click();
+  assert.equal(await page.locator('[data-testid^="scoped-secret-row-"]').count(), 10); passed++;
+  await search.fill('project');
+  const inherited = page.getByTestId('scoped-secret-row-SHARED_PROJECT_ID');
+  assert.equal(await page.locator('[data-testid^="scoped-secret-row-"]').count(), 1);
+  assert.match(await inherited.innerText(), /继承自所属机器/);
+  assert.equal(await inherited.getByRole('button').count(), 0); passed++;
+  await search.fill('vendor');
+  const remove = page.getByTestId('scoped-secret-delete-TEST_VENDOR_KEY');
+  await remove.click();
+  await page.getByTestId('scoped-secret-cancel-delete').click();
+  await remove.focus();
+  await page.keyboard.press('Enter');
+  const cancel = page.getByTestId('scoped-secret-cancel-delete');
+  await cancel.waitFor();
+  assert(await cancel.evaluate(el => document.activeElement === el), 'cancel gets focus first');
+  await page.keyboard.press('Tab');
+  assert(await page.getByTestId('scoped-secret-confirm-delete').evaluate(el => document.activeElement === el));
+  await page.keyboard.press('Escape');
+  assert(await remove.evaluate(el => document.activeElement === el), 'Esc restores the initiating button'); passed++;
+  await remove.click();
+  await search.fill('cloud');
+  assert.equal(await page.getByTestId('scoped-secret-confirm-delete').count(), 0);
+  assert.equal(await page.evaluate(() => window.__secretCalls.filter(c => c.action === 'secret_delete').length), 0); passed++;
   await page.evaluate(()=>window.__secretUnsupported=true);await page.getByTestId('scoped-secret-refresh').click();
   await page.getByTestId('scoped-secret-notice').getByText(/尚不支持密钥管理/).waitFor();
   assert.equal(await page.getByTestId('scoped-secret-save').getAttribute('aria-disabled'),'true');passed++;
@@ -109,6 +143,14 @@ try {
   assert.equal(direct.length,1);assert.equal(direct[0].id,'node-fixture');assert.equal(direct[0].revision,0);passed++;
   assert.equal(await unbound.getByTestId('scoped-secret-value').inputValue(),'');passed++;
   await unbound.screenshot({path:'/output/node-secrets1075-unbound.png',fullPage:true});
+  await unbound.getByTestId('scoped-secret-delete-TEST_VENDOR_KEY').click();
+  assert.equal(await unbound.evaluate(() => window.__secretCalls.some(c => c.action === 'node_secret_delete')), false);
+  await unbound.getByTestId('scoped-secret-confirm-delete').click();
+  await unbound.getByTestId('scoped-secret-notice').getByText(/已确认删除/).waitFor();
+  const deleted = await unbound.evaluate(() => window.__secretCalls.filter(c => c.action === 'node_secret_delete')
+    .map(c => [c.id, c.provider.key, c.revision]));
+  assert.deepEqual(deleted, [['node-fixture', 'TEST_VENDOR_KEY', 1]]);
+  assert.equal(await unbound.getByTestId('scoped-secret-count').innerText(), '0'); passed++;
   await own.close();console.log(`scoped secrets with independent node: ${passed}/${passed} checks passed`);
   const older=await browser.newContext({locale:TEST_LOCALE,viewport:{width:1200,height:850}}),oldPage=await older.newPage();
   await oldPage.addInitScript({content:`(${initScript.toString().replace('http://mock-hub.invalid','http://127.0.0.1:9200')})({theme:'light'});`});
