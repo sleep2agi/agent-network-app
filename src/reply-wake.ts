@@ -78,6 +78,7 @@ export type HubTrafficEvent = {
   status?: unknown;
   started_at?: unknown;
   queue_ahead?: unknown;
+  queue?: unknown;
   runtime_submitted_at?: unknown;
   consumed_at?: unknown;
   stage?: unknown;
@@ -96,6 +97,8 @@ export interface TaskStageEvent {
   started_at?: string | null;
   /** #6025 — optional queue depth ahead of this task (older Hub/node returns null). */
   queue_ahead?: number | null;
+  /** Wake the scoped REST read. SSE alone never enables a destructive action. */
+  queueChanged?: true;
   runtime_submitted_at: string | null;
   consumed_at: string | null;
   /** #6006/#6007 远程实时执行子阶段（可选，老 Hub / 老节点为 null）。 */
@@ -128,6 +131,7 @@ export function parseTaskStageEvent(raw: unknown): TaskStageEvent | null {
     status,
     started_at: typeof e.started_at === 'string' && e.started_at.trim() ? e.started_at.trim() : null,
     queue_ahead: queueAhead,
+    ...(e.queue && (e.queue as { version?: unknown }).version === 1 ? { queueChanged: true as const } : {}),
     runtime_submitted_at: typeof e.runtime_submitted_at === 'string' && e.runtime_submitted_at.trim() ? e.runtime_submitted_at.trim() : null,
     consumed_at: typeof e.consumed_at === 'string' && e.consumed_at.trim() ? e.consumed_at.trim() : null,
     stage: normalizeRemoteStageKind(e.stage),

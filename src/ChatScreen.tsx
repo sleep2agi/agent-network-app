@@ -5,6 +5,8 @@ import { useTranslation } from './i18n-react';
 import './i18n-chat';
 import './i18n-tasks';
 import TaskExecutionNotice from './TaskExecutionNotice';
+import TaskQueueNotice from './TaskQueueNotice';
+import { readQueueReceipt } from './task-queue-receipt';
 import ChatReceiptCheck from './ChatReceiptCheck';
 import { taskExecutionState } from './task-execution';
 import ModalKeyboardAvoider from './ModalKeyboardAvoider';
@@ -1364,6 +1366,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     if (!foreground) return;
     const off = onConversationTaskStage(cfg, alias, stage => {
       if (!mountedRef.current) return;
+      if (stage.queueChanged) {
+        void rounds.reply(async () => {
+          if (mountedRef.current && chatForeground()) await readRound(limitRef.current);
+        }).catch(() => {});
+        return;
+      }
       recordStageOverlay(stageOverlayRef.current, stage);
       if (recordRemoteTaskStageStep(localChatScope, stage.task_id, stage)) {
         setRemoteStepsVer(v => v + 1);
@@ -1371,7 +1379,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       setMessages(prev => applyTaskStageToMessages(prev, stage));
     }, { isShownTask: id => shownTaskIds.current.has(id) });
     return off;
-  }, [cfg, alias, localChatScope, foreground]);
+  }, [cfg, alias, localChatScope, foreground, rounds, readRound]);
 
   // #5998 — 仅在有 < 5 秒等待消息时预约单次唤醒，跨过 5 秒阈值后自动停表（零空闲轮询）。
   useEffect(() => {
@@ -6623,6 +6631,15 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             // 被判成「收件人」，显示成当前登录的人类自己（admin 2026-11-22 截图：「这是谁发出来的？」）。
             // 主动消息永远是「agent → 人」，不会是「本 agent 发给别的节点」，这里强制排除。
             const replyOutgoing = outgoing && !item._proactive;
+            const queue = item.task_id && !item._proactive && !isRecalledTask(item)
+              ? readQueueReceipt(item) : undefined;
+            const queueNotice = queue && item.task_id ? (
+              <TaskQueueNotice key={JSON.stringify([conversationKeyFor, item.task_id, queue.queued_at, queue.receipt_id])}
+                cfg={cfg} taskId={item.task_id} queue={queue} foreground={foreground}
+                original={queue.phase === 'not_started' ? (item.result ?? item.reply) : undefined}
+                canAct={sender.isCurrentUser && !selectionMode && !!currentUsername && item.from_name === currentUsername}
+                refresh={() => readRound(limitRef.current)} />
+            ) : null;
             // 微信式引用条:开头的「@作者: 文本」不进气泡,渲染成气泡下方的灰条
             const sentQuoted = parseQuoted(item.content);
             const sentEnriched = enrichAttachments(sentAttachmentViews(item, cfg.serverUrl));
@@ -6817,7 +6834,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                                     alreadySaved={secretSavedAfter(secretConfirmRows, secretCard.key, item.completed_at ?? item.created_at)}
                                     onSaved={sendPlainText}
                                   />
-                                ) : waitNotice ? (
+                                ) : waitNotice?.kind === 'codexQueue' && queueNotice ? queueNotice : waitNotice ? (
                                   <ChatWaitNotice key={item.task_id} notice={waitNotice} original={item.result ?? item.reply ?? ''} />
                                 ) : replyBody ? markdown(replyBody) : null}
                                 {providerDiag && !waitNotice ? (
@@ -6880,7 +6897,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                       {item._failReason ? <Text style={styles.failReasonText} testID="chat-fail-reason">{t(`chat.failReason.${item._failReason}`)}</Text> : null}
                     </View>
                   )
-                ) : sender.isCurrentUser && !(item.result ?? item.reply) && !isRecalledTask(item) ? (
+                ) : queueNotice && !(item.result ?? item.reply) ? queueNotice : sender.isCurrentUser && !(item.result ?? item.reply) && !isRecalledTask(item) ? (
                   (() => {
                     const rowKey = msgKey(item);
                     const isLatestRow = rowKey === latestWaitingKey;

@@ -3332,6 +3332,25 @@ export type RecallTaskResult =
   | { ok: true; recalled: true; alreadyRecalled: boolean; recalledAt: string | null }
   | { ok: false; reason: 'already_terminal' | 'unsupported' | 'forbidden' | 'failed'; error: string };
 
+/** This action only cancels an unclaimed delivery. Never fall back to generic recall. */
+export type QueueActionResult = 'cancelled' | 'changed' | 'unsupported' | 'forbidden' | 'unverified';
+export async function cancelQueuedDelivery(cfg: HubConfig, taskId: string, receiptId: string): Promise<QueueActionResult> {
+  if (!taskId || !receiptId) return 'changed';
+  const url = cfg.serverUrl.replace(/\/+$/, '') + '/api/tasks/' + encodeURIComponent(taskId) + '/queue/cancel';
+  try {
+    const res = await withTimeout(signal => appFetch(url, {
+      method: 'POST', signal, headers: { Authorization: 'Bearer ' + cfg.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ receipt_id: receiptId }),
+    }));
+    const body = await res.json().catch(() => null);
+    if (res.ok && body?.ok === true && body.recalled === true && body.task_id === taskId) return 'cancelled';
+    if (res.status === 409) return 'changed';
+    if (res.status === 404 || res.status === 405) return 'unsupported';
+    if (res.status === 401 || res.status === 403) return 'forbidden';
+  } catch { /* A lost response does not prove that the request failed. */ }
+  return 'unverified';
+}
+
 /** #5502 —— 撤回一条自己发出的未回复任务（POST /api/tasks/:id/recall）。 */
 export const recallTask = async (cfg: HubConfig, taskId: string): Promise<RecallTaskResult> => {
   const url = `${cfg.serverUrl.replace(/\/$/, '')}/api/tasks/${encodeURIComponent(taskId)}/recall`;

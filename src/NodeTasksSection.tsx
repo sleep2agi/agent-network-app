@@ -103,7 +103,7 @@ function TaskRow({ row, index, kind, now, onJumpToTask }: { row: NodeTaskRow & {
         <View style={{ flex: 1, minWidth: 0, gap: spacing.xs }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
             <Text style={[{ flex: 1, minWidth: 0, color: muted ? colors.textSecondary : colors.text, fontWeight: active ? weight.strong : weight.medium,
-              fontSize: active ? typeScale.title : typeScale.body, lineHeight: active ? 23 : 21 }, WRAP_ANYWHERE]} numberOfLines={active ? 2 : 1}>
+              fontSize: active ? typeScale.title : typeScale.body, lineHeight: active ? 23 : 21 }, WRAP_ANYWHERE]} numberOfLines={expanded && !showBody ? undefined : active ? 2 : 1}>
               {preview}
             </Text>
             {names.length ? <View style={{ flexDirection: 'row', alignItems: 'center' }}>
