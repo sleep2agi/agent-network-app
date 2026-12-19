@@ -46,17 +46,19 @@ function setup() {
       : { status: 'pending' });
     if (args.request_id === 'confirm') {
       fx.polls++;
-      return result({ status: fx.done ? 'done' : 'in_progress' });
+      return result({ request_id: 'confirm', op: 'agy_login_submit', status: fx.done ? 'done' : 'in_progress' });
     }
   };
+  window.setAppVisible = visible => {
+    if (!visible) window.dispatchEvent(new Event('blur'));
+    Object.defineProperty(document, 'visibilityState', { value: visible ? 'visible' : 'hidden', configurable: true });
+    Object.defineProperty(document, 'hidden', { value: !visible, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    if (visible) window.dispatchEvent(new Event('focus'));
+  };
   window.switchApp = () => {
-    window.dispatchEvent(new Event('blur'));
-    for (const state of ['hidden', 'visible']) {
-      Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
-      Object.defineProperty(document, 'hidden', { value: state === 'hidden', configurable: true });
-      document.dispatchEvent(new Event('visibilitychange'));
-    }
-    window.dispatchEvent(new Event('focus'));
+    window.setAppVisible(false);
+    window.setAppVisible(true);
   };
 }
 
@@ -100,7 +102,14 @@ try {
   const count = await page.evaluate(() => { window.switchApp(); return window.fx.polls; });
   await page.waitForFunction(prev => window.fx.polls > prev, count);
   assert(await sheet.isVisible());
-  await page.evaluate(() => { window.fx.done = true; });
+  const complete = page.getByTestId('agy-login-complete');
+  assert(!await complete.isVisible());
+  await page.evaluate(() => { window.setAppVisible(false); window.fx.done = true; });
+  await complete.waitFor();
+  assert.equal(await input.count(), 0);
+  await page.waitForTimeout(3300); // Outlast the foreground dismissal timer in the browser.
+  await page.evaluate(() => window.setAppVisible(true));
+  assert(await complete.isVisible());
   await sheet.waitFor({ state: 'hidden' });
   await page.evaluate(() => window.switchApp());
   await page.waitForFunction(() => window.fx.polls >= 2);
