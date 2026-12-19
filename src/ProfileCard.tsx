@@ -1232,7 +1232,6 @@ export function ProfileCardModal({
           </ScrollView>
 
           <ProfileCardFooter view={view} actions={actions} palette={palette} />
-          </>)}
 
           {toastMsg ? (
             <View pointerEvents="none" style={styles.toast} testID="profile-card-toast">
@@ -1241,6 +1240,7 @@ export function ProfileCardModal({
               </Text>
             </View>
           ) : null}
+          </>)}
         </View>
       </View>
     </Modal>
