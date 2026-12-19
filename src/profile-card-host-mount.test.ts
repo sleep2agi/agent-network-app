@@ -62,18 +62,18 @@ const checks: Array<[string, boolean]> = [
     showcase.includes("import './i18n-profile-card';")
     && /testID=\{`org-showcase-avatar-\$\{agent\.nodeId\}`\}[\s\S]{0,360}?stopPropagation[\s\S]{0,80}?requestProfileCard\(agent\.alias, agent\.nodeId(?:, e)?\)[\s\S]{0,300}?<AliasAvatar alias=\{agent\.alias\} size=\{44\} \/>/.test(showcase)],
 
-  // #6140 1:1 飞书名片视觉与结构红线守卫
+  // #6140 名片结构与主题
   ['名片复用真实 AliasAvatar（不再双分支退化为单字圆圈）', card.includes("import AliasAvatar from './AliasAvatar'") && card.includes('<AliasAvatar')],
   ['桌面端采用透明背景轻量 Popover（绝不整屏压黑遮罩）', /backdropDesktop:\s*\{\s*flex:\s*1,\s*backgroundColor:\s*'transparent'/.test(card)],
-  ['顶部 Header 使用飞书右上淡蓝柔光渐变与分享按钮', card.includes('radial-gradient(240px 110px at 88% 0%') && card.includes('testID="profile-card-share"')],
+  ['名片使用主题浮层底色、统一阴影和复制链接按钮', card.includes('colors.floatingBg') && card.includes("shadowOnly('floating')") && card.includes('testID="profile-card-share"')],
   ['折叠顺序严格为 OKR → 岗位职责 → 绩效复盘 → 个人链接',
     card.indexOf('testID="profile-card-row-okr"') > 0
     && card.indexOf('testID="profile-card-row-okr"') < card.indexOf('testID="profile-card-row-duties"')
     && card.indexOf('testID="profile-card-row-duties"') < card.indexOf('testID="profile-card-row-perf"')
     && card.indexOf('testID="profile-card-row-perf"') < card.indexOf('testID="profile-card-row-link"')],
   ['performance 为空时保留「绩效复盘」占位行（首期考评待生成）', card.includes("t('profileCard.perfPending')")],
-  ['底部操作栏采用飞书蓝 #3370FF 主按钮 + AGENTS.md 次按钮',
-    card.includes("blue: '#3370FF'") && card.includes("t('profileCard.messageAction')") && card.includes("t('profileCard.rulesShort')")],
+  ['底部操作栏使用主题强调色与浅底，保留消息和 AGENTS.md',
+    card.includes('palette.tonalBg') && card.includes('palette.accent') && card.includes("t('profileCard.messageAction')") && card.includes("t('profileCard.rulesShort')")],
   ['一期不含运行底座展示行', !card.replace(/\/\/[^\n]*/g, '').includes('运行底座')],
 
   // P2：入栈后 Esc 仍可关闭（window 级监听，不依赖焦点还在 dialog 里）。

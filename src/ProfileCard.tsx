@@ -1,13 +1,5 @@
-// 数字员工「飞书风格个人名片」组件（#6140 · 1:1 像素级飞书原型还原）。
-//
-// 视觉与交互规格（对齐 prototype.html 与 feishu-ref.png）：
-// - 桌面端：锚定被点头像旁的轻量白底圆角 Popover（宽 380–416px，radius.control=12，透明外部点击 + Esc 关闭，绝无整屏压黑遮罩）；
-// - 移动端：底部弹出 Sheet（遵守 modal-footer-rule 与 safe-area-rule）；
-// - Header：飞书右上淡蓝柔光渐变 + 真实 AliasAvatar（42×42 + 右下在线绿/离线灰点）+ 岗位名 + 绿色在线胶囊 + 右上分享图标（无 × 号）；
-// - Body：飞书经典双栏 KV 布局（左列 82px 灰标签 + 右列正文/飞书蓝链 #3370FF），依次为：
-//   部门 → 工号 → 编制职级 → [绑定资产] → 直属上级 → 分隔线 → OKR → 岗位职责 → 绩效复盘（null 时保留占位态）→ 个人链接；
-// - Footer：#FAFBFC 浅底双按钮，飞书蓝 #3370FF 主按钮「发消息 / 派任务」+ 白底边框次按钮「AGENTS.md」；
-// - 一期不含「运行底座」行；老 Hub / 无受管块节点平滑降级。
+// Agent 名片。基础资料只显示身份和操作，受管档案另有可滚动的岗位详情。
+// 桌面锚定头像，手机使用底部面板。两者共用主题、操作和复制反馈。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image,
@@ -18,14 +10,13 @@ import {
   StyleSheet,
   useWindowDimensions,
   View,
-  type ViewStyle,
 } from 'react-native';
-import Svg, { Line, Path, Polyline } from 'react-native-svg';
+import { shadowOnly } from './elevation';
 import * as Clipboard from 'expo-clipboard';
 import AliasAvatar from './AliasAvatar';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
-import { avatarRadius, onThemeChange, radius, themeMode } from './theme';
+import { avatarRadius, colors, mixHex, onThemeChange, radius, themeMode } from './theme';
 import { useModalSafePadding } from './safe-area-runtime';
 import {
   buildProfileNodeLink,
@@ -46,9 +37,9 @@ export type ProfileCardActions = {
   onClose: () => void;
   /** 点桌面透明外部区域直接关闭全部名片栈（未传时回退 onClose）。 */
   onDismissAll?: () => void;
-  /** 点上级蓝链：打开上级名片（由调用方维护栈）。 */
+  /** 点上级链接：打开上级名片（由调用方维护栈）。 */
   onOpenSupervisor?: (sup: ProfileSupervisor) => void;
-  /** 点部门蓝链：定位组织架构对应部门（返回 true 表示已跳转，false 则由卡片回退复制部门路径）。 */
+  /** 点部门链接：定位组织架构对应部门（返回 true 表示已跳转，false 则由卡片回退复制部门路径）。 */
   onOpenDepartment?: (departmentId: string | undefined, departmentPath: string) => boolean;
   /** 底部「发消息 / 派任务」。 */
   onMessage?: (alias: string) => void;
@@ -58,143 +49,35 @@ export type ProfileCardActions = {
   onCopied?: (what: 'employeeId' | 'link' | 'department') => void;
 };
 
-interface FeishuPalette {
-  dark: boolean;
-  cardBg: string;
-  cardBorder: string;
-  divider: string;
-  border: string;
-  text: string;
-  textSecondary: string;
-  textMuted: string;
-  blue: string;
-  blueHover: string;
-  blueSoft: string;
-  green: string;
-  greenSoft: string;
-  greenText: string;
-  offlineDot: string;
-  offlineBg: string;
-  offlineText: string;
-  tealBg: string;
-  tealText: string;
-  neutralBg: string;
-  neutralText: string;
-  panelBg: string;
-  panelBorder: string;
-  dashedDivider: string;
-  redlineBg: string;
-  redlineBorder: string;
-  redlineText: string;
-  perfTrack: string;
-  miniCardBg: string;
-  footerBg: string;
-  shareHoverBg: string;
-  tierS: { bg: string; text: string; border: string };
-  tierA: { bg: string; text: string; border: string };
-  tierB: { bg: string; text: string; border: string };
-  tierDefault: { bg: string; text: string; border: string };
-  headerGradient: string;
-  barGradient: string;
-  shadowWeb: string;
-}
-
-function feishuPalette(): FeishuPalette {
-  if (themeMode() === 'dark') {
-    return {
-      dark: true,
-      cardBg: '#1D2129',
-      cardBorder: 'rgba(255, 255, 255, 0.10)',
-      divider: 'rgba(255, 255, 255, 0.08)',
-      border: 'rgba(255, 255, 255, 0.14)',
-      text: '#F2F3F5',
-      textSecondary: '#C9CDD4',
-      textMuted: '#86909C',
-      blue: '#5B8CFF',
-      blueHover: '#78A2FF',
-      blueSoft: 'rgba(51, 112, 255, 0.20)',
-      green: '#23C343',
-      greenSoft: 'rgba(0, 180, 42, 0.16)',
-      greenText: '#6EE787',
-      offlineDot: '#6B7280',
-      offlineBg: 'rgba(255, 255, 255, 0.08)',
-      offlineText: '#9CA3AF',
-      tealBg: 'rgba(13, 148, 136, 0.20)',
-      tealText: '#2DD4BF',
-      neutralBg: 'rgba(255, 255, 255, 0.08)',
-      neutralText: '#C9CDD4',
-      panelBg: '#252A34',
-      panelBorder: 'rgba(255, 255, 255, 0.09)',
-      dashedDivider: 'rgba(255, 255, 255, 0.10)',
-      redlineBg: 'rgba(245, 74, 69, 0.16)',
-      redlineBorder: '#F54A45',
-      redlineText: '#FCA5A5',
-      perfTrack: 'rgba(255, 255, 255, 0.12)',
-      miniCardBg: '#1D2129',
-      footerBg: '#171A21',
-      shareHoverBg: 'rgba(255, 255, 255, 0.08)',
-      tierS: { bg: 'rgba(255, 125, 0, 0.18)', text: '#FFB65C', border: 'rgba(255, 182, 92, 0.35)' },
-      tierA: { bg: 'rgba(51, 112, 255, 0.20)', text: '#78A2FF', border: 'rgba(120, 162, 255, 0.35)' },
-      tierB: { bg: 'rgba(0, 180, 42, 0.18)', text: '#6EE787', border: 'rgba(110, 231, 135, 0.35)' },
-      tierDefault: { bg: 'rgba(255, 255, 255, 0.08)', text: '#C9CDD4', border: 'rgba(255, 255, 255, 0.14)' },
-      headerGradient:
-        'radial-gradient(240px 110px at 88% 0%, rgba(51, 112, 255, 0.24), rgba(51, 112, 255, 0) 75%), linear-gradient(180deg, #222836 0%, #1D2129 100%)',
-      barGradient: 'linear-gradient(90deg, #3370FF, #5B8CFF)',
-      shadowWeb: '0 12px 36px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.24)',
-    };
-  }
+function profilePalette() {
+  const dark = themeMode() === 'dark';
+  const surface = dark ? colors.floatingBg : colors.card;
   return {
-    dark: false,
-    cardBg: '#FFFFFF',
-    cardBorder: 'rgba(31, 35, 41, 0.06)',
-    divider: '#EFF0F1',
-    border: '#DEE0E3',
-    text: '#1F2329',
-    textSecondary: '#646A73',
-    textMuted: '#8F959E',
-    blue: '#3370FF',
-    blueHover: '#245BDB',
-    blueSoft: '#EBF2FF',
-    green: '#00B42A',
-    greenSoft: '#E8FFEA',
-    greenText: '#00802B',
-    offlineDot: '#C9CDD4',
-    offlineBg: '#F2F3F5',
-    offlineText: '#8F959E',
-    tealBg: '#E6F7F5',
-    tealText: '#0D9488',
-    neutralBg: '#F2F3F5',
-    neutralText: '#646A73',
-    panelBg: '#F8F9FA',
-    panelBorder: '#EBECEE',
-    dashedDivider: '#E5E6EB',
-    redlineBg: '#FEECEC',
+    ...colors,
+    cardBg: surface,
+    cardBorder: dark ? colors.floatingBorder : colors.border,
+    greenSoft: mixHex(surface, colors.running, dark ? 0.14 : 0.08),
+    greenText: dark ? colors.running : '#137239',
+    tealBg: dark ? 'rgba(13, 148, 136, 0.20)' : '#E6F7F5',
+    tealText: dark ? '#2DD4BF' : '#0F766E',
+    redlineBg: dark ? 'rgba(245, 74, 69, 0.16)' : '#FEECEC',
     redlineBorder: '#F54A45',
-    redlineText: '#B91C1C',
-    perfTrack: '#E5E6EB',
-    miniCardBg: '#FFFFFF',
-    footerBg: '#FAFBFC',
-    shareHoverBg: 'rgba(31, 35, 41, 0.06)',
-    tierS: { bg: '#FFF7E8', text: '#D46B08', border: '#FFD591' },
-    tierA: { bg: '#EBF2FF', text: '#3370FF', border: '#ADC6FF' },
-    tierB: { bg: '#E8FFEA', text: '#00802B', border: '#B7EB8F' },
-    tierDefault: { bg: '#F2F3F5', text: '#646A73', border: '#DEE0E3' },
-    headerGradient:
-      'radial-gradient(240px 110px at 88% 0%, rgba(51, 112, 255, 0.14), rgba(51, 112, 255, 0) 75%), linear-gradient(180deg, #FAFCFF 0%, #FFFFFF 100%)',
-    barGradient: 'linear-gradient(90deg, #3370FF, #5B8CFF)',
-    shadowWeb: '0 12px 36px rgba(31, 35, 41, 0.10), 0 2px 8px rgba(31, 35, 41, 0.04)',
+    redlineText: dark ? '#FCA5A5' : '#B91C1C',
+    tierS: dark
+      ? { bg: 'rgba(255, 125, 0, 0.18)', text: '#FFB65C', border: 'rgba(255, 182, 92, 0.35)' }
+      : { bg: '#FFF7E8', text: '#994C00', border: '#FFD591' },
+    tierA: { bg: colors.tonalBg, text: colors.accent, border: colors.railActiveBg },
+    tierB: dark
+      ? { bg: 'rgba(0, 180, 42, 0.18)', text: '#6EE787', border: 'rgba(110, 231, 135, 0.35)' }
+      : { bg: '#E8FFEA', text: '#137239', border: '#B7EB8F' },
+    tierDefault: { bg: colors.subtleFill, text: colors.textSecondary, border: colors.border },
   };
 }
 
-function gradientStyle(gradient: string, fallbackBg: string): ViewStyle {
-  if (Platform.OS === 'web') {
-    return { backgroundColor: fallbackBg, backgroundImage: gradient } as ViewStyle;
-  }
-  return { backgroundColor: fallbackBg, experimental_backgroundImage: gradient } as ViewStyle;
-}
+type ProfilePalette = ReturnType<typeof profilePalette>;
 
 const WEB_PRESSABLE_RESET = Platform.OS === 'web'
-  ? ({ outlineStyle: 'none', cursor: 'pointer', WebkitTapHighlightColor: 'transparent' } as any)
+  ? ({ cursor: 'pointer', WebkitTapHighlightColor: 'transparent' } as any)
   : null;
 
 const MONO_FONT = Platform.select({
@@ -204,34 +87,61 @@ const MONO_FONT = Platform.select({
   default: 'monospace',
 });
 
-function FeishuShareIcon({ color }: { color: string }) {
+type CopyTarget = 'employeeId' | 'link' | 'department';
+
+async function copyValue(
+  value: string,
+  what: CopyTarget,
+  actions: ProfileCardActions,
+  onToast: (msg: string) => void,
+): Promise<boolean> {
+  if (!value) return false;
+  const copied = await Clipboard.setStringAsync(value).catch(() => false);
+  if (!copied) {
+    onToast(t('profileCard.copyFailed'));
+    return false;
+  }
+  actions.onCopied?.(what);
+  if (what === 'link') {
+    onToast(t('profileCard.linkCopied'));
+  } else {
+    const label = t(what === 'employeeId' ? 'profileCard.employeeId' : 'profileCard.department');
+    onToast(t('profileCard.copiedToast', { label, value }));
+  }
+  return true;
+}
+
+function DepartmentLink({ view, actions, onToast, compact = false }: {
+  view: ProfileCardView;
+  actions: ProfileCardActions;
+  onToast: (msg: string) => void;
+  compact?: boolean;
+}) {
+  const department = view.departmentDisplay || view.departmentPath.join('-');
+  if (!department) return null;
   return (
-    <Svg width={17} height={17} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"
-        stroke={color}
-        strokeWidth={2}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <Polyline
-        points="16 6 12 2 8 6"
-        stroke={color}
-        strokeWidth={2}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <Line
-        x1="12"
-        y1="2"
-        x2="12"
-        y2="15"
-        stroke={color}
-        strokeWidth={2}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${t('profileCard.department')} ${department}`}
+      testID="profile-card-department"
+      hitSlop={4}
+      onPress={() => {
+        if (!actions.onOpenDepartment?.(view.departmentId, department)) {
+          void copyValue(department, 'department', actions, onToast);
+        }
+      }}
+      style={[styles.departmentLink, WEB_PRESSABLE_RESET]}
+    >
+      {({ hovered }: any) => (
+        <>
+          {compact ? <Ionicons name="git-network-outline" size={13} color={colors.textSecondary} /> : null}
+          <Text numberOfLines={compact ? 2 : undefined}
+            style={[compact ? styles.departmentText : styles.linkText, hovered && styles.linkHover]}>
+            {department}
+          </Text>
+        </>
+      )}
+    </Pressable>
   );
 }
 
@@ -244,8 +154,8 @@ function ProfileAvatar({
 }: {
   alias: string;
   avatarUrl?: string;
-  online: boolean;
-  palette: FeishuPalette;
+  online: boolean | null;
+  palette: ProfilePalette;
 }) {
   const [urlError, setUrlError] = useState(false);
   useEffect(() => { setUrlError(false); }, [alias, avatarUrl]);
@@ -262,16 +172,16 @@ function ProfileAvatar({
           />
         ) : null}
       </View>
-      <View
+      {online !== null ? <View
         testID="profile-card-status-dot"
         style={[
           styles.avatarDot,
           {
-            backgroundColor: online ? palette.green : palette.offlineDot,
+            backgroundColor: online ? palette.running : palette.rest,
             borderColor: palette.cardBg,
           },
         ]}
-      />
+      /> : null}
     </View>
   );
 }
@@ -295,7 +205,7 @@ function KvRow({
   );
 }
 
-function tierPalette(tier: string, palette: FeishuPalette) {
+function tierPalette(tier: string, palette: ProfilePalette) {
   const key = tier.trim().toUpperCase();
   if (key === 'S') return palette.tierS;
   if (key === 'A') return palette.tierA;
@@ -316,40 +226,37 @@ function ProfileCardHeader({
   view,
   palette,
   stackDepth = 1,
-  onBack,
-  onShare,
+  actions,
+  onToast,
 }: {
   view: ProfileCardView;
-  palette: FeishuPalette;
+  palette: ProfilePalette;
   stackDepth?: number;
-  onBack?: () => void;
-  onShare: () => void;
+  actions: ProfileCardActions;
+  onToast: (msg: string) => void;
 }) {
-  const online = isProfileOnlineStatus(view.status);
+  const basic = view.kind === 'basic';
+  const online = view.status ? isProfileOnlineStatus(view.status) : null;
   const displayName = view.standardName || view.alias;
   const subParts = [view.categoryLabel || view.category, view.grade || view.gradeLine].filter(Boolean);
-  const subText = subParts.length ? subParts.join(' · ') : view.alias;
+  const subText = subParts.join(' · ') || (displayName !== view.alias ? view.alias : '');
 
   return (
     <View
       testID="profile-card-header"
-      style={[
-        styles.header,
-        gradientStyle(palette.headerGradient, palette.cardBg),
-        { borderBottomColor: palette.divider },
-      ]}
+      style={[styles.header, basic && styles.basicHeader]}
     >
       <View style={styles.headLeft}>
-        {stackDepth > 1 && onBack ? (
+        {stackDepth > 1 ? (
           <Pressable
-            onPress={onBack}
+            onPress={actions.onClose}
             accessibilityRole="button"
             accessibilityLabel={t('profileCard.back')}
             testID="profile-card-back"
             style={({ hovered, pressed }: any) => [
               styles.backBtn,
               WEB_PRESSABLE_RESET,
-              hovered && { backgroundColor: palette.shareHoverBg },
+              hovered && { backgroundColor: palette.rowHover },
               pressed && { opacity: 0.72 },
             ]}
           >
@@ -366,52 +273,55 @@ function ProfileCardHeader({
 
         <View style={styles.nameWrap}>
           <View style={styles.nameRow}>
-            <Text style={styles.name} numberOfLines={1} testID="profile-card-name">
+            <Text style={styles.name} numberOfLines={basic ? 2 : 1} textBreakStrategy="balanced" testID="profile-card-name">
               {displayName}
             </Text>
-            <View
+            {online !== null ? <View
               testID="profile-card-status-pill"
               style={[
                 styles.statusPill,
-                { backgroundColor: online ? palette.greenSoft : palette.offlineBg },
+                { backgroundColor: online ? palette.greenSoft : palette.subtleFill },
               ]}
             >
-              <View
-                style={[
-                  styles.statusPillDot,
-                  { backgroundColor: online ? palette.green : palette.offlineDot },
-                ]}
-              />
               <Text
                 style={[
                   styles.statusPillText,
-                  { color: online ? palette.greenText : palette.offlineText },
+                  { color: online ? palette.greenText : palette.textSecondary },
                 ]}
               >
                 {online ? t('profileCard.statusOnline') : t('profileCard.statusOffline')}
               </Text>
-            </View>
+            </View> : null}
           </View>
-          <Text style={styles.subLine} numberOfLines={1} testID="profile-card-subtitle">
-            {subText}
-          </Text>
+          {basic ? (
+            view.departmentDisplay || view.departmentPath.length ? (
+              <DepartmentLink view={view} actions={actions} onToast={onToast} compact />
+            ) : (
+              <Text style={styles.subLine} numberOfLines={1} testID="profile-card-degraded-note">
+                {t(view.degradedReason === 'not_found' ? 'profileCard.degradedNotFound' : 'profileCard.degradedNoProfile')}
+              </Text>
+            )
+          ) : subText ? (
+            <Text style={styles.subLine} numberOfLines={1} testID="profile-card-subtitle">{subText}</Text>
+          ) : null}
         </View>
       </View>
 
       <Pressable
-        onPress={onShare}
+        onPress={() => void copyValue(buildProfileNodeLink(view), 'link', actions, onToast)}
+        hitSlop={7}
         accessibilityRole="button"
         accessibilityLabel={t('profileCard.shareLink')}
         testID="profile-card-share"
         style={({ hovered, pressed }: any) => [
           styles.shareBtn,
           WEB_PRESSABLE_RESET,
-          hovered && { backgroundColor: palette.shareHoverBg },
+          hovered && { backgroundColor: palette.rowHover },
           pressed && { opacity: 0.72 },
         ]}
       >
         {({ hovered }: any) => (
-          <FeishuShareIcon color={hovered ? palette.blue : palette.textSecondary} />
+          <Ionicons name="link-outline" size={19} color={hovered ? palette.accent : palette.textSecondary} />
         )}
       </Pressable>
     </View>
@@ -423,21 +333,23 @@ function ProfileCardBody({
   actions,
   palette,
   onToast,
-  hideDepartment = false,
+  embedded = false,
+  inlineRules = false,
 }: {
   view: ProfileCardView;
   actions: ProfileCardActions;
-  palette: FeishuPalette;
+  palette: ProfilePalette;
   onToast: (msg: string) => void;
-  /** 嵌入发送者名片（#6277）时，外层已展示部门路径，此处隐藏重复部门行。 */
-  hideDepartment?: boolean;
+  /** 嵌入发送者名片时，外层已展示部门路径，但没有复制链接按钮。 */
+  embedded?: boolean;
+  inlineRules?: boolean;
 }) {
   const [openOkrs, setOpenOkrs] = useState(false);
   const [openDuties, setOpenDuties] = useState(false);
   const [openPerf, setOpenPerf] = useState(false);
   const [copiedEmp, setCopiedEmp] = useState(false);
 
-  // 切换名片（例如点直属上级蓝链跳转）时自动回到默认折叠态
+  // 切换名片（例如点直属上级链接跳转）时自动回到默认折叠态
   const identityKey = `${view.nodeId ?? ''}|${view.alias}`;
   useEffect(() => {
     setOpenOkrs(false);
@@ -452,32 +364,7 @@ function ProfileCardBody({
     return () => clearTimeout(timer);
   }, [copiedEmp]);
 
-  const nodeLink = useMemo(() => buildProfileNodeLink(view), [view.nodeId, view.alias, view.employeeId]);
-  const departmentText = view.departmentDisplay || (view.departmentPath.length ? view.departmentPath.join('-') : '');
-
-  const copyValue = useCallback(
-    async (value: string, label: string, what: 'employeeId' | 'link' | 'department') => {
-      if (!value) return;
-      try {
-        await Clipboard.setStringAsync(value);
-      } catch {
-        /* 复制失败不打断名片 */
-      }
-      if (what === 'employeeId') setCopiedEmp(true);
-      actions.onCopied?.(what);
-      onToast(t('profileCard.copiedToast', { label, value }));
-    },
-    [actions, onToast],
-  );
-
-  const handleDeptPress = useCallback(() => {
-    if (!departmentText) return;
-    const handled = actions.onOpenDepartment?.(view.departmentId, departmentText);
-    if (!handled) {
-      void copyValue(departmentText, t('profileCard.department'), 'department');
-    }
-  }, [actions, copyValue, departmentText, view.departmentId]);
-
+  const hasDepartment = view.kind === 'managed' && !embedded && Boolean(view.departmentDisplay || view.departmentPath.length);
   const catBadgeText = view.categoryLabel || view.category;
   const gradeBadgeText = view.gradeLine && view.gradeLine !== catBadgeText ? view.gradeLine : undefined;
   const isMeCategory = (view.category ?? '').toUpperCase() === 'ME';
@@ -488,26 +375,16 @@ function ProfileCardBody({
   const showPerfRow = view.kind === 'managed' || perf !== null;
   const showOkrRow = view.okrs.length > 0;
   const showDutiesRow = hasDuties(view);
-  const showTopInfo = Boolean((!hideDepartment && departmentText) || view.employeeId || showGradeRow || view.assetId || view.supervisor || view.humanSponsor);
+  const showTopInfo = Boolean(hasDepartment || view.employeeId || showGradeRow || view.assetId || view.supervisor || view.humanSponsor);
 
   const perfTierColors = perf ? tierPalette(perf.tier, palette) : palette.tierDefault;
 
   return (
     <View style={styles.body} testID="profile-card-body">
       {/* 1. 部门 */}
-      {!hideDepartment && departmentText ? (
+      {hasDepartment ? (
         <KvRow label={t('profileCard.department')} testID="profile-card-row-dept">
-          <Pressable
-            onPress={handleDeptPress}
-            accessibilityRole="button"
-            style={WEB_PRESSABLE_RESET}
-          >
-            {({ hovered }: any) => (
-              <Text style={[styles.linkText, hovered && styles.linkHover]}>
-                {departmentText}
-              </Text>
-            )}
-          </Pressable>
+          <DepartmentLink view={view} actions={actions} onToast={onToast} />
         </KvRow>
       ) : null}
 
@@ -515,7 +392,7 @@ function ProfileCardBody({
       {view.employeeId ? (
         <KvRow label={t('profileCard.employeeId')} testID="profile-card-row-empid">
           <Pressable
-            onPress={() => void copyValue(view.employeeId!, t('profileCard.employeeId'), 'employeeId')}
+            onPress={async () => setCopiedEmp(await copyValue(view.employeeId!, 'employeeId', actions, onToast))}
             accessibilityRole="button"
             accessibilityLabel={t('profileCard.copy')}
             testID="profile-card-copy-empid"
@@ -523,13 +400,13 @@ function ProfileCardBody({
           >
             {({ hovered }: any) => (
               <>
-                <Text style={[styles.empIdText, hovered && { color: palette.blue }]}>
+                <Text style={[styles.empIdText, hovered && { color: palette.accent }]}>
                   {view.employeeId}
                 </Text>
                 <Ionicons
                   name={copiedEmp ? 'checkmark' : 'copy-outline'}
                   size={13}
-                  color={copiedEmp ? palette.green : hovered ? palette.blue : palette.textMuted}
+                  color={copiedEmp ? palette.running : hovered ? palette.accent : palette.textMuted}
                 />
               </>
             )}
@@ -545,14 +422,14 @@ function ProfileCardBody({
               <View
                 style={[
                   styles.metaBadge,
-                  { backgroundColor: isMeCategory ? palette.tealBg : palette.blueSoft },
+                  { backgroundColor: isMeCategory ? palette.tealBg : palette.tonalBg },
                 ]}
               >
                 <Text
                   style={[
                     styles.metaBadgeText,
                     styles.metaBadgeStrong,
-                    { color: isMeCategory ? palette.tealText : palette.blue },
+                    { color: isMeCategory ? palette.tealText : palette.accent },
                   ]}
                 >
                   {catBadgeText}
@@ -560,8 +437,8 @@ function ProfileCardBody({
               </View>
             ) : null}
             {gradeBadgeText ? (
-              <View style={[styles.metaBadge, { backgroundColor: palette.neutralBg }]}>
-                <Text style={[styles.metaBadgeText, { color: palette.neutralText }]}>
+              <View style={[styles.metaBadge, { backgroundColor: palette.subtleFill }]}>
+                <Text style={[styles.metaBadgeText, { color: palette.textSecondary }]}>
                   {gradeBadgeText}
                 </Text>
               </View>
@@ -804,7 +681,7 @@ function ProfileCardBody({
                           <View
                             style={[
                               styles.perfBarFill,
-                              gradientStyle(palette.barGradient, palette.blue),
+                              { backgroundColor: palette.accent },
                               { width: `${pct}%` },
                             ]}
                           />
@@ -856,9 +733,9 @@ function ProfileCardBody({
                   <View style={styles.perfSummary}>
                     <View
                       testID="profile-card-perf-pending-pill"
-                      style={[styles.metaBadge, { backgroundColor: palette.neutralBg }]}
+                      style={[styles.metaBadge, { backgroundColor: palette.subtleFill }]}
                     >
-                      <Text style={[styles.metaBadgeText, { color: palette.neutralText }]}>
+                      <Text style={[styles.metaBadgeText, { color: palette.textSecondary }]}>
                         {t('profileCard.perfPending')}
                       </Text>
                     </View>
@@ -879,48 +756,22 @@ function ProfileCardBody({
         </KvRow>
       ) : null}
 
-      {/* 9. 个人链接（复制链接 | 查看原始 AGENTS.md） */}
-      <KvRow label={t('profileCard.personalLink')} testID="profile-card-row-link">
-        <View style={styles.inlineWrap}>
-          <Pressable
-            onPress={() => void copyValue(nodeLink, t('profileCard.personalLink'), 'link')}
-            accessibilityRole="button"
-            testID="profile-card-copy-link"
-            style={WEB_PRESSABLE_RESET}
-          >
-            {({ hovered }: any) => (
-              <Text style={[styles.linkText, hovered && styles.linkHover]}>
-                {t('profileCard.copyLink')}
-              </Text>
-            )}
-          </Pressable>
-          {view.rawRulesAvailable && actions.onOpenRules ? (
-            <>
-              <Text style={styles.linkSep}>|</Text>
-              <Pressable
-                onPress={() => actions.onOpenRules?.(view.alias)}
-                accessibilityRole="button"
-                testID="profile-card-view-rules"
-                style={WEB_PRESSABLE_RESET}
-              >
-                {({ hovered }: any) => (
-                  <Text style={[styles.linkText, hovered && styles.linkHover]}>
-                    {t('profileCard.viewRules')}
-                  </Text>
-                )}
-              </Pressable>
-            </>
+      {/* 嵌入聊天时没有名片头。仅在缺少对应操作时补上入口。 */}
+      {embedded || inlineRules ? (
+        <KvRow label={t('profileCard.personalLink')} testID="profile-card-row-link">
+          {embedded ? (
+            <Pressable onPress={() => void copyValue(buildProfileNodeLink(view), 'link', actions, onToast)}
+              accessibilityRole="button" testID="profile-card-copy-link" style={WEB_PRESSABLE_RESET}>
+              <Text style={styles.linkText}>{t('profileCard.copyLink')}</Text>
+            </Pressable>
           ) : null}
-        </View>
-      </KvRow>
-
-      {/* 无托管档案节点的平滑降级提示（不报红） */}
-      {view.degraded ? (
-        <Text style={styles.degraded} testID="profile-card-degraded-note">
-          {view.degradedReason === 'not_found'
-            ? t('profileCard.degradedNotFound')
-            : t('profileCard.degradedNoProfile')}
-        </Text>
+          {inlineRules ? (
+            <Pressable onPress={() => actions.onOpenRules?.(view.alias)}
+              accessibilityRole="button" testID="profile-card-view-rules" style={WEB_PRESSABLE_RESET}>
+              <Text style={styles.linkText}>{t('profileCard.viewRules')}</Text>
+            </Pressable>
+          ) : null}
+        </KvRow>
       ) : null}
     </View>
   );
@@ -930,30 +781,35 @@ function ProfileCardFooter({
   view,
   actions,
   palette,
+  compact,
 }: {
   view: ProfileCardView;
   actions: ProfileCardActions;
-  palette: FeishuPalette;
+  palette: ProfilePalette;
+  compact: boolean;
 }) {
   const showMsg = Boolean(actions.onMessage);
   const showRules = Boolean(view.rawRulesAvailable && actions.onOpenRules);
   if (!showMsg && !showRules) return null;
 
   return (
-    <View style={styles.footer} testID="profile-card-footer">
+    <View style={[styles.footer, view.kind === 'basic' && styles.basicFooter]} testID="profile-card-footer">
       {showMsg ? (
         <Pressable
           onPress={() => actions.onMessage?.(view.alias)}
           accessibilityRole="button"
           testID="profile-card-message-btn"
+          accessibilityLabel={t('profileCard.messageAction')}
           style={({ hovered, pressed }: any) => [
             styles.primaryBtn,
+            compact && styles.touchButton,
             WEB_PRESSABLE_RESET,
-            { backgroundColor: hovered ? palette.blueHover : palette.blue },
+            { backgroundColor: hovered ? palette.railActiveBg : palette.tonalBg },
             pressed && { opacity: 0.88 },
           ]}
         >
-          <Text style={styles.primaryBtnText}>{t('profileCard.messageAction')}</Text>
+          <Ionicons name="chatbubble-ellipses-outline" size={16} color={palette.accent} />
+          <Text style={styles.primaryBtnText}>{t('profileCard.message')}</Text>
         </Pressable>
       ) : null}
       {showRules ? (
@@ -961,15 +817,17 @@ function ProfileCardFooter({
           onPress={() => actions.onOpenRules?.(view.alias)}
           accessibilityRole="button"
           testID="profile-card-rules-btn"
+          accessibilityLabel={t('profileCard.viewRules')}
           style={({ hovered, pressed }: any) => [
             styles.secondaryBtn,
+            compact && styles.touchButton,
             WEB_PRESSABLE_RESET,
-            hovered && { borderColor: palette.blue },
+            hovered && { backgroundColor: palette.rowHover },
             pressed && { opacity: 0.82 },
           ]}
         >
           {({ hovered }: any) => (
-            <Text style={[styles.secondaryBtnText, hovered && { color: palette.blue }]}>
+            <Text style={[styles.secondaryBtnText, hovered && { color: palette.accent }]}>
               {t('profileCard.rulesShort')}
             </Text>
           )}
@@ -998,7 +856,7 @@ export function ProfileCard({
 }) {
   const [themeTick, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick((v) => v + 1)), []);
-  const palette = useMemo(() => feishuPalette(), [themeTick]);
+  const palette = useMemo(() => profilePalette(), [themeTick]);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const pad = useModalSafePadding('overlay');
 
@@ -1008,18 +866,8 @@ export function ProfileCard({
     return () => clearTimeout(timer);
   }, [toastMsg]);
 
-  const onShare = useCallback(async () => {
-    const link = buildProfileNodeLink(view);
-    try {
-      await Clipboard.setStringAsync(link);
-    } catch {
-      /* 忽略 */
-    }
-    actions.onCopied?.('link');
-    setToastMsg(t('profileCard.copiedToast', { label: t('profileCard.personalLink'), value: link }));
-  }, [actions, view]);
-
   const cardIdentityKey = `${view.nodeId ?? ''}|${view.alias}`;
+  const inlineRules = !showMessage && view.rawRulesAvailable && !!actions.onOpenRules;
   const embeddedSub = [view.categoryLabel || view.category, view.gradeLine].filter(Boolean).join(' · ');
   return (
     <View style={embedded ? null : [styles.inlineCard, compact && { paddingBottom: pad.paddingBottom }]}>
@@ -1039,21 +887,22 @@ export function ProfileCard({
           view={view}
           palette={palette}
           stackDepth={stackDepth}
-          onBack={actions.onClose}
-          onShare={() => void onShare()}
+          actions={actions}
+          onToast={setToastMsg}
         />
       )}
-      <ProfileCardBody
+      {view.kind === 'managed' || embedded || inlineRules ? <ProfileCardBody
         key={cardIdentityKey}
         view={view}
         actions={actions}
         palette={palette}
         onToast={setToastMsg}
-        hideDepartment={embedded}
-      />
-      {showMessage ? <ProfileCardFooter view={view} actions={actions} palette={palette} /> : null}
+        embedded={embedded}
+        inlineRules={inlineRules}
+      /> : null}
+      {showMessage ? <ProfileCardFooter view={view} actions={actions} palette={palette} compact={compact} /> : null}
       {toastMsg ? (
-        <View pointerEvents="none" style={styles.toast} testID="profile-card-toast">
+        <View pointerEvents="none" accessibilityLiveRegion="polite" style={[styles.toast, view.kind === 'basic' ? styles.inlineFeedback : styles.managedFeedback]} testID="profile-card-toast">
           <Text style={styles.toastText} numberOfLines={1}>
             {toastMsg}
           </Text>
@@ -1065,7 +914,7 @@ export function ProfileCard({
 
 /**
  * 浮层宿主：
- * - 桌面端（width >= 700）：锚定被点头像旁的飞书轻量白底 Popover，完全透明外部点击 + Esc 关闭，绝不压黑整屏；
+ * - 桌面端（width >= 700）：锚定被点头像旁的轻量 Popover，完全透明外部点击 + Esc 关闭，绝不压黑整屏；
  * - 移动端（width < 700）：底部 Sheet，正文在可收缩 ScrollView 中，按钮栏严格在 ScrollView 之外。
  */
 export function ProfileCardModal({
@@ -1086,7 +935,7 @@ export function ProfileCardModal({
   const pad = useModalSafePadding('overlay');
   const [themeTick, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick((v) => v + 1)), []);
-  const palette = useMemo(() => feishuPalette(), [themeTick]);
+  const palette = useMemo(() => profilePalette(), [themeTick]);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1101,13 +950,20 @@ export function ProfileCardModal({
 
   const onCloseRef = useRef(actions.onClose);
   onCloseRef.current = actions.onClose;
+  const dialog = useRef<View>(null);
+  const focusDialog = useCallback(() => {
+    if (Platform.OS !== 'web' || !dialog.current) return;
+    const element = dialog.current as unknown as HTMLElement;
+    // Modal restores the trigger on close. Start inside the card instead of the backdrop.
+    if (!element.contains(document.activeElement)) element.focus({ preventScroll: true });
+  }, []);
   const lastEscAtRef = useRef(0);
   const onModalRequestClose = useCallback(() => {
     // RN Web 的 Modal 在 keyup 也会触发 onRequestClose，防同一次 Escape 连弹两次栈。
     if (Date.now() - lastEscAtRef.current < 250) return;
     onCloseRef.current();
   }, []);
-  // P2：点上级蓝链入栈后，原按钮卸载 → 焦点脱离 dialog，Esc 就关不掉了。
+  // P2：点上级链接入栈后，原按钮卸载 → 焦点脱离 dialog，Esc 就关不掉了。
   // 挂 window 级 keydown，栈怎么变（push / 回退）都能随时关。
   useEffect(() => {
     if (!visible) return;
@@ -1126,50 +982,32 @@ export function ProfileCardModal({
     return () => doc.removeEventListener('keydown', onKey, true);
   }, [visible]);
 
+  const basic = view?.kind === 'basic';
+  const [basicHeight, setBasicHeight] = useState(128);
   const pos = useMemo(
     () =>
       computeProfilePopoverPosition({
         viewportWidth: width || 1280,
         viewportHeight: height || 840,
         anchorRect,
-        cardWidth: 416,
+        cardWidth: basic ? 320 : 416,
+        cardHeight: basic ? basicHeight : undefined,
         margin: 12,
         topSafe: Math.max(12, pad.paddingTop),
         bottomSafe: Math.max(12, pad.paddingBottom),
       }),
-    [width, height, anchorRect, pad.paddingTop, pad.paddingBottom],
+    [width, height, anchorRect, pad.paddingTop, pad.paddingBottom, basic, basicHeight],
   );
-
-  const handleShare = useCallback(async () => {
-    if (!view) return;
-    const link = buildProfileNodeLink(view);
-    try {
-      await Clipboard.setStringAsync(link);
-    } catch {
-      /* 忽略 */
-    }
-    actions.onCopied?.('link');
-    setToastMsg(t('profileCard.copiedToast', { label: t('profileCard.personalLink'), value: link }));
-  }, [actions, view]);
 
   if (!view) return null;
 
   const dismissAll = actions.onDismissAll ?? actions.onClose;
-  const shadowStyle = Platform.OS === 'web'
-    ? ({ boxShadow: palette.shadowWeb } as ViewStyle)
-    : {
-        shadowColor: '#1F2329',
-        shadowOpacity: palette.dark ? 0.42 : 0.12,
-        shadowOffset: { width: 0, height: 10 },
-        shadowRadius: 28,
-        elevation: 10,
-      };
-
   return (
     <Modal
       visible={visible}
       transparent
       animationType={compact ? 'slide' : 'fade'}
+      onShow={focusDialog}
       onRequestClose={onModalRequestClose}
     >
       <View
@@ -1185,14 +1023,16 @@ export function ProfileCardModal({
         />
 
         <View
+          ref={dialog}
           testID="profile-card-popover"
+          onLayout={basic && !compact ? e => setBasicHeight(Math.ceil(e.nativeEvent.layout.height)) : undefined}
           accessibilityViewIsModal
           {...(Platform.OS === 'web'
-            ? ({ role: 'dialog', 'aria-modal': true, 'aria-label': view.standardName || view.alias } as any)
+            ? ({ role: 'dialog', tabIndex: -1, 'aria-modal': true, 'aria-label': view.standardName || view.alias } as any)
             : {})}
           style={[
             styles.cardShell,
-            shadowStyle,
+            basic && styles.basicShell,
             compact
               ? [styles.sheetBottom, { paddingBottom: pad.paddingBottom }]
               : [
@@ -1210,11 +1050,11 @@ export function ProfileCardModal({
             view={view}
             palette={palette}
             stackDepth={stackDepth}
-            onBack={actions.onClose}
-            onShare={() => void handleShare()}
+            actions={actions}
+            onToast={setToastMsg}
           />
 
-          <ScrollView
+          {view.kind === 'managed' ? <ScrollView
             key={`${view.nodeId ?? ''}|${view.alias}`}
             style={styles.scroll}
             showsVerticalScrollIndicator={!compact}
@@ -1226,12 +1066,14 @@ export function ProfileCardModal({
               palette={palette}
               onToast={setToastMsg}
             />
-          </ScrollView>
+          </ScrollView> : null}
 
-          <ProfileCardFooter view={view} actions={actions} palette={palette} />
+          <ProfileCardFooter view={view} actions={actions} palette={palette} compact={compact} />
 
           {toastMsg ? (
-            <View pointerEvents="none" style={styles.toast} testID="profile-card-toast">
+            <View pointerEvents="none" accessibilityLiveRegion="polite" testID="profile-card-toast"
+              style={[styles.toast, !basic ? styles.managedFeedback
+                : compact || pos.top >= pad.paddingTop + 52 ? styles.feedbackAbove : styles.feedbackBelow]}>
               <Text style={styles.toastText} numberOfLines={1}>
                 {toastMsg}
               </Text>
@@ -1244,7 +1086,7 @@ export function ProfileCardModal({
 }
 
 const makeStyles = () => {
-  const p = feishuPalette();
+  const p = profilePalette();
   return StyleSheet.create({
     backdropDesktop: {
       flex: 1,
@@ -1256,11 +1098,13 @@ const makeStyles = () => {
       justifyContent: 'flex-end',
     },
     cardShell: {
+      ...shadowOnly('floating'),
       backgroundColor: p.cardBg,
       borderWidth: 1,
       borderColor: p.cardBorder,
       overflow: 'hidden',
     },
+    basicShell: { overflow: 'visible' },
     desktopPopover: {
       position: 'absolute',
       borderRadius: radius.control,
@@ -1283,17 +1127,35 @@ const makeStyles = () => {
       flexShrink: 1,
     },
 
-    // Header (.feishu-card-top)
+    // Header
     header: {
-      paddingTop: 20,
-      paddingHorizontal: 22,
-      paddingBottom: 16,
+      paddingVertical: 16,
+      paddingHorizontal: 18,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 12,
       borderBottomWidth: 1,
-      borderBottomColor: p.divider,
+      borderBottomColor: p.border,
+    },
+    basicHeader: {
+      paddingHorizontal: 16,
+      paddingVertical: 14,
+      borderBottomWidth: 0,
+      gap: 6,
+    },
+    departmentLink: {
+      alignSelf: 'flex-start',
+      maxWidth: '100%',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+    },
+    departmentText: {
+      flexShrink: 1,
+      fontSize: 13,
+      lineHeight: 21,
+      color: p.textSecondary,
     },
     headLeft: {
       flexDirection: 'row',
@@ -1348,10 +1210,10 @@ const makeStyles = () => {
     nameRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 8,
-      flexWrap: 'wrap',
+      gap: 6,
     },
     name: {
+      ...(Platform.OS === 'web' ? { textWrap: 'balance' } : {}),
       fontSize: 17,
       fontWeight: '600',
       color: p.text,
@@ -1364,11 +1226,6 @@ const makeStyles = () => {
       gap: 4,
       paddingHorizontal: 7,
       paddingVertical: 1,
-      borderRadius: radius.pill,
-    },
-    statusPillDot: {
-      width: 5,
-      height: 5,
       borderRadius: radius.pill,
     },
     statusPillText: {
@@ -1393,9 +1250,8 @@ const makeStyles = () => {
 
     // Body (.fc-body & .kv-row)
     body: {
-      paddingTop: 12,
-      paddingHorizontal: 22,
-      paddingBottom: 18,
+      paddingVertical: 8,
+      paddingHorizontal: 18,
     },
     kvRow: {
       flexDirection: 'row',
@@ -1420,24 +1276,19 @@ const makeStyles = () => {
       color: p.text,
     },
     linkText: {
+      flexShrink: 1,
       fontSize: 13.5,
       lineHeight: 20,
-      color: p.blue,
+      color: p.accent,
     },
     linkTextSmall: {
       fontSize: 12.5,
       lineHeight: 19,
-      color: p.blue,
+      color: p.accent,
     },
     linkHover: {
-      color: p.blueHover,
+      color: p.accent,
       textDecorationLine: 'underline',
-    },
-    linkSep: {
-      color: p.border,
-      marginHorizontal: 8,
-      fontSize: 13,
-      lineHeight: 20,
     },
     copyChip: {
       flexDirection: 'row',
@@ -1480,7 +1331,7 @@ const makeStyles = () => {
     },
     divider: {
       height: 1,
-      backgroundColor: p.divider,
+      backgroundColor: p.border,
       marginVertical: 6,
     },
 
@@ -1493,7 +1344,7 @@ const makeStyles = () => {
     },
     chev: {
       fontSize: 11,
-      color: p.blue,
+      color: p.accent,
       lineHeight: 18,
     },
     chevOpen: {
@@ -1501,9 +1352,9 @@ const makeStyles = () => {
     },
     collapsePanel: {
       marginTop: 8,
-      backgroundColor: p.panelBg,
+      backgroundColor: p.subtleFill,
       borderWidth: 1,
-      borderColor: p.panelBorder,
+      borderColor: p.border,
       borderRadius: radius.item,
       paddingVertical: 11,
       paddingHorizontal: 12,
@@ -1513,7 +1364,7 @@ const makeStyles = () => {
     krItem: {
       paddingVertical: 6,
       borderBottomWidth: 1,
-      borderBottomColor: p.dashedDivider,
+      borderBottomColor: p.border,
       borderStyle: 'dashed',
     },
     krItemFirst: {
@@ -1529,7 +1380,7 @@ const makeStyles = () => {
       gap: 6,
     },
     krTag: {
-      backgroundColor: p.blueSoft,
+      backgroundColor: p.tonalBg,
       paddingHorizontal: 5,
       paddingVertical: 1,
       borderRadius: radius.mark,
@@ -1539,7 +1390,7 @@ const makeStyles = () => {
     krTagText: {
       fontSize: 11,
       fontWeight: '600',
-      color: p.blue,
+      color: p.accent,
       lineHeight: 16,
     },
     krBodyText: {
@@ -1645,7 +1496,7 @@ const makeStyles = () => {
     },
     perfBarBg: {
       height: 6,
-      backgroundColor: p.perfTrack,
+      backgroundColor: p.border,
       borderRadius: radius.pill,
       overflow: 'hidden',
     },
@@ -1661,9 +1512,9 @@ const makeStyles = () => {
     },
     perfMiniCard: {
       flex: 1,
-      backgroundColor: p.miniCardBg,
+      backgroundColor: p.cardBg,
       borderWidth: 1,
-      borderColor: p.panelBorder,
+      borderColor: p.border,
       borderRadius: radius.item,
       paddingVertical: 6,
       paddingHorizontal: 8,
@@ -1688,9 +1539,9 @@ const makeStyles = () => {
       lineHeight: 17,
     },
     perfPatch: {
-      backgroundColor: p.miniCardBg,
+      backgroundColor: p.cardBg,
       borderWidth: 1,
-      borderColor: p.panelBorder,
+      borderColor: p.border,
       borderRadius: radius.item,
       paddingVertical: 7,
       paddingHorizontal: 9,
@@ -1717,34 +1568,40 @@ const makeStyles = () => {
       color: p.textSecondary,
     },
 
-    // Footer (.fc-footer)
     footer: {
-      paddingTop: 12,
-      paddingHorizontal: 22,
-      paddingBottom: 16,
-      borderTopWidth: 1,
-      borderTopColor: p.divider,
-      backgroundColor: p.footerBg,
+      paddingHorizontal: 18,
+      paddingVertical: 12,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: p.border,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
     },
+    basicFooter: {
+      borderTopWidth: 0,
+      paddingTop: 0,
+      paddingBottom: 14,
+      paddingHorizontal: 16,
+    },
+    touchButton: { minHeight: 44 },
     primaryBtn: {
       flex: 1,
-      height: 34,
+      flexDirection: 'row',
+      gap: 6,
+      minHeight: 36,
       borderRadius: radius.item,
       alignItems: 'center',
       justifyContent: 'center',
-      paddingHorizontal: 14,
+      paddingHorizontal: 8,
     },
     primaryBtnText: {
-      color: '#FFFFFF',
+      color: p.accent,
       fontSize: 13,
-      fontWeight: '500',
+      fontWeight: '600',
     },
     secondaryBtn: {
-      height: 34,
-      paddingHorizontal: 12,
+      minHeight: 36,
+      paddingHorizontal: 14,
       borderRadius: radius.item,
       borderWidth: 1,
       borderColor: p.border,
@@ -1753,32 +1610,26 @@ const makeStyles = () => {
       justifyContent: 'center',
     },
     secondaryBtnText: {
-      color: p.text,
-      fontSize: 12.5,
+      color: p.textSecondary,
+      fontSize: 13,
       fontWeight: '500',
     },
 
-    degraded: {
-      fontSize: 11.5,
-      lineHeight: 17,
-      color: p.textMuted,
-      marginTop: 8,
-      textAlign: 'center',
-    },
-
-    // Subtle toast inside card
+    // Copy feedback sits outside short cards without moving their anchor or covering an action.
+    inlineFeedback: { marginBottom: 10 },
+    managedFeedback: { position: 'absolute', bottom: 62 },
+    feedbackAbove: { position: 'absolute', bottom: '100%', marginBottom: 8 },
+    feedbackBelow: { position: 'absolute', top: '100%', marginTop: 8 },
     toast: {
-      position: 'absolute',
-      bottom: 62,
       alignSelf: 'center',
       maxWidth: '90%',
-      backgroundColor: '#1F2329',
+      backgroundColor: p.railTooltipBg,
       paddingVertical: 7,
       paddingHorizontal: 14,
       borderRadius: radius.item,
     },
     toastText: {
-      color: '#FFFFFF',
+      color: p.railTooltipText,
       fontSize: 12,
       lineHeight: 17,
     },

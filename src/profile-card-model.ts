@@ -406,6 +406,8 @@ export function computeProfilePopoverPosition(input: {
   viewportHeight: number;
   anchorRect?: ProfileCardAnchorRect | null;
   cardWidth?: number;
+  /** 基础名片使用实测高度，受管名片为展开区预留空间。 */
+  cardHeight?: number;
   margin?: number;
   topSafe?: number;
   bottomSafe?: number;
@@ -421,7 +423,7 @@ export function computeProfilePopoverPosition(input: {
   const width = Math.min(416, Math.max(320, Math.min(desiredW, vw - margin * 2)));
   const availH = Math.max(260, vh - topFloor - bottomFloor);
   // 留出展开空间：卡片尽量能完整展示折叠态 (~480px) 及多区块展开态 (~680px)
-  const targetRoom = Math.min(availH, 680);
+  const targetRoom = Math.min(availH, input.cardHeight || 680);
 
   const a = input.anchorRect;
   if (!a || !Number.isFinite(a.x) || !Number.isFinite(a.y)) {
