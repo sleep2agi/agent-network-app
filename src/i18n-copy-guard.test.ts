@@ -103,6 +103,7 @@ migrated.push('src/ImageAnnotatorModal.tsx');
 migrated.push('src/ComposerVariantPicker.tsx');
 migrated.push(
   'src/StudioScreen.tsx',
+  'src/StudioPanoramaCanvas.tsx',
   'src/StudioTopologyCanvas.tsx',
   'src/StudioProjectBoard.tsx',
   'src/StudioRightHud.tsx',
