@@ -58,7 +58,7 @@ import {
   resolveRowProcessTurn,
   saveProcessTurnHistory,
   shouldShowProcessInlineStop,
-  stripInternalProcessJargon,
+  formatProcessSubtitle,
   type ChatProcessTurn,
 } from './chat-process';
 import {
@@ -5249,7 +5249,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         : null;
   const subtitle = openCodeQueueTitle ?? (subtitleWaitingState?.stage === 'thinking'
     ? (subtitleWaitingState.detail
-      ? stripInternalProcessJargon(subtitleWaitingState.detail, t('chat.waiting.thinking'))
+      ? formatProcessSubtitle(subtitleWaitingState.detail, t('chat.waiting.thinking'))
       : t('chat.waiting.thinking'))
     : subtitleWaitingState?.stage === 'starting'
       ? (subtitleWaitingState.runtimeName

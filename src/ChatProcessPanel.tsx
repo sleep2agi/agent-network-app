@@ -14,9 +14,12 @@ import { t } from './i18n';
 import './i18n-chat';
 import {
   formatCompletedSummary,
+  formatDurationSeconds,
   formatRunningSummary,
   formatStepDuration,
-  selectVisibleRunningSteps,
+  processActivityRows,
+  processQuietTime,
+  processStepOffset,
   sliceStdoutTail,
   type ChatProcessStep,
   type ChatProcessTurn,
@@ -107,11 +110,12 @@ function ChatProcessPanelInner({
     ? formatRunningSummary(turn, nowMs)
     : formatCompletedSummary(turn);
 
-  const { hiddenCount, visibleSteps } = isRunning
-    ? selectVisibleRunningSteps(turn.steps, showEarlier)
-    : { hiddenCount: 0, visibleSteps: turn.steps };
+  const { visible, lastTool, total, canToggle } = processActivityRows(turn, showEarlier);
+  const quietTime = processQuietTime(turn, nowMs);
+  const remote = turn.source === 'remote_stage';
+  const latest = !expanded && isRunning && remote && lastTool?.actionLabel ? lastTool : null;
 
-  const renderStep = (step: ChatProcessStep) => {
+  const renderStep = (step: ChatProcessStep, repeats: number) => {
     if (step.kind === 'thinking') {
       return (
         <View key={step.id} style={styles.thinkingRow} testID={`chat-process-thinking-${step.id}`}>
@@ -126,19 +130,30 @@ function ChatProcessPanelInner({
       const hasDetails = Boolean(step.argsSummary || step.outputSummary);
       const isOpen = Boolean(openToolIds[step.id]);
       const dur = formatStepDuration(step.durationMs);
+      // Only time a running command when we actually saw its start. A missing
+      // timestamp falls back to the turn origin in older Hub snapshots.
+      const activeDuration = isRunning && remote && step.status === 'running'
+        && step.startedAtMs === turn.lastStageAtMs && step.startedAtMs > turn.startedAtMs
+        && nowMs - step.startedAtMs >= 1000
+        ? formatDurationSeconds(nowMs - step.startedAtMs) : null;
+      const offset = remote && showEarlier ? processStepOffset(step, turn.startedAtMs) : null;
+      const repeated = repeats > 1;
+      const repeatLabel = t('chat.progress.times', { count: repeats });
+      const clickable = repeated || hasDetails;
       const hasStructuredTarget = Boolean(step.actionLabel && step.targetLabel);
       return (
         <View key={step.id} style={styles.toolBlock} testID={`chat-process-tool-${step.id}`}>
           <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={step.label}
-            disabled={!hasDetails}
-            onPress={() => { if (hasDetails) toggleTool(step.id); }}
+            accessibilityRole={clickable ? 'button' : 'text'}
+            accessibilityLabel={[step.label, repeated && repeatLabel, dur].filter(Boolean).join(' · ')}
+            disabled={!clickable}
+            onPress={() => { if (repeated) setShowEarlier(true); else if (hasDetails) toggleTool(step.id); }}
             style={({ pressed }) => [
               styles.toolRow,
-              hasDetails && pressed && { opacity: 0.72 },
+              clickable && pressed && { opacity: 0.72 },
             ]}
           >
+            {offset && <Text style={styles.stepDuration} testID="chat-process-offset">+{offset}</Text>}
             <View
               style={styles.toolStatusSlot}
               testID={`chat-process-tool-status-${step.status}-${step.id}`}
@@ -176,7 +191,13 @@ function ChatProcessPanelInner({
                 {step.label}
               </Text>
             )}
-            {dur ? <Text style={styles.stepDuration}>{dur}</Text> : null}
+            {repeated && <Text style={styles.repeatCount} testID="chat-process-count">{repeatLabel}</Text>}
+            {step.status === 'error' && <Text style={styles.errorFlag}>{t('chat.progress.error')}</Text>}
+            {activeDuration && <Text style={styles.stepDuration} testID="chat-process-active-time">
+              {t('chat.progress.elapsed', { time: activeDuration })}
+            </Text>}
+            {dur ? <Text style={styles.stepDuration}>{repeated ? t('chat.progress.lastTime', { time: dur }) : dur}</Text> : null}
+            {repeated && <Ionicons name="chevron-forward" size={12} color={colors.textMuted} />}
             {hasDetails ? (
               <Ionicons
                 name={isOpen ? 'chevron-down' : 'chevron-forward'}
@@ -281,7 +302,7 @@ function ChatProcessPanelInner({
           ) : null}
           <Text
             style={[styles.summaryText, isRunning ? styles.summaryRunning : styles.summaryDone]}
-            numberOfLines={1}
+            numberOfLines={isRunning ? 2 : 1}
             testID="chat-process-summary"
           >
             {summaryText}
@@ -348,6 +369,17 @@ function ChatProcessPanelInner({
         })() : null}
       </View>
 
+      {latest && (
+        <Text style={[styles.lastActivity, latest.status === 'error' && styles.toolTextError]}
+          testID="chat-process-latest" numberOfLines={1}>
+          {t(latest.status === 'error' ? 'chat.progress.lastError' : 'chat.progress.last', { label: latest.label })}
+        </Text>
+      )}
+      {quietTime && (
+        <Text style={styles.lastActivity} testID="chat-process-quiet">
+          {t('chat.progress.quiet', { time: quietTime })}
+        </Text>
+      )}
       {isRunning && turn.slowStartHint ? (
         <Text style={styles.slowHint} testID="chat-process-slow-hint">
           {t('chat.waiting.slowHint')}
@@ -361,19 +393,23 @@ function ChatProcessPanelInner({
       ) : null}
 
       {/* 展开区：DeepSeek 风格左侧细竖线，层次安静清晰 */}
-      {expanded && visibleSteps.length > 0 ? (
+      {expanded && visible.length > 0 ? (
         <View style={styles.body} testID="chat-process-body">
-          {hiddenCount > 0 ? (
+          {canToggle ? (
             <Pressable
               testID="chat-process-show-earlier"
               accessibilityRole="button"
-              onPress={() => setShowEarlier(true)}
+              accessibilityState={{ expanded: showEarlier }}
+              onPress={() => setShowEarlier(open => !open)}
               style={({ pressed }) => [styles.earlierBtn, pressed && { opacity: 0.7 }]}
             >
-              <Text style={styles.earlierText}>{`查看更早的 ${hiddenCount} 个步骤`}</Text>
+              <Ionicons name={showEarlier ? 'chevron-up' : 'list-outline'} size={13} color={colors.textSecondary} />
+              <Text style={styles.earlierText}>{showEarlier
+                ? t('chat.progress.collapse')
+                : t((turn.reportedStepCount ?? 0) > total ? 'chat.progress.recent' : 'chat.progress.expand', { count: total })}</Text>
             </Pressable>
           ) : null}
-          {visibleSteps.map(renderStep)}
+          {visible.map(({ step, repeats }) => renderStep(step, repeats))}
         </View>
       ) : null}
     </View>
@@ -467,12 +503,30 @@ const makeStyles = () => StyleSheet.create({
   },
   earlierBtn: {
     alignSelf: 'flex-start',
-    paddingVertical: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingVertical: 4,
   },
   earlierText: {
-    color: colors.textMuted,
+    color: colors.textSecondary,
     fontSize: 11,
-    textDecorationLine: 'underline',
+  },
+  lastActivity: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.textMuted,
+    marginLeft: 13,
+  },
+  repeatCount: {
+    color: colors.textSecondary,
+    fontSize: 11,
+    fontWeight: weight.strong,
+    fontVariant: ['tabular-nums'],
+  },
+  errorFlag: {
+    color: colors.failed,
+    fontSize: 11,
   },
   thinkingRow: {
     paddingVertical: 1,
@@ -522,7 +576,7 @@ const makeStyles = () => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingVertical: 3,
+    paddingVertical: 6,
     paddingHorizontal: 8,
     borderRadius: radius.item,
     backgroundColor: colors.subtleFill,
@@ -546,7 +600,7 @@ const makeStyles = () => StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
     fontWeight: '400',
-    flexShrink: 0,
+    flexShrink: 1,
   },
   toolTarget: {
     color: colors.text,

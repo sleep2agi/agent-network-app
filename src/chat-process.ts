@@ -12,6 +12,7 @@
 // 纯逻辑，不 import react-native。
 
 import type { HubTask } from './api';
+import { collaborationAction, commandAction } from './chat-tool-action';
 import { t } from './i18n';
 import './i18n-chat';
 import {
@@ -88,6 +89,8 @@ export interface ChatProcessTurn {
   droppedCount: number;
   /** 远程节点累计上报步数（可选，优先于本地仅观察到的步数用于摘要计数）。 */
   reportedStepCount?: number | null;
+  /** Real Hub stage timestamp. Never substitute mount time or a polling tick. */
+  lastStageAtMs?: number | null;
   /** 重启后仅存任务索引、无内存过程明细时为 true，UI 显示「过程记录未保留」。 */
   historyMissing?: boolean;
 }
@@ -188,6 +191,9 @@ export function humanizeToolLabel(
   if (/(?:edit|write|replace|patch|create)_?file|^edit$|^write$|^apply_patch$/.test(lower)) {
     return target ? `${prefix}编辑文件 ${target}` : `${prefix}编辑文件`;
   }
+  if (/^(?:command|command_execution|exec_command)$/.test(lower)) {
+    return prefix + commandAction(data.summary).action;
+  }
   if (/(?:run_?command|bash|shell|exec|terminal)/.test(lower)) {
     return `${prefix}运行命令`;
   }
@@ -197,9 +203,8 @@ export function humanizeToolLabel(
   if (/(?:web_?search|search_?web|fetch_?url|browse)/.test(lower)) {
     return `${prefix}查询资料`;
   }
-  if (/(?:send_?task|send_?message|requirements_|commhub)/.test(lower)) {
-    return `${prefix}同步协作信息`;
-  }
+  const collaboration = collaborationAction(lower);
+  if (collaboration) return prefix + collaboration.action;
 
   const friendly = stripInternalProcessJargon(
     raw
@@ -665,7 +670,7 @@ const KNOWN_TOOL_PREFIX_SET = new Set([
   'write', 'write_file', 'create_file', 'write_to_file',
   'delete', 'delete_file', 'remove_file',
   'move', 'move_file', 'rename_file',
-  'bash', 'shell', 'exec', 'terminal', 'run_command', 'command_execution', 'execute',
+  'bash', 'shell', 'exec', 'terminal', 'command', 'exec_command', 'run_command', 'command_execution', 'execute',
   'grep', 'ripgrep', 'search', 'search_code', 'grep_search', 'find_by_name',
   'glob', 'find', 'list_dir', 'ls', 'listdir',
   'webfetch', 'web_fetch', 'fetch_url', 'fetch', 'web_search', 'search_web', 'browse', 'read_url_content',
@@ -687,7 +692,7 @@ function normalizeCanonicalToolKey(rawTool: string | null): string | null {
   if (/^(?:write|create)(?:_to)?_?file$|^write$/.test(cleaned)) return 'write';
   if (/^(?:delete|remove)_?file$|^delete$|^删除文件$/.test(cleaned)) return 'delete';
   if (/^(?:move|rename)_?file$|^move$|^移动文件$/.test(cleaned)) return 'move';
-  if (/^(?:run_?command|command_execution|bash|shell|exec|terminal|execute)$|^执行命令$/.test(cleaned)) return 'bash';
+  if (/^(?:command|exec_command|run_?command|command_execution|bash|shell|exec|terminal|execute)$|^执行命令$/.test(cleaned)) return 'bash';
   if (/^(?:grep|ripgrep|search|search_?code|grep_?search|find_by_name)$|^搜索内容$/.test(cleaned)) return 'grep';
   if (/^(?:glob|find|list_?dir|ls)$/.test(cleaned)) return 'glob';
   if (/^(?:web_?fetch|fetch_?url|fetch|web_?search|search_?web|browse|read_url_content)$|^网络请求$/.test(cleaned)) return 'web';
@@ -815,6 +820,15 @@ export function formatRemoteToolStepDisplay(
 ): FormattedRemoteToolStep {
   const running = status === 'running';
   const p = running ? '正在' : '';
+  const activity = parsed.canonicalToolKey === 'bash'
+    ? commandAction(parsed.target)
+    : collaborationAction(parsed.rawTool ?? '', parsed.target);
+  if (activity) {
+    const actionLabel = p + activity.action;
+    return activity.target
+      ? { label: actionLabel + ' ' + activity.target, actionLabel, targetLabel: activity.target }
+      : { label: actionLabel, actionLabel };
+  }
   const target = parsed.target;
 
   const pair = (verbWithTarget: string, labelWithoutTarget: string): FormattedRemoteToolStep => {
@@ -841,8 +855,6 @@ export function formatRemoteToolStepDisplay(
       return pair('删除', '删除文件');
     case 'move':
       return pair('移动', '移动文件');
-    case 'bash':
-      return pair('执行', '执行命令');
     case 'grep':
       return pair('搜索', '搜索内容');
     case 'glob':
@@ -858,10 +870,6 @@ export function formatRemoteToolStepDisplay(
   }
 
   if (parsed.rawTool) {
-    const lower = parsed.rawTool.toLowerCase();
-    if (/(?:send_?task|send_?message|requirements_|commhub)/.test(lower)) {
-      return pair('协作', '同步协作信息');
-    }
     const cleanTool = stripInternalProcessJargon(
       parsed.rawTool
         .replace(/^(?:default_api:|mcp_[a-z0-9]+_)/i, '')
@@ -889,6 +897,18 @@ export function formatRemoteToolStepDisplay(
   if (status === 'error') return { label: '工具执行异常' };
   if (status === 'done') return { label: '工具执行完成' };
   return { label: '正在调用工具…' };
+}
+
+/** The name bar and the expanded panel use the same public action, never a raw command. */
+export function formatProcessSubtitle(detail: string, fallback: string): string {
+  const parsed = parseRemoteToolStepDetail(detail);
+  if (parsed.phase === 'plain') return stripInternalProcessJargon(detail, fallback);
+  const status = parsed.phase === 'start' ? 'running' : parsed.phase;
+  const display = formatRemoteToolStepDisplay(parsed, status);
+  // Keep the narrow title bar free of filenames, queries and tool parameters.
+  const action = display.actionLabel ?? display.label;
+  if (status === 'running') return display.targetLabel && !parsed.target ? display.label : action;
+  return (status === 'error' ? '异常 · ' : '完成 · ') + action;
 }
 
 function remoteToolMatchesOpenStart(
@@ -1380,6 +1400,7 @@ export function buildRemoteProcessTurn(input: {
     slowStartHint,
     droppedCount: 0,
     reportedStepCount: effectiveReportedStepCount,
+    lastStageAtMs: parseHubTimestampMs(waiting.stageUpdatedAt) ?? parseHubTimestampMs(task.stage_updated_at),
   };
 }
 
@@ -1437,11 +1458,11 @@ export function formatCompletedSummary(turn: ChatProcessTurn): string {
 }
 
 /** 运行中默认最多露出最近 3 步，其余自动折叠。 */
-export function selectVisibleRunningSteps(
-  steps: readonly ChatProcessStep[],
+export function selectVisibleRunningSteps<T>(
+  steps: readonly T[],
   showAll: boolean,
   limit = VISIBLE_RUNNING_STEPS,
-): { hiddenCount: number; visibleSteps: readonly ChatProcessStep[] } {
+): { hiddenCount: number; visibleSteps: readonly T[] } {
   if (showAll || steps.length <= limit) {
     return { hiddenCount: 0, visibleSteps: steps };
   }
@@ -1449,6 +1470,53 @@ export function selectVisibleRunningSteps(
     hiddenCount: steps.length - limit,
     visibleSteps: steps.slice(steps.length - limit),
   };
+}
+
+export interface ProcessActivityRow {
+  step: ChatProcessStep;
+  repeats: number;
+}
+
+/** Presentation only. Keep each recorded step (including its own duration)
+ * in the turn, and never collapse errors, active calls or distinct targets. */
+export function processActivityRows(turn: ChatProcessTurn, showAll: boolean) {
+  const running = turn.status === 'running';
+  const remote = turn.source === 'remote_stage';
+  const rows: ProcessActivityRow[] = [];
+  let total = 0;
+  let lastTool: ChatProcessStep | null = null;
+  for (const step of turn.steps) {
+    if (remote && step.ephemeral && step.label === turn.headline) continue;
+    total++;
+    if (step.kind === 'tool' && step.status !== 'running') lastTool = step;
+    const prev = rows[rows.length - 1];
+    if (!showAll && remote && step.kind === 'tool' && step.status === 'done'
+      && !step.argsSummary && !step.outputSummary && prev?.step.kind === 'tool'
+      && !prev.step.argsSummary && !prev.step.outputSummary
+      && prev.step.status === 'done' && prev.step.label === step.label) {
+      prev.repeats++;
+      // Use the most recent duration. Adding timings would double-count concurrent work.
+      prev.step = step;
+    } else {
+      rows.push({ step, repeats: 1 });
+    }
+  }
+  const { visibleSteps: visible } = selectVisibleRunningSteps(rows, !running || showAll);
+  return { visible, total, lastTool, canToggle: total > visible.length || showAll };
+}
+
+/** Last observed activity, not an estimate of how much work remains. */
+export function processQuietTime(turn: ChatProcessTurn, nowMs: number): string | null {
+  if (turn.status !== 'running' || turn.source !== 'remote_stage' || !turn.lastStageAtMs
+    || turn.lastStageAtMs < turn.startedAtMs || !turn.steps.some(step => step.kind === 'tool')) return null;
+  const elapsed = nowMs - turn.lastStageAtMs;
+  return elapsed >= 30_000 ? formatDurationSeconds(elapsed) : null;
+}
+
+export function processStepOffset(step: ChatProcessStep, origin: number): string | null {
+  const seconds = Math.floor((step.startedAtMs - origin) / 1000);
+  if (!Number.isFinite(seconds) || seconds < 0) return null;
+  return String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
 }
 
 /** `stdout` 默认仅展示末尾几行，提供「展开全部」切全量。 */

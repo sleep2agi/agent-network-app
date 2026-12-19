@@ -1,5 +1,15 @@
 import { registerTranslations } from './i18n';
 export const chatTranslations = {
+  'chat.progress.times': ['{count} 次', '×{count}'],
+  'chat.progress.lastTime': ['最近 {time}', 'Last {time}'],
+  'chat.progress.elapsed': ['已用 {time}', '{time} elapsed'],
+  'chat.progress.error': ['异常', 'Failed'],
+  'chat.progress.lastError': ['上一步异常 · {label}', 'Last action failed · {label}'],
+  'chat.progress.last': ['上一步 · {label}', 'Last action · {label}'],
+  'chat.progress.quiet': ['已 {time} 没有新进展上报', 'No progress update for {time}'],
+  'chat.progress.expand': ['查看 {count} 条记录', 'Show {count} records'],
+  'chat.progress.recent': ['查看最近 {count} 条记录', 'Show last {count} records'],
+  'chat.progress.collapse': ['收起明细', 'Show summary'],
   'chat.codexIdle.title': ['回复超时', 'Reply timed out'],
   'chat.codexIdle.note': ['Codex 已有 {time}未返回进度。任务可能还在运行，请先确认，避免重复发送。', 'No update from Codex for {time}. The task may still be running. Check the node before sending again.'],
   'chat.codexIdle.minutes': ['{n} 分钟', '{n} min'],
