@@ -9,7 +9,7 @@ const web = await serveExport(process.env.WEB_DIR);
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
 
 function fixture() {
-  const fx = window.__guide = { create: [], sends: [], saves: [], models: [], requests: [], bad: false,
+  const fx = window.__guide = { setupCalls: [], member: new URLSearchParams(location.search).has('asMember'), create: [], sends: [], saves: [], models: [], requests: [], bad: false,
     lose: false, replaced: false, interrupt: false, empty: true, drafts: 0 };
   const ipc = window.__TAURI_INTERNALS__;
   const invoke = ipc.invoke.bind(ipc);
@@ -22,7 +22,14 @@ function fixture() {
   };
   window.__routeOverride = (url, raw, method) => {
     const path = url.pathname;
-    if (path === '/api/auth/me') return { user: { role: 'admin', username: 'tester' }, current_network: 'net-sweep' };
+    if (path === '/api/auth/me') return { user: { role: fx.member ? 'user' : 'admin', username: 'tester' }, current_network: 'net-sweep',
+      networks: [{ network_id: 'net-sweep', member_role: fx.member ? 'member' : 'owner' }] };
+    if (path === '/api/providers/team/guided-setup' && method === 'POST') {
+      const input = JSON.parse(raw);
+      fx.setupCalls.push({ network: url.searchParams.get('network_id'), input });
+      return { ok: true, network_id: 'net-sweep', provider_id: 'team', revision: 8, model: input.model,
+        text: JSON.stringify({ title: '团队模型生成方案', steps: ['选题', '撰写稿件', '排版'] }) };
+    }
     const list = fx.empty ? [] : [
       { alias: '创作助手', node_id: fx.replaced ? 'new' : 'writer', network_id: 'net-sweep', runtime: 'codex-app-server', status: 'idle' },
       { alias: '另一网络', node_id: 'away', network_id: 'elsewhere', status: 'idle' },
@@ -64,6 +71,15 @@ function fixture() {
     }
     if (path === '/mcp' && method === 'POST') {
       const args = JSON.parse(raw).params?.arguments;
+      if (args?.action === 'hub_read') {
+        const p = { id: 'team', label: '开发团队', protocol: 'openai-chat-completions', baseUrl: 'https://api.deepseek.com/v1',
+          enabled: true, revision: 8, models: ['deepseek-flash', 'deepseek-v4-pro'], updated_at: Date.now(), source: 'hub',
+          compatible_runtimes: [], credential_present: true, verification: 'verified' };
+        const catalog = { ok: true, network_id: 'net-sweep', source: 'hub',
+          providers: [p, { ...p, id: 'disabled', enabled: false }, { ...p, id: 'other', label: '市场团队' }] };
+        if (!fx.member && args.provider?.include_guided_setup) catalog.guided_setup_provider_ids = ['team'];
+        return { result: { content: [{ type: 'text', text: JSON.stringify(catalog) }] } };
+      }
       if (args?.action === 'hub_put') {
         const { key, ...input } = args.provider;
         fx.saves.push({ id: args.id, network: args.network_id, credential: key === 'fixture-only-secret', revision: args.revision });
@@ -75,8 +91,8 @@ function fixture() {
   };
 }
 
-async function run(phone) {
-  const viewport = phone ? { width: 390, height: 844 } : { width: 1280, height: 900 };
+async function run(phone, scenario = 'usual') {
+  const viewport = scenario === 'member' ? { width: 320, height: 660 } : phone ? { width: 390, height: 844 } : { width: 1280, height: 900 };
   const ctx = await browser.newContext({ viewport, locale: TEST_LOCALE, ...(phone ? { userAgent: ANDROID_UA, isMobile: true, hasTouch: true } : {}) });
   const page = await ctx.newPage();
   page.setDefaultTimeout(6700);
@@ -91,11 +107,76 @@ async function run(phone) {
     await page.screenshot({ path: out + '/' + name + '.png', animations: 'disabled' });
   };
   try {
-    await page.goto(web.url + '?safeAreaSim=0,0,0,0');
+    await page.goto(web.url + '?safeAreaSim=0,0,0,0' + (scenario === 'member' ? '&asMember=1' : ''));
     await page.waitForFunction(() => !!window.__anetLayoutSweep);
     await page.evaluate(phone => window.__anetLayoutSweep.setScreen({ name: phone ? 'picker' : 'quickCreate' }), phone);
     await el('entry').first().click();
     await el('api').waitFor();
+    await el('savedTab').waitFor();
+    if (scenario === 'member') {
+      await el('savedTab').click();
+      await el('key').waitFor();
+      assert.equal(await el('manage-keys').count() + await el('manage-providers').count(), 0);
+      await el('next').click();
+      await page.locator('[role=alert]').first().waitFor();
+      assert.equal(await page.evaluate(() => window.__guide.setupCalls.length), 0);
+      await el('api').click();
+      await el('minimax').click();
+      await screenshot('narrow-member');
+      assert.deepEqual(errors, []);
+      console.log('PASS member, older Hub with no shared inference, no administrative actions');
+      return;
+    }
+    if (scenario === 'hub') {
+      await el('savedTab').click();
+      assert.equal(await el('key').count(), 0);
+      await el('choose-saved').click();
+      assert.equal(await el('saved-disabled').count(), 0);
+      await el('saved-other').click();
+      await el('key').fill('personal-fixture');
+      await el('choose-saved').click();
+      await el('saved-team').click();
+      assert.equal(await el('key').count(), 0);
+      await el('choose-model').click();
+      await el('model-1').click();
+      await screenshot('desktop-saved');
+      await el('next').click();
+      await el('publish').click();
+      assert.equal(await page.evaluate(() => window.__guide.setupCalls.length), 0);
+      await el('next').click();
+      await el('title').waitFor();
+      assert.equal(await el('title').inputValue(), '团队模型生成方案');
+      const calls = await page.evaluate(() => window.__guide.setupCalls);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].network, 'net-sweep');
+      assert.equal(calls[0].input.model, 'deepseek-v4-pro');
+      assert.deepEqual(Object.keys(calls[0].input).sort(), ['goal', 'kind', 'language', 'model', 'revision']);
+      assert.deepEqual(errors, []);
+      console.log('PASS saved provider selection, explicit generate, only scoped fields forwarded');
+      return;
+    }
+    await el('manage-providers').waitFor();
+    if (phone) {
+      await el('manage-providers').click();
+      await page.getByTestId('hub-providers-real').waitFor();
+      await page.getByTestId('hub-providers-real').getByRole('button', { name: '返回', exact: true }).click();
+      await el('manage-keys').click();
+      await page.getByTestId('hub-tokens-real').waitFor();
+      await page.getByTestId('pane-back').last().click();
+      await el('savedTab').waitFor();
+      await el('key').fill('only-here');
+      await el('minimax').click();
+      assert.equal(await el('key').inputValue(), '');
+      assert.match(await el('choose-model').innerText(), /MiniMax-M4/);
+      await el('advanced').click();
+      assert.equal(await el('base').inputValue(), 'https://api.minimax.cn/anthropic/v1');
+      await el('advanced').click();
+      await el('more').click();
+      await el('dashscope').waitFor();
+      await el('more').click();
+    } else {
+      await screenshot('desktop-providers');
+    }
     if (phone) {
       await screenshot('phone-model');
       await el('skip').click();
@@ -224,4 +305,4 @@ async function run(phone) {
     throw error;
   } finally { await ctx.close(); }
 }
-try { await run(true); await run(false); } finally { await browser.close(); web.close(); }
+try { await run(true); await run(false); await run(false, 'hub'); await run(true, 'member'); } finally { await browser.close(); web.close(); }

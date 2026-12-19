@@ -1,11 +1,12 @@
 // The model can only suggest text. Hosts, credentials, assignees and writes come
 // exclusively from explicit choices in the client.
 import { isValidHubProviderModelId, sanitizeHubProviderKey, type HubProviderProtocol } from './hub-provider-management';
+import type { SetupSource, SavedSetup } from './setup-providers';
 import type { HubNode, Session } from './api';
 import { t } from './i18n';
 import './i18n-guided-setup';
 
-export type SetupModel = { protocol: HubProviderProtocol; baseUrl: string; model: string; key: string };
+export type SetupModel = { source?: SetupSource; saved?: SavedSetup; protocol: HubProviderProtocol; baseUrl: string; model: string; key: string };
 export type Plan = { title: string; goal: string; steps: string[] };
 export type Target = { id: string; alias: string; runtime?: string | null };
 export const recipes = ['publish', 'dev', 'research', 'organize'] as const;
@@ -40,6 +41,7 @@ export function localHttp(u: URL, allowLan: boolean): boolean {
 }
 
 export function normalizeModel(raw: SetupModel): SetupModel | null {
+  if (raw.saved?.viaHub && raw.key) return null;
   const key = sanitizeHubProviderKey(raw.key);
   const model = raw.model.trim();
   const address = raw.baseUrl.trim();
@@ -56,11 +58,14 @@ export function normalizeModel(raw: SetupModel): SetupModel | null {
         break;
       }
     }
-    return { protocol: raw.protocol, baseUrl: u.origin + (path || '/v1'), model, key };
+    if (raw.protocol === 'anthropic-messages' && path.endsWith('/anthropic')) path += '/v1';
+    return { protocol: raw.protocol, baseUrl: u.origin + (path || '/v1'), model, key,
+      ...(raw.saved ? { saved: raw.saved } : {}), ...(raw.source ? { source: raw.source } : {}) };
   } catch { return null; }
 }
 
 export function modelRequest(m: SetupModel, prompt: string, maxTokens: number) {
+  if (m.saved?.viaHub) throw new Error('invalid_input');
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   const anthropic = m.protocol === 'anthropic-messages';
   if (anthropic) headers['anthropic-version'] = '2023-06-01';
