@@ -13,7 +13,6 @@ import {
   describeFailure,
   formatDuration,
   formatLatency,
-  groupHealth,
   latencyTone,
   nextConnectedSince,
   serverOverviewScopeNote,
@@ -36,18 +35,15 @@ import './i18n-hub-token-management';
 // 「303 在线 Agents」大卡 + 三行信息,其余全空;而 303 是**全部已注册**会话数,不是在线数
 // (见 server-stats.ts 顶部)。现在这一屏回答四件事:
 //   1. 网络里的 agent 状态(在线/总数、工作中、异常、离线 —— 点卡片进列表并按该状态筛选);
-//   2. 各分组的在线比例(与 Agent 列表同一份分组,点一行进列表并筛到该组);
-//   3. 连接本身(地址、hub 版本、网络 id、实测延迟、已连接多久;断开时给原因和重试);
-//   4. 常用入口(节点管理 / 新建节点 / 定时任务 / 事件与日志),复用已有的屏。
-//   5. 「机器」(#618):节点所在每台机器的 CPU / 内存 / 磁盘水位(host-levels.ts 定规则,点一台进该机器的守护进程管理页;没有 daemon 时退回节点列表筛到它)。
-// 概况横跨整屏。宽屏下方分两栏:左 = 机器 + 分组,右 = 操作 + 连接。
+//   2. 连接本身(地址、hub 版本、网络 id、实测延迟、已连接多久;断开时给原因和重试);
+//   3. 常用入口(节点管理 / 新建节点 / 定时任务 / 事件与日志),复用已有的屏。
+//   4. 「机器」(#618):节点所在每台机器的 CPU / 内存 / 磁盘水位(host-levels.ts 定规则,点一台进该机器的守护进程管理页;没有 daemon 时退回节点列表筛到它)。
+// 概况横跨整屏。宽屏下方分两栏:左 = 机器,右 = 操作 + 连接。
 // 窄屏先放管理入口,避免机器列表把 Provider 等操作埋到页面底部。
 // 机器放主栏:三根条要横向长度才读得出差别,右栏 ~440px 放三列条每列不到 100px。
 
 /** 两栏的最小内容宽度(dp)。按本屏自身宽度判断,不按窗口 —— 桌面端它旁边还有侧栏。 */
 export const WIDE_MIN = 760;
-/** 分组默认显示的行数;更多的折叠在「全部 N 个分组」后面。 */
-const GROUPS_COLLAPSED = 8;
 
 // 「已连接多久」的起点按服务器地址记在模块里:切走再回到这一页不应该从零开始计时。
 const connectedSinceByServer = new Map<string, number | null>();
@@ -71,7 +67,7 @@ export default function ServerScreen({
   cfg: HubConfig;
   /** 事件与日志。 */
   onOpenLogs?: () => void;
-  /** 点状态卡片 / 分组行:进 Agent 列表并带上筛选。 */
+  /** 点状态卡片:进 Agent 列表并带上筛选。 */
   onOpenAgents?: (filter: AgentListFilter) => void;
   /** 节点管理(不带筛选的列表)。 */
   onOpenNodes?: () => void;
@@ -101,7 +97,6 @@ export default function ServerScreen({
   const [retrying, setRetrying] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [width, setWidth] = useState(0);
-  const [allGroups, setAllGroups] = useState(false);
   const [scopeOpen, setScopeOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   // #649:地址默认打码。只放在本屏的 state 里:离开这一屏(组件卸载)就回到打码;切服务器也收回。
@@ -222,8 +217,6 @@ export default function ServerScreen({
 
   const stats = summarize(sessions);
   const cards = statusCards(stats, language);
-  const groups = groupHealth(sessions);
-  const shownGroups = allGroups ? groups : groups.slice(0, GROUPS_COLLAPSED);
   const host = displayHubAddress(cfg.serverUrl, revealHost);
   const wide = width >= WIDE_MIN;
   const hasData = sessions.length > 0;
@@ -338,48 +331,6 @@ export default function ServerScreen({
             <HostRow key={h.hostname} host={h} wide={wide} first={false} onPress={hostPressable ? () => openHost(h) : undefined} />
           ))
           : null}
-      </View>
-    </View>
-  ) : null;
-
-  const groupPanel = groups.length ? (
-    <View style={styles.section}>
-      <View style={styles.sectionHead}>
-        <Text style={styles.sectionTitle}>{t('server.groups')}</Text>
-        <Text style={styles.sectionMeta}>{t('server.groupSummary', { n: groups.length })}</Text>
-      </View>
-      <View style={styles.panel} testID="server-groups">
-        {shownGroups.map((g, i) => (
-          <Pressable
-            key={g.title}
-            testID={`server-group-${g.title}`}
-            accessibilityRole="button"
-            accessibilityLabel={`${g.title} ${t('server.online', { online: g.online, total: g.total })}`}
-            disabled={!onOpenAgents}
-            onPress={() => onOpenAgents?.({ group: g.title })}
-            style={({ pressed }) => [styles.groupRow, i > 0 && styles.groupRowBorder, pressed && styles.pressedRow]}
-          >
-            <Text style={styles.groupName} numberOfLines={1}>{g.title}</Text>
-            <View style={styles.groupTrack}>
-              {g.online > 0 ? (
-                <View style={[styles.groupFill, { width: `${Math.max(2, Math.round(g.ratio * 100))}%`, backgroundColor: colors.running }]} />
-              ) : null}
-            </View>
-            <Text style={styles.groupCount}>
-              <Text style={styles.groupOnline}>{g.online}</Text>
-              <Text>{`/${g.total}`}</Text>
-            </Text>
-          </Pressable>
-        ))}
-        {groups.length > GROUPS_COLLAPSED ? (
-          <Pressable
-            testID="server-groups-toggle"
-            onPress={() => setAllGroups(v => !v)}
-            style={({ pressed }) => [styles.groupRow, styles.groupRowBorder, styles.groupMore, pressed && styles.pressedRow]}
-          >
-            <Text style={styles.linkText}>{allGroups ? t('server.collapse') : t('server.allGroups', { n: groups.length })}</Text>
-          </Pressable>
-        ) : null}
       </View>
     </View>
   ) : null;
@@ -560,11 +511,10 @@ export default function ServerScreen({
         </View>
       ) : null}
       {overview}
-      {wide ? (
+      {wide && hostPanel ? (
         <View style={styles.columns} testID="server-two-column">
           <View style={styles.colMain}>
             {hostPanel}
-            {groupPanel}
           </View>
           <View style={styles.colSide}>
             {actionPanel}
@@ -578,7 +528,6 @@ export default function ServerScreen({
           {connection}
           {switcher}
           {hostPanel}
-          {groupPanel}
         </View>
       )}
     </ScrollView>
@@ -851,10 +800,6 @@ const makeStyles = () =>
       paddingVertical: spacing.sm,
     },
     groupRowBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-    groupName: { color: colors.text, fontSize: type.body, width: 88 },
-    groupTrack: { flex: 1, height: 6, borderRadius: radius.pill, backgroundColor: colors.subtleFill, overflow: 'hidden' },
-    groupFill: { height: 6, borderRadius: radius.pill },
-    groupCount: { color: colors.textMuted, fontSize: type.small, minWidth: 52, textAlign: 'right', fontVariant: ['tabular-nums'] },
     groupOnline: { color: colors.text, fontWeight: weight.medium },
     groupMore: { justifyContent: 'center' },
     hostRowWide: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.md, paddingVertical: spacing.md },
