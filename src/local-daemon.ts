@@ -53,6 +53,15 @@ export interface LocalDaemonHubTarget {
   networkId?: string | null;
 }
 
+export type LocalDaemonIdentity = Pick<LocalDaemonScan,
+  'supported' | 'daemonName' | 'profileExists' | 'nodeId' | 'hostname' | 'localDaemonIds'>;
+
+/** Quick create needs the local identity only. No Hub token or CLI probes. */
+export const readLocalDaemonIdentity = async (): Promise<LocalDaemonIdentity> => {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return JSON.parse(await invoke<string>('local_daemon_scan_for_hub', { identityOnly: true })) as LocalDaemonIdentity;
+};
+
 export const scanLocalDaemonForHub = async (target?: LocalDaemonHubTarget | null): Promise<LocalDaemonScan> => {
   const { invoke } = await import('@tauri-apps/api/core');
   return JSON.parse(await invoke<string>('local_daemon_scan_for_hub', {
