@@ -79,8 +79,8 @@ function fixture() {
           enabled: true, revision: 8, models: ['deepseek-flash', 'deepseek-v4-pro'], updated_at: Date.now(), source: 'hub',
           compatible_runtimes: [], credential_present: true, verification: 'verified' };
         const catalog = { ok: true, network_id: 'net-sweep', source: 'hub',
-          providers: [p, { ...p, id: 'disabled', enabled: false }, { ...p, id: 'other', label: '市场团队' }] };
-        if (!fx.member && args.provider?.include_guided_setup) catalog.guided_setup_provider_ids = ['team'];
+          providers: fx.noProviders ? [] : [p, { ...p, id: 'disabled', enabled: false }, { ...p, id: 'other', label: '市场团队' }] };
+        if (!fx.member && !fx.noProviders && args.provider?.include_guided_setup) catalog.guided_setup_provider_ids = ['team'];
         return { result: { content: [{ type: 'text', text: JSON.stringify(catalog) }] } };
       }
       if (args?.action === 'hub_put') {
@@ -95,7 +95,7 @@ function fixture() {
 }
 
 async function run(phone, scenario = 'usual') {
-  const viewport = scenario === 'member' ? { width: 320, height: 660 } : phone ? { width: 390, height: 844 } : { width: 1280, height: 900 };
+  const viewport = scenario === 'member' || scenario === 'fresh' ? { width: 320, height: 660 } : phone ? { width: 390, height: 844 } : { width: 1280, height: 900 };
   const ctx = await browser.newContext({ viewport, locale: TEST_LOCALE, ...(phone ? { userAgent: ANDROID_UA, isMobile: true, hasTouch: true } : {}) });
   const page = await ctx.newPage();
   page.setDefaultTimeout(6700);
@@ -104,7 +104,7 @@ async function run(phone, scenario = 'usual') {
   // Same mock Hub, with an HTTPS URL so the opt-in shared model action is available.
   await page.addInitScript({ content: '(' + initScript.toString().replace('http://mock-hub.invalid', 'https://mock-hub.invalid')
     + ')(' + JSON.stringify({ theme: phone ? 'light' : 'dark' }) + '); (' + fixture.toString() + ')();' });
-  if (!phone) await page.addInitScript(() => localStorage.setItem('theme_mode_v1', 'dark'));
+  if (!phone || scenario === 'fresh') await page.addInitScript(() => localStorage.setItem('theme_mode_v1', 'dark'));
   const el = id => page.getByTestId('setup-' + id);
   const screenshot = async name => {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'No horizontal overflow');
@@ -114,9 +114,42 @@ async function run(phone, scenario = 'usual') {
     await page.goto(web.url + '?safeAreaSim=0,0,0,0' + (scenario === 'member' ? '&asMember=1' : ''));
     await page.waitForFunction(() => !!window.__anetLayoutSweep);
     await page.evaluate(phone => window.__anetLayoutSweep.setScreen({ name: phone ? 'picker' : 'quickCreate' }), phone);
+    if (scenario === 'fresh') await page.evaluate(() => { window.__guide.noProviders = true; });
     if (scenario === 'slow') await page.evaluate(() => { window.__guide.hold = true; });
     await el('entry').first().click();
     await el('api').waitFor();
+    if (scenario === 'fresh') {
+      await el('manage-providers').waitFor();
+      await el('manage-keys').waitFor();
+      assert.equal(await el('savedTab').count(), 0);
+      const boundary = await el('next').boundingBox();
+      for (const [id, name] of [['providers', 'Provider 管理'], ['keys', '密钥管理']]) {
+        const link = el('manage-' + id);
+        const rect = await link.boundingBox();
+        assert(rect.y >= 0 && rect.height >= 44 && rect.y + rect.height < boundary.y);
+        assert((await link.getByText(name, { exact: true }).boundingBox()).height < 26);
+        assert(await link.evaluate(node => {
+          const { left, top, width, height } = node.getBoundingClientRect();
+          return node.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+        }));
+      }
+      await el('minimax').click();
+      assert.match(await el('choose-model').innerText(), /MiniMax-M4/);
+      assert.equal(await el('base').count(), 0);
+      await screenshot('fresh-narrow');
+      await el('manage-providers').click();
+      await page.getByTestId('hub-providers-real').waitFor();
+      // An owner added a provider. The guide should pick it up without relaunching.
+      await page.evaluate(() => { window.__guide.noProviders = false; });
+      await page.getByTestId('hub-providers-real').getByRole('button', { name: '返回', exact: true }).click();
+      await el('savedTab').click();
+      await el('choose-saved').waitFor();
+      assert.equal(await el('key').count(), 0);
+      assert.equal(await page.evaluate(() => window.__guide.setupCalls.length + window.__guide.models.length), 0);
+      assert.deepEqual(errors, []);
+      console.log('PASS first-run 320px owner, visible shortcuts and newly available Hub provider');
+      return;
+    }
     if (scenario === 'slow') {
       await page.waitForFunction(() => !!window.__guide.resume);
       await el('minimax').click();
@@ -137,6 +170,9 @@ async function run(phone, scenario = 'usual') {
       await el('savedTab').click();
       await el('key').waitFor();
       assert.equal(await el('manage-keys').count() + await el('manage-providers').count(), 0);
+      const hint = page.getByText(/请联系网络所有者/);
+      await hint.waitFor();
+      assert((await hint.boundingBox()).y < (await el('key').boundingBox()).y);
       await el('next').click();
       await page.locator('[role=alert]').first().waitFor();
       assert.equal(await page.evaluate(() => window.__guide.setupCalls.length), 0);
@@ -336,4 +372,4 @@ async function run(phone, scenario = 'usual') {
     throw error;
   } finally { await ctx.close(); }
 }
-try { await run(true); await run(false); await run(false, 'hub'); await run(true, 'member'); await run(true, 'slow'); } finally { await browser.close(); web.close(); }
+try { await run(true); await run(false); await run(false, 'hub'); await run(true, 'member'); await run(true, 'slow'); await run(true, 'fresh'); } finally { await browser.close(); web.close(); }

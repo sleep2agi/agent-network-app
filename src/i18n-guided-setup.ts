@@ -54,7 +54,7 @@ registerTranslations({
   'setup.manage.providersHint': ['添加服务商和模型', 'Add a provider or model'],
   'setup.manage.keys': ['密钥管理', 'Key vault'],
   'setup.manage.keysHint': ['保存或更新密钥', 'Store or update a key'],
-  'setup.askOwner': ['需要共享配置时，请联系网络所有者管理 Provider 和密钥。', 'Ask the network owner to manage shared providers and keys.'],
+  'setup.askOwner': ['请联系网络所有者配置共享服务商和密钥。', 'Ask the network owner to manage shared providers and keys.'],
   'setup.retryList': ['未能读取已配置的服务商，点此重试', 'Could not load saved providers. Retry'],
   'setup.hubKey': ['由 Hub 连接 {host}。使用已保存的密钥，无需再填。', 'Your Hub connects to {host} with its saved key.'],
   'setup.hubOwnKey': ['已填好地址与模型。此配置暂不支持由 Hub 代用密钥，确认 {host} 可信后再填个人 API Key。', 'Endpoint and model selected. A shared key is unavailable. Only enter a personal API key if you trust {host}.'],
