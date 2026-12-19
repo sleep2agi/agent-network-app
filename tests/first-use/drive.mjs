@@ -46,6 +46,14 @@ function fixture({ state, theme, freshDesktop }) {
       networks: [{ network_id, member_role: viewer ? 'viewer' : member ? 'member' : 'owner', agent_access: restricted ? 'granted' : 'all' }] };
     if (path === '/api/status') return { ok: true, sessions };
     if (path === '/api/nodes') return { ok: true, nodes: sessions };
+    if (state === 'hub' && path === '/mcp' && method === 'POST') {
+      const action = JSON.parse(body).params?.arguments?.action;
+      if (action === 'hub_read') {
+        const catalog = { ok: true, network_id, source: 'hub', providers: [] };
+        return { result: { content: [{ type: 'text', text: JSON.stringify(catalog) }] } };
+      }
+      if (action === 'hub_put') fx.writes++;
+    }
     if (path === '/api/host-supervisors') return { ok: true, daemons: [] };
     if (path === '/api/requirements' && method === 'POST') fx.writes++;
     if (path === '/api/task' && method === 'POST') {
@@ -166,6 +174,8 @@ async function run(state, width, height, theme) {
       await el('setup-add-agent').waitFor();
       if (!phone) {
         await el('first-message-route').waitFor();
+        await el('tour-jump-provider').waitFor();
+        await el('tour-jump-keys').waitFor();
         await el('tour-next').click();
         await page.locator('[data-testid="desktop-tour-spot"][data-step="create"]').waitFor();
         await shot('-tour');
@@ -209,6 +219,14 @@ async function run(state, width, height, theme) {
         await el('desktop-tour-help').click();
         await el('tour-next').click();
         await page.locator('[data-testid="desktop-tour-spot"][data-step="invite"]').waitFor();
+        await el('tour-back').click();
+        await el('tour-jump-keys').click();
+        await el('tour-owner-hint').filter({ hasText: '网络所有者' }).waitFor();
+        assert.equal(await page.locator('[data-testid^="tour-open-"]').count(), 0);
+        await shot('-keys');
+        await el('tour-back').click();
+        await el('tour-owner-hint').filter({ hasText: '接入新服务' }).waitFor();
+        assert.equal(await page.locator('[data-testid^="tour-open-"]').count(), 0);
         await page.keyboard.press('Escape');
       }
       await shot();
@@ -218,6 +236,36 @@ async function run(state, width, height, theme) {
       await el('first-message-route').waitFor({ state: 'detached' });
       await chat();
       await el('chat-starter-empty').waitFor();
+    } else if (state === 'hub') {
+      await chat();
+      const input = page.locator('textarea:visible').first();
+      await input.fill('不要发送这段草稿');
+      await el('desktop-tour-help').click();
+      await el('tour-jump-provider').waitFor();
+      await shot('-jump');
+      await el('tour-jump-provider').click();
+      await el('tour-open-providers').waitFor();
+      await shot('-provider');
+      await el('tour-open-providers').click();
+      await el('hub-providers-real').waitFor();
+      assert.match(await el('server-nav-hubTokens').innerText(), /密钥库/);
+      assert.match(await el('server-nav-hubEnv').innerText(), /密钥授权/);
+      await el('desktop-tour-help').click();
+      await el('tour-next').click();
+      await el('tour-open-tokens').waitFor();
+      await shot('-vault');
+      await el('tour-open-tokens').click();
+      await el('hub-tokens-real').waitFor();
+      await el('desktop-tour-help').click();
+      await el('tour-next').click();
+      await el('tour-next').click();
+      await el('tour-open-env').click();
+      await el('hub-secrets-pane').waitFor();
+      await el('desktop-rail-agents').click();
+      await chat();
+      assert.equal(await input.inputValue(), '不要发送这段草稿');
+      assert.deepEqual(await sends(), []);
+      assert.equal(await page.evaluate(() => window.__tips.writes), 0);
     } else if (state === 'viewer') {
       await chat();
       await page.getByText(/账号只能查看对话/).waitFor();
@@ -257,7 +305,17 @@ async function run(state, width, height, theme) {
                 && (a.left >= b.right || a.right <= b.left || a.bottom <= b.top || a.top >= b.bottom);
             });
             await shot('-tour');
-            for (let i = 0; i < 5 && await el('tour-next').isVisible(); i++) await el('tour-next').click();
+            const seen = [];
+            for (let i = 0; i < 7 && await el('tour-next').isVisible(); i++) {
+              const step = await el('desktop-tour-spot').getAttribute('data-step');
+              seen.push(step);
+              if (step === 'providers' || step === 'tokens') {
+                await el('tour-open-' + step).waitFor();
+                await shot('-' + step);
+              }
+              await el('tour-next').click();
+            }
+            assert.deepEqual(seen.slice(-3), ['tasks', 'providers', 'tokens']);
             await el('desktop-tour').waitFor({ state: 'detached' });
             await page.setViewportSize({ width, height });
             assert.equal((await sends()).length, 0);
@@ -299,6 +357,7 @@ async function run(state, width, height, theme) {
 
 try {
   if (!process.env.CASE || process.env.CASE === 'entry') await run('entry', 960, 650, 'light');
+  if (!process.env.CASE || process.env.CASE === 'hub') await run('hub', 1280, 842, 'light');
   for (const state of ['empty', 'ready', 'restricted', 'other']) {
     if (process.env.CASE && process.env.CASE !== state) continue;
     if (state === 'other') {

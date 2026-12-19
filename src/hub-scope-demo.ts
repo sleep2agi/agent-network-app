@@ -23,8 +23,8 @@ export type HubScreen = 'hubSkills' | 'hubTokens' | 'hubEnv' | 'hubProviders';
 
 export const HUB_NAV: readonly { section: HubSection; screen: HubScreen; labelKey: string }[] = [
   { section: 'skills', screen: 'hubSkills', labelKey: 'server.hub.skills' },
-  { section: 'tokens', screen: 'hubTokens', labelKey: 'server.hub.tokens' },
-  { section: 'env', screen: 'hubEnv', labelKey: 'server.hub.env' },
+  { section: 'tokens', screen: 'hubTokens', labelKey: 'hubToken.entryVault' },
+  { section: 'env', screen: 'hubEnv', labelKey: 'hubToken.entryGrant' },
   { section: 'providers', screen: 'hubProviders', labelKey: 'server.hub.providers' },
 ];
 
