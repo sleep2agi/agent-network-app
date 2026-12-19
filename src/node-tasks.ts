@@ -2,6 +2,7 @@
 // 纯函数,hub 的 /api/tasks?to_name=<alias> 行进来,分成「正在运行」与「等待队列」两组;
 // 终态(replied/failed/cancelled/timeout…)不显示 —— 那是聊天时间线的事。
 import type { HubTask } from './api';
+import { readQueueReceipt, type TaskQueueReceipt } from './task-queue-receipt';
 
 /** hub 侧 tasks.status 里表示「已经到节点手上、还没结束」的值(server/src 实测词汇)。 */
 export const RUNNING_STATUSES = new Set(['delivered', 'acked', 'running', 'in_progress', 'started']);
@@ -25,6 +26,13 @@ export interface NodeTaskRow {
   priority?: string;
   runtimeSubmittedAt?: string;
   consumedAt?: string;
+  queue?: TaskQueueReceipt;
+  stage?: HubTask['stage'];
+  detail?: string;
+  stepCount?: number;
+  stageUpdatedAt?: string;
+  deliveredAt?: string;
+  threadId?: string;
 }
 
 export interface NodeTaskPartition {
@@ -42,7 +50,7 @@ export function summarizeTask(content?: string, max = 140): string {
 
 /** 这条任务在节点侧最后一次有动静的时间;hub 各时间戳同格式,按字符串比即可。 */
 export function latestActivity(t: HubTask): string | undefined {
-  const all = [t.created_at, t.delivered_at, t.started_at, t.runtime_submitted_at, t.consumed_at]
+  const all = [t.created_at, t.delivered_at, t.started_at, t.runtime_submitted_at, t.consumed_at, t.stage_updated_at]
     .filter((v): v is string => typeof v === 'string' && v.length > 0)
     .map(v => v.replace('T', ' ').slice(0, 19));
   return all.length ? all.sort()[all.length - 1] : undefined;
@@ -63,6 +71,13 @@ function toRow(t: HubTask, since?: string): NodeTaskRow | null {
     priority: t.priority,
     runtimeSubmittedAt: t.runtime_submitted_at,
     consumedAt: t.consumed_at,
+    deliveredAt: t.delivered_at,
+    threadId: typeof t.thread_id === 'string' && /^[\w.:-]{1,256}$/.test(t.thread_id.trim()) ? t.thread_id.trim() : undefined,
+    stage: t.stage,
+    stageUpdatedAt: t.stage_updated_at ?? undefined,
+    detail: t.detail ?? undefined,
+    stepCount: t.step_count ?? undefined,
+    queue: readQueueReceipt(t),
   };
 }
 
@@ -72,7 +87,11 @@ export function partitionNodeTasks(tasks: readonly HubTask[] | undefined | null)
   const queue: NodeTaskRow[] = [];
   for (const t of tasks ?? []) {
     const status = (t?.status ?? '').toLowerCase();
-    if (RUNNING_STATUSES.has(status)) {
+    const receipt = readQueueReceipt(t);
+    if (receipt) {
+      const row = toRow(t, receipt.queued_at);
+      if (row) queue.push(row);
+    } else if (RUNNING_STATUSES.has(status)) {
       const row = toRow(t, t.started_at ?? t.delivered_at ?? t.created_at);
       if (row) running.push(row);
     } else if (QUEUED_STATUSES.has(status)) {

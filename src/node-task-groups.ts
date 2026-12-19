@@ -7,6 +7,7 @@
 //   - recent:最近结束的任务(终态),按结束时间倒序,只取前 N 条,给人看「刚干完什么」。
 // 纯函数,不 import react-native。
 import type { HubTask } from './api';
+import { readQueueReceipt } from './task-queue-receipt';
 import { partitionNodeTasks, summarizeTask, RUNNING_STATUSES, QUEUED_STATUSES, type NodeTaskPartition, type NodeTaskRow } from './node-tasks';
 
 /** hub tasks.status 里表示「已经结束」的值。 */
@@ -38,7 +39,7 @@ export function groupNodeTasks(tasks: readonly HubTask[] | undefined | null, ali
     const status = (t.status ?? '').toLowerCase();
     const isOpen = RUNNING_STATUSES.has(status) || QUEUED_STATUSES.has(status);
     if (isOpen && isSelfTask(t, alias)) selfOpenTasks.push(t);
-    else if (isOpen) open.push(t);
+    else if (isOpen || readQueueReceipt(t)?.phase === 'not_started') open.push(t);
     else if (TERMINAL_STATUSES.has(status)) done.push(t);
   }
   const { running, queue } = partitionNodeTasks(open);
