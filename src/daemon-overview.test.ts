@@ -193,6 +193,11 @@ ck('section: phone label is refresh, desktop keeps probe; full-status version; o
   section.includes("canScan ? 'daemon.overview.probe' : 'daemon.overview.refresh'") && section.includes('sessions?.find(row => row.alias === alias)?.version') && section.includes('daemon-overview-offline') && section.includes('daemon-overview-gaps-unchecked'));
 ck('phone status line says Refresh, not Probe', section.includes("canScan ? 'daemon.overview.reported' : 'daemon.overview.reportedReadonly'") && t('daemon.overview.reportedReadonly').includes('刷新') && t('daemon.overview.demoNoteReadonly').includes('刷新'));
 ck('screen passes the merged offline state to the overview', screen.includes('offline={isDaemonOffline(daemonStatus)}') && screen.includes('daemonPresence('));
+ck('offline detail has selectable local checks, never promises stale creation readiness',
+  section.includes('!model.offline || model.gaps.length > 0') &&
+  section.includes("!model.offline && model.capability === 'ready'") &&
+  section.includes("const OFFLINE_CHECKS = 'anet daemon list\\nanet node ls\\nanet doctor';") &&
+  section.includes('testID="daemon-offline-checks"') && section.includes("copy('offline-checks', OFFLINE_CHECKS)"));
 
 const quiet = JSON.stringify(readiness);
 ck('readiness result does not echo a secret-shaped field', !quiet.includes('apiKey') && !quiet.includes('sk-'));

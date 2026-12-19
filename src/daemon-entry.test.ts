@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { setLanguagePreference, t } from './i18n';
 import './i18n-daemon';
-import { daemonEntryTarget } from './daemon-entry';
+import { daemonEntryTarget, daemonFleet, heartbeatLabel, indexDaemonChildren } from './daemon-entry';
 
 let passed = 0;
 let total = 0;
@@ -37,8 +37,42 @@ ck('old hub is unsupported; other failures stay errors', daemonEntryTarget({ ok:
   && daemonEntryTarget({ ok: false }).kind === 'error');
 
 setLanguagePreference('zh');
+const fleet = daemonEntryTarget({ ok: true, daemons: [
+  { daemon_node_id: 'd1', alias: 'Studio', hostname: 'shared', online: false, can_create_nodes: true },
+  { daemon_node_id: 'd2', alias: 'Lab', hostname: 'shared', online: true, can_create_nodes: false,
+    agent_node_version: '2.5.6', last_seen_at: '2026-12-01 09:25:00' },
+  { daemon_node_id: 'd3', alias: 'Archive', online: null },
+] });
+const nodes = [
+  ...['d1', 'd2', 'd3'].map(node_id => ({ node_id, role: 'host_supervisor', alias: node_id, lifecycle_daemon_node_id: null })),
+  { node_id: 'a', alias: 'Editor', node_name: '编辑', lifecycle_daemon_node_id: 'd1' },
+  { node_id: 'a', alias: 'Editor', lifecycle_daemon_node_id: 'd1' },
+  { node_id: 'd2', alias: 'Lab', lifecycle_daemon_node_id: 'd2' },
+  { node_id: 'b', alias: 'Unmanaged', hostname: 'shared', lifecycle_daemon_node_id: null },
+];
+const children = indexDaemonChildren(nodes);
+ck('child IDs counted once, excluding self or merely sharing a hostname',
+  children.get('d1')?.length === 1 && children.get('d2')?.length === 0);
+ck('no lifecycle data is not a known zero', !indexDaemonChildren([{ node_id: 'd1', role: 'host_supervisor' }]).has('d1'));
+if (fleet.kind !== 'choose') throw new Error('expected a fleet');
+const all = daemonFleet(fleet.daemons, children, 'all', '');
+ck('counts do not conflate unreported and offline', all.counts.all === 3 && all.counts.online === 1
+  && all.counts.offline === 1 && all.counts.unknown === 1);
+ck('stable presence order, explicit creation restriction only on live row',
+  all.matches.map(d => d.alias).join(',') === 'Lab,Studio,Archive' && all.matches[0].blocked && !all.matches[1].blocked);
+ck('search by host, version, managed alias or display name without changing ownership',
+  daemonFleet(fleet.daemons, children, 'online', ' SHARED ').matches.length === 1 &&
+  ['EditOR', '编辑'].every(q => daemonFleet(fleet.daemons, children, 'offline', q).matches[0]?.id === 'd1') &&
+  daemonFleet(fleet.daemons, children, 'all', '2.5.6').matches[0]?.id === 'd2' &&
+  daemonFleet(fleet.daemons, children, 'all', 'unmanaged').matches.length === 0);
+ck('late refresh never jumps from list to a machine', daemonEntryTarget({ ok: true, daemons: [row('one')] }, false).kind === 'choose');
+const now = Date.parse('2026-12-01T09:27:00Z');
+ck('Hub stamps are UTC, future and missing readings do not say just now',
+  heartbeatLabel(all.matches[0].lastSeen, now, t) === '2 分钟前' &&
+  heartbeatLabel(0, now, t) === '—' && heartbeatLabel(now + 125000, now, t) === '—');
 ck('zh entry copy names the management page', t('daemon.entry.choose').includes('管理页') && t('server.integrations.daemon') === 'Daemon' && t('daemon.entry.loading').includes('守护进程'));
 setLanguagePreference('en');
+ck('English age labels', heartbeatLabel(now - 86400000, now, t) === '1 d ago');
 ck('en entry copy names the management page', t('daemon.entry.choose').includes('management page') && t('daemon.entry.missing').includes('has not reported'));
 setLanguagePreference('system');
 
