@@ -206,7 +206,7 @@ export default function StudioOrganization({ org, members, expanded, selected, o
                 style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [s.row, s.person, { width: gridWidth },
                   (pressed || hovered || selected === person.nodeId) && { backgroundColor: P.cardElevatedBg }]}>
                 <View style={[s.avatar, { backgroundColor: doing ? P.emeraldSoft : P.blueSoft }]}>
-                  <Text style={{ color: doing ? P.emerald : color, fontWeight: '700' }}>{Array.from(person.displayName)[0]}</Text>
+                  <Text style={{ color: doing ? P.emerald : color, fontWeight: '600' }}>{Array.from(person.displayName)[0]}</Text>
                   <View style={[s.dot, { position: 'absolute', bottom: 1, right: 1, backgroundColor: status(person) }]} />
                 </View>
                 <View style={[s.fill, { gap: 4 }]}>
@@ -238,9 +238,9 @@ const s = StyleSheet.create({
   person: { paddingHorizontal: 10, paddingVertical: 9, borderRadius: radius.item, backgroundColor: P.topbarBg },
   avatar: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: radius.control },
   btn: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 34, paddingHorizontal: 12, borderRadius: radius.item },
-  name: { fontSize: 15, color: P.textBright, fontWeight: '700' },
+  name: { fontSize: 15, color: P.textBright, fontWeight: '600' },
   label: { fontSize: 13, color: P.text, fontWeight: '600' },
-  count: { fontSize: 20, fontWeight: '700', fontVariant: ['tabular-nums'], color: P.textBright },
+  count: { fontSize: 20, fontWeight: '600', fontVariant: ['tabular-nums'], color: P.textBright },
   heading: { color: P.textSecondary, fontSize: 12, fontWeight: '600', marginTop: 16, marginBottom: 10 },
   muted: { color: P.textSecondary, fontSize: 12, fontVariant: ['tabular-nums'] },
 });
