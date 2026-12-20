@@ -113,6 +113,7 @@ assert.equal(live.caption, t('call.added'));
 await say('停止任务');
 await say('确认发送');
 assert.ok(live.stopTarget);
+assert.equal(live.taskTitle, '检查构建日志', 'review the original task before stopping a running turn');
 assert.equal(controls.length, 1, 'voice never confirms a stop');
 owned.cancelStop();
 await say('停止任务');

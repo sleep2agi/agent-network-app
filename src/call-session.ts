@@ -17,6 +17,7 @@ export type LiveView = {
   pending: string;
   playbackFailed: boolean;
   task?: CallReceipt;
+  taskTitle?: string;
   // null = the person started speaking before the previous send was
   // reconciled. Never promote those words into an unrelated new request.
   followUp?: CallReceipt | null;
@@ -219,7 +220,10 @@ export class CallSession {
     this.cut();
     this.gate.reset();
     this.lastReply = '';
-    this.patch({ task: undefined, input: 'sending', caption: t('call.sending') });
+    // The stop prompt needs the original instruction even after an amendment.
+    const words = Array.from(pending.trim().replace(/\s+/g, ' '));
+    const taskTitle = words.length > 85 ? words.slice(0, 84).join('') + '…' : words.join('');
+    this.patch({ task: undefined, taskTitle, input: 'sending', caption: t('call.sending') });
     const result = await this.tasks.submit(pending);
     if (this.closed) return;
     this.patch({ input: 'listening', pending: result === 'rejected' ? pending : '' });
