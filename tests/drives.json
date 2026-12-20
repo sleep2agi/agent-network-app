@@ -705,6 +705,10 @@
       "kind": "stub",
       "secs": 35
     },
+    "mobile-org-map/drive.mjs": {
+      "kind": "stub",
+      "secs": 45
+    },
     "phone-org-tab/drive.mjs": {
       "kind": "stub",
       "secs": 40
