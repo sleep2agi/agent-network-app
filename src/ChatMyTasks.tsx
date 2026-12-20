@@ -10,7 +10,7 @@ import { SessionId } from './TaskSessionId';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
-import { colors, spacing, type as size, weight } from './theme';
+import { colors, radius, spacing, type as size, weight } from './theme';
 import './i18n-chat-only-me';
 
 type Props = MyTaskScope & {
@@ -106,7 +106,7 @@ export function ChatMyTasks({ cfg, messages, hasOlder, alias, network, nodeId, c
                 onPress={() => { setOpen(false); onLocate(row.taskId); }}
                 style={({ pressed }) => ({ minHeight: 40, gap: 5, opacity: pressed ? 0.65 : 1 })}>
                 <View style={{ flexDirection: 'row', gap: 7, alignItems: 'center' }}>
-                  <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: color }} />
+                  <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: color }} />
                   <Text style={{ color, fontSize: size.small, fontWeight: weight.strong }}>{t('chat.myTasks.' + state)}</Text>
                   <Text style={{ flex: 1, color: colors.text, fontSize: size.body, fontWeight: weight.strong }} numberOfLines={2}>
                     {summary(item) || t('chat.myTasks.untitled')}
@@ -138,7 +138,7 @@ export function ChatMyTasks({ cfg, messages, hasOlder, alias, network, nodeId, c
               {events.length ? <View testID={'chat-my-history-' + row.taskId} style={{ marginLeft: 14, marginVertical: spacing.xs }}>
                 {events.map((event, i) => (
                   <View key={event + i} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 24 }}>
-                    <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: i === events.length - 1 ? color : colors.border }} />
+                    <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: i === events.length - 1 ? color : colors.border }} />
                     <Text style={{ fontSize: size.small, color: colors.textSecondary, fontVariant: ['tabular-nums'] }}>{event}</Text>
                   </View>
                 ))}
