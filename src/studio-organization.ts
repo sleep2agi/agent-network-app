@@ -46,7 +46,7 @@ export function studioOrganization(org: OrgData | null, members: readonly Studio
     for (const branch of teamPath(team)) {
       branch.people.push(member);
       if (member.status === 'working') branch.working++;
-      if (member.status !== 'offline') branch.online++;
+      if (member.status === 'online' || member.status === 'working') branch.online++;
     }
   }
   for (const team of [...teams.values(), other]) {

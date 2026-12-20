@@ -18,6 +18,9 @@ assert.deepEqual(group.roots.map(t => [t.name, t.people.length]), [['main', 3], 
 assert.equal(group.placements.size, 509);
 assert.equal(group.roots[0].working, 1);
 assert.equal(group.roots[0].online, 2);
+const unknown = studioOrganization(org, [{ ...member('unknown', 'main'), status: 'idle' }], 'Other');
+assert.equal(unknown.roots[0].people.length, 1);
+assert.equal(unknown.roots[0].online, 0);
 assert.equal(group.teams.get('mes')?.direct.length, 1);
 assert.deepEqual(teamPath(group.placements.get('w')!).map(t => t.id), ['main', 'mes', 'line']);
 assert.deepEqual(group.teams.get('line')!.people.map(m => m.nodeId), ['x', 'w']);
