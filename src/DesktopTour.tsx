@@ -194,9 +194,7 @@ export function TourOverlay({ page, en, close, hub }: { page: string; en: boolea
   const { title, body } = tourText(id, en);
   const last = index === steps.length - 1;
   const entry = isEntryPage(page);
-  const accent = dark ? '#f2b777' : '#c67835';
-  const muted = dark ? '#b5bbc6' : '#5c636d';
-  const line = dark ? '#434853' : '#e6e7e9';
+  const { accent, textSecondary: muted, border: line } = colors;
   return (
     <Modal visible transparent animationType="none" onRequestClose={close} accessibilityLabel={title}>
       <div data-testid="desktop-tour" style={{ position: 'fixed', inset: 0, overflow: 'hidden', fontFamily: 'system-ui, sans-serif' }}>
@@ -205,12 +203,14 @@ export function TourOverlay({ page, en, close, hub }: { page: string; en: boolea
             padding: 0 12px; height: 36px; color: ${muted}; background: transparent; border-radius: ${radius.control}px; }
           .anet-tour button:hover { background: ${line}; }
           .anet-tour button:focus-visible { outline: 2px solid ${accent}; outline-offset: 3px; }
-          .anet-tour button.primary { min-width: 82px; color: ${dark ? '#17191e' : '#fff'}; background: ${dark ? '#f4f5f6' : '#20242b'}; }
+          .anet-tour button.primary { min-width: 82px; color: ${colors.onAccent}; background: ${accent}; }
           .anet-tour button.primary:hover { opacity: .88; }
-          .anet-tour button.topic { background: ${dark ? '#303640' : '#f1f3f6'}; color: inherit; }
+          .anet-tour button.topic { background: ${colors.tonalBg}; color: ${accent}; }
           .anet-tour button.topic:hover { background: ${line}; }
           @media (prefers-reduced-motion: no-preference) {
             .anet-tour-spot { transition: top .2s ease, left .2s ease, width .2s ease, height .2s ease; }
+            .anet-tour [aria-live] { animation: tour-content .15s ease-out; }
+            @keyframes tour-content { from { opacity: 0; transform: translateY(3px); } }
           }
         `}</style>
         <div aria-hidden className="anet-tour-spot" data-testid="desktop-tour-spot" data-step={id}
@@ -227,10 +227,9 @@ export function TourOverlay({ page, en, close, hub }: { page: string; en: boolea
             maxWidth: `calc(100vw - ${40 + safe.paddingLeft + safe.paddingRight}px)`,
             maxHeight: `calc(100vh - ${40 + safe.paddingTop + safe.paddingBottom}px)`,
           }),
-          boxSizing: 'border-box', borderRadius: radius.surface, background: dark ? '#21252d' : '#fff', color: dark ? '#f6f7fa' : '#191d23',
-          border: '1px solid ' + (dark ? '#484d57' : '#fff'), boxShadow: '0 16px 52px rgba(10,14,24,.24)',
+          boxSizing: 'border-box', borderRadius: radius.surface, background: colors.card, color: colors.text,
+          border: '1px solid ' + line, boxShadow: '0 16px 52px rgba(10,14,24,.24)',
         }}>
-          <div style={{ height: 6, flexShrink: 0, background: 'linear-gradient(100deg,#f4c276,#e7a361 54%,#c48c70)' }} />
           <div key={id} aria-live="polite" aria-atomic style={{ padding: '18px 23px 15px', minHeight: 0, overflowY: 'auto' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
               <div style={{ flex: 1, color: muted, fontSize: 12, fontWeight: 600 }}>
@@ -239,7 +238,6 @@ export function TourOverlay({ page, en, close, hub }: { page: string; en: boolea
                   {steps.map((key, i) => <span key={key} style={{ height: 4, borderRadius: radius.pill, flex: 1, background: i <= index ? accent : line }} />)}
                 </div>
               </div>
-              <div aria-hidden style={{ fontSize: 33, fontWeight: 750, lineHeight: 1, color: line }}>{String(index + 1).padStart(2, '0')}</div>
             </div>
             <h2 style={{ fontSize: 20, lineHeight: 1.35, margin: '16px 0 7px' }}>{title}</h2>
             <div style={{ fontSize: 14, lineHeight: 1.65, color: muted }}>{body}</div>

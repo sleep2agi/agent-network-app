@@ -107,10 +107,10 @@ export function EntryFrame({ page, busy, back, children, simple = false, address
         <MessageRoute en={en} />
         <View style={{ gap: 8 }}>
           <Text style={{ color: colors.text, fontSize: 21, lineHeight: 29, fontWeight: '600' }}>
-            {en ? 'One place for your Agents' : '在一个工作区指挥多个 Agent'}
+            {en ? 'Meet your first Agent' : '认识你的第一位数字员工'}
           </Text>
           <Text style={{ color: colors.textSecondary, fontSize: 14, lineHeight: 23 }}>
-            {en ? 'Send a task from your phone or computer. The Hub routes it to your chosen Agent and brings the result back to the same chat.' : '从手机或电脑发消息，Hub 会把任务交给你选的 Agent，结果回到同一段对话。'}
+            {en ? 'Choose a computer and an AI tool. Send a task from any device and get the reply in the same chat.' : '选好电脑和 AI 工具，就能从手机或电脑发出任务，在同一段对话中收到回复。'}
           </Text>
         </View>
       </>}
@@ -119,8 +119,13 @@ export function EntryFrame({ page, busy, back, children, simple = false, address
       paddingVertical: tight ? 18 : 28, paddingHorizontal: width < 520 ? 20 : wide ? 36 : 28 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         {back ?? (!wide ? brand : <View />)}
+        {page === 'welcome' && !guide && <Text style={{ flexShrink: 1, fontSize: 13, lineHeight: 18, color: colors.textSecondary }}>
+          {en ? 'Local-first collaboration for Agents' : '本地优先，让 Agent 在这里协作'}
+        </Text>}
         {guide && <Pressable testID="entry-tour-help" accessibilityRole="button" disabled={busy}
-          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', minHeight: 32, gap: 5, opacity: busy || pressed ? 0.5 : 1 })}
+          accessibilityState={{ expanded: tour, disabled: busy }}
+          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 5, paddingHorizontal: 10,
+            borderRadius: radius.pill, backgroundColor: pressed ? colors.railActiveBg : colors.subtleFill, opacity: busy ? 0.5 : 1 })}
           onPress={() => { onGuideOpen?.(); setTour(true); }}>
           <Ionicons name="help-circle-outline" color={colors.accent} size={17} />
           <Text style={{ color: colors.accent, fontSize: 13, fontWeight: '600' }}>{en ? 'Quick tour' : '新手指南'}</Text>
@@ -143,7 +148,7 @@ export function EntryOption({ local, title, detail, disabled, onPress, children 
     onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)}
     style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 86,
       borderRadius: radius.control, padding: 16, borderWidth: 1,
-      backgroundColor: hover && !disabled ? colors.tonalBg : colors.card,
+      backgroundColor: hover && !disabled ? colors.railActiveBg : local ? colors.tonalBg : colors.card,
       borderColor: hover && !disabled ? colors.accent : local ? mixHex(colors.card, colors.accent, 0.5) : colors.border,
       opacity: pressed || (disabled && !local) ? .6 : 1 })}>
     {children ?? <>
