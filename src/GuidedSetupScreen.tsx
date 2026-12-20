@@ -46,6 +46,9 @@ function GuidedSetupFlow(props: GuideProps) {
   const catalog = useSetupDirectory(scope, tool);
   const model = choice === undefined ? initialSetupModel(catalog.directory, scope.networkId ?? '') : choice;
   const [step, setStep] = useState(0);
+  const [showTools, setShowTools] = useState(false);
+  // Planning from a template needs no provider. Keep saved providers selectable without management or retry notices.
+  const showProviderTools = !!model || showTools;
   const [goal, setGoal] = useState('');
   const [recipe, setRecipe] = useState<Recipe | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -140,17 +143,31 @@ function GuidedSetupFlow(props: GuideProps) {
           <Text style={{ fontWeight: '600', fontSize: 16, color: colors.text }}>{t('setup.entry')}</Text>
           <Text style={{ fontSize: 13, width: 44, textAlign: 'right', color: colors.textSecondary }}>{step + 1} / 3</Text>
         </View>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          {phases.map((name, i) => <View key={name} style={{ flex: 1, gap: 6 }}>
-            <View style={{ height: 3, borderRadius: radius.inline, backgroundColor: i <= step ? colors.accent : colors.border }} />
-            <Text style={{ fontSize: 13, fontWeight: i === step ? '600' : '400', color: i === step ? colors.accent : colors.textSecondary }}>{t('setup.' + name)}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 }} accessibilityLiveRegion="polite">
+          {phases.map((name, i) => <View key={name} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, flexGrow: i < 2 ? 1 : 0 }}>
+            <View style={{ width: 24, height: 24, borderRadius: radius.pill, justifyContent: 'center', alignItems: 'center',
+              backgroundColor: i === step ? colors.accent : i < step ? colors.tonalBg : colors.inputBg }}>
+              {i < step ? <Ionicons name="checkmark" color={colors.accent} size={16} />
+                : <Text style={{ color: i === step ? colors.onAccent : colors.textSecondary, fontSize: 13, fontWeight: '600' }}>{i + 1}</Text>}
+            </View>
+            <Text style={{ flexShrink: 1, fontSize: 13, fontWeight: i === step ? '600' : '400', color: i === step ? colors.accent : colors.textSecondary }}>{t('setup.' + name)}</Text>
+            {i < 2 && <View style={{ flex: 1, height: 1, backgroundColor: i < step ? colors.accent : colors.border }} />}
           </View>)}
         </View>
       </View>
       <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={false}>
         <View style={[column, { gap: 13, paddingVertical: 12, paddingBottom: 24 }]}>
-          {step === 0 ? <SetupModelFields model={model} {...catalog} networkId={scope.networkId ?? ''} onManage={openTool} onChange={value => { setModel(value); setError(''); }}
-            onSkip={() => { setModel(null); go(1); }} /> : step === 1 ? <>
+          {step === 0 ? <>
+            <SetupModelFields model={model} reload={catalog.reload} manager={showProviderTools ? catalog.manager : null}
+              directory={showProviderTools ? catalog.directory : catalog.directory ?? undefined}
+              networkId={scope.networkId ?? ''} onManage={openTool} onChange={value => { setModel(value); setError(''); }}
+              onSkip={() => { setModel(null); go(1); }} />
+            {!model && catalog.manager && <Pressable testID="setup-tools" accessibilityRole="button" accessibilityState={{ expanded: showTools }}
+              onPress={() => setShowTools(v => !v)} style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Ionicons name={showTools ? 'chevron-up' : 'chevron-down'} color={colors.textSecondary} size={15} />
+              <Text style={{ flexShrink: 1, color: colors.textSecondary, fontSize: 14 }}>{t('setup.tools')}</Text>
+            </Pressable>}
+          </> : step === 1 ? <>
             <Heading>{t('setup.goalTitle')}</Heading>
             <Field id="goal" title={t('setup.goalHint')} placeholder={t('setup.prompt')} multiline maxLength={800}
               value={goal} editable={!busy} onChangeText={value => { setGoal(value); setError(''); }} />
@@ -192,7 +209,7 @@ function GuidedSetupFlow(props: GuideProps) {
           {step === 1 && normalized && !!error && !!goal.trim() && !containsCredential(goal, normalized.key)
             && <Action id="fallback" label={t('setup.template')} onPress={chooseTemplate} />}
           {busy === 'plan' && <Action id="cancel" label={t('setup.cancel')} onPress={cancel} />}
-          <Action primary id="next" onPress={next} busy={!!busy} label={t('setup.' + primary)} />
+          <Action primary id="next" onPress={next} busy={!!busy} label={t(!step && !model ? 'setup.pickExample' : 'setup.' + primary)} />
         </View>
       </View>
     </KeyboardAvoidingView>

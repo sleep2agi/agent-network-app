@@ -8,16 +8,35 @@ import { Ionicons } from './icons';
 import { openExternal } from './open-external';
 import RuntimeLogo from './RuntimeLogo';
 import { isInstallBusyPhase, phaseDisplayLabel, type RuntimeInstallEntry } from './runtime-install-model';
-import { guidePlan, guideSummary, guideTargets, guideTool, type GuideId } from './runtime-setup-guide';
+import { guidePlan, guideTargets, guideTool, type GuideId } from './runtime-setup-guide';
+import { readinessFor } from './runtime-readiness';
+import { detectOpenCodeV2Only } from './local-quick-create';
+import { unavailableAiCommand } from './unavailable-ai-reason';
+import { useTranslation } from './i18n-react';
+import './i18n-guided-setup';
 import { colors, onThemeChange, radius } from './theme';
 import { Text } from './ui-text';
+
+const claude = 'claude-code-cli';
+type Target = GuideId | typeof claude;
+type Choice = Target | 'opencode-cli';
+const tool = (id: Target) => id === claude
+  ? { name: 'Claude Code', brand: 'claude', cli: 'Claude Code', account: 'Claude' } as const : guideTool(id);
+
+// Claude Code uses the host CLI, never the Codex sign-in or install callbacks.
+function preparation({ host, install }: Props, id: Target) {
+  if (id !== claude) return guidePlan(host, id, install);
+  const view = readinessFor(host, id);
+  return { ...tool(id), status: view.state ?? 'unknown', canSelect: view.selectable, detected: view.cliDetected,
+    command: unavailableAiCommand(id, view.state), agentPrompt: null, warning: view.sharedLoginWarning };
+}
 
 type Props = {
   host: HostSupervisorDaemon;
   selected?: string;
-  supported: (id: GuideId) => boolean;
-  allowed: (id: GuideId) => boolean;
-  onChoose: (id: GuideId) => void;
+  supported: (id: Choice) => boolean;
+  allowed: (id: Choice) => boolean;
+  onChoose: (id: Choice) => void;
   install: RuntimeInstallEntry;
   onInstall?: () => void;
   onRefreshInstall: () => void;
@@ -38,27 +57,35 @@ type Props = {
 // A guide is a preview. Opening it or switching tools must never change the
 // underlying runtime/model, start a login or send a create request.
 export default function RuntimeSetupGuide(props: Props) {
-  const [target, setTarget] = useState<GuideId | null>(null);
-  const [checked, setChecked] = useState<GuideId | null>(null);
-  const choices = guideTargets(props.host, props.supported);
+  const { t } = useTranslation();
+  const [target, setTarget] = useState<Target | null>(null);
+  const [checked, setChecked] = useState<Target | null>(null);
+  const choices: Target[] = guideTargets(props.host, props.supported);
+  if (props.supported(claude) && props.host.runtime_readiness?.[claude]?.state !== 'unsupported_version'
+    && (choices.length || readinessFor(props.host, claude).state !== 'ready')) choices.push(claude);
   if (!choices.length) return <>{props.children}</>;
-  const label = choices.length === 2 ? 'Codex / AGY 指引' : guideTool(choices[0]).name + ' 指引';
+  const ready = choices.filter(id => preparation(props, id).status === 'ready').length;
+  // Both pickers default to the bundled model on switching to OpenCode V1. Never reset a user's current model.
+  const openCodeSelected = props.selected === 'opencode-cli';
+  const preset = props.supported('opencode-cli') && props.allowed('opencode-cli')
+    && readinessFor(props.host, 'opencode-cli').state === 'ready' && !detectOpenCodeV2Only(props.host);
+  const label = t(preset ? 'setup.cli.choices' : 'setup.cli.guide', { ready, count: choices.length });
   return (
     <View style={s.header}>
       {props.children}
       <Pressable accessibilityRole="button" testID="runtime-guide-open" disabled={props.disabled}
-        accessibilityLabel={choices.map(id => guideTool(id).name).join(' 和 ') + ' 新手指引'}
+        accessibilityLabel={label + ' · ' + choices.map(id => tool(id).name).join(', ')}
         onPress={() => {
           setChecked(null);
           setTarget(choices.find(id => id === props.selected) ?? choices[0]);
         }}
         style={({ pressed }) => [s.trigger, pressed && s.pressed]}>
-        <Ionicons name="book-outline" size={15} color={colors.accent} />
+        <Ionicons name="help-circle-outline" size={17} color={colors.accent} />
         <Text style={[s.link, { color: colors.accent }]}>{label}</Text>
       </Pressable>
       {target && choices.includes(target) && (
-        <DialogFrame title="接入 AI" subtitle={'运行主机 · ' + (props.host.hostname || props.host.alias)}
-          subtitleLayout="stacked" testID="runtime-guide" closeLabel="关闭接入指引"
+        <DialogFrame title={t('setup.cli.title')} subtitle={props.host.hostname || props.host.alias}
+          subtitleLayout="stacked" testID="runtime-guide" closeLabel={t('setup.close')}
           onClose={() => setTarget(null)} trapFocus maxWidth={478}
           footer={<GuideActions {...props} target={target} onRecheck={async () => {
             setChecked(target);
@@ -67,16 +94,29 @@ export default function RuntimeSetupGuide(props: Props) {
             props.onChoose(id);
             setTarget(null);
           }} />}>
-          <View style={s.tabs}>
-            {choices.map(id => (
-              <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: target === id }}
+          {preset && <Pressable testID="runtime-guide-preset" accessibilityRole="button"
+            accessibilityState={{ selected: openCodeSelected, disabled: props.disabled || openCodeSelected }}
+            disabled={props.disabled || openCodeSelected} onPress={() => { props.onChoose('opencode-cli'); setTarget(null); }}
+            style={({ pressed }) => [s.copy, { marginBottom: 12, paddingVertical: 8, gap: 8, backgroundColor: colors.tonalBg }, pressed && s.pressed]}>
+            <RuntimeLogo brand="opencode" size={19} />
+            <Text style={[s.link, { flex: 1, color: colors.accent }]}>{t(openCodeSelected ? 'setup.cli.selected' : 'setup.cli.preset')}</Text>
+            <Ionicons name={openCodeSelected ? 'checkmark-circle' : 'arrow-forward'} size={17} color={colors.accent} />
+          </Pressable>}
+          <View accessibilityRole="tablist" style={s.tabs}>
+            {choices.map(id => {
+              const status = preparation(props, id).status;
+              return <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: target === id }}
                 testID={'runtime-guide-tab-' + id} onPress={() => setTarget(id)}
-                style={({ pressed }) => [s.tab, { backgroundColor: target === id ? colors.tonalBg : colors.inputBg },
+                style={({ pressed }) => [s.tab, { borderWidth: 1, borderColor: target === id ? colors.accent : colors.border,
+                  backgroundColor: target === id ? colors.tonalBg : colors.card },
                   pressed && s.pressed]}>
-                <RuntimeLogo brand={guideTool(id).brand} size={18} />
-                <Text style={[s.tabTitle, { color: target === id ? colors.accent : colors.textSecondary }]}>{guideTool(id).name}</Text>
-              </Pressable>
-            ))}
+                <RuntimeLogo brand={tool(id).brand} size={20} />
+                <Text style={[s.tabTitle, { color: target === id ? colors.accent : colors.text }]}>{id === 'antigravity-acp' ? 'AGY' : tool(id).name}</Text>
+                <Text style={{ fontSize: 12, textAlign: 'center', color: status === 'ready' ? colors.running : colors.textSecondary }}>
+                  {t('setup.cli.' + status)}
+                </Text>
+              </Pressable>;
+            })}
           </View>
           <GuideBody key={target} {...props} target={target} checked={checked === target} />
         </DialogFrame>
@@ -85,24 +125,26 @@ export default function RuntimeSetupGuide(props: Props) {
   );
 }
 
-function GuideActions(p: Props & { target: GuideId }) {
+function GuideActions(p: Props & { target: Target }) {
+  const { language, t } = useTranslation();
   const { target, install, checking, login } = p;
-  const plan = guidePlan(p.host, target, install);
+  const plan = preparation(p, target);
   const codex = target === 'codex-app-server';
   const disabled = p.disabled || checking || (codex && (isInstallBusyPhase(install.phase) || login?.busy));
   const canChoose = plan.canSelect && p.allowed(target);
-  const primary = canChoose ? { label: '选用 ' + plan.name, action: () => p.onChoose(target) }
-    : plan.status === 'pending' ? { label: install.phase === 'unconfirmed' ? '刷新安装状态' : phaseDisplayLabel(install), action: p.onRefreshInstall }
-    : codex && plan.status === 'missing_cli' && p.onInstall ? { label: '安装 Codex', action: p.onInstall }
-    : codex && plan.status === 'not_logged_in' && login ? { label: login.started ? '查看登录结果' : '登录 Codex', action: login.onPress }
+  const primary = canChoose ? { label: t('setup.cli.choose', { name: plan.name }), action: () => p.onChoose(target) }
+    : plan.status === 'pending' ? { label: install.phase === 'unconfirmed' ? t('setup.cli.refresh')
+      : language === 'en' ? 'Checking installation…' : phaseDisplayLabel(install), action: p.onRefreshInstall }
+    : codex && plan.status === 'missing_cli' && p.onInstall ? { label: t('setup.cli.install'), action: p.onInstall }
+    : codex && plan.status === 'not_logged_in' && login ? { label: t(login.started ? 'setup.cli.result' : 'setup.cli.signIn'), action: login.onPress }
     : null;
   return (
     <View style={s.footer}>
       {plan.status !== 'pending' && (
-        <Action primary={!primary} label={checking ? '检测中…' : '重新检测'} disabled={!!disabled}
+        <Action primary={!primary} label={t(checking ? 'setup.cli.checking' : 'setup.cli.retry')} disabled={!!disabled}
           testID="runtime-guide-recheck" onPress={() => { void p.onRecheck(); }} />
       )}
-      {primary && <Action primary label={codex && login?.busy ? '请稍候…' : primary.label}
+      {primary && <Action primary label={codex && login?.busy ? t('setup.cli.checking') : primary.label}
         disabled={!!disabled} testID="runtime-guide-primary" onPress={primary.action} />}
     </View>
   );
@@ -120,9 +162,10 @@ function Action({ label, primary, onPress, disabled, testID }: {
   );
 }
 
-function GuideBody(p: Props & { target: GuideId; checked: boolean }) {
+function GuideBody(p: Props & { target: Target; checked: boolean }) {
+  const { language, t } = useTranslation();
   const { target, host, install } = p;
-  const plan = guidePlan(host, target, install);
+  const plan = preparation(p, target);
   const { status, cli, name, account, command, agentPrompt } = plan;
   const [openFailed, setOpenFailed] = useState(false);
   const [advanced, setAdvanced] = useState(false);
@@ -131,77 +174,72 @@ function GuideBody(p: Props & { target: GuideId; checked: boolean }) {
   const login = status === 'not_logged_in' && codex ? p.login : undefined;
   const challenge = login?.view?.status === 'awaiting_user' ? login.view.challenge : undefined;
   const hasDirectAction = (status === 'missing_cli' && codex && p.onInstall) || login;
-  const intro = status === 'pending'
-    ? '请等主机回报结果。关闭指引不会取消安装，请勿重复安装。'
-    : status === 'no_network'
-    ? '请在运行节点的电脑上检查网络。手机能上网，不代表这台电脑能连到 AI 服务。'
-    : status === 'missing_cli'
-    ? (codex && p.onInstall ? '点下方「安装 Codex」，安装完成后用 ChatGPT 账号登录。'
-      : '把说明发给目标电脑上的 AI 助手，或请管理员在那台电脑上安装。')
-    : status === 'not_logged_in'
-    ? (login ? '在下方发起登录，按提示在浏览器中授权。授权后回来查看登录结果。'
-      : '请让目标电脑上的 AI 助手打开登录页，再由你本人授权。也可以在那台电脑的终端执行下方命令。')
-    : ready
-    ? (codex ? '默认沿用这台电脑的 Codex 登录。使用已有账号时，无需另填 API Key。'
-      : '沿用这台电脑的 Google 登录。第一次创建可以先用默认的 Gemini 模型。')
-    : `请先在目标电脑确认已安装 ${cli} 并登录，再重新检测。旧版主机可能不返回登录状态。`;
+  const en = language === 'en';
+  const values = { cli, name, account };
+  const hint = hasDirectAction ? status + '.direct' : status;
+  const prompt = en && agentPrompt
+    ? `Check ${cli} on this computer for the ANet service user. Ask before installing. ${status === 'not_logged_in' ? 'Start sign-in with ' + command + '. ' : ''}Let me sign in to ${account} myself. Do not access secrets, codes or change existing agents. Remind me to recheck in ANet.`
+    : agentPrompt;
   return (
     <View style={s.body}>
       <View accessibilityLiveRegion="polite" testID="runtime-guide-status" style={s.status}>
-        <Text style={[s.heading, { color: colors.text }]}>{guideSummary(plan)}</Text>
-        <Text style={s.bodyText}>{intro}</Text>
+        <Text style={[s.heading, { color: colors.text }]}>{t('setup.cli.title.' + (status === 'unknown' && plan.detected ? 'detected' : status), values)}</Text>
+        <Text style={s.bodyText}>{t('setup.cli.hint.' + hint, values)}</Text>
       </View>
       {p.checked && !p.checking && (p.feedback || !ready) && (
         <Text accessibilityLiveRegion="polite" style={s.bodyText}>
-          {p.feedback || `还没确认 ${name} 可用。如果刚完成操作，请稍后再试。`}
+          {(!en && p.feedback) || t(ready ? 'setup.cli.ready' : 'setup.cli.unconfirmed', values)}
         </Text>
       )}
       {status === 'missing_cli' && codex && install.phase === 'failed' && (
-        <Text style={[s.bodyText, { color: colors.failed }]}>安装失败，请重试或交给这台电脑上的 AI 助手处理。</Text>
+        <Text style={[s.bodyText, { color: colors.failed }]}>{t('setup.cli.failed')}</Text>
       )}
       {challenge && (
         <View style={[s.challenge, { backgroundColor: colors.inputBg }]}>
-          <Text style={s.bodyText}>只在官方授权页输入此码，请勿转发。</Text>
+          <Text style={s.bodyText}>{t('setup.cli.private')}</Text>
           <Text selectable style={[s.heading, { color: colors.text }]}>{challenge.userCode}</Text>
           <Pressable accessibilityRole="link" testID="runtime-guide-verify" style={s.trigger}
             onPress={async () => setOpenFailed(!(await openExternal(challenge.verificationUrl)))}>
-            <Text style={[s.link, { color: colors.accent }]}>打开授权页</Text>
+            <Text style={[s.link, { color: colors.accent }]}>{t('setup.cli.verify')}</Text>
             <Ionicons name="open-outline" color={colors.accent} size={15} />
           </Pressable>
           {openFailed && <Text selectable style={[s.bodyText, { color: colors.text }]}>{challenge.verificationUrl}</Text>}
         </View>
       )}
-      {login?.note && <Text accessibilityLiveRegion="polite" style={s.bodyText}>{login.note}</Text>}
+      {login?.note && <Text accessibilityLiveRegion="polite" style={s.bodyText}>
+        {en ? login.view?.status === 'authenticated' ? 'Authorized. Checking this computer…'
+          : 'Sign-in is unavailable. Ask an admin for access or sign in on the host, then recheck.' : login.note}
+      </Text>}
       {hasDirectAction && !login?.started && (
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: advanced }}
           testID="runtime-guide-other" style={s.trigger} onPress={() => setAdvanced(v => !v)}>
           <Ionicons name={advanced ? 'chevron-up' : 'chevron-down'} size={14} color={colors.accent} />
-          <Text style={[s.link, { color: colors.accent }]}>{login ? '其他登录方式' : '其他安装方式'}</Text>
+          <Text style={[s.link, { color: colors.accent }]}>{t(login ? 'setup.cli.altLogin' : 'setup.cli.altInstall')}</Text>
         </Pressable>
       )}
       {(!hasDirectAction || advanced || !!login?.note) && !login?.started && (
         <>
-          {agentPrompt && <CopyLine key={status} label="复制说明给 AI 助手" text={agentPrompt} />}
+          {prompt && <CopyLine key={status} label={t('setup.cli.prompt')} text={prompt} />}
           {command && (
             <View style={s.command}>
-              {hasDirectAction || status === 'missing_cli' ? <Text style={s.bodyText}>也可在目标电脑的终端执行</Text> : null}
-              <CopyLine key={command} label="复制命令" text={command} showText />
+              {!!prompt && <Text style={s.bodyText}>{t('setup.cli.terminal')}</Text>}
+              <CopyLine key={command} label={t('setup.cli.copy')} text={command} showText />
             </View>
           )}
         </>
       )}
-      {plan.warning && <Text style={s.bodyText}>{plan.warning}</Text>}
+      {plan.warning && <Text style={s.bodyText}>{en ? 'This sign-in is shared by ' + Math.floor(host.runtime_readiness?.[target]?.shared_login_count ?? 0) + ' agents.' : plan.warning}</Text>}
       <View style={[s.steps, { borderColor: colors.border }]}>
-        <Step number={1} title={`在目标电脑安装 ${cli}`} done={ready || status === 'not_logged_in' || !!plan.detected} />
-        <Step number={2} title={`登录 ${account} 账号，回到这里重新检测`} done={ready} />
-        <Step number={3} title={`选用 ${name}，确认目录并创建节点`} />
+        <Step number={1} title={t('setup.cli.step.0', values)} done={ready || status === 'not_logged_in' || !!plan.detected} />
+        <Step number={2} title={t('setup.cli.step.1', values)} done={ready} />
+        <Step number={3} title={t('setup.cli.step.2', values)} />
       </View>
-      <Text style={s.bodyText}>上线后试发「只回复已连接，不要修改文件」。</Text>
     </View>
   );
 }
 
 function CopyLine({ label, text, showText }: { label: string; text: string; showText?: boolean }) {
+  const { t } = useTranslation();
   const [result, setResult] = useState<'ok' | 'error'>();
   const copy = async () => {
     try { setResult(await Clipboard.setStringAsync(text) ? 'ok' : 'error'); }
@@ -216,7 +254,7 @@ function CopyLine({ label, text, showText }: { label: string; text: string; show
         <Ionicons name={result === 'ok' ? 'checkmark' : 'copy-outline'} size={16} color={colors.accent} />
       </Pressable>
       {result && <Text accessibilityLiveRegion="polite" selectable style={[s.caption, { color: colors.textSecondary }]}>
-        {result === 'ok' ? (showText ? '命令已复制' : '已复制，发给目标电脑上的 AI 助手') : '复制失败，请手动复制下方内容。\n' + text}
+        {result === 'ok' ? t(showText ? 'setup.cli.copied' : 'setup.cli.promptCopied') : t('setup.cli.copyFailed') + '\n' + text}
       </Text>}
     </View>
   );
@@ -238,10 +276,10 @@ const makeStyles = () => StyleSheet.create({
   link: { fontWeight: '600', fontSize: 13, lineHeight: 18 },
   pressed: { opacity: 0.65 },
   tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  tab: { flexGrow: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 8, borderRadius: radius.control },
-  tabTitle: { fontSize: 14, lineHeight: 20, fontWeight: '600' },
+  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 10, paddingHorizontal: 3, borderRadius: radius.control },
+  tabTitle: { fontSize: 13, textAlign: 'center', lineHeight: 18, fontWeight: '600' },
   body: { gap: 10, marginTop: 11 },
-  status: { gap: 5 },
+  status: { marginTop: 7, gap: 5 },
   heading: { fontSize: 18, lineHeight: 25, fontWeight: '600' },
   bodyText: { fontSize: 14, lineHeight: 21, color: colors.textSecondary },
   command: { gap: 6 },
@@ -254,7 +292,7 @@ const makeStyles = () => StyleSheet.create({
   number: { width: 20, textAlign: 'center', lineHeight: 20, fontSize: 12, fontWeight: '600', borderRadius: radius.control, overflow: 'hidden' },
   stepText: { flex: 1, fontSize: 13, lineHeight: 20 },
   footer: { flexDirection: 'row', alignItems: 'stretch', flexWrap: 'wrap', gap: 8 },
-  action: { minHeight: 44, paddingHorizontal: 10, paddingVertical: 8, flexGrow: 1, alignItems: 'center', justifyContent: 'center', borderRadius: radius.control },
+  action: { maxWidth: '100%', minHeight: 44, paddingHorizontal: 10, paddingVertical: 8, flexGrow: 1, alignItems: 'center', justifyContent: 'center', borderRadius: radius.control },
   actionText: { fontSize: 14, fontWeight: '600', lineHeight: 20, textAlign: 'center' },
 });
 let s = makeStyles();

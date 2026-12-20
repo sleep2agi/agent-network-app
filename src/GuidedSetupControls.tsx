@@ -1,4 +1,4 @@
-import { useState, type ComponentProps, type ReactNode } from 'react';
+import { Fragment, useState, type ComponentProps, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
@@ -49,11 +49,11 @@ export function FirstAgentHint({ compact, restricted, canManage, canPlan, refres
 }) {
   return (
     <View testID={restricted ? 'agents-empty-restricted' : 'agents-empty-none'}
-      style={{ alignSelf: 'center', width: '100%', maxWidth: 440, paddingHorizontal: compact ? 8 : 16, paddingTop: compact ? 24 : 32, gap: 14 }}>
+      style={{ alignSelf: 'center', width: '100%', maxWidth: 440, paddingHorizontal: compact ? 8 : 16, paddingTop: compact ? 30 : 40, gap: 16 }}>
       <View style={{ gap: 9, alignItems: 'center', paddingHorizontal: 5 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-          <Ionicons name="checkmark-circle" size={16} color={colors.accent} />
-          <Text style={{ color: colors.accent, fontWeight: '600', fontSize: 13 }}>{t('setup.connected')}</Text>
+          <Ionicons name="checkmark-circle" size={16} color={colors.running} />
+          <Text style={{ color: colors.textSecondary, fontWeight: '500', fontSize: 13 }}>{t('setup.connected')}</Text>
         </View>
         <Text accessibilityRole="header" style={{ color: colors.text, fontSize: compact ? 18 : 21, fontWeight: '600', textAlign: 'center' }}>
           {canManage ? t('setup.addFirst') : restricted ? t('setup.assigned') : t('setup.noAgent')}
@@ -63,13 +63,27 @@ export function FirstAgentHint({ compact, restricted, canManage, canPlan, refres
         </Text>
       </View>
       {canManage
-        ? <Action id="add-agent" primary icon="add" label={t(compact ? 'setup.createAgent' : 'setup.pickHost')} onPress={onOpenPicker} />
+        ? <>
+          <View style={{ flexDirection: 'row', paddingVertical: 6 }}>
+            {(['desktop-outline', 'sparkles-outline', 'chatbubble-ellipses-outline'] as const).map((icon, i) =>
+              <Fragment key={icon}>
+                {i > 0 && <View style={{ marginTop: 13 }}><Ionicons name="chevron-forward" size={14} color={colors.textMuted} /></View>}
+                <View style={{ flex: 1, gap: 7, alignItems: 'center' }}>
+                  <View style={{ padding: 10, backgroundColor: colors.tonalBg, borderRadius: radius.control }}>
+                    <Ionicons name={icon} size={20} color={colors.accent} />
+                  </View>
+                  <Text style={{ fontSize: 13, fontWeight: '500', textAlign: 'center', color: colors.text }}>{t('setup.start.' + i)}</Text>
+                </View>
+              </Fragment>)}
+          </View>
+          <Action id="add-agent" primary icon="add" label={t(compact ? 'setup.createAgent' : 'setup.pickHost')} onPress={onOpenPicker} />
+        </>
         : <Action id="refresh-agents" icon="refresh" label={t('setup.refresh')} onPress={onRefresh} busy={refreshing} />}
       {canPlan && (
         <Pressable testID="setup-template-entry" accessibilityRole="button" onPress={onGuide}
-          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 13,
-            backgroundColor: pressed ? colors.tonalBg : colors.card, borderColor: colors.border, borderWidth: 1, borderRadius: radius.surface })}>
-          <Ionicons name="list-outline" size={20} color={colors.accent} />
+          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10,
+            backgroundColor: pressed ? colors.tonalBg : 'transparent', borderRadius: radius.control })}>
+          <Ionicons name="list-outline" size={20} color={colors.textSecondary} />
           <View style={{ flex: 1, gap: 3 }}>
             <Text style={{ color: colors.text, fontWeight: '600', fontSize: 14 }}>{t('setup.tryTemplate')}</Text>
             <Text style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 18 }}>{t('setup.tryTemplateHint')}</Text>
