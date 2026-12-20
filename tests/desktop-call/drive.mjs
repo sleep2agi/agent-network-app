@@ -10,7 +10,7 @@ const browser = await chromium.launch({ headless: true, executablePath: process.
 const out = process.env.SHOT_DIR;
 if (out) mkdirSync(out, { recursive: true });
 
-function fixture({ popout, theme, setup, denied }) {
+function fixture({ popout, theme, setup, denied, legacy }) {
   localStorage.setItem('theme_mode_v1', theme);
   if (popout) {
     const label = 'chat-5a5a5a5a';
@@ -34,6 +34,7 @@ function fixture({ popout, theme, setup, denied }) {
       volume.gain.setValueAtTime(0, ctx.currentTime + 0.4);
     };
     window.micTrack = dest.stream.getAudioTracks()[0];
+    Object.defineProperty(window.micTrack, 'label', { value: '示例麦克风' });
     return dest.stream;
   };
   let phrase;
@@ -45,7 +46,7 @@ function fixture({ popout, theme, setup, denied }) {
   const text = '检查最新一次 Mac 构建的日志。';
   window.__routeOverride = (url, body, method) => {
     if (url.pathname === '/api/voice/config') return {
-      ok: true, enabled: false, configured: false, voice_tasks_v1: true, network_id: 'net-sweep',
+      ok: true, enabled: false, configured: false, voice_tasks_v1: !legacy, network_id: 'net-sweep',
       speech: { asr: setup ? null : { available: true, label: '示例语音', model: 'asr', host: 'example.test', revision: 'rev' }, tts: null },
     };
     if (method === 'POST' && url.pathname === '/api/voice/models') {
@@ -70,7 +71,7 @@ function fixture({ popout, theme, setup, denied }) {
   };
 }
 
-async function run(name, width, height, { mobile, popout, mac, theme = 'light', setup, denied, plus } = {}) {
+async function run(name, width, height, { mobile, popout, mac, theme = 'light', setup, denied, legacy, plus } = {}) {
   const agent = mac ? 'Macintosh; Intel Mac OS X 10_15_7' : 'Windows NT 10.0; Win64; x64';
   const context = await browser.newContext({
     viewport: { width, height }, locale: TEST_LOCALE, colorScheme: theme,
@@ -88,7 +89,7 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
   try {
     await page.addInitScript({ content:
       '(' + initScript.toString() + ')(' + JSON.stringify({ theme }) + ');' +
-      '(' + fixture.toString() + ')(' + JSON.stringify({ theme, popout, setup, denied }) + ');' });
+      '(' + fixture.toString() + ')(' + JSON.stringify({ theme, popout, setup, denied, legacy }) + ');' });
     await page.goto(web.url + (popout ? '?chat=' + encodeURIComponent('示例-A') + '&profile=p-sweep' : '?safeAreaSim=0,0,0,0'));
     if (!popout) {
       await page.waitForFunction(() => !!window.__anetLayoutSweep);
@@ -121,6 +122,14 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
       if (denied) {
         await panel.getByText('设备无法使用麦克风').waitFor();
         await id('call-close').click();
+      } else if (legacy) {
+        await id('call-cut').click();
+        await page.evaluate(() => window.talk());
+        await id('call-edit').waitFor();
+        assert.equal(await id('call-send').count(), 0);
+        await capture('held');
+        await id('call-edit').click();
+        await page.waitForFunction(() => window.micTrack.readyState === 'ended');
       } else {
         await id('call-cut').click();
         await id('call-mic').click();
@@ -145,10 +154,17 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         await id('call-caption').filter({ hasText: '已追加到当前任务。' }).waitFor();
         await id('call-stop-task').click();
         await id('call-stop-confirm').waitFor();
+        assert.equal(await id('call-task-subject').innerText(), '检查最新一次 Mac 构建的日志。');
+        const subject = await id('call-task-subject').boundingBox();
+        const button = await id('call-stop-confirm').boundingBox();
+        assert.ok(subject.y + subject.height < button.y && button.x + button.width <= width && button.y + button.height <= height);
         await capture('confirm-stop');
         await id('call-keep').click();
         await page.evaluate(() => { window.callTest.done = true; });
-        await id('call-status').click();
+        // The regular poll may finish before the next browser action.
+        await id('call-status').click({ timeout: 1200 }).catch(async e => {
+          if (await id('call-status').isVisible()) throw e;
+        });
         await page.waitForFunction(() => window.callTest.spoken.includes('构建失败，签名证书过期。'));
         await capture('reply');
         await id('call-hangup').click();
@@ -156,11 +172,12 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
       }
     }
     await panel.waitFor({ state: 'detached' });
-    if (!mobile) assert.equal(await input.inputValue(), draft);
+    if (!mobile) assert.equal(await input.inputValue(), legacy ? draft + '\n检查最新一次 Mac 构建的日志。' : draft);
     const stats = await page.evaluate(() => window.callTest);
     assert.equal(stats.mic, setup ? 0 : 1);
-    assert.equal(stats.send.length, setup || denied ? 0 : 1);
-    if (!setup && !denied) {
+    assert.equal(stats.send.length, setup || denied || legacy ? 0 : 1);
+    if (legacy) assert.equal(stats.controls.length, 0);
+    if (!setup && !denied && !legacy) {
       assert.ok(stats.cancelled >= 1);
       assert.equal(stats.transcribed.length, 2);
       assert.ok(stats.transcribed.every(size => size > 20000));
@@ -187,6 +204,7 @@ try {
   await run('mac', 910, 610, { mac: true, theme: 'dark' });
   await run('windows-popout', 580, 620, { popout: true, setup: true });
   await run('mac-popout', 530, 560, { popout: true, mac: true, theme: 'dark', denied: true });
+  await run('old-hub', 1000, 720, { legacy: true });
   await run('phone', 390, 844, { mobile: true, plus: true });
   await run('compact', 340, 660, { mobile: true, theme: 'dark' });
 } finally {

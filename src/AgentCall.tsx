@@ -154,12 +154,18 @@ export default function AgentCall(props: CallProps) {
             <Ionicons name="headset-outline" size={14} color={colors.textSecondary} />
             <Text numberOfLines={1} style={[s.meta, secondary, s.shrink]}>{t('call.route')} · {route}</Text>
           </View>}
-          {live.task && <View style={[s.tight, s.task]} testID="call-task">
-            <Ionicons name={live.task.terminal ? 'chatbubble-ellipses-outline' : 'time-outline'} size={15} color={colors.accent} />
-            <Text numberOfLines={2} style={[s.meta, secondary, s.fill]}>{live.task.status}</Text>
-            <Text style={[s.meta, secondary]}>{live.task.time}</Text>
-            {!live.task.terminal && !stopping && !pending && <Action id="status" icon="refresh-outline"
-              label tone="plain" title={t('call.status')} onPress={() => session?.status()} />}
+          {live.task && <View style={[s.tight, s.task, { backgroundColor: colors.card, borderColor: colors.border }]} testID="call-task">
+            <View style={s.fill}>
+              {!!live.taskTitle && <Text testID="call-task-subject" style={[s.label, foreground]}
+                numberOfLines={stopping ? 2 : 1}>{live.taskTitle}</Text>}
+              <View style={s.tight}>
+                <Ionicons name={live.task.terminal ? 'chatbubble-ellipses-outline' : 'time-outline'} size={14} color={colors.accent} />
+                <Text numberOfLines={2} style={[s.meta, secondary, s.shrink]}>{live.task.status}</Text>
+                <Text style={[s.time, secondary]}>{live.task.time}</Text>
+              </View>
+            </View>
+            {canStop && !pending && !stopping && <Action id="stop-task" icon="stop-circle-outline" label tone="plain"
+              title={t('call.stopTask')} onPress={() => session?.requestStop(live.task)} />}
           </View>}
           {!stopping && (pending || live.heard) && <View testID="call-transcript" style={[s.transcript, { backgroundColor: colors.card }]}>
             <Text style={[s.meta, { color: colors.accent }]}>{t(live.heard ? 'call.capturing' : held ? 'call.blocked' : live.followUp ? 'call.supplement' : 'call.next')}</Text>
@@ -186,8 +192,8 @@ export default function AgentCall(props: CallProps) {
                   title={t(live.followUp ? 'call.append' : 'call.send')} onPress={() => void session?.confirm()} />}
               </> : <>
                 {!playing && <Action id="replay" label icon="play-outline" tone="plain" title={t('call.replay')} onPress={() => session?.replay()} />}
-                {canStop && <Action id="stop-task" icon="stop-circle-outline" label tone="plain" title={t('call.stopTask')}
-                  onPress={() => session?.requestStop(live.task)} />}
+                {live.task && !live.task.terminal && <Action id="status" icon="refresh-outline" label tone="plain"
+                  title={t('call.status')} onPress={() => session?.status()} />}
                 {live.uncertain && !live.task && <Action id="status" icon="pulse-outline" label title={t('call.status')} onPress={() => session?.status()} />}
               </>}
             </View>
@@ -200,7 +206,7 @@ export default function AgentCall(props: CallProps) {
 
 const createStyles = () => StyleSheet.create({
   surface: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8, gap: 8 },
-  task: { minHeight: 22 },
+  task: { borderRadius: radius.control, borderWidth: StyleSheet.hairlineWidth, paddingLeft: 12, paddingRight: 6, paddingVertical: 7 },
   wide: { paddingHorizontal: 22, paddingVertical: 14 },
   collapsed: { paddingVertical: 5 },
   fill: { flex: 1, minWidth: 0 },
