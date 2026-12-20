@@ -48,16 +48,20 @@ type Props = { cfg: HubConfig; networkId?: string; phone: boolean; canManageStru
   /** 一级栏整页:部门详情的「成员」页签画什么(人在这个部门里的管理;管理员 2026-11-15「这个 UI/UX 体验非常不好」)。 */
   renderPeople?: (deptId: string | null, onSelect: (id: string | null) => void) => ReactNode;
   /** #6128 — 手机端单列外层 ScrollView 回顶回调（切换部门/返回列表时复位外层滚动位置）。 */
-  onScrollTop?: () => void };
+  onScrollTop?: () => void;
+  /** The native chart owns its navigation row. Directory and fallback views keep the parent header. */
+  phoneHeader?: ReactNode;
+};
 
 export default function AgentOrgScreen(p: Props) {
   const [, refreshTheme] = useState(0);
+  const scopedCfg = useMemo(() => !p.networkId || p.networkId === p.cfg.networkId ? p.cfg : { ...p.cfg, networkId: p.networkId }, [p.cfg, p.networkId]);
   useEffect(() => onThemeChange(() => refreshTheme(n => n + 1)), []);
   return (
     <View testID="agent-org-page" style={[styles.page, p.fullWidth && styles.pageFill, p.phone && styles.pagePhone]}>
       {p.networkId
-        ? <OrgBody key={JSON.stringify([p.cfg.serverUrl, p.cfg.token, p.networkId])} cfg={p.cfg} networkId={p.networkId} phone={p.phone} canManageStructure={!!p.canManageStructure} fill={!!p.fullWidth && !p.phone} onOpenAgent={p.onOpenAgent} onOpenChat={p.onOpenChat} onScrollTop={p.onScrollTop} title={p.title} renderMembers={p.renderMembers} renderPeople={p.renderPeople} />
-        : <NoNetwork />}
+        ? <OrgBody key={JSON.stringify([p.cfg.serverUrl, p.cfg.token, p.networkId])} cfg={scopedCfg} networkId={p.networkId} phone={p.phone} canManageStructure={!!p.canManageStructure} fill={!!p.fullWidth && !p.phone} onOpenAgent={p.onOpenAgent} onOpenChat={p.onOpenChat} onScrollTop={p.onScrollTop} phoneHeader={p.phoneHeader} title={p.title} renderMembers={p.renderMembers} renderPeople={p.renderPeople} />
+        : <>{p.phoneHeader}<NoNetwork /></>}
     </View>
   );
 }
@@ -84,7 +88,7 @@ function writeCollapsed(ids: ReadonlySet<string>) {
   try { (globalThis as { localStorage?: Storage }).localStorage?.setItem(TREE_COLLAPSED_KEY, JSON.stringify([...ids])); } catch { /* 存不了就只在本次有效 */ }
 }
 
-function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canManageStructure: boolean; fill?: boolean; onOpenAgent?: (alias: string) => void; onOpenChat?: (alias: string) => void; onScrollTop?: () => void; title?: string; renderMembers?: () => ReactNode; renderPeople?: (deptId: string | null, onSelect: (id: string | null) => void) => ReactNode }) {
+function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canManageStructure: boolean; fill?: boolean; onOpenAgent?: (alias: string) => void; onOpenChat?: (alias: string) => void; phoneHeader?: ReactNode; onScrollTop?: () => void; title?: string; renderMembers?: () => ReactNode; renderPeople?: (deptId: string | null, onSelect: (id: string | null) => void) => ReactNode }) {
   const { t } = useTranslation();
   const win = useWindowDimensions();
   const narrowFill = !!p.fill && win.width < 920;
@@ -190,20 +194,24 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
   // 手机「需要关注」与在线数看会话状态（/api/status?light=1），只在手机上读；
   // 切 Tab 返回时先同步命中 SWR 内存缓存（#5428），避免首帧闪「0 个运行中」，后台静默刷新。
   const statusScope = agentQueryScope({ ...p.cfg, networkId: p.networkId });
-  const [statusByAlias, setStatusByAliasState] = useState<ReadonlyMap<string, string>>(() => peekOrgStatus(statusScope) ?? new Map());
+  const [initialStatus] = useState(() => peekOrgStatus(statusScope));
+  const [statusByAlias, setStatusByAliasState] = useState<ReadonlyMap<string, string>>(() => initialStatus ?? new Map());
+  const [hasStatus, setHasStatus] = useState(initialStatus !== null);
+  const chartPollsStatus = view === 'chart' && nativeOrgMapActive();
   const setStatusByAlias = useCallback((next: ReadonlyMap<string, string>) => {
     rememberOrgStatus(statusScope, next);
     setStatusByAliasState(next);
+    setHasStatus(true);
   }, [statusScope]);
   useEffect(() => {
-    if (!p.phone) return;
+    if (!p.phone || chartPollsStatus) return;
     let live = true;
     fetchScopedStatus(p.cfg).then(res => {
-      if (!live) return;
+      if (!live || !Array.isArray(res?.sessions)) return;
       setStatusByAlias(buildStatusByAlias(res?.sessions));
     }).catch(() => undefined);
     return () => { live = false; };
-  }, [p.cfg, p.phone, setStatusByAlias, attempt]);
+  }, [p.cfg, p.phone, setStatusByAlias, attempt, chartPollsStatus]);
   // 手机(管理员 2026-11-16「手机上没有组织架构啊」):树 → 部门 / 架构图,各自一屏,上面有返回。
   const showTree = !p.phone || (focus === undefined && view !== 'chart');
   const treeApi = !!data?.departmentsApi;
@@ -275,6 +283,7 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
 
   return (
     <View style={p.fill ? styles.fillRoot : undefined}>
+      {view === 'chart' ? null : p.phoneHeader}
       {deptNote && !p.fill ? <Text accessibilityLiveRegion="polite" testID="agent-org-department-result" style={[styles.note, { padding: spacing.md }]}>{deptNote}</Text> : null}
       {phase.kind === 'loading' ? (
         // 管理员 2026-11-15「改成动画吧,那种转圈的」:整页是居中转圈;设置里是带转圈的那一行。
@@ -341,7 +350,7 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
                   {infoOpen ? <View style={{ gap: spacing.xs }}><Text style={styles.note}>{t('agentOrg.infoSummary')}</Text>{infoBody}</View> : null}
                 </View>
               </> : <>
-                {p.phone ? <PhoneChartCard data={data} placed={placed} statusByAlias={statusByAlias} onPress={() => setView('chart')} /> : null}
+                {p.phone ? <PhoneChartCard data={data} placed={placed} statusByAlias={statusByAlias} hasStatus={hasStatus} onPress={() => setView('chart')} /> : null}
                 {p.phone
                   ? <PhoneDepartmentList data={data} placed={placed} statusByAlias={statusByAlias} onOpenAgent={p.onOpenAgent} onOpenChat={p.onOpenChat} onFocus={setFocus} hint={canEditAnyDepartment(data.departments, p.canManageStructure, treeApi)} onMenu={(dept, x, y) => { openDeptMenu(dept, x, y, true); }} />
                   : <DepartmentTree data={data} placed={placed} focus={focus} onFocus={setFocus} onMenu={(dept, x, y) => { openDeptMenu(dept, x, y, true); }} />}
@@ -350,8 +359,8 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
           ) : null}
           {(p.fill || p.phone) && view === 'chart' ? (
             <View style={{ flex: 1, minWidth: 0, minHeight: 0 }} testID="agent-org-chart">
-              {p.phone ? (
-                <Pressable testID="agent-org-chart-back" accessibilityRole="button" accessibilityLabel={t('agentOrg.back')} onPress={() => setView('dept')} hitSlop={8} style={[styles.phoneBack, { marginHorizontal: spacing.md, marginTop: spacing.sm }]}>
+              {p.phone && !nativeOrgMapActive() ? (
+                <Pressable testID="agent-org-chart-back" accessibilityRole="button" accessibilityLabel={t('agentOrg.back')} onPress={() => setView('dept')} hitSlop={8} style={[styles.phoneBack, { marginLeft: spacing.lg, minHeight: 44 }]}>
                   <Ionicons name="chevron-back" size={18} color={colors.accent} />
                   <Text style={styles.phoneBackText}>{t('agentOrg.back')}</Text>
                 </Pressable>
@@ -359,7 +368,10 @@ function OrgBody(p: { cfg: HubConfig; networkId: string; phone: boolean; canMana
               {/* #6120 — 桌面（web）架构图默认呈现产品线×职能矩阵，顶部可切回原有星图（LiveOrgMap）；
                   安卓/折叠屏保持原生 LiveOrgMapNative，手机 iOS 保持 OrgShowcase。 */}
               {nativeOrgMapActive()
-                ? <LiveOrgMapNative cfg={p.cfg} data={data} placed={placed} initialStatus={p.phone ? statusByAlias : undefined} onStatusUpdate={p.phone ? setStatusByAlias : undefined} onOpenAgent={p.onOpenAgent} besideSidebar={!!p.fill} />
+                ? <LiveOrgMapNative cfg={p.cfg} data={data} placed={placed}
+                    initialStatus={p.phone ? statusByAlias : undefined} onStatusUpdate={p.phone ? setStatusByAlias : undefined}
+                    hasInitialStatus={hasStatus} onBack={p.phone ? () => setView('dept') : undefined} onOpenDept={focusDept}
+                    onOpenAgent={p.onOpenAgent} besideSidebar={!!p.fill} />
                 : (!p.phone && Platform.OS === 'web'
                   ? (() => {
                       const modeToggle = (
@@ -717,7 +729,7 @@ function DepartmentTree(p: { data: AgentOrgData; placed: PlacedAgent[]; focus: s
 // admin 2026-11-17「这个里面真的是有点太丑了……要有那种很舒适的感觉」：手机「组织」页。
 // 不再是「外框 + 一段说明 + 设置风格的一行 + 文件夹图标列表」：顶上一张架构图卡片（顺带给总数），
 // 下面每个部门一行 —— 头像叠 + 名字 + 「N 个 Agent · M 个运行中」+ 箭头；说明压成底部一行小字。
-function PhoneChartCard(p: { data: AgentOrgData; placed: PlacedAgent[]; statusByAlias?: ReadonlyMap<string, string>; onPress: () => void }) {
+function PhoneChartCard(p: { hasStatus: boolean; data: AgentOrgData; placed: PlacedAgent[]; statusByAlias?: ReadonlyMap<string, string>; onPress: () => void }) {
   const { t } = useTranslation();
   const running = p.placed.filter(a => isAgentLive(a, p.statusByAlias)).length;
   return <Pressable testID="agent-org-chart-open" accessibilityRole="button" onPress={p.onPress}
@@ -725,7 +737,7 @@ function PhoneChartCard(p: { data: AgentOrgData; placed: PlacedAgent[]; statusBy
     <View style={styles.phoneChartIcon}><Ionicons name="git-network-outline" size={22} color={colors.accent} /></View>
     <View style={{ flex: 1, minWidth: 0 }}>
       <Text style={styles.phoneChartTitle}>{t('agentOrg.phone.chartTitle')}</Text>
-      <Text testID="agent-org-summary" numberOfLines={1} style={styles.phoneRowSub}>{t('agentOrg.phone.chartSub', { departments: p.data.departments.length, agents: p.placed.length, running })}</Text>
+      <Text testID="agent-org-summary" numberOfLines={1} style={styles.phoneRowSub}>{t('agentOrg.phone.chartSub', { departments: p.data.departments.length, agents: p.placed.length, running: p.hasStatus ? running : '—' })}</Text>
     </View>
     <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
   </Pressable>;

@@ -56,8 +56,8 @@ function OrgScope({ cfg, phone = false, onOpenScheduled, onOpenAgentChat, onChan
           // 手机底栏「组织」(管理员 2026-11-16):单列,整页滚;成员与权限仍在「设置 → 组织与权限」。
           <ScrollView ref={phoneScroll} testID="org-workspace-phone" style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: spacing.md }} keyboardShouldPersistTaps="handled">
             {/* 和「任务」「定时任务」一样:左上一个大标题,卡片里不再重复「组织管理」。 */}
-            <Text testID="org-workspace-phone-title" style={styles.phoneTitle} accessibilityRole="header">{t('nav.org')}</Text>
-            <AgentOrgScreen cfg={cfg} networkId={networkId} phone canManageStructure={canManage} onOpenAgent={setOpenAlias} onOpenChat={openChat} onScrollTop={scrollPhoneTop} title={t('nav.org')} />
+            <AgentOrgScreen cfg={cfg} networkId={networkId} phone canManageStructure={canManage} onOpenAgent={setOpenAlias} onOpenChat={openChat} onScrollTop={scrollPhoneTop} title={t('nav.org')}
+              phoneHeader={<Text testID="org-workspace-phone-title" style={styles.phoneTitle} accessibilityRole="header">{t('nav.org')}</Text>} />
           </ScrollView>
         ) : (
         <AgentOrgScreen cfg={cfg} networkId={networkId} phone={false} canManageStructure={canManage} fullWidth onOpenAgent={setOpenAlias} onOpenChat={openChat}
