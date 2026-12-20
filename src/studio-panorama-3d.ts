@@ -2281,7 +2281,8 @@ export function computeFocusCameraForStar(
   const cam3D = buildCamera3D(base, width, height);
   const pr = projectPoint3D(star.pos, cam3D, { width, height });
   if (!pr) return base;
-  if (pr.x >= 64 && pr.x <= width - 64 && pr.y >= 56 && pr.y <= height - 56) return base;
+  // A person without a team has no department drawer to point them out.
+  if (!star.isUngrouped && pr.x >= 64 && pr.x <= width - 64 && pr.y >= 56 && pr.y <= height - 56) return base;
   return clampPanorama3DCamera({
     ...base,
     panX: width * 0.5 - pr.x,

@@ -32,7 +32,8 @@ try {
       if (url.pathname.includes('/departments/') && url.pathname.endsWith('/nodes')) {
         return { ok: true, nodes: nodes.filter(n => url.pathname.includes('/' + n.department_id + '/')) };
       }
-      if (url.pathname === '/api/nodes') return { ok: true, nodes };
+      if (url.pathname === '/api/nodes') return { ok: true, nodes: window.showUnassigned
+        ? [...nodes, { ...nodes[1], department_id: null, node_id: 'solo', alias: 'Shift-cover', lifecycle_state: 'working' }] : nodes };
       if (url.pathname === '/api/status') return { ok: true, sessions: [
         { node_id: 'n1', alias: 'MES-Display', status: 'working', task: 'Verify status display' },
         { node_id: 'n2', alias: 'MES-UI', status: 'idle', task: 'Previous task' },
@@ -44,9 +45,6 @@ try {
   await page.waitForFunction(() => !!window.__anetLayoutSweep);
   await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'studio' }));
   await id('studio-panorama-canvas').waitFor();
-  await id('studio-working-n1').waitFor();
-  assert.match(await id('studio-working-now').innerText(), /Verify status display/);
-  assert.doesNotMatch(await id('studio-working-now').innerText(), /Previous task/);
   const stage = id('panorama-zoom-stage');
   await id('panorama-zoom-in').click();
   await id('panorama-zoom-in').click();
@@ -58,6 +56,21 @@ try {
   await stage.filter({ hasText: '124%' }).waitFor();
   await id('panorama-fit').click();
   await stage.filter({ hasText: '100%' }).waitFor();
+  await id('studio-working-n1').waitFor();
+  assert.match(await id('studio-working-now').innerText(), /Verify status display/);
+  assert.doesNotMatch(await id('studio-working-now').innerText(), /Previous task/);
+  await page.evaluate(() => { window.showUnassigned = true; });
+  await id('studio-refresh').click();
+  await id('studio-working-solo').click();
+  await stage.filter({ hasText: '165%' }).waitFor();
+  assert.match(await id('panorama-located-employee').innerText(), /Shift-cover/);
+  assert.equal(await id('panorama-dept-drawer').count(), 0);
+  await id('studio-inspector-back').click();
+  await id('panorama-fit').click();
+  await id('panorama-located-employee').waitFor({ state: 'detached' });
+  await page.evaluate(() => { window.showUnassigned = false; });
+  await id('studio-refresh').click();
+  await id('studio-working-solo').waitFor({ state: 'detached' });
   const search = id('studio-top-search');
   await search.fill('MES');
   await id('studio-locate-team-plant').click();

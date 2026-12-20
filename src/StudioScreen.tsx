@@ -281,7 +281,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   function chooseNode(nodeId: string) {
     setQueryText('');
     const node = topology.allNodes.find(n => n.nodeId === nodeId);
-    if (showPanorama && node?.member.departmentId) navigationRef.current?.locate(node.member.departmentId, nodeId);
+    if (showPanorama && node) navigationRef.current?.locate(node.member.departmentId, nodeId);
     if (largeNetwork) setGraphMode('recent');
     handleSelectMember(nodeId);
   }
