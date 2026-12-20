@@ -213,6 +213,32 @@ console.log('\n6. Web <canvas> export & Native draft builders');
   });
   ck('Web export falls back cleanly to toDataURL when toBlob returns null', fallbackExport.blob.type === 'image/png' && fallbackExport.blob.size > 0 && fallbackExport.fileName === 'annotated-photo.png');
 
+  // Cropped Web export (#6435): slices out exact sub-rectangle (0.25..0.75 x 0.2..0.7 on 1600x1000 -> 800x500).
+  const cropOps: string[] = [];
+  const croppedExport = await exportAnnotatedImageWeb(
+    'blob:orig',
+    st.items,
+    'foldable.png',
+    {
+      loadImage: async () => ({ naturalWidth: 1600, naturalHeight: 1000, source: 'fake-img' }),
+      createCanvas: (w, h) => ({
+        width: w,
+        height: h,
+        getContext: () => ({
+          ...fakeCtx,
+          drawImage: (_img: unknown, ...nums: number[]) => {
+            cropOps.push(`draw:${nums.join(',')}`);
+          },
+        }),
+        toBlob: cb => cb(expectedBlob),
+      }),
+    },
+    { x: 0.25, y: 0.2, w: 0.5, h: 0.5 },
+  );
+  ck('Cropped Web export outputs exact 800x500 dimensions and slices sub-rect', croppedExport.width === 800 && croppedExport.height === 500 && cropOps.includes('draw:400,200,800,500,0,0,800,500'));
+  const cropOnlyState = commitStroke(moveStroke(beginStroke(createAnnotatorState({ tool: 'crop' }), { x: 0, y: 0 }), { x: 0.25, y: 0.25 }));
+  ck('shouldExportAnnotatedImage is true for crop-only edits without strokes', shouldExportAnnotatedImage(cropOnlyState));
+
   const orig: PickedImage = { uri: 'file:///orig.heic', fileName: 'IMG_1.HEIC', mimeType: 'image/heic', width: 1200, height: 800 };
   const webDraft = buildWebAnnotatedDraft(orig, expectedBlob, {
     width: 1600,
@@ -232,18 +258,22 @@ console.log('\n7. Component & screen wiring invariants');
   const chatSrc = readFileSync(new URL('./ChatScreen.tsx', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
   const dmSrc = readFileSync(new URL('./DmChatScreen.tsx', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
 
-  ck('ImageAnnotatorModal renders with react-native-svg and dynamic react-native-view-shot',
-    modalSrc.includes("from 'react-native-svg'") && modalSrc.includes("import('react-native-view-shot')"));
+  const viewerSrc = readFileSync(new URL('./ImageViewer.tsx', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
+
+  ck('ImageAnnotatorModal renders with react-native-svg (incl. Ellipse & crop overlay) and dynamic native export',
+    modalSrc.includes("from 'react-native-svg'") && modalSrc.includes('<Ellipse') && modalSrc.includes('testID="annotator-crop-overlay"') && modalSrc.includes("import('react-native-view-shot')") && modalSrc.includes("import('expo-image-manipulator')"));
   ck('ImageAnnotatorModal enforces sanitizeAnnotatorColor on SVG rendering',
     modalSrc.includes('sanitizeAnnotatorColor(item.color)'));
   ck('ImageAnnotatorModal uses safe area, touchAction none, and letterbox hit check',
     modalSrc.includes("useModalSafePadding('fullScreen')") && modalSrc.includes("touchAction: 'none'") && modalSrc.includes('isPointInContainRect('));
-  ck('ImageAnnotatorModal skips export when no annotations were added',
+  ck('ImageAnnotatorModal skips export when no annotations or crop were added',
     modalSrc.includes('!shouldExportAnnotatedImage(committed)'));
-  ck('ChatScreen wires ImageAnnotatorModal, edit badge, order-preserving replace, and blob revoke',
-    chatSrc.includes('<ImageAnnotatorModal') && chatSrc.includes('testID="composer-draft-edit"') && chatSrc.includes('canAnnotateDraftItem(item)') && chatSrc.includes('replaceDraftAttachment(') && chatSrc.includes('releaseClipboardAttachment(replaced)'));
-  ck('DmChatScreen wires ImageAnnotatorModal, edit badge, order-preserving replace, and blob revoke',
-    dmSrc.includes('<ImageAnnotatorModal') && dmSrc.includes('testID="dm-draft-edit"') && dmSrc.includes('canAnnotateDraftItem(item)') && dmSrc.includes('replaceDraftAttachment(') && dmSrc.includes('releaseClipboardAttachment(replaced)'));
+  ck('ImageViewer exposes prominent bottom edit button for editable draft images',
+    viewerSrc.includes('testID="image-viewer-edit"') && viewerSrc.includes('current?.editable && onEdit'));
+  ck('ChatScreen wires ImageAnnotatorModal, header & thumb edit entry, viewer edit handoff, order-preserving replace, and blob revoke',
+    chatSrc.includes('<ImageAnnotatorModal') && chatSrc.includes('testID="composer-draft-edit"') && chatSrc.includes('testID="composer-draft-edit-btn"') && chatSrc.includes('editable: canAnnotateDraftItem(d)') && chatSrc.includes('canAnnotateDraftItem(item)') && chatSrc.includes('replaceDraftAttachment(') && chatSrc.includes('releaseClipboardAttachment(replaced)'));
+  ck('DmChatScreen wires ImageAnnotatorModal, header & thumb edit entry, viewer edit handoff, order-preserving replace, and blob revoke',
+    dmSrc.includes('<ImageAnnotatorModal') && dmSrc.includes('testID="dm-draft-edit"') && dmSrc.includes('testID="dm-draft-edit-btn"') && dmSrc.includes('editable: canAnnotateDraftItem(d)') && dmSrc.includes('canAnnotateDraftItem(item)') && dmSrc.includes('replaceDraftAttachment(') && dmSrc.includes('releaseClipboardAttachment(replaced)'));
 }
 
 console.log(`\nimage annotator UI: ${passed}/${total} checks passed`);

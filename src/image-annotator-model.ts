@@ -13,9 +13,15 @@
 
 // ── Tools, colors, and relative stroke presets ─────────────────────────────
 
-export type AnnotatorTool = 'pen' | 'arrow' | 'rect' | 'mosaic';
+export type AnnotatorTool = 'pen' | 'arrow' | 'rect' | 'ellipse' | 'mosaic' | 'crop';
 
-export const ANNOTATOR_TOOLS: readonly AnnotatorTool[] = ['pen', 'arrow', 'rect', 'mosaic'] as const;
+export const ANNOTATOR_TOOLS: readonly AnnotatorTool[] = ['pen', 'arrow', 'rect', 'ellipse', 'mosaic', 'crop'] as const;
+
+/** Default full-image crop rectangle in normalized [0, 1] space. */
+export const FULL_CROP_RECT: Readonly<NormalizedRect> = { x: 0, y: 0, w: 1, h: 1 };
+
+/** Minimum normalized crop width/height (8% of image dimension) so crop never collapses. */
+export const MIN_CROP_SIZE = 0.08;
 
 /** Five high-contrast preset colors (default: highlight red #EF4444). */
 export const ANNOTATOR_COLORS = [
@@ -131,6 +137,16 @@ export interface RectAnnotation {
   rect: NormalizedRect;
 }
 
+export interface EllipseAnnotation {
+  id: string;
+  tool: 'ellipse';
+  color: string;
+  size: AnnotatorStrokeSize;
+  start: NormalizedPoint;
+  end: NormalizedPoint;
+  rect: NormalizedRect;
+}
+
 export interface MosaicAnnotation {
   id: string;
   tool: 'mosaic';
@@ -142,7 +158,28 @@ export type AnnotationItem =
   | PenAnnotation
   | ArrowAnnotation
   | RectAnnotation
+  | EllipseAnnotation
   | MosaicAnnotation;
+
+export type CropHandle = 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'w' | 'e' | 'move' | 'new';
+
+export interface ActiveCropDrag {
+  handle: CropHandle;
+  start: NormalizedPoint;
+  origin: NormalizedRect;
+}
+
+export interface PixelCropRect {
+  originX: number;
+  originY: number;
+  width: number;
+  height: number;
+}
+
+export interface AnnotatorHistorySnapshot {
+  readonly items: readonly AnnotationItem[];
+  readonly crop: NormalizedRect;
+}
 
 export interface AnnotatorState {
   tool: AnnotatorTool;
@@ -150,8 +187,10 @@ export interface AnnotatorState {
   strokeSize: AnnotatorStrokeSize;
   items: readonly AnnotationItem[];
   active: AnnotationItem | null;
-  undoStack: readonly (readonly AnnotationItem[])[];
-  redoStack: readonly (readonly AnnotationItem[])[];
+  crop: NormalizedRect;
+  activeCrop: ActiveCropDrag | null;
+  undoStack: readonly AnnotatorHistorySnapshot[];
+  redoStack: readonly AnnotatorHistorySnapshot[];
   nextSeq: number;
 }
 
@@ -160,6 +199,15 @@ export interface CreateAnnotatorStateOptions {
   color?: string;
   strokeSize?: AnnotatorStrokeSize;
   items?: readonly AnnotationItem[];
+  crop?: NormalizedRect;
+}
+
+export interface EllipseGeometry {
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  valid: boolean;
 }
 
 export interface ArrowGeometry {
@@ -199,6 +247,15 @@ export interface Canvas2DLike {
   lineTo(x: number, y: number): void;
   quadraticCurveTo(cpx: number, cpy: number, x: number, y: number): void;
   arc(x: number, y: number, radius: number, startAngle: number, endAngle: number): void;
+  ellipse?: (
+    x: number,
+    y: number,
+    radiusX: number,
+    radiusY: number,
+    rotation: number,
+    startAngle: number,
+    endAngle: number,
+  ) => void;
   stroke(): void;
   fill(): void;
   fillRect(x: number, y: number, w: number, h: number): void;
@@ -432,6 +489,186 @@ export function computeArrowGeometry(
 }
 
 /**
+ * Compute pixel-space center and radii for an ellipse/circle annotation.
+ * Identical geometry is shared by SVG `<Ellipse>` preview and Canvas export.
+ */
+export function computeEllipseGeometry(
+  start: NormalizedPoint,
+  end: NormalizedPoint,
+  width: number,
+  height: number,
+): EllipseGeometry {
+  const w = Number.isFinite(width) && width > 0 ? width : 0;
+  const h = Number.isFinite(height) && height > 0 ? height : 0;
+  const norm = normalizeRect(start, end);
+  const rw = norm.w * w;
+  const rh = norm.h * h;
+  if (w <= 0 || h <= 0 || (rw < 0.5 && rh < 0.5)) {
+    return {
+      cx: norm.x * w,
+      cy: norm.y * h,
+      rx: 0,
+      ry: 0,
+      valid: false,
+    };
+  }
+  const rx = rw / 2;
+  const ry = rh / 2;
+  return {
+    cx: norm.x * w + rx,
+    cy: norm.y * h + ry,
+    rx,
+    ry,
+    valid: true,
+  };
+}
+
+// ── Normalized Crop Geometry & Hit Testing (#6435) ─────────────────────────
+
+/** Clamp a normalized crop box into `[0, 1]` while enforcing `minSize` width & height. */
+export function clampCropRect(rect: NormalizedRect, minSize: number = MIN_CROP_SIZE): NormalizedRect {
+  const minDim = Number.isFinite(minSize) ? Math.max(0.01, Math.min(1, minSize)) : MIN_CROP_SIZE;
+  const w = Math.max(minDim, Math.min(1, Number.isFinite(rect.w) ? rect.w : 1));
+  const h = Math.max(minDim, Math.min(1, Number.isFinite(rect.h) ? rect.h : 1));
+  const x = Math.max(0, Math.min(1 - w, Number.isFinite(rect.x) ? rect.x : 0));
+  const y = Math.max(0, Math.min(1 - h, Number.isFinite(rect.y) ? rect.y : 0));
+  return { x, y, w, h };
+}
+
+/** True when `crop` trims away any edge compared to the full `[0, 0, 1, 1]` frame. */
+export function isCroppedRect(crop?: NormalizedRect | null): boolean {
+  if (!crop) return false;
+  const c = clampCropRect(crop);
+  return c.x > 1e-4 || c.y > 1e-4 || c.w < 1 - 1e-4 || c.h < 1 - 1e-4;
+}
+
+export function sameCropRect(a: NormalizedRect, b: NormalizedRect): boolean {
+  return (
+    Math.abs(a.x - b.x) <= 1e-5
+    && Math.abs(a.y - b.y) <= 1e-5
+    && Math.abs(a.w - b.w) <= 1e-5
+    && Math.abs(a.h - b.h) <= 1e-5
+  );
+}
+
+/**
+ * Convert a normalized crop box to integer pixel bounds strictly within `width x height`
+ * (`1 <= crop.width <= imgW - originX` and `1 <= crop.height <= imgH - originY`).
+ */
+export function resolvePixelCropRect(
+  crop: NormalizedRect,
+  width: number,
+  height: number,
+): PixelCropRect {
+  const imgW = Math.max(1, Math.round(Number.isFinite(width) && width > 0 ? width : 1));
+  const imgH = Math.max(1, Math.round(Number.isFinite(height) && height > 0 ? height : 1));
+  const c = clampCropRect(crop);
+  const x0 = Math.max(0, Math.min(imgW - 1, Math.round(c.x * imgW)));
+  const y0 = Math.max(0, Math.min(imgH - 1, Math.round(c.y * imgH)));
+  const x1 = Math.max(x0 + 1, Math.min(imgW, Math.round((c.x + c.w) * imgW)));
+  const y1 = Math.max(y0 + 1, Math.min(imgH, Math.round((c.y + c.h) * imgH)));
+  return {
+    originX: x0,
+    originY: y0,
+    width: x1 - x0,
+    height: y1 - y0,
+  };
+}
+
+/**
+ * Hit-test a normalized touch/pointer coordinate against the active crop frame:
+ * corners (`nw`/`ne`/`sw`/`se`) -> edges (`n`/`s`/`w`/`e`) -> interior (`move`) -> exterior (`new`).
+ */
+export function hitTestCropHandle(
+  point: NormalizedPoint,
+  crop: NormalizedRect,
+  radius?: { rx?: number; ry?: number },
+): CropHandle {
+  const p = clampPoint(point);
+  const c = clampCropRect(crop);
+  const rx = Math.max(0.02, Math.min(0.22, Number.isFinite(radius?.rx) ? radius!.rx! : 0.06));
+  const ry = Math.max(0.02, Math.min(0.22, Number.isFinite(radius?.ry) ? radius!.ry! : 0.06));
+  const x0 = c.x;
+  const x1 = c.x + c.w;
+  const y0 = c.y;
+  const y1 = c.y + c.h;
+
+  const nearW = Math.abs(p.x - x0) <= rx;
+  const nearE = Math.abs(p.x - x1) <= rx;
+  const nearN = Math.abs(p.y - y0) <= ry;
+  const nearS = Math.abs(p.y - y1) <= ry;
+
+  if (nearN && nearW) return 'nw';
+  if (nearN && nearE) return 'ne';
+  if (nearS && nearW) return 'sw';
+  if (nearS && nearE) return 'se';
+
+  if (nearN && p.x >= x0 - rx && p.x <= x1 + rx) return 'n';
+  if (nearS && p.x >= x0 - rx && p.x <= x1 + rx) return 's';
+  if (nearW && p.y >= y0 - ry && p.y <= y1 + ry) return 'w';
+  if (nearE && p.y >= y0 - ry && p.y <= y1 + ry) return 'e';
+
+  if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) return 'move';
+  return 'new';
+}
+
+/** Apply an active crop handle drag to produce a clamped `[0, 1]` crop rectangle. */
+export function applyCropDrag(
+  drag: ActiveCropDrag,
+  current: NormalizedPoint,
+  minSize: number = MIN_CROP_SIZE,
+): NormalizedRect {
+  const minDim = Number.isFinite(minSize) ? Math.max(0.01, Math.min(1, minSize)) : MIN_CROP_SIZE;
+  const pt = clampPoint(current);
+  const orig = clampCropRect(drag.origin, minDim);
+  const dx = pt.x - drag.start.x;
+  const dy = pt.y - drag.start.y;
+
+  if (drag.handle === 'move') {
+    return {
+      x: Math.max(0, Math.min(1 - orig.w, orig.x + dx)),
+      y: Math.max(0, Math.min(1 - orig.h, orig.y + dy)),
+      w: orig.w,
+      h: orig.h,
+    };
+  }
+
+  if (drag.handle === 'new') {
+    if (Math.hypot(dx, dy) < MIN_SHAPE_DRAG) return orig;
+    const raw = normalizeRect(drag.start, pt);
+    const w = Math.max(minDim, raw.w);
+    const h = Math.max(minDim, raw.h);
+    const x = pt.x >= drag.start.x
+      ? Math.min(1 - w, drag.start.x)
+      : Math.max(0, drag.start.x - w);
+    const y = pt.y >= drag.start.y
+      ? Math.min(1 - h, drag.start.y)
+      : Math.max(0, drag.start.y - h);
+    return clampCropRect({ x, y, w, h }, minDim);
+  }
+
+  let left = orig.x;
+  let right = orig.x + orig.w;
+  let top = orig.y;
+  let bottom = orig.y + orig.h;
+
+  if (drag.handle === 'nw' || drag.handle === 'sw' || drag.handle === 'w') {
+    left = Math.max(0, Math.min(right - minDim, orig.x + dx));
+  }
+  if (drag.handle === 'ne' || drag.handle === 'se' || drag.handle === 'e') {
+    right = Math.min(1, Math.max(left + minDim, orig.x + orig.w + dx));
+  }
+  if (drag.handle === 'nw' || drag.handle === 'ne' || drag.handle === 'n') {
+    top = Math.max(0, Math.min(bottom - minDim, orig.y + dy));
+  }
+  if (drag.handle === 'sw' || drag.handle === 'se' || drag.handle === 's') {
+    bottom = Math.min(1, Math.max(top + minDim, orig.y + orig.h + dy));
+  }
+
+  return clampCropRect({ x: left, y: top, w: right - left, h: bottom - top }, minDim);
+}
+
+/**
  * Convert normalized pen points to a smooth SVG path `d` string in target pixel space
  * using midpoint quadratic Beziers (matching `renderAnnotationsToCanvas` curve smoothing).
  */
@@ -543,9 +780,9 @@ export function computeMosaicCells(
 // ── Immutable annotator state machine ──────────────────────────────────────
 
 function pushUndoSnapshot(
-  undoStack: readonly (readonly AnnotationItem[])[],
-  snapshot: readonly AnnotationItem[],
-): readonly (readonly AnnotationItem[])[] {
+  undoStack: readonly AnnotatorHistorySnapshot[],
+  snapshot: AnnotatorHistorySnapshot,
+): readonly AnnotatorHistorySnapshot[] {
   const next = [...undoStack, snapshot];
   if (next.length > MAX_UNDO_HISTORY) {
     return next.slice(next.length - MAX_UNDO_HISTORY);
@@ -555,12 +792,15 @@ function pushUndoSnapshot(
 
 export function createAnnotatorState(options: CreateAnnotatorStateOptions = {}): AnnotatorState {
   const items = options.items ? [...options.items] : [];
+  const crop = options.crop ? clampCropRect(options.crop) : { ...FULL_CROP_RECT };
   return {
     tool: options.tool ?? 'pen',
     color: options.color ?? DEFAULT_ANNOTATOR_COLOR,
     strokeSize: options.strokeSize ?? DEFAULT_STROKE_SIZE,
     items,
     active: null,
+    crop,
+    activeCrop: null,
     undoStack: [],
     redoStack: [],
     nextSeq: items.length + 1,
@@ -568,11 +808,13 @@ export function createAnnotatorState(options: CreateAnnotatorStateOptions = {}):
 }
 
 export function setTool(state: AnnotatorState, tool: AnnotatorTool): AnnotatorState {
-  if (state.tool === tool && state.active === null) return state;
+  if (state.tool === tool && state.active === null && state.activeCrop === null) return state;
   return {
     ...state,
     tool,
     active: null,
+    crop: state.activeCrop ? state.activeCrop.origin : state.crop,
+    activeCrop: null,
   };
 }
 
@@ -593,8 +835,26 @@ export function setStrokeSize(state: AnnotatorState, strokeSize: AnnotatorStroke
   };
 }
 
-export function beginStroke(state: AnnotatorState, point: NormalizedPoint): AnnotatorState {
+export function beginStroke(
+  state: AnnotatorState,
+  point: NormalizedPoint,
+  options?: { cropHitRadius?: { rx?: number; ry?: number } },
+): AnnotatorState {
   const start = clampPoint(point);
+
+  if (state.tool === 'crop') {
+    const handle = hitTestCropHandle(start, state.crop, options?.cropHitRadius);
+    return {
+      ...state,
+      active: null,
+      activeCrop: {
+        handle,
+        start,
+        origin: state.crop,
+      },
+    };
+  }
+
   const id = `ann-${state.nextSeq}`;
   let active: AnnotationItem;
 
@@ -637,16 +897,37 @@ export function beginStroke(state: AnnotatorState, point: NormalizedPoint): Anno
         rect: normalizeRect(start, start),
       };
       break;
+    case 'ellipse':
+      active = {
+        id,
+        tool: 'ellipse',
+        color: state.color,
+        size: state.strokeSize,
+        start,
+        end: start,
+        rect: normalizeRect(start, start),
+      };
+      break;
   }
 
   return {
     ...state,
     active,
+    activeCrop: null,
     nextSeq: state.nextSeq + 1,
   };
 }
 
 export function moveStroke(state: AnnotatorState, point: NormalizedPoint): AnnotatorState {
+  if (state.activeCrop) {
+    const nextCrop = applyCropDrag(state.activeCrop, point);
+    if (sameCropRect(nextCrop, state.crop)) return state;
+    return {
+      ...state,
+      crop: nextCrop,
+    };
+  }
+
   const active = state.active;
   if (!active) return state;
 
@@ -679,7 +960,7 @@ export function moveStroke(state: AnnotatorState, point: NormalizedPoint): Annot
     };
   }
 
-  // rect
+  // rect or ellipse
   if (active.end.x === pt.x && active.end.y === pt.y) return state;
   return {
     ...state,
@@ -692,6 +973,22 @@ export function moveStroke(state: AnnotatorState, point: NormalizedPoint): Annot
 }
 
 export function commitStroke(state: AnnotatorState): AnnotatorState {
+  if (state.activeCrop) {
+    const origin = state.activeCrop.origin;
+    if (sameCropRect(state.crop, origin)) {
+      return {
+        ...state,
+        activeCrop: null,
+      };
+    }
+    return {
+      ...state,
+      activeCrop: null,
+      undoStack: pushUndoSnapshot(state.undoStack, { items: state.items, crop: origin }),
+      redoStack: [],
+    };
+  }
+
   const active = state.active;
   if (!active) return state;
 
@@ -700,7 +997,7 @@ export function commitStroke(state: AnnotatorState): AnnotatorState {
   if (active.tool === 'arrow') {
     const dist = Math.hypot(active.end.x - active.start.x, active.end.y - active.start.y);
     if (dist < MIN_SHAPE_DRAG) finalized = null;
-  } else if (active.tool === 'rect') {
+  } else if (active.tool === 'rect' || active.tool === 'ellipse') {
     const rect = normalizeRect(active.start, active.end);
     if (rect.w < MIN_SHAPE_DRAG && rect.h < MIN_SHAPE_DRAG) {
       finalized = null;
@@ -729,12 +1026,19 @@ export function commitStroke(state: AnnotatorState): AnnotatorState {
     ...state,
     items: [...state.items, finalized],
     active: null,
-    undoStack: pushUndoSnapshot(state.undoStack, state.items),
+    undoStack: pushUndoSnapshot(state.undoStack, { items: state.items, crop: state.crop }),
     redoStack: [],
   };
 }
 
 export function cancelStroke(state: AnnotatorState): AnnotatorState {
+  if (state.activeCrop) {
+    return {
+      ...state,
+      crop: state.activeCrop.origin,
+      activeCrop: null,
+    };
+  }
   if (state.active === null) return state;
   return {
     ...state,
@@ -742,17 +1046,35 @@ export function cancelStroke(state: AnnotatorState): AnnotatorState {
   };
 }
 
+export function resetCrop(state: AnnotatorState): AnnotatorState {
+  if (!isCroppedRect(state.crop)) {
+    return state.activeCrop ? { ...state, crop: { ...FULL_CROP_RECT }, activeCrop: null } : state;
+  }
+  return {
+    ...state,
+    crop: { ...FULL_CROP_RECT },
+    activeCrop: null,
+    undoStack: pushUndoSnapshot(state.undoStack, { items: state.items, crop: state.crop }),
+    redoStack: [],
+  };
+}
+
 export function undo(state: AnnotatorState): AnnotatorState {
   if (state.undoStack.length === 0) {
+    if (state.activeCrop) {
+      return { ...state, crop: state.activeCrop.origin, activeCrop: null };
+    }
     return state.active ? { ...state, active: null } : state;
   }
   const previous = state.undoStack[state.undoStack.length - 1];
   return {
     ...state,
-    items: previous,
+    items: previous.items,
+    crop: previous.crop,
     active: null,
+    activeCrop: null,
     undoStack: state.undoStack.slice(0, -1),
-    redoStack: [...state.redoStack, state.items],
+    redoStack: [...state.redoStack, { items: state.items, crop: state.crop }],
   };
 }
 
@@ -761,22 +1083,35 @@ export function redo(state: AnnotatorState): AnnotatorState {
   const next = state.redoStack[state.redoStack.length - 1];
   return {
     ...state,
-    items: next,
+    items: next.items,
+    crop: next.crop,
     active: null,
-    undoStack: pushUndoSnapshot(state.undoStack, state.items),
+    activeCrop: null,
+    undoStack: pushUndoSnapshot(state.undoStack, { items: state.items, crop: state.crop }),
     redoStack: state.redoStack.slice(0, -1),
   };
 }
 
 export function clearAll(state: AnnotatorState): AnnotatorState {
-  if (state.items.length === 0) {
-    return state.active ? { ...state, active: null } : state;
+  const cropped = isCroppedRect(state.crop);
+  if (state.items.length === 0 && !cropped) {
+    if (state.active || state.activeCrop) {
+      return {
+        ...state,
+        active: null,
+        crop: { ...FULL_CROP_RECT },
+        activeCrop: null,
+      };
+    }
+    return state;
   }
   return {
     ...state,
     items: [],
     active: null,
-    undoStack: pushUndoSnapshot(state.undoStack, state.items),
+    crop: { ...FULL_CROP_RECT },
+    activeCrop: null,
+    undoStack: pushUndoSnapshot(state.undoStack, { items: state.items, crop: state.crop }),
     redoStack: [],
   };
 }
@@ -792,6 +1127,11 @@ export function canRedo(state: AnnotatorState): boolean {
 /** True when at least one committed annotation exists on the image. */
 export function hasAnnotations(state: AnnotatorState): boolean {
   return state.items.length > 0;
+}
+
+/** True when the crop rectangle trims any edge off the original image. */
+export function hasCrop(state: AnnotatorState): boolean {
+  return isCroppedRect(state.crop);
 }
 
 /** Ordered list of all annotations to draw (committed items plus in-progress active stroke). */
@@ -1125,6 +1465,45 @@ function drawRectToCanvas(
   ctx.restore();
 }
 
+function drawEllipseToCanvas(
+  ctx: Canvas2DLike,
+  width: number,
+  height: number,
+  item: EllipseAnnotation,
+): void {
+  const geom = computeEllipseGeometry(item.start, item.end, width, height);
+  if (!geom.valid) return;
+
+  const strokePx = resolveStrokeWidthPx(item.size, width, height);
+  ctx.save();
+  ctx.strokeStyle = item.color;
+  ctx.lineWidth = strokePx;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  if (typeof ctx.ellipse === 'function') {
+    ctx.ellipse(geom.cx, geom.cy, geom.rx, geom.ry, 0, 0, Math.PI * 2);
+  } else {
+    // 8-segment quadratic Bezier ellipse fallback for minimal Canvas2DLike test mocks.
+    const segments = 8;
+    const step = (Math.PI * 2) / segments;
+    const cosHalf = Math.cos(step / 2);
+    ctx.moveTo(geom.cx + geom.rx, geom.cy);
+    for (let i = 0; i < segments; i++) {
+      const midAngle = (i + 0.5) * step;
+      const endAngle = (i + 1) * step;
+      const cpx = geom.cx + (geom.rx / cosHalf) * Math.cos(midAngle);
+      const cpy = geom.cy + (geom.ry / cosHalf) * Math.sin(midAngle);
+      const ex = geom.cx + geom.rx * Math.cos(endAngle);
+      const ey = geom.cy + geom.ry * Math.sin(endAngle);
+      ctx.quadraticCurveTo(cpx, cpy, ex, ey);
+    }
+    ctx.closePath();
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawMosaicToCanvas(
   ctx: Canvas2DLike,
   width: number,
@@ -1181,6 +1560,9 @@ export function renderAnnotationsToCanvas(
         break;
       case 'rect':
         drawRectToCanvas(ctx, width, height, item);
+        break;
+      case 'ellipse':
+        drawEllipseToCanvas(ctx, width, height, item);
         break;
       case 'mosaic':
         drawMosaicToCanvas(ctx, width, height, item, pixels);

@@ -12,11 +12,15 @@ import {
   buildAnnotatedFilename,
   computeContainRect,
   hasAnnotations,
+  hasCrop,
+  isCroppedRect,
   renderAnnotationsToCanvas,
+  resolvePixelCropRect,
   type AnnotationItem,
   type AnnotatorColor,
   type AnnotatorState,
   type Canvas2DLike,
+  type NormalizedRect,
   type Size2D,
   type ViewportRect,
 } from './image-annotator-model';
@@ -87,11 +91,11 @@ export function replaceDraftAttachment(
 }
 
 /**
- * True when pressing "Done" should composite and replace the draft image.
- * When no annotations were committed, closing must leave the original image untouched.
+ * True when pressing "Done" should composite/crop and replace the draft image.
+ * When neither annotations nor a crop adjustment were committed, closing leaves the original untouched.
  */
 export function shouldExportAnnotatedImage(state: AnnotatorState): boolean {
-  return hasAnnotations(state);
+  return hasAnnotations(state) || hasCrop(state);
 }
 
 /**
@@ -180,7 +184,17 @@ export interface WebLoadedImage {
 }
 
 export interface WebCanvas2DLike extends Canvas2DLike {
-  drawImage(image: unknown, dx: number, dy: number, dWidth?: number, dHeight?: number): void;
+  drawImage(
+    image: unknown,
+    sxOrDx: number,
+    syOrDy: number,
+    swOrDw?: number,
+    shOrDh?: number,
+    dx?: number,
+    dy?: number,
+    dw?: number,
+    dh?: number,
+  ): void;
 }
 
 export interface WebCanvasLike {
@@ -254,13 +268,14 @@ function defaultWebExportDeps(): WebExportDeps {
 
 /**
  * Composite committed annotations onto an offscreen `<canvas>` at the original image's
- * full natural resolution and export as a lossless PNG `Blob`.
+ * full natural resolution (and optionally slice out `crop`) as a lossless PNG `Blob`.
  */
 export async function exportAnnotatedImageWeb(
   imageUri: string,
   annotations: readonly AnnotationItem[],
   originalName: string,
   deps?: WebExportDeps,
+  crop?: NormalizedRect | null,
 ): Promise<WebExportResult> {
   const runtime = deps ?? defaultWebExportDeps();
   const loaded = await runtime.loadImage(imageUri);
@@ -275,25 +290,51 @@ export async function exportAnnotatedImageWeb(
   ctx.drawImage(loaded.source, 0, 0, width, height);
   renderAnnotationsToCanvas(ctx, width, height, sanitizeAnnotations(annotations));
 
+  let targetCanvas = canvas;
+  let outWidth = width;
+  let outHeight = height;
+  if (isCroppedRect(crop)) {
+    const pxCrop = resolvePixelCropRect(crop!, width, height);
+    const croppedCanvas = runtime.createCanvas(pxCrop.width, pxCrop.height);
+    croppedCanvas.width = pxCrop.width;
+    croppedCanvas.height = pxCrop.height;
+    const cropCtx = croppedCanvas.getContext('2d');
+    if (!cropCtx) throw new Error('Could not initialize crop 2D canvas context');
+    cropCtx.drawImage(
+      canvas,
+      pxCrop.originX,
+      pxCrop.originY,
+      pxCrop.width,
+      pxCrop.height,
+      0,
+      0,
+      pxCrop.width,
+      pxCrop.height,
+    );
+    targetCanvas = croppedCanvas;
+    outWidth = pxCrop.width;
+    outHeight = pxCrop.height;
+  }
+
   let blob: Blob | null = null;
-  if (typeof canvas.toBlob === 'function') {
+  if (typeof targetCanvas.toBlob === 'function') {
     blob = await new Promise<Blob | null>(resolve => {
       try {
-        canvas.toBlob!(b => resolve(b), 'image/png');
+        targetCanvas.toBlob!(b => resolve(b), 'image/png');
       } catch {
         resolve(null);
       }
     });
   }
-  if (!blob && typeof canvas.toDataURL === 'function') {
-    blob = dataUrlToBlob(canvas.toDataURL('image/png'));
+  if (!blob && typeof targetCanvas.toDataURL === 'function') {
+    blob = dataUrlToBlob(targetCanvas.toDataURL('image/png'));
   }
   if (!blob) throw new Error('Canvas export produced empty PNG');
 
   return {
     blob,
     fileName: buildAnnotatedFilename(originalName, 'image/png'),
-    width,
-    height,
+    width: outWidth,
+    height: outHeight,
   };
 }

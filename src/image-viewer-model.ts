@@ -19,6 +19,8 @@ export type ViewerImage = {
   mime?: string;
   /** Offer 下载原图 for this image. */
   save?: boolean;
+  /** Offer 编辑 (annotate / crop) for unsent composer draft images (#6435). */
+  editable?: boolean;
 };
 
 export type ViewerState = { images: ViewerImage[]; index: number };
