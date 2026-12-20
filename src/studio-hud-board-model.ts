@@ -73,8 +73,8 @@ export interface StudioHandoffEntry {
 
 /** Keep adjacent, indistinguishable receipts together only in the short preview.
  * The full feed, timestamps, action counts and animation source remain untouched. */
-export function studioHandoffPreview(events: readonly StudioHandoffEntry[]) {
-  const groups: Array<{ event: StudioHandoffEntry; count: number }> = [];
+export function studioHandoffPreview<T extends StudioHandoffEntry>(events: readonly T[]) {
+  const groups: Array<{ event: T; count: number }> = [];
   for (const event of events) {
     const last = groups[groups.length - 1];
     const prev = last?.event;
@@ -102,12 +102,9 @@ export interface StudioInspectorCollaborator {
   direction: 'upstream' | 'downstream';
 }
 
-export interface StudioInspectorRecord {
-  id: string;
-  kind: StudioLegionActionKind;
-  summary: string;
+export interface StudioInspectorRecord extends StudioHandoffEntry {
+  source: 'hub' | 'external';
   peerLabel: string;
-  timeLabel: string;
 }
 
 export interface StudioEmployeeInspectorData {
@@ -640,23 +637,29 @@ export function buildEmployeeInspectorData(input: {
     const peer = matchesNode(ev.from) ? ev.to || 'main' : ev.from || 'hub';
     records.push({
       id: `ext-${ev.id}`,
-      kind: classifyFeedAction(ev.type, ev.status, Boolean(ev.artifact)),
+      source: 'external',
+      action: classifyFeedAction(ev.type, ev.status, Boolean(ev.artifact)),
+      phase: handoffPhase(ev.status ?? '', Boolean(ev.artifact || ev.commit), ev.type),
+      fromLabel: participant(ev.from)?.displayName || ev.from || 'hub',
+      toLabel: participant(ev.to)?.displayName || ev.to || 'main',
+      rawAt: ev.at || '',
       summary: ev.label || ev.artifact || ev.type,
       peerLabel: participant(peer)?.displayName || peer,
       timeLabel: formatShortTime(ev.at),
     });
   }
-  for (const ev of input.liveFlowEvents) {
-    const isFrom = matchesNode(ev.from_node_id) || matchesNode(ev.from_name);
-    const isTo = matchesNode(ev.to_node_id) || matchesNode(ev.to_name);
-    if (!isFrom && !isTo) continue;
-    const firstDeliv = hubHandoff(ev).result;
+  // Select before limiting, so an employee with less recent work still has
+  // history. Prefer stable IDs; a display name can belong to someone else.
+  const belongs = (id?: string | null, name?: string | null) =>
+    id ? id === node.nodeId : participant(name ?? undefined)?.nodeId === node.nodeId;
+  const events = input.liveFlowEvents.filter(ev =>
+    belongs(ev.from_node_id, ev.from_name) || belongs(ev.to_node_id, ev.to_name));
+  for (const entry of buildStudioHandoffFeed({ liveFlowEvents: events, limit: 10 })) {
+    const fromLabel = participant(entry.sourceId || entry.fromLabel)?.displayName || entry.fromLabel;
+    const toLabel = participant(entry.targetId || entry.toLabel)?.displayName || entry.toLabel;
     records.push({
-      id: `hub-${ev.task_id}`,
-      kind: classifyFeedAction(ev.status, ev.status, Boolean(firstDeliv)),
-      summary: ev.reply_preview || firstDeliv?.label || ev.message_preview || '',
-      peerLabel: isFrom ? (ev.to_name || ev.to_node_id || 'node') : (ev.from_name || ev.from_node_id || 'hub'),
-      timeLabel: formatShortTime(ev.completed_at || ev.created_at),
+      ...entry, source: 'hub', fromLabel, toLabel,
+      peerLabel: belongs(entry.sourceId, entry.fromLabel) ? toLabel : fromLabel,
     });
   }
 

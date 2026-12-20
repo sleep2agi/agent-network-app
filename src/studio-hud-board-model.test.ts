@@ -228,6 +228,32 @@ test('employee inspector drawer aggregates 270-arc node, owned tasks, upstream/d
   assert.equal(feed[0].targetId, 'cmd');
 });
 
+test('employee history keeps the same receipts, direction and result as the home feed', () => {
+  const topology = buildStudioTopology({
+    members: sampleMembers, requirements: [], metrics: computeStudioMetrics(sampleMembers, [], null),
+    orgData: null, selectedOrgId: 'd1', liveFlowEvents: [], liveFlowEdges: [], defaultGroupName: 'Team',
+  });
+  const receipt: OrgLiveFlowEvent = {
+    task_id: 'receive', from_node_id: 'be1', from_name: 'backend-1', to_node_id: 'fe1', to_name: 'frontend-1',
+    status: 'delivered', created_at: '2026-12-15T10:30:00Z', completed_at: null, message_preview: '',
+    reply_preview: '', deliverables: [],
+  };
+  const inspector = buildEmployeeInspectorData({
+    selectedMemberId: 'be1', topology, requirements: [], liveFlowEvents: [
+      { ...receipt, task_id: 'unrelated', from_node_id: 'other' },
+      receipt, { ...receipt, task_id: 'again' },
+      { ...receipt, task_id: 'return', status: 'replied', completed_at: '2026-12-15T10:35:00Z' },
+    ],
+  });
+  assert(inspector);
+  assert.equal(inspector.records.length, 3);
+  assert.deepEqual(studioHandoffPreview(inspector.records).map(({ event, count }) =>
+    [event.phase, event.fromLabel, event.toLabel, count]), [
+      ['reply', 'Frontend Dev', 'Backend Dev', 1],
+      ['seen', 'Backend Dev', 'Frontend Dev', 2],
+    ]);
+});
+
 test('#6343 SQLite timezone-less UTC aligns feed and 8h pulse while preserving explicit +08:00 offsets', () => {
   const expectedUtc = Date.parse('2026-12-15T22:53:12Z');
   assert.equal(parseStudioTimestampMs('2026-12-15 22:53:12'), expectedUtc);

@@ -266,6 +266,7 @@ export default function StudioRightHud({
 
   const [showRoster, setShowRoster] = useState(false);
   const [showFeed, setShowFeed] = useState(false);
+  const [expandedHistory, setExpandedHistory] = useState<string | null>(null);
   const active = useMemo(() => topology.allNodes.filter(node => node.member.status === 'working'), [topology.allNodes]);
   const byId = useMemo(() => new Map(topology.allNodes.map(node => [node.nodeId, node])), [topology.allNodes]);
   const visibleFeed = useMemo(
@@ -304,9 +305,19 @@ export default function StudioRightHud({
 
   const workTeam = (id: string | null) => id ? teamNames?.get(id) : t('studio.panoramaUngrouped');
 
+  const label = (id: string | undefined, name: string) => {
+    const person = id && byId.get(id);
+    if (person) return person.member.displayName;
+    return /^(?:node|n_[a-f0-9-]{8,}|node_[a-z0-9-]+)$/i.test(name) ? t('studio.workEmployee') : name;
+  };
+
   // ── Mode B: Employee Inspector Drawer ──
   if (inspector) {
     const node = inspector.node;
+    const historyPreview = studioHandoffPreview(inspector.records);
+    const historyOpen = expandedHistory === node.nodeId;
+    const history = externalSnapshot || historyOpen
+      ? inspector.records.map(event => ({ event, count: 1 })) : historyPreview;
     // Layout buckets can group by role. Show the same actual affiliation as the roster.
     const affiliation = externalSnapshot ? inspector.groupName : workTeam(node.member.departmentId);
     const statusBadgeColor = node.isFaulted
@@ -506,8 +517,9 @@ export default function StudioRightHud({
               <View style={{ padding: 10, borderRadius: radius.item, borderWidth: 1, borderColor: P.border, backgroundColor: P.cardBg }}>
                 <Text style={{ color: P.textMuted, fontSize: 11 }}>{t('studio.inspectorRecordsEmpty')}</Text>
               </View>
-            ) : inspector.records.map(rec => (
+            ) : history.map(({ event: rec, count }) => (
               <View
+                testID={`studio-record-${rec.id}`}
                 key={rec.id}
                 style={{
                   padding: 9,
@@ -520,7 +532,10 @@ export default function StudioRightHud({
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                   <Text style={{ color: P.cyan, fontSize: 11, fontWeight: '500', flex: 1 }} numberOfLines={1}>
-                    {t(RECORD_LABELS[rec.kind])} · {rec.peerLabel}
+                    {rec.source === 'external'
+                      ? t(RECORD_LABELS[rec.action]) + ' · ' + rec.peerLabel
+                      : t(FLOW_LABELS[rec.phase]) + (count > 1 ? ' ×' + count : '') + ' · '
+                        + label(rec.sourceId, rec.fromLabel) + ' → ' + label(rec.targetId, rec.toLabel)}
                   </Text>
                   {rec.timeLabel ? (
                     <Text style={{ color: P.textMuted, fontSize: 11 }}>{rec.timeLabel}</Text>
@@ -529,6 +544,14 @@ export default function StudioRightHud({
                 {!!rec.summary && <Text style={{ color: P.text, fontSize: 12, lineHeight: 17 }} numberOfLines={2}>{rec.summary}</Text>}
               </View>
             ))}
+            {!externalSnapshot && historyPreview.length < inspector.records.length ? (
+              <Pressable testID="studio-records-expand" accessibilityRole="button" accessibilityState={{ expanded: historyOpen }}
+                hitSlop={6} onPress={() => setExpandedHistory(historyOpen ? null : node.nodeId)}>
+                <Text style={{ color: W.accent, fontSize: 12, textAlign: 'center' }}>
+                  {historyOpen ? t('studio.workCollapse') : t('studio.workMoreEvents', { count: inspector.records.length })}
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
         </View>
         </ScrollView>
@@ -564,11 +587,6 @@ export default function StudioRightHud({
           <View style={{ marginHorizontal: -4 }}>
             {feedRows.map(({ event: ev, count }, index) => {
               const target = [ev.targetId, ev.sourceId].find(id => id && byId.has(id)) ?? null;
-              const label = (id: string | undefined, name: string) => {
-                const person = id && byId.get(id);
-                if (person) return person.member.displayName;
-                return /^(?:node|n_[a-f0-9-]{8,}|node_[a-z0-9-]+)$/i.test(name) ? t('studio.workEmployee') : name;
-              };
               const tint = ev.phase === 'delivery' ? P.amber : ev.phase === 'failed' ? P.fault
                 : ev.phase === 'reply' ? P.emerald : ev.phase === 'other' ? P.textSecondary : P.cyan;
               return (

@@ -143,6 +143,11 @@ try {
   await id('studio-event-hub-two').waitFor();
   await id('studio-node-n1').click();
   assert((await id('studio-inspector-drawer').innerText()).includes('MES-Display'));
+  await id('studio-records-expand').waitFor();
+  assert.match(await id('studio-inspector-drawer').innerText(), /(?:接收|Received) ×2 · MES-Display → MES-UI/);
+  await id('studio-records-expand').click();
+  await id('studio-record-hub-one').waitFor();
+  await id('studio-record-hub-two').waitFor();
   await id('studio-inspector-back').click();
   await id('studio-peer-qa').click();
   await id('studio-node-n4').waitFor();
