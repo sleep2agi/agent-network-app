@@ -64,6 +64,7 @@ registerTranslations({
   'studio.switchOrg': ['切换组织', 'Switch organization'],
   'studio.retry': ['重新加载', 'Try again'],
   'studio.canvasEmpty': ['当前组织暂无在线节点，切换组织或刷新以查看实时状态', 'No nodes in this organization yet. Switch org or refresh for live status.'],
+  'studio.mixedGroups': ['跨组协作', 'Cross-team'],
   'studio.canvasDefaultGroup': ['核心协作组', 'Core Team'],
   'studio.canvasZoomOut': ['缩小画布', 'Zoom out canvas'],
   'studio.canvasZoomIn': ['放大画布', 'Zoom in canvas'],
