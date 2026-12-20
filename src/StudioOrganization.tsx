@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { Text } from './ui-text';
+import { radius } from './theme';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import type { OrgData } from './org-model';
@@ -107,7 +108,7 @@ export default function StudioOrganization({ org, members, expanded, selected, o
               style={({ pressed }) => [s.tile, { width: cell, backgroundColor: active || pressed ? P.cardElevatedBg : P.cardBg,
                 borderColor: active ? tone : P.border, borderStyle: item.id ? 'solid' : 'dashed' }]}>
               <View style={s.row}>
-                <View style={{ width: 4, height: 15, backgroundColor: tone, borderRadius: 2 }} />
+                <View style={{ width: 4, height: 15, backgroundColor: tone, borderRadius: radius.inline }} />
                 <Text numberOfLines={1} style={[s.name, s.fill]}>{item.name}</Text>
                 <Text style={s.count}>{item.people.length}</Text>
               </View>
@@ -226,17 +227,17 @@ const s = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   root: { alignSelf: 'center', justifyContent: 'center', paddingVertical: 12, paddingHorizontal: 17, gap: 12,
-    borderRadius: 14, borderWidth: 1, borderColor: P.blueBorder, backgroundColor: P.cardElevatedBg, flexWrap: 'wrap' },
+    borderRadius: radius.surface, borderWidth: 1, borderColor: P.blueBorder, backgroundColor: P.cardElevatedBg, flexWrap: 'wrap' },
   split: { height: 14, width: 1, backgroundColor: P.borderBright },
-  dot: { width: 7, height: 7, borderRadius: 4 },
-  tile: { gap: 9, padding: 14, borderRadius: 13, borderWidth: 1 },
-  branch: { overflow: 'hidden', borderRadius: 10, borderWidth: 1, backgroundColor: P.topbarBg, borderColor: P.border },
+  dot: { width: 7, height: 7, borderRadius: radius.pill },
+  tile: { gap: 9, padding: 14, borderRadius: radius.control, borderWidth: 1 },
+  branch: { overflow: 'hidden', borderRadius: radius.item, borderWidth: 1, backgroundColor: P.topbarBg, borderColor: P.border },
   branchHead: { backgroundColor: P.cardBg, paddingHorizontal: 12, paddingVertical: 10, gap: 6 },
   roster: { paddingVertical: 4, borderTopWidth: 1, borderTopColor: P.border },
   line: { paddingHorizontal: 12, minHeight: 29 },
-  person: { paddingHorizontal: 10, paddingVertical: 9, borderRadius: 10, backgroundColor: P.topbarBg },
-  avatar: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: 11 },
-  btn: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 34, paddingHorizontal: 12, borderRadius: 9 },
+  person: { paddingHorizontal: 10, paddingVertical: 9, borderRadius: radius.item, backgroundColor: P.topbarBg },
+  avatar: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: radius.control },
+  btn: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 34, paddingHorizontal: 12, borderRadius: radius.item },
   name: { fontSize: 15, color: P.textBright, fontWeight: '700' },
   label: { fontSize: 13, color: P.text, fontWeight: '600' },
   count: { fontSize: 20, fontWeight: '700', fontVariant: ['tabular-nums'], color: P.textBright },
