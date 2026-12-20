@@ -3,6 +3,18 @@ import { clampPanorama3DCamera, type Panorama3DCamera } from './studio-panorama-
 export interface StudioPoint { x: number; y: number }
 export interface StudioPinch { center: StudioPoint; distance: number }
 
+/** Use the measured map area, after the screen's tabs and toolbar take their space. */
+export function panoramaControls(width: number, height: number, drawerOpen: boolean) {
+  const wideDrawer = width >= 680;
+  const short = height < 300;
+  // On phones the drawer sits above the zoom row. Keep its action reachable
+  // even when 46% would leave no room for a header and scrollable content.
+  const drawerHeight = Math.min(Math.max(0, height - (short ? 60 : 104)), Math.max(212, Math.round(height * .46)));
+  const stacked = width < 640;
+  const hintBottom = stacked && (drawerOpen || short) ? null : stacked ? 58 : 12;
+  return { wideDrawer, short, drawerHeight, hintBottom };
+}
+
 export function pinchPair(a: StudioPoint, b: StudioPoint): StudioPinch {
   return {
     center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
