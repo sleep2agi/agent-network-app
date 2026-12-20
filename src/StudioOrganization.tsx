@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { Text } from './ui-text';
@@ -21,7 +21,7 @@ interface Props {
 }
 const tones = [P.blue, P.cyan, P.purple, P.amber];
 const toneOf = (t: StudioTeam, i: number) => t.id ? tones[i % tones.length] : P.textSecondary;
-const status = (m: StudioMember) => m.status === 'working' ? P.emerald : m.status === 'offline' ? P.textMuted : P.blue;
+const status = (m: StudioMember) => m.status === 'working' ? P.emerald : m.status === 'online' ? P.blue : P.textMuted;
 const groupKey = (g: StudioTeam) => g.id === null ? 'ungrouped' : 'team-' + g.id;
 
 // One mark per visible employee. Use a single vector path for each state instead of 500 views.
@@ -29,7 +29,7 @@ function PeopleMarks({ team, width, color }: { team: StudioTeam; width: number; 
   const cols = Math.max(1, Math.floor(width / 7));
   const paths = new Map<string, string>();
   team.people.forEach((m, i) => {
-    const tint = m.status === 'working' ? P.emerald : m.status === 'offline' ? '#374155' : color;
+    const tint = m.status === 'working' ? P.emerald : m.status === 'online' ? color : '#374155';
     paths.set(tint, (paths.get(tint) ?? '') + `M${i % cols * 7} ${Math.floor(i / cols) * 7}h4v4h-4Z`);
   });
   return <Svg width={width} height={Math.min(47, Math.max(7, Math.ceil(team.people.length / cols) * 7))}
@@ -52,7 +52,8 @@ function Trunk({ cols, width, active, color }: { cols: number; width: number; ac
 export default function StudioOrganization({ org, members, expanded, selected, onExpand, onEmployee, onEnter }: Props) {
   const { t } = useTranslation();
   const [width, setWidth] = useState(0);
-  const [workOnly, setWorkOnly] = useState(false);
+  const [filterWorking, setWorkOnly] = useState(false);
+  const highlight = useRef<View>(null);
   const [page, setPage] = useState(0);
   const ungrouped = t('studio.panoramaUngrouped');
   const tree = useMemo(() => studioOrganization(org, members, ungrouped), [org, members, ungrouped]);
@@ -60,6 +61,17 @@ export default function StudioOrganization({ org, members, expanded, selected, o
   const chosen = selected ? placements.get(selected) : undefined;
   const team = chosen ?? (expanded === null && tree.other.people.length ? tree.other : tree.teams.get(expanded ?? ''))
     ?? roots.find(r => r.children.length) ?? roots[0];
+  // A search may land outside the current filter or page. Temporarily show
+  // the match, keeping the previous list intact when the inspector closes.
+  const workOnly = filterWorking && (!chosen || chosen.direct.some(m => m.nodeId === selected && m.status === 'working'));
+  useEffect(() => {
+    if (!selected || !width) return;
+    const frame = requestAnimationFrame(() => {
+      const element = highlight.current as (View & { scrollIntoView?: (options: ScrollIntoViewOptions) => void }) | null;
+      element?.scrollIntoView?.({ block: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selected, width, team?.id, workOnly]);
   if (!team) return null;
   const path = teamPath(team);
   const leadIndex = roots.indexOf(path[0]);
@@ -77,13 +89,14 @@ export default function StudioOrganization({ org, members, expanded, selected, o
   const roster = team.children.length && !workOnly ? team.direct : team.people.filter(m => !workOnly || m.status === 'working');
   const pageSize = gridCols * 5;
   const pageMax = Math.max(0, Math.ceil(roster.length / pageSize) - 1);
-  const current = Math.min(pageMax, page);
+  const index = selected ? roster.findIndex(m => m.nodeId === selected) : -1;
+  const current = index < 0 ? Math.min(pageMax, page) : Math.floor(index / pageSize);
   const people = roster.slice(current * pageSize, (current + 1) * pageSize);
   const working = roots.reduce((a, b) => a + b.working, 0);
-  const choose = (next: StudioTeam) => {
+  const choose = (next: StudioTeam, nextPage = 0, onlyWorking = false) => {
     onExpand(next.id);
-    setPage(0);
-    setWorkOnly(false);
+    setPage(nextPage);
+    setWorkOnly(onlyWorking);
     onEmployee(null);
   };
   return (
@@ -131,7 +144,7 @@ export default function StudioOrganization({ org, members, expanded, selected, o
           <Text style={s.muted}>{team.people.length}</Text>
         </View>
         {(workOnly || team.working > 0) && <Pressable accessibilityRole="button" accessibilityState={{ selected: workOnly }}
-          onPress={() => { setWorkOnly(v => !v); setPage(0); }} testID="studio-org-working"
+          onPress={() => choose(team, 0, !workOnly)} testID="studio-org-working"
           style={[s.btn, workOnly && { backgroundColor: P.emeraldSoft }]}>
           <View style={[s.dot, { backgroundColor: P.emerald }]} />
           <Text style={[s.muted, { color: P.emerald }]}>{t(workOnly ? 'studio.panoramaFilterAll' : 'studio.orgOnlyWorking')}</Text>
@@ -184,12 +197,12 @@ export default function StudioOrganization({ org, members, expanded, selected, o
           <Text style={[s.heading, s.fill]}>{t(workOnly ? 'studio.nodeWorkingLive' : team.children.length ? 'studio.orgDirect' : 'studio.teamMembers')} · {roster.length}</Text>
           {pageMax > 0 && <>
             <Pressable accessibilityRole="button" disabled={!current} accessibilityLabel={t('studio.previous')} testID="studio-org-prev"
-              style={s.btn} onPress={() => setPage(current - 1)}>
+              style={s.btn} onPress={() => choose(team, current - 1, workOnly)}>
               <Ionicons name="chevron-back" size={16} color={current ? P.text : P.textMuted} />
             </Pressable>
             <Text style={s.muted}>{current + 1} / {pageMax + 1}</Text>
             <Pressable accessibilityRole="button" disabled={current === pageMax} accessibilityLabel={t('studio.next')} testID="studio-org-next"
-              style={s.btn} onPress={() => setPage(current + 1)}>
+              style={s.btn} onPress={() => choose(team, current + 1, workOnly)}>
               <Ionicons name="chevron-forward" size={16} color={current < pageMax ? P.text : P.textMuted} />
             </Pressable>
           </>}
@@ -199,12 +212,15 @@ export default function StudioOrganization({ org, members, expanded, selected, o
             const rank = parseStudioGradeRank(person.grade);
             const doing = person.status === 'working';
             const subtitle = doing ? person.statusDetail || t('studio.nodeWorkingLive')
-              : person.status === 'offline' ? t('studio.nodeFaulted') : t('studio.teamReady');
+              : person.status === 'offline' ? t('studio.nodeFaulted')
+              : person.status === 'idle' ? t('studio.nodeStatusIdle') : t('studio.teamReady');
             return (
               <Pressable key={person.nodeId} testID={'studio-employee-' + person.nodeId} accessibilityRole="button"
+                ref={selected === person.nodeId ? highlight : undefined}
                 accessibilityState={{ selected: selected === person.nodeId }} onPress={() => onEmployee(person.nodeId)}
                 style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [s.row, s.person, { width: gridWidth },
-                  (pressed || hovered || selected === person.nodeId) && { backgroundColor: P.cardElevatedBg }]}>
+                  (pressed || hovered) && { backgroundColor: P.cardElevatedBg },
+                  selected === person.nodeId && { backgroundColor: P.blueSoft, borderColor: P.cyan }]}>
                 <View style={[s.avatar, { backgroundColor: doing ? P.emeraldSoft : P.blueSoft }]}>
                   <Text style={{ color: doing ? P.emerald : color, fontWeight: '600' }}>{Array.from(person.displayName)[0]}</Text>
                   <View style={[s.dot, { position: 'absolute', bottom: 1, right: 1, backgroundColor: status(person) }]} />
@@ -235,7 +251,7 @@ const s = StyleSheet.create({
   branchHead: { backgroundColor: P.cardBg, paddingHorizontal: 12, paddingVertical: 10, gap: 6 },
   roster: { paddingVertical: 4, borderTopWidth: 1, borderTopColor: P.border },
   line: { paddingHorizontal: 12, minHeight: 29 },
-  person: { paddingHorizontal: 10, paddingVertical: 9, borderRadius: radius.item, backgroundColor: P.topbarBg },
+  person: { paddingHorizontal: 9, paddingVertical: 8, borderWidth: 1, borderColor: 'transparent', borderRadius: radius.item, backgroundColor: P.topbarBg },
   avatar: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: radius.control },
   btn: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 34, paddingHorizontal: 12, borderRadius: radius.item },
   name: { fontSize: 15, color: P.textBright, fontWeight: '600' },

@@ -77,6 +77,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   // #6414: All-network default panorama entry with instant fallback switch & stateful team drill-down.
   const [allViewMode, setAllViewMode] = useState<'panorama' | 'organization' | 'classic'>('panorama');
   const [orgFocus, setOrgFocus] = useState<string | null>();
+  const [orgSearchRevision, setOrgSearchRevision] = useState(0);
   useEffect(() => { setOrgFocus(undefined); savedPanoramaRef.current = null; }, [cfg.networkId, cfg.serverUrl, cfg.token]);
   const [panoramaSearch, setPanoramaSearch] = useState('');
   const [panoramaFilter, setPanoramaFilter] = useState<PanoramaStatusFilter>('all');
@@ -223,6 +224,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
 
   const openTeam = useCallback((id: string) => {
     if (id === data.selectedOrgId || id === STUDIO_ALL_ORG_ID) return;
+    if (showOrg) setOrgFocus(id);
     if (showPanorama) {
       savedPanoramaRef.current = { search: panoramaSearch, filter: panoramaFilter, selection: panoramaSelection, view: navigationRef.current?.snapshot() };
     }
@@ -230,7 +232,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
     setShowResults(false);
     setGraphMode('full');
     data.setSelectedOrgId(id);
-  }, [showPanorama, panoramaSearch, panoramaFilter, panoramaSelection, data.selectedOrgId, data.setSelectedOrgId]);
+  }, [showOrg, showPanorama, panoramaSearch, panoramaFilter, panoramaSelection, data.selectedOrgId, data.setSelectedOrgId]);
 
   const handleEnterTeamFromPanorama = useCallback((team: PanoramaTeamDisc) => {
     if (!team.isUngrouped) openTeam(team.id);
@@ -279,6 +281,14 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
       onSelectMember?.(null);
     }
   }, [largeNetwork, topology, onSelectMember]);
+
+  function selectTeamResult(id: string) {
+    if (!showOrg) return openTeam(id);
+    setOrgFocus(id);
+    setOrgSearchRevision(n => n + 1);
+    setQueryText('');
+    handleSelectMember(null);
+  }
 
   function chooseNode(nodeId: string) {
     setQueryText('');
@@ -464,7 +474,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               onFocus={() => { setShowResults(true); setDropdownOpen(false); }}
               onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Escape') setShowResults(false); }}
               onSubmitEditing={() => {
-                if (teamMatches[0]) openTeam(teamMatches[0].id);
+                if (teamMatches[0]) selectTeamResult(teamMatches[0].id);
                 else if (matches[0]) chooseNode(matches[0].nodeId);
                 else if (queryText.trim()) { setShowResults(false); setPane('board'); }
               }}
@@ -547,8 +557,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
             {teamMatches.map(team => (
               <View key={team.id} style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: P.cyanSoft,
                 gap: 6, paddingHorizontal: 10, borderRadius: radius.item, marginBottom: 3 }}>
-                <Pressable testID={`studio-enter-team-${team.id}`} accessibilityRole="button"
-                  accessibilityLabel={t('studio.enterGroup', { group: team.pathLabel })} onPress={() => openTeam(team.id)}
+                <Pressable testID={showOrg ? `studio-locate-team-${team.id}` : `studio-enter-team-${team.id}`} accessibilityRole="button"
+                  accessibilityLabel={showOrg ? t('studio.locateTeam') + ' ' + team.pathLabel : t('studio.enterGroup', { group: team.pathLabel })}
+                  onPress={() => selectTeamResult(team.id)}
                   style={{ flex: 1, alignItems: 'center', flexDirection: 'row', paddingVertical: 9, gap: 9 }}>
                   <Ionicons name="git-network-outline" size={18} color={P.cyan} />
                   <View style={{ flex: 1, gap: 3 }}>
@@ -557,6 +568,14 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                   </View>
                   <Ionicons name="chevron-forward" size={14} color={P.cyan} />
                 </Pressable>
+                {showOrg && (
+                  <Pressable testID={`studio-enter-team-${team.id}`} accessibilityRole="button"
+                    accessibilityLabel={t('studio.enterGroup', { group: team.pathLabel })}
+                    onPress={() => openTeam(team.id)}
+                    style={{ minHeight: 34, justifyContent: 'center', paddingHorizontal: 8 }}>
+                    <Text style={{ fontSize: 12, color: P.cyan }}>{t('studio.orgCollaboration')}</Text>
+                  </Pressable>
+                )}
                 {showPanorama && (
                   <Pressable testID={`studio-locate-team-${team.id}`} accessibilityRole="button"
                     onPress={() => { setShowResults(false); setPane('map'); navigationRef.current?.locate(team.id); }}
@@ -881,7 +900,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                       </View>
                     </View>
                   ) : showOrg ? (
-                    <StudioOrganization org={data.orgData} members={data.members}
+                    <StudioOrganization key={orgSearchRevision} org={data.orgData} members={data.members}
                       expanded={orgFocus} selected={selectedMemberId} onExpand={setOrgFocus}
                       onEmployee={handleSelectMember} onEnter={openTeam} />
                   ) : showPanorama ? (

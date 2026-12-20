@@ -19,6 +19,14 @@ try {
       node_id: 'n' + i, alias: 'MES-' + ['Lead','Display','UI','Design','Check','Review'][i],
       department_id, runtime: 'codex', network_id: 'net-sweep', lifecycle_state: 'idle',
     }));
+    const originalCount = nodes.length;
+    window.extraRoster = enabled => {
+      nodes.length = originalCount;
+      if (enabled) for (let i = 1; i <= 84; i++) {
+        nodes.push({ ...nodes[0], node_id: 'extra-' + i, alias: 'Worker-' + String(i).padStart(2, '0'),
+          department_id: null, lifecycle_state: i === 1 ? 'working' : 'idle' });
+      }
+    };
     window.__tasksFixture = { meId: 'test', requirements: [], people: [], projects: [], capabilities: [] };
     window.teamScopes = [];
     window.liveTransfers = [];
@@ -45,6 +53,31 @@ try {
   const overview = id('studio-org-count');
   await overview.waitFor();
   assert.match(await overview.innerText(), /6/);
+  await page.evaluate(() => window.extraRoster(true));
+  await id('studio-refresh').click();
+  await id('studio-root-ungrouped').click();
+  await id('studio-org-working').click();
+  await id('studio-employee-extra-1').waitFor();
+  const orgSearch = id('studio-top-search');
+  await orgSearch.fill('Worker-84');
+  await id('studio-found-extra-84').click();
+  await id('studio-inspector-drawer').waitFor();
+  await id('studio-employee-extra-84').waitFor();
+  assert.match(await id('studio-inspector-drawer').innerText(), /Worker-84/);
+  await id('studio-inspector-back').click();
+  await id('studio-employee-extra-1').waitFor();
+  assert.equal(await id('studio-employee-extra-84').count(), 0);
+  await orgSearch.fill('MES');
+  await id('studio-locate-team-plant').click();
+  await id('studio-child-team-line').waitFor();
+  await id('studio-root-team-org').click();
+  await orgSearch.fill('MES');
+  await orgSearch.press('Enter');
+  await id('studio-child-team-line').waitFor();
+  await page.evaluate(() => window.extraRoster(false));
+  await id('studio-refresh').click();
+  await id('studio-root-ungrouped').waitFor({ state: 'detached' });
+  await id('studio-root-team-org').click();
   await id('studio-child-team-plant').click();
   await id('studio-child-team-line').waitFor();
   assert.equal(await page.locator('[data-testid^="studio-branch-person-"]').count(), 5);
