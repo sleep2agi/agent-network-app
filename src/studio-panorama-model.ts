@@ -2,6 +2,7 @@
 // Reuses `src/legion/legion-3d.ts` perspective projection & disc geometry (zero react-native imports).
 import { departmentDisc, projectPoint, ringPath, type Camera3D } from './legion/legion-3d';
 import type { OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
+import { edgeDelivery, hubHandoff, hubReturn, uncoveredEdges } from './studio-flow-direction';
 import type { Department, OrgData } from './org-model';
 import type { StudioMember } from './studio-model';
 
@@ -148,14 +149,16 @@ function buildFlowArcs(
     candidates.push({ id: id || key, from: src, to: dst, kind: isDelivery ? 'delivery' : 'dispatch', score });
   };
   for (const ev of events) {
-    const deliv = (ev.deliverables?.length ?? 0) > 0;
-    push(ev.task_id, deliv ? find(ev.to_node_id, ev.to_name) : find(ev.from_node_id, ev.from_name),
-      deliv ? find(ev.from_node_id, ev.from_name) : find(ev.to_node_id, ev.to_name), deliv, deliv ? 2 : 1);
+    const flow = hubHandoff(ev);
+    const deliv = flow.returned && Boolean(flow.result);
+    push(ev.task_id, find(flow.fromId, flow.fromName),
+      find(flow.toId, flow.toName), deliv, deliv ? 2 : 1);
   }
-  for (const ed of edges) {
-    const deliv = ed.deliverable_count > 0;
-    push(ed.latest_task_id, deliv ? find(null, ed.to_name) : find(null, ed.from_name),
-      deliv ? find(null, ed.from_name) : find(null, ed.to_name), deliv, ed.count + (deliv ? 1 : 0));
+  for (const ed of uncoveredEdges(events, edges)) {
+    const returned = hubReturn(ed.latest_status);
+    const deliv = edgeDelivery(ed);
+    push(ed.latest_task_id, returned ? find(null, ed.to_name) : find(null, ed.from_name),
+      returned ? find(null, ed.from_name) : find(null, ed.to_name), deliv, ed.count + (deliv ? 1 : 0));
   }
   return candidates.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id)).slice(0, maxArcs).map((c, idx) => {
     const mx = (c.from.x + c.to.x) / 2, my = (c.from.y + c.to.y) / 2;

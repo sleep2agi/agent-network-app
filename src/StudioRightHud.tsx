@@ -54,6 +54,11 @@ export interface StudioRightHudProps {
   onOpenScreenPreview: (page: StudioExternalPageRef) => void;
 }
 
+const FLOW_LABELS = {
+  task: 'studio.flowTask', seen: 'studio.flowSeen', reply: 'studio.flowReply',
+  delivery: 'studio.flowDelivery', failed: 'studio.flowFailed', other: 'studio.flowOther',
+} as const;
+
 const RECORD_LABELS = {
   dispatch: 'studio.recordDispatch',
   ack: 'studio.recordAck',
@@ -858,7 +863,9 @@ export default function StudioRightHud({
         ) : (
           <View style={{ marginHorizontal: -4 }}>
             {visibleFeed.map((ev, index) => {
-              const target = ev.targetId && topology.allNodes.some(n => n.nodeId === ev.targetId) ? ev.targetId : null;
+              const target = [ev.targetId, ev.sourceId].find(id => id && topology.allNodes.some(n => n.nodeId === id)) ?? null;
+              const tint = ev.phase === 'delivery' ? P.amber : ev.phase === 'failed' ? P.fault
+                : ev.phase === 'reply' ? P.emerald : ev.phase === 'other' ? P.textSecondary : P.cyan;
               return (
                 <Pressable
                   key={ev.id}
@@ -876,6 +883,9 @@ export default function StudioRightHud({
                   })}
                 >
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Text testID={`studio-flow-${ev.phase}`} style={{ color: tint, fontSize: 11, fontWeight: '600' }}>
+                      {t(FLOW_LABELS[ev.phase])}
+                    </Text>
                     <Text style={{ color: P.text, fontSize: 12, fontWeight: '500', flex: 1 }} numberOfLines={1}>
                       {ev.fromLabel} → {ev.toLabel}
                     </Text>

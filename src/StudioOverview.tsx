@@ -5,6 +5,7 @@
 import { useId, useMemo, useState } from 'react';
 import { Platform, Pressable, View } from 'react-native';
 import Svg, { Circle, Defs, G, Line, Path, Pattern, Polygon, RadialGradient, Rect, Stop } from 'react-native-svg';
+import { StudioTransferLights } from './StudioTransferLights';
 import { StudioOpenArcAvatar } from './StudioTopologyCanvas';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
@@ -452,7 +453,7 @@ export default function StudioOverview({
   }, [width, height, commander, peers, links, visible, groupNames, portrait, t, corridor.toastLinkId, corridor.previewLinkId, previewArtifact]);
 
   // Build glowing cubic Bézier edges strictly routed along clean channels between columns
-  const edges = useMemo(() => {
+  const routedEdges = useMemo(() => {
     if (!commander || !layout.cmdBox) return [];
     const visibleSpokes = links.filter(
       l => layout.nodeCenters.has(l.fromNodeId) && layout.nodeCenters.has(l.toNodeId),
@@ -504,6 +505,8 @@ export default function StudioOverview({
     const out: Array<{
       link: typeof links[number];
       d: string;
+      reverseD: string;
+      returnOnly: boolean;
       midX: number;
       midY: number;
       bead2X: number;
@@ -534,17 +537,20 @@ export default function StudioOverview({
       return { x: pt.x + side * dx, y: pt.y + clampedDy };
     };
 
-    for (const link of orderedSpokes) {
+    // Route both directions along one checked curve. Only a forward
+    // connection is drawn at rest. A reply lights the curve in reverse.
+    for (const original of orderedSpokes) {
+      const dx = layout.nodeCenters.get(original.toNodeId)!.x - layout.nodeCenters.get(original.fromNodeId)!.x;
+      if (Math.abs(dx) <= 12) continue;
+      const returnOnly = dx < 0;
+      if (returnOnly && bidirPairs.has(`${original.toNodeId}->${original.fromNodeId}`)) continue;
+      const link = returnOnly ? { ...original, fromNodeId: original.toNodeId, toNodeId: original.fromNodeId } : original;
       const key = `${link.fromNodeId}->${link.toNodeId}`;
       if (seenPairs.has(key)) continue;
       seenPairs.add(key);
 
       const fromPt = layout.nodeCenters.get(link.fromNodeId)!;
       const toPt = layout.nodeCenters.get(link.toNodeId)!;
-      // Default unselected view: strictly forward left-to-right monotonic midpoint S-curves (`x1 < x2`).
-      // Reverse/return edges stay in event feed & inspector and only appear when focusing a node!
-      const isForward = toPt.x > fromPt.x + 12;
-      if (!isForward) continue;
 
       const startCandidates: Array<{ x: number; y: number }> = [];
       if (link.fromNodeId === commander.nodeId && layout.cmdBox) {
@@ -598,8 +604,10 @@ export default function StudioOverview({
           : P.cyan;
 
       out.push({
-        link,
+        link: original,
         d,
+        reverseD: `M ${f(p1.x)} ${f(p1.y)} C ${f(c2.x)} ${f(c2.y)}, ${f(c1.x)} ${f(c1.y)}, ${f(p0.x)} ${f(p0.y)}`,
+        returnOnly,
         midX: f(b1.x),
         midY: f(b1.y),
         bead2X: f(b2.x),
@@ -615,6 +623,13 @@ export default function StudioOverview({
     return out;
   }, [commander, layout, links, width, height]);
 
+  const edges = useMemo(() => routedEdges.filter(edge => !edge.returnOnly), [routedEdges]);
+  const routes = useMemo(() => routedEdges.flatMap(({ link, d, reverseD, returnOnly }) => {
+    if (returnOnly) return [{ ...link, pathD: reverseD }];
+    const reverse = links.find(other => other.fromNodeId === link.toNodeId && other.toNodeId === link.fromNodeId);
+    const forward = { ...link, pathD: d };
+    return reverse ? [forward, { ...reverse, pathD: reverseD }] : [forward];
+  }), [routedEdges, links]);
   const vLines = useMemo(() => {
     const arr: number[] = [];
     for (let x = 40; x < width; x += 40) arr.push(x);
@@ -735,6 +750,7 @@ export default function StudioOverview({
                 </G>
               );
             })}
+            <StudioTransferLights routes={routes} events={liveFlowEvents} external={externalSnapshot} />
           </Svg>
 
           {/* Layer 4: Floating `edge-toast` & real-artifact `mini-win` cards in inter-lane handoff corridors */}

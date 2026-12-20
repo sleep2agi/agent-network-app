@@ -6,6 +6,7 @@
 //   3. Hover / Touch Highlight (~38% gentle background dim) + Cluster Summary metadata for float-card.
 //   4. Click 450ms Smooth Fly-In + Continuous 3-Stage Semantic Zoom (Out -> Mid -> In) + Dept Drawer data.
 import type { OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
+import { edgeDelivery, hubHandoff, hubReturn, uncoveredEdges } from './studio-flow-direction';
 import type { Department, OrgData } from './org-model';
 import { compareStudioMembersByGrade, parseStudioGradeRank, type StudioMember, type StudioRequirementItem } from './studio-model';
 import {
@@ -1391,24 +1392,26 @@ export function buildPanorama3DScene(input: {
   };
 
   for (const ev of input.liveFlowEvents ?? []) {
-    const deliv = (ev.deliverables?.length ?? 0) > 0;
-    const delivTag = ev.deliverables?.[0]?.label ?? '';
-    const msgTag = (ev.message_preview || ev.reply_preview || '').trim().slice(0, 18);
+    const flow = hubHandoff(ev);
+    const deliv = flow.returned && Boolean(flow.result);
+    const delivTag = deliv ? flow.result?.label : undefined;
+    const msgTag = (ev.reply_preview || ev.message_preview || '').trim().slice(0, 18);
     addFlow(
       ev.task_id,
-      deliv ? findStar(ev.to_node_id, ev.to_name) : findStar(ev.from_node_id, ev.from_name),
-      deliv ? findStar(ev.from_node_id, ev.from_name) : findStar(ev.to_node_id, ev.to_name),
+      findStar(flow.fromId, flow.fromName),
+      findStar(flow.toId, flow.toName),
       deliv,
       delivTag || msgTag,
       deliv ? 3 : 2,
     );
   }
-  for (const ed of input.liveFlowEdges ?? []) {
-    const deliv = ed.deliverable_count > 0;
+  for (const ed of uncoveredEdges(input.liveFlowEvents ?? [], input.liveFlowEdges ?? [])) {
+    const returned = hubReturn(ed.latest_status);
+    const deliv = edgeDelivery(ed);
     addFlow(
       ed.latest_task_id,
-      deliv ? findStar(null, ed.to_name) : findStar(null, ed.from_name),
-      deliv ? findStar(null, ed.from_name) : findStar(null, ed.to_name),
+      returned ? findStar(null, ed.to_name) : findStar(null, ed.from_name),
+      returned ? findStar(null, ed.from_name) : findStar(null, ed.to_name),
       deliv,
       '',
       ed.count + (deliv ? 2 : 1),

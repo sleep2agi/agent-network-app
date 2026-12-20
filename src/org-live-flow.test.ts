@@ -59,6 +59,11 @@ const NOW_MS = Date.parse(NOW_ISO);
     completed_at: '2026-12-12T00:28:00.000Z',
   };
   const delivs = extractRealDeliverables(repliedWithAll);
+  const both = extractRealDeliverables({ ...repliedWithAll, meta_json: JSON.stringify({
+    attachments: [{ name: 'input.png' }], reply_attachments: [{ name: 'result.pdf' }],
+  }) });
+  ck('保留发起与回复附件方向，避免把原始材料画成交付', both[0]?.source === 'reply' && both[0]?.name === 'result.pdf'
+    && both.some(item => item.source === 'request' && item.name === 'input.png'));
   ck('extractRealDeliverables 提取真实附件/PR/需求卡交付物',
     delivs.some(d => d.kind === 'file' && d.name === 'matrix-preview.png')
     && delivs.some(d => d.kind === 'pr' && d.label.includes('1959'))
@@ -105,7 +110,7 @@ const NOW_MS = Date.parse(NOW_ISO);
               completed_at: '2026-12-12T00:27:00.000Z',
               message_preview: '派单 #6121',
               reply_preview: '已交付 PR #1960',
-              deliverables: [{ kind: 'pr', label: 'PR #1960' }],
+              deliverables: [{ kind: 'pr', label: 'PR #1960', source: 'reply' }, { kind: 'file', label: 'readme', source: 'request' }],
             },
           ],
           edges: [
@@ -115,6 +120,7 @@ const NOW_MS = Date.parse(NOW_ISO);
               count: 12,
               replied_count: 10,
               deliverable_count: 3,
+              reply_deliverable_count: 2,
               latest_task_id: 't_100',
               latest_at: '2026-12-12T00:27:00.000Z',
               latest_preview: '派单 #6121',
@@ -135,6 +141,9 @@ const NOW_MS = Date.parse(NOW_ISO);
     && first.snapshot.cursor === 'cur_001'
     && first.snapshot.etag === '"etag-1"'
     && first.snapshot.events.length === 1
+    && first.snapshot.events[0].deliverables[0].source === 'reply'
+    && first.snapshot.events[0].deliverables[1].source === 'request'
+    && first.snapshot.edges[0].reply_deliverable_count === 2
     && first.snapshot.edges[0].count === 12
     && seenRequests[0].url.includes('/api/org/live-flow')
     && seenRequests[0].url.includes('window_minutes=15')
