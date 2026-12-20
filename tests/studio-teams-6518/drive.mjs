@@ -63,7 +63,10 @@ try {
   await id('studio-refresh').click();
   await id('studio-working-solo').click();
   await stage.filter({ hasText: '165%' }).waitFor();
+  assert.match(await stage.innerText(), /员工|People/);
   assert.match(await id('panorama-located-employee').innerText(), /Shift-cover/);
+  assert.match(await id('studio-inspector-drawer').innerText(), /未分组|Ungrouped/);
+  assert.match(await id('studio-inspector-current').innerText(), /尚未同步任务内容|Task details not reported/);
   assert.equal(await id('panorama-dept-drawer').count(), 0);
   await id('studio-inspector-back').click();
   await id('panorama-fit').click();
@@ -123,6 +126,8 @@ try {
   await id('studio-working-n1').click();
   await id('studio-inspector-drawer').waitFor();
   assert.match(await id('studio-inspector-drawer').innerText(), /MES-Display/);
+  assert.match(await id('studio-inspector-current').innerText(), /Verify status display/);
+  assert.match(await id('studio-inspector-drawer').innerText(), /暂无关联任务卡|No linked task cards/);
   await id('studio-inspector-back').click();
   await page.evaluate(() => {
     window.liveTransfers = ['one', 'two'].map(task_id => ({

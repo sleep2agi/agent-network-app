@@ -302,9 +302,13 @@ export default function StudioRightHud({
     backgroundColor: W.surface,
   };
 
+  const workTeam = (id: string | null) => id ? teamNames?.get(id) : t('studio.panoramaUngrouped');
+
   // ── Mode B: Employee Inspector Drawer ──
   if (inspector) {
     const node = inspector.node;
+    // Layout buckets can group by role. Show the same actual affiliation as the roster.
+    const affiliation = externalSnapshot ? inspector.groupName : workTeam(node.member.departmentId);
     const statusBadgeColor = node.isFaulted
       ? P.fault
       : node.isWorkingLive
@@ -385,7 +389,7 @@ export default function StudioRightHud({
                 )}
               </View>
               <Text style={{ color: P.textSecondary, fontSize: 11 }} numberOfLines={1}>
-                {[inspector.groupName, node.member.role, node.member.runtime].filter(Boolean).join(' · ') || node.alias}
+                {[affiliation, node.member.role, node.member.runtime].filter(Boolean).join(' · ') || node.alias}
               </Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
                 <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: statusBadgeColor }} />
@@ -394,11 +398,20 @@ export default function StudioRightHud({
                     ? studioStreamLabel(node.member.faultReason) ?? `${t('studio.nodeFaulted')}${node.member.faultReason ? ` · ${node.member.faultReason}` : ''}`
                     : node.isWorkingLive
                       ? t('studio.nodeWorkingLive')
-                      : node.member.statusDetail || t(node.member.status === 'online' ? 'studio.nodeStatusOnline' : 'studio.nodeStatusIdle')}
+                      : (externalSnapshot && node.member.statusDetail) || t(node.member.status === 'online' ? 'studio.nodeStatusOnline' : 'studio.nodeStatusIdle')}
                 </Text>
               </View>
             </View>
           </View>
+
+          {!externalSnapshot && node.member.status === 'working' && (
+            <View testID="studio-inspector-current" style={{ gap: 5 }}>
+              <Text style={{ color: P.emerald, fontSize: 12, fontWeight: '600' }}>{t('studio.workNow')}</Text>
+              <Text style={{ color: node.member.statusDetail ? P.text : W.secondary, fontSize: 13, lineHeight: 19 }}>
+                {node.member.statusDetail?.trim() || t('studio.workNoTask')}
+              </Text>
+            </View>
+          )}
 
           {/* Assigned / Owned tasks */}
           <View style={{ gap: 6 }}>
@@ -601,9 +614,8 @@ export default function StudioRightHud({
         ) : null}
       </View>
   );
-  const workTeam = (id: string | null) => id ? teamNames?.get(id) : t('studio.panoramaUngrouped');
   const showCommits = externalSnapshot?.pulseUnit === 'commits';
-  const showPeople = team && !externalSnapshot && requirements.length === 0;
+  const showPeople = !externalSnapshot && requirements.length === 0;
   const ledgerCells = externalSnapshot
     ? [
       { key: 'commits', label: t('studio.hudCommits'), value: String(externalSnapshot.totalCommits ?? '—') },

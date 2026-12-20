@@ -2226,8 +2226,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           <Pressable testID="panorama-fit" accessibilityRole="button" accessibilityLabel={t('studio.canvasZoomFit')}
             onPress={resetToFullPanorama} style={{ minHeight: 34, alignItems: 'center', justifyContent: 'center' }}>
             <Text testID="panorama-zoom-stage" style={{ fontSize: 12, fontVariant: ['tabular-nums'], fontWeight: '600', color: '#CBD5E1', paddingHorizontal: 5 }}>
-            {zoomStageLabel}
-          </Text>
+              {located ? t('studio.v4.zoomInLabel', { zoom: zoomText }) : zoomStageLabel}
+            </Text>
           </Pressable>
           <Pressable
             testID="panorama-zoom-in"
