@@ -84,6 +84,22 @@ await expectCode('403 → not_enabled', () => transcribeWav(NEW, wav, { fetchImp
 await expectCode('401(响应体回显 token)→ auth_failed,错误里无 token', () => transcribeWav(OLD, wav, { fetchImpl: async () => res(401, null, { message: `Invalid ${TOKEN}` }) }), 'auth_failed');
 await expectCode('网络异常(message 含 URL/token)→ network,不透传', () => transcribeWav(OLD, wav, { fetchImpl: async () => { throw new Error(`connect failed https://x?token=${TOKEN}`); } }), 'network');
 let aborted = false;
+{
+  const stop = new AbortController();
+  let requested = 0;
+  let receivedAbort = false;
+  const listen = () => transcribeWav(OLD, wav, { signal: stop.signal, fetchImpl: async (_, init) => {
+    requested++;
+    init.signal?.addEventListener('abort', () => { receivedAbort = true; });
+    return { status: 200, headers: { get: () => '20000000' }, json: () => new Promise(() => {}) };
+  } });
+  const started = listen();
+  await Promise.resolve();
+  stop.abort();
+  await expectCode('挂断时终止待返回语音', () => started, 'network');
+  await expectCode('已挂断不再发起识别', listen, 'network');
+  ck('挂断同步传到录音文件识别请求', requested === 1 && receivedAbort);
+}
 await expectCode('上游不回 → timeout 并 abort', () => transcribeWav(OLD, wav, { timeoutMs: 50, fetchImpl: (_u, init) => new Promise(() => { init.signal?.addEventListener('abort', () => { aborted = true; }); }) }), 'timeout');
 ck('超时时 abort 了请求', aborted);
 await expectCode('body 永不 resolve → timeout', () => transcribeWav(OLD, wav, { timeoutMs: 50, fetchImpl: async () => ({ status: 200, headers: { get: () => '20000000' }, json: () => new Promise(() => {}) }) }), 'timeout');

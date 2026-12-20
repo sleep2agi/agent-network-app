@@ -153,16 +153,22 @@ const newRequestId = (): string => {
 export async function transcribeWav(
   creds: VoiceCredentials | null,
   wav: Uint8Array,
-  opts: { fetchImpl: FetchLike; timeoutMs?: number; requestId?: string },
+  opts: { fetchImpl: FetchLike; timeoutMs?: number; requestId?: string; signal?: AbortSignal },
 ): Promise<string> {
   if (!creds || !creds.accessToken) throw new AsrError('not_configured');
   if (wav.length > MAX_WAV_BYTES) throw new AsrError('too_long');
+  if (opts.signal?.aborted) throw new AsrError('network');
   const req = buildFlashRequest(creds, bytesToBase64(wav), opts.requestId ?? newRequestId());
   const timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // Treat the call lifetime as an upper bound even if the webview's fetch
+  // adapter cannot abort while reading the body. No provider details escape.
+  let cancel!: () => void;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => { ctrl?.abort(); reject(new AsrError('timeout')); }, timeoutMs);
+    cancel = () => { reject(new AsrError('network')); ctrl?.abort(); };
+    opts.signal?.addEventListener('abort', cancel, { once: true });
+    timer = setTimeout(() => { reject(new AsrError('timeout')); ctrl?.abort(); }, timeoutMs);
   });
   try {
     const res = await Promise.race([
@@ -179,6 +185,7 @@ export async function transcribeWav(
     // 🔴 原始异常可能带 URL/头;不透传 message。
     throw new AsrError('network');
   } finally {
+    opts.signal?.removeEventListener('abort', cancel);
     if (timer) clearTimeout(timer);
   }
 }

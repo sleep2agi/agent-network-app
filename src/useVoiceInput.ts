@@ -43,10 +43,10 @@ export async function loadEffectiveVoiceCredentials(): Promise<VoiceCredentials 
 export const asrFetch: FetchLike = (url, init) => appFetch(url, init as RequestInit) as ReturnType<FetchLike>;
 
 /** 录到的 PCM → 文本。设置页「测试」和聊天页共用。 */
-export async function transcribeCaptured(creds: VoiceCredentials | null, captured: Captured): Promise<string> {
+export async function transcribeCaptured(creds: VoiceCredentials | null, captured: Captured, signal?: AbortSignal): Promise<string> {
   const { wav, seconds } = pcmChunksToWav(captured.chunks, captured.sampleRate, captured.channels);
   if (seconds > MAX_UTTERANCE_SECONDS + 1) throw new AsrError('too_long');
-  return transcribeWav(creds, wav, { fetchImpl: asrFetch });
+  return transcribeWav(creds, wav, { fetchImpl: asrFetch, signal });
 }
 
 /**
