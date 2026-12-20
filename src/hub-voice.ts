@@ -39,6 +39,7 @@ function permission(value: unknown): SpeechPermission | null {
 }
 
 export type HubVoiceConfigState = {
+  voiceTasks?: boolean;
   speech?: { networkId: string; asr: SpeechPermission | null; tts: SpeechPermission | null };
   scopeKey: string;
   supported: boolean;
@@ -147,6 +148,7 @@ function parsePublicConfig(scopeKey: string, body: unknown): HubVoiceConfigState
   return {
     scopeKey,
     supported: true,
+    voiceTasks: o.voice_tasks_v1 === true,
     loaded: true,
     enabled,
     configured,
@@ -285,6 +287,7 @@ function setSnapshot(next: HubVoiceConfigState): void {
   if (
     snapshot.scopeKey === next.scopeKey &&
     snapshot.supported === next.supported &&
+    snapshot.voiceTasks === next.voiceTasks &&
     snapshot.loaded === next.loaded &&
     snapshot.enabled === next.enabled &&
     snapshot.configured === next.configured &&

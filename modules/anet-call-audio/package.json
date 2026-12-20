@@ -1,0 +1,7 @@
+{
+  "name": "anet-call-audio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Foreground iOS microphone with a playback-capable audio session for ANet calls.",
+  "main": "index.ts"
+}
