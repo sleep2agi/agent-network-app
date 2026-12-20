@@ -32,6 +32,7 @@ import {
   fetchTaskDetail,
   fetchTaskInspection,
   fetchTasks,
+  fetchExecutionCounts,
   fetchUserMessages,
   fetchUserMessagesWithSystemRows,
   fetchChatUserMessages,
@@ -132,6 +133,10 @@ const ENDPOINTS: Record<string, { scope: Scope; drive: () => Promise<unknown> }>
     scope: { kind: 'network' },
     drive: () => fetchChatUserMessages(cfg),
   },
+  fetchExecutionCounts: {
+    scope: { kind: 'network' },
+    drive: () => fetchExecutionCounts(cfg, 'agent-a'),
+  },
   fetchTasks: {
     scope: { kind: 'network' },
     drive: () => fetchTasks(cfg, { to_name: 'agent-a', limit: 20 }),
@@ -222,6 +227,19 @@ ck('with no network configured, tasks still asks for the conversation', noNetwor
 
 const scopedTasks = await urlOf(() => fetchTasks(cfg, { to_name: 'agent-a' }));
 ck('a scoped conversation read keeps its own filters', scopedTasks.includes('to_name=agent-a') && scopedTasks.includes('limit='));
+
+const summary = new URL(await urlOf(() => fetchExecutionCounts(cfg, 'agent a')));
+ck('live update asks only for scoped counts', summary.searchParams.get('execution_only') === '1'
+  && summary.searchParams.get('include_execution') === '1' && summary.searchParams.get('to_name') === 'agent a');
+ck('summary is opt-in only', !scopedTasks.includes('include_execution'));
+ck('first inbound read can ask for counts', (await urlOf(() => fetchTasks(cfg, {
+  to_name: 'agent-a', includeExecution: true,
+}))).includes('include_execution=1'));
+for (const params of [{ before: '2026-01-01' }, { from_name: 'other' }]) {
+  ck('history and sender slices do not ask for counts', !(await urlOf(() => fetchTasks(cfg, {
+    to_name: 'agent-a', includeExecution: true, ...params,
+  }))).includes('include_execution'));
+}
 
 const picker = new URL(await urlOf(() => fetchScopedStatus(cfg, { includeNodeId: true })));
 ck('handoff requests IDs on one network without expanding the payload', picker.searchParams.get('light') === '1'

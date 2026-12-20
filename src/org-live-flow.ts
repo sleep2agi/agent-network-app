@@ -55,6 +55,7 @@ export interface OrgLiveFlowEdge {
 }
 
 export interface OrgLiveFlowSnapshot {
+  execution?: unknown;
   window_minutes: number;
   cursor: string | null;
   events: OrgLiveFlowEvent[];
@@ -344,6 +345,7 @@ function mergeIncrementalEvents(
     events: mergedEvents,
     edges,
     etag: incoming.etag ?? prev.etag,
+    execution: incoming.execution,
     source: 'live-flow',
   };
 }
@@ -352,6 +354,7 @@ export async function fetchOrgLiveFlow(
   cfg: Pick<HubConfig, 'serverUrl' | 'token' | 'networkId'>,
   opts: {
     prev?: OrgLiveFlowSnapshot | null;
+    includeExecution?: boolean;
     signal?: AbortSignal;
     fetchImpl?: typeof appFetch;
     nowMs?: number;
@@ -374,6 +377,7 @@ export async function fetchOrgLiveFlow(
       include_scheduled: '0',
     });
     if (cfg.networkId) q.set('network_id', cfg.networkId);
+    if (opts.includeExecution && cfg.networkId) q.set('include_execution', '1');
     if (opts.prev?.source === 'live-flow' && opts.prev.cursor) q.set('since', opts.prev.cursor);
     const headers: Record<string, string> = { ...authHeaders };
     if (opts.prev?.source === 'live-flow' && opts.prev.etag) {
@@ -409,6 +413,7 @@ export async function fetchOrgLiveFlow(
           events,
           edges,
           etag: res.headers.get('etag') ?? null,
+          execution: parsed.execution,
           source: 'live-flow',
         };
         const merged = opts.prev?.source === 'live-flow' && opts.prev.cursor

@@ -7,6 +7,7 @@ import type { HubConfig } from './api';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-studio';
+import { StudioExecutionCount } from './StudioExecutionCount';
 import StudioPanoramaCanvas from './StudioPanoramaCanvas';
 import StudioProjectBoard from './StudioProjectBoard';
 import StudioRightHud from './StudioRightHud';
@@ -680,6 +681,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               />
             </View>
           </View>
+          {data.execution && <StudioExecutionCount value={data.execution} onNode={chooseNode}
+            team={data.selectedOrgId === STUDIO_ALL_ORG_ID ? null : data.selectedOrg.name} />}
           {size.width >= 910 && (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, maxWidth: '72%' }}>
               {progressStages.slice(0, 4).map(stage => {

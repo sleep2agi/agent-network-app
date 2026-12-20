@@ -12,6 +12,8 @@ import {
   type Session,
 } from './api';
 import { fetchDepartmentNodes, fetchDepartmentRequirements, fetchOrg, type DepartmentNode } from './org-api';
+import { scopeExecution, type ObservedExecution } from './execution-counts';
+import { useExecutionCounts } from './use-execution-counts';
 import { fetchOrgLiveFlow, type OrgLiveFlowEdge, type OrgLiveFlowEvent, type OrgLiveFlowSnapshot } from './org-live-flow';
 import type { OrgData } from './org-model';
 import { listRequirementsFull } from './requirements-hub';
@@ -45,6 +47,7 @@ export interface UseStudioDataOptions {
 }
 
 export interface StudioDataState {
+  execution?: ObservedExecution | null;
   resolvedNetworkId: string | null;
   selectedOrgId: string;
   setSelectedOrgId: (orgId: string) => void;
@@ -154,7 +157,7 @@ export async function fetchStudioBaseSnapshot(
       deps.fetchHubNodes(targetCfg, { light: true }),
       targetNetId ? deps.fetchScopedStatus(targetCfg) : deps.fetchStatus(targetCfg),
       deps.listRequirementsFull(targetCfg, { summary: true }),
-      deps.fetchOrgLiveFlow(targetCfg, { prev: opts.prevLiveFlow ?? null, signal: opts.signal }),
+      deps.fetchOrgLiveFlow(targetCfg, { includeExecution: true, prev: opts.prevLiveFlow ?? null, signal: opts.signal }),
     ]);
 
   let [orgRes, nodesRes, statusRes, reqsRes, flowRes] = await runCoreBatch(scopedCfg, effectiveNetworkId);
@@ -274,6 +277,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
 
   const cfgRef = useRef(cfg);
   cfgRef.current = cfg;
+  const { value: execution, begin: beginExecution } = useExecutionCounts(cfg, null);
   const cfgKey = `${cfg.serverUrl}|${cfg.token}|${cfg.networkId ?? ''}|${cfg.profileId ?? ''}`;
 
   const [selectedOrgId, setSelectedOrgId] = useState<string>(STUDIO_ALL_ORG_ID);
@@ -357,6 +361,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     }
 
     if (isManual) setRefreshing(true);
+    const acceptExecution = beginExecution();
     try {
       const res = await fetchStudioBaseSnapshot(activeCfg, {
         prevLiveFlow: liveFlowRef.current,
@@ -374,6 +379,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
         setLiveFlow(res.liveFlow);
       }
 
+      acceptExecution(res.flowOk ? liveFlowRef.current?.execution : null, res.resolvedNetworkId ?? undefined);
       if (res.anySucceeded) {
         hasGoodDataRef.current = true;
         setError(null);
@@ -391,6 +397,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
       }
     } catch {
       if (!ctrl.signal.aborted && epochRef.current === run) {
+        acceptExecution(null);
         setError('fetch_failed');
       }
     } finally {
@@ -399,7 +406,7 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
         setRefreshing(false);
       }
     }
-  }, [cfgKey]);
+  }, [cfgKey, beginExecution]);
 
   useEffect(() => {
     void loadBase(false);
@@ -560,6 +567,8 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
   }, [loadBase, selectedOrgId]);
 
   return {
+    execution: externalSnapshot?.hasTeamFeed || execution?.network_id !== resolvedNetworkId
+      ? null : scopeExecution(execution, selectedOrgId === STUDIO_ALL_ORG_ID ? undefined : members),
     resolvedNetworkId,
     selectedOrgId,
     setSelectedOrgId,

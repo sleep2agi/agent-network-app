@@ -9,6 +9,8 @@
 // 数据来自 /api/tasks?to_name=<alias>(与聊天时间线同一张表);分组是纯函数 node-task-groups.ts
 // (运行中/队列仍由 node-tasks.ts 的 partitionNodeTasks( 决定)。这里只管取数、轮询、三种状态与刷新。
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useExecutionCounts } from './use-execution-counts';
+import { NodeExecutionCount } from './NodeExecutionCount';
 import { SessionId } from './TaskSessionId';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 import { Text } from './ui-text';
@@ -187,12 +189,14 @@ function Group({ title, count, children, collapsible, defaultOpen = true, hint, 
 
 export default function NodeTasksSection({ cfg, alias, embedded = false, isActive, onJumpToTask }: { cfg: HubConfig; alias: string; embedded?: boolean; isActive?: boolean; onJumpToTask?: (taskId: string) => void }) {
   const swrKey = nodeTasksSwrKey(cfg, alias);
+  const { value: execution, begin: beginExecution } = useExecutionCounts(cfg, alias, isActive);
   const [state, setState] = useState<Load>(() => {
     const cached = peekNodeTasks(swrKey);
     return cached ? { kind: 'ready', groups: cached.groups, fetchedAt: cached.fetchedAt } : { kind: 'loading' };
   });
   const latest = useRef(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [limited, setLimited] = useState(false);
   const [, setThemeTick] = useState(0);
   useEffect(() => onThemeChange(() => setThemeTick(t => t + 1)), []);
 
@@ -205,9 +209,12 @@ export default function NodeTasksSection({ cfg, alias, embedded = false, isActiv
 
   const load = useCallback(async () => {
     const seq = ++latest.current;
+    const acceptExecution = beginExecution();
     try {
-      const data = await fetchTasks(cfg, { to_name: alias, limit: LIMIT });
+      const data = await fetchTasks(cfg, { to_name: alias, limit: LIMIT, skipStats: true, includeExecution: true });
       if (latest.current !== seq) return;
+      acceptExecution(data.execution);
+      setLimited(data.tasks.length >= LIMIT);
       const groups = groupNodeTasks(data.tasks, alias);
       const fetchedAt = Date.now();
       rememberNodeTasks(swrKey, groups, fetchedAt);
@@ -215,11 +222,12 @@ export default function NodeTasksSection({ cfg, alias, embedded = false, isActiv
     } catch (error) {
       // 拉取失败保留上一份分组(和节点页其余区块同一策略),只把错误写在旁边。
       if (latest.current !== seq) return;
+      acceptExecution(null);
       setState(prev => ({ kind: 'error', message: String((error as Error)?.message ?? error), groups: prev.kind === 'ready' ? prev.groups : prev.kind === 'error' ? prev.groups : undefined }));
     } finally {
       if (seq === latest.current) setRefreshing(false);
     }
-  }, [cfg, alias, swrKey]);
+  }, [cfg, alias, swrKey, beginExecution]);
 
   usePoll(load, POLL_MS, [load], isActive);
 
@@ -256,6 +264,7 @@ export default function NodeTasksSection({ cfg, alias, embedded = false, isActiv
       ) : null}
       {g ? (
         <View style={{ gap: spacing.md }}>
+          <NodeExecutionCount value={execution} limit={limited ? LIMIT : undefined} />
           {active.length ? <Group title="进行中" count={active.length} tone={colors.running} action={refresh}>
             {rows(active, 'running')}
           </Group> : null}

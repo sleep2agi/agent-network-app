@@ -318,6 +318,8 @@ import { recallConversation, rememberConversation } from './swr-cache';
 import { chatSearchState, isHighlighted, isStaleSearch, matchCountLabel, searchItems, shouldLoadOlderForSearch, stepHit, type SearchHit } from './chat-search';
 import { extractChatSearchIndex, type ChatSearchSourceMessage, type ChatSearchTab } from './chat-search-media';
 import ChatSearchPanel from './ChatSearchPanel';
+import { useExecutionCounts } from './use-execution-counts';
+import { NodeExecutionCount } from './NodeExecutionCount';
 import { ChatMyTasks } from './ChatMyTasks';
 import { ChatOnlyMeEmptyState, ChatOnlyMeToggle } from './ChatOnlyMeControl';
 import { ChatStarterEmptyState } from './ChatStarterEmptyState';
@@ -1186,6 +1188,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const loadDiag = useRef(createChatLoadDiag());
 
   const foreground = useChatForeground();
+  const { value: execution, begin: beginExecution } = useExecutionCounts(cfg, alias, foreground);
   const rounds = useMemo(() => createChatRounds(), [conversationKeyFor, cfg]);
   const readRound = useCallback(
     async (limit: number, primarySettled?: () => void) => {
@@ -1196,6 +1199,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       loadDiag.current.loadStarted(sequence, requestGate.isCurrent(token), limit);
       const isCurrent = () => requestGate.isCurrent(token) && mountedRef.current && sequence === loadSequenceRef.current;
       const params = newestPageParams(alias, limit);
+      const acceptExecution = beginExecution();
       const paint = (source: ChatSource, rows: ChatItem[], fetched: HubTask[] = [], confirmed = new Set<string>()) => {
         if (!isCurrent()) return;
         // mergedRows 必须是真的算出来的那一份：诊断的 ② 就是靠「paint 发生了、但渲染数组里没有这些行」判定的，
@@ -1221,10 +1225,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       let outgoing: Promise<void> | undefined;
       const results = await loadChatSources({
         // 只等入站（to_name=本 agent）先画：首屏不能被第二次请求拖慢（drives 的首屏/时延断言就是量这个）。
-        tasks: () => withHardDeadline(fetchTasks(cfg, params), 'chat tasks'),
+        tasks: () => withHardDeadline(fetchTasks(cfg, { ...params, includeExecution: true }), 'chat tasks'),
         proactive: () => withHardDeadline(fetchChatUserMessages(cfg), 'chat user messages'),
         isCurrent,
         onTasks: data => {
+          acceptExecution(data.execution);
           const fetched = data.tasks ?? [];
           if (fetched.length < params.limit) setHasOlder(false);
           const rows = hubRowsRef.current = mergeNewestPage(hubRowsRef.current, fetched, params.limit);
@@ -1253,6 +1258,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       });
       if (isCurrent()) {
         // First paint needn't wait, but unread acknowledgements still wait for both reads.
+        if (!results[0]) acceptExecution(null);
         if (results.every(Boolean)) setConversationReady(true);
         setLoaded(true);
       }
@@ -1262,7 +1268,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       primarySettled?.();
       await outgoing;
     },
-    [cfg, alias, conversationKeyFor],
+    [cfg, alias, conversationKeyFor, beginExecution],
   );
   const load = useCallback((limit: number) => rounds.run(() => readRound(limit), false), [rounds, readRound]);
   const tick = useCallback((first = false, primarySettled?: () => void) => rounds.tick(Math.max(limitRef.current, hubRowsRef.current.length),
@@ -6265,8 +6271,10 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                     <AgyQuotaBadge quota={agyQuota} compact={!desktop} size="sm" testID="chat-header-agy-quota" />
                   ) : null}
                 </View>
-                {subtitle || (headerLayout.showSubtitleDescription && nodeDescription) ? (
+                {execution || subtitle || (headerLayout.showSubtitleDescription && nodeDescription) ? (
                   <View style={[styles.subtitleRow, headerLayout.isPhone && styles.subtitleRowMobile]}>
+                    <NodeExecutionCount value={execution} compact nodeId={matchedControlNodeId} />
+                    {execution && subtitle ? <Text style={{ color: colors.textMuted, fontSize: typeScale.caption, marginRight: 4 }}>·</Text> : null}
                     {subtitle ? (
                       <Text
                         style={[
