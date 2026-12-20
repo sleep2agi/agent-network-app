@@ -1,0 +1,221 @@
+import { strict as assert } from 'node:assert';
+import { callCommand } from './agent-call';
+import { CallSession, type LiveView } from './call-session';
+import type { CallSpeech } from './call-media';
+import type { CallTarget, CallTransport } from './call-tasks';
+import { t, setLanguagePreference } from './i18n';
+import './i18n-call';
+
+setLanguagePreference('zh');
+assert.equal(callCommand('继续执行。'), 'text', 'outside a stop prompt this can be a real instruction');
+assert.equal(callCommand('Keep going!', true), 'cancel');
+assert.equal(callCommand('先别发了。'), 'cancel');
+assert.equal(callCommand('打断播报'), 'interrupt');
+assert.equal(callCommand('重听'), 'replay');
+assert.equal(callCommand('不需要打断播报'), 'text');
+const signal = (ticks: number, level = 3500) => new Int16Array(320 * ticks).fill(level);
+const target: CallTarget = {
+  cfg: { networkId: 'team', serverUrl: 'https://hub.example', token: 'test', username: 'sample' },
+  nodeId: 'agent-A', alias: 'Alice',
+};
+const row = { network_id: 'team', task_id: 'task', from_name: 'sample', to_name: 'Alice', to_node_id: 'agent-A',
+  status: 'delivered', meta_json: JSON.stringify({ client_request_id: 'id' }) };
+const transport: CallTransport = {
+  identify: async () => 'agent-A', requestId: () => 'id',
+  send: async () => ({ ok: true, task_id: 'task' }),
+  recent: async () => [row], inspect: async () => ({ task: row, diagnostic: null }),
+};
+let live!: LiveView;
+let next = '';
+const submits: string[] = [];
+let completion: ((text: string) => void) | undefined;
+let stops = 0;
+let delayed = false;
+const speech: CallSpeech = {
+  current: () => true, input: 'sample', output: 'sample', canSend: true,
+  listen: interim => ({
+    push: () => interim('确认发送'), cancel: () => { stops++; },
+    finish: () => delayed ? new Promise<string>(resolve => { completion = resolve; }) : Promise.resolve(next),
+  }),
+  speak: async () => {},
+};
+const call = new CallSession(target, speech, { ...transport, send: async text => {
+  submits.push(text); return { ok: true, task_id: 'task' };
+} }, { end: () => call.close(), lost: () => assert.fail(), show: view => { live = view; }, refresh: () => {} }, true);
+const input = async (text: string) => {
+  next = text;
+  call.feed(signal(15), 16000, 1);
+  call.feed(signal(40, 0), 16000, 1);
+  await new Promise(resolve => setTimeout(resolve, 0));
+};
+call.feed(signal(1, 0), 16000, 1);
+await Promise.resolve();
+call.feed(signal(1260), 16000, 1);
+assert.equal(live.caption, t('call.tooLong'));
+await input('检查截断后的半句话');
+assert.equal(live.pending, '', 'discard the tail even after the session reset');
+await input('看'.repeat(4001));
+assert.equal(call.canConfirm(), false);
+assert.equal(live.caption, t('call.overLimit'));
+call.dismiss();
+await input('删除备份');
+await input('确认发送');
+assert.equal(submits.length, 0, 'screen confirmation required');
+call.dismiss();
+await input('检查构建');
+assert.equal(submits.length, 0, 'interim cannot trigger send');
+await input('确认发送');
+await call.confirm();
+assert.deepEqual(submits, ['检查构建']);
+await input('进度');
+assert.equal(live.task?.id, 'task');
+await input('只看最新一次');
+await call.confirm();
+assert.equal(submits.length, 1, 'follow-up cannot start a second task');
+call.dismiss();
+call.mute();
+await input('不要记录');
+assert.equal(live.pending, '');
+call.mute();
+delayed = true;
+await input('挂断后不许投递');
+call.close();
+completion?.('确认发送');
+await Promise.resolve();
+assert.equal(submits.length, 1);
+assert.equal(stops, 2, 'one oversized utterance and one unfinished on hangup');
+console.log('PASS call: capture, command review, playback, task identity, lost ack, control and hangup');
+
+let current = { ...row, thread_id: 'thread', turn_id: 'a', consumed_at: '2026-02-01 10:20:30' };
+const controls: { task_id: string; operation: string; text: string; turn_id: string }[] = [];
+let activeSends = 0;
+let accepted: 'applied' | 'changed' | 'unknown' = 'applied';
+const owned = new CallSession(target, speech, { ...transport,
+  send: async () => {
+    activeSends++;
+    return { ok: true, task_id: 'task', voice_control_v1: true };
+  },
+  inspect: async () => ({ task: current, diagnostic: null }),
+  control: async command => { controls.push(command); return accepted; },
+}, { end: () => owned.close(), lost: () => assert.fail(), show: view => { live = view; }, refresh: () => {} }, true);
+delayed = false;
+const say = async (text: string) => {
+  next = text;
+  owned.feed(signal(15), 16000, 1);
+  owned.feed(signal(40, 0), 16000, 1);
+  await new Promise(resolve => setTimeout(resolve, 0));
+};
+owned.feed(signal(1, 0), 16000, 1);
+await say('检查构建日志');
+await say('确认发送');
+await owned.tasks.check(false);
+await say('只看最新一次。');
+assert.ok(owned.canConfirm());
+await say('确认发送');
+assert.equal(activeSends, 1);
+assert.equal(controls[0].operation, 'steer');
+assert.equal(controls[0].text, '只看最新一次。');
+assert.equal(controls[0].turn_id, 'a');
+assert.equal(live.caption, t('call.added'));
+await say('停止任务');
+await say('确认发送');
+assert.ok(live.stopTarget);
+assert.equal(live.taskTitle, '检查构建日志', 'review the original task before stopping a running turn');
+assert.equal(controls.length, 1, 'voice never confirms a stop');
+await say('继续执行');
+assert.equal(live.stopTarget, undefined, 'keep working cancels only the stop review');
+await say('停止任务');
+await owned.confirmStop();
+assert.equal(controls[1].operation, 'interrupt');
+assert.equal(live.caption, t('call.stopAck'));
+await say('检查第二步');
+accepted = 'unknown';
+await owned.confirm();
+assert.equal(live.pending, '');
+assert.equal(live.caption, t('call.controlUnknown'));
+await owned.confirm();
+assert.equal(controls.length, 3, 'loss of an acknowledgement cannot cause automatic resend');
+await say('停止任务');
+current = { ...current, turn_id: 'b' };
+await owned.tasks.check(false);
+await owned.confirmStop();
+assert.equal(controls.length, 3, 'do not interrupt a replacement turn');
+assert.equal(live.caption, t('call.controlExpired'), 'the old stop review is no longer valid');
+delayed = true;
+await say('只看最新一次');
+current = { ...current, status: 'replied' };
+await owned.tasks.check(false);
+completion?.('只看最新一次');
+await Promise.resolve();
+assert.equal(live.pending, '只看最新一次');
+assert.equal(owned.canConfirm(), false);
+await owned.confirm();
+assert.equal(activeSends, 1, 'a late transcript is never a fresh task');
+assert.equal(controls.length, 3);
+owned.close();
+console.log('PASS call: turn-bound steering, tap-only stop, no duplicate or stale controls');
+
+// Reconciliation can complete after a follow-up starts speaking. Its transcript
+// still belongs to the old request, even if that request is now finished.
+let attempts = 0;
+const uncertain = new CallSession(target, speech, { ...transport,
+  send: async () => { attempts++; throw Error('connection lost'); },
+  recent: async () => [{ ...row, status: 'replied', result: '已完成。' }],
+}, { end: () => {}, lost: () => assert.fail(), show: view => { live = view; }, refresh: () => {} }, true);
+uncertain.feed(signal(1, 0), 16000, 1);
+await uncertain.tasks.submit('检查日志');
+assert.equal(live.uncertain, true);
+uncertain.feed(signal(12), 16000, 1);
+uncertain.feed(signal(36, 0), 16000, 1);
+await uncertain.tasks.check();
+assert.equal(live.task?.terminal, true);
+completion?.('只看最后一条');
+await Promise.resolve();
+assert.equal(live.pending, '只看最后一条');
+assert.equal(uncertain.canConfirm(), false);
+await uncertain.confirm();
+assert.equal(attempts, 1);
+uncertain.close();
+
+// The original work may finish before its control acknowledgement returns.
+let resolveControl!: (result: 'applied') => void;
+let complete = false;
+const fast = new CallSession(target, speech, { ...transport,
+  send: async () => ({ ok: true, task_id: 'task', voice_control_v1: true }),
+  inspect: async () => ({ task: { ...current, status: complete ? 'replied' : 'delivered',
+    result: complete ? '已按要求停止。' : '' }, diagnostic: null }),
+  control: () => new Promise(resolve => { resolveControl = resolve; }),
+}, { end: () => {}, lost: () => assert.fail(), show: view => { live = view; }, refresh: () => {} }, false);
+await fast.tasks.submit('检查日志');
+await fast.tasks.check(false);
+fast.requestStop(fast.tasks.current);
+const stopping = fast.confirmStop();
+complete = true;
+await fast.tasks.check(false);
+assert.equal(live.caption, '已按要求停止。');
+resolveControl('applied');
+await stopping;
+assert.equal(live.caption, '已按要求停止。', 'keep the real result even if the stop receipt arrives later');
+fast.close();
+
+// System playback without verified echo cancellation must not grant itself
+// confirmation from the speaker. The red hang-up still terminates playback.
+for (const aec of [false, true]) {
+  let listening = 0;
+  let aborted = false;
+  const duplex = new CallSession(target, { ...speech,
+    listen: cb => { listening++; return speech.listen(cb); },
+    speak: async (_, abort, playing) => {
+      playing();
+      await new Promise(resolve => abort.addEventListener('abort', () => { aborted = true; resolve(null); }));
+    },
+  }, transport, { end: () => {}, lost: () => assert.fail(), show: view => { live = view; }, refresh: () => {} }, aec);
+  duplex.feed(signal(1, 0), 16000, 1);
+  assert.equal(live.output, 'speaking');
+  duplex.feed(signal(8), 16000, 1);
+  assert.equal(listening, aec ? 1 : 0);
+  assert.equal(aborted, aec);
+  duplex.close();
+  assert.equal(aborted, true);
+}
+console.log('PASS call: late reconciliation, echo gate, barge-in and actual player abort');

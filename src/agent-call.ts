@@ -12,14 +12,15 @@ export type CallCommand = 'hangUp' | 'quiet' | 'interrupt' | 'replay' | 'status'
 
 // Only complete, final utterances are classified. No substring matching or fuzzy
 // command execution. In particular, “don't send” can never confirm a message.
-export function callCommand(text: string): CallCommand {
+export function callCommand(text: string, reviewingStop = false): CallCommand {
   const value = text.trim().toLowerCase().replace(/[\s,，。.!！?？]+/g, '');
+  if (reviewingStop && /^(继续执行|继续工作|不要停|别停|keepgoing|keepworking)$/.test(value)) return 'cancel';
   if (/^(挂断|挂电话|结束通话|挂了吧|hangup|endcall)$/.test(value)) return 'hangUp';
-  if (/^(先?别说了(查完发聊天)?|停止播报|只发聊天|静音播报|stopspeaking|silentmode)$/.test(value)) return 'quiet';
-  if (/^(停|停一下|等一下|打住|pause|stop)$/.test(value)) return 'interrupt';
-  if (/^(重说|再说一遍|继续讲|继续说|重复一遍|repeat|saythatagain|resume)$/.test(value)) return 'replay';
+  if (/^(先?别说了(查完发聊天)?|停止播报|关闭播报|只发聊天|静音播报|stopspeaking|silentmode|mutereplies)$/.test(value)) return 'quiet';
+  if (/^(停|停一下|等一下|打住|打断(播报)?|暂停播报|cutaudio|pause|stop)$/.test(value)) return 'interrupt';
+  if (/^(重说|重听|再说一遍|继续讲|继续说|继续播报|重复一遍|replay|repeat|saythatagain|resume)$/.test(value)) return 'replay';
   if (/^(进度|查(下|一下)?进度|汇报进度|现在进度|(?:现在|目前)?(?:到|做到|干到)哪[里儿]?了[啊吗]?|怎么样了|status|progress|anyupdates)$/.test(value)) return 'status';
-  if (/^(不用发(了)?|取消(发送|草稿)?|不要发(送)?|重来|discard|cancel)$/.test(value)) return 'cancel';
+  if (/^(不用发(了)?|取消(发送|草稿)?|先?(不要|别|不)发(送)?(了)?|丢弃|重来|discard|cancel)$/.test(value)) return 'cancel';
   if (/^(确认发送|确认发出|confirmsend)$/.test(value)) return 'confirm';
   if (/^(停止任务|停止执行|停掉任务|取消任务|stoptask|canceltask)$/.test(value)) return 'stopTask';
   return 'text';
