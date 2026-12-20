@@ -54,6 +54,8 @@ export default function StudioOrganization({ org, members, expanded, selected, o
   const [width, setWidth] = useState(0);
   const [filterWorking, setWorkOnly] = useState(false);
   const highlight = useRef<View>(null);
+  const heading = useRef<View>(null);
+  const [short, setShort] = useState(false);
   const [page, setPage] = useState(0);
   const ungrouped = t('studio.panoramaUngrouped');
   const tree = useMemo(() => studioOrganization(org, members, ungrouped), [org, members, ungrouped]);
@@ -65,13 +67,16 @@ export default function StudioOrganization({ org, members, expanded, selected, o
   // the match, keeping the previous list intact when the inspector closes.
   const workOnly = filterWorking && (!chosen || chosen.direct.some(m => m.nodeId === selected && m.status === 'working'));
   useEffect(() => {
-    if (!selected || !width) return;
+    // Keep the initial overview. A team change should not inherit the
+    // previous branch's scroll offset, especially in short desktop windows.
+    if (!width || (!selected && expanded === undefined)) return;
     const frame = requestAnimationFrame(() => {
-      const element = highlight.current as (View & { scrollIntoView?: (options: ScrollIntoViewOptions) => void }) | null;
-      element?.scrollIntoView?.({ block: 'nearest' });
+      const target = selected ? highlight : heading;
+      const element = target.current as (View & { scrollIntoView?: (options: ScrollIntoViewOptions) => void }) | null;
+      element?.scrollIntoView?.({ block: !selected && short ? 'start' : 'nearest' });
     });
     return () => cancelAnimationFrame(frame);
-  }, [selected, width, team?.id, workOnly]);
+  }, [selected, expanded, width, short, team?.id, workOnly]);
   if (!team) return null;
   const path = teamPath(team);
   const leadIndex = roots.indexOf(path[0]);
@@ -101,7 +106,10 @@ export default function StudioOrganization({ org, members, expanded, selected, o
   };
   return (
     <ScrollView testID="studio-organization" style={{ flex: 1, backgroundColor: P.canvasBg }}
-      onLayout={e => setWidth(Math.floor(e.nativeEvent.layout.width))}
+      onLayout={e => {
+        setWidth(Math.floor(e.nativeEvent.layout.width));
+        setShort(e.nativeEvent.layout.height < 500);
+      }}
       contentContainerStyle={{ paddingHorizontal: gutter, paddingTop: 20, paddingBottom: 42 }}>
       <View testID="studio-org-count" style={[s.row, s.root]}>
         <Ionicons name="git-network-outline" color={P.cyan} size={19} />
@@ -134,7 +142,7 @@ export default function StudioOrganization({ org, members, expanded, selected, o
           );
         })}
       </View>
-      <View style={[s.row, { marginTop: 18, flexWrap: 'wrap', minHeight: 36 }]}>
+      <View ref={heading} style={[s.row, { marginTop: 18, flexWrap: 'wrap', minHeight: 36 }]}>
         <View style={[s.row, { flex: 1, minWidth: Math.min(inner, 238), flexWrap: 'wrap' }]}>
           {path.map((item, i) => <Pressable testID={'studio-breadcrumb-' + groupKey(item)} key={groupKey(item)}
             accessibilityRole="button" onPress={() => choose(item)} style={s.row}>

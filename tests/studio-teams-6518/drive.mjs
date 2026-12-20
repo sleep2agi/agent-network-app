@@ -67,9 +67,20 @@ try {
   await id('studio-inspector-back').click();
   await id('studio-employee-extra-1').waitFor();
   assert.equal(await id('studio-employee-extra-84').count(), 0);
+  await page.setViewportSize({ width: 1024, height: 560 });
   await orgSearch.fill('MES');
   await id('studio-locate-team-plant').click();
   await id('studio-child-team-line').waitFor();
+  // A team search in a short window must reveal the team and its people
+  // without requiring a second click or scrolling past the root cards.
+  await page.waitForFunction(() => {
+    const bounds = key => document.querySelector('[data-testid="' + key + '"]')?.getBoundingClientRect();
+    const chart = bounds('studio-organization');
+    const team = bounds('studio-breadcrumb-team-plant');
+    const member = bounds('studio-branch-person-n1');
+    return chart && team && member && team.top >= chart.top && member.bottom <= chart.bottom;
+  });
+  await page.setViewportSize({ width: 1280, height: 720 });
   await id('studio-root-team-org').click();
   await orgSearch.fill('MES');
   await orgSearch.press('Enter');
