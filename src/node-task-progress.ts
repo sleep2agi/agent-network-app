@@ -1,5 +1,5 @@
 import { cleanAttachmentDebugText, stripRenderedAttachmentBoilerplate } from './attachment-display';
-import { stripInternalProcessJargon } from './chat-process';
+import { formatProcessSubtitle } from './chat-process';
 import { elapsedLabel, type NodeTaskRow } from './node-tasks';
 import { queueClock } from './task-queue-receipt';
 
@@ -39,7 +39,10 @@ export function nodeTaskProgress(row: NodeTaskRow, now: Date): string {
   }
   if (row.stage && row.stage !== 'starting') {
     const label = { tool: '正在使用工具', thinking: '正在思考', responding: '正在回复' }[row.stage];
-    if (label) return stripInternalProcessJargon(row.detail?.trim() || '', label);
+    if (label) {
+      const activity = formatProcessSubtitle(row.detail?.trim() || '', label);
+      return activity.replace(/^完成 · /, '已');
+    }
   }
   if (row.consumedAt) return '已开工，等待下一条进度';
   if (row.runtimeSubmittedAt) return '已提交给模型，等待开始';
@@ -47,7 +50,7 @@ export function nodeTaskProgress(row: NodeTaskRow, now: Date): string {
   return row.deliveredAt ? '已送达，尚未确认开工' : '等待节点接收';
 }
 
-export function nodeTaskTimeline(row: NodeTaskRow): string[] {
+export function nodeTaskTimeline(row: NodeTaskRow, language: 'zh' | 'en' = 'zh'): string[] {
   const q = row.queue;
   const events = [
     ['发出', row.createdAt], ['送达', row.deliveredAt],
@@ -55,8 +58,9 @@ export function nodeTaskTimeline(row: NodeTaskRow): string[] {
     ['提交', row.runtimeSubmittedAt], ['开工', row.consumedAt],
     ['反馈', row.stageUpdatedAt ?? q?.reported_at],
   ];
-  return events.flatMap(([label, iso]) => {
+  const labels = ['Sent', 'Delivered', 'Queued', 'Submitted', 'Started', 'Updated'];
+  return events.flatMap(([label, iso], i) => {
     const clock = queueClock(iso && !iso.includes('T') ? iso.replace(' ', 'T') + 'Z' : iso);
-    return clock ? [clock + ' ' + label] : [];
+    return clock ? [clock + ' ' + (language === 'en' ? labels[i] : label)] : [];
   });
 }

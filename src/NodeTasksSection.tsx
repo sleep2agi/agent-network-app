@@ -9,7 +9,7 @@
 // 数据来自 /api/tasks?to_name=<alias>(与聊天时间线同一张表);分组是纯函数 node-task-groups.ts
 // (运行中/队列仍由 node-tasks.ts 的 partitionNodeTasks( 决定)。这里只管取数、轮询、三种状态与刷新。
 import { useCallback, useEffect, useRef, useState } from 'react';
-import * as Clipboard from 'expo-clipboard';
+import { SessionId } from './TaskSessionId';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 import { Text } from './ui-text';
 import { Ionicons } from './icons';
@@ -24,7 +24,7 @@ import { usePoll } from './usePoll';
 import { confirmedQueueOutcome } from './task-queue-receipt';
 import { t } from './i18n';
 import './i18n-chat';
-import { hasStarted, nodeTaskProgress, nodeTaskTimeline, shortSessionId, taskCaption } from './node-task-progress';
+import { hasStarted, nodeTaskProgress, nodeTaskTimeline, taskCaption } from './node-task-progress';
 import { nodeTasksSwrKey, peekNodeTasks, rememberNodeTasks } from './tool-rail-swr';
 
 const POLL_MS = 10_000;
@@ -36,34 +36,6 @@ type Load =
   | { kind: 'error'; message: string; groups?: NodeTaskGroups };
 
 type RowKind = 'running' | 'waiting' | 'stale' | 'queue' | 'held' | 'self' | 'done';
-
-function SessionId({ id, expanded }: { id: string; expanded: boolean }) {
-  const [feedback, setFeedback] = useState('');
-  useEffect(() => {
-    if (!feedback) return;
-    const timer = setTimeout(() => setFeedback(''), 1800);
-    return () => clearTimeout(timer);
-  }, [feedback]);
-  async function copy() {
-    try {
-      const copied = await Clipboard.setStringAsync(id);
-      setFeedback(copied === false ? '复制失败' : '已复制');
-    } catch { setFeedback('复制失败'); }
-  }
-  return (
-    <View style={{ paddingBottom: spacing.xs }}>
-      <Pressable accessibilityLabel="复制完整会话 ID" accessibilityRole="button" hitSlop={4} onPress={() => void copy()}
-        style={({ pressed }) => ({ minHeight: 32, flexDirection: 'row', alignItems: 'center',
-          alignSelf: 'flex-start', maxWidth: '100%', gap: spacing.sm, opacity: pressed ? 0.65 : 1 })}>
-        <Text style={{ fontSize: typeScale.small, color: colors.textMuted }}>会话 ID</Text>
-        {!expanded ? <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: typeScale.small, color: colors.textSecondary, fontVariant: ['tabular-nums'] }}>{shortSessionId(id)}</Text> : null}
-        {feedback ? <Text accessibilityLiveRegion="polite" style={{ color: colors.accent, fontSize: typeScale.small }}>{feedback}</Text> :
-          <Ionicons name="copy-outline" size={15} color={colors.accent} />}
-      </Pressable>
-      {expanded ? <Text selectable style={[{ fontSize: typeScale.small, lineHeight: 18, color: colors.text }, WRAP_ANYWHERE]}>{id}</Text> : null}
-    </View>
-  );
-}
 
 function Pill({ label, tone }: { label: string; tone: PillTone }) {
   const color = tone === 'danger' ? colors.failed : tone === 'warn' ? colors.blocked : colors.textMuted;

@@ -318,6 +318,7 @@ import { recallConversation, rememberConversation } from './swr-cache';
 import { chatSearchState, isHighlighted, isStaleSearch, matchCountLabel, searchItems, shouldLoadOlderForSearch, stepHit, type SearchHit } from './chat-search';
 import { extractChatSearchIndex, type ChatSearchSourceMessage, type ChatSearchTab } from './chat-search-media';
 import ChatSearchPanel from './ChatSearchPanel';
+import { ChatMyTasks } from './ChatMyTasks';
 import { ChatOnlyMeEmptyState, ChatOnlyMeToggle } from './ChatOnlyMeControl';
 import { ChatStarterEmptyState } from './ChatStarterEmptyState';
 import { isValidFirstReplyMessage, shouldShowFirstChatStarter, starterActions, starterTaskForLanguage, type StarterAccess } from './first-chat-starter';
@@ -6564,6 +6565,12 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       ) : null}
 
 
+      {onlyMe && loaded && foreground && !selectionMode && !searchOpen && (messages.length > 0 || hasOlder) ? (
+        <ChatMyTasks key={JSON.stringify([conversationKeyFor, effectiveOnlyMeUsername, currentUserId])}
+          cfg={cfg} alias={alias} network={cfg.networkId} nodeId={matchedControlNodeId}
+          currentUsername={effectiveOnlyMeUsername} currentUserId={currentUserId}
+          messages={visibleMessages} hasOlder={hasOlder} onLocate={goToMessage} />
+      ) : null}
       {!loaded ? (
         // #745:首屏还没到 —— 画几条气泡轮廓,不留一整块空白。
         <View style={styles.historySkeleton} testID="chat-history-skeleton" accessibilityLabel={t('chat.loadingHistory')}>

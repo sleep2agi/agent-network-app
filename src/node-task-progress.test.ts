@@ -25,6 +25,9 @@ const id = '0199b372-2184-7012-862b-d8e0af4d5500';
 const active = group({ ...sample, runtime_submitted_at: at(-2), consumed_at: at(-1), thread_id: id,
   turn_id: 'turn', stage: 'tool', detail: '检查构建', stage_updated_at: at(0) }).running[0];
 check('live detail and session come from this task', hasStarted(active) && active.threadId === id && nodeTaskProgress(active, now) === '检查构建');
+check('translate tool completion in task progress',
+  nodeTaskProgress({ ...active, detail: '工具完成: commhub/requirements_list' }, now) === '已查看需求列表');
+check('tool parameters are not shown', !nodeTaskProgress({ ...active, detail: '工具完成: exec_command · npm test --token=example' }, now).includes('example'));
 check('session preview only, preserve source', shortSessionId(id) === '0199b372…5500' && shortSessionId('abc') === 'abc' && active.threadId === id);
 check('timeline uses only supplied evidence', nodeTaskTimeline(active).length === 5 && nodeTaskTimeline(q.queue[0]).length === 4);
 check('turn, task id and sibling session cannot substitute for thread', !group({ ...sample, queue: undefined, turn_id: 'turn' }).running[0].threadId);
