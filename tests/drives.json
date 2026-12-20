@@ -210,6 +210,10 @@
       "kind": "stub",
       "secs": 70
     },
+    "chat-my-tasks-6513/drive.mjs": {
+      "kind": "stub",
+      "secs": 14
+    },
     "test-chat-first-paint/drive.mjs": {
       "kind": "stub",
       "secs": 75
