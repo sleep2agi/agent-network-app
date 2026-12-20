@@ -40,7 +40,7 @@ registerTranslations({
   'studio.liveTag': ['LIVE', 'LIVE'],
   'studio.progressLabel': ['整体进度', 'Overall progress'],
   'studio.progressStageOrg': ['节点在线', 'Online'],
-  'studio.progressStageBuild': ['进行中', 'In progress'],
+  'studio.progressStageBuild': ['进行中需求', 'Active items'],
   'studio.progressStageCollab': ['协作事件', 'Handoffs'],
   'studio.progressStageDeliver': ['已完成', 'Done'],
   'studio.canvasTitle': ['协作拓扑画布', 'Collaboration Topology Canvas'],

@@ -1628,7 +1628,7 @@ export const takeStatusPrefetch = (cfg: HubConfig): Promise<{ sessions: Session[
 // created_at — the same alias in two networks reads as one thread.
 export const fetchTasks = (
   cfg: HubConfig,
-  params: { to_name?: string; from_name?: string; limit?: number; skipStats?: boolean; before?: string; before_task_id?: string },
+  params: { to_name?: string; from_name?: string; limit?: number; skipStats?: boolean; before?: string; before_task_id?: string; includeExecution?: boolean },
 ) => {
   const q = new URLSearchParams();
   if (params.to_name) q.set('to_name', params.to_name);
@@ -1639,9 +1639,18 @@ export const fetchTasks = (
   if (params.before && params.before_task_id) q.set('before_task_id', params.before_task_id);
   // hub #248:不要全表 GROUP BY 的 stats(通知每 10–20 s 拉一次,用不到它)。老 hub 忽略这个参数。
   if (params.skipStats) q.set('skip_stats', '1');
+  if (params.includeExecution && cfg.networkId && params.to_name && !params.before && !params.from_name) q.set('include_execution', '1');
   if (cfg.networkId) q.set('network_id', cfg.networkId);
-  return get<{ tasks: HubTask[] }>(cfg, `/api/tasks?${q}`);
+  return get<{ tasks: HubTask[]; execution?: unknown }>(cfg, '/api/tasks?' + q);
 };
+
+export async function fetchExecutionCounts(cfg: HubConfig, target: string | null) {
+  if (!cfg.networkId) return;
+  const q = new URLSearchParams({ network_id: cfg.networkId, include_execution: '1', execution_only: '1' });
+  if (target) q.set('to_name', target);
+  const result = await get<{ execution?: unknown }>(cfg, '/api/org/live-flow?' + q);
+  return result.execution;
+}
 
 // Detail fetch by task_id — hub supports `?task_id=<id>` as a filter on
 // the /api/tasks endpoint (verified against dashboard's proxy at
