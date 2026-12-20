@@ -35,6 +35,7 @@
     "expo-notifications": "~56.0.25",
     "expo-secure-store": "~56.0.4",
     "expo-sharing": "~56.0.17",
+    "expo-speech": "~56.0.3",
     "expo-splash-screen": "~56.0.10",
     "expo-status-bar": "~56.0.4",
     "expo-video": "~56.1.4",

@@ -11,15 +11,16 @@ import { colors, radius } from './theme';
 import { Text } from './ui-text';
 
 type Playback = { stop: () => void };
-async function play(data: string, signal: AbortSignal, finish: (failed: boolean) => void): Promise<Playback | null> {
+export async function playSpeech(data: string, signal: AbortSignal, finish: (failed: boolean) => void, onPlaying?: () => void): Promise<Playback | null> {
   if (signal.aborted) return null;
   if (Platform.OS === 'web') {
     const audio = new Audio('data:audio/mpeg;base64,' + data);
     const stop = () => {
-      audio.onended = null; audio.onerror = null;
+      audio.onplaying = null; audio.onended = null; audio.onerror = null;
       audio.pause(); audio.removeAttribute('src'); audio.load();
     };
     signal.addEventListener('abort', stop, { once: true });
+    audio.onplaying = () => onPlaying?.();
     audio.onended = () => finish(false);
     audio.onerror = () => finish(true);
     await audio.play();
@@ -42,10 +43,13 @@ async function play(data: string, signal: AbortSignal, finish: (failed: boolean)
   try {
     await files.writeAsStringAsync(uri, data, { encoding: files.EncodingType.Base64 });
     if (signal.aborted) { stop(); return null; }
-    await audio.setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false, shouldRouteThroughEarpiece: false, interruptionMode: 'doNotMix' });
+    // A call already owns a recording-capable audio session. Switching the iOS
+    // category here would interrupt its microphone.
+    if (!onPlaying) await audio.setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false, shouldRouteThroughEarpiece: false, interruptionMode: 'doNotMix' });
     if (signal.aborted) { stop(); return null; }
-    player = audio.createAudioPlayer(uri, { updateInterval: 200 });
+    player = audio.createAudioPlayer(uri, { updateInterval: onPlaying ? 80 : 200, keepAudioSessionActive: !!onPlaying });
     const sub = player.addListener('playbackStatusUpdate', status => {
+      if (status.playing) onPlaying?.();
       if (status.didJustFinish) finish(false);
       if (status.playbackState === 'error') finish(true);
     });
@@ -96,7 +100,7 @@ export function SpeechPlayback({ cfg, text, inset = 0 }: { cfg: HubConfig; text:
     setPhase('loading');
     try {
       const data = await runSpeechModel(session, text.trim(), request.signal);
-      const playback = await play(data, request.signal, finish);
+      const playback = await playSpeech(data, request.signal, finish);
       if (playback && active.current === request) setPhase('playing');
     } catch { finish(true); }
   }

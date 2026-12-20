@@ -162,6 +162,7 @@ export type VoiceZoneAt = (pageX: number, pageY: number, prev: VoiceZone) => Voi
 
 export function useVoiceInput(opts: {
   cfg?: HubConfig;
+  suspended?: boolean;
   onInsert: (text: string) => void;
   onNotice: (text: string) => void;
   zoneAt?: VoiceZoneAt;
@@ -285,7 +286,7 @@ export function useVoiceInput(opts: {
     return () => clearTimeout(id);
   }, [settingsPrompt]);
 
-  const available = (voiceStorageKind() !== 'unsupported' || hubConfigured) && recorder.supported;
+  const available = !opts.suspended && (voiceStorageKind() !== 'unsupported' || hubConfigured) && recorder.supported;
 
   return {
     available,

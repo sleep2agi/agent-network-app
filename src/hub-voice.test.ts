@@ -82,6 +82,7 @@ async function run() {
     let configUrl = '';
     let credsCalls = 0;
     let currentUpdatedAt = 1700000000000;
+    let voiceSupport = false;
     let currentSecret = 'volc-issued-key-9988';
 
     const okFetch: HubVoiceFetchLike = async (url) => {
@@ -104,6 +105,7 @@ async function run() {
             stream_resource_id: 'volc.seedasr.sauc.duration',
             can_manage: true,
             vault_ready: true,
+            voice_tasks_v1: voiceSupport,
             updated_at: currentUpdatedAt,
           }),
         };
@@ -143,6 +145,11 @@ async function run() {
     const c1 = await ensureHubVoiceCredentials(cfgA, { fetchImpl: okFetch });
     const c2 = await ensureHubVoiceCredentials(cfgA, { fetchImpl: okFetch });
     ck('ensureHubVoiceCredentials 命中内存缓存且仅拉取一次', c1?.accessToken === 'volc-issued-key-9988' && c1?.streamResourceId === 'volc.seedasr.sauc.duration' && c2 === c1 && credsCalls === 1);
+
+    ck('旧 Hub 支持听写时不猜测通话派单可用', !getHubVoiceSnapshot().voiceTasks);
+    voiceSupport = true;
+    await refreshHubVoiceConfig(cfgA, { fetchImpl: okFetch });
+    ck('无需改密钥，Hub 升级后能看到通话派单能力', getHubVoiceSnapshot().voiceTasks === true && credsCalls === 1);
 
     // Key rotation on Hub (updated_at changes) invalidates memory cache and fetches fresh key
     currentUpdatedAt = 1700000009999;

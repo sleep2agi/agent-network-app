@@ -137,7 +137,8 @@ ck('设置页不把 creds.accessToken / secretKey 渲染出来', !/\{creds\??\.(
   ck('流式只在安卓 / iOS(chooseRoute 按 voicePlatform)', hook.includes('chooseRoute({ mode, platform: voicePlatform(), streamUnavailable: !!streamUnavailable() })') && read('src/voice-stream-policy.ts').includes("return platform === 'android' || platform === 'ios';"));
   ck('按下就建连(u.start()),录音分段推给会话', /u\.start\(\);[^\n]*\n\s*recorder\.setChunkListener\(u\.route === 'stream' \? u\.onChunk : null\);/.test(hook));
   ck('取消 / 松手都会摘掉分段回调', (hook.match(/recorder\.setChunkListener\(null\)/g) ?? []).length >= 3);
-  ck('录音两条路(原生 onBuffer / Web Audio)都把分段交给 emitChunk', (recorder.match(/\bemitChunk\(/g) ?? []).length === 2);
+  ck('听写与 Web Audio 都把分段交给 emitChunk', recorder.includes('emitChunk(copy, rateRef.current, channelsRef.current)') && recorder.includes('emitChunk(pcm, rateRef.current, 1)'));
+  ck('iOS 通话同时收音和播放，保留硬件采样率', recorder.includes("streamOnly && Platform.OS === 'ios'") && recorder.includes('emitChunk(chunk, rate, 1)') && read('modules/anet-call-audio/ios/CallCapture.swift').includes('setCategory(.playAndRecord, mode: .voiceChat'));
   ck('录音浮层画中间结果', read('src/VoiceInputUI.tsx').includes('testID="voice-interim"'));
   ck('流式被记住不可用时,聊天页提示一次', hook.includes('if (r.rememberedNow) optsRef.current.onNotice(STREAM_UNAVAILABLE_HINT);'));
   ck('按下 / 进出区有触感(只在原生)', /hapticFor\(stateRef\.current\.phase, next\.phase\)/.test(hook) && hook.includes("(Platform.OS === 'android' || Platform.OS === 'ios')"));

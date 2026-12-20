@@ -61,6 +61,15 @@ jobs:
           cd ios
           pod install
 
+      - name: Check foreground call capture against the iOS SDK
+        run: |
+          set -euo pipefail
+          grep -q '^  - AnetCallAudio (' ios/Podfile.lock
+          xcrun swiftc -frontend -parse modules/anet-call-audio/ios/AnetCallAudioModule.swift
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          xcrun swiftc -typecheck -sdk "$sdk" -target arm64-apple-ios16.4-simulator \
+            modules/anet-call-audio/ios/CallCapture.swift
+
       # A green `pod install` that silently skipped a module would read the same as a real pass: assert the
       # workspace exists and that every third-party RN module (react-native-*) in dependencies that ships a
       # root podspec was actually installed (listed in Podfile.lock). `react-native` itself and expo-* are
