@@ -13,6 +13,7 @@ import StudioProjectBoard from './StudioProjectBoard';
 import StudioRightHud from './StudioRightHud';
 import StudioScreenPreviewModal from './StudioScreenPreviewModal';
 import StudioTopologyCanvas from './StudioTopologyCanvas';
+import StudioOrganization from './StudioOrganization';
 import StudioOverview from './StudioOverview';
 import { findStudioTeams, studioTeamLinks } from './studio-team-navigation';
 import {
@@ -74,7 +75,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [previewPageId, setPreviewPageId] = useState<string | null>(null);
   // #6414: All-network default panorama entry with instant fallback switch & stateful team drill-down.
-  const [allViewMode, setAllViewMode] = useState<'panorama' | 'classic'>('panorama');
+  const [allViewMode, setAllViewMode] = useState<'panorama' | 'organization' | 'classic'>('panorama');
+  const [orgFocus, setOrgFocus] = useState<string | null>();
+  useEffect(() => { setOrgFocus(undefined); savedPanoramaRef.current = null; }, [cfg.networkId, cfg.serverUrl, cfg.token]);
   const [panoramaSearch, setPanoramaSearch] = useState('');
   const [panoramaFilter, setPanoramaFilter] = useState<PanoramaStatusFilter>('all');
   const [panoramaSelection, setPanoramaSelection] = useState<PanoramaPairSelection>(EMPTY_PANORAMA_SELECTION);
@@ -168,6 +171,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
 
   const isAllOrg = data.selectedOrgId === STUDIO_ALL_ORG_ID;
   const showPanorama = isAllOrg && !data.externalSnapshot && allViewMode === 'panorama';
+  const showOrg = isAllOrg && !data.externalSnapshot && allViewMode === 'organization';
   const queryText = showPanorama ? panoramaSearch : topSearch;
   const setQueryText = showPanorama ? setPanoramaSearch : setTopSearch;
   const teamMatches = useMemo(() => findStudioTeams(data.orgOptions, queryText, data.selectedOrgId),
@@ -234,14 +238,14 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
 
   const handleBackToPanorama = useCallback(() => {
     const saved = savedPanoramaRef.current;
-    setAllViewMode('panorama');
-    if (saved) {
+    if (allViewMode !== 'organization') setAllViewMode('panorama');
+    if (allViewMode !== 'organization' && saved) {
       setPanoramaSearch(saved.search);
       setPanoramaFilter(saved.filter);
       setPanoramaSelection(saved.selection);
     }
     data.setSelectedOrgId(STUDIO_ALL_ORG_ID);
-  }, [data.setSelectedOrgId]);
+  }, [data.setSelectedOrgId, allViewMode]);
 
   const handleSwapPanoramaPair = useCallback(() => {
     setPanoramaSelection(prev => swapPanoramaSelection(prev));
@@ -301,18 +305,24 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   const allViewToggle = isAllOrg && !data.externalSnapshot && topology.allNodes.length > 0 && !data.loading ? (
     <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: radius.control, padding: 3,
       backgroundColor: P.inputBg, borderWidth: 1, borderColor: P.border }}>
-      {(['panorama', 'classic'] as const).map(mode => {
+      {(['panorama', 'organization', 'classic'] as const).map(mode => {
         const active = allViewMode === mode;
         return (
           <Pressable key={mode} accessibilityRole="tab" accessibilityState={{ selected: active }}
-            testID={`studio-view-${mode}`} onPress={() => setAllViewMode(mode)}
+            testID={`studio-view-${mode}`} onPress={() => {
+              if (active) return;
+              if (showPanorama) savedPanoramaRef.current = { search: panoramaSearch, filter: panoramaFilter,
+                selection: panoramaSelection, view: navigationRef.current?.snapshot() };
+              handleClearCanvasSelection();
+              setAllViewMode(mode);
+            }}
             style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', height: 28, gap: 5,
               paddingHorizontal: 9, borderRadius: radius.item,
               backgroundColor: active ? P.cardHoverBg : pressed ? P.blueSoft : 'transparent' })}>
-            <Ionicons name={mode === 'panorama' ? 'planet-outline' : 'git-network-outline'}
+            <Ionicons name={mode === 'panorama' ? 'people-outline' : mode === 'organization' ? 'git-network-outline' : 'git-compare-outline'}
               size={14} color={active ? P.cyan : P.textSecondary} />
             <Text style={{ color: active ? P.textBright : P.textSecondary, fontSize: 12, fontWeight: active ? '600' : '500' }}>
-              {t(mode === 'panorama' ? 'studio.viewPanorama' : 'studio.viewClassic')}
+              {t(mode === 'panorama' ? 'studio.viewPanorama' : mode === 'organization' ? 'studio.orgChart' : 'studio.viewClassic')}
             </Text>
           </Pressable>
         );
@@ -320,7 +330,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
     </View>
   ) : null;
 
-  const mapControls = !showPanorama && topology.allNodes.length > 0 && !data.loading && (largeNetwork || graphMode !== null) ? (
+  const mapControls = !showOrg && !showPanorama && topology.allNodes.length > 0 && !data.loading && (largeNetwork || graphMode !== null) ? (
     <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: wide ? 0 : 12, gap: 12,
       height: wide ? 36 : 44 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: radius.control, padding: 3,
@@ -388,7 +398,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                 style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 34,
                   paddingHorizontal: 6, borderRadius: radius.item, backgroundColor: pressed ? P.cyanSoft : 'transparent' })}>
                 <Ionicons name="planet-outline" size={17} color={P.cyan} />
-                {wide && size.width >= 1150 && <Text style={{ color: P.textSecondary, fontSize: 12 }}>{t('studio.allStars')}</Text>}
+                {wide && size.width >= 1150 && <Text style={{ color: P.textSecondary, fontSize: 12 }}>{t(allViewMode === 'organization' ? 'studio.orgChart' : 'studio.allStars')}</Text>}
               </Pressable>
               {parent && (
                 <>
@@ -870,6 +880,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                         </Text>
                       </View>
                     </View>
+                  ) : showOrg ? (
+                    <StudioOrganization org={data.orgData} members={data.members}
+                      expanded={orgFocus} selected={selectedMemberId} onExpand={setOrgFocus}
+                      onEmployee={handleSelectMember} onEnter={openTeam} />
                   ) : showPanorama ? (
                     <StudioPanoramaCanvas
                       members={data.members}
@@ -920,7 +934,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                   )}
                 </View>
               )}
-              {(wide ? boardItems.length > 0 : pane === 'board') && (
+              {(wide ? !showOrg && boardItems.length > 0 : pane === 'board') && (
                 <StudioProjectBoard
                   anchor={boardAnchor}
                   onPageChange={setBoardAnchor}
@@ -940,7 +954,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               )}
             </View>
           )}
-          {(wide || pane === 'activity') && (
+          {(wide ? !showOrg || Boolean(selectedMemberId) : pane === 'activity') && (
             <StudioRightHud
               key={data.selectedOrgId + ':' + (selectedMemberId ?? 'live')}
               team={isAllOrg ? null : data.selectedOrg}
