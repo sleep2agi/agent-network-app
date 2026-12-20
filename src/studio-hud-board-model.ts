@@ -6,6 +6,7 @@
 //  - Pure-live & no-replay/no-demo copy redline guards
 // Zero react-native imports for direct deterministic Bun unit tests.
 import type { OrgLiveFlowEvent } from './org-live-flow';
+import { hubHandoff } from './studio-flow-direction';
 import type { StudioCanvasNode, StudioLegionActionKind, StudioSankeyLink, StudioTopologyLayout } from './studio-canvas-model';
 import type {
   StudioExternalAdapterStatus,
@@ -43,8 +44,22 @@ export interface StudioPulseSummary {
   totalEvents: number;
 }
 
+export type HandoffPhase = 'task' | 'seen' | 'reply' | 'delivery' | 'failed' | 'other';
+
+function handoffPhase(status: string, artifact: boolean, externalType = ''): HandoffPhase {
+  const label = (status + ' ' + externalType).toLowerCase();
+  if (/fail|fault|error|timeout|withdraw|cancel|replaced|expired|reject/.test(label)) return 'failed';
+  if (artifact) return 'delivery';
+  if (/replied|completed|done|merge/.test(label)) return 'reply';
+  if (/delivered|\back\b|acked|running|working|accepted|in_progress|executing/.test(label)) return 'seen';
+  if (/created|pending|sent|queued|dispatch|assigned/.test(label)) return 'task';
+  return 'other';
+}
+
 export interface StudioHandoffEntry {
   id: string;
+  sourceId?: string;
+  phase: HandoffPhase;
   targetId?: string;
   fromLabel: string;
   toLabel: string;
@@ -364,6 +379,8 @@ export function buildStudioHandoffFeed(input: {
     const summary = ev.label || ev.artifact || ev.type;
     out.push({
       id: `ext-${ev.id}`,
+      sourceId: participant(ev.from)?.nodeId,
+      phase: handoffPhase(ev.status ?? '', Boolean(ev.artifact || ev.commit), ev.type),
       targetId: recipient?.nodeId,
       fromLabel: participant(ev.from)?.displayName || ev.from || 'hub',
       toLabel: recipient?.displayName || ev.to || 'main',
@@ -376,16 +393,19 @@ export function buildStudioHandoffFeed(input: {
   }
 
   for (const ev of input.liveFlowEvents) {
-    const firstDeliv = ev.deliverables[0];
+    const flow = hubHandoff(ev);
+    const firstDeliv = flow.result;
     const action = classifyFeedAction(ev.status, ev.status, Boolean(firstDeliv));
     const rawAt = ev.completed_at || ev.created_at;
     out.push({
       id: `hub-${ev.task_id}`,
-      targetId: ev.to_node_id || undefined,
-      fromLabel: ev.from_name || ev.from_node_id || 'hub',
-      toLabel: ev.to_name || ev.to_node_id || 'node',
+      sourceId: flow.fromId || undefined,
+      targetId: flow.toId || undefined,
+      fromLabel: flow.fromName || flow.fromId || (flow.returned ? 'node' : 'hub'),
+      toLabel: flow.toName || flow.toId || (flow.returned ? 'hub' : 'node'),
+      phase: handoffPhase(ev.status, flow.returned && Boolean(firstDeliv)),
       action,
-      summary: ev.reply_preview || ev.message_preview || firstDeliv?.label || ev.status,
+      summary: ev.reply_preview || firstDeliv?.label || ev.message_preview || ev.status,
       timeLabel: formatShortTime(rawAt, input.tzOffsetMinutes),
       rawAt,
     });
@@ -607,11 +627,11 @@ export function buildEmployeeInspectorData(input: {
     const isFrom = matchesNode(ev.from_node_id) || matchesNode(ev.from_name);
     const isTo = matchesNode(ev.to_node_id) || matchesNode(ev.to_name);
     if (!isFrom && !isTo) continue;
-    const firstDeliv = ev.deliverables[0];
+    const firstDeliv = hubHandoff(ev).result;
     records.push({
       id: `hub-${ev.task_id}`,
       kind: classifyFeedAction(ev.status, ev.status, Boolean(firstDeliv)),
-      summary: ev.reply_preview || ev.message_preview || firstDeliv?.label || ev.status,
+      summary: ev.reply_preview || firstDeliv?.label || ev.message_preview || ev.status,
       peerLabel: isFrom ? (ev.to_name || ev.to_node_id || 'node') : (ev.from_name || ev.from_node_id || 'hub'),
       timeLabel: formatShortTime(ev.completed_at || ev.created_at),
     });
@@ -830,7 +850,10 @@ export function resolveStudioCorridorArtifacts(input: {
 
   const bound: BoundLinkEvent[] = [];
   for (const link of visibleLabeled) {
-    const ev = sortedEvents.find(e => e.from_node_id === link.fromNodeId && e.to_node_id === link.toNodeId);
+    const ev = sortedEvents.find(e => {
+      const flow = hubHandoff(e);
+      return flow.fromId === link.fromNodeId && flow.toId === link.toNodeId;
+    });
     if (!ev) continue;
     bound.push({
       link,
@@ -850,8 +873,8 @@ export function resolveStudioCorridorArtifacts(input: {
 
   // Pick the latest event for `edge-toast`, and the latest distinct event with a real deliverable for `mini-win`
   let toastEntry: BoundLinkEvent | null = bound[0];
-  let previewEntry: BoundLinkEvent | null = bound.slice(1).find(b => b.ev.deliverables.length > 0) ?? null;
-  if (!previewEntry && bound[0].ev.deliverables.length > 0) {
+  let previewEntry: BoundLinkEvent | null = bound.slice(1).find(b => hubHandoff(b.ev).result) ?? null;
+  if (!previewEntry && hubHandoff(bound[0].ev).result) {
     previewEntry = bound[0];
     toastEntry = bound[1] ?? null;
   }
@@ -868,11 +891,12 @@ export function resolveStudioCorridorArtifacts(input: {
   }
 
   const { link: pLink, ev: pEv } = previewEntry;
-  const fromName = pEv.from_name || nameOf(pLink.fromNodeId);
-  const toName = pEv.to_name || nameOf(pLink.toNodeId);
+  const flow = hubHandoff(pEv);
+  const fromName = flow.fromName || nameOf(pLink.fromNodeId);
+  const toName = flow.toName || nameOf(pLink.toNodeId);
   const msg = pEv.message_preview?.trim() || pLink.label?.trim() || '';
   const reply = pEv.reply_preview?.trim() || '';
-  const delivLabel = pEv.deliverables[0]?.label;
+  const delivLabel = flow.result?.label;
 
   // Match a requirement ONLY if explicitly referenced (#seq) OR owned by this handoff's receiver with shared topic token
   const msgTokens = extractMatchTokens(`${msg} ${reply}`);
@@ -880,7 +904,7 @@ export function resolveStudioCorridorArtifacts(input: {
     if (r.seq != null && new RegExp(`#${r.seq}\\b`).test(`${msg} ${reply}`)) return true;
     const ownedByTarget = Boolean(
       (r.ownerNodeId && r.ownerNodeId === pEv.to_node_id)
-      || (r.ownerLabel && r.ownerLabel === toName),
+      || (r.ownerLabel && r.ownerLabel === pEv.to_name),
     );
     if (!ownedByTarget) return false;
     const reqTokens = extractMatchTokens(r.title);

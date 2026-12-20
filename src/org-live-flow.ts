@@ -21,6 +21,7 @@ export const ORG_LIVE_FLOW_PREVIEW_MAX = 90;
 export type OrgLiveDeliverableKind = 'file' | 'pr' | 'requirement';
 
 export interface OrgLiveDeliverable {
+  source?: 'request' | 'reply';
   kind: OrgLiveDeliverableKind;
   label: string;
   name?: string;
@@ -48,6 +49,7 @@ export interface OrgLiveFlowEdge {
   count: number;
   replied_count: number;
   deliverable_count: number;
+  reply_deliverable_count?: number;
   latest_task_id: string;
   latest_at: string;
   latest_preview: string;
@@ -118,11 +120,11 @@ export function trimPreview(raw: unknown, maxChars: number = ORG_LIVE_FLOW_PREVI
   return `${chars.slice(0, Math.max(1, maxChars - 1)).join('')}…`;
 }
 
-export function parseTaskAttachments(metaJson: string | null | undefined): ParsedTaskAttachment[] {
+export function parseTaskAttachments(metaJson: string | null | undefined, key: 'attachments' | 'reply_attachments' = 'attachments'): ParsedTaskAttachment[] {
   if (typeof metaJson !== 'string' || !metaJson.trim()) return [];
   try {
     const parsed = JSON.parse(metaJson) as Record<string, unknown>;
-    const rawList = Array.isArray(parsed?.attachments) ? parsed.attachments : [];
+    const rawList = Array.isArray(parsed?.[key]) ? parsed[key] : [];
     const out: ParsedTaskAttachment[] = [];
     for (const item of rawList) {
       if (!item || typeof item !== 'object') continue;
@@ -160,8 +162,11 @@ export function extractRealDeliverables(
     out.push(item);
   };
 
-  for (const att of parseTaskAttachments(task.meta_json)) {
-    push({ kind: 'file', label: att.name, name: att.name, mime: att.mime, size: att.size });
+  for (const source of ['reply', 'request'] as const) {
+    const key = source === 'reply' ? 'reply_attachments' : 'attachments';
+    for (const att of parseTaskAttachments(task.meta_json, key)) {
+      push({ kind: 'file', source, label: att.name, name: att.name, mime: att.mime, size: att.size });
+    }
   }
 
   const replyText = String(task.result ?? task.reply ?? '');
@@ -276,6 +281,7 @@ function normalizeDeliverable(raw: unknown): OrgLiveDeliverable | null {
   return {
     kind,
     label,
+    source: rec.source === 'reply' || rec.source === 'request' ? rec.source : undefined,
     name: typeof rec.name === 'string' ? rec.name.trim() || undefined : undefined,
     mime: typeof rec.mime === 'string' ? rec.mime.trim() || undefined : undefined,
     size: typeof rec.size === 'number' && Number.isFinite(rec.size) ? rec.size : undefined,
@@ -320,6 +326,8 @@ function normalizeEdge(raw: unknown): OrgLiveFlowEdge | null {
     count: typeof rec.count === 'number' && Number.isFinite(rec.count) && rec.count > 0 ? rec.count : 1,
     replied_count: typeof rec.replied_count === 'number' && Number.isFinite(rec.replied_count) ? rec.replied_count : 0,
     deliverable_count: typeof rec.deliverable_count === 'number' && Number.isFinite(rec.deliverable_count) ? rec.deliverable_count : 0,
+    reply_deliverable_count: typeof rec.reply_deliverable_count === 'number' && Number.isFinite(rec.reply_deliverable_count)
+      ? rec.reply_deliverable_count : undefined,
     latest_task_id: latestTaskId,
     latest_at: typeof rec.latest_at === 'string' ? rec.latest_at : '',
     latest_preview: trimPreview(rec.latest_preview),

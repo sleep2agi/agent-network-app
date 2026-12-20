@@ -21,6 +21,7 @@ try {
     }));
     window.__tasksFixture = { meId: 'test', requirements: [], people: [], projects: [], capabilities: [] };
     window.teamScopes = [];
+    window.liveTransfers = [];
     window.__routeOverride = url => {
       if (url.pathname.startsWith('/api/studio/mes/')) {
         window.teamScopes.push(url.searchParams.get('department_id'));
@@ -33,7 +34,7 @@ try {
       }
       if (url.pathname === '/api/nodes') return { ok: true, nodes };
       if (url.pathname === '/api/status') return { ok: true, sessions: [] };
-      if (url.pathname === '/api/org/live-flow') return { ok: true, events: [], edges: [] };
+      if (url.pathname === '/api/org/live-flow') return { ok: true, events: window.liveTransfers, edges: [] };
     };
   });
   await page.goto(web.url + '?safeAreaSim=0,0,0,0');
@@ -53,6 +54,36 @@ try {
   assert.equal(await id('studio-hub-card').count(), 0);
   assert.equal(await id('studio-progress-pct').count(), 0);
   assert.equal(await id('studio-board-zone').count(), 0);
+  async function publish(change, phase) {
+    await page.evaluate(change => {
+      const now = new Date().toISOString();
+      window.liveTransfers = [{
+        task_id: 'live', from_node_id: 'n1', from_name: 'MES-Display', to_node_id: 'n2', to_name: 'MES-UI',
+        created_at: now, completed_at: change.status === 'replied' ? now : null,
+        message_preview: 'Inspect', reply_preview: '', deliverables: [], ...change,
+      }];
+    }, change);
+    await id('studio-refresh').click();
+    await id('studio-flow-' + phase).waitFor();
+  }
+  const record = id('studio-event-hub-live');
+  await publish({ status: 'created' }, 'task');
+  assert.match(await record.innerText(), /MES-Display → MES-UI/);
+  const tip = id('studio-transfer-task').locator('circle').last();
+  await tip.waitFor({ state: 'attached' });
+  await page.waitForFunction(point => {
+    const tip = document.querySelector('[data-testid="studio-transfer-task"] circle:last-child');
+    return tip && tip.getAttribute('cx') !== point;
+  }, await tip.getAttribute('cx'));
+  await tip.waitFor({ state: 'detached' });
+  await publish({ status: 'replied', deliverables: [{ kind: 'file', label: 'review.pdf' }] }, 'delivery');
+  assert.match(await record.innerText(), /MES-UI → MES-Display/);
+  await id('studio-transfer-delivery').waitFor({ state: 'attached' });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await id('studio-transfer-delivery').waitFor({ state: 'detached' });
+  await publish({ status: 'working', task_id: 'next' }, 'seen');
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await id('studio-transfer-seen').count(), 0);
   await id('studio-node-n1').click();
   assert((await id('studio-inspector-drawer').innerText()).includes('MES-Display'));
   await id('studio-inspector-back').click();

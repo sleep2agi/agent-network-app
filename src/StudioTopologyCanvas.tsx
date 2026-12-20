@@ -5,6 +5,7 @@
 //   - Left glowing amber Commander Card -> Middle colored glassmorphic Specialist Group boxes -> Right QA/Delivery
 //   - Silky glowing cubic Bézier handoff curves with ambient glow + bright flow beads + refined chevrons
 //   - Floating `edge-toast` callouts (left semantic bar) & `mini-win` deliverable preview window (macOS 3-dot bar)
+import { StudioTransferLights } from './StudioTransferLights';
 import { studioMapNames, studioMemberLabel, studioRoleLines } from './studio-team-navigation';
 import { studioPortrait, studioStage } from './studio-stage';
 import { createElement, memo, useCallback, useEffect, useId, useMemo, useState } from 'react';
@@ -926,6 +927,13 @@ export default function StudioTopologyCanvas({
     [topology.allNodes, highlight.selectedNodeId],
   );
 
+  const transferRoutes = useMemo(
+    // Reverse paths are secondary and hidden at rest. Briefly light them for
+    // new deliveries, respecting a member selection when one is active.
+    () => highlight.selectedNodeId ? topology.links.filter(link => highlight.activeLinkIds.has(link.id)) : topology.links,
+    [topology.links, highlight.selectedNodeId, highlight.activeLinkIds],
+  );
+
   const gridStep = 40;
   const verticalLines = useMemo(() => {
     const out: number[] = [];
@@ -1124,6 +1132,7 @@ export default function StudioTopologyCanvas({
                     </G>
                   );
                 })}
+                <StudioTransferLights routes={transferRoutes} events={liveFlowEvents} external={externalSnapshot} />
               </Svg>
 
               {/* Layer 2B: Floating dark glass `edge-toast` & real-artifact `mini-win` cards in inter-group handoff corridors */}

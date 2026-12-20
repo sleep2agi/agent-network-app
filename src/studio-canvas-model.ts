@@ -3,6 +3,7 @@
 // graph for StudioScreen's upper "people-only" topology canvas.
 // Zero react-native imports so Bun unit tests execute directly and deterministically.
 import type { OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
+import { edgeDelivery, hubHandoff, hubReturn, uncoveredEdges } from './studio-flow-direction';
 import type { OrgData } from './org-model';
 import {
   compareStudioMembersByGrade,
@@ -961,7 +962,7 @@ export function buildStudioTopology(input: {
     if (isFaultStatus(ev.status)) {
       if (toId) faultedFromEvents.set(toId, ev.status);
     }
-    const firstDeliv = ev.deliverables[0];
+    const { result: firstDeliv, returned } = hubHandoff(ev);
     const action = classifyActionType(ev.status, ev.status, Boolean(firstDeliv));
     activeActions[action] += 1;
 
@@ -974,8 +975,8 @@ export function buildStudioTopology(input: {
     }
     if (fromId && toId && fromId !== toId) {
       // On merge/replied deliverables, flow streams back from worker -> requester/hub.
-      const linkFrom = action === 'merge' ? toId : fromId;
-      const linkTo = action === 'merge' ? fromId : toId;
+      const linkFrom = returned ? toId : fromId;
+      const linkTo = returned ? fromId : toId;
       rawLinks.push({
         fromId: linkFrom,
         toId: linkTo,
@@ -986,12 +987,14 @@ export function buildStudioTopology(input: {
     }
   }
 
-  for (const edge of input.liveFlowEdges) {
+  for (const edge of uncoveredEdges(input.liveFlowEvents, input.liveFlowEdges)) {
     const fromId = resolveRef(edge.from_name);
     const toId = resolveRef(edge.to_name);
     if (!fromId || !toId || fromId === toId) continue;
-    const action = classifyActionType(edge.latest_status, edge.latest_status, edge.deliverable_count > 0);
-    rawLinks.push({ fromId, toId, weight: edge.count, action, label: edge.latest_preview || undefined });
+    const returned = hubReturn(edge.latest_status);
+    const action = classifyActionType(edge.latest_status, edge.latest_status, edgeDelivery(edge));
+    rawLinks.push({ fromId: returned ? toId : fromId, toId: returned ? fromId : toId,
+      weight: edge.count, action, label: edge.latest_preview || undefined });
   }
 
   // Pick Left Hub Commander and cluster remaining specialist members
