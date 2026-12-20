@@ -66,7 +66,8 @@ export default function RuntimeSetupGuide(props: Props) {
   if (!choices.length) return <>{props.children}</>;
   const ready = choices.filter(id => preparation(props, id).status === 'ready').length;
   // Both pickers default to the bundled model on switching to OpenCode V1. Never reset a user's current model.
-  const preset = props.selected !== 'opencode-cli' && props.supported('opencode-cli') && props.allowed('opencode-cli')
+  const openCodeSelected = props.selected === 'opencode-cli';
+  const preset = props.supported('opencode-cli') && props.allowed('opencode-cli')
     && readinessFor(props.host, 'opencode-cli').state === 'ready' && !detectOpenCodeV2Only(props.host);
   const label = t(preset ? 'setup.cli.choices' : 'setup.cli.guide', { ready, count: choices.length });
   return (
@@ -93,27 +94,29 @@ export default function RuntimeSetupGuide(props: Props) {
             props.onChoose(id);
             setTarget(null);
           }} />}>
-          {preset && <Pressable testID="runtime-guide-preset" accessibilityRole="button" disabled={props.disabled}
-            onPress={() => { props.onChoose('opencode-cli'); setTarget(null); }}
-            style={({ pressed }) => [s.copy, { marginBottom: 12, gap: 8, backgroundColor: colors.tonalBg }, pressed && s.pressed]}>
+          {preset && <Pressable testID="runtime-guide-preset" accessibilityRole="button"
+            accessibilityState={{ selected: openCodeSelected, disabled: props.disabled || openCodeSelected }}
+            disabled={props.disabled || openCodeSelected} onPress={() => { props.onChoose('opencode-cli'); setTarget(null); }}
+            style={({ pressed }) => [s.copy, { marginBottom: 12, paddingVertical: 8, gap: 8, backgroundColor: colors.tonalBg }, pressed && s.pressed]}>
             <RuntimeLogo brand="opencode" size={19} />
-            <Text style={[s.link, { flex: 1, color: colors.accent }]}>{t('setup.cli.preset')}</Text>
-            <Ionicons name="arrow-forward" size={16} color={colors.accent} />
+            <Text style={[s.link, { flex: 1, color: colors.accent }]}>{t(openCodeSelected ? 'setup.cli.selected' : 'setup.cli.preset')}</Text>
+            <Ionicons name={openCodeSelected ? 'checkmark-circle' : 'arrow-forward'} size={17} color={colors.accent} />
           </Pressable>}
           <View accessibilityRole="tablist" style={s.tabs}>
-            {choices.map(id => (
-              <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: target === id }}
+            {choices.map(id => {
+              const status = preparation(props, id).status;
+              return <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: target === id }}
                 testID={'runtime-guide-tab-' + id} onPress={() => setTarget(id)}
                 style={({ pressed }) => [s.tab, { borderWidth: 1, borderColor: target === id ? colors.accent : colors.border,
                   backgroundColor: target === id ? colors.tonalBg : colors.card },
                   pressed && s.pressed]}>
                 <RuntimeLogo brand={tool(id).brand} size={20} />
                 <Text style={[s.tabTitle, { color: target === id ? colors.accent : colors.text }]}>{id === 'antigravity-acp' ? 'AGY' : tool(id).name}</Text>
-                <Text style={{ fontSize: 12, textAlign: 'center', color: colors.textSecondary }}>
-                  {t('setup.cli.' + preparation(props, id).status)}
+                <Text style={{ fontSize: 12, textAlign: 'center', color: status === 'ready' ? colors.running : colors.textSecondary }}>
+                  {t('setup.cli.' + status)}
                 </Text>
-              </Pressable>
-            ))}
+              </Pressable>;
+            })}
           </View>
           <GuideBody key={target} {...props} target={target} checked={checked === target} />
         </DialogFrame>

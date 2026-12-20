@@ -33,6 +33,7 @@ registerTranslations({
   'setup.cli.guide': ['登录指引 · {ready}/{count} 就绪', 'Setup · {ready}/{count} ready'],
   'setup.cli.choices': ['免配置预设与登录指引', 'Presets and sign-in'],
   'setup.cli.preset': ['使用 OpenCode 免费预设 · 无需密钥', 'Use a free OpenCode preset · No key needed'],
+  'setup.cli.selected': ['已选 OpenCode · 可用免费预设', 'OpenCode selected · Free presets available'],
   'setup.cli.title': ['这台电脑上的 AI', 'AI on this computer'],
   'setup.cli.ready': ['已就绪', 'Ready'],
   'setup.cli.missing_cli': ['待安装', 'Install'],
