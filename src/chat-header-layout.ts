@@ -3,7 +3,7 @@
  *
  * Zero react-native imports so unit tests run directly under Bun.
  *
- * 390px phone budget (87842):
+ * 390px phone budget (87842), without the call shortcut:
  *   paddingLeft(8) + back(44) + gap(4) + [avatar(32) + gap(8) + title(flex ≈190px)]
  *   + gap(4) + onlyMe(44) + gap(4) + more(44) + paddingRight(8) = 390px
  *
@@ -86,6 +86,15 @@ export function resolveChatHeaderLayout(input: ChatHeaderLayoutInput): ChatHeade
   };
 }
 
+// Preserve all four phone touch targets and the avatar. Spend extra width on
+// outer padding and then row gaps only after reserving the name and status.
+export function phoneCallInsets(width: number, touch = PHONE_HEADER_TOUCH_MIN) {
+  const spare = Math.max(0, width - 4 * touch - PHONE_HEADER_AVATAR - PHONE_HEADER_IDENTITY_GAP - 170);
+  const paddingHorizontal = Math.min(PHONE_HEADER_PAD_X, Math.floor(spare / 2));
+  const gap = Math.min(PHONE_HEADER_GAP, Math.floor((spare - paddingHorizontal * 2) / 4));
+  return { paddingHorizontal, gap };
+}
+
 /**
  * Pure horizontal budget estimator for the 390px phone header title column.
  * Guarantees 8 CJK characters (e.g. "主微软审核机器人", ~136px at 17px) fit comfortably
@@ -97,6 +106,7 @@ export function estimatePhoneHeaderTitleWidth(
     showBack?: boolean;
     showOnlyMe?: boolean;
     showMore?: boolean;
+    showCall?: boolean;
     touchSize?: number;
     avatarSize?: number;
   },
@@ -107,10 +117,12 @@ export function estimatePhoneHeaderTitleWidth(
   const touch = Math.max(PHONE_HEADER_TOUCH_MIN, opts?.touchSize ?? PHONE_HEADER_TOUCH_MIN);
   const avatar = opts?.avatarSize ?? PHONE_HEADER_AVATAR;
 
-  const fixedSlots = (showBack ? 1 : 0) + (showOnlyMe ? 1 : 0) + (showMore ? 1 : 0);
+  const fixedSlots = (showBack ? 1 : 0) + (showOnlyMe ? 1 : 0) + (showMore ? 1 : 0) + (opts?.showCall ? 1 : 0);
+  const insets = opts?.showCall && showBack ? phoneCallInsets(viewportWidth, touch)
+    : { paddingHorizontal: PHONE_HEADER_PAD_X, gap: PHONE_HEADER_GAP };
   const itemCount = fixedSlots + 1; // +1 for identity flex container
-  const totalGaps = Math.max(0, itemCount - 1) * PHONE_HEADER_GAP;
-  const identityWidth = viewportWidth - PHONE_HEADER_PAD_X * 2 - fixedSlots * touch - totalGaps;
+  const totalGaps = Math.max(0, itemCount - 1) * insets.gap;
+  const identityWidth = viewportWidth - insets.paddingHorizontal * 2 - fixedSlots * touch - totalGaps;
   return Math.max(0, identityWidth - avatar - PHONE_HEADER_IDENTITY_GAP);
 }
 

@@ -4,7 +4,7 @@ import { CallTasks, ownTask, readReceipt, type CallTarget, type CallTransport } 
 import { t, setLanguagePreference } from './i18n';
 import './i18n-call';
 
-assert.deepEqual(callEntryLayout(false, false, 390, 12, 98), { labeled: false, button: 36, remaining: 342 });
+assert.deepEqual(callEntryLayout(false, false, 390, 12, 98), { labeled: false, button: 44, remaining: 334 });
 assert.deepEqual(callEntryLayout(true, false, 920, 12, 98), { labeled: true, button: 98, remaining: 810 });
 assert.deepEqual(callEntryLayout(true, true, 920, 12, 98), { labeled: false, button: 36, remaining: 872 });
 assert.deepEqual(callEntryLayout(true, false, 420, 12, 98), { labeled: false, button: 36, remaining: 372 });

@@ -1,8 +1,10 @@
+import { PHONE_HEADER_TOUCH_MIN } from './chat-header-layout';
+
 // Reserve header space before deciding which quota and context badges fit.
 // Detached windows use an icon so they keep their draggable titlebar.
 export function callEntryLayout(desktop: boolean, popout: boolean, width: number, gap: number, labelWidth: number) {
   const labeled = desktop && !popout && width >= 740 + labelWidth + gap;
-  const button = labeled ? labelWidth : 36;
+  const button = labeled ? labelWidth : desktop ? 36 : PHONE_HEADER_TOUCH_MIN;
   return { labeled, button, remaining: Math.max(1, width - button - gap) };
 }
 

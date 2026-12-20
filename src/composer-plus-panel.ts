@@ -31,8 +31,8 @@ export interface PlusItemEnv {
   attachEnabled: boolean;
   /** Show the 旁路提问 (BTW) cell. Defaults to SHOW_BTW_ENTRY (currently false). */
   btwEntry?: boolean;
-  /** Only the agent chat has a local call demo. Human DMs share this picker. */
-  callDemo?: boolean;
+  /** Only the agent chat has a voice call. Human DMs share this picker. */
+  agentCall?: boolean;
 }
 
 /** Camera needs a native capture intent (expo-image-picker launchCameraAsync);
@@ -55,8 +55,8 @@ export function plusPanelItems(env: PlusItemEnv): PlusItem[] {
   if (env.attachEnabled && !env.desktop && cameraAvailable(env.os)) {
     items.push({ key: 'camera', label: '拍照', icon: 'camera-outline', a11y: '拍照' });
   }
-  if (env.callDemo && !env.desktop) {
-    items.push({ key: 'call', label: '语音通话', icon: 'call-outline', a11y: '语音通话演示' });
+  if (env.agentCall && !env.desktop) {
+    items.push({ key: 'call', label: '语音通话', icon: 'call-outline', a11y: '语音通话' });
   }
   return items;
 }

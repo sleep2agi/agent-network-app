@@ -51,9 +51,9 @@ check(cameraAvailable('android') && cameraAvailable('ios') && !cameraAvailable('
 for (const os of ['ios', 'android', 'web']) {
   const env = { os, desktop: false, attachEnabled: true };
   const base = cameraAvailable(os) ? 'album,file,camera' : 'album,file';
-  check(keys({ ...env, callDemo: true }) === base + ',call', os + ': agent call follows existing actions');
-  check(keys({ ...env, btwEntry: false }) === base, os + ': human chats have no call demo');
-  check(keys({ ...env, desktop: true, callDemo: true }) === 'album,file', os + ': desktop picker unchanged');
+  check(keys({ ...env, agentCall: true }) === base + ',call', os + ': agent call follows existing actions');
+  check(keys({ ...env, btwEntry: false }) === base, os + ': human chats have no agent call');
+  check(keys({ ...env, desktop: true, agentCall: true }) === 'album,file', os + ': desktop picker unchanged');
 }
 {
   const items = plusPanelItems({ os: 'android', desktop: false, attachEnabled: true, btwEntry: true });
@@ -79,7 +79,9 @@ check(!/Alert\.alert\([^)]*\[\s*\{\s*text:\s*'图片'/.test(chat), 'no 图片/�
   check(/key === 'album'\) \{[\s\S]*?pickGalleryMedia\(slots\)[\s\S]*?\.then\(appendAttachments\)/.test(run), '相册 multi-selects (pickGalleryMedia with the remaining slots) straight into the draft');
   check(run.includes("key === 'file') pickInto(pickDocument)"), '文件 calls pickDocument directly');
   check(run.includes("key === 'camera') pickInto(pickCameraPhoto)"), '拍照 calls pickCameraPhoto directly');
-  check(run.includes("key === 'call') setCallDemoOpen(true)"), 'call opens the local demo instead of a side thread');
+  check(run.includes("key === 'call') showAgentCall()"), 'call never falls through to the side thread, even while busy');
+  check(chat.includes('onPress={showAgentCall}') && /const showAgentCall = \(\) => \{\s*if \(voiceBusy \|\| callOpen\) return;\s*if \(!desktop\) Keyboard\.dismiss\(\);\s*setCallOpen\(true\);/.test(chat),
+    'phone and desktop share a guarded entry. Hide the phone keyboard before opening the call');
   check(run.includes('appendAttachment(item)'), 'picked items land in the main composer draft');
   check(run.includes("plusEvent('itemPicked')"), 'a tap closes the panel');
   check(!run.includes('Alert.alert(\'发送'), 'no chooser inside runPlusItem');

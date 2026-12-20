@@ -90,6 +90,12 @@ function contrast(a: string, b: string): number {
   ck(`390px 默认字号标题列宽 ≈ 190px（实算 ${titleBudget390}px），8 字「主微软审核机器人」（${eightCjkAt17}px）完整展示不截断`,
     titleBudget390 === 190 && titleBudget390 >= eightCjkAt17 + 40, titleBudget390);
 
+  const withCall = (width: number) => estimatePhoneHeaderTitleWidth(width, { showCall: true });
+  ck('手机保留四个 44px 热区后，390px 的姓名仍有 170px，320px 的状态仍有 104px',
+    withCall(390) >= 170 && withCall(320) >= 104);
+  ck('窄屏到宽屏渐进恢复边距，不挤掉已有标题空间',
+    Array.from({ length: 160 }, (_, i) => 320 + i).every(width =>
+      withCall(width) >= Math.min(170, width - 4 * PHONE_HEADER_TOUCH_MIN - PHONE_HEADER_AVATAR - PHONE_HEADER_IDENTITY_GAP)));
   const phone = resolveChatHeaderLayout({ desktop: false, paneWidth: 390, windowWidth: 390 });
   ck('手机端顶栏禁用额度/用量胶囊、禁用顶栏上下文环（不因遥测增减按钮）、去独立箭头、第二行仅状态、只看我走图标态',
     phone.isPhone === true
