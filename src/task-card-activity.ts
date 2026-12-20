@@ -18,6 +18,8 @@ import { REQ_COLUMN_LABEL, REQ_COLUMNS, type ReqColumn, type Requirement } from 
 import { usableEvent, type RequirementLastEvent } from './requirement-last-event';
 
 registerTranslations({
+  'cardAct.pendingStep': ['待办 · {text}', 'To do · {text}'],
+  'cardAct.remaining': ['还剩 {count} 项检查', 'Checklist items left · {count}'],
   'cardAct.now': ['刚刚', 'just now'],
   'cardAct.min': ['{n} 分钟前', '{n}m ago'],
   'cardAct.hr': ['{n} 小时前', '{n}h ago'],
@@ -159,6 +161,18 @@ export function eventVerbText(ev: Pick<RequirementLastEvent, 'type' | 'field' | 
 }
 
 /** 评论预览前面那个冒号(中文「：」/ 英文「: 」)+ 正文。 */
+/** Show only checklist evidence. A board column alone does not confirm execution. */
+export function pendingWork(item: Pick<Requirement, 'column' | 'archived' | 'checklist' | 'checklistCount'>): string {
+  if (item.column !== 'doing' || item.archived) return '';
+  if (item.checklist) {
+    const text = item.checklist.find(step => !step.done && step.text.trim())?.text.replace(/\s+/g, ' ').trim();
+    return text ? t('cardAct.pendingStep', { text }) : '';
+  }
+  const counts = item.checklistCount;
+  if (!counts || counts.done < 0 || counts.done >= counts.total) return '';
+  return t('cardAct.remaining', { count: counts.total - counts.done });
+}
+
 export const previewText = (preview: string): string => `${t('cardAct.previewSep')}${preview}`;
 
 const actorOf = (ref: RequirementPersonRef, people: readonly RequirementPerson[], hubName: string | null = null): CardActivity['actor'] => {

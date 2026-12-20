@@ -164,6 +164,17 @@ async function verifyDayStepper(page, vp, kind, keyboard) {
   }, { prev: prevB && `${r1(prevB.w)}x${r1(prevB.h)}`, next: nextB && `${r1(nextB.w)}x${r1(nextB.h)}`, dayLast, dayPrev });
 }
 
+async function openDoing(page, vp) {
+  const card = page.locator(tid('dash-hero-doing')).first();
+  const button = await card.getAttribute('role') === 'button';
+  await card.click();
+  await page.locator(tid('req-row-o0')).first().waitFor({ timeout: 5000 });
+  const ids = await page.locator('[data-testid^="req-row-"]').evaluateAll(rows => rows.map(r => r.getAttribute('data-testid')).filter(id => !id.startsWith('req-row-open-')));
+  record(vp, 'open current work', {
+    button, onlyInProgress: ids.length === 6 && ids.every(id => /^req-row-o[0-5]$/.test(id)),
+  }, { ids });
+}
+
 for (const theme of ['light', 'dark']) {
   for (const mode of ['hub', 'old']) {
     // ── desktop ──
@@ -269,6 +280,7 @@ for (const theme of ['light', 'dark']) {
       const afterCount = Number(await page.evaluate(() => document.querySelector('[data-testid="dash-hero-primary-value"]')?.textContent ?? '0'));
       record(vp, 'live completion', { atTop: top === `dash-recent-${newId}`, primaryIncremented: afterCount === beforeCount + 1 }, { top, beforeCount, afterCount });
     }
+    await openDoing(page, vp);
     await ctx.close();
 
     // ── phone ──
@@ -319,6 +331,7 @@ for (const theme of ['light', 'dark']) {
       await pp.waitForTimeout(300);
       await pp.screenshot({ path: join(OUT, `phone-scrolled-${theme}-${mode}.png`) });
     }
+    await openDoing(pp, pvp);
     await pctx.close();
   }
 }

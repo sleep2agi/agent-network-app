@@ -17,7 +17,8 @@ type Style = Record<string, any>;
 
 // ── the real styles ──────────────────────────────────────────────────────────────────────────────
 const table = src('./TaskListTable.tsx');
-const titleCase = table.split('\n').find(l => l.includes("case 'title':")) ?? '';
+// The title branch also derives its open checklist hint before returning JSX.
+const titleCase = table.match(/case 'title':[\s\S]*?(?=\n\s*case ')/)?.[0] ?? '';
 const m = titleCase.match(/<Text style=\{\[s\.tdTitle, (\{[^}]*\})/);
 const obj = (literal: string): Style => Function('colors', 'typeScale', 'spacing', 'StyleSheet', `return ${literal}`)({}, { body: 14 }, { lg: 16, md: 12 }, { hairlineWidth: 1 });
 const parts = src('./TaskBoardParts.tsx');

@@ -9,7 +9,7 @@
 //   list   桌面表格:标题格里紧凑「3/5」胶囊(20 高,和优先级徽标 / 期限胶囊中线对齐);「更新时间」列时间后面跟更新者。
 //          手机分组列表:紧凑「3/5」胶囊(不画条)+ 动静一行。
 //   geometry  boundingBox 表:优先级徽标 / 期限胶囊 / 进度胶囊的中线和高度;动静行的左边和优先级徽标左边对齐。
-//   last_event(Hub ≥ preview.97,agent-network#2308)r5–r7:「10 分钟前 · 示例成员甲评论了」+ 桌面端一行截断的评论预览(手机没有)/
+//   last_event(Hub ≥ preview.97,agent-network#2308)r5–r7:「10 分钟前 · 示例成员甲评论了」+ 进行中卡片的两行留言与待办/
 //          Agent「把状态改成「进行中」」(动词不截、名字截、不露 doing)/ 没有操作者「1 小时前 · 改了优先级」;
 //          桌面表格「更新时间」列同样写动词 + 预览(同一段文字,列窄在末尾截、不出格)。一行里时间 / 名字 / 动词 / 预览的中线差 ≤ 1px。
 //          r1–r4 没有 last_event(= 旧 Hub)→ 照旧按 updatedAt(data-source=updatedAt)。
@@ -27,22 +27,22 @@ const fixture = () => {
   const at = (min) => new Date(Date.now() - min * 60000).toISOString();
   const today = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
   const ua = { kind: 'user', id: 'u_a' }, agent = { kind: 'node', id: 'n_long' };
-  const ck = (n, done) => Array.from({ length: n }, (_, i) => ({ id: `c${i}`, text: `检查项 ${i + 1}`, done: i < done }));
+  const ck = (n, done) => Array.from({ length: n }, (_, i) => ({ id: `c${i}`, text: ['复现问题', '切换网络后重新登录', '记录测试结果', '汇总重复反馈', '复核'][i] ?? `检查项 ${i + 1}`, done: i < done }));
   const R = (id, seq, name, o) => ({ id, seq, name, priority: 'normal', assignee: '', column: 'doing', owner: ua, participants: [], agent_owner: null, project_id: null, due: '', createdAt: at(10000), description: '', tags: [], parent_id: null, ...o });
   window.__tasksFixture = {
     meId: 'u_tester',
     requirements: [
-      R('r1', 11, '示例任务一:有 3/5 检查项', { priority: 'high', due: today, checklist: ck(5, 3), updatedAt: at(120), updated_by: ua }),
-      R('r2', 12, '示例任务二:检查项全部完成,Agent 刚动过', { checklist: ck(5, 5), updatedAt: at(5), updated_by: agent }),
-      R('r3', 13, '示例任务三:没有检查项、不知道是谁改的', { priority: 'low', checklist: [], updatedAt: at(3 * 1440), updated_by: null }),
+      R('r1', 11, '整理本周用户反馈', { priority: 'high', due: today, checklist: ck(5, 3), updatedAt: at(120), updated_by: ua }),
+      R('r2', 12, '核对新版下载包和更新提示', { checklist: ck(5, 5), updatedAt: at(5), updated_by: agent }),
+      R('r3', 13, '确认周五上线时间', { priority: 'low', checklist: [], updatedAt: at(3 * 1440), updated_by: null }),
       // 精简列表行(view=summary):没有条目,只有计数;建了以后没人动过(updatedAt == createdAt)。
-      R('r4', 14, '示例任务四:精简行 2/7', { priority: 'normal', checklist: undefined, checklist_count: { total: 7, done: 2 }, has_description: false, createdAt: at(600), updatedAt: at(600), updated_by: ua }),
+      R('r4', 14, '更新新用户上手指南', { priority: 'normal', checklist: undefined, checklist_count: { total: 7, done: 2 }, has_description: false, createdAt: at(600), updatedAt: at(600), updated_by: ua }),
       // last_event(#506):评论比 updated_at 新 / Agent 改状态 / 没有操作者。
-      R('r5', 15, '示例任务五:有人评论了', { priority: 'high', due: today, checklist: ck(4, 1), updatedAt: at(300), updated_by: ua,
-        last_event: { type: 'comment', field: null, actor: { id: 'u_a', kind: 'user', display_name: '示例成员甲' }, at: at(10), summary: '已经复现了,正在修;这是一条很长很长很长的评论,用来测桌面端一行截断的预览,不能把卡片撑宽,也不能换行。' } }),
-      R('r6', 16, '示例任务六:Agent 改了状态', { checklist: [], updatedAt: at(30), updated_by: agent,
+      R('r5', 15, '修复手机登录超时', { priority: 'high', due: today, checklist: ck(4, 1), updatedAt: at(300), updated_by: ua,
+        last_event: { type: 'comment', field: null, actor: { id: 'u_a', kind: 'user', display_name: '示例成员甲' }, at: at(10), summary: '已经复现了。手机从无线网切到移动网络时，旧连接没有及时断开。修复后会在两台设备上重测，再交给测试组验收。' } }),
+      R('r6', 16, '核对订单导出字段', { checklist: [], updatedAt: at(30), updated_by: agent,
         last_event: { type: 'changed', field: 'column', actor: { id: 'n_long', kind: 'node', display_name: 'hub-name' }, at: at(30), summary: 'pool → doing' } }),
-      R('r7', 17, '示例任务七:不知道是谁改的优先级', { priority: 'low', checklist: [], updatedAt: at(60), updated_by: null,
+      R('r7', 17, '确认发布窗口', { priority: 'low', checklist: [], updatedAt: at(60), updated_by: null,
         last_event: { type: 'changed', field: 'priority', actor: null, at: at(60), summary: 'normal → low' } }),
     ],
     projects: [],
@@ -98,6 +98,8 @@ const measure = (page, rootSel) => page.evaluate((sel) => {
     act: r(act), actText: act?.textContent.replace(/\u00a0/g, ' ') ?? null, actActor: act?.getAttribute('data-actor') ?? null, actVerb: act?.getAttribute('data-verb') ?? null,
     actAgentIcon: !!q('[data-testid="task-card-activity-agent"]'), actSource: act?.getAttribute('data-source') ?? null,
     ago: r(q('[data-testid="task-card-activity-ago"]')), name: r(name), verb: r(verb), verbText: verb?.textContent.replace(/\u00a0/g, ' ').trim() ?? null, verbTruncated: trunc(verb),
+    comment: r(q('[data-testid="task-progress-comment"]')), commentText: q('[data-testid="task-progress-comment"]')?.textContent,
+    todo: q('[data-testid="task-pending-work"]')?.textContent,
     preview: r(preview), previewText: preview?.textContent ?? null, previewTruncated: trunc(preview),
     nameTruncated: name ? name.scrollWidth > name.clientWidth + 0.5 : null,
     title: r(q('[data-testid^="task-title-"]') ? q('[data-testid^="task-title-"] div[dir="auto"]') || q('[data-testid^="task-title-"]') : null),
@@ -192,7 +194,8 @@ for (const { name, V, theme, lang } of RUNS) {
       const cy1 = (c) => [c.ago, c.name, c.verb, c.preview].filter(Boolean).every(b => Math.abs(b.cy - c.verb.cy) <= 1);
       record(where, 'board cards with last_event: comment / agent status / no actor', {
         r5Comment: m.r5.actSource === 'event' && m.r5.actVerb === 'commented' && m.r5.actText.startsWith(zh ? '10 分钟前 · 示例成员甲评论了' : '10m ago · 示例成员甲 commented'),
-        r5Preview: desk ? (!!m.r5.preview && m.r5.previewTruncated === true && m.r5.previewText.startsWith(zh ? '：已经复现了' : ': 已经复现了')) : m.r5.preview === null,
+        r5Preview: m.r5.preview === null && m.r5.commentText?.startsWith('已经复现了') && m.r5.comment?.h <= 37 && m.r5.comment?.right <= m.r5.card.right,
+        r5Todo: m.r5.todo === (zh ? '待办 · 切换网络后重新登录' : 'To do · 切换网络后重新登录'),
         r5VerbWhole: m.r5.verbTruncated === false && m.r5.nameTruncated === false, // 预览只吃剩下的宽度,不挤名字
         r6Agent: m.r6.actActor === 'agent' && m.r6.actAgentIcon && m.r6.verbText === (zh ? '把状态改成「进行中」' : 'moved to In progress') && m.r6.verbTruncated === false && m.r6.nameTruncated === true,
         r6NoRawId: !/\bdoing\b|pool/.test(m.r6.actText),
@@ -269,7 +272,7 @@ for (const { name, V, theme, lang } of RUNS) {
           r3None: m.r3.compact === null,
           activity: ['r1', 'r2', 'r3', 'r4'].every(id => !!m[id].act && m[id].act.h <= 17 && m[id].act.right <= m[id].card.right),
           agentTrunc: m.r2.nameTruncated === true,
-          eventRows: m.r5.actVerb === 'commented' && m.r5.preview === null && m.r6.verbText === (lang === 'zh' ? '把状态改成「进行中」' : 'moved to In progress') && m.r6.verbTruncated === false && m.r7.actActor === 'none',
+          eventRows: m.r5.actVerb === 'commented' && m.r5.preview === null && m.r5.commentText?.startsWith('已经复现了') && m.r6.verbText === (lang === 'zh' ? '把状态改成「进行中」' : 'moved to In progress') && m.r6.verbTruncated === false && m.r7.actActor === 'none',
           eventRowsInside: ['r5', 'r6', 'r7'].every(id => !!m[id].act && m[id].act.h <= 17 && m[id].act.right <= m[id].card.right),
           noHScroll: await noHScroll(),
         });
