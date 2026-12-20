@@ -33,7 +33,7 @@ function ReplacementActions({ cfg, taskId, queue, replacement: source, refresh, 
   const [target, setTarget] = useState<Recipient | null>(null);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
-  const [state, setState] = useState<'fetchFailed' | 'loading' | 'working' | Awaited<ReturnType<typeof replaceQueuedDelivery>> | null>(null);
+  const [state, setState] = useState<'fetchFailed' | 'missingIds' | 'loading' | 'working' | Awaited<ReturnType<typeof replaceQueuedDelivery>> | null>(null);
   const busy = useRef(false);
   const request = useRef(0);
   const canTransfer = queue.actions?.includes('transfer');
@@ -45,9 +45,15 @@ function ReplacementActions({ cfg, taskId, queue, replacement: source, refresh, 
     const attempt = ++request.current;
     setState('loading');
     try {
-      const data = await fetchScopedStatus({ ...cfg, networkId: source.network });
+      const { sessions } = await fetchScopedStatus({ ...cfg, networkId: source.network }, { includeNodeId: true });
       if (attempt !== request.current) return;
-      setTargets(idleRecipients(data.sessions, source.network, source));
+      const idle = idleRecipients(sessions, source.network, source);
+      if (!idle.length && sessions.some(row => row.network_id === source.network && row.status === 'idle' &&
+        row.alias !== source.alias && !row.node_id)) {
+        setState('missingIds');
+        return;
+      }
+      setTargets(idle);
       setState(null);
     } catch {
       if (attempt === request.current) setState('fetchFailed');
@@ -72,7 +78,7 @@ function ReplacementActions({ cfg, taskId, queue, replacement: source, refresh, 
     request.current++; setTarget(null); setTargets(null); setSearch(''); setPage(0); setState(null);
   }, 'return', 'quiet');
   if (state) return <>{hint(t('chat.queue.' + state))}
-    {state === 'loading' || state === 'fetchFailed' ? back : waiting && state !== 'working'
+    {state === 'loading' || state === 'fetchFailed' || state === 'missingIds' ? back : waiting && state !== 'working'
       ? action(t('chat.queue.refresh'), () => { void refresh().catch(() => {}); }, 'refresh') : null}</>;
   if (target) return <>
     <Text style={{ color: colors.text, fontSize: typeScale.body, fontWeight: weight.strong }}>

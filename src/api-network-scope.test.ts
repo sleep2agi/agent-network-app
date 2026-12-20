@@ -223,6 +223,12 @@ ck('with no network configured, tasks still asks for the conversation', noNetwor
 const scopedTasks = await urlOf(() => fetchTasks(cfg, { to_name: 'agent-a' }));
 ck('a scoped conversation read keeps its own filters', scopedTasks.includes('to_name=agent-a') && scopedTasks.includes('limit='));
 
+const picker = new URL(await urlOf(() => fetchScopedStatus(cfg, { includeNodeId: true })));
+ck('handoff requests IDs on one network without expanding the payload', picker.searchParams.get('light') === '1'
+  && picker.searchParams.get('network_id') === NETWORK && picker.searchParams.get('include_node_id') === '1');
+ck('routine scoped status keeps the original light response', !(await urlOf(() => fetchScopedStatus(cfg))).includes('include_node_id'));
+ck('no identity expansion without a network', !(await urlOf(() => fetchScopedStatus(unscopedCfg, { includeNodeId: true }))).includes('include_node_id'));
+
 const scopedDetail = await urlOf(() => fetchTaskDetail(cfg, 'task_1'));
 ck('a scoped task detail read keeps its task id', scopedDetail.includes('task_id=task_1'));
 

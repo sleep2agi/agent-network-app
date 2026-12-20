@@ -25,6 +25,7 @@ export const chatTranslations = {
   'chat.queue.transferred': ['已转交其他节点', 'Sent to another node'],
   'chat.queue.once': ['原任务已停止，不会重复执行。', 'The original task will not run.'],
   'chat.queue.loading': ['正在查找空闲节点…', 'Looking for available nodes…'],
+  'chat.queue.missingIds': ['Hub 未提供空闲节点的编号，暂时无法转交。请返回后继续等待或联系管理员。', 'The Hub did not supply IDs for idle nodes. Go back to keep waiting or contact your administrator.'],
   'chat.queue.none': ['同一网络暂时没有其他空闲节点。', 'No other nodes are idle on this network.'],
   'chat.queue.choose': ['选择同一网络的空闲节点', 'Choose an idle node on this network'],
   'chat.queue.noMatch': ['没有匹配的空闲节点', 'No matching nodes'],

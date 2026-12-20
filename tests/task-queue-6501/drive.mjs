@@ -30,7 +30,7 @@ function fixture({ language, theme, scenario }) {
     waiting_ahead: 1, guarded: scenario !== 'v1', receipt_id: 'c56eee4e-887a-44fe-9177-05dae2551751',
   };
   const current = row('q1', 12, { status: 'running', started_at: ago(12), queue });
-  const early = scenario === 'early' || scenario === 'early-none';
+  const early = scenario.startsWith('early');
   if (replacement || early) {
     queue.actions = early ? ['transfer'] : ['retry', 'transfer'];
     Object.assign(current, { network_id: 'net-sweep', to_node_id: node.node_id, expires_at: ago(scenario === 'expired' ? 1 : -15) });
@@ -45,10 +45,18 @@ function fixture({ language, theme, scenario }) {
     content: '把本周各渠道反馈整理到一份文档里。', status: 'replied', completed_at: ago(14),
     result: '已按渠道整理好。移动端集中在登录和升级，桌面端主要是多窗口切换。'
   })];
+  window.pickerReads = 0;
   window.writes = [];
   window.__routeOverride = (u, body, method) => {
     if (u.pathname === '/api/status') {
       const target = { ...node, network_id: 'net-sweep', node_id: 'target', alias: '示例-B', status: 'idle' };
+      // Ordinary light reads omit IDs, as does a Hub predating this projection.
+      const picker = u.searchParams.get('light') === '1' && u.searchParams.get('include_node_id') === '1'
+        && u.searchParams.get('network_id') === 'net-sweep';
+      if (picker) window.pickerReads++;
+      if (u.searchParams.get('light') === '1' && (!picker || scenario === 'early-legacy')) {
+        return { ok: true, sessions: [node, target].map(({ node_id, ...rest }) => rest) };
+      }
       return { ok: true, sessions: scenario === 'transfer' || scenario === 'early' ? [node, target,
         ...Array.from({ length: 5 }, (_, i) => ({ ...target, alias: '示例-C' + i, node_id: 'extra-' + i })),
         { ...target, alias: '忙碌', status: 'busy', node_id: 'busy' },
@@ -137,7 +145,7 @@ async function check(scenario, width, height, theme, language = 'zh') {
           await page.getByText(scenario === 'transfer' ? '已转交其他节点' : '已重新发送').first().waitFor();
           assert.equal(await id('task-queue-send-once').count(), 0);
         }
-      } else if (scenario === 'early' || scenario === 'early-none') {
+      } else if (scenario.startsWith('early')) {
         assert.equal(await id('task-queue-retry').count(), 0);
         await id('task-queue-keep').click();
         assert.equal(await id('task-queue-transfer').count(), 0);
@@ -148,8 +156,10 @@ async function check(scenario, width, height, theme, language = 'zh') {
         await id('task-queue-transfer').click();
         await id('task-queue-return').waitFor();
         assert.equal(await id('task-queue-cancel').count(), 0);
-        if (scenario === 'early-none') {
-          await page.getByText('同一网络暂时没有其他空闲节点。').first().waitFor();
+        if (scenario === 'early-none' || scenario === 'early-legacy') {
+          await page.getByText(scenario === 'early-legacy' ? /Hub 未提供空闲节点的编号/ : /同一网络暂时没有其他空闲节点/).first().waitFor();
+          assert.equal(await id('task-queue-recipient').count(), 0);
+          await snap('unavailable');
           await id('task-queue-return').click();
           await id('task-queue-keep').waitFor();
         } else {
@@ -189,6 +199,7 @@ async function check(scenario, width, height, theme, language = 'zh') {
         receipt_id: 'c56eee4e-887a-44fe-9177-05dae2551751', confirm: true,
         ...(scenario !== 'retry' ? { target_node_id: 'target' } : {}),
       }]] : []);
+    assert.equal(await page.evaluate(() => window.pickerReads), scenario === 'transfer' || scenario.startsWith('early') ? 1 : 0);
     assert.deepEqual(errors, []);
     console.log('PASS', scenario, width, language);
   } catch (e) {
@@ -206,6 +217,7 @@ try {
   await check('early', 320, 680, 'dark', 'en');
   await check('early', 1440, 900, 'dark');
   await check('early-none', 390, 760, 'light');
+  await check('early-legacy', 320, 680, 'dark');
   await check('transfer', 390, 844, 'light');
   await check('retry', 320, 640, 'dark');
   for (const state of ['expired', 'other', 'v1', 'late', 'held', 'peer', 'old', 'claimed']) await check(state, 390, 760, 'light');
