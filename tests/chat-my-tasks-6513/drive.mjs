@@ -75,9 +75,17 @@ async function check(scenario, width, height, theme, language = 'zh') {
     } else {
       await id('chat-my-task-mine').waitFor();
       assert.match(await box.innerText(), /11112222…8888/);
-      if (language === 'zh') assert.match(await box.innerText(), /已查看需求列表/);
+      const current = await id('chat-my-update-mine').innerText();
+      assert.match(current, language === 'zh' ? /已查看需求列表/ : /Using a tool/);
+      assert.equal(await id('chat-my-history-mine').count(), 0);
+      if (scenario === 'normal') {
+        const waiting = await id('chat-my-update-queued').innerText();
+        assert.match(waiting, language === 'zh' ? /前面还有 1 项/ : /1 ahead at last update/);
+        assert.match(waiting, language === 'zh' ? /预计 .* 更新进度/ : /Next update expected at/);
+      }
       await snap('quick');
       await id('chat-my-task-details-mine').click();
+      await id('chat-my-history-mine').waitFor();
       const content = await box.innerText();
       assert.match(content, /11112222-3333-4444-8555-666677778888/);
       assert.doesNotMatch(content, /hidden-session|整理其他项目|commhub\/|not-a-thread|chat\.myTasks/);

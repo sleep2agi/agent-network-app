@@ -598,23 +598,28 @@ function PhoneMetricCol({
   note,
   c,
   testID,
+  onPress,
 }: {
   label: string;
   value: string;
   note?: string;
+  onPress?: () => void;
   c: DashStyles;
   testID: string;
 }) {
-  return (
-    <View style={c.phoneSubCol} testID={testID}>
+  const content = (
+    <>
       <Text style={c.phoneSubValue} testID={`${testID}-value`} numberOfLines={1}>{value}</Text>
-      <Text style={c.phoneSubLabel} numberOfLines={1}>{label}</Text>
+      <Text style={c.phoneSubLabel} numberOfLines={1}>{label}{onPress ? ' ›' : ''}</Text>
       {note ? <Text style={c.phoneSubNote} testID={`${testID}-note`} numberOfLines={1}>{note}</Text> : null}
-    </View>
+    </>
   );
+  return onPress
+    ? <Pressable style={c.phoneSubCol} testID={testID} accessibilityRole="button" onPress={onPress}>{content}</Pressable>
+    : <View style={c.phoneSubCol} testID={testID}>{content}</View>;
 }
 
-function PhoneSummaryCard({ data, hero, reduced, c }: ViewProps) {
+function PhoneSummaryCard({ data, hero, reduced, c, onTagStatus }: ViewProps) {
   const shownPrimary = useCountUp(hero.value, reduced);
   const [heroBodyW, setHeroBodyW] = useState(0);
   const sparkW = hero.bars.length
@@ -665,6 +670,7 @@ function PhoneSummaryCard({ data, hero, reduced, c }: ViewProps) {
         />
         <PhoneMetricCol
           testID="dash-hero-doing"
+          onPress={() => onTagStatus('', 'doing')}
           label={tr('dash.doingCurrent')}
           value={String(data.doing)}
           note={tr('dash.doingNoteShort')}
@@ -683,7 +689,7 @@ function PhoneSummaryCard({ data, hero, reduced, c }: ViewProps) {
 
 // ── 桌面四张等高摘要卡 ──
 
-function DesktopSummaryCards({ data, hero, period, reduced, c, layout }: ViewProps & { layout: 'wide' | 'medium' | 'narrow' }) {
+function DesktopSummaryCards({ data, hero, period, reduced, c, layout, onTagStatus }: ViewProps & { layout: 'wide' | 'medium' | 'narrow' }) {
   const shownPrimary = useCountUp(hero.value, reduced);
   const [bodyW, setBodyW] = useState(0);
   const sparkW = hero.bars.length
@@ -731,8 +737,8 @@ function DesktopSummaryCards({ data, hero, period, reduced, c, layout }: ViewPro
         </View>
       </View>
 
-      <View style={[c.card, c.deskHeroCard, cardWidthStyle]} testID="dash-hero-doing">
-        <Text style={c.deskHeroLabel} numberOfLines={1}>{tr('dash.doingCurrent')}</Text>
+      <Pressable style={[c.card, c.deskHeroCard, cardWidthStyle]} testID="dash-hero-doing" accessibilityRole="button" onPress={() => onTagStatus('', 'doing')}>
+        <Text style={c.deskHeroLabel} numberOfLines={1}>{tr('dash.doingCurrent')}{' ›'}</Text>
         <View style={c.deskHeroBottom}>
           <Text style={c.deskHeroValue} testID="dash-hero-doing-value" numberOfLines={1}>
             {data.doing}
@@ -741,7 +747,7 @@ function DesktopSummaryCards({ data, hero, period, reduced, c, layout }: ViewPro
             {tr('dash.doingNote')}
           </Text>
         </View>
-      </View>
+      </Pressable>
 
       <View style={[c.card, c.deskHeroCard, cardWidthStyle]} testID="dash-hero-rate">
         <Text style={c.deskHeroLabel} numberOfLines={1}>{tr('dash.rateInPeriod')}</Text>
