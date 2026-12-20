@@ -52,6 +52,7 @@ import { ds, uiScale } from './ui-scale';
 import { elevated } from './elevation';
 import { t } from './i18n';
 import { useTranslation } from './i18n-react';
+import { IncomingShareBar } from './IncomingShare';
 import './i18n-chat';
 import './i18n-tasks';
 import './i18n-users';
@@ -656,6 +657,10 @@ export default function DmChatScreen({ cfg, networkId, peer: peerProp, group, on
         />
       )}
       {error ? <Text style={styles.error} testID="dm-error" numberOfLines={2}>{error}</Text> : null}
+      <IncomingShareBar target={{
+        name, draft, attached, busy: sending, blocked: isGroup && !canPost,
+        setText: setDraft, appendFiles: appendAttachments,
+      }} />
       {attached.length ? (
         <View style={styles.draftStrip} testID="dm-draft-strip">
           <View style={styles.draftStripHeader}>
