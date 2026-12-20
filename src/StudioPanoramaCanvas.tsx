@@ -4,7 +4,7 @@
 //   2. Hover / Touch-Move Floating Highlight (~38% gentle background dimming) + Frosted-Glass Summary Float-Card.
 //   3. Click 450ms Cubic Ease-Out Fly-In + Continuous 3-Stage Semantic Zoom (Out -> Mid -> In)
 //      + Right/Bottom Department Detail Drawer (Esc / click empty space / "Back to cosmos" smoothly returns).
-import { zoomPanoramaAt, pinchPair, wheelZoomFactor, type StudioPinch } from './studio-zoom';
+import { panoramaControls, zoomPanoramaAt, pinchPair, wheelZoomFactor, type StudioPinch } from './studio-zoom';
 import { memo, type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, Defs, G, Line, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
@@ -670,8 +670,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   );
 
   const width = Math.max(320, Math.round(propW ?? measured.width));
-  const height = Math.max(260, Math.round(propH ?? measured.height));
-  const wideDrawer = width >= 680;
+  const availableHeight = Math.round(propH ?? measured.height);
+  const height = Math.max(240, availableHeight);
+  const { wideDrawer, short, drawerHeight, hintBottom } = panoramaControls(width, availableHeight, !!activeDrawerTeamId);
   const ungroupedLabel = t('studio.panoramaUngrouped');
 
   const scene = useMemo(
@@ -837,13 +838,13 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       if (selection.nodeAId || selection.nodeBId) setSelection(EMPTY_PANORAMA_SELECTION);
       const targetCam = computeFlyInCameraForCluster(sceneRef.current, teamId, width, height, {
         drawerRightPx: wideDrawer ? 310 : 0,
-        drawerBottomPx: wideDrawer ? 0 : Math.round(height * 0.46),
+        drawerBottomPx: wideDrawer ? 0 : drawerHeight,
         currentYaw: cameraRef.current.yaw,
         currentPitch: cameraRef.current.pitch,
       });
       flyToCamera(targetCam, FLY_IN_DURATION_MS);
     },
-    [width, height, wideDrawer, selection.nodeAId, selection.nodeBId, setSelection, flyToCamera],
+    [width, height, wideDrawer, drawerHeight, selection.nodeAId, selection.nodeBId, setSelection, flyToCamera],
   );
 
   useImperativeHandle(navigationRef, () => ({
@@ -1099,6 +1100,12 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       }
     };
 
+    // pointerup may open a team sheet under the finger. A synthesized mouse
+    // click would select a second team on that newly mounted sheet.
+    const onTouchEnd = (event: TouchEvent) => {
+      if (event.cancelable) event.preventDefault();
+    };
+    cv.addEventListener('touchend', onTouchEnd, { passive: false });
     cv.addEventListener('pointerdown', onPointerDown);
     cv.addEventListener('pointermove', onPointerMove);
     cv.addEventListener('pointerup', onPointerUp);
@@ -1108,6 +1115,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     window.addEventListener('keydown', onKeyDown);
 
     return () => {
+      cv.removeEventListener('touchend', onTouchEnd);
       cv.removeEventListener('pointerdown', onPointerDown);
       cv.removeEventListener('pointermove', onPointerMove);
       cv.removeEventListener('pointerup', onPointerUp);
@@ -1214,7 +1222,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       const cur = animRef.current.rafId !== null ? animRef.current.to : cameraRef.current;
       const center = {
         x: (width - (wideDrawer && activeDrawerTeamId ? 310 : 0)) / 2,
-        y: height * (!wideDrawer && activeDrawerTeamId ? .27 : .5),
+        y: (height - (!wideDrawer && activeDrawerTeamId ? drawerHeight : 0)) / 2,
       };
       const next = zoomPanoramaAt(cur, width, height, factor, center);
       setHoveredTeamId(null);
@@ -1224,7 +1232,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       }
       flyToCamera(next, 165);
     },
-    [width, height, wideDrawer, activeDrawerTeamId, flyToCamera],
+    [width, height, wideDrawer, drawerHeight, activeDrawerTeamId, flyToCamera],
   );
 
   const filters: ReadonlyArray<{ id: PanoramaStatusFilter; label: string; dot?: string }> = [
@@ -1296,8 +1304,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       style={{
         position: 'relative',
         width: propW ?? '100%',
-        height: propH ?? '100%',
-        minHeight: 360,
+        ...(propH === undefined ? { flex: 1 } : { height: propH }),
+        minHeight: 0,
         backgroundColor: '#040812',
         overflow: 'hidden',
       }}
@@ -1463,6 +1471,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         testID="panorama-topbar"
         pointerEvents="box-none"
         style={{
+          display: short && drawerSummary ? 'none' : 'flex',
           position: 'absolute',
           top: 12,
           left: 16,
@@ -1716,7 +1725,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             wideDrawer
               ? {
                   position: 'absolute',
-                  top: 48,
+                  top: short ? 6 : 48,
                   right: 14,
                   bottom: 54,
                   width: 300,
@@ -1736,7 +1745,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   left: 10,
                   right: 10,
                   bottom: 54,
-                  maxHeight: Math.round(height * 0.46),
+                  maxHeight: drawerHeight,
                   borderRadius: radius.surface,
                   backgroundColor: 'rgba(7, 13, 27, 0.92)',
                   borderWidth: 1,
@@ -1750,8 +1759,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           <View
             style={{
               paddingHorizontal: 13,
-              paddingTop: 10,
-              paddingBottom: 8,
+              paddingTop: short ? 3 : 10,
+              paddingBottom: short ? 3 : 8,
               borderBottomWidth: 1,
               borderBottomColor: 'rgba(148, 163, 184, 0.16)',
               gap: 5,
@@ -1817,6 +1826,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 }
               }}
               style={{
+                display: short ? 'none' : 'flex',
                 flexDirection: 'row',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -2093,7 +2103,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           style={{
             position: 'absolute',
             left: 16,
-            bottom: 12,
+            bottom: hintBottom ?? 0,
+            display: hintBottom === null ? 'none' : 'flex',
+            maxWidth: width - 32,
             flexDirection: 'row',
             alignItems: 'center',
             gap: 6,
@@ -2122,7 +2134,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           style={{
             position: 'absolute',
             left: 16,
-            bottom: 12,
+            bottom: hintBottom ?? 0,
+            display: hintBottom === null ? 'none' : 'flex',
+            maxWidth: width - 32,
             flexDirection: 'row',
             alignItems: 'center',
             gap: 10,

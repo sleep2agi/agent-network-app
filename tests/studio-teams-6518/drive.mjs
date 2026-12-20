@@ -6,7 +6,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const web = await serveExport(process.env.WEB_DIR);
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || findChromium(), headless: true });
 try {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, locale: TEST_LOCALE });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, locale: TEST_LOCALE, hasTouch: true });
   const id = key => page.getByTestId(key);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -223,6 +223,32 @@ try {
   assert.doesNotMatch(await stage.innerText(), /100%/);
   await id('panorama-fit').click();
   await search.press('Enter');
+  await id('studio-open-group-line').waitFor();
+  // Studio is a desktop workspace. Exercise a narrow pane without switching
+  // to the phone navigator, which unmounts this screen.
+  await id('studio-screen').evaluate(el => { el.style.maxWidth = '390px'; });
+  await id('studio-tab-map').waitFor();
+  await search.fill('QA');
+  assert((await search.boundingBox()).width >= 48, 'search needs space after team breadcrumbs and clear');
+  await id('studio-clear-search').click();
+  await id('studio-back-panorama').click();
+  if (await id('studio-clear-search').isVisible()) await id('studio-clear-search').click();
+  await id('panorama-fit').click();
+  await stage.filter({ hasText: '100%' }).waitFor();
+  const controls = await id('panorama-zoom-controls').boundingBox();
+  const zone = await id('studio-canvas-zone').boundingBox();
+  assert(controls.y + controls.height <= zone.y + zone.height, 'zoom must fit below compact mode tabs');
+  const target = await id('panorama-team-anchor-plant').boundingBox();
+  await page.evaluate(() => {
+    window.studioTouchClicks = 0;
+    document.addEventListener('click', () => window.studioTouchClicks++, { capture: true });
+  });
+  await page.touchscreen.tap(target.x + target.width / 2, target.y + target.height / 2);
+  await id('panorama-subteam-line').waitFor();
+  assert.equal(await page.evaluate(() => window.studioTouchClicks), 0, 'one tap should not click the new sheet');
+  assert.equal(await id('panorama-focus-pill').isVisible(), false);
+  assert.equal(await id('panorama-grade-legend').isVisible(), false);
+  await id('panorama-enter-topology').tap();
   await id('studio-open-group-line').waitFor();
   assert.deepEqual(errors, []);
   console.log('PASS Studio locate, open, child-only members, inspector, sibling, parent, home and keyboard entry');

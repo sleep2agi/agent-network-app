@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import { PANORAMA_3D_HOME_CAMERA as home } from './studio-panorama-3d';
-import { zoomPanoramaAt, wheelZoomFactor, pinchPair, zoomScrollOffset } from './studio-zoom';
+import { panoramaControls, zoomPanoramaAt, wheelZoomFactor, pinchPair, zoomScrollOffset } from './studio-zoom';
+
+for (const [width, height] of [[320, 364], [375, 411], [390, 588]]) {
+  const closed = panoramaControls(width, height, false);
+  assert((closed.hintBottom ?? 0) > 12 + 36, 'legend must clear the zoom row');
+  const open = panoramaControls(width, height, true);
+  assert.equal(open.hintBottom, null, 'nothing should cover the team entry');
+  assert(open.drawerHeight >= 212 && open.drawerHeight <= height - 104);
+}
+assert.equal(panoramaControls(667, 205, true).drawerHeight, 145);
+assert.equal(panoramaControls(844, 220, true).short, true);
+assert.equal(panoramaControls(1022, 538, true).hintBottom, 12);
+assert.equal(panoramaControls(1022, 538, true).wideDrawer, true);
 
 const near = (a: number, b: number) => assert(Math.abs(a - b) < 1e-6, `${a} ≠ ${b}`);
 const at = { x: 150, y: 340 };

@@ -59,6 +59,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   const { width: winWidth, height: winHeight } = useWindowDimensions();
   const [size, setSize] = useState({ width: winWidth, height: winHeight });
   const { wide, side, boardRows } = studioLayout(size.width, size.height);
+  const compactBar = size.width < 480;
+  const barInset = compactBar ? spacing.sm : spacing.md;
   const [pane, setPane] = useState<'map' | 'board' | 'activity'>('map');
   const [graphMode, setGraphMode] = useState<'recent' | 'full' | null>(null);
   const [searchX, setSearchX] = useState(126);
@@ -393,8 +395,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: spacing.sm,
-          paddingHorizontal: spacing.md,
+          gap: compactBar ? 4 : spacing.sm,
+          paddingHorizontal: barInset,
           paddingVertical: 6,
           borderBottomWidth: 1,
           borderBottomColor: P.border,
@@ -402,9 +404,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
           zIndex: 20,
         }}
       >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: wide ? 16 : 8, flex: 1, minWidth: 0 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: wide ? 16 : compactBar ? 4 : 8, flex: 1, minWidth: 0 }}>
           {!isAllOrg && (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: compactBar ? 0 : 5 }}>
               <Pressable testID="studio-back-panorama" accessibilityRole="button" accessibilityLabel={t('studio.backToPanorama')}
                 onPress={handleBackToPanorama}
                 style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 34,
@@ -414,7 +416,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               </Pressable>
               {parent && (
                 <>
-                  <Ionicons name="chevron-forward" size={12} color={P.textMuted} />
+                  {!compactBar && <Ionicons name="chevron-forward" size={12} color={P.textMuted} />}
                   <Pressable testID="studio-parent-team" accessibilityRole="button"
                     accessibilityLabel={t('studio.backParent', { group: parent.name })} onPress={() => openTeam(parent.id)}
                     style={{ justifyContent: 'center', minHeight: 34, paddingHorizontal: 4 }}>
@@ -423,7 +425,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                   </Pressable>
                 </>
               )}
-              <Ionicons name="chevron-forward" size={12} color={P.textMuted} />
+              {!compactBar && <Ionicons name="chevron-forward" size={12} color={P.textMuted} />}
             </View>
           )}
           <Pressable
@@ -434,9 +436,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
             style={({ pressed }) => ({
               flexDirection: 'row',
               alignItems: 'center',
-              gap: 7,
+              gap: compactBar ? 4 : 7,
               minHeight: 32,
-              paddingHorizontal: 10,
+              paddingHorizontal: compactBar ? 6 : 10,
               paddingVertical: 5,
               borderRadius: radius.item,
               borderWidth: 1,
@@ -444,8 +446,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               backgroundColor: pressed || dropdownOpen ? P.cardHoverBg : P.cardBg,
             })}
           >
-            <Ionicons name="git-network-outline" size={16} color={P.cyan} />
-            <Text style={{ color: P.textBright, fontSize: wide ? 14 : 13, fontWeight: '600', maxWidth: Math.min(240, size.width * 0.2) }} numberOfLines={1}>
+            {(!compactBar || isAllOrg) && <Ionicons name="git-network-outline" size={16} color={P.cyan} />}
+            <Text style={{ color: P.textBright, fontSize: wide ? 14 : 13, fontWeight: '600', maxWidth: Math.min(240, size.width * (compactBar ? .24 : .2)) }} numberOfLines={1}>
               {data.selectedOrg.name}
             </Text>
             <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={13} color={P.cyan} />
@@ -454,14 +456,14 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
           {wide && mapControls}
           {wide && <View style={{ flex: 1 }} />}
           <View
-            onLayout={e => setSearchX(e.nativeEvent.layout.x + spacing.md)}
+            onLayout={e => setSearchX(e.nativeEvent.layout.x + barInset)}
             style={{
               flexDirection: 'row',
               alignItems: 'center',
-              gap: 6,
+              gap: compactBar ? 4 : 6,
               height: 34,
               flex: wide ? undefined : 1, minWidth: 0, width: wide ? Math.min(320, size.width * 0.235) : undefined,
-              paddingHorizontal: 10,
+              paddingHorizontal: compactBar ? 6 : 10,
               borderRadius: radius.item,
               borderWidth: 1,
               borderColor: queryText.trim() || showResults ? P.cyanBorder : P.border,
@@ -509,7 +511,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                 flexDirection: 'row',
                 alignItems: 'center',
                 gap: 6,
-                paddingHorizontal: 9,
+                paddingHorizontal: compactBar ? 3 : 9,
                 paddingVertical: 4,
                 borderRadius: radius.pill,
                 borderWidth: 1,
@@ -534,7 +536,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               alignItems: 'center',
               gap: 5,
               minHeight: 32,
-              paddingHorizontal: 10,
+              paddingHorizontal: compactBar ? 6 : 10,
               borderRadius: radius.item,
               backgroundColor: pressed ? P.cardHoverBg : 'transparent',
               opacity: data.refreshing ? 0.55 : 1,
