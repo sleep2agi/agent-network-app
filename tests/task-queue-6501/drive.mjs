@@ -30,8 +30,9 @@ function fixture({ language, theme, scenario }) {
     waiting_ahead: 1, guarded: scenario !== 'v1', receipt_id: 'c56eee4e-887a-44fe-9177-05dae2551751',
   };
   const current = row('q1', 12, { status: 'running', started_at: ago(12), queue });
-  if (replacement) {
-    queue.actions = ['retry', 'transfer'];
+  const early = scenario === 'early' || scenario === 'early-none';
+  if (replacement || early) {
+    queue.actions = early ? ['transfer'] : ['retry', 'transfer'];
     Object.assign(current, { network_id: 'net-sweep', to_node_id: node.node_id, expires_at: ago(scenario === 'expired' ? 1 : -15) });
     if (scenario === 'other') current.from_name = 'someone else';
   }
@@ -48,7 +49,7 @@ function fixture({ language, theme, scenario }) {
   window.__routeOverride = (u, body, method) => {
     if (u.pathname === '/api/status') {
       const target = { ...node, network_id: 'net-sweep', node_id: 'target', alias: '示例-B', status: 'idle' };
-      return { ok: true, sessions: scenario === 'transfer' ? [node, target,
+      return { ok: true, sessions: scenario === 'transfer' || scenario === 'early' ? [node, target,
         ...Array.from({ length: 5 }, (_, i) => ({ ...target, alias: '示例-C' + i, node_id: 'extra-' + i })),
         { ...target, alias: '忙碌', status: 'busy', node_id: 'busy' },
         { ...target, alias: '其他网络', network_id: 'another', node_id: 'wrong' }] : [node] };
@@ -56,6 +57,12 @@ function fixture({ language, theme, scenario }) {
     if (u.pathname === '/api/nodes') return { ok: true, count: 1, nodes: [{ ...node, lifecycle_state: 'running' }] };
     if (method === 'POST' && u.pathname.startsWith('/api/task')) {
       window.writes.push([u.pathname, JSON.parse(body || '{}')]);
+      if (early && u.pathname === '/api/tasks/q1/queue/transfer') {
+        Object.assign(current, { status: 'failed', completed_at: ago(0), result: '发送人已确认转交，原节点未开始执行。' });
+        Object.assign(queue, { phase: 'not_started', outcome: 'transferred' });
+        delete queue.actions;
+        return { ok: true, task_id: 'replacement' };
+      }
       if (replacement && u.pathname === '/api/tasks/q1/queue/' + scenario) {
         queue.outcome = scenario === 'transfer' ? 'transferred' : 'requeued';
         delete queue.actions;
@@ -130,6 +137,38 @@ async function check(scenario, width, height, theme, language = 'zh') {
           await page.getByText(scenario === 'transfer' ? '已转交其他节点' : '已重新发送').first().waitFor();
           assert.equal(await id('task-queue-send-once').count(), 0);
         }
+      } else if (scenario === 'early' || scenario === 'early-none') {
+        assert.equal(await id('task-queue-retry').count(), 0);
+        await id('task-queue-keep').click();
+        assert.equal(await id('task-queue-transfer').count(), 0);
+        await id('task-queue-toggle').click();
+        await id('task-queue-cancel').click();
+        assert.equal(await id('task-queue-transfer').count(), 0);
+        await id('task-queue-back').click();
+        await id('task-queue-transfer').click();
+        await id('task-queue-return').waitFor();
+        assert.equal(await id('task-queue-cancel').count(), 0);
+        if (scenario === 'early-none') {
+          await page.getByText('同一网络暂时没有其他空闲节点。').first().waitFor();
+          await id('task-queue-return').click();
+          await id('task-queue-keep').waitFor();
+        } else {
+          const row = id('task-queue-recipient').first();
+          await row.waitFor();
+          await snap('choose');
+          await row.click();
+          await id('task-queue-send-once').waitFor();
+          const card = await id('task-queue-notice').innerText();
+          assert.match(card, /示例-B/);
+          assert.match(card, language === 'en' ? /deadline stays the same/ : /截止时间不变/);
+          await snap('confirm');
+          assert.deepEqual(await page.evaluate(() => window.writes), []);
+          await id('task-queue-send-once').evaluate(el => { el.click(); el.click(); });
+          await page.getByText(language === 'en' ? 'Sent to another node' : '已转交其他节点').first().waitFor();
+          assert.equal(await id('task-queue-send-once').count(), 0);
+          assert.equal(await id('task-queue-transfer').count(), 0);
+          await snap('done');
+        }
       } else if (scenario === 'active') {
         await id('task-queue-keep').click();
         assert.equal(await id('task-queue-cancel').count(), 0);
@@ -146,9 +185,9 @@ async function check(scenario, width, height, theme, language = 'zh') {
     }
     assert.deepEqual(await page.evaluate(() => window.writes), scenario === 'active' ?
       [['/api/tasks/q1/queue/cancel', { receipt_id: 'c56eee4e-887a-44fe-9177-05dae2551751' }]] :
-      ['retry', 'transfer'].includes(scenario) ? [['/api/tasks/q1/queue/' + scenario, {
+      ['retry', 'transfer', 'early'].includes(scenario) ? [['/api/tasks/q1/queue/' + (scenario === 'early' ? 'transfer' : scenario), {
         receipt_id: 'c56eee4e-887a-44fe-9177-05dae2551751', confirm: true,
-        ...(scenario === 'transfer' ? { target_node_id: 'target' } : {}),
+        ...(scenario !== 'retry' ? { target_node_id: 'target' } : {}),
       }]] : []);
     assert.deepEqual(errors, []);
     console.log('PASS', scenario, width, language);
@@ -163,6 +202,10 @@ try {
   await check('active', 390, 844, 'light');
   await check('active', 320, 640, 'dark', 'en');
   await check('active', 1440, 900, 'dark');
+  await check('early', 390, 844, 'light');
+  await check('early', 320, 680, 'dark', 'en');
+  await check('early', 1440, 900, 'dark');
+  await check('early-none', 390, 760, 'light');
   await check('transfer', 390, 844, 'light');
   await check('retry', 320, 640, 'dark');
   for (const state of ['expired', 'other', 'v1', 'late', 'held', 'peer', 'old', 'claimed']) await check(state, 390, 760, 'light');

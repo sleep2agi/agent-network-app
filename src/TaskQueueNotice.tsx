@@ -25,7 +25,8 @@ function action(label: string, run: () => void, testID: string, tone: 'danger' |
   );
 }
 
-function ReplacementActions({ cfg, taskId, queue, replacement: source, refresh, revision }: Props & {
+function ReplacementActions({ cfg, taskId, queue, replacement: source, refresh, revision, waiting }: Props & {
+  waiting?: { keep: () => void; cancel: () => void };
   revision: string; replacement: NonNullable<Props['replacement']>;
 }) {
   const [targets, setTargets] = useState<Recipient[] | null>(null);
@@ -36,7 +37,8 @@ function ReplacementActions({ cfg, taskId, queue, replacement: source, refresh, 
   const busy = useRef(false);
   const request = useRef(0);
   const canTransfer = queue.actions?.includes('transfer');
-  const valid = () => (parseHubTimestampMs(source.expires) ?? 0) > Date.now();
+  const valid = () => (parseHubTimestampMs(source.expires) ?? 0) > Date.now() &&
+    (!waiting || queueDisplay(queue, Date.now()).waitingTransfer === revision);
   async function choose() {
     if (!canTransfer || busy.current) return;
     if (!valid()) { setState('changed'); return; }
@@ -55,7 +57,7 @@ function ReplacementActions({ cfg, taskId, queue, replacement: source, refresh, 
     if (!target || busy.current) return;
     if (!valid()) { setState('changed'); return; }
     const move = source.node_id !== target.node_id;
-    if (move && !canTransfer) return;
+    if (move ? !canTransfer : !!waiting) return;
     busy.current = true;
     setState('working');
     const result = await replaceQueuedDelivery(cfg, taskId, revision, move ? target.node_id : undefined);
@@ -69,14 +71,16 @@ function ReplacementActions({ cfg, taskId, queue, replacement: source, refresh, 
   const back = action(t('chat.queue.back'), () => {
     request.current++; setTarget(null); setTargets(null); setSearch(''); setPage(0); setState(null);
   }, 'return', 'quiet');
-  if (state) return <>{hint(t('chat.queue.' + state))}{state === 'loading' || state === 'fetchFailed' ? back : null}</>;
+  if (state) return <>{hint(t('chat.queue.' + state))}
+    {state === 'loading' || state === 'fetchFailed' ? back : waiting && state !== 'working'
+      ? action(t('chat.queue.refresh'), () => { void refresh().catch(() => {}); }, 'refresh') : null}</>;
   if (target) return <>
     <Text style={{ color: colors.text, fontSize: typeScale.body, fontWeight: weight.strong }}>
       {t('chat.queue.sendTo', { name: target.alias })}
     </Text>
     <Text selectable style={{ fontSize: typeScale.body, lineHeight: 21, marginVertical: spacing.sm, color: colors.text }}>{source.content}</Text>
-    {hint(t('chat.queue.scope'))}
-    {buttons(<>{back}{action(t('chat.queue.sendOnce'), () => { void send(); }, 'send-once')}</>)}
+    {hint(t(waiting ? 'chat.queue.moveScope' : 'chat.queue.scope'))}
+    {buttons(<>{back}{action(t(waiting ? 'chat.queue.moveOnce' : 'chat.queue.sendOnce'), () => { void send(); }, 'send-once')}</>)}
   </>;
   if (targets) {
     const matches = targets.filter(r => r.alias.toLowerCase().includes(search.trim().toLowerCase()));
@@ -100,8 +104,10 @@ function ReplacementActions({ cfg, taskId, queue, replacement: source, refresh, 
     </>;
   }
   return buttons(<>
-    {action(t('chat.queue.retry'), () => setTarget(source), 'retry')}
+    {waiting ? action(t('chat.queue.keep'), waiting.keep, 'keep', 'quiet')
+      : action(t('chat.queue.retry'), () => setTarget(source), 'retry')}
     {canTransfer ? action(t('chat.queue.transfer'), () => { void choose(); }, 'transfer') : null}
+    {waiting ? action(t('chat.queue.cancel'), waiting.cancel, 'cancel', 'quiet') : null}
   </>);
 }
 
@@ -118,8 +124,8 @@ export default function TaskQueueNotice(props: Props) {
   const view = queueDisplay(queue, Math.max(Date.now(), clock));
   const { removed, verify, cancellation } = view;
   const outcome = removed && (queue.outcome === 'transferred' || queue.outcome === 'requeued') ? queue.outcome : null;
-  const revision = canAct && replacement && (!cfg.networkId || cfg.networkId === replacement.network) &&
-    (parseHubTimestampMs(replacement.expires) ?? 0) > Date.now() ? view.replacement : undefined;
+  const revision = canAct && !confirm && !result && replacement && (!cfg.networkId || cfg.networkId === replacement.network) &&
+    (parseHubTimestampMs(replacement.expires) ?? 0) > Date.now() ? view.replacement ?? view.waitingTransfer : undefined;
   // Just update relative labels. No per-message network polling or retries.
   useEffect(() => {
     if (!foreground || removed || verify) return;
@@ -131,7 +137,7 @@ export default function TaskQueueNotice(props: Props) {
   const title = outcome ? t('chat.queue.' + outcome) : removed ? (queue.reason === 'sender_limit' ? t('chat.queue.senderLimit') :
     queue.reason === 'queue_full' ? t('chat.queue.full') : t('chat.queue.held')) :
     verify ? t('chat.queue.verify') : queue.phase === 'waiting' ? t('chat.queue.waiting') : t('chat.queue.busy');
-  const detail = outcome ? t('chat.queue.once') : revision ? t(queue.actions?.includes('transfer') ? 'chat.queue.options' : 'chat.queue.retry') : removed ? t('chat.queue.saved') : verify ? t('chat.queue.verifyHelp') : [
+  const detail = outcome ? t('chat.queue.once') : removed && revision ? t(queue.actions?.includes('transfer') ? 'chat.queue.options' : 'chat.queue.retry') : removed ? t('chat.queue.saved') : verify ? t('chat.queue.verifyHelp') : [
     view.minutes ? t('chat.queue.elapsed', { n: view.minutes }) : t('chat.queue.justNow'),
     t(view.time === 'next' ? 'chat.queue.next' : 'chat.queue.deadline', { time: view.clock }),
   ].join(' · ');
@@ -152,6 +158,8 @@ export default function TaskQueueNotice(props: Props) {
     await refresh().catch(() => {});
     busy.current = false;
   }
+  const keep = () => { setKept(true); setExpanded(false); };
+  const askCancel = () => setConfirm(true);
   const full = show && !original;
   const toggle = () => { setExpanded(!show); setKept(true); setConfirm(false); setDiagnostic(false); };
   return (
@@ -169,12 +177,13 @@ export default function TaskQueueNotice(props: Props) {
         <Ionicons name={show ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} />
       </Pressable>
       {show ? <>
-        {!revision && <Text accessibilityLiveRegion="polite" style={{ fontSize: typeScale.body, lineHeight: 21, color: colors.textSecondary, marginBottom: spacing.sm }}>
+        {(!revision || !removed) && <Text accessibilityLiveRegion="polite" style={{ fontSize: typeScale.body, lineHeight: 21, color: colors.textSecondary, marginBottom: spacing.sm }}>
           {result ? t('chat.queue.' + result) : confirm && cancellation ? t('chat.queue.ask') : body}
         </Text>}
-        {revision && replacement ? <ReplacementActions {...props} revision={revision} replacement={replacement} /> : null}
+        {revision && replacement ? <ReplacementActions key={removed ? 'exited' : 'waiting'} {...props}
+          revision={revision} replacement={replacement} waiting={removed ? undefined : { keep, cancel: askCancel }} /> : null}
         {diagnostic && original ? <Text selectable style={{ fontSize: typeScale.small, lineHeight: 19, color: colors.textSecondary }}>{original}</Text> : null}
-        {result !== 'working' && <View style={{ flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: 1, borderTopColor: colors.border, columnGap: spacing.sm }}>
+        {result !== 'working' && (!revision || removed) && <View style={{ flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: 1, borderTopColor: colors.border, columnGap: spacing.sm }}>
           {result || verify || removed || !canAct || !cancellation ? <>
             {original ? action(t(diagnostic ? 'chat.codexIdle.collapse' : 'chat.codexIdle.expand'), () => setDiagnostic(v => !v), 'diagnostic', 'quiet') : null}
             {action(t('chat.queue.refresh'), () => { void refresh().catch(() => {}); }, 'refresh')}
@@ -182,8 +191,8 @@ export default function TaskQueueNotice(props: Props) {
             {action(t('chat.queue.back'), () => setConfirm(false), 'back')}
             {action(t('chat.queue.yes'), () => { void cancel(); }, 'confirm', 'danger')}
           </> : <>
-            {action(t('chat.queue.keep'), () => { setKept(true); setExpanded(false); }, 'keep')}
-            {action(t('chat.queue.cancel'), () => setConfirm(true), 'cancel', 'quiet')}
+            {action(t('chat.queue.keep'), keep, 'keep')}
+            {action(t('chat.queue.cancel'), askCancel, 'cancel', 'quiet')}
           </>}
         </View>}
       </> : null}

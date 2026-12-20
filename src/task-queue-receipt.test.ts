@@ -31,6 +31,14 @@ for (const extra of [
 ]) assert.equal(readQueueReceipt({ ...task, ...extra }), undefined);
 assert.equal(readQueueReceipt({ ...task, status: 'failed', result: 'test',
   queue: { ...receipt, phase: 'not_started' } })?.phase, 'not_started');
+const early: TaskQueueReceipt = { ...receipt, phase: 'attention', actions: ['transfer'] };
+assert.equal(queueDisplay(early, base + 600000).waitingTransfer, receipt.receipt_id);
+assert.equal(queueDisplay(early, base + 600000).replacement, undefined);
+assert.equal(queueDisplay(early, base + 1800000).waitingTransfer, undefined);
+for (const extra of [{ phase: 'delayed' }, { phase: 'not_started' }, { guarded: false }, { outcome: 'transferred' },
+  { actions: ['retry', 'transfer'] }, { actions: 'transfer' }, { actions: undefined }, { receipt_id: 'wrong' }]) {
+  assert.equal(queueDisplay({ ...early, ...extra } as TaskQueueReceipt, base + 600000).waitingTransfer, undefined);
+}
 const held: TaskQueueReceipt = { ...receipt, phase: 'not_started', actions: ['retry', 'transfer'] };
 assert.equal(queueDisplay(held, base).replacement, receipt.receipt_id);
 for (const extra of [{ outcome: 'transferred' }, { outcome: 'requeued' }, { guarded: false }, { actions: undefined },

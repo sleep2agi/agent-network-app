@@ -6636,7 +6636,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             const queueNotice = queue && item.task_id ? (
               <TaskQueueNotice key={JSON.stringify([conversationKeyFor, item.task_id, queue.queued_at, queue.receipt_id])}
                 cfg={cfg} taskId={item.task_id} queue={queue} foreground={foreground}
-                replacement={item.status === 'failed' && item.to_node_id && item.network_id && item.to_name && item.content && item.expires_at
+                replacement={(item.status === 'failed' || queue.phase === 'attention') && item.to_node_id && item.network_id && item.to_name && item.content && item.expires_at
                   ? { node_id: item.to_node_id, network: item.network_id, alias: item.to_name, content: item.content, expires: item.expires_at }
                   : undefined}
                 original={queue.phase === 'not_started' ? (item.result ?? item.reply) : undefined}
@@ -6813,7 +6813,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                               <MarkdownMessage foldLong contentWidth={width}
                                 mouse={pointer || (Platform.OS === 'web' && globalThis.matchMedia?.('(pointer: fine)').matches)}>{body}</MarkdownMessage>
                             );
-                            const waitNotice = !replyOutgoing && !item._proactive && !item.late && !replyViews.length
+                            const plainReply = !replyOutgoing && !item._proactive && !item.late && !replyViews.length;
+                            // A Hub withdrawal or handoff may have no CLI error prefix. Use the
+                            // scoped receipt first, keeping old text recognition as a fallback.
+                            const queueExit = plainReply && queue?.phase === 'not_started' && queueNotice;
+                            const waitNotice = plainReply && !queueExit
                               ? codexWaitNotice(item, alias) ?? openCodeWaitNotice(item, alias) : null;
                             return (
                               <>
@@ -6837,10 +6841,10 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
                                     alreadySaved={secretSavedAfter(secretConfirmRows, secretCard.key, item.completed_at ?? item.created_at)}
                                     onSaved={sendPlainText}
                                   />
-                                ) : waitNotice?.kind === 'codexQueue' && queueNotice ? queueNotice : waitNotice ? (
+                                ) : queueExit ? queueExit : waitNotice ? (
                                   <ChatWaitNotice key={item.task_id} notice={waitNotice} original={item.result ?? item.reply ?? ''} />
                                 ) : replyBody ? markdown(replyBody) : null}
-                                {providerDiag && !waitNotice ? (
+                                {providerDiag && !queueExit && !waitNotice ? (
                                   <View style={replyBody ? { marginTop: spacing.sm } : undefined}>
                                     {renderProviderNotice(providerDiag, `reply-${msgKey(item)}`, failure ? markdown(failure.header, providerNoticeWidth) : null)}
                                   </View>

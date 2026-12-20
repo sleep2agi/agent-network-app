@@ -75,6 +75,9 @@ export function queueDisplay(q: TaskQueueReceipt, now: number) {
   return {
     removed, verify, minutes, time, clock: queueClock(time === 'next' ? q.next_update_at : q.deadline_at),
     replacement: removed && !q.outcome && Array.isArray(q.actions) && q.actions.includes('retry') ? revision : undefined,
+    // The Hub must explicitly offer a handoff. Never derive one from elapsed time.
+    waitingTransfer: !verify && !q.outcome && q.phase === 'attention' &&
+      Array.isArray(q.actions) && q.actions.length === 1 && q.actions[0] === 'transfer' ? revision : undefined,
     cancellation: !verify && !removed ? revision : undefined,
   };
 }
