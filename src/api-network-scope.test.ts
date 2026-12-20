@@ -247,6 +247,11 @@ ck('handoff requests IDs on one network without expanding the payload', picker.s
 ck('routine scoped status keeps the original light response', !(await urlOf(() => fetchScopedStatus(cfg))).includes('include_node_id'));
 ck('no identity expansion without a network', !(await urlOf(() => fetchScopedStatus(unscopedCfg, { includeNodeId: true }))).includes('include_node_id'));
 
+const chatStatus = new URL(await urlOf(() => fetchScopedStatus(cfg, { includeNodeId: true, alias: 'A & B/牛' })));
+ck('chat narrows the existing light poll to one agent with its stable ID', chatStatus.searchParams.get('alias') === 'A & B/牛'
+  && chatStatus.searchParams.get('light') === '1' && chatStatus.searchParams.get('network_id') === NETWORK
+  && chatStatus.searchParams.get('include_node_id') === '1');
+
 const scopedDetail = await urlOf(() => fetchTaskDetail(cfg, 'task_1'));
 ck('a scoped task detail read keeps its task id', scopedDetail.includes('task_id=task_1'));
 

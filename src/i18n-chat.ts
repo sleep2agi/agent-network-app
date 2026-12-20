@@ -1,5 +1,10 @@
 import { registerTranslations } from './i18n';
 export const chatTranslations = {
+  'chat.queue.idleOne': ['节点已空闲，1 条任务未开工', 'Node idle · 1 task never started'],
+  'chat.queue.idleMany': ['节点已空闲，{n} 条任务未开工', 'Node idle · {n} tasks never started'],
+  'chat.queue.locate': ['查看原消息', 'View message'],
+  'chat.queue.locateLatest': ['查看最近一条', 'View latest'],
+  'chat.queue.dismissIdle': ['关闭空闲提醒', 'Dismiss idle reminder'],
   'chat.queue.waiting': ['已排队', 'Queued'],
   'chat.queue.busy': ['节点仍在忙', 'Node still busy'],
   'chat.queue.elapsed': ['已等 {n} 分钟', 'Waiting {n} min'],

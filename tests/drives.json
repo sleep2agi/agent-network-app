@@ -435,6 +435,10 @@
       "kind": "stub",
       "secs": 20
     },
+    "idle-queue-return-6512/drive.mjs": {
+      "kind": "stub",
+      "secs": 15
+    },
     "task-queue-6501/drive.mjs": {
       "kind": "stub",
       "secs": 27

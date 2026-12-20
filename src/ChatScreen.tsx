@@ -101,7 +101,7 @@ import AuthedThumb, { AttachmentFile, AuthedVideo, mimeFromName } from './Authed
 import AuthedWebThumb from './AuthedWebThumb';
 import { isDefiniteSendRejection, isRetryableSendFailure, sendFailureReason, type SendFailureReason } from './send-failure-reason';
 import { runWithSendAutoRetry } from './send-auto-retry';
-import { ackAgentMessages, ackUserMessages, createDashboardRequestId, dashboardRequestIdForLocalId, fetchHubNode, fetchNodeConfig, fetchNodeStatus, friendlyNetworkErrorText, peekCachedHubNode, pollOpenCodeCatalog, queueOpenCodeCatalog, updateNodeConfig, waitForRulesFileResult, listNodeSkills, fetchHubNodes, fetchStatus, fetchChatUserMessages, fetchTasks, sendTask, interruptTurn, recallTask, steerInFlight, HubConfig, HubTask, Session, TaskAttachment, TaskPriority, type HostSupervisorDaemon, type NodeConfigRead } from './api';
+import { ackAgentMessages, ackUserMessages, createDashboardRequestId, dashboardRequestIdForLocalId, fetchHubNode, fetchNodeConfig, fetchNodeStatus, friendlyNetworkErrorText, peekCachedHubNode, pollOpenCodeCatalog, queueOpenCodeCatalog, updateNodeConfig, waitForRulesFileResult, listNodeSkills, fetchHubNodes, fetchStatus, fetchScopedStatus, fetchChatUserMessages, fetchTasks, sendTask, interruptTurn, recallTask, steerInFlight, HubConfig, HubTask, Session, TaskAttachment, TaskPriority, type HostSupervisorDaemon, type NodeConfigRead } from './api';
 import { isRecalledTask, markTaskRecalled, recallEligibility, reeditContentOf } from './message-recall';
 import { proactiveItemsForAgent } from './proactive-messages';
 import { replyQuoteFor } from './reply-quote';
@@ -322,6 +322,8 @@ import ChatSearchPanel from './ChatSearchPanel';
 import { useExecutionCounts } from './use-execution-counts';
 import { NodeExecutionCount } from './NodeExecutionCount';
 import { ChatMyTasks } from './ChatMyTasks';
+import { ChatQueueReturn } from './ChatQueueReturn';
+import { idleNode, returnPage, type IdleNode, type ReturnPage } from './idle-queue-return';
 import { ChatOnlyMeEmptyState, ChatOnlyMeToggle } from './ChatOnlyMeControl';
 import { ChatStarterEmptyState } from './ChatStarterEmptyState';
 import { isValidFirstReplyMessage, shouldShowFirstChatStarter, starterActions, starterTaskForLanguage, type StarterAccess } from './first-chat-starter';
@@ -1190,6 +1192,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
 
   const foreground = useChatForeground();
   const { value: execution, begin: beginExecution } = useExecutionCounts(cfg, alias, foreground);
+  const [queuePage, setQueuePage] = useState<ReturnPage | null>(null);
+  const [idle, setIdle] = useState<IdleNode | null>(null);
+  const statusRead = useRef(0);
   const rounds = useMemo(() => createChatRounds(), [conversationKeyFor, cfg]);
   const readRound = useCallback(
     async (limit: number, primarySettled?: () => void) => {
@@ -1232,6 +1237,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         onTasks: data => {
           acceptExecution(data.execution);
           const fetched = data.tasks ?? [];
+          setQueuePage(returnPage(fetched, Date.now()));
           if (fetched.length < params.limit) setHasOlder(false);
           const rows = hubRowsRef.current = mergeNewestPage(hubRowsRef.current, fetched, params.limit);
           const confirmed = new Set(confirmedOutboxIds(outboxForAlias(alias), fetched));
@@ -1259,7 +1265,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       });
       if (isCurrent()) {
         // First paint needn't wait, but unread acknowledgements still wait for both reads.
-        if (!results[0]) acceptExecution(null);
+        if (!results[0]) { acceptExecution(null); setQueuePage(null); }
         if (results.every(Boolean)) setConversationReady(true);
         setLoaded(true);
       }
@@ -3906,16 +3912,21 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   }, [cfg, alias, composerModelScope, foreground, modelStatusTick]);
   const refreshSessionStatus = useCallback(async () => {
     const startedKey = visibleConversationKeyRef.current;
+    const read = ++statusRead.current;
+    const current = () => mountedRef.current && visibleConversationKeyRef.current === startedKey && read === statusRead.current;
     try {
-      const data = await fetchStatus(cfg);
-      if (!mountedRef.current || visibleConversationKeyRef.current !== startedKey) return;
-      const s = (data.sessions ?? []).find(x => x.alias === alias);
+      const data = cfg.networkId ? await fetchScopedStatus(cfg, { alias, includeNodeId: true }) : await fetchStatus(cfg);
+      if (!current()) return;
+      const rows = data.sessions ?? [];
+      const s = rows.find(x => x.alias === alias && (!cfg.networkId || !x.network_id || x.network_id === cfg.networkId));
+      setIdle(idleNode(rows, cfg.networkId, alias, Date.now()));
       setSessionStatus(s?.status ?? 'offline');
       setSessionModel(typeof s?.model === 'string' ? s.model : '');
       const next = chatInfoCaps(s);
       setLightCaps(c => (c.rules === next.rules && c.skills === next.skills ? c : next));
     } catch {
-      /* keep last */
+      // Keep the last header, but never suggest a retry on an unverified connection.
+      if (current()) setIdle(null);
     }
   }, [cfg, alias]);
   const scheduleQuickStatusRefresh = useCallback((delayMs = 1500) => {
@@ -3931,10 +3942,13 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // do, so 30s keeps the status badge fresh without doubling the chat's
   // request rate. Don't merge the two — they have different freshness needs.
   useEffect(() => {
+    setIdle(null);
+    setQueuePage(null);
     if (!foreground) return;
     void refreshSessionStatus();
     const t = setInterval(() => { void refreshSessionStatus(); }, 30000);
     return () => {
+      ++statusRead.current;
       clearInterval(t);
     };
   }, [foreground, refreshSessionStatus]);
@@ -6574,6 +6588,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       ) : null}
 
 
+      {idle && queuePage && loaded && foreground && sessionStatus === 'idle' && !hasActiveTurnTask && !selectionMode && !searchOpen ? (
+        <ChatQueueReturn conversation={conversationKeyFor} alias={alias} network={cfg.networkId} nodeId={matchedControlNodeId}
+          currentUsername={currentUsername} currentUserId={currentUserId} messages={visibleMessages}
+          node={idle} page={queuePage} counts={execution} onLocate={goToMessage} />
+      ) : null}
       {onlyMe && loaded && foreground && !selectionMode && !searchOpen && (messages.length > 0 || hasOlder) ? (
         <ChatMyTasks key={JSON.stringify([conversationKeyFor, effectiveOnlyMeUsername, currentUserId])}
           cfg={cfg} alias={alias} network={cfg.networkId} nodeId={matchedControlNodeId}
