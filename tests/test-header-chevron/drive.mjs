@@ -1,7 +1,7 @@
 // #6149 — 390px phone chat header cleanup + warm-glow scroll edge + return-focus handoff verification:
 //   - No standalone `>` chevron or quota/usage pills crowding the title line
-//   - Title column gets generous horizontal budget (~190px at 390px) — 8-char 「主微软审核机器人」 fits unclipped
-//   - Back, Only-Me icon switch, and More touch targets are each >= 44x44 and non-overlapping
+//   - Title column keeps at least 170px at 390px with a call shortcut — 8-char 「主微软审核机器人」 fits unclipped
+//   - Back, Only-Me icon switch, Call and More touch targets are each >= 44x44 and non-overlapping
 //   - warm-glow theme (?glowSim=native) keeps transparent header over continuous warm glow + 10px edge scroll fade
 //   - Keyboard two-step handoff (identity / more → ChatInfoPanel → ChatContextPopover → Esc) restores exact trigger
 //   - Desktop direct click/activation on valid ChatContextRingButton → ChatContextPopover → Esc restores ring focus
@@ -82,6 +82,7 @@ try {
         identity: box('chat-header-identity'),
         titleCol: box('chat-header-title'),
         onlyMe: box('chat-only-me-toggle'),
+        call: box('chat-header-call'),
         more: box('chat-header-more'),
       };
     });
@@ -93,13 +94,14 @@ try {
     assert.equal(result.hasSessionStrip, false, 'no white NodeSessionControl strip under phone chat header');
     assert.equal(result.hasScrollFade, true, 'header bottom scroll fade is present');
     assert.ok(result.titleCol && result.titleCol.w >= 170, `title column has generous width (${result.titleCol?.w})`);
-    for (const key of ['back', 'onlyMe', 'more']) {
+    for (const key of ['back', 'onlyMe', 'call', 'more']) {
       const b = result[key];
       assert.ok(b && b.w >= 43.5 && b.h >= 43.5, `${key} touch target >= 44x44 (${b?.w}x${b?.h})`);
     }
     assert.ok(result.back.r <= result.identity.x + 0.5, 'back and identity do not overlap');
     assert.ok(result.identity.r <= result.onlyMe.x + 0.5, 'identity and onlyMe do not overlap');
-    assert.ok(result.onlyMe.r <= result.more.x + 0.5, 'onlyMe and more do not overlap');
+    assert.ok(result.onlyMe.r <= result.call.x + 0.5, 'onlyMe and call do not overlap');
+    assert.ok(result.call.r <= result.more.x + 0.5, 'call and more do not overlap');
     await page.screenshot({ path: `${OUT}/phone-${theme}.png` });
 
     if (theme === 'light') {
@@ -140,7 +142,7 @@ try {
         from_name: 'tester',
         to_name: alias8,
         content: `第 ${i} 条核验指令：请确认 390px 手机端暖光主题下滚动消息触碰顶栏底边时无生硬腰斩感。`,
-        result: `第 ${i} 条回复摘要：已完成顶栏单行净宽度测量（190px），8 字名称完整展示不截断，顶栏下沿 10px 柔化渐隐层正常生效，无实底白条遮挡暖光背景。`,
+        result: `第 ${i} 条回复摘要：已核对顶栏姓名和通话入口，8 字名称完整展示不截断，顶栏下沿 10px 柔化渐隐层正常生效，无实底白条遮挡暖光背景。`,
         status: 'replied',
         priority: 'normal',
         created_at: iso(40 - idx * 2),
@@ -194,6 +196,7 @@ try {
         back: box('chat-header-back'),
         identity: box('chat-header-identity'),
         onlyMe: box('chat-only-me-toggle'),
+        call: box('chat-header-call'),
         more: box('chat-header-more'),
       };
     });

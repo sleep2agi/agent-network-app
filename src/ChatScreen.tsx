@@ -158,6 +158,7 @@ import {
   PHONE_HEADER_TITLE_LINE_HEIGHT,
   PHONE_HEADER_TITLE_SIZE,
   PHONE_HEADER_TOUCH_MIN,
+  phoneCallInsets,
   consumeContextCloseFocus,
   consumeInfoCloseFocus,
   createOverlayFocusHandoffState,
@@ -6237,6 +6238,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         style={[
           styles.header,
           headerLayout.isPhone && styles.headerMobile,
+          headerLayout.isPhone && !hideBack && phoneCallInsets(paneWidth || windowWidth, Math.max(PHONE_HEADER_TOUCH_MIN, ds(PHONE_HEADER_TOUCH_MIN))),
           (desktop || glass || mobileGlowActive()) && styles.headerOverGlow,
           mobileGlowActive() && styles.headerBorderOverGlow,
           headerChrome.style,
@@ -6410,6 +6412,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
               { width: callEntry.button, flexDirection: 'row', gap: 6, flexShrink: 0,
                 opacity: voiceBusy ? 0.45 : 1,
                 backgroundColor: callOpen ? colors.tonalBg : pressed ? colors.rowActive : hovered ? colors.rowHover : callEntry.labeled ? colors.inputBg : 'transparent' },
+              headerLayout.isPhone && styles.headerMoreMobile,
               focused && styles.headerFocused,
             ]}
           >
