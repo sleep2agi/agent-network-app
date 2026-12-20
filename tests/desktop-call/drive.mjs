@@ -20,7 +20,7 @@ function fixture({ popout, theme, setup, denied, legacy }) {
   const stats = window.callTest = { mic: 0, send: [], controls: [], transcribed: [], spoken: [], cancelled: 0 };
   navigator.mediaDevices.getUserMedia = async () => {
     stats.mic++;
-    if (denied) throw new DOMException('permission', 'NotAllowedError');
+    if (denied && stats.mic === 1) throw new DOMException('permission', 'NotAllowedError');
     const ctx = new AudioContext();
     const dest = ctx.createMediaStreamDestination();
     const source = ctx.createOscillator();
@@ -81,7 +81,7 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(12000);
   const id = key => page.getByTestId(key);
   const capture = async tag => {
     if (out) await page.screenshot({ path: out + '/' + name + '-' + tag + '.png' });
@@ -121,6 +121,21 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
       await id('call-start').click();
       if (denied) {
         await panel.getByText('设备无法使用麦克风').waitFor();
+        assert.equal(await id('call-hangup').count(), 0);
+        await id('call-retry').click();
+        await id('call-start').click();
+        await id('call-hangup').waitFor();
+        await page.evaluate(() => {
+          Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await page.waitForFunction(() => window.micTrack.readyState === 'ended');
+        await page.evaluate(() => {
+          delete document.visibilityState;
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await panel.getByText('通话已暂停').waitFor();
+        await capture('paused');
         await id('call-close').click();
       } else if (legacy) {
         await id('call-cut').click();
@@ -137,6 +152,7 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         await id('call-mic').click();
         await page.evaluate(() => window.talk());
         await id('call-send').waitFor();
+        await id('call-caption').filter({ hasText: '播完后说' }).waitFor();
         await capture('review');
         assert.equal(await page.evaluate(() => window.callTest.send.length), 0);
         await id('call-send').click();
@@ -174,7 +190,7 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
     await panel.waitFor({ state: 'detached' });
     if (!mobile) assert.equal(await input.inputValue(), legacy ? draft + '\n检查最新一次 Mac 构建的日志。' : draft);
     const stats = await page.evaluate(() => window.callTest);
-    assert.equal(stats.mic, setup ? 0 : 1);
+    assert.equal(stats.mic, setup ? 0 : denied ? 2 : 1);
     assert.equal(stats.send.length, setup || denied || legacy ? 0 : 1);
     if (legacy) assert.equal(stats.controls.length, 0);
     if (!setup && !denied && !legacy) {

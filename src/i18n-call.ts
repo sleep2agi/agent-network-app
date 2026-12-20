@@ -3,7 +3,7 @@ import { registerTranslations } from './i18n';
 registerTranslations({
   'call.checking': ['正在检查通话设置', 'Checking audio settings'],
   'call.ready': ['准备好了吗？', 'Ready to talk?'],
-  'call.about': ['语音由下方服务转成文字，确认后才发给 {name}。回复会读给你听。', 'Check the transcript before it goes to {name}. The services below handle speech and read replies aloud.'],
+  'call.about': ['下方服务会把语音转成文字，确认后才发给 {name}。回复由 AI 朗读，可随时关闭。', 'The services below transcribe your voice and read replies aloud. Confirm the text before sending it to {name}. You can mute the AI voice at any time.'],
   'call.needAsr': ['还没启用语音识别', 'Speech recognition is off'],
   'call.setupHelp': ['在语音设置里添加识别服务，或请管理员给你开通。麦克风未启动。', 'Add a speech service in Settings or ask your admin for access. Your microphone is off.'],
   'call.setup': ['语音设置', 'Voice settings'],
@@ -31,6 +31,8 @@ registerTranslations({
   'call.interrupted': ['已暂停播报，不影响正在执行的任务。', 'Playback stopped. Your task is unaffected.'],
   'call.tapReview': ['请在屏幕上核对后发送。', 'Review the text and tap Send.'],
   'call.askConfirm': ['请确认这条指令。', 'Please confirm the instruction.'],
+  'call.afterPrompt': ['播完后说“确认发送”，也可以现在点按钮。', 'After playback, say “confirm send”. You can also use the button now.'],
+  'call.turnHint': ['听完再说，或点“打断播报”继续说。', 'Wait for the reply or tap Cut audio to speak now.'],
   'call.confirmHint': ['说“确认发送”或点发送', 'Say “confirm send” or tap Send'],
   'call.nothing': ['没有待发的指令。', 'Nothing to send.'],
   'call.cleared': ['已丢弃这段话，继续听你说', 'Discarded. Listening again.'],

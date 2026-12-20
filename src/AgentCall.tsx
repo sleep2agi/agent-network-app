@@ -78,7 +78,7 @@ export default function AgentCall(props: CallProps) {
   const steerable = !!session?.tasks.controls(live.task);
   const canStop = steerable && !busy;
   const statusShown = live.task && !live.task.terminal && live.task.status === live.caption;
-  const hint = t(steerable ? 'call.activeHint' : 'call.checkHint');
+  const hint = t(playing ? 'call.turnHint' : steerable ? 'call.activeHint' : 'call.checkHint');
   const route = live.device || (wide ? c.speech?.output : undefined);
   const spoken = !held && voiceConfirmationAllowed(live.pending);
   const foreground = { color: colors.text };
@@ -176,7 +176,7 @@ export default function AgentCall(props: CallProps) {
           {live.playbackFailed && <Text accessibilityRole="alert" style={[s.meta, secondary]}>{t('call.playbackError')}</Text>}
           <View style={[s.actions, !wide && s.wrap]}>
             <Text testID="call-caption" accessibilityLiveRegion="polite" style={[s.body, foreground, wide ? s.fill : s.caption]} numberOfLines={3}>
-              {stopping ? t('call.stopReview') : pending && spoken ? t(live.followUp ? 'call.appendHint' : 'call.confirmHint') :
+              {stopping ? t('call.stopReview') : pending && spoken ? t(playing ? 'call.afterPrompt' : live.followUp ? 'call.appendHint' : 'call.confirmHint') :
                 !pending && statusShown ? hint : live.caption}
             </Text>
             <View style={[s.tools, s.actionGroup]}>
