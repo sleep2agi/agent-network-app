@@ -65,6 +65,7 @@ registerTranslations({
   'studio.switchOrg': ['切换组织', 'Switch organization'],
   'studio.retry': ['重新加载', 'Try again'],
   'studio.canvasEmpty': ['这个团队暂时无人在线', 'Nobody in this team is online'],
+  'studio.mixedGroups': ['跨组协作', 'Cross-team'],
   'studio.canvasDefaultGroup': ['核心协作组', 'Core Team'],
   'studio.canvasZoomOut': ['缩小画布', 'Zoom out canvas'],
   'studio.canvasZoomIn': ['放大画布', 'Zoom in canvas'],

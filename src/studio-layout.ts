@@ -1,4 +1,4 @@
-import type { StudioTopologyLayout } from './studio-canvas-model';
+import type { StudioCanvasNode, StudioTopologyLayout } from './studio-canvas-model';
 
 /** Measure the workspace after the navigation rail, window controls and split panes. */
 export function studioLayout(width: number, height: number) {
@@ -6,6 +6,23 @@ export function studioLayout(width: number, height: number) {
   const side = !wide ? 0 : width >= 1536 ? 448 : Math.max(308, Math.round(width * 0.29));
   const boardRows = height >= 744 ? 2 : 1;
   return { wide, side, boardRows };
+}
+
+export function studioGroupName(id: string | null, names: ReadonlyMap<string, string>, ungrouped: string) {
+  return id && id !== 'grp-unassigned' ? names.get(id)?.trim() || ungrouped : ungrouped;
+}
+
+// Recent activity groups people by the paths between them. The same lane
+// can contain members of several departments, even if their names match.
+export function studioLaneTitle(
+  nodes: readonly Pick<StudioCanvasNode, 'groupId'>[],
+  names: ReadonlyMap<string, string>, mixed: string, ungrouped: string,
+) {
+  const ids = new Set(nodes.map(node => node.groupId || null));
+  const labels = [...ids].map(id => studioGroupName(id, names, ungrouped));
+  if (ids.size <= 1) return labels[0] || ungrouped;
+  if (labels.length !== 2 || labels[0] === labels[1]) return mixed;
+  return `${mixed} · ${labels.join(' / ')}`;
 }
 
 // Bounded first paint for a large organization. Preserve real links and directions.

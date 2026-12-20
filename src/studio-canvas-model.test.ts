@@ -8,7 +8,7 @@ import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
 import { cubicsIntersectInterior, isStrictMidpointHorizontalSCurve, makeStudioRouter, type SingleSpanCubic } from './studio-routing';
 import { studioStage } from './studio-stage';
-import { studioLayout, studioOverview, studioBoardPage } from './studio-layout';
+import { studioLaneTitle, studioLayout, studioOverview, studioBoardPage } from './studio-layout';
 import {
   type StudioCanvasNode,
   STUDIO_DIM_OPACITY,
@@ -302,6 +302,17 @@ test('generic CommHub clustering, legion-v3 actions, honest fault-gray degradati
   assert(thick.glowWidth > thin.glowWidth);
   assert(thin.pathD.startsWith('M '));
   assert(thin.arrowPoints.split(' ').length === 3);
+});
+
+test('recent lanes never assign a mixed row to a single department', () => {
+  const names = new Map([['a', '排产'], ['b', '看板'], ['c', '看板'], ['grp-unassigned', '默认']]);
+  const label = (...ids: Array<string | null>) => studioLaneTitle(ids.map(groupId => ({ groupId })), names, '跨组协作', '未分组');
+  assert.equal(label('a', 'a'), '排产');
+  assert.equal(label('a', 'b', 'a'), '跨组协作 · 排产 / 看板');
+  assert.equal(label('b', 'c'), '跨组协作');
+  assert.equal(label('a', 'b', 'c'), '跨组协作');
+  assert.equal(label('b', null), '跨组协作 · 看板 / 未分组');
+  assert.equal(label('grp-unassigned'), '未分组');
 });
 
 test('click-avatar highlight keeps selected + direct neighbors at 100% and dims unrelated nodes/links to 25%', () => {
