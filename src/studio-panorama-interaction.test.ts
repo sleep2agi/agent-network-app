@@ -232,14 +232,19 @@ await test('StudioScreen wiring keeps MES untouched, exposes panorama/classic fa
   assert.equal(STUDIO_ALL_ORG_ID, '__all__');
 
   setLanguagePreference('zh');
-  assert.equal(t('studio.viewPanorama'), '全景星图');
-  assert.equal(t('studio.viewClassic'), '传统视图');
+  assert.equal(t('studio.viewPanorama'), '团队全景');
+  for (const key of ['allStars', 'panoramaResetView', 'v4.drawerSubGroups', 'v4.tierL2',
+    'v4.zoomOutLabel', 'v4.zoomMidLabel', 'topSearchPlaceholder', 'progressStageOrg',
+    'hudOnline', 'inspectorTitle', 'pairHintSelectB', 'executingPeople']) {
+    assert.doesNotMatch(t('studio.' + key), /节点|星系|星标|星图|星海|studio\./);
+  }
+  assert.equal(t('studio.viewClassic'), '协作视图');
   assert.equal(t('studio.pairPermUnsupported'), '未校验（需新版 Hub）');
   assert(t('studio.permReason.allowlist').startsWith('⊣'));
 
   setLanguagePreference('en');
-  assert.equal(t('studio.viewPanorama'), 'Panorama');
-  assert.equal(t('studio.viewClassic'), 'Classic');
+  assert.equal(t('studio.viewPanorama'), 'Team map');
+  assert.equal(t('studio.viewClassic'), 'Collaboration');
   assert.equal(t('studio.pairPermUnsupported'), 'Unverified (newer Hub required)');
   assert(t('studio.permReason.allowlist').startsWith('⊣'));
   setLanguagePreference('zh');

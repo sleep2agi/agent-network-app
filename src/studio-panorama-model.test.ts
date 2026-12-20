@@ -321,13 +321,13 @@ test('handles empty, tiny, large (620) member counts and bilingual studio panora
   assert.equal(t('studio.panoramaUngrouped'), '未分组');
   assert.equal(t('studio.panoramaFilterWorking'), '工作中');
   assert.equal(t('studio.panoramaFilterFault'), '异常');
-  assert.equal(t('studio.panoramaHubSubtitle', { count: 507 }), 'ANet · 507 Agent');
+  assert.equal(t('studio.panoramaHubSubtitle', { count: 507 }), 'ANet · 507 位数字员工');
 
   setLanguagePreference('en');
   assert.equal(t('studio.panoramaUngrouped'), 'Ungrouped');
   assert.equal(t('studio.panoramaFilterWorking'), 'Working');
   assert.equal(t('studio.panoramaFilterFault'), 'Fault');
-  assert.equal(t('studio.panoramaHubSubtitle', { count: 507 }), 'ANet · 507 Agents');
+  assert.equal(t('studio.panoramaHubSubtitle', { count: 507 }), 'ANet · 507 digital employees');
   setLanguagePreference('zh');
 });
 

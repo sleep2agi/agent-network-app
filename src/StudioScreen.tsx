@@ -8,7 +8,7 @@ import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-studio';
 import { StudioExecutionCount } from './StudioExecutionCount';
-import StudioPanoramaCanvas from './StudioPanoramaCanvas';
+import StudioPanoramaCanvas, { type StudioPanoramaNavigation, type StudioPanoramaView } from './StudioPanoramaCanvas';
 import StudioProjectBoard from './StudioProjectBoard';
 import StudioRightHud from './StudioRightHud';
 import StudioScreenPreviewModal from './StudioScreenPreviewModal';
@@ -78,9 +78,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   const [panoramaSearch, setPanoramaSearch] = useState('');
   const [panoramaFilter, setPanoramaFilter] = useState<PanoramaStatusFilter>('all');
   const [panoramaSelection, setPanoramaSelection] = useState<PanoramaPairSelection>(EMPTY_PANORAMA_SELECTION);
-  const navigationRef = useRef<{ locate: (departmentId: string, nodeId?: string) => void } | null>(null);
+  const navigationRef = useRef<StudioPanoramaNavigation | null>(null);
   const [permissionState, setPermissionState] = useState<PanoramaPermissionUiState>({ phase: 'idle' });
-  const savedPanoramaRef = useRef<{ search: string; filter: PanoramaStatusFilter; selection: PanoramaPairSelection } | null>(null);
+  const savedPanoramaRef = useRef<{ search: string; filter: PanoramaStatusFilter; selection: PanoramaPairSelection; view?: StudioPanoramaView } | null>(null);
   const pendingDrillRef = useRef(false);
 
   const allLabel = t('studio.orgAll');
@@ -220,7 +220,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   const openTeam = useCallback((id: string) => {
     if (id === data.selectedOrgId || id === STUDIO_ALL_ORG_ID) return;
     if (showPanorama) {
-      savedPanoramaRef.current = { search: panoramaSearch, filter: panoramaFilter, selection: panoramaSelection };
+      savedPanoramaRef.current = { search: panoramaSearch, filter: panoramaFilter, selection: panoramaSelection, view: navigationRef.current?.snapshot() };
     }
     pendingDrillRef.current = true;
     setShowResults(false);
@@ -879,6 +879,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                       requirements={boardItems}
                       searchQuery={panoramaSearch}
                       navigationRef={navigationRef}
+                      initialView={savedPanoramaRef.current?.view}
                       statusFilter={panoramaFilter}
                       onStatusFilterChange={setPanoramaFilter}
                       selection={panoramaSelection}

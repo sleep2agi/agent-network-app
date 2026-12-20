@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import { PANORAMA_3D_HOME_CAMERA as home } from './studio-panorama-3d';
+import { zoomPanoramaAt, wheelZoomFactor, pinchPair, zoomScrollOffset } from './studio-zoom';
+
+const near = (a: number, b: number) => assert(Math.abs(a - b) < 1e-6, `${a} ≠ ${b}`);
+const at = { x: 150, y: 340 };
+const panned = { ...home, panX: -20, panY: 55 };
+const enlarged = zoomPanoramaAt(panned, 800, 600, 1.5, at);
+near(400 + enlarged.panX + (150 - 380) * 1.5, at.x);
+near(303 + enlarged.panY + (340 - 358) * 1.5, at.y);
+const back = zoomPanoramaAt(enlarged, 800, 600, 1 / 1.5, at);
+near(back.panX, panned.panX);
+near(back.panY, panned.panY);
+near(back.zoom, panned.zoom);
+
+const start = pinchPair({ x: 100, y: 340 }, { x: 200, y: 340 });
+const end = pinchPair({ x: 135, y: 360 }, { x: 285, y: 360 });
+const moved = zoomPanoramaAt(panned, 800, 600, end.distance / start.distance, start.center, end.center);
+near(moved.panX, enlarged.panX + 60);
+near(moved.panY, enlarged.panY + 20);
+near(zoomPanoramaAt(home, 800, 600, 9, at).zoom, 3.2);
+assert.equal(zoomPanoramaAt({ ...enlarged, focusTeamId: 'team' }, 800, 600, .5, at).focusTeamId, null);
+assert(wheelZoomFactor(-999, 2, false) < 1.3);
+near(wheelZoomFactor(3, 1, false), wheelZoomFactor(48, 0, false));
+near(wheelZoomFactor(-8, 0, true) * wheelZoomFactor(8, 0, true), 1);
+
+// The center of a previously letterboxed drawing remains under the zoom button's pivot.
+near(zoomScrollOffset(800, 1000, 1, 2, 0, 500), 300);
+near(zoomScrollOffset(800, 1000, 2, 1, 300, 500), 0);
+near(zoomScrollOffset(800, 600, 1, 1.5, 50, 100), 125);
+near(zoomScrollOffset(800, 600, 1, 1.5, 50, 100, 140), 85);
+console.log('PASS mouse, pinch, zoom cap, centered and scrolled team map');

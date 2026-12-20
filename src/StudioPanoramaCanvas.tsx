@@ -4,6 +4,7 @@
 //   2. Hover / Touch-Move Floating Highlight (~38% gentle background dimming) + Frosted-Glass Summary Float-Card.
 //   3. Click 450ms Cubic Ease-Out Fly-In + Continuous 3-Stage Semantic Zoom (Out -> Mid -> In)
 //      + Right/Bottom Department Detail Drawer (Esc / click empty space / "Back to cosmos" smoothly returns).
+import { zoomPanoramaAt, pinchPair, wheelZoomFactor, type StudioPinch } from './studio-zoom';
 import { memo, type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, Defs, G, Line, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
@@ -15,7 +16,7 @@ import type { OrgData } from './org-model';
 import { parseStudioGradeRank, type StudioMember, type StudioRequirementItem } from './studio-model';
 import StudioPanoramaPairCard from './StudioPanoramaPairCard';
 import {
-  PANORAMA_3D_HOME_CAMERA,
+  PANORAMA_3D_HOME_CAMERA, PANORAMA_3D_ZOOM_MIN, PANORAMA_3D_ZOOM_MAX,
   PANORAMA_GRADE_RADIUS,
   PANORAMA_PALETTE,
   buildPanorama3DScene,
@@ -55,6 +56,11 @@ import { glint, illuminate, lightPhase, type Glint, type Trace } from './studio-
 const C = PANORAMA_PALETTE;
 const FLY_IN_DURATION_MS = 450;
 
+export interface StudioPanoramaView { camera: Panorama3DCamera; team: string | null }
+export interface StudioPanoramaNavigation {
+  locate: (departmentId: string, nodeId?: string) => void;
+  snapshot: () => StudioPanoramaView;
+}
 export interface StudioPanoramaCanvasProps {
   members: readonly StudioMember[];
   orgData?: OrgData | null;
@@ -69,7 +75,8 @@ export interface StudioPanoramaCanvasProps {
   initialSearchQuery?: string;
   searchQuery?: string;
   onSearchQueryChange?: (q: string) => void;
-  navigationRef?: Ref<{ locate: (departmentId: string, nodeId?: string) => void }>;
+  navigationRef?: Ref<StudioPanoramaNavigation>;
+  initialView?: StudioPanoramaView;
   statusFilter?: PanoramaStatusFilter;
   onStatusFilterChange?: (f: PanoramaStatusFilter) => void;
   selection?: PanoramaPairSelection;
@@ -599,7 +606,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   initialStatusFilter = 'all',
   initialSearchQuery = '',
   searchQuery: ctrlQuery,
-  navigationRef,
+  navigationRef, initialView,
   onSearchQueryChange,
   statusFilter: ctrlFilter,
   onStatusFilterChange,
@@ -617,9 +624,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     height: propH ?? Math.max(460, win.height - 80),
   });
   const [hoveredTeamId, setHoveredTeamId] = useState<string | null>(initialHoveredTeamId);
-  const [activeDrawerTeamId, setActiveDrawerTeamId] = useState<string | null>(null);
+  const [activeDrawerTeamId, setActiveDrawerTeamId] = useState<string | null>(initialView?.team ?? null);
   const [focusedMemberId, setFocusedMemberId] = useState<string | null>(null);
-  const [camera, setCamera] = useState<Panorama3DCamera>(PANORAMA_3D_HOME_CAMERA);
+  const [camera, setCamera] = useState<Panorama3DCamera>(initialView?.camera ?? PANORAMA_3D_HOME_CAMERA);
   const [pulsePhase, setPulsePhase] = useState(0.58);
 
   const [innerFilter, setInnerFilter] = useState<PanoramaStatusFilter>(initialStatusFilter);
@@ -831,13 +838,17 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   );
 
   useImperativeHandle(navigationRef, () => ({
+    snapshot: () => ({
+      camera: animRef.current.rafId !== null ? animRef.current.to : cameraRef.current,
+      team: activeDrawerTeamId,
+    }),
     locate(departmentId, nodeId) {
       const team = sceneRef.current.teams.find(t => t.drillDeptId === departmentId || t.id === departmentId);
       if (!team || team.isUngrouped) return;
       flyIntoDepartment(team.id);
       if (nodeId && team.subtreeNodeIds.includes(nodeId)) setFocusedMemberId(nodeId);
     },
-  }), [flyIntoDepartment]);
+  }), [flyIntoDepartment, activeDrawerTeamId]);
 
   const resetToFullPanorama = useCallback(() => {
     setActiveDrawerTeamId(null);
@@ -926,6 +937,16 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   updateHoverRef.current = updateHoverAt;
   const resetViewRef = useRef(resetToFullPanorama);
   resetViewRef.current = resetToFullPanorama;
+  const applyZoom = useCallback((next: Panorama3DCamera) => {
+    stopCameraAnim();
+    setHoveredTeamId(null);
+    if (next.zoom <= 1.16) {
+      setActiveDrawerTeamId(null);
+      setFocusedMemberId(null);
+    }
+    cameraRef.current = next;
+    setCamera(next);
+  }, [stopCameraAnim]);
   const drawerActiveRef = useRef(activeDrawerTeamId);
   drawerActiveRef.current = activeDrawerTeamId;
 
@@ -936,8 +957,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
     const pointers = new Map<number, { x: number; y: number; startX: number; startY: number; pointerType: string }>();
     let dragged = false;
-    let pinchStartDist = 0;
-    let pinchStartZoom = 1;
+    let pinch: StudioPinch | null = null;
 
     const getLocalPos = (ev: PointerEvent | WheelEvent) => {
       const rect = cv.getBoundingClientRect();
@@ -955,8 +975,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         }
       } else if (pointers.size === 2) {
         const pts = [...pointers.values()];
-        pinchStartDist = Math.max(20, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
-        pinchStartZoom = cameraRef.current.zoom;
+        stopCameraAnim();
+        pinch = pinchPair(pts[0], pts[1]);
         dragged = true;
       }
       try {
@@ -980,22 +1000,13 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       tracked.x = pt.x;
       tracked.y = pt.y;
 
-      if (pointers.size >= 2) {
-        stopCameraAnim();
-        const pts = [...pointers.values()];
-        const dist = Math.max(20, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
-        const ratio = dist / Math.max(20, pinchStartDist);
-        setCamera(prev =>
-          clampPanorama3DCamera({
-            ...prev,
-            zoom: pinchStartZoom * ratio,
-            panX: prev.panX + dx * 0.5,
-            panY: prev.panY + dy * 0.5,
-          }),
-        );
+      if (pointers.size >= 2 && pinch) {
+        const [a, b] = pointers.values();
+        const current = pinchPair(a, b);
+        applyZoom(zoomPanoramaAt(cameraRef.current, width, height, current.distance / pinch.distance, pinch.center, current.center));
+        pinch = current;
         return;
       }
-
       const travel = Math.hypot(pt.x - tracked.startX, pt.y - tracked.startY);
       if (tracked.pointerType === 'touch' && cameraRef.current.zoom < 1.32) {
         // At macro Zoom Out, 1-finger touch-move glides across star-systems to preview hover cards!
@@ -1029,12 +1040,17 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       const tracked = pointers.get(ev.pointerId);
       const pt = getLocalPos(ev);
       pointers.delete(ev.pointerId);
+      if (pointers.size < 2) pinch = null;
+      else {
+        const [a, b] = pointers.values();
+        pinch = pinchPair(a, b);
+      }
       try {
         if (cv.hasPointerCapture(ev.pointerId)) cv.releasePointerCapture(ev.pointerId);
       } catch {
         // Ignore synthetic capture release errors
       }
-      if (tracked && !dragged && pointers.size === 0) {
+      if (ev.type === 'pointerup' && tracked && !dragged && pointers.size === 0) {
         handleStageTapRef.current(pt.x, pt.y);
       }
     };
@@ -1049,33 +1065,14 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       ev.preventDefault();
       stopCameraAnim();
       const pt = getLocalPos(ev);
-      const factor = Math.exp(-ev.deltaY * 0.0014);
-      setPulsePhase(p => (p + 0.02) % 1);
-      setCamera(prev => {
-        const nextZoom = Math.max(0.72, Math.min(3.2, prev.zoom * factor));
-        const scaleRatio = nextZoom / Math.max(0.2, prev.zoom);
-        const cx = width * 0.5 + prev.panX;
-        const cy = height * 0.505 + prev.panY;
-        const nextCx = pt.x - (pt.x - cx) * scaleRatio;
-        const nextCy = pt.y - (pt.y - cy) * scaleRatio;
-        const nextCam = clampPanorama3DCamera({
-          ...prev,
-          zoom: nextZoom,
-          panX: nextCx - width * 0.5,
-          panY: nextCy - height * 0.505,
-          focusTeamId: nextZoom <= 1.16 ? null : prev.focusTeamId,
-        });
-        if (nextCam.zoom <= 1.16 && drawerActiveRef.current) {
-          setActiveDrawerTeamId(null);
-        }
-        return nextCam;
-      });
+      const factor = wheelZoomFactor(ev.deltaY, ev.deltaMode, ev.ctrlKey);
+      applyZoom(zoomPanoramaAt(cameraRef.current, width, height, factor, pt));
     };
 
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
         const cam = cameraRef.current;
-        if (drawerActiveRef.current || cam.zoom > 1.06 || Math.hypot(cam.panX, cam.panY) > 10) {
+        if (drawerActiveRef.current || Math.abs(cam.zoom - 1) > 0.01 || Math.hypot(cam.panX, cam.panY) > 10) {
           resetViewRef.current();
         }
       }
@@ -1098,7 +1095,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       cv.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [width, height, stopCameraAnim]);
+  }, [width, height, stopCameraAnim, applyZoom]);
 
   // Native Touch Handlers (1-finger glide/pan + 2-finger pinch Semantic Zoom without PanResponder)
   const nativeTouchRef = useRef<{
@@ -1106,18 +1103,17 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     startY: number;
     lastX: number;
     lastY: number;
-    pinchDist: number;
-    pinchZoom: number;
+    pinch: StudioPinch | null;
     moved: boolean;
-  }>({ startX: 0, startY: 0, lastX: 0, lastY: 0, pinchDist: 0, pinchZoom: 1, moved: false });
+  }>({ startX: 0, startY: 0, lastX: 0, lastY: 0, pinch: null, moved: false });
 
   const handleNativeTouchStart = useCallback(
     (e: any) => {
       const touches = e?.nativeEvent?.touches ?? [];
       if (touches.length >= 2) {
-        const d = Math.max(20, Math.hypot(touches[1].locationX - touches[0].locationX, touches[1].locationY - touches[0].locationY));
-        nativeTouchRef.current.pinchDist = d;
-        nativeTouchRef.current.pinchZoom = cameraRef.current.zoom;
+        nativeTouchRef.current.pinch = pinchPair(
+          { x: touches[0].locationX, y: touches[0].locationY }, { x: touches[1].locationX, y: touches[1].locationY },
+        );
         nativeTouchRef.current.moved = true;
       } else if (touches.length === 1) {
         const tx = touches[0].locationX ?? 0;
@@ -1127,8 +1123,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           startY: ty,
           lastX: tx,
           lastY: ty,
-          pinchDist: 0,
-          pinchZoom: cameraRef.current.zoom,
+          pinch: null,
           moved: false,
         };
         updateHoverAt(tx, ty);
@@ -1141,11 +1136,12 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     (e: any) => {
       const touches = e?.nativeEvent?.touches ?? [];
       const st = nativeTouchRef.current;
-      if (touches.length >= 2 && st.pinchDist > 0) {
-        stopCameraAnim();
-        const d = Math.max(20, Math.hypot(touches[1].locationX - touches[0].locationX, touches[1].locationY - touches[0].locationY));
-        const ratio = d / st.pinchDist;
-        setCamera(prev => clampPanorama3DCamera({ ...prev, zoom: st.pinchZoom * ratio }));
+      if (touches.length >= 2 && st.pinch) {
+        const current = pinchPair(
+          { x: touches[0].locationX, y: touches[0].locationY }, { x: touches[1].locationX, y: touches[1].locationY },
+        );
+        applyZoom(zoomPanoramaAt(cameraRef.current, width, height, current.distance / st.pinch.distance, st.pinch.center, current.center));
+        st.pinch = current;
         return;
       }
       if (touches.length === 1) {
@@ -1164,12 +1160,18 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         }
       }
     },
-    [stopCameraAnim, updateHoverAt],
+    [stopCameraAnim, updateHoverAt, applyZoom, width, height],
   );
 
   const handleNativeTouchEnd = useCallback(
     (e: any) => {
       const st = nativeTouchRef.current;
+      if (st.pinch && e.nativeEvent.touches?.length === 1) {
+        const remaining = e.nativeEvent.touches[0];
+        st.lastX = remaining.locationX;
+        st.lastY = remaining.locationY;
+        st.pinch = null;
+      }
       if (!st.moved) {
         const changed = e?.nativeEvent?.changedTouches?.[0];
         const tx = changed?.locationX ?? st.lastX;
@@ -1187,19 +1189,21 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
   const stepZoom = useCallback(
     (factor: number) => {
-      const cur = cameraRef.current;
-      const nextZoom = Math.max(0.72, Math.min(3.2, cur.zoom * factor));
-      if (nextZoom <= 1.14 && activeDrawerTeamId) setActiveDrawerTeamId(null);
-      flyToCamera(
-        clampPanorama3DCamera({
-          ...cur,
-          zoom: nextZoom,
-          focusTeamId: nextZoom <= 1.14 ? null : cur.focusTeamId,
-        }),
-        240,
-      );
+      // Repeated taps accumulate, even when the preceding step is still animating.
+      const cur = animRef.current.rafId !== null ? animRef.current.to : cameraRef.current;
+      const center = {
+        x: (width - (wideDrawer && activeDrawerTeamId ? 310 : 0)) / 2,
+        y: height * (!wideDrawer && activeDrawerTeamId ? .27 : .5),
+      };
+      const next = zoomPanoramaAt(cur, width, height, factor, center);
+      setHoveredTeamId(null);
+      if (next.zoom <= 1.16) {
+        setActiveDrawerTeamId(null);
+        setFocusedMemberId(null);
+      }
+      flyToCamera(next, 165);
     },
-    [activeDrawerTeamId, flyToCamera],
+    [width, height, wideDrawer, activeDrawerTeamId, flyToCamera],
   );
 
   const filters: ReadonlyArray<{ id: PanoramaStatusFilter; label: string; dot?: string }> = [
@@ -1212,10 +1216,10 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   const hasSearchOrFilter = searchQuery.trim().length > 0 || statusFilter !== 'all';
   const isModifiedView =
     Boolean(activeDrawerTeamId)
-    || Math.abs(camera.zoom - PANORAMA_3D_HOME_CAMERA.zoom) > 0.06
+    || Math.abs(camera.zoom - PANORAMA_3D_HOME_CAMERA.zoom) > 0.005
     || Math.hypot(camera.panX, camera.panY) > 12;
 
-  const zoomText = camera.zoom.toFixed(1);
+  const zoomText = String(Math.round(camera.zoom * 100));
   const zoomStageLabel =
     frame.zoomStage === 'out'
       ? t('studio.v4.zoomOutLabel', { zoom: zoomText })
@@ -1677,7 +1681,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   position: 'absolute',
                   top: 48,
                   right: 14,
-                  bottom: 44,
+                  bottom: 54,
                   width: 300,
                   borderRadius: radius.surface,
                   backgroundColor: 'rgba(7, 13, 27, 0.90)',
@@ -1694,7 +1698,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   position: 'absolute',
                   left: 10,
                   right: 10,
-                  bottom: 46,
+                  bottom: 54,
                   maxHeight: Math.round(height * 0.46),
                   borderRadius: radius.surface,
                   backgroundColor: 'rgba(7, 13, 27, 0.92)',
@@ -2144,7 +2148,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               flexDirection: 'row',
               alignItems: 'center',
               gap: 5,
-              height: 28,
+              height: 36,
               paddingHorizontal: 11,
               borderRadius: radius.pill,
               backgroundColor: 'rgba(14, 34, 64, 0.88)',
@@ -2153,7 +2157,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               ...webGlassStyle,
             }}
           >
-            <Ionicons name="planet-outline" size={13} color="#7DD3FC" />
+            <Ionicons name="scan-outline" size={16} color="#7DD3FC" />
             <Text style={{ fontSize: 11.5, fontWeight: '600', color: '#E0F2FE' }}>{t('studio.panoramaResetView')}</Text>
           </Pressable>
         )}
@@ -2163,7 +2167,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             flexDirection: 'row',
             alignItems: 'center',
             gap: 2,
-            height: 28,
+            height: 36,
             paddingHorizontal: 4,
             borderRadius: radius.pill,
             backgroundColor: 'rgba(6, 12, 24, 0.78)',
@@ -2176,22 +2180,27 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             testID="panorama-zoom-out"
             accessibilityRole="button"
             accessibilityLabel={t('studio.canvasZoomOut')}
-            onPress={() => stepZoom(1 / 1.28)}
-            style={{ width: 22, height: 22, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' }}
+            disabled={camera.zoom <= PANORAMA_3D_ZOOM_MIN}
+            onPress={() => stepZoom(1 / 1.25)}
+            style={{ width: 34, height: 34, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' }}
           >
-            <Ionicons name="remove" size={13} color="#CBD5E1" />
+            <Ionicons name="remove" size={16} color={camera.zoom <= PANORAMA_3D_ZOOM_MIN ? '#64748B' : '#CBD5E1'} />
           </Pressable>
-          <Text testID="panorama-zoom-stage" style={{ fontSize: 10.5, fontWeight: '600', color: '#CBD5E1', paddingHorizontal: 5 }}>
+          <Pressable testID="panorama-fit" accessibilityRole="button" accessibilityLabel={t('studio.canvasZoomFit')}
+            onPress={resetToFullPanorama} style={{ minHeight: 34, alignItems: 'center', justifyContent: 'center' }}>
+            <Text testID="panorama-zoom-stage" style={{ fontSize: 12, fontVariant: ['tabular-nums'], fontWeight: '600', color: '#CBD5E1', paddingHorizontal: 5 }}>
             {zoomStageLabel}
           </Text>
+          </Pressable>
           <Pressable
             testID="panorama-zoom-in"
             accessibilityRole="button"
             accessibilityLabel={t('studio.canvasZoomIn')}
-            onPress={() => stepZoom(1.28)}
-            style={{ width: 22, height: 22, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' }}
+            disabled={camera.zoom >= PANORAMA_3D_ZOOM_MAX}
+            onPress={() => stepZoom(1.25)}
+            style={{ width: 34, height: 34, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' }}
           >
-            <Ionicons name="add" size={13} color="#CBD5E1" />
+            <Ionicons name="add" size={16} color={camera.zoom >= PANORAMA_3D_ZOOM_MAX ? '#64748B' : '#CBD5E1'} />
           </Pressable>
         </View>
       </View>

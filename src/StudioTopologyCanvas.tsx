@@ -21,6 +21,7 @@ import {
   resolveStudioCorridorArtifacts,
   type StudioCorridorArtifact,
 } from './studio-hud-board-model';
+import { useStudioZoom } from './use-studio-zoom';
 import { useStudioFrame } from './use-studio-frame';
 import Svg, {
   Circle,
@@ -881,7 +882,6 @@ export default function StudioTopologyCanvas({
   const { t } = useTranslation();
   const gridId = useId().replace(/[^a-zA-Z0-9]/g, '') + 'grid';
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
-  const [manualScale, setManualScale] = useState<number | null>(null);
 
   const mapNames = useMemo(() => studioMapNames(source.allNodes), [source.allNodes]);
   const hasProgress = source.allNodes.some(n => n.member.progressMeasured);
@@ -917,7 +917,8 @@ export default function StudioTopologyCanvas({
     () => computeFitScale(topology.canvasWidth, topology.canvasHeight, viewport.width, viewport.height - 38),
     [topology.canvasWidth, topology.canvasHeight, viewport.width, viewport.height],
   );
-  const scale = manualScale ?? fitScale;
+  const zoom = useStudioZoom(viewport, { width: topology.canvasWidth, height: topology.canvasHeight }, fitScale, spacing.sm);
+  const { scale } = zoom;
   const scaledW = Math.round(topology.canvasWidth * scale);
   const scaledH = Math.round(topology.canvasHeight * scale);
   const zoomPct = Math.round(scale * 100);
@@ -946,15 +947,11 @@ export default function StudioTopologyCanvas({
     return out;
   }, [topology.canvasHeight]);
 
-  const adjustZoom = (delta: number) => {
-    setManualScale(prev => {
-      const base = prev ?? fitScale;
-      return Number(Math.max(1, Math.min(1.5, base + delta)).toFixed(2));
-    });
-  };
 
   return (
     <View
+      ref={zoom.surface}
+      {...zoom.native}
       testID="studio-topology-canvas"
       onLayout={e => {
         const { width, height } = e.nativeEvent.layout;
@@ -965,8 +962,11 @@ export default function StudioTopologyCanvas({
       style={{ flex: 1, backgroundColor: P.canvasBg, position: 'relative', overflow: 'hidden' }}
     >
       {/* Scrollable + auto-scaled deep-space topology stage */}
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }}>
+      <ScrollView ref={zoom.vertical} style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }}
+        scrollEventThrottle={16} onScroll={e => { zoom.offset.current.y = e.nativeEvent.contentOffset.y; }}>
         <ScrollView
+          ref={zoom.horizontal}
+          scrollEventThrottle={16} onScroll={e => { zoom.offset.current.x = e.nativeEvent.contentOffset.x; }}
           horizontal
           contentContainerStyle={{
             flexGrow: 1,
@@ -1339,31 +1339,33 @@ export default function StudioTopologyCanvas({
           testID="studio-zoom-out"
           accessibilityRole="button"
           accessibilityLabel={t('studio.canvasZoomOut')}
-          disabled={scale <= 1}
-          onPress={() => adjustZoom(-0.1)}
-          style={{ paddingHorizontal: 4 }}
+          disabled={scale <= zoom.min}
+          onPress={() => zoom.step(1 / 1.2)}
+          style={{ width: 32, height: 32, justifyContent: 'center', alignItems: 'center' }}
         >
-          <Ionicons name="remove-outline" size={14} color={scale <= 1 ? P.textMuted : P.textSecondary} />
+          <Ionicons name="remove-outline" size={14} color={scale <= zoom.min ? P.textMuted : P.textSecondary} />
         </Pressable>
         <Pressable
           testID="studio-zoom-fit"
           accessibilityRole="button"
           accessibilityLabel={t('studio.canvasZoomFit')}
-          onPress={() => setManualScale(null)}
+          onPress={zoom.fit}
+          style={{ flexDirection: 'row', alignItems: 'center', minHeight: 32, gap: 4 }}
         >
           <Text fixedSize style={{ color: P.textBright, fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] }}>
             {zoomPct}%
           </Text>
+          <Ionicons name="scan-outline" size={14} color={P.textSecondary} />
         </Pressable>
         <Pressable
           testID="studio-zoom-in"
           accessibilityRole="button"
           accessibilityLabel={t('studio.canvasZoomIn')}
-          disabled={scale >= 1.5}
-          onPress={() => adjustZoom(0.1)}
-          style={{ paddingHorizontal: 4 }}
+          disabled={scale >= zoom.max}
+          onPress={() => zoom.step(1.2)}
+          style={{ width: 32, height: 32, justifyContent: 'center', alignItems: 'center' }}
         >
-          <Ionicons name="add-outline" size={14} color={P.textSecondary} />
+          <Ionicons name="add-outline" size={14} color={scale >= zoom.max ? P.textMuted : P.textSecondary} />
         </Pressable>
         {viewport.width >= 600 && (
           <Text fixedSize style={{ color: P.textSecondary, fontSize: 11, paddingLeft: 4 }}>

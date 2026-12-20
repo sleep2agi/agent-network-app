@@ -9,6 +9,7 @@ import { useTranslation } from './i18n-react';
 import { STUDIO_PALETTE as P } from './studio-palette';
 import type { ObservedExecution } from './execution-counts';
 import './i18n-execution-counts';
+import './i18n-studio';
 
 const W = P.workspace;
 export function StudioExecutionCount({ value, team, onNode }: {
@@ -18,7 +19,7 @@ export function StudioExecutionCount({ value, team, onNode }: {
   const safe = useModalSafePadding('overlay');
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
-  const scope = [team || (!value.restricted && t('executionCounts.network')), value.restricted && t('executionCounts.visible')]
+  const scope = [team || (!value.restricted && t('studio.orgAll')), value.restricted && t('executionCounts.visible')]
     .filter(Boolean).join(' · ');
   const metrics = [
     { label: t('executionCounts.active'), n: value.executing, color: W.success },
@@ -58,7 +59,7 @@ export function StudioExecutionCount({ value, team, onNode }: {
               <Text style={s.caption}>{item.label}</Text>
             </View>)}
           </View>
-          <Text style={[s.caption, { color: W.label }]}>{t('executionCounts.nodes')}</Text>
+          <Text style={[s.caption, { color: W.label }]}>{t('studio.executingPeople')}</Text>
           <FlatList data={nodes} keyExtractor={row => JSON.stringify([row.alias, row.node_id])}
             style={{ flexGrow: 0, flexShrink: 1 }} initialNumToRender={10}
             ListEmptyComponent={<Text style={s.caption}>{t('executionCounts.none')}</Text>}
