@@ -10,6 +10,7 @@ import {
   buildEmployeeInspectorData,
   buildSafeScreenPageUrl,
   buildStudioHandoffFeed,
+  studioHandoffPreview,
   buildStudioHourlyPulse,
   checkStudioCopyRedlines,
   computeBoardFilterCounts,
@@ -148,6 +149,24 @@ test('8-hour pulse chart dynamically computes buckets and marks peak hour withou
 
   const feed = buildStudioHandoffFeed({ liveFlowEvents: liveEvents, externalSnapshot: null });
   assert.equal(feed.length, 3);
+});
+
+test('short handoff list groups adjacent receipts, and preserves direction, results and gaps', () => {
+  const event = {
+    id: 'a', fromLabel: 'Tester', toLabel: 'QA', sourceId: 'a', targetId: 'b',
+    phase: 'seen' as const, action: 'dispatch' as const, summary: '', rawAt: '2026-12-20T09:10:00Z', timeLabel: '09:10',
+  };
+  const other = { ...event, id: 'b', rawAt: '2026-12-20T09:09:00Z' };
+  const events = [event, other, { ...other, id: 'c', summary: 'Test login' }, { ...other, id: 'd', sourceId: 'b', targetId: 'a' }];
+  const preview = studioHandoffPreview(events);
+  assert.deepEqual(preview.map(row => [row.event.id, row.count]), [['a', 2], ['c', 1], ['d', 1]]);
+  assert.equal(events.length, 4);
+  for (const changed of [{ rawAt: '2026-12-20T09:04:00Z' }, { rawAt: 'bad date' }, { sourceId: undefined }, { phase: 'reply' as const }]) {
+    assert.equal(studioHandoffPreview([event, { ...other, ...changed }]).length, 2);
+  }
+  for (const phase of ['delivery', 'failed'] as const) {
+    assert.equal(studioHandoffPreview([{ ...event, phase }, { ...other, phase }]).length, 2);
+  }
 });
 
 test('screen preview modal strictly validates commit against page.revisions and auto-switches on page update events', () => {

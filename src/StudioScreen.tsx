@@ -170,6 +170,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   const showPanorama = isAllOrg && !data.externalSnapshot && allViewMode === 'panorama';
   const queryText = showPanorama ? panoramaSearch : topSearch;
   const setQueryText = showPanorama ? setPanoramaSearch : setTopSearch;
+  const teamNames = useMemo(() => new Map(data.orgOptions.filter(option => !option.isAll)
+    .map(option => [option.id, option.name])), [data.orgOptions]);
   const teamMatches = useMemo(() => findStudioTeams(data.orgOptions, queryText, data.selectedOrgId),
     [data.orgOptions, queryText, data.selectedOrgId]);
   const { parent, groupTargets, peers } = useMemo(() => studioTeamLinks(data.orgData, data.selectedOrgId, topology.groups),
@@ -944,6 +946,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
             <StudioRightHud
               key={data.selectedOrgId + ':' + (selectedMemberId ?? 'live')}
               team={isAllOrg ? null : data.selectedOrg}
+              teamNames={teamNames}
               peers={peers}
               onEnterTeam={openTeam}
               width={side}
@@ -960,6 +963,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               externalSnapshot={data.externalSnapshot}
               selectedMemberId={selectedMemberId}
               onSelectMember={handleSelectMember}
+              onLocateMember={chooseNode}
               onSelectBoardCard={handleSelectBoardCard}
               onOpenScreenPreview={handleOpenScreenPreview}
             />

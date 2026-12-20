@@ -71,6 +71,29 @@ export interface StudioHandoffEntry {
   commitHint?: string;
 }
 
+/** Keep adjacent, indistinguishable receipts together only in the short preview.
+ * The full feed, timestamps, action counts and animation source remain untouched. */
+export function studioHandoffPreview(events: readonly StudioHandoffEntry[]) {
+  const groups: Array<{ event: StudioHandoffEntry; count: number }> = [];
+  for (const event of events) {
+    const last = groups[groups.length - 1];
+    const prev = last?.event;
+    if (prev && event.sourceId && event.targetId &&
+        prev.sourceId === event.sourceId && prev.targetId === event.targetId &&
+        prev.phase === event.phase && prev.summary === event.summary &&
+        prev.phase !== 'failed' && prev.phase !== 'delivery') {
+      const delta = Date.parse(prev.rawAt) - Date.parse(event.rawAt);
+      if (delta >= 0 && delta <= 5 * 60_000) {
+        last.count++;
+        continue;
+      }
+    }
+    if (groups.length === 3) break;
+    groups.push({ event, count: 1 });
+  }
+  return groups;
+}
+
 export interface StudioInspectorCollaborator {
   nodeId: string;
   displayName: string;
@@ -405,7 +428,7 @@ export function buildStudioHandoffFeed(input: {
       toLabel: flow.toName || flow.toId || (flow.returned ? 'hub' : 'node'),
       phase: handoffPhase(ev.status, flow.returned && Boolean(firstDeliv)),
       action,
-      summary: ev.reply_preview || firstDeliv?.label || ev.message_preview || ev.status,
+      summary: ev.reply_preview || firstDeliv?.label || ev.message_preview || '',
       timeLabel: formatShortTime(rawAt, input.tzOffsetMinutes),
       rawAt,
     });
@@ -631,7 +654,7 @@ export function buildEmployeeInspectorData(input: {
     records.push({
       id: `hub-${ev.task_id}`,
       kind: classifyFeedAction(ev.status, ev.status, Boolean(firstDeliv)),
-      summary: ev.reply_preview || firstDeliv?.label || ev.message_preview || ev.status,
+      summary: ev.reply_preview || firstDeliv?.label || ev.message_preview || '',
       peerLabel: isFrom ? (ev.to_name || ev.to_node_id || 'node') : (ev.from_name || ev.from_node_id || 'hub'),
       timeLabel: formatShortTime(ev.completed_at || ev.created_at),
     });

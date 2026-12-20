@@ -33,7 +33,10 @@ try {
         return { ok: true, nodes: nodes.filter(n => url.pathname.includes('/' + n.department_id + '/')) };
       }
       if (url.pathname === '/api/nodes') return { ok: true, nodes };
-      if (url.pathname === '/api/status') return { ok: true, sessions: [] };
+      if (url.pathname === '/api/status') return { ok: true, sessions: [
+        { node_id: 'n1', alias: 'MES-Display', status: 'working', task: 'Verify status display' },
+        { node_id: 'n2', alias: 'MES-UI', status: 'idle', task: 'Previous task' },
+      ] };
       if (url.pathname === '/api/org/live-flow') return { ok: true, events: window.liveTransfers, edges: [] };
     };
   });
@@ -41,6 +44,9 @@ try {
   await page.waitForFunction(() => !!window.__anetLayoutSweep);
   await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'studio' }));
   await id('studio-panorama-canvas').waitFor();
+  await id('studio-working-n1').waitFor();
+  assert.match(await id('studio-working-now').innerText(), /Verify status display/);
+  assert.doesNotMatch(await id('studio-working-now').innerText(), /Previous task/);
   const stage = id('panorama-zoom-stage');
   await id('panorama-zoom-in').click();
   await id('panorama-zoom-in').click();
@@ -101,11 +107,28 @@ try {
   await publish({ status: 'working', task_id: 'next' }, 'seen');
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await id('studio-transfer-seen').count(), 0);
+  await id('studio-working-n1').click();
+  await id('studio-inspector-drawer').waitFor();
+  assert.match(await id('studio-inspector-drawer').innerText(), /MES-Display/);
+  await id('studio-inspector-back').click();
+  await page.evaluate(() => {
+    window.liveTransfers = ['one', 'two'].map(task_id => ({
+      ...window.liveTransfers[0], status: 'delivered', task_id, message_preview: '',
+    }));
+  });
+  await id('studio-refresh').click();
+  await id('studio-handoffs-expand').waitFor();
+  assert.match(await id('studio-hud-stream').innerText(), /×2/);
+  assert.doesNotMatch(await id('studio-hud-stream').innerText(), /delivered/);
+  await id('studio-handoffs-expand').click();
+  await id('studio-event-hub-one').waitFor();
+  await id('studio-event-hub-two').waitFor();
   await id('studio-node-n1').click();
   assert((await id('studio-inspector-drawer').innerText()).includes('MES-Display'));
   await id('studio-inspector-back').click();
   await id('studio-peer-qa').click();
   await id('studio-node-n4').waitFor();
+  assert.equal(await id('studio-working-n1').count(), 0);
   assert.equal(await nodes.count(), 2);
   assert.equal(await id('studio-hud-screens-unauthorized').count(), 0);
   assert.deepEqual(await page.evaluate(() => [...new Set(window.teamScopes)]), ['plant']);

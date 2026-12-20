@@ -437,6 +437,13 @@ function renderObservatoryCanvas2D(
       ctx.arc(ps.x, ps.y, drawR * 0.65, 0, 2 * Math.PI);
       ctx.fill();
     }
+    if (s.visualStatus === 'working') {
+      ctx.strokeStyle = '#6EE7B7';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(ps.x, ps.y, drawR + 4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     if (s.visualStatus === 'offline') {
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.58)';
       ctx.lineWidth = 0.9;
@@ -1377,14 +1384,18 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               const hot = !selOverlay.active && baseFocus.active && baseFocus.highlightedNodeIds.has(ps.star.nodeId);
               const dimMult = !selOverlay.active && baseFocus.isHoverOnly && !hot ? 0.92 : 1;
               return (
+                <G key={ps.star.nodeId}>
+                {ps.star.visualStatus === 'working' && (
+                  <Circle cx={ps.x} cy={ps.y} r={ps.r + 4} stroke="#6EE7B7" strokeWidth={1.4} fill="none" opacity={ps.alpha * dimMult} />
+                )}
                 <Circle
-                  key={ps.star.nodeId}
                   cx={ps.x}
                   cy={ps.y}
                   r={ps.r}
                   fill={starCoreColor(ps.star.visualStatus, ps.star.domainTint)}
                   opacity={ps.alpha * dimMult}
                 />
+                </G>
               );
             })}
             {frame.domains.filter(d => d.showLabel).map(d => (
