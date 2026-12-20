@@ -1999,6 +1999,7 @@ export type TaskPriority = 'high' | 'normal' | 'low';
 
 export interface SendTaskResponse {
   ok: true;
+  voice_control_v1?: boolean;
   task_id?: string;
   message_id?: string;
   queued?: boolean;
@@ -2137,9 +2138,33 @@ export const sendTask = async (
 };
 
 /** An explicit handoff to a node in this network must never retry a same-name alias elsewhere. */
-export function sendTaskInCurrentNetwork(cfg: HubConfig, to: string, content: string, clientId: string) {
+export function sendTaskInCurrentNetwork(cfg: HubConfig, to: string, content: string, clientId: string, voiceTargetId?: string) {
   if (!cfg.networkId) throw new Error('network_required');
-  return sendTaskOnce({ ...cfg }, to, content, undefined, 'normal', clientId, cfg.networkId);
+  return sendTaskOnce({ ...cfg }, to, content, undefined, 'normal', clientId, cfg.networkId, { voiceTargetId });
+}
+
+// This operation is never replayed or translated to a generic chat command.
+// If a worker might have consumed it, the user must check the task first.
+export async function controlVoiceTask(cfg: HubConfig, command: {
+  task_id: string; node_id: string; thread_id: string; turn_id: string;
+  operation: 'steer' | 'interrupt'; request_id: string; text: string;
+}, signal: AbortSignal): Promise<'applied' | 'changed' | 'unknown'> {
+  if (!cfg.networkId || signal.aborted) return 'changed';
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  signal.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(cancel, 11000);
+  try {
+    const response = await appFetch(`${cfg.serverUrl}/api/voice/control`, {
+      method: 'POST', headers: headers(cfg), signal: controller.signal,
+      body: JSON.stringify({ ...command, network_id: cfg.networkId }),
+    });
+    const body = await response.json().catch(() => null);
+    if (response.status === 200 && body?.ok === true && body.result === 'applied') return 'applied';
+    if ([400, 401, 403, 404].includes(response.status) || (response.status === 409 && body?.result === 'changed')) return 'changed';
+    return 'unknown';
+  } catch { return 'unknown'; }
+  finally { clearTimeout(timer); signal.removeEventListener('abort', cancel); }
 }
 
 const sendTaskOnce = async (
@@ -2151,7 +2176,7 @@ const sendTaskOnce = async (
   clientRequestId: string,
   /** 这一次发送用的网络(目标 alias 所在网络)。给了就用它,不动 cfg.networkId。 */
   networkOverride?: string,
-  extraMeta?: { localAttachments?: readonly Partial<TaskAttachment>[] },
+  extraMeta?: { localAttachments?: readonly Partial<TaskAttachment>[]; voiceTargetId?: string },
 ): Promise<SendTaskResponse> => {
   const started = Date.now();
   const dreqAt = dreqCreatedAt(clientRequestId);
@@ -2209,7 +2234,7 @@ const sendTaskOnce = async (
         const metaLocalAttachments = normalizeMetaLocalAttachments(
           extraMeta?.localAttachments ?? attachments,
         );
-        const res = await appFetch(`${cfg.serverUrl}/api/task`, {
+        const res = await appFetch(extraMeta?.voiceTargetId ? `${cfg.serverUrl}/api/voice/tasks` : `${cfg.serverUrl}/api/task`, {
           method: 'POST',
           headers: headers(cfg),
           signal: ctrl.signal,
@@ -2222,6 +2247,7 @@ const sendTaskOnce = async (
             meta: {
               source: 'dashboard-chat',
               client_request_id: clientRequestId,
+              ...(extraMeta?.voiceTargetId ? { voice_target_id: extraMeta.voiceTargetId } : {}),
               ...(metaLocalAttachments.length ? { local_attachments: metaLocalAttachments } : {}),
             },
             ...(attachments?.length ? { attachments } : {}),
