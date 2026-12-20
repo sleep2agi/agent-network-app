@@ -355,6 +355,32 @@ function pack(source: StudioTopologyLayout, width: number, height: number): {
   if (!groups.length || source.allNodes.length > 24 || !width || !height) {
     return { scene: source, cols: 0, rows: 0, colGap: gap, rowGap: gap, groupColMap: new Map() };
   }
+  // A team of peers should occupy the work area, even without a commander.
+  // Route real handoffs against the same node bounds as larger teams.
+  if (!hub && groups.length === 1 && groups[0].nodes.length > 0 && groups[0].nodes.length <= 6 && width >= 420 && height >= 260) {
+    const group = groups[0];
+    const count = group.nodes.length;
+    const perRow = Math.min(count, width >= 615 ? 3 : 2);
+    const lines = Math.ceil(count / perRow);
+    const cellW = Math.min(265, Math.floor((width - 2 * margin - 24) / perRow));
+    const cellH = Math.min(218, Math.max(150, Math.floor((height - 2 * margin - header - 32) / lines)));
+    const groupW = perRow * cellW + 24;
+    const groupH = lines * cellH + header + 32;
+    const nodes = group.nodes.map((n, i) => {
+      const row = Math.floor(i / perRow);
+      const onRow = Math.min(perRow, count - row * perRow);
+      const cx = margin + (groupW - onRow * cellW) / 2 + (i % perRow + 0.5) * cellW;
+      const nodeW = Math.min(184, cellW - 18);
+      const y = margin + header + 16 + row * cellH + Math.floor((cellH - 146) / 2);
+      return { ...n, x: cx - nodeW / 2, y, width: nodeW, height: 146,
+        cx, cy: y + 16 + Math.round(studioPortrait(146) / 2) };
+    });
+    return {
+      scene: { ...source, canvasWidth: groupW + 2 * margin, canvasHeight: groupH + 2 * margin, allNodes: nodes,
+        groups: [{ ...group, x: margin, y: margin, width: groupW, height: groupH, nodes }] },
+      cols: 1, rows: 1, colGap: gap, rowGap: gap, groupColMap: new Map([[group.id, 0]]),
+    };
+  }
   const cols = groups.length < 3 ? 1 : Math.min(4, Math.ceil(groups.length / 2));
   const rows = Math.ceil(groups.length / cols);
 

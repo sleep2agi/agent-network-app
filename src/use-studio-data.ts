@@ -2,7 +2,7 @@
 // Connects directly to CommHub department/node/status/requirement/live-flow APIs with
 // resilient network resolution, lightweight `?light=1` status polling, unscoped fallback,
 // and optional external snapshot adapters that degrade gracefully to generic CommHub mode.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   fetchHubNodes,
   fetchScopedStatus,
@@ -438,7 +438,8 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     networkId: resolvedNetworkId ?? cfg.networkId,
   }), [selectedOrg.id, selectedOrg.name, selectedOrg.pathLabel, resolvedNetworkId, cfg.networkId]);
 
-  useEffect(() => {
+  // Drop the previous scope before the new title and map can paint together.
+  useLayoutEffect(() => {
     setDeptNodeIds(null);
     setDegradedByNodeId(null);
     setDeptRequirements(null);

@@ -377,6 +377,9 @@ function pickCommander(
   });
   if (byRole) return byRole;
 
+  // Within a leaf department, message volume and list order confer no hierarchy.
+  if (selectedDept && !orgData?.departments.some(d => d.parent_id === selectedDept.id)) return null;
+
   let best: StudioMember | null = null;
   let bestOut = -1;
   for (const m of members) {

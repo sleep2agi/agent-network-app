@@ -5,6 +5,7 @@ import { useStudioFrame } from './use-studio-frame';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { studioStreamLabel } from './i18n-studio';
+import { studioMemberLabel } from './studio-team-navigation';
 import { StudioOpenArcAvatar } from './StudioTopologyCanvas';
 import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { StudioTopologyLayout } from './studio-canvas-model';
@@ -37,6 +38,9 @@ export interface StudioRightHudProps {
   wide: boolean;
   degraded: boolean;
   orgLabel: string;
+  team?: { id: string; name: string } | null;
+  peers?: readonly { id: string; name: string }[];
+  onEnterTeam?: (id: string) => void;
   topology: StudioTopologyLayout;
   requirements: readonly StudioRequirementItem[];
   liveFlowEvents: readonly OrgLiveFlowEvent[];
@@ -219,6 +223,9 @@ export default function StudioRightHud({
   externalStatus = 'idle',
   onRetryExternal,
   orgLabel,
+  team,
+  peers = [],
+  onEnterTeam,
   topology,
   requirements,
   liveFlowEvents,
@@ -339,11 +346,12 @@ export default function StudioRightHud({
             }}
           >
             <StudioOpenArcAvatar
-              alias={node.alias}
+              alias={studioMemberLabel(node.member)}
               avatarUrl={node.member.avatarUrl}
               size={74}
               strokeWidth={4.5}
               progressPct={node.progressPct}
+              progressMeasured={node.member.progressMeasured}
               tone={node.tone}
               isFaulted={node.isFaulted}
               isSelected
@@ -354,9 +362,11 @@ export default function StudioRightHud({
                 <Text style={{ color: P.textBright, fontSize: 15, fontWeight: '600' }} numberOfLines={1}>
                   {node.displayName}
                 </Text>
+                {node.member.code && (
                 <View style={{ paddingHorizontal: 6, paddingVertical: 1, borderRadius: radius.mark, backgroundColor: P.cyanSoft, borderWidth: 1, borderColor: P.cyanBorder }}>
                   <Text style={{ color: P.cyan, fontSize: 11, fontWeight: '600' }}>{node.code}</Text>
                 </View>
+                )}
               </View>
               <Text style={{ color: P.textSecondary, fontSize: 11 }} numberOfLines={1}>
                 {[inspector.groupName, node.member.role, node.member.runtime].filter(Boolean).join(' · ') || node.alias}
@@ -368,7 +378,7 @@ export default function StudioRightHud({
                     ? studioStreamLabel(node.member.faultReason) ?? `${t('studio.nodeFaulted')}${node.member.faultReason ? ` · ${node.member.faultReason}` : ''}`
                     : node.isWorkingLive
                       ? t('studio.nodeWorkingLive')
-                      : node.statusLine}
+                      : node.member.statusDetail || t(node.member.status === 'online' ? 'studio.nodeStatusOnline' : 'studio.nodeStatusIdle')}
                 </Text>
               </View>
             </View>
@@ -499,6 +509,7 @@ export default function StudioRightHud({
 
   // ── Mode A: Persistent Dark Tactical Live HUD (Default) ──
   const showCommits = externalSnapshot?.pulseUnit === 'commits';
+  const showPeople = team && !externalSnapshot && requirements.length === 0;
   const ledgerCells = externalSnapshot
     ? [
       { key: 'commits', label: t('studio.hudCommits'), value: String(externalSnapshot.totalCommits ?? '—') },
@@ -516,7 +527,11 @@ export default function StudioRightHud({
         }]
         : []),
     ]
-    : [
+    : showPeople ? [
+      { key: 'members', label: t('studio.teamMembers'), value: String(metrics.totalMembers) },
+      { key: 'ready', label: t('studio.teamReady'), value: String(Math.max(0, metrics.onlineCount - metrics.workingCount)) },
+      { key: 'working', label: t('studio.nodeWorkingLive'), value: String(metrics.workingCount) },
+    ] : [
       { key: 'online', label: t('studio.hudOnline'), value: wide && width < 400 ? String(metrics.onlineCount) : `${metrics.onlineCount}/${metrics.totalMembers}` },
       { key: 'active', label: t('studio.hudActiveReqs'), value: String(metrics.activeItems) },
       { key: 'done', label: t('studio.hudDoneReqs'), value: String(metrics.doneItems) },
@@ -535,7 +550,7 @@ export default function StudioRightHud({
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <Text style={{ color: P.textBright, fontSize: 13, fontWeight: '600' }}>
-            {t(externalSnapshot ? 'studio.hudDeliveryTitle' : 'studio.hudTitle')}
+            {t(externalSnapshot ? 'studio.hudDeliveryTitle' : team ? 'studio.teamOverview' : 'studio.hudTitle')}
           </Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: degraded ? W.attention : W.success }} />
@@ -578,6 +593,7 @@ export default function StudioRightHud({
       </View>
 
       {/* Eight-hour activity */}
+      {(!team || pulse.totalEvents > 0) && (
       <View
         testID="studio-hud-pulse"
         style={glassCardStyle}
@@ -639,6 +655,28 @@ export default function StudioRightHud({
           <Ionicons name="pulse-outline" size={14} color={W.secondary} />
         </View>
       </View>
+      )}
+
+      {peers.length > 1 && onEnterTeam && (
+        <View testID="studio-other-teams" style={glassCardStyle}>
+          <Text style={{ color: P.textBright, fontSize: 13, fontWeight: '600' }}>{t('studio.otherGroups')}</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5 }}>
+            {peers.map(group => {
+              const active = group.id === team?.id;
+              return (
+                <Pressable key={group.id} testID={`studio-peer-${group.id}`} accessibilityRole="button"
+                  disabled={active} accessibilityState={{ selected: active }} onPress={() => onEnterTeam(group.id)}
+                  style={({ pressed }) => ({ flexBasis: '48%', gap: 4, flexDirection: 'row', alignItems: 'center', minHeight: 36,
+                    borderWidth: 1, borderColor: active ? P.cyanBorder : P.borderSubtle, paddingHorizontal: 9,
+                    backgroundColor: active || pressed ? P.cyanSoft : P.insetBg, borderRadius: radius.item })}>
+                  <Text numberOfLines={1} style={{ flex: 1, color: active ? P.cyan : P.text, fontSize: 12 }}>{group.name}</Text>
+                  <Ionicons name={active ? 'checkmark' : 'chevron-forward'} size={13} color={active ? P.cyan : P.textMuted} />
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      )}
 
       {/* Card 3: Real Live Dual-Screen Output (MES mode) / Explicit Status / Refined 2x2 Org & Service Status Cards */}
       {dualScreens.length > 0 ? (
