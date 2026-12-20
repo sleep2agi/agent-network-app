@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
-import { cancelQueuedDelivery, type HubConfig, type QueueActionResult } from './api';
+import { cancelQueuedDelivery, fetchScopedStatus, replaceQueuedDelivery, type HubConfig, type QueueActionResult } from './api';
 import { Ionicons } from './icons';
-import { Text } from './ui-text';
+import { Text, TextInput } from './ui-text';
 import { colors, radius, spacing, type as typeScale, weight } from './theme';
-import { queueClock, queueDisplay, type TaskQueueReceipt } from './task-queue-receipt';
+import { parseHubTimestampMs } from './chat-waiting-stage';
+import { idleRecipients, type Recipient, queueClock, queueDisplay, type TaskQueueReceipt } from './task-queue-receipt';
 import { t } from './i18n';
 import './i18n-chat';
 import { useTranslation } from './i18n-react';
 
 type Props = {
   cfg: HubConfig; taskId: string; original?: string; queue: TaskQueueReceipt; foreground: boolean; canAct: boolean;
+  replacement?: Recipient & { content: string; network: string; expires: string };
   refresh: () => Promise<unknown>;
 };
 
@@ -23,7 +25,88 @@ function action(label: string, run: () => void, testID: string, tone: 'danger' |
   );
 }
 
-export default function TaskQueueNotice({ cfg, taskId, queue, foreground, canAct, refresh, original }: Props) {
+function ReplacementActions({ cfg, taskId, queue, replacement: source, refresh, revision }: Props & {
+  revision: string; replacement: NonNullable<Props['replacement']>;
+}) {
+  const [targets, setTargets] = useState<Recipient[] | null>(null);
+  const [target, setTarget] = useState<Recipient | null>(null);
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(0);
+  const [state, setState] = useState<'fetchFailed' | 'loading' | 'working' | Awaited<ReturnType<typeof replaceQueuedDelivery>> | null>(null);
+  const busy = useRef(false);
+  const request = useRef(0);
+  const canTransfer = queue.actions?.includes('transfer');
+  const valid = () => (parseHubTimestampMs(source.expires) ?? 0) > Date.now();
+  async function choose() {
+    if (!canTransfer || busy.current) return;
+    if (!valid()) { setState('changed'); return; }
+    const attempt = ++request.current;
+    setState('loading');
+    try {
+      const data = await fetchScopedStatus({ ...cfg, networkId: source.network });
+      if (attempt !== request.current) return;
+      setTargets(idleRecipients(data.sessions, source.network, source));
+      setState(null);
+    } catch {
+      if (attempt === request.current) setState('fetchFailed');
+    }
+  }
+  async function send() {
+    if (!target || busy.current) return;
+    if (!valid()) { setState('changed'); return; }
+    const move = source.node_id !== target.node_id;
+    if (move && !canTransfer) return;
+    busy.current = true;
+    setState('working');
+    const result = await replaceQueuedDelivery(cfg, taskId, revision, move ? target.node_id : undefined);
+    setState(result);
+    await refresh().catch(() => {});
+    busy.current = false;
+  }
+  const hint = (s: string) => <Text accessibilityLiveRegion="polite" style={{ color: colors.textSecondary,
+    fontSize: typeScale.small, lineHeight: 20, marginTop: spacing.sm }}>{s}</Text>;
+  const buttons = (children: React.ReactNode) => <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.sm }}>{children}</View>;
+  const back = action(t('chat.queue.back'), () => {
+    request.current++; setTarget(null); setTargets(null); setSearch(''); setPage(0); setState(null);
+  }, 'return', 'quiet');
+  if (state) return <>{hint(t('chat.queue.' + state))}{state === 'loading' || state === 'fetchFailed' ? back : null}</>;
+  if (target) return <>
+    <Text style={{ color: colors.text, fontSize: typeScale.body, fontWeight: weight.strong }}>
+      {t('chat.queue.sendTo', { name: target.alias })}
+    </Text>
+    <Text selectable style={{ fontSize: typeScale.body, lineHeight: 21, marginVertical: spacing.sm, color: colors.text }}>{source.content}</Text>
+    {hint(t('chat.queue.scope'))}
+    {buttons(<>{back}{action(t('chat.queue.sendOnce'), () => { void send(); }, 'send-once')}</>)}
+  </>;
+  if (targets) {
+    const matches = targets.filter(r => r.alias.toLowerCase().includes(search.trim().toLowerCase()));
+    return <>
+      {hint(t(!targets.length ? 'chat.queue.none' : 'chat.queue.choose'))}
+      {targets.length > 5 && <TextInput testID="task-queue-search" value={search} onChangeText={value => { setPage(0); setSearch(value); }}
+        autoCapitalize="none" autoCorrect={false} placeholder={t('chat.queue.search')} accessibilityLabel={t('chat.queue.search')}
+        placeholderTextColor={colors.textMuted} style={{ minHeight: 44, color: colors.text, fontSize: typeScale.body,
+          borderBottomColor: colors.border, borderBottomWidth: 1 }} />}
+      {matches.length === 0 && targets.length > 0 && hint(t('chat.queue.noMatch'))}
+      {matches.slice(page * 5, page * 5 + 5).map(r =>
+        <Pressable key={r.node_id} testID="task-queue-recipient" accessibilityRole="button" accessibilityLabel={r.alias}
+          onPress={() => setTarget(r)} style={({ pressed }) => ({ minHeight: 44, flexDirection: 'row', alignItems: 'center', opacity: pressed ? 0.6 : 1 })}>
+          <Text style={{ flex: 1, fontSize: typeScale.body, color: colors.text }}>{r.alias}</Text>
+          <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+        </Pressable>)}
+      {buttons(<>{back}
+        {page > 0 && action(t('chat.queue.previous'), () => setPage(page - 1), 'previous')}
+        {matches.length > page * 5 + 5 && action(t('chat.queue.more'), () => setPage(page + 1), 'more')}
+      </>)}
+    </>;
+  }
+  return buttons(<>
+    {action(t('chat.queue.retry'), () => setTarget(source), 'retry')}
+    {canTransfer ? action(t('chat.queue.transfer'), () => { void choose(); }, 'transfer') : null}
+  </>);
+}
+
+export default function TaskQueueNotice(props: Props) {
+  const { cfg, taskId, queue, foreground, canAct, refresh, original, replacement } = props;
   useTranslation();
   const [expanded, setExpanded] = useState(false);
   const [kept, setKept] = useState(false);
@@ -34,6 +117,9 @@ export default function TaskQueueNotice({ cfg, taskId, queue, foreground, canAct
   const busy = useRef(false);
   const view = queueDisplay(queue, Math.max(Date.now(), clock));
   const { removed, verify, cancellation } = view;
+  const outcome = removed && (queue.outcome === 'transferred' || queue.outcome === 'requeued') ? queue.outcome : null;
+  const revision = canAct && replacement && (!cfg.networkId || cfg.networkId === replacement.network) &&
+    (parseHubTimestampMs(replacement.expires) ?? 0) > Date.now() ? view.replacement : undefined;
   // Just update relative labels. No per-message network polling or retries.
   useEffect(() => {
     if (!foreground || removed || verify) return;
@@ -42,10 +128,10 @@ export default function TaskQueueNotice({ cfg, taskId, queue, foreground, canAct
     const id = setTimeout(() => setClock(Date.now()), next - now + 20);
     return () => clearTimeout(id);
   }, [foreground, removed, verify, queue.deadline_at, queue.next_update_at, clock]);
-  const title = removed ? (queue.reason === 'sender_limit' ? t('chat.queue.senderLimit') :
+  const title = outcome ? t('chat.queue.' + outcome) : removed ? (queue.reason === 'sender_limit' ? t('chat.queue.senderLimit') :
     queue.reason === 'queue_full' ? t('chat.queue.full') : t('chat.queue.held')) :
     verify ? t('chat.queue.verify') : queue.phase === 'waiting' ? t('chat.queue.waiting') : t('chat.queue.busy');
-  const detail = removed ? t('chat.queue.saved') : verify ? t('chat.queue.verifyHelp') : [
+  const detail = outcome ? t('chat.queue.once') : revision ? t(queue.actions?.includes('transfer') ? 'chat.queue.options' : 'chat.queue.retry') : removed ? t('chat.queue.saved') : verify ? t('chat.queue.verifyHelp') : [
     view.minutes ? t('chat.queue.elapsed', { n: view.minutes }) : t('chat.queue.justNow'),
     t(view.time === 'next' ? 'chat.queue.next' : 'chat.queue.deadline', { time: view.clock }),
   ].join(' · ');
@@ -83,9 +169,10 @@ export default function TaskQueueNotice({ cfg, taskId, queue, foreground, canAct
         <Ionicons name={show ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textMuted} />
       </Pressable>
       {show ? <>
-        <Text accessibilityLiveRegion="polite" style={{ fontSize: typeScale.body, lineHeight: 21, color: colors.textSecondary, marginBottom: spacing.sm }}>
+        {!revision && <Text accessibilityLiveRegion="polite" style={{ fontSize: typeScale.body, lineHeight: 21, color: colors.textSecondary, marginBottom: spacing.sm }}>
           {result ? t('chat.queue.' + result) : confirm && cancellation ? t('chat.queue.ask') : body}
-        </Text>
+        </Text>}
+        {revision && replacement ? <ReplacementActions {...props} revision={revision} replacement={replacement} /> : null}
         {diagnostic && original ? <Text selectable style={{ fontSize: typeScale.small, lineHeight: 19, color: colors.textSecondary }}>{original}</Text> : null}
         {result !== 'working' && <View style={{ flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: 1, borderTopColor: colors.border, columnGap: spacing.sm }}>
           {result || verify || removed || !canAct || !cancellation ? <>

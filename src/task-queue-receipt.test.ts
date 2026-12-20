@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { queueDisplay, readQueueReceipt, type TaskQueueReceipt } from './task-queue-receipt';
+import { idleRecipients, queueDisplay, readQueueReceipt, type TaskQueueReceipt } from './task-queue-receipt';
 import { resolveChatWaitingState } from './chat-waiting-stage';
 import { parseTaskStageEvent } from './reply-wake';
 
@@ -31,6 +31,17 @@ for (const extra of [
 ]) assert.equal(readQueueReceipt({ ...task, ...extra }), undefined);
 assert.equal(readQueueReceipt({ ...task, status: 'failed', result: 'test',
   queue: { ...receipt, phase: 'not_started' } })?.phase, 'not_started');
+const held: TaskQueueReceipt = { ...receipt, phase: 'not_started', actions: ['retry', 'transfer'] };
+assert.equal(queueDisplay(held, base).replacement, receipt.receipt_id);
+for (const extra of [{ outcome: 'transferred' }, { outcome: 'requeued' }, { guarded: false }, { actions: undefined },
+  { actions: 'retry' }, { phase: 'attention' }, { receipt_id: 'bogus' }]) {
+  assert.equal(queueDisplay({ ...held, ...extra } as TaskQueueReceipt, base).replacement, undefined);
+}
+const self = { alias: 'self', network_id: 'one', node_id: 'old', status: 'idle' };
+const other = { ...self, alias: 'another', node_id: 'two' };
+assert.deepEqual(idleRecipients([self, other, other, { ...other, status: 'busy', node_id: 'bad' },
+  { ...other, network_id: 'wrong', node_id: 'wrong' }, { ...other, node_id: null },
+  { ...other, node_id: 'old' }, { ...self, node_id: 'new' }], 'one', self), [{ alias: other.alias, node_id: 'two' }]);
 const event = { type: 'task_stage', task_id: 'q1', to: 'demo', status: 'running' };
 assert.equal(parseTaskStageEvent(event)?.queueChanged, undefined);
 const stage = parseTaskStageEvent({ ...event, queue: { ...receipt, ticket: 'never-render' } });

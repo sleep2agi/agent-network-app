@@ -38,8 +38,9 @@ export function groupNodeTasks(tasks: readonly HubTask[] | undefined | null, ali
     if (!t?.task_id) continue;
     const status = (t.status ?? '').toLowerCase();
     const isOpen = RUNNING_STATUSES.has(status) || QUEUED_STATUSES.has(status);
+    const receipt = !isOpen ? readQueueReceipt(t) : undefined;
     if (isOpen && isSelfTask(t, alias)) selfOpenTasks.push(t);
-    else if (isOpen || readQueueReceipt(t)?.phase === 'not_started') open.push(t);
+    else if (isOpen || (receipt?.phase === 'not_started' && !receipt.outcome)) open.push(t);
     else if (TERMINAL_STATUSES.has(status)) done.push(t);
   }
   const { running, queue } = partitionNodeTasks(open);

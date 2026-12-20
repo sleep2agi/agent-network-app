@@ -8,6 +8,8 @@ export interface TaskQueueReceipt {
   next_update_at?: string;
   waiting_ahead?: number;
   guarded?: true;
+  outcome?: 'requeued' | 'transferred';
+  actions?: ('retry' | 'transfer')[];
   receipt_id?: string;
   reason?: 'queue_full' | 'sender_limit' | 'timeout';
 }
@@ -39,6 +41,21 @@ export function readQueueReceipt(task: {
   return q;
 }
 
+export type Recipient = { alias: string; node_id: string };
+export function idleRecipients(
+  sessions: { alias: string; node_id?: string | null; network_id?: string | null; status: string }[],
+  network: string, previous: Recipient,
+): Recipient[] {
+  if (!network || !previous.node_id) return [];
+  const rows = new Map<string, Recipient>();
+  for (const row of sessions) {
+    if (row.network_id !== network || !row.node_id || !row.alias?.trim() || row.status !== 'idle' ||
+        row.node_id === previous.node_id || row.alias === previous.alias) continue;
+    rows.set(row.node_id, { alias: row.alias, node_id: row.node_id });
+  }
+  return Array.from(rows.values()).sort((a, b) => a.alias.localeCompare(b.alias));
+}
+
 export function queueClock(iso?: string): string {
   if (!iso) return '';
   const d = new Date(iso);
@@ -57,6 +74,7 @@ export function queueDisplay(q: TaskQueueReceipt, now: number) {
     /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(q.receipt_id) ? q.receipt_id : undefined;
   return {
     removed, verify, minutes, time, clock: queueClock(time === 'next' ? q.next_update_at : q.deadline_at),
+    replacement: removed && !q.outcome && Array.isArray(q.actions) && q.actions.includes('retry') ? revision : undefined,
     cancellation: !verify && !removed ? revision : undefined,
   };
 }

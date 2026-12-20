@@ -269,6 +269,7 @@ export interface OpencodeUsageSnapshot {
 }
 
 export interface HubTask {
+  network_id?: string | null;
   task_id?: string;
   from_node_id?: string | null;
   from_name?: string;
@@ -3333,6 +3334,27 @@ export type RecallTaskResult =
   | { ok: false; reason: 'already_terminal' | 'unsupported' | 'forbidden' | 'failed'; error: string };
 
 /** This action only cancels an unclaimed delivery. Never fall back to generic recall. */
+/** Original content and sender are loaded by the Hub. Never fall back to a normal send. */
+export async function replaceQueuedDelivery(cfg: HubConfig, taskId: string, receiptId: string, targetId?: string) {
+  if (!taskId || !receiptId || targetId === '') return 'changed';
+  const operation = targetId ? 'transfer' : 'retry';
+  const url = cfg.serverUrl.replace(/\/+$/, '') + '/api/tasks/' + encodeURIComponent(taskId) + '/queue/' + operation;
+  try {
+    const res = await withTimeout(signal => appFetch(url, {
+      method: 'POST', signal, headers: { Authorization: 'Bearer ' + cfg.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ receipt_id: receiptId, confirm: true, ...(targetId ? { target_node_id: targetId } : {}) }),
+    }));
+    const body = await res.json().catch(() => null);
+    if (res.ok && body?.ok === true && typeof body.task_id === 'string' && body.task_id && body.task_id !== taskId) {
+      return targetId ? 'transferred' : 'requeued';
+    }
+    if (res.status === 409) return 'changed';
+    if (res.status === 404 || res.status === 405) return 'unsupported';
+    if (res.status === 401 || res.status === 403) return 'forbidden';
+  } catch { /* A confirmation may have arrived even if its response was lost. */ }
+  return 'unverified';
+}
+
 export type QueueActionResult = 'cancelled' | 'changed' | 'unsupported' | 'forbidden' | 'unverified';
 export async function cancelQueuedDelivery(cfg: HubConfig, taskId: string, receiptId: string): Promise<QueueActionResult> {
   if (!taskId || !receiptId) return 'changed';
