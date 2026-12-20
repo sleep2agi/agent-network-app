@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
+  buildEdges,
   buildClusters,
   buildNarrowClusters,
   clusterHaloRadius,
@@ -195,4 +196,17 @@ test('desktop buildClusters stays unchanged and LiveOrgMapNative stacks title/su
   assert(src.includes("flexDirection: wide ? 'row' : 'column'"), 'narrow header must stack title and summary on two lines');
 });
 
-console.log(`${passed}/5 live-org mobile layout tests passed`);
+test('recent dispatches use UTC for SQLite stamps on a UTC+8 phone and ISO for older snapshots', () => {
+  const prior = process.env.TZ;
+  try {
+    process.env.TZ = 'Asia/Shanghai';
+    const { clusters } = buildNarrowClusters(prodDepts, prodAgents, null, 390, 512, { unassigned: '未归属', direct: '直属' });
+    const tasks = ['2026-12-20 10:00:01', '2026-12-20 09:59:59', '2026-12-20T10:00:02Z', 'bad'].map(created_at =>
+      ({ created_at, to_name: prodAgents[0].alias }));
+    assert.equal(buildEdges(tasks, clusters, Date.parse('2026-12-20T10:10:00Z'), 600_000, 200).total, 2);
+  } finally {
+    if (prior === undefined) delete process.env.TZ;
+    else process.env.TZ = prior;
+  }
+});
+console.log(`${passed}/6 live-org mobile layout tests passed`);

@@ -6,6 +6,8 @@
 //   方向 from→to；按 created_at 落窗；每条任务算一次；同一对只画一条；自环不画；to 不在图上丢弃。
 // 部门色相 hue(i, N) = 190 → 275（青蓝到蓝紫），按部门排序后的下标给，改名不换色。
 
+import { parseHubTime } from './time';
+
 export type LiveDept = { id: string; name: string; parent_id: string | null; sort?: number };
 export type LiveAgent = { alias: string; departmentId: string | null; online: boolean };
 export type LiveTask = { from_name?: string | null; to_name?: string | null; created_at?: string | null };
@@ -96,7 +98,7 @@ export function buildEdges(tasks: readonly LiveTask[], clusters: readonly Cluste
   const counts = new Map<string, number>();
   let total = 0; let oldestInWindow = true;
   for (const t of tasks) {
-    const at = t.created_at ? Date.parse(t.created_at) : NaN;
+    const at = parseHubTime(t.created_at ?? undefined)?.getTime() ?? NaN;
     if (!Number.isFinite(at)) continue;
     if (now - at > windowMs) { oldestInWindow = false; continue; }
     const to = t.to_name ? where.get(t.to_name) : undefined;
