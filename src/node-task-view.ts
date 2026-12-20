@@ -113,12 +113,13 @@ export function priorityPill(priority?: string): { label: string; tone: PillTone
 
 // admin 2026-11-19「这个任务的界面也很丑」：同一条定时任务每 3 分钟一行，一屏全是一模一样的内容。
 /** 相邻的「同一发件人 + 同样内容」合成一行，带上次数；保留最新那一条（rows 已按时间倒序）。 */
-export function collapseRepeats<T extends { from: string; content: string; summary: string }>(rows: readonly T[]): (T & { repeat: number })[] {
+export function collapseRepeats<T extends { from: string; content: string; summary: string; queue?: NodeTaskRow['queue'] }>(rows: readonly T[]): (T & { repeat: number })[] {
   const out: (T & { repeat: number })[] = [];
   const key = (r: T) => `${r.from}\u0000${(r.content || r.summary).replace(/\s+/g, ' ').trim().slice(0, 200)}`;
   for (const r of rows) {
     const last = out[out.length - 1];
-    if (last && key(last) === key(r)) { last.repeat++; continue; }
+    // A handoff and its identical retry can have different results.
+    if (last && !last.queue?.outcome && !r.queue?.outcome && key(last) === key(r)) { last.repeat++; continue; }
     out.push({ ...r, repeat: 1 });
   }
   return out;

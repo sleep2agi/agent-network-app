@@ -670,9 +670,10 @@ export const fetchStatus = async (cfg: HubConfig) => {
   return data;
 };
 
-/** Detached daemon management must not inherit the account's default network. */
-export const fetchScopedStatus = async (cfg: HubConfig) => {
-  const data = await get<{ sessions: Session[] }>(cfg, `/api/status?light=1${cfg.networkId ? `&network_id=${encodeURIComponent(cfg.networkId)}` : ''}`);
+/** The handoff picker needs stable IDs, excluded from ordinary light status. */
+export const fetchScopedStatus = async (cfg: HubConfig, opts?: { includeNodeId?: boolean }) => {
+  const ids = cfg.networkId && opts?.includeNodeId ? '&include_node_id=1' : '';
+  const data = await get<{ sessions: Session[] }>(cfg, `/api/status?light=1${cfg.networkId ? `&network_id=${encodeURIComponent(cfg.networkId)}` : ''}${ids}`);
   rememberSessions(cfg, data?.sessions);
   return data;
 };
