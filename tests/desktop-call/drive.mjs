@@ -113,7 +113,12 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
     if (setup) {
       await panel.getByText('还没启用语音识别').waitFor();
       await capture('setup');
-      await id('call-close').click();
+      if (mobile) {
+        await id('call-setup').click();
+        await page.getByText('服务器语音服务', { exact: true }).first().waitFor();
+        await page.getByText('API Key', { exact: true }).first().waitFor();
+        await capture('voice-settings');
+      } else await id('call-close').click();
     } else {
       await id('call-start').waitFor();
       await capture('consent');
@@ -221,6 +226,7 @@ try {
   await run('windows-popout', 580, 620, { popout: true, setup: true });
   await run('mac-popout', 530, 560, { popout: true, mac: true, theme: 'dark', denied: true });
   await run('old-hub', 1000, 720, { legacy: true });
+  await run('phone-setup', 390, 844, { mobile: true, setup: true });
   await run('phone', 390, 844, { mobile: true, plus: true });
   await run('compact', 340, 660, { mobile: true, theme: 'dark' });
 } finally {
