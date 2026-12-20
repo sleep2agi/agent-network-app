@@ -30,9 +30,19 @@ async function check(width, theme) {
   const modal = el('profile-card-modal-root');
   const avatar = el('agent-row-示例-A');
   const profile = el('agent-row-menu-profile');
-  async function menu() {
+  const client = await page.context().newCDPSession(page);
+  async function menu(touch = false) {
     await avatar.waitFor();
     const box = await avatar.boundingBox();
+    if (touch) {
+      // mouse.up() misses the compatibility click that a touch release can
+      // send to the scrim after the long press has opened it.
+      const point = { x: box.x + 26, y: box.y + box.height / 2 };
+      await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await profile.waitFor();
+      await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      return;
+    }
     await page.mouse.move(box.x + 26, box.y + box.height / 2);
     await page.mouse.down();
     await profile.waitFor();
@@ -45,7 +55,10 @@ async function check(width, theme) {
     assert.equal(await page.evaluate(() => window.__countCards), 0);
     assert.equal(await modal.count(), 0);
     await page.reload();
-    await menu();
+    await menu(true);
+    await el('agent-row-menu-scrim').tap({ position: { x: 8, y: 8 } });
+    await profile.waitFor({ state: 'hidden' });
+    await menu(true);
     await page.evaluate(() => { window.__stubDelayMs = 1200; });
     await profile.tap();
     await el('profile-preview-close').tap();

@@ -1308,6 +1308,9 @@ export default function AgentsScreen({
         ]}
         onPress={() => openChat(item.alias, item.network_id)}
         onLongPress={pointer ? undefined : rowMenu ? e => openRowMenu(item.alias, e.nativeEvent.pageX, e.nativeEvent.pageY) : () => onOpenNodeDetail(item.alias)}
+        // A browser can synthesize a click on the newly opened scrim when the
+        // finger lifts. Cancel only the touch that opened this row's menu.
+        onTouchEnd={Platform.OS === 'web' && !pointer && menuFor?.alias === item.alias ? e => e.preventDefault() : undefined}
         delayLongPress={400}
       >
         <View style={[rowStyles.avatar, isNarrow && { width: narrowAvatarSize, height: narrowAvatarSize }]}>
