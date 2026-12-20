@@ -10,7 +10,7 @@ import { StudioOpenArcAvatar } from './StudioTopologyCanvas';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { studioStreamLabel } from './i18n-studio';
-import { studioOverview } from './studio-layout';
+import { studioGroupName, studioLaneTitle, studioOverview } from './studio-layout';
 import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { StudioCanvasNode, StudioTopologyLayout } from './studio-canvas-model';
 import { resolveStudioCorridorArtifacts } from './studio-hud-board-model';
@@ -243,7 +243,7 @@ export default function StudioOverview({
 
     const buildColLanes = (colPeers: StudioCanvasNode[], colIndex: 1 | 2): LayeredGroupLane[] => {
       if (colPeers.length === 0) return [];
-      const buckets: Array<{ id: string; name: string; nodes: StudioCanvasNode[]; prefRow: number }> = [];
+      const buckets: Array<{ id: string; nodes: StudioCanvasNode[]; prefRow: number }> = [];
       if (colIndex === 2 && col1NodeLaneRow.size > 0) {
         // Group Col 2 peers by their Col-1 parent row (Row 0 top / Row 1 bottom) so cross-column edges never X-cross!
         const rowBuckets: [StudioCanvasNode[], StudioCanvasNode[]] = [[], []];
@@ -254,13 +254,6 @@ export default function StudioOverview({
         }
         rowBuckets.forEach((rowNodes, rIdx) => {
           if (rowNodes.length === 0) return;
-          // Pick dominant department name for this row lane
-          const nameCounts = new Map<string, number>();
-          for (const rn of rowNodes) {
-            const nm = (rn.groupId && groupNames.get(rn.groupId)) || rn.member.role || t('studio.canvasDefaultGroup');
-            nameCounts.set(nm, (nameCounts.get(nm) ?? 0) + 1);
-          }
-          const topName = [...nameCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? t('studio.canvasDefaultGroup');
           // Order nodes inside Col 2 lane: nodes receiving from Col 1 sit in the LEFT column (index 0, 2)
           // so multiple incoming S-curves enter cleanly on the left with zero sibling obstruction!
           const leftIn = rowNodes.filter(rn => [...(peerIncoming.get(rn.nodeId) ?? [])].some(pid => col1NodeLaneRow.has(pid)));
@@ -272,16 +265,15 @@ export default function StudioOverview({
           } else {
             ordered.push(...leftIn, ...rest);
           }
-          buckets.push({ id: `dag-col2-r${rIdx}`, name: topName, nodes: ordered, prefRow: rIdx });
+          buckets.push({ id: `dag-col2-r${rIdx}`, nodes: ordered, prefRow: rIdx });
         });
       } else {
         // Group Col 1 peers by real department (max 2 spacious glass boxes)
         for (const n of colPeers) {
           const gId = n.groupId || `col-${colIndex}`;
-          const gName = (n.groupId && groupNames.get(n.groupId)) || n.member.role || t('studio.canvasDefaultGroup');
           const hit = buckets.find(b => b.id === gId);
           if (hit) hit.nodes.push(n);
-          else if (buckets.length < 2) buckets.push({ id: gId, name: gName, nodes: [n], prefRow: buckets.length });
+          else if (buckets.length < 2) buckets.push({ id: gId, nodes: [n], prefRow: buckets.length });
           else buckets[buckets.length - 1].nodes.push(n);
         }
       }
@@ -355,7 +347,7 @@ export default function StudioOverview({
 
         out.push({
           id: `${b.id}-${colIndex}-${bIdx}`,
-          name: b.name,
+          name: studioLaneTitle(b.nodes, groupNames, t('studio.mixedGroups'), t('studio.panoramaUngrouped')),
           column: colIndex,
           accentIdx: (colIndex - 1) * 2 + bIdx,
           x: laneX,
@@ -927,6 +919,7 @@ export default function StudioOverview({
               <Pressable
                 key={node.nodeId}
                 testID={`studio-overview-node-${node.nodeId}`}
+                accessibilityLabel={[node.displayName, studioGroupName(node.groupId, groupNames, t('studio.panoramaUngrouped')), statusText].join(' · ')}
                 accessibilityRole="button"
                 accessibilityState={{ selected }}
                 onPress={e => { e?.stopPropagation?.(); onSelect(node.nodeId); }}
