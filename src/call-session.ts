@@ -94,6 +94,10 @@ export class CallSession {
         this.patch({ task, uncertain: false, ...(updateCaption && { caption: text }),
           ...(stopChanged && { stopTarget: undefined }) });
         if (task.terminal) this.lastReply = text;
+        if (stopChanged && !task.terminal) {
+          this.tell(t('call.controlExpired'));
+          return;
+        }
         if (announce && !this.view.stopTarget && !this.recognition &&
             (!this.view.pending || this.view.input === 'sending')) this.tell(text);
       },
@@ -141,13 +145,14 @@ export class CallSession {
 
   private onFinal(text: string, during?: CallReceipt | null) {
     // A destructive action always needs a separate, explicit screen tap.
+    const command = callCommand(text, !!this.view.stopTarget);
     if (this.view.stopTarget) {
-      if (callCommand(text) === 'hangUp') this.events.end();
-      else if (callCommand(text) === 'cancel') this.cancelStop();
+      if (command === 'hangUp') this.events.end();
+      else if (command === 'cancel') this.cancelStop();
       else this.tell(t('call.stopReview'));
       return;
     }
-    switch (callCommand(text)) {
+    switch (command) {
       case 'hangUp': this.events.end(); return;
       case 'quiet': this.setQuiet(true); return;
       case 'replay': this.replay(); return;
@@ -206,6 +211,9 @@ export class CallSession {
     // An uncertain acknowledgement can mean the worker already received this
     // instruction. Do not leave a one-tap duplicate ready to send.
     this.patch({ input: 'listening', ...(op === 'steer' && result !== 'changed' && { pending: '', followUp: undefined }) });
+    // A completed task may have already supplied the final caption and audio.
+    // The later control receipt is weaker evidence and must not cut it off.
+    if (this.view.task?.terminal) return;
     this.tell(t(result === 'applied' ? (op === 'steer' ? 'call.added' : 'call.stopAck') :
       result === 'unknown' ? 'call.controlUnknown' : 'call.controlExpired'));
     this.events.refresh();

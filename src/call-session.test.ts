@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { callCommand } from './agent-call';
 import { CallSession, type LiveView } from './call-session';
 import type { CallSpeech } from './call-media';
 import type { CallTarget, CallTransport } from './call-tasks';
@@ -6,6 +7,12 @@ import { t, setLanguagePreference } from './i18n';
 import './i18n-call';
 
 setLanguagePreference('zh');
+assert.equal(callCommand('继续执行。'), 'text', 'outside a stop prompt this can be a real instruction');
+assert.equal(callCommand('Keep going!', true), 'cancel');
+assert.equal(callCommand('先别发了。'), 'cancel');
+assert.equal(callCommand('打断播报'), 'interrupt');
+assert.equal(callCommand('重听'), 'replay');
+assert.equal(callCommand('不需要打断播报'), 'text');
 const signal = (ticks: number, level = 3500) => new Int16Array(320 * ticks).fill(level);
 const target: CallTarget = {
   cfg: { networkId: 'team', serverUrl: 'https://hub.example', token: 'test', username: 'sample' },
@@ -115,7 +122,8 @@ await say('确认发送');
 assert.ok(live.stopTarget);
 assert.equal(live.taskTitle, '检查构建日志', 'review the original task before stopping a running turn');
 assert.equal(controls.length, 1, 'voice never confirms a stop');
-owned.cancelStop();
+await say('继续执行');
+assert.equal(live.stopTarget, undefined, 'keep working cancels only the stop review');
 await say('停止任务');
 await owned.confirmStop();
 assert.equal(controls[1].operation, 'interrupt');
@@ -132,6 +140,7 @@ current = { ...current, turn_id: 'b' };
 await owned.tasks.check(false);
 await owned.confirmStop();
 assert.equal(controls.length, 3, 'do not interrupt a replacement turn');
+assert.equal(live.caption, t('call.controlExpired'), 'the old stop review is no longer valid');
 delayed = true;
 await say('只看最新一次');
 current = { ...current, status: 'replied' };
@@ -167,6 +176,27 @@ assert.equal(uncertain.canConfirm(), false);
 await uncertain.confirm();
 assert.equal(attempts, 1);
 uncertain.close();
+
+// The original work may finish before its control acknowledgement returns.
+let resolveControl!: (result: 'applied') => void;
+let complete = false;
+const fast = new CallSession(target, speech, { ...transport,
+  send: async () => ({ ok: true, task_id: 'task', voice_control_v1: true }),
+  inspect: async () => ({ task: { ...current, status: complete ? 'replied' : 'delivered',
+    result: complete ? '已按要求停止。' : '' }, diagnostic: null }),
+  control: () => new Promise(resolve => { resolveControl = resolve; }),
+}, { end: () => {}, lost: () => assert.fail(), show: view => { live = view; }, refresh: () => {} }, false);
+await fast.tasks.submit('检查日志');
+await fast.tasks.check(false);
+fast.requestStop(fast.tasks.current);
+const stopping = fast.confirmStop();
+complete = true;
+await fast.tasks.check(false);
+assert.equal(live.caption, '已按要求停止。');
+resolveControl('applied');
+await stopping;
+assert.equal(live.caption, '已按要求停止。', 'keep the real result even if the stop receipt arrives later');
+fast.close();
 
 // System playback without verified echo cancellation must not grant itself
 // confirmation from the speaker. The red hang-up still terminates playback.
