@@ -41,6 +41,11 @@ export function readQueueReceipt(task: {
   return q;
 }
 
+export function confirmedQueueOutcome(q?: TaskQueueReceipt) {
+  if (q?.phase !== 'not_started' || q.guarded !== true) return;
+  if (q.outcome === 'transferred' || q.outcome === 'requeued') return q.outcome;
+}
+
 export type Recipient = { alias: string; node_id: string };
 export function idleRecipients(
   sessions: { alias: string; node_id?: string | null; network_id?: string | null; status: string }[],

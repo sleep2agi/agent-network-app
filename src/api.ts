@@ -672,9 +672,8 @@ export const fetchStatus = async (cfg: HubConfig) => {
 
 /** The handoff picker needs stable IDs, excluded from ordinary light status. */
 export const fetchScopedStatus = async (cfg: HubConfig, opts?: { includeNodeId?: boolean }) => {
-  const scope = cfg.networkId ? `&network_id=${encodeURIComponent(cfg.networkId)}` : '';
-  const ids = scope && opts?.includeNodeId ? '&include_node_id=1' : '';
-  const data = await get<{ sessions: Session[] }>(cfg, `/api/status?light=1${scope}${ids}`);
+  const ids = cfg.networkId && opts?.includeNodeId ? '&include_node_id=1' : '';
+  const data = await get<{ sessions: Session[] }>(cfg, `/api/status?light=1${cfg.networkId ? `&network_id=${encodeURIComponent(cfg.networkId)}` : ''}${ids}`);
   rememberSessions(cfg, data?.sessions);
   return data;
 };

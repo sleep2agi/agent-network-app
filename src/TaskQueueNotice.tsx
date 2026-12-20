@@ -5,7 +5,7 @@ import { Ionicons } from './icons';
 import { Text, TextInput } from './ui-text';
 import { colors, radius, spacing, type as typeScale, weight } from './theme';
 import { parseHubTimestampMs } from './chat-waiting-stage';
-import { idleRecipients, type Recipient, queueClock, queueDisplay, type TaskQueueReceipt } from './task-queue-receipt';
+import { confirmedQueueOutcome, idleRecipients, type Recipient, queueClock, queueDisplay, type TaskQueueReceipt } from './task-queue-receipt';
 import { t } from './i18n';
 import './i18n-chat';
 import { useTranslation } from './i18n-react';
@@ -129,7 +129,7 @@ export default function TaskQueueNotice(props: Props) {
   const busy = useRef(false);
   const view = queueDisplay(queue, Math.max(Date.now(), clock));
   const { removed, verify, cancellation } = view;
-  const outcome = removed && (queue.outcome === 'transferred' || queue.outcome === 'requeued') ? queue.outcome : null;
+  const outcome = confirmedQueueOutcome(queue);
   const revision = canAct && !confirm && !result && replacement && (!cfg.networkId || cfg.networkId === replacement.network) &&
     (parseHubTimestampMs(replacement.expires) ?? 0) > Date.now() ? view.replacement ?? view.waitingTransfer : undefined;
   // Just update relative labels. No per-message network polling or retries.

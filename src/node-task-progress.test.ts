@@ -1,7 +1,8 @@
 import type { HubTask } from './api';
 import { groupNodeTasks } from './node-task-groups';
 import { hasStarted, nodeTaskProgress, nodeTaskTimeline, shortSessionId, taskCaption } from './node-task-progress';
-import { readQueueReceipt, type TaskQueueReceipt } from './task-queue-receipt';
+import { collapseRepeats } from './node-task-view';
+import { confirmedQueueOutcome, readQueueReceipt, type TaskQueueReceipt } from './task-queue-receipt';
 
 let checks = 0;
 function check(label: string, ok: unknown) {
@@ -33,8 +34,13 @@ check('receipt is discarded after submission or cancellation', !readQueueReceipt
 check('untrusted receipt data', !readQueueReceipt({...sample, queue:{...queue,waiting_ahead:-1}}) && !readQueueReceipt({...sample,queue:{...queue,reported_at:'invalid'}}));
 const removed: HubTask = { ...sample, status: 'failed', result: 'timeout', queue: { ...queue, phase: 'not_started' } };
 for (const outcome of ['requeued', 'transferred'] as const) {
-  const replaced = group({ ...removed, queue: { ...removed.queue!, outcome } });
+  const replaced = group({ ...removed, queue: { ...removed.queue!, guarded: true, outcome } });
   check(outcome + ' is history, not waiting', replaced.recent.length === 1 && !replaced.queue.length);
+  const [row] = replaced.recent;
+  check(outcome + ' has a confirmed result', confirmedQueueOutcome(row.queue) === outcome);
+  check('same text but separate failure', collapseRepeats([row, { ...row, queue: undefined }]).length === 2);
+  check('only confirmed replacements override failed', !confirmedQueueOutcome({ ...removed.queue!, outcome }) &&
+    !confirmedQueueOutcome({ ...queue, guarded: true, outcome }));
 }
 check('retain confirmed removal beyond recent items', group(removed).queue[0]?.queue?.phase === 'not_started' && group(removed).recent.length === 0);
 check('late completion clears pending notice', !readQueueReceipt({ ...removed, status: 'replied' }) && !readQueueReceipt({ ...removed, consumed_at: at(0) }));

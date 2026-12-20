@@ -21,6 +21,9 @@ import { collapseRepeats, quietPriorityPill, relativeTime, senderLabel, splitSta
 import { groupNodeTasks, type NodeTaskGroups } from './node-task-groups';
 import { colors, onThemeChange, radius, spacing, type as typeScale, weight } from './theme';
 import { usePoll } from './usePoll';
+import { confirmedQueueOutcome } from './task-queue-receipt';
+import { t } from './i18n';
+import './i18n-chat';
 import { hasStarted, nodeTaskProgress, nodeTaskTimeline, shortSessionId, taskCaption } from './node-task-progress';
 import { nodeTasksSwrKey, peekNodeTasks, rememberNodeTasks } from './tool-rail-swr';
 
@@ -84,6 +87,7 @@ function TaskRow({ row, index, kind, now, onJumpToTask }: { row: NodeTaskRow & {
   const pill = quietPriorityPill(row.priority);
   const who = senderLabel(row.from);
   const repeat = row.repeat ?? 1;
+  const outcome = kind === 'done' && confirmedQueueOutcome(row.queue);
   const failed = kind === 'done' && ['failed', 'timeout', 'expired'].includes(row.status);
   const muted = kind === 'stale' || kind === 'self';
   const replyText = expanded ? taskCaption((row.result ?? '').trim()) : null;
@@ -122,7 +126,7 @@ function TaskRow({ row, index, kind, now, onJumpToTask }: { row: NodeTaskRow & {
             {when ? <Text style={{ color: colors.textMuted, fontSize: typeScale.small }}>· {when}{kind === 'running' && row.stageUpdatedAt ? '更新' : ''}</Text> : null}
             {repeat > 1 ? <Text style={{ color: colors.textMuted, fontSize: typeScale.small }}>{repeat} 次</Text> : null}
             {pill ? <Pill label={pill.label} tone={pill.tone} /> : null}
-            {failed ? <Pill label="失败" tone="danger" /> : null}
+            {outcome ? <Pill label={t('chat.queue.' + outcome)} tone="muted" /> : failed ? <Pill label="失败" tone="danger" /> : null}
             {kind === 'done' && ['cancelled', 'canceled'].includes(row.status) ? <Pill label="已取消" tone="muted" /> : null}
           </View>
         </View>
