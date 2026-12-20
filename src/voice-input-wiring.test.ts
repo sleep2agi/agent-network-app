@@ -79,7 +79,11 @@ ck('app.json 注册 expo-audio 插件(→ RECORD_AUDIO / NSMicrophoneUsageDescri
 ck('不开后台录音/后台播放(不引入前台服务权限)', audioPlugin?.[1].enableBackgroundRecording === false && audioPlugin?.[1].enableBackgroundPlayback === false);
 const pkg = JSON.parse(read('package.json'));
 ck('expo-audio 钉在 SDK 56(~56.x)', /^~56\./.test(pkg.dependencies['expo-audio'] ?? ''));
-ck('macOS Info.plist 有麦克风用途说明', read('src-tauri/Info.plist').includes('<key>NSMicrophoneUsageDescription</key>'));
+const macPurpose = read('src-tauri/Info.plist').match(/<key>NSMicrophoneUsageDescription<\/key>\s*<string>([^<]+)<\/string>/)?.[1];
+for (const [platform, purpose] of [['iOS', audioPlugin?.[1].microphonePermission], ['macOS', macPurpose]]) {
+  ck(`${platform} 麦克风授权同时说明语音输入、通话与转写服务`,
+    typeof purpose === 'string' && ['语音输入', '通话', '语音服务'].every(use => purpose.includes(use)));
+}
 ck('macOS hardened runtime 有 audio-input entitlement', read('src-tauri/Entitlements.plist').includes('<key>com.apple.security.device.audio-input</key>'));
 const tauriConf = JSON.parse(read('src-tauri/tauri.conf.json'));
 ck('tauri.conf.json 引用 Entitlements.plist', tauriConf.bundle.macOS.entitlements === './Entitlements.plist');
