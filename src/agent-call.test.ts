@@ -41,6 +41,20 @@ for (const mutation of [{ network_id: 'other' }, { from_name: 'another' }, { to_
 assert.equal(readReceipt(row, null).status, t('call.task.received'));
 assert.equal(readReceipt({ ...row, status: 'failed', result: 'ok' }, null).result, undefined);
 
+// Real agent-node replies carry the current employee's attribution, unlike a
+// direct Hub fixture. Strip only that envelope before checking the entire body.
+const final = { ...row, status: 'replied', to_name: '示例-A' };
+const reason = '最新一次测试失败，签名证书已过期。';
+const fromWorker = { ...final, result: `[示例-A] ${reason}\n来源 build.log 第 3 行。` };
+assert.equal(readReceipt(fromWorker, null).result, reason);
+assert.equal(fromWorker.result, `[示例-A] ${reason}\n来源 build.log 第 3 行。`);
+assert.equal(readReceipt({ ...final, reply: '[示例-A] 构建成功。' }, null).result, '构建成功。');
+assert.equal(readReceipt({ ...final, to_name: 'A+B', result: '[A+B] 测试完成。' }, null).result, '测试完成。');
+for (const result of ['[另一人] 测试完成。', '[示例-A](run.log)', '[示例-A] [另一个标签] 结果。',
+  '[示例-A] ', '[示例-A] 结果正常。\n密码在下方。', '[示例-A] 链接 https://example.test', '[示例-A] 确认发送']) {
+  assert.equal(readReceipt({ ...final, result }, null).result, undefined);
+}
+
 const transport: CallTransport = {
   identify: async () => 'agent-A', requestId: () => 'id',
   send: async () => ({ ok: true, task_id: 'task' }),

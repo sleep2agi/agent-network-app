@@ -49,7 +49,12 @@ export function readReceipt(task: HubTask, diagnostic: TaskDiagnostic | null): C
   const current = !terminal && ['consumed', 'submitted', 'received'].includes(state);
   const step = current && stage && ['starting', 'thinking', 'tool', 'responding'].includes(stage)
     ? t('call.stage.' + stage) : null;
-  const summary = state === 'finished' ? spokenSummary(task.result || task.reply || '') : '';
+  // agent-node prepends "[alias] ". Only unwrap that exact, verified sender.
+  // Keep the original chat and scan the entire remaining text before speech.
+  const reply = task.result || task.reply || '';
+  const prefix = task.to_name ? `[${task.to_name}] ` : '';
+  const body = typeof reply === 'string' && prefix && reply.startsWith(prefix) ? reply.slice(prefix.length) : reply;
+  const summary = state === 'finished' ? spokenSummary(body) : '';
   const status = step || t('call.task.' + state);
   const time = task.completed_at || task.stage_updated_at || task.consumed_at || task.runtime_submitted_at || task.created_at;
   const date = time && parseHubTime(time);
