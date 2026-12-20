@@ -14,6 +14,7 @@ import StudioRightHud from './StudioRightHud';
 import StudioScreenPreviewModal from './StudioScreenPreviewModal';
 import StudioTopologyCanvas from './StudioTopologyCanvas';
 import StudioOverview from './StudioOverview';
+import { findStudioTeams, studioTeamLinks } from './studio-team-navigation';
 import {
   EMPTY_PANORAMA_SELECTION,
   fetchStudioPermissionCheck,
@@ -77,7 +78,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   const [panoramaSearch, setPanoramaSearch] = useState('');
   const [panoramaFilter, setPanoramaFilter] = useState<PanoramaStatusFilter>('all');
   const [panoramaSelection, setPanoramaSelection] = useState<PanoramaPairSelection>(EMPTY_PANORAMA_SELECTION);
-  const [drilledFromPanorama, setDrilledFromPanorama] = useState(false);
+  const navigationRef = useRef<{ locate: (departmentId: string, nodeId?: string) => void } | null>(null);
   const [permissionState, setPermissionState] = useState<PanoramaPermissionUiState>({ phase: 'idle' });
   const savedPanoramaRef = useRef<{ search: string; filter: PanoramaStatusFilter; selection: PanoramaPairSelection } | null>(null);
   const pendingDrillRef = useRef(false);
@@ -105,7 +106,6 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
     setTopSearch('');
     setPane('map');
     setGraphMode(isDrill ? 'full' : null);
-    if (!isDrill && data.selectedOrgId !== STUDIO_ALL_ORG_ID) setDrilledFromPanorama(false);
     setShowResults(false);
     onSelectMember?.(null);
   }, [data.selectedOrgId, onSelectMember]);
@@ -166,18 +166,24 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
     [selectedCard, topology],
   );
 
+  const isAllOrg = data.selectedOrgId === STUDIO_ALL_ORG_ID;
+  const showPanorama = isAllOrg && !data.externalSnapshot && allViewMode === 'panorama';
+  const queryText = showPanorama ? panoramaSearch : topSearch;
+  const setQueryText = showPanorama ? setPanoramaSearch : setTopSearch;
+  const teamMatches = useMemo(() => findStudioTeams(data.orgOptions, queryText, data.selectedOrgId),
+    [data.orgOptions, queryText, data.selectedOrgId]);
+  const { parent, groupTargets, peers } = useMemo(() => studioTeamLinks(data.orgData, data.selectedOrgId, topology.groups),
+    [data.orgData, data.selectedOrgId, topology.groups]);
   const searchHighlightNodeId = useMemo(
     () => (topSearch.trim() ? resolveTopSearchNodeId(topSearch, topology) : null),
     [topSearch, topology],
   );
   const matches = useMemo(() => {
-    const query = topSearch.trim().toLowerCase();
+    const query = queryText.trim().toLowerCase();
     if (!query) return [];
     return topology.allNodes.filter(n => [n.displayName, n.alias, n.code, n.member.role]
       .some(value => value?.toLowerCase().includes(query))).slice(0, 6);
-  }, [topSearch, topology]);
-  const isAllOrg = data.selectedOrgId === STUDIO_ALL_ORG_ID;
-  const showPanorama = isAllOrg && !data.externalSnapshot && allViewMode === 'panorama';
+  }, [queryText, topology]);
   const largeNetwork = topology.allNodes.length > 24 && !data.externalSnapshot;
   const empty = data.externalStatus === 'idle' && !data.externalSnapshot && !topology.allNodes.length && !boardItems.length && !data.liveFlowEvents.length;
   // A failed initial poll gets one automatic retry before the hook reports an error.
@@ -211,22 +217,23 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
     return () => ctrl.abort();
   }, [permFromId, permToId, cfg.serverUrl, cfg.token, cfg.networkId, data.resolvedNetworkId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleEnterTeamFromPanorama = useCallback((team: PanoramaTeamDisc) => {
-    if (team.isUngrouped) return;
-    savedPanoramaRef.current = {
-      search: panoramaSearch,
-      filter: panoramaFilter,
-      selection: panoramaSelection,
-    };
+  const openTeam = useCallback((id: string) => {
+    if (id === data.selectedOrgId || id === STUDIO_ALL_ORG_ID) return;
+    if (showPanorama) {
+      savedPanoramaRef.current = { search: panoramaSearch, filter: panoramaFilter, selection: panoramaSelection };
+    }
     pendingDrillRef.current = true;
-    setDrilledFromPanorama(true);
+    setShowResults(false);
     setGraphMode('full');
-    data.setSelectedOrgId(team.id);
-  }, [panoramaSearch, panoramaFilter, panoramaSelection, data.setSelectedOrgId]);
+    data.setSelectedOrgId(id);
+  }, [showPanorama, panoramaSearch, panoramaFilter, panoramaSelection, data.selectedOrgId, data.setSelectedOrgId]);
+
+  const handleEnterTeamFromPanorama = useCallback((team: PanoramaTeamDisc) => {
+    if (!team.isUngrouped) openTeam(team.id);
+  }, [openTeam]);
 
   const handleBackToPanorama = useCallback(() => {
     const saved = savedPanoramaRef.current;
-    setDrilledFromPanorama(false);
     setAllViewMode('panorama');
     if (saved) {
       setPanoramaSearch(saved.search);
@@ -270,8 +277,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   }, [largeNetwork, topology, onSelectMember]);
 
   function chooseNode(nodeId: string) {
-    setTopSearch('');
-    setGraphMode('recent');
+    setQueryText('');
+    const node = topology.allNodes.find(n => n.nodeId === nodeId);
+    if (showPanorama && node?.member.departmentId) navigationRef.current?.locate(node.member.departmentId, nodeId);
+    if (largeNetwork) setGraphMode('recent');
     handleSelectMember(nodeId);
   }
 
@@ -345,6 +354,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   ) : null;
 
   const deptCount = Math.max(0, data.orgOptions.length - 1);
+  const hasProgress = boardItems.length > 0 || data.externalSnapshot?.overallProgressPct != null;
   const pct = Math.max(0, Math.min(100, data.metrics.overallProgressPct));
 
   return (
@@ -371,6 +381,29 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
         }}
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: wide ? 16 : 8, flex: 1, minWidth: 0 }}>
+          {!isAllOrg && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 }}>
+              <Pressable testID="studio-back-panorama" accessibilityRole="button" accessibilityLabel={t('studio.backToPanorama')}
+                onPress={handleBackToPanorama}
+                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 34,
+                  paddingHorizontal: 6, borderRadius: radius.item, backgroundColor: pressed ? P.cyanSoft : 'transparent' })}>
+                <Ionicons name="planet-outline" size={17} color={P.cyan} />
+                {wide && size.width >= 1150 && <Text style={{ color: P.textSecondary, fontSize: 12 }}>{t('studio.allStars')}</Text>}
+              </Pressable>
+              {parent && (
+                <>
+                  <Ionicons name="chevron-forward" size={12} color={P.textMuted} />
+                  <Pressable testID="studio-parent-team" accessibilityRole="button"
+                    accessibilityLabel={t('studio.backParent', { group: parent.name })} onPress={() => openTeam(parent.id)}
+                    style={{ justifyContent: 'center', minHeight: 34, paddingHorizontal: 4 }}>
+                    {wide ? <Text numberOfLines={1} style={{ color: P.textSecondary, fontSize: 13, maxWidth: 132 }}>{parent.name}</Text>
+                      : <Ionicons name="arrow-up-outline" size={16} color={P.textSecondary} />}
+                  </Pressable>
+                </>
+              )}
+              <Ionicons name="chevron-forward" size={12} color={P.textMuted} />
+            </View>
+          )}
           <Pressable
             testID="studio-org-switcher"
             accessibilityRole="button"
@@ -391,32 +424,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
           >
             <Ionicons name="git-network-outline" size={16} color={P.cyan} />
             <Text style={{ color: P.textBright, fontSize: wide ? 14 : 13, fontWeight: '600', maxWidth: Math.min(240, size.width * 0.2) }} numberOfLines={1}>
-              {data.selectedOrg.pathLabel}
+              {data.selectedOrg.name}
             </Text>
             <Ionicons name={dropdownOpen ? 'chevron-up' : 'chevron-down'} size={13} color={P.cyan} />
           </Pressable>
-
-          {drilledFromPanorama && !isAllOrg && (
-            <Pressable
-              testID="studio-back-panorama"
-              accessibilityRole="button"
-              onPress={handleBackToPanorama}
-              style={({ pressed }) => ({
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 5,
-                minHeight: 32,
-                paddingHorizontal: 10,
-                borderRadius: radius.item,
-                borderWidth: 1,
-                borderColor: P.cyanBorder,
-                backgroundColor: pressed ? P.cardHoverBg : P.cyanSoft,
-              })}
-            >
-              <Ionicons name="arrow-back-outline" size={14} color={P.cyan} />
-              <Text style={{ color: P.cyan, fontSize: 12, fontWeight: '600' }}>{t('studio.backToPanorama')}</Text>
-            </Pressable>
-          )}
           {wide && allViewToggle}
           {wide && mapControls}
           {wide && <View style={{ flex: 1 }} />}
@@ -431,20 +442,21 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               paddingHorizontal: 10,
               borderRadius: radius.item,
               borderWidth: 1,
-              borderColor: topSearch.trim() ? P.cyanBorder : P.border,
+              borderColor: queryText.trim() || showResults ? P.cyanBorder : P.border,
               backgroundColor: P.inputBg,
             }}
           >
             <Ionicons name="search-outline" size={13} color={P.textMuted} />
             <TextInput
               testID="studio-top-search"
-              value={topSearch}
-              onChangeText={value => { setTopSearch(value); setShowResults(true); }}
+              value={queryText}
+              onChangeText={value => { setQueryText(value); setShowResults(true); }}
               onFocus={() => { setShowResults(true); setDropdownOpen(false); }}
               onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Escape') setShowResults(false); }}
               onSubmitEditing={() => {
-                if (searchHighlightNodeId) chooseNode(searchHighlightNodeId);
-                else if (topSearch.trim()) setPane('board');
+                if (teamMatches[0]) openTeam(teamMatches[0].id);
+                else if (matches[0]) chooseNode(matches[0].nodeId);
+                else if (queryText.trim()) { setShowResults(false); setPane('board'); }
               }}
               accessibilityLabel={t('studio.topSearchPlaceholder')}
               placeholder={t('studio.topSearchPlaceholder')}
@@ -456,11 +468,12 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                 minWidth: 0,
                 color: P.text,
                 fontSize: 12,
+                ...(Platform.OS === 'web' ? { outlineWidth: 0 } : {}),
                 paddingVertical: 0,
               }}
             />
-            {topSearch.length > 0 ? (
-              <Pressable testID="studio-clear-search" accessibilityRole="button" accessibilityLabel={t('studio.clear')} onPress={() => { setTopSearch(''); setShowResults(false); }}>
+            {queryText.length > 0 ? (
+              <Pressable testID="studio-clear-search" accessibilityRole="button" accessibilityLabel={t('studio.clear')} onPress={() => { setQueryText(''); setShowResults(false); }}>
                 <Ionicons name="close-circle" size={14} color={P.textMuted} />
               </Pressable>
             ) : null}
@@ -514,21 +527,43 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
         </View>
       </View>
 
-      {showResults && matches.length > 0 && (
+      {showResults && (teamMatches.length > 0 || matches.length > 0) && (
         <>
           <Pressable accessible={false} onPress={() => setShowResults(false)}
             style={{ position: 'absolute', top: 48, bottom: 0, left: 0, right: 0, zIndex: 21 }} />
           <View testID="studio-results" style={{ position: 'absolute', top: 48, left: Math.min(searchX, size.width - Math.min(336, size.width * 0.7) - 8),
             width: Math.min(336, size.width * 0.7), borderWidth: 1, borderColor: P.borderBright,
             borderRadius: radius.control, padding: 6, backgroundColor: P.dropdownBg, zIndex: 25 }}>
-            {matches.map(node => (
+            {teamMatches.map(team => (
+              <View key={team.id} style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: P.cyanSoft,
+                gap: 6, paddingHorizontal: 10, borderRadius: radius.item, marginBottom: 3 }}>
+                <Pressable testID={`studio-enter-team-${team.id}`} accessibilityRole="button"
+                  accessibilityLabel={t('studio.enterGroup', { group: team.pathLabel })} onPress={() => openTeam(team.id)}
+                  style={{ flex: 1, alignItems: 'center', flexDirection: 'row', paddingVertical: 9, gap: 9 }}>
+                  <Ionicons name="git-network-outline" size={18} color={P.cyan} />
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <Text numberOfLines={1} style={{ color: P.textBright, fontSize: 14, fontWeight: '600' }}>{team.name}</Text>
+                    <Text numberOfLines={1} style={{ color: P.textSecondary, fontSize: 11 }}>{team.pathLabel}</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={14} color={P.cyan} />
+                </Pressable>
+                {showPanorama && (
+                  <Pressable testID={`studio-locate-team-${team.id}`} accessibilityRole="button"
+                    onPress={() => { setShowResults(false); setPane('map'); navigationRef.current?.locate(team.id); }}
+                    style={{ minHeight: 34, justifyContent: 'center', paddingHorizontal: 8 }}>
+                    <Text style={{ fontSize: 12, color: P.cyan }}>{t('studio.locateTeam')}</Text>
+                  </Pressable>
+                )}
+              </View>
+            ))}
+            {matches.slice(0, teamMatches.length ? 3 : 6).map(node => (
               <Pressable key={node.nodeId} testID={`studio-found-${node.nodeId}`} accessibilityRole="button"
                 onPress={() => chooseNode(node.nodeId)}
                 style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8,
                   padding: 9, borderRadius: radius.item, backgroundColor: pressed ? P.blueSoft : P.dropdownBg })}>
                 <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: node.isFaulted ? P.fault : P.emerald }} />
                 <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, color: P.text }}>{node.displayName}</Text>
-                <Text numberOfLines={1} style={{ maxWidth: '45%', fontSize: 11, color: P.textSecondary }}>{node.member.role || node.code}</Text>
+                <Text numberOfLines={1} style={{ maxWidth: '45%', fontSize: 11, color: P.textSecondary }}>{node.member.role || node.member.runtime || node.member.code}</Text>
               </Pressable>
             ))}
           </View>
@@ -597,7 +632,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
                   onPress={() => {
-                    data.setSelectedOrgId(opt.id);
+                    if (opt.isAll || (isAllOrg && !showPanorama)) data.setSelectedOrgId(opt.id);
+                    else openTeam(opt.id);
                     setDropdownOpen(false);
                     setOrgQuery('');
                   }}
@@ -659,7 +695,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
             ...(Platform.OS === 'web' ? ({ backgroundImage: P.progressStripGradient } as any) : null),
           }}
         >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
+          {hasProgress ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Text style={{ color: P.textSecondary, fontSize: 12, fontWeight: '500' }}>
                 {t('studio.progressLabel')}
@@ -681,11 +717,20 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               />
             </View>
           </View>
+          : <View testID="studio-presence" style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1 }}>
+            <Ionicons name="pulse-outline" size={16} color={P.emerald} />
+            <Text numberOfLines={1} style={{ color: P.textBright, fontSize: 13, fontWeight: '600' }}>
+              {t('studio.liveTeamStatus', { count: data.metrics.workingCount })}
+            </Text>
+            {showPanorama && size.width > 1020 && !data.execution &&
+              <Text style={{ color: P.textSecondary, fontSize: 12 }}> · {t('studio.findTeamHint')}</Text>}
+          </View>}
           {data.execution && <StudioExecutionCount value={data.execution} onNode={chooseNode}
             team={data.selectedOrgId === STUDIO_ALL_ORG_ID ? null : data.selectedOrg.name} />}
           {size.width >= 910 && (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, maxWidth: '72%' }}>
-              {progressStages.slice(0, 4).map(stage => {
+              {progressStages.slice(0, 4).filter(stage => hasProgress || data.externalSnapshot ||
+                stage.labelKey === 'studio.progressStageOrg' || stage.labelKey === 'studio.progressStageCollab').map(stage => {
                 const isDone = stage.status === 'done';
                 const isActive = stage.status === 'active';
                 const stageColor = isDone ? P.workspace.success : isActive ? P.workspace.accent : P.workspace.secondary;
@@ -833,7 +878,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                       liveFlowEdges={data.liveFlowEdges}
                       requirements={boardItems}
                       searchQuery={panoramaSearch}
-                      onSearchQueryChange={setPanoramaSearch}
+                      navigationRef={navigationRef}
                       statusFilter={panoramaFilter}
                       onStatusFilterChange={setPanoramaFilter}
                       selection={panoramaSelection}
@@ -855,6 +900,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                       onOpenScreenPreview={handleOpenScreenPreviewById} />
                   ) : (
                     <StudioTopologyCanvas
+                      key={data.selectedOrgId}
+                      groupTargets={groupTargets}
+                      onEnterGroup={openTeam}
                       topology={topology}
                       selectedMemberId={selectedMemberId}
                       boardHighlightedNodeId={boardHighlight?.ownerNodeId ?? searchHighlightNodeId}
@@ -871,7 +919,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                   )}
                 </View>
               )}
-              {(wide || pane === 'board') && (
+              {(wide ? boardItems.length > 0 : pane === 'board') && (
                 <StudioProjectBoard
                   anchor={boardAnchor}
                   onPageChange={setBoardAnchor}
@@ -884,7 +932,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                   externalSnapshot={data.externalSnapshot}
                   filter={boardFilter}
                   onFilterChange={setBoardFilter}
-                  searchQuery={topSearch}
+                  searchQuery={queryText}
                   selectedCardId={selectedCardId}
                   onSelectCard={handleSelectBoardCard}
                 />
@@ -893,7 +941,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
           )}
           {(wide || pane === 'activity') && (
             <StudioRightHud
-              key={selectedMemberId ?? 'live'}
+              key={data.selectedOrgId + ':' + (selectedMemberId ?? 'live')}
+              team={isAllOrg ? null : data.selectedOrg}
+              peers={peers}
+              onEnterTeam={openTeam}
               width={side}
               testID="studio-hud-zone"
               wide={wide}

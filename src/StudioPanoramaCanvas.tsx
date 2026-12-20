@@ -4,7 +4,7 @@
 //   2. Hover / Touch-Move Floating Highlight (~38% gentle background dimming) + Frosted-Glass Summary Float-Card.
 //   3. Click 450ms Cubic Ease-Out Fly-In + Continuous 3-Stage Semantic Zoom (Out -> Mid -> In)
 //      + Right/Bottom Department Detail Drawer (Esc / click empty space / "Back to cosmos" smoothly returns).
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, Defs, G, Line, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { Ionicons } from './icons';
@@ -69,6 +69,7 @@ export interface StudioPanoramaCanvasProps {
   initialSearchQuery?: string;
   searchQuery?: string;
   onSearchQueryChange?: (q: string) => void;
+  navigationRef?: Ref<{ locate: (departmentId: string, nodeId?: string) => void }>;
   statusFilter?: PanoramaStatusFilter;
   onStatusFilterChange?: (f: PanoramaStatusFilter) => void;
   selection?: PanoramaPairSelection;
@@ -598,6 +599,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   initialStatusFilter = 'all',
   initialSearchQuery = '',
   searchQuery: ctrlQuery,
+  navigationRef,
   onSearchQueryChange,
   statusFilter: ctrlFilter,
   onStatusFilterChange,
@@ -827,6 +829,15 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     },
     [width, height, wideDrawer, selection.nodeAId, selection.nodeBId, setSelection, flyToCamera],
   );
+
+  useImperativeHandle(navigationRef, () => ({
+    locate(departmentId, nodeId) {
+      const team = sceneRef.current.teams.find(t => t.drillDeptId === departmentId || t.id === departmentId);
+      if (!team || team.isUngrouped) return;
+      flyIntoDepartment(team.id);
+      if (nodeId && team.subtreeNodeIds.includes(nodeId)) setFocusedMemberId(nodeId);
+    },
+  }), [flyIntoDepartment]);
 
   const resetToFullPanorama = useCallback(() => {
     setActiveDrawerTeamId(null);
@@ -1431,6 +1442,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           flexWrap: 'wrap',
         }}
       >
+        {!navigationRef && (
         <View
           style={{
             flexDirection: 'row',
@@ -1461,6 +1473,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             </Pressable>
           )}
         </View>
+        )}
 
         <View
           testID="panorama-status-filters"

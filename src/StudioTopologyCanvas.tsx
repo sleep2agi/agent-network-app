@@ -5,6 +5,7 @@
 //   - Left glowing amber Commander Card -> Middle colored glassmorphic Specialist Group boxes -> Right QA/Delivery
 //   - Silky glowing cubic Bézier handoff curves with ambient glow + bright flow beads + refined chevrons
 //   - Floating `edge-toast` callouts (left semantic bar) & `mini-win` deliverable preview window (macOS 3-dot bar)
+import { studioMapNames, studioMemberLabel, studioRoleLines } from './studio-team-navigation';
 import { studioPortrait, studioStage } from './studio-stage';
 import { createElement, memo, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Image, Platform, Pressable, ScrollView, View } from 'react-native';
@@ -141,6 +142,8 @@ export interface StudioTopologyCanvasProps {
   externalSnapshot?: StudioExternalSnapshot | null;
   externalStatus?: StudioExternalAdapterStatus;
   orgLabel: string;
+  groupTargets?: ReadonlyMap<string, string>;
+  onEnterGroup?: (id: string) => void;
 }
 
 /** Deterministic pixel-width estimate (CJK ~ 1.04em, Latin/digits ~ 0.62em) so we drop secondary
@@ -218,6 +221,7 @@ export const StudioOpenArcAvatar = memo(function StudioOpenArcAvatar({
   size,
   strokeWidth,
   progressPct,
+  progressMeasured,
   tone,
   isFaulted,
   isSelected,
@@ -228,6 +232,7 @@ export const StudioOpenArcAvatar = memo(function StudioOpenArcAvatar({
   size: number;
   strokeWidth: number;
   progressPct: number;
+  progressMeasured?: boolean;
   tone: StudioArcTone;
   isFaulted: boolean;
   isSelected: boolean;
@@ -235,8 +240,8 @@ export const StudioOpenArcAvatar = memo(function StudioOpenArcAvatar({
 }) {
   const gradId = useId().replace(/[^a-zA-Z0-9]/g, '') + 'arc';
   const geom = useMemo(
-    () => computeOpenArc270(size, strokeWidth, progressPct),
-    [size, strokeWidth, progressPct],
+    () => computeOpenArc270(size, strokeWidth, progressMeasured ? progressPct : 100),
+    [size, strokeWidth, progressPct, progressMeasured],
   );
   const arcColor = toneToColor(tone);
   const [gradStart, gradEnd] = toneToGradientPair(tone);
@@ -373,6 +378,7 @@ export const StudioOpenArcAvatar = memo(function StudioOpenArcAvatar({
       </View>
 
       {/* Bottom 25% open-gap centered deep-dark percentage pill (#0A0F1C) */}
+      {progressMeasured && (
       <View
         testID={`${testIDPrefix}-pct`}
         style={{
@@ -390,6 +396,7 @@ export const StudioOpenArcAvatar = memo(function StudioOpenArcAvatar({
           {geom.progressPct}%
         </Text>
       </View>
+      )}
     </View>
   );
 });
@@ -486,11 +493,12 @@ const LeftHubCard = memo(function LeftHubCard({
 
       <View style={{ alignItems: 'center', gap: 3, width: '100%', paddingTop: hub.mergePulse ? (compact ? 26 : 22) : 6 }}>
         <StudioOpenArcAvatar
-          alias={hub.node.alias}
+          alias={studioMemberLabel(hub.node.member)}
           avatarUrl={hub.node.member.avatarUrl}
           size={compact ? 66 : 78}
           strokeWidth={4.5}
           progressPct={hub.node.progressPct}
+          progressMeasured={hub.node.member.progressMeasured}
           tone={hub.node.tone}
           isFaulted={hub.node.isFaulted}
           isSelected={isSelected}
@@ -551,11 +559,13 @@ const LeftHubCard = memo(function LeftHubCard({
 
 const SpecialistNodeTile = memo(function SpecialistNodeTile({
   node,
+  shortName,
   isSelected,
   opacity,
   onPress,
 }: {
   node: StudioCanvasNode;
+  shortName?: string;
   isSelected: boolean;
   opacity: number;
   onPress: () => void;
@@ -590,6 +600,10 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
 
   const portrait = studioPortrait(node.height);
   const compact = node.height < 108;
+  const peer = node.height >= 146 && node.width >= 140;
+  const allowWrap = !node.member.progressMeasured && !node.isFaulted && !node.isWorkingLive && !node.member.statusDetail;
+  const name = shortName ?? node.displayName;
+  const wrapped = allowWrap && estTextWidth(name, node.width < 76 ? 11 : 12) > node.width - 9;
   const artifactIcon = node.artifactBadge?.kind === 'pr'
     ? 'git-pull-request-outline'
     : node.artifactBadge?.kind === 'doc'
@@ -601,6 +615,7 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
   return (
     <Pressable
       testID={`studio-node-${node.nodeId}`}
+      accessibilityLabel={node.displayName}
       accessibilityRole="button"
       accessibilityState={{ selected: isSelected }}
       onPress={e => {
@@ -618,9 +633,9 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
         paddingHorizontal: 4,
         paddingTop: 2,
         borderRadius: radius.item,
-        borderWidth: isSelected ? 1 : 0,
-        borderColor: isSelected ? P.cyan : 'transparent',
-        backgroundColor: isSelected ? P.cyanSoft : 'transparent',
+        borderWidth: isSelected || peer ? 1 : 0,
+        borderColor: isSelected ? P.cyan : peer ? P.borderBright : 'transparent',
+        backgroundColor: isSelected ? P.cyanSoft : peer ? P.cardBg : 'transparent',
         opacity,
       }}
     >
@@ -628,18 +643,19 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
       {!compact && (
         <View style={{ width: '100%', flexDirection: 'row', justifyContent: 'flex-start', paddingLeft: 2, marginBottom: 1 }}>
           <Text fixedSize numberOfLines={1} style={{ color: P.textMuted, fontSize: 11, lineHeight: 13, fontWeight: '500', opacity: 0.85 }}>
-            {node.code}
+            {node.member.code || node.member.grade || ''}
           </Text>
         </View>
       )}
 
       <View style={{ position: 'relative', alignItems: 'center' }}>
         <StudioOpenArcAvatar
-          alias={node.alias}
+          alias={shortName ?? studioMemberLabel(node.member)}
           avatarUrl={node.member.avatarUrl}
           size={portrait}
           strokeWidth={compact ? 2.8 : 3.5}
           progressPct={node.progressPct}
+          progressMeasured={node.member.progressMeasured}
           tone={node.tone}
           isFaulted={node.isFaulted}
           isSelected={isSelected}
@@ -683,10 +699,10 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
         {/* Line 1: Crisp bright employee name */}
         <Text
           fixedSize
-          numberOfLines={1}
+          numberOfLines={allowWrap ? 2 : 1}
           style={{
             color: node.isFaulted ? P.textSecondary : P.textBright,
-            fontSize: node.width < 76 ? 11 : 12,
+            fontSize: peer ? 13 : node.width < 76 ? 11 : 12,
             lineHeight: 14,
             fontWeight: '600',
             marginTop: 1,
@@ -694,11 +710,11 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
             textAlign: 'center',
           }}
         >
-          {node.displayName}
+          {wrapped ? studioRoleLines(name) : name}
         </Text>
 
-        {/* Line 2: Live action / status */}
-        <View
+        {/* Keep both lines available for a specialist's name in compact groups. */}
+        {(!compact || !wrapped) && <View
           style={{
             flexDirection: 'row',
             alignItems: 'center',
@@ -715,7 +731,10 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
           <Text fixedSize numberOfLines={1} style={{ color: statusColor, fontSize: 11, lineHeight: 14, flexShrink: 1 }}>
             {statusDisplay}
           </Text>
-        </View>
+        </View>}
+        {peer && node.member.runtime && (
+          <Text fixedSize numberOfLines={1} style={{ color: P.textMuted, fontSize: 11, marginTop: 5 }}>{node.member.runtime}</Text>
+        )}
       </View>
     </Pressable>
   );
@@ -723,21 +742,24 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
 
 const SpecialistGroupBox = memo(function SpecialistGroupBox({
   group,
+  onEnter,
   headingHeight,
   accent,
   dimmed,
   highlighted,
 }: {
   group: StudioCanvasGroup;
+  onEnter?: () => void;
   headingHeight: number;
   accent: StudioGroupAccent;
   dimmed: boolean;
   highlighted: boolean;
 }) {
+  const { t } = useTranslation();
   return (
     <View
       testID={`studio-group-${group.id}`}
-      pointerEvents="none"
+      pointerEvents={onEnter ? "box-none" : "none"}
       style={{
         position: 'absolute',
         left: group.x,
@@ -771,27 +793,39 @@ const SpecialistGroupBox = memo(function SpecialistGroupBox({
           opacity: highlighted ? 0.95 : 0.62,
         }}
       />
-      <View
-        style={{
+      <Pressable
+        testID={onEnter ? `studio-open-group-${group.id}` : undefined}
+        disabled={!onEnter}
+        accessible={Boolean(onEnter)}
+        accessibilityRole={onEnter ? 'button' : undefined}
+        accessibilityLabel={onEnter ? t('studio.enterGroup', { group: group.name }) : undefined}
+        onPress={event => { event.stopPropagation(); onEnter?.(); }}
+        hitSlop={{ top: 4, bottom: 2 }}
+        style={({ pressed }) => ({
+          backgroundColor: pressed ? P.cyanSoft : 'transparent',
           height: headingHeight,
           paddingHorizontal: group.width < 220 ? 8 : 12,
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: group.width < 220 ? 4 : 8,
-        }}
+        })}
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flex: 1, minWidth: 0 }}>
           <View style={{ width: 3, height: 12, borderRadius: radius.inline, backgroundColor: accent.bar }} />
           <Text fixedSize numberOfLines={1} style={{ color: P.textBright, flexShrink: 1, fontSize: 12, fontWeight: '600' }}>
             {group.name}
           </Text>
+          {onEnter && <Ionicons name="chevron-forward" size={13} color={P.cyan} />}
         </View>
         {(() => {
           const onlineOnly = `${group.onlineCount}/${group.totalCount}`;
+          if (group.width < 178) {
+            return <Text fixedSize numberOfLines={1} style={{ color: group.onlineCount ? P.textSecondary : P.fault, fontSize: 11 }}>{onlineOnly}</Text>;
+          }
           const padH = group.width < 220 ? 16 : 24;
           const availHeaderW = group.width - padH - 12;
-          const titleW = estTextWidth(group.name, 12) + 8;
+          const titleW = estTextWidth(group.name, 12) + (onEnter ? 26 : 8);
           const fullBadgeW = estTextWidth(group.badge, 11) + 24;
           const badgeText = titleW + fullBadgeW + 6 <= availHeaderW ? group.badge : onlineOnly;
           return (
@@ -823,12 +857,14 @@ const SpecialistGroupBox = memo(function SpecialistGroupBox({
             </View>
           );
         })()}
-      </View>
+      </Pressable>
     </View>
   );
 });
 
 export default function StudioTopologyCanvas({
+  groupTargets,
+  onEnterGroup,
   topology: source,
   selectedMemberId,
   boardHighlightedNodeId,
@@ -846,6 +882,8 @@ export default function StudioTopologyCanvas({
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [manualScale, setManualScale] = useState<number | null>(null);
 
+  const mapNames = useMemo(() => studioMapNames(source.allNodes), [source.allNodes]);
+  const hasProgress = source.allNodes.some(n => n.member.progressMeasured);
   const corridor = useMemo(
     () => resolveStudioCorridorArtifacts({
       links: source.links,
@@ -999,6 +1037,7 @@ export default function StudioTopologyCanvas({
 
               {/* Layer 1B: Glassmorphic specialist group boxes with luminous colored borders */}
               {topology.groups.map((group, idx) => {
+                const target = groupTargets?.get(group.id);
                 const isBoardGroup = Boolean(boardHighlightedGroupId && group.id === boardHighlightedGroupId);
                 const groupHasActive = isBoardGroup
                   || (!highlight.selectedNodeId && !boardHighlightedGroupId)
@@ -1007,6 +1046,7 @@ export default function StudioTopologyCanvas({
                   <SpecialistGroupBox
                     key={group.id}
                     group={group}
+                    onEnter={target && onEnterGroup ? () => onEnterGroup(target) : undefined}
                     headingHeight={topology.headingHeight}
                     accent={pickStudioGroupAccent(idx)}
                     dimmed={!groupHasActive}
@@ -1258,6 +1298,7 @@ export default function StudioTopologyCanvas({
                 <SpecialistNodeTile
                   key={node.nodeId}
                   node={node}
+                  shortName={mapNames.get(node.nodeId)}
                   isSelected={highlight.selectedNodeId === node.nodeId}
                   opacity={highlight.activeNodeIds.has(node.nodeId) ? 1 : highlight.dimOpacity}
                   onPress={() => onSelectMember(selectedMemberId === node.nodeId ? null : node.nodeId)}
@@ -1317,7 +1358,7 @@ export default function StudioTopologyCanvas({
         </Pressable>
         {viewport.width >= 600 && (
           <Text fixedSize style={{ color: P.textSecondary, fontSize: 11, paddingLeft: 4 }}>
-            {t('studio.canvasArcLegend')}
+            {t(hasProgress ? 'studio.canvasArcLegend' : 'studio.personStatus')}
           </Text>
         )}
       </View>
@@ -1344,7 +1385,7 @@ export default function StudioTopologyCanvas({
         <Text fixedSize numberOfLines={1} style={{ color: selectedNode ? P.cyan : P.textSecondary, fontSize: 11 }}>
           {selectedNode
             ? t('studio.canvasSelectedHint', { name: selectedNode.displayName })
-            : t('studio.canvasClickHint')}
+            : t(groupTargets?.size ? 'studio.enterTeamHint' : 'studio.canvasClickHint')}
         </Text>
       </View>
     </View>

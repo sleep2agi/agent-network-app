@@ -37,6 +37,8 @@ export interface StudioMember {
   runtime: string | null;
   model: string | null;
   progressPct: number;
+  /** True only when the feed supplied progress, independent of presence. */
+  progressMeasured?: boolean;
   code?: string | null;
   role?: string | null;
   /** Authorized governance grade (e.g. D4/D3/D2/D1) when available; never inferred from message volume. */
@@ -941,6 +943,7 @@ export function createHttpStudioAdapter(opts: {
             runtime: typeof r.runtime === 'string' ? r.runtime : null,
             model: typeof r.model === 'string' ? r.model : null,
             progressPct,
+            progressMeasured: typeof rawPct === 'number' && Number.isFinite(rawPct),
             code: typeof r.code === 'string' ? r.code : null,
             role: typeof r.role === 'string' ? r.role : null,
             avatarUrl: typeof r.avatar_url === 'string' ? r.avatar_url : null,
@@ -1196,7 +1199,9 @@ export function createHttpStudioAdapter(opts: {
 
   return {
     id: opts.id,
-    matchDepartment: opt => !opt.isAll && (pattern.test(opt.name) || pattern.test(opt.pathLabel)),
+    // The Hub MES screen has no sub-team filter. Inheriting the parent
+    // match would replace a child's people and live flow with the whole team.
+    matchDepartment: opt => !opt.isAll && (pattern.test(opt.name) || (opts.matchPattern !== undefined && pattern.test(opt.pathLabel))),
     fetchSnapshotWithStatus,
     async fetchSnapshot(signal: AbortSignal, dept?: StudioFeedScope): Promise<StudioExternalSnapshot | null> {
       const outcome = await fetchSnapshotWithStatus(signal, dept);
@@ -1224,7 +1229,6 @@ export function createDefaultStudioExternalAdapters(
       token,
       networkId: cfg.networkId,
       apiPrefix: opts?.apiPrefix ?? DEFAULT_STUDIO_MES_API_PREFIX,
-      matchPattern: /\bmes\b|mes系统/i,
       timeoutMs: 4500,
       fetcher: opts?.fetcher,
     }),

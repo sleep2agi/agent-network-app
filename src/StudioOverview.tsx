@@ -868,6 +868,7 @@ export default function StudioOverview({
                     size={cmdBox.ringSize}
                     strokeWidth={4}
                     progressPct={commander.progressPct}
+                    progressMeasured={commander.member.progressMeasured}
                     tone="blocked"
                     isFaulted={commander.isFaulted}
                     isSelected={selected || hovered}
@@ -938,6 +939,7 @@ export default function StudioOverview({
                   size={ringSize}
                   strokeWidth={3.2}
                   progressPct={node.progressPct}
+                  progressMeasured={node.member.progressMeasured}
                   tone={node.tone}
                   isFaulted={node.isFaulted}
                   isSelected={selected || hovered}
