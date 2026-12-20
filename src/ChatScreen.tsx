@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop } from 'react-native-svg';
 import { currentLanguage, t } from './i18n';
 import { useTranslation } from './i18n-react';
+import { IncomingShareBar } from './IncomingShare';
 import './i18n-chat';
 import './i18n-tasks';
 import TaskExecutionNotice from './TaskExecutionNotice';
@@ -7085,6 +7086,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         </View>
       ) : null}
 
+      <IncomingShareBar target={{
+        name: alias, draft, attached, busy: voiceBusy || sending,
+        setText: text => { setInputMode('keyboard'); setDraft(text); setDraftCursor(text.length); },
+        appendFiles: appendAttachments,
+      }} />
       {attached.length && composerKind === 'chat' ? (
         <View style={styles.draftStrip} testID="composer-draft-strip">
           <View style={styles.draftStripHeader}>

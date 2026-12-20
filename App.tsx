@@ -9,6 +9,7 @@ import { createDefaultStudioExternalAdapters } from './src/studio-model';
 import { HttpAddressHint } from './src/HttpAddressHint';
 import { useRailHidden, visibleRailTabs } from './src/rail-prefs';
 import { useTranslation } from './src/i18n-react';
+import { IncomingShareBar, IncomingShareHost } from './src/IncomingShare';
 import { clearConditionalReads, trimConditionalReads } from './src/conditional-get';
 import { clearSwrMemoryCaches, stopScopeWork, trimSwrMemoryCaches } from './src/swr-cache';
 import { clearWarmResumeState, recallLiveSessions, recallWarmAgentPane, recallWarmScreen, rememberWarmAgentPane, rememberWarmScreen } from './src/warm-resume-state';
@@ -1159,6 +1160,11 @@ function AppRoot() {
         barStyle={themeMode() === 'light' ? 'dark-content' : 'light-content'}
         backgroundColor={colors.bg}
       />
+      <IncomingShareHost scope={screen.name === 'login' ? '' : paneScope} choose={() => setScreen({ name: 'agents' })}>
+      {screen.name !== 'dm' && screen.name !== 'group' &&
+        (screen.name !== 'chat' || screen.daemonMgmt || isHostSupervisorAlias(screen.alias)) ? (
+          <IncomingShareBar picking={screen.name === 'agents'} />
+        ) : null}
       {profileCardHost}
       {screen.name !== 'login' && cfg ? <DesktopMessageListener cfg={cfg} onOpenTask={id => openTaskNotice(id, cfg, setScreen)} /> : null}
       {/* 0.2.107 手机系统通知:登出(cfg=null)也要挂着,好让运行时停掉轮询和前台服务。 */}
@@ -1560,6 +1566,7 @@ function AppRoot() {
       )}
       {/* 上次异常退出:角落小提示,~8 秒自动隐藏(fatal-runtime / LastCrashChip)。 */}
       {screen.name !== 'login' && cfg ? <LastCrashChip cfg={cfg} /> : null}
+      </IncomingShareHost>
     </SafeAreaView>
   );
 }
