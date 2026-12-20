@@ -53,6 +53,11 @@ function fixture({ language, theme, scenario }) {
       // Ordinary light reads omit IDs, as does a Hub predating this projection.
       const picker = u.searchParams.get('light') === '1' && u.searchParams.get('include_node_id') === '1'
         && u.searchParams.get('network_id') === 'net-sweep';
+      // The chat's existing status poll asks for only this alias, never all candidates.
+      if (picker && u.searchParams.has('alias')) {
+        const scoped = [{ ...node, network_id: 'net-sweep' }].filter(row => row.alias === u.searchParams.get('alias'));
+        return { ok: true, sessions: scenario === 'early-legacy' ? scoped.map(({ node_id, ...rest }) => rest) : scoped };
+      }
       if (picker) window.pickerReads++;
       if (u.searchParams.get('light') === '1' && (!picker || scenario === 'early-legacy')) {
         return { ok: true, sessions: [node, target].map(({ node_id, ...rest }) => rest) };

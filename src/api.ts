@@ -670,10 +670,11 @@ export const fetchStatus = async (cfg: HubConfig) => {
   return data;
 };
 
-/** The handoff picker needs stable IDs, excluded from ordinary light status. */
-export const fetchScopedStatus = async (cfg: HubConfig, opts?: { includeNodeId?: boolean }) => {
+/** Queue actions need stable IDs. A chat only needs the current agent's light row. */
+export const fetchScopedStatus = async (cfg: HubConfig, opts?: { includeNodeId?: boolean; alias?: string }) => {
   const ids = cfg.networkId && opts?.includeNodeId ? '&include_node_id=1' : '';
-  const data = await get<{ sessions: Session[] }>(cfg, `/api/status?light=1${cfg.networkId ? `&network_id=${encodeURIComponent(cfg.networkId)}` : ''}${ids}`);
+  const alias = cfg.networkId && opts?.alias ? '&alias=' + encodeURIComponent(opts.alias) : '';
+  const data = await get<{ sessions: Session[] }>(cfg, `/api/status?light=1${cfg.networkId ? `&network_id=${encodeURIComponent(cfg.networkId)}` : ''}${ids}${alias}`);
   rememberSessions(cfg, data?.sessions);
   return data;
 };
