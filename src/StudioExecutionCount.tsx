@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { FlatList, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { withBasePadding } from './modal-safe-area';
+import { useModalSafePadding } from './safe-area-runtime';
 import { Ionicons } from './icons';
 import { Text } from './ui-text';
 import { radius, weight } from './theme';
@@ -13,6 +15,7 @@ export function StudioExecutionCount({ value, team, onNode }: {
   value: ObservedExecution; team: string | null; onNode: (id: string) => void;
 }) {
   const { t } = useTranslation();
+  const safe = useModalSafePadding('overlay');
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
   const scope = [team || (!value.restricted && t('executionCounts.network')), value.restricted && t('executionCounts.visible')]
@@ -36,7 +39,7 @@ export function StudioExecutionCount({ value, team, onNode }: {
       <Ionicons name="chevron-down" size={12} color={W.secondary} />
     </Pressable>
     {open && <Modal transparent animationType="fade" visible onRequestClose={close}>
-      <View style={s.center}>
+      <View style={[s.center, withBasePadding(safe, 16)]}>
         <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={close} />
         <View testID="studio-executing-detail" style={s.dialog} accessibilityViewIsModal>
           <View style={s.row}>
@@ -83,7 +86,7 @@ const s = StyleSheet.create({
   button: { height: 29, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: P.cardElevatedBg,
     borderColor: W.line, borderWidth: 1 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 16, backgroundColor: 'rgba(3,7,14,0.64)' },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(3,7,14,0.64)' },
   dialog: { width: '100%', maxWidth: 432, maxHeight: '84%', padding: 18, gap: 14, borderRadius: radius.surface,
     backgroundColor: P.cardBg, borderColor: W.line, borderWidth: 1 },
   title: { fontSize: 18, color: P.text, fontWeight: weight.strong },
