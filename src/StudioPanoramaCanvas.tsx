@@ -23,6 +23,7 @@ import {
   buildPanoramaClusterSummary,
   clampPanorama3DCamera,
   computeFlyInCameraForCluster,
+  computeFocusCameraForStar,
   computePanorama3DFocus,
   hitTestPanorama3D,
   projectPanorama3DFrame,
@@ -49,6 +50,7 @@ import {
   type PanoramaStatusFilter,
   type PanoramaTeamDisc,
 } from './studio-panorama-model';
+import { STUDIO_PALETTE as P } from './studio-palette';
 import { radius } from './theme';
 import { Text, TextInput } from './ui-text';
 import { glint, illuminate, lightPhase, type Glint, type Trace } from './studio-starlight';
@@ -58,7 +60,7 @@ const FLY_IN_DURATION_MS = 450;
 
 export interface StudioPanoramaView { camera: Panorama3DCamera; team: string | null }
 export interface StudioPanoramaNavigation {
-  locate: (departmentId: string, nodeId?: string) => void;
+  locate: (departmentId: string | null, nodeId?: string) => void;
   snapshot: () => StudioPanoramaView;
 }
 export interface StudioPanoramaCanvasProps {
@@ -436,6 +438,13 @@ function renderObservatoryCanvas2D(
       ctx.beginPath();
       ctx.arc(ps.x, ps.y, drawR * 0.65, 0, 2 * Math.PI);
       ctx.fill();
+    }
+    if (s.visualStatus === 'working') {
+      ctx.strokeStyle = '#6EE7B7';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(ps.x, ps.y, drawR + 4, 0, Math.PI * 2);
+      ctx.stroke();
     }
     if (s.visualStatus === 'offline') {
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.58)';
@@ -843,12 +852,24 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       team: activeDrawerTeamId,
     }),
     locate(departmentId, nodeId) {
-      const team = sceneRef.current.teams.find(t => t.drillDeptId === departmentId || t.id === departmentId);
+      const scene = sceneRef.current;
+      const person = nodeId && scene.stars.find(s => s.nodeId === nodeId);
+      if (person && person.isUngrouped) {
+        setHoveredTeamId(null);
+        setActiveDrawerTeamId(null);
+        setSelection(EMPTY_PANORAMA_SELECTION);
+        setFocusedMemberId(person.nodeId);
+        const camera = { ...cameraRef.current, focusTeamId: null, zoom: 1.65 };
+        flyToCamera(computeFocusCameraForStar(scene, camera, person, width, height));
+        return;
+      }
+      if (!departmentId) return;
+      const team = scene.teams.find(t => t.drillDeptId === departmentId || t.id === departmentId);
       if (!team || team.isUngrouped) return;
       flyIntoDepartment(team.id);
       if (nodeId && team.subtreeNodeIds.includes(nodeId)) setFocusedMemberId(nodeId);
     },
-  }), [flyIntoDepartment, activeDrawerTeamId]);
+  }), [flyIntoDepartment, activeDrawerTeamId, flyToCamera, height, width, setSelection]);
 
   const resetToFullPanorama = useCallback(() => {
     setActiveDrawerTeamId(null);
@@ -1255,6 +1276,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     return { left, top, width: cardW };
   }, [hoverSummary, width, height, activeDrawerTeamId, wideDrawer]);
 
+  const located = focusedMemberId && !activeDrawerTeamId && !selection.nodeAId
+    ? frame.stars.find(ps => ps.star.isUngrouped && ps.star.nodeId === focusedMemberId)
+    : undefined;
   const selectedStarA = useMemo(
     () => (selection.nodeAId ? scene.stars.find(s => s.nodeId === selection.nodeAId) ?? null : null),
     [scene.stars, selection.nodeAId],
@@ -1377,14 +1401,18 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               const hot = !selOverlay.active && baseFocus.active && baseFocus.highlightedNodeIds.has(ps.star.nodeId);
               const dimMult = !selOverlay.active && baseFocus.isHoverOnly && !hot ? 0.92 : 1;
               return (
+                <G key={ps.star.nodeId}>
+                {ps.star.visualStatus === 'working' && (
+                  <Circle cx={ps.x} cy={ps.y} r={ps.r + 4} stroke="#6EE7B7" strokeWidth={1.4} fill="none" opacity={ps.alpha * dimMult} />
+                )}
                 <Circle
-                  key={ps.star.nodeId}
                   cx={ps.x}
                   cy={ps.y}
                   r={ps.r}
                   fill={starCoreColor(ps.star.visualStatus, ps.star.domainTint)}
                   opacity={ps.alpha * dimMult}
                 />
+                </G>
               );
             })}
             {frame.domains.filter(d => d.showLabel).map(d => (
@@ -1549,6 +1577,15 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       </View>
 
       {/* Hover / Touch-Move Frosted-Glass Summary Float-Card */}
+      {located && (
+        <View testID="panorama-located-employee" pointerEvents="none"
+          style={{ position: 'absolute', top: located.y - 44, left: Math.max(8, Math.min(width - 160, located.x - 76)),
+            width: 152, alignItems: 'center' }}>
+          <Text numberOfLines={1} style={{ maxWidth: '100%', color: P.textBright, backgroundColor: P.cardBg,
+            borderColor: P.cyan, borderWidth: 1, borderRadius: radius.item, paddingHorizontal: 9, paddingVertical: 4,
+            fontWeight: '600', fontSize: 12 }}>{located.star.displayName}</Text>
+        </View>
+      )}
       {hoverSummary && hoverCardPos && (
         <View
           testID="panorama-hover-card"
@@ -2189,8 +2226,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           <Pressable testID="panorama-fit" accessibilityRole="button" accessibilityLabel={t('studio.canvasZoomFit')}
             onPress={resetToFullPanorama} style={{ minHeight: 34, alignItems: 'center', justifyContent: 'center' }}>
             <Text testID="panorama-zoom-stage" style={{ fontSize: 12, fontVariant: ['tabular-nums'], fontWeight: '600', color: '#CBD5E1', paddingHorizontal: 5 }}>
-            {zoomStageLabel}
-          </Text>
+              {located ? t('studio.v4.zoomInLabel', { zoom: zoomText }) : zoomStageLabel}
+            </Text>
           </Pressable>
           <Pressable
             testID="panorama-zoom-in"

@@ -1,5 +1,5 @@
 // Studio activity, live screens and the selected member's work share one rail.
-import { createElement, memo, useMemo } from 'react';
+import { createElement, memo, useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, View } from 'react-native';
 import { useStudioFrame } from './use-studio-frame';
 import { Ionicons } from './icons';
@@ -13,6 +13,7 @@ import {
   buildEmployeeInspectorData,
   buildSafeScreenPageUrl,
   buildStudioHandoffFeed,
+  studioHandoffPreview,
   buildStudioHourlyPulse,
   detectLatestChangedScreen,
   formatHonestTestSummary,
@@ -39,6 +40,7 @@ export interface StudioRightHudProps {
   degraded: boolean;
   orgLabel: string;
   team?: { id: string; name: string } | null;
+  teamNames?: ReadonlyMap<string, string>;
   peers?: readonly { id: string; name: string }[];
   onEnterTeam?: (id: string) => void;
   topology: StudioTopologyLayout;
@@ -50,6 +52,7 @@ export interface StudioRightHudProps {
   onRetryExternal?: () => void;
   selectedMemberId: string | null;
   onSelectMember: (nodeId: string | null) => void;
+  onLocateMember?: (nodeId: string) => void;
   onSelectBoardCard: (item: StudioRequirementItem) => void;
   onOpenScreenPreview: (page: StudioExternalPageRef) => void;
 }
@@ -229,6 +232,7 @@ export default function StudioRightHud({
   onRetryExternal,
   orgLabel,
   team,
+  teamNames,
   peers = [],
   onEnterTeam,
   topology,
@@ -238,6 +242,7 @@ export default function StudioRightHud({
   externalSnapshot,
   selectedMemberId,
   onSelectMember,
+  onLocateMember = onSelectMember,
   onSelectBoardCard,
   onOpenScreenPreview,
 }: StudioRightHudProps) {
@@ -259,6 +264,11 @@ export default function StudioRightHud({
     [liveFlowEvents, externalSnapshot],
   );
 
+  const [showRoster, setShowRoster] = useState(false);
+  const [showFeed, setShowFeed] = useState(false);
+  const [expandedHistory, setExpandedHistory] = useState<string | null>(null);
+  const active = useMemo(() => topology.allNodes.filter(node => node.member.status === 'working'), [topology.allNodes]);
+  const byId = useMemo(() => new Map(topology.allNodes.map(node => [node.nodeId, node])), [topology.allNodes]);
   const visibleFeed = useMemo(
     () => buildStudioHandoffFeed({
       liveFlowEvents,
@@ -268,6 +278,8 @@ export default function StudioRightHud({
     [liveFlowEvents, externalSnapshot],
   );
 
+  const preview = useMemo(() => studioHandoffPreview(visibleFeed), [visibleFeed]);
+  const feedRows = showFeed || externalSnapshot ? visibleFeed.map(event => ({ event, count: 1 })) : preview;
   const testSummary = useMemo(() => formatHonestTestSummary(externalSnapshot), [externalSnapshot]);
   const pages = externalSnapshot?.pages ?? [];
   const latestChanged = useMemo(
@@ -291,9 +303,23 @@ export default function StudioRightHud({
     backgroundColor: W.surface,
   };
 
+  const workTeam = (id: string | null) => id ? teamNames?.get(id) : t('studio.panoramaUngrouped');
+
+  const label = (id: string | undefined, name: string) => {
+    const person = id && byId.get(id);
+    if (person) return person.member.displayName;
+    return /^(?:node|n_[a-f0-9-]{8,}|node_[a-z0-9-]+)$/i.test(name) ? t('studio.workEmployee') : name;
+  };
+
   // ── Mode B: Employee Inspector Drawer ──
   if (inspector) {
     const node = inspector.node;
+    const historyPreview = studioHandoffPreview(inspector.records);
+    const historyOpen = expandedHistory === node.nodeId;
+    const history = externalSnapshot || historyOpen
+      ? inspector.records.map(event => ({ event, count: 1 })) : historyPreview;
+    // Layout buckets can group by role. Show the same actual affiliation as the roster.
+    const affiliation = externalSnapshot ? inspector.groupName : workTeam(node.member.departmentId);
     const statusBadgeColor = node.isFaulted
       ? P.fault
       : node.isWorkingLive
@@ -374,7 +400,7 @@ export default function StudioRightHud({
                 )}
               </View>
               <Text style={{ color: P.textSecondary, fontSize: 11 }} numberOfLines={1}>
-                {[inspector.groupName, node.member.role, node.member.runtime].filter(Boolean).join(' · ') || node.alias}
+                {[affiliation, node.member.role, node.member.runtime].filter(Boolean).join(' · ') || node.alias}
               </Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
                 <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: statusBadgeColor }} />
@@ -383,11 +409,20 @@ export default function StudioRightHud({
                     ? studioStreamLabel(node.member.faultReason) ?? `${t('studio.nodeFaulted')}${node.member.faultReason ? ` · ${node.member.faultReason}` : ''}`
                     : node.isWorkingLive
                       ? t('studio.nodeWorkingLive')
-                      : node.member.statusDetail || t(node.member.status === 'online' ? 'studio.nodeStatusOnline' : 'studio.nodeStatusIdle')}
+                      : (externalSnapshot && node.member.statusDetail) || t(node.member.status === 'online' ? 'studio.nodeStatusOnline' : 'studio.nodeStatusIdle')}
                 </Text>
               </View>
             </View>
           </View>
+
+          {!externalSnapshot && node.member.status === 'working' && (
+            <View testID="studio-inspector-current" style={{ gap: 5 }}>
+              <Text style={{ color: P.emerald, fontSize: 12, fontWeight: '600' }}>{t('studio.workNow')}</Text>
+              <Text style={{ color: node.member.statusDetail ? P.text : W.secondary, fontSize: 13, lineHeight: 19 }}>
+                {node.member.statusDetail?.trim() || t('studio.workNoTask')}
+              </Text>
+            </View>
+          )}
 
           {/* Assigned / Owned tasks */}
           <View style={{ gap: 6 }}>
@@ -482,8 +517,9 @@ export default function StudioRightHud({
               <View style={{ padding: 10, borderRadius: radius.item, borderWidth: 1, borderColor: P.border, backgroundColor: P.cardBg }}>
                 <Text style={{ color: P.textMuted, fontSize: 11 }}>{t('studio.inspectorRecordsEmpty')}</Text>
               </View>
-            ) : inspector.records.map(rec => (
+            ) : history.map(({ event: rec, count }) => (
               <View
+                testID={`studio-record-${rec.id}`}
                 key={rec.id}
                 style={{
                   padding: 9,
@@ -496,15 +532,26 @@ export default function StudioRightHud({
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                   <Text style={{ color: P.cyan, fontSize: 11, fontWeight: '500', flex: 1 }} numberOfLines={1}>
-                    {t(RECORD_LABELS[rec.kind])} · {rec.peerLabel}
+                    {rec.source === 'external'
+                      ? t(RECORD_LABELS[rec.action]) + ' · ' + rec.peerLabel
+                      : t(FLOW_LABELS[rec.phase]) + (count > 1 ? ' ×' + count : '') + ' · '
+                        + label(rec.sourceId, rec.fromLabel) + ' → ' + label(rec.targetId, rec.toLabel)}
                   </Text>
                   {rec.timeLabel ? (
                     <Text style={{ color: P.textMuted, fontSize: 11 }}>{rec.timeLabel}</Text>
                   ) : null}
                 </View>
-                <Text style={{ color: P.text, fontSize: 12, lineHeight: 17 }} numberOfLines={2}>{rec.summary}</Text>
+                {!!rec.summary && <Text style={{ color: P.text, fontSize: 12, lineHeight: 17 }} numberOfLines={2}>{rec.summary}</Text>}
               </View>
             ))}
+            {!externalSnapshot && historyPreview.length < inspector.records.length ? (
+              <Pressable testID="studio-records-expand" accessibilityRole="button" accessibilityState={{ expanded: historyOpen }}
+                hitSlop={6} onPress={() => setExpandedHistory(historyOpen ? null : node.nodeId)}>
+                <Text style={{ color: W.accent, fontSize: 12, textAlign: 'center' }}>
+                  {historyOpen ? t('studio.workCollapse') : t('studio.workMoreEvents', { count: inspector.records.length })}
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
         </View>
         </ScrollView>
@@ -513,8 +560,80 @@ export default function StudioRightHud({
   }
 
   // ── Mode A: Persistent Dark Tactical Live HUD (Default) ──
+  const stream = (
+      <View
+        testID="studio-hud-stream"
+        style={glassCardStyle}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <Text style={{ color: P.textBright, fontSize: 13, fontWeight: '600' }}>
+            {t('studio.hudStreamTitle')}
+          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Text style={{ color: W.secondary, fontSize: 11 }}>
+              {t('studio.hudStreamLiveTail')}
+            </Text>
+            <Text style={{ color: W.secondary, fontSize: 11, fontVariant: ['tabular-nums'] }}>
+              {t('studio.hudStreamCount', { count: visibleFeed.length })}
+            </Text>
+          </View>
+        </View>
+
+        {visibleFeed.length === 0 ? (
+          <View style={{ paddingVertical: 10 }}>
+            <Text style={{ color: W.secondary, fontSize: 12 }}>{t('studio.hudStreamEmpty')}</Text>
+          </View>
+        ) : (
+          <View style={{ marginHorizontal: -4 }}>
+            {feedRows.map(({ event: ev, count }, index) => {
+              const target = [ev.targetId, ev.sourceId].find(id => id && byId.has(id)) ?? null;
+              const tint = ev.phase === 'delivery' ? P.amber : ev.phase === 'failed' ? P.fault
+                : ev.phase === 'reply' ? P.emerald : ev.phase === 'other' ? P.textSecondary : P.cyan;
+              return (
+                <Pressable
+                  key={ev.id}
+                  testID={`studio-event-${ev.id}`}
+                  accessibilityRole={target ? 'button' : undefined}
+                  disabled={!target}
+                  onPress={() => target && onLocateMember(target)}
+                  style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
+                    borderTopWidth: index ? 1 : 0,
+                    borderTopColor: W.line,
+                    backgroundColor: target && (pressed || hovered || focused) ? P.cardHoverBg : 'transparent',
+                    paddingVertical: 10,
+                    paddingHorizontal: 4,
+                    gap: 4,
+                  })}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Text testID={`studio-flow-${ev.phase}`} style={{ color: tint, fontSize: 11, fontWeight: '600' }}>
+                      {t(FLOW_LABELS[ev.phase])}{count > 1 ? ' ×' + count : ''}
+                    </Text>
+                    <Text style={{ color: P.text, fontSize: 12, fontWeight: '500', flex: 1 }} numberOfLines={1}>
+                      {label(ev.sourceId, ev.fromLabel)} → {label(ev.targetId, ev.toLabel)}
+                    </Text>
+                    {ev.timeLabel ? (
+                      <Text style={{ color: W.secondary, fontVariant: ['tabular-nums'], fontSize: 11 }}>{ev.timeLabel}</Text>
+                    ) : null}
+                    {target ? <Ionicons name="chevron-forward" size={12} color={P.textMuted} /> : null}
+                  </View>
+                  {!!ev.summary && <Text style={{ color: W.secondary, fontSize: 12, lineHeight: 17 }} numberOfLines={2}>
+                    {ev.summary}
+                  </Text>}
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+        {!externalSnapshot && preview.length < visibleFeed.length ? (
+          <Pressable testID="studio-handoffs-expand" accessibilityRole="button" accessibilityState={{ expanded: showFeed }} hitSlop={6} onPress={() => setShowFeed(value => !value)}>
+            <Text style={{ color: W.accent, fontSize: 12, textAlign: 'center' }}>{showFeed ? t('studio.workCollapse') : t('studio.workMoreEvents', { count: visibleFeed.length })}</Text>
+          </Pressable>
+        ) : null}
+      </View>
+  );
   const showCommits = externalSnapshot?.pulseUnit === 'commits';
-  const showPeople = team && !externalSnapshot && requirements.length === 0;
+  const showPeople = !externalSnapshot && requirements.length === 0;
   const ledgerCells = externalSnapshot
     ? [
       { key: 'commits', label: t('studio.hudCommits'), value: String(externalSnapshot.totalCommits ?? '—') },
@@ -548,6 +667,46 @@ export default function StudioRightHud({
         style={{ flex: 1 }}
       contentContainerStyle={{ padding: wide && width >= 400 ? 14 : 12, gap: 10, paddingBottom: 18 }}
       >
+      {!externalSnapshot && active.length > 0 ? (
+        <View testID="studio-working-now" style={glassCardStyle}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Ionicons name="pulse" size={16} color={degraded ? W.attention : P.emerald} />
+            <Text style={{ color: P.textBright, fontSize: 14, fontWeight: '600', flex: 1 }}>
+              {t(degraded ? 'studio.lastWorking' : 'studio.workNow')}
+            </Text>
+            <Text style={{ color: degraded ? W.attention : P.emerald, fontWeight: '600', fontVariant: ['tabular-nums'] }}>{active.length}</Text>
+          </View>
+          <View>
+            {(showRoster ? active : active.slice(0, 3)).map(({ member, nodeId }, index) => (
+              <Pressable key={nodeId} testID={`studio-working-${nodeId}`} accessibilityRole="button"
+                onPress={() => onLocateMember(nodeId)}
+                style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
+                  flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 50, paddingVertical: 7,
+                  borderTopWidth: index ? 1 : 0, borderTopColor: W.line,
+                  backgroundColor: pressed || hovered || focused ? P.cardHoverBg : 'transparent',
+                })}>
+                <View style={{ width: 8, height: 8, borderRadius: radius.pill, backgroundColor: degraded ? W.attention : P.emerald }} />
+                <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Text numberOfLines={1} style={{ color: P.textBright, fontSize: 13, fontWeight: '600', flexShrink: 1 }}>{member.displayName}</Text>
+                    {workTeam(member.departmentId) ? <Text numberOfLines={1} style={{ color: W.secondary, fontSize: 11, maxWidth: '42%' }}>{workTeam(member.departmentId)}</Text> : null}
+                  </View>
+                  <Text numberOfLines={2} style={{ color: member.statusDetail ? P.text : W.secondary, fontSize: 12, lineHeight: 17 }}>
+                    {member.statusDetail?.trim() || t('studio.workNoTask')}
+                  </Text>
+                </View>
+                <Ionicons name="locate-outline" size={16} color={W.secondary} />
+              </Pressable>
+            ))}
+          </View>
+          {active.length > 3 ? (
+            <Pressable accessibilityRole="button" accessibilityState={{ expanded: showRoster }} hitSlop={6} onPress={() => setShowRoster(value => !value)}>
+              <Text style={{ color: W.accent, fontSize: 12, textAlign: 'center' }}>{showRoster ? t('studio.workCollapse') : t('studio.workShowMore', { count: active.length - 3 })}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+      {!externalSnapshot && visibleFeed.length > 0 ? stream : null}
       {/* Network summary */}
       <View
         testID="studio-hud-ledger"
@@ -837,72 +996,7 @@ export default function StudioRightHud({
         </View>
       )}
 
-      {/* Recent handoffs */}
-      <View
-        testID="studio-hud-stream"
-        style={glassCardStyle}
-      >
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Text style={{ color: P.textBright, fontSize: 13, fontWeight: '600' }}>
-            {t('studio.hudStreamTitle')}
-          </Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Text style={{ color: W.secondary, fontSize: 11 }}>
-              {t('studio.hudStreamLiveTail')}
-            </Text>
-            <Text style={{ color: W.secondary, fontSize: 11, fontVariant: ['tabular-nums'] }}>
-              {t('studio.hudStreamCount', { count: visibleFeed.length })}
-            </Text>
-          </View>
-        </View>
-
-        {visibleFeed.length === 0 ? (
-          <View style={{ paddingVertical: 10 }}>
-            <Text style={{ color: W.secondary, fontSize: 12 }}>{t('studio.hudStreamEmpty')}</Text>
-          </View>
-        ) : (
-          <View style={{ marginHorizontal: -4 }}>
-            {visibleFeed.map((ev, index) => {
-              const target = [ev.targetId, ev.sourceId].find(id => id && topology.allNodes.some(n => n.nodeId === id)) ?? null;
-              const tint = ev.phase === 'delivery' ? P.amber : ev.phase === 'failed' ? P.fault
-                : ev.phase === 'reply' ? P.emerald : ev.phase === 'other' ? P.textSecondary : P.cyan;
-              return (
-                <Pressable
-                  key={ev.id}
-                  testID={`studio-event-${ev.id}`}
-                  accessibilityRole={target ? 'button' : undefined}
-                  disabled={!target}
-                  onPress={() => onSelectMember(target)}
-                  style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
-                    borderTopWidth: index ? 1 : 0,
-                    borderTopColor: W.line,
-                    backgroundColor: target && (pressed || hovered || focused) ? P.cardHoverBg : 'transparent',
-                    paddingVertical: 10,
-                    paddingHorizontal: 4,
-                    gap: 4,
-                  })}
-                >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <Text testID={`studio-flow-${ev.phase}`} style={{ color: tint, fontSize: 11, fontWeight: '600' }}>
-                      {t(FLOW_LABELS[ev.phase])}
-                    </Text>
-                    <Text style={{ color: P.text, fontSize: 12, fontWeight: '500', flex: 1 }} numberOfLines={1}>
-                      {ev.fromLabel} → {ev.toLabel}
-                    </Text>
-                    {ev.timeLabel ? (
-                      <Text style={{ color: W.secondary, fontVariant: ['tabular-nums'], fontSize: 11 }}>{ev.timeLabel}</Text>
-                    ) : null}
-                    {target ? <Ionicons name="chevron-forward" size={12} color={P.textMuted} /> : null}
-                  </View>
-                  <Text style={{ color: W.secondary, fontSize: 12, lineHeight: 17 }} numberOfLines={2}>
-                    {ev.summary}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        )}
-      </View>
+      {externalSnapshot || visibleFeed.length === 0 ? stream : null}
       </ScrollView>
     </View>
   );

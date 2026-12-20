@@ -295,6 +295,16 @@ test('generic CommHub clustering, legion-v3 actions, honest fault-gray degradati
   assert.equal(ackLink.action, 'ack');
   assert.equal(ackLink.tone, 'running');
 
+  // A prior receipt and a failed task do not overwrite today's presence.
+  const recovered = buildStudioTopology({
+    members: members.map(m => ({ ...m, status: 'online' as const, faultReason: null })),
+    requirements: [], metrics, orgData, selectedOrgId: 'd_root', liveFlowEvents: liveEvents,
+    liveFlowEdges: [], externalSnapshot: null, defaultGroupName: 'Team',
+  });
+  assert.equal(recovered.allNodes.find(n => n.nodeId === 'n_be1')?.isWorkingLive, false);
+  assert.equal(recovered.allNodes.find(n => n.nodeId === 'n_fe1')?.isFaulted, false);
+  assert.equal(recovered.activeActions.ack, 1);
+
   // Higher weight yields strictly wider stroke width
   const thin = computeSankeyPath({ cx: 100, cy: 100 }, { cx: 400, cy: 200 }, 1);
   const thick = computeSankeyPath({ cx: 100, cy: 100 }, { cx: 400, cy: 200 }, 24);

@@ -10,6 +10,7 @@ import {
   buildEmployeeInspectorData,
   buildSafeScreenPageUrl,
   buildStudioHandoffFeed,
+  studioHandoffPreview,
   buildStudioHourlyPulse,
   checkStudioCopyRedlines,
   computeBoardFilterCounts,
@@ -150,6 +151,24 @@ test('8-hour pulse chart dynamically computes buckets and marks peak hour withou
   assert.equal(feed.length, 3);
 });
 
+test('short handoff list groups adjacent receipts, and preserves direction, results and gaps', () => {
+  const event = {
+    id: 'a', fromLabel: 'Tester', toLabel: 'QA', sourceId: 'a', targetId: 'b',
+    phase: 'seen' as const, action: 'dispatch' as const, summary: '', rawAt: '2026-12-20T09:10:00Z', timeLabel: '09:10',
+  };
+  const other = { ...event, id: 'b', rawAt: '2026-12-20T09:09:00Z' };
+  const events = [event, other, { ...other, id: 'c', summary: 'Test login' }, { ...other, id: 'd', sourceId: 'b', targetId: 'a' }];
+  const preview = studioHandoffPreview(events);
+  assert.deepEqual(preview.map(row => [row.event.id, row.count]), [['a', 2], ['c', 1], ['d', 1]]);
+  assert.equal(events.length, 4);
+  for (const changed of [{ rawAt: '2026-12-20T09:04:00Z' }, { rawAt: 'bad date' }, { sourceId: undefined }, { phase: 'reply' as const }]) {
+    assert.equal(studioHandoffPreview([event, { ...other, ...changed }]).length, 2);
+  }
+  for (const phase of ['delivery', 'failed'] as const) {
+    assert.equal(studioHandoffPreview([{ ...event, phase }, { ...other, phase }]).length, 2);
+  }
+});
+
 test('screen preview modal strictly validates commit against page.revisions and auto-switches on page update events', () => {
   const pages: StudioExternalPageRef[] = [
     { id: 'dash', name: 'WIP Dashboard', path: '/dashboard.html', revisions: ['rev100', 'rev101'] },
@@ -207,6 +226,32 @@ test('employee inspector drawer aggregates 270-arc node, owned tasks, upstream/d
   assert.equal(feed[0].fromLabel, 'Frontend Dev');
   assert.equal(feed[0].toLabel, 'Commander');
   assert.equal(feed[0].targetId, 'cmd');
+});
+
+test('employee history keeps the same receipts, direction and result as the home feed', () => {
+  const topology = buildStudioTopology({
+    members: sampleMembers, requirements: [], metrics: computeStudioMetrics(sampleMembers, [], null),
+    orgData: null, selectedOrgId: 'd1', liveFlowEvents: [], liveFlowEdges: [], defaultGroupName: 'Team',
+  });
+  const receipt: OrgLiveFlowEvent = {
+    task_id: 'receive', from_node_id: 'be1', from_name: 'backend-1', to_node_id: 'fe1', to_name: 'frontend-1',
+    status: 'delivered', created_at: '2026-12-15T10:30:00Z', completed_at: null, message_preview: '',
+    reply_preview: '', deliverables: [],
+  };
+  const inspector = buildEmployeeInspectorData({
+    selectedMemberId: 'be1', topology, requirements: [], liveFlowEvents: [
+      { ...receipt, task_id: 'unrelated', from_node_id: 'other' },
+      receipt, { ...receipt, task_id: 'again' },
+      { ...receipt, task_id: 'return', status: 'replied', completed_at: '2026-12-15T10:35:00Z' },
+    ],
+  });
+  assert(inspector);
+  assert.equal(inspector.records.length, 3);
+  assert.deepEqual(studioHandoffPreview(inspector.records).map(({ event, count }) =>
+    [event.phase, event.fromLabel, event.toLabel, count]), [
+      ['reply', 'Frontend Dev', 'Backend Dev', 1],
+      ['seen', 'Backend Dev', 'Frontend Dev', 2],
+    ]);
 });
 
 test('#6343 SQLite timezone-less UTC aligns feed and 8h pulse while preserving explicit +08:00 offsets', () => {

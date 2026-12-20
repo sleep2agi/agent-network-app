@@ -959,14 +959,12 @@ export function buildStudioTopology(input: {
     const toId = resolveRef(ev.to_node_id) ?? resolveRef(ev.to_name);
     if (fromId) outgoingCounts.set(fromId, (outgoingCounts.get(fromId) ?? 0) + 1);
 
-    if (isFaultStatus(ev.status)) {
-      if (toId) faultedFromEvents.set(toId, ev.status);
-    }
+    // Hub events include historical transfers. A past receipt or failed task
+    // describes the link, while the employee's current state comes from /status.
     const { result: firstDeliv, returned } = hubHandoff(ev);
     const action = classifyActionType(ev.status, ev.status, Boolean(firstDeliv));
     activeActions[action] += 1;
 
-    if (action === 'ack' && toId) workingLiveNodes.add(toId);
     if (firstDeliv && toId && !artifactByNodeId.has(toId)) {
       artifactByNodeId.set(toId, {
         kind: firstDeliv.kind === 'pr' ? 'pr' : firstDeliv.kind === 'file' ? 'file' : 'doc',

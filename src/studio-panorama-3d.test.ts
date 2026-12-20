@@ -13,6 +13,7 @@ import {
   buildPanorama3DScene,
   buildPanoramaClusterSummary,
   computeFlyInCameraForCluster,
+  computeFocusCameraForStar,
   computePanorama3DFocus,
   hitTestPanorama3D,
   projectPanorama3DFrame,
@@ -183,6 +184,12 @@ await test('v4 continuous galactic layout preserves 583 stars, strict fixed D4>D
     height: 560,
   });
   assert.equal(frame.zoomStage, 'out');
+  const person = scene.stars.find(star => star.isUngrouped)!;
+  const camera = computeFocusCameraForStar(scene, { ...PANORAMA_3D_HOME_CAMERA, zoom: 1.65 }, person, 1120, 560);
+  const focused = projectPanorama3DFrame({ scene, camera, width: 1120, height: 560 });
+  const found = focused.stars.find(s => s.star.nodeId === person.nodeId)!;
+  assert(Math.abs(found.x - 560) < 2 && Math.abs(found.y - 282.8) < 2, 'Pin an unassigned employee without inventing a team');
+  assert.equal(camera.focusTeamId, null);
   assert.equal(frame.memberLabels.length, 0, 'Macro Zoom Out must render 0 individual employee labels');
 
   const d1ProjectedRadii = new Set(frame.stars.filter(ps => ps.star.gradeRank === 1).map(ps => ps.r.toFixed(4)));
