@@ -38,7 +38,6 @@ const AUDIT: Record<string, { count: number; kinds: Kind[]; input?: boolean; key
   'DesktopTour.tsx': { count: 1, kinds: ['fullscreen'], note: '桌面主窗引导使用全屏安全区，卡片高度受视口限制，正文独立滚动，底部按钮行固定，无输入框' },
   'StudioExecutionCount.tsx': { count: 1, kinds: ['dialog'], input: false, note: '#6515 作战台固定深色，安全区内高度上限 84%，关闭键在可收缩的 FlatList 上方，点行定位节点，无输入框或底部操作。' },
   'DecisionPluginPanel.tsx': { count: 1, kinds: ['dialog', 'sheet'], input: true, keyboard: 'avoider', note: '#6344 决策助手共用面板。高度上限 94%，正文单层 ScrollView 可收缩，安装、保存、卸载确认和建议按钮固定在滚动区下方。' },
-  'AgentCallDemo.tsx': { count: 1, kinds: ['fullscreen'], note: '#6341 电话演示用全屏安全区，中间头像和字幕可滚动，挂断等操作固定在滚动区外，无文本输入。' },
   'AgyLoginCard.tsx': { count: 1, kinds: ['dialog'], keyboard: 'avoider', input: true, note: 'agy 登录弹层(2026-11-20):居中卡片,内容固定(链接 + 一行授权码 + 两个按钮),用 ModalKeyboardAvoider 避免键盘顶住输入框;安全区四边由 useModalSafePadding(fullScreen) 补' },
   'RemoveSheet.tsx': { count: 1, kinds: ['sheet'], note: '手机「移出网络」「删除分组」确认:固定内容的底部 sheet(说明 + 两个按钮),不需要滚动(#417 从 UserManagementPanel 挪出来)' },
   'TaskCreateDialog.tsx': { count: 1, kinds: ['dialog', 'sheet'], keyboard: 'avoider', input: true, note: '面板 maxHeight 100% / 92%,表单 ScrollView 可收缩(本次 BUG 修复)' },

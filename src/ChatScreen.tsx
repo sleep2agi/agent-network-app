@@ -89,8 +89,8 @@ import PromptPendingCard from './PromptPendingCard';
 import { nextPromptPendingOnPoll, type ParsedPromptPending } from './prompt-pending';
 import * as Clipboard from 'expo-clipboard';
 import AliasAvatar from './AliasAvatar';
-import AgentCallDemo from './AgentCallDemo';
-import { callEntryLayout } from './agent-call-demo';
+import AgentCall from './AgentCall';
+import { callEntryLayout } from './agent-call';
 import AttachmentFileDesktop from './AttachmentFileDesktop';
 import AttachmentAudioDesktop from './AttachmentAudioDesktop';
 import AttachmentFileCard from './AttachmentFileCard';
@@ -954,7 +954,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   }, [draftHandoffKey]);
   const [sendPriority, setSendPriority] = useState<'high' | 'normal'>('normal');
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
-  const [callDemoOpen, setCallDemoOpen] = useState(false);
+  const [callOpen, setCallOpen] = useState(false);
   const [btwLaunch, setBtwLaunch] = useState<SideThreadLaunch>();
   const mainComposerRef = useRef<TextInput>(null);
   // 语音模式的草稿卡片(不弹软键盘的输入框):大条的识别结果插到它的选区。和输入框不会同时挂着。
@@ -1049,7 +1049,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // Switching conversation (two-pane sidebar) never carries an open panel over.
   useEffect(() => {
     plusEvent('conversationChanged');
-    setCallDemoOpen(false);
+    setCallOpen(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alias, localChatScope, desktop]);
   const { height: plusWindowHeight, width: windowWidth } = useWindowDimensions();
@@ -1512,7 +1512,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const rootOriginRef = useRef({ x: 0, y: 0 });
   const measureRootOrigin = () => originProbeRef.current?.measureInWindow((x, y) => { rootOriginRef.current = { x, y }; });
   const voice = useVoiceInput({
-    cfg,
+    cfg, suspended: callOpen,
     onInsert: text => {
       insertVoiceText(text);
     },
@@ -1579,6 +1579,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alias]);
   const voiceBusy = voice.state.phase !== 'idle';
+  const showAgentCall = () => {
+    if (voiceBusy || callOpen) return;
+    if (!desktop) Keyboard.dismiss();
+    setCallOpen(true);
+  };
   // 按住大条期间:流式中间结果在草稿卡片的光标处预览(只画,不进草稿;终稿松手后替换它)。
   // 预览期间卡片的选区受控跟着预览走,卡片报上来的选区不记(那是预览文字里的位置,不是草稿里的)。
   const draftCardPreview = voiceMode && voiceBusy && voiceSourceRef.current === 'holdBar'
@@ -2085,7 +2090,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   }, [searchOpen]);
   // #5969 iOS 左边缘右滑返回：上层打开搜索/加号面板/聊天信息/图片预览/弹窗时避让，不穿透误退会话。
   useEdgeSwipeBackBlock(
-    searchOpen || plusMenuOpen || callDemoOpen || infoOpen || contextPopoverOpen || !!viewer || !!menuFor || !!expandFor || !!forwardFor || deptPickerOpen || !!forkOpenScope,
+    searchOpen || plusMenuOpen || callOpen || infoOpen || contextPopoverOpen || !!viewer || !!menuFor || !!expandFor || !!forwardFor || deptPickerOpen || !!forkOpenScope,
   );
   // 桌面 Ctrl/⌘+F:直接打开「查找聊天内容」(已开就把光标放回搜索框)。登记在 设置 → 快捷键
   // (shortcuts-model.ts FIXED_SHORTCUTS 'chatFind')。只在会话页挂着时生效(节点页的规则文件有自己的 Ctrl/⌘+F)。
@@ -2096,14 +2101,14 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     if (!(desktop || isTauriDesktop()) || !doc?.addEventListener) return;
     const mac = isMacKeyboard();
     const onKey = (e: KeyboardEvent) => {
-      if (callDemoOpen || e.defaultPrevented || !isChatFindKey(e, mac)) return;
+      if (callOpen || e.defaultPrevented || !isChatFindKey(e, mac)) return;
       e.preventDefault();
       setInfoOpen(false);
       openSearchRef.current();
     };
     doc.addEventListener('keydown', onKey);
     return () => doc.removeEventListener('keydown', onKey);
-  }, [desktop, callDemoOpen]);
+  }, [desktop, callOpen]);
   // 桌面语音快捷键(设置 → 快捷键 → 输入:按住说话 / 语音输入开关,voice-shortcut-model.ts):走和工具栏麦克风
   // 同一套处理(按下冻结光标处选区、松开识别后插到光标处)。挂在 window 的捕获阶段 —— 先于 DesktopWorkspace 的
   // document 捕获监听:这里接住的它就不再管;这里没挂(没有会话)时它提示「先打开一个会话」。
@@ -2137,9 +2142,9 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       const shortcut = id === 'input.voiceHold' ? 'hold' : id === 'input.voiceToggle' ? 'toggle' : null;
       const escape = e.key === 'Escape' || e.key === 'Esc';
       if (!shortcut && !escape) return;
-      if (callDemoOpen) {
-        // No microphone capture during the local rehearsal. Escape belongs
-        // to the modal's focus trap, not the voice or chat shortcuts.
+      if (callOpen) {
+        // The call owns this microphone. Do not also start dictation.
+        if (escape && !e.defaultPrevented) { e.preventDefault(); setCallOpen(false); }
         if (shortcut) { e.preventDefault(); e.stopPropagation(); }
         return;
       }
@@ -2159,7 +2164,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       doc?.removeEventListener?.('visibilitychange', onVisibility);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [desktop, callDemoOpen]);
+  }, [desktop, callOpen]);
   // 录音自己结束了(60 s 上限 / 太短 / 开麦失败 / 未配置):键盘这边也回 idle;整句结束后录音条换回普通提示。
   useEffect(() => {
     kbdStateRef.current = kbdVoiceSync(kbdStateRef.current, voice.state.phase);
@@ -5334,10 +5339,10 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     }
     else if (key === 'file') pickInto(pickDocument);
     else if (key === 'camera') pickInto(pickCameraPhoto);
-    else if (key === 'call') setCallDemoOpen(true);
+    else if (key === 'call') showAgentCall();
     else setBtwLaunch(current => ({ id: (current?.id ?? 0) + 1 }));
   };
-  const plusItems = plusPanelItems({ os: Platform.OS, desktop, attachEnabled: ATTACH_ENABLED, callDemo: true });
+  const plusItems = plusPanelItems({ os: Platform.OS, desktop, attachEnabled: ATTACH_ENABLED, agentCall: true });
   // 桌面「＋」= 系统文件选择器(多选、任意类型),没有中间面板;手机 = 微信式 相册 / 文件 面板。
   const onPlusPress = () => {
     if (plusPressAction({ desktop, attachEnabled: ATTACH_ENABLED }) === 'panel') { plusEvent('toggle'); return; }
@@ -6391,28 +6396,26 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             testID="chat-header-context-ring"
           />
         ) : null}
-        {desktop && (
-          <Pressable
+        <Pressable
             accessibilityRole="button"
             testID="chat-header-call"
             accessibilityLabel={t('chat.plusHint.call')}
             accessibilityHint={t(voiceBusy ? 'chat.call.busy' : 'chat.call.notice')}
-            accessibilityState={{ disabled: voiceBusy }}
+            accessibilityState={{ disabled: voiceBusy, expanded: callOpen }}
             disabled={voiceBusy}
             {...(Platform.OS === 'web' ? { title: t(voiceBusy ? 'chat.call.busy' : 'chat.plusHint.call') } : {})}
-            onPress={() => { if (!voiceBusy) setCallDemoOpen(true); }}
+            onPress={showAgentCall}
             style={({ pressed, hovered, focused }: any) => [
               styles.headerMore,
               { width: callEntry.button, flexDirection: 'row', gap: 6, flexShrink: 0,
                 opacity: voiceBusy ? 0.45 : 1,
-                backgroundColor: pressed ? colors.rowActive : hovered ? colors.rowHover : callEntry.labeled ? colors.inputBg : 'transparent' },
+                backgroundColor: callOpen ? colors.tonalBg : pressed ? colors.rowActive : hovered ? colors.rowHover : callEntry.labeled ? colors.inputBg : 'transparent' },
               focused && styles.headerFocused,
             ]}
           >
-            <Ionicons name="call-outline" size={18} color={colors.textSecondary} />
+            <Ionicons name={callOpen ? 'call' : 'call-outline'} size={18} color={callOpen ? colors.accent : colors.textSecondary} />
             {callEntry.labeled && <Text numberOfLines={1} style={{ color: colors.text, fontWeight: '500', fontSize: 13 }}>{t('chat.call.entry')}</Text>}
           </Pressable>
-        )}
         {!moreInToolRail ? (
           <Pressable
             accessibilityRole="button"
@@ -6451,6 +6454,15 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           />
         </View>
       ) : null}
+      {callOpen && (
+        <AgentCall cfg={cfg} desktop={desktop} alias={alias} nodeId={chatNodeId}
+          onEnd={() => setCallOpen(false)} onRefresh={() => void load(limitRef.current)}
+          onSettings={onOpenVoiceSettings}
+          onDraft={text => {
+            const next = [draftRef.current, text].filter(Boolean).join('\n');
+            setInputMode('keyboard'); setDraft(next); setDraftCursor(next.length);
+          }} />
+      )}
       <PromptPendingCard promptPending={promptPending} compact testID="chat-prompt-pending" />
       {showCodexLoginBanner ? (
         <View
@@ -7889,9 +7901,6 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       ) : null}
       </>
       )}
-      {callDemoOpen ? (
-        <AgentCallDemo desktop={desktop} alias={alias} runtime={friendlyChatRuntimeName(resolvedRuntime)} model={footerShortModel} onEnd={() => setCallDemoOpen(false)} />
-      ) : null}
       {voiceSurface(desktop) === 'phoneOverlay' ? <VoiceRecordingOverlay voice={voice} bottom={88 + composerInset} hidden={holdOverlayOn} /> : null}
       {holdOverlayOn ? <VoiceHoldOverlay voice={voice} layout={holdLayout} /> : null}
       <View ref={originProbeRef} collapsable={false} pointerEvents="none" style={styles.originProbe} />
