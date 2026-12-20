@@ -90,7 +90,8 @@ let current = { ...row, thread_id: 'thread', turn_id: 'a', consumed_at: '2026-02
 const controls: { task_id: string; operation: string; text: string; turn_id: string }[] = [];
 let activeSends = 0;
 let accepted: 'applied' | 'changed' | 'unknown' = 'applied';
-const owned = new CallSession(target, speech, { ...transport,
+const spoken: string[] = [];
+const owned = new CallSession(target, { ...speech, speak: async text => { spoken.push(text); } }, { ...transport,
   send: async () => {
     activeSends++;
     return { ok: true, task_id: 'task', voice_control_v1: true };
@@ -117,7 +118,16 @@ assert.equal(controls[0].operation, 'steer');
 assert.equal(controls[0].text, '只看最新一次。');
 assert.equal(controls[0].turn_id, 'a');
 assert.equal(live.caption, t('call.added'));
+const beforeReview = spoken.length;
+for (let i = 0; i < 2; i++) {
+  owned.requestStop(owned.tasks.current);
+  assert.equal(live.caption, t('call.stopReview'));
+  owned.cancelStop();
+}
+assert.equal(spoken.length, beforeReview, 'reopening the visual prompt does not consume the speech slot');
+assert.equal(controls.length, 1);
 await say('停止任务');
+assert.equal(spoken.at(-1), t('call.stopReview'), 'a voice request still gets the spoken review');
 await say('确认发送');
 assert.ok(live.stopTarget);
 assert.equal(live.taskTitle, '检查构建日志', 'review the original task before stopping a running turn');
@@ -128,6 +138,7 @@ await say('停止任务');
 await owned.confirmStop();
 assert.equal(controls[1].operation, 'interrupt');
 assert.equal(live.caption, t('call.stopAck'));
+assert.ok(!spoken.includes(t('call.stopAck')), 'reserve synthesis for the actual worker result');
 await say('检查第二步');
 accepted = 'unknown';
 await owned.confirm();

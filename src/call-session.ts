@@ -158,7 +158,7 @@ export class CallSession {
       case 'replay': this.replay(); return;
       case 'interrupt': this.cut(); this.patch({ caption: t('call.interrupted') }); return;
       case 'status': this.status(); return;
-      case 'stopTask': this.requestStop(during ?? undefined); return;
+      case 'stopTask': this.requestStop(during ?? undefined, 'voice'); return;
       case 'cancel': this.dismiss(); return;
       case 'confirm':
         if (!this.view.pending || this.interrupted || !voiceConfirmationAllowed(this.view.pending)) {
@@ -182,11 +182,14 @@ export class CallSession {
       (followUp ? this.tasks.controls(followUp) && pending.length <= 1200 : !this.tasks.busy && pending.length <= 4000);
   }
 
-  requestStop(target: CallReceipt | undefined) {
+  requestStop(target: CallReceipt | undefined, source: 'tap' | 'voice' = 'tap') {
     if (this.view.input !== 'listening' || this.closed) return;
     if (!target || !this.tasks.controls(target)) { this.tell(t('call.stopInChat')); return; }
-    this.patch({ stopTarget: target });
-    this.tell(t('call.stopReview'));
+    // A tap opens an accessible confirmation on screen. Synthesizing every
+    // open/cancel competes with the actual result for the Hub's speech slot.
+    this.cut();
+    this.patch({ stopTarget: target, caption: t('call.stopReview'), playbackFailed: false });
+    if (source === 'voice') this.tell(t('call.stopReview'));
   }
 
   cancelStop() {
@@ -214,7 +217,10 @@ export class CallSession {
     // A completed task may have already supplied the final caption and audio.
     // The later control receipt is weaker evidence and must not cut it off.
     if (this.view.task?.terminal) return;
-    this.tell(t(result === 'applied' ? (op === 'steer' ? 'call.added' : 'call.stopAck') :
+    // Acknowledgement only means the request reached the worker. Speak the
+    // terminal receipt once it confirms what happened to the task.
+    if (op === 'interrupt' && result === 'applied') this.patch({ caption: t('call.stopAck') });
+    else this.tell(t(result === 'applied' ? 'call.added' :
       result === 'unknown' ? 'call.controlUnknown' : 'call.controlExpired'));
     this.events.refresh();
     void this.tasks.check(false);
