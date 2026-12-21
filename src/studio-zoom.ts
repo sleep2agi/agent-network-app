@@ -15,6 +15,24 @@ export function panoramaControls(width: number, height: number, drawerOpen: bool
   return { wideDrawer, short, drawerHeight, hintBottom };
 }
 
+/** A pointer can leave a small team label before it reaches its popover.
+ * Keep the path to either visible edge open, independent of pointer speed.
+ * This only retains hover. It never intercepts a click on the canvas. */
+export function headingToTeamCard(
+  from: StudioPoint, to: StudioPoint, card: { left: number; right: number; top: number; bottom: number },
+) {
+  const crosses = (start: number, next: number, edge: number, a: number, b: number, low: number, high: number) => {
+    const fraction = (next - start) / (edge - start);
+    if (fraction < 0 || fraction > 1) return false;
+    // A little room for a natural arc and integer pointer coordinates.
+    return b >= a + (low - a) * fraction - 7 && b <= a + (high - a) * fraction + 7;
+  };
+  const x = from.x < card.left ? card.left : from.x > card.right ? card.right : null;
+  const y = from.y < card.top ? card.top : from.y > card.bottom ? card.bottom : null;
+  return (x !== null && crosses(from.x, to.x, x, from.y, to.y, card.top, card.bottom))
+    || (y !== null && crosses(from.y, to.y, y, from.x, to.x, card.left, card.right));
+}
+
 export function pinchPair(a: StudioPoint, b: StudioPoint): StudioPinch {
   return {
     center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },

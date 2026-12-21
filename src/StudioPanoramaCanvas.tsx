@@ -4,7 +4,7 @@
 //   2. Hover / Touch-Move Floating Highlight (~38% gentle background dimming) + Frosted-Glass Summary Float-Card.
 //   3. Click 450ms Cubic Ease-Out Fly-In + Continuous 3-Stage Semantic Zoom (Out -> Mid -> In)
 //      + Right/Bottom Department Detail Drawer (Esc / click empty space / "Back to cosmos" smoothly returns).
-import { panoramaControls, zoomPanoramaAt, pinchPair, wheelZoomFactor, type StudioPinch } from './studio-zoom';
+import { headingToTeamCard, panoramaControls, zoomPanoramaAt, pinchPair, wheelZoomFactor, type StudioPinch } from './studio-zoom';
 import { memo, type ReactNode, type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, Defs, G, Line, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
@@ -673,6 +673,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     height: propH ?? Math.max(460, win.height - 80),
   });
   const [hoveredTeamId, setHoveredTeamId] = useState<string | null>(initialHoveredTeamId);
+  const hoverCardRef = useRef<View>(null);
+  const [cardHeight, setCardHeight] = useState(176);
   const [activeDrawerTeamId, setActiveDrawerTeamId] = useState<string | null>(initialView?.team ?? null);
   const [focusedMemberId, setFocusedMemberId] = useState<string | null>(null);
   const [camera, setCamera] = useState<Panorama3DCamera>(initialView?.camera ?? PANORAMA_3D_HOME_CAMERA);
@@ -1027,6 +1029,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     if (!cv) return;
 
     const pointers = new Map<number, { x: number; y: number; startX: number; startY: number; pointerType: string }>();
+    let hoverOrigin: { x: number; y: number } | null = null;
+    const hoverElement = () => hoverCardRef.current as unknown as HTMLElement | null;
     let dragged = false;
     let pinch: StudioPinch | null = null;
 
@@ -1061,7 +1065,11 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       const pt = getLocalPos(ev);
       const tracked = pointers.get(ev.pointerId);
       if (!tracked) {
-        // Free mouse / pen hover -> highlight star-system & float summary card
+        // Do not switch to a neighbour in the gap on the way to the card.
+        const cursor = { x: ev.clientX, y: ev.clientY };
+        const card = hoverElement();
+        if (hoverOrigin && card && headingToTeamCard(hoverOrigin, cursor, card.getBoundingClientRect())) return;
+        hoverOrigin = cursor;
         updateHoverRef.current(pt.x, pt.y);
         return;
       }
@@ -1126,10 +1134,11 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       }
     };
 
-    const onPointerLeave = () => {
-      if (pointers.size === 0) {
-        setHoveredTeamId(null);
-      }
+    const onPointerLeave = (ev: PointerEvent) => {
+      hoverOrigin = null;
+      if (pointers.size || ev.pointerType === 'touch') return;
+      if (ev.relatedTarget instanceof Node && hoverElement()?.contains(ev.relatedTarget)) return;
+      setHoveredTeamId(null);
     };
 
     const onWheel = (ev: WheelEvent) => {
@@ -1142,6 +1151,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
+        setHoveredTeamId(null);
         const cam = cameraRef.current;
         if (drawerActiveRef.current || Math.abs(cam.zoom - 1) > 0.01 || Math.hypot(cam.panX, cam.panY) > 10) {
           resetViewRef.current();
@@ -1320,8 +1330,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   // Smart Hover Summary Float-Card placement beside the hovered star-system
   const hoverCardPos = useMemo(() => {
     if (!hoverSummary) return null;
-    const cardW = 248;
-    const cardH = 152;
+    const cardW = 260;
+    const cardH = cardHeight;
     const rightLimit = width - (overlay && wideDrawer ? 316 : 16);
     const offset = Math.min(56, Math.max(22, hoverSummary.clusterR * 0.86)) + 14;
     let left = hoverSummary.anchorX + offset;
@@ -1329,9 +1339,10 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       left = hoverSummary.anchorX - offset - cardW;
     }
     left = Math.max(14, Math.min(rightLimit - cardW, left));
-    const top = Math.max(54, Math.min(height - cardH - 48, hoverSummary.anchorY - cardH * 0.48));
+    const top = Math.max(Math.min(54, Math.max(4, availableHeight - cardH - 48)),
+      Math.min(availableHeight - cardH - 48, hoverSummary.anchorY - cardH * 0.48));
     return { left, top, width: cardW };
-  }, [hoverSummary, width, height, overlay, wideDrawer]);
+  }, [hoverSummary, width, availableHeight, cardHeight, overlay, wideDrawer]);
 
   const located = focusedMemberId && !activeDrawerTeamId && !selection.nodeAId
     ? frame.stars.find(ps => ps.star.isUngrouped && ps.star.nodeId === focusedMemberId)
@@ -1628,10 +1639,15 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         </View>
       )}
       {hoverSummary && hoverCardPos && (
-        <View
+        <Pressable
+          ref={hoverCardRef}
           testID="panorama-hover-card"
-          pointerEvents="none"
-          style={{
+          accessibilityRole="button"
+          accessibilityLabel={t('studio.enterGroup', { group: hoverSummary.displayName })}
+          onPress={() => flyIntoDepartment(hoverSummary.team.id)}
+          onHoverOut={() => setHoveredTeamId(null)}
+          onLayout={e => setCardHeight(Math.ceil(e.nativeEvent.layout.height))}
+          style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
             position: 'absolute',
             left: hoverCardPos.left,
             top: hoverCardPos.top,
@@ -1639,16 +1655,16 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             paddingHorizontal: 13,
             paddingVertical: 11,
             borderRadius: radius.surface,
-            backgroundColor: 'rgba(8, 15, 31, 0.88)',
+            backgroundColor: pressed ? P.cardHoverBg : P.hubCardBg,
             borderWidth: 1,
-            borderColor: 'rgba(125, 211, 252, 0.34)',
+            borderColor: hovered || focused ? W.activeBorder : P.borderBright,
             gap: 6,
             shadowColor: '#020617',
             shadowOpacity: 0.55,
             shadowRadius: 18,
             shadowOffset: { width: 0, height: 8 },
             ...webGlassStyle,
-          }}
+          })}
         >
           {/* Tier badge + optional parent subtitle + total member pill */}
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
@@ -1735,18 +1751,14 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             </View>
           </View>
 
-          {/* Action CTA Hint */}
-          <View
-            style={{
-              marginTop: 2,
-              paddingTop: 6,
-              borderTopWidth: 1,
-              borderTopColor: 'rgba(148, 163, 184, 0.16)',
-            }}
-          >
-            <Text style={{ fontSize: 10.5, fontWeight: '600', color: '#7DD3FC' }}>{t('studio.v4.hoverClickHint')}</Text>
+          <View testID="panorama-hover-action" style={{
+            marginTop: 3, paddingHorizontal: 10, minHeight: 32, borderRadius: radius.item,
+            backgroundColor: W.activeBg, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+          }}>
+            <Text style={{ fontSize: 12, fontWeight: '600', color: P.textBright }}>{t('studio.v4.hoverClickHint')}</Text>
+            <Ionicons name="arrow-forward" size={15} color={W.accent} />
           </View>
-        </View>
+        </Pressable>
       )}
     </>
   );
