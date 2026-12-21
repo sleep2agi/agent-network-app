@@ -4,6 +4,7 @@ import { Text, TextInput } from './ui-text';
 import { Ionicons } from './icons';
 import ProviderMark from './ProviderMark';
 import { HubVoiceModels } from './HubVoiceModels';
+import { GROK_HOST, GROK_MODEL } from './grok-voice';
 import { DecisionPluginPanel } from './DecisionEntries';
 import HubProviderRoutes, { HubProviderProtocolSummary } from './HubProviderRoutes';
 import { fetchHostSupervisors, fetchHubNodes, fetchNodeStatus, type HubConfig, type HubNode, type HostSupervisorDaemon } from './api';
@@ -3640,7 +3641,19 @@ function HubProviderPage({ cfg, onBack }: { cfg: HubConfig; onBack?: () => void 
           </View>
         )}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <HubVoiceModels cfg={cfg} />
+          <HubVoiceModels cfg={cfg} setupGrok={
+            !busy && !reconciling && !writeBlockedByUnconfirmed && rows && !rows.some(r => r.id === 'grok-voice') &&
+            !pendingLockForId('grok-voice') && !form.revision && !form.key && !form.secretKeyRef && !form.endpoints &&
+            !form.id && !form.label && !form.baseUrl && !form.models && form.enabled && !selectedPreset
+              ? () => {
+                startNewConfig();
+                setSelectedPreset('custom');
+                setForm({ ...EMPTY_HUB_PROVIDER, id: 'grok-voice', label: 'Grok Voice',
+                  protocol: 'openai-chat-completions', baseUrl: 'https://' + GROK_HOST + '/v1', models: GROK_MODEL });
+                setAdvancedExpanded(true);
+                focusKeyAfterSelection();
+              } : undefined
+          } />
           <DecisionPluginPanel cfg={cfg} />
         </View>
         {!!note && !inlineSaveNote && (

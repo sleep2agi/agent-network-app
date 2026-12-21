@@ -15,6 +15,7 @@ import { isStreamResourceId, STREAM_DEFAULT_RESOURCE_ID } from './doubao-stream-
 import { reportProfileAuthResponse } from './profile-auth-state';
 import { LEGACY_SESSION_ID } from './session-registry';
 import { checkEndpoint, checkStreamEndpoint, type VoiceCredentials } from './voice-credentials-model';
+import { GROK_HOST, isGrokModel } from './grok-voice';
 
 export type HubVoiceAuthMode = 'api-key' | 'app-token';
 
@@ -26,7 +27,7 @@ export type SpeechPermission = { available: false } | {
   host: string;
 };
 export type SpeechGrant = Extract<SpeechPermission, { available: true }>;
-export type SpeechChannel = 'asr' | 'tts';
+export type SpeechChannel = 'asr' | 'tts' | 'grok';
 
 function permission(value: unknown): SpeechPermission | null {
   if (value == null) return null;
@@ -41,7 +42,7 @@ function permission(value: unknown): SpeechPermission | null {
 export type HubVoiceConfigState = {
   voiceTasks?: boolean;
   voiceRealtimeV1?: boolean;
-  speech?: { networkId: string; asr: SpeechPermission | null; tts: SpeechPermission | null };
+  speech?: { networkId: string; asr: SpeechPermission | null; tts: SpeechPermission | null; grok?: SpeechPermission | null };
   scopeKey: string;
   supported: boolean;
   loaded: boolean;
@@ -141,8 +142,11 @@ function parsePublicConfig(scopeKey: string, body: unknown): HubVoiceConfigState
   const o = body as Record<string, unknown>;
   if (o.ok !== true || typeof o.configured !== 'boolean' || typeof o.enabled !== 'boolean') return null;
   const raw = o.speech && typeof o.speech === 'object' ? o.speech as Record<string, unknown> : null;
+  const realtime = permission(raw?.grok);
+  const grok = realtime?.available && (realtime.host !== GROK_HOST || !isGrokModel(realtime.model))
+    ? { available: false } as const : realtime;
   const speech = raw && typeof o.network_id === 'string' && o.network_id
-    ? { networkId: o.network_id, asr: permission(raw.asr), tts: permission(raw.tts) } : undefined;
+    ? { networkId: o.network_id, asr: permission(raw.asr), tts: permission(raw.tts), ...(grok ? { grok } : {}) } : undefined;
   const configured = o.configured;
   const enabled = configured && o.enabled;
   const authMode: HubVoiceAuthMode = o.auth_mode === 'app-token' ? 'app-token' : 'api-key';
@@ -336,7 +340,7 @@ function directReady(s: HubVoiceConfigState): boolean {
 }
 
 export function hasHubVoiceSettings(s: HubVoiceConfigState): boolean {
-  return s.supported && (s.canManage || hubVoiceReady(s) || !!s.speech?.tts?.available);
+  return s.supported && (s.canManage || hubVoiceReady(s) || !!s.speech?.tts?.available || !!s.speech?.grok?.available);
 }
 
 export function sameVoiceAccount(cfg: HubConfig | null): boolean {
@@ -361,7 +365,8 @@ export function captureSpeech(channel: SpeechChannel) {
   const current = () => {
     const now = snapshot.speech?.[channel];
     return epoch === storeEpoch && sameVoiceAccount(cfg) && now?.available === true &&
-      snapshot.speech?.networkId === networkId && grant.revision === now.revision;
+      snapshot.speech?.networkId === networkId && grant.revision === now.revision &&
+      grant.host === now.host && grant.model === now.model;
   };
   return { current, cfg: { ...cfg, networkId }, grant, channel };
 }
