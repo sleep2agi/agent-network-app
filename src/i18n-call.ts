@@ -113,6 +113,8 @@ registerTranslations({
   'call.stage.thinking': ['正在分析', 'Analyzing'],
   'call.stage.tool': ['正在使用工具', 'Using tools'],
   'call.stage.responding': ['正在回复', 'Replying'],
+  'call.thinkingCaption': ['正在思考回答…', 'Thinking…'],
+  'call.lastHeard': ['刚说', 'You said'],
   'call.sending': ['正在发送', 'Sending'],
   'call.recognizing': ['正在识别', 'Transcribing'],
   'call.buffering': ['准备播报', 'Preparing audio'],

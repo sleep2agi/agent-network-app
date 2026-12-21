@@ -134,6 +134,7 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
   const title = stage === 'connecting' ? 'chat.call.connecting' : 'call.' + stage;
   const playing = live.output !== 'idle';
   const speaking = live.output === 'speaking';
+  const thinking = !!live.thinking && !playing && live.input === 'listening';
   const motion = useCallMotion(speaking);
   const canTalk = playing && !live.muted && live.input === 'listening';
   const smallCut = !wide || collapsed || uiScale().fontMultiplier > 1.2;
@@ -142,6 +143,7 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
   const retaking = live.retake === 'active';
   const status = speaking && live.handsFree && canTalk && width >= 375 ? 'call.speakOver' :
     speaking ? 'chat.call.speaking' : playing ? 'call.buffering' :
+    thinking ? 'call.stage.thinking' :
     retaking && live.input !== 'recognizing' ? 'call.retaking' : micStatus;
   const stopping = !!live.stopTarget;
   const pending = !!live.pending && !stopping && live.input !== 'sending';
@@ -155,6 +157,7 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
   const action = live.sendAt ? t(append ? 'call.appendNow' : 'call.sendNow') : t(append ? 'call.append' : 'call.send');
   const inlineHint = width >= 460 && !!hint;
   const showTranscript = !stopping && (pending || !!live.heard);
+  const showLastHeard = !stopping && !showTranscript && !live.task && !!live.lastHeard;
   // A multiline draft can leave less room than the window size suggests. Let the
   // transcript share a row with the bottom actions instead of shrinking it away.
   const beside = short && width >= 460 && panelHeight < stackedHeight && !collapsed &&
@@ -295,7 +298,7 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
               <Ionicons name="headset-outline" size={14} color={colors.textSecondary} />
               <Text numberOfLines={1} style={[s.meta, secondary, s.shrink]}>{t('call.route')} · {route}</Text>
             </View>}
-            {(live.task || showTranscript) && <View style={[s.details, beside && s.reviewFirst, split && s.columns]}>
+            {(live.task || showTranscript || showLastHeard) && <View style={[s.details, beside && s.reviewFirst, split && s.columns]}>
               {live.task && <View style={[s.tight, s.task, short && s.shortCard, split && s.taskColumn,
                 { backgroundColor: colors.card, borderColor: colors.border }]} testID="call-task">
                 <View style={s.fill}>
@@ -318,6 +321,11 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
                 </Text>}
                 <Text style={[s.body, compactText && s.compactText, foreground]} selectable>{live.heard || live.pending}</Text>
                 {!!live.sendAt && !motion.reduced && <SendProgress until={live.sendAt} />}
+              </View>}
+              {showLastHeard && <View testID="call-last-heard"
+                style={[s.transcript, short && s.shortCard, beside && s.sideTranscript, { backgroundColor: colors.card }]}>
+                <Text style={[s.meta, secondary]}>{t('call.lastHeard')}</Text>
+                <Text style={[s.body, compactText && s.compactText, foreground]} numberOfLines={3} selectable>{live.lastHeard}</Text>
               </View>}
             </View>}
             {live.playbackFailed && <Text accessibilityRole="alert" style={[s.meta, secondary]}>{t('call.playbackError')}</Text>}

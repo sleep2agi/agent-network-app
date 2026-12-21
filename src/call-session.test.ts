@@ -699,3 +699,99 @@ console.log('PASS call: hands-free debounce, cancellation, simultaneous replies 
   offSession.close();
   console.log('PASS call: realtime SSE sentence queue, synchronous barge-in, task_dispatched and 503 fallback');
 }
+
+// #6580 PR2: hands-free realtime skips 1500ms countdown, keeps lastHeard + thinking
+// visible while waiting for sentence 0, and clears thinking on sentence / cut / fallback.
+{
+  let hfLive!: LiveView;
+  let hfPhrase = '';
+  const hfRequests: string[] = [];
+  let emitSentence: ((text: string) => void) | undefined;
+  let resolveStream: (() => void) | undefined;
+  let rejectStream: ((err: unknown) => void) | undefined;
+  let lastAbort: AbortSignal | undefined;
+  const fallbackSubmits: string[] = [];
+
+  const hf = new CallSession(
+    target,
+    {
+      ...speech,
+      listen: () => ({ push() {}, cancel() {}, finish: async () => hfPhrase }),
+      speak: async () => {},
+    },
+    {
+      ...transport,
+      send: async text => { fallbackSubmits.push(text); return { ok: true, task_id: 'fb-1' }; },
+      canRealtime: () => true,
+      realtime: async (req, handlers, abort) => {
+        hfRequests.push(req.text);
+        lastAbort = abort;
+        emitSentence = text => handlers.onSentence?.({ index: 0, text });
+        return new Promise((resolve, reject) => {
+          resolveStream = () => resolve({ model: 'fast', provider: 'hub', sentences: 1, dispatched: false });
+          rejectStream = reject;
+          abort.addEventListener('abort', () => resolve(null), { once: true });
+        });
+      },
+    },
+    { end: () => hf.close(), lost: () => assert.fail(), show: v => { hfLive = v; }, refresh: () => {} },
+    true,
+  );
+
+  const hfSay = async (text: string) => {
+    hfPhrase = text;
+    hf.feed(signal(12), 16000, 1);
+    hf.feed(signal(40, 0), 16000, 1);
+    await wait();
+  };
+
+  hf.feed(signal(1, 0), 16000, 1);
+  // Hands-free (manual=false) + canUseRealtime() -> immediate dispatch (no 1500ms countdown).
+  await hfSay('今天构建怎么样');
+  assert.deepEqual(hfRequests, ['今天构建怎么样'], 'hands-free realtime sends immediately without 1.5s countdown');
+  assert.equal(hfLive.sendAt, undefined);
+  assert.equal(hfLive.thinking, true);
+  assert.equal(hfLive.lastHeard, '今天构建怎么样');
+  assert.equal(hfLive.caption, t('call.thinkingCaption'));
+
+  // Sentence 0 clears thinking while preserving lastHeard until next utterance.
+  emitSentence?.('全部构建都是绿的。');
+  await wait();
+  assert.equal(hfLive.thinking, false);
+  assert.equal(hfLive.lastHeard, '今天构建怎么样');
+  assert.equal(hfLive.caption, '全部构建都是绿的。');
+  resolveStream?.();
+  await wait();
+
+  // Next speech onset clears previous lastHeard and interrupts any thinking state.
+  hfPhrase = '帮我重启服务';
+  hf.feed(signal(12), 16000, 1);
+  assert.equal(hfLive.lastHeard, undefined);
+  assert.equal(hfLive.thinking, false);
+  hf.feed(signal(40, 0), 16000, 1);
+  await wait();
+  assert.equal(hfLive.thinking, true);
+  assert.equal(hfLive.lastHeard, '帮我重启服务');
+  // Cutting while still thinking aborts SSE and clears thinking immediately.
+  hf.cut();
+  assert.equal(lastAbort?.aborted, true);
+  assert.equal(hfLive.thinking, false);
+
+  // 503 during thinking clears thinking and falls back seamlessly to tasks.submit.
+  await hfSay('测试回退');
+  assert.equal(hfLive.thinking, true);
+  rejectStream?.(new VoiceRealtimeError('realtime_model_unconfigured', 503));
+  await wait();
+  assert.equal(hfLive.thinking, false);
+  assert.deepEqual(fallbackSubmits, ['测试回退']);
+
+  // Manual mode still holds pending transcript even when canUseRealtime() is true.
+  hf.setManual(true);
+  const countBefore = hfRequests.length;
+  await hfSay('手动模式不自动发');
+  assert.equal(hfRequests.length, countBefore);
+  assert.equal(hfLive.pending, '手动模式不自动发');
+  assert.equal(hfLive.thinking, false);
+  hf.close();
+  console.log('PASS call: #6580 hands-free realtime immediate send, thinking and lastHeard lifecycle');
+}
