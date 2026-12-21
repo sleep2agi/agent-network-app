@@ -995,6 +995,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               requirements={boardItems}
               liveFlowEvents={data.liveFlowEvents}
               metrics={data.metrics}
+              snapshotAt={data.lastUpdatedAt}
               externalSnapshot={data.externalSnapshot}
               selectedMemberId={selectedMemberId}
               onSelectMember={handleSelectMember}

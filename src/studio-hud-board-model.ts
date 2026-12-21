@@ -11,6 +11,7 @@ import type { StudioCanvasNode, StudioLegionActionKind, StudioSankeyLink, Studio
 import type {
   StudioExternalAdapterStatus,
   StudioExternalPageRef,
+  StudioExternalEvent,
   StudioExternalSnapshot,
   StudioHourlyBucket,
   StudioMember,
@@ -254,6 +255,22 @@ export function parseStudioTimestampMs(raw?: string | null): number {
     ? trimmed.replace(' ', 'T')
     : trimmed;
   return Date.parse(normalized);
+}
+
+/** The Hub feed is a short, capped window of task records, not an hourly history.
+ * Use one sample per task, at its latest event, in right-closed 60s buckets. */
+export function studioMinuteActivity(
+  events: readonly OrgLiveFlowEvent[], minutes: number, nowMs: number,
+  teamEvents: readonly StudioExternalEvent[] = [],
+) {
+  const counts: number[] = Array(minutes).fill(0);
+  function add(at?: string) {
+    const age = nowMs - parseStudioTimestampMs(at);
+    if (age >= 0 && age < minutes * 60_000) counts[minutes - 1 - Math.floor(age / 60_000)]++;
+  }
+  for (const event of events) add(event.completed_at || event.created_at);
+  for (const event of teamEvents) add(event.at);
+  return { counts, peak: Math.max(0, ...counts), total: counts.reduce((sum, count) => sum + count, 0) };
 }
 
 function parseExplicitTzOffsetMinutes(raw?: string | null): number | null {

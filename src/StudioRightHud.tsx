@@ -7,7 +7,7 @@ import { useTranslation } from './i18n-react';
 import { studioStreamLabel } from './i18n-studio';
 import { studioMemberLabel } from './studio-team-navigation';
 import { StudioOpenArcAvatar } from './StudioTopologyCanvas';
-import type { OrgLiveFlowEvent } from './org-live-flow';
+import { ORG_LIVE_FLOW_WINDOW_MINUTES, type OrgLiveFlowEvent } from './org-live-flow';
 import type { StudioTopologyLayout } from './studio-canvas-model';
 import {
   buildEmployeeInspectorData,
@@ -15,6 +15,7 @@ import {
   buildStudioHandoffFeed,
   studioHandoffPreview,
   buildStudioHourlyPulse,
+  studioMinuteActivity,
   detectLatestChangedScreen,
   formatHonestTestSummary,
   selectLiveDualScreens,
@@ -47,6 +48,7 @@ export interface StudioRightHudProps {
   requirements: readonly StudioRequirementItem[];
   liveFlowEvents: readonly OrgLiveFlowEvent[];
   metrics: StudioMetrics;
+  snapshotAt?: number | null;
   externalSnapshot: StudioExternalSnapshot | null;
   externalStatus?: StudioExternalAdapterStatus;
   onRetryExternal?: () => void;
@@ -239,6 +241,7 @@ export default function StudioRightHud({
   requirements,
   liveFlowEvents,
   metrics,
+  snapshotAt,
   externalSnapshot,
   selectedMemberId,
   onSelectMember,
@@ -260,8 +263,17 @@ export default function StudioRightHud({
   );
 
   const pulse = useMemo(
-    () => buildStudioHourlyPulse({ liveFlowEvents, externalSnapshot }),
-    [liveFlowEvents, externalSnapshot],
+    () => externalSnapshot?.hourlyPulse?.length
+      ? buildStudioHourlyPulse({ liveFlowEvents: [], externalSnapshot }) : null,
+    [externalSnapshot],
+  );
+
+  // Keep the chart aligned with the snapshot, including 304 responses.
+  const activity = useMemo(
+    () => pulse ? null : studioMinuteActivity(
+      liveFlowEvents, ORG_LIVE_FLOW_WINDOW_MINUTES, snapshotAt ?? Date.now(), externalSnapshot?.events,
+    ),
+    [pulse, externalSnapshot, liveFlowEvents, snapshotAt],
   );
 
   const [showRoster, setShowRoster] = useState(false);
@@ -559,82 +571,114 @@ export default function StudioRightHud({
     );
   }
 
-  // ── Mode A: Persistent Dark Tactical Live HUD (Default) ──
-  const stream = (
-      <View
-        testID="studio-hud-stream"
-        style={glassCardStyle}
-      >
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Text style={{ color: P.textBright, fontSize: 13, fontWeight: '600' }}>
-            {t('studio.hudStreamTitle')}
-          </Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Text style={{ color: W.secondary, fontSize: 11 }}>
-              {t('studio.hudStreamLiveTail')}
-            </Text>
-            <Text style={{ color: W.secondary, fontSize: 11, fontVariant: ['tabular-nums'] }}>
-              {t('studio.hudStreamCount', { count: visibleFeed.length })}
-            </Text>
-          </View>
-        </View>
-
-        {visibleFeed.length === 0 ? (
-          <View style={{ paddingVertical: 10 }}>
-            <Text style={{ color: W.secondary, fontSize: 12 }}>{t('studio.hudStreamEmpty')}</Text>
-          </View>
-        ) : (
-          <View style={{ marginHorizontal: -4 }}>
-            {feedRows.map(({ event: ev, count }, index) => {
-              const target = [ev.targetId, ev.sourceId].find(id => id && byId.has(id)) ?? null;
-              const tint = ev.phase === 'delivery' ? P.amber : ev.phase === 'failed' ? P.fault
-                : ev.phase === 'reply' ? P.emerald : ev.phase === 'other' ? P.textSecondary : P.cyan;
-              return (
-                <Pressable
-                  key={ev.id}
-                  testID={`studio-event-${ev.id}`}
-                  accessibilityRole={target ? 'button' : undefined}
-                  disabled={!target}
-                  onPress={() => target && onLocateMember(target)}
-                  style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
-                    borderTopWidth: index ? 1 : 0,
-                    borderTopColor: W.line,
-                    backgroundColor: target && (pressed || hovered || focused) ? P.cardHoverBg : 'transparent',
-                    paddingVertical: 10,
-                    paddingHorizontal: 4,
-                    gap: 4,
-                  })}
-                >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <Text testID={`studio-flow-${ev.phase}`} style={{ color: tint, fontSize: 11, fontWeight: '600' }}>
-                      {t(FLOW_LABELS[ev.phase])}{count > 1 ? ' ×' + count : ''}
-                    </Text>
-                    <Text style={{ color: P.text, fontSize: 12, fontWeight: '500', flex: 1 }} numberOfLines={1}>
-                      {label(ev.sourceId, ev.fromLabel)} → {label(ev.targetId, ev.toLabel)}
-                    </Text>
-                    {ev.timeLabel ? (
-                      <Text style={{ color: W.secondary, fontVariant: ['tabular-nums'], fontSize: 11 }}>{ev.timeLabel}</Text>
-                    ) : null}
-                    {target ? <Ionicons name="chevron-forward" size={12} color={P.textMuted} /> : null}
-                  </View>
-                  {!!ev.summary && <Text style={{ color: W.secondary, fontSize: 12, lineHeight: 17 }} numberOfLines={2}>
-                    {ev.summary}
-                  </Text>}
-                </Pressable>
-              );
-            })}
-          </View>
-        )}
-        {!externalSnapshot && preview.length < visibleFeed.length ? (
-          <Pressable testID="studio-handoffs-expand" accessibilityRole="button" accessibilityState={{ expanded: showFeed }} hitSlop={6} onPress={() => setShowFeed(value => !value)}>
-            <Text style={{ color: W.accent, fontSize: 12, textAlign: 'center' }}>{showFeed ? t('studio.workCollapse') : t('studio.workMoreEvents', { count: visibleFeed.length })}</Text>
+  // Short previews keep the work, its owners and recent handoffs together.
+  const actionStyle = { color: W.accent, fontSize: 12 } as const;
+  const titleStyle = { color: P.textBright, flexShrink: 1, fontSize: 13, fontWeight: '600' } as const;
+  const compactCard = { ...glassCardStyle, paddingVertical: 12, gap: 8 };
+  const working = !externalSnapshot && active.length > 0 ? (
+    <View testID="studio-working-now" style={compactCard}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+        <Text style={titleStyle}>{t(degraded ? 'studio.lastWorking' : 'studio.workNow')}</Text>
+        <Text style={{ color: degraded ? W.attention : W.success, fontWeight: '600', fontSize: 13, fontVariant: ['tabular-nums'] }}>{active.length}</Text>
+        <View style={{ flex: 1 }} />
+        {active.length > 3 ? (
+          <Pressable testID="studio-working-expand" accessibilityRole="button" accessibilityState={{ expanded: showRoster }}
+            hitSlop={6} onPress={() => setShowRoster(value => !value)}>
+            <Text style={actionStyle}>{showRoster ? t('studio.workCollapse') : t('studio.workShowMore', { count: active.length - 3 })}</Text>
           </Pressable>
         ) : null}
       </View>
+      <View>
+        {(showRoster ? active : active.slice(0, 3)).map(({ member, nodeId }, index) => {
+          const group = workTeam(member.departmentId);
+          const detail = member.statusDetail?.trim() || t('studio.workNoTask');
+          return (
+            <Pressable key={nodeId} testID={`studio-working-${nodeId}`} accessibilityRole="button"
+              onPress={() => onLocateMember(nodeId)}
+              style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
+                flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48, paddingVertical: 6,
+                borderTopWidth: index ? 1 : 0, borderTopColor: P.borderSubtle,
+                backgroundColor: pressed || hovered || focused ? P.cardHoverBg : 'transparent',
+              })}>
+              <View style={{ width: 28, height: 28, borderRadius: radius.item, alignItems: 'center', justifyContent: 'center',
+                backgroundColor: degraded ? P.amberSoft : P.emeraldSoft }}>
+                <Ionicons name="pulse" size={16} color={degraded ? W.attention : W.success} />
+              </View>
+              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text numberOfLines={1} style={{ color: P.textBright, fontSize: 12, fontWeight: '600', flexShrink: 1 }}>{member.displayName}</Text>
+                  {group && !member.displayName.startsWith(group + '·') ? (
+                    <Text numberOfLines={1} style={{ color: W.secondary, fontSize: 11, maxWidth: '42%' }}>{group}</Text>
+                  ) : null}
+                </View>
+                <Text numberOfLines={showRoster ? 2 : 1} style={{ color: W.secondary, fontSize: 12, lineHeight: 16 }}>{detail}</Text>
+              </View>
+              <Ionicons name="locate-outline" size={15} color={P.textMuted} />
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  ) : null;
+
+  const stream = (
+    <View testID="studio-hud-stream" style={compactCard}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <Text style={titleStyle}>{t('studio.hudStreamTitle')}</Text>
+        <View style={{ flex: 1 }} />
+        {!externalSnapshot && preview.length < visibleFeed.length ? (
+          <Pressable testID="studio-handoffs-expand" accessibilityRole="button" accessibilityState={{ expanded: showFeed }}
+            hitSlop={6} onPress={() => setShowFeed(value => !value)}>
+            <Text style={actionStyle}>{showFeed ? t('studio.workCollapse') : t('studio.workMoreEvents', { count: visibleFeed.length })}</Text>
+          </Pressable>
+        ) : visibleFeed.length > 0 ? (
+          <Text style={{ color: W.secondary, fontSize: 11 }}>{t('studio.hudStreamCount', { count: visibleFeed.length })}</Text>
+        ) : null}
+      </View>
+      {visibleFeed.length === 0 ? (
+        <Text style={{ color: W.secondary, fontSize: 12 }}>{t('studio.hudStreamEmpty')}</Text>
+      ) : (
+        <View style={{ marginHorizontal: -4 }}>
+          {feedRows.map(({ event: ev, count }, index) => {
+            const target = [ev.targetId, ev.sourceId].find(id => id && byId.has(id)) ?? null;
+            const tint = ev.phase === 'delivery' ? W.attention : ev.phase === 'failed' ? P.rose
+              : ev.phase === 'reply' ? W.success : ev.phase === 'other' ? W.secondary : W.accent;
+            return (
+              <Pressable key={ev.id} testID={`studio-event-${ev.id}`}
+                accessibilityRole={target ? 'button' : undefined} disabled={!target}
+                onPress={() => target && onLocateMember(target)}
+                style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
+                  borderTopWidth: index ? 1 : 0, borderTopColor: P.borderSubtle,
+                  backgroundColor: target && (pressed || hovered || focused) ? P.cardHoverBg : 'transparent',
+                  paddingVertical: 7, paddingHorizontal: 4, minHeight: 42, justifyContent: 'center', gap: 3,
+                })}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                  <Text testID={`studio-flow-${ev.phase}`} style={{ color: tint, fontSize: 11, fontWeight: '600' }}>
+                    {t(FLOW_LABELS[ev.phase])}{count > 1 ? ' ×' + count : ''}
+                  </Text>
+                  <Text style={{ color: P.text, fontSize: 12, fontWeight: '500', flex: 1 }} numberOfLines={1}>
+                    {label(ev.sourceId, ev.fromLabel)} → {label(ev.targetId, ev.toLabel)}
+                  </Text>
+                  {ev.timeLabel ? (
+                    <Text style={{ color: W.secondary, fontVariant: ['tabular-nums'], fontSize: 11 }}>{ev.timeLabel}</Text>
+                  ) : null}
+                </View>
+                {!!ev.summary && <Text style={{ color: W.secondary, fontSize: 12, lineHeight: 16 }} numberOfLines={externalSnapshot || showFeed ? 2 : 1}>
+                  {ev.summary}
+                </Text>}
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
+    </View>
   );
   const showCommits = externalSnapshot?.pulseUnit === 'commits';
-  const showPeople = !externalSnapshot && requirements.length === 0;
-  const ledgerCells = externalSnapshot
+  const hasLedger = externalSnapshot && (testSummary || [
+    externalSnapshot.totalCommits, externalSnapshot.totalMerges, externalSnapshot.totalHandoffs,
+    externalSnapshot.totalFiles, externalSnapshot.totalArtifacts,
+  ].some(value => value != null));
+  const ledgerCells = hasLedger
     ? [
       { key: 'commits', label: t('studio.hudCommits'), value: String(externalSnapshot.totalCommits ?? '—') },
       externalSnapshot.totalMerges != null
@@ -651,7 +695,7 @@ export default function StudioRightHud({
         }]
         : []),
     ]
-    : showPeople ? [
+    : requirements.length === 0 ? [
       { key: 'members', label: t('studio.teamMembers'), value: String(metrics.totalMembers) },
       { key: 'ready', label: t('studio.teamReady'), value: String(Math.max(0, metrics.onlineCount - metrics.workingCount)) },
       { key: 'working', label: t('studio.nodeWorkingLive'), value: String(metrics.workingCount) },
@@ -667,54 +711,14 @@ export default function StudioRightHud({
         style={{ flex: 1 }}
       contentContainerStyle={{ padding: wide && width >= 400 ? 14 : 12, gap: 10, paddingBottom: 18 }}
       >
-      {!externalSnapshot && active.length > 0 ? (
-        <View testID="studio-working-now" style={glassCardStyle}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Ionicons name="pulse" size={16} color={degraded ? W.attention : P.emerald} />
-            <Text style={{ color: P.textBright, fontSize: 14, fontWeight: '600', flex: 1 }}>
-              {t(degraded ? 'studio.lastWorking' : 'studio.workNow')}
-            </Text>
-            <Text style={{ color: degraded ? W.attention : P.emerald, fontWeight: '600', fontVariant: ['tabular-nums'] }}>{active.length}</Text>
-          </View>
-          <View>
-            {(showRoster ? active : active.slice(0, 3)).map(({ member, nodeId }, index) => (
-              <Pressable key={nodeId} testID={`studio-working-${nodeId}`} accessibilityRole="button"
-                onPress={() => onLocateMember(nodeId)}
-                style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
-                  flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 50, paddingVertical: 7,
-                  borderTopWidth: index ? 1 : 0, borderTopColor: W.line,
-                  backgroundColor: pressed || hovered || focused ? P.cardHoverBg : 'transparent',
-                })}>
-                <View style={{ width: 8, height: 8, borderRadius: radius.pill, backgroundColor: degraded ? W.attention : P.emerald }} />
-                <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <Text numberOfLines={1} style={{ color: P.textBright, fontSize: 13, fontWeight: '600', flexShrink: 1 }}>{member.displayName}</Text>
-                    {workTeam(member.departmentId) ? <Text numberOfLines={1} style={{ color: W.secondary, fontSize: 11, maxWidth: '42%' }}>{workTeam(member.departmentId)}</Text> : null}
-                  </View>
-                  <Text numberOfLines={2} style={{ color: member.statusDetail ? P.text : W.secondary, fontSize: 12, lineHeight: 17 }}>
-                    {member.statusDetail?.trim() || t('studio.workNoTask')}
-                  </Text>
-                </View>
-                <Ionicons name="locate-outline" size={16} color={W.secondary} />
-              </Pressable>
-            ))}
-          </View>
-          {active.length > 3 ? (
-            <Pressable accessibilityRole="button" accessibilityState={{ expanded: showRoster }} hitSlop={6} onPress={() => setShowRoster(value => !value)}>
-              <Text style={{ color: W.accent, fontSize: 12, textAlign: 'center' }}>{showRoster ? t('studio.workCollapse') : t('studio.workShowMore', { count: active.length - 3 })}</Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
-      {!externalSnapshot && visibleFeed.length > 0 ? stream : null}
       {/* Network summary */}
       <View
         testID="studio-hud-ledger"
-        style={glassCardStyle}
+        style={externalSnapshot ? glassCardStyle : compactCard}
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <Text style={{ color: P.textBright, fontSize: 13, fontWeight: '600' }}>
-            {t(externalSnapshot ? 'studio.hudDeliveryTitle' : team ? 'studio.teamOverview' : 'studio.hudTitle')}
+            {t(hasLedger ? 'studio.hudDeliveryTitle' : team ? 'studio.teamOverview' : 'studio.hudTitle')}
           </Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: degraded ? W.attention : W.success }} />
@@ -754,10 +758,35 @@ export default function StudioRightHud({
             </View>
           ))}
         </View>
+        {activity ? (
+          <View testID="studio-hud-pulse" style={{ borderTopWidth: 1, borderTopColor: W.line, paddingTop: 9, gap: 6 }}>
+            <View testID="studio-hud-pulse-live-bar" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <Text style={{ color: W.secondary, fontSize: 12 }}>{t('studio.hudMinutes', { count: activity.counts.length })}</Text>
+              <Text style={{ color: W.label, fontSize: 12, fontVariant: ['tabular-nums'] }}>
+                {activity.total ? t('studio.hudStreamCount', { count: activity.total }) : t('studio.hudNoRecords')}
+              </Text>
+            </View>
+            {activity.peak > 0 && (
+              <View accessible accessibilityLabel={t('studio.hudMinuteCounts', { counts: activity.counts.join(', ') })}
+                style={{ flexDirection: 'row', alignItems: 'flex-end', height: 34, gap: 4 }}>
+                {activity.counts.map((count, i) => (
+                  <View key={i} style={{
+                    flex: 1, height: count ? Math.max(4, Math.round(count / activity.peak * 34)) : 2,
+                    borderTopLeftRadius: radius.mark, borderTopRightRadius: radius.mark,
+                    backgroundColor: count === 0 ? W.line : count === activity.peak ? W.accent : W.bar,
+                  }} />
+                ))}
+              </View>
+            )}
+          </View>
+        ) : null}
       </View>
 
-      {/* Eight-hour activity */}
-      {(!team || pulse.totalEvents > 0) && (
+      {working}
+      {!externalSnapshot && visibleFeed.length > 0 ? stream : null}
+
+      {/* The external adapter can supply the full eight-hour history. */}
+      {pulse && (
       <View
         testID="studio-hud-pulse"
         style={glassCardStyle}
