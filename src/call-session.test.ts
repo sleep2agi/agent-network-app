@@ -5,6 +5,7 @@ import type { CallSpeech } from './call-media';
 import type { CallTarget, CallTransport } from './call-tasks';
 import { t, setLanguagePreference } from './i18n';
 import './i18n-call';
+import { VoiceRealtimeError, type VoiceRealtimeTurn } from './voice-realtime-client';
 
 setLanguagePreference('zh');
 assert.equal(callCommand('继续执行。'), 'text', 'outside a stop prompt this can be a real instruction');
@@ -509,3 +510,192 @@ auto.close();
 await wait(1550);
 assert.equal(sent.length, 4);
 console.log('PASS call: hands-free debounce, cancellation, simultaneous replies and hangup');
+
+// Realtime SSE (#6565): sentence-0 immediate playback via SentenceTtsQueue,
+// multi-turn history tracking, synchronous barge-in abort, task_dispatched
+// live tracking + chat refresh, and 503 seamless fallback to tasks.submit.
+{
+  const prefetched: string[] = [];
+  const played: string[] = [];
+  const receivedTurns: (readonly VoiceRealtimeTurn[])[] = [];
+  const finishClips: Array<() => void> = [];
+  let activeClipAbort: AbortSignal | undefined;
+  let activeSseAbort: AbortSignal | undefined;
+  let releaseSse: (() => void) | undefined;
+  let rtRefreshes = 0;
+  let rtMode: 'stream' | 'dispatch' | 'barge' | 'fallback503' = 'stream';
+  let rtTaskDone = false;
+  const legacySends: string[] = [];
+  let rtPhrase = '';
+
+  const rtSession = new CallSession(
+    target,
+    {
+      ...speech,
+      listen: () => ({ push() {}, cancel() {}, finish: async () => rtPhrase }),
+      prefetch: async text => { prefetched.push(text); return { audio: text }; },
+      playClip: (clip, abort, playing) => new Promise<void>(resolve => {
+        played.push(clip.audio);
+        activeClipAbort = abort;
+        playing();
+        const done = () => resolve();
+        abort.addEventListener('abort', done, { once: true });
+        finishClips.push(done);
+      }),
+      speak: async text => { played.push(`fallback:${text}`); },
+    },
+    {
+      ...transport,
+      requestId: () => 'rt-req-1',
+      send: async text => { legacySends.push(text); return { ok: true, task_id: 'legacy-task' }; },
+      inspect: async id => ({
+        task: {
+          ...row,
+          task_id: id,
+          meta_json: JSON.stringify({ client_request_id: 'rt-req-1' }),
+          status: rtTaskDone ? 'replied' : 'delivered',
+          consumed_at: '2026-12-21 10:00:00',
+          stage: rtTaskDone ? undefined : 'tool',
+          result: rtTaskDone ? '[Alice] 构建 0.2.761 通过，Token Plan 正常。\n```log\nok\n```' : undefined,
+        },
+        diagnostic: null,
+      }),
+      canRealtime: () => true,
+      realtime: async (req, handlers, abort) => {
+        receivedTurns.push(req.turns);
+        activeSseAbort = abort;
+        if (rtMode === 'fallback503') throw new VoiceRealtimeError('realtime_model_unconfigured', 503);
+        if (rtMode === 'stream') {
+          handlers.onSentence?.({ index: 0, text: '你好，我在听。' });
+          handlers.onSentence?.({ index: 1, text: '今天一切正常。' });
+          const ev = { model: 'fast', provider: 'hub', sentences: 2, dispatched: false };
+          handlers.onDone?.(ev);
+          return ev;
+        }
+        if (rtMode === 'barge') {
+          handlers.onSentence?.({ index: 0, text: '第一句正在播报。' });
+          await new Promise<void>(resolve => {
+            releaseSse = resolve;
+            abort.addEventListener('abort', () => resolve(), { once: true });
+          });
+          handlers.onSentence?.({ index: 1, text: '打断后不该播放。' });
+          return null;
+        }
+        handlers.onSentence?.({ index: 0, text: '好的，我让后端去查日志。' });
+        handlers.onTaskDispatched?.({
+          task_id: 'rt-task-9',
+          task: '帮我查一下最新日志',
+          summary: '查最新日志',
+          alias: 'Alice',
+          node_id: 'agent-A',
+          status: 'delivered',
+          idempotent_replay: false,
+        });
+        const ev = { model: 'fast', provider: 'hub', sentences: 1, dispatched: true, task_id: 'rt-task-9' };
+        handlers.onDone?.(ev);
+        return ev;
+      },
+    },
+    { end: () => rtSession.close(), lost: () => assert.fail(), show: v => { live = v; }, refresh: () => { rtRefreshes++; } },
+    true,
+  );
+  const rtSpeak = async (text: string) => {
+    rtPhrase = text;
+    rtSession.feed(signal(12), 16000, 1);
+    rtSession.feed(signal(40, 0), 16000, 1);
+    await wait();
+  };
+  rtSession.feed(signal(1, 0), 16000, 1);
+  rtSession.setManual(true);
+
+  // 1) Sentence 0 plays immediately and sentence 1 prefetches in parallel.
+  await rtSpeak('在吗');
+  await rtSession.confirm();
+  await wait();
+  assert.deepEqual(prefetched, ['你好，我在听。', '今天一切正常。']);
+  assert.deepEqual(played, ['你好，我在听。']);
+  assert.equal(live.output, 'speaking');
+  assert.equal(live.caption, '你好，我在听。');
+  finishClips.shift()?.();
+  await wait();
+  assert.deepEqual(played, ['你好，我在听。', '今天一切正常。']);
+  assert.equal(live.caption, '今天一切正常。');
+  finishClips.shift()?.();
+  await wait();
+  assert.equal(live.output, 'idle');
+  assert.equal(rtSession.canReplay, true);
+
+  // 2) Mid-stream barge-in synchronously aborts both SSE and SentenceTtsQueue.
+  rtMode = 'barge';
+  await rtSpeak('讲个长故事');
+  const bargeTurn = rtSession.confirm();
+  await wait();
+  assert.equal(receivedTurns[1].length, 2, 'previous user+assistant turn passed to realtime');
+  assert.equal(live.output, 'speaking');
+  assert.equal(activeSseAbort?.aborted, false);
+  assert.equal(activeClipAbort?.aborted, false);
+  rtSession.feed(signal(12), 16000, 1); // AEC barge-in -> gate.begin -> synchronous cut
+  assert.equal(activeSseAbort?.aborted, true, 'SSE stream aborted synchronously on barge-in');
+  assert.equal(activeClipAbort?.aborted, true, 'SentenceTtsQueue clip aborted synchronously on barge-in');
+  assert.equal(live.output, 'idle');
+  releaseSse?.();
+  await bargeTurn;
+  rtSession.feed(signal(40, 0), 16000, 1);
+  await wait();
+  rtSession.dismiss();
+  assert.ok(!played.includes('打断后不该播放。'));
+
+  // 3) task_dispatched mounts CallTasks, refreshes chat, syncs live stage, announces completion.
+  rtMode = 'dispatch';
+  await rtSpeak('帮我查一下最新日志');
+  await rtSession.confirm();
+  await wait();
+  assert.equal(rtRefreshes, 1, 'chat refreshed immediately on task_dispatched');
+  assert.equal(live.taskTitle, '查最新日志');
+  assert.equal(live.task?.id, 'rt-task-9');
+  assert.deepEqual(rtSession.outcome, { nodeId: 'agent-A', taskId: 'rt-task-9', state: 'submitted' });
+  await rtSession.tasks.check(false);
+  assert.equal(live.task?.status, t('call.stage.tool'));
+  assert.equal(live.caption, '好的，我让后端去查日志。', 'stage poll does not clobber active spoken caption');
+  rtTaskDone = true;
+  await rtSession.tasks.check(false);
+  // Finish realtime sentence clip; queued terminal reply should play automatically right after.
+  finishClips.pop()?.();
+  await wait();
+  assert.equal(played.at(-1), 'fallback:构建 0.2.761 通过，Token Plan 正常。');
+
+  // 4) 503 realtime_model_unconfigured silently falls back to tasks.submit.
+  rtMode = 'fallback503';
+  await rtSpeak('回退检查状态');
+  await rtSession.confirm();
+  assert.deepEqual(legacySends, ['回退检查状态']);
+  assert.equal(live.task?.id, 'legacy-task');
+  assert.notEqual(live.caption, t('call.offline'));
+  rtSession.close();
+
+  // 5) When canRealtime() is false, realtime is skipped completely.
+  let realtimeCalled = 0;
+  const legacyOnlySends: string[] = [];
+  const offSession = new CallSession(
+    target,
+    { ...speech, listen: () => ({ push() {}, cancel() {}, finish: async () => '只走旧链路' }) },
+    {
+      ...transport,
+      send: async text => { legacyOnlySends.push(text); return { ok: true, task_id: 'old-1' }; },
+      canRealtime: () => false,
+      realtime: async () => { realtimeCalled++; return null; },
+    },
+    { end: () => {}, lost: () => assert.fail(), show: () => {}, refresh: () => {} },
+    true,
+  );
+  offSession.feed(signal(1, 0), 16000, 1);
+  offSession.setManual(true);
+  offSession.feed(signal(12), 16000, 1);
+  offSession.feed(signal(40, 0), 16000, 1);
+  await wait();
+  await offSession.confirm();
+  assert.equal(realtimeCalled, 0);
+  assert.deepEqual(legacyOnlySends, ['只走旧链路']);
+  offSession.close();
+  console.log('PASS call: realtime SSE sentence queue, synchronous barge-in, task_dispatched and 503 fallback');
+}

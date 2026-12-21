@@ -13,6 +13,7 @@ import type { CallTarget, CallTransport } from './call-tasks';
 import { layoutGeneration } from './layout-handoff';
 import { micApiAvailable, openMicStream, stopStream } from './mic-device';
 import { stopAllAudioPlayback } from './attachment-audio-model';
+import { streamVoiceRealtime } from './voice-realtime-client';
 import { float32ToInt16, levelOf, TARGET_SAMPLE_RATE } from './voice-wav';
 
 export type CallProps = {
@@ -170,6 +171,20 @@ function transport(cfg: HubConfig, alias: string): CallTransport {
     inspect: id => fetchTaskInspection(pinned, id),
     control: (command, signal) => controlVoiceTask(pinned, command, signal),
     recent: async () => (await fetchTasks(pinned, { to_name: alias, from_name: pinned.username, limit: 32, skipStats: true })).tasks,
+    canRealtime: () => getHubVoiceSnapshot().voiceRealtimeV1 === true,
+    realtime: (req, handlers, signal) => streamVoiceRealtime(
+      pinned,
+      {
+        networkId: pinned.networkId || '',
+        alias,
+        nodeId: req.nodeId,
+        text: req.text,
+        clientRequestId: req.requestId,
+        turns: req.turns,
+      },
+      handlers,
+      { signal },
+    ),
   };
 }
 
