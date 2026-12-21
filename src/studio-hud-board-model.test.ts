@@ -12,6 +12,7 @@ import {
   buildStudioHandoffFeed,
   studioHandoffPreview,
   buildStudioHourlyPulse,
+  studioMinuteActivity,
   checkStudioCopyRedlines,
   computeBoardFilterCounts,
   detectLatestChangedScreen,
@@ -149,6 +150,26 @@ test('8-hour pulse chart dynamically computes buckets and marks peak hour withou
 
   const feed = buildStudioHandoffFeed({ liveFlowEvents: liveEvents, externalSnapshot: null });
   assert.equal(feed.length, 3);
+});
+
+test('minute chart shows only the available Hub window and counts returned tasks once', () => {
+  const event = (created_at: string, completed_at: string | null = null): OrgLiveFlowEvent => ({
+    task_id: created_at, created_at, completed_at, from_name: 'A', to_name: 'B', from_node_id: null,
+    to_node_id: null, status: completed_at ? 'replied' : 'running', message_preview: '', reply_preview: '', deliverables: [],
+  });
+  const now = Date.parse('2026-12-20T08:00:05Z');
+  const activity = studioMinuteActivity([
+    event('2026-12-20 07:45:05'), event('2026-12-20 07:45:06'), event('2026-12-20 07:59:05'),
+    event('2026-12-20 07:59:06'), event('2026-12-20 08:00:06'), event('invalid'),
+    event('2026-12-20 07:55:58', '2026-12-20T16:00:05+08:00'),
+  ], 15, now);
+  assert.deepEqual(activity.counts, [1, ...Array(12).fill(0), 1, 2]);
+  assert.equal(activity.total, 4);
+  assert.equal(activity.peak, 2);
+  assert.deepEqual(studioMinuteActivity([], 2, now, [
+    { id: '1', type: 'reply', at: '2026-12-20 08:00:01' }, { id: '2', type: 'merge' },
+  ]).counts, [0, 1]);
+  assert.deepEqual(studioMinuteActivity([], 2, now), { counts: [0, 0], peak: 0, total: 0 });
 });
 
 test('short handoff list groups adjacent receipts, and preserves direction, results and gaps', () => {
@@ -826,4 +847,4 @@ await (async () => {
   }
 })();
 
-console.log(`${passed}/11 studio HUD, dark tactical & resilient data tests passed`);
+console.log(`${passed} studio HUD, dark tactical & resilient data tests passed`);

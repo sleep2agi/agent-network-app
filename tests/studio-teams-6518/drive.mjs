@@ -116,6 +116,12 @@ try {
   await id('panorama-fit').click();
   await stage.filter({ hasText: '100%' }).waitFor();
   await id('studio-working-n1').waitFor();
+  // A short desktop window should still show the summary and live work together.
+  const summaryBox = await id('studio-hud-ledger').boundingBox();
+  const work = await id('studio-working-now').boundingBox();
+  assert(summaryBox.y >= 0 && summaryBox.y + summaryBox.height <= work.y);
+  assert(work.y + work.height <= page.viewportSize().height);
+  assert.match(await id('studio-hud-pulse').innerText(), /15 (分钟|min)/);
   assert.match(await id('studio-working-now').innerText(), /Verify status display/);
   assert.doesNotMatch(await id('studio-working-now').innerText(), /Previous task/);
   await page.evaluate(() => { window.showUnassigned = true; });
