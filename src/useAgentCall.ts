@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { AudioModule, getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from 'expo-audio';
-import { iosCallAvailable, openIOSCall } from '../modules/anet-call-audio';
+import { androidCallAvailable, iosCallAvailable, openNativeCall } from '../modules/anet-call-audio';
 import { controlVoiceTask, createDashboardRequestId, fetchHubNode, fetchTaskInspection, fetchTasks, sendTaskInCurrentNetwork, type HubConfig } from './api';
 import { getHubVoiceSnapshot, refreshHubVoiceConfig, subscribeHubVoice } from './hub-voice';
 import { subscribeVoiceCredentials } from './voice-credentials';
@@ -69,7 +69,7 @@ function release(call: Connection) {
 
 const AudioCtx = globalThis.AudioContext ?? (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
 const supported = () => Platform.OS === 'ios' ? iosCallAvailable :
-  Platform.OS === 'android' ? !!AudioModule.AudioStream : micApiAvailable() && !!AudioCtx;
+  Platform.OS === 'android' ? androidCallAvailable || !!AudioModule.AudioStream : micApiAvailable() && !!AudioCtx;
 
 // A normal dictation recorder is owned by its React component. Here the
 // connection owns the stream so a fold never stops or reopens the microphone.
@@ -91,13 +91,21 @@ async function connectAudio(call: Connection) {
     if (signal.aborted) return;
     if (!permission.granted && permission.canAskAgain) permission = await requestRecordingPermissionsAsync();
     if (signal.aborted || !permission.granted) return;
-    if (Platform.OS === 'ios') {
-      const device = openIOSCall((pcm, rate, aec) => feed(pcm, rate, 1, aec), interrupted);
+    let useExpo = Platform.OS === 'android' && !androidCallAvailable;
+    if (!useExpo) {
+      const device = openNativeCall((pcm, rate, aec) => feed(pcm, rate, 1, aec), interrupted);
       onStop(() => device.stop());
       const route = await device.ready;
-      mic = route.input;
-      output = route.output;
-    } else {
+      if (signal.aborted) return;
+      if (Platform.OS === 'android' && route.unsupported) {
+        device.stop();
+        useExpo = true;
+      } else {
+        mic = route.input;
+        output = route.output;
+      }
+    }
+    if (useExpo) {
       const stream = new AudioModule.AudioStream({ sampleRate: TARGET_SAMPLE_RATE, channels: 1, encoding: 'int16' });
       onStop(() => {
         try { stream.stop(); } catch { /* may still be starting */ }
