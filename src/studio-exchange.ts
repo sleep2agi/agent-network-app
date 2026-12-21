@@ -30,21 +30,38 @@ export interface FeaturedExchange {
   edgeId: string;
 }
 
+const LEGEND_ROOM = 345;
+const ZOOM_ROOM = 190;
+const MIN_HANDOFF_WIDTH = 290;
+const MIN_MAP_WIDTH = LEGEND_ROOM + MIN_HANDOFF_WIDTH + ZOOM_ROOM;
+const MIN_MAP_HEIGHT = 460;
+
+// Keep the zoom buttons stationary when a handoff arrives or the user zooms.
+// In a short desktop window the three controls share a single baseline.
+export function compactFooterCenter(width: number, height: number) {
+  if (width < MIN_MAP_WIDTH || height < MIN_MAP_HEIGHT || height >= 560) return;
+  return height < 520 ? 21 : 25;
+}
+
 // Only use the empty space between the legend and the camera controls. In a
 // short window keep every employee clickable, even at the bottom of the ring.
 export function exchangePosition(frame: Pick<ProjectedPanorama3DFrame, 'width' | 'height' | 'stars'>) {
-  if (frame.width < 930 || frame.height < 460) return;
-  const width = Math.min(594, frame.width - 535);
-  const left = Math.max(320, (frame.width - width) / 2);
-  const bottom = 7;
+  // At 1366×768 the sidebar leaves only 924px for the map. Budget for
+  // both languages' controls, then fit a single line into the remaining gap.
+  if (frame.width < MIN_MAP_WIDTH || frame.height < MIN_MAP_HEIGHT) return;
+  const width = Math.min(594, frame.width - LEGEND_ROOM - ZOOM_ROOM);
+  const left = Math.max(LEGEND_ROOM, (frame.width - width) / 2);
+  const center = compactFooterCenter(frame.width, frame.height);
+  const bottom = center ? Math.min(7, center - 17) : 7;
   let free = frame.height - bottom;
   for (const pt of frame.stars) {
     if (pt.x >= left - 12 && pt.x <= left + width + 12) {
       free = Math.min(free, frame.height - bottom - pt.y - pt.r - 8);
     }
   }
-  if (free < 40) return;
-  return { left, bottom, width, height: Math.min(Math.floor(free), 64) };
+  if (free < 32) return;
+  const height = Math.min(Math.floor(free), center ? 2 * (center - bottom) : 64);
+  return { left, bottom, width, height };
 }
 
 // Labels must never consume a star or an existing navigation target. Decline

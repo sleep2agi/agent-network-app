@@ -404,6 +404,20 @@ await test('featured work uses actual sender direction, readable room and curren
   assert.equal(exchangePosition({ ...frame, stars: [bottom] }), undefined);
 });
 
+await test('laptop handoff fits between legend and camera without covering any employee', () => {
+  const { members, orgData, events } = build583Fixture();
+  const scene = buildPanorama3DScene({ members, orgData, liveFlowEvents: events });
+  for (const [width, height] of [[924, 536], [863, 488]]) {
+    const frame = projectPanorama3DFrame({ scene, width, height, camera: PANORAMA_3D_HOME_CAMERA });
+    const bar = exchangePosition(frame);
+    assert(bar, `missing handoff at ${width}×${height}`);
+    assert(bar.left >= 340 && bar.left + bar.width <= width - 185);
+    assert(bar.height >= 32 && bar.width >= 290);
+    assert(!frame.stars.some(s => s.x >= bar.left - 12 && s.x <= bar.left + bar.width + 12
+      && s.y + s.r + 8 > height - bar.bottom - bar.height));
+  }
+});
+
 await test('light follows each projected event from sender to recipient without altering star geometry', () => {
   const { members, orgData, events } = build583Fixture();
   const scene = buildPanorama3DScene({ members, orgData, liveFlowEvents: events });

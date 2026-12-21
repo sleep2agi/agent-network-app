@@ -23,6 +23,7 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
   const { width, height } = position;
   const light = P.mode === 'light';
   const compact = width < 530 || height < 51;
+  const singleLine = height < 40;
   const phase = t(FLOW_LABELS[item.phase]);
   const color = item.phase === 'delivery' ? P.amber : item.phase === 'failed' ? P.rose : item.phase === 'reply' ? P.emerald : P.cyan;
   const fontSize = compact ? 12 : 14;
@@ -80,10 +81,15 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
       </View>
       <View pointerEvents="none" style={{ width: 1, height: '56%', backgroundColor: P.borderBright }} />
       <View pointerEvents="none" style={{ flex: 1, gap: compact ? 0 : 2 }}>
-        <Text fixedSize numberOfLines={1} style={{ fontSize: compact ? 10.5 : 12, color, fontWeight: '600' }}>
-          {phase} · {item.timeLabel}
+        {!singleLine && (
+          <Text fixedSize numberOfLines={1} style={{ fontSize: compact ? 10.5 : 12, color, fontWeight: '600' }}>
+            {phase} · {item.timeLabel}
+          </Text>
+        )}
+        <Text fixedSize numberOfLines={1} style={{ color: P.textBright, fontSize, fontWeight: '500' }}>
+          {singleLine && <Text fixedSize style={{ color, fontSize, fontWeight: '600' }}>{phase} · </Text>}
+          {item.summary}
         </Text>
-        <Text fixedSize numberOfLines={1} style={{ color: P.textBright, fontSize, fontWeight: '500' }}>{item.summary}</Text>
       </View>
       <Ionicons name={selected ? 'close' : 'chevron-forward'} size={15} color={P.textSecondary} />
     </Pressable>
