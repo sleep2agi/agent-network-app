@@ -71,12 +71,12 @@ export function callHint(view: LiveView, canConfirm: boolean, steerable: boolean
   if (view.input !== 'listening') return;
   if (view.pending) {
     if (view.retake === 'failed' && !view.muted) return 'call.retakeFailed';
-    if (!canConfirm) return;
+    if (!canConfirm) return view.realtime ? 'call.grokHeld' : undefined;
     if (view.sendAt) return steerable ? 'call.willAppend' :
       view.followUp !== undefined && !view.task?.terminal ? 'call.willQueue' : 'call.willSend';
     if (view.muted) return 'call.mutedReview';
     // A voice command that interrupts playback cannot confirm a submission.
-    if (view.output !== 'idle' || !voiceConfirmationAllowed(view.pending)) return 'call.tapHint';
+    if (view.realtime || view.output !== 'idle' || !voiceConfirmationAllowed(view.pending)) return 'call.tapHint';
     return 'call.confirmHint';
   }
   if (view.task && !view.task.terminal && view.caption === view.task.status) {

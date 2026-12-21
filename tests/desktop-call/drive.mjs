@@ -1,6 +1,7 @@
 // Exercise the exported client. The browser supplies synthetic mic PCM, the
 // isolated Hub supplies a transcript and an actual task row. No external calls.
 import assert from 'node:assert/strict';
+import { grokFixture } from './grok.mjs';
 import { mkdirSync } from 'node:fs';
 import { ANDROID_UA, TEST_LOCALE, serveExport, initScript, findChromium } from '../test-layout-sweep/harness.mjs';
 
@@ -96,7 +97,7 @@ function fixture({ popout, theme, setup, denied, legacy }) {
 }
 
 async function run(name, width, height, { mobile, popout, mac, theme = 'light', setup, denied, legacy, plus, english, reduced,
-  multiline = false, topInset = 0, fold, lost, auto } = {}) {
+  multiline = false, topInset = 0, fold, lost, auto, grok } = {}) {
   const agent = mac ? 'Macintosh; Intel Mac OS X 10_15_7' : 'Windows NT 10.0; Win64; x64';
   const context = await browser.newContext({
     viewport: { width, height }, locale: english ? 'en-US' : TEST_LOCALE, colorScheme: theme,
@@ -133,7 +134,8 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
   try {
     await page.addInitScript({ content:
       '(' + initScript.toString() + ')(' + JSON.stringify({ theme }) + ');' +
-      '(' + fixture.toString() + ')(' + JSON.stringify({ theme, popout, setup, denied, legacy }) + ');' });
+      '(' + fixture.toString() + ')(' + JSON.stringify({ theme, popout, setup, denied, legacy }) + ');' +
+      (grok ? '(' + grokFixture.toString() + ')(' + JSON.stringify(grok) + ');' : '') });
     await page.goto(web.url + (popout ? '?chat=' + encodeURIComponent('示例-A') + '&profile=p-sweep' : '?safeAreaSim=' + topInset + ',0,0,0'));
     if (!popout) {
       await page.waitForFunction(() => !!window.__anetLayoutSweep);
@@ -154,6 +156,65 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
       await id('composer-plus-call').click();
     } else await call.click();
     await panel.waitFor();
+    if (grok) {
+      await id('call-start').waitFor();
+      if (grok !== 'alone') {
+        await controls('standard', 'grok', 'start');
+        assert.equal(await id('call-standard').getAttribute('aria-checked'), 'true');
+        await id('call-grok').click();
+      }
+      await panel.getByText(tr('接通 Grok', 'Call with Grok')).waitFor();
+      await controls('start');
+      assert.equal(await id('call-manual').count(), 0);
+      assert.deepEqual(await page.evaluate(() => [callTest.grants, callTest.mic]), [0, 0]);
+      await capture('choose');
+      await id('call-start').click();
+      if (grok === 'limited') {
+        await panel.getByText('接通次数过多').waitFor();
+        assert.deepEqual(await page.evaluate(() => [callTest.grants, micTrack.readyState]), [1, 'ended']);
+      } else {
+        await id('call-hangup').waitFor();
+        await page.waitForFunction(() => callTest.buffers >= 1);
+        await controls('cut', 'mic', 'hangup');
+        await page.evaluate(() => window.talk());
+        await id('call-send').waitFor();
+        await page.waitForFunction(() => callTest.buffers >= 2);
+        await controls('send', 'retake', 'hangup');
+        await capture('draft');
+        assert.deepEqual(await page.evaluate(() => [callTest.tools, callTest.send.length]), [['awaiting_tap'], 0]);
+        await id('call-send').click();
+        await id('call-stop-task').waitFor();
+        await page.evaluate(() => window.talk());
+        await page.waitForFunction(() => callTest.buffers >= 3);
+        assert.equal(await page.evaluate(() => callTest.tools[1]), 'using_tools');
+        await capture('working');
+        await page.evaluate(() => window.talk());
+        await id('call-send').waitFor();
+        await controls('send', 'retake');
+        assert.equal(await page.evaluate(() => callTest.controls.length), 0);
+        await capture('append');
+        await id('call-send').click();
+        await page.waitForFunction(() => callTest.controls.length === 1);
+        if (grok === 'alone') {
+          await page.evaluate(() => window.dropCall());
+          await panel.getByText('Grok 语音连接已断开').waitFor();
+        } else {
+          await id('call-hangup').click();
+          await panel.waitFor({ state: 'detached' });
+        }
+        const value = await page.evaluate(() => ({ ...callTest, track: micTrack.readyState }));
+        assert.equal(value.send.length, 1);
+        assert.equal(value.send[0].task, '检查最新一次 Mac 构建的日志。');
+        assert.equal(value.controls[0].turn_id, 'test-turn');
+        assert.equal(value.controls[0].operation, 'steer');
+        assert.equal(value.controls[0].text, '只看签名错误，先别发布。');
+        assert.ok(value.frames > 30);
+        assert.deepEqual([value.grants, value.closed, value.track, value.transcribed, value.spoken], [1, 1, 'ended', [], []]);
+      }
+      assert.deepEqual(errors, []);
+      console.log('PASS', name);
+      return;
+    }
     if (setup) {
       await panel.getByText('还没启用语音识别').waitFor();
       await capture('setup');
@@ -448,6 +509,9 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
 }
 
 try {
+  await run('grok-desktop', 1320, 850, { grok: 'full' });
+  await run('grok-phone', 390, 844, { grok: 'alone', mobile: true, theme: 'dark' });
+  await run('grok-limited', 375, 780, { grok: 'limited', mobile: true });
   await run('auto-queue', 375, 812, { mobile: true, theme: 'dark', auto: 'queue' });
   await run('auto-steer', 1280, 840, { auto: 'steer' });
   await run('auto-undo', 700, 812, { mobile: true, auto: 'undo' });

@@ -1,9 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { AudioModule, getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from 'expo-audio';
-import { androidCallAvailable, iosCallAvailable, openNativeCall } from '../modules/anet-call-audio';
+import { androidCallAvailable, iosCallAvailable, nativeCallPlaybackAvailable, openNativeCall } from '../modules/anet-call-audio';
 import { controlVoiceTask, createDashboardRequestId, fetchHubNode, fetchTaskInspection, fetchTasks, sendTaskInCurrentNetwork, type HubConfig } from './api';
-import { getHubVoiceSnapshot, refreshHubVoiceConfig, subscribeHubVoice } from './hub-voice';
+import { captureSpeech, getHubVoiceSnapshot, refreshHubVoiceConfig, speechForAccount, subscribeHubVoice } from './hub-voice';
+import { issueGrokVoice, type SpeechUse } from './hub-speech-api';
+import { connectGrokVoice, type CallSpeaker } from './grok-realtime';
+import { webCallSpeaker } from './call-speaker';
+import { currentLanguage } from './i18n';
 import { subscribeVoiceCredentials } from './voice-credentials';
 import { chatForeground, useChatForeground } from './chat-foreground';
 import { getCallSpeech, type CallSpeech } from './call-media';
@@ -28,8 +32,19 @@ export type CallProps = {
   onSettings?: () => void;
 };
 
-type Stage = 'checking' | 'ready' | 'needAsr' | 'unsupported' | 'targetError' | 'inUse' | 'connecting' | 'live' | 'closed';
-type Ready = { nodeId: string; speech: CallSpeech; net: CallTransport };
+type Stage = 'checking' | 'ready' | 'needAsr' | 'unsupported' | 'targetError' | 'inUse' | 'connecting' | 'live' | 'closed'
+  | 'grokLost' | 'grokDenied' | 'grokLimited';
+type GrokRoute = Pick<CallSpeech, 'current' | 'canSend' | 'input' | 'output'> & { permission: SpeechUse };
+type Route = CallSpeech | GrokRoute;
+type Ready = { nodeId: string; speech: Route; alternate?: Route; net: CallTransport };
+
+function liveRoute(cfg: HubConfig): GrokRoute | null {
+  if ((Platform.OS === 'ios' || Platform.OS === 'android') && !nativeCallPlaybackAvailable) return null;
+  const grant = captureSpeech('grok');
+  if (!grant) return null;
+  const current = () => speechForAccount(cfg) && grant.current() && getHubVoiceSnapshot().voiceTasks === true;
+  return current() ? { current, canSend: true, permission: grant, input: 'Grok Voice', output: 'Grok Voice' } : null;
+}
 
 type Connection = {
   target: CallTarget;
@@ -45,6 +60,7 @@ type Connection = {
     end(): void;
     pause(): void;
     lost(): void;
+    disconnected(error?: unknown): void;
   };
 };
 
@@ -85,6 +101,9 @@ async function connectAudio(call: Connection) {
   }
   const interrupted = () => { if (!signal.aborted) call.owner.pause(); };
   stopAllAudioPlayback();
+  const { speech } = call.ready;
+  const live = 'permission' in speech;
+  let speaker: CallSpeaker | undefined;
   let mic: string | undefined, output: string | undefined;
   if (Platform.OS === 'ios' || Platform.OS === 'android') {
     let permission = await getRecordingPermissionsAsync();
@@ -93,16 +112,18 @@ async function connectAudio(call: Connection) {
     if (signal.aborted || !permission.granted) return;
     let useExpo = Platform.OS === 'android' && !androidCallAvailable;
     if (!useExpo) {
-      const device = openNativeCall((pcm, rate, aec) => feed(pcm, rate, 1, aec), interrupted);
+      const device = openNativeCall((pcm, rate, aec) => feed(pcm, rate, 1, aec), interrupted, live);
       onStop(() => device.stop());
       const route = await device.ready;
       if (signal.aborted) return;
       if (Platform.OS === 'android' && route.unsupported) {
         device.stop();
+        if (live) return;
         useExpo = true;
       } else {
         mic = route.input;
         output = route.output;
+        speaker = device.speaker;
       }
     }
     if (useExpo) {
@@ -133,10 +154,36 @@ async function connectAudio(call: Connection) {
     source.connect(node);
     node.connect(ctx.destination);
     if (ctx.state === 'suspended') await ctx.resume();
+    if (live && !signal.aborted && ctx.state === 'running') speaker = webCallSpeaker(ctx, interrupted);
     mic = track?.label;
   }
-  if (signal.aborted || !chatForeground() || !call.ready.speech.current()) return;
-  call.session = new CallSession(call.target, call.ready.speech, call.ready.net, {
+  const current = () => !signal.aborted && chatForeground() && speech.current();
+  if (!current()) return;
+  let link: ConstructorParameters<typeof CallSession>[1];
+  if (live) {
+    if (!speaker) return;
+    // Request a short-lived credential only after the chosen device is open.
+    // A reconnect is always another explicit tap, never a paid background retry.
+    try {
+      const secret = await issueGrokVoice(speech.permission, signal);
+      if (!current()) return;
+      const realtime = await connectGrokVoice({
+        secret, model: speech.permission.grant.model, english: currentLanguage() === 'en',
+        speaker, signal, current, lost: () => call.owner.disconnected(),
+      });
+      if (!current()) { realtime.close(); return; }
+      link = { current, canSend: true, realtime };
+      // Expiry of the connection credential alone cannot revoke a live socket.
+      const timer = setInterval(() => {
+        if (current()) void refreshHubVoiceConfig(call.target.cfg, { force: true }).catch(() => {});
+      }, 30_000);
+      onStop(() => clearInterval(timer));
+    } catch (error) {
+      if (!signal.aborted) call.owner.disconnected(error);
+      return;
+    }
+  } else link = speech;
+  call.session = new CallSession(call.target, link, call.ready.net, {
     show: view => { const previous = call.view; call.view = view; call.owner.show(view, previous); },
     end: () => call.owner.end(), refresh: () => call.owner.refresh(), lost: () => call.owner.lost(),
   }, false, mic, output);
@@ -185,6 +232,15 @@ export function useAgentCall(props: CallProps) {
   const [stage, setStage] = useState<Stage>('checking');
   const [live, setLive] = useState(initialLive);
   const [attempt, setAttempt] = useState(0);
+  const [grok, setGrok] = useState(false);
+
+  function chooseLive(selected: boolean) {
+    const data = ready.current;
+    if (stage !== 'ready' || !data?.alternate || active.current || selected === grok) return;
+    if (!data.alternate.current()) { setAttempt(n => n + 1); return; }
+    ready.current = { ...data, speech: data.alternate, alternate: data.speech };
+    setGrok(selected);
+  }
 
   function disconnect() {
     counter.current++;
@@ -202,6 +258,15 @@ export function useAgentCall(props: CallProps) {
   const owner: Connection['owner'] = {
     end, pause, level: setLevel, refresh: () => handlers.current.onRefresh(),
     lost: () => { disconnect(); setStage('unsupported'); },
+    disconnected: error => {
+      disconnect();
+      ready.current = null;
+      handlers.current.onCollapse(false);
+      setLive(initialLive);
+      const message = error instanceof Error ? error.message : '';
+      setStage(message === 'permission_denied' || message === 'voice_changed' ? 'grokDenied'
+        : message === 'rate_limited' ? 'grokLimited' : 'grokLost');
+    },
     show: (view, previous) => {
       // Reveal a new decision or playback error, not a restored snapshot.
       if (previous && ((view.pending && view.pending !== previous.pending) ||
@@ -215,6 +280,7 @@ export function useAgentCall(props: CallProps) {
   useLayoutEffect(() => {
     const layout = layoutGeneration();
     ready.current = null;
+    setGrok(false);
     setLive(initialLive);
     const generation = ++counter.current;
     setStage('checking');
@@ -222,14 +288,17 @@ export function useAgentCall(props: CallProps) {
     const init = async () => {
       if (!supported()) { setStage('unsupported'); return; }
       if (!getHubVoiceSnapshot().loaded) await refreshHubVoiceConfig().catch(() => {});
-      const speech = await getCallSpeech(cfg);
+      const standard = await getCallSpeech(cfg);
+      const realtime = liveRoute(cfg);
+      const speech = standard ?? realtime;
       if (generation !== counter.current) return;
       if (!speech) { setStage('needAsr'); return; }
       const found = await net.identify();
       if (generation !== counter.current) return;
       const expected = handlers.current.nodeId;
       if (!found || (expected && found !== expected)) { setStage('targetError'); return; }
-      ready.current = { speech, nodeId: found, net };
+      ready.current = { speech, nodeId: found, net, alternate: standard && realtime ? realtime : undefined };
+      setGrok('permission' in speech);
       setStage('ready');
     };
     if (handoff && canResumeCall(cfg, alias, desktop, nodeId) && chatForeground() && handoff.call.ready.speech.current()) {
@@ -237,13 +306,16 @@ export function useAgentCall(props: CallProps) {
       handlers.current.onCollapse(handoff.collapsed);
       handoff = undefined;
       ready.current = call.ready;
+      setGrok('permission' in call.ready.speech);
       call.owner = owner;
       owner.show(call.view);
     } else {
       void init().catch(() => { if (generation === counter.current) setStage('targetError'); });
     }
     const off = subscribeHubVoice(() => {
-      if (ready.current && !ready.current.speech.current()) end();
+      if (!ready.current || ready.current.speech.current()) return;
+      if (active.current && 'permission' in ready.current.speech) owner.disconnected(Error('voice_changed'));
+      else end();
     });
     const personal = subscribeVoiceCredentials(() => { if (ready.current) end(); });
     return () => {
@@ -290,7 +362,10 @@ export function useAgentCall(props: CallProps) {
   }
 
   return {
-    stage, live, level, speech: ready.current?.speech, session: active.current?.session,
+    stage, live, level, grok, chooseLive, alternate: !!ready.current?.alternate,
+    speech: ready.current && { input: ready.current.speech.input, output: ready.current.speech.output,
+      canSend: ready.current.speech.canSend },
+    session: active.current?.session,
     start, end, retry: () => setAttempt(n => n + 1),
     settings: () => { end(); props.onSettings?.(); },
     edit: () => { if (live.pending) { end(); props.onDraft(live.pending); } },

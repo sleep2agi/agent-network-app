@@ -2,6 +2,7 @@
 // A lost response triggers read-only reconciliation, never another send.
 import type { HubConfig, HubTask, SendTaskResponse } from './api';
 import { t } from './i18n';
+import type { VoiceProgress } from './grok-realtime';
 import { parseHubTime } from './time';
 import { type TaskDiagnostic, taskExecutionState } from './task-execution';
 import { isDefiniteSendRejection } from './send-failure-reason';
@@ -84,6 +85,15 @@ export class CallTasks {
   constructor(private target: CallTarget, private net: CallTransport, private events: TaskEvents) {}
   get busy() { return this.active.size > 0; }
   get current() { return this.latest?.current; }
+  // The provider may ask about this call's latest task. Never send an ID,
+  // recipient, arbitrary phase string, reply text or a stale progress guess.
+  async voiceProgress(): Promise<VoiceProgress> {
+    const request = this.latest;
+    if (!request) return 'none';
+    await request.check(false);
+    return !this.closed && this.latest === request ? request.progress : 'unconfirmed';
+  }
+
   controls(target?: CallReceipt) { return this.latest?.controls(target) ?? false; }
   control(target: CallReceipt, op: 'steer' | 'interrupt', text = '') {
     return this.latest?.control(target, op, text) ?? Promise.resolve('changed' as const);
@@ -129,7 +139,8 @@ class CallRequest {
   private request?: string;
   private closed = false;
   private timer?: ReturnType<typeof setTimeout>;
-  private checking = false;
+  private reading?: Promise<void>;
+  progress: VoiceProgress = 'unconfirmed';
   private submitting = false;
   private ask = false;
   private misses = 0;
@@ -237,10 +248,15 @@ class CallRequest {
       else if (announce) this.events.issue('noUpdate');
       return;
     }
-    if (this.checking) { this.ask ||= announce; return; }
+    if (this.reading) { this.ask ||= announce; return this.reading; }
     clearTimeout(this.timer);
     this.ask = announce;
-    this.checking = true;
+    this.reading = this.read(id);
+    try { await this.reading; }
+    finally { this.reading = undefined; }
+  }
+
+  private async read(id: string) {
     try {
       const prior = this.receipt;
       const lookup = prior
@@ -253,6 +269,18 @@ class CallRequest {
         throw Error('receipt_unverified');
       }
       const next = this.receipt = readReceipt(task, lookup.diagnostic);
+      switch (taskExecutionState(task, lookup.diagnostic)) {
+        case 'finished': this.progress = 'completed'; break;
+        case 'ended': this.progress = 'stopped'; break;
+        case 'failed': this.progress = 'failed'; break;
+        case 'consumed':
+          this.progress = task.stage === 'starting' ? 'starting' : task.stage === 'thinking' ? 'analyzing'
+            : task.stage === 'tool' ? 'using_tools' : task.stage === 'responding' ? 'responding' : 'working';
+          break;
+        case 'submitted': case 'received': this.progress = 'submitted'; break;
+        default: this.progress = 'unconfirmed';
+      }
+      if (!next.terminal && next.delivery === 'queued') this.progress = 'queued';
       this.unconfirmed = undefined;
       this.misses = 0;
       if (next.terminal) this.request = undefined;
@@ -260,10 +288,10 @@ class CallRequest {
       if (next.terminal || !prior) this.events.refresh();
     } catch {
       if (this.closed || this.request !== id) return;
+      this.progress = 'unconfirmed';
       this.misses++;
       if (this.ask || this.misses === 2) this.events.issue(this.receipt ? 'offline' : 'uncertain');
     } finally {
-      this.checking = false;
       if (this.request === id && (this.receipt || this.misses < 5)) {
         this.schedule(Math.min(15000, 1600 * 2 ** this.misses));
       }
