@@ -1,4 +1,5 @@
 import { PHONE_HEADER_TOUCH_MIN } from './chat-header-layout';
+import type { LiveView } from './call-session';
 
 // Reserve header space before deciding which quota and context badges fit.
 // Detached windows use an icon so they keep their draggable titlebar.
@@ -46,4 +47,23 @@ export function voiceConfirmationAllowed(text: string): boolean {
   return text.length <= 240 &&
     /^(?:请|帮我|麻烦|请帮我|能否|你|能不能|只)*(?:看|查|读|列出|总结|解释|分析|检查|review\b|read\b|inspect\b|show\b|check\b|list\b|explain\b)/i.test(text) &&
     !/(发|删|密|上[线传]|付款|买|转账|部署|授权|运行|执行|改|写|重启|提交|合并|安装|清|关机|停|移|推送|key|token|secret|password|send|delete|remove|edit|write|change|publish|deploy|exec|restart|install|push|merge|pay|sudo|[;；\n&|])/i.test(text);
+}
+
+// Only replace the redundant task status or a review prompt. Keep receipts,
+// errors and the reason a submission is held visible in the original caption.
+export function callHint(view: LiveView, canConfirm: boolean, steerable: boolean) {
+  if (view.stopTarget) return 'call.stopReview';
+  if (view.input !== 'listening') return;
+  if (view.pending) {
+    if (!canConfirm) return;
+    if (view.muted) return 'call.mutedReview';
+    // A voice command that interrupts playback cannot confirm a submission.
+    if (view.output !== 'idle' || !voiceConfirmationAllowed(view.pending)) return 'call.tapHint';
+    return 'call.confirmHint';
+  }
+  if (view.task && !view.task.terminal && view.caption === view.task.status) {
+    if (view.muted) return 'call.mutedProgress';
+    if (view.output !== 'idle') return 'call.turnHint';
+    return steerable ? 'call.activeHint' : 'call.checkHint';
+  }
 }

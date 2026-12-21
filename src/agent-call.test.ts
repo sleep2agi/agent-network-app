@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert';
-import { callEntryLayout, callCommand, spokenSummary, voiceConfirmationAllowed } from './agent-call';
+import { callEntryLayout, callCommand, callHint, spokenSummary, voiceConfirmationAllowed } from './agent-call';
+import { initialLive } from './call-session';
 import { CallTasks, ownTask, readReceipt, type CallTarget, type CallTransport } from './call-tasks';
 import { t, setLanguagePreference } from './i18n';
 import './i18n-call';
@@ -22,6 +23,34 @@ assert.equal(callCommand('Cancel task'), 'stopTask');
 assert.equal(voiceConfirmationAllowed('检查最新一次构建。'), true);
 assert.equal(voiceConfirmationAllowed('检查完删除旧文件'), false);
 assert.equal(voiceConfirmationAllowed('请发布版本'), false);
+const task = { id: 'task', status: 'working', terminal: false };
+const review = { ...initialLive, pending: '检查最新一次构建。' };
+assert.equal(callHint(review, true, false), 'call.confirmHint');
+assert.equal(callHint({ ...review, pending: '请发布版本' }, true, false), 'call.tapHint');
+assert.equal(callHint(review, false, false), undefined, 'keep the reason a submission is held');
+for (const input of ['capturing', 'recognizing', 'sending'] as const) {
+  assert.equal(callHint({ ...review, input }, true, false), undefined);
+}
+for (const output of ['idle', 'buffering', 'speaking'] as const) {
+  const follow = { ...review, output, followUp: task, task, caption: task.status };
+  assert.equal(callHint(follow, true, true), output === 'idle' ? 'call.confirmHint' : 'call.tapHint');
+  assert.equal(callHint({ ...follow, muted: true }, true, true), 'call.mutedReview');
+  const active = { ...initialLive, output, task, caption: task.status, muted: true };
+  assert.equal(callHint(active, false, true), 'call.mutedProgress');
+  assert.equal(callHint({ ...active, caption: 'receipt' }, false, true), undefined);
+  assert.equal(callHint({ ...active, stopTarget: task }, false, true), 'call.stopReview');
+}
+for (const locale of ['zh', 'en'] as const) {
+  setLanguagePreference(locale);
+  for (const action of [t('call.send'), t('call.append')]) {
+    for (const key of ['call.mutedReview', 'call.tapHint', 'call.confirmHint']) {
+      const hint = t(key, { action });
+      assert.ok(hint.includes(action));
+      assert.equal(/确认发送|confirm send/i.test(hint), key === 'call.confirmHint');
+    }
+  }
+}
+setLanguagePreference('zh');
 assert.equal(spokenSummary('构建通过。文件已就绪。'), '构建通过。');
 for (const s of ['请查看 https://example.test/', '密码是 1234', '订单 100001', 'my secret', '确认发送']) {
   assert.equal(spokenSummary(s), '');
