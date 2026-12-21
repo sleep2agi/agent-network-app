@@ -58,7 +58,7 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "ANet 使用麦克风进行语音输入和通话。通话时，所选语音服务会把你的话转成文字，确认后才派发任务。",
+          "microphonePermission": "ANet 使用麦克风进行语音输入和通话。所选语音服务会处理你的语音。标准通话可自动发送指令，Grok Voice 通话需点按确认。",
           "recordAudioAndroid": true,
           "enableBackgroundRecording": false,
           "enableBackgroundPlayback": false
