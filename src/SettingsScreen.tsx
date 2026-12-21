@@ -1401,7 +1401,7 @@ export default function SettingsScreen({
             <View style={sectionStyle} testID="settings-section-voice">
               {heading('voice')}
               {/* VoiceSettingsSection 自己画成几组设置积木卡片(v2),不再套一层 WideCard。 */}
-              <VoiceSettingsSection showHub={show('voice', 'hub')} showMode={show('voice', 'mode')} showCredentials={show('voice', 'credentials')} showMic={show('voice', 'mic')} showTest={show('voice', 'test')} />
+              <VoiceSettingsSection showHub={show('voice', 'hub')} showMode={show('voice', 'mode')} showCredentials={show('voice', 'credentials')} showMic={show('voice', 'mic')} showSpeaker={show('voice', 'speaker')} showTest={show('voice', 'test')} />
             </View>
           ) : null}
 

@@ -11,6 +11,8 @@ import { StreamingAsrSession } from './doubao-stream';
 import { Utterance } from './voice-utterance';
 import { pcmChunksToWav, bytesToBase64 } from './voice-wav';
 import { playSpeech } from './SpeechPlayback';
+import { formatCallSystemOutputLabel } from './system-voice-rank';
+import { resolveSystemVoice } from './system-voice';
 
 export type CallSpeech = {
   canSend: boolean;
@@ -46,10 +48,13 @@ export async function getCallSpeech(cfg: HubConfig): Promise<CallSpeech | null> 
       getHubVoiceSnapshot().updatedAt === revision))
   );
   if (!current()) return null;
+  const uiLang = currentLanguage() === 'zh' ? 'zh' : 'en';
+  const language = uiLang === 'zh' ? 'zh-CN' : 'en-US';
+  const resolvedSystem = tts ? null : await resolveSystemVoice(language).catch(() => null);
   return {
     canSend,
     input: personal ? t('call.personal') : (asr?.grant.label || t('call.network')),
-    output: tts?.grant.label || t('call.system'),
+    output: tts?.grant.label || formatCallSystemOutputLabel(resolvedSystem?.voice, t('call.system'), uiLang),
     current,
     listen(interim) {
       const stop = new AbortController();
@@ -127,21 +132,24 @@ function speakOnce(tts: SpeechUse | null, text: string, signal: AbortSignal, pla
       } else if (Platform.OS === 'web') {
         const engine = globalThis.speechSynthesis;
         if (!engine || typeof SpeechSynthesisUtterance === 'undefined') throw Error('no_speaker');
+        const resolved = await resolveSystemVoice(language);
+        if (stopped) return;
         const phrase = new SpeechSynthesisUtterance(text);
-        phrase.lang = language;
-        const local = engine.getVoices().find(v => v.localService && v.lang.startsWith(language.slice(0, 2)));
-        if (local) phrase.voice = local;
+        phrase.lang = resolved.voice?.lang || language;
+        if (resolved.webVoice) phrase.voice = resolved.webVoice;
         phrase.onstart = start;
         phrase.onend = () => { endSystem = undefined; finish(!started); };
         phrase.onerror = () => finish(true);
         endSystem = () => engine.cancel();
         engine.speak(phrase);
       } else {
-        const speech = await import('expo-speech');
+        const [speech, resolved] = await Promise.all([import('expo-speech'), resolveSystemVoice(language)]);
         if (stopped) return;
         endSystem = () => { void speech.stop().catch(() => {}); };
         speech.speak(text, {
-          language, useApplicationAudioSession: true, onStart: start, onError: () => finish(true),
+          language: resolved.voice?.lang || language,
+          ...(resolved.voice?.id ? { voice: resolved.voice.id } : {}),
+          useApplicationAudioSession: true, onStart: start, onError: () => finish(true),
           onDone: () => { endSystem = undefined; finish(!started); }, onStopped: cancel,
         });
       }

@@ -15,6 +15,7 @@ import type { StreamFailure } from './doubao-stream';
 
 const MODE_KEY = 'voice_asr_mode_v1';
 const COMPOSER_KEY = 'voice_composer_input_mode_v1';
+const SYSTEM_VOICE_KEY = 'voice_system_tts_v1';
 const PREFS_FILE = () => `${FileSystem.documentDirectory}voice_prefs_v1.json`;
 
 export function voicePlatform(): VoicePlatform {
@@ -31,6 +32,7 @@ const webStorage = (): Storage | null => {
 };
 
 let mode: VoiceMode | undefined;
+let systemVoiceId: string | undefined;
 let unavailable: { failure: StreamFailure; upstream?: string } | null = null;
 const listeners = new Set<() => void>();
 const emit = () => { for (const l of listeners) l(); };
@@ -40,7 +42,7 @@ export function subscribeVoicePrefs(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-type PrefsFile = { [MODE_KEY]?: string; [COMPOSER_KEY]?: string };
+type PrefsFile = { [MODE_KEY]?: string; [COMPOSER_KEY]?: string; [SYSTEM_VOICE_KEY]?: string };
 
 async function readNative(): Promise<PrefsFile> {
   try {
@@ -101,6 +103,33 @@ export async function loadComposerInputMode(): Promise<ComposerInputMode> {
 
 export function saveComposerInputMode(next: ComposerInputMode): Promise<void> {
   return writeKey(COMPOSER_KEY, next);
+}
+
+/** 系统朗读音色偏好（空串 = 自动推荐自然音色）。Web/Tauri 每次读同步刷新，支持独立设置窗口即时生效。 */
+export async function loadSystemVoiceId(): Promise<string> {
+  const ls = webStorage();
+  if (ls) {
+    try { systemVoiceId = (ls.getItem(SYSTEM_VOICE_KEY) ?? '').trim(); } catch { systemVoiceId ??= ''; }
+    return systemVoiceId;
+  }
+  if (systemVoiceId !== undefined) return systemVoiceId;
+  systemVoiceId = ((await readKey(SYSTEM_VOICE_KEY)) ?? '').trim();
+  return systemVoiceId;
+}
+
+export function currentSystemVoiceId(): string {
+  const ls = webStorage();
+  if (ls) {
+    try { systemVoiceId = (ls.getItem(SYSTEM_VOICE_KEY) ?? '').trim(); } catch { /* ignore */ }
+  }
+  return systemVoiceId ?? '';
+}
+
+export async function saveSystemVoiceId(next: string): Promise<void> {
+  const clean = next.trim();
+  systemVoiceId = clean;
+  await writeKey(SYSTEM_VOICE_KEY, clean);
+  emit();
 }
 
 export function streamUnavailable(): { failure: StreamFailure; upstream?: string } | null {

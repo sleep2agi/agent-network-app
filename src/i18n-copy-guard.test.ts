@@ -35,6 +35,7 @@ import './i18n-runtime-support';
 import './i18n-node-permissions';
 import './i18n-node-grants';
 import './i18n-hub-voice';
+import './i18n-call';
 import './i18n-hub-storage';
 import './i18n-prompt-pending';
 import './i18n-needs-you';
@@ -111,6 +112,7 @@ migrated.push(
 );
 migrated.push('src/ProfileCard.tsx');
 migrated.push('src/NodeMcpHealthCard.tsx');
+migrated.push('src/SystemVoiceSetting.tsx');
 function untranslated(file: string, raw: string): string[] {
   const source = raw.replace(/\r\n?/g, '\n');
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);

@@ -49,6 +49,7 @@ import { SpeechSettings } from './SpeechSettings';
 import { HubVoiceEditPage, HubVoicePhoneGroup } from './HubVoiceSettingsCard';
 import { HubStorageEditPage, HubStoragePhoneGroup } from './HubStorageSettingsCard';
 import MicDeviceSetting from './MicDeviceSetting';
+import SystemVoiceSetting from './SystemVoiceSetting';
 import { MODE_LABELS, STREAM_UNAVAILABLE_HINT, streamingSupported } from './voice-stream-policy';
 import { VOLC_CONSOLE_URL } from './voice-credentials-model';
 import { openExternal } from './open-external';
@@ -541,6 +542,7 @@ function VoicePhonePage({ ctx }: { ctx: PhonePagesCtx }) {
             <SettingsRow testID="voice-test" label={tr('settings.copy.133')} value={testValue} busy={v.testBusy} disabled={v.testBusy || !v.canTest} onPress={() => void v.onTest()} />
           </SettingsGroup>
         ) : null}
+        {show('voice', 'speaker') ? <SystemVoiceSetting phone /> : null}
       </>
     );
   }
@@ -597,6 +599,7 @@ function VoicePhonePage({ ctx }: { ctx: PhonePagesCtx }) {
           <SettingsRow testID="voice-test" label={tr('settings.copy.133')} value={testValue} busy={v.testBusy} disabled={v.testBusy || !v.canTest} onPress={() => void v.onTest()} />
         </SettingsGroup>
       ) : null}
+      {show('voice', 'speaker') ? <SystemVoiceSetting phone /> : null}
     </>
   );
 }
