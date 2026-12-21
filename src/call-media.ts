@@ -6,6 +6,7 @@ import { captureSpeech, ensureHubVoiceCredentials, getHubVoiceSnapshot,
   hubVoiceReady, sameVoiceAccount, speechForAccount } from './hub-voice';
 import { runSpeechModel, type SpeechUse } from './hub-speech-api';
 import { loadVoiceCredentials } from './voice-credentials';
+import type { VoiceCredentials } from './voice-credentials-model';
 import { currentRoute, nativeWsFactory, transcribeCaptured } from './useVoiceInput';
 import { StreamingAsrSession } from './doubao-stream';
 import { Utterance } from './voice-utterance';
@@ -13,6 +14,10 @@ import { pcmChunksToWav, bytesToBase64 } from './voice-wav';
 import { playSpeech } from './SpeechPlayback';
 import { formatCallSystemOutputLabel } from './system-voice-rank';
 import { resolveSystemVoice } from './system-voice';
+import {
+  canUsePersonalDoubaoTts, DoubaoTtsError, markPersonalDoubaoTtsUnavailable, synthesizeDoubaoTts,
+} from './doubao-tts';
+import './i18n-hub-voice';
 
 export type CallSpeech = {
   canSend: boolean;
@@ -50,11 +55,13 @@ export async function getCallSpeech(cfg: HubConfig): Promise<CallSpeech | null> 
   if (!current()) return null;
   const uiLang = currentLanguage() === 'zh' ? 'zh' : 'en';
   const language = uiLang === 'zh' ? 'zh-CN' : 'en-US';
-  const resolvedSystem = tts ? null : await resolveSystemVoice(language).catch(() => null);
+  const personalTts = !tts && personal && canUsePersonalDoubaoTts(personal) ? personal : null;
+  const resolvedSystem = tts || personalTts ? null : await resolveSystemVoice(language).catch(() => null);
   return {
     canSend,
     input: personal ? t('call.personal') : (asr?.grant.label || t('call.network')),
-    output: tts?.grant.label || formatCallSystemOutputLabel(resolvedSystem?.voice, t('call.system'), uiLang),
+    output: tts?.grant.label
+      || (personalTts ? t('speech.personalDoubaoOutput') : formatCallSystemOutputLabel(resolvedSystem?.voice, t('call.system'), uiLang)),
     current,
     listen(interim) {
       const stop = new AbortController();
@@ -86,14 +93,20 @@ export async function getCallSpeech(cfg: HubConfig): Promise<CallSpeech | null> 
       };
     },
     speak(text, signal, playing) {
-      return speakOnce(tts, text, signal, playing);
+      return speakOnce(tts, personalTts, text, signal, playing);
     },
   };
 }
 
 // Local cancellation disconnects even an already-buffered reply. “Playing” is
 // set on the player's real start event. An unavailable system voice is visible.
-function speakOnce(tts: SpeechUse | null, text: string, signal: AbortSignal, playing: () => void) {
+function speakOnce(
+  tts: SpeechUse | null,
+  personalTts: VoiceCredentials | null,
+  text: string,
+  signal: AbortSignal,
+  playing: () => void,
+) {
   return new Promise<void>((resolve, reject) => {
     const id = 'anet-call';
     const playback = new AbortController();
@@ -124,12 +137,9 @@ function speakOnce(tts: SpeechUse | null, text: string, signal: AbortSignal, pla
     signal.addEventListener('abort', cancel, { once: true });
     claimAudioPlayback(id, cancel);
     const language = currentLanguage() === 'zh' ? 'zh-CN' : 'en-US';
-    void (async () => {
-      if (tts) {
-        const data = await runSpeechModel(tts, text, playback.signal);
-        if (!stopped && tts.current()) await playSpeech(data, playback.signal, finish, start);
-        else finish(true);
-      } else if (Platform.OS === 'web') {
+    async function speakWithSystemVoice() {
+      if (stopped) return;
+      if (Platform.OS === 'web') {
         const engine = globalThis.speechSynthesis;
         if (!engine || typeof SpeechSynthesisUtterance === 'undefined') throw Error('no_speaker');
         const resolved = await resolveSystemVoice(language);
@@ -152,6 +162,28 @@ function speakOnce(tts: SpeechUse | null, text: string, signal: AbortSignal, pla
           useApplicationAudioSession: true, onStart: start, onError: () => finish(true),
           onDone: () => { endSystem = undefined; finish(!started); }, onStopped: cancel,
         });
+      }
+    }
+    void (async () => {
+      if (tts) {
+        const data = await runSpeechModel(tts, text, playback.signal);
+        if (!stopped && tts.current()) await playSpeech(data, playback.signal, finish, start);
+        else finish(true);
+      } else if (personalTts && canUsePersonalDoubaoTts(personalTts)) {
+        try {
+          const data = await synthesizeDoubaoTts(personalTts, text, { signal: playback.signal, timeoutMs: 7000 });
+          if (stopped) return;
+          await playSpeech(data, playback.signal, finish, start);
+        } catch (err) {
+          if (stopped || signal.aborted) return;
+          if (err instanceof DoubaoTtsError && (err.code === 'not_enabled' || err.code === 'auth_failed')) {
+            markPersonalDoubaoTtsUnavailable(personalTts);
+          }
+          // 个人豆包未开通 TTS 或网络波动时，静默回退 #6555 优选自然系统音色，绝不让通话失声。
+          await speakWithSystemVoice();
+        }
+      } else {
+        await speakWithSystemVoice();
       }
     })().catch(() => finish(true));
   });
