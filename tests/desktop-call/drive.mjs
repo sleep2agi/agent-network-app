@@ -72,7 +72,8 @@ function fixture({ popout, theme, setup, denied, legacy }) {
   };
 }
 
-async function run(name, width, height, { mobile, popout, mac, theme = 'light', setup, denied, legacy, plus, english, reduced } = {}) {
+async function run(name, width, height, { mobile, popout, mac, theme = 'light', setup, denied, legacy, plus, english, reduced,
+  multiline = false, topInset = 0 } = {}) {
   const agent = mac ? 'Macintosh; Intel Mac OS X 10_15_7' : 'Windows NT 10.0; Win64; x64';
   const context = await browser.newContext({
     viewport: { width, height }, locale: english ? 'en-US' : TEST_LOCALE, colorScheme: theme,
@@ -108,7 +109,7 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
     await page.addInitScript({ content:
       '(' + initScript.toString() + ')(' + JSON.stringify({ theme }) + ');' +
       '(' + fixture.toString() + ')(' + JSON.stringify({ theme, popout, setup, denied, legacy }) + ');' });
-    await page.goto(web.url + (popout ? '?chat=' + encodeURIComponent('示例-A') + '&profile=p-sweep' : '?safeAreaSim=0,0,0,0'));
+    await page.goto(web.url + (popout ? '?chat=' + encodeURIComponent('示例-A') + '&profile=p-sweep' : '?safeAreaSim=' + topInset + ',0,0,0'));
     if (!popout) {
       await page.waitForFunction(() => !!window.__anetLayoutSweep);
       await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'chat', alias: '示例-A' }));
@@ -117,7 +118,7 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
     await input.waitFor();
     const call = id('chat-header-call');
     const panel = id('agent-call');
-    const draft = width === 320 ? '保留草稿\n第二行\n第三行\n第四行\n第五行' : mobile ? '' : '稍后整理今天的任务';
+    const draft = multiline ? '保留草稿\n第二行\n第三行\n第四行\n第五行' : mobile ? '' : '稍后整理今天的任务';
     if (draft) await input.fill(draft);
     await call.waitFor();
     const box = await call.boundingBox();
@@ -195,6 +196,8 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         await id('call-mic').click();
         await caption.filter({ hasText: tr('已静音，点“发送指令”', 'Mic muted. Tap Send task') }).waitFor();
         assert.doesNotMatch(await caption.innerText(), voiceHint);
+        assert.ok(await id('call-details').evaluate(e => e.clientHeight >= 40 && e.scrollHeight <= e.clientHeight + 1),
+          name + ': the pending instruction must be readable even above a multiline draft');
         await capture('review');
         assert.equal(await page.evaluate(() => window.callTest.send.length), 0);
         await id('call-send').click();
@@ -239,7 +242,8 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         assert.equal(await id('call-task-subject').innerText(), '检查最新一次 Mac 构建的日志。');
         const subject = await id('call-task-subject').boundingBox();
         const button = await id('call-stop-confirm').boundingBox();
-        assert.ok(subject.y + subject.height < button.y && button.x + button.width <= width && button.y + button.height <= height);
+        assert.ok(subject.y + subject.height < button.y || subject.x + subject.width < button.x);
+        assert.ok(button.x + button.width <= width && button.y + button.height <= height);
         await capture('confirm-stop');
         await id('call-keep').click();
         await page.evaluate(() => { window.callTest.done = true; });
@@ -290,9 +294,10 @@ try {
   await run('phone-setup', 390, 844, { mobile: true, setup: true });
   await run('phone', 390, 844, { mobile: true, plus: true });
   await run('compact', 340, 660, { mobile: true, theme: 'dark' });
-  await run('compact-draft', 320, 568, { mobile: true, english: true });
+  await run('compact-draft', 320, 568, { mobile: true, english: true, multiline: true });
   await run('phone-375', 375, 812, { mobile: true });
   await run('landscape', 667, 375, { mobile: true });
+  await run('landscape-draft', 667, 375, { mobile: true, multiline: true, topInset: 28 });
   await run('landscape-dark', 844, 390, { mobile: true, theme: 'dark', english: true, reduced: true });
   await run('short-popout', 520, 385, { popout: true, theme: 'dark' });
 } finally {

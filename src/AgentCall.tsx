@@ -11,6 +11,8 @@ import { callHint } from './agent-call';
 import './i18n-call';
 
 type Icon = ComponentProps<typeof Ionicons>['name'];
+// Allow two 44 pt rows and a readable line of transcript between them.
+const stackedHeight = 144;
 function Action({ id, title, icon, onPress, label, tone = 'normal', disabled = false, pulse }: {
   id: string; title: string; icon: Icon; onPress(): void;
   label?: boolean | string; tone?: 'normal' | 'danger' | 'outline' | 'selected' | 'primary' | 'plain';
@@ -85,7 +87,7 @@ export default function AgentCall(props: CallProps) {
   const c = useAgentCall(props);
   const { stage, live, session } = c;
   const [collapsed, collapse] = useState(false);
-  const [width, setWidth] = useState(0);
+  const [{ width, height: panelHeight }, setPanelSize] = useState({ width: 0, height: 0 });
   const { height } = useWindowDimensions();
   const wide = props.desktop && width >= 610;
   const narrow = width <= 375;
@@ -115,7 +117,12 @@ export default function AgentCall(props: CallProps) {
   const action = t(live.followUp ? 'call.append' : 'call.send');
   const inlineHint = width >= 460 && !!hint;
   const showTranscript = !stopping && (pending || !!live.heard);
-  const split = short && width >= 460 && !!live.task && showTranscript;
+  // A multiline draft can leave less room than the window size suggests. Let the
+  // transcript share a row with the bottom actions instead of shrinking it away.
+  const beside = short && width >= 460 && panelHeight < stackedHeight && !collapsed &&
+    (pending || ((running || stopping) && !!live.taskTitle));
+  const split = short && width >= (beside ? 640 : 460) && !!live.task && showTranscript;
+  const compactText = beside || (split && width < 560);
   const route = live.device || (wide ? c.speech?.output : undefined);
   const foreground = { color: colors.text };
   const secondary = { color: colors.textSecondary };
@@ -125,11 +132,12 @@ export default function AgentCall(props: CallProps) {
   const caption = <Text testID="call-caption" accessibilityLiveRegion="polite"
     style={[s.body, foreground, inlineHint && s.fill]}>{hint ? t(hint, { action }) : live.caption}</Text>;
   return (
-    <View testID="agent-call" onLayout={e => setWidth(e.nativeEvent.layout.width)}
+    <View testID="agent-call" onLayout={e => setPanelSize(e.nativeEvent.layout)}
       style={[{ maxHeight: Math.max(160, height - 174), flexShrink: 1,
         backgroundColor: mixHex(colors.card, colors.tonalBg, 0.18), borderColor: colors.border,
         borderBottomWidth: StyleSheet.hairlineWidth }, stage === 'live' && [
           s.surface, wide && s.wide, narrow && s.narrow, (short || collapsed) && s.compact,
+          beside && s.beside,
         ]]}>
       {stage !== 'live' ? <ScrollView keyboardShouldPersistTaps="handled" bounces={false}
         contentContainerStyle={[s.surface, wide && s.wide, narrow && s.narrow]}>
@@ -161,10 +169,10 @@ export default function AgentCall(props: CallProps) {
           </View>
         </View>}
       </ScrollView> : <>
-        <View style={[s.row, narrow && s.closeGap]}>
+        <View style={[s.row, (narrow || beside) && s.closeGap]}>
           <Pressable accessibilityRole="button" testID="call-toggle"
             accessibilityLabel={t(collapsed ? 'call.expand' : 'call.collapse')} accessibilityState={{ expanded: !collapsed }}
-            onPress={() => collapse(v => !v)} style={[s.row, s.fill]}>
+            onPress={() => collapse(v => !v)} style={[s.row, s.fill, beside && s.smallStatus]}>
             {wide && <Level value={level} />}
             <View style={s.fill}>
               <View style={[s.tight, narrow && s.closeGap]}>
@@ -178,7 +186,8 @@ export default function AgentCall(props: CallProps) {
               </View>
             </View>
           </Pressable>
-          <View style={[s.tools, narrow && s.closeGap]}>
+          {beside && inlineHint && caption}
+          <View style={[s.tools, (narrow || beside) && s.closeGap]}>
             <Action id="cut" icon="pause" title={t('call.pause')} disabled={!playing}
               tone={playing ? 'selected' : 'normal'} onPress={() => session?.cut()} />
             <Action id="mic" icon={live.muted ? 'mic-off' : 'mic-outline'} label={wide}
@@ -191,18 +200,19 @@ export default function AgentCall(props: CallProps) {
             <Action id="hangup" icon="call" tone="danger" title={t('chat.call.end')} onPress={c.end} />
           </View>
         </View>
-        {!collapsed && <>
+        {!collapsed && <View style={[s.content, short && s.closeGap, beside && s.sideRow]}>
           <ScrollView testID="call-details" keyboardShouldPersistTaps="handled" bounces={false}
-            style={s.scroll} contentContainerStyle={[s.details, wide && s.detailWide, short && s.closeGap]}>
+            style={[s.scroll, beside && s.sideText]}
+            contentContainerStyle={[s.details, wide && !beside && s.detailWide, short && s.closeGap]}>
             {!wide && !!route && <View style={s.tight}>
               <Ionicons name="headset-outline" size={14} color={colors.textSecondary} />
               <Text numberOfLines={1} style={[s.meta, secondary, s.shrink]}>{t('call.route')} · {route}</Text>
             </View>}
-            {(live.task || showTranscript) && <View style={[s.details, split && s.columns]}>
-              {live.task && <View style={[s.tight, s.task, short && s.shortCard, split && s.fill,
+            {(live.task || showTranscript) && <View style={[s.details, beside && s.reviewFirst, split && s.columns]}>
+              {live.task && <View style={[s.tight, s.task, short && s.shortCard, split && s.taskColumn,
                 { backgroundColor: colors.card, borderColor: colors.border }]} testID="call-task">
                 <View style={s.fill}>
-                  {!!live.taskTitle && <Text testID="call-task-subject" style={[s.label, foreground]}
+                  {!!live.taskTitle && <Text testID="call-task-subject" style={[s.label, compactText && s.compactText, foreground]}
                     numberOfLines={stopping || !wide ? 2 : 1}>{live.taskTitle}</Text>}
                   <View style={s.tight}>
                     <Ionicons name={live.task.terminal ? 'chatbubble-ellipses-outline' : 'time-outline'} size={14} color={colors.accent} />
@@ -214,16 +224,18 @@ export default function AgentCall(props: CallProps) {
                   title={t('call.stopTask')} onPress={() => session?.requestStop(live.task)} />}
               </View>}
               {showTranscript && <View testID="call-transcript"
-                style={[s.transcript, short && s.shortCard, split && s.fill, { backgroundColor: colors.card }]}>
-                <Text style={[s.meta, { color: colors.accent }]}>{t(live.heard ? 'call.capturing' : held ? 'call.blocked' : live.followUp ? 'call.supplement' : 'call.next')}</Text>
-                <Text style={[s.body, foreground]} selectable>{live.heard || live.pending}</Text>
+                style={[s.transcript, short && s.shortCard, beside && s.sideTranscript, split && s.fill, { backgroundColor: colors.card }]}>
+                {(!beside || held || !!live.heard) && <Text style={[s.meta, { color: colors.accent }]}>
+                  {t(live.heard ? 'call.capturing' : held ? 'call.blocked' : live.followUp ? 'call.supplement' : 'call.next')}
+                </Text>}
+                <Text style={[s.body, compactText && s.compactText, foreground]} selectable>{live.heard || live.pending}</Text>
               </View>}
             </View>}
             {live.playbackFailed && <Text accessibilityRole="alert" style={[s.meta, secondary]}>{t('call.playbackError')}</Text>}
             {!inlineHint && caption}
           </ScrollView>
-          {(stopping || pending || !playing || running || live.uncertain) && <View style={[s.actions, wide && s.detailWide]}>
-            {inlineHint && caption}
+          {(stopping || pending || !playing || running || live.uncertain) && <View style={[s.actions, wide && !beside && s.detailWide, beside && s.bottom]}>
+            {!beside && inlineHint && caption}
             <View style={s.actionGroup}>
               {stopping ? <>
                 <Action id="keep" icon="play" label title={t('call.stopCancel')} onPress={() => session?.cancelStop()} />
@@ -243,7 +255,7 @@ export default function AgentCall(props: CallProps) {
               </>}
             </View>
           </View>}
-        </>}
+        </View>}
       </>}
     </View>
   );
@@ -253,7 +265,15 @@ const createStyles = () => StyleSheet.create({
   surface: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8, gap: 8 },
   task: { borderRadius: radius.control, borderWidth: StyleSheet.hairlineWidth, paddingLeft: 12, paddingRight: 6, paddingVertical: 7 },
   wide: { paddingHorizontal: 22, paddingVertical: 14 },
-  compact: { paddingVertical: 5, gap: 4 },
+  compact: { paddingTop: 5, paddingBottom: 5, gap: 4 },
+  beside: { height: stackedHeight, paddingHorizontal: 10, paddingTop: 3, paddingBottom: 3 },
+  smallStatus: { maxWidth: 112 },
+  content: { flexShrink: 1, minHeight: 0, gap: 8 },
+  sideRow: { flexDirection: 'row', flexGrow: 1 },
+  sideText: { flexGrow: 1, minWidth: 0, flexBasis: 0 },
+  sideTranscript: { minHeight: 44, justifyContent: 'center' },
+  reviewFirst: { flexDirection: 'column-reverse' },
+  bottom: { alignSelf: 'flex-end' },
   narrow: { paddingHorizontal: 10 },
   closeGap: { gap: 4 },
   smallTitle: { fontSize: 14, lineHeight: 18 },
@@ -268,7 +288,9 @@ const createStyles = () => StyleSheet.create({
   scroll: { flexGrow: 0, flexShrink: 1, minHeight: 0, maxHeight: 240 },
   actionGroup: { flexDirection: 'row', alignItems: 'center', gap: 3, maxWidth: '100%' },
   transcript: { borderRadius: radius.control, paddingVertical: 9, paddingHorizontal: 12, gap: 4 },
-  shortCard: { paddingVertical: 3, gap: 2 },
+  shortCard: { paddingVertical: 2, paddingLeft: 8, paddingRight: 8, gap: 2 },
+  taskColumn: { flex: 1.15, minWidth: 0 },
+  compactText: { fontSize: 13, lineHeight: 19 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 },
   tight: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   tools: { flexDirection: 'row', alignItems: 'center', gap: 7 },
