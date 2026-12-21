@@ -345,3 +345,58 @@ for (const aec of [false, true]) {
   assert.equal(aborted, true);
 }
 console.log('PASS call: late reconciliation, echo gate, barge-in and actual player abort');
+
+// The effective route may change mid-word. Never combine frames from two
+// routes, leave a disabled mic off, and keep the existing task untouched.
+for (const mode of ['tap', 'route', 'mute']) {
+  let starts = 0, aborted = 0, sends = 0;
+  const session = new CallSession(target, {
+    ...speech,
+    listen: () => {
+      starts++;
+      return { push() {}, cancel() {}, finish: async () => starts === 1 ? '检查日志' : '确认发送' };
+    },
+    speak: async (_, abort, playing) => {
+      playing();
+      await new Promise<void>(resolve => abort.addEventListener('abort', () => { aborted++; resolve(); }));
+    },
+  }, { ...transport, send: async () => { sends++; throw Error('unexpected send'); } },
+  { end: () => {}, lost: () => assert.fail(), show: view => { live = view; }, refresh: () => {} }, false);
+  try {
+    session.feed(signal(1, 0), 16000, 1, true);
+    session.feed(signal(6), 16000, 1, true);
+    session.feed(signal(50), 16000, 1, false);
+    assert.equal(live.handsFree, false);
+    assert.equal(starts, 0);
+    if (mode === 'route') {
+      session.feed(signal(1), 16000, 1, true);
+      assert.equal(starts, 0, 'do not reuse pre-route speech');
+      session.feed(signal(6), 16000, 1, true);
+    } else {
+      if (mode === 'mute') session.mute();
+      session.talkNow();
+      session.talkNow();
+      session.feed(signal(6), 16000, 1, false);
+    }
+    assert.equal(aborted, 1);
+    if (mode === 'mute') {
+      assert.equal(starts, 0);
+      assert.ok(live.muted);
+      continue;
+    }
+    assert.equal(starts, 1, 'listen immediately without the playback tail delay');
+    session.feed(signal(29, 0), 16000, 1);
+    await Promise.resolve();
+    assert.equal(live.pending, '检查日志');
+    session.talkNow();
+    session.feed(signal(10), 16000, 1);
+    session.feed(signal(28, 0), 16000, 1);
+    await Promise.resolve();
+    assert.equal(starts, 2);
+    assert.equal(sends, 0, 'a cut playback must not approve a pending task');
+    assert.equal(live.pending, '检查日志');
+  } finally {
+    session.close();
+  }
+}
+console.log('PASS call: route changes, instant tap, mute and interrupted confirmation');

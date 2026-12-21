@@ -30,6 +30,7 @@ function Action({ id, title, icon, onPress, label, tone = 'normal', disabled = f
       accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
       ref={fullTextTitleRef(title)}
       style={({ pressed, hovered }: any) => [s.action, !!label && s.labeled, !!label && id === 'mic' && s.micAction,
+        id === 'cut' && !!label && textOnly && s.compactCut,
         tone === 'outline' && { borderColor: colors.failed, borderWidth: 1 }, { backgroundColor,
         opacity: disabled ? 0.45 : pressed ? 0.68 : hovered ? 0.84 : 1 }]}>
       {pulse ? <Animated.View testID="call-playback" style={{ opacity: pulse }}>{glyph}</Animated.View> : !textOnly && glyph}
@@ -116,10 +117,13 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
   const playing = live.output !== 'idle';
   const speaking = live.output === 'speaking';
   const motion = useCallMotion(speaking);
+  const canTalk = playing && !live.muted && live.input === 'listening';
+  const smallCut = !wide || collapsed || uiScale().fontMultiplier > 1.2;
   const level = live.input === 'capturing' && !live.muted && !playing && !motion.reduced ? c.level : 0;
   const micStatus = live.muted ? 'chat.call.muted' : live.input === 'listening' ? 'chat.call.listening' : 'call.' + live.input;
   const retaking = live.retake === 'active';
-  const status = speaking ? 'chat.call.speaking' : playing ? 'call.buffering' :
+  const status = speaking && live.handsFree && canTalk && width >= 375 ? 'call.speakOver' :
+    speaking ? 'chat.call.speaking' : playing ? 'call.buffering' :
     retaking && live.input !== 'recognizing' ? 'call.retaking' : micStatus;
   const stopping = !!live.stopTarget;
   const pending = !!live.pending && !stopping && live.input !== 'sending';
@@ -209,8 +213,9 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
           </Pressable>
           {beside && inlineHint && caption}
           <View style={[s.tools, (narrow || beside) && s.closeGap]}>
-            <Action id="cut" icon="pause" title={t('call.pause')} disabled={!playing}
-              tone={playing ? 'selected' : 'normal'} onPress={() => session?.cut()} />
+            <Action id="cut" icon="pause" title={t(canTalk ? 'call.talkNow' : 'call.pause')} disabled={!playing}
+              label={canTalk && (smallCut ? t('call.talkShort') : true)} textOnly={smallCut && canTalk}
+              tone={playing ? 'selected' : 'normal'} onPress={() => session?.talkNow()} />
             <Action id="mic" icon={live.muted ? 'mic-off' : 'mic-outline'} label={wide}
               title={t(live.muted ? 'chat.call.unmute' : 'chat.call.mute')} tone={live.muted ? 'selected' : 'normal'}
               onPress={() => session?.mute()} />
@@ -335,6 +340,7 @@ const createStyles = () => StyleSheet.create({
   wave: { flexDirection: 'row', alignItems: 'center', gap: 2, height: 18 },
   action: { justifyContent: 'center', alignItems: 'center', height: 44, width: 44, borderRadius: radius.pill },
   labeled: { flexDirection: 'row', width: 'auto', minWidth: 44, flexShrink: 1, gap: 5, paddingHorizontal: 10 },
+  compactCut: { width: 44, paddingHorizontal: 2 },
   micAction: { minWidth: 98 },
   label: { fontSize: 14, fontWeight: '600' },
   hang: { transform: [{ rotate: '135deg' }] },
