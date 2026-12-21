@@ -15,6 +15,38 @@ export function panoramaControls(width: number, height: number, drawerOpen: bool
   return { wideDrawer, short, drawerHeight, hintBottom };
 }
 
+type Region = { left: number; top: number; width: number; height: number };
+
+/** Keep the team preview near its trigger without covering a handoff.
+ * Only the two name tags and the footer are reserved, never the full roster. */
+export function teamCardPosition(
+  anchor: { anchorX: number; anchorY: number; clusterR: number },
+  height: number, rightLimit: number, availableHeight: number, reserved: Region[],
+) {
+  const width = 260;
+  const offset = Math.min(56, Math.max(22, anchor.clusterR * .86)) + 14;
+  const right = anchor.anchorX + offset, left = anchor.anchorX - offset - width;
+  const maxTop = Math.max(4, availableHeight - height - 48);
+  const minTop = Math.min(54, maxTop);
+  const top = Math.max(minTop, Math.min(maxTop, anchor.anchorY - height * .48));
+  const sides = right + width <= rightLimit ? [right, left] : [left, right];
+  const gap = 8;
+  const rows = [top, ...reserved.flatMap(r => [r.top - height - gap, r.top + r.height + gap])];
+  rows.sort((a, b) => Math.abs(a - top) - Math.abs(b - top));
+  for (const y of rows) {
+    if (y < minTop || y > maxTop) continue;
+    for (const x of sides) {
+      if (x < 14 || x + width > rightLimit) continue;
+      if (reserved.every(r => x + width + gap <= r.left || x >= r.left + r.width + gap
+        || y + height + gap <= r.top || y >= r.top + r.height + gap)) {
+        return { left: x, top: y, width };
+      }
+    }
+  }
+  // On very small screens neither side may fit. Keep the preview reachable.
+  return { left: Math.max(14, Math.min(rightLimit - width, sides[0])), top, width };
+}
+
 /** A pointer can leave a small team label before it reaches its popover.
  * Keep the path to either visible edge open, independent of pointer speed.
  * This only retains hover. It never intercepts a click on the canvas. */
