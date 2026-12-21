@@ -53,27 +53,40 @@ function fixture({ popout, theme, setup, denied, legacy }) {
     if (method === 'POST' && url.pathname === '/api/voice/models') {
       const b = JSON.parse(body);
       stats.transcribed.push(b.audio?.length);
-      return { ok: true, network_id: 'net-sweep', channel: 'asr', revision: 'rev', text: stats.send.length ? '只看最新一次。' : text };
+      return { ok: true, network_id: 'net-sweep', channel: 'asr', revision: 'rev',
+        text: stats.nextText ?? (stats.send.length ? '只看最新一次。' : text) };
     }
     if (method === 'POST' && url.pathname === '/api/voice/tasks') {
       stats.send.push(JSON.parse(body));
+      if (stats.lost) return { ok: false, __status: 503 };
       return { ok: true, task_id: 'example-voice', voice_control_v1: true };
     }
     if (method === 'POST' && url.pathname === '/api/voice/control') {
       stats.controls.push(JSON.parse(body));
       return { ok: true, result: 'applied' };
     }
-    if (url.pathname === '/api/tasks/example-voice') return {
-      task: { network_id: 'net-sweep', task_id: 'example-voice', to_name: '示例-A', to_node_id: 'n_sweep_a',
+    if (url.pathname === '/api/tasks/example-voice') {
+      const task = { network_id: 'net-sweep', task_id: 'example-voice', to_name: '示例-A', to_node_id: 'n_sweep_a',
         from_name: 'tester', status: stats.done ? 'replied' : 'running', stage: 'tool',
+        content: stats.send[0].task, created_at: new Date().toISOString(),
         consumed_at: new Date().toISOString(), thread_id: 'test-thread', turn_id: 'test-turn',
-        result: stats.done ? '构建失败，签名证书过期。' : undefined },
-    };
+        result: stats.done ? '构建失败，签名证书过期。' : undefined };
+      if (stats.done) {
+        // A long call can be separated from its reply by a full chat page.
+        window.__chatTasksPaged = true;
+        const newer = Array.from({ length: stats.newer || 0 }, (_, i) => ({
+          ...task, task_id: 'newer-' + i, content: '其他任务 ' + i, result: '完成。',
+          created_at: new Date(Date.now() + i + 1).toISOString(),
+        }));
+        window.__chatTasksFixture = [...newer, task];
+      }
+      return { task };
+    }
   };
 }
 
 async function run(name, width, height, { mobile, popout, mac, theme = 'light', setup, denied, legacy, plus, english, reduced,
-  multiline = false, topInset = 0 } = {}) {
+  multiline = false, topInset = 0, fold, lost } = {}) {
   const agent = mac ? 'Macintosh; Intel Mac OS X 10_15_7' : 'Windows NT 10.0; Win64; x64';
   const context = await browser.newContext({
     viewport: { width, height }, locale: english ? 'en-US' : TEST_LOCALE, colorScheme: theme,
@@ -95,6 +108,8 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         const el = root.querySelector('[data-testid="call-' + key + '"]');
         if (!el) return true;
         const b = el.getBoundingClientRect();
+        if ([...el.querySelectorAll('div,span')].some(child => child.clientWidth &&
+          child.scrollWidth > child.clientWidth && getComputedStyle(child).textOverflow === 'ellipsis')) return true;
         return b.width < 44 || b.height < 44 || b.left < 0 || b.right > innerWidth ||
           b.top < Math.max(0, panel.top) || b.bottom > Math.min(innerHeight, panel.bottom) ||
           !el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
@@ -168,6 +183,59 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         await panel.getByText('通话已暂停').waitFor();
         await capture('paused');
         await id('call-close').click();
+      } else if (fold || lost) {
+        await id('call-cut').click();
+        await page.evaluate(() => { window.originalTrack = window.micTrack; window.talk(); });
+        const transcript = id('call-transcript');
+        await id('call-send').waitFor();
+        const original = await transcript.innerText();
+        const checkFold = async (w, h, expected, sent) => {
+          await page.setViewportSize({ width: w, height: h });
+          await id('android-two-pane').waitFor({ state: w >= 700 ? 'visible' : 'detached' });
+          await transcript.filter({ hasText: expected }).waitFor();
+          await controls('hangup', 'send', 'retake');
+          assert.equal(await input.inputValue(), draft);
+          assert.deepEqual(await page.evaluate(() => [window.originalTrack === window.micTrack,
+            window.micTrack.readyState, window.callTest.mic, window.callTest.send.length, window.callTest.controls.length]),
+          [true, 'live', 1, sent, 0]);
+          await capture('width-' + w);
+        };
+        if (fold) {
+          await id('call-retake').click();
+          assert.equal(await id('call-send').count(), 0);
+          await id('call-retake-cancel').click();
+          assert.equal(await transcript.innerText(), original);
+          await id('call-retake').click();
+          await id('call-mic').click();
+          assert.equal(await transcript.innerText(), original);
+          assert.ok(await id('call-retake').isDisabled());
+          await checkFold(700, 820, '检查最新一次', 0);
+          await id('call-mic').click();
+          await id('call-retake').click();
+          await page.evaluate(() => { window.callTest.nextText = '检查 Windows 构建。'; window.talk(); });
+          await id('call-send').waitFor();
+          assert.doesNotMatch(await transcript.innerText(), /Mac/);
+          await checkFold(699, 820, '检查 Windows 构建。', 0);
+        } else await page.evaluate(() => { window.callTest.lost = true; });
+        await id('call-send').click();
+        if (fold) {
+          await id('call-stop-task').waitFor();
+          await id('call-cut').click();
+          await page.evaluate(() => { window.callTest.nextText = '只看最近三次。'; window.talk(); });
+          await id('call-send').getByText('追加').waitFor();
+          await checkFold(844, 390, '只看最近三次。', 1);
+          await id('call-retake').click();
+          await page.evaluate(() => { window.callTest.nextText = '只看最近五次。'; window.talk(); });
+          await id('call-send').waitFor();
+          assert.doesNotMatch(await transcript.innerText(), /三次/);
+          await checkFold(375, 812, '只看最近五次。', 1);
+          await id('call-send').click();
+          await id('call-caption').filter({ hasText: '已追加' }).waitFor();
+        } else await id('call-caption').filter({ hasText: '正在核对是否送达' }).waitFor();
+        await id('call-hangup').click();
+        await page.waitForFunction(() => window.originalTrack.readyState === 'ended');
+        await id('call-outcome').getByText(fold ? '已挂断，任务仍在进行' : '送达待核实', { exact: true }).waitFor();
+        await capture('hangup');
       } else if (legacy) {
         await id('call-cut').click();
         await page.evaluate(() => window.talk());
@@ -187,7 +255,7 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         const voiceHint = /确认发送|confirm send/i;
         await caption.filter({ hasText: tr('核对后点', 'Review, then tap') }).waitFor();
         assert.doesNotMatch(await caption.innerText(), voiceHint);
-        await controls('hangup', 'mic', 'speaker', 'cut', 'discard', 'edit', 'send');
+        await controls('hangup', 'mic', 'speaker', 'cut', 'discard', 'edit', 'retake', 'send');
         assert.equal(await id('call-send').getAttribute('aria-label'), tr('发送指令', 'Send task'));
         assert.equal(await id('call-edit').getAttribute('title'), tr('结束通话并转草稿', 'End call and move to draft'));
         if (reduced) assert.equal(await id('call-playback').evaluate(e => getComputedStyle(e).opacity), '1');
@@ -216,10 +284,13 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         await panel.getByText(tr('正在聆听', 'Listening')).waitFor();
         assert.equal(await id('call-speaker').getAttribute('aria-label'), speaker);
         assert.equal(await id('call-cut').isDisabled(), true);
-        await id('call-toggle').click();
+        assert.equal(await call.getAttribute('aria-label'), tr('展开字幕', 'Expand captions'));
+        await call.click();
+        await id('call-caption').waitFor();
+        assert.equal(await page.evaluate(() => window.micTrack.readyState), 'live');
         await page.evaluate(() => window.talk());
         await id('call-send').getByText(tr('追加', 'Add')).waitFor();
-        await controls('hangup', 'cut', 'mic', 'speaker', 'discard', 'edit', 'send');
+        await controls('hangup', 'cut', 'mic', 'speaker', 'discard', 'edit', 'retake', 'send');
         assert.ok(await id('call-details').evaluate(e => e.scrollHeight <= e.clientHeight + 1),
           name + ': short follow-up should be readable without scrolling');
         await capture('follow-up');
@@ -246,7 +317,7 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         assert.ok(button.x + button.width <= width && button.y + button.height <= height);
         await capture('confirm-stop');
         await id('call-keep').click();
-        await page.evaluate(() => { window.callTest.done = true; });
+        await page.evaluate(newer => { window.callTest.newer = newer; window.callTest.done = true; }, name === 'windows' ? 35 : 0);
         // The regular poll may finish before the next browser action.
         await id('call-status').click({ timeout: 1200 }).catch(async e => {
           if (await id('call-status').isVisible()) throw e;
@@ -255,6 +326,16 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         await capture('reply');
         await id('call-hangup').click();
         await page.waitForFunction(() => window.micTrack.readyState === 'ended');
+        await id('call-outcome').getByText(tr('已挂断，回复已收到', 'Call ended. Reply received.')).waitFor();
+        await page.waitForFunction(() => {
+          const row = document.querySelector('[data-testid="chat-item-example-voice"]');
+          if (!row || getComputedStyle(row).backgroundColor === 'rgba(0, 0, 0, 0)') return false;
+          const reply = [...row.querySelectorAll('div,span')].findLast(el => el.textContent.includes('签名证书过期'));
+          if (!reply) return false;
+          const b = reply.getBoundingClientRect();
+          return reply.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+        });
+        await capture('located');
       }
     }
     await panel.waitFor({ state: 'detached' });
@@ -263,15 +344,17 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
     assert.equal(stats.mic, setup ? 0 : denied ? 2 : 1);
     assert.equal(stats.send.length, setup || denied || legacy ? 0 : 1);
     if (legacy) assert.equal(stats.controls.length, 0);
-    if (!setup && !denied && !legacy) {
+    if (lost) assert.equal(stats.controls.length, 0);
+    if (!setup && !denied && !legacy && !lost) {
       assert.ok(stats.cancelled >= 1);
-      assert.equal(stats.transcribed.length, 2);
+      assert.equal(stats.transcribed.length, fold ? 4 : 2);
       assert.ok(stats.transcribed.every(size => size > 20000));
       assert.equal(stats.controls.length, 1);
       assert.equal(stats.controls[0].task_id, 'example-voice');
       assert.equal(stats.controls[0].turn_id, 'test-turn');
       assert.equal(stats.controls[0].operation, 'steer');
-      assert.equal(stats.send[0].task, '检查最新一次 Mac 构建的日志。');
+      assert.equal(stats.send[0].task, fold ? '检查 Windows 构建。' : '检查最新一次 Mac 构建的日志。');
+      if (fold) assert.equal(stats.controls[0].text, '只看最近五次。');
       assert.equal(stats.send[0].network_id, 'net-sweep');
       assert.equal(stats.send[0].meta.voice_target_id, 'n_sweep_a');
       assert.ok(stats.send[0].meta.client_request_id);
@@ -300,6 +383,8 @@ try {
   await run('landscape-draft', 667, 375, { mobile: true, multiline: true, topInset: 28 });
   await run('landscape-dark', 844, 390, { mobile: true, theme: 'dark', english: true, reduced: true });
   await run('short-popout', 520, 385, { popout: true, theme: 'dark' });
+  await run('fold-retake', 375, 812, { mobile: true, multiline: true, fold: true });
+  await run('lost-ack', 840, 640, { lost: true });
 } finally {
   await browser.close();
   web.close();

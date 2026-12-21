@@ -89,8 +89,10 @@ import PromptPendingCard from './PromptPendingCard';
 import { nextPromptPendingOnPoll, type ParsedPromptPending } from './prompt-pending';
 import * as Clipboard from 'expo-clipboard';
 import AliasAvatar from './AliasAvatar';
-import AgentCall from './AgentCall';
-import { callEntryLayout } from './agent-call';
+import AgentCall, { CallOutcome } from './AgentCall';
+import { callDelivery, callEntryLayout, type CallExit } from './agent-call';
+import { ownTask } from './call-tasks';
+import { canResumeCall } from './useAgentCall';
 import AttachmentFileDesktop from './AttachmentFileDesktop';
 import AttachmentAudioDesktop from './AttachmentAudioDesktop';
 import AttachmentFileCard from './AttachmentFileCard';
@@ -105,7 +107,7 @@ import { ackAgentMessages, ackUserMessages, createDashboardRequestId, dashboardR
 import { isRecalledTask, markTaskRecalled, recallEligibility, reeditContentOf } from './message-recall';
 import { proactiveItemsForAgent } from './proactive-messages';
 import { replyQuoteFor } from './reply-quote';
-import { nextFocusStep } from './message-focus';
+import { FOCUS_MAX_LIMIT, nextFocusStep } from './message-focus';
 import { bubbleLayout, desktopBubbleCap, replyOuterWidth } from './bubble-layout';
 import { notifyOutboxListeners, outboxAdd, outboxEntry, outboxForAlias, outboxLiveImages, outboxMarkFailed, outboxMarkPending, outboxRemove, outboxRemoveAttachment, outboxSetFailReason, subscribeOutbox } from './outbox';
 import { imagesForResend, planResend, uploadForSend, type ResendImage } from './resend-plan';
@@ -689,6 +691,23 @@ export const clearChatConversationCache = (profileId?: string, serverUrl = ''): 
   }
 };
 
+// The header and the composer share the launch guard. Once connected the
+// phone button can only reveal the captions, never toggle the call itself.
+function useCallHeader(voiceBusy: boolean, desktop: boolean, callOpen: boolean, setCallOpen: (open: boolean) => void) {
+  const [collapsed, setCollapsed] = useState(false);
+  const showAgentCall = () => {
+    if (voiceBusy || callOpen) return;
+    if (!desktop) Keyboard.dismiss();
+    setCallOpen(true);
+    setCollapsed(false);
+  };
+  const expand = () => {
+    if (!desktop) Keyboard.dismiss();
+    setCollapsed(false);
+  };
+  return { collapsed: callOpen && collapsed, setCollapsed, showAgentCall: callOpen && collapsed ? expand : showAgentCall };
+}
+
 /** Trim non-active cached chat histories + expired mention snapshots on mobile background (#5421). */
 export const trimChatConversationCache = (keepConversations = 6): void => {
   conversations.trim(keepConversations);
@@ -956,6 +975,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   const [sendPriority, setSendPriority] = useState<'high' | 'normal'>('normal');
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [callOpen, setCallOpen] = useState(false);
+  const [callExit, setCallExit] = useState<CallExit>();
+  const endCall = useRef<(() => void) | null>(null);
   const [btwLaunch, setBtwLaunch] = useState<SideThreadLaunch>();
   const mainComposerRef = useRef<TextInput>(null);
   // 语音模式的草稿卡片(不弹软键盘的输入框):大条的识别结果插到它的选区。和输入框不会同时挂着。
@@ -1047,10 +1068,14 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     return registerHarmonyBackHandler(() => plusEvent('back'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plusMenuOpen, desktop]);
-  // Switching conversation (two-pane sidebar) never carries an open panel over.
+  // A fold remounts this same chat. Navigation or a different account must
+  // never inherit its microphone.
+  useLayoutEffect(() => {
+    setCallOpen(canResumeCall(cfg, alias, desktop));
+    setCallExit(undefined);
+  }, [alias, localChatScope, desktop]);
   useEffect(() => {
     plusEvent('conversationChanged');
-    setCallOpen(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alias, localChatScope, desktop]);
   const { height: plusWindowHeight, width: windowWidth } = useWindowDimensions();
@@ -1580,11 +1605,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alias]);
   const voiceBusy = voice.state.phase !== 'idle';
-  const showAgentCall = () => {
-    if (voiceBusy || callOpen) return;
-    if (!desktop) Keyboard.dismiss();
-    setCallOpen(true);
-  };
+  const { collapsed, setCollapsed, showAgentCall } = useCallHeader(voiceBusy, desktop, callOpen, setCallOpen);
   // 按住大条期间:流式中间结果在草稿卡片的光标处预览(只画,不进草稿;终稿松手后替换它)。
   // 预览期间卡片的选区受控跟着预览走,卡片报上来的选区不记(那是预览文字里的位置,不是草稿里的)。
   const draftCardPreview = voiceMode && voiceBusy && voiceSourceRef.current === 'holdBar'
@@ -2056,16 +2077,22 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // align 'top'(「去会话」落到那一条):消息顶边对齐可视区顶边 —— 定时任务的回复常常比一屏还高,居中会把回复的
   // 开头推到屏幕外面。列表是 inverted 的,viewPosition 1 = 视觉上的顶边。搜索 / 引用条仍居中。
   const locateViewPosRef = useRef(0.5);
-  const locateKey = (key: string, align: 'center' | 'top' = 'center') => {
+  const scrollToKey = (key: string, viewPosition: number, animated = true) => {
     const index = visibleMessages.findIndex(m => msgKey(m) === key);
-    if (index < 0) return;
-    const viewPosition = locateViewPosRef.current = align === 'top' ? 1 : 0.5;
-    listRef.current?.scrollToIndex({ index, animated: true, viewPosition });
+    if (index < 0) return false;
+    locateViewPosRef.current = viewPosition;
+    listRef.current?.scrollToIndex({ index, animated, viewPosition });
+    return true;
+  };
+  const flashMessage = useCallback((key: string) => {
     setHighlight({ key, at: Date.now() });
     // 远处的目标要先滚过去(还没量到布局时 onScrollToIndexFailed 再补一次):滚完再从头计 2 秒,
     // 不然人看到它的时候高亮已经过了一大半(#463 量到:落地后只亮了 0.5 秒)。
     setTimeout(() => setHighlight(h => (h && h.key === key ? { key, at: Date.now() } : h)), LOCATE_SETTLE_MS);
     setTimeout(() => setHighlightTick(t => t + 1), LOCATE_SETTLE_MS + 2100);
+  }, []);
+  const locateKey = (key: string, align: 'center' | 'top' = 'center') => {
+    if (scrollToKey(key, align === 'top' ? 1 : 0.5)) flashMessage(key);
   };
   const locateHit = (i: number) => {
     const hit = searchHits[i];
@@ -2145,7 +2172,7 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
       if (!shortcut && !escape) return;
       if (callOpen) {
         // The call owns this microphone. Do not also start dictation.
-        if (escape && !e.defaultPrevented) { e.preventDefault(); setCallOpen(false); }
+        if (escape && !e.defaultPrevented) { e.preventDefault(); endCall.current?.(); }
         if (shortcut) { e.preventDefault(); e.stopPropagation(); }
         return;
       }
@@ -2441,6 +2468,44 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
   // 到头还没有就提示一句、停在最新。
   const [focusTarget, setFocusTarget] = useState<string | null>(null);
   const goToMessage = (key: string) => setFocusTarget(key);
+  const finishCall = (exit?: CallExit) => {
+    setCallOpen(false);
+    if (!exit || exit.state === 'unverified') { setCallExit(exit); return; }
+    const { taskId, nodeId } = exit;
+    const row = messages.find(m => ownTask(m, { cfg, alias, nodeId }, taskId));
+    const seen = row && callDelivery(row);
+    // Chat can receive the reply before the next call poll, or vice versa.
+    const state = seen === 'reply' || seen === 'ended' || (seen === 'working' && (exit.state === 'submitted' || exit.state === 'queued'))
+      ? seen : exit.state;
+    setCallExit({ ...exit, state });
+    if (state === 'reply' && seen !== 'reply') {
+      // A long call can outlive the newest page. Make one bounded lookup
+      // using the existing chat focus limit without enlarging normal polling.
+      const recent = hubRowsRef.current.slice(0, PAGE).some(m => m.task_id === taskId);
+      void load(recent ? limitRef.current : FOCUS_MAX_LIMIT);
+    }
+  };
+  const replyRow = callExit?.state === 'reply' && visibleMessages.find(m =>
+    ownTask(m, { cfg, alias, nodeId: callExit.nodeId }, callExit.taskId) && callDelivery(m) === 'reply');
+  const replyKey = replyRow && msgKey(replyRow);
+  const awaitingReplyRow = callExit?.state === 'reply' && (!replyKey || highlight?.key !== replyKey);
+  useEffect(() => {
+    if (!callExit) return;
+    if (callOpen) { setCallExit(undefined); return; }
+    const timer = setTimeout(() => setCallExit(undefined), awaitingReplyRow ? 10000 : 4000);
+    return () => clearTimeout(timer);
+  }, [callExit, callOpen, awaitingReplyRow]);
+  // A distant, virtualized row can mount after a whole highlight interval.
+  const onReplyMount = useCallback((node: View | null) => {
+    if (node && replyKey) flashMessage(replyKey);
+  }, [replyKey, flashMessage]);
+  useEffect(() => {
+    if (!replyKey) return;
+    // The reply sits near the bottom of the inverted row, above the quote.
+    // Let the list reclaim the call panel's height before locating it.
+    const frame = requestAnimationFrame(() => scrollToKey(replyKey, 0.12, false));
+    return () => cancelAnimationFrame(frame);
+  }, [replyKey]);
   const focusedRef = useRef<string | null>(null);
   useEffect(() => {
     if (!focusTaskId || focusedRef.current === focusTaskId) return;
@@ -6401,11 +6466,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
         <Pressable
             accessibilityRole="button"
             testID="chat-header-call"
-            accessibilityLabel={t('chat.plusHint.call')}
-            accessibilityHint={t(voiceBusy ? 'chat.call.busy' : 'chat.call.notice')}
-            accessibilityState={{ disabled: voiceBusy, expanded: callOpen }}
+            accessibilityLabel={t(collapsed ? 'call.expand' : 'chat.plusHint.call')}
+            accessibilityHint={t(voiceBusy ? 'chat.call.busy' : collapsed ? 'call.expand' : 'chat.call.notice')}
+            accessibilityState={{ disabled: voiceBusy, expanded: callOpen && !collapsed }}
             disabled={voiceBusy}
-            {...(Platform.OS === 'web' ? { title: t(voiceBusy ? 'chat.call.busy' : 'chat.plusHint.call') } : {})}
+            {...(Platform.OS === 'web' ? { title: t(voiceBusy ? 'chat.call.busy' : collapsed ? 'call.expand' : 'chat.plusHint.call') } : {})}
             onPress={showAgentCall}
             style={({ pressed, hovered, focused }: any) => [
               styles.headerMore,
@@ -6457,9 +6522,11 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
           />
         </View>
       ) : null}
+      {!callOpen && callExit && <CallOutcome state={callExit.state} />}
       {callOpen && (
         <AgentCall cfg={cfg} desktop={desktop} alias={alias} nodeId={chatNodeId}
-          onEnd={() => setCallOpen(false)} onRefresh={() => void load(limitRef.current)}
+          endRef={endCall} collapsed={collapsed} onCollapse={setCollapsed}
+          onEnd={finishCall} onRefresh={() => void load(limitRef.current)}
           onSettings={onOpenVoiceSettings}
           onDraft={text => {
             const next = [draftRef.current, text].filter(Boolean).join('\n');
@@ -6712,7 +6779,8 @@ export default function ChatScreen({ cfg: accountCfg, alias, networkId, onBack, 
             // 挂一条指向它所回的那条请求的引用条,点击定位原文。
             const replyQuote = replyQuoted.quote ? null : replyQuoteFor(item, currentUsername, byTaskId);
             return (
-              <View style={[styles.bubbleWrap, isHighlighted(msgKey(item), highlight, Date.now()) && styles.bubbleHighlight]} testID={`chat-item-${msgKey(item)}`}>
+              <View ref={replyKey === msgKey(item) ? onReplyMount : undefined}
+                style={[styles.bubbleWrap, isHighlighted(msgKey(item), highlight, Date.now()) && styles.bubbleHighlight]} testID={`chat-item-${msgKey(item)}`}>
                 {showHeader && item.created_at ? (
                   <ChatTimePill time={formatChatHeader(item.created_at)} boxStyle={styles.timePill} textStyle={styles.timePillText} testID="chat-time-pill" />
                 ) : null}

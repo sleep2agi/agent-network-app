@@ -1,4 +1,4 @@
-import { callCommand, voiceConfirmationAllowed } from './agent-call';
+import { callCommand, callDelivery, voiceConfirmationAllowed, type CallDelivery, type CallExit } from './agent-call';
 import { CallAudioGate } from './call-audio';
 import type { CallRecognition, CallSpeech } from './call-media';
 import { CallTasks, type CallReceipt, type CallTarget, type CallTransport } from './call-tasks';
@@ -15,6 +15,7 @@ export type LiveView = {
   caption: string;
   heard: string;
   pending: string;
+  retake?: 'active' | 'failed';
   playbackFailed: boolean;
   task?: CallReceipt;
   taskTitle?: string;
@@ -53,6 +54,9 @@ export class CallSession {
   private lastFrame = Date.now();
   private guard: ReturnType<typeof setInterval>;
   readonly tasks: CallTasks;
+  private exit?: CallExit;
+
+  get outcome() { return this.exit; }
 
   constructor(private target: CallTarget, private speech: CallSpeech, net: CallTransport, private events: Events,
     private echoCancellation: boolean, mic?: string, device?: string) {
@@ -77,17 +81,48 @@ export class CallSession {
       pcm: frame => this.recognition?.push(frame),
       end: () => void this.transcribe(),
       tooLong: () => {
+        if (this.replacing) { this.cancelRetake(true); return; }
         this.resetInput();
         this.tell(t('call.tooLong'));
       },
     });
-    this.tasks = new CallTasks(target, net, {
+    // Keep only execution evidence, never another copy of replies. CallTasks
+    // verifies the request, sender and recipient before firing receipt().
+    const evidence = new Map<string, CallDelivery>();
+    let queued = false;
+    this.tasks = new CallTasks(target, {
+      ...net,
+      send: async (...args) => {
+        this.exit = { state: 'unverified' };
+        evidence.clear();
+        const ack = await net.send(...args);
+        queued = !!ack.queued;
+        return ack;
+      },
+      inspect: async id => {
+        const lookup = await net.inspect(id);
+        if (lookup.task) evidence.set(id, callDelivery(lookup.task, lookup.diagnostic));
+        return lookup;
+      },
+      recent: async () => {
+        const rows = await net.recent();
+        evidence.clear();
+        for (const row of rows) {
+          // A duplicate ID cannot uniquely identify a result on this page.
+          if (row.task_id) evidence.set(row.task_id, evidence.has(row.task_id) ? 'submitted' : callDelivery(row));
+        }
+        return rows;
+      },
+    }, {
       refresh: events.refresh,
       issue: key => {
+        if (key === 'declined') this.exit = undefined;
         if (key === 'uncertain') this.patch({ uncertain: true, pending: '' });
         this.tell(t('call.' + key));
       },
       receipt: (task, announce) => {
+        this.exit = { nodeId: target.nodeId, taskId: task.id,
+          state: evidence.get(task.id) ?? (queued ? 'queued' : 'submitted') };
         const text = task.result || task.status;
         const stopChanged = !!this.view.stopTarget && !this.tasks.controls(this.view.stopTarget);
         const updateCaption = this.view.task?.status === this.view.caption && !this.view.pending;
@@ -134,10 +169,16 @@ export class CallSession {
       this.recognition = undefined;
       this.patch({ input: 'listening', heard: '' });
       if (!this.speech.current()) { this.events.lost(); return; }
-      if (text) this.onFinal(text, this.atStart);
+      // A retake is dictation, even if the new words are “confirm send” or
+      // “hang up”. Keep the original task/turn binding through recognition.
+      if (this.replacing) {
+        if (text) this.review(text, this.view.followUp);
+        else this.cancelRetake(true);
+      } else if (text) this.onFinal(text, this.atStart);
       else this.patch({ caption: t('call.unheard') });
     } catch {
       if (this.closed || this.recognition !== turn) return;
+      if (this.replacing) { this.cancelRetake(true); return; }
       this.resetInput();
       this.patch({ caption: t('call.asrError') });
     }
@@ -168,8 +209,29 @@ export class CallSession {
     }
     if (this.view.uncertain) { this.tell(t('call.uncertain')); return; }
     const pending = [this.view.pending, text].filter(Boolean).join('\n');
-    const followUp = this.view.pending ? this.view.followUp : during;
-    this.patch({ pending, followUp });
+    this.review(pending, this.view.pending ? this.view.followUp : during);
+  }
+
+  private get replacing() { return this.view.retake === 'active'; }
+
+  retake() {
+    const { pending, input, muted, stopTarget } = this.view;
+    if (this.closed || !pending || input !== 'listening' || muted || stopTarget || this.replacing) return;
+    this.cut();
+    this.gate.reset();
+    this.patch({ retake: 'active', playbackFailed: false });
+  }
+
+  cancelRetake(failed = false) {
+    if (!this.replacing) return;
+    // Discard any remaining audio up to the end-of-sentence silence. A
+    // cancelled sentence's tail must not become a fresh command.
+    this.resetInput(!failed && this.view.input === 'capturing');
+    this.patch({ retake: failed ? 'failed' : undefined });
+  }
+
+  private review(pending: string, followUp?: CallReceipt | null) {
+    this.patch({ pending, followUp, retake: undefined });
     if (!this.speech.canSend) this.tell(t('call.legacy'));
     else if (pending.length > (followUp ? 1200 : 4000)) this.tell(t('call.overLimit'));
     else if (!this.canConfirm()) this.tell(t('call.held'));
@@ -178,12 +240,12 @@ export class CallSession {
 
   canConfirm() {
     const { pending, followUp, stopTarget, uncertain } = this.view;
-    return !this.closed && this.speech.canSend && followUp !== null && !!pending && !stopTarget && !uncertain &&
+    return !this.closed && !this.replacing && this.speech.canSend && followUp !== null && !!pending && !stopTarget && !uncertain &&
       (followUp ? this.tasks.controls(followUp) && pending.length <= 1200 : !this.tasks.busy && pending.length <= 4000);
   }
 
   requestStop(target: CallReceipt | undefined, source: 'tap' | 'voice' = 'tap') {
-    if (this.view.input !== 'listening' || this.closed) return;
+    if (this.view.input !== 'listening' || this.closed || this.replacing) return;
     if (!target || !this.tasks.controls(target)) { this.tell(t('call.stopInChat')); return; }
     // A tap opens an accessible confirmation on screen. Synthesizing every
     // open/cancel competes with the actual result for the Hub's speech slot.
@@ -228,12 +290,13 @@ export class CallSession {
 
   async confirm() {
     const { pending, input, followUp } = this.view;
-    if (this.closed || !pending || input !== 'listening' || !this.speech.current()) return;
+    if (this.closed || this.replacing || !pending || input !== 'listening' || !this.speech.current()) return;
     if (!this.canConfirm()) { this.tell(t('call.held')); return; }
     if (followUp) return this.control(followUp, 'steer');
     this.cut();
     this.gate.reset();
     this.lastReply = '';
+    this.exit = undefined;
     // The stop prompt needs the original instruction even after an amendment.
     const words = Array.from(pending.trim().replace(/\s+/g, ' '));
     const taskTitle = words.length > 85 ? words.slice(0, 84).join('') + '…' : words.join('');
@@ -272,10 +335,10 @@ export class CallSession {
   }
 
   dismiss() {
-    if (this.view.input === 'sending') return;
+    if (this.view.input === 'sending' || this.replacing) return;
     this.cut();
     this.resetInput();
-    this.patch({ pending: '', followUp: undefined, caption: t('call.cleared') });
+    this.patch({ pending: '', followUp: undefined, retake: undefined, caption: t('call.cleared') });
   }
 
   status() { void this.tasks.check(); }
@@ -292,12 +355,13 @@ export class CallSession {
   }
 
   mute() {
-    if (!this.view.muted) this.resetInput();
+    if (this.replacing) this.cancelRetake();
+    else if (!this.view.muted) this.resetInput();
     this.patch({ muted: !this.view.muted });
   }
 
-  private resetInput() {
-    this.gate.reset();
+  private resetInput(drain = false) {
+    if (!drain) this.gate.reset();
     const turn = this.recognition;
     this.recognition = undefined;
     turn?.cancel();

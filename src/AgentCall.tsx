@@ -1,22 +1,23 @@
-import { useEffect, useState, type ComponentProps } from 'react';
+import { useEffect, useImperativeHandle, useState, type ComponentProps, type Ref } from 'react';
 import { AccessibilityInfo, Animated, Linking, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { colors, mixHex, onThemeChange, radius } from './theme';
 import { Text } from './ui-text';
+import { uiScale } from './ui-scale';
 import { fullTextTitleRef } from './full-text-title';
 import { formatElapsed } from './voice-input-model';
 import { useAgentCall, type CallProps } from './useAgentCall';
-import { callHint } from './agent-call';
+import { callHint, type CallExit } from './agent-call';
 import './i18n-call';
 
 type Icon = ComponentProps<typeof Ionicons>['name'];
 // Allow two 44 pt rows and a readable line of transcript between them.
 const stackedHeight = 144;
-function Action({ id, title, icon, onPress, label, tone = 'normal', disabled = false, pulse }: {
+function Action({ id, title, icon, onPress, label, tone = 'normal', disabled = false, pulse, textOnly }: {
   id: string; title: string; icon: Icon; onPress(): void;
   label?: boolean | string; tone?: 'normal' | 'danger' | 'outline' | 'selected' | 'primary' | 'plain';
-  disabled?: boolean; pulse?: Animated.Value;
+  disabled?: boolean; pulse?: Animated.Value; textOnly?: boolean;
 }) {
   const backgroundColor = tone === 'danger' ? colors.failed : tone === 'primary' ? colors.solidBrand :
     tone === 'selected' ? colors.tonalBg : tone === 'plain' || tone === 'outline' ? 'transparent' : colors.subtleFill;
@@ -31,7 +32,7 @@ function Action({ id, title, icon, onPress, label, tone = 'normal', disabled = f
       style={({ pressed, hovered }: any) => [s.action, !!label && s.labeled, !!label && id === 'mic' && s.micAction,
         tone === 'outline' && { borderColor: colors.failed, borderWidth: 1 }, { backgroundColor,
         opacity: disabled ? 0.45 : pressed ? 0.68 : hovered ? 0.84 : 1 }]}>
-      {pulse ? <Animated.View testID="call-playback" style={{ opacity: pulse }}>{glyph}</Animated.View> : glyph}
+      {pulse ? <Animated.View testID="call-playback" style={{ opacity: pulse }}>{glyph}</Animated.View> : !textOnly && glyph}
       {label && <Text numberOfLines={1} style={[s.label, s.shrink, { color }]}>{label === true ? title : label}</Text>}
     </Pressable>
   );
@@ -82,17 +83,29 @@ function Level({ value }: { value: number }) {
   </View>;
 }
 
-export default function AgentCall(props: CallProps) {
+export function CallOutcome({ state }: { state: CallExit['state'] }) {
+  const { t } = useTranslation();
+  const icon = state === 'reply' ? 'chatbubble-ellipses-outline' : state === 'unverified' ? 'help-circle-outline' :
+    state === 'working' ? 'pulse-outline' : state === 'ended' ? 'stop-circle-outline' : 'time-outline';
+  return (
+    <View testID="call-outcome" accessibilityLiveRegion="polite" style={[s.tight, s.outcome, { backgroundColor: colors.tonalBg }]}>
+      <Ionicons name={icon} size={16} color={colors.accent} />
+      <Text style={[s.meta, s.shrink, { color: colors.text }]}>{t('call.exit.' + state)}</Text>
+    </View>
+  );
+}
+
+export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }) {
   const { t } = useTranslation();
   const c = useAgentCall(props);
   const { stage, live, session } = c;
-  const [collapsed, collapse] = useState(false);
+  const { collapsed, onCollapse: collapse } = props;
+  useImperativeHandle(props.endRef, () => c.end);
   const [{ width, height: panelHeight }, setPanelSize] = useState({ width: 0, height: 0 });
   const { height } = useWindowDimensions();
   const wide = props.desktop && width >= 610;
   const narrow = width <= 375;
   const short = height < 480;
-  useEffect(() => { if (live.pending || live.playbackFailed || live.stopTarget) collapse(false); }, [live.pending, live.playbackFailed, live.stopTarget]);
   const ready = stage === 'ready';
   const wait = stage === 'checking' || stage === 'connecting';
   const setup = stage === 'needAsr';
@@ -105,7 +118,9 @@ export default function AgentCall(props: CallProps) {
   const motion = useCallMotion(speaking);
   const level = live.input === 'capturing' && !live.muted && !playing && !motion.reduced ? c.level : 0;
   const micStatus = live.muted ? 'chat.call.muted' : live.input === 'listening' ? 'chat.call.listening' : 'call.' + live.input;
-  const status = speaking ? 'chat.call.speaking' : playing ? 'call.buffering' : micStatus;
+  const retaking = live.retake === 'active';
+  const status = speaking ? 'chat.call.speaking' : playing ? 'call.buffering' :
+    retaking && live.input !== 'recognizing' ? 'call.retaking' : micStatus;
   const stopping = !!live.stopTarget;
   const pending = !!live.pending && !stopping && live.input !== 'sending';
   const held = !session?.canConfirm();
@@ -121,6 +136,12 @@ export default function AgentCall(props: CallProps) {
   // transcript share a row with the bottom actions instead of shrinking it away.
   const beside = short && width >= 460 && panelHeight < stackedHeight && !collapsed &&
     (pending || ((running || stopping) && !!live.taskTitle));
+  // Leave space for a two-line hint (or the transcript in a short window).
+  // Drop redundant icons before shortening labels, keeping all targets 44pt.
+  const actionWidth = beside ? 0 : (width - (width >= 460 ? 180 : 0) - (wide ? 54 : 0)) /
+    Math.max(1, uiScale().fontMultiplier);
+  const editLabel = actionWidth >= 550 || (held && actionWidth >= 400) ||
+    ((held || actionWidth >= 370) && t('call.toDraftShort'));
   const split = short && width >= (beside ? 640 : 460) && !!live.task && showTranscript;
   const compactText = beside || (split && width < 560);
   const route = live.device || (wide ? c.speech?.output : undefined);
@@ -172,7 +193,7 @@ export default function AgentCall(props: CallProps) {
         <View style={[s.row, (narrow || beside) && s.closeGap]}>
           <Pressable accessibilityRole="button" testID="call-toggle"
             accessibilityLabel={t(collapsed ? 'call.expand' : 'call.collapse')} accessibilityState={{ expanded: !collapsed }}
-            onPress={() => collapse(v => !v)} style={[s.row, s.fill, beside && s.smallStatus]}>
+            onPress={() => collapse(!collapsed)} style={[s.row, s.fill, beside && s.smallStatus]}>
             {wide && <Level value={level} />}
             <View style={s.fill}>
               <View style={[s.tight, narrow && s.closeGap]}>
@@ -226,7 +247,8 @@ export default function AgentCall(props: CallProps) {
               {showTranscript && <View testID="call-transcript"
                 style={[s.transcript, short && s.shortCard, beside && s.sideTranscript, split && s.fill, { backgroundColor: colors.card }]}>
                 {(!beside || held || !!live.heard) && <Text style={[s.meta, { color: colors.accent }]}>
-                  {t(live.heard ? 'call.capturing' : held ? 'call.blocked' : live.followUp ? 'call.supplement' : 'call.next')}
+                  {t(live.heard ? 'call.capturing' : retaking ? 'call.retakeOriginal' :
+                    held ? 'call.blocked' : live.followUp ? 'call.supplement' : 'call.next')}
                 </Text>}
                 <Text style={[s.body, compactText && s.compactText, foreground]} selectable>{live.heard || live.pending}</Text>
               </View>}
@@ -241,10 +263,16 @@ export default function AgentCall(props: CallProps) {
                 <Action id="keep" icon="play" label title={t('call.stopCancel')} onPress={() => session?.cancelStop()} />
                 <Action id="stop-confirm" icon="stop" label tone="outline" title={t('call.stopTask')}
                   disabled={busy} onPress={() => void session?.confirmStop()} />
-              </> : pending ? <>
+              </> : retaking ? (
+                <Action id="retake-cancel" icon="close" label title={t('call.retakeCancel')}
+                  onPress={() => session?.cancelRetake()} />
+              ) : pending ? <>
                 <Action id="discard" icon="close" tone="plain" title={t('call.discard')} onPress={() => session?.dismiss()} />
-                <Action id="edit" icon="create-outline" label={held || wide || t('call.toDraftShort')}
+                <Action id="edit" icon="create-outline" label={editLabel} textOnly={!!editLabel && !held && actionWidth < 405}
                   tone="plain" title={t('call.toDraft')} onPress={c.edit} />
+                <Action id="retake" icon="mic-outline" label={actionWidth < 310 ? t('call.retakeShort') : true}
+                  tone="selected" textOnly={actionWidth < 430} title={t('call.retake')}
+                  disabled={busy || live.muted} onPress={() => session?.retake()} />
                 {!held && <Action id="send" icon="arrow-up" label tone="primary" disabled={live.input !== 'listening'}
                   title={action} onPress={() => void session?.confirm()} />}
               </> : <>
@@ -293,6 +321,7 @@ const createStyles = () => StyleSheet.create({
   compactText: { fontSize: 13, lineHeight: 19 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 },
   tight: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  outcome: { justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 6 },
   tools: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 10, justifyContent: 'flex-end' },
   wrap: { flexWrap: 'wrap' },
