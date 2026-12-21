@@ -26,6 +26,8 @@ registerTranslations({
   'studio.recent': ['近期协作', 'Recent activity'],
   'studio.full': ['全图 · {count}', 'Full map · {count}'],
   'studio.inspectHint': ['选一位数字员工，查看任务与协作', 'Select an employee to see tasks and handoffs'],
+  'studio.boardExpand': ['展开需求看板', 'Expand board'],
+  'studio.boardCollapse': ['收起需求看板', 'Collapse board'],
   'studio.boardShowTwoRows': ['展开为两行', 'Show two rows of tasks'],
   'studio.boardShowOneRow': ['收起为一行', 'Show one row of tasks'],
   'studio.next': ['下一页', 'Next page'],
