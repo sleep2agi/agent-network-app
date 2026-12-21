@@ -44,16 +44,97 @@ export function callCommand(text: string, reviewingStop = false): CallCommand {
   return 'text';
 }
 
-// Prefer omission to reading credentials, links, tools or log blocks aloud.
-// The unabridged reply stays in the original chat; captions never become commands.
+const SPOKEN_MAX_CHARS = 200;
+const SPOKEN_MAX_SENTENCES = 3;
+const SPOKEN_LEAD_TAG_RE = /^\[[^\]]+\](?:\s|\()/;
+const SPOKEN_TABLE_SEP_RE = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{0,}:?\s*\|?\s*$/;
+const SPOKEN_SECRET_RE = new RegExp(
+  [
+    '\\bsk-[A-Za-z0-9_-]{12,}',
+    '\\b(?:utok|ntok|ghp|gho|ghu|ghs|ghr|github_pat|xoxb|xoxp|xoxa|AKIA|AIza|glpat)_[A-Za-z0-9_-]{6,}',
+    '\\b(?:utok|ntok|ghp|gho|ghu|ghs|ghr|xoxb|xoxp|xoxa|AKIA|AIza|glpat)[A-Za-z0-9_-]{8,}',
+    '\\beyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}',
+    '\\bBearer\\s+[A-Za-z0-9._~+/=-]{8,}',
+    '[A-Za-z0-9_+/=]{28,}',
+    '\\b(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|auth[_ -]?token|client[_ -]?secret|private[_ -]?key|session[_ -]?id|secret|password|passwd|cookie|authorization|token)\\s*(?:[:=]|is\\b)\\s*\\S+',
+    '\\b(?:my\\s+secret|private\\s+key|password\\s+(?:is|below|above))\\b',
+    '(?:凭据|口令|密钥|密码|验证码|私钥|令牌)\\s*(?:[:=：]|是|为|在|\\d)',
+    '(?:身份证|银行卡)\\s*(?:号|[:=：]|是|为|\\d)',
+    '\\b\\d{15,19}\\b',
+    '(?:确认发送|确认发出|confirm\\s+send)',
+  ].join('|'),
+  'i',
+);
+const SPOKEN_LINK_STUB_RE = /^(?:请|详情|更多|详见|参考|查看|打开|点击|见|链接|地址|来源|see|check|open|visit|link|url|details?)+[\s:：,，。!！?？]*$/i;
+const SPOKEN_TRAILING_LINK_LEAD_RE = /[，,、\s]*(?:详情|更多|地址|链接)?(?:请)?(?:查看|见|参考|打开|点击)\s*[:：]?\s*$/;
+
+function cleanSpokenLine(rawLine: string): string {
+  if (SPOKEN_TABLE_SEP_RE.test(rawLine)) return '';
+  let line = rawLine.trim();
+  if (!line || /^#{1,6}\s+/.test(line)) return '';
+  line = line.replace(/^(?:>\s*|[-*+]\s+|\d+[.)]\s+)/, '');
+  line = line.replace(/\[([^\]]+)\]\((?:https?:\/\/|www\.|\/)[^)]*\)/gi, '$1');
+  line = line.replace(/`([^`]*)`/g, (_, code: string) => {
+    const c = code.trim();
+    if (!c || /^(?:https?:|www\.|\/|\.?\/|--)/.test(c) || /:\/\/|(?:\b(?:api[_-]?key|token|secret|password)\s*=)/i.test(c)) return ' ';
+    return c;
+  });
+  line = line.replace(/\b(?:https?:\/\/|www\.|file:\/\/)\S+/gi, ' ');
+  line = line.replace(/(?:^|(?<=\s))\/(?:api|v\d+|Users|home|var|etc|tmp|opt)(?:\/\S*)?/g, ' ');
+  line = line.replace(/\*\*|__|~~|[|]/g, ' ');
+  line = line.replace(/\s+/g, ' ').trim();
+  if (!line || SPOKEN_LINK_STUB_RE.test(line)) return '';
+  line = line.replace(SPOKEN_TRAILING_LINK_LEAD_RE, '').trim();
+  return line;
+}
+
+function splitSpokenSentences(line: string): string[] {
+  const out: string[] = [];
+  let start = 0;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    const isCjkEnd = ch === '。' || ch === '！' || ch === '？' || ch === '!' || ch === '?';
+    const isAsciiDot = ch === '.' && (i === line.length - 1 || /\s/.test(line[i + 1])) &&
+      !(i > 0 && /\d/.test(line[i - 1]) && i + 1 < line.length && /\d/.test(line[i + 1]));
+    if (isCjkEnd || isAsciiDot) {
+      const part = line.slice(start, i + 1).trim();
+      if (part) out.push(part);
+      start = i + 1;
+    }
+  }
+  const rest = line.slice(start).trim();
+  if (rest) out.push(rest);
+  return out;
+}
+
+// Strip code blocks, URLs, API paths and Markdown markers, drop sensitive/anti-loop
+// sentences, and extract the first 1–3 natural human sentences (<= 200 chars).
 export function spokenSummary(raw: string): string {
-  if (typeof raw !== 'string' || !raw.trim() ||
-    /```|~~~|https?:|www\.|\/api\/|@|[A-Za-z0-9_+/=-]{22}|[0-9]{6}|(?:key|secret|password|cookie|token|bearer|authorization|private|session[_ -]?id|凭据|口令|密钥|密码|验证码|令牌|私钥|身份证|银行卡|确认发送|confirm send)/i.test(raw)) return '';
-  const line = raw.split(/\r?\n/).map(s => s.trim()).find(s => s && !s.startsWith('#')) ?? '';
-  const text = line.replace(/`[^`]*`/g, '').replace(/[*#_~>|]/g, '').replace(/\s+/g, ' ').trim();
-  if (text.length < 2 || /[\[\]{}\\]|(?:^|\s)\/\w/.test(text)) return '';
-  const sentence = text.match(/^.{2,126}?[。！？!?]|^.{2,126}?\.(?:\s|$)/u)?.[0];
-  return sentence?.trim() ?? (text.length <= 126 ? text : '');
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || SPOKEN_LEAD_TAG_RE.test(trimmed)) return '';
+  const stripped = trimmed
+    .replace(/```[\s\S]*?(?:```|$)/g, '\n')
+    .replace(/~~~[\s\S]*?(?:~~~|$)/g, '\n');
+  const picked: string[] = [];
+  let total = 0;
+  for (const rawLine of stripped.split(/\r?\n/)) {
+    const line = cleanSpokenLine(rawLine);
+    if (!line) continue;
+    for (const part of splitSpokenSentences(line)) {
+      if (part.length < 2 || SPOKEN_LINK_STUB_RE.test(part) || SPOKEN_SECRET_RE.test(part)) continue;
+      const sep = picked.length > 0 && /[A-Za-z0-9]$/.test(picked[picked.length - 1]) && /^[A-Za-z0-9]/.test(part) ? ' ' : '';
+      if (picked.length === 0 && part.length > SPOKEN_MAX_CHARS) {
+        return part.slice(0, SPOKEN_MAX_CHARS - 1).trimEnd() + '…';
+      }
+      if (total + sep.length + part.length > SPOKEN_MAX_CHARS) break;
+      picked.push(sep + part);
+      total += sep.length + part.length;
+      if (picked.length >= SPOKEN_MAX_SENTENCES) break;
+    }
+    if (picked.length >= SPOKEN_MAX_SENTENCES || total >= SPOKEN_MAX_CHARS) break;
+  }
+  return picked.join('').trim();
 }
 
 export function voiceConfirmationAllowed(text: string): boolean {

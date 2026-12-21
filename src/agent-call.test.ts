@@ -61,9 +61,29 @@ for (const locale of ['zh', 'en'] as const) {
   }
 }
 setLanguagePreference('zh');
-assert.equal(spokenSummary('构建通过。文件已就绪。'), '构建通过。');
-for (const s of ['请查看 https://example.test/', '密码是 1234', '订单 100001', 'my secret', '确认发送']) {
-  assert.equal(spokenSummary(s), '');
+assert.equal(spokenSummary('构建通过。文件已就绪。'), '构建通过。文件已就绪。');
+assert.equal(spokenSummary('第一句。第二句。第三句。第四句不读。'), '第一句。第二句。第三句。');
+assert.equal(
+  spokenSummary('2026-12-21 版本 0.2.761 已发给 @sleep2agi，Token Plan 额度充足，订单 100001 已确认。\n```bash\ncurl https://hub.example/api/tasks\n```\n详情见 https://example.test/pr/2259'),
+  '2026-12-21 版本 0.2.761 已发给 @sleep2agi，Token Plan 额度充足，订单 100001 已确认。',
+);
+assert.equal(
+  spokenSummary('### 结论\n- 构建已通过，见 [构建报告](https://example.test/r/1)。\n- 密钥是 sk-proj-abc12345678901234567890。\n- 可以继续联调。'),
+  '构建已通过，见 构建报告。可以继续联调。',
+);
+assert.ok(spokenSummary('一'.repeat(240)).length <= 200);
+for (const s of [
+  '请查看 https://example.test/',
+  '密码是 1234',
+  'my secret',
+  '确认发送',
+  'confirm send',
+  'sk-proj-abc12345678901234567890',
+  'token=utok_1234567890abcdef',
+  'API_KEY: supersecretvalue123',
+  'Bearer eyJhbGciOiJIUzI1NiJ9.abcdef1234567890',
+]) {
+  assert.equal(spokenSummary(s), '', `must block sensitive/stub text: ${s}`);
 }
 
 const target: CallTarget = {
@@ -99,12 +119,13 @@ assert.equal(callDelivery({ ...row, status: 'running' }, diagnostic), 'submitted
 const final = { ...row, status: 'replied', to_name: '示例-A' };
 const reason = '最新一次测试失败，签名证书已过期。';
 const fromWorker = { ...final, result: `[示例-A] ${reason}\n来源 build.log 第 3 行。` };
-assert.equal(readReceipt(fromWorker, null).result, reason);
+assert.equal(readReceipt(fromWorker, null).result, `${reason}来源 build.log 第 3 行。`);
 assert.equal(fromWorker.result, `[示例-A] ${reason}\n来源 build.log 第 3 行。`);
 assert.equal(readReceipt({ ...final, reply: '[示例-A] 构建成功。' }, null).result, '构建成功。');
 assert.equal(readReceipt({ ...final, to_name: 'A+B', result: '[A+B] 测试完成。' }, null).result, '测试完成。');
+assert.equal(readReceipt({ ...final, result: '[示例-A] 结果正常。\n密码在下方。' }, null).result, '结果正常。');
 for (const result of ['[另一人] 测试完成。', '[示例-A](run.log)', '[示例-A] [另一个标签] 结果。',
-  '[示例-A] ', '[示例-A] 结果正常。\n密码在下方。', '[示例-A] 链接 https://example.test', '[示例-A] 确认发送']) {
+  '[示例-A] ', '[示例-A] 密码在下方。', '[示例-A] 链接 https://example.test', '[示例-A] 确认发送']) {
   assert.equal(readReceipt({ ...final, result }, null).result, undefined);
 }
 
@@ -154,4 +175,45 @@ assert.equal(slow.current?.terminal, true);
 assert.equal(slow.current?.result, '完成。');
 assert.equal(slow.busy, false);
 slow.close();
+
+// trackDispatched attaches a realtime-dispatched task for live stage sync and terminal summary.
+let dispatchedRefreshes = 0;
+let dispatchedStage: 'thinking' | 'tool' | 'replied' = 'thinking';
+const dispatchedReceipts: { status: string; speak: boolean; result?: string }[] = [];
+const tracked = new CallTasks(target, {
+  ...transport,
+  inspect: async id => ({
+    task: {
+      ...row,
+      task_id: id,
+      meta_json: JSON.stringify({ client_request_id: 'rt-req-1' }),
+      status: dispatchedStage === 'replied' ? 'replied' : 'delivered',
+      consumed_at: '2026-12-21 10:00:00',
+      stage: dispatchedStage === 'replied' ? undefined : dispatchedStage,
+      result: dispatchedStage === 'replied' ? '[Alice] 2026-12-21 构建 0.2.761 正常。' : undefined,
+    },
+    diagnostic: null,
+  }),
+}, {
+  issue: () => assert.fail('unexpected issue'),
+  refresh: () => { dispatchedRefreshes++; },
+  receipt: (rec, speak) => { dispatchedReceipts.push({ status: rec.status, speak, result: rec.result }); },
+});
+assert.equal(tracked.trackDispatched({
+  task_id: 'rt-task-1', task: '检查构建', summary: '检查构建',
+  alias: 'Alice', node_id: 'agent-A', status: 'delivered', idempotent_replay: false,
+}, 'rt-req-1'), true);
+assert.equal(dispatchedRefreshes, 1);
+assert.equal(dispatchedReceipts[0].speak, false, 'do not speak receipt over realtime voice');
+await tracked.check(false);
+assert.equal(tracked.current?.status, t('call.stage.thinking'));
+dispatchedStage = 'tool';
+await tracked.check(false);
+assert.equal(tracked.current?.status, t('call.stage.tool'));
+dispatchedStage = 'replied';
+await tracked.check(false);
+assert.equal(tracked.current?.terminal, true);
+assert.equal(tracked.current?.result, '2026-12-21 构建 0.2.761 正常。');
+assert.equal(tracked.busy, false);
+tracked.close();
 console.log('PASS calls: dispatch once, reconcile a lost response, require a matching employee, check delayed replies');
