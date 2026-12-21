@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { PANORAMA_3D_HOME_CAMERA as home } from './studio-panorama-3d';
-import { panoramaControls, zoomPanoramaAt, wheelZoomFactor, pinchPair, zoomScrollOffset } from './studio-zoom';
+import { headingToTeamCard, panoramaControls, zoomPanoramaAt, wheelZoomFactor, pinchPair, zoomScrollOffset } from './studio-zoom';
 
 for (const [width, height] of [[320, 364], [375, 411], [390, 588]]) {
   const closed = panoramaControls(width, height, false);
@@ -13,6 +13,23 @@ assert.equal(panoramaControls(667, 205, true).drawerHeight, 145);
 assert.equal(panoramaControls(844, 220, true).short, true);
 assert.equal(panoramaControls(1022, 538, true).hintBottom, 12);
 assert.equal(panoramaControls(1022, 538, true).wideDrawer, true);
+
+const card = { left: 220, right: 460, top: 80, bottom: 240 };
+for (const [from, target] of [
+  [{ x: 152, y: 215 }, { x: 239, y: 228 }],
+  [{ x: 514, y: 208 }, { x: 247, y: 231 }],
+  [{ x: 332, y: 30 }, { x: 400, y: 90 }],
+  [{ x: 180, y: 280 }, { x: 416, y: 82 }],
+]) {
+  for (let i = 1; i < 50; i++) {
+    const p = { x: from.x + (target.x - from.x) * i / 50, y: from.y + (target.y - from.y) * i / 50 };
+    if (p.x >= card.left && p.x <= card.right && p.y >= card.top && p.y <= card.bottom) break;
+    assert(headingToTeamCard(from, p, card));
+  }
+}
+assert(!headingToTeamCard({ x: 152, y: 215 }, { x: 120, y: 210 }, card));
+assert(!headingToTeamCard({ x: 152, y: 215 }, { x: 205, y: 30 }, card));
+assert(!headingToTeamCard({ x: 152, y: 215 }, { x: 470, y: 220 }, card));
 
 const near = (a: number, b: number) => assert(Math.abs(a - b) < 1e-6, `${a} ≠ ${b}`);
 const at = { x: 150, y: 340 };

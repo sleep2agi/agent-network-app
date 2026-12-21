@@ -115,6 +115,27 @@ try {
   await stage.filter({ hasText: '124%' }).waitFor();
   await id('panorama-fit').click();
   await stage.filter({ hasText: '100%' }).waitFor();
+  // Cross the gap with real mouse events. Teleporting to the action would
+  // miss the regression where the card disappeared between the two targets.
+  const plant = await id('panorama-team-anchor-plant').boundingBox();
+  const aim = { x: plant.x + plant.width / 2, y: plant.y + plant.height / 2 };
+  await page.mouse.move(aim.x, aim.y);
+  const hover = id('panorama-hover-card').filter({ hasText: 'MES' });
+  await hover.waitFor();
+  const action = await id('panorama-hover-action').boundingBox();
+  await page.mouse.move(action.x + action.width / 2, action.y + action.height / 2, { steps: 22 });
+  assert(await hover.isVisible(), 'the same team must remain under the pointer');
+  await page.mouse.down();
+  await page.mouse.up();
+  await id('panorama-subteam-line').waitFor();
+  await hover.waitFor({ state: 'hidden' });
+  await page.keyboard.press('Escape');
+  await id('panorama-dept-drawer').waitFor({ state: 'hidden' });
+  await stage.filter({ hasText: '100%' }).waitFor();
+  await page.mouse.move(aim.x, aim.y);
+  await hover.waitFor();
+  await page.mouse.move(10, 15);
+  await hover.waitFor({ state: 'hidden' });
   await id('studio-working-n1').waitFor();
   // A short desktop window should still show the summary and live work together.
   const summaryBox = await id('studio-hud-ledger').boundingBox();
