@@ -12,6 +12,7 @@ import { StreamingAsrSession } from './doubao-stream';
 import { Utterance } from './voice-utterance';
 import { pcmChunksToWav, bytesToBase64 } from './voice-wav';
 import { playSpeech } from './SpeechPlayback';
+import type { PlayableClip } from './sentence-tts-queue';
 import { formatCallSystemOutputLabel } from './system-voice-rank';
 import { resolveSystemVoice } from './system-voice';
 import {
@@ -26,6 +27,10 @@ export type CallSpeech = {
   current(): boolean;
   listen(interim: (text: string) => void): CallRecognition;
   speak(text: string, signal: AbortSignal, playing: () => void): Promise<void>;
+  /** 云端 TTS（Hub / 个人豆包）可选预合成接口，供 SentenceTtsQueue 并行预取下一句。 */
+  prefetch?(text: string, signal: AbortSignal): Promise<PlayableClip | null>;
+  /** 播放 prefetch 预先拉取就绪的音频分片，实现句间 0ms 无缝衔接。 */
+  playClip?(clip: PlayableClip, signal: AbortSignal, playing: () => void): Promise<void>;
 };
 
 export type CallRecognition = {
@@ -95,7 +100,64 @@ export async function getCallSpeech(cfg: HubConfig): Promise<CallSpeech | null> 
     speak(text, signal, playing) {
       return speakOnce(tts, personalTts, text, signal, playing);
     },
+    ...(tts || personalTts ? {
+      async prefetch(text: string, signal: AbortSignal): Promise<PlayableClip | null> {
+        if (signal.aborted) return null;
+        if (tts) {
+          if (!tts.current()) return null;
+          const audio = await runSpeechModel(tts, text, signal);
+          return !signal.aborted && tts.current() ? { audio } : null;
+        }
+        if (personalTts && canUsePersonalDoubaoTts(personalTts)) {
+          try {
+            const audio = await synthesizeDoubaoTts(personalTts, text, { signal, timeoutMs: 7000 });
+            return signal.aborted ? null : { audio };
+          } catch (err) {
+            if (err instanceof DoubaoTtsError && (err.code === 'not_enabled' || err.code === 'auth_failed')) {
+              markPersonalDoubaoTtsUnavailable(personalTts);
+            }
+            return null;
+          }
+        }
+        return null;
+      },
+      playClip(clip: PlayableClip, signal: AbortSignal, playing: () => void): Promise<void> {
+        return playClipOnce(clip.audio, signal, playing);
+      },
+    } : {}),
   };
+}
+
+function playClipOnce(audio: string, signal: AbortSignal, playing: () => void): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const id = 'anet-call';
+    const playback = new AbortController();
+    let started = false;
+    let stopped = false;
+    const cancel = () => finish(false);
+    let timeout = setTimeout(() => finish(true), 14000);
+    function finish(failed: boolean) {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(timeout);
+      signal.removeEventListener('abort', cancel);
+      playback.abort();
+      releaseAudioPlayback(id);
+      if (failed) reject(Error('playback_failed'));
+      else resolve();
+    }
+    const start = () => {
+      if (stopped || started) return;
+      started = true;
+      clearTimeout(timeout);
+      timeout = setTimeout(() => finish(true), 55000);
+      playing();
+    };
+    if (signal.aborted) { cancel(); return; }
+    signal.addEventListener('abort', cancel, { once: true });
+    claimAudioPlayback(id, cancel);
+    void playSpeech(audio, playback.signal, finish, start).catch(() => finish(true));
+  });
 }
 
 // Local cancellation disconnects even an already-buffered reply. “Playing” is
