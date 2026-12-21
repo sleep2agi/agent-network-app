@@ -1,4 +1,5 @@
 // The active screen follows its own live updates until the user switches tabs.
+import { useStudioPalette } from './studio-appearance';
 import { createElement, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import DialogFrame from './DialogFrame';
@@ -8,15 +9,9 @@ import { useTranslation } from './i18n-react';
 import './i18n-studio';
 import { buildSafeScreenPageUrl } from './studio-hud-board-model';
 import type { StudioExternalAdapterStatus, StudioExternalPageRef } from './studio-model';
-import { STUDIO_PALETTE } from './studio-palette';
 import { radius, spacing } from './theme';
 import { Text } from './ui-text';
 
-const P = STUDIO_PALETTE;
-const framePalette = {
-  card: P.panelBg, floatingBg: P.panelBg, text: P.textBright, textMuted: P.textMuted,
-  textSecondary: P.textSecondary, accent: P.cyan, border: P.border,
-};
 
 export interface StudioScreenPreviewModalProps {
   visible: boolean;
@@ -37,6 +32,11 @@ export default function StudioScreenPreviewModal({
   onRetry,
   onClose,
 }: StudioScreenPreviewModalProps) {
+  const P = useStudioPalette();
+  const framePalette = {
+    card: P.panelBg, floatingBg: P.panelBg, text: P.textBright, textMuted: P.textMuted,
+    textSecondary: P.textSecondary, accent: P.cyan, border: P.border,
+  };
   const { t } = useTranslation();
   const { height: winHeight } = useWindowDimensions();
 

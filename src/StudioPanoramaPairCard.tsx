@@ -1,5 +1,7 @@
 // #6414 (parent #6412, Hub #6417) — Lightweight right-hand A<->B pair detail & read-only
 // permission verdict card docked over the Studio Panorama canvas.
+import { useStudioPalette } from './studio-appearance';
+import type { StudioPalette } from './studio-palette';
 import { memo } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import { Ionicons } from './icons';
@@ -11,11 +13,9 @@ import {
   type PanoramaPermissionUiState,
   type StudioDispatchVerdict,
 } from './studio-panorama-interaction';
-import { PANORAMA_PALETTE } from './studio-panorama-model';
 import { radius } from './theme';
 import { Text } from './ui-text';
 
-const C = PANORAMA_PALETTE;
 
 export interface StudioPanoramaPairCardProps {
   summary: PanoramaPairSummary;
@@ -24,14 +24,14 @@ export interface StudioPanoramaPairCardProps {
   onClose: () => void;
 }
 
-function verdictTone(verdict: StudioDispatchVerdict) {
+function verdictTone(verdict: StudioDispatchVerdict, P: StudioPalette) {
   if (verdict.status === 'allowed') {
-    return { fg: C.starWorking, bg: 'rgba(44, 227, 155, 0.14)', border: 'rgba(44, 227, 155, 0.36)' };
+    return { fg: P.emerald, bg: P.emeraldSoft, border: P.emeraldBorder };
   }
   if (verdict.status === 'restricted') {
-    return { fg: C.starFault, bg: 'rgba(244, 94, 124, 0.16)', border: 'rgba(244, 94, 124, 0.42)' };
+    return { fg: P.rose, bg: P.roseSoft, border: P.roseBorder };
   }
-  return { fg: C.textSecondary, bg: 'rgba(138, 166, 206, 0.12)', border: 'rgba(138, 166, 206, 0.32)' };
+  return { fg: P.textSecondary, bg: P.insetBg, border: P.borderBright };
 }
 
 const StudioPanoramaPairCard = memo(function StudioPanoramaPairCard({
@@ -40,11 +40,12 @@ const StudioPanoramaPairCard = memo(function StudioPanoramaPairCard({
   onSwap,
   onClose,
 }: StudioPanoramaPairCardProps) {
+  const P = useStudioPalette();
   const { t } = useTranslation();
   const { nodeA, nodeB } = summary;
 
   const renderVerdictRow = (testID: string, fromName: string, toName: string, verdict: StudioDispatchVerdict) => {
-    const tone = verdictTone(verdict);
+    const tone = verdictTone(verdict, P);
     return (
       <View
         testID={testID}
@@ -61,7 +62,7 @@ const StudioPanoramaPairCard = memo(function StudioPanoramaPairCard({
           borderColor: tone.border,
         }}
       >
-        <Text numberOfLines={1} style={{ flex: 1, fontSize: 11.5, color: C.textPrimary, fontWeight: '500' }}>
+        <Text numberOfLines={1} style={{ flex: 1, fontSize: 11.5, color: P.textBright, fontWeight: '500' }}>
           {`${fromName} → ${toName}`}
         </Text>
         <Text style={{ fontSize: 11, color: tone.fg, fontWeight: '600' }}>
@@ -82,9 +83,9 @@ const StudioPanoramaPairCard = memo(function StudioPanoramaPairCard({
         width: 312,
         maxWidth: '88%',
         borderRadius: radius.control,
-        backgroundColor: 'rgba(7, 20, 48, 0.94)',
+        backgroundColor: P.calloutCardBg,
         borderWidth: 1,
-        borderColor: C.pillActiveBorder,
+        borderColor: P.cyanBorder,
         overflow: 'hidden',
       }}
     >
@@ -98,14 +99,14 @@ const StudioPanoramaPairCard = memo(function StudioPanoramaPairCard({
           paddingHorizontal: 12,
           paddingVertical: 10,
           borderBottomWidth: 1,
-          borderBottomColor: C.barBorder,
+          borderBottomColor: P.border,
         }}
       >
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text testID="panorama-pair-title" numberOfLines={1} style={{ fontSize: 13, fontWeight: '600', color: C.textPrimary }}>
+          <Text testID="panorama-pair-title" numberOfLines={1} style={{ fontSize: 13, fontWeight: '600', color: P.textBright }}>
             {`${nodeA.displayName} ⇄ ${nodeB.displayName}`}
           </Text>
-          <Text numberOfLines={1} style={{ fontSize: 10.5, color: C.textMuted, marginTop: 2 }}>
+          <Text numberOfLines={1} style={{ fontSize: 10.5, color: P.textMuted, marginTop: 2 }}>
             {`${nodeA.teamName} · ${nodeB.teamName}`}
           </Text>
         </View>
@@ -118,12 +119,12 @@ const StudioPanoramaPairCard = memo(function StudioPanoramaPairCard({
             height: 26,
             justifyContent: 'center',
             borderRadius: radius.pill,
-            backgroundColor: pressed ? C.pillActiveBg : 'rgba(46, 118, 230, 0.18)',
+            backgroundColor: pressed ? P.cyanSoft : P.blueSoft,
             borderWidth: 1,
-            borderColor: C.pillActiveBorder,
+            borderColor: P.cyanBorder,
           })}
         >
-          <Text style={{ fontSize: 11, fontWeight: '600', color: C.starFocusRing }}>{t('studio.pairSwap')}</Text>
+          <Text style={{ fontSize: 11, fontWeight: '600', color: P.cyan }}>{t('studio.pairSwap')}</Text>
         </Pressable>
         <Pressable
           testID="panorama-pair-close"
@@ -132,18 +133,18 @@ const StudioPanoramaPairCard = memo(function StudioPanoramaPairCard({
           onPress={onClose}
           style={{ padding: 4 }}
         >
-          <Ionicons name="close" size={16} color={C.textSecondary} />
+          <Ionicons name="close" size={16} color={P.textSecondary} />
         </Pressable>
       </View>
 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12, gap: 12 }}>
         {/* Section 1: Read-only Dispatch Permission Verdict (strictly decoupled from history) */}
         <View testID="panorama-pair-permissions" style={{ gap: 6 }}>
-          <Text style={{ fontSize: 11, fontWeight: '600', color: C.textSecondary }}>{t('studio.pairPermSection')}</Text>
+          <Text style={{ fontSize: 11, fontWeight: '600', color: P.textSecondary }}>{t('studio.pairPermSection')}</Text>
           {permissionState.phase === 'loading' ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 }}>
-              <ActivityIndicator size="small" color={C.starFocusRing} />
-              <Text style={{ fontSize: 11.5, color: C.textSecondary }}>{t('studio.pairPermLoading')}</Text>
+              <ActivityIndicator size="small" color={P.cyan} />
+              <Text style={{ fontSize: 11.5, color: P.textSecondary }}>{t('studio.pairPermLoading')}</Text>
             </View>
           ) : permissionState.phase === 'ready' && permissionState.outcome.kind === 'ok' ? (
             <View style={{ gap: 6 }}>
@@ -157,12 +158,12 @@ const StudioPanoramaPairCard = memo(function StudioPanoramaPairCard({
                 paddingHorizontal: 10,
                 paddingVertical: 8,
                 borderRadius: radius.item,
-                backgroundColor: 'rgba(138, 166, 206, 0.12)',
+                backgroundColor: P.insetBg,
                 borderWidth: 1,
-                borderColor: 'rgba(138, 166, 206, 0.28)',
+                borderColor: P.border,
               }}
             >
-              <Text style={{ fontSize: 11.5, fontWeight: '500', color: C.textSecondary }}>
+              <Text style={{ fontSize: 11.5, fontWeight: '500', color: P.textSecondary }}>
                 {permissionState.phase === 'ready' && permissionState.outcome.kind === 'inaccessible'
                   ? t('studio.pairPermInaccessible')
                   : permissionState.phase === 'ready' && permissionState.outcome.kind === 'error'
@@ -171,19 +172,19 @@ const StudioPanoramaPairCard = memo(function StudioPanoramaPairCard({
               </Text>
             </View>
           )}
-          <Text style={{ fontSize: 10, color: C.textMuted }}>{t('studio.pairPermNote')}</Text>
+          <Text style={{ fontSize: 10, color: P.textMuted }}>{t('studio.pairPermNote')}</Text>
         </View>
 
         {/* Section 2: Historical Collaboration Events ("发生过什么") */}
         <View testID="panorama-pair-events" style={{ gap: 6 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Text style={{ fontSize: 11, fontWeight: '600', color: C.textSecondary }}>{t('studio.pairEventsSection')}</Text>
-            <Text style={{ fontSize: 10.5, color: C.textMuted }}>
+            <Text style={{ fontSize: 11, fontWeight: '600', color: P.textSecondary }}>{t('studio.pairEventsSection')}</Text>
+            <Text style={{ fontSize: 10.5, color: P.textMuted }}>
               {`→ ${summary.forwardCount} · ← ${summary.reverseCount}`}
             </Text>
           </View>
           {summary.events.length === 0 ? (
-            <Text style={{ fontSize: 11.5, color: C.textMuted }}>{t('studio.pairEventsEmpty')}</Text>
+            <Text style={{ fontSize: 11.5, color: P.textMuted }}>{t('studio.pairEventsEmpty')}</Text>
           ) : (
             summary.events.map(ev => (
               <View
@@ -192,20 +193,20 @@ const StudioPanoramaPairCard = memo(function StudioPanoramaPairCard({
                   paddingHorizontal: 9,
                   paddingVertical: 7,
                   borderRadius: radius.item,
-                  backgroundColor: 'rgba(13, 35, 76, 0.56)',
+                  backgroundColor: P.insetBg,
                   borderWidth: 1,
-                  borderColor: C.barBorder,
+                  borderColor: P.border,
                   gap: 3,
                 }}
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                  <Text numberOfLines={1} style={{ flex: 1, fontSize: 11, fontWeight: '600', color: ev.direction === 'forward' ? C.flowDispatch : C.flowDelivery }}>
+                  <Text numberOfLines={1} style={{ flex: 1, fontSize: 11, fontWeight: '600', color: ev.direction === 'forward' ? P.cyan : P.amber }}>
                     {ev.direction === 'forward' ? `${nodeA.displayName} → ${nodeB.displayName}` : `${nodeB.displayName} → ${nodeA.displayName}`}
                   </Text>
-                  <Text style={{ fontSize: 10, color: C.textMuted }}>{ev.status}</Text>
+                  <Text style={{ fontSize: 10, color: P.textMuted }}>{ev.status}</Text>
                 </View>
                 {ev.preview ? (
-                  <Text numberOfLines={2} style={{ fontSize: 11, color: C.textPrimary }}>{ev.preview}</Text>
+                  <Text numberOfLines={2} style={{ fontSize: 11, color: P.textBright }}>{ev.preview}</Text>
                 ) : null}
               </View>
             ))
@@ -214,9 +215,9 @@ const StudioPanoramaPairCard = memo(function StudioPanoramaPairCard({
 
         {/* Section 3: Related Files & Deliverables */}
         <View testID="panorama-pair-files" style={{ gap: 6 }}>
-          <Text style={{ fontSize: 11, fontWeight: '600', color: C.textSecondary }}>{t('studio.pairFilesSection')}</Text>
+          <Text style={{ fontSize: 11, fontWeight: '600', color: P.textSecondary }}>{t('studio.pairFilesSection')}</Text>
           {summary.files.length === 0 ? (
-            <Text style={{ fontSize: 11.5, color: C.textMuted }}>{t('studio.pairFilesEmpty')}</Text>
+            <Text style={{ fontSize: 11.5, color: P.textMuted }}>{t('studio.pairFilesEmpty')}</Text>
           ) : (
             summary.files.map(f => (
               <View
@@ -233,9 +234,9 @@ const StudioPanoramaPairCard = memo(function StudioPanoramaPairCard({
                   borderColor: 'rgba(247, 198, 84, 0.30)',
                 }}
               >
-                <Ionicons name="document-text-outline" size={13} color={C.flowDelivery} />
-                <Text numberOfLines={1} style={{ flex: 1, fontSize: 11, color: C.textPrimary }}>{f.label}</Text>
-                <Text style={{ fontSize: 10, color: C.flowDelivery }}>
+                <Ionicons name="document-text-outline" size={13} color={P.amber} />
+                <Text numberOfLines={1} style={{ flex: 1, fontSize: 11, color: P.textBright }}>{f.label}</Text>
+                <Text style={{ fontSize: 10, color: P.amber }}>
                   {f.direction === 'forward' ? 'A→B' : 'B→A'}
                 </Text>
               </View>

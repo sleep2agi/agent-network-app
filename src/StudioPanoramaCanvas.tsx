@@ -4,6 +4,8 @@
 //   2. Hover / Touch-Move Floating Highlight (~38% gentle background dimming) + Frosted-Glass Summary Float-Card.
 //   3. Click 450ms Cubic Ease-Out Fly-In + Continuous 3-Stage Semantic Zoom (Out -> Mid -> In)
 //      + Right/Bottom Department Detail Drawer (Esc / click empty space / "Back to cosmos" smoothly returns).
+import { useStudioPalette } from './studio-appearance';
+import type { StudioPalette } from './studio-palette';
 import { headingToTeamCard, panoramaControls, zoomPanoramaAt, pinchPair, wheelZoomFactor, type StudioPinch } from './studio-zoom';
 import { memo, type ReactNode, type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
@@ -19,7 +21,6 @@ import StudioPanoramaPairCard from './StudioPanoramaPairCard';
 import {
   PANORAMA_3D_HOME_CAMERA, PANORAMA_3D_ZOOM_MIN, PANORAMA_3D_ZOOM_MAX,
   PANORAMA_GRADE_RADIUS,
-  PANORAMA_PALETTE,
   buildPanorama3DScene,
   buildPanoramaClusterSummary,
   clampPanorama3DCamera,
@@ -51,13 +52,10 @@ import {
   type PanoramaStatusFilter,
   type PanoramaTeamDisc,
 } from './studio-panorama-model';
-import { STUDIO_PALETTE as P } from './studio-palette';
 import { radius } from './theme';
 import { Text, TextInput } from './ui-text';
 import { glint, illuminate, lightPhase, type Glint, type Trace } from './studio-starlight';
 
-const C = PANORAMA_PALETTE;
-const W = P.workspace;
 const FLY_IN_DURATION_MS = 450;
 
 export interface StudioPanoramaView { camera: Panorama3DCamera; team: string | null }
@@ -130,7 +128,14 @@ function getGlowSprites(): Record<GlowSpriteKind, HTMLCanvasElement> | null {
   return cachedGlowSprites;
 }
 
-function starCoreColor(status: PanoramaStarStatus, tint: PanoramaHomologousTint): string {
+function starCoreColor(status: PanoramaStarStatus, tint: PanoramaHomologousTint, P: StudioPalette): string {
+  if (P.mode === 'light') {
+    if (status === 'working') return P.emeraldStrong;
+    if (status === 'idle') return P.amberStrong;
+    if (status === 'fault') return P.roseStrong;
+    if (status === 'offline') return '#8297B7';
+    return tint === 'champagne' ? '#B76126' : tint === 'periwinkle' ? '#6645CC' : '#235EC6';
+  }
   if (status === 'working') return '#6EE7B7';
   if (status === 'idle') return '#FCD34D';
   if (status === 'fault') return '#FCA5A5';
@@ -140,7 +145,12 @@ function starCoreColor(status: PanoramaStarStatus, tint: PanoramaHomologousTint)
   return '#CBF0FF';
 }
 
-function gradePillPalette(gradeRank: number): { bg: string; border: string; text: string } {
+function gradePillPalette(gradeRank: number, P: StudioPalette) {
+  if (P.mode === 'light') {
+    if (gradeRank < 2) return { bg: P.insetBg, border: P.border, text: P.textSecondary };
+    const tone = gradeRank >= 4 ? 'amber' : gradeRank === 3 ? 'cyan' : 'emerald';
+    return { bg: P[`${tone}Soft`], border: P[`${tone}Border`], text: P[tone] };
+  }
   if (gradeRank >= 4) {
     return { bg: 'rgba(251, 191, 36, 0.18)', border: 'rgba(251, 191, 36, 0.48)', text: '#FDE68A' };
   }
@@ -153,12 +163,12 @@ function gradePillPalette(gradeRank: number): { bg: string; border: string; text
   return { bg: 'rgba(148, 163, 184, 0.14)', border: 'rgba(148, 163, 184, 0.28)', text: '#CBD5E1' };
 }
 
-function statusDotColor(status: PanoramaStarStatus): string {
-  if (status === 'working') return '#34D399';
-  if (status === 'idle') return '#FBBF24';
-  if (status === 'fault') return '#F87171';
-  if (status === 'offline') return '#64748B';
-  return '#93C5FD';
+function statusDotColor(status: PanoramaStarStatus, P: StudioPalette) {
+  if (status === 'working') return P.emerald;
+  if (status === 'idle') return P.amber;
+  if (status === 'fault') return P.rose;
+  if (status === 'offline') return P.textMuted;
+  return P.blue;
 }
 
 function easeOutCubic(t: number): number {
@@ -188,6 +198,7 @@ function renderObservatoryCanvas2D(
   ctx: CanvasRenderingContext2D,
   frame: ProjectedPanorama3DFrame,
   opts: {
+    palette: StudioPalette;
     dpr: number;
     hoveredTeamId: string | null;
     activeDrawerTeamId: string | null;
@@ -198,6 +209,8 @@ function renderObservatoryCanvas2D(
     selActive: boolean;
   },
 ) {
+  const P = opts.palette;
+  const day = P.mode === 'light';
   const lights: Glint[] = [];
   const traces: Trace[] = [];
   const { width, height } = frame;
@@ -216,28 +229,27 @@ function renderObservatoryCanvas2D(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
 
-  // 1. Velvet midnight deep-space background (continuous single cosmos — ZERO segmented islands)
-  // Let the sky darken at the edges. A fixed diagonal wash avoids adding
-  // forty overlapping highlights when every team is a top-level domain.
+  // Paper reflects the light. In the night scene the stars emit it.
   const bg = ctx.createLinearGradient(width * 0.32, 0, width * 0.68, height);
-  bg.addColorStop(0, '#040915');
-  bg.addColorStop(0.27, '#07142e');
-  bg.addColorStop(0.46, '#0d2241');
-  bg.addColorStop(0.54, '#101d38');
-  bg.addColorStop(0.72, '#0b1027');
-  bg.addColorStop(1, '#040916');
+  bg.addColorStop(0, day ? '#F8FBFF' : '#040915');
+  bg.addColorStop(0.27, day ? '#EFF7FF' : '#07142e');
+  bg.addColorStop(0.46, day ? '#F7FBFF' : '#0d2241');
+  bg.addColorStop(0.54, day ? '#F8F9FF' : '#101d38');
+  bg.addColorStop(0.72, day ? '#F3F4FF' : '#0b1027');
+  bg.addColorStop(1, day ? '#F3F8FF' : '#040916');
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, width, height);
   const shade = ctx.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, Math.hypot(width, height) / 2);
-  shade.addColorStop(0.25, 'rgba(1,5,16,0)');
-  shade.addColorStop(1, 'rgba(1,5,16,0.78)');
+  shade.addColorStop(0.25, day ? 'rgba(251,253,255,0)' : 'rgba(1,5,16,0)');
+  shade.addColorStop(1, day ? 'rgba(255,255,255,0.78)' : 'rgba(1,5,16,0.78)');
   ctx.fillStyle = shade;
   ctx.fillRect(0, 0, width, height);
 
   // Only real organisations get a colour accent. Bound total brightness.
-  const strength = Math.min(1, 6 / frame.domains.length);
+  const strength = Math.min(1, 6 / frame.domains.length) * (day ? 0.68 : 1);
   for (const d of frame.domains) {
-    const tint = d.domain.tint === 'champagne' ? '#ae6b34' : d.domain.tint === 'ice' ? '#067cc1' : '#5b4acd';
+    const tint = d.domain.tint === 'champagne' ? (day ? '#FFB260' : '#ae6b34')
+      : d.domain.tint === 'ice' ? (day ? '#308FEB' : '#067cc1') : (day ? '#7751EC' : '#5b4acd');
     const r = Math.min(width, height, d.atmoR * 0.80);
     if (r < 1) continue;
     const g = ctx.createRadialGradient(d.atmoX, d.atmoY, 0, d.atmoX, d.atmoY, r);
@@ -254,7 +266,7 @@ function renderObservatoryCanvas2D(
   // dimmest node. They share the perspective of the distant dust.
   for (const ad of frame.ambientDust) {
     if (ad.alpha <= 0.008) continue;
-    ctx.fillStyle = `rgba(186, 215, 255, ${(ad.alpha * 1.85).toFixed(3)})`;
+    ctx.fillStyle = `rgba(${day ? '54, 99, 172' : '186, 215, 255'}, ${(ad.alpha * 1.85).toFixed(3)})`;
     ctx.beginPath();
     ctx.arc(ad.x, ad.y, ad.r, 0, Math.PI * 2);
     ctx.fill();
@@ -299,7 +311,7 @@ function renderObservatoryCanvas2D(
     if (selActive || isFilterHighlight) alpha *= 0.25;
     else if (inFocusSubtree && frame.lodT > 0.2) alpha = Math.max(alpha, 0.32);
 
-    ctx.strokeStyle = `rgba(182, 206, 242, ${alpha.toFixed(3)})`;
+    ctx.strokeStyle = `rgba(${day ? '54, 91, 150' : '182, 206, 242'}, ${alpha.toFixed(3)})`;
     ctx.lineWidth = he.kind === 'cmd-l1-l2' ? 0.85 : 0.72;
     ctx.beginPath();
     ctx.moveTo(he.x1, he.y1);
@@ -320,7 +332,7 @@ function renderObservatoryCanvas2D(
           ? 1 - 0.68 * frame.lodT
           : 1.0;
 
-    const rgb = sp.kind === 'delivery' ? '251, 191, 36' : '56, 189, 248';
+    const rgb = sp.kind === 'delivery' ? (day ? '196, 92, 10' : '251, 191, 36') : (day ? '24, 95, 198' : '56, 189, 248');
     const baseLineAlpha = (hot ? 0.64 : 0.36) * dimMult;
     if (baseLineAlpha <= 0.02) continue;
 
@@ -366,7 +378,7 @@ function renderObservatoryCanvas2D(
     if (mult <= 0.04 || arc.points.length < 2) continue;
 
     const hot = involvesFocus || involvesSel;
-    const rgb = arc.kind === 'delivery' ? '255, 189, 105' : '76, 200, 255';
+    const rgb = arc.kind === 'delivery' ? (day ? '192, 89, 16' : '255, 189, 105') : (day ? '12, 90, 195' : '76, 200, 255');
 
     // Full guide filament
     ctx.strokeStyle = `rgba(${rgb}, ${((hot ? 0.55 : 0.36) * mult).toFixed(3)})`;
@@ -379,7 +391,7 @@ function renderObservatoryCanvas2D(
     ctx.stroke();
 
     // The light canvas animates the same projected arc in sender order.
-    traces.push({ arc, alpha: mult });
+    traces.push({ arc, alpha: mult, day });
   }
 
   // The star core radius and hit area encode grade, not animation.
@@ -416,25 +428,25 @@ function renderObservatoryCanvas2D(
       const glowMult = lead ? 4.2 : isHot || active ? 4.4 : s.isUngrouped ? 2.5 : 3.15;
       const gr = drawR * glowMult;
       ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
+      if (!day) ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = effAlpha * (lead || active || isHot ? 0.79 : 0.54);
       ctx.drawImage(sprites[spriteKey], ps.x - gr, ps.y - gr, gr * 2, gr * 2);
       if (lead || isHot) {
         ctx.globalAlpha = effAlpha * (lead ? 0.82 : 0.62);
-        ctx.fillStyle = starCoreColor(s.visualStatus, s.domainTint);
+        ctx.fillStyle = starCoreColor(s.visualStatus, s.domainTint, P);
         glint(ctx, ps.x, ps.y, Math.min(17, drawR * (s.gradeRank === 4 ? 3.2 : 2.7)));
       }
       ctx.restore();
       const phase = lightPhase(s.nodeId);
       if (effAlpha > 0.30 && (phase < 0.08 || isHot || lead || active)) {
         lights.push({ x: ps.x, y: ps.y, r: Math.min(17, drawR * (lead ? 3.1 : 3.4)), phase,
-          color: starCoreColor(s.visualStatus, s.domainTint), alpha: effAlpha });
+          color: starCoreColor(s.visualStatus, s.domainTint, P), alpha: effAlpha });
       }
     }
 
     ctx.save();
     ctx.globalAlpha = effAlpha;
-    ctx.fillStyle = starCoreColor(s.visualStatus, s.domainTint);
+    ctx.fillStyle = starCoreColor(s.visualStatus, s.domainTint, P);
     ctx.beginPath();
     ctx.arc(ps.x, ps.y, drawR, 0, Math.PI * 2);
     ctx.fill();
@@ -445,7 +457,7 @@ function renderObservatoryCanvas2D(
       ctx.fill();
     }
     if (s.visualStatus === 'working') {
-      ctx.strokeStyle = '#6EE7B7';
+      ctx.strokeStyle = day ? P.emerald : '#6EE7B7';
       ctx.lineWidth = 1.4;
       ctx.beginPath();
       ctx.arc(ps.x, ps.y, drawR + (frame.zoomStage === 'out' ? 2.5 : 4), 0, Math.PI * 2);
@@ -460,7 +472,7 @@ function renderObservatoryCanvas2D(
 
     // Precision reticle ring ONLY on explicitly selected A/B star or clicked drawer member
     if (isSelA || isSelB || isFocusedMember) {
-      ctx.strokeStyle = isSelB ? '#FBBF24' : '#7DD3FC';
+      ctx.strokeStyle = isSelB ? P.amber : P.cyan;
       ctx.lineWidth = 1.45;
       ctx.beginPath();
       ctx.arc(ps.x, ps.y, drawR + 3.4, 0, Math.PI * 2);
@@ -471,7 +483,7 @@ function renderObservatoryCanvas2D(
   // 7. Frameless Zero-Overlap Typography: L1 Domain Headers, L2/L3 Department Titles, Ungrouped Caption
   ctx.save();
   ctx.textBaseline = 'middle';
-  ctx.shadowColor = 'rgba(3, 6, 15, 0.94)';
+  ctx.shadowColor = day ? '#FFFFFF' : 'rgba(3, 6, 15, 0.94)';
   ctx.shadowBlur = 6;
 
   // L1 Domain Headers (only focus when directly hovering this L1 core itself or zoomed into its subtree)
@@ -497,12 +509,12 @@ function renderObservatoryCanvas2D(
 
     ctx.globalAlpha = Math.max(0.08, alpha);
     ctx.font = nameFont;
-    ctx.fillStyle = domHot ? '#FFFFFF' : '#EBF2FC';
+    ctx.fillStyle = day ? P.textBright : domHot ? '#FFFFFF' : '#EBF2FC';
     ctx.textAlign = 'left';
     ctx.fillText(nameStr, startX, d.labelY);
 
     ctx.font = '500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillStyle = domHot ? '#BAE6FD' : '#96AECB';
+    ctx.fillStyle = day ? P.blue : domHot ? '#BAE6FD' : '#96AECB';
     ctx.fillText(countStr, startX + wName, d.labelY + 0.5);
   }
 
@@ -533,9 +545,9 @@ function renderObservatoryCanvas2D(
     const sx = td.labelX - (wN + wC) * 0.5;
 
     ctx.textAlign = 'left';
-    ctx.fillStyle = hot ? '#FFFFFF' : tm.orgLevel === 3 ? '#AFC2DC' : '#CEDBF0';
+    ctx.fillStyle = day ? (hot ? P.blue : P.text) : hot ? '#FFFFFF' : tm.orgLevel === 3 ? '#AFC2DC' : '#CEDBF0';
     ctx.fillText(namePart, sx, td.labelY);
-    ctx.fillStyle = hot ? '#7DD3FC' : '#7D95B6';
+    ctx.fillStyle = day ? P.textSecondary : hot ? '#7DD3FC' : '#7D95B6';
     ctx.fillText(countPart, sx + wN, td.labelY);
   }
 
@@ -547,7 +559,7 @@ function renderObservatoryCanvas2D(
       ctx.globalAlpha = ucAlpha;
       ctx.font = '500 10.8px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#7E95B8';
+      ctx.fillStyle = day ? P.textSecondary : '#7E95B8';
       ctx.fillText(`${uc.nameText} ${uc.countText}`, uc.x, uc.y);
     }
   }
@@ -566,11 +578,11 @@ function renderObservatoryCanvas2D(
 
     ctx.textAlign = 'left';
     ctx.font = '600 10.4px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillStyle = '#F1F6FF';
+    ctx.fillStyle = P.textBright;
     ctx.fillText(ml.nameText, leftX, rowY);
 
     // Compact grade pill
-    const gp = gradePillPalette(ml.gradeRank);
+    const gp = gradePillPalette(ml.gradeRank, P);
     ctx.save();
     ctx.shadowBlur = 0;
     drawRoundedRect(ctx, leftX + nameW + 4, rowY - 6, badgeW, 12, 4);
@@ -593,12 +605,12 @@ function renderObservatoryCanvas2D(
       const cw = ctx.measureText(ml.taskChip).width + 10;
       const cy = ml.y + 6.5;
       drawRoundedRect(ctx, ml.x - cw * 0.5, cy - 5.8, cw, 11.6, 5.5);
-      ctx.fillStyle = 'rgba(10, 22, 44, 0.86)';
+      ctx.fillStyle = P.floatingPillBg;
       ctx.fill();
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.34)';
       ctx.lineWidth = 0.75;
       ctx.stroke();
-      ctx.fillStyle = '#BAE6FD';
+      ctx.fillStyle = P.cyan;
       ctx.textAlign = 'center';
       ctx.fillText(ml.taskChip, ml.x, cy + 0.2);
       ctx.restore();
@@ -615,6 +627,8 @@ function renderObservatoryCanvas2D(
 function TeamPreview<T>({ title, testID, items, size, children }: {
   title: string; testID: string; items: readonly T[]; size: number; children: (item: T) => ReactNode;
 }) {
+  const P = useStudioPalette();
+  const W = P.workspace;
   const { t } = useTranslation();
   const [index, setIndex] = useState(0);
   const total = Math.ceil(items.length / size);
@@ -666,6 +680,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   onSelectTeam,
   onInspectMember, onDismissInspector, workspace,
 }: StudioPanoramaCanvasProps) {
+  const P = useStudioPalette();
+  const W = P.workspace;
   const { t } = useTranslation();
   const win = useWindowDimensions();
   const [measured, setMeasured] = useState({
@@ -991,6 +1007,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     const ctx = cv.getContext('2d');
     if (!ctx) return;
     const { lights, traces } = renderObservatoryCanvas2D(ctx, frame, {
+      palette: P,
       dpr,
       hoveredTeamId,
       activeDrawerTeamId,
@@ -1001,7 +1018,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       selActive: selOverlay.active,
     });
     if (lightCanvasRef.current) return illuminate(lightCanvasRef.current, width, height, lights, traces);
-  }, [frame, width, height, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection, selOverlay]);
+  }, [P, frame, width, height, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection, selOverlay]);
 
   // Web Pointer, Touch-Glide, Pinch, Wheel Semantic Zoom, and Escape Key Listeners
   const handleStageTapRef = useRef(handleStageTapAt);
@@ -1296,8 +1313,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
   const filters: ReadonlyArray<{ id: PanoramaStatusFilter; label: string; dot?: string }> = [
     { id: 'all', label: t('studio.panoramaFilterAll') },
-    { id: 'working', label: t('studio.panoramaFilterWorking'), dot: '#34D399' },
-    { id: 'fault', label: t('studio.panoramaFilterFault'), dot: '#F87171' },
+    { id: 'working', label: t('studio.panoramaFilterWorking'), dot: P.emerald },
+    { id: 'fault', label: t('studio.panoramaFilterFault'), dot: P.rose },
   ];
 
   const compactBar = width < 820;
@@ -1391,9 +1408,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           <Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
             <Defs>
               <RadialGradient id="v4-bg" cx="50%" cy="50%" r="68%">
-                <Stop offset="0%" stopColor="#0D2241" stopOpacity="1" />
-                <Stop offset="56%" stopColor="#091329" stopOpacity="1" />
-                <Stop offset="100%" stopColor="#03060E" stopOpacity="1" />
+                <Stop offset="0%" stopColor={P.mode === 'light' ? '#E9F3FF' : '#0D2241'} stopOpacity="1" />
+                <Stop offset="56%" stopColor={P.mode === 'light' ? '#F3F6FD' : '#091329'} stopOpacity="1" />
+                <Stop offset="100%" stopColor={P.mode === 'light' ? '#FFFFFF' : '#03060E'} stopOpacity="1" />
               </RadialGradient>
               <RadialGradient id="star-light" cx="50%" cy="50%" r="50%">
                 <Stop offset="0%" stopColor="#ccf7ff" stopOpacity={0.85} />
@@ -1403,13 +1420,13 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             </Defs>
             <Rect x={0} y={0} width={width} height={height} fill="url(#v4-bg)" />
             <Path d={frame.ambientDust.map(p => `M${p.x.toFixed(1)} ${p.y.toFixed(1)}h0.6`).join(' ')}
-              stroke="#bad7ff" strokeWidth={0.85} strokeLinecap="round" opacity={0.23} />
+              stroke={P.blue} strokeWidth={0.85} strokeLinecap="round" opacity={0.23} />
             {frame.hierarchyEdges.map((he, idx) => (
               <Path
                 key={`he-${idx}`}
                 d={`M${he.x1.toFixed(1)},${he.y1.toFixed(1)} Q${he.cx.toFixed(1)},${he.cy.toFixed(1)} ${he.x2.toFixed(1)},${he.y2.toFixed(1)}`}
                 fill="none"
-                stroke="#B6CEF2"
+                stroke={P.blue}
                 strokeWidth={0.85}
                 opacity={he.alpha}
               />
@@ -1419,11 +1436,11 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 <Path
                   d={`M${sp.x1.toFixed(1)},${sp.y1.toFixed(1)} Q${sp.cx.toFixed(1)},${sp.cy.toFixed(1)} ${sp.x2.toFixed(1)},${sp.y2.toFixed(1)}`}
                   fill="none"
-                  stroke={sp.kind === 'delivery' ? '#FBBF24' : '#38BDF8'}
+                  stroke={sp.kind === 'delivery' ? P.amber : P.cyan}
                   strokeWidth={0.9}
                   opacity={0.48}
                 />
-                <Circle cx={sp.pulseX} cy={sp.pulseY} r={1.4} fill={sp.kind === 'delivery' ? '#FEF3C7' : '#E0F2FE'} />
+                <Circle cx={sp.pulseX} cy={sp.pulseY} r={1.4} fill={sp.kind === 'delivery' ? P.amber : P.cyan} />
               </G>
             ))}
             {frame.arcs.map(arc => (
@@ -1431,21 +1448,21 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 <Path
                   d={arc.pathD}
                   fill="none"
-                  stroke={arc.kind === 'delivery' ? '#FBBF24' : '#38BDF8'}
+                  stroke={arc.kind === 'delivery' ? P.amber : P.cyan}
                   strokeWidth={1}
                   opacity={0.38}
                 />
                 <Path d={arc.tailPoints.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ')}
-                  fill="none" stroke={arc.kind === 'delivery' ? '#ffbf70' : '#42d5ff'} strokeWidth={1.6} opacity={0.85} />
+                  fill="none" stroke={arc.kind === 'delivery' ? P.amber : P.cyan} strokeWidth={1.6} opacity={0.85} />
                 <Circle cx={arc.headX} cy={arc.headY} r={7} fill="url(#star-light)" />
-                <Circle cx={arc.headX} cy={arc.headY} r={2} fill={arc.kind === 'delivery' ? '#FEF3C7' : '#E0F2FE'} />
+                <Circle cx={arc.headX} cy={arc.headY} r={2} fill={arc.kind === 'delivery' ? P.amber : P.cyan} />
               </G>
             ))}
             {frame.stars.filter(p => p.star.gradeRank >= 3 && p.star.visualStatus !== 'offline').map(p => (
               <G key={`halo-${p.star.nodeId}`} opacity={p.alpha}>
                 <Circle cx={p.x} cy={p.y} r={p.r * 5} fill="url(#star-light)" />
                 <Path d={`M${p.x - p.r * 3.6} ${p.y}h${p.r * 7.2} M${p.x} ${p.y - p.r * 2}v${p.r * 4}`}
-                  stroke={starCoreColor(p.star.visualStatus, p.star.domainTint)} strokeWidth={0.9} opacity={0.78} />
+                  stroke={starCoreColor(p.star.visualStatus, p.star.domainTint, P)} strokeWidth={0.9} opacity={0.78} />
               </G>
             ))}
             {frame.stars.map(ps => {
@@ -1454,13 +1471,13 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               return (
                 <G key={ps.star.nodeId}>
                 {ps.star.visualStatus === 'working' && (
-                  <Circle cx={ps.x} cy={ps.y} r={ps.r + 4} stroke="#6EE7B7" strokeWidth={1.4} fill="none" opacity={ps.alpha * dimMult} />
+                  <Circle cx={ps.x} cy={ps.y} r={ps.r + 4} stroke={P.emerald} strokeWidth={1.4} fill="none" opacity={ps.alpha * dimMult} />
                 )}
                 <Circle
                   cx={ps.x}
                   cy={ps.y}
                   r={ps.r}
-                  fill={starCoreColor(ps.star.visualStatus, ps.star.domainTint)}
+                  fill={starCoreColor(ps.star.visualStatus, ps.star.domainTint, P)}
                   opacity={ps.alpha * dimMult}
                 />
                 </G>
@@ -1474,7 +1491,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 textAnchor="middle"
                 fontSize={14}
                 fontWeight="600"
-                fill="#EBF2FC"
+                fill={P.textBright}
               >
                 {`${d.domain.name} ${d.domain.count}`}
               </SvgText>
@@ -1489,7 +1506,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   textAnchor="middle"
                   fontSize={td.team.orgLevel === 3 ? 10 : 11}
                   fontWeight="500"
-                  fill="#CEDBF0"
+                  fill={P.text}
                 >
                   {td.team.displayLabel}
                 </SvgText>
@@ -1535,25 +1552,25 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             paddingHorizontal: 10,
             height: 32,
             borderRadius: radius.pill,
-            backgroundColor: 'rgba(8, 15, 30, 0.78)',
+            backgroundColor: P.floatingPillBg,
             borderWidth: 1,
-            borderColor: searchQuery.trim() ? C.pillActiveBorder : 'rgba(148, 184, 240, 0.20)',
+            borderColor: searchQuery.trim() ? P.cyanBorder : P.border,
             width: compactBar ? 156 : 196,
             ...webGlassStyle,
           }}
         >
-          <Ionicons name="search-outline" size={14} color={C.textSecondary} />
+          <Ionicons name="search-outline" size={14} color={P.textSecondary} />
           <TextInput
             testID="panorama-search-input"
             value={searchQuery}
             onChangeText={setSearchQuery}
             placeholder={t('studio.panoramaSearchPlaceholder')}
-            placeholderTextColor={C.textMuted}
-            style={{ flex: 1, color: C.textPrimary, fontSize: 12, paddingVertical: 0, outlineStyle: 'none' } as object}
+            placeholderTextColor={P.textMuted}
+            style={{ flex: 1, color: P.textBright, fontSize: 12, paddingVertical: 0, outlineStyle: 'none' } as object}
           />
           {searchQuery.length > 0 && (
             <Pressable testID="panorama-search-clear" accessibilityRole="button" onPress={() => setSearchQuery('')}>
-              <Ionicons name="close-circle" size={14} color={C.textSecondary} />
+              <Ionicons name="close-circle" size={14} color={P.textSecondary} />
             </Pressable>
           )}
         </View>
@@ -1568,9 +1585,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             padding: 3,
             height: 32,
             borderRadius: radius.pill,
-            backgroundColor: 'rgba(8, 15, 30, 0.78)',
+            backgroundColor: P.floatingPillBg,
             borderWidth: 1,
-            borderColor: 'rgba(148, 184, 240, 0.20)',
+            borderColor: P.border,
             ...webGlassStyle,
           }}
         >
@@ -1590,13 +1607,13 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   height: 24,
                   paddingHorizontal: 9,
                   borderRadius: radius.pill,
-                  backgroundColor: active ? 'rgba(56, 189, 248, 0.18)' : 'transparent',
+                  backgroundColor: active ? P.cyanSoft : 'transparent',
                   borderWidth: active ? 1 : 0,
-                  borderColor: active ? 'rgba(125, 211, 252, 0.45)' : 'transparent',
+                  borderColor: active ? P.cyanBorder : 'transparent',
                 }}
               >
                 {f.dot && <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: f.dot }} />}
-                <Text style={{ fontSize: 11.5, fontWeight: active ? '600' : '500', color: active ? '#F8FAFC' : C.textSecondary }}>
+                <Text style={{ fontSize: 11.5, fontWeight: active ? '600' : '500', color: active ? P.textBright : P.textSecondary }}>
                   {f.label}
                 </Text>
               </Pressable>
@@ -1614,16 +1631,16 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               height: 32,
               paddingHorizontal: 12,
               borderRadius: radius.pill,
-              backgroundColor: 'rgba(8, 15, 30, 0.78)',
+              backgroundColor: P.floatingPillBg,
               borderWidth: 1,
-              borderColor: 'rgba(148, 184, 240, 0.20)',
+              borderColor: P.border,
               ...webGlassStyle,
             }}
           >
-            <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: '#7DD3FC' }} />
-            <Text style={{ fontSize: 12, fontWeight: '600', color: C.textPrimary }}>{t('studio.orgAll')}</Text>
-            <Text style={{ fontSize: 11, color: C.textMuted }}>|</Text>
-            <Text style={{ fontSize: 11.5, color: C.textSecondary }}>{windowLabel || t('studio.panoramaWindowLabel')}</Text>
+            <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.cyan }} />
+            <Text style={{ fontSize: 12, fontWeight: '600', color: P.textBright }}>{t('studio.orgAll')}</Text>
+            <Text style={{ fontSize: 11, color: P.textMuted }}>|</Text>
+            <Text style={{ fontSize: 11.5, color: P.textSecondary }}>{windowLabel || t('studio.panoramaWindowLabel')}</Text>
           </View>
         )}
       </View>
@@ -1674,37 +1691,37 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   paddingHorizontal: 6,
                   paddingVertical: 2,
                   borderRadius: radius.mark,
-                  backgroundColor: 'rgba(56, 189, 248, 0.16)',
+                  backgroundColor: P.cyanSoft,
                   borderWidth: 1,
-                  borderColor: 'rgba(125, 211, 252, 0.34)',
+                  borderColor: P.cyanBorder,
                 }}
               >
-                <Text style={{ fontSize: 10, fontWeight: '600', color: '#BAE6FD' }}>
+                <Text style={{ fontSize: 10, fontWeight: '600', color: P.cyan }}>
                   {tierLabelOf(hoverSummary.orgLevel)}
                 </Text>
               </View>
               {hoverSummary.parentDisplayName && (
-                <Text numberOfLines={1} style={{ fontSize: 10.5, color: '#94A3B8', flexShrink: 1 }}>
+                <Text numberOfLines={1} style={{ fontSize: 10.5, color: P.textSecondary, flexShrink: 1 }}>
                   {t('studio.v4.parentPrefix', { name: hoverSummary.parentDisplayName })}
                 </Text>
               )}
             </View>
-            <Text style={{ fontSize: 11.5, fontWeight: '600', color: '#E2E8F0' }}>{hoverSummary.totalCount}</Text>
+            <Text style={{ fontSize: 11.5, fontWeight: '600', color: P.text }}>{hoverSummary.totalCount}</Text>
           </View>
 
           {/* Department Name */}
-          <Text numberOfLines={1} style={{ fontSize: 15, fontWeight: '600', color: '#F8FAFC' }}>
+          <Text numberOfLines={1} style={{ fontSize: 15, fontWeight: '600', color: P.textBright }}>
             {hoverSummary.displayName}
           </Text>
 
           {/* Commander + Grade Badge */}
           {hoverSummary.commanderMember && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Text style={{ fontSize: 11, color: '#94A3B8' }}>{t('studio.v4.commander')}</Text>
-            <Text numberOfLines={1} style={{ fontSize: 11.5, fontWeight: '600', color: '#E2E8F0', flexShrink: 1 }}>
+            <Text style={{ fontSize: 11, color: P.textSecondary }}>{t('studio.v4.commander')}</Text>
+            <Text numberOfLines={1} style={{ fontSize: 11.5, fontWeight: '600', color: P.text, flexShrink: 1 }}>
               {hoverSummary.commanderName}
             </Text>
             {(() => {
-              const gp = gradePillPalette(parseStudioGradeRank(hoverSummary.commanderGrade));
+              const gp = gradePillPalette(parseStudioGradeRank(hoverSummary.commanderGrade), P);
               return (
                 <View
                   style={{
@@ -1725,14 +1742,14 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           {/* Live Telemetry Row: Online / Working / Sub-squads / Active tasks & flows */}
           <View style={{ gap: 3, paddingTop: 2 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: '#34D399' }} />
-              <Text style={{ fontSize: 11, color: '#CBD5E1' }}>
+              <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.emerald }} />
+              <Text style={{ fontSize: 11, color: P.text }}>
                 {t('studio.v4.onlineBusy', { online: hoverSummary.onlineCount, working: hoverSummary.workingCount })}
               </Text>
               {hoverSummary.subTeams.length > 0 && (
                 <>
-                  <Text style={{ fontSize: 10, color: '#475569' }}>·</Text>
-                  <Text style={{ fontSize: 11, color: '#93C5FD' }}>
+                  <Text style={{ fontSize: 10, color: P.textMuted }}>·</Text>
+                  <Text style={{ fontSize: 11, color: P.blue }}>
                     {hoverSummary.orgLevel === 2
                       ? t('studio.v4.subGroupsCount', { count: hoverSummary.l3SubGroupCount })
                       : t('studio.v4.subSystemsCount', { count: hoverSummary.subTeams.length })}
@@ -1741,8 +1758,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               )}
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: '#38BDF8' }} />
-              <Text style={{ fontSize: 11, color: '#CBD5E1' }}>
+              <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.cyan }} />
+              <Text style={{ fontSize: 11, color: P.text }}>
                 {t('studio.v4.activeTasksCount', {
                   tasks: hoverSummary.activeTasks.length,
                   flows: hoverSummary.liveFlows.length,
@@ -1779,9 +1796,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   bottom: 54,
                   width: 300,
                   borderRadius: radius.surface,
-                  backgroundColor: 'rgba(7, 13, 27, 0.90)',
+                  backgroundColor: P.hubCardBg,
                   borderWidth: 1,
-                  borderColor: 'rgba(125, 211, 252, 0.28)',
+                  borderColor: P.cyanBorder,
                   overflow: 'hidden',
                   shadowColor: '#020617',
                   shadowOpacity: 0.65,
@@ -1796,9 +1813,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   bottom: 54,
                   maxHeight: drawerHeight,
                   borderRadius: radius.surface,
-                  backgroundColor: 'rgba(7, 13, 27, 0.92)',
+                  backgroundColor: P.hubCardBg,
                   borderWidth: 1,
-                  borderColor: 'rgba(125, 211, 252, 0.28)',
+                  borderColor: P.cyanBorder,
                   overflow: 'hidden',
                   ...webGlassStyle,
                 }
@@ -1811,7 +1828,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               paddingTop: short && !docked ? 3 : 10,
               paddingBottom: short && !docked ? 3 : 8,
               borderBottomWidth: 1,
-              borderBottomColor: 'rgba(148, 163, 184, 0.16)',
+              borderBottomColor: P.border,
               gap: 5,
             }}
           >
@@ -1822,12 +1839,12 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                     paddingHorizontal: 7,
                     paddingVertical: 2,
                     borderRadius: radius.mark,
-                    backgroundColor: 'rgba(56, 189, 248, 0.18)',
+                    backgroundColor: P.cyanSoft,
                     borderWidth: 1,
-                    borderColor: 'rgba(125, 211, 252, 0.36)',
+                    borderColor: P.cyanBorder,
                   }}
                 >
-                  <Text style={{ fontSize: 10, fontWeight: '600', color: '#BAE6FD' }}>
+                  <Text style={{ fontSize: 10, fontWeight: '600', color: P.cyan }}>
                     {tierLabelOf(drawerSummary.orgLevel)}
                   </Text>
                 </View>
@@ -1848,15 +1865,15 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   borderRadius: radius.pill,
                   alignItems: 'center',
                   justifyContent: 'center',
-                  backgroundColor: 'rgba(148, 163, 184, 0.14)',
+                  backgroundColor: P.border,
                 }}
               >
-                <Ionicons name="close" size={14} color="#CBD5E1" />
+                <Ionicons name="close" size={14} color={P.text} />
               </Pressable>
             </View>
 
             <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
-              <Text numberOfLines={1} style={{ fontSize: 18, fontWeight: '600', color: '#F8FAFC', flexShrink: 1 }}>
+              <Text numberOfLines={1} style={{ fontSize: 18, fontWeight: '600', color: P.textBright, flexShrink: 1 }}>
                 {drawerSummary.displayName}
               </Text>
               <Text style={{ fontSize: 12, fontWeight: '600', color: W.accent }}>
@@ -1884,7 +1901,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 borderRadius: radius.item,
                 backgroundColor: P.cardBg,
                 borderWidth: 1,
-                borderColor: 'rgba(148, 184, 240, 0.18)',
+                borderColor: P.border,
               }}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1 }}>
@@ -1894,17 +1911,17 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                     height: 8,
                     borderRadius: radius.pill,
                     backgroundColor: drawerSummary.commanderMember
-                      ? statusDotColor(classifyPanoramaStatus(drawerSummary.commanderMember))
-                      : '#93C5FD',
+                      ? statusDotColor(classifyPanoramaStatus(drawerSummary.commanderMember), P)
+                      : P.blue,
                   }}
                 />
                 <Text style={{ fontSize: 11, color: W.secondary }}>{t('studio.v4.commander')}</Text>
-                <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '600', color: '#F1F5F9', flexShrink: 1 }}>
+                <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '600', color: P.textBright, flexShrink: 1 }}>
                   {drawerSummary.commanderName}
                 </Text>
               </View>
               {(() => {
-                const gp = gradePillPalette(parseStudioGradeRank(drawerSummary.commanderGrade));
+                const gp = gradePillPalette(parseStudioGradeRank(drawerSummary.commanderGrade), P);
                 return (
                   <View
                     style={{
@@ -1955,10 +1972,10 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                           width: 5.5,
                           height: 5.5,
                           borderRadius: radius.pill,
-                          backgroundColor: st.workingCount > 0 ? '#34D399' : '#93C5FD',
+                          backgroundColor: st.workingCount > 0 ? P.emerald : P.blue,
                         }}
                       />
-                      <Text style={{ fontSize: 12, fontWeight: '600', color: '#E2E8F0' }}>{st.cleanName}</Text>
+                      <Text style={{ fontSize: 12, fontWeight: '600', color: P.text }}>{st.cleanName}</Text>
                       <Text style={{ fontSize: 11, color: W.accent }}>{st.subtreeCount}</Text>
                     </Pressable>
                   ))}
@@ -1977,15 +1994,15 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                       borderRadius: radius.item,
                       backgroundColor: P.cardBg,
                       borderWidth: 1,
-                      borderColor: 'rgba(56, 189, 248, 0.18)',
+                      borderColor: P.cyanSoft,
                       gap: 1.5,
                     }}
                   >
                     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                      <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '600', color: '#E2E8F0', flex: 1 }}>
+                      <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '600', color: P.text, flex: 1 }}>
                         {req.code ? `${req.code} · ${req.title}` : req.title}
                       </Text>
-                      {req.progressMeasured ? <Text style={{ fontSize: 11, fontWeight: '600', color: '#38BDF8' }}>{`${req.progressPct}%`}</Text> : null}
+                      {req.progressMeasured ? <Text style={{ fontSize: 11, fontWeight: '600', color: P.cyan }}>{`${req.progressPct}%`}</Text> : null}
                     </View>
                     {req.ownerLabel ? (
                       <Text numberOfLines={1} style={{ fontSize: 10, color: W.secondary }}>
@@ -2028,7 +2045,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 const st = classifyPanoramaStatus(m);
                 const gr = parseStudioGradeRank(m.grade) || (m.isCommander ? 4 : 1);
                 const gLabel = `D${Math.max(1, Math.min(4, gr))}`;
-                const gp = gradePillPalette(gr);
+                const gp = gradePillPalette(gr, P);
                 const activeRow = focusedMemberId === m.nodeId;
                 return (
                   <Pressable
@@ -2046,9 +2063,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                       paddingHorizontal: 8.5,
                       paddingVertical: 7,
                       borderRadius: radius.item,
-                      backgroundColor: activeRow ? 'rgba(56, 189, 248, 0.16)' : 'rgba(14, 24, 42, 0.56)',
+                      backgroundColor: activeRow ? P.cyanSoft : P.insetBg,
                       borderWidth: 1,
-                      borderColor: activeRow ? 'rgba(125, 211, 252, 0.42)' : 'rgba(148, 163, 184, 0.10)',
+                      borderColor: activeRow ? P.cyanBorder : P.border,
                     }}
                   >
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
@@ -2057,7 +2074,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                           width: 6,
                           height: 6,
                           borderRadius: radius.pill,
-                          backgroundColor: statusDotColor(st),
+                          backgroundColor: statusDotColor(st, P),
                         }}
                       />
                       <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '500', color: P.text, flexShrink: 1 }}>
@@ -2098,7 +2115,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 paddingVertical: 13,
                 paddingHorizontal: 14,
                 borderTopWidth: 1,
-                borderTopColor: 'rgba(148, 163, 184, 0.16)',
+                borderTopColor: P.border,
                 alignItems: 'center',
                 backgroundColor: P.cardElevatedBg,
               }}
@@ -2117,7 +2134,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         width: propW ?? '100%',
         ...(propH === undefined ? { flex: 1 } : { height: propH }),
         minHeight: 0,
-        backgroundColor: '#040812',
+        backgroundColor: P.canvasBg,
         overflow: 'hidden',
       }}
       onLayout={e => {
@@ -2147,14 +2164,14 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             paddingHorizontal: 11,
             height: 28,
             borderRadius: radius.pill,
-            backgroundColor: 'rgba(8, 15, 30, 0.84)',
+            backgroundColor: P.floatingPillBg,
             borderWidth: 1,
-            borderColor: 'rgba(125, 211, 252, 0.36)',
+            borderColor: P.cyanBorder,
             ...webGlassStyle,
           }}
         >
-          <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: '#7DD3FC' }} />
-          <Text style={{ fontSize: 11.5, color: '#F1F5F9' }}>
+          <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.cyan }} />
+          <Text style={{ fontSize: 11.5, color: P.textBright }}>
             {selectedStarA && !selection.nodeBId
               ? t('studio.pairHintSelectB', { name: selectedStarA.displayName })
               : baseFocus.matchedCount > 0
@@ -2178,9 +2195,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             paddingHorizontal: 11,
             height: 28,
             borderRadius: radius.pill,
-            backgroundColor: 'rgba(6, 12, 24, 0.72)',
+            backgroundColor: P.floatingPillBg,
             borderWidth: 1,
-            borderColor: 'rgba(148, 184, 240, 0.16)',
+            borderColor: P.border,
             ...webGlassStyle,
           }}
         >
@@ -2193,21 +2210,21 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                     width: dotSize,
                     height: dotSize,
                     borderRadius: radius.pill,
-                    backgroundColor: '#DCE8FA',
+                    backgroundColor: P.text,
                   }}
                 />
-                <Text style={{ fontSize: 10.5, fontWeight: '600', color: '#94A3B8' }}>{`D${g}`}</Text>
+                <Text style={{ fontSize: 10.5, fontWeight: '600', color: P.textSecondary }}>{`D${g}`}</Text>
               </View>
             );
           })}
-          <Text style={{ fontSize: 10, color: '#334155' }}>|</Text>
+          <Text style={{ fontSize: 10, color: P.borderBright }}>|</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-            <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: '#34D399' }} />
-            <Text style={{ fontSize: 10.5, color: '#94A3B8' }}>{t('studio.nodeWorkingLive')}</Text>
+            <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: P.emerald }} />
+            <Text style={{ fontSize: 10.5, color: P.textSecondary }}>{t('studio.nodeWorkingLive')}</Text>
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-            <View style={{ width: 10, height: 1.8, borderRadius: radius.inline, backgroundColor: '#38BDF8' }} />
-            <Text style={{ fontSize: 10.5, color: '#94A3B8' }}>{t('studio.v4.legendInteract')}</Text>
+            <View style={{ width: 10, height: 1.8, borderRadius: radius.inline, backgroundColor: P.cyan }} />
+            <Text style={{ fontSize: 10.5, color: P.textSecondary }}>{t('studio.v4.legendInteract')}</Text>
           </View>
         </View>
       )}
@@ -2237,14 +2254,14 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               height: 36,
               paddingHorizontal: 11,
               borderRadius: radius.pill,
-              backgroundColor: 'rgba(14, 34, 64, 0.88)',
+              backgroundColor: P.cardElevatedBg,
               borderWidth: 1,
-              borderColor: 'rgba(125, 211, 252, 0.44)',
+              borderColor: P.cyanBorder,
               ...webGlassStyle,
             }}
           >
-            <Ionicons name="scan-outline" size={16} color="#7DD3FC" />
-            <Text style={{ fontSize: 11.5, fontWeight: '600', color: '#E0F2FE' }}>{t('studio.panoramaResetView')}</Text>
+            <Ionicons name="scan-outline" size={16} color={P.cyan} />
+            <Text style={{ fontSize: 11.5, fontWeight: '600', color: P.cyan }}>{t('studio.panoramaResetView')}</Text>
           </Pressable>
         )}
 
@@ -2256,9 +2273,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             height: 36,
             paddingHorizontal: 4,
             borderRadius: radius.pill,
-            backgroundColor: 'rgba(6, 12, 24, 0.78)',
+            backgroundColor: P.floatingPillBg,
             borderWidth: 1,
-            borderColor: 'rgba(148, 184, 240, 0.18)',
+            borderColor: P.border,
             ...webGlassStyle,
           }}
         >
@@ -2270,11 +2287,11 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             onPress={() => stepZoom(1 / 1.25)}
             style={{ width: 34, height: 34, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' }}
           >
-            <Ionicons name="remove" size={16} color={camera.zoom <= PANORAMA_3D_ZOOM_MIN ? '#64748B' : '#CBD5E1'} />
+            <Ionicons name="remove" size={16} color={camera.zoom <= PANORAMA_3D_ZOOM_MIN ? P.textMuted : P.text} />
           </Pressable>
           <Pressable testID="panorama-fit" accessibilityRole="button" accessibilityLabel={t('studio.canvasZoomFit')}
             onPress={resetToFullPanorama} style={{ minHeight: 34, alignItems: 'center', justifyContent: 'center' }}>
-            <Text testID="panorama-zoom-stage" style={{ fontSize: 12, fontVariant: ['tabular-nums'], fontWeight: '600', color: '#CBD5E1', paddingHorizontal: 5 }}>
+            <Text testID="panorama-zoom-stage" style={{ fontSize: 12, fontVariant: ['tabular-nums'], fontWeight: '600', color: P.text, paddingHorizontal: 5 }}>
               {located ? t('studio.v4.zoomInLabel', { zoom: zoomText }) : zoomStageLabel}
             </Text>
           </Pressable>
@@ -2286,7 +2303,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             onPress={() => stepZoom(1.25)}
             style={{ width: 34, height: 34, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' }}
           >
-            <Ionicons name="add" size={16} color={camera.zoom >= PANORAMA_3D_ZOOM_MAX ? '#64748B' : '#CBD5E1'} />
+            <Ionicons name="add" size={16} color={camera.zoom >= PANORAMA_3D_ZOOM_MAX ? P.textMuted : P.text} />
           </Pressable>
         </View>
       </View>
@@ -2306,7 +2323,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           pointerEvents="none"
           style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}
         >
-          <Text testID="panorama-empty" style={{ fontSize: 13, color: C.textSecondary }}>
+          <Text testID="panorama-empty" style={{ fontSize: 13, color: P.textSecondary }}>
             {t('studio.panoramaEmpty')}
           </Text>
         </View>

@@ -1,3 +1,5 @@
+import { useStudioPalette, useStudioStyles } from './studio-appearance';
+import type { StudioPalette } from './studio-palette';
 import { useState } from 'react';
 import { FlatList, Modal, Pressable, StyleSheet, View } from 'react-native';
 import { withBasePadding } from './modal-safe-area';
@@ -6,15 +8,16 @@ import { Ionicons } from './icons';
 import { Text } from './ui-text';
 import { radius, weight } from './theme';
 import { useTranslation } from './i18n-react';
-import { STUDIO_PALETTE as P } from './studio-palette';
 import type { ObservedExecution } from './execution-counts';
 import './i18n-execution-counts';
 import './i18n-studio';
 
-const W = P.workspace;
 export function StudioExecutionCount({ value, team, onNode }: {
   value: ObservedExecution; team: string | null; onNode: (id: string) => void;
 }) {
+  const P = useStudioPalette();
+  const W = P.workspace;
+  const s = useStudioStyles(makeStyles);
   const { t } = useTranslation();
   const safe = useModalSafePadding('overlay');
   const [open, setOpen] = useState(false);
@@ -83,18 +86,21 @@ export function StudioExecutionCount({ value, team, onNode }: {
   </>;
 }
 
-const s = StyleSheet.create({
-  button: { height: 29, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: P.cardElevatedBg,
-    borderColor: W.line, borderWidth: 1 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(3,7,14,0.64)' },
-  dialog: { width: '100%', maxWidth: 432, maxHeight: '84%', padding: 18, gap: 14, borderRadius: radius.surface,
-    backgroundColor: P.cardBg, borderColor: W.line, borderWidth: 1 },
-  title: { fontSize: 18, color: P.text, fontWeight: weight.strong },
-  caption: { fontSize: 12, lineHeight: 17, color: W.secondary },
-  tabular: { fontWeight: weight.strong, fontVariant: ['tabular-nums'] },
-  close: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  summary: { paddingHorizontal: 12, paddingVertical: 14, borderRadius: radius.control, backgroundColor: P.panelBg },
-  member: { minHeight: 46, borderBottomColor: W.line, borderBottomWidth: StyleSheet.hairlineWidth },
-  track: { width: '23%', backgroundColor: W.line, borderRadius: radius.pill, overflow: 'hidden' },
-});
+function makeStyles(P: StudioPalette) {
+  const W = P.workspace;
+  return StyleSheet.create({
+    button: { height: 29, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: P.cardElevatedBg,
+      borderColor: W.line, borderWidth: 1 },
+    row: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+    center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(3,7,14,0.64)' },
+    dialog: { width: '100%', maxWidth: 432, maxHeight: '84%', padding: 18, gap: 14, borderRadius: radius.surface,
+      backgroundColor: P.cardBg, borderColor: W.line, borderWidth: 1 },
+    title: { fontSize: 18, color: P.text, fontWeight: weight.strong },
+    caption: { fontSize: 12, lineHeight: 17, color: W.secondary },
+    tabular: { fontWeight: weight.strong, fontVariant: ['tabular-nums'] },
+    close: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+    summary: { paddingHorizontal: 12, paddingVertical: 14, borderRadius: radius.control, backgroundColor: P.panelBg },
+    member: { minHeight: 46, borderBottomColor: W.line, borderBottomWidth: StyleSheet.hairlineWidth },
+    track: { width: '23%', backgroundColor: W.line, borderRadius: radius.pill, overflow: 'hidden' },
+  });
+}
