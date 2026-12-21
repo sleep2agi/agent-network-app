@@ -62,6 +62,14 @@ function speechStub({ asyncVoices = false, presetVoice = '' } = {}) {
     },
   });
   window.__routeOverride = (url) => {
+    if (url.pathname === '/api/voice/models') return {
+      ok: true, network_id: 'net-sweep', channel: 'asr', revision: 'rev', text: '检查构建。',
+    };
+    if (url.pathname === '/api/voice/tasks') return { ok: true, task_id: 'voice-6555' };
+    if (url.pathname === '/api/tasks/voice-6555') return { task: {
+      task_id: 'voice-6555', network_id: 'net-sweep', from_name: 'tester',
+      to_name: '示例-A', to_node_id: 'n_sweep_a', status: 'replied', result: '构建通过。',
+    } };
     if (url.pathname === '/api/voice/config') {
       return {
         ok: true, enabled: false, configured: false, voice_tasks_v1: true, network_id: 'net-sweep',
@@ -144,6 +152,10 @@ async function testCallOutputLabel(presetVoice, expectedLabel, expectedUri, tag)
       const g = ac.createGain();
       g.gain.value = 0;
       osc.connect(g); g.connect(dest); osc.start();
+      window.sayLine = () => {
+        g.gain.setValueAtTime(0.4, ac.currentTime);
+        g.gain.setValueAtTime(0, ac.currentTime + 0.4);
+      };
       return dest.stream;
     };
   });
@@ -156,9 +168,14 @@ async function testCallOutputLabel(presetVoice, expectedLabel, expectedUri, tag)
   await panel.getByText(expectedLabel).waitFor({ timeout: 5000 });
   if (out) await page.screenshot({ path: `${out}/call-${tag}.png` });
   await page.getByTestId('call-start').click();
+  // Connection and dispatch are quiet. Verify the selected voice on the reply.
+  await page.getByTestId('call-hangup').waitFor();
+  await page.evaluate(() => window.sayLine());
   await page.waitForFunction(() => window.__voice6555Spoken.length >= 1, null, { timeout: 10000 });
   const first = await page.evaluate(() => window.__voice6555Spoken[0]);
+  assert.equal(first.text, '构建通过。');
   assert.equal(first.voiceURI, expectedUri);
+  await page.getByTestId('call-hangup').click();
   assert.deepEqual(errors, []);
   await ctx.close();
   console.log('PASS call-' + tag);

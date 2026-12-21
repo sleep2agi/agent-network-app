@@ -57,8 +57,11 @@ assert.equal(live.pending, '', 'discard the tail even after the session reset');
 await input('看'.repeat(4001));
 assert.equal(call.canConfirm(), false);
 assert.equal(live.caption, t('call.overLimit'));
+assert.equal(live.sendAt, undefined);
 call.dismiss();
+call.setManual(true);
 await input('删除备份');
+assert.equal(live.sendAt, undefined);
 await input('确认发送');
 assert.equal(submits.length, 0, 'screen confirmation required');
 call.dismiss();
@@ -73,7 +76,7 @@ await input('进度');
 assert.equal(live.task?.id, 'task');
 await input('只看最新一次');
 await call.confirm();
-assert.equal(submits.length, 1, 'follow-up cannot start a second task');
+assert.deepEqual(submits, ['检查构建', '只看最新一次'], 'without steer the follow-up is a normal task');
 call.dismiss();
 call.mute();
 await input('不要记录');
@@ -84,7 +87,7 @@ await input('挂断后不许投递');
 call.close();
 completion?.('确认发送');
 await Promise.resolve();
-assert.equal(submits.length, 1);
+assert.equal(submits.length, 2);
 assert.equal(stops, 2, 'one oversized utterance and one unfinished on hangup');
 console.log('PASS call: capture, command review, playback, task identity, lost ack, control and hangup');
 
@@ -107,6 +110,7 @@ const dictate = async (text: string) => {
   await new Promise(resolve => setTimeout(resolve, 0));
 };
 retry.feed(signal(1, 0), 16000, 1);
+retry.setManual(true);
 retry.retake();
 assert.equal(live.retake, undefined);
 delayed = false;
@@ -149,7 +153,7 @@ for (rejectAsr of [true, false]) {
   assert.equal(live.retake, 'failed');
   assert.equal(retry.canConfirm(), true);
 }
-for (const words of ['挂断', '确认发送', '取消', '删除草稿']) {
+for (const words of ['挂断', '确认发送', '删除草稿']) {
   retry.retake();
   await dictate(words);
   assert.equal(live.pending, words);
@@ -199,6 +203,7 @@ assert.equal(controls[0].operation, 'steer');
 assert.equal(controls[0].text, '只看最新一次。');
 assert.equal(controls[0].turn_id, 'a');
 assert.equal(live.caption, t('call.added'));
+assert.deepEqual(spoken, [], 'no welcome, review, acknowledgement or progress speech');
 const beforeReview = spoken.length;
 for (let i = 0; i < 2; i++) {
   owned.requestStop(owned.tasks.current);
@@ -239,8 +244,8 @@ current = { ...current, turn_id: 'c' };
 await owned.tasks.check(false);
 await say('看最近十次');
 assert.equal(live.followUp?.turnId, 'b');
-assert.equal(owned.canConfirm(), false);
-await owned.confirm();
+assert.equal(owned.canConfirm(), true);
+assert.equal(owned.steerTarget(), undefined);
 assert.equal(controls.length, 3, 'never steer a new turn with a replacement');
 owned.dismiss();
 delayed = true;
@@ -250,15 +255,14 @@ await owned.tasks.check(false);
 completion?.('只看最新一次');
 await Promise.resolve();
 assert.equal(live.pending, '只看最新一次');
-assert.equal(owned.canConfirm(), false);
+assert.equal(owned.canConfirm(), true);
 await owned.confirm();
-assert.equal(activeSends, 1, 'a late transcript is never a fresh task');
+assert.equal(activeSends, 2, 'the previous turn finished during recognition, send a new task');
 assert.equal(controls.length, 3);
 owned.close();
 console.log('PASS call: turn-bound steering, tap-only stop, no duplicate or stale controls');
 
-// Reconciliation can complete after a follow-up starts speaking. Its transcript
-// still belongs to the old request, even if that request is now finished.
+// Late reconciliation must not prevent a distinct follow-up or repeat the old request.
 let attempts = 0;
 const uncertain = new CallSession(target, speech, { ...transport,
   send: async () => { attempts++; throw Error('connection lost'); },
@@ -276,9 +280,9 @@ assert.deepEqual(uncertain.outcome, { state: 'reply', taskId: 'task', nodeId: 'a
 completion?.('只看最后一条');
 await Promise.resolve();
 assert.equal(live.pending, '只看最后一条');
-assert.equal(uncertain.canConfirm(), false);
+assert.equal(uncertain.canConfirm(), true);
 await uncertain.confirm();
-assert.equal(attempts, 1);
+assert.equal(attempts, 2);
 uncertain.close();
 
 // Never display another recipient's task, even when the Hub returned the same ID.
@@ -335,8 +339,12 @@ for (const aec of [false, true]) {
       playing();
       await new Promise(resolve => abort.addEventListener('abort', () => { aborted = true; resolve(null); }));
     },
-  }, transport, { end: () => {}, lost: () => assert.fail(), show: view => { live = view; }, refresh: () => {} }, aec);
+  }, { ...transport, inspect: async () => ({ task: { ...row, status: 'replied', result: '已完成。' }, diagnostic: null }) },
+  { end: () => {}, lost: () => assert.fail(), show: view => { live = view; }, refresh: () => {} }, aec);
   duplex.feed(signal(1, 0), 16000, 1);
+  assert.equal(live.output, 'idle');
+  await duplex.tasks.submit('检查日志');
+  await duplex.tasks.check(false);
   assert.equal(live.output, 'speaking');
   duplex.feed(signal(8), 16000, 1);
   assert.equal(listening, aec ? 1 : 0);
@@ -349,7 +357,8 @@ console.log('PASS call: late reconciliation, echo gate, barge-in and actual play
 // The effective route may change mid-word. Never combine frames from two
 // routes, leave a disabled mic off, and keep the existing task untouched.
 for (const mode of ['tap', 'route', 'mute']) {
-  let starts = 0, aborted = 0, sends = 0;
+  let starts = 0, aborted = 0;
+  const sends: string[] = [];
   const session = new CallSession(target, {
     ...speech,
     listen: () => {
@@ -360,10 +369,16 @@ for (const mode of ['tap', 'route', 'mute']) {
       playing();
       await new Promise<void>(resolve => abort.addEventListener('abort', () => { aborted++; resolve(); }));
     },
-  }, { ...transport, send: async () => { sends++; throw Error('unexpected send'); } },
+  }, { ...transport,
+    send: async text => { sends.push(text); return { ok: true, task_id: 'task' }; },
+    inspect: async () => ({ task: { ...row, status: 'replied', result: '已完成。' }, diagnostic: null }),
+  },
   { end: () => {}, lost: () => assert.fail(), show: view => { live = view; }, refresh: () => {} }, false);
   try {
     session.feed(signal(1, 0), 16000, 1, true);
+    await session.tasks.submit('之前的任务');
+    await session.tasks.check(false);
+    assert.equal(live.output, 'speaking');
     session.feed(signal(6), 16000, 1, true);
     session.feed(signal(50), 16000, 1, false);
     assert.equal(live.handsFree, false);
@@ -388,15 +403,109 @@ for (const mode of ['tap', 'route', 'mute']) {
     session.feed(signal(29, 0), 16000, 1);
     await Promise.resolve();
     assert.equal(live.pending, '检查日志');
+    session.replay();
+    assert.equal(live.output, 'speaking');
     session.talkNow();
     session.feed(signal(10), 16000, 1);
     session.feed(signal(28, 0), 16000, 1);
     await Promise.resolve();
     assert.equal(starts, 2);
-    assert.equal(sends, 0, 'a cut playback must not approve a pending task');
+    assert.deepEqual(sends, ['之前的任务'], 'a cut playback must not approve a pending task');
+    assert.equal(live.sendAt, undefined);
     assert.equal(live.pending, '检查日志');
   } finally {
     session.close();
   }
 }
 console.log('PASS call: route changes, instant tap, mute and interrupted confirmation');
+
+// Real audio gate and grace timer. A non-steer worker can finish either
+// request first. Its older receipt must never replace the latest subject.
+let phrase = '', ticket = 0, completed = 0, refreshes = 0;
+const sent: string[] = [], answers: string[] = [];
+let finishAnswer!: () => void;
+const auto = new CallSession(target, { ...speech,
+  listen: () => ({ push() {}, cancel() {}, finish: async () => phrase }),
+  speak: (text, _signal, playing) => new Promise<void>(resolve => {
+    answers.push(text); playing(); finishAnswer = resolve;
+  }),
+}, {
+  ...transport, requestId: () => String(++ticket),
+  send: async (text, id) => { sent.push(text); return { ok: true, task_id: id, queued: id !== '1' }; },
+  inspect: async id => ({ task: { ...row, meta_json: undefined, task_id: id,
+    status: Number(id) <= completed ? 'replied' : 'running',
+    result: Number(id) <= completed ? '任务' + id + '完成。' : undefined }, diagnostic: null }),
+}, { end: () => auto.close(), lost: () => assert.fail(), show: v => { live = v; }, refresh: () => { refreshes++; } }, true);
+const wait = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
+const speakLine = async (text: string) => {
+  phrase = text;
+  auto.feed(signal(12), 16000, 1);
+  auto.feed(signal(40, 0), 16000, 1);
+  await wait();
+};
+auto.feed(signal(1, 0), 16000, 1);
+await speakLine('丢弃我');
+auto.dismiss();
+assert.equal(live.sendAt, undefined);
+await speakLine('这句要替换');
+auto.retake();
+assert.equal(live.sendAt, undefined);
+await speakLine('试试取消');
+assert.ok(live.sendAt);
+await speakLine('不用发了。');
+assert.equal(live.pending, '');
+const first = '呃，你看看现在整个项目的情况是什么样子啊？';
+await speakLine(first);
+assert.ok(live.sendAt && live.sendAt <= Date.now() + 1500);
+await wait(450);
+auto.feed(signal(12), 16000, 1);
+assert.equal(live.sendAt, undefined, 'speech onset suspends the timer before the next final transcript');
+await wait(1150);
+assert.deepEqual(sent, []);
+phrase = '包括今天的进展。';
+auto.feed(signal(40, 0), 16000, 1);
+await wait(1600);
+assert.deepEqual(sent, [first + '\n' + phrase]);
+assert.deepEqual(answers, []);
+await speakLine('再查另一个分支。');
+assert.ok(auto.canConfirm() && live.sendAt && !auto.steerTarget());
+await wait(1600);
+assert.deepEqual(sent, [first + '\n包括今天的进展。', '再查另一个分支。']);
+assert.equal(auto.outcome?.state, 'queued');
+assert.deepEqual(answers, []);
+completed = 2;
+await auto.tasks.check(false);
+assert.deepEqual(answers, ['任务1完成。']);
+finishAnswer();
+await wait();
+assert.deepEqual(answers, ['任务1完成。', '任务2完成。']);
+assert.equal(live.task?.id, '2');
+assert.equal(refreshes, 4);
+assert.equal(auto.tasks.busy, false);
+finishAnswer();
+await wait(140);
+// A queued second answer must not take the mic back immediately after Talk.
+await auto.tasks.submit('查第三项');
+await auto.tasks.submit('查第四项');
+completed = 4;
+await auto.tasks.check(false);
+assert.equal(answers.at(-1), '任务3完成。');
+auto.talkNow();
+await wait();
+assert.equal(live.output, 'idle');
+auto.feed(signal(12), 16000, 1, false);
+await wait(1550);
+assert.equal(live.input, 'capturing');
+assert.equal(answers.length, 3);
+phrase = '取消';
+auto.feed(signal(40, 0), 16000, 1);
+await wait();
+assert.equal(answers.at(-1), '任务4完成。');
+finishAnswer();
+await wait(350);
+await speakLine('挂断前这一句不能发。');
+assert.ok(live.sendAt);
+auto.close();
+await wait(1550);
+assert.equal(sent.length, 4);
+console.log('PASS call: hands-free debounce, cancellation, simultaneous replies and hangup');

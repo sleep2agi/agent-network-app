@@ -1,4 +1,4 @@
-import { callCommand, callDelivery, voiceConfirmationAllowed, type CallDelivery, type CallExit } from './agent-call';
+import { callCommand, voiceConfirmationAllowed, type CallExit } from './agent-call';
 import { CallAudioGate } from './call-audio';
 import type { CallRecognition, CallSpeech } from './call-media';
 import { CallTasks, type CallReceipt, type CallTarget, type CallTransport } from './call-tasks';
@@ -20,8 +20,8 @@ export type LiveView = {
   playbackFailed: boolean;
   task?: CallReceipt;
   taskTitle?: string;
-  // null = the person started speaking before the previous send was
-  // reconciled. Never promote those words into an unrelated new request.
+  manual: boolean;
+  sendAt?: number;
   followUp?: CallReceipt | null;
   stopTarget?: CallReceipt;
   uncertain: boolean;
@@ -29,7 +29,7 @@ export type LiveView = {
 
 export const initialLive: LiveView = {
   since: 0, muted: false, quiet: false, input: 'listening', output: 'idle',
-  caption: '', heard: '', pending: '', playbackFailed: false, uncertain: false,
+  caption: '', heard: '', pending: '', manual: false, playbackFailed: false, uncertain: false,
 };
 
 type Events = {
@@ -48,6 +48,10 @@ export class CallSession {
   private playback?: AbortController;
   private quietUntil = 0;
   private lastReply = '';
+  private replies: string[] = [];
+  private resumeReplies?: ReturnType<typeof setTimeout>;
+  private grace?: ReturnType<typeof setTimeout>;
+  private dispatch = 0;
   private atStart?: CallReceipt | null;
   private closed = false;
   private interrupted = false;
@@ -59,6 +63,7 @@ export class CallSession {
   private exit?: CallExit;
 
   get outcome() { return this.exit; }
+  get canReplay() { return !!this.lastReply; }
 
   constructor(private target: CallTarget, private speech: CallSpeech, net: CallTransport, private events: Events,
     private echoCancellation: boolean, mic?: string, device?: string) {
@@ -69,9 +74,9 @@ export class CallSession {
     }, 1000);
     this.gate = new CallAudioGate({
       begin: () => {
-        // Capture at speech onset. The task may finish or move to a different
-        // turn while ASR is still running. Never re-target those words.
-        this.atStart = this.tasks.busy ? (this.tasks.current ?? null) : undefined;
+        this.pauseSend();
+        // A turn that changes during recognition may only get a new task.
+        this.atStart = this.tasks.busy && !this.tasks.current?.terminal ? (this.tasks.current ?? null) : undefined;
         this.interrupted = !!this.playback || this.tappedDuringPlayback;
         this.tappedDuringPlayback = false;
         this.cut(false);
@@ -89,49 +94,25 @@ export class CallSession {
         this.tell(t('call.tooLong'));
       },
     });
-    // Keep only execution evidence, never another copy of replies. CallTasks
-    // verifies the request, sender and recipient before firing receipt().
-    const evidence = new Map<string, CallDelivery>();
-    let queued = false;
-    this.tasks = new CallTasks(target, {
-      ...net,
-      send: async (...args) => {
-        this.exit = { state: 'unverified' };
-        evidence.clear();
-        const ack = await net.send(...args);
-        queued = !!ack.queued;
-        return ack;
-      },
-      inspect: async id => {
-        const lookup = await net.inspect(id);
-        if (lookup.task) evidence.set(id, callDelivery(lookup.task, lookup.diagnostic));
-        return lookup;
-      },
-      recent: async () => {
-        const rows = await net.recent();
-        evidence.clear();
-        for (const row of rows) {
-          // A duplicate ID cannot uniquely identify a result on this page.
-          if (row.task_id) evidence.set(row.task_id, evidence.has(row.task_id) ? 'submitted' : callDelivery(row));
-        }
-        return rows;
-      },
-    }, {
+    this.tasks = new CallTasks(target, net, {
+      posting: () => { this.exit = { state: 'unverified' }; },
+      earlierReply: text => this.queueReply(text),
       refresh: events.refresh,
       issue: key => {
         if (key === 'declined') this.exit = undefined;
-        if (key === 'uncertain') this.patch({ uncertain: true, pending: '' });
+        if (key === 'uncertain') this.patch({ uncertain: true });
         this.tell(t('call.' + key));
       },
       receipt: (task, announce) => {
         this.exit = { nodeId: target.nodeId, taskId: task.id,
-          state: evidence.get(task.id) ?? (queued ? 'queued' : 'submitted') };
+          state: task.delivery ?? 'submitted' };
         const text = task.result || task.status;
         const stopChanged = !!this.view.stopTarget && !this.tasks.controls(this.view.stopTarget);
         const updateCaption = this.view.task?.status === this.view.caption && !this.view.pending;
+        const firstResult = task.terminal && !this.view.task?.terminal;
         this.patch({ task, uncertain: false, ...(updateCaption && { caption: text }),
           ...(stopChanged && { stopTarget: undefined }) });
-        if (task.terminal) this.lastReply = text;
+        if (firstResult && task.result) this.queueReply(task.result);
         if (stopChanged && !task.terminal) {
           this.tell(t('call.controlExpired'));
           return;
@@ -146,6 +127,7 @@ export class CallSession {
     if (this.closed) return;
     this.view = { ...this.view, ...next };
     this.events.show(this.view);
+    if (this.replies.length) queueMicrotask(() => this.playNext());
   }
 
   feed = (pcm: Int16Array, rate: number, channels: number, aec = this.echoCancellation) => {
@@ -159,8 +141,7 @@ export class CallSession {
     if (this.first) {
       this.first = false;
       this.patch({ since: this.lastFrame });
-      this.tell(t('call.welcome', { name: this.target.alias }));
-      return;
+      this.tell(t('call.welcome'));
     }
     if (this.view.muted || this.view.input === 'recognizing' || this.view.input === 'sending') return;
     if (this.lastFrame < this.quietUntil || (!this.echoCancellation && this.view.output === 'speaking')) return;
@@ -180,7 +161,8 @@ export class CallSession {
       // A retake is dictation, even if the new words are “confirm send” or
       // “hang up”. Keep the original task/turn binding through recognition.
       if (this.replacing) {
-        if (text) this.review(text, this.view.followUp);
+        if (callCommand(text) === 'cancel') this.cancelRetake();
+        else if (text) this.review(text, this.view.followUp);
         else this.cancelRetake(true);
       } else if (text) this.onFinal(text, this.atStart);
       else this.patch({ caption: t('call.unheard') });
@@ -210,14 +192,14 @@ export class CallSession {
       case 'stopTask': this.requestStop(during ?? undefined, 'voice'); return;
       case 'cancel': this.dismiss(); return;
       case 'confirm':
-        if (!this.view.pending || this.interrupted || !voiceConfirmationAllowed(this.view.pending)) {
+        if (!this.view.pending || this.interrupted || (this.view.manual && !voiceConfirmationAllowed(this.view.pending))) {
           this.tell(t(this.view.pending ? 'call.tapReview' : 'call.nothing')); return;
         }
         void this.confirm(); return;
     }
-    if (this.view.uncertain) { this.tell(t('call.uncertain')); return; }
     const pending = [this.view.pending, text].filter(Boolean).join('\n');
-    this.review(pending, this.view.pending ? this.view.followUp : during);
+    this.review(pending, this.view.pending ? this.view.followUp :
+      during === null ? this.tasks.current ?? null : during);
   }
 
   private get replacing() { return this.view.retake === 'active'; }
@@ -225,6 +207,7 @@ export class CallSession {
   retake() {
     const { pending, input, muted, stopTarget } = this.view;
     if (this.closed || !pending || input !== 'listening' || muted || stopTarget || this.replacing) return;
+    this.pauseSend();
     this.cut();
     this.gate.reset();
     this.patch({ retake: 'active', playbackFailed: false });
@@ -238,28 +221,52 @@ export class CallSession {
     this.patch({ retake: failed ? 'failed' : undefined });
   }
 
+  setManual(manual: boolean) {
+    this.pauseSend();
+    this.patch({ manual });
+  }
+
+  private pauseSend() {
+    clearTimeout(this.grace);
+    if (this.view.sendAt) this.patch({ sendAt: undefined });
+  }
+
   private review(pending: string, followUp?: CallReceipt | null) {
+    this.pauseSend();
     this.patch({ pending, followUp, retake: undefined });
-    if (!this.speech.canSend) this.tell(t('call.legacy'));
-    else if (pending.length > (followUp ? 1200 : 4000)) this.tell(t('call.overLimit'));
-    else if (!this.canConfirm()) this.tell(t('call.held'));
-    else this.tell(t(voiceConfirmationAllowed(pending) ? 'call.askConfirm' : 'call.tapReview'));
+    if (!this.speech.canSend) return this.tell(t('call.legacy'));
+    if (pending.length > 4000) return this.tell(t('call.overLimit'));
+    // Only a final, non-command transcript can start an automatic send.
+    // In particular a literal control phrase dictated in a retake stays put.
+    if (this.view.manual || callCommand(pending) !== 'text') return;
+    this.patch({ sendAt: Date.now() + 1500 });
+    this.grace = setTimeout(() => { void this.confirm(); }, 1500);
   }
 
   canConfirm() {
-    const { pending, followUp, stopTarget, uncertain } = this.view;
-    return !this.closed && !this.replacing && this.speech.canSend && followUp !== null && !!pending && !stopTarget && !uncertain &&
-      (followUp ? this.tasks.controls(followUp) && pending.length <= 1200 : !this.tasks.busy && pending.length <= 4000);
+    const { pending, stopTarget } = this.view;
+    return !this.closed && !this.replacing && this.speech.canSend && !!pending && !stopTarget && pending.length <= 4000;
+  }
+
+  steerTarget() {
+    const { followUp, pending } = this.view;
+    const current = this.tasks.current;
+    if (!followUp || pending.length > 1200 || current?.id !== followUp.id) return;
+    // A first poll can supply the turn ID after the acknowledgement. Once
+    // known, never transfer the utterance to a different turn.
+    const target = followUp.turnId ? followUp : current;
+    if (this.tasks.controls(target)) return target;
   }
 
   requestStop(target: CallReceipt | undefined, source: 'tap' | 'voice' = 'tap') {
     if (this.view.input !== 'listening' || this.closed || this.replacing) return;
+    this.pauseSend();
     if (!target || !this.tasks.controls(target)) { this.tell(t('call.stopInChat')); return; }
     // A tap opens an accessible confirmation on screen. Synthesizing every
     // open/cancel competes with the actual result for the Hub's speech slot.
     this.cut();
     this.patch({ stopTarget: target, caption: t('call.stopReview'), playbackFailed: false });
-    if (source === 'voice') this.tell(t('call.stopReview'));
+    if (source === 'voice') this.tell(t('call.stopReview'), true);
   }
 
   cancelStop() {
@@ -278,12 +285,21 @@ export class CallSession {
   private async control(target: CallReceipt, op: 'steer' | 'interrupt') {
     this.cut();
     this.gate.reset();
-    this.patch({ input: 'sending', stopTarget: undefined, caption: t('call.sending') });
-    const result = await this.tasks.control(target, op, op === 'steer' ? this.view.pending : '');
-    if (this.closed) return;
+    const dispatch = ++this.dispatch;
+    const words = op === 'steer' ? this.view.pending : '';
+    this.patch({ input: words ? 'listening' : 'sending', stopTarget: undefined, caption: t('call.sending'),
+      ...(words && { pending: '', followUp: undefined }) });
+    const result = await this.tasks.control(target, op, words);
+    if (this.closed || dispatch !== this.dispatch) return;
     // An uncertain acknowledgement can mean the worker already received this
     // instruction. Do not leave a one-tap duplicate ready to send.
-    this.patch({ input: 'listening', ...(op === 'steer' && result !== 'changed' && { pending: '', followUp: undefined }) });
+    if (op === 'interrupt') this.patch({ input: 'listening' });
+    if (words && result === 'changed' && !this.view.pending && this.view.input === 'listening') {
+      // A definite refusal leaves a regular send available. Never retry an
+      // ambiguous control, or steer into a different turn.
+      this.patch({ pending: words, followUp: null });
+      if (this.view.task?.terminal) return this.confirm();
+    }
     // A completed task may have already supplied the final caption and audio.
     // The later control receipt is weaker evidence and must not cut it off.
     if (this.view.task?.terminal) return;
@@ -296,28 +312,44 @@ export class CallSession {
     void this.tasks.check(false);
   }
 
-  async confirm() {
-    const { pending, input, followUp } = this.view;
-    if (this.closed || this.replacing || !pending || input !== 'listening' || !this.speech.current()) return;
-    if (!this.canConfirm()) { this.tell(t('call.held')); return; }
-    if (followUp) return this.control(followUp, 'steer');
+  async confirm(): Promise<void> {
+    const { pending, input } = this.view;
+    if (!this.canConfirm() || input !== 'listening' || !this.speech.current()) return;
+    this.pauseSend();
+    const target = this.steerTarget();
+    if (target) return this.control(target, 'steer');
     this.cut();
     this.gate.reset();
-    this.lastReply = '';
-    this.exit = undefined;
+    const dispatch = ++this.dispatch;
     // The stop prompt needs the original instruction even after an amendment.
     const words = Array.from(pending.trim().replace(/\s+/g, ' '));
     const taskTitle = words.length > 85 ? words.slice(0, 84).join('') + '…' : words.join('');
-    this.patch({ task: undefined, taskTitle, input: 'sending', caption: t('call.sending') });
+    // Free the microphone for the next utterance even while the Hub is
+    // acknowledging this one. A late response never overwrites a new draft.
+    this.patch({ task: undefined, taskTitle, pending: '', followUp: undefined, uncertain: false, caption: t('call.sending') });
     const result = await this.tasks.submit(pending);
-    if (this.closed) return;
-    this.patch({ input: 'listening', pending: result === 'rejected' ? pending : '' });
+    if (this.closed || dispatch !== this.dispatch) return;
+    if (result === 'busy') this.tell(t('call.uncertain'));
+    if (result === 'rejected' && !this.view.pending) this.patch({ pending });
   }
 
-  private tell(text: string) {
+  private queueReply(text: string) {
+    this.lastReply = text;
+    if (!this.view.quiet) this.replies.push(text);
+    this.playNext();
+  }
+
+  private playNext() {
+    if (this.closed || this.playback || this.resumeReplies || this.view.pending ||
+        this.view.stopTarget || this.view.input !== 'listening') return;
+    const next = this.replies.shift();
+    if (next) this.tell(next, true);
+  }
+
+  private tell(text: string, aloud = false) {
     if (this.closed || !text) return;
     this.patch({ caption: text });
-    if (this.view.quiet || this.recognition || !this.speech.current()) return;
+    if (!aloud || this.view.quiet || this.recognition || !this.speech.current()) return;
     this.cut();
     const player = this.playback = new AbortController();
     this.patch({ playbackFailed: false, output: 'buffering' });
@@ -337,6 +369,13 @@ export class CallSession {
     if (this.view.muted || this.view.input !== 'listening') return this.cut();
     this.tappedDuringPlayback = true;
     this.quietUntil = 0;
+    // Another result may already be queued. Give the mic time to detect
+    // speech before starting it, even on routes without echo cancellation.
+    clearTimeout(this.resumeReplies);
+    this.resumeReplies = setTimeout(() => {
+      this.resumeReplies = undefined;
+      this.playNext();
+    }, 1500);
     this.gate.reset();
     this.cut(false);
   }
@@ -356,20 +395,20 @@ export class CallSession {
   dismiss() {
     if (this.view.input === 'sending' || this.replacing) return;
     this.cut();
-    this.resetInput();
+    this.resetInput(this.view.input === 'capturing');
     this.patch({ pending: '', followUp: undefined, retake: undefined, caption: t('call.cleared') });
   }
 
   status() { void this.tasks.check(); }
 
   replay() {
-    const text = this.lastReply || this.view.caption || this.tasks.current?.status;
+    const text = this.lastReply;
     this.setQuiet(false);
-    if (text) this.tell(text);
+    if (text) this.tell(text, true);
   }
 
   setQuiet(quiet: boolean) {
-    if (quiet) this.cut();
+    if (quiet) { this.replies.length = 0; this.cut(); }
     this.patch({ quiet });
   }
 
@@ -380,6 +419,7 @@ export class CallSession {
   }
 
   private resetInput(drain = false) {
+    this.pauseSend();
     if (!drain) this.gate.reset();
     const turn = this.recognition;
     this.recognition = undefined;
@@ -391,6 +431,7 @@ export class CallSession {
     if (this.closed) return;
     this.closed = true;
     clearInterval(this.guard);
+    clearTimeout(this.resumeReplies);
     this.tasks.close();
     this.resetInput();
     this.cut();

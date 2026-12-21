@@ -38,7 +38,7 @@ export function callCommand(text: string, reviewingStop = false): CallCommand {
   if (/^(停|停一下|等一下|打住|打断(播报)?|暂停播报|cutaudio|pause|stop)$/.test(value)) return 'interrupt';
   if (/^(重说|重听|再说一遍|继续讲|继续说|继续播报|重复一遍|replay|repeat|saythatagain|resume)$/.test(value)) return 'replay';
   if (/^(进度|查(下|一下)?进度|汇报进度|现在进度|(?:现在|目前)?(?:到|做到|干到)哪[里儿]?了[啊吗]?|怎么样了|status|progress|anyupdates)$/.test(value)) return 'status';
-  if (/^(不用发(了)?|取消(发送|草稿)?|先?(不要|别|不)发(送)?(了)?|丢弃|重来|discard|cancel)$/.test(value)) return 'cancel';
+  if (/^(不用发(送)?(了)?|取消(发送|草稿)?|先?(不要|别|不)发(送)?(了)?|丢弃|重来|discard|cancel(send)?|do(n['’]?t|not)send(it)?)$/.test(value)) return 'cancel';
   if (/^(确认发送|确认发出|confirmsend)$/.test(value)) return 'confirm';
   if (/^(停止任务|停止执行|停掉任务|取消任务|stoptask|canceltask)$/.test(value)) return 'stopTask';
   return 'text';
@@ -57,8 +57,7 @@ export function spokenSummary(raw: string): string {
 }
 
 export function voiceConfirmationAllowed(text: string): boolean {
-  // Only offer hands-free confirmation for short inspection requests. This is
-  // a UX safeguard; execution permissions remain with the Hub and runtime.
+  // In manual mode, only short inspection requests accept a spoken confirmation.
   return text.length <= 240 &&
     /^(?:请|帮我|麻烦|请帮我|能否|你|能不能|只)*(?:看|查|读|列出|总结|解释|分析|检查|review\b|read\b|inspect\b|show\b|check\b|list\b|explain\b)/i.test(text) &&
     !/(发|删|密|上[线传]|付款|买|转账|部署|授权|运行|执行|改|写|重启|提交|合并|安装|清|关机|停|移|推送|key|token|secret|password|send|delete|remove|edit|write|change|publish|deploy|exec|restart|install|push|merge|pay|sudo|[;；\n&|])/i.test(text);
@@ -73,6 +72,8 @@ export function callHint(view: LiveView, canConfirm: boolean, steerable: boolean
   if (view.pending) {
     if (view.retake === 'failed' && !view.muted) return 'call.retakeFailed';
     if (!canConfirm) return;
+    if (view.sendAt) return steerable ? 'call.willAppend' :
+      view.followUp !== undefined && !view.task?.terminal ? 'call.willQueue' : 'call.willSend';
     if (view.muted) return 'call.mutedReview';
     // A voice command that interrupts playback cannot confirm a submission.
     if (view.output !== 'idle' || !voiceConfirmationAllowed(view.pending)) return 'call.tapHint';
