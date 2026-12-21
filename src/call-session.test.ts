@@ -64,9 +64,11 @@ assert.equal(submits.length, 0, 'screen confirmation required');
 call.dismiss();
 await input('检查构建');
 assert.equal(submits.length, 0, 'interim cannot trigger send');
+assert.equal(call.outcome, undefined);
 await input('确认发送');
 await call.confirm();
 assert.deepEqual(submits, ['检查构建']);
+assert.deepEqual(call.outcome, { state: 'submitted', nodeId: 'agent-A', taskId: 'task' });
 await input('进度');
 assert.equal(live.task?.id, 'task');
 await input('只看最新一次');
@@ -85,6 +87,80 @@ await Promise.resolve();
 assert.equal(submits.length, 1);
 assert.equal(stops, 2, 'one oversized utterance and one unfinished on hangup');
 console.log('PASS call: capture, command review, playback, task identity, lost ack, control and hangup');
+
+// Only the explicit action replaces a sentence. A cancelled recognizer can
+// resolve after a newer turn starts, and its result must be ignored.
+let rejectAsr = false;
+const replacements: string[] = [];
+const retry = new CallSession(target, { ...speech,
+  listen: fn => {
+    const asr = speech.listen(fn);
+    return { ...asr, finish: () => rejectAsr ? Promise.reject(Error('offline')) : asr.finish() };
+  },
+}, { ...transport, send: async text => {
+  replacements.push(text); return { ok: true, task_id: 'task' };
+} }, { end: () => assert.fail(), lost: () => assert.fail(), show: view => { live = view; }, refresh: () => {} }, true);
+const dictate = async (text: string) => {
+  next = text;
+  retry.feed(signal(15), 16000, 1);
+  retry.feed(signal(40, 0), 16000, 1);
+  await new Promise(resolve => setTimeout(resolve, 0));
+};
+retry.feed(signal(1, 0), 16000, 1);
+retry.retake();
+assert.equal(live.retake, undefined);
+delayed = false;
+await dictate('检查日志');
+await dictate('我想改成查看昨天的');
+const original = '检查日志\n我想改成查看昨天的';
+assert.equal(live.pending, original, 'no guessing from natural language');
+for (const cancel of ['cancel', 'mute']) {
+  retry.retake();
+  assert.equal(retry.canConfirm(), false);
+  await retry.confirm();
+  retry.dismiss();
+  delayed = true;
+  await dictate('迟到的结果');
+  assert.equal(live.input, 'recognizing');
+  if (cancel === 'mute') {
+    retry.mute();
+    retry.retake();
+    assert.equal(live.retake, undefined);
+    retry.mute();
+  } else retry.cancelRetake();
+  retry.retake();
+  completion?.('确认发送');
+  await Promise.resolve();
+  assert.equal(live.pending, original);
+  assert.equal(live.retake, 'active');
+  retry.cancelRetake();
+}
+delayed = false;
+retry.retake();
+retry.feed(signal(12), 16000, 1);
+retry.cancelRetake();
+await dictate('确认发送');
+assert.equal(live.pending, original, 'ignore the rest of a cancelled utterance until silence');
+assert.deepEqual(replacements, []);
+for (rejectAsr of [true, false]) {
+  retry.retake();
+  await dictate('   ');
+  assert.equal(live.pending, original);
+  assert.equal(live.retake, 'failed');
+  assert.equal(retry.canConfirm(), true);
+}
+for (const words of ['挂断', '确认发送', '取消', '删除草稿']) {
+  retry.retake();
+  await dictate(words);
+  assert.equal(live.pending, words);
+  assert.equal(live.retake, undefined);
+}
+await dictate('确认发送');
+assert.deepEqual(replacements, [], 'a replacement requiring a tap still cannot be confirmed by voice');
+await retry.confirm();
+assert.deepEqual(replacements, ['删除草稿']);
+retry.close();
+console.log('PASS call: explicit retake, cancel, mute, stale and failed ASR, command-like dictation');
 
 let current = { ...row, thread_id: 'thread', turn_id: 'a', consumed_at: '2026-02-01 10:20:30' };
 const controls: { task_id: string; operation: string; text: string; turn_id: string }[] = [];
@@ -110,8 +186,13 @@ owned.feed(signal(1, 0), 16000, 1);
 await say('检查构建日志');
 await say('确认发送');
 await owned.tasks.check(false);
+assert.deepEqual(owned.outcome, { state: 'working', nodeId: 'agent-A', taskId: 'task' });
+await say('所有日志');
+owned.retake();
 await say('只看最新一次。');
 assert.ok(owned.canConfirm());
+assert.equal(live.pending, '只看最新一次。');
+assert.equal(controls.length, 0);
 await say('确认发送');
 assert.equal(activeSends, 1);
 assert.equal(controls[0].operation, 'steer');
@@ -152,6 +233,16 @@ await owned.tasks.check(false);
 await owned.confirmStop();
 assert.equal(controls.length, 3, 'do not interrupt a replacement turn');
 assert.equal(live.caption, t('call.controlExpired'), 'the old stop review is no longer valid');
+await say('再看一次');
+owned.retake();
+current = { ...current, turn_id: 'c' };
+await owned.tasks.check(false);
+await say('看最近十次');
+assert.equal(live.followUp?.turnId, 'b');
+assert.equal(owned.canConfirm(), false);
+await owned.confirm();
+assert.equal(controls.length, 3, 'never steer a new turn with a replacement');
+owned.dismiss();
 delayed = true;
 await say('只看最新一次');
 current = { ...current, status: 'replied' };
@@ -176,10 +267,12 @@ const uncertain = new CallSession(target, speech, { ...transport,
 uncertain.feed(signal(1, 0), 16000, 1);
 await uncertain.tasks.submit('检查日志');
 assert.equal(live.uncertain, true);
+assert.deepEqual(uncertain.outcome, { state: 'unverified' });
 uncertain.feed(signal(12), 16000, 1);
 uncertain.feed(signal(36, 0), 16000, 1);
 await uncertain.tasks.check();
 assert.equal(live.task?.terminal, true);
+assert.deepEqual(uncertain.outcome, { state: 'reply', taskId: 'task', nodeId: 'agent-A' });
 completion?.('只看最后一条');
 await Promise.resolve();
 assert.equal(live.pending, '只看最后一条');
@@ -187,6 +280,28 @@ assert.equal(uncertain.canConfirm(), false);
 await uncertain.confirm();
 assert.equal(attempts, 1);
 uncertain.close();
+
+// Never display another recipient's task, even when the Hub returned the same ID.
+const stale = new CallSession(target, speech, { ...transport,
+  send: async () => ({ ok: true, queued: true, task_id: 'task' }),
+  inspect: async () => ({ task: { ...row, to_node_id: 'agent-B', result: '完成' }, diagnostic: null }),
+}, { end: () => {}, lost: () => assert.fail(), show: () => {}, refresh: () => {} }, false);
+await stale.tasks.submit('检查日志');
+await stale.tasks.check(false);
+assert.deepEqual(stale.outcome, { state: 'queued', taskId: 'task', nodeId: 'agent-A' });
+stale.close();
+
+let deliver!: () => void;
+const inFlight = new CallSession(target, speech, { ...transport,
+  send: () => new Promise(resolve => { deliver = () => resolve({ ok: true, task_id: 'task' }); }),
+}, { end: () => {}, lost: () => assert.fail(), show: () => {}, refresh: () => {} }, false);
+const sending = inFlight.tasks.submit('检查日志');
+await Promise.resolve();
+assert.deepEqual(inFlight.outcome, { state: 'unverified' });
+inFlight.close();
+deliver();
+await sending;
+assert.deepEqual(inFlight.outcome, { state: 'unverified' }, 'a late receipt never updates the closed call');
 
 // The original work may finish before its control acknowledgement returns.
 let resolveControl!: (result: 'applied') => void;

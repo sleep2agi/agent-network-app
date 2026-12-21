@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { callEntryLayout, callCommand, callHint, spokenSummary, voiceConfirmationAllowed } from './agent-call';
+import { callDelivery, callEntryLayout, callCommand, callHint, spokenSummary, voiceConfirmationAllowed } from './agent-call';
 import { initialLive } from './call-session';
 import { CallTasks, ownTask, readReceipt, type CallTarget, type CallTransport } from './call-tasks';
 import { t, setLanguagePreference } from './i18n';
@@ -28,6 +28,9 @@ const review = { ...initialLive, pending: '检查最新一次构建。' };
 assert.equal(callHint(review, true, false), 'call.confirmHint');
 assert.equal(callHint({ ...review, pending: '请发布版本' }, true, false), 'call.tapHint');
 assert.equal(callHint(review, false, false), undefined, 'keep the reason a submission is held');
+assert.equal(callHint({ ...review, retake: 'active' }, false, false), 'call.retakeHint');
+assert.equal(callHint({ ...review, retake: 'failed' }, true, false), 'call.retakeFailed');
+assert.equal(callHint({ ...review, retake: 'failed', muted: true }, true, false), 'call.mutedReview');
 for (const input of ['capturing', 'recognizing', 'sending'] as const) {
   assert.equal(callHint({ ...review, input }, true, false), undefined);
 }
@@ -69,6 +72,20 @@ for (const mutation of [{ network_id: 'other' }, { from_name: 'another' }, { to_
 }
 assert.equal(readReceipt(row, null).status, t('call.task.received'));
 assert.equal(readReceipt({ ...row, status: 'failed', result: 'ok' }, null).result, undefined);
+assert.equal(callDelivery({ ...row, status: 'running', stage: 'tool' }), 'submitted');
+assert.equal(callDelivery({ ...row, status: 'queued' }), 'queued');
+assert.equal(callDelivery({ ...row, runtime_submitted_at: '2026-01-01' }), 'submitted');
+assert.equal(callDelivery({ ...row, consumed_at: '2026-01-01' }), 'working', 'no control capability required');
+assert.equal(callDelivery({ ...row, status: 'failed', result: 'error' }), 'ended');
+assert.equal(callDelivery({ ...row, status: 'replied' }), 'ended');
+assert.equal(callDelivery({ ...row, status: 'cancelled' }), 'ended');
+assert.equal(callDelivery({ ...row, reply: 'https://example.test/' }), 'reply', 'locate even if unsafe to read aloud');
+const diagnostic = { schema_version: 1, code: 'runtime_consumed_nonterminal', evidence: {
+  runtime_submitted: true, runtime_consumed: true, task_status: row.status,
+  target_ever_reported_runtime_evidence: true, target_session_status: 'online', live_sse_connections: 1,
+} } as const;
+assert.equal(callDelivery(row, diagnostic), 'working');
+assert.equal(callDelivery({ ...row, status: 'running' }, diagnostic), 'submitted', 'a stale diagnostic cannot prove pickup');
 
 // Real agent-node replies carry the current employee's attribution, unlike a
 // direct Hub fixture. Strip only that envelope before checking the entire body.

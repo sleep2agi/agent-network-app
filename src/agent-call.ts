@@ -1,5 +1,20 @@
 import { PHONE_HEADER_TOUCH_MIN } from './chat-header-layout';
+import type { HubTask } from './api';
 import type { LiveView } from './call-session';
+import { taskExecutionState, type TaskDiagnostic } from './task-execution';
+
+export type CallDelivery = 'submitted' | 'queued' | 'working' | 'reply' | 'ended';
+export type CallExit = { nodeId: string; taskId: string; state: CallDelivery } | { state: 'unverified' };
+
+// A Hub acknowledgement and a "running" row alone are not evidence of pickup.
+export function callDelivery(task: HubTask, diagnostic?: TaskDiagnostic | null): CallDelivery {
+  switch (taskExecutionState(task, diagnostic)) {
+    case 'consumed': return 'working';
+    case 'finished': return [task.result, task.reply].some(s => typeof s === 'string' && s.trim()) ? 'reply' : 'ended';
+    case 'failed': case 'ended': return 'ended';
+    default: return task.status === 'queued' ? 'queued' : 'submitted';
+  }
+}
 
 // Reserve header space before deciding which quota and context badges fit.
 // Detached windows use an icon so they keep their draggable titlebar.
@@ -53,8 +68,10 @@ export function voiceConfirmationAllowed(text: string): boolean {
 // errors and the reason a submission is held visible in the original caption.
 export function callHint(view: LiveView, canConfirm: boolean, steerable: boolean) {
   if (view.stopTarget) return 'call.stopReview';
+  if (view.retake === 'active') return 'call.retakeHint';
   if (view.input !== 'listening') return;
   if (view.pending) {
+    if (view.retake === 'failed' && !view.muted) return 'call.retakeFailed';
     if (!canConfirm) return;
     if (view.muted) return 'call.mutedReview';
     // A voice command that interrupts playback cannot confirm a submission.

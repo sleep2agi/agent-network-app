@@ -1,19 +1,28 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Platform } from 'react-native';
+import { AudioModule, getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from 'expo-audio';
+import { iosCallAvailable, openIOSCall } from '../modules/anet-call-audio';
 import { controlVoiceTask, createDashboardRequestId, fetchHubNode, fetchTaskInspection, fetchTasks, sendTaskInCurrentNetwork, type HubConfig } from './api';
 import { getHubVoiceSnapshot, refreshHubVoiceConfig, subscribeHubVoice } from './hub-voice';
 import { subscribeVoiceCredentials } from './voice-credentials';
 import { chatForeground, useChatForeground } from './chat-foreground';
 import { getCallSpeech, type CallSpeech } from './call-media';
-import { CallSession, initialLive } from './call-session';
-import { useVoiceRecorder } from './useVoiceRecorder';
-import type { CallTransport } from './call-tasks';
+import { CallSession, initialLive, type LiveView } from './call-session';
+import type { CallExit } from './agent-call';
+import type { CallTarget, CallTransport } from './call-tasks';
+import { layoutGeneration } from './layout-handoff';
+import { micApiAvailable, openMicStream, stopStream } from './mic-device';
+import { stopAllAudioPlayback } from './attachment-audio-model';
+import { float32ToInt16, levelOf, TARGET_SAMPLE_RATE } from './voice-wav';
 
 export type CallProps = {
   cfg: HubConfig;
   alias: string;
   nodeId?: string | null;
   desktop: boolean;
-  onEnd(): void;
+  collapsed: boolean;
+  onCollapse(value: boolean): void;
+  onEnd(outcome?: CallExit): void;
   onRefresh(): void;
   onDraft(text: string): void;
   onSettings?: () => void;
@@ -21,6 +30,110 @@ export type CallProps = {
 
 type Stage = 'checking' | 'ready' | 'needAsr' | 'unsupported' | 'targetError' | 'inUse' | 'connecting' | 'live' | 'closed';
 type Ready = { nodeId: string; speech: CallSpeech; net: CallTransport };
+
+type Connection = {
+  target: CallTarget;
+  ready: Ready;
+  audio: AbortController;
+  unlock(): void;
+  session?: CallSession;
+  view: LiveView;
+  owner: {
+    show(view: LiveView, previous?: LiveView): void;
+    level(value: number): void;
+    refresh(): void;
+    end(): void;
+    pause(): void;
+    lost(): void;
+  };
+};
+
+// Only bridge the unmount/mount pair in a single layout commit. Nothing is
+// persisted in the draft store and a different chat cannot adopt an open mic.
+let handoff: { call: Connection; layout: number; desktop: boolean; collapsed: boolean } | undefined;
+export function canResumeCall(cfg: HubConfig, alias: string, desktop: boolean, nodeId?: string | null) {
+  // Phone ↔ tablet bumps the layout generation. The desktop breakpoint
+  // changes the shell instead and deliberately leaves the generation alone.
+  if (!handoff || (handoff.layout === layoutGeneration() && handoff.desktop === desktop)) return false;
+  const { target } = handoff.call;
+  return target.alias === alias && (!nodeId || target.nodeId === nodeId) &&
+    target.cfg.serverUrl === cfg.serverUrl && target.cfg.profileId === cfg.profileId &&
+    target.cfg.username === cfg.username && target.cfg.networkId === cfg.networkId && target.cfg.token === cfg.token;
+}
+
+function release(call: Connection) {
+  call.audio.abort();
+  call.session?.close();
+  call.unlock();
+}
+
+const AudioCtx = globalThis.AudioContext ?? (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+const supported = () => Platform.OS === 'ios' ? iosCallAvailable :
+  Platform.OS === 'android' ? !!AudioModule.AudioStream : micApiAvailable() && !!AudioCtx;
+
+// A normal dictation recorder is owned by its React component. Here the
+// connection owns the stream so a fold never stops or reopens the microphone.
+async function connectAudio(call: Connection) {
+  const { signal } = call.audio;
+  const onStop = (stop: () => void) => signal.addEventListener('abort', stop, { once: true });
+  let sampled = 0;
+  function feed(pcm: Int16Array, rate: number, channels = 1) {
+    if (signal.aborted || !call.session) return;
+    call.session.feed(pcm, rate, channels);
+    const now = Date.now();
+    if (now - sampled >= 100) { sampled = now; call.owner.level(levelOf(pcm)); }
+  }
+  const interrupted = () => { if (!signal.aborted) call.owner.pause(); };
+  stopAllAudioPlayback();
+  let mic: string | undefined, output: string | undefined;
+  let echoCancellation = false;
+  if (Platform.OS === 'ios' || Platform.OS === 'android') {
+    let permission = await getRecordingPermissionsAsync();
+    if (signal.aborted) return;
+    if (!permission.granted && permission.canAskAgain) permission = await requestRecordingPermissionsAsync();
+    if (signal.aborted || !permission.granted) return;
+    if (Platform.OS === 'ios') {
+      const device = openIOSCall(feed, interrupted);
+      onStop(() => device.stop());
+      const route = await device.ready;
+      mic = route.input;
+      output = route.output;
+    } else {
+      const stream = new AudioModule.AudioStream({ sampleRate: TARGET_SAMPLE_RATE, channels: 1, encoding: 'int16' });
+      onStop(() => {
+        try { stream.stop(); } catch { /* may still be starting */ }
+        stream.release();
+      });
+      stream.addListener('audioStreamBuffer', buf => {
+        feed(new Int16Array(buf.data.slice(0)), buf.sampleRate || TARGET_SAMPLE_RATE, buf.channels || 1);
+      });
+      await stream.start();
+    }
+  } else {
+    if (!AudioCtx) return;
+    const { stream } = await openMicStream();
+    if (signal.aborted) { stopStream(stream); return; }
+    onStop(() => stopStream(stream));
+    const track = stream.getAudioTracks()[0];
+    track?.addEventListener('ended', interrupted, { once: true });
+    const ctx = new AudioCtx();
+    onStop(() => { void ctx.close().catch(() => {}); });
+    const source = ctx.createMediaStreamSource(stream);
+    const node = ctx.createScriptProcessor(1024, 1, 1);
+    onStop(() => { node.onaudioprocess = null; node.disconnect(); source.disconnect(); });
+    node.onaudioprocess = e => feed(float32ToInt16(e.inputBuffer.getChannelData(0)), ctx.sampleRate);
+    source.connect(node);
+    node.connect(ctx.destination);
+    if (ctx.state === 'suspended') await ctx.resume();
+    mic = track?.label;
+    echoCancellation = track?.getSettings?.().echoCancellation === true;
+  }
+  if (signal.aborted || !chatForeground() || !call.ready.speech.current()) return;
+  call.session = new CallSession(call.target, call.ready.speech, call.ready.net, {
+    show: view => { const previous = call.view; call.view = view; call.owner.show(view, previous); },
+    end: () => call.owner.end(), refresh: () => call.owner.refresh(), lost: () => call.owner.lost(),
+  }, echoCancellation, mic, output);
+}
 
 let inUse = false;
 async function acquireCall(): Promise<(() => void) | null> {
@@ -54,16 +167,13 @@ function transport(cfg: HubConfig, alias: string): CallTransport {
 }
 
 export function useAgentCall(props: CallProps) {
-  const { cfg, alias, nodeId } = props;
+  const { cfg, alias, nodeId, desktop } = props;
   const handlers = useRef(props);
   handlers.current = props;
-  const recorder = useVoiceRecorder(true, () => pause());
-  const mic = useRef(recorder);
-  mic.current = recorder;
+  const [level, setLevel] = useState(0);
   const foreground = useChatForeground();
   const counter = useRef(0);
-  const active = useRef<CallSession | null>(null);
-  const releaseLock = useRef<(() => void) | null>(null);
+  const active = useRef<Connection | null>(null);
   const ready = useRef<Ready | null>(null);
   const [stage, setStage] = useState<Stage>('checking');
   const [live, setLive] = useState(initialLive);
@@ -71,27 +181,39 @@ export function useAgentCall(props: CallProps) {
 
   function disconnect() {
     counter.current++;
-    active.current?.close();
+    const call = active.current;
     active.current = null;
-    if (releaseLock.current) {
-      mic.current.setChunkListener(null);
-      mic.current.discard();
-      releaseLock.current();
-      releaseLock.current = null;
-    }
+    if (call) release(call);
   }
 
-  function end() { disconnect(); handlers.current.onEnd(); }
+  function end() {
+    const outcome = active.current?.session?.outcome;
+    disconnect();
+    handlers.current.onEnd(outcome);
+  }
   function pause() { disconnect(); setLive(initialLive); setStage('closed'); }
+  const owner: Connection['owner'] = {
+    end, pause, level: setLevel, refresh: () => handlers.current.onRefresh(),
+    lost: () => { disconnect(); setStage('unsupported'); },
+    show: (view, previous) => {
+      // Reveal a new decision or playback error, not a restored snapshot.
+      if (previous && ((view.pending && view.pending !== previous.pending) ||
+        (view.playbackFailed && !previous.playbackFailed) || (view.stopTarget && !previous.stopTarget) ||
+        (previous.retake === 'active' && view.retake !== 'active'))) handlers.current.onCollapse(false);
+      setLive(view);
+      if (view.since) setStage('live');
+    },
+  };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const layout = layoutGeneration();
     ready.current = null;
     setLive(initialLive);
     const generation = ++counter.current;
     setStage('checking');
     const net = transport(cfg, alias);
     const init = async () => {
-      if (!mic.current.supported) { setStage('unsupported'); return; }
+      if (!supported()) { setStage('unsupported'); return; }
       if (!getHubVoiceSnapshot().loaded) await refreshHubVoiceConfig().catch(() => {});
       const speech = await getCallSpeech(cfg);
       if (generation !== counter.current) return;
@@ -103,13 +225,36 @@ export function useAgentCall(props: CallProps) {
       ready.current = { speech, nodeId: found, net };
       setStage('ready');
     };
-    void init().catch(() => { if (generation === counter.current) setStage('targetError'); });
+    if (handoff && canResumeCall(cfg, alias, desktop, nodeId) && chatForeground() && handoff.call.ready.speech.current()) {
+      const call = active.current = handoff.call;
+      handlers.current.onCollapse(handoff.collapsed);
+      handoff = undefined;
+      ready.current = call.ready;
+      call.owner = owner;
+      owner.show(call.view);
+    } else {
+      void init().catch(() => { if (generation === counter.current) setStage('targetError'); });
+    }
     const off = subscribeHubVoice(() => {
       if (ready.current && !ready.current.speech.current()) end();
     });
     const personal = subscribeVoiceCredentials(() => { if (ready.current) end(); });
-    return () => { off(); personal(); disconnect(); };
-  }, [cfg.serverUrl, cfg.profileId, cfg.networkId, cfg.token, cfg.username, alias, attempt]);
+    return () => {
+      off();
+      personal();
+      const call = active.current;
+      if (call?.view.since && chatForeground()) {
+        handoff = { call, layout, desktop, collapsed: handlers.current.collapsed };
+        active.current = null;
+        // Layout effects claim the stream before the next microtask. If the
+        // chat actually went away (or changed identity), release immediately.
+        queueMicrotask(() => {
+          if (handoff?.call === call) { handoff = undefined; release(call); }
+        });
+      }
+      disconnect();
+    };
+  }, [cfg.serverUrl, cfg.profileId, cfg.networkId, cfg.token, cfg.username, alias, desktop, attempt]);
 
   useEffect(() => {
     if (nodeId && ready.current && ready.current.nodeId !== nodeId) end();
@@ -118,35 +263,26 @@ export function useAgentCall(props: CallProps) {
 
   async function start() {
     const data = ready.current;
-    if (!data || stage !== 'ready' || !foreground || releaseLock.current) return;
+    if (!data || stage !== 'ready' || !foreground || active.current) return;
     if (!data.speech.current()) { end(); return; }
     const generation = ++counter.current;
     setStage('connecting');
     const unlock = await acquireCall();
     if (generation !== counter.current) { unlock?.(); return; }
     if (!unlock) { setStage('inUse'); return; }
-    releaseLock.current = unlock;
-    const result = await mic.current.start();
-    if (generation !== counter.current) return;
-    if (!result.ok) { disconnect(); setStage('unsupported'); return; }
-    if (!chatForeground() || !data.speech.current()) { pause(); return; }
-    const session = active.current = new CallSession(
-      { cfg: { ...cfg }, alias, nodeId: data.nodeId }, data.speech, data.net,
-      {
-        end, refresh: () => handlers.current.onRefresh(),
-        lost: () => { if (generation === counter.current) { disconnect(); setStage('unsupported'); } },
-        show: view => {
-          if (generation !== counter.current) return;
-          setLive(view);
-          if (view.since) setStage('live');
-        },
-      }, !!result.echoCancellation, result.mic, result.output,
-    );
-    mic.current.setChunkListener(session.feed);
+    const call: Connection = {
+      target: { cfg: { ...cfg }, alias, nodeId: data.nodeId },
+      owner, ready: data, audio: new AbortController(), unlock, view: initialLive,
+    };
+    active.current = call;
+    await connectAudio(call).catch(() => {});
+    if (generation !== counter.current || call.session) return;
+    if (!chatForeground() || !data.speech.current()) pause();
+    else owner.lost();
   }
 
   return {
-    stage, live, level: recorder.level, speech: ready.current?.speech, session: active.current,
+    stage, live, level, speech: ready.current?.speech, session: active.current?.session,
     start, end, retry: () => setAttempt(n => n + 1),
     settings: () => { end(); props.onSettings?.(); },
     edit: () => { if (live.pending) { end(); props.onDraft(live.pending); } },
