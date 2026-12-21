@@ -38,7 +38,7 @@ export function glint(ctx: CanvasRenderingContext2D, x: number, y: number, r: nu
 }
 
 function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day, featured }: Trace, phase: number) {
-  const color = arc.kind === 'delivery' ? (day ? '#D06612' : '#ffbf70') : (day ? '#1864D7' : '#42d5ff');
+  const color = arc.kind === 'delivery' ? (day ? '#AC5B29' : '#F2BB86') : (day ? '#2C6889' : '#8EC3DB');
   const { x, y } = tracePoint(arc.points, phase);
   // Keep the two ends of the highlighted exchange legible when motion is off.
   if (featured) {
@@ -77,12 +77,18 @@ function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day, featured }:
     next = prev;
   }
   ctx.globalAlpha = strength;
-  const halo = ctx.createRadialGradient(x, y, 0, x, y, 12);
-  halo.addColorStop(0, color);
-  halo.addColorStop(0.24, color + '83');
-  halo.addColorStop(1, color + '00');
-  ctx.fillStyle = halo;
-  ctx.fillRect(x - 12, y - 12, 24, 24);
+  if (day) {
+    ctx.beginPath();
+    ctx.arc(x, y, featured ? 3.8 : 2.8, 0, 2 * Math.PI);
+    ctx.fill();
+  } else {
+    const halo = ctx.createRadialGradient(x, y, 0, x, y, 12);
+    halo.addColorStop(0, color);
+    halo.addColorStop(0.24, color + '83');
+    halo.addColorStop(1, color + '00');
+    ctx.fillStyle = halo;
+    ctx.fillRect(x - 12, y - 12, 24, 24);
+  }
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
   ctx.arc(x, y, 1.75, 0, 2 * Math.PI);

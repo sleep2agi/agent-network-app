@@ -64,6 +64,21 @@ export function exchangePosition(frame: Pick<ProjectedPanorama3DFrame, 'width' |
   return { left, bottom, width, height };
 }
 
+// Fraction of a straight leader covered by a team name, including its count.
+// Keep the interval rather than just a hit flag so a dense view can leave a
+// small gap in the line instead of drawing through text.
+function headingOverlap(h: { x: number; y: number; half: number }, x: number, y: number, dx: number, dy: number) {
+  if (Math.abs(h.y - y - dy / 2) > Math.abs(dy) / 2 + 9
+    || Math.abs(h.x - x - dx / 2) > Math.abs(dx) / 2 + h.half) return;
+  const tx = dx ? (h.x - x) / dx : 0;
+  const ty = dy ? (h.y - y) / dy : 0;
+  const padX = dx ? h.half / Math.abs(dx) : 1;
+  const padY = dy ? 9 / Math.abs(dy) : 1;
+  const start = Math.max(0, tx - padX, ty - padY);
+  const stop = Math.min(1, tx + padX, ty + padY);
+  if (start < stop) return { start, stop };
+}
+
 // Labels must never consume a star or an existing navigation target. Decline
 // both labels when the canvas is too busy, leaving the footer as the entry.
 export function exchangeLabels(frame: ProjectedPanorama3DFrame, exchange: FeaturedExchange) {
@@ -74,6 +89,7 @@ export function exchangeLabels(frame: ProjectedPanorama3DFrame, exchange: Featur
   for (const t of frame.teams) if (t.showLabel) {
     occupied.push({ x: t.labelX, y: t.labelY, half: t.team.displayLabel.length * 7 + 20, pad: 13 });
   }
+  const headings = occupied.slice(frame.stars.length);
   type Marker = { left: number; top: number; width: number; x: number; y: number; end: number; name: string };
   // Scan the actual gaps rather than trying fixed side offsets. At the
   // same y every label expands all obstacles by the same width, so one
@@ -83,7 +99,8 @@ export function exchangeLabels(frame: ProjectedPanorama3DFrame, exchange: Featur
   function candidates(person: Panorama3DStar) {
     const anchor = frame.stars.find(s => s.star === person);
     if (!anchor) return [];
-    const width = Math.min(164, 28 + Array.from(person.displayName).reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 14 : 9), 0));
+    // Two in-flight names get portraits. Include the 21px portrait, gap and padding in the collision bounds.
+    const width = Math.min(178, 40 + Array.from(person.displayName).reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 14 : 9), 0));
     const { x, y } = anchor;
     const options: (Marker & { cost: number })[] = [];
     for (let dy = -200; dy <= 200; dy += 8) {
@@ -97,7 +114,10 @@ export function exchangeLabels(frame: ProjectedPanorama3DFrame, exchange: Featur
         if (distance > 200) return;
         // Favour a short, slightly offset leader so it doesn't sit on a star.
         const crossesFlow = route?.some(p => p.x >= left - 5 && p.x <= left + width + 5 && Math.abs(p.y - center) < 20);
-        const cost = distance + Math.abs(left + width / 2 - x) * .12
+        // Prefer a clear leader too. A line through a team count can look like
+        // another digit. Keep a crowded option available when no other fits.
+        const crossesHeading = headings.some(h => headingOverlap(h, x, y, end - x, dy));
+        const cost = distance + Math.abs(left + width / 2 - x) * .12 + (crossesHeading ? 48 : 0)
           + Math.max(0, 40 - Math.abs(dy)) * .65 + (crossesFlow ? 90 : 0);
         options.push({ left, top: center - 14, width, x, y, end, name: person.displayName, cost });
       };
@@ -129,5 +149,17 @@ export function exchangeLabels(frame: ProjectedPanorama3DFrame, exchange: Featur
       break;
     }
   }
-  return labels;
+  return labels.map(label => {
+    const { x, y, end, top } = label;
+    const dx = end - x, dy = top + 14 - y;
+    const cuts = headings.flatMap(h => headingOverlap(h, x, y, dx, dy) ?? []).sort((a, b) => a.start - b.start);
+    const segments: { start: number; stop: number }[] = [];
+    let start = 0;
+    for (const cut of cuts) {
+      if (start < cut.start) segments.push({ start, stop: cut.start });
+      start = Math.max(start, cut.stop);
+    }
+    if (start < 1) segments.push({ start, stop: 1 });
+    return { ...label, segments };
+  });
 }
