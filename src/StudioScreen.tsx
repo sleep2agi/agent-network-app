@@ -14,7 +14,7 @@ import RightHud from './StudioRightHud';
 import StudioScreenPreviewModal from './StudioScreenPreviewModal';
 import StudioTopologyCanvas from './StudioTopologyCanvas';
 import StudioTeamMap from './StudioTeamMap';
-import { teamMapTargets } from './studio-team-map';
+import { teamMapTargets, prefersTeamMap } from './studio-team-map';
 import StudioOrganization from './StudioOrganization';
 import StudioOverview from './StudioOverview';
 import { findStudioTeams, studioTeamLinks } from './studio-team-navigation';
@@ -204,10 +204,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
   // A failed initial poll gets one automatic retry before the hook reports an error.
   const awaitingFirstPoll = Boolean(cfg.serverUrl && cfg.token && !data.lastUpdatedAt && !data.error);
   const recent = graphMode ? graphMode === 'recent' : largeNetwork;
-  const teamMap = !isAllOrg && !data.externalSnapshot && topology.groups.length >= 6 && topology.allNodes.length >= 48;
+  const teamMap = prefersTeamMap(isAllOrg, topology, data.externalSnapshot);
   const TeamCanvas = teamMap && graphMode !== 'people' ? StudioTeamMap : StudioTopologyCanvas;
-  const canvasTargets = useMemo(() => teamMap ? teamMapTargets(data.orgData, data.selectedOrgId, topology.groups) : groupTargets,
-    [teamMap, data.orgData, data.selectedOrgId, topology.groups, groupTargets]);
+  const canvasTargets = useMemo(() => teamMap && graphMode !== 'people' ? teamMapTargets(data.orgData, data.selectedOrgId, topology.groups) : groupTargets,
+    [teamMap, graphMode, data.orgData, data.selectedOrgId, topology.groups, groupTargets]);
 
   // Read-only Hub permission check when both A and B stars are selected in Panorama (#6414 + Hub #6417).
   const permFromId = showPanorama ? panoramaSelection.nodeAId : null;
@@ -354,7 +354,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
     </View>
   ) : null;
 
-  const mapControls = !showOrg && !showPanorama && topology.allNodes.length > 0 && !data.loading && (largeNetwork || graphMode !== null) ? (
+  const mapControls = !showOrg && !showPanorama && topology.allNodes.length > 0 && !data.loading && (teamMap || largeNetwork || graphMode !== null) ? (
     <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: wide ? 0 : 12, gap: 12,
       height: wide ? 36 : 44 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: radius.control, padding: 3,

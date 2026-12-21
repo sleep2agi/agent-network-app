@@ -5,6 +5,7 @@ import { Pressable, ScrollView, View } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import type { StudioTopologyCanvasProps } from './StudioTopologyCanvas';
 import type { StudioCanvasNode } from './studio-canvas-model';
+import { StudioPersonMark } from './StudioPersonMark';
 import { StudioTransferLights } from './StudioTransferLights';
 import { teamMapFocus, teamMapLayout } from './studio-team-map';
 import { FLOW_LABELS } from './studio-hud-board-model';
@@ -32,7 +33,7 @@ export default function StudioTeamMap({
   const map = useMemo(() => teamMapLayout(topology.groups, view.width - 16, view.height - 54),
     [topology.groups, view.width, view.height]);
   const zoom = useStudioZoom(view, map, 1, 8, 1);
-  const { width, height, positions, band } = map;
+  const { width, height, positions, band, center } = map;
   const { scale } = zoom;
   const { handoff, from, to, focus, roster } = useMemo(() => teamMapFocus(topology, liveFlowEvents, selected),
     [topology, liveFlowEvents, selected]);
@@ -40,7 +41,6 @@ export default function StudioTeamMap({
   const locate = (n?: StudioCanvasNode) => n && positions.find(p => p.group.id === n.groupId)?.people.find(m => m.node === n);
   const pin = locate(point);
   const lead = topology.hub?.node;
-  const center = height / 2;
   const arrow = Math.min(206, width * .18);
   const mx = width / 2;
   const x1 = mx - arrow / 2, x2 = mx + arrow / 2;
@@ -141,8 +141,9 @@ export default function StudioTeamMap({
                     <Text fixedSize style={{ color: W.secondary, fontSize: 11 }}>{group.nodes.length}</Text>
                     {target && p.width >= 125 && <Ionicons name="chevron-forward" color={hot ? W.accent : P.textMuted} size={11} />}
                   </Pressable>
-                  {p.people.map(({ node, x, y, size }, index) => (
-                    <Mark key={node.nodeId} node={node} x={x} y={y} size={size} active={node.nodeId === selected || node.nodeId === hovered}
+                  {p.people.map(({ node, x, y, size, nameWidth, nameHeight }, index) => (
+                    <Mark key={node.nodeId} node={node} x={x} y={y} size={size} nameWidth={nameWidth} nameHeight={nameHeight}
+                      active={node.nodeId === selected || node.nodeId === hovered}
                       primary={index === 0} lit={node === from || node === to} onPoint={setHovered} onPick={pick} />
                   ))}
                 </View>;
@@ -167,7 +168,7 @@ export default function StudioTeamMap({
                   </Text>
                 </> : null}
               </View>
-              {point && pin && <View pointerEvents="none" style={{ position: 'absolute', width: 220, alignItems: 'center',
+              {point && pin && (!pin.nameWidth || point.displayName.length * 13 > pin.nameWidth - 15) && <View pointerEvents="none" style={{ position: 'absolute', width: 220, alignItems: 'center',
                 left: Math.max(0, Math.min(width - 220, pin.x - 110)), top: pin.y < 48 ? pin.y + 12 : pin.y - 45 }}>
                 <View style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.item, backgroundColor: (P.mode === 'light' ? P.cardBg : '#121E32'),
                   borderWidth: 1, borderColor: (P.mode === 'light' ? P.borderBright : '#37506E') }}>
@@ -207,29 +208,43 @@ export default function StudioTeamMap({
   );
 }
 
-const Mark = memo(function Mark({ node, x, y, size, active, lit, primary, onPoint, onPick }: {
-  node: StudioCanvasNode; x: number; y: number; size: number; active: boolean; lit: boolean; primary: boolean;
+const Mark = memo(function Mark({ node, x, y, size, nameWidth, nameHeight, active, lit, primary, onPoint, onPick }: {
+  node: StudioCanvasNode; x: number; y: number; size: number; nameWidth: number; nameHeight: number;
+  active: boolean; lit: boolean; primary: boolean;
   onPoint: (id: string | null) => void; onPick: (n: StudioCanvasNode) => void;
 }) {
   const P = useStudioPalette();
   const W = P.workspace;
   const { t } = useTranslation();
   const color = ink(node, P);
+  const named = nameWidth > 0;
+  const stacked = nameHeight >= 53;
   const r = Math.min(size * .7, active ? 10 : node.isWorkingLive ? 8 : primary ? 6 : 4.5);
   const shine = (primary || active || node.isWorkingLive) && !node.isFaulted;
   return (
     <Pressable testID={`studio-node-${node.nodeId}`} accessibilityRole="button" accessibilityLabel={node.displayName + ' · ' + t(status(node))}
       onPress={() => onPick(node)} onHoverIn={() => onPoint(node.nodeId)} onHoverOut={() => onPoint(null)}
       onFocus={() => onPoint(node.nodeId)} onBlur={() => onPoint(null)}
-      style={{ position: 'absolute', left: x - size / 2, top: y - size / 2, width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
-      {shine && <View pointerEvents="none" style={{ position: 'absolute', justifyContent: 'center', alignItems: 'center' }}>
+      style={named ? {
+        position: 'absolute', left: x - nameWidth / 2, top: y - nameHeight / 2, width: nameWidth, height: nameHeight,
+        flexDirection: stacked ? 'column' : 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+        borderRadius: radius.item, backgroundColor: active ? W.activeBg : 'transparent',
+      } : { position: 'absolute', left: x - size / 2, top: y - size / 2, width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
+      {!named && shine && <View pointerEvents="none" style={{ position: 'absolute', justifyContent: 'center', alignItems: 'center' }}>
         <View style={{ position: 'absolute', width: r * 3.1, height: 1, backgroundColor: color, opacity: .52 }} />
         <View style={{ position: 'absolute', width: 1, height: r * 2.5, backgroundColor: color, opacity: .52 }} />
       </View>}
-      <View style={{ borderWidth: lit || active ? 1 : 0, borderColor: active ? P.textBright : W.attention, padding: lit || active ? 2 : 0, borderRadius: radius.pill }}>
-        <View style={{ width: r, height: r, borderRadius: radius.pill, backgroundColor: shine && !node.isWorkingLive ? P.textBright : color, shadowColor: color,
-          shadowOpacity: node.isFaulted ? 0 : 1, shadowRadius: node.isWorkingLive ? 8 : shine ? 6 : 3, shadowOffset: { width: 0, height: 0 } }} />
-      </View>
+      {stacked ? <StudioPersonMark name={node.displayName} working={node.isWorkingLive} offline={node.isFaulted}
+        highlighted={lit || active} size={nameHeight >= 64 ? 32 : 26} /> : (
+        <View style={{ borderWidth: lit || active ? 1 : 0, borderColor: active ? P.textBright : W.attention, padding: lit || active ? 2 : 0, borderRadius: radius.pill }}>
+          <View style={{ width: r, height: r, borderRadius: radius.pill, backgroundColor: shine && !node.isWorkingLive ? P.textBright : color, shadowColor: color,
+            shadowOpacity: node.isFaulted ? 0 : 1, shadowRadius: node.isWorkingLive ? 8 : shine ? 6 : 3, shadowOffset: { width: 0, height: 0 } }} />
+        </View>
+      )}
+      {named && <Text fixedSize numberOfLines={1} style={{
+        fontSize: nameWidth > 104 ? 13 : 12, flexShrink: 1, fontWeight: node.isWorkingLive || active ? '600' : '500',
+        color: active ? P.textBright : node.isWorkingLive ? P.emerald : node.isFaulted ? W.secondary : W.label,
+      }}>{node.displayName}</Text>}
     </Pressable>
   );
 });
