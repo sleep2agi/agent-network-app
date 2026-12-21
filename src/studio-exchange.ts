@@ -57,6 +57,7 @@ export function exchangeLabels(frame: ProjectedPanorama3DFrame, exchange: Featur
   for (const t of frame.teams) if (t.showLabel) {
     occupied.push({ x: t.labelX, y: t.labelY, half: t.team.displayLabel.length * 7 + 20, pad: 13 });
   }
+  const headings = occupied.slice(frame.stars.length);
   type Marker = { left: number; top: number; width: number; x: number; y: number; end: number; name: string };
   // Scan the actual gaps rather than trying fixed side offsets. At the
   // same y every label expands all obstacles by the same width, so one
@@ -66,7 +67,8 @@ export function exchangeLabels(frame: ProjectedPanorama3DFrame, exchange: Featur
   function candidates(person: Panorama3DStar) {
     const anchor = frame.stars.find(s => s.star === person);
     if (!anchor) return [];
-    const width = Math.min(164, 28 + Array.from(person.displayName).reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 14 : 9), 0));
+    // Two in-flight names get portraits. Include the 21px portrait, gap and padding in the collision bounds.
+    const width = Math.min(178, 40 + Array.from(person.displayName).reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 14 : 9), 0));
     const { x, y } = anchor;
     const options: (Marker & { cost: number })[] = [];
     for (let dy = -200; dy <= 200; dy += 8) {
@@ -80,7 +82,15 @@ export function exchangeLabels(frame: ProjectedPanorama3DFrame, exchange: Featur
         if (distance > 200) return;
         // Favour a short, slightly offset leader so it doesn't sit on a star.
         const crossesFlow = route?.some(p => p.x >= left - 5 && p.x <= left + width + 5 && Math.abs(p.y - center) < 20);
-        const cost = distance + Math.abs(left + width / 2 - x) * .12
+        // Prefer a clear leader too. A line through a team count can look like
+        // another digit. Keep a crowded option available when no other fits.
+        const crossesHeading = headings.some(h => {
+          if (Math.abs(h.y - y - dy / 2) > Math.abs(dy) / 2 + 8) return false;
+          const dx = end - x;
+          if (Math.abs(h.x - x - dx / 2) > Math.abs(dx) / 2 + h.half) return false;
+          return Math.abs((h.x - x) * dy - (h.y - y) * dx) <= h.half * Math.abs(dy) + 8 * Math.abs(dx);
+        });
+        const cost = distance + Math.abs(left + width / 2 - x) * .12 + (crossesHeading ? 85 : 0)
           + Math.max(0, 40 - Math.abs(dy)) * .65 + (crossesFlow ? 90 : 0);
         options.push({ left, top: center - 14, width, x, y, end, name: person.displayName, cost });
       };
