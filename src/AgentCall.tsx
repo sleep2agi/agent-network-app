@@ -229,6 +229,10 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
             })}
           </View>}
           {!compactSetup && <Text style={[s.body, secondary]}>{about}</Text>}
+          {stage.startsWith('grok') && !!live.pending && <View style={[s.transcript, { backgroundColor: colors.card }]}>
+            <Text style={[s.meta, secondary]}>{t('call.grokUnsent')}</Text>
+            <Text style={[s.body, foreground]} numberOfLines={3} selectable>{live.pending}</Text>
+          </View>}
           {ready && !short && confirmation}
           <View style={[s.actions, !ready && s.wrap]}>
             {compactSetup && confirmation}
@@ -237,6 +241,8 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
               <Text numberOfLines={1} style={[s.meta, secondary, s.source]}>{t('call.input')} · {c.speech?.input}</Text>
               <Text numberOfLines={1} style={[s.meta, secondary, s.source]}>{t('call.output')} · {c.speech?.output}</Text>
             </View>}
+            {stage.startsWith('grok') && !!live.pending && <Action id="recover" label icon="create-outline"
+              tone="selected" title={t('call.blocked')} onPress={c.edit} />}
             {systemSettings && <Action id="permissions" label icon="settings-outline" title={t('call.permissions')}
               onPress={() => void Linking.openSettings().catch(() => {})} />}
             {ready && props.onSettings && <Action id="settings" icon="options-outline" title={t('call.setup')} onPress={c.settings} />}

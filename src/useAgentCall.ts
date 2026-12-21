@@ -3,7 +3,8 @@ import { Platform } from 'react-native';
 import { AudioModule, getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from 'expo-audio';
 import { androidCallAvailable, iosCallAvailable, nativeCallPlaybackAvailable, openNativeCall } from '../modules/anet-call-audio';
 import { controlVoiceTask, createDashboardRequestId, fetchHubNode, fetchTaskInspection, fetchTasks, sendTaskInCurrentNetwork, type HubConfig } from './api';
-import { captureSpeech, getHubVoiceSnapshot, refreshHubVoiceConfig, speechForAccount, subscribeHubVoice } from './hub-voice';
+import { appFetch } from './app-fetch';
+import { captureSpeech, fetchHubVoiceConfig, getHubVoiceSnapshot, refreshHubVoiceConfig, speechForAccount, subscribeHubVoice } from './hub-voice';
 import { issueGrokVoice, type SpeechUse } from './hub-speech-api';
 import { connectGrokVoice, type CallSpeaker } from './grok-realtime';
 import { webCallSpeaker } from './call-speaker';
@@ -86,6 +87,45 @@ function release(call: Connection) {
 const AudioCtx = globalThis.AudioContext ?? (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
 const supported = () => Platform.OS === 'ios' ? iosCallAvailable :
   Platform.OS === 'android' ? androidCallAvailable || !!AudioModule.AudioStream : micApiAvailable() && !!AudioCtx;
+
+// A cached setting can keep the preferences page readable offline. It must
+// not extend a paid call after the Hub can no longer confirm access.
+function watchPermission(call: Connection, permission: SpeechUse) {
+  const { signal } = call.audio;
+  let expire: ReturnType<typeof setTimeout> | undefined;
+  const timer = setInterval(() => {
+    if (signal.aborted) return;
+    if (!permission.current()) { call.owner.disconnected(Error('voice_changed')); return; }
+    let fresh = false;
+    expire = setTimeout(() => {
+      if (!signal.aborted) call.owner.disconnected();
+    }, 8000);
+    void fetchHubVoiceConfig(permission.cfg, {
+      fetchImpl: async (url, init) => {
+        const response = await appFetch(url, { ...init, signal, cache: 'no-store' });
+        fresh = [401, 403].includes(response.status);
+        return {
+          status: response.status,
+          async json() {
+            const body = await response.json();
+            fresh = true;
+            return body;
+          },
+        };
+      },
+    }).then(snapshot => {
+      if (signal.aborted) return;
+      const now = snapshot.speech?.grok;
+      const { cfg, grant } = permission;
+      if (!fresh) call.owner.disconnected();
+      else if (!snapshot.voiceTasks || !now?.available || snapshot.speech?.networkId !== cfg.networkId ||
+        now.revision !== grant.revision || now.host !== grant.host || now.model !== grant.model) {
+        call.owner.disconnected(Error('voice_changed'));
+      }
+    }).catch(() => { if (!signal.aborted) call.owner.disconnected(); }).finally(() => clearTimeout(expire));
+  }, 30_000);
+  signal.addEventListener('abort', () => { clearInterval(timer); clearTimeout(expire); }, { once: true });
+}
 
 // A normal dictation recorder is owned by its React component. Here the
 // connection owns the stream so a fold never stops or reopens the microphone.
@@ -173,11 +213,7 @@ async function connectAudio(call: Connection) {
       });
       if (!current()) { realtime.close(); return; }
       link = { current, canSend: true, realtime };
-      // Expiry of the connection credential alone cannot revoke a live socket.
-      const timer = setInterval(() => {
-        if (current()) void refreshHubVoiceConfig(call.target.cfg, { force: true }).catch(() => {});
-      }, 30_000);
-      onStop(() => clearInterval(timer));
+      watchPermission(call, speech.permission);
     } catch (error) {
       if (!signal.aborted) call.owner.disconnected(error);
       return;
@@ -259,10 +295,13 @@ export function useAgentCall(props: CallProps) {
     end, pause, level: setLevel, refresh: () => handlers.current.onRefresh(),
     lost: () => { disconnect(); setStage('unsupported'); },
     disconnected: error => {
+      // Keep only a review draft from this chat, never an in-flight send.
+      const view = active.current?.view;
+      const pending = view && !view.uncertain && view.input !== 'sending' ? view.pending : '';
       disconnect();
       ready.current = null;
       handlers.current.onCollapse(false);
-      setLive(initialLive);
+      setLive(pending ? { ...initialLive, pending } : initialLive);
       const message = error instanceof Error ? error.message : '';
       setStage(message === 'permission_denied' || message === 'voice_changed' ? 'grokDenied'
         : message === 'rate_limited' ? 'grokLimited' : 'grokLost');
@@ -287,7 +326,10 @@ export function useAgentCall(props: CallProps) {
     const net = transport(cfg, alias);
     const init = async () => {
       if (!supported()) { setStage('unsupported'); return; }
-      if (!getHubVoiceSnapshot().loaded) await refreshHubVoiceConfig().catch(() => {});
+      if (attempt || !getHubVoiceSnapshot().loaded) {
+        await refreshHubVoiceConfig(undefined, { force: !!attempt }).catch(() => {});
+        if (generation !== counter.current) return;
+      }
       const standard = await getCallSpeech(cfg);
       const realtime = liveRoute(cfg);
       const speech = standard ?? realtime;

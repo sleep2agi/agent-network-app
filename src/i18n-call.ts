@@ -3,9 +3,10 @@ import { registerTranslations } from './i18n';
 registerTranslations({
   'call.standard': ['标准通话', 'Standard'],
   'call.grokStart': ['接通 Grok', 'Call with Grok'],
-  'call.grokAbout': ['语音由 Grok 实时处理，连接可能计费。可以问进度或说出要交给 {name} 的任务。', 'Grok processes live audio. Charges may apply while connected. Ask for progress or dictate a task for {name}.'],
+  'call.grokAbout': ['说出给 {name} 的任务，点发送后就能追问进度。语音由 Grok 处理，连接期间可能计费。', 'Describe a task for {name}. Tap Send, then ask for progress. Grok processes your audio and may charge while connected.'],
   'call.tapOnly': ['核对后点发送', 'Tap to send after review'],
   'call.grokWelcome': ['我在听。想交给我什么任务？', 'I’m listening. What would you like to work on?'],
+  'call.grokUnsent': ['这句话还没发送', 'Unsent draft'],
   'call.grokLost': ['Grok 语音连接已断开', 'Grok Voice disconnected'],
   'call.grokLostHelp': ['麦克风已关闭。请检查网络和团队语音设置。已发送的任务继续在聊天里执行。', 'Mic off. Check your connection and team voice settings. Submitted tasks continue in chat.'],
   'call.grokDenied': ['Grok 通话授权已变更', 'Grok Voice access changed'],

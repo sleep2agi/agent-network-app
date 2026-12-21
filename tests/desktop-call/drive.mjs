@@ -182,6 +182,19 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         await controls('send', 'retake', 'hangup');
         await capture('draft');
         assert.deepEqual(await page.evaluate(() => [callTest.tools, callTest.send.length]), [['awaiting_tap'], 0]);
+        if (grok === 'recover') {
+          await page.evaluate(() => window.dropCall());
+          await id('call-recover').waitFor();
+          await controls('recover', 'retry');
+          await capture('recover');
+          await id('call-recover').click();
+          await panel.waitFor({ state: 'detached' });
+          assert.equal(await input.inputValue(), [draft, '检查最新一次 Mac 构建的日志。'].filter(Boolean).join('\n'));
+          assert.deepEqual(await page.evaluate(() => [callTest.send.length, micTrack.readyState]), [0, 'ended']);
+          assert.deepEqual(errors, []);
+          console.log('PASS', name);
+          return;
+        }
         await id('call-send').click();
         await id('call-stop-task').waitFor();
         await page.evaluate(() => window.talk());
@@ -511,6 +524,7 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
 try {
   await run('grok-desktop', 1320, 850, { grok: 'full' });
   await run('grok-phone', 390, 844, { grok: 'alone', mobile: true, theme: 'dark' });
+  await run('grok-recover', 960, 760, { grok: 'recover' });
   await run('grok-limited', 375, 780, { grok: 'limited', mobile: true });
   await run('auto-queue', 375, 812, { mobile: true, theme: 'dark', auto: 'queue' });
   await run('auto-steer', 1280, 840, { auto: 'steer' });
