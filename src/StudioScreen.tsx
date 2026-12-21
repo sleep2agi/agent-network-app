@@ -13,6 +13,8 @@ import ProjectBoard from './StudioProjectBoard';
 import RightHud from './StudioRightHud';
 import StudioScreenPreviewModal from './StudioScreenPreviewModal';
 import StudioTopologyCanvas from './StudioTopologyCanvas';
+import StudioTeamMap from './StudioTeamMap';
+import { teamMapTargets } from './studio-team-map';
 import StudioOrganization from './StudioOrganization';
 import StudioOverview from './StudioOverview';
 import { findStudioTeams, studioTeamLinks } from './studio-team-navigation';
@@ -65,7 +67,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   const compactBar = size.width < 480;
   const barInset = compactBar ? spacing.sm : spacing.md;
   const [pane, setPane] = useState<'map' | 'board' | 'activity'>('map');
-  const [graphMode, setGraphMode] = useState<'recent' | 'full' | null>(null);
+  const [graphMode, setGraphMode] = useState<'recent' | 'full' | 'people' | null>(null);
   const [searchX, setSearchX] = useState(126);
   const [showResults, setShowResults] = useState(false);
 
@@ -202,6 +204,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
   // A failed initial poll gets one automatic retry before the hook reports an error.
   const awaitingFirstPoll = Boolean(cfg.serverUrl && cfg.token && !data.lastUpdatedAt && !data.error);
   const recent = graphMode ? graphMode === 'recent' : largeNetwork;
+  const teamMap = !isAllOrg && !data.externalSnapshot && topology.groups.length >= 6 && topology.allNodes.length >= 48;
+  const TeamCanvas = teamMap && graphMode !== 'people' ? StudioTeamMap : StudioTopologyCanvas;
+  const canvasTargets = useMemo(() => teamMap ? teamMapTargets(data.orgData, data.selectedOrgId, topology.groups) : groupTargets,
+    [teamMap, data.orgData, data.selectedOrgId, topology.groups, groupTargets]);
 
   // Read-only Hub permission check when both A and B stars are selected in Panorama (#6414 + Hub #6417).
   const permFromId = showPanorama ? panoramaSelection.nodeAId : null;
@@ -353,18 +359,18 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
       height: wide ? 36 : 44 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: radius.control, padding: 3,
         backgroundColor: P.inputBg, borderWidth: 1, borderColor: P.border }}>
-        {(['recent', 'full'] as const).map(mode => {
-          const active = mode === 'recent' ? recent : !recent;
+        {(teamMap ? ['recent', 'full', 'people'] as const : ['recent', 'full'] as const).map(mode => {
+          const active = recent ? mode === 'recent' : mode === (teamMap && graphMode === 'people' ? 'people' : 'full');
           return (
             <Pressable key={mode} accessibilityRole="tab" accessibilityState={{ selected: active }}
               testID={`studio-${mode}`} onPress={() => { setGraphMode(mode); handleClearCanvasSelection(); }}
               style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', height: 28, gap: 6,
                 paddingHorizontal: 10, borderRadius: radius.item,
                 backgroundColor: active ? P.cardHoverBg : pressed ? P.blueSoft : 'transparent' })}>
-              <Ionicons name={mode === 'recent' ? 'pulse-outline' : 'git-network-outline'}
+              <Ionicons name={mode === 'recent' ? 'pulse-outline' : mode === 'people' ? 'people-outline' : 'git-network-outline'}
                 size={15} color={active ? P.cyan : P.textSecondary} />
               <Text style={{ color: active ? P.textBright : P.textSecondary, fontSize: 12, fontWeight: active ? '600' : '500' }}>
-                {mode === 'recent' ? t('studio.recent') : t('studio.full', { count: topology.allNodes.length })}
+                {mode === 'recent' ? t('studio.recent') : mode === 'people' ? t('studio.teamMembers') : t('studio.full', { count: topology.allNodes.length })}
               </Text>
             </Pressable>
           );
@@ -959,9 +965,9 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                       externalStatus={data.externalStatus}
                       onOpenScreenPreview={handleOpenScreenPreviewById} />
                   ) : (
-                    <StudioTopologyCanvas
+                    <TeamCanvas
                       key={data.selectedOrgId}
-                      groupTargets={groupTargets}
+                      groupTargets={canvasTargets}
                       onEnterGroup={openTeam}
                       topology={topology}
                       selectedMemberId={selectedMemberId}

@@ -499,6 +499,8 @@ test('source guard enforces zero hardcoded 199/200/86%, copy redlines, and canva
   const files = [
     'StudioScreen.tsx',
     'StudioTopologyCanvas.tsx',
+    'StudioTeamMap.tsx',
+    'studio-team-map.ts',
     'studio-canvas-model.ts',
     'i18n-studio.ts',
   ];
@@ -513,7 +515,8 @@ test('source guard enforces zero hardcoded 199/200/86%, copy redlines, and canva
   const screenSrc = readFileSync(new URL('./StudioScreen.tsx', import.meta.url), 'utf8');
   assert(screenSrc.includes('computeStudioProgressStages'));
   assert(screenSrc.includes('buildStudioTopology'));
-  assert(screenSrc.includes('<StudioTopologyCanvas'));
+  assert(screenSrc.includes("const TeamCanvas = teamMap && graphMode !== 'people' ? StudioTeamMap : StudioTopologyCanvas"));
+  assert(screenSrc.includes('<TeamCanvas'));
   assert(screenSrc.includes('onSelectMember'));
 
   const canvasSrc = readFileSync(new URL('./StudioTopologyCanvas.tsx', import.meta.url), 'utf8');

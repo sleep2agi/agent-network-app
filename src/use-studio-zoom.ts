@@ -6,7 +6,7 @@ interface Size { width: number; height: number }
 
 /** Coordinates inside the drawing viewport, excluding the toolbar and the stage padding.
  * ScrollViews own panning. A change of scale repositions both axes after native layout. */
-export function useStudioZoom(view: Size, drawing: Size, initial: number, padding: number) {
+export function useStudioZoom(view: Size, drawing: Size, initial: number, padding: number, minimum = 0) {
   const vertical = useRef<ScrollView>(null);
   const horizontal = useRef<ScrollView>(null);
   const surface = useRef<View>(null);
@@ -17,8 +17,8 @@ export function useStudioZoom(view: Size, drawing: Size, initial: number, paddin
   const target = useRef(scale);
   const width = Math.max(1, view.width - padding * 2);
   const height = Math.max(1, view.height - 54);
-  const fit = Math.max(.05, Math.min(1.15, width / drawing.width, height / drawing.height));
-  const min = Math.min(.6, fit), max = 2.5;
+  const fit = Math.max(.05, minimum, Math.min(1.15, width / drawing.width, height / drawing.height));
+  const min = Math.max(minimum, Math.min(.6, fit)), max = 2.5;
   const center = { x: width / 2 + padding, y: height / 2 + 10 };
   const zoom = useCallback((scaleTo: number, from: StudioPoint, to: StudioPoint = from) => {
     const next = Math.min(max, Math.max(min, scaleTo));
