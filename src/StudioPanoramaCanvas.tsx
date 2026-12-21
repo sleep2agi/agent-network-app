@@ -17,6 +17,8 @@ import { studioStreamLabel } from './i18n-studio';
 import type { OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
 import { parseStudioGradeRank, type StudioMember, type StudioRequirementItem } from './studio-model';
+import { featuredExchange, exchangePosition, exchangeLabels } from './studio-exchange';
+import { StudioExchange } from './StudioExchange';
 import StudioPanoramaPairCard from './StudioPanoramaPairCard';
 import {
   PANORAMA_3D_HOME_CAMERA, PANORAMA_3D_ZOOM_MIN, PANORAMA_3D_ZOOM_MAX,
@@ -206,6 +208,7 @@ function renderObservatoryCanvas2D(
     baseFocus: Panorama3DFocusResult;
     selection: PanoramaPairSelection;
     selRelatedNodeIds: ReadonlySet<string>;
+    featuredEdgeId?: string;
     selActive: boolean;
   },
 ) {
@@ -377,12 +380,13 @@ function renderObservatoryCanvas2D(
     else if (frame.focusedSubtreeTeamIds.size > 0 && !involvesFocus) mult = 1 - 0.65 * frame.lodT;
     if (mult <= 0.04 || arc.points.length < 2) continue;
 
-    const hot = involvesFocus || involvesSel;
+    const featured = arc.id === opts.featuredEdgeId;
+    const hot = featured || involvesFocus || involvesSel;
     const rgb = arc.kind === 'delivery' ? (day ? '192, 89, 16' : '255, 189, 105') : (day ? '12, 90, 195' : '76, 200, 255');
 
     // Full guide filament
-    ctx.strokeStyle = `rgba(${rgb}, ${((hot ? 0.55 : 0.36) * mult).toFixed(3)})`;
-    ctx.lineWidth = hot ? 1.15 : 0.85;
+    ctx.strokeStyle = `rgba(${rgb}, ${((featured ? .85 : hot ? 0.55 : 0.36) * mult).toFixed(3)})`;
+    ctx.lineWidth = featured ? 1.7 : hot ? 1.15 : 0.85;
     ctx.beginPath();
     ctx.moveTo(arc.points[0].x, arc.points[0].y);
     for (let i = 1; i < arc.points.length; i++) {
@@ -391,7 +395,7 @@ function renderObservatoryCanvas2D(
     ctx.stroke();
 
     // The light canvas animates the same projected arc in sender order.
-    traces.push({ arc, alpha: mult, day });
+    traces.push({ arc, alpha: mult, day, featured });
   }
 
   // The star core radius and hit area encode grade, not animation.
@@ -763,6 +767,28 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     [scene, camera, width, height, pulsePhase, docked, requirements],
   );
 
+  const hasSearchOrFilter = searchQuery.trim().length > 0 || statusFilter !== 'all';
+  const pairSelected = !!(selection.nodeAId && selection.nodeBId);
+  const showExchange = !activeDrawerTeamId && (!selection.nodeAId || (docked && pairSelected)) && !focusedMemberId
+    && !hasSearchOrFilter && Math.abs(camera.zoom - PANORAMA_3D_HOME_CAMERA.zoom) <= .005
+    && Math.hypot(camera.panX, camera.panY) <= 12;
+  const position = useMemo(() => showExchange ? exchangePosition(frame) : undefined, [frame, showExchange]);
+  // The normal Hub poll re-renders on a 304 as well. Expire stale exchanges
+  // on that cadence without scheduling a second poll or a render loop.
+  const currentMinute = Math.floor(Date.now() / 60_000);
+  const latest = useMemo(() => position && featuredExchange(frame, liveFlowEvents, Date.now()),
+    [position, frame, liveFlowEvents, currentMinute]);
+  const exchange = !pairSelected || (latest
+    && ((selection.nodeAId === latest.from.nodeId && selection.nodeBId === latest.to.nodeId)
+      || (selection.nodeAId === latest.to.nodeId && selection.nodeBId === latest.from.nodeId))) ? latest : undefined;
+  const labels = useMemo(() => exchange ? exchangeLabels(frame, exchange) : [], [exchange, frame]);
+  const featuredEdgeId = exchange?.edgeId;
+  const openExchange = useCallback((nodeAId: string, nodeBId: string) => {
+    setHoveredTeamId(null);
+    onDismissInspector?.();
+    setSelection(pairSelected ? EMPTY_PANORAMA_SELECTION : { nodeAId, nodeBId });
+  }, [setSelection, onDismissInspector, pairSelected]);
+
   const baseFocus = useMemo(
     () => computePanorama3DFocus(scene, { hoveredTeamId, statusFilter, searchQuery }),
     [scene, hoveredTeamId, statusFilter, searchQuery],
@@ -1016,9 +1042,10 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       selection,
       selRelatedNodeIds: selOverlay.relatedNodeIds,
       selActive: selOverlay.active,
+      featuredEdgeId,
     });
     if (lightCanvasRef.current) return illuminate(lightCanvasRef.current, width, height, lights, traces);
-  }, [P, frame, width, height, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection, selOverlay]);
+  }, [P, frame, width, height, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection, selOverlay, featuredEdgeId]);
 
   // Web Pointer, Touch-Glide, Pinch, Wheel Semantic Zoom, and Escape Key Listeners
   const handleStageTapRef = useRef(handleStageTapAt);
@@ -1318,7 +1345,6 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   ];
 
   const compactBar = width < 820;
-  const hasSearchOrFilter = searchQuery.trim().length > 0 || statusFilter !== 'all';
   const isModifiedView =
     Boolean(activeDrawerTeamId)
     || Math.abs(camera.zoom - PANORAMA_3D_HOME_CAMERA.zoom) > 0.005
@@ -1525,6 +1551,10 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           />
         ))}
       </View>
+
+      {position && exchange && (
+        <StudioExchange key={exchange.item.id} exchange={exchange} position={position} labels={labels} selected={pairSelected} onOpen={openExchange} />
+      )}
 
       {/* Minimalist Floating Top Control Bar */}
       <View
@@ -2126,6 +2156,22 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         </View>
   );
 
+  const closePair = useCallback(() => {
+    setFocusedMemberId(null);
+    setSelection(EMPTY_PANORAMA_SELECTION);
+  }, [setSelection]);
+  useEffect(() => {
+    if (!pairSelected || Platform.OS !== 'web' || activeDrawerTeamId) return;
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') closePair(); };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [pairSelected, activeDrawerTeamId, closePair]);
+  const pair = pairSummary && !activeDrawerTeamId ? (
+    <StudioPanoramaPairCard
+      summary={pairSummary} docked={docked} permissionState={permissionState}
+      onSwap={handleSwap} onClose={closePair}
+    />
+  ) : null;
   const map = (
     <View
       testID="studio-panorama-canvas"
@@ -2308,15 +2354,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         </View>
       </View>
 
-      {/* Optional A <-> B Pair & Read-Only Permission Card (when 2 individual stars are selected) */}
-      {pairSummary && !activeDrawerTeamId && (
-        <StudioPanoramaPairCard
-          summary={pairSummary}
-          permissionState={permissionState}
-          onSwap={handleSwap}
-          onClose={() => setSelection(EMPTY_PANORAMA_SELECTION)}
-        />
-      )}
+      {!docked && pair}
 
       {scene.stars.length === 0 && (
         <View
@@ -2330,7 +2368,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       )}
     </View>
   );
-  return workspace ? workspace.render(map, docked ? drawer : null) : map;
+  return workspace ? workspace.render(map, docked ? (pair ?? drawer) : null) : map;
 });
 
 export default StudioPanoramaCanvas;

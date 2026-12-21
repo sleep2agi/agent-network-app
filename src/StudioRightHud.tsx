@@ -1,4 +1,5 @@
 // Studio activity, live screens and the selected member's work share one rail.
+import { StudioPersonMark } from './StudioPersonMark';
 import { useStudioPalette } from './studio-appearance';
 import { createElement, memo, useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, View } from 'react-native';
@@ -596,10 +597,12 @@ export default function StudioRightHud({
                 borderTopWidth: index ? 1 : 0, borderTopColor: P.borderSubtle,
                 backgroundColor: pressed || hovered || focused ? P.cardHoverBg : 'transparent',
               })}>
-              <View style={{ width: 28, height: 28, borderRadius: radius.item, alignItems: 'center', justifyContent: 'center',
-                backgroundColor: degraded ? P.amberSoft : P.emeraldSoft }}>
-                <Ionicons name="pulse" size={16} color={degraded ? W.attention : W.success} />
-              </View>
+              {degraded ? (
+                <View style={{ width: 28, height: 28, borderRadius: radius.item, alignItems: 'center', justifyContent: 'center',
+                  backgroundColor: P.amberSoft }}>
+                  <Ionicons name="pulse" size={16} color={W.attention} />
+                </View>
+              ) : <StudioPersonMark name={member.displayName} working />}
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Text numberOfLines={1} style={{ color: P.textBright, fontSize: 12, fontWeight: '600', flexShrink: 1 }}>{member.displayName}</Text>

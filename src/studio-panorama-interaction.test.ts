@@ -169,6 +169,19 @@ await test('star selection state machine, hit-test, <=5 neighbor arcs on click A
   assert.equal(summary.files.length, 2);
   assert(summary.files.some(f => f.label === 'PR #2169' && f.direction === 'reverse'));
   assert(summary.files.some(f => f.label === 'panorama.png' && f.direction === 'forward'));
+  const [reply, delivery] = summary.events;
+  assert.equal(delivery.direction, 'reverse');
+  assert.equal(delivery.request, 'dispatch 1');
+  assert.equal(delivery.at, events[0].completed_at!);
+  assert.equal(reply.direction, 'forward');
+  assert.equal(reply.phase, 'delivery');
+  const paired = { nodeAId: 'n_1', nodeBId: 'n_2' };
+  const file = { kind: 'file', label: 'original.txt', source: 'request' } as const;
+  const combined = { ...events[0], deliverables: [file, ...events[0].deliverables] };
+  const detailed = buildPanoramaPairSummary(layout, paired, [combined], []);
+  assert.deepEqual(detailed?.files.map(f => f.direction), ['forward', 'reverse']);
+  const other = { ...events[0], from_node_id: 'not-n1' };
+  assert.equal(buildPanoramaPairSummary(layout, paired, [other], [])?.events.length, 0);
 });
 
 await test('fetchStudioPermissionCheck parses allowed/restricted/unverified, swaps cleanly, and degrades gracefully on legacy 404 Hub', async () => {
