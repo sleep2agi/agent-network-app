@@ -286,16 +286,16 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
   const [nodes, setNodes] = useState<HubNode[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [allRequirements, setAllRequirements] = useState<Requirement[]>([]);
-  const [deptNodeIds, setDeptNodeIds] = useState<ReadonlySet<string> | null>(null);
-  const [degradedByNodeId, setDegradedByNodeId] = useState<ReadonlyMap<string, DepartmentNode['degraded']> | null>(null);
-  const [deptRequirements, setDeptRequirements] = useState<Requirement[] | null>(null);
+  const [storedDeptNodeIds, setDeptNodeIds] = useState<ReadonlySet<string> | null>(null);
+  const [storedDegradedByNodeId, setDegradedByNodeId] = useState<ReadonlyMap<string, DepartmentNode['degraded']> | null>(null);
+  const [storedDeptRequirements, setDeptRequirements] = useState<Requirement[] | null>(null);
   const [liveFlow, setLiveFlow] = useState<OrgLiveFlowSnapshot | null>(null);
   const liveFlowRef = useRef<OrgLiveFlowSnapshot | null>(null);
   const hasGoodDataRef = useRef(false);
   const retryDoneRef = useRef(false);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [externalSnapshot, setExternalSnapshot] = useState<StudioExternalSnapshot | null>(null);
-  const [externalStatus, setExternalStatus] = useState<StudioExternalAdapterStatus>('idle');
+  const [storedExternalSnapshot, setExternalSnapshot] = useState<StudioExternalSnapshot | null>(null);
+  const [storedExternalStatus, setExternalStatus] = useState<StudioExternalAdapterStatus>('idle');
   const [externalRefreshTick, setExternalRefreshTick] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -438,14 +438,29 @@ export function useStudioData(cfg: HubConfig, opts: UseStudioDataOptions): Studi
     networkId: resolvedNetworkId ?? cfg.networkId,
   }), [selectedOrg.id, selectedOrg.name, selectedOrg.pathLabel, resolvedNetworkId, cfg.networkId]);
 
-  // Drop the previous scope before the new title and map can paint together.
+  // A layout effect runs after the DOM commit. When leaving an external
+  // team, even that one commit used to build a team card for every employee
+  // in the network before replacing them with the panorama. Only consume
+  // team data belonging to the current selection, even on the first render.
+  const teamScope = useMemo(() => ({ cfgKey, scope, selectedOrgId, matchedAdapter }),
+    [cfgKey, scope, selectedOrgId, matchedAdapter]);
+  const [storedScope, setStoredScope] = useState(teamScope);
+  const inScope = storedScope === teamScope;
+  const deptNodeIds = inScope ? storedDeptNodeIds : null;
+  const degradedByNodeId = inScope ? storedDegradedByNodeId : null;
+  const deptRequirements = inScope ? storedDeptRequirements : null;
+  const externalSnapshot = inScope ? storedExternalSnapshot : null;
+  const initialStatus = matchedAdapter ? 'loading' : 'idle';
+  const externalStatus = inScope ? storedExternalStatus : initialStatus;
+
   useLayoutEffect(() => {
+    setStoredScope(teamScope);
     setDeptNodeIds(null);
     setDegradedByNodeId(null);
     setDeptRequirements(null);
     setExternalSnapshot(null);
-    setExternalStatus(matchedAdapter ? 'loading' : 'idle');
-  }, [cfgKey, scope, selectedOrgId, matchedAdapter]);
+    setExternalStatus(initialStatus);
+  }, [teamScope, initialStatus]);
 
   useEffect(() => {
     const { networkId } = scope;

@@ -34,6 +34,7 @@ try {
     window.__routeOverride = url => {
       if (url.pathname.startsWith('/api/studio/mes/')) {
         window.teamScopes.push(url.searchParams.get('department_id'));
+        if (window.availableTeamFeed) return { ok: true, title: 'MES', items: [], pages: [], events: [], screens: [] };
         return { __status: 403, ok: false };
       }
       if (url.pathname.endsWith('/departments')) return { ok: true, departments, members: [] };
@@ -323,6 +324,28 @@ try {
   assert.equal(await id('panorama-grade-legend').isVisible(), false);
   await id('panorama-enter-topology').tap();
   await id('studio-open-group-line').waitFor();
+  // Go back from a team with a successful external snapshot. A layout
+  // effect can hide a whole intermediate DOM commit from screenshots.
+  await id('studio-screen').evaluate(el => { el.style.maxWidth = ''; });
+  await page.evaluate(() => { window.extraRoster(true); window.availableTeamFeed = true; });
+  await id('studio-refresh').click();
+  await id('studio-hud-screens-empty').waitFor();
+  await page.evaluate(() => {
+    window.transientEmployees = new Set();
+    const match = '[data-testid^="studio-node-extra-"]';
+    const observer = new MutationObserver(entries => {
+      for (const entry of entries) for (const el of entry.addedNodes) {
+        if (el.nodeType !== Node.ELEMENT_NODE) continue;
+        if (el.matches(match)) window.transientEmployees.add(el.dataset.testid);
+        for (const node of el.querySelectorAll(match)) window.transientEmployees.add(node.dataset.testid);
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    window.stopWatching = () => { observer.disconnect(); return window.transientEmployees.size; };
+  });
+  await id('studio-back-panorama').click();
+  await id('studio-panorama-canvas').waitFor();
+  assert.equal(await page.evaluate(() => window.stopWatching()), 0, 'do not build the full network in the outgoing team');
   assert.deepEqual(errors, []);
   console.log('PASS Studio locate, open, child-only members, inspector, sibling, parent, home and keyboard entry');
 } finally {
