@@ -224,6 +224,7 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         assert.equal(value.controls[0].turn_id, 'test-turn');
         assert.equal(value.controls[0].operation, 'steer');
         assert.equal(value.controls[0].text, '只看签名错误，先别发布。');
+        assert.equal(value.standardStreams, 0);
         assert.ok(value.frames > 30);
         assert.deepEqual([value.grants, value.closed, value.track, value.transcribed, value.spoken], [1, 1, 'ended', [], []]);
       }

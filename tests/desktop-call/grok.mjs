@@ -2,15 +2,20 @@
 // The microphone, gate, app transport, Web Audio output and controls are real.
 export function grokFixture(mode) {
   const stats = window.callTest;
-  Object.assign(stats, { grants: 0, frames: 0, turns: 0, buffers: 0, answers: [], tools: [], closed: 0 });
+  Object.assign(stats, { grants: 0, standardStreams: 0, frames: 0, turns: 0, buffers: 0, answers: [], tools: [], closed: 0 });
   const route = window.__routeOverride;
   window.__routeOverride = (url, body, method) => {
     if (url.pathname === '/api/voice/config') {
       const config = route(url, body, method);
+      config.voice_realtime_v1 = true;
       config.speech.grok = { available: true, label: 'Grok Voice', host: 'api.grok.com',
         model: 'grok-voice-3.0', revision: 'live-rev' };
       if (mode === 'alone') config.speech.asr = null;
       return config;
+    }
+    if (method === 'POST' && url.pathname === '/api/voice/realtime') {
+      stats.standardStreams++;
+      return { __status: 503, ok: false, error: 'unexpected_standard_stream' };
     }
     if (method === 'POST' && url.pathname === '/api/voice/models' && JSON.parse(body).channel === 'grok') {
       stats.grants++;
