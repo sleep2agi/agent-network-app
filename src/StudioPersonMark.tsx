@@ -1,34 +1,44 @@
-import { View } from 'react-native';
+import { memo, useEffect, useMemo, useState } from 'react';
+import { Image, View } from 'react-native';
+import AliasAvatar from './AliasAvatar';
+import { sourceForFile } from './lib/avatars';
+import { studioPortraitPlan } from './studio-portrait';
 import { useStudioPalette } from './studio-appearance';
 import { radius } from './theme';
-import { Text } from './ui-text';
 
-// Use the personal part of a display name when the team prefix is shared.
-// Keep the complete name beside the mark and in the button's accessible label.
-function monogram(name: string) {
-  const personal = name.trim().split(/[·/]/).at(-1)?.trim() || name;
-  return personal.match(/\d{1,2}$/)?.[0] ?? Array.from(personal)[0]?.toUpperCase();
-}
+type Portrait = { alias: string; avatarUrl?: string | null; size: number };
 
-export function StudioPersonMark({ name, working, offline, size = 28, highlighted }: {
-  name: string; working?: boolean; offline?: boolean; size?: number; highlighted?: boolean;
+export const StudioPortrait = memo(function StudioPortrait({ alias, avatarUrl, size }: Portrait) {
+  const P = useStudioPalette();
+  const { source, fallback } = useMemo(() => studioPortraitPlan(alias, avatarUrl ?? null), [alias, avatarUrl]);
+  const [failed, setFailed] = useState<string>();
+  useEffect(() => { setFailed(undefined); }, [source]);
+  const plan = failed === source ? fallback : source;
+  const image = useMemo(() => plan.startsWith('remote:') ? { uri: plan.slice(7) }
+    : plan.startsWith('file:') ? sourceForFile(plan.slice(5)) : null, [plan]);
+  return (
+    <View testID="studio-portrait" pointerEvents="none" style={{
+      width: size, height: size, borderRadius: radius.pill, overflow: 'hidden', backgroundColor: P.insetBg,
+    }}>
+      {avatarUrl === undefined || !image ? <AliasAvatar alias={alias} size={size} fixedSize borderless />
+        : <Image source={image} accessible={false} resizeMode="cover" style={{ width: size, height: size }}
+            onError={plan === fallback ? undefined : () => setFailed(source)} />}
+    </View>
+  );
+});
+
+export function StudioPersonMark({ alias, avatarUrl, working, offline, size = 28, highlighted, statusColor }: Omit<Portrait, 'size'> & {
+  working?: boolean; offline?: boolean; size?: number; highlighted?: boolean; statusColor?: string;
 }) {
   const P = useStudioPalette();
-  const tone = offline ? 'fault' : working ? 'emerald' : 'blue';
-  const live = working && !offline;
-  const color = live ? P.emerald : offline ? P.textMuted : P.workspace.accent;
-  const dot = Math.round(size * .31);
+  const dot = Math.max(7, Math.round(size * .31));
   return (
-    <View pointerEvents="none" style={{
-      width: size, height: size, borderRadius: radius.pill, justifyContent: 'center', alignItems: 'center',
-      backgroundColor: live ? P.emeraldSoft : P.cardBg, borderWidth: 1,
-      borderColor: highlighted ? P.amber : live ? P.emeraldBorder : P.border,
-      shadowColor: live ? P.emeraldStrong : P.blue, shadowOffset: { width: 0, height: live ? 0 : 2 },
-      shadowOpacity: live ? .33 : .09, shadowRadius: live ? 9 : 4,
-    }}>
-      <Text fixedSize style={{ color, fontSize: Math.round(size * .42), fontWeight: '600' }}>{monogram(name)}</Text>
+    <View pointerEvents="none" style={{ width: size, height: size, opacity: offline ? .72 : 1 }}>
+      <StudioPortrait alias={alias} avatarUrl={avatarUrl} size={size} />
+      <View style={{ position: 'absolute', inset: highlighted ? -2 : 0, borderRadius: radius.pill,
+        borderWidth: highlighted ? 1.5 : 1, borderColor: highlighted ? P.amber : P.borderSubtle }} />
       <View style={{ position: 'absolute', bottom: -1, right: -1, width: dot, height: dot, borderRadius: radius.pill,
-        backgroundColor: P[tone], borderColor: P.cardBg, borderWidth: 1.5 }} />
+        backgroundColor: statusColor ?? (offline ? P.fault : working ? P.emerald : P.blue), borderColor: P.cardBg, borderWidth: 1.5 }} />
     </View>
   );
 }
