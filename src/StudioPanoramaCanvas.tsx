@@ -6,7 +6,7 @@
 //      + Right/Bottom Department Detail Drawer (Esc / click empty space / "Back to cosmos" smoothly returns).
 import { useStudioPalette } from './studio-appearance';
 import type { StudioPalette } from './studio-palette';
-import { headingToTeamCard, panoramaControls, zoomPanoramaAt, pinchPair, wheelZoomFactor, type StudioPinch } from './studio-zoom';
+import { headingToTeamCard, panoramaControls, teamCardPosition, zoomPanoramaAt, pinchPair, wheelZoomFactor, type StudioPinch } from './studio-zoom';
 import { memo, type ReactNode, type Ref, useCallback, useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, Defs, G, Line, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
@@ -1415,22 +1415,15 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           ? t('studio.nodeFaulted')
           : t('studio.nodeStatusOnline');
 
-  // Smart Hover Summary Float-Card placement beside the hovered star-system
   const hoverCardPos = useMemo(() => {
     if (!hoverSummary) return null;
-    const cardW = 260;
-    const cardH = cardHeight;
     const rightLimit = width - (overlay && wideDrawer ? 316 : 16);
-    const offset = Math.min(56, Math.max(22, hoverSummary.clusterR * 0.86)) + 14;
-    let left = hoverSummary.anchorX + offset;
-    if (left + cardW > rightLimit) {
-      left = hoverSummary.anchorX - offset - cardW;
+    const reserved = labels.map(({ left, top, width }) => ({ left, top, width, height: 28 }));
+    if (exchange && position) {
+      reserved.push({ ...position, top: height - position.bottom - position.height });
     }
-    left = Math.max(14, Math.min(rightLimit - cardW, left));
-    const top = Math.max(Math.min(54, Math.max(4, availableHeight - cardH - 48)),
-      Math.min(availableHeight - cardH - 48, hoverSummary.anchorY - cardH * 0.48));
-    return { left, top, width: cardW };
-  }, [hoverSummary, width, availableHeight, cardHeight, overlay, wideDrawer]);
+    return teamCardPosition(hoverSummary, cardHeight, rightLimit, availableHeight, reserved);
+  }, [hoverSummary, width, height, availableHeight, cardHeight, overlay, wideDrawer, labels, exchange, position]);
 
   const located = focusedMemberId && !activeDrawerTeamId && !selection.nodeAId
     ? frame.stars.find(ps => ps.star.isUngrouped && ps.star.nodeId === focusedMemberId)

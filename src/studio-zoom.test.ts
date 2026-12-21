@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { PANORAMA_3D_HOME_CAMERA as home } from './studio-panorama-3d';
-import { headingToTeamCard, panoramaControls, zoomPanoramaAt, wheelZoomFactor, pinchPair, zoomScrollOffset } from './studio-zoom';
+import { headingToTeamCard, panoramaControls, teamCardPosition, zoomPanoramaAt, wheelZoomFactor, pinchPair, zoomScrollOffset } from './studio-zoom';
 
 for (const [width, height] of [[320, 364], [375, 411], [390, 588]]) {
   const closed = panoramaControls(width, height, false);
@@ -13,6 +13,22 @@ assert.equal(panoramaControls(667, 205, true).drawerHeight, 145);
 assert.equal(panoramaControls(844, 220, true).short, true);
 assert.equal(panoramaControls(1022, 538, true).hintBottom, 12);
 assert.equal(panoramaControls(1022, 538, true).wideDrawer, true);
+
+// Moving from the top left to the sender crosses another team's hover
+// target. Its preview used to steal the click at the center of the portrait.
+const anchor = { anchorX: 394, anchorY: 299, clusterR: 45 };
+const sender = { left: 457, top: 377, width: 104, height: 28 };
+const receiver = { left: 160, top: 307, width: 116, height: 28 };
+const initial = teamCardPosition(anchor, 179, 1392, 764, []);
+assert(initial.left > anchor.anchorX && initial.top + 179 > sender.top);
+const flipped = teamCardPosition(anchor, 179, 1392, 764, [sender]);
+assert(flipped.left + flipped.width < anchor.anchorX);
+const aboveSender = teamCardPosition(anchor, 179, 1392, 764, [sender, receiver]);
+assert(aboveSender.left > anchor.anchorX && aboveSender.top + 179 + 8 <= sender.top);
+const footer = { left: 345, width: 305, top: 403, height: 50 };
+const above = teamCardPosition({ ...anchor, anchorX: 150, anchorY: 387 }, 179, 850, 460, [footer]);
+assert(above.top >= 54 && above.top + 179 <= footer.top - 8);
+assert.equal(teamCardPosition({ ...anchor, anchorX: 190 }, 190, 304, 230, []).top, 4);
 
 const card = { left: 220, right: 460, top: 80, bottom: 240 };
 for (const [from, target] of [
