@@ -40,6 +40,7 @@ function permission(value: unknown): SpeechPermission | null {
 
 export type HubVoiceConfigState = {
   voiceTasks?: boolean;
+  voiceRealtimeV1?: boolean;
   speech?: { networkId: string; asr: SpeechPermission | null; tts: SpeechPermission | null };
   scopeKey: string;
   supported: boolean;
@@ -94,6 +95,7 @@ export type HubVoiceFetchLike = (
 export const EMPTY_HUB_VOICE: HubVoiceConfigState = {
   scopeKey: '',
   supported: false,
+  voiceRealtimeV1: false,
   loaded: false,
   enabled: false,
   configured: false,
@@ -149,6 +151,7 @@ function parsePublicConfig(scopeKey: string, body: unknown): HubVoiceConfigState
     scopeKey,
     supported: true,
     voiceTasks: o.voice_tasks_v1 === true,
+    voiceRealtimeV1: o.voice_realtime_v1 === true,
     loaded: true,
     enabled,
     configured,
@@ -288,6 +291,7 @@ function setSnapshot(next: HubVoiceConfigState): void {
     snapshot.scopeKey === next.scopeKey &&
     snapshot.supported === next.supported &&
     snapshot.voiceTasks === next.voiceTasks &&
+    snapshot.voiceRealtimeV1 === next.voiceRealtimeV1 &&
     snapshot.loaded === next.loaded &&
     snapshot.enabled === next.enabled &&
     snapshot.configured === next.configured &&
