@@ -119,7 +119,7 @@ export const STUDIO_DAY: StudioPalette = {
   progressBg: '#FAFAF8',
   progressBgEnd: '#F7F8F6',
   canvasBg: '#F8F9F7',
-  panelBg: '#F3F4F1',
+  panelBg: '#F6F9FD',
   boardBg: '#F4F5F2',
   cardBg: '#FFFFFF',
   cardElevatedBg: '#F4F6F5',

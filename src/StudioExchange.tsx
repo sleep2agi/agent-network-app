@@ -27,14 +27,16 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
   const names = [from, to];
   const open = () => onOpen(from.nodeId, to.nodeId);
   return <>
-    {labels.map(({ left, top, width: w, x, y, end, name }, i) => {
+    {labels.map(({ left, top, width: w, x, y, end, name, segments }, i) => {
       const lineLeft = Math.min(x, end) - 2;
       const lineTop = Math.min(y, top + 14) - 2;
+      const point = (f: number) => `${x - lineLeft + f * (end - x)} ${y - lineTop + f * (top + 14 - y)}`;
       return (
         <View key={i} pointerEvents="box-none" style={{ position: 'absolute', left, top, width: w, height: 28 }}>
           <Svg pointerEvents="none" width={Math.abs(x - end) + 4} height={Math.abs(y - top - 14) + 4}
             style={{ position: 'absolute', left: lineLeft - left, top: lineTop - top }}>
-            <Path d={`M ${x - lineLeft} ${y - lineTop} L ${end - lineLeft} ${top + 14 - lineTop}`} stroke={color} strokeWidth={1.2} strokeOpacity={.7} />
+            {segments.length > 0 && <Path d={segments.map(s => `M ${point(s.start)} L ${point(s.stop)}`).join(' ')}
+              stroke={color} strokeWidth={1.2} strokeOpacity={.7} />}
           </Svg>
           <Pressable testID={`panorama-exchange-${i}`} accessibilityRole="button" onPress={open}
             style={{ flex: 1, gap: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',

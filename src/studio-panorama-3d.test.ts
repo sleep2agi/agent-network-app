@@ -386,6 +386,21 @@ await test('featured work uses actual sender direction, readable room and curren
   assert.equal(clear.length, 2);
   assert(clear[0].top > 320);
   assert(clear[0].width >= Math.min(178, 40 + Array.from(exchange.from.displayName).length * 9));
+  assert.deepEqual(clear[0].segments, [{ start: 0, stop: 1 }]);
+  const crowded = exchangeLabels({
+    ...frame, stars: testStars, arcs: [], teams: [],
+    // Wide headings block the left and right escape routes as well.
+    domains: [295, 345].map(labelY => ({
+      ...frame.domains[0], showLabel: true, labelX: 300, labelY,
+      domain: { ...frame.domains[0].domain, name: 'MES'.repeat(12) },
+    })),
+  }, exchange);
+  assert.equal(crowded.length, 2);
+  assert.equal(crowded[0].segments.length, 2);
+  for (const segment of crowded[0].segments) {
+    const distance = Math.abs(crowded[0].top + 14 - 320);
+    assert(segment.stop * distance <= 16 || segment.start * distance >= 34);
+  }
   for (const l of labels) {
     assert(!frame.stars.some(s => Math.abs(s.x - l.left - l.width / 2) < l.width / 2 + 10
       && Math.abs(s.y - l.top - 14) < 24));
