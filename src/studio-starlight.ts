@@ -3,7 +3,7 @@
 import type { ProjectedArc3D } from './studio-panorama-3d';
 
 export interface Glint { x: number; y: number; r: number; phase: number; color: string; alpha: number }
-export interface Trace { arc: ProjectedArc3D; alpha: number }
+export interface Trace { arc: ProjectedArc3D; alpha: number; day?: boolean }
 
 export function lightPhase(id: string): number {
   let h = 0;
@@ -37,8 +37,8 @@ export function glint(ctx: CanvasRenderingContext2D, x: number, y: number, r: nu
   ctx.fill();
 }
 
-function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha }: Trace, phase: number) {
-  const color = arc.kind === 'delivery' ? '#ffbf70' : '#42d5ff';
+function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day }: Trace, phase: number) {
+  const color = arc.kind === 'delivery' ? (day ? '#D06612' : '#ffbf70') : (day ? '#1864D7' : '#42d5ff');
   const { x, y } = tracePoint(arc.points, phase);
   // Fade before wrapping so a signal never appears to travel backwards.
   const strength = alpha * Math.min(1, phase * 10, (1 - phase) * 10);

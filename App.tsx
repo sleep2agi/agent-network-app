@@ -3,7 +3,7 @@ import { DesktopZoomNotice } from './src/DesktopZoom';
 import ProfileCardHost from './src/ProfileCardHost';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import OrgWorkspace from './src/OrgWorkspace';
-import { STUDIO_PALETTE } from './src/studio-palette';
+import { StudioAppearance, useStudioAppearance, useStudioPalette } from './src/studio-appearance';
 const StudioScreen = lazy(() => import('./src/StudioScreen'));
 import { createDefaultStudioExternalAdapters } from './src/studio-model';
 import { HttpAddressHint } from './src/HttpAddressHint';
@@ -1695,6 +1695,7 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
   // 一级栏「组织」:整页占满右侧,不要会话侧栏。
   const orgWorkspace = screen.name === 'org';
   const studioWorkspace = screen.name === 'studio';
+  const { palette: studioPalette, toggle: toggleStudio } = useStudioAppearance();
   // 定时任务页也不要会话侧栏(admin 2026-11-16「定时任务也丑」):左边一整列 agent 和这页无关,占掉四分之一宽度。
   const scheduledWorkspace = screen.name === 'scheduled';
   const railHidden = useRailHidden();
@@ -1834,7 +1835,7 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
         });
       }}
       onOpenScheduled={open => setScreen({ name: 'scheduled', open, back: screen })} onOpenAgentChat={target => setScreen({ name: 'chat', alias: target.alias, networkId: target.networkId })} />
-  : screen.name === 'studio' ? <Suspense fallback={null}><StudioScreen cfg={cfg} externalAdapters={studioExternalAdapters} /></Suspense>
+  : screen.name === 'studio' ? <Suspense fallback={null}><StudioScreen cfg={cfg} externalAdapters={studioExternalAdapters} onToggleAppearance={toggleStudio} /></Suspense>
   : hubSectionForScreen(screen.name) ? <HubScopeScreen key={screen.name} section={hubSectionForScreen(screen.name)!} />
   : emptyScope === agentQueryScope(cfg) ? <FirstMessageRoute /> : (
     <View style={desktopStyles.empty}>
@@ -1845,20 +1846,21 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
   );
 
   return (
+    <StudioAppearance.Provider value={studioPalette}>
     <GlassChromeProvider value={true}>
     {/* admin 2026-11-19「左侧也需要一样的」「学学这个配色」：整窗一层渐变（chat-glow-gradient.ts），
         侧栏 / 会话列表 / 内容区底色都让出来，光连成一片。 */}
-    <View style={[desktopStyles.shell, { backgroundColor: studioWorkspace ? STUDIO_PALETTE.shellBg : 'transparent' }]} testID="desktop-shell">
+    <View style={[desktopStyles.shell, { backgroundColor: studioWorkspace ? studioPalette.shellBg : 'transparent' }]} testID="desktop-shell">
       <View style={[desktopStyles.rail, studioWorkspace && {
-        backgroundColor: STUDIO_PALETTE.railBg, borderRightColor: STUDIO_PALETTE.railBorder,
+        backgroundColor: studioPalette.railBg, borderRightColor: studioPalette.railBorder,
       }]} testID="desktop-rail">
         {/* The rail carries the theme mark, not the plated app icon. Scheme 16's
             plate is bright blue; at 36px it still reads as a tile and collides
             with the active-tab pill. mark-light / mark-dark are the stroke on
             transparency. The box stays oversized so the stroke matches the
             22px nav icons. */}
-        <View style={[desktopStyles.railBrand, studioWorkspace && themeMode() === 'light' && Platform.OS === 'web' && ({ filter: 'brightness(0) invert(1) opacity(0.92)' } as any)]}>
-          <BrandMark size={22} style={desktopStyles.railBrandMark} />
+        <View style={desktopStyles.railBrand}>
+          <BrandMark size={22} mode={studioWorkspace ? studioPalette.mode : undefined} style={desktopStyles.railBrandMark} />
         </View>
         <View style={[desktopStyles.railTabs, compactDesktopRail && { paddingTop: ds(8), gap: ds(3) }]}>
           {visibleRailTabs(DESKTOP_MAIN_TABS, railHidden).map(tab => (
@@ -1892,7 +1894,7 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
           extraStyle={desktopStyles.railSettings}
         />
         {/* 连接状态(App战线①):不再是顶部全宽横幅,是版本号左边一个小圆点,悬停/点按看全文(ConnectivityIndicator)。 */}
-        <ConnectivityIndicator placement="rail" label={`v${APP_VERSION}`} labelStyle={studioWorkspace ? { ...desktopStyles.railVersionText, color: STUDIO_PALETTE.textSecondary } : desktopStyles.railVersionText} style={desktopStyles.railVersion} />
+        <ConnectivityIndicator placement="rail" label={`v${APP_VERSION}`} labelStyle={studioWorkspace ? { ...desktopStyles.railVersionText, color: studioPalette.textSecondary } : desktopStyles.railVersionText} style={desktopStyles.railVersion} />
       </View>
       {studioWorkspace ? null : (
       <>{!daemonWorkspace && !orgWorkspace && !scheduledWorkspace ? <View testID="desktop-workspace-sidebar" style={[desktopStyles.conversations, taskWorkspace && desktopStyles.taskSidebar]}>
@@ -1948,6 +1950,7 @@ function DesktopWorkspace({ mainWindow, newUser, cfg, screen, setScreen, onSelec
       </GlassContent>
     </View>
     </GlassChromeProvider>
+    </StudioAppearance.Provider>
   );
 }
 
@@ -1966,6 +1969,7 @@ function RailButton({ tab, active, studio, hovered, onHover, onPress, styles, ex
   /** 有角标时悬停提示的后半句(i18n 键,含 {count}),如「任务 · 3 个任务有新动态」;数字标红。 */
   badgeHint?: string;
 }) {
+  const studioPalette = useStudioPalette();
   const badgeText = railBadgeText(badge);
   const { t } = useTranslation();
   const [hintBefore, hintAfter] = badgeText && badgeHint ? t(badgeHint, { count: '\u0000' }).split('\u0000') : [];
@@ -1984,12 +1988,12 @@ function RailButton({ tab, active, studio, hovered, onHover, onPress, styles, ex
           return [styles.railButton,
             surface === 'active' && styles.railButtonActive,
             surface === 'hover' && styles.railButtonHover,
-            studio && surface === 'active' && { backgroundColor: STUDIO_PALETTE.cyanSoft },
-            studio && surface === 'hover' && { backgroundColor: STUDIO_PALETTE.cardHoverBg }];
+            studio && surface === 'active' && { backgroundColor: studioPalette.cyanSoft },
+            studio && surface === 'hover' && { backgroundColor: studioPalette.cardHoverBg }];
         }}
       >
         <Ionicons name={railIconFor(tab, active ? tab.key : '') as keyof typeof Ionicons.glyphMap} size={22}
-          color={studio ? (active ? STUDIO_PALETTE.cyan : STUDIO_PALETTE.textSecondary) : active ? colors.accent : colors.textSecondary} />
+          color={studio ? (active ? studioPalette.cyan : studioPalette.textSecondary) : active ? colors.accent : colors.textSecondary} />
         {badgeText ? (
           <View style={styles.railBadge} testID={`desktop-rail-badge-${tab.key}`}><Text style={styles.railBadgeText}>{badgeText}</Text></View>
         ) : null}

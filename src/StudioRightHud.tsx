@@ -1,4 +1,5 @@
 // Studio activity, live screens and the selected member's work share one rail.
+import { useStudioPalette } from './studio-appearance';
 import { createElement, memo, useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, View } from 'react-native';
 import { useStudioFrame } from './use-studio-frame';
@@ -28,12 +29,9 @@ import type {
   StudioMetrics,
   StudioRequirementItem,
 } from './studio-model';
-import { STUDIO_PALETTE } from './studio-palette';
 import { radius, spacing } from './theme';
 import { Text } from './ui-text';
 
-const P = STUDIO_PALETTE;
-const W = P.workspace;
 
 export interface StudioRightHudProps {
   testID?: string;
@@ -67,15 +65,6 @@ const RECORD_LABELS = {
   merge: 'studio.recordMerge',
 } as const;
 
-const glassCardStyle = {
-  backgroundColor: P.cardBg,
-  borderRadius: radius.control,
-  borderWidth: 1,
-  borderColor: P.borderSubtle,
-  padding: 14,
-  gap: 12,
-} as const;
-
 /** Live sandboxed screen preview thumbnail card — zero fake rectangles or hardcoded percentages. */
 const LiveScreenThumbnailCard = memo(function LiveScreenThumbnailCard({
   page,
@@ -90,6 +79,7 @@ const LiveScreenThumbnailCard = memo(function LiveScreenThumbnailCard({
   onRetry?: () => void;
   onOpen: () => void;
 }) {
+  const P = useStudioPalette();
   const { t } = useTranslation();
   const safeUrl = useMemo(
     () => buildSafeScreenPageUrl(baseUrl, page, page.latestCommit),
@@ -245,6 +235,16 @@ export default function StudioRightHud({
   onSelectBoardCard,
   onOpenScreenPreview,
 }: StudioRightHudProps) {
+  const P = useStudioPalette();
+  const W = P.workspace;
+  const glassCardStyle = {
+    backgroundColor: P.cardBg,
+    borderRadius: radius.control,
+    borderWidth: 1,
+    borderColor: P.borderSubtle,
+    padding: 14,
+    gap: 12,
+  } as const;
   const { t } = useTranslation();
 
   const inspector = useMemo(

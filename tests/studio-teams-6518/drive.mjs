@@ -13,6 +13,7 @@ try {
   page.setDefaultTimeout(8000);
   await page.addInitScript(initScript, { theme: 'dark' });
   await page.addInitScript(() => {
+    if (window === window.top) localStorage.setItem('theme_mode_v1', 'dark');
     const departments = [['org','Factory',null], ['plant','MES','org'], ['line','Line','plant'], ['qa','QA','plant']]
       .map(([id, name, parent_id], sort) => ({ id, name, parent_id, sort, network_id: 'net-sweep' }));
     const nodes = ['plant', 'line', 'line', 'line', 'qa', 'qa'].map((department_id, i) => ({
@@ -108,6 +109,12 @@ try {
   await id('panorama-zoom-in').click();
   await id('panorama-zoom-in').click();
   await stage.filter({ hasText: '156%' }).waitFor();
+  const surface = () => id('studio-screen').evaluate(el => getComputedStyle(el).backgroundColor);
+  assert.equal(await surface(), 'rgb(8, 11, 18)');
+  await id('studio-appearance').click();
+  assert.equal(await surface(), 'rgb(244, 247, 252)');
+  assert.match(await stage.innerText(), /156%/);
+  assert.equal(await page.evaluate(() => localStorage.getItem('theme_mode_v1')), 'dark');
   await id('panorama-fit').click();
   await stage.filter({ hasText: '100%' }).waitFor();
   const canvas = id('panorama-stage-hit').locator('canvas').first();
@@ -128,6 +135,9 @@ try {
   await page.mouse.down();
   await page.mouse.up();
   await id('panorama-subteam-line').waitFor();
+  await id('studio-appearance').click();
+  assert.equal(await surface(), 'rgb(8, 11, 18)');
+  assert(await id('panorama-subteam-line').isVisible(), 'keep the selected team open when switching');
   await hover.waitFor({ state: 'hidden' });
   await page.keyboard.press('Escape');
   await id('panorama-dept-drawer').waitFor({ state: 'hidden' });

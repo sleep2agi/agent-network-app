@@ -1,3 +1,5 @@
+import { useStudioPalette } from './studio-appearance';
+import type { StudioPalette } from './studio-palette';
 import { memo, useCallback, useId, useMemo, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
@@ -8,20 +10,20 @@ import { teamMapFocus, teamMapLayout } from './studio-team-map';
 import { FLOW_LABELS } from './studio-hud-board-model';
 import { useStudioZoom } from './use-studio-zoom';
 import { useTranslation } from './i18n-react';
-import { STUDIO_PALETTE as P } from './studio-palette';
 import { radius } from './theme';
 import { Ionicons } from './icons';
 import { Text } from './ui-text';
 
-const W = P.workspace;
 const status = (n: StudioCanvasNode) => n.isFaulted ? 'studio.nodeFaulted'
   : n.isWorkingLive ? 'studio.nodeWorkingLive' : 'studio.nodeStatusOnline';
-const ink = (n: StudioCanvasNode) => n.isFaulted ? P.textMuted : n.isWorkingLive ? '#63F3CD' : '#A4CEFA';
+const ink = (n: StudioCanvasNode, P: StudioPalette) => n.isFaulted ? P.textMuted : n.isWorkingLive ? (P.mode === 'light' ? P.emerald : '#63F3CD') : (P.mode === 'light' ? P.blue : '#A4CEFA');
 
 export default function StudioTeamMap({
   topology, liveFlowEvents = [], groupTargets, onEnterGroup, onSelectMember, selectedMemberId,
   boardHighlightedNodeId, boardHighlightedGroupId, onClearCanvasSelection,
 }: StudioTopologyCanvasProps) {
+  const P = useStudioPalette();
+  const W = P.workspace;
   const { t } = useTranslation();
   const id = useId().replace(/\W/g, '') + 'team';
   const [view, setView] = useState({ width: 0, height: 0 });
@@ -43,7 +45,7 @@ export default function StudioTeamMap({
   const mx = width / 2;
   const x1 = mx - arrow / 2, x2 = mx + arrow / 2;
   const y = center - 2;
-  const signal = handoff?.phase === 'delivery' ? '#F1BF7F' : handoff?.phase === 'failed' ? P.rose : P.cyan;
+  const signal = handoff?.phase === 'delivery' ? (P.mode === 'light' ? P.amber : '#F1BF7F') : handoff?.phase === 'failed' ? P.rose : P.cyan;
   const pathD = `M ${x1} ${y} C ${mx} ${y}, ${mx} ${y}, ${x2} ${y}`;
   const routes = useMemo(() => handoff && from && to ? [
     { fromNodeId: from.nodeId, toNodeId: to.nodeId, action: handoff.action, pathD },
@@ -77,8 +79,8 @@ export default function StudioTeamMap({
               <Svg pointerEvents="none" width={width} height={height} style={{ position: 'absolute' }}>
                 <Defs>
                   <RadialGradient id={id} cx="50%" cy="50%" rx="60%" ry="58%">
-                    <Stop offset="0" stopColor="#153968" stopOpacity={.7} />
-                    <Stop offset=".48" stopColor="#102749" stopOpacity={.62} />
+                    <Stop offset="0" stopColor={P.mode === 'light' ? '#BDD5FF' : '#153968'} stopOpacity={.7} />
+                    <Stop offset=".48" stopColor={P.mode === 'light' ? '#E9F2FF' : '#102749'} stopOpacity={.62} />
                     <Stop offset="1" stopColor={P.canvasBg} stopOpacity={0} />
                   </RadialGradient>
                   <RadialGradient id={id + 'light'}>
@@ -133,7 +135,7 @@ export default function StudioTeamMap({
                       backgroundColor: pressed || over || focused ? W.activeBg : 'transparent',
                     })}>
                     <Text fixedSize testID={`studio-team-label-${group.id}`} numberOfLines={2}
-                      style={{ fontSize: width >= 1100 ? 14 : 12, lineHeight: 14, textAlign: 'center', color: hot ? P.textBright : active ? '#73E8CC' : W.label, fontWeight: '600', flexShrink: 1 }}>
+                      style={{ fontSize: width >= 1100 ? 14 : 12, lineHeight: 14, textAlign: 'center', color: hot ? P.textBright : active ? (P.mode === 'light' ? P.emerald : '#73E8CC') : W.label, fontWeight: '600', flexShrink: 1 }}>
                       {group.name}
                     </Text>
                     <Text fixedSize style={{ color: W.secondary, fontSize: 11 }}>{group.nodes.length}</Text>
@@ -158,7 +160,7 @@ export default function StudioTeamMap({
                   </View>
                   <Text fixedSize numberOfLines={1} style={{ fontSize: 13, color: W.label, maxWidth: '76%' }}>{handoff.summary}</Text>
                 </> : focus ? <>
-                  <Text fixedSize style={{ color: ink(focus), fontSize: 12 }}>{t(status(focus))}</Text>
+                  <Text fixedSize style={{ color: ink(focus, P), fontSize: 12 }}>{t(status(focus))}</Text>
                   {name(focus)}
                   <Text fixedSize numberOfLines={1} style={{ fontSize: 13, color: W.label, maxWidth: '76%' }}>
                     {focus.isWorkingLive ? focus.member.statusDetail || t('studio.workNoTask') : t('studio.hudStreamEmpty')}
@@ -167,10 +169,10 @@ export default function StudioTeamMap({
               </View>
               {point && pin && <View pointerEvents="none" style={{ position: 'absolute', width: 220, alignItems: 'center',
                 left: Math.max(0, Math.min(width - 220, pin.x - 110)), top: pin.y < 48 ? pin.y + 12 : pin.y - 45 }}>
-                <View style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.item, backgroundColor: '#121E32',
-                  borderWidth: 1, borderColor: '#37506E' }}>
+                <View style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.item, backgroundColor: (P.mode === 'light' ? P.cardBg : '#121E32'),
+                  borderWidth: 1, borderColor: (P.mode === 'light' ? P.borderBright : '#37506E') }}>
                   <Text testID="studio-team-hover" fixedSize numberOfLines={1} style={{ fontSize: 12, color: P.textBright }}>
-                    {point.displayName}  <Text style={{ color: ink(point) }}>{t(status(point))}</Text>
+                    {point.displayName}  <Text style={{ color: ink(point, P) }}>{t(status(point))}</Text>
                   </Text>
                 </View>
               </View>}
@@ -189,7 +191,7 @@ export default function StudioTeamMap({
         <View style={{ flex: 1, flexDirection: 'row', gap: 16, justifyContent: 'center' }}>
           {width > 640 && (['studio.nodeWorkingLive', 'studio.nodeStatusOnline', 'studio.nodeFaulted'] as const).map((k, i) => (
             <View key={k} style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-              <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: ['#63F3CD', '#A4CEFA', P.textMuted][i] }} />
+              <View style={{ width: 6, height: 6, borderRadius: radius.pill, backgroundColor: [(P.mode === 'light' ? P.emerald : '#63F3CD'), (P.mode === 'light' ? P.blue : '#A4CEFA'), P.textMuted][i] }} />
               <Text style={{ color: W.secondary, fontSize: 11 }}>{t(k)}</Text>
             </View>
           ))}
@@ -209,8 +211,10 @@ const Mark = memo(function Mark({ node, x, y, size, active, lit, primary, onPoin
   node: StudioCanvasNode; x: number; y: number; size: number; active: boolean; lit: boolean; primary: boolean;
   onPoint: (id: string | null) => void; onPick: (n: StudioCanvasNode) => void;
 }) {
+  const P = useStudioPalette();
+  const W = P.workspace;
   const { t } = useTranslation();
-  const color = ink(node);
+  const color = ink(node, P);
   const r = Math.min(size * .7, active ? 10 : node.isWorkingLive ? 8 : primary ? 6 : 4.5);
   const shine = (primary || active || node.isWorkingLive) && !node.isFaulted;
   return (

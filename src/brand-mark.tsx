@@ -8,8 +8,8 @@ const DARK = require('../assets/mark-dark.png');
 const LIGHT_SMALL = require('../assets/mark-small-light.png');
 const DARK_SMALL = require('../assets/mark-small-dark.png');
 
-export function BrandMark({ size, style }: { size: number; style?: StyleProp<ImageStyle> }) {
-  const dark = themeMode() === 'dark';
+export function BrandMark({ size, style, mode = themeMode() }: { size: number; mode?: 'light' | 'dark'; style?: StyleProp<ImageStyle> }) {
+  const dark = mode === 'dark';
   const small = size <= 32;
   const source = small ? (dark ? DARK_SMALL : LIGHT_SMALL) : (dark ? DARK : LIGHT);
   return (

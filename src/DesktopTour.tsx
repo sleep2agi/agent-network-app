@@ -1,3 +1,4 @@
+import { useStudioPalette } from './studio-appearance';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Modal, Pressable, View } from 'react-native';
 import { Ionicons } from './icons';
@@ -16,6 +17,7 @@ type TourHub = { cfg: HubConfig; open: (section: TourHubStep) => void };
 
 // Only mounted in the main Tauri WebView, never the phone layout or a detached chat.
 export function DesktopTour({ fresh, page, studio, hub }: { fresh: boolean; page: string; studio: boolean; hub: TourHub }) {
+  const studioPalette = useStudioPalette();
   const en = useTranslation().language === 'en';
   const [active, setActive] = useState(false);
   const [hover, setHover] = useState(false);
@@ -30,7 +32,7 @@ export function DesktopTour({ fresh, page, studio, hub }: { fresh: boolean; page
         onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)}
         onFocus={() => setHover(true)} onBlur={() => setHover(false)}
         style={{ flex: 1, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center', backgroundColor: hover ? colors.railHover : 'transparent' }}>
-        <Ionicons name="help-circle-outline" size={22} color={studio ? '#b0bdcd' : colors.textSecondary} />
+        <Ionicons name="help-circle-outline" size={22} color={studio ? studioPalette.textSecondary : colors.textSecondary} />
       </Pressable>
       {hover && !active && (
         <View pointerEvents="none" style={{ position: 'absolute', left: ds(48), top: 6, borderRadius: radius.item, backgroundColor: colors.railTooltipBg, paddingHorizontal: 10, paddingVertical: 6 }}>

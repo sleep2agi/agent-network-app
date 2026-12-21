@@ -1,3 +1,5 @@
+import { useStudioPalette, useStudioStyles } from './studio-appearance';
+import type { StudioPalette } from './studio-palette';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
@@ -8,7 +10,6 @@ import { useTranslation } from './i18n-react';
 import type { OrgData } from './org-model';
 import { parseStudioGradeRank, type StudioMember } from './studio-model';
 import { studioOrganization, teamPath, type StudioTeam } from './studio-organization';
-import { STUDIO_PALETTE as P } from './studio-palette';
 
 interface Props {
   org: OrgData | null;
@@ -19,17 +20,15 @@ interface Props {
   onEmployee: (id: string | null) => void;
   onEnter: (id: string) => void;
 }
-const tones = [P.blue, P.cyan, P.purple, P.amber];
-const toneOf = (t: StudioTeam, i: number) => t.id ? tones[i % tones.length] : P.textSecondary;
-const status = (m: StudioMember) => m.status === 'working' ? P.emerald : m.status === 'online' ? P.blue : P.textMuted;
 const groupKey = (g: StudioTeam) => g.id === null ? 'ungrouped' : 'team-' + g.id;
 
 // One mark per visible employee. Use a single vector path for each state instead of 500 views.
 function PeopleMarks({ team, width, color }: { team: StudioTeam; width: number; color: string }) {
+  const P = useStudioPalette();
   const cols = Math.max(1, Math.floor(width / 7));
   const paths = new Map<string, string>();
   team.people.forEach((m, i) => {
-    const tint = m.status === 'working' ? P.emerald : m.status === 'online' ? color : '#374155';
+    const tint = m.status === 'working' ? P.emerald : m.status === 'online' ? color : (P.mode === 'light' ? '#A6B8CF' : '#374155');
     paths.set(tint, (paths.get(tint) ?? '') + `M${i % cols * 7} ${Math.floor(i / cols) * 7}h4v4h-4Z`);
   });
   return <Svg width={width} height={Math.min(47, Math.max(7, Math.ceil(team.people.length / cols) * 7))}
@@ -39,6 +38,7 @@ function PeopleMarks({ team, width, color }: { team: StudioTeam; width: number; 
 }
 
 function Trunk({ cols, width, active, color }: { cols: number; width: number; active: number; color: string }) {
+  const P = useStudioPalette();
   const slot = (width + 12) / cols, first = slot / 2 - 6;
   const center = width / 2;
   return <Svg width={width} height={35} pointerEvents="none">
@@ -50,6 +50,11 @@ function Trunk({ cols, width, active, color }: { cols: number; width: number; ac
 }
 
 export default function StudioOrganization({ org, members, expanded, selected, onExpand, onEmployee, onEnter }: Props) {
+  const P = useStudioPalette();
+  const s = useStudioStyles(makeStyles);
+  const tones = [P.blue, P.cyan, P.purple, P.amber];
+  const toneOf = (t: StudioTeam, i: number) => t.id ? tones[i % tones.length] : P.textSecondary;
+  const status = (m: StudioMember) => m.status === 'working' ? P.emerald : m.status === 'online' ? P.blue : P.textMuted;
   const { t } = useTranslation();
   const [width, setWidth] = useState(0);
   const [filterWorking, setWorkOnly] = useState(false);
@@ -246,25 +251,27 @@ export default function StudioOrganization({ org, members, expanded, selected, o
   );
 }
 
-const s = StyleSheet.create({
-  fill: { flex: 1, minWidth: 0 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  root: { alignSelf: 'center', justifyContent: 'center', paddingVertical: 12, paddingHorizontal: 17, gap: 12,
-    borderRadius: radius.surface, borderWidth: 1, borderColor: P.blueBorder, backgroundColor: P.cardElevatedBg, flexWrap: 'wrap' },
-  split: { height: 14, width: 1, backgroundColor: P.borderBright },
-  dot: { width: 7, height: 7, borderRadius: radius.pill },
-  tile: { gap: 9, padding: 14, borderRadius: radius.control, borderWidth: 1 },
-  branch: { overflow: 'hidden', borderRadius: radius.item, borderWidth: 1, backgroundColor: P.topbarBg, borderColor: P.border },
-  branchHead: { backgroundColor: P.cardBg, paddingHorizontal: 12, paddingVertical: 10, gap: 6 },
-  roster: { paddingVertical: 4, borderTopWidth: 1, borderTopColor: P.border },
-  line: { paddingHorizontal: 12, minHeight: 29 },
-  person: { paddingHorizontal: 9, paddingVertical: 8, borderWidth: 1, borderColor: 'transparent', borderRadius: radius.item, backgroundColor: P.topbarBg },
-  avatar: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: radius.control },
-  btn: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 34, paddingHorizontal: 12, borderRadius: radius.item },
-  name: { fontSize: 15, color: P.textBright, fontWeight: '600' },
-  label: { fontSize: 13, color: P.text, fontWeight: '600' },
-  count: { fontSize: 20, fontWeight: '600', fontVariant: ['tabular-nums'], color: P.textBright },
-  heading: { color: P.textSecondary, fontSize: 12, fontWeight: '600', marginTop: 16, marginBottom: 10 },
-  muted: { color: P.textSecondary, fontSize: 12, fontVariant: ['tabular-nums'] },
-});
+function makeStyles(P: StudioPalette) {
+  return StyleSheet.create({
+    fill: { flex: 1, minWidth: 0 },
+    row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+    root: { alignSelf: 'center', justifyContent: 'center', paddingVertical: 12, paddingHorizontal: 17, gap: 12,
+      borderRadius: radius.surface, borderWidth: 1, borderColor: P.blueBorder, backgroundColor: P.cardElevatedBg, flexWrap: 'wrap' },
+    split: { height: 14, width: 1, backgroundColor: P.borderBright },
+    dot: { width: 7, height: 7, borderRadius: radius.pill },
+    tile: { gap: 9, padding: 14, borderRadius: radius.control, borderWidth: 1 },
+    branch: { overflow: 'hidden', borderRadius: radius.item, borderWidth: 1, backgroundColor: P.topbarBg, borderColor: P.border },
+    branchHead: { backgroundColor: P.cardBg, paddingHorizontal: 12, paddingVertical: 10, gap: 6 },
+    roster: { paddingVertical: 4, borderTopWidth: 1, borderTopColor: P.border },
+    line: { paddingHorizontal: 12, minHeight: 29 },
+    person: { paddingHorizontal: 9, paddingVertical: 8, borderWidth: 1, borderColor: 'transparent', borderRadius: radius.item, backgroundColor: P.topbarBg },
+    avatar: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: radius.control },
+    btn: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 34, paddingHorizontal: 12, borderRadius: radius.item },
+    name: { fontSize: 15, color: P.textBright, fontWeight: '600' },
+    label: { fontSize: 13, color: P.text, fontWeight: '600' },
+    count: { fontSize: 20, fontWeight: '600', fontVariant: ['tabular-nums'], color: P.textBright },
+    heading: { color: P.textSecondary, fontSize: 12, fontWeight: '600', marginTop: 16, marginBottom: 10 },
+    muted: { color: P.textSecondary, fontSize: 12, fontVariant: ['tabular-nums'] },
+  });
+}

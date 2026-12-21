@@ -17,8 +17,9 @@ try {
   const item = id => page.getByTestId('studio-' + id);
   // Don't install the desktop shell or touch storage inside sandboxed frames.
   await page.addInitScript({ content: `if (window === window.top) (${initScript})({ theme: '${process.env.DARK ? 'dark' : 'light'}' });` });
-  await page.addInitScript(() => {
+  await page.addInitScript(mode => {
     if (window !== window.top) return;
+    localStorage.setItem('theme_mode_v1', mode);
     const now = new Date().toISOString();
     const count = 507;
     const groupCount = 50;
@@ -57,13 +58,18 @@ try {
       if (url.pathname === '/api/status') return { ok: true, sessions: [] };
       if (url.pathname === '/api/org/live-flow') return { ok: true, events, edges: [] };
     };
-  });
+  }, process.env.DARK ? 'dark' : 'light');
   await page.goto(web.url + '?safeAreaSim=0,0,0,0');
   await page.waitForFunction(() => !!window.__anetLayoutSweep);
   await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'studio' }));
   await page.getByTestId('studio-panorama-canvas').waitFor();
   await item('req-r0').waitFor();
   await page.evaluate(() => document.fonts.ready);
+  const skyIsLight = await page.getByTestId('panorama-stage-hit').locator('canvas').first().evaluate(el => {
+    const [r, g, b] = el.getContext('2d').getImageData(2, 2, 1, 1).data;
+    return r + g + b > 480;
+  });
+  assert.equal(skyIsLight, !process.env.DARK, 'the painted sky matches the saved theme');
   await page.screenshot({ path: out + '/workspace.png' });
   const light = page.getByTestId('panorama-stage-hit').locator('canvas[aria-hidden="true"]');
   assert.equal(await light.evaluate(el => getComputedStyle(el).pointerEvents), 'none');

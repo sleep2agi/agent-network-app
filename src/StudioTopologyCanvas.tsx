@@ -1,10 +1,12 @@
-// #6349 (parent #6289) — Deep-space dark tactical collaboration topology canvas.
+// #6349 (parent #6289) — Team collaboration topology.
 // 1:1 aligned with spec1_mes_dropdown.html / spec2_anet_org.html:
-//   - Locked #080B12 deep-space backdrop with fine micro-dot & line grid
+//   - Day and night backdrop with fine micro-dot & line grid
 //   - Dark-integrated 62px outer 270° glowing gradient arc + 46px inner dark avatar (ZERO white cartoon stickers)
 //   - Left glowing amber Commander Card -> Middle colored glassmorphic Specialist Group boxes -> Right QA/Delivery
 //   - Silky glowing cubic Bézier handoff curves with ambient glow + bright flow beads + refined chevrons
 //   - Floating `edge-toast` callouts (left semantic bar) & `mini-win` deliverable preview window (macOS 3-dot bar)
+import { useStudioPalette } from './studio-appearance';
+import type { StudioPalette } from './studio-palette';
 import { StudioTransferLights } from './StudioTransferLights';
 import { studioMapNames, studioMemberLabel, studioRoleLines } from './studio-team-navigation';
 import { studioPortrait, studioStage } from './studio-stage';
@@ -52,15 +54,13 @@ import {
   type StudioTopologyLayout,
 } from './studio-canvas-model';
 import {
-  STUDIO_PALETTE,
-  pickStudioDarkAvatarTheme,
+  pickStudioAvatarTheme,
   pickStudioGroupAccent,
   type StudioGroupAccent,
 } from './studio-palette';
 import { radius, spacing } from './theme';
 import { Text } from './ui-text';
 
-const P = STUDIO_PALETTE;
 
 export type StudioCanvasPreviewArtifact = StudioCorridorArtifact;
 
@@ -75,6 +75,7 @@ const StudioMiniScreenThumb = memo(function StudioMiniScreenThumb({
   title: string;
   height: number;
 }) {
+  const P = useStudioPalette();
   const frame = useStudioFrame(page, safeUrl, true);
   if (Platform.OS !== 'web' || !frame.source) {
     return (
@@ -124,7 +125,7 @@ const StudioMiniScreenThumb = memo(function StudioMiniScreenThumb({
           transform: 'scale(0.2)',
           transformOrigin: 'top left',
           pointerEvents: 'none',
-          backgroundColor: '#080B12',
+          backgroundColor: P.canvasBg,
         },
       })}
     </View>
@@ -158,7 +159,7 @@ function estTextWidth(text: string, fontSize: number): number {
   return Math.ceil(w);
 }
 
-function toneToColor(tone: StudioArcTone): string {
+function toneToColor(tone: StudioArcTone, P: StudioPalette): string {
   switch (tone) {
     case 'running':
       return P.emerald;
@@ -174,7 +175,7 @@ function toneToColor(tone: StudioArcTone): string {
   }
 }
 
-function toneToGradientPair(tone: StudioArcTone): [string, string] {
+function toneToGradientPair(tone: StudioArcTone, P: StudioPalette): [string, string] {
   switch (tone) {
     case 'running':
       return [P.emeraldStrong, P.emerald];
@@ -190,7 +191,7 @@ function toneToGradientPair(tone: StudioArcTone): [string, string] {
   }
 }
 
-function linkToneToColor(tone: StudioSankeyLink['tone']): string {
+function linkToneToColor(tone: StudioSankeyLink['tone'], P: StudioPalette): string {
   switch (tone) {
     case 'running':
       return P.emerald;
@@ -240,14 +241,15 @@ export const StudioOpenArcAvatar = memo(function StudioOpenArcAvatar({
   isSelected: boolean;
   testIDPrefix: string;
 }) {
+  const P = useStudioPalette();
   const gradId = useId().replace(/[^a-zA-Z0-9]/g, '') + 'arc';
   const geom = useMemo(
     () => computeOpenArc270(size, strokeWidth, progressMeasured ? progressPct : 100),
     [size, strokeWidth, progressPct, progressMeasured],
   );
-  const arcColor = toneToColor(tone);
-  const [gradStart, gradEnd] = toneToGradientPair(tone);
-  const darkTheme = useMemo(() => pickStudioDarkAvatarTheme(alias), [alias]);
+  const arcColor = toneToColor(tone, P);
+  const [gradStart, gradEnd] = toneToGradientPair(tone, P);
+  const avatarTheme = useMemo(() => pickStudioAvatarTheme(alias, P), [alias, P]);
   const [imgError, setImgError] = useState(false);
   const onImgError = useCallback(() => setImgError(true), []);
   useEffect(() => { setImgError(false); }, [avatarUrl]);
@@ -320,15 +322,15 @@ export const StudioOpenArcAvatar = memo(function StudioOpenArcAvatar({
             borderRadius: radius.pill,
             borderWidth: 2,
             borderColor: P.canvasBg,
-            backgroundColor: darkTheme.bg,
+            backgroundColor: avatarTheme.bg,
             alignItems: 'center',
             justifyContent: 'center',
             overflow: 'hidden',
             opacity: isFaulted ? 0.42 : 1,
             ...(Platform.OS === 'web'
               ? ({
-                backgroundImage: `radial-gradient(circle at 32% 28%, ${darkTheme.bg}, ${darkTheme.bgEnd})`,
-                boxShadow: `inset 0 0 0 1px ${darkTheme.ring}`,
+                backgroundImage: `radial-gradient(circle at 32% 28%, ${avatarTheme.bg}, ${avatarTheme.bgEnd})`,
+                boxShadow: `inset 0 0 0 1px ${avatarTheme.ring}`,
               } as any)
               : null),
           }}
@@ -336,7 +338,7 @@ export const StudioOpenArcAvatar = memo(function StudioOpenArcAvatar({
           <Text
             fixedSize
             style={{
-              color: darkTheme.text,
+              color: avatarTheme.text,
               fontSize: Math.max(11, Math.round(innerSize * 0.39)),
               fontWeight: '600',
               letterSpacing: 0.4,
@@ -368,9 +370,9 @@ export const StudioOpenArcAvatar = memo(function StudioOpenArcAvatar({
                   right: 0,
                   bottom: 0,
                   borderRadius: radius.pill,
-                  backgroundColor: 'rgba(8, 11, 18, 0.14)',
+                  backgroundColor: P.mode === 'light' ? 'transparent' : 'rgba(8, 11, 18, 0.14)',
                   ...(Platform.OS === 'web'
-                    ? ({ boxShadow: 'inset 0 0 8px rgba(8, 11, 18, 0.55)' } as any)
+                    ? ({ boxShadow: P.mode === 'light' ? 'none' : 'inset 0 0 8px rgba(8, 11, 18, 0.55)' } as any)
                     : null),
                 }}
               />
@@ -403,7 +405,6 @@ export const StudioOpenArcAvatar = memo(function StudioOpenArcAvatar({
   );
 });
 
-const HUB_KPI_COLORS = [P.cyan, P.emerald, P.purple, P.amber] as const;
 
 const LeftHubCard = memo(function LeftHubCard({
   hub,
@@ -416,6 +417,8 @@ const LeftHubCard = memo(function LeftHubCard({
   opacity: number;
   onPress: () => void;
 }) {
+  const P = useStudioPalette();
+  const HUB_KPI_COLORS = [P.cyan, P.emerald, P.purple, P.amber] as const;
   const { t } = useTranslation();
   const borderColor = isSelected ? P.cyan : P.amberBorder;
   const compact = hub.width < 165;
@@ -572,6 +575,7 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
   opacity: number;
   onPress: () => void;
 }) {
+  const P = useStudioPalette();
   const { t } = useTranslation();
   const hasDot = node.isWorkingLive || node.isFaulted;
   const maxStatusW = Math.max(24, node.width - 6 - (hasDot ? 8 : 0));
@@ -757,6 +761,7 @@ const SpecialistGroupBox = memo(function SpecialistGroupBox({
   dimmed: boolean;
   highlighted: boolean;
 }) {
+  const P = useStudioPalette();
   const { t } = useTranslation();
   return (
     <View
@@ -777,7 +782,7 @@ const SpecialistGroupBox = memo(function SpecialistGroupBox({
           ? ({
             boxShadow: highlighted
               ? `0 0 22px ${accent.glow}, inset 0 1px 0 rgba(255,255,255,0.06)`
-              : '0 4px 18px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255,255,255,0.04)',
+              : P.mode === 'light' ? '0 4px 16px rgba(58, 92, 145, 0.09)' : '0 4px 18px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255,255,255,0.04)',
           } as any)
           : null),
       }}
@@ -879,6 +884,7 @@ export default function StudioTopologyCanvas({
   externalSnapshot = null,
   externalStatus,
 }: StudioTopologyCanvasProps) {
+  const P = useStudioPalette();
   const { t } = useTranslation();
   const gridId = useId().replace(/[^a-zA-Z0-9]/g, '') + 'grid';
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
@@ -1056,7 +1062,7 @@ export default function StudioTopologyCanvas({
                     group={group}
                     onEnter={target && onEnterGroup ? () => onEnterGroup(target) : undefined}
                     headingHeight={topology.headingHeight}
-                    accent={pickStudioGroupAccent(idx)}
+                    accent={pickStudioGroupAccent(idx, P)}
                     dimmed={!groupHasActive}
                     highlighted={isBoardGroup}
                   />
@@ -1078,7 +1084,7 @@ export default function StudioTopologyCanvas({
                   // reveal them cleanly when the user selects a connected node (events & inspector stay intact).
                   if (link.secondary && !highlight.selectedNodeId) return null;
                   const isActive = highlight.activeLinkIds.has(link.id);
-                  const strokeCol = linkToneToColor(link.tone);
+                  const strokeCol = linkToneToColor(link.tone, P);
                   const coreOpacity = !isActive
                     ? highlight.dimOpacity
                     : (link.dashed ? 0.48 : 0.94);
@@ -1138,7 +1144,7 @@ export default function StudioTopologyCanvas({
               {/* Layer 2B: Floating dark glass `edge-toast` & real-artifact `mini-win` cards in inter-group handoff corridors */}
               {topology.callouts.map(({ link, kind, x, y, width, height }) => {
                 const isActive = link ? highlight.activeLinkIds.has(link.id) : !highlight.selectedNodeId;
-                const accentCol = link ? linkToneToColor(link.tone) : P.cyan;
+                const accentCol = link ? linkToneToColor(link.tone, P) : P.cyan;
                 const nameOf = (id: string) => topology.allNodes.find(n => n.nodeId === id)?.displayName ?? id;
                 const fromName = kind === 'preview' && previewArtifact?.fromName
                   ? previewArtifact.fromName
@@ -1181,7 +1187,7 @@ export default function StudioTopologyCanvas({
                       overflow: 'hidden',
                       flexDirection: isMiniWin ? 'column' : 'row',
                       ...(Platform.OS === 'web'
-                        ? ({ boxShadow: '0 8px 22px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(148,163,184,0.08)' } as any)
+                        ? ({ boxShadow: P.mode === 'light' ? '0 6px 18px rgba(58, 92, 145, 0.13)' : '0 8px 22px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(148,163,184,0.08)' } as any)
                         : null),
                     })}
                   >

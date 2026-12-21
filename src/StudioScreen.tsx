@@ -1,6 +1,6 @@
 // #6329 + #6330 + #6331 + #6349 (parent #6289) — Independent Desktop Collaboration Studio screen.
-// Locked to deep-space dark tactical visual styling (STUDIO_PALETTE) regardless of App light/dark theme.
 // 100% pure real-time LIVE system (zero replay controls, zero demo notices, zero coupling to OrgWorkspace).
+import { useStudioPalette } from './studio-appearance';
 import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import type { HubConfig } from './api';
@@ -43,23 +43,23 @@ import {
   type StudioMember,
   type StudioRequirementItem,
 } from './studio-model';
-import { STUDIO_PALETTE } from './studio-palette';
 import { radius, spacing } from './theme';
 import { Text, TextInput } from './ui-text';
 import { useStudioData } from './use-studio-data';
 
 export interface StudioScreenProps {
+  onToggleAppearance?: () => void;
   cfg: HubConfig;
   externalAdapters?: readonly StudioExternalAdapter[];
   onSelectMember?: (member: StudioMember | null) => void;
 }
 
-const P = STUDIO_PALETTE;
 // The board and the live rail should not render on every camera frame.
 const StudioProjectBoard = memo(ProjectBoard);
 const StudioRightHud = memo(RightHud);
 
-export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: StudioScreenProps) {
+export default function StudioScreen({ cfg, externalAdapters, onSelectMember, onToggleAppearance }: StudioScreenProps) {
+  const P = useStudioPalette();
   const { t } = useTranslation();
   const { width: winWidth, height: winHeight } = useWindowDimensions();
   const [size, setSize] = useState({ width: winWidth, height: winHeight });
@@ -514,7 +514,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
           </View>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          {!empty && !data.error && data.externalStatus !== 'unauthorized' && data.externalStatus !== 'offline' && (
+          {size.width >= 540 && !empty && !data.error && data.externalStatus !== 'unauthorized' && data.externalStatus !== 'offline' && (
             <View
               testID="studio-live-pill"
               style={{
@@ -534,6 +534,21 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                 {data.latencyMs !== null ? t('studio.liveLatency', { ms: data.latencyMs }) : t('studio.liveTag')}
               </Text>}
             </View>
+          )}
+          {onToggleAppearance && (
+            <Pressable
+              testID="studio-appearance"
+              accessibilityRole="button"
+              accessibilityLabel={t(P.mode === 'dark' ? 'studio.dayMode' : 'studio.nightMode')}
+              onPress={onToggleAppearance}
+              style={({ pressed }) => ({
+                width: 32, height: 32, borderRadius: radius.item,
+                alignItems: 'center', justifyContent: 'center',
+                backgroundColor: pressed ? P.cardHoverBg : P.insetBg,
+              })}
+            >
+              <Ionicons name={P.mode === 'dark' ? 'sunny-outline' : 'moon-outline'} size={17} color={P.text} />
+            </Pressable>
           )}
           <Pressable
             testID="studio-refresh"

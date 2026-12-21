@@ -2,6 +2,7 @@
 // Completely replaces the old 6-box radial star layout with a structured left-to-right flow:
 //   Left Amber Commander Card -> Middle Glassmorphic Specialist Groups -> Right QA/Integration Group
 // connected by silky glowing cubic Bézier curves + floating `edge-toast` & `mini-win` callouts.
+import { useStudioPalette } from './studio-appearance';
 import { useId, useMemo, useState } from 'react';
 import { Platform, Pressable, View } from 'react-native';
 import Svg, { Circle, Defs, G, Line, Path, Pattern, Polygon, RadialGradient, Rect, Stop } from 'react-native-svg';
@@ -19,7 +20,7 @@ import type {
   StudioExternalSnapshot,
   StudioRequirementItem,
 } from './studio-model';
-import { STUDIO_PALETTE as P, pickStudioGroupAccent } from './studio-palette';
+import { pickStudioGroupAccent } from './studio-palette';
 import { cubicsIntersectInterior, type SingleSpanCubic } from './studio-routing';
 import { radius } from './theme';
 import { Text } from './ui-text';
@@ -82,6 +83,7 @@ export default function StudioOverview({
   externalStatus?: StudioExternalAdapterStatus;
   onOpenScreenPreview?: (pageId: string) => void;
 }) {
+  const P = useStudioPalette();
   const { t } = useTranslation();
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const bgId = useId().replace(/[^a-zA-Z0-9]/g, '') + 'ovGrid';
@@ -668,7 +670,7 @@ export default function StudioOverview({
 
           {/* Layer 2: Glassmorphic Department Lanes (Columns 1 & 2) */}
           {layout.lanes.map(lane => {
-            const accent = pickStudioGroupAccent(lane.accentIdx);
+            const accent = pickStudioGroupAccent(lane.accentIdx, P);
             return (
               <View
                 key={lane.id}
@@ -685,7 +687,7 @@ export default function StudioOverview({
                   borderColor: accent.border,
                   backgroundColor: P.groupGlassBg,
                   ...(Platform.OS === 'web'
-                    ? ({ boxShadow: '0 4px 18px rgba(0,0,0,0.34), inset 0 1px 0 rgba(255,255,255,0.04)' } as any)
+                    ? ({ boxShadow: P.mode === 'light' ? '0 4px 16px rgba(58, 92, 145, 0.09)' : '0 4px 18px rgba(0,0,0,0.34), inset 0 1px 0 rgba(255,255,255,0.04)' } as any)
                     : null),
                 }}
               >
@@ -776,7 +778,7 @@ export default function StudioOverview({
                   backgroundColor: pressed ? P.cardHoverBg : P.calloutCardBg,
                   overflow: 'hidden',
                   flexDirection: isMiniWin ? 'column' : 'row',
-                  ...(Platform.OS === 'web' ? ({ boxShadow: '0 8px 20px rgba(0,0,0,0.5)' } as any) : null),
+                  ...(Platform.OS === 'web' ? ({ boxShadow: P.mode === 'light' ? '0 6px 18px rgba(58, 92, 145, 0.13)' : '0 8px 20px rgba(0,0,0,0.5)' } as any) : null),
                 })}
               >
                 {isMiniWin ? (

@@ -1,8 +1,4 @@
-// #6349 (parent #6289) — Locked Deep-Space Dark Tactical Palette for StudioScreen.
-// 1:1 aligned with approved design specs (`spec1_mes_dropdown.html` / `spec2_anet_org.html`).
-// Intentionally independent from the global App light/dark theme so the Studio
-// command center & left 58px rail NEVER wash out into light/beige when App runs in light mode.
-// Zero react-native imports; zero borderRadius literals (always use radius.* from ./theme).
+// Studio uses one complete palette per appearance, including the desktop rail.
 
 export interface StudioGroupAccent {
   id: string;
@@ -14,7 +10,7 @@ export interface StudioGroupAccent {
 }
 
 export const STUDIO_PALETTE = {
-  // Exact spec deep-space canvas, locked rail, topbar, progress & 4-card glass HUD surfaces
+  mode: 'dark',
   shellBg: '#080B12',
   railBg: '#0D111A',
   railBorder: 'rgba(148, 163, 184, 0.16)',
@@ -107,6 +103,95 @@ export const STUDIO_PALETTE = {
   rainbowProgressGradient: 'linear-gradient(90deg, #739AC4 0%, #9BB4DF 44%, #A8B9DC 74%, #91BEBB 100%)',
 } as const;
 
+// Pale paper and marine ink. Keep the large surfaces neutral; reserve saturated
+// colour for work, selection and handoff direction.
+type StudioSwatch<T> = {
+  readonly [K in keyof T]: K extends 'mode' ? 'light' | 'dark' : T[K] extends string ? string : StudioSwatch<T[K]>
+};
+export type StudioPalette = StudioSwatch<typeof STUDIO_PALETTE>;
+
+export const STUDIO_DAY: StudioPalette = {
+  mode: 'light',
+  shellBg: '#F4F7FC',
+  railBg: '#FFFFFF',
+  railBorder: '#DCE4EF',
+  topbarBg: '#FFFFFF',
+  progressBg: '#F8FAFE',
+  progressBgEnd: '#F2F7FC',
+  canvasBg: '#F3F7FC',
+  panelBg: '#F6F9FD',
+  boardBg: '#F5F8FC',
+  cardBg: '#FFFFFF',
+  cardElevatedBg: '#F3F7FF',
+  cardHoverBg: '#E9F1FC',
+  inputBg: '#F5F8FD',
+  insetBg: '#EDF3FB',
+  dropdownBg: '#FFFFFF',
+  groupGlassBg: 'rgba(255,255,255,0.88)',
+  hubCardBg: 'rgba(255,255,255,0.97)',
+  hubCellBg: '#F3F7FC',
+  floatingPillBg: 'rgba(255,255,255,0.96)',
+  calloutCardBg: 'rgba(255,255,255,0.98)',
+  workspace: {
+    surface: '#F3F6FB',
+    line: '#D6E0ED',
+    secondary: '#51657F',
+    label: '#30445F',
+    accent: '#2157B5',
+    activeBg: '#E7F0FF',
+    activeBorder: '#8DAFE3',
+    bar: '#7B9BC8',
+    success: '#087561',
+    attention: '#935415',
+  },
+  gridLine: 'rgba(74,112,159,0.065)',
+  gridDot: 'rgba(71,105,149,0.2)',
+  border: '#D9E3EF',
+  borderBright: '#BBCBE1',
+  borderSubtle: '#DFE7F2',
+  text: '#253A57',
+  textBright: '#112840',
+  textSecondary: '#4B617C',
+  textMuted: '#576C84',
+  cyan: '#086397',
+  cyanStrong: '#0078B5',
+  cyanSoft: '#E4F3FC',
+  cyanBorder: '#8AC9E5',
+  blue: '#245DC1',
+  blueStrong: '#275FC7',
+  blueSoft: '#E7F0FF',
+  blueBorder: '#A3C2F2',
+  emerald: '#047363',
+  emeraldStrong: '#009E83',
+  emeraldSoft: '#DDF7EF',
+  emeraldBorder: '#8ADCC8',
+  amber: '#96500D',
+  amberStrong: '#C56A13',
+  amberSoft: '#FFF3DB',
+  amberBorder: '#EAC188',
+  amberGlow: 'rgba(218,129,48,0.18)',
+  purple: '#6648B7',
+  purpleStrong: '#7954D0',
+  purpleSoft: '#F2EDFF',
+  purpleBorder: '#C7B7ED',
+  rose: '#AF344E',
+  roseStrong: '#CB385A',
+  roseSoft: '#FFE9F0',
+  roseBorder: '#F5A8BC',
+  fault: '#546780',
+  faultSoft: '#E9EFF6',
+  faultBorder: '#BDCDDF',
+  trackBg: '#DFE8F3',
+  arcTrack: '#E2EAF6',
+  arcPillBg: '#FFFFFF',
+  progressStripGradient: 'linear-gradient(90deg,#FBFCFF,#F2F7FE)',
+  rainbowProgressGradient: 'linear-gradient(90deg,#4F67D9,#3286D7 60%,#14A699)',
+};
+
+export function studioPalette(mode: 'light' | 'dark'): StudioPalette {
+  return mode === 'light' ? STUDIO_DAY : STUDIO_PALETTE;
+}
+
 // Distinct dark-integrated circular avatar gradients (eliminates bright white cartoon patches).
 export const STUDIO_DARK_AVATAR_THEMES = [
   { bg: '#0E2439', bgEnd: '#081424', ring: 'rgba(34, 211, 238, 0.35)', text: '#67E8F9' },
@@ -117,9 +202,13 @@ export const STUDIO_DARK_AVATAR_THEMES = [
   { bg: '#17253D', bgEnd: '#0C1424', ring: 'rgba(129, 140, 248, 0.35)', text: '#A5B4FC' },
 ] as const;
 
-export function pickStudioDarkAvatarTheme(seed: string) {
+export function pickStudioAvatarTheme(seed: string, palette: StudioPalette) {
   let h = 0;
   for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
+  if (palette.mode === 'light') {
+    const color = pickStudioGroupAccent(h, palette);
+    return { bg: color.pillBg, bgEnd: palette.cardBg, ring: color.border, text: color.stroke };
+  }
   return STUDIO_DARK_AVATAR_THEMES[h % STUDIO_DARK_AVATAR_THEMES.length];
 }
 
@@ -128,16 +217,20 @@ function accent(id: string, stroke: string, border: string, glow: string): Studi
   return { id, stroke, bar: stroke, border, glow, pillBg: glow };
 }
 
-export const STUDIO_GROUP_ACCENTS: readonly StudioGroupAccent[] = [
-  accent('cyan', STUDIO_PALETTE.cyan, STUDIO_PALETTE.cyanBorder, STUDIO_PALETTE.cyanSoft),
-  accent('blue', STUDIO_PALETTE.blue, STUDIO_PALETTE.blueBorder, STUDIO_PALETTE.blueSoft),
-  accent('emerald', STUDIO_PALETTE.emerald, STUDIO_PALETTE.emeraldBorder, STUDIO_PALETTE.emeraldSoft),
-  accent('purple', STUDIO_PALETTE.purple, STUDIO_PALETTE.purpleBorder, STUDIO_PALETTE.purpleSoft),
-  accent('amber', STUDIO_PALETTE.amber, STUDIO_PALETTE.amberBorder, STUDIO_PALETTE.amberSoft),
-  accent('indigo', '#818CF8', 'rgba(129, 140, 248, 0.38)', 'rgba(129, 140, 248, 0.14)'),
-];
+function groupAccents(P: StudioPalette): readonly StudioGroupAccent[] {
+  return [
+    accent('cyan', P.cyan, P.cyanBorder, P.cyanSoft),
+    accent('blue', P.blue, P.blueBorder, P.blueSoft),
+    accent('emerald', P.emerald, P.emeraldBorder, P.emeraldSoft),
+    accent('purple', P.purple, P.purpleBorder, P.purpleSoft),
+    accent('amber', P.amber, P.amberBorder, P.amberSoft),
+    P.mode === 'light' ? accent('indigo', '#4D51BC', '#B4B7F0', '#EDEEFF') : accent('indigo', '#818CF8', 'rgba(129, 140, 248, 0.38)', 'rgba(129, 140, 248, 0.14)'),
+  ];
+}
+export const STUDIO_GROUP_ACCENTS = groupAccents(STUDIO_PALETTE);
+const DAY_GROUP_ACCENTS = groupAccents(STUDIO_DAY);
 
-export function pickStudioGroupAccent(index: number): StudioGroupAccent {
-  const safe = Math.abs(Math.floor(index)) % STUDIO_GROUP_ACCENTS.length;
-  return STUDIO_GROUP_ACCENTS[safe];
+export function pickStudioGroupAccent(index: number, palette: StudioPalette = STUDIO_PALETTE): StudioGroupAccent {
+  const accents = palette.mode === 'light' ? DAY_GROUP_ACCENTS : STUDIO_GROUP_ACCENTS;
+  return accents[Math.abs(Math.floor(index)) % accents.length];
 }

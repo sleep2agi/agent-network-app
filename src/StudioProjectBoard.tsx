@@ -1,4 +1,6 @@
 // The 2 x 5 board scales down by column, never by clipping a card.
+import { useStudioPalette } from './studio-appearance';
+import type { StudioPalette } from './studio-palette';
 import { memo, useMemo, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { Ionicons } from './icons';
@@ -13,12 +15,9 @@ import {
   type StudioBoardFilter,
 } from './studio-hud-board-model';
 import type { StudioExternalSnapshot, StudioRequirementItem } from './studio-model';
-import { STUDIO_PALETTE } from './studio-palette';
 import { radius } from './theme';
 import { Text } from './ui-text';
 
-const P = STUDIO_PALETTE;
-const W = P.workspace;
 
 export interface StudioProjectBoardProps {
   testID?: string;
@@ -39,7 +38,7 @@ export interface StudioProjectBoardProps {
   onPageChange: (index: number) => void;
 }
 
-function boardMeta(item: StudioRequirementItem) {
+function boardMeta(item: StudioRequirementItem, W: StudioPalette['workspace']) {
   const isDone = item.column === 'done';
   const isDoing = item.column === 'doing';
   const isP0 = isP0Priority(item.priority);
@@ -66,10 +65,12 @@ const BoardCard = memo(function BoardCard({
   height: number;
   onPress: () => void;
 }) {
+  const P = useStudioPalette();
+  const W = P.workspace;
   const { t } = useTranslation();
   const spacious = height >= 140;
   const detail = height >= 158 ? item.groupName || (item.ownerLabel ? item.evidence : null) : null;
-  const { isDone, isDoing, isP0, statusColor, statusKey, codeText } = boardMeta(item);
+  const { isDone, isDoing, isP0, statusColor, statusKey, codeText } = boardMeta(item, W);
   const cardBg = selected ? P.cardElevatedBg : P.cardBg;
   const borderColor = selected ? W.activeBorder : P.borderSubtle;
 
@@ -180,6 +181,8 @@ export default function StudioProjectBoard({
   anchor,
   onPageChange,
 }: StudioProjectBoardProps) {
+  const P = useStudioPalette();
+  const W = P.workspace;
   const { t } = useTranslation();
   const matches = useMemo(
     () => filterStudioBoardItems(items, 'all', items.length, searchQuery),
@@ -229,7 +232,7 @@ export default function StudioProjectBoard({
   if (inline) {
     const item = items[0];
     const selected = selectedCardId === item.id;
-    const { isDone, isDoing, isP0, statusColor, statusKey, codeText } = boardMeta(item);
+    const { isDone, isDoing, isP0, statusColor, statusKey, codeText } = boardMeta(item, W);
     return (
       <View testID={testID} style={{
         height: 54, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 10,
@@ -386,6 +389,7 @@ export default function StudioProjectBoard({
 }
 
 function PageButton({ forward, disabled, onPress }: { forward: boolean; disabled: boolean; onPress: () => void }) {
+  const P = useStudioPalette();
   const { t } = useTranslation();
   return (
     <Pressable testID={forward ? 'studio-next' : 'studio-previous'} accessibilityRole="button"

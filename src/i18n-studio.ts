@@ -61,6 +61,8 @@ registerTranslations({
   'studio.statsReqs': ['未完成 {active} · 已完成 {done}', 'Open {active} · Done {done}'],
   'studio.liveLatency': ['实时 · {ms} ms', 'Live · {ms} ms'],
   'studio.liveOnline': ['LIVE · {online}/{total} 在岗', 'LIVE · {online}/{total} online'],
+  'studio.dayMode': ['切换到浅色作战台', 'Switch to light workspace'],
+  'studio.nightMode': ['切换到深色作战台', 'Switch to dark workspace'],
   'studio.refresh': ['刷新', 'Refresh'],
   'studio.liveTag': ['LIVE', 'LIVE'],
   'studio.progressLabel': ['整体进度', 'Overall progress'],

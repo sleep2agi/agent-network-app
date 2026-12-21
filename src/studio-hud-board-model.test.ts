@@ -1,5 +1,5 @@
 // #6331 + #6349 (parent #6289) — Unit tests for Studio pure-live HUD, project board,
-// locked dark tactical palette, zero-replay/zero-demo redlines, and Windows resilient data loading.
+// day and night palettes, zero-replay/zero-demo redlines, and Windows resilient data loading.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { HubConfig, HubNode, Session } from './api';
@@ -36,8 +36,8 @@ import {
   type StudioMember,
   type StudioRequirementItem,
 } from './studio-model';
-import { STUDIO_GROUP_ACCENTS, STUDIO_PALETTE } from './studio-palette';
-import { setThemeMode } from './theme';
+import { STUDIO_GROUP_ACCENTS, STUDIO_PALETTE, studioPalette, pickStudioGroupAccent } from './studio-palette';
+import { setThemeMode, themeMode } from './theme';
 import { fetchStudioBaseSnapshot } from './use-studio-data';
 
 let passed = 0;
@@ -337,7 +337,7 @@ test('#6343 SQLite timezone-less UTC aligns feed and 8h pulse while preserving e
   assert.equal(v4Feed[0]?.timeLabel, '01:14');
 });
 
-test('#6349 locked dark tactical palette stays deep-space dark even when global App theme is light', () => {
+test('Studio follows both appearances with readable text, distinct surfaces and semantic colours', () => {
   const lum = (hex: string) => {
     const v = hex.replace('#', '');
     const [r, g, b] = [0, 2, 4].map(i => {
@@ -347,16 +347,26 @@ test('#6349 locked dark tactical palette stays deep-space dark even when global 
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
 
-  setThemeMode('light');
-  assert(lum(STUDIO_PALETTE.shellBg) < 0.03, 'shellBg must remain deep space dark in light mode');
-  assert(lum(STUDIO_PALETTE.canvasBg) < 0.03, 'canvasBg must remain deep space dark in light mode');
-  assert(lum(STUDIO_PALETTE.panelBg) < 0.03, 'panelBg must remain deep space dark in light mode');
-  assert(lum(STUDIO_PALETTE.cardBg) < 0.04, 'cardBg must remain deep dark in light mode');
-  assert(lum(STUDIO_PALETTE.text) > 0.8, 'text must remain crisp high-contrast light');
-  assert(STUDIO_GROUP_ACCENTS.length >= 6, 'multi-color glowing specialist group accents available');
-  setThemeMode('dark');
-
-  // Verify NO Studio UI .tsx file reads light-sensitive colors.bg / colors.card / colors.text
+  const before = themeMode();
+  try {
+    for (const mode of ['light', 'dark'] as const) {
+      setThemeMode(mode);
+      const P = studioPalette(themeMode());
+      assert.equal(P.mode, mode);
+      for (const bg of [P.shellBg, P.canvasBg, P.panelBg, P.cardBg, P.railBg, P.topbarBg, P.workspace.surface]) {
+        assert(mode === 'light' ? lum(bg) > .85 : lum(bg) < .04, `${mode} ${bg}`);
+        for (const fg of [P.text, P.textBright, P.textSecondary, P.workspace.label, P.workspace.secondary]) {
+          const [lo, hi] = [lum(fg), lum(bg)].sort((x, y) => x - y);
+          assert((hi + .05) / (lo + .05) >= 4.5, `${mode} ${fg} on ${bg}`);
+        }
+      }
+      assert.equal(pickStudioGroupAccent(0, P).stroke, P.cyan);
+    }
+  } finally {
+    setThemeMode(before);
+  }
+  assert(STUDIO_GROUP_ACCENTS.length >= 6);
+  // All surfaces, even those outside the canvas, must respect a local override.
   const studioUiFiles = [
     'StudioScreen.tsx',
     'StudioOverview.tsx',
@@ -364,11 +374,14 @@ test('#6349 locked dark tactical palette stays deep-space dark even when global 
     'StudioProjectBoard.tsx',
     'StudioRightHud.tsx',
     'StudioScreenPreviewModal.tsx',
+    'StudioPanoramaCanvas.tsx',
+    'StudioTeamMap.tsx',
+    'StudioOrganization.tsx',
   ];
   for (const name of studioUiFiles) {
     const src = readFileSync(new URL(`./${name}`, import.meta.url), 'utf8');
-    assert.equal(/\bcolors\.(bg|card|text|border|subtleFill|floatingBg)\b/.test(src), false, `${name} must use locked STUDIO_PALETTE instead of light-sensitive colors.*`);
-    assert(src.includes('STUDIO_PALETTE'), `${name} must import STUDIO_PALETTE`);
+    assert.equal(/\bcolors\.(bg|card|text|border|subtleFill|floatingBg)\b/.test(src), false, `${name} must use the Studio palette`);
+    assert(src.includes('useStudioPalette('), `${name} must read the active palette`);
   }
 });
 

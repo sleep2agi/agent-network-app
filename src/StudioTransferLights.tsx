@@ -1,3 +1,4 @@
+import { useStudioPalette } from './studio-appearance';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState, Platform } from 'react-native';
 import { Circle, G, Path } from 'react-native-svg';
@@ -5,7 +6,6 @@ import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { StudioExternalSnapshot } from './studio-model';
 import { buildStudioHandoffFeed } from './studio-hud-board-model';
 import { newTransfers, transferPoint, type Transfer, type TransferRoute } from './studio-live-transfers';
-import { STUDIO_PALETTE as P } from './studio-palette';
 
 const duration = 2400;
 
@@ -16,6 +16,7 @@ export function StudioTransferLights({ routes, events, external }: {
   events: readonly OrgLiveFlowEvent[];
   external?: StudioExternalSnapshot | null;
 }) {
+  const P = useStudioPalette();
   const feed = useMemo(() => buildStudioHandoffFeed({ liveFlowEvents: events, externalSnapshot: external, limit: 48 }),
     [events, external]);
   const seen = useRef(new Map<string, number>());

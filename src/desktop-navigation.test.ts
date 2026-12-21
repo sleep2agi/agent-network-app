@@ -20,7 +20,8 @@ check('desktop Settings opens its own window instead of replacing the main works
 // 36px rail and covered the header text. It now matches the 22px nav icons.
 check(
   'desktop rail renders the theme mark, not the plated app icon',
-  source.includes('<BrandMark size={22} style={desktopStyles.railBrandMark} />') &&
+  /<BrandMark\b[^>]*\bsize=\{22\}[^>]*\bstyle=\{desktopStyles\.railBrandMark\}/.test(source) &&
+    /<BrandMark\b[^>]*mode=\{studioWorkspace \? studioPalette\.mode : undefined\}/.test(source) &&
     !/railBrand[\s\S]{0,400}assets\/icon\.png/.test(source),
 );
 check(
