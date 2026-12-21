@@ -127,6 +127,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
       { key: 'credentials', label: '豆包语音 API Key', keywords: ['语音', '语音识别', '豆包', '火山', '火山引擎', 'asr', 'voice', 'api key', 'app id', 'access token', '旧版控制台', '开通', '麦克风', '按住说话'], platforms: ['android', 'ios', 'desktop'] },
       // 麦克风选择(MicDeviceSetting):桌面 webview 才有 getUserMedia 设备;手机原生录音不给选。
       { key: 'mic', label: '麦克风', keywords: ['麦克风', '输入设备', '录音设备', '话筒', '耳机', '电平', '音量', 'microphone', 'mic', 'input device', 'device', 'audio input'], platforms: ['desktop'] },
+      { key: 'speaker', label: '系统朗读音色', keywords: ['系统语音', '朗读', '音色', '播报', '通话', '试听', 'siri', 'tts', 'voice', 'speaker', 'speech', 'system voice'], platforms: ['android', 'ios', 'desktop'] },
       { key: 'test', label: '测试语音识别', keywords: ['测试', '录音', 'test', 'mic'], platforms: ['android', 'ios', 'desktop'] },
     ],
   },

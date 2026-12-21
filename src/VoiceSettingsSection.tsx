@@ -23,6 +23,7 @@ import { openExternal } from './open-external';
 import { finishUtteranceWith, newUtterance } from './useVoiceInput';
 import { useVoiceRecorder } from './useVoiceRecorder';
 import MicDeviceSetting from './MicDeviceSetting';
+import SystemVoiceSetting from './SystemVoiceSetting';
 import { SpeechSettings } from './SpeechSettings';
 import { HubVoiceSettingsCard } from './HubVoiceSettingsCard';
 import { getHubVoiceSnapshot, hasHubVoiceSettings, hubVoiceReady, subscribeHubVoice } from './hub-voice';
@@ -170,7 +171,7 @@ export function useVoiceSettings() {
 export const VOICE_UNSUPPORTED_TEXT = 'settings.copy.228';
 export const voiceStorageLabel = (storage: string) => storage === 'keychain' ? tr('settings.copy.229') : tr('settings.copy.230');
 
-export default function VoiceSettingsSection({ showHub = true, showCredentials = true, showTest = true, showMode = true, showMic = true }: { showHub?: boolean; showCredentials?: boolean; showTest?: boolean; showMode?: boolean; showMic?: boolean }) {
+export default function VoiceSettingsSection({ showHub = true, showCredentials = true, showTest = true, showMode = true, showMic = true, showSpeaker = true }: { showHub?: boolean; showCredentials?: boolean; showTest?: boolean; showMode?: boolean; showMic?: boolean; showSpeaker?: boolean }) {
   useTranslation();
   const { storage, platform, hubVoice, canTest, managed, personalOpen, openPersonal, mode, unavailable, interim, loaded, form, setForm, advanced, setAdvanced, saveMsg, busy, test, status, onSave, onClear, onTest, onPickMode, choices, setConsole, savedIs, testBusy, secondsLeft } = useVoiceSettings();
 
@@ -209,6 +210,7 @@ export default function VoiceSettingsSection({ showHub = true, showCredentials =
             {test.kind === 'error' ? <SettingsCardContent><Text style={[styles.result, styles.error]} testID="voice-test-error">{test.message}</Text></SettingsCardContent> : null}
           </SettingsGroup>
         ) : null}
+        {showSpeaker ? <SystemVoiceSetting /> : null}
       </View>
     );
   }
@@ -402,6 +404,8 @@ export default function VoiceSettingsSection({ showHub = true, showCredentials =
           {test.kind === 'error' ? <SettingsCardContent><Text style={[styles.result, styles.error]} testID="voice-test-error">{test.message}</Text></SettingsCardContent> : null}
         </SettingsGroup>
       ) : null}
+
+      {showSpeaker ? <SystemVoiceSetting /> : null}
 
       {/* 服务器统一语音服务放在桌面语音区块底部，避免管理员表单或状态卡片挤占上方麦克风选择行的视口空间。 */}
       {showHub && !hubVoice.speech?.asr ? <HubVoiceSettingsCard /> : null}

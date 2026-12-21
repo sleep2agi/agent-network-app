@@ -316,6 +316,8 @@ const copy = [
   ['文件存储中转', 'External file storage relay'],
   // 末尾追加(编号按位置):#6329 桌面左侧「协同作战台」入口快捷键。
   ['切换到 协同作战台', 'Go to Studio'],
+  // 末尾追加(编号按位置):#6555 系统朗读音色选择与试听。
+  ['系统朗读音色', 'System reading voice'],
 ] as const;
 export const settingsTranslations = Object.fromEntries(copy.map((pair, index) => [`settings.copy.${index}`, pair]));
 registerTranslations(settingsTranslations);

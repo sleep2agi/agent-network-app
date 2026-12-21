@@ -306,6 +306,10 @@
       "kind": "stub",
       "secs": 47
     },
+    "system-voice-6555/drive.mjs": {
+      "kind": "stub",
+      "secs": 18
+    },
     "test-desktop-voice-bar/drive.mjs": {
       "kind": "stub",
       "secs": 20
