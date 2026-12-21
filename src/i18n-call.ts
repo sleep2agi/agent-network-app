@@ -1,6 +1,21 @@
 import { registerTranslations } from './i18n';
 
 registerTranslations({
+  'call.standard': ['标准通话', 'Standard'],
+  'call.grokStart': ['接通 Grok', 'Call with Grok'],
+  'call.grokAbout': ['说出给 {name} 的任务，点发送后就能追问进度。语音由 Grok 处理，连接期间可能计费。', 'Describe a task for {name}. Tap Send, then ask for progress. Grok processes your audio and may charge while connected.'],
+  'call.tapOnly': ['核对后点发送', 'Tap to send after review'],
+  'call.grokWelcome': ['我在听。想交给我什么任务？', 'I’m listening. What would you like to work on?'],
+  'call.grokUnsent': ['这句话还没发送', 'Unsent draft'],
+  'call.grokLost': ['Grok 语音连接已断开', 'Grok Voice disconnected'],
+  'call.grokLostHelp': ['麦克风已关闭。请检查网络和团队语音设置。已发送的任务继续在聊天里执行。', 'Mic off. Check your connection and team voice settings. Submitted tasks continue in chat.'],
+  'call.grokDenied': ['Grok 通话授权已变更', 'Grok Voice access changed'],
+  'call.grokDeniedHelp': ['麦克风已关闭，已发任务不受影响。请联系管理员确认通话权限。', 'Your mic is off. Sent tasks are unaffected. Check call access with an admin.'],
+  'call.grokLimited': ['接通次数过多', 'Too many call attempts'],
+  'call.grokLimitedHelp': ['请等一分钟再试。已提交的任务不受影响。', 'Try again in a minute. Submitted tasks are unaffected.'],
+  'call.grokUnconfirmed': ['暂时查不到最新进度，请稍后再试。', 'No confirmed update yet. Try again shortly.'],
+  'call.grokUnavailable': ['这次操作无法执行，请在聊天里核对。', 'I couldn’t do that. Please check the chat.'],
+  'call.grokHeld': ['原任务已变化或进度未确认。可转到聊天核对。', 'The original task changed or is unconfirmed. Review in chat.'],
   'call.checking': ['正在检查通话设置', 'Checking audio settings'],
   'call.ready': ['准备好了吗？', 'Ready to talk?'],
   'call.about': ['语音转为文字，停顿 1.5 秒后自动发给 {name}。继续说可合并，说“取消”可撤回。', 'Transcripts go to {name} after a 1.5s pause. Keep talking to add more or say “cancel”.'],
