@@ -112,7 +112,7 @@ registerTranslations({
   'call.device': ['系统默认麦克风', 'System microphone'],
   'call.voice.title': ['系统朗读音色', 'System reading voice'],
   'call.voice.auto': ['自动推荐（自然音色）', 'Auto (natural voice)'],
-  'call.voice.autoWith': ['自动推荐（{name}）', 'Auto ({name})'],
+  'call.voice.autoWith': ['自动推荐 · {name}', 'Auto · {name}'],
   'call.voice.preview': ['试听', 'Preview'],
   'call.voice.stopPreview': ['停止试听', 'Stop'],
   'call.voice.sample': ['你好，我是你的 AI 语音助手，很高兴为你服务。', "Hello, I'm your AI voice assistant, ready to help."],

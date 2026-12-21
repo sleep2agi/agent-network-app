@@ -90,7 +90,7 @@ async function testSettingsDesktop() {
   const menu = page.getByTestId('voice-system-select-menu');
   await menu.waitFor({ timeout: 4000 });
   const labels = (await menu.locator('[data-testid$="-label"]').allInnerTexts()).map(s => s.trim());
-  assert.ok(labels[0].includes('自动推荐（婷婷（增强版））'), JSON.stringify(labels));
+  assert.ok(labels[0].includes('自动推荐 · 婷婷（增强版）'), JSON.stringify(labels));
   assert.deepEqual(labels.slice(1), ['婷婷（增强版）', 'Siri', '婷婷', '美佳 · zh-TW', '善怡 · zh-HK']);
   assert.ok(labels.every(l => !/Eddy|Flo|Grandma|Reed/i.test(l)), 'novelty voices must be hidden');
   if (out) await page.screenshot({ path: `${out}/settings-desktop-menu.png` });

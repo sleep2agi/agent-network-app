@@ -126,9 +126,10 @@ export function currentSystemVoiceId(): string {
 }
 
 export async function saveSystemVoiceId(next: string): Promise<void> {
-  systemVoiceId = next.trim();
+  const clean = next.trim();
+  systemVoiceId = clean;
+  await writeKey(SYSTEM_VOICE_KEY, clean);
   emit();
-  await writeKey(SYSTEM_VOICE_KEY, systemVoiceId);
 }
 
 export function streamUnavailable(): { failure: StreamFailure; upstream?: string } | null {

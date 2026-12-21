@@ -219,6 +219,8 @@ console.log('# 7 源码接线与安全边界');
     !filterSettings('', {}, undefined, 'web').some(c => c.key === 'voice'));
   ck('新增系统语音模块均无 console.*',
     [read('./system-voice-rank.ts'), bridge, setting].every(s => !/\bconsole\.(log|info|warn|error|debug)\b/.test(s)));
+  ck('saveSystemVoiceId 先持久化再 emit，防止订阅方读回旧值覆盖',
+    /export async function saveSystemVoiceId[\s\S]*?await writeKey\(SYSTEM_VOICE_KEY, clean\);\s*emit\(\);/.test(read('./voice-prefs.ts')));
 }
 
 console.log(`\n${p}/${t} passed`);
