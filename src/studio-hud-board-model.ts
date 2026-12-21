@@ -45,6 +45,11 @@ export interface StudioPulseSummary {
   totalEvents: number;
 }
 
+export const FLOW_LABELS = {
+  task: 'studio.flowTask', seen: 'studio.flowSeen', reply: 'studio.flowReply',
+  delivery: 'studio.flowDelivery', failed: 'studio.flowFailed', other: 'studio.flowOther',
+} as const;
+
 export type HandoffPhase = 'task' | 'seen' | 'reply' | 'delivery' | 'failed' | 'other';
 
 function handoffPhase(status: string, artifact: boolean, externalType = ''): HandoffPhase {

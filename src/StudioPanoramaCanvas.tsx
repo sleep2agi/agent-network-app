@@ -5,11 +5,12 @@
 //   3. Click 450ms Cubic Ease-Out Fly-In + Continuous 3-Stage Semantic Zoom (Out -> Mid -> In)
 //      + Right/Bottom Department Detail Drawer (Esc / click empty space / "Back to cosmos" smoothly returns).
 import { panoramaControls, zoomPanoramaAt, pinchPair, wheelZoomFactor, type StudioPinch } from './studio-zoom';
-import { memo, type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { memo, type ReactNode, type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, Defs, G, Line, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
+import { buildStudioHandoffFeed, FLOW_LABELS } from './studio-hud-board-model';
 import { studioStreamLabel } from './i18n-studio';
 import type { OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
@@ -56,6 +57,7 @@ import { Text, TextInput } from './ui-text';
 import { glint, illuminate, lightPhase, type Glint, type Trace } from './studio-starlight';
 
 const C = PANORAMA_PALETTE;
+const W = P.workspace;
 const FLY_IN_DURATION_MS = 450;
 
 export interface StudioPanoramaView { camera: Panorama3DCamera; team: string | null }
@@ -87,6 +89,9 @@ export interface StudioPanoramaCanvasProps {
   onSwapPair?: () => void;
   onSelectTeam?: (team: PanoramaTeamDisc) => void;
   onInspectMember?: (nodeId: string) => void;
+  onDismissInspector?: () => void;
+  /** Wide Studio gives the team the same rail as the overview, outside the map. */
+  workspace?: { docked: boolean; render: (map: ReactNode, team: ReactNode) => ReactNode };
 }
 
 type GlowSpriteKind = 'ice' | 'champagne' | 'periwinkle' | 'working' | 'idle' | 'fault';
@@ -605,6 +610,38 @@ function renderObservatoryCanvas2D(
   return { lights, traces };
 }
 
+// Keep short team previews readable without hiding the rest of the roster.
+// Page locally so a large department never renders hundreds of rows at once.
+function TeamPreview<T>({ title, testID, items, size, children }: {
+  title: string; testID: string; items: readonly T[]; size: number; children: (item: T) => ReactNode;
+}) {
+  const { t } = useTranslation();
+  const [index, setIndex] = useState(0);
+  const total = Math.ceil(items.length / size);
+  const page = Math.max(0, Math.min(index, total - 1));
+  return (
+    <View style={{ gap: 6 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Text style={{ fontSize: 12, fontWeight: '600', color: W.label }}>{title}</Text>
+        {total > 1 && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Pressable testID={testID + '-prev'} accessibilityRole="button" accessibilityLabel={t('studio.previous')}
+              disabled={!page} onPress={() => setIndex(page - 1)} hitSlop={4} style={{ padding: 4 }}>
+              <Ionicons name="chevron-back" size={15} color={page ? W.accent : P.textMuted} />
+            </Pressable>
+            <Text style={{ fontSize: 11, fontVariant: ['tabular-nums'], color: W.secondary }}>{page + 1} / {total}</Text>
+            <Pressable testID={testID + '-next'} accessibilityRole="button" accessibilityLabel={t('studio.next')}
+              disabled={page + 1 >= total} onPress={() => setIndex(page + 1)} hitSlop={4} style={{ padding: 4 }}>
+              <Ionicons name="chevron-forward" size={15} color={page + 1 < total ? W.accent : P.textMuted} />
+            </Pressable>
+          </View>
+        )}
+      </View>
+      {items.slice(page * size, (page + 1) * size).map(children)}
+    </View>
+  );
+}
+
 const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   members,
   orgData,
@@ -627,7 +664,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   permissionState = { phase: 'idle' },
   onSwapPair,
   onSelectTeam,
-  onInspectMember,
+  onInspectMember, onDismissInspector, workspace,
 }: StudioPanoramaCanvasProps) {
   const { t } = useTranslation();
   const win = useWindowDimensions();
@@ -675,7 +712,11 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   const width = Math.max(320, Math.round(propW ?? measured.width));
   const availableHeight = Math.round(propH ?? measured.height);
   const height = Math.max(240, availableHeight);
-  const { wideDrawer, short, drawerHeight, hintBottom } = panoramaControls(width, availableHeight, !!activeDrawerTeamId);
+  const docked = workspace?.docked ?? false;
+  const overlay = !docked && !!activeDrawerTeamId;
+  const { wideDrawer, short, drawerHeight, hintBottom } = panoramaControls(width, availableHeight, overlay);
+  const drawerRight = !docked && wideDrawer ? 310 : 0;
+  const drawerBottom = !docked && !wideDrawer ? drawerHeight : 0;
   const ungroupedLabel = t('studio.panoramaUngrouped');
 
   const scene = useMemo(
@@ -698,9 +739,10 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         width,
         height,
         pulsePhase,
+        docked,
         requirements,
       }),
-    [scene, camera, width, height, pulsePhase, requirements],
+    [scene, camera, width, height, pulsePhase, docked, requirements],
   );
 
   const baseFocus = useMemo(
@@ -749,13 +791,15 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     if (!activeDrawerTeamId) return null;
     return buildPanoramaClusterSummary({
       scene,
-      frame,
       teamId: activeDrawerTeamId,
       members,
       requirements,
       liveFlowEvents,
     });
-  }, [activeDrawerTeamId, scene, frame, members, requirements, liveFlowEvents]);
+  }, [activeDrawerTeamId, scene, members, requirements, liveFlowEvents]);
+  const handoffs = useMemo(() => drawerSummary ? buildStudioHandoffFeed({
+    liveFlowEvents: drawerSummary.liveFlows, limit: drawerSummary.liveFlows.length,
+  }) : [], [drawerSummary]);
 
   // Smooth 450ms Cubic Ease-Out Camera Fly-In Animator (zero idle CPU drain when stationary!)
   const cameraRef = useRef(camera);
@@ -834,20 +878,21 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   );
 
   const flyIntoDepartment = useCallback(
-    (teamId: string) => {
+    (teamId: string, inspectingMember = false) => {
+      if (!inspectingMember) onDismissInspector?.();
       setActiveDrawerTeamId(teamId);
       setHoveredTeamId(null);
       setFocusedMemberId(null);
       if (selection.nodeAId || selection.nodeBId) setSelection(EMPTY_PANORAMA_SELECTION);
       const targetCam = computeFlyInCameraForCluster(sceneRef.current, teamId, width, height, {
-        drawerRightPx: wideDrawer ? 310 : 0,
-        drawerBottomPx: wideDrawer ? 0 : drawerHeight,
+        drawerRightPx: drawerRight,
+        drawerBottomPx: drawerBottom,
         currentYaw: cameraRef.current.yaw,
         currentPitch: cameraRef.current.pitch,
       });
       flyToCamera(targetCam, FLY_IN_DURATION_MS);
     },
-    [width, height, wideDrawer, drawerHeight, selection.nodeAId, selection.nodeBId, setSelection, flyToCamera],
+    [width, height, drawerRight, drawerBottom, onDismissInspector, selection.nodeAId, selection.nodeBId, setSelection, flyToCamera],
   );
 
   useImperativeHandle(navigationRef, () => ({
@@ -870,18 +915,19 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       if (!departmentId) return;
       const team = scene.teams.find(t => t.drillDeptId === departmentId || t.id === departmentId);
       if (!team || team.isUngrouped) return;
-      flyIntoDepartment(team.id);
+      flyIntoDepartment(team.id, !!nodeId);
       if (nodeId && team.subtreeNodeIds.includes(nodeId)) setFocusedMemberId(nodeId);
     },
   }), [flyIntoDepartment, activeDrawerTeamId, flyToCamera, height, width, setSelection]);
 
   const resetToFullPanorama = useCallback(() => {
+    onDismissInspector?.();
     setActiveDrawerTeamId(null);
     setFocusedMemberId(null);
     setHoveredTeamId(null);
     if (selection.nodeAId || selection.nodeBId) setSelection(EMPTY_PANORAMA_SELECTION);
     flyToCamera(PANORAMA_3D_HOME_CAMERA, FLY_IN_DURATION_MS);
-  }, [selection.nodeAId, selection.nodeBId, setSelection, flyToCamera]);
+  }, [onDismissInspector, selection.nodeAId, selection.nodeBId, setSelection, flyToCamera]);
 
   const handleStageTapAt = useCallback(
     (x: number, y: number) => {
@@ -1224,8 +1270,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       // Repeated taps accumulate, even when the preceding step is still animating.
       const cur = animRef.current.rafId !== null ? animRef.current.to : cameraRef.current;
       const center = {
-        x: (width - (wideDrawer && activeDrawerTeamId ? 310 : 0)) / 2,
-        y: (height - (!wideDrawer && activeDrawerTeamId ? drawerHeight : 0)) / 2,
+        x: (width - (activeDrawerTeamId ? drawerRight : 0)) / 2,
+        y: (height - (activeDrawerTeamId ? drawerBottom : 0)) / 2,
       };
       const next = zoomPanoramaAt(cur, width, height, factor, center);
       setHoveredTeamId(null);
@@ -1235,7 +1281,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       }
       flyToCamera(next, 165);
     },
-    [width, height, wideDrawer, drawerHeight, activeDrawerTeamId, flyToCamera],
+    [width, height, drawerRight, drawerBottom, activeDrawerTeamId, flyToCamera],
   );
 
   const filters: ReadonlyArray<{ id: PanoramaStatusFilter; label: string; dot?: string }> = [
@@ -1276,7 +1322,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     if (!hoverSummary) return null;
     const cardW = 248;
     const cardH = 152;
-    const rightLimit = width - (activeDrawerTeamId && wideDrawer ? 316 : 16);
+    const rightLimit = width - (overlay && wideDrawer ? 316 : 16);
     const offset = Math.min(56, Math.max(22, hoverSummary.clusterR * 0.86)) + 14;
     let left = hoverSummary.anchorX + offset;
     if (left + cardW > rightLimit) {
@@ -1285,7 +1331,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     left = Math.max(14, Math.min(rightLimit - cardW, left));
     const top = Math.max(54, Math.min(height - cardH - 48, hoverSummary.anchorY - cardH * 0.48));
     return { left, top, width: cardW };
-  }, [hoverSummary, width, height, activeDrawerTeamId, wideDrawer]);
+  }, [hoverSummary, width, height, overlay, wideDrawer]);
 
   const located = focusedMemberId && !activeDrawerTeamId && !selection.nodeAId
     ? frame.stars.find(ps => ps.star.isUngrouped && ps.star.nodeId === focusedMemberId)
@@ -1301,25 +1347,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       ? ({ cursor: hoveredTeamId ? 'pointer' : frame.zoomStage !== 'out' ? 'grab' : 'default' } as object)
       : null;
 
-  return (
-    <View
-      testID="studio-panorama-canvas"
-      style={{
-        position: 'relative',
-        width: propW ?? '100%',
-        ...(propH === undefined ? { flex: 1 } : { height: propH }),
-        minHeight: 0,
-        backgroundColor: '#040812',
-        overflow: 'hidden',
-      }}
-      onLayout={e => {
-        if (propW !== undefined && propH !== undefined) return;
-        const { width: w, height: h } = e.nativeEvent.layout;
-        if (w > 0 && h > 0 && (Math.abs(w - measured.width) > 1 || Math.abs(h - measured.height) > 1)) {
-          setMeasured({ width: w, height: h });
-        }
-      }}
-    >
+  const stage = (
+    <>
       {/* Main Interactive Observatory Stage: 2x DPR HTML5 Canvas on Web, Svg Fallback on Native */}
       {Platform.OS === 'web' ? (
         <View testID="panorama-stage-hit" style={{ width, height }}>
@@ -1474,7 +1503,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         testID="panorama-topbar"
         pointerEvents="box-none"
         style={{
-          display: short && drawerSummary ? 'none' : 'flex',
+          display: short && overlay ? 'none' : 'flex',
           position: 'absolute',
           top: 12,
           left: 16,
@@ -1719,13 +1748,18 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           </View>
         </View>
       )}
+    </>
+  );
 
-      {/* Click Smooth Fly-In Department Detail Drawer (Right Drawer on Desktop, Bottom Sheet on Mobile) */}
-      {drawerSummary && (
+  const drawer = drawerSummary && (
         <View
+          key={drawerSummary.team.id}
           testID="panorama-dept-drawer"
           style={
-            wideDrawer
+            docked ? {
+              flex: 1, minHeight: 0, backgroundColor: W.surface,
+              borderLeftWidth: 1, borderLeftColor: P.border, overflow: 'hidden',
+            } : wideDrawer
               ? {
                   position: 'absolute',
                   top: short ? 6 : 48,
@@ -1762,8 +1796,8 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           <View
             style={{
               paddingHorizontal: 13,
-              paddingTop: short ? 3 : 10,
-              paddingBottom: short ? 3 : 8,
+              paddingTop: short && !docked ? 3 : 10,
+              paddingBottom: short && !docked ? 3 : 8,
               borderBottomWidth: 1,
               borderBottomColor: 'rgba(148, 163, 184, 0.16)',
               gap: 5,
@@ -1786,7 +1820,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   </Text>
                 </View>
                 {drawerSummary.parentDisplayName && (
-                  <Text numberOfLines={1} style={{ fontSize: 11, color: '#94A3B8', flexShrink: 1 }}>
+                  <Text numberOfLines={1} style={{ fontSize: 11, color: W.secondary, flexShrink: 1 }}>
                     {t('studio.v4.parentPrefix', { name: drawerSummary.parentDisplayName })}
                   </Text>
                 )}
@@ -1810,10 +1844,10 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             </View>
 
             <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
-              <Text numberOfLines={1} style={{ fontSize: 16.5, fontWeight: '600', color: '#F8FAFC', flexShrink: 1 }}>
+              <Text numberOfLines={1} style={{ fontSize: 18, fontWeight: '600', color: '#F8FAFC', flexShrink: 1 }}>
                 {drawerSummary.displayName}
               </Text>
-              <Text style={{ fontSize: 11.5, fontWeight: '600', color: '#93C5FD' }}>
+              <Text style={{ fontSize: 12, fontWeight: '600', color: W.accent }}>
                 {t('studio.v4.onlineBusy', { online: drawerSummary.onlineCount, working: drawerSummary.workingCount })}
               </Text>
             </View>
@@ -1829,14 +1863,14 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 }
               }}
               style={{
-                display: short ? 'none' : 'flex',
+                display: short && !docked ? 'none' : 'flex',
                 flexDirection: 'row',
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 paddingHorizontal: 10,
                 paddingVertical: 7,
                 borderRadius: radius.item,
-                backgroundColor: 'rgba(15, 27, 50, 0.72)',
+                backgroundColor: P.cardBg,
                 borderWidth: 1,
                 borderColor: 'rgba(148, 184, 240, 0.18)',
               }}
@@ -1852,7 +1886,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                       : '#93C5FD',
                   }}
                 />
-                <Text style={{ fontSize: 11, color: '#94A3B8' }}>{t('studio.v4.commander')}</Text>
+                <Text style={{ fontSize: 11, color: W.secondary }}>{t('studio.v4.commander')}</Text>
                 <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '600', color: '#F1F5F9', flexShrink: 1 }}>
                   {drawerSummary.commanderName}
                 </Text>
@@ -1878,11 +1912,11 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           </View>
 
           {/* Scrollable Body: Sub-squads, Active Tasks, Live Flows, Member Roster */}
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 13, paddingVertical: 9, gap: 9 }}>
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 14, paddingVertical: 12, gap: docked ? 16 : 10 }}>
             {/* Sub-Systems / L3 Squads */}
             {drawerSummary.subTeams.length > 0 && (
-              <View style={{ gap: 4 }}>
-                <Text style={{ fontSize: 10.5, fontWeight: '600', color: '#94A3B8' }}>
+              <View style={{ gap: 6 }}>
+                <Text style={{ fontSize: 12, fontWeight: '600', color: W.label }}>
                   {t('studio.v4.drawerSubGroups', { count: drawerSummary.subTeams.length })}
                 </Text>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
@@ -1897,11 +1931,11 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                         alignItems: 'center',
                         gap: 5,
                         paddingHorizontal: 8,
-                        paddingVertical: 3.5,
+                        paddingVertical: 5,
                         borderRadius: radius.pill,
-                        backgroundColor: 'rgba(30, 48, 82, 0.55)',
+                        backgroundColor: P.cardElevatedBg,
                         borderWidth: 1,
-                        borderColor: 'rgba(125, 211, 252, 0.24)',
+                        borderColor: W.line,
                       }}
                     >
                       <View
@@ -1912,108 +1946,73 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                           backgroundColor: st.workingCount > 0 ? '#34D399' : '#93C5FD',
                         }}
                       />
-                      <Text style={{ fontSize: 10.8, fontWeight: '600', color: '#E2E8F0' }}>{st.cleanName}</Text>
-                      <Text style={{ fontSize: 10.2, color: '#7DD3FC' }}>{st.subtreeCount}</Text>
+                      <Text style={{ fontSize: 12, fontWeight: '600', color: '#E2E8F0' }}>{st.cleanName}</Text>
+                      <Text style={{ fontSize: 11, color: W.accent }}>{st.subtreeCount}</Text>
                     </Pressable>
                   ))}
                 </View>
               </View>
             )}
 
-            {/* Current Active Tasks */}
-            <View style={{ gap: 4 }}>
-              <Text style={{ fontSize: 10.5, fontWeight: '600', color: '#94A3B8' }}>
-                {t('studio.v4.drawerTasks', { count: drawerSummary.activeTasks.length })}
-              </Text>
-              {drawerSummary.activeTasks.length === 0 ? (
-                <Text style={{ fontSize: 11, color: '#64748B' }}>{t('studio.v4.drawerTasksEmpty')}</Text>
-              ) : (
-                drawerSummary.activeTasks.slice(0, 2).map(req => (
+            <TeamPreview testID="panorama-tasks" items={drawerSummary.activeTasks} size={2}
+              title={t('studio.v4.drawerTasks', { count: drawerSummary.activeTasks.length })}>
+              {req => (
                   <View
                     key={req.id}
                     style={{
                       paddingHorizontal: 9,
-                      paddingVertical: 5.5,
+                      paddingVertical: 7,
                       borderRadius: radius.item,
-                      backgroundColor: 'rgba(14, 24, 45, 0.78)',
+                      backgroundColor: P.cardBg,
                       borderWidth: 1,
                       borderColor: 'rgba(56, 189, 248, 0.18)',
                       gap: 1.5,
                     }}
                   >
                     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                      <Text numberOfLines={1} style={{ fontSize: 11.2, fontWeight: '600', color: '#E2E8F0', flex: 1 }}>
+                      <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '600', color: '#E2E8F0', flex: 1 }}>
                         {req.code ? `${req.code} · ${req.title}` : req.title}
                       </Text>
-                      {req.progressMeasured ? <Text style={{ fontSize: 10.2, fontWeight: '600', color: '#38BDF8' }}>{`${req.progressPct}%`}</Text> : null}
+                      {req.progressMeasured ? <Text style={{ fontSize: 11, fontWeight: '600', color: '#38BDF8' }}>{`${req.progressPct}%`}</Text> : null}
                     </View>
                     {req.ownerLabel ? (
-                      <Text numberOfLines={1} style={{ fontSize: 10, color: '#94A3B8' }}>
+                      <Text numberOfLines={1} style={{ fontSize: 10, color: W.secondary }}>
                         {req.ownerLabel}
                       </Text>
                     ) : null}
                   </View>
-                ))
               )}
-            </View>
+            </TeamPreview>
+            {!drawerSummary.activeTasks.length && (
+              <Text style={{ fontSize: 11, color: W.secondary }}>{t('studio.v4.drawerTasksEmpty')}</Text>
+            )}
 
-            {/* Live Interaction Stream */}
-            <View style={{ gap: 4 }}>
-              <Text style={{ fontSize: 10.5, fontWeight: '600', color: '#94A3B8' }}>
-                {t('studio.v4.drawerFlows', { count: drawerSummary.liveFlows.length })}
-              </Text>
-              {drawerSummary.liveFlows.length === 0 ? (
-                <Text style={{ fontSize: 11, color: '#64748B' }}>{t('studio.v4.drawerFlowsEmpty')}</Text>
-              ) : (
-                drawerSummary.liveFlows.slice(0, 2).map(ev => {
-                  const isDeliv = (ev.deliverables?.length ?? 0) > 0;
-                  const preview = (ev.reply_preview || ev.message_preview || '').trim();
+            <TeamPreview testID="panorama-handoffs" items={handoffs} size={2}
+              title={t('studio.v4.drawerFlows', { count: handoffs.length })}>
+              {ev => {
+                  const tint = ev.phase === 'delivery' ? W.attention : ev.phase === 'failed' ? P.rose
+                    : ev.phase === 'reply' ? W.success : W.accent;
                   return (
-                    <View
-                      key={ev.task_id}
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 6,
-                        paddingHorizontal: 9,
-                        paddingVertical: 5,
-                        borderRadius: radius.item,
-                        backgroundColor: 'rgba(14, 24, 45, 0.72)',
-                        borderWidth: 1,
-                        borderColor: isDeliv ? 'rgba(251, 191, 36, 0.22)' : 'rgba(56, 189, 248, 0.18)',
-                      }}
-                    >
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 }}>
-                        <View
-                          style={{
-                            width: 5.5,
-                            height: 5.5,
-                            borderRadius: radius.pill,
-                            backgroundColor: isDeliv ? '#FBBF24' : '#38BDF8',
-                          }}
-                        />
-                        <Text numberOfLines={1} style={{ fontSize: 10.8, fontWeight: '600', color: '#E2E8F0', flexShrink: 1 }}>
-                          {`${ev.from_name} → ${ev.to_name}`}
+                    <View key={ev.id} testID={`panorama-handoff-${ev.id}`} style={{ gap: 3, paddingVertical: 3 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                        <Text style={{ fontSize: 11, fontWeight: '600', color: tint }}>{t(FLOW_LABELS[ev.phase])}</Text>
+                        <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '500', color: P.text, flex: 1 }}>
+                          {ev.fromLabel} → {ev.toLabel}
                         </Text>
+                        <Text style={{ fontSize: 11, fontVariant: ['tabular-nums'], color: W.secondary }}>{ev.timeLabel}</Text>
                       </View>
-                      {preview ? (
-                        <Text numberOfLines={1} style={{ fontSize: 9.8, color: '#94A3B8', maxWidth: 96 }}>
-                          {preview}
-                        </Text>
-                      ) : null}
+                      {!!ev.summary && <Text numberOfLines={1} style={{ fontSize: 12, color: W.secondary }}>{ev.summary}</Text>}
                     </View>
                   );
-                })
-              )}
-            </View>
+              }}
+            </TeamPreview>
+            {!handoffs.length && (
+              <Text style={{ fontSize: 11, color: W.secondary }}>{t('studio.v4.drawerFlowsEmpty')}</Text>
+            )}
 
-            {/* Member Roster Sorted D4 -> D3 -> D2 -> D1 */}
-            <View style={{ gap: 4 }}>
-              <Text style={{ fontSize: 10.5, fontWeight: '600', color: '#94A3B8' }}>
-                {t('studio.v4.drawerMembers', { count: drawerSummary.members.length })}
-              </Text>
-              {drawerSummary.members.slice(0, 18).map(m => {
+            <TeamPreview testID="panorama-members" items={drawerSummary.members} size={10}
+              title={t('studio.v4.drawerMembers', { count: drawerSummary.members.length })}>
+              {m => {
                 const st = classifyPanoramaStatus(m);
                 const gr = parseStudioGradeRank(m.grade) || (m.isCommander ? 4 : 1);
                 const gLabel = `D${Math.max(1, Math.min(4, gr))}`;
@@ -2033,7 +2032,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                       alignItems: 'center',
                       justifyContent: 'space-between',
                       paddingHorizontal: 8.5,
-                      paddingVertical: 4.5,
+                      paddingVertical: 7,
                       borderRadius: radius.item,
                       backgroundColor: activeRow ? 'rgba(56, 189, 248, 0.16)' : 'rgba(14, 24, 42, 0.56)',
                       borderWidth: 1,
@@ -2049,7 +2048,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                           backgroundColor: statusDotColor(st),
                         }}
                       />
-                      <Text numberOfLines={1} style={{ fontSize: 11, fontWeight: '500', color: '#E2E8F0', flexShrink: 1 }}>
+                      <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '500', color: P.text, flexShrink: 1 }}>
                         {m.displayName || m.alias}
                       </Text>
                       <View
@@ -2062,16 +2061,16 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                           borderColor: gp.border,
                         }}
                       >
-                        <Text style={{ fontSize: 8.8, fontWeight: '600', color: gp.text }}>{gLabel}</Text>
+                        <Text style={{ fontSize: 10, fontWeight: '600', color: gp.text }}>{gLabel}</Text>
                       </View>
                     </View>
-                    <Text numberOfLines={1} style={{ fontSize: 10.2, color: st === 'working' ? '#6EE7B7' : st === 'fault' ? '#FCA5A5' : '#94A3B8' }}>
+                    <Text numberOfLines={1} style={{ fontSize: 11, color: st === 'working' ? W.success : st === 'fault' ? P.rose : W.secondary }}>
                       {studioStreamLabel(m.faultReason) ?? memberStatusLabel(st)}
                     </Text>
                   </Pressable>
                 );
-              })}
-            </View>
+              }}
+            </TeamPreview>
           </ScrollView>
 
           {/* Optional Classic Topology Drill-down Footer */}
@@ -2084,20 +2083,41 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 if (projTeam) onSelectTeam(teamNodeToPanoramaDisc(projTeam));
               }}
               style={{
-                paddingVertical: 9,
+                paddingVertical: 13,
                 paddingHorizontal: 14,
                 borderTopWidth: 1,
                 borderTopColor: 'rgba(148, 163, 184, 0.16)',
                 alignItems: 'center',
-                backgroundColor: 'rgba(12, 22, 42, 0.72)',
+                backgroundColor: P.cardElevatedBg,
               }}
             >
-              <Text style={{ fontSize: 11.5, fontWeight: '600', color: '#7DD3FC' }}>{t('studio.v4.enterFullTopology')}</Text>
+              <Text style={{ fontSize: 12, fontWeight: '600', color: W.accent }}>{t('studio.v4.enterFullTopology')}</Text>
             </Pressable>
           )}
         </View>
-      )}
+  );
 
+  const map = (
+    <View
+      testID="studio-panorama-canvas"
+      style={{
+        position: 'relative',
+        width: propW ?? '100%',
+        ...(propH === undefined ? { flex: 1 } : { height: propH }),
+        minHeight: 0,
+        backgroundColor: '#040812',
+        overflow: 'hidden',
+      }}
+      onLayout={e => {
+        if (propW !== undefined && propH !== undefined) return;
+        const { width: w, height: h } = e.nativeEvent.layout;
+        if (w > 0 && h > 0 && (Math.abs(w - measured.width) > 1 || Math.abs(h - measured.height) > 1)) {
+          setMeasured({ width: w, height: h });
+        }
+      }}
+    >
+      {stage}
+      {!docked && drawer}
       {/* Bottom-Left Restrained Grade & Live Status Legend (or Search/Pair Hint Pill) */}
       {(selectedStarA && !selection.nodeBId) || hasSearchOrFilter ? (
         <View
@@ -2281,6 +2301,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       )}
     </View>
   );
+  return workspace ? workspace.render(map, docked ? drawer : null) : map;
 });
 
 export default StudioPanoramaCanvas;

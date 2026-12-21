@@ -139,10 +139,44 @@ try {
   await page.evaluate(() => { window.showUnassigned = false; });
   await id('studio-refresh').click();
   await id('studio-working-solo').waitFor({ state: 'detached' });
+  await publish({ status: 'replied', reply_preview: 'Ready for review' }, 'reply');
+  await page.evaluate(() => {
+    const head = window.liveTransfers[0];
+    window.liveTransfers = [head, ...[1, 2].map(i => ({
+      ...head, task_id: 'earlier-' + i, completed_at: new Date(Date.now() - 60000 * i).toISOString(),
+    }))];
+  });
+  await id('studio-refresh').click();
   const search = id('studio-top-search');
   await search.fill('MES');
   await id('studio-locate-team-plant').click();
-  await id('panorama-dept-drawer').waitFor();
+  const teamDetail = id('panorama-dept-drawer');
+  await teamDetail.waitFor();
+  const mapBox = await id('studio-canvas-zone').boundingBox();
+  const teamBox = await teamDetail.boundingBox();
+  assert(teamBox.x >= mapBox.x + mapBox.width - 1, 'team detail must not cover the map');
+  assert.equal(await id('studio-hud-ledger').isVisible(), false);
+  assert.match(await id('panorama-handoff-hub-live').innerText(), /MES-UI → MES-Display/);
+  await id('panorama-handoffs-next').click();
+  await id('panorama-handoff-hub-earlier-2').waitFor();
+  assert.equal(await id('panorama-handoffs-next').isDisabled(), true);
+  await id('panorama-drawer-member-n1').click();
+  await id('studio-inspector-drawer').waitFor();
+  assert.equal(await teamDetail.isVisible(), false);
+  await id('studio-inspector-back').click();
+  await teamDetail.waitFor();
+  assert.match(await teamDetail.innerText(), /MES/);
+  assert.equal(await id('panorama-handoff-hub-earlier-2').isVisible(), true);
+  // The selected team must survive resizing across the drawer breakpoint.
+  await page.setViewportSize({ width: 1280, height: 580 });
+  await id('studio-tab-map').waitFor();
+  await teamDetail.waitFor();
+  assert.equal(await id('studio-canvas-zone').getByTestId('panorama-dept-drawer').count(), 1);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await id('studio-tab-map').waitFor({ state: 'detached' });
+  await teamDetail.waitFor();
+  assert.equal(await id('studio-canvas-zone').getByTestId('panorama-dept-drawer').count(), 0);
+  await page.evaluate(() => { window.liveTransfers = []; });
   await id('panorama-enter-topology').click();
   await id('studio-hud-screens-unauthorized').waitFor();
   await id('studio-zoom-out').click();
@@ -228,6 +262,8 @@ try {
   await id('panorama-dept-drawer').waitFor();
   assert.doesNotMatch(await stage.innerText(), /100%/);
   await id('panorama-fit').click();
+  await id('studio-hud-ledger').waitFor();
+  assert.equal(await teamDetail.count(), 0);
   await search.press('Enter');
   await id('studio-open-group-line').waitFor();
   // Studio is a desktop workspace. Exercise a narrow pane without switching

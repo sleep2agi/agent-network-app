@@ -13,6 +13,7 @@ import {
   buildEmployeeInspectorData,
   buildSafeScreenPageUrl,
   buildStudioHandoffFeed,
+  FLOW_LABELS,
   studioHandoffPreview,
   buildStudioHourlyPulse,
   studioMinuteActivity,
@@ -58,11 +59,6 @@ export interface StudioRightHudProps {
   onSelectBoardCard: (item: StudioRequirementItem) => void;
   onOpenScreenPreview: (page: StudioExternalPageRef) => void;
 }
-
-const FLOW_LABELS = {
-  task: 'studio.flowTask', seen: 'studio.flowSeen', reply: 'studio.flowReply',
-  delivery: 'studio.flowDelivery', failed: 'studio.flowFailed', other: 'studio.flowOther',
-} as const;
 
 const RECORD_LABELS = {
   dispatch: 'studio.recordDispatch',

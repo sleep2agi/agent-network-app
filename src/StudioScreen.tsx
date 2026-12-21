@@ -1,7 +1,7 @@
 // #6329 + #6330 + #6331 + #6349 (parent #6289) — Independent Desktop Collaboration Studio screen.
 // Locked to deep-space dark tactical visual styling (STUDIO_PALETTE) regardless of App light/dark theme.
 // 100% pure real-time LIVE system (zero replay controls, zero demo notices, zero coupling to OrgWorkspace).
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import type { HubConfig } from './api';
 import { Ionicons } from './icons';
@@ -9,8 +9,8 @@ import { useTranslation } from './i18n-react';
 import './i18n-studio';
 import { StudioExecutionCount } from './StudioExecutionCount';
 import StudioPanoramaCanvas, { type StudioPanoramaNavigation, type StudioPanoramaView } from './StudioPanoramaCanvas';
-import StudioProjectBoard from './StudioProjectBoard';
-import StudioRightHud from './StudioRightHud';
+import ProjectBoard from './StudioProjectBoard';
+import RightHud from './StudioRightHud';
 import StudioScreenPreviewModal from './StudioScreenPreviewModal';
 import StudioTopologyCanvas from './StudioTopologyCanvas';
 import StudioOrganization from './StudioOrganization';
@@ -53,6 +53,9 @@ export interface StudioScreenProps {
 }
 
 const P = STUDIO_PALETTE;
+// The board and the live rail should not render on every camera frame.
+const StudioProjectBoard = memo(ProjectBoard);
+const StudioRightHud = memo(RightHud);
 
 export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: StudioScreenProps) {
   const { t } = useTranslation();
@@ -868,7 +871,44 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
             </>
           )}
         </View>
-      ) : (
+      ) : showPanorama && (wide || pane === 'map') && !data.loading && topology.allNodes.length > 0 ? (
+        <StudioPanoramaCanvas
+          members={data.members}
+          orgData={data.orgData}
+          liveFlowEvents={data.liveFlowEvents}
+          liveFlowEdges={data.liveFlowEdges}
+          requirements={boardItems}
+          searchQuery={panoramaSearch}
+          navigationRef={navigationRef}
+          initialView={savedPanoramaRef.current?.view}
+          statusFilter={panoramaFilter}
+          onStatusFilterChange={setPanoramaFilter}
+          selection={panoramaSelection}
+          onSelectionChange={setPanoramaSelection}
+          permissionState={permissionState}
+          onSwapPair={handleSwapPanoramaPair}
+          onSelectTeam={handleEnterTeamFromPanorama}
+          onInspectMember={handleSelectMember}
+          onDismissInspector={selectedMemberId ? () => handleSelectMember(null) : undefined}
+          workspace={{ docked: wide, render: renderWorkspace }}
+        />
+      ) : renderWorkspace()}
+      {/* Sandboxed Live Output Preview Modal */}
+      <StudioScreenPreviewModal
+        key={previewPageId ?? 'closed'}
+        visible={Boolean(previewPageId)}
+        baseUrl={data.externalSnapshot?.baseUrl}
+        pages={data.externalSnapshot?.pages ?? []}
+        initialPageId={previewPageId}
+        status={data.externalStatus}
+        onRetry={data.retryExternal}
+        onClose={() => setPreviewPageId(null)}
+      />
+    </View>
+  );
+
+  function renderWorkspace(panorama?: ReactNode, team?: ReactNode) {
+    return (
         <View style={{ flex: 1, flexDirection: 'row', minHeight: 0, backgroundColor: P.shellBg }}>
           {(wide || pane !== 'activity') && (
             <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
@@ -908,26 +948,7 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
                     <StudioOrganization key={orgSearchRevision} org={data.orgData} members={data.members}
                       expanded={orgFocus} selected={selectedMemberId} onExpand={setOrgFocus}
                       onEmployee={handleSelectMember} onEnter={openTeam} />
-                  ) : showPanorama ? (
-                    <StudioPanoramaCanvas
-                      members={data.members}
-                      orgData={data.orgData}
-                      liveFlowEvents={data.liveFlowEvents}
-                      liveFlowEdges={data.liveFlowEdges}
-                      requirements={boardItems}
-                      searchQuery={panoramaSearch}
-                      navigationRef={navigationRef}
-                      initialView={savedPanoramaRef.current?.view}
-                      statusFilter={panoramaFilter}
-                      onStatusFilterChange={setPanoramaFilter}
-                      selection={panoramaSelection}
-                      onSelectionChange={setPanoramaSelection}
-                      permissionState={permissionState}
-                      onSwapPair={handleSwapPanoramaPair}
-                      onSelectTeam={handleEnterTeamFromPanorama}
-                      onInspectMember={handleSelectMember}
-                    />
-                  ) : recent ? (
+                  ) : panorama ? panorama : recent ? (
                     <StudioOverview topology={topology}
                       selectedId={selectedMemberId ?? boardHighlight?.ownerNodeId ?? searchHighlightNodeId}
                       onSelect={nodeId => nodeId === selectedMemberId ? handleClearCanvasSelection() : handleSelectMember(nodeId)}
@@ -979,7 +1000,10 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               )}
             </View>
           )}
-          {(wide ? !showOrg || Boolean(selectedMemberId) : pane === 'activity') && (
+          {team && (
+            <View style={{ width: side, minHeight: 0, display: selectedMemberId ? 'none' : 'flex' }}>{team}</View>
+          )}
+          {(wide ? (!showOrg && !team) || Boolean(selectedMemberId) : pane === 'activity') && (
             <StudioRightHud
               key={data.selectedOrgId + ':' + (selectedMemberId ?? 'live')}
               team={isAllOrg ? null : data.selectedOrg}
@@ -1007,18 +1031,6 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
             />
           )}
         </View>
-      )}
-      {/* Sandboxed Live Output Preview Modal */}
-      <StudioScreenPreviewModal
-        key={previewPageId ?? 'closed'}
-        visible={Boolean(previewPageId)}
-        baseUrl={data.externalSnapshot?.baseUrl}
-        pages={data.externalSnapshot?.pages ?? []}
-        initialPageId={previewPageId}
-        status={data.externalStatus}
-        onRetry={data.retryExternal}
-        onClose={() => setPreviewPageId(null)}
-      />
-    </View>
-  );
+    );
+  }
 }
