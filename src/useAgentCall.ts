@@ -341,8 +341,13 @@ export function useAgentCall(props: CallProps) {
     const net = transport(cfg, alias);
     const init = async () => {
       if (!supported()) { setStage('unsupported'); return; }
-      if (attempt || !getHubVoiceSnapshot().loaded) {
-        await refreshHubVoiceConfig(undefined, { force: !!attempt }).catch(() => {});
+      const snap = getHubVoiceSnapshot();
+      if (attempt || !snap.loaded || !snap.voiceRealtimeV1) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          refreshHubVoiceConfig(cfg, { force: true }).catch(() => {}),
+          new Promise<void>(resolve => { timer = setTimeout(resolve, 2500); }),
+        ]).finally(() => clearTimeout(timer));
         if (generation !== counter.current) return;
       }
       const standard = await getCallSpeech(cfg);

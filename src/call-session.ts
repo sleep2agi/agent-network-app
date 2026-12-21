@@ -30,6 +30,8 @@ export type LiveView = {
   playbackFailed: boolean;
   task?: CallReceipt;
   taskTitle?: string;
+  thinking?: boolean;
+  lastHeard?: string;
   manual: boolean;
   realtime?: boolean;
   sendAt?: number;
@@ -119,7 +121,7 @@ export class CallSession {
         this.interrupted = !!this.playback || this.ttsQueue?.isActive || !!this.realtimeCtrl || this.tappedDuringPlayback;
         this.tappedDuringPlayback = false;
         this.cut(false);
-        this.patch({ heard: '', input: 'capturing' });
+        this.patch({ heard: '', input: 'capturing', thinking: false, lastHeard: undefined });
         if ('realtime' in this.speech) return this.beginLive(this.speech.realtime);
         const turn: CallRecognition = this.speech.listen(text => {
           if (this.recognition === turn && !this.closed) this.patch({ heard: text });
@@ -347,6 +349,12 @@ export class CallSession {
     // Only a final, non-command transcript can start an automatic send.
     // In particular a literal control phrase dictated in a retake stays put.
     if (this.view.realtime || this.view.manual || callCommand(pending) !== 'text') return;
+    // Hub /api/voice/realtime is conversational with server-side verbal gating,
+    // so hands-free turns skip the extra 1.5s countdown unless steering a task.
+    if (this.canUseRealtime() && !this.steerTarget()) {
+      void this.confirm();
+      return;
+    }
     this.patch({ sendAt: Date.now() + 1500 });
     this.grace = setTimeout(() => { void this.confirm(); }, 1500);
   }
@@ -435,8 +443,18 @@ export class CallSession {
     const taskTitle = words.length > 85 ? words.slice(0, 84).join('') + '…' : words.join('');
     // Free the microphone for the next utterance even while the Hub is
     // acknowledging this one. A late response never overwrites a new draft.
-    this.patch({ task: undefined, taskTitle, pending: '', followUp: undefined, uncertain: false, caption: t('call.sending') });
-    if (this.canUseRealtime()) {
+    const useRealtime = this.canUseRealtime();
+    this.patch({
+      task: undefined,
+      taskTitle,
+      lastHeard: taskTitle,
+      thinking: useRealtime,
+      pending: '',
+      followUp: undefined,
+      uncertain: false,
+      caption: t(useRealtime ? 'call.thinkingCaption' : 'call.sending'),
+    });
+    if (useRealtime) {
       await this.runRealtime(pending, dispatch, taskTitle);
       return;
     }
@@ -483,8 +501,9 @@ export class CallSession {
             spokenParts.push(text);
             this.lastReply = spokenParts.join(' ');
             if (this.view.quiet || this.recognition || !this.speech.current()) {
-              this.patch({ caption: text });
+              this.patch({ thinking: false, caption: text });
             } else {
+              if (this.view.thinking) this.patch({ thinking: false });
               this.ttsQueue?.enqueue(text, ev.index);
             }
           },
@@ -492,7 +511,9 @@ export class CallSession {
             if (this.closed || this.realtimeCtrl !== ctrl) return;
             dispatched = true;
             const nextTitle = (ev.summary || ev.task || fallbackTitle).trim();
-            if (nextTitle && nextTitle !== this.view.taskTitle) this.patch({ taskTitle: nextTitle });
+            if (this.view.thinking || (nextTitle && nextTitle !== this.view.taskTitle)) {
+              this.patch({ thinking: false, ...(nextTitle && nextTitle !== this.view.taskTitle ? { taskTitle: nextTitle } : {}) });
+            }
             this.tasks.trackDispatched(ev, requestId);
           },
           onDispatchBlocked: () => {
@@ -508,6 +529,7 @@ export class CallSession {
         this.recordTurn('assistant', spokenParts.join(' '));
       } else if (!dispatched) {
         if (this.realtimeCtrl === ctrl) this.realtimeCtrl = undefined;
+        this.patch({ thinking: false, caption: t('call.sending') });
         await this.submitLegacy(pending, dispatch);
       }
     } catch (err) {
@@ -517,13 +539,16 @@ export class CallSession {
         (err instanceof VoiceRealtimeError && err.fallbackRecommended) ||
         (spokenParts.length === 0 && !dispatched);
       if (shouldFallback) {
+        this.patch({ thinking: false, caption: t('call.sending') });
         await this.submitLegacy(pending, dispatch);
         return;
       }
+      this.patch({ thinking: false });
       this.tell(t('call.offline'));
     } finally {
       if (this.realtimeCtrl === ctrl) {
         this.realtimeCtrl = undefined;
+        if (this.view.thinking) this.patch({ thinking: false });
         if (this.replies.length) queueMicrotask(() => this.playNext());
       }
     }
@@ -581,7 +606,7 @@ export class CallSession {
     const player = this.playback;
     const rt = this.realtimeCtrl;
     const queueActive = this.ttsQueue?.isActive;
-    if (!player && !rt && !queueActive) return;
+    if (!player && !rt && !queueActive && !this.view.thinking) return;
     this.playback = undefined;
     this.realtimeCtrl = undefined;
     if (this.liveInput) {
@@ -595,14 +620,14 @@ export class CallSession {
     rt?.abort();
     player?.abort();
     this.ttsQueue?.abort();
-    if (this.view.output !== 'idle') this.patch({ output: 'idle' });
+    if (this.view.output !== 'idle' || this.view.thinking) this.patch({ output: 'idle', thinking: false });
   }
 
   dismiss() {
     if (this.view.input === 'sending' || this.replacing) return;
     this.cut();
     this.resetInput(this.view.input === 'capturing');
-    this.patch({ pending: '', followUp: undefined, retake: undefined, caption: t('call.cleared') });
+    this.patch({ pending: '', lastHeard: undefined, thinking: false, followUp: undefined, retake: undefined, caption: t('call.cleared') });
   }
 
   status() { void this.tasks.check(); }
