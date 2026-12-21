@@ -83,7 +83,10 @@ const macPurpose = read('src-tauri/Info.plist').match(/<key>NSMicrophoneUsageDes
 for (const [platform, purpose] of [['iOS', audioPlugin?.[1].microphonePermission], ['macOS', macPurpose]]) {
   ck(`${platform} 麦克风授权同时说明语音输入、通话与转写服务`,
     typeof purpose === 'string' && ['语音输入', '通话', '语音服务'].every(use => purpose.includes(use)));
+  ck(`${platform} 麦克风授权区分标准通话的自动发送与 Grok Voice 的手动确认`,
+    typeof purpose === 'string' && /标准通话[^。]*自动发送/.test(purpose) && /Grok Voice[^。]*点按确认/.test(purpose));
 }
+ck('iOS 与 macOS 的麦克风授权提示一致', macPurpose === audioPlugin?.[1].microphonePermission);
 ck('macOS hardened runtime 有 audio-input entitlement', read('src-tauri/Entitlements.plist').includes('<key>com.apple.security.device.audio-input</key>'));
 const tauriConf = JSON.parse(read('src-tauri/tauri.conf.json'));
 ck('tauri.conf.json 引用 Entitlements.plist', tauriConf.bundle.macOS.entitlements === './Entitlements.plist');

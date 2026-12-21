@@ -5,6 +5,6 @@
   <!-- 语音输入和通话使用 WKWebView 的 getUserMedia 要系统麦克风授权,没有这一条 macOS 直接拒绝。
        Tauri CLI 会把 src-tauri/Info.plist 合并进生成的 Info.plist。 -->
   <key>NSMicrophoneUsageDescription</key>
-  <string>ANet 使用麦克风进行语音输入和通话。通话时，所选语音服务会把你的话转成文字，确认后才派发任务。</string>
+  <string>ANet 使用麦克风进行语音输入和通话。所选语音服务会处理你的语音。标准通话可自动发送指令，Grok Voice 通话需点按确认。</string>
 </dict>
 </plist>
