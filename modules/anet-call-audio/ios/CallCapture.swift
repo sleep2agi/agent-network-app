@@ -23,8 +23,7 @@ final class CallCapture {
       try session.setActive(true)
       let graph = AVAudioEngine()
       let mic = graph.inputNode
-      // Hardware voice processing is not present on every route. The client
-      // gates capture while speaking on native builds, even when AEC is present.
+      // Voice processing is optional. Report the effective state, not the request.
       try? mic.setVoiceProcessingEnabled(true)
       let format = mic.outputFormat(forBus: 0)
       guard format.sampleRate >= 8000, format.channelCount > 0,
@@ -38,8 +37,15 @@ final class CallCapture {
         // event delivery happen off the audio thread, never to disk.
         let bytes = Data(bytes: samples, count: Int(buffer.frameLength) * MemoryLayout<Float>.size)
         DispatchQueue.main.async { [weak self] in
-          guard self?.active == id else { return }
-          emit("onCallSamples", ["id": id, "pcm": bytes.base64EncodedString(), "rate": rate])
+          guard let self, self.active == id, let engine = self.engine else { return }
+          // A player or a route change can reconfigure the shared session.
+          // Sample this off the render thread and fail closed on bypass.
+          let input = engine.inputNode
+          let processed = engine.isRunning && session.category == .playAndRecord &&
+            session.mode == .voiceChat && input.isVoiceProcessingEnabled &&
+            !input.isVoiceProcessingBypassed
+          emit("onCallSamples", ["id": id, "pcm": bytes.base64EncodedString(),
+                                 "rate": rate, "echoCancellation": processed])
         }
       }
       engine = graph

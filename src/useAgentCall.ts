@@ -77,23 +77,22 @@ async function connectAudio(call: Connection) {
   const { signal } = call.audio;
   const onStop = (stop: () => void) => signal.addEventListener('abort', stop, { once: true });
   let sampled = 0;
-  function feed(pcm: Int16Array, rate: number, channels = 1) {
+  function feed(pcm: Int16Array, rate: number, channels = 1, echoCancellation = false) {
     if (signal.aborted || !call.session) return;
-    call.session.feed(pcm, rate, channels);
+    call.session.feed(pcm, rate, channels, echoCancellation);
     const now = Date.now();
     if (now - sampled >= 100) { sampled = now; call.owner.level(levelOf(pcm)); }
   }
   const interrupted = () => { if (!signal.aborted) call.owner.pause(); };
   stopAllAudioPlayback();
   let mic: string | undefined, output: string | undefined;
-  let echoCancellation = false;
   if (Platform.OS === 'ios' || Platform.OS === 'android') {
     let permission = await getRecordingPermissionsAsync();
     if (signal.aborted) return;
     if (!permission.granted && permission.canAskAgain) permission = await requestRecordingPermissionsAsync();
     if (signal.aborted || !permission.granted) return;
     if (Platform.OS === 'ios') {
-      const device = openIOSCall(feed, interrupted);
+      const device = openIOSCall((pcm, rate, aec) => feed(pcm, rate, 1, aec), interrupted);
       onStop(() => device.stop());
       const route = await device.ready;
       mic = route.input;
@@ -121,18 +120,18 @@ async function connectAudio(call: Connection) {
     const source = ctx.createMediaStreamSource(stream);
     const node = ctx.createScriptProcessor(1024, 1, 1);
     onStop(() => { node.onaudioprocess = null; node.disconnect(); source.disconnect(); });
-    node.onaudioprocess = e => feed(float32ToInt16(e.inputBuffer.getChannelData(0)), ctx.sampleRate);
+    node.onaudioprocess = e => feed(float32ToInt16(e.inputBuffer.getChannelData(0)), ctx.sampleRate, 1,
+      track?.getSettings?.().echoCancellation === true);
     source.connect(node);
     node.connect(ctx.destination);
     if (ctx.state === 'suspended') await ctx.resume();
     mic = track?.label;
-    echoCancellation = track?.getSettings?.().echoCancellation === true;
   }
   if (signal.aborted || !chatForeground() || !call.ready.speech.current()) return;
   call.session = new CallSession(call.target, call.ready.speech, call.ready.net, {
     show: view => { const previous = call.view; call.view = view; call.owner.show(view, previous); },
     end: () => call.owner.end(), refresh: () => call.owner.refresh(), lost: () => call.owner.lost(),
-  }, echoCancellation, mic, output);
+  }, false, mic, output);
 }
 
 let inUse = false;

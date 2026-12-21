@@ -7,6 +7,7 @@ import { t } from './i18n';
 export type LiveView = {
   since: number;
   muted: boolean;
+  handsFree?: boolean;
   quiet: boolean;
   input: 'listening' | 'capturing' | 'recognizing' | 'sending';
   output: 'idle' | 'buffering' | 'speaking';
@@ -50,6 +51,7 @@ export class CallSession {
   private atStart?: CallReceipt | null;
   private closed = false;
   private interrupted = false;
+  private tappedDuringPlayback = false;
   private first = true;
   private lastFrame = Date.now();
   private guard: ReturnType<typeof setInterval>;
@@ -70,7 +72,8 @@ export class CallSession {
         // Capture at speech onset. The task may finish or move to a different
         // turn while ASR is still running. Never re-target those words.
         this.atStart = this.tasks.busy ? (this.tasks.current ?? null) : undefined;
-        this.interrupted = !!this.playback;
+        this.interrupted = !!this.playback || this.tappedDuringPlayback;
+        this.tappedDuringPlayback = false;
         this.cut(false);
         this.patch({ heard: '', input: 'capturing' });
         const turn: CallRecognition = this.speech.listen(text => {
@@ -145,9 +148,14 @@ export class CallSession {
     this.events.show(this.view);
   }
 
-  feed = (pcm: Int16Array, rate: number, channels: number) => {
+  feed = (pcm: Int16Array, rate: number, channels: number, aec = this.echoCancellation) => {
     if (this.closed || !pcm.length) return;
     this.lastFrame = Date.now();
+    if (this.view.handsFree !== aec) {
+      if (this.view.output === 'speaking') this.gate.reset();
+      this.echoCancellation = aec;
+      this.patch({ handsFree: aec });
+    }
     if (this.first) {
       this.first = false;
       this.patch({ since: this.lastFrame });
@@ -320,6 +328,17 @@ export class CallSession {
     }).catch(() => {
       if (this.playback === player) this.patch({ playbackFailed: true });
     }).finally(() => { if (this.playback === player) this.cut(); });
+  }
+
+  // An explicit interruption should keep the first syllable, including on
+  // half-duplex devices. The first transcript cannot authorize a pending send.
+  talkNow() {
+    if (this.closed || !this.playback) return;
+    if (this.view.muted || this.view.input !== 'listening') return this.cut();
+    this.tappedDuringPlayback = true;
+    this.quietUntil = 0;
+    this.gate.reset();
+    this.cut(false);
   }
 
   cut(drainEcho = true) {
