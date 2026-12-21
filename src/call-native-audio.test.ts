@@ -2,8 +2,9 @@ import { strict as assert } from 'node:assert';
 import { mock } from 'bun:test';
 import { bytesToBase64 } from './voice-wav';
 
-type Listener = (event: { id: string; rate?: number; pcm?: string; echoCancellation?: boolean }) => void;
-let owner = '', stops = 0, ended = 0;
+type Listener = (event: { id: string; seq?: number; rate?: number; pcm?: string; echoCancellation?: boolean }) => void;
+let owner = '', stops = 0, ended = 0, clears = 0;
+const audio: { seq: number; data: string }[] = [];
 const events = new Map<string, Listener>();
 const module = {
   addListener(name: string, fn: Listener) {
@@ -11,6 +12,9 @@ const module = {
     return { remove: () => events.delete(name) };
   },
   async start(id: string) { owner = id; return { input: 'Test mic', output: '' }; },
+  async startRealtime(id: string) { owner = id; return { input: 'Test mic', output: 'Test output' }; },
+  async playPcm(id: string, seq: number, data: string) { assert.equal(id, owner); audio.push({ seq, data }); },
+  async clearPcm(id: string) { assert.equal(id, owner); clears++; },
   async stop(id: string) { assert.equal(id, owner); stops++; },
 };
 mock.module('react-native', () => ({ Platform: { OS: 'android' } }));
@@ -44,4 +48,32 @@ assert.deepEqual(states, [false, true, false]);
 assert.equal(ended, 1);
 assert.equal(stops, 1);
 assert.equal(events.size, 0);
-console.log('PASS Android call PCM, live AEC, ownership and stop');
+assert.equal(clears, 0);
+const realtime = openNativeCall(() => {}, () => ended++, true);
+assert.equal((await realtime.ready).output, 'Test output');
+const played = events.get('onCallPlayed')!;
+const player = realtime.speaker!;
+let started = 0, drained = 0;
+player.enqueue(samples, () => started++);
+await Promise.resolve();
+assert.equal(started, 1);
+assert.deepEqual(audio[0], { seq: 1, data: packet.pcm });
+const wait = player.drained().then(() => drained++);
+played({ id: 'previous', seq: 1 });
+await Promise.resolve();
+assert.equal(drained, 0);
+player.clear();
+await wait;
+assert.equal(clears, 1);
+player.enqueue(samples, () => started++);
+const next = player.drained().then(() => drained++);
+played({ id: owner, seq: 1 });
+await Promise.resolve();
+assert.equal(drained, 1);
+played({ id: owner, seq: 2 });
+await next;
+assert.equal(drained, 2);
+realtime.stop();
+assert.equal(events.size, 0);
+assert.equal(stops, 2);
+console.log('PASS Android call PCM, AEC, ownership, playout, interruption and stop');
