@@ -17,7 +17,7 @@ import { studioStreamLabel } from './i18n-studio';
 import type { OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
 import { parseStudioGradeRank, type StudioMember, type StudioRequirementItem } from './studio-model';
-import { featuredExchange, exchangePosition, exchangeLabels } from './studio-exchange';
+import { compactFooterCenter, featuredExchange, exchangePosition, exchangeLabels } from './studio-exchange';
 import { StudioExchange } from './StudioExchange';
 import StudioPanoramaPairCard from './StudioPanoramaPairCard';
 import {
@@ -777,6 +777,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   const docked = workspace?.docked ?? false;
   const overlay = !docked && !!activeDrawerTeamId;
   const { wideDrawer, short, drawerHeight, hintBottom } = panoramaControls(width, availableHeight, overlay);
+  const footerCenter = compactFooterCenter(width, height);
   const drawerRight = !docked && wideDrawer ? 310 : 0;
   const drawerBottom = !docked && !wideDrawer ? drawerHeight : 0;
   const ungroupedLabel = t('studio.panoramaUngrouped');
@@ -2276,7 +2277,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           style={{
             position: 'absolute',
             left: 16,
-            bottom: hintBottom ?? 0,
+            bottom: footerCenter ? footerCenter - 14 : hintBottom ?? 0,
             display: hintBottom === null ? 'none' : 'flex',
             maxWidth: width - 32,
             flexDirection: 'row',
@@ -2326,7 +2327,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
         style={{
           position: 'absolute',
           right: 16,
-          bottom: 12,
+          bottom: footerCenter ? footerCenter - 18 : 12,
           flexDirection: 'row',
           alignItems: 'center',
           gap: 7,
