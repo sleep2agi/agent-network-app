@@ -3,6 +3,13 @@ import { CallAudioGate } from './call-audio';
 import type { CallRecognition, CallSpeech } from './call-media';
 import { CallTasks, type CallReceipt, type CallTarget, type CallTransport } from './call-tasks';
 import { t } from './i18n';
+import { SentenceTtsQueue } from './sentence-tts-queue';
+import {
+  VOICE_REALTIME_MAX_TURN_CHARS,
+  VOICE_REALTIME_MAX_TURNS,
+  VoiceRealtimeError,
+  type VoiceRealtimeTurn,
+} from './voice-realtime-client';
 import type { GrokVoice, LiveInput } from './grok-realtime';
 
 type CallLink = CallSpeech | (Pick<CallSpeech, 'current' | 'canSend'> & { realtime: GrokVoice });
@@ -51,6 +58,9 @@ export class CallSession {
   private recognition?: CallRecognition;
   private liveInput?: LiveInput;
   private playback?: AbortController;
+  private realtimeCtrl?: AbortController;
+  private ttsQueue?: SentenceTtsQueue;
+  private turns: VoiceRealtimeTurn[] = [];
   private quietUntil = 0;
   private lastReply = '';
   private replies: string[] = [];
@@ -70,7 +80,7 @@ export class CallSession {
   get outcome() { return this.exit; }
   get canReplay() { return !!this.lastReply; }
 
-  constructor(private target: CallTarget, private speech: CallLink, net: CallTransport, private events: Events,
+  constructor(private target: CallTarget, private speech: CallLink, private net: CallTransport, private events: Events,
     private echoCancellation: boolean, mic?: string, device?: string) {
     if ('realtime' in speech) {
       this.view.manual = true;
@@ -78,6 +88,26 @@ export class CallSession {
     }
     this.view.mic = mic;
     this.view.device = device;
+    // Grok owns both audio directions. Only standard calls use the Hub sentence queue.
+    if (!('realtime' in speech)) this.ttsQueue = new SentenceTtsQueue(speech, {
+      onBuffering: () => {
+        if (!this.closed) this.patch({ playbackFailed: false, output: 'buffering' });
+      },
+      onSpeakingStart: () => {
+        if (this.closed) return;
+        this.gate.reset();
+        this.patch({ output: 'speaking' });
+      },
+      onSentenceStart: (_index, text) => {
+        if (!this.closed) this.patch({ caption: text });
+      },
+      onIdle: () => {
+        if (!this.closed && !this.playback && this.view.output !== 'idle') this.patch({ output: 'idle' });
+      },
+      onError: () => {
+        if (!this.closed) this.patch({ playbackFailed: true });
+      },
+    });
     this.guard = setInterval(() => {
       if (Date.now() - this.lastFrame > 5000 || !this.speech.current()) this.events.lost();
     }, 1000);
@@ -86,7 +116,7 @@ export class CallSession {
         this.pauseSend();
         // A turn that changes during recognition may only get a new task.
         this.atStart = this.tasks.busy && !this.tasks.current?.terminal ? (this.tasks.current ?? null) : undefined;
-        this.interrupted = !!this.playback || this.tappedDuringPlayback;
+        this.interrupted = !!this.playback || this.ttsQueue?.isActive || !!this.realtimeCtrl || this.tappedDuringPlayback;
         this.tappedDuringPlayback = false;
         this.cut(false);
         this.patch({ heard: '', input: 'capturing' });
@@ -118,7 +148,8 @@ export class CallSession {
           state: task.delivery ?? 'submitted' };
         const text = task.result || task.status;
         const stopChanged = !!this.view.stopTarget && !this.tasks.controls(this.view.stopTarget);
-        const updateCaption = this.view.task?.status === this.view.caption && !this.view.pending;
+        const updateCaption = (this.view.task?.status === this.view.caption || this.view.caption === t('call.sending')) &&
+          !this.view.pending && !this.ttsQueue?.isActive && !this.realtimeCtrl;
         const firstResult = task.terminal && !this.view.task?.terminal;
         this.patch({ task, uncertain: false, ...(updateCaption && { caption: text }),
           ...(stopChanged && { stopTarget: undefined }) });
@@ -405,10 +436,97 @@ export class CallSession {
     // Free the microphone for the next utterance even while the Hub is
     // acknowledging this one. A late response never overwrites a new draft.
     this.patch({ task: undefined, taskTitle, pending: '', followUp: undefined, uncertain: false, caption: t('call.sending') });
+    if (this.canUseRealtime()) {
+      await this.runRealtime(pending, dispatch, taskTitle);
+      return;
+    }
+    await this.submitLegacy(pending, dispatch);
+  }
+
+  private canUseRealtime(): boolean {
+    // A Hub can advertise both modes. Confirmed Grok drafts always use the task API.
+    return !('realtime' in this.speech) && !!this.net.realtime && (this.net.canRealtime ? this.net.canRealtime() : true);
+  }
+
+  private recordTurn(role: 'user' | 'assistant', text: string) {
+    const clean = text.trim().slice(0, VOICE_REALTIME_MAX_TURN_CHARS);
+    if (!clean) return;
+    this.turns.push({ role, text: clean });
+    if (this.turns.length > VOICE_REALTIME_MAX_TURNS) {
+      this.turns = this.turns.slice(-VOICE_REALTIME_MAX_TURNS);
+    }
+  }
+
+  private async submitLegacy(pending: string, dispatch: number) {
     const result = await this.tasks.submit(pending);
     if (this.closed || dispatch !== this.dispatch) return;
     if (result === 'busy') this.tell(t('call.uncertain'));
     if (result === 'rejected' && !this.view.pending) this.patch({ pending });
+  }
+
+  private async runRealtime(pending: string, dispatch: number, fallbackTitle: string) {
+    const realtime = this.net.realtime;
+    if (!realtime) { await this.submitLegacy(pending, dispatch); return; }
+    const ctrl = this.realtimeCtrl = new AbortController();
+    const requestId = this.net.requestId();
+    const spokenParts: string[] = [];
+    let dispatched = false;
+    const historySnapshot = this.turns.slice(-VOICE_REALTIME_MAX_TURNS);
+    try {
+      await realtime(
+        { text: pending, requestId, nodeId: this.target.nodeId, turns: historySnapshot },
+        {
+          onSentence: ev => {
+            if (this.closed || ctrl.signal.aborted || this.realtimeCtrl !== ctrl) return;
+            const text = ev.text.trim();
+            if (!text) return;
+            spokenParts.push(text);
+            this.lastReply = spokenParts.join(' ');
+            if (this.view.quiet || this.recognition || !this.speech.current()) {
+              this.patch({ caption: text });
+            } else {
+              this.ttsQueue?.enqueue(text, ev.index);
+            }
+          },
+          onTaskDispatched: ev => {
+            if (this.closed || this.realtimeCtrl !== ctrl) return;
+            dispatched = true;
+            const nextTitle = (ev.summary || ev.task || fallbackTitle).trim();
+            if (nextTitle && nextTitle !== this.view.taskTitle) this.patch({ taskTitle: nextTitle });
+            this.tasks.trackDispatched(ev, requestId);
+          },
+          onDispatchBlocked: () => {
+            if (this.closed || this.realtimeCtrl !== ctrl) return;
+            this.events.refresh();
+          },
+        },
+        ctrl.signal,
+      );
+      if (this.closed || ctrl.signal.aborted || dispatch !== this.dispatch) return;
+      this.recordTurn('user', pending);
+      if (spokenParts.length > 0) {
+        this.recordTurn('assistant', spokenParts.join(' '));
+      } else if (!dispatched) {
+        if (this.realtimeCtrl === ctrl) this.realtimeCtrl = undefined;
+        await this.submitLegacy(pending, dispatch);
+      }
+    } catch (err) {
+      if (this.closed || ctrl.signal.aborted || dispatch !== this.dispatch) return;
+      if (this.realtimeCtrl === ctrl) this.realtimeCtrl = undefined;
+      const shouldFallback =
+        (err instanceof VoiceRealtimeError && err.fallbackRecommended) ||
+        (spokenParts.length === 0 && !dispatched);
+      if (shouldFallback) {
+        await this.submitLegacy(pending, dispatch);
+        return;
+      }
+      this.tell(t('call.offline'));
+    } finally {
+      if (this.realtimeCtrl === ctrl) {
+        this.realtimeCtrl = undefined;
+        if (this.replies.length) queueMicrotask(() => this.playNext());
+      }
+    }
   }
 
   private queueReply(text: string) {
@@ -418,8 +536,8 @@ export class CallSession {
   }
 
   private playNext() {
-    if (this.closed || this.playback || this.resumeReplies || this.view.pending ||
-        this.view.stopTarget || this.view.input !== 'listening') return;
+    if (this.closed || this.playback || this.ttsQueue?.isActive || this.realtimeCtrl || this.resumeReplies ||
+        this.view.pending || this.view.stopTarget || this.view.input !== 'listening') return;
     const next = this.replies.shift();
     if (next) this.tell(next, true);
   }
@@ -444,7 +562,7 @@ export class CallSession {
   // An explicit interruption should keep the first syllable, including on
   // half-duplex devices. The first transcript cannot authorize a pending send.
   talkNow() {
-    if (this.closed || !this.playback) return;
+    if (this.closed || (!this.playback && !this.ttsQueue?.isActive && !this.realtimeCtrl)) return;
     if (this.view.muted || this.view.input !== 'listening') return this.cut();
     this.tappedDuringPlayback = true;
     this.quietUntil = 0;
@@ -461,8 +579,11 @@ export class CallSession {
 
   cut(drainEcho = true) {
     const player = this.playback;
-    if (!player) return;
+    const rt = this.realtimeCtrl;
+    const queueActive = this.ttsQueue?.isActive;
+    if (!player && !rt && !queueActive) return;
     this.playback = undefined;
+    this.realtimeCtrl = undefined;
     if (this.liveInput) {
       this.liveInput = undefined;
       this.patch({ heard: '' });
@@ -471,8 +592,10 @@ export class CallSession {
       this.quietUntil = Date.now() + (this.echoCancellation ? 100 : 320);
       this.gate.reset();
     }
-    player.abort();
-    this.patch({ output: 'idle' });
+    rt?.abort();
+    player?.abort();
+    this.ttsQueue?.abort();
+    if (this.view.output !== 'idle') this.patch({ output: 'idle' });
   }
 
   dismiss() {

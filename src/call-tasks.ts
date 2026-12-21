@@ -7,6 +7,12 @@ import { parseHubTime } from './time';
 import { type TaskDiagnostic, taskExecutionState } from './task-execution';
 import { isDefiniteSendRejection } from './send-failure-reason';
 import { callDelivery, spokenSummary, type CallDelivery } from './agent-call';
+import type {
+  VoiceRealtimeDispatchedEvent,
+  VoiceRealtimeDoneEvent,
+  VoiceRealtimeHandlers,
+  VoiceRealtimeTurn,
+} from './voice-realtime-client';
 
 export type CallTarget = { cfg: HubConfig; alias: string; nodeId: string };
 export type CallReceipt = {
@@ -20,6 +26,13 @@ export type CallReceipt = {
   result?: string;
 };
 
+export type CallRealtimeRequest = {
+  text: string;
+  requestId: string;
+  nodeId: string;
+  turns: readonly VoiceRealtimeTurn[];
+};
+
 export type CallTransport = {
   identify(): Promise<string | null>;
   requestId(): string;
@@ -30,6 +43,12 @@ export type CallTransport = {
     task_id: string; node_id: string; thread_id: string; turn_id: string;
     operation: 'interrupt' | 'steer'; text: string; request_id: string;
   }, signal: AbortSignal): Promise<'applied' | 'changed' | 'unknown'>;
+  canRealtime?(): boolean;
+  realtime?(
+    req: CallRealtimeRequest,
+    handlers: VoiceRealtimeHandlers,
+    signal: AbortSignal,
+  ): Promise<VoiceRealtimeDoneEvent | null>;
 };
 
 export function ownTask(row: HubTask, target: CallTarget, id: string): boolean {
@@ -99,10 +118,7 @@ export class CallTasks {
     return this.latest?.control(target, op, text) ?? Promise.resolve('changed' as const);
   }
 
-  async submit(text: string) {
-    if (this.closed || !text.trim() || [...this.active].some(r => r.unconfirmed === text)) return 'busy' as const;
-    // Late receipts may refresh chat and read the reply, but cannot replace
-    // the visible task, steer a different turn or change the hangup target.
+  private createRequest(): CallRequest {
     const request: CallRequest = new CallRequest(this.target, this.net, {
       refresh: this.events.refresh,
       posting: () => { if (this.latest === request) this.events.posting?.(); },
@@ -115,9 +131,32 @@ export class CallTasks {
     });
     this.latest = request;
     this.active.add(request);
+    return request;
+  }
+
+  async submit(text: string) {
+    if (this.closed || !text.trim() || [...this.active].some(r => r.unconfirmed === text)) return 'busy' as const;
+    // Late receipts may refresh chat and read the reply, but cannot replace
+    // the visible task, steer a different turn or change the hangup target.
+    const request = this.createRequest();
     const result = await request.submit(text);
     if (result === 'rejected') this.active.delete(request);
     return result;
+  }
+
+  trackDispatched(ev: VoiceRealtimeDispatchedEvent, requestId?: string): boolean {
+    if (this.closed || !ev.task_id) return false;
+    if (ev.node_id && ev.node_id !== this.target.nodeId) return false;
+    if (ev.alias && ev.alias !== this.target.alias) return false;
+    for (const existing of this.active) {
+      if (existing.current?.id === ev.task_id) {
+        this.events.refresh();
+        void existing.check(false);
+        return true;
+      }
+    }
+    this.createRequest().attachDispatched(ev, requestId || this.net.requestId());
+    return true;
   }
 
   async check(announce = true) {
@@ -146,6 +185,7 @@ class CallRequest {
   private misses = 0;
   private receipt?: CallReceipt;
   private canControl = false;
+  private allowReplay = false;
   private controlling?: AbortController;
 
   constructor(private target: CallTarget, private net: CallTransport, private events: TaskEvents) {}
@@ -233,6 +273,25 @@ class CallRequest {
     }
   }
 
+  attachDispatched(ev: VoiceRealtimeDispatchedEvent, requestId: string) {
+    if (this.closed) return;
+    this.request = requestId;
+    this.unconfirmed = undefined;
+    this.canControl = false;
+    this.allowReplay = ev.idempotent_replay === true;
+    this.misses = 0;
+    const queued = ev.status === 'queued';
+    this.receipt = {
+      id: ev.task_id,
+      status: t(queued ? 'call.queued' : 'call.accepted'),
+      delivery: queued ? 'queued' : 'submitted',
+      terminal: false,
+    };
+    this.events.receipt(this.receipt, false);
+    this.events.refresh();
+    this.schedule(550);
+  }
+
   private schedule(ms: number) {
     clearTimeout(this.timer);
     if (!this.closed && this.request) this.timer = setTimeout(() => void this.check(false), ms);
@@ -265,7 +324,7 @@ class CallRequest {
       if (this.closed || this.request !== id) return;
       const task = lookup.task;
       if (!task || !ownTask(task, this.target, prior?.id || task.task_id || '') ||
-        (task.meta_json && task.meta_json.includes('client_request_id') && !matchesRequest(task, id))) {
+        (!this.allowReplay && task.meta_json && task.meta_json.includes('client_request_id') && !matchesRequest(task, id))) {
         throw Error('receipt_unverified');
       }
       const next = this.receipt = readReceipt(task, lookup.diagnostic);

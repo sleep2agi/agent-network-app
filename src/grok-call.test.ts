@@ -15,7 +15,10 @@ let live!: LiveView, events!: GrokTurn;
 let finish!: () => void, paused = false, interrupted = 0, closed = 0, valid = true;
 let queries = 0, turnId = 'first', stage = 'thinking', wrongNetwork = false, done = false;
 let fail = false;
+let standardStreams = 0;
 const transport: CallTransport = {
+  canRealtime: () => true,
+  realtime: async () => { standardStreams++; throw Error('unexpected standard voice stream'); },
   identify: async () => target.nodeId, requestId: () => 'req',
   send: async text => { sent.push(text); return { ok: true, task_id: 'task', voice_control_v1: true }; },
   control: async command => { steered.push(command.turn_id); return 'applied'; },
@@ -138,4 +141,5 @@ try {
   session.close(); session.close();
 }
 assert.equal(closed, 1);
+assert.equal(standardStreams, 0, 'Grok calls do not start a second voice service when both modes are enabled');
 console.log('PASS live call: manual review, verified progress, stale task, interruption, grant loss and private results');
