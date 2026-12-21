@@ -373,11 +373,32 @@ await test('featured work uses actual sender direction, readable room and curren
   const position = exchangePosition(frame);
   assert(position);
   const labels = exchangeLabels(frame, exchange);
-  assert([0, 2].includes(labels.length));
+  assert.equal(labels.length, 2);
   for (const l of labels) {
     assert(!frame.stars.some(s => Math.abs(s.x - l.left - l.width / 2) < l.width / 2 + 10
       && Math.abs(s.y - l.top - 14) < 24));
   }
+  // Same-team and cross-team handoffs, including dense rings where a
+  // fixed list of offsets cannot fit both names. The footer remains the
+  // only control if the canvas really has no free space.
+  for (const [width, height] of [[1408, 764], [1160, 680], [980, 600]]) {
+    const view = projectPanorama3DFrame({ scene, width, height, camera: PANORAMA_3D_HOME_CAMERA });
+    for (let i = 0; i < 24; i++) {
+      const from = view.stars[(i * 113 + 1) % view.stars.length].star;
+      const to = view.stars[(i * 231 + 73) % view.stars.length].star;
+      const names = exchangeLabels(view, { ...exchange, from, to });
+      assert.deepEqual(names.map(l => l.name), [from.displayName, to.displayName]);
+      const [a, b] = names;
+      assert(a.left + a.width <= b.left || b.left + b.width <= a.left || Math.abs(a.top - b.top) >= 28);
+      for (const l of names) {
+        assert(l.left >= 0 && l.left + l.width <= width && l.top >= 0 && l.top + 28 <= height);
+        assert(Math.hypot(l.end - l.x, l.top + 14 - l.y) <= 201);
+        assert(!view.stars.some(s => Math.abs(s.x - l.left - l.width / 2) < l.width / 2 + 10
+          && Math.abs(s.y - l.top - 14) < 24));
+      }
+    }
+  }
+  assert.deepEqual(exchangeLabels({ ...frame, height: 130 }, exchange), []);
   assert.equal(exchangePosition({ ...frame, width: 730 }), undefined);
   const bottom = { ...frame.stars[0], x: frame.width / 2, y: frame.height - 22 };
   assert.equal(exchangePosition({ ...frame, stars: [bottom] }), undefined);
