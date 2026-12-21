@@ -10,7 +10,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PAT
 try {
   const out = process.env.OUT || '/tmp/anet-studio-6486';
   await mkdir(out, { recursive: true });
-  const page = await browser.newPage({ locale: TEST_LOCALE, viewport: { width: 1240, height: 818 } });
+  const page = await browser.newPage({ locale: TEST_LOCALE, deviceScaleFactor: 2, viewport: { width: 1240, height: 818 } });
   page.setDefaultTimeout(9000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -70,7 +70,7 @@ try {
     return r + g + b > 480;
   });
   assert.equal(skyIsLight, !process.env.DARK, 'the painted sky matches the saved theme');
-  await page.screenshot({ path: out + '/workspace.png' });
+  await page.screenshot({ scale: 'css', path: out + '/workspace.png' });
   const light = page.getByTestId('panorama-stage-hit').locator('canvas[aria-hidden="true"]');
   assert.equal(await light.evaluate(el => getComputedStyle(el).pointerEvents), 'none');
   // Sample only the transparent light canvas. Polling the Hub or rebuilding
@@ -85,6 +85,34 @@ try {
   assert.equal(await moved(), false, 'reduced motion keeps a stationary trail');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   assert.equal(await moved(), true, 'live starlight resumes');
+  // At a Retina density the two canvases must stay aligned. Verify the real
+  // wheel path, then go back without losing the crisp layer or its animation.
+  const sky = page.getByTestId('panorama-stage-hit').locator('canvas').first();
+  const sample = await sky.evaluate(async el => {
+    const light = el.nextElementSibling;
+    const box = el.getBoundingClientRect();
+    const before = el.width;
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -165, cancelable: true, bubbles: true,
+      clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 }));
+    for (let i = 0; i < 18; i++) {
+      await new Promise(requestAnimationFrame);
+      if (getComputedStyle(light).visibility === 'hidden') break;
+    }
+    return { before, during: el.width, expected: Math.round(box.width),
+      alpha: el.getContext('2d').getImageData(2, 2, 1, 1).data[3] };
+  });
+  assert.equal(sample.before, 2 * sample.expected);
+  assert.equal(sample.during, sample.expected);
+  assert.equal(sample.alpha, 255, 'moving map still paints the sky');
+  const checkRestored = async () => {
+    await light.waitFor({ state: 'visible' });
+    assert.equal(await sky.evaluate(el => el.width), sample.before);
+    assert.equal(await moved(), true, 'trails resume after moving');
+  };
+  await checkRestored();
+  await page.getByTestId('panorama-reset-view').click();
+  await page.getByTestId('panorama-reset-view').waitFor({ state: 'hidden' });
+  await checkRestored();
   assert(!/\d+%/.test(await item('req-r0').innerText()), 'unknown progress must not be shown');
   assert.match(await item('req-r1').innerText(), /38%/);
   // The 818px panorama starts with one row. Expand to reach the first completed card.
@@ -138,7 +166,7 @@ try {
       await item('tab-activity').click();
       await item('hud-ledger').waitFor();
       await item('hud-pulse-live-bar').waitFor();
-      await page.screenshot({ path: out + '/' + id + '-hud.png' });
+      await page.screenshot({ scale: 'css', path: out + '/' + id + '-hud.png' });
       await checkLayout();
       await item('tab-board').click();
     }
@@ -146,7 +174,7 @@ try {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const count = await checkLayout();
     assert(count > 0);
-    await page.screenshot({ path: out + '/' + id + '.png' });
+    await page.screenshot({ scale: 'css', path: out + '/' + id + '.png' });
     console.log(id, count, 'cards visible');
   }
   assert.deepEqual(errors, []);

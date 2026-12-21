@@ -89,6 +89,15 @@ function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day, featured }:
   ctx.fill();
 }
 
+function tracePhase(seconds: number | null, offset: number) {
+  return seconds === null ? 0.44 + offset * 0.27 : (seconds / (2.4 + offset * 1.7) + offset) % 1;
+}
+
+export function paintMovingTraces(ctx: CanvasRenderingContext2D, traces: Trace[]) {
+  const seconds = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? null : performance.now() / 1000;
+  for (const trace of traces) drawTrace(ctx, trace, tracePhase(seconds, lightPhase(trace.arc.id)));
+}
+
 export function illuminate(
   canvas: HTMLCanvasElement, width: number, height: number,
   lights: Glint[], traces: Trace[],
@@ -118,7 +127,7 @@ export function illuminate(
       glint(ctx, s.x, s.y, s.r);
     }
     for (const { trace, offset } of paths) {
-      const phase = seconds === null ? 0.44 + offset * 0.27 : (seconds / (2.4 + offset * 1.7) + offset) % 1;
+      const phase = tracePhase(seconds, offset);
       drawTrace(ctx, trace, phase);
     }
     ctx.globalAlpha = 1;
