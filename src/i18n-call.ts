@@ -10,7 +10,7 @@ registerTranslations({
   'call.grokLost': ['Grok 语音连接已断开', 'Grok Voice disconnected'],
   'call.grokLostHelp': ['麦克风已关闭。请检查网络和团队语音设置。已发送的任务继续在聊天里执行。', 'Mic off. Check your connection and team voice settings. Submitted tasks continue in chat.'],
   'call.grokDenied': ['Grok 通话授权已变更', 'Grok Voice access changed'],
-  'call.grokDeniedHelp': ['请重新检查团队语音设置，或联系管理员。', 'Check your team voice settings or contact an admin.'],
+  'call.grokDeniedHelp': ['麦克风已关闭，已发任务不受影响。请联系管理员确认通话权限。', 'Your mic is off. Sent tasks are unaffected. Check call access with an admin.'],
   'call.grokLimited': ['接通次数过多', 'Too many call attempts'],
   'call.grokLimitedHelp': ['请等一分钟再试。已提交的任务不受影响。', 'Try again in a minute. Submitted tasks are unaffected.'],
   'call.grokUnconfirmed': ['暂时查不到最新进度，请稍后再试。', 'No confirmed update yet. Try again shortly.'],
