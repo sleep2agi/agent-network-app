@@ -81,6 +81,9 @@ try {
   assert.equal(await moved(), true, 'live starlight resumes');
   assert(!/\d+%/.test(await item('req-r0').innerText()), 'unknown progress must not be shown');
   assert.match(await item('req-r1').innerText(), /38%/);
+  // The 818px panorama starts with one row. Expand to reach the first completed card.
+  assert.equal(await page.locator('[data-testid^="studio-req-"]').count(), 5);
+  await item('board-rows').click();
   assert(!/100%/.test(await item('req-r6').innerText()), 'no duplicated progress for done tasks');
   const checkLayout = async () => {
     const result = await page.evaluate(() => {
