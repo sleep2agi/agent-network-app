@@ -5,6 +5,10 @@ import { Hint, PluginButton, PluginInput, PluginSheet } from './DecisionPluginPa
 import { providerHttpWarning } from './daemon-provider-management-api';
 import { voicePanel, type SpeechBinding, type SpeechSource, type VoicePanel } from './hub-speech-api';
 import { getHubVoiceSnapshot, speechForAccount, subscribeHubVoice, type SpeechChannel } from './hub-voice';
+import {
+  DEFAULT_DOUBAO_TTS_VOICE, DOUBAO_TTS_PRESETS, defaultVoiceForSource, doubaoModelLabelKey, speechSourceChoices,
+} from './doubao-tts';
+import { SpeechPlayback } from './SpeechPlayback';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { t } from './i18n';
@@ -12,17 +16,8 @@ import './i18n-hub-voice';
 import { colors, radius } from './theme';
 import { Text } from './ui-text';
 
-const doubao: SpeechSource = {
-  id: 'doubao', label: 'Doubao', revision: '', models: ['bigmodel'], host: 'openspeech.bytedance.com',
-};
-
-function choices(panel: VoicePanel, channel: SpeechChannel) {
-  const providers = panel.sources.filter(s => s.id !== 'doubao');
-  if (channel === 'asr') {
-    const saved = panel.sources.find(s => s.id === 'doubao');
-    providers.unshift(saved ?? doubao);
-  }
-  return providers;
+function choices(panel: VoicePanel, channel: SpeechChannel): SpeechSource[] {
+  return speechSourceChoices(panel.sources, channel);
 }
 
 function emptyForm(panel: VoicePanel, channel: SpeechChannel) {
@@ -31,7 +26,7 @@ function emptyForm(panel: VoicePanel, channel: SpeechChannel) {
   const source = options.find(s => s.id === old?.source) ?? (old ? undefined : options[0]);
   return {
     source, model: old && source?.models.includes(old.model) ? old.model : source?.id === 'doubao' ? 'bigmodel' : '',
-    voice: old?.voice ?? '', secret: '', rotate: false, audience: old?.audience ?? 'admins', ids: old?.user_ids ?? [],
+    voice: defaultVoiceForSource(source?.id, channel, old?.voice), secret: '', rotate: false, audience: old?.audience ?? 'admins', ids: old?.user_ids ?? [],
   };
 }
 
@@ -169,12 +164,15 @@ function Editor({ cfg, close }: { cfg: HubConfig; close: () => void }) {
       {asr && panel.direct && <Hint error>{t('speech.legacy')}</Hint>}
       {!options.length ? <Hint>{t('speech.noSource')}</Hint> : <>
         <Picker id="speech-source" expanded={picker === 'source'} label="Provider"
-          value={source ? source.id === 'doubao' ? t('speech.doubao') : source.label : t('speech.source')}
+          value={source ? source.id === 'doubao' ? t(asr ? 'speech.doubao' : 'speech.doubaoTts') : source.label : t('speech.source')}
           toggle={() => { search(''); setPicker(picker === 'source' ? null : 'source'); }} />
         {picker === 'source' && <View style={{ gap: 3 }}>
-          {options.map((s, index) => <Option key={s.id} title={s.id === 'doubao' ? t('speech.doubao') : s.label}
+          {options.map((s, index) => <Option key={s.id} title={s.id === 'doubao' ? t(asr ? 'speech.doubao' : 'speech.doubaoTts') : s.label}
             note={s.host} selected={source?.id === s.id} id={'speech-service-' + index} choose={() => {
-              if (s.id !== source?.id) edit({ source: s, model: s.id === 'doubao' ? 'bigmodel' : '', secret: '', voice: '', rotate: false });
+              if (s.id !== source?.id) edit({
+                source: s, model: s.id === 'doubao' ? 'bigmodel' : '', secret: '',
+                voice: !asr && s.id === 'doubao' ? DEFAULT_DOUBAO_TTS_VOICE : '', rotate: false,
+              });
               setPicker(null);
             }} />)}
         </View>}
@@ -185,20 +183,33 @@ function Editor({ cfg, close }: { cfg: HubConfig; close: () => void }) {
         </Pressable>}
         {needsKey && <>
           <PluginInput id="speech-key" label={t('speech.key')} value={form.secret} secret change={secret => edit({ secret })} />
-          <Hint>{t(panel.doubao_configured ? 'speech.replace' : 'speech.new')}</Hint>
+          <Hint>{t(panel.doubao_configured ? 'speech.replace' : asr ? 'speech.new' : 'speech.doubaoNewTts')}</Hint>
         </>}
-        {source && source.id !== 'doubao' && <>
-          <Picker id="speech-model" label={t('speech.model')} value={form.model || t('speech.pick')} expanded={picker === 'model'}
+        {source && (source.id !== 'doubao' || !asr) && <>
+          <Picker id="speech-model" label={t('speech.model')}
+            value={form.model ? (source.id === 'doubao' && doubaoModelLabelKey(form.model) ? t(doubaoModelLabelKey(form.model)!) : form.model) : t('speech.pick')}
+            expanded={picker === 'model'}
             toggle={() => { search(''); setPicker(picker === 'model' ? null : 'model'); }} />
           {picker === 'model' && <View style={{ gap: 3 }}>
             {source.models.length > 6 && <PluginInput id="speech-search-model" label={t('speech.search')} value={query} change={search} />}
             {!models.length && <Hint>{t('speech.empty')}</Hint>}
-            {models.map((model, i) => <Option key={model} id={'speech-model-' + i} title={model} selected={form.model === model}
-              choose={() => { edit({ model }); setPicker(null); search(''); }} />)}
+            {models.map((model, i) => {
+              const key = source.id === 'doubao' ? doubaoModelLabelKey(model) : null;
+              return <Option key={model} id={'speech-model-' + i} title={key ? t(key) : model} note={key ? model : undefined}
+                selected={form.model === model} choose={() => { edit({ model }); setPicker(null); search(''); }} />;
+            })}
           </View>}
-          <Hint>{t('speech.compat', { api: asr ? '/audio/transcriptions' : '/audio/speech' })}</Hint>
+          {source.id !== 'doubao' && <Hint>{t('speech.compat', { api: asr ? '/audio/transcriptions' : '/audio/speech' })}</Hint>}
         </>}
+        {!asr && source?.id === 'doubao' && <View style={{ gap: 4 }} testID="speech-doubao-presets">
+          <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>{t('speech.doubaoPresets')}</Text>
+          {DOUBAO_TTS_PRESETS.map((preset, i) => (
+            <Option key={preset.id} id={'speech-doubao-voice-' + i} title={t(preset.nameKey)} note={t(preset.noteKey)}
+              selected={form.voice.trim() === preset.id} choose={() => edit({ voice: preset.id })} />
+          ))}
+        </View>}
         {!asr && <PluginInput id="speech-voice" label={t('speech.voice')} value={form.voice} placeholder={t('speech.voiceHint')} change={voice => edit({ voice })} />}
+        {!asr && row?.enabled && row.ready && !dirty && <SpeechPlayback cfg={cfg} text={t('speech.sample')} />}
         <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>{t('speech.audience')}</Text>
         <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
           {(['admins', 'selected', 'members'] as SpeechBinding['audience'][]).map(audience =>
