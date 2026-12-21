@@ -7,7 +7,7 @@
 import { useStudioPalette } from './studio-appearance';
 import type { StudioPalette } from './studio-palette';
 import { headingToTeamCard, panoramaControls, zoomPanoramaAt, pinchPair, wheelZoomFactor, type StudioPinch } from './studio-zoom';
-import { memo, type ReactNode, type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { memo, type ReactNode, type Ref, useCallback, useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, Defs, G, Line, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { Ionicons } from './icons';
@@ -56,7 +56,7 @@ import {
 } from './studio-panorama-model';
 import { radius } from './theme';
 import { Text, TextInput } from './ui-text';
-import { glint, illuminate, lightPhase, type Glint, type Trace } from './studio-starlight';
+import { glint, paintMovingTraces, illuminate, lightPhase, type Glint, type Trace } from './studio-starlight';
 
 const FLY_IN_DURATION_MS = 450;
 
@@ -196,6 +196,63 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
+// A single, bounded texture per mounted panorama. The large gradients have
+// no fine detail. Always draw the actual people and text at the current DPR.
+const skies = new WeakMap<HTMLCanvasElement, { day: boolean; ratio: number; bitmap: HTMLCanvasElement }>();
+function drawStudioSky(target: CanvasRenderingContext2D, w: number, h: number, day: boolean) {
+  const ratio = w / h;
+  const last = skies.get(target.canvas);
+  if (last?.day === day && last.ratio === ratio) {
+    target.drawImage(last.bitmap, 0, 0, w, h);
+    return;
+  }
+  const bitmap = document.createElement('canvas');
+  const scale = Math.min(1, 640 / Math.max(w, h));
+  const width = bitmap.width = Math.max(1, Math.round(w * scale));
+  const height = bitmap.height = Math.max(1, Math.round(h * scale));
+  const ctx = bitmap.getContext('2d');
+  if (!ctx) return;
+  // Paper reflects the light. In the night scene the stars emit it.
+  const bg = ctx.createLinearGradient(width * 0.32, 0, width * 0.68, height);
+  bg.addColorStop(0, day ? '#F8FBFF' : '#040915');
+  bg.addColorStop(0.27, day ? '#EFF7FF' : '#07142e');
+  bg.addColorStop(0.46, day ? '#F7FBFF' : '#0d2241');
+  bg.addColorStop(0.54, day ? '#F8F9FF' : '#101d38');
+  bg.addColorStop(0.72, day ? '#F3F4FF' : '#0b1027');
+  bg.addColorStop(1, day ? '#F3F8FF' : '#040916');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+  const shade = ctx.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, Math.hypot(width, height) / 2);
+  shade.addColorStop(0.25, day ? 'rgba(251,253,255,0)' : 'rgba(1,5,16,0)');
+  shade.addColorStop(1, day ? 'rgba(255,255,255,0.78)' : 'rgba(1,5,16,0.78)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, width, height);
+
+  skies.set(target.canvas, { day, ratio, bitmap });
+  target.drawImage(bitmap, 0, 0, w, h);
+}
+
+// Three team colours in two palettes. Scale this soft sprite instead of
+// constructing a large radial gradient per team for every camera update.
+const domainGlows = new Map<string, HTMLCanvasElement>();
+function domainGlow(tint: string) {
+  const saved = domainGlows.get(tint);
+  if (saved) return saved;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 192;
+  const ctx = cv.getContext('2d');
+  if (ctx) {
+    const g = ctx.createRadialGradient(96, 96, 0, 96, 96, 96);
+    g.addColorStop(0, tint + '38');
+    g.addColorStop(0.45, tint + '15');
+    g.addColorStop(1, tint + '00');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 192, 192);
+  }
+  domainGlows.set(tint, cv);
+  return cv;
+}
+
 function renderObservatoryCanvas2D(
   ctx: CanvasRenderingContext2D,
   frame: ProjectedPanorama3DFrame,
@@ -208,6 +265,7 @@ function renderObservatoryCanvas2D(
     baseFocus: Panorama3DFocusResult;
     selection: PanoramaPairSelection;
     selRelatedNodeIds: ReadonlySet<string>;
+    moving: boolean;
     featuredEdgeId?: string;
     selActive: boolean;
   },
@@ -232,21 +290,8 @@ function renderObservatoryCanvas2D(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
 
-  // Paper reflects the light. In the night scene the stars emit it.
-  const bg = ctx.createLinearGradient(width * 0.32, 0, width * 0.68, height);
-  bg.addColorStop(0, day ? '#F8FBFF' : '#040915');
-  bg.addColorStop(0.27, day ? '#EFF7FF' : '#07142e');
-  bg.addColorStop(0.46, day ? '#F7FBFF' : '#0d2241');
-  bg.addColorStop(0.54, day ? '#F8F9FF' : '#101d38');
-  bg.addColorStop(0.72, day ? '#F3F4FF' : '#0b1027');
-  bg.addColorStop(1, day ? '#F3F8FF' : '#040916');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, width, height);
-  const shade = ctx.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, Math.hypot(width, height) / 2);
-  shade.addColorStop(0.25, day ? 'rgba(251,253,255,0)' : 'rgba(1,5,16,0)');
-  shade.addColorStop(1, day ? 'rgba(255,255,255,0.78)' : 'rgba(1,5,16,0.78)');
-  ctx.fillStyle = shade;
-  ctx.fillRect(0, 0, width, height);
+  // Slowly changing colour washes are independent of camera position.
+  drawStudioSky(ctx, width, height, day);
 
   // Only real organisations get a colour accent. Bound total brightness.
   const strength = Math.min(1, 6 / frame.domains.length) * (day ? 0.68 : 1);
@@ -255,13 +300,8 @@ function renderObservatoryCanvas2D(
       : d.domain.tint === 'ice' ? (day ? '#308FEB' : '#067cc1') : (day ? '#7751EC' : '#5b4acd');
     const r = Math.min(width, height, d.atmoR * 0.80);
     if (r < 1) continue;
-    const g = ctx.createRadialGradient(d.atmoX, d.atmoY, 0, d.atmoX, d.atmoY, r);
-    g.addColorStop(0, tint + '38');
-    g.addColorStop(0.45, tint + '15');
-    g.addColorStop(1, tint + '00');
     ctx.globalAlpha = strength;
-    ctx.fillStyle = g;
-    ctx.fillRect(d.atmoX - r, d.atmoY - r, r * 2, r * 2);
+    ctx.drawImage(domainGlow(tint), d.atmoX - r, d.atmoY - r, r * 2, r * 2);
   }
   ctx.globalAlpha = 1;
 
@@ -273,6 +313,7 @@ function renderObservatoryCanvas2D(
     ctx.beginPath();
     ctx.arc(ad.x, ad.y, ad.r, 0, Math.PI * 2);
     ctx.fill();
+    if (opts.moving) continue;
     for (let j = 1; j <= 4; j++) {
       const angle = (ad.r * 51 + j) * 2.4;
       ctx.fillRect(ad.x + Math.cos(angle) * 22 * j, ad.y + Math.sin(angle) * 17 * j, 0.8, 0.8);
@@ -418,7 +459,7 @@ function renderObservatoryCanvas2D(
     const drawR = ps.r; // Strictly grade-determined radius — ZERO random size variance!
 
     // Optical star glow halo
-    if (sprites && s.visualStatus !== 'offline') {
+    if (sprites && s.visualStatus !== 'offline' && (!opts.moving || isHot || s.gradeRank >= 3 || s.visualStatus === 'working' || s.visualStatus === 'fault')) {
       const spriteKey: GlowSpriteKind =
         s.visualStatus === 'working'
           ? 'working'
@@ -431,7 +472,6 @@ function renderObservatoryCanvas2D(
       const active = s.visualStatus === 'working' || s.visualStatus === 'fault';
       const glowMult = lead ? 4.2 : isHot || active ? 4.4 : s.isUngrouped ? 2.5 : 3.15;
       const gr = drawR * glowMult;
-      ctx.save();
       if (!day) ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = effAlpha * (lead || active || isHot ? 0.79 : 0.54);
       ctx.drawImage(sprites[spriteKey], ps.x - gr, ps.y - gr, gr * 2, gr * 2);
@@ -440,7 +480,7 @@ function renderObservatoryCanvas2D(
         ctx.fillStyle = starCoreColor(s.visualStatus, s.domainTint, P);
         glint(ctx, ps.x, ps.y, Math.min(17, drawR * (s.gradeRank === 4 ? 3.2 : 2.7)));
       }
-      ctx.restore();
+      if (!day) ctx.globalCompositeOperation = 'source-over';
       const phase = lightPhase(s.nodeId);
       if (effAlpha > 0.30 && (phase < 0.08 || isHot || lead || active)) {
         lights.push({ x: ps.x, y: ps.y, r: Math.min(17, drawR * (lead ? 3.1 : 3.4)), phase,
@@ -448,7 +488,6 @@ function renderObservatoryCanvas2D(
       }
     }
 
-    ctx.save();
     ctx.globalAlpha = effAlpha;
     ctx.fillStyle = starCoreColor(s.visualStatus, s.domainTint, P);
     ctx.beginPath();
@@ -472,7 +511,7 @@ function renderObservatoryCanvas2D(
       ctx.lineWidth = 0.9;
       ctx.stroke();
     }
-    ctx.restore();
+    ctx.globalAlpha = 1;
 
     // Precision reticle ring ONLY on explicitly selected A/B star or clicked drawer member
     if (isSelA || isSelB || isFocusedMember) {
@@ -488,7 +527,7 @@ function renderObservatoryCanvas2D(
   ctx.save();
   ctx.textBaseline = 'middle';
   ctx.shadowColor = day ? '#FFFFFF' : 'rgba(3, 6, 15, 0.94)';
-  ctx.shadowBlur = 6;
+  ctx.shadowBlur = opts.moving ? 0 : 6;
 
   // L1 Domain Headers (only focus when directly hovering this L1 core itself or zoomed into its subtree)
   for (const d of frame.domains) {
@@ -622,6 +661,7 @@ function renderObservatoryCanvas2D(
   }
 
   ctx.restore();
+  if (opts.moving) paintMovingTraces(ctx, traces);
   ctx.restore();
   return { lights, traces };
 }
@@ -1019,33 +1059,37 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   // Web 2x DPR Canvas Drawing Effect
   const lightCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const webCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  useEffect(() => {
+  const lastPaintedCamera = useRef(camera);
+  useLayoutEffect(() => {
     if (Platform.OS !== 'web') return;
     const cv = webCanvasRef.current;
-    if (!cv) return;
-    const dpr = Math.min(2.5, Math.max(1, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1));
-    const targetW = Math.round(width * dpr);
-    const targetH = Math.round(height * dpr);
-    if (cv.width !== targetW || cv.height !== targetH) {
-      cv.width = targetW;
-      cv.height = targetH;
-    }
-    const ctx = cv.getContext('2d');
+    const layer = lightCanvasRef.current;
+    if (!cv || !layer) return;
+    const ctx = cv.getContext('2d', { alpha: false });
     if (!ctx) return;
-    const { lights, traces } = renderObservatoryCanvas2D(ctx, frame, {
-      palette: P,
-      dpr,
-      hoveredTeamId,
-      activeDrawerTeamId,
-      focusedMemberId,
-      baseFocus,
-      selection,
-      selRelatedNodeIds: selOverlay.relatedNodeIds,
-      selActive: selOverlay.active,
-      featuredEdgeId,
-    });
-    if (lightCanvasRef.current) return illuminate(lightCanvasRef.current, width, height, lights, traces);
-  }, [P, frame, width, height, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection, selOverlay, featuredEdgeId]);
+    const moving = lastPaintedCamera.current !== camera;
+    lastPaintedCamera.current = camera;
+    const paint = (travel: boolean) => {
+      const dpr = travel ? 1 : Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
+      const targetW = Math.round(width * dpr);
+      const targetH = Math.round(height * dpr);
+      if (cv.width !== targetW) cv.width = targetW;
+      if (cv.height !== targetH) cv.height = targetH;
+      const { lights, traces } = renderObservatoryCanvas2D(ctx, frame, {
+        palette: P, dpr, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection,
+        selRelatedNodeIds: selOverlay.relatedNodeIds, selActive: selOverlay.active, featuredEdgeId, moving: travel,
+      });
+      // While dragging, paint the trails with the scene. Don't restart an
+      // observer and a second full-canvas animation on every input event.
+      layer.style.visibility = travel ? 'hidden' : 'visible';
+      if (!travel) return illuminate(layer, width, height, lights, traces);
+    };
+    if (!moving) return paint(false);
+    paint(true);
+    let dispose: (() => void) | undefined;
+    const restore = window.setTimeout(() => { dispose = paint(false); }, 140);
+    return () => { window.clearTimeout(restore); dispose?.(); };
+  }, [P, camera, frame, width, height, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection, selOverlay, featuredEdgeId]);
 
   // Web Pointer, Touch-Glide, Pinch, Wheel Semantic Zoom, and Escape Key Listeners
   const handleStageTapRef = useRef(handleStageTapAt);
