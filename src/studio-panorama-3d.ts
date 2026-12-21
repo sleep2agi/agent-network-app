@@ -118,6 +118,7 @@ export interface Panorama3DTeamNode {
 export interface Panorama3DStar {
   nodeId: string;
   alias: string;
+  avatarUrl?: string | null;
   displayName: string;
   code: string | null;
   teamId: string;
@@ -965,6 +966,7 @@ export function buildPanorama3DScene(input: {
       const star: Panorama3DStar = {
         nodeId: m.nodeId,
         alias: m.alias,
+        avatarUrl: m.avatarUrl,
         displayName: m.displayName,
         code: m.code ?? null,
         teamId: teamNode.id,
@@ -1311,6 +1313,7 @@ export function buildPanorama3DScene(input: {
       stars.push({
         nodeId: m.nodeId,
         alias: m.alias,
+        avatarUrl: m.avatarUrl,
         displayName: m.displayName,
         code: m.code ?? null,
         teamId: PANORAMA_UNGROUPED_ID,

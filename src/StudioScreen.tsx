@@ -8,6 +8,7 @@ import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import './i18n-studio';
 import { StudioExecutionCount } from './StudioExecutionCount';
+import { StudioPersonMark } from './StudioPersonMark';
 import StudioPanoramaCanvas, { type StudioPanoramaNavigation, type StudioPanoramaView } from './StudioPanoramaCanvas';
 import ProjectBoard from './StudioProjectBoard';
 import RightHud from './StudioRightHud';
@@ -619,7 +620,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember, on
                 onPress={() => chooseNode(node.nodeId)}
                 style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8,
                   padding: 9, borderRadius: radius.item, backgroundColor: pressed ? P.blueSoft : P.dropdownBg })}>
-                <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: node.isFaulted ? P.fault : P.emerald }} />
+                <StudioPersonMark alias={node.member.alias} avatarUrl={node.member.avatarUrl}
+                  size={24} working={node.isWorkingLive} offline={node.isFaulted} />
                 <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, color: P.text }}>{node.displayName}</Text>
                 <Text numberOfLines={1} style={{ maxWidth: '45%', fontSize: 11, color: P.textSecondary }}>{node.member.role || node.member.runtime || node.member.code}</Text>
               </Pressable>

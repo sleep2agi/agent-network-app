@@ -7,7 +7,6 @@ import { useStudioFrame } from './use-studio-frame';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { studioStreamLabel } from './i18n-studio';
-import { studioMemberLabel } from './studio-team-navigation';
 import { StudioOpenArcAvatar } from './StudioTopologyCanvas';
 import { ORG_LIVE_FLOW_WINDOW_MINUTES, type OrgLiveFlowEvent } from './org-live-flow';
 import type { StudioTopologyLayout } from './studio-canvas-model';
@@ -386,7 +385,7 @@ export default function StudioRightHud({
             }}
           >
             <StudioOpenArcAvatar
-              alias={studioMemberLabel(node.member)}
+              alias={node.member.alias}
               avatarUrl={node.member.avatarUrl}
               size={74}
               strokeWidth={4.5}
@@ -602,7 +601,7 @@ export default function StudioRightHud({
                   backgroundColor: P.amberSoft }}>
                   <Ionicons name="pulse" size={16} color={W.attention} />
                 </View>
-              ) : <StudioPersonMark name={member.displayName} working />}
+              ) : <StudioPersonMark alias={member.alias} avatarUrl={member.avatarUrl} size={32} working />}
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Text numberOfLines={1} style={{ color: P.textBright, fontSize: 12, fontWeight: '600', flexShrink: 1 }}>{member.displayName}</Text>

@@ -42,7 +42,7 @@ export interface PanoramaTeamDisc {
   strokeOpacity: number; fillOpacity: number; dashed: boolean;
 }
 export interface PanoramaStarNode {
-  nodeId: string; alias: string; displayName: string; code: string | null;
+  nodeId: string; alias: string; avatarUrl?: string | null; displayName: string; code: string | null;
   teamId: string; teamName: string; visualStatus: PanoramaStarStatus; faultReason: string | null;
   ringIndex: number; seatIndex: number; x: number; y: number; r: number; angle: number;
 }
@@ -321,7 +321,7 @@ export function buildStudioPanoramaLayout(input: BuildPanoramaInput): StudioPano
       const visualStatus = classifyPanoramaStatus(member);
       stats[visualStatus] += 1;
       stars.push({
-        nodeId: member.nodeId, alias: member.alias, displayName: member.displayName, code: member.code ?? null,
+        nodeId: member.nodeId, alias: member.alias, avatarUrl: member.avatarUrl, displayName: member.displayName, code: member.code ?? null,
         teamId: team.id, teamName: team.name, visualStatus, faultReason: member.faultReason ?? null,
         ringIndex: rIdx, seatIndex, x: pt.x, y: pt.y, r: starR, angle: ((frac % 1) + 1) % 1,
       });

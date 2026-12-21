@@ -192,26 +192,6 @@ export function studioPalette(mode: 'light' | 'dark'): StudioPalette {
   return mode === 'light' ? STUDIO_DAY : STUDIO_PALETTE;
 }
 
-// Distinct dark-integrated circular avatar gradients (eliminates bright white cartoon patches).
-export const STUDIO_DARK_AVATAR_THEMES = [
-  { bg: '#0E2439', bgEnd: '#081424', ring: 'rgba(34, 211, 238, 0.35)', text: '#67E8F9' },
-  { bg: '#132145', bgEnd: '#091126', ring: 'rgba(96, 165, 250, 0.35)', text: '#93C5FD' },
-  { bg: '#0B2B23', bgEnd: '#071713', ring: 'rgba(52, 211, 153, 0.35)', text: '#6EE7B7' },
-  { bg: '#2B1F0B', bgEnd: '#161006', ring: 'rgba(251, 191, 36, 0.38)', text: '#FDE68A' },
-  { bg: '#22153B', bgEnd: '#110A21', ring: 'rgba(192, 132, 252, 0.35)', text: '#D8B4FE' },
-  { bg: '#17253D', bgEnd: '#0C1424', ring: 'rgba(129, 140, 248, 0.35)', text: '#A5B4FC' },
-] as const;
-
-export function pickStudioAvatarTheme(seed: string, palette: StudioPalette) {
-  let h = 0;
-  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
-  if (palette.mode === 'light') {
-    const color = pickStudioGroupAccent(h, palette);
-    return { bg: color.pillBg, bgEnd: palette.cardBg, ring: color.border, text: color.stroke };
-  }
-  return STUDIO_DARK_AVATAR_THEMES[h % STUDIO_DARK_AVATAR_THEMES.length];
-}
-
 // Distinct luminous semantic accents per specialist group box.
 function accent(id: string, stroke: string, border: string, glow: string): StudioGroupAccent {
   return { id, stroke, bar: stroke, border, glow, pillBg: glow };

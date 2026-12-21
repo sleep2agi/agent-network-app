@@ -72,7 +72,7 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
         {names.map((n, i) => (
           <View key={n.nodeId} style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: compact ? 4 : 7 }}>
             {i === 1 && <Ionicons name="arrow-forward" color={color} size={compact ? 14 : 19} />}
-            {!compact && <StudioPersonMark name={n.displayName} working={n.visualStatus === 'working'}
+            {!compact && <StudioPersonMark alias={n.alias} avatarUrl={n.avatarUrl} working={n.visualStatus === 'working'}
               offline={n.visualStatus === 'offline' || n.visualStatus === 'fault'} size={32} />}
             <Text fixedSize numberOfLines={1} style={{ flexShrink: 1, color: P.textBright, fontSize, fontWeight: '600' }}>{n.displayName}</Text>
           </View>

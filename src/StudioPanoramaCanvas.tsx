@@ -11,6 +11,7 @@ import { memo, type ReactNode, type Ref, useCallback, useEffect, useLayoutEffect
 import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, Defs, G, Line, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { Ionicons } from './icons';
+import { StudioPersonMark } from './StudioPersonMark';
 import { useTranslation } from './i18n-react';
 import { buildStudioHandoffFeed, FLOW_LABELS } from './studio-hud-board-model';
 import { studioStreamLabel } from './i18n-studio';
@@ -1979,16 +1980,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
               }}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1 }}>
-                <View
-                  style={{
-                    width: 8,
-                    height: 8,
-                    borderRadius: radius.pill,
-                    backgroundColor: drawerSummary.commanderMember
-                      ? statusDotColor(classifyPanoramaStatus(drawerSummary.commanderMember), P)
-                      : P.blue,
-                  }}
-                />
+                {drawerSummary.commanderMember && <StudioPersonMark
+                  alias={drawerSummary.commanderMember.alias} avatarUrl={drawerSummary.commanderMember.avatarUrl}
+                  size={26} statusColor={statusDotColor(classifyPanoramaStatus(drawerSummary.commanderMember), P)} />}
                 <Text style={{ fontSize: 11, color: W.secondary }}>{t('studio.v4.commander')}</Text>
                 <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '600', color: P.textBright, flexShrink: 1 }}>
                   {drawerSummary.commanderName}
@@ -2143,14 +2137,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                     }}
                   >
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
-                      <View
-                        style={{
-                          width: 6,
-                          height: 6,
-                          borderRadius: radius.pill,
-                          backgroundColor: statusDotColor(st, P),
-                        }}
-                      />
+                      <StudioPersonMark alias={m.alias} avatarUrl={m.avatarUrl} size={24} statusColor={statusDotColor(st, P)} />
                       <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '500', color: P.text, flexShrink: 1 }}>
                         {m.displayName || m.alias}
                       </Text>

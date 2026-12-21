@@ -20,6 +20,8 @@ try {
       node_id: 'n' + i, alias: 'MES-' + ['Lead','Display','UI','Design','Check','Review'][i],
       department_id, runtime: 'codex', network_id: 'net-sweep', lifecycle_state: 'idle',
     }));
+    // The chosen portrait differs from the default for MES-Display (14).
+    nodes[1].avatar_url = '/avatars/avatar-12.webp';
     const originalCount = nodes.length;
     window.extraRoster = enabled => {
       nodes.length = originalCount;
@@ -254,8 +256,19 @@ try {
   await publish({ status: 'working', task_id: 'next' }, 'seen');
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await id('studio-transfer-seen').count(), 0);
+  const portrait = async container => {
+    const photo = id(container).getByTestId('studio-portrait').locator('img').first();
+    await photo.waitFor({ state: 'attached' });
+    return photo.evaluate(async image => {
+      await image.decode();
+      return image.currentSrc;
+    });
+  };
+  const workingPhoto = await portrait('studio-working-n1');
+  assert.match(workingPhoto, /avatar-12[.]/);
   await id('studio-working-n1').click();
   await id('studio-inspector-drawer').waitFor();
+  assert.equal(await portrait('studio-inspector-drawer'), workingPhoto);
   assert.match(await id('studio-inspector-drawer').innerText(), /MES-Display/);
   assert.match(await id('studio-inspector-current').innerText(), /Verify status display/);
   assert.match(await id('studio-inspector-drawer').innerText(), /暂无关联任务卡|No linked task cards/);

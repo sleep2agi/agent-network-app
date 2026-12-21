@@ -6,6 +6,7 @@ import Svg, { Path } from 'react-native-svg';
 import { Text } from './ui-text';
 import { radius } from './theme';
 import { Ionicons } from './icons';
+import { StudioPersonMark } from './StudioPersonMark';
 import { useTranslation } from './i18n-react';
 import type { OrgData } from './org-model';
 import { parseStudioGradeRank, type StudioMember } from './studio-model';
@@ -194,7 +195,7 @@ export default function StudioOrganization({ org, members, expanded, selected, o
                 const grade = parseStudioGradeRank(m.grade);
                 return <Pressable accessibilityRole="button" key={m.nodeId} testID={'studio-branch-person-' + m.nodeId}
                   onPress={() => onEmployee(m.nodeId)} style={({ pressed }) => [s.row, s.line, pressed && { backgroundColor: P.blueSoft }]}>
-                  <View style={[s.dot, { backgroundColor: status(m) }]} />
+                  <StudioPersonMark alias={m.alias} avatarUrl={m.avatarUrl} size={22} statusColor={status(m)} />
                   <Text style={[s.fill, { color: P.text, fontSize: 12 }]} numberOfLines={1}>{m.displayName}</Text>
                   {m.status === 'working' ? <Text style={[s.muted, { color: P.emerald }]}>{t('studio.nodeWorkingLive')}</Text>
                     : grade ? <Text style={s.muted}>D{grade}</Text> : null}
@@ -234,10 +235,7 @@ export default function StudioOrganization({ org, members, expanded, selected, o
                 style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [s.row, s.person, { width: gridWidth },
                   (pressed || hovered) && { backgroundColor: P.cardElevatedBg },
                   selected === person.nodeId && { backgroundColor: P.blueSoft, borderColor: P.cyan }]}>
-                <View style={[s.avatar, { backgroundColor: doing ? P.emeraldSoft : P.blueSoft }]}>
-                  <Text style={{ color: doing ? P.emerald : color, fontWeight: '600' }}>{Array.from(person.displayName)[0]}</Text>
-                  <View style={[s.dot, { position: 'absolute', bottom: 1, right: 1, backgroundColor: status(person) }]} />
-                </View>
+                <StudioPersonMark alias={person.alias} avatarUrl={person.avatarUrl} size={32} statusColor={status(person)} />
                 <View style={[s.fill, { gap: 4 }]}>
                   <Text numberOfLines={1} style={s.label}>{person.displayName}</Text>
                   <Text numberOfLines={1} style={[s.muted, doing && { color: P.emerald }]}>{rank ? 'D' + rank + ' · ' : ''}{subtitle}</Text>
@@ -266,7 +264,7 @@ function makeStyles(P: StudioPalette) {
     roster: { paddingVertical: 4, borderTopWidth: 1, borderTopColor: P.border },
     line: { paddingHorizontal: 12, minHeight: 29 },
     person: { paddingHorizontal: 9, paddingVertical: 8, borderWidth: 1, borderColor: 'transparent', borderRadius: radius.item, backgroundColor: P.topbarBg },
-    avatar: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: radius.control },
+
     btn: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 34, paddingHorizontal: 12, borderRadius: radius.item },
     name: { fontSize: 15, color: P.textBright, fontWeight: '600' },
     label: { fontSize: 13, color: P.text, fontWeight: '600' },

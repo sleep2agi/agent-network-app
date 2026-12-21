@@ -1,5 +1,6 @@
 // #6414 (parent #6412, Hub #6417) — Lightweight right-hand A<->B pair detail & read-only
 // permission verdict card docked over the Studio Panorama canvas.
+import { StudioPortrait } from './StudioPersonMark';
 import { useStudioPalette } from './studio-appearance';
 import type { StudioPalette } from './studio-palette';
 import { memo } from 'react';
@@ -110,6 +111,12 @@ const StudioPanoramaPairCard = memo(function StudioPanoramaPairCard({
           borderBottomColor: P.border,
         }}
       >
+        {docked && <View pointerEvents="none" style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <StudioPortrait alias={nodeA.alias} avatarUrl={nodeA.avatarUrl} size={28} />
+          <View style={{ marginLeft: -7, borderWidth: 2, borderColor: P.cardBg, borderRadius: radius.pill }}>
+            <StudioPortrait alias={nodeB.alias} avatarUrl={nodeB.avatarUrl} size={28} />
+          </View>
+        </View>}
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text testID="panorama-pair-title" numberOfLines={1} style={{ fontSize: 13, fontWeight: '600', color: P.textBright }}>
             {`${nodeA.displayName} ⇄ ${nodeB.displayName}`}

@@ -5,7 +5,7 @@ import { Pressable, ScrollView, View } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import type { StudioTopologyCanvasProps } from './StudioTopologyCanvas';
 import type { StudioCanvasNode } from './studio-canvas-model';
-import { StudioPersonMark } from './StudioPersonMark';
+import { StudioPersonMark, StudioPortrait } from './StudioPersonMark';
 import { StudioTransferLights } from './StudioTransferLights';
 import { teamMapFocus, teamMapLayout } from './studio-team-map';
 import { FLOW_LABELS } from './studio-hud-board-model';
@@ -56,9 +56,11 @@ export default function StudioTeamMap({
     <Pressable testID={`studio-team-focus-${n.nodeId}`} accessibilityRole="button" onPress={() => pick(n)}
       style={({ pressed, hovered: over, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
         maxWidth: (width - arrow) / 2 - 20, padding: 6, borderRadius: radius.item,
+        flexDirection: 'row', gap: 8, alignItems: 'center',
         backgroundColor: pressed || over || focused ? W.activeBg : 'transparent',
       })}>
-      <Text fixedSize numberOfLines={1} style={{ fontSize: width >= 980 ? 21 : 17, color: P.textBright, fontWeight: '600' }}>{n.displayName}</Text>
+      {width >= 610 && <StudioPortrait alias={n.member.alias} avatarUrl={n.member.avatarUrl} size={width >= 980 ? 32 : 26} />}
+      <Text fixedSize numberOfLines={1} style={{ flexShrink: 1, fontSize: width >= 980 ? 21 : 17, color: P.textBright, fontWeight: '600' }}>{n.displayName}</Text>
     </Pressable>
   );
   return (
@@ -184,7 +186,7 @@ export default function StudioTeamMap({
       <View style={{ height: 44, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, gap: 10 }}>
         {lead && <Pressable testID="studio-hub-card" accessibilityRole="button" onPress={() => pick(lead)}
           style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 34, maxWidth: '34%' }}>
-          <Ionicons name="person-outline" size={14} color={W.accent} />
+          <StudioPortrait alias={lead.member.alias} avatarUrl={lead.member.avatarUrl} size={24} />
           <Text numberOfLines={1} style={{ color: W.secondary, fontSize: 12, flexShrink: 1 }}>
             {t('studio.v4.commander')}  <Text style={{ color: P.text }}>{lead.displayName}</Text>
           </Text>
@@ -234,8 +236,9 @@ const Mark = memo(function Mark({ node, x, y, size, nameWidth, nameHeight, activ
         <View style={{ position: 'absolute', width: r * 3.1, height: 1, backgroundColor: color, opacity: .52 }} />
         <View style={{ position: 'absolute', width: 1, height: r * 2.5, backgroundColor: color, opacity: .52 }} />
       </View>}
-      {stacked ? <StudioPersonMark name={node.displayName} working={node.isWorkingLive} offline={node.isFaulted}
-        highlighted={lit || active} size={nameHeight >= 64 ? 32 : 26} /> : (
+      {stacked || (named && nameWidth >= 84 && nameHeight >= 28) ? <StudioPersonMark
+        alias={node.member.alias} avatarUrl={node.member.avatarUrl} working={node.isWorkingLive} offline={node.isFaulted}
+        highlighted={lit || active} size={stacked ? (nameHeight >= 64 ? 34 : 28) : 22} /> : (
         <View style={{ borderWidth: lit || active ? 1 : 0, borderColor: active ? P.textBright : W.attention, padding: lit || active ? 2 : 0, borderRadius: radius.pill }}>
           <View style={{ width: r, height: r, borderRadius: radius.pill, backgroundColor: shine && !node.isWorkingLive ? P.textBright : color, shadowColor: color,
             shadowOpacity: node.isFaulted ? 0 : 1, shadowRadius: node.isWorkingLive ? 8 : shine ? 6 : 3, shadowOffset: { width: 0, height: 0 } }} />

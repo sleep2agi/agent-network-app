@@ -1,17 +1,17 @@
 // #6349 (parent #6289) — Team collaboration topology.
 // 1:1 aligned with spec1_mes_dropdown.html / spec2_anet_org.html:
 //   - Day and night backdrop with fine micro-dot & line grid
-//   - Dark-integrated 62px outer 270° glowing gradient arc + 46px inner dark avatar (ZERO white cartoon stickers)
+//   - 62px outer progress arc and the same 46px employee portrait as chat
 //   - Left glowing amber Commander Card -> Middle colored glassmorphic Specialist Group boxes -> Right QA/Delivery
 //   - Silky glowing cubic Bézier handoff curves with ambient glow + bright flow beads + refined chevrons
 //   - Floating `edge-toast` callouts (left semantic bar) & `mini-win` deliverable preview window (macOS 3-dot bar)
 import { useStudioPalette } from './studio-appearance';
 import type { StudioPalette } from './studio-palette';
 import { StudioTransferLights } from './StudioTransferLights';
-import { studioMapNames, studioMemberLabel, studioRoleLines } from './studio-team-navigation';
+import { studioMapNames, studioRoleLines } from './studio-team-navigation';
 import { studioPortrait, studioStage } from './studio-stage';
-import { createElement, memo, useCallback, useEffect, useId, useMemo, useState } from 'react';
-import { Image, Platform, Pressable, ScrollView, View } from 'react-native';
+import { createElement, memo, useId, useMemo, useState } from 'react';
+import { Platform, Pressable, ScrollView, View } from 'react-native';
 import type { OrgLiveFlowEvent } from './org-live-flow';
 import type {
   StudioExternalAdapterStatus,
@@ -38,7 +38,7 @@ import Svg, {
   Rect,
   Stop,
 } from 'react-native-svg';
-import { aliasInitial } from './AliasAvatar';
+import { StudioPortrait } from './StudioPersonMark';
 import { Ionicons } from './icons';
 import { useTranslation } from './i18n-react';
 import { studioStreamLabel } from './i18n-studio';
@@ -54,7 +54,6 @@ import {
   type StudioTopologyLayout,
 } from './studio-canvas-model';
 import {
-  pickStudioAvatarTheme,
   pickStudioGroupAccent,
   type StudioGroupAccent,
 } from './studio-palette';
@@ -207,17 +206,7 @@ function linkToneToColor(tone: StudioSankeyLink['tone'], P: StudioPalette): stri
   }
 }
 
-function isUsableAvatarUri(url?: string | null): url is string {
-  if (!url) return false;
-  const trimmed = url.trim();
-  return /^https?:\/\/[^/\s]+/i.test(trimmed) || /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(trimmed);
-}
-
-/**
- * 270° open-bottom glowing gradient progress arc around a dark-integrated circular avatar
- * (62px outer ring + 46px inner circle with 2px #080B12 border, ZERO white cartoon stickers)
- * + deep #0A0F1C bottom percentage pill.
- */
+/** Keep the progress arc and the independently selected employee portrait. */
 export const StudioOpenArcAvatar = memo(function StudioOpenArcAvatar({
   alias,
   avatarUrl,
@@ -249,11 +238,6 @@ export const StudioOpenArcAvatar = memo(function StudioOpenArcAvatar({
   );
   const arcColor = toneToColor(tone, P);
   const [gradStart, gradEnd] = toneToGradientPair(tone, P);
-  const avatarTheme = useMemo(() => pickStudioAvatarTheme(alias, P), [alias, P]);
-  const [imgError, setImgError] = useState(false);
-  const onImgError = useCallback(() => setImgError(true), []);
-  useEffect(() => { setImgError(false); }, [avatarUrl]);
-  const showPhoto = !imgError && isUsableAvatarUri(avatarUrl);
   // 46px inner portrait on 62px ring, scaled cleanly for smaller/larger rings
   const innerSize = Math.max(20, Math.min(geom.innerAvatarSize, Math.round(size * 0.742)));
 
@@ -314,70 +298,8 @@ export const StudioOpenArcAvatar = memo(function StudioOpenArcAvatar({
           </G>
         </Svg>
 
-        {/* Dark-integrated circular avatar: real photo with dark vignette OR deep dark gradient emblem */}
-        <View
-          style={{
-            width: innerSize,
-            height: innerSize,
-            borderRadius: radius.pill,
-            borderWidth: 2,
-            borderColor: P.canvasBg,
-            backgroundColor: avatarTheme.bg,
-            alignItems: 'center',
-            justifyContent: 'center',
-            overflow: 'hidden',
-            opacity: isFaulted ? 0.42 : 1,
-            ...(Platform.OS === 'web'
-              ? ({
-                backgroundImage: `radial-gradient(circle at 32% 28%, ${avatarTheme.bg}, ${avatarTheme.bgEnd})`,
-                boxShadow: `inset 0 0 0 1px ${avatarTheme.ring}`,
-              } as any)
-              : null),
-          }}
-        >
-          <Text
-            fixedSize
-            style={{
-              color: avatarTheme.text,
-              fontSize: Math.max(11, Math.round(innerSize * 0.39)),
-              fontWeight: '600',
-              letterSpacing: 0.4,
-            }}
-          >
-            {aliasInitial(alias)}
-          </Text>
-          {showPhoto ? (
-            <>
-              <Image
-                source={{ uri: avatarUrl! }}
-                onError={onImgError}
-                style={{
-                  position: 'absolute',
-                  top: 0,
-                  left: 0,
-                  width: innerSize,
-                  height: innerSize,
-                  borderRadius: radius.pill,
-                }}
-              />
-              {/* Subtle dark edge vignette so real photos melt into #080B12 */}
-              <View
-                pointerEvents="none"
-                style={{
-                  position: 'absolute',
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  borderRadius: radius.pill,
-                  backgroundColor: P.mode === 'light' ? 'transparent' : 'rgba(8, 11, 18, 0.14)',
-                  ...(Platform.OS === 'web'
-                    ? ({ boxShadow: P.mode === 'light' ? 'none' : 'inset 0 0 8px rgba(8, 11, 18, 0.55)' } as any)
-                    : null),
-                }}
-              />
-            </>
-          ) : null}
+        <View style={{ opacity: isFaulted ? .42 : 1 }}>
+          <StudioPortrait alias={alias} avatarUrl={avatarUrl} size={innerSize - 4} />
         </View>
       </View>
 
@@ -498,7 +420,7 @@ const LeftHubCard = memo(function LeftHubCard({
 
       <View style={{ alignItems: 'center', gap: 3, width: '100%', paddingTop: hub.mergePulse ? (compact ? 26 : 22) : 6 }}>
         <StudioOpenArcAvatar
-          alias={studioMemberLabel(hub.node.member)}
+          alias={hub.node.member.alias}
           avatarUrl={hub.node.member.avatarUrl}
           size={compact ? 66 : 78}
           strokeWidth={4.5}
@@ -656,7 +578,7 @@ const SpecialistNodeTile = memo(function SpecialistNodeTile({
 
       <View style={{ position: 'relative', alignItems: 'center' }}>
         <StudioOpenArcAvatar
-          alias={shortName ?? studioMemberLabel(node.member)}
+          alias={node.member.alias}
           avatarUrl={node.member.avatarUrl}
           size={portrait}
           strokeWidth={compact ? 2.8 : 3.5}
