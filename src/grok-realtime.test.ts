@@ -151,6 +151,20 @@ for (const early of [true, false]) {
   await assert.rejects(f.up);
   assert.equal(f.state().closed, true);
 }
+{
+  const f = fixture();
+  f.receive({ type: 'session.updated', session: { turn_detection: { type: null }, audio: {
+    input: { format: { type: 'audio/pcm', rate: 16000 } }, output: { format: { type: 'audio/pcm', rate: 24000 } },
+  } } });
+  await f.up;
+  f.receive({ type: 'session.updated', session: { turn_detection: { type: 'server_vad' } } });
+  assert.equal(f.state().lost, 1);
+}
+for (const audio of [{ input: { format: { type: 'audio/pcmu' } } }, { output: { format: { rate: 8000 } } }]) {
+  const f = fixture();
+  f.receive({ type: 'session.updated', session: { audio } });
+  await assert.rejects(f.up);
+}
 for (const reason of ['permission', 'malformed', 'socket']) {
   const f = fixture(), session = await f.ready();
   const answer = session.announce('ok', f.ctl.signal, () => {});

@@ -11,7 +11,8 @@ export interface CallSpeaker {
   drained(): Promise<void>;
   clear(): void;
 }
-export type VoiceProgress = 'none' | 'submitted' | 'queued' | 'working' | 'completed' | 'failed' | 'stopped' | 'unconfirmed';
+export type VoiceProgress = 'none' | 'submitted' | 'queued' | 'working' | 'starting' | 'analyzing' |
+  'using_tools' | 'responding' | 'completed' | 'failed' | 'stopped' | 'unconfirmed';
 export type GrokTurn = {
   heard(text: string): void;
   caption(text: string): void;
@@ -38,6 +39,21 @@ type Options = {
   speaker: CallSpeaker; current(): boolean; lost(): void;
   dial?(url: string, protocols: string[]): Wire;
 };
+type AudioSettings = { format?: { type?: string; rate?: number } };
+type SessionAck = { turn_detection?: { type?: string | null } | null;
+  audio?: { input?: AudioSettings; output?: AudioSettings } };
+
+// Manual turns have one owner. A server VAD or a codec substitution would
+// double-submit turns or play bytes at the wrong pitch on the active route.
+function acceptsAudio(session?: SessionAck) {
+  const matches = (settings: AudioSettings | undefined, rate: number) => {
+    const format = settings?.format;
+    return (!format || ((!format.type || format.type === 'audio/pcm') && (format.rate == null || format.rate === rate)));
+  };
+  return !!session && (session.turn_detection == null || session.turn_detection.type === null) &&
+    matches(session.audio?.input, 16000) && matches(session.audio?.output, OUTPUT_RATE);
+}
+
 type Tool = { name: string; args: string };
 type Round = {
   complete(error?: Error): void;
@@ -239,13 +255,14 @@ export function connectGrokVoice(opts: Options): Promise<GrokVoice> {
       request(round);
     }
     function message(m: {
-      type?: string; session?: { turn_detection?: unknown }; response?: { id?: string; status?: string };
+      type?: string; session?: SessionAck; response?: { id?: string; status?: string };
       response_id?: string; item_id?: string; call_id?: string; name?: string; arguments?: string;
       transcript?: string; delta?: string;
     }) {
       if (!current() || !m || m.type === 'error') return fail();
-      if (m.type === 'session.updated' && !ready) {
-        if (m.session?.turn_detection != null) return fail();
+      if (m.type === 'session.updated') {
+        if (!acceptsAudio(m.session)) return fail();
+        if (ready) return;
         ready = true;
         clearTimeout(timer);
         resolve({ listen, close, announce: (text, stop, playing) => respond(stop, playing, undefined, text) });
