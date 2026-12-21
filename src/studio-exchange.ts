@@ -58,26 +58,59 @@ export function exchangeLabels(frame: ProjectedPanorama3DFrame, exchange: Featur
     occupied.push({ x: t.labelX, y: t.labelY, half: t.team.displayLabel.length * 7 + 20, pad: 13 });
   }
   type Marker = { left: number; top: number; width: number; x: number; y: number; end: number; name: string };
-  const labels: Marker[] = [];
-  for (const person of [exchange.from, exchange.to]) {
+  // Scan the actual gaps rather than trying fixed side offsets. At the
+  // same y every label expands all obstacles by the same width, so one
+  // left-to-right sort serves both people.
+  occupied.sort((a, b) => (a.x - a.half) - (b.x - b.half));
+  const route = frame.arcs.find(a => a.id === exchange.edgeId)?.points;
+  function candidates(person: Panorama3DStar) {
     const anchor = frame.stars.find(s => s.star === person);
     if (!anchor) return [];
     const width = Math.min(164, 28 + Array.from(person.displayName).reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 14 : 9), 0));
-    const sign = anchor.x < frame.width / 2 ? -1 : 1;
-    let match: Marker | undefined;
-    outer: for (const dy of [-36, 36, -59, 59, -81, 81, -107, 107]) {
-      for (const dx of [sign, -sign, 0, sign * .56, -sign * .56]) {
-        const y = anchor.y + dy;
-        const x = anchor.x + dx * (width / 2 + 22);
-        if (x < 12 + width / 2 || x > frame.width - 12 - width / 2 || y < 70 || y > frame.height - 100) continue;
-        if (occupied.some(b => Math.abs(b.x - x) < b.half + width / 2 && Math.abs(b.y - y) < b.pad + 16)) continue;
-        occupied.push({ x, y, half: width / 2 + 4, pad: 16 });
-        match = { left: x - width / 2, top: y - 14, width, x: anchor.x, y: anchor.y, end: x - dx * (width / 2 - 6), name: person.displayName };
-        break outer;
+    const { x, y } = anchor;
+    const options: (Marker & { cost: number })[] = [];
+    for (let dy = -200; dy <= 200; dy += 8) {
+      const center = y + dy;
+      if (center < 70 || center > frame.height - 100) continue;
+      const gap = (start: number, stop: number) => {
+        if (stop - start < width) return;
+        const left = Math.max(start, Math.min(stop - width, x - width / 2));
+        const end = Math.max(left + 9, Math.min(left + width - 9, x));
+        const distance = Math.hypot(end - x, dy);
+        if (distance > 200) return;
+        // Favour a short, slightly offset leader so it doesn't sit on a star.
+        const crossesFlow = route?.some(p => p.x >= left - 5 && p.x <= left + width + 5 && Math.abs(p.y - center) < 20);
+        const cost = distance + Math.abs(left + width / 2 - x) * .12
+          + Math.max(0, 40 - Math.abs(dy)) * .65 + (crossesFlow ? 90 : 0);
+        options.push({ left, top: center - 14, width, x, y, end, name: person.displayName, cost });
+      };
+      let start = 12;
+      for (const box of occupied) {
+        if (Math.abs(box.y - center) >= box.pad + 16) continue;
+        gap(start, box.x - box.half);
+        start = Math.max(start, box.x + box.half);
       }
+      gap(start, frame.width - 12);
     }
-    if (!match) return [];
-    labels.push(match);
+    return options.sort((a, b) => a.cost - b.cost);
+  }
+
+  // Pick both positions together. A greedy first choice may consume the
+  // second employee's only space, particularly inside the same department.
+  const from = candidates(exchange.from);
+  const to = candidates(exchange.to);
+  let best = Infinity;
+  let labels: Marker[] = [];
+  for (const a of from) {
+    if (a.cost >= best) break;
+    for (const b of to) {
+      const total = a.cost + b.cost;
+      if (total >= best) break;
+      if (Math.abs(a.top - b.top) < 32 && a.left < b.left + b.width + 6 && b.left < a.left + a.width + 6) continue;
+      labels = [a, b];
+      best = total;
+      break;
+    }
   }
   return labels;
 }

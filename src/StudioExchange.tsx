@@ -29,19 +29,24 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
   const names = [from, to];
   const open = () => onOpen(from.nodeId, to.nodeId);
   return <>
-    {labels.map(({ left, top, width: w, x, y, end, name }, i) => (
-      <View key={i} pointerEvents="box-none" style={{ position: 'absolute', left, top, width: w, height: 28 }}>
-        <Svg pointerEvents="none" width={w + 68} height={250} style={{ position: 'absolute', left: -34, top: -111 }}>
-          <Path d={`M ${x - left + 34} ${y - top + 111} L ${end - left + 34} 125`} stroke={color} strokeWidth={1.2} strokeOpacity={.7} />
-        </Svg>
-        <Pressable testID={`panorama-exchange-${i}`} accessibilityRole="button" onPress={open}
-          style={{ flex: 1, gap: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-            borderRadius: radius.pill, backgroundColor: P.cardBg, borderColor: color + 'A6', borderWidth: 1, paddingHorizontal: 5 }}>
-          <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: color }} />
-          <Text fixedSize numberOfLines={1} style={{ fontSize: 13, color: P.textBright, flexShrink: 1, fontWeight: '600' }}>{name}</Text>
-        </Pressable>
-      </View>
-    ))}
+    {labels.map(({ left, top, width: w, x, y, end, name }, i) => {
+      const lineLeft = Math.min(x, end) - 2;
+      const lineTop = Math.min(y, top + 14) - 2;
+      return (
+        <View key={i} pointerEvents="box-none" style={{ position: 'absolute', left, top, width: w, height: 28 }}>
+          <Svg pointerEvents="none" width={Math.abs(x - end) + 4} height={Math.abs(y - top - 14) + 4}
+            style={{ position: 'absolute', left: lineLeft - left, top: lineTop - top }}>
+            <Path d={`M ${x - lineLeft} ${y - lineTop} L ${end - lineLeft} ${top + 14 - lineTop}`} stroke={color} strokeWidth={1.2} strokeOpacity={.7} />
+          </Svg>
+          <Pressable testID={`panorama-exchange-${i}`} accessibilityRole="button" onPress={open}
+            style={{ flex: 1, gap: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+              borderRadius: radius.pill, backgroundColor: P.cardBg, borderColor: color + 'A6', borderWidth: 1, paddingHorizontal: 5 }}>
+            <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: color }} />
+            <Text fixedSize numberOfLines={1} style={{ fontSize: 13, color: P.textBright, flexShrink: 1, fontWeight: '600' }}>{name}</Text>
+          </Pressable>
+        </View>
+      );
+    })}
     <Pressable testID="panorama-exchange" accessibilityRole="button"
       accessibilityState={{ expanded: selected }}
       accessibilityLabel={selected ? t('studio.pairClose') : `${from.displayName} → ${to.displayName} · ${phase} · ${item.summary}`}
