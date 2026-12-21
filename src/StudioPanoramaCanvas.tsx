@@ -408,21 +408,21 @@ function renderObservatoryCanvas2D(
               : s.domainTint;
       const lead = s.gradeRank >= 3;
       const active = s.visualStatus === 'working' || s.visualStatus === 'fault';
-      const glowMult = lead ? 6.3 : isHot || active ? 5.4 : s.isUngrouped ? 3.1 : 3.6;
+      const glowMult = lead ? 4.2 : isHot || active ? 4.4 : s.isUngrouped ? 2.5 : 3.15;
       const gr = drawR * glowMult;
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = effAlpha * (lead || active || isHot ? 0.96 : 0.66);
+      ctx.globalAlpha = effAlpha * (lead || active || isHot ? 0.79 : 0.54);
       ctx.drawImage(sprites[spriteKey], ps.x - gr, ps.y - gr, gr * 2, gr * 2);
       if (lead || isHot) {
         ctx.globalAlpha = effAlpha * (lead ? 0.82 : 0.62);
         ctx.fillStyle = starCoreColor(s.visualStatus, s.domainTint);
-        glint(ctx, ps.x, ps.y, Math.min(24, drawR * (s.gradeRank === 4 ? 4.1 : 3.3)));
+        glint(ctx, ps.x, ps.y, Math.min(17, drawR * (s.gradeRank === 4 ? 3.2 : 2.7)));
       }
       ctx.restore();
       const phase = lightPhase(s.nodeId);
       if (effAlpha > 0.30 && (phase < 0.08 || isHot || lead || active)) {
-        lights.push({ x: ps.x, y: ps.y, r: Math.min(27, drawR * (lead ? 4.3 : 3.9)), phase,
+        lights.push({ x: ps.x, y: ps.y, r: Math.min(17, drawR * (lead ? 3.1 : 3.4)), phase,
           color: starCoreColor(s.visualStatus, s.domainTint), alpha: effAlpha });
       }
     }
@@ -443,7 +443,7 @@ function renderObservatoryCanvas2D(
       ctx.strokeStyle = '#6EE7B7';
       ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.arc(ps.x, ps.y, drawR + 4, 0, Math.PI * 2);
+      ctx.arc(ps.x, ps.y, drawR + (frame.zoomStage === 'out' ? 2.5 : 4), 0, Math.PI * 2);
       ctx.stroke();
     }
     if (s.visualStatus === 'offline') {
@@ -479,16 +479,19 @@ function renderObservatoryCanvas2D(
     if ((selActive || isFilterHighlight) && !domHot) alpha = 0.34;
     else if (frame.focusedSubtreeTeamIds.size > 0 && !domHot) alpha = 1 - 0.66 * frame.lodT;
 
+    const nameFont = frame.domains.length > 6 && !domHot
+      ? '500 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
+      : '600 14.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     const nameStr = d.domain.name;
     const countStr = ` ${d.domain.count}`;
-    ctx.font = '600 14.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.font = nameFont;
     const wName = ctx.measureText(nameStr).width;
     ctx.font = '500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     const wCount = ctx.measureText(countStr).width;
     const startX = d.labelX - (wName + wCount) * 0.5;
 
     ctx.globalAlpha = Math.max(0.08, alpha);
-    ctx.font = '600 14.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.font = nameFont;
     ctx.fillStyle = domHot ? '#FFFFFF' : '#EBF2FC';
     ctx.textAlign = 'left';
     ctx.fillText(nameStr, startX, d.labelY);
@@ -1650,7 +1653,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
           </Text>
 
           {/* Commander + Grade Badge */}
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          {hoverSummary.commanderMember && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Text style={{ fontSize: 11, color: '#94A3B8' }}>{t('studio.v4.commander')}</Text>
             <Text numberOfLines={1} style={{ fontSize: 11.5, fontWeight: '600', color: '#E2E8F0', flexShrink: 1 }}>
               {hoverSummary.commanderName}
@@ -1672,7 +1675,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                 </View>
               );
             })()}
-          </View>
+          </View>}
 
           {/* Live Telemetry Row: Online / Working / Sub-squads / Active tasks & flows */}
           <View style={{ gap: 3, paddingTop: 2 }}>
@@ -1816,7 +1819,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             </View>
 
             {/* Commander Card inside Header */}
-            <Pressable
+            {drawerSummary.commanderMember && <Pressable
               testID="panorama-drawer-commander"
               accessibilityRole="button"
               onPress={() => {
@@ -1871,7 +1874,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   </View>
                 );
               })()}
-            </Pressable>
+            </Pressable>}
           </View>
 
           {/* Scrollable Body: Sub-squads, Active Tasks, Live Flows, Member Roster */}

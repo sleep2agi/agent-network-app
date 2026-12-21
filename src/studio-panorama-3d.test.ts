@@ -1,6 +1,6 @@
 // #6426 — Unit tests for Studio v4 Unified Observatory Prototype (studio-panorama-3d):
 //   1. Organic continuous galactic layout (583 stars, strict fixed D4>D3>D2>D1 radii, 0 silent-planet lines,
-//      dual-spiral ungrouped interstitial stream, homologous low-saturation tints, cross-dept arcs).
+//      individual ungrouped seats, homologous low-saturation tints, cross-dept arcs).
 //   2. Hover focus (isHoverOnly subtree highlight) + buildPanoramaClusterSummary metadata for float-card & drawer.
 //   3. Click Fly-In camera centering + 3-stage Semantic Zoom ('out' -> 'mid' -> 'in') + zero-overlap member labels.
 import assert from 'node:assert/strict';
@@ -184,6 +184,14 @@ await test('v4 continuous galactic layout preserves 583 stars, strict fixed D4>D
     height: 560,
   });
   assert.equal(frame.zoomStage, 'out');
+  for (const p of frame.stars.filter(s => s.star.isUngrouped)) {
+    const hit = hitTestPanorama3D(frame, p.x, p.y);
+    assert(hit?.kind === 'star' && hit.star.star.nodeId === p.star.nodeId, 'outer seats stay individually selectable');
+  }
+  for (const t of frame.teams.filter(t => t.showLabel)) {
+    const hit = hitTestPanorama3D(frame, t.labelX, t.labelY);
+    assert(hit?.kind === 'team' && hit.team.team.id === t.team.id, 'subteam names open the matching team');
+  }
   const person = scene.stars.find(star => star.isUngrouped)!;
   const camera = computeFocusCameraForStar(scene, { ...PANORAMA_3D_HOME_CAMERA, zoom: 1.65 }, person, 1120, 560);
   const focused = projectPanorama3DFrame({ scene, camera, width: 1120, height: 560 });
@@ -354,6 +362,42 @@ await test('light follows each projected event from sender to recipient without 
   assert(phases.every(p => p >= 0 && p < 1));
   assert.deepEqual(phases, members.map(m => lightPhase(m.nodeId)));
   assert.equal(new Set(phases.map(p => Math.floor(p * 12))).size, 12);
+});
+
+await test('a short desktop keeps 504 people and 24 clickable names in the visible field', () => {
+  const { members, orgData } = build583Fixture();
+  orgData.departments = Array.from({ length: 24 }, (_, i) => ({
+    ...orgData.departments[0], id: 'g' + i, name: '制造团队', parent_id: null, sort: i,
+  }));
+  const people = members.slice(0, 504).map((m, i) => ({ ...m, departmentId: 'g' + (i % 24) }));
+  const scene = buildPanorama3DScene({ members: people, orgData });
+  const width = 909, height = 552;
+  const frame = projectPanorama3DFrame({ scene, width, height, camera: PANORAMA_3D_HOME_CAMERA });
+  const xs = frame.teams.map(t => t.x);
+  assert(Math.max(...xs) - Math.min(...xs) >= 0.7 * width);
+  assert.equal(new Set(frame.stars.map(s => s.star.nodeId)).size, people.length);
+  assert(frame.stars.every(s => s.x > 10 && s.x < width - 10 && s.y > 48 && s.y < height - 48));
+  assert.equal(frame.domains.filter(d => d.showLabel).length, 24);
+  for (const d of frame.domains) {
+    const hit = hitTestPanorama3D(frame, d.labelX, d.labelY);
+    assert(hit?.kind === 'team' && hit.team.team.id === d.domain.coreTeamId);
+  }
+});
+
+await test('parents without direct staff open their real subtree without inventing a D4 lead', () => {
+  const { members, orgData } = build583Fixture();
+  const people = members.filter(m => ['d-tmwork-fe', 'd-tmwork-be'].includes(m.departmentId ?? ''));
+  const scene = buildPanorama3DScene({ members: people, orgData });
+  assert.equal(scene.stars.length, people.length);
+  assert(!scene.stars.some(s => s.gradeRank === 4));
+  const frame = projectPanorama3DFrame({ scene, width: 924, height: 588, camera: PANORAMA_3D_HOME_CAMERA });
+  const root = frame.domains[0];
+  const hit = hitTestPanorama3D(frame, root.labelX, root.labelY);
+  assert(hit?.kind === 'team');
+  const details = buildPanoramaClusterSummary({ scene, frame, members: people, teamId: hit.team.team.id });
+  assert.equal(details?.totalCount, people.length);
+  assert.equal(details?.commanderMember, null);
+  assert.equal(details?.team.drillDeptId, 'd-tmai');
 });
 
 await test('a flat 50-team map keeps all 507 hit targets but drops overlapping headings', () => {

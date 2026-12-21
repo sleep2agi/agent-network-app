@@ -31,6 +31,7 @@ export interface StudioProjectBoardProps {
   selectedCardId: string | null;
   onSelectCard: (item: StudioRequirementItem | null) => void;
   rows: number;
+  onChangeRows?: (rows: 1 | 2) => void;
   width: number;
   expanded: boolean;
   anchor: number;
@@ -166,6 +167,7 @@ export default function StudioProjectBoard({
   selectedCardId,
   onSelectCard,
   rows,
+  onChangeRows,
   width,
   expanded,
   anchor,
@@ -275,6 +277,17 @@ export default function StudioProjectBoard({
             <PageButton forward disabled={current === pages - 1} onPress={() => onPageChange((current + 1) * perPage)} />
           </View>
         ) : null}
+        {onChangeRows && (
+          <Pressable testID="studio-board-rows" accessibilityRole="button" accessibilityState={{ expanded: rows === 2 }}
+            accessibilityLabel={t(rows === 1 ? 'studio.boardShowTwoRows' : 'studio.boardShowOneRow')}
+            onPress={() => onChangeRows(rows === 1 ? 2 : 1)}
+            style={({ pressed }) => ({
+              width: 30, height: 30, alignItems: 'center', justifyContent: 'center',
+              borderRadius: radius.item, backgroundColor: pressed ? P.blueSoft : 'transparent',
+            })}>
+            <Ionicons size={16} name={rows === 1 ? 'chevron-up' : 'chevron-down'} color={P.textSecondary} />
+          </Pressable>
+        )}
       </View>
       {visibleItems.length === 0 ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>

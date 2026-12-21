@@ -181,7 +181,19 @@ try {
   await page.evaluate(() => window.__anetLayoutSweep.setScreen({ name: 'studio' }));
   // #6414: All-network default lands on Panorama with one-click fallback to Classic view.
   await page.getByTestId('studio-panorama-canvas').waitFor();
+  await item('board-rows').waitFor();
+  const firstPage = page.locator('[data-testid^="studio-req-"]');
+  assert.equal(await firstPage.count(), 5);
+  await item('next').click();
+  const firstOnSecond = await firstPage.first().getAttribute('data-testid');
+  await item('board-rows').click();
+  assert.equal(await firstPage.count(), 10);
+  await page.getByTestId(firstOnSecond).waitFor();
+  await item('board-rows').click();
+  assert.equal(await firstPage.first().getAttribute('data-testid'), firstOnSecond);
+  await item('previous').click();
   await item('view-classic').click();
+  assert.equal(await item('board-rows').count(), 0);
   await item('overview-node-n_0').waitFor();
   await item('req-r0').waitFor();
   await page.evaluate(() => document.fonts.ready);
