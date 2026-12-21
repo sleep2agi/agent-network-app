@@ -1,11 +1,16 @@
 import { requireOptionalNativeModule } from 'expo';
 import { Platform } from 'react-native';
 import { base64ToBytes } from '../../src/sha256';
-import { float32ToInt16 } from '../../src/voice-wav';
+import { callSpeaker } from '../../src/call-speaker';
+import { bytesToBase64, float32ToInt16 } from '../../src/voice-wav';
 
 interface CallAudio {
   start(id: string): Promise<{ input: string; output: string; unsupported?: boolean }>;
+  startRealtime(id: string): ReturnType<CallAudio['start']>;
+  playPcm(id: string, seq: number, pcm: string): Promise<void>;
+  clearPcm(id: string): Promise<void>;
   stop(id: string): Promise<void>;
+  addListener(name: 'onCallPlayed', listener: (event: { id: string; seq: number }) => void): { remove(): void };
   addListener(name: 'onCallSamples', listener: (buf: { id: string; pcm: string; rate: number; echoCancellation?: boolean }) => void): { remove(): void };
   addListener(name: 'onCallEnded', listener: (event: { id: string }) => void): { remove(): void };
 }
@@ -14,11 +19,13 @@ const android = Platform.OS === 'android';
 const capture = Platform.OS === 'ios' || android ? requireOptionalNativeModule<CallAudio>('AnetCallAudio') : null;
 export const iosCallAvailable = !android && !!capture;
 export const androidCallAvailable = android && !!capture;
+export const nativeCallPlaybackAvailable = typeof capture?.startRealtime === 'function' &&
+  typeof capture?.playPcm === 'function' && typeof capture?.clearPcm === 'function';
 let nextId = 0;
 
-export function openNativeCall(onData: (samples: Int16Array, rate: number, echoCancellation: boolean) => void, onEnded: () => void) {
+export function openNativeCall(onData: (samples: Int16Array, rate: number, echoCancellation: boolean) => void, onEnded: () => void, realtime = false) {
   const stream = capture;
-  if (!stream) throw Error('call_audio_unavailable');
+  if (!stream || (realtime && !nativeCallPlaybackAvailable)) throw Error('call_audio_unavailable');
   const id = String(++nextId);
   let stopped = false;
   const data = stream.addListener('onCallSamples', buf => {
@@ -31,11 +38,37 @@ export function openNativeCall(onData: (samples: Int16Array, rate: number, echoC
   const ended = stream.addListener('onCallEnded', e => {
     if (e.id === id && !stopped) onEnded();
   });
+  let nextSeq = 0;
+  const queued = new Map<number, () => void>();
+  const played = realtime ? stream.addListener('onCallPlayed', event => {
+    if (event.id !== id || stopped) return;
+    const finish = queued.get(event.seq);
+    queued.delete(event.seq);
+    finish?.();
+  }) : null;
+  const speaker = realtime ? callSpeaker({
+    write(pcm, playing, complete) {
+      if (stopped) throw Error('call_ended');
+      const seq = ++nextSeq;
+      queued.set(seq, complete);
+      const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+      void stream.playPcm(id, seq, bytesToBase64(bytes)).then(() => {
+        if (!stopped && queued.has(seq)) playing();
+      }, () => { if (!stopped && queued.has(seq)) onEnded(); });
+    },
+    flush() {
+      queued.clear();
+      if (!stopped) void stream.clearPcm(id).catch(() => { if (!stopped) onEnded(); });
+    },
+  }, onEnded) : undefined;
   return {
-    ready: stream.start(id),
+    speaker,
+    ready: realtime ? stream.startRealtime(id) : stream.start(id),
     stop() {
       if (stopped) return;
       stopped = true;
+      speaker?.clear();
+      played?.remove();
       data.remove();
       ended.remove();
       void stream.stop(id).catch(() => {});

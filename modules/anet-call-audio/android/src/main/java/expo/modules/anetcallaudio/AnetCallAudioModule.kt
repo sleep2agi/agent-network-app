@@ -7,6 +7,7 @@ import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AudioEffect
 import android.util.Base64
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import kotlin.concurrent.thread
@@ -15,7 +16,10 @@ import kotlin.concurrent.thread
 // assume that requesting VOICE_COMMUNICATION actually enabled processing.
 class AnetCallAudioModule : Module() {
   private class Capture(val id: String, val mic: AudioRecord, val aec: AcousticEchoCanceler?) {
+    var output: CallPlayout? = null
+
     fun release() {
+      output?.clear(release = true)
       runCatching { mic.stop() }
       runCatching { aec?.release() }
       mic.release()
@@ -26,8 +30,17 @@ class AnetCallAudioModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("AnetCallAudio")
-    Events("onCallSamples", "onCallEnded")
-    AsyncFunction("start") { id: String -> start(id) }
+    Events("onCallSamples", "onCallEnded", "onCallPlayed")
+    AsyncFunction("start") { id: String -> start(id, false) }
+    AsyncFunction("startRealtime") { id: String -> start(id, true) }
+    AsyncFunction("playPcm") { id: String, seq: Int, data: String ->
+      val output = active?.takeIf { it.id == id }?.output ?: error("call_output_unavailable")
+      output.enqueue(seq, Base64.decode(data, Base64.NO_WRAP))
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("clearPcm") { id: String ->
+      active?.takeIf { it.id == id }?.output?.clear()
+      Unit
+    }.runOnQueue(Queues.MAIN)
     AsyncFunction("stop") { id: String -> stop(id) }
     OnActivityEntersBackground { stop(null) }
     OnDestroy { stop(null) }
@@ -37,7 +50,7 @@ class AnetCallAudioModule : Module() {
   // closed. If the device rejects this source, let JS use its Expo recorder.
   @SuppressLint("MissingPermission")
   @Synchronized
-  private fun start(id: String): Map<String, Any> {
+  private fun start(id: String, realtime: Boolean): Map<String, Any> {
     check(active == null && id.isNotEmpty())
     val fallback = mapOf("unsupported" to true)
     val rate = 16000
@@ -60,6 +73,12 @@ class AnetCallAudioModule : Module() {
     val call = Capture(id, mic, aec)
     val enabled = runCatching { aec?.setEnabled(true) == AudioEffect.SUCCESS }.getOrDefault(false)
     try {
+      if (realtime) {
+        call.output = CallPlayout(
+          { seq -> if (active === call) sendEvent("onCallPlayed", mapOf("id" to id, "seq" to seq)) },
+          { finish(call, true) }
+        )
+      }
       mic.startRecording()
       check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
       active = call

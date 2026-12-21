@@ -5,9 +5,11 @@ private enum CaptureError: Error { case unavailable, invalidFormat }
 final class CallCapture {
   private var active: String?
   private var engine: AVAudioEngine?
+  private var speaker: AVAudioPlayerNode?
+  private var generation = 0
   private var observers: [NSObjectProtocol] = []
 
-  func start(_ id: String, emit: @escaping (String, [String: Any?]) -> Void) throws -> [String: String] {
+  func start(_ id: String, realtime: Bool = false, emit: @escaping (String, [String: Any?]) -> Void) throws -> [String: String] {
     let session = AVAudioSession.sharedInstance()
     guard !id.isEmpty, active == nil, session.recordPermission == .granted,
           session.isInputAvailable else { throw CaptureError.unavailable }
@@ -49,6 +51,15 @@ final class CallCapture {
         }
       }
       engine = graph
+      if realtime {
+        guard let output = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1) else {
+          throw CaptureError.invalidFormat
+        }
+        let node = AVAudioPlayerNode()
+        graph.attach(node)
+        graph.connect(node, to: graph.mainMixerNode, format: output)
+        speaker = node
+      }
       try graph.start()
 
       let center = NotificationCenter.default
@@ -76,8 +87,41 @@ final class CallCapture {
     }
   }
 
+  // Use the same play-and-record engine as the mic. The player's mixer
+  // resamples to the current route. Report device playback, not scheduling.
+  func play(_ id: String, pcm: String, played: @escaping () -> Void) throws {
+    guard active == id, let player = speaker, engine?.isRunning == true,
+          let bytes = Data(base64Encoded: pcm), !bytes.isEmpty, bytes.count <= 196608, bytes.count % 2 == 0,
+          let audio = AVAudioPCMBuffer(pcmFormat: player.outputFormat(forBus: 0),
+                                       frameCapacity: AVAudioFrameCount(bytes.count / 2)),
+          let samples = audio.floatChannelData?[0] else { throw CaptureError.invalidFormat }
+    audio.frameLength = audio.frameCapacity
+    bytes.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+      for i in 0..<Int(audio.frameLength) {
+        let word = UInt16(raw[2 * i]) | UInt16(raw[2 * i + 1]) << 8
+        samples[i] = Float(Int16(bitPattern: word)) / 32768
+      }
+    }
+    let epoch = generation
+    player.scheduleBuffer(audio, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+      DispatchQueue.main.async { [weak self] in
+        guard self?.active == id, self?.generation == epoch else { return }
+        played()
+      }
+    }
+    if !player.isPlaying { player.play() }
+  }
+
+  func clear(_ id: String) {
+    guard active == id else { return }
+    generation += 1
+    speaker?.stop()
+  }
+
   func stop(_ id: String) {
     guard active == id else { return }
+    clear(id)
+    speaker = nil
     active = nil
     for observer in observers { NotificationCenter.default.removeObserver(observer) }
     observers.removeAll()
