@@ -49,6 +49,7 @@ export class CallSession {
   private quietUntil = 0;
   private lastReply = '';
   private replies: string[] = [];
+  private resumeReplies?: ReturnType<typeof setTimeout>;
   private grace?: ReturnType<typeof setTimeout>;
   private dispatch = 0;
   private atStart?: CallReceipt | null;
@@ -339,7 +340,8 @@ export class CallSession {
   }
 
   private playNext() {
-    if (this.closed || this.playback || this.view.pending || this.view.stopTarget || this.view.input !== 'listening') return;
+    if (this.closed || this.playback || this.resumeReplies || this.view.pending ||
+        this.view.stopTarget || this.view.input !== 'listening') return;
     const next = this.replies.shift();
     if (next) this.tell(next, true);
   }
@@ -367,6 +369,13 @@ export class CallSession {
     if (this.view.muted || this.view.input !== 'listening') return this.cut();
     this.tappedDuringPlayback = true;
     this.quietUntil = 0;
+    // Another result may already be queued. Give the mic time to detect
+    // speech before starting it, even on routes without echo cancellation.
+    clearTimeout(this.resumeReplies);
+    this.resumeReplies = setTimeout(() => {
+      this.resumeReplies = undefined;
+      this.playNext();
+    }, 1500);
     this.gate.reset();
     this.cut(false);
   }
@@ -422,6 +431,7 @@ export class CallSession {
     if (this.closed) return;
     this.closed = true;
     clearInterval(this.guard);
+    clearTimeout(this.resumeReplies);
     this.tasks.close();
     this.resetInput();
     this.cut();
