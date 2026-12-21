@@ -981,6 +981,8 @@ export default function StudioScreen({ cfg, externalAdapters, onSelectMember }: 
               )}
               {(wide ? !showOrg && boardItems.length > 0 : pane === 'board') && (
                 <StudioProjectBoard
+                  key={data.selectedOrgId}
+                  teamDock={wide && !isAllOrg && !data.externalSnapshot}
                   anchor={boardAnchor}
                   onPageChange={setBoardAnchor}
                   width={size.width - side}

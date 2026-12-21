@@ -2,7 +2,7 @@
 import { memo, useMemo, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { Ionicons } from './icons';
-import { studioBoardPage } from './studio-layout';
+import { studioBoardPage, studioTeamBoard } from './studio-layout';
 import { useTranslation } from './i18n-react';
 import './i18n-studio';
 import {
@@ -22,6 +22,7 @@ const W = P.workspace;
 
 export interface StudioProjectBoardProps {
   testID?: string;
+  teamDock?: boolean;
   orgName: string;
   items: readonly StudioRequirementItem[];
   externalSnapshot: StudioExternalSnapshot | null;
@@ -36,6 +37,20 @@ export interface StudioProjectBoardProps {
   expanded: boolean;
   anchor: number;
   onPageChange: (index: number) => void;
+}
+
+function boardMeta(item: StudioRequirementItem) {
+  const isDone = item.column === 'done';
+  const isDoing = item.column === 'doing';
+  const isP0 = isP0Priority(item.priority);
+  const statusColor = isDone ? W.success : isDoing ? W.accent : W.secondary;
+  const statusKey = isDone
+    ? 'studio.boardStatusDone'
+    : isDoing
+      ? 'studio.boardStatusDoing'
+      : 'studio.boardStatusTodo';
+  const codeText = item.code || (typeof item.seq === 'number' ? `#${item.seq}` : item.id.slice(0, 6).toUpperCase());
+  return { isDone, isDoing, isP0, statusColor, statusKey, codeText } as const;
 }
 
 const BoardCard = memo(function BoardCard({
@@ -54,24 +69,15 @@ const BoardCard = memo(function BoardCard({
   const { t } = useTranslation();
   const spacious = height >= 140;
   const detail = height >= 158 ? item.groupName || (item.ownerLabel ? item.evidence : null) : null;
-  const isDone = item.column === 'done';
-  const isDoing = item.column === 'doing';
-  const isP0 = isP0Priority(item.priority);
-  const statusColor = isDone ? W.success : isDoing ? W.accent : W.secondary;
-  const statusKey = isDone
-    ? 'studio.boardStatusDone'
-    : isDoing
-      ? 'studio.boardStatusDoing'
-      : 'studio.boardStatusTodo';
+  const { isDone, isDoing, isP0, statusColor, statusKey, codeText } = boardMeta(item);
   const cardBg = selected ? P.cardElevatedBg : P.cardBg;
   const borderColor = selected ? W.activeBorder : P.borderSubtle;
-  const codeText = item.code || (typeof item.seq === 'number' ? `#${item.seq}` : item.id.slice(0, 6).toUpperCase());
 
   return (
     <Pressable
       testID={`studio-req-${item.id}`}
       accessibilityRole="button"
-      accessibilityState={{ selected }}
+      accessibilityState={{ selected }} aria-pressed={selected}
       onPress={onPress}
       style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
         width,
@@ -158,6 +164,7 @@ const BoardCard = memo(function BoardCard({
 
 export default function StudioProjectBoard({
   testID = 'studio-board-zone',
+  teamDock = false,
   orgName,
   items,
   externalSnapshot,
@@ -185,9 +192,13 @@ export default function StudioProjectBoard({
   );
   // In tab mode use the full height, keeping the selected card on the same page as the docked board.
   const [gridHeight, setGridHeight] = useState(0);
+  const [showFilters, setShowFilters] = useState(false);
+  const dock = teamDock && !expanded ? studioTeamBoard(width, rows, items.length) : null;
+  const single = dock?.inline ?? false;
+  const inline = single && !showFilters && filter === 'all';
   const count = expanded
     ? Math.min(5, Math.max(gridHeight >= 160 ? 2 : 1, Math.floor((gridHeight + 8) / 160)))
-    : rows;
+    : dock?.rows ?? rows;
   const cardHeight = expanded ? Math.max(76, Math.min(180, Math.floor((gridHeight + 8) / count) - 8)) : 76;
   const { current, pages, perPage, cardWidth } = studioBoardPage(width, count, filtered.length, anchor);
   const visibleItems = filtered.slice(current * perPage, (current + 1) * perPage);
@@ -200,11 +211,68 @@ export default function StudioProjectBoard({
     { id: 'done', label: t('studio.boardFilterDone', { count: counts.done }) },
   ];
 
+  const toggle = single && (
+    <Pressable testID="studio-board-toggle" accessibilityRole="button" accessibilityState={{ expanded: !inline }} aria-expanded={!inline}
+      accessibilityLabel={t(inline ? 'studio.boardExpand' : 'studio.boardCollapse')}
+      onPress={() => {
+        if (!inline && filter !== 'all') onFilterChange('all');
+        setShowFilters(inline);
+      }}
+      style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
+        flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32, paddingHorizontal: 8,
+        borderRadius: radius.item, backgroundColor: pressed || hovered || focused ? P.cardHoverBg : 'transparent',
+      })}>
+      {inline && <Text fixedSize style={{ color: W.label, fontSize: 13, fontWeight: '600' }}>{t('studio.boardTab')}</Text>}
+      <Ionicons name={inline ? 'chevron-up' : 'chevron-down'} size={16} color={W.secondary} />
+    </Pressable>
+  );
+  if (inline) {
+    const item = items[0];
+    const selected = selectedCardId === item.id;
+    const { isDone, isDoing, isP0, statusColor, statusKey, codeText } = boardMeta(item);
+    return (
+      <View testID={testID} style={{
+        height: 54, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 10,
+        borderTopWidth: 1, borderTopColor: P.border, backgroundColor: W.surface,
+      }}>
+        {toggle}
+        <View style={{ width: 1, height: 18, backgroundColor: W.line }} />
+        {!visibleItems.length ? (
+          <Text numberOfLines={1} style={{ flex: 1, color: W.secondary, fontSize: 12 }}>{t('studio.boardEmpty')}</Text>
+        ) : (
+          <Pressable testID={`studio-req-${item.id}`} accessibilityRole="button" accessibilityState={{ selected }} aria-pressed={selected}
+            onPress={() => onSelectCard(selected ? null : item)}
+            style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
+              flex: 1, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, height: 38, gap: 10,
+              borderRadius: radius.item, borderWidth: 1, borderColor: selected || focused ? W.activeBorder : 'transparent',
+              backgroundColor: pressed || hovered || selected ? P.cardHoverBg : 'transparent',
+            })}>
+            <Text fixedSize numberOfLines={1} style={{ color: W.secondary, fontSize: 12, maxWidth: '14%' }}>
+              {codeText}
+            </Text>
+            {isP0 && <Text fixedSize style={{ color: W.attention, fontSize: 11 }}>{t('studio.boardPriorityP0')}</Text>}
+            <Text fixedSize numberOfLines={1} style={{ flex: 1, color: P.text, fontSize: 13, fontWeight: '600' }}>{item.title}</Text>
+            {item.ownerLabel && <Text fixedSize numberOfLines={1} style={{ color: W.secondary, fontSize: 12, maxWidth: '22%' }}>{item.ownerLabel}</Text>}
+            {item.evidence && width >= 760 && <Text fixedSize numberOfLines={1} style={{ color: W.secondary, fontSize: 12, maxWidth: '16%' }}>{item.evidence}</Text>}
+            {!isDone && item.progressMeasured && <Text fixedSize style={{ color: W.accent, fontSize: 12 }}>{item.progressPct}%</Text>}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+              <Ionicons name={isDone ? 'checkmark-circle-outline' : isDoing ? 'time-outline' : 'ellipse-outline'}
+                size={15} color={statusColor} />
+              <Text fixedSize style={{ color: isDone ? W.success : W.label, fontSize: 12 }}>
+                {t(statusKey)}
+              </Text>
+            </View>
+          </Pressable>
+        )}
+      </View>
+    );
+  }
+
   return (
     <View
       testID={testID}
       style={{
-        ...(expanded ? { flex: 1 } : { height: 58 + rows * 84 }),
+        ...(expanded ? { flex: 1 } : { height: 58 + count * 84 }),
         borderTopWidth: 1,
         borderTopColor: P.border,
         backgroundColor: W.surface,
@@ -277,6 +345,7 @@ export default function StudioProjectBoard({
             <PageButton forward disabled={current === pages - 1} onPress={() => onPageChange((current + 1) * perPage)} />
           </View>
         ) : null}
+        {toggle}
         {onChangeRows && (
           <Pressable testID="studio-board-rows" accessibilityRole="button" accessibilityState={{ expanded: rows === 2 }}
             accessibilityLabel={t(rows === 1 ? 'studio.boardShowTwoRows' : 'studio.boardShowOneRow')}

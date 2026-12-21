@@ -8,7 +8,7 @@ import type { OrgLiveFlowEvent } from './org-live-flow';
 import type { OrgData } from './org-model';
 import { cubicsIntersectInterior, isStrictMidpointHorizontalSCurve, makeStudioRouter, type SingleSpanCubic } from './studio-routing';
 import { studioStage } from './studio-stage';
-import { studioLaneTitle, studioLayout, studioOverview, studioBoardPage } from './studio-layout';
+import { studioLaneTitle, studioLayout, studioOverview, studioBoardPage, studioTeamBoard } from './studio-layout';
 import {
   type StudioCanvasNode,
   STUDIO_DIM_OPACITY,
@@ -566,6 +566,12 @@ test('the board includes all matching cards and never wraps a partial column', (
   assert.equal(studioBoardPage(807, 2, 495, 0).perPage, 10);
   assert.equal(studioBoardPage(1678, 2, 10, 0).perPage, 10);
   assert.equal(studioBoardPage(770, 1, 0, 2).current, 0);
+  assert.deepEqual(studioTeamBoard(1320, 2, 1), { rows: 1, inline: true });
+  assert.deepEqual(studioTeamBoard(548, 2, 1), { rows: 1, inline: false });
+  assert.deepEqual(studioTeamBoard(1320, 2, 5), { rows: 1, inline: false });
+  assert.equal(studioTeamBoard(1320, 2, 6).rows, 2);
+  assert.equal(studioTeamBoard(620, 2, 4).rows, 2);
+  assert.equal(studioTeamBoard(620, 1, 4).rows, 1);
 });
 
 test('same-row handoffs avoid the person in between and an adjacent output card in either direction', () => {
@@ -810,4 +816,4 @@ test('#6349 DAG left-to-right layering routes all default-visible MES & ANet han
   );
 });
 
-console.log(`${passed}/13 studio canvas model tests passed`);
+console.log(`${passed}/14 studio canvas model tests passed`);

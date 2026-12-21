@@ -65,6 +65,13 @@ export function studioOverview(topology: StudioTopologyLayout, targetId?: string
   };
 }
 
+// Size a docked team board by its unfiltered contents. A filter or a search
+// must not move the map underneath the pointer while the user types.
+export function studioTeamBoard(width: number, rows: number, total: number) {
+  const { columns } = studioBoardPage(width, 1, total, 0);
+  return { rows: total <= columns ? 1 : rows, inline: total === 1 && width >= 580 };
+}
+
 // 12px insets and 8px gaps. Floor fractional widths so Windows display scaling
 // cannot push the last column onto an invisible third row.
 export function studioBoardPage(width: number, rows: number, length: number, anchor: number) {
