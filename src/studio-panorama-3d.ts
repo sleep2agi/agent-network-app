@@ -1,10 +1,6 @@
-// #6426 — Studio v4 Unified Observatory Prototype:
-//   1. Organic Continuous Galactic Starfield (eliminates segregated blocks; homologous low-saturation
-//      deep-space palette + subtle far-field cosmetic stardust + cross-dept live collaboration arcs).
-//   2. Unwavering Baselines: 0 nebula blobs, 0 orbital rings, 0 ellipse boxes, strict fixed grade radii
-//      (D4 > D3 > D2 > D1; all D1 100% uniform), silent planets 0 lines (only live interactions glow).
-//   3. Hover / Touch Highlight (~38% gentle background dim) + Cluster Summary metadata for float-card.
-//   4. Click 450ms Smooth Fly-In + Continuous 3-Stage Semantic Zoom (Out -> Mid -> In) + Dept Drawer data.
+// Studio panorama. Each point corresponds to one employee.
+// Grade sets point size. Live handoffs are distinct from reporting lines.
+// Projection and hit testing share the positions used by both renderers.
 import type { OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
 import { edgeDelivery, hubHandoff, hubReturn, uncoveredEdges } from './studio-flow-direction';
 import type { Department, OrgData } from './org-model';
@@ -462,6 +458,44 @@ function buildCamera3D(cam: Panorama3DCamera, width: number, height: number): Ca
   };
 }
 
+// Leave the lead in the centre. Allocate the other seats in proportion
+// to circumference, rotating each team independently of activity.
+function panoramaSeats(count: number, rx: number, ry: number, rotation = 0) {
+  const seats = [{ x: 0, y: 0 }];
+  const rings = Math.max(1, Math.round(Math.sqrt(count / 4)));
+  for (let k = 1; k <= rings; k++) {
+    const end = 1 + Math.round((count - 1) * k * (k + 1) / (rings * (rings + 1)));
+    const n = end - seats.length;
+    for (let i = 0; i < n; i++) {
+      const phase = rotation + (i + (k % 2) * 0.5) * Math.PI * 2 / n;
+      // Spread neighbours near the ends of the long axis.
+      const angle = phase + 0.16 * Math.sin(2 * phase);
+      seats.push({ x: rx * k / rings * Math.cos(angle), y: ry * k / rings * Math.sin(angle) });
+    }
+  }
+  return seats;
+}
+
+// A flat roster has no parent branches to follow. Stagger the rows,
+// taper the ends and fill from the centre so names fit above each group.
+function flatTeamCentres(count: number): Vec3[] {
+  const rows = Math.round(Math.sqrt(count * 0.9));
+  const seats: Vec3[] = [];
+  const weights = Array.from({ length: rows }, (_, i) => 1 - 0.32 * ((i * 2 / (rows - 1) - 1) ** 2));
+  const total = weights.reduce((sum, n) => sum + n, 0);
+  let target = 0;
+  for (let row = 0; row < rows; row++) {
+    target += weights[row] * count / total;
+    const n = Math.round(target) - seats.length;
+    for (let col = 0; col < n; col++) {
+      const x = (n === 1 ? 0 : 2 * col / (n - 1) - 1) * 1.18 * weights[row];
+      const y = (1 - 2 * row / (rows - 1)) * 0.59;
+      seats.push({ x, y: y + 0.04 * (x * x - 0.5), z: 0.02 });
+    }
+  }
+  return seats.sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y));
+}
+
 interface RawOrgBucket {
   id: string;
   name: string;
@@ -666,7 +700,8 @@ function resolve3LevelOrgBuckets(
   for (const b of buckets.values()) {
     b.members.sort((a, z) => stableKey(a).localeCompare(stableKey(z)));
   }
-  return [...buckets.values()].filter(b => b.members.length > 0 || !b.isDomainCore);
+  // A parent can have children without directly assigned employees.
+  return [...buckets.values()];
 }
 
 export function buildPanorama3DScene(input: {
@@ -680,7 +715,7 @@ export function buildPanorama3DScene(input: {
   const ungroupedLabel = input.ungroupedLabel?.trim() || '未分组';
   const rawBuckets = resolve3LevelOrgBuckets(input.members, input.orgData, ungroupedLabel);
   const ungroupedBucket = rawBuckets.find(b => b.isUngrouped) ?? null;
-  const groupedBuckets = rawBuckets.filter(b => !b.isUngrouped && b.members.length > 0);
+  const groupedBuckets = rawBuckets.filter(b => !b.isUngrouped);
 
   // Build parent -> child bucket tree for exact subtree metrics
   const childBucketsByParent = new Map<string, RawOrgBucket[]>();
@@ -755,6 +790,8 @@ export function buildPanorama3DScene(input: {
     { corePos: { x: 0.14, y: -0.36, z: 0.04 }, tint: 'periwinkle' },
   ];
 
+  const flatSeats = domainGroups.size > 6 && groupedBuckets.every(b => b.isDomainCore)
+    ? flatTeamCentres(domainGroups.size) : null;
   const domains: Panorama3DDomainInfo[] = majorGroups.map((g, idx) => {
     const sc = streamCores[idx] ?? {
       corePos: { x: Math.cos(idx * 2.2) * 0.52, y: Math.sin(idx * 2.2) * 0.34, z: 0.02 },
@@ -768,7 +805,7 @@ export function buildPanorama3DScene(input: {
       faultCount: g.fault,
       tint: sc.tint,
       commanderNodeId: null,
-      commanderPos: { ...sc.corePos },
+      commanderPos: flatSeats?.[idx] ?? { ...sc.corePos },
       coreTeamId: null,
       teamIds: g.buckets.map(b => b.id),
     };
@@ -880,6 +917,7 @@ export function buildPanorama3DScene(input: {
 
     const mCount = sorted.length;
     const teamStars: Panorama3DStar[] = [];
+    const orbits = bucket.isDomainCore ? panoramaSeats(mCount, clusterR * 1.12, clusterR * 0.74, hashUnit(bucket.id) * Math.PI * 2) : null;
     const GOLDEN_ANGLE = 2.399963229728653;
 
     for (let k = 0; k < mCount; k++) {
@@ -901,21 +939,18 @@ export function buildPanorama3DScene(input: {
         lx = 0;
         ly = 0;
         lz = 0.02;
+      } else if (orbits) {
+        lx = orbits[k].x;
+        ly = orbits[k].y;
+        lz = (u3 - 0.5) * clusterR * 0.42;
       } else {
         // Organic dense-core -> airy-fringe planetary scatter (breaks stiff circular rims!)
         const orbitFrac = (k - 0.30) / Math.max(1, mCount - 1);
-        const minOrbit = bucket.isDomainCore ? 0.50 : gradeRank >= 2 ? 0.36 : 0.42;
-        const maxOrbit = bucket.isDomainCore ? 1.12 : gradeRank >= 2 ? 0.68 : 1.16;
+        const minOrbit = gradeRank >= 2 ? 0.36 : 0.42;
+        const maxOrbit = gradeRank >= 2 ? 0.68 : 1.16;
         const radialFeather = 0.80 + u1 * 0.38;
         const rn = (minOrbit + Math.pow(orbitFrac, 0.64) * (maxOrbit - minOrbit)) * radialFeather;
-        let ang = k * GOLDEN_ANGLE + (u2 - 0.5) * 0.62;
-        if (bucket.isDomainCore) {
-          const sinA = Math.sin(ang);
-          const cosA = Math.cos(ang);
-          if (sinA > 0.54 && Math.abs(cosA) < 0.70) {
-            ang = cosA >= 0 ? 0.36 : Math.PI - 0.36;
-          }
-        }
+        const ang = k * GOLDEN_ANGLE + (u2 - 0.5) * 0.62;
         lx = Math.cos(ang) * clusterR * rn;
         ly = Math.sin(ang) * clusterR * rn * 0.90;
         lz = (u3 - 0.5) * clusterR * 0.42;
@@ -1140,21 +1175,8 @@ export function buildPanorama3DScene(input: {
       }
     }
 
-    if (!domain.commanderNodeId) {
-      const domStars = stars
-        .filter(s => s.domainId === domain.id)
-        .sort((a, b) => b.gradeRank - a.gradeRank || a.alias.localeCompare(b.alias));
-      const apex = domStars[0];
-      if (apex) {
-        apex.gradeRank = 4;
-        apex.gradeLabel = 'D4';
-        apex.baseRadius = PANORAMA_GRADE_RADIUS[4];
-        apex.isSunAnchor = true;
-        domain.commanderNodeId = apex.nodeId;
-        domain.commanderPos = { ...apex.pos };
-      }
-    }
-
+    // An empty parent still has a clickable name. Do not promote one
+    // of its children's employees or manufacture a reporting line.
     if (domain.commanderNodeId) {
       for (let idx = 0; idx < l2Teams.length; idx++) {
         const l2Team = l2Teams[idx];
@@ -1173,8 +1195,8 @@ export function buildPanorama3DScene(input: {
   }
 
   for (let i = 0; i < microGroups.length; i++) {
-    const b = microGroups[i].buckets[0];
-    pushTeamStarSystem(b, null, { x: 0.76 + i * 0.16, y: -0.52, z: 0.01 }, 0.035, 'micro');
+    const b = microGroups[i].buckets.find(t => t.members.length)!;
+    pushTeamStarSystem(b, null, flatSeats?.[majorGroups.length + i] ?? { x: 0.76 + i * 0.16, y: -0.52, z: 0.01 }, 0.035, 'micro');
   }
 
   // Global force-guided relaxation across ALL star-systems simultaneously:
@@ -1246,64 +1268,45 @@ export function buildPanorama3DScene(input: {
     }
   }
 
-  // Organic Continuous Galactic Halo & Interstitial Stream for `未分组 285`:
-  // Instead of banishing ungrouped nodes to a rectangular wall, flow them along dual logarithmic spiral
-  // arms + soft interstitial channels around the star-systems so the entire cosmos forms ONE continuous star-sea!
+  // Keep employee spacing and team membership intact when there is room
+  // to spread branches out. Keep space for unassigned people at the edge.
+  if (teams.length > 6) {
+    const left = Math.min(...teams.map(t => t.pos.x));
+    const right = Math.max(...teams.map(t => t.pos.x));
+    const spread = flatSeats ? 1 : Math.min(1.3, 2.32 / Math.max(0.1, right - left));
+    for (const t of teams) {
+      const x = (t.pos.x - (left + right) / 2) * spread;
+      const y = t.pos.y;
+      const margin = t.clusterRadius * 1.2;
+      const scale = ungroupedBucket ? Math.max(1, Math.cbrt(
+        (Math.abs(x) / (1.30 - margin)) ** 3 + (Math.abs(y) / (0.65 - margin)) ** 3,
+      )) : 1;
+      shiftTeam(t, x / scale - t.pos.x, y / scale - y);
+    }
+  }
+
+  // Keep unassigned people individually visible outside the teams. A
+  // staggered orbit keeps their hit targets distinct even with a large roster.
   const ungroupedCount = ungroupedBucket?.members.length ?? 0;
   if (ungroupedBucket) {
     const uMembers = ungroupedBucket.members;
-    const uN = Math.max(1, uMembers.length);
+    const lanes = Math.ceil(ungroupedCount / 150);
+    const solo = teams.length ? null : panoramaSeats(ungroupedCount, 1.4, 0.72);
     for (let i = 0; i < uMembers.length; i++) {
       const m = uMembers[i];
       const visualStatus = classifyPanoramaStatus(m);
       stats[visualStatus] += 1;
       const gradeRank = resolveMemberGrade(m);
-      const u1 = hashUnit(`${m.nodeId}:ux`);
-      const u2 = hashUnit(`${m.nodeId}:uy`);
-      const u3 = hashUnit(`${m.nodeId}:uz`);
-
-      let x = 0;
-      let y = 0;
-      let localDensityFade = 0.42;
-      for (let attempt = 0; attempt < 22; attempt++) {
-        const sA = hashUnit(`${m.nodeId}:sa:${attempt}`);
-        const sR = hashUnit(`${m.nodeId}:sr:${attempt}`);
-        // Dual galactic spiral stream + ambient field
-        const arm = (i + attempt) % 2;
-        const t = ((i / uN) + attempt * 0.17) % 1;
-        let cx: number;
-        let cy: number;
-        if (sA < 0.68) {
-          // Logarithmic dual-spiral galactic river sweeping diagonally from (-1.35, +0.48) through center to (+1.35, -0.45)
-          const spiralTheta = t * Math.PI * 2.15 + (arm === 0 ? 0.18 : Math.PI + 0.18);
-          const spiralR = 0.24 + Math.pow(t, 0.76) * 1.16;
-          const spread = (sR - 0.5) * (0.22 + t * 0.26);
-          cx = Math.cos(spiralTheta) * spiralR * 1.12 + Math.cos(spiralTheta + 1.57) * spread;
-          cy = Math.sin(spiralTheta) * spiralR * 0.66 + Math.sin(spiralTheta + 1.57) * spread * 0.75;
-          localDensityFade = Math.max(0.22, 0.56 - t * 0.24);
-        } else {
-          // Broad deep-space galactic field continuity
-          const ang = sA * Math.PI * 2 * 3.1;
-          const rad = 0.35 + Math.pow(sR, 0.72) * 1.18;
-          cx = Math.cos(ang) * rad * 1.18;
-          cy = Math.sin(ang) * rad * 0.68;
-          localDensityFade = 0.26 + (1 - sR) * 0.20;
-        }
-
-        // Respect a soft inner core margin around each star-system's Sun (so teams stay legible while borders blend naturally!)
-        const insideTeamCore = teams.some(tm => Math.hypot(cx - tm.pos.x, cy - tm.pos.y) < tm.clusterRadius * 1.04 + 0.038);
-        const inLegendZone = cx < -0.32 && cy < -0.73;
-        const inTopBar = cx > 0.32 && cy > 0.73;
-        if (!insideTeamCore && !inLegendZone && !inTopBar && Math.abs(cx) <= 1.54 && Math.abs(cy) <= 0.88) {
-          x = cx;
-          y = cy;
-          break;
-        }
-        x = cx;
-        y = cy;
-      }
-      const z = (u3 - 0.5) * 0.36 - 0.08;
-      const edgeFade = localDensityFade * (0.76 + u1 * 0.28);
+      const lane = i % lanes;
+      const count = Math.ceil((ungroupedCount - lane) / lanes);
+      const phase = (Math.floor(i / lanes) + (lane % 2) * 0.5) * Math.PI * 2 / count;
+      const a = phase + 0.13 * Math.sin(phase * 2);
+      const inset = lane * Math.min(0.048, 0.12 / lanes);
+      const x = solo?.[i].x ?? Math.cos(a) * (1.46 - inset) * (1 + 0.26 * Math.sin(a) ** 2);
+      const y = solo?.[i].y ?? Math.sin(a) * (0.76 - inset) * (1 + 0.26 * Math.cos(a) ** 2);
+      const z = -0.09;
+      const edgeFade = visualStatus === 'working' || visualStatus === 'fault' ? 1 : 0.72;
+      const u2 = hashUnit(`tint:${m.nodeId}`);
 
       stars.push({
         nodeId: m.nodeId,
@@ -1701,6 +1704,10 @@ export function projectPanorama3DFrame(input: {
   const priority = (d: ProjectedDomainHeader3D) => d.domain.teamIds.some(id => focusedSubtreeTeamIds.has(id)) ? 1 : 0;
   const ranked = [...domains].sort((a, b) => priority(b) - priority(a) || b.domain.count - a.domain.count);
   for (const d of ranked) {
+    if (d.domain.coreTeamId) {
+      const core = rawTeams.find(t => t.team.id === d.domain.coreTeamId);
+      if (core) d.labelY = d.sunY - core.r * 0.76 - 14;
+    }
     const box = {
       x: d.labelX,
       y: d.labelY,
@@ -1708,7 +1715,8 @@ export function projectPanorama3DFrame(input: {
       h: 24,
     };
     if (domains.length > 6 && !priority(d) && (
-      occupied.some(b => Math.abs(b.x - box.x) < (b.w + box.w) / 2 && Math.abs(b.y - box.y) < (b.h + box.h) / 2 + 15)
+      box.y < 16 || box.x < box.w / 2 || box.x + box.w / 2 > width
+      || occupied.some(b => Math.abs(b.x - box.x) < (b.w + box.w) / 2 && Math.abs(b.y - box.y) < (b.h + box.h) / 2 + 3)
       || stars.some(s => Math.abs(s.x - box.x) < box.w / 2 - 10 && Math.abs(s.y - box.y) < s.r + 6)
     )) {
       d.showLabel = false;
@@ -1721,7 +1729,7 @@ export function projectPanorama3DFrame(input: {
       occupied.push({ x: ps.x, y: ps.y, w: ps.r * 2 + 14, h: ps.r * 2 + 12 });
     } else if (ps.star.gradeRank === 2) {
       occupied.push({ x: ps.x, y: ps.y, w: ps.r * 2 + 8, h: ps.r * 2 + 8 });
-    } else if (!ps.star.isUngrouped && ps.star.orgLevel === 3) {
+    } else {
       occupied.push({ x: ps.x, y: ps.y, w: ps.r * 2 + 3, h: ps.r * 2 + 3 });
     }
   }
@@ -1729,13 +1737,12 @@ export function projectPanorama3DFrame(input: {
     occupied.push({ x: td.x, y: td.y, w: td.r * 0.98, h: td.r * 0.98 });
   }
 
-  const ungroupedAnchorPr = projectSafe({ x: 0.34, y: 0.64, z: -0.05 });
-  const ungroupedCaption = input.scene.ungroupedCount > 0 && ungroupedAnchorPr && lodT < 0.55
+  const ungroupedCaption = input.scene.ungroupedCount > 0 && width >= 590 && zoomStage === 'out'
     ? {
         nameText: input.scene.ungroupedLabel,
         countText: String(input.scene.ungroupedCount),
-        x: Math.max(80, Math.min(width - 90, ungroupedAnchorPr.x)),
-        y: Math.max(54, Math.min(height - 36, ungroupedAnchorPr.y)),
+        x: 68,
+        y: 28,
       }
     : null;
   if (ungroupedCaption) {
@@ -1769,7 +1776,7 @@ export function projectPanorama3DFrame(input: {
   });
 
   for (const td of labelCandidates) {
-    if (td.team.isDomainCore) {
+    if (td.team.isDomainCore && td.team.domainId) {
       // L1 Domain Core is already titled cleanly by the L1 Domain Header right above its D4 Sun!
       td.showLabel = false;
       continue;
@@ -2036,7 +2043,21 @@ export function projectPanorama3DFrame(input: {
  * - At macro Zoom Out, hovering or clicking anywhere inside a star-system hits that star-system cleanly!
  */
 export function hitTestPanorama3D(frame: ProjectedPanorama3DFrame, x: number, y: number): Panorama3DHitResult {
-  if (frame.zoomStage !== 'out') {
+  // A visible name opens the same drawer as its team. At closer zoom,
+  // preserve employee-level taps and avoid picking an invisible label.
+  if (frame.zoomStage === 'out') {
+    for (const d of frame.domains) {
+      if (!d.showLabel || Math.abs(d.labelY - y) > 10) continue;
+      if (Math.abs(d.labelX - x) > estimateLabelWidth(`${d.domain.name} ${d.domain.count}`, 15) / 2 + 3) continue;
+      const team = frame.teams.find(t => t.team.id === d.domain.coreTeamId);
+      if (team) return { kind: 'team', team };
+    }
+    for (const t of frame.teams) {
+      if (!t.showLabel || Math.abs(t.labelY - y) > 9) continue;
+      const width = estimateLabelWidth(t.team.displayLabel, t.team.orgLevel === 3 ? 10 : 11.4);
+      if (Math.abs(t.labelX - x) <= width / 2 + 3) return { kind: 'team', team: t };
+    }
+  } else {
     let bestStar: ProjectedStar3D | null = null;
     let bestDist = Infinity;
     for (const ps of frame.stars) {
@@ -2245,7 +2266,7 @@ export function buildPanoramaClusterSummary(input: {
     return Boolean(matchId || matchAlias);
   });
 
-  const commanderMember = (tm.commanderNodeId ? memberById.get(tm.commanderNodeId) : null) ?? clusterMembers[0] ?? null;
+  const commanderMember = tm.commanderNodeId ? memberById.get(tm.commanderNodeId) ?? null : null;
 
   return {
     team: tm,
