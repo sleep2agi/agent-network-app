@@ -18,6 +18,7 @@ import {
   hitTestPanorama3D,
   projectPanorama3DFrame,
 } from './studio-panorama-3d';
+import { exchangeLabels, exchangePosition, featuredExchange } from './studio-exchange';
 import { lightPhase, tracePoint } from './studio-starlight';
 
 let passed = 0;
@@ -352,6 +353,34 @@ await test('click Fly-In centers star-system beside drawer, transitions through 
       assert.equal(overlapX && overlapY, false, `Member labels overlapped: ${a.nameText} vs ${b.nameText}`);
     }
   }
+});
+
+await test('featured work uses actual sender direction, readable room and current employee identities', () => {
+  const { members, orgData, events } = build583Fixture();
+  const scene = buildPanorama3DScene({ members, orgData, liveFlowEvents: events });
+  const frame = projectPanorama3DFrame({ scene, width: 1410, height: 764, camera: PANORAMA_3D_HOME_CAMERA });
+  const now = Date.parse('2026-12-19T09:49:00Z');
+  const exchange = featuredExchange(frame, events, now);
+  assert(exchange);
+  assert.equal(exchange.item.phase, 'delivery');
+  assert.equal(exchange.from.nodeId, events[1].to_node_id);
+  assert.equal(exchange.to.nodeId, events[1].from_node_id);
+  assert.equal(featuredExchange(frame, events, now + 900_000), undefined);
+  assert.equal(featuredExchange(frame, [{ ...events[1], from_node_id: null }], now), undefined);
+  assert.equal(featuredExchange(frame, [{ ...events[1], to_node_id: events[1].from_node_id }], now), undefined);
+  assert.equal(featuredExchange({ ...frame, arcs: [] }, events, now), undefined);
+  assert.equal(featuredExchange(frame, events, now - 3600_000), undefined);
+  const position = exchangePosition(frame);
+  assert(position);
+  const labels = exchangeLabels(frame, exchange);
+  assert([0, 2].includes(labels.length));
+  for (const l of labels) {
+    assert(!frame.stars.some(s => Math.abs(s.x - l.left - l.width / 2) < l.width / 2 + 10
+      && Math.abs(s.y - l.top - 14) < 24));
+  }
+  assert.equal(exchangePosition({ ...frame, width: 730 }), undefined);
+  const bottom = { ...frame.stars[0], x: frame.width / 2, y: frame.height - 22 };
+  assert.equal(exchangePosition({ ...frame, stars: [bottom] }), undefined);
 });
 
 await test('light follows each projected event from sender to recipient without altering star geometry', () => {

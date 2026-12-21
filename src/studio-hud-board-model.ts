@@ -52,7 +52,7 @@ export const FLOW_LABELS = {
 
 export type HandoffPhase = 'task' | 'seen' | 'reply' | 'delivery' | 'failed' | 'other';
 
-function handoffPhase(status: string, artifact: boolean, externalType = ''): HandoffPhase {
+export function handoffPhase(status: string, artifact: boolean, externalType = ''): HandoffPhase {
   const label = (status + ' ' + externalType).toLowerCase();
   if (/fail|fault|error|timeout|withdraw|cancel|replaced|expired|reject/.test(label)) return 'failed';
   if (artifact) return 'delivery';
@@ -302,7 +302,7 @@ function formatHourBucket(tsMs: number, offsetMinutes: number): string {
   return String(shifted.getUTCHours()).padStart(2, '0');
 }
 
-function formatShortTime(rawAt?: string | null, tzOffsetMinutes?: number): string {
+export function formatShortTime(rawAt?: string | null, tzOffsetMinutes?: number): string {
   if (!rawAt) return '';
   const ms = parseStudioTimestampMs(rawAt);
   if (Number.isFinite(ms)) {

@@ -1,5 +1,7 @@
 // #6414 (parent #6412, Hub #6417) — Pure interaction model & read-only permission-check client
 // for the Studio Panorama A/B star inspection flow (zero react-native imports).
+import { hubHandoff } from './studio-flow-direction';
+import { handoffPhase, parseStudioTimestampMs, type HandoffPhase } from './studio-hud-board-model';
 import { appFetch } from './app-fetch';
 import type { HubConfig } from './api';
 import type { OrgLiveDeliverable, OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
@@ -42,7 +44,8 @@ export interface PanoramaPairEventItem {
   id: string;
   direction: 'forward' | 'reverse';
   preview: string;
-  status: string;
+  request: string;
+  phase: HandoffPhase;
   at: string;
   deliverables: readonly OrgLiveDeliverable[];
 }
@@ -245,8 +248,12 @@ export function buildPanoramaPairSummary(
   const nodeB = byId.get(selection.nodeBId);
   if (!nodeA || !nodeB) return null;
 
-  const isNode = (star: PanoramaStarNode, id?: string | null, name?: string | null) =>
-    (id && id === star.nodeId) || (name && name.trim().toLowerCase() === star.alias.toLowerCase());
+  const isNode = (star: PanoramaStarNode, id?: string | null, name?: string | null) => {
+    if (id) return id === star.nodeId;
+    const alias = name?.trim().toLowerCase();
+    return !!alias && alias === star.alias.toLowerCase()
+      && !layout.stars.some(other => other.nodeId !== star.nodeId && other.alias.toLowerCase() === alias);
+  };
 
   let forwardCount = 0;
   let reverseCount = 0;
@@ -258,23 +265,28 @@ export function buildPanoramaPairSummary(
     const isFwd = isNode(nodeA, ev.from_node_id, ev.from_name) && isNode(nodeB, ev.to_node_id, ev.to_name);
     const isRev = isNode(nodeB, ev.from_node_id, ev.from_name) && isNode(nodeA, ev.to_node_id, ev.to_name);
     if (!isFwd && !isRev) continue;
-    const direction: 'forward' | 'reverse' = isFwd ? 'forward' : 'reverse';
+    // Aggregated Hub counts describe requests. For the actual exchange a
+    // reply travels the other way, even if the API kept the original pair.
     if (isFwd) forwardCount += 1;
     else reverseCount += 1;
-    const preview = (ev.reply_preview || ev.message_preview || '').trim();
+    const flow = hubHandoff(ev);
+    const direction = isFwd !== flow.returned ? 'forward' : 'reverse';
+    const request = (ev.message_preview || '').trim();
+    const preview = (flow.returned ? (ev.reply_preview || flow.result?.label || '') : request).trim();
     pairEvents.push({
       id: ev.task_id,
       direction,
       preview,
-      status: ev.status || 'running',
-      at: ev.created_at || '',
+      request: flow.returned ? request : '',
+      phase: handoffPhase(ev.status, flow.returned && !!flow.result),
+      at: ev.completed_at || ev.created_at || '',
       deliverables: ev.deliverables ?? [],
     });
     for (const deliv of ev.deliverables ?? []) {
       const label = (deliv.name || deliv.label || '').trim();
       if (!label) continue;
-      // Deliverable flows from executor (to_name) back to requester (from_name).
-      const fileDir: 'forward' | 'reverse' = isFwd ? 'reverse' : 'forward';
+      const returned = deliv.source ? deliv.source === 'reply' : flow.returned;
+      const fileDir = isFwd !== returned ? 'forward' : 'reverse';
       const fKey = `${fileDir}:${deliv.kind}:${label}`;
       if (seenFiles.has(fKey)) continue;
       seenFiles.add(fKey);
@@ -289,7 +301,7 @@ export function buildPanoramaPairSummary(
     if (isRev) reverseCount = Math.max(reverseCount, ed.count);
   }
 
-  pairEvents.sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
+  pairEvents.sort((a, b) => parseStudioTimestampMs(b.at) - parseStudioTimestampMs(a.at) || a.id.localeCompare(b.id));
   return {
     nodeA,
     nodeB,

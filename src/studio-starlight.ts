@@ -3,7 +3,7 @@
 import type { ProjectedArc3D } from './studio-panorama-3d';
 
 export interface Glint { x: number; y: number; r: number; phase: number; color: string; alpha: number }
-export interface Trace { arc: ProjectedArc3D; alpha: number; day?: boolean }
+export interface Trace { arc: ProjectedArc3D; alpha: number; day?: boolean; featured?: boolean }
 
 export function lightPhase(id: string): number {
   let h = 0;
@@ -37,9 +37,28 @@ export function glint(ctx: CanvasRenderingContext2D, x: number, y: number, r: nu
   ctx.fill();
 }
 
-function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day }: Trace, phase: number) {
+function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day, featured }: Trace, phase: number) {
   const color = arc.kind === 'delivery' ? (day ? '#D06612' : '#ffbf70') : (day ? '#1864D7' : '#42d5ff');
   const { x, y } = tracePoint(arc.points, phase);
+  // Keep the two ends of the highlighted exchange legible when motion is off.
+  if (featured) {
+    ctx.strokeStyle = color;
+    for (const [i, end] of [arc.points[0], arc.points[arc.points.length - 1]].entries()) {
+      const beat = i ? Math.max(0, phase - .72) / .28 : Math.min(1, phase / .28);
+      ctx.globalAlpha = alpha * .72;
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(end.x, end.y, 9, 0, Math.PI * 2);
+      ctx.stroke();
+      if (beat > 0 && beat < 1) {
+        ctx.globalAlpha = alpha * (1 - beat) * .8;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(end.x, end.y, 10 + beat * 14, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+  }
   // Fade before wrapping so a signal never appears to travel backwards.
   const strength = alpha * Math.min(1, phase * 10, (1 - phase) * 10);
   ctx.strokeStyle = color;
@@ -50,7 +69,7 @@ function drawTrace(ctx: CanvasRenderingContext2D, { arc, alpha, day }: Trace, ph
     const prev = tracePoint(arc.points, phase - i * 0.025);
     const f = 1 - i / 13;
     ctx.globalAlpha = strength * f * f;
-    ctx.lineWidth = 0.85 + 1.6 * f;
+    ctx.lineWidth = featured ? 1.1 + 2.8 * f : 0.85 + 1.6 * f;
     ctx.beginPath();
     ctx.moveTo(prev.x, prev.y);
     ctx.lineTo(next.x, next.y);
