@@ -361,7 +361,7 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
 const createStyles = () => StyleSheet.create({
   choice: { flexDirection: 'row', padding: 3, maxWidth: 354, borderRadius: radius.control },
   choiceItem: { flex: 1, flexDirection: 'row', gap: 6, justifyContent: 'center', alignItems: 'center',
-    minHeight: 44, borderRadius: radius.control - 2 },
+    minHeight: 44, borderRadius: radius.item },
   switchTrack: { width: 34, height: 20, borderRadius: radius.pill, padding: 2 },
   switchThumb: { width: 16, height: 16, borderRadius: radius.pill, backgroundColor: '#fff' },
   surface: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8, gap: 8 },
