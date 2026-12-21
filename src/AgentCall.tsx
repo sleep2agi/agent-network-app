@@ -48,6 +48,22 @@ function Timer({ since }: { since: number }) {
   return <Text style={[s.time, { color: colors.textSecondary }]}>{formatElapsed(now - since)}</Text>;
 }
 
+// The session owns the deadline. This indicator may remount on rotation.
+function SendProgress({ until }: { until: number }) {
+  const [left] = useState(() => new Animated.Value(1));
+  useEffect(() => {
+    const duration = Math.max(0, until - Date.now());
+    left.setValue(Math.min(1, duration / 1500));
+    const motion = Animated.timing(left, { toValue: 0, duration, useNativeDriver: false, isInteraction: false });
+    motion.start();
+    return () => motion.stop();
+  }, [left, until]);
+  return <Animated.View pointerEvents="none" testID="call-countdown" style={{
+    position: 'absolute', bottom: 0, left: 0, height: 2, backgroundColor: colors.accent,
+    width: left.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }),
+  }} />;
+}
+
 // RN Web maps this subscription to prefers-reduced-motion. Start still until
 // the platform has reported the preference, including on a newly opened call.
 function useCallMotion(speaking: boolean) {
@@ -100,6 +116,8 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
   const { t } = useTranslation();
   const c = useAgentCall(props);
   const { stage, live, session } = c;
+  const [beforeStart, setBeforeStart] = useState(false);
+  const manual = session ? live.manual : beforeStart;
   const { collapsed, onCollapse: collapse } = props;
   useImperativeHandle(props.endRef, () => c.end);
   const [{ width, height: panelHeight }, setPanelSize] = useState({ width: 0, height: 0 });
@@ -127,13 +145,14 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
     retaking && live.input !== 'recognizing' ? 'call.retaking' : micStatus;
   const stopping = !!live.stopTarget;
   const pending = !!live.pending && !stopping && live.input !== 'sending';
-  const held = !session?.canConfirm();
+  const draftOnly = !session?.canConfirm();
   const busy = live.input !== 'listening';
   const steerable = !!session?.tasks.controls(live.task);
   const canStop = steerable && !busy;
   const running = !!live.task && !live.task.terminal;
-  const hint = callHint(live, !held, steerable);
-  const action = t(live.followUp ? 'call.append' : 'call.send');
+  const append = !!session?.steerTarget();
+  const hint = callHint(live, !draftOnly, pending ? append : steerable);
+  const action = live.sendAt ? t(append ? 'call.appendNow' : 'call.sendNow') : t(append ? 'call.append' : 'call.send');
   const inlineHint = width >= 460 && !!hint;
   const showTranscript = !stopping && (pending || !!live.heard);
   // A multiline draft can leave less room than the window size suggests. Let the
@@ -144,8 +163,8 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
   // Drop redundant icons before shortening labels, keeping all targets 44pt.
   const actionWidth = beside ? 0 : (width - (width >= 460 ? 180 : 0) - (wide ? 54 : 0)) /
     Math.max(1, uiScale().fontMultiplier);
-  const editLabel = actionWidth >= 550 || (held && actionWidth >= 400) ||
-    ((held || actionWidth >= 370) && t('call.toDraftShort'));
+  const editLabel = actionWidth >= 550 || (draftOnly && actionWidth >= 400) ||
+    ((draftOnly || actionWidth >= 370) && t('call.toDraftShort'));
   const split = short && width >= (beside ? 640 : 460) && !!live.task && showTranscript;
   const compactText = beside || (split && width < 560);
   const route = live.device || (wide ? c.speech?.output : undefined);
@@ -153,6 +172,20 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
   const secondary = { color: colors.textSecondary };
   const chip = { backgroundColor: colors.tonalBg };
   const systemSettings = stage === 'unsupported' && (Platform.OS === 'ios' || Platform.OS === 'android');
+  const compactSetup = ready && short;
+  const about = t(ready && !c.speech?.canSend ? 'call.legacy' : ready && manual ? 'call.aboutManual' :
+    compactSetup ? 'call.aboutShort' : help, { name: props.alias });
+  const confirmation = c.speech?.canSend && (
+    <Pressable testID="call-manual" accessibilityRole="switch" accessibilityLabel={t('call.manual')}
+      accessibilityState={{ checked: manual }} aria-checked={manual} style={[s.tight, { minHeight: 44 }]}
+      onPress={() => { setBeforeStart(!manual); session?.setManual(!manual); }}>
+      <View style={[s.switchTrack, { backgroundColor: manual ? colors.solidBrand : colors.textMuted,
+        alignItems: manual ? 'flex-end' : 'flex-start' }]}>
+        <View style={s.switchThumb} />
+      </View>
+      <Text style={[s.label, foreground]}>{t(short || (running && actionWidth < 420) ? 'call.manualShort' : 'call.manual')}</Text>
+    </Pressable>
+  );
   const close = <Action id="close" title={t('chat.call.close')} tone="plain" icon="close-outline" onPress={c.end} />;
   const caption = <Text testID="call-caption" accessibilityLiveRegion="polite"
     style={[s.body, foreground, inlineHint && s.fill]}>{hint ? t(hint, { action }) : live.caption}</Text>;
@@ -165,22 +198,26 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
           beside && s.beside,
         ]]}>
       {stage !== 'live' ? <ScrollView keyboardShouldPersistTaps="handled" bounces={false}
-        contentContainerStyle={[s.surface, wide && s.wide, narrow && s.narrow]}>
+        contentContainerStyle={[s.surface, wide && s.wide, narrow && s.narrow, compactSetup && s.compact]}>
         <View style={s.row}>
-          <View style={[s.badge, chip]}>
-            <Ionicons name={setup ? 'mic-outline' : wait ? 'radio-outline' : 'call-outline'} size={20} color={colors.accent} />
-          </View>
-          <View style={s.fill}>
-            <Text style={[s.title, foreground]} numberOfLines={1} accessibilityLiveRegion="polite">
-              {ready ? props.alias : t(title)}
-            </Text>
-            {ready && <Text style={[s.meta, secondary]} numberOfLines={1}>{t('call.title')}</Text>}
-          </View>
+          {compactSetup ? <Text style={[s.body, foreground, s.fill]}>{about}</Text> : <>
+            <View style={[s.badge, chip]}>
+              <Ionicons name={setup ? 'mic-outline' : wait ? 'radio-outline' : 'call-outline'} size={20} color={colors.accent} />
+            </View>
+            <View style={s.fill}>
+              <Text style={[s.title, foreground]} numberOfLines={1} accessibilityLiveRegion="polite">
+                {ready ? props.alias : t(title)}
+              </Text>
+              {ready && <Text style={[s.meta, secondary]} numberOfLines={1}>{t('call.title')}</Text>}
+            </View>
+          </>}
           {close}
         </View>
-        {!wait && <View style={[s.intro, wide && s.indent]}>
-          <Text style={[s.body, secondary]}>{t(ready && !c.speech?.canSend ? 'call.legacy' : help, { name: props.alias })}</Text>
+        {!wait && <View style={[s.intro, wide && !short && s.indent]}>
+          {!compactSetup && <Text style={[s.body, secondary]}>{about}</Text>}
+          {ready && !short && confirmation}
           <View style={[s.actions, !ready && s.wrap]}>
+            {compactSetup && confirmation}
             {ready && <View style={[s.sources, s.fill]}>
               <Text numberOfLines={1} style={[s.meta, secondary, s.source]}>{t('call.input')} · {c.speech?.input}</Text>
               <Text numberOfLines={1} style={[s.meta, secondary, s.source]}>{t('call.output')} · {c.speech?.output}</Text>
@@ -190,7 +227,7 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
             {ready && props.onSettings && <Action id="settings" icon="options-outline" title={t('call.setup')} onPress={c.settings} />}
             <Action id={ready ? 'start' : setup && props.onSettings ? 'setup' : 'retry'} label tone="primary"
               icon={ready ? 'call' : setup && props.onSettings ? 'options-outline' : 'refresh'}
-              title={t(primary)} onPress={ready ? () => void c.start() : setup && props.onSettings ? c.settings : c.retry} />
+              title={t(primary)} onPress={ready ? () => void c.start(manual) : setup && props.onSettings ? c.settings : c.retry} />
           </View>
         </View>}
       </ScrollView> : <>
@@ -251,11 +288,12 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
               </View>}
               {showTranscript && <View testID="call-transcript"
                 style={[s.transcript, short && s.shortCard, beside && s.sideTranscript, split && s.fill, { backgroundColor: colors.card }]}>
-                {(!beside || held || !!live.heard) && <Text style={[s.meta, { color: colors.accent }]}>
+                {(!beside || draftOnly || !!live.heard) && <Text style={[s.meta, { color: colors.accent }]}>
                   {t(live.heard ? 'call.capturing' : retaking ? 'call.retakeOriginal' :
-                    held ? 'call.blocked' : live.followUp ? 'call.supplement' : 'call.next')}
+                    draftOnly ? 'call.blocked' : append ? 'call.supplement' : live.followUp !== undefined ? 'call.nextTask' : 'call.next')}
                 </Text>}
                 <Text style={[s.body, compactText && s.compactText, foreground]} selectable>{live.heard || live.pending}</Text>
+                {!!live.sendAt && !motion.reduced && <SendProgress until={live.sendAt} />}
               </View>}
             </View>}
             {live.playbackFailed && <Text accessibilityRole="alert" style={[s.meta, secondary]}>{t('call.playbackError')}</Text>}
@@ -273,15 +311,17 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
                   onPress={() => session?.cancelRetake()} />
               ) : pending ? <>
                 <Action id="discard" icon="close" tone="plain" title={t('call.discard')} onPress={() => session?.dismiss()} />
-                <Action id="edit" icon="create-outline" label={editLabel} textOnly={!!editLabel && !held && actionWidth < 405}
+                <Action id="edit" icon="create-outline" label={editLabel} textOnly={!!editLabel && !draftOnly && actionWidth < 405}
                   tone="plain" title={t('call.toDraft')} onPress={c.edit} />
                 <Action id="retake" icon="mic-outline" label={actionWidth < 310 ? t('call.retakeShort') : true}
                   tone="selected" textOnly={actionWidth < 430} title={t('call.retake')}
                   disabled={busy || live.muted} onPress={() => session?.retake()} />
-                {!held && <Action id="send" icon="arrow-up" label tone="primary" disabled={live.input !== 'listening'}
+                {!draftOnly && <Action id="send" icon="arrow-up" label tone="primary" disabled={live.input !== 'listening'}
                   title={action} onPress={() => void session?.confirm()} />}
               </> : <>
-                {!playing && <Action id="replay" label icon="play-outline" tone="plain" title={t('call.replay')} onPress={() => session?.replay()} />}
+                {confirmation}
+                {!playing && session?.canReplay && <Action id="replay" label={actionWidth >= 420} icon="play-outline"
+                  tone="plain" title={t('call.replay')} onPress={() => session.replay()} />}
                 {running && <Action id="status" icon="refresh-outline" label tone="plain"
                   title={t('call.status')} onPress={() => session?.status()} />}
                 {live.uncertain && !live.task && <Action id="status" icon="pulse-outline" label title={t('call.status')} onPress={() => session?.status()} />}
@@ -295,6 +335,8 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
 }
 
 const createStyles = () => StyleSheet.create({
+  switchTrack: { width: 34, height: 20, borderRadius: radius.pill, padding: 2 },
+  switchThumb: { width: 16, height: 16, borderRadius: radius.pill, backgroundColor: '#fff' },
   surface: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8, gap: 8 },
   task: { borderRadius: radius.control, borderWidth: StyleSheet.hairlineWidth, paddingLeft: 12, paddingRight: 6, paddingVertical: 7 },
   wide: { paddingHorizontal: 22, paddingVertical: 14 },

@@ -59,7 +59,17 @@ function fixture({ popout, theme, setup, denied, legacy }) {
     if (method === 'POST' && url.pathname === '/api/voice/tasks') {
       stats.send.push(JSON.parse(body));
       if (stats.lost) return { ok: false, __status: 503 };
+      if (stats.queue) return { ok: true, task_id: 'job-' + stats.send.length, queued: stats.send.length > 1 };
       return { ok: true, task_id: 'example-voice', voice_control_v1: true };
+    }
+    if (stats.queue && url.pathname.startsWith('/api/tasks/job-')) {
+      const index = Number(url.pathname.at(-1)) - 1;
+      const done = stats.completed > index;
+      return { task: { task_id: 'job-' + (index + 1), network_id: 'net-sweep', from_name: 'tester',
+        to_name: '示例-A', to_node_id: 'n_sweep_a', content: stats.send[index].task,
+        status: done ? 'replied' : index ? 'queued' : 'running',
+        consumed_at: !index || done ? new Date().toISOString() : undefined,
+        result: done ? (index ? '第二条已完成。' : '第一条已完成。') : undefined } };
     }
     if (method === 'POST' && url.pathname === '/api/voice/control') {
       stats.controls.push(JSON.parse(body));
@@ -86,7 +96,7 @@ function fixture({ popout, theme, setup, denied, legacy }) {
 }
 
 async function run(name, width, height, { mobile, popout, mac, theme = 'light', setup, denied, legacy, plus, english, reduced,
-  multiline = false, topInset = 0, fold, lost } = {}) {
+  multiline = false, topInset = 0, fold, lost, auto } = {}) {
   const agent = mac ? 'Macintosh; Intel Mac OS X 10_15_7' : 'Windows NT 10.0; Win64; x64';
   const context = await browser.newContext({
     viewport: { width, height }, locale: english ? 'en-US' : TEST_LOCALE, colorScheme: theme,
@@ -164,7 +174,12 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
       }
       await capture('consent');
       assert.equal(await page.evaluate(() => window.callTest.mic), 0);
+      if (!denied && !legacy) {
+        assert.equal(await id('call-manual').getAttribute('aria-checked'), 'false');
+        if (!auto) await id('call-manual').click();
+      }
       await id('call-start').click();
+      if (!denied) await id('call-hangup').waitFor();
       if (denied) {
         await panel.getByText('设备无法使用麦克风').waitFor();
         assert.equal(await id('call-hangup').count(), 0);
@@ -183,8 +198,73 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         await panel.getByText('通话已暂停').waitFor();
         await capture('paused');
         await id('call-close').click();
+      } else if (auto) {
+        const say = text => page.evaluate(text => { window.callTest.nextText = text; window.talk(); }, text);
+        const text = '呃，你看看现在整个项目的情况是什么样子啊？';
+        const next = '再说说今天还有哪些问题。';
+        const send = id('call-send');
+        const transcript = id('call-transcript');
+        await page.evaluate(queue => { window.callTest.queue = queue; }, auto === 'queue');
+        if (auto === 'undo') {
+          await say('撤回这句。');
+          await send.waitFor();
+          await id('call-discard').click();
+          await say('我要改口。');
+          await id('call-retake').click();
+          await page.waitForTimeout(1600);
+          await say('替换成第二句。');
+          await transcript.filter({ hasText: '替换成第二句' }).waitFor();
+          await say('不用发了。');
+          await transcript.waitFor({ state: 'detached' });
+        }
+        await say(text);
+        await send.getByText('立即发送').waitFor();
+        await controls('send', 'retake', 'discard', 'hangup');
+        assert.equal(await page.evaluate(() => window.callTest.send.length), 0);
+        await capture('grace');
+        if (auto === 'undo') {
+          await say(next);
+          await transcript.filter({ hasText: next }).waitFor();
+          assert.ok((await transcript.innerText()).includes(text));
+          await capture('combined');
+          await send.click();
+          await page.waitForFunction(() => window.callTest.send.length === 1, null, { timeout: 1200 });
+          await page.waitForTimeout(1650);
+        } else {
+          await page.waitForFunction(() => window.callTest.send.length === 1);
+          if (auto === 'steer') await id('call-stop-task').waitFor();
+          else await id('call-task').getByText('已接手', { exact: false }).waitFor();
+          await say(next);
+          await id('call-caption').filter({ hasText: auto === 'queue' ? '将排队发送' : '即将追加' }).waitFor();
+          await controls('send', 'discard', 'retake');
+          assert.ok(await send.isEnabled());
+          assert.doesNotMatch(await panel.innerText(), /未发送|请在聊天中确认/);
+          await capture('follow');
+          if (auto === 'steer') {
+            await page.waitForFunction(() => window.callTest.controls.length === 1);
+            assert.equal(await page.evaluate(() => window.callTest.controls[0].operation), 'steer');
+            assert.equal(await page.evaluate(() => window.callTest.controls[0].text), next);
+          } else {
+            await id('call-task').getByText(/已排队/).waitFor();
+            await capture('queued');
+            assert.deepEqual(await page.evaluate(() => window.callTest.spoken), []);
+            for (const count of [1, 2]) {
+              await page.evaluate(n => { window.callTest.completed = n; }, count);
+              await page.waitForFunction(n => window.callTest.spoken.length === n, count);
+              await capture('reply-' + count);
+              await page.evaluate(() => window.finishPlayback());
+            }
+            assert.equal(await id('call-task-subject').innerText(), next);
+          }
+        }
+        const trace = await page.evaluate(() => window.callTest);
+        assert.deepEqual(trace.spoken, auto === 'queue' ? ['第一条已完成。', '第二条已完成。'] : []);
+        assert.deepEqual(trace.send.map(r => r.task), auto === 'queue' ? [text, next] : [auto === 'undo' ? text + '\n' + next : text]);
+        assert.equal(new Set(trace.send.map(r => r.meta.client_request_id)).size, trace.send.length);
+        assert.equal(trace.controls.length, auto === 'steer' ? 1 : 0);
+        await id('call-hangup').click();
+        await page.waitForFunction(() => window.micTrack.readyState === 'ended');
       } else if (fold || lost) {
-        await id('call-cut').click();
         await page.evaluate(() => { window.originalTrack = window.micTrack; window.talk(); });
         const transcript = id('call-transcript');
         await id('call-send').waitFor();
@@ -220,7 +300,6 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         await id('call-send').click();
         if (fold) {
           await id('call-stop-task').waitFor();
-          await id('call-cut').click();
           await page.evaluate(() => { window.callTest.nextText = '只看最近三次。'; window.talk(); });
           await id('call-send').getByText('追加').waitFor();
           await checkFold(844, 390, '只看最近三次。', 1);
@@ -237,7 +316,6 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         await id('call-outcome').getByText(fold ? '已挂断，任务仍在进行' : '送达待核实', { exact: true }).waitFor();
         await capture('hangup');
       } else if (legacy) {
-        await id('call-cut').click();
         await page.evaluate(() => window.talk());
         await id('call-edit').waitFor();
         assert.equal(await id('call-send').count(), 0);
@@ -245,7 +323,7 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         await id('call-edit').click();
         await page.waitForFunction(() => window.micTrack.readyState === 'ended');
       } else {
-        await id('call-cut').click();
+        assert.equal(await id('call-manual').getAttribute('aria-checked'), 'true');
         await id('call-mic').click();
         await panel.getByText(tr('麦克风已静音', 'Mic muted')).waitFor();
         await id('call-mic').click();
@@ -253,14 +331,11 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         await id('call-send').waitFor();
         const caption = id('call-caption');
         const voiceHint = /确认发送|confirm send/i;
-        await caption.filter({ hasText: tr('核对后点', 'Review, then tap') }).waitFor();
-        assert.doesNotMatch(await caption.innerText(), voiceHint);
+        await caption.filter({ hasText: voiceHint }).waitFor();
         await controls('hangup', 'mic', 'speaker', 'cut', 'discard', 'edit', 'retake', 'send');
         assert.equal(await id('call-send').getAttribute('aria-label'), tr('发送指令', 'Send task'));
         assert.equal(await id('call-edit').getAttribute('title'), tr('结束通话并转草稿', 'End call and move to draft'));
-        if (reduced) assert.equal(await id('call-playback').evaluate(e => getComputedStyle(e).opacity), '1');
-        await page.evaluate(() => window.finishPlayback());
-        await caption.filter({ hasText: voiceHint }).waitFor();
+        assert.deepEqual(await page.evaluate(() => window.callTest.spoken), []);
         await id('call-mic').click();
         await caption.filter({ hasText: tr('已静音，点“发送指令”', 'Mic muted. Tap Send task') }).waitFor();
         assert.doesNotMatch(await caption.innerText(), voiceHint);
@@ -280,7 +355,7 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         const cut = await id('call-cut').boundingBox();
         assert.deepEqual([cut.width, cut.height], [44, 44]);
         const speaker = await id('call-speaker').getAttribute('aria-label');
-        await id('call-cut').click();
+        assert.equal(await id('call-cut').isDisabled(), true);
         await panel.getByText(tr('正在聆听', 'Listening')).waitFor();
         assert.equal(await id('call-speaker').getAttribute('aria-label'), speaker);
         assert.equal(await id('call-cut').isDisabled(), true);
@@ -324,6 +399,10 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         });
         await page.waitForFunction(() => window.callTest.spoken.includes('构建失败，签名证书过期。'));
         await capture('reply');
+        if (reduced) assert.equal(await id('call-playback').evaluate(e => getComputedStyle(e).opacity), '1');
+        await id('call-toggle').click();
+        await id('call-cut').click();
+        assert.equal(await id('call-speaker').getAttribute('aria-label'), speaker);
         await id('call-hangup').click();
         await page.waitForFunction(() => window.micTrack.readyState === 'ended');
         await id('call-outcome').getByText(tr('已挂断，回复已收到', 'Call ended. Reply received.')).waitFor();
@@ -342,11 +421,11 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
     if (!setup) assert.equal(await input.inputValue(), legacy ? draft + '\n检查最新一次 Mac 构建的日志。' : draft);
     const stats = await page.evaluate(() => window.callTest);
     assert.equal(stats.mic, setup ? 0 : denied ? 2 : 1);
-    assert.equal(stats.send.length, setup || denied || legacy ? 0 : 1);
+    assert.equal(stats.send.length, setup || denied || legacy ? 0 : auto === 'queue' ? 2 : 1);
     if (legacy) assert.equal(stats.controls.length, 0);
     if (lost) assert.equal(stats.controls.length, 0);
-    if (!setup && !denied && !legacy && !lost) {
-      assert.ok(stats.cancelled >= 1);
+    if (!setup && !denied && !legacy && !lost && !auto) {
+      if (!fold) assert.ok(stats.cancelled >= 1);
       assert.equal(stats.transcribed.length, fold ? 4 : 2);
       assert.ok(stats.transcribed.every(size => size > 20000));
       assert.equal(stats.controls.length, 1);
@@ -369,6 +448,9 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
 }
 
 try {
+  await run('auto-queue', 375, 812, { mobile: true, theme: 'dark', auto: 'queue' });
+  await run('auto-steer', 1280, 840, { auto: 'steer' });
+  await run('auto-undo', 700, 812, { mobile: true, auto: 'undo' });
   await run('windows', 1430, 890);
   await run('mac', 910, 610, { mac: true, theme: 'dark' });
   await run('windows-popout', 580, 620, { popout: true, setup: true });

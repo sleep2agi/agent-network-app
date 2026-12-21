@@ -260,7 +260,7 @@ export function useAgentCall(props: CallProps) {
     else if (!foreground && active.current) pause();
   }, [foreground, nodeId, stage]);
 
-  async function start() {
+  async function start(manual = false) {
     const data = ready.current;
     if (!data || stage !== 'ready' || !foreground || active.current) return;
     if (!data.speech.current()) { end(); return; }
@@ -275,6 +275,7 @@ export function useAgentCall(props: CallProps) {
     };
     active.current = call;
     await connectAudio(call).catch(() => {});
+    if (manual && call.session) call.session.setManual(true);
     if (generation !== counter.current || call.session) return;
     if (!chatForeground() || !data.speech.current()) pause();
     else owner.lost();

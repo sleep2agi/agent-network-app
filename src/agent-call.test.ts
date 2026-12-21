@@ -25,6 +25,13 @@ assert.equal(voiceConfirmationAllowed('检查完删除旧文件'), false);
 assert.equal(voiceConfirmationAllowed('请发布版本'), false);
 const task = { id: 'task', status: 'working', terminal: false };
 const review = { ...initialLive, pending: '检查最新一次构建。' };
+for (const cancel of ['不用发了', '不用发送了', '取消', "Don't send it.", 'Cancel']) {
+  assert.equal(callCommand(cancel), 'cancel');
+}
+const automatic = { ...review, pending: '呃，你看看现在整个项目的情况是什么样子啊？', sendAt: 1500 };
+assert.equal(callHint(automatic, true, false), 'call.willSend');
+assert.equal(callHint({ ...automatic, followUp: task }, true, false), 'call.willQueue');
+assert.equal(callHint({ ...automatic, followUp: task }, true, true), 'call.willAppend');
 assert.equal(callHint(review, true, false), 'call.confirmHint');
 assert.equal(callHint({ ...review, pending: '请发布版本' }, true, false), 'call.tapHint');
 assert.equal(callHint(review, false, false), undefined, 'keep the reason a submission is held');
@@ -111,7 +118,7 @@ const hooks = { issue: (key: string) => { issues.push(key); }, refresh: () => {}
 let writes = 0;
 const lost = new CallTasks(target, { ...transport, send: async () => { writes++; throw Error('lost'); } }, hooks);
 assert.equal(await lost.submit('one'), 'uncertain');
-assert.equal(await lost.submit('two'), 'busy');
+assert.equal(await lost.submit('one'), 'busy', 'do not duplicate a request whose response was lost');
 await lost.check();
 assert.equal(lost.current?.id, 'task');
 assert.equal(writes, 1);
@@ -139,7 +146,7 @@ const late = slow.submit('review');
 await Promise.resolve();
 await slow.check();
 assert.equal(polls, 0);
-assert.equal(await slow.submit('duplicate'), 'busy');
+assert.equal(await slow.submit('review'), 'busy', 'do not duplicate a send waiting for its acknowledgement');
 sent({ ok: true, task_id: 'task', voice_control_v1: true });
 assert.equal(await late, 'sent');
 await slow.check();

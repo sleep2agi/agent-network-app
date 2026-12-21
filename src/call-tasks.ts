@@ -1,17 +1,18 @@
-// The call owns exactly one pending action. The Hub owns the task after submit.
+// Each utterance has its own receipt. The Hub owns the task after submit.
 // A lost response triggers read-only reconciliation, never another send.
 import type { HubConfig, HubTask, SendTaskResponse } from './api';
 import { t } from './i18n';
 import { parseHubTime } from './time';
 import { type TaskDiagnostic, taskExecutionState } from './task-execution';
 import { isDefiniteSendRejection } from './send-failure-reason';
-import { spokenSummary } from './agent-call';
+import { callDelivery, spokenSummary, type CallDelivery } from './agent-call';
 
 export type CallTarget = { cfg: HubConfig; alias: string; nodeId: string };
 export type CallReceipt = {
   id: string;
   status: string;
   terminal: boolean;
+  delivery?: CallDelivery;
   turnId?: string;
   threadId?: string;
   time?: string;
@@ -59,7 +60,8 @@ export function readReceipt(task: HubTask, diagnostic: TaskDiagnostic | null): C
   const time = task.completed_at || task.stage_updated_at || task.consumed_at || task.runtime_submitted_at || task.created_at;
   const date = time && parseHubTime(time);
   return {
-    id: task.task_id!, status, terminal,
+    id: task.task_id!, status: task.status === 'queued' && !terminal ? t('call.queued') : status, terminal,
+    delivery: callDelivery(task, diagnostic),
     result: summary || undefined,
     time: date && Number.isFinite(date.getTime()) ? date.toTimeString().slice(0, 5) : undefined,
     ...(state === 'consumed' && task.turn_id && task.thread_id ? { turnId: task.turn_id, threadId: task.thread_id } : {}),
@@ -68,11 +70,62 @@ export function readReceipt(task: HubTask, diagnostic: TaskDiagnostic | null): C
 
 export type TaskEvents = {
   refresh(): void;
+  posting?(): void;
+  earlierReply?(text: string): void;
   receipt(row: CallReceipt, speak: boolean): void;
   issue(reason: 'declined' | 'changed' | 'uncertain' | 'noUpdate' | 'offline'): void;
 };
 
 export class CallTasks {
+  private active = new Set<CallRequest>();
+  private latest?: CallRequest;
+  private closed = false;
+
+  constructor(private target: CallTarget, private net: CallTransport, private events: TaskEvents) {}
+  get busy() { return this.active.size > 0; }
+  get current() { return this.latest?.current; }
+  controls(target?: CallReceipt) { return this.latest?.controls(target) ?? false; }
+  control(target: CallReceipt, op: 'steer' | 'interrupt', text = '') {
+    return this.latest?.control(target, op, text) ?? Promise.resolve('changed' as const);
+  }
+
+  async submit(text: string) {
+    if (this.closed || !text.trim() || [...this.active].some(r => r.unconfirmed === text)) return 'busy' as const;
+    // Late receipts may refresh chat and read the reply, but cannot replace
+    // the visible task, steer a different turn or change the hangup target.
+    const request: CallRequest = new CallRequest(this.target, this.net, {
+      refresh: this.events.refresh,
+      posting: () => { if (this.latest === request) this.events.posting?.(); },
+      issue: reason => { if (this.latest === request) this.events.issue(reason); },
+      receipt: (row, speak) => {
+        if (row.terminal) this.active.delete(request);
+        if (this.latest === request) this.events.receipt(row, speak);
+        else if (row.terminal && row.result) this.events.earlierReply?.(row.result);
+      },
+    });
+    this.latest = request;
+    this.active.add(request);
+    const result = await request.submit(text);
+    if (result === 'rejected') this.active.delete(request);
+    return result;
+  }
+
+  async check(announce = true) {
+    if (this.closed) return;
+    if (!this.latest) { if (announce) this.events.issue('noUpdate'); return; }
+    await Promise.all([...new Set([...this.active, this.latest])].map(r => r.check(announce && r === this.latest)));
+  }
+
+  close() {
+    this.closed = true;
+    for (const request of this.active) request.close();
+    this.active.clear();
+    this.latest?.close();
+  }
+}
+
+class CallRequest {
+  unconfirmed?: string;
   private request?: string;
   private closed = false;
   private timer?: ReturnType<typeof setTimeout>;
@@ -90,7 +143,7 @@ export class CallTasks {
 
   controls(target?: CallReceipt) {
     const task = this.receipt;
-    return !!target && !this.closed && this.canControl && !!this.net.control && this.busy &&
+    return !!target && !this.closed && !this.controlling && this.canControl && !!this.net.control && this.busy &&
       !!target.turnId && !!target.threadId && !!task && !task.terminal &&
       target.id === task.id && task.turnId === target.turnId && task.threadId === target.threadId;
   }
@@ -118,6 +171,7 @@ export class CallTasks {
   async submit(text: string): Promise<'sent' | 'rejected' | 'uncertain' | 'busy'> {
     if (this.closed || this.request || !text.trim()) return 'busy';
     const requestId = this.request = this.net.requestId();
+    this.unconfirmed = text;
     this.receipt = undefined;
     this.submitting = true;
     this.canControl = false;
@@ -132,6 +186,7 @@ export class CallTasks {
         return 'rejected';
       }
       posted = true;
+      this.events.posting?.();
       const ack = await this.net.send(text, requestId, node);
       if (this.closed) return 'sent';
       const to = ack.actual_to;
@@ -144,7 +199,9 @@ export class CallTasks {
       }
       if (!ack.ok || !ack.task_id) throw Error('no_receipt');
       this.canControl = ack.voice_control_v1 === true;
-      this.receipt = { id: ack.task_id, status: t(ack.queued ? 'call.queued' : 'call.accepted'), terminal: false };
+      this.unconfirmed = undefined;
+      this.receipt = { id: ack.task_id, status: t(ack.queued ? 'call.queued' : 'call.accepted'),
+        delivery: ack.queued ? 'queued' : 'submitted', terminal: false };
       this.events.receipt(this.receipt, true);
       this.events.refresh();
       this.schedule(550);
@@ -196,6 +253,7 @@ export class CallTasks {
         throw Error('receipt_unverified');
       }
       const next = this.receipt = readReceipt(task, lookup.diagnostic);
+      this.unconfirmed = undefined;
       this.misses = 0;
       if (next.terminal) this.request = undefined;
       this.events.receipt(next, this.ask || next.terminal || !prior);
