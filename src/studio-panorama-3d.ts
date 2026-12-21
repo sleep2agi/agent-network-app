@@ -1473,6 +1473,7 @@ export function projectPanorama3DFrame(input: {
   width: number;
   height: number;
   pulsePhase?: number;
+  docked?: boolean;
   requirements?: readonly StudioRequirementItem[];
 }): ProjectedPanorama3DFrame {
   const width = Math.max(320, Math.round(input.width));
@@ -1852,7 +1853,7 @@ export function projectPanorama3DFrame(input: {
       { x: 255, y: height - 24, w: 500, h: 40 },
       { x: width - 110, y: height - 24, w: 220, h: 40 },
     ];
-    if (focusedSubtreeTeamIds.size > 0 && width >= 680) {
+    if (!input.docked && focusedSubtreeTeamIds.size > 0 && width >= 680) {
       memberOccupied.push({ x: width - 156, y: height * 0.5, w: 316, h: height - 80 });
     }
     for (const d of domains) {
@@ -2227,7 +2228,8 @@ export function computeFlyInCameraForCluster(
 /** Build rich, deterministic summary payload for both the Hover Summary Float-Card & Department Detail Drawer. */
 export function buildPanoramaClusterSummary(input: {
   scene: Panorama3DScene;
-  frame: ProjectedPanorama3DFrame;
+  /** Only hover cards depend on the animated coordinates. */
+  frame?: ProjectedPanorama3DFrame;
   teamId: string;
   members: readonly StudioMember[];
   requirements?: readonly StudioRequirementItem[];
@@ -2235,7 +2237,7 @@ export function buildPanoramaClusterSummary(input: {
 }): PanoramaClusterSummary | null {
   const tm = input.scene.teams.find(t => t.id === input.teamId);
   if (!tm) return null;
-  const proj = input.frame.teams.find(pt => pt.team.id === tm.id);
+  const proj = input.frame?.teams.find(pt => pt.team.id === tm.id);
 
   const subtreeNodeSet = new Set(tm.subtreeNodeIds);
   const memberById = new Map(input.members.map(m => [m.nodeId, m]));
@@ -2270,8 +2272,8 @@ export function buildPanoramaClusterSummary(input: {
 
   return {
     team: tm,
-    anchorX: proj?.x ?? input.frame.stageCenter.x,
-    anchorY: proj?.y ?? input.frame.stageCenter.y,
+    anchorX: proj?.x ?? input.frame?.stageCenter.x ?? 0,
+    anchorY: proj?.y ?? input.frame?.stageCenter.y ?? 0,
     clusterR: proj?.r ?? 36,
     orgLevel: tm.orgLevel,
     displayName: sanitizeTeamDisplayName(tm.name),

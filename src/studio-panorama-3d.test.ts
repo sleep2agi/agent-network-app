@@ -262,6 +262,9 @@ await test('restrained single-system hover ("其他不用highlight") focuses ONL
   assert.equal(summary.parentDisplayName, 'TMAI');
   assert.equal(summary.commanderGrade, 'D3');
   assert.equal(summary.totalCount, 52);
+  const rail = buildPanoramaClusterSummary({ scene, teamId: 'd-tmwork', members, requirements, liveFlowEvents: events });
+  assert.deepEqual(rail?.members, summary.members, 'docked roster must be independent of camera animation');
+  assert.deepEqual(rail?.liveFlows, summary.liveFlows);
   assert.equal(summary.l3SubGroupCount, 2);
   assert.equal(summary.subTeams.length, 2);
   assert.equal(summary.activeTasks.length, 1);
@@ -318,6 +321,12 @@ await test('click Fly-In centers star-system beside drawer, transitions through 
     Math.abs(focusedProj.x - expectedStageCenter) < 95,
     `Expected focused cluster near visible stage center ${expectedStageCenter}, got ${focusedProj.x}`,
   );
+
+  const railCam = computeFlyInCameraForCluster(scene, 'd-tmwork', width, height);
+  const railFrame = projectPanorama3DFrame({ scene, camera: railCam, width, height, requirements, docked: true });
+  const railTeam = railFrame.teams.find(t => t.team.id === 'd-tmwork')!;
+  assert(Math.abs(railTeam.x - width * 0.49) < 95, 'a docked panel must leave the full map available');
+  assert(Math.abs(railTeam.x - focusedProj.x - drawerRightPx * 0.49) < 2);
 
   // Surrounding unrelated star-systems gently recede into depth-of-field while focused stars stay vivid
   const focusedStar = midFrame.stars.find(s => s.star.teamId === 'd-tmwork' && s.star.gradeRank === 3)!;
