@@ -11,7 +11,7 @@ import { memo, type ReactNode, type Ref, useCallback, useEffect, useLayoutEffect
 import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, Defs, G, Line, Path, RadialGradient, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { Ionicons } from './icons';
-import { StudioPersonMark } from './StudioPersonMark';
+import { StudioPersonMark, StudioPortrait } from './StudioPersonMark';
 import { useTranslation } from './i18n-react';
 import { buildStudioHandoffFeed, FLOW_LABELS } from './studio-hud-board-model';
 import { studioStreamLabel } from './i18n-studio';
@@ -1674,11 +1674,15 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       {/* Hover / Touch-Move Frosted-Glass Summary Float-Card */}
       {located && (
         <View testID="panorama-located-employee" pointerEvents="none"
-          style={{ position: 'absolute', top: located.y - 44, left: Math.max(8, Math.min(width - 160, located.x - 76)),
-            width: 152, alignItems: 'center' }}>
-          <Text numberOfLines={1} style={{ maxWidth: '100%', color: P.textBright, backgroundColor: P.cardBg,
-            borderColor: P.cyan, borderWidth: 1, borderRadius: radius.item, paddingHorizontal: 9, paddingVertical: 4,
-            fontWeight: '600', fontSize: 12 }}>{located.star.displayName}</Text>
+          style={{ position: 'absolute', top: located.y - 44, left: Math.max(8, Math.min(width - 184, located.x - 88)),
+            width: 176, alignItems: 'center' }}>
+          <View style={{ maxWidth: '100%', backgroundColor: P.cardBg, flexDirection: 'row', gap: 5, alignItems: 'center',
+            borderColor: P.cyanBorder, borderWidth: 1, borderRadius: radius.pill, paddingHorizontal: 7, paddingVertical: 4 }}>
+            <StudioPortrait alias={located.star.alias} avatarUrl={located.star.avatarUrl} size={22} />
+            <Text numberOfLines={1} style={{ flexShrink: 1, color: P.textBright, fontWeight: '600', fontSize: 12 }}>
+              {located.star.displayName}
+            </Text>
+          </View>
         </View>
       )}
       {hoverSummary && hoverCardPos && (
@@ -1703,7 +1707,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
             borderColor: hovered || focused ? W.activeBorder : P.borderBright,
             gap: 6,
             shadowColor: '#020617',
-            shadowOpacity: 0.55,
+            shadowOpacity: P.mode === 'light' ? 0.12 : 0.55,
             shadowRadius: 18,
             shadowOffset: { width: 0, height: 8 },
             ...webGlassStyle,
@@ -1742,6 +1746,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
 
           {/* Commander + Grade Badge */}
           {hoverSummary.commanderMember && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <StudioPortrait alias={hoverSummary.commanderMember.alias} avatarUrl={hoverSummary.commanderMember.avatarUrl} size={22} />
             <Text style={{ fontSize: 11, color: P.textSecondary }}>{t('studio.v4.commander')}</Text>
             <Text numberOfLines={1} style={{ fontSize: 11.5, fontWeight: '600', color: P.text, flexShrink: 1 }}>
               {hoverSummary.commanderName}
@@ -1827,7 +1832,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
                   borderColor: P.cyanBorder,
                   overflow: 'hidden',
                   shadowColor: '#020617',
-                  shadowOpacity: 0.65,
+                  shadowOpacity: P.mode === 'light' ? 0.14 : 0.65,
                   shadowRadius: 24,
                   shadowOffset: { width: -4, height: 10 },
                   ...webGlassStyle,

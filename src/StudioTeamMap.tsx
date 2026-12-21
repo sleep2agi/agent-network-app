@@ -158,11 +158,13 @@ export default function StudioTeamMap({
               </View>
               {point && pin && (!pin.nameWidth || point.displayName.length * 13 > pin.nameWidth - 15) && <View pointerEvents="none" style={{ position: 'absolute', width: 220, alignItems: 'center',
                 left: Math.max(0, Math.min(width - 220, pin.x - 110)), top: pin.y < 48 ? pin.y + 12 : pin.y - 45 }}>
-                <View style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.item, backgroundColor: P.cardBg,
-                  borderWidth: 1, borderColor: P.borderBright }}>
-                  <Text testID="studio-team-hover" fixedSize numberOfLines={1} style={{ fontSize: 12, color: P.textBright }}>
-                    {point.displayName}  <Text style={{ color: ink(point, P) }}>{t(status(point))}</Text>
+                <View testID="studio-team-hover" style={{ maxWidth: '100%', paddingHorizontal: 9, paddingVertical: 4, borderRadius: radius.item,
+                  backgroundColor: P.cardBg, borderWidth: 1, borderColor: P.borderBright, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <StudioPortrait alias={point.member.alias} avatarUrl={point.member.avatarUrl} size={24} />
+                  <Text fixedSize numberOfLines={1} style={{ fontSize: 12, color: P.textBright, flexShrink: 1 }}>
+                    {point.displayName}
                   </Text>
+                  <Text fixedSize style={{ fontSize: 11, color: ink(point, P) }}>{t(status(point))}</Text>
                 </View>
               </View>}
             </View>

@@ -164,6 +164,7 @@ try {
   await stage.filter({ hasText: '165%' }).waitFor();
   assert.match(await stage.innerText(), /员工|People/);
   assert.match(await id('panorama-located-employee').innerText(), /Shift-cover/);
+  await id('panorama-located-employee').getByTestId('studio-portrait').locator('img').evaluate(img => img.decode());
   assert.match(await id('studio-inspector-drawer').innerText(), /未分组|Ungrouped/);
   assert.match(await id('studio-inspector-current').innerText(), /尚未同步任务内容|Task details not reported/);
   assert.equal(await id('panorama-dept-drawer').count(), 0);
