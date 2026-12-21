@@ -188,7 +188,8 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
     </Pressable>
   );
   const close = <Action id="close" title={t('chat.call.close')} tone="plain" icon="close-outline" onPress={c.end} />;
-  const caption = <Text testID="call-caption" accessibilityLiveRegion="polite"
+  const caption = c.grok && !hint && live.task?.status === live.caption ? null :
+    <Text testID="call-caption" accessibilityLiveRegion="polite"
     style={[s.body, foreground, inlineHint && s.fill]}>{hint ? t(hint, { action }) : live.caption}</Text>;
   return (
     <View testID="agent-call" onLayout={e => setPanelSize(e.nativeEvent.layout)}

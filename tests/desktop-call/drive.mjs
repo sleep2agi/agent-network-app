@@ -200,6 +200,9 @@ async function run(name, width, height, { mobile, popout, mac, theme = 'light', 
         await page.evaluate(() => window.talk());
         await page.waitForFunction(() => callTest.buffers >= 3);
         assert.equal(await page.evaluate(() => callTest.tools[1]), 'using_tools');
+        const spokenStatus = await page.evaluate(() => callTest.answers.at(-1));
+        assert.equal(spokenStatus, tr('正在使用工具', 'Using tools'));
+        assert.ok((await id('call-task').innerText()).includes(spokenStatus));
         await capture('working');
         await page.evaluate(() => window.talk());
         await id('call-send').waitFor();

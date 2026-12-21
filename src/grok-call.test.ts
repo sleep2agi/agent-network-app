@@ -58,9 +58,11 @@ try {
   assert.equal(live.manual, true);
   const first = talk();
   assert.equal(await first.status(), 'none');
+  assert.equal(first.receipt(['none']), t('call.noUpdate'));
   first.heard('确认发送');
   assert.equal(first.draft('检查最新构建'), 'awaiting_tap');
   assert.equal(first.draft('替换未确认的任务'), 'review_open');
+  assert.equal(first.receipt(['awaiting_tap']), t('call.tapHint', { action: t('call.send') }));
   first.heard('停止任务');
   finish(); await tick();
   assert.equal(live.pending, '检查最新构建');
@@ -76,8 +78,11 @@ try {
   assert.equal(await update.status(), 'using_tools');
   stage = 'private information';
   assert.equal(await update.status(), 'working');
+  assert.equal(update.receipt(['working']), t('call.task.consumed'));
+  assert.equal(update.receipt(['working']), live.task?.status);
   wrongNetwork = true;
   assert.equal(await update.status(), 'unconfirmed');
+  assert.equal(update.receipt(['unconfirmed']), t('call.grokUnconfirmed'));
   wrongNetwork = false;
   fail = true;
   assert.equal(await update.status(), 'unconfirmed');
@@ -117,6 +122,7 @@ try {
   done = true;
   const completed = talk();
   assert.equal(await completed.status(), 'completed');
+  assert.equal(completed.receipt(['completed']), t('call.task.finished'));
   finish(); await tick();
   session.replay(); await tick();
   assert.equal(live.task?.result, '仅限内部阅读的回复。');

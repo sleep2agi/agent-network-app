@@ -36,6 +36,7 @@ function fixture() {
   assert.equal(sent[0].session.audio.output.format.rate, 24000);
   assert.deepEqual(sent[0].session.tools.map((v: { name: string }) => v.name), ['task_status', 'draft_instruction']);
   const events: GrokTurn = {
+    receipt: results => results.join(' / '),
     heard: t => subtitles.push(t), caption: t => subtitles.push(t), quiet: () => false,
     playing: () => { starts++; },
     status: () => { statuses++; return status; }, draft: text => { drafts.push(text); return 'awaiting_tap'; },
@@ -86,9 +87,13 @@ function fixture() {
   end(); await tick();
   assert.deepEqual(f.drafts, ['先做十秒预览，不要发布']);
   assert.equal(f.state().statuses, 1);
-  assert.deepEqual(f.sent.slice(-3).map(x => x.item?.output ?? x.type),
-    ['{"status":"queued"}', '{"status":"awaiting_tap"}', 'response.create']);
+  assert.deepEqual(f.sent.slice(-3).map(x => x.item?.output ?? x.item?.type),
+    ['{"status":"queued"}', '{"status":"awaiting_tap"}', 'force_message']);
+  assert.equal(f.sent.at(-1)?.item.content[0].text, 'queued / awaiting_tap');
+  assert.equal(f.count('response.create'), 1);
   f.create('b');
+  f.receive({ type: 'response.output_audio_transcript.delta', ...eventId('b'), delta: 'sent already' });
+  assert.equal(f.subtitles.at(-1), 'queued / awaiting_tap');
   f.audio('a'); f.audio('b');
   f.done('a'); f.done('b'); await finished;
   assert.deepEqual(f.played, [1, -1, 1, -1]);
@@ -141,7 +146,8 @@ for (const early of [true, false]) {
   f.fn('fresh', 'stop', 'stop_task', {});
   f.done('fresh'); await tick();
   assert.deepEqual(f.drafts, []);
-  assert.equal(f.count('conversation.item.create'), 2);
+  assert.equal(f.count('conversation.item.create'), 3);
+  assert.equal(f.sent.at(-1)?.item.type, 'force_message');
   f.create('last'); f.audio('last'); f.done('last'); await next;
   session.close();
 }

@@ -13,6 +13,8 @@ registerTranslations({
   'call.grokDeniedHelp': ['请重新检查团队语音设置，或联系管理员。', 'Check your team voice settings or contact an admin.'],
   'call.grokLimited': ['接通次数过多', 'Too many call attempts'],
   'call.grokLimitedHelp': ['请等一分钟再试。已提交的任务不受影响。', 'Try again in a minute. Submitted tasks are unaffected.'],
+  'call.grokUnconfirmed': ['暂时查不到最新进度，请稍后再试。', 'No confirmed update yet. Try again shortly.'],
+  'call.grokUnavailable': ['这次操作无法执行，请在聊天里核对。', 'I couldn’t do that. Please check the chat.'],
   'call.grokHeld': ['原任务已变化或进度未确认。可转到聊天核对。', 'The original task changed or is unconfirmed. Review in chat.'],
   'call.checking': ['正在检查通话设置', 'Checking audio settings'],
   'call.ready': ['准备好了吗？', 'Ready to talk?'],

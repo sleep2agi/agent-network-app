@@ -13,7 +13,9 @@ export interface CallSpeaker {
 }
 export type VoiceProgress = 'none' | 'submitted' | 'queued' | 'working' | 'starting' | 'analyzing' |
   'using_tools' | 'responding' | 'completed' | 'failed' | 'stopped' | 'unconfirmed';
+type ToolResult = VoiceProgress | 'awaiting_tap' | 'review_open' | 'unavailable';
 export type GrokTurn = {
+  receipt(results: readonly ToolResult[]): string;
   heard(text: string): void;
   caption(text: string): void;
   playing(): void;
@@ -60,7 +62,7 @@ type Round = {
   events?: GrokTurn;
   announcement?: string;
   playing(): void;
-  turns: number;
+  committed: boolean;
   drafted: boolean;
   sentAudio: boolean;
   transcript: string;
@@ -151,14 +153,15 @@ export function connectGrokVoice(opts: Options): Promise<GrokVoice> {
         send({ type: 'conversation.item.create', item: { type: 'force_message', role: 'assistant',
           interruptible: true, content: [{ type: 'output_text', text: round.announcement }] } });
       } else {
-        if (!round.turns++) send({ type: 'input_audio_buffer.commit' });
+        round.committed = true;
+        send({ type: 'input_audio_buffer.commit' });
         send({ type: 'response.create' });
       }
     }
     function interrupt(round: Round) {
       if (active !== round) return;
       speaker.clear();
-      if (round.turns === 0 && round.events) send({ type: 'input_audio_buffer.clear' });
+      if (!round.committed && round.events) send({ type: 'input_audio_buffer.clear' });
       round.complete();
       if (waiting?.round === round) {
         // Cancellation may race response.created. Do not start the next
@@ -173,7 +176,7 @@ export function connectGrokVoice(opts: Options): Promise<GrokVoice> {
       return new Promise<void>((ok, err) => {
         const abort = () => interrupt(round);
         const round: Round = {
-          events, announcement, playing, turns: 0, drafted: false, sentAudio: false, transcript: '',
+          events, announcement, playing, committed: false, drafted: false, sentAudio: false, transcript: '',
           complete(error) {
             if (active !== round) return;
             active = undefined;
@@ -211,7 +214,7 @@ export function connectGrokVoice(opts: Options): Promise<GrokVoice> {
       recording = input;
       return input;
     }
-    async function tool(round: Round, call: Tool) {
+    async function tool(round: Round, call: Tool): Promise<ToolResult> {
       const events = round.events;
       if (!events || call.args.length > 16384) return 'unavailable';
       let args;
@@ -243,14 +246,21 @@ export function connectGrokVoice(opts: Options): Promise<GrokVoice> {
         round.complete(!round.sentAudio && !round.events?.quiet() ? Error('no_audio') : undefined);
         return;
       }
-      if (!round.events || round.turns >= 3) return round.complete(Error('tool_limit'));
+      if (!round.events || round.announcement !== undefined) return round.complete(Error('tool_limit'));
+      const results: ToolResult[] = [];
       for (const [callId, call] of tools) {
         const result = await tool(round, call);
         if (active !== round || !current()) return;
+        results.push(result);
         send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: callId,
           output: JSON.stringify({ status: result }) } });
       }
-      round.transcript = '';
+      // Speak the same receipt the caller sees. The model must not upgrade
+      // "picked up" to "using tools" or a local draft to a dispatched task.
+      if (active !== round || !current()) return;
+      round.announcement = round.events.receipt(results);
+      round.events.caption(round.announcement);
+      if (round.events.quiet()) return round.complete();
       round.sentAudio = false;
       request(round);
     }
@@ -308,11 +318,11 @@ export function connectGrokVoice(opts: Options): Promise<GrokVoice> {
         speaker.enqueue(new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 2), () => {
           if (active === round && !round.sentAudio) { round.sentAudio = true; round.playing(); }
         });
-      } else if (round.events && (m.type === 'response.output_audio_transcript.delta' || m.type === 'response.audio_transcript.delta')) {
+      } else if (round.events && round.announcement === undefined && (m.type === 'response.output_audio_transcript.delta' || m.type === 'response.audio_transcript.delta')) {
         if (typeof m.delta !== 'string' || round.transcript.length + m.delta.length > 12000) return fail();
         round.transcript += m.delta;
         round.events.caption(round.transcript);
-      } else if (round.events && m.type === 'response.function_call_arguments.done') {
+      } else if (round.events && round.announcement === undefined && m.type === 'response.function_call_arguments.done') {
         const key = m.call_id;
         if (typeof key !== 'string' || !key || key.length > 256 || handled.has(key) ||
             typeof m.name !== 'string' || typeof m.arguments !== 'string') return;

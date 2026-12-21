@@ -177,6 +177,27 @@ export class CallSession {
       },
       quiet: () => !valid() || this.view.quiet,
       status: async () => valid() ? this.tasks.voiceProgress() : 'unconfirmed',
+      receipt: results => {
+        // All phrases are local UI copy. Never pass the employee, the
+        // instruction, a task identifier or the result to the voice service.
+        const lines = new Set<string>();
+        for (const result of results) {
+          if (result === 'none') lines.add(t('call.noUpdate'));
+          else if (result === 'unconfirmed') lines.add(t('call.grokUnconfirmed'));
+          else if (result === 'unavailable') lines.add(t('call.grokUnavailable'));
+          else if (result === 'awaiting_tap' || result === 'review_open') {
+            lines.add(this.canConfirm() ? t('call.tapHint', {
+              action: t(this.steerTarget() ? 'call.append' : 'call.send'),
+            }) : t('call.grokHeld'));
+          } else {
+            const task = this.tasks.current;
+            // A terminal result may have arrived during this same lookup.
+            if (task?.terminal && this.replies.at(-1) === task.status) this.replies.pop();
+            lines.add(task?.status || t('call.grokUnconfirmed'));
+          }
+        }
+        return [...lines].join(' ');
+      },
       draft: text => {
         if (!valid() || !this.speech.canSend || this.view.stopTarget || this.view.uncertain) return 'unavailable';
         if (this.view.pending && !this.replacing) return 'review_open';
