@@ -8,6 +8,7 @@ import { useStudioPalette } from './studio-appearance';
 import type { FeaturedExchange, exchangePosition, exchangeLabels } from './studio-exchange';
 import { FLOW_LABELS } from './studio-hud-board-model';
 import { Text } from './ui-text';
+import { radius } from './theme';
 
 export const StudioExchange = memo(function StudioExchange({ exchange: { item, from, to }, position, labels, selected, onOpen }: {
   exchange: FeaturedExchange;
@@ -35,8 +36,8 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
         </Svg>
         <Pressable testID={`panorama-exchange-${i}`} accessibilityRole="button" onPress={open}
           style={{ flex: 1, gap: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-            borderRadius: 14, backgroundColor: P.cardBg, borderColor: color + 'A6', borderWidth: 1, paddingHorizontal: 5 }}>
-          <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: color }} />
+            borderRadius: radius.pill, backgroundColor: P.cardBg, borderColor: color + 'A6', borderWidth: 1, paddingHorizontal: 5 }}>
+          <View style={{ width: 5, height: 5, borderRadius: radius.pill, backgroundColor: color }} />
           <Text fixedSize numberOfLines={1} style={{ fontSize: 13, color: P.textBright, flexShrink: 1, fontWeight: '600' }}>{name}</Text>
         </Pressable>
       </View>
@@ -46,7 +47,7 @@ export const StudioExchange = memo(function StudioExchange({ exchange: { item, f
       accessibilityLabel={selected ? t('studio.pairClose') : `${from.displayName} → ${to.displayName} · ${phase} · ${item.summary}`}
       onPress={open}
       style={({ hovered, focused, pressed }: { hovered?: boolean; focused?: boolean; pressed: boolean }) => ({
-        position: 'absolute', ...position, borderRadius: 16, overflow: 'hidden',
+        position: 'absolute', ...position, borderRadius: radius.surface, overflow: 'hidden',
         backgroundColor: light ? '#FFFFFF' : '#0D1D34', flexDirection: 'row',
         paddingHorizontal: compact ? 11 : 16, alignItems: 'center', gap: compact ? 8 : 12,
         borderWidth: 1, borderColor: hovered || focused || pressed ? color : light ? '#C4D8F3' : '#264361',
