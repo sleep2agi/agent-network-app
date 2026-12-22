@@ -31,6 +31,7 @@ import {
   computeFocusCameraForStar,
   computePanorama3DFocus,
   hitTestPanorama3D,
+  panoramaMotion,
   projectPanorama3DFrame,
   teamNodeToPanoramaDisc,
   type Panorama3DCamera,
@@ -1166,7 +1167,7 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
   // Web 2x DPR Canvas Drawing Effect
   const lightCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const webCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const lastPaintedCamera = useRef(camera);
+  const motion = useRef({ camera, settleAt: 0 });
   useLayoutEffect(() => {
     if (Platform.OS !== 'web') return;
     const cv = webCanvasRef.current;
@@ -1174,8 +1175,9 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
     if (!cv || !layer) return;
     const ctx = cv.getContext('2d', { alpha: false });
     if (!ctx) return;
-    const moving = lastPaintedCamera.current !== camera;
-    lastPaintedCamera.current = camera;
+    const now = performance.now();
+    motion.current = panoramaMotion(motion.current, camera, now);
+    const { settleAt } = motion.current;
     const paint = (travel: boolean) => {
       const dpr = travel ? 1 : Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
       const targetW = Math.round(width * dpr);
@@ -1191,10 +1193,11 @@ const StudioPanoramaCanvas = memo(function StudioPanoramaCanvas({
       layer.style.visibility = travel ? 'hidden' : 'visible';
       if (!travel) return illuminate(layer, width, height, lights, traces, reviewing || paused);
     };
-    if (!moving) return paint(false);
+    if (now >= settleAt) return paint(false);
     paint(true);
     let dispose: (() => void) | undefined;
-    const restore = window.setTimeout(() => { dispose = paint(false); }, 140);
+    const delay = Math.max(0, Math.ceil(settleAt - performance.now()));
+    const restore = window.setTimeout(() => { dispose = paint(false); }, delay);
     return () => { window.clearTimeout(restore); dispose?.(); };
   }, [P, camera, frame, width, height, hoveredTeamId, activeDrawerTeamId, focusedMemberId, baseFocus, selection, selOverlay, featuredEdgeId, stopped, reviewing, paused]);
 

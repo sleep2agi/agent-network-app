@@ -13,6 +13,7 @@ import {
   PANORAMA_GRADE_RADIUS,
   buildPanorama3DScene,
   buildPanoramaClusterSummary,
+  panoramaMotion,
   computeFlyInCameraForCluster,
   computeFocusCameraForStar,
   computePanorama3DFocus,
@@ -28,6 +29,20 @@ const test = async (name: string, fn: () => void | Promise<void>) => {
   passed += 1;
   console.log(`PASS ${name}`);
 };
+
+await test('a live refresh neither interrupts camera travel nor defers the return to full resolution', () => {
+  const home = PANORAMA_3D_HOME_CAMERA;
+  const idle = { camera: home, settleAt: 0 };
+  assert.equal(panoramaMotion(idle, home, 200).settleAt, 0);
+  const zoom = { ...home, zoom: 1.1 };
+  const moving = panoramaMotion(idle, zoom, 250);
+  assert.equal(moving.settleAt, 390);
+  const poll = panoramaMotion(moving, zoom, 332);
+  assert.equal(poll.settleAt, 390);
+  const reset = panoramaMotion(poll, home, 350);
+  assert.equal(reset.settleAt, 490);
+  for (const now of [351, 489, 490, 510]) assert.equal(panoramaMotion(reset, home, now).settleAt, 490);
+});
 
 function build583Fixture(): {
   members: StudioMember[];
