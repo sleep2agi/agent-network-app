@@ -355,15 +355,25 @@ export function hasHubVoiceSettings(s: HubVoiceConfigState): boolean {
   return s.supported && (s.canManage || hubVoiceReady(s) || !!s.speech?.tts?.available || !!s.speech?.grok?.available);
 }
 
+function normalizeServerUrl(url: string): string {
+  return url.replace(/\/+$/, '');
+}
+
 export function sameVoiceAccount(cfg: HubConfig | null): boolean {
-  return !!cfg && !!activeCfg && cfg.serverUrl === activeCfg.serverUrl && cfg.token === activeCfg.token &&
-    cfg.networkId === activeCfg.networkId && cfg.profileId === activeCfg.profileId;
+  return !!cfg && !!activeCfg &&
+    normalizeServerUrl(cfg.serverUrl) === normalizeServerUrl(activeCfg.serverUrl) &&
+    cfg.token === activeCfg.token &&
+    (cfg.networkId ?? '') === (activeCfg.networkId ?? '') &&
+    profileIdOf(cfg) === profileIdOf(activeCfg);
 }
 
 export function speechForAccount(cfg: HubConfig): boolean {
   const network = snapshot.speech?.networkId;
-  return !!activeCfg && !!network && activeCfg.serverUrl === cfg.serverUrl && activeCfg.token === cfg.token &&
-    activeCfg.profileId === cfg.profileId && (!cfg.networkId || cfg.networkId === network) &&
+  return !!activeCfg && !!network &&
+    normalizeServerUrl(activeCfg.serverUrl) === normalizeServerUrl(cfg.serverUrl) &&
+    activeCfg.token === cfg.token &&
+    profileIdOf(activeCfg) === profileIdOf(cfg) &&
+    (!cfg.networkId || cfg.networkId === network) &&
     (!activeCfg.networkId || activeCfg.networkId === network);
 }
 
@@ -403,19 +413,26 @@ export function setActiveHubVoiceConfig(cfg: HubConfig | null, opts?: { fetchImp
   const nextScope = hubVoiceScopeKey(cfg);
   const prevScope = hubVoiceScopeKey(activeCfg);
   const same = sameVoiceAccount(cfg);
-  activeCfg = cfg;
   if (!cfg || !nextScope) {
-    storeEpoch++;
-    clearCachedCreds();
-    setSnapshot(EMPTY_HUB_VOICE);
+    const hadActive = activeCfg !== null || prevScope !== '';
+    activeCfg = cfg;
+    if (hadActive) {
+      storeEpoch++;
+      clearCachedCreds();
+      setSnapshot(EMPTY_HUB_VOICE);
+    }
     return;
   }
-  if (!same || nextScope !== prevScope) {
-    storeEpoch++;
-    clearCachedCreds();
-    setSnapshot({ ...EMPTY_HUB_VOICE, scopeKey: nextScope });
-    void refreshHubVoiceConfig(cfg, opts);
+  activeCfg = cfg;
+  if (same && nextScope === prevScope) {
+    // Same account/network/token re-bound with a fresh object reference: keep
+    // storeEpoch untouched so mid-call speech.current() stays valid.
+    return;
   }
+  storeEpoch++;
+  clearCachedCreds();
+  setSnapshot({ ...EMPTY_HUB_VOICE, scopeKey: nextScope });
+  void refreshHubVoiceConfig(cfg, opts);
 }
 
 export async function fetchHubVoiceConfig(

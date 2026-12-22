@@ -1192,3 +1192,125 @@ console.log('PASS call: hands-free debounce, cancellation, simultaneous replies 
   setLanguagePreference('zh');
   console.log('PASS call: #6641 CallSession welcome caption matches realtime/auto/manual/legacy modes');
 }
+
+// #6652: transcribe() hard timeout watchdog, wait-window 1-char stray noise cleanup on onSentence,
+// and close() clearing pending grace timer.
+{
+  // (a) transcribe() hanging turn.finish() must timeout, cancel turn, reset input to 'listening',
+  //     and allow subsequent turns & TTS playback to proceed cleanly.
+  let view!: LiveView;
+  let turnIndex = 0;
+  let cancelledCount = 0;
+  const spokenAfterRecover: string[] = [];
+  const sess = new CallSession(
+    target,
+    {
+      ...speech,
+      listen: () => {
+        const myTurn = ++turnIndex;
+        return {
+          push() {},
+          cancel() { cancelledCount++; },
+          finish: () => myTurn === 1 ? new Promise<string>(() => {}) : Promise.resolve('恢复正常了'),
+        };
+      },
+      speak: async (text, _sig, playing) => { playing(); spokenAfterRecover.push(text); },
+    },
+    {
+      ...transport,
+      canRealtime: () => true,
+      realtime: async (_req, handlers) => {
+        handlers.onSentence?.({ index: 0, text: '已经恢复正常播报。' });
+        return { model: 'fast', provider: 'hub', sentences: 1, dispatched: false };
+      },
+    },
+    { end: () => sess.close(), lost: () => assert.fail(), show: v => { view = v; }, refresh: () => {} },
+    true,
+    undefined,
+    undefined,
+    { asrFinishTimeoutMs: 40 },
+  );
+  sess.feed(signal(1, 0), 16000, 1);
+  // Turn 1 hangs in turn.finish() -> enters recognizing, then times out after 40ms
+  sess.feed(signal(12), 16000, 1);
+  sess.feed(signal(25, 0), 16000, 1);
+  assert.equal(view.input, 'recognizing');
+  await new Promise(r => setTimeout(r, 80));
+  assert.equal(view.input, 'listening', 'transcribe timeout restores input to listening');
+  assert.equal(view.caption, t('call.asrError'));
+  assert.ok(cancelledCount >= 1, 'timed-out recognition turn is cancelled');
+
+  // Turn 2 recovers cleanly and speaks via TTS
+  sess.feed(signal(12), 16000, 1);
+  sess.feed(signal(25, 0), 16000, 1);
+  await new Promise(r => setTimeout(r, 30));
+  assert.deepEqual(spokenAfterRecover, ['已经恢复正常播报。']);
+  sess.close();
+
+  // (b) onSentence clears dangling recognition when interim heard has <= 1 meaningful char (e.g. "嗯。")
+  //     and !interrupted, ensuring TTS is enqueued instead of silently swallowed.
+  let strayView!: LiveView;
+  let emitStraySentence: ((text: string) => void) | undefined;
+  let releaseStrayRt: (() => void) | undefined;
+  const straySpoken: string[] = [];
+  let strayCancelled = 0;
+  const straySess = new CallSession(
+    target,
+    {
+      ...speech,
+      listen: () => ({ push() {}, cancel() { strayCancelled++; }, finish: async () => '帮我查一下' }),
+      speak: async (text, _sig, playing) => { playing(); straySpoken.push(text); },
+    },
+    {
+      ...transport,
+      canRealtime: () => true,
+      realtime: async (_req, handlers) => {
+        emitStraySentence = text => handlers.onSentence?.({ index: 0, text });
+        return new Promise(resolve => {
+          releaseStrayRt = () => resolve({ model: 'fast', provider: 'hub', sentences: 1, dispatched: false });
+        });
+      },
+    },
+    { end: () => straySess.close(), lost: () => assert.fail(), show: v => { strayView = v; }, refresh: () => {} },
+    true,
+  );
+  straySess.feed(signal(1, 0), 16000, 1);
+  straySess.feed(signal(12), 16000, 1);
+  straySess.feed(signal(25, 0), 16000, 1);
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(strayView.thinking, true);
+  // Simulate a dangling wait-window recognition with 1-char punctuation stray interim ("嗯。") and !interrupted
+  const internal = straySess as unknown as {
+    recognition?: { push(): void; cancel(): void; finish(): Promise<string> };
+    interrupted: boolean;
+    view: LiveView;
+  };
+  internal.recognition = { push() {}, cancel() { strayCancelled++; }, finish: async () => '嗯。' };
+  internal.interrupted = false;
+  internal.view.heard = ' 嗯。 ';
+  emitStraySentence?.('好的，马上为你播报结果。');
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(strayCancelled, 1, 'dangling 1-char stray recognition is cancelled');
+  assert.deepEqual(straySpoken, ['好的，马上为你播报结果。'], 'sentence is enqueued and spoken instead of swallowed');
+  releaseStrayRt?.();
+  straySess.close();
+
+  // (c) close() clears pending grace timer so a hung-up session never submits after 1500ms.
+  let graceSubmits = 0;
+  let graceView!: LiveView;
+  const graceSess = new CallSession(
+    target,
+    { ...speech, listen: () => ({ push() {}, cancel() {}, finish: async () => '不要在挂断后发送' }) },
+    { ...transport, send: async () => { graceSubmits++; return { ok: true, task_id: 'g1' }; } },
+    { end: () => graceSess.close(), lost: () => assert.fail(), show: v => { graceView = v; }, refresh: () => {} },
+    true,
+  );
+  graceSess.feed(signal(1, 0), 16000, 1);
+  graceSess.feed(signal(12), 16000, 1);
+  graceSess.feed(signal(25, 0), 16000, 1);
+  await new Promise(r => setTimeout(r, 10));
+  assert.ok(graceView.sendAt && graceView.sendAt > 0, 'grace timer armed');
+  graceSess.close();
+  assert.equal(graceSubmits, 0, 'close() clears grace timer without submitting');
+  console.log('PASS call: #6652 transcribe timeout watchdog, wait-window stray heard cleanup and close() grace cleanup');
+}

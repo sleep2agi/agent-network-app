@@ -13,10 +13,12 @@ final class CallCapture {
   private var observers: [NSObjectProtocol] = []
 
   private func preferSpeakerIfNoExternalRoute(_ session: AVAudioSession) {
-    let hasExternal = session.currentRoute.outputs.contains {
+    let outputs = session.currentRoute.outputs
+    let hasExternal = outputs.contains {
       Self.externalOutputPorts.contains($0.portType)
     }
-    if !hasExternal {
+    let alreadySpeaker = outputs.contains { $0.portType == .builtInSpeaker }
+    if !hasExternal && !alreadySpeaker {
       try? session.overrideOutputAudioPort(.speaker)
     }
   }
@@ -88,10 +90,16 @@ final class CallCapture {
              type == AVAudioSession.InterruptionType.began.rawValue { end() }
         })
       observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification,
-        object: session, queue: .main) { note in
-          guard let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt else { return }
+        object: session, queue: .main) { [weak self] note in
+          guard let self, self.active == id,
+                let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt else { return }
           if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue ||
-             reason == AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue { end() }
+             reason == AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue {
+            end()
+          } else if reason == AVAudioSession.RouteChangeReason.categoryChange.rawValue ||
+                    reason == AVAudioSession.RouteChangeReason.override.rawValue {
+            self.preferSpeakerIfNoExternalRoute(session)
+          }
         })
       return ["input": session.currentRoute.inputs.first?.portName ?? "",
               "output": session.currentRoute.outputs.first?.portName ?? ""]

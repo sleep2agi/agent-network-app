@@ -346,6 +346,14 @@ async function run() {
       setActiveHubVoiceConfig(cfgA, { fetchImpl });
       await refreshHubVoiceConfig(cfgA, { fetchImpl });
       ck('重新登录同一账号后旧录音也不能提交', !!again && await runSpeechModel(again, 'UklG').catch(() => '') === '' && calls === 3);
+
+      // #6652: re-binding the same account with a fresh object / trailing slash / normalized profileId
+      // must NOT bump storeEpoch or invalidate an active mid-call speech.current() handle.
+      const midCall = captureSpeech('tts');
+      setActiveHubVoiceConfig({ ...cfgA, serverUrl: cfgA.serverUrl + '/' }, { fetchImpl });
+      ck('#6652 同账号重绑（新对象/尾部斜杠）不误增 storeEpoch，通话中 speech.current() 保持有效', !!midCall && midCall.current());
+      setActiveHubVoiceConfig({ ...cfgA, networkId: 'net_other' }, { fetchImpl });
+      ck('#6652 切换网络仍正常递增 storeEpoch 并使旧句柄失效', !!midCall && !midCall.current());
     } finally { globalThis.fetch = real; __resetHubVoiceForTest(); }
   }
 

@@ -14,6 +14,7 @@ import type { CallTarget, CallTransport } from './call-tasks';
 import { layoutGeneration } from './layout-handoff';
 import { micApiAvailable, openMicStream, stopStream } from './mic-device';
 import { stopAllAudioPlayback } from './attachment-audio-model';
+import { acquireCallAudioLock } from './call-audio-lock';
 import { unlockWebSpeechAudio } from './SpeechPlayback';
 import { streamVoiceRealtime } from './voice-realtime-client';
 import { float32ToInt16, levelOf, TARGET_SAMPLE_RATE } from './voice-wav';
@@ -65,8 +66,11 @@ export function canResumeCall(cfg: HubConfig, alias: string, desktop: boolean, n
 }
 
 function release(call: Connection) {
-  call.audio.abort();
+  // Strictly stop in-flight TTS/media players and close session before tearing
+  // down native CallCapture / AVAudioSession and releasing the audio lock.
+  stopAllAudioPlayback();
   call.session?.close();
+  call.audio.abort();
   call.unlock();
 }
 
@@ -155,11 +159,19 @@ async function acquireCall(): Promise<(() => void) | null> {
   if (locks?.request) return new Promise(resolve => {
     void locks.request('anet-voice-call', { ifAvailable: true }, lock => {
       if (!lock) { resolve(null); return; }
-      return new Promise<void>(release => resolve(release));
+      const releaseAudioLock = acquireCallAudioLock();
+      return new Promise<void>(releaseLock => resolve(() => {
+        releaseAudioLock();
+        releaseLock();
+      }));
     }).catch(() => resolve(null));
   });
   inUse = true;
-  return () => { inUse = false; };
+  const releaseAudioLock = acquireCallAudioLock();
+  return () => {
+    inUse = false;
+    releaseAudioLock();
+  };
 }
 
 function transport(cfg: HubConfig, alias: string): CallTransport {
