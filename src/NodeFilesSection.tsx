@@ -15,6 +15,10 @@ import { Text } from './ui-text';
 import { listNodeFiles, readNodeFile, waitForRulesFileResult, type HubConfig, type RulesFileEnqueueResult, type RulesTarget, type Session } from './api';
 import InfoTip from './InfoTip';
 import MarkdownMessage from './MarkdownMessage';
+import HtmlPreviewView from './HtmlPreviewView';
+import { prepareSandboxedHtml } from './attachment-file-model';
+import { useTranslation } from './i18n-react';
+import './i18n-chat';
 import {
   entryAction, entryIcon, fileNotice, filesStatusMessage, filesSupport, filesTarget, filesUnsupportedMessage, formatSize,
   lineNumberGutter, parentPath, parseFileContent, parseFilesListing, pathCrumbs, relativeTime, SECRET_FILE_MESSAGE, viewerModeFor,
@@ -343,6 +347,7 @@ function FilesBrowser({ cfg, target, treeMode, session }: { cfg: HubConfig; targ
           file={file}
           phase={filePhase}
           message={fileMsg}
+          path={open.path}
           name={open.name}
           onBack={() => { seq.current++; void loadDir(dir); }}
           openBlocked={Boolean(blockedOpenPaths[open.path] || isLocalOpenBlockedByName(open.path))}
@@ -481,16 +486,22 @@ function Row({ onPress, icon, iconColor, name, label, tag, size, time, muted, ch
   );
 }
 
-function FileViewer({ file, phase, message, name, onBack, openBlocked = false, onOpenNative, onRevealNative }: {
+function FileViewer({ file, phase, message, path, name, onBack, openBlocked = false, onOpenNative, onRevealNative }: {
   file: NodeFileContent | null;
   phase: Phase;
   message: string;
+  path: string;
   name: string;
   onBack: () => void;
   openBlocked?: boolean;
   onOpenNative?: () => void;
   onRevealNative?: () => void;
 }) {
+  const { t } = useTranslation();
+  const [raw, setRaw] = useState(false);
+  useEffect(() => { setRaw(false); }, [path, name]);
+  const mode = viewerModeFor(name);
+  const canToggleHtml = phase === 'ready' && Boolean(file && file.kind === 'text' && file.content) && mode === 'html';
   const canNative = Boolean(file && file.kind !== 'secret' && (onOpenNative || onRevealNative));
   const header = (
     <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm }}>
@@ -498,6 +509,13 @@ function FileViewer({ file, phase, message, name, onBack, openBlocked = false, o
       {canNative && !openBlocked && onOpenNative ? <SmallBtn label="用系统打开" testID="node-files-open-system" onPress={onOpenNative} /> : null}
       {canNative && onRevealNative ? <SmallBtn label="在文件夹中显示" testID="node-files-reveal-folder" onPress={onRevealNative} /> : null}
       <View style={{ flex: 1 }} />
+      {canToggleHtml ? (
+        <SmallBtn
+          label={raw ? t('chat.file.previewRendered') : t('chat.file.previewSource')}
+          testID="node-files-toggle-raw"
+          onPress={() => setRaw(v => !v)}
+        />
+      ) : null}
       {file && file.kind !== 'secret' && typeof file.size === 'number' ? <Text style={{ color: colors.textMuted, fontSize: 12 }}>{formatSize(file.size)}</Text> : null}
       {file?.mtime ? <Text style={{ color: colors.textMuted, fontSize: 12 }}>{relativeTime(file.mtime)}修改</Text> : null}
     </View>
@@ -529,7 +547,6 @@ function FileViewer({ file, phase, message, name, onBack, openBlocked = false, o
       </View>
     );
   }
-  const mode = viewerModeFor(name);
   return (
     <View style={{ gap: spacing.sm }} testID={`node-files-viewer-${mode}`}>
       {header}
@@ -537,6 +554,24 @@ function FileViewer({ file, phase, message, name, onBack, openBlocked = false, o
         <View style={{ backgroundColor: colors.inputBg, borderWidth: 1, borderColor: colors.border, borderRadius: radius.control, padding: spacing.md }}>
           <MarkdownMessage>{file.content}</MarkdownMessage>
         </View>
+      ) : mode === 'html' ? (
+        raw ? (
+          <CodeView text={file.content} />
+        ) : (
+          <View
+            testID="node-files-html-preview"
+            style={{
+              height: 460,
+              borderWidth: 1,
+              borderColor: colors.border,
+              borderRadius: radius.control,
+              overflow: 'hidden',
+              backgroundColor: '#ffffff',
+            }}
+          >
+            <HtmlPreviewView html={prepareSandboxedHtml(file.content)} title={name} />
+          </View>
+        )
       ) : mode === 'code' ? (
         <CodeView text={file.content} />
       ) : (

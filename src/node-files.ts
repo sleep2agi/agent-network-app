@@ -408,15 +408,16 @@ export function entryAction(dir: string, e: NodeFileEntry): EntryAction {
   return { kind: 'open', path: p };
 }
 
-export type ViewerMode = 'markdown' | 'code' | 'plain';
+export type ViewerMode = 'markdown' | 'html' | 'code' | 'plain';
 
 const CODE_EXT = new Set([
   'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts', 'json', 'jsonc', 'json5', 'py', 'rs', 'go', 'java', 'kt', 'kts', 'swift',
   'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'rb', 'php', 'sh', 'bash', 'zsh', 'fish', 'ps1', 'yml', 'yaml', 'toml', 'ini', 'cfg', 'conf',
-  'css', 'scss', 'less', 'html', 'htm', 'xml', 'svg', 'sql', 'lua', 'dart', 'vue', 'svelte', 'gradle', 'proto', 'graphql', 'r', 'scala',
+  'css', 'scss', 'less', 'xml', 'svg', 'sql', 'lua', 'dart', 'vue', 'svelte', 'gradle', 'proto', 'graphql', 'r', 'scala',
 ]);
 const CODE_NAMES = new Set(['dockerfile', 'makefile', 'justfile', 'gemfile', 'rakefile', 'procfile', '.gitignore', '.dockerignore', '.editorconfig', '.prettierrc', '.eslintrc']);
 const MARKDOWN_EXT = new Set(['md', 'markdown', 'mdx', 'mdc']);
+const HTML_EXT = new Set(['html', 'htm', 'xhtml']);
 const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'icns', 'tiff']);
 
 const ext = (name: string): string => {
@@ -427,6 +428,7 @@ const ext = (name: string): string => {
 export function viewerModeFor(name: string): ViewerMode {
   const e = ext(name);
   if (MARKDOWN_EXT.has(e)) return 'markdown';
+  if (HTML_EXT.has(e)) return 'html';
   if (CODE_EXT.has(e) || CODE_NAMES.has(name.toLowerCase())) return 'code';
   return 'plain';
 }
@@ -438,7 +440,7 @@ export function entryIcon(e: NodeFileEntry): string {
   if (e.type === 'symlink') return e.link_type === 'dir' ? 'folder-open-outline' : 'link-outline';
   const m = viewerModeFor(e.name);
   if (m === 'markdown') return 'document-text-outline';
-  if (m === 'code') return 'code-slash-outline';
+  if (m === 'code' || m === 'html') return 'code-slash-outline';
   if (IMAGE_EXT.has(ext(e.name))) return 'image-outline';
   return 'document-outline';
 }
