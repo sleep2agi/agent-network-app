@@ -1,6 +1,6 @@
 // Each utterance has its own receipt. The Hub owns the task after submit.
 // A lost response triggers read-only reconciliation, never another send.
-import type { HubConfig, HubTask, SendTaskResponse } from './api';
+import type { HubConfig, HubTask, SendTaskResponse, TaskAttachment } from './api';
 import { t } from './i18n';
 import type { VoiceProgress } from './grok-realtime';
 import { parseHubTime } from './time';
@@ -9,10 +9,12 @@ import { isDefiniteSendRejection } from './send-failure-reason';
 import { callDelivery, spokenSummary, type CallDelivery } from './agent-call';
 import type {
   VoiceRealtimeDispatchMode,
+  VoiceRealtimeDispatchedAttachment,
   VoiceRealtimeDispatchedEvent,
   VoiceRealtimeDoneEvent,
   VoiceRealtimeHandlers,
   VoiceRealtimeTurn,
+  VoiceRealtimeVisionFrame,
 } from './voice-realtime-client';
 
 const MAX_BACKGROUND_TASKS = 6;
@@ -27,6 +29,7 @@ export type CallReceipt = {
   threadId?: string;
   time?: string;
   result?: string;
+  attachments?: VoiceRealtimeDispatchedAttachment[];
 };
 
 export type CallRealtimeRequest = {
@@ -35,12 +38,13 @@ export type CallRealtimeRequest = {
   nodeId: string;
   turns: readonly VoiceRealtimeTurn[];
   dispatchMode?: VoiceRealtimeDispatchMode;
+  visionFrame?: VoiceRealtimeVisionFrame;
 };
 
 export type CallTransport = {
   identify(): Promise<string | null>;
   requestId(): string;
-  send(text: string, requestId: string, nodeId: string): Promise<SendTaskResponse>;
+  send(text: string, requestId: string, nodeId: string, attachments?: TaskAttachment[]): Promise<SendTaskResponse>;
   inspect(id: string): Promise<{ task: HubTask | null; diagnostic: TaskDiagnostic | null }>;
   recent(): Promise<HubTask[]>;
   control?(command: {
@@ -48,6 +52,7 @@ export type CallTransport = {
     operation: 'interrupt' | 'steer'; text: string; request_id: string;
   }, signal: AbortSignal): Promise<'applied' | 'changed' | 'unknown'>;
   canRealtime?(): boolean;
+  canHubVision?(): boolean;
   realtime?(
     req: CallRealtimeRequest,
     handlers: VoiceRealtimeHandlers,
@@ -144,12 +149,12 @@ export class CallTasks {
     return request;
   }
 
-  async submit(text: string) {
+  async submit(text: string, attachments?: TaskAttachment[]) {
     if (this.closed || !text.trim() || [...this.active].some(r => r.unconfirmed === text)) return 'busy' as const;
     // Late receipts may refresh chat and read the reply, but cannot replace
     // the visible task, steer a different turn or change the hangup target.
     const request = this.createRequest();
-    const result = await request.submit(text);
+    const result = await request.submit(text, attachments);
     if (result === 'rejected') this.active.delete(request);
     return result;
   }
@@ -240,7 +245,7 @@ class CallRequest {
     clearTimeout(this.timer);
   }
 
-  async submit(text: string): Promise<'sent' | 'rejected' | 'uncertain' | 'busy'> {
+  async submit(text: string, attachments?: TaskAttachment[]): Promise<'sent' | 'rejected' | 'uncertain' | 'busy'> {
     if (this.closed || this.request || !text.trim()) return 'busy';
     const requestId = this.request = this.net.requestId();
     this.unconfirmed = text;
@@ -259,7 +264,7 @@ class CallRequest {
       }
       posted = true;
       this.events.posting?.();
-      const ack = await this.net.send(text, requestId, node);
+      const ack = await this.net.send(text, requestId, node, attachments);
       if (this.closed) return 'sent';
       const to = ack.actual_to;
       if (to && (to.alias !== this.target.alias || (to.to_node_id && to.to_node_id !== node)
@@ -272,8 +277,25 @@ class CallRequest {
       if (!ack.ok || !ack.task_id) throw Error('no_receipt');
       this.canControl = ack.voice_control_v1 === true;
       this.unconfirmed = undefined;
-      this.receipt = { id: ack.task_id, status: t(ack.queued ? 'call.queued' : 'call.accepted'),
-        delivery: ack.queued ? 'queued' : 'submitted', terminal: false };
+      this.receipt = {
+        id: ack.task_id,
+        status: t(ack.queued ? 'call.queued' : 'call.accepted'),
+        delivery: ack.queued ? 'queued' : 'submitted',
+        terminal: false,
+        ...(attachments?.length
+          ? {
+              attachments: attachments
+                .filter(a => typeof a.file_id === 'string' && a.file_id.trim())
+                .map(a => ({
+                  type: 'file' as const,
+                  file_id: a.file_id!,
+                  ...(a.name ? { name: a.name } : {}),
+                  ...(a.mime ? { mime: a.mime } : {}),
+                  ...(typeof a.size === 'number' ? { size: a.size } : {}),
+                })),
+            }
+          : {}),
+      };
       this.events.receipt(this.receipt, true);
       this.events.refresh();
       this.schedule(550);
@@ -307,6 +329,7 @@ class CallRequest {
       status: t(queued ? 'call.queued' : 'call.accepted'),
       delivery: queued ? 'queued' : 'submitted',
       terminal: false,
+      ...(ev.attachments?.length ? { attachments: ev.attachments } : {}),
     };
     this.events.receipt(this.receipt, false);
     this.events.refresh();

@@ -77,9 +77,11 @@ function ScreenPreviewImage({ src, alt }: { src: string; alt: string }) {
 export function CallVisionIndicator({
   state,
   controller,
+  localVisionActive = false,
 }: {
   state: VisionState;
   controller: CallVisionController;
+  localVisionActive?: boolean;
 }) {
   const { t } = useTranslation();
   if (!state.activeKind) return null;
@@ -100,6 +102,11 @@ export function CallVisionIndicator({
         <Text numberOfLines={1} style={[s.indicatorText, { color: colors.text }]}>
           {label}
         </Text>
+        {localVisionActive && (
+          <View testID="call-vision-local-badge" style={[s.localBadge, { backgroundColor: colors.tonalBg }]}>
+            <Text style={[s.localBadgeText, { color: colors.accent }]}>{t('call.vision.localBadge')}</Text>
+          </View>
+        )}
       </View>
       <View style={s.indicatorActions}>
         <Pressable
@@ -146,9 +153,11 @@ export function CallVisionIndicator({
 export function CallVisionOverlay({
   state,
   controller,
+  notice,
 }: {
   state: VisionState;
   controller: CallVisionController;
+  notice?: string | null;
 }) {
   const { t } = useTranslation();
   const screens = state.sources.filter(item => item.kind === 'screen');
@@ -209,6 +218,15 @@ export function CallVisionOverlay({
 
   return (
     <>
+      {!!notice && state.activeKind && (
+        <View
+          testID="call-vision-notice"
+          style={[s.noticeBox, { backgroundColor: colors.subtleFill, borderColor: colors.border }]}
+        >
+          <Ionicons name="information-circle-outline" size={14} color={colors.textSecondary} />
+          <Text style={[s.meta, s.fill, { color: colors.textSecondary }]}>{notice}</Text>
+        </View>
+      )}
       {errorMessage && (
         <View
           testID="call-vision-error"
@@ -363,6 +381,17 @@ const createStyles = () =>
     indicatorLeft: { flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1, minWidth: 0 },
     redDot: { width: 8, height: 8, borderRadius: radius.pill },
     indicatorText: { fontSize: 12, fontWeight: '600', flexShrink: 1 },
+    localBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.pill },
+    localBadgeText: { fontSize: 10, fontWeight: '600' },
+    noticeBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: radius.control,
+      borderWidth: StyleSheet.hairlineWidth,
+    },
     indicatorActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     pillBtn: {
       flexDirection: 'row',

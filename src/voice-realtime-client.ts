@@ -18,6 +18,26 @@ export type VoiceRealtimeTurn = {
 
 export type VoiceRealtimeDispatchMode = 'direct_async' | 'confirm_only';
 
+export type VoiceRealtimeVisionMime = 'image/webp' | 'image/jpeg' | 'image/png';
+export type VoiceRealtimeVisionSource = 'screen' | 'window' | 'camera';
+
+export type VoiceRealtimeVisionFrame = {
+  mime: VoiceRealtimeVisionMime;
+  data_base64?: string;
+  file_id?: string;
+  source?: VoiceRealtimeVisionSource;
+  width?: number;
+  height?: number;
+};
+
+export type VoiceRealtimeDispatchedAttachment = {
+  type?: 'file';
+  file_id: string;
+  name?: string;
+  mime?: string;
+  size?: number;
+};
+
 export type VoiceRealtimeRequest = {
   networkId: string;
   alias: string;
@@ -26,6 +46,7 @@ export type VoiceRealtimeRequest = {
   clientRequestId?: string;
   turns?: readonly VoiceRealtimeTurn[];
   dispatchMode?: VoiceRealtimeDispatchMode;
+  visionFrame?: VoiceRealtimeVisionFrame;
 };
 
 export type VoiceRealtimeBody = {
@@ -36,6 +57,7 @@ export type VoiceRealtimeBody = {
   client_request_id?: string;
   turns?: VoiceRealtimeTurn[];
   dispatch_mode?: VoiceRealtimeDispatchMode;
+  vision_frame?: VoiceRealtimeVisionFrame;
 };
 
 export type VoiceRealtimeSentenceEvent = { index: number; text: string };
@@ -48,6 +70,11 @@ export type VoiceRealtimeDispatchedEvent = {
   status: 'delivered' | 'queued';
   idempotent_replay: boolean;
   async?: boolean;
+  attachments?: VoiceRealtimeDispatchedAttachment[];
+};
+export type VoiceRealtimeVisionFallbackEvent = {
+  reason: string;
+  degraded_to_text: boolean;
 };
 export type VoiceRealtimeBlockedEvent = { error: string };
 export type VoiceRealtimeDoneEvent = {
@@ -62,6 +89,7 @@ export type VoiceRealtimeErrorEvent = { error: string };
 export type VoiceRealtimeHandlers = {
   onSentence?: (ev: VoiceRealtimeSentenceEvent) => void;
   onTaskDispatched?: (ev: VoiceRealtimeDispatchedEvent) => void;
+  onVisionFallback?: (ev: VoiceRealtimeVisionFallbackEvent) => void;
   onDispatchBlocked?: (ev: VoiceRealtimeBlockedEvent) => void;
   onDone?: (ev: VoiceRealtimeDoneEvent) => void;
   onError?: (ev: VoiceRealtimeErrorEvent) => void;
@@ -69,12 +97,21 @@ export type VoiceRealtimeHandlers = {
 
 export class VoiceRealtimeError extends Error {
   readonly fallbackRecommended: boolean;
+  readonly visionRetryable: boolean;
   constructor(public readonly code: string, public readonly status = 0) {
     super(status ? `${code} (${status})` : code);
     this.name = 'VoiceRealtimeError';
     this.fallbackRecommended =
       status === 404 || status === 405 || status === 501 || status === 503 ||
       code === 'realtime_model_unconfigured' || code === 'provider_unavailable' || code === 'unsupported';
+    this.visionRetryable =
+      status === 413 ||
+      (status === 400 && (
+        code === 'invalid_input' ||
+        code === 'invalid_vision_frame' ||
+        code === 'vision_frame_mime_mismatch'
+      )) ||
+      code === 'vision_frame_too_large';
   }
 }
 
@@ -92,6 +129,39 @@ export type VoiceRealtimeFetch = (
 ) => Promise<VoiceRealtimeFetchResponse>;
 
 const defaultFetch: VoiceRealtimeFetch = (url, init) => appFetch(url, init as RequestInit) as Promise<VoiceRealtimeFetchResponse>;
+
+const VALID_VISION_MIMES = new Set<string>(['image/webp', 'image/jpeg', 'image/png']);
+const VALID_VISION_SOURCES = new Set<string>(['screen', 'window', 'camera']);
+const SAFE_FILE_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const MAX_INLINE_VISION_BYTES = 120 * 1024;
+
+function sanitizeVisionFrame(frame?: VoiceRealtimeVisionFrame): VoiceRealtimeVisionFrame | undefined {
+  if (!frame || !VALID_VISION_MIMES.has(frame.mime)) return undefined;
+  const rawFileId = typeof frame.file_id === 'string' ? frame.file_id.trim() : '';
+  const validFileId = rawFileId && SAFE_FILE_ID_RE.test(rawFileId) ? rawFileId : undefined;
+  let validBase64: string | undefined;
+  if (typeof frame.data_base64 === 'string' && frame.data_base64.trim()) {
+    const stripped = frame.data_base64.trim().replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
+    if (/^[A-Za-z0-9+/=]+$/.test(stripped)) {
+      const pad = stripped.endsWith('==') ? 2 : stripped.endsWith('=') ? 1 : 0;
+      const estBytes = Math.floor((stripped.length * 3) / 4) - pad;
+      if (estBytes > 0 && estBytes <= MAX_INLINE_VISION_BYTES) validBase64 = stripped;
+    }
+  }
+  if (!validFileId && !validBase64) return undefined;
+  const out: VoiceRealtimeVisionFrame = {
+    mime: frame.mime,
+    ...(validFileId ? { file_id: validFileId } : { data_base64: validBase64 }),
+  };
+  if (frame.source && VALID_VISION_SOURCES.has(frame.source)) out.source = frame.source;
+  if (typeof frame.width === 'number' && Number.isInteger(frame.width) && frame.width > 0 && frame.width <= 16384) {
+    out.width = frame.width;
+  }
+  if (typeof frame.height === 'number' && Number.isInteger(frame.height) && frame.height > 0 && frame.height <= 16384) {
+    out.height = frame.height;
+  }
+  return out;
+}
 
 /** 构造严格符合 Hub /api/voice/realtime 约束的请求体（最多最近 12 轮，每轮 <= 600 字）。 */
 export function buildVoiceRealtimeBody(req: VoiceRealtimeRequest): VoiceRealtimeBody {
@@ -116,6 +186,8 @@ export function buildVoiceRealtimeBody(req: VoiceRealtimeRequest): VoiceRealtime
     }
     if (cleaned.length > 0) body.turns = cleaned.slice(-VOICE_REALTIME_MAX_TURNS);
   }
+  const visionFrame = sanitizeVisionFrame(req.visionFrame);
+  if (visionFrame) body.vision_frame = visionFrame;
   return body;
 }
 
@@ -177,6 +249,21 @@ function dispatchSseFrame(frame: ParsedSseFrame, handlers: VoiceRealtimeHandlers
       return null;
     case 'task_dispatched':
       if (typeof rec.task_id === 'string' && typeof rec.alias === 'string' && typeof rec.node_id === 'string') {
+        const rawAttachments = Array.isArray(rec.attachments) ? rec.attachments : [];
+        const attachments: VoiceRealtimeDispatchedAttachment[] = [];
+        for (const item of rawAttachments.slice(0, 10)) {
+          if (!item || typeof item !== 'object') continue;
+          const a = item as Record<string, unknown>;
+          const fid = typeof a.file_id === 'string' ? a.file_id.trim() : '';
+          if (!fid || !SAFE_FILE_ID_RE.test(fid)) continue;
+          attachments.push({
+            type: 'file',
+            file_id: fid,
+            ...(typeof a.name === 'string' && a.name.trim() ? { name: a.name.trim() } : {}),
+            ...(typeof a.mime === 'string' && a.mime.trim() ? { mime: a.mime.trim() } : {}),
+            ...(typeof a.size === 'number' && Number.isFinite(a.size) && a.size >= 0 ? { size: Math.floor(a.size) } : {}),
+          });
+        }
         handlers.onTaskDispatched?.({
           task_id: rec.task_id,
           task: typeof rec.task === 'string' ? rec.task : '',
@@ -186,8 +273,15 @@ function dispatchSseFrame(frame: ParsedSseFrame, handlers: VoiceRealtimeHandlers
           status: rec.status === 'delivered' ? 'delivered' : 'queued',
           idempotent_replay: rec.idempotent_replay === true,
           ...(typeof rec.async === 'boolean' ? { async: rec.async } : {}),
+          ...(attachments.length ? { attachments } : {}),
         });
       }
+      return null;
+    case 'vision_fallback':
+      handlers.onVisionFallback?.({
+        reason: typeof rec.reason === 'string' && rec.reason.trim() ? rec.reason.trim() : 'vision_provider_unavailable',
+        degraded_to_text: rec.degraded_to_text !== false,
+      });
       return null;
     case 'dispatch_blocked':
       handlers.onDispatchBlocked?.({ error: typeof rec.error === 'string' ? rec.error : 'dispatch_blocked' });

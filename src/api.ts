@@ -2138,9 +2138,16 @@ export const sendTask = async (
 };
 
 /** An explicit handoff to a node in this network must never retry a same-name alias elsewhere. */
-export function sendTaskInCurrentNetwork(cfg: HubConfig, to: string, content: string, clientId: string, voiceTargetId?: string) {
+export function sendTaskInCurrentNetwork(
+  cfg: HubConfig,
+  to: string,
+  content: string,
+  clientId: string,
+  voiceTargetId?: string,
+  attachments?: TaskAttachment[],
+) {
   if (!cfg.networkId) throw new Error('network_required');
-  return sendTaskOnce({ ...cfg }, to, content, undefined, 'normal', clientId, cfg.networkId, { voiceTargetId });
+  return sendTaskOnce({ ...cfg }, to, content, attachments, 'normal', clientId, cfg.networkId, { voiceTargetId });
 }
 
 // This operation is never replayed or translated to a generic chat command.

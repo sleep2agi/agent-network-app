@@ -1,7 +1,9 @@
-import { callCommand, callWelcomeKey, voiceConfirmationAllowed, type CallExit } from './agent-call';
+import type { TaskAttachment } from './api';
+import { callCommand, callWelcomeKey, spokenSummary, voiceConfirmationAllowed, type CallExit } from './agent-call';
 import { CallAudioGate } from './call-audio';
 import type { CallRecognition, CallSpeech } from './call-media';
 import { CallTasks, type CallReceipt, type CallTarget, type CallTransport } from './call-tasks';
+import { prepareTurnVisionDelivery, type CallVisionBridge } from './call-vision-delivery';
 import { t } from './i18n';
 import { SentenceTtsQueue } from './sentence-tts-queue';
 import {
@@ -9,6 +11,7 @@ import {
   VOICE_REALTIME_MAX_TURNS,
   VoiceRealtimeError,
   type VoiceRealtimeTurn,
+  type VoiceRealtimeVisionFrame,
 } from './voice-realtime-client';
 import type { GrokVoice, LiveInput } from './grok-realtime';
 
@@ -38,6 +41,7 @@ export type LiveView = {
   followUp?: CallReceipt | null;
   stopTarget?: CallReceipt;
   uncertain: boolean;
+  visionNotice?: string;
 };
 
 const HALF_DUPLEX_BUFFERING_GUARD_MS = 4000;
@@ -79,11 +83,17 @@ export class CallSession {
   private first = true;
   private lastFrame = Date.now();
   private guard: ReturnType<typeof setInterval>;
+  private vision?: CallVisionBridge;
+  private localVisionUnsubs = new Set<() => void>();
   readonly tasks: CallTasks;
   private exit?: CallExit;
 
   get outcome() { return this.exit; }
   get canReplay() { return !!this.lastReply; }
+
+  setVision(bridge?: CallVisionBridge) {
+    this.vision = bridge;
+  }
 
   constructor(private target: CallTarget, private speech: CallLink, private net: CallTransport, private events: Events,
     private echoCancellation: boolean, mic?: string, device?: string) {
@@ -472,15 +482,83 @@ export class CallSession {
     // Free the microphone for the next utterance even while the Hub is
     // acknowledging this one. A late response never overwrites a new draft.
     const keepActiveBgTask = useRealtime && !!this.view.task && !this.view.task.terminal;
+    const visionActive = Boolean(this.vision?.isActive());
     this.patch({
       ...(keepActiveBgTask ? {} : { task: undefined, taskTitle }),
       lastHeard: taskTitle,
-      thinking: useRealtime,
+      thinking: useRealtime || visionActive,
       pending: '',
       followUp: undefined,
       uncertain: false,
       caption: t(useRealtime ? 'call.thinkingCaption' : 'call.sending'),
     });
+
+    if (visionActive && this.vision) {
+      const delivery = await prepareTurnVisionDelivery({
+        text: pending,
+        canRealtime: useRealtime,
+        canHubVision: this.canUseHubVision(),
+        bridge: this.vision,
+      });
+      if (this.closed || dispatch !== this.dispatch) return;
+      if (delivery.kind === 'local_ipc') {
+        this.recordTurn('user', pending);
+        this.patch({
+          thinking: true,
+          caption: t('call.vision.localSent'),
+          visionNotice: undefined,
+        });
+        this.events.refresh();
+        if (delivery.taskId && this.vision.onLocalVisionReply) {
+          let unsubRef: (() => void) | null = null;
+          const unsub = this.vision.onLocalVisionReply(delivery.taskId, (replyText, failed) => {
+            if (unsubRef) this.localVisionUnsubs.delete(unsubRef);
+            if (this.closed) return;
+            this.patch({ thinking: false });
+            if (failed) {
+              this.tell(t('call.task.failed'));
+              this.events.refresh();
+              return;
+            }
+            const clean = replyText ? spokenSummary(replyText) : '';
+            if (clean) {
+              this.recordTurn('assistant', clean);
+              this.queueReply(clean);
+            } else {
+              this.tell(t('call.task.finished'));
+            }
+            this.events.refresh();
+          });
+          unsubRef = unsub;
+          this.localVisionUnsubs.add(unsub);
+        } else {
+          this.patch({ thinking: false });
+        }
+        return;
+      }
+      if (delivery.kind === 'hub_realtime') {
+        this.patch({ visionNotice: undefined });
+        await this.runRealtime(
+          pending,
+          dispatch,
+          taskTitle,
+          delivery.visionFrame,
+          delivery.attachment ? [delivery.attachment] : undefined,
+        );
+        return;
+      }
+      if (delivery.kind === 'hub_realtime_no_vision') {
+        this.patch({ visionNotice: t('call.vision.hubUnsupported') });
+        await this.runRealtime(pending, dispatch, taskTitle, undefined, undefined, delivery.frame);
+        return;
+      }
+      if (delivery.kind === 'legacy_task') {
+        this.patch({ thinking: false });
+        await this.submitLegacy(pending, dispatch, delivery.attachments);
+        return;
+      }
+    }
+
     if (useRealtime) {
       await this.runRealtime(pending, dispatch, taskTitle);
       return;
@@ -493,6 +571,10 @@ export class CallSession {
     return !('realtime' in this.speech) && !!this.net.realtime && (this.net.canRealtime ? this.net.canRealtime() : true);
   }
 
+  private canUseHubVision(): boolean {
+    return this.canUseRealtime() && this.net.canHubVision?.() === true;
+  }
+
   private recordTurn(role: 'user' | 'assistant', text: string) {
     const clean = text.trim().slice(0, VOICE_REALTIME_MAX_TURN_CHARS);
     if (!clean) return;
@@ -502,24 +584,47 @@ export class CallSession {
     }
   }
 
-  private async submitLegacy(pending: string, dispatch: number) {
-    const result = await this.tasks.submit(pending);
+  private async submitLegacy(pending: string, dispatch: number, attachments?: TaskAttachment[]) {
+    const result = await this.tasks.submit(pending, attachments);
     if (this.closed || dispatch !== this.dispatch) return;
     if (result === 'busy') this.tell(t('call.uncertain'));
     if (result === 'rejected' && !this.view.pending) this.patch({ pending });
   }
 
-  private async runRealtime(pending: string, dispatch: number, fallbackTitle: string) {
+  private async runRealtime(
+    pending: string,
+    dispatch: number,
+    fallbackTitle: string,
+    visionFrame?: VoiceRealtimeVisionFrame,
+    uploadedAttachments?: TaskAttachment[],
+    deferredFallbackFrame?: import('./call-vision').VisionFrame,
+    isVisionRetry = false,
+  ) {
     const realtime = this.net.realtime;
-    if (!realtime) { await this.submitLegacy(pending, dispatch); return; }
+    if (!realtime) { await this.submitLegacy(pending, dispatch, uploadedAttachments); return; }
     const ctrl = this.realtimeCtrl = new AbortController();
     const requestId = this.net.requestId();
     const spokenParts: string[] = [];
     let dispatched = false;
     const historySnapshot = this.turns.slice(-VOICE_REALTIME_MAX_TURNS);
+    const resolveLegacyAttachments = async (): Promise<TaskAttachment[] | undefined> => {
+      if (uploadedAttachments?.length) return uploadedAttachments;
+      if (deferredFallbackFrame && this.vision?.uploadFrame) {
+        const uploaded = await this.vision.uploadFrame(deferredFallbackFrame).catch(() => null);
+        if (uploaded?.file_id) return [uploaded];
+      }
+      return undefined;
+    };
     try {
       await realtime(
-        { text: pending, requestId, nodeId: this.target.nodeId, turns: historySnapshot, dispatchMode: 'direct_async' },
+        {
+          text: pending,
+          requestId,
+          nodeId: this.target.nodeId,
+          turns: historySnapshot,
+          dispatchMode: 'direct_async',
+          ...(visionFrame ? { visionFrame } : {}),
+        },
         {
           onSentence: ev => {
             if (this.closed || ctrl.signal.aborted || this.realtimeCtrl !== ctrl) return;
@@ -538,6 +643,10 @@ export class CallSession {
               if (this.recognition) this.patch({ caption: text });
               else this.ttsQueue?.enqueue(text, ev.index);
             }
+          },
+          onVisionFallback: () => {
+            if (this.closed || ctrl.signal.aborted || this.realtimeCtrl !== ctrl) return;
+            this.patch({ visionNotice: t('call.vision.fallbackNotice') });
           },
           onTaskDispatched: ev => {
             if (this.closed || this.realtimeCtrl !== ctrl) return;
@@ -562,17 +671,24 @@ export class CallSession {
       } else if (!dispatched) {
         if (this.realtimeCtrl === ctrl) this.realtimeCtrl = undefined;
         this.patch({ thinking: false, caption: t('call.sending') });
-        await this.submitLegacy(pending, dispatch);
+        await this.submitLegacy(pending, dispatch, await resolveLegacyAttachments());
       }
     } catch (err) {
       if (this.closed || ctrl.signal.aborted || dispatch !== this.dispatch) return;
       if (this.realtimeCtrl === ctrl) this.realtimeCtrl = undefined;
+      // Backward-compat guard (#6640): if an older Hub rejects `vision_frame` with 400/413,
+      // retry once immediately without `vision_frame` so the voice call never drops.
+      if (visionFrame && !isVisionRetry && err instanceof VoiceRealtimeError && err.visionRetryable) {
+        this.patch({ visionNotice: t('call.vision.hubUnsupported') });
+        await this.runRealtime(pending, dispatch, fallbackTitle, undefined, uploadedAttachments, deferredFallbackFrame, true);
+        return;
+      }
       const shouldFallback =
         (err instanceof VoiceRealtimeError && err.fallbackRecommended) ||
         (spokenParts.length === 0 && !dispatched);
       if (shouldFallback) {
         this.patch({ thinking: false, caption: t('call.sending') });
-        await this.submitLegacy(pending, dispatch);
+        await this.submitLegacy(pending, dispatch, await resolveLegacyAttachments());
         return;
       }
       this.patch({ thinking: false });
@@ -699,6 +815,11 @@ export class CallSession {
     this.closed = true;
     clearInterval(this.guard);
     clearTimeout(this.resumeReplies);
+    for (const unsub of this.localVisionUnsubs) {
+      try { unsub(); } catch { /* ignore */ }
+    }
+    this.localVisionUnsubs.clear();
+    this.vision = undefined;
     this.tasks.close();
     if ('realtime' in this.speech) this.speech.realtime.close();
     this.resetInput();

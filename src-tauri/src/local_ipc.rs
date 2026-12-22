@@ -157,6 +157,23 @@ pub enum LocalIpcRequest {
         #[serde(default)]
         task_id: Option<String>,
     },
+    VisionTurn {
+        node_id: String,
+        server_url: String,
+        token: String,
+        network_id: Option<String>,
+        text: String,
+        local_rel_path: String,
+        mime: String,
+        #[serde(default)]
+        source: Option<String>,
+        #[serde(default)]
+        width: Option<u32>,
+        #[serde(default)]
+        height: Option<u32>,
+        #[serde(default)]
+        task_id: Option<String>,
+    },
     Disconnect {
         node_id: String,
     },
@@ -174,6 +191,8 @@ pub struct LocalIpcCapabilities {
     pub steer: bool,
     #[serde(default, rename = "localAttachments", alias = "local_attachments")]
     pub local_attachments: bool,
+    #[serde(default, rename = "localVision", alias = "local_vision")]
+    pub local_vision: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -213,6 +232,10 @@ pub struct LocalIpcResponse {
     pub last_seq: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interrupted: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accepted: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
 }
 
 impl LocalIpcResponse {
@@ -237,6 +260,8 @@ impl LocalIpcResponse {
             active_task_id: None,
             last_seq: None,
             interrupted: None,
+            accepted: None,
+            task_id: None,
         }
     }
 
@@ -1234,6 +1259,11 @@ fn connect_and_authenticate(
                 .or_else(|| c.get("local_attachments"))
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
+            local_vision: c
+                .get("localVision")
+                .or_else(|| c.get("local_vision"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
         })
     });
 
@@ -1498,6 +1528,134 @@ fn handle_control_on_conn(
     }
 }
 
+#[cfg(any(unix, test))]
+fn build_vision_turn_payload(
+    text: &str,
+    local_rel_path: &str,
+    mime: &str,
+    source: Option<&str>,
+    width: Option<u32>,
+    height: Option<u32>,
+    task_id: Option<&str>,
+) -> Result<serde_json::Value, (&'static str, &'static str)> {
+    let clean_text = text.trim();
+    if clean_text.is_empty() || clean_text.chars().count() > 2000 {
+        return Err(("invalid_vision_frame", "vision_turn text must be 1..=2000 chars"));
+    }
+    let clean_rel = local_rel_path.trim();
+    if clean_rel.is_empty()
+        || clean_rel.len() > 512
+        || clean_rel.starts_with('/')
+        || clean_rel.contains('\\')
+        || clean_rel.contains("..")
+        || clean_rel.chars().any(|c| c.is_control())
+    {
+        return Err(("invalid_vision_frame", "invalid local_rel_path"));
+    }
+    let clean_mime = mime.trim();
+    if !matches!(clean_mime, "image/webp" | "image/jpeg" | "image/png") {
+        return Err(("invalid_vision_frame", "unsupported vision_frame mime"));
+    }
+    let mut vf = serde_json::Map::new();
+    vf.insert(
+        "local_rel_path".to_owned(),
+        serde_json::Value::String(clean_rel.to_owned()),
+    );
+    vf.insert(
+        "mime".to_owned(),
+        serde_json::Value::String(clean_mime.to_owned()),
+    );
+    if let Some(src) = source.map(str::trim).filter(|s| !s.is_empty()) {
+        if !matches!(src, "screen" | "window" | "camera") {
+            return Err(("invalid_vision_frame", "invalid vision_frame source"));
+        }
+        vf.insert("source".to_owned(), serde_json::Value::String(src.to_owned()));
+    }
+    if let Some(w) = width {
+        if w == 0 || w > 16384 {
+            return Err(("invalid_vision_frame", "invalid vision_frame width"));
+        }
+        vf.insert("width".to_owned(), serde_json::Value::from(w));
+    }
+    if let Some(h) = height {
+        if h == 0 || h > 16384 {
+            return Err(("invalid_vision_frame", "invalid vision_frame height"));
+        }
+        vf.insert("height".to_owned(), serde_json::Value::from(h));
+    }
+    let mut obj = serde_json::Map::new();
+    obj.insert("cmd".to_owned(), serde_json::Value::String("vision_turn".to_owned()));
+    obj.insert("text".to_owned(), serde_json::Value::String(clean_text.to_owned()));
+    obj.insert("vision_frame".to_owned(), serde_json::Value::Object(vf));
+    if let Some(tid) = task_id.map(str::trim).filter(|s| !s.is_empty()) {
+        obj.insert("task_id".to_owned(), serde_json::Value::String(tid.to_owned()));
+    }
+    Ok(serde_json::Value::Object(obj))
+}
+
+#[cfg(unix)]
+fn handle_vision_turn_on_conn(
+    conn: &IpcConnection,
+    text: &str,
+    local_rel_path: &str,
+    mime: &str,
+    source: Option<&str>,
+    width: Option<u32>,
+    height: Option<u32>,
+    task_id: Option<&str>,
+) -> LocalIpcResponse {
+    if !conn
+        .capabilities
+        .as_ref()
+        .map(|c| c.local_vision)
+        .unwrap_or(false)
+    {
+        let mut out = LocalIpcResponse::failed("not_supported", "local vision_turn is not enabled on this node");
+        out.accepted = Some(false);
+        return out;
+    }
+    let payload = match build_vision_turn_payload(text, local_rel_path, mime, source, width, height, task_id) {
+        Ok(p) => p,
+        Err((code, msg)) => {
+            let mut out = LocalIpcResponse::failed(code, msg);
+            out.accepted = Some(false);
+            return out;
+        }
+    };
+    match conn.send_rpc(payload, RPC_TIMEOUT_MS) {
+        Ok(resp) => {
+            let ok = resp.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+            let mut out = LocalIpcResponse::base(ok, true, true);
+            out.conn_id = Some(conn.conn_id.clone());
+            out.scope = Some(conn.scope.clone());
+            out.node_id = Some(conn.node_id.clone());
+            out.accepted = Some(
+                resp.get("accepted")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+            );
+            out.task_id = resp
+                .get("task_id")
+                .and_then(|v| v.as_str())
+                .map(|s| conn.scrub(s));
+            out.code = resp
+                .get("code")
+                .and_then(|v| v.as_str())
+                .map(|s| conn.scrub(s));
+            out.error = resp
+                .get("error")
+                .and_then(|v| v.as_str())
+                .map(|s| conn.scrub(s));
+            out
+        }
+        Err((code, err)) => {
+            let mut out = LocalIpcResponse::failed(code, err);
+            out.accepted = Some(false);
+            out
+        }
+    }
+}
+
 /// 生产 Tauri 命令入口：单一受控入口 `local_ipc_command`，前端严禁传路径或 IPC token。
 #[tauri::command]
 pub async fn local_ipc_command(
@@ -1543,7 +1701,8 @@ async fn execute_local_ipc_request(
         LocalIpcRequest::Connect { .. }
         | LocalIpcRequest::Status { .. }
         | LocalIpcRequest::Interrupt { .. }
-        | LocalIpcRequest::Stop { .. } => {
+        | LocalIpcRequest::Stop { .. }
+        | LocalIpcRequest::VisionTurn { .. } => {
             let _ = (home, sink);
             LocalIpcResponse::unsupported()
         }
@@ -1684,6 +1843,40 @@ async fn execute_local_ipc_request(
             )
             .await
         }
+        #[cfg(unix)]
+        LocalIpcRequest::VisionTurn {
+            node_id,
+            server_url,
+            token,
+            network_id,
+            text,
+            local_rel_path,
+            mime,
+            source,
+            width,
+            height,
+            task_id,
+        } => {
+            execute_rpc_command(
+                registry,
+                &node_id,
+                &server_url,
+                &token,
+                network_id.as_deref(),
+                home,
+                sink,
+                RpcOp::VisionTurn {
+                    text,
+                    local_rel_path,
+                    mime,
+                    source,
+                    width,
+                    height,
+                    task_id,
+                },
+            )
+            .await
+        }
     }
 }
 
@@ -1692,6 +1885,15 @@ enum RpcOp {
     Status,
     Control {
         cmd: &'static str,
+        task_id: Option<String>,
+    },
+    VisionTurn {
+        text: String,
+        local_rel_path: String,
+        mime: String,
+        source: Option<String>,
+        width: Option<u32>,
+        height: Option<u32>,
         task_id: Option<String>,
     },
 }
@@ -1786,6 +1988,24 @@ async fn execute_rpc_command(
     tauri::async_runtime::spawn_blocking(move || match op {
         RpcOp::Status => handle_status_on_conn(&conn),
         RpcOp::Control { cmd, task_id } => handle_control_on_conn(&conn, cmd, task_id.as_deref()),
+        RpcOp::VisionTurn {
+            text,
+            local_rel_path,
+            mime,
+            source,
+            width,
+            height,
+            task_id,
+        } => handle_vision_turn_on_conn(
+            &conn,
+            &text,
+            &local_rel_path,
+            &mime,
+            source.as_deref(),
+            width,
+            height,
+            task_id.as_deref(),
+        ),
     })
     .await
     .unwrap_or_else(|_| LocalIpcResponse::failed("internal_error", "本机 IPC 指令执行异常"))
@@ -1935,9 +2155,26 @@ mod tests {
             stop: true,
             steer: false,
             local_attachments: true,
+            local_vision: true,
         };
         let cap_json = serde_json::to_value(&caps).unwrap();
         assert_eq!(cap_json["localAttachments"], serde_json::json!(true));
+        assert_eq!(cap_json["localVision"], serde_json::json!(true));
+
+        let vt = build_vision_turn_payload(
+            "帮我看下这个报错",
+            ".anet/local-attachments/20261222/snap.webp",
+            "image/webp",
+            Some("screen"),
+            Some(1440),
+            Some(900),
+            None,
+        )
+        .unwrap();
+        assert_eq!(vt["cmd"], serde_json::json!("vision_turn"));
+        assert_eq!(vt["vision_frame"]["mime"], serde_json::json!("image/webp"));
+        assert!(build_vision_turn_payload("hi", "../escape.webp", "image/webp", None, None, None, None).is_err());
+        assert!(build_vision_turn_payload("hi", ".anet/local-attachments/a.txt", "text/plain", None, None, None, None).is_err());
 
         let secret = "ipc_tok_secret_value_998877";
         let raw_ev = serde_json::json!({
@@ -2277,6 +2514,7 @@ mod tests {
                     stop: true,
                     steer: false,
                     local_attachments: true,
+                    local_vision: false,
                 })
             );
             // token 绝不出现在响应中
