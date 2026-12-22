@@ -61,6 +61,7 @@ export interface LocalIpcCapabilities {
   stop: boolean;
   steer: boolean;
   localAttachments: boolean;
+  localVision?: boolean;
 }
 
 export interface LocalIpcEvent {
@@ -153,6 +154,22 @@ export type LocalIpcControlResult =
       reason: string | null;
     });
 
+export type LocalIpcVisionTurnResult =
+  | {
+      ok: true;
+      matched: true;
+      supported: true;
+      connId: string;
+      scope: string;
+      nodeId: string;
+      accepted: boolean;
+      taskId: string | null;
+    }
+  | (LocalIpcFailure & {
+      accepted: false;
+      taskId: null;
+    });
+
 export interface LocalIpcDisconnectResult {
   ok: boolean;
   matched: boolean;
@@ -190,6 +207,8 @@ interface RawLocalIpcResponse {
   active_task_id?: unknown;
   last_seq?: unknown;
   interrupted?: unknown;
+  accepted?: unknown;
+  task_id?: unknown;
 }
 
 // ── 测试注入钩子（仅单测使用；生产一律走 Tauri core/event）──
@@ -358,11 +377,13 @@ function normalizeCapabilities(raw: unknown): LocalIpcCapabilities {
     return { interrupt: false, stop: false, steer: false, localAttachments: false };
   }
   const obj = raw as Record<string, unknown>;
+  const localVision = Boolean(obj.localVision ?? obj.local_vision);
   return {
     interrupt: Boolean(obj.interrupt),
     stop: Boolean(obj.stop),
     steer: Boolean(obj.steer),
     localAttachments: Boolean(obj.localAttachments ?? obj.local_attachments),
+    ...(localVision ? { localVision: true } : {}),
   };
 }
 
@@ -613,6 +634,100 @@ export function stopLocalIpc(
   taskId?: string | null,
 ): Promise<LocalIpcControlResult> {
   return sendLocalIpcControl('stop', cfg, nodeId, taskId);
+}
+
+/** #6640（对齐后端 #4460）：向同机支持 `localVision` 的节点发送零上云视觉轮次 `vision_turn`。 */
+export async function sendLocalIpcVisionTurn(
+  cfg: LocalIpcSessionConfig,
+  nodeId: string | null | undefined,
+  input: {
+    text: string;
+    localRelPath: string;
+    mime: 'image/webp' | 'image/jpeg' | 'image/png';
+    source?: 'screen' | 'window' | 'camera';
+    width?: number;
+    height?: number;
+    taskId?: string | null;
+  },
+): Promise<LocalIpcVisionTurnResult> {
+  if (!canUseLocalIpc()) {
+    return { ...unsupportedFailure(), accepted: false, taskId: null };
+  }
+  if (!isValidLocalIpcNodeId(nodeId)) {
+    return {
+      ok: false,
+      matched: false,
+      supported: true,
+      accepted: false,
+      taskId: null,
+      code: 'invalid_node_id',
+      error: describeLocalIpcError('invalid_node_id'),
+    };
+  }
+  if (!hasValidSession(cfg)) {
+    return {
+      ok: false,
+      matched: false,
+      supported: true,
+      accepted: false,
+      taskId: null,
+      code: 'unauthorized',
+      error: describeLocalIpcError('unauthorized'),
+    };
+  }
+  const cleanNodeId = nodeId.trim();
+  const cleanText = input.text.trim();
+  const cleanRel = input.localRelPath.trim();
+  if (!cleanText || !cleanRel) {
+    return {
+      ok: false,
+      matched: false,
+      supported: true,
+      accepted: false,
+      taskId: null,
+      code: 'invalid_vision_frame',
+      error: describeLocalIpcError('invalid_vision_frame', '视觉关键帧参数无效'),
+    };
+  }
+  try {
+    const raw = await invokeLocalIpc({
+      op: 'vision_turn',
+      node_id: cleanNodeId,
+      server_url: cfg.serverUrl.trim(),
+      token: cfg.token.trim(),
+      network_id: cfg.networkId?.trim() || null,
+      text: cleanText,
+      local_rel_path: cleanRel,
+      mime: input.mime,
+      ...(input.source ? { source: input.source } : {}),
+      ...(typeof input.width === 'number' && input.width > 0 ? { width: Math.floor(input.width) } : {}),
+      ...(typeof input.height === 'number' && input.height > 0 ? { height: Math.floor(input.height) } : {}),
+      ...(input.taskId?.trim() ? { task_id: input.taskId.trim() } : {}),
+    });
+    if (raw?.ok === true && raw.accepted === true) {
+      return {
+        ok: true,
+        matched: true,
+        supported: true,
+        connId: asOptionalString(raw.conn_id) ?? '',
+        scope: asOptionalString(raw.scope) ?? '',
+        nodeId: asOptionalString(raw.node_id) ?? cleanNodeId,
+        accepted: true,
+        taskId: asOptionalString(raw.task_id),
+      };
+    }
+    return {
+      ...toFailure(raw, 'vision_turn_failed'),
+      accepted: false,
+      taskId: null,
+    };
+  } catch {
+    return {
+      ...toFailure(null, 'vision_turn_failed'),
+      accepted: false,
+      taskId: null,
+    };
+  }
 }
 
 /** 主动断开指定本机节点的私有 IPC 连接。 */

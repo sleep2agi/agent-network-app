@@ -10,6 +10,7 @@ import { formatElapsed } from './voice-input-model';
 import { useAgentCall, type CallProps } from './useAgentCall';
 import { callAboutKey, callHint, canSummarizeCall, type CallExit } from './agent-call';
 import { CallVisionController, INITIAL_VISION_STATE, isDesktopVisionAvailable, type VisionState } from './call-vision';
+import { createDesktopCallVisionBridge } from './call-vision-bridge';
 import { CallVisionIndicator, CallVisionOverlay } from './CallVisionBar';
 import './i18n-call';
 
@@ -156,16 +157,55 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
     setVisionState(ctrl.snapshot);
     return ctrl.subscribe(setVisionState);
   }, [desktopVisionEnabled]);
+  const visionBridgeRef = useRef<(ReturnType<typeof createDesktopCallVisionBridge>) | null>(null);
+  useEffect(() => {
+    const ctrl = visionRef.current;
+    if (!desktopVisionEnabled || !ctrl || stage !== 'live' || !session || !c.nodeId) {
+      session?.setVision(undefined);
+      visionBridgeRef.current?.dispose();
+      visionBridgeRef.current = null;
+      return;
+    }
+    const bridge = createDesktopCallVisionBridge(props.cfg, c.nodeId, ctrl);
+    visionBridgeRef.current = bridge;
+    session.setVision(bridge);
+    return () => {
+      session.setVision(undefined);
+      bridge.dispose();
+      if (visionBridgeRef.current === bridge) visionBridgeRef.current = null;
+    };
+  }, [desktopVisionEnabled, stage, session, c.nodeId, props.cfg.serverUrl, props.cfg.token, props.cfg.networkId, props.cfg.profileId]);
   useEffect(() => {
     if (!desktopVisionEnabled || stage !== 'live') {
       visionRef.current?.stopAll();
     }
-  }, [desktopVisionEnabled, stage]);
+  }, [desktopVisionEnabled, stage, props.alias, props.nodeId]);
+  useEffect(() => {
+    if (!desktopVisionEnabled || Platform.OS !== 'web' || typeof document === 'undefined' || typeof window === 'undefined') {
+      return;
+    }
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') visionRef.current?.stopAll();
+    };
+    const onUnload = () => { visionRef.current?.stopAll(); };
+    document.addEventListener('visibilitychange', onHidden);
+    window.addEventListener('pagehide', onUnload);
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden);
+      window.removeEventListener('pagehide', onUnload);
+      window.removeEventListener('beforeunload', onUnload);
+    };
+  }, [desktopVisionEnabled]);
   useEffect(() => () => {
+    visionBridgeRef.current?.dispose();
+    visionBridgeRef.current = null;
     visionRef.current?.dispose();
     visionRef.current = null;
   }, []);
   const endCall = () => {
+    visionBridgeRef.current?.dispose();
+    visionBridgeRef.current = null;
     visionRef.current?.stopAll();
     c.end();
   };
@@ -384,7 +424,11 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
         </View>
         {desktopVisionEnabled && visionCtrl && visionState.activeKind && (
           <View style={[wide && !beside && s.detailWide]}>
-            <CallVisionIndicator state={visionState} controller={visionCtrl} />
+            <CallVisionIndicator
+              state={visionState}
+              controller={visionCtrl}
+              localVisionActive={visionBridgeRef.current?.canLocalVision?.() === true}
+            />
           </View>
         )}
         {!collapsed && <View style={[s.content, (phone || short) && s.closeGap, beside && s.sideRow]}>
@@ -393,7 +437,18 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
             contentContainerStyle={[s.details, wide && !beside && s.detailWide, (phone || short) && s.closeGap]}>
             {showVisionInlineButtons && <View style={s.tools}>{visionButtons}</View>}
             {desktopVisionEnabled && visionCtrl && (
-              <CallVisionOverlay state={visionState} controller={visionCtrl} />
+              <CallVisionOverlay
+                state={visionState}
+                controller={visionCtrl}
+                notice={
+                  live.visionNotice ||
+                  (visionState.activeKind &&
+                  c.speech?.canHubVision === false &&
+                  visionBridgeRef.current?.canLocalVision?.() !== true
+                    ? t('call.vision.hubUnsupported')
+                    : null)
+                }
+              />
             )}
             {!concise && !wide && !!route && <View style={s.tight}>
               <Ionicons name="headset-outline" size={14} color={colors.textSecondary} />
@@ -410,6 +465,9 @@ export default function AgentCall(props: CallProps & { endRef: Ref<() => void> }
                   <View style={s.tight}>
                     <Ionicons name={live.task.terminal ? 'chatbubble-ellipses-outline' : 'time-outline'} size={14} color={colors.accent} />
                     <Text numberOfLines={2} style={[s.meta, secondary, s.shrink]}>{live.task.status}</Text>
+                    {!!live.task.attachments?.length && (
+                      <Ionicons name="image-outline" size={13} color={colors.accent} />
+                    )}
                     <Text style={[s.time, secondary]}>{live.task.time}</Text>
                   </View>
                 </View>

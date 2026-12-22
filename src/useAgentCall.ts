@@ -171,11 +171,12 @@ function transport(cfg: HubConfig, alias: string): CallTransport {
       const { node, matches } = await fetchHubNode(pinned, { alias, force: true });
       return matches.length === 1 && node?.alias === alias ? node.node_id : null;
     },
-    send: (text, request, node) => sendTaskInCurrentNetwork(pinned, alias, text, request, node),
+    send: (text, request, node, attachments) => sendTaskInCurrentNetwork(pinned, alias, text, request, node, attachments),
     inspect: id => fetchTaskInspection(pinned, id),
     control: (command, signal) => controlVoiceTask(pinned, command, signal),
     recent: async () => (await fetchTasks(pinned, { to_name: alias, from_name: pinned.username, limit: 32, skipStats: true })).tasks,
     canRealtime: () => getHubVoiceSnapshot().voiceRealtimeV1 === true,
+    canHubVision: () => getHubVoiceSnapshot().voiceVisionV1 === true,
     realtime: (req, handlers, signal) => streamVoiceRealtime(
       pinned,
       {
@@ -186,6 +187,7 @@ function transport(cfg: HubConfig, alias: string): CallTransport {
         clientRequestId: req.requestId,
         turns: req.turns,
         dispatchMode: req.dispatchMode,
+        ...(req.visionFrame ? { visionFrame: req.visionFrame } : {}),
       },
       handlers,
       { signal },
@@ -326,11 +328,13 @@ export function useAgentCall(props: CallProps) {
 
   return {
     stage, live, level,
+    nodeId: ready.current?.nodeId ?? null,
     speech: ready.current && {
       input: ready.current.speech.input,
       output: ready.current.speech.output,
       canSend: ready.current.speech.canSend,
       canRealtime: ready.current.net.canRealtime?.() === true,
+      canHubVision: ready.current.net.canHubVision?.() === true,
     },
     session: active.current?.session,
     start, end, retry: () => setAttempt(n => n + 1),

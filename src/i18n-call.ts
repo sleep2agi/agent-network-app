@@ -180,4 +180,9 @@ registerTranslations({
   'call.vision.captureFailed': ['画面截取失败，请确认目标窗口未最小化后重试。', 'Could not capture the selected screen or window. Make sure it is visible and retry.'],
   'call.vision.unsupported': ['当前环境不支持桌面原生屏幕采集，请在桌面客户端中使用。', 'Native desktop screen capture is available in the desktop app.'],
   'call.vision.openSettings': ['打开系统设置', 'Open System Settings'],
+  'call.vision.hubUnsupported': ['当前 Hub 版本暂未启用云端视觉识别，仅本地预览/本机直连可用，后台派单仍会附带画面。', 'This Hub does not enable cloud vision yet; local preview and local-IPC direct mode remain available, and async tasks still attach snapshots.'],
+  'call.vision.fallbackNotice': ['当前网络暂未配置多模态视觉模型，本次按纯语音回答。', 'No vision model configured on this network; replying with voice only for this turn.'],
+  'call.vision.localSent': ['已本机零上云直传画面，正在处理…', 'Snapshot sent directly via local IPC (zero cloud). Working…'],
+  'call.vision.localBadge': ['本机零上云直连', 'Zero-cloud Local IPC'],
+  'call.vision.attachedSnapshot': ['已附带当前画面快照', 'Snapshot attached'],
 });

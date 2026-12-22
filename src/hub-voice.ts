@@ -42,6 +42,9 @@ function permission(value: unknown): SpeechPermission | null {
 export type HubVoiceConfigState = {
   voiceTasks?: boolean;
   voiceRealtimeV1?: boolean;
+  voiceVisionV1?: boolean;
+  realtimeVisionModel?: string;
+  realtimeVisionProvider?: string;
   speech?: { networkId: string; asr: SpeechPermission | null; tts: SpeechPermission | null; grok?: SpeechPermission | null };
   scopeKey: string;
   supported: boolean;
@@ -97,6 +100,9 @@ export const EMPTY_HUB_VOICE: HubVoiceConfigState = {
   scopeKey: '',
   supported: false,
   voiceRealtimeV1: false,
+  voiceVisionV1: false,
+  realtimeVisionModel: '',
+  realtimeVisionProvider: '',
   loaded: false,
   enabled: false,
   configured: false,
@@ -156,6 +162,9 @@ function parsePublicConfig(scopeKey: string, body: unknown): HubVoiceConfigState
     supported: true,
     voiceTasks: o.voice_tasks_v1 === true,
     voiceRealtimeV1: o.voice_realtime_v1 === true,
+    voiceVisionV1: o.voice_vision_v1 === true,
+    realtimeVisionModel: typeof o.realtime_vision_model === 'string' ? o.realtime_vision_model.trim() : '',
+    realtimeVisionProvider: typeof o.realtime_vision_provider === 'string' ? o.realtime_vision_provider.trim() : '',
     loaded: true,
     enabled,
     configured,
@@ -296,6 +305,9 @@ function setSnapshot(next: HubVoiceConfigState): void {
     snapshot.supported === next.supported &&
     snapshot.voiceTasks === next.voiceTasks &&
     snapshot.voiceRealtimeV1 === next.voiceRealtimeV1 &&
+    snapshot.voiceVisionV1 === next.voiceVisionV1 &&
+    snapshot.realtimeVisionModel === next.realtimeVisionModel &&
+    snapshot.realtimeVisionProvider === next.realtimeVisionProvider &&
     snapshot.loaded === next.loaded &&
     snapshot.enabled === next.enabled &&
     snapshot.configured === next.configured &&
