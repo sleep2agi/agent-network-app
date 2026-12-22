@@ -125,9 +125,9 @@ function getGlowSprites(): Record<GlowSpriteKind, HTMLCanvasElement> | null {
   };
 
   cachedGlowSprites = {
-    ice: makeSprite('#eaf5faff', '#80adbb77', '#6290a31a'),
-    champagne: makeSprite('#fff4e4ff', '#d79c656c', '#a8764b1a'),
-    periwinkle: makeSprite('#eae9eeff', '#ada0bb70', '#7d70871c'),
+    ice: makeSprite('#e7f2ffff', '#488aff80', '#2468f42a'),
+    champagne: makeSprite('#eaeaffff', '#7f8dff77', '#5465e62a'),
+    periwinkle: makeSprite('#e3f6ffff', '#53c2ff77', '#428ef424'),
     working: makeSprite('rgba(209, 250, 229, 0.96)', 'rgba(52, 211, 153, 0.46)', 'rgba(16, 185, 129, 0.10)'),
     idle: makeSprite('rgba(254, 243, 199, 0.94)', 'rgba(233, 176, 123, 0.42)', 'rgba(245, 158, 11, 0.09)'),
     fault: makeSprite('rgba(254, 226, 226, 0.96)', 'rgba(248, 113, 113, 0.45)', 'rgba(239, 68, 68, 0.10)'),
@@ -140,16 +140,16 @@ function starCoreColor(status: PanoramaStarStatus, tint: PanoramaHomologousTint,
     if (status === 'working') return P.emeraldStrong;
     if (status === 'idle') return P.amberStrong;
     if (status === 'fault') return P.roseStrong;
-    if (status === 'offline') return '#939F9D';
-    return tint === 'champagne' ? '#9A714C' : tint === 'periwinkle' ? '#766883' : '#466D85';
+    if (status === 'offline') return '#879AB9';
+    return tint === 'champagne' ? '#485FB7' : tint === 'periwinkle' ? '#167DA8' : '#265FD0';
   }
-  if (status === 'working') return '#85D5B6';
+  if (status === 'working') return '#52E3B8';
   if (status === 'idle') return '#E8B57D';
   if (status === 'fault') return '#F3938D';
   if (status === 'offline') return '#576572';
-  if (tint === 'champagne') return '#FFE6CC';
-  if (tint === 'periwinkle') return '#E1DBE6';
-  return '#D4E7EE';
+  if (tint === 'champagne') return '#CEDAFF';
+  if (tint === 'periwinkle') return '#C2ECFF';
+  return '#CFE4FF';
 }
 
 function gradePillPalette(gradeRank: number, P: StudioPalette) {
@@ -296,8 +296,8 @@ function renderObservatoryCanvas2D(
       const hg = ctx.createRadialGradient(spotTeam.x, spotTeam.y, 2, spotTeam.x, spotTeam.y, haloR);
       const peak = isHoverSpot ? 0.105 : 0.085;
       hg.addColorStop(0, `rgba(151, 186, 196, ${peak})`);
-      hg.addColorStop(0.52, `rgba(91, 144, 166, ${(peak * 0.32).toFixed(3)})`);
-      hg.addColorStop(1, 'rgba(91, 144, 166, 0)');
+      hg.addColorStop(0.52, `rgba(70, 138, 250, ${(peak * 0.32).toFixed(3)})`);
+      hg.addColorStop(1, 'rgba(70, 138, 250, 0)');
       ctx.fillStyle = hg;
       ctx.beginPath();
       ctx.arc(spotTeam.x, spotTeam.y, haloR, 0, Math.PI * 2);
@@ -315,7 +315,7 @@ function renderObservatoryCanvas2D(
     if (selActive || isFilterHighlight) alpha *= pairActive ? .74 : .25;
     else if (inFocusSubtree && frame.lodT > 0.2) alpha = Math.max(alpha, 0.32);
 
-    ctx.strokeStyle = `rgba(${day ? '59, 83, 92' : '187, 205, 217'}, ${alpha.toFixed(3)})`;
+    ctx.strokeStyle = `rgba(${day ? '69, 106, 178' : '187, 205, 217'}, ${alpha.toFixed(3)})`;
     ctx.lineWidth = he.kind === 'cmd-l1-l2' ? 0.85 : 0.72;
     ctx.beginPath();
     ctx.moveTo(he.x1, he.y1);
@@ -336,7 +336,7 @@ function renderObservatoryCanvas2D(
           ? 1 - 0.68 * frame.lodT
           : 1.0;
 
-    const rgb = sp.kind === 'delivery' ? (day ? '173, 86, 36' : '233, 176, 123') : (day ? '53, 111, 139' : '91, 144, 166');
+    const rgb = sp.kind === 'delivery' ? (day ? '173, 86, 36' : '233, 176, 123') : (day ? '37, 104, 221' : '70, 138, 250');
     const baseLineAlpha = (hot ? 0.64 : 0.36) * dimMult;
     if (baseLineAlpha <= 0.02) continue;
 
@@ -386,7 +386,7 @@ function renderObservatoryCanvas2D(
     const secondary = pairActive && opts.featuredEdgeId && !featured;
     if (secondary) mult *= .46;
     const hot = featured || involvesFocus || involvesSel;
-    const rgb = arc.kind === 'delivery' ? (day ? '166, 83, 33' : '242, 187, 134') : (day ? '44, 104, 137' : '142, 195, 219');
+    const rgb = arc.kind === 'delivery' ? (day ? '227, 92, 17' : '255, 170, 82') : (day ? '19, 94, 237' : '93, 161, 255');
 
     if (featured && !stopped && !opts.moving) drawAnchors(ctx, arc, rgb, day, mult);
     // Full guide filament
@@ -494,7 +494,7 @@ function renderObservatoryCanvas2D(
       ctx.fill();
     }
     if (s.visualStatus === 'working') {
-      ctx.strokeStyle = day ? P.emerald : '#85D5B6';
+      ctx.strokeStyle = day ? P.emerald : '#52E3B8';
       ctx.lineWidth = 1.4;
       ctx.beginPath();
       ctx.arc(ps.x, ps.y, drawR + (frame.zoomStage === 'out' ? 2.5 : 4), 0, Math.PI * 2);
@@ -521,7 +521,7 @@ function renderObservatoryCanvas2D(
   ctx.save();
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
-  ctx.strokeStyle = day ? '#FBFCFA' : '#101B24';
+  ctx.strokeStyle = day ? '#FFFFFF' : '#0A1734';
   ctx.lineWidth = 3.5;
 
   // L1 Domain Headers (only focus when directly hovering this L1 core itself or zoomed into its subtree)
@@ -649,7 +649,7 @@ function renderObservatoryCanvas2D(
       drawRoundedRect(ctx, ml.x - cw * 0.5, cy - 5.8, cw, 11.6, 5.5);
       ctx.fillStyle = P.floatingPillBg;
       ctx.fill();
-      ctx.strokeStyle = 'rgba(91, 144, 166, 0.34)';
+      ctx.strokeStyle = 'rgba(70, 138, 250, 0.34)';
       ctx.lineWidth = 0.75;
       ctx.stroke();
       ctx.fillStyle = P.cyan;

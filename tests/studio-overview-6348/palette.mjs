@@ -31,6 +31,10 @@ try {
       department_id: 'd' + i % groupCount, node_id: 'n_' + i, alias: teams[i % 10] + ' ' + (i + 1), network_id: 'net-sweep', runtime: 'codex',
       lifecycle_state: i < 6 ? 'running' : 'idle', config_revision: 1, config_snapshot: {},
     }));
+    // Matching display names must not override the employee IDs on the cards.
+    nodes[0].node_name = nodes[1].node_name = '值班同事';
+    nodes[0].avatar_url = '/avatars/avatar-08.webp';
+    nodes[1].avatar_url = '/avatars/avatar-12.webp';
     const titles = [
       '跟进桌面端新用户引导', '首页和下载页深色主题适配', '优化每周简报排版', '整理近期用户反馈',
       '更新团队知识库', '三分钟上手视频剪辑', '验证跨端登录与通知', '管理端增加按团队筛选',
@@ -117,6 +121,12 @@ try {
   await checkRestored();
   assert(!/\d+%/.test(await item('req-r0').innerText()), 'unknown progress must not be shown');
   assert.match(await item('req-r1').innerText(), /38%/);
+  for (const [card, file] of [['req-r0', '08'], ['req-r1', '12']]) {
+    const portrait = item(card).getByTestId('studio-portrait');
+    assert.equal(await portrait.count(), 1);
+    const src = await portrait.locator('img').evaluate(async img => { await img.decode(); return img.currentSrc; });
+    assert(src.includes('avatar-' + file + '.'));
+  }
   // The 818px panorama starts with one row. Expand to reach the first completed card.
   assert.equal(await page.locator('[data-testid^="studio-req-"]').count(), 5);
   await item('board-rows').click();
@@ -162,7 +172,7 @@ try {
   await item('req-r6').waitFor();
   await item('board-filter-all').click();
   await item('req-r1').waitFor();
-  for (const [width, height, id] of [[1520, 920, 'wide'], [1024, 700, 'short'], [1024, 560, 'tabs'], [900, 680, 'narrow']]) {
+  for (const [width, height, id] of [[1192, 917, 'desktop'], [1520, 920, 'wide'], [1024, 700, 'short'], [1024, 560, 'tabs'], [900, 680, 'narrow']]) {
     await page.setViewportSize({ width, height });
     if (height < 636 || width < 912) {
       await item('tab-activity').click();
@@ -176,6 +186,7 @@ try {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const count = await checkLayout();
     assert(count > 0);
+    if (id === 'desktop') assert.equal(count, 10);
     await page.screenshot({ scale: 'css', path: out + '/' + id + '.png' });
     console.log(id, count, 'cards visible');
   }

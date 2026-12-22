@@ -1,5 +1,5 @@
 // Studio activity, live screens and the selected member's work share one rail.
-import { StudioPersonMark } from './StudioPersonMark';
+import { StudioMiniPortrait, StudioPersonMark } from './StudioPersonMark';
 import { useStudioPalette } from './studio-appearance';
 import { createElement, memo, useId, useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, View } from 'react-native';
@@ -674,40 +674,52 @@ export default function StudioRightHud({
         <View style={{ marginHorizontal: -4 }}>
           {feedRows.map(({ event: ev, count }, index) => {
             const target = [ev.targetId, ev.sourceId].find(id => id && byId.has(id)) ?? null;
-            const tint = ev.phase === 'delivery' ? W.attention : ev.phase === 'failed' ? P.rose
-              : ev.phase === 'reply' ? W.success : ev.phase === 'other' ? W.secondary : W.accent;
+            // The feed resolves the direction of replies and deliveries. Match its
+            // endpoints, including for people whose display names are identical.
+            const source = ev.sourceId ? byId.get(ev.sourceId)?.member : undefined;
+            const recipient = ev.targetId ? byId.get(ev.targetId)?.member : undefined;
+            const from = label(ev.sourceId, ev.fromLabel);
+            const to = label(ev.targetId, ev.toLabel);
+            const phase = t(FLOW_LABELS[ev.phase]) + (count > 1 ? ' ×' + count : '');
+            const [tint, backgroundColor] = ev.phase === 'delivery' ? [W.attention, P.amberSoft]
+              : ev.phase === 'failed' ? [P.rose, P.roseSoft] : ev.phase === 'reply' ? [W.success, P.emeraldSoft]
+                : ev.phase === 'other' ? [W.secondary, P.insetBg] : [W.accent, P.cyanSoft];
             return (
               <Pressable key={ev.id} testID={`studio-event-${ev.id}`}
                 accessibilityRole={target ? 'button' : undefined} disabled={!target}
+                accessibilityLabel={[`${from} → ${to}`, phase, ev.timeLabel, ev.summary].filter(Boolean).join(' · ')}
                 onPress={() => target && onLocateMember(target)}
                 style={({ pressed, hovered, focused }: { pressed: boolean; hovered?: boolean; focused?: boolean }) => ({
                   borderTopWidth: !readingRail && index ? 1 : 0, borderTopColor: P.borderSubtle,
                   backgroundColor: target && (pressed || hovered || focused) ? P.cardHoverBg : 'transparent',
-                  paddingVertical: 7, paddingRight: 4, paddingLeft: readingRail ? 23 : 4, minHeight: readingRail ? 56 : 42,
-                  justifyContent: 'center', gap: readingRail ? 5 : 3, borderRadius: radius.item,
+                  paddingVertical: 7, paddingHorizontal: 4, minHeight: 56,
+                  flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: radius.item,
                 })}>
-                {readingRail && (
-                  <View pointerEvents="none" style={{ position: 'absolute', left: 4, top: 0, bottom: 0, width: 9, alignItems: 'center' }}>
-                    {index > 0 && <View style={{ position: 'absolute', top: 0, height: 16, width: 1, backgroundColor: W.line }} />}
-                    {index + 1 < feedRows.length && <View style={{ position: 'absolute', top: 21, bottom: 0, width: 1, backgroundColor: W.line }} />}
-                    <View style={{ top: 14, height: 8, width: 8, borderRadius: radius.pill, borderWidth: 1.6,
-                      borderColor: tint, backgroundColor: index === 0 ? tint : P.railBg }} />
+                <View pointerEvents="none" style={{ width: 38, height: 38 }}>
+                  <StudioMiniPortrait member={source} label={from} size={25} />
+                  <View style={{ position: 'absolute', right: -2, bottom: -2, borderRadius: radius.pill,
+                    padding: 2, backgroundColor: readingRail ? P.railBg : P.cardBg }}>
+                    <StudioMiniPortrait member={recipient} label={to} size={25} />
                   </View>
-                )}
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                  <Text testID={`studio-flow-${ev.phase}`} style={{ color: tint, fontSize: readingRail ? 12 : 11, fontWeight: '600' }}>
-                    {t(FLOW_LABELS[ev.phase])}{count > 1 ? ' ×' + count : ''}
-                  </Text>
-                  <Text style={{ color: P.textBright, fontSize: readingRail ? 13 : 12, fontWeight: '500', flex: 1 }} numberOfLines={1}>
-                    {label(ev.sourceId, ev.fromLabel)} → {label(ev.targetId, ev.toLabel)}
-                  </Text>
-                  {ev.timeLabel ? (
-                    <Text style={{ color: W.secondary, fontVariant: ['tabular-nums'], fontSize: 11 }}>{ev.timeLabel}</Text>
-                  ) : null}
                 </View>
-                {!!ev.summary && <Text style={{ color: W.secondary, fontSize: readingRail ? 13 : 12, lineHeight: readingRail ? 18 : 16 }} numberOfLines={externalSnapshot || showFeed ? 2 : 1}>
-                  {ev.summary}
-                </Text>}
+                <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
+                    <Text style={{ color: P.textBright, fontSize: 13, lineHeight: 18, fontWeight: '600', flex: 1 }} numberOfLines={2}>
+                      {from}<Text style={{ color: P.textMuted, fontWeight: '400' }}> → </Text>{to}
+                    </Text>
+                    {!!ev.timeLabel && <Text style={{ color: W.secondary, fontVariant: ['tabular-nums'], fontSize: 11 }}>{ev.timeLabel}</Text>}
+                  </View>
+                  <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}>
+                    <View style={{ backgroundColor, borderRadius: radius.mark, paddingHorizontal: 5 }}>
+                      <Text testID={`studio-flow-${ev.phase}`} dense style={{ color: tint, fontSize: 11, lineHeight: 18, fontWeight: '600' }}>
+                        {phase}
+                      </Text>
+                    </View>
+                    {!!ev.summary && <Text style={{ color: W.secondary, fontSize: 12, flex: 1, lineHeight: 18 }} numberOfLines={externalSnapshot || showFeed ? 2 : 1}>
+                      {ev.summary}
+                    </Text>}
+                  </View>
+                </View>
               </Pressable>
             );
           })}
