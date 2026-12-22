@@ -3,6 +3,7 @@
 // graph for StudioScreen's upper "people-only" topology canvas.
 // Zero react-native imports so Bun unit tests execute directly and deterministically.
 import type { OrgLiveFlowEdge, OrgLiveFlowEvent } from './org-live-flow';
+import { studioOwnerLookup } from './studio-owner';
 import { edgeDelivery, hubHandoff, hubReturn, uncoveredEdges } from './studio-flow-direction';
 import type { OrgData } from './org-model';
 import {
@@ -332,21 +333,19 @@ function deriveArcTone(
   return 'accent';
 }
 
-function computeMemberProgressPct(
-  member: StudioMember,
-  requirements: readonly StudioRequirementItem[],
-  hasExternalMembers: boolean,
-): number {
-  if (hasExternalMembers || member.faultReason || member.status === 'offline') {
-    return Math.max(0, Math.min(100, Math.round(member.progressPct)));
+// Resolve each card once, including on large teams with shared display names.
+function progressByOwner(members: readonly StudioMember[], requirements: readonly StudioRequirementItem[]) {
+  const ownerFor = studioOwnerLookup(members);
+  const totals = new Map<string, { sum: number; count: number }>();
+  for (const item of requirements) {
+    const owner = ownerFor(item);
+    if (!owner) continue;
+    const progress = totals.get(owner.nodeId) ?? { sum: 0, count: 0 };
+    progress.sum += item.progressPct;
+    progress.count++;
+    totals.set(owner.nodeId, progress);
   }
-  const owned = requirements.filter(
-    r => r.ownerLabel === member.alias || r.ownerLabel === member.nodeId || r.ownerLabel === member.displayName,
-  );
-  if (owned.length > 0) {
-    return Math.round(owned.reduce((sum, r) => sum + r.progressPct, 0) / owned.length);
-  }
-  return Math.max(0, Math.min(100, Math.round(member.progressPct)));
+  return totals;
 }
 
 function pickCommander(
@@ -1054,6 +1053,7 @@ export function buildStudioTopology(input: {
   let maxRightX = commander ? CANVAS_PAD + HUB_W : CANVAS_PAD;
   let maxBottomY = CANVAS_PAD;
 
+  const progressById = hasExternalMembers ? null : progressByOwner(effectiveMembers, input.requirements);
   const placedGroups: StudioCanvasGroup[] = [];
   const nodeById = new Map<string, StudioCanvasNode>();
   let seqIdx = 0;
@@ -1080,7 +1080,10 @@ export function buildStudioTopology(input: {
         const faultReason = member.faultReason ?? faultedFromEvents.get(member.nodeId) ?? null;
         const isFaulted = Boolean(faultReason) || member.status === 'offline';
         const isWorkingLive = !isFaulted && (member.status === 'working' || workingLiveNodes.has(member.nodeId));
-        const progressPct = computeMemberProgressPct(member, input.requirements, hasExternalMembers);
+        const progress = progressById?.get(member.nodeId);
+        const progressPct = progress && !member.faultReason && member.status !== 'offline'
+          ? Math.round(progress.sum / progress.count)
+          : Math.max(0, Math.min(100, Math.round(member.progressPct)));
         const tone = deriveArcTone(member, false, isFaulted, integratingNodes.has(member.nodeId));
         const statusLine = faultReason
           ? faultReason

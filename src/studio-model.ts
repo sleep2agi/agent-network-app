@@ -9,6 +9,7 @@ import {
 import type { HubConfig, HubNode, Session } from './api';
 import { pathTo, type Department, type OrgData } from './org-model';
 import type { Requirement } from './requirements-model';
+import { studioOwnerLookup } from './studio-owner';
 
 export const STUDIO_ALL_ORG_ID = '__all__';
 
@@ -66,6 +67,8 @@ export interface StudioRequirementItem {
   progressMeasured?: boolean;
   ownerLabel: string;
   ownerNodeId?: string | null;
+  /** A human assignee's name is not a reference to a digital employee. */
+  ownerIsHuman?: boolean;
   groupName?: string | null;
   evidence?: string | null;
   departmentId: string | null;
@@ -465,22 +468,16 @@ export function normalizeStudioRequirements(
   filterByMembers: boolean,
   org?: OrgData | null,
 ): StudioRequirementItem[] {
-  const memberNodeIds = new Set(members.map(m => m.nodeId));
-  const memberAliases = new Set(members.map(m => m.alias));
-  const memberByNodeId = new Map(members.map(m => [m.nodeId, m]));
-  const memberByAlias = new Map(members.map(m => [m.alias, m]));
+  const ownerFor = studioOwnerLookup(members);
   const deptNameById = new Map((org?.departments ?? []).map(d => [d.id, d.name]));
   const out: StudioRequirementItem[] = [];
   for (const r of rows) {
     if (r.archived || r.column === 'abandoned') continue;
-    const ownerNodeId = r.agentOwner?.kind === 'node' ? r.agentOwner.id : null;
-    if (filterByMembers) {
-      const matchesNode = Boolean(ownerNodeId && memberNodeIds.has(ownerNodeId));
-      const matchesAssignee = Boolean(r.assignee && memberAliases.has(r.assignee));
-      if (!matchesNode && !matchesAssignee) continue;
-    }
-    const ownerMember = (ownerNodeId ? memberByNodeId.get(ownerNodeId) : undefined)
-      ?? (r.assignee ? memberByAlias.get(r.assignee) : undefined);
+    const owner = r.agentOwner ?? r.owner;
+    const ownerNodeId = owner?.kind === 'node' ? owner.id : null;
+    const ownerIsHuman = owner?.kind === 'user';
+    const ownerMember = ownerFor({ ownerNodeId, ownerLabel: r.assignee || '', ownerIsHuman });
+    if (filterByMembers && !ownerMember) continue;
     const deptId = ownerMember?.departmentId ?? null;
     const groupName = ownerMember?.groupName
       ?? (deptId ? deptNameById.get(deptId) ?? null : null);
@@ -498,6 +495,7 @@ export function normalizeStudioRequirements(
       progressMeasured: totalChk > 0 || r.column === 'done',
       ownerLabel: ownerMember?.displayName || r.assignee || ownerNodeId || '',
       ownerNodeId: ownerMember?.nodeId ?? ownerNodeId,
+      ...(ownerIsHuman && { ownerIsHuman }),
       groupName,
       evidence,
       departmentId: deptId,

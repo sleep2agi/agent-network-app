@@ -112,6 +112,23 @@ test('2x5 project board filters cleanly, supports topbar search, and resolves ow
   assert.equal(resolveTopSearchNodeId('nonexistent', topology), null);
 });
 
+test('the portrait, highlighted employee, inspector and progress ring agree for namesakes', () => {
+  const members = sampleMembers.map((m, i) => i === 0 ? m : { ...m, displayName: '质检', progressPct: 0 });
+  const task = { ...sampleItems[0], ownerLabel: '质检', progressPct: 57 };
+  const requirements = [task, { ...task, id: 'left', ownerNodeId: 'gone' },
+    { ...task, id: 'ambiguous', ownerNodeId: null }];
+  const topology = buildStudioTopology({ members, requirements, metrics: computeStudioMetrics(members, requirements, null),
+    selectedOrgId: STUDIO_ALL_ORG_ID, orgData: null, liveFlowEvents: [], liveFlowEdges: [], defaultGroupName: 'Team' });
+  const owned = (selectedMemberId: string) => buildEmployeeInspectorData({
+    topology, selectedMemberId, requirements, liveFlowEvents: [],
+  })?.ownedTasks.map(item => item.id);
+  assert.deepEqual(requirements.map(r => resolveBoardCardTarget(r, topology)?.ownerNodeId), ['be1', null, null]);
+  assert.deepEqual(owned('be1'), ['t1']);
+  assert.deepEqual(owned('fe1'), []);
+  assert.equal(topology.allNodes.find(n => n.nodeId === 'be1')?.progressPct, 57);
+  assert.equal(topology.allNodes.find(n => n.nodeId === 'fe1')?.progressPct, 0);
+});
+
 test('honest test summary never equates dev_ledger.files.tests file count with passed status', () => {
   const filesOnly = formatHonestTestSummary({
     source: 'external',
