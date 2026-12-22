@@ -1,5 +1,6 @@
 // One turn at a time. Decisions are based on PCM time, never JS callback timing.
 // Retain at most 240 ms of silence before speech. Do not stream an open mic.
+import { analyzeAudioFrame } from './speaker-profile';
 import { toStreamPcm } from './voice-utterance';
 
 const FRAME = 320; // 20 ms, mono 16 kHz
@@ -50,12 +51,19 @@ export class CallAudioGate {
   }
 
   private process(frame: Int16Array, playing: boolean): boolean {
-    let energy = 0;
-    for (const sample of frame) energy += sample * sample;
-    const rms = Math.sqrt(energy / FRAME);
-    const speaking = rms >= Math.max(playing ? 1150 : 265, this.noise * (this.frames ? 1.8 : 3.1));
+    const stats = analyzeAudioFrame(frame);
+    const rms = stats.rms;
+    const rmsPass = rms >= Math.max(playing ? 1150 : 265, this.noise * (this.frames ? 1.8 : 3.1));
+    // Reject <250Hz wind/plosive rumble and flat broadband steady noise on real AC audio.
+    const spectralPass = !stats.hasAc || (
+      stats.speechBandRatio >= (this.frames ? 0.25 : 0.35) &&
+      (this.frames > 0 || stats.spectralFlatness <= 0.62)
+    );
+    const speaking = rmsPass && spectralPass;
     if (!speaking && !this.frames && !playing) {
-      this.noise = Math.min(850, 0.95 * this.noise + 0.05 * rms);
+      const cap = stats.hasAc && !spectralPass ? 1600 : 850;
+      const rate = stats.hasAc && !spectralPass ? 0.12 : 0.05;
+      this.noise = Math.min(cap, (1 - rate) * this.noise + rate * rms);
     }
     this.silence = speaking ? 0 : this.silence + 1;
     // Never treat the trailing half of a truncated requirement as an instruction.

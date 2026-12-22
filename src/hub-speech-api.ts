@@ -16,6 +16,49 @@ export type VoicePanel = Record<Exclude<SpeechChannel, 'grok'>, SpeechBinding | 
   sources: SpeechSource[];
 };
 export type SpeechUse = NonNullable<ReturnType<typeof captureSpeech>>;
+export type SpeechDenoiseLevel = 'off' | 'standard' | 'aggressive';
+export type SpeechAsrOptions = {
+  denoise_level?: SpeechDenoiseLevel;
+  primary_speaker_only?: boolean;
+  min_speech_snr_db?: number;
+  client_speaker_verified?: boolean;
+  client_speaker_score?: number;
+};
+
+// Legacy Hub (<= 0.9.14) rejects unknown top-level `options` on /api/voice/models
+// with 400 invalid_input. Remember per Hub origin and retry once without options.
+const legacyNoAsrOptionsHubs = new Set<string>();
+const hubOriginKey = (serverUrl: string) => serverUrl.replace(/\/+$/, '').toLowerCase();
+
+export function __resetHubSpeechApiForTest() {
+  legacyNoAsrOptionsHubs.clear();
+}
+
+export function sanitizeSpeechAsrOptions(raw?: SpeechAsrOptions): SpeechAsrOptions | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: SpeechAsrOptions = {};
+  if (raw.denoise_level === 'off' || raw.denoise_level === 'standard' || raw.denoise_level === 'aggressive') {
+    out.denoise_level = raw.denoise_level;
+  }
+  if (typeof raw.primary_speaker_only === 'boolean') {
+    out.primary_speaker_only = raw.primary_speaker_only;
+  }
+  if (typeof raw.min_speech_snr_db === 'number' && Number.isFinite(raw.min_speech_snr_db)) {
+    out.min_speech_snr_db = Math.max(0, Math.min(30, raw.min_speech_snr_db));
+  }
+  if (typeof raw.client_speaker_verified === 'boolean') {
+    out.client_speaker_verified = raw.client_speaker_verified;
+  }
+  if (typeof raw.client_speaker_score === 'number' && Number.isFinite(raw.client_speaker_score)) {
+    out.client_speaker_score = Math.max(0, Math.min(1, raw.client_speaker_score));
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+type SpeechHttpError = Error & { status?: number };
+function httpError(code: string, status: number): SpeechHttpError {
+  return Object.assign(Error(code), { status });
+}
 
 async function request(cfg: HubConfig, method: 'GET' | 'PUT' | 'POST', payload?: object, signal?: AbortSignal) {
   if (!cfg.networkId || !cfg.token || !providerWriteTransportAllowed(cfg.serverUrl)) throw Error('permission_denied');
@@ -32,10 +75,10 @@ async function request(cfg: HubConfig, method: 'GET' | 'PUT' | 'POST', payload?:
     }, true);
     const data = await response.json().catch(() => null);
     if (abort.signal.aborted) throw Error('timed_out');
-    if ([404, 405, 501].includes(response.status) || (response.ok && !data)) throw Error('unsupported');
-    if (response.status === 401 || response.status === 403) throw Error('permission_denied');
-    if (!response.ok || data?.ok !== true) throw Error(typeof data?.error === 'string' ? data.error : 'voice_unavailable');
-    if (data.network_id !== cfg.networkId) throw Error('voice_changed');
+    if ([404, 405, 501].includes(response.status) || (response.ok && !data)) throw httpError('unsupported', response.status);
+    if (response.status === 401 || response.status === 403) throw httpError('permission_denied', response.status);
+    if (!response.ok || data?.ok !== true) throw httpError(typeof data?.error === 'string' ? data.error : 'voice_unavailable', response.status);
+    if (data.network_id !== cfg.networkId) throw httpError('voice_changed', response.status);
     return data;
   } catch (error) {
     if (abort.signal.aborted) throw Error(signal?.aborted ? 'cancelled' : 'timed_out');
@@ -77,18 +120,47 @@ export async function issueGrokVoice(session: SpeechUse, signal: AbortSignal): P
   return data.client_secret;
 }
 
-export async function runSpeechModel(session: SpeechUse, input: string, signal?: AbortSignal): Promise<string> {
+export async function runSpeechModel(
+  session: SpeechUse,
+  input: string,
+  signal?: AbortSignal,
+  options?: SpeechAsrOptions,
+): Promise<string> {
   const { channel, cfg, grant, current } = session;
   if (channel === 'grok' || !current() || signal?.aborted) throw Error('voice_changed');
   const body = channel === 'asr' ? { audio: input } : { text: input };
+  const cleanOptions = channel === 'asr' ? sanitizeSpeechAsrOptions(options) : undefined;
+  const originKey = hubOriginKey(cfg.serverUrl);
+  const attachOptions = Boolean(cleanOptions && !legacyNoAsrOptionsHubs.has(originKey));
+  const payload = attachOptions ? { channel, revision: grant.revision, ...body, options: cleanOptions } : { channel, revision: grant.revision, ...body };
   let data;
   try {
-    data = await request(cfg, 'POST', { channel, revision: grant.revision, ...body }, signal);
+    data = await request(cfg, 'POST', payload, signal);
   } catch (error) {
-    if (current() && error instanceof Error && ['permission_denied', 'voice_changed'].includes(error.message)) {
-      void refreshHubVoiceConfig(undefined, { force: true });
+    const err = error as SpeechHttpError;
+    if (attachOptions && err?.status === 400 && err.message === 'invalid_input' && current() && !signal?.aborted) {
+      legacyNoAsrOptionsHubs.add(originKey);
+      try {
+        data = await request(cfg, 'POST', { channel, revision: grant.revision, ...body }, signal);
+      } catch (retryError) {
+        const re = retryError as SpeechHttpError;
+        if (channel === 'asr' && re?.status === 422 && (re.message === 'no_speech' || re.message === 'speaker_filtered')) {
+          return '';
+        }
+        if (current() && re instanceof Error && ['permission_denied', 'voice_changed'].includes(re.message)) {
+          void refreshHubVoiceConfig(undefined, { force: true });
+        }
+        throw retryError;
+      }
+    } else {
+      if (channel === 'asr' && err?.status === 422 && (err.message === 'no_speech' || err.message === 'speaker_filtered')) {
+        return '';
+      }
+      if (current() && error instanceof Error && ['permission_denied', 'voice_changed'].includes(error.message)) {
+        void refreshHubVoiceConfig(undefined, { force: true });
+      }
+      throw error;
     }
-    throw error;
   }
   if (!current() || signal?.aborted || data.revision !== grant.revision || data.channel !== channel) throw Error('voice_changed');
   if (channel === 'asr' && typeof data.text === 'string' && data.text.trim() && data.text.length <= 16000) return data.text.trim();

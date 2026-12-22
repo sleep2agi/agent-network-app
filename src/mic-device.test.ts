@@ -61,7 +61,7 @@ const granted: RawMediaDevice[] = [
 // constraints
 {
   const d = micConstraints('');
-  ck('默认:不带 deviceId,保留单声道 / 回声消除 / 降噪', !('deviceId' in d) && d.channelCount === 1 && d.echoCancellation === true && d.noiseSuppression === true);
+  ck('默认:不带 deviceId,保留单声道 / 回声消除 / 降噪 / 自动增益', !('deviceId' in d) && d.channelCount === 1 && d.echoCancellation === true && d.noiseSuppression === true && d.autoGainControl === true);
   ck('null / undefined 同默认', !('deviceId' in micConstraints(null)) && !('deviceId' in micConstraints(undefined)));
   const s = micConstraints('usb');
   ck('选了设备:deviceId: { exact }', JSON.stringify(s.deviceId) === JSON.stringify({ exact: 'usb' }) && s.channelCount === 1);

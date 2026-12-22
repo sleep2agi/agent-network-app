@@ -1,0 +1,373 @@
+// #6633 单测：抗风噪/稳态噪音 VAD + 本人声纹注册与校验 + 单帧耗时 <0.5ms + Hub ASR options 与旧 Hub 兼容回退。
+import { readFileSync } from 'node:fs';
+import { performance } from 'node:perf_hooks';
+import { CallAudioGate } from './call-audio';
+import {
+  DEFAULT_SPEAKER_VERIFY_THRESHOLD,
+  SPEAKER_FRAME_SAMPLES,
+  SPEAKER_MEL_BANDS,
+  SPEAKER_SAMPLE_RATE,
+  SpeakerVerifier,
+  analyzeAudioFrame,
+  enrollSpeakerProfile,
+  parseSpeakerProfile,
+} from './speaker-profile';
+import {
+  __resetHubSpeechApiForTest,
+  runSpeechModel,
+  sanitizeSpeechAsrOptions,
+} from './hub-speech-api';
+import {
+  __resetHubVoiceForTest,
+  captureSpeech,
+  refreshHubVoiceConfig,
+  setActiveHubVoiceConfig,
+} from './hub-voice';
+import { micConstraints } from './mic-device-model';
+import type { HubConfig } from './api';
+
+let p = 0, n = 0;
+const ck = (name: string, ok: boolean, extra = '') => {
+  n++;
+  if (ok) { p++; console.log(`  ✓ ${name}`); }
+  else console.log(`  ✗ ${name}${extra ? ` (${extra})` : ''}`);
+};
+const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
+
+// Deterministic PRNG for repeatable broadband white noise.
+function makeWhiteNoise(frames: number, amp = 2600): Int16Array {
+  const out = new Int16Array(SPEAKER_FRAME_SAMPLES * frames);
+  let seed = 0x12345678;
+  for (let i = 0; i < out.length; i++) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    const u = (seed / 0xffffffff) * 2 - 1;
+    out[i] = Math.round(u * amp);
+  }
+  return out;
+}
+
+// Low-frequency wind / plosive rumble (<200Hz only).
+function makeWindNoise(frames: number, amp = 3200): Int16Array {
+  const out = new Int16Array(SPEAKER_FRAME_SAMPLES * frames);
+  for (let i = 0; i < out.length; i++) {
+    const t = i / SPEAKER_SAMPLE_RATE;
+    const v = 0.5 * Math.sin(2 * Math.PI * 75 * t)
+      + 0.35 * Math.sin(2 * Math.PI * 135 * t)
+      + 0.15 * Math.sin(2 * Math.PI * 185 * t);
+    out[i] = Math.round(v * amp);
+  }
+  return out;
+}
+
+// Synthetic voiced speaker with configurable fundamental F0 and 3 formant center frequencies (Hz).
+function makeVoicedSpeaker(
+  frames: number,
+  f0: number,
+  formants: readonly [number, number, number],
+  amp = 3200,
+): Int16Array {
+  const out = new Int16Array(SPEAKER_FRAME_SAMPLES * frames);
+  const bw = 140;
+  const maxHarmonic = Math.floor(3300 / f0);
+  const weights: Array<{ freq: number; gain: number }> = [];
+  for (let h = 1; h <= maxHarmonic; h++) {
+    const freq = h * f0;
+    let gain = 0.03;
+    for (let fi = 0; fi < formants.length; fi++) {
+      const df = freq - formants[fi];
+      const peak = fi === 0 ? 1.0 : fi === 1 ? 0.72 : 0.45;
+      gain += peak / (1 + (df / bw) ** 2);
+    }
+    weights.push({ freq, gain });
+  }
+  const norm = weights.reduce((s, w) => s + w.gain, 0) || 1;
+  for (let i = 0; i < out.length; i++) {
+    const t = i / SPEAKER_SAMPLE_RATE;
+    let s = 0;
+    for (let k = 0; k < weights.length; k++) {
+      s += weights[k].gain * Math.sin(2 * Math.PI * weights[k].freq * t);
+    }
+    out[i] = Math.max(-32767, Math.min(32767, Math.round((s / norm) * amp * 2.4)));
+  }
+  return out;
+}
+
+// 440Hz oscillator tone matching tests/desktop-call/drive.mjs window.talk().
+function makeTone(frames: number, hz: number, amp = 3200): Int16Array {
+  const out = new Int16Array(SPEAKER_FRAME_SAMPLES * frames);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = Math.round(amp * Math.sin((2 * Math.PI * hz * i) / SPEAKER_SAMPLE_RATE));
+  }
+  return out;
+}
+
+async function run() {
+  console.log('# 1 帧级抗噪 VAD：<200Hz 风噪与稳态宽带噪底 0 误触发，真实人声 0ms 劣化');
+  {
+    let opened = 0, closed = 0;
+    const gate = new CallAudioGate({
+      begin() { opened++; },
+      end() { closed++; },
+      tooLong() {},
+      pcm() {},
+    });
+
+    const wind = makeWindNoise(100, 3600);
+    gate.feed(wind, SPEAKER_SAMPLE_RATE, 1);
+    ck('<200Hz 纯低频风噪 2 秒 0 误触发', opened === 0, `opened=${opened}`);
+
+    const windStats = analyzeAudioFrame(wind.subarray(0, SPEAKER_FRAME_SAMPLES));
+    ck('风噪帧 300-3400Hz 能量占比 < 0.2', windStats.speechBandRatio < 0.2, `ratio=${windStats.speechBandRatio.toFixed(3)}`);
+
+    const white = makeWhiteNoise(100, 2200);
+    gate.feed(white, SPEAKER_SAMPLE_RATE, 1);
+    ck('稳态宽带白噪 2 秒 0 误触发', opened === 0, `opened=${opened}`);
+
+    const whiteStats = analyzeAudioFrame(white.subarray(0, SPEAKER_FRAME_SAMPLES));
+    ck('白噪谱平坦度 > 0.62 被识别为非人声', whiteStats.spectralFlatness > 0.62, `flatness=${whiteStats.spectralFlatness.toFixed(3)}`);
+
+    // Silence settles noise floor, then real human voice opens promptly in 5 frames (100ms) and closes in 18 frames (360ms).
+    const speechGate = new CallAudioGate({
+      begin() { opened++; },
+      end() { closed++; },
+      tooLong() {},
+      pcm() {},
+    });
+    const userVoice = makeVoicedSpeaker(20, 130, [520, 1180, 2350], 3400);
+    speechGate.feed(userVoice.subarray(0, SPEAKER_FRAME_SAMPLES * 5), SPEAKER_SAMPLE_RATE, 1);
+    ck('真实人声 5 帧（100ms）即刻起音（0ms 劣化）', opened === 1, `opened=${opened}`);
+    speechGate.feed(new Int16Array(SPEAKER_FRAME_SAMPLES * 17), SPEAKER_SAMPLE_RATE, 1);
+    ck('17 帧（340ms）静音尚未提前截断', closed === 0);
+    speechGate.feed(new Int16Array(SPEAKER_FRAME_SAMPLES * 1), SPEAKER_SAMPLE_RATE, 1);
+    ck('18 帧（360ms）静音极速收口保持不变', closed === 1);
+
+    // 440Hz synthetic browser tone (desktop-call/drive.mjs) continues to trigger cleanly.
+    let toneOpened = 0;
+    const toneGate = new CallAudioGate({ begin() { toneOpened++; }, end() {}, tooLong() {}, pcm() {} });
+    toneGate.feed(makeTone(8, 440, 3200), SPEAKER_SAMPLE_RATE, 1);
+    ck('440Hz 合成人声（desktop-call drive）正常起音', toneOpened === 1);
+  }
+
+  console.log('# 2 轻量本人声纹注册与说话人校验（本人通过 vs 旁人拦截）');
+  {
+    const silence = new Int16Array(SPEAKER_FRAME_SAMPLES * 150);
+    ck('静音无法录入声纹', enrollSpeakerProfile([silence], SPEAKER_SAMPLE_RATE, 1) === null);
+    ck('纯风噪无法录入声纹', enrollSpeakerProfile([makeWindNoise(150, 3400)], SPEAKER_SAMPLE_RATE, 1) === null);
+
+    // Enroll Speaker A: F0=130Hz, male formants [520, 1180, 2350].
+    const enrollA = makeVoicedSpeaker(150, 130, [520, 1180, 2350], 3200);
+    const profile = enrollSpeakerProfile([enrollA], SPEAKER_SAMPLE_RATE, 1);
+    ck('3 秒本人清晰语音成功录入 13 维声纹特征',
+      !!profile && profile.version === 1 && profile.melMean.length === SPEAKER_MEL_BANDS &&
+      profile.f0Mean >= 120 && profile.f0Mean <= 140,
+      profile ? `f0=${profile.f0Mean}` : 'null');
+
+    const serialized = JSON.stringify(profile);
+    const parsed = parseSpeakerProfile(serialized);
+    ck('声纹仅存紧凑特征向量（<400B，无原始音频）且反序列化完整',
+      serialized.length < 400 && !!parsed && parsed.melMean.length === SPEAKER_MEL_BANDS);
+
+    // Same speaker at lower volume + slight pitch inflection (138Hz).
+    const vSameQuiet = new SpeakerVerifier();
+    vSameQuiet.push(makeVoicedSpeaker(35, 138, [535, 1210, 2380], 1800));
+    const resSame = vSameQuiet.evaluate(parsed!);
+    ck('本人换音量+轻度语调变化高分通过',
+      resSame.verified && resSame.score >= 0.75 && resSame.score <= 1,
+      `score=${resSame.score}, f0=${resSame.f0Mean}`);
+
+    // Different speaker B: female pitch 245Hz + shifted formants [760, 2050, 3050].
+    const vOtherPitch = new SpeakerVerifier();
+    vOtherPitch.push(makeVoicedSpeaker(35, 245, [760, 2050, 3050], 3400));
+    const resOtherPitch = vOtherPitch.evaluate(parsed!);
+    ck('异频+异包络旁人说话被准确拦截',
+      !resOtherPitch.verified && resOtherPitch.score < DEFAULT_SPEAKER_VERIFY_THRESHOLD,
+      `score=${resOtherPitch.score}, f0=${resOtherPitch.f0Mean}`);
+
+    // Different speaker C: similar pitch 135Hz but distinct vocal tract envelope [820, 2150, 3100].
+    const vOtherEnv = new SpeakerVerifier();
+    vOtherEnv.push(makeVoicedSpeaker(35, 135, [820, 2150, 3100], 3400));
+    const resOtherEnv = vOtherEnv.evaluate(parsed!);
+    ck('同基频但异共振峰包络的旁人语音同样被拦截',
+      !resOtherEnv.verified && resOtherEnv.score < DEFAULT_SPEAKER_VERIFY_THRESHOLD,
+      `score=${resOtherEnv.score}`);
+  }
+
+  console.log('# 3 性能预算验证：单帧 DSP + 声纹特征提取 < 0.5ms');
+  {
+    const framesCount = 500;
+    const pcm = makeVoicedSpeaker(framesCount, 132, [520, 1180, 2350], 3200);
+    // Warmup JIT
+    const warm = new SpeakerVerifier();
+    warm.push(pcm.subarray(0, SPEAKER_FRAME_SAMPLES * 20));
+
+    const t0 = performance.now();
+    for (let i = 0; i < framesCount; i++) {
+      analyzeAudioFrame(pcm.subarray(i * SPEAKER_FRAME_SAMPLES, (i + 1) * SPEAKER_FRAME_SAMPLES));
+    }
+    const vadPerFrameMs = (performance.now() - t0) / framesCount;
+
+    const verifier = new SpeakerVerifier();
+    const t1 = performance.now();
+    verifier.push(pcm);
+    const fullPerFrameMs = (performance.now() - t1) / framesCount;
+
+    ck(`单帧 VAD DSP 耗时 < 0.2ms（实测 ${vadPerFrameMs.toFixed(4)}ms/帧）`, vadPerFrameMs < 0.2);
+    ck(`单帧 DSP+声纹特征提取耗时 < 0.5ms（实测 ${fullPerFrameMs.toFixed(4)}ms/帧）`, fullPerFrameMs < 0.5);
+  }
+
+  console.log('# 4 hub-speech-api.ts：严格白名单 options 透传 + 旧 Hub 400 invalid_input 自动回退 + 422 静默拦截');
+  {
+    const clean = sanitizeSpeechAsrOptions({
+      denoise_level: 'aggressive',
+      primary_speaker_only: true,
+      min_speech_snr_db: 45,
+      client_speaker_verified: true,
+      client_speaker_score: 1.4,
+      ...({ extra_bad: 1 } as object),
+    });
+    ck('options 严格白名单校验、clamp 范围并剥离多余字段',
+      clean?.denoise_level === 'aggressive' &&
+      clean.primary_speaker_only === true &&
+      clean.min_speech_snr_db === 30 &&
+      clean.client_speaker_verified === true &&
+      clean.client_speaker_score === 1 &&
+      !('extra_bad' in (clean as Record<string, unknown>)));
+
+    const badEnum = sanitizeSpeechAsrOptions({
+      denoise_level: 'high' as unknown as 'aggressive',
+      client_speaker_score: -0.5,
+      min_speech_snr_db: -3,
+    });
+    ck('非法 denoise_level="high" 被丢弃，负数分数安全 clamp 到 0',
+      badEnum?.denoise_level === undefined && badEnum?.client_speaker_score === 0 && badEnum?.min_speech_snr_db === 0);
+
+    __resetHubSpeechApiForTest();
+    __resetHubVoiceForTest();
+    const cfgNew: HubConfig = {
+      serverUrl: 'https://hub-new.example.test',
+      token: 'tok_new',
+      username: 'admin',
+      networkId: 'net_1',
+      profileId: 'p1',
+    };
+    const cfgLegacy: HubConfig = {
+      serverUrl: 'https://hub-old.example.test',
+      token: 'tok_old',
+      username: 'admin',
+      networkId: 'net_1',
+      profileId: 'p2',
+    };
+    const voiceCfgFetch = async () => ({
+      status: 200,
+      json: async () => ({
+        ok: true, enabled: false, configured: false, voice_tasks_v1: true, network_id: 'net_1',
+        speech: { asr: { available: true, label: 'Doubao', model: 'bigmodel', host: 'hub', revision: 'r1' }, tts: null },
+      }),
+    });
+
+    const realFetch = globalThis.fetch;
+    try {
+      // 4a) New Hub receives sanitized options and handles 422 no_speech / speaker_filtered silently.
+      setActiveHubVoiceConfig(cfgNew, { fetchImpl: voiceCfgFetch });
+      await refreshHubVoiceConfig(cfgNew, { fetchImpl: voiceCfgFetch, force: true });
+      const asrNew = captureSpeech('asr')!;
+      const seenNewBodies: Record<string, unknown>[] = [];
+      let newMode: 'ok' | 'no_speech' | 'speaker_filtered' = 'ok';
+      globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        seenNewBodies.push(body);
+        if (newMode === 'no_speech') return Response.json({ ok: false, error: 'no_speech' }, { status: 422 });
+        if (newMode === 'speaker_filtered') return Response.json({ ok: false, error: 'speaker_filtered' }, { status: 422 });
+        return Response.json({ ok: true, channel: 'asr', revision: 'r1', network_id: 'net_1', text: ' 查一下日志 ' });
+      }) as typeof fetch;
+
+      const text1 = await runSpeechModel(asrNew, 'UklG', undefined, {
+        denoise_level: 'aggressive', primary_speaker_only: true, client_speaker_verified: true, client_speaker_score: 0.91,
+      });
+      ck('新版 Hub 透传合法 options 并返回识别文本',
+        text1 === '查一下日志' &&
+        (seenNewBodies[0].options as Record<string, unknown>)?.denoise_level === 'aggressive' &&
+        (seenNewBodies[0].options as Record<string, unknown>)?.primary_speaker_only === true &&
+        (seenNewBodies[0].options as Record<string, unknown>)?.client_speaker_score === 0.91);
+
+      newMode = 'no_speech';
+      const emptyNoSpeech = await runSpeechModel(asrNew, 'UklG', undefined, { denoise_level: 'standard' });
+      newMode = 'speaker_filtered';
+      const emptyFiltered = await runSpeechModel(asrNew, 'UklG', undefined, { primary_speaker_only: true });
+      ck('Hub 返回 422 no_speech / speaker_filtered 静默返回空串不抛错',
+        emptyNoSpeech === '' && emptyFiltered === '');
+
+      // 4b) Legacy Hub (<= 0.9.14) rejects options with 400 invalid_input -> caches & retries without options.
+      setActiveHubVoiceConfig(cfgLegacy, { fetchImpl: voiceCfgFetch });
+      await refreshHubVoiceConfig(cfgLegacy, { fetchImpl: voiceCfgFetch, force: true });
+      const asrLegacy = captureSpeech('asr')!;
+      const seenLegacyBodies: Record<string, unknown>[] = [];
+      globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        seenLegacyBodies.push(body);
+        if ('options' in body) {
+          return Response.json({ ok: false, error: 'invalid_input' }, { status: 400 });
+        }
+        return Response.json({ ok: true, channel: 'asr', revision: 'r1', network_id: 'net_1', text: '旧版 Hub 识别成功' });
+      }) as typeof fetch;
+
+      const legacyText1 = await runSpeechModel(asrLegacy, 'UklG', undefined, {
+        denoise_level: 'standard', primary_speaker_only: false,
+      });
+      const legacyText2 = await runSpeechModel(asrLegacy, 'UklG', undefined, {
+        denoise_level: 'aggressive', primary_speaker_only: true,
+      });
+      ck('旧版 Hub 400 invalid_input 自动剥离 options 立即重试并缓存（第二次直接跳过 options）',
+        legacyText1 === '旧版 Hub 识别成功' &&
+        legacyText2 === '旧版 Hub 识别成功' &&
+        seenLegacyBodies.length === 3 &&
+        'options' in seenLegacyBodies[0] &&
+        !('options' in seenLegacyBodies[1]) &&
+        !('options' in seenLegacyBodies[2]),
+        `calls=${seenLegacyBodies.length}`);
+    } finally {
+      globalThis.fetch = realFetch;
+      __resetHubSpeechApiForTest();
+      __resetHubVoiceForTest();
+    }
+  }
+
+  console.log('# 5 硬件采集降噪、设置接线与无 console.* 守卫');
+  {
+    const kt = read('../modules/anet-call-audio/android/src/main/java/expo/modules/anetcallaudio/AnetCallAudioModule.kt');
+    ck('Android AnetCallAudioModule.kt 按能力安全挂载与释放 NoiseSuppressor 和 AutomaticGainControl',
+      kt.includes('NoiseSuppressor.isAvailable()') &&
+      kt.includes('AutomaticGainControl.isAvailable()') &&
+      kt.includes('ns?.setEnabled(true)') &&
+      kt.includes('agc?.setEnabled(true)') &&
+      kt.includes('ns?.release()') &&
+      kt.includes('agc?.release()'));
+
+    const c = micConstraints('');
+    ck('Web micConstraints 启用 echoCancellation + noiseSuppression + autoGainControl',
+      c.echoCancellation === true && c.noiseSuppression === true && c.autoGainControl === true);
+
+    const settingsSrc = read('./SpeechSettings.tsx');
+    ck('SpeechSettings.tsx 提供「只识别本人声音」开关与声纹录入/重录/清除入口且走 useVoiceRecorder',
+      settingsSrc.includes('testID="speech-primary-speaker-toggle"') &&
+      settingsSrc.includes('testID="speech-speaker-enroll"') &&
+      settingsSrc.includes('testID="speech-speaker-clear"') &&
+      settingsSrc.includes('useVoiceRecorder()') &&
+      settingsSrc.includes('enrollSpeakerProfile('));
+
+    const callMediaSrc = read('./call-media.ts');
+    ck('call-media.ts 接通 SpeakerVerifier 门控与 runSpeechModel options 透传',
+      callMediaSrc.includes('new SpeakerVerifier()') &&
+      callMediaSrc.includes('verifier.evaluate(enrolledProfile)') &&
+      callMediaSrc.includes('runSpeechModel(asr, bytesToBase64(wav), stop.signal, asrOptions)'));
+
+    const noConsoleFiles = ['./speaker-profile.ts', './call-audio.ts', './hub-speech-api.ts', './SpeechSettings.tsx', './voice-prefs.ts'];
+    ck('新增及修改音频/声纹模块均无 console.*',
+      noConsoleFiles.every(f => !/\bconsole\.(log|info|warn|error|debug)\b/.test(read(f))));
+  }
+
+  console.log(`\n${p}/${n} passed`);
+  process.exit(p === n ? 0 : 1);
+}
+
+void run();

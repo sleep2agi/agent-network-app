@@ -10,6 +10,7 @@ import { connectGrokVoice, type CallSpeaker } from './grok-realtime';
 import { webCallSpeaker } from './call-speaker';
 import { currentLanguage } from './i18n';
 import { subscribeVoiceCredentials } from './voice-credentials';
+import { loadPrimarySpeakerOnly, loadSpeakerProfile } from './voice-prefs';
 import { chatForeground, useChatForeground } from './chat-foreground';
 import { getCallSpeech, type CallSpeech } from './call-media';
 import { CallSession, initialLive, type LiveView } from './call-session';
@@ -351,6 +352,8 @@ export function useAgentCall(props: CallProps) {
         ]).finally(() => clearTimeout(timer));
         if (generation !== counter.current) return;
       }
+      void loadPrimarySpeakerOnly().catch(() => {});
+      void loadSpeakerProfile().catch(() => {});
       const standard = await getCallSpeech(cfg);
       const realtime = liveRoute(cfg);
       const speech = standard ?? realtime;

@@ -58,9 +58,9 @@ export function micListView(devices: readonly RawMediaDevice[], saved: string | 
   return { options, needsPermission, selected: present ? want : SYSTEM_DEFAULT_MIC, selectedRemoved };
 }
 
-/** 录音 / 电平表共用的音频约束。和 0.2.112 起的录音参数一致,选了设备就再加 deviceId exact。 */
+/** 录音 / 电平表共用的音频约束。启用回声消除、降噪与自动增益，选了设备再加 deviceId exact。 */
 export function micConstraints(deviceId: string | null | undefined): MediaTrackConstraints {
-  const base: MediaTrackConstraints = { channelCount: 1, echoCancellation: true, noiseSuppression: true };
+  const base: MediaTrackConstraints = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
   return deviceId ? { ...base, deviceId: { exact: deviceId } } : base;
 }
 

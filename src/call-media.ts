@@ -4,7 +4,9 @@ import { claimAudioPlayback, releaseAudioPlayback } from './attachment-audio-mod
 import { currentLanguage, t } from './i18n';
 import { captureSpeech, ensureHubVoiceCredentials, getHubVoiceSnapshot,
   hubVoiceReady, sameVoiceAccount, speechForAccount } from './hub-voice';
-import { runSpeechModel, type SpeechUse } from './hub-speech-api';
+import { runSpeechModel, type SpeechAsrOptions, type SpeechUse } from './hub-speech-api';
+import { SpeakerVerifier } from './speaker-profile';
+import { currentPrimarySpeakerOnly, currentSpeakerProfile } from './voice-prefs';
 import { loadVoiceCredentials } from './voice-credentials';
 import type { VoiceCredentials } from './voice-credentials-model';
 import { currentRoute, nativeWsFactory, transcribeCaptured } from './useVoiceInput';
@@ -71,6 +73,9 @@ export async function getCallSpeech(cfg: HubConfig): Promise<CallSpeech | null> 
     listen(interim) {
       const stop = new AbortController();
       const chunks: Int16Array[] = [];
+      const primaryOnly = currentPrimarySpeakerOnly();
+      const enrolledProfile = primaryOnly ? currentSpeakerProfile() : null;
+      const verifier = enrolledProfile ? new SpeakerVerifier() : null;
       const u = new Utterance({
         route: asr ? 'flash' : currentRoute(),
         loadCreds: async () => direct,
@@ -83,14 +88,27 @@ export async function getCallSpeech(cfg: HubConfig): Promise<CallSpeech | null> 
         push(pcm) {
           if (!current() || stop.signal.aborted) return;
           chunks.push(pcm);
+          verifier?.push(pcm);
           u.onChunk(pcm, 16000, 1);
         },
         async finish() {
+          const check = verifier && enrolledProfile ? verifier.evaluate(enrolledProfile) : null;
+          if (check && !check.verified) {
+            stop.abort();
+            u.cancel();
+            chunks.length = 0;
+            return '';
+          }
           const { text } = await u.finish(async () => {
             if (stop.signal.aborted || !current()) throw Error('cancelled');
             if (!asr) return transcribeCaptured(direct, { chunks, sampleRate: 16000, channels: 1 }, stop.signal);
             const { wav } = pcmChunksToWav(chunks, 16000, 1);
-            return runSpeechModel(asr, bytesToBase64(wav), stop.signal);
+            const asrOptions: SpeechAsrOptions = {
+              denoise_level: primaryOnly ? 'aggressive' : 'standard',
+              ...(primaryOnly ? { primary_speaker_only: true } : {}),
+              ...(check ? { client_speaker_verified: check.verified, client_speaker_score: check.score } : {}),
+            };
+            return runSpeechModel(asr, bytesToBase64(wav), stop.signal, asrOptions);
           }, () => {});
           return current() && !stop.signal.aborted ? text.trim() : '';
         },
