@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { Platform, Pressable, View } from 'react-native';
 import { claimAudioPlayback, releaseAudioPlayback } from './attachment-audio-model';
 import type { HubConfig } from './api';
+import { playWebAudioMp3, unlockWebSpeechAudio } from './call-speaker';
 import { runSpeechModel } from './hub-speech-api';
 import { captureSpeech, getHubVoiceSnapshot, speechForAccount, subscribeHubVoice } from './hub-voice';
 import { Ionicons } from './icons';
@@ -11,9 +12,17 @@ import { colors, radius } from './theme';
 import { Text } from './ui-text';
 
 type Playback = { stop: () => void };
+
+// Strong-ref active expo-audio AudioPlayer instances until stop()/finish to prevent mid-utterance GC.
+const activeNativePlayers = new Set<object>();
+
+export { unlockWebSpeechAudio };
+
 export async function playSpeech(data: string, signal: AbortSignal, finish: (failed: boolean) => void, onPlaying?: () => void): Promise<Playback | null> {
   if (signal.aborted) return null;
   if (Platform.OS === 'web') {
+    const viaWebAudio = await playWebAudioMp3(data, signal, finish, onPlaying);
+    if (viaWebAudio || signal.aborted) return viaWebAudio;
     const audio = new Audio('data:audio/mpeg;base64,' + data);
     const stop = () => {
       audio.onplaying = null; audio.onended = null; audio.onerror = null;
@@ -36,8 +45,10 @@ export async function playSpeech(data: string, signal: AbortSignal, finish: (fai
   let off: (() => void) | undefined;
   function stop() {
     off?.();
-    try { player?.pause(); player?.remove(); } catch { /* already stopped */ }
+    const ref = player;
     player = undefined;
+    if (ref) activeNativePlayers.delete(ref);
+    try { ref?.pause(); ref?.remove(); } catch { /* already stopped */ }
     void files.deleteAsync(uri, { idempotent: true }).catch(() => {});
   }
   try {
@@ -53,10 +64,11 @@ export async function playSpeech(data: string, signal: AbortSignal, finish: (fai
     }
     if (signal.aborted) { stop(); return null; }
     player = audio.createAudioPlayer(uri, { updateInterval: onPlaying ? 80 : 200, keepAudioSessionActive: !!onPlaying });
+    activeNativePlayers.add(player);
     const sub = player.addListener('playbackStatusUpdate', status => {
       if (status.playing) onPlaying?.();
-      if (status.didJustFinish) finish(false);
-      if (status.playbackState === 'error') finish(true);
+      if (status.didJustFinish) { if (player) activeNativePlayers.delete(player); finish(false); }
+      if (status.playbackState === 'error') { if (player) activeNativePlayers.delete(player); finish(true); }
     });
     off = () => sub.remove();
     signal.addEventListener('abort', stop, { once: true });
@@ -93,6 +105,7 @@ export function SpeechPlayback({ cfg, text, inset = 0 }: { cfg: HubConfig; text:
   if (!accessible) return null;
 
   async function start() {
+    unlockWebSpeechAudio();
     const session = captureSpeech('tts');
     if (!session || !speechForAccount(cfg) || session.grant.revision !== revision || active.current) return;
     const request = new AbortController();

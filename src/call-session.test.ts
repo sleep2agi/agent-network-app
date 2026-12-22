@@ -1047,3 +1047,81 @@ console.log('PASS call: hands-free debounce, cancellation, simultaneous replies 
   pSession.close();
   console.log('PASS call: #6631 0ms instant send with active bg tasks, parallel tracking (<=6) and polite reply queue');
 }
+
+// #6643: wait-window low ambient noise must not swallow onSentence ttsQueue.enqueue,
+// and output==='buffering' enforces the high 1150 rms barge-in threshold on AEC devices.
+{
+  let sLive!: LiveView;
+  let sPhrase = '测试等待期微噪';
+  let emitWaitSentence: ((text: string) => void) | undefined;
+  let resolveWaitStream: (() => void) | undefined;
+  let holdBufPlaying: (() => void) | undefined;
+  let resolveBufSpeak: (() => void) | undefined;
+  let bufAborts = 0;
+  let listenStarts = 0;
+  const enqueuedSentences: string[] = [];
+
+  const sSession = new CallSession(
+    target,
+    {
+      ...speech,
+      listen: () => {
+        listenStarts++;
+        return { push() {}, cancel() {}, finish: async () => sPhrase };
+      },
+      speak: (text, abort, playing) => new Promise<void>(resolve => {
+        enqueuedSentences.push(text);
+        holdBufPlaying = playing;
+        resolveBufSpeak = resolve;
+        abort.addEventListener('abort', () => { bufAborts++; resolve(); }, { once: true });
+      }),
+    },
+    {
+      ...transport,
+      canRealtime: () => true,
+      realtime: async (_req, handlers, abort) => {
+        emitWaitSentence = text => handlers.onSentence?.({ index: 0, text });
+        return new Promise(resolve => {
+          resolveWaitStream = () => resolve({ model: 'fast', provider: 'hub', sentences: 1, dispatched: false });
+          abort.addEventListener('abort', () => resolve(null), { once: true });
+        });
+      },
+    },
+    { end: () => sSession.close(), lost: () => assert.fail(), show: v => { sLive = v; }, refresh: () => {} },
+    true,
+  );
+
+  sSession.feed(signal(1, 0), 16000, 1);
+  // 1) User finishes speaking -> enters thinking wait window.
+  sSession.feed(signal(12), 16000, 1);
+  sSession.feed(signal(20, 0), 16000, 1);
+  await wait();
+  assert.equal(listenStarts, 1);
+  assert.equal(sLive.thinking, true);
+
+  // Low ambient breath/noise (600 rms, 10 frames) during thinking wait window must NOT kill realtimeCtrl or swallow sentence!
+  sSession.feed(signal(10, 600), 16000, 1);
+  assert.equal(listenStarts, 1, 'wait-window ambient noise (<1150 rms) does not trigger false capture');
+  assert.equal(sLive.thinking, true);
+
+  // Sentence 0 arrives -> enters buffering and enqueues into ttsQueue!
+  emitWaitSentence?.('你好，我听得很清楚。');
+  await wait();
+  assert.deepEqual(enqueuedSentences, ['你好，我听得很清楚。']);
+  assert.equal(sLive.output, 'buffering');
+
+  // 2) While output==='buffering' (even with AEC=true), ambient noise (900 rms < 1150 rms) must NOT abort buffering!
+  sSession.feed(signal(12, 900), 16000, 1);
+  assert.equal(bufAborts, 0, 'output===buffering enforces 1150 rms barge-in gate');
+  assert.equal(sLive.output, 'buffering');
+
+  // Loud sustained real user speech (3500 rms, 12 frames) during buffering DOES barge in cleanly.
+  sSession.feed(signal(12, 3500), 16000, 1);
+  assert.equal(bufAborts, 1, 'sustained loud user speech interrupts buffering');
+  assert.equal(listenStarts, 2);
+  resolveWaitStream?.();
+  resolveBufSpeak?.();
+  holdBufPlaying?.();
+  sSession.close();
+  console.log('PASS call: #6643 wait-window noise does not swallow onSentence and buffering enforces high barge-in gate');
+}

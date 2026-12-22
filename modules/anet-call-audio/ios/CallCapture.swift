@@ -3,11 +3,23 @@ import AVFoundation
 private enum CaptureError: Error { case unavailable, invalidFormat }
 
 final class CallCapture {
+  private static let externalOutputPorts: Set<AVAudioSession.Port> = [
+    .headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .airPlay, .carAudio, .usbAudio
+  ]
   private var active: String?
   private var engine: AVAudioEngine?
   private var speaker: AVAudioPlayerNode?
   private var generation = 0
   private var observers: [NSObjectProtocol] = []
+
+  private func preferSpeakerIfNoExternalRoute(_ session: AVAudioSession) {
+    let hasExternal = session.currentRoute.outputs.contains {
+      Self.externalOutputPorts.contains($0.portType)
+    }
+    if !hasExternal {
+      try? session.overrideOutputAudioPort(.speaker)
+    }
+  }
 
   func start(_ id: String, realtime: Bool = false, emit: @escaping (String, [String: Any?]) -> Void) throws -> [String: String] {
     let session = AVAudioSession.sharedInstance()
@@ -23,6 +35,7 @@ final class CallCapture {
       #endif
       try session.setCategory(.playAndRecord, mode: .voiceChat, options: options)
       try session.setActive(true)
+      preferSpeakerIfNoExternalRoute(session)
       let graph = AVAudioEngine()
       let mic = graph.inputNode
       // Voice processing is optional. Report the effective state, not the request.
@@ -61,6 +74,7 @@ final class CallCapture {
         speaker = node
       }
       try graph.start()
+      preferSpeakerIfNoExternalRoute(session)
 
       let center = NotificationCenter.default
       let end: () -> Void = { [weak self] in

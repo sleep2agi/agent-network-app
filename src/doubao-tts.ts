@@ -169,7 +169,9 @@ const newRequestId = (): string => {
 function mapErrorCode(code: string): DoubaoTtsError {
   if (/^(?:429|45000292)/.test(code)) return new DoubaoTtsError('rate_limited', code);
   if (/^401/.test(code)) return new DoubaoTtsError('auth_failed', code);
-  if (/^403/.test(code) || code === '45000010') return new DoubaoTtsError('not_enabled', code);
+  if (/^403/.test(code) || RESOURCE_FALLBACK_CODES.has(code) || /^450000(?:0[0-9]|1[0-9]|3[0-9])$/.test(code)) {
+    return new DoubaoTtsError('not_enabled', code);
+  }
   return new DoubaoTtsError('invalid_response', code);
 }
 

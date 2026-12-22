@@ -218,7 +218,37 @@ async function run() {
       media.includes('synthesizeDoubaoTts(') &&
       media.includes("t('speech.personalDoubaoOutput')") &&
       media.includes('markPersonalDoubaoTtsUnavailable(') &&
-      media.includes('await speakWithSystemVoice()'));
+      media.includes('await speakWithSystemVoice()') &&
+      media.includes('timeoutMs: 3500'));
+
+    // #6643: 45000030 / 45000000 / 55000000 map to not_enabled and trip circuit breaker on first failure (0 retries).
+    for (const errCode of ['45000030', '45000000', '55000000']) {
+      resetPersonalDoubaoTtsState();
+      let calls = 0;
+      let mappedCode = '';
+      try {
+        await synthesizeDoubaoTts(apiKeyCreds, '测试首错熔断', {
+          fetchImpl: async () => {
+            calls++;
+            return {
+              status: 200,
+              headers: { get: (k: string) => k === 'X-Api-Status-Code' ? errCode : 'application/json' },
+              text: async () => JSON.stringify({ code: Number(errCode), message: 'resource not granted' }),
+              arrayBuffer: async () => new ArrayBuffer(0),
+            };
+          },
+        });
+      } catch (e) {
+        if (e instanceof DoubaoTtsError) {
+          mappedCode = e.code;
+          if (e.code === 'not_enabled' || e.code === 'auth_failed') markPersonalDoubaoTtsUnavailable(apiKeyCreds);
+        }
+      }
+      ck(`#6643 错误码 ${errCode} 映射为 not_enabled 并在首错后立即熔断（后续句子 0 次请求）`,
+        mappedCode === 'not_enabled' && calls === 2 && canUsePersonalDoubaoTts(apiKeyCreds) === false,
+        `code=${mappedCode}, calls=${calls}`);
+    }
+    resetPersonalDoubaoTtsState();
 
     ck('HubVoiceModels.tsx 开放 Doubao TTS 预设、模型选择、自定义音色与试听',
       modelsUi.includes('speechSourceChoices(') &&
